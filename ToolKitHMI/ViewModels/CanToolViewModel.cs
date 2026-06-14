@@ -1,0 +1,1236 @@
+using System;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Collections.Concurrent;
+using System.Windows.Threading;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using Prism.Commands;
+using Prism.Mvvm;
+using Prism.Navigation.Regions;
+using ToolKitHMI.Models;
+using ToolKitHMI.Services;
+using ToolKitHMI.Services.Can.Abstractions;
+using ToolKitHMI.Services.Can.Common;
+using ToolKitHMI.Services.Can.Manager;
+using ToolKitHMI.Services.Can.Observer;
+using ToolKitHMI.Globals;
+
+namespace ToolKitHMI.ViewModels
+{
+    public class CanToolViewModel : BindableBase, INavigationAware, IDestructible
+    {
+        private readonly ILogService _log;
+        private readonly ICanServiceManager _canManager;
+
+        #region 字段
+
+        private string _selectedDriverType = "";
+        private CanChannelInfo? _selectedCanChannel;
+        private CanBaudrateInfo? _selectedCanBaudrate;
+        private CanBaudrateInfo? _selectedCanfdBaudrate;
+        private bool _canfdSupported;
+        private bool _brsEnabled;
+        private bool _isBusOn;
+        private int _filterCount;
+        private double _messageRate;
+        private bool _isConnecting;
+        private bool _isSendPanelExpanded;
+        private bool _isFilterPanelExpanded;
+
+        // 报文发送属性
+        private string _sendId = "0x400";
+        private string _sendDlc = "8";
+        private int _sendChannel = 0;
+        private string _sendPeriod = "100";
+        private TriggerMode _sendTriggerMode = TriggerMode.Cycle;
+        private CanFrameType _sendFrameType = CanFrameType.STD;
+        private string _sendData = "00 00 00 00 00 00 00 00";
+
+        // 报文筛选属性
+        private string _filterIdStart = "0x0";
+        private string _filterIdEnd = "0x7FF";
+        private int _filterChannel;
+        private CanDirectionType _filterDirection = CanDirectionType.Both;
+
+        // 服务运行时
+        private ICanMessageObserver? _observer;
+        private CancellationTokenSource? _receiveCts;
+        private Timer? _periodicTimer;
+        private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
+        private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
+        private readonly object _mergeLock = new();
+        private long _totalMessageCount;
+        private Timer? _rateTimer;
+        private long _lastTickCount;
+        private int _lastMessageCount;
+        private int _isFlushing;
+        private DispatcherTimer? _batchTimer;
+        private System.ComponentModel.ICollectionView? _messageView;
+        // 点击"应用筛选"时快照的筛选条件，PassFilter 使用这些值而非实时 UI 属性
+        private int _filteredChannel = -1;
+        private uint _filteredIdStart;
+        private uint _filteredIdEnd = 0x1FFFFFFF;
+        private CanDirectionType _filteredDirection = CanDirectionType.Both;
+        private const int MaxMessages = 10000;
+        private const int BatchIntervalMs = 50;
+
+        #endregion
+
+        public CanToolViewModel(ILogService log, ICanServiceManager canManager)
+        {
+            _log = log ?? throw new ArgumentNullException(nameof(log));
+            _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
+
+            _log.Debug($"[{nameof(CanToolViewModel)}] 构造函数");
+
+            // 初始化命令
+            ToggleBusCommand = new DelegateCommand(async () => await ToggleBusAsync(),
+                () => !string.IsNullOrWhiteSpace(SelectedDriverType)
+                    && SelectedCanChannel != null
+                    && SelectedCanBaudrate != null
+                    && (!CanfdSupported || SelectedCanfdBaudrate != null)
+                    && !IsConnecting);
+            ClearMessagesCommand = new DelegateCommand(ClearMessages);
+            ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync());
+            ApplyFilterCommand = new DelegateCommand(ApplyFilter);
+            IncreaseChannelCommand = new DelegateCommand(IncreaseChannel);
+            DecreaseChannelCommand = new DelegateCommand(DecreaseChannel);
+            IncreasePeriodCommand = new DelegateCommand(IncreasePeriod);
+            DecreasePeriodCommand = new DelegateCommand(DecreasePeriod);
+            IncreaseFilterChannelCommand = new DelegateCommand(IncreaseFilterChannel);
+            DecreaseFilterChannelCommand = new DelegateCommand(DecreaseFilterChannel);
+            ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
+            ToggleFilterPanelCommand = new DelegateCommand(() => IsFilterPanelExpanded = !IsFilterPanelExpanded);
+
+            // 初始化 DataGrid 筛选视图（仅获取引用，不设 Filter——点击"应用筛选"后才生效）
+            _messageView = System.Windows.Data.CollectionViewSource.GetDefaultView(Messages);
+        }
+
+        #region 工具栏属性
+
+        /// <summary>驱动类型选项列表</summary>
+        public ObservableCollection<string> DriverTypes { get; } = new(Enum.GetNames<CanHardwareType>());
+
+        /// <summary>当前选中的驱动类型</summary>
+        public string SelectedDriverType
+        {
+            get => _selectedDriverType;
+            set
+            {
+                if (SetProperty(ref _selectedDriverType, value))
+                {
+                    var hwType = ParseHardwareType(value);
+                    if (hwType != null)
+                        _ = SwitchHardwareAsync(hwType.Value);
+                    NotifyCommandState();
+                }
+            }
+        }
+        /// <summary>CAN 通道选项列表</summary>
+        public ObservableCollection<CanChannelInfo> CanChannels { get; } = new();
+
+        /// <summary>当前选中的 CAN 通道</summary>
+        public CanChannelInfo? SelectedCanChannel
+        {
+            get => _selectedCanChannel;
+            set { if (SetProperty(ref _selectedCanChannel, value)) NotifyCommandState(); }
+        }
+
+        /// <summary>CAN 波特率选项列表</summary>
+        public ObservableCollection<CanBaudrateInfo> CanBaudrates { get; } = new();
+
+        /// <summary>当前选中的 CAN 波特率</summary>
+        public CanBaudrateInfo? SelectedCanBaudrate
+        {
+            get => _selectedCanBaudrate;
+            set { if (SetProperty(ref _selectedCanBaudrate, value)) NotifyCommandState(); }
+        }
+
+        /// <summary>CAN FD 波特率选项列表</summary>
+        public ObservableCollection<CanBaudrateInfo> CanfdBaudrates { get; } = new();
+
+        /// <summary>当前选中的 CAN FD 波特率</summary>
+        public CanBaudrateInfo? SelectedCanfdBaudrate
+        {
+            get => _selectedCanfdBaudrate;
+            set { if (SetProperty(ref _selectedCanfdBaudrate, value)) NotifyCommandState(); }
+        }
+
+        /// <summary>是否支持 CAN FD</summary>
+        public bool CanfdSupported
+        {
+            get => _canfdSupported;
+            set => SetProperty(ref _canfdSupported, value);
+        }
+
+        /// <summary>是否启用 BRS（Bit Rate Switch）</summary>
+        public bool BrsEnabled
+        {
+            get => _brsEnabled;
+            set => SetProperty(ref _brsEnabled, value);
+        }
+
+        /// <summary>总线是否已开启</summary>
+        public bool IsBusOn
+        {
+            get => _isBusOn;
+            set
+            {
+                if (SetProperty(ref _isBusOn, value))
+                {
+                    // 切换图标
+                    CanBusRunStopIcon = value
+                        ? new Uri("pack://application:,,,/Assets/pause.png", UriKind.Absolute)
+                        : new Uri("pack://application:,,,/Assets/play.png", UriKind.Absolute);
+
+                    // 关闭总线时停止周期发送（仅在正在运行时才执行）
+                    if (!value && IsPeriodicRunning)
+                        StopPeriodic();
+                }
+            }
+        }
+
+        /// <summary>总线运行/停止图标（play.png / pause.png）</summary>
+        private Uri _canBusRunStopIcon = new("pack://application:,,,/Assets/play.png", UriKind.Absolute);
+        public Uri CanBusRunStopIcon
+        {
+            get => _canBusRunStopIcon;
+            set => SetProperty(ref _canBusRunStopIcon, value);
+        }
+
+        #endregion
+
+        #region 报文监控
+
+        /// <summary>CAN 报文列表（数据源），使用批量通知集合减少 UI 刷新频率</summary>
+        public BatchObservableCollection<CanMessageModel> Messages { get; } = new();
+
+        /// <summary>筛选数量</summary>
+        public int FilterCount
+        {
+            get => _filterCount;
+            set => SetProperty(ref _filterCount, value);
+        }
+
+        /// <summary>消息速率（条/秒）</summary>
+        public double MessageRate
+        {
+            get => _messageRate;
+            set => SetProperty(ref _messageRate, value);
+        }
+
+        #endregion
+
+        #region 右侧面板
+
+        /// <summary>报文发送面板是否展开</summary>
+        /// <summary>正在连接中（防止重复点击）</summary>
+        public bool IsConnecting
+        {
+            get => _isConnecting;
+            set => SetProperty(ref _isConnecting, value);
+        }
+
+        public bool IsSendPanelExpanded
+        {
+            get => _isSendPanelExpanded;
+            set => SetProperty(ref _isSendPanelExpanded, value);
+        }
+
+        /// <summary>报文筛选面板是否展开</summary>
+        public bool IsFilterPanelExpanded
+        {
+            get => _isFilterPanelExpanded;
+            set => SetProperty(ref _isFilterPanelExpanded, value);
+        }
+
+        #endregion
+
+        #region 报文发送属性
+
+        /// <summary>发送报文 ID</summary>
+        public string SendId
+        {
+            get => _sendId;
+            set => SetProperty(ref _sendId, value);
+        }
+
+        /// <summary>发送报文 DLC</summary>
+        public string SendDlc
+        {
+            get => _sendDlc;
+            set
+            {
+                if (SetProperty(ref _sendDlc, value))
+                    RefreshDefaultData();
+            }
+        }
+
+        /// <summary>发送通道</summary>
+        public int SendChannel
+        {
+            get => _sendChannel;
+            set => SetProperty(ref _sendChannel, value);
+        }
+
+        /// <summary>发送周期(ms)</summary>
+        public string SendPeriod
+        {
+            get => _sendPeriod;
+            set => SetProperty(ref _sendPeriod, value);
+        }
+
+        /// <summary>触发方式</summary>
+        public TriggerMode SendTriggerMode
+        {
+            get => _sendTriggerMode;
+            set
+            {
+                if (SetProperty(ref _sendTriggerMode, value))
+                {
+                    // 切换到 Manual 模式时，停止正在运行的周期发送
+                    if (value == TriggerMode.Manual && IsPeriodicRunning)
+                        StopPeriodic();
+                }
+            }
+        }
+
+        /// <summary>帧类型</summary>
+        public CanFrameType SendFrameType
+        {
+            get => _sendFrameType;
+            set
+            {
+                if (SetProperty(ref _sendFrameType, value))
+                {
+                    // 先修正越界的 DLC 值，再替换选项集合，避免 ComboBox 选中项丢失
+                    // 切换到 STD 时，若当前 DLC > 8 则重置为 8
+                    if (value == CanFrameType.STD && int.TryParse(_sendDlc, out int dlc) && dlc > 8)
+                        SendDlc = "8";
+                    RegenerateDlcOptions();
+                }
+            }
+        }
+
+        /// <summary>发送数据</summary>
+        public string SendData
+        {
+            get => _sendData;
+            set => SetProperty(ref _sendData, value);
+        }
+
+        /// <summary>触发方式选项</summary>
+        public ObservableCollection<TriggerMode> TriggerModes { get; } = new(Enum.GetValues<TriggerMode>());
+
+        /// <summary>帧类型选项（来自 CanFrameType 枚举）</summary>
+        public ObservableCollection<CanFrameType> FrameTypes { get; } = new(Enum.GetValues<CanFrameType>());
+
+        /// <summary>DLC 选项（根据帧类型动态生成）</summary>
+        public ObservableCollection<string> DlcOptions { get; private set; } = new() { "0", "1", "2", "3", "4", "5", "6", "7", "8" };
+
+        #endregion
+
+        #region 报文筛选属性
+
+        /// <summary>筛选起始 ID</summary>
+        public string FilterIdStart
+        {
+            get => _filterIdStart;
+            set => SetProperty(ref _filterIdStart, value);
+        }
+
+        /// <summary>筛选结束 ID</summary>
+        public string FilterIdEnd
+        {
+            get => _filterIdEnd;
+            set => SetProperty(ref _filterIdEnd, value);
+        }
+
+        /// <summary>筛选通道</summary>
+        public int FilterChannel
+        {
+            get => _filterChannel;
+            set => SetProperty(ref _filterChannel, value);
+        }
+
+        /// <summary>筛选方向</summary>
+        public CanDirectionType FilterDirection
+        {
+            get => _filterDirection;
+            set => SetProperty(ref _filterDirection, value);
+        }
+
+        /// <summary>方向选项</summary>
+        public ObservableCollection<CanDirectionType> DirectionOptions { get; } = new(Enum.GetValues<CanDirectionType>());
+        #endregion
+
+        #region 命令
+
+        /// <summary>切换总线状态（开启/关闭）</summary>
+        public ICommand ToggleBusCommand { get; }
+
+        /// <summary>清空报文列表</summary>
+        public ICommand ClearMessagesCommand { get; }
+
+        /// <summary>应用筛选</summary>
+        public ICommand ApplyFilterCommand { get; }
+
+        /// <summary>通道 +1</summary>
+        public ICommand IncreaseChannelCommand { get; }
+
+        /// <summary>通道 -1</summary>
+        public ICommand DecreaseChannelCommand { get; }
+
+        /// <summary>周期 +50</summary>
+        public ICommand IncreasePeriodCommand { get; }
+
+        /// <summary>周期 -50</summary>
+        public ICommand DecreasePeriodCommand { get; }
+
+        /// <summary>筛选通道 +1</summary>
+        public ICommand IncreaseFilterChannelCommand { get; }
+
+        /// <summary>筛选通道 -1</summary>
+        public ICommand DecreaseFilterChannelCommand { get; }
+
+        /// <summary>统一发送/切换按钮（Manual=单次发送，Cycle=启停周期）</summary>
+        public ICommand ToggleSendCommand { get; }
+
+        /// <summary>是否正在周期发送</summary>
+        public bool IsPeriodicRunning => _periodicTimer != null;
+
+        /// <summary>切换报文发送面板展开/折叠</summary>
+        public ICommand ToggleSendPanelCommand { get; }
+
+        /// <summary>切换报文筛选面板展开/折叠</summary>
+        public ICommand ToggleFilterPanelCommand { get; }
+
+        #endregion
+
+        #region 硬件切换
+
+        private async Task SwitchHardwareAsync(CanHardwareType hardwareType)
+        {
+            try
+            {
+                if (IsBusOn)
+                {
+                    await DisconnectBusAsync();
+                    IsBusOn = false;
+                }
+
+                await _canManager.SwitchHardwareAsync(hardwareType);
+
+                RefreshChannels();
+
+                CanBaudrates.Clear();
+                foreach (var rate in _canManager.GetBaudrates(false))
+                    CanBaudrates.Add(rate);
+
+                CanfdBaudrates.Clear();
+                foreach (var rate in _canManager.GetBaudrates(true))
+                    CanfdBaudrates.Add(rate);
+
+                _log.Info($"[CAN] 硬件切换成功: {hardwareType} | 通道数={CanChannels.Count}");
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"[CAN] 硬件切换失败: {ex.Message}");
+            }
+        }
+
+        private static CanHardwareType? ParseHardwareType(string? typeName)
+        {
+            return typeName?.ToUpperInvariant() switch
+            {
+                "KVASER" => CanHardwareType.KVASER,
+                "TOSUN" => CanHardwareType.TOSUN,
+                _ => null
+            };
+        }
+
+        #endregion
+
+        #region 总线开关
+
+        private async Task ToggleBusAsync()
+        {
+            if (IsBusOn)
+            {
+                // 关闭总线
+                IsConnecting = true;
+                try
+                {
+                    await DisconnectBusAsync();
+                    IsBusOn = false;
+                    _log.Info("[CAN] 总线已关闭");
+                }
+                finally
+                {
+                    IsConnecting = false;
+                    ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
+                }
+            }
+            else
+            {
+                // 从 ComboBox 获取当前选中参数
+                var driverType = ParseHardwareType(SelectedDriverType);
+                if (driverType == null)
+                {
+                    _log.Warn("[CAN] 请先选择有效驱动类型");
+                    return;
+                }
+
+                IsConnecting = true;
+                ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
+                try
+                {
+                    var config = BuildChannelConfig();
+                    _log.Info($"[CAN] 正在连接: {config} | 驱动={SelectedDriverType}");
+
+                    // 确保硬件已切换（仅调用 Manager 层，不刷新页面 ComboBox）
+                    await _canManager.SwitchHardwareAsync(driverType.Value);
+
+                    // 注册报文观察者
+                    AttachMessageObserver();
+
+                    var connected = await _canManager.ConnectChannelAsync(config);
+                    if (!connected)
+                    {
+                        _log.Error("[CAN] 连接失败: 通道被占用或不可用");
+                        DetachMessageObserver();
+                        return;
+                    }
+
+                    IsBusOn = true;
+                    StartRateCounter();
+                    _log.Info($"[CAN] 总线已开启 | {config}");
+                }
+                catch (CanServiceException ex)
+                {
+                    _log.Error($"[CAN] 开启总线失败 (错误码={ex.ErrorCode}): {ex.Message}");
+                    DetachMessageObserver();
+                }
+                catch (Exception ex)
+                {
+                    _log.Error($"[CAN] 开启总线失败: {ex.Message}");
+                    DetachMessageObserver();
+                }
+                finally
+                {
+                    IsConnecting = false;
+                    ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
+                }
+            }
+        }
+
+        private async Task DisconnectBusAsync()
+        {
+            try
+            {
+                var ch = _canManager.GetConnectedChannel();
+                if (ch >= 0)
+                    await _canManager.DisconnectChannelAsync(ch);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"[CAN] 断开连接异常: {ex.Message}");
+            }
+            finally
+            {
+                DetachMessageObserver();
+                StopRateCounter();
+            }
+        }
+
+        /// <summary>枚举当前硬件驱动的实际可用通道并刷新 CanChannels 列表</summary>
+        private void RefreshChannels()
+        {
+            try
+            {
+                var channels = _canManager.GetAvailableChannels();
+                if (channels.Count > 0)
+                {
+                    CanChannels.Clear();
+                    foreach (var ch in channels)
+                        CanChannels.Add(ch);
+                    _log.Debug($"[CAN] 可用通道数: {channels.Count}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"[CAN] 通道探测失败: {ex.Message}");
+                if (CanChannels.Count == 0)
+                {
+                    for (int i = 0; i < 2; i++)
+                        CanChannels.Add(new CanChannelInfo { ChannelValue = i, ChannelName = $"Channel {i}" });
+                }
+            }
+        }
+
+        private CanChannelConfig BuildChannelConfig()
+        {
+            int channel = SelectedCanChannel?.ChannelValue ?? 0;
+            int baud = SelectedCanBaudrate?.RealValue ?? 0;
+            int fdbaud = SelectedCanfdBaudrate?.RealValue ?? 0;
+
+            return new CanChannelConfig(
+                channelNumber: channel,
+                baudrate: baud,
+                fdBaudrate: fdbaud,
+                isCanFdEnabled: CanfdSupported,
+                enableBitRateSwitch: CanfdSupported && BrsEnabled);
+        }
+
+
+        #endregion
+
+        #region 报文观察者
+
+        private void AttachMessageObserver()
+        {
+            if (_observer != null) return;
+
+            _receiveCts = new CancellationTokenSource();
+
+            _observer = ObserverExtensions.CreateMessageObserver(
+                id: $"CanTool_{GetHashCode():X8}",
+                onMessageReceived: OnMessageReceived,
+                onChannelStatus: OnChannelStatusChanged);
+
+            _canManager.AttachObserver(_observer);
+
+            // 启动批量刷新定时器（参考 DebugCanViewModel 设计）
+            _batchTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(BatchIntervalMs)
+            };
+            _batchTimer.Tick += (_, _) => FlushMessages();
+            _batchTimer.Start();
+
+
+        }
+
+        private void DetachMessageObserver()
+        {
+            if (_observer == null) return;
+
+            _batchTimer?.Stop();
+            _batchTimer = null;
+
+            _canManager.DetachObserver(_observer);
+            _observer = null;
+
+            _receiveCts?.Cancel();
+            _receiveCts?.Dispose();
+            _receiveCts = null;
+        }
+
+        private void OnMessageReceived(object sender, CanMessage message)
+        {
+            // 仅在用户点击过"应用筛选"后才执行接收时过滤，否则全部消息入队
+            if (_messageView?.Filter != null && !PassFilter(message)) return;
+
+            var model = MapToViewModel(message);
+            model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
+
+            _messageQueue.Enqueue(model);
+            Interlocked.Increment(ref _totalMessageCount);
+        }
+
+        /// <summary>批量刷新消息到 UI（由 DispatcherTimer 在 UI 线程调用）</summary>
+        private void FlushMessages()
+        {
+            // 后台线程正忙（上次任务未完成），跳过本轮
+            if (_messageQueue.IsEmpty || Interlocked.Exchange(ref _isFlushing, 1) != 0)
+                return;
+
+            // 1. 快速出队所有待处理消息（UI 线程，μs 级）
+            var batch = new List<CanMessageModel>(_messageQueue.Count);
+            while (_messageQueue.TryDequeue(out var model))
+                batch.Add(model);
+
+            // 2. 合并去重在后台线程执行，UI 线程不阻塞
+            Task.Run(() =>
+            {
+                try
+                {
+                    var toAdd = new List<CanMessageModel>();
+
+                    foreach (var model in batch)
+                    {
+                        lock (_mergeLock)
+                        {
+                            if (_mergeDict.TryGetValue(model.MergeKey, out var existing))
+                            {
+                                existing.Count++;
+                                existing.RawData = model.RawData;
+                                existing.Timestamp = model.Timestamp;
+                            }
+                            else
+                            {
+                                model.Count = 1;
+                                _mergeDict[model.MergeKey] = model;
+                                toAdd.Add(model);
+                            }
+                        }
+                    }
+
+                    // 3. 仅最后的 AddRange 操作调度到 UI 线程（低优先级）
+                    if (toAdd.Count > 0 && Application.Current != null 
+                        && !Application.Current.Dispatcher.HasShutdownStarted)
+                    {
+                        Application.Current.Dispatcher.Invoke(() =>
+                        {
+                            // 批量添加，仅触发一次 CollectionChanged 通知
+                            Messages.AddRange(toAdd);
+
+                            // 维护上限
+                            while (Messages.Count > MaxMessages)
+                            {
+                                lock (_mergeLock)
+                                {
+                                    if (Messages[0].MergeKey != null)
+                                        _mergeDict.TryRemove(Messages[0].MergeKey, out _);
+                                }
+                                Messages.RemoveAt(0);
+                            }
+
+                            if (_messageView?.Filter == null)
+                                FilterCount = Messages.Count;
+                        }, DispatcherPriority.Background);
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _isFlushing, 0);
+                }
+            });
+        }
+
+        private void OnChannelStatusChanged(object sender, ChannelStatusInfo status)
+        {
+            if (Application.Current == null || Application.Current.Dispatcher.HasShutdownStarted)
+                return;
+            Application.Current.Dispatcher.Invoke(() =>
+            {
+                _log.Info($"[CAN] 通道 {status.ChannelNumber} 状态: {status.State}");
+
+                if (status.State == ChannelConnectionState.Faulted)
+                {
+                    _log.Error($"[CAN] 通道故障: {status.ErrorMessage}");
+                    IsBusOn = false;
+                    DetachMessageObserver();
+                }
+                else if (status.State == ChannelConnectionState.Disconnected)
+                {
+                    if (IsBusOn)
+                    {
+                        IsBusOn = false;
+                        DetachMessageObserver();
+                    }
+                }
+            });
+        }
+
+        /// <summary>对已在 Messages 集合中的已有消息执行筛选过滤（CollectionView 使用）</summary>
+        private bool PassFilterModel(CanMessageModel msg)
+        {
+            // ID 范围筛选（从 Identifier 字符串解析）
+            if (uint.TryParse(FilterIdStart?.Replace("0x", "").Replace("0X", ""),
+                    System.Globalization.NumberStyles.HexNumber, null, out var idStart) &&
+                uint.TryParse(FilterIdEnd?.Replace("0x", "").Replace("0X", ""),
+                    System.Globalization.NumberStyles.HexNumber, null, out var idEnd))
+            {
+                var id = Convert.ToUInt32(msg.Identifier.Replace("0x", ""), 16);
+                if (id < idStart || id > idEnd) return false;
+            }
+
+            // 通道筛选
+            if (FilterChannel != msg.Channel)
+                return false;
+
+            // 方向筛选
+            if (FilterDirection == CanDirectionType.Rx && msg.Direction != CanDirectionType.Rx) return false;
+            if (FilterDirection == CanDirectionType.Tx && msg.Direction != CanDirectionType.Tx) return false;
+
+            return true;
+        }
+
+        private bool PassFilter(CanMessage message)
+        {
+            // 以下使用点击"应用筛选"时快照的值，不受实时 UI 属性变化影响
+            if (_filteredChannel >= 0 && _filteredChannel != message.Channel)
+                return false;
+            if (message.Id < _filteredIdStart || message.Id > _filteredIdEnd)
+                return false;
+            if (_filteredDirection == CanDirectionType.Rx && message.Direction != CanDirectionType.Rx) return false;
+            if (_filteredDirection == CanDirectionType.Tx && message.Direction != CanDirectionType.Tx) return false;
+            return true;
+        }
+
+        /// <summary>格式化硬件时间戳为 mm:ss.ffffff（微秒精度）</summary>
+        private static string FormatTimestamp(long timestampUs)
+        {
+            var totalSeconds = timestampUs / 1_000_000L;
+            var micros = (int)(timestampUs % 1_000_000L);
+            var minutes = totalSeconds / 60;
+            var secs = totalSeconds % 60;
+            return $"{(int)minutes}:{(int)secs:D2}.{(int)micros:D6}";
+        }
+
+        /// <summary>格式化原始数据，超过 16 字节时每 16 字节一组换行显示</summary>
+        private static string FormatRawData(byte[] data)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < data.Length; i += 16)
+            {
+                if (i > 0) sb.AppendLine();
+                var chunk = data.Skip(i).Take(16);
+                sb.Append(string.Join(" ", chunk.Select(b => b.ToString("X2"))));
+            }
+            return sb.ToString();
+        }
+
+        private static CanMessageModel MapToViewModel(CanMessage message)
+        {
+            var ts = FormatTimestamp(message.TimestampUs);
+            var dataHex = FormatRawData(message.GetDataCopy());
+            // 通过 ID 范围判断是否为扩展帧（11 位 vs 29 位 ID）
+            var idStr = message.Id > 0x7FF
+                ? $"0x{message.Id:X8}"
+                : $"0x{message.Id:X3}";
+
+            // 帧类型显示：FD 帧优先，扩展帧/标准帧通过 ID 范围判断
+            var frameTypeDisplay = message.IsCanFd ? "FD" :
+                message.Id > 0x7FF ? "EXT" : "STD";
+
+            return new CanMessageModel
+            {
+                Timestamp = ts,
+                Count = 0,
+                Identifier = idStr,
+                Channel = message.Channel,
+                Direction = message.Direction switch
+                {
+                    CanDirectionType.Rx => CanDirectionType.Rx,
+                    _ => CanDirectionType.Tx // 默认映射为 Tx（防御性处理）
+                },
+                FrameTypeDisplay = frameTypeDisplay,
+                Length = message.DataLength,
+                RawData = dataHex,
+                Countdown = "",
+                BrsDisplay = message.BitRateSwitch ? "1" : "—"
+            };
+        }
+
+        #endregion
+
+        #region 速率统计
+
+        private void StartRateCounter()
+        {
+            _lastMessageCount = 0;
+            _lastTickCount = Environment.TickCount64;
+
+            _rateTimer = new Timer(_ =>
+            {
+                // 应用关闭时跳过此轮（Dispatcher 已不可用）
+                if (Application.Current == null || Application.Current.Dispatcher.HasShutdownStarted)
+                    return;
+
+                var now = Environment.TickCount64;
+                var elapsed = (now - Interlocked.Read(ref _lastTickCount)) / 1000.0;
+                if (elapsed < 0.5) return;
+
+                var currentCount = Interlocked.Read(ref _totalMessageCount);
+                var delta = currentCount - Interlocked.Exchange(ref _lastMessageCount, (int)currentCount);
+                Interlocked.Exchange(ref _lastTickCount, now);
+
+                var rate = delta / elapsed;
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    MessageRate = Math.Round(rate, 1);
+                });
+            }, null, 0, 1000);
+        }
+
+        private void StopRateCounter()
+        {
+            _rateTimer?.Dispose();
+            _rateTimer = null;
+            MessageRate = 0;
+        }
+
+        private void NotifyCommandState() =>
+            ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
+        #endregion
+
+        #region 命令实现
+
+        private void ClearMessages()
+        {
+            var count = Messages.Count;
+            // 批量清空，仅触发一次 Reset 通知
+            Messages.ClearItemsBatch();
+            lock (_mergeLock)
+            {
+                _mergeDict.Clear();
+            }
+            while (_messageQueue.TryDequeue(out _)) { }
+            Interlocked.Exchange(ref _totalMessageCount, 0);
+            FilterCount = 0;
+            MessageRate = 0;
+            _log.Info($"[CAN] 清空报文列表，共 {count} 条");
+        }
+
+        private async Task SendMessageAsync()
+        {
+            if (!IsBusOn)
+            {
+                _log.Warn("[CAN] 总线未开启，无法发送");
+                return;
+            }
+
+            try
+            {
+                var channel = SendChannel;
+                var id = ParseHexId(SendId);
+                var data = ParseHexData(SendData);
+                // 根据 DLC 调整数据长度：不足补 0x00，超出则截取
+                if (int.TryParse(SendDlc, out int dlc) && dlc >= 0)
+                    data = NormalizeDataLength(data, dlc);
+                var isCanFd = data.Length > 8 || SendFrameType == CanFrameType.FD;
+                // 直接使用用户选择的帧类型（STD / FD）
+                var frameType = SendFrameType;
+
+                if (data.Length == 0)
+                {
+                    _log.Warn("[CAN] 发送数据为空，已忽略");
+                    return;
+                }
+
+                var message = new CanMessage(
+                    timestampUs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000,
+                    channel: channel,
+                    id: id,
+                    data: data,
+                    direction: CanDirectionType.Tx,
+                    frameType: frameType,
+                    isCanFd: isCanFd,
+                    bitRateSwitch: isCanFd && BrsEnabled);
+
+                var success = await _canManager.SendAsync(message);
+
+                if (success)
+                    _log.Info($"[CAN] 发送成功 | ID=0x{message.Id:X} DataLength={message.DataLength}");
+                else
+                    _log.Warn("[CAN] 发送失败");
+            }
+            catch (CanServiceException ex)
+            {
+                _log.Error($"[CAN] 发送异常: {ex.Message} (错误码={ex.ErrorCode})");
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"[CAN] 发送异常: {ex.Message}");
+            }
+        }
+
+        private void ApplyFilter()
+        {
+            if (_messageView == null) return;
+
+            // 判断筛选条件是否为默认值（即"无筛选"）
+            bool isDefault = FilterIdStart == "0x0" && FilterIdEnd == "0x7FF"
+                          && FilterChannel == 0 && FilterDirection == CanDirectionType.Both;
+
+            if (isDefault)
+            {
+                // 全部为默认值 → 清除筛选
+                _messageView.Filter = null;
+                _filteredChannel = -1;
+                _filteredIdStart = 0;
+                _filteredIdEnd = 0x1FFFFFFF;
+                _filteredDirection = CanDirectionType.Both;
+                FilterCount = Messages.Count;
+                _log.Info($"[CAN] 清除筛选 | 显示全部 {FilterCount} 条");
+            }
+            else
+            {
+                // 快照当前筛选条件，后续新报文使用这些值过滤
+                _filteredChannel = FilterChannel;
+                _filteredIdStart = ParseHexId(FilterIdStart);
+                _filteredIdEnd = ParseHexId(FilterIdEnd);
+                if (_filteredIdEnd == 0) _filteredIdEnd = 0x1FFFFFFF;
+                _filteredDirection = FilterDirection;
+
+                // 设置筛选器 + 刷新
+                _messageView.Filter = o => o is Models.CanMessageModel msg && PassFilterModel(msg);
+                _messageView.Refresh();
+                FilterCount = _messageView.Cast<CanMessageModel>().Count();
+                _log.Info($"[CAN] 应用筛选 | {FilterIdStart}-{FilterIdEnd} 通道={FilterChannel} 方向={FilterDirection} | 匹配={FilterCount}/{Messages.Count}");
+            }
+        }
+
+        /// <summary>通道 +1</summary>
+        private void IncreaseChannel()
+        {
+            if (SendChannel < 15)
+                SendChannel++;
+        }
+
+        /// <summary>通道 -1</summary>
+        private void DecreaseChannel()
+        {
+            if (SendChannel > 0)
+                SendChannel--;
+        }
+
+        /// <summary>发送周期 +50，上限 1000</summary>
+        private void IncreasePeriod()
+        {
+            if (int.TryParse(SendPeriod, out int period))
+            {
+                period += 50;
+                if (period > 1000) period = 1000;
+                SendPeriod = period.ToString();
+            }
+        }
+
+        /// <summary>发送周期 -50，下限 50</summary>
+        private void DecreasePeriod()
+        {
+            if (int.TryParse(SendPeriod, out int period))
+            {
+                period -= 50;
+                if (period < 50) period = 50;
+                SendPeriod = period.ToString();
+            }
+        }
+
+        /// <summary>筛选通道 +1</summary>
+        private void IncreaseFilterChannel()
+        {
+            if (FilterChannel < 15)
+                FilterChannel++;
+        }
+
+        /// <summary>筛选通道 -1</summary>
+        private void DecreaseFilterChannel()
+        {
+            if (FilterChannel > 0)
+                FilterChannel--;
+        }
+
+        private async Task StartPeriodicAsync()
+        {
+            if (!IsBusOn)
+            {
+                _log.Warn("[CAN] 总线未开启，无法启动周期发送");
+                return;
+            }
+
+            // 若已有周期在运行则先停止，避免重复启动
+            if (IsPeriodicRunning)
+                StopPeriodic();
+
+            if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < 10)
+            {
+                _log.Warn("[CAN] 周期过短（<10ms），已重置为 100ms");
+                periodMs = 100;
+                SendPeriod = "100";
+            }
+
+            _periodicTimer = new Timer(async _ =>
+            {
+                try { await SendMessageAsync(); }
+                catch { /* 周期中异常不抛出 */ }
+            }, null, 0, periodMs);
+
+            RaisePropertyChanged(nameof(IsPeriodicRunning));
+            _log.Info($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
+        }
+
+        /// <summary>停止周期触发</summary>
+        private void StopPeriodic()
+        {
+            _periodicTimer?.Dispose();
+            _periodicTimer = null;
+            RaisePropertyChanged(nameof(IsPeriodicRunning));
+            _log.Info("[CAN] 停止周期触发");
+        }
+
+        /// <summary>
+        /// 统一发送入口：Manual → 单次发送，Cycle → 启停周期。
+        /// </summary>
+        private async Task ToggleSendAsync()
+        {
+            if (_sendTriggerMode == TriggerMode.Cycle)
+            {
+                if (IsPeriodicRunning)
+                    StopPeriodic();
+                else
+                    await StartPeriodicAsync();
+            }
+            else
+            {
+                await SendMessageAsync();
+            }
+        }
+
+        /// <summary>解析十六进制字符串为 uint（支持最高 29 位 CAN ID，0x1FFFFFFF）</summary>
+        private static uint ParseHexId(string? hex)
+        {
+            if (string.IsNullOrEmpty(hex)) return 0;
+            hex = hex.Trim();
+            if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                hex = hex[2..];
+            return uint.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0;
+        }
+
+        private static byte[] ParseHexData(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return Array.Empty<byte>();
+            var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            try
+            {
+                return parts.Select(p => Convert.ToByte(p, 16)).ToArray();
+            }
+            catch
+            {
+                return Array.Empty<byte>();
+            }
+        }
+
+        /// <summary>
+        /// 将数据调整为指定 DLC 对应的实际字节长度：不足补 0x00，超出则截取。
+        /// 对 CAN FD 编码值（9-15）自动映射为实际字节数。
+        /// </summary>
+        private static byte[] NormalizeDataLength(byte[] data, int dlc)
+        {
+            var targetLength = DlcToByteLength(dlc);
+            if (data.Length == targetLength) return data;
+            if (data.Length > targetLength) return data.Take(targetLength).ToArray();
+            var padded = new byte[targetLength];
+            Array.Copy(data, padded, data.Length);
+            return padded;
+        }
+
+        /// <summary>
+        /// 将 CAN FD DLC 编码值映射为实际字节数。
+        /// DLC 0-8 直接对应 0-8 字节；DLC 9-15 对应 CAN FD 编码（12,16,20,24,32,48,64 字节）。
+        /// </summary>
+        private static int DlcToByteLength(int dlc)
+        {
+            if (dlc <= 8) return dlc;
+            return dlc switch
+            {
+                9 => 12,
+                10 => 16,
+                11 => 20,
+                12 => 24,
+                13 => 32,
+                14 => 48,
+                15 => 64,
+                _ => dlc // 兼容超出标准范围的值，按原值处理
+            };
+        }
+
+        /// <summary>
+        /// 根据当前 DLC 值自动生成默认数据（空格分隔的 "00"），
+        /// DLC 变更时调用，保证数据长度与 DLC 一致。
+        /// 对 CAN FD 编码值（9-15）使用映射后的实际字节数。
+        /// </summary>
+        private void RefreshDefaultData()
+        {
+            if (int.TryParse(_sendDlc, out int dlc) && dlc >= 0)
+            {
+                var byteLength = DlcToByteLength(dlc);
+                SendData = string.Join(" ", Enumerable.Repeat("00", byteLength));
+            }
+        }
+
+        /// <summary>
+        /// 根据当前帧类型重新生成 DLC 选项列表。
+        /// STD → 0-8；FD → 0-15（其中 9-15 为 CAN FD DLC 编码值，经 DlcToByteLength 映射为实际字节数）。
+        /// </summary>
+        private void RegenerateDlcOptions()
+        {
+            var newOptions = _sendFrameType == CanFrameType.FD
+                ? new[] { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15" }
+                : new[] { "0", "1", "2", "3", "4", "5", "6", "7", "8" };
+
+            DlcOptions = new ObservableCollection<string>(newOptions);
+            // 通知 XAML 绑定 DlcOptions 已整体替换
+            RaisePropertyChanged(nameof(DlcOptions));
+        }
+
+        #endregion
+
+        #region INavigationAware
+
+        public void OnNavigatedTo(NavigationContext navigationContext)
+        {
+            _log.Info($"[{nameof(CanToolViewModel)}] 页面激活");
+        }
+
+        public bool IsNavigationTarget(NavigationContext navigationContext) => true;
+
+        public void OnNavigatedFrom(NavigationContext navigationContext)
+        {
+            _log.Info($"[{nameof(CanToolViewModel)}] 页面失活");
+        }
+
+        #endregion
+
+        #region IDestructible
+
+        public void Destroy()
+        {
+            _log.Warn($"[{nameof(CanToolViewModel)}] Destroy — ViewModel 被销毁");
+
+            try
+            {
+                // 1. 停止周期发送
+                StopPeriodic();
+
+                // 2. 关闭总线（通过 Task.Run 卸载到线程池，避免 UI 线程同步等待导致死锁）
+                if (IsBusOn)
+                {
+                    try
+                    {
+                        var ch = _canManager.GetConnectedChannel();
+                        if (ch >= 0)
+                            Task.Run(async () => await _canManager.DisconnectChannelAsync(ch))
+                                .GetAwaiter().GetResult();
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warn($"[CAN] 断开连接异常: {ex.Message}");
+                    }
+                    IsBusOn = false;
+                }
+
+                // 3. 注销观察者
+                DetachMessageObserver();
+
+                // 4. 停止速率统计
+                StopRateCounter();
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"[{nameof(CanToolViewModel)}] Destroy 异常: {ex.Message}");
+            }
+
+            // 销毁时批量清空报文列表
+            Messages.ClearItemsBatch();
+        }
+
+        #endregion
+    }
+}
+

@@ -1,0 +1,51 @@
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ToolKitHMI.Services.Uds.Interfaces
+{
+    /// <summary>
+    /// <b>适配器模式 (Adapter Pattern)</b> — CAN 控制器适配接口。
+    /// 
+    /// 将项目现有的 <c>ICanService</c> / <c>CanServiceManager</c> 接口适配为
+    /// UDS 协议栈内部期望的标准 CAN 通信接口。
+    /// 
+    /// 设计动机:
+    ///   1. 解耦协议栈与具体 CAN 驱动实现
+    ///   2. 支持不同 CAN 接口实现的透明替换
+    ///   3. 便于单元测试（可 mock 此接口进行协议栈独立测试）
+    /// </summary>
+    public interface ICanControllerAdapter
+    {
+        /// <summary>适配器是否已打开</summary>
+        bool IsOpen { get; }
+
+        /// <summary>打开发送/接收通道</summary>
+        /// <param name="channelIndex">CAN 通道索引</param>
+        /// <param name="txId">发送 CAN ID</param>
+        /// <param name="rxId">接收 CAN ID</param>
+        void Open(int channelIndex, uint txId, uint rxId);
+
+        /// <summary>关闭通道</summary>
+        void Close();
+
+        /// <summary>异步发送一个 CAN 帧</summary>
+        /// <param name="canId">CAN ID</param>
+        /// <param name="data">8 字节数据</param>
+        /// <param name="isExtended">是否扩展帧</param>
+        /// <param name="ct">取消令牌</param>
+        Task SendAsync(uint canId, byte[] data, bool isExtended, CancellationToken ct = default);
+
+        /// <summary>异步等待接收一个 CAN 帧</summary>
+        /// <param name="canId">期望的 CAN ID</param>
+        /// <param name="timeoutMs">超时时间（毫秒）</param>
+        /// <param name="ct">取消令牌</param>
+        /// <returns>接收到的 8 字节数据</returns>
+        Task<byte[]> ReceiveAsync(uint canId, int timeoutMs, CancellationToken ct = default);
+
+        /// <summary>获取当前发送 ID</summary>
+        uint TxId { get; }
+
+        /// <summary>获取当前接收 ID</summary>
+        uint RxId { get; }
+    }
+}

@@ -1,0 +1,107 @@
+using System;
+
+namespace ToolKitHMI.Services.Uds
+{
+    /// <summary>
+    /// ISO 15765-2 (ISO-TP) 传输层时序参数常量。
+    /// 参考 ISO 15765-2:2016 规范定义。
+    /// </summary>
+    public static class UdsTiming
+    {
+        // ===== Session 层时序（ISO 14229-2）=====
+
+        /// <summary>P2_CAN — 默认服务响应超时 (ms)</summary>
+        public const int DefaultP2Ms = 50;
+
+        /// <summary>P2*_CAN — 扩展响应超时 (ms)，给 ECU 额外处理时间</summary>
+        public const int ExtendedP2Ms = 5000;
+
+        // ===== Transport 层时序（ISO 15765-2）=====
+
+        /// <summary>N_As — 发送方单帧/首帧最小间延迟 (ms)</summary>
+        public const int N_AsMs = 25;
+
+        /// <summary>N_Ar — 接收方最小间延迟 (ms)</summary>
+        public const int N_ArMs = 25;
+
+        /// <summary>N_Bs — 发送方等待流控帧超时 (ms)</summary>
+        public const int N_BsMs = 75;
+
+        /// <summary>N_Br — 接收方等待连续帧超时 (ms)</summary>
+        public const int N_BrMs = 75;
+
+        /// <summary>N_Cs — 发送方等待流控帧超时 (ms)，与 N_Bs 相同</summary>
+        public const int N_CsMs = 75;
+
+        /// <summary>N_Cr — 接收方等待连续帧超时 (ms)，与 N_Br 相同</summary>
+        public const int N_CrMs = 75;
+
+        /// <summary>STmin — 连续帧最小间隔时间 (ms)</summary>
+        public const int STminMs = 10;
+
+        /// <summary>BS (Block Size) — 流控帧允许的连续帧数量</summary>
+        public const int BlockSize = 0; // 0 = 不限制
+
+        // ===== 重试策略 =====
+
+        /// <summary>最大重试次数（传输失败后）</summary>
+        public const int MaxRetries = 2;
+
+        /// <summary>重试间隔 (ms)</summary>
+        public const int RetryDelayMs = 50;
+
+        // ===== 多帧寻址 =====
+
+        /// <summary>单帧最大数据长度 (CAN 8 字节帧 = 7 字节有效载荷)</summary>
+        public const int SingleFrameMaxData = 7;
+
+        /// <summary>首帧最大数据长度 (CAN 8 字节帧 = 6 字节有效载荷)</summary>
+        public const int FirstFrameMaxData = 6;
+
+        /// <summary>连续帧最大数据长度 (CAN 8 字节帧 = 7 字节有效载荷)</summary>
+        public const int ConsecutiveFrameMaxData = 7;
+
+        /// <summary>ISO-TP 最大传输单元 (4095 字节)</summary>
+        public const int MaxPduSize = 4095;
+
+        /// <summary>Tester Present 默认间隔</summary>
+        public static readonly TimeSpan DefaultTesterPresentInterval = TimeSpan.FromSeconds(2);
+
+        /// <summary>Tester Present 超时（S3Client），必须小于 P2*_CAN 与 S3Server 的最小值</summary>
+        public static readonly TimeSpan S3ClientTimeout = TimeSpan.FromMilliseconds(4000);
+    }
+
+    /// <summary>
+    /// ISO-TP PCI (Protocol Control Information) 类型。
+    /// 定义 ISO 15765-2 中四种帧类型的标识。
+    /// </summary>
+    public enum IsoTpPciType : byte
+    {
+        /// <summary>单帧 (SF)：高 4 位 = 0x0</summary>
+        SingleFrame = 0x0,
+
+        /// <summary>首帧 (FF)：高 4 位 = 0x1</summary>
+        FirstFrame = 0x1,
+
+        /// <summary>连续帧 (CF)：高 4 位 = 0x2</summary>
+        ConsecutiveFrame = 0x2,
+
+        /// <summary>流控帧 (FC)：高 4 位 = 0x3</summary>
+        FlowControl = 0x3
+    }
+
+    /// <summary>
+    /// 流控帧状态 (Flow Status)。
+    /// </summary>
+    public enum FlowStatus : byte
+    {
+        /// <summary>继续发送 (CTS)</summary>
+        ContinueToSend = 0x0,
+
+        /// <summary>等待 (WT)</summary>
+        Wait = 0x1,
+
+        /// <summary>溢出/中止 (OVFLW)</summary>
+        Overflow = 0x2
+    }
+}

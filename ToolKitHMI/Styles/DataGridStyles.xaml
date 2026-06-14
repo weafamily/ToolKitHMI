@@ -1,0 +1,321 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        ============================================================
+        Material Design 风格 DataGrid 控件样式
+        设计理念：受 Material Design 启发的专业数据表格样式，
+        强调清晰的信息层级、克制的色彩运用和流畅的交互反馈。
+        颜色系统（Material Design 色彩体系）：
+        Primary   : #1976D2  (Blue 700)
+        Accent    : #FF4081  (Pink A200)
+        Surface   : #FFFFFF
+        Background: #FAFAFA
+        OnSurface : #212121
+        Secondary : #757575
+        Divider   : #E0E0E0
+        Error     : #D32F2F
+        使用方法见 DataGridStyles_README.md
+        ============================================================
+    -->
+    <!--  第一部分：颜色画笔资源  -->
+    <SolidColorBrush x:Key="MaterialPrimaryBrush" Color="#1976D2" />
+    <SolidColorBrush x:Key="MaterialPrimaryLightBrush" Color="#BBDEFB" />
+    <SolidColorBrush x:Key="MaterialPrimaryDarkBrush" Color="#1565C0" />
+    <SolidColorBrush x:Key="MaterialPrimaryTranslucentBrush" Color="#201976D2" />
+    <SolidColorBrush x:Key="MaterialAccentBrush" Color="#FF4081" />
+    <SolidColorBrush x:Key="MaterialAccentLightBrush" Color="#FF80AB" />
+    <SolidColorBrush x:Key="MaterialSurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="MaterialBackgroundBrush" Color="#FAFAFA" />
+    <SolidColorBrush x:Key="MaterialCardBackgroundBrush" Color="#FEFEFF" />
+    <SolidColorBrush x:Key="MaterialTextPrimaryBrush" Color="#212121" />
+    <SolidColorBrush x:Key="MaterialTextSecondaryBrush" Color="#757575" />
+    <SolidColorBrush x:Key="MaterialTextDisabledBrush" Color="#BDBDBD" />
+    <SolidColorBrush x:Key="MaterialTextOnPrimaryBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="MaterialDividerBrush" Color="#E0E0E0" />
+    <SolidColorBrush x:Key="MaterialBorderBrush" Color="#DDE0E8" />
+    <SolidColorBrush x:Key="MaterialGridLineBrush" Color="#EEEEEE" />
+    <SolidColorBrush x:Key="MaterialErrorBrush" Color="#D32F2F" />
+    <SolidColorBrush x:Key="MaterialWarningBrush" Color="#F57C00" />
+    <SolidColorBrush x:Key="MaterialSuccessBrush" Color="#388E3C" />
+    <SolidColorBrush x:Key="MaterialInfoBrush" Color="#0288D1" />
+    <SolidColorBrush x:Key="MaterialRowHoverBrush" Color="#F5F5F5" />
+    <SolidColorBrush x:Key="MaterialRowSelectedBrush" Color="#E3F2FD" />
+    <SolidColorBrush x:Key="MaterialRowSelectedBorderBrush" Color="#90CAF9" />
+    <SolidColorBrush x:Key="MaterialRowInactiveSelectedBrush" Color="#F5F5F5" />
+    <SolidColorBrush x:Key="MaterialRowAlternateBrush" Color="#F8F9FB" />
+    <SolidColorBrush x:Key="MaterialHeaderBackgroundBrush" Color="#FAFAFA" />
+    <SolidColorBrush x:Key="MaterialHeaderForegroundBrush" Color="#616161" />
+    <SolidColorBrush x:Key="MaterialHeaderHoverBackgroundBrush" Color="#F0F0F0" />
+    <SolidColorBrush x:Key="MaterialHeaderPressBackgroundBrush" Color="#E0E0E0" />
+    <SolidColorBrush x:Key="MaterialSortArrowBrush" Color="#1976D2" />
+    <SolidColorBrush x:Key="MaterialSortArrowInactiveBrush" Color="#BDBDBD" />
+    <!--  第二部分：DataGridRow 样式  -->
+    <Style x:Key="MaterialDataGridRowStyle" TargetType="DataGridRow">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource MaterialTextPrimaryBrush}" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Height" Value="Auto" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource MaterialRowHoverBrush}" />
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Background" Value="{StaticResource MaterialRowSelectedBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource MaterialRowSelectedBorderBrush}" />
+                <Setter Property="BorderThickness" Value="3,0,0,0" />
+            </Trigger>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsSelected" Value="True" />
+                    <Condition Property="IsKeyboardFocusWithin" Value="False" />
+                </MultiTrigger.Conditions>
+                <Setter Property="Background" Value="{StaticResource MaterialRowInactiveSelectedBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource MaterialDividerBrush}" />
+                <Setter Property="BorderThickness" Value="1,0,0,0" />
+            </MultiTrigger>
+        </Style.Triggers>
+    </Style>
+    <!--  第三部分：DataGridCell 样式  -->
+    <Style x:Key="MaterialDataGridCellStyle" TargetType="DataGridCell">
+        <Setter Property="Padding" Value="12,4" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource MaterialTextPrimaryBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DataGridCell">
+                    <Border
+                        x:Name="CellBorder"
+                        Padding="{TemplateBinding Padding}"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        SnapsToDevicePixels="True">
+                        <ContentPresenter
+                            x:Name="CellContent"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            SnapsToDevicePixels="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEditing" Value="True">
+                            <Setter TargetName="CellBorder" Property="Background" Value="#F0F7FF" />
+                            <Setter TargetName="CellBorder" Property="BorderBrush" Value="{StaticResource MaterialPrimaryBrush}" />
+                            <Setter TargetName="CellBorder" Property="BorderThickness" Value="0,0,0,2" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!--  第四部分：DataGridColumnHeader 样式  -->
+    <Style x:Key="MaterialDataGridColumnHeaderStyle" TargetType="DataGridColumnHeader">
+        <!--  更浅的背景色 #42A5F5（Blue 400），无边框设计  -->
+        <Setter Property="Background" Value="#42A5F5" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DataGridColumnHeader">
+                    <Grid SnapsToDevicePixels="True">
+                        <Border
+                            Padding="{TemplateBinding Padding}"
+                            Background="{TemplateBinding Background}"
+                            SnapsToDevicePixels="True">
+                            <ContentPresenter
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                RecognizesAccessKey="True"
+                                SnapsToDevicePixels="True" />
+                        </Border>
+                        <!--  排序时 2px 紫色底边线  -->
+                        <Rectangle
+                            x:Name="SortLine"
+                            Height="0"
+                            VerticalAlignment="Bottom"
+                            Fill="#7B1FA2"
+                            SnapsToDevicePixels="True" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="SortDirection" Value="Ascending">
+                            <Setter TargetName="SortLine" Property="Height" Value="2" />
+                        </Trigger>
+                        <Trigger Property="SortDirection" Value="Descending">
+                            <Setter TargetName="SortLine" Property="Height" Value="2" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!--  第五部分：DataGridTextColumn 元素样式  -->
+    <Style x:Key="MaterialDataGridTextColumnStyle" TargetType="DataGridTextColumn">
+        <Setter Property="ElementStyle">
+            <Setter.Value>
+                <Style TargetType="TextBlock">
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <Setter Property="HorizontalAlignment" Value="Left" />
+                    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                    <Setter Property="TextWrapping" Value="NoWrap" />
+                    <Setter Property="Margin" Value="0" />
+                    <Setter Property="FontSize" Value="12.5" />
+                    <Setter Property="Foreground" Value="{StaticResource MaterialTextPrimaryBrush}" />
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="EditingElementStyle">
+            <Setter.Value>
+                <Style TargetType="TextBox">
+                    <Setter Property="VerticalAlignment" Value="Stretch" />
+                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="Margin" Value="0" />
+                    <Setter Property="Padding" Value="4,0" />
+                    <Setter Property="FontSize" Value="12.5" />
+                    <Setter Property="Foreground" Value="{StaticResource MaterialTextPrimaryBrush}" />
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="CaretBrush" Value="{StaticResource MaterialPrimaryBrush}" />
+                </Style>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!--  第六部分：DataGrid 主样式（依赖的子样式必须定义在上方）  -->
+    <Style x:Key="MaterialDataGridStyle" TargetType="DataGrid">
+        <Setter Property="AutoGenerateColumns" Value="False" />
+        <Setter Property="CanUserAddRows" Value="False" />
+        <Setter Property="CanUserDeleteRows" Value="False" />
+        <Setter Property="CanUserResizeRows" Value="False" />
+        <Setter Property="CanUserSortColumns" Value="True" />
+        <Setter Property="CanUserReorderColumns" Value="False" />
+        <Setter Property="IsReadOnly" Value="True" />
+        <Setter Property="GridLinesVisibility" Value="Horizontal" />
+        <Setter Property="HeadersVisibility" Value="Column" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Background" Value="{StaticResource MaterialSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource MaterialTextPrimaryBrush}" />
+        <Setter Property="RowBackground" Value="Transparent" />
+        <Setter Property="AlternatingRowBackground" Value="{StaticResource MaterialRowAlternateBrush}" />
+        <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource MaterialGridLineBrush}" />
+        <Setter Property="VerticalGridLinesBrush" Value="{StaticResource MaterialGridLineBrush}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontFamily" Value="'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif" />
+        <Setter Property="RowHeight" Value="32" />
+        <Setter Property="MinRowHeight" Value="28" />
+        <Setter Property="ColumnHeaderHeight" Value="36" />
+        <Setter Property="SelectionMode" Value="Single" />
+        <Setter Property="SelectionUnit" Value="FullRow" />
+        <Setter Property="EnableRowVirtualization" Value="True" />
+        <Setter Property="EnableColumnVirtualization" Value="True" />
+        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+        <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+        <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+        <Setter Property="VirtualizingPanel.CacheLengthUnit" Value="Page" />
+        <Setter Property="VirtualizingPanel.CacheLength" Value="1,1" />
+        <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+        <Setter Property="ScrollViewer.IsDeferredScrollingEnabled" Value="True" />
+        <Setter Property="ScrollViewer.PanningMode" Value="Both" />
+    </Style>
+    <!--  第七部分：密集模式（大数据量场景）  -->
+    <Style
+        x:Key="MaterialDataGridStyle.Dense"
+        BasedOn="{StaticResource MaterialDataGridStyle}"
+        TargetType="DataGrid">
+        <Setter Property="RowHeight" Value="26" />
+        <Setter Property="MinRowHeight" Value="22" />
+        <Setter Property="ColumnHeaderHeight" Value="30" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="RowStyle">
+            <Setter.Value>
+                <Style BasedOn="{StaticResource MaterialDataGridRowStyle}" TargetType="DataGridRow">
+                    <Setter Property="MinHeight" Value="22" />
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="ColumnHeaderStyle">
+            <Setter.Value>
+                <Style BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}" TargetType="DataGridColumnHeader">
+                    <Setter Property="Padding" Value="8,0" />
+                    <Setter Property="FontSize" Value="11" />
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="CellStyle">
+            <Setter.Value>
+                <Style BasedOn="{StaticResource MaterialDataGridCellStyle}" TargetType="DataGridCell">
+                    <Setter Property="Padding" Value="8,2" />
+                </Style>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!--  第八部分：无阴影平面样式（适合卡片内部）  -->
+    <Style
+        x:Key="MaterialDataGridStyle.Flat"
+        BasedOn="{StaticResource MaterialDataGridStyle}"
+        TargetType="DataGrid">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DataGrid">
+                    <Border
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="4"
+                        SnapsToDevicePixels="True">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Border
+                                Grid.Row="0"
+                                Background="{StaticResource MaterialHeaderBackgroundBrush}"
+                                BorderBrush="{StaticResource MaterialDividerBrush}"
+                                BorderThickness="0,0,0,1">
+                                <ScrollViewer
+                                    x:Name="HeaderScrollViewer"
+                                    Focusable="False"
+                                    HorizontalScrollBarVisibility="Hidden"
+                                    VerticalScrollBarVisibility="Disabled">
+                                    <ItemsPresenter x:Name="PART_ColumnHeadersPresenter" />
+                                </ScrollViewer>
+                            </Border>
+                            <ScrollViewer
+                                x:Name="DG_ScrollViewer"
+                                Grid.Row="1"
+                                Padding="0"
+                                CanContentScroll="True"
+                                Focusable="False"
+                                HorizontalScrollBarVisibility="Auto"
+                                VerticalScrollBarVisibility="Auto">
+                                <ItemsPresenter x:Name="PART_RowsPresenter" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

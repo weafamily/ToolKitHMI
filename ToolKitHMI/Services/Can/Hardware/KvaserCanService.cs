@@ -1,0 +1,395 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using ToolKitHMI.Services.Can.Abstractions;
+using ToolKitHMI.Services.Can.Common;
+using ToolKitHMI.Models;
+using Kvaser.CanLib;
+using System.Linq;
+
+namespace ToolKitHMI.Services.Can.Hardware
+{
+    /// <summary>
+    /// Kvaser CAN 硬件服务实现。
+    /// 调用 Kvaser CANlib API 完成底层通信。
+    /// </summary>
+    public sealed class KvaserCanService : HardwareServiceBase
+    {
+        public override CanHardwareType HardwareType => CanHardwareType.KVASER;
+
+        // 通道运行时信息
+        private class ChannelRuntime
+        {
+            public int Handle { get; set; }
+            public CancellationTokenSource? Cts { get; set; }
+            public Task? ReceiveTask { get; set; }
+            public bool IsOpen => Handle >= 0 && (Cts?.IsCancellationRequested ?? true) == false;
+        }
+
+        private readonly Dictionary<int, ChannelRuntime> _channels = new();
+
+        private static int _libraryInitRefCount;
+        private static readonly object _libraryInitLock = new();
+
+        private readonly ILogService? _log;
+
+        public KvaserCanService() : this(null) { }
+
+        public KvaserCanService(ILogService? log)
+        {
+            _log = log;
+            // 加载 CANlib 库（引用计数模式，与 Samples 代码一致）
+            LoadCanLibrary();
+        }
+
+        /// <summary>加载 CANlib 库（引用计数模式）</summary>
+        private static void LoadCanLibrary()
+        {
+            lock (_libraryInitLock)
+            {
+                if (_libraryInitRefCount == 0)
+                {
+                    Canlib.canInitializeLibrary();
+                }
+                _libraryInitRefCount++;
+            }
+        }
+
+        /// <summary>卸载 CANlib 库（引用计数模式）</summary>
+        private static void UnloadCanLibrary()
+        {
+            lock (_libraryInitLock)
+            {
+                if (_libraryInitRefCount > 0)
+                {
+                    _libraryInitRefCount--;
+                    if (_libraryInitRefCount == 0)
+                        Canlib.canUnloadLibrary();
+                }
+            }
+        }
+
+        protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
+        {
+            
+            return await Task.Run(() =>
+            {
+                // CAN FD 模式需要在打开通道时就指定标志
+                int flags = Canlib.canOPEN_ACCEPT_VIRTUAL;
+                if (config.IsCanFdEnabled)
+                    flags |= Canlib.canOPEN_CAN_FD;
+
+                // 打开 CAN 通道
+                int handle = Canlib.canOpenChannel(config.ChannelNumber, flags);
+                if (handle < 0)
+                    throw new CanServiceException($"Channel {config.ChannelNumber} open failed: {handle}",
+                        errorCode: handle, hardwareType: "Kvaser");
+
+                try
+                {
+                    // 设置仲裁域波特率
+                    var status = Canlib.canSetBusParams(handle, config.Baudrate, 0, 0, 0, 0);
+                    if (status != Canlib.canStatus.canOK)
+                        throw new CanServiceException($"SetBusParams failed: {status}",
+                            hardwareType: "Kvaser");
+
+                    // CAN FD 设置数据域波特率
+                    if (config.IsCanFdEnabled)
+                    {
+                        status = Canlib.canSetBusParamsFd(handle, config.FdBaudrate, 0, 0, 0);
+                        if (status != Canlib.canStatus.canOK)
+                            throw new CanServiceException($"SetBusParamsFd failed: {status}",
+                                hardwareType: "Kvaser");
+                    }
+
+                    // 设置硬件过滤器（接收所有报文）
+                    Canlib.canSetAcceptanceFilter(handle, 0, 0, 0);
+
+                    // 启动总线
+                    status = Canlib.canBusOn(handle);
+                    if (status != Canlib.canStatus.canOK)
+                        throw new CanServiceException($"canBusOn failed: {status}",
+                            hardwareType: "Kvaser");
+
+                    // 保存通道运行时信息
+                    var rt = new ChannelRuntime
+                    {
+                        Handle = handle,
+                        Cts = new CancellationTokenSource()
+                    };
+                    lock (_channels) { _channels[config.ChannelNumber] = rt; }
+
+                    return true;
+                }
+                catch
+                {
+                    Canlib.canClose(handle);
+                    throw;
+                }
+            }, ct);
+        }
+
+        protected override async Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt))
+                    return;
+                _channels.Remove(channel);
+            }
+
+            // 1. 取消接收任务
+            rt.Cts?.Cancel();
+
+            // 2. 停止总线
+            await Task.Run(() =>
+            {
+                try { Canlib.canBusOff(rt!.Handle); } catch { }
+            }, ct);
+
+            // 3. 等待接收任务结束
+            if (rt.ReceiveTask != null)
+            {
+                try
+                {
+                    var timeout = Task.Delay(3000, ct);
+                    var completed = await Task.WhenAny(rt.ReceiveTask, timeout);
+                    if (completed == timeout)
+                        _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
+                }
+                catch { }
+            }
+
+            // 4. 关闭通道句柄
+            await Task.Run(() =>
+            {
+                try { Canlib.canClose(rt!.Handle); } catch { }
+            }, ct);
+
+            rt.Cts?.Dispose();
+        }
+
+        protected override Task<bool> IsChannelConnected(int channel)
+        {
+            lock (_channels)
+                return Task.FromResult(_channels.TryGetValue(channel, out var rt) && rt.IsOpen);
+        }
+
+        protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt))
+                    return Task.CompletedTask;
+            }
+
+            // 启动后台接收任务（与 Samples StartReceiveLoop 逻辑一致）
+            rt.ReceiveTask = Task.Run(async () =>
+            {
+                var buffer = new byte[64];
+                int errorCount = 0;
+                const int maxErrors = 10;
+
+                try
+                {
+                    while (!ct.IsCancellationRequested && errorCount < maxErrors && rt.IsOpen)
+                    {
+                        try
+                        {
+                            var status = Canlib.canReadWait(
+                                rt.Handle, out int id, buffer, out int dlc,
+                                out int flags, out long timestamp, 10);
+
+                            if (status == Canlib.canStatus.canOK)
+                            {
+                                errorCount = 0;
+
+                                // 解析标志位
+                                bool isTx = (flags & (int)Canlib.canMSG_TXACK) != 0;
+                                bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
+                                bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
+                                bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
+                                bool brs = (flags & (int)Canlib.canFDMSG_BRS) != 0;
+
+                                var data = new byte[dlc];
+                                Array.Copy(buffer, 0, data, 0, dlc);
+                                var model = new CanMessage(
+                                    timestampUs: timestamp,
+                                    channel: channel,
+                                    id: (uint)id,
+                                    data: data,
+                                    direction: isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
+                                    frameType: CanFrameType.STD,
+                                    isCanFd: isCanFd,
+                                    bitRateSwitch: brs);
+
+                                FireMessageReceived(model);
+                            }
+                            else if (status == Canlib.canStatus.canERR_NOMSG)
+                            {
+                                // 无消息，正常等待
+                                await Task.Delay(1, ct);
+                            }
+                            else
+                            {
+                                errorCount++;
+                                await Task.Delay(10, ct);
+                            }
+                        }
+                        catch (OperationCanceledException) { break; }
+                        catch (Exception ex)
+                        {
+                            if (!ct.IsCancellationRequested)
+                            {
+                                _log?.Debug($"[Kvaser] 接收异常 Ch{channel}: {ex.Message}");
+                                errorCount++;
+                                await Task.Delay(50, ct);
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { }
+
+                if (errorCount >= maxErrors)
+                    _log?.Warn($"[Kvaser] 通道 {channel} 接收错误过多，已停止");
+            }, ct);
+
+            return Task.CompletedTask;
+        }
+
+        protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (_channels.TryGetValue(channel, out rt))
+                    rt.Cts?.Cancel();
+            }
+            return Task.CompletedTask;
+        }
+
+        protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
+                    return TransmitResult.Fail("通道未连接");
+            }
+
+
+            // 标准帧与扩展帧互斥，通过 ID 范围选择（11 位 vs 29 位 ID）
+            int flags = message.Id > 0x7FF ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
+            if (message.IsCanFd)
+            {
+                flags |= Canlib.canFDMSG_FDF; // 启用 FD 格式
+                if (message.BitRateSwitch)
+                    flags |= Canlib.canFDMSG_BRS; // 启用比特率切换，表示该帧在数据段切换到更高的比特率
+            }
+
+            var result = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags);
+            }, ct);
+
+            if (result == Canlib.canStatus.canOK)
+                return TransmitResult.Ok();
+
+            if (result == Canlib.canStatus.canERR_TIMEOUT)
+            {
+                // 重试一次
+                result = await Task.Run(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags), ct);
+                return result == Canlib.canStatus.canOK
+                    ? TransmitResult.Ok()
+                    : TransmitResult.Fail($"发送超时, 错误码={result}");
+            }
+
+            return TransmitResult.Fail($"发送失败, 错误码={result}");
+        }
+
+        /// <summary>
+        /// 调用 Kvaser CANlib kvGetNumberOfChannels 原生 API 枚举实际设备。
+        /// DLL 缺失或调用失败时回退到默认 2 通道。
+        /// </summary>
+        protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
+        {
+            var status = Canlib.canGetNumberOfChannels(out int count);
+            if (status != Canlib.canStatus.canOK || count <= 0 || count > 64)
+                return Array.Empty<CanChannelInfo>();
+
+            var result = new List<CanChannelInfo>(count);
+            for (int i = 0; i < count; i++)
+            {
+                var info = new CanChannelInfo
+                {
+                    ChannelValue = i,
+                    ChannelName = $"Channel {i}"
+                };
+                try
+                {
+                    object name = "";
+                    object cardCh = 0;
+                    var s1 = Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_NAME, out name);
+                    var s2 = Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh);
+
+                    if (s1 == Canlib.canStatus.canOK && name != null)
+                        info.ChannelName = name.ToString() ?? $"Channel {i}";
+                    if (s2 == Canlib.canStatus.canOK && cardCh is int cv)
+                        info.ChannelValue = cv;
+                }
+                catch { }
+                result.Add(info);
+            }
+            return result;
+        }
+        public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
+        {
+            var list = new List<CanBaudrateInfo>();
+            if (!isCanFd)
+            {
+                list.Add(new(Canlib.canBITRATE_100K, "100K"));
+                list.Add(new(Canlib.canBITRATE_125K, "125K"));
+                list.Add(new(Canlib.canBITRATE_250K, "250K"));
+                list.Add(new(Canlib.canBITRATE_500K, "500K"));
+            }
+            else
+            {
+                list.Add(new(Canlib.canFD_BITRATE_1M_80P, "1M"));
+                list.Add(new(Canlib.canFD_BITRATE_2M_80P, "2M"));
+                list.Add(new(Canlib.canFD_BITRATE_4M_80P, "4M"));
+            }
+            return list;
+        }
+
+        public override void Dispose()
+        {
+            List<ChannelRuntime> runtimes;
+            lock (_channels)
+            {
+                runtimes = _channels.Values.ToList();
+                _channels.Clear();
+            }
+
+            foreach (var rt in runtimes)
+            {
+                try
+                {
+                    rt.Cts?.Cancel();
+                    Canlib.canBusOff(rt.Handle);
+                    Canlib.canClose(rt.Handle);
+                    rt.Cts?.Dispose();
+                }
+                catch { }
+            }
+
+            // 卸载 CANlib 库（引用计数模式）
+            UnloadCanLibrary();
+
+            base.Dispose();
+        }
+    }
+}
