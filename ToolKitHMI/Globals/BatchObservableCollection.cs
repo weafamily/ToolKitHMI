@@ -29,11 +29,9 @@ namespace ToolKitHMI.Globals
                 Items.Add(item);
             _suppressNotification = false;
 
-            // 批量添加完成后，一次性触发集合变更通知
-            var args = new NotifyCollectionChangedEventArgs(
-                NotifyCollectionChangedAction.Add,
-                list);
-            OnCollectionChanged(args);
+            // 批量添加完成后，使用 Reset 触发全量刷新通知，
+            // 避免 ListCollectionView 不支持范围 Add 操作导致的 NotSupportedException
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         }
 
         /// <summary>
