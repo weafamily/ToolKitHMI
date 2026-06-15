@@ -76,6 +76,8 @@ namespace ToolKitHMI.ViewModels
         private CanDirectionType _filteredDirection = CanDirectionType.Both;
         private const int MaxMessages = 10000;
         private const int BatchIntervalMs = 50;
+        private const int StaleTimeoutMs = 60000;
+        private DispatcherTimer? _staleCleanupTimer;
 
         #endregion
 
@@ -611,7 +613,8 @@ namespace ToolKitHMI.ViewModels
             _batchTimer.Tick += (_, _) => FlushMessages();
             _batchTimer.Start();
 
-
+            // 启动超时清除定时器（每 10 秒扫描，移除 1 分钟未更新的报文）
+            StartStaleCleanupTimer();
         }
 
         private void DetachMessageObserver()
@@ -620,6 +623,8 @@ namespace ToolKitHMI.ViewModels
 
             _batchTimer?.Stop();
             _batchTimer = null;
+
+            StopStaleCleanupTimer();
 
             _canManager.DetachObserver(_observer);
             _observer = null;
@@ -669,10 +674,16 @@ namespace ToolKitHMI.ViewModels
                                 existing.Count++;
                                 existing.RawData = model.RawData;
                                 existing.Timestamp = model.Timestamp;
+                                existing.Length = model.Length;
+                                existing.FrameTypeDisplay = model.FrameTypeDisplay;
+                                existing.FrameType = model.FrameType;
+                                existing.BrsDisplay = model.BrsDisplay;
+                                existing.LastUpdated = DateTime.Now;
                             }
                             else
                             {
                                 model.Count = 1;
+                                model.LastUpdated = DateTime.Now;
                                 _mergeDict[model.MergeKey] = model;
                                 toAdd.Add(model);
                             }
@@ -772,14 +783,10 @@ namespace ToolKitHMI.ViewModels
             return true;
         }
 
-        /// <summary>格式化硬件时间戳为 mm:ss.ffffff（微秒精度）</summary>
-        private static string FormatTimestamp(long timestampUs)
+        /// <summary>格式化时间戳为 HH:mm:ss.fff</summary>
+        private static string FormatTimestamp(DateTime dt)
         {
-            var totalSeconds = timestampUs / 1_000_000L;
-            var micros = (int)(timestampUs % 1_000_000L);
-            var minutes = totalSeconds / 60;
-            var secs = totalSeconds % 60;
-            return $"{(int)minutes}:{(int)secs:D2}.{(int)micros:D6}";
+            return dt.ToString("HH:mm:ss.fff");
         }
 
         /// <summary>格式化原始数据，超过 16 字节时每 16 字节一组换行显示</summary>
@@ -797,7 +804,7 @@ namespace ToolKitHMI.ViewModels
 
         private static CanMessageModel MapToViewModel(CanMessage message)
         {
-            var ts = FormatTimestamp(message.TimestampUs);
+            var ts = FormatTimestamp(DateTime.Now);
             var dataHex = FormatRawData(message.GetDataCopy());
             // 通过 ID 范围判断是否为扩展帧（11 位 vs 29 位 ID）
             var idStr = message.Id > 0x7FF
@@ -913,8 +920,15 @@ namespace ToolKitHMI.ViewModels
                     return;
                 }
 
+                // 通道未开启 FD 时，阻止发送 FD 帧，避免驱动层异常
+                if (!CanfdSupported && (frameType == CanFrameType.FD || isCanFd))
+                {
+                    _log.Warn("[CAN] 当前通道不支持 CAN FD，无法发送 FD 帧");
+                    return;
+                }
+
                 var message = new CanMessage(
-                    timestampUs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000,
+                    timestampUs: 0,
                     channel: channel,
                     id: id,
                     data: data,
@@ -926,7 +940,14 @@ namespace ToolKitHMI.ViewModels
                 var success = await _canManager.SendAsync(message);
 
                 if (success)
+                {
                     _log.Info($"[CAN] 发送成功 | ID=0x{message.Id:X} DataLength={message.DataLength}");
+
+                    // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
+                    var txModel = MapToViewModel(message);
+                    txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
+                    _messageQueue.Enqueue(txModel);
+                }
                 else
                     _log.Warn("[CAN] 发送失败");
             }
@@ -1062,6 +1083,70 @@ namespace ToolKitHMI.ViewModels
             _periodicTimer = null;
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             _log.Info("[CAN] 停止周期触发");
+        }
+
+        /// <summary>
+        /// 启动超时清除定时器：每 10 秒扫描一次，移除 1 分钟内未更新的报文。
+        /// </summary>
+        private void StartStaleCleanupTimer()
+        {
+            if (Application.Current == null || Application.Current.Dispatcher.HasShutdownStarted)
+                return;
+
+            if (_staleCleanupTimer != null) return;
+
+            _staleCleanupTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(10)
+            };
+            _staleCleanupTimer.Tick += (_, _) => CleanupStaleMessages();
+            _staleCleanupTimer.Start();
+        }
+
+        /// <summary>停止超时清除定时器</summary>
+        private void StopStaleCleanupTimer()
+        {
+            if (_staleCleanupTimer != null)
+            {
+                _staleCleanupTimer.Stop();
+                _staleCleanupTimer = null;
+            }
+        }
+
+        /// <summary>
+        /// 清除所有超过 <see cref="StaleTimeoutMs"/> 未更新的报文。
+        /// 由定时器每 10 秒触发一次。
+        /// </summary>
+        private void CleanupStaleMessages()
+        {
+            if (Messages.Count == 0) return;
+
+            var threshold = DateTime.Now.AddMilliseconds(-StaleTimeoutMs);
+
+            // 收集所有超时报文
+            var staleMessages = Messages.Where(m => m.LastUpdated < threshold).ToList();
+            if (staleMessages.Count == 0) return;
+
+            lock (_mergeLock)
+            {
+                foreach (var msg in staleMessages)
+                {
+                    if (msg.MergeKey != null)
+                        _mergeDict.TryRemove(msg.MergeKey, out _);
+                }
+            }
+
+            // 从 Messages 集合中移除
+            for (int i = Messages.Count - 1; i >= 0; i--)
+            {
+                if (Messages[i].LastUpdated < threshold)
+                    Messages.RemoveAt(i);
+            }
+
+            if (_messageView?.Filter == null)
+                FilterCount = Messages.Count;
+
+            _log.Info($"[CAN] 超时清除 {staleMessages.Count} 条报文");
         }
 
         /// <summary>

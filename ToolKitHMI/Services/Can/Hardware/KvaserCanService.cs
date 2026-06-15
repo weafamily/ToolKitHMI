@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
+using ToolKitHMI.Services.Can.Strategy;
 using ToolKitHMI.Models;
 using Kvaser.CanLib;
 using System.Linq;
@@ -39,6 +40,12 @@ namespace ToolKitHMI.Services.Can.Hardware
         public KvaserCanService(ILogService? log)
         {
             _log = log;
+
+            // 注册 CAN FD 策略（Kvaser 硬件支持 CAN FD）
+            var fdStrategy = new CanFdStrategy();
+            fdStrategy.TransmitImpl = OnTransmitAsync;
+            Strategies.Add(fdStrategy);
+
             // 加载 CANlib 库（引用计数模式，与 Samples 代码一致）
             LoadCanLibrary();
         }
