@@ -11,6 +11,8 @@ namespace ToolKitHMI.Services.Can.Abstractions
     /// CAN 服务管理器接口（门面模式）。
     /// 对外提供统一的 CAN 操作入口，隔离 ViewModel 与具体 Manager 实现的耦合。
     /// 支持单元测试 Mock。
+    /// 修复 P1：原接口暴露 Observer.CanMessageSubject 导致抽象层反向依赖 Observer 实现层。
+    /// 改用包装方法 AttachObserver/DetachObserver（已存在），移除 Subject 直接访问。
     /// </summary>
     public interface ICanServiceManager : IDisposable
     {
@@ -20,12 +22,10 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// <summary>当前服务是否可用</summary>
         bool IsAvailable { get; }
 
-        /// <summary>观察者主题，所有硬件实例的报文/状态变更均通过此主题分发</summary>
-        Observer.CanMessageSubject MessageSubject { get; }
-
         /// <summary>
         /// 运行时切换 CAN 硬件类型。
         /// 会先断开旧服务的所有连接，再激活新服务。
+        /// 修复 P1：内部使用 SemaphoreSlim 串行化，避免与 ConnectChannelAsync 之间的竞态。
         /// </summary>
         Task SwitchHardwareAsync(CanHardwareType newType, CancellationToken ct = default);
 
@@ -39,7 +39,15 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// 发送 CAN 报文（带队列缓冲和流控）。
         /// 高频调用时自动排队，避免硬件缓冲区溢出。
         /// </summary>
+        Task<bool> OpenTosunGuiAsync(CancellationToken ct = default);
         Task<bool> SendAsync(CanMessage message, CancellationToken ct = default);
+
+        /// <summary>
+        /// 从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。
+        /// 仅 TOSUN 驱动下生效；其他驱动直接返回 false。
+        /// 修复 P1：失败时通过此方法返回值通知 UI，CanChannels 保留过期数据的"静默失败"问题。
+        /// </summary>
+        RefreshTosunMappingsResult RefreshTosunMappings();
 
         /// <summary>获取当前服务支持的波特率列表</summary>
         IReadOnlyList<CanBaudrateInfo> GetBaudrates(bool isCanFd);
@@ -51,8 +59,8 @@ namespace ToolKitHMI.Services.Can.Abstractions
         int GetConnectedChannel();
 
         /// <summary>
-        /// 注册观察者到 Manager 统一主题。
-        /// 注意：观察者只注册到 Manager 层，避免双重通知。
+        /// 注册观察者到 Manager 层统一主题。
+        /// 修复 P1：消费方通过此方法接入，不再直接访问 Subject。
         /// </summary>
         void AttachObserver(ICanMessageObserver observer);
 

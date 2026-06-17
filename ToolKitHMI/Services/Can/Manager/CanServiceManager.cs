@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
 using ToolKitHMI.Models;
@@ -16,10 +17,12 @@ namespace ToolKitHMI.Services.Can.Manager
     /// 协调多个硬件服务实例的切换、事件转发、生命周期管理，
     /// 提供带队列缓冲和流控的可靠发送。
     /// 线程安全，支持运行时动态切换硬件类型。
+    /// 修复 P2-5：注入 ILogService，统一日志入口（替换 Debug.WriteLine）。
     /// </summary>
     public sealed class CanServiceManager : ICanServiceManager
     {
         private readonly CanServiceFactory _factory;
+        private readonly ILogService? _log; // 修复 P2-5：统一日志
         private readonly SemaphoreSlim _switchLock = new(1, 1);
         private readonly ReaderWriterLockSlim _serviceLock = new(LockRecursionPolicy.SupportsRecursion);
 
@@ -35,7 +38,7 @@ namespace ToolKitHMI.Services.Can.Manager
 
         private ICanService _currentService;
         private CanHardwareType _currentType;
-        private bool _disposed;
+        private int _disposed; // 修复 P2-2：0=未释放, 1=已释放，使用 Interlocked 保证可见性
 
         /// <summary>当前硬件类型</summary>
         public CanHardwareType CurrentHardwareType
@@ -46,7 +49,11 @@ namespace ToolKitHMI.Services.Can.Manager
         /// <summary>当前服务是否可用</summary>
         public bool IsAvailable
         {
-            get { _serviceLock.EnterReadLock(); try { return _currentService != null && !_currentService.IsDisposed; } finally { _serviceLock.ExitReadLock(); } }
+            get
+            {
+                if (Volatile.Read(ref _disposed) != 0) return false;
+                _serviceLock.EnterReadLock(); try { return _currentService != null && !_currentService.IsDisposed; } finally { _serviceLock.ExitReadLock(); }
+            }
         }
 
         /// <summary>当前服务已连接的通道编号列表。</summary>
@@ -65,14 +72,21 @@ namespace ToolKitHMI.Services.Can.Manager
         }
 
         /// <summary>观察者主题，所有硬件实例的报文/状态变更均通过此主题分发</summary>
-        public Observer.CanMessageSubject MessageSubject { get; } = new();
+        public Observer.CanMessageSubject MessageSubject { get; }
 
         /// <summary>发送队列当前积压数量（监控用）</summary>
         public int PendingSendCount => _sendChannel.Reader.Count;
 
-        public CanServiceManager(CanServiceFactory factory)
+        public CanServiceManager(CanServiceFactory factory) : this(factory, null) { }
+
+        /// <summary>支持注入日志服务（P2-5 修复）
+        /// 同时把 log 注入到内部 CanMessageSubject，让硬件层观察者异常走统一日志（修复 P2-7 增强）</summary>
+        public CanServiceManager(CanServiceFactory factory, ILogService? log)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _log = log;
+            // P2-7 增强：内部 Subject 也注入日志，硬件层 / 转发层异常统一归集
+            MessageSubject = new Observer.CanMessageSubject(log);
             _currentType = CanHardwareType.KVASER;
             _currentService = _factory.GetOrCreate(_currentType);
             RegisterForwarding();
@@ -125,14 +139,24 @@ namespace ToolKitHMI.Services.Can.Manager
 
         #region CAN 操作
 
-        /// <summary>连接指定通道并启动接收监听</summary>
+        /// <summary>
+        /// 连接指定通道并启动接收监听。
+        /// 修复 P1：与 SwitchHardwareAsync 共用 _switchLock 串行化，避免 (Switch 切完) 与 (Connect 用旧服务) 竞态。
+        /// </summary>
         public async Task<bool> ConnectChannelAsync(CanChannelConfig config, CancellationToken ct = default)
         {
             ThrowIfDisposed();
-            var svc = GetCurrentService(out _);
-            var ok = await svc.ConnectAsync(config, ct);
-            if (ok) await svc.StartReceiveAsync(config.ChannelNumber, ct);
-            return ok;
+
+            await _switchLock.WaitAsync(ct);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var svc = GetCurrentService(out _);
+                var ok = await svc.ConnectAsync(config, ct);
+                if (ok) await svc.StartReceiveAsync(config.ChannelNumber, ct);
+                return ok;
+            }
+            finally { _switchLock.Release(); }
         }
 
         /// <summary>断开指定通道</summary>
@@ -174,6 +198,58 @@ namespace ToolKitHMI.Services.Can.Manager
         }
 
         /// <summary>枚举当前硬件驱动可用的通道编号</summary>
+        /// <summary>
+        /// 把 TSCAN server 当前生效的"应用逻辑通道 → 物理硬件"映射读回来，
+        /// 覆盖 ProbeAvailableChannels 的"理论值"，保证 CanChannels 与 server 一致。
+        /// 修复 P1：返回值改为结构化 RefreshTosunMappingsResult，VM 端可区分成功/失败/驱动不支持。
+        /// </summary>
+        public RefreshTosunMappingsResult RefreshTosunMappings()
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is Hardware.TosunCanService tosun)
+                {
+                    // 日志由 TosunCanService 内部输出
+                    return tosun.RefreshChannelMappingsFromServer();
+                }
+                return RefreshTosunMappingsResult.NotSupported();
+            }
+            catch (Exception ex)
+            {
+                return RefreshTosunMappingsResult.Failed(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 弹出 TSMaster 主窗口 + 硬件配置 + 通道映射三窗口，
+        /// 并把 TSCAN server 里真实生效的"应用逻辑通道 → 物理硬件"映射读回来，
+        /// 覆盖 ProbeAvailableChannels 的"理论值"，保证 CanChannels 与 server 一致。
+        /// 修复 P1：RefreshTosunMappings 返回结构化结果，记录失败信息到日志。
+        /// </summary>
+        public async Task<bool> OpenTosunGuiAsync(CancellationToken ct = default)
+        {
+            var svc = GetCurrentService(out _);
+            if (svc is Hardware.TosunCanService tosun)
+            {
+                bool c = await tosun.OpenChannelMappingAsync();
+
+                // 弹窗后立刻反查 server 端真实映射
+                if (c)
+                {
+                    var r = RefreshTosunMappings();
+                    if (!r.IsSuccess)
+                    {
+                        // P2-5 修复：使用 ILogService 统一日志入口，VM 层再决定是否上报 UI
+                        _log?.Warn($"[TOSUN] OpenTosunGuiAsync 后刷新失败: {r.ErrorMessage}");
+                    }
+                }
+
+                return c;
+            }
+            return false;
+        }
+
         public IReadOnlyList<CanChannelInfo> GetAvailableChannels()
         {
             ThrowIfDisposed();
@@ -312,15 +388,28 @@ namespace ToolKitHMI.Services.Can.Manager
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-            // 关闭发送通道，通知生产者停止写入
-            _sendChannel.Writer.Complete();
+            // 修复 P0：原顺序 _sendChannel.Writer.Complete() 后 _sendLoopCts.Cancel() 同步等待 GetResult()，
+            // 若 Consumer 阻塞（如 ReadAllAsync 在等 ReadAsync），可能永久阻塞 Dispose。
+            // 正确顺序：先 Cancel 触发 Consumer 退出，再 Complete Writer，再带超时等待。
 
-            // 取消发送消费者循环
-            _sendLoopCts.Cancel();
-            try { _sendLoopTask.GetAwaiter().GetResult(); } catch { }
+            // 1) 先取消 Consumer 循环
+            try { _sendLoopCts.Cancel(); } catch { }
+
+            // 2) 关闭 Writer，Consumer 收到 EOF 也能退出
+            _sendChannel.Writer.TryComplete();
+
+            // 3) 带超时等待 Consumer 退出（避免永久阻塞）
+            try
+            {
+                if (_sendLoopTask != null && !_sendLoopTask.Wait(TimeSpan.FromSeconds(3)))
+                {
+                    // 超时则放弃等待，Consumer 会被进程结束自然终止
+                }
+            }
+            catch (Exception) { /* AggregateException 内部包含 OCE，吞掉 */ }
+
             _sendLoopCts.Dispose();
 
             // 释放流控信号量
@@ -334,7 +423,8 @@ namespace ToolKitHMI.Services.Can.Manager
 
         private void ThrowIfDisposed()
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(CanServiceManager));
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(CanServiceManager));
         }
 
         #endregion

@@ -1,77 +1,86 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
+using Prism.Ioc;
 using ToolKitHMI.Services.Can.Abstractions;
-using ToolKitHMI.Services.Can.Hardware;
 using ToolKitHMI.Services.Can.Common;
 
 namespace ToolKitHMI.Services.Can.Factory
 {
     /// <summary>
-    /// CAN 服务工厂（工厂模式 + 实例缓存）。
+    /// CAN 服务工厂（工厂模式 + 实例缓存 + DI 集成）。
     /// 维护硬件类型到 ICanService 的注册映射与已创建实例缓存。
     /// 线程安全。
-    /// 
+    ///
     /// <b>依赖倒置</b>：不在构造函数中硬编码具体硬件类型，
     /// 而是由组合根（App.xaml.cs）在容器配置阶段调用 Register 完成注册。
+    /// 注册时传入服务类型，工厂通过 <see cref="IContainerProvider"/> 让容器
+    /// 自动解析构造函数依赖（IConfiguration、ILogService 等），
+    /// 避免在工厂内部用 <c>new</c> 绕过 DI 容器。
     /// </summary>
     public sealed class CanServiceFactory : ICanServiceFactory
     {
         private readonly ConcurrentDictionary<CanHardwareType, ICanService> _cache = new();
         private readonly ConcurrentDictionary<CanHardwareType, Func<ICanService>> _registrations = new();
+        private readonly IContainerProvider _container;
         private readonly object _lock = new();
         private bool _disposed;
 
         /// <summary>
-        /// 无参构造。注册映射由外部容器配置阶段负责。
-        /// 如需内置默认值，可调用 <c>RegisterDefaults()</c>。
+        /// 构造时注入 Prism 容器。所有注册的硬件服务在首次创建时，
+        /// 都通过 <paramref name="container"/> 解析，依赖会自动注入。
         /// </summary>
-        public CanServiceFactory() { }
-
-        /// <summary>注册默认内置硬件类型（Kvaser + TOSUN）。</summary>
-        public void RegisterDefaults()
+        /// <param name="container">Prism 容器（IUnityContainer 的封装）</param>
+        public CanServiceFactory(IContainerProvider container)
         {
-            Register<KvaserCanService>(CanHardwareType.KVASER);
-            Register<TosunCanService>(CanHardwareType.TOSUN);
+            _container = container ?? throw new ArgumentNullException(nameof(container));
         }
 
         /// <summary>
-        /// 注册硬件类型与服务实现的映射（无参构造函数版本）。
-        /// 若该类型已有缓存实例，会先释放旧实例再注册新映射。
+        /// 注册硬件类型与服务实现类型的映射。
+        /// 首次创建实例时，工厂通过 DI 容器解析该类型（构造函数依赖会自动注入）。
+        /// 推荐方式：组合根中注册 <c>factory.Register&lt;TosunCanService&gt;(CanHardwareType.TOSUN)</c>。
         /// </summary>
         public void Register<TServiceImpl>(CanHardwareType hardwareType)
-            where TServiceImpl : ICanService, new()
+            where TServiceImpl : ICanService
         {
+            Register(hardwareType, typeof(TServiceImpl));
+        }
+
+        /// <summary>
+        /// 注册硬件类型与服务实现类型的映射（非泛型版本）。
+        /// 首次创建实例时，工厂通过 DI 容器解析该类型。
+        /// </summary>
+        public void Register(CanHardwareType hardwareType, Type serviceImplType)
+        {
+            if (serviceImplType == null) throw new ArgumentNullException(nameof(serviceImplType));
+            if (!typeof(ICanService).IsAssignableFrom(serviceImplType))
+                throw new ArgumentException($"{serviceImplType.Name} 必须实现 ICanService", nameof(serviceImplType));
+
             lock (_lock)
             {
-                if (_cache.TryRemove(hardwareType, out var oldService))
-                {
-                    try { oldService.Dispose(); } catch { }
-                }
-                _registrations[hardwareType] = () => new TServiceImpl();
+                InvalidateCacheFor(hardwareType);
+                _registrations[hardwareType] = () => (ICanService)_container.Resolve(serviceImplType);
             }
         }
 
         /// <summary>
-        /// 注册自定义工厂方法（适用于构造函数需要参数的场景）。
-        /// 推荐方式：在 App.xaml.cs 组合根中通过 DI 容器解析委托注册。
+        /// 注册自定义工厂方法（适用于需要特殊构造参数或生命周期的场景）。
+        /// 多数情况下推荐使用 <see cref="Register{TServiceImpl}(CanHardwareType)"/>，
+        /// 让 DI 容器处理依赖注入。
         /// </summary>
         public void Register(CanHardwareType hardwareType, Func<ICanService> factoryMethod)
         {
             if (factoryMethod == null) throw new ArgumentNullException(nameof(factoryMethod));
             lock (_lock)
             {
-                if (_cache.TryRemove(hardwareType, out var oldService))
-                {
-                    try { oldService.Dispose(); } catch { }
-                }
+                InvalidateCacheFor(hardwareType);
                 _registrations[hardwareType] = factoryMethod;
             }
         }
 
         /// <summary>
         /// 获取或创建指定硬件类型的 CAN 服务实例。
-        /// 首次调用时创建并缓存，后续返回缓存实例。
+        /// 首次调用时通过 DI 容器解析并缓存，后续返回缓存实例。
         /// </summary>
         public ICanService GetOrCreate(CanHardwareType hardwareType)
         {
@@ -79,7 +88,7 @@ namespace ToolKitHMI.Services.Can.Factory
             return _cache.GetOrAdd(hardwareType, type =>
             {
                 if (!_registrations.TryGetValue(type, out var factory))
-                    throw new ArgumentException($"不支持的硬件类型: {type}");
+                    throw new ArgumentException($"不支持的硬件类型: {type}（请先在组合根中调用 factory.Register 注册）");
                 return factory();
             });
         }
@@ -124,6 +133,15 @@ namespace ToolKitHMI.Services.Can.Factory
             }
             _cache.Clear();
             _registrations.Clear();
+        }
+
+        /// <summary>释放该硬件类型的缓存实例（重新注册前调用）</summary>
+        private void InvalidateCacheFor(CanHardwareType hardwareType)
+        {
+            if (_cache.TryRemove(hardwareType, out var oldService))
+            {
+                try { oldService.Dispose(); } catch { }
+            }
         }
 
         private void ThrowIfDisposed()

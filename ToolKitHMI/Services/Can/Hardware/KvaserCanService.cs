@@ -19,6 +19,15 @@ namespace ToolKitHMI.Services.Can.Hardware
     {
         public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
+        // ── 接收循环配置（P2-4：魔法数字提取为常量） ──
+        private const int ReceiveBufferSize = 64;       // CAN FD 最大单帧字节数
+        private const int MaxReceiveErrors = 10;        // 连续错误上限
+        private const int NoMsgBackoffMs = 1;           // 无消息回退延时
+        private const int ErrorBackoffMs = 10;          // 错误回退延时
+        private const int RetryBackoffMs = 50;          // 异常回退延时
+        private const int DisconnectTimeoutMs = 3000;   // 断开时等待接收任务退出的超时
+        private const int MaxChannelCount = 64;         // 通道数上限（防御性）
+
         // 通道运行时信息
         private class ChannelRuntime
         {
@@ -37,14 +46,12 @@ namespace ToolKitHMI.Services.Can.Hardware
 
         public KvaserCanService() : this(null) { }
 
-        public KvaserCanService(ILogService? log)
+        public KvaserCanService(ILogService? log) : base(log)
         {
             _log = log;
 
-            // 注册 CAN FD 策略（Kvaser 硬件支持 CAN FD）
-            var fdStrategy = new CanFdStrategy();
-            fdStrategy.TransmitImpl = OnTransmitAsync;
-            Strategies.Add(fdStrategy);
+            // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
+            RegisterFdStrategy();
 
             // 加载 CANlib 库（引用计数模式，与 Samples 代码一致）
             LoadCanLibrary();
@@ -161,7 +168,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             {
                 try
                 {
-                    var timeout = Task.Delay(3000, ct);
+                    var timeout = Task.Delay(DisconnectTimeoutMs, ct);
                     var completed = await Task.WhenAny(rt.ReceiveTask, timeout);
                     if (completed == timeout)
                         _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
@@ -196,13 +203,12 @@ namespace ToolKitHMI.Services.Can.Hardware
             // 启动后台接收任务（与 Samples StartReceiveLoop 逻辑一致）
             rt.ReceiveTask = Task.Run(async () =>
             {
-                var buffer = new byte[64];
+                var buffer = new byte[ReceiveBufferSize];
                 int errorCount = 0;
-                const int maxErrors = 10;
 
                 try
                 {
-                    while (!ct.IsCancellationRequested && errorCount < maxErrors && rt.IsOpen)
+                    while (!ct.IsCancellationRequested && errorCount < MaxReceiveErrors && rt.IsOpen)
                     {
                         try
                         {
@@ -238,12 +244,12 @@ namespace ToolKitHMI.Services.Can.Hardware
                             else if (status == Canlib.canStatus.canERR_NOMSG)
                             {
                                 // 无消息，正常等待
-                                await Task.Delay(1, ct);
+                                await Task.Delay(NoMsgBackoffMs, ct);
                             }
                             else
                             {
                                 errorCount++;
-                                await Task.Delay(10, ct);
+                                await Task.Delay(ErrorBackoffMs, ct);
                             }
                         }
                         catch (OperationCanceledException) { break; }
@@ -253,14 +259,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                             {
                                 _log?.Debug($"[Kvaser] 接收异常 Ch{channel}: {ex.Message}");
                                 errorCount++;
-                                await Task.Delay(50, ct);
+                                await Task.Delay(RetryBackoffMs, ct);
                             }
                         }
                     }
                 }
                 catch (OperationCanceledException) { }
 
-                if (errorCount >= maxErrors)
+                if (errorCount >= MaxReceiveErrors)
                     _log?.Warn($"[Kvaser] 通道 {channel} 接收错误过多，已停止");
             }, ct);
 
@@ -325,7 +331,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
         {
             var status = Canlib.canGetNumberOfChannels(out int count);
-            if (status != Canlib.canStatus.canOK || count <= 0 || count > 64)
+            if (status != Canlib.canStatus.canOK || count <= 0 || count > MaxChannelCount)
                 return Array.Empty<CanChannelInfo>();
 
             var result = new List<CanChannelInfo>(count);

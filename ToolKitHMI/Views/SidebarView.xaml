@@ -23,8 +23,7 @@
         <SolidColorBrush x:Key="SidebarIndicator" Color="#6C63FF" />
         <SolidColorBrush x:Key="SidebarDivider" Color="#DDE0E8" />
 
-        <!--  字体图标资源  -->
-        <FontFamily x:Key="IconFont">Segoe MDL2 Assets</FontFamily>
+        <!--  字体图标资源（已提升到 App.xaml 全局，此处省略避免重复 key）  -->
 
         <!--  图标按钮样式（无边框，圆形悬停）  -->
         <Style x:Key="IconButtonStyle" TargetType="Button">

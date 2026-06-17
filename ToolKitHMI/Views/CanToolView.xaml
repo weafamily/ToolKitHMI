@@ -60,6 +60,109 @@
             </Setter>
         </Style>
 
+        <!--  工具栏操作按钮样式 — 主色蓝（OpenTMaster / RefreshTosunMappings 共用）
+              风格与 ToolbarToggleButton 选中色 (#0078D4) 协调，按交互状态分级：
+              Normal   = #0078D4（实色，醒目但与界面冷色调一致）
+              Hover    = #006CBD（更深一档，提升感）
+              Pressed  = #005A9E（最深一档，下沉感）
+              Disabled = #B0BEC5（冷灰，不影响整体调性）
+              圆角 4 与下拉框/ToggleButton 视觉风格统一。  -->
+        <Style x:Key="ToolbarActionButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Background" Value="#0078D4" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="BtnBorder"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <!--  悬停：颜色加深  -->
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="#006CBD" />
+                            </Trigger>
+                            <!--  按下：颜色最深  -->
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="#005A9E" />
+                            </Trigger>
+                            <!--  禁用：冷灰  -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="#B0BEC5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!--  工具栏图标按钮样式（仅图标的小方按钮 — 给 🔄 用）
+              默认浅灰（#F0F2F5）与 ComboBox 下拉框底色接近，悬停时变蓝边白底，点按时变蓝实色，
+              三个状态都清晰可辨，与 ToolbarActionButton 风格一致。  -->
+        <!--  工具栏图标按钮样式 — 同蓝主副色（Refresh 用，与 Open 按钮共享 #0078D4 色相，靠实色 vs 描边区分）  -->
+        <Style x:Key="ToolbarIconButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Background" Value="#F0F6FF" />
+            <Setter Property="Foreground" Value="#0078D4" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="#0078D4" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="BtnBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <!--  悬停：浅蓝填充 + 主蓝边框  -->
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="#E0EFFE" />
+                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#006CBD" />
+                                <Setter Property="Foreground" Value="#006CBD" />
+                            </Trigger>
+                            <!--  按下：主蓝实色 + 白字  -->
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="#47B0F0" />
+                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#47B0F0" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                            <!--  禁用：灰  -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="#F5F7FA" />
+                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#DDE0E8" />
+                                <Setter Property="Foreground" Value="#B0BEC5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!--  工具栏标签+控件组合样式  -->
         <Style x:Key="ToolbarGroupStyle" TargetType="StackPanel">
             <Setter Property="Orientation" Value="Horizontal" />
@@ -411,6 +514,39 @@
                     SelectedItem="{Binding SelectedDriverType}"
                     Style="{StaticResource MaterialComboBoxStyle}"
                     Tag="DriverType" />
+
+                <!--  TOSUN TSMaster GUI 按钮（仅 TOSUN 驱动时可见）
+                      样式：ToolbarActionButtonStyle（主色蓝实色，hover 加深 + 阴影增强，pressed 下沉，disabled 冷灰）  -->
+                <Button
+                    Grid.Column="2"
+                    Margin="8,0,0,0"
+                    Command="{Binding OpenTMasterCommand}"
+                    Style="{StaticResource ToolbarActionButtonStyle}"
+                    ToolTip="打开 TSMaster 主窗口 + 硬件配置 + 通道映射"
+                    Visibility="{Binding IsTosunSelected, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}">
+                    <TextBlock
+                        Text="TSMaster"
+                        FontSize="12"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+                </Button>
+
+                <!--  刷新真实通道映射（仅 TOSUN 驱动时可见，不弹窗）
+                      样式：ToolbarIconButtonStyle（与 Open 共享 #0078D4 主蓝相，靠 Subtle 描边风格区分层级）  -->
+                <Button
+                    Grid.Column="2"
+                    Margin="126,0,0,0"
+                    HorizontalAlignment="Left"
+                    Command="{Binding RefreshTosunMappingsCommand}"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    ToolTip="从 TSCAN server 重新读取真实通道映射（用户在 Channel Mapping 窗口保存后使用）"
+                    Visibility="{Binding IsTosunSelected, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}">
+                    <!--  MDL2 字体刷新图标（与侧边栏导航同字体 #E72C = Refresh）  -->
+                    <TextBlock
+                        FontFamily="{StaticResource IconFont}"
+                        FontSize="14"
+                        Text="&#xE72C;" />
+                </Button>
 
                 <!--  CAN 通道  -->
                 <ComboBox
