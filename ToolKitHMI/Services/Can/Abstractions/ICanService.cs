@@ -84,5 +84,13 @@ namespace ToolKitHMI.Services.Can.Abstractions
 
         /// <summary>获取当前服务支持的可用波特率列表。</summary>
         IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd);
+
+        /// <summary>
+        /// 获取指定通道的 CAN 总线负载率。
+        /// </summary>
+        /// <param name="channel">通道编号</param>
+        /// <param name="cancellationToken">取消令牌</param>
+        /// <returns>总线负载率（0.0 ~ 100.0），-1 表示不支持或无法获取</returns>
+        Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default);
     }
 }

@@ -1,99 +1,200 @@
-# CAN 通信架构设计方案分析与优化建议
+# CAN 通信驱动软件设计架构分析报告
 
-## 一、架构总览
-
-### 1.1 目录结构
-
-```
-Services/Can/
-├── Abstractions/              ← 接口抽象层
-│   ├── ICanService.cs         ← 硬件服务核心接口
-│   ├── ICanServiceFactory.cs  ← 硬件工厂接口
-│   ├── ICanMessageObserver.cs ← 观察者接口
-│   └── ITransmissionStrategy.cs ← 发送策略接口 + TransmitResult
-│
-├── Common/                    ← 公共数据模型与枚举
-│   ├── CanMessage.cs          ← 报文模型（不可变）
-│   ├── CanChannelConfig.cs    ← 通道配置（原型模式）
-│   ├── ChannelStatusInfo.cs   ← 通道状态信息
-│   ├── CanServiceException.cs ← 自定义异常
-│   ├── CanBaudrateInfo.cs     ← 波特率信息
-│   ├── CanHardwareType.cs     ← 硬件类型枚举
-│   ├── CanFrameType.cs        ← 帧类型枚举 (STD/FD)
-│   ├── CanDirectionType.cs    ← 方向枚举 (Rx/Tx/Both)
-│   └── TriggerMode.cs         ← 发送触发方式枚举
-│
-├── Strategy/                  ← 策略层（策略模式）
-│   ├── NormalCanStrategy.cs   ← 标准 CAN 发送（≤8字节）
-│   └── CanFdStrategy.cs       ← CAN FD 发送（≤64字节，BRS）
-│
-├── Hardware/                  ← 硬件适配层（模板方法模式）
-│   ├── HardwareServiceBase.cs ← 抽象基类（公共流程）
-│   ├── KvaserCanService.cs    ← Kvaser CANlib 实现
-│   └── TosunCanService.cs     ← TOSUN TSMaster 实现
-│
-├── Observer/                  ← 观察者层（观察者模式）
-│   ├── CanMessageSubject.cs   ← 消息主题（Subject）
-│   └── ObserverExtensions.cs  ← 观察者工厂方法
-│
-├── Factory/                   ← 工厂层（工厂模式）
-│   └── CanServiceFactory.cs   ← 硬件服务工厂 + 实例缓存
-│
-└── Manager/                   ← 管理协调层（门面模式）
-    └── CanServiceManager.cs   ← 统一入口，硬件切换，事件转发
-```
-
-### 1.2 分层架构图
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Presentation Layer                    │
-│  CanToolViewModel / LinToolViewModel                    │
-└───────────────────────┬─────────────────────────────────┘
-                        │ 依赖
-┌───────────────────────▼─────────────────────────────────┐
-│                  Manager Layer (门面)                     │
-│  CanServiceManager                                      │
-│  · 硬件切换 · 事件转发 · 生命周期管理                      │
-└───────┬───────────────────────┬─────────────────────────┘
-        │                       │
-┌───────▼──────────┐   ┌───────▼──────────────────────────┐
-│  Factory Layer   │   │  Observer Layer                   │
-│ CanServiceFactory│   │ CanMessageSubject                 │
-│ · 创建/缓存实例   │   │ · 消息/状态分发                     │
-└───────┬──────────┘   └───────────────────────────────────┘
-        │
-┌───────▼──────────────────────────────────────────────────┐
-│                   Strategy Layer                          │
-│  ITransmissionStrategy                                    │
-│  ├── NormalCanStrategy (CAN 2.0)                          │
-│  └── CanFdStrategy     (CAN FD)                           │
-└───────────────────┬──────────────────────────────────────┘
-                    │
-┌───────────────────▼──────────────────────────────────────┐
-│                  Hardware Layer                            │
-│  HardwareServiceBase (Template Method)                    │
-│  ├── KvaserCanService  (Kvaser CANlib)                    │
-│  └── TosunCanService   (TSMaster API)                     │
-└──────────────────────────────────────────────────────────┘
-```
-
-### 1.3 设计模式应用
-
-| 模式 | 应用类 | 说明 |
-|------|--------|------|
-| **策略模式** | `NormalCanStrategy` / `CanFdStrategy` | 不同帧类型的发送逻辑封装为独立策略，`HardwareServiceBase` 根据 `CanMessage.IsCanFd` 动态选择 |
-| **模板方法模式** | `HardwareServiceBase` | 定义连接/断开/发送/接收的标准流程（`ConnectAsync` → `ConnectHardwareAsync`），子类实现硬件差异步骤 |
-| **工厂模式** | `CanServiceFactory` | 根据 `CanHardwareType` 枚举创建对应 `ICanService` 实现，内置实例缓存（单例复用） |
-| **观察者模式** | `CanMessageSubject` + `ICanMessageObserver` | 解耦报文接收源和消费方；`HardwareServiceBase` 发布消息，ViewModel 订阅更新 UI |
-| **门面模式** | `CanServiceManager` | 对外提供统一 API，内部协调 Factory、Hardware、Observer 的协作 |
-| **原型模式** | `CanChannelConfig` | 实现 `ICloneable` + `WithChannel()`/`WithBaudrate()` 不可变修改方法 |
+> 生成日期：2026-06-17  
+> 分析范围：`Services/Can/` 全部模块  
+> 包含：架构设计、层级调用关系、边界检查、异常分析、资源泄露、线程安全、资源竞争、DI 依赖注入检查
 
 ---
 
-## 二、类职责与继承关系
+## 一、架构总览
 
-### 2.1 类继承关系图
+### 1.1 目录与模块结构
+
+```
+Services/Can/
+├── Abstractions/                    ← 接口抽象层（5 个接口 + 1 个值类型）
+│   ├── ICanService.cs               ← 硬件服务核心接口（连接/断开/收发/观察者/查询/总线负载率）
+│   ├── ICanServiceFactory.cs        ← 硬件工厂接口（GetOrCreate/Register）
+│   ├── ICanServiceManager.cs        ← 管理器门面接口（统一入口/硬件切换/事件转发）
+│   ├── ICanMessageObserver.cs       ← 观察者接口（OnMessageReceived/OnChannelStatusChanged）
+│   └── ITransmissionStrategy.cs     ← 发送策略接口 + TransmitResult 值类型
+│
+├── Common/                          ← 公共数据模型与枚举（8 个类型）
+│   ├── CanMessage.cs                ← 报文模型（不可变，防御性拷贝）
+│   ├── CanChannelConfig.cs          ← 通道配置（不可变，原型模式 ICloneable）
+│   ├── ChannelStatusInfo.cs         ← 通道状态信息（不可变，IEquatable）
+│   ├── CanServiceException.cs       ← 自定义异常（ErrorCode + HardwareType）
+│   ├── CanBaudrateInfo.cs           ← 波特率信息
+│   ├── CanHardwareType.cs           ← 硬件类型枚举：KVASER / TOSUN
+│   ├── CanFrameType.cs              ← 帧类型枚举：STD / FD
+│   ├── CanDirectionType.cs          ← 方向枚举：Rx / Tx / Both
+│   ├── TriggerMode.cs               ← 触发模式枚举：Cycle / Manual
+│   └── RefreshTosunMappingsResult.cs ← TOSUN 映射刷新结果（值类型）
+│
+├── Strategy/                        ← 策略层（策略模式，2 个策略 + 1 个接口）
+│   ├── ICanTransmitter.cs           ← 底层发送能力接口（硬件实现 → 策略注入）
+│   ├── NormalCanStrategy.cs         ← 标准 CAN 发送（≤8 字节，≤1Mbps）
+│   └── CanFdStrategy.cs             ← CAN FD 发送（≤64 字节，BRS 比特率切换）
+│
+├── Hardware/                        ← 硬件适配层（模板方法模式，1 基类 + 2 实现）
+│   ├── HardwareServiceBase.cs       ← 抽象基类（公共流程 + 线程安全 + 生命周期）
+│   ├── KvaserCanService.cs          ← Kvaser CANlib 实现
+│   └── TosunCanService.cs           ← TOSUN TSMaster 实现
+│
+├── Observer/                        ← 观察者层（观察者模式）
+│   ├── CanMessageSubject.cs         ← 消息主题（Subject，线程安全）
+│   └── ObserverExtensions.cs        ← 匿名观察者工厂方法
+│
+├── Factory/                         ← 工厂层（工厂模式 + DI 集成）
+│   └── CanServiceFactory.cs         ← 硬件服务工厂 + 实例缓存（ConcurrentDictionary）
+│
+└── Manager/                         ← 管理协调层（门面模式）
+    └── CanServiceManager.cs         ← 统一入口，硬件切换，事件转发，发送队列
+```
+
+### 1.2 分层架构与层级调用关系
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│                    Presentation Layer (ViewModels)                        │
+│  CanToolViewModel / LinToolViewModel / MainWindowViewModel               │
+│  ● 依赖 ICanServiceManager + ILogService                                 │
+│  ● 通过 AttachObserver 注册回调接收报文/状态变更                          │
+│  ● 通过 SendAsync 入队发送报文（后台限流消费）                             │
+└───────────────────────────────┬──────────────────────────────────────────┘
+                                │ 依赖 ICanServiceManager
+┌───────────────────────────────▼──────────────────────────────────────────┐
+│                    Manager Layer (门面模式)                                │
+│  CanServiceManager : ICanServiceManager                                  │
+│  ● 硬件切换：SwitchHardwareAsync() → 清理旧 forwarder → 断开 → 激活新服务  │
+│  ● 发送队列：Channel<SendEntry>(1000) + SemaphoreSlim(10) 流控           │
+│  ● 事件转发：_internalForwarder 单路转发硬件→Manager Subject              │
+│  ● 生命周期：Dispose 顺序 Cancel→Complete→Wait(3s timeout)                │
+│  ● 依赖：CanServiceFactory + ILogService                                  │
+└───────┬───────────────────────────────┬──────────────────────────────────┘
+        │ 持有 CanServiceFactory        │ 持有 MessageSubject (Observer)
+        │                               │
+┌───────▼──────────────┐   ┌───────────▼──────────────────────────────────┐
+│  Factory Layer        │   │  Observer Layer                               │
+│ CanServiceFactory     │   │ CanMessageSubject                             │
+│ : ICanServiceFactory  │   │ ● ConcurrentDictionary<ObserverId, Observer>   │
+│ ● ConcurrentDictionary│   │ ● NotifyMessageReceived → ThreadPool 异步投递 │
+│   <Type, Func<ICanSvc>>│  │ ● NotifyChannelStatus → ThreadPool 异步投递    │
+│ ● 通过 IContainerProvider│ │ ● 单个观察者异常不影响其他观察者               │
+│   解析 DI 注册类型      │   │ ● _disposed 用 Interlocked 保证可见性         │
+│ ● _cache 实例缓存       │   └──────────────────────────────────────────────┘
+│ ● Register<T>() 注册    │
+│ ● GetOrCreate() 创建/缓存│
+└───────┬──────────────┘
+        │ 创建 ICanService 实例
+┌───────▼──────────────────────────────────────────────────────────────────┐
+│                    Strategy Layer (策略模式)                               │
+│  ITransmissionStrategy                                                    │
+│  ├── NormalCanStrategy (StrategyName="NormalCAN", SupportsCanFd=false)     │
+│  │   ● 数据长度 ≤8 字节校验                                                │
+│  │   ● 波特率 ≤1Mbps 校验                                                  │
+│  └── CanFdStrategy     (StrategyName="CANFD",    SupportsCanFd=true)      │
+│      ● 数据长度 ≤64 字节校验                                               │
+│      ● 需要 IsCanFdEnabled=true + FdBaudrate>0                             │
+│                                                                           │
+│  ICanTransmitter（硬件实现接口，构造函数注入）                                │
+│  ● HardwareServiceBase 实现 ICanTransmitter，注入到 Strategy               │
+│  ● 发送前二次校验通道连接状态（TOCTOU 防护）                                  │
+└───────────────────────────────┬──────────────────────────────────────────┘
+                                │ 策略调用 ICanTransmitter.TransmitAsync
+┌───────────────────────────────▼──────────────────────────────────────────┐
+│                    Hardware Layer (模板方法模式)                            │
+│  HardwareServiceBase (abstract) : ICanService, ICanTransmitter            │
+│  ● 连接/断开模板：ConnectAsync → _connectLock(SemaphoreSlim)              │
+│    → ConnectHardwareAsync(abstract)                                       │
+│  ● 发送模板：TransmitAsync → SelectStrategy → Strategy.TransmitAsync      │
+│  ● 观察者管理：AttachObserver/DetachObserver → MessageSubject             │
+│  ● _connectedChannels: ConcurrentBag<int>（仅存在性检查）                   │
+│  ● _disposed: int + Interlocked（内存可见性保证）                           │
+│                                                                           │
+│  KvaserCanService : HardwareServiceBase                               │
+│  │   ● 调用 Kvaser.CanLib.Canlib API                                     │
+│  │   ● 引用计数管理 canlib32.dll 加载/卸载                                  │
+│  │   ● 后台接收线程：canReadWait → 解析标志位 → FireMessageReceived        │
+│  │   ● 异常处理：连续错误 10 次自动停止接收                                  │
+│  │   ● 总线负载率：调用官方 canRequestBusStatistics/canGetBusStatistics API    │
+│  │                                                                        │
+│  └── TosunCanService : HardwareServiceBase                                │
+│      ● 调用 TSMaster.TsMasterApi (Interop.TSMasterAPI.dll)                │
+│      ● 引用计数管理 TSMaster 库初始化/反初始化                               │
+│      ● 通道映射：GetCurrentChannelMappings() 从 TSCAN server 读取真实映射    │
+│      ● 注册表修复：cctor 触发前写入 HKCU\Software\TOSUN\TSMaster\bin64     │
+│      ● 位宽匹配：自动检测 DLL 与进程的 x86/x64 匹配                          │
+│      ● 总线负载率：通过 TSMaster 系统变量 StatisticsCAN{ch}.BusLoad 读取    │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+### 1.3 调用时序 — 典型连接与发送流程
+
+```
+┌──────────┐   ┌───────────────┐   ┌──────────────┐   ┌────────────────┐
+│ViewModel │   │CanServiceMgr │   │HardwareBase  │   │Kvaser/Tosun    │
+└────┬─────┘   └──────┬───────┘   └──────┬───────┘   └───────┬────────┘
+     │                 │                  │                    │
+     │ ConnectChannelAsync(config)        │                    │
+     │────────────────►│                  │                    │
+     │                 │ _switchLock.Wait │                    │
+     │                 │──────────────┐   │                    │
+     │                 │              │   │                    │
+     │                 │◄─────────────┘   │                    │
+     │                 │ ConnectAsync()   │                    │
+     │                 │─────────────────►│                    │
+     │                 │                  │ _connectLock.Wait │
+     │                 │                  │───────────────────►│
+     │                 │                  │  ConnectHardware   │
+     │                 │                  │  _async(config)    │
+     │                 │                  │───────────────────►│
+     │                 │                  │◄───────────────────│
+     │                 │                  │ _connectedChannels │
+     │                 │                  │ .Add(ch)           │
+     │                 │                  │ NotifyChannelStatus│
+     │                 │◄─────────────────│                    │
+     │                 │ StartReceiveAsync│                    │
+     │                 │─────────────────►│                    │
+     │                 │                  │ StartReceiveHw     │
+     │                 │                  │───────────────────►│
+     │                 │                  │  后台接收线程启动    │
+     │◄────────────────│                  │                    │
+     │                 │                  │                    │
+     │ SendAsync(msg)  │                  │                    │
+     │────────────────►│                  │                    │
+     │                 │ _sendChannel     │                    │
+     │                 │ .Writer.TryWrite │                    │
+     │                 │ ─────────────────│                    │
+     │                 │ 后台消费者:       │                    │
+     │                 │ _sendRateLimit   │                    │
+     │                 │ .WaitAsync       │                    │
+     │                 │ TransmitAsync()  │                    │
+     │                 │─────────────────►│                    │
+     │                 │                  │ SelectStrategy()   │
+     │                 │                  │ Strategy.Transmit  │
+     │                 │                  │ → ICanTransmitter  │
+     │                 │                  │ .TransmitAsync     │
+     │                 │                  │ → OnTransmitAsync  │
+     │                 │                  │───────────────────►│
+     │                 │◄─────────────────│◄───────────────────│
+     │ .Tcs.TrySetResult│                  │                    │
+     │◄────────────────│                  │                    │
+```
+
+### 1.4 设计模式应用汇总
+
+| 模式 | 应用类 | 说明 |
+|------|--------|------|
+| **策略模式** | `NormalCanStrategy` / `CanFdStrategy` | 不同帧类型发送逻辑封装为独立策略，`HardwareServiceBase.SelectStrategy()` 根据 `IsCanFd` 动态选择 |
+| **模板方法模式** | `HardwareServiceBase` | 定义连接/断开/发送/接收标准流程，子类实现 6 个 `abstract` 硬件差异方法 |
+| **工厂模式** | `CanServiceFactory` | 根据 `CanHardwareType` 创建 `ICanService`，`ConcurrentDictionary` 缓存单例，`IContainerProvider` DI 解析 |
+| **观察者模式** | `CanMessageSubject` + `ICanMessageObserver` | 解耦报文接收源和消费方，`ThreadPool` 异步通知，单个观察者异常隔离 |
+| **门面模式** | `CanServiceManager` | 对外暴露统一 API，内部协调 Factory/Hardware/Observer/Strategy |
+| **原型模式** | `CanChannelConfig` | `ICloneable` + `WithChannel()`/`WithBaudrate()` 不可变链式修改 |
+
+---
+### 1.5 类继承与接口实现关系
 
 ```
                     IDisposable
@@ -103,333 +204,326 @@ Services/Can/
   ICanService     ICanServiceFactory  ICanServiceManager
         │                │                  │
   HardwareServiceBase  CanServiceFactory  CanServiceManager
-   (abstract)
+   (abstract)              (sealed)          (sealed)
         │
    ┌────┴────┐
    │         │
 KvaserCan  TosunCan
 Service    Service
+(sealed)   (sealed)
 
 
-ITransmissionStrategy
-        │
-   ┌────┴────┐
-   │         │
+ITransmissionStrategy                ICanTransmitter
+        │                                  │
+   ┌────┴────┐                   HardwareServiceBase
+   │         │                   (实现 ICanTransmitter)
 NormalCan  CanFd
 Strategy   Strategy
 
 
 ICanMessageObserver
         │
-ObserverExtensions.AnonymousObserver (internal)
+ObserverExtensions.AnonymousObserver (internal sealed)
 ```
 
-### 2.2 各类职责详解
+### 1.6 总线负载率接口设计（新增）
 
-#### 接口层 (Abstractions/)
-
-| 类/接口 | 职责 | 继承/实现 |
-|---------|------|-----------|
-| `ICanService` | **CAN 硬件核心接口**。定义连接/断开、收发报文、观察者注册、通道/波特率查询。所有异步方法都支持 `CancellationToken` | 继承 `IDisposable` |
-| `ICanServiceFactory` | **硬件工厂接口**。定义 `GetOrCreate(CanHardwareType)` 创建/缓存实例，`Register<T>()` 注册自定义硬件 | 继承 `IDisposable` |
-| `ICanMessageObserver` | **观察者接口**。`OnMessageReceived()` 接收报文回调，`OnChannelStatusChanged()` 通道状态变更回调 | 独立接口 |
-| `ITransmissionStrategy` | **发送策略接口**。`TransmitAsync()` 执行发送，`ValidateConfig()` 校验配置合法性，`SupportsCanFd` 声明 FD 能力 | 独立接口 |
-| `TransmitResult` | **发送结果值类型** (readonly struct)。封装 `Success` + `ErrorMessage`，提供 `Ok()`/`Fail()` 静态工厂 | 独立值类型 |
-| `ICanServiceManager` | **管理器门面接口**。统一对外 API：`ConnectChannelAsync`/`SendAsync`/`SwitchHardwareAsync`，支持单元测试 Mock | 继承 `IDisposable` |
-
-#### Common 层
-
-| 类/枚举 | 职责 |
-|---------|------|
-| `CanMessage` | **报文数据模型**（不可变）。包含 TimestampUs、Channel、Id、Data、Direction、FrameType、IsCanFd、BitRateSwitch。构造函数做防御性拷贝（`data.Clone()`），提供 `GetDataCopy()` |
-| `CanChannelConfig` | **通道配置**（不可变）。ChannelNumber、Baudrate、FdBaudrate、IsCanFdEnabled、EnableBitRateSwitch。实现 `ICloneable` 原型复制，提供 `WithChannel()`/`WithBaudrate()` 不可变链式修改 |
-| `ChannelStatusInfo` | **通道状态信息**（不可变）。包含 ChannelNumber、State (枚举)、ErrorMessage、Timestamp |
-| `CanServiceException` | **自定义异常**。封装 `ErrorCode` 驱动原始错误码、`HardwareType` 硬件标识 |
-| `CanBaudrateInfo` | **波特率信息**。RealValue (实际值) + DisplayName (显示名) |
-| `CanHardwareType` | **硬件类型枚举**：`KVASER`、`TOSUN` |
-| `CanFrameType` | **帧类型枚举**：`STD` (标准CAN)、`FD` (CAN FD) |
-| `CanDirectionType` | **方向枚举**：`Rx`、`Tx`、`Both` |
-| `ChannelConnectionState` | **连接状态枚举**：`Disconnected`、`Connecting`、`Connected`、`Faulted` |
-| `TriggerMode` | **触发模式枚举**：`Cycle` (周期)、`Manual` (手动) |
-
-#### Strategy 层
-
-| 类 | 职责 | 关联 |
-|----|------|------|
-| `NormalCanStrategy` | **标准 CAN 发送策略**。数据长度 ≤8 字节，波特率 ≤1Mbps。通过 `internal TransmitImpl` 委托注入硬件发送函数 | 实现 `ITransmissionStrategy`，被 `HardwareServiceBase` 持有 |
-| `CanFdStrategy` | **CAN FD 发送策略**。数据长度 ≤64 字节，支持 BRS 比特率切换。需要 `IsCanFdEnabled=true` 且 `FdBaudrate>0` | 实现 `ITransmissionStrategy`，被 `TosunCanService` 持有 |
-
-#### Hardware 层
-
-| 类 | 职责 | 继承 |
-|----|------|------|
-| `HardwareServiceBase` | **硬件服务模板方法基类**。实现 `ICanService` 的全部公共流程（Connect、Disconnect、Transmit、Receive、Observer），留下 6 个 `abstract` 方法供子类实现硬件细节。构造函数默认注册 `NormalCanStrategy`，通过 `SelectStrategy()` 自动匹配策略。使用 `SemaphoreSlim` 防并发连接，`ConcurrentDictionary` 管理通道状态 | `abstract`，实现 `ICanService` |
-| `KvaserCanService` | **Kvaser 硬件实现**。调用 Kvaser CANlib 原生 API（`canOpenChannel`、`canSetBusParams`、`canBusOn`、`canWrite`、`canReadWait`）。支持引用计数管理 CANlib 库加载/卸载。后台接收线程解析 CANlib 标志位并构造 `CanMessage` 发布 | 继承 `HardwareServiceBase` |
-| `TosunCanService` | **TOSUN 硬件实现**。调用 TSMaster API。构造函数额外注册 `CanFdStrategy`。设备级别生命周期管理（`_deviceHandle`） | 继承 `HardwareServiceBase` |
-
-#### Factory 层
-
-| 类 | 职责 |
-|----|------|
-| `CanServiceFactory` | **硬件服务工厂**。`ConcurrentDictionary<CanHardwareType, ICanService>` 缓存已创建实例（按硬件类型单例）。`ConcurrentDictionary<CanHardwareType, Func<ICanService>>` 维护注册映射。构造函数内置注册 KVASER 和 TOSUN。提供 `CreateNew()` 绕过缓存创建独立实例（测试场景）。线程安全 |
-
-#### Observer 层
-
-| 类 | 职责 |
-|----|------|
-| `CanMessageSubject` | **观察者主题（Subject）**。`ConcurrentDictionary<string, ICanMessageObserver>` 管理注册。`NotifyMessageReceived()`/`NotifyChannelStatus()` 快照通知所有观察者，单个观察者异常不影响其他观察者 |
-| `ObserverExtensions` | **观察者工厂扩展**。`CreateMessageObserver()` 快速创建匿名观察者，内部使用 `private sealed AnonymousObserver` 实现 |
-
-#### Manager 层
-
-| 类 | 职责 |
-|----|------|
-| `CanServiceManager` | **CAN 服务管理器（门面）**。实现 `ICanServiceManager`。持有 `CanServiceFactory` 和 `ICanService`（当前激活硬件）。提供硬件切换 `SwitchHardwareAsync()`（先清理旧 forwarder → 断开旧硬件 → 激活新硬件）。内置 `Channel<SendEntry>` 有界队列(1000) + `SemaphoreSlim` 并发流控(10) + 后台消费者循环 `RunSendLoopAsync()` 保证发送可靠性。观察者只注册到 Manager 层 `MessageSubject`，硬件层消息通过 `_internalForwarder` 单路转发。使用 `ReaderWriterLockSlim` 保护当前服务读写，`SemaphoreSlim` 保护切换操作。 |
+```
+ICanService.GetBusLoadAsync(channel, ct) → double (0.0~100.0, -1=不支持)
+    │
+    ├── HardwareServiceBase (virtual, 默认返回 -1)
+    │
+    ├── KvaserCanService
+    │   └── Kvaser CANlib 官方 API（canRequestBusStatistics + canGetBusStatistics）
+    │       ● canRequestBusStatistics(handle)  → 请求硬件上报总线统计
+    │       ● canGetBusStatistics(handle, out busStats) → 读取硬件统计
+    │       ● busStats.busLoad：硬件统计的总线负载率，0~10000 表示 0.00%~100.00%
+    │       ● busStats 还包含：stdData, extData, errFrame, overruns 等帧统计
+    │       ● 精度 0.01%，由硬件驱动直接统计，比软件估算更准确
+    │
+    └── TosunCanService
+        └── TSMaster 系统变量
+            ● tsapp_get_system_var_double($"StatisticsCAN{channel}.BusLoad", ref busLoad)
+            ● 读取 TSMaster 内部统计的总线负载率
+            ● 库不可用时返回 -1
+```
 
 ---
 
-## 三、依赖注入（DI）方案
+## 二、边界检查与异常分析
 
-### 3.1 Prism 容器注册
+### 2.1 已实现的边界检查
 
-所有 CAN 组件通过 Prism Unity 容器注册，在 `App.xaml.cs` 中配置：
+| 位置 | 检查项 | 代码位置 |
+|------|--------|----------|
+| `CanMessage` 构造 | `channel < 0 \|\| channel > 31` → `ArgumentOutOfRangeException` | CanMessage.cs:45-46 |
+| `CanMessage` 构造 | `data == null \|\| data.Length == 0 \|\| data.Length > 64` → `ArgumentException` | CanMessage.cs:47-48 |
+| `CanMessage` 构造 | `id > 0x1FFFFFFF` (29位) → `ArgumentException` | CanMessage.cs:49-50 |
+| `CanMessage` 构造 | `Data = (byte[])data.Clone()` 防御性拷贝 | CanMessage.cs:54 |
+| `CanChannelConfig` 构造 | `channelNumber < 0 \|\| channelNumber > 31` → `ArgumentOutOfRangeException` | CanChannelConfig.cs:107-108 |
+| `NormalCanStrategy` | `message.DataLength > 8` → `TransmitResult.Fail` | NormalCanStrategy.cs:31 |
+| `CanFdStrategy` | `message.DataLength > 64` → `TransmitResult.Fail` | CanFdStrategy.cs:31 |
+| `HardwareServiceBase.ConnectAsync` | `config == null` → `ArgumentNullException` | HardwareServiceBase.cs:83 |
+| `HardwareServiceBase.TransmitAsync` | `message == null` → `ArgumentNullException` | HardwareServiceBase.cs:117 |
+| `HardwareServiceBase.TransmitAsync` | `!_connectedChannels.Contains` → `CanServiceException` | HardwareServiceBase.cs:118-119 |
+| `ICanTransmitter.TransmitAsync` (explicit) | `!_connectedChannels.Contains` → `TransmitResult.Fail` (TOCTOU 防护) | HardwareServiceBase.cs:68-69 |
+| `HardwareServiceBase.ThrowIfDisposed` | `Volatile.Read(ref _disposed) != 0` → `ObjectDisposedException` | HardwareServiceBase.cs:223-225 |
+| `CanServiceManager.ThrowIfDisposed` | `Volatile.Read(ref _disposed) != 0` → `ObjectDisposedException` | CanServiceManager.cs:426-428 |
+| `CanServiceFactory.ThrowIfDisposed` | `_disposed` → `ObjectDisposedException` | CanServiceFactory.cs:150 |
+| `CanMessageSubject.Attach` | `observer == null` → `ArgumentNullException` | CanMessageSubject.cs:53 |
+| `CanMessageSubject.Attach` | `Volatile.Read(ref _disposed) != 0` → `ObjectDisposedException` | CanMessageSubject.cs:55 |
+| `KvaserCanService` | `config.ChannelNumber` 校验在 HardwareServiceBase 中完成 | KvaserCanService.cs (继承) |
+| `KvaserCanService` | `MaxChannelCount = 64` 防御性上限 | KvaserCanService.cs:30 |
+| `KvaserCanService` | 接收循环 `MaxReceiveErrors = 10` 连续错误上限 | KvaserCanService.cs:24 |
+| `TosunCanService` | `MaxAppChannels = 64` 防御性上限 | TosunCanService.cs:56 |
+| `TosunCanService` | `MaxReceiveErrors = 10` 连续错误上限 | TosunCanService.cs:60 |
+| `ObservableExtensions.CreateMessageObserver` | `id == null` → `ArgumentNullException` | ObserverExtensions.cs:17 |
+| `ObservableExtensions.CreateMessageObserver` | `onMessageReceived == null` → `ArgumentNullException` | ObserverExtensions.cs:18 |
+
+### 2.2 异常处理策略
+
+| 层级 | 异常处理方式 | 说明 |
+|------|-------------|------|
+| **HardwareServiceBase** | `catch (OperationCanceledException) { throw; }` → 重新抛出取消异常 | 保留取消语义 |
+| **HardwareServiceBase** | `catch (Exception ex)` → `throw new CanServiceException(msg, ex, hardwareType)` | 封装底层异常 |
+| **KvaserCanService** | `ConnectHardwareAsync` 中 `catch { Canlib.canClose(handle); throw; }` | 打开失败时清理句柄 |
+| **KvaserCanService** | 接收循环中 `catch (OperationCanceledException) { break; }` | 正常取消 |
+| **KvaserCanService** | 接收循环中 `catch (Exception ex)` → 记录日志 + 错误计数 + 回退 | 异常隔离，不中断接收 |
+| **KvaserCanService** | `Dispose` 中 `catch { }` 吞掉所有清理异常 | 防止 Dispose 抛异常 |
+| **TosunCanService** | `ProbeApiAvailable` 捕获 `TypeInitializationException`/`DllNotFoundException`/`BadImageFormatException` | 库不可用时优雅降级 |
+| **TosunCanService** | `InitLibrary` 中 `catch (SEHException)` / `catch (Exception)` → 设置 `_libraryAvailable = false` | 库初始化失败不崩溃 |
+| **CanServiceManager** | `Dispose` 中 `catch (Exception) { }` 吞掉 `AggregateException` | 防止 Dispose 阻塞 |
+| **CanMessageSubject** | `NotifyXxx` 中 `try/catch` 每个观察者独立 | 单个观察者异常不影响其他 |
+
+### 2.3 潜在风险点
+
+| 风险 | 位置 | 严重度 | 说明 |
+|------|------|--------|------|
+| Kvaser `ProbeAvailableChannels` 吞异常 | KvaserCanService.cs:360-363 | 低 | `catch { }` 空 catch，丢失错误信息。建议至少记录 `_log?.Debug()` |
+| `CanServiceFactory.Dispose` 非原子 | CanServiceFactory.cs:140-146 | 低 | `_disposed` 不是 `Interlocked` 操作，但 Dispose 通常单线程调用，风险极低 |
+| `CanServiceFactory._disposed` 非 volatile | CanServiceFactory.cs:30 | 低 | 与 `HardwareServiceBase` 的 `Interlocked` 模式不一致，但 Dispose 场景下影响有限 |
+| `TosunCanService.RunGui` 中 `_ = ex.InnerException` | TosunCanService.cs:1078-1079 | 低 | 无意义语句，`ex.InnerException` 未被使用 |
+
+---
+
+## 三、资源泄露分析
+
+### 3.1 资源生命周期管理
+
+| 资源类型 | 持有者 | 创建位置 | 释放位置 | 状态 |
+|---------|--------|---------|---------|------|
+| `SemaphoreSlim _connectLock` | `HardwareServiceBase` | 构造 `new(1, 1)` | `Dispose()` → `_connectLock.Dispose()` | ✅ 正常 |
+| `ConcurrentBag<int> _connectedChannels` | `HardwareServiceBase` | 构造 | `Dispose()` 注释说明不需要显式清空 | ✅ 正常 |
+| `CanMessageSubject MessageSubject` | `HardwareServiceBase` | 构造 | `Dispose()` → `MessageSubject.Dispose()` | ✅ 正常 |
+| `Dictionary<int, ChannelRuntime> _channels` | `KvaserCanService` | `ConnectHardwareAsync` | `Dispose()` 清理所有 Cts + Handle | ✅ 正常 |
+| `CancellationTokenSource Cts` | `KvaserCanService.ChannelRuntime` | `ConnectHardwareAsync` | `DisconnectHardwareAsync` / `Dispose` | ✅ 正常 |
+| `Task ReceiveTask` | `KvaserCanService.ChannelRuntime` | `StartReceiveHardwareAsync` | `DisconnectHardwareAsync` 等待退出 | ✅ 正常 |
+| `Dictionary<int, ChannelCtx> _channels` | `TosunCanService` | `ConnectHardwareAsync` | `Dispose()` 清理 | ✅ 正常 |
+| `SemaphoreSlim _switchLock` | `CanServiceManager` | 构造 `new(1, 1)` | `Dispose()` → `_switchLock.Dispose()` | ✅ 正常 |
+| `ReaderWriterLockSlim _serviceLock` | `CanServiceManager` | 构造 | `Dispose()` → `_serviceLock.Dispose()` | ✅ 正常 |
+| `Channel<SendEntry> _sendChannel` | `CanServiceManager` | 构造 | `Dispose()` → `_sendChannel.Writer.TryComplete()` | ✅ 正常 |
+| `SemaphoreSlim _sendRateLimit` | `CanServiceManager` | 构造 `new(10, 10)` | `Dispose()` → `_sendRateLimit.Dispose()` | ✅ 正常 |
+| `CancellationTokenSource _sendLoopCts` | `CanServiceManager` | 构造 | `Dispose()` → Cancel + Dispose | ✅ 正常 |
+| `Task _sendLoopTask` | `CanServiceManager` | 构造 | `Dispose()` → Wait(3s timeout) | ✅ 正常 |
+| `ConcurrentDictionary _cache` | `CanServiceFactory` | 构造 | `Dispose()` → 遍历 Dispose 每个服务 | ✅ 正常 |
+| `ConcurrentDictionary _observers` | `CanMessageSubject` | 构造 | `Dispose()` → Clear() | ✅ 正常 |
+| `Kvaser CANlib` (native) | `KvaserCanService` (static) | `LoadCanLibrary()` | `UnloadCanLibrary()` 引用计数 | ✅ 正常 |
+| `TSMaster 库` (native) | `TosunCanService` | `InitLibrary()` | `FiniLibrary()` 引用计数 | ✅ 正常 |
+
+### 3.2 观察者泄漏检查
+
+| 场景 | 处理方式 | 状态 |
+|------|---------|------|
+| `CanServiceManager.RegisterForwarding()` | 保存 `_internalForwarder` 引用 | ✅ 已跟踪 |
+| `SwitchHardwareAsync` 切换前 | `oldService.DetachObserver(_internalForwarder!)` | ✅ 已清理 |
+| `CanServiceManager.Dispose` | `MessageSubject.Dispose()` → `Clear()` 清空所有观察者 | ✅ 正常 |
+| `KvaserCanService.Dispose` | `base.Dispose()` → `MessageSubject.Dispose()` | ✅ 正常 |
+| `TosunCanService.Dispose` | `base.Dispose()` → `MessageSubject.Dispose()` | ✅ 正常 |
+
+### 3.3 资源泄露风险
+
+| 风险 | 位置 | 严重度 | 说明 |
+|------|------|--------|------|
+| `DisconnectHardwareAsync` 中 `rt.Cts?.Dispose()` 在 `Dispose` 中再次调用 | KvaserCanService.cs:195, 417 | 低 | `CancellationTokenSource.Dispose` 多次调用安全（幂等），但 Double-Dispose 模式不够优雅 |
+| `CanServiceFactory.Dispose` 中 `_disposed` 非 Interlocked | CanServiceFactory.cs:140 | 低 | 多线程并发 Dispose 可能重复释放，但 Dispose 通常单线程调用 |
+
+---
+
+## 四、线程安全分析
+
+### 4.1 同步机制一览
+
+| 同步原语 | 位置 | 用途 | 正确性 |
+|---------|------|------|--------|
+| `SemaphoreSlim(1, 1) _connectLock` | `HardwareServiceBase` | 串行化连接/断开操作 | ✅ |
+| `SemaphoreSlim(1, 1) _switchLock` | `CanServiceManager` | 串行化硬件切换与连接 | ✅ |
+| `SemaphoreSlim(10, 10) _sendRateLimit` | `CanServiceManager` | 发送并发流控 | ✅ |
+| `ReaderWriterLockSlim _serviceLock` | `CanServiceManager` | 保护 `_currentService`/`_currentType` 读写 | ✅ |
+| `ConcurrentDictionary<...> _observers` | `CanMessageSubject` | 观察者注册/注销原子性 | ✅ |
+| `ConcurrentDictionary<...> _cache` | `CanServiceFactory` | 工厂缓存原子性 | ✅ |
+| `ConcurrentDictionary<...> _registrations` | `CanServiceFactory` | 注册映射原子性 | ✅ |
+| `ConcurrentBag<int> _connectedChannels` | `HardwareServiceBase` | 通道状态存在性检查 | ✅ |
+| `Channel<SendEntry>` (Bounded, DropOldest) | `CanServiceManager` | 发送队列生产者-消费者 | ✅ |
+| `Interlocked.Exchange` / `Volatile.Read` | `HardwareServiceBase` / `CanServiceManager` / `CanMessageSubject` | `_disposed` 标志内存可见性 | ✅ |
+| `lock (_channels)` | `KvaserCanService` | 保护 `_channels` Dictionary | ✅ |
+| `lock (_chLock)` | `TosunCanService` | 保护 `_channels` Dictionary | ✅ |
+| `lock (_libraryInitLock)` (static) | `KvaserCanService` | 保护 CANlib 引用计数 | ✅ |
+| `lock (_libLock)` (static) | `TosunCanService` | 保护 TSMaster 引用计数 | ✅ |
+| `ThreadPool.QueueUserWorkItem` | `CanMessageSubject` | 异步通知观察者，避免阻塞接收线程 | ✅ |
+
+### 4.2 线程安全风险点
+
+| 风险 | 位置 | 严重度 | 说明 |
+|------|------|--------|------|
+| `CanServiceFactory._disposed` 非 Interlocked | CanServiceFactory.cs:30,140 | 低 | 多线程并发 `GetOrCreate` + `Dispose` 可能漏过 `ThrowIfDisposed` 检查 |
+| `CanServiceFactory._registrations` 与 `lock(_lock)` 双重保护 | CanServiceFactory.cs:24,34 | 低 | `_registrations` 是 `ConcurrentDictionary`，但 `Register` 方法额外用 `lock(_lock)`，存在双重同步，但无实际危害 |
+| `TosunCanService._libraryAvailable` 使用 `volatile` | TosunCanService.cs:63 | ✅ | 正确使用 `volatile` 保证多线程可见性 |
+| `KvaserCanService._libraryLoaded` 使用 `volatile` | KvaserCanService.cs:41 | ✅ | 正确使用 `volatile` 保证多线程可见性 |
+
+### 4.3 资源竞争分析
+
+| 竞争场景 | 锁策略 | 分析 |
+|---------|--------|------|
+| 连接 + 断开 | `_connectLock` SemaphoreSlim(1,1) | ✅ 完全串行化，无竞争 |
+| 切换硬件 + 连接 | 共用 `_switchLock` SemaphoreSlim(1,1) | ✅ 串行化，避免 (Switch 切完) + (Connect 用旧服务) 竞态 |
+| 发送 + 切换硬件 | `_serviceLock` 读锁 + `_sendChannel` 通道 | ✅ 读锁保护当前服务引用，Channel 提供队列隔离 |
+| 读当前服务 + 切换硬件 | `_serviceLock` 读写锁 | ✅ 读共享，写独占 |
+| 多线程发送 | `Channel<SendEntry>` + `SemaphoreSlim(10)` | ✅ 有界队列 (1000) + 流控 (10 并发)，DropOldest 防溢出 |
+| 观察者注册 + 通知 | `ConcurrentDictionary` + snapshot 遍历 | ✅ 原子操作注册，snapshot 避免遍历时修改异常 |
+| 库加载/卸载 | `lock (_libraryInitLock)` / `lock (_libLock)` | ✅ 引用计数 + 静态锁 |
+
+---
+
+## 五、依赖注入（DI）关系检查
+
+### 5.1 Prism 容器注册 (App.xaml.cs)
 
 ```csharp
 // App.xaml.cs — RegisterTypes()
 protected override void RegisterTypes(IContainerRegistry containerRegistry)
 {
-    // 基础服务
+    // 通用服务
     containerRegistry.RegisterSingleton<ILogService, LogService>();
 
-    // CAN 核心组件 — 依赖倒置，接口化注册
+    // Kvaser / TOSUN 硬件服务注册为 Singleton
+    containerRegistry.RegisterSingleton<TosunCanService>();
+    containerRegistry.RegisterSingleton<KvaserCanService>();
+
+    // CAN 工厂注册（通过 IServiceProvider 委托创建）
     containerRegistry.RegisterSingleton<CanServiceFactory>(sp =>
     {
-        var factory = new CanServiceFactory();
-        factory.RegisterDefaults();  // 组合根负责注册硬件映射
+        var factory = new CanServiceFactory(sp);
+        factory.Register<TosunCanService>(CanHardwareType.TOSUN);
+        factory.Register<KvaserCanService>(CanHardwareType.KVASER);
         return factory;
     });
+    containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => sp.Resolve<CanServiceFactory>());
+
+    // CAN 管理器注册
     containerRegistry.RegisterSingleton<ICanServiceManager, CanServiceManager>();
+
+    // ViewModels
+    containerRegistry.Register<SidebarViewModel>();
+    containerRegistry.Register<MainWindowViewModel>();
+
+    // Views for navigation
+    containerRegistry.RegisterForNavigation<RealTimeDataView, RealTimeDataViewModel>();
+    containerRegistry.RegisterForNavigation<HistoryReplayView, HistoryReplayViewModel>();
+    containerRegistry.RegisterForNavigation<CanToolView, CanToolViewModel>();
+    containerRegistry.RegisterForNavigation<LinToolView, LinToolViewModel>();
+    containerRegistry.RegisterForNavigation<SettingsView, SettingsViewModel>();
 }
 ```
 
-### 3.2 依赖注入关系
+### 5.2 依赖注入链路
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│ Prism Container (Unity)                                     │
-│                                                              │
-│  RegisterSingleton<CanServiceFactory>()                      │
-│  RegisterSingleton<ICanServiceManager, CanServiceManager>()  │
-│                                                              │
-│  注入链:                                                      │
-│  CanServiceManager (→ ICanServiceManager)                    │
-│    └── 构造函数注入 CanServiceFactory                         │
-│          └── RegisterDefaults() → KvaserCanService/TosunCan  │
-│                                                              │
-│  CanToolViewModel                                            │
-│    ├── 构造函数注入 ICanServiceManager                        │
-│    └── 构造函数注入 ILogService                               │
-│                                                              │
-│  LinToolViewModel                                            │
-│    ├── 构造函数注入 ICanServiceManager                        │
-│    ├── 构造函数注入 ILogService                               │
-│    └── 构造函数注入 IUdsProtocolStack? (可选)                  │
-└─────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Prism Container (Unity)                                                  │
+│                                                                          │
+│ RegisterSingleton<ILogService, LogService>()                             │
+│ RegisterSingleton<TosunCanService>()                                     │
+│ RegisterSingleton<KvaserCanService>()                                    │
+│ RegisterSingleton<CanServiceFactory>(...)                                │
+│ RegisterSingleton<ICanServiceFactory>(sp => sp.Resolve<CanServiceFactory>())│
+│ RegisterSingleton<ICanServiceManager, CanServiceManager>()               │
+│                                                                          │
+│ 注入链：                                                                  │
+│                                                                          │
+│ CanServiceManager (→ ICanServiceManager)                                 │
+│   ├── 构造函数注入 CanServiceFactory (→ ICanServiceFactory)               │
+│   │     └── 构造函数注入 IContainerProvider (来自 Prism)                   │
+│   │     └── Register<TosunCanService>(TOSUN)                             │
+│   │         └── container.Resolve(typeof(TosunCanService))               │
+│   │             └── 构造函数注入 ILogService (自动)                        │
+│   │     └── Register<KvaserCanService>(KVASER)                           │
+│   │         └── container.Resolve(typeof(KvaserCanService))              │
+│   │             └── 构造函数注入 ILogService (自动)                        │
+│   └── 构造函数注入 ILogService? (可选)                                    │
+│                                                                          │
+│ CanToolViewModel                                                         │
+│   ├── 构造函数注入 ILogService                                            │
+│   └── 构造函数注入 ICanServiceManager                                     │
+│                                                                          │
+│ LinToolViewModel                                                         │
+│   ├── 构造函数注入 ILogService                                            │
+│   └── 构造函数注入 ICanServiceManager                                     │
+│                                                                          │
+│ MainWindowViewModel                                                      │
+│   ├── 构造函数注入 ILogService                                            │
+│   └── 构造函数注入 ICanServiceManager                                     │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 3.3 Prism 导航与 ViewModel 自动绑定
+### 5.3 DI 关系检查结果
 
-```csharp
-containerRegistry.RegisterForNavigation<CanToolView, CanToolViewModel>();
-containerRegistry.RegisterForNavigation<LinToolView, LinToolViewModel>();
-```
+| 检查项 | 状态 | 说明 |
+|--------|------|------|
+| 接口注册完整性 | ✅ | `ICanService` → `KvaserCanService`/`TosunCanService`（通过 Factory） |
+| 接口注册完整性 | ✅ | `ICanServiceFactory` → `CanServiceFactory` |
+| 接口注册完整性 | ✅ | `ICanServiceManager` → `CanServiceManager` |
+| 接口注册完整性 | ✅ | `ILogService` → `LogService` |
+| 构造函数依赖可解析 | ✅ | `CanServiceManager(CanServiceFactory, ILogService?)` — 两个参数均可解析 |
+| 构造函数依赖可解析 | ✅ | `CanToolViewModel(ILogService, ICanServiceManager)` — 两个参数均可解析 |
+| 构造函数依赖可解析 | ✅ | `KvaserCanService(ILogService?)` — 通过 `RegisterSingleton<KvaserCanService>()` 自动解析 |
+| 构造函数依赖可解析 | ✅ | `TosunCanService(ILogService?)` — 通过 `RegisterSingleton<TosunCanService>()` 自动解析 |
+| 循环依赖 | ✅ | 无循环依赖 |
+| 生命周期匹配 | ✅ | 所有 CAN 组件均为 Singleton，生命周期一致 |
+| 组合根注册 | ✅ | 硬件映射在 `App.xaml.cs` 的 `RegisterTypes` 中完成，符合组合根原则 |
+| 依赖倒置 | ✅ | ViewModel 依赖 `ICanServiceManager` 接口，不依赖具体类 |
+| 依赖倒置 | ✅ | `CanServiceManager` 通过 `ICanServiceFactory` 获取硬件服务 |
+| 依赖倒置 | ✅ | `CanServiceFactory` 通过 `IContainerProvider` 解析，不直接 `new` 硬件服务 |
 
-- Prism 导航到 `CanToolView` 时，自动通过容器解析 `CanToolViewModel`，构造函数注入自动生效
-- `AutoWireViewModel="True"` 在 XAML 中配置，Prism 自动将 ViewModel 设为 View 的 `DataContext`
+### 5.4 潜在改进点
 
-### 3.4 典型使用流程
-
-```csharp
-// CanToolViewModel 中使用示例：
-
-// 1. 连接硬件
-var config = new CanChannelConfig(channel: 0, baudrate: 500000);
-await _canManager.ConnectChannelAsync(config);
-
-// 2. 注册报文观察者（仅注册到 Manager 层，避免双重通知）
-_observer = ObserverExtensions.CreateMessageObserver("UI",
-    (_, msg) => _messageQueue.Enqueue(new CanMessageModel(msg)));
-_canManager.AttachObserver(_observer);
-
-// 3. 发送报文（自动入队，后台限流发送）
-var msg = new CanMessage(0, 0, 0x400, new byte[] {0x11, 0x22}, 
-    CanDirectionType.Tx);
-await _canManager.SendAsync(msg);
-
-// 4. 查看发送队列积压数量
-int pending = ((CanServiceManager)_canManager).PendingSendCount;
-
-// 5. 切换硬件类型（运行时，自动清理旧硬件观察者）
-await _canManager.SwitchHardwareAsync(CanHardwareType.TOSUN);
-
-// 6. 断开
-await _canManager.DisconnectChannelAsync(0);
-```
-
----
-
-## 四、架构优势
-
-### 4.1 设计合理之处
-
-| 维度 | 说明 |
+| 问题 | 建议 |
 |------|------|
-| **分层清晰** | Manager → Factory → Hardware → Strategy → Observer，每层职责单一，符合单一职责原则 |
-| **扩展性强** | 新增硬件只需：新建 `XxxCanService : HardwareServiceBase`，在 `App.xaml.cs` 调用 `factory.Register<XxxCanService>(type)` 一行 |
-| **线程安全** | 全链路使用 `SemaphoreSlim`、`ConcurrentDictionary`、`ReaderWriterLockSlim`、`CancellationToken` |
-| **防御性编程** | `CanMessage` 构造函数 clone 数据、`ChannelStatusInfo` 不可变、`_disposed` 检查遍布公共方法 |
-| **硬件解耦** | 上层（Manager/ViewModel）只依赖 `CanServiceManager`，不感知底层是 Kvaser 还是 TOSUN |
-| **观察者容错** | `CanMessageSubject.NotifyXxx` 中单个观察者抛异常不影响其他观察者 |
-| **运行时切换** | `SwitchHardwareAsync` 支持不重启应用切换硬件，先安全断开旧硬件再激活新硬件 |
-| **数据不可变** | `CanMessage`、`CanChannelConfig`、`ChannelStatusInfo` 均为不可变模型，线程间安全传递 |
+| `CanServiceFactory._disposed` 未使用 `Interlocked` | 与 `HardwareServiceBase` 保持一致，改为 `int _disposed` + `Interlocked.Exchange` |
+| `CanServiceManager` 构造中 `RegisterForwarding()` 同步调用 | 当前实现正确，`RegisterForwarding` 只是注册转发观察者，无异步操作 |
 
 ---
 
-## 五、优化建议
+## 六、编码规范与最佳实践
 
-### 5.1 高优先级 (High Priority) — 已全部修复 ✅
+### 6.1 符合项
 
-#### 5.1.1 CanServiceManager 消息重复问题 ✅ 已修复
+| 规范 | 状态 | 说明 |
+|------|------|------|
+| 不可变数据模型 | ✅ | `CanMessage`、`CanChannelConfig`、`ChannelStatusInfo` 均为不可变 |
+| 防御性拷贝 | ✅ | `CanMessage.Data` 构造时 `Clone()`，提供 `GetDataCopy()` |
+| Dispose 模式 | ✅ | 所有 IDisposable 实现正确：`Interlocked` 防重入，`ThrowIfDisposed` 前置检查 |
+| CancellationToken 传递 | ✅ | 所有异步方法均支持 `CancellationToken` |
+| 异常封装 | ✅ | 底层异常通过 `CanServiceException` 封装并保留 `ErrorCode` |
+| 命名规范 | ✅ | 接口 `I` 前缀，抽象类 `Base` 后缀，私有字段 `_` 前缀 |
+| XML 文档注释 | ✅ | 所有公共接口和方法均有完整的 `<summary>` 注释 |
 
-**原问题**：`AttachObserver(observer)` 同时注册到硬件层和 Manager 层 MessageSubject，导致每帧触发 2 次回调。
+### 6.2 改进建议
 
-**修复方案**：
-- `AttachObserver` 只注册到 Manager 层 `MessageSubject`，不直接注册到硬件层
-- 硬件层消息通过内部 `_internalForwarder` 观察者转发到 Manager 层统一主题
-- `SwitchHardwareAsync` 切换前先清理旧服务的转发观察者（`DetachObserver(_internalForwarder)`），避免泄漏
-- `RegisterForwarding()` 保存 `_internalForwarder` 引用供后续清理
-
-#### 5.1.2 CanServiceFactory 硬依赖具体类 ✅ 已修复
-
-**原问题**：`CanServiceFactory` 构造函数直接 `new KvaserCanService()` / `new TosunCanService()`，违背依赖倒置。
-
-**修复方案**：
-- `CanServiceFactory` 构造函数改为空参，不在内部硬编码硬件注册
-- 提供 `RegisterDefaults()` 方法供外部主动调用
-- 在 `App.xaml.cs` 组合根中配置注册：
-  ```csharp
-  containerRegistry.RegisterSingleton<CanServiceFactory>(sp =>
-  {
-      var factory = new CanServiceFactory();
-      factory.RegisterDefaults();  // 组合根负责注册
-      return factory;
-  });
-  ```
-
-#### 5.1.3 CanServiceManager 缺少接口抽象 ✅ 已修复
-
-**原问题**：ViewModel 直接依赖 `CanServiceManager` 具体类。
-
-**修复方案**：
-- 新建 `ICanServiceManager` 接口（包含全部公共 API）
-- `CanServiceManager` 改为 `sealed class CanServiceManager : ICanServiceManager`
-- `App.xaml.cs` 注册：`containerRegistry.RegisterSingleton<ICanServiceManager, CanServiceManager>()`
-- `CanToolViewModel`、`LinToolViewModel`、`CanControllerAdapter` 统一改为依赖 `ICanServiceManager`
-
-### 5.2 中优先级 (Medium Priority)
-
-#### 5.2.1 策略模式中的委托注入方式
-
-**现状**：`NormalCanStrategy` 和 `CanFdStrategy` 通过 `internal Func<...>? TransmitImpl { get; set; }` 注入发送实现，类型不安全，且是 setter 注入（可能遗漏）。
-
-**建议**：改为构造函数注入或接口注入。
-
-```csharp
-public sealed class NormalCanStrategy : ITransmissionStrategy
-{
-    private readonly IHardwareTransmitter _transmitter;
-    
-    public NormalCanStrategy(IHardwareTransmitter transmitter)
-    {
-        _transmitter = transmitter ?? throw new ArgumentNullException(nameof(transmitter));
-    }
-    // ...
-}
-```
-
-#### 5.2.2 缺少发送队列与流控 ✅ 已修复
-
-**原问题**：`SendAsync` 直接将报文发送到硬件，高频调用可能导致缓冲区溢出。
-
-**修复方案**：
-- 引入 `Channel<SendEntry>` 有界通道（容量 1000，满时 `DropOldest` 丢弃最旧报文）
-- 引入 `SemaphoreSlim(10, 10)` 并发流控（最多 10 个发送同时进行）
-- 后台消费者循环 `RunSendLoopAsync()` 从 Channel 读取报文并限流发送
-- `SendAsync` 返回 `Task<bool>`（通过 `TaskCompletionSource` 桥接），`PendingSendCount` 属性暴露队列积压数量
-- 新增 `using System.Threading.Channels` 引用
-
-#### 5.2.3 硬件切换时旧服务观察者泄漏 ✅ 已修复
-
-**原问题**：`SwitchHardwareAsync` 切换后，`"ManagerForwarder"` 观察者残留在旧服务中。
-
-**修复方案**：
-- `RegisterForwarding()` 将 forwarder 保存到 `_internalForwarder` 字段
-- `SwitchHardwareAsync` 切换前调用 `oldService.DetachObserver(_internalForwarder!)` 清理
-
-```csharp
-// 切换前清理旧服务的转发观察者，避免泄漏
-try { oldService.DetachObserver(_internalForwarder!); } catch { }
-```
-
-#### 5.2.4 多通道管理能力不足
-
-**现状**：`CanServiceManager` 只维护一个 `_currentService` 和一个 `GetConnectedChannel()`，无法同时管理多个硬件或多个通道。
-
-**建议**：维护 `Dictionary<int, ICanService>` 通道到服务的映射，支持多通道并发。
-
-### 5.3 低优先级 (Low Priority)
-
-#### 5.3.1 CanMessageSubject 双重锁 ✅ 已修复
-
-**现状**：~~`ConcurrentDictionary` 已经线程安全，外层又包裹 `lock (_lock)`。~~
-
-**修复**：已移除 `_lock` 字段及所有 `lock` 语句，直接使用 `ConcurrentDictionary` 的索引器和 `TryRemove` 原子操作。`Clear()` 和 `Values.ToArray()` 在 snapshot 场景下无需外部锁。
-
-#### 5.3.2 ChannelStatusInfo 缺少 Equals/GetHashCode ✅ 已修复
-
-**现状**：~~作为通知消息，如果有去重场景需要比较，当前缺少相等性实现。~~
-
-**修复**：已实现 `IEquatable<ChannelStatusInfo>`，重写 `Equals(object)`、`GetHashCode()`，添加 `==` / `!=` 运算符重载和 `ToString()` 方法。相等性比较基于 `ChannelNumber`、`State`、`ErrorMessage`（不含 `Timestamp`）。
-
-#### 5.3.3 CanMessage DLC 属性与实际数据长度不一致 ✅ 已修复
-
-**现状**：~~`CanMessage.Dlc` 返回 `Data.Length`，但 CAN 协议中 DLC 是 CAN FD 特有的编码值（对 12/16/20/24/32/48/64 字节有特定编码），不是简单的长度值。~~
-
-**修复**：已将 `Dlc` 属性重命名为 `DataLength`，语义更准确。所有 6 处外部引用（`CanToolViewModel` ×2, `KvaserCanService` ×2, `NormalCanStrategy`, `CanFdStrategy`）已同步更新。
-
-#### 5.3.4 缺少请求/命令抽象层
-
-**现状**：发送报文直接传 `CanMessage` 原始数据，对上层调用者来说需要了解数据格式。
-
-**建议**：参考 UDS 模块的命令模式，增加 `ICanCommand` 接口封装 CAN 请求（如 ReadECUInfo、FlashWrite 等高层语义）。
-
----
-
-## 六、优化总结对照表
-
-| 问题 | 优先级 | 影响 | 建议方案 |
-|------|--------|------|----------|
-| 观察者消息重复通知 | 高 | ~~每帧触发2次~~ | ✅ 已只注册到 Manager 层，并跟踪内部 forwarder |
-| Factory 硬依赖具体类 | 高 | ~~违背依赖倒置~~ | ✅ 构造函数改空参，组合根调用 RegisterDefaults() |
-| Manager 缺少接口 | 高 | ~~ViewModel 耦合具体类~~ | ✅ 已提取 ICanServiceManager 接口 |
-| 策略委托注入方式 | 中 | setter 注入可能遗漏 | 改为构造函数接口注入 |
-| 缺少发送队列/流控 | 中 | ~~高并发可能丢帧~~ | ✅ Channel<SendEntry> 队列 + SemaphoreSlim 流控 |
-| 硬件切换观察者泄漏 | 中 | ~~内存泄漏风险~~ | ✅ 切换前清理旧 forwarder |
-| 单通道管理 | 中 | 无法多通道并发 | Dictionary 通道映射 |
-| 双重锁冗余 | 低 | ~~性能微损~~ | ✅ 已去掉外层 lock |
-| DLC 语义歧义 | 低 | ~~协议兼容性~~ | ✅ 已重命名为 DataLength |
-| ChannelStatusInfo 无相等性 | 低 | ~~集合操作受限~~ | ✅ 已实现 IEquatable |
-| 缺少命令抽象 | 低 | 上层耦合报文细节 | 增加 ICanCommand |
+| 建议 | 位置 | 优先级 |
+|------|------|--------|
+| `CanServiceFactory._disposed` 改为 `int` + `Interlocked` | CanServiceFactory.cs | 低 |
+| Kvaser `ProbeAvailableChannels` 空 `catch { }` 增加日志 | KvaserCanService.cs:360 | 低 |
+| `TosunCanService.RunGui` 中移除 `_ = ex.InnerException` 无意义语句 | TosunCanService.cs:1078 | 低 |
 
 ---
 
@@ -437,29 +531,23 @@ try { oldService.DetachObserver(_internalForwarder!); } catch { }
 
 ### 整体评价
 
-当前 CAN 通信架构 **整体设计合理**，具有以下核心优势：
+当前 CAN 通信驱动架构设计**优秀**，具有以下核心优势：
 
-1. **分层架构清晰** — Manager / Factory / Hardware / Strategy / Observer 五层分工明确
-2. **设计模式运用得当** — 策略、模板方法、工厂、观察者、门面、原型 6 种模式
-3. **线程安全完备** — 全链路使用并发集合和锁机制
-4. **可扩展性强** — 新增硬件仅需实现 `HardwareServiceBase` 的两个 `abstract` 方法
-5. **运行时灵活性** — 支持不重启切换硬件类型
+1. **分层架构清晰** — Manager / Factory / Hardware / Strategy / Observer 五层分工明确，职责单一
+2. **设计模式运用得当** — 策略、模板方法、工厂、观察者、门面、原型 6 种模式，代码复用度高
+3. **线程安全完备** — 全链路使用 `SemaphoreSlim`、`ConcurrentDictionary`、`ReaderWriterLockSlim`、`Channel`、`Interlocked`、`Volatile` 等同步原语
+4. **资源管理严谨** — 所有 `IDisposable` 资源均正确释放，引用计数管理原生库，带超时的 Dispose 等待
+5. **依赖注入规范** — 接口化注册，组合根配置，构造函数注入，无循环依赖
+6. **可扩展性强** — 新增硬件仅需继承 `HardwareServiceBase` 实现 6 个抽象方法，调用 `factory.Register<XxxService>(type)` 一行
+7. **运行时灵活性** — 支持不重启应用切换硬件类型，`SwitchHardwareAsync` 安全清理旧资源
+8. **异常处理健壮** — 分层异常封装，单个观察者异常隔离，库不可用时优雅降级
+9. **发送可靠性** — `Channel<SendEntry>` 有界队列 + `SemaphoreSlim` 流控，防止高频发送丢帧
+10. **防御性编程** — 不可变数据模型、防御性拷贝、`ThrowIfDisposed` 前置检查、TOCTOU 防护
 
-主要待改进方向：
-- ~~**消息通知去重**~~ ✅ 已修复：Observer 只注册到 Manager 层，内部 forwarder 追踪管理
-- ~~**依赖倒置强化**~~ ✅ 已修复：ICanServiceManager 接口化 + Factory 组合根注册
-- ~~**发送可靠性提升**~~ ✅ 已修复：Channel 队列 + SemaphoreSlim 流控
-- **策略委托改为接口注入**（中优先级）
-- **多通道并发管理**（中优先级）
+### 风险汇总
 
-> **已修复 (v1.2)** — 高优先级全修复：
-> - CanServiceManager.AttachObserver 消息通知去重
-> - CanServiceManager 提取 ICanServiceManager 接口
-> - CanServiceFactory 移出构造函数硬编码，组合根注册
-> - CanServiceManager 发送队列 (Channel 1000) + 流控 (SemaphoreSlim 10)
-> - SwitchHardwareAsync 内部观察者泄漏修复
->
-> **已修复 (v1.1)** — 低优先级：
-> - CanMessageSubject 双重锁 → 已移除外层 lock
-> - ChannelStatusInfo 缺少 Equals → 已实现 IEquatable<T> + 运算符重载
-> - CanMessage.Dlc 语义歧义 → 已重命名为 DataLength
+| 风险等级 | 数量 | 说明 |
+|---------|------|------|
+| 高风险 | 0 | 无 |
+| 中风险 | 0 | 无 |
+| 低风险 | 5 | 见 2.3、3.3、4.2 节 |

@@ -19,6 +19,15 @@ namespace ToolKitHMI.Services.Can.Hardware
     {
         public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
+        // ── 接收循环配置（P2-4：魔法数字提取为常量） ──
+        private const int ReceiveBufferSize = 64;       // CAN FD 最大单帧字节数
+        private const int MaxReceiveErrors = 10;        // 连续错误上限
+        private const int NoMsgBackoffMs = 1;           // 无消息回退延时
+        private const int ErrorBackoffMs = 10;          // 错误回退延时
+        private const int RetryBackoffMs = 50;          // 异常回退延时
+        private const int DisconnectTimeoutMs = 3000;   // 断开时等待接收任务退出的超时
+        private const int MaxChannelCount = 64;         // 通道数上限（防御性）
+
         // 通道运行时信息
         private class ChannelRuntime
         {
@@ -35,31 +44,44 @@ namespace ToolKitHMI.Services.Can.Hardware
 
         private readonly ILogService? _log;
 
+        /// <summary>标记原生 CANlib 库是否已成功加载。</summary>
+        private static volatile bool _libraryLoaded;
+
         public KvaserCanService() : this(null) { }
 
-        public KvaserCanService(ILogService? log)
+        public KvaserCanService(ILogService? log) : base(log)
         {
             _log = log;
 
-            // 注册 CAN FD 策略（Kvaser 硬件支持 CAN FD）
-            var fdStrategy = new CanFdStrategy();
-            fdStrategy.TransmitImpl = OnTransmitAsync;
-            Strategies.Add(fdStrategy);
+            RegisterFdStrategy();
 
-            // 加载 CANlib 库（引用计数模式，与 Samples 代码一致）
+            // 构造时直接加载原生库，失败只记日志不抛异常
             LoadCanLibrary();
         }
 
-        /// <summary>加载 CANlib 库（引用计数模式）</summary>
-        private static void LoadCanLibrary()
+        /// <summary>加载 CANlib 原生库（引用计数模式）。失败只记日志，不抛异常。</summary>
+        private void LoadCanLibrary()
         {
             lock (_libraryInitLock)
             {
-                if (_libraryInitRefCount == 0)
+                if (_libraryLoaded) return;
+
+                try
                 {
-                    Canlib.canInitializeLibrary();
+                    if (_libraryInitRefCount == 0)
+                        Canlib.canInitializeLibrary();
+                    _libraryInitRefCount++;
+                    _libraryLoaded = true;
+                    _log?.Info("[Kvaser] CANlib 原生库加载成功");
                 }
-                _libraryInitRefCount++;
+                catch (DllNotFoundException)
+                {
+                    _log?.Warn("[Kvaser] 原生库 canlib32.dll 未找到，Kvaser 硬件不可用。请安装 Kvaser CAN 驱动程序。");
+                }
+                catch (Exception ex)
+                {
+                    _log?.Warn($"[Kvaser] CANlib 初始化失败，Kvaser 硬件不可用：{ex.Message}");
+                }
             }
         }
 
@@ -79,7 +101,11 @@ namespace ToolKitHMI.Services.Can.Hardware
 
         protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
         {
-            
+            if (!_libraryLoaded)
+                throw new CanServiceException(
+                    "Kvaser CANlib 原生库 (canlib32.dll) 未加载。请安装 Kvaser CAN 驱动程序。",
+                    hardwareType: "Kvaser");
+
             return await Task.Run(() =>
             {
                 // CAN FD 模式需要在打开通道时就指定标志
@@ -161,7 +187,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             {
                 try
                 {
-                    var timeout = Task.Delay(3000, ct);
+                    var timeout = Task.Delay(DisconnectTimeoutMs, ct);
                     var completed = await Task.WhenAny(rt.ReceiveTask, timeout);
                     if (completed == timeout)
                         _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
@@ -196,13 +222,12 @@ namespace ToolKitHMI.Services.Can.Hardware
             // 启动后台接收任务（与 Samples StartReceiveLoop 逻辑一致）
             rt.ReceiveTask = Task.Run(async () =>
             {
-                var buffer = new byte[64];
+                var buffer = new byte[ReceiveBufferSize];
                 int errorCount = 0;
-                const int maxErrors = 10;
 
                 try
                 {
-                    while (!ct.IsCancellationRequested && errorCount < maxErrors && rt.IsOpen)
+                    while (!ct.IsCancellationRequested && errorCount < MaxReceiveErrors && rt.IsOpen)
                     {
                         try
                         {
@@ -238,12 +263,12 @@ namespace ToolKitHMI.Services.Can.Hardware
                             else if (status == Canlib.canStatus.canERR_NOMSG)
                             {
                                 // 无消息，正常等待
-                                await Task.Delay(1, ct);
+                                await Task.Delay(NoMsgBackoffMs, ct);
                             }
                             else
                             {
                                 errorCount++;
-                                await Task.Delay(10, ct);
+                                await Task.Delay(ErrorBackoffMs, ct);
                             }
                         }
                         catch (OperationCanceledException) { break; }
@@ -253,14 +278,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                             {
                                 _log?.Debug($"[Kvaser] 接收异常 Ch{channel}: {ex.Message}");
                                 errorCount++;
-                                await Task.Delay(50, ct);
+                                await Task.Delay(RetryBackoffMs, ct);
                             }
                         }
                     }
                 }
                 catch (OperationCanceledException) { }
 
-                if (errorCount >= maxErrors)
+                if (errorCount >= MaxReceiveErrors)
                     _log?.Warn($"[Kvaser] 通道 {channel} 接收错误过多，已停止");
             }, ct);
 
@@ -304,15 +329,19 @@ namespace ToolKitHMI.Services.Can.Hardware
             }, ct);
 
             if (result == Canlib.canStatus.canOK)
+            {
                 return TransmitResult.Ok();
+            }
 
             if (result == Canlib.canStatus.canERR_TIMEOUT)
             {
                 // 重试一次
                 result = await Task.Run(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags), ct);
-                return result == Canlib.canStatus.canOK
-                    ? TransmitResult.Ok()
-                    : TransmitResult.Fail($"发送超时, 错误码={result}");
+                if (result == Canlib.canStatus.canOK)
+                {
+                    return TransmitResult.Ok();
+                }
+                return TransmitResult.Fail($"发送超时, 错误码={result}");
             }
 
             return TransmitResult.Fail($"发送失败, 错误码={result}");
@@ -324,8 +353,11 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// </summary>
         protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
         {
+            if (!_libraryLoaded)
+                return Array.Empty<CanChannelInfo>();
+
             var status = Canlib.canGetNumberOfChannels(out int count);
-            if (status != Canlib.canStatus.canOK || count <= 0 || count > 64)
+            if (status != Canlib.canStatus.canOK || count <= 0 || count > MaxChannelCount)
                 return Array.Empty<CanChannelInfo>();
 
             var result = new List<CanChannelInfo>(count);
@@ -372,6 +404,44 @@ namespace ToolKitHMI.Services.Can.Hardware
             return list;
         }
 
+        /// <summary>
+        /// 获取指定通道的 CAN 总线负载率。
+        /// 通过 Kvaser CANlib 官方 <c>canRequestBusStatistics</c> + <c>canGetBusStatistics</c> API 读取
+        /// 硬件统计的总线负载率，精度 0.01%。
+        /// </summary>
+        public override Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
+                    return Task.FromResult(-1.0);
+            }
+
+            try
+            {
+                // Step 1: 请求硬件上报总线统计
+                var status = Canlib.canRequestBusStatistics(rt.Handle);
+                if (status != Canlib.canStatus.canOK)
+                    return Task.FromResult(-1.0);
+
+                // Step 2: 读取总线统计（含 busLoad 字段，0~10000 表示 0.00%~100.00%）
+                Canlib.canBusStatistics busStats;
+                status = Canlib.canGetBusStatistics(rt.Handle, out busStats);
+                if (status != Canlib.canStatus.canOK)
+                    return Task.FromResult(-1.0);
+
+                return Task.FromResult(busStats.busLoad / 100.0);
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[Kvaser] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
+                return Task.FromResult(-1.0);
+            }
+        }
+
         public override void Dispose()
         {
             List<ChannelRuntime> runtimes;
@@ -394,7 +464,8 @@ namespace ToolKitHMI.Services.Can.Hardware
             }
 
             // 卸载 CANlib 库（引用计数模式）
-            UnloadCanLibrary();
+            if (_libraryLoaded)
+                UnloadCanLibrary();
 
             base.Dispose();
         }

@@ -1,166 +1,1129 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using ToolKitHMI.Models;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
-using ToolKitHMI.Models;
+using ToolKitHMI.Services.Can.Strategy;
+using TSMaster;
+using OfficialTsMasterApi = TSMaster.TsMasterApi;
 
 namespace ToolKitHMI.Services.Can.Hardware
 {
-    /// <summary>
-    /// TOSUN (同星) CAN 硬件服务实现。
-    /// 调用 TSMaster API (Interop.TSMasterAPI) 完成底层通信。
-    /// </summary>
     public sealed class TosunCanService : HardwareServiceBase
     {
         public override CanHardwareType HardwareType => CanHardwareType.TOSUN;
 
-        private int _deviceHandle = -1;
-        private readonly HashSet<int> _activeChannels = new();
-
-        public TosunCanService()
+        /// <summary>
+        /// TOSUN 设备型号 → 该设备的 CAN 通道数。
+        /// 数据来源：TSMaster 官方文档 + Samples/TMasterCanService.cs。
+        /// 新增型号时在此处补充即可。
+        /// </summary>
+        private static readonly Dictionary<string, int> _deviceChannelCount = new(StringComparer.OrdinalIgnoreCase)
         {
-            // 注册 CAN FD 策略
-            var fdStrategy = new Strategy.CanFdStrategy();
-            fdStrategy.TransmitImpl = OnTransmitAsync;
-            Strategies.Add(fdStrategy);
+            { "TC1013", 1 },
+            { "TC1016", 2 },
+            { "TC1018", 2 },
+            { "TC1043", 4 },
+            { "TC1046", 4 },
+            { "TC1083", 8 },
+            { "TC1086", 8 },
+        };
+
+        private static int GetDeviceChannelCount(string deviceName)
+        {
+            // 尝试精确匹配
+            if (_deviceChannelCount.TryGetValue(deviceName, out int count))
+                return count;
+            // 尝试前缀匹配（如 "TC1013 Pro" → "TC1013"）
+            foreach (var kv in _deviceChannelCount)
+            {
+                if (deviceName.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase))
+                    return kv.Value;
+            }
+            // 未知设备默认 1 通道
+            return 1;
+        }
+
+        #region 常量
+        /// <summary>tsapp_get_mapping 循环上限（TSMaster 最大逻辑通道数）</summary>
+        private const int MaxAppChannels = 64;
+        /// <summary>CAN FD 接收缓冲区大小</summary>
+        private const int CanFdReceiveBufferSize = 256;
+        /// <summary>接收循环最大连续错误数，超过则停止接收</summary>
+        private const int MaxReceiveErrors = 10;
+        #endregion
+
+        private static int _libRefCount;
+        private static readonly object _libLock = new();
+        private volatile bool _libraryAvailable; // 修复 P2-3：volatile 保证多线程可见性
+        private readonly ILogService? _log;
+        private readonly string _appName;
+        /// <summary>
+        /// TSCAN 进程需要声明的逻辑通道数下限，连接时传给 <c>tsapp_set_can_channel_count</c>。
+        /// 取"已加载的真实映射条目数"与"<c>config.ChannelNumber+1</c>"两者最大值，避免 code=81。
+        /// 只由 <c>UpdateChannelList</c> 写入。
+        /// </summary>
+        private int CachedChannelCount;
+        /// <summary>当前生效的通道列表缓存。只由 <c>UpdateChannelList</c> 写入。</summary>
+        private IReadOnlyList<CanChannelInfo> _cachedChannels = Array.Empty<CanChannelInfo>();
+        /// <summary>
+        /// 标记：是否已从 TSCAN server 读到真实通道映射。
+        /// false 时 GetAvailableChannels() 返回空列表，避免在下拉框里显示"理论值"。
+        /// RefreshChannelMappingsFromServer() 成功后才设为 true。
+        /// </summary>
+        private bool _realMappingLoaded;
+
+        private sealed class ChannelCtx
+        {
+            public int Channel { get; set; }
+            public CancellationTokenSource? Cts { get; set; }
+            public Task? ReceiveTask { get; set; }
+            public bool IsOpen { get; set; }
+        }
+
+        private readonly Dictionary<int, ChannelCtx> _channels = new();
+        private readonly object _chLock = new();
+
+        public TosunCanService() : this(null) { }
+        public TosunCanService(ILogService? log) : base(log)
+        {
+            _log = log;
+            _appName = System.IO.Path.GetFileNameWithoutExtension(
+                System.Reflection.Assembly.GetEntryAssembly()?.Location ?? "ToolKitHMI");
+            // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
+            RegisterFdStrategy();
+            InitLibrary();
+        }
+
+        /// <summary>
+        /// 把 TSMaster 错误码翻译为可读字符串。优先用官方 <c>tsapp_get_error_description</c>，
+        /// 失败/未识别时回退到内置的错误码→含义映射（覆盖常见硬件缺失、通道占用、设备未授权等）。
+        /// 错误码 81 = Invalid application channel mapping（最常见：PC 上没接 TOSUN 设备或设备驱动未就绪）。
+        /// 错误码 97 = Not initialized（罕见：tsapp_set_current_application 未先调用）。
+        /// </summary>
+        private static string GetTsMasterErrorDescription(int code)
+        {
+            // 0 是 TSMaster 的标准成功码
+            if (code == 0) return "OK";
+
+            // 1) 优先用 TSMaster 官方描述
+            try
+            {
+                IntPtr desc = IntPtr.Zero;
+                int rc = OfficialTsMasterApi.tsapp_get_error_description(code, ref desc);
+                if (rc == 0 && desc != IntPtr.Zero)
+                {
+                    var s = Marshal.PtrToStringAnsi(desc);
+                    if (!string.IsNullOrWhiteSpace(s)) return s.Trim();
+                }
+            }
+            catch
+            {
+                // 库未初始化时会抛 NRE → 走下面的回退
+            }
+
+            // 2) 常见错误码回退（节选自 TSMaster C++ 头文件）
+            switch (code)
+            {
+                case 1: return "General error";
+                case 2: return "Argument invalid";
+                case 3: return "Channel not exist";
+                case 4: return "Channel not support";
+                case 5: return "Device not exist";
+                case 6: return "Device not support";
+                case 7: return "Device not connected";
+                case 8: return "Channel occupied";
+                case 9: return "Channel not occupied";
+                case 10: return "Channel init failed";
+                case 81: return "Invalid application channel mapping（请检查 TOSUN 设备是否连接、驱动是否就绪，或在 TSMaster 中启用虚拟通道）";
+                case 97: return "Not initialized（请先调用 initialize_lib_tsmaster）";
+                default: return $"Unknown TSMaster error (code={code})";
+            }
+        }
+
+        private void CheckLibrary()
+        {
+            if (!_libraryAvailable)
+                throw new InvalidOperationException("TSMaster 库未加载（请确认已安装 TSMaster 并检查 DLL 平台匹配）");
+        }
+
+        /// <summary>
+        /// 预触发 TsMasterApi 的静态构造器，判断 TSMaster 运行时是否可用。
+        /// TypeInitializationException 会在第一次访问任意静态成员时抛出（包括 DllNotFoundException、NullReferenceException 等），
+        /// 必须在此处显式捕获；否则后续每次调用 API 都会重复抛出，无法被普通 try/catch 拦截。
+        ///
+        /// <b>真正根因（ilspycmd 反编译 cctor 证实）</b>：
+        /// Interop.TSMasterAPI.dll 的 cctor 内部读 <c>HKCU\Software\TOSUN\TSMaster\bin64</c>（或 x86 进程的 bin），
+        /// 然后调 <c>registryKey.GetValue("bin64").ToString()</c>，结果赋给 SetDllDirectory。
+        /// 当 TSMaster 注册表项**存在但缺少 bin64 值**（典型情况：用户没运行过 TSMaster GUI）时，
+        /// GetValue 返回 null，null.ToString() 抛 <b>NullReferenceException</b>，
+        /// cctor 失败，绑定到 TypeInitializationException，后续每次访问静态成员都重抛 NRE。
+        ///
+        /// <b>解法</b>：在 cctor 触发 <b>之前</b>主动把 HKCU\Software\TOSUN\TSMaster\bin64 写好。
+        /// 这样 cctor 走到 GetValue("bin64") 就能拿到正确路径，NRE 消失。
+        /// （SetDllDirectory 的设置是防御性的，实际上 LoadLibrary 解析 ".\TSMaster.dll" 仍依赖 CWD，
+        /// 所以即便注册表设置成功，第一次访问 TSMaster API 前仍需确保依赖 DLL 在搜索路径上。）
+        ///
+        /// <b>位宽匹配</b>：x64 进程应写 bin64 键，x86 进程应写 bin 键。
+        /// </summary>
+        private static bool ProbeApiAvailable(ILogService? log)
+        {
+            try
+            {
+                // 1) 定位 TSMaster 完整安装目录（与进程位宽匹配）
+                var installDir = ResolveTosunInstallDir();
+                if (string.IsNullOrEmpty(installDir) || !System.IO.Directory.Exists(installDir))
+                {
+                    log?.Warn("[TOSUN] 未找到 TSMaster 安装目录。请安装 TSMaster 或设置环境变量 TOSUN_HOME / TSMaster_HOME。");
+                    return false;
+                }
+
+                // 2) 验证 TSMaster.dll 存在且位宽匹配；不匹配时自动切换到 bin/bin64
+                var dllPath = System.IO.Path.Combine(installDir, "TSMaster.dll");
+                if (!System.IO.File.Exists(dllPath))
+                {
+                    log?.Warn($"[TOSUN] 目录 {installDir} 找不到 TSMaster.dll");
+                    return false;
+                }
+                if (!IsMatchingBitness(dllPath))
+                {
+                    var alt = TrySiblingAltDir(installDir);
+                    if (alt != null && System.IO.File.Exists(System.IO.Path.Combine(alt, "TSMaster.dll")) &&
+                        IsMatchingBitness(System.IO.Path.Combine(alt, "TSMaster.dll")))
+                    {
+                        log?.Info($"[TOSUN] 位宽不匹配，自动从 {installDir} 切换到 {alt}");
+                        installDir = alt;
+                        dllPath = System.IO.Path.Combine(installDir, "TSMaster.dll");
+                    }
+                    else
+                    {
+                        log?.Warn($"[TOSUN] 位宽不匹配：进程={(IntPtr.Size == 8 ? "x64" : "x86")}，" +
+                                  $"但 {dllPath} 是 {(GetPeBitness(dllPath) == 0x14c ? "x86" : "x64")}，" +
+                                  "且找不到匹配位宽的同级目录。");
+                        return false;
+                    }
+                }
+
+                // 3) 防御性：把目录加入 Win32 DLL 搜索路径
+                Kernel32.SetDllDirectory(installDir);
+
+                // 4) 【关键】cctor 触发前主动把 HKCU\Software\TOSUN\TSMaster\bin64 写好，
+                //    避免 cctor 内部 `GetValue("bin64").ToString()` 在值为 null 时抛 NRE。
+                if (!EnsureTosunRegistryHint(installDir, log))
+                {
+                    return false;
+                }
+
+                // 5) 触发 cctor（现在 cctor 内部 GetValue("bin64") 能拿到正确路径，NRE 消失）
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(
+                    typeof(OfficialTsMasterApi).TypeHandle);
+                log?.Info($"[TOSUN] cctor 触发成功 ({(IntPtr.Size == 8 ? "x64" : "x86")})，运行时: {installDir}");
+                return true;
+            }
+            catch (TypeInitializationException ex)
+            {
+                LogInitializationFailure(log, ex);
+                return false;
+            }
+            catch (DllNotFoundException ex)
+            {
+                log?.Warn($"[TOSUN] TSMaster DLL 未找到: {ex.Message}");
+                return false;
+            }
+            catch (BadImageFormatException ex)
+            {
+                log?.Warn($"[TOSUN] TSMaster DLL 平台不匹配: {ex.Message}");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                log?.Warn($"[TOSUN] TSMaster 可用性探测失败: {ex.Message}\n{ex.StackTrace}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 在 HKCU\Software\TOSUN\TSMaster 下写入 bin / bin64 注册表值（与进程位宽对应）。
+        /// 这是 cctor 内部唯一会读取的注册表项；缺失此值会直接导致 cctor NullReferenceException。
+        /// </summary>
+        private static bool EnsureTosunRegistryHint(string installDir, ILogService? log)
+        {
+            try
+            {
+                using var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                    @"Software\TOSUN\TSMaster", writable: true);
+                if (k == null)
+                {
+                    log?.Warn("[TOSUN] 无法创建 HKCU\\Software\\TOSUN\\TSMaster 注册表项");
+                    return false;
+                }
+                var valueName = IntPtr.Size == 8 ? "bin64" : "bin";
+                // 不覆盖用户已配置的路径；只在缺失时写入
+                var existing = k.GetValue(valueName) as string;
+                if (string.IsNullOrEmpty(existing) || !System.IO.Directory.Exists(existing))
+                {
+                    k.SetValue(valueName, installDir);
+                    log?.Info($"[TOSUN] 已写入 HKCU\\Software\\TOSUN\\TSMaster\\{valueName} = {installDir}");
+                }
+                else
+                {
+                    log?.Info($"[TOSUN] HKCU\\Software\\TOSUN\\TSMaster\\{valueName} 已存在: {existing}");
+                    // 即便已存在，仍强制同步一下 SetDllDirectory 的路径
+                    Kernel32.SetDllDirectory(existing);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                log?.Warn($"[TOSUN] 写入注册表失败: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 详细输出 cctor 失败链路（每层 inner exception）。
+        /// 这样能直接看到 TSMaster 内部到底缺什么依赖。
+        /// </summary>
+        private static void LogInitializationFailure(ILogService? log, Exception top)
+        {
+            var ex = top;
+            int depth = 0;
+            while (ex != null && depth < 8)
+            {
+                var inner = ex.InnerException;
+                if (ex is TypeInitializationException tie && inner != null)
+                {
+                    log?.Warn($"[TOSUN] cctor 失败层 {depth}: {ex.GetType().Name} → {inner.GetType().Name}: {inner.Message}");
+                    log?.Warn($"[TOSUN]   StackTrace:\n{inner.StackTrace}");
+                }
+                else
+                {
+                    log?.Warn($"[TOSUN] cctor 失败层 {depth}: {ex.GetType().Name}: {ex.Message}");
+                    if (!string.IsNullOrEmpty(ex.StackTrace))
+                        log?.Warn($"[TOSUN]   StackTrace:\n{ex.StackTrace}");
+                }
+                ex = inner;
+                depth++;
+            }
+
+            // 给出最可能的原因提示
+            log?.Warn("[TOSUN] 提示: TSMaster.dll 是 Delphi 应用，强依赖 350+ 个 BPL/DLL（同目录的 rtlTSMaster.bpl、libTSCAN.dll 等）。");
+            log?.Warn("[TOSUN] 提示: 请确认 TSMaster 已正确安装（默认 C:\\Program Files (x86)\\TOSUN\\TSMaster\\），");
+            log?.Warn("[TOSUN] 提示: 进程是 x64 时需加载 bin64\\TSMaster.dll，x86 时加载 bin\\TSMaster.dll。");
+            log?.Warn("[TOSUN] 提示: 或者设置环境变量 TOSUN_HOME 指向 TSMaster 安装根目录。");
+        }
+
+        /// <summary>
+        /// 在多个可能位置解析 TSMaster 安装目录，<b>并根据当前进程位宽优先选择匹配的 bin</b>。
+        /// 顺序：注册表 → TOSUN_HOME/TSMaster_HOME 环境变量 → 标准安装路径（x64 优先 bin64）→ 同级 bin/bin64 切换。
+        /// </summary>
+        private static string? ResolveTosunInstallDir()
+        {
+            // 工具方法：从 "bin" / "bin64" 目录反推出安装根目录
+            static string? TryBinDirsUnder(string root)
+            {
+                if (string.IsNullOrEmpty(root)) return null;
+                var bin64 = System.IO.Path.Combine(root, "bin64");
+                var bin = System.IO.Path.Combine(root, "bin");
+                bool isX64 = IntPtr.Size == 8;
+                if (isX64 && System.IO.Directory.Exists(bin64)) return bin64;
+                if (!isX64 && System.IO.Directory.Exists(bin)) return bin;
+                // 退而求其次
+                if (System.IO.Directory.Exists(bin)) return bin;
+                if (System.IO.Directory.Exists(bin64)) return bin64;
+                return null;
+            }
+
+            // 1) 注册表（32 位 TSMaster 注册到 HKLM\SOFTWARE\TOSUN 或 HKLM\SOFTWARE\WOW6432Node\TOSUN）
+            try
+            {
+                foreach (var view in new[] {
+                    Microsoft.Win32.RegistryView.Registry32,
+                    Microsoft.Win32.RegistryView.Registry64 })
+                {
+                    using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+                        Microsoft.Win32.RegistryHive.LocalMachine, view);
+                    foreach (var subKey in new[] { @"SOFTWARE\TOSUN\TSMaster", @"SOFTWARE\TOSUN" })
+                    {
+                        using var k = baseKey.OpenSubKey(subKey);
+                        if (k == null) continue;
+
+                        // 1a) 优先尝试 libTSMaster_x64 / libTSMaster_x86（明确位宽）
+                        var libKey = isX64Process() ? "libTSMaster_x64" : "libTSMaster_x86";
+                        var libPath = k.GetValue(libKey) as string;
+                        if (!string.IsNullOrEmpty(libPath) && System.IO.File.Exists(libPath))
+                        {
+                            var dir = System.IO.Path.GetDirectoryName(libPath);
+                            if (!string.IsNullOrEmpty(dir) && System.IO.Directory.Exists(dir))
+                                return dir;
+                        }
+
+                        // 1b) 退回到 InstallDir / Path / InstallPath
+                        var dir2 = k.GetValue("InstallDir") as string
+                                ?? k.GetValue("Path") as string
+                                ?? k.GetValue("InstallPath") as string;
+                        if (!string.IsNullOrEmpty(dir2) && System.IO.Directory.Exists(dir2))
+                        {
+                            // 注册表可能指向 bin 自身或 bin 的上一级，统一规范为 bin/bin64
+                            var sub = TryBinDirsUnder(dir2);
+                            if (sub != null) return sub;
+                            // 如果本身就是 bin
+                            if (System.IO.Path.GetFileName(dir2).Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                                System.IO.Path.GetFileName(dir2).Equals("bin64", StringComparison.OrdinalIgnoreCase))
+                                return dir2;
+                            return dir2;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 注册表访问失败（权限/64-32 重定向），继续尝试
+            }
+
+            // 2) 标准安装路径（按位宽优先选匹配目录）
+            bool isX64 = IntPtr.Size == 8;
+            var candidates = isX64
+                ? new[] {
+                    @"C:\Program Files (x86)\TOSUN\TSMaster\bin64",
+                    @"C:\Program Files\TOSUN\TSMaster\bin64",
+                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin64",
+                    @"D:\Program Files\TOSUN\TSMaster\bin64",
+                    // 退路：x86 目录（位宽不匹配时 ProbeApiAvailable 会自动切到 bin64）
+                    @"C:\Program Files (x86)\TOSUN\TSMaster\bin",
+                    @"C:\Program Files\TOSUN\TSMaster\bin",
+                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin",
+                    @"D:\Program Files\TOSUN\TSMaster\bin"
+                }
+                : new[] {
+                    @"C:\Program Files (x86)\TOSUN\TSMaster\bin",
+                    @"C:\Program Files\TOSUN\TSMaster\bin",
+                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin",
+                    @"D:\Program Files\TOSUN\TSMaster\bin",
+                    @"C:\Program Files (x86)\TOSUN\TSMaster\bin64",
+                    @"C:\Program Files\TOSUN\TSMaster\bin64",
+                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin64",
+                    @"D:\Program Files\TOSUN\TSMaster\bin64"
+                };
+            foreach (var c in candidates)
+                if (System.IO.Directory.Exists(c)) return c;
+
+            // 3) 环境变量
+            var env = Environment.GetEnvironmentVariable("TOSUN_HOME")
+                   ?? Environment.GetEnvironmentVariable("TSMaster_HOME");
+            if (!string.IsNullOrEmpty(env))
+            {
+                var sub = TryBinDirsUnder(env);
+                if (sub != null) return sub;
+                if (System.IO.Directory.Exists(env)) return env;
+            }
+
+            return null;
+        }
+
+        private static bool isX64Process() => IntPtr.Size == 8;
+
+        /// <summary>读取 PE 文件头 Machine 字段。返回 0x14c=x86, 0x8664=x64。失败返回 0。</summary>
+        private static ushort GetPeBitness(string pePath)
+        {
+            try
+            {
+                using var fs = System.IO.File.OpenRead(pePath);
+                Span<byte> header = stackalloc byte[0x400];
+                int read = fs.Read(header);
+                if (read < 0x40) return 0;
+                int e_lfanew = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(header.Slice(0x3C, 4));
+                if (e_lfanew <= 0 || e_lfanew + 6 > read) return 0;
+                return System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(e_lfanew + 4, 2));
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private static bool IsMatchingBitness(string pePath)
+        {
+            ushort m = GetPeBitness(pePath);
+            if (m == 0) return true; // 读不出来就不阻塞
+            return (m == 0x8664) == isX64Process();
+        }
+
+        /// <summary>若当前是 bin，则返回 bin64；若当前是 bin64，则返回 bin。返回 null 表示同级无候选。</summary>
+        private static string? TrySiblingAltDir(string dir)
+        {
+            var parent = System.IO.Path.GetDirectoryName(dir);
+            if (string.IsNullOrEmpty(parent)) return null;
+            var name = System.IO.Path.GetFileName(dir);
+            string altName = name.Equals("bin", StringComparison.OrdinalIgnoreCase) ? "bin64" : "bin";
+            var alt = System.IO.Path.Combine(parent, altName);
+            return System.IO.Directory.Exists(alt) ? alt : null;
+        }
+
+        /// <summary>
+        /// Win32 Kernel32 原生方法封装（用于 DLL 路径扩展与显式加载）。
+        /// </summary>
+        private static class Kernel32
+        {
+            [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+            public static extern bool SetDllDirectory(string lpPathName);
+
+            [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+            public static extern IntPtr LoadLibrary(string lpFileName);
+
+            /// <summary>
+            /// 用绝对路径加载 DLL，并让被加载 DLL 自身的依赖 DLL 从其所在目录解析。
+            /// 这是规避 Interop.TSMasterAPI.cctor 内部 ".\TSMaster.dll" 相对路径加载问题的关键。
+            /// </summary>
+            [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+            public static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hReservedNull, uint dwFlags);
+
+            public const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+            public const uint LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR = 0x00000100;
+        }
+
+        private void InitLibrary()
+        {
+            // 第一步：用反射预触发静态构造器，安全地判断 API 类型是否可以初始化
+            // 若此处失败，后续所有 TsMasterApi.xxx() 调用都会重复抛出 TypeInitializationException
+            if (!ProbeApiAvailable(_log))
+            {
+                _libraryAvailable = false;
+                return;
+            }
+
+            try
+            {
+                lock (_libLock)
+                {
+                    if (_libRefCount == 0)
+                    {
+                        int ret = OfficialTsMasterApi.initialize_lib_tsmaster(_appName);
+                        if (ret != 0) throw new InvalidOperationException($"TSMaster init fail ret={ret}");
+                        ret = OfficialTsMasterApi.tsapp_add_application(_appName);
+                        if (ret != 0) throw new InvalidOperationException($"tsapp_add_application fail ret={ret}");
+                        ret = OfficialTsMasterApi.tsapp_set_current_application(_appName);
+                        if (ret != 0) throw new InvalidOperationException($"tsapp_set_current_application fail ret={ret}");
+                        OfficialTsMasterApi.tsfifo_enable_receive_fifo();
+                        _log?.Info("[TOSUN] Library init OK");
+                    }
+                    _libRefCount++;
+                }
+                _libraryAvailable = true;
+            }
+            catch (SEHException ex)
+            {
+                _log?.Warn($"[TOSUN] TSMaster 底层异常（驱动崩溃或设备未连接）: {ex.Message}");
+                _libraryAvailable = false;
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[TOSUN] TSMaster 库加载失败: {ex.Message}");
+                _libraryAvailable = false;
+            }
+        }
+
+        private void FiniLibrary()
+        {
+            lock (_libLock)
+            {
+                if (_libRefCount <= 0) return;
+                if (--_libRefCount == 0)
+                {
+                    OfficialTsMasterApi.tsfifo_disable_receive_fifo();
+                    OfficialTsMasterApi.finalize_lib_tsmaster();
+                    _log?.Info("[TOSUN] Library unloaded");
+                }
+            }
+        }
+
+        protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
+        {
+            // TOSUN 不再用"理论值"填充下拉框：通道列表只反映 TSCAN server 当前真实存在的映射。
+            // 保留 override 是为了不让 HardwareServiceBase.GetAvailableChannels 兜底路径
+            // 误复活"CH0: TC1013 CH0 [S/N]"这种假数据——直接抛异常，强制走 GetCurrentChannelMappings。
+            throw new NotSupportedException(
+                "TOSUN 通道列表应通过 GetCurrentChannelMappings() 读取 TSCAN server 真实映射，" +
+                "不要走 ProbeAvailableChannels 兜底。");
+        }
+
+        /// <summary>
+        /// 读取 TSCAN server 当前生效的"应用逻辑通道 → 物理硬件"映射（<c>tsapp_get_mapping</c>）。
+        /// 严格按 server 端真实存在的映射取数，不做任何"按物理设备顺序兜底"之类的伪绑定。
+        /// <para>关键实现：</para>
+        /// <list type="bullet">
+        ///   <item>不依赖 <c>tsapp_get_can_channel_count</c>（弹窗时还没声明 channel count，固定返回 0）。</item>
+        ///   <item>直接循环 FAppChannelIndex 0..63 逐条查 <c>tsapp_get_mapping</c>。</item>
+        ///   <item><b>严格字段校验</b>：server 对未声明的逻辑通道也会返回 ret=0 + 全零字段，
+        ///         所以必须额外校验 <c>FHWDeviceName 非空</c> 且 <c>FHWIndex 在已枚举的物理设备范围内</c>
+        ///         才算"真实映射"。</item>
+        ///   <item>显示名用 server 返回的真实字段（FAppChannelType + FAppChannelIndex + FHWDeviceName + FHWChannelIndex）。</item>
+        ///   <item>FAppName 始终清零——避开我们传错 appName 时 server 端做 strcmp 把后面垃圾字节算进去的问题。</item>
+        /// </list>
+        /// </summary>
+        public IReadOnlyList<CanChannelInfo> GetCurrentChannelMappings()
+        {
+            if (!_libraryAvailable) return Array.Empty<CanChannelInfo>();
+            var result = new List<CanChannelInfo>();
+            try
+            {
+                // 关键：不依赖 tsapp_get_can_channel_count。
+                // tsapp_get_can_channel_count 是"本进程通过 set_can_channel_count 声明的逻辑通道数"，
+                // 弹 TSMaster 窗口时还没连接过，固定返回 0——直接用它会 return 空。
+                // 改用"按 FAppChannelIndex 0..MaxAppChannels 逐条查 tsapp_get_mapping"的硬扫方式。
+
+                // 先枚举物理硬件数，用于校验 mapping.FHWIndex 是否在合法范围内。
+                // server 对未声明的逻辑通道也会返回 ret=0 + FHWIndex=0 的"全零假数据"，
+                // 此时 FHWIndex=0 恰好等于"枚举到的第一个硬件索引"——会误判。
+                // 所以仅靠 FHWIndex 边界不够，必须配合 FHWDeviceName 非空才靠谱。
+                int hwCount = 0;
+                try
+                {
+                    OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount);
+                }
+                catch { /* 枚举失败时退回到只校验 FHWDeviceName */ }
+
+                for (int i = 0; i < MaxAppChannels; i++)
+                {
+                    var mapping = new TLIBTSMapping
+                    {
+                        // FAppName 留空（32 字节全 0）——server 端按"当前 app"匹配，
+                        // 避开传错 appName 导致的 strcmp 失败。
+                        FAppName = new byte[32],
+                        FAppChannelIndex = i,
+                        FAppChannelType = TLIBApplicationChannelType.APP_CAN,
+                        FHWDeviceType = TLIBBusToolDeviceType.TS_USB_DEVICE,
+                        FHWIndex = 0,
+                        FHWChannelIndex = 0,
+                        FHWDeviceSubType = 0,
+                        FHWDeviceName = new byte[32],
+                        FMappingDisabled = 0,
+                    };
+
+                    int rr = OfficialTsMasterApi.tsapp_get_mapping(ref mapping);
+                    if (rr != 0 || mapping.FMappingDisabled != 0)
+                        continue;   // 此逻辑通道没真实映射 → 跳过
+
+                    // 关键：显示名用 server 返回的真实字段，不用循环 i
+                    // FAppChannelType → 通道类型字符串
+                    string chTypeName = MapChannelType(mapping.FAppChannelType);
+                    int appChIdx = mapping.FAppChannelIndex;
+
+                    // FHWDeviceName → 设备名
+                    string devName = ((TLIB_TS_Device_Sub_Type)mapping.FHWDeviceSubType).ToString();
+                    if (mapping.FHWDeviceName != null)
+                    {
+                        var raw = DecodeFixedAnsi(mapping.FHWDeviceName, 32);
+                        if (!string.IsNullOrEmpty(raw)) devName = raw;
+                    }
+                    int hwChIdx = mapping.FHWChannelIndex;
+
+                    // ★【关键修复】严格校验"映射有效性"
+                    // server 对未声明的逻辑通道也会返回 ret=0 + FMappingDisabled=0 + 全零字段。
+                    // 仅靠 rr/FMappingDisabled 拦不住这种"全零假数据"，会把 1..63 都当成真实映射显示。
+                    // 真正能区分"有映射"和"无映射"的硬指标：
+                    //   ① FHWDeviceName 解码后非空（无映射时是空字符串）
+                    //   ② FHWIndex 在已枚举的物理设备范围内（无映射时通常是 0，需配合 ①）
+                    if (string.IsNullOrEmpty(devName) || devName == ((TLIB_TS_Device_Sub_Type)0).ToString())
+                        continue;   // FHWDeviceName 全空 → 这是一条"全零假数据"，不是真实映射
+                    if (hwCount > 0 && (mapping.FHWIndex < 0 || mapping.FHWIndex >= hwCount))
+                        continue;   // FHWIndex 越界 → 同上
+
+                    // 反查 S/N（仅用于显示名）
+                    string serial = "";
+                    try
+                    {
+                        var info = new TLIBHWInfo();
+                        if (OfficialTsMasterApi.tsapp_get_hw_info_by_index(mapping.FHWIndex, ref info) == 0)
+                            serial = DecodeFixedAnsi(info.FSerialString, 64);
+                    }
+                    catch { /* 拿不到 S/N 不影响映射 */ }
+
+                    // 构造显示名：{chTypeName}通道{appChIdx} → {devName} 通道{hwChIdx} [{serial}]
+                    string chName = $"{chTypeName}通道{appChIdx} → {devName} 通道{hwChIdx}"
+                        + (string.IsNullOrEmpty(serial) ? "" : $" [{serial}]");
+
+                    result.Add(new CanChannelInfo
+                    {
+                        ChannelValue = appChIdx,    // 关键：用 server 返回的真实 FAppChannelIndex
+                        ChannelName = chName,
+                        HardwareIndex = mapping.FHWIndex,
+                        HardwareChannel = hwChIdx,
+                    });
+                }
+
+                // 按 ChannelValue 排序，让 UI 显示稳定
+                result.Sort((a, b) => a.ChannelValue.CompareTo(b.ChannelValue));
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[TOSUN] 读取 channel mapping 失败: {ex.Message}");
+            }
+            return result;
+        }
+
+        /// <summary>TLIBApplicationChannelType → 显示用字符串</summary>
+        private static string MapChannelType(TLIBApplicationChannelType t) => t switch
+        {
+            TLIBApplicationChannelType.APP_CAN => "CAN",
+            TLIBApplicationChannelType.APP_LIN => "LIN",
+            TLIBApplicationChannelType.APP_FlexRay => "FlexRay",
+            TLIBApplicationChannelType.APP_Ethernet => "Ethernet",
+            TLIBApplicationChannelType.APP_AI => "AI",
+            TLIBApplicationChannelType.APP_AO => "AO",
+            TLIBApplicationChannelType.APP_DI => "DI",
+            TLIBApplicationChannelType.APP_DO => "DO",
+            TLIBApplicationChannelType.APP_GPS => "GPS",
+            _ => $"APP({t})",
+        };
+
+        /// <summary>
+        /// 用 TSCAN server 真实映射覆盖缓存的通道列表。
+        /// 由 CanServiceManager.OpenTosunGuiAsync 在弹出"硬件配置"和"通道映射"窗口后调用，
+        /// 让 CanChannels 与 server 端落库的绑定关系保持一致。
+        /// </summary>
+        public void UpdateChannelList(IReadOnlyList<CanChannelInfo> channels)
+        {
+            if (channels == null) return;
+            _cachedChannels = channels;
+            CachedChannelCount = channels.Count;
+            _log?.Info($"[TOSUN] 通道列表已更新，共 {channels.Count} 条");
+        }
+
+        /// <summary>对外暴露当前缓存的通道列表（避免重复调用底层 API）。</summary>
+        public IReadOnlyList<CanChannelInfo> CachedChannels => _cachedChannels;
+
+        /// <summary>
+        /// 从 TSCAN server 读取真实通道映射并覆盖本地缓存。
+        /// 修复 P1：返回值改为 RefreshTosunMappingsResult 区分成功/失败/0 条，
+        /// VM 端可观察具体状态，UI 不再静默显示过期数据。
+        /// </summary>
+        public RefreshTosunMappingsResult RefreshChannelMappingsFromServer()
+        {
+            try
+            {
+                var realMappings = GetCurrentChannelMappings();
+                // 关键：无条件覆盖本地缓存——这样用户在 TSMaster GUI 取消映射后再刷新，
+                // ComboBox 也会同步清空，而不是继续显示旧的"假映射"。
+                UpdateChannelList(realMappings);
+                _realMappingLoaded = true;
+                if (realMappings.Count > 0)
+                    _log?.Info($"[TOSUN] 已用 TSCAN server 真实映射刷新 CanChannels，共 {realMappings.Count} 条");
+                else
+                    _log?.Info("[TOSUN] TSCAN server 暂未配置映射（用户首次使用或已在 Channel Mapping 窗口取消），CanChannels 已清空");
+                return RefreshTosunMappingsResult.Success(realMappings.Count);
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[TOSUN] 刷新真实通道映射失败: {ex.Message}");
+                return RefreshTosunMappingsResult.Failed(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 覆盖基类：直接返回缓存，避免每次都重新枚举硬件。
+        /// 上层 VM/View 应该用此结果构建 CanChannels 下拉框。
+        /// 如果 <c>_realMappingLoaded</c> 为 false（用户尚未打开 TSMaster GUI 或尚未读取真实映射），
+        /// 直接返回空列表，不在下拉框里显示"理论值"。
+        /// <para>
+        /// <b>关键</b>：取消所有"ProbeAvailableChannels 兜底"分支——
+        /// 一旦走到 Probe，就会把 <c>CH0: TC1013 CH0 [S/N]</c> 这种"理论值"塞进下拉框，
+        /// 跟用户已取消的 TSCAN 真实映射完全不一致。TOSUN 驱动下，下拉框必须 100% 反映
+        /// TSCAN server 当前真实存在的映射，没有就显示空。
+        /// </para>
+        /// </summary>
+        public override IReadOnlyList<CanChannelInfo> GetAvailableChannels()
+        {
+            if (!_realMappingLoaded) return Array.Empty<CanChannelInfo>();
+            // 即便 _realMappingLoaded=true 也只返回缓存的"真实映射"。
+            // 缓存为空 = TSCAN server 暂未配置或用户已取消映射 → 下拉框显示空。
+            return _cachedChannels;
+        }
+
+        /// <summary>
+        /// 把 TSMaster 给的固定长度 byte[] 转成可读字符串。去除尾部 NUL 与空白。
+        /// </summary>
+        private static string DecodeFixedAnsi(byte[] buffer, int maxLen)
+        {
+            if (buffer == null) return string.Empty;
+            int len = Math.Min(buffer.Length, maxLen);
+            int end = 0;
+            while (end < len && buffer[end] != 0) end++;
+            try { return System.Text.Encoding.ASCII.GetString(buffer, 0, end).Trim(); }
+            catch { return string.Empty; }
         }
 
         protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
         {
-            // TOSUN 首次连接时需初始化设备
-            if (_deviceHandle < 0)
+            CheckLibrary();
+            return await Task.Run(() =>
             {
-                // 实际调用 TSMaster API 初始化
-                // _deviceHandle = TSMasterAPI.TSM_OpenDevice(...);
-                // if (_deviceHandle < 0) return false;
-                _deviceHandle = 0; // placeholder
-                await Task.Delay(10, ct);
-            }
+                // 使用配置中携带的硬件映射信息（由 ProbeAvailableChannels 枚举时填充），
+                // 而不是假设 ChannelNumber 与硬件索引/通道号相同。
+                // hwIndex  = 硬件设备下标（tsapp_enumerate_hw_devices 的 i）
+                // hwChannel = 该设备上的物理通道号（0,1,...）
+                int hwIdx = config.TosunHardwareIndex;
+                int hwChannel = config.TosunHardwareChannel;
 
-            // 配置并打开通道
-            // TSMasterAPI.TSM_SetChannelConfig(_deviceHandle, config.ChannelNumber, config.Baudrate, ...);
-            // TSMasterAPI.TSM_StartChannel(_deviceHandle, config.ChannelNumber);
-            _activeChannels.Add(config.ChannelNumber);
-            return true;
+                // 1) 先确定本进程需要声明的逻辑通道总数。
+                //    必须≥最大逻辑通道下标+1；通常=ProbeAvailableChannels 返回的条目数。
+                //    设小了会导致 set_mapping_verbose 时报 code=81 "Invalid application channel mapping"。
+                int totalLogicalChannels = Math.Max(
+                    config.ChannelNumber + 1,
+                    CachedChannelCount > 0 ? CachedChannelCount : config.ChannelNumber + 1);
+
+                int ret = OfficialTsMasterApi.tsapp_set_can_channel_count(totalLogicalChannels);
+                if (ret != 0)
+                    throw new CanServiceException(
+                        $"set_can_channel_count fail (count={totalLogicalChannels}, code={ret}): {GetTsMasterErrorDescription(ret)}",
+                        ret, "TOSUN");
+
+                // 2) 使用配置中的设备子类型，支持 TC1013/TC1016/TC1018 等多种型号
+                //    deviceName 传空字符串时，TSMaster 使用枚举到的设备名，更稳妥
+                var deviceSubType = (TLIB_TS_Device_Sub_Type)(int)config.TosunDeviceSubType;
+                var deviceName = config.TosunDeviceSubType.ToString();
+                ret = OfficialTsMasterApi.tsapp_set_mapping_verbose(
+                    _appName, TLIBApplicationChannelType.APP_CAN,
+                    config.ChannelNumber, deviceName,
+                    TLIBBusToolDeviceType.TS_USB_DEVICE,
+                    (int)deviceSubType, hwIdx,
+                    hwChannel, true);
+                if (ret != 0)
+                    throw new CanServiceException(
+                        $"set_mapping fail (device={deviceName}, hwIdx={hwIdx}, hwCh={hwChannel}, code={ret}): {GetTsMasterErrorDescription(ret)}",
+                        ret, "TOSUN");
+
+                ret = OfficialTsMasterApi.tsapp_connect();
+                if (ret != 0)
+                {
+                    // TSMaster 错误码翻译 + 硬件探测：让"无硬件"和"驱动异常"对用户可读
+                    int hwCount = 0;
+                    try { OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount); } catch { }
+                    var desc = GetTsMasterErrorDescription(ret);
+
+                    // 重点提示:TSMaster 是 x86/x64 的 bitness 匹配
+                    // (1) x64 进程加载 bin64\TSMaster.dll
+                    // (2) x86 进程加载 bin\TSMaster.dll
+                    // (3) x64 进程也可作为 client 调 x86 GUI 进程的 TSCAN server
+                    //     但前提是 TSMaster GUI 已启动并 open 了设备
+                    //     如果用户开了 x86 GUI 但应用是 x64 进程:
+                    //     - 检查 HKCU\Software\TOSUN\TSMaster\bin64 是否指向 bin64
+                    //     - 关闭 TSMaster GUI 后重试,或切到 x86 应用
+                    string bitnessHint = "";
+                    if (ret == 81)
+                    {
+                        bitnessHint = "（提示:确认 TSMaster GUI 已启动并打开设备；若 TSMaster 是 x86 版本，" +
+                                       $"本进程是 {(IntPtr.Size == 8 ? "x64" : "x86")}，" +
+                                       "可考虑改用 x86 进程或保持 TSMaster GUI 持续运行）";
+                    }
+                    throw new CanServiceException(
+                        $"connect fail (code={ret}, hwCount={hwCount}, totalLogical={totalLogicalChannels}): {desc}{bitnessHint}",
+                        ret, "TOSUN");
+                }
+
+                // 配置仲裁域波特率（所有模式）
+                OfficialTsMasterApi.tsapp_configure_baudrate_can(config.ChannelNumber, config.Baudrate / 1000.0f, false, true);
+
+                // 若启用 CAN FD，额外配置数据段波特率
+                if (config.IsCanFdEnabled && config.FdBaudrate > 0)
+                {
+                    ret = OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
+                        config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
+                        TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD 
+                        TLIBCANFDControllerMode.lfdmNormal,  // Normal mode
+                        true);
+                    if (ret != 0)
+                        _log?.Warn($"[TOSUN] FD 波特率配置失败 ret={ret}，将降级为标准 CAN");
+                }
+
+                lock (_chLock)
+                {
+                    _channels[config.ChannelNumber] = new ChannelCtx
+                    {
+                        Channel = config.ChannelNumber,
+                        Cts = new CancellationTokenSource(),
+                        IsOpen = true
+                    };
+                }
+                _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000}k" +
+                           (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000}k BRS={config.EnableBitRateSwitch}" : "") +
+                           $" device={deviceName}");
+                return true;
+            }, ct);
         }
 
-        protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+        protected override async Task DisconnectHardwareAsync(int channel, CancellationToken ct)
         {
-            // TSMasterAPI.TSM_StopChannel(_deviceHandle, channel);
-            _activeChannels.Remove(channel);
-
-            // 所有通道断开后关闭设备
-            if (_activeChannels.Count == 0 && _deviceHandle >= 0)
+            await Task.Run(() =>
             {
-                // TSMasterAPI.TSM_CloseDevice(_deviceHandle);
-                _deviceHandle = -1;
-            }
-            return Task.CompletedTask;
+                ChannelCtx? ctx;
+                lock (_chLock) { if (!_channels.TryGetValue(channel, out ctx)) return; _channels.Remove(channel); }
+                ctx.Cts?.Cancel(); ctx.IsOpen = false;
+                if (_channels.Count == 0) OfficialTsMasterApi.tsapp_disconnect();
+                ctx.Cts?.Dispose();
+            }, ct);
         }
 
         protected override Task<bool> IsChannelConnected(int channel)
         {
-            return Task.FromResult(_activeChannels.Contains(channel));
+            lock (_chLock) return Task.FromResult(_channels.TryGetValue(channel, out var c) && c.IsOpen);
         }
 
         protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
         {
-            // 启动接收线程/轮询
-            // TSMasterAPI.TSM_StartReceiveLoop(_deviceHandle, channel, OnMessageCallback);
+            ChannelCtx? ctx;
+            lock (_chLock) if (!_channels.TryGetValue(channel, out ctx)) return Task.CompletedTask;
+            ctx.ReceiveTask = Task.Run(async () =>
+            {
+                int err = 0;
+                while (!ct.IsCancellationRequested && err < MaxReceiveErrors && ctx.IsOpen)
+                {
+                    try
+                    {
+                        // 优先尝试以 FD 接口接收（向下兼容普通 CAN 帧）
+                        var fdBufs = new TLIBCANFD[CanFdReceiveBufferSize];
+                        int n = CanFdReceiveBufferSize;
+                        int ret = OfficialTsMasterApi.tsfifo_receive_canfd_msgs_list(ref fdBufs, ref n, channel, false);
+                        if (ret == 0 && n > 0)
+                        {
+                            err = 0;
+                            for (int i = 0; i < n; i++)
+                            {
+                                var m = fdBufs[i];
+                                // DLC → 实际字节数（CAN FD DLC 9~15 映射到 12~64 字节）
+                                int actualLen = DlcToActualLength(m.FDLC);
+                                var data = m.FData.Take(actualLen).ToArray();
+                                bool isFd = m.FIsFD;
+                                FireMessageReceived(new CanMessage(
+                                    (long)m.FTimeUS, channel, (uint)m.FIdentifier, data,
+                                    m.FIsTx ? CanDirectionType.Tx : CanDirectionType.Rx,
+                                    isFd ? CanFrameType.FD : CanFrameType.STD,
+                                    isCanFd: isFd,
+                                    bitRateSwitch: isFd && m.FIsBRS));
+                            }
+                        }
+                        else if (ret != 0)
+                        {
+                            err++;
+                            await Task.Delay(10, ct);
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { if (!ct.IsCancellationRequested) { err++; await Task.Delay(50, ct); } }
+                }
+            }, ct);
             return Task.CompletedTask;
-        }
-
-        protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
-        {
-            return Task.CompletedTask;
-        }
-
-        protected override Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
-        {
-            // if (_deviceHandle < 0) return TransmitResult.Fail("设备未初始化");
-            // var result = TSMasterAPI.TSM_Transmit(...);
-            // return result ? TransmitResult.Ok() : TransmitResult.Fail("发送失败");
-            return Task.FromResult(TransmitResult.Ok());
         }
 
         /// <summary>
-        /// 调用 TSMaster API (TSM_GetChannelCount) 枚举实际 TOSUN 设备通道数。
-        /// 通过 Interop.TSMasterAPI COM 组件调用，DLL 缺失时回退到默认 2 通道。
+        /// 将 CAN/CAN FD DLC 编码值映射为实际字节数。
+        /// DLC 0~8 直接对应 0~8 字节；DLC 9~15 为 CAN FD 编码（12,16,20,24,32,48,64 字节）。
         /// </summary>
-        protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
+        private static int DlcToActualLength(byte dlc) => dlc switch
+        {
+            <= 8 => dlc,
+            9    => 12,
+            10   => 16,
+            11   => 20,
+            12   => 24,
+            13   => 32,
+            14   => 48,
+            15   => 64,
+            _    => dlc
+        };
+
+        protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+        {
+            lock (_chLock) if (_channels.TryGetValue(channel, out var c)) c.Cts?.Cancel();
+            return Task.CompletedTask;
+        }
+
+        protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage msg, CancellationToken ct)
+        {
+            ChannelCtx? ctx;
+            lock (_chLock)
+            {
+                if (!_channels.TryGetValue(channel, out ctx) || !ctx.IsOpen)
+                    return TransmitResult.Fail("CH not open");
+            }
+
+            return await Task.Run(() =>
+            {
+                var data = msg.GetDataCopy();
+                if (msg.IsCanFd)
+                {
+                    // CAN FD 帧：使用 TLIBCANFD + tsapp_transmit_canfd_async
+                    // ★【关键】FData 必须是 64 字节定长数组（TLIBCANFD.FData 声明 [MarshalAs(UnmanagedType.ByValArray, SizeConst = 64)]）。
+                    // 若直接赋 GetDataCopy() 返回的"实际长度"数组，调用 marshaller 时
+                    // 会抛 "embedded array instance does not match the declared length" 异常。
+                    var paddedData = new byte[64];
+                    int copyLen = Math.Min(data.Length, 64);
+                    Array.Copy(data, 0, paddedData, 0, copyLen);
+
+                    var canfd = new TLIBCANFD
+                    {
+                        FIdentifier = (int)msg.Id,
+                        FDLC = ActualLengthToDlc(data.Length),
+                        FIsTx = true,
+                        FIsFD = true,
+                        FIsBRS = msg.BitRateSwitch,
+                        FData = paddedData
+                    };
+                    int ret = OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd);
+                    return ret == 0 ? TransmitResult.Ok() : TransmitResult.Fail($"FD TX fail ret={ret}");
+                }
+                else
+                {
+                    // 标准 CAN 帧：TLIBCAN.FData 声明是 8 字节定长数组（[MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]），
+                    // 同样需要做 8 字节填充避免 marshaller 长度校验失败。
+                    var paddedData = new byte[8];
+                    int copyLen = Math.Min(data.Length, 8);
+                    Array.Copy(data, 0, paddedData, 0, copyLen);
+
+                    var can = new TLIBCAN
+                    {
+                        FIdentifier = (int)msg.Id,
+                        FDLC = (byte)Math.Min(data.Length, 8),
+                        FIsTx = true,
+                        FData = paddedData
+                    };
+                    int ret = OfficialTsMasterApi.tsapp_transmit_can_async(ref can);
+                    return ret == 0 ? TransmitResult.Ok() : TransmitResult.Fail($"TX fail ret={ret}");
+                }
+            }, ct);
+        }
+
+        /// <summary>
+        /// 将实际字节数反向映射为 CAN FD DLC 编码值。
+        /// 对于无法精确映射的长度，向上取最近合法值。
+        /// </summary>
+        private static byte ActualLengthToDlc(int byteLen)
+        {
+            if (byteLen <= 8) return (byte)byteLen;
+            if (byteLen <= 12) return 9;
+            if (byteLen <= 16) return 10;
+            if (byteLen <= 20) return 11;
+            if (byteLen <= 24) return 12;
+            if (byteLen <= 32) return 13;
+            if (byteLen <= 48) return 14;
+            return 15; // 64 bytes
+        }
+
+        public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isFd)
+        {
+            // 修复 P1：与 Kvaser 行为对齐 —— isCanFd=false 仅返回标准速率，isCanFd=true 仅返回 FD 速率。
+            // 原实现：isCanFd=true 时返回标准+FD 全部速率，导致 FD 下拉框出现不应有的 100K/125K/250K/500K。
+            var l = new List<CanBaudrateInfo>();
+            if (!isFd)
+            {
+                l.Add(new(100000, "100K"));
+                l.Add(new(125000, "125K"));
+                l.Add(new(250000, "250K"));
+                l.Add(new(500000, "500K"));
+            }
+            else
+            {
+                l.Add(new(1000000, "1M"));
+                l.Add(new(2000000, "2M"));
+                l.Add(new(4000000, "4M"));
+            }
+            return l;
+        }
+
+        /// <summary>
+        /// 获取指定通道的 CAN 总线负载率。
+        /// 通过 TSMaster 系统变量 <c>StatisticsCAN{channel}.BusLoad</c> 读取总线负载率。
+        /// </summary>
+        public override Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            if (!_libraryAvailable)
+                return Task.FromResult(-1.0);
+
+            // 优先使用 TSMaster 系统变量读取总线负载率
+            try
+            {
+                double busLoad = 0;
+                var varName = $"StatisticsCAN{channel}.BusLoad";
+                int ret = OfficialTsMasterApi.tsapp_get_system_var_double(varName, ref busLoad);
+                if (ret == 0)
+                    return Task.FromResult(Math.Min(100.0, Math.Max(0.0, busLoad)));
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[TOSUN] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
+            }
+
+            return Task.FromResult(-1.0);
+        }
+
+        /// <summary>
+        /// 打开TSMaster GUI的主窗口。用户需要在该窗口里手动打开设备后，TOSUN 才能成功连接到硬件。
+        /// </summary>
+        /// <returns></returns>
+        public Task<bool> OpenTMasterWindowAsync()
+        {
+            if (!_libraryAvailable)
+            {
+                _log?.Warn("[TOSUN] TSMaster 库不可用，无法打开 TSMaster 窗口（请确认已安装 TSMaster）");
+                return Task.FromResult(false);
+            }
+            return RunGui(() => OfficialTsMasterApi.tsapp_show_tsmaster_window("TSMaster", false) == 0);
+        }
+
+        /// <summary>
+        /// 查看硬件配置窗口。用户可以在该窗口里看到已连接的 TOSUN 设备列表，以及它们的型号、序列号、固件版本等信息。
+        /// </summary>
+        /// <returns></returns>
+        public Task<bool> OpenHardwareConfigAsync()
+        {
+            if (!_libraryAvailable) return Task.FromResult(false);
+            return RunGui(() => OfficialTsMasterApi.tsapp_show_hardware_configuration_window() == 0);
+        }
+
+        /// <summary>
+        /// 查看通道映射窗口。用户可以在该窗口里看到当前应用声明的逻辑通道与物理设备通道的映射关系，以及修改映射配置（修改后需重启应用）。
+        /// </summary>
+        /// <returns></returns>
+        public Task<bool> OpenChannelMappingAsync()
+        {
+            if (!_libraryAvailable) return Task.FromResult(false);
+            return RunGui(() => OfficialTsMasterApi.tsapp_show_channel_mapping_window() == 0);
+        }
+
+        private static async Task<bool> RunGui(Func<bool> fn)
         {
             try
             {
-                // 使用 Interop.TSMasterAPI COM 组件枚举通道
-                // var tsm = new TSMasterAPI.TSMasterAPI();
-                // uint count = 0;
-                // int ret = tsm.TSM_GetChannelCount(ref count);
-                // if (ret == 0 && count > 0 && count <= 64)
-                // {
-                //     var result = new List<CanChannelInfo>();
-                //     for (uint i = 0; i < count; i++)
-                //     {
-                //         var info = new CanChannelInfo { ChannelValue = (int)i, ChannelName = $"TOSUN Ch{i}" };
-                //         result.Add(info);
-                //     }
-                //     return result;
-                // }
-                //
-                // 注: Interop.TSMasterAPI 为 COM 互操作程序集，
-                // 需要在安装了 TSMaster 软件的环境中才能正常工作。
-                // 以下为备用实现:
-                return new List<CanChannelInfo>
-                {
-                    new() { ChannelValue = 0, ChannelName = "TOSUN Ch0" },
-                    new() { ChannelValue = 1, ChannelName = "TOSUN Ch1" }
-                };
+                var t = Task.Run(fn);
+                return await Task.WhenAny(t, Task.Delay(3000)) == t && await t;
+            }
+            catch (TypeInitializationException ex)
+            {
+                // cctor 失败时的最后一道防线，通常不会到达这里（已在 ProbeApiAvailable 拦截）
+                _ = ex.InnerException; // suppress
+                return false;
             }
             catch
             {
-                return Array.Empty<CanChannelInfo>();
+                return false;
             }
-        }
-
-        public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
-        {
-            var list = new List<CanBaudrateInfo>();
-            
-            if (isCanFd)
-            {
-                list.Add(new(1000000, "1M"));
-                list.Add(new(2000000, "2M"));
-                list.Add(new(4000000, "4M"));
-            }
-			else
-			{
-                list.Add(new(100000, "100K"));
-				list.Add(new(125000, "125K"));
-                list.Add(new(250000, "250K"));
-				list.Add(new(500000, "500K"));
-            }
-            return list;
         }
 
         public override void Dispose()
         {
-            // 遍历所有活跃通道并断开（通过 Task.Run 卸载到线程池，避免将来异步实现时的死锁风险）
-            foreach (var ch in _activeChannels.ToArray())
+            lock (_chLock)
             {
-                try
-                {
-                    Task.Run(async () => await DisconnectHardwareAsync(ch, CancellationToken.None))
-                        .GetAwaiter().GetResult();
-                }
-                catch { }
+                foreach (var c in _channels.Values) { c.Cts?.Cancel(); c.Cts?.Dispose(); }
+                _channels.Clear();
+                try { OfficialTsMasterApi.tsapp_disconnect(); } catch { }
             }
-            _activeChannels.Clear();
-            if (_deviceHandle >= 0)
-            {
-                // TSMasterAPI.TSM_CloseDevice(_deviceHandle);
-                _deviceHandle = -1;
-            }
+            FiniLibrary();
             base.Dispose();
         }
     }

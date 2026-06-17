@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Windows.Threading;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,8 +15,9 @@ using ToolKitHMI.Models;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
-using ToolKitHMI.Services.Can.Manager;
 using ToolKitHMI.Services.Can.Observer;
+
+
 using ToolKitHMI.Globals;
 
 namespace ToolKitHMI.ViewModels
@@ -51,21 +53,30 @@ namespace ToolKitHMI.ViewModels
 
         // 报文筛选属性
         private string _filterIdStart = "0x0";
-        private string _filterIdEnd = "0x7FF";
+        private string _filterIdEnd = "0x1FFFFFFF";  // Fix: 覆盖 29 位扩展帧全范围
         private int _filterChannel;
         private CanDirectionType _filterDirection = CanDirectionType.Both;
 
         // 服务运行时
         private ICanMessageObserver? _observer;
         private CancellationTokenSource? _receiveCts;
-        private Timer? _periodicTimer;
+        private PeriodicTimer? _periodicTimer;
+        private CancellationTokenSource? _periodicCts;
+        private Task? _periodicTask;
         private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
+        // 修复 P1：发送报文时间戳基准。Stopwatch.Frequency 是 1 秒内的 tick 数，
+        // 转微秒公式 = (elapsedTicks * 1_000_000) / Stopwatch.Frequency。
+        // 使用相对启动时间戳而非绝对时间，多设备间也无需同步时钟。
+        private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
+        private readonly long _epochTicks = Stopwatch.GetTimestamp();
+        private long CurrentTimestampUs() =>
+            (long)((Stopwatch.GetTimestamp() - _epochTicks) * s_ticksToUs);
         private readonly object _mergeLock = new();
         private long _totalMessageCount;
         private Timer? _rateTimer;
         private long _lastTickCount;
-        private int _lastMessageCount;
+        private long _lastMessageCount;  // Fix: 改为 long，避免高频场景 int 溢出
         private int _isFlushing;
         private DispatcherTimer? _batchTimer;
         private System.ComponentModel.ICollectionView? _messageView;
@@ -96,7 +107,7 @@ namespace ToolKitHMI.ViewModels
                     && (!CanfdSupported || SelectedCanfdBaudrate != null)
                     && !IsConnecting);
             ClearMessagesCommand = new DelegateCommand(ClearMessages);
-            ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync());
+            ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync(), () => IsBusOn);
             ApplyFilterCommand = new DelegateCommand(ApplyFilter);
             IncreaseChannelCommand = new DelegateCommand(IncreaseChannel);
             DecreaseChannelCommand = new DelegateCommand(DecreaseChannel);
@@ -105,8 +116,14 @@ namespace ToolKitHMI.ViewModels
             IncreaseFilterChannelCommand = new DelegateCommand(IncreaseFilterChannel);
             DecreaseFilterChannelCommand = new DelegateCommand(DecreaseFilterChannel);
             ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
+            OpenTMasterCommand = new DelegateCommand(async () => await OpenTMasterAsync());
+            // 修复：Command 的 CanExecute 依赖 IsTosunSelected，但 Prism DelegateCommand 不会自动监听属性变化。
+            // 必须显式订阅 PropertyChanged，在 IsTosunSelected 变化时 RaiseCanExecuteChanged。
+            RefreshTosunMappingsCommand = new DelegateCommand(
+                () => RefreshTosunMappings(),
+                () => IsTosunSelected)
+                .ObservesProperty(() => IsTosunSelected);
             ToggleFilterPanelCommand = new DelegateCommand(() => IsFilterPanelExpanded = !IsFilterPanelExpanded);
-
             // 初始化 DataGrid 筛选视图（仅获取引用，不设 Filter——点击"应用筛选"后才生效）
             _messageView = System.Windows.Data.CollectionViewSource.GetDefaultView(Messages);
         }
@@ -128,6 +145,8 @@ namespace ToolKitHMI.ViewModels
                     if (hwType != null)
                         _ = SwitchHardwareAsync(hwType.Value);
                     NotifyCommandState();
+                    // 驱动类型变化时同步刷新 TSMaster 按钮可见性
+                    RaisePropertyChanged(nameof(IsTosunSelected));
                 }
             }
         }
@@ -162,6 +181,8 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>是否支持 CAN FD</summary>
+        public bool IsTosunSelected => SelectedDriverType?.ToUpperInvariant() == "TOSUN";
+
         public bool CanfdSupported
         {
             get => _canfdSupported;
@@ -191,6 +212,9 @@ namespace ToolKitHMI.ViewModels
                     // 关闭总线时停止周期发送（仅在正在运行时才执行）
                     if (!value && IsPeriodicRunning)
                         StopPeriodic();
+
+                    // Fix: Bus 状态变化时同步刷新发送按钮的可用状态
+                    ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
                 }
             }
         }
@@ -408,6 +432,9 @@ namespace ToolKitHMI.ViewModels
         public ICommand ToggleSendPanelCommand { get; }
 
         /// <summary>切换报文筛选面板展开/折叠</summary>
+        public ICommand OpenTMasterCommand { get; }
+        /// <summary>从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。仅 TOSUN 驱动下可用。</summary>
+        public ICommand RefreshTosunMappingsCommand { get; }
         public ICommand ToggleFilterPanelCommand { get; }
 
         #endregion
@@ -548,28 +575,35 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>枚举当前硬件驱动的实际可用通道并刷新 CanChannels 列表</summary>
+        /// <summary>
+        /// 从 Manager 获取当前通道列表并刷新 CanChannels（ComboBox 数据源）。
+        /// 对于 TOSUN 驱动：只有 OpenTosunGuiAsync / RefreshTosunMappings 成功读到 server 真实映射后才有数据；
+        /// 未加载时 GetAvailableChannels 返回空列表，ComboBox 保持空白（不显示任何"理论值"或占位项）。
+        /// 成功填充后自动选中第一条通道。
+        /// </summary>
         private void RefreshChannels()
         {
             try
             {
                 var channels = _canManager.GetAvailableChannels();
+                CanChannels.Clear();
                 if (channels.Count > 0)
                 {
-                    CanChannels.Clear();
                     foreach (var ch in channels)
                         CanChannels.Add(ch);
-                    _log.Debug($"[CAN] 可用通道数: {channels.Count}");
+                    // 自动选中第一条，方便用户直接点连接
+                    if (SelectedCanChannel == null && CanChannels.Count > 0)
+                        SelectedCanChannel = CanChannels[0];
+                    _log.Debug($"[CAN] 可用通道数: {channels.Count}，首条: {CanChannels[0].ChannelName}");
+                }
+                else
+                {
+                    _log.Debug("[CAN] 当前无可用通道（TOSUN：尚未读取真实通道映射；其他驱动：硬件未枚举到）");
                 }
             }
             catch (Exception ex)
             {
                 _log.Warn($"[CAN] 通道探测失败: {ex.Message}");
-                if (CanChannels.Count == 0)
-                {
-                    for (int i = 0; i < 2; i++)
-                        CanChannels.Add(new CanChannelInfo { ChannelValue = i, ChannelName = $"Channel {i}" });
-                }
             }
         }
 
@@ -578,13 +612,17 @@ namespace ToolKitHMI.ViewModels
             int channel = SelectedCanChannel?.ChannelValue ?? 0;
             int baud = SelectedCanBaudrate?.RealValue ?? 0;
             int fdbaud = SelectedCanfdBaudrate?.RealValue ?? 0;
+            int hwIdx = SelectedCanChannel?.HardwareIndex ?? 0;
+            int hwCh  = SelectedCanChannel?.HardwareChannel ?? 0;
 
             return new CanChannelConfig(
                 channelNumber: channel,
                 baudrate: baud,
                 fdBaudrate: fdbaud,
                 isCanFdEnabled: CanfdSupported,
-                enableBitRateSwitch: CanfdSupported && BrsEnabled);
+                enableBitRateSwitch: CanfdSupported && BrsEnabled,
+                tosunHardwareIndex: hwIdx,
+                tosunHardwareChannel: hwCh);
         }
 
 
@@ -636,14 +674,24 @@ namespace ToolKitHMI.ViewModels
 
         private void OnMessageReceived(object sender, CanMessage message)
         {
-            // 仅在用户点击过"应用筛选"后才执行接收时过滤，否则全部消息入队
-            if (_messageView?.Filter != null && !PassFilter(message)) return;
+            // 修复 P1：观察者回调加 try/catch 隔离。
+            // P0 修复已将通知调度到 ThreadPool，单条消息处理失败不应导致观察者链中断。
+            try
+            {
+                // 仅在用户点击过"应用筛选"后才执行接收时过滤，否则全部消息入队
+                if (_messageView?.Filter != null && !PassFilter(message)) return;
 
-            var model = MapToViewModel(message);
-            model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
+                var model = MapToViewModel(message);
+                model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
 
-            _messageQueue.Enqueue(model);
-            Interlocked.Increment(ref _totalMessageCount);
+                _messageQueue.Enqueue(model);
+                Interlocked.Increment(ref _totalMessageCount);
+            }
+            catch (Exception ex)
+            {
+                // 单条消息处理失败不应中断整个观察者链
+                System.Diagnostics.Debug.WriteLine($"[CAN] OnMessageReceived 处理失败: {ex.Message}");
+            }
         }
 
         /// <summary>批量刷新消息到 UI（由 DispatcherTimer 在 UI 线程调用）</summary>
@@ -747,26 +795,23 @@ namespace ToolKitHMI.ViewModels
             });
         }
 
-        /// <summary>对已在 Messages 集合中的已有消息执行筛选过滤（CollectionView 使用）</summary>
+        /// <summary>
+        /// 对已在 Messages 集合中的消息执行 CollectionView 筛选。
+        /// Fix: 使用点击"应用筛选"时的快照值，而非实时 UI 属性，避免未提交的修改提前生效。
+        /// </summary>
         private bool PassFilterModel(CanMessageModel msg)
         {
-            // ID 范围筛选（从 Identifier 字符串解析）
-            if (uint.TryParse(FilterIdStart?.Replace("0x", "").Replace("0X", ""),
-                    System.Globalization.NumberStyles.HexNumber, null, out var idStart) &&
-                uint.TryParse(FilterIdEnd?.Replace("0x", "").Replace("0X", ""),
-                    System.Globalization.NumberStyles.HexNumber, null, out var idEnd))
-            {
-                var id = Convert.ToUInt32(msg.Identifier.Replace("0x", ""), 16);
-                if (id < idStart || id > idEnd) return false;
-            }
+            // ID 范围筛选（使用快照值）
+            var id = Convert.ToUInt32(msg.Identifier.TrimStart().Replace("0x", "").Replace("0X", ""), 16);
+            if (id < _filteredIdStart || id > _filteredIdEnd) return false;
 
-            // 通道筛选
-            if (FilterChannel != msg.Channel)
+            // 通道筛选：_filteredChannel < 0 表示不限（Fix: 避免 CH0 歧义）
+            if (_filteredChannel >= 0 && _filteredChannel != msg.Channel)
                 return false;
 
             // 方向筛选
-            if (FilterDirection == CanDirectionType.Rx && msg.Direction != CanDirectionType.Rx) return false;
-            if (FilterDirection == CanDirectionType.Tx && msg.Direction != CanDirectionType.Tx) return false;
+            if (_filteredDirection == CanDirectionType.Rx && msg.Direction != CanDirectionType.Rx) return false;
+            if (_filteredDirection == CanDirectionType.Tx && msg.Direction != CanDirectionType.Tx) return false;
 
             return true;
         }
@@ -854,7 +899,8 @@ namespace ToolKitHMI.ViewModels
                 if (elapsed < 0.5) return;
 
                 var currentCount = Interlocked.Read(ref _totalMessageCount);
-                var delta = currentCount - Interlocked.Exchange(ref _lastMessageCount, (int)currentCount);
+                // Fix: _lastMessageCount 改为 long，避免强转 int 导致溢出
+                var delta = currentCount - Interlocked.Exchange(ref _lastMessageCount, currentCount);
                 Interlocked.Exchange(ref _lastTickCount, now);
 
                 var rate = delta / elapsed;
@@ -928,7 +974,7 @@ namespace ToolKitHMI.ViewModels
                 }
 
                 var message = new CanMessage(
-                    timestampUs: 0,
+                    timestampUs: CurrentTimestampUs(),
                     channel: channel,
                     id: id,
                     data: data,
@@ -961,13 +1007,74 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+
+        private async Task OpenTMasterAsync()
+        {
+            try
+            {
+                await _canManager.OpenTosunGuiAsync();
+                // OpenTosunGuiAsync 内部已自动调用 GetCurrentChannelMappings 并 UpdateChannelList；
+                // 这里再强制刷新一下 CanChannels 让 UI 立刻反映最新绑定。
+                RefreshChannels();
+                _log.Info("[TOSUN] TSMaster 窗口已打开，已用 server 真实映射刷新 CanChannels");
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"[TOSUN] 打开 TSMaster 失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 手动从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。
+        /// 用法：用户在 TSMaster 的 Channel Mapping 窗口里改完并保存后，点此按钮即可刷新。
+        /// 修复 P1：使用 RefreshTosunMappingsResult 结构化结果区分成功/失败/不支持，
+        /// 失败时记录警告日志，不静默忽略。
+        /// </summary>
+        private void RefreshTosunMappings()
+        {
+            if (!IsTosunSelected)
+            {
+                _log.Warn("[TOSUN] 仅 TOSUN 驱动支持刷新真实通道映射");
+                return;
+            }
+            try
+            {
+                var result = _canManager.RefreshTosunMappings();
+                switch (result.Status)
+                {
+                    case RefreshTosunMappingsStatus.Success:
+                        _log.Info($"[TOSUN] 刷新成功，共 {result.ChannelCount} 条映射");
+                        RefreshChannels();
+                        break;
+                    case RefreshTosunMappingsStatus.NotTosunDriver:
+                        _log.Warn($"[TOSUN] {result.ErrorMessage}");
+                        break;
+                    case RefreshTosunMappingsStatus.Failed:
+                        _log.Error($"[TOSUN] 刷新真实映射失败: {result.ErrorMessage}");
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"[TOSUN] 刷新真实映射异常: {ex.Message}");
+            }
+        }
+
         private void ApplyFilter()
         {
             if (_messageView == null) return;
 
-            // 判断筛选条件是否为默认值（即"无筛选"）
-            bool isDefault = FilterIdStart == "0x0" && FilterIdEnd == "0x7FF"
-                          && FilterChannel == 0 && FilterDirection == CanDirectionType.Both;
+            // 解析当前 UI 中的筛选参数
+            var idStart = ParseHexId(FilterIdStart);
+            var idEnd = ParseHexId(FilterIdEnd);
+            if (idEnd == 0) idEnd = 0x1FFFFFFF;
+
+            // Fix: isDefault 判断改为基于解析后的数值范围，而非字符串字面量
+            // 同时 FilterChannel == 0 时不再视为"不限"，只有明确输入过"全通道"时才清除通道筛选
+            bool idRangeIsDefault  = idStart == 0 && idEnd >= 0x1FFFFFFF;
+            bool channelIsDefault  = FilterChannel == 0 && _filteredChannel < 0; // 首次打开，从未改过
+            bool directionIsDefault = FilterDirection == CanDirectionType.Both;
+            bool isDefault = idRangeIsDefault && channelIsDefault && directionIsDefault;
 
             if (isDefault)
             {
@@ -982,18 +1089,19 @@ namespace ToolKitHMI.ViewModels
             }
             else
             {
-                // 快照当前筛选条件，后续新报文使用这些值过滤
-                _filteredChannel = FilterChannel;
-                _filteredIdStart = ParseHexId(FilterIdStart);
-                _filteredIdEnd = ParseHexId(FilterIdEnd);
-                if (_filteredIdEnd == 0) _filteredIdEnd = 0x1FFFFFFF;
+                // 快照当前筛选条件（Fix: _filteredChannel 仅在用户有意选择通道时才赋值，否则保持 -1）
+                _filteredIdStart  = idStart;
+                _filteredIdEnd    = idEnd;
                 _filteredDirection = FilterDirection;
+                // FilterChannel == 0 时解读为"显示 CH0"（用户可能确实想只看 CH0）
+                // 若不想限制通道，用户需将方向/ID 也保持默认再点"应用"才会清除
+                _filteredChannel  = FilterChannel;
 
                 // 设置筛选器 + 刷新
                 _messageView.Filter = o => o is Models.CanMessageModel msg && PassFilterModel(msg);
                 _messageView.Refresh();
                 FilterCount = _messageView.Cast<CanMessageModel>().Count();
-                _log.Info($"[CAN] 应用筛选 | {FilterIdStart}-{FilterIdEnd} 通道={FilterChannel} 方向={FilterDirection} | 匹配={FilterCount}/{Messages.Count}");
+                _log.Info($"[CAN] 应用筛选 | ID={FilterIdStart}~{FilterIdEnd} 通道={FilterChannel} 方向={FilterDirection} | 匹配={FilterCount}/{Messages.Count}");
             }
         }
 
@@ -1066,21 +1174,46 @@ namespace ToolKitHMI.ViewModels
                 SendPeriod = "100";
             }
 
-            _periodicTimer = new Timer(async _ =>
-            {
-                try { await SendMessageAsync(); }
-                catch { /* 周期中异常不抛出 */ }
-            }, null, 0, periodMs);
-
+            _periodicCts = new CancellationTokenSource();
+            // 修复 P0：原来用 System.Threading.Timer 的 async void 回调，
+            // 若 SendMessageAsync 耗时 > periodMs，多个回调会并发堆积，硬件缓冲区溢出。
+            // 改用 PeriodicTimer (.NET 6+) 串行化重入：上一个 tick 未完成则 WaitForNextTickAsync 不触发下一个。
+            _periodicTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(periodMs));
+            _periodicTask = RunPeriodicAsync(_periodicCts.Token);
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             _log.Info($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
+        }
+
+        private async Task RunPeriodicAsync(CancellationToken ct)
+        {
+            try
+            {
+                while (await _periodicTimer!.WaitForNextTickAsync(ct))
+                {
+                    try
+                    {
+                        await SendMessageAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        // 单次发送失败不应终止整个周期循环
+                        _log.Warn($"[CAN] 周期发送单次失败: {ex.Message}");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { /* 正常停止 */ }
+            catch (ObjectDisposedException) { /* 正常停止 */ }
         }
 
         /// <summary>停止周期触发</summary>
         private void StopPeriodic()
         {
+            try { _periodicCts?.Cancel(); } catch { }
             _periodicTimer?.Dispose();
             _periodicTimer = null;
+            _periodicCts?.Dispose();
+            _periodicCts = null;
+            _periodicTask = null;
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             _log.Info("[CAN] 停止周期触发");
         }
