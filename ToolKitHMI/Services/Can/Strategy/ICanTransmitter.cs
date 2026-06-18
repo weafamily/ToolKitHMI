@@ -1,7 +1,5 @@
-using System;
 using System.Threading;
 using System.Threading.Tasks;
-using ToolKitHMI.Models;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
 

@@ -55,6 +55,7 @@ namespace ToolKitHMI.Services.Uds.Core
         private CancellationTokenSource? _testerPresentCts;
         private CancellationTokenSource? _linkedCts;
         private readonly Action<SessionType, bool, byte> _onStateChanged;
+        private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步
         private bool _disposed;
 
         // ============================================================
@@ -64,8 +65,16 @@ namespace ToolKitHMI.Services.Uds.Core
         public UdsSessionInfo SessionInfo => _sessionState.Snapshot;
         public bool IsOpen { get; private set; }
         public bool IsFunctionalAddressing { get; set; }
-        public bool IsTesterPresentRunning =>
-            _testerPresentCts != null && !_testerPresentCts.IsCancellationRequested;
+
+        /// <summary>修复 P2：线程安全读取 TesterPresent 运行状态</summary>
+        public bool IsTesterPresentRunning
+        {
+            get
+            {
+                lock (_testerPresentLock)
+                    return _testerPresentCts != null && !_testerPresentCts.IsCancellationRequested;
+            }
+        }
 
         public event EventHandler<UdsLogEntry>? DiagnosticEvent;
         public event EventHandler<UdsSessionInfo>? SessionChanged;
@@ -101,6 +110,13 @@ namespace ToolKitHMI.Services.Uds.Core
         public async Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId, CancellationToken ct = default)
         {
             ThrowIfDisposed();
+
+            // 修复 P3：验证 CAN ID 范围
+            if (txId > 0x1FFFFFFF || rxId > 0x1FFFFFFF)
+                throw new ArgumentException($"CAN ID 超出有效范围 (29位): TX=0x{txId:X} RX=0x{rxId:X}");
+            if (channelIndex < 0)
+                throw new ArgumentException($"通道索引无效: {channelIndex}");
+
             try
             {
                 _canAdapter.Open(channelIndex, txId, rxId);
@@ -387,23 +403,32 @@ namespace ToolKitHMI.Services.Uds.Core
         {
             ThrowIfNotOpen();
             await StopTesterPresentAsync();
-            _testerPresentCts = new CancellationTokenSource();
-            _linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _testerPresentCts.Token);
+
+            lock (_testerPresentLock)
+            {
+                _testerPresentCts = new CancellationTokenSource();
+                _linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _testerPresentCts.Token);
+            }
+
             _ = Task.Run(() => TesterPresentLoopAsync(interval, _linkedCts.Token), _linkedCts.Token);
         }
 
         public async Task StopTesterPresentAsync()
         {
-            _linkedCts?.Cancel();
-            _linkedCts?.Dispose();
-            _linkedCts = null;
-
-            if (_testerPresentCts != null)
+            lock (_testerPresentLock)
             {
-                _testerPresentCts.Cancel();
-                _testerPresentCts.Dispose();
-                _testerPresentCts = null;
+                _linkedCts?.Cancel();
+                _linkedCts?.Dispose();
+                _linkedCts = null;
+
+                if (_testerPresentCts != null)
+                {
+                    _testerPresentCts.Cancel();
+                    _testerPresentCts.Dispose();
+                    _testerPresentCts = null;
+                }
             }
+            await Task.CompletedTask;
         }
 
         private async Task TesterPresentLoopAsync(TimeSpan interval, CancellationToken ct)
@@ -415,8 +440,15 @@ namespace ToolKitHMI.Services.Uds.Core
                     await ExecuteAsync(0x3E, subFunction: 0x00,
                         dataPayload: Array.Empty<byte>(), ct: ct);
                 }
-                catch { /* 保活失败不中断循环 */ }
-                await Task.Delay(interval, ct);
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex)
+                {
+                    // 修复 P3：记录异常但不中断循环
+                    Debug.WriteLine($"[UDS] TesterPresent 异常: {ex.Message}");
+                }
+
+                try { await Task.Delay(interval, ct); }
+                catch (OperationCanceledException) { break; }
             }
         }
 
@@ -520,12 +552,16 @@ namespace ToolKitHMI.Services.Uds.Core
                 _disposed = true;
 
                 // 取消并释放 TesterPresent 的关联 CTS
-                _linkedCts?.Cancel();
-                _linkedCts?.Dispose();
-                _linkedCts = null;
+                lock (_testerPresentLock)
+                {
+                    _linkedCts?.Cancel();
+                    _linkedCts?.Dispose();
+                    _linkedCts = null;
 
-                _testerPresentCts?.Cancel();
-                _testerPresentCts?.Dispose();
+                    _testerPresentCts?.Cancel();
+                    _testerPresentCts?.Dispose();
+                    _testerPresentCts = null;
+                }
 
                 // 释放传输层
                 _transport.Dispose();
@@ -533,7 +569,9 @@ namespace ToolKitHMI.Services.Uds.Core
                 // 退订状态变更事件，防止 Dispose 后意外回调
                 _sessionState.StateChanged -= _onStateChanged;
 
-                _canAdapter.Close();
+                // 修复 P2：释放 CAN 适配器（实现了 IDisposable）
+                (_canAdapter as IDisposable)?.Dispose();
+
                 Debug.WriteLine("[UDS Stack] 已释放");
             }
         }

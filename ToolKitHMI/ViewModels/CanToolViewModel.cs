@@ -157,7 +157,14 @@ namespace ToolKitHMI.ViewModels
         public CanChannelInfo? SelectedCanChannel
         {
             get => _selectedCanChannel;
-            set { if (SetProperty(ref _selectedCanChannel, value)) NotifyCommandState(); }
+            set
+            {
+                if (SetProperty(ref _selectedCanChannel, value))
+                {
+                    NotifyCommandState();
+                    TrySelectDefaultBaudrates();
+                }
+            }
         }
 
         /// <summary>CAN 波特率选项列表</summary>
@@ -463,6 +470,10 @@ namespace ToolKitHMI.ViewModels
                 foreach (var rate in _canManager.GetBaudrates(true))
                     CanfdBaudrates.Add(rate);
 
+                // RefreshChannels 先于波特率列表填充执行，SelectedCanChannel 的自动选中
+                // 无法找到新硬件的默认波特率；此处显式补充默认选中逻辑。
+                TrySelectDefaultBaudrates();
+
                 _log.Info($"[CAN] 硬件切换成功: {hardwareType} | 通道数={CanChannels.Count}");
             }
             catch (Exception ex)
@@ -479,6 +490,20 @@ namespace ToolKitHMI.ViewModels
                 "TOSUN" => CanHardwareType.TOSUN,
                 _ => null
             };
+        }
+
+        /// <summary>当通道已选中时，自动将波特率设为默认值：500K / 2M，仅当列表中存在对应选项时生效。</summary>
+        private void TrySelectDefaultBaudrates()
+        {
+            if (SelectedCanChannel == null) return;
+
+            var defaultBaud = CanBaudrates.FirstOrDefault(r => r.DisplayName == "500K");
+            if (defaultBaud != null)
+                SelectedCanBaudrate = defaultBaud;
+
+            var defaultFdBaud = CanfdBaudrates.FirstOrDefault(r => r.DisplayName == "2M");
+            if (defaultFdBaud != null)
+                SelectedCanfdBaudrate = defaultFdBaud;
         }
 
         #endregion
@@ -590,10 +615,14 @@ namespace ToolKitHMI.ViewModels
                 if (channels.Count > 0)
                 {
                     foreach (var ch in channels)
+                    {
                         CanChannels.Add(ch);
+                    }
                     // 自动选中第一条，方便用户直接点连接
                     if (SelectedCanChannel == null && CanChannels.Count > 0)
+                    {
                         SelectedCanChannel = CanChannels[0];
+                    }
                     _log.Debug($"[CAN] 可用通道数: {channels.Count}，首条: {CanChannels[0].ChannelName}");
                 }
                 else
@@ -614,6 +643,7 @@ namespace ToolKitHMI.ViewModels
             int fdbaud = SelectedCanfdBaudrate?.RealValue ?? 0;
             int hwIdx = SelectedCanChannel?.HardwareIndex ?? 0;
             int hwCh  = SelectedCanChannel?.HardwareChannel ?? 0;
+            int devSubType = SelectedCanChannel?.TosunDeviceSubType ?? 0;
 
             return new CanChannelConfig(
                 channelNumber: channel,
@@ -621,6 +651,7 @@ namespace ToolKitHMI.ViewModels
                 fdBaudrate: fdbaud,
                 isCanFdEnabled: CanfdSupported,
                 enableBitRateSwitch: CanfdSupported && BrsEnabled,
+                tosunDeviceSubType: (TosunDeviceSubType)devSubType,
                 tosunHardwareIndex: hwIdx,
                 tosunHardwareChannel: hwCh);
         }
@@ -704,7 +735,9 @@ namespace ToolKitHMI.ViewModels
             // 1. 快速出队所有待处理消息（UI 线程，μs 级）
             var batch = new List<CanMessageModel>(_messageQueue.Count);
             while (_messageQueue.TryDequeue(out var model))
+            {
                 batch.Add(model);
+            }
 
             // 2. 合并去重在后台线程执行，UI 线程不阻塞
             Task.Run(() =>
@@ -759,7 +792,9 @@ namespace ToolKitHMI.ViewModels
                             }
 
                             if (_messageView?.Filter == null)
+                            {
                                 FilterCount = Messages.Count;
+                            }
                         }, DispatcherPriority.Background);
                     }
                 }
@@ -773,7 +808,9 @@ namespace ToolKitHMI.ViewModels
         private void OnChannelStatusChanged(object sender, ChannelStatusInfo status)
         {
             if (Application.Current == null || Application.Current.Dispatcher.HasShutdownStarted)
+            {
                 return;
+            }
             Application.Current.Dispatcher.Invoke(() =>
             {
                 _log.Info($"[CAN] 通道 {status.ChannelNumber} 状态: {status.State}");
@@ -803,15 +840,17 @@ namespace ToolKitHMI.ViewModels
         {
             // ID 范围筛选（使用快照值）
             var id = Convert.ToUInt32(msg.Identifier.TrimStart().Replace("0x", "").Replace("0X", ""), 16);
-            if (id < _filteredIdStart || id > _filteredIdEnd) return false;
+            if (id < _filteredIdStart || id > _filteredIdEnd) { return false; }
 
             // 通道筛选：_filteredChannel < 0 表示不限（Fix: 避免 CH0 歧义）
             if (_filteredChannel >= 0 && _filteredChannel != msg.Channel)
+            {
                 return false;
+            }
 
             // 方向筛选
-            if (_filteredDirection == CanDirectionType.Rx && msg.Direction != CanDirectionType.Rx) return false;
-            if (_filteredDirection == CanDirectionType.Tx && msg.Direction != CanDirectionType.Tx) return false;
+            if (_filteredDirection == CanDirectionType.Rx && msg.Direction != CanDirectionType.Rx) { return false; }
+            if (_filteredDirection == CanDirectionType.Tx && msg.Direction != CanDirectionType.Tx) { return false; }
 
             return true;
         }

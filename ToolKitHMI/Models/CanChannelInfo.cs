@@ -24,5 +24,11 @@ namespace ToolKitHMI.Models
         /// 例如 TC1016 有 2 个通道，则两个条目的 HardwareChannel 分别为 0 和 1。
         /// </summary>
         public int HardwareChannel { get; set; } = -1;
+
+        /// <summary>
+        /// TOSUN 设备子类型（如 TC1016=11, TC1013=13）。
+        /// 仅 TOSUN 通道枚举时填充，connect 时回传给 tsapp_set_mapping_verbose。
+        /// </summary>
+        public int TosunDeviceSubType { get; set; }
     }
 }

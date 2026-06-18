@@ -1,11 +1,13 @@
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
+using ToolKitHMI.Models;
 using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
@@ -19,8 +21,10 @@ namespace ToolKitHMI.ViewModels
     /// <summary>
     /// LIN / UDS 诊断工具页面 ViewModel。
     /// 集成 CAN 总线管理、UDS 诊断服务调度、JSON 配置加载。
+    /// 
+    /// 修复 P0：补齐事件订阅、数据传递、TesterPresent 调用、CAN 通道管理。
     /// </summary>
-    public class LinToolViewModel : BindableBase, INavigationAware, IDestructible
+    public class LinToolViewModel : BindableBase, INavigationAware, IDestructible, ICanMessageObserver
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
@@ -30,37 +34,40 @@ namespace ToolKitHMI.ViewModels
         #region 构造函数
 
         public LinToolViewModel(ILogService log, ICanServiceManager canManager,
-            IUdsProtocolStack? udsStack = null)
+            IUdsProtocolStack? udsStack = null, IUdsConfigService? configService = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _udsStack = udsStack;
+            _configService = configService ?? new UdsConfigService(System.IO.Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "Configs", "UdsServiceConfig.json"));
 
-            var configPath = System.IO.Path.Combine(
-                AppDomain.CurrentDomain.BaseDirectory,
-                "Configs", "UdsServiceConfig.json");
-            _configService = new UdsConfigService(configPath);
+            // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
+            _canManager.AttachObserver(this);
 
-            // 默认 SID 列表（13 种 UDS 服务）
+            // 初始化 CAN 状态
+            RefreshCanStatus();
+
+            // 默认 SID 列表（12 种 UDS 服务，0x3E 诊断在线由 ToggleButton 独立控制）
             ServiceDescriptors = new ObservableCollection<UdsServiceDescriptor>
             {
-                new() { Sid = 0x10, DisplayName = "诊断会话控制" },
-                new() { Sid = 0x11, DisplayName = "ECU 复位" },
-                new() { Sid = 0x27, DisplayName = "安全访问" },
-                new() { Sid = 0x22, DisplayName = "按标识符读取" },
-                new() { Sid = 0x2E, DisplayName = "按标识符写入" },
-                new() { Sid = 0x2F, DisplayName = "输入输出控制" },
-                new() { Sid = 0x31, DisplayName = "路试控制" },
-                new() { Sid = 0x3E, DisplayName = "诊断设备在线" },
-                new() { Sid = 0x14, DisplayName = "清除诊断信息" },
-                new() { Sid = 0x19, DisplayName = "读取 DTC 信息" },
-                new() { Sid = 0x28, DisplayName = "通信控制" },
-                new() { Sid = 0x85, DisplayName = "DTC 设置控制" },
-                new() { Sid = 0x23, DisplayName = "按地址读内存" }
+                new() { Sid = 0x10, DisplayName = "0x10 - 诊断会话控制" },
+                new() { Sid = 0x11, DisplayName = "0x11 - ECU 复位" },
+                new() { Sid = 0x27, DisplayName = "0x27 - 安全访问" },
+                new() { Sid = 0x22, DisplayName = "0x22 - 按标识符读取" },
+                new() { Sid = 0x2E, DisplayName = "0x2E - 按标识符写入" },
+                new() { Sid = 0x2F, DisplayName = "0x2F - 输入输出控制" },
+                new() { Sid = 0x31, DisplayName = "0x31 - 路试控制" },
+                new() { Sid = 0x14, DisplayName = "0x14 - 清除诊断信息" },
+                new() { Sid = 0x19, DisplayName = "0x19 - 读取 DTC 信息" },
+                new() { Sid = 0x28, DisplayName = "0x28 - 通信控制" },
+                new() { Sid = 0x85, DisplayName = "0x85 - DTC 设置控制" },
+                new() { Sid = 0x23, DisplayName = "0x23 - 按地址读内存" }
             };
 
             InitializeCommands();
             InitializeCollections();
+            SubscribeToEvents();
 
             _log.Debug($"[{nameof(LinToolViewModel)}] 构造函数");
         }
@@ -71,32 +78,120 @@ namespace ToolKitHMI.ViewModels
             LoadConfigCommand = new DelegateCommand(() => LoadConfiguration());
             SaveConfigCommand = new DelegateCommand(() => SaveConfiguration());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
-            CycleTesterPresentCommand = new DelegateCommand(() => ToggleTesterPresent());
+            CycleTesterPresentCommand = new DelegateCommand(async () => await ToggleTesterPresentAsync());
         }
 
-        private void InitializeCollections()
+        private void InitializeCollections() { }
+
+        /// <summary>
+        /// 修复 P0：订阅协议栈事件，实时获取诊断日志、会话状态变更、错误事件。
+        /// </summary>
+        private void SubscribeToEvents()
         {
-            // 集合已在属性声明处初始化
+            if (_udsStack == null) return;
+
+            _udsStack.DiagnosticEvent += OnDiagnosticEvent;
+            _udsStack.SessionChanged += OnSessionChanged;
+            _udsStack.StackError += OnStackError;
+        }
+
+        private void OnDiagnosticEvent(object? sender, UdsLogEntry entry)
+        {
+            Application.Current?.Dispatcher.Invoke(() =>
+                DiagnosticLog.Add(entry));
+        }
+
+        private void OnSessionChanged(object? sender, UdsSessionInfo info)
+        {
+            _log.Info($"[UDS] 会话变更: {info.CurrentSession} 安全等级={info.SecurityLevel}");
+            Application.Current?.Dispatcher.Invoke(() =>
+                SessionInfo = info);
+        }
+
+        private void OnStackError(object? sender, UdsStackError error)
+        {
+            _log.Error(error.Exception!, $"[UDS Stack Error] {error.Message}");
+            Application.Current?.Dispatcher.Invoke(() =>
+                DiagnosticLog.Add(new UdsLogEntry
+                {
+                    Timestamp = error.Timestamp.ToString("HH:mm:ss.fff"),
+                    Direction = "ERR",
+                    Service = "Stack Error",
+                    Data = error.Message,
+                    Status = "错误",
+                    IsPositive = false
+                }));
         }
 
         #endregion
 
-        #region CAN 总线属性（复用 CanToolViewModel 模式）
+        #region CAN 总线状态（从 Services/Can 驱动读取，自动更新）
 
-        private string _selectedDriverType = string.Empty;
-        public string SelectedDriverType
+        private CanHardwareType _canDriverType;
+        public CanHardwareType CanDriverType
         {
-            get => _selectedDriverType;
-            set => SetProperty(ref _selectedDriverType, value);
+            get => _canDriverType;
+            set => SetProperty(ref _canDriverType, value);
         }
-        public ObservableCollection<string> DriverTypes { get; } =
-            new(Enum.GetNames<CanHardwareType>());
 
-        private CanBaudrateInfo? _selectedBaudrate;
-        public CanBaudrateInfo? SelectedBaudrate
+        /// <summary>CAN 服务是否可用</summary>
+        public bool IsCanAvailable => _canManager.IsAvailable;
+
+        private string _connectedChannelName = "—";
+        public string ConnectedChannelName
         {
-            get => _selectedBaudrate;
-            set => SetProperty(ref _selectedBaudrate, value);
+            get => _connectedChannelName;
+            set => SetProperty(ref _connectedChannelName, value);
+        }
+
+        private bool _isCanConnected;
+        public bool IsCanConnected
+        {
+            get => _isCanConnected;
+            set => SetProperty(ref _isCanConnected, value);
+        }
+
+        /// <summary>
+        /// 刷新 CAN 状态（驱动类型、通道、连接状态），通知 UI 更新。
+        /// 通过定时器自动调用，也可手动触发。
+        /// </summary>
+        public void RefreshCanStatus()
+        {
+            CanDriverType = _canManager.CurrentHardwareType;
+
+            var ch = _canManager.GetConnectedChannel();
+            IsCanConnected = ch >= 0;
+            ConnectedChannelName = IsCanConnected
+                ? _canManager.GetAvailableChannels()
+                    .FirstOrDefault(c => c.ChannelValue == ch)?.ChannelName ?? $"CH{ch}"
+                : "—";
+
+            RaisePropertyChanged(nameof(IsCanAvailable));
+            RaisePropertyChanged(nameof(CanStatusDisplay));
+        }
+
+        /// <summary>
+        /// CAN 驱动状态显示文本： 已连接 (Kvaser-CH0) / 未连接 (—-—)
+        /// </summary>
+        public string CanStatusDisplay => IsCanConnected
+            ? $" 已连接 ({CanDriverType}-{ConnectedChannelName})"
+            : $" 未连接 (—-—)";
+
+        #endregion
+
+        #region ICanMessageObserver 实现
+
+        string ICanMessageObserver.ObserverId => nameof(LinToolViewModel);
+
+        void ICanMessageObserver.OnMessageReceived(object sender, CanMessage message)
+        {
+            // 不处理 CAN 报文，仅关注通道状态变化
+        }
+
+        void ICanMessageObserver.OnChannelStatusChanged(object sender, ChannelStatusInfo status)
+        {
+            // 通道状态变化时立即刷新
+            Application.Current?.Dispatcher.InvokeAsync(() => RefreshCanStatus());
         }
 
         #endregion
@@ -122,22 +217,6 @@ namespace ToolKitHMI.ViewModels
         {
             get => _targetEcuAddress;
             set => SetProperty(ref _targetEcuAddress, value);
-        }
-
-        public const string FunctionalAddress = "0x7DF";
-
-        private bool _isFunctionalAddressing;
-        public bool IsFunctionalAddressing
-        {
-            get => _isFunctionalAddressing;
-            set
-            {
-                if (SetProperty(ref _isFunctionalAddressing, value))
-                {
-                    TargetEcuAddress = value ? FunctionalAddress
-                        : (TargetEcuAddress == FunctionalAddress ? "0x7E0" : TargetEcuAddress);
-                }
-            }
         }
 
         #endregion
@@ -247,11 +326,11 @@ namespace ToolKitHMI.ViewModels
 
         #region 命令属性
 
-        public ICommand SendUdsCommand { get; private set; }
-        public ICommand LoadConfigCommand { get; private set; }
-        public ICommand SaveConfigCommand { get; private set; }
-        public ICommand ClearLogCommand { get; private set; }
-        public ICommand CycleTesterPresentCommand { get; private set; }
+        public ICommand SendUdsCommand { get; private set; } = default!;
+        public ICommand LoadConfigCommand { get; private set; } = default!;
+        public ICommand SaveConfigCommand { get; private set; } = default!;
+        public ICommand ClearLogCommand { get; private set; } = default!;
+        public ICommand CycleTesterPresentCommand { get; private set; } = default!;
 
         #endregion
 
@@ -261,14 +340,11 @@ namespace ToolKitHMI.ViewModels
         {
             if (_selectedService == null) return;
 
-            // 1. 填充子功能选项（根据 SID 类型）
             PopulateSubFunctionOptions(_selectedService.Sid);
 
-            // 2. 填充 DID 预设（仅 0x22 / 0x2E）
             if (_selectedService.NeedsDataIdentifier)
                 PopulateDidPresets(_selectedService.Sid);
 
-            // 3. 重置数据负载
             DataPayload = string.Empty;
         }
 
@@ -276,7 +352,6 @@ namespace ToolKitHMI.ViewModels
         {
             if (_selectedSubFunction == null) return;
 
-            // DID 选择变更时更新数据负载为默认值
             if (_selectedService is { NeedsDataIdentifier: true } && SelectedDidPreset != null)
             {
                 DataPayload = string.Join(" ",
@@ -287,7 +362,6 @@ namespace ToolKitHMI.ViewModels
         private void PopulateSubFunctionOptions(byte sid)
         {
             SubFunctionOptions.Clear();
-            // 不同 SID 对应的子功能枚举列表
             var options = sid switch
             {
                 0x10 => Enum.GetValues<SessionType>()
@@ -329,7 +403,6 @@ namespace ToolKitHMI.ViewModels
                     IsDefault = p.IsDefault
                 };
 
-                // 解析 DID 值
                 var hex = p.ParameterValues.DataIdentifier.DataIdentifier.Replace("0x", "");
                 if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var didVal))
                 {
@@ -341,7 +414,6 @@ namespace ToolKitHMI.ViewModels
                 DidPresetOptions.Add(did);
             }
 
-            // 默认选中第一个预设
             SelectedDidPreset = DidPresetOptions.FirstOrDefault(p => p.IsDefault)
                                 ?? DidPresetOptions.FirstOrDefault();
         }
@@ -350,7 +422,10 @@ namespace ToolKitHMI.ViewModels
 
         #region UDS 发送
 
-        private async System.Threading.Tasks.Task SendUdsRequestAsync()
+        /// <summary>
+        /// 修复 P0：完整传递诊断请求参数（DID、数据负载、功能寻址）。
+        /// </summary>
+        private async Task SendUdsRequestAsync()
         {
             if (_selectedService == null) return;
             if (_udsStack == null)
@@ -359,29 +434,96 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
+            if (!_udsStack.IsOpen && !IsCanConnected)
+            {
+                _log.Warn("[UDS] CAN 未连接，请先连接 CAN 总线");
+                DiagnosticLog.Add(new UdsLogEntry
+                {
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                    Direction = "ERR",
+                    Service = "发送失败",
+                    Data = "CAN 未连接",
+                    Status = "失败",
+                    IsPositive = false
+                });
+                return;
+            }
+
             var svc = _selectedService;
 
-            // 合并子功能值
-            if (SelectedSubFunction != null)
-                svc.SubFunctionId = (byte)SelectedSubFunction.Value;
+            // 获取子功能值
+            byte? subFunction = SelectedSubFunction != null
+                ? (byte)SelectedSubFunction.Value : null;
 
-            // 使用新架构的协议栈执行（策略模式 + 责任链 + 工厂模式）
+            // 构建 DID 数据标识符
+            byte[]? didBytes = null;
+            if (svc.NeedsDataIdentifier)
+            {
+                ushort didValue;
+                if (IsCustomDidEnabled && !string.IsNullOrWhiteSpace(CustomDid))
+                {
+                    var hex = CustomDid.Replace("0x", "").Replace("0X", "");
+                    if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var customDidVal))
+                        didValue = customDidVal;
+                    else
+                        didValue = SelectedDidPreset?.DataIdentifier ?? 0;
+                }
+                else
+                {
+                    didValue = SelectedDidPreset?.DataIdentifier ?? 0;
+                }
+
+                didBytes = new[] { (byte)(didValue >> 8), (byte)(didValue & 0xFF) };
+            }
+
+            // 构建数据负载
+            byte[]? payload = null;
+            if (!string.IsNullOrWhiteSpace(DataPayload))
+            {
+                var hexParts = DataPayload.Split(new[] { ' ', '\t', '\n', '\r' },
+                    StringSplitOptions.RemoveEmptyEntries);
+                payload = new byte[hexParts.Length];
+                for (int i = 0; i < hexParts.Length; i++)
+                {
+                    if (byte.TryParse(hexParts[i], System.Globalization.NumberStyles.HexNumber, null, out var b))
+                        payload[i] = b;
+                    else
+                        payload[i] = 0;
+                }
+            }
+
             var result = await _udsStack.ExecuteAsync(
                 svc.Sid,
-                svc.SubFunctionId,
-                dataIdentifier: null,
-                dataPayload: null);
+                subFunction,
+                dataIdentifier: didBytes,
+                dataPayload: payload);
 
-            // 添加到日志
-            DiagnosticLog.Add(result.ToLogEntry($"0x{svc.Sid:X2} {svc.DisplayName}"));
+            // 通过事件订阅已自动添加到日志，此处无需手动添加
         }
 
-        private void ToggleTesterPresent()
+        /// <summary>
+        /// 修复 P0：实际调用协议栈的 TesterPresent 启动/停止。
+        /// </summary>
+        private async Task ToggleTesterPresentAsync()
         {
-            IsTesterPresentRunning = !IsTesterPresentRunning;
-            _log.Info(IsTesterPresentRunning
-                ? "[UDS] Tester Present 已启动（周期 2s）"
-                : "[UDS] Tester Present 已停止");
+            if (_udsStack == null)
+            {
+                _log.Warn("[UDS] 协议栈未初始化");
+                return;
+            }
+
+            if (IsTesterPresentRunning)
+            {
+                await _udsStack.StopTesterPresentAsync();
+                IsTesterPresentRunning = false;
+                _log.Info("[UDS] Tester Present 已停止");
+            }
+            else
+            {
+                await _udsStack.StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval);
+                IsTesterPresentRunning = true;
+                _log.Info("[UDS] Tester Present 已启动（周期 2s）");
+            }
         }
 
         #endregion
@@ -396,14 +538,12 @@ namespace ToolKitHMI.ViewModels
             else
                 _log.Warn("[UDS] 配置文件加载失败，已使用默认配置");
 
-            // 刷新当前选中服务的 DID 预设
             if (_selectedService?.NeedsDataIdentifier == true)
                 PopulateDidPresets(_selectedService.Sid);
         }
 
         private void SaveConfiguration()
         {
-            // 同步当前选项到配置
             if (_selectedService != null)
                 SyncServiceToConfig();
 
@@ -459,10 +599,22 @@ namespace ToolKitHMI.ViewModels
         {
             _log.Warn($"[{nameof(LinToolViewModel)}] Destroy — ViewModel 被销毁");
 
-            if (IsTesterPresentRunning)
-                ToggleTesterPresent();
+            // 注销 CAN 观察者
+            try { _canManager.DetachObserver(this); }
+            catch { /* 忽略注销失败 */ }
 
-            // 不要同步关闭总线 — 可能被其他工具页面使用
+            if (IsTesterPresentRunning && _udsStack != null)
+            {
+                _ = _udsStack.StopTesterPresentAsync();
+            }
+
+            // 退订事件
+            if (_udsStack != null)
+            {
+                _udsStack.DiagnosticEvent -= OnDiagnosticEvent;
+                _udsStack.SessionChanged -= OnSessionChanged;
+                _udsStack.StackError -= OnStackError;
+            }
         }
 
         #endregion
@@ -473,6 +625,6 @@ namespace ToolKitHMI.ViewModels
     {
         public int Value { get; set; }
         public string Name { get; set; } = string.Empty;
-        public string DisplayText => $"{Name} (0x{Value:X2})";
+        public string DisplayName => $"0x{Value:X2} - {Name}";
     }
 }

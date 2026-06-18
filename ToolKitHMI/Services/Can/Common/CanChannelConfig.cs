@@ -114,7 +114,8 @@ namespace ToolKitHMI.Services.Can.Common
 
         /// <summary>基于当前配置修改波特率后返回新实例</summary>
         public CanChannelConfig WithBaudrate(int baudrate) =>
-            new(ChannelNumber, baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType);
+            new(ChannelNumber, baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
+                TosunHardwareIndex, TosunHardwareChannel);
 
         public override string ToString() =>
             $"Ch{ChannelNumber} | {Baudrate / 1000}kbps" +

@@ -43,6 +43,6 @@ namespace ToolKitHMI.Services.Uds
             _ => false
         };
 
-        public override string ToString() => $"0x{Sid:X2} {DisplayName}";
+        public override string ToString() => DisplayName;
     }
 }

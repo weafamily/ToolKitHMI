@@ -1,4 +1,3 @@
-using System;
 using ToolKitHMI.Services.Can.Common;
 
 namespace ToolKitHMI.Services.Can.Abstractions

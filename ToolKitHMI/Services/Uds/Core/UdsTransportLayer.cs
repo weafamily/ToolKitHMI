@@ -85,6 +85,10 @@ namespace ToolKitHMI.Services.Uds.Core
 
         private async Task SendMultiFrameAsync(byte[] data, CancellationToken ct)
         {
+            // 修复 P0：检查 PDU 上限 4095 字节
+            if (data.Length > UdsTiming.MaxPduSize)
+                throw new UdsTransportException($"PDU 长度 {data.Length} 超过 ISO-TP 上限 {UdsTiming.MaxPduSize}");
+
             var totalLen = (ushort)data.Length;
 
             // FF (First Frame)
@@ -95,9 +99,40 @@ namespace ToolKitHMI.Services.Uds.Core
             Array.Copy(data, 0, ff, 2, firstDataLen);
             await _adapter.SendAsync(_txId, ff, false, ct);
 
-            // FC (Flow Control — 简化版本，实际需等待 ECU 发送)
-            var flowStatus = (byte)0; // CTS
-            if (flowStatus != 0) throw new UdsTransportException($"流控拒绝: {flowStatus}");
+            // 修复 P0：等待 ECU 流控帧 (FC) 而非硬编码 CTS
+            byte blockSize;
+            int stMinDelayMs;
+
+            try
+            {
+                var fcData = await _adapter.ReceiveAsync(_rxId, UdsTiming.N_BsMs, ct);
+                var pciType = (byte)(fcData[0] >> 4);
+                if (pciType != 3) // 不是 FC 帧
+                    throw new UdsTransportException($"期望 FC 帧，收到 PCI=0x{pciType:X}");
+
+                var flowStatus = (byte)(fcData[0] & 0x0F);
+                blockSize = fcData.Length > 1 ? fcData[1] : (byte)UdsTiming.BlockSize;
+                byte stMin = fcData.Length > 2 ? fcData[2] : (byte)UdsTiming.STminMs;
+
+                switch (flowStatus)
+                {
+                    case 0: break; // CTS — 继续发送
+                    case 1: throw new UdsTransportException("ECU 请求等待 (FC.WAIT)");
+                    case 2: throw new UdsTransportException("ECU 流控溢出 (FC.OVFLW)");
+                    default: throw new UdsTransportException($"未知流控状态: 0x{flowStatus:X}");
+                }
+
+                // 使用 ECU 提供的参数，缺省时回退到本地默认值
+                if (blockSize == 0) blockSize = UdsTiming.BlockSize;
+                // STmin：0x01-0x7F 单位为 0.1ms，0xF1-0xF9 单位为 1ms
+                if (stMin <= 0x7F) stMinDelayMs = Math.Max(1, stMin / 10);
+                else if (stMin >= 0xF1 && stMin <= 0xF9) stMinDelayMs = stMin - 0xF0;
+                else stMinDelayMs = UdsTiming.STminMs;
+            }
+            catch (TimeoutException)
+            {
+                throw new UdsTransportException("等待 ECU 流控帧超时");
+            }
 
             // CF (Consecutive Frames)
             int remaining = data.Length - firstDataLen;
@@ -120,10 +155,28 @@ namespace ToolKitHMI.Services.Uds.Core
                 remaining -= cfLen;
                 blockCount++;
 
-                await Task.Delay(UdsTiming.STminMs, ct);
+                if (stMinDelayMs > 0 && remaining > 0)
+                    await Task.Delay(stMinDelayMs, ct);
 
-                if (UdsTiming.BlockSize > 0 && blockCount >= UdsTiming.BlockSize && remaining > 0)
-                    blockCount = 0;
+                // 块大小检查：发送完一个 block 后等待下一个 FC
+                if (blockSize > 0 && blockCount >= blockSize && remaining > 0)
+                {
+                    try
+                    {
+                        var nextFc = await _adapter.ReceiveAsync(_rxId, UdsTiming.N_BsMs, ct);
+                        var nextPci = (byte)(nextFc[0] >> 4);
+                        if (nextPci != 3)
+                            throw new UdsTransportException($"期望 FC 帧，收到 PCI=0x{nextPci:X}");
+                        var nextFs = (byte)(nextFc[0] & 0x0F);
+                        if (nextFs != 0)
+                            throw new UdsTransportException($"流控错误: 0x{nextFs:X}");
+                        blockCount = 0;
+                    }
+                    catch (TimeoutException)
+                    {
+                        throw new UdsTransportException("等待后续 FC 帧超时");
+                    }
+                }
             }
         }
 
