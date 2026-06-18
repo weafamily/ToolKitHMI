@@ -414,7 +414,7 @@
                                          Style="{StaticResource UdsTextBoxStyle}" />
                             </StackPanel>
 
-                            <!-- Row 1: 子功能 + DID 预设 + 安全算法 + 自定 DID -->
+                            <!-- Row 1: 子功能 + DID 标识符 + 安全算法 + 自定 DID -->
                             <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,12">
                                 <TextBlock Text="子功能" Style="{StaticResource UdsLabelStyle}" />
                                 <ComboBox ItemsSource="{Binding SubFunctionOptions}"
@@ -424,11 +424,13 @@
                             </StackPanel>
 
                             <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,12">
-                                <TextBlock Text="DID 预设" Style="{StaticResource UdsLabelStyle}" />
+                                <TextBlock Text="DID 标识符" Style="{StaticResource UdsLabelStyle}" />
                                 <ComboBox ItemsSource="{Binding DidPresetOptions}"
                                           SelectedItem="{Binding SelectedDidPreset}"
                                           DisplayMemberPath="DisplayName"
-                                          Style="{StaticResource UdsComboBoxStyle}" />
+                                          Text="{Binding DidDisplayText, Mode=OneWay}"
+                                          IsDropDownOpen="{Binding IsDidDropDownOpen, Mode=TwoWay}"
+                                          Style="{StaticResource MaterialDidComboBoxStyle}" />
                             </StackPanel>
 
                             <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,12,12">

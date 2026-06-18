@@ -69,6 +69,9 @@ namespace ToolKitHMI.ViewModels
             InitializeCollections();
             SubscribeToEvents();
 
+            // 默认选中 0x10 诊断会话控制
+            SelectedService = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x10);
+
             _log.Debug($"[{nameof(LinToolViewModel)}] 构造函数");
         }
 
@@ -79,6 +82,7 @@ namespace ToolKitHMI.ViewModels
             SaveConfigCommand = new DelegateCommand(() => SaveConfiguration());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
             CycleTesterPresentCommand = new DelegateCommand(async () => await ToggleTesterPresentAsync());
+            CommitCustomDidCommand = new DelegateCommand(() => CommitCustomDid());
         }
 
         private void InitializeCollections() { }
@@ -212,6 +216,12 @@ namespace ToolKitHMI.ViewModels
         }
         public ObservableCollection<UdsServiceDescriptor> ServiceDescriptors { get; }
 
+        /// <summary>当前选中服务是否为 0x22（通过 DID 读取数据）</summary>
+        public bool IsService22 => _selectedService?.Sid == 0x22;
+
+        /// <summary>当前选中服务是否需要 DID 选择器（0x22 / 0x2E）</summary>
+        public bool IsServiceNeedsDid => _selectedService?.NeedsDataIdentifier == true;
+
         private string _targetEcuAddress = "0x7E0";
         public string TargetEcuAddress
         {
@@ -241,15 +251,97 @@ namespace ToolKitHMI.ViewModels
         public UdsDidDefinition? SelectedDidPreset
         {
             get => _selectedDidPreset;
-            set => SetProperty(ref _selectedDidPreset, value);
+            set
+            {
+                if (SetProperty(ref _selectedDidPreset, value))
+                {
+                    // 仅在用户选中新预设时清空自定义输入，设为 null 时不清（由 CommitCustomDid 控制）
+                    if (value != null)
+                    {
+                        _isDidInternalUpdate = true;
+                        CustomDid = string.Empty;
+                        CustomDidInput = string.Empty;
+                        _isDidInternalUpdate = false;
+                    }
+                }
+            }
         }
         public ObservableCollection<UdsDidDefinition> DidPresetOptions { get; } = new();
+
+        private bool _isDidInternalUpdate;
+
+        /// <summary>
+        /// 自定义 DID 输入框的原始文本（每次按键实时更新），回车后提交到 CustomDid
+        /// </summary>
+        private string _customDidInput = string.Empty;
+        public string CustomDidInput
+        {
+            get => _customDidInput;
+            set => SetProperty(ref _customDidInput, value);
+        }
 
         private string _customDid = string.Empty;
         public string CustomDid
         {
             get => _customDid;
-            set => SetProperty(ref _customDid, value);
+            set
+            {
+                // 内部更新时跳过 SetProperty 的联动逻辑，只更新值
+                if (_isDidInternalUpdate)
+                {
+                    _customDid = value;
+                    RaisePropertyChanged();
+                    RaisePropertyChanged(nameof(DidDisplayText));
+                    return;
+                }
+                if (SetProperty(ref _customDid, value))
+                {
+                    RaisePropertyChanged(nameof(DidDisplayText));
+                    // 用户手动输入自定义 DID 时，清除预设选择并启用自定义模式
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        _isDidInternalUpdate = true;
+                        SelectedDidPreset = null;
+                        _isDidInternalUpdate = false;
+                        IsCustomDidEnabled = true;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// ComboBox 显示文本：优先显示自定义输入，为空时显示选中预设的 DisplayName
+        /// </summary>
+        public string DidDisplayText
+        {
+            get
+            {
+                if (!string.IsNullOrWhiteSpace(CustomDid))
+                    return CustomDid;
+                if (SelectedDidPreset != null)
+                    return SelectedDidPreset.DisplayName;
+                return string.Empty;
+            }
+        }
+
+        private bool _isDidDropDownOpen;
+        public bool IsDidDropDownOpen
+        {
+            get => _isDidDropDownOpen;
+            set => SetProperty(ref _isDidDropDownOpen, value);
+        }
+
+        /// <summary>
+        /// 回车提交自定义 DID：将 CustomDidInput 同步到 CustomDid，清除预设选择，关闭下拉面板
+        /// </summary>
+        private void CommitCustomDid()
+        {
+            if (string.IsNullOrWhiteSpace(CustomDidInput))
+                return;
+
+            CustomDid = CustomDidInput;
+            IsCustomDidEnabled = true;
+            IsDidDropDownOpen = false;
         }
 
         private bool _isCustomDidEnabled;
@@ -331,6 +423,7 @@ namespace ToolKitHMI.ViewModels
         public ICommand SaveConfigCommand { get; private set; } = default!;
         public ICommand ClearLogCommand { get; private set; } = default!;
         public ICommand CycleTesterPresentCommand { get; private set; } = default!;
+        public ICommand CommitCustomDidCommand { get; private set; } = default!;
 
         #endregion
 
@@ -346,6 +439,9 @@ namespace ToolKitHMI.ViewModels
                 PopulateDidPresets(_selectedService.Sid);
 
             DataPayload = string.Empty;
+
+            RaisePropertyChanged(nameof(IsService22));
+            RaisePropertyChanged(nameof(IsServiceNeedsDid));
         }
 
         private void OnSubFunctionChanged()
@@ -378,15 +474,21 @@ namespace ToolKitHMI.ViewModels
                     .Select(e => new EnumOption { Value = (byte)e, Name = DtcControlTypeName(e) }).ToArray(),
                 0x2F => Enum.GetValues<InputOutputControlType>()
                     .Select(e => new EnumOption { Value = (byte)e, Name = InputOutputControlTypeName(e) }).ToArray(),
-                0x27 => Enum.GetValues<SecurityAccessLevelType>()
-                    .Select(e => new EnumOption { Value = (byte)e, Name = SecurityAccessLevelName(e) }).ToArray(),
+                0x27 => new[]
+                {
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel1, Name = "安全访问等级1" },
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel3, Name = "安全访问等级3" },
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel5, Name = "安全访问等级5" },
+                },
                 _ => Array.Empty<EnumOption>()
             };
 
             foreach (var opt in options)
                 SubFunctionOptions.Add(opt);
 
-            SelectedSubFunction = SubFunctionOptions.FirstOrDefault();
+            SelectedSubFunction = sid == 0x10
+                ? SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)SessionType.Extended)
+                : SubFunctionOptions.FirstOrDefault();
         }
 
         #region 子功能中文名称映射
@@ -445,17 +547,6 @@ namespace ToolKitHMI.ViewModels
         private static string InputOutputControlTypeName(InputOutputControlType t) => t switch
         {
             InputOutputControlType.ShortTermAdjustment => "短期调整",
-            _ => t.ToString()
-        };
-
-        private static string SecurityAccessLevelName(SecurityAccessLevelType t) => t switch
-        {
-            SecurityAccessLevelType.RequestSeedLevel1 => "请求种子(等级1)",
-            SecurityAccessLevelType.SendKeyLevel1 => "发送密钥(等级1)",
-            SecurityAccessLevelType.RequestSeedLevel3 => "请求种子(等级3)",
-            SecurityAccessLevelType.SendKeyLevel3 => "发送密钥(等级3)",
-            SecurityAccessLevelType.RequestSeedLevel5 => "请求种子(等级5)",
-            SecurityAccessLevelType.SendKeyLevel5 => "发送密钥(等级5)",
             _ => t.ToString()
         };
 
@@ -532,7 +623,25 @@ namespace ToolKitHMI.ViewModels
             if (svc.NeedsDataIdentifier)
             {
                 ushort didValue;
-                if (IsCustomDidEnabled && !string.IsNullOrWhiteSpace(CustomDid))
+                if (svc.Sid == 0x22)
+                {
+                    // 0x22: 可编辑 ComboBox，优先使用预设选择，否则使用自定义输入
+                    if (SelectedDidPreset != null)
+                    {
+                        didValue = SelectedDidPreset.DataIdentifier;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(CustomDid))
+                    {
+                        var hex = CustomDid.Replace("0x", "").Replace("0X", "");
+                        if (!ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out didValue))
+                            didValue = 0;
+                    }
+                    else
+                    {
+                        didValue = 0;
+                    }
+                }
+                else if (IsCustomDidEnabled && !string.IsNullOrWhiteSpace(CustomDid))
                 {
                     var hex = CustomDid.Replace("0x", "").Replace("0X", "");
                     if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var customDidVal))
@@ -564,7 +673,16 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
-            var result = await _udsStack.ExecuteAsync(
+            // 安全访问 (0x27) 特殊处理：自动完成 请求种子 → 计算密钥 → 发送密钥 全流程
+            if (svc.Sid == 0x27 && subFunction.HasValue)
+            {
+                var level = (SecurityAccessLevelType)subFunction.Value;
+                var result = await _udsStack.RequestSecurityAccessAsync(level, OemType.Avatr);
+                // 通过事件订阅已自动添加到日志，此处无需手动添加
+                return;
+            }
+
+            var execResult = await _udsStack.ExecuteAsync(
                 svc.Sid,
                 subFunction,
                 dataIdentifier: didBytes,
