@@ -53,7 +53,10 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             _log = log;
 
-            RegisterFdStrategy();
+            // 注册 CAN FD 策略（Kvaser 硬件支持 CAN FD）
+            var fdStrategy = new CanFdStrategy();
+            fdStrategy.TransmitImpl = OnTransmitAsync;
+            Strategies.Add(fdStrategy);
 
             // 构造时直接加载原生库，失败只记日志不抛异常
             LoadCanLibrary();

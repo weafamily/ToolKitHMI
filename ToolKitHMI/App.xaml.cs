@@ -31,11 +31,7 @@ namespace ToolKitHMI
             // 通用服务
             containerRegistry.RegisterSingleton<ILogService, LogService>();
 
-            // ── CAN 硬件服务：注册为 Singleton，构造时加载原生库（失败仅记日志不抛异常）───
-            containerRegistry.RegisterSingleton<TosunCanService>();
-            containerRegistry.RegisterSingleton<KvaserCanService>();
-
-            // ── CAN 工厂：注入 IServiceProvider，工厂内部通过容器解析注册的服务 ──
+            // CAN 核心组件：工厂 → 管理器（依赖倒置，接口化注册）
             containerRegistry.RegisterSingleton<CanServiceFactory>(sp =>
             {
                 var factory = new CanServiceFactory(sp);
