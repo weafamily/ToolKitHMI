@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:prism="http://prismlibrary.com/"
+             xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
              xmlns:converters="clr-namespace:ToolKitHMI.Converters"
              prism:ViewModelLocator.AutoWireViewModel="True"
              mc:Ignorable="d"
@@ -312,21 +313,33 @@
                         <Run Text="{Binding SessionInfo.SecurityLevel}"
                              Foreground="{StaticResource UdsOrange}" FontWeight="SemiBold" />
                     </TextBlock>
+                    <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock VerticalAlignment="Center">
+                            <Run Text="CAN 驱动: " Foreground="{StaticResource UdsTextSecondary}" />
+                        </TextBlock>
+                        <TextBlock VerticalAlignment="Center"
+                                   Text="{Binding CanStatusDisplay, Mode=OneWay}"
+                                   FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource UdsRed}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCanConnected}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- 快捷操作 + 配置 -->
                 <StackPanel Grid.Column="3" Orientation="Horizontal">
-                    <!-- 功能寻址 -->
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="功能寻址" Foreground="{StaticResource UdsTextSecondary}"
-                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <ToggleButton IsChecked="{Binding IsFunctionalAddressing}"
-                                      Style="{StaticResource UdsToggleSwitchStyle}" />
-                    </StackPanel>
-
                     <!-- 保持诊断在线 -->
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-                        <TextBlock Text="保持在线" Foreground="{StaticResource UdsTextSecondary}"
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="诊断在线" Foreground="{StaticResource UdsTextSecondary}"
                                    FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
                         <ToggleButton IsChecked="{Binding IsTesterPresentRunning}"
                                       Command="{Binding CycleTesterPresentCommand}"
@@ -391,7 +404,7 @@
                                 <ComboBox ItemsSource="{Binding ServiceDescriptors}"
                                           SelectedItem="{Binding SelectedService}"
                                           DisplayMemberPath="DisplayName"
-                                          Style="{StaticResource UdsComboBoxStyle}" />
+                                          Style="{StaticResource MaterialComboBoxStyle}" />
                             </StackPanel>
 
                             <StackPanel Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="2"
@@ -406,8 +419,8 @@
                                 <TextBlock Text="子功能" Style="{StaticResource UdsLabelStyle}" />
                                 <ComboBox ItemsSource="{Binding SubFunctionOptions}"
                                           SelectedItem="{Binding SelectedSubFunction}"
-                                          DisplayMemberPath="Name"
-                                          Style="{StaticResource UdsComboBoxStyle}" />
+                                          DisplayMemberPath="DisplayName"
+                                          Style="{StaticResource MaterialComboBoxStyle}" />
                             </StackPanel>
 
                             <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,12">

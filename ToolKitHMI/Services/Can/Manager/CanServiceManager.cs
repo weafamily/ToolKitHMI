@@ -51,7 +51,7 @@ namespace ToolKitHMI.Services.Can.Manager
         {
             get
             {
-                if (Volatile.Read(ref _disposed) != 0) return false;
+                if (Volatile.Read(ref _disposed) != 0) { return false; }
                 _serviceLock.EnterReadLock(); try { return _currentService != null && !_currentService.IsDisposed; } finally { _serviceLock.ExitReadLock(); }
             }
         }
@@ -153,7 +153,7 @@ namespace ToolKitHMI.Services.Can.Manager
                 ct.ThrowIfCancellationRequested();
                 var svc = GetCurrentService(out _);
                 var ok = await svc.ConnectAsync(config, ct);
-                if (ok) await svc.StartReceiveAsync(config.ChannelNumber, ct);
+                if (ok) { await svc.StartReceiveAsync(config.ChannelNumber, ct); }
                 return ok;
             }
             finally { _switchLock.Release(); }
@@ -332,7 +332,7 @@ namespace ToolKitHMI.Services.Can.Manager
             for (int i = 0; i < maxAttempts; i++)
             {
                 var ch = service.GetConnectedChannel();
-                if (ch < 0) return;
+                if (ch < 0) { return; }
                 await service.DisconnectAsync(ch, ct);
             }
         }

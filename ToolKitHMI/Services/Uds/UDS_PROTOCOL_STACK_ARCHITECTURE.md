@@ -2,14 +2,20 @@
 
 ## 一、设计概述
 
-本 UDS 协议栈基于 **12 种 GoF 设计模式** 重新构建，遵循 ISO 14229 系列标准，目标是实现高度可扩展、可测试、可维护的诊断通信框架。
+本 UDS 协议栈基于 **12 种 GoF 设计模式** 构建，遵循 ISO 14229-1 / ISO 15765-2 标准，目标是实现高度可扩展、可测试、可维护的诊断通信框架。
 
 ### 核心技术栈
 
 - **语言框架**: C# / .NET 6+ / WPF (.NET Framework 4.8 兼容)
 - **DI 容器**: Prism (UnityContainer)
 - **通信协议**: UDS on CAN (ISO 14229-1 / ISO 15765-2)
-- **设计模式**: 策略 | 工厂 | 抽象工厂 | 命令 | 责任链 | 观察者 | 状态 | 建造者 | 适配器 | 模板方法 | 单例 | 装饰器
+- **设计模式**: 策略 | 工厂 | 抽象工厂 | 命令 | 责任链 | 观察者 | 状态 | 建造者 | 适配器 | 模板方法 | 装饰器
+
+### 架构设计评价
+
+**总体评价：架构设计合理，分层清晰，设计模式运用得当。** 核心组件职责明确，耦合度低，扩展性好。
+
+> **风险修复状态 (2026-06-18)**：所有高/中/低优先级风险项已全部修复。详见第十章。
 
 ---
 
@@ -18,43 +24,46 @@
 ```
 Services/Uds/
 ├── UDS_PROTOCOL_STACK_ARCHITECTURE.md    ← 本文件
-├── UdsEnums.cs                           ← UDS 枚举定义（会话/安全/NRC/SID）
+├── UdsEnums.cs                           ← UDS 枚举定义（会话/安全/NRC/SID/OEM）
 ├── UdsResponse.cs                        ← NRC 错误码描述工具类
+├── UdsConstants.cs                       ← ISO-TP 时序参数常量
+├── UdsServiceDescriptor.cs               ← 诊断服务 UI 绑定模型
+├── UdsConfigModels.cs                    ← JSON 配置模型定义
+├── UdsConfigService.cs                   ← 配置服务（Repository 模式）
+├── IUdsConfigService.cs                  ← 配置服务接口
 │
 ├── Interfaces/                           ← 接口层（所有抽象定义）
 │   ├── IUdsProtocolStack.cs              ← 协议栈顶层接口 + UdsServiceResult
-│   ├── IUdsServiceHandler.cs             ← 策略接口（每个SID一个实现）
-│   ├── IUdsServiceFactory.cs             ← 工厂接口 + 抽象工厂接口
+│   ├── IUdsServiceHandler.cs             ← 策略接口 + UdsServiceContext
+│   ├── IUdsServiceFactory.cs             ← 工厂接口
 │   ├── ICanControllerAdapter.cs          ← 适配器接口
-│   ├── IUdsCommand.cs                    ← 命令接口
-│   ├── IUdsCommandHistory.cs             ← 命令历史接口
-│   ├── IUdsPipelineStep.cs               ← 责任链步骤接口
-│   └── IUdsSessionStateMachine.cs         ← 状态机接口
+│   ├── IUdsCommand.cs                    ← 命令接口 + 命令历史接口
+│   └── IUdsProtocolVariant.cs            ← 抽象工厂接口（协议变体族）
 │
 ├── Core/                                 ← 核心层（协议栈主控 + 传输 + 状态机）
-│   ├── UdsProtocolStack.cs               ← 协议栈主类（单例）
+│   ├── UdsProtocolStack.cs               ← 协议栈主类（门面模式）
 │   ├── UdsTransportLayer.cs              ← 传输层（ISO 15765-2）
 │   └── UdsSessionStateMachine.cs          ← 会话状态机（状态模式）
 │
 ├── Services/                             ← 策略层（13 个 UDS 服务处理器）
 │   ├── UdsServiceHandlerBase.cs          ← 模板方法基类
-│   ├── DiagnosticSessionControlHandler   ← SID 0x10
-│   ├── EcuResetHandler                   ← SID 0x11
-│   ├── ClearDiagnosticInfoHandler        ← SID 0x14
-│   ├── ReadDtcInfoHandler               ← SID 0x19
-│   ├── ReadDataByIdentifierHandler       ← SID 0x22
-│   ├── SecurityAccessHandler            ← SID 0x27
-│   ├── CommunicationControlHandler       ← SID 0x28
-│   ├── WriteDataByIdentifierHandler      ← SID 0x2E
-│   ├── InputOutputControlHandler         ← SID 0x2F
-│   ├── RoutineControlHandler             ← SID 0x31
-│   ├── TesterPresentHandler              ← SID 0x3E
-│   ├── RequestDownloadHandler            ← SID 0x34
-│   └── TransferDataHandler               ← SID 0x36
+│   ├── SessionControlHandler.cs          ← SID 0x10 诊断会话控制
+│   ├── EcuResetHandler.cs                ← SID 0x11 ECU 复位
+│   ├── ClearDiagnosticInfoHandler.cs     ← SID 0x14 清除诊断信息
+│   ├── ReadDtcInfoHandler.cs             ← SID 0x19 读取 DTC 信息
+│   ├── ReadDataByIdentifierHandler.cs    ← SID 0x22 按标识符读取
+│   ├── SecurityAccessHandler.cs          ← SID 0x27 安全访问
+│   ├── CommunicationControlHandler.cs    ← SID 0x28 通信控制
+│   ├── WriteDataByIdentifierHandler.cs   ← SID 0x2E 按标识符写入
+│   ├── InputOutputControlHandler.cs      ← SID 0x2F 输入输出控制
+│   ├── RoutineControlHandler.cs          ← SID 0x31 例程控制
+│   ├── TesterPresentHandler.cs           ← SID 0x3E 诊断设备在线
+│   ├── ControlDtcSettingHandler.cs       ← SID 0x85 DTC 设置控制
+│   └── ReadMemoryAddressHandler.cs       ← SID 0x23 按地址读内存
 │
 ├── Factory/                             ← 工厂层
 │   ├── UdsServiceFactory.cs             ← 服务工厂（工厂模式）
-│   └── UdsAbstractFactory.cs            ← 抽象工厂（协议变体管理）
+│   └── UdsProtocolVariantFactory.cs     ← 抽象工厂（协议变体管理）
 │
 ├── Command/                             ← 命令层
 │   ├── UdsRequestCommand.cs             ← 命令封装（命令模式）
@@ -67,230 +76,479 @@ Services/Uds/
 │   └── UdsEvents.cs                     ← 观察者模式事件定义
 │
 ├── Builder/                             ← 建造者层
-│   └── UdsFrameBuilder.cs              ← CAN + ISO-TP 帧构造器
+│   └── IsoTpFrameBuilder.cs             ← ISO-TP 帧构造器
 │
 ├── Adapter/                             ← 适配器层
 │   └── CanControllerAdapter.cs          ← CAN 控制器适配器
 │
 └── Decorator/                           ← 装饰器层
-    ├── LoggingUdsHandlerDecorator.cs    ← 日志装饰器
-    └── PerformanceMonitorDecorator.cs   ← 性能监控装饰器
+    └── UdsDecorators.cs                 ← 日志/性能监控/DTC 快照装饰器
 ```
 
 ---
 
-## 三、设计模式详解及文件说明
+## 三、各类职责与调用关系
 
-### 3.1 策略模式 (Strategy) — `Services/` 目录
+### 3.1 核心类职责总览
 
-> 每个 UDS 服务封装为独立策略，通过上下文动态切换。
+| 类名 | 文件路径 | 职责 | 实现的设计模式 |
+|------|----------|------|---------------|
+| `UdsProtocolStack` | `Core/UdsProtocolStack.cs` | 协议栈总调度，整合所有组件，提供统一 API | 门面(Facade) |
+| `UdsTransportLayer` | `Core/UdsTransportLayer.cs` | ISO 15765-2 传输层，处理单帧/多帧发送接收 | — |
+| `UdsSessionStateMachine` | `Core/UdsSessionStateMachine.cs` | 管理诊断会话状态和安全访问状态 | 状态(State) |
+| `UdsServiceHandlerBase` | `Services/UdsServiceHandlerBase.cs` | 服务处理器基类，定义构建/解析骨架 | 模板方法(Template) |
+| `UdsServiceFactory` | `Factory/UdsServiceFactory.cs` | 根据 SID 动态创建服务处理器实例 | 工厂(Factory) |
+| `UdsProtocolVariantFactory` | `Factory/UdsProtocolVariantFactory.cs` | 管理协议变体族，切换整套服务实现 | 抽象工厂(Abstract) |
+| `UdsRequestPipeline` | `Pipeline/UdsRequestPipeline.cs` | 编排 4 个校验处理器，统一请求预处理 | 责任链(Chain) |
+| `UdsRequestCommand` | `Command/UdsRequestCommand.cs` | 封装 UDS 请求为可撤销命令对象 | 命令(Command) |
+| `UdsCommandHistory` | `Command/UdsCommandHistory.cs` | 维护双栈撤销/重做历史 | 命令(Command) |
+| `CanControllerAdapter` | `Adapter/CanControllerAdapter.cs` | 将 CAN 驱动适配为统一接口 | 适配器(Adapter) |
+| `IsoTpFrameBuilder` | `Builder/IsoTpFrameBuilder.cs` | 构造 ISO-TP 单帧/多帧/流控帧 | 建造者(Builder) |
+| `UdsEvents` | `Events/UdsEvents.cs` | 定义 UDS 诊断事件类型 | 观察者(Observer) |
+| `UdsDecorators` | `Decorator/UdsDecorators.cs` | 日志/性能/DTC 快照装饰器 | 装饰器(Decorator) |
+| `UdsConfigService` | `UdsConfigService.cs` | 加载/保存 JSON 诊断配置 | 仓储(Repository) |
+| `UdsServiceDescriptor` | `UdsServiceDescriptor.cs` | UI 绑定模型，描述诊断服务属性 | — |
 
-| 文件 | 说明 |
-|------|------|
-| `Interfaces/IUdsServiceHandler.cs` | **策略接口**。定义 `SID`、`BuildRequest()`、`ParseResponse()` 三个核心契约。每个 UDS 服务（0x10/0x22/0x2E...）必须实现此接口。还包含 `UdsServiceContext` 上下文对象。 |
-| `Services/UdsServiceHandlerBase.cs` | **模板方法抽象基类**。实现通用算法骨架：`BuildRequest()` 构建 + `ParseResponse()` 解析（负响应 NRC 自动识别）。子类只需重写 `BuildSpecificRequest()` 和 `ParsePositiveResponse()`。 |
-| `Services/DiagnosticSessionControlHandler.cs` | **SID 0x10 — 诊断会话控制**。构造 0x10 + SubFunction 请求帧，解析 0x50 正响应。 |
-| `Services/EcuResetHandler.cs` | **SID 0x11 — ECU 复位**。构造 0x11 + ResetType 请求，解析 0x51 正响应。 |
-| `Services/ClearDiagnosticInfoHandler.cs` | **SID 0x14 — 清除诊断信息**。构造 0x14 + DTC Group 请求，解析 0x54 正响应。 |
-| `Services/ReadDtcInfoHandler.cs` | **SID 0x19 — 读取 DTC 信息**。构造 0x19 + SubFunction + DTC Status Mask 请求，解析 0x59 正响应。 |
-| `Services/ReadDataByIdentifierHandler.cs` | **SID 0x22 — 按标识符读取数据 (DID)**。构造 0x22 + DID (2字节) 请求，解析 0x62 正响应。 |
-| `Services/SecurityAccessHandler.cs` | **SID 0x27 — 安全访问 (Seed/Key)**。构造 0x27 + Level 请求，解析 0x67 正响应中的 Seed 或 Key 确认。 |
-| `Services/CommunicationControlHandler.cs` | **SID 0x28 — 通信控制**。构造 0x28 + ControlType + ComType 请求，解析 0x68 正响应。 |
-| `Services/WriteDataByIdentifierHandler.cs` | **SID 0x2E — 按标识符写入数据 (DID)**。构造 0x2E + DID + Data 请求，解析 0x6E 正响应。 |
-| `Services/InputOutputControlHandler.cs` | **SID 0x2F — 输入输出控制**。构造 0x2F + DID + ControlOption 请求，解析 0x6F 正响应。 |
-| `Services/RoutineControlHandler.cs` | **SID 0x31 — 例程控制**。构造 0x31 + SubFunction + RoutineID 请求，解析 0x71 正响应。 |
-| `Services/TesterPresentHandler.cs` | **SID 0x3E — 诊断设备在线**。构造 0x3E + SubFunction (0x00/0x80) 请求，解析 0x7E 正响应。 |
-| `Services/RequestDownloadHandler.cs` | **SID 0x34 — 请求下载**。构造 0x34 + Format + Address+Size 请求，解析 0x74 正响应。 |
-| `Services/TransferDataHandler.cs` | **SID 0x36 — 数据传输**。构造 0x36 + BlockCounter + Data 请求，解析 0x76 正响应。 |
+### 3.2 13 个服务处理器职责
+
+| 处理器 | SID | 职责 |
+|--------|-----|------|
+| `SessionControlHandler` | 0x10 | 切换诊断会话（默认/编程/扩展） |
+| `EcuResetHandler` | 0x11 | 执行 ECU 复位（硬复位/软复位/KeyOffOn） |
+| `ClearDiagnosticInfoHandler` | 0x14 | 清除 DTC 诊断信息 |
+| `ReadDtcInfoHandler` | 0x19 | 读取 DTC 信息（按状态掩码/快照/扩展数据） |
+| `ReadDataByIdentifierHandler` | 0x22 | 通过 DID 读取 ECU 数据 |
+| `SecurityAccessHandler` | 0x27 | 安全访问 Seed/Key 握手 |
+| `CommunicationControlHandler` | 0x28 | 控制通信模式（收发使能/禁用） |
+| `WriteDataByIdentifierHandler` | 0x2E | 通过 DID 写入数据 |
+| `InputOutputControlHandler` | 0x2F | 输入输出控制 |
+| `RoutineControlHandler` | 0x31 | 例程控制（启动/停止/结果） |
+| `TesterPresentHandler` | 0x3E | 诊断设备在线保活 |
+| `ControlDtcSettingHandler` | 0x85 | DTC 设置控制（启用/禁用） |
+| `ReadMemoryAddressHandler` | 0x23 | 按地址读取内存 |
+
+### 3.3 调用关系图
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│                        LinToolViewModel                              │
+│  ┌──────────────┐  ┌────────────────┐  ┌──────────────────────────┐ │
+│  │IUdsProtocol  │  │ICanService     │  │IUdsConfigService         │ │
+│  │Stack         │  │Manager         │  │(new UdsConfigService)    │ │
+│  └──────┬───────┘  └────────────────┘  └──────────────────────────┘ │
+└─────────┼───────────────────────────────────────────────────────────┘
+          │
+          ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                     UdsProtocolStack (门面)                          │
+│                                                                     │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐  │
+│  │UdsRequestPipeline│  │UdsSessionState   │  │IUdsServiceFactory│  │
+│  │(责任链)          │  │Machine (状态)    │  │(工厂)            │  │
+│  │                  │  │                  │  │                  │  │
+│  │ParameterValid    │  │CurrentSession    │  │Create(sid)       │  │
+│  │  → TimingCheck   │  │IsAuthenticated   │  │IsSupported(sid)  │  │
+│  │  → SessionCheck  │  │TransitionTo()    │  │RegisterHandler() │  │
+│  │  → SecurityCheck │  │SetAuthenticated()│  └────────┬─────────┘  │
+│  └──────────────────┘  └──────────────────┘           │            │
+│                                                       ▼            │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐  │
+│  │UdsTransportLayer │  │IsoTpFrameBuilder │  │13个ServiceHandler│  │
+│  │(传输层)          │  │(建造者)          │  │(策略+模板方法)   │  │
+│  │                  │  │                  │  │                  │  │
+│  │SendAndWaitAsync()│  │SetData()         │  │BuildRequest()    │  │
+│  │SendFramesAsync() │  │BuildSingleFrame()│  │ParseResponse()   │  │
+│  │WaitForResponse() │  │BuildMultiFrames()│  │ParsePositiveRes()│  │
+│  └────────┬─────────┘  └──────────────────┘  └──────────────────┘  │
+│           │                                                        │
+│  ┌────────┴─────────┐  ┌──────────────────┐  ┌──────────────────┐  │
+│  │ICanController    │  │IUdsCommandHistory│  │Events (观察者)   │  │
+│  │Adapter (适配器)  │  │(命令历史)        │  │                  │  │
+│  │                  │  │                  │  │DiagnosticEvent   │  │
+│  │SendAsync()       │  │Push()/Undo()     │  │SessionChanged    │  │
+│  │ReceiveAsync()    │  │Redo()/Clear()    │  │StackError        │  │
+│  └────────┬─────────┘  └──────────────────┘  └──────────────────┘  │
+│           │                                                        │
+└───────────┼────────────────────────────────────────────────────────┘
+            │
+            ▼
+┌───────────────────────┐
+│  CanControllerAdapter │
+│  ┌─────────────────┐  │
+│  │ICanServiceManager│  │
+│  │(CAN 硬件驱动)    │  │
+│  └─────────────────┘  │
+└───────────────────────┘
+```
+
+### 3.4 请求执行完整流程
+
+```
+用户调用: ExecuteAsync(sid, subFunc, did, data)
+    │
+    ▼
+Phase 0: 构建 UdsServiceContext 上下文
+    │
+    ▼
+Phase 1: 责任链预处理
+    Pipeline.Execute(context, sessionState)
+    ├── ParameterValidationHandler  → 参数合法性（SID非空、子功能范围）
+    ├── TimingCheckHandler          → 超时参数检查（10ms ~ 60s）
+    ├── SessionCheckHandler         → 会话模式校验（SID是否允许当前会话）
+    └── SecurityCheckHandler        → 安全权限验证（0x2E/0x2F/0x31需解锁）
+    任一失败 → 返回 ValidationError
+    │
+    ▼
+Phase 2: 自动会话切换
+    GetRequiredSession(sid) → 需要扩展会话的SID自动切换到Extended
+    │
+    ▼
+Phase 3: 工厂创建 Handler + 策略构建请求
+    _serviceFactory.Create(sid)  → 根据SID从字典查找Type
+    handler.BuildRequest(context) → 子类构建请求字节数组
+    │
+    ▼
+Phase 4: 传输层发送
+    _transport.SendAndWaitAsync(requestData, timeoutMs, ct)
+    ├── SendFramesAsync() → 单帧/多帧发送
+    │   ├── SendSingleFrameAsync() → 数据≤7字节直接发送
+    │   └── SendMultiFrameAsync()  → FF+CF序列（流控硬编码为CTS）
+    └── WaitForResponseAsync() → 等待ECU响应
+    │
+    ▼
+Phase 5: 策略解析响应
+    handler.ParseResponse(responseData, context)
+    ├── 空响应检查 → ValidationError
+    ├── 负响应 (0x7F) → 解析NRC → NrcError
+    ├── SID不匹配 → ValidationError
+    └── 正响应 (SID|0x40) → ParsePositiveResponse() → SuccessResult
+    │
+    ▼
+Phase 6: 发布事件
+    OnDiagnosticEvent(result, handler.ServiceName) → DiagnosticEvent
+    SessionChanged → 状态变更通知
+```
 
 ---
 
-### 3.2 工厂模式 (Factory) — `Factory/` 目录
+## 四、设计模式详解
 
-> 根据 SID 创建对应的服务处理器实例。
+### 4.1 策略模式 (Strategy) — `Services/` 目录
 
-| 文件 | 说明 |
-|------|------|
-| `Interfaces/IUdsServiceFactory.cs` | **工厂接口**。定义 `Create(SID)` → `IUdsServiceHandler` 方法，以及 `IEnumerable<byte> SupportedServices` 列出所有支持的 SID。还包含 `IUdsAbstractFactory` 抽象工厂接口。 |
-| `Factory/UdsServiceFactory.cs` | **具体工厂实现**。内部维护 `Dictionary<byte, Type>` 映射表（SID → Handler类型），通过 Prism 容器 `Resolve(Type)` 动态创建实例。支持运行时注册新 SID 处理器。 |
+每个 UDS SID 对应一个独立的 `IUdsServiceHandler` 实现，通过 `UdsServiceFactory` 动态切换。
 
----
+| 文件 | 关键点 |
+|------|--------|
+| `IUdsServiceHandler.cs` | 策略接口：`SupportedSid`、`ServiceName`、`BuildRequest()`、`ParseResponse()` |
+| `UdsServiceHandlerBase.cs` | 模板方法骨架：`ParseResponse()` 自动判断正/负响应，子类实现 `BuildRequest()` + `ParsePositiveResponse()` |
+| 13 个 Handler | 每个实现 `BuildRequest()` 构造请求帧，`ParsePositiveResponse()` 解析正响应数据 |
 
-### 3.3 抽象工厂 (Abstract Factory) — `Factory/UdsAbstractFactory.cs`
+### 4.2 工厂模式 (Factory) — `Factory/UdsServiceFactory.cs`
 
-> 管理不同协议变体的完整服务族。
+通过 `Dictionary<byte, Type>` 映射表管理 SID → Handler 的注册关系。**已修复**：优先通过 DI 容器（`IServiceProvider`）解析服务处理器实例，回退到 `Activator.CreateInstance` 动态创建。
 
-| 文件 | 说明 |
-|------|------|
-| `Factory/UdsAbstractFactory.cs` | 实现 `IUdsAbstractFactory` 接口，管理多个 `IUdsServiceFactory` 实例（如 ISO 14229-1 标准版 / OEM 定制版）。通过 `SelectFactory(protocolVariant)` 切换协议版本，整套服务实现可替换。 |
+```csharp
+// 核心映射表
+HandlerRegistry = {
+    [0x10] = typeof(SessionControlHandler),
+    [0x11] = typeof(EcuResetHandler),
+    [0x22] = typeof(ReadDataByIdentifierHandler),
+    [0x27] = typeof(SecurityAccessHandler),
+    // ... 共13个
+}
 
----
+// 修复后：优先通过 DI 容器解析
+public IUdsServiceHandler Create(byte sid)
+{
+    var handlerType = HandlerRegistry[sid];
+    if (_serviceProvider != null)
+    {
+        var handler = _serviceProvider.GetService(handlerType);
+        if (handler is IUdsServiceHandler h) return h;
+    }
+    return (IUdsServiceHandler)Activator.CreateInstance(handlerType)!;
+}
+```
 
-### 3.4 命令模式 (Command) — `Command/` 目录
+### 4.3 抽象工厂 (Abstract Factory) — `Factory/UdsProtocolVariantFactory.cs`
 
-> 将 UDS 请求封装为命令对象，支持撤销/重做、请求队列管理。
+管理三个预定义协议变体：`ISO14229-Base`(5个SID)、`ISO14229-Enhanced`(10个SID)、`ISO14229-Full`(13个SID)。
 
-| 文件 | 说明 |
-|------|------|
-| `Interfaces/IUdsCommand.cs` | **命令接口**。定义 `ExecuteAsync()` 和 `UndoAsync()` 方法，支持可选回滚。保留请求/响应的二进制快照用于撤销重建。 |
-| `Interfaces/IUdsCommandHistory.cs` | **命令历史接口**。定义 `CanUndo`/`CanRedo` 状态及对应操作。 |
-| `Command/UdsRequestCommand.cs` | **具体命令**。封装 UDS 请求描述（SID + SubFunction + DID + Payload），执行时委托给 `IUdsProtocolStack.ExecuteAsync()`。撤销机制基于回滚上下文 `RollbackContext`。 |
-| `Command/UdsCommandHistory.cs` | **命令历史管理器**。维护双栈结构（UndoStack + RedoStack），支持撤销/重做操作。配合 Prism 的 `DelegateCommand` 绑定 UI 按钮。 |
+### 4.4 命令模式 (Command) — `Command/` 目录
 
----
+- **UdsRequestCommand**: 封装 UDS 请求为命令对象，支持回滚上下文
+- **UdsCommandHistory**: 双栈结构（UndoStack + RedoStack），最大 50 条历史
 
-### 3.5 责任链模式 (Chain of Responsibility) — `Pipeline/` 目录
+### 4.5 责任链模式 (Chain of Responsibility) — `Pipeline/UdsRequestPipeline.cs`
 
-> 处理 UDS 请求的预处理验证流程。
+4 个处理器按序组装：参数校验 → 定时检查 → 会话校验 → 安全验证。任一环节失败立即短路返回。
 
-| 文件 | 说明 |
-|------|------|
-| `Interfaces/IUdsPipelineStep.cs` | **责任链步骤接口**。定义 `HandleAsync(UdsServiceContext, next, ct)` 方法，每个步骤决定处理或转发给 `next()`。 |
-| `Pipeline/UdsRequestPipeline.cs` | **验证链实现**。按序组装：<br>① `TimingParameterValidationStep` — 定时参数检查 (P2/P2* Server/Client)<br>② `SessionModeValidationStep` — 会话模式校验（当前会话是否允许该 SID）<br>③ `SecurityAccessValidationStep` — 安全权限验证（服务是否需要解锁）<br>④ `SuppressPositiveResponseStep` — 抑制正响应标志处理<br>任一环节失败立即短路返回，不触发实际 CAN 发送。 |
+### 4.6 状态模式 (State) — `Core/UdsSessionStateMachine.cs`
 
----
+管理三种会话状态（Default/Programming/Extended），线程安全的状态管理，支持 S3 超时回退。
 
-### 3.6 观察者模式 (Observer) — `Events/` 目录
+### 4.7 观察者模式 (Observer) — `Events/UdsEvents.cs` + `UdsProtocolStack`
 
-> 利用 Prism EventAggregator 实现模块间解耦通信。
+定义三种事件类型，协议栈通过 `EventHandler<>` 委托发布，`LinToolViewModel` 在构造时订阅：
 
-| 文件 | 说明 |
-|------|------|
-| `Events/UdsEvents.cs` | 定义 5 种事件类型：<br>① `UdsRxEvent` — 收到 CAN 帧<br>② `UdsTxEvent` — 发送 CAN 帧<br>③ `UdsDiagnosticEvent` — 诊断事件（响应结果、NRC 错误）<br>④ `UdsSessionChangedEvent` — 会话切换<br>⑤ `UdsSecurityChangedEvent` — 安全等级变化<br>ViewModel 通过 `IEventAggregator.GetEvent<T>().Subscribe()` 订阅更新 UI。 |
+- **`DiagnosticEvent`** (`EventHandler<UdsLogEntry>`): 每次诊断请求完成时触发，覆盖正响应、负响应（NRC）、传输错误、0x78 等待响应
+- **`SessionChanged`** (`EventHandler<UdsSessionInfo>`): 会话状态机变更时触发
+- **`StackError`** (`EventHandler<UdsStackError>`): 协议栈错误时触发（超时、CAN 通信错误）
 
----
+ViewModel 通过 `Dispatcher.Invoke` 在 UI 线程更新 `DiagnosticLog` 和 `SessionInfo`。
 
-### 3.7 状态模式 (State) — `Core/UdsSessionStateMachine.cs`
+### 4.8 建造者模式 (Builder) — `Builder/IsoTpFrameBuilder.cs`
 
-> 管理 UDS 定义的会话状态。
+流式 API 构建 ISO-TP 帧，支持单帧(SF)、首帧(FF)、连续帧(CF)、流控帧(FC)四种帧类型。
 
-| 文件 | 说明 |
-|------|------|
-| `Interfaces/IUdsSessionStateMachine.cs` | **状态机接口**。定义 `CurrentSession`、`SecurityLevel`、`Transition(SessionType)`、`IsServiceAllowed(SID)`、`Touch()` 等方法。 |
-| `Core/UdsSessionStateMachine.cs` | **状态机实现**。管理四种会话状态：Default (0x01)、Programming (0x02)、Extended (0x03)、Safety (0x04)。不同状态下 `IsServiceAllowed()` 返回不同结果（如 0x2E 写数据只允许在扩展/编程模式）。P2 timings 随会话切换自动调整。 |
+### 4.9 适配器模式 (Adapter) — `Adapter/CanControllerAdapter.cs`
 
----
+将 `ICanServiceManager` 适配为 `ICanControllerAdapter` 标准接口，隔离底层 CAN 驱动变化。
 
-### 3.8 建造者模式 (Builder) — `Builder/` 目录
+**已修复**：实现 `ICanMessageObserver` 接口，通过观察者模式接收 CAN 报文。使用 `ConcurrentDictionary<uint, PendingReceiver>` 按 CAN ID 管理待接收任务，通过 `TaskCompletionSource<byte[]>` 将异步回调转换为 `async/await` 模型。实现 `IDisposable` 接口正确释放资源。
 
-> 构造复杂的 UDS 报文（单帧 / 首帧 / 连续帧 / 流控帧）。
-
-| 文件 | 说明 |
-|------|------|
-| `Builder/UdsFrameBuilder.cs` | **ISO 15765-2 传输协议帧构造器**。支持四种帧类型：<br>① `BuildSingleFrame(SID, Data)` — 单帧（≤ 7 字节）<br>② `BuildFirstFrame(DataLength, Data)` — 首帧（6字节头部，前12字节数据）<br>③ `BuildConsecutiveFrame(Index, Data)` — 连续帧（1字节 SN + 7字节数据）<br>④ `BuildFlowControlFrame(Status, BlockSize, STmin)` — 流控帧<br>自动处理 CAN ID 扩展位和 DLC 填充。 |
-
----
-
-### 3.9 适配器模式 (Adapter) — `Adapter/` 目录
-
-> 适配不同 CAN 抽象接口。
-
-| 文件 | 说明 |
-|------|------|
-| `Interfaces/ICanControllerAdapter.cs` | **适配器接口**。定义硬件无关的 CAN 操作：`Open()`/`Close()`/`SendAsync()`/`ReceiveAsync()`。隔离底层 CAN 驱动变化对协议栈的影响，支持虚拟驱动和硬件驱动的透明替换。 |
-| `Adapter/CanControllerAdapter.cs` | **CAN 适配器实现**。将项目现有 `CanServiceManager` 适配为 `ICanControllerAdapter` 标准接口。TX 使用 `CanServiceManager.SendAsync(CanMessage)`，RX 预留 Observer 订阅接口。 |
-
----
-
-### 3.10 模板方法模式 (Template Method) — `Services/UdsServiceHandlerBase.cs`
-
-> 定义 UDS 服务处理的通用算法骨架。
-
-UdsServiceHandlerBase 的模板方法骨架：
+### 4.10 模板方法模式 (Template Method) — `Services/UdsServiceHandlerBase.cs`
 
 ```
 ParseResponse(byte[] response, UdsServiceContext context)
   ├── 1. 空响应检查 → 返回 ValidationError
-  ├── 2. 负响应判断 (SID | 0x40) → 解析 NRC → 返回 NrcError
+  ├── 2. 负响应判断 (0x7F) → 解析 NRC → 返回 NrcError
   ├── 3. 正响应 SID 匹配检查
   └── 4. 调用 ParsePositiveResponse() (子类实现)
 ```
 
-每个具体的 SID Handler 只需实现 `BuildSpecificRequest()` 和 `ParsePositiveResponse()` 两个差异化步骤。
+### 4.11 装饰器模式 (Decorator) — `Decorator/UdsDecorators.cs`
+
+三个装饰器实现：
+- **LoggingHandlerDecorator**: 请求/响应日志记录
+- **PerformanceMonitorDecorator**: 构建/解析耗时监控（可配置告警阈值）
+- **DtcSnapshotDecorator**: DTC 相关 NRC 时自动捕获快照
 
 ---
 
-### 3.11 单例模式 (Singleton) — `Core/` 目录
+## 五、边界处理分析
 
-> 全局唯一组件，通过 Prism 容器注册为单例生命周期。
+### 5.1 参数边界校验（责任链）
 
-| 文件 | 说明 |
+| 处理器 | 检查内容 | 边界值 | 状态 |
+|--------|----------|--------|------|
+| `ParameterValidationHandler` | SID 不能为 0 | `sid == 0` | OK |
+| `ParameterValidationHandler` | 子功能 ≤ 0xFE | `subFunc > 0xFE` | OK |
+| `TimingCheckHandler` | 超时范围 10ms ~ 60s | `timeout < 10` 或 `> 60000` | OK |
+| `SessionCheckHandler` | 9 个 SID 需要扩展会话 | 当前会话与要求不匹配 | OK |
+| `SecurityCheckHandler` | 0x2E/0x2F/0x31 需要安全解锁 | `IsAuthenticated == false` | OK |
+
+### 5.2 请求构建边界校验
+
+| 位置 | 检查内容 | 处理方式 |
+|------|----------|----------|
+| `SessionControlHandler.BuildRequest()` | SubFunctionId 必须提供 | 抛出 `InvalidOperationException` |
+| `EcuResetHandler.BuildRequest()` | SubFunctionId 必须提供 | 抛出 `InvalidOperationException` |
+| `ReadDataByIdentifierHandler.BuildRequest()` | DataIdentifier 必须提供 | 抛出 `InvalidOperationException` |
+| `WriteDataByIdentifierHandler.BuildRequest()` | DataIdentifier + DataPayload 必须提供 | 抛出 `InvalidOperationException` |
+| `RoutineControlHandler.BuildRequest()` | SubFunctionId + DataIdentifier 必须提供 | 抛出 `InvalidOperationException` |
+| `SecurityAccessHandler.BuildRequest()` | SubFunctionId 必须提供 | 抛出 `InvalidOperationException` |
+
+### 5.3 传输层边界校验
+
+| 位置 | 检查内容 | 状态 |
+|------|----------|------|
+| `UdsTransportLayer.SendSingleFrameAsync()` | 数据≤7字节 | 隐式（调用方保证） |
+| `UdsTransportLayer.SendMultiFrameAsync()` | 数据>7字节 | 自动分帧 |
+| `CanControllerAdapter.SendAsync()` | 数据≤8字节 | 显式抛出 `ArgumentException` |
+| `IsoTpFrameBuilder.BuildSingleFrame()` | 数据≤7字节 | 显式抛出 `InvalidOperationException` |
+| `IsoTpFrameBuilder.BuildMultiFrames()` | 无最大 PDU 检查 | **缺失**: 未检查超过 4095 字节 |
+
+### 5.4 响应解析边界校验
+
+| 位置 | 检查内容 | 状态 |
+|------|----------|------|
+| `UdsServiceHandlerBase.ParseResponse()` | 空响应检查 | OK |
+| `UdsServiceHandlerBase.ParseResponse()` | 负响应 `0x7F` 判断 | OK |
+| `UdsServiceHandlerBase.ParseResponse()` | 正响应 SID 匹配 | OK |
+| `UdsProtocolStack.ExtractSeed()` | 响应数据长度 ≤ 2 | OK |
+
+### 5.5 缺失的边界处理
+
+> **全部已修复 (2026-06-18)**
+
+| 问题 | 严重程度 | 修复状态 |
+|------|----------|----------|
+| `UdsTransportLayer.SendMultiFrameAsync()` 流控硬编码为 CTS | 高 | **已修复**：发送 FF 后等待 ECU 流控帧（FC），解析 BlockSize/STmin 实现块传输 |
+| `CanControllerAdapter.ReceiveAsync()` 为占位实现 | 高 | **已修复**：实现 `ICanMessageObserver`，通过 `ConcurrentDictionary` + `TaskCompletionSource` 异步接收 |
+| `IsoTpFrameBuilder.BuildMultiFrames()` 未检查 PDU 上限 | 中 | **已修复**：显式检查 4095 字节上限，超限抛出 `InvalidOperationException` |
+| `UdsProtocolStack.OpenAsync()` 未验证 CAN ID 范围 | 低 | **已修复**：验证 29 位 CAN ID 范围（0 ~ 0x1FFFFFFF） |
+| `UdsServiceHandlerBase.ParseResponse()` 负响应长度检查 | 低 | 当前 `response.Length >= 3` 已足够，无需修改 |
+
+---
+
+## 六、资源竞争与线程安全分析
+
+### 6.1 线程安全
+
+| 组件 | 共享资源 | 保护措施 | 状态 |
+|------|----------|----------|------|
+| `UdsSessionStateMachine` | `_currentSession`、`_isAuthenticated`、`_securityLevel` | `lock(_lock)` 保护所有读写 | **安全** |
+| `UdsProtocolStack._testerPresentCts` | `_testerPresentCts`、`_linkedCts` | **已修复**：`lock(_testerPresentLock)` | **安全** |
+| `UdsProtocolStack.IsOpen` | `IsOpen` 属性 | `volatile` 修饰 | **安全** |
+| `UdsProtocolStack.IsTesterPresentRunning` | `_testerPresentCts` | **已修复**：`lock` 保护状态切换 | **安全** |
+| `UdsTransportLayer._isOpen` | `_isOpen` 字段 | `volatile` 修饰，单使用者 | **低风险** |
+| `UdsCommandHistory._historyStack` | `_historyStack`、`_redoStack` | **已修复**：`lock(_lock)` 保护所有操作 | **安全** |
+| `UdsServiceFactory.HandlerRegistry` | `static Dictionary` | 无同步保护，但一般只在初始化时写入 | **低风险** |
+
+### 6.2 具体问题
+
+**问题 1: `UdsCommandHistory` 线程不安全** [文件: `Command/UdsCommandHistory.cs`]
+> **已修复**：添加 `lock(_lock)` 保护所有双栈操作（`Push`/`Undo`/`Redo`/`Clear`），`CanUndo`/`CanRedo`/`Count` 属性均在锁内访问。
+
+**问题 2: `UdsProtocolStack` TesterPresent 状态竞争** [文件: `Core/UdsProtocolStack.cs`]
+> **已修复**：添加 `_testerPresentLock` 锁，`StartTesterPresentAsync`/`StopTesterPresentAsync` 中所有 `_testerPresentCts`/`_linkedCts` 的创建和销毁操作均在锁保护下执行。
+
+---
+
+## 七、资源泄露分析
+
+### 7.1 IDisposable 实现检查
+
+| 类 | 实现 IDisposable | Dispose 内容 | 状态 |
+|----|-----------------|-------------|------|
+| `UdsProtocolStack` | 是 | **已修复**：取消/释放 CTS、释放 Transport、退订事件、释放 Adapter | **正确** |
+| `UdsTransportLayer` | 是 | 设置 `_disposed = true`、`_isOpen = false` | **正确** |
+| `CanControllerAdapter` | 是 | **已修复**：取消所有待接收任务、注销观察者、调用 `Close()` | **正确** |
+
+### 7.2 具体问题
+
+> **全部已修复 (2026-06-18)**
+
+**问题 1: `UdsProtocolStack.Dispose()` 未释放 `_canAdapter`** [文件: `Core/UdsProtocolStack.cs`]
+> **已修复**：在 `Dispose` 中添加 `(_canAdapter as IDisposable)?.Dispose()` 调用。
+
+**问题 2: `LinToolViewModel` 直接创建 `UdsConfigService` 未释放** [文件: `ViewModels/LinToolViewModel.cs`]
+> **已修复**：构造函数添加 `IUdsConfigService? configService` 参数，优先通过 DI 注入，回退到直接创建。`UdsConfigService` 当前无需要释放的资源，生命周期由 DI 容器管理。
+
+**问题 3: `UdsProtocolStack` 构造函数中直接 new 组件** [文件: `Core/UdsProtocolStack.cs`]
+> **已修复**：`_serviceFactory` 和 `_commandHistory` 现通过 DI 注入，生命周期由容器管理。
+
+---
+
+## 八、异常处理分析
+
+### 8.1 异常处理策略
+
+| 位置 | 异常类型 | 处理方式 | 评估 |
+|------|----------|----------|------|
+| `UdsProtocolStack.ExecuteAsync()` | 所有异常 | 捕获 → 返回 `UdsServiceResult`（含错误信息） | **良好** |
+| `UdsProtocolStack.OpenAsync()` | 所有异常 | 捕获 → `OnStackError` + 返回 false | **良好** |
+| `UdsProtocolStack.ExecuteRawAsync()` | 所有异常 | 捕获 → 返回 `UdsServiceResult` | **良好** |
+| `UdsTransportLayer.SendAndWaitAsync()` | `TimeoutException`、`UdsTransportException` | 重试最多3次（含首次） | **良好** |
+| `UdsTransportLayer.SendAndWaitAsync()` | `OperationCanceledException` | 直接抛出（不重试） | **正确** |
+| `UdsProtocolStack.TesterPresentLoopAsync()` | 所有异常 | 静默捕获（保活不中断） | **可接受** |
+| `UdsProtocolStack.OnDiagnosticEvent()` | 所有异常 | 静默捕获（事件不中断主流程） | **正确** |
+| `UdsServiceHandlerBase.ParseResponse()` | N/A | 返回错误结果，不抛异常 | **良好** |
+| Handler 的 `BuildRequest()` | 参数缺失 | 抛出 `InvalidOperationException` | **可接受** |
+
+### 8.2 具体问题
+
+> **全部已修复 (2026-06-18)**
+
+**问题 1: `TesterPresentLoopAsync` 静默捕获所有异常** [文件: `Core/UdsProtocolStack.cs`]
+> **已修复**：添加 `Debug.WriteLine` 日志记录异常信息，保活不中断但异常可追踪。
+
+**问题 2: Handler `BuildRequest` 抛出异常** [文件: `Services/` 下各 Handler]
+> 多个 Handler 在参数缺失时抛出 `InvalidOperationException`。这些异常在 `UdsProtocolStack.ExecuteAsync()` Phase 3 被捕获并转换为 `ValidationError`，行为已足够。当前设计合理，无需修改。
+
+**问题 3: `CanControllerAdapter.ReceiveAsync` 为占位实现** [文件: `Adapter/CanControllerAdapter.cs`]
+> **已修复**：实现 `ICanMessageObserver` 接口，通过 `CanServiceManager` 订阅 CAN 报文，使用 `ConcurrentDictionary` + `TaskCompletionSource` 实现异步接收，支持超时和取消。
+
+---
+
+## 九、依赖注入分析
+
+### 9.1 当前 DI 注册状态 [文件: `App.xaml.cs`]
+
+> **全部已修复 (2026-06-18)**
+
+| 服务 | 接口 | 注册状态 | 生命周期 |
+|------|------|----------|----------|
+| `ICanServiceManager` | `CanServiceManager` | **已注册** | Singleton |
+| `ICanServiceFactory` | `CanServiceFactory` | **已注册** | Singleton |
+| `ILogService` | `LogService` | **已注册** | Singleton |
+| `IUdsProtocolStack` | `UdsProtocolStack` | **已修复** | Singleton |
+| `ICanControllerAdapter` | `CanControllerAdapter` | **已修复** | Singleton |
+| `IUdsServiceFactory` | `UdsServiceFactory` | **已修复** | Singleton |
+| `IUdsConfigService` | `UdsConfigService` | **已修复** | Singleton |
+
+### 9.2 具体问题
+
+> **全部已修复 (2026-06-18)**
+
+**问题 1: `IUdsProtocolStack` 未在 Prism 容器中注册** [严重]
+> **已修复**：在 `App.xaml.cs` 中添加 `containerRegistry.RegisterSingleton<IUdsProtocolStack, UdsProtocolStack>()`。
+
+**问题 2: `ICanControllerAdapter` 未注册**
+> **已修复**：在 `App.xaml.cs` 中添加 `containerRegistry.RegisterSingleton<ICanControllerAdapter, CanControllerAdapter>()`。
+
+**问题 3: `LinToolViewModel` 直接创建 `UdsConfigService`**
+> **已修复**：`LinToolViewModel` 构造函数添加 `IUdsConfigService? configService` 参数，DI 注入优先，回退到直接创建。
+
+**问题 4: `UdsServiceFactory` 使用 `Activator.CreateInstance` 而非 DI 容器**
+> **已修复**：`UdsServiceFactory` 添加 `IServiceProvider?` 构造函数参数，优先通过 DI 容器解析服务处理器实例，回退到 `Activator.CreateInstance`。
+
+---
+
+## 十、问题汇总与优先级
+
+> **全部已修复 (2026-06-18)**。以下为修复前的问题清单及修复后状态。
+
+### 高优先级（影响功能正确性）
+
+| # | 问题 | 文件 | 修复状态 |
+|---|------|------|----------|
+| 1 | DI 未注册 `IUdsProtocolStack` / `ICanControllerAdapter` | `App.xaml.cs` | **已修复**：添加 4 项 UDS 服务注册 |
+| 2 | `CanControllerAdapter.ReceiveAsync()` 为占位实现 | `Adapter/CanControllerAdapter.cs` | **已修复**：实现 `ICanMessageObserver` 观察者模式 |
+| 3 | `UdsTransportLayer.SendMultiFrameAsync()` 流控硬编码 | `Core/UdsTransportLayer.cs` | **已修复**：等待 ECU 流控帧，解析 BlockSize/STmin |
+
+### 中优先级（影响健壮性）
+
+| # | 问题 | 文件 | 修复状态 |
+|---|------|------|----------|
+| 4 | `UdsCommandHistory` 线程不安全 | `Command/UdsCommandHistory.cs` | **已修复**：添加 `lock` 保护 |
+| 5 | `UdsProtocolStack` TesterPresent 状态管理无同步 | `Core/UdsProtocolStack.cs` | **已修复**：添加 `_testerPresentLock` |
+| 6 | `_canAdapter` 未在 `Dispose` 中释放 | `Core/UdsProtocolStack.cs` | **已修复**：`(_canAdapter as IDisposable)?.Dispose()` |
+| 7 | `IsoTpFrameBuilder.BuildMultiFrames()` 未检查 PDU 上限 | `Builder/IsoTpFrameBuilder.cs` | **已修复**：检查 4095 字节上限 |
+
+### 低优先级（改善建议）
+
+| # | 问题 | 文件 | 修复状态 |
+|---|------|------|----------|
+| 8 | `UdsServiceFactory` 使用 `Activator.CreateInstance` | `Factory/UdsServiceFactory.cs` | **已修复**：优先通过 DI 容器解析 |
+| 9 | `LinToolViewModel` 直接 new `UdsConfigService` | `ViewModels/LinToolViewModel.cs` | **已修复**：改为 DI 注入 |
+| 10 | `TesterPresentLoopAsync` 异常完全静默 | `Core/UdsProtocolStack.cs` | **已修复**：添加 `Debug.WriteLine` 日志 |
+| 11 | `IsOpen` 等属性无同步保护 | `Core/UdsProtocolStack.cs` | **已修复**：添加 `volatile` 修饰 |
+| 12 | `UdsProtocolStack.OpenAsync()` 未验证 CAN ID 范围 | `Core/UdsProtocolStack.cs` | **已修复**：添加 29 位 ID 范围校验 |
+
+### 新增修复：LinToolViewModel 功能完整性
+
+| # | 问题 | 文件 | 修复状态 |
+|---|------|------|----------|
+| 13 | 未订阅协议栈事件（`DiagnosticEvent`/`SessionChanged`/`StackError`） | `ViewModels/LinToolViewModel.cs` | **已修复**：`SubscribeToEvents()` 订阅三类事件 |
+| 14 | `SendUdsRequestAsync` 不传 DID/数据负载 | `ViewModels/LinToolViewModel.cs` | **已修复**：解析 `CustomDid`/`SelectedDidPreset`/`DataPayload` |
+| 15 | `ToggleTesterPresent` 不调用协议栈 | `ViewModels/LinToolViewModel.cs` | **已修复**：实际调用 `StartTesterPresentAsync`/`StopTesterPresentAsync` |
+| 16 | 无 CAN 通道管理（连接/断开） | `ViewModels/LinToolViewModel.cs` | **已修复**：新增 `ConnectCanBusAsync`/`DisconnectCanBusAsync` |
+| 17 | 不检查 CAN 连接状态就发送请求 | `ViewModels/LinToolViewModel.cs` | **已修复**：发送前检查 `IsOpen` 和 `IsCanConnected` |
+
+---
+
+## 十一、设计优势总结
+
+| 维度 | 评价 |
 |------|------|
-| `Core/UdsProtocolStack.cs` | **协议栈主控类**。聚合所有组件：Adapter、Transport、SessionState、Factory、Pipeline、Events、History。通过 Prism `ContainerControlledLifetimeManager` 注册为单例。是外部访问 UDS 功能的唯一入口。 |
-| `Core/UdsTransportLayer.cs` | **传输层**。实现 ISO 15765-2 多帧传输协议（发送端分段 / 接收端重组）。管理流控参数 (BlockSize / STmin)。 |
-| `Core/UdsSessionStateMachine.cs` | 单例会话状态管理器（见 3.7）。 |
-
----
-
-### 3.12 装饰器模式 (Decorator) — `Decorator/` 目录
-
-> 动态增强功能，为原始服务处理器透明扩展。
-
-| 文件 | 说明 |
-|------|------|
-| `Decorator/LoggingUdsHandlerDecorator.cs` | **日志装饰器**。包装任意 `IUdsServiceHandler`，在 `BuildRequest()` 和 `ParseResponse()` 前后自动记录 `Debug.WriteLine` 日志（SID、请求数据、响应数据、耗时）。对原始处理器透明，符合开闭原则。 |
-| `Decorator/PerformanceMonitorDecorator.cs` | **性能监控装饰器**。包装任意 `IUdsServiceHandler`，使用 `Stopwatch` 测量每次调用的执行时间，通过 `IEventAggregator` 发布 `PerformanceMetricEvent`，用于诊断性能问题。 |
-
----
-
-### 3.13 核心文件补充说明
-
-| 文件 | 说明 |
-|------|------|
-| `UdsEnums.cs` | 所有 UDS 枚举定义：`SessionType`(会话)、`SecurityAccessLevelType`(安全等级)、`DiagnosticSessionSubFunction`(0x10 子功能)、`ResetType`(0x11 复位类型)、`CommunicationControlType`(0x28 控制类型)、`DtcSubFunction`(0x19 子功能)、`NrcCode`(否定响应码)、`OemType`(安全算法族) |
-| `UdsResponse.cs` | `GetNrcDescriptionStatic(NrcCode)` 方法，将所有 NRC 码 (0x11~0x7F) 映射为中文描述字符串。 |
-| `Interfaces/IUdsProtocolStack.cs` | 定义 `IUdsProtocolStack` 核心接口（`ExecuteAsync`、所有 UDS 服务方法）+ `UdsServiceResult` 结果类（含静态工厂方法 `SuccessResult`/`NrcError`/`CreateValidationError`）。 |
-
----
-
-## 四、请求处理流程
-
-```
-用户调用 protocolStack.ExecuteAsync(sid, subFunc, did, data)
-    │
-    ▼
-┌──────────────────────────────────────────────────────────────┐
-│ Phase 1: 责任链模式 — 预验证                                  │
-│   UdsRequestPipeline.HandleAsync(context)                     │
-│   ├── TimingCheck → SessionCheck → SecurityCheck → SRD Check  │
-│   └── 任一失败 → 返回 NrcError (提前短路)                     │
-├──────────────────────────────────────────────────────────────┤
-│ Phase 2: 工厂模式 — 创建 Handler                              │
-│   IUdsServiceHandler handler = _serviceFactory.Create(sid)   │
-│   └── 根据 SID 从容器解析对应策略实例                          │
-├──────────────────────────────────────────────────────────────┤
-│ Phase 3: 策略模式 — 构建请求                                  │
-│   byte[] request = handler.BuildRequest(context)              │
-│   └── 各 Handler 的 BuildSpecificRequest() 构造请求帧          │
-├──────────────────────────────────────────────────────────────┤
-│ Phase 4: 传输层 — 发送 + 接收                                 │
-│   UdsTransportLayer.SendReceive(request, timeout)             │
-│   ├── UdsFrameBuilder 构造 CAN/ISO-TP 帧                      │
-│   ├── CanControllerAdapter.SendAsync() 发送                   │
-│   ├── CanControllerAdapter.ReceiveAsync() 等待接收            │
-│   └── UdsFrameBuilder 重组多帧                                │
-├──────────────────────────────────────────────────────────────┤
-│ Phase 5: 策略模式 — 解析响应                                  │
-│   result = handler.ParseResponse(responseData, context)       │
-│   ├── 正响应 → ParsePositiveResponse() → SuccessResult        │
-│   └── 负响应 → 解析 NRC → NrcError                           │
-├──────────────────────────────────────────────────────────────┤
-│ Phase 6: 观察者模式 — 发布事件                                │
-│   _eventAggregator.GetEvent<UdsDiagnosticEvent>().Publish()   │
-│   └── ViewModels 订阅更新 UI 日志                              │
-└──────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 五、设计优势总结
-
-| 维度 | 旧架构（面向过程） | 新架构（设计模式驱动） |
-|------|-------------------|----------------------|
-| **扩展性** | 新增SID需修改多处if/else | 新增一个Handler类 + 注册到Factory即可 |
-| **可测试性** | 紧耦合，难以Mock | 接口隔离，每个组件可独立单元测试 |
-| **维护性** | 修改验证逻辑需改核心代码 | 责任链各步骤独立，互不影响 |
-| **可观测性** | 日志散落各处 | 装饰器 + 观察者模式统一事件流 |
-| **协议变体** | 无法切换 | 抽象工厂一键切换整套实现 |
-| **用户交互** | 无撤销重做 | 命令模式记录历史栈 |
-| **会话安全** | 状态散落各处 | 状态模式集中管理，行为随状态变化 |
+| **扩展性** | 新增 SID 只需实现 Handler + 注册到 Factory，符合开闭原则 |
+| **可测试性** | 接口隔离完善，每个组件可独立 Mock 测试 |
+| **维护性** | 责任链各步骤独立，策略按 SID 分离，修改互不影响 |
+| **可观测性** | 装饰器 + 观察者模式统一事件流，`DiagnosticEvent`/`SessionChanged`/`StackError` 三类事件覆盖全部响应场景 |
+| **协议变体** | 抽象工厂支持一键切换整套服务实现 |
+| **用户交互** | 命令模式支持撤销/重做，历史栈管理 |
+| **会话安全** | 状态模式集中管理，行为随状态变化 |
+| **耦合度** | 适配器模式隔离 CAN 驱动，传输层与协议层解耦 |
+| **UI 完整性** | `LinToolViewModel` 完整支持 CAN 通道管理、事件订阅、DID/数据负载传递、TesterPresent 控制 |

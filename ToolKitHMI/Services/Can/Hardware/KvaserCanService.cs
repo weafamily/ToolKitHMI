@@ -53,10 +53,8 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             _log = log;
 
-            // 注册 CAN FD 策略（Kvaser 硬件支持 CAN FD）
-            var fdStrategy = new CanFdStrategy();
-            fdStrategy.TransmitImpl = OnTransmitAsync;
-            Strategies.Add(fdStrategy);
+            // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
+            RegisterFdStrategy();
 
             // 构造时直接加载原生库，失败只记日志不抛异常
             LoadCanLibrary();
@@ -105,9 +103,11 @@ namespace ToolKitHMI.Services.Can.Hardware
         protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
         {
             if (!_libraryLoaded)
+            {
                 throw new CanServiceException(
                     "Kvaser CANlib 原生库 (canlib32.dll) 未加载。请安装 Kvaser CAN 驱动程序。",
                     hardwareType: "Kvaser");
+            }
 
             return await Task.Run(() =>
             {
@@ -119,8 +119,10 @@ namespace ToolKitHMI.Services.Can.Hardware
                 // 打开 CAN 通道
                 int handle = Canlib.canOpenChannel(config.ChannelNumber, flags);
                 if (handle < 0)
-                    throw new CanServiceException($"Channel {config.ChannelNumber} open failed: {handle}",
-                        errorCode: handle, hardwareType: "Kvaser");
+                {
+                    _log?.Warn($"Channel {config.ChannelNumber} open failed: {handle} ({GetKvaserErrorDesc(handle)})");
+                    return false;
+                }
 
                 try
                 {
@@ -145,8 +147,10 @@ namespace ToolKitHMI.Services.Can.Hardware
                     // 启动总线
                     status = Canlib.canBusOn(handle);
                     if (status != Canlib.canStatus.canOK)
+                    {
                         throw new CanServiceException($"canBusOn failed: {status}",
                             hardwareType: "Kvaser");
+                    }
 
                     // 保存通道运行时信息
                     var rt = new ChannelRuntime
@@ -472,5 +476,24 @@ namespace ToolKitHMI.Services.Can.Hardware
 
             base.Dispose();
         }
+
+        /// <summary>将 Kvaser CANlib 错误码翻译为可读描述</summary>
+        private static string GetKvaserErrorDesc(int code) => code switch
+        {
+            0 => "OK",
+            -1 => "canERR_PARAM: 参数错误",
+            -2 => "canERR_NOMSG: 队列中无消息",
+            -3 => "canERR_NOTFOUND: 未找到硬件设备（通道可能被其他应用占用，请关闭 Kvaser CanKing 等工具后重试）",
+            -4 => "canERR_NOMEM: 内存不足",
+            -5 => "canERR_NOCHANNELS: 无可用通道",
+            -7 => "canERR_TIMEOUT: 超时",
+            -8 => "canERR_NOTINITIALIZED: 库未初始化",
+            -9 => "canERR_NOHANDLES: 无可用句柄",
+            -10 => "canERR_INVHANDLE: 无效句柄",
+            -11 => "canERR_INIFILE: INI 文件错误",
+            -12 => "canERR_DRIVER: 驱动错误",
+            -13 => "canERR_TXBUFOFL: 发送缓冲区溢出",
+            _ => $"未知错误 ({code})"
+        };
     }
 }

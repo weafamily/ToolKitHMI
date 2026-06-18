@@ -80,6 +80,10 @@ namespace ToolKitHMI.Services.Uds.Builder
         {
             if (_data == null) throw new InvalidOperationException("未设置数据负载");
 
+            // 修复 P2：检查 PDU 上限 4095 字节
+            if (_data.Length > 4095)
+                throw new InvalidOperationException($"PDU 长度 {_data.Length} 超过 ISO-TP 上限 4095 字节");
+
             var frames = new List<CanFrame>();
             int totalLen = _data.Length;
             int payloadPerFrame = _maxFrameSize - 1; // 每帧去掉 PCI 字节后的有效负载

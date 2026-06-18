@@ -1,5 +1,4 @@
 using System;
-using ToolKitHMI.Models;
 
 namespace ToolKitHMI.Services.Can.Common
 {

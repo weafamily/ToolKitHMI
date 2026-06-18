@@ -18,6 +18,8 @@ namespace ToolKitHMI.Services.Uds.Factory
     /// </summary>
     public class UdsServiceFactory : IUdsServiceFactory
     {
+        private readonly IServiceProvider? _serviceProvider;
+
         /// <summary>SID → Handler 类型映射表（支持运行时注册新 SID）</summary>
         private static readonly Dictionary<byte, Type> HandlerRegistry = new()
         {
@@ -36,10 +38,27 @@ namespace ToolKitHMI.Services.Uds.Factory
             [0x23] = typeof(ReadMemoryAddressHandler),
         };
 
+        /// <summary>无参构造（向后兼容测试场景）</summary>
+        public UdsServiceFactory() : this(null) { }
+
+        /// <summary>注入构造（生产环境使用，通过 DI 容器解析 Handler）</summary>
+        public UdsServiceFactory(IServiceProvider? serviceProvider)
+        {
+            _serviceProvider = serviceProvider;
+        }
+
         public IUdsServiceHandler Create(byte sid)
         {
             if (!HandlerRegistry.TryGetValue(sid, out var handlerType))
                 throw new NotSupportedException($"不支持的 SID: 0x{sid:X2}。请检查是否已注册 Handler。");
+
+            // 修复 P3：优先通过 DI 容器解析，支持 Handler 注入依赖；失败时回退到 Activator
+            if (_serviceProvider != null)
+            {
+                var handler = _serviceProvider.GetService(handlerType);
+                if (handler is IUdsServiceHandler h)
+                    return h;
+            }
 
             return (IUdsServiceHandler)Activator.CreateInstance(handlerType)!;
         }
