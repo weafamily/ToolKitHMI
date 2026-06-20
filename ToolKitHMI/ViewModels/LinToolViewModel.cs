@@ -219,15 +219,27 @@ namespace ToolKitHMI.ViewModels
         /// <summary>当前选中服务是否为 0x22（通过 DID 读取数据）</summary>
         public bool IsService22 => _selectedService?.Sid == 0x22;
 
-        /// <summary>当前选中服务是否需要 DID 选择器（0x22 / 0x2E）</summary>
+        /// <summary>当前选中服务是否需要 DID 选择器（0x22 / 0x2E / 0x2F / 0x31）</summary>
         public bool IsServiceNeedsDid => _selectedService?.NeedsDataIdentifier == true;
 
-        private string _targetEcuAddress = "0x7E0";
-        public string TargetEcuAddress
+        /// <summary>当前选中服务对应的 UDS 请求数据格式提示</summary>
+        public string RequestFormatHint => _selectedService?.Sid switch
         {
-            get => _targetEcuAddress;
-            set => SetProperty(ref _targetEcuAddress, value);
-        }
+            0x10 => " — 格式: 10 [SF]",
+            0x11 => " — 格式: 11 [SF]",
+            0x27 => " — 格式: 27 [SF]",
+            0x22 => " — 格式: 22 [DID]",
+            0x2E => " — 格式: 2E [DID] [Data]",
+            0x2F => " — 格式: 2F [DID] [SF] [ControlState]",
+            0x31 => " — 格式: 31 [SF] [DID] [RoutineControlOptionRecord]",
+            0x14 => " — 格式: 14",
+            0x19 => " — 格式: 19 [SF]",
+            0x28 => " — 格式: 28 [SF]",
+            0x85 => " — 格式: 85 [SF]",
+            0x23 => " — 格式: 23 [Addr] [Size]",
+            _ => string.Empty
+        };
+
 
         #endregion
 
@@ -263,6 +275,7 @@ namespace ToolKitHMI.ViewModels
                         CustomDidInput = string.Empty;
                         _isDidInternalUpdate = false;
                     }
+                    UpdateDataPayload();
                 }
             }
         }
@@ -305,6 +318,7 @@ namespace ToolKitHMI.ViewModels
                         _isDidInternalUpdate = false;
                         IsCustomDidEnabled = true;
                     }
+                    UpdateDataPayload();
                 }
             }
         }
@@ -355,8 +369,38 @@ namespace ToolKitHMI.ViewModels
         public string DataPayload
         {
             get => _dataPayload;
-            set => SetProperty(ref _dataPayload, value);
+            set
+            {
+                if (SetProperty(ref _dataPayload, value))
+                {
+                    if (!_isUpdatingRequestPreview)
+                        UpdateRequestPreview();
+                }
+            }
         }
+
+        /// <summary>UDS 协议请求数据预览（自动组合 SID + 子功能 + DID，支持用户编辑追加数据）</summary>
+        private string _udsRequestPreview = string.Empty;
+        public string UdsRequestPreview
+        {
+            get => _udsRequestPreview;
+            set
+            {
+                if (_isUpdatingRequestPreview) return;
+                if (SetProperty(ref _udsRequestPreview, value))
+                {
+                    _isUpdatingRequestPreview = true;
+                    var prefix = BuildUdsRequestPrefix();
+                    if (!string.IsNullOrEmpty(prefix) && value.TrimStart().StartsWith(prefix))
+                        DataPayload = value.TrimStart().Substring(prefix.Length).Trim();
+                    else
+                        DataPayload = value.Trim();
+                    _isUpdatingRequestPreview = false;
+                }
+            }
+        }
+
+        private bool _isUpdatingRequestPreview;
 
         private string _selectedSecurityAlgorithm = "General";
         public string SelectedSecurityAlgorithm
@@ -369,26 +413,6 @@ namespace ToolKitHMI.ViewModels
 
         #endregion
 
-        #region 诊断日志
-
-        private ObservableCollection<UdsLogEntry> _diagnosticLog = new();
-        public ObservableCollection<UdsLogEntry> DiagnosticLog
-        {
-            get => _diagnosticLog;
-            set => SetProperty(ref _diagnosticLog, value);
-        }
-
-        #endregion
-
-        #region 会话状态
-
-        private UdsSessionInfo _sessionInfo = new();
-        public UdsSessionInfo SessionInfo
-        {
-            get => _sessionInfo;
-            set => SetProperty(ref _sessionInfo, value);
-        }
-
         private bool _isTesterPresentRunning;
         public bool IsTesterPresentRunning
         {
@@ -396,7 +420,13 @@ namespace ToolKitHMI.ViewModels
             set => SetProperty(ref _isTesterPresentRunning, value);
         }
 
-        #endregion
+        public ObservableCollection<UdsLogEntry> DiagnosticLog { get; } = new();
+        private UdsSessionInfo? _sessionInfo;
+        public UdsSessionInfo? SessionInfo
+        {
+            get => _sessionInfo;
+            set => SetProperty(ref _sessionInfo, value);
+        }
 
         #region 面板折叠
 
@@ -438,10 +468,12 @@ namespace ToolKitHMI.ViewModels
             if (_selectedService.NeedsDataIdentifier)
                 PopulateDidPresets(_selectedService.Sid);
 
+            UpdateDataPayload();
             DataPayload = string.Empty;
 
             RaisePropertyChanged(nameof(IsService22));
             RaisePropertyChanged(nameof(IsServiceNeedsDid));
+            RaisePropertyChanged(nameof(RequestFormatHint));
         }
 
         private void OnSubFunctionChanged()
@@ -453,6 +485,85 @@ namespace ToolKitHMI.ViewModels
                 DataPayload = string.Join(" ",
                     Enumerable.Repeat("00", SelectedDidPreset.DataLength));
             }
+            else
+            {
+                DataPayload = string.Empty;
+            }
+
+            UpdateDataPayload();
+        }
+
+        /// <summary>
+        /// 构建 UDS 请求前缀：SID [SubFunction] [DID_HIGH DID_LOW]
+        ///   注：0x2F 格式为 SID [DID] [SF]
+        /// </summary>
+        private string BuildUdsRequestPrefix()
+        {
+            if (_selectedService == null) return string.Empty;
+
+            var parts = new List<string> { _selectedService.Sid.ToString("X2") };
+
+            // 0x2F：DID 在子功能之前
+            if (_selectedService.Sid == 0x2F)
+            {
+                AppendDidPart(parts);
+                if (SelectedSubFunction != null)
+                    parts.Add(SelectedSubFunction.Value.ToString("X2"));
+            }
+            else
+            {
+                if (SelectedSubFunction != null)
+                    parts.Add(SelectedSubFunction.Value.ToString("X2"));
+
+                if (_selectedService.NeedsDataIdentifier)
+                    AppendDidPart(parts);
+            }
+
+            return string.Join(" ", parts);
+        }
+
+        /// <summary>拼接 DID 标识符（2 字节，高位在前）</summary>
+        private void AppendDidPart(List<string> parts)
+        {
+            ushort didValue = 0;
+            if (SelectedDidPreset != null)
+            {
+                didValue = SelectedDidPreset.DataIdentifier;
+            }
+            else if (IsCustomDidEnabled && !string.IsNullOrWhiteSpace(CustomDid))
+            {
+                var hex = CustomDid.Replace("0x", "").Replace("0X", "");
+                ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out didValue);
+            }
+            parts.Add(((byte)(didValue >> 8)).ToString("X2"));
+            parts.Add(((byte)(didValue & 0xFF)).ToString("X2"));
+        }
+
+        /// <summary>
+        /// 更新 UdsRequestPreview：前缀 + 用户数据负载
+        /// </summary>
+        private void UpdateRequestPreview()
+        {
+            var prefix = BuildUdsRequestPrefix();
+            if (string.IsNullOrEmpty(prefix))
+            {
+                _udsRequestPreview = string.Empty;
+            }
+            else
+            {
+                _udsRequestPreview = string.IsNullOrWhiteSpace(DataPayload)
+                    ? prefix
+                    : prefix + " " + DataPayload;
+            }
+            RaisePropertyChanged(nameof(UdsRequestPreview));
+        }
+
+        /// <summary>
+        /// 服务/子功能/DID 变更时更新请求预览
+        /// </summary>
+        private void UpdateDataPayload()
+        {
+            UpdateRequestPreview();
         }
 
         private void PopulateSubFunctionOptions(byte sid)
@@ -478,7 +589,6 @@ namespace ToolKitHMI.ViewModels
                 {
                     new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel1, Name = "安全访问等级1" },
                     new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel3, Name = "安全访问等级3" },
-                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel5, Name = "安全访问等级5" },
                 },
                 _ => Array.Empty<EnumOption>()
             };
@@ -486,12 +596,12 @@ namespace ToolKitHMI.ViewModels
             foreach (var opt in options)
                 SubFunctionOptions.Add(opt);
 
-            SelectedSubFunction = sid == 0x10
-                ? SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)SessionType.Extended)
-                : SubFunctionOptions.FirstOrDefault();
+            // 默认子功能选择：0x10 → 扩展会话(0x03)，其他服务 → 首个选项
+            if (sid == 0x10)
+                SelectedSubFunction = SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)SessionType.Extended);
+            else
+                SelectedSubFunction = SubFunctionOptions.FirstOrDefault();
         }
-
-        #region 子功能中文名称映射
 
         private static string SessionTypeName(SessionType t) => t switch
         {
@@ -546,6 +656,9 @@ namespace ToolKitHMI.ViewModels
 
         private static string InputOutputControlTypeName(InputOutputControlType t) => t switch
         {
+            InputOutputControlType.ReturnControlToEcu => "归还控制权给ECU",
+            InputOutputControlType.ResetToDefault => "重置默认值",
+            InputOutputControlType.FreezeCurrentState => "冻结当前状态",
             InputOutputControlType.ShortTermAdjustment => "短期调整",
             _ => t.ToString()
         };
@@ -580,8 +693,6 @@ namespace ToolKitHMI.ViewModels
             SelectedDidPreset = DidPresetOptions.FirstOrDefault(p => p.IsDefault)
                                 ?? DidPresetOptions.FirstOrDefault();
         }
-
-        #endregion
 
         #region UDS 发送
 

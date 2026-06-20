@@ -23,8 +23,8 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>是否需要在 UI 中显示安全算法选择器（仅 0x27）</summary>
         public bool IsSecurityService => Sid == 0x27;
 
-        /// <summary>是否需要 DID 选择器（0x22 / 0x2E）</summary>
-        public bool NeedsDataIdentifier => Sid is 0x22 or 0x2E;
+        /// <summary>是否需要 DID 选择器（0x22 / 0x2E / 0x2F / 0x31）</summary>
+        public bool NeedsDataIdentifier => Sid is 0x22 or 0x2E or 0x2F or 0x31;
 
         /// <summary>是否需要数据输入区域（0x2E / 0x2F / 0x31）</summary>
         public bool NeedsDataPayload => Sid is 0x2E or 0x2F or 0x31;
