@@ -21,16 +21,19 @@ namespace ToolKitHMI.Services.Uds.Core
         private bool _isAuthenticated;
         private byte _securityLevel;
         private DateTime _lastActivity = DateTime.UtcNow;
+        private string _ecuAddress = string.Empty;
 
         public SessionType CurrentSession { get { lock (_lock) return _currentSession; } }
         public bool IsAuthenticated { get { lock (_lock) return _isAuthenticated; } }
         public byte SecurityLevel { get { lock (_lock) return _securityLevel; } }
         public DateTime LastActivity { get { lock (_lock) return _lastActivity; } }
+        public string EcuAddress { get { lock (_lock) return _ecuAddress; } }
 
         public UdsSessionInfo Snapshot => new()
         {
+            EcuAddress = EcuAddress,
             CurrentSession = CurrentSession.ToString(),
-            SecurityLevel = IsAuthenticated ? $"Level {SecurityLevel}" : "Locked",
+            SecurityLevel = IsAuthenticated ? $"Level {SecurityLevel}" : "未解锁",
             LastActivity = LastActivity
         };
 
@@ -39,6 +42,11 @@ namespace ToolKitHMI.Services.Uds.Core
         public void Touch()
         {
             lock (_lock) _lastActivity = DateTime.UtcNow;
+        }
+
+        public void SetEcuAddress(string address)
+        {
+            lock (_lock) _ecuAddress = address;
         }
 
         public bool TransitionTo(SessionType target)
@@ -90,6 +98,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 _isAuthenticated = false;
                 _securityLevel = 0;
                 _lastActivity = DateTime.UtcNow;
+                _ecuAddress = string.Empty;
             }
         }
     }

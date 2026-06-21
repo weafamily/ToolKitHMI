@@ -29,6 +29,9 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>是否需要数据输入区域（0x2E / 0x2F / 0x31）</summary>
         public bool NeedsDataPayload => Sid is 0x2E or 0x2F or 0x31;
 
+        /// <summary>是否需要内存地址输入（0x23）</summary>
+        public bool NeedsMemoryAddress => Sid == 0x23;
+
         /// <summary>是否需要子功能选择器</summary>
         public bool NeedsSubFunction => Sid switch
         {

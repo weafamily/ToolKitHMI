@@ -124,6 +124,8 @@ namespace ToolKitHMI.Services.Uds.Core
                 _frameBuilder.SetTargetAddress(txId, rxId);
                 IsOpen = true;
                 _sessionState.Reset();
+                _sessionState.SetEcuAddress($"0x{txId:X}");
+                SessionChanged?.Invoke(this, SessionInfo);
                 Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X}");
                 return true;
             }
@@ -141,6 +143,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _transport.Close();
             _sessionState.Reset();
             IsOpen = false;
+            SessionChanged?.Invoke(this, SessionInfo);
             Debug.WriteLine("[UDS Stack] 已关闭");
         }
 
@@ -518,8 +521,33 @@ namespace ToolKitHMI.Services.Uds.Core
         {
             try
             {
-                var entry = result.ToLogEntry(serviceName);
-                DiagnosticEvent?.Invoke(this, entry);
+                var reqHex = BitConverter.ToString(result.RequestData).Replace("-", " ");
+                var respHex = result.ResponseData.Length > 0
+                    ? BitConverter.ToString(result.ResponseData).Replace("-", " ") : string.Empty;
+                var now = DateTime.Now.ToString("HH:mm:ss.fff");
+
+                // 请求条目
+                DiagnosticEvent?.Invoke(this, new UdsLogEntry
+                {
+                    Timestamp = now,
+                    Direction = ">>>",
+                    Service = serviceName,
+                    Data = reqHex,
+                    Status = "请求",
+                    IsPositive = false
+                });
+
+                // 响应条目
+                DiagnosticEvent?.Invoke(this, new UdsLogEntry
+                {
+                    Timestamp = now,
+                    Direction = "<<<",
+                    Service = serviceName,
+                    Data = respHex,
+                    Status = result.Success ? "成功" 
+                        : result.NrcCode.HasValue ? $"NRC 0x{result.NrcCode:X2}" : "失败",
+                    IsPositive = result.Success
+                });
             }
             catch { /* 事件处理异常不应中断主流程 */ }
         }

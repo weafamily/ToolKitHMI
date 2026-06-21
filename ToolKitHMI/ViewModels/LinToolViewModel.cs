@@ -236,7 +236,7 @@ namespace ToolKitHMI.ViewModels
             0x19 => " — 格式: 19 [SF]",
             0x28 => " — 格式: 28 [SF]",
             0x85 => " — 格式: 85 [SF]",
-            0x23 => " — 格式: 23 [Addr] [Size]",
+            0x23 => " — 格式: 23 [AddressAndLengthFormatIdentifier] [Addr] [Size]",
             _ => string.Empty
         };
 
@@ -316,7 +316,6 @@ namespace ToolKitHMI.ViewModels
                         _isDidInternalUpdate = true;
                         SelectedDidPreset = null;
                         _isDidInternalUpdate = false;
-                        IsCustomDidEnabled = true;
                     }
                     UpdateDataPayload();
                 }
@@ -354,15 +353,83 @@ namespace ToolKitHMI.ViewModels
                 return;
 
             CustomDid = CustomDidInput;
-            IsCustomDidEnabled = true;
             IsDidDropDownOpen = false;
         }
 
-        private bool _isCustomDidEnabled;
-        public bool IsCustomDidEnabled
+        private string _memoryAddress = string.Empty;
+        public string MemoryAddress
         {
-            get => _isCustomDidEnabled;
-            set => SetProperty(ref _isCustomDidEnabled, value);
+            get => _memoryAddress;
+            set
+            {
+                if (SetProperty(ref _memoryAddress, value))
+                {
+                    RaisePropertyChanged(nameof(AddressAndLengthFormatIdentifier));
+                    UpdateDataPayload();
+                }
+            }
+        }
+        public ObservableCollection<string> MemoryAddressOptions { get; } = new()
+        {
+            "F190", "F1A0", "F1B0", "F1F0",
+            "F00000", "800000", "000000"
+        };
+
+        private string _memorySize = string.Empty;
+        public string MemorySize
+        {
+            get => _memorySize;
+            set
+            {
+                if (SetProperty(ref _memorySize, value))
+                {
+                    RaisePropertyChanged(nameof(AddressAndLengthFormatIdentifier));
+                    UpdateDataPayload();
+                }
+            }
+        }
+        public ObservableCollection<string> MemorySizeOptions { get; } = new()
+        {
+            "01", "02", "04", "08", "10", "20", "40", "80", "FF"
+        };
+
+        /// <summary>
+        /// AddressAndLengthFormatIdentifier 字节：
+        ///   Hi nibble (bit 7-4) = MemorySize 字节数，Lo nibble (bit 3-0) = MemoryAddress 字节数
+        ///   例：0x22 表示地址和大小各占 2 字节
+        /// </summary>
+        public byte AddressAndLengthFormatIdentifier
+        {
+            get
+            {
+                int addrLen = GetHexByteCount(MemoryAddress);
+                int sizeLen = GetHexByteCount(MemorySize);
+                return (byte)((sizeLen << 4) | addrLen);
+            }
+        }
+
+        private static int GetHexByteCount(string hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return 0;
+            var clean = hex.Replace("0x", "").Replace("0X", "").Replace(" ", "");
+            return (clean.Length + 1) / 2;
+        }
+
+        /// <summary>当前选中服务是否为 0x23（按地址读内存）</summary>
+        public bool IsService23 => _selectedService?.Sid == 0x23;
+
+        private string _requestCanId = "7E0";
+        public string RequestCanId
+        {
+            get => _requestCanId;
+            set => SetProperty(ref _requestCanId, value);
+        }
+
+        private string _responseCanId = "7E8";
+        public string ResponseCanId
+        {
+            get => _responseCanId;
+            set => SetProperty(ref _responseCanId, value);
         }
 
         private string _dataPayload = string.Empty;
@@ -468,11 +535,20 @@ namespace ToolKitHMI.ViewModels
             if (_selectedService.NeedsDataIdentifier)
                 PopulateDidPresets(_selectedService.Sid);
 
+            // 切换服务时清空自定义 DID 输入
+            CustomDidInput = string.Empty;
+            CustomDid = string.Empty;
+
+            // 切换服务时清空内存地址/大小
+            MemoryAddress = string.Empty;
+            MemorySize = string.Empty;
+
             UpdateDataPayload();
             DataPayload = string.Empty;
 
             RaisePropertyChanged(nameof(IsService22));
             RaisePropertyChanged(nameof(IsServiceNeedsDid));
+            RaisePropertyChanged(nameof(IsService23));
             RaisePropertyChanged(nameof(RequestFormatHint));
         }
 
@@ -519,6 +595,14 @@ namespace ToolKitHMI.ViewModels
                     AppendDidPart(parts);
             }
 
+            // 0x23：ALFID + 内存地址 + 大小
+            if (_selectedService.Sid == 0x23)
+            {
+                parts.Add(AddressAndLengthFormatIdentifier.ToString("X2"));
+                AppendHexPart(parts, MemoryAddress);
+                AppendHexPart(parts, MemorySize);
+            }
+
             return string.Join(" ", parts);
         }
 
@@ -530,13 +614,23 @@ namespace ToolKitHMI.ViewModels
             {
                 didValue = SelectedDidPreset.DataIdentifier;
             }
-            else if (IsCustomDidEnabled && !string.IsNullOrWhiteSpace(CustomDid))
+            else if (!string.IsNullOrWhiteSpace(CustomDid))
             {
                 var hex = CustomDid.Replace("0x", "").Replace("0X", "");
                 ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out didValue);
             }
             parts.Add(((byte)(didValue >> 8)).ToString("X2"));
             parts.Add(((byte)(didValue & 0xFF)).ToString("X2"));
+        }
+
+        /// <summary>拼接十六进制字符串（逐字节，高位在前），支持不定长地址</summary>
+        private void AppendHexPart(List<string> parts, string hexString)
+        {
+            if (string.IsNullOrWhiteSpace(hexString)) return;
+            var clean = hexString.Replace("0x", "").Replace("0X", "").Replace(" ", "");
+            if (clean.Length % 2 != 0) clean = "0" + clean; // 奇数位补零
+            for (int i = 0; i < clean.Length; i += 2)
+                parts.Add(clean.Substring(i, 2).ToUpper());
         }
 
         /// <summary>
@@ -752,7 +846,7 @@ namespace ToolKitHMI.ViewModels
                         didValue = 0;
                     }
                 }
-                else if (IsCustomDidEnabled && !string.IsNullOrWhiteSpace(CustomDid))
+                else if (!string.IsNullOrWhiteSpace(CustomDid))
                 {
                     var hex = CustomDid.Replace("0x", "").Replace("0X", "");
                     if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var customDidVal))
@@ -870,7 +964,7 @@ namespace ToolKitHMI.ViewModels
             svc.DisplayName = _selectedService.DisplayName;
             svc.SubFunctionId = SelectedSubFunction != null
                 ? $"0x{SelectedSubFunction.Value:X2}" : null;
-            svc.Did = IsCustomDidEnabled ? CustomDid
+            svc.Did = !string.IsNullOrWhiteSpace(CustomDid) ? CustomDid
                 : SelectedDidPreset != null ? $"0x{SelectedDidPreset.DataIdentifier:X4}" : null;
             svc.DataPayload = DataPayload;
         }

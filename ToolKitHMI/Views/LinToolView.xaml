@@ -7,6 +7,7 @@
              xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
              xmlns:converters="clr-namespace:ToolKitHMI.Converters"
              xmlns:behaviors="clr-namespace:ToolKitHMI.Behaviors"
+             xmlns:toolkit="clr-namespace:ToolKitHMI"
              prism:ViewModelLocator.AutoWireViewModel="True"
              mc:Ignorable="d"
              Background="Transparent">
@@ -305,13 +306,13 @@
                             VerticalAlignment="Center" Margin="4,0,0,0">
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="诊断会话: " Foreground="{StaticResource UdsTextSecondary}" />
-                        <Run Text="{Binding SessionInfo.CurrentSession}"
+                        <Run Text="{Binding SessionInfo.CurrentSession, FallbackValue='未激活'}"
                              Foreground="{StaticResource UdsGreen}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="安全等级: " Foreground="{StaticResource UdsTextSecondary}" />
-                        <Run Text="{Binding SessionInfo.SecurityLevel}"
+                        <Run Text="{Binding SessionInfo.SecurityLevel, FallbackValue='未解锁'}"
                              Foreground="{StaticResource UdsOrange}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
@@ -389,18 +390,17 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <!-- Row 0: 服务选择 + ECU 地址 -->
-                            <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2"
-                                        Margin="0,0,16,12">
+                            <!-- Row 0: 诊断服务 + 子功能 + DID 标识符 -->
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,12">
                                 <TextBlock Text="诊断服务" Style="{StaticResource UdsLabelStyle}" />
                                 <ComboBox ItemsSource="{Binding ServiceDescriptors}"
                                           SelectedItem="{Binding SelectedService}"
@@ -408,15 +408,7 @@
                                           Style="{StaticResource MaterialComboBoxStyle}" />
                             </StackPanel>
 
-                            <StackPanel Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="2"
-                                        Margin="0,0,0,12">
-                                <TextBlock Text="目标 ECU 地址" Style="{StaticResource UdsLabelStyle}" />
-                                <TextBox Text="{Binding TargetEcuAddress, UpdateSourceTrigger=PropertyChanged}"
-                                         Style="{StaticResource UdsTextBoxStyle}" />
-                            </StackPanel>
-
-                            <!-- Row 1: 子功能 + DID 标识符 + 安全算法 + 自定 DID -->
-                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,12">
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,12,12">
                                 <TextBlock Text="子功能" Style="{StaticResource UdsLabelStyle}" />
                                 <ComboBox ItemsSource="{Binding SubFunctionOptions}"
                                           SelectedItem="{Binding SelectedSubFunction}"
@@ -424,7 +416,7 @@
                                           Style="{StaticResource MaterialComboBoxStyle}" />
                             </StackPanel>
 
-                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,12">
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,12">
                                 <TextBlock Text="DID 标识符" Style="{StaticResource UdsLabelStyle}" />
                                 <ComboBox ItemsSource="{Binding DidPresetOptions}"
                                           SelectedItem="{Binding SelectedDidPreset}"
@@ -434,62 +426,86 @@
                                           Style="{StaticResource MaterialDidComboBoxStyle}" />
                             </StackPanel>
 
-                            <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,12,12">
+                            <!-- Row 1: 安全算法 + 内存地址 + 大小 -->
+                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,12">
                                 <TextBlock Text="安全算法" Style="{StaticResource UdsLabelStyle}" />
                                 <ComboBox ItemsSource="{Binding SecurityAlgorithmOptions}"
                                           SelectedItem="{Binding SelectedSecurityAlgorithm}"
-                                          Style="{StaticResource UdsComboBoxStyle}" />
+                                          Style="{StaticResource MaterialComboBoxStyle}" />
                             </StackPanel>
 
-                            <StackPanel Grid.Row="1" Grid.Column="3" Margin="0,0,0,12">
+                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,12">
                                 <TextBlock Style="{StaticResource UdsLabelStyle}">
-                                    <Run Text="自定 DID" />
+                                    <Run Text="内存地址" />
                                     <Run Text=" (HEX)" Foreground="{StaticResource UdsTextMuted}" />
                                 </TextBlock>
-                                <TextBox Text="{Binding CustomDid, UpdateSourceTrigger=PropertyChanged}"
-                                         Style="{StaticResource UdsTextBoxStyle}"
-                                         IsEnabled="{Binding IsCustomDidEnabled}" />
+                                <ComboBox ItemsSource="{Binding MemoryAddressOptions}"
+                                          Text="{Binding MemoryAddress, UpdateSourceTrigger=PropertyChanged}"
+                                          IsEditable="True"
+                                          Style="{StaticResource MaterialComboBoxStyle}" />
                             </StackPanel>
 
-                            <!-- Row 2: 数据负载 + 操作按钮 -->
-                            <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
-                                        Margin="0,12,16,0">
+                            <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
                                 <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                    <Run Text="内存大小" />
+                                    <Run Text=" (HEX)" Foreground="{StaticResource UdsTextMuted}" />
+                                </TextBlock>
+                                <ComboBox ItemsSource="{Binding MemorySizeOptions}"
+                                          Text="{Binding MemorySize, UpdateSourceTrigger=PropertyChanged}"
+                                          IsEditable="True"
+                                          Style="{StaticResource MaterialComboBoxStyle}" />
+                            </StackPanel>
+
+                            <!-- Row 2-3: 数据负载（跨2行2列，自适应填充） -->
+                            <Grid Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Grid.RowSpan="2"
+                                  Margin="0,0,12,12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Style="{StaticResource UdsLabelStyle}">
                                     <Run Text="数据负载" />
                                     <Run Text=" (HEX, 空格分隔)" Foreground="{StaticResource UdsTextMuted}" />
                                     <Run Text="{Binding RequestFormatHint, Mode=OneWay}" Foreground="{StaticResource UdsTextMuted}" />
                                 </TextBlock>
-                                <TextBox Text="{Binding UdsRequestPreview, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                <TextBox Grid.Row="1"
+                                         Text="{Binding UdsRequestPreview, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          Style="{StaticResource UdsTextBoxStyle}"
-                                         MinHeight="56" AcceptsReturn="True"
+                                         VerticalAlignment="Stretch"
+                                         AcceptsReturn="True"
                                          TextWrapping="Wrap"
                                          VerticalScrollBarVisibility="Auto">
                                     <b:Interaction.Behaviors>
-                                        <behaviors:HexByteInputBehavior />
+                                        <behaviors:HexByteInputBehavior MaxBytes="256" />
                                     </b:Interaction.Behaviors>
                                 </TextBox>
+                            </Grid>
+
+                            <StackPanel Grid.Row="2" Grid.Column="2" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                        <TextBox Text="{Binding RequestCanId, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource MaterialCanIdTextBoxStyle}"
+                                                 toolkit:WatermarkHelper.Watermark="Request CAN ID" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                        <TextBox Text="{Binding ResponseCanId, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource MaterialCanIdTextBoxStyle}"
+                                                 toolkit:WatermarkHelper.Watermark="Response CAN ID" />
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
 
-                            <!-- 操作按钮组 -->
-                            <StackPanel Grid.Row="2" Grid.Column="3"
-                                        Margin="0,12,0,0" VerticalAlignment="Bottom">
-                                <Button Content="&#x25B6; 发送诊断"
-                                        Command="{Binding SendUdsCommand}"
-                                        Style="{StaticResource UdsPrimaryButtonStyle}" />
-                                <Button Margin="0,8,0,0">
-                                    <Button.Style>
-                                        <Style BasedOn="{StaticResource UdsPrimaryButtonStyle}" TargetType="Button">
-                                            <Setter Property="Command" Value="{Binding CycleTesterPresentCommand}" />
-                                            <Setter Property="Content" Value="&#x25B6; 启动在线检测" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsTesterPresentRunning}" Value="True">
-                                                    <Setter Property="Content" Value="&#x25A0; 停止在线检测" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                            </StackPanel>
+                            <Button Grid.Row="3" Grid.Column="2"
+                                    Content="&#x25B6; 发送诊断"
+                                    Command="{Binding SendUdsCommand}"
+                                    Style="{StaticResource MaterialPrimaryButtonStyle}"
+                                    Margin="0,0,0,12"
+                                    VerticalAlignment="Bottom" />
                         </Grid>
                     </StackPanel>
                 </Border>

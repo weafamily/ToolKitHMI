@@ -979,7 +979,7 @@
                                             TextWrapping="Wrap"
                                             VerticalScrollBarVisibility="Auto">
                                             <b:Interaction.Behaviors>
-                                                <behaviors:HexByteInputBehavior />
+                                                <behaviors:HexByteInputBehavior MaxBytes="64" />
                                             </b:Interaction.Behaviors>
                                         </TextBox>
 
