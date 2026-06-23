@@ -13,8 +13,11 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>P2_CAN — 默认服务响应超时 (ms)</summary>
         public const int DefaultP2Ms = 50;
 
-        /// <summary>P2*_CAN — 扩展响应超时 (ms)，给 ECU 额外处理时间</summary>
+        /// <summary>P2*_CAN — 扩展响应超时 (ms)，给 ECU 额外处理时间（ECU 复位等耗时操作）</summary>
         public const int ExtendedP2Ms = 5000;
+
+        /// <summary>P2_TP — TesterPresent (0x3E) 响应超时 (ms)。实际 ECU 常因负载无法在标准 P2 内响应</summary>
+        public const int TesterPresentP2Ms = 2000;
 
         // ===== Transport 层时序（ISO 15765-2）=====
 
@@ -61,11 +64,25 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>连续帧最大数据长度 (CAN 8 字节帧 = 7 字节有效载荷)</summary>
         public const int ConsecutiveFrameMaxData = 7;
 
+        // ===== CAN FD 帧容量（ISO 15765-2:2016）=====
+
+        /// <summary>CAN FD 最大帧容量</summary>
+        public const int CanFdFrameSize = 64;
+
+        /// <summary>CAN FD 单帧最大数据长度 (PCI byte = 长度, 1-62 直接编码)</summary>
+        public const int CanFdSingleFrameMaxData = 62;
+
+        /// <summary>CAN FD 首帧最大数据长度 (2 字节 PCI 后可用)</summary>
+        public const int CanFdFirstFrameMaxData = 62;
+
+        /// <summary>CAN FD 连续帧最大数据长度 (1 字节 PCI 后可用)</summary>
+        public const int CanFdConsecutiveFrameMaxData = 63;
+
         /// <summary>ISO-TP 最大传输单元 (4095 字节)</summary>
         public const int MaxPduSize = 4095;
 
         /// <summary>Tester Present 默认间隔</summary>
-        public static readonly TimeSpan DefaultTesterPresentInterval = TimeSpan.FromSeconds(2);
+        public static readonly TimeSpan DefaultTesterPresentInterval = TimeSpan.FromSeconds(3);
 
         /// <summary>Tester Present 超时（S3Client），必须小于 P2*_CAN 与 S3Server 的最小值</summary>
         public static readonly TimeSpan S3ClientTimeout = TimeSpan.FromMilliseconds(4000);

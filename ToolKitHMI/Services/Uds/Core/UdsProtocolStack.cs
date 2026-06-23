@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using ToolKitHMI.Models.Uds;
+using ToolKitHMI.Services;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Adapter;
 using ToolKitHMI.Services.Uds.Builder;
@@ -47,6 +48,7 @@ namespace ToolKitHMI.Services.Uds.Core
     {
         private readonly ICanControllerAdapter _canAdapter;
         private readonly UdsTransportLayer _transport;
+        private readonly ILogService? _log;
         private readonly UdsSessionStateMachine _sessionState;
         private readonly IUdsServiceFactory _serviceFactory;
         private readonly UdsRequestPipeline _pipeline;
@@ -86,11 +88,13 @@ namespace ToolKitHMI.Services.Uds.Core
 
         public UdsProtocolStack(
             ICanControllerAdapter canAdapter,
+            ILogService? log = null,
             IUdsServiceFactory? serviceFactory = null,
             IUdsCommandHistory? commandHistory = null)
         {
             _canAdapter = canAdapter ?? throw new ArgumentNullException(nameof(canAdapter));
-            _transport = new UdsTransportLayer(canAdapter);
+            _log = log;
+            _transport = new UdsTransportLayer(canAdapter, log);
             _sessionState = new UdsSessionStateMachine();
             _serviceFactory = serviceFactory ?? new UdsServiceFactory();
             _pipeline = new UdsRequestPipeline();
@@ -107,7 +111,8 @@ namespace ToolKitHMI.Services.Uds.Core
         //   生命周期
         // ============================================================
 
-        public async Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId, CancellationToken ct = default)
+        public async Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId,
+            bool useCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
@@ -119,14 +124,15 @@ namespace ToolKitHMI.Services.Uds.Core
 
             try
             {
-                _canAdapter.Open(channelIndex, txId, rxId);
-                _transport.Open(channelIndex, txId, rxId);
+                _canAdapter.Open(channelIndex, txId, rxId, useCanFd, bitRateSwitch);
+                _transport.Open(channelIndex, txId, rxId, useCanFd);
                 _frameBuilder.SetTargetAddress(txId, rxId);
                 IsOpen = true;
                 _sessionState.Reset();
                 _sessionState.SetEcuAddress($"0x{txId:X}");
                 SessionChanged?.Invoke(this, SessionInfo);
-                Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X}");
+                Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X}" +
+                                 (useCanFd ? $" FD BRS={bitRateSwitch}" : ""));
                 return true;
             }
             catch (Exception ex)
@@ -229,10 +235,13 @@ namespace ToolKitHMI.Services.Uds.Core
 
         public async Task<UdsServiceResult> ExecuteAsync(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
-            byte[]? dataPayload = null, CancellationToken ct = default)
+            byte[]? dataPayload = null, CancellationToken ct = default,
+            bool suppressDiagnosticEvent = false)
         {
             ThrowIfNotOpen();
             var sw = Stopwatch.StartNew();
+            UdsServiceResult result;
+            string serviceName = $"0x{sid:X2}";
 
             try
             {
@@ -248,7 +257,12 @@ namespace ToolKitHMI.Services.Uds.Core
                     SuppressPositiveResponse = IsFunctionalAddressing && sid != 0x3E,
                     CurrentSession = _sessionState.CurrentSession,
                     IsAuthenticated = _sessionState.IsAuthenticated,
-                    TimeoutMs = sid == 0x11 ? UdsTiming.ExtendedP2Ms : UdsTiming.DefaultP2Ms
+                    TimeoutMs = sid switch
+                    {
+                        0x11 => UdsTiming.ExtendedP2Ms,          // ECU Reset
+                        0x3E => UdsTiming.TesterPresentP2Ms,     // TesterPresent 保活
+                        _    => UdsTiming.DefaultP2Ms            // 标准请求
+                    }
                 };
 
                 // -----------------------------------------------
@@ -257,12 +271,14 @@ namespace ToolKitHMI.Services.Uds.Core
                 var pipelineError = _pipeline.Execute(context, _sessionState);
                 if (pipelineError != null)
                 {
-                    return new UdsServiceResult
+                    result = new UdsServiceResult
                     {
                         Success = false, Sid = sid,
                         ValidationError = pipelineError,
                         ElapsedMs = sw.ElapsedMilliseconds
                     };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
                 }
 
                 // -----------------------------------------------
@@ -271,16 +287,20 @@ namespace ToolKitHMI.Services.Uds.Core
                 var requiredSession = GetRequiredSession(sid);
                 if (requiredSession.HasValue && _sessionState.NeedsSessionChange(requiredSession.Value))
                 {
-                    var sessionResult = await ChangeSessionAsync(requiredSession.Value, ct);
+                    var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)requiredSession.Value,
+                        ct: ct, suppressDiagnosticEvent: true);
                     if (!sessionResult.Success)
                     {
-                        return new UdsServiceResult
+                        result = new UdsServiceResult
                         {
                             Success = false, Sid = sid,
                             ValidationError = $"无法切换到所需会话: {requiredSession.Value}",
                             ElapsedMs = sw.ElapsedMilliseconds
                         };
+                        if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                        return result;
                     }
+                    _sessionState.TransitionTo(requiredSession.Value);
                 }
 
                 // -----------------------------------------------
@@ -288,26 +308,31 @@ namespace ToolKitHMI.Services.Uds.Core
                 // -----------------------------------------------
                 if (!_serviceFactory.IsSupported(sid))
                 {
-                    return new UdsServiceResult
+                    result = new UdsServiceResult
                     {
                         Success = false, Sid = sid,
                         ValidationError = $"不支持的 SID: 0x{sid:X2}",
                         ElapsedMs = sw.ElapsedMilliseconds
                     };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
                 }
 
                 var handler = _serviceFactory.Create(sid);
+                serviceName = handler.ServiceName;
                 byte[] requestData;
 
                 try { requestData = handler.BuildRequest(context); }
                 catch (Exception ex)
                 {
-                    return new UdsServiceResult
+                    result = new UdsServiceResult
                     {
                         Success = false, Sid = sid,
                         ValidationError = $"请求构建失败: {ex.Message}",
                         ElapsedMs = sw.ElapsedMilliseconds
                     };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
                 }
 
                 // -----------------------------------------------
@@ -320,43 +345,50 @@ namespace ToolKitHMI.Services.Uds.Core
                 {
                     responseData = await _transport.SendAndWaitAsync(requestData, context.TimeoutMs, ct);
                     _sessionState.Touch();
+                    _log?.Debug($"[UDS] SendAndWait 返回 len={responseData.Length} sid=0x{responseData[0]:X2}");
                 }
                 catch (TimeoutException ex)
                 {
-                    return new UdsServiceResult
+                    result = new UdsServiceResult
                     {
                         Success = false, Sid = sid,
                         RequestData = requestData,
                         TransportError = ex.Message,
                         ElapsedMs = sw.ElapsedMilliseconds
                     };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
                 }
 
                 // -----------------------------------------------
                 // Phase 5: 策略模式 — 解析响应
                 // -----------------------------------------------
                 _sessionState.Touch();
-                var result = handler.ParseResponse(responseData, context);
+                result = handler.ParseResponse(responseData, context);
                 result.RequestData = requestData;
                 result.ResponseData = responseData;
                 result.ElapsedMs = sw.ElapsedMilliseconds;
+                _log?.Debug($"[UDS] ParseResponse: Success={result.Success} Sid=0x{result.Sid:X2}" +
+                    (result.NrcCode.HasValue ? $" NRC=0x{result.NrcCode:X2}" : ""));
 
                 // -----------------------------------------------
                 // Phase 6: 观察者模式 — 发布事件 + 记录日志
                 // -----------------------------------------------
-                OnDiagnosticEvent(result, handler.ServiceName);
+                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
 
                 return result;
             }
             catch (Exception ex)
             {
                 OnStackError($"服务执行异常 SID=0x{sid:X2}", ex);
-                return new UdsServiceResult
+                result = new UdsServiceResult
                 {
                     Success = false, Sid = sid,
                     TransportError = ex.Message,
                     ElapsedMs = sw.ElapsedMilliseconds
                 };
+                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                return result;
             }
         }
 
@@ -513,6 +545,7 @@ namespace ToolKitHMI.Services.Uds.Core
 
         private static SessionType? GetRequiredSession(byte sid) => sid switch
         {
+            // 0x3E (TesterPresent) 已移除 — 在 Default 会话下即可发送，无需 Extended 会话
             0x11 or 0x27 or 0x2E or 0x2F or 0x31 or 0x28 or 0x85 or 0x14 or 0x23 => SessionType.Extended,
             _ => null
         };
@@ -521,35 +554,79 @@ namespace ToolKitHMI.Services.Uds.Core
         {
             try
             {
-                var reqHex = BitConverter.ToString(result.RequestData).Replace("-", " ");
-                var respHex = result.ResponseData.Length > 0
-                    ? BitConverter.ToString(result.ResponseData).Replace("-", " ") : string.Empty;
                 var now = DateTime.Now.ToString("HH:mm:ss.fff");
+                var txId = _transport.TxId;
+                var rxId = _transport.RxId;
+                var sid = $"0x{result.Sid:X2}";
 
-                // 请求条目
+                // 构建请求 CAN 帧: PCI + 数据
+                var reqFrame = BuildCanFrameData(result.RequestData);
+                var reqFrameHex = BitConverter.ToString(reqFrame).Replace("-", " ");
+
+                // 响应列: 构建带长度前缀的帧显示（与请求列格式一致）
+                // ResponseData 已是 ISO-TP 解包后的完整 UDS 净荷，加 SF 长度前缀即可
+                var respFrame = BuildCanFrameData(result.ResponseData);
+                var respHex = respFrame.Length > 0
+                    ? BitConverter.ToString(respFrame).Replace("-", " ") : string.Empty;
+
+                // 响应状态
+                string rxStatus;
+                if (result.Success)
+                    rxStatus = "Positive";
+                else if (result.NrcCode.HasValue)
+                    rxStatus = $"NRC 0x{result.NrcCode.Value:X2}";
+                else if (!string.IsNullOrEmpty(result.TransportError))
+                    rxStatus = "Timeout";
+                else if (!string.IsNullOrEmpty(result.ValidationError))
+                    rxStatus = result.ValidationError;
+                else
+                    rxStatus = "Fail";
+
+                // ★ 合并为单行：请求 + 响应在同一行显示
                 DiagnosticEvent?.Invoke(this, new UdsLogEntry
                 {
                     Timestamp = now,
-                    Direction = ">>>",
-                    Service = serviceName,
-                    Data = reqHex,
-                    Status = "请求",
-                    IsPositive = false
-                });
-
-                // 响应条目
-                DiagnosticEvent?.Invoke(this, new UdsLogEntry
-                {
-                    Timestamp = now,
-                    Direction = "<<<",
-                    Service = serviceName,
-                    Data = respHex,
-                    Status = result.Success ? "成功" 
-                        : result.NrcCode.HasValue ? $"NRC 0x{result.NrcCode:X2}" : "失败",
+                    Direction = $"{txId:X}→{rxId:X}",
+                    Service = sid,
+                    Data = reqFrameHex,
+                    Response = FormatHexMultiLine(respHex),
+                    Status = rxStatus,
                     IsPositive = result.Success
                 });
             }
             catch { /* 事件处理异常不应中断主流程 */ }
+        }
+
+        /// <summary>构建请求 CAN 帧数据（PCI + 负载），用于日志显示</summary>
+        private static byte[] BuildCanFrameData(byte[] requestData)
+        {
+            if (requestData == null || requestData.Length == 0)
+                return Array.Empty<byte>();
+
+            var frame = new byte[requestData.Length + 1];
+            // SF PCI: 经典 CAN = 0x0L (低4位), CAN FD = 直接长度 (1-62)
+            // 使用完整字节值同时兼容两种编码 (对 1-7 字节两种结果一致)
+            frame[0] = (byte)requestData.Length;
+            Array.Copy(requestData, 0, frame, 1, requestData.Length);
+            return frame;
+        }
+
+        /// <summary>
+        /// 将 hex 字符串按每行 bytesPerLine 个字节换行。
+        /// 例如 "02 3E 00 00 00 00 00 00 03 7F 22" → "02 3E 00 00 00 00 00 00\n03 7F 22"
+        /// </summary>
+        private static string FormatHexMultiLine(string hex, int bytesPerLine = 8)
+        {
+            if (string.IsNullOrEmpty(hex)) return string.Empty;
+            var parts = hex.Split(' ');
+            var sb = new System.Text.StringBuilder(hex.Length + 16);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (i > 0)
+                    sb.Append(i % bytesPerLine == 0 ? Environment.NewLine : ' ');
+                sb.Append(parts[i]);
+            }
+            return sb.ToString();
         }
 
         private void OnStackError(string message, Exception? ex = null)

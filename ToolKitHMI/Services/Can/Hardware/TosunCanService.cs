@@ -20,9 +20,19 @@ namespace ToolKitHMI.Services.Can.Hardware
         #region 常量
         /// <summary>tsapp_get_mapping 循环上限（TSMaster 最大逻辑通道数）</summary>
         private const int MaxAppChannels = 64;
-        /// <summary>CAN FD 接收缓冲区大小</summary>
+
+        /// <summary>
+        /// CAN 接收模式切换常量。
+        /// <c>true</c>  = Callback 模式（tsapp_register_event_canfd 回调，默认，性能更高）
+        /// <c>false</c> = FIFO 模式（tsfifo_receive_canfd_msgs_list 轮询，兼容性更好）
+        /// </summary>
+        private const bool UseReceiveCallbackConst = true;
+        // 使用 static readonly 包装 const 以消除 CS0162（编译期常量导致 FIFO 分支被标记为不可达）
+        private static readonly bool UseReceiveCallback = UseReceiveCallbackConst;
+
+        /// <summary>FIFO 接收缓冲区大小（仅 FIFO 模式）</summary>
         private const int CanFdReceiveBufferSize = 256;
-        /// <summary>接收循环最大连续错误数，超过则停止接收</summary>
+        /// <summary>FIFO 接收最大连续错误数（仅 FIFO 模式）</summary>
         private const int MaxReceiveErrors = 10;
         #endregion
 
@@ -31,6 +41,12 @@ namespace ToolKitHMI.Services.Can.Hardware
         private volatile bool _libraryAvailable; // 修复 P2-3：volatile 保证多线程可见性
         private readonly ILogService? _log;
         private readonly string _appName;
+
+        // ---- Callback 接收 ----
+        /// <summary>实例级 CAN FD 回调委托。必须存为字段防止 GC 回收；注册后由 TSMaster 原生线程回调。</summary>
+        private TCANFDQueueEvent_Win32? _rxCallback;
+        /// <summary>回调是否已注册，避免多通道重复注册。</summary>
+        private volatile bool _callbackRegistered;
         /// <summary>
         /// TSCAN 进程需要声明的逻辑通道数下限，连接时传给 <c>tsapp_set_can_channel_count</c>。
         /// 取"已加载的真实映射条目数"与"<c>config.ChannelNumber+1</c>"两者最大值，避免 code=81。
@@ -50,8 +66,11 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             public int Channel { get; set; }
             public CancellationTokenSource? Cts { get; set; }
-            public Task? ReceiveTask { get; set; }
             public bool IsOpen { get; set; }
+            /// <summary>此通道是否已启动回调接收。设为 false 后回调仍会触发但静默丢弃该通道的帧。</summary>
+            public volatile bool IsReceiving;
+            /// <summary>FIFO 模式下的后台轮询 Task（仅 FIFO 模式使用）。</summary>
+            public Task? ReceiveTask;
         }
 
         private readonly Dictionary<int, ChannelCtx> _channels = new();
@@ -473,12 +492,25 @@ namespace ToolKitHMI.Services.Can.Hardware
                         if (ret != 0) { throw new InvalidOperationException($"tsapp_add_application fail ret={ret}"); }
                         ret = OfficialTsMasterApi.tsapp_set_current_application(_appName);
                         if (ret != 0) { throw new InvalidOperationException($"tsapp_set_current_application fail ret={ret}"); }
-                        OfficialTsMasterApi.tsfifo_enable_receive_fifo();
-                        _log?.Info("[TOSUN] Library init OK");
+                        _log?.Info($"[TOSUN] Library init OK ({(UseReceiveCallback ? "callback" : "FIFO")} mode)");
                     }
                     _libRefCount++;
                 }
                 _libraryAvailable = true;
+
+                // FIFO 模式需启用接收 FIFO（Callback 模式不需要）
+                if (!UseReceiveCallback)
+                {
+                    try
+                    {
+                        OfficialTsMasterApi.tsfifo_enable_receive_fifo();
+                        _log?.Info("[TOSUN] FIFO 接收已启用");
+                    }
+                    catch (Exception ex)
+                    {
+                        _log?.Warn($"[TOSUN] tsfifo_enable_receive_fifo 失败: {ex.Message}");
+                    }
+                }
             }
             catch (SEHException ex)
             {
@@ -499,7 +531,12 @@ namespace ToolKitHMI.Services.Can.Hardware
                 if (_libRefCount <= 0) { return; }
                 if (--_libRefCount == 0)
                 {
-                    OfficialTsMasterApi.tsfifo_disable_receive_fifo();
+                    // FIFO 模式需禁用接收 FIFO（Callback 模式不需要）
+                    if (!UseReceiveCallback)
+                    {
+                        OfficialTsMasterApi.tsfifo_disable_receive_fifo();
+                        _log?.Info("[TOSUN] FIFO 接收已禁用");
+                    }
                     OfficialTsMasterApi.finalize_lib_tsmaster();
                     _log?.Info("[TOSUN] Library unloaded");
                 }
@@ -849,8 +886,9 @@ namespace ToolKitHMI.Services.Can.Hardware
                     { return; }
                     _channels.Remove(channel);
                 }
-                ctx.Cts?.Cancel();
                 ctx.IsOpen = false;
+                ctx.IsReceiving = false;  // 回调仍会触发但静默丢弃
+                ctx.Cts?.Cancel();
                 if (_channels.Count == 0)
                 { OfficialTsMasterApi.tsapp_disconnect(); }
                 ctx.Cts?.Dispose();
@@ -866,46 +904,174 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             ChannelCtx? ctx;
             lock (_chLock) if (!_channels.TryGetValue(channel, out ctx)) return Task.CompletedTask;
+
+            if (UseReceiveCallback)
+                StartCallbackReceive(channel, ctx);
+            else
+                StartFifoReceive(channel, ctx, ct);
+
+            return Task.CompletedTask;
+        }
+
+        // ---- Callback 模式 ----
+        private void StartCallbackReceive(int channel, ChannelCtx ctx)
+        {
+            ctx.IsReceiving = true;
+
+            // 全局回调仅注册一次（tsapp_register_event_canfd 是进程级的，重复注册会覆盖）
+            if (!_callbackRegistered)
+            {
+                _rxCallback = (IntPtr _, ref TLIBCANFD fm) =>
+                {
+                    // ---- 入口全量日志（DEBUG 级），不漏任何信号 ----
+                    int ch = fm.FIdxChn;
+                    uint rawId = (uint)fm.FIdentifier;
+                    bool isTx = fm.FIsTx;
+                    bool isFd = fm.FIsFD;
+                    _log?.Debug($"[TOSUN] CB▸ CH{ch} rawId=0x{rawId:X8} isTx={isTx} isFd={isFd} DLC={fm.FDLC}");
+
+                    try
+                    {
+                        if (isTx) return; // 跳过 echo 帧
+
+                        ChannelCtx? targetCtx;
+                        lock (_chLock)
+                        {
+                            if (!_channels.TryGetValue(ch, out targetCtx))
+                            {
+                                _log?.Debug($"[TOSUN] CB◂ CH{ch} 通道未注册，丢弃 rawId=0x{rawId:X8}");
+                                return;
+                            }
+                        }
+                        if (targetCtx == null || !targetCtx.IsOpen || !targetCtx.IsReceiving)
+                        {
+                            _log?.Debug($"[TOSUN] CB◂ CH{ch} 通道状态异常 IsOpen={targetCtx?.IsOpen} IsReceiving={targetCtx?.IsReceiving}，丢弃 rawId=0x{rawId:X8}");
+                            return;
+                        }
+
+                        int actualLen = DlcToActualLength(fm.FDLC);
+                        var data = fm.FData.Take(actualLen).ToArray();
+
+                        // TSMaster 某些帧的 FIdentifier 高位可能携带内部标志位，
+                        // 需要 mask 到 29 位范围后再传给 CanMessage
+                        uint canId = rawId & 0x1FFFFFFF;
+                        if (rawId != canId)
+                            _log?.Warn($"[TOSUN] CH{ch} FIdentifier 高位含非 CAN ID 位 raw=0x{rawId:X8} masked=0x{canId:X}");
+
+                        // 拒收 0x1FFFFFFF（全 29 位置 1 = 幽灵帧/总线错误标志）
+                        if (canId >= 0x1FFFFFFF)
+                        {
+                            _log?.Warn($"[TOSUN] CB◂ CH{ch} 幽灵帧/总线错误 canId=0x{canId:X} DLC={fm.FDLC} 已丢弃");
+                            return;
+                        }
+
+                        if (data.Length == 0)
+                        {
+                            _log?.Debug($"[TOSUN] CB◂ CH{ch} canId=0x{canId:X} 零数据帧，丢弃");
+                            return;
+                        }
+
+                        _log?.Debug($"[TOSUN] CB✓ CH{ch} canId=0x{canId:X} len={data.Length} fd={isFd} → FireMessageReceived");
+
+                        FireMessageReceived(new CanMessage(
+                            (long)fm.FTimeUS, ch, canId, data,
+                            CanDirectionType.Rx,
+                            isFd ? CanFrameType.FD : CanFrameType.STD,
+                            isCanFd: isFd,
+                            bitRateSwitch: isFd && fm.FIsBRS));
+                    }
+                    catch (Exception ex)
+                    {
+                        // ★ 关键：回调内任何异常都会导致 TSMaster 停止调用此回调。
+                        //    必须兜底，防止单帧坏数据瘫痪整个接收链路。
+                        _log?.Error(ex, $"[TOSUN] CB! CH{ch} 回调异常 rawId=0x{rawId:X8} — 已吞掉异常防止回调链中断");
+                    }
+                };
+
+                OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, _rxCallback);
+                _callbackRegistered = true;
+            }
+
+            _log?.Info($"[TOSUN] CH{channel} 回调接收已注册 (callback mode)");
+        }
+
+        // ---- FIFO 模式 ----
+        private void StartFifoReceive(int channel, ChannelCtx ctx, CancellationToken externalCt)
+        {
+            ctx.IsReceiving = true;
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt, ctx.Cts?.Token ?? CancellationToken.None);
+
             ctx.ReceiveTask = Task.Run(async () =>
             {
-                int err = 0;
-                while (!ct.IsCancellationRequested && err < MaxReceiveErrors && ctx.IsOpen)
+                var receiveBuffer = new TLIBCANFD[CanFdReceiveBufferSize];
+                int consecutiveErrors = 0;
+
+                while (!cts.Token.IsCancellationRequested)
                 {
                     try
                     {
-                        // 优先尝试以 FD 接口接收（向下兼容普通 CAN 帧）
-                        var fdBufs = new TLIBCANFD[CanFdReceiveBufferSize];
-                        int n = CanFdReceiveBufferSize;
-                        int ret = OfficialTsMasterApi.tsfifo_receive_canfd_msgs_list(ref fdBufs, ref n, channel, false);
-                        if (ret == 0 && n > 0)
+                        int ctxChannel = ctx.Channel;
+                        int rxCount = CanFdReceiveBufferSize;
+                        int ret = OfficialTsMasterApi.tsfifo_receive_canfd_msgs_list(
+                            ref receiveBuffer, ref rxCount, ctxChannel, true);
+
+                        if (ret != 0)
                         {
-                            err = 0;
-                            for (int i = 0; i < n; i++)
+                            if (++consecutiveErrors >= MaxReceiveErrors)
                             {
-                                var m = fdBufs[i];
-                                // DLC → 实际字节数（CAN FD DLC 9~15 映射到 12~64 字节）
-                                int actualLen = DlcToActualLength(m.FDLC);
-                                var data = m.FData.Take(actualLen).ToArray();
-                                bool isFd = m.FIsFD;
-                                FireMessageReceived(new CanMessage(
-                                    (long)m.FTimeUS, channel, (uint)m.FIdentifier, data,
-                                    m.FIsTx ? CanDirectionType.Tx : CanDirectionType.Rx,
-                                    isFd ? CanFrameType.FD : CanFrameType.STD,
-                                    isCanFd: isFd,
-                                    bitRateSwitch: isFd && m.FIsBRS));
+                                _log?.Warn($"[TOSUN] FIFO CH{channel} 连续 {consecutiveErrors} 次错误 ret={ret}，暂停接收");
+                                break;
                             }
+                            if (consecutiveErrors == 1 || consecutiveErrors % 5 == 0)
+                                _log?.Debug($"[TOSUN] FIFO CH{channel} receive error ret={ret} (连续{consecutiveErrors})");
+                            await Task.Delay(50, cts.Token);
+                            continue;
                         }
-                        else if (ret != 0)
+                        consecutiveErrors = 0;
+
+                        for (int i = 0; i < rxCount; i++)
                         {
-                            err++;
-                            await Task.Delay(10, ct);
+                            cts.Token.ThrowIfCancellationRequested();
+                            var fm = receiveBuffer[i];
+                            if (fm.FIsTx) continue; // 跳过 echo 帧
+                            if (!ctx.IsOpen || !ctx.IsReceiving) return;
+
+                            int actualLen = DlcToActualLength(fm.FDLC);
+                            var data = fm.FData.Take(actualLen).ToArray();
+                            if (data.Length == 0) continue;
+
+                            uint rawId = (uint)fm.FIdentifier;
+                            uint canId = rawId & 0x1FFFFFFF;
+                            if (canId >= 0x1FFFFFFF) continue;
+
+                            bool isFd = fm.FIsFD;
+                            FireMessageReceived(new CanMessage(
+                                (long)fm.FTimeUS, ctxChannel, canId, data,
+                                CanDirectionType.Rx,
+                                isFd ? CanFrameType.FD : CanFrameType.STD,
+                                isCanFd: isFd,
+                                bitRateSwitch: isFd && fm.FIsBRS));
                         }
+
+                        if (rxCount == 0)
+                            await Task.Delay(1, cts.Token);
                     }
                     catch (OperationCanceledException) { break; }
-                    catch { if (!ct.IsCancellationRequested) { err++; await Task.Delay(50, ct); } }
+                    catch (Exception ex)
+                    {
+                        if (++consecutiveErrors >= MaxReceiveErrors)
+                        {
+                            _log?.Error(ex, $"[TOSUN] FIFO CH{channel} 连续异常，退出接收循环");
+                            break;
+                        }
+                        _log?.Debug($"[TOSUN] FIFO CH{channel} 接收异常 (连续{consecutiveErrors}): {ex.Message}");
+                        try { await Task.Delay(100, cts.Token); } catch { break; }
+                    }
                 }
-            }, ct);
-            return Task.CompletedTask;
+                cts.Dispose();
+            }, CancellationToken.None);  // Task.Run 不带 ct（通过内部 cts 控制停止）
+
+            _log?.Info($"[TOSUN] CH{channel} FIFO 接收已启动 (FIFO mode)");
         }
 
         /// <summary>
@@ -927,7 +1093,19 @@ namespace ToolKitHMI.Services.Can.Hardware
 
         protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
         {
-            lock (_chLock) if (_channels.TryGetValue(channel, out var c)) c.Cts?.Cancel();
+            lock (_chLock)
+            {
+                if (_channels.TryGetValue(channel, out var c))
+                {
+                    c.IsReceiving = false;
+                    // FIFO 模式下取消后台轮询 Task
+                    if (!UseReceiveCallback)
+                    {
+                        c.Cts?.Cancel();
+                        c.ReceiveTask = null;
+                    }
+                }
+            }
             return Task.CompletedTask;
         }
 
@@ -943,46 +1121,41 @@ namespace ToolKitHMI.Services.Can.Hardware
             return await Task.Run(() =>
             {
                 var data = msg.GetDataCopy();
-                if (msg.IsCanFd)
-                {
-                    // CAN FD 帧：使用 TLIBCANFD + tsapp_transmit_canfd_async
-                    // ★【关键】FData 必须是 64 字节定长数组（TLIBCANFD.FData 声明 [MarshalAs(UnmanagedType.ByValArray, SizeConst = 64)]）。
-                    // 若直接赋 GetDataCopy() 返回的"实际长度"数组，调用 marshaller 时
-                    // 会抛 "embedded array instance does not match the declared length" 异常。
-                    var paddedData = new byte[64];
-                    int copyLen = Math.Min(data.Length, 64);
-                    Array.Copy(data, 0, paddedData, 0, copyLen);
+                bool isFd = msg.IsCanFd;
+                bool isBrs = isFd && msg.BitRateSwitch;
 
-                    var canfd = new TLIBCANFD
-                    {
-                        FIdentifier = (int)msg.Id,
-                        FDLC = ActualLengthToDlc(data.Length),
-                        FIsTx = true,
-                        FIsFD = true,
-                        FIsBRS = msg.BitRateSwitch,
-                        FData = paddedData
-                    };
-                    int ret = OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd);
-                    return ret == 0 ? TransmitResult.Ok() : TransmitResult.Fail($"FD TX fail ret={ret}");
-                }
-                else
-                {
-                    // 标准 CAN 帧：TLIBCAN.FData 声明是 8 字节定长数组（[MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]），
-                    // 同样需要做 8 字节填充避免 marshaller 长度校验失败。
-                    var paddedData = new byte[8];
-                    int copyLen = Math.Min(data.Length, 8);
-                    Array.Copy(data, 0, paddedData, 0, copyLen);
+                // ★【统一使用 FD API】通道配置为 FD 模式后，统一通过 tsapp_transmit_canfd_async 发送，
+                //   经典CAN 帧设 FIsFD=false / FIsBRS=false / FDLC 按经典 CAN 规则（0-8）。
+                //   避免 tsapp_transmit_can_async 在 FD 通道上行为不一致。
+                // ★【关键】FData 必须是 64 字节定长数组（TLIBCANFD.FData 声明 [MarshalAs(UnmanagedType.ByValArray, SizeConst = 64)]）。
+                var paddedData = new byte[64];
+                int maxLen = isFd ? 64 : 8;
+                int copyLen = Math.Min(data.Length, maxLen);
+                Array.Copy(data, 0, paddedData, 0, copyLen);
 
-                    var can = new TLIBCAN
-                    {
-                        FIdentifier = (int)msg.Id,
-                        FDLC = (byte)Math.Min(data.Length, 8),
-                        FIsTx = true,
-                        FData = paddedData
-                    };
-                    int ret = OfficialTsMasterApi.tsapp_transmit_can_async(ref can);
-                    return ret == 0 ? TransmitResult.Ok() : TransmitResult.Fail($"TX fail ret={ret}");
-                }
+                // FDLC: FD 帧用 DLC 编码（9-15 映射到 12-64 字节），经典帧用实际长度（0-8）
+                byte dlc = isFd ? ActualLengthToDlc(data.Length) : (byte)Math.Min(data.Length, 8);
+
+                var canfd = new TLIBCANFD
+                {
+                    FIdxChn = (byte)channel,
+                    FIdentifier = (int)msg.Id,
+                    FDLC = dlc,
+                    FIsTx = true,
+                    FIsFD = isFd,
+                    FIsBRS = isBrs,
+                    FData = paddedData
+                };
+
+                int ret = OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd);
+                string frameLabel = isFd ? "FD" : "STD";
+                string brsLabel = isFd ? $" BRS={isBrs}" : "";
+                string dataHex = BitConverter.ToString(data).Replace("-", " ");
+                string diagLabel = $" chn={canfd.FIdxChn} ext={canfd.FIsExt} fd={canfd.FIsFD} brs={canfd.FIsBRS}";
+                _log?.Info($"[TOSUN] CH{channel} TX {frameLabel} ID=0x{msg.Id:X} DLC={dlc} len={data.Length}{brsLabel} ret={ret} [{dataHex}]{diagLabel}");
+                if (ret != 0)
+                    _log?.Warn($"[TOSUN] CH{channel} TX FAIL ID=0x{msg.Id:X} ret={ret} len={data.Length}");
+                return ret == 0 ? TransmitResult.Ok() : TransmitResult.Fail($"TX fail ret={ret}");
             }, ct);
         }
 
@@ -1108,9 +1281,16 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             lock (_chLock)
             {
-                foreach (var c in _channels.Values) { c.Cts?.Cancel(); c.Cts?.Dispose(); }
+                foreach (var c in _channels.Values) { c.IsReceiving = false; c.Cts?.Cancel(); c.Cts?.Dispose(); }
                 _channels.Clear();
                 try { OfficialTsMasterApi.tsapp_disconnect(); } catch { }
+            }
+            // 注销回调然后置 null 允许 GC 回收
+            if (_callbackRegistered)
+            {
+                try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); } catch { }
+                _rxCallback = null;
+                _callbackRegistered = false;
             }
             FiniLibrary();
             base.Dispose();

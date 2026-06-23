@@ -44,7 +44,7 @@ namespace ToolKitHMI.Services.Uds.Services
         public UdsServiceResult ParseResponse(byte[] response, UdsServiceContext context)
         {
             if (response == null || response.Length == 0)
-                return UdsServiceResult.CreateValidationError("收到空响应");
+                return UdsServiceResult.CreateValidationError("收到空响应", SupportedSid);
 
             // 负响应判断
             if (response[0] == 0x7F && response.Length >= 3 && response[1] == SupportedSid)
@@ -59,7 +59,7 @@ namespace ToolKitHMI.Services.Uds.Services
                 return ParsePositiveResponse(response, context);
 
             return UdsServiceResult.CreateValidationError(
-                $"响应 SID 不匹配: 期望 0x{expectedPositiveSid:X2}，实际 0x{response[0]:X2}");
+                $"响应 SID 不匹配: 期望 0x{expectedPositiveSid:X2}，实际 0x{response[0]:X2}", SupportedSid);
         }
 
         /// <summary>

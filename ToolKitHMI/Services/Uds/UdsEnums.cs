@@ -105,7 +105,8 @@ namespace ToolKitHMI.Services.Uds
     public enum OemType
     {
         Avatr,
-        Supplier
+        Supplier,
+        General
     }
 
     /// <summary>参数类型</summary>

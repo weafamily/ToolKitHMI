@@ -27,20 +27,24 @@ namespace ToolKitHMI.Services.Uds.Services
                 ? (byte)(context.SubFunctionId.Value | 0x80)
                 : context.SubFunctionId.Value;
 
-            // SendKey 模式下需要附加 Key 数据
-            if (context.DataPayload != null && context.DataPayload.Length > 0)
+            // SendKey 的 SubFunctionId 为偶数 (02/04/06)，RequestSeed 为奇数 (01/03/05)
+            bool isSendKey = context.SubFunctionId.Value % 2 == 0;
+
+            if (isSendKey)
             {
-                // SendKey 的 SubFunctionId 为奇数 (01/03/05 RequestSeed, 02/04/06 SendKey)
-                if (context.SubFunctionId.Value % 2 == 0)
-                {
-                    byte[] req = new byte[2 + context.DataPayload.Length];
-                    req[0] = SupportedSid;
-                    req[1] = subFn;
-                    Array.Copy(context.DataPayload, 0, req, 2, context.DataPayload.Length);
-                    return req;
-                }
+                // SendKey 模式必须附加 Key 数据，否则 ECU 将拒绝
+                if (context.DataPayload == null || context.DataPayload.Length == 0)
+                    throw new InvalidOperationException(
+                        $"SendKey (SubFunction=0x{context.SubFunctionId.Value:X2}) 必须提供密钥数据");
+
+                byte[] req = new byte[2 + context.DataPayload.Length];
+                req[0] = SupportedSid;
+                req[1] = subFn;
+                Array.Copy(context.DataPayload, 0, req, 2, context.DataPayload.Length);
+                return req;
             }
 
+            // RequestSeed 模式：仅 SID + SubFunction
             return new byte[] { SupportedSid, subFn };
         }
 

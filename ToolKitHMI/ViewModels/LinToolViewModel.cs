@@ -415,17 +415,40 @@ namespace ToolKitHMI.ViewModels
             return (clean.Length + 1) / 2;
         }
 
+        /// <summary>将十六进制字符串解析为 uint（用于 CAN ID 解析）</summary>
+        private static uint ParseHexToUInt(string? hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return 0;
+            var clean = hex.Replace("0x", "").Replace("0X", "").Replace(" ", "");
+            return uint.TryParse(clean, System.Globalization.NumberStyles.HexNumber, null, out var val) ? val : 0;
+        }
+
+        /// <summary>将十六进制字符串解析为字节数组（用于内存地址/大小解析）</summary>
+        private static byte[] ParseHexToBytes(string? hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return Array.Empty<byte>();
+            var clean = hex.Replace("0x", "").Replace("0X", "").Replace(" ", "");
+            if (clean.Length % 2 != 0) clean = "0" + clean;
+            var bytes = new byte[clean.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                bytes[i] = byte.TryParse(clean.Substring(i * 2, 2),
+                    System.Globalization.NumberStyles.HexNumber, null, out var b) ? b : (byte)0;
+            }
+            return bytes;
+        }
+
         /// <summary>当前选中服务是否为 0x23（按地址读内存）</summary>
         public bool IsService23 => _selectedService?.Sid == 0x23;
 
-        private string _requestCanId = "7E0";
+        private string _requestCanId = "0x725";
         public string RequestCanId
         {
             get => _requestCanId;
             set => SetProperty(ref _requestCanId, value);
         }
 
-        private string _responseCanId = "7E8";
+        private string _responseCanId = "0x7A5";
         public string ResponseCanId
         {
             get => _responseCanId;
@@ -802,19 +825,41 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
-            if (!_udsStack.IsOpen && !IsCanConnected)
+            // 协议栈未打开时，使用 UI 中的 RequestCanId/ResponseCanId 自动打开
+            if (!_udsStack.IsOpen)
             {
-                _log.Warn("[UDS] CAN 未连接，请先连接 CAN 总线");
-                DiagnosticLog.Add(new UdsLogEntry
+                if (!IsCanConnected)
                 {
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                    Direction = "ERR",
-                    Service = "发送失败",
-                    Data = "CAN 未连接",
-                    Status = "失败",
-                    IsPositive = false
-                });
-                return;
+                    _log.Warn("[UDS] CAN 未连接，请先连接 CAN 总线");
+                    DiagnosticLog.Add(new UdsLogEntry
+                    {
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                        Direction = "ERR",
+                        Service = "发送失败",
+                        Data = "CAN 未连接",
+                        Status = "失败",
+                        IsPositive = false
+                    });
+                    return;
+                }
+
+                var txId = ParseHexToUInt(RequestCanId);
+                var rxId = ParseHexToUInt(ResponseCanId);
+                var channel = _canManager.GetConnectedChannel();
+                if (channel < 0)
+                {
+                    _log.Warn("[UDS] 无法获取已连接的 CAN 通道");
+                    return;
+                }
+
+                var opened = await _udsStack.OpenAsync(channel, txId, rxId,
+                    useCanFd: false, bitRateSwitch: false);
+                if (!opened)
+                {
+                    _log.Warn("[UDS] 协议栈打开失败");
+                    return;
+                }
+                _log.Info($"[UDS] 协议栈已打开 TX=0x{txId:X} RX=0x{rxId:X}");
             }
 
             var svc = _selectedService;
@@ -878,11 +923,25 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
+            // 0x23 ReadMemoryByAddress: 将 MemoryAddress 作为 dataIdentifier，MemorySize 作为 dataPayload
+            if (svc.Sid == 0x23)
+            {
+                didBytes = ParseHexToBytes(MemoryAddress);
+                payload = ParseHexToBytes(MemorySize);
+            }
+
             // 安全访问 (0x27) 特殊处理：自动完成 请求种子 → 计算密钥 → 发送密钥 全流程
             if (svc.Sid == 0x27 && subFunction.HasValue)
             {
                 var level = (SecurityAccessLevelType)subFunction.Value;
-                var result = await _udsStack.RequestSecurityAccessAsync(level, OemType.Avatr);
+                var oem = SelectedSecurityAlgorithm switch
+                {
+                    "Avatr" => OemType.Avatr,
+                    "Supplier" => OemType.Supplier,
+                    "General" => OemType.General,
+                    _ => OemType.General
+                };
+                var result = await _udsStack.RequestSecurityAccessAsync(level, oem);
                 // 通过事件订阅已自动添加到日志，此处无需手动添加
                 return;
             }
@@ -907,7 +966,35 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
-            if (IsTesterPresentRunning)
+            if (!_udsStack.IsOpen)
+            {
+                if (!IsCanConnected)
+                {
+                    _log.Warn("[UDS] CAN 未连接，请先连接 CAN 总线");
+                    return;
+                }
+
+                var txId = ParseHexToUInt(RequestCanId);
+                var rxId = ParseHexToUInt(ResponseCanId);
+                var channel = _canManager.GetConnectedChannel();
+                if (channel < 0)
+                {
+                    _log.Warn("[UDS] 无法获取已连接的 CAN 通道");
+                    return;
+                }
+
+                var opened = await _udsStack.OpenAsync(channel, txId, rxId,
+                    useCanFd: false, bitRateSwitch: false);
+                if (!opened)
+                {
+                    _log.Warn("[UDS] 协议栈打开失败");
+                    return;
+                }
+                _log.Info($"[UDS] 协议栈已打开 TX=0x{txId:X} RX=0x{rxId:X}");
+            }
+
+            // 直接读取协议栈的真实运行状态，避免本地状态与协议栈不同步
+            if (_udsStack.IsTesterPresentRunning)
             {
                 await _udsStack.StopTesterPresentAsync();
                 IsTesterPresentRunning = false;
@@ -917,7 +1004,7 @@ namespace ToolKitHMI.ViewModels
             {
                 await _udsStack.StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval);
                 IsTesterPresentRunning = true;
-                _log.Info("[UDS] Tester Present 已启动（周期 2s）");
+                _log.Info("[UDS] Tester Present 已启动（周期 3s）");
             }
         }
 

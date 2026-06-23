@@ -343,7 +343,7 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="诊断在线" Foreground="{StaticResource UdsTextSecondary}"
                                    FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <ToggleButton IsChecked="{Binding IsTesterPresentRunning}"
+                        <ToggleButton IsChecked="{Binding IsTesterPresentRunning, Mode=OneWay}"
                                       Command="{Binding CycleTesterPresentCommand}"
                                       Style="{StaticResource UdsToggleSwitchStyle}" />
                     </StackPanel>
@@ -549,7 +549,6 @@
                                   IsReadOnly="True"
                                   EnableRowVirtualization="True"
                                   VirtualizingPanel.VirtualizationMode="Recycling"
-                                  RowHeight="28"
                                   GridLinesVisibility="Horizontal"
                                   HorizontalGridLinesBrush="{StaticResource UdsGridLine}"
                                   Background="{StaticResource UdsRowBg}"
@@ -557,6 +556,9 @@
                                   AlternatingRowBackground="{StaticResource UdsRowAltBg}"
                                   HeadersVisibility="Column"
                                   ColumnHeaderStyle="{StaticResource UdsDataGridHeaderStyle}">
+                            <b:Interaction.Behaviors>
+                                <behaviors:DataGridAutoScrollBehavior />
+                            </b:Interaction.Behaviors>
                             <DataGrid.Columns>
                                 <DataGridTemplateColumn Header="时间" Width="90" CanUserSort="False">
                                     <DataGridTemplateColumn.CellTemplate>
@@ -564,58 +566,59 @@
                                             <TextBlock Text="{Binding Timestamp}"
                                                        Foreground="{StaticResource UdsTextMuted}"
                                                        FontFamily="Consolas" FontSize="11"
-                                                       VerticalAlignment="Center" Margin="10,0" />
+                                                       VerticalAlignment="Center" Margin="8,0" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
 
-                                <DataGridTemplateColumn Header="方向" Width="45" CanUserSort="False">
+                                <DataGridTemplateColumn Header="CAN" Width="75" CanUserSort="False">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding Direction}"
-                                                       FontWeight="Bold" FontFamily="Consolas"
-                                                       FontSize="12" VerticalAlignment="Center">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Direction}" Value=">>>">
-                                                                <Setter Property="Foreground" Value="{StaticResource UdsAccent}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding Direction}" Value="&lt;&lt;&lt;">
-                                                                <Setter Property="Foreground" Value="{StaticResource UdsOrange}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
+                                                       Foreground="{StaticResource UdsTextPrimary}"
+                                                       FontFamily="Consolas" FontWeight="SemiBold"
+                                                       FontSize="11" VerticalAlignment="Center" Margin="4,0" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
 
-                                <DataGridTemplateColumn Header="服务" Width="140" CanUserSort="False">
+                                <DataGridTemplateColumn Header="服务" Width="70" CanUserSort="False">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding Service}"
                                                        Foreground="{StaticResource UdsTextPrimary}"
                                                        FontFamily="Consolas" FontSize="11"
-                                                       VerticalAlignment="Center" Margin="10,0" />
+                                                       FontWeight="Bold"
+                                                       VerticalAlignment="Center" Margin="6,0" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
 
-                                <DataGridTemplateColumn Header="数据" Width="*" MinWidth="200" CanUserSort="False">
+                                <DataGridTemplateColumn Header="请求" Width="*" MinWidth="120" CanUserSort="False">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding Data}"
-                                                       Foreground="{StaticResource UdsTextSecondary}"
+                                                       Foreground="{StaticResource UdsAccent}"
                                                        FontFamily="Consolas" FontSize="11"
-                                                       VerticalAlignment="Center" Margin="10,0"
+                                                       VerticalAlignment="Center" Margin="8,0"
                                                        TextTrimming="CharacterEllipsis" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
 
-                                <DataGridTemplateColumn Header="状态" Width="80" CanUserSort="False">
+                                <DataGridTemplateColumn Header="响应" Width="*" MinWidth="120" CanUserSort="False">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Response}"
+                                                       Foreground="{StaticResource UdsOrange}"
+                                                       FontFamily="Consolas" FontSize="11"
+                                                       VerticalAlignment="Center" Margin="8,0"
+                                                       TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+
+                                <DataGridTemplateColumn Header="状态" Width="100" CanUserSort="False">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border CornerRadius="3" Padding="6,2"

@@ -73,37 +73,28 @@ namespace ToolKitHMI.Services.Uds.Pipeline
 
     /// <summary>
     /// <b>责任链: 第3关 — 会话模式校验</b>
+    /// 注意: 此处理器仅对非 Phase 2 自动切换覆盖的服务生效。
+    /// 0x27/0x11/0x2E/0x2F/0x31/0x28/0x85/0x14/0x23 等服务的会话切换
+    /// 已由 UdsProtocolStack.ExecuteAsync Phase 2 自动处理，此处不再拦截。
     /// </summary>
     public class SessionCheckHandler : UdsRequestHandler
     {
-        private static readonly Dictionary<byte, SessionType> RequiredSessions = new()
+        /// <summary>
+        /// 仅对不在 Phase 2 自动切换列表中的服务做会话校验。
+        /// </summary>
+        private static readonly HashSet<byte> SkipAutoSession = new()
         {
-            [0x11] = SessionType.Extended,   // ECU复位需扩展会话
-            [0x27] = SessionType.Extended,    // 安全访问需扩展会话
-            [0x2E] = SessionType.Extended,    // 写入DID需扩展会话
-            [0x2F] = SessionType.Extended,    // IO控制需扩展会话
-            [0x31] = SessionType.Extended,    // 路试控制需扩展会话
-            [0x28] = SessionType.Extended,    // 通讯控制需扩展会话
-            [0x85] = SessionType.Extended,    // DTC控制需扩展会话
-            [0x14] = SessionType.Extended,    // 清除DTC需扩展会话
-            [0x23] = SessionType.Extended,    // 读内存需扩展会话
+            0x11, 0x27, 0x2E, 0x2F, 0x31, 0x28, 0x85, 0x14, 0x23
         };
 
         protected override string? Process(UdsServiceContext context, UdsSessionStateMachine state)
         {
-            if (!RequiredSessions.TryGetValue(context.Sid, out var required))
-            {
-                Debug.WriteLine($"[Pipeline] 会话校验跳过 (SID=0x{context.Sid:X2} 无会话要求)");
-                return null; // 无会话依赖（如 0x10, 0x3E）
-            }
-
-            if (state.IsInSession(required) || state.IsInSession(SessionType.Programming))
-            {
-                Debug.WriteLine($"[Pipeline] 会话校验通过: {state.CurrentSession}");
+            // Phase 2 自动会话切换由 ExecuteAsync 处理，pipeline 不拦截
+            if (SkipAutoSession.Contains(context.Sid))
                 return null;
-            }
 
-            return $"服务 0x{context.Sid:X2} 需要在 {required} 会话下执行（当前: {state.CurrentSession}）";
+            // 其余服务无会话要求，直接放行
+            return null;
         }
     }
 

@@ -13,17 +13,26 @@ namespace ToolKitHMI.Services.Uds.Services
 
         public override byte[] BuildRequest(UdsServiceContext context)
         {
-            if (context.DataIdentifier == null || context.DataIdentifier.Length == 0)
-                throw new InvalidOperationException("读取内存需要指定地址");
+            // DataIdentifier = MemoryAddress, DataPayload = MemorySize
+            var address = context.DataIdentifier;
+            var size = context.DataPayload;
 
-            // 格式: 23 [地址长度+大小长度] [地址高...] [地址低] [大小]
-            byte lenFormat = (byte)((context.DataIdentifier.Length - 1) << 4 | 0x04); // 4字节大小
+            if (address == null || address.Length == 0)
+                throw new InvalidOperationException("读取内存需要指定地址 (MemoryAddress)");
+            if (size == null || size.Length == 0)
+                throw new InvalidOperationException("读取内存需要指定大小 (MemorySize)");
+            if (address.Length > 0x0F || size.Length > 0x0F)
+                throw new InvalidOperationException("地址/大小字节数不能超过 15");
 
-            int reqLen = 2 + context.DataIdentifier.Length + 0; // 不含大小字段简化
-            byte[] req = new byte[reqLen];
+            // ALFID: 高半字节 = MemorySize 字节数, 低半字节 = MemoryAddress 字节数
+            byte alfid = (byte)((size.Length << 4) | address.Length);
+
+            // 请求格式: 23 [ALFID] [MemoryAddress...] [MemorySize...]
+            byte[] req = new byte[2 + address.Length + size.Length];
             req[0] = SupportedSid;
-            req[1] = lenFormat;
-            Array.Copy(context.DataIdentifier, 0, req, 2, context.DataIdentifier.Length);
+            req[1] = alfid;
+            Array.Copy(address, 0, req, 2, address.Length);
+            Array.Copy(size, 0, req, 2 + address.Length, size.Length);
             return req;
         }
 

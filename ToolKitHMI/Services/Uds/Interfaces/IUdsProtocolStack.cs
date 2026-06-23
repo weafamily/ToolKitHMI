@@ -28,7 +28,7 @@ namespace ToolKitHMI.Services.Uds.Interfaces
     {
         #region 生命周期
 
-        Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId, CancellationToken ct = default);
+        Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default);
         Task CloseAsync(CancellationToken ct = default);
         bool IsOpen { get; }
 
@@ -48,7 +48,8 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// <summary>执行一条 UDS 诊断服务（完整参数形式）</summary>
         Task<UdsServiceResult> ExecuteAsync(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
-            byte[]? dataPayload = null, CancellationToken ct = default);
+            byte[]? dataPayload = null, CancellationToken ct = default,
+            bool suppressDiagnosticEvent = false);
 
         /// <summary>执行原始 UDS 请求（跳过验证，用于底层调试）</summary>
         Task<UdsServiceResult> ExecuteRawAsync(byte[] requestData, byte expectedSid, CancellationToken ct = default);
@@ -104,8 +105,8 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         public static UdsServiceResult NrcError(byte sid, byte nrc)
             => new() { Success = false, Sid = sid, NrcCode = nrc };
 
-        public static UdsServiceResult CreateValidationError(string error)
-            => new() { Success = false, ValidationError = error, Sid = 0 };
+        public static UdsServiceResult CreateValidationError(string error, byte sid = 0)
+            => new() { Success = false, ValidationError = error, Sid = sid };
 
         public UdsLogEntry ToLogEntry(string serviceName)
         {

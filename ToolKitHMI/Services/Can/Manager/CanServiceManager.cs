@@ -286,6 +286,7 @@ namespace ToolKitHMI.Services.Can.Manager
             // 只注册到 Manager 层 MessageSubject，不直接注册到硬件层
             // 硬件层消息已通过 RegisterForwarding() 内部的 _internalForwarder 转发到此
             MessageSubject.Attach(observer);
+            _log?.Info($"[Mgr] 观察者已注册: {observer.ObserverId} (当前总数={MessageSubject.ObserverCount})");
         }
 
         /// <summary>注销观察者</summary>
@@ -318,11 +319,21 @@ namespace ToolKitHMI.Services.Can.Manager
         /// </summary>
         private void RegisterForwarding()
         {
+            int fwdCount = 0;
             _internalForwarder = Observer.ObserverExtensions.CreateMessageObserver(
                 "ManagerForwarder",
-                (_, msg) => MessageSubject.NotifyMessageReceived(this, msg),
+                (_, msg) =>
+                {
+                    var cnt = Interlocked.Increment(ref fwdCount);
+                    // 每 100 帧输出一次转发心跳（INFO 级），便于验证转发链路存活
+                    if (cnt % 100 == 1)
+                        _log?.Info($"[Mgr] FWD▸ 已转发 {cnt} 帧 (最新 ID=0x{msg.Id:X} Ch={msg.Channel}" +
+                                   (msg.IsCanFd ? " FD" : "") + ")");
+                    MessageSubject.NotifyMessageReceived(this, msg);
+                },
                 (_, status) => MessageSubject.NotifyChannelStatus(this, status));
             _currentService.AttachObserver(_internalForwarder);
+            _log?.Info("[Mgr] 内部转发器已注册到硬件层 MessageSubject");
         }
 
         /// <summary>断开指定服务的所有已连接通道</summary>

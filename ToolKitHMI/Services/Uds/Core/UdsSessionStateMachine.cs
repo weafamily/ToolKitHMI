@@ -55,11 +55,9 @@ namespace ToolKitHMI.Services.Uds.Core
             {
                 if (_currentSession == target) return true;
 
-                if (_currentSession != SessionType.Default && target == SessionType.Default)
-                {
-                    _isAuthenticated = false;
-                    _securityLevel = 0;
-                }
+                // ISO 14229-1: 任何会话切换都应重置安全状态
+                _isAuthenticated = false;
+                _securityLevel = 0;
                 _currentSession = target;
                 _lastActivity = DateTime.UtcNow;
                 StateChanged?.Invoke(_currentSession, _isAuthenticated, _securityLevel);

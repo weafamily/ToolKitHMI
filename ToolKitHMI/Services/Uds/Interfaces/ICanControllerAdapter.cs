@@ -23,7 +23,9 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// <param name="channelIndex">CAN 通道索引</param>
         /// <param name="txId">发送 CAN ID</param>
         /// <param name="rxId">接收 CAN ID</param>
-        void Open(int channelIndex, uint txId, uint rxId);
+        /// <param name="useCanFd">是否使用 CAN FD 帧发送（BRS 启用时数据段用高速率）</param>
+        /// <param name="bitRateSwitch">CAN FD BRS 位</param>
+        void Open(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false);
 
         /// <summary>关闭通道</summary>
         void Close();
