@@ -171,11 +171,16 @@ namespace ToolKitHMI.Services.Uds.Core
         {
             ThrowIfNotOpen();
 
+            // 若传入的是 SendKey 级别（偶数），自动转换为对应的 RequestSeed 级别（奇数）
+            // ISO 14229-1: RequestSeed = 奇数, SendKey = 偶数 (RequestSeed + 1)
             var requestSeedLevel = level switch
             {
-                SecurityAccessLevelType.RequestSeedLevel1 => SecurityAccessLevelType.RequestSeedLevel1,
-                SecurityAccessLevelType.RequestSeedLevel3 => SecurityAccessLevelType.RequestSeedLevel3,
-                SecurityAccessLevelType.RequestSeedLevel5 => SecurityAccessLevelType.RequestSeedLevel5,
+                SecurityAccessLevelType.RequestSeedLevel1 or SecurityAccessLevelType.SendKeyLevel1
+                    => SecurityAccessLevelType.RequestSeedLevel1,
+                SecurityAccessLevelType.RequestSeedLevel3 or SecurityAccessLevelType.SendKeyLevel3
+                    => SecurityAccessLevelType.RequestSeedLevel3,
+                SecurityAccessLevelType.RequestSeedLevel5 or SecurityAccessLevelType.SendKeyLevel5
+                    => SecurityAccessLevelType.RequestSeedLevel5,
                 _ => SecurityAccessLevelType.RequestSeedLevel1
             };
 
@@ -466,19 +471,29 @@ namespace ToolKitHMI.Services.Uds.Core
             await Task.CompletedTask;
         }
 
+        /// <summary>
+        /// TesterPresent 循环 — 使用功能寻址 (0x7DF) 发送 0x3E 0x80（抑制正响应），
+        /// 避免与用户诊断请求竞争响应接收队列。
+        /// ISO 14229-1: 0x3E 的 SuppressPositiveResponse 位 (bit 7) 置 1 时 ECU 不回复。
+        /// 功能寻址 0x7DF 广播到总线上所有 ECU，维持所有 ECU 的会话在线。
+        /// </summary>
         private async Task TesterPresentLoopAsync(TimeSpan interval, CancellationToken ct)
         {
+            const uint FunctionalAddressId = 0x7DF;
             while (!ct.IsCancellationRequested)
             {
                 try
                 {
-                    await ExecuteAsync(0x3E, subFunction: 0x00,
-                        dataPayload: Array.Empty<byte>(), ct: ct);
+                    // 构建功能寻址 TesterPresent 请求: 3E 80 (子功能 0x00 | 0x80 抑制正响应)
+                    var requestData = new byte[] { 0x3E, 0x80 };
+                    // 使用功能寻址 0x7DF 发送，不注册接收器，避免与诊断请求竞争 _rxId 队列
+                    await _transport.SendFramesWithoutWaitAsync(FunctionalAddressId, requestData, ct);
+                    _sessionState.Touch();
                 }
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex)
                 {
-                    // 修复 P3：记录异常但不中断循环
+                    // 记录异常但不中断循环
                     Debug.WriteLine($"[UDS] TesterPresent 异常: {ex.Message}");
                 }
 

@@ -89,13 +89,56 @@ namespace ToolKitHMI.Services.Uds.Core
             await Task.Delay(UdsTiming.N_AsMs, ct);
         }
 
+        /// <summary>
+        /// 仅发送帧不等待响应 — 用于功能寻址 TesterPresent (0x3E 0x80 抑制正响应)。
+        /// 不注册接收器，避免与并发的诊断请求竞争 _rxId 接收队列。
+        /// </summary>
+        public async Task SendFramesWithoutWaitAsync(byte[] data, CancellationToken ct)
+        {
+            ThrowIfNotOpen();
+            await SendFramesAsync(data, ct);
+        }
+
+        /// <summary>
+        /// 仅发送帧不等待响应，使用指定的 CAN ID（功能寻址）。
+        /// 用于 TesterPresent 功能寻址广播 (0x7DF)。
+        /// </summary>
+        public async Task SendFramesWithoutWaitAsync(uint canId, byte[] data, CancellationToken ct)
+        {
+            ThrowIfNotOpen();
+            var sfMax = _useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+            if (data.Length <= sfMax)
+                await SendSingleFrameAsync(canId, data, ct);
+            else
+                throw new InvalidOperationException("功能寻址 TesterPresent 不支持多帧");
+            await Task.Delay(UdsTiming.N_AsMs, ct);
+        }
+
         private async Task SendSingleFrameAsync(byte[] data, CancellationToken ct)
         {
+            await SendSingleFrameAsync(_txId, data, ct);
+        }
+
+        /// <summary>发送单帧到指定 CAN ID（支持功能寻址 0x7DF）</summary>
+        private async Task SendSingleFrameAsync(uint canId, byte[] data, CancellationToken ct)
+        {
             var frame = new byte[data.Length + 1];
-            // ★ CAN FD SF: PCI byte = 数据长度 (1-62); 经典 CAN SF: PCI byte = 0x0L (L=1-7)
-            frame[0] = _useCanFd ? (byte)data.Length : (byte)data.Length;
+            // ★ PCI 编码差异 (ISO 15765-2):
+            //   经典 CAN SF: PCI = 0x0L (高4位=0, 低4位=长度 1-7)
+            //   CAN FD SF:   PCI = 数据长度 (1-63, 直接编码)
+            //   注: 长度 1-7 时两种编码数值相同，但语义不同
+            if (_useCanFd)
+            {
+                // CAN FD: PCI byte 直接等于数据长度 (1-63)
+                frame[0] = (byte)(data.Length & 0x3F);
+            }
+            else
+            {
+                // 经典 CAN: PCI = 0x00 | (长度 & 0x0F)，高 4 位必须为 0
+                frame[0] = (byte)(data.Length & 0x0F);
+            }
             Array.Copy(data, 0, frame, 1, data.Length);
-            await _adapter.SendAsync(_txId, frame, false, ct);
+            await _adapter.SendAsync(canId, frame, false, ct);
         }
 
         private async Task SendMultiFrameAsync(byte[] data, CancellationToken ct)

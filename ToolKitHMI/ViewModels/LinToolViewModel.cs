@@ -77,7 +77,7 @@ namespace ToolKitHMI.ViewModels
 
         private void InitializeCommands()
         {
-            SendUdsCommand = new DelegateCommand(async () => await SendUdsRequestAsync());
+            SendUdsCommand = new DelegateCommand(async () => await SendUdsRequestAsync(), () => !IsSending);
             LoadConfigCommand = new DelegateCommand(() => LoadConfiguration());
             SaveConfigCommand = new DelegateCommand(() => SaveConfiguration());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
@@ -175,11 +175,13 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// CAN 驱动状态显示文本： 已连接 (Kvaser-CH0) / 未连接 (—-—)
+        /// CAN 驱动状态显示文本：
+        ///   未连接: —-—
+        ///   已连接: CanDriverType-ConnectedChannelName (如 Kvaser-CH0)
         /// </summary>
         public string CanStatusDisplay => IsCanConnected
-            ? $" 已连接 ({CanDriverType}-{ConnectedChannelName})"
-            : $" 未连接 (—-—)";
+            ? $"{CanDriverType}-{ConnectedChannelName}"
+            : "—-—";
 
         #endregion
 
@@ -545,6 +547,20 @@ namespace ToolKitHMI.ViewModels
         public ICommand CycleTesterPresentCommand { get; private set; } = default!;
         public ICommand CommitCustomDidCommand { get; private set; } = default!;
 
+        /// <summary>发送中标志，用于防止 SendUdsCommand 重入</summary>
+        private bool _isSending;
+        public bool IsSending
+        {
+            get => _isSending;
+            set
+            {
+                if (SetProperty(ref _isSending, value))
+                {
+                    ((DelegateCommand)SendUdsCommand).RaiseCanExecuteChanged();
+                }
+            }
+        }
+
         #endregion
 
         #region 服务切换逻辑
@@ -818,6 +834,7 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private async Task SendUdsRequestAsync()
         {
+            if (IsSending) return; // 防重入
             if (_selectedService == null) return;
             if (_udsStack == null)
             {
@@ -825,6 +842,35 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
+            IsSending = true;
+            try
+            {
+                await SendUdsRequestCoreAsync();
+            }
+            catch (Exception ex)
+            {
+                _log.Error(ex, "[UDS] 发送诊断请求异常");
+                DiagnosticLog.Add(new UdsLogEntry
+                {
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                    Direction = "ERR",
+                    Service = $"0x{_selectedService.Sid:X2}",
+                    Data = ex.Message,
+                    Status = "异常",
+                    IsPositive = false
+                });
+            }
+            finally
+            {
+                IsSending = false;
+            }
+        }
+
+        /// <summary>
+        /// 发送诊断请求核心逻辑（由 SendUdsRequestAsync 包装防重入后调用）
+        /// </summary>
+        private async Task SendUdsRequestCoreAsync()
+        {
             // 协议栈未打开时，使用 UI 中的 RequestCanId/ResponseCanId 自动打开
             if (!_udsStack.IsOpen)
             {
