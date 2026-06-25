@@ -38,6 +38,12 @@ namespace ToolKitHMI.Services.Uds.Interfaces
 
         UdsSessionInfo SessionInfo { get; }
         Task<UdsServiceResult> ChangeSessionAsync(SessionType session, CancellationToken ct = default);
+        /// <summary>
+        /// 执行安全访问 Seed→Key 握手流程。
+        /// </summary>
+        /// <param name="level">安全访问等级（RequestSeed 奇数 / SendKey 偶数）</param>
+        /// <param name="oem">OEM 算法类型</param>
+        /// <param name="ct">取消令牌</param>
         Task<UdsServiceResult> RequestSecurityAccessAsync(
             SecurityAccessLevelType level, OemType oem, CancellationToken ct = default);
 
@@ -119,9 +125,12 @@ namespace ToolKitHMI.Services.Uds.Interfaces
                 Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                 Direction = ">>>",
                 Service = serviceName,
-                Data = dataHex,
-                Response = respHex,
-                Status = Success ? "成功" : NrcCode.HasValue ? $"NRC 0x{NrcCode:X2}" : "失败",
+                RequestData = dataHex,
+                ResponseData = respHex,
+                Status = Success ? UdsResponseStatus.Positive
+                        : NrcCode.HasValue ? UdsResponseStatus.Negative
+                        : UdsResponseStatus.Fail,
+                NrcCode = NrcCode,
                 IsPositive = Success
             };
         }

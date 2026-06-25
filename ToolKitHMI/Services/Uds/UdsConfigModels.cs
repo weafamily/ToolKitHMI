@@ -66,25 +66,12 @@ namespace ToolKitHMI.Services.Uds
         };
     }
 
-    /// <summary>JSON 参数预设定义</summary>
+    /// <summary>JSON 参数预设定义（简化版：仅保留 IsDefault + DataIdentifier）</summary>
     public class UdsParameterPresetJson
     {
-        [JsonPropertyName("DisplayName")]
-        public string DisplayName { get; set; } = string.Empty;
-
-        [JsonPropertyName("DisplayValue")]
-        public string DisplayValue { get; set; } = string.Empty;
-
         [JsonPropertyName("IsDefault")]
         public bool IsDefault { get; set; }
 
-        [JsonPropertyName("ParameterValues")]
-        public UdsParameterValuesJson ParameterValues { get; set; } = new();
-    }
-
-    /// <summary>JSON 参数值</summary>
-    public class UdsParameterValuesJson
-    {
         [JsonPropertyName("DataIdentifier")]
         public UdsDataIdentifierJson DataIdentifier { get; set; } = new();
     }
@@ -97,8 +84,5 @@ namespace ToolKitHMI.Services.Uds
 
         [JsonPropertyName("DidDescription")]
         public string DidDescription { get; set; } = string.Empty;
-
-        [JsonPropertyName("DataLength")]
-        public int DataLength { get; set; }
     }
 }

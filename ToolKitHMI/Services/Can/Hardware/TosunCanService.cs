@@ -1268,7 +1268,6 @@ namespace ToolKitHMI.Services.Can.Hardware
             catch (TypeInitializationException ex)
             {
                 // cctor 失败时的最后一道防线，通常不会到达这里（已在 ProbeApiAvailable 拦截）
-                _ = ex.InnerException; // suppress
                 return false;
             }
             catch

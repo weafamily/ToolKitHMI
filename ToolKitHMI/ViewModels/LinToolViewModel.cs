@@ -121,8 +121,8 @@ namespace ToolKitHMI.ViewModels
                     Timestamp = error.Timestamp.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
                     Service = "Stack Error",
-                    Data = error.Message,
-                    Status = "错误",
+                    RequestData = error.Message,
+                    Status = UdsResponseStatus.Error,
                     IsPositive = false
                 }));
         }
@@ -152,7 +152,68 @@ namespace ToolKitHMI.ViewModels
         public bool IsCanConnected
         {
             get => _isCanConnected;
-            set => SetProperty(ref _isCanConnected, value);
+            set
+            {
+                if (SetProperty(ref _isCanConnected, value))
+                {
+                    _ = OnCanConnectionChangedAsync(value);
+                }
+            }
+        }
+
+        /// <summary>
+        /// CAN 连接状态变化时自动联动 UDS 协议栈：
+        ///   连接 (true)  → 自动 OpenAsync (使用当前 UI 的 RequestCanId/ResponseCanId)
+        ///   断开 (false) → 自动 CloseAsync 释放资源，并停止 Tester Present
+        /// </summary>
+        private async Task OnCanConnectionChangedAsync(bool connected)
+        {
+            if (_udsStack == null) return;
+
+            if (connected)
+            {
+                if (_udsStack.IsOpen) return;
+                if (!await TryOpenUdsStackAsync())
+                {
+                    _log.Warn("[UDS] CAN 已连接但协议栈自动打开失败");
+                }
+            }
+            else
+            {
+                if (_udsStack.IsTesterPresentRunning)
+                {
+                    await _udsStack.StopTesterPresentAsync();
+                    IsTesterPresentRunning = false;
+                }
+                if (_udsStack.IsOpen)
+                {
+                    await _udsStack.CloseAsync();
+                    _log.Info("[UDS] CAN 断开，协议栈已自动关闭");
+                }
+            }
+        }
+
+        /// <summary>
+        /// 使用当前 UI 的 RequestCanId/ResponseCanId 打开 UDS 协议栈。
+        /// </summary>
+        private async Task<bool> TryOpenUdsStackAsync()
+        {
+            var txId = ParseHexToUInt(RequestCanId);
+            var rxId = ParseHexToUInt(ResponseCanId);
+            var channel = _canManager.GetConnectedChannel();
+            if (channel < 0)
+            {
+                _log.Warn("[UDS] 无法获取已连接的 CAN 通道");
+                return false;
+            }
+
+            var opened = await _udsStack.OpenAsync(channel, txId, rxId,
+                useCanFd: false, bitRateSwitch: false);
+            if (opened)
+            {
+                _log.Info($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X}");
+            }
+            return opened;
         }
 
         /// <summary>
@@ -224,6 +285,15 @@ namespace ToolKitHMI.ViewModels
         /// <summary>当前选中服务是否需要 DID 选择器（0x22 / 0x2E / 0x2F / 0x31）</summary>
         public bool IsServiceNeedsDid => _selectedService?.NeedsDataIdentifier == true;
 
+        /// <summary>当前选中服务是否需要安全算法选择（0x27）</summary>
+        public bool IsServiceNeedsSecurityAccess => _selectedService?.NeedsSecurityAccess == true;
+
+        /// <summary>当前选中服务是否需要内存地址输入（0x23）</summary>
+        public bool IsServiceNeedsMemoryAddress => _selectedService?.NeedsMemoryAddress == true;
+
+        /// <summary>当前选中服务是否需要数据负载输入（0x2E / 0x2F / 0x31）</summary>
+        public bool IsServiceNeedsDataPayload => _selectedService?.NeedsDataPayload == true;
+
         /// <summary>当前选中服务对应的 UDS 请求数据格式提示</summary>
         public string RequestFormatHint => _selectedService?.Sid switch
         {
@@ -277,7 +347,9 @@ namespace ToolKitHMI.ViewModels
                         CustomDidInput = string.Empty;
                         _isDidInternalUpdate = false;
                     }
-                    UpdateDataPayload();
+                    // 切换 DID 时清空负载，避免旧数据残留
+                    DataPayload = string.Empty;
+                    UpdateRequestPreview();
                 }
             }
         }
@@ -319,7 +391,9 @@ namespace ToolKitHMI.ViewModels
                         SelectedDidPreset = null;
                         _isDidInternalUpdate = false;
                     }
-                    UpdateDataPayload();
+                    // 切换 DID 时清空负载，避免旧数据残留
+                    DataPayload = string.Empty;
+                    UpdateRequestPreview();
                 }
             }
         }
@@ -334,7 +408,7 @@ namespace ToolKitHMI.ViewModels
                 if (!string.IsNullOrWhiteSpace(CustomDid))
                     return CustomDid;
                 if (SelectedDidPreset != null)
-                    return SelectedDidPreset.DisplayName;
+                    return SelectedDidPreset.DisplayWithDid;
                 return string.Empty;
             }
         }
@@ -443,14 +517,14 @@ namespace ToolKitHMI.ViewModels
         /// <summary>当前选中服务是否为 0x23（按地址读内存）</summary>
         public bool IsService23 => _selectedService?.Sid == 0x23;
 
-        private string _requestCanId = "0x725";
+        private string _requestCanId = "0x7E4";//0x725, 0x7E4
         public string RequestCanId
         {
             get => _requestCanId;
             set => SetProperty(ref _requestCanId, value);
         }
 
-        private string _responseCanId = "0x7A5";
+        private string _responseCanId = "0x7EC";//0x7A5, 0x7EC
         public string ResponseCanId
         {
             get => _responseCanId;
@@ -461,14 +535,7 @@ namespace ToolKitHMI.ViewModels
         public string DataPayload
         {
             get => _dataPayload;
-            set
-            {
-                if (SetProperty(ref _dataPayload, value))
-                {
-                    if (!_isUpdatingRequestPreview)
-                        UpdateRequestPreview();
-                }
-            }
+            set => SetProperty(ref _dataPayload, value);
         }
 
         /// <summary>UDS 协议请求数据预览（自动组合 SID + 子功能 + DID，支持用户编辑追加数据）</summary>
@@ -478,30 +545,29 @@ namespace ToolKitHMI.ViewModels
             get => _udsRequestPreview;
             set
             {
-                if (_isUpdatingRequestPreview) return;
                 if (SetProperty(ref _udsRequestPreview, value))
                 {
-                    _isUpdatingRequestPreview = true;
                     var prefix = BuildUdsRequestPrefix();
                     if (!string.IsNullOrEmpty(prefix) && value.TrimStart().StartsWith(prefix))
                         DataPayload = value.TrimStart().Substring(prefix.Length).Trim();
                     else
                         DataPayload = value.Trim();
-                    _isUpdatingRequestPreview = false;
                 }
             }
         }
 
-        private bool _isUpdatingRequestPreview;
-
-        private string _selectedSecurityAlgorithm = "General";
-        public string SelectedSecurityAlgorithm
+        private OemType _selectedSecurityAlgorithm = OemType.General;
+        public OemType SelectedSecurityAlgorithm
         {
             get => _selectedSecurityAlgorithm;
             set => SetProperty(ref _selectedSecurityAlgorithm, value);
         }
-        public ObservableCollection<string> SecurityAlgorithmOptions { get; } = new()
-            { "Avatr", "Supplier", "General" };
+        public ObservableCollection<OemType> SecurityAlgorithmOptions { get; } = new()
+        {
+            OemType.Avatr,
+            OemType.Supplier,
+            OemType.General
+        };
 
         #endregion
 
@@ -582,12 +648,16 @@ namespace ToolKitHMI.ViewModels
             MemoryAddress = string.Empty;
             MemorySize = string.Empty;
 
-            UpdateDataPayload();
+            // 先清空 DataPayload，再刷新预览，避免旧负载数据残留
             DataPayload = string.Empty;
+            UpdateRequestPreview();
 
             RaisePropertyChanged(nameof(IsService22));
             RaisePropertyChanged(nameof(IsServiceNeedsDid));
             RaisePropertyChanged(nameof(IsService23));
+            RaisePropertyChanged(nameof(IsServiceNeedsSecurityAccess));
+            RaisePropertyChanged(nameof(IsServiceNeedsMemoryAddress));
+            RaisePropertyChanged(nameof(IsServiceNeedsDataPayload));
             RaisePropertyChanged(nameof(RequestFormatHint));
         }
 
@@ -595,57 +665,61 @@ namespace ToolKitHMI.ViewModels
         {
             if (_selectedSubFunction == null) return;
 
-            if (_selectedService is { NeedsDataIdentifier: true } && SelectedDidPreset != null)
-            {
-                DataPayload = string.Join(" ",
-                    Enumerable.Repeat("00", SelectedDidPreset.DataLength));
-            }
-            else
-            {
-                DataPayload = string.Empty;
-            }
-
-            UpdateDataPayload();
+            // 切换子功能时清空 payload (用户需重新输入)，再刷新预览避免旧数据残留
+            DataPayload = string.Empty;
+            UpdateRequestPreview();
         }
 
         /// <summary>
         /// 构建 UDS 请求前缀：SID [SubFunction] [DID_HIGH DID_LOW]
         ///   注：0x2F 格式为 SID [DID] [SF]
+        ///   注：0x23 格式为 SID AddressAndLengthFormatIdentifier [MemoryAddress][MemorySize]
+        ///   AddressAndLengthFormatIdentifier=1byte,(bit 7-4)：memorySize 的字节数,(bit 3-0)：memoryAddress 的字节数
+        ///   - 6 个仅含子功能的服务 (0x10/0x11/0x27/0x19/0x28/0x85)
+        ///   - 2 个仅含 DID 的服务(0x22 / 0x2E)
+        ///   - 1 个 SubFunc+DID 顺序服务(0x31)
+        ///   - 1 个 DID+SubFunc 逆序服务(0x2F 特殊分支)
+        ///   - 1 个特殊地址格式服务(0x23)
+        ///   - 1 个无前缀服务(0x14，groupOfDTC 由用户在 payload 输入)
         /// </summary>
         private string BuildUdsRequestPrefix()
         {
-            if (_selectedService == null) return string.Empty;
+            if (_selectedService == null) { return string.Empty; }
 
             var parts = new List<string> { _selectedService.Sid.ToString("X2") };
 
-            // 0x2F：DID 在子功能之前
+            
             if (_selectedService.Sid == 0x2F)
             {
                 AppendDidPart(parts);
                 if (SelectedSubFunction != null)
+                {
                     parts.Add(SelectedSubFunction.Value.ToString("X2"));
-            }
-            else
-            {
-                if (SelectedSubFunction != null)
-                    parts.Add(SelectedSubFunction.Value.ToString("X2"));
-
-                if (_selectedService.NeedsDataIdentifier)
-                    AppendDidPart(parts);
-            }
-
-            // 0x23：ALFID + 内存地址 + 大小
-            if (_selectedService.Sid == 0x23)
+                }
+            }            
+            else if (_selectedService.Sid == 0x23)
             {
                 parts.Add(AddressAndLengthFormatIdentifier.ToString("X2"));
                 AppendHexPart(parts, MemoryAddress);
                 AppendHexPart(parts, MemorySize);
             }
+            else
+            {
+                if (SelectedSubFunction != null)
+                {
+                    parts.Add(SelectedSubFunction.Value.ToString("X2"));
+                }
+
+                if (_selectedService.NeedsDataIdentifier)
+                {
+                    AppendDidPart(parts);
+                }
+            }
 
             return string.Join(" ", parts);
         }
 
-        /// <summary>拼接 DID 标识符（2 字节，高位在前）</summary>
+        /// <summary>拼接 DataIdentifier 标识符（2 字节，高位在前）</summary>
         private void AppendDidPart(List<string> parts)
         {
             ushort didValue = 0;
@@ -805,19 +879,17 @@ namespace ToolKitHMI.ViewModels
 
             foreach (var p in presets)
             {
+                var di = p.DataIdentifier;
+                var hex = di.DataIdentifier.Replace("0x", "");
                 var did = new UdsDidDefinition
                 {
-                    DisplayName = p.DisplayName,
-                    DisplayValue = p.DisplayValue,
+                    DidDescription = di.DidDescription,
                     IsDefault = p.IsDefault
                 };
 
-                var hex = p.ParameterValues.DataIdentifier.DataIdentifier.Replace("0x", "");
                 if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var didVal))
                 {
                     did.DataIdentifier = didVal;
-                    did.DataLength = p.ParameterValues.DataIdentifier.DataLength;
-                    did.DidDescription = p.ParameterValues.DataIdentifier.DidDescription;
                 }
 
                 DidPresetOptions.Add(did);
@@ -834,8 +906,8 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private async Task SendUdsRequestAsync()
         {
-            if (IsSending) return; // 防重入
-            if (_selectedService == null) return;
+            if (IsSending) { return; } // 防重入
+            if (_selectedService == null) { return; }
             if (_udsStack == null)
             {
                 _log.Warn("[UDS] 协议栈未初始化，无法发送请求");
@@ -855,8 +927,8 @@ namespace ToolKitHMI.ViewModels
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
                     Service = $"0x{_selectedService.Sid:X2}",
-                    Data = ex.Message,
-                    Status = "异常",
+                    RequestData = ex.Message,
+                    Status = UdsResponseStatus.Exception,
                     IsPositive = false
                 });
             }
@@ -871,43 +943,26 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private async Task SendUdsRequestCoreAsync()
         {
-            // 协议栈未打开时，使用 UI 中的 RequestCanId/ResponseCanId 自动打开
+            if (_udsStack == null) { return; }
+
+            // 协议栈未打开 → 说明 CAN 未连接或自动打开失败
             if (!_udsStack.IsOpen)
             {
-                if (!IsCanConnected)
+                _log.Warn("[UDS] 协议栈未打开，请先连接 CAN 总线");
+                if (_selectedService == null) { return; }
+                DiagnosticLog.Add(new UdsLogEntry
                 {
-                    _log.Warn("[UDS] CAN 未连接，请先连接 CAN 总线");
-                    DiagnosticLog.Add(new UdsLogEntry
-                    {
-                        Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                        Direction = "ERR",
-                        Service = "发送失败",
-                        Data = "CAN 未连接",
-                        Status = "失败",
-                        IsPositive = false
-                    });
-                    return;
-                }
-
-                var txId = ParseHexToUInt(RequestCanId);
-                var rxId = ParseHexToUInt(ResponseCanId);
-                var channel = _canManager.GetConnectedChannel();
-                if (channel < 0)
-                {
-                    _log.Warn("[UDS] 无法获取已连接的 CAN 通道");
-                    return;
-                }
-
-                var opened = await _udsStack.OpenAsync(channel, txId, rxId,
-                    useCanFd: false, bitRateSwitch: false);
-                if (!opened)
-                {
-                    _log.Warn("[UDS] 协议栈打开失败");
-                    return;
-                }
-                _log.Info($"[UDS] 协议栈已打开 TX=0x{txId:X} RX=0x{rxId:X}");
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                    Direction = "ERR",
+                    Service = $"0x{_selectedService.Sid:X2}",
+                    RequestData = "",
+                    Status = UdsResponseStatus.CanNotConnected,
+                    IsPositive = false
+                });
+                return;
             }
 
+            // 获取诊断服务
             var svc = _selectedService;
 
             // 获取子功能值
@@ -916,7 +971,7 @@ namespace ToolKitHMI.ViewModels
 
             // 构建 DID 数据标识符
             byte[]? didBytes = null;
-            if (svc.NeedsDataIdentifier)
+            if (svc !=null && svc.NeedsDataIdentifier)
             {
                 ushort didValue;
                 if (svc.Sid == 0x22)
@@ -930,7 +985,9 @@ namespace ToolKitHMI.ViewModels
                     {
                         var hex = CustomDid.Replace("0x", "").Replace("0X", "");
                         if (!ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out didValue))
+                        {
                             didValue = 0;
+                        }
                     }
                     else
                     {
@@ -941,9 +998,13 @@ namespace ToolKitHMI.ViewModels
                 {
                     var hex = CustomDid.Replace("0x", "").Replace("0X", "");
                     if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var customDidVal))
+                    {
                         didValue = customDidVal;
+                    }
                     else
+                    {
                         didValue = SelectedDidPreset?.DataIdentifier ?? 0;
+                    }
                 }
                 else
                 {
@@ -957,8 +1018,7 @@ namespace ToolKitHMI.ViewModels
             byte[]? payload = null;
             if (!string.IsNullOrWhiteSpace(DataPayload))
             {
-                var hexParts = DataPayload.Split(new[] { ' ', '\t', '\n', '\r' },
-                    StringSplitOptions.RemoveEmptyEntries);
+                var hexParts = DataPayload.Split(new[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
                 payload = new byte[hexParts.Length];
                 for (int i = 0; i < hexParts.Length; i++)
                 {
@@ -980,13 +1040,7 @@ namespace ToolKitHMI.ViewModels
             if (svc.Sid == 0x27 && subFunction.HasValue)
             {
                 var level = (SecurityAccessLevelType)subFunction.Value;
-                var oem = SelectedSecurityAlgorithm switch
-                {
-                    "Avatr" => OemType.Avatr,
-                    "Supplier" => OemType.Supplier,
-                    "General" => OemType.General,
-                    _ => OemType.General
-                };
+                var oem = SelectedSecurityAlgorithm;
                 var result = await _udsStack.RequestSecurityAccessAsync(level, oem);
                 // 通过事件订阅已自动添加到日志，此处无需手动添加
                 return;
@@ -1012,31 +1066,11 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
+            // 协议栈由 IsCanConnected 联动自动打开，未打开说明 CAN 未连接
             if (!_udsStack.IsOpen)
             {
-                if (!IsCanConnected)
-                {
-                    _log.Warn("[UDS] CAN 未连接，请先连接 CAN 总线");
-                    return;
-                }
-
-                var txId = ParseHexToUInt(RequestCanId);
-                var rxId = ParseHexToUInt(ResponseCanId);
-                var channel = _canManager.GetConnectedChannel();
-                if (channel < 0)
-                {
-                    _log.Warn("[UDS] 无法获取已连接的 CAN 通道");
-                    return;
-                }
-
-                var opened = await _udsStack.OpenAsync(channel, txId, rxId,
-                    useCanFd: false, bitRateSwitch: false);
-                if (!opened)
-                {
-                    _log.Warn("[UDS] 协议栈打开失败");
-                    return;
-                }
-                _log.Info($"[UDS] 协议栈已打开 TX=0x{txId:X} RX=0x{rxId:X}");
+                _log.Warn("[UDS] 协议栈未打开，请先连接 CAN 总线");
+                return;
             }
 
             // 直接读取协议栈的真实运行状态，避免本地状态与协议栈不同步

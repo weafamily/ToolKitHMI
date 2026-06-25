@@ -14,6 +14,7 @@ using ToolKitHMI.Services.Uds.Adapter;
 using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Factory;
 using ToolKitHMI.Services.Uds.Interfaces;
+using ToolKitHMI.Services.Uds.Security;
 using ToolKitHMI.ViewModels;
 using ToolKitHMI.Views;
 
@@ -59,6 +60,9 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<UdsServiceFactory>();
             containerRegistry.RegisterSingleton<IUdsServiceFactory>(sp => sp.Resolve<UdsServiceFactory>());
             containerRegistry.RegisterSingleton<ICanControllerAdapter, CanControllerAdapter>();
+            // 安全算法: Factory & Manager (策略模式 + 工厂模式 + 管理器模式)
+            containerRegistry.RegisterSingleton<ISecurityAlgorithmFactory, SecurityAlgorithmFactory>();
+            containerRegistry.RegisterSingleton<SecurityAlgorithmManager>();
             containerRegistry.RegisterSingleton<IUdsProtocolStack, UdsProtocolStack>();
             containerRegistry.RegisterSingleton<IUdsConfigService>(sp =>
             {

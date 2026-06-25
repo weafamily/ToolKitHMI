@@ -184,7 +184,18 @@ namespace ToolKitHMI.ViewModels
         public CanBaudrateInfo? SelectedCanfdBaudrate
         {
             get => _selectedCanfdBaudrate;
-            set { if (SetProperty(ref _selectedCanfdBaudrate, value)) NotifyCommandState(); }
+            set
+            {
+                if (SetProperty(ref _selectedCanfdBaudrate, value))
+                {
+                    // 联动: 选中 FD 波特率后自动开启 CAN FD 支持；清空时自动关闭
+                    if (value != null && !CanfdSupported)
+                        CanfdSupported = true;
+                    else if (value == null && CanfdSupported)
+                        CanfdSupported = false;
+                    NotifyCommandState();
+                }
+            }
         }
 
         /// <summary>是否支持 CAN FD</summary>

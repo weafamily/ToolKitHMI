@@ -23,7 +23,7 @@ namespace ToolKitHMI.Services.Can.Factory
         private readonly ConcurrentDictionary<CanHardwareType, Func<ICanService>> _registrations = new();
         private readonly IContainerProvider _container;
         private readonly object _lock = new();
-        private bool _disposed;
+        private volatile bool _disposed;
 
         /// <summary>
         /// 构造时注入 Prism 容器。所有注册的硬件服务在首次创建时，
@@ -126,7 +126,11 @@ namespace ToolKitHMI.Services.Can.Factory
         public void Dispose()
         {
             if (_disposed) return;
-            _disposed = true;
+            lock (_lock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+            }
             foreach (var service in _cache.Values)
             {
                 try { service.Dispose(); } catch { }

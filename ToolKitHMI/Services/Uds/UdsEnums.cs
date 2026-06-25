@@ -101,13 +101,6 @@ namespace ToolKitHMI.Services.Uds
         FourByteSizeLengthAlignment
     }
 
-    /// <summary>OEM 类型</summary>
-    public enum OemType
-    {
-        Avatr,
-        Supplier,
-        General
-    }
 
     /// <summary>参数类型</summary>
     public enum UdsParameterType

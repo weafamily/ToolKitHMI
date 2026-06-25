@@ -12,6 +12,7 @@ using ToolKitHMI.Services.Uds.Events;
 using ToolKitHMI.Services.Uds.Factory;
 using ToolKitHMI.Services.Uds.Interfaces;
 using ToolKitHMI.Services.Uds.Pipeline;
+using ToolKitHMI.Services.Uds.Security;
 using ToolKitHMI.Services.Uds.Services;
 
 namespace ToolKitHMI.Services.Uds.Core
@@ -54,6 +55,7 @@ namespace ToolKitHMI.Services.Uds.Core
         private readonly UdsRequestPipeline _pipeline;
         private readonly IsoTpFrameBuilder _frameBuilder;
         private readonly IUdsCommandHistory _commandHistory;
+        private readonly SecurityAlgorithmManager _securityManager;
         private CancellationTokenSource? _testerPresentCts;
         private CancellationTokenSource? _linkedCts;
         private readonly Action<SessionType, bool, byte> _onStateChanged;
@@ -90,7 +92,8 @@ namespace ToolKitHMI.Services.Uds.Core
             ICanControllerAdapter canAdapter,
             ILogService? log = null,
             IUdsServiceFactory? serviceFactory = null,
-            IUdsCommandHistory? commandHistory = null)
+            IUdsCommandHistory? commandHistory = null,
+            SecurityAlgorithmManager? securityManager = null)
         {
             _canAdapter = canAdapter ?? throw new ArgumentNullException(nameof(canAdapter));
             _log = log;
@@ -100,6 +103,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _pipeline = new UdsRequestPipeline();
             _frameBuilder = new IsoTpFrameBuilder();
             _commandHistory = commandHistory ?? new UdsCommandHistory();
+            _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory());
 
             _onStateChanged = (_, _, _) => SessionChanged?.Invoke(this, SessionInfo);
             _sessionState.StateChanged += _onStateChanged;
@@ -204,7 +208,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 };
             }
 
-            var key = ComputeKey(seed, oem);
+            var key = _securityManager.CalculateKey(seed, requestSeedLevel, oem);
 
             // Step 3: 发送密钥
             var sendKeyLevel = level switch
@@ -503,7 +507,8 @@ namespace ToolKitHMI.Services.Uds.Core
         }
 
         // ============================================================
-        //   密钥计算（占位算法）
+        //   响应解析 — 安全访问 Seed 提取
+        //   (密钥计算已委托给 SecurityAlgorithmManager)
         // ============================================================
 
         private static byte[] ExtractSeed(byte[] responseData)
@@ -518,40 +523,6 @@ namespace ToolKitHMI.Services.Uds.Core
                 return seed;
             }
             return Array.Empty<byte>();
-        }
-
-        private static byte[] ComputeKey(byte[] seed, OemType oem)
-        {
-            return oem switch
-            {
-                OemType.Avatr => ComputeKeyAvatr(seed),
-                OemType.Supplier => ComputeKeySupplier(seed),
-                _ => ComputeKeyGeneral(seed)
-            };
-        }
-
-        private static byte[] ComputeKeyAvatr(byte[] seed)
-        {
-            var key = new byte[seed.Length];
-            for (int i = 0; i < seed.Length; i++)
-                key[i] = (byte)(((seed[i] ^ 0x5A) + 0x37) & 0xFF);
-            return key;
-        }
-
-        private static byte[] ComputeKeySupplier(byte[] seed)
-        {
-            var key = new byte[seed.Length];
-            for (int i = 0; i < seed.Length; i++)
-                key[i] = (byte)((~seed[i] + 1) & 0xFF);
-            return key;
-        }
-
-        private static byte[] ComputeKeyGeneral(byte[] seed)
-        {
-            var key = new byte[seed.Length];
-            for (int i = 0; i < seed.Length; i++)
-                key[i] = (byte)((seed[i] ^ 0xFF) & 0xFF);
-            return key;
         }
 
         // ============================================================
@@ -574,28 +545,32 @@ namespace ToolKitHMI.Services.Uds.Core
                 var rxId = _transport.RxId;
                 var sid = $"0x{result.Sid:X2}";
 
-                // 构建请求 CAN 帧: PCI + 数据
-                var reqFrame = BuildCanFrameData(result.RequestData);
-                var reqFrameHex = BitConverter.ToString(reqFrame).Replace("-", " ");
+                // 请求列: CAN 帧格式，8字节一行，0xAA 填充
+                var reqHex = FormatRequestDisplay(result.RequestData);
 
-                // 响应列: 构建带长度前缀的帧显示（与请求列格式一致）
-                // ResponseData 已是 ISO-TP 解包后的完整 UDS 净荷，加 SF 长度前缀即可
-                var respFrame = BuildCanFrameData(result.ResponseData);
-                var respHex = respFrame.Length > 0
-                    ? BitConverter.ToString(respFrame).Replace("-", " ") : string.Empty;
+                // 响应列: 8字节一行，0x00 填充（单帧带 PCI 长度前缀）
+                var respHex = FormatResponseDisplay(result.ResponseData);
 
                 // 响应状态
-                string rxStatus;
+                UdsResponseStatus rxStatus;
+                byte? nrcCode = null;
+                string statusDetail = string.Empty;
                 if (result.Success)
-                    rxStatus = "Positive";
+                    rxStatus = UdsResponseStatus.Positive;
                 else if (result.NrcCode.HasValue)
-                    rxStatus = $"NRC 0x{result.NrcCode.Value:X2}";
+                {
+                    rxStatus = UdsResponseStatus.Negative;
+                    nrcCode = result.NrcCode;
+                }
                 else if (!string.IsNullOrEmpty(result.TransportError))
-                    rxStatus = "Timeout";
+                    rxStatus = UdsResponseStatus.Timeout;
                 else if (!string.IsNullOrEmpty(result.ValidationError))
-                    rxStatus = result.ValidationError;
+                {
+                    rxStatus = UdsResponseStatus.Validation;
+                    statusDetail = result.ValidationError;
+                }
                 else
-                    rxStatus = "Fail";
+                    rxStatus = UdsResponseStatus.Fail;
 
                 // ★ 合并为单行：请求 + 响应在同一行显示
                 DiagnosticEvent?.Invoke(this, new UdsLogEntry
@@ -603,27 +578,105 @@ namespace ToolKitHMI.Services.Uds.Core
                     Timestamp = now,
                     Direction = $"{txId:X}→{rxId:X}",
                     Service = sid,
-                    Data = reqFrameHex,
-                    Response = FormatHexMultiLine(respHex),
+                    RequestData = reqHex,
+                    ResponseData = respHex,
                     Status = rxStatus,
+                    NrcCode = nrcCode,
+                    StatusDetail = statusDetail,
                     IsPositive = result.Success
                 });
             }
             catch { /* 事件处理异常不应中断主流程 */ }
         }
 
-        /// <summary>构建请求 CAN 帧数据（PCI + 负载），用于日志显示</summary>
-        private static byte[] BuildCanFrameData(byte[] requestData)
+        /// <summary>
+        /// 格式化请求数据为 CAN 帧显示字符串，每行恰好 8 字节。
+        /// 
+        /// 单帧（≤7字节）→ [SF PCI] [payload…] [AA 填充到8字节]，共 1 行
+        ///   例: [10 03](2B) → "02 10 03 AA AA AA AA AA"
+        /// 多帧（>7字节）→ [FF PCI: 00 XX] [payload…] [末行AA填满8字节]
+        ///   例: [27 02 + 32B key](34B) → 5行，每行严格 8 字节
+        /// </summary>
+        private static string FormatRequestDisplay(byte[] data)
         {
-            if (requestData == null || requestData.Length == 0)
-                return Array.Empty<byte>();
+            return FormatFrameLines(data, 0xAA, true);
+        }
 
-            var frame = new byte[requestData.Length + 1];
-            // SF PCI: 经典 CAN = 0x0L (低4位), CAN FD = 直接长度 (1-62)
-            // 使用完整字节值同时兼容两种编码 (对 1-7 字节两种结果一致)
-            frame[0] = (byte)requestData.Length;
-            Array.Copy(requestData, 0, frame, 1, requestData.Length);
-            return frame;
+        /// <summary>
+        /// 格式化响应数据为显示字符串，每行恰好 8 字节，不足用 0x00 填充。
+        /// 
+        /// 单帧（≤7字节）→ [SF PCI] [data…] [00 填充到8字节]，共 1 行
+        ///   例: [50 03 00 32 01 F4](6B) → "06 50 03 00 32 01 F4 00"
+        /// 多帧（>7字节）→ [FF PCI: 00 XX] [data…] [末行00填满8字节]
+        ///   例: [67 01 + 16B seed](18B) → 3行，首行 "00 12 67 01 00 32 01 F4"
+        /// </summary>
+        private static string FormatResponseDisplay(byte[] data)
+        {
+            return FormatFrameLines(data, 0x00, true);
+        }
+
+        /// <summary>
+        /// 统一 CAN 帧格式化引擎：先构建完整字节序列，再按每行 8 字节切分输出。
+        /// 彻底避免字符串拼接的 off-by-one 错误，保证每行严格 8 字节。
+        /// </summary>
+        /// <param name="data">原始 UDS 净荷数据</param>
+        /// <param name="padByte">填充字节（请求=0xAA，响应=0x00）</param>
+        /// <param name="includePci">是否包含 ISO-TP PCI 头</param>
+        private static string FormatFrameLines(byte[] data, byte padByte, bool includePci)
+        {
+            if (data == null || data.Length == 0)
+                return string.Empty;
+
+            const int LINE_SIZE = 8;
+
+            // ── Step 1: 构建完整字节序列 ──
+            var bytes = new System.Collections.Generic.List<byte>(data.Length + 16);
+
+            if (data.Length <= 7 && includePci)
+            {
+                // 单帧 SF: [PCI(1B)=length] [payload…] [pad → 共 8 字节]
+                bytes.Add((byte)data.Length);           // SF PCI = 数据长度
+                bytes.AddRange(data);                    // 有效负载
+                while (bytes.Count < LINE_SIZE)
+                    bytes.Add(padByte);                  // 填充到整 8 字节
+            }
+            else
+            {
+                // 多帧 FF: [FF_PCI_H(1B)=00] [FF_PCI_L(1B)=len] [payload…] [末行 pad → 整 8 字节]
+                if (includePci)
+                {
+                    bytes.Add(0x00);                                     // FF PCI 高位固定 0
+                    bytes.Add((byte)(data.Length & 0xFF));               // FF PCI 低位 = 数据长度
+                }
+                bytes.AddRange(data);                                     // UDS 净荷
+                // 末行补齐到整 8 字节边界
+                while (bytes.Count % LINE_SIZE != 0)
+                    bytes.Add(padByte);
+
+                // ★ 多帧请求额外补一整行 AA，与标准数据流显示一致
+                //   标准 27 02 请求：5行数据+1行全AA=6行(48B)
+                //   响应（padByte=0x00）不补，与标准一致
+                if (padByte == 0xAA)
+                {
+                    for (int i = 0; i < LINE_SIZE; i++)
+                        bytes.Add(0xAA);
+                }
+            }
+
+            // ── Step 2: 按 8 字节一行格式化输出 ──
+            var sb = new System.Text.StringBuilder(bytes.Count * 3);
+            for (int i = 0; i < bytes.Count; i++)
+            {
+                if (i > 0)
+                {
+                    if (i % LINE_SIZE == 0)
+                        sb.AppendLine();
+                    else
+                        sb.Append(' ');
+                }
+                sb.Append($"{bytes[i]:X2}");
+            }
+            return sb.ToString();
         }
 
         /// <summary>

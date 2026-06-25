@@ -60,12 +60,31 @@ namespace ToolKitHMI.Services.Uds.Core
 
                 try
                 {
-                    //    先注册接收器，再发送帧，消除 25ms N_As 竞态窗口。
-                    //    否则 ECU 响应在 N_As 延迟期间到达时，CanControllerAdapter
-                    //    _pendingQueues 中尚未入队，帧被静默丢弃。
-                    var receiveTask = _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
-                    await SendFramesAsync(data, ct);
-                    var rawResponse = await receiveTask;
+                    // ★ 单帧/多帧差异化接收策略:
+                    //   单帧: 先注册接收器再发送，消除 N_As 竞态窗口（ECU 响应可能在
+                    //         发送完成前到达，预注册避免帧被静默丢弃）。
+                    //   多帧: 不能预注册 — SendMultiFrameAsync 内部需要接收 FC 流控帧，
+                    //         若预注册响应接收器，FC 帧会被其吞掉，导致 "等待流控帧超时"。
+                    //   ★ 阈值必须与 SendFramesAsync 一致 (始终 62)，否则混合模式下
+                    //     34B 数据会被误判为多帧，但实际走 CAN FD SF escape 单帧路径。
+                    var sfMax = UdsTiming.CanFdSingleFrameMaxData;
+                    bool isMultiFrame = data.Length > sfMax;
+
+                    byte[] rawResponse;
+                    if (!isMultiFrame)
+                    {
+                        // 单帧: 预注册接收器，再发送
+                        var receiveTask = _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                        await SendFramesAsync(data, ct);
+                        rawResponse = await receiveTask;
+                    }
+                    else
+                    {
+                        // 多帧: 先发送（内部处理 FC），再注册接收最终响应
+                        await SendFramesAsync(data, ct);
+                        rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                    }
+
                     _log?.Debug($"[ISO-TP] 收到原始帧 len={rawResponse.Length} pci=0x{rawResponse[0]:X2} raw[0..19]={BitConverter.ToString(rawResponse, 0, Math.Min(rawResponse.Length, 20)).Replace("-", " ")}{(rawResponse.Length > 20 ? "..." : "")}");
                     var result = await UnpackIsoTpResponse(rawResponse, timeoutMs, ct);
                     _log?.Debug($"[ISO-TP] 解包完成 len={result.Length} data=0x{result[0]:X2}...");
@@ -81,7 +100,10 @@ namespace ToolKitHMI.Services.Uds.Core
 
         private async Task SendFramesAsync(byte[] data, CancellationToken ct)
         {
-            var sfMax = _useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+            // ★ 混合模式: 始终使用 CAN FD SF 上限 (62) 作为单帧阈值。
+            //   SendSingleFrameAsync 会自动选择经典 CAN (≤7) 或 CAN FD SF escape (8-62)。
+            //   仅当数据超过 62 字节时才走多帧路径。
+            var sfMax = UdsTiming.CanFdSingleFrameMaxData;
             if (data.Length <= sfMax)
                 await SendSingleFrameAsync(data, ct);
             else
@@ -106,7 +128,7 @@ namespace ToolKitHMI.Services.Uds.Core
         public async Task SendFramesWithoutWaitAsync(uint canId, byte[] data, CancellationToken ct)
         {
             ThrowIfNotOpen();
-            var sfMax = _useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+            var sfMax = UdsTiming.CanFdSingleFrameMaxData;
             if (data.Length <= sfMax)
                 await SendSingleFrameAsync(canId, data, ct);
             else
@@ -122,23 +144,27 @@ namespace ToolKitHMI.Services.Uds.Core
         /// <summary>发送单帧到指定 CAN ID（支持功能寻址 0x7DF）</summary>
         private async Task SendSingleFrameAsync(uint canId, byte[] data, CancellationToken ct)
         {
-            var frame = new byte[data.Length + 1];
-            // ★ PCI 编码差异 (ISO 15765-2):
-            //   经典 CAN SF: PCI = 0x0L (高4位=0, 低4位=长度 1-7)
-            //   CAN FD SF:   PCI = 数据长度 (1-63, 直接编码)
-            //   注: 长度 1-7 时两种编码数值相同，但语义不同
-            if (_useCanFd)
+            // ★ 混合模式编码 (ISO 15765-2:2016):
+            //   data ≤ 7:  经典 CAN SF, PCI=0x0L, 填充到 8 字节, isCanFd=false
+            //   data 8-62: CAN FD SF escape, [0x00, len, data...], isCanFd=true
+            //   注: 即使 _useCanFd=false，只要数据超过 7 字节就自动升级为 CAN FD SF escape
+            if (data.Length <= UdsTiming.SingleFrameMaxData)
             {
-                // CAN FD: PCI byte 直接等于数据长度 (1-63)
-                frame[0] = (byte)(data.Length & 0x3F);
+                // 经典 CAN SF
+                var frame = new byte[data.Length + 1];
+                frame[0] = (byte)(data.Length & 0x0F);
+                Array.Copy(data, 0, frame, 1, data.Length);
+                await _adapter.SendAsync(canId, frame, false, isCanFd: false, ct);
             }
             else
             {
-                // 经典 CAN: PCI = 0x00 | (长度 & 0x0F)，高 4 位必须为 0
-                frame[0] = (byte)(data.Length & 0x0F);
+                // CAN FD SF escape: byte0=0x00, byte1=dataLen, byte2+=data
+                var frame = new byte[data.Length + 2];
+                frame[0] = 0x00;  // escape byte
+                frame[1] = (byte)(data.Length & 0xFF);
+                Array.Copy(data, 0, frame, 2, data.Length);
+                await _adapter.SendAsync(canId, frame, false, isCanFd: true, ct);
             }
-            Array.Copy(data, 0, frame, 1, data.Length);
-            await _adapter.SendAsync(canId, frame, false, ct);
         }
 
         private async Task SendMultiFrameAsync(byte[] data, CancellationToken ct)
@@ -148,17 +174,18 @@ namespace ToolKitHMI.Services.Uds.Core
                 throw new UdsTransportException($"PDU 长度 {data.Length} 超过 ISO-TP 上限 {UdsTiming.MaxPduSize}");
 
             var totalLen = (ushort)data.Length;
-            var frameSize = _useCanFd ? UdsTiming.CanFdFrameSize : 8;
-            var ffMaxData = _useCanFd ? UdsTiming.CanFdFirstFrameMaxData : UdsTiming.FirstFrameMaxData;
-            var cfMaxData = _useCanFd ? UdsTiming.CanFdConsecutiveFrameMaxData : UdsTiming.ConsecutiveFrameMaxData;
+            // ★ 多帧路径仅在 data > 62 时触发，始终使用 CAN FD 帧大小
+            var frameSize = UdsTiming.CanFdFrameSize;
+            var ffMaxData = UdsTiming.CanFdFirstFrameMaxData;
+            var cfMaxData = UdsTiming.CanFdConsecutiveFrameMaxData;
 
-            // FF (First Frame) — 动态帧大小: 8 字节 (经典 CAN) / 64 字节 (CAN FD)
+            // FF (First Frame) — CAN FD 64 字节帧
             var ff = new byte[frameSize];
             ff[0] = (byte)(0x10 | ((totalLen >> 8) & 0x0F));
             ff[1] = (byte)(totalLen & 0xFF);
             var firstDataLen = Math.Min(data.Length, ffMaxData);
             Array.Copy(data, 0, ff, 2, firstDataLen);
-            await _adapter.SendAsync(_txId, ff, false, ct);
+            await _adapter.SendAsync(_txId, ff, false, isCanFd: true, ct);
 
             // 修复 P0：等待 ECU 流控帧 (FC) 而非硬编码 CTS
             byte blockSize;
@@ -205,11 +232,11 @@ namespace ToolKitHMI.Services.Uds.Core
             {
                 ct.ThrowIfCancellationRequested();
 
-                var cf = new byte[_useCanFd ? UdsTiming.CanFdFrameSize : 8];
+                var cf = new byte[UdsTiming.CanFdFrameSize];
                 cf[0] = (byte)(0x20 | (seqNum & 0x0F));
                 var cfLen = Math.Min(remaining, cfMaxData);
                 Array.Copy(data, offset, cf, 1, cfLen);
-                await _adapter.SendAsync(_txId, cf, false, ct);
+                await _adapter.SendAsync(_txId, cf, false, isCanFd: true, ct);
 
                 seqNum = (byte)((seqNum + 1) & 0x0F);
                 offset += cfLen;
@@ -313,10 +340,35 @@ namespace ToolKitHMI.Services.Uds.Core
             string dump = BitConverter.ToString(rawFrame, 0, dumpLen).Replace("-", " ");
             _log?.Debug($"[ISO-TP] Unpack pci=0x{pci:X2} len={rawFrame.Length} isFd={isFd} useCanFd={_useCanFd} raw=[{dump}{(rawFrame.Length > 20 ? "..." : "")}]");
 
-            // ★ ECU 非标准首帧检测 — 支持两种前缀: 0x30 和 0x00
+            //    CAN FD SF escape 格式 (ISO 15765-2:2016 §8.2.2):
+            //    当 CAN FD 帧使用 escape 编码时: byte0=0x00, byte1=数据长度(1-62), byte2+=UDS数据
+            //    典型场景: 请求为经典 CAN，ECU 以 CAN FD 帧响应（如 0x27 SecurityAccess Seed 响应）。
+            //    必须在 ECU FF 检测之前判断 — 否则 byte1-2 会被错误合并为 totalLen。
+            //    实测帧示例: [00 22 67 01 00 32 01 F4 00...] → dataLen=34, SID=0x67
+            if (pci == 0x00 && isFd && rawFrame.Length >= 3)
+            {
+                int sfDataLen = rawFrame[1];
+                if (sfDataLen >= 1 && sfDataLen <= UdsTiming.CanFdSingleFrameMaxData)
+                {
+                    byte possibleSid = rawFrame[2];
+                    // 验证 byte2 是有效 UDS 响应 SID (正响应 0x40-0x7F, 负响应 0x7F)
+                    if ((possibleSid >= 0x40 && possibleSid <= 0x7F) || possibleSid == 0x7F)
+                    {
+                        int extractLen = Math.Min(sfDataLen, rawFrame.Length - 2);
+                        var udsData = new byte[extractLen];
+                        Array.Copy(rawFrame, 2, udsData, 0, extractLen);
+                        _log?.Info($"[ISO-TP] CAN FD SF escape: dataLen={sfDataLen} sid=0x{possibleSid:X2} extractLen={extractLen}");
+                        return udsData;
+                    }
+                    _log?.Debug($"[ISO-TP] CAN FD SF escape: byte1={sfDataLen} 有效但 byte2=0x{possibleSid:X2} 非有效 SID，回退");
+                }
+            }
+
+            //    ECU 非标准首帧检测 — 支持两种前缀: 0x30 和 0x00
             //    格式: [prefix, totalLenHi, totalLenLo, UDS data...]
             //    prefix 同时作为 FF + 隐式 CTS，数据从 offset=3 开始。
-            //    ★ 独立检测 — 不依赖 isFd，防止任何边界条件下被跳过。
+            //    独立检测 — 不依赖 isFd，防止任何边界条件下被跳过。
+            //    注意: pci=0x00 的 CAN FD SF escape 已在前方处理，此处仅处理真正的 FF 多帧。
             if ((pci == 0x30 || pci == 0x00) && rawFrame.Length >= 4)
             {
                 int totalLenEcuFf = (rawFrame[1] << 8) | rawFrame[2];
@@ -343,7 +395,7 @@ namespace ToolKitHMI.Services.Uds.Core
             }
 
             // ── CAN FD Single Frame ──
-            // PCI byte = 数据长度 (1..62)。
+            //   PCI byte = 数据长度 (1..62)。
             //   冲突: 0x10-0x1F 同时可以是 SF (16-31字节) 和 FF (总长度 0x000-0xFFF)。
             //   解决: 若 FF 总长有效且需要更多帧 → FF；否则 → SF。
             if (isFd && pci >= 1 && pci <= UdsTiming.CanFdSingleFrameMaxData)
@@ -374,6 +426,23 @@ namespace ToolKitHMI.Services.Uds.Core
                         && ffTotalLen > rawFrame.Length - 2) // 需更多 CF 帧 → 真正的 FF
                         return await ReceiveMultiFrameResponse(rawFrame, cfTimeoutMs, ct);
                     // 否则 FF 总长不合理 → 作为 CAN FD SF 处理，继续往下
+                }
+
+                //    修复: PCI=0x30/0x00 是 ISO-TP FC 帧标识，绝不能作为 CAN FD SF 数据长度。
+                //    若 ECU FF 检测（前方独立检测 + 后备检测）均未命中，说明该帧是纯 FC 帧，
+                //    应等待下一帧作为实际响应，而非从 offset=1 错误提取。
+                if (pci == 0x30 || pci == 0x00)
+                {
+                    _log?.Warn($"[ISO-TP] PCI=0x{pci:X2} 到达 SF 提取点，作为 FC 帧处理，等待下一帧");
+                    try
+                    {
+                        var nextFrame = await _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
+                        return await UnpackIsoTpResponse(nextFrame, cfTimeoutMs, ct);
+                    }
+                    catch (TimeoutException)
+                    {
+                        throw new UdsTransportException("收到 FC 帧后等待数据帧超时");
+                    }
                 }
 
                 int extractLen = Math.Min(pci, rawFrame.Length - 1);
@@ -487,7 +556,7 @@ namespace ToolKitHMI.Services.Uds.Core
             var result = new byte[totalLen];
             int offset = 0;
 
-            // ★ 首帧可用数据 = 帧总长 - 2 字节 PCI
+            //   首帧可用数据 = 帧总长 - 2 字节 PCI
             //   经典 CAN: 8-2=6 字节; CAN FD: 12~64-2=10~62 字节
             int firstDataLen = Math.Min(firstFrame.Length - 2, totalLen);
             Array.Copy(firstFrame, 2, result, 0, firstDataLen);
@@ -498,7 +567,7 @@ namespace ToolKitHMI.Services.Uds.Core
             //    CanControllerAdapter._pendingQueues 中无等待者，CF 将被静默丢弃。
             var fc = new byte[] { 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
             Task<byte[]> nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
-            await _adapter.SendAsync(_txId, fc, false, ct);
+            await _adapter.SendAsync(_txId, fc, false, isCanFd: false, ct);
 
             int seqNum = 1;
             while (offset < totalLen)

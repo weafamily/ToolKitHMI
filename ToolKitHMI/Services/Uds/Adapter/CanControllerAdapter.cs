@@ -89,26 +89,46 @@ namespace ToolKitHMI.Services.Uds.Adapter
             }
         }
 
-        public async Task SendAsync(uint canId, byte[] data, bool isExtended, CancellationToken ct = default)
+        public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
-            // CAN FD 支持最多 64 字节，经典 CAN 最多 8 字节
-            int maxLen = _useCanFd ? 64 : 8;
+            // 按帧决定 CAN FD 模式: 参数 isCanFd 覆盖全局 _useCanFd
+            bool effectiveCanFd = isCanFd || _useCanFd;
+            int maxLen = effectiveCanFd ? 64 : 8;
             if (data.Length > maxLen) throw new ArgumentException($"CAN 帧数据最多 {maxLen} 字节");
 
-            // ★ 修复: 经典 CAN 帧必须填充到 8 字节 (ISO 15765-2 要求)
-            //   ECU 期望完整的 8 字节帧，DLC < 8 会导致不响应（如 TesterPresent 02 3E 00）
-            if (!_useCanFd && data.Length < 8)
+            // ★ 经典 CAN 帧必须填充到 8 字节 (ISO 15765-2 要求)
+            //   ECU 期望完整的 8 字节帧，DLC < 8 会导致不响应
+            if (!effectiveCanFd && data.Length < 8)
             {
                 var padded = new byte[8];
                 Array.Copy(data, 0, padded, 0, data.Length);
                 data = padded;
             }
 
+            // ★ CAN FD 帧必须填充到有效 DLC (ISO 15765-2:2016 §8.2)
+            //   有效 DLC: 0-8, 12, 16, 20, 24, 32, 48, 64
+            //   未填充到有效 DLC 的帧（如 36 字节）会被 CAN 控制器截断或拒绝，
+            //   导致 ECU 收不到完整数据从而不响应（典型场景: 0x27 02 SendKey 34B → 36B escape 帧）。
+            //   填充字节使用 0xAA（与 ISO 15765-2 推荐及 ECU 标准数据流一致）。
+            if (effectiveCanFd && data.Length > 8)
+            {
+                int validDlc = GetValidCanFdDlc(data.Length);
+                if (validDlc != data.Length)
+                {
+                    var padded = new byte[validDlc];
+                    Array.Copy(data, 0, padded, 0, data.Length);
+                    for (int i = data.Length; i < validDlc; i++)
+                        padded[i] = 0xAA;
+                    data = padded;
+                }
+            }
+
+            bool effectiveBrs = effectiveCanFd && _bitRateSwitch;
             var msg = new CanMessage(0, (byte)_channel, canId, data, CanDirectionType.Tx, CanFrameType.STD,
-                isCanFd: _useCanFd, bitRateSwitch: _bitRateSwitch);
+                isCanFd: effectiveCanFd, bitRateSwitch: effectiveBrs);
             _log?.Debug($"[Adapter] TX CAN ID=0x{canId:X} [{data.Length}字节]" +
-                        (_useCanFd ? " FD" : "") + (_bitRateSwitch ? " BRS" : "") +
+                        (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
                         $" {BitConverter.ToString(data).Replace("-", " ")}");
             await _canManager.SendAsync(msg, ct);
         }
@@ -229,6 +249,18 @@ namespace ToolKitHMI.Services.Uds.Adapter
         private void ThrowIfDisposed()
         {
             if (_disposed) throw new ObjectDisposedException(nameof(CanControllerAdapter));
+        }
+
+        /// <summary>
+        /// 返回 ≥ length 的最小有效 CAN FD DLC。
+        /// CAN FD 有效 DLC: 0-8, 12, 16, 20, 24, 32, 48, 64 (ISO 11898-1)
+        /// </summary>
+        private static int GetValidCanFdDlc(int length)
+        {
+            int[] validDlcs = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64 };
+            foreach (int dlc in validDlcs)
+                if (dlc >= length) return dlc;
+            return 64;
         }
 
         #endregion

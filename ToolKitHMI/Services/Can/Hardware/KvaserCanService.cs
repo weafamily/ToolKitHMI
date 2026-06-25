@@ -387,7 +387,10 @@ namespace ToolKitHMI.Services.Can.Hardware
                     if (s2 == Canlib.canStatus.canOK && cardCh is int cv)
                         info.ChannelValue = cv;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[Kvaser] 读取通道 {i} 信息失败: {ex.Message}");
+                }
                 result.Add(info);
             }
             return result;

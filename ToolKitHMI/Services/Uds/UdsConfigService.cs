@@ -119,84 +119,32 @@ namespace ToolKitHMI.Services.Uds
                     {
                         new()
                         {
-                            DisplayName = "VIN 码", DisplayValue = "F190",
                             IsDefault = true,
-                            ParameterValues = new UdsParameterValuesJson
+                            DataIdentifier = new UdsDataIdentifierJson
                             {
-                                DataIdentifier = new UdsDataIdentifierJson
-                                {
-                                    DataIdentifier = "0xF190",
-                                    DidDescription = "车辆识别码 (VIN)",
-                                    DataLength = 17
-                                }
+                                DataIdentifier = "0xF195",
+                                DidDescription = "客户软件版本号",
                             }
                         },
                         new()
                         {
-                            DisplayName = "ECU 硬件号", DisplayValue = "F191",
-                            ParameterValues = new UdsParameterValuesJson
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
                             {
-                                DataIdentifier = new UdsDataIdentifierJson
-                                {
-                                    DataIdentifier = "0xF191",
-                                    DidDescription = "ECU 硬件编号",
-                                    DataLength = 10
-                                }
+                                DataIdentifier = "0xF190",
+                                DidDescription = "VIN 码读取",
                             }
                         },
-                        new()
-                        {
-                            DisplayName = "ECU 软件号", DisplayValue = "F192",
-                            ParameterValues = new UdsParameterValuesJson
-                            {
-                                DataIdentifier = new UdsDataIdentifierJson
-                                {
-                                    DataIdentifier = "0xF192",
-                                    DidDescription = "ECU 软件版本号",
-                                    DataLength = 16
-                                }
-                            }
-                        },
-                        new()
-                        {
-                            DisplayName = "系统供应商", DisplayValue = "F193",
-                            ParameterValues = new UdsParameterValuesJson
-                            {
-                                DataIdentifier = new UdsDataIdentifierJson
-                                {
-                                    DataIdentifier = "0xF193",
-                                    DidDescription = "系统供应商信息",
-                                    DataLength = 8
-                                }
-                            }
-                        },
-                        new()
-                        {
-                            DisplayName = "ECU 序列号", DisplayValue = "F194",
-                            ParameterValues = new UdsParameterValuesJson
-                            {
-                                DataIdentifier = new UdsDataIdentifierJson
-                                {
-                                    DataIdentifier = "0xF194",
-                                    DidDescription = "ECU 序列号",
-                                    DataLength = 8
-                                }
-                            }
-                        }
+
                     },
                     Service0x2E = new List<UdsParameterPresetJson>
                     {
                         new()
                         {
-                            DisplayName = "VIN 码写入", DisplayValue = "F190",
-                            ParameterValues = new UdsParameterValuesJson
+                            DataIdentifier = new UdsDataIdentifierJson
                             {
-                                DataIdentifier = new UdsDataIdentifierJson
-                                {
-                                    DataIdentifier = "0xF190",
-                                    DidDescription = "写入车辆识别码 (VIN)",
-                                    DataLength = 17
-                                }
+                                DataIdentifier = "0xF190",
+                                DidDescription = "写入车辆识别码 (VIN)",
                             }
                         }
                     }
