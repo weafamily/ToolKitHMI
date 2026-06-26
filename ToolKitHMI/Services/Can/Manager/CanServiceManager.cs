@@ -21,7 +21,7 @@ namespace ToolKitHMI.Services.Can.Manager
     /// </summary>
     public sealed class CanServiceManager : ICanServiceManager
     {
-        private readonly CanServiceFactory _factory;
+        private readonly ICanServiceFactory _factory;
         private readonly ILogService? _log; // 修复 P2-5：统一日志
         private readonly SemaphoreSlim _switchLock = new(1, 1);
         private readonly ReaderWriterLockSlim _serviceLock = new(LockRecursionPolicy.SupportsRecursion);
@@ -36,7 +36,7 @@ namespace ToolKitHMI.Services.Can.Manager
         private readonly CancellationTokenSource _sendLoopCts = new();
         private readonly Task _sendLoopTask;
 
-        private ICanService _currentService;
+        private ICanService? _currentService;
         private CanHardwareType _currentType;
         private int _disposed; // 修复 P2-2：0=未释放, 1=已释放，使用 Interlocked 保证可见性
 
@@ -64,7 +64,7 @@ namespace ToolKitHMI.Services.Can.Manager
                 _serviceLock.EnterReadLock();
                 try
                 {
-                    var ch = _currentService.GetConnectedChannel();
+                    var ch = _currentService?.GetConnectedChannel() ?? -1;
                     return ch >= 0 ? new[] { ch } : Array.Empty<int>();
                 }
                 finally { _serviceLock.ExitReadLock(); }
@@ -77,18 +77,31 @@ namespace ToolKitHMI.Services.Can.Manager
         /// <summary>发送队列当前积压数量（监控用）</summary>
         public int PendingSendCount => _sendChannel.Reader.Count;
 
-        public CanServiceManager(CanServiceFactory factory) : this(factory, null) { }
+        public CanServiceManager(ICanServiceFactory factory) : this(factory, null) { }
 
         /// <summary>支持注入日志服务（P2-5 修复）
         /// 同时把 log 注入到内部 CanMessageSubject，让硬件层观察者异常走统一日志（修复 P2-7 增强）</summary>
-        public CanServiceManager(CanServiceFactory factory, ILogService? log)
+        public CanServiceManager(ICanServiceFactory factory, ILogService? log)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
             _log = log;
             // P2-7 增强：内部 Subject 也注入日志，硬件层 / 转发层异常统一归集
             MessageSubject = new Observer.CanMessageSubject(log);
             _currentType = CanHardwareType.KVASER;
-            _currentService = _factory.GetOrCreate(_currentType);
+
+            // 构造期获取初始服务可能抛异常（如硬件库未安装、DI 解析失败）。
+            // 此处容错：失败时置空并记录，避免拖垮整个应用启动。
+            // 调用方应在使用前检查 IsAvailable，或通过 SwitchHardwareAsync 重新激活。
+            try
+            {
+                _currentService = _factory.GetOrCreate(_currentType);
+            }
+            catch (Exception ex)
+            {
+                _log?.Error($"[CAN] Manager 构造期获取初始服务失败 (type={_currentType}): {ex.Message}");
+                _currentService = null;
+            }
+
             RegisterForwarding();
 
             // 启动后台发送消费者
@@ -112,11 +125,13 @@ namespace ToolKitHMI.Services.Can.Manager
 
                 var oldService = GetCurrentService(out _);
 
-                // 切换前清理旧服务的转发观察者，避免泄漏
-                try { oldService.DetachObserver(_internalForwarder!); } catch { }
-
+                // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 可能为 null）
+                if (oldService != null)
+                {
+                    try { oldService.DetachObserver(_internalForwarder!); } catch { }
                 // 断开旧服务所有通道
-                await DisconnectAllAsync(oldService, ct);
+                    await DisconnectAllAsync(oldService, ct);
+                }
 
                 // 切换到新服务
                 var newService = _factory.GetOrCreate(newType);
@@ -152,6 +167,8 @@ namespace ToolKitHMI.Services.Can.Manager
             {
                 ct.ThrowIfCancellationRequested();
                 var svc = GetCurrentService(out _);
+                if (svc == null)
+                    throw new CanServiceException("当前硬件服务不可用（构造期初始化失败），请切换硬件类型后重试");
                 var ok = await svc.ConnectAsync(config, ct);
                 if (ok) { await svc.StartReceiveAsync(config.ChannelNumber, ct); }
                 return ok;
@@ -163,7 +180,10 @@ namespace ToolKitHMI.Services.Can.Manager
         public Task DisconnectChannelAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
-            return GetCurrentService(out _).DisconnectAsync(channel, ct);
+            var svc = GetCurrentService(out _);
+            if (svc == null)
+                return Task.CompletedTask;  // 服务不可用时静默返回，断开操作无需报错
+            return svc.DisconnectAsync(channel, ct);
         }
 
         /// <summary>
@@ -180,7 +200,9 @@ namespace ToolKitHMI.Services.Can.Manager
             var written = _sendChannel.Writer.TryWrite(entry);
             if (!written)
             {
-                // 队列满，丢弃最旧的报文
+                // 队列满（容量 1000），DropOldest 已丢弃最旧报文
+                _log?.Warn($"[CAN] 发送队列已满(1000)，丢弃最旧报文并拒绝入队 " +
+                           $"ID=0x{message.Id:X} Ch={message.Channel} DLC={message.DataLength}");
                 return false;
             }
             return await entry.Tcs.Task;
@@ -332,8 +354,8 @@ namespace ToolKitHMI.Services.Can.Manager
                     MessageSubject.NotifyMessageReceived(this, msg);
                 },
                 (_, status) => MessageSubject.NotifyChannelStatus(this, status));
-            _currentService.AttachObserver(_internalForwarder);
-            _log?.Info("[Mgr] 内部转发器已注册到硬件层 MessageSubject");
+            _currentService?.AttachObserver(_internalForwarder);
+            _log?.Info($"[Mgr] 内部转发器已注册到硬件层 MessageSubject (registered={_currentService != null})");
         }
 
         /// <summary>断开指定服务的所有已连接通道</summary>
@@ -438,7 +460,8 @@ namespace ToolKitHMI.Services.Can.Manager
             _switchLock.Dispose();
             _serviceLock.Dispose();
             MessageSubject.Dispose();
-            _factory.Dispose();
+            // 注意：不释放 _factory。Factory 是 Singleton，由 DI 容器统一管理生命周期；
+            // Manager 不拥有 Factory，不应主动 Dispose 它。
         }
 
         private void ThrowIfDisposed()

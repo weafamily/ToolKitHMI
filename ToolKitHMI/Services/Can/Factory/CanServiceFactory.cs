@@ -23,7 +23,7 @@ namespace ToolKitHMI.Services.Can.Factory
         private readonly ConcurrentDictionary<CanHardwareType, Func<ICanService>> _registrations = new();
         private readonly IContainerProvider _container;
         private readonly object _lock = new();
-        private volatile bool _disposed;
+        private int _disposed;  // 0=未释放, 1=已释放（用 Interlocked 保证原子性与可见性）
 
         /// <summary>
         /// 构造时注入 Prism 容器。所有注册的硬件服务在首次创建时，
@@ -56,6 +56,9 @@ namespace ToolKitHMI.Services.Can.Factory
             if (!typeof(ICanService).IsAssignableFrom(serviceImplType))
                 throw new ArgumentException($"{serviceImplType.Name} 必须实现 ICanService", nameof(serviceImplType));
 
+            // lock 保护的是"失效缓存 + 注册新工厂"这个复合操作的原子性，
+            // 而非单个字典操作（ConcurrentDictionary 自身线程安全）。
+            // 无锁时并发 Register 同一 hardwareType 可能导致缓存与注册表不一致。
             lock (_lock)
             {
                 InvalidateCacheFor(hardwareType);
@@ -71,6 +74,7 @@ namespace ToolKitHMI.Services.Can.Factory
         public void Register(CanHardwareType hardwareType, Func<ICanService> factoryMethod)
         {
             if (factoryMethod == null) throw new ArgumentNullException(nameof(factoryMethod));
+            // 同上：保护"失效缓存 + 注册"复合操作原子性
             lock (_lock)
             {
                 InvalidateCacheFor(hardwareType);
@@ -93,27 +97,6 @@ namespace ToolKitHMI.Services.Can.Factory
             });
         }
 
-        /// <summary>
-        /// 根据硬件类型名称获取或创建实例。
-        /// </summary>
-        public ICanService GetOrCreate(string hardwareTypeName)
-        {
-            if (Enum.TryParse<CanHardwareType>(hardwareTypeName, true, out var type))
-                return GetOrCreate(type);
-            throw new ArgumentException($"无效的硬件类型名称: {hardwareTypeName}");
-        }
-
-        /// <summary>
-        /// 尝试直接创建新实例（不走缓存）。
-        /// 用于需要独立隔离实例的场景（如多设备测试）。
-        /// </summary>
-        public ICanService CreateNew(CanHardwareType hardwareType)
-        {
-            if (!_registrations.TryGetValue(hardwareType, out var factory))
-                throw new ArgumentException($"不支持的硬件类型: {hardwareType}");
-            return factory();
-        }
-
         public CanHardwareType[] GetRegisteredTypes()
         {
             var keys = _registrations.Keys;
@@ -125,12 +108,7 @@ namespace ToolKitHMI.Services.Can.Factory
         /// <summary>清空缓存并释放所有服务实例。</summary>
         public void Dispose()
         {
-            if (_disposed) return;
-            lock (_lock)
-            {
-                if (_disposed) return;
-                _disposed = true;
-            }
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             foreach (var service in _cache.Values)
             {
                 try { service.Dispose(); } catch { }
@@ -150,7 +128,7 @@ namespace ToolKitHMI.Services.Can.Factory
 
         private void ThrowIfDisposed()
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(CanServiceFactory));
+            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(CanServiceFactory));
         }
     }
 }

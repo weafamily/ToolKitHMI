@@ -130,7 +130,13 @@ namespace ToolKitHMI.Services.Uds.Adapter
             _log?.Debug($"[Adapter] TX CAN ID=0x{canId:X} [{data.Length}字节]" +
                         (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
                         $" {BitConverter.ToString(data).Replace("-", " ")}");
-            await _canManager.SendAsync(msg, ct);
+            var queued = await _canManager.SendAsync(msg, ct);
+            if (!queued)
+            {
+                // 发送队列已满（容量 1000），报文被 DropOldest 丢弃
+                throw new CanServiceException(
+                    $"UDS 发送失败：CAN 发送队列已满，报文被丢弃 (ID=0x{canId:X})");
+            }
         }
 
         public async Task<byte[]> ReceiveAsync(uint canId, int timeoutMs, CancellationToken ct = default)

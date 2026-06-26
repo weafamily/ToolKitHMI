@@ -344,8 +344,8 @@ ICanService.GetBusLoadAsync(channel, ct) → double (0.0~100.0, -1=不支持)
 
 | 风险 | 位置 | 严重度 | 说明 |
 |------|------|--------|------|
-| `DisconnectHardwareAsync` 中 `rt.Cts?.Dispose()` 在 `Dispose` 中再次调用 | KvaserCanService.cs:195, 417 | 低 | `CancellationTokenSource.Dispose` 多次调用安全（幂等），但 Double-Dispose 模式不够优雅 |
-| `CanServiceFactory.Dispose` 中 `_disposed` 非 Interlocked | CanServiceFactory.cs:140 | 低 | 多线程并发 Dispose 可能重复释放，但 Dispose 通常单线程调用 |
+| ~~`DisconnectHardwareAsync` 中 `rt.Cts?.Dispose()` 在 `Dispose` 中再次调用~~ | ~~KvaserCanService.cs:195, 417~~ | ~~低~~ | **已撤销**：`DisconnectAsync` 先 `_channels.Remove(channel)` 再 Dispose Cts，`Dispose` 遍历 `_channels.Values` 时不会访问到已移除的 rt，Double-Dispose 不会发生。原文档评估错误。 |
+| ~~`CanServiceFactory.Dispose` 中 `_disposed` 非 Interlocked~~ | ~~CanServiceFactory.cs:140~~ | ~~低~~ | **已修复**：改为 `int _disposed` + `Interlocked.Exchange`，见 8.1.3。 |
 
 ---
 
@@ -375,8 +375,8 @@ ICanService.GetBusLoadAsync(channel, ct) → double (0.0~100.0, -1=不支持)
 
 | 风险 | 位置 | 严重度 | 说明 |
 |------|------|--------|------|
-| `CanServiceFactory._disposed` 非 Interlocked | CanServiceFactory.cs:30,140 | 低 | 多线程并发 `GetOrCreate` + `Dispose` 可能漏过 `ThrowIfDisposed` 检查 |
-| `CanServiceFactory._registrations` 与 `lock(_lock)` 双重保护 | CanServiceFactory.cs:24,34 | 低 | `_registrations` 是 `ConcurrentDictionary`，但 `Register` 方法额外用 `lock(_lock)`，存在双重同步，但无实际危害 |
+| ~~`CanServiceFactory._disposed` 非 Interlocked~~ | ~~CanServiceFactory.cs:30,140~~ | ~~低~~ | **已修复**：改为 `int _disposed` + `Interlocked.Exchange` + `Volatile.Read`，与 `HardwareServiceBase` 一致。 |
+| ~~`CanServiceFactory._registrations` 与 `lock(_lock)` 双重保护~~ | ~~CanServiceFactory.cs:24,34~~ | ~~低~~ | **已撤销**：原文档评估错误。lock 并非保护单个字典操作（ConcurrentDictionary 自身线程安全），而是保护"失效缓存 + 注册新工厂"这个**复合操作的原子性**。无锁时并发 `Register` 同一 hardwareType 可能导致缓存与注册表不一致。代码已加注释说明 lock 用途。 |
 | `TosunCanService._libraryAvailable` 使用 `volatile` | TosunCanService.cs:63 | ✅ | 正确使用 `volatile` 保证多线程可见性 |
 | `KvaserCanService._libraryLoaded` 使用 `volatile` | KvaserCanService.cs:41 | ✅ | 正确使用 `volatile` 保证多线程可见性 |
 
@@ -583,11 +583,19 @@ App.xaml.cs 中删除 `RegisterSingleton<CanServiceFactory>(...)` 这一行，�
 
 #### 8.1.2 [低] `CanServiceFactory` 持有 `IContainerProvider` 是"服务定位器反模式"
 
-**现象**：`CanServiceFactory` 构造时注入 `IContainerProvider`，在 `GetOrCreate` 时通过 `container.Resolve(type)` 创建硬件服务。
+**现象**：`CanServiceFactory` 构造时注入 `IContainerProvider`，在 `Register` 时将 `container.Resolve(type)` 封装为 `Func<ICanService>` 存入字典，`GetOrCreate` 时调用该委托创建硬件服务。
 
 **影响**：这是典型的服务定位器（Service Locator）反模式，依赖关系被隐藏在工厂内部，编译期无法验证。
 
-**评估**：对于"运行时根据枚举动态选择实现类型"的场景，服务定位器是合理的折中。当前实现已通过 `Register<TServiceImpl>` 在组合根显式注册类型映射，可接受。建议保留但在 XML 注释中明确说明这是有意为之。
+**评估**：对于"运行时根据枚举动态选择实现类型"的场景，服务定位器是合理的折中。当前实现已通过 `Register<TServiceImpl>` 在组合根显式注册类型映射，可接受。
+
+**可选优化方案 C**（收益有限，当前不采纳）：
+让 Factory 完全不持有 `IContainerProvider`，`Register` 只接受 `Func<ICanService>`，由 `App.xaml.cs` 显式解析：
+```csharp
+factory.Register(CanHardwareType.TOSUN, () => sp.Resolve<TosunCanService>());
+factory.Register(CanHardwareType.KVASER, () => sp.Resolve<KvaserCanService>());
+```
+此方案仅把依赖从 Factory 移到组合根，增加 `App.xaml.cs` 的复杂度，收益有限。**保留现状**。
 
 ### 8.2 并发语义层面的问题
 
@@ -634,23 +642,26 @@ App.xaml.cs 中删除 `RegisterSingleton<CanServiceFactory>(...)` 这一行，�
 
 #### 8.4.1 [低] `ICanServiceFactory.GetOrCreate(string hardwareTypeName)` 未见调用
 
-**现象**：接口定义了按名称获取的重载，但全项目未见调用。
+**现象**：工厂类定义了按名称获取的重载，但全项目未见调用。
 
-**建议**：若不使用可移除，避免接口膨胀。
+**状态**：✅ 已删除（无调用方，接口未强制要求此重载）。
 
-#### 8.4.2 [低] `ICanServiceFactory.CreateNew` 未见调用
+#### 8.4.2 [低] `CanServiceFactory.CreateNew` 未见调用
 
 **现象**：工厂类有 `CreateNew` 方法用于创建非缓存实例，但全项目未见调用。
 
-**建议**：保留作为扩展点，或在 XML 注释中标注"预留 API"。
+**状态**：✅ 已删除（无调用方，无明确扩展场景）。
 
 ### 8.5 优化建议汇总（二轮）
 
-| 优先级 | 问题 | 位置 | 建议动作 |
-|--------|------|------|---------|
-| 中 | Manager 构造函数依赖具体类 Factory | CanServiceManager.cs:73 | 改为 `ICanServiceFactory` |
-| 中 | 发送队列 DropOldest 无告警 | CanServiceManager.cs:78 | 补充 Warn 日志 + UI 积压告警 |
-| 中 | Manager 构造中 GetOrCreate 可能抛异常 | CanServiceManager.cs:81 | try-catch 降级 |
-| 低 | Factory 持有 IContainerProvider（服务定位器） | CanServiceFactory.cs:36 | 保留，注释说明 |
-| 低 | Manager Dispose 释放 Factory | CanServiceManager.cs:447 | 评估是否应由容器管理 |
-| 低 | `GetOrCreate(string)` / `CreateNew` 死代码 | CanServiceFactory.cs | 移除或标注预留 |
+| 优先级 | 问题 | 位置 | 状态 | 动作 |
+|--------|------|------|------|------|
+| 中 | Manager 构造函数依赖具体类 Factory | CanServiceManager.cs:73 | ✅ 已修复 | 改为 `ICanServiceFactory`，App.xaml.cs 仅注册接口 |
+| 中 | 发送队列 DropOldest 无告警 | CanServiceManager.cs:78 | ✅ 已修复 | 补充 Warn 日志，UDS 适配器检查返回值 |
+| 中 | Manager 构造中 GetOrCreate 可能抛异常 | CanServiceManager.cs:81 | ✅ 已修复 | try-catch 降级，新增 `IsAvailable` 属性 |
+| 低 | Factory 持有 IContainerProvider（服务定位器） | CanServiceFactory.cs:36 | ⏸ 保留现状 | 合理折中，方案 C 收益有限（见 8.1.2） |
+| 低 | Manager Dispose 释放 Factory | CanServiceManager.cs:447 | ✅ 已修复 | Manager 不再 Dispose Factory，由 DI 容器管理生命周期 |
+| 低 | `GetOrCreate(string)` / `CreateNew` 死代码 | CanServiceFactory.cs | ✅ 已删除 | 无任何调用方，直接删除 |
+| 低 | Factory._disposed 非 Interlocked | CanServiceFactory.cs:30 | ✅ 已修复 | 改为 `int` + `Interlocked.Exchange` |
+| — | ~~_registrations 与 lock(_lock) 双重保护~~ | ~~CanServiceFactory.cs:24,34~~ | ❌ 已撤销 | 原文档误判：lock 保护复合操作原子性，已加注释 |
+| — | ~~KvaserCanService Cts Double-Dispose~~ | ~~KvaserCanService.cs:195,417~~ | ❌ 已撤销 | 原文档误判：`DisconnectAsync` 先从字典移除 rt，不会 Double-Dispose |

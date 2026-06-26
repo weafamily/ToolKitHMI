@@ -22,17 +22,27 @@ namespace ToolKitHMI.Services.Can.Hardware
         private const int MaxAppChannels = 64;
 
         /// <summary>
-        /// CAN 接收模式切换常量。
+        /// GUI 弹窗超时毫秒数。底层 tsapp_show_* 调用是同步的，超时只兜底防止调用方被永久阻塞。
+        /// </summary>
+        private const int GuiOpenTimeoutMs = 3000;
+
+        /// <summary>
+        /// 【接收模式开关】预留扩展点，当前固定为 Callback 模式。
         /// <c>true</c>  = Callback 模式（tsapp_register_event_canfd 回调，默认，性能更高）
         /// <c>false</c> = FIFO 模式（tsfifo_receive_canfd_msgs_list 轮询，兼容性更好）
+        ///
+        /// <b>注意</b>：当此常量为 true 时，FIFO 相关代码（StartFifoReceive / CanFdReceiveBufferSize /
+        /// MaxReceiveErrors / InitLibrary 中的 tsfifo_enable_receive_fifo 调用）永远不会被执行，
+        /// 但代码完整保留以便后续切换模式时直接启用。
+        /// 使用 static readonly 包装而非 const，是为了避免 CS0162（编译期常量导致 FIFO 分支被标记为不可达）。
         /// </summary>
         private const bool UseReceiveCallbackConst = true;
         // 使用 static readonly 包装 const 以消除 CS0162（编译期常量导致 FIFO 分支被标记为不可达）
         private static readonly bool UseReceiveCallback = UseReceiveCallbackConst;
 
-        /// <summary>FIFO 接收缓冲区大小（仅 FIFO 模式）</summary>
+        /// <summary>FIFO 接收缓冲区大小（仅 FIFO 模式，当前未启用）</summary>
         private const int CanFdReceiveBufferSize = 256;
-        /// <summary>FIFO 接收最大连续错误数（仅 FIFO 模式）</summary>
+        /// <summary>FIFO 接收最大连续错误数（仅 FIFO 模式，当前未启用）</summary>
         private const int MaxReceiveErrors = 10;
         #endregion
 
@@ -62,14 +72,20 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// </summary>
         private bool _realMappingLoaded;
 
+        /// <summary>
+        /// 单个逻辑通道的运行时状态。
+        /// 同时承载 Callback 模式和 FIFO 模式所需的字段：Callback 模式只用 IsOpen/IsReceiving/Cts，
+        /// FIFO 模式额外使用 ReceiveTask。两种模式下 Cts 都用于通道级取消（断开时 Cancel）。
+        /// </summary>
         private sealed class ChannelCtx
         {
             public int Channel { get; set; }
+            /// <summary>通道级取消令牌。两种接收模式均使用：断开通道时 Cancel，FIFO 模式还用于停止轮询 Task。</summary>
             public CancellationTokenSource? Cts { get; set; }
             public bool IsOpen { get; set; }
             /// <summary>此通道是否已启动回调接收。设为 false 后回调仍会触发但静默丢弃该通道的帧。</summary>
             public volatile bool IsReceiving;
-            /// <summary>FIFO 模式下的后台轮询 Task（仅 FIFO 模式使用）。</summary>
+            /// <summary>FIFO 模式下的后台轮询 Task（仅 FIFO 模式使用，当前未启用）。</summary>
             public Task? ReceiveTask;
         }
 
@@ -543,11 +559,15 @@ namespace ToolKitHMI.Services.Can.Hardware
             }
         }
 
+        /// <summary>
+        /// 防御性 override：<b>当前永远不会被基类调用</b>（因为 GetAvailableChannels 已被重写为直接返回缓存）。
+        /// 保留此 override 是为了防止未来误删 GetAvailableChannels override 后，
+        /// 基类兜底路径把"CH0: TC1013 CH0 [S/N]"这种理论值塞进下拉框——
+        /// 直接抛异常强制走 GetCurrentChannelMappings，保证 TOSUN 下拉框 100% 反映 TSCAN server 真实映射。
+        /// </summary>
         protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
         {
             // TOSUN 不再用"理论值"填充下拉框：通道列表只反映 TSCAN server 当前真实存在的映射。
-            // 保留 override 是为了不让 HardwareServiceBase.GetAvailableChannels 兜底路径
-            // 误复活"CH0: TC1013 CH0 [S/N]"这种假数据——直接抛异常，强制走 GetCurrentChannelMappings。
             throw new NotSupportedException(
                 "TOSUN 通道列表应通过 GetCurrentChannelMappings() 读取 TSCAN server 真实映射，" +
                 "不要走 ProbeAvailableChannels 兜底。");
@@ -569,6 +589,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// </summary>
         public IReadOnlyList<CanChannelInfo> GetCurrentChannelMappings()
         {
+            ThrowIfDisposed();
             if (!_libraryAvailable) { return Array.Empty<CanChannelInfo>(); }
             var result = new List<CanChannelInfo>();
             try
@@ -588,6 +609,27 @@ namespace ToolKitHMI.Services.Can.Hardware
                     OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount);
                 }
                 catch { /* 枚举失败时退回到只校验 FHWDeviceName */ }
+
+                // ★【性能优化】S/N 反查缓存：一次性遍历所有硬件设备，按"设备名 → S/N"构建字典。
+                // 避免在 for 循环内每个 channel 都重新调 enumerate + get_hw_info。
+                // 设备名匹配用 OrdinalIgnoreCase（TSMaster 返回的设备名大小写不稳定）。
+                var serialByDevName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    for (int hwIdx = 0; hwIdx < hwCount; hwIdx++)
+                    {
+                        var info = new TLIBHWInfo();
+                        if (OfficialTsMasterApi.tsapp_get_hw_info_by_index(hwIdx, ref info) == 0)
+                        {
+                            var hwDevName = DecodeFixedAnsi(info.FDeviceName, 32);
+                            if (!string.IsNullOrEmpty(hwDevName) && !serialByDevName.ContainsKey(hwDevName))
+                            {
+                                serialByDevName[hwDevName] = DecodeFixedAnsi(info.FSerialString, 64);
+                            }
+                        }
+                    }
+                }
+                catch { /* 拿不到 S/N 不影响映射 */ }
 
                 for (int i = 0; i < MaxAppChannels; i++)
                 {
@@ -637,29 +679,9 @@ namespace ToolKitHMI.Services.Can.Hardware
                     if (hwCount > 0 && (mapping.FHWIndex < 0 || mapping.FHWIndex >= hwCount))
                     { continue; } // FHWIndex 越界 → 同上
 
-                    // 反查 S/N（仅用于显示名）
-                    // 遍历所有硬件设备，按设备名称匹配，避免 FHWIndex 映射偏差导致串号错误
-                    string serial = "";
-                    try
-                    {
-                        int hwCountForSerial = 0;
-                        OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCountForSerial);
-                        for (int hwIdx2 = 0; hwIdx2 < hwCountForSerial; hwIdx2++)
-                        {
-                            var info = new TLIBHWInfo();
-                            if (OfficialTsMasterApi.tsapp_get_hw_info_by_index(hwIdx2, ref info) == 0)
-                            {
-                                var hwDevName = DecodeFixedAnsi(info.FDeviceName, 32);
-                                if (!string.IsNullOrEmpty(hwDevName)
-                                    && string.Equals(hwDevName, devName, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    serial = DecodeFixedAnsi(info.FSerialString, 64);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    catch { /* 拿不到 S/N 不影响映射 */ }
+                    // 反查 S/N（仅用于显示名）：从循环外构建的 serialByDevName 字典按设备名 O(1) 查询。
+                    // 旧实现在循环内每次都调 enumerate + get_hw_info_by_index，N 个通道会 N 次全量遍历硬件。
+                    string serial = serialByDevName.TryGetValue(devName, out var s) ? s : "";
 
                     // 构造显示名：{chTypeName}通道{appChIdx} → {devName} 通道{hwChIdx} [{serial}]
                     string chName = $"{chTypeName}通道{appChIdx} → {devName} 通道{hwChIdx}"
@@ -707,6 +729,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// </summary>
         public void UpdateChannelList(IReadOnlyList<CanChannelInfo> channels)
         {
+            ThrowIfDisposed();
             if (channels == null) { return; }
             _cachedChannels = channels;
             CachedChannelCount = channels.Count;
@@ -723,6 +746,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// </summary>
         public RefreshTosunMappingsResult RefreshChannelMappingsFromServer()
         {
+            ThrowIfDisposed();
             try
             {
                 var realMappings = GetCurrentChannelMappings();
@@ -875,6 +899,11 @@ namespace ToolKitHMI.Services.Can.Hardware
             }, ct);
         }
 
+        /// <summary>
+        /// 断开指定通道并清理 ChannelCtx。
+        /// 仅当最后一个通道断开时才调用 <c>tsapp_disconnect</c>，避免影响其他活跃通道。
+        /// 断开后 ctx 从 <c>_channels</c> 移除，Cts Cancel 并 Dispose。
+        /// </summary>
         protected override async Task DisconnectHardwareAsync(int channel, CancellationToken ct)
         {
             await Task.Run(() =>
@@ -895,11 +924,18 @@ namespace ToolKitHMI.Services.Can.Hardware
             }, ct);
         }
 
+        /// <summary>
+        /// 查询通道是否已连接。基于本地 <c>_channels</c> 状态，不调用底层 API。
+        /// </summary>
         protected override Task<bool> IsChannelConnected(int channel)
         {
             lock (_chLock) return Task.FromResult(_channels.TryGetValue(channel, out var c) && c.IsOpen);
         }
 
+        /// <summary>
+        /// 启动指定通道的接收。根据 <see cref="UseReceiveCallback"/> 分派到 callback 或 FIFO 子方法。
+        /// 通道未注册时直接返回。
+        /// </summary>
         protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
         {
             ChannelCtx? ctx;
@@ -914,11 +950,17 @@ namespace ToolKitHMI.Services.Can.Hardware
         }
 
         // ---- Callback 模式 ----
+        /// <summary>
+        /// 启动回调接收。全局回调仅注册一次（tsapp_register_event_canfd 是进程级的，重复注册会覆盖）。
+        ///
+        /// <b>线程安全说明</b>：此处对 <c>_callbackRegistered</c> 的检查-设置依赖上层
+        /// <c>HardwareServiceBase._connectLock</c> 串行化所有连接/断开操作，不会并发进入此方法。
+        /// 若未来取消上层串行化，需改为双检锁（lock + Volatile.Read）保护。
+        /// </summary>
         private void StartCallbackReceive(int channel, ChannelCtx ctx)
         {
             ctx.IsReceiving = true;
 
-            // 全局回调仅注册一次（tsapp_register_event_canfd 是进程级的，重复注册会覆盖）
             if (!_callbackRegistered)
             {
                 _rxCallback = (IntPtr _, ref TLIBCANFD fm) =>
@@ -996,6 +1038,11 @@ namespace ToolKitHMI.Services.Can.Hardware
         }
 
         // ---- FIFO 模式 ----
+        /// <summary>
+        /// 【预留扩展点，当前未启用】FIFO 模式接收：用 <c>tsfifo_receive_canfd_msgs_list</c> 轮询。
+        /// 启动一个后台 Task，循环读取 FIFO 中的报文，连续错误超过 <see cref="MaxReceiveErrors"/> 次时退出。
+        /// 通过 LinkedCts 同时响应外部取消和通道级取消。
+        /// </summary>
         private void StartFifoReceive(int channel, ChannelCtx ctx, CancellationToken externalCt)
         {
             ctx.IsReceiving = true;
@@ -1091,6 +1138,11 @@ namespace ToolKitHMI.Services.Can.Hardware
             _    => dlc
         };
 
+        /// <summary>
+        /// 停止指定通道的接收，但不关闭通道（通道仍可发送）。
+        /// Callback 模式下仅设 <c>IsReceiving=false</c>（回调仍触发但静默丢弃该通道帧）；
+        /// FIFO 模式下额外 Cancel Cts 并清空 ReceiveTask。
+        /// </summary>
         protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
         {
             lock (_chLock)
@@ -1109,6 +1161,12 @@ namespace ToolKitHMI.Services.Can.Hardware
             return Task.CompletedTask;
         }
 
+        /// <summary>
+        /// 发送单帧 CAN/CAN FD 报文。
+        /// 统一通过 <c>tsapp_transmit_canfd_async</c> 发送：经典 CAN 帧设 <c>FIsFD=false / FIsBRS=false</c>，
+        /// FDLC 按经典 CAN 规则（0-8），避免 <c>tsapp_transmit_can_async</c> 在 FD 通道上行为不一致。
+        /// FData 固定 64 字节（TLIBCANFD.FData 声明 SizeConst=64），不足补零。
+        /// </summary>
         protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage msg, CancellationToken ct)
         {
             ChannelCtx? ctx;
@@ -1230,6 +1288,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// <returns></returns>
         public Task<bool> OpenTMasterWindowAsync()
         {
+            ThrowIfDisposed();
             if (!_libraryAvailable)
             {
                 _log?.Warn("[TOSUN] TSMaster 库不可用，无法打开 TSMaster 窗口（请确认已安装 TSMaster）");
@@ -1244,7 +1303,12 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// <returns></returns>
         public Task<bool> OpenHardwareConfigAsync()
         {
-            if (!_libraryAvailable) return Task.FromResult(false);
+            ThrowIfDisposed();
+            if (!_libraryAvailable)
+            {
+                _log?.Warn("[TOSUN] TSMaster 库不可用，无法打开硬件配置窗口");
+                return Task.FromResult(false);
+            }
             return RunGui(() => OfficialTsMasterApi.tsapp_show_hardware_configuration_window() == 0);
         }
 
@@ -1254,20 +1318,31 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// <returns></returns>
         public Task<bool> OpenChannelMappingAsync()
         {
-            if (!_libraryAvailable) return Task.FromResult(false);
+            ThrowIfDisposed();
+            if (!_libraryAvailable)
+            {
+                _log?.Warn("[TOSUN] TSMaster 库不可用，无法打开通道映射窗口");
+                return Task.FromResult(false);
+            }
             return RunGui(() => OfficialTsMasterApi.tsapp_show_channel_mapping_window() == 0);
         }
 
+        /// <summary>
+        /// 包裹 TSMaster GUI 弹窗调用。
+        /// 底层 <c>tsapp_show_*</c> 是同步阻塞调用，用 <see cref="Task.Run"/> 切到线程池，
+        /// 并加 <see cref="GuiOpenTimeoutMs"/> 超时兜底防止调用方被永久阻塞（如 TSMaster 弹模态框等待用户操作）。
+        /// </summary>
         private static async Task<bool> RunGui(Func<bool> fn)
         {
             try
             {
                 var t = Task.Run(fn);
-                return await Task.WhenAny(t, Task.Delay(3000)) == t && await t;
+                return await Task.WhenAny(t, Task.Delay(GuiOpenTimeoutMs)) == t && await t;
             }
-            catch (TypeInitializationException ex)
+            catch (TypeInitializationException)
             {
-                // cctor 失败时的最后一道防线，通常不会到达这里（已在 ProbeApiAvailable 拦截）
+                // cctor 失败时的最后一道防线，通常不会到达这里（已在 ProbeApiAvailable 拦截）。
+                // 此处为 static 方法无法访问实例 _log，仅返回 false；调用方已通过 _libraryAvailable 判断日志输出。
                 return false;
             }
             catch
@@ -1276,6 +1351,10 @@ namespace ToolKitHMI.Services.Can.Hardware
             }
         }
 
+        /// <summary>
+        /// 清理所有资源：取消所有通道接收、注销回调、断开硬件、卸载 TSMaster 库引用计数。
+        /// 调用基类 Dispose 释放 <c>MessageSubject</c> 与 <c>_connectLock</c>。
+        /// </summary>
         public override void Dispose()
         {
             lock (_chLock)

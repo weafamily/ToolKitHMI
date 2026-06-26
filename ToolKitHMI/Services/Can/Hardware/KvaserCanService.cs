@@ -199,7 +199,11 @@ namespace ToolKitHMI.Services.Can.Hardware
                     if (completed == timeout)
                         _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
                 }
-                catch { }
+                catch (OperationCanceledException) { /* 取消是正常流程 */ }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[Kvaser] 通道 {channel} 等待接收任务结束时异常: {ex.Message}");
+                }
             }
 
             // 4. 关闭通道句柄

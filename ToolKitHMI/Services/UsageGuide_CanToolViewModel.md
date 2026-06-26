@@ -26,27 +26,28 @@ protected override void RegisterTypes(IContainerRegistry containerRegistry)
 
 ### 1.2 ViewModel 构造函数注入
 
+> **注意**：实际实现仅注入 `ILogService` 与 `ICanServiceManager`，**不依赖 `CanServiceFactory`**。
+> `CanServiceManager` 内部已持有工厂实例并封装了硬件切换逻辑，ViewModel 无需直接访问工厂。
+
 ```csharp
 public class CanToolViewModel : BindableBase, INavigationAware, IDestructible
 {
     private readonly ILogService _log;
-    private readonly CanServiceManager _canManager;
-    private readonly CanServiceFactory _factory;
-    private IDisposable? _periodicTimer;
-    private CancellationTokenSource? _receiveCts;
+    private readonly ICanServiceManager _canManager;
 
     public CanToolViewModel(
         ILogService log,
-        CanServiceManager canManager,
-        CanServiceFactory factory)
+        ICanServiceManager canManager)
     {
-        _log = log;
-        _canManager = canManager;
-        _factory = factory;
+        _log = log ?? throw new ArgumentNullException(nameof(log));
+        _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
         // ...
     }
 }
 ```
+
+> **DI 注册**：`CanServiceFactory` 已由 `CanServiceManager` 内部持有，仅需注册 `CanServiceManager`（Singleton）。
+> ViewModel 注册为非持久化实例（每次导航重新创建）。
 
 ---
 
@@ -210,51 +211,158 @@ private async void ToggleBus()
 
 ---
 
-## 五、报文接收 → 观察者模式
+## 五、报文接收 → 观察者模式 + 批量刷新
 
-实现 `ICanMessageObserver` 接收硬件消息推送：
+> **重要**：观察者回调在硬件接收线程触发，**绝对不要**在回调中直接 `Dispatcher.Invoke` 逐条添加到 UI 集合——
+> 高频报文（5000+ 帧/秒）会导致 UI 严重卡顿。正确做法是采用**生产者-消费者 + 批量刷新**模式：
+> 接收线程仅入队 `ConcurrentQueue`，UI 线程的 `DispatcherTimer` 每 50ms 批量出队合并后一次性添加。
 
 ```csharp
 private ICanMessageObserver? _observer;
+private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
+private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
+private readonly object _mergeLock = new();
+private DispatcherTimer? _batchTimer;
+private const int BatchIntervalMs = 50;
+private const int MaxMessages = 10000;
+private int _isFlushing;  // 0=空闲, 1=刷新中
 
 private void AttachMessageObserver()
 {
-    // 复用已注册的观察者
     if (_observer != null) return;
 
     _observer = ObserverExtensions.CreateMessageObserver(
-        id: $"CanTool_{GetHashCode()}",
-        onMessageReceived: (sender, msg) =>
-        {
-            // 回调在接收线程，需调度到 UI 线程
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                // 转换为 UI 模型
-                var model = new CanMessageModel
-                {
-                    // 映射字段...
-                };
-                Messages.Add(model);
-
-                // 维护列表上限（防内存溢出）
-                while (Messages.Count > 10000)
-                    Messages.RemoveAt(0);
-            });
-        },
-        onChannelStatus: (sender, status) =>
-        {
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                if (status.State == ChannelConnectionState.Faulted)
-                {
-                    _log.Error($"[CAN] 通道 {status.ChannelNumber} 故障: {status.ErrorMessage}");
-                    IsBusOn = false;
-                }
-            });
-        });
+        id: $"CanTool_{GetHashCode():X8}",
+        onMessageReceived: OnMessageReceived,
+        onChannelStatus: OnChannelStatusChanged);
 
     _canManager.AttachObserver(_observer);
+
+    // 启动批量刷新定时器（UI 线程，Background 优先级）
+    _batchTimer = new DispatcherTimer(DispatcherPriority.Background)
+    {
+        Interval = TimeSpan.FromMilliseconds(BatchIntervalMs)
+    };
+    _batchTimer.Tick += (_, _) => FlushMessages();
+    _batchTimer.Start();
 }
+
+/// <summary>观察者回调（接收线程）— 仅入队，不做任何 UI 操作</summary>
+private void OnMessageReceived(object sender, CanMessage message)
+{
+    try
+    {
+        if (_messageView?.Filter != null && !PassFilter(message)) return;
+        var model = MapToViewModel(message);
+        model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
+        _messageQueue.Enqueue(model);
+        Interlocked.Increment(ref _totalMessageCount);
+    }
+    catch (Exception ex)
+    {
+        // 单条消息处理失败不应中断整个观察者链
+        Debug.WriteLine($"[CAN] OnMessageReceived 处理失败: {ex.Message}");
+    }
+}
+
+/// <summary>批量刷新到 UI（UI 线程，每 50ms 触发一次）</summary>
+private void FlushMessages()
+{
+    if (_messageQueue.IsEmpty || Interlocked.Exchange(ref _isFlushing, 1) != 0)
+        return;
+
+    // 1. 快速出队所有待处理消息（UI 线程，μs 级）
+    var batch = new List<CanMessageModel>(_messageQueue.Count);
+    while (_messageQueue.TryDequeue(out var model))
+        batch.Add(model);
+
+    // 2. 合并去重在后台线程执行，UI 线程不阻塞
+    Task.Run(() =>
+    {
+        try
+        {
+            var toAdd = new List<CanMessageModel>();
+
+            foreach (var model in batch)
+            {
+                lock (_mergeLock)
+                {
+                    // 已存在相同 MergeKey → 更新计数与最新数据
+                    if (_mergeDict.TryGetValue(model.MergeKey, out var existing))
+                    {
+                        existing.Count++;
+                        existing.RawData = model.RawData;
+                        existing.Timestamp = model.Timestamp;
+                        existing.Length = model.Length;
+                        existing.LastUpdated = DateTime.Now;
+                    }
+                    // 新 MergeKey → 加入字典并标记为待添加
+                    else
+                    {
+                        model.Count = 1;
+                        model.LastUpdated = DateTime.Now;
+                        _mergeDict[model.MergeKey] = model;
+                        toAdd.Add(model);
+                    }
+                }
+            }
+
+            // 3. 仅最后的 AddRange 操作调度到 UI 线程（低优先级）
+            if (toAdd.Count > 0 && Application.Current != null
+                && !Application.Current.Dispatcher.HasShutdownStarted)
+            {
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    // 批量添加，仅触发一次 CollectionChanged 通知
+                    Messages.AddRange(toAdd);
+
+                    // 维护上限（同步移除字典中的对应项，避免内存泄漏）
+                    while (Messages.Count > MaxMessages)
+                    {
+                        lock (_mergeLock)
+                        {
+                            if (Messages[0].MergeKey != null)
+                                _mergeDict.TryRemove(Messages[0].MergeKey, out _);
+                        }
+                        Messages.RemoveAt(0);
+                    }
+                }, DispatcherPriority.Background);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[CAN] FlushMessages 合并失败: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isFlushing, 0);
+        }
+    });
+}
+```
+
+**关键设计点**：
+
+| 设计点 | 说明 |
+|---|---|
+| `ConcurrentQueue` 入队 | 无锁、纳秒级，接收线程零阻塞 |
+| `DispatcherTimer` 50ms 批量 | 20 FPS 刷新，平衡流畅度与 CPU 占用 |
+| `Interlocked.Exchange` 防重入 | 避免上一轮未完成时重复执行 |
+| `AddRange` 批量添加 | 仅触发一次 `CollectionChanged`，避免 N 次通知 |
+| 合并去重 | 相同 `MergeKey`（通道+ID+方向）只保留一条，计数累加 |
+| `try/catch` 隔离 | 单条消息异常不影响观察者链 |
+
+**反模式（禁止使用）**：
+
+```csharp
+// ❌ 禁止：逐条 Dispatcher.Invoke — 高频报文会卡死 UI
+onMessageReceived: (sender, msg) =>
+{
+    Application.Current.Dispatcher.Invoke(() => Messages.Add(model));
+};
+
+// ❌ 禁止：回调中直接操作 ObservableCollection — 跨线程异常
+onMessageReceived: (sender, msg) => Messages.Add(model);
 ```
 
 ---
@@ -321,33 +429,68 @@ private static byte[] ParseHexData(string? text)
 
 ## 七、页面生命周期（资源清理）
 
+> **重要**：`Destroy` 由 Prism 在 UI 线程同步调用。`DisconnectChannelAsync` 是异步方法，
+> **绝对不要**直接 `.GetAwaiter().GetResult()` 同步等待——当异步方法内部需要切换回 UI 线程时会**死锁**。
+> 正确做法是用 `Task.Run` 卸载到线程池后再同步等待。
+
 ```csharp
 public void Destroy()
 {
-    // 1. 关闭总线
-    if (IsBusOn)
+    _log.Warn($"[{nameof(CanToolViewModel)}] Destroy — ViewModel 被销毁");
+
+    try
     {
-        var ch = _canManager.GetConnectedChannel();
-        if (ch >= 0)
-            _canManager.DisconnectChannelAsync(ch).GetAwaiter().GetResult();
-        IsBusOn = false;
+        // 1. 停止周期发送
+        StopPeriodic();
+
+        // 2. 关闭总线（用 Task.Run 卸载到线程池，避免 UI 线程 sync-over-async 死锁）
+        if (IsBusOn)
+        {
+            try
+            {
+                var ch = _canManager.GetConnectedChannel();
+                if (ch >= 0)
+                    // ✅ 正确：Task.Run 卸载后同步等待
+                    Task.Run(async () => await _canManager.DisconnectChannelAsync(ch))
+                        .GetAwaiter().GetResult();
+
+                // ❌ 禁止：UI 线程直接同步等待异步方法 — 会死锁
+                // _canManager.DisconnectChannelAsync(ch).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"[CAN] 断开连接异常: {ex.Message}");
+            }
+            IsBusOn = false;
+        }
+
+        // 3. 注销观察者（停止批量刷新定时器 + 注销 CAN 观察者）
+        DetachMessageObserver();
+
+        // 4. 停止速率统计
+        StopRateCounter();
+    }
+    catch (Exception ex)
+    {
+        _log.Error($"[{nameof(CanToolViewModel)}] Destroy 异常: {ex.Message}");
     }
 
-    // 2. 停止周期定时器
-    _periodicTimer?.Dispose();
-
-    // 3. 注销观察者
-    if (_observer != null)
-    {
-        _canManager.DetachObserver(_observer);
-        _observer = null;
-    }
-
-    // 4. 清空列表
-    Messages.Clear();
-    _log.Warn($"[{nameof(CanToolViewModel)}] Destroy — 资源已释放");
+    // 5. 清空报文列表（批量清空，避免逐条通知）
+    Messages.ClearItemsBatch();
 }
 ```
+
+**sync-over-async 死锁原理**：
+
+```
+UI 线程调用 Destroy()
+  → 同步等待 DisconnectChannelAsync()
+    → 异步方法内部 await 某操作， continu­ation 需要回到 UI 线程
+      → UI 线程正被 Destroy 阻塞，无法执行 continuation
+        → 死锁
+```
+
+`Task.Run` 将异步方法卸载到线程池执行，continuation 在线程池线程完成，不依赖 UI 线程，从而避免死锁。
 
 ---
 
@@ -355,16 +498,69 @@ public void Destroy()
 
 ### 8.1 线程安全
 - 所有 `CanServiceManager` 方法都是线程安全的
-- 观察者回调可能来自后台线程，**必须** `Dispatcher.Invoke` 访问 UI 集合
+- 观察者回调来自后台接收线程，**禁止**直接访问 `ObservableCollection`，必须通过批量刷新机制（见 8.4）调度到 UI 线程
 - `CanChannelConfig` 是不可变类型，可安全跨线程使用
 
 ### 8.2 异常处理
 - 所有硬件操作都可能抛出 `CanServiceException`，携带 `ErrorCode` 和 `HardwareType`
 - 观察者中的异常被 `CanMessageSubject` 隔离，不影响其他观察者
 - 建议在 `ToggleBus` / `SendMessage` 中 catch 并记录日志
+- 观察者回调内必须 `try/catch`，单条消息处理失败不应中断观察者链
 
 ### 8.3 边界条件
-- 切换硬件前自动断开旧连接
+- 切换硬件前自动断开旧连接（`CanServiceManager.SwitchHardwareAsync` 内部处理）
 - 列表超过 10000 条自动裁剪（防内存溢出）
 - 通道号 0-31 边界由 `CanChannelConfig` 构造函数保证
 - 数据长度 1-64 字节由 `CanMessage` 构造函数保证
+
+### 8.4 批量刷新机制（高频报文必备）
+
+CAN 总线在高负载下可达 5000+ 帧/秒，若每帧都通过 `Dispatcher.Invoke` 添加到 UI 集合，会导致：
+
+| 问题 | 原因 |
+|---|---|
+| UI 卡顿 | 每帧一次 `Dispatcher.Invoke` = 5000 次/秒跨线程调度 |
+| 输入延迟 | UI 线程被 CollectionChanged 通知淹没，无法响应用户输入 |
+| 内存膨胀 | 每条消息一个 `CanMessageModel` 对象，GC 压力大 |
+
+**正确模式**：生产者-消费者 + 批量刷新（三阶段流水线）
+
+```
+接收线程              UI 线程（50ms Timer）       后台线程（Task.Run）
+   │                       │                          │
+   ├─ OnMessageReceived    ├─ FlushMessages           ├─ 合并去重
+   │   └─ ConcurrentQueue  │   ├─ 批量出队（μs 级）    │   ├─ _mergeDict 查询
+   │      .Enqueue(model)  │   └─ Task.Run 派发 ───→  │   ├─ 已存在 → Count++
+   │                       │                          │   └─ 新项 → toAdd.Add
+   │                       │   ←── Dispatcher.Invoke ─┤
+   │                       │   ├─ Messages.AddRange    │
+   │                       │   └─ 维护 MaxMessages     │
+   └─ 零阻塞                └─ 20 FPS 刷新              └─ UI 线程不阻塞
+```
+
+三阶段流水线让 UI 线程仅负责"出队（μs 级）+ AddRange（一次通知）"，合并去重的重活交给后台线程。
+
+**关键参数**：
+
+| 参数 | 推荐值 | 说明 |
+|---|---|---|
+| `BatchIntervalMs` | 50ms | 20 FPS 刷新，平衡流畅度与 CPU |
+| `MaxMessages` | 10000 | 防内存溢出，超出时移除最旧消息 |
+| `StaleTimeoutMs` | 60000 | 60 秒未更新的报文标记为过期 |
+
+**合并去重策略**：
+
+相同 `MergeKey`（通道 + CAN ID + 方向）的报文只保留一条，`Count` 字段累加。这样 5000 帧/秒的相同 ID 报文在 UI 上只显示一行，避免列表爆炸。
+
+**反模式汇总**（禁止使用）：
+
+```csharp
+// ❌ 逐条 Dispatcher.Invoke — 高频报文卡死 UI
+Application.Current.Dispatcher.Invoke(() => Messages.Add(model));
+
+// ❌ 回调中直接操作 ObservableCollection — 跨线程异常
+Messages.Add(model);
+
+// ❌ 在 Destroy 中直接 .GetAwaiter().GetResult() — sync-over-async 死锁
+_canManager.DisconnectChannelAsync(ch).GetAwaiter().GetResult();
+```

@@ -43,15 +43,14 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<TosunCanService>();
             containerRegistry.RegisterSingleton<KvaserCanService>();
 
-            // 注册 CAN 服务工厂，注入 IServiceProvider，用于内部通过容器解析注入的服务
-            containerRegistry.RegisterSingleton<CanServiceFactory>(sp =>
+            // 注册 CAN 服务工厂（通过接口注册，避免依赖具体类）
+            containerRegistry.RegisterSingleton<ICanServiceFactory>(sp =>
             {
                 var factory = new CanServiceFactory(sp);
                 factory.Register<TosunCanService>(CanHardwareType.TOSUN);
                 factory.Register<KvaserCanService>(CanHardwareType.KVASER);
                 return factory;
             });
-            containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => sp.Resolve<CanServiceFactory>());
 
             // CAN 服务管理器，注入工厂
             containerRegistry.RegisterSingleton<ICanServiceManager, CanServiceManager>();
