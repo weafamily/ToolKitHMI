@@ -12,7 +12,6 @@ using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
-using ToolKitHMI.Services.Can.Manager;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Interfaces;
 
@@ -34,13 +33,12 @@ namespace ToolKitHMI.ViewModels
         #region 构造函数
 
         public LinToolViewModel(ILogService log, ICanServiceManager canManager,
-            IUdsProtocolStack? udsStack = null, IUdsConfigService? configService = null)
+            IUdsProtocolStack udsStack, IUdsConfigService configService)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
-            _udsStack = udsStack;
-            _configService = configService ?? new UdsConfigService(System.IO.Path.Combine(
-                AppDomain.CurrentDomain.BaseDirectory, "Configs", "UdsServiceConfig.json"));
+            _udsStack = udsStack ?? throw new ArgumentNullException(nameof(udsStack));
+            _configService = configService ?? throw new ArgumentNullException(nameof(configService));
 
             // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
             _canManager.AttachObserver(this);
@@ -66,7 +64,6 @@ namespace ToolKitHMI.ViewModels
             };
 
             InitializeCommands();
-            InitializeCollections();
             SubscribeToEvents();
 
             // 默认选中 0x10 诊断会话控制
@@ -77,15 +74,15 @@ namespace ToolKitHMI.ViewModels
 
         private void InitializeCommands()
         {
-            SendUdsCommand = new DelegateCommand(async () => await SendUdsRequestAsync(), () => !IsSending);
+            SendUdsCommand = new DelegateCommand(async () => await SendUdsRequestAsync(), () => !IsSending && IsCanConnected)
+                .ObservesProperty(() => IsSending)
+                .ObservesProperty(() => IsCanConnected);
             LoadConfigCommand = new DelegateCommand(() => LoadConfiguration());
             SaveConfigCommand = new DelegateCommand(() => SaveConfiguration());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
             CycleTesterPresentCommand = new DelegateCommand(async () => await ToggleTesterPresentAsync());
-            CommitCustomDidCommand = new DelegateCommand(() => CommitCustomDid());
+            CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
         }
-
-        private void InitializeCollections() { }
 
         /// <summary>
         /// 修复 P0：订阅协议栈事件，实时获取诊断日志、会话状态变更、错误事件。
@@ -107,7 +104,7 @@ namespace ToolKitHMI.ViewModels
 
         private void OnSessionChanged(object? sender, UdsSessionInfo info)
         {
-            _log.Info($"[UDS] 会话变更: {info.CurrentSession} 安全等级={info.SecurityLevel}");
+            _log.Info($"[UDS] 会话变更: {info.CurrentSessionDisplay} 安全等级={info.SecurityLevelDisplay}");
             Application.Current?.Dispatcher.Invoke(() =>
                 SessionInfo = info);
         }
@@ -200,6 +197,7 @@ namespace ToolKitHMI.ViewModels
         {
             var txId = ParseHexToUInt(RequestCanId);
             var rxId = ParseHexToUInt(ResponseCanId);
+            var funcId = ParseHexToUInt(FunctionCanId);
             var channel = _canManager.GetConnectedChannel();
             if (channel < 0)
             {
@@ -208,10 +206,10 @@ namespace ToolKitHMI.ViewModels
             }
 
             var opened = await _udsStack.OpenAsync(channel, txId, rxId,
-                useCanFd: false, bitRateSwitch: false);
+                useCanFd: false, bitRateSwitch: false, functionCanId: funcId);
             if (opened)
             {
-                _log.Info($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X}");
+                _log.Info($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{funcId:X}");
             }
             return opened;
         }
@@ -279,20 +277,11 @@ namespace ToolKitHMI.ViewModels
         }
         public ObservableCollection<UdsServiceDescriptor> ServiceDescriptors { get; }
 
-        /// <summary>当前选中服务是否为 0x22（通过 DID 读取数据）</summary>
-        public bool IsService22 => _selectedService?.Sid == 0x22;
-
-        /// <summary>当前选中服务是否需要 DID 选择器（0x22 / 0x2E / 0x2F / 0x31）</summary>
-        public bool IsServiceNeedsDid => _selectedService?.NeedsDataIdentifier == true;
-
         /// <summary>当前选中服务是否需要安全算法选择（0x27）</summary>
         public bool IsServiceNeedsSecurityAccess => _selectedService?.NeedsSecurityAccess == true;
 
         /// <summary>当前选中服务是否需要内存地址输入（0x23）</summary>
         public bool IsServiceNeedsMemoryAddress => _selectedService?.NeedsMemoryAddress == true;
-
-        /// <summary>当前选中服务是否需要数据负载输入（0x2E / 0x2F / 0x31）</summary>
-        public bool IsServiceNeedsDataPayload => _selectedService?.NeedsDataPayload == true;
 
         /// <summary>当前选中服务对应的 UDS 请求数据格式提示</summary>
         public string RequestFormatHint => _selectedService?.Sid switch
@@ -339,7 +328,7 @@ namespace ToolKitHMI.ViewModels
             {
                 if (SetProperty(ref _selectedDidPreset, value))
                 {
-                    // 仅在用户选中新预设时清空自定义输入，设为 null 时不清（由 CommitCustomDid 控制）
+                    // 仅在用户选中新预设时清空自定义输入，设为 null 时不清
                     if (value != null)
                     {
                         _isDidInternalUpdate = true;
@@ -418,18 +407,6 @@ namespace ToolKitHMI.ViewModels
         {
             get => _isDidDropDownOpen;
             set => SetProperty(ref _isDidDropDownOpen, value);
-        }
-
-        /// <summary>
-        /// 回车提交自定义 DID：将 CustomDidInput 同步到 CustomDid，清除预设选择，关闭下拉面板
-        /// </summary>
-        private void CommitCustomDid()
-        {
-            if (string.IsNullOrWhiteSpace(CustomDidInput))
-                return;
-
-            CustomDid = CustomDidInput;
-            IsDidDropDownOpen = false;
         }
 
         private string _memoryAddress = string.Empty;
@@ -514,21 +491,58 @@ namespace ToolKitHMI.ViewModels
             return bytes;
         }
 
-        /// <summary>当前选中服务是否为 0x23（按地址读内存）</summary>
-        public bool IsService23 => _selectedService?.Sid == 0x23;
-
         private string _requestCanId = "0x7E4";//0x725, 0x7E4
         public string RequestCanId
         {
             get => _requestCanId;
-            set => SetProperty(ref _requestCanId, value);
+            set
+            {
+                if (SetProperty(ref _requestCanId, value))
+                    UpdateStackAddressesIfOpen();
+            }
         }
 
         private string _responseCanId = "0x7EC";//0x7A5, 0x7EC
         public string ResponseCanId
         {
             get => _responseCanId;
-            set => SetProperty(ref _responseCanId, value);
+            set
+            {
+                if (SetProperty(ref _responseCanId, value))
+                    UpdateStackAddressesIfOpen();
+            }
+        }
+
+        private string _functionCanId = "0x7DF";
+        public string FunctionCanId
+        {
+            get => _functionCanId;
+            set
+            {
+                if (SetProperty(ref _functionCanId, value))
+                    UpdateStackAddressesIfOpen();
+            }
+        }
+
+        /// <summary>
+        /// 协议栈已打开时，CAN ID 修改后热更新协议栈内部地址，使新 ID 即时生效。
+        /// 不重置会话、不中断 TesterPresent、不重注册 CAN 观察者。
+        /// 协议栈未打开时不执行任何操作（等待 CAN 连接时通过 OpenAsync 使用新 ID）。
+        /// </summary>
+        private void UpdateStackAddressesIfOpen()
+        {
+            if (_udsStack?.IsOpen != true) return;
+            try
+            {
+                var txId = ParseHexToUInt(RequestCanId);
+                var rxId = ParseHexToUInt(ResponseCanId);
+                var funcId = ParseHexToUInt(FunctionCanId);
+                _udsStack.UpdateAddresses(txId, rxId, funcId);
+            }
+            catch (Exception ex)
+            {
+                _log?.Error($"[UDS] 热更新 CAN ID 失败: {ex.Message}");
+            }
         }
 
         private string _dataPayload = string.Empty;
@@ -652,12 +666,8 @@ namespace ToolKitHMI.ViewModels
             DataPayload = string.Empty;
             UpdateRequestPreview();
 
-            RaisePropertyChanged(nameof(IsService22));
-            RaisePropertyChanged(nameof(IsServiceNeedsDid));
-            RaisePropertyChanged(nameof(IsService23));
             RaisePropertyChanged(nameof(IsServiceNeedsSecurityAccess));
             RaisePropertyChanged(nameof(IsServiceNeedsMemoryAddress));
-            RaisePropertyChanged(nameof(IsServiceNeedsDataPayload));
             RaisePropertyChanged(nameof(RequestFormatHint));
         }
 
@@ -871,6 +881,31 @@ namespace ToolKitHMI.ViewModels
         };
 
         #endregion
+
+        /// <summary>
+        /// 提交自定义 DID 输入框的文本到 CustomDid 属性。
+        /// 由 ComboBox 下拉弹层中自定义 DID 输入框的回车键触发。
+        /// 提交后 DidDisplayText 同步更新，ComboBox 显示区即时显示自定义 DID。
+        /// </summary>
+        private void CommitCustomDid()
+        {
+            var input = CustomDidInput?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(input))
+            {
+                // 空输入清空自定义 DID，回到预设选择模式
+                CustomDid = string.Empty;
+            }
+            else
+            {
+                // 规范化十六进制格式（去除 0x 前缀后重新拼接，确保显示一致）
+                var hex = input.Replace("0x", "").Replace("0X", "");
+                if (hex.Length == 3) hex = "0" + hex; // 补齐为 4 位
+                CustomDid = hex.Length > 0 ? $"0x{hex.ToUpper()}" : string.Empty;
+            }
+
+            // 提交后关闭下拉弹层
+            IsDidDropDownOpen = false;
+        }
 
         private void PopulateDidPresets(byte sid)
         {
@@ -1100,6 +1135,15 @@ namespace ToolKitHMI.ViewModels
             else
                 _log.Warn("[UDS] 配置文件加载失败，已使用默认配置");
 
+            // 从配置加载 CAN ID（Request/Response/Function）
+            var conn = _configService.CurrentConfig.Connection;
+            _requestCanId = conn.RequestCanId;
+            _responseCanId = conn.ResponseCanId;
+            _functionCanId = conn.FunctionCanId;
+            RaisePropertyChanged(nameof(RequestCanId));
+            RaisePropertyChanged(nameof(ResponseCanId));
+            RaisePropertyChanged(nameof(FunctionCanId));
+
             if (_selectedService?.NeedsDataIdentifier == true)
                 PopulateDidPresets(_selectedService.Sid);
         }
@@ -1119,6 +1163,11 @@ namespace ToolKitHMI.ViewModels
         private void SyncServiceToConfig()
         {
             if (_selectedService == null) return;
+
+            // 同步 CAN ID 到配置
+            _configService.CurrentConfig.Connection.RequestCanId = RequestCanId;
+            _configService.CurrentConfig.Connection.ResponseCanId = ResponseCanId;
+            _configService.CurrentConfig.Connection.FunctionCanId = FunctionCanId;
 
             var svc = _configService.CurrentConfig.Services
                 .FirstOrDefault(s => s.Sid == $"0x{_selectedService.Sid:X2}");
@@ -1143,7 +1192,12 @@ namespace ToolKitHMI.ViewModels
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
             _log.Info($"[{nameof(LinToolViewModel)}] 页面激活");
-            LoadConfiguration();
+            // 协议栈开启时保留当前 CAN ID 不加载配置（避免覆盖用户当次会话修改）；
+            // 协议栈关闭时从配置重新加载 Request/Response/FunctionCanId
+            if (_udsStack?.IsOpen != true)
+            {
+                LoadConfiguration();
+            }
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;

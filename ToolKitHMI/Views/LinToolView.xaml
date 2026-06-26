@@ -364,13 +364,13 @@
                             VerticalAlignment="Center" Margin="4,0,0,0">
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="诊断会话: " Foreground="{StaticResource UdsTextSecondary}" />
-                        <Run Text="{Binding SessionInfo.CurrentSession, FallbackValue='未激活'}"
+                        <Run Text="{Binding SessionInfo.CurrentSessionDisplay, Mode=OneWay, FallbackValue='未激活'}"
                              Foreground="{StaticResource UdsGreen}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="安全等级: " Foreground="{StaticResource UdsTextSecondary}" />
-                        <Run Text="{Binding SessionInfo.SecurityLevel, FallbackValue='未解锁'}"
+                        <Run Text="{Binding SessionInfo.SecurityLevelDisplay, Mode=OneWay, FallbackValue='未解锁'}"
                              Foreground="{StaticResource UdsOrange}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
@@ -547,16 +547,22 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Margin="0,0,4,0">
                                         <TextBox Text="{Binding RequestCanId, UpdateSourceTrigger=PropertyChanged}"
                                                  Style="{StaticResource MaterialCanIdTextBoxStyle}"
                                                  toolkit:WatermarkHelper.Watermark="Request CAN ID" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                    <StackPanel Grid.Column="1" Margin="4,0,4,0">
                                         <TextBox Text="{Binding ResponseCanId, UpdateSourceTrigger=PropertyChanged}"
                                                  Style="{StaticResource MaterialCanIdTextBoxStyle}"
                                                  toolkit:WatermarkHelper.Watermark="Response CAN ID" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                        <TextBox Text="{Binding FunctionCanId, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource MaterialCanIdTextBoxStyle}"
+                                                 toolkit:WatermarkHelper.Watermark="Function CAN ID" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>

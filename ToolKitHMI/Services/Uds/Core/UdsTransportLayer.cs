@@ -48,6 +48,17 @@ namespace ToolKitHMI.Services.Uds.Core
             _channel = -1;
         }
 
+        /// <summary>
+        /// 热更新收发 CAN ID — 仅更新字段，不重置会话、不重注册观察者、不中断进行中的请求。
+        /// 下一帧发送/接收自动使用新 ID。用于运行时修改 RequestCanId/ResponseCanId。
+        /// </summary>
+        public void UpdateIds(uint txId, uint rxId)
+        {
+            ThrowIfNotOpen();
+            _txId = txId;
+            _rxId = rxId;
+        }
+
         public async Task<byte[]> SendAndWaitAsync(byte[] data, int timeoutMs, CancellationToken ct = default)
         {
             ThrowIfNotOpen();

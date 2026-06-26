@@ -28,8 +28,15 @@ namespace ToolKitHMI.Services.Uds.Interfaces
     {
         #region 生命周期
 
-        Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default);
+        Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false, uint functionCanId = 0x7DF, CancellationToken ct = default);
         Task CloseAsync(CancellationToken ct = default);
+
+        /// <summary>
+        /// 热更新协议栈 CAN ID（物理寻址收发 + 功能寻址）。
+        /// 仅更新内部 ID 字段，不重置会话、不中断 TesterPresent、不重注册 CAN 观察者。
+        /// 未打开时不执行任何操作。
+        /// </summary>
+        void UpdateAddresses(uint txId, uint rxId, uint functionCanId);
         bool IsOpen { get; }
 
         #endregion

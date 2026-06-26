@@ -6,6 +6,9 @@ namespace ToolKitHMI.Services.Uds
     /// <summary>JSON 诊断服务配置根对象</summary>
     public class UdsServiceRootConfig
     {
+        [JsonPropertyName("Connection")]
+        public UdsConnectionConfig Connection { get; set; } = new();
+
         [JsonPropertyName("Services")]
         public List<UdsServiceConfig> Services { get; set; } = new();
 
@@ -20,6 +23,22 @@ namespace ToolKitHMI.Services.Uds
 
         [JsonPropertyName("Description")]
         public string Description { get; set; } = "UDS 诊断服务配置";
+    }
+
+    /// <summary>UDS 连接配置（CAN ID）</summary>
+    public class UdsConnectionConfig
+    {
+        /// <summary>物理寻址请求 CAN ID（Tester → ECU）</summary>
+        [JsonPropertyName("RequestCanId")]
+        public string RequestCanId { get; set; } = "0x7E4";
+
+        /// <summary>物理寻址响应 CAN ID（ECU → Tester）</summary>
+        [JsonPropertyName("ResponseCanId")]
+        public string ResponseCanId { get; set; } = "0x7EC";
+
+        /// <summary>功能寻址 CAN ID（默认 0x7DF，用于 TesterPresent 广播）</summary>
+        [JsonPropertyName("FunctionCanId")]
+        public string FunctionCanId { get; set; } = "0x7DF";
     }
 
     /// <summary>单个 UDS 服务配置节点</summary>

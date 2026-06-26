@@ -106,7 +106,6 @@ namespace ToolKitHMI.ViewModels
                     && SelectedCanBaudrate != null
                     && (!CanfdSupported || SelectedCanfdBaudrate != null)
                     && !IsConnecting);
-            ClearMessagesCommand = new DelegateCommand(ClearMessages);
             ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync(), () => IsBusOn);
             ApplyFilterCommand = new DelegateCommand(ApplyFilter);
             IncreaseChannelCommand = new DelegateCommand(IncreaseChannel);
@@ -415,9 +414,6 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>切换总线状态（开启/关闭）</summary>
         public ICommand ToggleBusCommand { get; }
-
-        /// <summary>清空报文列表</summary>
-        public ICommand ClearMessagesCommand { get; }
 
         /// <summary>应用筛选</summary>
         public ICommand ApplyFilterCommand { get; }
@@ -973,22 +969,6 @@ namespace ToolKitHMI.ViewModels
         #endregion
 
         #region 命令实现
-
-        private void ClearMessages()
-        {
-            var count = Messages.Count;
-            // 批量清空，仅触发一次 Reset 通知
-            Messages.ClearItemsBatch();
-            lock (_mergeLock)
-            {
-                _mergeDict.Clear();
-            }
-            while (_messageQueue.TryDequeue(out _)) { }
-            Interlocked.Exchange(ref _totalMessageCount, 0);
-            FilterCount = 0;
-            MessageRate = 0;
-            _log.Info($"[CAN] 清空报文列表，共 {count} 条");
-        }
 
         private async Task SendMessageAsync()
         {

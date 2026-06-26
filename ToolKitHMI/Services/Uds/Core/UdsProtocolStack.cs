@@ -61,6 +61,7 @@ namespace ToolKitHMI.Services.Uds.Core
         private readonly Action<SessionType, bool, byte> _onStateChanged;
         private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步
         private bool _disposed;
+        private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
 
         // ============================================================
         //   属性
@@ -116,13 +117,16 @@ namespace ToolKitHMI.Services.Uds.Core
         // ============================================================
 
         public async Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId,
-            bool useCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
+            bool useCanFd = false, bool bitRateSwitch = false,
+            uint functionCanId = 0x7DF, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
             // 修复 P3：验证 CAN ID 范围
             if (txId > 0x1FFFFFFF || rxId > 0x1FFFFFFF)
                 throw new ArgumentException($"CAN ID 超出有效范围 (29位): TX=0x{txId:X} RX=0x{rxId:X}");
+            if (functionCanId > 0x1FFFFFFF)
+                throw new ArgumentException($"功能寻址 CAN ID 超出有效范围 (29位): 0x{functionCanId:X}");
             if (channelIndex < 0)
                 throw new ArgumentException($"通道索引无效: {channelIndex}");
 
@@ -131,11 +135,12 @@ namespace ToolKitHMI.Services.Uds.Core
                 _canAdapter.Open(channelIndex, txId, rxId, useCanFd, bitRateSwitch);
                 _transport.Open(channelIndex, txId, rxId, useCanFd);
                 _frameBuilder.SetTargetAddress(txId, rxId);
+                _functionalCanId = functionCanId;
                 IsOpen = true;
                 _sessionState.Reset();
                 _sessionState.SetEcuAddress($"0x{txId:X}");
                 SessionChanged?.Invoke(this, SessionInfo);
-                Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X}" +
+                Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}" +
                                  (useCanFd ? $" FD BRS={bitRateSwitch}" : ""));
                 return true;
             }
@@ -155,6 +160,28 @@ namespace ToolKitHMI.Services.Uds.Core
             IsOpen = false;
             SessionChanged?.Invoke(this, SessionInfo);
             Debug.WriteLine("[UDS Stack] 已关闭");
+        }
+
+        /// <summary>
+        /// 热更新协议栈 CAN ID（物理寻址收发 + 功能寻址）。
+        /// 仅更新内部 ID 字段，不重置会话、不中断 TesterPresent、不重注册 CAN 观察者。
+        /// 下一帧发送/接收自动使用新 ID。用于运行时修改 RequestCanId/ResponseCanId/FunctionCanId。
+        /// </summary>
+        /// <remarks>未打开时不执行任何操作（等待 OpenAsync 时使用新 ID）。</remarks>
+        public void UpdateAddresses(uint txId, uint rxId, uint functionCanId)
+        {
+            ThrowIfDisposed();
+            if (!IsOpen) return;
+
+            if (txId > 0x1FFFFFFF || rxId > 0x1FFFFFFF || functionCanId > 0x1FFFFFFF)
+                throw new ArgumentException(
+                    $"CAN ID 超出有效范围 (29位): TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
+
+            _transport.UpdateIds(txId, rxId);
+            _frameBuilder.SetTargetAddress(txId, rxId);
+            _functionalCanId = functionCanId;
+            _sessionState.SetEcuAddress($"0x{txId:X}");
+            Debug.WriteLine($"[UDS Stack] 地址已热更新 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
         }
 
         // ============================================================
@@ -381,6 +408,15 @@ namespace ToolKitHMI.Services.Uds.Core
                     (result.NrcCode.HasValue ? $" NRC=0x{result.NrcCode:X2}" : ""));
 
                 // -----------------------------------------------
+                // Phase 5.1: 会话状态同步 — 0x10 正响应后更新状态机
+                //   (UI 直接发起的 0x10 请求经 ExecuteAsync 路径，需在此同步状态)
+                // -----------------------------------------------
+                if (result.Success && sid == 0x10 && subFunction.HasValue)
+                {
+                    _sessionState.TransitionTo((SessionType)subFunction.Value);
+                }
+
+                // -----------------------------------------------
                 // Phase 6: 观察者模式 — 发布事件 + 记录日志
                 // -----------------------------------------------
                 if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
@@ -476,22 +512,21 @@ namespace ToolKitHMI.Services.Uds.Core
         }
 
         /// <summary>
-        /// TesterPresent 循环 — 使用功能寻址 (0x7DF) 发送 0x3E 0x80（抑制正响应），
+        /// TesterPresent 循环 — 使用功能寻址 (默认 0x7DF，可由 OpenAsync 配置) 发送 0x3E 0x80（抑制正响应），
         /// 避免与用户诊断请求竞争响应接收队列。
         /// ISO 14229-1: 0x3E 的 SuppressPositiveResponse 位 (bit 7) 置 1 时 ECU 不回复。
-        /// 功能寻址 0x7DF 广播到总线上所有 ECU，维持所有 ECU 的会话在线。
+        /// 功能寻址广播到总线上所有 ECU，维持所有 ECU 的会话在线。
         /// </summary>
         private async Task TesterPresentLoopAsync(TimeSpan interval, CancellationToken ct)
         {
-            const uint FunctionalAddressId = 0x7DF;
             while (!ct.IsCancellationRequested)
             {
                 try
                 {
                     // 构建功能寻址 TesterPresent 请求: 3E 80 (子功能 0x00 | 0x80 抑制正响应)
                     var requestData = new byte[] { 0x3E, 0x80 };
-                    // 使用功能寻址 0x7DF 发送，不注册接收器，避免与诊断请求竞争 _rxId 队列
-                    await _transport.SendFramesWithoutWaitAsync(FunctionalAddressId, requestData, ct);
+                    // 使用配置的功能寻址 CAN ID 发送，不注册接收器，避免与诊断请求竞争 _rxId 队列
+                    await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
                     _sessionState.Touch();
                 }
                 catch (OperationCanceledException) { break; }

@@ -97,6 +97,12 @@ namespace ToolKitHMI.Services.Uds
                 Version = "1.0",
                 LastModified = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                 Description = "UDS 诊断服务默认配置",
+                Connection = new UdsConnectionConfig
+                {
+                    RequestCanId = "0x7E4",
+                    ResponseCanId = "0x7EC",
+                    FunctionCanId = "0x7DF"
+                },
                 Services = new List<UdsServiceConfig>
                 {
                     new() { Sid = "0x10", DisplayName = "诊断会话控制" },

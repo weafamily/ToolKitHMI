@@ -551,3 +551,106 @@ protected override void RegisterTypes(IContainerRegistry containerRegistry)
 | 高风险 | 0 | 无 |
 | 中风险 | 0 | 无 |
 | 低风险 | 5 | 见 2.3、3.3、4.2 节 |
+
+---
+
+## 八、二轮深度分析（2026-06-24 复审）
+
+> 本节为对前述分析的补充，聚焦于运行期实际行为、DI 配置细节、并发语义与死代码层面。
+
+### 8.1 DI 注册层面的问题
+
+#### 8.1.1 [中] `CanServiceManager` 构造函数依赖具体类 `CanServiceFactory`
+
+**现象**：`CanServiceManager` 的构造函数签名为 `CanServiceManager(CanServiceFactory factory, ILogService? log = null)`，依赖的是**具体类**而非 `ICanServiceFactory` 接口。
+
+**影响**：
+- 违反依赖倒置原则，Manager 与 Factory 实现耦合
+- 单元测试时无法用 Mock 工厂替换（虽然 Factory 行为简单，但破坏可测试性）
+- App.xaml.cs 同时注册了 `CanServiceFactory`（具体类）和 `ICanServiceFactory`（接口），存在双重注册
+
+**建议**：将构造函数改为依赖 `ICanServiceFactory`，删除具体类的单独注册。
+
+```csharp
+// 修改前
+public CanServiceManager(CanServiceFactory factory, ILogService? log = null)
+
+// 修改后
+public CanServiceManager(ICanServiceFactory factory, ILogService? log = null)
+```
+
+App.xaml.cs 中删除 `RegisterSingleton<CanServiceFactory>(...)` 这一行，只保留接口注册。
+
+#### 8.1.2 [低] `CanServiceFactory` 持有 `IContainerProvider` 是"服务定位器反模式"
+
+**现象**：`CanServiceFactory` 构造时注入 `IContainerProvider`，在 `GetOrCreate` 时通过 `container.Resolve(type)` 创建硬件服务。
+
+**影响**：这是典型的服务定位器（Service Locator）反模式，依赖关系被隐藏在工厂内部，编译期无法验证。
+
+**评估**：对于"运行时根据枚举动态选择实现类型"的场景，服务定位器是合理的折中。当前实现已通过 `Register<TServiceImpl>` 在组合根显式注册类型映射，可接受。建议保留但在 XML 注释中明确说明这是有意为之。
+
+### 8.2 并发语义层面的问题
+
+#### 8.2.1 [中] 发送队列 `DropOldest` 策略无告警
+
+**现象**：`CanServiceManager._sendChannel` 配置为 `BoundedChannelFullMode.DropOldest`，当队列满 1000 时静默丢弃最旧的报文。
+
+**影响**：
+- 诊断场景下丢帧会导致 UDS 超时且无日志可查
+- `SendAsync` 返回 false，但调用方（ViewModel）未检查返回值
+
+**建议**：
+1. 在 `SendAsync` 返回 false 时输出 Warn 日志，包含被拒绝的报文 CAN ID
+2. 暴露 `PendingSendCount` 已经做了，建议 ViewModel 绑定并在 UI 显示积压告警
+3. 考虑改为 `BoundedChannelFullMode.Wait` + 配合 CancellationToken，避免静默丢帧
+
+#### 8.2.2 [低] `RunSendLoopAsync` 中 `_ = ProcessSendEntryAsync(entry)` 是 fire-and-forget
+
+**现象**：发送消费者循环中，`ProcessSendEntryAsync` 通过 `_ =` 丢弃 Task 引用，依赖内部 try/catch 设置 Tcs。
+
+**影响**：若 `ProcessSendEntryAsync` 抛出未捕获异常（如 `GetCurrentService` 抛 `ObjectDisposedException`），异常会被 TaskScheduler.UnobservedTaskException 吞掉。
+
+**评估**：当前 `ProcessSendEntryAsync` 内部已 try/catch，风险低。建议在 catch 块补充 `entry.Tcs.TrySetException(ex)` 兜底（已实现）。
+
+### 8.3 资源管理层面的问题
+
+#### 8.3.1 [中] `CanServiceManager` 构造函数中 `_factory.GetOrCreate(_currentType)` 可能抛异常导致对象部分构造
+
+**现象**：构造函数中 `_currentService = _factory.GetOrCreate(_currentType)`，若此时 Kvaser 驱动未安装，`GetOrCreate` 仍会返回实例（因为构造不抛异常），但如果将来某个硬件服务构造函数抛异常，会导致 Manager 构造失败，整个应用启动失败。
+
+**影响**：硬件不可用不应导致应用启动失败，应降级为"该硬件不可用"。
+
+**建议**：构造函数中包裹 try-catch，失败时记录日志并设置 `_currentService` 为 null，`IsAvailable` 返回 false。
+
+#### 8.3.2 [低] `CanServiceManager.Dispose` 释放 `_factory`
+
+**现象**：Manager 的 Dispose 调用 `_factory.Dispose()`，会释放所有已缓存的硬件服务。
+
+**影响**：Factory 注册为 Singleton，Manager 也注册为 Singleton，生命周期一致，无问题。但语义上 Manager 不应释放它不拥有的 Factory（Factory 可能被其他消费者使用）。
+
+**建议**：考虑让 Factory 由容器管理生命周期，Manager 不主动 Dispose Factory。
+
+### 8.4 死代码与冗余
+
+#### 8.4.1 [低] `ICanServiceFactory.GetOrCreate(string hardwareTypeName)` 未见调用
+
+**现象**：接口定义了按名称获取的重载，但全项目未见调用。
+
+**建议**：若不使用可移除，避免接口膨胀。
+
+#### 8.4.2 [低] `ICanServiceFactory.CreateNew` 未见调用
+
+**现象**：工厂类有 `CreateNew` 方法用于创建非缓存实例，但全项目未见调用。
+
+**建议**：保留作为扩展点，或在 XML 注释中标注"预留 API"。
+
+### 8.5 优化建议汇总（二轮）
+
+| 优先级 | 问题 | 位置 | 建议动作 |
+|--------|------|------|---------|
+| 中 | Manager 构造函数依赖具体类 Factory | CanServiceManager.cs:73 | 改为 `ICanServiceFactory` |
+| 中 | 发送队列 DropOldest 无告警 | CanServiceManager.cs:78 | 补充 Warn 日志 + UI 积压告警 |
+| 中 | Manager 构造中 GetOrCreate 可能抛异常 | CanServiceManager.cs:81 | try-catch 降级 |
+| 低 | Factory 持有 IContainerProvider（服务定位器） | CanServiceFactory.cs:36 | 保留，注释说明 |
+| 低 | Manager Dispose 释放 Factory | CanServiceManager.cs:447 | 评估是否应由容器管理 |
+| 低 | `GetOrCreate(string)` / `CreateNew` 死代码 | CanServiceFactory.cs | 移除或标注预留 |

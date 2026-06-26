@@ -32,9 +32,17 @@ namespace ToolKitHMI.Services.Uds.Core
         public UdsSessionInfo Snapshot => new()
         {
             EcuAddress = EcuAddress,
-            CurrentSession = CurrentSession.ToString(),
-            SecurityLevel = IsAuthenticated ? $"Level {SecurityLevel}" : "未解锁",
+            CurrentSession = CurrentSession,
+            SecurityLevel = IsAuthenticated ? ToUnlockState(SecurityLevel) : SecurityUnlockState.Locked,
             LastActivity = LastActivity
+        };
+
+        private static SecurityUnlockState ToUnlockState(byte level) => level switch
+        {
+            1 => SecurityUnlockState.Level1,
+            3 => SecurityUnlockState.Level3,
+            5 => SecurityUnlockState.Level5,
+            _ => SecurityUnlockState.Locked
         };
 
         public event Action<SessionType, bool, byte>? StateChanged;
@@ -51,6 +59,11 @@ namespace ToolKitHMI.Services.Uds.Core
 
         public bool TransitionTo(SessionType target)
         {
+            SessionType newSession;
+            bool newAuth;
+            byte newLevel;
+            bool changed;
+
             lock (_lock)
             {
                 if (_currentSession == target) return true;
@@ -60,9 +73,18 @@ namespace ToolKitHMI.Services.Uds.Core
                 _securityLevel = 0;
                 _currentSession = target;
                 _lastActivity = DateTime.UtcNow;
-                StateChanged?.Invoke(_currentSession, _isAuthenticated, _securityLevel);
-                return true;
+                newSession = _currentSession;
+                newAuth = _isAuthenticated;
+                newLevel = _securityLevel;
+                changed = true;
             }
+
+            // 事件触发移到 lock 外部，避免订阅者回调访问 Snapshot 时死锁
+            if (changed)
+            {
+                StateChanged?.Invoke(newSession, newAuth, newLevel);
+            }
+            return true;
         }
 
         public bool IsInSession(SessionType required) => CurrentSession == required;
@@ -71,12 +93,38 @@ namespace ToolKitHMI.Services.Uds.Core
 
         public void SetAuthenticated(byte level)
         {
-            lock (_lock) { _isAuthenticated = true; _securityLevel = level; }
+            SessionType newSession;
+            bool newAuth;
+            byte newLevel;
+
+            lock (_lock)
+            {
+                _isAuthenticated = true;
+                _securityLevel = level;
+                newSession = _currentSession;
+                newAuth = _isAuthenticated;
+                newLevel = _securityLevel;
+            }
+
+            StateChanged?.Invoke(newSession, newAuth, newLevel);
         }
 
         public void LockSecurity()
         {
-            lock (_lock) { _isAuthenticated = false; _securityLevel = 0; }
+            SessionType newSession;
+            bool newAuth;
+            byte newLevel;
+
+            lock (_lock)
+            {
+                _isAuthenticated = false;
+                _securityLevel = 0;
+                newSession = _currentSession;
+                newAuth = _isAuthenticated;
+                newLevel = _securityLevel;
+            }
+
+            StateChanged?.Invoke(newSession, newAuth, newLevel);
         }
 
         public bool CheckS3Timeout(TimeSpan s3Timeout)

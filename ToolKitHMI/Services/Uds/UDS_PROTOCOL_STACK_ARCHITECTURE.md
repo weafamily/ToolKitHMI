@@ -552,3 +552,152 @@ ParseResponse(byte[] response, UdsServiceContext context)
 | **会话安全** | 状态模式集中管理，行为随状态变化 |
 | **耦合度** | 适配器模式隔离 CAN 驱动，传输层与协议层解耦 |
 | **UI 完整性** | `LinToolViewModel` 完整支持 CAN 通道管理、事件订阅、DID/数据负载传递、TesterPresent 控制 |
+
+---
+
+## 十二、二轮深度分析（2026-06-24 复审）
+
+> 本节聚焦于模式落地真实性、死代码、DI 配置与运行期语义。
+
+### 12.1 设计模式"声明 vs 实际使用"差异
+
+#### 12.1.1 [高] `IsoTpFrameBuilder`（建造者模式）实际未被协议栈使用
+
+**现象**：`UdsProtocolStack` 构造时创建 `_frameBuilder = new IsoTpFrameBuilder()`，但 `UdsTransportLayer` 内部的 `SendSingleFrameAsync` / `SendMultiFrameAsync` **自行手工组帧**，未调用 Builder。
+
+**影响**：
+- 建造者模式形同虚设，存在两套组帧逻辑（Builder 一套、TransportLayer 一套）
+- 维护时改 Builder 不会影响实际行为，反之亦然，易产生不一致
+- 文档声称"集成 12 种设计模式"实际生效的少 1 种
+
+**建议**：二选一：
+- 方案 A：删除 `IsoTpFrameBuilder`（若 TransportLayer 手工组帧更直观）
+- 方案 B：让 `UdsTransportLayer` 依赖 `IsoTpFrameBuilder`，统一组帧入口
+
+推荐方案 A，因为 `UdsTransportLayer` 的组帧逻辑已与 ISO-TP 时序、CAN FD DLC 填充深度耦合，Builder 难以覆盖。
+
+#### 12.1.2 [高] 装饰器模式 `LoggingHandlerDecorator` 未接入工厂
+
+**现象**：`UdsServiceFactory.Create(sid)` 直接返回原始 Handler，未用 `LoggingHandlerDecorator` 包装。`UdsProtocolStack` 也未在调用 `factory.Create` 后包装装饰器。
+
+**影响**：日志装饰器代码完整但永不执行，属于死代码。
+
+**建议**：
+- 方案 A：在 `UdsServiceFactory.Create` 中默认包装 `LoggingHandlerDecorator`
+- 方案 B：删除 `UdsDecorators.cs` 整个文件
+
+推荐方案 A，装饰器对调试有价值，且当前 `Debug.WriteLine` 应替换为 `ILogService`。
+
+#### 12.1.3 [中] 命令模式 `IUdsCommand` / `UdsCommandHistory` 未在 ViewModel 使用
+
+**现象**：`UdsProtocolStack` 持有 `_commandHistory`，但 `ExecuteAsync` 未将请求入栈；`LinToolViewModel` 也未调用撤销 API。
+
+**影响**：命令模式与历史栈形同虚设，撤销/重做功能不可用。
+
+**建议**：若短期不实现撤销功能，应删除 `Command/` 目录避免误导；若要实现，需在 `ExecuteAsync` 成功后 `_commandHistory.Push(command)`，并在 ViewModel 暴露 `UndoCommand`。
+
+### 12.2 DI 配置层面的问题
+
+#### 12.2.1 [中] `IUdsProtocolStack` 注册为 Singleton 但持有 CAN 通道状态
+
+**现象**：`UdsProtocolStack` 注册为 Singleton，内部 `_transport` 持有 `_channel`、`_txId`、`_rxId` 等通道状态。`OpenAsync` 修改这些状态，`CloseAsync` 重置。
+
+**影响**：
+- 单例协议栈无法同时诊断多个 ECU（不同 CAN ID 对）
+- 若两个 ViewModel 同时调用 `OpenAsync` 配置不同通道，后调用者覆盖前者状态
+
+**评估**：当前项目只有 `LinToolViewModel` 使用 UDS，暂无冲突。但架构上 Singleton + 可变通道状态是隐患。
+
+**建议**：
+- 短期：在 `OpenAsync` 开头检查 `IsOpen`，若已打开且参数不同则抛异常或返回 false
+- 长期：改为 `Transient` 生命周期，每个 ViewModel 持有独立协议栈实例
+
+#### 12.2.2 [中] `ICanControllerAdapter` 注册为 Singleton，但 `Open/Close` 修改状态
+
+**现象**：同上，`CanControllerAdapter` 单例持有 `_channel`、`_txId`、`_isOpen` 等可变状态。
+
+**影响**：与 12.2.1 相同，多消费者场景下状态互相覆盖。
+
+**建议**：改为 `Transient`，由 `UdsProtocolStack`（也改 Transient）独占持有。
+
+#### 12.2.3 [低] `UdsProtocolStack` 构造函数中 `new` 多个内部组件，绕过 DI
+
+**现象**：
+```csharp
+_transport = new UdsTransportLayer(canAdapter, log);
+_sessionState = new UdsSessionStateMachine();
+_serviceFactory = serviceFactory ?? new UdsServiceFactory();
+_pipeline = new UdsRequestPipeline();
+_frameBuilder = new IsoTpFrameBuilder();
+_commandHistory = commandHistory ?? new UdsCommandHistory();
+_securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory());
+```
+
+**影响**：`UdsTransportLayer`、`UdsSessionStateMachine`、`UdsRequestPipeline`、`IsoTpFrameBuilder` 无法被 Mock，单元测试只能通过 `ICanControllerAdapter` 间接控制传输层行为。
+
+**评估**：这些组件行为稳定，不注入可接受。但 `_frameBuilder` 根本未使用（见 12.1.1），应删除。
+
+### 12.3 运行期语义问题
+
+#### 12.3.1 [高] `UdsTransportLayer.Open` 不调用 `_adapter.Open`
+
+**现象**：`UdsTransportLayer.Open` 仅设置自身的 `_channel`、`_txId` 等字段，不调用 `ICanControllerAdapter.Open`。`UdsProtocolStack.OpenAsync` 中需要单独调用 `_canAdapter.Open`。
+
+**影响**：
+- 职责分裂，调用方必须记得先 `adapter.Open` 再 `transport.Open`
+- 单元测试中若只调用 `transport.Open`，`SendAndWaitAsync` 会抛"适配器未打开"
+
+**建议**：让 `UdsTransportLayer.Open` 内部调用 `_adapter.Open`，统一入口。或在 `UdsProtocolStack.OpenAsync` 中明确顺序并加注释（当前已注释，但 TransportLayer.Open 仍可被独立误用）。
+
+#### 12.3.2 [中] `CanControllerAdapter.ReceiveAsync` 按 CAN ID 严格匹配
+
+**现象**：`OnMessageReceived` 中 `if (!_pendingQueues.TryGetValue(canId, out var queue))` 严格按 CAN ID 匹配等待队列。
+
+**影响**：
+- 若 ECU 响应 CAN ID 与请求的 RxId 不一致（如功能寻址 7DF 请求，ECU 用 7E8 响应），会收不到响应
+- 功能寻址模式下 `IsFunctionalAddressing=true` 发送 7DF，但接收仍按 `_rxId`（如 7E8）等待，需要 ECU 严格按规范响应
+
+**评估**：ISO 14229 规定功能寻址请求的响应必须用物理寻址 ID，当前设计正确。但 `_rxId` 必须在 `OpenAsync` 时正确配置为物理寻址 ID，否则失败。建议在文档和 UI 上明确提示。
+
+#### 12.3.3 [中] `UdsProtocolStack.ExecuteAsync` 的 Phase 0-3 自动会话切换隐含多次往返
+
+**现象**：`ExecuteAsync` 内部按 SID 自动判断需要的会话，依次执行：
+- Phase 0: 参数校验（pipeline）
+- Phase 1: 安全访问检查
+- Phase 2: 会话切换（若需要 Extended）
+- Phase 3: 安全访问解锁（若需要）
+- Phase 4: 实际请求
+
+**影响**：
+- 一次 `ExecuteAsync(0x2E)` 可能产生 4 次总线往返（10 03 → 27 01 → 27 02 → 2E ...）
+- 每次往返都有超时等待，总耗时显著增加
+- 调用方无法预知实际发送了多少帧
+
+**建议**：
+- 在 `UdsServiceResult` 中补充 `FramesSent` 计数和 `TotalElapsedMs`
+- UI 层显示"自动会话切换"提示，避免用户以为卡死
+
+### 12.4 死代码汇总
+
+| 文件/成员 | 状态 | 建议 |
+|-----------|------|------|
+| `Builder/IsoTpFrameBuilder.cs` | 未被使用 | 删除或接入 TransportLayer |
+| `Decorator/UdsDecorators.cs` | 未被接入工厂 | 接入工厂或删除 |
+| `Command/UdsRequestCommand.cs` + `UdsCommandHistory.cs` | 未被使用 | 实现撤销功能或删除 |
+| `UdsProtocolStack._frameBuilder` 字段 | 未被使用 | 删除 |
+| `UdsProtocolStack._commandHistory` 字段 | 未被使用 | 删除或实现撤销 |
+| `IUdsProtocolVariant` / `UdsProtocolVariantFactory` | 未见调用 | 评估是否预留 |
+
+### 12.5 优化建议汇总（二轮）
+
+| 优先级 | 问题 | 位置 | 建议动作 |
+|--------|------|------|---------|
+| 高 | IsoTpFrameBuilder 死代码 | Builder/ | 删除整个目录 |
+| 高 | Decorator 未接入 | Decorator/ + Factory | 接入工厂或删除 |
+| 高 | TransportLayer.Open 不调用 Adapter.Open | Core/UdsTransportLayer.cs:38 | 统一入口 |
+| 中 | 命令模式死代码 | Command/ | 实现撤销或删除 |
+| 中 | ProtocolStack/Adapter 单例+可变状态 | App.xaml.cs + Core | 改 Transient 或加锁 |
+| 中 | ExecuteAsync 隐含多往返无提示 | Core/UdsProtocolStack.cs | 补充 FramesSent 计数 |
+| 中 | ReceiveAsync 严格按 CAN ID 匹配 | Adapter/CanControllerAdapter.cs | 文档明确功能寻址限制 |
+| 低 | ProtocolStack 内部 new 组件绕过 DI | Core/UdsProtocolStack.cs | 评估是否注入 |
+| 低 | IUdsProtocolVariant 预留接口 | Factory/ | 标注预留或删除 |
