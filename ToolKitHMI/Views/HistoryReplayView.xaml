@@ -48,13 +48,13 @@
             </Setter>
         </Style>
 
-        <!-- 次按钮样式 -->
+        <!-- 次按钮样式（蓝色系，融入主界面） -->
         <Style x:Key="SecondaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#F5F5F5" />
-            <Setter Property="Foreground" Value="#424242" />
+            <Setter Property="Background" Value="#E3F2FD" />
+            <Setter Property="Foreground" Value="#1565C0" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Padding" Value="12,7" />
-            <Setter Property="BorderBrush" Value="#DDE0E8" />
+            <Setter Property="BorderBrush" Value="#90CAF9" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -70,7 +70,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#EEEEEE" />
+                                <Setter Property="Background" Value="#BBDEFB" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="#BDBDBD" />
@@ -191,29 +191,76 @@
 
     </UserControl.Resources>
 
-    <Grid Margin="16,12,16,12">
+    <Grid Margin="16,16,16,12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />   <!-- 标题栏 -->
-            <RowDefinition Height="Auto" />   <!-- 拖拽区 -->
+            <RowDefinition Height="Auto" />   <!-- 拖拽区 + 操作按钮 -->
             <RowDefinition Height="*" />      <!-- 解析结果 DataGrid -->
-            <RowDefinition Height="Auto" />   <!-- 操作按钮行 -->
-            <RowDefinition Height="200" />    <!-- 代码预览区 -->
-            <RowDefinition Height="Auto" />   <!-- 状态栏 -->
+            <RowDefinition Height="*" />      <!-- 代码预览区（占满剩余空间） -->
         </Grid.RowDefinitions>
 
-        <!-- ━━━━━━━━━━ Row 0：标题 ━━━━━━━━━━ -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
-            <TextBlock Text="头文件枚举解析器"
+        <!-- ━━━━━━━━━━ Row 0：标题 + 操作按钮 ━━━━━━━━━━ -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0"
+                       Text="头文件枚举类型解析"
                        FontSize="18"
                        FontWeight="Medium"
                        Foreground="#1A1A2E"
                        VerticalAlignment="Center" />
-            <TextBlock Text=".h → .c 代码生成工具"
+            <TextBlock Grid.Column="1"
+                       Text=".h → .c 代码生成工具"
                        FontSize="12"
                        Foreground="#757575"
                        VerticalAlignment="Center"
                        Margin="10,2,0,0" />
-        </StackPanel>
+            <!-- 居中操作按钮 -->
+            <StackPanel Grid.Column="2"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                <Button Content="解析枚举"
+                        Command="{Binding ParseCommand}"
+                        Style="{StaticResource PrimaryButton}"
+                        Margin="0,0,8,0" />
+
+                <Button Content="生成代码"
+                        Command="{Binding GenerateCommand}"
+                        Margin="0,0,8,0">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                            <Setter Property="Background" Value="#7B1FA2" />
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="#6A1B9A" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Background" Value="#BDBDBD" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+
+                <Button Content="保存 .c 文件"
+                        Command="{Binding SaveCommand}"
+                        Style="{StaticResource SuccessButton}"
+                        Margin="0,0,0,0" />
+            </StackPanel>
+            <TextBlock Grid.Column="3"
+                       Text="{Binding StatusText}"
+                       FontSize="11"
+                       Foreground="#616161"
+                       VerticalAlignment="Center"
+                       HorizontalAlignment="Right"
+                       Margin="12,0,0,0"
+                       TextTrimming="CharacterEllipsis" />
+        </Grid>
 
         <!-- ━━━━━━━━━━ Row 1：拖拽区 ━━━━━━━━━━ -->
         <Border Grid.Row="1"
@@ -584,42 +631,8 @@
             </Grid>
         </Border>
 
-        <!-- ━━━━━━━━━━ Row 3：操作按钮 ━━━━━━━━━━ -->
-        <StackPanel Grid.Row="3" Orientation="Horizontal"
-                    HorizontalAlignment="Left"
-                    Margin="0,0,0,10">
-
-            <Button Content="解析枚举"
-                    Command="{Binding ParseCommand}"
-                    Style="{StaticResource PrimaryButton}"
-                    Margin="0,0,10,0" />
-
-            <Button Content="生成代码"
-                    Command="{Binding GenerateCommand}"
-                    Margin="0,0,10,0">
-                <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-                        <Setter Property="Background" Value="#7B1FA2" />
-                        <Style.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#6A1B9A" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Background" Value="#BDBDBD" />
-                            </Trigger>
-                        </Style.Triggers>
-                    </Style>
-                </Button.Style>
-            </Button>
-
-            <Button Content="保存 .c 文件"
-                    Command="{Binding SaveCommand}"
-                    Style="{StaticResource SuccessButton}"
-                    Margin="0,0,10,0" />
-        </StackPanel>
-
         <!-- ━━━━━━━━━━ Row 4：代码预览 ━━━━━━━━━━ -->
-        <Border Grid.Row="4" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,10">
+        <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,0">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -652,17 +665,7 @@
             </Grid>
         </Border>
 
-        <!-- ━━━━━━━━━━ Row 5：状态栏 ━━━━━━━━━━ -->
-        <Border Grid.Row="5"
-                Background="#F5F5F5"
-                BorderBrush="#E0E0E0"
-                BorderThickness="0,1,0,0"
-                Padding="10,5">
-            <TextBlock Text="{Binding StatusText}"
-                       FontSize="11"
-                       Foreground="#616161"
-                       VerticalAlignment="Center" />
-        </Border>
+
 
     </Grid>
 </UserControl>
