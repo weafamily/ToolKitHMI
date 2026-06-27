@@ -6,6 +6,7 @@ namespace ToolKitHMI.Models
     public class EnumMemberModel : BindableBase
     {
         private bool _isSelected = true;
+        private string _codePreview = string.Empty;
 
         /// <summary>所属枚举类型名称</summary>
         public string EnumTypeName { get; set; } = string.Empty;
@@ -16,8 +17,18 @@ namespace ToolKitHMI.Models
         /// <summary>枚举成员的显式值（若有）</summary>
         public string? ExplicitValue { get; set; }
 
-        /// <summary>在所有成员中的全局索引（用于生成 array[index]）</summary>
+        /// <summary>
+        /// 成员分类：Input / Output / Legacy。
+        /// 决定该成员的代码生成模式（HWA_GetInput / HWA_GetOutputStatus / hwa_setoutput）。
+        /// GlobalIndex 在同一 Category 内独立计数，保证位打包各自独立。
+        /// </summary>
+        public string Category { get; set; } = "Legacy";
+
+        /// <summary>在该 Category 内的索引（用于位打包 byteIdx/bitIdx）</summary>
         public int GlobalIndex { get; set; }
+
+        /// <summary>UI 显示用序号（从 1 开始，与 GlobalIndex 0-based 对应）</summary>
+        public int DisplayIndex => GlobalIndex + 1;
 
         /// <summary>是否选中（勾选后才生成对应代码行）</summary>
         public bool IsSelected
@@ -26,7 +37,14 @@ namespace ToolKitHMI.Models
             set => SetProperty(ref _isSelected, value);
         }
 
-        /// <summary>生成的代码行预览</summary>
-        public string CodePreview => $"    hwa_setoutput({MemberName}, array[{GlobalIndex}]);";
+        /// <summary>
+        /// 生成的代码行预览。由 ViewModel 根据 FuncName/ArrayName 推送，
+        /// Model 自身不持有生成策略，保证 MVVM 中 ViewModel 主导业务逻辑。
+        /// </summary>
+        public string CodePreview
+        {
+            get => _codePreview;
+            set => SetProperty(ref _codePreview, value);
+        }
     }
 }

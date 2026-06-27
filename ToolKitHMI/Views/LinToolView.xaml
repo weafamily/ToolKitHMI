@@ -265,6 +265,22 @@
             </Setter>
         </Style>
 
+        <!-- ========== 诊断日志 DataGrid 行头样式（隐藏行头选择指示器，消除最左侧竖直小方格）========== -->
+        <Style x:Key="UdsLogRowHeaderStyle" TargetType="DataGridRowHeader">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Setter Property="Width" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridRowHeader">
+                        <Grid Width="0" Background="Transparent" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- ========== 诊断日志 DataGrid 行样式（浅蓝色系选中，与主界面 #1976D2 协调）========== -->
         <Style x:Key="UdsLogRowStyle" TargetType="DataGridRow">
             <Setter Property="Background" Value="Transparent" />
@@ -622,6 +638,8 @@
                                   RowBackground="{StaticResource UdsRowBg}"
                                   AlternatingRowBackground="{StaticResource UdsRowAltBg}"
                                   HeadersVisibility="Column"
+                                  RowHeaderWidth="0"
+                                  RowHeaderStyle="{StaticResource UdsLogRowHeaderStyle}"
                                   HorizontalScrollBarVisibility="Disabled"
                                   ColumnHeaderStyle="{StaticResource UdsDataGridHeaderStyle}"
                                   RowStyle="{StaticResource UdsLogRowStyle}"
