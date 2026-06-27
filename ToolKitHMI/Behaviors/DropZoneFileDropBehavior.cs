@@ -8,9 +8,9 @@ namespace ToolKitHMI.Behaviors
 {
     /// <summary>
     /// 拖拽区文件拖放行为：封装 DragOver + Drop 事件，
-    /// 将拖入的 .h 文件路径数组通过 Command 传递给 ViewModel。
+    /// 将拖入的 .h/.c 文件路径数组通过 Command 传递给 ViewModel。
     ///
-    /// 仅处理 .h 文件，其它类型文件 Effects 显示为 None。
+    /// 处理 .h 头文件和 .c 源文件，其它类型文件 Effects 显示为 None。
     /// 使用方式：
     /// <![CDATA[
     /// <Border AllowDrop="True">
@@ -23,7 +23,7 @@ namespace ToolKitHMI.Behaviors
     public class DropZoneFileDropBehavior : Behavior<UIElement>
     {
         /// <summary>
-        /// 拖放完成时执行的命令，参数为筛选后的 .h 文件路径数组（string[]）。
+        /// 拖放完成时执行的命令，参数为筛选后的 .h/.c 文件路径数组（string[]）。
         /// </summary>
         public static readonly DependencyProperty CommandProperty =
             DependencyProperty.Register(
@@ -54,29 +54,30 @@ namespace ToolKitHMI.Behaviors
             base.OnDetaching();
         }
 
-        private static string[]? GetHFiles(IDataObject data)
+        private static string[]? GetCFiles(IDataObject data)
         {
             if (!data.GetDataPresent(DataFormats.FileDrop)) return null;
             var files = (string[]?)data.GetData(DataFormats.FileDrop);
             return files?
-                .Where(f => f.EndsWith(".h", StringComparison.OrdinalIgnoreCase))
+                .Where(f => f.EndsWith(".h", StringComparison.OrdinalIgnoreCase)
+                         || f.EndsWith(".c", StringComparison.OrdinalIgnoreCase))
                 .ToArray();
         }
 
         private void OnDragOver(object sender, DragEventArgs e)
         {
-            bool hasH = GetHFiles(e.Data)?.Length > 0;
-            e.Effects = hasH ? DragDropEffects.Copy : DragDropEffects.None;
+            bool hasC = GetCFiles(e.Data)?.Length > 0;
+            e.Effects = hasC ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         }
 
         private void OnDrop(object sender, DragEventArgs e)
         {
-            var hFiles = GetHFiles(e.Data);
-            if (hFiles != null && hFiles.Length > 0
-                && Command != null && Command.CanExecute(hFiles))
+            var cFiles = GetCFiles(e.Data);
+            if (cFiles != null && cFiles.Length > 0
+                && Command != null && Command.CanExecute(cFiles))
             {
-                Command.Execute(hFiles);
+                Command.Execute(cFiles);
             }
             e.Handled = true;
         }

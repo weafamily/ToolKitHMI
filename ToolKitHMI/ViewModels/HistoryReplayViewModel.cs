@@ -47,6 +47,12 @@ namespace ToolKitHMI.ViewModels
         /// <summary>当前加载的所有 .h 文件路径（支持多文件拖拽）</summary>
         private readonly List<string> _loadedFiles = new();
 
+        /// <summary>当前加载的 .c 文件路径（用于解析输出配置结构体）</summary>
+        private readonly List<string> _loadedCFiles = new();
+
+        /// <summary>Output 成员名 → u8_outputType 映射（从 .c 文件 c_s_DOUT_CONFIG 数组解析）</summary>
+        private readonly Dictionary<string, string> _outputTypeMap = new();
+
         // ------------------------------------------------------------------ 构造
         public HistoryReplayViewModel(ILogService log)
         {
@@ -230,6 +236,9 @@ namespace ToolKitHMI.ViewModels
             var hFiles = filePaths
                 .Where(p => p.EndsWith(".h", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
                 .ToList();
+            var cFiles = filePaths
+                .Where(p => p.EndsWith(".c", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
+                .ToList();
 
             if (hFiles.Count == 0)
             {
@@ -239,15 +248,18 @@ namespace ToolKitHMI.ViewModels
 
             _loadedFiles.Clear();
             _loadedFiles.AddRange(hFiles);
+            _loadedCFiles.Clear();
+            _loadedCFiles.AddRange(cFiles);
 
             // LoadedFilePath 取第一个文件，用于保存对话框默认目录
             LoadedFilePath = hFiles[0];
             LoadedFileName = string.Join(", ", hFiles.Select(Path.GetFileName));
-            DropHintText = hFiles.Count == 1
-                ? Path.GetFileName(hFiles[0])
-                : $"已加载 {hFiles.Count} 个文件：{LoadedFileName}";
+            int totalLoaded = hFiles.Count + cFiles.Count;
+            DropHintText = totalLoaded == 1
+                ? (hFiles.Count == 1 ? Path.GetFileName(hFiles[0]) : Path.GetFileName(cFiles[0]))
+                : $"已加载 {hFiles.Count} 个 .h + {cFiles.Count} 个 .c 文件：{LoadedFileName}";
             HasFile = true;
-            StatusText = $"已加载 {hFiles.Count} 个文件  —  点击「解析枚举」开始";
+            StatusText = $"已加载 {totalLoaded} 个文件  —  点击「解析枚举」开始";
             GeneratedCode = string.Empty;
             EnumMembers.Clear();
             HasEnums = false;
@@ -298,8 +310,8 @@ namespace ToolKitHMI.ViewModels
         {
             var dlg = new OpenFileDialog
             {
-                Title = "选择 C 头文件（可多选）",
-                Filter = "C 头文件 (*.h)|*.h|所有文件 (*.*)|*.*",
+                Title = "选择 C 头/源文件（可多选）",
+                Filter = "C 文件 (*.h;*.c)|*.h;*.c|C 头文件 (*.h)|*.h|C 源文件 (*.c)|*.c|所有文件 (*.*)|*.*",
                 Multiselect = true
             };
             if (dlg.ShowDialog() == true)
@@ -324,6 +336,23 @@ namespace ToolKitHMI.ViewModels
             {
                 EnumMembers.Clear();
 
+                // 解析 .c 文件中 c_s_DOUT_CONFIG 数组，构建 Output 成员名 → u8_outputType 映射
+                // 用于判定 Output 成员是否为 PWM 类型（影响 OutputMonitor 生成格式）
+                _outputTypeMap.Clear();
+                foreach (var cPath in _loadedCFiles)
+                {
+                    try
+                    {
+                        var cSource = File.ReadAllText(cPath, Encoding.UTF8);
+                        ParseOutputConfigTypes(cSource);
+                        _log.Info($"[HeaderParser] 解析输出配置 {Path.GetFileName(cPath)} → {_outputTypeMap.Count} 项");
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warn($"[HeaderParser] 解析 .c 文件失败 {cPath}：{ex.Message}");
+                    }
+                }
+
                 // 每种 Category 独立计数 GlobalIndex（位打包/帧打包各自独立）
                 var counters = new Dictionary<string, int>
                 {
@@ -342,6 +371,17 @@ namespace ToolKitHMI.ViewModels
                     {
                         int startIndex = counters[category];
                         var members = ParseEnums(source, target, category, startIndex);
+
+                        // Output 成员：根据 .c 文件中 c_s_DOUT_CONFIG 的 u8_outputType 判定是否 PWM
+                        if (category == "Output")
+                        {
+                            foreach (var m in members)
+                            {
+                                if (_outputTypeMap.TryGetValue(m.MemberName, out var outType))
+                                    m.IsPwm = outType.Contains("PWM", StringComparison.OrdinalIgnoreCase);
+                            }
+                        }
+
                         counters[category] = startIndex + members.Count;
 
                         foreach (var m in members)
@@ -718,13 +758,13 @@ namespace ToolKitHMI.ViewModels
                     .ToList();
 
                 int alignWidth = byteMembers.Count > 0
-                    ? byteMembers.Max(m => $"{getter}({m.MemberName})".Length)
+                    ? byteMembers.Max(m => GetGetterExpr(m.MemberName, getter, m.IsPwm).Length)
                     : 0;
 
                 foreach (var m in byteMembers)
                 {
                     int bitIdx = m.GlobalIndex % 8;
-                    string line = BuildBitPackLine(m.MemberName, localByte, bitIdx, dataArray, getter, alignWidth);
+                    string line = BuildBitPackLine(m.MemberName, localByte, bitIdx, dataArray, getter, alignWidth, m.IsPwm);
                     sb.AppendLine(m.IsSelected ? line : "//" + line);
                 }
             }
@@ -848,15 +888,23 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 生成单个位打包成员行（带 &lt;&lt; 对齐）。
         /// 格式：    s_au8_inputData0[byteIdx] |=  HWA_GetInput(MEMBER)          &lt;&lt; bitIdx;
-        /// alignWidth 为 getter(MemberName) 部分的目标宽度，用 PadRight 填充使同字节块内 &lt;&lt; 对齐。
+        /// alignWidth 为 getter 表达式部分的目标宽度，用 PadRight 填充使同字节块内 &lt;&lt; 对齐。
+        /// isPwm=true（仅 Output 类别）时生成三元格式 ((HWA_GetOutputStatus(MEMBER)>0)?1:0)。
         /// </summary>
         private static string BuildBitPackLine(string memberName, int byteIdx, int bitIdx,
-            string dataArray, string getter, int alignWidth)
+            string dataArray, string getter, int alignWidth, bool isPwm = false)
         {
-            string getterExpr = $"{getter}({memberName})";
+            string getterExpr = GetGetterExpr(memberName, getter, isPwm);
             string padded = getterExpr.PadRight(alignWidth);
             return $"    {dataArray}[{byteIdx}] |=  {padded} << {bitIdx};";
         }
+
+        /// <summary>
+        /// 构建 getter 表达式。
+        /// 非 PWM：getter(MemberName)；PWM（仅 Output）：((getter(MemberName)>0)?1:0)。
+        /// </summary>
+        private static string GetGetterExpr(string memberName, string getter, bool isPwm)
+            => isPwm ? $"(({getter}({memberName})>0)?1:0)" : $"{getter}({memberName})";
 
         /// <summary>
         /// 解析完成后重新生成每个成员的 CodePreview，保证 UI 预览与最终生成代码一致。
@@ -917,7 +965,7 @@ namespace ToolKitHMI.ViewModels
                 {
                     var blockMembers = byteBlock.OrderBy(m => m.GlobalIndex).ToList();
                     int alignWidth = blockMembers.Count > 0
-                        ? blockMembers.Max(m => $"{getter}({m.MemberName})".Length)
+                        ? blockMembers.Max(m => GetGetterExpr(m.MemberName, getter, m.IsPwm).Length)
                         : 0;
 
                     foreach (var m in blockMembers)
@@ -942,7 +990,7 @@ namespace ToolKitHMI.ViewModels
                             dispByte = absByte % 8;
                         }
 
-                        m.CodePreview = BuildBitPackLine(m.MemberName, dispByte, bitIdx, dataArray, getter, alignWidth);
+                        m.CodePreview = BuildBitPackLine(m.MemberName, dispByte, bitIdx, dataArray, getter, alignWidth, m.IsPwm);
                     }
                 }
             }
@@ -1068,6 +1116,36 @@ namespace ToolKitHMI.ViewModels
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// 解析 .c 文件中 c_s_DOUT_CONFIG 数组，提取每个 Output 成员的 u8_outputType。
+        /// 数组结构：{memberName, u8_outputType, ...}，提取第 1、2 字段构建映射。
+        /// 用于判定 Output 成员是否为 PWM 类型（u8_outputType 含 "PWM" → IsPwm=true）。
+        /// </summary>
+        private void ParseOutputConfigTypes(string source)
+        {
+            // 定位 c_s_DOUT_CONFIG[...] = { ... } 数组内容
+            int startIdx = source.IndexOf("c_s_DOUT_CONFIG", StringComparison.Ordinal);
+            if (startIdx < 0) return;
+            int braceStart = source.IndexOf('{', startIdx);
+            if (braceStart < 0) return;
+            int braceEnd = source.IndexOf("};", braceStart, StringComparison.Ordinal);
+            if (braceEnd < 0) return;
+            string arrayContent = source.Substring(braceStart, braceEnd - braceStart);
+
+            // 匹配每个 {MEMBER, TYPE, ...} 条目的前两个字段（C 标识符）
+            var entryRegex = new Regex(
+                @"\{\s*([A-Za-z_][A-Za-z_0-9]*)\s*,\s*([A-Za-z_][A-Za-z_0-9]*)\s*,",
+                RegexOptions.Compiled);
+
+            foreach (Match m in entryRegex.Matches(arrayContent))
+            {
+                string member = m.Groups[1].Value;
+                string outType = m.Groups[2].Value;
+                if (!_outputTypeMap.ContainsKey(member))
+                    _outputTypeMap[member] = outType;
+            }
         }
 
         private static readonly HashSet<string> _cKeywords = new(StringComparer.Ordinal)

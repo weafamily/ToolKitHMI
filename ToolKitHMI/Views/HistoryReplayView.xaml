@@ -245,7 +245,7 @@
                            Foreground="#1565C0"
                            TextAlignment="Center"
                            HorizontalAlignment="Center" />
-                <TextBlock Text="支持拖拽多个 .h 头文件  |  或点击此处浏览选择"
+                <TextBlock Text="支持拖拽多个 .h 头文件 / .c 源文件  |  或点击此处浏览选择"
                            FontSize="11"
                            Foreground="#90A4AE"
                            TextAlignment="Center"
@@ -495,21 +495,42 @@
                             </DataGridTextColumn.ElementStyle>
                         </DataGridTextColumn>
 
-                        <!-- 枚举值（无显式赋值显示 —） -->
-                        <DataGridTextColumn Header="枚举值" Width="100"
-                                            Binding="{Binding ExplicitValue, TargetNullValue=—}"
-                                            IsReadOnly="True">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="#C62828" />
-                                    <Setter Property="VerticalAlignment" Value="Center" />
-                                    <Setter Property="TextAlignment" Value="Center" />
-                                    <Setter Property="Padding" Value="8,0" />
-                                    <Setter Property="FontFamily" Value="Consolas, monospace" />
-                                    <Setter Property="FontSize" Value="12" />
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
+                        <!-- PWM 输出支持（绑定 IsPwm，PWM 类型显示绿色徽章，非 PWM 显示灰色 —） -->
+                        <DataGridTemplateColumn Header="PWM" Width="90" CanUserResize="False" CanUserSort="True">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="10" Padding="8,2" HorizontalAlignment="Center"
+                                            Margin="0,2">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#ECEFF1" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPwm}" Value="True">
+                                                        <Setter Property="Background" Value="#388E3C" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock HorizontalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="—" />
+                                                    <Setter Property="FontSize" Value="11" />
+                                                    <Setter Property="FontWeight" Value="Medium" />
+                                                    <Setter Property="Foreground" Value="#90A4AE" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPwm}" Value="True">
+                                                            <Setter Property="Text" Value="PWM" />
+                                                            <Setter Property="Foreground" Value="White" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
 
                         <!-- 代码预览（填充剩余空间，内容超长自动换行多行显示） -->
                         <DataGridTextColumn Header="生成代码预览" Width="*"

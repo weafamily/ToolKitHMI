@@ -27,6 +27,12 @@ namespace ToolKitHMI.Models
         /// <summary>在该 Category 内的索引（用于位打包 byteIdx/bitIdx）</summary>
         public int GlobalIndex { get; set; }
 
+        /// <summary>
+        /// 仅 Output 类别：是否为 PWM 类型输出（由 .c 文件中 c_s_DOUT_CONFIG 的 u8_outputType 字段判定）。
+        /// PWM 输出生成三元格式 ((HWA_GetOutputStatus(MEMBER)>0)?1:0)，非 PWM 生成 HWA_GetOutputStatus(MEMBER)。
+        /// </summary>
+        public bool IsPwm { get; set; }
+
         /// <summary>UI 显示用序号（从 1 开始，与 GlobalIndex 0-based 对应）</summary>
         public int DisplayIndex => GlobalIndex + 1;
 
