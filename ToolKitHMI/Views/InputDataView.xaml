@@ -1,0 +1,27 @@
+<UserControl x:Class="ToolKitHMI.Views.InputDataView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:prism="http://prismlibrary.com/"
+             prism:ViewModelLocator.AutoWireViewModel="True"
+             Background="Transparent">
+    
+
+    <!--
+        瀑布流卡片布局
+        ── ItemsControl + WrapPanel  →  卡片随窗口宽度自动换行（自适应列数）
+        ── Margin=10  →  卡片之间上下左右间距相等 (Grid * 2 边距一致)
+    -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  Padding="10">
+        <ItemsControl ItemsSource="{Binding Cards}"
+                      ItemTemplate="{StaticResource DataCardTemplate}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal"
+                               HorizontalAlignment="Left" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
+    </ScrollViewer>
+</UserControl>

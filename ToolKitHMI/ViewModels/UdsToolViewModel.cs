@@ -23,7 +23,7 @@ namespace ToolKitHMI.ViewModels
     /// 
     /// 修复 P0：补齐事件订阅、数据传递、TesterPresent 调用、CAN 通道管理。
     /// </summary>
-    public class LinToolViewModel : BindableBase, INavigationAware, IDestructible, ICanMessageObserver
+    public class UdsToolViewModel : BindableBase, INavigationAware, IDestructible, ICanMessageObserver
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
@@ -32,7 +32,7 @@ namespace ToolKitHMI.ViewModels
 
         #region 构造函数
 
-        public LinToolViewModel(ILogService log, ICanServiceManager canManager,
+        public UdsToolViewModel(ILogService log, ICanServiceManager canManager,
             IUdsProtocolStack udsStack, IUdsConfigService configService)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
@@ -69,7 +69,7 @@ namespace ToolKitHMI.ViewModels
             // 默认选中 0x10 诊断会话控制
             SelectedService = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x10);
 
-            _log.Debug($"[{nameof(LinToolViewModel)}] 构造函数");
+            _log.Debug($"[{nameof(UdsToolViewModel)}] 构造函数");
         }
 
         private void InitializeCommands()
@@ -246,7 +246,7 @@ namespace ToolKitHMI.ViewModels
 
         #region ICanMessageObserver 实现
 
-        string ICanMessageObserver.ObserverId => nameof(LinToolViewModel);
+        string ICanMessageObserver.ObserverId => nameof(UdsToolViewModel);
 
         void ICanMessageObserver.OnMessageReceived(object sender, CanMessage message)
         {
@@ -1191,7 +1191,7 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(LinToolViewModel)}] 页面激活");
+            _log.Info($"[{nameof(UdsToolViewModel)}] 页面激活");
             // 协议栈开启时保留当前 CAN ID 不加载配置（避免覆盖用户当次会话修改）；
             // 协议栈关闭时从配置重新加载 Request/Response/FunctionCanId
             if (_udsStack?.IsOpen != true)
@@ -1204,7 +1204,7 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(LinToolViewModel)}] 页面失活");
+            _log.Info($"[{nameof(UdsToolViewModel)}] 页面失活");
         }
 
         #endregion
@@ -1213,7 +1213,7 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            _log.Warn($"[{nameof(LinToolViewModel)}] Destroy — ViewModel 被销毁");
+            _log.Warn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
 
             // 注销 CAN 观察者
             try { _canManager.DetachObserver(this); }

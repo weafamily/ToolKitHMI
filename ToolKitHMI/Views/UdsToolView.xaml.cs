@@ -2,9 +2,9 @@ using System.Windows.Controls;
 
 namespace ToolKitHMI.Views
 {
-    public partial class LinToolView : UserControl
+    public partial class UdsToolView : UserControl
     {
-        public LinToolView()
+        public UdsToolView()
         {
             InitializeComponent();
         }

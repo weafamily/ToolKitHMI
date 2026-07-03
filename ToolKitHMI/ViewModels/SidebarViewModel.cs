@@ -120,7 +120,7 @@ namespace ToolKitHMI.ViewModels
                         Title = "INPUT",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE7B5",
-                        TargetView = "RealTimeDataView",
+                        TargetView = "InputDataView",
                         IsPersistent = true
                     },
                     // OUTPUT输出驱动 — 持久化：保留已加载的历史数据缓存
@@ -129,7 +129,7 @@ namespace ToolKitHMI.ViewModels
                         Title = "OUTPUT",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE7B7",
-                        TargetView = "HistoryReplayView",
+                        TargetView = "OutputDataView",
                         IsPersistent = true
                     } ,
                     // ANALOG模拟采集 — 持久化：保留已加载的历史数据缓存
@@ -138,7 +138,7 @@ namespace ToolKitHMI.ViewModels
                         Title = "ANALOG",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE974",
-                        TargetView = "HistoryReplayView",
+                        TargetView = "AnalogDataView",
                         IsPersistent = true
                     }
                 }
@@ -185,7 +185,7 @@ namespace ToolKitHMI.ViewModels
                         Title = "UDS",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE840",
-                        TargetView = "LinToolView",
+                        TargetView = "UdsToolView",
                         IsPersistent = false
                     }
                 }
@@ -207,7 +207,25 @@ namespace ToolKitHMI.ViewModels
                         Icon = "\uE713",
                         TargetView = "SettingsView",
                         IsPersistent = false
-                    }
+                    },
+                    // HWA测试代码生成器 — 非持久化：每次进入重新加载配置
+                    new MenuItemModel
+                    {
+                        Title = "枚举类型解析器",
+                        IconKind = MenuIconType.FontIcon,
+                        Icon = "\uE7B7",
+                        TargetView = "HwaCodeGenerationView",
+                        IsPersistent = false
+                    },
+                    // Excel解析器 — 非持久化：每次进入重新加载配置
+                    new MenuItemModel
+                    {
+                        Title = "Excel解析器",
+                        IconKind = MenuIconType.FontIcon,
+                        Icon = "\uE86F",
+                        TargetView = "ExcelParserView",
+                        IsPersistent = false
+                    } 
                 }
             });
 

@@ -18,11 +18,11 @@ namespace ToolKitHMI.Models
         public string? ExplicitValue { get; set; }
 
         /// <summary>
-        /// 成员分类：Input / Output / Legacy。
+        /// 成员分类：Input / Output / AdcMcu / AdcMux / Legacy。
         /// 决定该成员的代码生成模式（HWA_GetInput / HWA_GetOutputStatus / hwa_setoutput）。
         /// GlobalIndex 在同一 Category 内独立计数，保证位打包各自独立。
         /// </summary>
-        public string Category { get; set; } = "Legacy";
+        public MemberCategory Category { get; set; } = MemberCategory.Legacy;
 
         /// <summary>在该 Category 内的索引（用于位打包 byteIdx/bitIdx）</summary>
         public int GlobalIndex { get; set; }

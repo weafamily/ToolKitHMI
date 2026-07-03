@@ -1,4 +1,4 @@
-<UserControl x:Class="ToolKitHMI.Views.HistoryReplayView"
+<UserControl x:Class="ToolKitHMI.Views.HwaCodeGenerationView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
@@ -202,10 +202,13 @@
         <!-- ━━━━━━━━━━ Row 0：标题 + 操作按钮 ━━━━━━━━━━ -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
+                <!-- 左侧标题区：预分配固定宽度，防止文本变化导致布局偏移 -->
+                <ColumnDefinition Width="180" />
+                <ColumnDefinition Width="200" />
+                <!-- 中间按钮区：占据剩余空间，按钮居中 -->
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
+                <!-- 右侧状态区：预分配固定宽度（约40字符），文本过长时截断 -->
+                <ColumnDefinition Width="320" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0"
                        Text="头文件枚举类型解析"

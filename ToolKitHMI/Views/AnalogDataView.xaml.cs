@@ -2,9 +2,9 @@ using System.Windows.Controls;
 
 namespace ToolKitHMI.Views
 {
-    public partial class RealTimeDataView : UserControl
+    public partial class AnalogDataView : UserControl
     {
-        public RealTimeDataView()
+        public AnalogDataView()
         {
             InitializeComponent();
         }

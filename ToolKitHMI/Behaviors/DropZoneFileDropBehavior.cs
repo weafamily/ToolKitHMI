@@ -57,7 +57,7 @@ namespace ToolKitHMI.Behaviors
         private static string[]? GetCFiles(IDataObject data)
         {
             if (!data.GetDataPresent(DataFormats.FileDrop)) return null;
-            var files = (string[]?)data.GetData(DataFormats.FileDrop);
+            var files = data.GetData(DataFormats.FileDrop) as string[];
             return files?
                 .Where(f => f.EndsWith(".h", StringComparison.OrdinalIgnoreCase)
                          || f.EndsWith(".c", StringComparison.OrdinalIgnoreCase))

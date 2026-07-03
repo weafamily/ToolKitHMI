@@ -1,0 +1,106 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using ToolKitHMI.Models;
+
+namespace ToolKitHMI.Globals
+{
+    /// <summary>
+    /// 代码生成共享静态工具方法 — 供各 IFunctionGenerator 实现和 ViewModel 预览共用。
+    /// </summary>
+    public static class CodeGenHelpers
+    {
+        /// <summary>
+        /// Monitor 函数 → CAN ID 基址映射。
+        /// InputMonitor=0x5FF，OutputMonitor=0x6FF，AdcMonitor=0x7FF。
+        /// </summary>
+        public static readonly Dictionary<string, int> CanIdMap = new()
+        {
+            { "InputMonitor", 0x5FF },
+            { "OutputMonitor", 0x6FF },
+            { "AdcMonitor", 0x7FF },
+        };
+
+        /// <summary>
+        /// 根据函数名和帧序号计算 CAN ID（递减规则）。
+        /// 帧 0 使用基址，后续帧逐帧递减：base, base-1, base-2, ...
+        /// </summary>
+        public static int GetMonitorCanId(string funcName, int frameIndex)
+        {
+            int baseId = CanIdMap.TryGetValue(funcName, out var id) ? id : 0x5FF;
+            return baseId - frameIndex;
+        }
+
+        /// <summary>
+        /// AdcMonitor 帧序号 → 数组后缀：0-9 用数字字符，10-35 用 A-Z 字母。
+        /// 与 Hwa_Io_Gen.c 中 s_au8_AdcData0..9, A..N 命名一致。
+        /// 超过 36 帧时回退为数字后缀，避免生成非法 C 标识符字符。
+        /// </summary>
+        public static string AdcFrameSuffix(int frame)
+        {
+            if (frame < 10) return frame.ToString();
+            if (frame < 36) return ((char)('A' + frame - 10)).ToString();
+            return frame.ToString();
+        }
+
+        /// <summary>
+        /// 构建 getter 表达式。
+        /// 非 PWM：getter(MemberName)；PWM（仅 Output）：((getter(MemberName)>0)?1:0)。
+        /// </summary>
+        public static string GetGetterExpr(string memberName, string getter, bool isPwm)
+            => isPwm ? $"(({getter}({memberName})>0)?1:0)" : $"{getter}({memberName})";
+
+        /// <summary>
+        /// 生成单个位打包成员行（带 &lt;&lt; 对齐）。
+        /// 格式：    s_au8_inputData0[byteIdx] |=  HWA_GetInput(MEMBER)          &lt;&lt; bitIdx;
+        /// alignWidth 为 getter 表达式部分的目标宽度，用 PadRight 填充使同字节块内 &lt;&lt; 对齐。
+        /// isPwm=true（仅 Output）时生成三元格式 ((HWA_GetOutputStatus(MEMBER)>0)?1:0)。
+        /// </summary>
+        public static string BuildBitPackLine(string memberName, int byteIdx, int bitIdx,
+            string dataArray, string getter, int alignWidth, bool isPwm = false)
+        {
+            string getterExpr = GetGetterExpr(memberName, getter, isPwm);
+            string padded = getterExpr.PadRight(alignWidth);
+            return $"    {dataArray}[{byteIdx}] |=  {padded} << {bitIdx};";
+        }
+
+        /// <summary>
+        /// 按字节块逐位输出位打包行（带 &lt;&lt; 对齐），未勾选成员以注释保留位序。
+        /// arrayIdxOffset=该数组在全帧中的起始字节偏移，bytesPerArray=该数组容量，
+        /// arrayNameOverride=显式数组名（为 null 时用 {arrayBase}0）。
+        /// </summary>
+        public static void AppendBitPackBytes(StringBuilder sb, List<EnumMemberModel> members,
+            string arrayBase, string getter, int arrayIdxOffset, int bytesPerArray,
+            string? arrayNameOverride = null)
+        {
+            string dataArray = arrayNameOverride ?? $"{arrayBase}0";
+
+            int minByte = members.Count > 0 ? members.Min(m => m.GlobalIndex) / 8 : arrayIdxOffset;
+            int maxByte = members.Count > 0 ? members.Max(m => m.GlobalIndex) / 8 : arrayIdxOffset;
+
+            for (int absByte = minByte; absByte <= maxByte; absByte++)
+            {
+                int localByte = absByte - arrayIdxOffset;
+                if (localByte < 0 || localByte >= bytesPerArray) continue;
+
+                sb.AppendLine();
+                sb.AppendLine($"    //Byte {absByte}");
+                var byteMembers = members
+                    .Where(m => m.GlobalIndex / 8 == absByte)
+                    .OrderBy(m => m.GlobalIndex)
+                    .ToList();
+
+                int alignWidth = byteMembers.Count > 0
+                    ? byteMembers.Max(m => GetGetterExpr(m.MemberName, getter, m.IsPwm).Length)
+                    : 0;
+
+                foreach (var m in byteMembers)
+                {
+                    int bitIdx = m.GlobalIndex % 8;
+                    string line = BuildBitPackLine(m.MemberName, localByte, bitIdx, dataArray, getter, alignWidth, m.IsPwm);
+                    sb.AppendLine(m.IsSelected ? line : "//" + line);
+                }
+            }
+        }
+    }
+}

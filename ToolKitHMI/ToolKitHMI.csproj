@@ -14,6 +14,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Files\analog.json">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="Files\input.json">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="Files\output.json">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="NLog.config">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
@@ -29,15 +38,15 @@
     <PackageReference Include="Prism.Unity" Version="9.0.537" />
     <PackageReference Include="Prism.Wpf" Version="9.0.537" />
     <PackageReference Include="VirtualizingWrapPanel" Version="2.5.1" />
+    <PackageReference Include="Syncfusion.XlsIO.Wpf" Version="33.2.15" />
   </ItemGroup>
 
   <ItemGroup>
     <Folder Include="Models\Can\" />
-    <Folder Include="ViewModels\" />
-    <Folder Include="Styles\" />
     <Folder Include="Modules\" />
     <Folder Include="Converters\" />
     <Folder Include="Librarys\" />
+    <Folder Include="Files\" />
   </ItemGroup>
 
   <ItemGroup>

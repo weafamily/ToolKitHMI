@@ -9,12 +9,14 @@ using ToolKitHMI.Services.Can.Common;
 using ToolKitHMI.Services.Can.Factory;
 using ToolKitHMI.Services.Can.Hardware;
 using ToolKitHMI.Services.Can.Manager;
+using ToolKitHMI.Services.HwaIoGen;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Adapter;
 using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Factory;
 using ToolKitHMI.Services.Uds.Interfaces;
 using ToolKitHMI.Services.Uds.Security;
+using ToolKitHMI.Services.Excel;
 using ToolKitHMI.ViewModels;
 using ToolKitHMI.Views;
 
@@ -36,6 +38,15 @@ namespace ToolKitHMI
         {
             // 通用服务
             containerRegistry.RegisterSingleton<ILogService, LogService>();
+
+            // Excel 读写服务（基于 Syncfusion.XlsIO 封装，对上层屏蔽底层类型）
+            containerRegistry.RegisterSingleton<IExcelService, ExcelService>();
+            // Excel 解析服务（解析 EPRM 类别信号）
+            containerRegistry.RegisterSingleton<IExcelParserService, ExcelParserService>();
+
+            // HwaCodeGeneration 解析器（Parser 层）
+            containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();
+            containerRegistry.RegisterSingleton<IDoutConfigParser, DoutConfigParser>();
 
             // 注册 CAN 硬件驱动，直接注册为 Singleton，构造函数参数由 Prism 容器自动注入
             // 例如 TosunCanService(ILogService) / KvaserCanService(ILogService) 都能得到实例
@@ -75,11 +86,13 @@ namespace ToolKitHMI
             containerRegistry.Register<MainWindowViewModel>();
 
             // Views for navigation (AutoWireViewModel will match ViewModels by convention)
-            containerRegistry.RegisterForNavigation<RealTimeDataView, RealTimeDataViewModel>();
-            containerRegistry.RegisterForNavigation<HistoryReplayView, HistoryReplayViewModel>();
+            containerRegistry.RegisterForNavigation<InputDataView, InputDataViewModel>();
+            containerRegistry.RegisterForNavigation<AnalogDataView, AnalogDataViewModel>();
+            containerRegistry.RegisterForNavigation<HwaCodeGenerationView, HwaCodeGenerationViewModel>();
             containerRegistry.RegisterForNavigation<CanToolView, CanToolViewModel>();
-            containerRegistry.RegisterForNavigation<LinToolView, LinToolViewModel>();
+            containerRegistry.RegisterForNavigation<UdsToolView, UdsToolViewModel>();
             containerRegistry.RegisterForNavigation<SettingsView, SettingsViewModel>();
+            containerRegistry.RegisterForNavigation<ExcelParserView, ExcelParserViewModel>();
         }
 
         protected override void ConfigureRegionAdapterMappings(RegionAdapterMappings regionAdapterMappings)

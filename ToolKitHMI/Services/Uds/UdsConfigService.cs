@@ -129,7 +129,16 @@ namespace ToolKitHMI.Services.Uds
                             DataIdentifier = new UdsDataIdentifierJson
                             {
                                 DataIdentifier = "0xF195",
-                                DidDescription = "客户软件版本号",
+                                DidDescription = "ECUSoftwareVersionNumber",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = true,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xF191",
+                                DidDescription = "ECUHardwareVersionNumber",
                             }
                         },
                         new()
@@ -138,7 +147,78 @@ namespace ToolKitHMI.Services.Uds
                             DataIdentifier = new UdsDataIdentifierJson
                             {
                                 DataIdentifier = "0xF190",
-                                DidDescription = "VIN 码读取",
+                                DidDescription = "VIN",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xF1A1",
+                                DidDescription = "VehicleConfiguration",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xF183",
+                                DidDescription = "BootloaderSoftwareVersionNumber",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xF184",
+                                DidDescription = "ApplicationSoftwareFingerPrint",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xF18A",
+                                DidDescription = "SupplierCode",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0x0FD1",
+                                DidDescription = "VehicleFunctionID",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xF010",
+                                DidDescription = "CalibrationSoftwareVersionNumber",
+                            }
+                        },
+                        new()
+                        {
+                            IsDefault = false,
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0x20F7",
+                                DidDescription = "Read Key Number",
+                            }
+                        },
+                        new()
+                        {
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xFDA0",
+                                DidDescription = "HardwardOutputPortStatus",
                             }
                         },
 
@@ -150,9 +230,47 @@ namespace ToolKitHMI.Services.Uds
                             DataIdentifier = new UdsDataIdentifierJson
                             {
                                 DataIdentifier = "0xF190",
-                                DidDescription = "写入车辆识别码 (VIN)",
+                                DidDescription = "VIN",
+                            }
+                        },
+                        new()
+                        {
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xF1A1",
+                                DidDescription = "VehicleConfiguration",
                             }
                         }
+                    },
+                    Service0x2F = new List<UdsParameterPresetJson>
+                    {
+                        new()
+                        {
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0xFDA0",
+                                DidDescription = "HardwardOutputPortStatus",
+                            }
+                        }
+                    },
+                    Service0x31 = new List<UdsParameterPresetJson>
+                    {
+                        new()
+                        {
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0x8023",
+                                DidDescription = "VDC Test Frame",
+                            }
+                        },
+                        new()
+                        {
+                            DataIdentifier = new UdsDataIdentifierJson
+                            {
+                                DataIdentifier = "0x3048",
+                                DidDescription = "IGN Control",
+                            }
+                        },
                     }
                 }
             };

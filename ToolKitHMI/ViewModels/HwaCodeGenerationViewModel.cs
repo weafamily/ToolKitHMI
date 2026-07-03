@@ -1,0 +1,763 @@
+using Microsoft.Win32;
+using Prism.Commands;
+using Prism.Mvvm;
+using Prism.Navigation.Regions;
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Data;
+using ToolKitHMI.Globals;
+using ToolKitHMI.Models;
+using ToolKitHMI.Services;
+using ToolKitHMI.Services.HwaIoGen;
+
+namespace ToolKitHMI.ViewModels
+{
+    /// <summary>
+    /// HwaCodeGeneration 页面 ViewModel
+    /// 功能：拖拽加载 .h 头文件 → 解析所有 enum 枚举成员 →
+    ///       生成 hwa_setoutput(枚举, array[index]); 代码 → 导出 .c 文件
+    /// </summary>
+    public class HwaCodeGenerationViewModel : BindableBase, INavigationAware, IDestructible
+    {
+        // ------------------------------------------------------------------ 字段
+        private readonly ILogService _log;
+        private readonly IHeaderParser _headerParser;
+        private readonly IDoutConfigParser _doutConfigParser;
+
+        private string _dropHintText = "将 .h 头文件拖拽到此区域";
+        private string _loadedFilePath = string.Empty;
+        private string _loadedFileName = string.Empty;
+        private string _statusText = "就绪 — 请拖入 .h 文件";
+        private string _generatedCode = string.Empty;
+        private bool _hasFile;
+        private bool _hasEnums;
+        private string _targetEnumName = "INPUTS_ENUM";
+
+        private bool _showInput = true;
+        private bool _showOutput = true;
+        private bool _showAdc = true;
+        private bool _isCanFd = false;   // false=CAN（每8字节切数组+独立CAN帧）  true=CANFD（每64字节切数组+独立CANFD帧）
+
+        /// <summary>总线策略实例：与 _isCanFd 同步切换，所有 Generator 通过 ctx.Bus 访问协议差异</summary>
+        private IBusStrategy _bus = new CanStrategy();
+        private bool _isBusy;   // 解析/生成进行中，用于禁用命令按钮
+
+        /// <summary>
+        /// 代码生成器列表 — 按声明顺序编排，ExecuteGenerate 遍历此列表调用。
+        /// 每个 IFunctionGenerator 负责一个独立的 C 函数或声明块。
+        /// </summary>
+        private readonly List<IFunctionGenerator> _generators;
+
+        // ──────────── 缓存的类别计数（避免每次属性访问都 LINQ 遍历） ────────────
+        private int _inputSelectedCount, _outputSelectedCount, _adcSelectedCount;
+        private int _inputTotalCount, _outputTotalCount, _adcTotalCount;
+
+        /// <summary>单文件最大允许大小（10 MB），防止 OOM</summary>
+        private const long MaxFileSizeBytes = 10 * 1024 * 1024;
+
+        /// <summary>当前加载的所有 .h 文件路径（支持多文件拖拽）</summary>
+        private readonly List<string> _loadedFiles = new();
+
+        /// <summary>当前加载的 .c 文件路径（用于解析输出配置结构体）</summary>
+        private readonly List<string> _loadedCFiles = new();
+
+        /// <summary>c_s_DOUT_CONFIG 完整解析结果（按数组顺序，一一对应 OUTPUTS_ENUM）</summary>
+        private readonly List<DoutConfigModel> _doutConfigs = new();
+
+        /// <summary>Output 成员名 → DoutConfigModel 快速索引（OutputIndex 去重，首次出现为准）</summary>
+        private readonly Dictionary<string, DoutConfigModel> _doutConfigByName = new();
+
+        // ------------------------------------------------------------------ 构造
+        public HwaCodeGenerationViewModel(ILogService log, IHeaderParser headerParser, IDoutConfigParser doutConfigParser)
+        {
+            _log = log;
+            _headerParser = headerParser;
+            _doutConfigParser = doutConfigParser;
+
+            // 代码生成器列表 — 顺序决定生成代码中函数的出现顺序
+            _generators = new List<IFunctionGenerator>
+            {
+                new GlobalDeclarationsGenerator(),
+                new BitPackMonitorGenerator(MemberCategory.Input),
+                new HwaTestInputGenerator(),
+                new BitPackMonitorGenerator(MemberCategory.Output),
+                new HwaTestOutputGenerator(),
+                new HwaRxCalloutGenerator(),
+                new AdcMonitorGenerator(),
+            };
+
+            ParseCommand = new DelegateCommand(async () => await ExecuteParseAsync(), () => HasFile && !IsBusy)
+                .ObservesProperty(() => HasFile)
+                .ObservesProperty(() => IsBusy);
+            GenerateCommand = new DelegateCommand(ExecuteGenerate, () => HasEnums && !IsBusy)
+                .ObservesProperty(() => HasEnums)
+                .ObservesProperty(() => IsBusy);
+            SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy)
+                .ObservesProperty(() => GeneratedCode)
+                .ObservesProperty(() => IsBusy);
+            SelectAllCommand = new DelegateCommand(ExecuteSelectAll);
+            DeselectAllCommand = new DelegateCommand(ExecuteDeselectAll);
+            BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile);
+            DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles);
+
+            _log.Debug($"[{nameof(HwaCodeGenerationViewModel)}] 构造");
+        }
+
+        // ------------------------------------------------------------------ 属性
+
+        /// <summary>拖拽区提示文字</summary>
+        public string DropHintText
+        {
+            get => _dropHintText;
+            set => SetProperty(ref _dropHintText, value);
+        }
+
+        /// <summary>已加载文件完整路径</summary>
+        public string LoadedFilePath
+        {
+            get => _loadedFilePath;
+            set => SetProperty(ref _loadedFilePath, value);
+        }
+
+        /// <summary>已加载文件名（仅文件名）</summary>
+        public string LoadedFileName
+        {
+            get => _loadedFileName;
+            set => SetProperty(ref _loadedFileName, value);
+        }
+
+        /// <summary>底部状态文字</summary>
+        public string StatusText
+        {
+            get => _statusText;
+            set => SetProperty(ref _statusText, value);
+        }
+
+        /// <summary>生成的 .c 文件代码预览</summary>
+        public string GeneratedCode
+        {
+            get => _generatedCode;
+            set => SetProperty(ref _generatedCode, value);
+        }
+
+        /// <summary>是否已加载文件</summary>
+        public bool HasFile
+        {
+            get => _hasFile;
+            set => SetProperty(ref _hasFile, value);
+        }
+
+        /// <summary>是否已解析到枚举</summary>
+        public bool HasEnums
+        {
+            get => _hasEnums;
+            set => SetProperty(ref _hasEnums, value);
+        }
+
+        /// <summary>解析/生成进行中（用于禁用命令按钮、显示忙状态）</summary>
+        public bool IsBusy
+        {
+            get => _isBusy;
+            set => SetProperty(ref _isBusy, value);
+        }
+
+        /// <summary>
+        /// 目标枚举类型名（默认 INPUTS_ENUM）。
+        /// 解析时仅提取该 typedef enum 的成员，避免把 DIN_ENUM/HALL_IN_ENUM 等
+        /// 其它枚举也带进生成代码。
+        /// </summary>
+        public string TargetEnumName
+        {
+            get => _targetEnumName;
+            set => SetProperty(ref _targetEnumName, value);
+        }
+
+        /// <summary>解析出的枚举成员列表（DataGrid 数据源）</summary>
+        public ObservableCollection<EnumMemberModel> EnumMembers { get; }
+            = new ObservableCollection<EnumMemberModel>();
+
+        // ──────────── 类别筛选开关（控制 DataGrid 显示哪些类别的成员） ────────────
+        public bool ShowInput  { get => _showInput;  set { if (SetProperty(ref _showInput,  value)) ApplyCategoryFilter(); } }
+        public bool ShowOutput { get => _showOutput; set { if (SetProperty(ref _showOutput, value)) ApplyCategoryFilter(); } }
+        public bool ShowAdc    { get => _showAdc;    set { if (SetProperty(ref _showAdc,    value)) ApplyCategoryFilter(); } }
+
+        /// <summary>
+        /// 总线模式开关：false=CAN（每 8 字节切换数组 s_au8_xxxDataN[8]，每数组对应一个 CAN 帧 + 独立 ID）；
+        ///               true =CANFD（每 64 字节切换数组 s_au8_xxxDataN[64]，每数组对应一个 CANFD 帧 + 独立 ID + CANIF_FD_FLAG）。
+        /// 切换时刷新所有成员的 CodePreview，使预览立即反映新模式。
+        /// </summary>
+        public bool IsCanFd
+        {
+            get => _isCanFd;
+            set
+            {
+                if (SetProperty(ref _isCanFd, value))
+                {
+                    _bus = value ? new CanFdStrategy() : new CanStrategy();
+                    UpdateCodePreviews();
+                }
+            }
+        }
+
+        /// <summary>各类别已勾选成员数（用于标题栏徽章显示，值由 RefreshCategoryCounts 缓存）</summary>
+        public int InputSelectedCount  => _inputSelectedCount;
+        public int OutputSelectedCount => _outputSelectedCount;
+        public int AdcSelectedCount    => _adcSelectedCount;
+        public int InputTotalCount  => _inputTotalCount;
+        public int OutputTotalCount => _outputTotalCount;
+        public int AdcTotalCount    => _adcTotalCount;
+
+        /// <summary>
+        /// 根据 ShowInput/ShowOutput/ShowAdc 过滤 EnumMembers 的默认视图。
+        /// 非 Input/Output/Adc 分类的成员（兜底分类）始终显示。
+        /// </summary>
+        private void ApplyCategoryFilter()
+        {
+            var view = CollectionViewSource.GetDefaultView(EnumMembers);
+            view.Filter = obj =>
+            {
+                if (obj is not EnumMemberModel m) return true;
+                return m.Category switch
+                {
+                    MemberCategory.Input  => ShowInput,
+                    MemberCategory.Output => ShowOutput,
+                    MemberCategory.AdcMcu or MemberCategory.AdcMux => ShowAdc,
+                    _       => true   // Legacy 及其它分类始终显示
+                };
+            };
+        }
+
+        /// <summary>刷新各类别计数属性（DataGrid 徽章显示）。单次遍历缓存，避免重复 LINQ。</summary>
+        private void RefreshCategoryCounts()
+        {
+            int inSel = 0, outSel = 0, adcSel = 0;
+            int inTot = 0, outTot = 0, adcTot = 0;
+
+            foreach (var m in EnumMembers)
+            {
+                switch (m.Category)
+                {
+                    case MemberCategory.Input:    inTot++;  if (m.IsSelected) inSel++;  break;
+                    case MemberCategory.Output:   outTot++; if (m.IsSelected) outSel++; break;
+                    case MemberCategory.AdcMcu:
+                    case MemberCategory.AdcMux:   adcTot++; if (m.IsSelected) adcSel++; break;
+                }
+            }
+
+            _inputSelectedCount  = inSel;   _outputSelectedCount = outSel;
+            _adcSelectedCount    = adcSel;
+            _inputTotalCount     = inTot;   _outputTotalCount    = outTot;
+            _adcTotalCount       = adcTot;
+
+            RaisePropertyChanged(nameof(InputTotalCount));
+            RaisePropertyChanged(nameof(OutputTotalCount));
+            RaisePropertyChanged(nameof(AdcTotalCount));
+            RaisePropertyChanged(nameof(InputSelectedCount));
+            RaisePropertyChanged(nameof(OutputSelectedCount));
+            RaisePropertyChanged(nameof(AdcSelectedCount));
+        }
+
+        /// <summary>成员属性变化时刷新计数（IsSelected 勾选/取消）</summary>
+        private void Member_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(EnumMemberModel.IsSelected))
+                RefreshCategoryCounts();
+        }
+
+        // ------------------------------------------------------------------ 命令
+
+        public DelegateCommand ParseCommand { get; }
+        public DelegateCommand GenerateCommand { get; }
+        public DelegateCommand SaveCommand { get; }
+        public DelegateCommand SelectAllCommand { get; }
+        public DelegateCommand DeselectAllCommand { get; }
+        public DelegateCommand BrowseFileCommand { get; }
+        /// <summary>拖拽加载文件命令（参数：string[] 文件路径，由 DropZoneFileDropBehavior 调用）</summary>
+        public DelegateCommand<string[]> DropFilesCommand { get; }
+
+        // ------------------------------------------------------------------ 公共方法（供 View code-behind 调用）
+
+        /// <summary>加载单个 .h 文件（向后兼容，浏览器单选场景）</summary>
+        public void LoadFile(string filePath) => LoadFiles(new[] { filePath });
+
+        /// <summary>
+        /// 加载多个 .h 文件（拖拽场景）。
+        /// 支持一次性拖入 inputs/outputs 多个头文件，每个文件独立推断目标枚举与分类，
+        /// 解析时按 Category 分别计数 GlobalIndex，生成时按 Category 分组输出。
+        /// </summary>
+        public void LoadFiles(IEnumerable<string> filePaths)
+        {
+            var hFiles = filePaths
+                .Where(p => p.EndsWith(".h", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
+                .ToList();
+            var cFiles = filePaths
+                .Where(p => p.EndsWith(".c", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
+                .ToList();
+
+            if (hFiles.Count == 0)
+            {
+                StatusText = "未发现有效的 .h 头文件";
+                return;
+            }
+
+            _loadedFiles.Clear();
+            _loadedFiles.AddRange(hFiles);
+            _loadedCFiles.Clear();
+            _loadedCFiles.AddRange(cFiles);
+
+            // LoadedFilePath 取第一个文件，用于保存对话框默认目录
+            LoadedFilePath = hFiles[0];
+            LoadedFileName = string.Join(", ", hFiles.Select(Path.GetFileName));
+            int totalLoaded = hFiles.Count + cFiles.Count;
+            DropHintText = totalLoaded == 1
+                ? (hFiles.Count == 1 ? Path.GetFileName(hFiles[0]) : Path.GetFileName(cFiles[0]))
+                : $"已加载 {hFiles.Count} 个 .h + {cFiles.Count} 个 .c 文件：{LoadedFileName}";
+            HasFile = true;
+            StatusText = $"已加载 {totalLoaded} 个文件  —  点击「解析枚举」开始";
+            GeneratedCode = string.Empty;
+            // 退订旧成员事件再清空（避免内存泄漏）
+            foreach (var m in EnumMembers)
+                m.PropertyChanged -= Member_PropertyChanged;
+            EnumMembers.Clear();
+            HasEnums = false;
+
+            // 单文件时同步 TargetEnumName（多文件时该属性不再用于决定成员分类，
+            // 每个 EnumMemberModel 自带 Category，TargetEnumName 仅作显示参考）
+            if (hFiles.Count == 1)
+            {
+                var (target, _) = _headerParser.InferTargetAndCategory(Path.GetFileName(hFiles[0]));
+                TargetEnumName = target;
+            }
+
+            _log.Info($"[HeaderParser] 加载文件：{string.Join("; ", hFiles)}");
+        }
+
+        // ------------------------------------------------------------------ 私有方法
+
+        private void ExecuteBrowseFile()
+        {
+            // 默认目录：优先使用已加载文件所在目录，空则回退到桌面
+            string? dir = Path.GetDirectoryName(LoadedFilePath);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+
+            var dlg = new OpenFileDialog
+            {
+                Title = "选择 C 头/源文件（可多选）",
+                Filter = "C 文件 (*.h;*.c)|*.h;*.c|C 头文件 (*.h)|*.h|C 源文件 (*.c)|*.c|所有文件 (*.*)|*.*",
+                Multiselect = true,
+                InitialDirectory = dir
+            };
+            if (dlg.ShowDialog() == true)
+                LoadFiles(dlg.FileNames);
+        }
+
+        /// <summary>
+        /// 拖拽加载文件命令执行体（由 DropZoneFileDropBehavior 触发）。
+        /// 参数为筛选后的 .h 文件路径数组。
+        /// </summary>
+        private void ExecuteDropFiles(string[]? files)
+        {
+            if (files == null || files.Length == 0) return;
+            LoadFiles(files);
+        }
+
+        private async Task ExecuteParseAsync()
+        {
+            if (!HasFile) return;
+
+            IsBusy = true;
+            StatusText = "解析中…";
+
+            try
+            {
+                // ── 先退订旧成员的 PropertyChanged 事件，再清空集合（避免内存泄漏） ──
+                foreach (var m in EnumMembers)
+                    m.PropertyChanged -= Member_PropertyChanged;
+                EnumMembers.Clear();
+
+                // ── 解析 .c 文件中 c_s_DOUT_CONFIG 数组 → List<DoutConfigModel> ──
+                _doutConfigs.Clear();
+                _doutConfigByName.Clear();
+                foreach (var cPath in _loadedCFiles)
+                {
+                    try
+                    {
+                        ValidateFileSize(cPath);
+                        var cSource = ReadFileWithAutoEncoding(cPath);
+                        var parsedConfigs = _doutConfigParser.Parse(cSource);
+                        _doutConfigs.AddRange(parsedConfigs);
+                        foreach (var cfg in parsedConfigs)
+                        {
+                            if (!_doutConfigByName.ContainsKey(cfg.OutputIndex))
+                                _doutConfigByName[cfg.OutputIndex] = cfg;
+                        }
+                        _log.Info($"[HeaderParser] 解析输出配置 {Path.GetFileName(cPath)} → {_doutConfigs.Count} 项");
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warn($"[HeaderParser] 解析 .c 文件失败 {cPath}：{ex.Message}");
+                    }
+                }
+
+                // ── 在后台线程解析 .h 文件（文件 I/O + 正则解析，避免阻塞 UI） ──
+                var counters = new Dictionary<MemberCategory, int>
+                {
+                    [MemberCategory.Input] = 0, [MemberCategory.Output] = 0,
+                    [MemberCategory.AdcMcu] = 0, [MemberCategory.AdcMux] = 0, [MemberCategory.Legacy] = 0
+                };
+                var allMembers = new List<EnumMemberModel>();
+                int totalFiles = 0;
+                var parseErrors = new List<string>();
+
+                await Task.Run(() =>
+                {
+                    foreach (var filePath in _loadedFiles)
+                    {
+                        try
+                        {
+                            ValidateFileSize(filePath);
+                            string source = ReadFileWithAutoEncoding(filePath);
+                            string fileName = Path.GetFileName(filePath);
+
+                            foreach (var (target, category) in _headerParser.InferTargetsAndCategories(fileName))
+                            {
+                                int startIndex = counters[category];
+                                var members = _headerParser.ParseEnums(source, target, category, startIndex);
+
+                                // Output 成员：根据 c_s_DOUT_CONFIG 的 outputType 判定是否 PWM
+                                if (category == MemberCategory.Output)
+                                {
+                                    foreach (var m in members)
+                                    {
+                                        if (_doutConfigByName.TryGetValue(m.MemberName, out var cfg))
+                                            m.IsPwm = cfg.IsPwmType;
+                                    }
+                                }
+
+                                // 更新计数器：取最大 GlobalIndex + 1（支持显式值跳跃）
+                                counters[category] = members.Count > 0
+                                    ? members.Max(m => m.GlobalIndex) + 1
+                                    : startIndex;
+
+                                allMembers.AddRange(members);
+
+                                if (members.Count > 0)
+                                    _log.Info($"[HeaderParser] {fileName} → {category}/{target} 解析 {members.Count} 个成员");
+                            }
+                            totalFiles++;
+                        }
+                        catch (Exception ex)
+                        {
+                            parseErrors.Add($"{Path.GetFileName(filePath)}: {ex.Message}");
+                            _log.Warn($"[HeaderParser] 解析 .h 文件失败 {filePath}：{ex.Message}");
+                        }
+                    }
+                });
+
+                // ── UI 线程：将解析结果添加到 ObservableCollection 并订阅事件 ──
+                foreach (var m in allMembers)
+                {
+                    EnumMembers.Add(m);
+                    m.PropertyChanged += Member_PropertyChanged;
+                }
+
+                HasEnums = EnumMembers.Count > 0;
+                UpdateCodePreviews();
+                ApplyCategoryFilter();
+                RefreshCategoryCounts();
+
+                if (parseErrors.Count > 0)
+                {
+                    StatusText = $"解析完成（{parseErrors.Count} 个文件失败）— {EnumMembers.Count} 个成员";
+                }
+                else if (HasEnums)
+                {
+                    StatusText = $"解析完成 — {totalFiles} 个文件共 {EnumMembers.Count} 个成员，点击「生成代码」";
+                    _log.Info($"[HeaderParser] 解析完成，共 {EnumMembers.Count} 个枚举成员");
+                }
+                else
+                {
+                    StatusText = "未找到任何目标枚举定义，请确认文件内容";
+                    _log.Warn($"[HeaderParser] 未发现枚举：{string.Join("; ", _loadedFiles)}");
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"解析失败：{ex.Message}";
+                _log.Error($"[HeaderParser] 解析异常：{ex}");
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        private void ExecuteGenerate()
+        {
+            var selected = EnumMembers.Where(m => m.IsSelected).ToList();
+            if (selected.Count == 0)
+            {
+                StatusText = "没有勾选任何枚举成员，请至少勾选一项";
+                return;
+            }
+
+            // 一次性快照全部成员，避免在生成过程中响应 UI 变更
+            var allMembersSnapshot = EnumMembers.ToList();
+            var ctx = new GenerationContext
+            {
+                AllMembers = allMembersSnapshot,
+                DoutConfigByName = _doutConfigByName,
+                Bus = _bus,
+            };
+
+            var sb = new StringBuilder();
+            sb.AppendLine("/**");
+            sb.AppendLine($" * Auto-generated by ToolKitHMI CodeGenerator");
+            sb.AppendLine($" * Source: {LoadedFileName}");
+            sb.AppendLine($" * Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            sb.AppendLine(" */");
+            sb.AppendLine();
+
+            // 遍历生成器列表，每个生成器自行判断是否需要生成
+            bool first = true;
+            foreach (var gen in _generators)
+            {
+                if (!gen.ShouldGenerate(ctx)) continue;
+                if (!first) sb.AppendLine();
+                sb.Append(gen.Generate(ctx));
+                first = false;
+            }
+
+            GeneratedCode = sb.ToString();
+            StatusText = $"代码生成完毕 — {selected.Count} 行，点击「保存 .c 文件」导出";
+            _log.Info($"[CodeGenerator] 生成代码 {selected.Count} 行");
+        }
+
+        private void ExecuteSave()
+        {
+            if (string.IsNullOrWhiteSpace(GeneratedCode)) return;
+
+            // 确定建议保存目录：优先使用已加载文件所在目录，空则回退到桌面
+            string? dir = Path.GetDirectoryName(LoadedFilePath);
+            if (string.IsNullOrEmpty(dir))
+                dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            string suggest = Path.Combine(dir, "hwa_Io_test.c");
+
+            var dlg = new SaveFileDialog
+            {
+                Title = "保存生成的 .c 文件",
+                Filter = "C 源文件 (*.c)|*.c|所有文件 (*.*)|*.*",
+                FileName = suggest
+            };
+
+            if (dlg.ShowDialog() == true)
+            {
+                File.WriteAllText(dlg.FileName, GeneratedCode, new UTF8Encoding(false));
+                StatusText = $"已保存：{Path.GetFileName(dlg.FileName)}";
+                _log.Info($"[HeaderParser] 保存至：{dlg.FileName}");
+            }
+        }
+
+        private void ExecuteSelectAll()
+        {
+            // 仅选中当前过滤后可见的成员（隐藏的成员不受影响）
+            var view = CollectionViewSource.GetDefaultView(EnumMembers);
+            foreach (var m in view.OfType<EnumMemberModel>())
+                m.IsSelected = true;
+            RefreshCategoryCounts();
+        }
+
+        private void ExecuteDeselectAll()
+        {
+            var view = CollectionViewSource.GetDefaultView(EnumMembers);
+            foreach (var m in view.OfType<EnumMemberModel>())
+                m.IsSelected = false;
+            RefreshCategoryCounts();
+        }
+
+        // ------------------------------------------------------------------ 代码生成模式
+
+        /// <summary>
+        /// 代码生成模式（由成员的 Category 决定）：
+        ///   Input  — 对应 INPUTS_ENUM，生成 InputMonitor 函数体（HWA_GetInput 位打包）
+        ///   Output — 对应 OUTPUTS_ENUM，生成 OutputMonitor 函数体（HWA_GetOutputStatus 位打包）
+        ///   AdcMcu — 对应 AN_MCU_ENUM，生成 AdcMonitor 中 HWA_GetAnalogMcuData 段（每成员1字节槽）
+        ///   AdcMux — 对应 AN_MUX_ENUM，生成 AdcMonitor 中 HWA_GetAnalogMuxData 段（每成员8通道）
+        /// </summary>
+        private enum GenMode { Input, Output, AdcMcu, AdcMux }
+
+        /// <summary>将成员 Category 枚举映射到 GenMode。</summary>
+        private static GenMode CategoryToMode(MemberCategory category)
+        {
+            return category switch
+            {
+                MemberCategory.Input  => GenMode.Input,
+                MemberCategory.Output => GenMode.Output,
+                MemberCategory.AdcMcu => GenMode.AdcMcu,
+                MemberCategory.AdcMux => GenMode.AdcMux,
+                _        => throw new ArgumentException($"Unknown category: {category}")
+            };
+        }
+
+        /// <summary>生成单个成员的代码预览行（与最终生成代码格式一致，按成员 Category 决定格式）。</summary>
+        private string BuildMemberLine(EnumMemberModel m)
+        {
+            var mode = CategoryToMode(m.Category);
+            int byteIdx = m.GlobalIndex / 8;
+            int bitIdx = m.GlobalIndex % 8;
+            switch (mode)
+            {
+                case GenMode.Input:
+                    return $"    s_au8_inputData0[{byteIdx}] |=  HWA_GetInput({m.MemberName})          << {bitIdx};";
+                case GenMode.Output:
+                    return $"    s_au8_outputData0[{byteIdx}] |=  HWA_GetOutputStatus({m.MemberName})          << {bitIdx};";
+                case GenMode.AdcMcu:
+                    // AdcMonitor 中 MCU 成员每成员占 1 个字节槽位（非位打包）
+                    return $"    s_au8_AdcData?[{m.GlobalIndex % 8}] =  HWA_GetAnalogMcuData({m.MemberName});";
+                case GenMode.AdcMux:
+                    // AdcMonitor 中 MUX 成员展开为 8 个通道（MUX_CH0..MUX_CH7）
+                    return $"    s_au8_AdcData?[?]  =  HWA_GetAnalogMuxData({m.MemberName}, MUX_CH0..7);   // ×8";
+                default:
+                    return $"    // Unknown category '{(object)m.Category}' for {m.MemberName}";
+            }
+        }
+
+        /// <summary>
+        /// 解析完成后重新生成每个成员的 CodePreview，保证 UI 预览与最终生成代码一致。
+        /// Input/Output 成员按字节块对齐 &lt;&lt;，与最终生成代码格式完全相同。
+        /// CANFD 模式：每 64 字节切数组 s_au8_xxxDataN[localByte]，localByte 0~63。
+        /// CAN   模式：每 8 字节切数组 s_au8_xxxDataN[localByte]，localByte 0~7。
+        /// AdcMcu/AdcMux 类似 Input/Output，支持 CAN/CANFD 切换：
+        ///   MCU 成员每成员 1 槽；MUX 成员每成员 8 槽（MCU 段在前，MUX 段在后，槽位连续）。
+        /// </summary>
+        private void UpdateCodePreviews()
+        {
+            // ─── AdcMcu + AdcMux 合并处理（MCU 段在前，MUX 段在后，槽位连续） ───
+            var mcuMembers = EnumMembers.Where(m => m.Category == MemberCategory.AdcMcu).OrderBy(m => m.GlobalIndex).ToList();
+            var muxMembers = EnumMembers.Where(m => m.Category == MemberCategory.AdcMux).OrderBy(m => m.GlobalIndex).ToList();
+            int mcuCount = mcuMembers.Count;
+
+            foreach (var catGroup in EnumMembers.GroupBy(m => m.Category))
+            {
+                var mode = CategoryToMode(catGroup.Key);
+
+                // AdcMcu 预览：每成员 1 槽
+                if (mode == GenMode.AdcMcu)
+                {
+                    foreach (var m in catGroup)
+                    {
+                        int slot = m.GlobalIndex;  // MCU 段槽位 = GlobalIndex
+                        m.CodePreview = BuildAdcSlotLine(slot, $"HWA_GetAnalogMcuData({m.MemberName})");
+                    }
+                    continue;
+                }
+
+                // AdcMux 预览：每成员 8 槽（起始槽位 = mcuCount + GlobalIndex*8）
+                if (mode == GenMode.AdcMux)
+                {
+                    foreach (var m in catGroup)
+                    {
+                        int startSlot = mcuCount + m.GlobalIndex * 8;
+                        m.CodePreview = BuildAdcSlotLine(startSlot, $"HWA_GetAnalogMuxData({m.MemberName},MUX_CH0)") + "   // +CH1..CH7";
+                    }
+                    continue;
+                }
+
+                // Input/Output 预览（位打包）
+                bool isInput = mode == GenMode.Input;
+                string arrayBase = isInput ? "s_au8_inputData" : "s_au8_outputData";
+                string getter = isInput ? "HWA_GetInput" : "HWA_GetOutputStatus";
+                int bytesPerFrame = _bus.BytesPerFrame;
+
+                // 按字节块（每 8 成员一组）生成预览
+                foreach (var byteBlock in catGroup.GroupBy(m => m.GlobalIndex / 8))
+                {
+                    var blockMembers = byteBlock.OrderBy(m => m.GlobalIndex).ToList();
+                    int alignWidth = blockMembers.Count > 0
+                        ? blockMembers.Max(m => CodeGenHelpers.GetGetterExpr(m.MemberName, getter, m.IsPwm).Length)
+                        : 0;
+
+                    foreach (var m in blockMembers)
+                    {
+                        int bitIdx = m.GlobalIndex % 8;
+                        int absByte = m.GlobalIndex / 8;
+
+                        // 帧内下标：CAN 每 8 字节切数组（localByte=absByte%8），CANFD 每 64 字节切数组（localByte=absByte%64）
+                        int frameIdx = absByte / bytesPerFrame;
+                        string dataArray = $"{arrayBase}{frameIdx}";
+                        int dispByte = absByte % bytesPerFrame;
+
+                        m.CodePreview = CodeGenHelpers.BuildBitPackLine(m.MemberName, dispByte, bitIdx, dataArray, getter, alignWidth, m.IsPwm);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// 生成 Adc 槽位预览行。
+        /// 帧长由 _bus.BytesPerFrame 决定（CAN=8 / CANFD=64），每帧对应一个 s_au8_AdcDataN 数组。
+        /// </summary>
+        private string BuildAdcSlotLine(int slot, string expr)
+        {
+            int slotsPerFrame = _bus.BytesPerFrame;
+            int frame = slot / slotsPerFrame;
+            int localSlot = slot % slotsPerFrame;
+            string arrName = $"s_au8_AdcData{CodeGenHelpers.AdcFrameSuffix(frame)}";
+            return $"    {arrName}[{localSlot}] = {expr};";
+        }
+
+        // ------------------------------------------------------------------ 辅助方法
+
+        /// <summary>
+        /// 按 UTF-8 格式读取文件内容。
+        /// 严格按 UTF-8 解码（不依赖 BOM），非法字节以 U+FFFD 替换。
+        /// 保持与保存端（UTF-8 无 BOM）一致，实现编解码统一。
+        /// </summary>
+        private static string ReadFileWithAutoEncoding(string path)
+        {
+            // File.ReadAllText 默认使用 UTF-8 的 DecoderFallback.ReplacementFallback，
+            // 非法字节会替换为 U+FFFD，但不影响合法字符的解析。
+            return File.ReadAllText(path, Encoding.UTF8);
+        }
+
+        /// <summary>
+        /// 校验文件大小是否在允许范围内，超出则抛出异常。
+        /// </summary>
+        private static void ValidateFileSize(string path)
+        {
+            var fi = new FileInfo(path);
+            if (fi.Length > MaxFileSizeBytes)
+                throw new InvalidOperationException(
+                    $"文件大小 {fi.Length / 1024.0 / 1024.0:F1} MB 超过限制 {MaxFileSizeBytes / 1024 / 1024} MB");
+        }
+
+        // ------------------------------------------------------------------ Prism 生命周期
+
+        public void OnNavigatedTo(NavigationContext navigationContext)
+            => _log.Info($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedTo");
+
+        public bool IsNavigationTarget(NavigationContext navigationContext) => true;
+
+        public void OnNavigatedFrom(NavigationContext navigationContext)
+            => _log.Info($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedFrom");
+
+        public void Destroy()
+        {
+            // 退订所有成员的 PropertyChanged 事件，避免 ViewModel 被成员引用而无法 GC
+            foreach (var m in EnumMembers)
+                m.PropertyChanged -= Member_PropertyChanged;
+            EnumMembers.Clear();
+            _loadedFiles.Clear();
+            _loadedCFiles.Clear();
+            _doutConfigs.Clear();
+            _doutConfigByName.Clear();
+            _log.Warn($"[{nameof(HwaCodeGenerationViewModel)}] Destroy");
+        }
+    }
+}

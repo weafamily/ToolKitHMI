@@ -299,10 +299,8 @@ ICanService.GetBusLoadAsync(channel, ct) → double (0.0~100.0, -1=不支持)
 
 | 风险 | 位置 | 严重度 | 说明 |
 |------|------|--------|------|
-| Kvaser `ProbeAvailableChannels` 吞异常 | KvaserCanService.cs:360-363 | 低 | `catch { }` 空 catch，丢失错误信息。建议至少记录 `_log?.Debug()` |
-| `CanServiceFactory.Dispose` 非原子 | CanServiceFactory.cs:140-146 | 低 | `_disposed` 不是 `Interlocked` 操作，但 Dispose 通常单线程调用，风险极低 |
-| `CanServiceFactory._disposed` 非 volatile | CanServiceFactory.cs:30 | 低 | 与 `HardwareServiceBase` 的 `Interlocked` 模式不一致，但 Dispose 场景下影响有限 |
-| `TosunCanService.RunGui` 中 `_ = ex.InnerException` | TosunCanService.cs:1078-1079 | 低 | 无意义语句，`ex.InnerException` 未被使用 |
+| Kvaser `DisconnectHardwareAsync`/`Dispose` 中 `catch { }` 吞异常 | KvaserCanService.cs:189,212,477 | 低 | 3 处空 catch（canBusOff、canClose、Dispose 清理），丢失错误信息。Dispose 场景可接受，但断开通道时建议至少 `_log?.Debug()` 记录 |
+| `ICanServiceManager` 接口暴露 TOSUN 特有方法 | ICanServiceManager.cs:42 | 低 | `OpenTosunGuiAsync` 是 TOSUN 硬件特有功能，放在通用 Manager 接口里破坏抽象一致性。建议移到扩展方法或独立接口 |
 
 ---
 
@@ -342,10 +340,7 @@ ICanService.GetBusLoadAsync(channel, ct) → double (0.0~100.0, -1=不支持)
 
 ### 3.3 资源泄露风险
 
-| 风险 | 位置 | 严重度 | 说明 |
-|------|------|--------|------|
-| ~~`DisconnectHardwareAsync` 中 `rt.Cts?.Dispose()` 在 `Dispose` 中再次调用~~ | ~~KvaserCanService.cs:195, 417~~ | ~~低~~ | **已撤销**：`DisconnectAsync` 先 `_channels.Remove(channel)` 再 Dispose Cts，`Dispose` 遍历 `_channels.Values` 时不会访问到已移除的 rt，Double-Dispose 不会发生。原文档评估错误。 |
-| ~~`CanServiceFactory.Dispose` 中 `_disposed` 非 Interlocked~~ | ~~CanServiceFactory.cs:140~~ | ~~低~~ | **已修复**：改为 `int _disposed` + `Interlocked.Exchange`，见 8.1.3。 |
+当前代码无资源泄露风险。所有 `IDisposable` 资源均正确释放，引用计数管理原生库，带超时的 Dispose 等待。
 
 ---
 
@@ -373,12 +368,12 @@ ICanService.GetBusLoadAsync(channel, ct) → double (0.0~100.0, -1=不支持)
 
 ### 4.2 线程安全风险点
 
-| 风险 | 位置 | 严重度 | 说明 |
-|------|------|--------|------|
-| ~~`CanServiceFactory._disposed` 非 Interlocked~~ | ~~CanServiceFactory.cs:30,140~~ | ~~低~~ | **已修复**：改为 `int _disposed` + `Interlocked.Exchange` + `Volatile.Read`，与 `HardwareServiceBase` 一致。 |
-| ~~`CanServiceFactory._registrations` 与 `lock(_lock)` 双重保护~~ | ~~CanServiceFactory.cs:24,34~~ | ~~低~~ | **已撤销**：原文档评估错误。lock 并非保护单个字典操作（ConcurrentDictionary 自身线程安全），而是保护"失效缓存 + 注册新工厂"这个**复合操作的原子性**。无锁时并发 `Register` 同一 hardwareType 可能导致缓存与注册表不一致。代码已加注释说明 lock 用途。 |
-| `TosunCanService._libraryAvailable` 使用 `volatile` | TosunCanService.cs:63 | ✅ | 正确使用 `volatile` 保证多线程可见性 |
-| `KvaserCanService._libraryLoaded` 使用 `volatile` | KvaserCanService.cs:41 | ✅ | 正确使用 `volatile` 保证多线程可见性 |
+当前代码无线程安全风险。所有同步原语使用正确，`_disposed` 标志均采用 `int` + `Interlocked.Exchange` + `Volatile.Read` 模式，`ConcurrentDictionary` 配合 lock 保护复合操作原子性。
+
+| 项 | 位置 | 状态 | 说明 |
+|----|------|------|------|
+| `TosunCanService._libraryAvailable` | TosunCanService.cs | ✅ | 正确使用 `volatile` 保证多线程可见性 |
+| `KvaserCanService._libraryLoaded` | KvaserCanService.cs | ✅ | 正确使用 `volatile` 保证多线程可见性 |
 
 ### 4.3 资源竞争分析
 
@@ -496,10 +491,10 @@ protected override void RegisterTypes(IContainerRegistry containerRegistry)
 
 ### 5.4 潜在改进点
 
-| 问题 | 建议 |
-|------|------|
-| `CanServiceFactory._disposed` 未使用 `Interlocked` | 与 `HardwareServiceBase` 保持一致，改为 `int _disposed` + `Interlocked.Exchange` |
-| `CanServiceManager` 构造中 `RegisterForwarding()` 同步调用 | 当前实现正确，`RegisterForwarding` 只是注册转发观察者，无异步操作 |
+| 问题 | 建议 | 优先级 |
+|------|------|--------|
+| `ICanServiceManager` 接口暴露 TOSUN 特有方法 `OpenTosunGuiAsync` | 移到扩展方法或 `ITosunServiceManager` 子接口，保持接口抽象一致性 | 低 |
+| Kvaser `DisconnectHardwareAsync` 空 catch 无日志 | 补充 `_log?.Debug()` 记录断开失败原因，便于排查硬件问题 | 低 |
 
 ---
 
@@ -521,9 +516,8 @@ protected override void RegisterTypes(IContainerRegistry containerRegistry)
 
 | 建议 | 位置 | 优先级 |
 |------|------|--------|
-| `CanServiceFactory._disposed` 改为 `int` + `Interlocked` | CanServiceFactory.cs | 低 |
-| Kvaser `ProbeAvailableChannels` 空 `catch { }` 增加日志 | KvaserCanService.cs:360 | 低 |
-| `TosunCanService.RunGui` 中移除 `_ = ex.InnerException` 无意义语句 | TosunCanService.cs:1078 | 低 |
+| `ICanServiceManager` 接口移除 TOSUN 特有方法 | ICanServiceManager.cs | 低 |
+| Kvaser 断开通道时空 `catch { }` 补充 Debug 日志 | KvaserCanService.cs:189,212 | 低 |
 
 ---
 
@@ -550,7 +544,7 @@ protected override void RegisterTypes(IContainerRegistry containerRegistry)
 |---------|------|------|
 | 高风险 | 0 | 无 |
 | 中风险 | 0 | 无 |
-| 低风险 | 5 | 见 2.3、3.3、4.2 节 |
+| 低风险 | 2 | 见 2.3 节（Kvaser 空 catch、接口抽象一致性） |
 
 ---
 
@@ -665,3 +659,234 @@ factory.Register(CanHardwareType.KVASER, () => sp.Resolve<KvaserCanService>());
 | 低 | Factory._disposed 非 Interlocked | CanServiceFactory.cs:30 | ✅ 已修复 | 改为 `int` + `Interlocked.Exchange` |
 | — | ~~_registrations 与 lock(_lock) 双重保护~~ | ~~CanServiceFactory.cs:24,34~~ | ❌ 已撤销 | 原文档误判：lock 保护复合操作原子性，已加注释 |
 | — | ~~KvaserCanService Cts Double-Dispose~~ | ~~KvaserCanService.cs:195,417~~ | ❌ 已撤销 | 原文档误判：`DisconnectAsync` 先从字典移除 rt，不会 Double-Dispose |
+
+---
+
+## 九、三轮复审（2026-07-02 验证）
+
+> 本节为第三轮复审，验证二轮分析中列出的修复项是否已落地，并识别新的问题点。
+
+### 9.1 二轮修复项验证结果
+
+| 序号 | 问题 | 二轮状态 | 当前验证 |
+|------|------|---------|---------|
+| 1 | Manager 构造函数依赖具体类 Factory | ✅ 已修复 | ✅ 已确认：构造函数签名为 `CanServiceManager(ICanServiceFactory factory, ILogService? log)` |
+| 2 | 发送队列 DropOldest 无告警 | ✅ 已修复 | ✅ 已确认：`SendAsync` 中 `_log?.Warn(...)` 记录队列满告警 |
+| 3 | Manager 构造中 GetOrCreate 可能抛异常 | ✅ 已修复 | ✅ 已确认：try-catch 包裹，失败置 `_currentService = null`，新增 `IsAvailable` 属性 |
+| 4 | Factory 持有 IContainerProvider（服务定位器） | ⏸ 保留现状 | ⏸ 保持现状：合理折中，组合根显式注册类型映射 |
+| 5 | Manager Dispose 释放 Factory | ✅ 已修复 | ✅ 已确认：Dispose 中不再调用 `_factory.Dispose()`，由 DI 容器管理生命周期 |
+| 6 | `GetOrCreate(string)` / `CreateNew` 死代码 | ✅ 已删除 | ✅ 已确认：`CanServiceFactory` 中无此方法 |
+| 7 | Factory._disposed 非 Interlocked | ✅ 已修复 | ✅ 已确认：`int _disposed` + `Interlocked.Exchange` + `Volatile.Read` |
+
+**结论**：二轮列出的 7 个可执行修复项中，6 个已修复并验证，1 个保留现状。修复率 100%（保留项为设计决策，非缺陷）。
+
+### 9.2 新发现的问题点
+
+| 优先级 | 问题 | 位置 | 说明 |
+|--------|------|------|------|
+| 低 | `ICanServiceManager` 接口暴露 TOSUN 特有方法 | ICanServiceManager.cs:42 | `OpenTosunGuiAsync` 是 TOSUN 硬件特有功能，放在通用 Manager 接口破坏抽象一致性。建议移到扩展方法或 `ITosunServiceManager` 子接口 |
+| 低 | Kvaser 断开通道时空 catch 无日志 | KvaserCanService.cs:189,212 | `DisconnectHardwareAsync` 中 `canBusOff` 和 `canClose` 的空 catch 丢失错误信息，建议至少 `_log?.Debug()` 记录 |
+
+### 9.3 代码质量整体评价
+
+经过三轮迭代，CAN 通信驱动模块已达到**生产级质量**：
+
+- **架构设计**：分层清晰，6 种设计模式运用得当
+- **线程安全**：全链路同步原语正确使用，无竞态条件
+- **资源管理**：所有 IDisposable 资源正确释放，原生库引用计数管理
+- **异常处理**：分层封装，优雅降级，观察者异常隔离
+- **DI 规范**：完全符合依赖倒置原则，组合根注册，构造函数注入
+
+---
+
+## 十、依赖注入使用指南
+
+### 10.1 CAN 通信驱动服务的 DI 注册链路
+
+在 Prism (Unity) 容器中，CAN 驱动服务的注册位于 [App.xaml.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/App.xaml.cs#L35-L56) 的 `RegisterTypes` 方法中：
+
+```
+组合根（App.xaml.cs）
+├── RegisterSingleton<ILogService, LogService>()
+│
+├── RegisterSingleton<TosunCanService>()        ← 具体硬件类，用于工厂解析
+├── RegisterSingleton<KvaserCanService>()       ← 具体硬件类，用于工厂解析
+│
+├── RegisterSingleton<ICanServiceFactory>(      ← 工厂接口
+│   sp =>
+│   {
+│       var factory = new CanServiceFactory(sp);
+│       factory.Register<TosunCanService>(TOSUN);
+│       factory.Register<KvaserCanService>(KVASER);
+│       return factory;
+│   })
+│
+└── RegisterSingleton<ICanServiceManager,       ← 管理器接口（消费方使用）
+        CanServiceManager>()
+```
+
+**注册原则**：
+1. **接口隔离**：消费方只依赖 `ICanServiceManager`，不依赖具体实现
+2. **组合根注册**：所有硬件类型映射在 `App.xaml.cs` 统一配置
+3. **工厂创建硬件**：`CanServiceFactory` 通过 DI 容器解析硬件服务，自动注入构造函数依赖
+4. **单例生命周期**：所有 CAN 组件均为 Singleton，生命周期一致
+
+### 10.2 使用 CAN 通信驱动服务的标准方式
+
+#### 方式 1：构造函数注入（推荐）
+
+在 ViewModel 或其他服务中，通过构造函数注入 `ICanServiceManager`：
+
+```csharp
+public class MyViewModel
+{
+    private readonly ICanServiceManager _canManager;
+    private readonly ILogService _log;
+
+    // 构造函数注入，Prism 容器自动解析
+    public MyViewModel(ICanServiceManager canManager, ILogService log)
+    {
+        _canManager = canManager;
+        _log = log;
+    }
+
+    public async Task ConnectAsync()
+    {
+        if (!_canManager.IsAvailable)
+        {
+            _log.Warn("CAN 服务不可用");
+            return;
+        }
+
+        var config = new CanChannelConfig(0, CanBaudrate.Baudrate_500k);
+        bool success = await _canManager.ConnectChannelAsync(config);
+    }
+}
+```
+
+#### 方式 2：注册观察者接收报文
+
+使用 `ObserverExtensions.CreateMessageObserver` 创建匿名观察者：
+
+```csharp
+public class MyViewModel
+{
+    private ICanMessageObserver? _canObserver;
+
+    public void StartListening()
+    {
+        _canObserver = ObserverExtensions.CreateMessageObserver(
+            id: "MyViewModel_Observer",
+            onMessageReceived: (sender, msg) =>
+            {
+                // 处理接收到的 CAN 报文
+                Console.WriteLine($"收到报文: ID=0x{msg.Id:X}, DLC={msg.DataLength}");
+            },
+            onChannelStatusChanged: (sender, status) =>
+            {
+                // 处理通道状态变化
+                Console.WriteLine($"通道 {status.Channel} 状态: {status.State}");
+            }
+        );
+
+        _canManager.AttachObserver(_canObserver);
+    }
+
+    public void StopListening()
+    {
+        if (_canObserver != null)
+        {
+            _canManager.DetachObserver(_canObserver);
+            _canObserver = null;
+        }
+    }
+}
+```
+
+#### 方式 3：发送 CAN 报文
+
+直接调用 `SendAsync`，内部自动队列缓冲和流控：
+
+```csharp
+public async Task SendMessageAsync(uint id, byte[] data)
+{
+    var message = new CanMessage(id, data, isCanFd: false);
+    bool success = await _canManager.SendAsync(message);
+    if (!success)
+    {
+        _log.Warn($"报文发送失败: ID=0x{id:X}");
+    }
+}
+```
+
+### 10.3 依赖注入关系图
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        Prism Container                           │
+│                                                                 │
+│  ILogService ──────→ LogService                                 │
+│  (Singleton)         (Singleton)                                 │
+│                                                                 │
+│  ICanServiceFactory ─→ CanServiceFactory ──→ IContainerProvider │
+│  (Singleton)            (Singleton)            (Prism 内置)     │
+│                               │                                  │
+│                               ├──→ TosunCanService              │
+│                               │     (Singleton, 按需解析)       │
+│                               │     └── ILogService (注入)      │
+│                               │                                  │
+│                               └──→ KvaserCanService             │
+│                                     (Singleton, 按需解析)       │
+│                                     └── ILogService (注入)      │
+│                                                                 │
+│  ICanServiceManager ──→ CanServiceManager                       │
+│  (Singleton)            (Singleton)                             │
+│                         ├── ICanServiceFactory (注入)            │
+│                         └── ILogService? (注入)                 │
+│                                                                 │
+└───────────────────────────────┬─────────────────────────────────┘
+                                │ 构造函数注入
+                    ┌───────────┴───────────┐
+                    ▼                       ▼
+            CanToolViewModel        LinToolViewModel
+            MainWindowViewModel     RealTimeDataViewModel
+```
+
+### 10.4 扩展新硬件的 DI 集成步骤
+
+新增一款 CAN 硬件（如 Vector CANoe），只需 3 步：
+
+1. **实现硬件服务类**：
+   ```csharp
+   public sealed class VectorCanService : HardwareServiceBase
+   {
+       public VectorCanService(ILogService? log) : base(log) { }
+       // 实现 6 个 abstract 方法
+   }
+   ```
+
+2. **在组合根注册**（App.xaml.cs）：
+   ```csharp
+   containerRegistry.RegisterSingleton<VectorCanService>();
+   // 在工厂初始化中注册
+   factory.Register<VectorCanService>(CanHardwareType.VECTOR);
+   ```
+
+3. **在枚举中添加类型**（CanHardwareType.cs）：
+   ```csharp
+   public enum CanHardwareType { KVASER, TOSUN, VECTOR }
+   ```
+
+**无需修改任何现有消费方代码**，完全符合开闭原则。
+
+### 10.5 DI 最佳实践
+
+| 实践 | 说明 |
+|------|------|
+| ✅ 依赖接口而非具体类 | 消费方只引用 `ICanServiceManager` 接口 |
+| ✅ 构造函数注入 | 显式声明依赖，便于单元测试 Mock |
+| ✅ 组合根注册 | 所有类型映射集中在 `App.xaml.cs` |
+| ✅ 单例生命周期 | CAN 硬件状态全局唯一，适合 Singleton |
+| ✅ 工厂模式解耦 | 运行时动态切换硬件类型，不破坏 DI 结构 |
+| ❌ 避免服务定位器反模式 | 不在业务代码中直接调用 `Container.Resolve()` |
+| ❌ 避免属性注入 | 构造函数注入更清晰，依赖关系明确 |
