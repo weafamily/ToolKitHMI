@@ -124,7 +124,8 @@
                 Cursor="Hand"
                 AllowDrop="True">
             <b:Interaction.Behaviors>
-                <behaviors:DropZoneFileDropBehavior Command="{Binding DropFilesCommand}" />
+                <behaviors:DropZoneFileDropBehavior Command="{Binding DropFilesCommand}"
+                                                    AllowedExtensions=".xlsx;.xls" />
                 <behaviors:MouseLeftButtonDownCommandBehavior Command="{Binding SelectFileCommand}" />
             </b:Interaction.Behaviors>
             <StackPanel VerticalAlignment="Center"
@@ -206,6 +207,9 @@
                         <DataGridTextColumn Header="Data Type"
                                             Binding="{Binding DataType}"
                                             Width="250" />
+                        <DataGridTextColumn Header="Special Processing"
+                                            Binding="{Binding SpecialProcessing}"
+                                            Width="200" />
                         <DataGridTextColumn Header="Consistent"
                                             Binding="{Binding DataTypeConsistent}"
                                             Width="100" />

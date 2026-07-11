@@ -30,5 +30,27 @@ namespace ToolKitHMI.Models
         /// 仅 TOSUN 通道枚举时填充，connect 时回传给 tsapp_set_mapping_verbose。
         /// </summary>
         public int TosunDeviceSubType { get; set; }
+
+        /// <summary>
+        /// 硬件设备名称（如 "TC1013"、"TS Virtual Device 1"）。
+        /// 从 tsapp_get_mapping 的 FHWDeviceName 字段解码得到，
+        /// 用于 tsapp_set_mapping_verbose 的 FDeviceName 参数，
+        /// 确保虚拟设备等特殊设备类型能正确匹配。
+        /// </summary>
+        public string HardwareDeviceName { get; set; } = "";
+
+        /// <summary>
+        /// 硬件设备类型（对应 TLIBBusToolDeviceType 枚举的 int 值）。
+        /// 从 tsapp_get_mapping 的 FHWDeviceType 字段读取，
+        /// 用于 tsapp_set_mapping_verbose 的 FDeviceType 参数，
+        /// 确保虚拟设备等特殊设备类型能正确匹配。
+        /// </summary>
+        public int HardwareDeviceType { get; set; }
+
+        /// <summary>
+        /// 应用通道类型（对应 TLIBApplicationChannelType 枚举的 int 值）。
+        /// 从 tsapp_get_mapping 的 FAppChannelType 字段读取。
+        /// </summary>
+        public int AppChannelType { get; set; }
     }
 }

@@ -39,7 +39,6 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// 发送 CAN 报文（带队列缓冲和流控）。
         /// 高频调用时自动排队，避免硬件缓冲区溢出。
         /// </summary>
-        Task<bool> OpenTosunGuiAsync(CancellationToken ct = default);
         Task<bool> SendAsync(CanMessage message, CancellationToken ct = default);
 
         /// <summary>
@@ -48,6 +47,14 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// 修复 P1：失败时通过此方法返回值通知 UI，CanChannels 保留过期数据的"静默失败"问题。
         /// </summary>
         RefreshTosunMappingsResult RefreshTosunMappings();
+
+        /// <summary>
+        /// 打开 TSMaster GUI 窗口（硬件配置 + 通道映射），并刷新通道映射。
+        /// 仅 TOSUN 驱动下有效；其他驱动直接返回 false。
+        /// </summary>
+        /// <param name="ct">取消令牌</param>
+        /// <returns>成功打开并刷新返回 true；非 TOSUN 硬件或失败返回 false</returns>
+        Task<bool> OpenTosunGuiAsync(CancellationToken ct = default);
 
         /// <summary>获取当前服务支持的波特率列表</summary>
         IReadOnlyList<CanBaudrateInfo> GetBaudrates(bool isCanFd);

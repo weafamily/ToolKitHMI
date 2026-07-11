@@ -22,9 +22,12 @@ namespace ToolKitHMI.Services.Can.Hardware
         private const int MaxAppChannels = 64;
 
         /// <summary>
-        /// GUI 弹窗超时毫秒数。底层 tsapp_show_* 调用是同步的，超时只兜底防止调用方被永久阻塞。
+        /// GUI 弹窗超时毫秒数。
+        /// 底层 tsapp_show_* 调用是同步阻塞的（用户关闭窗口才返回），
+        /// 超时仅兜底防止调用方被永久阻塞（如 TSMaster 弹模态框等待用户操作）。
+        /// 设为 120 秒，给用户足够时间配置通道映射；超时后窗口仍在运行，只是调用方不等了。
         /// </summary>
-        private const int GuiOpenTimeoutMs = 3000;
+        private const int GuiOpenTimeoutMs = 120000;
 
         /// <summary>
         /// 【接收模式开关】预留扩展点，当前固定为 Callback 模式。
@@ -71,6 +74,12 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// RefreshChannelMappingsFromServer() 成功后才设为 true。
         /// </summary>
         private bool _realMappingLoaded;
+
+        /// <summary>
+        /// TSMaster GUI 窗口是否已打开。
+        /// 防止用户重复点击导致弹出多个窗口（tsapp_show_* 每次调用都会弹新窗口）。
+        /// </summary>
+        private int _isGuiWindowOpen; // 0=未打开, 1=已打开，用 int 支持 Interlocked 原子操作
 
         /// <summary>
         /// 单个逻辑通道的运行时状态。
@@ -357,7 +366,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                         if (k == null) { continue; }
 
                         // 1a) 优先尝试 libTSMaster_x64 / libTSMaster_x86（明确位宽）
-                        var libKey = isX64Process() ? "libTSMaster_x64" : "libTSMaster_x86";
+                        var libKey = IntPtr.Size == 8 ? "libTSMaster_x64" : "libTSMaster_x86";
                         var libPath = k.GetValue(libKey) as string;
                         if (!string.IsNullOrEmpty(libPath) && System.IO.File.Exists(libPath))
                         {
@@ -399,23 +408,15 @@ namespace ToolKitHMI.Services.Can.Hardware
                 ? new[] {
                     @"C:\Program Files (x86)\TOSUN\TSMaster\bin64",
                     @"C:\Program Files\TOSUN\TSMaster\bin64",
-                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin64",
-                    @"D:\Program Files\TOSUN\TSMaster\bin64",
                     // 退路：x86 目录（位宽不匹配时 ProbeApiAvailable 会自动切到 bin64）
                     @"C:\Program Files (x86)\TOSUN\TSMaster\bin",
                     @"C:\Program Files\TOSUN\TSMaster\bin",
-                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin",
-                    @"D:\Program Files\TOSUN\TSMaster\bin"
                 }
                 : new[] {
                     @"C:\Program Files (x86)\TOSUN\TSMaster\bin",
                     @"C:\Program Files\TOSUN\TSMaster\bin",
-                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin",
-                    @"D:\Program Files\TOSUN\TSMaster\bin",
                     @"C:\Program Files (x86)\TOSUN\TSMaster\bin64",
                     @"C:\Program Files\TOSUN\TSMaster\bin64",
-                    @"D:\Program Files (x86)\TOSUN\TSMaster\bin64",
-                    @"D:\Program Files\TOSUN\TSMaster\bin64"
                 };
             foreach (var c in candidates)
             {
@@ -434,8 +435,6 @@ namespace ToolKitHMI.Services.Can.Hardware
 
             return null;
         }
-
-        private static bool isX64Process() => IntPtr.Size == 8;
 
         /// <summary>读取 PE 文件头 Machine 字段。返回 0x14c=x86, 0x8664=x64。失败返回 0。</summary>
         private static ushort GetPeBitness(string pePath)
@@ -460,7 +459,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             ushort m = GetPeBitness(pePath);
             if (m == 0) { return true; }// 读不出来就不阻塞
-            return (m == 0x8664) == isX64Process();
+            return (m == 0x8664) == (IntPtr.Size == 8);
         }
 
         /// <summary>若当前是 bin，则返回 bin64；若当前是 bin64，则返回 bin。返回 null 表示同级无候选。</summary>
@@ -591,7 +590,6 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             ThrowIfDisposed();
             if (!_libraryAvailable) { return Array.Empty<CanChannelInfo>(); }
-            var result = new List<CanChannelInfo>();
             try
             {
                 // 关键：不依赖 tsapp_get_can_channel_count。
@@ -631,12 +629,18 @@ namespace ToolKitHMI.Services.Can.Hardware
                 }
                 catch { /* 拿不到 S/N 不影响映射 */ }
 
+                // 【重要】显示用的通道映射始终用空应用名查询（全局/默认映射）。
+                // 原因：
+                // 1. 保证连接前后刷新看到的通道信息一致，不会因为应用自己的映射被设置而变化
+                // 2. 用户在 TSMaster GUI 中配置的就是全局映射，显示全局映射更符合用户预期
+                // 3. 连接时的参数从缓存（用户刷新确认过的全局映射）中获取，用 _appName 设置应用自己的映射
+                //    这样既保证了显示一致性，又不影响连接成功率
+                var result = new List<CanChannelInfo>();
+
                 for (int i = 0; i < MaxAppChannels; i++)
                 {
                     var mapping = new TLIBTSMapping
                     {
-                        // FAppName 留空（32 字节全 0）——server 端按"当前 app"匹配，
-                        // 避开传错 appName 导致的 strcmp 失败。
                         FAppName = new byte[32],
                         FAppChannelIndex = i,
                         FAppChannelType = TLIBApplicationChannelType.APP_CAN,
@@ -651,15 +655,12 @@ namespace ToolKitHMI.Services.Can.Hardware
                     int rr = OfficialTsMasterApi.tsapp_get_mapping(ref mapping);
                     if (rr != 0 || mapping.FMappingDisabled != 0)
                     {
-                        continue;   // 此逻辑通道没真实映射 → 跳过
+                        continue;
                     }
 
-                    // 关键：显示名用 server 返回的真实字段，不用循环 i
-                    // FAppChannelType → 通道类型字符串
                     string chTypeName = MapChannelType(mapping.FAppChannelType);
                     int appChIdx = mapping.FAppChannelIndex;
 
-                    // FHWDeviceName → 设备名
                     string devName = ((TLIB_TS_Device_Sub_Type)mapping.FHWDeviceSubType).ToString();
                     if (mapping.FHWDeviceName != null)
                     {
@@ -668,43 +669,43 @@ namespace ToolKitHMI.Services.Can.Hardware
                     }
                     int hwChIdx = mapping.FHWChannelIndex;
 
-                    // ★【关键修复】严格校验"映射有效性"
-                    // server 对未声明的逻辑通道也会返回 ret=0 + FMappingDisabled=0 + 全零字段。
-                    // 仅靠 rr/FMappingDisabled 拦不住这种"全零假数据"，会把 1..63 都当成真实映射显示。
-                    // 真正能区分"有映射"和"无映射"的硬指标：
-                    //   ① FHWDeviceName 解码后非空（无映射时是空字符串）
-                    //   ② FHWIndex 在已枚举的物理设备范围内（无映射时通常是 0，需配合 ①）
+                    // 严格校验映射有效性：
+                    // server 对未声明的逻辑通道也会返回 ret=0 + 全零字段（"全零假数据"）。
+                    // 硬指标：FHWDeviceName 非空 且 FHWIndex 在已枚举硬件范围内
                     if (string.IsNullOrEmpty(devName) || devName == ((TLIB_TS_Device_Sub_Type)0).ToString())
-                    { continue; }  // FHWDeviceName 全空 → 这是一条"全零假数据"，不是真实映射
+                    { continue; }
                     if (hwCount > 0 && (mapping.FHWIndex < 0 || mapping.FHWIndex >= hwCount))
-                    { continue; } // FHWIndex 越界 → 同上
+                    { continue; }
 
-                    // 反查 S/N（仅用于显示名）：从循环外构建的 serialByDevName 字典按设备名 O(1) 查询。
-                    // 旧实现在循环内每次都调 enumerate + get_hw_info_by_index，N 个通道会 N 次全量遍历硬件。
                     string serial = serialByDevName.TryGetValue(devName, out var s) ? s : "";
 
-                    // 构造显示名：{chTypeName}通道{appChIdx} → {devName} 通道{hwChIdx} [{serial}]
-                    string chName = $"{chTypeName}通道{appChIdx} → {devName} 通道{hwChIdx}"
+                    string chName = $"{chTypeName} CH{appChIdx} → {devName} CH{hwChIdx}"
                         + (string.IsNullOrEmpty(serial) ? "" : $" [{serial}]");
 
                     result.Add(new CanChannelInfo
                     {
-                        ChannelValue = appChIdx,    // 关键：用 server 返回的真实 FAppChannelIndex
+                        ChannelValue = appChIdx,
                         ChannelName = chName,
                         HardwareIndex = mapping.FHWIndex,
                         HardwareChannel = hwChIdx,
                         TosunDeviceSubType = mapping.FHWDeviceSubType,
+                        HardwareDeviceName = devName,
+                        HardwareDeviceType = (int)mapping.FHWDeviceType,
+                        AppChannelType = (int)mapping.FAppChannelType,
                     });
                 }
 
+                _log?.Info($"[TOSUN] 通道映射查询: 使用空应用名（全局映射），找到 {result.Count} 条");
+
                 // 按 ChannelValue 排序，让 UI 显示稳定
                 result.Sort((a, b) => a.ChannelValue.CompareTo(b.ChannelValue));
+                return result;
             }
             catch (Exception ex)
             {
                 _log?.Warn($"[TOSUN] 读取 channel mapping 失败: {ex.Message}");
+                return Array.Empty<CanChannelInfo>();
             }
-            return result;
         }
 
         /// <summary>TLIBApplicationChannelType → 显示用字符串</summary>
@@ -800,69 +801,131 @@ namespace ToolKitHMI.Services.Can.Hardware
             catch { return string.Empty; }
         }
 
+        /// <summary>
+        /// 连接 TOSUN 硬件通道。
+        ///
+        /// 【连接工作流】
+        /// 1. 解析映射参数：优先使用缓存（用户刷新确认过的），否则用配置默认值
+        /// 2. 声明逻辑通道总数：max(目标通道号+1, 缓存通道数)
+        /// 3. 设置通道映射：调用 tsapp_set_mapping_verbose
+        /// 4. 验证映射：用 tsapp_get_mapping 回读确认（仅日志，不阻塞）
+        /// 5. 连接硬件：tsapp_connect
+        /// 6. 配置波特率：CAN 仲裁域 + 可选 CAN FD 数据域
+        /// 7. 注册通道状态，准备接收
+        ///
+        /// 【参数来源优先级】
+        /// - 缓存（_cachedChannels）：用户点击刷新按钮时从 TSCAN server 读取，用户可见可确认，最可靠
+        /// - 配置默认值：TosunDeviceSubType.ToString() + TS_USB_DEVICE + APP_CAN
+        ///   （注意：不再实时查询 GetCurrentChannelMappings()，因为虚拟设备等场景会返回 64 条假数据，反而不可靠）
+        /// </summary>
         protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
         {
             CheckLibrary();
             return await Task.Run(() =>
             {
-                // 使用配置中携带的硬件映射信息（由 ProbeAvailableChannels 枚举时填充），
-                // 而不是假设 ChannelNumber 与硬件索引/通道号相同。
-                // hwIndex  = 硬件设备下标（tsapp_enumerate_hw_devices 的 i）
-                // hwChannel = 该设备上的物理通道号（0,1,...）
+                // ========== Step 1: 解析映射参数（缓存优先，默认值兜底） ==========
+                CanChannelInfo? targetMapping = null;
+                if (_realMappingLoaded && _cachedChannels != null)
+                {
+                    targetMapping = _cachedChannels.FirstOrDefault(
+                        m => m.ChannelValue == config.ChannelNumber && m.HardwareIndex >= 0);
+                }
+
+                // 默认参数（当缓存中找不到目标通道时使用）
                 int hwIdx = config.TosunHardwareIndex;
                 int hwChannel = config.TosunHardwareChannel;
+                var deviceSubType = (TLIB_TS_Device_Sub_Type)(int)config.TosunDeviceSubType;
+                string deviceName = config.TosunDeviceSubType.ToString();
+                var deviceType = TLIBBusToolDeviceType.TS_USB_DEVICE;
+                var appChannelType = TLIBApplicationChannelType.APP_CAN;
 
-                // 1) 先确定本进程需要声明的逻辑通道总数。
-                //    必须≥最大逻辑通道下标+1；通常=ProbeAvailableChannels 返回的条目数。
-                //    设小了会导致 set_mapping_verbose 时报 code=81 "Invalid application channel mapping"。
-                int totalLogicalChannels = Math.Max(
-                    config.ChannelNumber + 1,
-                    CachedChannelCount > 0 ? CachedChannelCount : config.ChannelNumber + 1);
+                if (targetMapping != null)
+                {
+                    hwIdx = targetMapping.HardwareIndex;
+                    hwChannel = targetMapping.HardwareChannel;
+                    deviceSubType = (TLIB_TS_Device_Sub_Type)targetMapping.TosunDeviceSubType;
+                    deviceName = targetMapping.HardwareDeviceName;
+                    deviceType = (TLIBBusToolDeviceType)targetMapping.HardwareDeviceType;
+                    appChannelType = (TLIBApplicationChannelType)targetMapping.AppChannelType;
+                    _log?.Info($"[TOSUN] 映射参数来源=缓存: hwIdx={hwIdx}, hwCh={hwChannel}, " +
+                               $"devSubType={deviceSubType}, devName={deviceName}, " +
+                               $"devType={deviceType}, appChType={appChannelType}");
+                }
+                else
+                {
+                    _log?.Info($"[TOSUN] 映射参数来源=配置默认值: device={config.TosunDeviceSubType}, " +
+                               $"hwIdx={hwIdx}, hwCh={hwChannel}");
+                }
+
+                // ========== Step 2: 声明逻辑通道总数 ==========
+                // 必须 >= 目标通道号+1，否则 tsapp_connect 会报 code=81
+                // 同时考虑缓存的通道数（用户在 TSMaster 中配置的映射数），确保所有映射都能被声明
+                int totalLogicalChannels = Math.Max(config.ChannelNumber + 1, CachedChannelCount);
+                _log?.Info($"[TOSUN] totalLogicalChannels={totalLogicalChannels} (ch={config.ChannelNumber}, cached={CachedChannelCount})");
 
                 int ret = OfficialTsMasterApi.tsapp_set_can_channel_count(totalLogicalChannels);
                 if (ret != 0)
                     throw new CanServiceException(
                         $"set_can_channel_count fail (count={totalLogicalChannels}, code={ret}): {GetTsMasterErrorDescription(ret)}",
                         ret, "TOSUN");
+                _log?.Info($"[TOSUN] set_can_channel_count 成功: {totalLogicalChannels}");
 
-                // 2) 使用配置中的设备子类型，支持 TC1013/TC1016/TC1018 等多种型号
-                var deviceSubType = (TLIB_TS_Device_Sub_Type)(int)config.TosunDeviceSubType;
+                // ========== Step 3: 设置通道映射 ==========
+                // 注意：参数必须与 TSMaster 端实际硬件信息一致，否则映射无效导致 code=81
                 ret = OfficialTsMasterApi.tsapp_set_mapping_verbose(
-                    _appName, TLIBApplicationChannelType.APP_CAN,
-                    config.ChannelNumber, config.TosunDeviceSubType.ToString(),
-                    TLIBBusToolDeviceType.TS_USB_DEVICE,
+                    _appName, appChannelType,
+                    config.ChannelNumber, deviceName,
+                    deviceType,
                     (int)deviceSubType, hwIdx,
                     hwChannel, true);
                 if (ret != 0)
                 {
                     throw new CanServiceException(
-                        $"set_mapping fail (device={config.TosunDeviceSubType}, hwIdx={hwIdx}, hwCh={hwChannel}, code={ret}): {GetTsMasterErrorDescription(ret)}",
+                        $"set_mapping fail (device={deviceName}, hwIdx={hwIdx}, hwCh={hwChannel}, code={ret}): {GetTsMasterErrorDescription(ret)}",
                         ret, "TOSUN");
                 }
+                _log?.Info($"[TOSUN] set_mapping_verbose 成功: ch={config.ChannelNumber}, device={deviceName}, hwIdx={hwIdx}, hwCh={hwChannel}");
 
+                // ========== Step 4: 验证映射（仅日志，不阻塞连接） ==========
+                try
+                {
+                    var verifyMapping = new TLIBTSMapping
+                    {
+                        FAppName = new byte[32],
+                        FAppChannelIndex = config.ChannelNumber,
+                        FAppChannelType = appChannelType,
+                        FHWDeviceType = deviceType,
+                        FHWIndex = 0,
+                        FHWChannelIndex = 0,
+                        FHWDeviceSubType = 0,
+                        FHWDeviceName = new byte[32],
+                        FMappingDisabled = 0,
+                    };
+                    int verifyRet = OfficialTsMasterApi.tsapp_get_mapping(ref verifyMapping);
+                    string verifyDevName = DecodeFixedAnsi(verifyMapping.FHWDeviceName, 32);
+                    _log?.Info($"[TOSUN] 映射验证: ret={verifyRet}, disabled={verifyMapping.FMappingDisabled}, " +
+                               $"devName={verifyDevName}, hwIdx={verifyMapping.FHWIndex}, hwCh={verifyMapping.FHWChannelIndex}");
+                }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[TOSUN] 映射验证失败（不影响连接）: {ex.Message}");
+                }
+
+                // ========== Step 5: 连接硬件 ==========
                 ret = OfficialTsMasterApi.tsapp_connect();
                 if (ret != 0)
                 {
-                    // TSMaster 错误码翻译 + 硬件探测：让"无硬件"和"驱动异常"对用户可读
                     int hwCount = 0;
                     try { OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount); } catch { }
                     var desc = GetTsMasterErrorDescription(ret);
 
-                    // 重点提示:TSMaster 是 x86/x64 的 bitness 匹配
-                    // (1) x64 进程加载 bin64\TSMaster.dll
-                    // (2) x86 进程加载 bin\TSMaster.dll
-                    // (3) x64 进程也可作为 client 调 x86 GUI 进程的 TSCAN server
-                    //     但前提是 TSMaster GUI 已启动并 open 了设备
-                    //     如果用户开了 x86 GUI 但应用是 x64 进程:
-                    //     - 检查 HKCU\Software\TOSUN\TSMaster\bin64 是否指向 bin64
-                    //     - 关闭 TSMaster GUI 后重试,或切到 x86 应用
-                    string bitnessHint = "";
-                    if (ret == 81)
-                    {
-                        bitnessHint = "（提示:确认 TSMaster GUI 已启动并打开设备；若 TSMaster 是 x86 版本，" +
-                                       $"本进程是 {(IntPtr.Size == 8 ? "x64" : "x86")}，" +
-                                       "可考虑改用 x86 进程或保持 TSMaster GUI 持续运行）";
-                    }
+                    // 错误码 81 时补充位宽匹配提示
+                    string bitnessHint = ret == 81
+                        ? "（提示:确认 TSMaster GUI 已启动并打开设备；若 TSMaster 是 x86 版本，" +
+                          $"本进程是 {(IntPtr.Size == 8 ? "x64" : "x86")}，" +
+                          "可考虑改用 x86 进程或保持 TSMaster GUI 持续运行）"
+                        : "";
+
                     throw new CanServiceException(
                         $"connect fail (code={ret}, hwCount={hwCount}, totalLogical={totalLogicalChannels}): {desc}{bitnessHint}",
                         ret, "TOSUN");
@@ -1294,7 +1357,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                 _log?.Warn("[TOSUN] TSMaster 库不可用，无法打开 TSMaster 窗口（请确认已安装 TSMaster）");
                 return Task.FromResult(false);
             }
-            return RunGui(() => OfficialTsMasterApi.tsapp_show_tsmaster_window("TSMaster", false) == 0);
+
+            if (Interlocked.CompareExchange(ref _isGuiWindowOpen, 1, 0) != 0)
+            {
+                _log?.Info("[TOSUN] TSMaster GUI 窗口已打开，跳过重复调用");
+                return Task.FromResult(true);
+            }
+
+            return RunGuiWithStateReset(() => OfficialTsMasterApi.tsapp_show_tsmaster_window("TSMaster", false) == 0);
         }
 
         /// <summary>
@@ -1309,7 +1379,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                 _log?.Warn("[TOSUN] TSMaster 库不可用，无法打开硬件配置窗口");
                 return Task.FromResult(false);
             }
-            return RunGui(() => OfficialTsMasterApi.tsapp_show_hardware_configuration_window() == 0);
+
+            if (Interlocked.CompareExchange(ref _isGuiWindowOpen, 1, 0) != 0)
+            {
+                _log?.Info("[TOSUN] TSMaster GUI 窗口已打开，跳过重复调用");
+                return Task.FromResult(true);
+            }
+
+            return RunGuiWithStateReset(() => OfficialTsMasterApi.tsapp_show_hardware_configuration_window() == 0);
         }
 
         /// <summary>
@@ -1324,7 +1401,15 @@ namespace ToolKitHMI.Services.Can.Hardware
                 _log?.Warn("[TOSUN] TSMaster 库不可用，无法打开通道映射窗口");
                 return Task.FromResult(false);
             }
-            return RunGui(() => OfficialTsMasterApi.tsapp_show_channel_mapping_window() == 0);
+
+            // 防止重复打开：窗口已打开则直接返回，避免弹出多个相同窗口
+            if (Interlocked.CompareExchange(ref _isGuiWindowOpen, 1, 0) != 0)
+            {
+                _log?.Info("[TOSUN] TSMaster GUI 窗口已打开，跳过重复调用");
+                return Task.FromResult(true);
+            }
+
+            return RunGuiWithStateReset(() => OfficialTsMasterApi.tsapp_show_channel_mapping_window() == 0);
         }
 
         /// <summary>
@@ -1348,6 +1433,23 @@ namespace ToolKitHMI.Services.Can.Hardware
             catch
             {
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// 带状态重置的 GUI 弹窗调用。
+        /// 在 <see cref="RunGui"/> 基础上，确保窗口关闭（或超时/异常）后自动重置 <see cref="_isGuiWindowOpen"/>，
+        /// 防止因异常路径导致状态锁死，后续无法再打开窗口。
+        /// </summary>
+        private async Task<bool> RunGuiWithStateReset(Func<bool> fn)
+        {
+            try
+            {
+                return await RunGui(fn);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isGuiWindowOpen, 0);
             }
         }
 

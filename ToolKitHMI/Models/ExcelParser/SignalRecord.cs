@@ -13,6 +13,9 @@ namespace ToolKitHMI.Models.ExcelParser
         [DisplayName("数据类型")]
         public string DataType { get; set; } = string.Empty;
 
+        [DisplayName("特殊接口处理")]
+        public string SpecialProcessing { get; set; } = string.Empty;
+
         [DisplayName("类型一致")]
         public DataTypeConsistency DataTypeConsistent { get; set; }
 

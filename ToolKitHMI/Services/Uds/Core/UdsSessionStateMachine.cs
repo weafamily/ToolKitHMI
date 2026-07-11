@@ -138,6 +138,10 @@ namespace ToolKitHMI.Services.Uds.Core
 
         public void Reset()
         {
+            SessionType newSession;
+            bool newAuth;
+            byte newLevel;
+
             lock (_lock)
             {
                 _currentSession = SessionType.Default;
@@ -145,7 +149,13 @@ namespace ToolKitHMI.Services.Uds.Core
                 _securityLevel = 0;
                 _lastActivity = DateTime.UtcNow;
                 _ecuAddress = string.Empty;
+                newSession = _currentSession;
+                newAuth = _isAuthenticated;
+                newLevel = _securityLevel;
             }
+
+            // 事件触发移到 lock 外部，与 TransitionTo/SetAuthenticated/LockSecurity 保持一致
+            StateChanged?.Invoke(newSession, newAuth, newLevel);
         }
     }
 }

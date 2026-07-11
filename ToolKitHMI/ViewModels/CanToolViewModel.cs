@@ -15,6 +15,7 @@ using ToolKitHMI.Models;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
+using ToolKitHMI.Services.Can.Manager;
 using ToolKitHMI.Services.Can.Observer;
 
 
@@ -1040,13 +1041,32 @@ namespace ToolKitHMI.ViewModels
 
         private async Task OpenTMasterAsync()
         {
+            if (!IsTosunSelected)
+            {
+                _log.Warn("[TOSUN] 仅 TOSUN 驱动支持打开 TSMaster GUI");
+                return;
+            }
+
             try
             {
-                await _canManager.OpenTosunGuiAsync();
-                // OpenTosunGuiAsync 内部已自动调用 GetCurrentChannelMappings 并 UpdateChannelList；
-                // 这里再强制刷新一下 CanChannels 让 UI 立刻反映最新绑定。
-                RefreshChannels();
-                _log.Info("[TOSUN] TSMaster 窗口已打开，已用 server 真实映射刷新 CanChannels");
+                var hwType = ParseHardwareType(SelectedDriverType);
+                if (hwType != null && _canManager.CurrentHardwareType != hwType.Value)
+                {
+                    _log.Info($"[TOSUN] 硬件尚未切换到 TOSUN，先切换硬件...");
+                    await _canManager.SwitchHardwareAsync(hwType.Value);
+                    RefreshChannels();
+                }
+
+                bool result = await _canManager.OpenTosunGuiAsync();
+                if (result)
+                {
+                    RefreshChannels();
+                    _log.Info("[TOSUN] TSMaster 窗口已打开，已用 server 真实映射刷新 CanChannels");
+                }
+                else
+                {
+                    _log.Warn("[TOSUN] 打开 TSMaster GUI 失败或被取消");
+                }
             }
             catch (Exception ex)
             {

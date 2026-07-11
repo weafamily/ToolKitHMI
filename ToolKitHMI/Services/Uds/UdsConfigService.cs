@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace ToolKitHMI.Services.Uds
@@ -12,8 +13,9 @@ namespace ToolKitHMI.Services.Uds
     /// </summary>
     public class UdsConfigService : IUdsConfigService
     {
-        private readonly string _configFilePath;
+        private string _configFilePath;
         private UdsServiceRootConfig _config = new();
+        private UdsServiceRootConfig? _templateCache;
 
         public UdsServiceRootConfig CurrentConfig => _config;
         public string ConfigFilePath => _configFilePath;
@@ -21,11 +23,18 @@ namespace ToolKitHMI.Services.Uds
 
         public event EventHandler? ConfigChanged;
 
+        /// <summary>用默认模板替换当前配置（保留所有 DID 预设和完整服务列表）。</summary>
+        public void ApplyDefaultTemplate()
+        {
+            CreateDefaultConfig();
+        }
+
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             WriteIndented = true,
             PropertyNamingPolicy = null, // 保持原始属性名
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping // 保留中文等非 ASCII 字符原文
         };
 
         public UdsConfigService(string configFilePath)
@@ -33,33 +42,32 @@ namespace ToolKitHMI.Services.Uds
             _configFilePath = configFilePath;
         }
 
-        /// <summary>从 JSON 文件加载配置，文件不存在则从默认资源创建</summary>
-        public bool LoadConfig()
+        /// <summary>
+        /// 从指定路径的 JSON 文件加载配置。
+        /// 加载成功后更新内部 ConfigFilePath，后续 SaveConfig() 将保存到新路径。
+        /// </summary>
+        /// <param name="filePath">JSON 配置文件完整路径</param>
+        /// <returns>成功返回 true；文件不存在或解析失败返回 false（保持原有配置不变）</returns>
+        public bool LoadConfig(string filePath)
         {
             try
             {
-                if (File.Exists(_configFilePath))
-                {
-                    var json = File.ReadAllText(_configFilePath, Encoding.UTF8);
-                    var config = JsonSerializer.Deserialize<UdsServiceRootConfig>(json, _jsonOptions);
-                    if (config != null)
-                    {
-                        _config = config;
-                        ConfigChanged?.Invoke(this, EventArgs.Empty);
-                        return true;
-                    }
-                }
-                else
-                {
-                    CreateDefaultConfig();
-                    SaveConfig();
-                }
+                if (!File.Exists(filePath))
+                    return false;
+
+                var json = File.ReadAllText(filePath, Encoding.UTF8);
+                var config = JsonSerializer.Deserialize<UdsServiceRootConfig>(json, _jsonOptions);
+                if (config == null)
+                    return false;
+
+                _config = config;
+                _configFilePath = filePath;  // 后续 SaveConfig 保存到新路径
+                ConfigChanged?.Invoke(this, EventArgs.Empty);
                 return true;
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[UDS] 加载配置失败: {ex.Message}");
-                CreateDefaultConfig();
+                System.Diagnostics.Debug.WriteLine($"[UDS] 从 {filePath} 加载配置失败: {ex.Message}");
                 return false;
             }
         }
@@ -85,14 +93,28 @@ namespace ToolKitHMI.Services.Uds
             }
         }
 
-        /// <summary>获取指定 SID 的 DID 预设列表</summary>
+        /// <summary>获取指定 SID 的 DID 预设列表（若当前配置无预设则回退到模板默认值）。</summary>
         public List<UdsParameterPresetJson> GetPresetsForService(byte sid)
-            => _config.ParameterPreset.GetForService(sid);
+        {
+            var presets = _config.ParameterPreset.GetForService(sid);
+            if (presets.Count > 0)
+                return presets;
 
-        /// <summary>创建默认诊断服务配置</summary>
+            // 回退到模板预设（缓存惰性创建）
+            _templateCache ??= BuildTemplateConfig();
+            return _templateCache.ParameterPreset.GetForService(sid);
+        }
+
+        /// <summary>创建默认诊断服务配置（设置到当前工作配置）。</summary>
         private void CreateDefaultConfig()
         {
-            _config = new UdsServiceRootConfig
+            _config = BuildTemplateConfig();
+        }
+
+        /// <summary>构建完整默认模板配置（不影响当前工作配置）。</summary>
+        private UdsServiceRootConfig BuildTemplateConfig()
+        {
+            return new UdsServiceRootConfig
             {
                 Version = "1.0",
                 LastModified = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
@@ -101,18 +123,19 @@ namespace ToolKitHMI.Services.Uds
                 {
                     RequestCanId = "0x7E4",
                     ResponseCanId = "0x7EC",
-                    FunctionCanId = "0x7DF"
+                    FunctionCanId = "0x7DF",
+                    SecurityAlgorithm = "B70KS"
                 },
                 Services = new List<UdsServiceConfig>
                 {
-                    new() { Sid = "0x10", DisplayName = "诊断会话控制" },
-                    new() { Sid = "0x11", DisplayName = "ECU 复位" },
+                    new() { Sid = "0x10", DisplayName = "诊断会话控制" },                    
                     new() { Sid = "0x27", DisplayName = "安全访问" },
                     new() { Sid = "0x22", DisplayName = "按标识符读取数据" },
                     new() { Sid = "0x2E", DisplayName = "按标识符写入数据" },
                     new() { Sid = "0x2F", DisplayName = "输入输出控制" },
-                    new() { Sid = "0x31", DisplayName = "路试控制" },
-                    new() { Sid = "0x3E", DisplayName = "诊断设备在线" },
+                    new() { Sid = "0x31", DisplayName = "路由控制" },
+                    //new() { Sid = "0x3E", DisplayName = "诊断设备在线" },
+                    new() { Sid = "0x11", DisplayName = "ECU 复位" },
                     new() { Sid = "0x14", DisplayName = "清除诊断信息" },
                     new() { Sid = "0x19", DisplayName = "读取 DTC 信息" },
                     new() { Sid = "0x28", DisplayName = "通信控制" },

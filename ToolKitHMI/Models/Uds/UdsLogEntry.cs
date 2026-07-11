@@ -12,8 +12,27 @@ namespace ToolKitHMI.Models.Uds
         private string _timestamp = string.Empty;
         public string Timestamp { get => _timestamp; set => SetProperty(ref _timestamp, value); }
 
+        public string TimeDisplay
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(_timestamp)) return string.Empty;
+                if (_timestamp.Length >= 12) return _timestamp.Substring(0, 8);
+                return _timestamp;
+            }
+        }
+
         private string _direction = string.Empty;
         public string Direction { get => _direction; set => SetProperty(ref _direction, value); }
+
+        public string CanIdDisplay
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(_direction)) return string.Empty;
+                return System.Text.RegularExpressions.Regex.Replace(_direction, @"\(dlc=[^)]+\)", string.Empty);
+            }
+        }
 
         private string _service = string.Empty;
         public string Service { get => _service; set => SetProperty(ref _service, value); }

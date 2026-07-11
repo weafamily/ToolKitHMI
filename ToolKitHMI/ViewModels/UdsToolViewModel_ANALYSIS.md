@@ -1,0 +1,774 @@
+# UdsToolViewModel 深度分析报告
+
+> 生成日期：2026-07-05
+> 分析对象：[UdsToolViewModel.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)（1246 行）
+> 配套分析：[UdsServiceDescriptor.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsServiceDescriptor.cs)、[UdsConfigService.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs)、[UdsToolView.xaml](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml)、[UdsEnums.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsEnums.cs)
+> 分析范围：代码质量、Combobox 联动逻辑、诊断配置加载策略
+
+---
+
+## 目录
+
+- [一、问题清单总览](#一问题清单总览)
+- [二、Combobox 联动逻辑详解](#二combobox-联动逻辑详解)
+- [三、SID 联动验证代码（自测脚本）](#三sid-联动验证代码自测脚本)
+- [四、诊断配置加载逻辑分析](#四诊断配置加载逻辑分析)
+- [五、配置加载优化策略](#五配置加载优化策略)
+- [六、问题修复优先级建议](#六问题修复优先级建议)
+
+---
+
+## 一、问题清单总览
+
+按严重程度分级：**P0（阻断功能）/ P1（影响正确性）/ P2（代码异味）/ P3（优化建议）**
+
+### 1.1 Combobox 联动相关（重点）
+
+| # | 等级 | 问题 | 位置 |
+|---|------|------|------|
+| C1 | **P0** | 子功能区显示控制缺失 — View 中 `SubFunction` ComboBox 没有 `Visibility` 绑定到 `IsServiceNeedsSubFunction`，0x14/0x22/0x2E/0x23 服务被选中时仍显示空 ComboBox | [UdsToolView.xaml#L485-491](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L485-491) |
+| C2 | **P0** | DID 区显示控制缺失 — View 中 `DID 标识符` ComboBox 没有 `Visibility` 绑定，0x10/0x11/0x14/0x19/0x27/0x28/0x85 等不需要 DID 的服务仍显示 DID 输入框 | [UdsToolView.xaml#L493-501](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L493-501) |
+| C3 | **P0** | ViewModel 未暴露 `IsServiceNeedsSubFunction` / `IsServiceNeedsDataIdentifier` 属性 — `UdsServiceDescriptor` 已定义 `NeedsSubFunction`/`NeedsDataIdentifier`，但 ViewModel 没有把它们暴露给 View 绑定 | [UdsToolViewModel.cs#L280-284](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L280-284) |
+| C4 | **P1** | 0x27 安全访问子功能选项不完整且语义错误 — 只提供 `RequestSeedLevel1/3`，缺少 Level5；且 0x27 走 `RequestSecurityAccessAsync` 全流程，子功能选择实际无效 | [UdsToolViewModel.cs#L805-809](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L805-809) |
+| C5 | **P1** | 0x14 清除诊断信息缺少 groupOfDTC 输入 — `UdsEnums.cs` 已定义 `DtcGroupClearType.AllDTCs=0xFFFFFF`，但 ViewModel 未提供选项；用户只能通过 `DataPayload` 手动输入 `FF FF FF` | [UdsToolViewModel.cs#L786-811](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L786-811) |
+| C6 | **P1** | 0x22 与 0x2E/0x2F/0x31 的 DID 解析逻辑不一致 — 0x22 优先用 `CustomDid`，其他服务优先用 `SelectedDidPreset`；同一 DID 输入在不同 SID 下行为不同 | [UdsToolViewModel.cs#L1012-1047](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1012-1047) |
+| C7 | **P1** | 0x23 内存地址 ALFI 计算无校验 — `AddressAndLengthFormatIdentifier` 在 `MemoryAddress`/`MemorySize` 为空时返回 0x00（非法 ISO-TP 格式），无任何告警 | [UdsToolViewModel.cs#L454-462](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L454-462) |
+| C8 | **P1** | 0x31 的 DID 在 UI 上标为 "DID 标识符"，实际语义是 RoutineIdentifier — 引导用户误解 | [UdsToolView.xaml#L494](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L494) |
+| C9 | **P2** | 0x23 在 `SendUdsRequestCoreAsync` 中 `didBytes = ParseHexToBytes(MemoryAddress)` — 与 0x23 实际不需要 `dataIdentifier` 参数矛盾，handler 内部用 `AddressAndLengthFormatIdentifier`，赋值的 `didBytes` 实际被忽略，代码可读性差 | [UdsToolViewModel.cs#L1068-1072](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1068-1072) |
+| C10 | **P2** | CustomDid ↔ SelectedDidPreset 互斥逻辑依赖 `_isDidInternalUpdate` 标志位，路径复杂、脆弱 — 任一遗漏点就会死循环或联动失效 | [UdsToolViewModel.cs#L323-388](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L323-388) |
+| C11 | **P2** | `UdsRequestPreview` 双向绑定解析 prefix 提取 DataPayload — 依赖 `BuildUdsRequestPrefix()` 当前状态，用户手动编辑时可能错误覆盖 DataPayload | [UdsToolViewModel.cs#L557-571](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L557-571) |
+| C12 | **P2** | `CommitCustomDid` 仅补齐 3 位 → 4 位，未校验长度上限 — 用户输入 5+ 位 hex 不报错，DID 解析时被截断 | [UdsToolViewModel.cs#L890-908](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L890-908) |
+
+### 1.2 代码质量与逻辑问题
+
+| # | 等级 | 问题 | 位置 |
+|---|------|------|------|
+| G1 | **P0** | `LoadConfiguration()` 直接修改私有字段 `_requestCanId`/`_responseCanId`/`_functionCanId`，**绕过 setter** — 协议栈已打开时加载配置，CAN ID 不会热更新到协议栈（`UpdateStackAddressesIfOpen` 不被调用） | [UdsToolViewModel.cs#L1140-1145](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1140-1145) |
+| G2 | **P1** | `_udsStack` 字段声明为 `IUdsProtocolStack?` 但构造函数已 `?? throw` — 类型不一致，所有 `_udsStack == null` 检查（line 92/168/946/981/998/1098）都是死代码 | [UdsToolViewModel.cs#L31, L92, L168](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L31) |
+| G3 | **P1** | `SendUdsCommand` 的 CanExecute 不完整 — 只检查 `!IsSending && IsCanConnected`，未检查 `_selectedService != null` 和 `_udsStack.IsOpen`，用户可能点到可用按钮但实际发送失败 | [UdsToolViewModel.cs#L77-79](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L77-79) |
+| G4 | **P1** | `OnCanConnectionChangedAsync` 是 fire-and-forget（`_ = ...`） — 异常被吞掉，无法捕获；async void 等价语义 | [UdsToolViewModel.cs#L156](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L156) |
+| G5 | **P1** | `Destroy()` 中 `_ = _udsStack.StopTesterPresentAsync()` 也是 fire-and-forget，未等待，可能资源未释放 | [UdsToolViewModel.cs#L1224](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1224) |
+| G6 | **P1** | `Destroy()` catch 块完全吞异常 — `try { _canManager.DetachObserver(this); } catch { /* 忽略 */ }`，无日志 | [UdsToolViewModel.cs#L1219-1220](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1219-1220) |
+| G7 | **P1** | `SyncServiceToConfig` 只同步当前选中服务 — 用户切换服务前未 SaveConfig，之前服务配置丢失 | [UdsToolViewModel.cs#L1163-1186](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1163-1186) |
+| G8 | **P2** | `OnStackError` 中 `error.Exception!` 用 null-forgiving — `UdsStackError.Exception` 可能为 null，应做检查 | [UdsToolViewModel.cs#L114](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L114) |
+| G9 | **P2** | `UpdateStackAddressesIfOpen` 中 `_log?.Error($"...")` — `_log` 不可能为 null（构造已检查），且丢失异常堆栈（应用 `Error(ex, ...)` 重载） | [UdsToolViewModel.cs#L544](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L544) |
+| G10 | **P2** | `ParseHexToBytes` 解析失败静默填 0 — 无日志，调试困难 | [UdsToolViewModel.cs#L488-490](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L488-490) |
+| G11 | **P2** | `DiagnosticLog` 是 `ObservableCollection<UdsLogEntry>` — `OnDiagnosticEvent` 用 `Dispatcher.Invoke` 同步添加，高频事件会阻塞 UI；应使用 `BatchObservableCollection` 批量更新 | [UdsToolViewModel.cs#L101-103, L595](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L101-103) |
+| G12 | **P2** | `IsNavigationTarget` 返回 `true` 但 UDS 在 SidebarViewModel 中标记为 `IsPersistent=false` — 行为不一致；`IsPersistent` 实际未在代码中生效（无 `IRegionMemberLifetime` 实现） | [UdsToolViewModel.cs#L1203](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1203) |
+| G13 | **P2** | `OnNavigatedTo` 条件加载配置 — "协议栈开启时不加载"，但 `LoadConfigCommand` 又是用户手动触发应总是加载；逻辑分支不一致 | [UdsToolViewModel.cs#L1192-1201](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1192-1201) |
+| G14 | **P2** | `SecurityAlgorithmOptions` 顺序 Avatr/Supplier/General，默认 General — UI 默认选中最后一项，体验不佳 | [UdsToolViewModel.cs#L579-584](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L579-584) |
+| G15 | **P2** | `SelectedDidPreset` 设为 null 时不清空 CustomDid — 注释说"设为 null 时不清"，反直觉；用户从下拉选"无"应清空所有 DID | [UdsToolViewModel.cs#L331-343](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L331-343) |
+| G16 | **P3** | `PopulateDidPresets` 中 `di.DataIdentifier.Replace("0x", "")` 未处理 `"0X"` 大写 — 与 `ParseHexToUInt` 不一致 | [UdsToolViewModel.cs#L918](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L918) |
+| G17 | **P3** | `CanStatusDisplay` 用 `—` (em dash) 而非 `-` (hyphen) — 可能造成编码问题 | [UdsToolViewModel.cs#L243](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L243) |
+| G18 | **P3** | `SendUdsRequestCoreAsync` 中 `if (svc !=null && svc.NeedsDataIdentifier)` — `svc` 已在前文 null 检查，此处的 null 检查冗余 | [UdsToolViewModel.cs#L1009](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1009) |
+| G19 | **P3** | `SubscribeToEvents` 中 `if (_udsStack == null) return` — 死代码 | [UdsToolViewModel.cs#L92](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L92) |
+| G20 | **P3** | `ServiceDescriptors` 在构造函数硬编码 12 个服务 — 与 `UdsConfigService.CreateDefaultConfig` 中的 13 个服务（含 0x3E）重复且不一致 | [UdsToolViewModel.cs#L50-64](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L50-64) |
+
+---
+
+## 二、Combobox 联动逻辑详解
+
+### 2.1 当前联动设计
+
+```
+                    ┌─────────────────────────┐
+                    │  ServiceDescriptors      │
+                    │  (12 个 SID)             │
+                    └──────────┬──────────────┘
+                               │ SelectedService
+                               ▼
+                    ┌─────────────────────────┐
+                    │  OnServiceChanged()     │
+                    └──────────┬──────────────┘
+                               │
+        ┌──────────────────────┼──────────────────────┐
+        ▼                      ▼                      ▼
+┌───────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│ SubFunction   │    │ DidPreset       │    │ 清空 CustomDid  │
+│ Options       │    │ Options         │    │ MemoryAddress   │
+│ (按 SID 分支)  │    │ (仅 NeedsDID)   │    │ MemorySize      │
+└───────────────┘    └─────────────────┘    └─────────────────┘
+        │                      │
+        ▼                      ▼
+┌───────────────┐    ┌─────────────────┐
+│ SelectedSub   │    │ SelectedDid     │
+│ Function      │    │ Preset          │
+└───────┬───────┘    └────────┬────────┘
+        │                     │
+        └──────────┬──────────┘
+                   ▼
+        ┌─────────────────────┐
+        │ BuildUdsRequestPrefix│
+        │ → UdsRequestPreview  │
+        └─────────────────────┘
+```
+
+### 2.2 各 SID 的预期联动行为
+
+| SID | 子功能选项 | DID 预设 | 安全算法 | 内存地址 | 预期 RequestFormatHint |
+|-----|-----------|---------|---------|---------|----------------------|
+| 0x10 | SessionType (3 项) | ❌ 隐藏 | ❌ 隐藏 | ❌ 隐藏 | `10 [SF]` |
+| 0x11 | EcuResetType (3 项) | ❌ 隐藏 | ❌ 隐藏 | ❌ 隐藏 | `11 [SF]` |
+| 0x14 | ❌ 隐藏（应提供 groupOfDTC） | ❌ 隐藏 | ❌ 隐藏 | ❌ 隐藏 | `14` |
+| 0x19 | DtcReportType (6 项) | ❌ 隐藏 | ❌ 隐藏 | ❌ 隐藏 | `19 [SF]` |
+| 0x22 | ❌ 隐藏 | ✅ 显示 (11 项预设) | ❌ 隐藏 | ❌ 隐藏 | `22 [DID]` |
+| 0x23 | ❌ 隐藏 | ❌ 隐藏 | ❌ 隐藏 | ✅ 显示 | `23 [ALFI] [Addr] [Size]` |
+| 0x27 | ❌ 隐藏（自动流程） | ❌ 隐藏 | ✅ 显示 | ❌ 隐藏 | `27 [SF]` |
+| 0x28 | CommunicationControlType (4 项) | ❌ 隐藏 | ❌ 隐藏 | ❌ 隐藏 | `28 [SF]` |
+| 0x2E | ❌ 隐藏 | ✅ 显示 (2 项预设) | ❌ 隐藏 | ❌ 隐藏 | `2E [DID] [Data]` |
+| 0x2F | InputOutputControlType (4 项) | ✅ 显示 (1 项预设) | ❌ 隐藏 | ❌ 隐藏 | `2F [DID] [SF] [ControlState]` |
+| 0x31 | RoutineControlType (3 项) | ✅ 显示 (2 项预设) | ❌ 隐藏 | ❌ 隐藏 | `31 [SF] [DID] [RoutineControlOptionRecord]` |
+| 0x85 | DtcControlType (2 项) | ❌ 隐藏 | ❌ 隐藏 | ❌ 隐藏 | `85 [SF]` |
+
+### 2.3 联动逻辑缺陷详解
+
+#### 缺陷 1：子功能 / DID 区无可见性控制（C1/C2/C3 — P0）
+
+**问题**：当前 View 中所有 ComboBox（子功能、DID、安全算法、内存地址）的 `Visibility` 都没有绑定到对应 `IsServiceNeedsXxx` 属性。仅有"安全算法"和"内存地址"区做了 `Visibility` 绑定（line 505/513/525），**子功能和 DID 区始终可见**。
+
+**根因**：
+- ViewModel 暴露了 `IsServiceNeedsSecurityAccess` 和 `IsServiceNeedsMemoryAddress`（line 281/284），但**没有暴露** `IsServiceNeedsSubFunction` 和 `IsServiceNeedsDataIdentifier`。
+- View 没有为子功能和 DID 区添加 `Visibility` 绑定。
+
+**影响**：用户选择 0x10/0x11/0x14/0x19/0x27/0x28/0x85 等服务时，DID 输入框还显示着（虽然选项为空）；选择 0x22/0x2E/0x23 时，子功能 ComboBox 还显示着（虽然选项为空）。
+
+#### 缺陷 2：0x27 安全访问子功能选项不合理（C4 — P1）
+
+**问题**：
+```csharp
+0x27 => new[]
+{
+    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel1, Name = "安全访问等级1" },
+    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel3, Name = "安全访问等级3" },
+},
+```
+
+- 只提供 Level1/3，缺少 Level5
+- 0x27 在 `SendUdsRequestCoreAsync` 中走特殊分支 `RequestSecurityAccessAsync(level, oem)`，自动完成 Seed→Key 全流程，子功能选项实际只决定起始等级
+- 用户无法选择 SendKey 子功能（虽然 SendKey 不应让用户选，但当前选项语义模糊）
+
+#### 缺陷 3：0x22 与其他 DID 服务的 DID 解析不一致（C6 — P1）
+
+**问题**：`SendUdsRequestCoreAsync` 中：
+
+```csharp
+if (svc.Sid == 0x22)
+{
+    // 0x22: 优先 CustomDid，再 SelectedDidPreset
+    if (SelectedDidPreset != null) didValue = SelectedDidPreset.DataIdentifier;
+    else if (!string.IsNullOrWhiteSpace(CustomDid)) { /* parse */ }
+    else didValue = 0;
+}
+else if (!string.IsNullOrWhiteSpace(CustomDid))
+{
+    // 其他服务：优先 CustomDid，失败回退 SelectedDidPreset
+    if (ushort.TryParse(...)) didValue = customDidVal;
+    else didValue = SelectedDidPreset?.DataIdentifier ?? 0;
+}
+else
+{
+    didValue = SelectedDidPreset?.DataIdentifier ?? 0;
+}
+```
+
+**问题点**：
+- 0x22 当 `SelectedDidPreset != null` 时**完全忽略 CustomDid**，但 UI 上 `DidDisplayText` 可能显示自定义输入
+- 其他服务当 CustomDid 解析失败时回退到 SelectedDidPreset，但此时 `SelectedDidPreset` 已被 setter 清空为 null
+- 同一 DID 输入在不同 SID 下行为不同，违反一致性
+
+#### 缺陷 4：0x23 ALFI 计算无校验（C7 — P1）
+
+```csharp
+public byte AddressAndLengthFormatIdentifier
+{
+    get
+    {
+        int addrLen = GetHexByteCount(MemoryAddress);  // 空字符串返回 0
+        int sizeLen = GetHexByteCount(MemorySize);      // 空字符串返回 0
+        return (byte)((sizeLen << 4) | addrLen);        // 空时返回 0x00（非法）
+    }
+}
+```
+
+ALFI = 0x00 表示地址和大小都占 0 字节，ISO-TP 不允许。应在 `MemoryAddress`/`MemorySize` 为空时禁用发送按钮或显示警告。
+
+---
+
+## 三、SID 联动验证代码（自测脚本）
+
+以下代码可作为单元测试或调试用脚本，验证所有 12 个 SID 的 Combobox 联动行为是否符合预期。
+
+```csharp
+// 文件位置建议：ToolKitHMI.Tests/UdsToolViewModelLinkageTests.cs
+// 或作为临时调试代码放在 Program.cs / App.xaml.cs 中调用
+
+using System;
+using System.Linq;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Moq;
+using ToolKitHMI.Services;
+using ToolKitHMI.Services.Can.Abstractions;
+using ToolKitHMI.Services.Can.Common;
+using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Interfaces;
+using ToolKitHMI.ViewModels;
+
+namespace ToolKitHMI.Tests
+{
+    [TestClass]
+    public class UdsToolViewModelLinkageTests
+    {
+        private UdsToolViewModel _vm = null!;
+        private Mock<ILogService> _logMock = null!;
+        private Mock<ICanServiceManager> _canMock = null!;
+        private Mock<IUdsProtocolStack> _stackMock = null!;
+        private Mock<IUdsConfigService> _configMock = null!;
+
+        [TestInitialize]
+        public void Setup()
+        {
+            _logMock = new Mock<ILogService>();
+            _canMock = new Mock<ICanServiceManager>();
+            _stackMock = new Mock<IUdsProtocolStack>();
+            _configMock = new Mock<IUdsConfigService>();
+
+            // 默认配置返回空预设列表
+            _configMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
+                       .Returns(new System.Collections.Generic.List<UdsParameterPresetJson>());
+            _configMock.SetupGet(c => c.CurrentConfig)
+                       .Returns(new UdsServiceRootConfig());
+
+            _vm = new UdsToolViewModel(
+                _logMock.Object, _canMock.Object,
+                _stackMock.Object, _configMock.Object);
+        }
+
+        // ============== 期望表（每个 SID 的预期联动状态）==============
+        // 元组：(SID, 子功能数量, DID 预设数量, 是否需要安全算法, 是否需要内存地址, 期望 FormatHint)
+        private static readonly (byte Sid, int SubFnCount, int DidCount,
+                                  bool NeedSec, bool NeedMem, string Hint)[] _expectations = new[]
+        {
+            (0x10, 3, 0, false, false, " — 格式: 10 [SF]"),
+            (0x11, 3, 0, false, false, " — 格式: 11 [SF]"),
+            (0x14, 0, 0, false, false, " — 格式: 14"),
+            (0x19, 6, 0, false, false, " — 格式: 19 [SF]"),
+            (0x22, 0, 0, false, false, " — 格式: 22 [DID]"),   // DID 数量取决于配置
+            (0x23, 0, 0, false, true,  " — 格式: 23 [AddressAndLengthFormatIdentifier] [Addr] [Size]"),
+            (0x27, 2, 0, true,  false, " — 格式: 27 [SF]"),    // 当前实现 2 项（缺陷 C4）
+            (0x28, 4, 0, false, false, " — 格式: 28 [SF]"),
+            (0x2E, 0, 0, false, false, " — 格式: 2E [DID] [Data]"),
+            (0x2F, 4, 0, false, false, " — 格式: 2F [DID] [SF] [ControlState]"),
+            (0x31, 3, 0, false, false, " — 格式: 31 [SF] [DID] [RoutineControlOptionRecord]"),
+            (0x85, 2, 0, false, false, " — 格式: 85 [SF]"),
+        };
+
+        [TestMethod]
+        public void Verify_AllSid_Linkage_Behavior()
+        {
+            foreach (var exp in _expectations)
+            {
+                VerifySidLinkage(exp.Sid, exp.SubFnCount, exp.DidCount,
+                                exp.NeedSec, exp.NeedMem, exp.Hint);
+            }
+        }
+
+        private void VerifySidLinkage(byte sid, int expectedSubFnCount, int expectedDidCount,
+                                       bool expectedNeedSec, bool expectedNeedMem, string expectedHint)
+        {
+            // === 安装 ===
+            var svc = _vm.ServiceDescriptors.FirstOrDefault(s => s.Sid == sid);
+            Assert.IsNotNull(svc, $"SID 0x{sid:X2} 未在 ServiceDescriptors 中找到");
+
+            // 模拟配置返回预设（仅对需要 DID 的服务）
+            if (svc.NeedsDataIdentifier && expectedDidCount > 0)
+            {
+                _configMock.Setup(c => c.GetPresetsForService(sid))
+                           .Returns(Enumerable.Range(0, expectedDidCount)
+                               .Select(i => new UdsParameterPresetJson
+                               {
+                                   DataIdentifier = new UdsDataIdentifierJson
+                                   {
+                                       DataIdentifier = $"0xF{i:X3}",
+                                       DidDescription = $"DID_{i}"
+                                   }
+                               }).ToList());
+            }
+
+            // === 执行 ===
+            _vm.SelectedService = svc;
+
+            // === 断言 ===
+
+            // 1. 子功能选项数量
+            int actualSubFn = _vm.SubFunctionOptions.Count;
+            Assert.AreEqual(expectedSubFnCount, actualSubFn,
+                $"SID 0x{sid:X2}: 子功能数量期望 {expectedSubFnCount}, 实际 {actualSubFn}");
+
+            // 2. DID 预设数量（仅 NeedsDataIdentifier 时校验）
+            if (svc.NeedsDataIdentifier)
+            {
+                int actualDid = _vm.DidPresetOptions.Count;
+                Assert.AreEqual(expectedDidCount, actualDid,
+                    $"SID 0x{sid:X2}: DID 预设数量期望 {expectedDidCount}, 实际 {actualDid}");
+            }
+
+            // 3. IsServiceNeedsSecurityAccess
+            Assert.AreEqual(expectedNeedSec, _vm.IsServiceNeedsSecurityAccess,
+                $"SID 0x{sid:X2}: IsServiceNeedsSecurityAccess 应为 {expectedNeedSec}");
+
+            // 4. IsServiceNeedsMemoryAddress
+            Assert.AreEqual(expectedNeedMem, _vm.IsServiceNeedsMemoryAddress,
+                $"SID 0x{sid:X2}: IsServiceNeedsMemoryAddress 应为 {expectedNeedMem}");
+
+            // 5. RequestFormatHint
+            Assert.AreEqual(expectedHint, _vm.RequestFormatHint,
+                $"SID 0x{sid:X2}: RequestFormatHint 不匹配");
+
+            // 6. 默认子功能选中校验
+            if (expectedSubFnCount > 0)
+            {
+                Assert.IsNotNull(_vm.SelectedSubFunction,
+                    $"SID 0x{sid:X2}: 应有默认选中的子功能");
+            }
+
+            // 7. 0x10 默认应选中 Extended (0x03)
+            if (sid == 0x10)
+            {
+                Assert.AreEqual(0x03, _vm.SelectedSubFunction?.Value,
+                    "0x10 默认子功能应为 Extended (0x03)");
+            }
+
+            // 8. 切换服务后 CustomDid / MemoryAddress 应被清空
+            Assert.AreEqual(string.Empty, _vm.CustomDid,
+                $"SID 0x{sid:X2}: 切换服务后 CustomDid 应被清空");
+            Assert.AreEqual(string.Empty, _vm.MemoryAddress,
+                $"SID 0x{sid:X2}: 切换服务后 MemoryAddress 应被清空");
+        }
+
+        [TestMethod]
+        public void Verify_BuildUdsRequestPrefix_AllSid()
+        {
+            // 验证每个 SID 的请求前缀构建逻辑
+            foreach (var exp in _expectations)
+            {
+                var svc = _vm.ServiceDescriptors.FirstOrDefault(s => s.Sid == exp.Sid);
+                Assert.IsNotNull(svc);
+                _vm.SelectedService = svc;
+
+                // 通过反射调用私有 BuildUdsRequestPrefix 方法
+                var method = typeof(UdsToolViewModel).GetMethod("BuildUdsRequestPrefix",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                Assert.IsNotNull(method);
+                var prefix = (string)method.Invoke(_vm, null)!;
+
+                // 验证前缀以 SID 开头
+                Assert.IsTrue(prefix.StartsWith($"{exp.Sid:X2}"),
+                    $"SID 0x{exp.Sid:X2}: 前缀应以 '{exp.Sid:X2}' 开头, 实际 '{prefix}'");
+
+                // 验证非空（所有 SID 都应产生有效前缀）
+                Assert.IsFalse(string.IsNullOrEmpty(prefix),
+                    $"SID 0x{exp.Sid:X2}: 前缀不应为空");
+            }
+        }
+
+        [TestMethod]
+        public void Verify_DidComboBox_CustomAndPreset_MutualExclusion()
+        {
+            // 验证 CustomDid 与 SelectedDidPreset 的互斥逻辑
+            var svc = _vm.ServiceDescriptors.First(s => s.Sid == 0x22);
+            _vm.SelectedService = svc;
+
+            // 配置一个预设
+            _configMock.Setup(c => c.GetPresetsForService(0x22))
+                       .Returns(new[] { new UdsParameterPresetJson
+                       {
+                           IsDefault = true,
+                           DataIdentifier = new UdsDataIdentifierJson
+                           {
+                               DataIdentifier = "0xF190",
+                               DidDescription = "VIN"
+                           }
+                       }}.ToList());
+            // 重新填充
+            _vm.SelectedService = svc;
+
+            // 1. 默认应选中预设
+            Assert.IsNotNull(_vm.SelectedDidPreset, "应默认选中预设");
+            Assert.AreEqual("F190", _vm.SelectedDidPreset!.DidHex);
+
+            // 2. 设置 CustomDid 应清空 SelectedDidPreset
+            _vm.CustomDid = "0xF1A0";
+            Assert.IsNull(_vm.SelectedDidPreset, "设置 CustomDid 后 SelectedDidPreset 应为 null");
+            Assert.AreEqual("0xF1A0", _vm.CustomDid);
+
+            // 3. 重新选预设应清空 CustomDid
+            _vm.SelectedDidPreset = _vm.DidPresetOptions.First();
+            Assert.AreEqual(string.Empty, _vm.CustomDid, "选预设后 CustomDid 应被清空");
+        }
+
+        [TestMethod]
+        public void Verify_MemoryAddress_CalculatesAlfi()
+        {
+            // 验证 0x23 的 ALFI 计算
+            var svc = _vm.ServiceDescriptors.First(s => s.Sid == 0x23);
+            _vm.SelectedService = svc;
+
+            // 4 字节地址 + 1 字节大小 → ALFI = 0x14
+            _vm.MemoryAddress = "00 1F F1 90";
+            _vm.MemorySize = "01";
+            Assert.AreEqual(0x14, _vm.AddressAndLengthFormatIdentifier,
+                "4 字节地址 + 1 字节大小 → ALFI 应为 0x14");
+
+            // 2 字节地址 + 2 字节大小 → ALFI = 0x22
+            _vm.MemoryAddress = "F1 90";
+            _vm.MemorySize = "00 04";
+            Assert.AreEqual(0x22, _vm.AddressAndLengthFormatIdentifier,
+                "2 字节地址 + 2 字节大小 → ALFI 应为 0x22");
+
+            // 空值 → ALFI = 0x00（缺陷 C7：应为非法）
+            _vm.MemoryAddress = string.Empty;
+            _vm.MemorySize = string.Empty;
+            Assert.AreEqual(0x00, _vm.AddressAndLengthFormatIdentifier,
+                "空值时 ALFI = 0x00（当前实现未校验，建议增加校验）");
+        }
+
+        [TestMethod]
+        public void Verify_ServiceSwitch_ClearsState()
+        {
+            // 验证切换服务时所有相关状态被正确清空
+            var svc1 = _vm.ServiceDescriptors.First(s => s.Sid == 0x22);
+            _vm.SelectedService = svc1;
+            _vm.CustomDid = "0xF190";
+            _vm.DataPayload = "AA BB CC";
+
+            var svc2 = _vm.ServiceDescriptors.First(s => s.Sid == 0x10);
+            _vm.SelectedService = svc2;
+
+            Assert.AreEqual(string.Empty, _vm.CustomDid, "切换服务后 CustomDid 应被清空");
+            Assert.AreEqual(string.Empty, _vm.DataPayload, "切换服务后 DataPayload 应被清空");
+            Assert.AreEqual(string.Empty, _vm.MemoryAddress, "切换服务后 MemoryAddress 应被清空");
+            Assert.AreEqual(string.Empty, _vm.MemorySize, "切换服务后 MemorySize 应被清空");
+        }
+    }
+}
+```
+
+### 3.1 验证结果（基于当前代码的预期）
+
+执行上述测试，预期会暴露以下问题（与第一章节问题清单对应）：
+
+| 测试用例 | 预期结果 | 实际结果（推断） |
+|---------|---------|----------------|
+| `Verify_AllSid_Linkage_Behavior` - 0x14 | SubFunction 数量 = 0 | ✅ 通过（当前返回 `Array.Empty<EnumOption>()`） |
+| `Verify_AllSid_Linkage_Behavior` - 0x22 | SubFunction 数量 = 0 | ✅ 通过 |
+| `Verify_AllSid_Linkage_Behavior` - 0x27 | SubFunction 数量 = 2 | ✅ 通过（但有缺陷 C4） |
+| `Verify_BuildUdsRequestPrefix_AllSid` - 0x14 | 前缀 = `"14"` | ✅ 通过 |
+| `Verify_MemoryAddress_CalculatesAlfi` - 空值 | ALFI = 0x00 | ✅ 通过（但暴露缺陷 C7：无校验） |
+| `Verify_DidComboBox_CustomAndPreset_MutualExclusion` | 互斥正常 | ✅ 通过（但有 C10 的脆弱性） |
+| **缺失测试**：子功能区可见性 | View 应隐藏 | ❌ **失败** — ViewModel 未暴露 `IsServiceNeedsSubFunction` |
+| **缺失测试**：DID 区可见性 | View 应隐藏 | ❌ **失败** — ViewModel 未暴露 `IsServiceNeedsDataIdentifier` |
+
+---
+
+## 四、诊断配置加载逻辑分析
+
+### 4.1 当前加载流程
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ App 启动                                                       │
+│                                                                │
+│  App.xaml.cs RegisterTypes():                                  │
+│  ┌─────────────────────────────────────────────────────────┐  │
+│  │ containerRegistry.RegisterSingleton<IUdsConfigService>  │  │
+│  │   (sp => new UdsConfigService(configPath))              │  │
+│  │   // 此时仅传入路径，不加载文件                            │  │
+│  └─────────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌──────────────────────────────────────────────────────────────┐
+│ 用户导航到 UDS 页面 → UdsToolViewModel 构造                    │
+│                                                                │
+│  构造函数:                                                      │
+│  1. 注入 IUdsConfigService (已实例化，但配置未加载)              │
+│  2. 注册 CAN 观察者                                            │
+│  3. RefreshCanStatus()                                        │
+│  4. 硬编码 ServiceDescriptors (12 个 SID)                      │
+│  5. InitializeCommands / SubscribeToEvents                    │
+│  6. 默认选中 0x10 → 触发 OnServiceChanged → PopulateDidPresets │
+│     (此时调用 _configService.GetPresetsForService(0x10)        │
+│      但 _configService.CurrentConfig 还是空对象！)             │
+└──────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌──────────────────────────────────────────────────────────────┐
+│ OnNavigatedTo 触发                                              │
+│                                                                │
+│  if (_udsStack?.IsOpen != true)                                │
+│  {                                                             │
+│      LoadConfiguration();  // 此时才真正加载 JSON 文件           │
+│  }                                                             │
+└──────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌──────────────────────────────────────────────────────────────┐
+│ LoadConfiguration()                                            │
+│                                                                │
+│  1. _configService.LoadConfig()  // 从 JSON 文件读取            │
+│  2. _requestCanId = conn.RequestCanId     // ❌ 绕过 setter    │
+│  3. _responseCanId = conn.ResponseCanId   // ❌ 绕过 setter    │
+│  4. _functionCanId = conn.FunctionCanId   // ❌ 绕过 setter    │
+│  5. RaisePropertyChanged(nameof(RequestCanId)) // 仅 UI 更新    │
+│  6. if (selectedService.NeedsDataIdentifier)                   │
+│         PopulateDidPresets(...)  // 重新填充 DID                │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 4.2 当前加载逻辑的 8 个问题
+
+| # | 问题 | 影响 |
+|---|------|------|
+| L1 | **加载时机分散** — 构造函数不加载，`OnNavigatedTo` 条件加载，`LoadConfigCommand` 又加载一次；逻辑分散在 3 处 | 配置加载流程不可预测，难以调试 |
+| L2 | **绕过 setter 直接赋值私有字段** — `_requestCanId = conn.RequestCanId` 不触发 `UpdateStackAddressesIfOpen` | **协议栈已打开时加载配置，CAN ID 不会热更新到协议栈**（P0） |
+| L3 | **未订阅 ConfigChanged 事件** — `IUdsConfigService.ConfigChanged` 定义了但 ViewModel 没订阅 | 外部修改配置不会通知 ViewModel |
+| L4 | **重复加载** — `OnNavigatedTo` + `LoadConfigCommand` 都调用 `LoadConfiguration`，无去重 | 性能浪费，且第一次加载可能覆盖用户当次修改 |
+| L5 | **错误处理弱** — `LoadConfig` 失败时只 Warn，不抛异常，ViewModel 不知道是否成功 | 用户看到"加载成功"但实际配置未生效 |
+| L6 | **配置同步单向且只同步当前服务** — `SaveConfig` 时 `SyncServiceToConfig` 只同步当前选中服务 | 用户切换服务前未保存，其他服务配置丢失 |
+| L7 | **DID 预设与 Services 配置割裂** — `UdsServiceConfig.Did` 字段与 `UdsParameterPresetConfig` 中 DID 列表不同步 | 持久化的"上次选中 DID"与预设列表可能不一致 |
+| L8 | **默认配置硬编码且重复** — `CreateDefaultConfig` 中 13 个服务 DisplayName 与 ViewModel 中 `ServiceDescriptors` 12 个服务硬编码重复（少 0x3E） | 两处维护，易不一致 |
+
+### 4.3 配置文件结构问题
+
+```json
+{
+  "Connection": { "RequestCanId": "0x7E4", ... },      // ← 字符串，应用 uint
+  "Services": [                                          // ← List 查找低效
+    { "Sid": "0x10", "DisplayName": "...",               // ← Sid 是字符串，应用 byte
+      "SubFunctionId": "0x03",                           // ← 字符串
+      "Did": "0xF190",                                   // ← 字符串
+      "DataPayload": "..." }
+  ],
+  "ParameterPreset": {                                   // ← 与 Services 割裂
+    "0x22": [ { "IsDefault": true, "DataIdentifier": {...} } ],
+    "0x2E": [...], "0x2F": [...], "0x31": [...]
+  }
+}
+```
+
+**问题：**
+1. 所有数值字段用字符串存储（`"0x7E4"` 而非 `2012`），序列化/反序列化需额外解析
+2. `Services` 是 List，按 SID 查找需 O(n) 遍历，应用 Dictionary
+3. `ParameterPreset` 按 SID 平铺属性，扩展新 SID 需修改类定义
+4. `Services[].Did` 与 `ParameterPreset[].DataIdentifier` 语义重叠，前者记录"上次选中"，后者是"可选列表"，但两者无关联约束
+
+---
+
+## 五、配置加载优化策略
+
+### 5.1 策略 1：分离配置加载与 UI 状态（推荐）
+
+**核心思想**：配置服务在 App 启动时立即加载，ViewModel 只读取已加载的配置。
+
+```
+┌─────────────────────────────────────────────────────┐
+│ App 启动                                             │
+│   └─ IUdsConfigService 构造时立即 LoadConfig()       │
+│      └─ 失败则 CreateDefaultConfig + SaveConfig      │
+└──────────────────────┬──────────────────────────────┘
+                       │ ConfigChanged 事件
+                       ▼
+┌─────────────────────────────────────────────────────┐
+│ UdsToolViewModel 构造                                │
+│   └─ 订阅 _configService.ConfigChanged               │
+│      └─ OnConfigChanged → 重新读取 CAN ID + DID 预设  │
+└─────────────────────────────────────────────────────┘
+```
+
+**改动点：**
+- [UdsConfigService 构造函数](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs#L31) 末尾调用 `LoadConfig()`
+- ViewModel 构造函数订阅 `ConfigChanged`
+- 移除 `OnNavigatedTo` 中的 `LoadConfiguration()` 调用
+
+### 5.2 策略 2：统一 DID 解析工具
+
+提取 `DidParser` 静态类，统一处理 `"0xF190"` ↔ `ushort` 转换：
+
+```csharp
+public static class DidParser
+{
+    public static ushort Parse(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return 0;
+        var clean = hex.Replace("0x", "").Replace("0X", "").Trim();
+        return ushort.TryParse(clean, NumberStyles.HexNumber, null, out var v) ? v : 0;
+    }
+
+    public static string Format(ushort did) => $"0x{did:X4}";
+
+    public static bool TryParse(string? hex, out ushort did) { ... }
+}
+```
+
+替换 ViewModel 中 6 处重复的 `Replace("0x", "")` + `TryParse` 模式。
+
+### 5.3 策略 3：用值对象替代字符串
+
+```csharp
+// 配置模型改用强类型
+public class UdsConnectionConfig
+{
+    public uint RequestCanId { get; set; } = 0x7E4;   // 而非 string
+    public uint ResponseCanId { get; set; } = 0x7EC;
+    public uint FunctionCanId { get; set; } = 0x7DF;
+}
+
+public class UdsServiceConfig
+{
+    public byte Sid { get; set; }                      // 而非 string "0x10"
+    public string DisplayName { get; set; } = "";
+    public byte? SubFunctionId { get; set; }
+    public ushort? Did { get; set; }                   // 而非 string
+    public byte[]? DataPayload { get; set; }
+}
+```
+
+ViewModel 的 `RequestCanId` 等属性改为 `uint`，UI 层用 `IValueConverter` 做 string ↔ uint 转换。
+
+### 5.4 策略 4：抽取 SID 元数据为静态字典
+
+将散落在 `UdsServiceDescriptor.NeedsSubFunction`/`NeedsDataIdentifier` 等的 `switch` 抽取为静态字典：
+
+```csharp
+public static class UdsSidMetadata
+{
+    public record SidInfo(
+        byte Sid, string DisplayName,
+        bool NeedsSubFunction, bool NeedsDataIdentifier,
+        bool NeedsMemoryAddress, bool NeedsSecurityAccess,
+        bool NeedsDataPayload, string FormatHint);
+
+    public static readonly Dictionary<byte, SidInfo> All = new()
+    {
+        [0x10] = new(0x10, "诊断会话控制", true, false, false, false, false, "10 [SF]"),
+        [0x11] = new(0x11, "ECU 复位",     true, false, false, false, false, "11 [SF]"),
+        [0x14] = new(0x14, "清除诊断信息", false, false, false, false, false, "14 [GroupOfDTC]"),
+        // ... 其余 9 个 SID
+    };
+}
+```
+
+`UdsServiceDescriptor` 从字典查询属性，避免 12 处 `switch` 散落。
+
+### 5.5 策略 5：配置校验
+
+```csharp
+public class UdsConfigValidator
+{
+    public List<string> Validate(UdsServiceRootConfig config)
+    {
+        var errors = new List<string>();
+        if (config.Connection.RequestCanId > 0x1FFFFFFF)
+            errors.Add("RequestCanId 超出 29 位 ID 范围");
+        if (config.Services.GroupBy(s => s.Sid).Any(g => g.Count() > 1))
+            errors.Add("存在重复的 SID");
+        foreach (var svc in config.Services)
+        {
+            if (svc.Did is not null and > 0xFFFF)
+                errors.Add($"SID {svc.Sid} 的 DID 超出 16 位范围");
+        }
+        return errors;
+    }
+}
+```
+
+### 5.6 策略 6：支持配置文件热重载
+
+```csharp
+public class UdsConfigService : IUdsConfigService, IDisposable
+{
+    private FileSystemWatcher? _watcher;
+
+    public UdsConfigService(string path)
+    {
+        _configFilePath = path;
+        LoadConfig();
+        SetupFileWatcher(path);
+    }
+
+    private void SetupFileWatcher(string path)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(dir)) return;
+        _watcher = new FileSystemWatcher(dir, Path.GetFileName(path))
+        {
+            NotifyFilter = NotifyFilters.LastWrite,
+            EnableRaisingEvents = true
+        };
+        _watcher.Changed += (s, e) =>
+        {
+            // 防抖：文件可能被多次写入
+            Task.Delay(200).ContinueWith(_ =>
+            {
+                LoadConfig();
+            });
+        };
+    }
+}
+```
+
+### 5.7 推荐的组合优化方案
+
+按投入产出比排序，建议按以下顺序实施：
+
+| 优先级 | 策略 | 改动量 | 收益 |
+|--------|------|--------|------|
+| **P0** | 修复 L2：`LoadConfiguration` 用 setter 赋值而非直接改字段 | 小（5 行） | 修复协议栈热更新失效 bug |
+| **P0** | 修复 C1/C2/C3：暴露 `IsServiceNeedsSubFunction`/`IsServiceNeedsDataIdentifier` + View 加 Visibility 绑定 | 小（10 行） | 修复 ComboBox 显示混乱 |
+| **P1** | 策略 1：App 启动时立即加载配置 + ViewModel 订阅 ConfigChanged | 中（30 行） | 配置加载时机统一 |
+| **P1** | 策略 2：提取 `DidParser` 工具类 | 中（40 行） | 消除 6 处重复代码 |
+| **P2** | 策略 4：抽取 SID 元数据字典 | 中（80 行） | 消除散落 switch，便于扩展 |
+| **P2** | 策略 5：配置校验 | 中（50 行） | 提前发现配置错误 |
+| **P3** | 策略 3：值对象替代字符串 | 大（200+ 行） | 类型安全，但改动面广 |
+| **P3** | 策略 6：文件热重载 | 中（30 行） | 外部编辑配置自动生效 |
+
+---
+
+## 六、问题修复优先级建议
+
+### 6.1 P0（必修，阻断功能）
+
+1. **C1/C2/C3**：暴露 `IsServiceNeedsSubFunction`/`IsServiceNeedsDataIdentifier` 属性，View 中所有 ComboBox 区加 `Visibility` 绑定
+2. **G1**：`LoadConfiguration` 改用属性 setter 赋值，确保协议栈热更新
+
+### 6.2 P1（应修，影响正确性）
+
+3. **C4**：0x27 子功能选项改为完整的 6 项（或仅保留 SeedLevel1/3/5 三项，并标注"自动完成 Seed→Key"）
+4. **C5**：0x14 增加 groupOfDTC 选项（`AllDTCs=0xFFFFFF`）
+5. **C6**：统一 0x22 与其他 DID 服务的 DID 解析逻辑（建议都走"CustomDid 优先，失败回退预设"）
+6. **C7**：0x23 ALFI = 0 时禁用发送按钮或显示警告
+7. **G3**：`SendUdsCommand` CanExecute 增加 `_selectedService != null && _udsStack.IsOpen` 检查
+8. **G4/G5**：`OnCanConnectionChangedAsync` 和 `Destroy` 中避免 fire-and-forget，用 try/catch 包裹
+9. **G6**：`Destroy` catch 块添加日志
+10. **G7**：`SaveConfig` 时遍历所有服务同步（或改用属性变更即时同步）
+
+### 6.3 P2（建议修，代码质量）
+
+11. **G2**：`_udsStack` 字段去掉 `?` 修饰，移除所有死代码 null 检查
+12. **G8**：`OnStackError` 中 `error.Exception` 做 null 检查
+13. **G9**：`UpdateStackAddressesIfOpen` 用 `Error(ex, ...)` 重载保留堆栈
+14. **G11**：`DiagnosticLog` 改用 `BatchObservableCollection` 批量更新
+15. **G12/G13**：统一 `OnNavigatedTo` 与 `LoadConfigCommand` 的加载条件
+16. **C10/C11**：简化 CustomDid ↔ SelectedDidPreset 互斥逻辑（用 `ActiveDidSource` 枚举状态机替代标志位）
+17. **C12**：`CommitCustomDid` 校验 hex 长度 ≤ 4
+
+### 6.4 P3（可选，优化）
+
+18. **G14**：`SecurityAlgorithmOptions` 顺序调整为 General/Avatr/Supplier
+19. **G15**：`SelectedDidPreset = null` 时清空 CustomDid
+20. **G16/G17/G18/G19**：细节清理
+21. **G20**：`ServiceDescriptors` 从 `UdsConfigService` 加载，消除硬编码重复
+
+---
+
+> **附注**：本报告所述问题均基于静态代码分析得出。建议在修复前先运行第三章的验证代码确认问题，修复后再次运行验证代码确认修复效果。

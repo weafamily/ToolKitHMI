@@ -67,7 +67,8 @@ namespace ToolKitHMI.Services.Uds.Core
         //   属性
         // ============================================================
 
-        public UdsSessionInfo SessionInfo => _sessionState.Snapshot;
+        public UdsSessionInfo SessionInfo =>
+            IsOpen ? _sessionState.Snapshot : new UdsSessionInfo { CurrentSession = null };
         public bool IsOpen { get; private set; }
         public bool IsFunctionalAddressing { get; set; }
 
@@ -156,9 +157,9 @@ namespace ToolKitHMI.Services.Uds.Core
             await StopTesterPresentAsync();
             _canAdapter.Close();
             _transport.Close();
-            _sessionState.Reset();
             IsOpen = false;
-            SessionChanged?.Invoke(this, SessionInfo);
+            _sessionState.Reset();
+            // Reset 触发 StateChanged → SessionChanged，此时 IsOpen=false，SessionInfo 返回"未激活"
             Debug.WriteLine("[UDS Stack] 已关闭");
         }
 
@@ -181,6 +182,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _frameBuilder.SetTargetAddress(txId, rxId);
             _functionalCanId = functionCanId;
             _sessionState.SetEcuAddress($"0x{txId:X}");
+            SessionChanged?.Invoke(this, SessionInfo);
             Debug.WriteLine($"[UDS Stack] 地址已热更新 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
         }
 
@@ -251,7 +253,8 @@ namespace ToolKitHMI.Services.Uds.Core
 
             if (sendKeyResult.Success)
             {
-                byte authLevel = level switch
+                // 使用 requestSeedLevel 而非 level，避免用户传入 SendKey（偶数）时落入 default 分支
+                byte authLevel = requestSeedLevel switch
                 {
                     SecurityAccessLevelType.RequestSeedLevel1 => 1,
                     SecurityAccessLevelType.RequestSeedLevel3 => 3,
@@ -269,6 +272,19 @@ namespace ToolKitHMI.Services.Uds.Core
         //   诊断服务执行（核心路径 — 整合 5 个设计模式）
         // ============================================================
 
+        /// <summary>
+        /// 执行 UDS 诊断服务请求（6 阶段流水线）。
+        /// </summary>
+        /// <param name="sid">服务 ID</param>
+        /// <param name="subFunction">子功能码</param>
+        /// <param name="dataIdentifier">数据标识符 (DID)</param>
+        /// <param name="dataPayload">数据负载</param>
+        /// <param name="ct">取消令牌</param>
+        /// <param name="suppressDiagnosticEvent">
+        /// 是否抑制诊断日志事件：
+        ///   false（默认）— 正常记录请求/响应到诊断日志；
+        ///   true — 不记录（用于内部自动操作，如 Phase 2 自动会话切换）。
+        /// </param>
         public async Task<UdsServiceResult> ExecuteAsync(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
             byte[]? dataPayload = null, CancellationToken ct = default,
@@ -324,7 +340,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 if (requiredSession.HasValue && _sessionState.NeedsSessionChange(requiredSession.Value))
                 {
                     var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)requiredSession.Value,
-                        ct: ct, suppressDiagnosticEvent: true);
+                        ct: ct, suppressDiagnosticEvent: false);
                     if (!sessionResult.Success)
                     {
                         result = new UdsServiceResult
@@ -336,8 +352,8 @@ namespace ToolKitHMI.Services.Uds.Core
                         if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
                         return result;
                     }
-                    _sessionState.TransitionTo(requiredSession.Value);
                 }
+                // 注意: ExecuteAsync(0x10) 的 Phase 5.1 已调用 TransitionTo，无需重复
 
                 // -----------------------------------------------
                 // Phase 3: 策略模式 + 工厂模式 — 创建 Handler 并构建请求
@@ -373,15 +389,43 @@ namespace ToolKitHMI.Services.Uds.Core
 
                 // -----------------------------------------------
                 // Phase 4: 建造者模式 — ISO-TP 帧构造与传输
+                //   支持 NRC 0x78 (ResponsePending) 循环等待：
+                //   - 首次请求使用标准 P2 超时
+                //   - 收到 0x78 后切换到 P2* (ExtendedP2Ms) 继续等待最终响应
+                //   - 只对最终响应触发一次 DiagnosticEvent
                 // -----------------------------------------------
                 _frameBuilder.SetData(requestData);
 
                 byte[] responseData;
+                int currentTimeout = context.TimeoutMs;
+                bool isFirstResponse = true;
                 try
                 {
-                    responseData = await _transport.SendAndWaitAsync(requestData, context.TimeoutMs, ct);
-                    _sessionState.Touch();
-                    _log?.Debug($"[UDS] SendAndWait 返回 len={responseData.Length} sid=0x{responseData[0]:X2}");
+                    while (true)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        byte[] rawResponse = isFirstResponse
+                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
+                            : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
+
+                        _sessionState.Touch();
+                        _log?.Debug($"[UDS] 收到响应 len={rawResponse.Length} sid=0x{rawResponse[0]:X2}");
+
+                        bool isNegativeResponse = rawResponse.Length >= 3 && rawResponse[0] == 0x7F && rawResponse[1] == sid;
+                        bool isResponsePending = isNegativeResponse && rawResponse[2] == 0x78;
+
+                        if (isResponsePending)
+                        {
+                            _log?.Debug($"[UDS] 收到 NRC 0x78 (ResponsePending)，切换 P2* 超时继续等待");
+                            currentTimeout = UdsTiming.ExtendedP2Ms;
+                            isFirstResponse = false;
+                            continue;
+                        }
+
+                        responseData = rawResponse;
+                        break;
+                    }
                 }
                 catch (TimeoutException ex)
                 {
@@ -408,12 +452,19 @@ namespace ToolKitHMI.Services.Uds.Core
                     (result.NrcCode.HasValue ? $" NRC=0x{result.NrcCode:X2}" : ""));
 
                 // -----------------------------------------------
-                // Phase 5.1: 会话状态同步 — 0x10 正响应后更新状态机
-                //   (UI 直接发起的 0x10 请求经 ExecuteAsync 路径，需在此同步状态)
+                // Phase 5.1: 特殊 SID 状态同步
+                //   0x10 正响应 → 更新会话状态
+                //   0x11 正响应 → ECU 复位后回到 Default + Locked
                 // -----------------------------------------------
                 if (result.Success && sid == 0x10 && subFunction.HasValue)
                 {
                     _sessionState.TransitionTo((SessionType)subFunction.Value);
+                }
+                else if (result.Success && sid == 0x11)
+                {
+                    // ECU 复位后回到 Default + 未解锁，但不影响 CAN 连接（地址不变）
+                    _sessionState.LockSecurity();
+                    _sessionState.TransitionTo(SessionType.Default);
                 }
 
                 // -----------------------------------------------
@@ -493,7 +544,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _ = Task.Run(() => TesterPresentLoopAsync(interval, _linkedCts.Token), _linkedCts.Token);
         }
 
-        public async Task StopTesterPresentAsync()
+        public Task StopTesterPresentAsync()
         {
             lock (_testerPresentLock)
             {
@@ -508,7 +559,7 @@ namespace ToolKitHMI.Services.Uds.Core
                     _testerPresentCts = null;
                 }
             }
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
         /// <summary>
@@ -583,9 +634,21 @@ namespace ToolKitHMI.Services.Uds.Core
                 // 请求列: CAN 帧格式，8字节一行，0xAA 填充
                 var reqHex = FormatRequestDisplay(result.RequestData);
 
-                // 响应列: 8字节一行，0x00 填充（单帧带 PCI 长度前缀）
+                // 响应列: 8字节一行，0xCC 填充（单帧带 PCI 长度前缀）
                 var respHex = FormatResponseDisplay(result.ResponseData);
 
+                // DLC 计算 — 返回 CAN 帧的有效数据字节数（不含填充字节）
+                //   请求帧: 根据净荷长度判断帧格式
+                //     ≤7B:   经典 CAN SF,    DLC = PCI(1) + 净荷
+                //     8-62B: CAN FD SF escape, DLC = escape(1) + len(1) + 净荷
+                //     >62B:  CAN FD 多帧,     DLC = 64 (首帧)
+                //   响应帧: 根据响应净荷长度独立判断（ECU 可用 CAN FD 响应经典 CAN 请求）
+                //     ≤7B:   SF (经典 CAN 或 CAN FD), DLC = PCI(1) + 净荷
+                //     8-62B: CAN FD SF escape, DLC = escape(1) + len(1) + 净荷
+                //     >62B:  CAN FD FF,       DLC = 64 (首帧)
+                int reqDlc = CalculateRequestDlc(result.RequestData);
+                int respDlc = CalculateResponseDlc(result.ResponseData);
+                
                 // 响应状态
                 UdsResponseStatus rxStatus;
                 byte? nrcCode = null;
@@ -611,7 +674,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 DiagnosticEvent?.Invoke(this, new UdsLogEntry
                 {
                     Timestamp = now,
-                    Direction = $"{txId:X}→{rxId:X}",
+                    Direction = $"{txId:X}(dlc=0x{reqDlc:X2})→{rxId:X}(dlc=0x{respDlc:X2})",
                     Service = sid,
                     RequestData = reqHex,
                     ResponseData = respHex,
@@ -622,6 +685,44 @@ namespace ToolKitHMI.Services.Uds.Core
                 });
             }
             catch { /* 事件处理异常不应中断主流程 */ }
+        }
+
+        /// <summary>
+        /// 计算请求 CAN 帧的 DLC（帧有效数据字节数，不含填充）。
+        ///
+        ///   净荷 ≤ 7B:   经典 CAN SF,      DLC = PCI(1) + 净荷
+        ///   净荷 8-62B:  CAN FD SF escape, DLC = escape(1) + len(1) + 净荷
+        ///   净荷 > 62B:  CAN FD 多帧,      DLC = 64 (首帧)
+        /// </summary>
+        private static int CalculateRequestDlc(byte[] requestData)
+        {
+            if (requestData == null || requestData.Length == 0)
+                return 0;
+
+            if (requestData.Length <= UdsTiming.SingleFrameMaxData)
+                return requestData.Length + 1;          // 经典 CAN SF: PCI + 净荷
+            if (requestData.Length <= UdsTiming.CanFdSingleFrameMaxData)
+                return requestData.Length + 2;          // CAN FD SF escape: 0x00 + len + 净荷
+            return UdsTiming.CanFdFrameSize;             // CAN FD 多帧: FF 64 字节
+        }
+
+        /// <summary>
+        /// 计算响应 CAN 帧的 DLC（帧有效数据字节数，不含填充）。
+        ///
+        ///   净荷 ≤ 7B:   SF (经典 CAN 或 CAN FD), DLC = PCI(1) + 净荷
+        ///   净荷 8-62B:  CAN FD SF escape,       DLC = escape(1) + len(1) + 净荷
+        ///   净荷 > 62B:  CAN FD FF,              DLC = 64 (首帧)
+        /// </summary>
+        private static int CalculateResponseDlc(byte[] responseData)
+        {
+            if (responseData == null || responseData.Length == 0)
+                return 0;
+
+            if (responseData.Length <= UdsTiming.SingleFrameMaxData)
+                return responseData.Length + 1;          // SF: PCI + 净荷
+            if (responseData.Length <= UdsTiming.CanFdSingleFrameMaxData)
+                return responseData.Length + 2;          // CAN FD SF escape: 0x00 + len + 净荷
+            return UdsTiming.CanFdFrameSize;             // CAN FD FF: 64 字节
         }
 
         /// <summary>
@@ -638,16 +739,16 @@ namespace ToolKitHMI.Services.Uds.Core
         }
 
         /// <summary>
-        /// 格式化响应数据为显示字符串，每行恰好 8 字节，不足用 0x00 填充。
+        /// 格式化响应数据为显示字符串，每行恰好 8 字节，不足用 0xCC 填充。
         /// 
-        /// 单帧（≤7字节）→ [SF PCI] [data…] [00 填充到8字节]，共 1 行
-        ///   例: [50 03 00 32 01 F4](6B) → "06 50 03 00 32 01 F4 00"
-        /// 多帧（>7字节）→ [FF PCI: 00 XX] [data…] [末行00填满8字节]
+        /// 单帧（≤7字节）→ [SF PCI] [data…] [CC 填充到8字节]，共 1 行
+        ///   例: [50 03 00 32 01 F4](6B) → "06 50 03 00 32 01 F4 CC"
+        /// 多帧（>7字节）→ [FF PCI: 00 XX] [data…] [末行CC填满8字节]
         ///   例: [67 01 + 16B seed](18B) → 3行，首行 "00 12 67 01 00 32 01 F4"
         /// </summary>
         private static string FormatResponseDisplay(byte[] data)
         {
-            return FormatFrameLines(data, 0x00, true);
+            return FormatFrameLines(data, 0xCC, true);
         }
 
         /// <summary>
@@ -655,7 +756,7 @@ namespace ToolKitHMI.Services.Uds.Core
         /// 彻底避免字符串拼接的 off-by-one 错误，保证每行严格 8 字节。
         /// </summary>
         /// <param name="data">原始 UDS 净荷数据</param>
-        /// <param name="padByte">填充字节（请求=0xAA，响应=0x00）</param>
+        /// <param name="padByte">填充字节（请求=0xAA，响应=0xCC）</param>
         /// <param name="includePci">是否包含 ISO-TP PCI 头</param>
         private static string FormatFrameLines(byte[] data, byte padByte, bool includePci)
         {

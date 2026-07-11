@@ -25,7 +25,7 @@ namespace ToolKitHMI.Services.Uds
         public string Description { get; set; } = "UDS 诊断服务配置";
     }
 
-    /// <summary>UDS 连接配置（CAN ID）</summary>
+    /// <summary>UDS 连接配置（CAN ID + 安全算法）</summary>
     public class UdsConnectionConfig
     {
         /// <summary>物理寻址请求 CAN ID（Tester → ECU）</summary>
@@ -39,6 +39,10 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>功能寻址 CAN ID（默认 0x7DF，用于 TesterPresent 广播）</summary>
         [JsonPropertyName("FunctionCanId")]
         public string FunctionCanId { get; set; } = "0x7DF";
+
+        /// <summary>安全算法类型（对应 OemType 枚举名，如 B70KS / Avatr / Supplier）</summary>
+        [JsonPropertyName("SecurityAlgorithm")]
+        public string SecurityAlgorithm { get; set; } = "B70KS";
     }
 
     /// <summary>单个 UDS 服务配置节点</summary>

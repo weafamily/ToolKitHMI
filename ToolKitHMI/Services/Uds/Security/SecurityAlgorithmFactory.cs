@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using ToolKitHMI.Models.Uds;
-using ToolKitHMI.Services.Uds;
 
 namespace ToolKitHMI.Services.Uds.Security
 {
@@ -36,7 +35,7 @@ namespace ToolKitHMI.Services.Uds.Security
         public SecurityAlgorithmFactory()
         {
             // 注册内置算法
-            Register(new GeneralSecurityAlgorithm());
+            Register(new B70KSSecurityAlgorithm());
             Register(new AvatrSecurityAlgorithm());
             Register(new SupplierSecurityAlgorithm());
         }
@@ -53,17 +52,17 @@ namespace ToolKitHMI.Services.Uds.Security
         {
             if (_byOem.TryGetValue(oem, out var alg))
                 return alg;
-            // 回退到 General
-            return _byOem.TryGetValue(OemType.General, out var fallback)
+            // 回退到 B70KS
+            return _byOem.TryGetValue(OemType.B70KS, out var fallback)
                 ? fallback
-                : throw new InvalidOperationException($"未注册 OEM={oem} 的安全算法，且无 General 回退");
+                : throw new InvalidOperationException($"未注册 OEM={oem} 的安全算法，且无 B70KS 回退");
         }
 
         public ISecurityAlgorithm Create(string name)
         {
             if (!string.IsNullOrEmpty(name) && _byName.TryGetValue(name, out var alg))
                 return alg;
-            return Create(OemType.General);
+            return Create(OemType.B70KS);
         }
 
         public IReadOnlyList<ISecurityAlgorithm> GetAll() => new List<ISecurityAlgorithm>(_byOem.Values);
@@ -73,53 +72,25 @@ namespace ToolKitHMI.Services.Uds.Security
     /// <b>管理器模式 (Manager Pattern)</b> — 安全算法管理器。
     ///
     /// 封装 Factory，对外提供简洁的密钥计算 API。
-    /// 维护当前选中的算法，供协议栈调用；同时支持按 OEM 切换。
+    /// 不维护"当前选中算法"状态——每次调用显式指定 OEM 类型，
+    /// 避免状态不一致风险，调用方（如 ViewModel）自行维护当前选择。
     /// </summary>
     public class SecurityAlgorithmManager
     {
         private readonly ISecurityAlgorithmFactory _factory;
-        private ISecurityAlgorithm _current;
 
         public SecurityAlgorithmManager(ISecurityAlgorithmFactory factory)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
-            _current = _factory.Create(OemType.General);
         }
 
-        /// <summary>当前选中的算法</summary>
-        public ISecurityAlgorithm Current => _current;
-
-        /// <summary>当前算法名称</summary>
-        public string CurrentName => _current.Name;
-
-        /// <summary>当前算法对应的 OEM 类型</summary>
-        public OemType CurrentOem => _current.Oem;
-
-        /// <summary>切换当前算法（按 OEM）</summary>
-        public void Select(OemType oem)
-        {
-            _current = _factory.Create(oem);
-        }
-
-        /// <summary>切换当前算法（按名称）</summary>
-        public void Select(string name)
-        {
-            _current = _factory.Create(name);
-        }
-
-        /// <summary>使用当前算法计算密钥</summary>
-        public byte[] CalculateKey(byte[] seed, SecurityAccessLevelType accessLevel)
-        {
-            return _current.CalculateKey(seed, accessLevel);
-        }
-
-        /// <summary>使用指定 OEM 算法计算密钥（不改变当前选中算法）</summary>
+        /// <summary>使用指定 OEM 算法计算密钥</summary>
         public byte[] CalculateKey(byte[] seed, SecurityAccessLevelType accessLevel, OemType oem)
         {
             return _factory.Create(oem).CalculateKey(seed, accessLevel);
         }
 
-        /// <summary>获取所有已注册算法</summary>
+        /// <summary>获取所有已注册算法（供 UI 列表绑定用）</summary>
         public IReadOnlyList<ISecurityAlgorithm> GetAllAlgorithms() => _factory.GetAll();
     }
 }

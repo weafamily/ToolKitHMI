@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.105.0" />
     <PackageReference Include="Interop.TSMasterAPI" Version="2026.3.16.1898" />
     <PackageReference Include="jQuery" Version="3.7.1" />
     <PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" Version="1.1.142" />
@@ -38,7 +39,6 @@
     <PackageReference Include="Prism.Unity" Version="9.0.537" />
     <PackageReference Include="Prism.Wpf" Version="9.0.537" />
     <PackageReference Include="VirtualizingWrapPanel" Version="2.5.1" />
-    <PackageReference Include="Syncfusion.XlsIO.Wpf" Version="33.2.15" />
   </ItemGroup>
 
   <ItemGroup>
@@ -64,6 +64,7 @@
   <ItemGroup>
     <Resource Include="Assets\pause.png" />
     <Resource Include="Assets\play.png" />
+    <Resource Include="Assets\car.ico" />
   </ItemGroup>
 
 </Project>

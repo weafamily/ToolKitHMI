@@ -65,10 +65,10 @@
                         <!--  ToggleButton 承载选中项显示和点击行为  -->
                         <ToggleButton
                             x:Name="MainToggleButton"
+                            Padding="{TemplateBinding Padding}"
                             ClickMode="Press"
                             Cursor="{TemplateBinding Cursor}"
                             Focusable="False"
-                            Padding="{TemplateBinding Padding}"
                             IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
@@ -94,7 +94,10 @@
                                                     VerticalAlignment="Center"
                                                     Content="{TemplateBinding Content}" />
                                                 <!--  下拉箭头图标  -->
-                                                <Border Grid.Column="1" Background="Transparent" Padding="6,4">
+                                                <Border
+                                                    Grid.Column="1"
+                                                    Padding="6,4"
+                                                    Background="Transparent">
                                                     <Path
                                                         x:Name="Arrow"
                                                         Width="10"
@@ -110,7 +113,7 @@
                                             <Border
                                                 x:Name="AccentLine"
                                                 Grid.Row="1"
-                                                Height="1"
+                                                Height="2"
                                                 Background="{StaticResource MaterialComboBoxInactiveBrush}"
                                                 SnapsToDevicePixels="True" />
                                         </Grid>
@@ -243,7 +246,7 @@
         </Setter>
     </Style>
 
-<!--
+    <!--
         ============================================================
         Material Design 风格可编辑 ComboBox 样式
         基于 MaterialComboBoxStyle，增加 PART_EditableTextBox 支持 IsEditable="True"
@@ -289,19 +292,22 @@
                                         x:Name="PART_EditableTextBox"
                                         Grid.Column="0"
                                         Padding="0"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                         VerticalAlignment="Center"
                                         Background="Transparent"
                                         BorderThickness="0"
+                                        CaretBrush="{StaticResource MaterialComboBoxAccentBrush}"
                                         FontFamily="{TemplateBinding FontFamily}"
                                         FontSize="{TemplateBinding FontSize}"
-                                        Foreground="{TemplateBinding Foreground}"
                                         FontWeight="SemiBold"
-                                        CaretBrush="{StaticResource MaterialComboBoxAccentBrush}"
-                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        Foreground="{TemplateBinding Foreground}"
                                         IsReadOnly="{TemplateBinding IsReadOnly}"
                                         Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                     <!--  下拉箭头  -->
-                                    <Border Grid.Column="1" Background="Transparent" Padding="6,4">
+                                    <Border
+                                        Grid.Column="1"
+                                        Padding="6,4"
+                                        Background="Transparent">
                                         <Path
                                             x:Name="Arrow"
                                             Width="10"
@@ -316,7 +322,7 @@
                                 <Border
                                     x:Name="AccentLine"
                                     Grid.Row="1"
-                                    Height="1"
+                                    Height="2"
                                     Background="{StaticResource MaterialComboBoxInactiveBrush}"
                                     SnapsToDevicePixels="True" />
                             </Grid>
@@ -412,13 +418,16 @@
         </Setter>
     </Style>
 
-<!--
+    <!--
         ============================================================
         Material Design DID 标识符 ComboBox 样式
         基于 MaterialComboBoxStyle，下拉弹窗顶部包含自定义 DID 输入框
         ============================================================
     -->
-    <Style x:Key="MaterialDidComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource MaterialComboBoxStyle}">
+    <Style
+        x:Key="MaterialDidComboBoxStyle"
+        BasedOn="{StaticResource MaterialComboBoxStyle}"
+        TargetType="ComboBox">
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBox">
@@ -426,10 +435,10 @@
                         <!--  ToggleButton 承载选中项显示和点击行为  -->
                         <ToggleButton
                             x:Name="MainToggleButton"
+                            Padding="{TemplateBinding Padding}"
                             ClickMode="Press"
                             Cursor="{TemplateBinding Cursor}"
                             Focusable="False"
-                            Padding="{TemplateBinding Padding}"
                             IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
@@ -453,10 +462,13 @@
                                                 <TextBlock
                                                     Grid.Column="0"
                                                     VerticalAlignment="Center"
-                                                    Text="{Binding Text, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                     FontWeight="SemiBold"
-                                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ComboBox}}" />
-                                                <Border Grid.Column="1" Background="Transparent" Padding="6,4">
+                                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                    Text="{Binding Text, RelativeSource={RelativeSource AncestorType=ComboBox}}" />
+                                                <Border
+                                                    Grid.Column="1"
+                                                    Padding="6,4"
+                                                    Background="Transparent">
                                                     <Path
                                                         x:Name="Arrow"
                                                         Width="10"
@@ -472,7 +484,7 @@
                                             <Border
                                                 x:Name="AccentLine"
                                                 Grid.Row="1"
-                                                Height="1"
+                                                Height="2"
                                                 Background="{StaticResource MaterialComboBoxInactiveBrush}"
                                                 SnapsToDevicePixels="True" />
                                         </Grid>
@@ -512,7 +524,7 @@
                             IsOpen="{TemplateBinding IsDropDownOpen}"
                             Placement="Bottom"
                             PopupAnimation="Slide"
-                            StaysOpen="True">
+                            StaysOpen="False">
                             <Border
                                 x:Name="DropDownBorder"
                                 MinWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
@@ -537,51 +549,56 @@
                                     </Grid.RowDefinitions>
 
                                     <!--  自定义 DID 输入区域  -->
-                                    <Border Grid.Row="0"
-                                            Padding="8,6"
-                                            Background="{StaticResource MaterialComboBoxFocusedBrush}"
-                                            BorderBrush="{StaticResource MaterialComboBoxAccentBrush}"
-                                            BorderThickness="0,0,0,1">
+                                    <Border
+                                        Grid.Row="0"
+                                        Padding="8,6"
+                                        Background="{StaticResource MaterialComboBoxFocusedBrush}"
+                                        BorderBrush="{StaticResource MaterialComboBoxAccentBrush}"
+                                        BorderThickness="0,0,0,1">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,8,0"
-                                                       FontSize="11"
-                                                       Foreground="{StaticResource MaterialComboBoxAccentBrush}"
-                                                       Text="自定义:" />
-                                            <TextBox x:Name="CustomDidInputBox"
-                                                     Grid.Column="1"
-                                                     Padding="4,2"
-                                                     FontSize="12"
-                                                     FontFamily="Consolas"
-                                                     Foreground="{StaticResource MaterialComboBoxTextBrush}"
-                                                     Background="White"
-                                                     BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
-                                                     BorderThickness="1"
-                                                     Text="{Binding DataContext.CustomDidInput, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
-                                            <TextBox.InputBindings>
-                                                <KeyBinding Key="Enter" Command="{Binding CommitCustomDidCommand}" />
-                                            </TextBox.InputBindings>
-                                        </TextBox>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                Margin="0,0,8,0"
+                                                VerticalAlignment="Center"
+                                                FontSize="11"
+                                                Foreground="{StaticResource MaterialComboBoxAccentBrush}"
+                                                Text="自定义:" />
+                                            <TextBox
+                                                x:Name="CustomDidInputBox"
+                                                Grid.Column="1"
+                                                Padding="4,2"
+                                                Background="White"
+                                                BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
+                                                BorderThickness="1"
+                                                FontFamily="Consolas"
+                                                FontSize="12"
+                                                Foreground="{StaticResource MaterialComboBoxTextBrush}"
+                                                Text="{Binding DataContext.CustomDidInput, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                                <TextBox.InputBindings>
+                                                    <KeyBinding Key="Enter"
+                                                                Command="{Binding DataContext.CommitCustomDidCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}" />
+                                                </TextBox.InputBindings>
+                                            </TextBox>
                                         </Grid>
                                     </Border>
 
                                     <!--  分隔线  -->
-                                    <Border Grid.Row="1"
-                                            Height="1"
-                                            Background="{StaticResource MaterialComboBoxInactiveBrush}" />
+                                    <Border
+                                        Grid.Row="1"
+                                        Height="1"
+                                        Background="{StaticResource MaterialComboBoxInactiveBrush}" />
 
                                     <!--  预设选项列表  -->
-                                    <ScrollViewer Grid.Row="2"
-                                                  HorizontalScrollBarVisibility="Auto"
-                                                  SnapsToDevicePixels="True"
-                                                  VerticalScrollBarVisibility="Auto">
-                                        <VirtualizingStackPanel IsItemsHost="True"
-                                                                KeyboardNavigation.DirectionalNavigation="Contained" />
+                                    <ScrollViewer
+                                        Grid.Row="2"
+                                        HorizontalScrollBarVisibility="Auto"
+                                        SnapsToDevicePixels="True"
+                                        VerticalScrollBarVisibility="Auto">
+                                        <VirtualizingStackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
                                 </Grid>
                             </Border>

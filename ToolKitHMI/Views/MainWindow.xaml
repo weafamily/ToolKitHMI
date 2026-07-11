@@ -8,6 +8,7 @@
         WindowStartupLocation="CenterScreen"
         mc:Ignorable="d"
         Title="ToolKitHMI" Height="800" Width="1300"
+        Icon="/Assets/car.ico"
         Background="#EBEDF3">
 
     <Grid>

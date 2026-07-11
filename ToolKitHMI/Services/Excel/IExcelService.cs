@@ -3,11 +3,32 @@ using System.Data;
 namespace ToolKitHMI.Services.Excel
 {
     /// <summary>
-    /// Excel 读写服务接口（基于 Syncfusion.XlsIO 封装）。
+    /// Excel 列映射定义，用于自定义导出时的列名、顺序和值提取。
+    /// </summary>
+    /// <typeparam name="T">源数据实体类型。</typeparam>
+    public sealed class ExcelColumnMapping<T>
+    {
+        /// <summary>Excel 列标题（显示在第一行）。</summary>
+        public string ColumnName { get; }
+
+        /// <summary>从实体中提取该列值的委托。</summary>
+        public Func<T, object?> ValueSelector { get; }
+
+        /// <summary>列宽（字符数），null 表示使用默认宽度。</summary>
+        public double? Width { get; set; }
+
+        public ExcelColumnMapping(string columnName, Func<T, object?> valueSelector)
+        {
+            ColumnName = columnName ?? throw new ArgumentNullException(nameof(columnName));
+            ValueSelector = valueSelector ?? throw new ArgumentNullException(nameof(valueSelector));
+        }
+    }
+
+    /// <summary>
+    /// Excel 读写服务接口（当前基于 ClosedXML 实现 <see cref="ClosedXmlExcelService"/>）。
     /// <para>
     /// <b>解耦原则</b>：本接口仅暴露标准 .NET 类型（<see cref="DataTable"/>、<see cref="List{T}"/>、<see cref="string"/>），
-    /// 完全屏蔽底层 Syncfusion 专属类型（如 IWorkbook / IWorksheet / IRange）。
-    /// 上层 ViewModel 仅依赖本接口，便于单元测试与底层库替换。
+    /// 完全屏蔽底层实现细节。上层 ViewModel 仅依赖本接口，便于单元测试与底层库替换。
     /// </para>
     /// <para>
     /// 同步方法为阻塞调用，<see cref="Task"/> 异步方法通过线程池调度，避免阻塞 WPF UI 线程。
@@ -63,7 +84,7 @@ namespace ToolKitHMI.Services.Excel
         /// <summary>
         /// 将实体集合导出为 Excel 文件（始终新建文件）。
         /// <para>列标题使用 [DisplayName] 特性值，未标注则使用属性名。</para>
-        /// <para>数值/日期/布尔类型按原类型写入，避免 Excel “数字存为文本”警告。</para>
+        /// <para>数值/日期/布尔类型按原类型写入，避免 Excel "数字存为文本"警告。</para>
         /// </summary>
         /// <typeparam name="T">实体类型。</typeparam>
         /// <param name="data">待导出集合。</param>
@@ -73,5 +94,29 @@ namespace ToolKitHMI.Services.Excel
 
         /// <summary>异步将实体集合导出为 Excel 文件（不阻塞 UI 线程）。</summary>
         Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1");
+
+        /// <summary>
+        /// 将实体集合按自定义列映射导出为 Excel 文件。
+        /// <para>可自由控制列顺序、列名、以及每列要显示的值，不受实体属性和 [DisplayName] 约束。</para>
+        /// </summary>
+        /// <typeparam name="T">实体类型。</typeparam>
+        /// <param name="data">待导出集合。</param>
+        /// <param name="filePath">目标文件路径。</param>
+        /// <param name="columns">自定义列映射列表（顺序即 Excel 中列的顺序）。</param>
+        /// <param name="sheetName">写入的 Sheet 名称（默认 "Sheet1"）。</param>
+        void ExportListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1");
+
+        /// <summary>异步按自定义列映射导出为 Excel 文件（不阻塞 UI 线程）。</summary>
+        Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1");
+
+        /// <summary>
+        /// 获取工作簿中所有 Sheet 的名称列表。
+        /// </summary>
+        /// <param name="filePath">Excel 文件绝对路径。</param>
+        /// <returns>Sheet 名称的有序列表（按工作簿中的顺序）。</returns>
+        List<string> GetSheetNames(string filePath);
+
+        /// <summary>异步获取工作簿中所有 Sheet 的名称列表（不阻塞 UI 线程）。</summary>
+        Task<List<string>> GetSheetNamesAsync(string filePath);
     }
 }

@@ -3,20 +3,22 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="clr-namespace:ToolKitHMI.Models">
 
-    <!-- ============================================================
-         实时数据瀑布流卡片样式  (Input / Output / Analog 共用)
-         布局:  浅色白底圆角卡片
-                  ┌──────────────────────────────────┐
-                  │ ◉     Cell 04                 •   │
-                  │       3.450V                      │
-                  └──────────────────────────────────┘
-                左侧信号状态指示灯(绿/灰) + 中部 双行文字 + 右上角状态圆点
-                信号位=1 时指示灯亮绿色，=0 时变灰色
-         色系:  卡片底 #FFFFFF / 边框 #E6E8EC / 指示环 #6B707B
-                灰字 #6B707B / 黑字 #1A1C2E / 状态绿 #00A86B / 状态灰 #9AA0A6
-         ============================================================ -->
+    <!--
+        ============================================================
+        实时数据瀑布流卡片样式  (Input / Output / Analog 共用)
+        布局:  浅色白底圆角卡片
+        ┌──────────────────────────────────┐
+        │ ◉     Cell 04                 •   │
+        │       3.450V                      │
+        └──────────────────────────────────┘
+        左侧信号状态指示灯(绿/灰) + 中部 双行文字 + 右上角状态圆点
+        信号位=1 时指示灯亮绿色，=0 时变灰色
+        色系:  卡片底 #FFFFFF / 边框 #E6E8EC / 指示环 #6B707B
+        灰字 #6B707B / 黑字 #1A1C2E / 状态绿 #00A86B / 状态灰 #9AA0A6
+        ============================================================
+    -->
 
-    <!-- 卡片基样式 (白底圆角 + 浅灰边框 + 间距) -->
+    <!--  卡片基样式 (白底圆角 + 浅灰边框 + 间距)  -->
     <Style x:Key="DataCardBorderStyle" TargetType="Border">
         <Setter Property="Background" Value="#FFFFFF" />
         <Setter Property="BorderBrush" Value="#E6E8EC" />
@@ -28,7 +30,7 @@
         <Setter Property="ClipToBounds" Value="True" />
     </Style>
 
-    <!-- 中部灰色小字 (Cell XX) -->
+    <!--  中部灰色小字 (Cell XX)  -->
     <Style x:Key="DataCardSubTitleStyle" TargetType="TextBlock">
         <Setter Property="Foreground" Value="#6B707B" />
         <Setter Property="FontSize" Value="11" />
@@ -36,7 +38,7 @@
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
     </Style>
 
-    <!-- 中部大号黑字 (3.450V) -->
+    <!--  中部大号黑字 (3.450V)  -->
     <Style x:Key="DataCardValueStyle" TargetType="TextBlock">
         <Setter Property="Foreground" Value="#1A1C2E" />
         <Setter Property="FontSize" Value="18" />
@@ -45,7 +47,7 @@
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
     </Style>
 
-    <!-- 右上角状态点 -->
+    <!--  右上角状态点  -->
     <Style x:Key="DataCardStatusDotStyle" TargetType="Ellipse">
         <Setter Property="Width" Value="8" />
         <Setter Property="Height" Value="8" />
@@ -55,7 +57,7 @@
         <Setter Property="Margin" Value="0,8,10,0" />
     </Style>
 
-    <!-- 卡片 DataTemplate (供 ItemsControl + WrapPanel 复用) -->
+    <!--  卡片 DataTemplate (供 ItemsControl + WrapPanel 复用)  -->
     <DataTemplate x:Key="DataCardTemplate" DataType="{x:Type models:InputDataCardModel}">
         <Border Style="{StaticResource DataCardBorderStyle}">
             <Grid>
@@ -64,33 +66,41 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- 左侧信号状态指示灯：外环 + 内圆点，IsRunning=true → 绿色点亮，false → 灰色熄灭 -->
-                <Grid Grid.Column="0" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <!-- 外环 (始终显示，深灰描边) -->
-                    <Ellipse Width="22" Height="22"
-                             Stroke="{Binding BatteryBorderBrush}"
-                             StrokeThickness="2"
-                             Fill="Transparent" />
-                    <!-- 内圆点 (按 IsRunning 变色：true → 绿色点亮，false → 灰色熄灭) -->
-                    <Ellipse Width="12" Height="12"
-                             Fill="{Binding BatteryBrush}" />
+                <!--  左侧信号状态指示灯：外环 + 内圆点，IsRunning=true → 绿色点亮，false → 灰色熄灭  -->
+                <Grid
+                    Grid.Column="0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                    <!--  外环 (始终显示，深灰描边)  -->
+                    <Ellipse
+                        Width="22"
+                        Height="22"
+                        Fill="Transparent"
+                        Stroke="{Binding BatteryBorderBrush}"
+                        StrokeThickness="2" />
+                    <!--  内圆点 (按 IsRunning 变色：true → 绿色点亮，false → 灰色熄灭)  -->
+                    <Ellipse
+                        Width="12"
+                        Height="12"
+                        Fill="{Binding BatteryBrush}" />
                 </Grid>
 
-                <!-- 中部双行文字 + 右上角状态点 -->
+                <!--  中部双行文字 + 右上角状态点  -->
                 <Grid Grid.Column="1" Margin="8,0,0,0">
-                    <!-- 右上角状态点 (使用 Ellipse 覆盖到右上角) -->
+                    <!--  右上角状态点 (使用 Ellipse 覆盖到右上角)  -->
                     <Ellipse Style="{StaticResource DataCardStatusDotStyle}" />
 
-                    <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
-                        <TextBlock Text="{Binding SubTitle}"
-                                   Style="{StaticResource DataCardSubTitleStyle}" />
-                        <TextBlock Text="{Binding Title}"
-                                   Style="{StaticResource DataCardSubTitleStyle}"
-                                   FontSize="10" />
-                        <TextBlock Text="{Binding Value}"
-                                   Style="{StaticResource DataCardValueStyle}"
-                                   FontSize="14"
-                                   Margin="0,2,0,0" />
+                    <StackPanel Margin="0,0,18,0" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource DataCardSubTitleStyle}" Text="{Binding SubTitle}" />
+                        <TextBlock
+                            FontSize="10"
+                            Style="{StaticResource DataCardSubTitleStyle}"
+                            Text="{Binding Title}" />
+                        <TextBlock
+                            Margin="0,2,0,0"
+                            FontSize="14"
+                            Style="{StaticResource DataCardValueStyle}"
+                            Text="{Binding Value}" />
                     </StackPanel>
                 </Grid>
             </Grid>

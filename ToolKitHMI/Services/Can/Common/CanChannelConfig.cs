@@ -77,6 +77,17 @@ namespace ToolKitHMI.Services.Can.Common
         /// </summary>
         public int TosunHardwareChannel { get; }
 
+        /// <summary>
+        /// TOSUN 映射信息是否有效（不是默认占位值）。
+        /// 判断标准：TosunHardwareIndex > 0 或 TosunHardwareChannel > 0 或 TosunDeviceSubType 不是 TC1013/UNKNOWN。
+        /// 用于连接前判断是否需要从 TSCAN server 反查真实映射。
+        /// </summary>
+        public bool HasValidTosunMapping =>
+            TosunHardwareIndex > 0 ||
+            TosunHardwareChannel > 0 ||
+            (TosunDeviceSubType != TosunDeviceSubType.TS_UNKNOWN_DEVICE &&
+             TosunDeviceSubType != TosunDeviceSubType.TC1013);
+
         /// <summary>构造完整的通道配置</summary>
         public CanChannelConfig(
             int channelNumber,

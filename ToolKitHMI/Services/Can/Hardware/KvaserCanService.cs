@@ -186,7 +186,8 @@ namespace ToolKitHMI.Services.Can.Hardware
             // 2. 停止总线
             await Task.Run(() =>
             {
-                try { Canlib.canBusOff(rt!.Handle); } catch { }
+                try { Canlib.canBusOff(rt!.Handle); }
+                catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canBusOff 失败: {ex.Message}"); }
             }, ct);
 
             // 3. 等待接收任务结束
@@ -209,7 +210,8 @@ namespace ToolKitHMI.Services.Can.Hardware
             // 4. 关闭通道句柄
             await Task.Run(() =>
             {
-                try { Canlib.canClose(rt!.Handle); } catch { }
+                try { Canlib.canClose(rt!.Handle); }
+                catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canClose 失败: {ex.Message}"); }
             }, ct);
 
             rt.Cts?.Dispose();

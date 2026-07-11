@@ -1,4 +1,5 @@
 using System;
+using Prism.Mvvm;
 using ToolKitHMI.Services.Uds;
 
 namespace ToolKitHMI.Models.Uds
@@ -19,29 +20,64 @@ namespace ToolKitHMI.Models.Uds
     }
 
     /// <summary>
-    /// UDS 诊断会话信息，用于状态展示绑定
+    /// UDS 诊断会话信息，用于状态展示绑定。继承 Prism BindableBase 实现属性级变更通知。
     /// </summary>
-    public class UdsSessionInfo
+    public class UdsSessionInfo : BindableBase
     {
-        public string EcuAddress { get; set; } = string.Empty;
+        private string _ecuAddress = string.Empty;
+        private SessionType? _currentSession;
+        private SecurityUnlockState _securityLevel = SecurityUnlockState.Locked;
+        private string _testerPresentStatus = "未启动";
+        private DateTime _lastActivity = DateTime.Now;
+
+        public string EcuAddress
+        {
+            get => _ecuAddress;
+            set => SetProperty(ref _ecuAddress, value);
+        }
 
         /// <summary>当前会话类型 (null 表示协议栈未打开/未激活)</summary>
-        public SessionType? CurrentSession { get; set; }
+        public SessionType? CurrentSession
+        {
+            get => _currentSession;
+            set
+            {
+                if (SetProperty(ref _currentSession, value))
+                    RaisePropertyChanged(nameof(CurrentSessionDisplay));
+            }
+        }
 
         /// <summary>安全解锁状态</summary>
-        public SecurityUnlockState SecurityLevel { get; set; } = SecurityUnlockState.Locked;
+        public SecurityUnlockState SecurityLevel
+        {
+            get => _securityLevel;
+            set
+            {
+                if (SetProperty(ref _securityLevel, value))
+                    RaisePropertyChanged(nameof(SecurityLevelDisplay));
+            }
+        }
 
-        public string TesterPresentStatus { get; set; } = "未启动";
-        public DateTime LastActivity { get; set; } = DateTime.Now;
+        public string TesterPresentStatus
+        {
+            get => _testerPresentStatus;
+            set => SetProperty(ref _testerPresentStatus, value);
+        }
+
+        public DateTime LastActivity
+        {
+            get => _lastActivity;
+            set => SetProperty(ref _lastActivity, value);
+        }
 
         /// <summary>当前会话显示文本</summary>
         public string CurrentSessionDisplay =>
-            CurrentSession.HasValue ? CurrentSession.Value.ToString() : "未激活";
+            _currentSession.HasValue ? _currentSession.Value.ToString() : "未激活";
 
         /// <summary>安全等级显示文本</summary>
         public string SecurityLevelDisplay =>
-            SecurityLevel == SecurityUnlockState.Locked
+            _securityLevel == SecurityUnlockState.Locked
                 ? "未解锁"
-                : $"Level {(byte)SecurityLevel}";
+                : $"Level {(byte)_securityLevel}";
     }
 }

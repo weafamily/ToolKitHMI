@@ -39,10 +39,10 @@ namespace ToolKitHMI
             // 通用服务
             containerRegistry.RegisterSingleton<ILogService, LogService>();
 
-            // Excel 读写服务（基于 Syncfusion.XlsIO 封装，对上层屏蔽底层类型）
-            containerRegistry.RegisterSingleton<IExcelService, ExcelService>();
+            // Excel 读写服务（基于 ClosedXML 封装，对上层屏蔽底层类型）
+            containerRegistry.RegisterSingleton<IExcelService, ClosedXmlExcelService>();
             // Excel 解析服务（解析 EPRM 类别信号）
-            containerRegistry.RegisterSingleton<IExcelParserService, ExcelParserService>();
+            containerRegistry.RegisterSingleton<IEPRMSignalParserService, EPRMSignalParserService>();
 
             // HwaCodeGeneration 解析器（Parser 层）
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();

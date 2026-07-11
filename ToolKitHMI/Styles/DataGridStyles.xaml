@@ -121,7 +121,7 @@
     <!--  第四部分：DataGridColumnHeader 样式  -->
     <Style x:Key="MaterialDataGridColumnHeaderStyle" TargetType="DataGridColumnHeader">
         <!--  更浅的背景色 #42A5F5（Blue 400），无边框设计  -->
-        <Setter Property="Background" Value="#42A5F5" />
+        <Setter Property="Background" Value="#47B0F0" />
         <Setter Property="Foreground" Value="White" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="FontSize" Value="11.5" />

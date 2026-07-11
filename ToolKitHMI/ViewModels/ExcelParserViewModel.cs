@@ -14,7 +14,7 @@ namespace ToolKitHMI.ViewModels
 {
     public class ExcelParserViewModel : BindableBase, INavigationAware, IDestructible
     {
-        private readonly IExcelParserService _parserService;
+        private readonly IEPRMSignalParserService _parserService;
         private readonly IExcelService _excelService;
         private readonly ILogService _log;
 
@@ -73,7 +73,7 @@ namespace ToolKitHMI.ViewModels
         public DelegateCommand ParseCommand { get; }
         public DelegateCommand ExportCommand { get; }
 
-        public ExcelParserViewModel(IExcelParserService parserService, IExcelService excelService, ILogService log)
+        public ExcelParserViewModel(IEPRMSignalParserService parserService, IExcelService excelService, ILogService log)
         {
             _parserService = parserService ?? throw new ArgumentNullException(nameof(parserService));
             _excelService = excelService ?? throw new ArgumentNullException(nameof(excelService));
@@ -174,7 +174,7 @@ namespace ToolKitHMI.ViewModels
                 Filter = "Excel Files (*.xlsx)|*.xlsx|Excel 97-2003 (*.xls)|*.xls|CSV Files (*.csv)|*.csv",
                 Title = "Export Excel File",
                 DefaultExt = ".xlsx",
-                FileName = $"EPRM_Signals_{DateTime.Now:yyyyMMddHHmmss}.xlsx"
+                FileName = $"CDD_E2_Cfg_{DateTime.Now:yyyyMMddHHmmss}.xlsx"
             };
 
             if (saveFileDialog.ShowDialog() != true)
@@ -188,10 +188,58 @@ namespace ToolKitHMI.ViewModels
                 IsBusy = true;
                 StatusText = "Exporting Excel file...";
 
-                await _excelService.ExportListToExcelAsync(SignalRecords, saveFileDialog.FileName);
+                var groups = SignalRecords
+                    .GroupBy(r => r.GroupName)
+                    .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
 
-                StatusText = "Export complete";
-                _log.Info($"Export successful: {saveFileDialog.FileName}");
+                int seq = 0;
+                var rows = new List<E2PortRow>();
+                foreach (var g in groups)
+                {
+                    var outputs = g.Where(r => r.SignalType == SignalType.Output).ToList();
+                    var inputs = g.Where(r => r.SignalType == SignalType.Input).ToList();
+
+                    string writePort = outputs.FirstOrDefault()?.InterfaceName ?? string.Empty;
+                    string readPort = inputs.FirstOrDefault()?.InterfaceName ?? string.Empty;
+                    string dataType = outputs.FirstOrDefault()?.DataType
+                                   ?? inputs.FirstOrDefault()?.DataType
+                                   ?? string.Empty;
+
+                    string inputSpecial = inputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
+                    string outputSpecial = outputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
+                    string remark = !string.IsNullOrEmpty(inputSpecial) ? inputSpecial : outputSpecial;
+
+                    seq++;
+                    rows.Add(new E2PortRow
+                    {
+                        No = seq,
+                        SwcE2PortDataType = dataType,
+                        SwcE2WritePort = writePort,
+                        SwcE2ReadPort = readPort,
+                        Remark = remark
+                    });
+                }
+
+                var columns = new List<ExcelColumnMapping<E2PortRow>>
+                {
+                    new("No", x => x.No) { Width = 6 },
+                    new("SWC_E2_PORT_DATA_TYPE", x => x.SwcE2PortDataType) { Width = 35 },
+                    new("SWC_E2_VALUE_MEMBER", x => x.SwcE2ValueMember) { Width = 30 },
+                    new("SWC_E2_VALUE_MEMBER_DATA_TYPE", x => x.SwcE2ValueMemberDataType) { Width = 45 },
+                    new("BLOCK", x => x.Block) { Width = 20 },
+                    new("NV_DATA_TYPE_CALSS", x => x.NvDataTypeClass) { Width = 25 },
+                    new("SWC_E2_WRITE_PORT", x => x.SwcE2WritePort) { Width = 45 },
+                    new("SWC_E2_READ_PORT", x => x.SwcE2ReadPort) { Width = 45 },
+                    new("NV_DATA_PORT", x => x.NvDataPort) { Width = 25 },
+                    new("SWC_E2_INIT_VALUE", x => x.SwcE2InitValue) { Width = 25 },
+                    new("Remark", x => x.Remark) { Width = 30 }
+                };
+
+                await _excelService.ExportListToExcelAsync(rows, saveFileDialog.FileName, columns, "E2 Ports");
+
+                StatusText = $"Export complete ({rows.Count} groups)";
+                _log.Info($"Export successful: {saveFileDialog.FileName} ({rows.Count} groups)");
             }
             catch (Exception ex)
             {
@@ -202,6 +250,24 @@ namespace ToolKitHMI.ViewModels
             {
                 IsBusy = false;
             }
+        }
+
+        /// <summary>
+        /// E2 端口导出行模型（按 GroupName 分组后的每一行）。
+        /// </summary>
+        private sealed class E2PortRow
+        {
+            public int No { get; set; }
+            public string SwcE2PortDataType { get; set; } = string.Empty;
+            public string SwcE2ValueMember { get; set; } = string.Empty;
+            public string SwcE2ValueMemberDataType { get; set; } = string.Empty;
+            public string Block { get; set; } = string.Empty;
+            public string NvDataTypeClass { get; set; } = string.Empty;
+            public string SwcE2WritePort { get; set; } = string.Empty;
+            public string SwcE2ReadPort { get; set; } = string.Empty;
+            public string NvDataPort { get; set; } = string.Empty;
+            public string SwcE2InitValue { get; set; } = string.Empty;
+            public string Remark { get; set; } = string.Empty;
         }
 
         private bool ValidateFilePath()

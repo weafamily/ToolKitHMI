@@ -37,6 +37,7 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// 未打开时不执行任何操作。
         /// </summary>
         void UpdateAddresses(uint txId, uint rxId, uint functionCanId);
+
         bool IsOpen { get; }
 
         #endregion

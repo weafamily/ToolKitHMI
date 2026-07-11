@@ -8,14 +8,23 @@ namespace ToolKitHMI.Behaviors
 {
     /// <summary>
     /// 拖拽区文件拖放行为：封装 DragOver + Drop 事件，
-    /// 将拖入的 .h/.c 文件路径数组通过 Command 传递给 ViewModel。
+    /// 将拖入的指定扩展名文件路径数组通过 Command 传递给 ViewModel。
     ///
-    /// 处理 .h 头文件和 .c 源文件，其它类型文件 Effects 显示为 None。
+    /// 默认筛选 .h / .c 文件，可通过 <see cref="AllowedExtensions"/> 属性自定义。
     /// 使用方式：
     /// <![CDATA[
+    /// <!-- 默认：C 头文件/源文件 -->
     /// <Border AllowDrop="True">
     ///     <b:Interaction.Behaviors>
     ///         <behaviors:DropZoneFileDropBehavior Command="{Binding DropFilesCommand}" />
+    ///     </b:Interaction.Behaviors>
+    /// </Border>
+    ///
+    /// <!-- 自定义：Excel 文件 -->
+    /// <Border AllowDrop="True">
+    ///     <b:Interaction.Behaviors>
+    ///         <behaviors:DropZoneFileDropBehavior Command="{Binding DropFilesCommand}"
+    ///                                              AllowedExtensions=".xlsx;.xls" />
     ///     </b:Interaction.Behaviors>
     /// </Border>
     /// ]]>
@@ -23,7 +32,7 @@ namespace ToolKitHMI.Behaviors
     public class DropZoneFileDropBehavior : Behavior<UIElement>
     {
         /// <summary>
-        /// 拖放完成时执行的命令，参数为筛选后的 .h/.c 文件路径数组（string[]）。
+        /// 拖放完成时执行的命令，参数为筛选后的文件路径数组（string[]）。
         /// </summary>
         public static readonly DependencyProperty CommandProperty =
             DependencyProperty.Register(
@@ -37,6 +46,25 @@ namespace ToolKitHMI.Behaviors
         {
             get => (ICommand)GetValue(CommandProperty);
             set => SetValue(CommandProperty, value);
+        }
+
+        /// <summary>
+        /// 允许拖放的文件扩展名列表，用分号分隔，如 ".xlsx;.xls"。
+        /// <para>默认值为 ".h;.c"（兼容旧行为）。</para>
+        /// <para>比较时不区分大小写，自动补全缺失的点号。</para>
+        /// </summary>
+        public static readonly DependencyProperty AllowedExtensionsProperty =
+            DependencyProperty.Register(
+                nameof(AllowedExtensions),
+                typeof(string),
+                typeof(DropZoneFileDropBehavior),
+                new PropertyMetadata(".h;.c"));
+
+        /// <summary>允许拖放的文件扩展名列表，用分号分隔。</summary>
+        public string AllowedExtensions
+        {
+            get => (string)GetValue(AllowedExtensionsProperty);
+            set => SetValue(AllowedExtensionsProperty, value);
         }
 
         protected override void OnAttached()
@@ -54,30 +82,50 @@ namespace ToolKitHMI.Behaviors
             base.OnDetaching();
         }
 
-        private static string[]? GetCFiles(IDataObject data)
+        /// <summary>
+        /// 从拖拽数据中提取符合扩展名要求的文件列表。
+        /// </summary>
+        private string[]? GetAllowedFiles(IDataObject data)
         {
             if (!data.GetDataPresent(DataFormats.FileDrop)) return null;
             var files = data.GetData(DataFormats.FileDrop) as string[];
-            return files?
-                .Where(f => f.EndsWith(".h", StringComparison.OrdinalIgnoreCase)
-                         || f.EndsWith(".c", StringComparison.OrdinalIgnoreCase))
+            if (files == null || files.Length == 0) return null;
+
+            // 解析允许的扩展名列表
+            string? allowedRaw = AllowedExtensions;
+            if (string.IsNullOrWhiteSpace(allowedRaw)) return files;
+
+            var allowedExts = allowedRaw.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(ext =>
+                {
+                    ext = ext.Trim();
+                    if (!ext.StartsWith(".")) ext = "." + ext;
+                    return ext;
+                })
+                .ToArray();
+
+            if (allowedExts.Length == 0) return files;
+
+            return files
+                .Where(f => allowedExts.Any(ext =>
+                    f.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
                 .ToArray();
         }
 
         private void OnDragOver(object sender, DragEventArgs e)
         {
-            bool hasC = GetCFiles(e.Data)?.Length > 0;
-            e.Effects = hasC ? DragDropEffects.Copy : DragDropEffects.None;
+            bool hasMatch = GetAllowedFiles(e.Data)?.Length > 0;
+            e.Effects = hasMatch ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         }
 
         private void OnDrop(object sender, DragEventArgs e)
         {
-            var cFiles = GetCFiles(e.Data);
-            if (cFiles != null && cFiles.Length > 0
-                && Command != null && Command.CanExecute(cFiles))
+            var allowedFiles = GetAllowedFiles(e.Data);
+            if (allowedFiles != null && allowedFiles.Length > 0
+                && Command != null && Command.CanExecute(allowedFiles))
             {
-                Command.Execute(cFiles);
+                Command.Execute(allowedFiles);
             }
             e.Handled = true;
         }
