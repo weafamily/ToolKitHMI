@@ -1,14 +1,44 @@
 using System;
+using System.IO;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using NLog;
+using NLog.Config;
+using NLog.Targets;
+using ToolKitHMI.Globals;
 
 namespace ToolKitHMI.Services
 {
     public class LogService : ILogService
     {
         private const string LoggerName = "ToolKitHMI.Services.LogService";
-        private static readonly Logger Logger = LogManager.GetLogger(LoggerName);
+        private static readonly Logger Logger;
+
+        static LogService()
+        {
+            var basePath = AppDomain.CurrentDomain.BaseDirectory;
+            var nlogConfig = EmbeddedResourceHelper.ReadResourceAsString("NLog.config");
+            if (!string.IsNullOrEmpty(nlogConfig))
+            {
+                using var reader = new StringReader(nlogConfig);
+                LogManager.Configuration = new XmlLoggingConfiguration(reader, basePath);
+            }
+            else
+            {
+                var configPath = Path.Combine(basePath, "NLog.config");
+                if (File.Exists(configPath))
+                {
+                    LogManager.Configuration = new XmlLoggingConfiguration(configPath);
+                }
+            }
+            Logger = LogManager.GetLogger(LoggerName);
+            
+            AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
+            {
+                LogManager.Flush();
+            };
+        }
 
         public void Debug(string message, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
             => Log(LogLevel.Debug, message, null, caller, file, line);

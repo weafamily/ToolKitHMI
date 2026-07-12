@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Windows;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
+using ToolKitHMI.Globals;
 using ToolKitHMI.Models;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
@@ -67,8 +68,21 @@ namespace ToolKitHMI.ViewModels
         /// <summary>从 input.json 加载信号配置，建立 CanId → 信号解析映射表</summary>
         private void LoadConfiguration()
         {
+            string? json = null;
+
             var configPath = FindConfigPath();
-            if (string.IsNullOrEmpty(configPath) || !File.Exists(configPath))
+            if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
+            {
+                json = File.ReadAllText(configPath, System.Text.Encoding.UTF8);
+                _log.Info($"[{nameof(InputDataViewModel)}] 使用外部配置文件: {configPath}");
+            }
+            else
+            {
+                json = EmbeddedResourceHelper.ReadResourceAsString("Files.input.json");
+                _log.Info($"[{nameof(InputDataViewModel)}] 使用嵌入式资源配置");
+            }
+
+            if (string.IsNullOrEmpty(json))
             {
                 _log.Error($"[{nameof(InputDataViewModel)}] 未找到 input.json 配置文件, " +
                     $"已搜索: {Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "input.json")}");
@@ -77,7 +91,6 @@ namespace ToolKitHMI.ViewModels
 
             try
             {
-                var json = File.ReadAllText(configPath, System.Text.Encoding.UTF8);
                 _frameConfig = JsonSerializer.Deserialize<InputFrameConfig>(json, _jsonOptions);
 
                 if (_frameConfig?.Signals == null || _frameConfig.Signals.Count == 0)
@@ -133,9 +146,9 @@ namespace ToolKitHMI.ViewModels
 
                     Cards.Add(new InputDataCardModel
                     {
-                        Title = sig.EnumId,
-                        SubTitle = $"Byte{sig.ByteIdx}.{sig.BitOffset}",
-                        Value = sig.Description,
+                        EnumId = sig.EnumId,
+                        CanInfo = $"0x{frame.CanId:X} Byte{sig.ByteIdx}.{sig.BitOffset}",
+                        Description = sig.Description,
                         IsRunning = false,
                     });
                 }

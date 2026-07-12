@@ -25,7 +25,7 @@
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Margin" Value="10" />
         <Setter Property="Width" Value="186" />
-        <Setter Property="Height" Value="85" />
+        <Setter Property="MinHeight" Value="85" />
         <Setter Property="ClipToBounds" Value="True" />
     </Style>
 
@@ -59,13 +59,15 @@
         <Setter Property="FontFamily" Value="Consolas" />
     </Style>
 
-    <!-- 物理值大号黑字 -->
+    <!-- 物理值大号黑字（支持多行） -->
     <Style x:Key="AnalogCardValueStyle" TargetType="TextBlock">
         <Setter Property="Foreground" Value="#1A1C2E" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="FontFamily" Value="Consolas" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="MaxWidth" Value="100" />
     </Style>
 
     <!-- 右上角状态点 -->

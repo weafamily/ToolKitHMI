@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -6,6 +6,28 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyTitle>ToolKitHMI</AssemblyTitle>
+    <AssemblyDescription>HMI Toolkit - CAN/LIN/UDS Diagnostic Tool</AssemblyDescription>
+    <AssemblyCompany>ToolKit Development Team</AssemblyCompany>
+    <AssemblyProduct>ToolKitHMI</AssemblyProduct>
+    <AssemblyCopyright>Copyright © 2026 ToolKitHMI. All rights reserved.</AssemblyCopyright>
+    <Version>1.0.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <ApplicationIcon>Assets\car.ico</ApplicationIcon>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
+    <PublishDir>..\publish\</PublishDir>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,17 +36,26 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="Files\analog.json">
+    <EmbeddedResource Include="Files\analog.json">
+      <LogicalName>Files.analog.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Files\input.json">
+      <LogicalName>Files.input.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Files\output.json">
+      <LogicalName>Files.output.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="NLog.config">
+      <LogicalName>NLog.config</LogicalName>
+    </EmbeddedResource>
+    <None Update="Librarys\Interop.TSMasterAPI.dll">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-    <None Update="Files\input.json">
+    <None Update="Librarys\Kvaser.CanLib.dll">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-    <None Update="Files\output.json">
+    <None Update="Librarys\Kvaser.KvrLib.dll">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
-    <None Update="NLog.config">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
 

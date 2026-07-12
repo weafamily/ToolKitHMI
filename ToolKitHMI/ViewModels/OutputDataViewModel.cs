@@ -17,7 +17,7 @@ namespace ToolKitHMI.ViewModels
         private readonly ILogService _log;
 
         /// <summary>瀑布流卡片集合（DataTemplate 中 WrapPanel 自适应列数）</summary>
-        public ObservableCollection<InputDataCardModel> Cards { get; } = new();
+        public ObservableCollection<OutputDataCardModel> Cards { get; } = new();
 
         public OutputDataViewModel(ILogService log)
         {
@@ -32,32 +32,32 @@ namespace ToolKitHMI.ViewModels
             // 输出通道示例：PWM / DIG / HBRIDGE
             var samples = new[]
             {
-                ("PWM_01", "Out 01", "1.234A",  true),
-                ("DIG_01", "Out 02", "ON",      true),
-                ("HBR_01", "Out 03", "0.000A",  false),
-                ("PWM_02", "Out 04", "0.987A",  true),
-                ("DIG_02", "Out 05", "OFF",     true),
-                ("PWM_03", "Out 06", "1.500A",  true),
-                ("HBR_02", "Out 07", "0.000A",  true),
-                ("DIG_03", "Out 08", "ON",      false),
-                ("PWM_04", "Out 09", "0.456A",  true),
-                ("DIG_04", "Out 10", "ON",      true),
-                ("PWM_05", "Out 11", "1.234A",  true),
-                ("DIG_05", "Out 12", "OFF",     true),
-                ("HBR_03", "Out 13", "0.000A",  true),
-                ("PWM_06", "Out 14", "0.000A",  false),
-                ("DIG_06", "Out 15", "ON",      true),
-                ("PWM_07", "Out 16", "1.345A",  true),
-                ("HBR_04", "Out 17", "0.000A",  true),
-                ("DIG_07", "Out 18", "ON",      true),
+                ("PWM_01", "Out 01", "1.234A\n频率: 100Hz",  true),
+                ("DIG_01", "Out 02", "ON",                    true),
+                ("HBR_01", "Out 03", "0.000A\n方向: STOP",   false),
+                ("PWM_02", "Out 04", "0.987A\n频率: 200Hz",  true),
+                ("DIG_02", "Out 05", "OFF",                   true),
+                ("PWM_03", "Out 06", "1.500A",               true),
+                ("HBR_02", "Out 07", "0.000A",               true),
+                ("DIG_03", "Out 08", "ON",                    false),
+                ("PWM_04", "Out 09", "0.456A",               true),
+                ("DIG_04", "Out 10", "ON",                    true),
+                ("PWM_05", "Out 11", "1.234A",               true),
+                ("DIG_05", "Out 12", "OFF",                   true),
+                ("HBR_03", "Out 13", "0.000A",               true),
+                ("PWM_06", "Out 14", "0.000A",               false),
+                ("DIG_06", "Out 15", "ON",                    true),
+                ("PWM_07", "Out 16", "1.345A\n频率: 150Hz",  true),
+                ("HBR_04", "Out 17", "0.000A",               true),
+                ("DIG_07", "Out 18", "ON",                    true),
             };
             foreach (var (title, sub, val, running) in samples)
             {
-                Cards.Add(new InputDataCardModel
+                Cards.Add(new OutputDataCardModel
                 {
-                    Title = title,
-                    SubTitle = sub,
-                    Value = val,
+                    EnumId = title,
+                    CanInfo = sub,
+                    Description = val,
                     IsRunning = running,
                 });
             }

@@ -7,20 +7,20 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="/Styles/DataCardStyles.xaml" />
+                <ResourceDictionary Source="/Styles/OutputDataCardStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
 
     <!--
-        瀑布流卡片布局 — 与 InputDataView 共享 DataCardStyles.xaml
+        瀑布流卡片布局 — 使用 OutputDataCardStyles.xaml
         WrapPanel 自适应列数，ScrollViewer 处理超出滚动
     -->
     <ScrollViewer VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled"
                   Padding="10">
         <ItemsControl ItemsSource="{Binding Cards}"
-                      ItemTemplate="{StaticResource DataCardTemplate}">
+                      ItemTemplate="{StaticResource OutputDataCardTemplate}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <WrapPanel Orientation="Horizontal"

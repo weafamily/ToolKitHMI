@@ -21,16 +21,16 @@
     <!--  卡片基样式 (白底圆角 + 浅灰边框 + 间距)  -->
     <Style x:Key="DataCardBorderStyle" TargetType="Border">
         <Setter Property="Background" Value="#FFFFFF" />
-        <Setter Property="BorderBrush" Value="#E6E8EC" />
-        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="{Binding CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Margin" Value="10" />
         <Setter Property="Width" Value="170" />
-        <Setter Property="Height" Value="78" />
+        <Setter Property="MinHeight" Value="78" />
         <Setter Property="ClipToBounds" Value="True" />
     </Style>
 
-    <!--  中部灰色小字 (Cell XX)  -->
+    <!--  中部灰色小字  -->
     <Style x:Key="DataCardSubTitleStyle" TargetType="TextBlock">
         <Setter Property="Foreground" Value="#6B707B" />
         <Setter Property="FontSize" Value="11" />
@@ -38,13 +38,15 @@
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
     </Style>
 
-    <!--  中部大号黑字 (3.450V)  -->
+    <!--  中部描述文字（支持多行）  -->
     <Style x:Key="DataCardValueStyle" TargetType="TextBlock">
         <Setter Property="Foreground" Value="#1A1C2E" />
-        <Setter Property="FontSize" Value="18" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="FontFamily" Value="Consolas" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="MaxWidth" Value="140" />
     </Style>
 
     <!--  右上角状态点  -->
@@ -61,46 +63,22 @@
     <DataTemplate x:Key="DataCardTemplate" DataType="{x:Type models:InputDataCardModel}">
         <Border Style="{StaticResource DataCardBorderStyle}">
             <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="36" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <!--  左侧信号状态指示灯：外环 + 内圆点，IsRunning=true → 绿色点亮，false → 灰色熄灭  -->
-                <Grid
-                    Grid.Column="0"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center">
-                    <!--  外环 (始终显示，深灰描边)  -->
-                    <Ellipse
-                        Width="22"
-                        Height="22"
-                        Fill="Transparent"
-                        Stroke="{Binding BatteryBorderBrush}"
-                        StrokeThickness="2" />
-                    <!--  内圆点 (按 IsRunning 变色：true → 绿色点亮，false → 灰色熄灭)  -->
-                    <Ellipse
-                        Width="12"
-                        Height="12"
-                        Fill="{Binding BatteryBrush}" />
-                </Grid>
-
-                <!--  中部双行文字 + 右上角状态点  -->
-                <Grid Grid.Column="1" Margin="8,0,0,0">
+                <!--  右上角状态点 + 中部三行文字  -->
+                <Grid Margin="8,0,8,0">
                     <!--  右上角状态点 (使用 Ellipse 覆盖到右上角)  -->
                     <Ellipse Style="{StaticResource DataCardStatusDotStyle}" />
 
                     <StackPanel Margin="0,0,18,0" VerticalAlignment="Center">
-                        <TextBlock Style="{StaticResource DataCardSubTitleStyle}" Text="{Binding SubTitle}" />
+                        <TextBlock Style="{StaticResource DataCardSubTitleStyle}" Text="{Binding CanInfo}" />
                         <TextBlock
                             FontSize="10"
                             Style="{StaticResource DataCardSubTitleStyle}"
-                            Text="{Binding Title}" />
+                            Text="{Binding EnumId}" />
                         <TextBlock
                             Margin="0,2,0,0"
                             FontSize="14"
                             Style="{StaticResource DataCardValueStyle}"
-                            Text="{Binding Value}" />
+                            Text="{Binding Description}" />
                     </StackPanel>
                 </Grid>
             </Grid>
