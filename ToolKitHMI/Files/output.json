@@ -1,400 +1,34 @@
 {
-  "GeneratedAt": "2026-07-03 13:23:15",
+  "GeneratedAt": "2026-07-16 10:31:43",
   "SourceFiles": [
-    "hwa_Io_test.c",
-    "hwa_outputs_cfg.h"
+    "Hwa_Io_Gen.c"
   ],
-  "TestFrames": {
-    "TestFrameIndex": 0,
-    "CanId": 1520,
-    "CanIdHex": "0x5F0",
-    "IsCanFd": true,
-    "DataLength": 64,
-    "ArrayName": "g_u8_hwa_test_msg0"
-  },
-  "Frames": {
-    "FrameIndex": 0,
-    "CanId": 1791,
-    "CanIdHex": "0x6FF",
-    "IsCanFd": true,
-    "DataLength": 64,
-    "ArrayName": "s_au8_outputData0"
-  },
-  "SignalCount": 154,
+  "TestFrames": [
+    {
+      "TestFrameIndex": 0,
+      "CanId": 1520,
+      "CanIdHex": "0x5F0",
+      "IsCanFd": true,
+      "DataLength": 64,
+      "ArrayName": "g_u8_hwa_test_msg0"
+    }
+  ],
+  "Frames": [
+    {
+      "FrameIndex": 0,
+      "CanId": 1791,
+      "CanIdHex": "0x6FF",
+      "IsCanFd": true,
+      "DataLength": 64,
+      "ArrayName": "s_au8_outputData0"
+    }
+  ],
+  "SignalCount": 151,
   "Signals": [
-    {
-      "EnumId": "SO_CHARGE_LED_R_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 0,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 0,
-      "MonitorBitOffset": 0,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_CHARGE_LED_G_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 1,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 0,
-      "MonitorBitOffset": 1,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_CHARGE_LED_B_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 2,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 0,
-      "MonitorBitOffset": 2,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_1_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 3,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 12,
-      "MonitorBitOffset": 7,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_2_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 4,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 0,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_3_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 5,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 1,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_4_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 6,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 2,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_5_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 7,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 3,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_6_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 8,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 4,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_7_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 9,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 5,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_8_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 10,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 6,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_9_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 11,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 13,
-      "MonitorBitOffset": 7,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_10_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 12,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 0,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_11_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 13,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 1,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_12_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 14,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 2,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_13_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 15,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 3,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_14_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 16,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 4,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_15_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 17,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 5,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_23_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 18,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 6,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_24_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 19,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 14,
-      "MonitorBitOffset": 7,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_25_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 20,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 0,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_26_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 21,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 1,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_27_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 22,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 2,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_28_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 23,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 3,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_16_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 24,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 4,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_17_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 25,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 5,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_21_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 26,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 6,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_18_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 27,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 15,
-      "MonitorBitOffset": 7,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_19_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 28,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 0,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_20_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 29,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 1,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_22_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 30,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 2,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_HSD_CLK_5V_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 31,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 3,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_RL_SEAT_CUSHION_VENT_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 32,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 4,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_RR_SEAT_CUSHION_VENT_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 33,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 5,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_RL_SEAT_BACKREST_VENT_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 34,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 6,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_RR_SEAT_BACKREST_VENT_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 35,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 16,
-      "MonitorBitOffset": 7,
-      "Description": ""
-    },
-    {
-      "EnumId": "SO_MCU_PWM_7100_1_OUT",
-      "IsPwm": true,
-      "TestByteIdx": 36,
-      "TestBitOffset": 0,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 19,
-      "MonitorBitOffset": 1,
-      "Description": ""
-    },
     {
       "EnumId": "SO_HALL_PWR_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -405,6 +39,7 @@
     {
       "EnumId": "SO_L_Smart_Driving_Little_Blue_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -415,6 +50,7 @@
     {
       "EnumId": "SO_R_Smart_Driving_Little_Blue_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -425,6 +61,7 @@
     {
       "EnumId": "SO_HB_RES_3_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -435,6 +72,7 @@
     {
       "EnumId": "SO_HB_RES_6_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -445,6 +83,7 @@
     {
       "EnumId": "SO_HB_RES_8_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -455,6 +94,7 @@
     {
       "EnumId": "SO_HB_RES_4_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -465,6 +105,7 @@
     {
       "EnumId": "SO_HB_RES_5_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 37,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -475,6 +116,7 @@
     {
       "EnumId": "SO_HB_RES_7_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -485,6 +127,7 @@
     {
       "EnumId": "SO_HB_RES_9_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -495,6 +138,7 @@
     {
       "EnumId": "SO_HB_RES_10_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -505,6 +149,7 @@
     {
       "EnumId": "SO_HB_RES_11_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -515,6 +160,7 @@
     {
       "EnumId": "SO_HB_RES_12_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -525,6 +171,7 @@
     {
       "EnumId": "SO_HB_RES_13_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -535,6 +182,7 @@
     {
       "EnumId": "SO_HB_RES_14_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -545,6 +193,7 @@
     {
       "EnumId": "SO_HB_RES_15_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 38,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -555,6 +204,7 @@
     {
       "EnumId": "SO_HB_RES_16_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -565,6 +215,7 @@
     {
       "EnumId": "SO_HB_RES_17_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -575,6 +226,7 @@
     {
       "EnumId": "SO_HB_RES_19_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -585,6 +237,7 @@
     {
       "EnumId": "SO_HB_RES_18_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -595,6 +248,7 @@
     {
       "EnumId": "SO_HB_RES_20_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -605,6 +259,7 @@
     {
       "EnumId": "SO_LR_WIN_UP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -615,6 +270,7 @@
     {
       "EnumId": "SO_LR_WIN_DOWN_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -625,6 +281,7 @@
     {
       "EnumId": "SO_LR_DOOR_LOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 39,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -635,6 +292,7 @@
     {
       "EnumId": "SO_LR_DOOR_UNLOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -645,6 +303,7 @@
     {
       "EnumId": "SO_CHARGING_FLAP_UNLOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -655,6 +314,7 @@
     {
       "EnumId": "SO_CHARGING_FLAP_LOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -665,6 +325,7 @@
     {
       "EnumId": "SO_RR_DOOR_UNLOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -675,6 +336,7 @@
     {
       "EnumId": "SO_RR_DOOR_LOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -685,6 +347,7 @@
     {
       "EnumId": "SO_RR_WIN_UP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -695,6 +358,7 @@
     {
       "EnumId": "SO_RR_WIN_DOWN_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -705,6 +369,7 @@
     {
       "EnumId": "SO_FUEL_CAP_LOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 40,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -715,6 +380,7 @@
     {
       "EnumId": "SO_FUEL_CAP_UNLOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -725,6 +391,7 @@
     {
       "EnumId": "SO_DOWN_TRUNK_RESET_2_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -735,6 +402,7 @@
     {
       "EnumId": "SO_DOWN_TRUNK_LATCH_2_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -745,6 +413,7 @@
     {
       "EnumId": "SO_R_WIPER_LOW_SPEED_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -755,6 +424,7 @@
     {
       "EnumId": "SO_HSD_RES1_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -765,6 +435,7 @@
     {
       "EnumId": "SO_ACCELERATOR_PEDAL_IN_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -775,6 +446,7 @@
     {
       "EnumId": "SO_ACCELERATOR_PEDAL_OUT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -785,6 +457,7 @@
     {
       "EnumId": "SO_UP_TRUNK_LATCH_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 41,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -795,6 +468,7 @@
     {
       "EnumId": "SO_UP_TRUNK_RESET_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -805,6 +479,7 @@
     {
       "EnumId": "SO_DOWN_TRUNK_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -815,6 +490,7 @@
     {
       "EnumId": "SO_DOWN_TRUNK_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -825,6 +501,7 @@
     {
       "EnumId": "SO_TOWBAR_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -835,6 +512,7 @@
     {
       "EnumId": "SO_TOWBAR_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -845,6 +523,7 @@
     {
       "EnumId": "SO_UP_TRUNK_L_POLES_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -855,6 +534,7 @@
     {
       "EnumId": "SO_UP_TRUNK_L_POLES_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -865,6 +545,7 @@
     {
       "EnumId": "SO_RL_HEADREST_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 42,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -875,6 +556,7 @@
     {
       "EnumId": "SO_RL_HEADREST_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -885,6 +567,7 @@
     {
       "EnumId": "SO_RR_SEAT_BACKREST_ADJUST_F_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -895,6 +578,7 @@
     {
       "EnumId": "SO_RR_SEAT_BACKREST_ADJUST_B_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -905,6 +589,7 @@
     {
       "EnumId": "SO_RL_SEAT_CUSHION_ADJUST_F_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -915,6 +600,7 @@
     {
       "EnumId": "SO_RL_SEAT_CUSHION_ADJUST_B_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -925,6 +611,7 @@
     {
       "EnumId": "SO_UP_TRUNK_R_POLES_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -935,6 +622,7 @@
     {
       "EnumId": "SO_UP_TRUNK_R_POLES_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -945,6 +633,7 @@
     {
       "EnumId": "SO_RR_HEADREST_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 43,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -955,6 +644,7 @@
     {
       "EnumId": "SO_RR_HEADREST_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -965,6 +655,7 @@
     {
       "EnumId": "SO_RL_SEAT_BACKREST_ADJUST_F_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -975,6 +666,7 @@
     {
       "EnumId": "SO_RL_SEAT_BACKREST_ADJUST_B_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -985,6 +677,7 @@
     {
       "EnumId": "SO_RR_SEAT_CUSHION_ADJUST_F_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -995,6 +688,7 @@
     {
       "EnumId": "SO_RR_SEAT_CUSHION_ADJUST_B_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -1005,6 +699,7 @@
     {
       "EnumId": "SO_BRAKE_PEDAL_IN_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -1015,6 +710,7 @@
     {
       "EnumId": "SO_BRAKE_PEDAL_OUT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -1025,6 +721,7 @@
     {
       "EnumId": "SO_R_CHILD_LOCK_UNLOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 44,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -1035,6 +732,7 @@
     {
       "EnumId": "SO_R_CHILD_LOCK_LOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -1045,6 +743,7 @@
     {
       "EnumId": "SO_DOWN_TRUNK_RESET_2_R_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -1055,6 +754,7 @@
     {
       "EnumId": "SO_DOWN_TRUNK_RESET_1_L_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -1065,6 +765,7 @@
     {
       "EnumId": "SO_L_CHILD_LOCK_UNLOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -1075,6 +776,7 @@
     {
       "EnumId": "SO_L_CHILD_LOCK_LOCK_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -1085,6 +787,7 @@
     {
       "EnumId": "SO_HB_RES2_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -1095,6 +798,7 @@
     {
       "EnumId": "SO_HB_RES2_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -1105,6 +809,7 @@
     {
       "EnumId": "SO_HB_RES3_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 45,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -1115,6 +820,7 @@
     {
       "EnumId": "SO_HB_RES3_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -1125,6 +831,7 @@
     {
       "EnumId": "SO_HB_RES4_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -1135,6 +842,7 @@
     {
       "EnumId": "SO_HB_RES4_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -1145,6 +853,7 @@
     {
       "EnumId": "SO_HB_RES5_P_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -1155,6 +864,7 @@
     {
       "EnumId": "SO_HB_RES5_N_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -1165,6 +875,7 @@
     {
       "EnumId": "SO_LR_POS_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -1175,6 +886,7 @@
     {
       "EnumId": "SO_RR_POS_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -1185,6 +897,7 @@
     {
       "EnumId": "SO_L_BRAKE_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 46,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -1195,6 +908,7 @@
     {
       "EnumId": "SO_R_BRAKE_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -1205,6 +919,7 @@
     {
       "EnumId": "SO_L_REVERSE_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -1215,6 +930,7 @@
     {
       "EnumId": "SO_R_REVERSE_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -1225,6 +941,7 @@
     {
       "EnumId": "SO_LR_TURN_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -1235,6 +952,7 @@
     {
       "EnumId": "SO_RR_TURN_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -1245,6 +963,7 @@
     {
       "EnumId": "SO_ACCELERATOR_PEDAL_CARPET_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -1255,6 +974,7 @@
     {
       "EnumId": "SO_BRAKE_PEDAL_CARPET_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -1265,6 +985,7 @@
     {
       "EnumId": "SO_TRUNK_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 47,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -1275,6 +996,7 @@
     {
       "EnumId": "SO_LICENSE_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -1285,6 +1007,7 @@
     {
       "EnumId": "SO_HSD_RESERVED_1_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -1295,6 +1018,7 @@
     {
       "EnumId": "SO_HIGH_BRAKE_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -1305,6 +1029,7 @@
     {
       "EnumId": "SO_TOWBAR_BRAKE_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -1315,6 +1040,7 @@
     {
       "EnumId": "SO_LR_FOG_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -1325,6 +1051,7 @@
     {
       "EnumId": "SO_RR_FOG_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -1335,6 +1062,7 @@
     {
       "EnumId": "SO_TOWBAR_REVERSE_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -1345,6 +1073,7 @@
     {
       "EnumId": "SO_TOWBAR_L_TURN_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 48,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -1355,6 +1084,7 @@
     {
       "EnumId": "SO_TOWBAR_L_POS_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 49,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -1365,6 +1095,7 @@
     {
       "EnumId": "SO_TOWBAR_R_POS_LAMP_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 49,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -1375,6 +1106,7 @@
     {
       "EnumId": "SO_TOWBAR_R_TURN_LIGHT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 49,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -1385,6 +1117,7 @@
     {
       "EnumId": "SO_TOWBAR_R_FOG_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 49,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -1395,6 +1128,7 @@
     {
       "EnumId": "SO_BACKUP_SW_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 49,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -1403,18 +1137,9 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_RST_HSD_1_OUT",
-      "IsPwm": false,
-      "TestByteIdx": 49,
-      "TestBitOffset": 5,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 17,
-      "MonitorBitOffset": 1,
-      "Description": ""
-    },
-    {
       "EnumId": "SO_U2A_RST_YUNTU_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 49,
       "TestBitOffset": 6,
       "FrameIndex": 0,
@@ -1425,6 +1150,7 @@
     {
       "EnumId": "SO_LR_WIN_AC_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 49,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -1435,6 +1161,7 @@
     {
       "EnumId": "SO_RR_WIN_AC_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 50,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -1445,6 +1172,7 @@
     {
       "EnumId": "SO_R_WIN_HEAT_RELAY_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 50,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -1455,6 +1183,7 @@
     {
       "EnumId": "SO_RL_SEAT_BACKREST_HEAT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 50,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -1465,6 +1194,7 @@
     {
       "EnumId": "SO_LSD_RES1_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 50,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -1475,6 +1205,7 @@
     {
       "EnumId": "SO_LSD_RES3_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 50,
       "TestBitOffset": 4,
       "FrameIndex": 0,
@@ -1485,6 +1216,7 @@
     {
       "EnumId": "SO_LSD_RES2_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 50,
       "TestBitOffset": 5,
       "FrameIndex": 0,
@@ -1493,18 +1225,9 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_POWER_5V_EN_OUT",
-      "IsPwm": false,
-      "TestByteIdx": 50,
-      "TestBitOffset": 6,
-      "FrameIndex": 0,
-      "MonitorByteIdx": 18,
-      "MonitorBitOffset": 2,
-      "Description": ""
-    },
-    {
       "EnumId": "SO_H_B_RES2_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 50,
       "TestBitOffset": 7,
       "FrameIndex": 0,
@@ -1515,6 +1238,7 @@
     {
       "EnumId": "SO_H_B_RES1_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 51,
       "TestBitOffset": 0,
       "FrameIndex": 0,
@@ -1525,6 +1249,7 @@
     {
       "EnumId": "SO_RL_SEAT_CUSHION_HEAT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 51,
       "TestBitOffset": 1,
       "FrameIndex": 0,
@@ -1535,6 +1260,7 @@
     {
       "EnumId": "SO_RM_SEAT_CUSHION_HEAT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 51,
       "TestBitOffset": 2,
       "FrameIndex": 0,
@@ -1545,6 +1271,7 @@
     {
       "EnumId": "SO_RR_SEAT_BACKREST_HEAT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 51,
       "TestBitOffset": 3,
       "FrameIndex": 0,
@@ -1555,11 +1282,408 @@
     {
       "EnumId": "SO_RR_SEAT_CUSHION_HEAT_OUT",
       "IsPwm": false,
+      "TestFrameIndex": 0,
       "TestByteIdx": 51,
       "TestBitOffset": 4,
       "FrameIndex": 0,
       "MonitorByteIdx": 19,
       "MonitorBitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_CHARGE_LED_R_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 0,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 0,
+      "MonitorBitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_CHARGE_LED_G_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 1,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 0,
+      "MonitorBitOffset": 1,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_CHARGE_LED_B_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 2,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 0,
+      "MonitorBitOffset": 2,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_1_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 3,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 12,
+      "MonitorBitOffset": 7,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_2_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 4,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_3_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 5,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 1,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_4_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 6,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 2,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_5_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 7,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 3,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_6_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 8,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 4,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_7_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 9,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 5,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_8_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 10,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 6,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_9_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 11,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 13,
+      "MonitorBitOffset": 7,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_10_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 12,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_11_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 13,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 1,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_12_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 14,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 2,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_13_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 15,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 3,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_14_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 16,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 4,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_15_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 17,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 5,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_23_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 18,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 6,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_24_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 19,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 14,
+      "MonitorBitOffset": 7,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_25_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 20,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_26_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 21,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 1,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_27_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 22,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 2,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_28_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 23,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 3,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_16_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 24,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 4,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_17_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 25,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 5,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_21_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 26,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 6,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_18_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 27,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 15,
+      "MonitorBitOffset": 7,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_19_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 28,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_20_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 29,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 1,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_22_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 30,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 2,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_RL_SEAT_CUSHION_VENT_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 32,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 4,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_RR_SEAT_CUSHION_VENT_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 33,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 5,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_RL_SEAT_BACKREST_VENT_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 34,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 6,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_RR_SEAT_BACKREST_VENT_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 35,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 7,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_MCU_PWM_7100_1_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 36,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 19,
+      "MonitorBitOffset": 1,
       "Description": ""
     }
   ]

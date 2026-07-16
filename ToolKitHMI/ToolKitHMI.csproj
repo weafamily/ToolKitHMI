@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -6,12 +6,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <DefineConstants>ENABLE_LOG_ANALOGDATA;ENABLE_LOG_CANTOOL;ENABLE_LOG_EXCELPARSER;ENABLE_LOG_HWACODEGEN;ENABLE_LOG_INPUTDATA;ENABLE_LOG_OUTPUTDATA;ENABLE_LOG_SETTINGS;ENABLE_LOG_SIDEBAR;ENABLE_LOG_UDSTOOL</DefineConstants>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyTitle>ToolKitHMI</AssemblyTitle>
     <AssemblyDescription>HMI Toolkit - CAN/LIN/UDS Diagnostic Tool</AssemblyDescription>
     <AssemblyCompany>ToolKit Development Team</AssemblyCompany>
     <AssemblyProduct>ToolKitHMI</AssemblyProduct>
-    <AssemblyCopyright>Copyright © 2026 ToolKitHMI. All rights reserved.</AssemblyCopyright>
+    <AssemblyCopyright>Copyright ? 2026 ToolKitHMI. All rights reserved.</AssemblyCopyright>
     <Version>1.0.0.0</Version>
     <FileVersion>1.0.0.0</FileVersion>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
@@ -33,6 +34,14 @@
   <ItemGroup>
     <None Remove="Assets\pause.png" />
     <None Remove="Assets\play.png" />
+    <None Remove="Assets\input.png" />
+    <None Remove="Assets\output.png" />
+    <None Remove="Assets\analog.png" />
+    <None Remove="Assets\car.png" />
+    <None Remove="Assets\uds.png" />
+    <None Remove="Assets\setting.png" />
+    <None Remove="Assets\debug.png" />
+    <None Remove="Assets\map.png" />
   </ItemGroup>
 
   <ItemGroup>
@@ -69,7 +78,7 @@
     <PackageReference Include="Prism.Events" Version="9.0.537" />
     <PackageReference Include="Prism.Unity" Version="9.0.537" />
     <PackageReference Include="Prism.Wpf" Version="9.0.537" />
-    <PackageReference Include="VirtualizingWrapPanel" Version="2.5.1" />
+    <PackageReference Include="VirtualizingWrapPanel" Version="2.5.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -96,6 +105,14 @@
     <Resource Include="Assets\pause.png" />
     <Resource Include="Assets\play.png" />
     <Resource Include="Assets\car.ico" />
+    <Resource Include="Assets\input.png" />
+    <Resource Include="Assets\output.png" />
+    <Resource Include="Assets\analog.png" />
+    <Resource Include="Assets\car.png" />
+    <Resource Include="Assets\uds.png" />
+    <Resource Include="Assets\setting.png" />
+    <Resource Include="Assets\debug.png" />
+    <Resource Include="Assets\map.png" />
   </ItemGroup>
 
 </Project>

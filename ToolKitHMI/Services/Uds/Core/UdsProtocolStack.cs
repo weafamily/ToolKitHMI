@@ -59,9 +59,16 @@ namespace ToolKitHMI.Services.Uds.Core
         private CancellationTokenSource? _testerPresentCts;
         private CancellationTokenSource? _linkedCts;
         private readonly Action<SessionType, bool, byte> _onStateChanged;
+        private Action<string, Exception?>? _onAdapterError; // 修复 P1-13：存储错误事件处理委托以便 Dispose 时取消订阅
         private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步
         private bool _disposed;
         private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
+
+        /// <summary>修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层</summary>
+        private readonly SemaphoreSlim _executionLock = new(1, 1);
+
+        /// <summary>修复 P1-5：NRC 0x78 (ResponsePending) 最大重试次数，防止 ECU 持续 0x78 导致永久挂起</summary>
+        private const int MaxPendingRetries = 5;
 
         // ============================================================
         //   属性
@@ -70,6 +77,12 @@ namespace ToolKitHMI.Services.Uds.Core
         public UdsSessionInfo SessionInfo =>
             IsOpen ? _sessionState.Snapshot : new UdsSessionInfo { CurrentSession = null };
         public bool IsOpen { get; private set; }
+
+        public void SetS3Timeout(TimeSpan timeout)
+        {
+            ThrowIfDisposed();
+            _sessionState.SetS3Timeout(timeout);
+        }
         public bool IsFunctionalAddressing { get; set; }
 
         /// <summary>修复 P2：线程安全读取 TesterPresent 运行状态</summary>
@@ -109,6 +122,10 @@ namespace ToolKitHMI.Services.Uds.Core
 
             _onStateChanged = (_, _, _) => SessionChanged?.Invoke(this, SessionInfo);
             _sessionState.StateChanged += _onStateChanged;
+
+            // 修复 P1-13：订阅 CAN 适配器错误事件，将通道断开/BUS-OFF 传递到上层 StackError
+            _onAdapterError = (msg, ex) => OnStackError(msg, ex);
+            _canAdapter.ErrorOccurred += _onAdapterError;
 
             Debug.WriteLine("[UDS Stack] 协议栈已初始化 (集成 12 种设计模式)");
         }
@@ -291,6 +308,9 @@ namespace ToolKitHMI.Services.Uds.Core
             bool suppressDiagnosticEvent = false)
         {
             ThrowIfNotOpen();
+
+            // 修复 P1-4：串行化锁，确保并发请求排队执行，避免争抢 _pendingQueues 响应队列
+            await _executionLock.WaitAsync(ct);
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
             string serviceName = $"0x{sid:X2}";
@@ -339,18 +359,28 @@ namespace ToolKitHMI.Services.Uds.Core
                 var requiredSession = GetRequiredSession(sid);
                 if (requiredSession.HasValue && _sessionState.NeedsSessionChange(requiredSession.Value))
                 {
-                    var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)requiredSession.Value,
-                        ct: ct, suppressDiagnosticEvent: false);
-                    if (!sessionResult.Success)
+                    // 修复 P1-4：释放锁以允许递归调用 ExecuteAsync（避免自死锁），调用后重新获取
+                    _executionLock.Release();
+                    try
                     {
-                        result = new UdsServiceResult
+                        var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)requiredSession.Value,
+                            ct: ct, suppressDiagnosticEvent: false);
+                        if (!sessionResult.Success)
                         {
-                            Success = false, Sid = sid,
-                            ValidationError = $"无法切换到所需会话: {requiredSession.Value}",
-                            ElapsedMs = sw.ElapsedMilliseconds
-                        };
-                        if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
-                        return result;
+                            result = new UdsServiceResult
+                            {
+                                Success = false, Sid = sid,
+                                ValidationError = $"无法切换到所需会话: {requiredSession.Value}",
+                                ElapsedMs = sw.ElapsedMilliseconds
+                            };
+                            if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                            return result;
+                        }
+                    }
+                    finally
+                    {
+                        // 重新获取锁（不传 ct，确保锁状态一致，外层 finally 会正确释放）
+                        await _executionLock.WaitAsync();
                     }
                 }
                 // 注意: ExecuteAsync(0x10) 的 Phase 5.1 已调用 TransitionTo，无需重复
@@ -399,17 +429,19 @@ namespace ToolKitHMI.Services.Uds.Core
                 byte[] responseData;
                 int currentTimeout = context.TimeoutMs;
                 bool isFirstResponse = true;
+                int pendingRetryCount = 0;  // 修复 P1-5：NRC 0x78 重试计数
                 try
                 {
                     while (true)
                     {
                         ct.ThrowIfCancellationRequested();
 
+                        _sessionState.Touch();
+
                         byte[] rawResponse = isFirstResponse
                             ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
                             : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
 
-                        _sessionState.Touch();
                         _log?.Debug($"[UDS] 收到响应 len={rawResponse.Length} sid=0x{rawResponse[0]:X2}");
 
                         bool isNegativeResponse = rawResponse.Length >= 3 && rawResponse[0] == 0x7F && rawResponse[1] == sid;
@@ -417,7 +449,13 @@ namespace ToolKitHMI.Services.Uds.Core
 
                         if (isResponsePending)
                         {
-                            _log?.Debug($"[UDS] 收到 NRC 0x78 (ResponsePending)，切换 P2* 超时继续等待");
+                            // 修复 P1-5：超过最大重试次数则终止，防止 ECU 持续 0x78 导致永久挂起
+                            if (++pendingRetryCount > MaxPendingRetries)
+                            {
+                                throw new TimeoutException(
+                                    $"NRC 0x78 (ResponsePending) 重试次数超过上限 ({MaxPendingRetries})，SID=0x{sid:X2}");
+                            }
+                            _log?.Debug($"[UDS] 收到 NRC 0x78 (ResponsePending) [{pendingRetryCount}/{MaxPendingRetries}]，切换 P2* 超时继续等待");
                             currentTimeout = UdsTiming.ExtendedP2Ms;
                             isFirstResponse = false;
                             continue;
@@ -485,6 +523,11 @@ namespace ToolKitHMI.Services.Uds.Core
                 };
                 if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
                 return result;
+            }
+            finally
+            {
+                // 修复 P1-4：释放串行化锁
+                _executionLock.Release();
             }
         }
 
@@ -877,6 +920,16 @@ namespace ToolKitHMI.Services.Uds.Core
 
                 // 退订状态变更事件，防止 Dispose 后意外回调
                 _sessionState.StateChanged -= _onStateChanged;
+
+                // 修复 P1-13：取消订阅 CAN 适配器错误事件，防止内存泄漏
+                _canAdapter.ErrorOccurred -= _onAdapterError;
+                _onAdapterError = null;
+
+                // 释放会话状态机（包含后台 S3 超时检查定时器）
+                _sessionState.Dispose();
+
+                // 修复 P1-4：释放串行化锁
+                _executionLock.Dispose();
 
                 // 修复 P2：释放 CAN 适配器（实现了 IDisposable）
                 (_canAdapter as IDisposable)?.Dispose();

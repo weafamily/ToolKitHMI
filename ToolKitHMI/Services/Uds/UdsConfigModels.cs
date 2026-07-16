@@ -43,6 +43,10 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>安全算法类型（对应 OemType 枚举名，如 B70KS / Avatr / Supplier）</summary>
         [JsonPropertyName("SecurityAlgorithm")]
         public string SecurityAlgorithm { get; set; } = "B70KS";
+
+        /// <summary>S3 会话超时时间（秒），ISO 14229-1 默认 5 秒</summary>
+        [JsonPropertyName("SessionTimeoutSeconds")]
+        public int SessionTimeoutSeconds { get; set; } = 5;
     }
 
     /// <summary>单个 UDS 服务配置节点</summary>

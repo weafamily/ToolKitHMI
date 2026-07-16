@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
 using System.Windows;
@@ -29,11 +30,11 @@ namespace ToolKitHMI.ViewModels
     ///   5. OnNavigatedFrom 时取消注册观察者 + 熄灭所有信号卡片
     ///   6. Destroy 时释放资源（兜底）
     /// </summary>
-    public class InputDataViewModel : BindableBase, INavigationAware, IDestructible
+    public class InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
-        private readonly JsonSerializerOptions _jsonOptions = new()
+        private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true,
             PropertyNamingPolicy = null,
@@ -45,6 +46,17 @@ namespace ToolKitHMI.ViewModels
         /// CAN 驱动匿名观察者（标准模式，参照 CAN_ARCHITECTURE_ANALYSIS.md §10.2）。
         /// </summary>
         private ICanMessageObserver? _canObserver;
+
+        [Conditional("ENABLE_LOG_INPUTDATA")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_INPUTDATA")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_INPUTDATA")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_INPUTDATA")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_INPUTDATA")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>
         /// CanId → 信号解析映射表。
@@ -59,7 +71,7 @@ namespace ToolKitHMI.ViewModels
         {
             _log = log;
             _canManager = canManager;
-            _log.Debug($"[{nameof(InputDataViewModel)}] 构造函数");
+            LogDebug($"[{nameof(InputDataViewModel)}] 构造函数");
             LoadConfiguration();
         }
 
@@ -74,17 +86,17 @@ namespace ToolKitHMI.ViewModels
             if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
             {
                 json = File.ReadAllText(configPath, System.Text.Encoding.UTF8);
-                _log.Info($"[{nameof(InputDataViewModel)}] 使用外部配置文件: {configPath}");
+                LogInfo($"[{nameof(InputDataViewModel)}] 使用外部配置文件: {configPath}");
             }
             else
             {
                 json = EmbeddedResourceHelper.ReadResourceAsString("Files.input.json");
-                _log.Info($"[{nameof(InputDataViewModel)}] 使用嵌入式资源配置");
+                LogInfo($"[{nameof(InputDataViewModel)}] 使用嵌入式资源配置");
             }
 
             if (string.IsNullOrEmpty(json))
             {
-                _log.Error($"[{nameof(InputDataViewModel)}] 未找到 input.json 配置文件, " +
+                LogError($"[{nameof(InputDataViewModel)}] 未找到 input.json 配置文件, " +
                     $"已搜索: {Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "input.json")}");
                 return;
             }
@@ -95,14 +107,14 @@ namespace ToolKitHMI.ViewModels
 
                 if (_frameConfig?.Signals == null || _frameConfig.Signals.Count == 0)
                 {
-                    _log.Warn($"[{nameof(InputDataViewModel)}] input.json 中没有有效信号配置");
+                    LogWarn($"[{nameof(InputDataViewModel)}] input.json 中没有有效信号配置");
                     _frameConfig = null;
                     return;
                 }
 
                 if (_frameConfig?.Frames == null || _frameConfig.Frames.Count == 0)
                 {
-                    _log.Warn($"[{nameof(InputDataViewModel)}] input.json 中没有有效的帧配置");
+                    LogWarn($"[{nameof(InputDataViewModel)}] input.json 中没有有效的帧配置");
                     _frameConfig = null;
                     return;
                 }
@@ -126,7 +138,7 @@ namespace ToolKitHMI.ViewModels
 
                     if (!frameByIndex.TryGetValue(sig.FrameIndex, out var frame))
                     {
-                        _log.Warn($"[{nameof(InputDataViewModel)}] 信号 {sig.EnumId} 的 FrameIndex={sig.FrameIndex} " +
+                        LogWarn($"[{nameof(InputDataViewModel)}] 信号 {sig.EnumId} 的 FrameIndex={sig.FrameIndex} " +
                             $"在 Frames 中未找到，已跳过");
                         continue;
                     }
@@ -154,12 +166,12 @@ namespace ToolKitHMI.ViewModels
                 }
 
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
-                _log.Info($"[{nameof(InputDataViewModel)}] 成功加载 {Cards.Count} 张信号卡片，" +
+                LogInfo($"[{nameof(InputDataViewModel)}] 成功加载 {Cards.Count} 张信号卡片，" +
                     $"监听 {_signalMap.Count} 个 CAN ID: {canIds}");
             }
             catch (Exception ex)
             {
-                _log.Error(ex, $"[{nameof(InputDataViewModel)}] 加载 input.json 失败");
+                LogError(ex, $"[{nameof(InputDataViewModel)}] 加载 input.json 失败");
                 _frameConfig = null;
                 _signalMap = null;
             }
@@ -205,19 +217,19 @@ namespace ToolKitHMI.ViewModels
         /// <summary>导航到此页面时：创建匿名观察者并注册到 CAN 管理器</summary>
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(InputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
+            LogInfo($"[{nameof(InputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
 
             if (_canObserver != null) return;
 
             if (!_canManager.IsAvailable)
             {
-                _log.Warn($"[{nameof(InputDataViewModel)}] CAN 管理器不可用，跳过观察者注册");
+                LogWarn($"[{nameof(InputDataViewModel)}] CAN 管理器不可用，跳过观察者注册");
                 return;
             }
 
             if (_signalMap == null || _signalMap.Count == 0)
             {
-                _log.Warn($"[{nameof(InputDataViewModel)}] 信号映射表为空，跳过观察者注册");
+                LogWarn($"[{nameof(InputDataViewModel)}] 信号映射表为空，跳过观察者注册");
                 return;
             }
 
@@ -232,12 +244,12 @@ namespace ToolKitHMI.ViewModels
                 _canManager.AttachObserver(_canObserver);
 
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
-                _log.Info($"[{nameof(InputDataViewModel)}] 已注册 CAN 报文观察者, " +
+                LogInfo($"[{nameof(InputDataViewModel)}] 已注册 CAN 报文观察者, " +
                     $"监听 CAN ID = {canIds}");
             }
             catch (Exception ex)
             {
-                _log.Error(ex, $"[{nameof(InputDataViewModel)}] 注册 CAN 观察者失败");
+                LogError(ex, $"[{nameof(InputDataViewModel)}] 注册 CAN 观察者失败");
                 _canObserver = null;
             }
         }
@@ -245,10 +257,13 @@ namespace ToolKitHMI.ViewModels
         /// <summary>始终允许导航到此页面</summary>
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+        /// <summary>IRegionMemberLifetime：页面是否持久化缓存</summary>
+        public bool KeepAlive => false;
+
         /// <summary>导航离开时取消注册观察者，熄灭所有信号卡片</summary>
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(InputDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
+            LogInfo($"[{nameof(InputDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
             DetachObserver();
 
             foreach (var card in Cards)
@@ -262,7 +277,7 @@ namespace ToolKitHMI.ViewModels
         /// <summary>ViewModel 被销毁时取消注册（兜底安全网）</summary>
         public void Destroy()
         {
-            _log.Warn($"[{nameof(InputDataViewModel)}] Destroy — ViewModel 被销毁");
+            LogWarn($"[{nameof(InputDataViewModel)}] Destroy — ViewModel 被销毁");
             DetachObserver();
 
             foreach (var card in Cards)
@@ -305,7 +320,7 @@ namespace ToolKitHMI.ViewModels
             }
 
             // 切回 UI 线程更新卡片状态图标
-            Application.Current?.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
             {
                 foreach (var (idx, high) in signalStates)
                 {
@@ -322,8 +337,8 @@ namespace ToolKitHMI.ViewModels
         {
             if (!status.IsConnected)
             {
-                _log.Warn($"[{nameof(InputDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
-                Application.Current?.Dispatcher.Invoke(() =>
+                LogWarn($"[{nameof(InputDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
+                Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
                     foreach (var card in Cards)
                     {
@@ -334,7 +349,7 @@ namespace ToolKitHMI.ViewModels
             else
             {
                 var connected = _canManager.GetConnectedChannel();
-                _log.Info($"[{nameof(InputDataViewModel)}] CAN 通道 {status.ChannelNumber} 已连接, " +
+                LogInfo($"[{nameof(InputDataViewModel)}] CAN 通道 {status.ChannelNumber} 已连接, " +
                     $"当前活跃通道: {connected}");
             }
         }
@@ -348,11 +363,11 @@ namespace ToolKitHMI.ViewModels
             {
                 _canManager.DetachObserver(_canObserver);
                 _canObserver = null;
-                _log.Info($"[{nameof(InputDataViewModel)}] 已注销 CAN 报文观察者");
+                LogInfo($"[{nameof(InputDataViewModel)}] 已注销 CAN 报文观察者");
             }
             catch (Exception ex)
             {
-                _log.Error(ex, $"[{nameof(InputDataViewModel)}] 注销 CAN 观察者失败");
+                LogError(ex, $"[{nameof(InputDataViewModel)}] 注销 CAN 观察者失败");
             }
         }
 

@@ -1,4 +1,7 @@
+using System;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using Prism.Ioc;
 using Prism.Modularity;
 using Prism.Navigation.Regions;
@@ -35,7 +38,54 @@ namespace ToolKitHMI
     {
         protected override Window CreateShell()
         {
+            RegisterGlobalExceptionHandlers();
             return Container.Resolve<MainWindow>();
+        }
+
+        /// <summary>
+        /// 注册全局异常处理三件套，确保未捕获异常不会导致进程静默崩溃且无日志。
+        /// </summary>
+        private void RegisterGlobalExceptionHandlers()
+        {
+            // Prism 9.0 的 IContainerProvider 无 TryResolve，用 try-catch 安全获取
+            ILogService? log = null;
+            try { log = Container.Resolve<ILogService>(); }
+            catch { /* 容器未注册时忽略，全局异常处理仍可工作 */ }
+
+            // 1) UI 线程未处理异常
+            DispatcherUnhandledException += (s, e) =>
+            {
+                try
+                {
+                    log?.Fatal(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException");
+                }
+                catch { }
+                e.Handled = true;
+            };
+
+            // 2) Task 未观察异常（fire-and-forget async 中的异常）
+            TaskScheduler.UnobservedTaskException += (s, e) =>
+            {
+                try
+                {
+                    log?.Fatal(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException");
+                }
+                catch { }
+                e.SetObserved();
+            };
+
+            // 3) 非托管/后台线程未处理异常（最后防线）
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                try
+                {
+                    if (e.ExceptionObject is Exception ex)
+                        log?.Fatal(ex, "[全局异常] AppDomain UnhandledException");
+                    else
+                        log?.Fatal($"[全局异常] AppDomain UnhandledException: {e.ExceptionObject}");
+                }
+                catch { }
+            };
         }
 
         protected override void ConfigureModuleCatalog(IModuleCatalog moduleCatalog)
@@ -56,6 +106,8 @@ namespace ToolKitHMI
             // HwaCodeGeneration 解析器（Parser 层）
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();
             containerRegistry.RegisterSingleton<IDoutConfigParser, DoutConfigParser>();
+            // IO 源文件解析器（SettingsView：hwa_Io_test.c → input/output/analog.json）
+            containerRegistry.RegisterSingleton<IIoSourceParser, IoSourceParser>();
 
             // 注册 CAN 硬件驱动，直接注册为 Singleton，构造函数参数由 Prism 容器自动注入
             // 例如 TosunCanService(ILogService) / KvaserCanService(ILogService) 都能得到实例

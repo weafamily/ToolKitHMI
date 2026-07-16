@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Diagnostics;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Data;
@@ -22,12 +23,23 @@ namespace ToolKitHMI.ViewModels
     /// 功能：拖拽加载 .h 头文件 → 解析所有 enum 枚举成员 →
     ///       生成 hwa_setoutput(枚举, array[index]); 代码 → 导出 .c 文件
     /// </summary>
-    public class HwaCodeGenerationViewModel : BindableBase, INavigationAware, IDestructible
+    public class HwaCodeGenerationViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         // ------------------------------------------------------------------ 字段
         private readonly ILogService _log;
         private readonly IHeaderParser _headerParser;
         private readonly IDoutConfigParser _doutConfigParser;
+
+        [Conditional("ENABLE_LOG_HWACODEGEN")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_HWACODEGEN")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_HWACODEGEN")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_HWACODEGEN")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_HWACODEGEN")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         private string _dropHintText = "将 .h 头文件拖拽到此区域";
         private string _loadedFilePath = string.Empty;
@@ -105,7 +117,7 @@ namespace ToolKitHMI.ViewModels
             BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile);
             DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles);
 
-            _log.Debug($"[{nameof(HwaCodeGenerationViewModel)}] 构造");
+            LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] 构造");
         }
 
         // ------------------------------------------------------------------ 属性
@@ -334,7 +346,7 @@ namespace ToolKitHMI.ViewModels
                 TargetEnumName = target;
             }
 
-            _log.Info($"[HeaderParser] 加载文件：{string.Join("; ", hFiles)}");
+            LogInfo($"[HeaderParser] 加载文件：{string.Join("; ", hFiles)}");
         }
 
         // ------------------------------------------------------------------ 私有方法
@@ -397,11 +409,11 @@ namespace ToolKitHMI.ViewModels
                             if (!_doutConfigByName.ContainsKey(cfg.OutputIndex))
                                 _doutConfigByName[cfg.OutputIndex] = cfg;
                         }
-                        _log.Info($"[HeaderParser] 解析输出配置 {Path.GetFileName(cPath)} → {_doutConfigs.Count} 项");
+                        LogInfo($"[HeaderParser] 解析输出配置 {Path.GetFileName(cPath)} → {_doutConfigs.Count} 项");
                     }
                     catch (Exception ex)
                     {
-                        _log.Warn($"[HeaderParser] 解析 .c 文件失败 {cPath}：{ex.Message}");
+                        LogWarn($"[HeaderParser] 解析 .c 文件失败 {cPath}：{ex.Message}");
                     }
                 }
 
@@ -448,14 +460,14 @@ namespace ToolKitHMI.ViewModels
                                 allMembers.AddRange(members);
 
                                 if (members.Count > 0)
-                                    _log.Info($"[HeaderParser] {fileName} → {category}/{target} 解析 {members.Count} 个成员");
+                                    LogInfo($"[HeaderParser] {fileName} → {category}/{target} 解析 {members.Count} 个成员");
                             }
                             totalFiles++;
                         }
                         catch (Exception ex)
                         {
                             parseErrors.Add($"{Path.GetFileName(filePath)}: {ex.Message}");
-                            _log.Warn($"[HeaderParser] 解析 .h 文件失败 {filePath}：{ex.Message}");
+                            LogWarn($"[HeaderParser] 解析 .h 文件失败 {filePath}：{ex.Message}");
                         }
                     }
                 });
@@ -479,18 +491,18 @@ namespace ToolKitHMI.ViewModels
                 else if (HasEnums)
                 {
                     StatusText = $"解析完成 — {totalFiles} 个文件共 {EnumMembers.Count} 个成员，点击「生成代码」";
-                    _log.Info($"[HeaderParser] 解析完成，共 {EnumMembers.Count} 个枚举成员");
+                    LogInfo($"[HeaderParser] 解析完成，共 {EnumMembers.Count} 个枚举成员");
                 }
                 else
                 {
                     StatusText = "未找到任何目标枚举定义，请确认文件内容";
-                    _log.Warn($"[HeaderParser] 未发现枚举：{string.Join("; ", _loadedFiles)}");
+                    LogWarn($"[HeaderParser] 未发现枚举：{string.Join("; ", _loadedFiles)}");
                 }
             }
             catch (Exception ex)
             {
                 StatusText = $"解析失败：{ex.Message}";
-                _log.Error($"[HeaderParser] 解析异常：{ex}");
+                LogError($"[HeaderParser] 解析异常：{ex}");
             }
             finally
             {
@@ -536,7 +548,7 @@ namespace ToolKitHMI.ViewModels
 
             GeneratedCode = sb.ToString();
             StatusText = $"代码生成完毕 — {selected.Count} 行，点击「保存 .c 文件」导出";
-            _log.Info($"[CodeGenerator] 生成代码 {selected.Count} 行");
+            LogInfo($"[CodeGenerator] 生成代码 {selected.Count} 行");
         }
 
         private void ExecuteSave()
@@ -560,7 +572,7 @@ namespace ToolKitHMI.ViewModels
             {
                 File.WriteAllText(dlg.FileName, GeneratedCode, new UTF8Encoding(false));
                 StatusText = $"已保存：{Path.GetFileName(dlg.FileName)}";
-                _log.Info($"[HeaderParser] 保存至：{dlg.FileName}");
+                LogInfo($"[HeaderParser] 保存至：{dlg.FileName}");
             }
         }
 
@@ -740,12 +752,15 @@ namespace ToolKitHMI.ViewModels
         // ------------------------------------------------------------------ Prism 生命周期
 
         public void OnNavigatedTo(NavigationContext navigationContext)
-            => _log.Info($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedTo");
+            => LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedTo");
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+        /// <summary>IRegionMemberLifetime：页面是否持久化缓存</summary>
+        public bool KeepAlive => false;
+
         public void OnNavigatedFrom(NavigationContext navigationContext)
-            => _log.Info($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedFrom");
+            => LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedFrom");
 
         public void Destroy()
         {
@@ -757,7 +772,7 @@ namespace ToolKitHMI.ViewModels
             _loadedCFiles.Clear();
             _doutConfigs.Clear();
             _doutConfigByName.Clear();
-            _log.Warn($"[{nameof(HwaCodeGenerationViewModel)}] Destroy");
+            LogWarn($"[{nameof(HwaCodeGenerationViewModel)}] Destroy");
         }
     }
 }

@@ -1,87 +1,643 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
+using ToolKitHMI.Globals;
 using ToolKitHMI.Models;
 using ToolKitHMI.Services;
+using ToolKitHMI.Services.Can.Abstractions;
+using ToolKitHMI.Services.Can.Common;
+using ToolKitHMI.Services.Can.Observer;
 
 namespace ToolKitHMI.ViewModels
 {
     /// <summary>
-    /// 实时输出数据页面 ViewModel
+    /// 实时输出数据页面 ViewModel。
     /// 持久化页面：切换视图时不销毁，保持数据采集持续运行。
-    /// 瀑布流展示"输出通道"实时状态卡片，每张卡片对应一个 PWM/DIG/HBRIDGE 通道。
-    /// 卡片布局：左侧电池图标 + 中部 Out XX / 频率值 + 右上角状态点。
+    ///
+    /// 工作流程：
+    ///   1. 构造时从 output.json 加载信号配置，按 FrameIndex 建立 CanId → 信号解析映射表
+    ///      （使用监控帧 Frames + 信号的 MonitorByteIdx/MonitorBitOffset）
+    ///   2. OnNavigatedTo 时注册 CAN 观察者，监听监控帧 CanId
+    ///   3. 收到匹配 CanId 的 Rx 报文后，按 MonitorByteIdx/MonitorBitOffset 解析各位状态
+    ///   4. 位=1 点亮卡片状态图标，位=0 熄灭
+    ///   5. 用户点击卡片 → 切换 IsSelected → 构造测试帧 Tx 报文发送
+    ///      DIG: 按位 置1/置0；PWM: 按字节 0xFF/0x00
+    ///   6. OnNavigatedFrom 时取消注册观察者 + 熄灭所有信号卡片
+    ///   7. Destroy 时释放资源（兜底）
     /// </summary>
-    public class OutputDataViewModel : BindableBase, INavigationAware, IDestructible
+    public class OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly ILogService _log;
+        private readonly ICanServiceManager _canManager;
+        private static readonly JsonSerializerOptions _jsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true,
+            PropertyNamingPolicy = null,
+        };
 
-        /// <summary>瀑布流卡片集合（DataTemplate 中 WrapPanel 自适应列数）</summary>
+        private OutputFrameConfig? _frameConfig;
+
+        /// <summary>CAN 驱动匿名观察者</summary>
+        private ICanMessageObserver? _canObserver;
+
+        [Conditional("ENABLE_LOG_OUTPUTDATA")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_OUTPUTDATA")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_OUTPUTDATA")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_OUTPUTDATA")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_OUTPUTDATA")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
+
+        /// <summary>CanId → 信号解析映射表（监控帧）</summary>
+        private Dictionary<uint, List<SignalParseInfo>>? _signalMap;
+
+        /// <summary>TestFrameIndex → (CanId, IsCanFd, DataLength) 查找表</summary>
+        private Dictionary<int, (uint CanId, bool IsCanFd, int DataLength)>? _testFrameMap;
+
+        /// <summary>
+        /// TestCanId → 当前数据缓存。
+        /// 同一 CanId 下多个卡片共享一帧数据，点击某卡片只修改其绑定的 Byte/Bit，
+        /// 保留其它卡片已设置的位状态，避免相互覆盖。
+        /// </summary>
+        private readonly Dictionary<uint, byte[]> _testFrameDataMap = new();
+
+        /// <summary>瀑布流卡片集合</summary>
         public ObservableCollection<OutputDataCardModel> Cards { get; } = new();
 
-        public OutputDataViewModel(ILogService log)
+        /// <summary>卡片点击命令（切换 ON/OFF 并发送测试帧）</summary>
+        public DelegateCommand<OutputDataCardModel> CardClickCommand { get; }
+
+        public OutputDataViewModel(ILogService log, ICanServiceManager canManager)
         {
             _log = log;
-            _log.Debug($"[{nameof(OutputDataViewModel)}] 构造函数");
-            LoadSampleCards();
+            _canManager = canManager;
+            LogDebug($"[{nameof(OutputDataViewModel)}] 构造函数");
+            CardClickCommand = new DelegateCommand<OutputDataCardModel>(ExecuteCardClick);
+            LoadConfiguration();
         }
 
-        /// <summary>加载示例卡片数据（接入真实数据时替换为设备采集服务）</summary>
-        private void LoadSampleCards()
+        // ── 配置加载 ──
+
+        /// <summary>从 output.json 加载信号配置，建立 CanId → 信号解析映射表</summary>
+        private void LoadConfiguration()
         {
-            // 输出通道示例：PWM / DIG / HBRIDGE
-            var samples = new[]
+            string? json = null;
+
+            var configPath = FindConfigPath();
+            if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
             {
-                ("PWM_01", "Out 01", "1.234A\n频率: 100Hz",  true),
-                ("DIG_01", "Out 02", "ON",                    true),
-                ("HBR_01", "Out 03", "0.000A\n方向: STOP",   false),
-                ("PWM_02", "Out 04", "0.987A\n频率: 200Hz",  true),
-                ("DIG_02", "Out 05", "OFF",                   true),
-                ("PWM_03", "Out 06", "1.500A",               true),
-                ("HBR_02", "Out 07", "0.000A",               true),
-                ("DIG_03", "Out 08", "ON",                    false),
-                ("PWM_04", "Out 09", "0.456A",               true),
-                ("DIG_04", "Out 10", "ON",                    true),
-                ("PWM_05", "Out 11", "1.234A",               true),
-                ("DIG_05", "Out 12", "OFF",                   true),
-                ("HBR_03", "Out 13", "0.000A",               true),
-                ("PWM_06", "Out 14", "0.000A",               false),
-                ("DIG_06", "Out 15", "ON",                    true),
-                ("PWM_07", "Out 16", "1.345A\n频率: 150Hz",  true),
-                ("HBR_04", "Out 17", "0.000A",               true),
-                ("DIG_07", "Out 18", "ON",                    true),
-            };
-            foreach (var (title, sub, val, running) in samples)
+                json = File.ReadAllText(configPath, System.Text.Encoding.UTF8);
+                LogInfo($"[{nameof(OutputDataViewModel)}] 使用外部配置文件: {configPath}");
+            }
+            else
             {
-                Cards.Add(new OutputDataCardModel
+                json = EmbeddedResourceHelper.ReadResourceAsString("Files.output.json");
+                LogInfo($"[{nameof(OutputDataViewModel)}] 使用嵌入式资源配置");
+            }
+
+            if (string.IsNullOrEmpty(json))
+            {
+                LogError($"[{nameof(OutputDataViewModel)}] 未找到 output.json 配置文件");
+                return;
+            }
+
+            try
+            {
+                _frameConfig = JsonSerializer.Deserialize<OutputFrameConfig>(json, _jsonOptions);
+
+                if (_frameConfig?.Signals == null || _frameConfig.Signals.Count == 0)
                 {
-                    EnumId = title,
-                    CanInfo = sub,
-                    Description = val,
-                    IsRunning = running,
-                });
+                    LogWarn($"[{nameof(OutputDataViewModel)}] output.json 中没有有效信号配置");
+                    _frameConfig = null;
+                    return;
+                }
+
+                if (_frameConfig?.Frames == null || _frameConfig.Frames.Count == 0)
+                {
+                    LogWarn($"[{nameof(OutputDataViewModel)}] output.json 中没有有效的监控帧配置");
+                    _frameConfig = null;
+                    return;
+                }
+
+                // 建立 FrameIndex → OutputFrameInfo 快速查找（监控帧）
+                var frameByIndex = _frameConfig.Frames.ToDictionary(f => f.FrameIndex);
+
+                // 建立 TestFrameIndex → (CanId, IsCanFd, DataLength) 查找表（测试帧）
+                _testFrameMap = new Dictionary<int, (uint, bool, int)>();
+                if (_frameConfig.TestFrames != null)
+                {
+                    foreach (var tf in _frameConfig.TestFrames)
+                    {
+                        _testFrameMap[tf.TestFrameIndex] = ((uint)tf.CanId, tf.IsCanFd, tf.DataLength);
+                    }
+                }
+
+                // 构建 CanId → 信号解析映射表（使用 MonitorByteIdx/MonitorBitOffset）
+                _signalMap = new Dictionary<uint, List<SignalParseInfo>>();
+
+                // 按 FrameIndex → MonitorByteIdx → MonitorBitOffset 排序
+                var sorted = _frameConfig.Signals
+                    .OrderBy(s => s.FrameIndex)
+                    .ThenBy(s => s.MonitorByteIdx)
+                    .ThenBy(s => s.MonitorBitOffset)
+                    .ToList();
+
+                for (int i = 0; i < sorted.Count; i++)
+                {
+                    var sig = sorted[i];
+
+                    if (!frameByIndex.TryGetValue(sig.FrameIndex, out var frame))
+                    {
+                        LogWarn($"[{nameof(OutputDataViewModel)}] 信号 {sig.EnumId} 的 FrameIndex={sig.FrameIndex} " +
+                            $"在 Frames 中未找到，已跳过");
+                        continue;
+                    }
+
+                    var canId = (uint)frame.CanId;
+                    if (!_signalMap.ContainsKey(canId))
+                    {
+                        _signalMap[canId] = new List<SignalParseInfo>();
+                    }
+
+                    _signalMap[canId].Add(new SignalParseInfo
+                    {
+                        CardIndex = i,
+                        ByteIdx = sig.MonitorByteIdx,
+                        BitOffset = sig.MonitorBitOffset,
+                    });
+
+                    // 查找测试帧信息
+                    uint testCanId = 0;
+                    bool testIsFd = false;
+                    int testDataLen = 64;
+                    if (_testFrameMap.TryGetValue(sig.TestFrameIndex, out var tfInfo))
+                    {
+                        testCanId = tfInfo.CanId;
+                        testIsFd = tfInfo.IsCanFd;
+                        testDataLen = tfInfo.DataLength > 0 ? tfInfo.DataLength : 64;
+                    }
+
+                    Cards.Add(new OutputDataCardModel
+                    {
+                        EnumId = sig.EnumId,
+                        CanInfo = $"0x{frame.CanId:X} Byte{sig.MonitorByteIdx}.{sig.MonitorBitOffset}",
+                        Description = sig.Description,
+                        IsRunning = false,
+                        IsSelected = false,
+                        TestCanId = testCanId,
+                        TestByteIdx = sig.TestByteIdx,
+                        TestBitOffset = sig.TestBitOffset,
+                        IsPwm = sig.IsPwm,
+                        TestDataLen = testDataLen,
+                        IsCanFdFrame = testIsFd,
+                    });
+                }
+
+                var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
+                LogInfo($"[{nameof(OutputDataViewModel)}] 成功加载 {Cards.Count} 张输出信号卡片，" +
+                    $"监听 {_signalMap.Count} 个 CAN ID: {canIds}，" +
+                    $"测试帧 {_testFrameMap.Count} 个");
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, $"[{nameof(OutputDataViewModel)}] 加载 output.json 失败");
+                _frameConfig = null;
+                _signalMap = null;
             }
         }
 
-        /// <summary>导航到此页面时调用</summary>
+        /// <summary>查找 output.json 配置文件路径</summary>
+        private static string? FindConfigPath()
+        {
+            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
+
+            var candidates = new[]
+            {
+                Path.Combine(baseDir, "Files", "output.json"),
+            };
+
+            foreach (var p in candidates)
+            {
+                if (File.Exists(p)) return p;
+            }
+
+            // 从 BaseDirectory 上溯查找（支持 bin/Debug/netX 结构）
+            try
+            {
+                var dir = new DirectoryInfo(baseDir);
+                for (int i = 0; i < 4; i++)
+                {
+                    var tryPath = Path.Combine(dir.FullName, "output.json");
+                    if (File.Exists(tryPath)) return tryPath;
+                    dir = dir.Parent;
+                    if (dir == null) break;
+                }
+            }
+            catch
+            {
+                // 忽略路径遍历异常
+            }
+
+            return null;
+        }
+
+        // ── 卡片点击命令 ──
+
+        /// <summary>
+        /// 卡片点击：切换 IsSelected → 基于该 CanId 的数据缓存修改当前卡片绑定的 Byte/Bit → 发送。
+        /// 同一 CanId 下多个卡片共享一帧数据，互不影响其它卡片的位状态。
+        ///   DIG: 按 (TestByteIdx, TestBitOffset) 位置 置1/清0
+        ///   PWM: 按 TestByteIdx 字节 0xFF/0x00
+        /// </summary>
+        private void ExecuteCardClick(OutputDataCardModel? card)
+        {
+            if (card == null) return;
+
+            // 先检查 CAN 可用性，不可用则不切换状态（避免 UI 与实际发送不一致）
+            if (!_canManager.IsAvailable)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] CAN 管理器不可用，无法发送测试帧");
+                return;
+            }
+
+            int channel = _canManager.GetConnectedChannel();
+            if (channel < 0)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] 无已连接通道，无法发送测试帧");
+                return;
+            }
+
+            // CAN 可用，切换状态
+            card.IsSelected = !card.IsSelected;
+            bool turnOn = card.IsSelected;
+
+            // 获取/初始化该 CanId 的数据缓存（保留同 CanId 其它卡片已设置的位状态）
+            int dataLen = card.TestDataLen > 0 ? card.TestDataLen : 64;
+            if (dataLen > 64) dataLen = 64;
+            if (!_testFrameDataMap.TryGetValue(card.TestCanId, out var cached) || cached.Length != dataLen)
+            {
+                cached = new byte[dataLen];
+                _testFrameDataMap[card.TestCanId] = cached;
+            }
+            var data = (byte[])cached.Clone();
+
+            // 只修改当前卡片绑定的 Byte/Bit，不影响其它位
+            if (card.TestByteIdx < dataLen)
+            {
+                if (turnOn)
+                {
+                    if (card.IsPwm)
+                    {
+                        byte duty = (byte)Random.Shared.Next(1, 101);              // PWM: 随机占空比 (0,100]
+                        data[card.TestByteIdx] = duty;
+                        card.PwmDutyCycle = duty;                                  // 更新 UI 显示
+                    }
+                    else
+                    {
+                        data[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset);  // DIG: 按位置 1
+                    }
+                }
+                else
+                {
+                    if (card.IsPwm)
+                    {
+                        data[card.TestByteIdx] = 0x00;                             // PWM: 关闭输出
+                        card.PwmDutyCycle = 0;                                     // 清空 UI 显示
+                    }
+                    else
+                    {
+                        data[card.TestByteIdx] &= (byte)~(1 << card.TestBitOffset); // DIG: 按位清 0
+                    }
+                }
+            }
+
+            // 更新缓存为最新发送的数据
+            _testFrameDataMap[card.TestCanId] = data;
+
+            // 构造 CAN 报文
+            CanMessage message;
+            try
+            {
+                message = new CanMessage(
+                    timestampUs: Stopwatch.GetTimestamp() / 10,
+                    channel: channel,
+                    id: card.TestCanId,
+                    data: data,
+                    direction: CanDirectionType.Tx,
+                    frameType: CanFrameType.STD,
+                    isCanFd: card.IsCanFdFrame,
+                    bitRateSwitch: card.IsCanFdFrame);
+            }
+            catch (Exception ex)
+            {
+                LogError($"[{nameof(OutputDataViewModel)}] 构造 CAN 报文失败: {ex.Message}");
+                return;
+            }
+
+            // 异步发送
+            _ = SendTestFrameAsync(message, card, turnOn);
+        }
+
+        private async Task SendTestFrameAsync(CanMessage message, OutputDataCardModel card, bool turnOn)
+        {
+            try
+            {
+                bool success = await _canManager.SendAsync(message);
+                if (success)
+                {
+                    LogInfo($"[{nameof(OutputDataViewModel)}] 测试帧发送成功 | ID=0x{message.Id:X} " +
+                        $"Ch={message.Channel} {(card.IsPwm ? "PWM" : "DIG")} " +
+                        $"Byte{card.TestByteIdx}.{card.TestBitOffset} = {(turnOn ? "ON" : "OFF")} " +
+                        $"Signal={card.EnumId} Data={BitConverter.ToString(message.Data)}");
+                }
+                else
+                {
+                    LogWarn($"[{nameof(OutputDataViewModel)}] 测试帧发送失败 | Signal={card.EnumId}");
+                    RollbackCardState(card, turnOn);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogError($"[{nameof(OutputDataViewModel)}] 测试帧发送异常: {ex.Message}");
+                RollbackCardState(card, turnOn);
+            }
+        }
+
+        /// <summary>
+        /// 发送失败时回滚 UI 状态 + 缓存中的位状态，保持一致性。
+        /// </summary>
+        private void RollbackCardState(OutputDataCardModel card, bool turnOn)
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                card.IsSelected = !turnOn;
+
+                // 回滚缓存中该卡片绑定的 Byte/Bit + PWM 占空比显示
+                if (_testFrameDataMap.TryGetValue(card.TestCanId, out var cached) &&
+                    card.TestByteIdx < cached.Length)
+                {
+                    if (turnOn)
+                    {
+                        // 之前尝试 ON，回滚为 OFF
+                        if (card.IsPwm)
+                        {
+                            cached[card.TestByteIdx] = 0x00;
+                            card.PwmDutyCycle = 0;
+                        }
+                        else
+                            cached[card.TestByteIdx] &= (byte)~(1 << card.TestBitOffset);
+                    }
+                    else
+                    {
+                        // 之前尝试 OFF，回滚为 ON
+                        if (card.IsPwm)
+                        {
+                            byte duty = (byte)Random.Shared.Next(1, 101);
+                            cached[card.TestByteIdx] = duty;
+                            card.PwmDutyCycle = duty;
+                        }
+                        else
+                            cached[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset);
+                    }
+                }
+            });
+        }
+
+        // ── INavigationAware ──
+
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(OutputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
+            LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
+
+            // 每次导航到时清空所有输出状态（UI + 缓存 + 发送清空报文）
+            ClearAllOutputs();
+
+            // 注册观察者（仅首次，避免重复注册）
+            if (_canObserver == null && _canManager.IsAvailable &&
+                _signalMap != null && _signalMap.Count > 0)
+            {
+                try
+                {
+                    _canObserver = ObserverExtensions.CreateMessageObserver(
+                        id: $"{nameof(OutputDataViewModel)}_{Guid.NewGuid():N}",
+                        onMessageReceived: HandleMessageReceived,
+                        onChannelStatus: HandleChannelStatusChanged);
+
+                    _canManager.AttachObserver(_canObserver);
+
+                    var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
+                    LogInfo($"[{nameof(OutputDataViewModel)}] 已注册 CAN 报文观察者, " +
+                        $"监听 CAN ID = {canIds}");
+                }
+                catch (Exception ex)
+                {
+                    LogError(ex, $"[{nameof(OutputDataViewModel)}] 注册 CAN 观察者失败");
+                    _canObserver = null;
+                }
+            }
         }
 
-        /// <summary>始终允许导航到此页面</summary>
+        // ── 输出清空 ──
+
+        /// <summary>
+        /// 清空所有卡片输出状态：重置 UI + 清空数据缓存 + 发送全 0 测试帧。
+        /// 导航到页面时调用，确保默认不输出。
+        /// </summary>
+        private void ClearAllOutputs()
+        {
+            // 1. 重置所有卡片 UI 状态
+            foreach (var card in Cards)
+            {
+                card.IsSelected = false;
+                card.PwmDutyCycle = 0;
+            }
+
+            // 2. 清空数据缓存
+            _testFrameDataMap.Clear();
+            LogInfo($"[{nameof(OutputDataViewModel)}] 已清空所有卡片输出状态和数据缓存");
+
+            // 3. 若 CAN 可用，为每个 TestCanId 发送全 0 清空报文
+            if (!_canManager.IsAvailable)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] CAN 不可用，跳过清空报文发送");
+                return;
+            }
+
+            int channel = _canManager.GetConnectedChannel();
+            if (channel < 0)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] 无已连接通道，跳过清空报文发送");
+                return;
+            }
+
+            if (_testFrameMap == null || _testFrameMap.Count == 0)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] 无测试帧配置，跳过清空报文发送");
+                return;
+            }
+
+            _ = SendClearFramesAsync(channel);
+        }
+
+        /// <summary>为每个 TestCanId 发送一帧全 0 数据，清空 ECU 输出状态</summary>
+        private async Task SendClearFramesAsync(int channel)
+        {
+            foreach (var kv in _testFrameMap!)
+            {
+                var (canId, isCanFd, dataLen) = kv.Value;
+                if (dataLen <= 0) dataLen = 64;
+                var data = new byte[dataLen];  // 全 0
+
+                try
+                {
+                    var message = new CanMessage(
+                        timestampUs: Stopwatch.GetTimestamp() / 10,
+                        channel: channel,
+                        id: canId,
+                        data: data,
+                        direction: CanDirectionType.Tx,
+                        frameType: CanFrameType.STD,
+                        isCanFd: isCanFd,
+                        bitRateSwitch: isCanFd);
+
+                    bool success = await _canManager.SendAsync(message);
+                    if (success)
+                        LogInfo($"[{nameof(OutputDataViewModel)}] 清空输出帧发送成功 | ID=0x{canId:X}");
+                    else
+                        LogWarn($"[{nameof(OutputDataViewModel)}] 清空输出帧发送失败 | ID=0x{canId:X}");
+                }
+                catch (Exception ex)
+                {
+                    LogError($"[{nameof(OutputDataViewModel)}] 清空输出帧异常 | ID=0x{canId:X}: {ex.Message}");
+                }
+            }
+        }
+
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
-        /// <summary>导航离开此页面时调用（持久化页面不销毁 VM 实例）</summary>
+        /// <summary>IRegionMemberLifetime：持久化页面，保持数据采集持续运行</summary>
+        public bool KeepAlive => true;
+
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(OutputDataViewModel)}] OnNavigatedFrom — 页面失活（不销毁）");
+            LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
+            DetachObserver();
+
+            foreach (var card in Cards)
+            {
+                card.IsRunning = false;
+            }
         }
 
-        /// <summary>ViewModel 被 Region 销毁时调用</summary>
+        // ── IDestructible ──
+
         public void Destroy()
         {
-            _log.Warn($"[{nameof(OutputDataViewModel)}] Destroy — ViewModel 被销毁");
+            LogWarn($"[{nameof(OutputDataViewModel)}] Destroy — ViewModel 被销毁");
+            DetachObserver();
+
+            foreach (var card in Cards)
+            {
+                card.IsRunning = false;
+            }
+        }
+
+        // ── CAN 消息处理 ──
+
+        private void HandleMessageReceived(object sender, CanMessage message)
+        {
+            if (message.Direction != CanDirectionType.Rx) return;
+
+            var map = _signalMap;
+            if (map == null) return;
+            if (!map.TryGetValue(message.Id, out var signals)) return;
+
+            // 在接收线程上完成位运算，只收集 IsRunning 状态
+            var signalStates = new (int cardIndex, bool isHigh)[signals.Count];
+            for (int i = 0; i < signals.Count; i++)
+            {
+                var info = signals[i];
+                if (message.DataLength > info.ByteIdx)
+                {
+                    int bit = (message.Data[info.ByteIdx] >> info.BitOffset) & 0x01;
+                    signalStates[i] = (info.CardIndex, bit == 1);
+                }
+                else
+                {
+                    signalStates[i] = (info.CardIndex, false);
+                }
+            }
+
+            // 切回 UI 线程更新卡片状态
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                foreach (var (idx, high) in signalStates)
+                {
+                    if (idx < Cards.Count)
+                    {
+                        Cards[idx].IsRunning = high;
+                    }
+                }
+            });
+        }
+
+        private void HandleChannelStatusChanged(object sender, ChannelStatusInfo status)
+        {
+            if (!status.IsConnected)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    foreach (var card in Cards)
+                    {
+                        card.IsRunning = false;
+                    }
+                });
+            }
+            else
+            {
+                var connected = _canManager.GetConnectedChannel();
+                LogInfo($"[{nameof(OutputDataViewModel)}] CAN 通道 {status.ChannelNumber} 已连接, " +
+                    $"当前活跃通道: {connected}");
+            }
+        }
+
+        // ── 私有辅助 ──
+
+        private void DetachObserver()
+        {
+            if (_canObserver == null) return;
+            try
+            {
+                _canManager.DetachObserver(_canObserver);
+                _canObserver = null;
+                LogInfo($"[{nameof(OutputDataViewModel)}] 已注销 CAN 报文观察者");
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, $"[{nameof(OutputDataViewModel)}] 注销 CAN 观察者失败");
+            }
+        }
+
+        /// <summary>单个信号的解析元信息</summary>
+        private struct SignalParseInfo
+        {
+            public int CardIndex;
+            public int ByteIdx;
+            public int BitOffset;
         }
     }
 }

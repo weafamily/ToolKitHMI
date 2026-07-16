@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -26,12 +27,23 @@ namespace ToolKitHMI.ViewModels
     /// 
     /// 修复 P0：补齐事件订阅、数据传递、TesterPresent 调用、CAN 通道管理。
     /// </summary>
-    public class UdsToolViewModel : BindableBase, INavigationAware, IDestructible, ICanMessageObserver
+    public class UdsToolViewModel : BindableBase, INavigationAware, IDestructible, ICanMessageObserver, IRegionMemberLifetime
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
         private readonly IUdsConfigService _configService;
         private readonly IUdsProtocolStack? _udsStack;
+
+        [Conditional("ENABLE_LOG_UDSTOOL")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_UDSTOOL")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_UDSTOOL")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_UDSTOOL")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_UDSTOOL")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>CAN ID 批量更新标志：为 true 时 UpdateStackAddressesIfOpen 跳过，由调用方在批量结束后手动触发一次。</summary>
         private bool _isBatchUpdatingCanIds;
@@ -85,7 +97,7 @@ namespace ToolKitHMI.ViewModels
             // 初始化 CAN 状态（必须在命令初始化之后，避免 RaiseCanExecuteChanged 空引用）
             RefreshCanStatus();
 
-            _log.Debug($"[{nameof(UdsToolViewModel)}] 构造函数");
+            LogDebug($"[{nameof(UdsToolViewModel)}] 构造函数");
         }
 
         private void InitializeCommands()
@@ -123,7 +135,7 @@ namespace ToolKitHMI.ViewModels
 
         private void OnSessionChanged(object? sender, UdsSessionInfo info)
         {
-            _log.Info($"[UDS] 会话变更: {info.CurrentSessionDisplay} 安全等级={info.SecurityLevelDisplay}");
+            LogInfo($"[UDS] 会话变更: {info.CurrentSessionDisplay} 安全等级={info.SecurityLevelDisplay}");
             Application.Current?.Dispatcher.Invoke(() =>
                 SessionInfo = info);
         }
@@ -131,9 +143,9 @@ namespace ToolKitHMI.ViewModels
         private void OnStackError(object? sender, UdsStackError error)
         {
             if (error.Exception != null)
-                _log.Error(error.Exception, $"[UDS Stack Error] {error.Message}");
+                LogError(error.Exception, $"[UDS Stack Error] {error.Message}");
             else
-                _log.Error($"[UDS Stack Error] {error.Message}");
+                LogError($"[UDS Stack Error] {error.Message}");
 
             Application.Current?.Dispatcher.Invoke(() =>
                 DiagnosticLog.Add(new UdsLogEntry
@@ -206,7 +218,7 @@ namespace ToolKitHMI.ViewModels
                     if (_udsStack.IsOpen) return;
                     if (!await TryOpenUdsStackAsync())
                     {
-                        _log.Warn("[UDS] CAN 已连接但协议栈自动打开失败");
+                        LogWarn("[UDS] CAN 已连接但协议栈自动打开失败");
                     }
                 }
                 else
@@ -215,13 +227,13 @@ namespace ToolKitHMI.ViewModels
                     {
                         await _udsStack.CloseAsync();
                         IsTesterPresentRunning = false;
-                        _log.Info("[UDS] CAN 断开，协议栈已自动关闭");
+                        LogInfo("[UDS] CAN 断开，协议栈已自动关闭");
                     }
                 }
             }
             catch (Exception ex)
             {
-                _log.Error(ex, "[UDS] CAN 连接状态变化时处理异常");
+                LogError(ex, "[UDS] CAN 连接状态变化时处理异常");
             }
             finally
             {
@@ -243,7 +255,7 @@ namespace ToolKitHMI.ViewModels
             var channel = _canManager.GetConnectedChannel();
             if (channel < 0)
             {
-                _log.Warn("[UDS] 无法获取已连接的 CAN 通道");
+                LogWarn("[UDS] 无法获取已连接的 CAN 通道");
                 return false;
             }
 
@@ -251,7 +263,7 @@ namespace ToolKitHMI.ViewModels
                 useCanFd: false, bitRateSwitch: false, functionCanId: funcId);
             if (opened)
             {
-                _log.Info($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{funcId:X}");
+                LogInfo($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{funcId:X}");
             }
             return opened;
         }
@@ -331,18 +343,18 @@ namespace ToolKitHMI.ViewModels
         /// <summary>当前选中服务对应的 UDS 请求数据格式提示</summary>
         public string RequestFormatHint => _selectedService?.Sid switch
         {
-            0x10 => " — 格式: 10 [SF]",
-            0x11 => " — 格式: 11 [SF]",
-            0x27 => " — 格式: 27 [SF]",
-            0x22 => " — 格式: 22 [DID]",
-            0x2E => " — 格式: 2E [DID] [Data]",
-            0x2F => " — 格式: 2F [DID] [SF] [ControlState]",
-            0x31 => " — 格式: 31 [SF] [DID] [RoutineControlOptionRecord]",
-            0x14 => " — 格式: 14",
-            0x19 => " — 格式: 19 [SF]",
-            0x28 => " — 格式: 28 [SF]",
-            0x85 => " — 格式: 85 [SF]",
-            0x23 => " — 格式: 23 [AddressAndLengthFormatIdentifier] [Addr] [Size]",
+            0x10 => " 格式: 10 [SubFunction]",
+            0x11 => " 格式: 11 [SubFunction]",
+            0x27 => " 格式: 27 [SubFunction]",
+            0x22 => " 格式: 22 [DataIdentifier]",
+            0x2E => " 格式: 2E [DataIdentifier] [Data]",
+            0x2F => " 格式: 2F [DataIdentifier] [SF] [ControlState]",
+            0x31 => " 格式: 31 [SF] [DID] [RoutineControlOptionRecord]",
+            0x14 => " 格式: 14",
+            0x19 => " 格式: 19 [SF]",
+            0x28 => " 格式: 28 [SF]",
+            0x85 => " 格式: 85 [SF]",
+            0x23 => " 格式: 23 [AddressAndLengthFormatIdentifier] [Addr] [Size]",
             _ => string.Empty
         };
 
@@ -502,7 +514,7 @@ namespace ToolKitHMI.ViewModels
                 // CAN ID 属性保持当前值不变，记录 Warn 提示 UI 与实际状态可能不一致
                 if (value == null)
                 {
-                    _log.Warn("[UDS] SelectedCanIdSet 被设为 null，CAN ID 属性保持当前值不变");
+                    LogWarn("[UDS] SelectedCanIdSet 被设为 null，CAN ID 属性保持当前值不变");
                     return;
                 }
 
@@ -594,7 +606,7 @@ namespace ToolKitHMI.ViewModels
             // C4 修复：CAN ID 有效性校验，解析失败（返回 0）时跳过更新并记录 Warn
             if (txId == 0 || rxId == 0 || funcId == 0)
             {
-                _log.Warn($"[UDS] CAN ID 无效，跳过热更新 — TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId}");
+                LogWarn($"[UDS] CAN ID 无效，跳过热更新 — TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId}");
                 return;
             }
 
@@ -604,7 +616,7 @@ namespace ToolKitHMI.ViewModels
             }
             catch (Exception ex)
             {
-                _log.Error(ex, "[UDS] 热更新 CAN ID 失败");
+                LogError(ex, "[UDS] 热更新 CAN ID 失败");
             }
         }
 
@@ -1264,7 +1276,7 @@ namespace ToolKitHMI.ViewModels
             if (_selectedService == null) { return; }
             if (_udsStack == null)
             {
-                _log.Warn("[UDS] 协议栈未初始化，无法发送请求");
+                LogWarn("[UDS] 协议栈未初始化，无法发送请求");
                 return;
             }
 
@@ -1275,7 +1287,7 @@ namespace ToolKitHMI.ViewModels
             }
             catch (Exception ex)
             {
-                _log.Error(ex, "[UDS] 发送诊断请求异常");
+                LogError(ex, "[UDS] 发送诊断请求异常");
                 DiagnosticLog.Add(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
@@ -1302,7 +1314,7 @@ namespace ToolKitHMI.ViewModels
             // 协议栈未打开 → 说明 CAN 未连接或自动打开失败
             if (!_udsStack.IsOpen)
             {
-                _log.Warn("[UDS] 协议栈未打开，请先连接 CAN 总线");
+                LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
                 if (_selectedService == null) { return; }
                 DiagnosticLog.Add(new UdsLogEntry
                 {
@@ -1377,7 +1389,7 @@ namespace ToolKitHMI.ViewModels
             {
                 if (_udsStack?.IsOpen != true)
                 {
-                    _log.Warn("[UDS] 协议栈未打开，请先连接 CAN 总线");
+                    LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
                     RollbackTesterPresentState();
                     return;
                 }
@@ -1385,17 +1397,17 @@ namespace ToolKitHMI.ViewModels
                 if (shouldRun)
                 {
                     await _udsStack.StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval);
-                    _log.Info("[UDS] Tester Present 已启动（周期 3s）");
+                    LogInfo("[UDS] Tester Present 已启动（周期 3s）");
                 }
                 else
                 {
                     await _udsStack.StopTesterPresentAsync();
-                    _log.Info("[UDS] Tester Present 已停止");
+                    LogInfo("[UDS] Tester Present 已停止");
                 }
             }
             catch (Exception ex)
             {
-                _log.Error(ex, $"[UDS] TesterPresent {(shouldRun ? "启动" : "停止")}失败");
+                LogError(ex, $"[UDS] TesterPresent {(shouldRun ? "启动" : "停止")}失败");
                 RollbackTesterPresentState();
             }
         }
@@ -1438,7 +1450,7 @@ namespace ToolKitHMI.ViewModels
             // （避免加载失败后 finally 执行无意义的 UpdateStackAddressesIfOpen）
             if (!_configService.LoadConfig(filePath))
             {
-                _log.Warn($"[UDS] 配置文件加载失败（JSON 格式错误或文件不存在）— 文件={filePath}");
+                LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误或文件不存在）— 文件={filePath}");
                 return;
             }
 
@@ -1464,7 +1476,7 @@ namespace ToolKitHMI.ViewModels
                 RestoreServiceStateFromConfig();
 
                 // ④ 日志输出（文件日志）
-                _log.Info($"[UDS] 配置文件加载成功 — 文件={filePath} TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId} 算法={SelectedSecurityAlgorithm} 服务=0x{_selectedService?.Sid:X2}");
+                LogInfo($"[UDS] 配置文件加载成功 — 文件={filePath} TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId} 算法={SelectedSecurityAlgorithm} 服务=0x{_selectedService?.Sid:X2}");
             }
             finally
             {
@@ -1561,11 +1573,11 @@ namespace ToolKitHMI.ViewModels
                     if (sfMatch != null)
                         SelectedSubFunction = sfMatch;
                     else
-                        _log.Warn($"[UDS] 配置中的子功能 0x{sfVal:X2} 不在当前服务(0x{descriptor.Sid:X2})的可选项中，使用默认值");
+                        LogWarn($"[UDS] 配置中的子功能 0x{sfVal:X2} 不在当前服务(0x{descriptor.Sid:X2})的可选项中，使用默认值");
                 }
                 else
                 {
-                    _log.Warn($"[UDS] 配置中的子功能 '{svcConfig.SubFunctionId}' 解析失败，使用默认值");
+                    LogWarn($"[UDS] 配置中的子功能 '{svcConfig.SubFunctionId}' 解析失败，使用默认值");
                 }
             }
 
@@ -1601,7 +1613,7 @@ namespace ToolKitHMI.ViewModels
             // C2 修复：超过预设上限时不再添加新项，仅记录 Warn，避免列表无限增长
             if (CanIdSets.Count >= MaxCanIdSetPresets)
             {
-                _log.Warn($"[UDS] CanIdSets 预设已达上限({MaxCanIdSetPresets})，未添加新项 — TX={txId} RX={rxId} FN={funcId}");
+                LogWarn($"[UDS] CanIdSets 预设已达上限({MaxCanIdSetPresets})，未添加新项 — TX={txId} RX={rxId} FN={funcId}");
                 SelectedCanIdSet = null;
                 return;
             }
@@ -1644,9 +1656,9 @@ namespace ToolKitHMI.ViewModels
             var filePath = dlg.FileName;
             var success = _configService.SaveConfig(filePath);
             if (success)
-                _log.Info($"[UDS] 配置保存成功 — 文件={filePath} 算法={SelectedSecurityAlgorithm}");
+                LogInfo($"[UDS] 配置保存成功 — 文件={filePath} 算法={SelectedSecurityAlgorithm}");
             else
-                _log.Warn($"[UDS] 配置保存失败 — 文件={filePath}");
+                LogWarn($"[UDS] 配置保存失败 — 文件={filePath}");
         }
 
         /// <summary>将当前选中服务的 UI 状态同步到配置对象（不写入文件）。</summary>
@@ -1690,14 +1702,17 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(UdsToolViewModel)}] 页面激活");
+            LogInfo($"[{nameof(UdsToolViewModel)}] 页面激活");
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+        /// <summary>IRegionMemberLifetime：页面是否持久化缓存</summary>
+        public bool KeepAlive => true;
+
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(UdsToolViewModel)}] 页面失活");
+            LogInfo($"[{nameof(UdsToolViewModel)}] 页面失活");
         }
 
         #endregion
@@ -1706,11 +1721,11 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            _log.Warn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
+            LogWarn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
 
             // 注销 CAN 观察者
             try { _canManager.DetachObserver(this); }
-            catch (Exception ex) { _log.Error(ex, "[UDS] 注销 CAN 观察者失败"); }
+            catch (Exception ex) { LogError(ex, "[UDS] 注销 CAN 观察者失败"); }
 
             if (IsTesterPresentRunning && _udsStack != null)
             {
@@ -1721,7 +1736,7 @@ namespace ToolKitHMI.ViewModels
                 }
                 catch (Exception ex)
                 {
-                    _log.Error(ex, "[UDS] Destroy 时停止 TesterPresent 失败");
+                    LogError(ex, "[UDS] Destroy 时停止 TesterPresent 失败");
                 }
             }
 

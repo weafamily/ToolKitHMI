@@ -73,27 +73,70 @@ namespace ToolKitHMI.Services.Uds.Pipeline
 
     /// <summary>
     /// <b>责任链: 第3关 — 会话模式校验</b>
-    /// 注意: 此处理器仅对非 Phase 2 自动切换覆盖的服务生效。
-    /// 0x27/0x11/0x2E/0x2F/0x31/0x28/0x85/0x14/0x23 等服务的会话切换
-    /// 已由 UdsProtocolStack.ExecuteAsync Phase 2 自动处理，此处不再拦截。
+    /// 根据 SID 与会话类型的映射关系校验当前会话是否满足要求。
+    /// 需要 Extended 会话的服务（0x27/0x2E/0x31 等）由 ExecuteAsync Phase 2 自动切换，
+    /// 此处仅记录日志不拦截；需要 Programming 会话的刷写服务做严格校验。
     /// </summary>
     public class SessionCheckHandler : UdsRequestHandler
     {
-        /// <summary>
-        /// 仅对不在 Phase 2 自动切换列表中的服务做会话校验。
-        /// </summary>
-        private static readonly HashSet<byte> SkipAutoSession = new()
+        /// <summary>需要 Extended 会话的服务（Phase 2 自动切换覆盖）</summary>
+        private static readonly HashSet<byte> RequiresExtended = new()
         {
             0x11, 0x27, 0x2E, 0x2F, 0x31, 0x28, 0x85, 0x14, 0x23
         };
 
+        /// <summary>需要 Programming 会话的服务（刷写相关）</summary>
+        private static readonly HashSet<byte> RequiresProgramming = new()
+        {
+            0x34, 0x36, 0x37, 0x38  // 请求下载/上传、传输数据、退出传输
+        };
+
+        /// <summary>可在 Default 会话执行的服务</summary>
+        private static readonly HashSet<byte> AllowedInDefault = new()
+        {
+            0x10, 0x22, 0x19, 0x3E  // 会话控制、读数据、读DTC、TesterPresent
+        };
+
         protected override string? Process(UdsServiceContext context, UdsSessionStateMachine state)
         {
-            // Phase 2 自动会话切换由 ExecuteAsync 处理，pipeline 不拦截
-            if (SkipAutoSession.Contains(context.Sid))
-                return null;
+            byte sid = context.Sid;
+            SessionType current = state.CurrentSession;
 
-            // 其余服务无会话要求，直接放行
+            // 需要 Programming 会话的刷写服务 — 严格校验
+            if (RequiresProgramming.Contains(sid))
+            {
+                if (current != SessionType.Programming)
+                {
+                    Debug.WriteLine($"[Pipeline] 会话校验失败: SID=0x{sid:X2} 需要 Programming 会话，当前={current}");
+                    return $"服务 0x{sid:X2} 需要 Programming 会话，当前会话: {current}";
+                }
+                Debug.WriteLine($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前=Programming");
+                return null;
+            }
+
+            // 需要 Extended 会话的服务 — Phase 2 会自动切换，此处仅记录日志不拦截
+            if (RequiresExtended.Contains(sid))
+            {
+                if (current == SessionType.Default)
+                {
+                    Debug.WriteLine($"[Pipeline] SID=0x{sid:X2} 需要 Extended 会话，将由 Phase 2 自动切换");
+                }
+                else
+                {
+                    Debug.WriteLine($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前={current}");
+                }
+                return null;
+            }
+
+            // 可在 Default 会话执行的服务
+            if (AllowedInDefault.Contains(sid))
+            {
+                Debug.WriteLine($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前={current}（允许 Default）");
+                return null;
+            }
+
+            // 未识别的 SID，默认放行并记录日志
+            Debug.WriteLine($"[Pipeline] 会话校验跳过: SID=0x{sid:X2} 无会话要求映射");
             return null;
         }
     }

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Windows.Data;
+using System.Diagnostics;
 using Microsoft.Win32;
 using Prism.Commands;
 using Prism.Mvvm;
@@ -12,7 +13,7 @@ using ToolKitHMI.Services.Excel;
 
 namespace ToolKitHMI.ViewModels
 {
-    public class ExcelParserViewModel : BindableBase, INavigationAware, IDestructible
+    public class ExcelParserViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly IEPRMSignalParserService _parserService;
         private readonly IExcelService _excelService;
@@ -21,6 +22,17 @@ namespace ToolKitHMI.ViewModels
         private string _filePath = string.Empty;
         private bool _isBusy;
         private string _statusText = "Please select an Excel file to parse";
+
+        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         public string FilePath
         {
@@ -127,7 +139,20 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
         private async void OnParseAsync()
+        {
+            try
+            {
+                await OnParseAsyncCore();
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "OnParseAsync 未捕获异常");
+            }
+        }
+
+        private async Task OnParseAsyncCore()
         {
             if (!ValidateFilePath()) return;
 
@@ -147,11 +172,11 @@ namespace ToolKitHMI.ViewModels
                 StatusText = SignalRecords.Count > 0
                     ? $"Parse complete, {SignalRecords.Count} EPRM signal records found"
                     : "Parse complete, no matching EPRM signal records";
-                _log.Info($"Parse complete: {SignalRecords.Count} records");
+                LogInfo($"Parse complete: {SignalRecords.Count} records");
             }
             catch (Exception ex)
             {
-                _log.Error(ex, "Parse Excel failed");
+                LogError(ex, "Parse Excel failed");
                 SignalRecords.Clear();
                 StatusText = $"Parse failed: {ex.Message}";
             }
@@ -161,11 +186,24 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
         private async void OnExportAsync()
+        {
+            try
+            {
+                await OnExportAsyncCore();
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "OnExportAsync 未捕获异常");
+            }
+        }
+
+        private async Task OnExportAsyncCore()
         {
             if (SignalRecords.Count == 0)
             {
-                _log.Warn("Export aborted: no records to export");
+                LogWarn("Export aborted: no records to export");
                 return;
             }
 
@@ -179,7 +217,7 @@ namespace ToolKitHMI.ViewModels
 
             if (saveFileDialog.ShowDialog() != true)
             {
-                _log.Info("Export canceled by user");
+                LogInfo("Export canceled by user");
                 return;
             }
 
@@ -205,6 +243,8 @@ namespace ToolKitHMI.ViewModels
                     string dataType = outputs.FirstOrDefault()?.DataType
                                    ?? inputs.FirstOrDefault()?.DataType
                                    ?? string.Empty;
+                    // 值成员名取输出/输入接口名（输出优先）
+                    string valueMember = writePort != string.Empty ? writePort : readPort;
 
                     string inputSpecial = inputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
                     string outputSpecial = outputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
@@ -215,8 +255,15 @@ namespace ToolKitHMI.ViewModels
                     {
                         No = seq,
                         SwcE2PortDataType = dataType,
+                        // 以下字段在 EPRM 源数据中无直接对应项，按语义补全映射或填空字符串
+                        SwcE2ValueMember = valueMember,
+                        SwcE2ValueMemberDataType = dataType,
+                        Block = g.Key ?? string.Empty,
+                        NvDataTypeClass = string.Empty,   // 源数据无对应字段
                         SwcE2WritePort = writePort,
                         SwcE2ReadPort = readPort,
+                        NvDataPort = string.Empty,        // 源数据无对应字段
+                        SwcE2InitValue = string.Empty,    // 源数据无对应字段
                         Remark = remark
                     });
                 }
@@ -239,11 +286,11 @@ namespace ToolKitHMI.ViewModels
                 await _excelService.ExportListToExcelAsync(rows, saveFileDialog.FileName, columns, "E2 Ports");
 
                 StatusText = $"Export complete ({rows.Count} groups)";
-                _log.Info($"Export successful: {saveFileDialog.FileName} ({rows.Count} groups)");
+                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} groups)");
             }
             catch (Exception ex)
             {
-                _log.Error(ex, "Export Excel failed");
+                LogError(ex, "Export Excel failed");
                 StatusText = $"Export failed: {ex.Message}";
             }
             finally
@@ -253,7 +300,7 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// E2 �˿ڵ�����ģ�ͣ��� GroupName ������ÿһ�У���
+        /// E2 端口导出行模型（按 GroupName 分组后的每一行）。
         /// </summary>
         private sealed class E2PortRow
         {
@@ -274,13 +321,13 @@ namespace ToolKitHMI.ViewModels
         {
             if (string.IsNullOrWhiteSpace(FilePath))
             {
-                _log.Warn("Parse aborted: no file selected");
+                LogWarn("Parse aborted: no file selected");
                 StatusText = "Please select an Excel file first";
                 return false;
             }
             if (!File.Exists(FilePath))
             {
-                _log.Warn($"File does not exist: {FilePath}");
+                LogWarn($"File does not exist: {FilePath}");
                 StatusText = "File does not exist";
                 return false;
             }
@@ -289,19 +336,22 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(ExcelParserViewModel)}] OnNavigatedTo");
+            LogInfo($"[{nameof(ExcelParserViewModel)}] OnNavigatedTo");
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+        /// <summary>IRegionMemberLifetime：页面是否持久化缓存</summary>
+        public bool KeepAlive => false;
+
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(ExcelParserViewModel)}] OnNavigatedFrom");
+            LogInfo($"[{nameof(ExcelParserViewModel)}] OnNavigatedFrom");
         }
 
         public void Destroy()
         {
-            _log.Warn($"[{nameof(ExcelParserViewModel)}] Destroy");
+            LogWarn($"[{nameof(ExcelParserViewModel)}] Destroy");
             SignalRecords.CollectionChanged -= OnSignalRecordsCollectionChanged;
         }
     }

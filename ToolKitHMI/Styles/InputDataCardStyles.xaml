@@ -51,8 +51,8 @@
 
     <!--  右上角状态点  -->
     <Style x:Key="DataCardStatusDotStyle" TargetType="Ellipse">
-        <Setter Property="Width" Value="8" />
-        <Setter Property="Height" Value="8" />
+        <Setter Property="Width" Value="10" />
+        <Setter Property="Height" Value="10" />
         <Setter Property="Fill" Value="{Binding StatusDotBrush}" />
         <Setter Property="HorizontalAlignment" Value="Right" />
         <Setter Property="VerticalAlignment" Value="Top" />

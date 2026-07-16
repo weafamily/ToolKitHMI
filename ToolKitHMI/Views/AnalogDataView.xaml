@@ -7,27 +7,175 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="/Styles/AnalogDataCardStyles.xaml" />
+                <ResourceDictionary Source="/Styles/DataGridStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <!--
-        瀑布流卡片布局
-        ── ItemsControl + WrapPanel  →  卡片随窗口宽度自动换行
-        ── AnalogDataCardTemplate  →  左侧指示灯 + AD值 + 物理值
-    -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto"
-                  HorizontalScrollBarVisibility="Disabled"
-                  Padding="10">
-        <ItemsControl ItemsSource="{Binding Cards}"
-                      ItemTemplate="{StaticResource AnalogDataCardTemplate}">
-            <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <WrapPanel Orientation="Horizontal"
-                               HorizontalAlignment="Left" />
-                </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-        </ItemsControl>
-    </ScrollViewer>
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 搜索栏 -->
+        <Border Grid.Row="0"
+                Background="#FFFFFF"
+                BorderBrush="#DDE0E8"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8,6"
+                Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="搜索 EnumId:"
+                           FontSize="12"
+                           Foreground="#616161"
+                           VerticalAlignment="Center"
+                           Margin="4,0,8,0" />
+                <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         Width="240"
+                         FontSize="12"
+                         FontFamily="Consolas"
+                         VerticalContentAlignment="Center"
+                         Padding="6,4"
+                         BorderBrush="#BBDEFB"
+                         BorderThickness="1">
+                    <TextBox.Template>
+                        <ControlTemplate TargetType="TextBox">
+                            <Border Background="#F5F8FF"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="4"
+                                    Padding="{TemplateBinding Padding}">
+                                <Grid>
+                                    <TextBlock x:Name="Placeholder"
+                                               Text="输入 EnumId 关键字…"
+                                               FontSize="12"
+                                               Foreground="#BDBDBD"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False"
+                                               Visibility="Visible" />
+                                    <ScrollViewer x:Name="PART_ContentHost" />
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="">
+                                    <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="{x:Null}">
+                                    <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <Trigger Property="Text" Value="">
+                                    <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                                <Trigger Property="IsFocused" Value="True">
+                                    <Setter Property="BorderBrush" Value="#1976D2" />
+                                    <Setter TargetName="Placeholder" Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </TextBox.Template>
+                </TextBox>
+                <TextBlock Margin="10,0,0,0"
+                           FontSize="11"
+                           Foreground="#9AA0A6"
+                           VerticalAlignment="Center">
+                    <Run Text="共 " />
+                    <Run Text="{Binding Cards.Count, Mode=OneWay}" />
+                    <Run Text=" 条记录" />
+                </TextBlock>
+            </StackPanel>
+        </Border>
+
+        <!-- 数据表格 -->
+        <DataGrid Grid.Row="1"
+                  ItemsSource="{Binding CardsView}"
+                  Style="{StaticResource MaterialDataGridStyle}"
+                  ColumnHeaderStyle="{StaticResource MaterialDataGridColumnHeaderStyle}"
+                  RowStyle="{StaticResource MaterialDataGridRowStyle}"
+                  CellStyle="{StaticResource MaterialDataGridCellStyle}">
+            <DataGrid.Columns>
+                <!-- EnumId（自适应宽度，完整显示） -->
+                <DataGridTemplateColumn Header="EnumId"
+                                        Width="*"
+                                        MinWidth="200"
+                                        CanUserSort="True"
+                                        SortMemberPath="Title">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Title}"
+                                       FontFamily="Consolas"
+                                       FontSize="12"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Title}" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+
+                <!-- AdcType -->
+                <DataGridTextColumn Header="AdcType"
+                                    Width="80"
+                                    Binding="{Binding AdcType}"
+                                    FontFamily="Consolas"
+                                    FontSize="12" />
+
+                <!-- 数据来源 (CanId) -->
+                <DataGridTextColumn Header="数据来源"
+                                    Width="140"
+                                    Binding="{Binding CanInfo}"
+                                    FontFamily="Consolas"
+                                    FontSize="12" />
+
+                <!-- AD 原始值 -->
+                <DataGridTextColumn Header="AD 值"
+                                    Width="70"
+                                    Binding="{Binding AdValue}"
+                                    FontFamily="Consolas"
+                                    FontSize="13"
+                                    FontWeight="SemiBold" />
+
+                <!-- 备注 (Description) -->
+                <DataGridTextColumn Header="备注"
+                                    Width="*"
+                                    Binding="{Binding Description}"
+                                    FontFamily="Consolas"
+                                    FontSize="12" />
+
+                <!-- 运行状态：圆环动画 + 中心指示点 -->
+                <DataGridTemplateColumn Header="状态"
+                                        Width="60"
+                                        CanUserSort="False">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Grid Width="28" Height="28"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center">
+                                <!-- 底部静态灰环 -->
+                                <Ellipse Width="20" Height="20"
+                                         Stroke="#E0E0E0"
+                                         StrokeThickness="1.5"
+                                         Fill="Transparent" />
+                                <!-- 动画圆环（位变化时触发） -->
+                                <Ellipse Width="20" Height="20"
+                                         Stroke="{Binding RingColor}"
+                                         StrokeThickness="2.5"
+                                         Fill="Transparent"
+                                         Opacity="{Binding RingOpacity}"
+                                         StrokeDashArray="62.83 62.83"
+                                         StrokeDashOffset="{Binding RingDashOffset}"
+                                         RenderTransformOrigin="0.5,0.5">
+                                    <Ellipse.RenderTransform>
+                                        <RotateTransform Angle="-90" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                                <!-- 中心状态点 -->
+                                <Ellipse Width="10" Height="10"
+                                         Fill="{Binding StatusDotBrush}" />
+                            </Grid>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+    </Grid>
 </UserControl>

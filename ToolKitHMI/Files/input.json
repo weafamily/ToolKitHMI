@@ -17,452 +17,445 @@
   "SignalCount": 63,
   "Signals": [
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 0,
       "EnumId": "SI_DOWN_TRUNK_RESET_1_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 0,
-      "Description": "下行李箱复位1"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 1,
       "EnumId": "SI_DOWN_TRUNK_PAWL_1_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 1,
-      "Description": "下行李箱棘爪1"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 2,
       "EnumId": "SI_UP_TRUNK_LATCH_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 2,
-      "Description": "J4-2"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 3,
       "EnumId": "SI_UP_TRUNK_PAWL_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 3,
-      "Description": "上行李箱棘爪"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 4,
       "EnumId": "SI_UP_TRUNK_RESET_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 4,
-      "Description": "上行李箱复位"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 5,
       "EnumId": "SI_DOWN_TRUNK_OPEN_2_R_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 5,
-      "Description": "下行李箱开启2右"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 6,
       "EnumId": "SI_DOWN_TRUNK_RESET_2_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 6,
-      "Description": "下行李箱复位2"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 7,
       "EnumId": "SI_DOWN_TRUNK_PAWL_2_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 0,
-      "BitOffset": 7,
-      "Description": "下行李箱棘爪2"
+      "Description": ""
     },
-
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 0,
       "EnumId": "SI_DOWN_TRUNK_OPEN_1_L_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 0,
-      "Description": "下行李箱开启1左"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 1,
       "EnumId": "SI_IGN_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 1,
-      "Description": "点火反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 2,
       "EnumId": "SI_R_WIPER_PARK_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 2,
-      "Description": "后雨刮驻车"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 3,
       "EnumId": "SI_DI_RES_1_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 3,
-      "Description": "DI预留1"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 4,
       "EnumId": "SI_DI_RES_3_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 4,
-      "Description": "DI预留3"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 5,
       "EnumId": "SI_DI_RES_2_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 5,
-      "Description": "DI预留2"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 6,
       "EnumId": "SI_DI_RES_4_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 6,
-      "Description": "DI预留4"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 7,
       "EnumId": "SI_Slave_DOWN_TRUNK_PAWL_1_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 1,
-      "BitOffset": 7,
-      "Description": "从片-下行李箱棘爪1"
+      "Description": ""
     },
-
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 0,
       "EnumId": "SI_Slave_UP_TRUNK_PAWL_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 0,
-      "Description": "从片-上行李箱棘爪"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 1,
       "EnumId": "SI_Slave_UP_TRUNK_LATCH_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 1,
-      "Description": "从片-上行李箱锁闩"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 2,
       "EnumId": "SI_Slave_DOWN_TRUNK_OPEN_2_R_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 2,
-      "Description": "从片-下行李箱开启2右"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 3,
       "EnumId": "SI_R_SEAT_FOLD_SW_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 3,
-      "Description": "右座椅折叠开关"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 4,
       "EnumId": "SI_LR_TURN_LIGHT_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 4,
-      "Description": "左后转向灯反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 5,
       "EnumId": "SI_CHARGING_FLAP_HOOD_LOCK_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 5,
-      "Description": "充电口盖引擎盖锁"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 6,
       "EnumId": "SI_HOOD_LOCK_ON_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 6,
-      "Description": "引擎盖锁ON"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 7,
       "EnumId": "SI_RR_TURN_LIGHT_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 2,
-      "BitOffset": 7,
-      "Description": "右后转向灯反馈"
+      "Description": ""
     },
-
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 0,
       "EnumId": "SI_HOOD_LOCK_NC_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 0,
-      "Description": "引擎盖锁NC"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 1,
       "EnumId": "SI_R_CHILD_LOCK_STA_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 1,
-      "Description": "右儿童锁状态反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 2,
       "EnumId": "SI_CHARGING_FLAP_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 2,
-      "Description": "充电口盖反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 3,
       "EnumId": "SI_L_CHILD_LOCK_STA_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 3,
-      "Description": "左儿童锁状态反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 4,
       "EnumId": "SI_LR_DOOR_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 4,
-      "Description": "左后车门反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 5,
       "EnumId": "SI_Slave_DOWN_TRUNK_RESET_2_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 5,
-      "Description": "从片-下行李箱复位2"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 6,
       "EnumId": "SI_Slave_DOWN_TRUNK_RESET_1_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 6,
-      "Description": "从片-下行李箱复位1"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 7,
       "EnumId": "SI_Slave_DOWN_TRUNK_OPEN_1_L_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 3,
-      "BitOffset": 7,
-      "Description": "从片-下行李箱开启1左"
+      "Description": ""
     },
-
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 0,
       "EnumId": "SI_Slave_UP_TRUNK_RESET_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 0,
-      "Description": "从片-上行李箱复位"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 1,
       "EnumId": "SI_Slave_IGN_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 1,
-      "Description": "从片-点火反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 2,
       "EnumId": "SI_Slave_DOWN_TRUNK_PAWL_2_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 2,
-      "Description": "从片-下行李箱棘爪2"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 3,
       "EnumId": "SI_RR_DOOR_FB_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 3,
-      "Description": "右后车门反馈"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 4,
       "EnumId": "SI_DOWN_TRUNK_IN_SW_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 4,
-      "Description": "下行李箱内开关"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 5,
       "EnumId": "SI_UP_TRUNK_OUT_SW_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 5,
-      "Description": "上行李箱外开关"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 6,
       "EnumId": "SI_UP_TRUNK_IN_SW_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 6,
-      "Description": "上行李箱内开关"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 7,
       "EnumId": "SI_FUEL_CAP_STA_ON_5V_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 4,
-      "BitOffset": 7,
-      "Description": "油箱盖状态ON_5V"
+      "Description": ""
     },
-
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 0,
       "EnumId": "SI_FUEL_CAP_STA_OFF_5V_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 0,
-      "Description": "油箱盖状态OFF_5V"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 1,
       "EnumId": "SI_LR_WIN_SW_MANUAL_UP_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 1,
-      "Description": "左后窗手动上升"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 2,
       "EnumId": "SI_LR_WIN_SW_MANUAL_DOWN_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 2,
-      "Description": "左后窗手动下降"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 3,
       "EnumId": "SI_LR_WIN_SW_AUTOUP_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 3,
-      "Description": "左后窗自动上升"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 4,
       "EnumId": "SI_LR_WIN_SW_AUTODOWN_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 4,
-      "Description": "左后窗自动下降"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 5,
       "EnumId": "SI_RR_WIN_SW_MANUAL_UP_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 5,
-      "Description": "右后窗手动上升"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 6,
       "EnumId": "SI_RR_WIN_SW_MANUAL_DOWN_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 6,
-      "Description": "右后窗手动下降"
+      "Description": ""
     },
     {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 7,
       "EnumId": "SI_RR_WIN_SW_AUTOUP_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 5,
-      "BitOffset": 7,
-      "Description": "右后窗自动上升"
+      "Description": ""
     },
-
     {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 0,
       "EnumId": "SI_RR_WIN_SW_AUTODOWN_IN",
-      "FrameIndex": 0,
-      "ByteIdx": 6,
-      "BitOffset": 0,
-      "Description": "右后窗自动下降"
+      "Description": ""
     },
     {
-      "EnumId": "SI_RL_SEAT_BACKREST_ADJUST_SW_BACKWORD_IN",
       "FrameIndex": 0,
       "ByteIdx": 6,
       "BitOffset": 1,
-      "Description": "左后座椅靠背向后调节"
+      "EnumId": "SI_RL_SEAT_BACKREST_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_RL_SEAT_BACKREST_ADJUST_SW_FORWARD_IN",
       "FrameIndex": 0,
       "ByteIdx": 6,
       "BitOffset": 2,
-      "Description": "左后座椅靠背向前调节"
+      "EnumId": "SI_RL_SEAT_BACKREST_ADJUST_SW_FORWARD_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_RR_SEAT_BACKREST_ADJUST_SW_BACKWORD_IN",
       "FrameIndex": 0,
       "ByteIdx": 6,
       "BitOffset": 3,
-      "Description": "右后座椅靠背向后调节"
+      "EnumId": "SI_RR_SEAT_BACKREST_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_RR_SEAT_BACKREST_ADJUST_SW_FORWARD_IN",
       "FrameIndex": 0,
       "ByteIdx": 6,
       "BitOffset": 4,
-      "Description": "右后座椅靠背向前调节"
+      "EnumId": "SI_RR_SEAT_BACKREST_ADJUST_SW_FORWARD_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_RL_SEAT_CUSHION_ADJUST_SW_BACKWORD_IN",
       "FrameIndex": 0,
       "ByteIdx": 6,
       "BitOffset": 5,
-      "Description": "左后座椅坐垫向后调节"
+      "EnumId": "SI_RL_SEAT_CUSHION_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_RL_SEAT_CUSHION_ADJUST_SW_FORWARD_IN",
       "FrameIndex": 0,
       "ByteIdx": 6,
       "BitOffset": 6,
-      "Description": "左后座椅坐垫向前调节"
+      "EnumId": "SI_RL_SEAT_CUSHION_ADJUST_SW_FORWARD_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_RR_SEAT_CUSHION_ADJUST_SW_BACKWORD_IN",
       "FrameIndex": 0,
       "ByteIdx": 6,
       "BitOffset": 7,
-      "Description": "右后座椅坐垫向后调节"
+      "EnumId": "SI_RR_SEAT_CUSHION_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
     },
-
     {
-      "EnumId": "SI_RR_SEAT_CUSHION_ADJUST_SW_FORWARD_IN",
       "FrameIndex": 0,
       "ByteIdx": 7,
       "BitOffset": 0,
-      "Description": "右后座椅坐垫向前调节"
+      "EnumId": "SI_RR_SEAT_CUSHION_ADJUST_SW_FORWARD_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_THIRD_L_SEAT_BELT_SW_IN",
       "FrameIndex": 0,
       "ByteIdx": 7,
       "BitOffset": 1,
-      "Description": "三排左安全带开关"
+      "EnumId": "SI_THIRD_L_SEAT_BELT_SW_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_THIRD_R_SEAT_BELT_SW_IN",
       "FrameIndex": 0,
       "ByteIdx": 7,
       "BitOffset": 2,
-      "Description": "三排右安全带开关"
+      "EnumId": "SI_THIRD_R_SEAT_BELT_SW_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_THIRD_R_SEAT_SW_OCCUPIED_IN",
       "FrameIndex": 0,
       "ByteIdx": 7,
       "BitOffset": 3,
-      "Description": "三排右座椅占用"
+      "EnumId": "SI_THIRD_R_SEAT_SW_OCCUPIED_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_THIRD_L_SEAT_SW_OCCUPIED_IN",
       "FrameIndex": 0,
       "ByteIdx": 7,
       "BitOffset": 4,
-      "Description": "三排左座椅占用"
+      "EnumId": "SI_THIRD_L_SEAT_SW_OCCUPIED_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_SUSPENSION_UP_IN",
       "FrameIndex": 0,
       "ByteIdx": 7,
       "BitOffset": 5,
-      "Description": "悬架上升"
+      "EnumId": "SI_SUSPENSION_UP_IN",
+      "Description": ""
     },
     {
-      "EnumId": "SI_SUSPENSION_DOWN_IN",
       "FrameIndex": 0,
       "ByteIdx": 7,
       "BitOffset": 6,
-      "Description": "悬架下降"
+      "EnumId": "SI_SUSPENSION_DOWN_IN",
+      "Description": ""
     }
   ]
 }

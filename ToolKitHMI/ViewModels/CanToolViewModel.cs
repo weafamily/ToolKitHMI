@@ -23,10 +23,21 @@ using ToolKitHMI.Globals;
 
 namespace ToolKitHMI.ViewModels
 {
-    public class CanToolViewModel : BindableBase, INavigationAware, IDestructible
+    public class CanToolViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
+
+        [Conditional("ENABLE_LOG_CANTOOL")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_CANTOOL")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_CANTOOL")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_CANTOOL")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_CANTOOL")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         #region 字段
 
@@ -64,6 +75,8 @@ namespace ToolKitHMI.ViewModels
         private PeriodicTimer? _periodicTimer;
         private CancellationTokenSource? _periodicCts;
         private Task? _periodicTask;
+        // 硬件切换取消令牌：快速切换时取消上一次未完成的操作，避免竞态
+        private CancellationTokenSource? _switchHardwareCts;
         private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
         // 修复 P1：发送报文时间戳基准。Stopwatch.Frequency 是 1 秒内的 tick 数，
@@ -98,7 +111,7 @@ namespace ToolKitHMI.ViewModels
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
 
-            _log.Debug($"[{nameof(CanToolViewModel)}] 构造函数");
+            LogDebug($"[{nameof(CanToolViewModel)}] 构造函数");
 
             // 初始化命令
             ToggleBusCommand = new DelegateCommand(async () => await ToggleBusAsync(),
@@ -143,7 +156,7 @@ namespace ToolKitHMI.ViewModels
                 {
                     var hwType = ParseHardwareType(value);
                     if (hwType != null)
-                        _ = SwitchHardwareAsync(hwType.Value);
+                        _ = SafeSwitchHardwareAsync(hwType.Value);
                     NotifyCommandState();
                     // 驱动类型变化时同步刷新 TSMaster 按钮可见性
                     RaisePropertyChanged(nameof(IsTosunSelected));
@@ -456,17 +469,21 @@ namespace ToolKitHMI.ViewModels
 
         #region 硬件切换
 
-        private async Task SwitchHardwareAsync(CanHardwareType hardwareType)
+        private async Task SwitchHardwareAsync(CanHardwareType hardwareType, CancellationToken ct = default)
         {
             try
             {
+                ct.ThrowIfCancellationRequested();
+
                 if (IsBusOn)
                 {
                     await DisconnectBusAsync();
+                    ct.ThrowIfCancellationRequested();
                     IsBusOn = false;
                 }
 
                 await _canManager.SwitchHardwareAsync(hardwareType);
+                ct.ThrowIfCancellationRequested();
 
                 RefreshChannels();
 
@@ -482,11 +499,39 @@ namespace ToolKitHMI.ViewModels
                 // 无法找到新硬件的默认波特率；此处显式补充默认选中逻辑。
                 TrySelectDefaultBaudrates();
 
-                _log.Info($"[CAN] 硬件切换成功: {hardwareType} | 通道数={CanChannels.Count}");
+                LogInfo($"[CAN] 硬件切换成功: {hardwareType} | 通道数={CanChannels.Count}");
+            }
+            catch (OperationCanceledException) { throw; } // 取消异常向上传播，交由调用方处理
+            catch (Exception ex)
+            {
+                LogError($"[CAN] 硬件切换失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 安全的硬件切换包装：快速切换时取消上一次未完成的操作，避免竞态；
+        /// 异常被记录到日志，用户可通过日志查看详细信息。
+        /// </summary>
+        private async Task SafeSwitchHardwareAsync(CanHardwareType hardwareType)
+        {
+            // 取消上一次未完成的切换操作，避免快速切换产生竞态
+            _switchHardwareCts?.Cancel();
+            _switchHardwareCts?.Dispose();
+            _switchHardwareCts = new CancellationTokenSource();
+            var ct = _switchHardwareCts.Token;
+
+            try
+            {
+                await SwitchHardwareAsync(hardwareType, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                // 快速切换被新一次请求取消，正常忽略
+                LogInfo($"[CAN] 硬件切换已取消（被新请求取代）: {hardwareType}");
             }
             catch (Exception ex)
             {
-                _log.Error($"[CAN] 硬件切换失败: {ex.Message}");
+                LogError($"[CAN] 硬件切换失败: {ex.Message}");
             }
         }
 
@@ -528,7 +573,7 @@ namespace ToolKitHMI.ViewModels
                 {
                     await DisconnectBusAsync();
                     IsBusOn = false;
-                    _log.Info("[CAN] 总线已关闭");
+                    LogInfo("[CAN] 总线已关闭");
                 }
                 finally
                 {
@@ -542,7 +587,7 @@ namespace ToolKitHMI.ViewModels
                 var driverType = ParseHardwareType(SelectedDriverType);
                 if (driverType == null)
                 {
-                    _log.Warn("[CAN] 请先选择有效驱动类型");
+                    LogWarn("[CAN] 请先选择有效驱动类型");
                     return;
                 }
 
@@ -551,7 +596,7 @@ namespace ToolKitHMI.ViewModels
                 try
                 {
                     var config = BuildChannelConfig();
-                    _log.Info($"[CAN] 正在连接: {config} | 驱动={SelectedDriverType}");
+                    LogInfo($"[CAN] 正在连接: {config} | 驱动={SelectedDriverType}");
 
                     // 确保硬件已切换（仅调用 Manager 层，不刷新页面 ComboBox）
                     await _canManager.SwitchHardwareAsync(driverType.Value);
@@ -562,23 +607,23 @@ namespace ToolKitHMI.ViewModels
                     var connected = await _canManager.ConnectChannelAsync(config);
                     if (!connected)
                     {
-                        _log.Error("[CAN] 连接失败: 通道被占用或不可用");
+                        LogError("[CAN] 连接失败: 通道被占用或不可用");
                         DetachMessageObserver();
                         return;
                     }
 
                     IsBusOn = true;
                     StartRateCounter();
-                    _log.Info($"[CAN] 总线已开启 | {config}");
+                    LogInfo($"[CAN] 总线已开启 | {config}");
                 }
                 catch (CanServiceException ex)
                 {
-                    _log.Error($"[CAN] 开启总线失败 (错误码={ex.ErrorCode}): {ex.Message}");
+                    LogError($"[CAN] 开启总线失败 (错误码={ex.ErrorCode}): {ex.Message}");
                     DetachMessageObserver();
                 }
                 catch (Exception ex)
                 {
-                    _log.Error($"[CAN] 开启总线失败: {ex.Message}");
+                    LogError($"[CAN] 开启总线失败: {ex.Message}");
                     DetachMessageObserver();
                 }
                 finally
@@ -599,7 +644,7 @@ namespace ToolKitHMI.ViewModels
             }
             catch (Exception ex)
             {
-                _log.Warn($"[CAN] 断开连接异常: {ex.Message}");
+                LogWarn($"[CAN] 断开连接异常: {ex.Message}");
             }
             finally
             {
@@ -631,16 +676,16 @@ namespace ToolKitHMI.ViewModels
                     {
                         SelectedCanChannel = CanChannels[0];
                     }
-                    _log.Debug($"[CAN] 可用通道数: {channels.Count}，首条: {CanChannels[0].ChannelName}");
+                    LogDebug($"[CAN] 可用通道数: {channels.Count}，首条: {CanChannels[0].ChannelName}");
                 }
                 else
                 {
-                    _log.Debug("[CAN] 当前无可用通道（TOSUN：尚未读取真实通道映射；其他驱动：硬件未枚举到）");
+                    LogDebug("[CAN] 当前无可用通道（TOSUN：尚未读取真实通道映射；其他驱动：硬件未枚举到）");
                 }
             }
             catch (Exception ex)
             {
-                _log.Warn($"[CAN] 通道探测失败: {ex.Message}");
+                LogWarn($"[CAN] 通道探测失败: {ex.Message}");
             }
         }
 
@@ -729,7 +774,7 @@ namespace ToolKitHMI.ViewModels
             catch (Exception ex)
             {
                 // 单条消息处理失败不应中断整个观察者链
-                System.Diagnostics.Debug.WriteLine($"[CAN] OnMessageReceived 处理失败: {ex.Message}");
+                LogError(new Exception("OnMessageReceived 处理失败"), $"[CAN] OnMessageReceived 处理失败: {ex.Message}");
             }
         }
 
@@ -821,11 +866,11 @@ namespace ToolKitHMI.ViewModels
             }
             Application.Current.Dispatcher.Invoke(() =>
             {
-                _log.Info($"[CAN] 通道 {status.ChannelNumber} 状态: {status.State}");
+                LogInfo($"[CAN] 通道 {status.ChannelNumber} 状态: {status.State}");
 
                 if (status.State == ChannelConnectionState.Faulted)
                 {
-                    _log.Error($"[CAN] 通道故障: {status.ErrorMessage}");
+                    LogError($"[CAN] 通道故障: {status.ErrorMessage}");
                     IsBusOn = false;
                     DetachMessageObserver();
                 }
@@ -975,7 +1020,7 @@ namespace ToolKitHMI.ViewModels
         {
             if (!IsBusOn)
             {
-                _log.Warn("[CAN] 总线未开启，无法发送");
+                LogWarn("[CAN] 总线未开启，无法发送");
                 return;
             }
 
@@ -993,14 +1038,14 @@ namespace ToolKitHMI.ViewModels
 
                 if (data.Length == 0)
                 {
-                    _log.Warn("[CAN] 发送数据为空，已忽略");
+                    LogWarn("[CAN] 发送数据为空，已忽略");
                     return;
                 }
 
                 // 通道未开启 FD 时，阻止发送 FD 帧，避免驱动层异常
                 if (!CanfdSupported && (frameType == CanFrameType.FD || isCanFd))
                 {
-                    _log.Warn("[CAN] 当前通道不支持 CAN FD，无法发送 FD 帧");
+                    LogWarn("[CAN] 当前通道不支持 CAN FD，无法发送 FD 帧");
                     return;
                 }
 
@@ -1018,7 +1063,7 @@ namespace ToolKitHMI.ViewModels
 
                 if (success)
                 {
-                    _log.Info($"[CAN] 发送成功 | ID=0x{message.Id:X} DataLength={message.DataLength}");
+                    LogInfo($"[CAN] 发送成功 | ID=0x{message.Id:X} DataLength={message.DataLength}");
 
                     // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
                     var txModel = MapToViewModel(message);
@@ -1026,15 +1071,15 @@ namespace ToolKitHMI.ViewModels
                     _messageQueue.Enqueue(txModel);
                 }
                 else
-                    _log.Warn("[CAN] 发送失败");
+                    LogWarn("[CAN] 发送失败");
             }
             catch (CanServiceException ex)
             {
-                _log.Error($"[CAN] 发送异常: {ex.Message} (错误码={ex.ErrorCode})");
+                LogError($"[CAN] 发送异常: {ex.Message} (错误码={ex.ErrorCode})");
             }
             catch (Exception ex)
             {
-                _log.Error($"[CAN] 发送异常: {ex.Message}");
+                LogError($"[CAN] 发送异常: {ex.Message}");
             }
         }
 
@@ -1043,7 +1088,7 @@ namespace ToolKitHMI.ViewModels
         {
             if (!IsTosunSelected)
             {
-                _log.Warn("[TOSUN] 仅 TOSUN 驱动支持打开 TSMaster GUI");
+                LogWarn("[TOSUN] 仅 TOSUN 驱动支持打开 TSMaster GUI");
                 return;
             }
 
@@ -1052,7 +1097,7 @@ namespace ToolKitHMI.ViewModels
                 var hwType = ParseHardwareType(SelectedDriverType);
                 if (hwType != null && _canManager.CurrentHardwareType != hwType.Value)
                 {
-                    _log.Info($"[TOSUN] 硬件尚未切换到 TOSUN，先切换硬件...");
+                    LogInfo($"[TOSUN] 硬件尚未切换到 TOSUN，先切换硬件...");
                     await _canManager.SwitchHardwareAsync(hwType.Value);
                     RefreshChannels();
                 }
@@ -1061,16 +1106,16 @@ namespace ToolKitHMI.ViewModels
                 if (result)
                 {
                     RefreshChannels();
-                    _log.Info("[TOSUN] TSMaster 窗口已打开，已用 server 真实映射刷新 CanChannels");
+                    LogInfo("[TOSUN] TSMaster 窗口已打开，已用 server 真实映射刷新 CanChannels");
                 }
                 else
                 {
-                    _log.Warn("[TOSUN] 打开 TSMaster GUI 失败或被取消");
+                    LogWarn("[TOSUN] 打开 TSMaster GUI 失败或被取消");
                 }
             }
             catch (Exception ex)
             {
-                _log.Error($"[TOSUN] 打开 TSMaster 失败: {ex.Message}");
+                LogError($"[TOSUN] 打开 TSMaster 失败: {ex.Message}");
             }
         }
 
@@ -1084,7 +1129,7 @@ namespace ToolKitHMI.ViewModels
         {
             if (!IsTosunSelected)
             {
-                _log.Warn("[TOSUN] 仅 TOSUN 驱动支持刷新真实通道映射");
+                LogWarn("[TOSUN] 仅 TOSUN 驱动支持刷新真实通道映射");
                 return;
             }
             try
@@ -1093,20 +1138,20 @@ namespace ToolKitHMI.ViewModels
                 switch (result.Status)
                 {
                     case RefreshTosunMappingsStatus.Success:
-                        _log.Info($"[TOSUN] 刷新成功，共 {result.ChannelCount} 条映射");
+                        LogInfo($"[TOSUN] 刷新成功，共 {result.ChannelCount} 条映射");
                         RefreshChannels();
                         break;
                     case RefreshTosunMappingsStatus.NotTosunDriver:
-                        _log.Warn($"[TOSUN] {result.ErrorMessage}");
+                        LogWarn($"[TOSUN] {result.ErrorMessage}");
                         break;
                     case RefreshTosunMappingsStatus.Failed:
-                        _log.Error($"[TOSUN] 刷新真实映射失败: {result.ErrorMessage}");
+                        LogError($"[TOSUN] 刷新真实映射失败: {result.ErrorMessage}");
                         break;
                 }
             }
             catch (Exception ex)
             {
-                _log.Error($"[TOSUN] 刷新真实映射异常: {ex.Message}");
+                LogError($"[TOSUN] 刷新真实映射异常: {ex.Message}");
             }
         }
 
@@ -1135,7 +1180,7 @@ namespace ToolKitHMI.ViewModels
                 _filteredIdEnd = 0x1FFFFFFF;
                 _filteredDirection = CanDirectionType.Both;
                 FilterCount = Messages.Count;
-                _log.Info($"[CAN] 清除筛选 | 显示全部 {FilterCount} 条");
+                LogInfo($"[CAN] 清除筛选 | 显示全部 {FilterCount} 条");
             }
             else
             {
@@ -1151,7 +1196,7 @@ namespace ToolKitHMI.ViewModels
                 _messageView.Filter = o => o is Models.CanMessageModel msg && PassFilterModel(msg);
                 _messageView.Refresh();
                 FilterCount = _messageView.Cast<CanMessageModel>().Count();
-                _log.Info($"[CAN] 应用筛选 | ID={FilterIdStart}~{FilterIdEnd} 通道={FilterChannel} 方向={FilterDirection} | 匹配={FilterCount}/{Messages.Count}");
+                LogInfo($"[CAN] 应用筛选 | ID={FilterIdStart}~{FilterIdEnd} 通道={FilterChannel} 方向={FilterDirection} | 匹配={FilterCount}/{Messages.Count}");
             }
         }
 
@@ -1209,7 +1254,7 @@ namespace ToolKitHMI.ViewModels
         {
             if (!IsBusOn)
             {
-                _log.Warn("[CAN] 总线未开启，无法启动周期发送");
+                LogWarn("[CAN] 总线未开启，无法启动周期发送");
                 return;
             }
 
@@ -1219,7 +1264,7 @@ namespace ToolKitHMI.ViewModels
 
             if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < 10)
             {
-                _log.Warn("[CAN] 周期过短（<10ms），已重置为 100ms");
+                LogWarn("[CAN] 周期过短（<10ms），已重置为 100ms");
                 periodMs = 100;
                 SendPeriod = "100";
             }
@@ -1231,7 +1276,7 @@ namespace ToolKitHMI.ViewModels
             _periodicTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(periodMs));
             _periodicTask = RunPeriodicAsync(_periodicCts.Token);
             RaisePropertyChanged(nameof(IsPeriodicRunning));
-            _log.Info($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
+            LogInfo($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
         }
 
         private async Task RunPeriodicAsync(CancellationToken ct)
@@ -1247,7 +1292,7 @@ namespace ToolKitHMI.ViewModels
                     catch (Exception ex)
                     {
                         // 单次发送失败不应终止整个周期循环
-                        _log.Warn($"[CAN] 周期发送单次失败: {ex.Message}");
+                        LogWarn($"[CAN] 周期发送单次失败: {ex.Message}");
                     }
                 }
             }
@@ -1265,7 +1310,7 @@ namespace ToolKitHMI.ViewModels
             _periodicCts = null;
             _periodicTask = null;
             RaisePropertyChanged(nameof(IsPeriodicRunning));
-            _log.Info("[CAN] 停止周期触发");
+            LogInfo("[CAN] 停止周期触发");
         }
 
         /// <summary>
@@ -1329,7 +1374,7 @@ namespace ToolKitHMI.ViewModels
             if (_messageView?.Filter == null)
                 FilterCount = Messages.Count;
 
-            _log.Info($"[CAN] 超时清除 {staleMessages.Count} 条报文");
+            LogInfo($"[CAN] 超时清除 {staleMessages.Count} 条报文");
         }
 
         /// <summary>
@@ -1443,14 +1488,17 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(CanToolViewModel)}] 页面激活");
+            LogInfo($"[{nameof(CanToolViewModel)}] 页面激活");
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+        /// <summary>IRegionMemberLifetime：页面是否持久化缓存</summary>
+        public bool KeepAlive => true;
+
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(CanToolViewModel)}] 页面失活");
+            LogInfo($"[{nameof(CanToolViewModel)}] 页面失活");
         }
 
         #endregion
@@ -1459,27 +1507,33 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            _log.Warn($"[{nameof(CanToolViewModel)}] Destroy — ViewModel 被销毁");
+            LogWarn($"[{nameof(CanToolViewModel)}] Destroy — ViewModel 被销毁");
 
             try
             {
+                // 0. 取消并释放硬件切换 CTS
+                _switchHardwareCts?.Cancel();
+                _switchHardwareCts?.Dispose();
+                _switchHardwareCts = null;
+
                 // 1. 停止周期发送
                 StopPeriodic();
 
-                // 2. 关闭总线（通过 Task.Run 卸载到线程池，避免 UI 线程同步等待导致死锁）
+                // 2. 关闭总线：fire-and-forget 异步断开硬件，避免阻塞 UI 线程导致死锁。
+                //    DisconnectChannelAsync 内部可能触发 Dispatcher.Invoke，若在 UI 线程上
+                //    同步等待（GetAwaiter().GetResult()）会死锁，因此改为不等待的异步卸载。
                 if (IsBusOn)
                 {
-                    try
+                    var ch = _canManager.GetConnectedChannel();
+                    if (ch >= 0)
                     {
-                        var ch = _canManager.GetConnectedChannel();
-                        if (ch >= 0)
-                            Task.Run(async () => await _canManager.DisconnectChannelAsync(ch))
-                                .GetAwaiter().GetResult();
+                        _ = Task.Run(async () =>
+                        {
+                            try { await _canManager.DisconnectChannelAsync(ch); }
+                            catch (Exception ex) { LogWarn($"[CAN] Destroy 异步断开连接异常: {ex.Message}"); }
+                        });
                     }
-                    catch (Exception ex)
-                    {
-                        _log.Warn($"[CAN] 断开连接异常: {ex.Message}");
-                    }
+                    // 本地状态同步清理（不等待硬件断开完成，避免阻塞 UI 线程）
                     IsBusOn = false;
                 }
 
@@ -1491,7 +1545,7 @@ namespace ToolKitHMI.ViewModels
             }
             catch (Exception ex)
             {
-                _log.Error($"[{nameof(CanToolViewModel)}] Destroy 异常: {ex.Message}");
+                LogError($"[{nameof(CanToolViewModel)}] Destroy 异常: {ex.Message}");
             }
 
             // 销毁时批量清空报文列表

@@ -40,6 +40,9 @@ namespace ToolKitHMI.Services.Uds.Interfaces
 
         bool IsOpen { get; }
 
+        /// <summary>设置 S3 会话超时时间（ISO 14229-1 默认 5 秒）</summary>
+        void SetS3Timeout(TimeSpan timeout);
+
         #endregion
 
         #region 会话管理

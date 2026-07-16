@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows.Input;
+using System.Diagnostics;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
@@ -21,18 +22,28 @@ namespace ToolKitHMI.ViewModels
         private MenuItemModel? _selectedItem;
         private bool _isSidebarExpanded = false;
 
+        [Conditional("ENABLE_LOG_SIDEBAR")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_SIDEBAR")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_SIDEBAR")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_SIDEBAR")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_SIDEBAR")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
+
         public SidebarViewModel(IRegionManager regionManager, ILogService log)
         {
             _regionManager = regionManager;
             _log = log;
 
             // 初始化命令
-            NavigateCommand = new DelegateCommand<MenuItemModel?>(OnNavigate);
             ToggleSidebarCommand = new DelegateCommand(ToggleSidebar);
             ToggleGroupCommand = new DelegateCommand<MenuItemModel?>(ToggleGroup);
             SelectItemCommand = new DelegateCommand<MenuItemModel?>(SelectItem);
 
-            _log.Info($"[{nameof(SidebarViewModel)}] 初始化侧边栏导航");
+            LogInfo($"[{nameof(SidebarViewModel)}] 初始化侧边栏导航");
             InitializeMenu();
         }
 
@@ -59,9 +70,6 @@ namespace ToolKitHMI.ViewModels
             set => SetProperty(ref _isSidebarExpanded, value);
         }
 
-        /// <summary>导航命令 — 由 MenuItem 的 MouseLeftButtonDown 行为触发</summary>
-        public ICommand NavigateCommand { get; }
-
         /// <summary>切换侧边栏展开/折叠</summary>
         public ICommand ToggleSidebarCommand { get; }
 
@@ -77,7 +85,7 @@ namespace ToolKitHMI.ViewModels
         private void ToggleSidebar()
         {
             IsSidebarExpanded = !IsSidebarExpanded;
-            _log.Info($"侧边栏 {(IsSidebarExpanded ? "展开" : "折叠")}");
+            LogInfo($"侧边栏 {(IsSidebarExpanded ? "展开" : "折叠")}");
         }
 
         /// <summary>切换分组展开/折叠状态</summary>
@@ -100,9 +108,8 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>
         /// 初始化菜单树结构。
-        /// 每个菜单项通过 IsPersistent 属性控制页面生命周期：
-        ///   - IsPersistent = true  → 持久化页面，切换时不销毁 ViewModel
-        ///   - IsPersistent = false → 非持久化页面，切换时销毁 ViewModel
+        /// 注：IsPersistent 字段当前为设计意图标记，实际生命周期由各 ViewModel 的
+        /// IsNavigationTarget 返回值决定（当前均返回 true，即所有页面均被 Region 缓存复用）。
         /// </summary>
         private void InitializeMenu()
         {
@@ -114,32 +121,32 @@ namespace ToolKitHMI.ViewModels
                 IsExpanded = true,
                 Children =
                 {
-                    // INPUT采集驱动 — 持久化：需要持续采集数据，切换页面时不销毁
+                    // INPUT采集驱动 — 非持久化
                     new MenuItemModel
                     {
                         Title = "INPUT",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE7B5",
                         TargetView = "InputDataView",
-                        IsPersistent = true
+                        IsPersistent = false
                     },
-                    // OUTPUT输出驱动 — 持久化：保留已加载的历史数据缓存
+                    // OUTPUT输出驱动 — 非持久化
                     new MenuItemModel
                     {
                         Title = "OUTPUT",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE7B7",
                         TargetView = "OutputDataView",
-                        IsPersistent = true
+                        IsPersistent = false
                     } ,
-                    // ANALOG模拟采集 — 持久化：保留已加载的历史数据缓存
+                    // ANALOG模拟采集 — 非持久化
                     new MenuItemModel
                     {
                         Title = "ANALOG",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE974",
                         TargetView = "AnalogDataView",
-                        IsPersistent = true
+                        IsPersistent = false
                     }
                 }
             });
@@ -152,41 +159,23 @@ namespace ToolKitHMI.ViewModels
                 IsExpanded = true,
                 Children =
                 {
-                    // CAN 工具 — 非持久化：轻量级工具，切换时销毁
+                    // CAN 工具 — 持久化
                     new MenuItemModel
                     {
                         Title = "CAN",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE916",
                         TargetView = "CanToolView",
-                        IsPersistent = false
+                        IsPersistent = true
                     },
-                    // LIN 工具 — 非持久化：轻量级工具，切换时销毁
-                    new MenuItemModel
-                    {
-                        Title = "LIN",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE805",
-                        TargetView = "LinToolView",
-                        IsPersistent = false
-                    },
-                    // SerialPort 工具 — 非持久化：轻量级工具，切换时销毁
-                    new MenuItemModel
-                    {
-                        Title = "SerialPort",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE909",
-                        TargetView = "LinToolView",
-                        IsPersistent = false
-                    },
-                    // UDS 工具 — 非持久化：轻量级工具，切换时销毁
+                    // UDS 工具 — 持久化
                     new MenuItemModel
                     {
                         Title = "UDS",
                         IconKind = MenuIconType.FontIcon,
                         Icon = "\uE840",
                         TargetView = "UdsToolView",
-                        IsPersistent = false
+                        IsPersistent = true
                     }
                 }
             });
@@ -235,7 +224,7 @@ namespace ToolKitHMI.ViewModels
             {
                 firstItem.IsSelected = true;
                 SelectedItem = firstItem;
-                _log.Info($"默认选中: {firstItem.Title} (持久化={firstItem.IsPersistent})");
+                LogInfo($"默认选中: {firstItem.Title} (持久化={firstItem.IsPersistent})");
             }
         }
 
@@ -245,15 +234,15 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>
         /// 执行 PRISM 导航到目标视图。
-        /// 持久化页面通过 INavigationAware 控制生命周期，Region 会缓存其 View/ViewModel 实例。
-        /// 非持久化页面在切换时会被销毁，下次进入重新创建。
+        /// 当前所有页面通过 IsNavigationTarget=true 被 Region 缓存复用，
+        /// 切换页面不会销毁 ViewModel 实例。
         /// </summary>
         private void OnNavigate(MenuItemModel? item)
         {
             if (item == null || item.IsGroup || string.IsNullOrEmpty(item.TargetView))
                 return;
 
-            _log.Info($"导航到: {item.Title} ({item.TargetView}) [持久化={item.IsPersistent}]");
+            LogInfo($"导航到: {item.Title} ({item.TargetView}) [持久化={item.IsPersistent}]");
 
             // 更新所有菜单项的选中高亮状态
             foreach (var menuItem in MenuItems.SelectMany(g => g.Children))
@@ -261,10 +250,16 @@ namespace ToolKitHMI.ViewModels
                 menuItem.IsSelected = menuItem == item;
             }
 
-            // 使用 PRISM 导航到目标视图
-            // 持久化页面的 ViewModel 会被 Region 缓存，不会触发 Destruct()
-            // 非持久化页面的 ViewModel 会在切换时触发 Destruct() 销毁
-            _regionManager.RequestNavigate(RegionNames.ContentRegion, item.TargetView);
+            // 使用 PRISM 导航到目标视图，通过回调捕获导航失败并记录日志
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, item.TargetView, result =>
+            {
+                // Prism 9.0: INavigationResult 属性为 Success / Exception（非 Result / Error）
+                if (result == null || !result.Success)
+                {
+                    var error = result?.Exception?.Message ?? "未知原因";
+                    LogError($"导航失败: {item.TargetView} — {error}");
+                }
+            });
         }
 
         #endregion

@@ -37,6 +37,9 @@ namespace ToolKitHMI.Services.Uds.Adapter
         public uint TxId => _txId;
         public uint RxId => _rxId;
 
+        /// <summary>修复 P1-13：CAN 通道错误/断开事件，通知上层协议栈触发 StackError</summary>
+        public event Action<string, Exception?>? ErrorOccurred;
+
         string ICanMessageObserver.ObserverId => $"UdsAdapter_Ch{_channel}";
 
         public CanControllerAdapter(ICanServiceManager canManager, ILogService log = null)
@@ -134,8 +137,10 @@ namespace ToolKitHMI.Services.Uds.Adapter
             if (!queued)
             {
                 // 发送队列已满（容量 1000），报文被 DropOldest 丢弃
-                throw new CanServiceException(
-                    $"UDS 发送失败：CAN 发送队列已满，报文被丢弃 (ID=0x{canId:X})");
+                var errorMsg = $"UDS 发送失败：CAN 发送队列已满，报文被丢弃 (ID=0x{canId:X})";
+                _log?.Error($"[Adapter] {errorMsg}");
+                ErrorOccurred?.Invoke(errorMsg, null);
+                throw new CanServiceException(errorMsg);
             }
         }
 
@@ -225,10 +230,24 @@ namespace ToolKitHMI.Services.Uds.Adapter
 
         void ICanMessageObserver.OnChannelStatusChanged(object sender, ChannelStatusInfo status)
         {
-            // 通道状态变化，目前不需要特殊处理
+            // 修复 P1-13：通道状态变化时检测断开/错误，触发 ErrorOccurred 通知上层
             if (_channel >= 0 && status.ChannelNumber == _channel)
             {
                 _log?.Debug($"[Adapter] Ch={status.ChannelNumber} 状态变更: Connected={status.IsConnected}");
+
+                // 检测断开或故障状态（BUS-OFF 等），触发错误事件通知 UDS 协议栈
+                if (status.State == ChannelConnectionState.Disconnected ||
+                    status.State == ChannelConnectionState.Faulted)
+                {
+                    var errorMsg = status.State == ChannelConnectionState.Faulted
+                        ? $"CAN 通道故障 (BUS-OFF/Faulted): Ch={status.ChannelNumber}"
+                        : $"CAN 通道断开: Ch={status.ChannelNumber}";
+                    if (!string.IsNullOrEmpty(status.ErrorMessage))
+                        errorMsg += $" — {status.ErrorMessage}";
+
+                    _log?.Error($"[Adapter] {errorMsg}");
+                    ErrorOccurred?.Invoke(errorMsg, null);
+                }
             }
         }
 

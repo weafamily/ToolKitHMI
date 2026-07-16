@@ -30,7 +30,7 @@ namespace ToolKitHMI.Services.Excel
 
         public DataTable ReadExcelToDataTable(string filePath, string sheetName = "Sheet1")
         {
-            ThrowIfInvalidPath(filePath);
+            filePath = ThrowIfInvalidPath(filePath);
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Excel 文件不存在。", filePath);
 
@@ -53,7 +53,7 @@ namespace ToolKitHMI.Services.Excel
 
         public List<T> ReadExcelToList<T>(string filePath, string sheetName = "Sheet1") where T : new()
         {
-            ThrowIfInvalidPath(filePath);
+            filePath = ThrowIfInvalidPath(filePath);
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Excel 文件不存在。", filePath);
 
@@ -84,7 +84,7 @@ namespace ToolKitHMI.Services.Excel
         /// <exception cref="FileNotFoundException">文件不存在。</exception>
         public List<string> GetSheetNames(string filePath)
         {
-            ThrowIfInvalidPath(filePath);
+            filePath = ThrowIfInvalidPath(filePath);
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Excel 文件不存在。", filePath);
 
@@ -111,7 +111,7 @@ namespace ToolKitHMI.Services.Excel
 
         public void WriteDataTableToExcel(DataTable data, string filePath, string sheetName = "Sheet1", bool createNewFile = true)
         {
-            ThrowIfInvalidPath(filePath);
+            filePath = ThrowIfInvalidPath(filePath);
             ArgumentNullException.ThrowIfNull(data);
 
             try
@@ -146,7 +146,7 @@ namespace ToolKitHMI.Services.Excel
 
         public void ExportListToExcel<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1")
         {
-            ThrowIfInvalidPath(filePath);
+            filePath = ThrowIfInvalidPath(filePath);
             ArgumentNullException.ThrowIfNull(data);
 
             try
@@ -169,7 +169,7 @@ namespace ToolKitHMI.Services.Excel
         /// <inheritdoc/>
         public void ExportListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1")
         {
-            ThrowIfInvalidPath(filePath);
+            filePath = ThrowIfInvalidPath(filePath);
             ArgumentNullException.ThrowIfNull(data);
             ArgumentNullException.ThrowIfNull(columns);
 
@@ -739,22 +739,53 @@ namespace ToolKitHMI.Services.Excel
         #endregion
 
         /// <summary>
-        /// 校验文件路径参数，为空/空白/含非法字符/超长时抛出异常。
-        /// <para>作为所有读写方法的前置守卫（guard clause），确保路径参数基本合法。</para>
+        /// 校验文件路径参数，为空/空白/含非法字符时抛出异常，并返回规范化后的路径。
+        /// <para>作为所有读写方法的前置守卫（guard clause），确保路径参数基本合法。
+        /// 对于超过 MAX_PATH(260) 的绝对路径，自动添加 <c>\\?\</c> 长路径前缀以突破 Windows 路径长度限制。</para>
         /// </summary>
         /// <param name="filePath">待校验的文件路径。</param>
-        /// <exception cref="ArgumentException">路径为空、空白、超长或包含非法字符。</exception>
-        private static void ThrowIfInvalidPath(string filePath)
+        /// <returns>规范化后的路径（长路径已添加 <c>\\?\</c> 前缀）。</returns>
+        /// <exception cref="ArgumentException">路径为空、空白或包含非法字符。</exception>
+        private static string ThrowIfInvalidPath(string filePath)
         {
             if (string.IsNullOrWhiteSpace(filePath))
                 throw new ArgumentException("文件路径不能为空。", nameof(filePath));
 
-            if (filePath.Length > 260)
-                throw new ArgumentException("文件路径长度超过 260 字符限制。", nameof(filePath));
-
             char[] invalidChars = Path.GetInvalidPathChars();
             if (filePath.Any(c => invalidChars.Contains(c)))
                 throw new ArgumentException("文件路径包含非法字符。", nameof(filePath));
+
+            // Windows 长路径支持：对超过 MAX_PATH(260) 的绝对路径添加 \\?\ 前缀以突破限制
+            return NormalizeLongPath(filePath);
+        }
+
+        /// <summary>
+        /// 为绝对路径添加 <c>\\?\</c> 长路径前缀以突破 Windows MAX_PATH(260) 限制。
+        /// <para>仅对超过 260 字符的绝对路径生效；相对路径和已带前缀的路径原样返回。
+        /// 注意：添加 <c>\\?\</c> 前缀后路径不再支持 <c>.</c>/<c>..</c> 相对组件，调用方应传入绝对路径。</para>
+        /// </summary>
+        /// <param name="filePath">原始文件路径。</param>
+        /// <returns>规范化后的路径；短路径原样返回。</returns>
+        private static string NormalizeLongPath(string filePath)
+        {
+            // 短路径无需处理
+            if (filePath.Length <= 260)
+                return filePath;
+
+            // 已带长路径前缀
+            if (filePath.StartsWith(@"\\?\", StringComparison.Ordinal))
+                return filePath;
+
+            // UNC 路径：\\server\share\... → \\?\UNC\server\share\...
+            if (filePath.StartsWith(@"\\", StringComparison.Ordinal))
+                return @"\\?\UNC\" + filePath.Substring(2);
+
+            // 盘符绝对路径：C:\... → \\?\C:\...
+            if (filePath.Length >= 2 && filePath[1] == ':')
+                return @"\\?\" + filePath;
+
+            // 相对路径无法添加前缀，原样返回
+            return filePath;
         }
 
         /// <summary>

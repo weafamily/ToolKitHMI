@@ -1,20 +1,21 @@
 using System;
+using System.Threading;
 using ToolKitHMI.Models.Uds;
 
 namespace ToolKitHMI.Services.Uds.Core
 {
     /// <summary>
     /// <b>状态模式 (State Pattern)</b> — UDS 诊断会话状态机。
-    /// 
-    /// 管理 ISO 14229-1 定义的三层会话：
+    ///
+    /// 管理 Iso 14229-1 定义的三层会话：
     ///   Default → Extended → Programming → Default (超时回退)
-    /// 
+    ///
     /// 核心规则:
     ///   - 离开非 Default 会话时重置安全状态
-    ///   - S3 超时自动回退 Default
+    ///   - S3 超时自动回退 Default（后台 Timer 自动检查）
     ///   - 线程安全的状态管理
     /// </summary>
-    public class UdsSessionStateMachine
+    public class UdsSessionStateMachine : IDisposable
     {
         private readonly object _lock = new();
         private SessionType _currentSession = SessionType.Default;
@@ -23,19 +24,37 @@ namespace ToolKitHMI.Services.Uds.Core
         private DateTime _lastActivity = DateTime.UtcNow;
         private string _ecuAddress = string.Empty;
 
+        /// <summary>S3 超时时间（ISO 14229-1 默认 5 秒）</summary>
+        private TimeSpan _s3Timeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>后台 S3 超时检查定时器（周期 500ms）</summary>
+        private readonly Timer _s3Timer;
+
         public SessionType CurrentSession { get { lock (_lock) return _currentSession; } }
         public bool IsAuthenticated { get { lock (_lock) return _isAuthenticated; } }
         public byte SecurityLevel { get { lock (_lock) return _securityLevel; } }
         public DateTime LastActivity { get { lock (_lock) return _lastActivity; } }
         public string EcuAddress { get { lock (_lock) return _ecuAddress; } }
 
-        public UdsSessionInfo Snapshot => new()
+        /// <summary>
+        /// 获取当前会话状态的原子快照（P3-7 修复：单次 lock 读取所有字段，避免不一致）。
+        /// </summary>
+        public UdsSessionInfo Snapshot
         {
-            EcuAddress = EcuAddress,
-            CurrentSession = CurrentSession,
-            SecurityLevel = IsAuthenticated ? ToUnlockState(SecurityLevel) : SecurityUnlockState.Locked,
-            LastActivity = LastActivity
-        };
+            get
+            {
+                lock (_lock)
+                {
+                    return new UdsSessionInfo
+                    {
+                        EcuAddress = _ecuAddress,
+                        CurrentSession = _currentSession,
+                        SecurityLevel = _isAuthenticated ? ToUnlockState(_securityLevel) : SecurityUnlockState.Locked,
+                        LastActivity = _lastActivity
+                    };
+                }
+            }
+        }
 
         private static SecurityUnlockState ToUnlockState(byte level) => level switch
         {
@@ -46,6 +65,41 @@ namespace ToolKitHMI.Services.Uds.Core
         };
 
         public event Action<SessionType, bool, byte>? StateChanged;
+
+        /// <summary>
+        /// 构造函数 — 启动后台 S3 超时检查定时器（P1-3 修复）。
+        /// 定器周期 500ms，自动检查 S3 超时并在超时后回退到 Default 会话。
+        /// </summary>
+        public UdsSessionStateMachine()
+        {
+            _s3Timer = new Timer(OnS3TimerTick, null, 500, 500);
+        }
+
+        /// <summary>设置 S3 超时时间（可在协议栈打开时配置）</summary>
+        public void SetS3Timeout(TimeSpan timeout)
+        {
+            lock (_lock) _s3Timeout = timeout;
+        }
+
+        /// <summary>S3 定时器回调 — 检查超时并自动回退 Default 会话</summary>
+        private void OnS3TimerTick(object? state)
+        {
+            try
+            {
+                TimeSpan timeout;
+                lock (_lock) timeout = _s3Timeout;
+
+                if (CheckS3Timeout(timeout))
+                {
+                    // S3 超时，自动回退到 Default 会话
+                    TransitionTo(SessionType.Default);
+                }
+            }
+            catch
+            {
+                // Timer 回调异常不应传播
+            }
+        }
 
         public void Touch()
         {
@@ -156,6 +210,14 @@ namespace ToolKitHMI.Services.Uds.Core
 
             // 事件触发移到 lock 外部，与 TransitionTo/SetAuthenticated/LockSecurity 保持一致
             StateChanged?.Invoke(newSession, newAuth, newLevel);
+        }
+
+        /// <summary>
+        /// 释放资源 — 停止后台 S3 超时检查定时器（P1-3 修复）。
+        /// </summary>
+        public void Dispose()
+        {
+            _s3Timer?.Dispose();
         }
     }
 }

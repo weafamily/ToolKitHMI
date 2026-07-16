@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Data;
+using System.Windows.Media;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
 using ToolKitHMI.Globals;
@@ -29,11 +33,11 @@ namespace ToolKitHMI.ViewModels
     ///   5. OnNavigatedFrom 时取消注册观察者 + 熄灭所有信号卡片
     ///   6. Destroy 时释放资源（兜底）
     /// </summary>
-    public class AnalogDataViewModel : BindableBase, INavigationAware, IDestructible
+    public class AnalogDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
-        private readonly JsonSerializerOptions _jsonOptions = new()
+        private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true,
             PropertyNamingPolicy = null,
@@ -44,20 +48,50 @@ namespace ToolKitHMI.ViewModels
         /// <summary>CAN 驱动匿名观察者（标准模式）</summary>
         private ICanMessageObserver? _canObserver;
 
+        [Conditional("ENABLE_LOG_ANALOGDATA")]
+        private void LogDebug(string message) => _log.Debug(message);
+        [Conditional("ENABLE_LOG_ANALOGDATA")]
+        private void LogInfo(string message) => _log.Info(message);
+        [Conditional("ENABLE_LOG_ANALOGDATA")]
+        private void LogWarn(string message) => _log.Warn(message);
+        [Conditional("ENABLE_LOG_ANALOGDATA")]
+        private void LogError(string message) => _log.Error(message);
+        [Conditional("ENABLE_LOG_ANALOGDATA")]
+        private void LogError(Exception ex, string message) => _log.Error(ex, message);
+
         /// <summary>
         /// CanId → 信号解析映射表。
         /// Key = CAN ID (uint)，Value = 该帧中各信号的 (卡片索引, 字节偏移) 列表。
         /// </summary>
         private Dictionary<uint, List<AnalogParseInfo>>? _signalMap;
 
-        /// <summary>瀑布流卡片集合</summary>
+        /// <summary>模拟量信号数据集合（内部列表，不直接绑定到 UI）</summary>
         public ObservableCollection<AnalogDataCardModel> Cards { get; } = new();
+
+        /// <summary>DataGrid 绑定的过滤视图（支持按 EnumId 模糊搜索）</summary>
+        public ICollectionView CardsView => _cardsView ??= CollectionViewSource.GetDefaultView(Cards);
+
+        private ICollectionView? _cardsView;
+
+        /// <summary>搜索框文本（按 EnumId 模糊匹配，不区分大小写）</summary>
+        private string _searchText = string.Empty;
+        public string SearchText
+        {
+            get => _searchText;
+            set
+            {
+                if (SetProperty(ref _searchText, value))
+                {
+                    _cardsView?.Refresh();
+                }
+            }
+        }
 
         public AnalogDataViewModel(ILogService log, ICanServiceManager canManager)
         {
             _log = log;
             _canManager = canManager;
-            _log.Debug($"[{nameof(AnalogDataViewModel)}] 构造函数");
+            LogDebug($"[{nameof(AnalogDataViewModel)}] 构造函数");
             LoadConfiguration();
         }
 
@@ -72,17 +106,17 @@ namespace ToolKitHMI.ViewModels
             if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
             {
                 json = File.ReadAllText(configPath, System.Text.Encoding.UTF8);
-                _log.Info($"[{nameof(AnalogDataViewModel)}] 使用外部配置文件: {configPath}");
+                LogInfo($"[{nameof(AnalogDataViewModel)}] 使用外部配置文件: {configPath}");
             }
             else
             {
                 json = EmbeddedResourceHelper.ReadResourceAsString("Files.analog.json");
-                _log.Info($"[{nameof(AnalogDataViewModel)}] 使用嵌入式资源配置");
+                LogInfo($"[{nameof(AnalogDataViewModel)}] 使用嵌入式资源配置");
             }
 
             if (string.IsNullOrEmpty(json))
             {
-                _log.Error($"[{nameof(AnalogDataViewModel)}] 未找到 analog.json 配置文件, " +
+            LogError($"[{nameof(AnalogDataViewModel)}] 未找到 analog.json 配置文件, " +
                     $"已搜索: {Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "analog.json")}");
                 return;
             }
@@ -93,14 +127,14 @@ namespace ToolKitHMI.ViewModels
 
                 if (_frameConfig?.Signals == null || _frameConfig.Signals.Count == 0)
                 {
-                    _log.Warn($"[{nameof(AnalogDataViewModel)}] analog.json 中没有有效信号配置");
+                    LogWarn($"[{nameof(AnalogDataViewModel)}] analog.json 中没有有效信号配置");
                     _frameConfig = null;
                     return;
                 }
 
                 if (_frameConfig?.Frames == null || _frameConfig.Frames.Count == 0)
                 {
-                    _log.Warn($"[{nameof(AnalogDataViewModel)}] analog.json 中没有有效的帧配置");
+                    LogWarn($"[{nameof(AnalogDataViewModel)}] analog.json 中没有有效的帧配置");
                     _frameConfig = null;
                     return;
                 }
@@ -123,7 +157,7 @@ namespace ToolKitHMI.ViewModels
 
                     if (!frameByIndex.TryGetValue(sig.FrameIndex, out var frame))
                     {
-                        _log.Warn($"[{nameof(AnalogDataViewModel)}] 信号 {sig.EnumId} 的 FrameIndex={sig.FrameIndex} " +
+                        LogWarn($"[{nameof(AnalogDataViewModel)}] 信号 {sig.EnumId} 的 FrameIndex={sig.FrameIndex} " +
                             $"在 Frames 中未找到，已跳过");
                         continue;
                     }
@@ -143,20 +177,25 @@ namespace ToolKitHMI.ViewModels
                     Cards.Add(new AnalogDataCardModel
                     {
                         Title = sig.EnumId,
-                        SubTitle = $"{sig.AdcType} | Byte{sig.ByteIdx}",
-                        Value = "--",
+                        AdcType = sig.AdcType,
+                        CanInfo = $"0x{frame.CanId:X} Byte{sig.ByteIdx}",
+                        Description = sig.Description,
                         AdValue = "--",
                         IsRunning = false,
                     });
                 }
 
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
-                _log.Info($"[{nameof(AnalogDataViewModel)}] 成功加载 {Cards.Count} 张模拟量卡片，" +
-                    $"监听 {_signalMap.Count} 个 CAN ID: {canIds}");
-            }
+                LogInfo($"[{nameof(AnalogDataViewModel)}] 成功加载 {Cards.Count} 张模拟量卡片，" +
+                $"监听 {_signalMap.Count} 个 CAN ID: {canIds}");
+
+            // 设置搜索过滤
+            _cardsView = CollectionViewSource.GetDefaultView(Cards);
+            _cardsView.Filter = FilterBySearchText;
+        }
             catch (Exception ex)
             {
-                _log.Error(ex, $"[{nameof(AnalogDataViewModel)}] 加载 analog.json 失败");
+                LogError(ex, $"[{nameof(AnalogDataViewModel)}] 加载 analog.json 失败");
                 _frameConfig = null;
                 _signalMap = null;
             }
@@ -202,19 +241,19 @@ namespace ToolKitHMI.ViewModels
         /// <summary>导航到此页面时：创建匿名观察者并注册到 CAN 管理器</summary>
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(AnalogDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
+            LogInfo($"[{nameof(AnalogDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
 
             if (_canObserver != null) return;
 
             if (!_canManager.IsAvailable)
             {
-                _log.Warn($"[{nameof(AnalogDataViewModel)}] CAN 管理器不可用，跳过观察者注册");
+                LogWarn($"[{nameof(AnalogDataViewModel)}] CAN 管理器不可用，跳过观察者注册");
                 return;
             }
 
             if (_signalMap == null || _signalMap.Count == 0)
             {
-                _log.Warn($"[{nameof(AnalogDataViewModel)}] 信号映射表为空，跳过观察者注册");
+                LogWarn($"[{nameof(AnalogDataViewModel)}] 信号映射表为空，跳过观察者注册");
                 return;
             }
 
@@ -228,12 +267,12 @@ namespace ToolKitHMI.ViewModels
                 _canManager.AttachObserver(_canObserver);
 
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
-                _log.Info($"[{nameof(AnalogDataViewModel)}] 已注册 CAN 报文观察者, " +
+                LogInfo($"[{nameof(AnalogDataViewModel)}] 已注册 CAN 报文观察者, " +
                     $"监听 CAN ID = {canIds}");
             }
             catch (Exception ex)
             {
-                _log.Error(ex, $"[{nameof(AnalogDataViewModel)}] 注册 CAN 观察者失败");
+                LogError(ex, $"[{nameof(AnalogDataViewModel)}] 注册 CAN 观察者失败");
                 _canObserver = null;
             }
         }
@@ -241,10 +280,13 @@ namespace ToolKitHMI.ViewModels
         /// <summary>始终允许导航到此页面</summary>
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+        /// <summary>IRegionMemberLifetime：页面是否持久化缓存</summary>
+        public bool KeepAlive => false;
+
         /// <summary>导航离开时取消注册观察者，熄灭所有信号卡片</summary>
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            _log.Info($"[{nameof(AnalogDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
+            LogInfo($"[{nameof(AnalogDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
             DetachObserver();
 
             foreach (var card in Cards)
@@ -257,7 +299,7 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            _log.Warn($"[{nameof(AnalogDataViewModel)}] Destroy — ViewModel 被销毁");
+            LogWarn($"[{nameof(AnalogDataViewModel)}] Destroy — ViewModel 被销毁");
             DetachObserver();
 
             foreach (var card in Cards)
@@ -283,30 +325,38 @@ namespace ToolKitHMI.ViewModels
             if (map == null) return;
             if (!map.TryGetValue(message.Id, out var signals)) return;
 
-            // 在接收线程上收集 AD 值
-            var adUpdates = new (int cardIndex, string adValue)[signals.Count];
+            // 在接收线程上收集 AD 值（int 原始值 + string 显示值）
+            var adUpdates = new (int cardIndex, int rawValue, string adValue)[signals.Count];
             for (int i = 0; i < signals.Count; i++)
             {
                 var info = signals[i];
                 if (message.DataLength > info.ByteIdx)
                 {
-                    adUpdates[i] = (info.CardIndex, message.Data[info.ByteIdx].ToString());
+                    int raw = message.Data[info.ByteIdx];
+                    adUpdates[i] = (info.CardIndex, raw, raw.ToString());
                 }
                 else
                 {
-                    adUpdates[i] = (info.CardIndex, "--");
+                    adUpdates[i] = (info.CardIndex, -1, "--");
                 }
             }
 
-            // 切回 UI 线程更新卡片
-            Application.Current?.Dispatcher.Invoke(() =>
+            // 切回 UI 线程更新卡片 + 检测位变化触发圆环动画
+            Application.Current?.Dispatcher.BeginInvoke(() =>
             {
-                foreach (var (idx, adVal) in adUpdates)
+                foreach (var (idx, rawVal, adVal) in adUpdates)
                 {
                     if (idx < Cards.Count)
                     {
-                        Cards[idx].AdValue = adVal;
-                        Cards[idx].IsRunning = true;
+                        var card = Cards[idx];
+                        card.AdValue = adVal;
+                        card.IsRunning = true;
+
+                        // 检测 AD 值位变化，触发圆环动画
+                        if (rawVal >= 0)
+                        {
+                            TriggerRingAnimationIfNeeded(card, rawVal);
+                        }
                     }
                 }
             });
@@ -317,20 +367,22 @@ namespace ToolKitHMI.ViewModels
         {
             if (!status.IsConnected)
             {
-                _log.Warn($"[{nameof(AnalogDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
-                Application.Current?.Dispatcher.Invoke(() =>
+                LogWarn($"[{nameof(AnalogDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
+                Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
                     foreach (var card in Cards)
                     {
                         card.AdValue = "--";
                         card.IsRunning = false;
+                        card.PreviousAdValue = -1; // 重置，下次收到报文时不触发动画
+                        card.RingOpacity = 0;
                     }
                 });
             }
             else
             {
                 var connected = _canManager.GetConnectedChannel();
-                _log.Info($"[{nameof(AnalogDataViewModel)}] CAN 通道 {status.ChannelNumber} 已连接, " +
+                LogInfo($"[{nameof(AnalogDataViewModel)}] CAN 通道 {status.ChannelNumber} 已连接, " +
                     $"当前活跃通道: {connected}");
             }
         }
@@ -344,12 +396,107 @@ namespace ToolKitHMI.ViewModels
             {
                 _canManager.DetachObserver(_canObserver);
                 _canObserver = null;
-                _log.Info($"[{nameof(AnalogDataViewModel)}] 已注销 CAN 报文观察者");
+                LogInfo($"[{nameof(AnalogDataViewModel)}] 已注销 CAN 报文观察者");
             }
             catch (Exception ex)
             {
-                _log.Error(ex, $"[{nameof(AnalogDataViewModel)}] 注销 CAN 观察者失败");
+                LogError(ex, $"[{nameof(AnalogDataViewModel)}] 注销 CAN 观察者失败");
             }
+        }
+
+        // ── 圆环动画 ──
+
+        /// <summary>
+        /// 百位/十位/个位变化对应的圆环颜色。
+        /// 索引 0=百位(红) / 1=十位(橙) / 2=个位(绿)
+        /// </summary>
+        private static readonly System.Windows.Media.Color[] s_digitColors =
+        {
+            System.Windows.Media.Color.FromRgb(0xE5, 0x39, 0x35), // 百位=红
+            System.Windows.Media.Color.FromRgb(0xFB, 0x8C, 0x00), // 十位=橙
+            System.Windows.Media.Color.FromRgb(0x43, 0xA0, 0x47), // 个位=绿
+        };
+
+        /// <summary>
+        /// 检测 AD 值的百位/十位/个位变化，触发对应颜色的圆环动画。
+        /// 优先级：百位 > 十位 > 个位（高优先级的变化决定圆环颜色）。
+        /// </summary>
+        private void TriggerRingAnimationIfNeeded(AnalogDataCardModel card, int newAdValue)
+        {
+            if (card.IsRingAnimating) return; // 动画进行中，跳过
+
+            int oldAdValue = card.PreviousAdValue;
+            card.PreviousAdValue = newAdValue;
+
+            // 首次收到数据，不触发动画
+            if (oldAdValue < 0) return;
+
+            // 值未变化
+            if (oldAdValue == newAdValue) return;
+
+            // 拆分各位数字
+            int oldH = oldAdValue / 100, oldT = (oldAdValue / 10) % 10, oldU = oldAdValue % 10;
+            int newH = newAdValue / 100, newT = (newAdValue / 10) % 10, newU = newAdValue % 10;
+
+            int colorIndex;
+            if (newH != oldH) colorIndex = 0;       // 百位变化 → 红
+            else if (newT != oldT) colorIndex = 1;  // 十位变化 → 橙
+            else if (newU != oldU) colorIndex = 2;  // 个位变化 → 绿
+            else return;
+
+            var color = s_digitColors[colorIndex];
+            card.RingColor = new SolidColorBrush(color);
+            _ = AnimateRingAsync(card);
+        }
+
+        /// <summary>
+        /// 圆环动画：从空到满绘制一圈，同时淡出消失。
+        /// 动画总时长 600ms，分 30 帧逐帧更新。
+        /// </summary>
+        private static async Task AnimateRingAsync(AnalogDataCardModel card)
+        {
+            card.IsRingAnimating = true;
+            double circumference = AnalogDataCardModel.RingCircumference;
+
+            // 初始状态：不透明 + 空环
+            card.RingOpacity = 1.0;
+            card.RingDashOffset = circumference;
+
+            const int steps = 30;
+            const int durationMs = 600;
+            int stepMs = durationMs / steps;
+
+            for (int i = 1; i <= steps; i++)
+            {
+                double progress = (double)i / steps;
+
+                // 圆环从空到满绘制
+                card.RingDashOffset = circumference * (1.0 - progress);
+
+                // 后半段淡出
+                if (progress > 0.5)
+                    card.RingOpacity = 1.0 - ((progress - 0.5) * 2.0);
+
+                await Task.Delay(stepMs);
+            }
+
+            // 动画结束：完全透明
+            card.RingOpacity = 0;
+            card.IsRingAnimating = false;
+        }
+
+        // ── 搜索过滤 ──
+
+        /// <summary>
+        /// 按 EnumId（Title）模糊匹配过滤。
+        /// 不区分大小写，空搜索文本时显示全部。
+        /// </summary>
+        private bool FilterBySearchText(object item)
+        {
+            if (string.IsNullOrWhiteSpace(SearchText)) return true;
+            if (item is not AnalogDataCardModel card) return false;
+
+            return card.Title.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>单个模拟量信号的解析元信息</summary>

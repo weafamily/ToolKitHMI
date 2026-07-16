@@ -261,13 +261,17 @@ namespace ToolKitHMI.Services.Can.Hardware
 
                                 var data = new byte[dlc];
                                 Array.Copy(buffer, 0, data, 0, dlc);
+                                // 根据硬件标志设置帧类型：CAN FD 帧映射为 FD，标准/扩展 CAN 2.0 帧映射为 STD。
+                                // CanFrameType 枚举仅区分 STD/FD（CAN 2.0 vs CAN FD），
+                                // isExt（29 位扩展 ID）的区分在 UI 层通过 Id > 0x7FF 判断（与发送侧
+                                // KvaserCanService L330 的 ID 范围判定一致），此处保留 isExt 读取以备扩展。
                                 var model = new CanMessage(
                                     timestampUs: timestamp,
                                     channel: channel,
                                     id: (uint)id,
                                     data: data,
                                     direction: isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
-                                    frameType: CanFrameType.STD,
+                                    frameType: isCanFd ? CanFrameType.FD : CanFrameType.STD,
                                     isCanFd: isCanFd,
                                     bitRateSwitch: brs);
 
