@@ -358,15 +358,25 @@ namespace ToolKitHMI.Services.Uds.Core
                 // -----------------------------------------------
                 // Phase 0: 构建上下文
                 // -----------------------------------------------
+                // 检查服务是否在配置中启用
+                if (!_connectionConfig?.IsServiceEnabled(sid) ?? false)
+                {
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        ValidationError = $"服务 0x{sid:X2} 未在配置中启用",
+                        ElapsedMs = sw.ElapsedMilliseconds
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
                 var context = new UdsServiceContext
                 {
                     Sid = sid,
                     SubFunctionId = subFunction,
                     DataIdentifier = dataIdentifier,
                     DataPayload = dataPayload,
-                    // P0/P1 修复：功能寻址时抑制正响应，但排除需要响应的场景：
-                    //   - 0x3E TesterPresent: 已有独立的 TesterPresentLoop 处理
-                    //   - 0x27 RequestSeed (奇数子功能): 必须收到 ECU 的 Seed 响应
                     SuppressPositiveResponse = IsFunctionalAddressing
                         && sid != 0x3E
                         && !(sid == 0x27 && subFunction.HasValue && subFunction.Value % 2 == 1),
@@ -374,9 +384,9 @@ namespace ToolKitHMI.Services.Uds.Core
                     IsAuthenticated = _sessionState.IsAuthenticated,
                     TimeoutMs = sid switch
                     {
-                        0x11 => UdsTiming.ExtendedP2Ms,          // ECU Reset
-                        0x3E => UdsTiming.TesterPresentP2Ms,     // TesterPresent
-                        _    => UdsTiming.DefaultP2Ms            // 标准请求
+                        0x11 => _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms,
+                        0x3E => _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.TesterPresentP2Ms,
+                        _    => _connectionConfig?.P2TimeoutMs ?? UdsTiming.DefaultP2Ms
                     }
                 };
 
@@ -542,7 +552,7 @@ namespace ToolKitHMI.Services.Uds.Core
                                     $"NRC 0x78 (ResponsePending) 重试次数超过上限 ({MaxPendingRetries})，SID=0x{sid:X2}");
                             }
                             _log?.Debug($"[UDS] 收到 NRC 0x78 (ResponsePending) [{pendingRetryCount}/{MaxPendingRetries}]，切换 P2* 超时继续等待");
-                            currentTimeout = UdsTiming.ExtendedP2Ms;
+                            currentTimeout = _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms;
                             isFirstResponse = false;
                             continue;
                         }

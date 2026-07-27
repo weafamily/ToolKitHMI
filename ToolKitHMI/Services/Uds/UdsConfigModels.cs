@@ -61,6 +61,42 @@ namespace ToolKitHMI.Services.Uds
         /// false: FD 帧始终使用标称比特率（无 BRS）</summary>
         [JsonPropertyName("FdBrs")]
         public bool FdBrs { get; set; } = true;
+
+        /// <summary>P2_CAN — 服务响应超时 (ms)，ISO 14229-1 默认 50ms</summary>
+        [JsonPropertyName("P2TimeoutMs")]
+        public int P2TimeoutMs { get; set; } = 50;
+
+        /// <summary>P2*_CAN — 扩展响应超时 (ms)，ISO 14229-1 默认 5000ms</summary>
+        [JsonPropertyName("P2StarTimeoutMs")]
+        public int P2StarTimeoutMs { get; set; } = 5000;
+
+        /// <summary>N_Bs — 发送方等待流控帧超时 (ms)，ISO 15765-2 默认 75ms</summary>
+        [JsonPropertyName("N_BsTimeoutMs")]
+        public int N_BsTimeoutMs { get; set; } = 75;
+
+        /// <summary>N_Cr — 接收方等待连续帧超时 (ms)，ISO 15765-2 默认 75ms</summary>
+        [JsonPropertyName("N_CrTimeoutMs")]
+        public int N_CrTimeoutMs { get; set; } = 75;
+
+        /// <summary>STmin — 连续帧最小间隔时间 (ms)，ISO 15765-2 默认 10ms</summary>
+        [JsonPropertyName("STminMs")]
+        public int STminMs { get; set; } = 10;
+
+        /// <summary>BS (Block Size) — 流控帧允许的连续帧数量，0 表示不限制</summary>
+        [JsonPropertyName("BlockSize")]
+        public int BlockSize { get; set; } = 0;
+
+        /// <summary>启用的 UDS 服务列表（用于运行时服务过滤）</summary>
+        [JsonPropertyName("EnabledServices")]
+        public List<string>? EnabledServices { get; set; }
+
+        public bool IsServiceEnabled(byte sid)
+        {
+            if (EnabledServices == null || EnabledServices.Count == 0)
+                return true;
+            string sidHex = $"0x{sid:X2}";
+            return EnabledServices.Any(s => s.Equals(sidHex, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     /// <summary>单个 UDS 服务配置节点</summary>
@@ -105,6 +141,56 @@ namespace ToolKitHMI.Services.Uds
             0x31 => Service0x31?.ToList<UdsParameterPresetJson>() ?? new(),
             _ => new()
         };
+    }
+
+    public static class UdsConfigExtensions
+    {
+        public static UdsServiceConfig? GetServiceBySid(this UdsServiceRootConfig config, byte sid)
+        {
+            string sidHex = $"0x{sid:X2}";
+            return config.Services.FirstOrDefault(s => s.Sid.Equals(sidHex, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static byte? ParseSubFunction(this UdsServiceConfig config)
+        {
+            if (string.IsNullOrWhiteSpace(config.SubFunctionId))
+                return null;
+            if (byte.TryParse(config.SubFunctionId.TrimStart('0', 'x', 'X'), System.Globalization.NumberStyles.HexNumber, null, out byte result))
+                return result;
+            return null;
+        }
+
+        public static byte[]? ParseDid(this UdsServiceConfig config)
+        {
+            if (string.IsNullOrWhiteSpace(config.Did))
+                return null;
+            try
+            {
+                string did = config.Did.Replace("0x", "").Replace("X", "").Replace(" ", "");
+                if (did.Length != 4)
+                    return null;
+                return new[] { Convert.ToByte(did.Substring(0, 2), 16), Convert.ToByte(did.Substring(2, 2), 16) };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static byte[]? ParseDataPayload(this UdsServiceConfig config)
+        {
+            if (string.IsNullOrWhiteSpace(config.DataPayload))
+                return null;
+            try
+            {
+                string[] parts = config.DataPayload.Split(new[] { ' ', ',', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                return parts.Select(p => Convert.ToByte(p.TrimStart('0', 'x', 'X'), 16)).ToArray();
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 
     /// <summary>JSON 参数预设基类（读/写服务通用：IsDefault + DataIdentifier）</summary>

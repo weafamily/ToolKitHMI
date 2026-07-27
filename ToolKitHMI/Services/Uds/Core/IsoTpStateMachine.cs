@@ -83,6 +83,10 @@ namespace ToolKitHMI.Services.Uds.Core
         private bool FdFrame => _connectionConfig.FdFrame;
         private bool FdBrs => _connectionConfig.FdBrs;
         private bool IsExtendedId(uint canId) => canId > 0x7FF;
+        private int ConfigBlockSize => _connectionConfig.BlockSize;
+        private int ConfigSTminMs => _connectionConfig.STminMs;
+        private int ConfigN_BsMs => _connectionConfig.N_BsTimeoutMs;
+        private int ConfigN_CrMs => _connectionConfig.N_CrTimeoutMs;
 
         public IsoTpStateMachine(ICanControllerAdapter adapter, bool fdFrame, bool fdBrs,
             uint txId, uint rxId, ILogService? log = null)
@@ -173,8 +177,8 @@ namespace ToolKitHMI.Services.Uds.Core
             LogFrame(IsoTpFrameDirection.Send, _txId, ffFrame);
 
             // ── 等待 FC (带重试) ──
-            byte blockSize = (byte)UdsTiming.BlockSize;
-            int stMinDelayMs = UdsTiming.STminMs;
+            byte blockSize = (byte)ConfigBlockSize;
+            int stMinDelayMs = ConfigSTminMs;
 
             for (int retry = 0; retry <= UdsTiming.MaxRetries; retry++)
             {
@@ -188,7 +192,7 @@ namespace ToolKitHMI.Services.Uds.Core
 
                 try
                 {
-                    var fcRaw = await _adapter.ReceiveAsync(_rxId, UdsTiming.N_BsMs, ct);
+                    var fcRaw = await _adapter.ReceiveAsync(_rxId, ConfigN_BsMs, ct);
                     LogFrame(IsoTpFrameDirection.Receive, _rxId, fcRaw);
                     var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame);
 
@@ -202,7 +206,7 @@ namespace ToolKitHMI.Services.Uds.Core
                         case FlowStatus.Overflow: throw new UdsTransportException("ECU 流控溢出 (FC.OVFLW)");
                     }
 
-                    blockSize = fc.BlockSize > 0 ? fc.BlockSize : (byte)UdsTiming.BlockSize;
+                    blockSize = fc.BlockSize > 0 ? fc.BlockSize : (byte)ConfigBlockSize;
                     stMinDelayMs = ParseStMin(fc.STmin);
                     break;
                 }
@@ -249,7 +253,7 @@ namespace ToolKitHMI.Services.Uds.Core
 
                         try
                         {
-                            var nextFcRaw = await _adapter.ReceiveAsync(_rxId, UdsTiming.N_BsMs, ct);
+                            var nextFcRaw = await _adapter.ReceiveAsync(_rxId, ConfigN_BsMs, ct);
                             LogFrame(IsoTpFrameDirection.Receive, _rxId, nextFcRaw);
                             var nextFc = IsoTpFrameParser.Parse(nextFcRaw, FdFrame);
                             if (nextFc.Kind != IsoTpFrameKind.FlowControl)
@@ -427,7 +431,7 @@ namespace ToolKitHMI.Services.Uds.Core
         /// 返回值用于 <see cref="Task.Delay(int, CancellationToken)"/>，最小粒度为 1ms，
         /// 因此 100μs 量级的值向上取整为 1ms（保守策略，避免压垮 ECU 接收缓冲）。
         /// </summary>
-        private static int ParseStMin(byte stMin)
+        private int ParseStMin(byte stMin)
         {
             // 0x00-0x7F: ms 单位，直接使用（0 表示无间隔要求，1-127 表示 1-127ms）
             if (stMin <= 0x7F) return stMin;
@@ -435,8 +439,8 @@ namespace ToolKitHMI.Services.Uds.Core
             // 0xF1-0xF9: 100μs 单位（0.1-0.9ms），Task.Delay 最小粒度 1ms，向上取整为 1ms
             if (stMin >= 0xF1 && stMin <= 0xF9) return 1;
 
-            // 保留值（0x80-0xEF, 0xFA-0xFF）：回退到默认 STmin
-            return UdsTiming.STminMs;
+            // 保留值（0x80-0xEF, 0xFA-0xFF）：回退到配置的默认 STmin
+            return ConfigSTminMs;
         }
     }
 }

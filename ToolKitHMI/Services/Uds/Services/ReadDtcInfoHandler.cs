@@ -230,34 +230,18 @@ namespace ToolKitHMI.Services.Uds.Services
             sb.Append($"DTC Number:{dtcCount}");
             sb.AppendLine();
 
-            for (int i = 0; i < dtcCount; i += 2)
+            for (int i = 0; i < dtcCount; i++)
             {
-                int offset1 = startIndex + i * 4;
-                byte dtcHigh1 = responseUds[offset1];
-                byte dtcMid1 = responseUds[offset1 + 1];
-                byte dtcLow1 = responseUds[offset1 + 2];
-                byte status1 = responseUds[offset1 + 3];
+                int offset = startIndex + i * 4;
+                byte dtcHigh = responseUds[offset];
+                byte dtcMid = responseUds[offset + 1];
+                byte dtcLow = responseUds[offset + 2];
+                byte status = responseUds[offset + 3];
 
-                string dtcHex1 = $"${dtcHigh1:X2}{dtcMid1:X2}{dtcLow1:X2}";
-                string statusHex1 = $"{status1:X2}";
+                string dtcHex = $"${dtcHigh:X2}{dtcMid:X2}{dtcLow:X2}";
+                string statusHex = $"{status:X2}";
 
-                if (i + 1 < dtcCount)
-                {
-                    int offset2 = startIndex + (i + 1) * 4;
-                    byte dtcHigh2 = responseUds[offset2];
-                    byte dtcMid2 = responseUds[offset2 + 1];
-                    byte dtcLow2 = responseUds[offset2 + 2];
-                    byte status2 = responseUds[offset2 + 3];
-
-                    string dtcHex2 = $"${dtcHigh2:X2}{dtcMid2:X2}{dtcLow2:X2}";
-                    string statusHex2 = $"{status2:X2}";
-
-                    sb.AppendLine($"{dtcHex1} {statusHex1} ### {dtcHex2} {statusHex2}");
-                }
-                else
-                {
-                    sb.Append($"{dtcHex1} {statusHex1}");
-                }
+                sb.AppendLine($"{dtcHex} {statusHex}");
             }
 
             return sb.ToString();

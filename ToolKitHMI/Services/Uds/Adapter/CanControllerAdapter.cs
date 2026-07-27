@@ -255,7 +255,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
                 // 收的是非目标 ID 的帧（可能 ECU 在其他 ID 响应），定期采样诊断
                 if (canId == _rxId)
                     _log?.Warn($"[Adapter] ⚠ 收到目标 RxId=0x{canId:X} 的帧，但没有等待中的请求！");
-                else if (canId == _rxId)
+                else
                     _log?.Debug($"[Adapter] 帧 ID=0x{canId:X} 无队列 (rxId=0x{_rxId:X})，丢弃");
                 return;
             }
