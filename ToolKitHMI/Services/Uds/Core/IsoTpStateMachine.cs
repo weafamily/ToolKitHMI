@@ -82,6 +82,7 @@ namespace ToolKitHMI.Services.Uds.Core
 
         private bool FdFrame => _connectionConfig.FdFrame;
         private bool FdBrs => _connectionConfig.FdBrs;
+        private bool IsExtendedId(uint canId) => canId > 0x7FF;
 
         public IsoTpStateMachine(ICanControllerAdapter adapter, bool fdFrame, bool fdBrs,
             uint txId, uint rxId, ILogService? log = null)
@@ -147,7 +148,7 @@ namespace ToolKitHMI.Services.Uds.Core
         {
             var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
             Transition(IsoTpState.SendSF_WaitResponse);
-            await _adapter.SendAsync(_txId, frame, isCanFd && FdBrs, isCanFd, ct);
+            await _adapter.SendAsync(_txId, frame, IsExtendedId(_txId), isCanFd, isCanFd && FdBrs, ct);
             LogFrame(IsoTpFrameDirection.Send, _txId, frame);
             await Task.Delay(UdsTiming.N_AsMs, ct);
             Transition(IsoTpState.Idle);
@@ -168,7 +169,7 @@ namespace ToolKitHMI.Services.Uds.Core
             var (ffFrame, ffIsCanFd) = IsoTpFrameEncoder.EncodeFirstFrame(data, totalLen, FdFrame);
             int firstDataLen = Math.Min(data.Length, ffMaxData);
             Transition(IsoTpState.SendFF_WaitFC);
-            await _adapter.SendAsync(_txId, ffFrame, ffIsCanFd && FdBrs, ffIsCanFd, ct);
+            await _adapter.SendAsync(_txId, ffFrame, IsExtendedId(_txId), ffIsCanFd, ffIsCanFd && FdBrs, ct);
             LogFrame(IsoTpFrameDirection.Send, _txId, ffFrame);
 
             // ── 等待 FC (带重试) ──
@@ -181,7 +182,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 {
                     _log?.Warn($"[STM] FC 等待超时，重发 FF (第 {retry}/{UdsTiming.MaxRetries} 次)");
                     await Task.Delay(UdsTiming.RetryDelayMs, ct);
-                    await _adapter.SendAsync(_txId, ffFrame, ffIsCanFd && FdBrs, ffIsCanFd, ct);
+                    await _adapter.SendAsync(_txId, ffFrame, IsExtendedId(_txId), ffIsCanFd, ffIsCanFd && FdBrs, ct);
                     LogFrame(IsoTpFrameDirection.Send, _txId, ffFrame);
                 }
 
@@ -226,9 +227,9 @@ namespace ToolKitHMI.Services.Uds.Core
 
                 int cfLen = Math.Min(remaining, cfMaxData);
                 var (cfFrame, cfIsCanFd) = IsoTpFrameEncoder.EncodeConsecutiveFrame(
-                    data, offset, cfLen, seqNum, FdFrame);
-                await _adapter.SendAsync(_txId, cfFrame, cfIsCanFd && FdBrs, cfIsCanFd, ct);
-                LogFrame(IsoTpFrameDirection.Send, _txId, cfFrame);
+                        data, offset, cfLen, seqNum, FdFrame);
+                    await _adapter.SendAsync(_txId, cfFrame, IsExtendedId(_txId), cfIsCanFd, cfIsCanFd && FdBrs, ct);
+                    LogFrame(IsoTpFrameDirection.Send, _txId, cfFrame);
 
                 seqNum = (byte)((seqNum + 1) & 0x0F);
                 offset += cfLen;
@@ -374,7 +375,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 Transition(IsoTpState.RecvFF_SendFC);
                 var (fcFrame, fcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
                     FlowStatus.ContinueToSend, 0, 0, FdFrame);
-                await _adapter.SendAsync(_txId, fcFrame, fcIsCanFd && FdBrs, fcIsCanFd, ct);
+                await _adapter.SendAsync(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
                 LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
             }
 

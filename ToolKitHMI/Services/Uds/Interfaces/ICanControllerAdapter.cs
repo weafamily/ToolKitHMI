@@ -33,10 +33,11 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// <summary>异步发送一个 CAN 帧</summary>
         /// <param name="canId">CAN ID</param>
         /// <param name="data">帧数据（经典 CAN 最多 8 字节，CAN FD 最多 64 字节）</param>
-        /// <param name="isExtended">是否扩展帧</param>
+        /// <param name="isExtended">是否扩展帧（29-bit CAN ID）</param>
         /// <param name="isCanFd">是否使用 CAN FD 帧发送（按帧覆盖 Open 时的全局设置）</param>
+        /// <param name="bitRateSwitch">CAN FD 比特率切换标志（BRS），仅在 isCanFd=true 时有效</param>
         /// <param name="ct">取消令牌</param>
-        Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, CancellationToken ct = default);
+        Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default);
 
         /// <summary>异步等待接收一个 CAN 帧</summary>
         /// <param name="canId">期望的 CAN ID</param>

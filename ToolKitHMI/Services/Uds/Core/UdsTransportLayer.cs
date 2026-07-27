@@ -202,7 +202,8 @@ namespace ToolKitHMI.Services.Uds.Core
                 throw new InvalidOperationException("功能寻址不支持多帧");
 
             var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
-            await _adapter.SendAsync(canId, frame, false, isCanFd, ct);
+            bool isExtendedId = canId > 0x7FF;
+            await _adapter.SendAsync(canId, frame, isExtendedId, isCanFd, isCanFd && FdBrs, ct);
             await Task.Delay(UdsTiming.N_AsMs, ct);
         }
 

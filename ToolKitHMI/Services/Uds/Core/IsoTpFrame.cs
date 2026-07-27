@@ -362,17 +362,21 @@ public static class IsoTpFrameEncoder
         {
             if (data.Length <= UdsTiming.SingleFrameMaxData)
             {
-                // 短数据（≤7字节）：始终使用经典 CAN SF 格式
+                // 短数据（≤7字节）：使用经典 CAN SF 格式（兼容性最好）
                 //   格式: [0x0L, data...]  (PCI=0x0L, L=数据长度)
-                //   原因: 大多数 ECU 不支持 CAN FD SF escape，经典格式兼容性最好
+                //   isCanFd 返回配置值：即使帧格式是经典 CAN，也按配置决定是否使用 CAN FD 总线发送
                 var frame = new byte[data.Length + 1];
                 frame[0] = (byte)(data.Length & 0x0F);
                 Array.Copy(data, 0, frame, 1, data.Length);
-                return (frame, false);
+                return (frame, fdFrame);
             }
 
             // 长数据（8-62字节）：使用 CAN FD SF escape
             //   格式: [0x00, len, data...]
+            //   仅当配置支持 CAN FD 时才使用此路径
+            if (!fdFrame)
+                throw new InvalidOperationException("经典 CAN 不支持超过 7 字节的单帧，数据长度: " + data.Length);
+
             var fdFrameData = new byte[data.Length + 2];
             fdFrameData[0] = 0x00;
             fdFrameData[1] = (byte)(data.Length & 0xFF);

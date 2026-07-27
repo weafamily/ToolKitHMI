@@ -121,7 +121,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
             }
         }
 
-        public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, CancellationToken ct = default)
+        public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
             // 按帧决定 CAN FD 模式: 参数 isCanFd 完全覆盖全局 _useCanFd
@@ -158,11 +158,13 @@ namespace ToolKitHMI.Services.Uds.Adapter
                 }
             }
 
-            bool effectiveBrs = effectiveCanFd && isExtended;
-            var msg = new CanMessage(0, (byte)_channel, canId, data, CanDirectionType.Tx, CanFrameType.STD,
+            bool effectiveBrs = effectiveCanFd && bitRateSwitch;
+            var msg = new CanMessage(0, (byte)_channel, canId, data, CanDirectionType.Tx,
+                effectiveCanFd ? CanFrameType.FD : CanFrameType.STD,
                 isCanFd: effectiveCanFd, bitRateSwitch: effectiveBrs);
             _log?.Debug($"[Adapter] TX CAN ID=0x{canId:X} [{data.Length}字节]" +
                         (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
+                        (isExtended ? " EXT" : "") +
                         $" {BitConverter.ToString(data).Replace("-", " ")}");
             var queued = await _canManager.SendAsync(msg, ct);
             if (!queued)
