@@ -416,10 +416,25 @@ namespace ToolKitHMI.Services.Uds.Core
 
         // ── 工具方法 ──
 
+        /// <summary>
+        /// 解析 ECU 流控帧中的 STmin 字段为连续帧发送间隔（毫秒）。
+        /// ISO 15765-2:2016 §9.2.3 STmin 编码规范:
+        ///   0x00-0x7F: STmin 单位为 ms（0-127ms），0x00 表示无最小间隔要求
+        ///   0x80-0xEF: 保留值
+        ///   0xF1-0xF9: STmin 单位为 100μs（0.1-0.9ms）
+        ///   0xFA-0xFF: 保留值
+        /// 返回值用于 <see cref="Task.Delay(int, CancellationToken)"/>，最小粒度为 1ms，
+        /// 因此 100μs 量级的值向上取整为 1ms（保守策略，避免压垮 ECU 接收缓冲）。
+        /// </summary>
         private static int ParseStMin(byte stMin)
         {
-            if (stMin <= 0x7F) return Math.Max(1, stMin / 10);
-            if (stMin >= 0xF1 && stMin <= 0xF9) return stMin - 0xF0;
+            // 0x00-0x7F: ms 单位，直接使用（0 表示无间隔要求，1-127 表示 1-127ms）
+            if (stMin <= 0x7F) return stMin;
+
+            // 0xF1-0xF9: 100μs 单位（0.1-0.9ms），Task.Delay 最小粒度 1ms，向上取整为 1ms
+            if (stMin >= 0xF1 && stMin <= 0xF9) return 1;
+
+            // 保留值（0x80-0xEF, 0xFA-0xFF）：回退到默认 STmin
             return UdsTiming.STminMs;
         }
     }

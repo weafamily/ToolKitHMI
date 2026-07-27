@@ -528,7 +528,8 @@ namespace ToolKitHMI.Services.Uds.Core
 
                         responseData = txResult.ResponseData;
 
-                        _log?.Debug($"[UDS] 收到响应 len={responseData.Length} sid=0x{responseData[0]:X2}");
+                        _log?.Debug($"[UDS] 收到响应 len={responseData.Length}"
+                            + (responseData.Length > 0 ? $" sid=0x{responseData[0]:X2}" : string.Empty));
 
                         bool isNegativeResponse = responseData.Length >= 3 && responseData[0] == 0x7F && responseData[1] == sid;
                         bool isResponsePending = isNegativeResponse && responseData[2] == 0x78;

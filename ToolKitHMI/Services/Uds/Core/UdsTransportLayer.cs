@@ -125,13 +125,15 @@ namespace ToolKitHMI.Services.Uds.Core
                         rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                     }
 
-                    _log?.Debug($"[ISO-TP] 收到原始帧 len={rawResponse.Length} pci=0x{rawResponse[0]:X2} " +
-                                $"raw[0..19]={BitConverter.ToString(rawResponse, 0, Math.Min(rawResponse.Length, 20)).Replace("-", " ")}" +
-                                $"{(rawResponse.Length > 20 ? "..." : "")}");
+                    _log?.Debug($"[ISO-TP] 收到原始帧 len={rawResponse.Length}"
+                                + (rawResponse.Length > 0 ? $" pci=0x{rawResponse[0]:X2}" : string.Empty)
+                                + $" raw[0..19]={BitConverter.ToString(rawResponse, 0, Math.Min(rawResponse.Length, 20)).Replace("-", " ")}"
+                                + $"{(rawResponse.Length > 20 ? "..." : "")}");
 
                     var recvStm = CreateStateMachine();
                     var result = await recvStm.ProcessResponseAsync(rawResponse, timeoutMs, ct);
-                    _log?.Debug($"[ISO-TP] 解包完成 len={result.Length} data=0x{result[0]:X2}...");
+                    _log?.Debug($"[ISO-TP] 解包完成 len={result.Length}"
+                                + (result.Length > 0 ? $" data=0x{result[0]:X2}..." : string.Empty));
 
                     var allLogs = new List<IsoTpFrameLog>();
                     allLogs.AddRange(sendStm.FrameLogs);
@@ -168,7 +170,8 @@ namespace ToolKitHMI.Services.Uds.Core
                 {
                     var stm = CreateStateMachine();
                     var result = await stm.ReceiveAsync(timeoutMs, ct);
-                    _log?.Debug($"[ISO-TP] 后续响应解包完成 len={result.Length} data=0x{result[0]:X2}...");
+                    _log?.Debug($"[ISO-TP] 后续响应解包完成 len={result.Length}"
+                                + (result.Length > 0 ? $" data=0x{result[0]:X2}..." : string.Empty));
                     return new IsoTpTransactionResult
                     {
                         ResponseData = result,
