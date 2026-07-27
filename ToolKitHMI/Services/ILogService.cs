@@ -5,7 +5,7 @@ namespace ToolKitHMI.Services
 {
     /// <summary>
     /// 系统运行日志服务接口。
-    /// 所有公开方法均使用 Task.Run 投递到线程池，避免阻塞 UI 线程。
+    /// Fatal/Error 级别同步写入，确保崩溃前日志不丢失；其他级别由 NLog 内部异步缓冲。
     /// </summary>
     public interface ILogService
     {
@@ -29,5 +29,8 @@ namespace ToolKitHMI.Services
 
         /// <summary>致命错误（含异常）</summary>
         void Fatal(Exception ex, string? message = null, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0);
+
+        /// <summary>立即刷新所有日志缓冲区</summary>
+        void Flush();
     }
 }

@@ -20,6 +20,9 @@ namespace ToolKitHMI.Models.Uds
         private bool _isDefault;
         public bool IsDefault { get => _isDefault; set => SetProperty(ref _isDefault, value); }
 
+        private string _defaultValue = string.Empty;
+        public string DefaultValue { get => _defaultValue; set => SetProperty(ref _defaultValue, value); }
+
         public string DidHex => $"0x{DataIdentifier:X4}";
 
         /// <summary>ComboBox 显示文本：名称 + DID 标识符</summary>

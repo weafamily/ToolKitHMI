@@ -29,9 +29,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_EXCELPARSER")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_EXCELPARSER")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_EXCELPARSER")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         public string FilePath

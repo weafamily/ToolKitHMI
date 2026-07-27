@@ -54,9 +54,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_ANALOGDATA")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_ANALOGDATA")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_ANALOGDATA")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>
@@ -151,6 +149,8 @@ namespace ToolKitHMI.ViewModels
                     .ThenBy(s => s.ByteIdx)
                     .ToList();
 
+                // 使用独立计数器，跳过无效信号后保持与 Cards 集合索引对齐
+                int cardIndex = 0;
                 for (int i = 0; i < sorted.Count; i++)
                 {
                     var sig = sorted[i];
@@ -170,7 +170,7 @@ namespace ToolKitHMI.ViewModels
 
                     _signalMap[canId].Add(new AnalogParseInfo
                     {
-                        CardIndex = i,
+                        CardIndex = cardIndex,
                         ByteIdx = sig.ByteIdx,
                     });
 
@@ -183,6 +183,7 @@ namespace ToolKitHMI.ViewModels
                         AdValue = "--",
                         IsRunning = false,
                     });
+                    cardIndex++;
                 }
 
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
@@ -452,37 +453,49 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 圆环动画：从空到满绘制一圈，同时淡出消失。
         /// 动画总时长 600ms，分 30 帧逐帧更新。
+        /// M-3 修复：添加 try-catch 防护，避免应用退出/页面失活时 Task.Delay 抛出
+        /// ObjectDisposedException 成为 UnobservedTaskException。
         /// </summary>
         private static async Task AnimateRingAsync(AnalogDataCardModel card)
         {
-            card.IsRingAnimating = true;
-            double circumference = AnalogDataCardModel.RingCircumference;
-
-            // 初始状态：不透明 + 空环
-            card.RingOpacity = 1.0;
-            card.RingDashOffset = circumference;
-
-            const int steps = 30;
-            const int durationMs = 600;
-            int stepMs = durationMs / steps;
-
-            for (int i = 1; i <= steps; i++)
+            try
             {
-                double progress = (double)i / steps;
+                card.IsRingAnimating = true;
+                double circumference = AnalogDataCardModel.RingCircumference;
 
-                // 圆环从空到满绘制
-                card.RingDashOffset = circumference * (1.0 - progress);
+                // 初始状态：不透明 + 空环
+                card.RingOpacity = 1.0;
+                card.RingDashOffset = circumference;
 
-                // 后半段淡出
-                if (progress > 0.5)
-                    card.RingOpacity = 1.0 - ((progress - 0.5) * 2.0);
+                const int steps = 30;
+                const int durationMs = 600;
+                int stepMs = durationMs / steps;
 
-                await Task.Delay(stepMs);
+                for (int i = 1; i <= steps; i++)
+                {
+                    double progress = (double)i / steps;
+
+                    // 圆环从空到满绘制
+                    card.RingDashOffset = circumference * (1.0 - progress);
+
+                    // 后半段淡出
+                    if (progress > 0.5)
+                        card.RingOpacity = 1.0 - ((progress - 0.5) * 2.0);
+
+                    await Task.Delay(stepMs);
+                }
+
+                // 动画结束：完全透明
+                card.RingOpacity = 0;
+                card.IsRingAnimating = false;
             }
-
-            // 动画结束：完全透明
-            card.RingOpacity = 0;
-            card.IsRingAnimating = false;
+            catch (OperationCanceledException) { /* 应用退出或页面失活，正常退出 */ }
+            catch (ObjectDisposedException) { /* card 已被清理，正常退出 */ }
+            catch (Exception) { /* 其他异常静默，避免 UnobservedTaskException */ }
+            finally
+            {
+                try { card.IsRingAnimating = false; } catch { }
+            }
         }
 
         // ── 搜索过滤 ──

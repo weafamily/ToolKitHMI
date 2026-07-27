@@ -1,0 +1,268 @@
+﻿{
+  "Connection": {
+    "RequestCanId": "0x725",
+    "ResponseCanId": "0x7A5",
+    "FunctionCanId": "0x7DF",
+    "SecurityAlgorithm": "B70KSVIU",
+    "SessionTimeoutSeconds": 5,
+    "FdFrame": true,
+    "FdBrs": true
+  },
+  "Services": [
+    {
+      "Sid": "0x10",
+      "DisplayName": "诊断会话控制"
+    },
+    {
+      "Sid": "0x27",
+      "DisplayName": "安全访问"
+    },
+    {
+      "Sid": "0x22",
+      "DisplayName": "按标识符读取数据"
+    },
+    {
+      "Sid": "0x2E",
+      "DisplayName": "按标识符写入数据"
+    },
+    {
+      "Sid": "0x2F",
+      "DisplayName": "输入输出控制"
+    },
+    {
+      "Sid": "0x31",
+      "DisplayName": "路由控制"
+    },
+    {
+      "Sid": "0x11",
+      "DisplayName": "ECU 复位"
+    },
+    {
+      "Sid": "0x14",
+      "DisplayName": "清除诊断信息"
+    },
+    {
+      "Sid": "0x19",
+      "DisplayName": "读取 DTC 信息"
+    },
+    {
+      "Sid": "0x28",
+      "DisplayName": "通信控制"
+    },
+    {
+      "Sid": "0x85",
+      "DisplayName": "DTC 设置控制"
+    },
+    {
+      "Sid": "0x23",
+      "DisplayName": "按地址读取内存"
+    }
+  ],
+  "ParameterPreset": {
+    "0x22": [
+      {
+        "IsDefault": true,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF195",
+          "DidDescription": "ECUSoftwareVersionNumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF191",
+          "DidDescription": "ECUHardwareVersionNumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF190",
+          "DidDescription": "VIN"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF1A1",
+          "DidDescription": "VehicleConfiguration"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF183",
+          "DidDescription": "BootloaderSoftwareVersionNumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF184",
+          "DidDescription": "ApplicationSoftwareFingerPrint"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF18A",
+          "DidDescription": "SupplierCode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FD1",
+          "DidDescription": "VehicleFunctionID"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF187",
+          "DidDescription": "PartNumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF010",
+          "DidDescription": "CalibrationSoftwareVersionNumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF18C",
+          "DidDescription": "ECUSerialNumberDataIdentifier"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1CF4",
+          "DidDescription": "ReadHardwareInputPortStatus"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xB001",
+          "DidDescription": "YTM32 BootVersion"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xB002",
+          "DidDescription": "YTM32 AppVersion"
+        }
+      }
+    ],
+    "0x2E": [
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF190",
+          "DidDescription": "VIN"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": true,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF1A1",
+          "DidDescription": "VehicleConfiguration"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FD1",
+          "DidDescription": "VehicleFunctionID"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF18C",
+          "DidDescription": "ECUSerialNumberDataIdentifier"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00"
+      }
+    ],
+    "0x2F": [
+      {
+        "IsDefault": true,
+        "DataIdentifier": {
+          "DataIdentifier": "0xFDA0",
+          "DidDescription": "HardwardOutputPortStatus"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C10",
+          "DidDescription": "Left rear fog lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C11",
+          "DidDescription": "Right rear fog lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C12",
+          "DidDescription": "Left reverse lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C13",
+          "DidDescription": "Right reverse lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C14",
+          "DidDescription": "Left brake lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C15",
+          "DidDescription": "Right brake lamp drive"
+        },
+        "DefaultValue": "00"
+      }
+    ],
+    "0x31": [
+      {
+        "IsDefault": true,
+        "DataIdentifier": {
+          "DataIdentifier": "0x7C23",
+          "DidDescription": "Test Frame Control"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00"
+      }
+    ]
+  },
+  "Version": "1.0",
+  "LastModified": "2026-07-26 09:03:25",
+  "Description": "UDS 诊断服务默认配置"
+}

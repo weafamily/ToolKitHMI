@@ -86,6 +86,14 @@ namespace ToolKitHMI.Services.Uds
 
         /// <summary>Tester Present 超时（S3Client），必须小于 P2*_CAN 与 S3Server 的最小值</summary>
         public static readonly TimeSpan S3ClientTimeout = TimeSpan.FromMilliseconds(4000);
+
+        // ===== ECU 复位时序（ISO 14229-1 P3 服务器恢复时间）=====
+
+        /// <summary>硬复位/KeyOffOn 恢复延迟 (ms)，ECU 需要时间重新初始化</summary>
+        public const int HardResetDelayMs = 2000;
+
+        /// <summary>软复位恢复延迟 (ms)，比硬复位快</summary>
+        public const int SoftResetDelayMs = 500;
     }
 
     /// <summary>

@@ -624,8 +624,7 @@
                     Visibility="{Binding IsTosunSelected, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}">
                     <Button
                         Command="{Binding OpenTMasterCommand}"
-                        Style="{StaticResource ToolbarButtonGroupLeftStyle}"
-                        ToolTip="打开 TSMaster 主窗口 + 硬件配置 + 通道映射">
+                        Style="{StaticResource ToolbarButtonGroupLeftStyle}">
                         <TextBlock
                             Text="TSMaster GUI"
                             FontSize="12"
@@ -635,8 +634,7 @@
                     </Button>
                     <Button
                         Command="{Binding RefreshTosunMappingsCommand}"
-                        Style="{StaticResource ToolbarButtonGroupRightStyle}"
-                        ToolTip="从 TSMaster 重新读取通道映射">
+                        Style="{StaticResource ToolbarButtonGroupRightStyle}">
                         <TextBlock
                             FontFamily="{StaticResource IconFont}"
                             FontSize="14"

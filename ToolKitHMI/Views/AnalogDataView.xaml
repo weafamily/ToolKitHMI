@@ -54,7 +54,7 @@
                                                Foreground="#BDBDBD"
                                                VerticalAlignment="Center"
                                                IsHitTestVisible="False"
-                                               Visibility="Visible" />
+                                               Visibility="Collapsed" />
                                     <ScrollViewer x:Name="PART_ContentHost" />
                                 </Grid>
                             </Border>
@@ -70,7 +70,6 @@
                                 </Trigger>
                                 <Trigger Property="IsFocused" Value="True">
                                     <Setter Property="BorderBrush" Value="#1976D2" />
-                                    <Setter TargetName="Placeholder" Property="Visibility" Value="Collapsed" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

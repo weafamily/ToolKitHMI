@@ -13,6 +13,7 @@ namespace ToolKitHMI.Models.Uds
     {
         Avatr,
         Supplier,
-        B70KS
+        B70KSVDC,
+        B70KSVIU
     }
 }

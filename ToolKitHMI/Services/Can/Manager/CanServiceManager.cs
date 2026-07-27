@@ -173,6 +173,17 @@ namespace ToolKitHMI.Services.Can.Manager
                 if (ok) { await svc.StartReceiveAsync(config.ChannelNumber, ct); }
                 return ok;
             }
+            catch (OperationCanceledException) { throw; }
+            catch (CanServiceException ex)
+            {
+                _log?.Error($"[CAN] 通道连接失败: {ex.Message}");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _log?.Error($"[CAN] 通道连接异常: {ex.Message}");
+                return false;
+            }
             finally { _switchLock.Release(); }
         }
 
@@ -243,31 +254,38 @@ namespace ToolKitHMI.Services.Can.Manager
             }
         }
 
+        /// <summary>检查当前驱动是否已加载通道映射（仅 TOSUN 驱动有效）。
+        /// 用于连接前校验：若未加载映射，提示用户先刷新。</summary>
+        /// <returns>true=已加载映射，false=未加载映射或非 TOSUN 驱动</returns>
+        public bool IsTosunMappingLoaded()
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is Hardware.TosunCanService tosun)
+                {
+                    return tosun.IsMappingLoaded;
+                }
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
         /// <summary>
         /// 弹出 TSMaster 主窗口 + 硬件配置 + 通道映射三窗口，
         /// 并把 TSCAN server 里真实生效的"应用逻辑通道 → 物理硬件"映射读回来，
         /// 覆盖 ProbeAvailableChannels 的"理论值"，保证 CanChannels 与 server 一致。
-        /// 修复 P1：RefreshTosunMappings 返回结构化结果，记录失败信息到日志。
+        /// 仅负责打开 GUI，不执行刷新操作。刷新由调用方按需触发。
         /// </summary>
         public async Task<bool> OpenTosunGuiAsync(CancellationToken ct = default)
         {
             var svc = GetCurrentService(out _);
             if (svc is Hardware.TosunCanService tosun)
             {
-                bool c = await tosun.OpenChannelMappingAsync();
-
-                // 弹窗后立刻反查 server 端真实映射
-                if (c)
-                {
-                    var r = RefreshTosunMappings();
-                    if (!r.IsSuccess)
-                    {
-                        // P2-5 修复：使用 ILogService 统一日志入口，VM 层再决定是否上报 UI
-                        _log?.Warn($"[TOSUN] OpenTosunGuiAsync 后刷新失败: {r.ErrorMessage}");
-                    }
-                }
-
-                return c;
+                return await tosun.OpenChannelMappingAsync();
             }
             return false;
         }
@@ -330,7 +348,7 @@ namespace ToolKitHMI.Services.Can.Manager
             try
             {
                 type = _currentType;
-                return _currentService;
+                return _currentService ?? throw new InvalidOperationException("CAN service not initialized. Call SwitchHardwareAsync first.");
             }
             finally { _serviceLock.ExitReadLock(); }
         }
@@ -391,6 +409,10 @@ namespace ToolKitHMI.Services.Can.Manager
                 }
             }
             catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                _log?.Fatal(ex, "[CAN Manager] 发送循环异常退出");
+            }
         }
 
         private async Task ProcessSendEntryAsync(SendEntry entry)
@@ -398,16 +420,28 @@ namespace ToolKitHMI.Services.Can.Manager
             try
             {
                 var svc = GetCurrentService(out _);
+                if (svc == null)
+                {
+                    entry.Tcs.TrySetException(new InvalidOperationException("CAN 服务不可用"));
+                    return;
+                }
                 var result = await svc.TransmitAsync(entry.Message, _sendLoopCts.Token);
                 entry.Tcs.TrySetResult(result);
             }
+            catch (OperationCanceledException)
+            {
+                entry.Tcs.TrySetCanceled();
+            }
             catch (Exception ex)
             {
-                entry.Tcs.TrySetException(ex);
+                try { entry.Tcs.TrySetException(ex); }
+                catch { /* TCS 可能已完成 */ }
+                _log?.Error(ex, $"[CAN Manager] 发送失败 ID=0x{entry.Message.Id:X}");
             }
             finally
             {
-                _sendRateLimit.Release();
+                try { _sendRateLimit.Release(); }
+                catch (ObjectDisposedException) { /* 释放时正常 */ }
             }
         }
 

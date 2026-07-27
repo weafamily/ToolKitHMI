@@ -27,6 +27,6 @@ namespace ToolKitHMI.Services.HwaIoGen
         List<(string target, MemberCategory category)> InferTargetsAndCategories(string fileName);
 
         /// <summary>向后兼容：取首个目标用于 TargetEnumName 显示参考。</summary>
-        (string target, MemberCategory category) InferTargetAndCategory(string fileName);
+        (string target, MemberCategory category)? InferTargetAndCategory(string fileName);
     }
 }

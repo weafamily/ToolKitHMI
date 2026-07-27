@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using ToolKitHMI.Services.Can.Abstractions;
@@ -162,9 +165,11 @@ namespace ToolKitHMI.Services.Can.Hardware
 
                     return true;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    Canlib.canClose(handle);
+                    try { Canlib.canClose(handle); }
+                    catch (Exception closeEx) { _log?.Debug($"[Kvaser] 连接失败后关闭句柄异常: {closeEx.Message}"); }
+                    _log?.Debug($"[Kvaser] 通道 {config.ChannelNumber} 连接失败: {ex.Message}");
                     throw;
                 }
             }, ct);
@@ -252,6 +257,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                             {
                                 errorCount = 0;
 
+                                // 防御性校验：dlc 必须在合理范围内
+                                if (dlc < 0 || dlc > ReceiveBufferSize)
+                                {
+                                    _log?.Warn($"[Kvaser] 接收异常 DLC={dlc}，丢弃");
+                                    errorCount++;
+                                    continue;
+                                }
+
                                 // 解析标志位
                                 bool isTx = (flags & (int)Canlib.canMSG_TXACK) != 0;
                                 bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
@@ -289,6 +302,16 @@ namespace ToolKitHMI.Services.Can.Hardware
                             }
                         }
                         catch (OperationCanceledException) { break; }
+                        catch (AccessViolationException ex)
+                        {
+                            _log?.Fatal(ex, $"[Kvaser] 接收时发生内存访问异常 (AccessViolationException) Ch{channel}");
+                            errorCount = MaxReceiveErrors; // 立即退出循环
+                        }
+                        catch (SEHException ex)
+                        {
+                            _log?.Fatal(ex, $"[Kvaser] 接收时发生原生 SEH 异常 Ch{channel}");
+                            errorCount = MaxReceiveErrors; // 立即退出循环
+                        }
                         catch (Exception ex)
                         {
                             if (!ct.IsCancellationRequested)
@@ -480,7 +503,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                     Canlib.canClose(rt.Handle);
                     rt.Cts?.Dispose();
                 }
-                catch { }
+                catch (Exception ex) { _log?.Debug($"[Kvaser] Dispose 清理通道句柄 {rt.Handle} 异常: {ex.Message}"); }
             }
 
             // 卸载 CANlib 库（引用计数模式）

@@ -17,7 +17,9 @@ using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
 using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Interfaces;
+using ToolKitHMI.Services.Uds.Services;
 
 namespace ToolKitHMI.ViewModels
 {
@@ -32,7 +34,7 @@ namespace ToolKitHMI.ViewModels
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
         private readonly IUdsConfigService _configService;
-        private readonly IUdsProtocolStack? _udsStack;
+        private readonly IUdsProtocolStack _udsStack;
 
         [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -40,9 +42,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>CAN ID 批量更新标志：为 true 时 UpdateStackAddressesIfOpen 跳过，由调用方在批量结束后手动触发一次。</summary>
@@ -54,6 +54,12 @@ namespace ToolKitHMI.ViewModels
         /// <summary>S3 修复：服务切换标志。为 true 时 OnSubFunctionChanged 和 CustomDid setter 跳过 DataPayload 清空，
         /// 由 OnServiceChanged 末尾统一清空一次，避免 3 次冗余清空。</summary>
         private bool _isServiceChanging;
+
+        /// <summary>U-10 修复：从配置文件读取的 S3 会话超时时间（秒），ISO 14229-1 默认 5 秒。
+        /// 在 LoadConfiguration 中赋值，TryOpenUdsStackAsync 中应用到底层协议栈。</summary>
+        private int _configuredS3TimeoutSeconds = 5;
+        private bool _configuredFdFrame = true;
+        private bool _configuredFdBrs = true;
 
         #region 构造函数
 
@@ -112,7 +118,6 @@ namespace ToolKitHMI.ViewModels
             SaveConfigCommand = new DelegateCommand(() => SaveConfiguration());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
-            ToggleDetailPanelCommand = new DelegateCommand(() => IsDetailPanelVisible = !IsDetailPanelVisible);
         }
 
         /// <summary>
@@ -129,14 +134,14 @@ namespace ToolKitHMI.ViewModels
 
         private void OnDiagnosticEvent(object? sender, UdsLogEntry entry)
         {
-            Application.Current?.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
                 DiagnosticLog.Add(entry));
         }
 
         private void OnSessionChanged(object? sender, UdsSessionInfo info)
         {
             LogInfo($"[UDS] 会话变更: {info.CurrentSessionDisplay} 安全等级={info.SecurityLevelDisplay}");
-            Application.Current?.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
                 SessionInfo = info);
         }
 
@@ -147,7 +152,7 @@ namespace ToolKitHMI.ViewModels
             else
                 LogError($"[UDS Stack Error] {error.Message}");
 
-            Application.Current?.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
                 DiagnosticLog.Add(new UdsLogEntry
                 {
                     Timestamp = error.Timestamp.ToString("HH:mm:ss.fff"),
@@ -260,10 +265,20 @@ namespace ToolKitHMI.ViewModels
             }
 
             var opened = await _udsStack.OpenAsync(channel, txId, rxId,
-                useCanFd: false, bitRateSwitch: false, functionCanId: funcId);
+                useCanFd: _configuredFdFrame, bitRateSwitch: _configuredFdBrs, functionCanId: funcId);
             if (opened)
             {
-                LogInfo($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{funcId:X}");
+                // U-10 修复：OpenAsync 成功后应用配置的 S3 超时时间（默认 5s，可由配置覆盖）
+                try
+                {
+                    _udsStack.SetS3Timeout(TimeSpan.FromSeconds(_configuredS3TimeoutSeconds));
+                }
+                catch (Exception ex)
+                {
+                    LogWarn($"[UDS] 设置 S3 超时失败（{_configuredS3TimeoutSeconds}s），使用协议栈默认值: {ex.Message}");
+                }
+
+                LogInfo($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{funcId:X} S3={_configuredS3TimeoutSeconds}s");
             }
             return opened;
         }
@@ -337,9 +352,6 @@ namespace ToolKitHMI.ViewModels
         }
         public ObservableCollection<UdsServiceDescriptor> ServiceDescriptors { get; }
 
-        /// <summary>当前选中服务是否需要子功能选择（0x10/0x11/0x19/0x27/0x28/0x2F/0x31/0x85）</summary>
-        public bool IsServiceNeedsSubFunction => _selectedService?.NeedsSubFunction == true;
-
         /// <summary>当前选中服务对应的 UDS 请求数据格式提示</summary>
         public string RequestFormatHint => _selectedService?.Sid switch
         {
@@ -401,9 +413,13 @@ namespace ToolKitHMI.ViewModels
                         // S3 修复：服务切换期间跳过 DataPayload 清空，由 OnServiceChanged 末尾统一清空
                         if (!_isServiceChanging)
                         {
-                            // 仅在真实预设选择时清空 DataPayload
-                            // （null-setter 是 CustomDid 链路的副作用，由 CustomDid setter 自行清空）
-                            DataPayload = string.Empty;
+                            // 如果有默认值且是有效的十六进制则加载，否则清空
+                            // 0x2F 服务的 DefaultValue 仅在子功能为 0x03（短期调整）时使用
+                            bool shouldApplyDefault = !(_selectedService?.Sid == 0x2F && 
+                                SelectedSubFunction?.Value != (byte)InputOutputControlType.ShortTermAdjustment);
+                            DataPayload = shouldApplyDefault && !string.IsNullOrEmpty(value.DefaultValue) && HexDisplayToBytes(value.DefaultValue).Length > 0
+                                ? value.DefaultValue
+                                : string.Empty;
                         }
                     }
                     UpdateRequestPreview();
@@ -672,7 +688,7 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        private OemType _selectedSecurityAlgorithm = OemType.B70KS;
+        private OemType _selectedSecurityAlgorithm = OemType.B70KSVDC;
         public OemType SelectedSecurityAlgorithm
         {
             get => _selectedSecurityAlgorithm;
@@ -682,7 +698,8 @@ namespace ToolKitHMI.ViewModels
         {
             OemType.Avatr,
             OemType.Supplier,
-            OemType.B70KS
+            OemType.B70KSVDC,
+            OemType.B70KSVIU
         };
 
         #endregion
@@ -743,6 +760,14 @@ namespace ToolKitHMI.ViewModels
             set => SetProperty(ref _isDetailPanelVisible, value);
         }
 
+        /// <summary>是否启用诊断回读（0x2E写DID成功后自动执行0x22读DID）</summary>
+        private bool _isAutoReadbackEnabled;
+        public bool IsAutoReadbackEnabled
+        {
+            get => _isAutoReadbackEnabled;
+            set => SetProperty(ref _isAutoReadbackEnabled, value);
+        }
+
         /// <summary>当前选中的诊断日志条目（绑定到 DataGrid.SelectedItem）</summary>
         private UdsLogEntry? _selectedLogEntry;
         public UdsLogEntry? SelectedLogEntry
@@ -766,20 +791,112 @@ namespace ToolKitHMI.ViewModels
             LogDetailItems.Clear();
             if (_selectedLogEntry == null) return;
 
-            LogDetailItems.Add(new LogDetailItem { Label = "时间", Value = _selectedLogEntry.Timestamp });
             LogDetailItems.Add(new LogDetailItem { Label = "方向", Value = _selectedLogEntry.Direction });
             LogDetailItems.Add(new LogDetailItem { Label = "服务", Value = _selectedLogEntry.Service });
             LogDetailItems.Add(new LogDetailItem { Label = "状态", Value = _selectedLogEntry.StatusDisplay });
             if (_selectedLogEntry.NrcCode.HasValue)
             {
                 byte nrc = _selectedLogEntry.NrcCode.Value;
-                LogDetailItems.Add(new LogDetailItem { Label = "NRC", Value = $"0x{nrc:X2} - {UdsResponse.GetNrcDescriptionStatic(nrc)}" });
+                LogDetailItems.Add(new LogDetailItem { Label = "NRC", Value = $"{UdsResponse.GetNrcDescriptionStatic(nrc)}" });
             }
-            LogDetailItems.Add(new LogDetailItem { Label = "请求", Value = _selectedLogEntry.RequestData });
-            LogDetailItems.Add(new LogDetailItem { Label = "响应", Value = _selectedLogEntry.ResponseData });
+            var dtcStatusMaskInfo = BuildDtcStatusMaskInfo(_selectedLogEntry);
+            if (!string.IsNullOrEmpty(dtcStatusMaskInfo))
+                LogDetailItems.Add(new LogDetailItem { Label = "StatusMask", Value = dtcStatusMaskInfo });
+
+            if (_selectedLogEntry.FrameLogs != null && _selectedLogEntry.FrameLogs.Count > 0)
+            {
+                var frameLogsSb = new System.Text.StringBuilder();
+                bool first = true;
+                foreach (var frameLog in _selectedLogEntry.FrameLogs)
+                {
+                    if (frameLog.Kind == Services.Uds.Core.IsoTpFrameKind.FlowControl)
+                        continue;
+
+                    if (!first)
+                    {
+                        frameLogsSb.AppendLine();
+                    }
+                    first = false;
+                    
+                    var rawData = frameLog.RawData;
+                    int actualLen = rawData.Length;
+                    for (int i = rawData.Length - 1; i >= 0; i--)
+                    {
+                        if (rawData[i] != 0)
+                            break;
+                        actualLen--;
+                    }
+
+                    var dataSb = new System.Text.StringBuilder();
+                    for (int i = 0; i < actualLen; i++)
+                    {
+                        if (i > 0)
+                            dataSb.Append(' ');
+                        dataSb.Append($"{rawData[i]:X2}");
+                    }
+
+                    int remaining = actualLen % 8;
+                    if (remaining > 0)
+                    {
+                        byte padByte = frameLog.Direction == Services.Uds.Core.IsoTpFrameDirection.Send ? (byte)0xAA : (byte)0xCC;
+                        for (int i = 0; i < 8 - remaining; i++)
+                        {
+                            dataSb.Append($" {padByte:X2}");
+                        }
+                    }
+                    frameLogsSb.Append($"0x{frameLog.CanId:X} [{frameLog.KindDisplay}] {dataSb}");
+                }
+                LogDetailItems.Add(new LogDetailItem { Label = "ISO-TP Frames", Value = frameLogsSb.ToString() });
+            }
+
+            var responsePayloadLength = BuildResponsePayloadLength(_selectedLogEntry);
+            var responsePayloadHex = BuildResponsePayloadHex(_selectedLogEntry);
+            if (!string.IsNullOrEmpty(responsePayloadHex) || responsePayloadLength >= 0)
+            {
+                var payloadValue = new System.Text.StringBuilder();
+                if (responsePayloadLength >= 0)
+                {
+                    payloadValue.Append($"Length:{responsePayloadLength} Byte");
+                    payloadValue.AppendLine();
+                }
+                if (!string.IsNullOrEmpty(responsePayloadHex))
+                {
+                    payloadValue.Append(responsePayloadHex);
+                }
+                LogDetailItems.Add(new LogDetailItem { Label = "Payload", Value = payloadValue.ToString() });
+            }
+
+            var dtcInfo = BuildDtcInfo(_selectedLogEntry);
+            if (!string.IsNullOrEmpty(dtcInfo))
+                LogDetailItems.Add(new LogDetailItem { Label = "DTC", Value = dtcInfo });
+
             var responseAscii = BuildResponsePayloadAscii(_selectedLogEntry);
             if (!string.IsNullOrEmpty(responseAscii))
-                LogDetailItems.Add(new LogDetailItem { Label = "响应ASCII", Value = responseAscii });
+                LogDetailItems.Add(new LogDetailItem { Label = "ASCII", Value = responseAscii });
+        }
+
+        /// <summary>
+        /// 从日志条目中提取响应有效净荷并转换为十六进制显示。
+        /// </summary>
+        private static string BuildResponsePayloadHex(UdsLogEntry entry)
+        {
+            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
+            if (reqUds.Length == 0) return string.Empty;
+            byte requestSid = reqUds[0];
+
+            if (string.IsNullOrEmpty(entry.ResponsePayload)) return string.Empty;
+            var respUds = HexDisplayToBytes(entry.ResponsePayload);
+            if (respUds.Length == 0) return string.Empty;
+
+            if (respUds[0] == 0x7F) return string.Empty;
+
+            int echoLen = GetResponseEchoLength(requestSid);
+            int headerLen = 1 + echoLen;
+            if (respUds.Length <= headerLen) return string.Empty;
+
+            var payload = new byte[respUds.Length - headerLen];
+            Array.Copy(respUds, headerLen, payload, 0, payload.Length);
+            return BytesToHex(payload);
         }
 
         /// <summary>
@@ -807,7 +924,8 @@ namespace ToolKitHMI.ViewModels
             byte requestSid = reqUds[0];
 
             // Step 2: 从响应帧提取 UDS 净荷
-            var respUds = StripIsoTpPci(HexDisplayToBytes(entry.ResponseData));
+            if (string.IsNullOrEmpty(entry.ResponsePayload)) return string.Empty;
+            var respUds = HexDisplayToBytes(entry.ResponsePayload);
             if (respUds.Length == 0) return string.Empty;
 
             // Step 3: 负响应 (0x7F) 无有效 payload
@@ -822,6 +940,66 @@ namespace ToolKitHMI.ViewModels
             var payload = new byte[respUds.Length - headerLen];
             Array.Copy(respUds, headerLen, payload, 0, payload.Length);
             return BytesToAscii(payload);
+        }
+
+        /// <summary>
+        /// 从日志条目中提取响应有效净荷长度。
+        /// </summary>
+        private static int BuildResponsePayloadLength(UdsLogEntry entry)
+        {
+            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
+            if (reqUds.Length == 0) return -1;
+            byte requestSid = reqUds[0];
+
+            if (string.IsNullOrEmpty(entry.ResponsePayload)) return -1;
+            var respUds = HexDisplayToBytes(entry.ResponsePayload);
+            if (respUds.Length == 0) return -1;
+
+            if (respUds[0] == 0x7F) return 0;
+
+            int echoLen = GetResponseEchoLength(requestSid);
+            int headerLen = 1 + echoLen;
+            if (respUds.Length <= headerLen) return 0;
+
+            return respUds.Length - headerLen;
+        }
+
+        private static string BuildDtcStatusMaskInfo(UdsLogEntry entry)
+        {
+            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
+            if (reqUds.Length < 3 || reqUds[0] != 0x19) return string.Empty;
+
+            byte subFn = reqUds[1];
+            if (subFn == 0x0A) return string.Empty;
+
+            byte statusMask = reqUds[2];
+
+            var maskDesc = new List<string>();
+            if ((statusMask & 0x01) != 0) maskDesc.Add("Bit0: TestFailed(当前确认故障)");
+            if ((statusMask & 0x02) != 0) maskDesc.Add("Bit1: TestFailedThisOperationCycle(本循环测试失败)");
+            if ((statusMask & 0x04) != 0) maskDesc.Add("Bit2: PendingDTC(待定故障)");
+            if ((statusMask & 0x08) != 0) maskDesc.Add("Bit3: ConfirmedDTC(已确认故障/历史故障)");
+            if ((statusMask & 0x10) != 0) maskDesc.Add("Bit4: TestNotCompletedSinceLastClear(清除后未完成测试)");
+            if ((statusMask & 0x20) != 0) maskDesc.Add("Bit5: TestFailedSinceLastClear(清除后测试失败)");
+            if ((statusMask & 0x40) != 0) maskDesc.Add("Bit6: TestNotCompletedThisOperationCycle(本循环未完成测试)");
+            if ((statusMask & 0x80) != 0) maskDesc.Add("Bit7: WarningIndicatorRequested(请求警告指示)");
+
+            if (maskDesc.Count == 0)
+                maskDesc.Add("无匹配状态统计所有DTC");
+
+            return $"0x{statusMask:X2} ({string.Join(" | ", maskDesc)})";
+        }
+
+        private static string BuildDtcInfo(UdsLogEntry entry)
+        {
+            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
+            if (reqUds.Length < 2 || reqUds[0] != 0x19) return string.Empty;
+
+            if (string.IsNullOrEmpty(entry.ResponsePayload)) return string.Empty;
+            var respUds = HexDisplayToBytes(entry.ResponsePayload);
+            if (respUds.Length == 0 || respUds[0] == 0x7F) return string.Empty;
+
+            return ReadDtcInfoHandler.ParseDtcInfoForDisplay(respUds);
         }
 
         /// <summary>
@@ -842,6 +1020,15 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
+        /// 判断是否为有效的 UDS 服务ID。
+        /// 正响应 SID: 0x40-0x7F，负响应 SID: 0x7F，请求 SID: 0x00-0x3F
+        /// </summary>
+        private static bool IsValidUdsSid(byte sid)
+        {
+            return sid >= 0x40 && sid <= 0x7F;
+        }
+
+        /// <summary>
         /// 剥离 ISO-TP PCI，提取 UDS 净荷数据（不含填充字节）。
         /// 支持经典 SF (0x01-0x07) 和 CAN FD SF escape (0x00 + len)。
         /// </summary>
@@ -851,14 +1038,20 @@ namespace ToolKitHMI.ViewModels
             byte pci = rawFrame[0];
 
             // CAN FD SF escape: PCI = [0x00, dataLen]
-            if (pci == 0x00 && rawFrame.Length >= 2)
+            // 验证: 声明的长度不能大于实际可用字节数，避免提取大量填充字节
+            // 异常帧示例: 00 12 67 01 CC CC CC CC CC (9字节)
+            // - dataLen=18, available=7, 声明长度大于实际可用数据 → 格式错误
+            if (pci == 0x00 && rawFrame.Length >= 3)
             {
                 int dataLen = rawFrame[1];
                 int available = rawFrame.Length - 2;
-                int take = Math.Min(dataLen, available);
-                var result = new byte[take];
-                Array.Copy(rawFrame, 2, result, 0, take);
-                return result;
+                
+                if (dataLen <= available)
+                {
+                    var result = new byte[dataLen];
+                    Array.Copy(rawFrame, 2, result, 0, dataLen);
+                    return result;
+                }
             }
 
             // 经典 SF: PCI = 0x0L (低 4 位 = 数据长度)
@@ -884,6 +1077,31 @@ namespace ToolKitHMI.ViewModels
             }
 
             // CF / FC — 不应作为独立响应出现在日志中
+
+            // Fallback: 当无法匹配任何标准格式时，尝试提取有效的 UDS 数据
+            // 异常帧示例: 00 12 67 01 CC CC CC CC CC
+            // - PCI=0x00，但声明长度远大于实际数据，跳过 CAN FD SF escape
+            // - 从第3字节开始提取有效数据（只去除尾部 0xCC 填充）
+            if (rawFrame.Length >= 3 && IsValidUdsSid(rawFrame[2]))
+            {
+                int startIndex = 2;
+                int endIndex = rawFrame.Length;
+                
+                // 只去除尾部的0xCC填充（从末尾向前扫描）
+                while (endIndex > startIndex && rawFrame[endIndex - 1] == 0xCC)
+                {
+                    endIndex--;
+                }
+                
+                if (endIndex > startIndex)
+                {
+                    int length = endIndex - startIndex;
+                    var result = new byte[length];
+                    Array.Copy(rawFrame, startIndex, result, 0, length);
+                    return result;
+                }
+            }
+            
             return Array.Empty<byte>();
         }
 
@@ -918,6 +1136,12 @@ namespace ToolKitHMI.ViewModels
             return sb.ToString();
         }
 
+        private static string BytesToHex(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return string.Empty;
+            return string.Join(" ", bytes.Select(b => $"{b:X2}"));
+        }
+
         private UdsSessionInfo? _sessionInfo;
         public UdsSessionInfo? SessionInfo
         {
@@ -950,7 +1174,6 @@ namespace ToolKitHMI.ViewModels
         public ICommand SaveConfigCommand { get; private set; } = default!;
         public ICommand ClearLogCommand { get; private set; } = default!;
         public ICommand CommitCustomDidCommand { get; private set; } = default!;
-        public ICommand ToggleDetailPanelCommand { get; private set; } = default!;
 
         /// <summary>发送中标志，用于防止 SendUdsCommand 重入</summary>
         private bool _isSending;
@@ -985,7 +1208,15 @@ namespace ToolKitHMI.ViewModels
                 PopulateSubFunctionOptions(_selectedService.Sid);
 
                 if (_selectedService.NeedsDataIdentifier)
+                {
                     PopulateDidPresets(_selectedService.Sid);
+                }
+                else
+                {
+                    // 非 DID 服务（非 22/2E/2F/31）：清空 DID 列表和选中项
+                    DidPresetOptions.Clear();
+                    SelectedDidPreset = null;
+                }
 
                 // 切换服务时清空自定义 DID 输入
                 CustomDidInput = string.Empty;
@@ -996,11 +1227,29 @@ namespace ToolKitHMI.ViewModels
                 _isServiceChanging = false;
             }
 
-            // 统一清空 DataPayload（S3: 仅此一次，不依赖 OnSubFunctionChanged/CustomDid setter 的副作用）
-            DataPayload = string.Empty;
+            // 如果有默认选中的 DID 预设且包含有效默认值，则加载；否则清空
+            // 0x2F 服务的 DefaultValue 仅在子功能为 0x03（短期调整）时使用
+            bool shouldApplyDefault = !(_selectedService?.Sid == 0x2F && 
+                SelectedSubFunction?.Value != (byte)InputOutputControlType.ShortTermAdjustment);
+            if (_selectedService?.NeedsDataIdentifier == true && SelectedDidPreset != null && 
+                shouldApplyDefault &&
+                !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue) && 
+                HexDisplayToBytes(SelectedDidPreset.DefaultValue).Length > 0)
+            {
+                DataPayload = SelectedDidPreset.DefaultValue;
+            }
+            else
+            {
+                DataPayload = string.Empty;
+            }
+            
+            // 安全访问服务 (0x27) 不需要 DataPayload，确保清空
+            if (_selectedService?.Sid == 0x27)
+            {
+                DataPayload = string.Empty;
+            }
             UpdateRequestPreview();
 
-            RaisePropertyChanged(nameof(IsServiceNeedsSubFunction));
             RaisePropertyChanged(nameof(RequestFormatHint));
         }
 
@@ -1012,6 +1261,16 @@ namespace ToolKitHMI.ViewModels
             {
                 // 用户单独切换子功能时清空 payload（用户需重新输入），再刷新预览避免旧数据残留
                 DataPayload = string.Empty;
+
+                // 0x2F 服务切换到子功能 0x03（短期调整）时，重新应用 DID 的默认值
+                if (_selectedService?.Sid == 0x2F && 
+                    _selectedSubFunction.Value == (byte)InputOutputControlType.ShortTermAdjustment &&
+                    SelectedDidPreset != null &&
+                    !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue) &&
+                    HexDisplayToBytes(SelectedDidPreset.DefaultValue).Length > 0)
+                {
+                    DataPayload = SelectedDidPreset.DefaultValue;
+                }
             }
             UpdateRequestPreview();
         }
@@ -1034,6 +1293,27 @@ namespace ToolKitHMI.ViewModels
             // 0x14 / 0x23: 只有 SID，其余数据由用户在 payload 输入
             if (_selectedService.Sid == 0x14 || _selectedService.Sid == 0x23)
             {
+                if (_selectedService.Sid == 0x14 && string.IsNullOrWhiteSpace(DataPayload))
+                {
+                    parts.Add("FF");
+                    parts.Add("FF");
+                    parts.Add("FF");
+                }
+                return string.Join(" ", parts);
+            }
+
+            // 0x19: 读取 DTC 信息，需要状态掩码（1字节，默认 0x00）
+            // 子功能 0x0A (ReportSupportedDtc) 不需要状态掩码
+            if (_selectedService.Sid == 0x19)
+            {
+                if (SelectedSubFunction != null)
+                {
+                    parts.Add(SelectedSubFunction.Value.ToString("X2"));
+                }
+                if (SelectedSubFunction?.Value != 0x0A && string.IsNullOrWhiteSpace(DataPayload))
+                {
+                    parts.Add("00");
+                }
                 return string.Join(" ", parts);
             }
 
@@ -1105,14 +1385,6 @@ namespace ToolKitHMI.ViewModels
             RaisePropertyChanged(nameof(UdsRequestPreview));
         }
 
-        /// <summary>
-        /// 服务/子功能/DID 变更时更新请求预览
-        /// </summary>
-        private void UpdateDataPayload()
-        {
-            UpdateRequestPreview();
-        }
-
         private void PopulateSubFunctionOptions(byte sid)
         {
             SubFunctionOptions.Clear();
@@ -1144,9 +1416,11 @@ namespace ToolKitHMI.ViewModels
             foreach (var opt in options)
                 SubFunctionOptions.Add(opt);
 
-            // 默认子功能选择：0x10 → 扩展会话(0x03)，其他服务 → 首个选项
+            // 默认子功能选择：0x10 → 扩展会话(0x03)，0x2F → 短期调整(0x03)，其他服务 → 首个选项
             if (sid == 0x10)
                 SelectedSubFunction = SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)SessionType.Extended);
+            else if (sid == 0x2F)
+                SelectedSubFunction = SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)InputOutputControlType.ShortTermAdjustment);
             else
                 SelectedSubFunction = SubFunctionOptions.FirstOrDefault();
         }
@@ -1246,11 +1520,12 @@ namespace ToolKitHMI.ViewModels
             foreach (var p in presets)
             {
                 var di = p.DataIdentifier;
-                var hex = di.DataIdentifier.Replace("0x", "");
+                var hex = di.DataIdentifier.Replace("0x", "").Replace("0X", "");
                 var did = new UdsDidDefinition
                 {
                     DidDescription = di.DidDescription,
-                    IsDefault = p.IsDefault
+                    IsDefault = p.IsDefault,
+                    DefaultValue = p is UdsWriteParameterPresetJson writePreset ? writePreset.DefaultValue : string.Empty
                 };
 
                 if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var didVal))
@@ -1270,19 +1545,22 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 修复 P0：完整传递诊断请求参数（DID、数据负载、功能寻址）。
         /// </summary>
+        private readonly SemaphoreSlim _sendLock = new(1, 1);
+        
         private async Task SendUdsRequestAsync()
         {
-            if (IsSending) { return; } // 防重入
-            if (_selectedService == null) { return; }
-            if (_udsStack == null)
-            {
-                LogWarn("[UDS] 协议栈未初始化，无法发送请求");
-                return;
-            }
-
-            IsSending = true;
+            if (!await _sendLock.WaitAsync(0)) { return; } // 非阻塞异步等待
             try
             {
+                if (_selectedService == null) { return; }
+                if (_udsStack == null)
+                {
+                    LogWarn("[UDS] 协议栈未初始化，无法发送请求");
+                    return;
+                }
+
+                IsSending = true;
+                
                 await SendUdsRequestCoreAsync();
             }
             catch (Exception ex)
@@ -1301,6 +1579,7 @@ namespace ToolKitHMI.ViewModels
             finally
             {
                 IsSending = false;
+                _sendLock.Release();
             }
         }
 
@@ -1310,26 +1589,24 @@ namespace ToolKitHMI.ViewModels
         private async Task SendUdsRequestCoreAsync()
         {
             if (_udsStack == null) { return; }
+            var svc = _selectedService;
+            if (svc == null) { return; }
 
             // 协议栈未打开 → 说明 CAN 未连接或自动打开失败
             if (!_udsStack.IsOpen)
             {
                 LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
-                if (_selectedService == null) { return; }
                 DiagnosticLog.Add(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
-                    Service = $"0x{_selectedService.Sid:X2}",
+                    Service = $"0x{svc.Sid:X2}",
                     RequestData = "",
                     Status = UdsResponseStatus.CanNotConnected,
                     IsPositive = false
                 });
                 return;
             }
-
-            // 获取诊断服务
-            var svc = _selectedService;
 
             // 获取子功能值
             byte? subFunction = SelectedSubFunction != null
@@ -1359,8 +1636,12 @@ namespace ToolKitHMI.ViewModels
             }
 
             // 安全访问 (0x27) 特殊处理：自动完成 请求种子 → 计算密钥 → 发送密钥 全流程
-            if (svc.Sid == 0x27 && subFunction.HasValue)
+            if (svc != null && svc.Sid == 0x27 && subFunction.HasValue)
             {
+                // 安全访问不需要 DataPayload，确保清空
+                DataPayload = string.Empty;
+                payload = null;
+                
                 var level = (SecurityAccessLevelType)subFunction.Value;
                 var oem = SelectedSecurityAlgorithm;
                 var result = await _udsStack.RequestSecurityAccessAsync(level, oem);
@@ -1369,10 +1650,17 @@ namespace ToolKitHMI.ViewModels
             }
 
             var execResult = await _udsStack.ExecuteAsync(
-                svc.Sid,
+                svc!.Sid,
                 subFunction,
                 dataIdentifier: didBytes,
                 dataPayload: payload);
+
+            // 如果启用了诊断回读且当前服务是0x2E写DID且执行成功，则自动执行0x22读DID
+            if (IsAutoReadbackEnabled && svc.Sid == 0x2E && execResult != null && execResult.Success && didBytes != null)
+            {
+                await Task.Delay(100);
+                await _udsStack.ExecuteAsync(0x22, null, dataIdentifier: didBytes, dataPayload: null);
+            }
 
             // 通过事件订阅已自动添加到日志，此处无需手动添加
         }
@@ -1471,6 +1759,16 @@ namespace ToolKitHMI.ViewModels
                 if (!string.IsNullOrWhiteSpace(conn.SecurityAlgorithm)
                     && Enum.TryParse<OemType>(conn.SecurityAlgorithm, out var oem))
                     SelectedSecurityAlgorithm = oem;
+
+                // U-10 修复：读取 S3 会话超时时间（仅在配置文件显式指定且 > 0 时覆盖默认 5s）
+                // 实际应用到协议栈在 TryOpenUdsStackAsync 中完成
+                if (conn.SessionTimeoutSeconds > 0)
+                    _configuredS3TimeoutSeconds = conn.SessionTimeoutSeconds;
+                else
+                    _configuredS3TimeoutSeconds = 5;
+
+                _configuredFdFrame = conn.FdFrame;
+                _configuredFdBrs = conn.FdBrs;
 
                 // ② ③ 恢复服务状态（SelectedService / SubFunction / DID / DataPayload）
                 RestoreServiceStateFromConfig();
@@ -1630,14 +1928,15 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// 弹出保存文件对话框，将默认模板保存到用户指定的 JSON 文件。
-        /// 不合并当前配置——仅使用 CreateDefaultConfig() 模板数据（完整服务列表 + DID 预设 + 默认 CAN ID）。
-        /// 默认文件名格式：Uds_Config_{安全算法}_XXX.json
+        /// 弹出保存文件对话框，将当前配置保存到用户指定的 JSON 文件。
+        /// 无条件使用 ApplyDefaultTemplate 生成默认模板并保存，
+        /// 不合并当前 UI 的修改（用于导出标准模板，而非保存用户当前状态）。
+        /// 默认文件名格式：Uds_Config_Template.json
         /// </summary>
         private void SaveConfiguration()
         {
             // 弹出保存对话框
-            var defaultFileName = $"Uds_Config_{SelectedSecurityAlgorithm}_XXX.json";
+            var defaultFileName = $"Uds_Config_Template.json";
 
             var dlg = new SaveFileDialog
             {
@@ -1650,7 +1949,7 @@ namespace ToolKitHMI.ViewModels
             if (dlg.ShowDialog() != true)
                 return;  // 用户取消
 
-            // 用户确认后才应用模板（避免取消时内存配置被覆盖）
+            // 无条件应用默认模板（导出标准模板）
             _configService.ApplyDefaultTemplate();
 
             var filePath = dlg.FileName;
@@ -1723,29 +2022,57 @@ namespace ToolKitHMI.ViewModels
         {
             LogWarn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
 
-            // 注销 CAN 观察者
+            // 注销 CAN 观察者（必须先注销，防止后续事件触发）
             try { _canManager.DetachObserver(this); }
             catch (Exception ex) { LogError(ex, "[UDS] 注销 CAN 观察者失败"); }
 
-            if (IsTesterPresentRunning && _udsStack != null)
+            // 退订协议栈事件（先退订，防止异步关闭过程中事件回调）
+            if (_udsStack != null)
             {
                 try
                 {
-                    _udsStack.StopTesterPresentAsync().GetAwaiter().GetResult();
-                    IsTesterPresentRunning = false;
+                    _udsStack.DiagnosticEvent -= OnDiagnosticEvent;
+                    _udsStack.SessionChanged -= OnSessionChanged;
+                    _udsStack.StackError -= OnStackError;
                 }
                 catch (Exception ex)
                 {
-                    LogError(ex, "[UDS] Destroy 时停止 TesterPresent 失败");
+                    LogError(ex, "[UDS] Destroy 时退订协议栈事件失败");
                 }
             }
 
-            // 退订事件
+            // 异步停止 TesterPresent + 关闭协议栈
+            // M-2 修复：避免在 UI 线程上 sync-over-async（GetAwaiter().GetResult()）导致死锁
+            // M-22 修复：确保先停止 TesterPresent 再关闭协议栈，避免发送时适配器已关闭
             if (_udsStack != null)
             {
-                _udsStack.DiagnosticEvent -= OnDiagnosticEvent;
-                _udsStack.SessionChanged -= OnSessionChanged;
-                _udsStack.StackError -= OnStackError;
+                var stack = _udsStack;
+                var needStopTester = IsTesterPresentRunning;
+                var needClose = stack.IsOpen;
+                IsTesterPresentRunning = false;
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (needStopTester)
+                            await stack.StopTesterPresentAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogError(ex, "[UDS] Destroy 时停止 TesterPresent 失败");
+                    }
+
+                    try
+                    {
+                        if (needClose)
+                            await stack.CloseAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogError(ex, "[UDS] Destroy 时关闭协议栈失败");
+                    }
+                });
             }
         }
 
@@ -1755,7 +2082,7 @@ namespace ToolKitHMI.ViewModels
     /// <summary>通用枚举选项模型，用于 ComboBox 绑定</summary>
     public class EnumOption
     {
-        public int Value { get; set; }
+        public byte Value { get; set; }
         public string Name { get; set; } = string.Empty;
         public string DisplayName => $"0x{Value:X2} - {Name}";
     }

@@ -12,10 +12,10 @@
         <!-- 卡片面板样式 -->
         <Style x:Key="CardBorder" TargetType="Border">
             <Setter Property="Background" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="#DDE0E8" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="16" />
+            <Setter Property="Padding" Value="0" />
         </Style>
 
         <!-- 主按钮样式 -->
@@ -48,37 +48,17 @@
             </Setter>
         </Style>
 
-        <!-- 次按钮样式（蓝色系，融入主界面） -->
-        <Style x:Key="SecondaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#E3F2FD" />
-            <Setter Property="Foreground" Value="#1565C0" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="12,7" />
-            <Setter Property="BorderBrush" Value="#90CAF9" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#BBDEFB" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Foreground" Value="#BDBDBD" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+        <!-- 生成代码按钮样式（紫色系） -->
+        <Style x:Key="GenerateButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#7B1FA2" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#6A1B9A" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#BDBDBD" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <!-- 成功按钮样式 -->
@@ -94,139 +74,30 @@
             </Style.Triggers>
         </Style>
 
-        <!-- DataGrid 行头样式（隐藏行头选择指示器，消除最左侧竖直小方格） -->
-        <Style x:Key="EnumRowHeaderStyle" TargetType="DataGridRowHeader">
-            <Setter Property="Visibility" Value="Collapsed" />
-            <Setter Property="Width" Value="0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="DataGridRowHeader">
-                        <Grid Width="0" Background="Transparent" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- DataGrid 行样式（与界面蓝色系协调） -->
-        <Style x:Key="EnumRowStyle" TargetType="DataGridRow">
-            <Setter Property="Background" Value="White" />
-            <Setter Property="Foreground" Value="#212121" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Style.Triggers>
-                <!-- 鼠标悬停：浅蓝 -->
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E3F2FD" />
-                    <Setter Property="Foreground" Value="#0D47A1" />
-                </Trigger>
-                <!-- 选中：主蓝色系 -->
-                <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="#BBDEFB" />
-                    <Setter Property="Foreground" Value="#0D47A1" />
-                    <Setter Property="BorderBrush" Value="#90CAF9" />
-                    <Setter Property="BorderThickness" Value="0,0,0,1" />
-                </Trigger>
-                <!-- 选中 + 鼠标悬停：稍深蓝色 -->
-                <MultiTrigger>
-                    <MultiTrigger.Conditions>
-                        <Condition Property="IsSelected" Value="True" />
-                        <Condition Property="IsMouseOver" Value="True" />
-                    </MultiTrigger.Conditions>
-                    <Setter Property="Background" Value="#90CAF9" />
-                    <Setter Property="Foreground" Value="#0D47A1" />
-                </MultiTrigger>
-                <!-- 未选中 + 未勾选行：浅灰提示 -->
-                <DataTrigger Binding="{Binding IsSelected}" Value="False">
-                    <Setter Property="Opacity" Value="0.55" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- DataGrid 单元格样式 -->
-        <Style x:Key="EnumCellStyle" TargetType="DataGridCell">
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="DataGridCell">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="Transparent" />
-                    <Setter Property="Foreground" Value="{Binding RelativeSource={RelativeSource AncestorType=DataGridRow}, Path=Foreground}" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- DataGrid 列头样式 -->
-        <Style x:Key="EnumHeaderStyle" TargetType="DataGridColumnHeader">
-            <Setter Property="Background" Value="#F5F7FA" />
-            <Setter Property="Foreground" Value="#37474F" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="10,8" />
-            <Setter Property="BorderBrush" Value="#E0E0E0" />
-            <Setter Property="BorderThickness" Value="0,0,1,1" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E3F2FD" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
     </UserControl.Resources>
 
     <Grid Margin="16,16,16,12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />   <!-- 标题栏 -->
             <RowDefinition Height="Auto" />   <!-- 拖拽区 + 操作按钮 -->
+            <RowDefinition Height="Auto" />   <!-- 搜索栏 -->
             <RowDefinition Height="*" />      <!-- 解析结果 DataGrid -->
-            <RowDefinition Height="*" />      <!-- 代码预览区（占满剩余空间） -->
         </Grid.RowDefinitions>
 
         <!-- ━━━━━━━━━━ Row 0：标题 + 操作按钮 ━━━━━━━━━━ -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
-                <!-- 左侧标题区：预分配固定宽度，防止文本变化导致布局偏移 -->
-                <ColumnDefinition Width="180" />
-                <ColumnDefinition Width="200" />
-                <!-- 中间按钮区：占据剩余空间，按钮居中 -->
                 <ColumnDefinition Width="*" />
-                <!-- 右侧状态区：预分配固定宽度（约40字符），文本过长时截断 -->
-                <ColumnDefinition Width="320" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0"
-                       Text="头文件枚举类型解析"
-                       FontSize="18"
-                       FontWeight="Medium"
-                       Foreground="#1A1A2E"
-                       VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1"
-                       Text=".h → .c 代码生成工具"
-                       FontSize="12"
-                       Foreground="#757575"
-                       VerticalAlignment="Center"
-                       Margin="10,2,0,0" />
-            <!-- 居中操作按钮 -->
-            <StackPanel Grid.Column="2"
-                        Orientation="Horizontal"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center">
+
+            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <TextBlock Text="头文件枚举类型解析" FontSize="18" FontWeight="Bold" Foreground="#212121" />
+                <TextBlock Text=".h → .c 测试代码生成工具" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Button Content="解析枚举"
                         Command="{Binding ParseCommand}"
                         Style="{StaticResource PrimaryButton}"
@@ -234,35 +105,17 @@
 
                 <Button Content="生成代码"
                         Command="{Binding GenerateCommand}"
-                        Margin="0,0,8,0">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-                            <Setter Property="Background" Value="#7B1FA2" />
-                            <Style.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter Property="Background" Value="#6A1B9A" />
-                                </Trigger>
-                                <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Background" Value="#BDBDBD" />
-                                </Trigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
+                        Style="{StaticResource GenerateButton}"
+                        Margin="0,0,8,0" />
 
                 <Button Content="保存 .c 文件"
                         Command="{Binding SaveCommand}"
-                        Style="{StaticResource SuccessButton}"
-                        Margin="0,0,0,0" />
+                        Style="{StaticResource SuccessButton}" />
             </StackPanel>
-            <TextBlock Grid.Column="3"
-                       Text="{Binding StatusText}"
-                       FontSize="11"
-                       Foreground="#616161"
-                       VerticalAlignment="Center"
-                       HorizontalAlignment="Right"
-                       Margin="12,0,0,0"
-                       TextTrimming="CharacterEllipsis" />
+
+            <TextBlock Grid.Column="2" Text="{Binding StatusText}"
+                       FontSize="11" Foreground="#616161" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" TextAlignment="Right" Margin="16,0,0,0" />
         </Grid>
 
         <!-- ━━━━━━━━━━ Row 1：拖拽区 ━━━━━━━━━━ -->
@@ -304,133 +157,146 @@
             </StackPanel>
         </Border>
 
-        <!-- ━━━━━━━━━━ Row 2：DataGrid ━━━━━━━━━━ -->
-        <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,10">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+        <!-- ━━━━━━━━━━ Row 2：搜索栏 + 类别筛选 ━━━━━━━━━━ -->
+        <Border Grid.Row="2"
+                Background="#FFFFFF"
+                BorderBrush="#DDE0E8"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8,6"
+                Margin="0,0,0,8">
+            <DockPanel>
+                <!-- 右侧：类别筛选复选框 -->
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox IsChecked="{Binding ShowInput, Mode=TwoWay}"
+                              Foreground="#37474F" FontSize="11"
+                              VerticalAlignment="Center" Margin="0,0,14,0"
+                              Cursor="Hand">
+                        <TextBlock>
+                            <Run Text="Input  " Foreground="#1565C0" FontWeight="Medium"/>
+                            <Run Text="("/>
+                            <Run Text="{Binding InputSelectedCount, Mode=OneWay}"/>
+                            <Run Text="/"/>
+                            <Run Text="{Binding InputTotalCount, Mode=OneWay}"/>
+                            <Run Text=")"/>
+                        </TextBlock>
+                    </CheckBox>
+                    <CheckBox IsChecked="{Binding ShowOutput, Mode=TwoWay}"
+                              Foreground="#37474F" FontSize="11"
+                              VerticalAlignment="Center" Margin="0,0,14,0"
+                              Cursor="Hand">
+                        <TextBlock>
+                            <Run Text="Output  " Foreground="#6A1B9A" FontWeight="Medium"/>
+                            <Run Text="("/>
+                            <Run Text="{Binding OutputSelectedCount, Mode=OneWay}"/>
+                            <Run Text="/"/>
+                            <Run Text="{Binding OutputTotalCount, Mode=OneWay}"/>
+                            <Run Text=")"/>
+                        </TextBlock>
+                    </CheckBox>
+                    <CheckBox IsChecked="{Binding ShowAdc, Mode=TwoWay}"
+                              Foreground="#37474F" FontSize="11"
+                              VerticalAlignment="Center" Margin="0,0,14,0"
+                              Cursor="Hand">
+                        <TextBlock>
+                            <Run Text="Adc  " Foreground="#E65100" FontWeight="Medium"/>
+                            <Run Text="("/>
+                            <Run Text="{Binding AdcSelectedCount, Mode=OneWay}"/>
+                            <Run Text="/"/>
+                            <Run Text="{Binding AdcTotalCount, Mode=OneWay}"/>
+                            <Run Text=")"/>
+                        </TextBlock>
+                    </CheckBox>
+                    <CheckBox IsChecked="{Binding IsCanFd, Mode=TwoWay}"
+                              Foreground="#37474F" FontSize="11"
+                              VerticalAlignment="Center"
+                              Cursor="Hand"
+                              ToolTip="勾选：CANFD 格式（单一大数组+一次发送）；未勾选：标准 CAN 格式（每8字节切数组+独立CAN帧）">
+                        <TextBlock Text="CANFD" Foreground="#455A64" FontWeight="Medium"/>
+                    </CheckBox>
+                </StackPanel>
 
-                <!-- DataGrid 标题行 -->
-                <Border Grid.Row="0" Background="#42A5F5" CornerRadius="10,10,0,0" Padding="12,8">
-                    <StackPanel>
-                        <!-- 第一行：标题 + 全选/取消按钮 -->
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock FontSize="12" FontWeight="Medium" Foreground="White"
-                                       VerticalAlignment="Center">
-                                <Run Text="枚举成员列表" />
-                                <Run Text="  (" />
-                                <Run Text="{Binding EnumMembers.Count, Mode=OneWay}" />
-                                <Run Text=" 项)" />
-                            </TextBlock>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <Button Content="全选" Command="{Binding SelectAllCommand}"
-                                        Style="{StaticResource SecondaryButton}"
-                                        Padding="8,4" Margin="0,0,6,0"
-                                        FontSize="11" />
-                                <Button Content="全不选" Command="{Binding DeselectAllCommand}"
-                                        Style="{StaticResource SecondaryButton}"
-                                        Padding="8,4" FontSize="11" />
-                            </StackPanel>
-                        </Grid>
+                <!-- 左侧：搜索框 -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="搜索成员名:"
+                               FontSize="12"
+                               Foreground="#616161"
+                               VerticalAlignment="Center"
+                               Margin="4,0,8,0" />
+                    <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                             Width="240"
+                             FontSize="12"
+                             FontFamily="Consolas"
+                             VerticalContentAlignment="Center"
+                             Padding="6,4"
+                             BorderBrush="#BBDEFB"
+                             BorderThickness="1">
+                        <TextBox.Template>
+                            <ControlTemplate TargetType="TextBox">
+                                <Border Background="#F5F8FF"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="4"
+                                        Padding="{TemplateBinding Padding}">
+                                    <Grid>
+                                        <TextBlock x:Name="Placeholder"
+                                               Text="输入成员名关键字…"
+                                               FontSize="12"
+                                               Foreground="#BDBDBD"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False"
+                                               Visibility="Collapsed" />
+                                        <ScrollViewer x:Name="PART_ContentHost" />
+                                    </Grid>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="">
+                                        <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="{x:Null}">
+                                        <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <Trigger Property="IsFocused" Value="True">
+                                    <Setter Property="BorderBrush" Value="#1976D2" />
+                                </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </TextBox.Template>
+                    </TextBox>
+                    <TextBlock Margin="10,0,0,0"
+                               FontSize="11"
+                               Foreground="#9AA0A6"
+                               VerticalAlignment="Center">
+                        <Run Text="已勾选 " />
+                        <Run Text="{Binding SelectedCount, Mode=OneWay}" />
+                        <Run Text=" / " />
+                        <Run Text="{Binding EnumMembers.Count, Mode=OneWay}" />
+                        <Run Text=" 项" />
+                    </TextBlock>
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
-                        <!-- 第二行：类别筛选复选框 + 勾选计数 -->
-                        <ItemsControl>
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <!-- Input -->
-                            <CheckBox IsChecked="{Binding ShowInput, Mode=TwoWay}"
-                                      Foreground="White" FontSize="11"
-                                      VerticalAlignment="Center" Margin="0,0,14,0"
-                                      Cursor="Hand">
-                                <TextBlock>
-                                    <Run Text="Input  " Foreground="#BBDEFB" FontWeight="Medium"/>
-                                    <Run Text="("/>
-                                    <Run Text="{Binding InputSelectedCount, Mode=OneWay}"/>
-                                    <Run Text="/"/>
-                                    <Run Text="{Binding InputTotalCount, Mode=OneWay}"/>
-                                    <Run Text=")"/>
-                                </TextBlock>
-                            </CheckBox>
-                            <!-- Output -->
-                            <CheckBox IsChecked="{Binding ShowOutput, Mode=TwoWay}"
-                                      Foreground="White" FontSize="11"
-                                      VerticalAlignment="Center" Margin="0,0,14,0"
-                                      Cursor="Hand">
-                                <TextBlock>
-                                    <Run Text="Output  " Foreground="#E1BEE7" FontWeight="Medium"/>
-                                    <Run Text="("/>
-                                    <Run Text="{Binding OutputSelectedCount, Mode=OneWay}"/>
-                                    <Run Text="/"/>
-                                    <Run Text="{Binding OutputTotalCount, Mode=OneWay}"/>
-                                    <Run Text=")"/>
-                                </TextBlock>
-                            </CheckBox>
-                            <!-- Adc -->
-                            <CheckBox IsChecked="{Binding ShowAdc, Mode=TwoWay}"
-                                      Foreground="White" FontSize="11"
-                                      VerticalAlignment="Center" Margin="0,0,14,0"
-                                      Cursor="Hand">
-                                <TextBlock>
-                                    <Run Text="Adc  " Foreground="#FFE0B2" FontWeight="Medium"/>
-                                    <Run Text="("/>
-                                    <Run Text="{Binding AdcSelectedCount, Mode=OneWay}"/>
-                                    <Run Text="/"/>
-                                    <Run Text="{Binding AdcTotalCount, Mode=OneWay}"/>
-                                    <Run Text=")"/>
-                                </TextBlock>
-                            </CheckBox>
-                            <!-- CANFD 模式切换（勾选=CANFD 格式，未勾选=标准 CAN 格式） -->
-                            <CheckBox IsChecked="{Binding IsCanFd, Mode=TwoWay}"
-                                      Foreground="White" FontSize="11"
-                                      VerticalAlignment="Center"
-                                      Cursor="Hand"
-                                      ToolTip="勾选：CANFD 格式（单一大数组+一次发送）；未勾选：标准 CAN 格式（每8字节切数组+独立CAN帧）">
-                                <TextBlock Text="CANFD" Foreground="#CFD8DC" FontWeight="Medium"/>
-                            </CheckBox>
-                        </ItemsControl>
-                    </StackPanel>
-                </Border>
-
-                <!-- DataGrid 主体 -->
-                <DataGrid Grid.Row="1"
-                          ItemsSource="{Binding EnumMembers}"
-                          AutoGenerateColumns="False"
-                          IsReadOnly="False"
-                          CanUserAddRows="False"
-                          CanUserDeleteRows="False"
-                          CanUserResizeRows="True"
-                          CanUserResizeColumns="True"
-                          CanUserSortColumns="True"
-                          GridLinesVisibility="All"
-                          HorizontalGridLinesBrush="#EEEEEE"
-                          VerticalGridLinesBrush="#EEEEEE"
-                          BorderThickness="0"
-                          Background="White"
-                          ColumnHeaderHeight="36"
-                          HeadersVisibility="Column"
-                          RowHeaderWidth="0"
-                          RowHeaderStyle="{StaticResource EnumRowHeaderStyle}"
-                          FontSize="12"
-                          SelectionMode="Single"
-                          RowStyle="{StaticResource EnumRowStyle}"
-                          CellStyle="{StaticResource EnumCellStyle}"
-                          ColumnHeaderStyle="{StaticResource EnumHeaderStyle}"
-                          VirtualizingPanel.IsVirtualizing="True"
-                          VirtualizingPanel.VirtualizationMode="Recycling"
-                          VirtualizingPanel.ScrollUnit="Pixel"
-                          ScrollViewer.CanContentScroll="True"
-                          ScrollViewer.VerticalScrollBarVisibility="Auto"
-                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                          ScrollViewer.PanningMode="Both">
+        <!-- ━━━━━━━━━━ Row 3：DataGrid ━━━━━━━━━━ -->
+        <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,0">
+            <DataGrid
+                      ItemsSource="{Binding EnumMembers}"
+                      Style="{StaticResource MaterialDataGridStyle}"
+                      ColumnHeaderStyle="{StaticResource MaterialDataGridColumnHeaderStyle}"
+                      RowStyle="{StaticResource MaterialDataGridRowStyle}"
+                      CellStyle="{StaticResource MaterialDataGridCellStyle}"
+                      AutoGenerateColumns="False"
+                      IsReadOnly="False"
+                      CanUserAddRows="False"
+                      CanUserDeleteRows="False"
+                      CanUserResizeRows="True"
+                      CanUserResizeColumns="True"
+                      BorderThickness="0"
+                      Background="White"
+                      ColumnHeaderHeight="36"
+                      RowHeaderWidth="0"
+                      FontSize="12"
+                      SelectionMode="Single">
                     <DataGrid.Columns>
                         <!-- 勾选列 -->
                         <DataGridTemplateColumn Width="48" CanUserResize="False" CanUserSort="False">
@@ -598,74 +464,9 @@
                                 </Style>
                             </DataGridTextColumn.ElementStyle>
                         </DataGridTextColumn>
+
                     </DataGrid.Columns>
-
-                    <!-- 空数据提示 -->
-                    <DataGrid.Style>
-                        <Style TargetType="DataGrid">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding EnumMembers.Count}" Value="0">
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="DataGrid">
-                                                <Border Background="White">
-                                                    <StackPanel VerticalAlignment="Center"
-                                                                HorizontalAlignment="Center"
-                                                                Opacity="0.4">
-                                                        <TextBlock Text="尚无数据"
-                                                                   FontSize="13"
-                                                                   Foreground="#757575"
-                                                                   TextAlignment="Center" />
-                                                        <TextBlock Text="请先拖拽 .h 文件并点击「解析枚举」"
-                                                                   FontSize="11"
-                                                                   Foreground="#9E9E9E"
-                                                                   TextAlignment="Center"
-                                                                   Margin="0,4,0,0" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </DataGrid.Style>
                 </DataGrid>
-            </Grid>
-        </Border>
-
-        <!-- ━━━━━━━━━━ Row 4：代码预览 ━━━━━━━━━━ -->
-        <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,0">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <!-- 代码区标题 -->
-                <Border Grid.Row="0" Background="#263238" CornerRadius="10,10,0,0" Padding="12,8">
-                    <TextBlock Text="生成代码预览 (.c)" FontSize="12"
-                               FontWeight="Medium" Foreground="White" />
-                </Border>
-
-                <!-- 代码 TextBox -->
-                <ScrollViewer Grid.Row="1"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Auto">
-                    <TextBox Text="{Binding GeneratedCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             IsReadOnly="True"
-                             Background="#F8F9FB"
-                             Foreground="#212121"
-                             FontFamily="Consolas, Courier New, monospace"
-                             FontSize="12"
-                             Padding="14,10"
-                             BorderThickness="0"
-                             TextWrapping="NoWrap"
-                             AcceptsReturn="True"
-                             VerticalAlignment="Stretch"
-                             HorizontalAlignment="Stretch" />
-                </ScrollViewer>
-            </Grid>
         </Border>
 
 

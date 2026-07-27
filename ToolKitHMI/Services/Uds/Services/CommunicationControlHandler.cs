@@ -20,8 +20,18 @@ namespace ToolKitHMI.Services.Uds.Services
                 ? (byte)(context.SubFunctionId.Value | 0x80)
                 : context.SubFunctionId.Value;
 
-            // 0x28 [控制类型] [通讯类型 0x01] [节点ID可选]
-            return new byte[] { SupportedSid, subFn, 0x01 };
+            byte commType = (byte)(context.DataPayload != null && context.DataPayload.Length > 0
+                ? context.DataPayload[0]
+                : 0x01);
+
+            var request = new System.Collections.Generic.List<byte> { SupportedSid, subFn, commType };
+
+            if (context.DataPayload != null && context.DataPayload.Length > 1)
+            {
+                request.AddRange(context.DataPayload[1..]);
+            }
+
+            return request.ToArray();
         }
 
         protected override UdsServiceResult ParsePositiveResponse(byte[] data, UdsServiceContext context)

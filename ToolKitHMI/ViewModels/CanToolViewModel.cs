@@ -34,9 +34,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_CANTOOL")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_CANTOOL")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_CANTOOL")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         #region 字段
@@ -78,6 +76,9 @@ namespace ToolKitHMI.ViewModels
         // 硬件切换取消令牌：快速切换时取消上一次未完成的操作，避免竞态
         private CancellationTokenSource? _switchHardwareCts;
         private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
+        /// <summary>C-3 修复：消息队列软上限，防止高负载。超过时丢弃最旧消息。</summary>
+        private const int MaxQueueSize = 10000;
+        private long _droppedCount;
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
         // 修复 P1：发送报文时间戳基准。Stopwatch.Frequency 是 1 秒内的 tick 数，
         // 转微秒公式 = (elapsedTicks * 1_000_000) / Stopwatch.Frequency。
@@ -92,6 +93,8 @@ namespace ToolKitHMI.ViewModels
         private long _lastTickCount;
         private long _lastMessageCount;  // Fix: 改为 long，避免高频场景 int 溢出
         private int _isFlushing;
+        /// <summary>OpenTMaster 按钮消抖：上次点击时间戳（ms）</summary>
+        private long _lastOpenGuiClickMs;
         private DispatcherTimer? _batchTimer;
         private System.ComponentModel.ICollectionView? _messageView;
         // 点击"应用筛选"时快照的筛选条件，PassFilter 使用这些值而非实时 UI 属性
@@ -545,10 +548,16 @@ namespace ToolKitHMI.ViewModels
             };
         }
 
-        /// <summary>当通道已选中时，自动将波特率设为默认值：500K / 2M，仅当列表中存在对应选项时生效。</summary>
+        /// <summary>当通道已选中时，自动将波特率设为默认值：500K / 2M，仅当列表中存在对应选项时生效。
+        /// 通道被清空时，同步清空波特率选择。</summary>
         private void TrySelectDefaultBaudrates()
         {
-            if (SelectedCanChannel == null) return;
+            if (SelectedCanChannel == null)
+            {
+                SelectedCanBaudrate = null;
+                SelectedCanfdBaudrate = null;
+                return;
+            }
 
             var defaultBaud = CanBaudrates.FirstOrDefault(r => r.DisplayName == "500K");
             if (defaultBaud != null)
@@ -600,6 +609,15 @@ namespace ToolKitHMI.ViewModels
 
                     // 确保硬件已切换（仅调用 Manager 层，不刷新页面 ComboBox）
                     await _canManager.SwitchHardwareAsync(driverType.Value);
+
+                    // 【TOSUN驱动专用】连接前检查通道映射是否已加载
+                    // 若未加载映射，提示用户先点击"刷新映射"按钮，避免使用错误的默认值导致连接失败
+                    if (IsTosunSelected && !_canManager.IsTosunMappingLoaded())
+                    {
+                        LogWarn("[TOSUN] 通道映射未加载，请先点击\"刷新映射\"按钮获取真实通道配置");
+                        DetachMessageObserver();
+                        return;
+                    }
 
                     // 注册报文观察者
                     AttachMessageObserver();
@@ -768,14 +786,29 @@ namespace ToolKitHMI.ViewModels
                 var model = MapToViewModel(message);
                 model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
 
-                _messageQueue.Enqueue(model);
-                Interlocked.Increment(ref _totalMessageCount);
+                EnqueueMessage(model);
             }
             catch (Exception ex)
             {
                 // 单条消息处理失败不应中断整个观察者链
                 LogError(new Exception("OnMessageReceived 处理失败"), $"[CAN] OnMessageReceived 处理失败: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// C-3 修复：入队前检查软上限，超过时丢弃最旧消息。
+        /// 不使用锁，TryDequeue 与 Enqueue 都是原子操作；
+        /// 偶尔的过冲（多线程同时入队）可接受，上限为软约束。
+        /// </summary>
+        private void EnqueueMessage(CanMessageModel model)
+        {
+            // 软上限检查：超过阈值时丢弃最旧消息
+            while (_messageQueue.Count >= MaxQueueSize && _messageQueue.TryDequeue(out _))
+            {
+                Interlocked.Increment(ref _droppedCount);
+            }
+            _messageQueue.Enqueue(model);
+            Interlocked.Increment(ref _totalMessageCount);
         }
 
         /// <summary>批量刷新消息到 UI（由 DispatcherTimer 在 UI 线程调用）</summary>
@@ -825,23 +858,28 @@ namespace ToolKitHMI.ViewModels
                     }
 
                     // 3. 仅最后的 AddRange 操作调度到 UI 线程（低优先级）
-                    if (toAdd.Count > 0 && Application.Current != null 
-                        && !Application.Current.Dispatcher.HasShutdownStarted)
+                    if (toAdd.Count > 0)
                     {
-                        Application.Current.Dispatcher.Invoke(() =>
+                        UiDispatcher.TryBeginInvoke(() =>
                         {
                             // 批量添加，仅触发一次 CollectionChanged 通知
                             Messages.AddRange(toAdd);
 
-                            // 维护上限
-                            while (Messages.Count > MaxMessages)
+                            // C-11 修复：批量移除超限消息，仅触发一次 Reset 通知
+                            // 避免 RemoveAt(0) 循环逐条移除产生 N 次 CollectionChanged 通知风暴
+                            int overflow = Messages.Count - MaxMessages;
+                            if (overflow > 0)
                             {
+                                // 先从合并字典移除待删项的 MergeKey
                                 lock (_mergeLock)
                                 {
-                                    if (Messages[0].MergeKey != null)
-                                        _mergeDict.TryRemove(Messages[0].MergeKey, out _);
+                                    for (int i = 0; i < overflow; i++)
+                                    {
+                                        if (Messages[i].MergeKey != null)
+                                            _mergeDict.TryRemove(Messages[i].MergeKey, out _);
+                                    }
                                 }
-                                Messages.RemoveAt(0);
+                                Messages.RemoveRangeBatch(overflow);
                             }
 
                             if (_messageView?.Filter == null)
@@ -860,11 +898,7 @@ namespace ToolKitHMI.ViewModels
 
         private void OnChannelStatusChanged(object sender, ChannelStatusInfo status)
         {
-            if (Application.Current == null || Application.Current.Dispatcher.HasShutdownStarted)
-            {
-                return;
-            }
-            Application.Current.Dispatcher.Invoke(() =>
+            UiDispatcher.TryBeginInvoke(() =>
             {
                 LogInfo($"[CAN] 通道 {status.ChannelNumber} 状态: {status.State}");
 
@@ -873,6 +907,15 @@ namespace ToolKitHMI.ViewModels
                     LogError($"[CAN] 通道故障: {status.ErrorMessage}");
                     IsBusOn = false;
                     DetachMessageObserver();
+
+                    // C-12 修复：Faulted 时主动断开硬件通道，停止底层接收循环，
+                    // 避免错误帧持续涌入内部队列导致无法恢复。
+                    // fire-and-forget：避免在 Dispatcher 线程同步等待硬件断开导致死锁
+                    _ = Task.Run(async () =>
+                    {
+                        try { await _canManager.DisconnectChannelAsync(status.ChannelNumber); }
+                        catch (Exception ex) { LogWarn($"[CAN] Faulted 后断开通道异常: {ex.Message}"); }
+                    });
                 }
                 else if (status.State == ChannelConnectionState.Disconnected)
                 {
@@ -892,7 +935,14 @@ namespace ToolKitHMI.ViewModels
         private bool PassFilterModel(CanMessageModel msg)
         {
             // ID 范围筛选（使用快照值）
-            var id = Convert.ToUInt32(msg.Identifier.TrimStart().Replace("0x", "").Replace("0X", ""), 16);
+            // M-7 修复：使用 TryParse 替代 Convert.ToUInt32，防止空字符串或非法字符导致 FormatException/OverflowException
+            var hexStr = msg.Identifier.AsSpan().Trim().ToString()
+                .Replace("0x", "", StringComparison.OrdinalIgnoreCase);
+            if (!uint.TryParse(hexStr, System.Globalization.NumberStyles.HexNumber, null, out var id))
+            {
+                // 解析失败的消息不参与筛选（视为不匹配）
+                return false;
+            }
             if (id < _filteredIdStart || id > _filteredIdEnd) { return false; }
 
             // 通道筛选：_filteredChannel < 0 表示不限（Fix: 避免 CH0 歧义）
@@ -983,7 +1033,7 @@ namespace ToolKitHMI.ViewModels
             _rateTimer = new Timer(_ =>
             {
                 // 应用关闭时跳过此轮（Dispatcher 已不可用）
-                if (Application.Current == null || Application.Current.Dispatcher.HasShutdownStarted)
+                if (!UiDispatcher.CheckAccess() && UiDispatcher.GetSafeDispatcher() == null)
                     return;
 
                 var now = Environment.TickCount64;
@@ -996,10 +1046,10 @@ namespace ToolKitHMI.ViewModels
                 Interlocked.Exchange(ref _lastTickCount, now);
 
                 var rate = delta / elapsed;
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.TryBeginInvoke(() =>
                 {
                     MessageRate = Math.Round(rate, 1);
-                });
+                }, DispatcherPriority.Background);
             }, null, 0, 1000);
         }
 
@@ -1068,7 +1118,7 @@ namespace ToolKitHMI.ViewModels
                     // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
                     var txModel = MapToViewModel(message);
                     txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
-                    _messageQueue.Enqueue(txModel);
+                    EnqueueMessage(txModel);
                 }
                 else
                     LogWarn("[CAN] 发送失败");
@@ -1092,6 +1142,16 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
+            // 消抖：1秒内连续点击只响应第一次
+            long nowMs = Environment.TickCount64;
+            long lastMs = Interlocked.Read(ref _lastOpenGuiClickMs);
+            if (nowMs - lastMs < 1000)
+            {
+                LogInfo($"[TOSUN] 按钮消抖：距上次点击 {nowMs - lastMs}ms，忽略");
+                return;
+            }
+            Interlocked.Exchange(ref _lastOpenGuiClickMs, nowMs);
+
             try
             {
                 var hwType = ParseHardwareType(SelectedDriverType);
@@ -1105,12 +1165,11 @@ namespace ToolKitHMI.ViewModels
                 bool result = await _canManager.OpenTosunGuiAsync();
                 if (result)
                 {
-                    RefreshChannels();
-                    LogInfo("[TOSUN] TSMaster 窗口已打开，已用 server 真实映射刷新 CanChannels");
+                    LogInfo("[TOSUN] TSMaster 窗口已打开");
                 }
                 else
                 {
-                    LogWarn("[TOSUN] 打开 TSMaster GUI 失败或被取消");
+                    LogWarn("[TOSUN] 打开 TSMaster GUI 失败或已打开");
                 }
             }
             catch (Exception ex)
@@ -1512,19 +1571,23 @@ namespace ToolKitHMI.ViewModels
             try
             {
                 // 0. 取消并释放硬件切换 CTS
-                _switchHardwareCts?.Cancel();
-                _switchHardwareCts?.Dispose();
+                try { _switchHardwareCts?.Cancel(); } catch { }
+                try { _switchHardwareCts?.Dispose(); } catch { }
                 _switchHardwareCts = null;
 
                 // 1. 停止周期发送
-                StopPeriodic();
+                try { StopPeriodic(); }
+                catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止周期发送异常"); }
 
                 // 2. 关闭总线：fire-and-forget 异步断开硬件，避免阻塞 UI 线程导致死锁。
                 //    DisconnectChannelAsync 内部可能触发 Dispatcher.Invoke，若在 UI 线程上
                 //    同步等待（GetAwaiter().GetResult()）会死锁，因此改为不等待的异步卸载。
                 if (IsBusOn)
                 {
-                    var ch = _canManager.GetConnectedChannel();
+                    var ch = -1;
+                    try { ch = _canManager.GetConnectedChannel(); }
+                    catch (Exception ex) { LogWarn($"[CAN] Destroy 获取连接通道异常: {ex.Message}"); }
+
                     if (ch >= 0)
                     {
                         _ = Task.Run(async () =>
@@ -1538,10 +1601,15 @@ namespace ToolKitHMI.ViewModels
                 }
 
                 // 3. 注销观察者
-                DetachMessageObserver();
+                try { DetachMessageObserver(); }
+                catch (Exception ex) { LogError(ex, "[CAN] Destroy 注销观察者异常"); }
 
                 // 4. 停止速率统计
-                StopRateCounter();
+                try { StopRateCounter(); }
+                catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止速率统计异常"); }
+
+                // 5. 清空合并字典，释放引用
+                try { _mergeDict.Clear(); } catch { }
             }
             catch (Exception ex)
             {
@@ -1549,7 +1617,8 @@ namespace ToolKitHMI.ViewModels
             }
 
             // 销毁时批量清空报文列表
-            Messages.ClearItemsBatch();
+            try { Messages.ClearItemsBatch(); }
+            catch (Exception ex) { LogError(ex, "[CAN] Destroy 清空报文列表异常"); }
         }
 
         #endregion

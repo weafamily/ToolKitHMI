@@ -56,6 +56,25 @@ namespace ToolKitHMI.Services.Uds.Services
 
             if (isRequestSeed && data.Length > 2)
             {
+                // 检查seed数据是否全为零（ECU已解锁时的情况）
+                bool isAllZeroSeed = true;
+                for (int i = 2; i < data.Length; i++)
+                {
+                    if (data[i] != 0x00)
+                    {
+                        isAllZeroSeed = false;
+                        break;
+                    }
+                }
+
+                if (isAllZeroSeed)
+                {
+                    // ECU已解锁，返回空seed
+                    return UdsServiceResult.SuccessResult(SupportedSid,
+                        "ECU已解锁，Seed为空",
+                        HexDump(data));
+                }
+
                 string seedHex = BitConverter.ToString(data, 2, data.Length - 2).Replace("-", " ");
                 return UdsServiceResult.SuccessResult(SupportedSid,
                     $"收到 Seed: {seedHex}",

@@ -1,76 +1,125 @@
+<#
+.SYNOPSIS
+    ToolKitHMI Green Release Script
+.DESCRIPTION
+    Publish as .NET Single File (SelfContained + PublishSingleFile), generating standalone EXE with .NET runtime embedded.
+    NLog.config, Files/*.json and 3 hardware driver DLLs (TOSUN/Kvaser) are compiled as embedded resources,
+    no external files needed - truly standalone single EXE.
+.PARAMETER Version
+    Version number (default 1.0.0), injected into csproj Version/FileVersion/AssemblyVersion
+.PARAMETER Configuration
+    Build configuration (default Release)
+.PARAMETER RuntimeIdentifier
+    Target runtime (default win-x64)
+.PARAMETER OutputDir
+    Output directory (default publish/v{Version}, relative to script directory)
+.PARAMETER Zip
+    Package as ZIP file (default true)
+.EXAMPLE
+    .\publish.ps1
+    .\publish.ps1 -Version "1.0.1"
+    .\publish.ps1 -Version "1.0.1" -Zip $false
+#>
 param(
     [string]$Version = "1.0.0",
     [string]$Configuration = "Release",
     [string]$RuntimeIdentifier = "win-x64",
-    [string]$OutputDir = "../publish/v$Version"
+    [string]$OutputDir = "",
+    [bool]$Zip = $true
 )
 
 $ErrorActionPreference = "Stop"
+$OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$projectPath = ".\ToolKitHMI\ToolKitHMI.csproj"
-$publishDir = Resolve-Path $OutputDir -ErrorAction SilentlyContinue
+$repoRoot = $PSScriptRoot
+$projectPath = Join-Path $repoRoot "ToolKitHMI\ToolKitHMI.csproj"
+$csprojPath = $projectPath
 
-if ($publishDir) {
-    Write-Host "清理旧的发布目录: $OutputDir" -ForegroundColor Cyan
+if ([string]::IsNullOrEmpty($OutputDir)) {
+    $OutputDir = Join-Path $repoRoot "publish\v$Version"
+}
+
+if (-not (Test-Path $projectPath)) {
+    Write-Host "Error: Project file not found - $projectPath" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Injecting version $Version into csproj..." -ForegroundColor Cyan
+[xml]$csprojXml = Get-Content $csprojPath -Raw -Encoding UTF8
+$pg = $csprojXml.SelectSingleNode("//PropertyGroup[1]")
+$pg.Version = $Version
+$pg.FileVersion = $Version
+$pg.AssemblyVersion = $Version
+$csprojXml.Save($csprojPath)
+Write-Host "  Updated Version/FileVersion/AssemblyVersion = $Version" -ForegroundColor Gray
+
+if (Test-Path $OutputDir) {
+    Write-Host "Cleaning old publish directory: $OutputDir" -ForegroundColor Cyan
     Remove-Item -Path $OutputDir -Recurse -Force
 }
 
-Write-Host "`n开始发布 ToolKitHMI v$Version" -ForegroundColor Green
-Write-Host "配置: $Configuration | 运行时: $RuntimeIdentifier" -ForegroundColor Gray
+Write-Host "`nPublishing ToolKitHMI v$Version" -ForegroundColor Green
+Write-Host "Config: $Configuration | Runtime: $RuntimeIdentifier" -ForegroundColor Gray
+Write-Host "Output: $OutputDir`n" -ForegroundColor Gray
 
-dotnet publish $projectPath -c $Configuration -r $RuntimeIdentifier -o $OutputDir
+dotnet publish $projectPath -c $Configuration -r $RuntimeIdentifier -o $OutputDir --nologo
 
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "`n发布失败! 退出码: $LASTEXITCODE" -ForegroundColor Red
+    Write-Host "`nPublish failed! Exit code: $LASTEXITCODE" -ForegroundColor Red
     exit $LASTEXITCODE
 }
 
-Write-Host "`n发布成功! 开始复制支持文件..." -ForegroundColor Green
+Write-Host "`nPublish succeeded! All resources embedded in EXE." -ForegroundColor Green
+Write-Host "  NLog.config, Files/*.json, 3 hardware DLLs are embedded" -ForegroundColor Gray
 
-$supportFiles = @(
-    "LICENSE.txt",
-    "README.md",
-    ".\ToolKitHMI\Librarys\Interop.TSMasterAPI.dll",
-    ".\ToolKitHMI\Librarys\Kvaser.CanLib.dll",
-    ".\ToolKitHMI\Librarys\Kvaser.KvrLib.dll"
-)
-
-$copiedCount = 0
-foreach ($file in $supportFiles) {
-    if (Test-Path $file) {
-        $destPath = Join-Path $OutputDir (Split-Path $file -Leaf)
-        Copy-Item $file $destPath -Force
-        Write-Host "  已复制: $(Split-Path $file -Leaf)" -ForegroundColor Gray
-        $copiedCount++
-    } else {
-        Write-Host "  警告: 文件不存在 - $file" -ForegroundColor Yellow
-    }
-}
-
-Write-Host "`nNote: NLog.config and Files/*.json are embedded in EXE, no external files needed" -ForegroundColor Yellow
-
-Write-Host "`n验证发布结果..." -ForegroundColor Cyan
+Write-Host "`nVerifying publish result..." -ForegroundColor Cyan
 
 $exePath = Join-Path $OutputDir "ToolKitHMI.exe"
 if (Test-Path $exePath) {
     $exeInfo = Get-Item $exePath
-    Write-Host "  ✓ 主程序存在: $exeInfo" -ForegroundColor Green
-    
-    $versionInfo = (Get-Item $exePath).VersionInfo
-    Write-Host "  ✓ 文件版本: $($versionInfo.ProductVersion)" -ForegroundColor Green
-    Write-Host "  ✓ 文件大小: $([math]::Round($exeInfo.Length / 1MB, 2)) MB" -ForegroundColor Green
+    $versionInfo = $exeInfo.VersionInfo
+    Write-Host "  [OK] Main executable: $exePath" -ForegroundColor Green
+    Write-Host "  [OK] Product version: $($versionInfo.ProductVersion)" -ForegroundColor Green
+    Write-Host "  [OK] File size: $([math]::Round($exeInfo.Length / 1MB, 2)) MB" -ForegroundColor Green
 } else {
-    Write-Host "  ✗ 主程序不存在!" -ForegroundColor Red
+    Write-Host "  [FAIL] Main executable not found!" -ForegroundColor Red
     exit 1
 }
 
 $totalFiles = (Get-ChildItem $OutputDir -File).Count
-Write-Host "`n发布完成!" -ForegroundColor Green
-Write-Host "输出目录: $OutputDir" -ForegroundColor Cyan
-Write-Host "文件总数: $totalFiles" -ForegroundColor Cyan
-Write-Host "复制的支持文件: $copiedCount" -ForegroundColor Cyan
+Write-Host "`nPublish completed!" -ForegroundColor Green
+Write-Host "Output directory: $OutputDir" -ForegroundColor Cyan
+Write-Host "Total files: $totalFiles" -ForegroundColor Cyan
+
+if ($Zip) {
+    $zipPath = Join-Path (Split-Path $OutputDir -Parent) "ToolKitHMI_v$Version.zip"
+    Write-Host "`nPackaging ZIP: $zipPath" -ForegroundColor Cyan
+
+    if (Test-Path $zipPath) {
+        Remove-Item $zipPath -Force
+    }
+
+    Compress-Archive -Path "$OutputDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+    if (Test-Path $zipPath) {
+        $zipInfo = Get-Item $zipPath
+        Write-Host "  [OK] ZIP created: $([math]::Round($zipInfo.Length / 1MB, 2)) MB" -ForegroundColor Green
+    } else {
+        Write-Host "  [FAIL] ZIP creation failed" -ForegroundColor Red
+    }
+}
+
+Write-Host "`n========== Deployment Guide ==========" -ForegroundColor Green
+Write-Host "Single File Mode (Standalone EXE):" -ForegroundColor Green
+Write-Host "  - ToolKitHMI.exe contains .NET runtime and ALL resources" -ForegroundColor Gray
+Write-Host "  - NLog.config, Files/*.json, 3 hardware DLLs are embedded" -ForegroundColor Gray
+Write-Host "  - No external files needed" -ForegroundColor Gray
 Write-Host ""
-Write-Host "Single EXE Publish Mode:" -ForegroundColor Green
-Write-Host "  - ToolKitHMI.exe contains all embedded resources" -ForegroundColor Gray
-Write-Host "  - NLog.config, Files/*.json are embedded, no external files needed" -ForegroundColor Gray
-Write-Host "  - Native DLLs (TSMasterAPI/Kvaser) must be in same directory as EXE" -ForegroundColor Gray
+Write-Host "Green Deployment:" -ForegroundColor Green
+Write-Host "  1. Copy ToolKitHMI.exe to target machine" -ForegroundColor Gray
+Write-Host "  2. No .NET runtime installation required (SelfContained)" -ForegroundColor Gray
+Write-Host "  3. Install TSMaster driver for TOSUN hardware" -ForegroundColor Gray
+Write-Host "  4. Install Kvaser driver for Kvaser hardware" -ForegroundColor Gray
+Write-Host "  5. Windows 10/11 x64 required" -ForegroundColor Gray
+Write-Host ""

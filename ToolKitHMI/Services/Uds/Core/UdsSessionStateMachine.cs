@@ -30,6 +30,9 @@ namespace ToolKitHMI.Services.Uds.Core
         /// <summary>后台 S3 超时检查定时器（周期 500ms）</summary>
         private readonly Timer _s3Timer;
 
+        /// <summary>M-5 修复：Dispose 标志，防止 Timer 回调在 Dispose 后执行</summary>
+        private volatile bool _disposed;
+
         public SessionType CurrentSession { get { lock (_lock) return _currentSession; } }
         public bool IsAuthenticated { get { lock (_lock) return _isAuthenticated; } }
         public byte SecurityLevel { get { lock (_lock) return _securityLevel; } }
@@ -84,6 +87,9 @@ namespace ToolKitHMI.Services.Uds.Core
         /// <summary>S3 定时器回调 — 检查超时并自动回退 Default 会话</summary>
         private void OnS3TimerTick(object? state)
         {
+            // M-5 修复：Dispose 后不再处理回调
+            if (_disposed) return;
+
             try
             {
                 TimeSpan timeout;
@@ -95,7 +101,8 @@ namespace ToolKitHMI.Services.Uds.Core
                     TransitionTo(SessionType.Default);
                 }
             }
-            catch
+            catch (ObjectDisposedException) { /* Dispose 竞态，忽略 */ }
+            catch (Exception)
             {
                 // Timer 回调异常不应传播
             }
@@ -214,10 +221,16 @@ namespace ToolKitHMI.Services.Uds.Core
 
         /// <summary>
         /// 释放资源 — 停止后台 S3 超时检查定时器（P1-3 修复）。
+        /// M-5 修复：先标记 _disposed 停止回调，再 Change(Timeout.Infinite) 停止新回调，最后 Dispose。
         /// </summary>
         public void Dispose()
         {
-            _s3Timer?.Dispose();
+            if (_disposed) return;
+            _disposed = true;
+
+            // 先停止新回调触发，再 Dispose 释放定时器
+            try { _s3Timer?.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
+            try { _s3Timer?.Dispose(); } catch { }
         }
     }
 }

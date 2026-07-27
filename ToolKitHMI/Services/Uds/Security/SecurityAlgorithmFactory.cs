@@ -35,7 +35,8 @@ namespace ToolKitHMI.Services.Uds.Security
         public SecurityAlgorithmFactory()
         {
             // 注册内置算法
-            Register(new B70KSSecurityAlgorithm());
+            Register(new B70KSVDCSecurityAlgorithm());
+            Register(new B70KSVIUSecurityAlgorithm());
             Register(new AvatrSecurityAlgorithm());
             Register(new SupplierSecurityAlgorithm());
         }
@@ -52,17 +53,16 @@ namespace ToolKitHMI.Services.Uds.Security
         {
             if (_byOem.TryGetValue(oem, out var alg))
                 return alg;
-            // 回退到 B70KS
-            return _byOem.TryGetValue(OemType.B70KS, out var fallback)
+            return _byOem.TryGetValue(OemType.B70KSVDC, out var fallback)
                 ? fallback
-                : throw new InvalidOperationException($"未注册 OEM={oem} 的安全算法，且无 B70KS 回退");
+                : throw new InvalidOperationException($"未注册 OEM={oem} 的安全算法，且无 B70KSVDC 回退");
         }
 
         public ISecurityAlgorithm Create(string name)
         {
             if (!string.IsNullOrEmpty(name) && _byName.TryGetValue(name, out var alg))
                 return alg;
-            return Create(OemType.B70KS);
+            return Create(OemType.B70KSVDC);
         }
 
         public IReadOnlyList<ISecurityAlgorithm> GetAll() => new List<ISecurityAlgorithm>(_byOem.Values);

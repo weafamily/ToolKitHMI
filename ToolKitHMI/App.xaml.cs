@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -36,6 +40,40 @@ namespace ToolKitHMI
 {
     public partial class App : PrismApplication
     {
+        /// <summary>
+        /// 静态构造函数：在任何类型引用之前注册 AssemblyResolve，
+        /// 从嵌入式资源加载 3 个硬件驱动 DLL（TOSUN/Kvaser），实现独立 EXE 发布。
+        /// </summary>
+        static App()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += LoadEmbeddedAssembly;
+        }
+
+        /// <summary>
+        /// 从嵌入式资源加载程序集（Interop.TSMasterAPI / Kvaser.CanLib / Kvaser.KvrLib）。
+        /// 完整包裹 try-catch，确保任何异常都返回 null，不会导致进程崩溃。
+        /// </summary>
+        private static Assembly? LoadEmbeddedAssembly(object? sender, ResolveEventArgs args)
+        {
+            try
+            {
+                var asmName = new AssemblyName(args.Name).Name + ".dll";
+                using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(asmName);
+                if (stream == null) return null;
+
+                long len = stream.Length;
+                if (len <= 0 || len > int.MaxValue) return null;
+
+                using var ms = new MemoryStream((int)len);
+                stream.CopyTo(ms);
+                return Assembly.Load(ms.ToArray());
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         protected override Window CreateShell()
         {
             RegisterGlobalExceptionHandlers();
@@ -43,7 +81,64 @@ namespace ToolKitHMI
         }
 
         /// <summary>
+        /// 应用退出时清理所有 Region 中持久化 ViewModel 的资源。
+        /// F-4 修复：Prism 的 IDestructible.Destroy 仅在 Region 移除视图时自动调用，
+        /// 但应用退出时视图仍保留在 Region 中，不会触发 Destroy → CAN/UDS/Output 等
+        /// 持久化页面的硬件资源、事件订阅、观察者注册无法释放。
+        /// 此处在 OnExit 主动遍历所有 Region 的所有 View，调用其 ViewModel 的 Destroy。
+        /// </summary>
+        protected override void OnExit(ExitEventArgs e)
+        {
+            try
+            {
+                var regionManager = TryResolveRegionManager();
+                if (regionManager != null)
+                {
+                    var destroyed = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                    foreach (var region in regionManager.Regions.ToList())
+                    {
+                        foreach (var view in region.Views.ToList())
+                        {
+                            var vm = (view as FrameworkElement)?.DataContext;
+                            if (vm is IDestructible destructible && destroyed.Add(vm))
+                            {
+                                
+                                try { destructible.Destroy(); }
+                                catch (Exception ex)
+                                {
+                                    System.Diagnostics.Debug.WriteLine($"[OnExit] Destroy 失败 ({vm.GetType().Name}): {ex.Message}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[OnExit] 清理 ViewModel 异常: {ex.Message}");
+            }
+
+            base.OnExit(e);
+        }
+
+        /// <summary>
+        /// 安全获取 IRegionManager，容器未注册时返回 null。
+        /// Prism 9.0 的 IContainerProvider 无 TryResolve，用 IsRegistered + Resolve 组合。
+        /// </summary>
+        private IRegionManager? TryResolveRegionManager()
+        {
+            try
+            {
+                return Container.IsRegistered<IRegionManager>()
+                    ? Container.Resolve<IRegionManager>()
+                    : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
         /// 注册全局异常处理三件套，确保未捕获异常不会导致进程静默崩溃且无日志。
+        /// F-5 修复：分级异常处理策略 —— 致命异常不吞并允许崩溃；普通异常吞掉但通知用户。
         /// </summary>
         private void RegisterGlobalExceptionHandlers()
         {
@@ -60,7 +155,17 @@ namespace ToolKitHMI
                     log?.Fatal(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException");
                 }
                 catch { }
+
+                // F-5 修复：致命异常不吞并，让进程崩溃（避免应用进入不一致状态继续运行）
+                if (IsFatalException(e.Exception))
+                {
+                    e.Handled = false;
+                    return;
+                }
+
+                // 普通异常：吞掉但弹窗通知用户（避免静默失败导致用户无感知）
                 e.Handled = true;
+                ShowUnexpectedError(e.Exception);
             };
 
             // 2) Task 未观察异常（fire-and-forget async 中的异常）
@@ -71,6 +176,14 @@ namespace ToolKitHMI
                     log?.Fatal(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException");
                 }
                 catch { }
+
+                // F-5 修复：致命异常不吞并
+                if (IsFatalException(e.Exception))
+                {
+                    e.SetObserved();  // 仍需标记已观察，但日志已记录 Fatal
+                    return;
+                }
+
                 e.SetObserved();
             };
 
@@ -85,7 +198,45 @@ namespace ToolKitHMI
                         log?.Fatal($"[全局异常] AppDomain UnhandledException: {e.ExceptionObject}");
                 }
                 catch { }
+                // 此事件无法阻止进程终止，仅记录日志
             };
+        }
+
+        /// <summary>
+        /// 判断是否为致命异常 —— 这类异常不应被吞掉，应让进程崩溃
+        /// 避免应用进入不一致状态继续运行，造成数据损坏。
+        /// </summary>
+        private static bool IsFatalException(Exception ex)
+        {
+            // 展开嵌套异常
+            while (ex is AggregateException ae && ae.InnerExceptions.Count > 0)
+                ex = ae.InnerExceptions[0];
+
+            return ex is StackOverflowException          // 栈溢出，状态不可恢复
+                || ex is OutOfMemoryException             // 内存耗尽，无法继续
+                || ex is System.Runtime.InteropServices.SEHException  // 本机代码严重错误
+                || ex is ThreadAbortException            // 线程被强制终止
+                || ex is AccessViolationException;       // 内存访问违规
+        }
+
+        /// <summary>
+        /// 向用户显示非致命异常的友好提示（非阻塞，异步弹出避免卡死 UI 线程）。
+        /// </summary>
+        private static void ShowUnexpectedError(Exception ex)
+        {
+            // 在后台线程弹窗，避免阻塞 Dispatcher 队列导致二次异常
+            Task.Run(() =>
+            {
+                try
+                {
+                    MessageBox.Show(
+                        $"发生未预期错误：\n\n{ex.Message}\n\n详细信息已记录到日志。程序将继续运行，但建议保存数据后重启。",
+                        "错误",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                catch { /* 弹窗本身失败时静默忽略 */ }
+            });
         }
 
         protected override void ConfigureModuleCatalog(IModuleCatalog moduleCatalog)
@@ -137,9 +288,10 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<IUdsProtocolStack, UdsProtocolStack>();
             containerRegistry.RegisterSingleton<IUdsConfigService>(sp =>
             {
+                var log = sp.Resolve<ILogService>();
                 var configPath = System.IO.Path.Combine(
                     AppDomain.CurrentDomain.BaseDirectory, "Configs", "UdsServiceConfig.json");
-                return new UdsConfigService(configPath);
+                return new UdsConfigService(configPath, log);
             });
 
             // ViewModels

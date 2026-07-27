@@ -24,6 +24,8 @@
         <SolidColorBrush x:Key="UdsTextSecondary" Color="#666666" />
         <SolidColorBrush x:Key="UdsTextMuted" Color="#888888" />
         <SolidColorBrush x:Key="UdsGreen" Color="#00A86B" />
+        <SolidColorBrush x:Key="UdsSession" Color="#5C6BC0" />
+        <SolidColorBrush x:Key="UdsSecurity" Color="#FF7043" />
         <SolidColorBrush x:Key="UdsRed" Color="#E53935" />
         <SolidColorBrush x:Key="UdsPurple" Color="#7B1FA2" />
         <SolidColorBrush x:Key="UdsPurpleLight" Color="#AB47BC" />
@@ -107,102 +109,6 @@
             <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
 
-        <!-- ========== 面板 ComboBox（轻量风格，匹配 Material） ========== -->
-        <Style x:Key="UdsComboBoxStyle" TargetType="ComboBox">
-            <Setter Property="Height" Value="32" />
-            <Setter Property="MinWidth" Value="100" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
-            <Setter Property="Background" Value="{StaticResource UdsInputBg}" />
-            <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="10,0" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBox">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="4">
-                            <Grid>
-                                <ToggleButton x:Name="ToggleButton" Focusable="False"
-                                              IsChecked="{Binding IsDropDownOpen, Mode=TwoWay,
-                                                  RelativeSource={RelativeSource TemplatedParent}}">
-                                    <ToggleButton.Template>
-                                        <ControlTemplate TargetType="ToggleButton">
-                                            <Grid Background="Transparent">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition />
-                                                    <ColumnDefinition Width="24" />
-                                                </Grid.ColumnDefinitions>
-                                                <ContentPresenter Grid.Column="0" Margin="10,0,0,0"
-                                                                  VerticalAlignment="Center" />
-                                                <Path Grid.Column="1" Data="M0,0 L4,4 L8,0"
-                                                      Stroke="#757575" StrokeThickness="1.5"
-                                                      HorizontalAlignment="Center"
-                                                      VerticalAlignment="Center" />
-                                            </Grid>
-                                        </ControlTemplate>
-                                    </ToggleButton.Template>
-                                </ToggleButton>
-                                <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
-                                                  Margin="10,0,24,0" VerticalAlignment="Center" />
-                                <Popup x:Name="Popup" IsOpen="{TemplateBinding IsDropDownOpen}"
-                                       Placement="Bottom" PopupAnimation="Slide">
-                                    <Border Background="White" BorderBrush="{StaticResource UdsBorder}"
-                                            BorderThickness="1" CornerRadius="0,0,4,4"
-                                            MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                                        <ScrollViewer>
-                                            <ItemsPresenter />
-                                        </ScrollViewer>
-                                    </Border>
-                                </Popup>
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="BorderBrush" Value="{StaticResource UdsAccent}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ========== 面板 TextBox ========== -->
-        <Style x:Key="UdsTextBoxStyle" TargetType="TextBox">
-            <Setter Property="Background" Value="{StaticResource UdsInputBg}" />
-            <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
-            <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="10,5" />
-            <Setter Property="FontFamily" Value="Consolas" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="CaretBrush" Value="{StaticResource UdsAccent}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="4">
-                            <ScrollViewer x:Name="PART_ContentHost"
-                                          Margin="{TemplateBinding Padding}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="BorderBrush" Value="{StaticResource UdsAccent}" />
-                            </Trigger>
-                            <Trigger Property="IsFocused" Value="True">
-                                <Setter Property="BorderBrush" Value="{StaticResource UdsAccent}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <!-- ========== 主操作按钮 ========== -->
         <Style x:Key="UdsPrimaryButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="{StaticResource UdsAccent}" />
@@ -283,41 +189,36 @@
             <Setter Property="Background" Value="#E3F2FD" />
             <Setter Property="Foreground" Value="#1976D2" />
             <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#BBDEFB" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter Property="Background" Value="#90CAF9" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#BBDEFB" />
+                    <Setter Property="BorderBrush" Value="#42A5F5" />
+                    <Setter Property="Effect">
+                        <Setter.Value>
+                            <DropShadowEffect Color="#42A5F5" BlurRadius="8" Opacity="0.5" Direction="0" />
+                        </Setter.Value>
+                    </Setter>
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
+                                <TranslateTransform X="0" Y="-1" />
+                            </TransformGroup>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#90CAF9" />
+                    <Setter Property="Effect" Value="{x:Null}" />
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <!-- ========== 清空日志按钮（橙色系） ========== -->
@@ -325,41 +226,36 @@
             <Setter Property="Background" Value="#FFF3E0" />
             <Setter Property="Foreground" Value="#EF6C00" />
             <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#FFE0B2" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter Property="Background" Value="#FFCC80" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#FFE0B2" />
+                    <Setter Property="BorderBrush" Value="#FF9800" />
+                    <Setter Property="Effect">
+                        <Setter.Value>
+                            <DropShadowEffect Color="#FF9800" BlurRadius="8" Opacity="0.5" Direction="0" />
+                        </Setter.Value>
+                    </Setter>
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
+                                <TranslateTransform X="0" Y="-1" />
+                            </TransformGroup>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#FFCC80" />
+                    <Setter Property="Effect" Value="{x:Null}" />
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <!-- ========== 保存配置按钮（绿色系） ========== -->
@@ -367,83 +263,73 @@
             <Setter Property="Background" Value="#E8F5E9" />
             <Setter Property="Foreground" Value="#388E3C" />
             <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#C8E6C9" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter Property="Background" Value="#A5D6A7" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#C8E6C9" />
+                    <Setter Property="BorderBrush" Value="#66BB6A" />
+                    <Setter Property="Effect">
+                        <Setter.Value>
+                            <DropShadowEffect Color="#66BB6A" BlurRadius="8" Opacity="0.5" Direction="0" />
+                        </Setter.Value>
+                    </Setter>
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
+                                <TranslateTransform X="0" Y="-1" />
+                            </TransformGroup>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#A5D6A7" />
+                    <Setter Property="Effect" Value="{x:Null}" />
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
-        <!-- ========== 发送诊断按钮（紫色系） ========== -->
+        <!-- ========== 发送诊断按钮（紫色系，效果更突出） ========== -->
         <Style x:Key="UdsSendDiagnosticButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
             <Setter Property="Background" Value="#F3E5F5" />
             <Setter Property="Foreground" Value="#7B1FA2" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#E1BEE7" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="1.03" ScaleY="1.03" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter Property="Background" Value="#CE93D8" />
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.97" ScaleY="0.97" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E1BEE7" />
+                    <Setter Property="BorderBrush" Value="#AB47BC" />
+                    <Setter Property="Effect">
+                        <Setter.Value>
+                            <DropShadowEffect Color="#AB47BC" BlurRadius="12" Opacity="0.6" Direction="0" />
+                        </Setter.Value>
+                    </Setter>
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <TransformGroup>
+                                <ScaleTransform ScaleX="1.03" ScaleY="1.03" />
+                                <TranslateTransform X="0" Y="-2" />
+                            </TransformGroup>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#CE93D8" />
+                    <Setter Property="Effect" Value="{x:Null}" />
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <ScaleTransform ScaleX="0.97" ScaleY="0.97" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsDataGridHeaderStyle" TargetType="DataGridColumnHeader">
@@ -496,11 +382,11 @@
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#EFF3FB" />
                 </Trigger>
-                <!-- 选中态：浅蓝，左侧 3px 主色边框，与 #1976D2 色系协调 -->
+                <!-- 选中态：浅蓝，底部 3px 主色边框，与 #1976D2 色系协调 -->
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="#E3EDFB" />
                     <Setter Property="BorderBrush" Value="#90CAF9" />
-                    <Setter Property="BorderThickness" Value="3,0,0,0" />
+                    <Setter Property="BorderThickness" Value="0,0,0,3" />
                 </Trigger>
                 <!-- 失焦选中：更浅，柔和提示 -->
                 <MultiTrigger>
@@ -510,7 +396,7 @@
                     </MultiTrigger.Conditions>
                     <Setter Property="Background" Value="#F0F4FD" />
                     <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
-                    <Setter Property="BorderThickness" Value="1,0,0,0" />
+                    <Setter Property="BorderThickness" Value="0,0,0,2" />
                 </MultiTrigger>
             </Style.Triggers>
         </Style>
@@ -535,6 +421,66 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <DataTemplate x:Key="LongContentTemplate">
+            <Grid Margin="12,6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0"
+                           Text="{Binding Label}"
+                           Foreground="{StaticResource UdsTextMuted}"
+                           FontSize="11" />
+                <ScrollViewer Grid.Row="1"
+                              Margin="0,4,0,0"
+                              Height="180"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <TextBlock Text="{Binding Value}"
+                               Foreground="{StaticResource UdsTextPrimary}"
+                               FontFamily="Consolas" FontSize="11"
+                               TextWrapping="Wrap" />
+                </ScrollViewer>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="WideContentTemplate">
+            <Grid Margin="12,6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0"
+                           Text="{Binding Label}"
+                           Foreground="{StaticResource UdsTextMuted}"
+                           FontSize="11" />
+                <TextBlock Grid.Row="1"
+                           Margin="0,4,0,0"
+                           Text="{Binding Value}"
+                           Foreground="{StaticResource UdsTextPrimary}"
+                           FontFamily="Consolas" FontSize="11"
+                           TextWrapping="Wrap" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="DefaultContentTemplate">
+            <Grid Margin="12,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="72" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="{Binding Label}"
+                           Foreground="{StaticResource UdsTextMuted}"
+                           FontSize="11" VerticalAlignment="Top" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Value}"
+                           Foreground="{StaticResource UdsTextPrimary}"
+                           FontFamily="Consolas" FontSize="11"
+                           TextWrapping="Wrap" VerticalAlignment="Top" />
+            </Grid>
+        </DataTemplate>
     </UserControl.Resources>
 
     <!-- ==================== 根布局 ==================== -->
@@ -578,29 +524,19 @@
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="诊断会话: " Foreground="{StaticResource UdsTextSecondary}" />
                         <Run Text="{Binding SessionInfo.CurrentSessionDisplay, Mode=OneWay, FallbackValue='未激活'}"
-                             Foreground="{StaticResource UdsGreen}" FontWeight="SemiBold" />
+                             Foreground="{StaticResource UdsSession}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="安全等级: " Foreground="{StaticResource UdsTextSecondary}" />
                         <Run Text="{Binding SessionInfo.SecurityLevelDisplay, Mode=OneWay, FallbackValue='未解锁'}"
-                             Foreground="{StaticResource UdsOrange}" FontWeight="SemiBold" />
+                             Foreground="{StaticResource UdsSecurity}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="CAN 驱动: " Foreground="{StaticResource UdsTextSecondary}" />
-                        <Run Text="{Binding CanStatusDisplay, Mode=OneWay}"
-                             FontWeight="SemiBold" />
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="{StaticResource UdsPurpleLight}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCanConnected}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource UdsPurple}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
+                        <Run Text="{Binding CanStatusDisplay, Mode=OneWay, FallbackValue='未连接'}"
+                             Foreground="{StaticResource UdsGreen}" FontWeight="SemiBold" />
                     </TextBlock>
                 </StackPanel>
 
@@ -609,6 +545,15 @@
                         <TextBlock Text="诊断在线" Foreground="{StaticResource UdsTextSecondary}"
                                    FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
                         <CheckBox IsChecked="{Binding IsTesterPresentRunning}"
+                                  Style="{StaticResource UdsCheckBoxStyle}" />
+                    </StackPanel>
+
+                    <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="16,4" />
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="$2E BackRead" Foreground="{StaticResource UdsTextSecondary}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <CheckBox IsChecked="{Binding IsAutoReadbackEnabled}"
                                   Style="{StaticResource UdsCheckBoxStyle}" />
                     </StackPanel>
 
@@ -629,16 +574,16 @@
               behaviors:GridSplitterResetBehavior.LeftColumnIndex="0"
               behaviors:GridSplitterResetBehavior.MiddleColumnIndex="2"
               behaviors:GridSplitterResetBehavior.RightColumnIndex="4"
-              behaviors:GridSplitterResetBehavior.LeftColumnHiddenStarWidth="25"
-              behaviors:GridSplitterResetBehavior.MiddleColumnHiddenStarWidth="75">
+              behaviors:GridSplitterResetBehavior.LeftColumnHiddenStarWidth="30"
+              behaviors:GridSplitterResetBehavior.MiddleColumnHiddenStarWidth="70">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition MinWidth="240">
                     <ColumnDefinition.Style>
                         <Style TargetType="ColumnDefinition">
-                            <Setter Property="Width" Value="25*" />
+                            <Setter Property="Width" Value="30*" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
-                                    <Setter Property="Width" Value="15*" />
+                                    <Setter Property="Width" Value="20*" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -648,7 +593,7 @@
                 <ColumnDefinition>
                     <ColumnDefinition.Style>
                         <Style TargetType="ColumnDefinition">
-                            <Setter Property="Width" Value="75*" />
+                            <Setter Property="Width" Value="70*" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
                                     <Setter Property="Width" Value="60*" />
@@ -664,7 +609,7 @@
                             <Setter Property="Width" Value="0" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
-                                    <Setter Property="Width" Value="25*" />
+                                    <Setter Property="Width" Value="20*" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -728,7 +673,13 @@
 
                     <StackPanel Margin="14,12,14,0">
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Text="寻址配置" Style="{StaticResource UdsLabelStyle}" />
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="寻址配置 ({0})">
+                                        <Binding Path="CanIdSets.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
                             <ComboBox ItemsSource="{Binding CanIdSets}"
                                       SelectedItem="{Binding SelectedCanIdSet, Mode=TwoWay}"
                                       DisplayMemberPath="DisplayName"
@@ -736,14 +687,26 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Text="安全算法" Style="{StaticResource UdsLabelStyle}" />
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="安全算法 ({0})">
+                                        <Binding Path="SecurityAlgorithmOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
                             <ComboBox ItemsSource="{Binding SecurityAlgorithmOptions}"
                                       SelectedItem="{Binding SelectedSecurityAlgorithm}"
                                       Style="{StaticResource MaterialComboBoxStyle}" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Text="诊断服务" Style="{StaticResource UdsLabelStyle}" />
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="诊断服务 ({0})">
+                                        <Binding Path="ServiceDescriptors.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
                             <ComboBox ItemsSource="{Binding ServiceDescriptors}"
                                       SelectedItem="{Binding SelectedService}"
                                       DisplayMemberPath="DisplayName"
@@ -751,7 +714,13 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Text="子功能" Style="{StaticResource UdsLabelStyle}" />
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="子功能 ({0})">
+                                        <Binding Path="SubFunctionOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
                             <ComboBox ItemsSource="{Binding SubFunctionOptions}"
                                       SelectedItem="{Binding SelectedSubFunction}"
                                       DisplayMemberPath="DisplayName"
@@ -759,7 +728,13 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Text="DID 标识符" Style="{StaticResource UdsLabelStyle}" />
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="DID 标识符 ({0})">
+                                        <Binding Path="DidPresetOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
                             <ComboBox ItemsSource="{Binding DidPresetOptions}"
                                       SelectedItem="{Binding SelectedDidPreset}"
                                       DisplayMemberPath="DisplayWithDid"
@@ -781,7 +756,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Style="{StaticResource UdsLabelStyle}"
                                            ToolTip="{Binding RequestFormatHint, Mode=OneWay}">
-                                    <Run Text="UDS 数据预览" />
+                                    <Run Text="数据预览(HEX)" />
                                 </TextBlock>
                                 <TextBlock Grid.Column="1"
                                            Text="{Binding UdsRequestPreview, Converter={StaticResource HexByteCount}, Mode=OneWay}"
@@ -796,7 +771,10 @@
                             <TextBox Grid.Row="1"
                                      Text="{Binding UdsRequestPreview, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      Style="{StaticResource MaterialMultiLineHexStyle}"
-                                     toolkit:WatermarkHelper.Watermark="UDS请求数据 (HEX)">
+                                     Foreground="#1565C0"
+                                     FontWeight="SemiBold"
+                                     FontSize="14"
+                                     toolkit:WatermarkHelper.Watermark="UDS Request Data">
                                 <b:Interaction.Behaviors>
                                     <behaviors:HexByteInputBehavior MaxBytes="256" />
                                     <behaviors:TextBoxCaretBindingBehavior CaretIndex="{Binding CaretIndex, Mode=TwoWay}" />
@@ -859,7 +837,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="方向" Width="100" CanUserSort="False">
+                            <DataGridTemplateColumn Header="方向" Width="60" CanUserSort="False">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding CanIdDisplay}"
@@ -882,7 +860,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTextColumn Header="请求" Width="*" MinWidth="185" CanUserSort="False"
+                            <DataGridTextColumn Header="请求" Width="2*" MinWidth="185" CanUserSort="False"
                                               Binding="{Binding RequestData}">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
@@ -897,7 +875,7 @@
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
 
-                            <DataGridTextColumn Header="响应" Width="*" MinWidth="185" CanUserSort="False"
+                            <DataGridTextColumn Header="响应" Width="3*" MinWidth="185" CanUserSort="False"
                                               Binding="{Binding ResponseData}">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
@@ -912,7 +890,7 @@
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
 
-                            <DataGridTemplateColumn Header="状态" Width="110" CanUserSort="False">
+                            <DataGridTemplateColumn Header="状态" Width="70" CanUserSort="False">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Border CornerRadius="3" Padding="6,2"
@@ -931,7 +909,8 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
-                                            <TextBlock Text="{Binding StatusDisplay}" FontSize="10">
+                                            <TextBlock Text="{Binding StatusDisplay}" FontSize="10"
+                                                       TextWrapping="Wrap" TextTrimming="None">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="#F57C00" />
@@ -970,7 +949,7 @@
                     <Border DockPanel.Dock="Top" Style="{StaticResource UdsPanelHeaderStyle}"
                             CornerRadius="6,6,0,0">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#x25A0;" Foreground="{StaticResource UdsPurple}"
+                            <TextBlock Text="&#x25A0;" Foreground="{StaticResource UdsAccent}"
                                        FontSize="9" VerticalAlignment="Center" />
                             <TextBlock Text="详细信息"
                                        Foreground="{StaticResource UdsTextPrimary}"
@@ -1001,16 +980,65 @@
                                         <ColumnDefinition Width="72" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0"
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="LabelTextBlock"
+                                               Grid.Column="0" Grid.Row="0"
                                                Text="{Binding Label}"
                                                Foreground="{StaticResource UdsTextMuted}"
                                                FontSize="11" VerticalAlignment="Top" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="{Binding Value}"
-                                               Foreground="{StaticResource UdsTextPrimary}"
-                                               FontFamily="Consolas" FontSize="11"
-                                               TextWrapping="Wrap" VerticalAlignment="Top" />
+                                    <ScrollViewer x:Name="ValueContainer" Grid.Column="1" Grid.Row="0"
+                                              VerticalScrollBarVisibility="Disabled"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                        <TextBlock x:Name="ValueTextBlock"
+                                                   Text="{Binding Value}"
+                                                   Foreground="{StaticResource UdsTextPrimary}"
+                                                   FontFamily="Consolas" FontSize="11"
+                                                   TextWrapping="Wrap" VerticalAlignment="Top" />
+                                    </ScrollViewer>
                                 </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Label}" Value="ISO-TP Frames">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
+                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Label}" Value="Payload">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
+                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Label}" Value="ASCII">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Label}" Value="DTC">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
+                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>

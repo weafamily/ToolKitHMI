@@ -29,9 +29,17 @@ namespace ToolKitHMI.Services.HwaIoGen
 
         // ── IHeaderParser 接口实现 ──
 
+        // 用于从 OUTPUTS_DEFINE(...) 中提取第一个参数（成员名）
+        private static readonly Regex _outputsDefineMemberRegex = new(
+            @"OUTPUTS_DEFINE\s*\(\s*([A-Za-z_][A-Za-z_0-9]*)",
+            RegexOptions.Compiled);
+
         /// <inheritdoc/>
         public List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex)
         {
+            // 0. 展开 OUTPUTS_TABLE 宏占位符（在枚举定义中替换为实际成员名列表）
+            source = ExpandOutputTablePlaceholder(source);
+
             // 1. 去掉行注释 // ... 和块注释 /* ... */
             source = Regex.Replace(source, @"//[^\n]*", " ");
             source = Regex.Replace(source, @"/\*.*?\*/", " ", RegexOptions.Singleline);
@@ -158,17 +166,65 @@ namespace ToolKitHMI.Services.HwaIoGen
                 };
             if (fn.Contains("OUTPUT"))
                 return new() { ("OUTPUTS_ENUM", MemberCategory.Output) };
-            return new() { (string.Empty, MemberCategory.Legacy) };
+            // 无法识别的文件名返回空列表，调用方自然跳过不解析
+            return new();
         }
 
         /// <inheritdoc/>
-        public (string target, MemberCategory category) InferTargetAndCategory(string fileName)
+        public (string target, MemberCategory category)? InferTargetAndCategory(string fileName)
         {
             var list = InferTargetsAndCategories(fileName);
-            return list.Count > 0 ? list[0] : (string.Empty, MemberCategory.Legacy);
+            return list.Count > 0 ? list[0] : null;
         }
 
         // ── 私有辅助方法 ──
+
+        /// <summary>
+        /// 展开源代码中的 OUTPUTS_TABLE 宏占位符。
+        /// 在 "副本" 格式的 .h 文件中，枚举定义使用 OUTPUTS_TABLE 宏：
+        ///   typedef enum { OUTPUTS_TABLE, NUM_OF_OUTPUTS } OUTPUTS_ENUM;
+        /// 该方法扫描整个源文件中所有 OUTPUTS_DEFINE(X, ...) 调用（排除 #define 声明行），
+        /// 提取第一个参数 X（成员名），并**仅在 enum { ... } 块内**将 OUTPUTS_TABLE 替换为逗号分隔的成员名列表。
+        /// </summary>
+        private static string ExpandOutputTablePlaceholder(string source)
+        {
+            if (!source.Contains("OUTPUTS_TABLE"))
+                return source;
+
+            // 先移除注释，避免注释中的 OUTPUTS_TABLE 被替换后注入换行符破坏枚举解析
+            var cleanSource = Regex.Replace(source, @"//[^\n]*", " ");
+            cleanSource = Regex.Replace(cleanSource, @"/\*.*?\*/", " ", RegexOptions.Singleline);
+
+            // 扫描全部 OUTPUTS_DEFINE(X, ...) 调用，排除 #define 声明行
+            var memberNames = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (Match m in _outputsDefineMemberRegex.Matches(cleanSource))
+            {
+                // 跳过 #define OUTPUTS_DEFINE(...) 声明行（宏定义本身，不是调用）
+                int lineStart = cleanSource.LastIndexOf('\n', m.Index) + 1;
+                if (lineStart < cleanSource.Length && cleanSource[lineStart] == '#')
+                    continue;
+
+                var name = m.Groups[1].Value;
+                if (IsCKeyword(name) || name.StartsWith("NUM_OF_", StringComparison.Ordinal))
+                    continue;
+
+                if (seen.Add(name))
+                    memberNames.Add(name);
+            }
+
+            if (memberNames.Count == 0) return source;
+
+            string replacement = string.Join(",\n", memberNames);
+
+            // 使用 MatchEvaluator 替换，避免 replacement 中的字符被 Regex 替换字符串语法误解释
+            // 仅在 enum { ... } 块内替换 OUTPUTS_TABLE
+            return Regex.Replace(cleanSource,
+                @"(\benum\s*(?:\w+\s*)?\{[^}]*?)OUTPUTS_TABLE\b",
+                m => m.Groups[1].Value + replacement,
+                RegexOptions.Singleline);
+        }
 
         /// <summary>
         /// 尝试解析 C 枚举显式值表达式，支持以下格式：

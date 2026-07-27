@@ -40,9 +40,13 @@ namespace ToolKitHMI.Models
 
         // ── 便捷属性 ──
 
-        /// <summary>outputType 是否包含 "PWM"（不区分大小写）</summary>
-        public bool IsPwmType => !string.IsNullOrEmpty(OutputType)
-            && OutputType.Contains("PWM", System.StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// 是否为 PWM 类型输出。判定条件：
+        ///   1. outputType 包含 "PWM"（传统格式，如 PWM_OUT / SA521xxhhp_PWM_OUT）
+        ///   2. grpName 包含 "PWM"（新格式，如 DIA5810x_PWM_OUT，此时 outputType=DIA5810x_OUT）
+        /// </summary>
+        public bool IsPwmType => (!string.IsNullOrEmpty(OutputType) && OutputType.Contains("PWM", System.StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrEmpty(GrpName) && GrpName.Contains("PWM", System.StringComparison.OrdinalIgnoreCase));
 
         /// <summary>grpName 是否包含 "PWM"（不区分大小写）</summary>
         public bool IsPwmGroup => !string.IsNullOrEmpty(GrpName)

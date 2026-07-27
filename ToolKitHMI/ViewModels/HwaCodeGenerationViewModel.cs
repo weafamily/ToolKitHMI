@@ -36,15 +36,13 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         private string _dropHintText = "将 .h 头文件拖拽到此区域";
         private string _loadedFilePath = string.Empty;
         private string _loadedFileName = string.Empty;
-        private string _statusText = "就绪 — 请拖入 .h 文件";
+        private string _statusText = "就绪 — 请拖入 .h 头文件";
         private string _generatedCode = string.Empty;
         private bool _hasFile;
         private bool _hasEnums;
@@ -53,6 +51,7 @@ namespace ToolKitHMI.ViewModels
         private bool _showInput = true;
         private bool _showOutput = true;
         private bool _showAdc = true;
+        private string _searchText = string.Empty;
         private bool _isCanFd = false;   // false=CAN（每8字节切数组+独立CAN帧）  true=CANFD（每64字节切数组+独立CANFD帧）
 
         /// <summary>总线策略实例：与 _isCanFd 同步切换，所有 Generator 通过 ctx.Bus 访问协议差异</summary>
@@ -112,10 +111,10 @@ namespace ToolKitHMI.ViewModels
             SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy)
                 .ObservesProperty(() => GeneratedCode)
                 .ObservesProperty(() => IsBusy);
-            SelectAllCommand = new DelegateCommand(ExecuteSelectAll);
-            DeselectAllCommand = new DelegateCommand(ExecuteDeselectAll);
             BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile);
-            DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles);
+            // M-14 修复：解析过程中禁用拖拽，防止 _loadedFiles 集合竞态
+            DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles, _ => !IsBusy)
+                .ObservesProperty(() => IsBusy);
 
             LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] 构造");
         }
@@ -194,9 +193,60 @@ namespace ToolKitHMI.ViewModels
             = new ObservableCollection<EnumMemberModel>();
 
         // ──────────── 类别筛选开关（控制 DataGrid 显示哪些类别的成员） ────────────
-        public bool ShowInput  { get => _showInput;  set { if (SetProperty(ref _showInput,  value)) ApplyCategoryFilter(); } }
-        public bool ShowOutput { get => _showOutput; set { if (SetProperty(ref _showOutput, value)) ApplyCategoryFilter(); } }
-        public bool ShowAdc    { get => _showAdc;    set { if (SetProperty(ref _showAdc,    value)) ApplyCategoryFilter(); } }
+        public bool ShowInput
+        {
+            get => _showInput;
+            set
+            {
+                if (SetProperty(ref _showInput, value))
+                {
+                    ToggleCategorySelection(MemberCategory.Input, value);
+                    ApplyCategoryFilter();
+                }
+            }
+        }
+        public bool ShowOutput
+        {
+            get => _showOutput;
+            set
+            {
+                if (SetProperty(ref _showOutput, value))
+                {
+                    ToggleCategorySelection(MemberCategory.Output, value);
+                    ApplyCategoryFilter();
+                }
+            }
+        }
+        public bool ShowAdc
+        {
+            get => _showAdc;
+            set
+            {
+                if (SetProperty(ref _showAdc, value))
+                {
+                    ToggleCategorySelection(MemberCategory.AdcMcu, value);
+                    ToggleCategorySelection(MemberCategory.AdcMux, value);
+                    ApplyCategoryFilter();
+                }
+            }
+        }
+
+        /// <summary>切换指定类别的所有成员的选中状态</summary>
+        private void ToggleCategorySelection(MemberCategory category, bool isSelected)
+        {
+            foreach (var m in EnumMembers)
+            {
+                if (m.Category == category)
+                    m.IsSelected = isSelected;
+            }
+        }
+
+        /// <summary>搜索框文本（按成员名模糊匹配，不区分大小写）</summary>
+        public string SearchText
+        {
+            get => _searchText;
+            set { if (SetProperty(ref _searchText, value)) ApplyCategoryFilter(); }
+        }
 
         /// <summary>
         /// 总线模式开关：false=CAN（每 8 字节切换数组 s_au8_xxxDataN[8]，每数组对应一个 CAN 帧 + 独立 ID）；
@@ -211,6 +261,7 @@ namespace ToolKitHMI.ViewModels
                 if (SetProperty(ref _isCanFd, value))
                 {
                     _bus = value ? new CanFdStrategy() : new CanStrategy();
+                    GeneratedCode = string.Empty;
                     UpdateCodePreviews();
                 }
             }
@@ -224,9 +275,17 @@ namespace ToolKitHMI.ViewModels
         public int OutputTotalCount => _outputTotalCount;
         public int AdcTotalCount    => _adcTotalCount;
 
+        private int _selectedCount;
+        /// <summary>已勾选成员总数（用于状态提示，随 checkbox 勾选实时变化）</summary>
+        public int SelectedCount
+        {
+            get => _selectedCount;
+            private set => SetProperty(ref _selectedCount, value);
+        }
+
         /// <summary>
-        /// 根据 ShowInput/ShowOutput/ShowAdc 过滤 EnumMembers 的默认视图。
-        /// 非 Input/Output/Adc 分类的成员（兜底分类）始终显示。
+        /// 根据 ShowInput/ShowOutput/ShowAdc + SearchText 过滤 EnumMembers 的默认视图。
+        /// 类别筛选和搜索文本同时生效（AND 关系）。
         /// </summary>
         private void ApplyCategoryFilter()
         {
@@ -234,13 +293,24 @@ namespace ToolKitHMI.ViewModels
             view.Filter = obj =>
             {
                 if (obj is not EnumMemberModel m) return true;
-                return m.Category switch
+
+                // 1. 类别筛选
+                bool categoryVisible = m.Category switch
                 {
                     MemberCategory.Input  => ShowInput,
                     MemberCategory.Output => ShowOutput,
                     MemberCategory.AdcMcu or MemberCategory.AdcMux => ShowAdc,
-                    _       => true   // Legacy 及其它分类始终显示
+                    // null 或未知类别默认不显示
+                    _ => false
                 };
+                if (!categoryVisible) return false;
+
+                // 2. 搜索文本筛选（不区分大小写）
+                if (!string.IsNullOrWhiteSpace(SearchText) &&
+                    !m.MemberName.Contains(SearchText, StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                return true;
             };
         }
 
@@ -258,6 +328,8 @@ namespace ToolKitHMI.ViewModels
                     case MemberCategory.Output:   outTot++; if (m.IsSelected) outSel++; break;
                     case MemberCategory.AdcMcu:
                     case MemberCategory.AdcMux:   adcTot++; if (m.IsSelected) adcSel++; break;
+                    // null 或未知类别不计入任何统计
+                    default: break;
                 }
             }
 
@@ -265,6 +337,7 @@ namespace ToolKitHMI.ViewModels
             _adcSelectedCount    = adcSel;
             _inputTotalCount     = inTot;   _outputTotalCount    = outTot;
             _adcTotalCount       = adcTot;
+            SelectedCount = inSel + outSel + adcSel;
 
             RaisePropertyChanged(nameof(InputTotalCount));
             RaisePropertyChanged(nameof(OutputTotalCount));
@@ -286,8 +359,6 @@ namespace ToolKitHMI.ViewModels
         public DelegateCommand ParseCommand { get; }
         public DelegateCommand GenerateCommand { get; }
         public DelegateCommand SaveCommand { get; }
-        public DelegateCommand SelectAllCommand { get; }
-        public DelegateCommand DeselectAllCommand { get; }
         public DelegateCommand BrowseFileCommand { get; }
         /// <summary>拖拽加载文件命令（参数：string[] 文件路径，由 DropZoneFileDropBehavior 调用）</summary>
         public DelegateCommand<string[]> DropFilesCommand { get; }
@@ -342,8 +413,8 @@ namespace ToolKitHMI.ViewModels
             // 每个 EnumMemberModel 自带 Category，TargetEnumName 仅作显示参考）
             if (hFiles.Count == 1)
             {
-                var (target, _) = _headerParser.InferTargetAndCategory(Path.GetFileName(hFiles[0]));
-                TargetEnumName = target;
+                var inferred = _headerParser.InferTargetAndCategory(Path.GetFileName(hFiles[0]));
+                TargetEnumName = inferred?.target ?? string.Empty;
             }
 
             LogInfo($"[HeaderParser] 加载文件：{string.Join("; ", hFiles)}");
@@ -393,23 +464,63 @@ namespace ToolKitHMI.ViewModels
                     m.PropertyChanged -= Member_PropertyChanged;
                 EnumMembers.Clear();
 
-                // ── 解析 .c 文件中 c_s_DOUT_CONFIG 数组 → List<DoutConfigModel> ──
+                // ── 预读 .h 文件内容（供 DoutConfigParser 解析 OUTPUTS_TABLE 宏格式） ──
+                var headerSources = new List<string>();
+                foreach (var hPath in _loadedFiles)
+                {
+                    try
+                    {
+                        ValidateFileSize(hPath);
+                        headerSources.Add(ReadFileWithAutoEncoding(hPath));
+                    }
+                    catch (Exception ex)
+                    {
+                        LogWarn($"[HeaderParser] 预读 .h 文件失败 {hPath}：{ex.Message}");
+                    }
+                }
+
+                // ── 解析输出配置 → List<DoutConfigModel> ──
+                // 优先级：先从 .h 文件解析 OUTPUTS_DEFINE（副本宏格式），
+                //         再从 .c 文件解析硬编码格式（原始格式）作为补充。
+                //         .c 文件传 null 作为 headerSources，避免 .c 的 Parse 内部
+                //         重复调用 ParseOutputsTable 产生干扰。
                 _doutConfigs.Clear();
                 _doutConfigByName.Clear();
+                var hdrSrc = headerSources.Count > 0 ? headerSources : null;
+
+                // 1. 先从 .h 文件解析 OUTPUTS_DEFINE(...) 调用（副本格式）
+                if (hdrSrc != null)
+                {
+                    var headerConfigs = _doutConfigParser.Parse("OUTPUTS_TABLE", hdrSrc);
+                    _doutConfigs.AddRange(headerConfigs);
+                    foreach (var cfg in headerConfigs)
+                    {
+                        if (!_doutConfigByName.ContainsKey(cfg.OutputIndex))
+                            _doutConfigByName[cfg.OutputIndex] = cfg;
+                    }
+                    if (headerConfigs.Count > 0)
+                        LogInfo($"[HeaderParser] 从 .h 文件解析 OUTPUTS_DEFINE → {headerConfigs.Count} 项");
+                }
+
+                // 2. 再从 .c 文件解析硬编码格式（原始格式），仅补充 .h 未覆盖的条目
                 foreach (var cPath in _loadedCFiles)
                 {
                     try
                     {
                         ValidateFileSize(cPath);
                         var cSource = ReadFileWithAutoEncoding(cPath);
-                        var parsedConfigs = _doutConfigParser.Parse(cSource);
-                        _doutConfigs.AddRange(parsedConfigs);
+                        // 传 null：只走 ParseHardcoded 路径，不触发 ParseOutputsTable
+                        var parsedConfigs = _doutConfigParser.Parse(cSource, null);
                         foreach (var cfg in parsedConfigs)
                         {
                             if (!_doutConfigByName.ContainsKey(cfg.OutputIndex))
+                            {
                                 _doutConfigByName[cfg.OutputIndex] = cfg;
+                                _doutConfigs.Add(cfg);
+                            }
                         }
-                        LogInfo($"[HeaderParser] 解析输出配置 {Path.GetFileName(cPath)} → {_doutConfigs.Count} 项");
+                        if (parsedConfigs.Count > 0)
+                            LogInfo($"[HeaderParser] 解析 .c 硬编码配置 {Path.GetFileName(cPath)} → {parsedConfigs.Count} 项");
                     }
                     catch (Exception ex)
                     {
@@ -421,7 +532,7 @@ namespace ToolKitHMI.ViewModels
                 var counters = new Dictionary<MemberCategory, int>
                 {
                     [MemberCategory.Input] = 0, [MemberCategory.Output] = 0,
-                    [MemberCategory.AdcMcu] = 0, [MemberCategory.AdcMux] = 0, [MemberCategory.Legacy] = 0
+                    [MemberCategory.AdcMcu] = 0, [MemberCategory.AdcMux] = 0
                 };
                 var allMembers = new List<EnumMemberModel>();
                 int totalFiles = 0;
@@ -429,7 +540,9 @@ namespace ToolKitHMI.ViewModels
 
                 await Task.Run(() =>
                 {
-                    foreach (var filePath in _loadedFiles)
+                    // M-14 修复：使用快照防止迭代中 _loadedFiles 被修改
+                    var fileList = _loadedFiles.ToList();
+                    foreach (var filePath in fileList)
                     {
                         try
                         {
@@ -547,8 +660,9 @@ namespace ToolKitHMI.ViewModels
             }
 
             GeneratedCode = sb.ToString();
-            StatusText = $"代码生成完毕 — {selected.Count} 行，点击「保存 .c 文件」导出";
-            LogInfo($"[CodeGenerator] 生成代码 {selected.Count} 行");
+            int lineCount = GeneratedCode.Split('\n').Length;
+            StatusText = $"代码生成完毕 — 勾选 {selected.Count} 个成员生成 {lineCount} 行代码，点击「保存 .c 文件」导出";
+            LogInfo($"[CodeGenerator] 勾选 {selected.Count} 个成员生成代码 {lineCount} 行");
         }
 
         private void ExecuteSave()
@@ -576,23 +690,6 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        private void ExecuteSelectAll()
-        {
-            // 仅选中当前过滤后可见的成员（隐藏的成员不受影响）
-            var view = CollectionViewSource.GetDefaultView(EnumMembers);
-            foreach (var m in view.OfType<EnumMemberModel>())
-                m.IsSelected = true;
-            RefreshCategoryCounts();
-        }
-
-        private void ExecuteDeselectAll()
-        {
-            var view = CollectionViewSource.GetDefaultView(EnumMembers);
-            foreach (var m in view.OfType<EnumMemberModel>())
-                m.IsSelected = false;
-            RefreshCategoryCounts();
-        }
-
         // ------------------------------------------------------------------ 代码生成模式
 
         /// <summary>
@@ -604,8 +701,8 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private enum GenMode { Input, Output, AdcMcu, AdcMux }
 
-        /// <summary>将成员 Category 枚举映射到 GenMode。</summary>
-        private static GenMode CategoryToMode(MemberCategory category)
+        /// <summary>将成员 Category 枚举映射到 GenMode。null 视为未分类，返回 GenMode.Input。</summary>
+        private static GenMode CategoryToMode(MemberCategory? category)
         {
             return category switch
             {
@@ -613,31 +710,9 @@ namespace ToolKitHMI.ViewModels
                 MemberCategory.Output => GenMode.Output,
                 MemberCategory.AdcMcu => GenMode.AdcMcu,
                 MemberCategory.AdcMux => GenMode.AdcMux,
-                _        => throw new ArgumentException($"Unknown category: {category}")
+                null => GenMode.Input,
+                _ => throw new ArgumentException($"Unknown category: {category}")
             };
-        }
-
-        /// <summary>生成单个成员的代码预览行（与最终生成代码格式一致，按成员 Category 决定格式）。</summary>
-        private string BuildMemberLine(EnumMemberModel m)
-        {
-            var mode = CategoryToMode(m.Category);
-            int byteIdx = m.GlobalIndex / 8;
-            int bitIdx = m.GlobalIndex % 8;
-            switch (mode)
-            {
-                case GenMode.Input:
-                    return $"    s_au8_inputData0[{byteIdx}] |=  HWA_GetInput({m.MemberName})          << {bitIdx};";
-                case GenMode.Output:
-                    return $"    s_au8_outputData0[{byteIdx}] |=  HWA_GetOutputStatus({m.MemberName})          << {bitIdx};";
-                case GenMode.AdcMcu:
-                    // AdcMonitor 中 MCU 成员每成员占 1 个字节槽位（非位打包）
-                    return $"    s_au8_AdcData?[{m.GlobalIndex % 8}] =  HWA_GetAnalogMcuData({m.MemberName});";
-                case GenMode.AdcMux:
-                    // AdcMonitor 中 MUX 成员展开为 8 个通道（MUX_CH0..MUX_CH7）
-                    return $"    s_au8_AdcData?[?]  =  HWA_GetAnalogMuxData({m.MemberName}, MUX_CH0..7);   // ×8";
-                default:
-                    return $"    // Unknown category '{(object)m.Category}' for {m.MemberName}";
-            }
         }
 
         /// <summary>
@@ -764,14 +839,22 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            // 退订所有成员的 PropertyChanged 事件，避免 ViewModel 被成员引用而无法 GC
-            foreach (var m in EnumMembers)
-                m.PropertyChanged -= Member_PropertyChanged;
-            EnumMembers.Clear();
-            _loadedFiles.Clear();
-            _loadedCFiles.Clear();
-            _doutConfigs.Clear();
-            _doutConfigByName.Clear();
+            // M-15 修复：使用快照防止 Destroy 与解析任务并发修改 EnumMembers 导致迭代异常
+            List<EnumMemberModel> memberSnapshot;
+            try { memberSnapshot = EnumMembers.ToList(); }
+            catch { memberSnapshot = new(); }
+
+            foreach (var m in memberSnapshot)
+            {
+                try { m.PropertyChanged -= Member_PropertyChanged; }
+                catch { }
+            }
+
+            try { EnumMembers.Clear(); } catch { }
+            try { _loadedFiles.Clear(); } catch { }
+            try { _loadedCFiles.Clear(); } catch { }
+            try { _doutConfigs.Clear(); } catch { }
+            try { _doutConfigByName.Clear(); } catch { }
             LogWarn($"[{nameof(HwaCodeGenerationViewModel)}] Destroy");
         }
     }

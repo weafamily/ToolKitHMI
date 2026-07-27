@@ -55,10 +55,11 @@ namespace ToolKitHMI.Models
         public ObservableCollection<MenuItemModel> Children { get; set; } = new();
 
         /// <summary>
-        /// 是否为持久化页面。
-        /// true  — 切换视图时不销毁（保留 ViewModel 实例和资源），适用于需要持续运行或缓存数据的页面（如实时监控）。
-        /// false — 切换视图时销毁，下次进入重新创建，适用于轻量级或一次性页面（如设置页）。
-        /// 默认 false。
+        /// 是否为持久化页面（设计意图标记，当前实现未启用）。
+        /// 设计意图：true 切换视图时不销毁；false 切换视图时销毁。
+        /// 实际行为：当前所有 ViewModel 的 IsNavigationTarget 均返回 true，
+        /// 即所有页面均被 Region 缓存复用，此字段暂不控制生命周期。
+        /// 如需启用，需在对应 ViewModel 上实现 IRegionMemberLifetime 并按此字段设置 KeepAlive。
         /// </summary>
         public bool IsPersistent { get; set; }
     }

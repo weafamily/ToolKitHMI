@@ -35,9 +35,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_SETTINGS")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_SETTINGS")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_SETTINGS")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>单文件最大允许大小（10 MB），防止 OOM</summary>
@@ -161,7 +159,7 @@ namespace ToolKitHMI.ViewModels
 
         private void ExecuteBrowseFile()
         {
-            string dir = Path.GetDirectoryName(LoadedFilePath);
+            string? dir = Path.GetDirectoryName(LoadedFilePath);
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
                 dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
 
@@ -514,11 +512,16 @@ namespace ToolKitHMI.ViewModels
         public void Destroy()
         {
             LogWarn($"[{nameof(SettingsViewModel)}] Destroy — ViewModel 被销毁");
-            try { _cts?.Cancel(); } catch { }
-            _cts?.Dispose();
+            // M-20 修复：先 Cancel 再 Dispose，并防御 ObjectDisposedException
+            var cts = _cts;
             _cts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+                try { cts.Dispose(); } catch (ObjectDisposedException) { }
+            }
             _lastResult = null;
-            Warnings.Clear();
+            try { Warnings.Clear(); } catch { }
         }
     }
 }

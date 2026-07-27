@@ -53,9 +53,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_INPUTDATA")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_INPUTDATA")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_INPUTDATA")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>
@@ -132,6 +130,8 @@ namespace ToolKitHMI.ViewModels
                     .ThenBy(s => s.BitOffset)
                     .ToList();
 
+                // 使用独立计数器，跳过无效信号后保持与 Cards 集合索引对齐
+                int cardIndex = 0;
                 for (int i = 0; i < sorted.Count; i++)
                 {
                     var sig = sorted[i];
@@ -151,7 +151,7 @@ namespace ToolKitHMI.ViewModels
 
                     _signalMap[canId].Add(new SignalParseInfo
                     {
-                        CardIndex = i,
+                        CardIndex = cardIndex,
                         ByteIdx = sig.ByteIdx,
                         BitOffset = sig.BitOffset,
                     });
@@ -163,6 +163,7 @@ namespace ToolKitHMI.ViewModels
                         Description = sig.Description,
                         IsRunning = false,
                     });
+                    cardIndex++;
                 }
 
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));

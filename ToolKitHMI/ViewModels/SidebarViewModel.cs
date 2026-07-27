@@ -28,9 +28,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_SIDEBAR")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_SIDEBAR")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_SIDEBAR")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         public SidebarViewModel(IRegionManager regionManager, ILogService log)
@@ -113,43 +111,7 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private void InitializeMenu()
         {
-            // ========== 数据监控分组 ==========
-            MenuItems.Add(new MenuItemModel
-            {
-                Title = "输入采集输出控制",
-                IsGroup = true,
-                IsExpanded = true,
-                Children =
-                {
-                    // INPUT采集驱动 — 非持久化
-                    new MenuItemModel
-                    {
-                        Title = "INPUT",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE7B5",
-                        TargetView = "InputDataView",
-                        IsPersistent = false
-                    },
-                    // OUTPUT输出驱动 — 非持久化
-                    new MenuItemModel
-                    {
-                        Title = "OUTPUT",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE7B7",
-                        TargetView = "OutputDataView",
-                        IsPersistent = false
-                    } ,
-                    // ANALOG模拟采集 — 非持久化
-                    new MenuItemModel
-                    {
-                        Title = "ANALOG",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE974",
-                        TargetView = "AnalogDataView",
-                        IsPersistent = false
-                    }
-                }
-            });
+            
 
             // ========== 诊断工具分组 ==========
             MenuItems.Add(new MenuItemModel
@@ -163,8 +125,8 @@ namespace ToolKitHMI.ViewModels
                     new MenuItemModel
                     {
                         Title = "CAN",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE916",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/canoe.png",
                         TargetView = "CanToolView",
                         IsPersistent = true
                     },
@@ -172,10 +134,48 @@ namespace ToolKitHMI.ViewModels
                     new MenuItemModel
                     {
                         Title = "UDS",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE840",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/iso.png",
                         TargetView = "UdsToolView",
                         IsPersistent = true
+                    }
+                }
+            });
+
+            // ========== 数据监控分组 ==========
+            MenuItems.Add(new MenuItemModel
+            {
+                Title = "输入采集输出控制",
+                IsGroup = true,
+                IsExpanded = true,
+                Children =
+                {
+                    // INPUT采集驱动 — 非持久化
+                    new MenuItemModel
+                    {
+                        Title = "INPUT",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/input.png",
+                        TargetView = "InputDataView",
+                        IsPersistent = false
+                    },
+                    // OUTPUT输出驱动 — 非持久化
+                    new MenuItemModel
+                    {
+                        Title = "OUTPUT",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/output.png",
+                        TargetView = "OutputDataView",
+                        IsPersistent = false
+                    } ,
+                    // ANALOG模拟采集 — 非持久化
+                    new MenuItemModel
+                    {
+                        Title = "ANALOG",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/analog.png",
+                        TargetView = "AnalogDataView",
+                        IsPersistent = false
                     }
                 }
             });
@@ -183,38 +183,38 @@ namespace ToolKitHMI.ViewModels
             // ========== 系统配置分组 ==========
             MenuItems.Add(new MenuItemModel
             {
-                Title = "系统配置",
+                Title = "工具箱",
                 IsGroup = true,
                 IsExpanded = true,
                 Children =
                 {
-                    // 参数设置 — 非持久化：每次进入重新加载配置
+                    // 参数设置 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "参数设置",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE713",
+                        Title = "HWA测试配置工具",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/json.png",
                         TargetView = "SettingsView",
                         IsPersistent = false
                     },
-                    // HWA测试代码生成器 — 非持久化：每次进入重新加载配置
+                    // HWA测试代码生成器 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "枚举类型解析器",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE7B7",
+                        Title = "枚举类型解析工具",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/enum.png",
                         TargetView = "HwaCodeGenerationView",
                         IsPersistent = false
                     },
-                    // Excel解析器 — 非持久化：每次进入重新加载配置
+                    // Excel解析器 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "Excel解析器",
-                        IconKind = MenuIconType.FontIcon,
-                        Icon = "\uE86F",
+                        Title = "EPRM信号解析工具",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/ToolKitHMI;component/Assets/xlsx.png",
                         TargetView = "ExcelParserView",
                         IsPersistent = false
-                    } 
+                    }
                 }
             });
 

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Prism.Mvvm;
 using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Core;
 
 namespace ToolKitHMI.Models.Uds
 {
@@ -43,6 +44,9 @@ namespace ToolKitHMI.Models.Uds
         private string _responseData = string.Empty;
         public string ResponseData { get => _responseData; set => SetProperty(ref _responseData, value); }
 
+        private string _responsePayload = string.Empty;
+        public string ResponsePayload { get => _responsePayload; set => SetProperty(ref _responsePayload, value); }
+
         private UdsResponseStatus _status;
         public UdsResponseStatus Status
         {
@@ -69,6 +73,30 @@ namespace ToolKitHMI.Models.Uds
         private bool _isPositive;
         public bool IsPositive { get => _isPositive; set => SetProperty(ref _isPositive, value); }
 
+        private IReadOnlyList<IsoTpFrameLog> _frameLogs = Array.Empty<IsoTpFrameLog>();
+        public IReadOnlyList<IsoTpFrameLog> FrameLogs
+        {
+            get => _frameLogs;
+            set => SetProperty(ref _frameLogs, value);
+        }
+
+        public string FrameLogsDisplay
+        {
+            get
+            {
+                if (_frameLogs == null || _frameLogs.Count == 0)
+                    return string.Empty;
+                var sb = new System.Text.StringBuilder();
+                foreach (var log in _frameLogs)
+                {
+                    if (sb.Length > 0)
+                        sb.AppendLine();
+                    sb.Append(log.FrameSummary);
+                }
+                return sb.ToString();
+            }
+        }
+
         /// <summary>UI 显示用的状态文本 (枚举中文 + NRC/详情)</summary>
         public string StatusDisplay
         {
@@ -76,14 +104,14 @@ namespace ToolKitHMI.Models.Uds
             {
                 switch (Status)
                 {
-                    case UdsResponseStatus.Positive: return "正响应";
-                    case UdsResponseStatus.Negative: return NrcCode.HasValue ? $"NRC 0x{NrcCode.Value:X2}" : "负响应";
-                    case UdsResponseStatus.Timeout: return "超时";
-                    case UdsResponseStatus.Validation: return string.IsNullOrEmpty(StatusDetail) ? "校验错误" : StatusDetail;
-                    case UdsResponseStatus.Fail: return "失败";
-                    case UdsResponseStatus.Error: return "错误";
-                    case UdsResponseStatus.Exception: return "异常";
-                    case UdsResponseStatus.CanNotConnected: return "CAN 未连接";
+                    case UdsResponseStatus.Positive: return "Positive";
+                    case UdsResponseStatus.Negative: return NrcCode.HasValue ? $"NRC=0x{NrcCode.Value:X2}" : "Negative";
+                    case UdsResponseStatus.Timeout: return "Timeout";
+                    case UdsResponseStatus.Validation: return string.IsNullOrEmpty(StatusDetail) ? "Validation" : StatusDetail;
+                    case UdsResponseStatus.Fail: return "Fail";
+                    case UdsResponseStatus.Error: return "Error";
+                    case UdsResponseStatus.Exception: return "Exception";
+                    case UdsResponseStatus.CanNotConnected: return "CAN Not Connected";
                     default: return Status.ToString();
                 }
             }

@@ -21,10 +21,10 @@ namespace ToolKitHMI.Services.Uds.Security
     ///                      D9 0E 6E 84 F2 56 1F 67 8C CD E2 4C A2 CB C2 92 (32字节)
     ///   27 02 期望响应:    67 02 FE 4C 0B 54 00 (Positive)
     /// </summary>
-    public class B70KSSecurityAlgorithm : ISecurityAlgorithm
+    public class B70KSVDCSecurityAlgorithm : ISecurityAlgorithm
     {
-        public string Name => "B70KS";
-        public OemType Oem => OemType.B70KS;
+        public string Name => "B70KSVDC";
+        public OemType Oem => OemType.B70KSVDC;
 
         // ============================================================
         // 算法常量（来自 ECU 端 seedToKey_LV1 函数）

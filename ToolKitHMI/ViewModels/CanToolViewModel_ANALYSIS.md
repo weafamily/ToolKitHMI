@@ -1,6 +1,6 @@
 # CanToolViewModel 功能分析报告
 
-> 生成日期：2026-07-04  
+> 生成日期：2026-07-21  
 > 分析对象：`ToolKitHMI/ViewModels/CanToolViewModel.cs`  
 > 配套视图：`ToolKitHMI/Views/CanToolView.xaml`  
 > 依赖服务：`ICanServiceManager`、`ILogService`
@@ -62,16 +62,21 @@ CanToolViewModel 构造函数
 SelectedDriverType 属性变更
     │
     ├── 解析硬件类型枚举
-    ├── 调用 SwitchHardwareAsync(hardwareType)
-    │   ├── 若总线已开启 → 先断开
-    │   ├── _canManager.SwitchHardwareAsync() 切换底层服务
-    │   ├── 刷新通道列表（GetAvailableChannels）
-    │   ├── 刷新波特率列表（GetBaudrates）
-    │   └── 自动选中默认波特率（500K / 2M）
+    ├── 调用 SafeSwitchHardwareAsync(hardwareType)
+    │   ├── 取消上一次未完成的切换（竞态保护）
+    │   ├── SwitchHardwareAsync
+    │   │   ├── 若总线已开启 → 先断开
+    │   │   ├── _canManager.SwitchHardwareAsync() 切换底层服务
+    │   │   ├── 刷新通道列表（GetAvailableChannels）
+    │   │   ├── 刷新波特率列表（GetBaudrates）
+    │   │   └── 自动选中默认波特率（500K / 2M）
+    │   └── 异常被记录到日志，不影响 UI
     │
     ├── 通知命令状态更新（RaiseCanExecuteChanged）
     └── 通知 IsTosunSelected 变更（控制 TSMaster 按钮可见性）
 ```
+
+**设计亮点**：使用 `_switchHardwareCts` 实现快速切换时的竞态保护，取消上一次未完成的操作。
 
 ### 2.3 总线开启流程
 
@@ -111,6 +116,8 @@ ToggleBusAsync()
     ▼
 OnMessageReceived(sender, message)
     │
+    ├── try/catch 隔离（单条消息失败不中断观察者链）
+    │
     ├── 筛选检查（PassFilter）
     │   └── 不符合 → 直接丢弃，不进入队列
     │
@@ -121,6 +128,7 @@ OnMessageReceived(sender, message)
     │   └── 生成 MergeKey（通道+ID+方向）
     │
     ├── 入队 _messageQueue（ConcurrentQueue）
+    │   └── 软上限检查：超过 MaxQueueSize(10000) 时丢弃最旧消息
     │
     └── Interlocked.Increment 总报文计数
          │
@@ -147,6 +155,7 @@ FlushMessages()
 - **生产者-消费者分离**：接收线程只入队，不阻塞
 - **批量刷新**：50ms 间隔批量处理，减少 UI 线程压力
 - **合并去重**：相同 CAN ID 的报文只保留最新一条 + 计数，避免列表膨胀
+- **队列软上限**：防止高负载时内存溢出
 - **虚拟化**：DataGrid 启用行/列虚拟化 + 回收模式
 
 ### 2.5 报文发送流程
@@ -237,9 +246,12 @@ ApplyFilter()
     ▼
 Destroy()
     │
+    ├── 取消并释放硬件切换 CTS
+    │
     ├── 停止周期发送（StopPeriodic）
     │
-    ├── 断开总线（Task.Run 避免 UI 死锁）
+    ├── 断开总线（fire-and-forget 异步，避免 UI 死锁）
+    │   └── 本地状态同步清理（不等待硬件断开完成）
     │
     ├── 注销观察者（DetachMessageObserver）
     │   ├── 停止批量刷新定时器
@@ -252,45 +264,104 @@ Destroy()
     └── 清空报文列表（ClearItemsBatch）
 ```
 
----
-
-## 三、功能缺陷分析
-
-### 3.1 [中] OnMessageReceived 中异常仅输出到 Debug.WriteLine
-
-**位置**：[CanToolViewModel.cs:732](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L732)
-
-```csharp
-catch (Exception ex)
-{
-    System.Diagnostics.Debug.WriteLine($"[CAN] OnMessageReceived 处理失败: {ex.Message}");
-}
-```
-
-**问题**：观察者回调中的异常仅输出到 `Debug.WriteLine`，生产环境不可见。虽然单个消息处理失败不会中断观察者链，但持续的静默失败难以排查。
-
-**修复建议**：改为 `_log?.Warn(...)` 记录到日志系统。
+**设计亮点**：使用 `Task.Run` + fire-and-forget 模式断开总线，避免 UI 线程死锁。
 
 ---
 
-### 3.2 [低] Destroy 中同步等待断开连接可能阻塞
+## 三、视图样式分析（CanToolView.xaml）
 
-**位置**：[CanToolViewModel.cs:1457](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L1457)
+### 3.1 样式设计评估
 
-```csharp
-Task.Run(async () => await _canManager.DisconnectChannelAsync(ch))
-    .GetAwaiter().GetResult();
-```
+| 样式名称 | 用途 | 评估 |
+|----------|------|------|
+| `ToolbarLabelStyle` | 工具栏标签文本 | ✅ 简洁实用 |
+| `ToolbarToggleButtonStyle` | CAN FD/BRS 开关 | ✅ 现代开关样式，动画流畅 |
+| `ToolbarActionButtonStyle` | 主操作按钮 | ✅ 完整的交互状态（Normal/Hover/Pressed/Disabled） |
+| `ToolbarIconButtonStyle` | 图标按钮 | ✅ 描边风格，与主按钮视觉协调 |
+| `ToolbarButtonGroupLeftStyle` | TSMaster 按钮组左 | ✅ 基于 ToolbarActionButtonStyle，圆角正确 |
+| `ToolbarButtonGroupRightStyle` | TSMaster 按钮组右 | ✅ 基于 ToolbarIconButtonStyle，圆角正确 |
+| `PanelHeaderStyle` | 面板头部 | ✅ 简洁统一 |
+| `PanelTextBoxStyle` | 面板输入框 | ✅ 底部线条风格，交互反馈完整 |
+| `PanelComboBoxStyle` | 面板下拉框 | ✅ 完整的 Popup 和 ItemContainerStyle |
+| `PanelSmallButtonStyle` | +/- 微调按钮 | ✅ 简洁实用 |
+| `PanelButtonBaseStyle` | 面板按钮基类 | ✅ 统一模板，透明度反馈 |
+| `PanelPrimaryButtonStyle` | 主按钮（绿色） | ✅ 基于基类，颜色统一 |
+| `PanelSecondaryButtonStyle` | 次要按钮（浅绿） | ✅ 基于基类，视觉区分明显 |
+| `CanBusButtonStyle` | Bus 开关按钮 | ✅ 完整的交互状态，AccentLine 反馈 |
 
-**问题**：虽然用 `Task.Run` 切到了线程池，但 `.GetAwaiter().GetResult()` 仍然会同步阻塞 UI 线程。如果断开操作耗时（如硬件响应慢），会导致导航切换卡顿。
+### 3.2 样式冗余分析
 
-**修复建议**：改为 `async void Destroy()` 模式（Prism `IDestructible` 支持异步销毁时可考虑），或使用 `Task.Wait(TimeSpan)` 设置超时。
+**[低] ToolbarButtonGroupLeftStyle / ToolbarButtonGroupRightStyle 重复模板**
+
+两个样式虽然基于不同的基础样式，但 ControlTemplate 结构高度相似：
+- 都包含 `BtnBorder` + `AccentLine` + `ContentPresenter`
+- 都有相同的 IsMouseOver/IsPressed/IsEnabled 触发器
+
+**优化建议**：提取公共模板，通过 Style 属性差异（圆角、边框等）区分左右按钮。
+
+### 3.3 属性绑定完整性
+
+**所有绑定均在 ViewModel 中完整实现**：
+
+| 绑定属性 | ViewModel 属性/命令 | 状态 |
+|----------|---------------------|------|
+| `DriverTypes` | `DriverTypes` | ✅ |
+| `SelectedDriverType` | `SelectedDriverType` | ✅ |
+| `CanChannels` | `CanChannels` | ✅ |
+| `SelectedCanChannel` | `SelectedCanChannel` | ✅ |
+| `CanBaudrates` | `CanBaudrates` | ✅ |
+| `SelectedCanBaudrate` | `SelectedCanBaudrate` | ✅ |
+| `CanfdBaudrates` | `CanfdBaudrates` | ✅ |
+| `SelectedCanfdBaudrate` | `SelectedCanfdBaudrate` | ✅ |
+| `CanfdSupported` | `CanfdSupported` | ✅ |
+| `BrsEnabled` | `BrsEnabled` | ✅ |
+| `IsTosunSelected` | `IsTosunSelected` | ✅ |
+| `ToggleBusCommand` | `ToggleBusCommand` | ✅ |
+| `OpenTMasterCommand` | `OpenTMasterCommand` | ✅ |
+| `RefreshTosunMappingsCommand` | `RefreshTosunMappingsCommand` | ✅ |
+| `CanBusRunStopIcon` | `CanBusRunStopIcon` | ✅ |
+| `IsBusOn` | `IsBusOn` | ✅ |
+| `Messages` | `Messages` | ✅ |
+| `FilterCount` | `FilterCount` | ✅ |
+| `MessageRate` | `MessageRate` | ✅ |
+| `IsSendPanelExpanded` | `IsSendPanelExpanded` | ✅ |
+| `IsFilterPanelExpanded` | `IsFilterPanelExpanded` | ✅ |
+| `ToggleSendPanelCommand` | `ToggleSendPanelCommand` | ✅ |
+| `ToggleFilterPanelCommand` | `ToggleFilterPanelCommand` | ✅ |
+| `SendId` | `SendId` | ✅ |
+| `SendDlc` | `SendDlc` | ✅ |
+| `SendChannel` | `SendChannel` | ✅ |
+| `SendPeriod` | `SendPeriod` | ✅ |
+| `SendTriggerMode` | `SendTriggerMode` | ✅ |
+| `SendFrameType` | `SendFrameType` | ✅ |
+| `SendData` | `SendData` | ✅ |
+| `TriggerModes` | `TriggerModes` | ✅ |
+| `FrameTypes` | `FrameTypes` | ✅ |
+| `DlcOptions` | `DlcOptions` | ✅ |
+| `IncreaseChannelCommand` | `IncreaseChannelCommand` | ✅ |
+| `DecreaseChannelCommand` | `DecreaseChannelCommand` | ✅ |
+| `IncreasePeriodCommand` | `IncreasePeriodCommand` | ✅ |
+| `DecreasePeriodCommand` | `DecreasePeriodCommand` | ✅ |
+| `ToggleSendCommand` | `ToggleSendCommand` | ✅ |
+| `IsPeriodicRunning` | `IsPeriodicRunning` | ✅ |
+| `FilterIdStart` | `FilterIdStart` | ✅ |
+| `FilterIdEnd` | `FilterIdEnd` | ✅ |
+| `FilterChannel` | `FilterChannel` | ✅ |
+| `FilterDirection` | `FilterDirection` | ✅ |
+| `DirectionOptions` | `DirectionOptions` | ✅ |
+| `IncreaseFilterChannelCommand` | `IncreaseFilterChannelCommand` | ✅ |
+| `DecreaseFilterChannelCommand` | `DecreaseFilterChannelCommand` | ✅ |
+| `ApplyFilterCommand` | `ApplyFilterCommand` | ✅ |
+
+**结论**：XAML 中的所有属性绑定和命令绑定在 ViewModel 中均有完整实现，无缺失。
 
 ---
 
-### 3.3 [低] 报文合并的 MergeKey 使用字符串拼接，GC 压力较大
+## 四、功能缺陷分析
 
-**位置**：[CanToolViewModel.cs:724](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L724)
+### 4.1 [中] MergeKey 使用字符串拼接，GC 压力较大
+
+**位置**：[CanToolViewModel.cs:772](file:///e:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L772)
 
 ```csharp
 model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
@@ -300,11 +371,9 @@ model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
 
 **修复建议**：使用值类型 `(int channel, uint id, CanDirectionType dir)` 作为键，或自定义 `struct` 实现 `IEquatable`。
 
----
+### 4.2 [低] CleanupStaleMessages 两次遍历 Messages 集合
 
-### 3.4 [低] CleanupStaleMessages 两次遍历 Messages 集合
-
-**位置**：[CanToolViewModel.cs:1284-1314](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L1284-L1314)
+**位置**：[CanToolViewModel.cs:1388-1405](file:///e:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L1388-L1405)
 
 ```csharp
 var staleMessages = Messages.Where(m => m.LastUpdated < threshold).ToList();  // 第一次遍历
@@ -320,11 +389,9 @@ for (int i = Messages.Count - 1; i >= 0; i--)  // 第二次遍历
 
 **修复建议**：直接倒序遍历一次，边判断边移除边清理字典。
 
----
+### 4.3 [低] 速率统计 Timer 回调中 Dispatcher.Invoke 是同步阻塞
 
-### 3.5 [低] 速率统计 Timer 回调中 Dispatcher.Invoke 是同步阻塞
-
-**位置**：[CanToolViewModel.cs:954](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L954)
+**位置**：[CanToolViewModel.cs:1032](file:///e:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L1032)
 
 ```csharp
 Application.Current.Dispatcher.Invoke(() => { MessageRate = Math.Round(rate, 1); });
@@ -334,88 +401,15 @@ Application.Current.Dispatcher.Invoke(() => { MessageRate = Math.Round(rate, 1);
 
 **修复建议**：使用 `Dispatcher.InvokeAsync` 异步调度。
 
----
+### 4.4 [低] 筛选逻辑重复（PassFilter / PassFilterModel）
 
-### 3.6 [低] CanBusButtonStyle 样式定义了但触发器功能不完整
+**位置**：[CanToolViewModel.cs:925-954](file:///e:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/CanToolViewModel.cs#L925-L954)
 
-**位置**：[CanToolView.xaml:443-464](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/CanToolView.xaml#L443-L464)
+两个方法逻辑几乎相同，但参数类型不同：
+- `PassFilter(CanMessage)` — 接收时过滤
+- `PassFilterModel(CanMessageModel)` — CollectionView 过滤
 
-```xml
-<Style x:Key="CanBusButtonStyle" TargetType="Button">
-    <Setter Property="Template">
-        <Setter.Value>
-            <ControlTemplate TargetType="Button">
-                <Border x:Name="Border" Background="Transparent" CornerRadius="2">
-                    <ContentPresenter ... />
-                </Border>
-            </ControlTemplate>
-        </Setter.Value>
-    </Setter>
-</Style>
-```
-
-**问题**：自定义 ControlTemplate 只有一个 Border，没有 IsMouseOver / IsPressed / IsEnabled 的视觉反馈触发器。用户点击时没有视觉反馈，体验较差。
-
-**修复建议**：补充 MouseOver / Pressed / Disabled 状态的触发器，提供视觉反馈。
-
----
-
-## 四、优化方向
-
-### 4.1 [中] 引入 Rx (Reactive Extensions) 简化事件流
-
-**现状**：报文接收使用 `ConcurrentQueue` + `DispatcherTimer` + `Task.Run` 的组合，逻辑分散在多个方法中。
-
-**优化方案**：使用 `IObservable<CanMessage>` + `System.Reactive` 操作符：
-
-```csharp
-// 伪代码：Rx 风格的接收管线
-_messageSubscription = _canManager.Messages
-    .Where(msg => PassFilter(msg))
-    .Buffer(TimeSpan.FromMilliseconds(50))       // 50ms 批量
-    .ObserveOn(DispatcherScheduler.Current)       // 切回 UI 线程
-    .Subscribe(batch => FlushBatch(batch));
-```
-
-**收益**：
-- 声明式代码，更易读易维护
-- 内置背压、节流、窗口等操作符
-- 减少手动队列和定时器管理
-
----
-
-### 4.2 [中] 报文模型优化：使用值类型键减少 GC
-
-**现状**：`MergeKey` 是字符串，每条新报文都分配一个字符串对象。
-
-**优化方案**：
-
-```csharp
-// 自定义值类型键
-private readonly struct MessageKey : IEquatable<MessageKey>
-{
-    public int Channel { get; }
-    public uint Id { get; }
-    public CanDirectionType Direction { get; }
-    // Equals / GetHashCode 实现
-}
-
-// 使用 ConcurrentDictionary<MessageKey, CanMessageModel>
-```
-
-**收益**：高频场景下减少 GC 压力，提升性能。
-
----
-
-### 4.3 [低] 筛选逻辑统一：消除 PassFilter 与 PassFilterModel 的重复
-
-**现状**：
-- `PassFilter(CanMessage)` — 接收时过滤（用 `_filteredXXX` 快照）
-- `PassFilterModel(CanMessageModel)` — CollectionView 过滤（用 `_filteredXXX` 快照）
-
-两个方法逻辑几乎相同，但参数类型不同，一份逻辑写了两遍。
-
-**优化方案**：提取公共过滤方法，或使用扩展方法。
+**修复建议**：提取公共过滤方法：
 
 ```csharp
 private bool PassFilterCore(int channel, uint id, CanDirectionType direction)
@@ -430,59 +424,140 @@ private bool PassFilterCore(int channel, uint id, CanDirectionType direction)
 
 ---
 
-### 4.4 [低] 可观测性增强：暴露更多监控指标
+## 五、边界处理与异常分析
 
-**现状**：只暴露了 `MessageRate`（速率）和 `FilterCount`（筛选数量）。
+### 5.1 边界处理完整性
+
+| 边界场景 | 处理方式 | 状态 |
+|----------|----------|------|
+| **队列溢出** | MaxQueueSize=10000，丢弃最旧消息 | ✅ |
+| **报文数量上限** | MaxMessages=10000，超出移除最早 | ✅ |
+| **周期发送下限** | <10ms 自动重置为 100ms | ✅ |
+| **DLC 归一化** | 不足补0x00，超出截断 | ✅ |
+| **CAN FD DLC 编码** | DlcToByteLength 映射 9-15 → 12-64 字节 | ✅ |
+| **FD 帧发送校验** | 未开启 FD 时阻止发送 FD 帧 | ✅ |
+| **快速硬件切换** | CTS 取消上一次未完成操作 | ✅ |
+| **发送数据为空** | 日志警告，跳过发送 | ✅ |
+
+### 5.2 异常处理完整性
+
+| 场景 | 处理方式 | 状态 |
+|------|----------|------|
+| **OnMessageReceived** | try/catch 隔离，记录日志，不中断观察者链 | ✅ |
+| **总线连接失败** | catch CanServiceException，记录错误码 | ✅ |
+| **总线断开异常** | catch 记录警告，finally 确保清理 | ✅ |
+| **周期发送单次失败** | catch 记录警告，继续循环 | ✅ |
+| **硬件切换失败** | catch 记录日志，不影响 UI | ✅ |
+| **Destroy 异常** | try/catch 包裹整个流程 | ✅ |
+
+### 5.3 资源释放完整性
+
+| 资源类型 | 释放位置 | 状态 |
+|----------|----------|------|
+| **硬件切换 CTS** | Destroy() | ✅ |
+| **周期发送 Timer** | StopPeriodic() | ✅ |
+| **周期发送 CTS** | StopPeriodic() | ✅ |
+| **报文观察者** | DetachMessageObserver() | ✅ |
+| **批量刷新定时器** | DetachMessageObserver() | ✅ |
+| **超时清除定时器** | DetachMessageObserver() | ✅ |
+| **接收 CTS** | DetachMessageObserver() | ✅ |
+| **速率统计 Timer** | StopRateCounter() | ✅ |
+| **报文列表** | Destroy() → ClearItemsBatch() | ✅ |
+
+---
+
+## 六、优化方向
+
+### 6.1 [中] 报文模型优化：使用值类型键减少 GC
+
+**现状**：`MergeKey` 是字符串，每条新报文都分配一个字符串对象。
+
+**优化方案**：
+
+```csharp
+private readonly struct MessageKey : IEquatable<MessageKey>
+{
+    public int Channel { get; }
+    public uint Id { get; }
+    public CanDirectionType Direction { get; }
+    
+    public bool Equals(MessageKey other) => 
+        Channel == other.Channel && Id == other.Id && Direction == other.Direction;
+    
+    public override int GetHashCode() => 
+        HashCode.Combine(Channel, Id, Direction);
+}
+
+private readonly ConcurrentDictionary<MessageKey, CanMessageModel> _mergeDict = new();
+```
+
+**收益**：高频场景下减少 GC 压力，提升性能。
+
+### 6.2 [低] 引入 Rx (Reactive Extensions) 简化事件流
+
+**现状**：报文接收使用 `ConcurrentQueue` + `DispatcherTimer` + `Task.Run` 的组合，逻辑分散在多个方法中。
+
+**优化方案**：使用 `IObservable<CanMessage>` + `System.Reactive` 操作符：
+
+```csharp
+_messageSubscription = _canManager.Messages
+    .Where(msg => PassFilter(msg))
+    .Buffer(TimeSpan.FromMilliseconds(50))
+    .ObserveOn(DispatcherScheduler.Current)
+    .Subscribe(batch => FlushBatch(batch));
+```
+
+**收益**：声明式代码，更易读易维护；内置背压、节流、窗口等操作符；减少手动队列和定时器管理。
+
+### 6.3 [低] 筛选逻辑统一
+
+**现状**：`PassFilter` 和 `PassFilterModel` 逻辑重复。
+
+**优化方案**：提取公共核心方法（见 4.4）。
+
+### 6.4 [低] 可观测性增强
+
+**现状**：只暴露了 `MessageRate` 和 `FilterCount`。
 
 **优化建议**：新增以下指标：
 - `TotalMessageCount` — 总接收报文数
 - `DroppedMessageCount` — 队列满丢弃数
-- `AvgProcessTime` — 平均处理时延
-- `BusLoad` — 总线负载率（已有 `GetBusLoadAsync`，但未在 UI 显示）
+- `BusLoad` — 总线负载率
 
 ---
 
-### 4.5 [低] 报文发送支持多帧序列 / 列表
+## 七、代码质量评价
 
-**现状**：只能发送单条报文，不支持发送序列。
-
-**优化建议**：新增"发送列表"功能，支持：
-- 定义多条报文的发送序列
-- 每条报文可配置独立的周期和数据
-- 支持列表的导入/导出（.dbc / .csv）
-
----
-
-## 五、代码质量评价
-
-### 5.1 优点
+### 7.1 优点
 
 | 维度 | 评价 | 说明 |
 |------|------|------|
 | **架构分层** | ✅ 优秀 | ViewModel 只依赖 `ICanServiceManager` 接口，完全解耦硬件实现 |
-| **线程安全** | ✅ 良好 | 使用 `ConcurrentQueue`、`Interlocked`、`lock` 正确处理并发 |
-| **性能优化** | ✅ 良好 | 批量刷新、合并去重、虚拟化、限流机制都考虑到了 |
-| **异常处理** | ⚠️ 尚可 | 主要流程有 try/catch，但部分边缘场景（如 OnMessageReceived）异常未记录 |
+| **线程安全** | ✅ 优秀 | 使用 `ConcurrentQueue`、`Interlocked`、`lock` 正确处理并发 |
+| **性能优化** | ✅ 优秀 | 批量刷新、合并去重、虚拟化、限流机制都考虑到了 |
+| **异常处理** | ✅ 良好 | 主要流程有 try/catch，边缘场景也有覆盖 |
+| **资源管理** | ✅ 优秀 | Destroy 中正确释放所有资源，无明显泄漏 |
 | **可维护性** | ✅ 良好 | 方法职责单一，命名清晰，注释充分 |
-| **内存管理** | ✅ 良好 | Destroy 中正确释放所有资源，无明显泄漏 |
+| **视图绑定** | ✅ 完整 | XAML 中所有绑定在 ViewModel 中均有实现 |
 
-### 5.2 技术栈亮点
+### 7.2 技术栈亮点
 
 1. **PeriodicTimer** — 替代传统 Timer，避免回调重入
 2. **ConcurrentQueue + DispatcherTimer** — 经典生产者-消费者批量刷新模式
 3. **合并去重字典** — 相同 ID 报文只保留最新，减少 UI 压力
 4. **CollectionView 筛选快照** — 避免输入过程中实时筛选卡顿
-5. **Prism 导航生命周期** — `INavigationAware` + `IDestructible` 完整支持
+5. **竞态保护（CTS）** — 快速切换硬件时取消上一次操作
+6. **fire-and-forget 销毁** — 避免 UI 线程死锁
+7. **Prism 导航生命周期** — `INavigationAware` + `IDestructible` + `IRegionMemberLifetime` 完整支持
 
 ---
 
-## 六、修正策略优先级
+## 八、修正策略优先级
 
 | 优先级 | 问题 | 修复工作量 | 预期收益 |
 |--------|------|-----------|---------|
-| 🔴 中 | OnMessageReceived 异常未记录日志 | 小 | 生产环境可观测性 |
-| 🟡 低 | CanBusButtonStyle 缺少交互视觉反馈 | 小 | 用户体验 |
-| 🟡 低 | 筛选逻辑重复（PassFilter / PassFilterModel） | 小 | 代码可维护性 |
-| 🟢 极低 | MergeKey 字符串 GC 压力 | 中 | 极端场景性能 |
-| 🟢 极低 | CleanupStaleMessages 两次遍历 | 小 | 微优化 |
-| 🟢 极低 | 速率统计用同步 Invoke | 极小 | 代码规范 |
+| 🟡 中 | MergeKey 字符串 GC 压力 | 中 | 极端场景性能 |
+| 🟢 低 | CleanupStaleMessages 两次遍历 | 小 | 微优化 |
+| 🟢 低 | 速率统计用同步 Invoke | 极小 | 代码规范 |
+| 🟢 低 | 筛选逻辑重复 | 小 | 代码可维护性 |
+| 🟢 低 | ToolbarButtonGroupLeft/RightStyle 重复模板 | 小 | 代码可维护性 |

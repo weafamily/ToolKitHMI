@@ -1,43 +1,71 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Threading.Tasks;
+using System.Text;
 using NLog;
 using NLog.Config;
-using NLog.Targets;
 using ToolKitHMI.Globals;
 
 namespace ToolKitHMI.Services
 {
-    public class LogService : ILogService
+    public class LogService : ILogService, IDisposable
     {
         private const string LoggerName = "ToolKitHMI.Services.LogService";
-        private static readonly Logger Logger;
+        private readonly Logger? _logger;
+        private readonly bool _useNLog;
+        private readonly string _fallbackLogPath;
+        private readonly object _fallbackLock = new();
+        private bool _disposed;
 
-        static LogService()
+        public LogService()
         {
-            var basePath = AppDomain.CurrentDomain.BaseDirectory;
-            var nlogConfig = EmbeddedResourceHelper.ReadResourceAsString("NLog.config");
-            if (!string.IsNullOrEmpty(nlogConfig))
+            _fallbackLogPath = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "Logs",
+                $"fallback_{DateTime.Now:yyyyMMdd}.log");
+
+            try
             {
-                using var reader = new StringReader(nlogConfig);
-                LogManager.Configuration = new XmlLoggingConfiguration(reader, basePath);
-            }
-            else
-            {
-                var configPath = Path.Combine(basePath, "NLog.config");
-                if (File.Exists(configPath))
+                var basePath = AppDomain.CurrentDomain.BaseDirectory;
+                var nlogConfig = EmbeddedResourceHelper.ReadResourceAsString("NLog.config");
+                if (!string.IsNullOrEmpty(nlogConfig))
                 {
-                    LogManager.Configuration = new XmlLoggingConfiguration(configPath);
+                    using var reader = new StringReader(nlogConfig);
+                    LogManager.Configuration = new XmlLoggingConfiguration(reader, basePath);
+                }
+                else
+                {
+                    var configPath = Path.Combine(basePath, "NLog.config");
+                    if (File.Exists(configPath))
+                    {
+                        LogManager.Configuration = new XmlLoggingConfiguration(configPath);
+                    }
+                }
+
+                _logger = LogManager.GetLogger(LoggerName);
+                _useNLog = _logger != null;
+            }
+            catch
+            {
+                _useNLog = false;
+                _logger = null;
+                WriteFallback("WARN", "NLog initialization failed, using fallback file logger.");
+            }
+
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        }
+
+        private void OnProcessExit(object? sender, EventArgs e)
+        {
+            try
+            {
+                if (_useNLog)
+                {
+                    LogManager.Flush(TimeSpan.FromSeconds(2));
+                    LogManager.Shutdown();
                 }
             }
-            Logger = LogManager.GetLogger(LoggerName);
-            
-            AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
-            {
-                LogManager.Flush();
-            };
+            catch { }
         }
 
         public void Debug(string message, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -61,22 +89,101 @@ namespace ToolKitHMI.Services
         public void Fatal(Exception ex, string? message = null, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
             => Log(LogLevel.Fatal, message ?? ex.Message, ex, caller, file, line);
 
-        /// <summary>
-        /// 核心写入方法 — 通过 Task.Run 异步执行，不阻塞调用线程。
-        /// </summary>
+        public void Flush()
+        {
+            try
+            {
+                if (_useNLog)
+                    LogManager.Flush(TimeSpan.FromSeconds(2));
+            }
+            catch { }
+        }
+
         private void Log(LogLevel level, string message, Exception? ex, string caller, string file, int line)
         {
-            var capturedLevel = level;
-            var capturedMessage = $"[{caller} @ {System.IO.Path.GetFileName(file)}:{line}] {message}";
-            var capturedEx = ex;
+            var formatted = $"[{caller} @ {GetFileName(file)}:{line}] {message}";
 
-            Task.Run(() =>
+            bool isCritical = level == LogLevel.Fatal || level == LogLevel.Error;
+
+            if (_useNLog && _logger != null)
             {
-                if (capturedEx != null)
-                    Logger.Log(capturedLevel, capturedEx, capturedMessage);
-                else
-                    Logger.Log(capturedLevel, capturedMessage);
-            });
+                try
+                {
+                    if (ex != null)
+                        _logger.Log(level, ex, formatted);
+                    else
+                        _logger.Log(level, formatted);
+                }
+                catch
+                {
+                    WriteFallback(level.Name, formatted, ex);
+                }
+            }
+            else
+            {
+                WriteFallback(level.Name, formatted, ex);
+            }
+
+            if (isCritical)
+                Flush();
+        }
+
+        private static string GetFileName(string file)
+        {
+            try
+            {
+                return string.IsNullOrEmpty(file) ? "?" : Path.GetFileName(file);
+            }
+            catch
+            {
+                return file ?? "?";
+            }
+        }
+
+        private void WriteFallback(string level, string message, Exception? ex = null)
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(_fallbackLogPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                var sb = new StringBuilder();
+                sb.Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"));
+                sb.Append(" [").Append(level).Append("] ");
+                sb.Append(message);
+                if (ex != null)
+                {
+                    sb.AppendLine();
+                    sb.Append("  Exception: ").Append(ex.GetType().Name);
+                    sb.Append(" - ").Append(ex.Message);
+                    sb.AppendLine();
+                    sb.Append("  StackTrace: ").Append(ex.StackTrace);
+                }
+                sb.AppendLine();
+
+                lock (_fallbackLock)
+                {
+                    File.AppendAllText(_fallbackLogPath, sb.ToString());
+                }
+            }
+            catch { }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+            try
+            {
+                if (_useNLog)
+                {
+                    LogManager.Flush(TimeSpan.FromSeconds(2));
+                    LogManager.Shutdown();
+                }
+            }
+            catch { }
         }
     }
 }

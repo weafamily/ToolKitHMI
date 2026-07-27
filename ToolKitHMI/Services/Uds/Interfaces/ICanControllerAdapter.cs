@@ -51,6 +51,9 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// <summary>获取当前接收 ID</summary>
         uint RxId { get; }
 
+        /// <summary>清空指定 CAN ID 的帧缓存（发送新请求前调用，防止旧帧被新请求消费）</summary>
+        void ClearFrameBuffer(uint canId);
+
         /// <summary>CAN 通道错误/断开事件，通知上层协议栈触发错误处理</summary>
         event Action<string, Exception?>? ErrorOccurred;
     }

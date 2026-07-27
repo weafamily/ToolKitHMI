@@ -6,7 +6,6 @@ using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Adapter;
-using ToolKitHMI.Services.Uds.Builder;
 using ToolKitHMI.Services.Uds.Command;
 using ToolKitHMI.Services.Uds.Events;
 using ToolKitHMI.Services.Uds.Factory;
@@ -32,7 +31,6 @@ namespace ToolKitHMI.Services.Uds.Core
     /// │  ├── UdsSessionStateMachine     (状态模式)              │
     /// │  ├── IUdsServiceFactory         (工厂模式)              │
     /// │  ├── ICanControllerAdapter      (适配器模式)            │
-    /// │  ├── IsoTpFrameBuilder          (建造者模式)            │
     /// │  └── EventAggregator              (观察者模式)            │
     /// └──────────────────────────────┬──────────────────────────┘
     ///                                ↓
@@ -53,7 +51,6 @@ namespace ToolKitHMI.Services.Uds.Core
         private readonly UdsSessionStateMachine _sessionState;
         private readonly IUdsServiceFactory _serviceFactory;
         private readonly UdsRequestPipeline _pipeline;
-        private readonly IsoTpFrameBuilder _frameBuilder;
         private readonly IUdsCommandHistory _commandHistory;
         private readonly SecurityAlgorithmManager _securityManager;
         private CancellationTokenSource? _testerPresentCts;
@@ -63,6 +60,7 @@ namespace ToolKitHMI.Services.Uds.Core
         private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步
         private bool _disposed;
         private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
+        private UdsConnectionConfig? _connectionConfig;
 
         /// <summary>修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层</summary>
         private readonly SemaphoreSlim _executionLock = new(1, 1);
@@ -116,7 +114,6 @@ namespace ToolKitHMI.Services.Uds.Core
             _sessionState = new UdsSessionStateMachine();
             _serviceFactory = serviceFactory ?? new UdsServiceFactory();
             _pipeline = new UdsRequestPipeline();
-            _frameBuilder = new IsoTpFrameBuilder();
             _commandHistory = commandHistory ?? new UdsCommandHistory();
             _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory());
 
@@ -138,7 +135,27 @@ namespace ToolKitHMI.Services.Uds.Core
             bool useCanFd = false, bool bitRateSwitch = false,
             uint functionCanId = 0x7DF, CancellationToken ct = default)
         {
+            var config = new UdsConnectionConfig
+            {
+                RequestCanId = $"0x{txId:X}",
+                ResponseCanId = $"0x{rxId:X}",
+                FunctionCanId = $"0x{functionCanId:X}",
+                FdFrame = useCanFd,
+                FdBrs = bitRateSwitch
+            };
+            return await OpenAsync(channelIndex, config, ct);
+        }
+
+        public async Task<bool> OpenAsync(int channelIndex, UdsConnectionConfig config, CancellationToken ct = default)
+        {
             ThrowIfDisposed();
+
+            if (config == null)
+                throw new ArgumentNullException(nameof(config));
+
+            uint txId = ParseCanId(config.RequestCanId);
+            uint rxId = ParseCanId(config.ResponseCanId);
+            uint functionCanId = ParseCanId(config.FunctionCanId);
 
             // 修复 P3：验证 CAN ID 范围
             if (txId > 0x1FFFFFFF || rxId > 0x1FFFFFFF)
@@ -150,16 +167,16 @@ namespace ToolKitHMI.Services.Uds.Core
 
             try
             {
-                _canAdapter.Open(channelIndex, txId, rxId, useCanFd, bitRateSwitch);
-                _transport.Open(channelIndex, txId, rxId, useCanFd);
-                _frameBuilder.SetTargetAddress(txId, rxId);
+                _connectionConfig = config;
+                _canAdapter.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
+                _transport.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
                 _functionalCanId = functionCanId;
                 IsOpen = true;
                 _sessionState.Reset();
                 _sessionState.SetEcuAddress($"0x{txId:X}");
                 SessionChanged?.Invoke(this, SessionInfo);
                 Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}" +
-                                 (useCanFd ? $" FD BRS={bitRateSwitch}" : ""));
+                                 (config.FdFrame ? $" FD BRS={config.FdBrs}" : ""));
                 return true;
             }
             catch (Exception ex)
@@ -167,6 +184,17 @@ namespace ToolKitHMI.Services.Uds.Core
                 OnStackError("协议栈打开失败", ex);
                 return false;
             }
+        }
+
+        private static uint ParseCanId(string? canId)
+        {
+            if (string.IsNullOrWhiteSpace(canId))
+                return 0x7DF;
+            if (canId.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                canId = canId[2..];
+            if (uint.TryParse(canId, System.Globalization.NumberStyles.HexNumber, null, out uint result))
+                return result;
+            return 0x7DF;
         }
 
         public async Task CloseAsync(CancellationToken ct = default)
@@ -196,7 +224,6 @@ namespace ToolKitHMI.Services.Uds.Core
                     $"CAN ID 超出有效范围 (29位): TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
 
             _transport.UpdateIds(txId, rxId);
-            _frameBuilder.SetTargetAddress(txId, rxId);
             _functionalCanId = functionCanId;
             _sessionState.SetEcuAddress($"0x{txId:X}");
             SessionChanged?.Invoke(this, SessionInfo);
@@ -242,21 +269,30 @@ namespace ToolKitHMI.Services.Uds.Core
                 return seedResult;
             }
 
-            // Step 2: 提取种子并计算密钥
+            // Step 2: 提取种子
             var seed = ExtractSeed(seedResult.ResponseData);
-            if (seed.Length == 0)
+            
+            // ISO 14229-1 标准行为：空种子或全0种子说明ECU已经解锁了安全等级
+            // 此时直接标记为已认证状态，不再发送 27 02 请求
+            if (seed.Length == 0 || IsAllZero(seed))
             {
-                _sessionState.LockSecurity();
-                return new UdsServiceResult
+                byte authLevel = requestSeedLevel switch
                 {
-                    Success = false, Sid = 0x27, NrcCode = 0x35,
-                    ValidationError = "ECU 未返回种子数据"
+                    SecurityAccessLevelType.RequestSeedLevel1 => 1,
+                    SecurityAccessLevelType.RequestSeedLevel3 => 3,
+                    SecurityAccessLevelType.RequestSeedLevel5 => 5,
+                    _ => 1
                 };
+                _sessionState.SetAuthenticated(authLevel);
+                return UdsServiceResult.SuccessResult(0x27,
+                    $"安全等级 {authLevel} 已解锁（收到全0种子，跳过密钥验证）",
+                    BitConverter.ToString(seed).Replace("-", " "));
             }
 
+            // Step 3: 计算密钥
             var key = _securityManager.CalculateKey(seed, requestSeedLevel, oem);
 
-            // Step 3: 发送密钥
+            // Step 4: 发送密钥
             var sendKeyLevel = level switch
             {
                 SecurityAccessLevelType.RequestSeedLevel1 => SecurityAccessLevelType.SendKeyLevel1,
@@ -270,7 +306,6 @@ namespace ToolKitHMI.Services.Uds.Core
 
             if (sendKeyResult.Success)
             {
-                // 使用 requestSeedLevel 而非 level，避免用户传入 SendKey（偶数）时落入 default 分支
                 byte authLevel = requestSeedLevel switch
                 {
                     SecurityAccessLevelType.RequestSeedLevel1 => 1,
@@ -311,6 +346,9 @@ namespace ToolKitHMI.Services.Uds.Core
 
             // 修复 P1-4：串行化锁，确保并发请求排队执行，避免争抢 _pendingQueues 响应队列
             await _executionLock.WaitAsync(ct);
+            // P1 修复：lockHeld 标志跟踪锁持有状态，防止 Phase 2 递归调用后
+            //   WaitAsync 失败时外层 finally 误调 Release 导致 SemaphoreFullException
+            bool lockHeld = true;
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
             string serviceName = $"0x{sid:X2}";
@@ -326,13 +364,18 @@ namespace ToolKitHMI.Services.Uds.Core
                     SubFunctionId = subFunction,
                     DataIdentifier = dataIdentifier,
                     DataPayload = dataPayload,
-                    SuppressPositiveResponse = IsFunctionalAddressing && sid != 0x3E,
+                    // P0/P1 修复：功能寻址时抑制正响应，但排除需要响应的场景：
+                    //   - 0x3E TesterPresent: 已有独立的 TesterPresentLoop 处理
+                    //   - 0x27 RequestSeed (奇数子功能): 必须收到 ECU 的 Seed 响应
+                    SuppressPositiveResponse = IsFunctionalAddressing
+                        && sid != 0x3E
+                        && !(sid == 0x27 && subFunction.HasValue && subFunction.Value % 2 == 1),
                     CurrentSession = _sessionState.CurrentSession,
                     IsAuthenticated = _sessionState.IsAuthenticated,
                     TimeoutMs = sid switch
                     {
                         0x11 => UdsTiming.ExtendedP2Ms,          // ECU Reset
-                        0x3E => UdsTiming.TesterPresentP2Ms,     // TesterPresent 保活
+                        0x3E => UdsTiming.TesterPresentP2Ms,     // TesterPresent
                         _    => UdsTiming.DefaultP2Ms            // 标准请求
                     }
                 };
@@ -359,28 +402,44 @@ namespace ToolKitHMI.Services.Uds.Core
                 var requiredSession = GetRequiredSession(sid);
                 if (requiredSession.HasValue && _sessionState.NeedsSessionChange(requiredSession.Value))
                 {
-                    // 修复 P1-4：释放锁以允许递归调用 ExecuteAsync（避免自死锁），调用后重新获取
+                    // 释放锁以允许递归调用 ExecuteAsync（避免自死锁），调用后重新获取
                     _executionLock.Release();
+                    lockHeld = false;
+
+                    UdsServiceResult sessionResult;
                     try
                     {
-                        var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)requiredSession.Value,
+                        sessionResult = await ExecuteAsync(0x10, subFunction: (byte)requiredSession.Value,
                             ct: ct, suppressDiagnosticEvent: false);
-                        if (!sessionResult.Success)
-                        {
-                            result = new UdsServiceResult
-                            {
-                                Success = false, Sid = sid,
-                                ValidationError = $"无法切换到所需会话: {requiredSession.Value}",
-                                ElapsedMs = sw.ElapsedMilliseconds
-                            };
-                            if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
-                            return result;
-                        }
                     }
                     finally
                     {
-                        // 重新获取锁（不传 ct，确保锁状态一致，外层 finally 会正确释放）
-                        await _executionLock.WaitAsync();
+                        // 无论会话切换成功还是失败，都尝试重新获取锁
+                        // 注意：如果 ct 已取消，WaitAsync 会抛 OperationCanceledException，
+                        // 此时 lockHeld 保持 false，外层 finally 不会重复释放
+                        try
+                        {
+                            await _executionLock.WaitAsync(ct);
+                            lockHeld = true;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            // 重新获取锁被取消，lockHeld 保持 false
+                            // 让异常继续向上传播，通知调用方请求已取消
+                            throw;
+                        }
+                    }
+
+                    if (!sessionResult.Success)
+                    {
+                        result = new UdsServiceResult
+                        {
+                            Success = false, Sid = sid,
+                            ValidationError = $"无法切换到所需会话: {requiredSession.Value}",
+                            ElapsedMs = sw.ElapsedMilliseconds
+                        };
+                        if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                        return result;
                     }
                 }
                 // 注意: ExecuteAsync(0x10) 的 Phase 5.1 已调用 TransitionTo，无需重复
@@ -417,19 +476,37 @@ namespace ToolKitHMI.Services.Uds.Core
                     return result;
                 }
 
+                _log?.Debug($"[UDS] 0x{sid:X2} 请求构建完成: {BitConverter.ToString(requestData).Replace("-", " ")} len={requestData.Length}");
+                _log?.Debug($"[UDS] context: SubFunctionId={context.SubFunctionId} DataPayloadLen={context.DataPayload?.Length} SuppressPositiveResponse={context.SuppressPositiveResponse}");
+
                 // -----------------------------------------------
-                // Phase 4: 建造者模式 — ISO-TP 帧构造与传输
-                //   支持 NRC 0x78 (ResponsePending) 循环等待：
+                // Phase 4: ISO-TP 帧传输
+                //   P0 修复：当 SuppressPositiveResponse=true 时，ECU 不会回复正响应，
+                //   使用无等待发送（功能寻址广播），避免 SendAndWaitAsync 必然超时。
+                //   支持 NRC 0x78 (ResponsePending) 循环等待（仅 SPR=false 时）：
                 //   - 首次请求使用标准 P2 超时
                 //   - 收到 0x78 后切换到 P2* (ExtendedP2Ms) 继续等待最终响应
                 //   - 只对最终响应触发一次 DiagnosticEvent
                 // -----------------------------------------------
-                _frameBuilder.SetData(requestData);
+
+                // P0 修复：SPR 分支 — 发送后不等待响应
+                if (context.SuppressPositiveResponse)
+                {
+                    await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
+                    result = UdsServiceResult.SuccessResult(sid, "已发送（抑制正响应）",
+                        BitConverter.ToString(requestData).Replace("-", " "));
+                    result.RequestData = requestData;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    _sessionState.Touch();
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
 
                 byte[] responseData;
+                IReadOnlyList<IsoTpFrameLog> allFrameLogs = Array.Empty<IsoTpFrameLog>();
                 int currentTimeout = context.TimeoutMs;
                 bool isFirstResponse = true;
-                int pendingRetryCount = 0;  // 修复 P1-5：NRC 0x78 重试计数
+                int pendingRetryCount = 0;
                 try
                 {
                     while (true)
@@ -438,18 +515,26 @@ namespace ToolKitHMI.Services.Uds.Core
 
                         _sessionState.Touch();
 
-                        byte[] rawResponse = isFirstResponse
+                        IsoTpTransactionResult txResult = isFirstResponse
                             ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
                             : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
 
-                        _log?.Debug($"[UDS] 收到响应 len={rawResponse.Length} sid=0x{rawResponse[0]:X2}");
+                        if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
+                        {
+                            var logs = new List<IsoTpFrameLog>(allFrameLogs);
+                            logs.AddRange(txResult.FrameLogs);
+                            allFrameLogs = logs.AsReadOnly();
+                        }
 
-                        bool isNegativeResponse = rawResponse.Length >= 3 && rawResponse[0] == 0x7F && rawResponse[1] == sid;
-                        bool isResponsePending = isNegativeResponse && rawResponse[2] == 0x78;
+                        responseData = txResult.ResponseData;
+
+                        _log?.Debug($"[UDS] 收到响应 len={responseData.Length} sid=0x{responseData[0]:X2}");
+
+                        bool isNegativeResponse = responseData.Length >= 3 && responseData[0] == 0x7F && responseData[1] == sid;
+                        bool isResponsePending = isNegativeResponse && responseData[2] == 0x78;
 
                         if (isResponsePending)
                         {
-                            // 修复 P1-5：超过最大重试次数则终止，防止 ECU 持续 0x78 导致永久挂起
                             if (++pendingRetryCount > MaxPendingRetries)
                             {
                                 throw new TimeoutException(
@@ -461,7 +546,6 @@ namespace ToolKitHMI.Services.Uds.Core
                             continue;
                         }
 
-                        responseData = rawResponse;
                         break;
                     }
                 }
@@ -472,7 +556,8 @@ namespace ToolKitHMI.Services.Uds.Core
                         Success = false, Sid = sid,
                         RequestData = requestData,
                         TransportError = ex.Message,
-                        ElapsedMs = sw.ElapsedMilliseconds
+                        ElapsedMs = sw.ElapsedMilliseconds,
+                        FrameLogs = allFrameLogs
                     };
                     if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
                     return result;
@@ -486,6 +571,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 result.RequestData = requestData;
                 result.ResponseData = responseData;
                 result.ElapsedMs = sw.ElapsedMilliseconds;
+                result.FrameLogs = allFrameLogs;
                 _log?.Debug($"[UDS] ParseResponse: Success={result.Success} Sid=0x{result.Sid:X2}" +
                     (result.NrcCode.HasValue ? $" NRC=0x{result.NrcCode:X2}" : ""));
 
@@ -503,6 +589,13 @@ namespace ToolKitHMI.Services.Uds.Core
                     // ECU 复位后回到 Default + 未解锁，但不影响 CAN 连接（地址不变）
                     _sessionState.LockSecurity();
                     _sessionState.TransitionTo(SessionType.Default);
+
+                    // 根据 ISO 14229-1，ECU 复位后需要等待 P3 服务器恢复时间
+                    // 硬复位(0x01)/KeyOffOn(0x02) 需要较长时间，软复位(0x03)相对较短
+                    int resetDelayMs = subFunction.HasValue && subFunction.Value == 0x03
+                        ? UdsTiming.SoftResetDelayMs
+                        : UdsTiming.HardResetDelayMs;
+                    await Task.Delay(resetDelayMs, ct);
                 }
 
                 // -----------------------------------------------
@@ -526,8 +619,9 @@ namespace ToolKitHMI.Services.Uds.Core
             }
             finally
             {
-                // 修复 P1-4：释放串行化锁
-                _executionLock.Release();
+                // P1 修复：仅在持有锁时释放，防止 Phase 2 WaitAsync 失败后误调 Release
+                if (lockHeld)
+                    _executionLock.Release();
             }
         }
 
@@ -535,12 +629,16 @@ namespace ToolKitHMI.Services.Uds.Core
             byte[] requestData, byte expectedSid, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
+
+            await _executionLock.WaitAsync(ct);
+            bool lockHeld = true;
             var sw = Stopwatch.StartNew();
 
             try
             {
-                var responseData = await _transport.SendAndWaitAsync(
+                var txResult = await _transport.SendAndWaitAsync(
                     requestData, UdsTiming.ExtendedP2Ms, ct);
+                var responseData = txResult.ResponseData;
 
                 var result = new UdsServiceResult
                 {
@@ -548,7 +646,8 @@ namespace ToolKitHMI.Services.Uds.Core
                     Sid = expectedSid,
                     RequestData = requestData,
                     ResponseData = responseData,
-                    ElapsedMs = sw.ElapsedMilliseconds
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    FrameLogs = txResult.FrameLogs
                 };
 
                 if (!result.Success && responseData.Length >= 3 && responseData[0] == 0x7F)
@@ -567,6 +666,12 @@ namespace ToolKitHMI.Services.Uds.Core
                     ElapsedMs = sw.ElapsedMilliseconds
                 };
             }
+            finally
+            {
+                // 仅在持有锁时释放，防止 WaitAsync 取消后误释放
+                if (lockHeld)
+                    _executionLock.Release();
+            }
         }
 
         // ============================================================
@@ -584,7 +689,13 @@ namespace ToolKitHMI.Services.Uds.Core
                 _linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _testerPresentCts.Token);
             }
 
-            _ = Task.Run(() => TesterPresentLoopAsync(interval, _linkedCts.Token), _linkedCts.Token);
+            // M-4 修复：使用 ContinueWith 观察 Task 异常，避免 UnobservedTaskException
+            var task = Task.Run(() => TesterPresentLoopAsync(interval, _linkedCts.Token), _linkedCts.Token);
+            _ = task.ContinueWith(t =>
+            {
+                if (t.IsFaulted)
+                    _log?.Error(t.Exception, "[UDS] TesterPresent 循环异常退出");
+            }, TaskContinuationOptions.OnlyOnFaulted);
         }
 
         public Task StopTesterPresentAsync()
@@ -626,8 +737,8 @@ namespace ToolKitHMI.Services.Uds.Core
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex)
                 {
-                    // 记录异常但不中断循环
-                    Debug.WriteLine($"[UDS] TesterPresent 异常: {ex.Message}");
+                    // M-4 修复：使用 ILogService.Error 替代 Debug.WriteLine，确保异常被记录
+                    _log?.Error(ex, "[UDS] TesterPresent 异常");
                 }
 
                 try { await Task.Delay(interval, ct); }
@@ -642,16 +753,32 @@ namespace ToolKitHMI.Services.Uds.Core
 
         private static byte[] ExtractSeed(byte[] responseData)
         {
-            if (responseData.Length <= 2) return Array.Empty<byte>();
             // 正响应: 67 [level] [seed...], 负响应: 7F 27 [NRC]
-            if (responseData[0] == (0x27 | 0x40) && responseData.Length > 2)
+            // 当ECU已解锁安全等级时，返回全0种子，响应可能只有2字节 (67 01)
+            if (responseData == null || responseData.Length < 2) return Array.Empty<byte>();
+            if (responseData[0] != (0x27 | 0x40)) return Array.Empty<byte>();
+            
+            // 提取种子部分（从第3字节开始，可能为空）
+            if (responseData.Length > 2)
             {
                 int seedLen = responseData.Length - 2;
                 byte[] seed = new byte[seedLen];
                 Array.Copy(responseData, 2, seed, 0, seedLen);
                 return seed;
             }
+            
+            // 响应只有2字节 (67 01)，返回空种子（表示ECU已解锁）
             return Array.Empty<byte>();
+        }
+
+        private static bool IsAllZero(byte[] data)
+        {
+            if (data == null) return true;
+            foreach (byte b in data)
+            {
+                if (b != 0) return false;
+            }
+            return true;
         }
 
         // ============================================================
@@ -677,8 +804,8 @@ namespace ToolKitHMI.Services.Uds.Core
                 // 请求列: CAN 帧格式，8字节一行，0xAA 填充
                 var reqHex = FormatRequestDisplay(result.RequestData);
 
-                // 响应列: 8字节一行，0xCC 填充（单帧带 PCI 长度前缀）
-                var respHex = FormatResponseDisplay(result.ResponseData);
+                // 响应列: 基于实际帧日志显示，包含PCI信息，8字节一行，0xCC 填充
+                var respHex = FormatResponseDisplay(result.ResponseData, result.FrameLogs);
 
                 // DLC 计算 — 返回 CAN 帧的有效数据字节数（不含填充字节）
                 //   请求帧: 根据净荷长度判断帧格式
@@ -713,18 +840,24 @@ namespace ToolKitHMI.Services.Uds.Core
                 else
                     rxStatus = UdsResponseStatus.Fail;
 
+                var respPayloadHex = result.ResponseData.Length > 0
+                    ? BitConverter.ToString(result.ResponseData).Replace("-", " ")
+                    : string.Empty;
+
                 // ★ 合并为单行：请求 + 响应在同一行显示
                 DiagnosticEvent?.Invoke(this, new UdsLogEntry
                 {
                     Timestamp = now,
-                    Direction = $"{txId:X}(dlc=0x{reqDlc:X2})→{rxId:X}(dlc=0x{respDlc:X2})",
+                    Direction = $"{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})",
                     Service = sid,
                     RequestData = reqHex,
                     ResponseData = respHex,
+                    ResponsePayload = respPayloadHex,
                     Status = rxStatus,
                     NrcCode = nrcCode,
                     StatusDetail = statusDetail,
-                    IsPositive = result.Success
+                    IsPositive = result.Success,
+                    FrameLogs = result.FrameLogs
                 });
             }
             catch { /* 事件处理异常不应中断主流程 */ }
@@ -737,35 +870,32 @@ namespace ToolKitHMI.Services.Uds.Core
         ///   净荷 8-62B:  CAN FD SF escape, DLC = escape(1) + len(1) + 净荷
         ///   净荷 > 62B:  CAN FD 多帧,      DLC = 64 (首帧)
         /// </summary>
-        private static int CalculateRequestDlc(byte[] requestData)
+        private int CalculateRequestDlc(byte[] requestData)
         {
             if (requestData == null || requestData.Length == 0)
                 return 0;
 
-            if (requestData.Length <= UdsTiming.SingleFrameMaxData)
-                return requestData.Length + 1;          // 经典 CAN SF: PCI + 净荷
-            if (requestData.Length <= UdsTiming.CanFdSingleFrameMaxData)
-                return requestData.Length + 2;          // CAN FD SF escape: 0x00 + len + 净荷
-            return UdsTiming.CanFdFrameSize;             // CAN FD 多帧: FF 64 字节
+            bool useCanFd = _connectionConfig?.FdFrame ?? true;
+            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+            int pciOverhead = useCanFd ? 2 : 1;
+
+            if (requestData.Length <= sfMax)
+                return requestData.Length + pciOverhead;
+            return useCanFd ? UdsTiming.CanFdFrameSize : 8;
         }
 
-        /// <summary>
-        /// 计算响应 CAN 帧的 DLC（帧有效数据字节数，不含填充）。
-        ///
-        ///   净荷 ≤ 7B:   SF (经典 CAN 或 CAN FD), DLC = PCI(1) + 净荷
-        ///   净荷 8-62B:  CAN FD SF escape,       DLC = escape(1) + len(1) + 净荷
-        ///   净荷 > 62B:  CAN FD FF,              DLC = 64 (首帧)
-        /// </summary>
-        private static int CalculateResponseDlc(byte[] responseData)
+        private int CalculateResponseDlc(byte[] responseData)
         {
             if (responseData == null || responseData.Length == 0)
                 return 0;
 
-            if (responseData.Length <= UdsTiming.SingleFrameMaxData)
-                return responseData.Length + 1;          // SF: PCI + 净荷
-            if (responseData.Length <= UdsTiming.CanFdSingleFrameMaxData)
-                return responseData.Length + 2;          // CAN FD SF escape: 0x00 + len + 净荷
-            return UdsTiming.CanFdFrameSize;             // CAN FD FF: 64 字节
+            bool useCanFd = _connectionConfig?.FdFrame ?? true;
+            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+            int pciOverhead = useCanFd ? 2 : 1;
+
+            if (responseData.Length <= sfMax)
+                return responseData.Length + pciOverhead;
+            return useCanFd ? UdsTiming.CanFdFrameSize : 8;
         }
 
         /// <summary>
@@ -778,20 +908,70 @@ namespace ToolKitHMI.Services.Uds.Core
         /// </summary>
         private static string FormatRequestDisplay(byte[] data)
         {
-            return FormatFrameLines(data, 0xAA, true);
+            return FormatFrameLines(data, 0xAA, true, true);
         }
 
         /// <summary>
         /// 格式化响应数据为显示字符串，每行恰好 8 字节，不足用 0xCC 填充。
         /// 
+        /// 基于实际帧日志显示，包含真实的PCI信息。
+        /// 
         /// 单帧（≤7字节）→ [SF PCI] [data…] [CC 填充到8字节]，共 1 行
         ///   例: [50 03 00 32 01 F4](6B) → "06 50 03 00 32 01 F4 CC"
-        /// 多帧（>7字节）→ [FF PCI: 00 XX] [data…] [末行CC填满8字节]
-        ///   例: [67 01 + 16B seed](18B) → 3行，首行 "00 12 67 01 00 32 01 F4"
+        /// 多帧（>7字节）→ 按实际帧序列显示，每行8字节，包含PCI信息
+        ///   例: FF帧 "11 3F 59 0A 09 91 1A 11"
+        ///       CF帧 "21 00 90 80 16 00 90 80"
         /// </summary>
-        private static string FormatResponseDisplay(byte[] data)
+        private static string FormatResponseDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
-            return FormatFrameLines(data, 0xCC, true);
+            if (data == null || data.Length == 0)
+                return string.Empty;
+
+            if (frameLogs != null && frameLogs.Count > 0)
+            {
+                var sb = new System.Text.StringBuilder();
+                bool firstLine = true;
+                foreach (var frameLog in frameLogs)
+                {
+                    if (frameLog.Direction != IsoTpFrameDirection.Receive)
+                        continue;
+
+                    if (frameLog.Kind == IsoTpFrameKind.FlowControl)
+                        continue;
+
+                    if (!firstLine)
+                        sb.AppendLine();
+                    firstLine = false;
+
+                    var rawData = frameLog.RawData;
+                    int actualLen = rawData.Length;
+                    for (int i = rawData.Length - 1; i >= 0; i--)
+                    {
+                        if (rawData[i] != 0)
+                            break;
+                        actualLen--;
+                    }
+
+                    for (int i = 0; i < actualLen; i++)
+                    {
+                        if (i > 0)
+                            sb.Append(' ');
+                        sb.Append($"{rawData[i]:X2}");
+                    }
+
+                    int remaining = actualLen % 8;
+                    if (remaining > 0)
+                    {
+                        for (int i = 0; i < 8 - remaining; i++)
+                        {
+                            sb.Append(" CC");
+                        }
+                    }
+                }
+                return sb.ToString();
+            }
+
+            return FormatFrameLines(data, 0xCC, true, true);
         }
 
         /// <summary>
@@ -801,40 +981,45 @@ namespace ToolKitHMI.Services.Uds.Core
         /// <param name="data">原始 UDS 净荷数据</param>
         /// <param name="padByte">填充字节（请求=0xAA，响应=0xCC）</param>
         /// <param name="includePci">是否包含 ISO-TP PCI 头</param>
-        private static string FormatFrameLines(byte[] data, byte padByte, bool includePci)
+        /// <param name="useCanFd">是否使用 CAN FD 格式</param>
+        private static string FormatFrameLines(byte[] data, byte padByte, bool includePci, bool useCanFd)
         {
             if (data == null || data.Length == 0)
                 return string.Empty;
 
             const int LINE_SIZE = 8;
+            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
 
-            // ── Step 1: 构建完整字节序列 ──
             var bytes = new System.Collections.Generic.List<byte>(data.Length + 16);
 
-            if (data.Length <= 7 && includePci)
+            if (data.Length <= sfMax && includePci)
             {
-                // 单帧 SF: [PCI(1B)=length] [payload…] [pad → 共 8 字节]
-                bytes.Add((byte)data.Length);           // SF PCI = 数据长度
-                bytes.AddRange(data);                    // 有效负载
-                while (bytes.Count < LINE_SIZE)
-                    bytes.Add(padByte);                  // 填充到整 8 字节
+                if (useCanFd && data.Length > UdsTiming.SingleFrameMaxData)
+                {
+                    bytes.Add(0x00);
+                    bytes.Add((byte)data.Length);
+                }
+                else
+                {
+                    bytes.Add((byte)data.Length);
+                }
+                bytes.AddRange(data);
+                while (bytes.Count % LINE_SIZE != 0)
+                    bytes.Add(padByte);
             }
             else
             {
-                // 多帧 FF: [FF_PCI_H(1B)=00] [FF_PCI_L(1B)=len] [payload…] [末行 pad → 整 8 字节]
                 if (includePci)
                 {
-                    bytes.Add(0x00);                                     // FF PCI 高位固定 0
-                    bytes.Add((byte)(data.Length & 0xFF));               // FF PCI 低位 = 数据长度
+                    byte ffPciHigh = (byte)(0x10 | ((data.Length >> 8) & 0x0F));
+                    byte ffPciLow = (byte)(data.Length & 0xFF);
+                    bytes.Add(ffPciHigh);
+                    bytes.Add(ffPciLow);
                 }
-                bytes.AddRange(data);                                     // UDS 净荷
-                // 末行补齐到整 8 字节边界
+                bytes.AddRange(data);
                 while (bytes.Count % LINE_SIZE != 0)
                     bytes.Add(padByte);
 
-                // ★ 多帧请求额外补一整行 AA，与标准数据流显示一致
-                //   标准 27 02 请求：5行数据+1行全AA=6行(48B)
-                //   响应（padByte=0x00）不补，与标准一致
                 if (padByte == 0xAA)
                 {
                     for (int i = 0; i < LINE_SIZE; i++)
@@ -842,7 +1027,6 @@ namespace ToolKitHMI.Services.Uds.Core
                 }
             }
 
-            // ── Step 2: 按 8 字节一行格式化输出 ──
             var sb = new System.Text.StringBuilder(bytes.Count * 3);
             for (int i = 0; i < bytes.Count; i++)
             {
@@ -878,7 +1062,10 @@ namespace ToolKitHMI.Services.Uds.Core
 
         private void OnStackError(string message, Exception? ex = null)
         {
-            Debug.WriteLine($"[UDS Stack Error] {message}: {ex?.Message}");
+            if (ex != null)
+                _log?.Error(ex, $"[UDS Stack] {message}");
+            else
+                _log?.Error($"[UDS Stack] {message}");
             StackError?.Invoke(this, new UdsStackError
             {
                 Message = message,

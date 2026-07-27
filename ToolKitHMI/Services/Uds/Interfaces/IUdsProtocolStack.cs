@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Core;
 
 namespace ToolKitHMI.Services.Uds.Interfaces
 {
@@ -110,6 +111,7 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         public string? ValidationError { get; init; }
         public string? TransportError { get; init; }
         public long ElapsedMs { get; set; }
+        public IReadOnlyList<IsoTpFrameLog> FrameLogs { get; set; } = Array.Empty<IsoTpFrameLog>();
 
         public bool IsSuccess => Success;
         public string NrcDescription => NrcCode.HasValue
@@ -117,7 +119,17 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         public string ErrorMessage => ValidationError ?? TransportError ?? NrcDescription;
 
         public static UdsServiceResult SuccessResult(byte sid, string message, string dataHex)
-            => new() { Success = true, Sid = sid, Message = message };
+        {
+            var result = new UdsServiceResult { Success = true, Sid = sid, Message = message };
+            if (!string.IsNullOrEmpty(dataHex))
+            {
+                var bytes = dataHex.Split(new[] { ' ', '-' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => byte.Parse(s, System.Globalization.NumberStyles.HexNumber))
+                    .ToArray();
+                result.ResponseData = bytes;
+            }
+            return result;
+        }
 
         public static UdsServiceResult NrcError(byte sid, byte nrc)
             => new() { Success = false, Sid = sid, NrcCode = nrc };
@@ -138,11 +150,13 @@ namespace ToolKitHMI.Services.Uds.Interfaces
                 Service = serviceName,
                 RequestData = dataHex,
                 ResponseData = respHex,
+                ResponsePayload = respHex,
                 Status = Success ? UdsResponseStatus.Positive
                         : NrcCode.HasValue ? UdsResponseStatus.Negative
                         : UdsResponseStatus.Fail,
                 NrcCode = NrcCode,
-                IsPositive = Success
+                IsPositive = Success,
+                FrameLogs = FrameLogs
             };
         }
     }

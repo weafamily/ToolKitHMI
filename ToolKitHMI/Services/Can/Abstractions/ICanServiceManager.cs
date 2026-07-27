@@ -48,6 +48,11 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// </summary>
         RefreshTosunMappingsResult RefreshTosunMappings();
 
+        /// <summary>检查当前驱动是否已加载通道映射（仅 TOSUN 驱动有效）。
+        /// 用于连接前校验：若未加载映射，提示用户先刷新。</summary>
+        /// <returns>true=已加载映射，false=未加载映射或非 TOSUN 驱动</returns>
+        bool IsTosunMappingLoaded();
+
         /// <summary>
         /// 打开 TSMaster GUI 窗口（硬件配置 + 通道映射），并刷新通道映射。
         /// 仅 TOSUN 驱动下有效；其他驱动直接返回 false。

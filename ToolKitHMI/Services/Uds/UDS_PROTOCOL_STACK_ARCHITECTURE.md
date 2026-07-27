@@ -701,3 +701,203 @@ _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityA
 | 中 | ReceiveAsync 严格按 CAN ID 匹配 | Adapter/CanControllerAdapter.cs | 文档明确功能寻址限制 |
 | 低 | ProtocolStack 内部 new 组件绕过 DI | Core/UdsProtocolStack.cs | 评估是否注入 |
 | 低 | IUdsProtocolVariant 预留接口 | Factory/ | 标注预留或删除 |
+
+---
+
+## 十三、三轮深度修复（2026-07-05）
+
+> 本节聚焦于 SuppressPositiveResponse 规范合规性、递归锁安全、DTC/IO 控制响应解析完整性、ISO-TP FC 帧重试机制。
+
+### 13.1 P0 修复：SuppressPositiveResponse 发送逻辑矛盾
+
+**文件**：`Core/UdsProtocolStack.cs`
+
+**问题**：当 `SuppressPositiveResponse = true`（功能寻址广播时），`ExecuteAsync` Phase 4 仍调用 `SendAndWaitAsync` 等待响应。但 ECU 按 SPR 位不回复正响应，导致必然超时失败。
+
+**修复**：在 Phase 4 增加 SPR 分支，当 SPR=true 时使用 `SendFramesWithoutWaitAsync` 发送后直接返回成功：
+
+```csharp
+if (context.SuppressPositiveResponse)
+{
+    await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
+    result = UdsServiceResult.SuccessResult(sid, "已发送（抑制正响应）", ...);
+    result.RequestData = requestData;
+    result.ElapsedMs = sw.ElapsedMilliseconds;
+    _sessionState.Touch();
+    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+    return result;
+}
+```
+
+### 13.2 P1 修复：SPR 条件精细化 — 排除 0x27 RequestSeed
+
+**文件**：`Core/UdsProtocolStack.cs` Phase 0
+
+**问题**：原条件 `IsFunctionalAddressing && sid != 0x3E` 会把 0x27 的 RequestSeed 也设为 SPR=1，但 RequestSeed 必须收到 ECU 的 Seed 响应。
+
+**修复**：排除 0x27 奇数子功能（RequestSeed）：
+
+```csharp
+SuppressPositiveResponse = IsFunctionalAddressing
+    && sid != 0x3E
+    && !(sid == 0x27 && subFunction.HasValue && subFunction.Value % 2 == 1),
+```
+
+### 13.3 P1 修复：递归锁释放风险（Phase 2 自死锁防护）
+
+**文件**：`Core/UdsProtocolStack.cs` Phase 2
+
+**问题**：Phase 2 自动会话切换时释放 `_executionLock` → 递归调用 `ExecuteAsync(0x10)` → `finally` 中重新获取锁。存在 3 个风险：
+1. `WaitAsync()` 不传 `ct`，ct 取消后无限阻塞
+2. `WaitAsync` 失败后外层 `finally` 仍调 `Release()` → `SemaphoreFullException`
+3. 原始异常被 `SemaphoreFullException` 覆盖
+
+**修复**：引入 `lockHeld` 标志跟踪锁持有状态：
+
+```csharp
+await _executionLock.WaitAsync(ct);
+bool lockHeld = true;
+
+try {
+    // Phase 2: 释放锁 → lockHeld = false → 递归调用 → 重新获取锁 → lockHeld = true
+    _executionLock.Release();
+    lockHeld = false;
+    try { ... }
+    finally {
+        await _executionLock.WaitAsync(ct);  // ← 传 ct，避免无限阻塞
+        lockHeld = true;
+    }
+    // Phase 3-6...
+}
+finally {
+    if (lockHeld)  // ← 仅在持锁时释放
+        _executionLock.Release();
+}
+```
+
+### 13.4 P2 修复：0x19 ReadDtcInfoHandler 响应解析增强
+
+**文件**：`Services/ReadDtcInfoHandler.cs`
+
+**问题**：原代码仅解析 DTC 总数 `(data[1]<<8 | data[2])`，未解析具体 DTC 列表和状态位。
+
+**修复**：按 ISO 14229-1 规范，根据子功能分别解析：
+
+| 子功能 | 解析方法 | 解析内容 |
+|--------|----------|----------|
+| 0x01 | `ParseNumberOfDtc` | DTC 数量 + DTC 格式(ISO14229/ISO14230/J1939) + 可用掩码 |
+| 0x02 | `ParseDtcList(true)` | DTC 列表(3B DTC码 + 1B 状态) + 可用掩码 |
+| 0x0A | `ParseDtcList(false)` | DTC 列表(无可用掩码) |
+| 0x03 | `ParseSnapshotIdentification` | DTC 码 + 快照记录数 + 记录编号列表 |
+| 0x04 | `ParseSnapshotRecord` | DTC 码 + 状态 + 快照数据长度 |
+| 0x06 | `ParseExtendedDataRecord` | DTC 码 + 状态 + 扩展数据长度 |
+
+DTC 状态位解码（`FormatDtcStatus`）：
+
+```
+Bit0: TestFailed             Bit4: NotCompletedSinceClear
+Bit1: TestFailedThisCycle     Bit5: FailedSinceClear
+Bit2: Pending                 Bit6: NotCompletedThisCycle
+Bit3: Confirmed               Bit7: WarningRequested
+```
+
+同时修复 `BuildRequest`：0x0A (reportSupportedDTCs) 无需状态掩码，请求格式为 `19 0A`。
+
+### 13.5 P2 修复：0x2F InputOutputControlHandler 响应解析增强
+
+**文件**：`Services/InputOutputControlHandler.cs`
+
+**问题**：原代码只返回 `"输入输出控制执行成功"`，未解析控制参数和控制状态。
+
+**修复**：按 ISO 14229-1 响应格式 `6F [DID] [controlParameter] [controlState...]` 解析：
+
+| 控制参数 | 代码 | 说明 |
+|----------|------|------|
+| 0x00 | returnControlToECU | 归还控制权给 ECU |
+| 0x01 | resetToDefault | 重置为默认值 |
+| 0x02 | freezeCurrentState | 冻结当前状态 |
+| 0x03 | shortTermAdjustment | 短期调整 |
+
+解析结果示例：
+```
+DID: 0x0100 | 控制参数: 短期调整 (ShortTermAdjustment) | 控制状态: 0A 0B 0C
+```
+
+### 13.6 P2 修复：ISO-TP FC 帧超时重试机制
+
+**文件**：`Core/UdsTransportLayer.cs` `SendMultiFrameAsync`
+
+**问题**：多帧传输中 FC 等待超时后直接抛异常失败，无重试。
+
+**修复原理**：
+
+```
+Tester                    ECU
+  │                        │
+  │── FF (首帧) ──────────→│  ← 第1次发送
+  │   等待 N_Bs=75ms...   │  (FC 丢失/ECU 繁忙)
+  │                        │
+  │── FF (重发首帧) ──────→│  ← 第2次发送 (RetryDelayMs 后)
+  │←── FC (流控帧) ────────│  ← ECU 响应
+  │── CF CF CF ... ───────→│  ← 按 FC 参数发送连续帧
+```
+
+**为什么重发 FF 而非延长等待？**
+1. ISO 15765-2 规定 ECU 收到新 FF 时应中止当前接收并重新开始，重发安全
+2. 每次等待仍遵守 N_Bs 超时，不违反协议规范
+3. 覆盖常见故障：CAN 总线瞬时干扰导致 FF 丢失、ECU 繁忙未及时响应
+
+**两处重试点**：
+
+| 位置 | 场景 | 策略 | 最大重试 |
+|------|------|------|----------|
+| 首次 FC 等待 | FF 发送后等 ECU 回 FC | **重发 FF** + 重新等待 | MaxRetries=2 |
+| 后续 FC 等待 | 块间 CF 发送完毕等下一块 FC | 重新等待（不重发 CF） | MaxRetries=2 |
+
+**重试参数**：
+
+| 参数 | 值 | 说明 |
+|------|----|----|
+| `N_BsMs` | 75ms | 单次 FC 等待超时 |
+| `MaxRetries` | 2 | 最大重试次数 |
+| `RetryDelayMs` | 50ms | 重试间隔 |
+
+总最大等待时间：`(2+1) × (75+50) = 375ms`（原代码仅 75ms 后即失败）
+
+### 13.7 P2 修复：代码质量改进
+
+**文件**：`Core/UdsProtocolStack.cs`
+
+| # | 问题 | 修复 |
+|---|------|------|
+| G8 | `OnStackError` 用 `error.Exception!` 强制解引用 | 加 null 检查，分别走有异常/无异常的日志路径 |
+| G9 | `UpdateStackAddressesIfOpen` catch 只用 `ex.Message` 丢堆栈 | 改为 `_log.Error(ex, "...")` 保留完整堆栈 |
+| G19 | `SubscribeToEvents` 中 `if (_udsStack == null) return;` 死代码 | 移除（构造函数已保证非空） |
+
+### 13.8 SuppressPositiveResponse 全链路合规性验证
+
+#### Handler 层（全部正确）
+
+| SID | 服务 | 有 SubFunction | SPR 处理 | 状态 |
+|-----|------|----------------|----------|------|
+| 0x10 | 诊断会话控制 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+| 0x11 | ECU 复位 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+| 0x14 | 清除诊断信息 | ✗ | 不应用 SPR | ✅ |
+| 0x19 | 读取 DTC 信息 | ✓ | `subFn \|= 0x80` | ✅ |
+| 0x22 | 按标识符读数据 | ✗ | 不应用 SPR | ✅ |
+| 0x23 | 按地址读内存 | ✗ | 不应用 SPR | ✅ |
+| 0x27 | 安全访问 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+| 0x28 | 通讯控制 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+| 0x2E | 按标识符写数据 | ✗ | 不应用 SPR | ✅ |
+| 0x2F | IO 控制 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+| 0x31 | 路试控制 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+| 0x3E | 测试仪在线 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+| 0x85 | DTC 设置控制 | ✓ | `SubFunctionId \| 0x80` | ✅ |
+
+#### 协议栈层（已修复）
+
+| 问题 | 严重度 | 修复状态 |
+|------|--------|----------|
+| SPR=true 时仍调 SendAndWaitAsync | P0 | **已修复**：SPR 分支使用 SendFramesWithoutWaitAsync |
+| 0x27 RequestSeed 可能被误设 SPR | P1 | **已修复**：排除奇数子功能 |
+| 用户无法手动控制 SPR | P2 | 待实现：ViewModel 暴露 SPR 选项 |

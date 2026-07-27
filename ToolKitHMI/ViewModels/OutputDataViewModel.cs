@@ -56,9 +56,7 @@ namespace ToolKitHMI.ViewModels
         private void LogInfo(string message) => _log.Info(message);
         [Conditional("ENABLE_LOG_OUTPUTDATA")]
         private void LogWarn(string message) => _log.Warn(message);
-        [Conditional("ENABLE_LOG_OUTPUTDATA")]
         private void LogError(string message) => _log.Error(message);
-        [Conditional("ENABLE_LOG_OUTPUTDATA")]
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>CanId → 信号解析映射表（监控帧）</summary>
@@ -155,6 +153,8 @@ namespace ToolKitHMI.ViewModels
                     .ThenBy(s => s.MonitorBitOffset)
                     .ToList();
 
+                // 使用独立计数器，跳过无效信号后保持与 Cards 集合索引对齐
+                int cardIndex = 0;
                 for (int i = 0; i < sorted.Count; i++)
                 {
                     var sig = sorted[i];
@@ -174,7 +174,7 @@ namespace ToolKitHMI.ViewModels
 
                     _signalMap[canId].Add(new SignalParseInfo
                     {
-                        CardIndex = i,
+                        CardIndex = cardIndex,
                         ByteIdx = sig.MonitorByteIdx,
                         BitOffset = sig.MonitorBitOffset,
                     });
@@ -204,6 +204,7 @@ namespace ToolKitHMI.ViewModels
                         TestDataLen = testDataLen,
                         IsCanFdFrame = testIsFd,
                     });
+                    cardIndex++;
                 }
 
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
@@ -495,7 +496,21 @@ namespace ToolKitHMI.ViewModels
         /// <summary>为每个 TestCanId 发送一帧全 0 数据，清空 ECU 输出状态</summary>
         private async Task SendClearFramesAsync(int channel)
         {
-            foreach (var kv in _testFrameMap!)
+            // M-8/M-23 修复：对 _testFrameMap 做快照，防止迭代中配置重新加载导致集合修改异常
+            List<KeyValuePair<int, (uint CanId, bool IsCanFd, int DataLength)>> snapshot;
+            try
+            {
+                snapshot = _testFrameMap?.ToList() ?? new();
+            }
+            catch (Exception ex)
+            {
+                LogError($"[{nameof(OutputDataViewModel)}] SendClearFramesAsync 快照失败: {ex.Message}");
+                return;
+            }
+
+            if (snapshot.Count == 0) return;
+
+            foreach (var kv in snapshot)
             {
                 var (canId, isCanFd, dataLen) = kv.Value;
                 if (dataLen <= 0) dataLen = 64;
@@ -528,8 +543,8 @@ namespace ToolKitHMI.ViewModels
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
-        /// <summary>IRegionMemberLifetime：持久化页面，保持数据采集持续运行</summary>
-        public bool KeepAlive => true;
+        /// <summary>IRegionMemberLifetime：非持久化页面，保持数据采集持续运行</summary>
+        public bool KeepAlive => false;
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
