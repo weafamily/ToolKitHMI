@@ -19,16 +19,16 @@ namespace ToolKitHMI.Services.Can.Hardware
     /// 修复 P1：
     ///   1) 实现 ICanTransmitter 接口并构造时注入到 Normal/FD Strategy，编译期保证；
     ///   2) _disposed 改 Volatile.Write / Interlocked.Exchange 内存可见性；
-    ///   3) _connectedChannels 改为 ConcurrentBag&lt;int&gt;（值恒为 true，纯存在性检查）。
+    ///   3) _connectedChannels 改为 ConcurrentDictionary<int, bool>，O(1) 查找和删除。
     /// 修复 P2-7 增强：注入 ILogService 并转发给内部 CanMessageSubject，让硬件层观察者异常走统一日志。
     /// </summary>
     public abstract class HardwareServiceBase : ICanService, ICanTransmitter
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
-        private readonly ConcurrentBag<int> _connectedChannels = new();
+        private readonly ConcurrentDictionary<int, bool> _connectedChannels = new();
         protected readonly CanMessageSubject MessageSubject;
         protected readonly List<ITransmissionStrategy> Strategies = new();
-        private int _disposed; // 修复 P1：0=未释放 1=已释放，使用 Interlocked 操作
+        private int _disposed;
 
         public abstract CanHardwareType HardwareType { get; }
         public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
@@ -58,7 +58,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         // 增加 P1 修复：二次校验通道仍处于连接状态（TOCTOU 防护）。
         Task<TransmitResult> ICanTransmitter.TransmitAsync(int channel, CanMessage message, CancellationToken ct)
         {
-            if (!_connectedChannels.Contains(channel))
+            if (!_connectedChannels.ContainsKey(channel))
                 return Task.FromResult(TransmitResult.Fail($"通道 {channel} 未连接"));
             return OnTransmitAsync(channel, message, ct);
         }
@@ -71,18 +71,17 @@ namespace ToolKitHMI.Services.Can.Hardware
             await _connectLock.WaitAsync(ct);
             try
             {
-                if (_connectedChannels.Contains(config.ChannelNumber))
+                if (_connectedChannels.ContainsKey(config.ChannelNumber))
                 {
                     if (await IsChannelConnected(config.ChannelNumber))
                         return true;
-                    // 已不在硬件端，清掉再重连
                     TryRemoveChannel(config.ChannelNumber);
                 }
 
                 var result = await ConnectHardwareAsync(config, ct);
                 if (result)
                 {
-                    _connectedChannels.Add(config.ChannelNumber);
+                    _connectedChannels.TryAdd(config.ChannelNumber, true);
                     MessageSubject.NotifyChannelStatus(this,
                         new ChannelStatusInfo(config.ChannelNumber, ChannelConnectionState.Connected));
                 }
@@ -120,7 +119,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             ThrowIfDisposed();
             if (message == null) throw new ArgumentNullException(nameof(message));
-            if (!_connectedChannels.Contains(message.Channel))
+            if (!_connectedChannels.ContainsKey(message.Channel))
                 throw new CanServiceException($"通道 {message.Channel} 未连接");
 
             // 策略选择：根据消息类型自动匹配合适的发送策略
@@ -152,30 +151,13 @@ namespace ToolKitHMI.Services.Can.Hardware
 
         public int GetConnectedChannel()
         {
-            // 修复 P1：ConcurrentBag 是 snapshot，可能返回已断开的通道号。
-            // 实际可用的判定应交给硬件 API IsChannelConnected；这里取最小号。
-            // 若有连接则一定有通道，但调用方需自行验证（与 P1 设计一致）。
-            return _connectedChannels.FirstOrDefault(-1);
+            return _connectedChannels.Keys.FirstOrDefault(-1);
         }
 
-        /// <summary>从 ConcurrentBag 移除一个通道（无 API，需 ToArray 重建）。</summary>
+        /// <summary>从 ConcurrentDictionary 移除一个通道（O(1) 操作）。</summary>
         private void TryRemoveChannel(int channel)
         {
-            // ConcurrentBag 没有 TryRemove，遍历后重建。
-            // 通道数量通常很小（&lt;16），开销可接受。
-            var items = _connectedChannels.ToArray();
-            for (int i = 0; i < items.Length; i++)
-            {
-                if (items[i] == channel)
-                {
-                    // 标记为已删除：ConcurrentBag 不能删除单元素，只能清空再 Add 其它。
-                    // 这里用 snapshot + 替换的简单实现：
-                    while (_connectedChannels.TryTake(out _)) { } // 清空
-                    foreach (var c in items)
-                        if (c != channel) _connectedChannels.Add(c);
-                    return;
-                }
-            }
+            _connectedChannels.TryRemove(channel, out _);
         }
 
         /// <summary>
@@ -239,7 +221,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _connectLock.Dispose();
             MessageSubject.Dispose();
-            // ConcurrentBag 不需显式清空
+            _connectedChannels.Clear();
         }
     }
 }

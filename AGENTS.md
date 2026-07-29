@@ -1,0 +1,492 @@
+# AGENTS.md — ToolKitHMI 代码规范与修复管控规则
+
+> **版本**: 1.0  
+> **适用范围**: 全项目代码编写、Bug 修复、Review  
+> **强制级别**: 🔴 强制遵守 / 🟡 建议遵守 / 🟢 参考建议
+
+---
+
+## 一、代码风格与命名规范
+
+### 1.1 通用命名规则 🔴
+
+| 元素 | 规则 | 示例 |
+|------|------|------|
+| 类名 | PascalCase，名词 | `CanServiceManager`, `UdsProtocolStack` |
+| 接口 | I 前缀 + PascalCase | `ICanService`, `IUdsProtocolStack` |
+| 私有字段 | _camelCase | `_currentService`, `_executionLock` |
+| 常量 | PascalCase | `MaxPendingRetries`, `MaxQueueSize` |
+| 静态只读 | PascalCase | `s_ticksToUs` |
+| 方法 | PascalCase，动词开头 | `ConnectChannelAsync`, `ChangeSessionAsync` |
+| 属性 | PascalCase | `IsAvailable`, `SessionInfo` |
+| 事件 | PascalCase | `DiagnosticEvent`, `SessionChanged` |
+| 枚举类型 | PascalCase | `CanHardwareType`, `SessionType` |
+| 枚举值 | PascalCase | `KvaserCanService`, `TOSUN` |
+| 布尔属性 | is/has/can 前缀 | `IsConnected`, `HasError` |
+| 异步方法 | Async 后缀 | `SendAsync`, `OpenAsync` |
+| 扩展方法 | PascalCase | `CreateMessageObserver`, `Attach` |
+
+### 1.2 代码格式 🔴
+
+- 缩进：4 空格，不使用 Tab
+- 换行：CRLF (Windows 默认)
+- 大括号：Allman 风格（`{` 独占一行）
+- 空行：逻辑块之间 1 空行，方法之间 2 空行
+- 行宽：建议不超过 120 字符
+- 注释：XML 文档注释用于公共 API，`//` 用于行内说明
+
+### 1.3 文件组织 🔴
+
+- 一个文件一个类（接口可放在同命名空间的独立文件）
+- 文件名与类名一致：`CanServiceManager.cs` → `CanServiceManager`
+- 嵌套类型使用嵌套文件（如 `CanServiceManager.SendEntry` 结构体放在主文件内）
+- 默认命名空间：`ToolKitHMI.{子目录名}`
+
+---
+
+## 二、架构分层规则
+
+### 2.1 分层依赖方向 🔴
+
+```
+View (XAML)  →  ViewModel  →  Service 接口  →  Service 实现
+                                        ↑
+                                   DI 容器注入
+```
+
+**严格禁止**：
+- ❌ View 直接引用 Service
+- ❌ ViewModel 直接引用硬件 DLL (Kvaser/TSMaster)
+- ❌ 低层 Service 反向依赖高层 ViewModel
+- ❌ 跨层直接实例化（必须通过 DI 容器获取）
+
+### 2.2 接口抽象规则 🔴
+
+- 所有 Service 必须定义对应接口，接口放在 `Abstractions/` 目录
+- 接口命名以 `I` 前缀开头
+- 接口方法不超过 8 个，超过则拆分为多个职责单一的接口
+- 接口方法必须 XML 文档注释
+
+### 2.3 DI 注册规则 🔴
+
+在 `App.xaml.cs.RegisterTypes` 中统一注册，遵循以下模式：
+
+```csharp
+// ✅ 正确：接口 + 实现配对注册
+containerRegistry.RegisterSingleton<ILogService, LogService>();
+
+// ✅ 正确：工厂委托注册
+containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
+    var factory = new CanServiceFactory(sp);
+    factory.Register<TosunCanService>(CanHardwareType.TOSUN);
+    return factory;
+});
+
+// ❌ 禁止：View 直接注册为 Singleton
+// ❌ 禁止：在 Service 内部手动 new 另一个 Service
+```
+
+### 2.4 ViewModel 规范 🔴
+
+- 必须继承 `BindableBase`
+- 必须实现 `INavigationAware`（导航事件）
+- 必须实现 `IDestructible`（资源清理兜底）
+- 必须实现 `IRegionMemberLifetime`（持久化控制）
+- ViewModel 构造函数参数必须非空检查：
+  ```csharp
+  public CanToolViewModel(ILogService log, ICanServiceManager canManager)
+  {
+      _log = log ?? throw new ArgumentNullException(nameof(log));
+      _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
+  }
+  ```
+- **禁止** 构造函数中有复杂业务逻辑（只做字段赋值、命令初始化、观察者注册）
+- **禁止** 构造函数中调用硬件操作方法（如连接 CAN、发送报文）
+
+### 2.5 持久化判定规则 🔴
+
+| 页面类型 | KeepAlive | 生命周期 | 资源清理 |
+|----------|-----------|----------|----------|
+| 运行时持续任务（CAN、UDS） | `true` | 应用生命周期 | `Destroy` + `OnExit` |
+| 数据采集/工具页 | `false` | 导航期间 | `OnNavigatedFrom` + `Destroy` |
+
+---
+
+## 三、线程安全规则
+
+### 3.1 同步原语使用规范 🔴
+
+| 场景 | 推荐方案 | 禁止方案 |
+|------|----------|----------|
+| 单资源互斥 | `SemaphoreSlim(1,1)` | `lock`（异步场景） |
+| 多资源并发限流 | `SemaphoreSlim(n,n)` | `Task.WhenAll` 无限制并发 |
+| 读写分离 | `ReaderWriterLockSlim` | `lock` 单一锁 |
+| 有界消息队列 | `Channel<T>` | `BlockingCollection<T>` |
+| 原子状态切换 | `Interlocked.Exchange` | `lock` 包裹单一变量 |
+| 取消操作传播 | `CancellationTokenSource` 级联 | 手动 bool 标志 |
+| 长任务异常观察 | `ContinueWith(OnlyOnFaulted)` | fire-and-forget 无观察 |
+
+### 3.2 锁使用红线 🔴
+
+- ❌ **禁止嵌套锁**（可能导致 A→B 等待，B→A 等待的死锁）
+- ❌ **禁止在持有锁时调用外部方法**（可能导致重入死锁）
+- ❌ **禁止在持有锁时 await**（除非使用 `SemaphoreSlim` 的 `WaitAsync`）
+- ❌ **禁止同一资源使用两种不同的锁**（同一时刻只能有一个锁保护点）
+- ✅ 必须在锁注释中说明锁的保护范围和获取顺序
+
+### 3.3 UI 线程规则 🔴
+
+- 所有 UI 属性变更 (`PropertyChanged`) 必须在 UI 线程执行
+- 后台线程更新 UI：`Application.Current.Dispatcher.InvokeAsync(...)`
+- **禁止** 在 ViewModel 构造函数中启动长耗时后台任务
+- **禁止** 在按钮/命令回调中直接执行同步 IO 操作
+- 批量更新使用 `DispatcherTimer` + `BatchObservableCollection` 减少 UI 渲染压力
+
+### 3.4 异步编码规范 🔴
+
+- 所有涉及硬件/网络/IO 的方法必须为 `async Task`
+- 必须传递 `CancellationToken` 参数（默认 `CancellationToken default`）
+- 使用 `Task.Run` 时必须提供取消令牌：
+  ```csharp
+  await Task.Run(() => DoWork(), cancellationToken);
+  ```
+- `OperationCanceledException` 必须向上传播，不能吞没
+- 异步方法命名以 `Async` 结尾，调用方使用 `await`
+
+### 3.5 具体场景防护清单 🔴
+
+**CAN 服务**：
+- [ ] 硬件切换 + 通道连接使用 `_switchLock` 串行化
+- [ ] 发送队列容量上限检查
+- [ ] 发送速率限流
+- [ ] 观察者注册/注销异常隔离
+- [ ] 释放顺序：CTS 取消 → Channel 关闭 → 等待消费线程 → 逐个 Dispose
+
+**UDS 协议栈**：
+- [ ] `_executionLock` 保证单请求串行化
+- [ ] 会话切换递归调用时先释放锁再重取
+- [ ] NRC 0x78 重试次数上限
+- [ ] TesterPresent 独立 CTS + 级联取消
+- [ ] 资源释放时先停止 TesterPresent 再关闭传输层
+
+---
+
+## 四、资源管理规则
+
+### 4.1 IDisposable 实现规范 🔴
+
+```csharp
+public sealed class MyService : IDisposable
+{
+    private int _disposed; // 0=未释放, 1=已释放
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+        // 释放顺序：先取消/停止后台任务，再关闭通道，最后释放 IDisposable 字段
+        try { _backgroundCts?.Cancel(); } catch { }
+        _channelWriter?.TryComplete();
+        // 带超时等待
+        try { _backgroundTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
+        _cts?.Dispose();
+        _semaphore?.Dispose();
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            throw new ObjectDisposedException(nameof(MyService));
+    }
+}
+```
+
+**规则要点**：
+- 🔴 `_disposed` 使用 `Interlocked.Exchange` 保证原子性
+- 🔴 释放操作顺序：先取消 CTS → 关闭通道/写入器 → 等待后台线程退出 → 逐个 Dispose 子资源
+- 🔴 每个公共方法入口必须调用 `ThrowIfDisposed()`
+- 🔴 Dispose 方法必须幂等（多次调用安全）
+- 🔴 Dispose 中的异常不能向外传播
+
+### 4.2 ViewModel 资源清理规则 🔴
+
+**三重清理保障**：
+
+| 阶段 | 方法 | 清理内容 |
+|------|------|----------|
+| 导航离开 | `OnNavigatedFrom()` | 取消观察者订阅、停止定时器、清空数据 |
+| 对象销毁 | `Destroy()` (IDestructible) | 兜底释放 CTS、Timer、Task |
+| 应用退出 | `App.OnExit()` | 遍历所有 Region 中 ViewModel 调用 Destroy |
+
+**禁止事项**：
+- ❌ 禁止只在构造函数注册观察者而不提供对应的注销
+- ❌ 禁止创建 `Timer`/`PeriodicTimer` 而不在 Dispose 中释放
+- ❌ 禁止启动 `Task.Run` 而不保存引用以便取消
+
+### 4.3 硬件资源管理 🔴
+
+- CAN 硬件通道必须成对 `ConnectAsync` / `DisconnectAsync`
+- 切换硬件前必须断开所有已连接通道
+- 驱动 DLL 加载失败时必须降级处理（置空 + 日志 + IsAvailable=false）
+- **禁止** 手动 `new` Kvaser/TSMaster Service（必须通过工厂获取）
+
+---
+
+## 五、异常处理规则
+
+### 5.1 分层异常处理策略 🔴
+
+```
+┌─────────────────────────────────────────────────┐
+│ 第 0 层：ViewModel 命令层                        │
+│   → 用户操作异常：提示 + 日志                    │
+├─────────────────────────────────────────────────┤
+│ 第 1 层：Service 业务层                          │
+│   → 业务异常：转换为结果对象 (UdsServiceResult)  │
+├─────────────────────────────────────────────────┤
+│ 第 2 层：硬件/IO 层                              │
+│   → 硬件异常：记录 + 向上传播                    │
+├─────────────────────────────────────────────────┤
+│ 第 3 层：全局防线                                │
+│   → 致命异常：让进程崩溃                         │
+│   → 普通异常：弹窗 + 日志                        │
+└─────────────────────────────────────────────────┘
+```
+
+### 5.2 异常处理红线 🔴
+
+- ❌ **禁止裸 catch** (`catch { }`) — 必须指定异常类型或记录日志
+- ❌ **禁止吞没致命异常** — StackOverflowException / OutOfMemoryException 等必须向上传播
+- ❌ **禁止 catch 后不做任何处理** — 至少记录 Debug 日志
+- ❌ **禁止在 finally 中抛出异常**
+- ✅ UDS 服务异常必须转换为 `UdsServiceResult`（Success=false + 错误信息）
+- ✅ CAN 操作异常返回 `false` + 日志（不抛出）
+- ✅ 硬件初始化异常被捕获后，服务置 `null` 并记录 Error 日志
+
+### 5.3 全局异常分级处理 🔴
+
+**致命异常**（不吞掉，让进程崩溃）：
+- `StackOverflowException`
+- `OutOfMemoryException`
+- `AccessViolationException`
+- `ThreadAbortException`
+- `SEHException`（本机代码严重错误）
+
+**普通异常**（吞掉 + 弹窗通知）：
+- 业务逻辑异常
+- 硬件通信超时
+- 用户操作非法输入
+
+### 5.4 日志异常处理 🔴
+
+```csharp
+// ✅ 正确：日志调用自带 try-catch，日志失败不影响主流程
+try { _log.Error(ex, "操作失败"); } catch { }
+
+// ❌ 禁止：日志失败导致主流程崩溃
+_log.Error(ex, "操作失败"); // 如果 _log 为 null 会 NullReferenceException
+```
+
+---
+
+## 六、日志规范
+
+### 6.1 日志级别使用 🔴
+
+| 级别 | 用途 | 示例 |
+|------|------|------|
+| **Fatal** | 程序无法继续运行 | "发送循环异常退出"、"CAN 驱动加载失败导致不可用" |
+| **Error** | 当前操作失败，但程序可继续 | "通道连接失败"、"UDS 服务执行异常" |
+| **Warn** | 非预期但可恢复的情况 | "发送队列已满，丢弃最旧报文"、"切换硬件时旧服务为空" |
+| **Info** | 关键业务流程节点 | "硬件切换到 KVASER"、"UDS 会话切换到 Extended" |
+| **Debug** | 调试细节（条件编译控制） | "报文 ID=0x400 DLC=8 已入队" |
+
+### 6.2 条件编译日志 🔴
+
+每个 ViewModel/Service 对应一个条件编译符号：
+
+```xml
+<!-- .csproj DefineConstants -->
+<DefineConstants>
+    ENABLE_LOG_CANTOOL;ENABLE_LOG_UDSTOOL;ENABLE_LOG_INPUTDATA;
+    ENABLE_LOG_OUTPUTDATA;ENABLE_LOG_ANALOGDATA;ENABLE_LOG_SETTINGS;
+    ENABLE_LOG_HWACODEGEN;ENABLE_LOG_EXCELPARSER;ENABLE_LOG_SIDEBAR
+</DefineConstants>
+```
+
+```csharp
+[Conditional("ENABLE_LOG_CANTOOL")]
+private void LogDebug(string message) => _log.Debug(message);
+```
+
+### 6.3 日志内容规范 🟡
+
+- 日志消息必须包含上下文信息：
+  - 操作对象 (硬件类型、通道号、CAN ID)
+  - 操作结果 (成功/失败、耗时)
+  - 错误信息 (异常消息、错误码)
+- Fatal/Error 级别日志必须包含完整堆栈信息
+- 使用 `CallerMemberName` / `CallerFilePath` / `CallerLineNumber` 自动记录调用位置
+- **禁止** 日志中包含敏感数据（密码、密钥、完整配置内容）
+
+---
+
+## 七、CAN 协议规则
+
+### 7.1 硬件切换规范 🔴
+
+- 切换前必须断开所有已连接通道
+- 切换必须通过 `CanServiceManager.SwitchHardwareAsync`（使用 `_switchLock` 串行化）
+- **禁止** 绕过 Manager 直接操作硬件 Service
+- 切换完成后必须重新注册观察者转发
+
+### 7.2 报文发送规范 🔴
+
+- 所有发送必须通过 `CanServiceManager.SendAsync`（经过队列 + 流控）
+- **禁止** 直接调用硬件 Service 的 `TransmitAsync`
+- 报文入队后返回 `true` 不等同于硬件发送成功
+- 队列满时 `DropOldest`，Warning 日志记录丢弃事件
+
+### 7.3 观察者模式规范 🔴
+
+- 观察者只能注册到 `CanServiceManager.MessageSubject`（Manager 层）
+- **禁止** 直接注册到硬件层 `MessageSubject`（会导致双重通知）
+- 观察者 ID 必须唯一且可追踪
+- 观察者异常必须隔离（不影响其他观察者）
+
+---
+
+## 八、UDS 协议规则
+
+### 8.1 诊断服务执行规范 🔴
+
+- 所有 UDS 请求必须通过 `UdsProtocolStack.ExecuteAsync` 执行
+- **禁止** 绕过协议栈直接构造 ISO-TP 帧发送
+- 并发请求通过 `_executionLock` 串行化
+- 会话切换自动处理（Phase 2 自动切换到所需会话）
+
+### 8.2 安全访问规范 🔴
+
+- 安全访问必须使用 `RequestSecurityAccessAsync`（自动请求种子→计算密钥→发送密钥）
+- 安全算法选择由 OEM 类型决定
+- 收到全 0 种子视为 ECU 已解锁，跳过密钥验证
+- 安全访问失败后必须调用 `_sessionState.LockSecurity()`
+
+### 8.3 TesterPresent 规范 🔴
+
+- TesterPresent 使用功能寻址 (0x7DF) + SuppressPositiveResponse
+- **禁止** TesterPresent 与诊断请求共用物理寻址 CAN ID
+- TesterPresent 必须通过 `StartTesterPresentAsync` / `StopTesterPresentAsync` 管理
+- 关闭协议栈前必须先停止 TesterPresent
+
+### 8.4 ISO-TP 传输规范 🔴
+
+- 单帧（SF）≤ 7 字节净荷（经典 CAN）或 ≤ 62 字节净荷（CAN FD）
+- 多帧（FF+CF）> 7 字节（经典 CAN）或 > 62 字节（CAN FD）
+- 流控帧（FC）必须正确设置 BS/STmin 参数
+- **禁止** 手动构建 ISO-TP 帧（由 `UdsTransportLayer` 自动处理）
+
+---
+
+## 九、性能与资源规则
+
+### 9.1 内存管理 🔴
+
+- CAN 报文消息队列上限 10000 条（ViewModel 层）
+- 发送队列上限 1000 条（Manager 层）
+- Excel 解析文件上限 10 MB
+- 大对象（>100KB）使用后必须释放引用
+- **禁止** 在高频回调中创建新对象（使用对象池或预分配）
+
+### 9.2 CPU 使用 🔴
+
+- 定时器周期不低于 100ms
+- 批量刷新使用 `DispatcherTimer` 合并更新
+- 日志格式化在日志级别启用时才执行（避免无效字符串拼接）
+- 使用 `Stopwatch` 而非 `DateTime.Now` 测量耗时
+
+### 9.3 WPF 性能 🔴
+
+- 使用 `VirtualizingWrapPanel` 处理大量数据
+- `ObservableCollection` 批量更新使用 `BatchObservableCollection`
+- 避免在 `ItemTemplate` 中使用复杂转换器
+- 使用 `OneWay` 绑定替代 `TwoWay`（默认双向绑定开销更大）
+
+---
+
+## 十、代码审查检查清单
+
+### 10.1 Bug 修复检查项 🔴
+
+- [ ] 是否有回归测试覆盖修改点
+- [ ] 是否检查了并发场景下的线程安全
+- [ ] 是否有内存泄漏风险（新增的订阅是否有对应取消）
+- [ ] 是否在异常路径上也能正确释放资源
+- [ ] 是否影响其他模块的功能
+- [ ] 是否需要更新相关文档
+- [ ] 日志级别是否合理（Fatal 不滥用，Debug 不过度）
+
+### 10.2 新增代码检查项 🔴
+
+- [ ] 是否遵循命名规范
+- [ ] 是否通过 DI 获取依赖（而非手动 new）
+- [ ] 是否实现了 IDisposable（持有 IDisposable 字段时）
+- [ ] 是否有 XML 文档注释
+- [ ] 是否有单元测试覆盖
+- [ ] 是否使用了 async/await + CancellationToken
+- [ ] 是否在 UI 线程操作中正确使用 Dispatcher
+
+### 10.3 高危操作检查项 🔴
+
+涉及以下操作时必须 Code Review：
+
+- [ ] 新增硬件驱动适配
+- [ ] 修改 DI 注册逻辑
+- [ ] 调整锁的获取顺序
+- [ ] 修改全局异常处理策略
+- [ ] 更改持久化页面的 KeepAlive 设置
+- [ ] 修改 ISO-TP 传输层逻辑
+- [ ] 调整安全算法实现
+
+### 10.4 Bug 修复全链路检查强制规则 🔴
+
+**适用范围**：所有 Bug 修复、Issue 处理、Hotfix 提交。
+
+#### 修复前检查（修改代码前必须执行）
+
+- [ ] **影响范围分析**：使用 Grep/Glob 等搜索工具，确认修改涉及的文件列表、方法签名变更、属性变更
+- [ ] **调用方全链路扫描**：搜索所有调用被修改方法的代码位置，评估兼容性影响
+- [ ] **并发场景评估**：评估修改是否影响多线程安全（锁竞争、竞态条件、死锁风险）
+- [ ] **接口变更兼容性**：若修改接口签名，必须提供向后兼容的重载或适配层
+- [ ] **数据库/配置迁移**：涉及配置文件结构变更时，提供迁移脚本和回滚方案
+
+#### 修复中检查（代码编写时必须执行）
+
+- [ ] **最小化变更原则**：仅修改与 Bug 直接相关的代码，不做额外重构或优化
+- [ ] **异常处理完整性**：新增的 catch 块必须捕获具体异常类型，不使用裸 catch
+- [ ] **日志同步更新**：修改业务逻辑时同步更新对应的日志输出（级别、上下文信息）
+- [ ] **资源清理对称性**：新增的 IDisposable 对象必须在对应的 Dispose/finally 中释放
+
+#### 修复后检查（提交代码前必须执行）
+
+- [ ] **编译通过验证**：执行 `dotnet build` 确保无编译错误和警告
+- [ ] **引用链完整性**：再次检查被修改方法的所有调用方，确保无遗漏的适配代码
+- [ ] **回归测试覆盖**：执行现有测试套件，确保修复未引入新的回归 Bug
+- [ ] **手工验证场景**：覆盖正常流程、异常流程、边界条件三类场景
+- [ ] **Code Review 记录**：在 Pull Request 中附上全链路分析摘要和验证结论
+
+---
+
+## 附录：已识别的历史 Bug 模式
+
+| Bug 类别 | 根因 | 防护规则 |
+|----------|------|----------|
+| CAN 消息队列溢出 | 高频报文无上限 | 有界 Channel + DropOldest + 监控日志 |
+| UDS 自死锁 | 会话切换递归调用 | Phase 2 释放锁 + lockHeld 标志 |
+| 观察者内存泄漏 | OnNavigatedFrom 未取消订阅 | OnNavigatedFrom + Destroy 双重清理 |
+| 发送循环永久阻塞 | Dispose 等待顺序错误 | CTS 先 Cancel → 带超时等待 → 逐个 Dispose |
+| NLog 初始化失败 | 配置加载异常 | Fallback 文件日志 + null 条件运算符 |
+| 硬件切换竞态 | Switch/Connect 无串行化 | _switchLock 统一串行化 |
+| TesterPresent 与诊断竞争 | 共用物理寻址 | 功能寻址 + SuppressPositiveResponse |
+| UI 冻结 | 同步 IO 阻塞 UI 线程 | 全异步 + Dispatcher 封送 |
+| 致命异常被吞没 | 全局异常处理一刀切 | IsFatalException 分级判断 |

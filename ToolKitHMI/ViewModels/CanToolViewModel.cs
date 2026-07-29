@@ -622,10 +622,14 @@ namespace ToolKitHMI.ViewModels
                     // 注册报文观察者
                     AttachMessageObserver();
 
-                    var connected = await _canManager.ConnectChannelAsync(config);
-                    if (!connected)
+                    var connectResult = await _canManager.ConnectChannelDetailedAsync(config);
+                    if (!connectResult.IsSuccess)
                     {
-                        LogError("[CAN] 连接失败: 通道被占用或不可用");
+                        LogError($"[CAN] 连接失败: {connectResult.ErrorMessage} (Code={connectResult.ErrorCode})");
+                        if (connectResult.Exception != null)
+                        {
+                            LogError($"[CAN] 连接异常堆栈: {connectResult.Exception}");
+                        }
                         DetachMessageObserver();
                         return;
                     }

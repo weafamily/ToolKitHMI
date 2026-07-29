@@ -32,6 +32,12 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// <summary>连接指定通道并自动启动接收监听</summary>
         Task<bool> ConnectChannelAsync(CanChannelConfig config, CancellationToken ct = default);
 
+        /// <summary>
+        /// 连接指定通道（详细版），返回结构化结果包含错误信息和错误码。
+        /// 推荐使用此方法替代 ConnectChannelAsync 以获取精确的失败原因。
+        /// </summary>
+        Task<CanOperationResult> ConnectChannelDetailedAsync(CanChannelConfig config, CancellationToken ct = default);
+
         /// <summary>断开指定通道</summary>
         Task DisconnectChannelAsync(int channel, CancellationToken ct = default);
 

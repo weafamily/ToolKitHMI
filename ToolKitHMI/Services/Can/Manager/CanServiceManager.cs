@@ -156,9 +156,19 @@ namespace ToolKitHMI.Services.Can.Manager
 
         /// <summary>
         /// 连接指定通道并启动接收监听。
-        /// 修复 P1：与 SwitchHardwareAsync 共用 _switchLock 串行化，避免 (Switch 切完) 与 (Connect 用旧服务) 竞态。
+        /// 内部委托给 ConnectChannelDetailedAsync 获取详细结果后转换为 bool。
         /// </summary>
         public async Task<bool> ConnectChannelAsync(CanChannelConfig config, CancellationToken ct = default)
+        {
+            var result = await ConnectChannelDetailedAsync(config, ct);
+            return result.IsSuccess;
+        }
+
+        /// <summary>
+        /// 连接指定通道并返回详细操作结果。
+        /// 内部在 _switchLock 保护下执行获取服务 → 连接 → 启动接收的原子操作。
+        /// </summary>
+        public async Task<CanOperationResult> ConnectChannelDetailedAsync(CanChannelConfig config, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
@@ -168,21 +178,35 @@ namespace ToolKitHMI.Services.Can.Manager
                 ct.ThrowIfCancellationRequested();
                 var svc = GetCurrentService(out _);
                 if (svc == null)
-                    throw new CanServiceException("当前硬件服务不可用（构造期初始化失败），请切换硬件类型后重试");
+                {
+                    var ex = new CanServiceException("当前硬件服务不可用（构造期初始化失败），请切换硬件类型后重试");
+                    _log?.Error(ex.Message);
+                    return CanOperationResult.Fail(ex.Message, ex);
+                }
                 var ok = await svc.ConnectAsync(config, ct);
-                if (ok) { await svc.StartReceiveAsync(config.ChannelNumber, ct); }
-                return ok;
+                if (!ok)
+                {
+                    var msg = $"通道连接失败: 通道 {config.ChannelNumber} 可能被占用或波特率 {config.Baudrate} 不支持";
+                    _log?.Error(msg);
+                    return CanOperationResult.Fail(msg);
+                }
+                await svc.StartReceiveAsync(config.ChannelNumber, ct);
+                return CanOperationResult.Success;
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException)
+            {
+                _log?.Warn($"[CAN] 通道连接已取消 (Ch={config.ChannelNumber})");
+                return CanOperationResult.Fail("操作已取消");
+            }
             catch (CanServiceException ex)
             {
-                _log?.Error($"[CAN] 通道连接失败: {ex.Message}");
-                return false;
+                _log?.Error($"[CAN] 通道连接失败 (Code={ex.ErrorCode}): {ex.Message}");
+                return CanOperationResult.Fail(ex.Message, ex, ex.ErrorCode);
             }
             catch (Exception ex)
             {
-                _log?.Error($"[CAN] 通道连接异常: {ex.Message}");
-                return false;
+                _log?.Error(ex, $"[CAN] 通道连接异常 (Ch={config.ChannelNumber}): {ex.Message}");
+                return CanOperationResult.Fail($"通道连接异常: {ex.Message}", ex);
             }
             finally { _switchLock.Release(); }
         }
@@ -420,9 +444,10 @@ namespace ToolKitHMI.Services.Can.Manager
             try
             {
                 var svc = GetCurrentService(out _);
-                if (svc == null)
+                if (svc == null || svc.IsDisposed)
                 {
-                    entry.Tcs.TrySetException(new InvalidOperationException("CAN 服务不可用"));
+                    entry.Tcs.TrySetException(new InvalidOperationException(
+                        svc == null ? "CAN 服务不可用" : "CAN 服务已释放，请重新初始化"));
                     return;
                 }
                 var result = await svc.TransmitAsync(entry.Message, _sendLoopCts.Token);
