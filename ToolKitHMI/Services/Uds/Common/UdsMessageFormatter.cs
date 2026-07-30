@@ -1,0 +1,174 @@
+using System;
+using System.Globalization;
+using System.Text;
+
+namespace ToolKitHMI.Services.Uds.Common
+{
+    /// <summary>
+    /// UDS 报文格式化与解析的纯函数集合。
+    /// 提取自 <see cref="ToolKitHMI.ViewModels.UdsToolViewModel"/>,便于单元测试覆盖。
+    /// 所有方法均为静态、无副作用、线程安全。
+    /// </summary>
+    public static class UdsMessageFormatter
+    {
+        /// <summary>
+        /// 将日志显示的 HEX 字符串(含空格、换行)解析为字节数组。
+        /// 空字符串、null、含非法字符均返回空数组(防御性,与原 HexDisplayToBytes 行为一致)。
+        /// </summary>
+        public static byte[] HexDisplayToBytes(string? hexDisplay)
+        {
+            if (string.IsNullOrWhiteSpace(hexDisplay)) return Array.Empty<byte>();
+            var cleaned = hexDisplay.Replace('\n', ' ').Replace('\r', ' ');
+            var parts = cleaned.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var bytes = new byte[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!byte.TryParse(parts[i], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
+                    return Array.Empty<byte>();
+            }
+            return bytes;
+        }
+
+        /// <summary>
+        /// 判断是否为有效的 UDS 服务 ID。
+        /// 正响应 SID 范围: 0x40-0x7F(含负响应 0x7F)。
+        /// 请求 SID 范围: 0x00-0x3F,返回 false。
+        /// </summary>
+        public static bool IsValidUdsSid(byte sid) => sid >= 0x40 && sid <= 0x7F;
+
+        /// <summary>
+        /// 剥离 ISO-TP PCI,提取 UDS 净荷数据(不含填充字节)。
+        /// 支持以下格式:
+        ///   - 经典 SF (PCI=0x01-0x07): 低 4 位 = 数据长度
+        ///   - CAN FD SF escape (PCI=[0x00, dataLen]): 声明长度不能大于实际可用字节数
+        ///   - 首帧 FF (PCI=[0x1X, 0xXX]): 日志可能只含首帧
+        ///   - 异常帧 fallback: 跳过 CAN FD SF escape,从第 3 字节提取有效数据(去除尾部 0xCC 填充)
+        /// </summary>
+        public static byte[] StripIsoTpPci(byte[]? rawFrame)
+        {
+            if (rawFrame == null || rawFrame.Length < 1) return Array.Empty<byte>();
+            byte pci = rawFrame[0];
+
+            // CAN FD SF escape: PCI = [0x00, dataLen]
+            if (pci == 0x00 && rawFrame.Length >= 3)
+            {
+                int dataLen = rawFrame[1];
+                int available = rawFrame.Length - 2;
+
+                if (dataLen <= available)
+                {
+                    var result = new byte[dataLen];
+                    Array.Copy(rawFrame, 2, result, 0, dataLen);
+                    return result;
+                }
+            }
+
+            // 经典 SF: PCI = 0x0L (低 4 位 = 数据长度)
+            if (pci >= 0x01 && pci <= 0x07)
+            {
+                int dataLen = pci & 0x0F;
+                int available = rawFrame.Length - 1;
+                int take = Math.Min(dataLen, available);
+                var result = new byte[take];
+                Array.Copy(rawFrame, 1, result, 0, take);
+                return result;
+            }
+
+            // FF (First Frame): PCI = [0x1X, 0xXX] — 日志可能只含首帧
+            if ((pci & 0xF0) == 0x10 && rawFrame.Length >= 2)
+            {
+                int totalLen = ((pci & 0x0F) << 8) | rawFrame[1];
+                int available = rawFrame.Length - 2;
+                int take = Math.Min(totalLen, available);
+                var result = new byte[take];
+                Array.Copy(rawFrame, 2, result, 0, take);
+                return result;
+            }
+
+            // Fallback: 当无法匹配任何标准格式时,尝试提取有效的 UDS 数据
+            // 异常帧示例: 00 12 67 01 CC CC CC CC CC
+            // - PCI=0x00,但声明长度远大于实际数据,跳过 CAN FD SF escape
+            // - 从第 3 字节开始提取有效数据(只去除尾部 0xCC 填充)
+            if (rawFrame.Length >= 3 && IsValidUdsSid(rawFrame[2]))
+            {
+                int startIndex = 2;
+                int endIndex = rawFrame.Length;
+
+                // 只去除尾部的 0xCC 填充(从末尾向前扫描)
+                while (endIndex > startIndex && rawFrame[endIndex - 1] == 0xCC)
+                {
+                    endIndex--;
+                }
+
+                if (endIndex > startIndex)
+                {
+                    int length = endIndex - startIndex;
+                    var result = new byte[length];
+                    Array.Copy(rawFrame, startIndex, result, 0, length);
+                    return result;
+                }
+            }
+
+            return Array.Empty<byte>();
+        }
+
+        /// <summary>
+        /// 根据请求 SID 返回正响应中 SID 之后的回显字节数(DID 或子功能)。
+        /// 响应格式: [ResponseSID] [echo...] [payload...]
+        /// </summary>
+        public static int GetResponseEchoLength(byte requestSid)
+        {
+            return requestSid switch
+            {
+                0x22 or 0x2E => 2,    // DID (2 字节)
+                0x2F => 3,             // DID (2B) + controlOption (1B)
+                0x31 => 3,             // subFunction (1B) + routineId (2B)
+                0x27 or 0x10 or 0x11 or 0x19 or 0x28 or 0x85 => 1, // subFunction
+                0x14 or 0x3E => 0,     // 无回显
+                0x23 => 1,             // addressAndLengthFormatIdentifier
+                _ => 1                 // 默认: subFunction
+            };
+        }
+
+        /// <summary>
+        /// 将字节数组转换为 ASCII 显示。
+        /// 可打印字符 (0x20-0x7E) 原样显示,不可打印字符用 '.' 替代。
+        /// </summary>
+        public static string BytesToAscii(byte[]? bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return string.Empty;
+            var sb = new StringBuilder(bytes.Length);
+            foreach (var b in bytes)
+                sb.Append(b >= 0x20 && b <= 0x7E ? (char)b : '.');
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 将字节数组转换为空格分隔的十六进制字符串。
+        /// 例: [0x12, 0x34, 0xFF] → "12 34 FF"
+        /// </summary>
+        public static string BytesToHex(byte[]? bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return string.Empty;
+            var sb = new StringBuilder(bytes.Length * 3);
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (i > 0) sb.Append(' ');
+                sb.Append(bytes[i].ToString("X2", CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 将十六进制字符串解析为 uint(用于 CAN ID 解析)。
+        /// 支持 "0x"/"0X" 前缀(大小写不敏感)、空格、空字符串、null。
+        /// 解析失败返回 0,与原 ParseHexToUInt 行为一致。
+        /// </summary>
+        public static uint ParseHexToUInt(string? hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return 0;
+            var clean = hex.Replace("0x", "").Replace("0X", "").Replace(" ", "");
+            return uint.TryParse(clean, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var val) ? val : 0;
+        }
+    }
+}

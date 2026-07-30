@@ -12,6 +12,7 @@ using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
 using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Interfaces;
 using ToolKitHMI.Tests.TestInfrastructure;
 using ToolKitHMI.ViewModels;
@@ -36,7 +37,7 @@ public class UdsToolViewModelTests
     private readonly Mock<IUdsProtocolStack> _udsStackMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
 
-    #region 纯函数测试
+    #region 纯函数测试(直接调用 UdsMessageFormatter,无需反射)
 
     #region HexDisplayToBytes
 
@@ -47,8 +48,7 @@ public class UdsToolViewModelTests
     [InlineData("12  34", new byte[] { 0x12, 0x34 })]  // 多空格
     public void HexDisplayToBytes_ValidInput_ReturnsBytes(string input, byte[] expected)
     {
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "HexDisplayToBytes", input);
-        result.Should().Equal(expected);
+        UdsMessageFormatter.HexDisplayToBytes(input).Should().Equal(expected);
     }
 
     [Theory]
@@ -57,23 +57,20 @@ public class UdsToolViewModelTests
     [InlineData("   ")]
     public void HexDisplayToBytes_EmptyInput_ReturnsEmptyArray(string? input)
     {
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "HexDisplayToBytes", input);
-        result.Should().BeEmpty();
+        UdsMessageFormatter.HexDisplayToBytes(input).Should().BeEmpty();
     }
 
     [Fact]
     public void HexDisplayToBytes_InvalidHex_ReturnsEmpty()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "HexDisplayToBytes", "12 ZZ 34");
-        result.Should().BeEmpty();
+        UdsMessageFormatter.HexDisplayToBytes("12 ZZ 34").Should().BeEmpty();
     }
 
     [Fact]
     public void HexDisplayToBytes_NewlineAsSeparator_ParsedCorrectly()
     {
         // 换行符应被当作分隔符处理
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "HexDisplayToBytes", "12\r\n34");
-        result.Should().Equal(new byte[] { 0x12, 0x34 });
+        UdsMessageFormatter.HexDisplayToBytes("12\r\n34").Should().Equal(new byte[] { 0x12, 0x34 });
     }
 
     #endregion
@@ -83,52 +80,48 @@ public class UdsToolViewModelTests
     [Fact]
     public void BytesToHex_NormalInput_ReturnsHexString()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<string>(VmType, "BytesToHex", new byte[] { 0x12, 0x34, 0xFF });
-        result.Should().Be("12 34 FF");
+        UdsMessageFormatter.BytesToHex(new byte[] { 0x12, 0x34, 0xFF }).Should().Be("12 34 FF");
     }
 
     [Fact]
     public void BytesToHex_EmptyInput_ReturnsEmpty()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<string>(VmType, "BytesToHex", Array.Empty<byte>());
-        result.Should().Be(string.Empty);
+        UdsMessageFormatter.BytesToHex(Array.Empty<byte>()).Should().Be(string.Empty);
     }
 
     [Fact]
     public void BytesToHex_NullInput_ReturnsEmpty()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<string>(VmType, "BytesToHex", new object?[] { null });
-        result.Should().Be(string.Empty);
+        UdsMessageFormatter.BytesToHex(null).Should().Be(string.Empty);
     }
 
     [Fact]
     public void BytesToAscii_PrintableChars_ReturnsAsAscii()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<string>(VmType, "BytesToAscii", new byte[] { 0x48, 0x65, 0x6C, 0x6C, 0x6F });
-        result.Should().Be("Hello");
+        UdsMessageFormatter.BytesToAscii(new byte[] { 0x48, 0x65, 0x6C, 0x6C, 0x6F })
+            .Should().Be("Hello");
     }
 
     [Fact]
     public void BytesToAscii_NonPrintableChars_ReplacedWithDot()
     {
         // 0x01 和 0x7F 不可打印,替换为 '.'
-        var result = PrivateMethodInvoker.InvokeStatic<string>(VmType, "BytesToAscii", new byte[] { 0x01, 0x41, 0x7F });
-        result.Should().Be(".A.");
+        UdsMessageFormatter.BytesToAscii(new byte[] { 0x01, 0x41, 0x7F })
+            .Should().Be(".A.");
     }
 
     [Fact]
     public void BytesToAscii_BoundaryChars_HandledCorrectly()
     {
         // 0x20 (空格) 可打印,0x7E (~) 可打印,0x1F 不可打印,0x7F 不可打印
-        var result = PrivateMethodInvoker.InvokeStatic<string>(VmType, "BytesToAscii", new byte[] { 0x1F, 0x20, 0x7E, 0x7F });
-        result.Should().Be(". ~.");
+        UdsMessageFormatter.BytesToAscii(new byte[] { 0x1F, 0x20, 0x7E, 0x7F })
+            .Should().Be(". ~.");
     }
 
     [Fact]
     public void BytesToAscii_EmptyInput_ReturnsEmpty()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<string>(VmType, "BytesToAscii", Array.Empty<byte>());
-        result.Should().Be(string.Empty);
+        UdsMessageFormatter.BytesToAscii(Array.Empty<byte>()).Should().Be(string.Empty);
     }
 
     #endregion
@@ -145,8 +138,7 @@ public class UdsToolViewModelTests
     [InlineData("0xabcdef", 0xABCDEFu)]  // 小写
     public void ParseHexToUInt_ValidInput_ReturnsValue(string input, uint expected)
     {
-        var result = PrivateMethodInvoker.InvokeStatic<uint>(VmType, "ParseHexToUInt", input);
-        result.Should().Be(expected);
+        UdsMessageFormatter.ParseHexToUInt(input).Should().Be(expected);
     }
 
     [Theory]
@@ -157,8 +149,7 @@ public class UdsToolViewModelTests
     [InlineData("0xZZZZ", 0u)]
     public void ParseHexToUInt_InvalidInput_ReturnsZero(string? input, uint expected)
     {
-        var result = PrivateMethodInvoker.InvokeStatic<uint>(VmType, "ParseHexToUInt", input);
-        result.Should().Be(expected);
+        UdsMessageFormatter.ParseHexToUInt(input).Should().Be(expected);
     }
 
     #endregion
@@ -176,8 +167,7 @@ public class UdsToolViewModelTests
     [InlineData(0xFF, false)]
     public void IsValidUdsSid_VariousSids_ReturnsExpected(byte sid, bool expected)
     {
-        var result = PrivateMethodInvoker.InvokeStatic<bool>(VmType, "IsValidUdsSid", sid);
-        result.Should().Be(expected);
+        UdsMessageFormatter.IsValidUdsSid(sid).Should().Be(expected);
     }
 
     #endregion
@@ -201,8 +191,7 @@ public class UdsToolViewModelTests
     [InlineData(0xAA, 1)]    // 未知 SID,默认 1
     public void GetResponseEchoLength_VariousSids_ReturnsExpectedLength(byte sid, int expected)
     {
-        var result = PrivateMethodInvoker.InvokeStatic<int>(VmType, "GetResponseEchoLength", sid);
-        result.Should().Be(expected);
+        UdsMessageFormatter.GetResponseEchoLength(sid).Should().Be(expected);
     }
 
     #endregion
@@ -214,8 +203,7 @@ public class UdsToolViewModelTests
     {
         // PCI=0x03 (3 字节数据), 后跟 3 字节 UDS 数据
         var raw = new byte[] { 0x03, 0x22, 0xF1, 0x90 };
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", raw);
-        result.Should().Equal(new byte[] { 0x22, 0xF1, 0x90 });
+        UdsMessageFormatter.StripIsoTpPci(raw).Should().Equal(new byte[] { 0x22, 0xF1, 0x90 });
     }
 
     [Fact]
@@ -223,8 +211,7 @@ public class UdsToolViewModelTests
     {
         // CAN FD SF escape: PCI=[0x00, 0x05] (5 字节数据)
         var raw = new byte[] { 0x00, 0x05, 0x62, 0xF1, 0x90, 0x01, 0x02, 0xCC, 0xCC };
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", raw);
-        result.Should().Equal(new byte[] { 0x62, 0xF1, 0x90, 0x01, 0x02 });
+        UdsMessageFormatter.StripIsoTpPci(raw).Should().Equal(new byte[] { 0x62, 0xF1, 0x90, 0x01, 0x02 });
     }
 
     [Fact]
@@ -232,22 +219,19 @@ public class UdsToolViewModelTests
     {
         // FF: PCI=[0x10, 0x0A] (总长 10 字节)
         var raw = new byte[] { 0x10, 0x0A, 0x22, 0xF1, 0x90, 0x01, 0x02, 0x03 };
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", raw);
-        result.Should().Equal(new byte[] { 0x22, 0xF1, 0x90, 0x01, 0x02, 0x03 });
+        UdsMessageFormatter.StripIsoTpPci(raw).Should().Equal(new byte[] { 0x22, 0xF1, 0x90, 0x01, 0x02, 0x03 });
     }
 
     [Fact]
     public void StripIsoTpPci_EmptyInput_ReturnsEmpty()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", Array.Empty<byte>());
-        result.Should().BeEmpty();
+        UdsMessageFormatter.StripIsoTpPci(Array.Empty<byte>()).Should().BeEmpty();
     }
 
     [Fact]
     public void StripIsoTpPci_NullInput_ReturnsEmpty()
     {
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", new object?[] { null });
-        result.Should().BeEmpty();
+        UdsMessageFormatter.StripIsoTpPci(null).Should().BeEmpty();
     }
 
     [Fact]
@@ -255,8 +239,7 @@ public class UdsToolViewModelTests
     {
         // PCI=0x07 (7 字节), 但实际只有 5 字节可用 → 取 min(7, 5)=5
         var raw = new byte[] { 0x07, 0x22, 0xF1, 0x90, 0x01, 0x02 };
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", raw);
-        result.Should().Equal(new byte[] { 0x22, 0xF1, 0x90, 0x01, 0x02 });
+        UdsMessageFormatter.StripIsoTpPci(raw).Should().Equal(new byte[] { 0x22, 0xF1, 0x90, 0x01, 0x02 });
     }
 
     [Fact]
@@ -265,8 +248,7 @@ public class UdsToolViewModelTests
         // 异常帧: PCI=0x00, dataLen=0x12(18), 但实际只有 7 字节可用
         // 走 fallback 路径:从 index=2 开始,剥离尾部 0xCC 填充
         var raw = new byte[] { 0x00, 0x12, 0x67, 0x01, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC };
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", raw);
-        result.Should().Equal(new byte[] { 0x67, 0x01 });
+        UdsMessageFormatter.StripIsoTpPci(raw).Should().Equal(new byte[] { 0x67, 0x01 });
     }
 
     [Fact]
@@ -274,8 +256,7 @@ public class UdsToolViewModelTests
     {
         // PCI=0x80 不匹配任何已知格式,且 index=2 不是有效 UDS SID
         var raw = new byte[] { 0x80, 0x01, 0x02 };
-        var result = PrivateMethodInvoker.InvokeStatic<byte[]>(VmType, "StripIsoTpPci", raw);
-        result.Should().BeEmpty();
+        UdsMessageFormatter.StripIsoTpPci(raw).Should().BeEmpty();
     }
 
     #endregion
@@ -380,7 +361,7 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
 
-        vm.RequestFormatHint.Should().Contain("22");
+        vm.RequestFormatHint.Should().Contain("0x22");
         vm.RequestFormatHint.Should().Contain("DataIdentifier");
     }
 
@@ -391,7 +372,7 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x27));
 
-        vm.RequestFormatHint.Should().Contain("27");
+        vm.RequestFormatHint.Should().Contain("0x27");
         vm.RequestFormatHint.Should().Contain("SubFunction");
     }
 
@@ -565,16 +546,27 @@ public class UdsToolViewModelTests
     public async Task IsSending_SetToTrue_RaisesCanExecuteChanged()
     {
         var vm = await CreateViewModelAsync();
-        var canExecuteBefore = vm.SendUdsCommand.CanExecute(null);
+        var eventRaised = false;
+        EventHandler handler = (s, e) => eventRaised = true;
 
-        await DispatcherHelper.InvokeAsync(() => vm.IsSending = true);
-        var canExecuteAfter = vm.SendUdsCommand.CanExecute(null);
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendUdsCommand.CanExecuteChanged += handler;
+            vm.IsSending = true;
+        });
 
-        canExecuteBefore.Should().BeFalse();  // 默认未连接
-        canExecuteAfter.Should().BeFalse();
+        // Prism DelegateCommand 的 RaiseCanExecuteChanged 可能通过 SynchronizationContext.Post 异步投递
+        // 等待 UI 线程 Dispatcher 队列处理完成
+        await Task.Delay(150);
 
-        // 恢复
-        await DispatcherHelper.InvokeAsync(() => vm.IsSending = false);
+        eventRaised.Should().BeTrue("设置 IsSending 应触发 SendUdsCommand.CanExecuteChanged");
+
+        // 清理
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendUdsCommand.CanExecuteChanged -= handler;
+            vm.IsSending = false;
+        });
     }
 
     #endregion
@@ -672,9 +664,8 @@ public class UdsToolViewModelTests
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() => vm.Destroy());
 
-        // 验证退订事件(通过反射检查事件订阅者数量为 0)
-        // 由于事件是 private,这里只验证不抛异常即可
-        // 更严格的验证需要检查 _udsStackMock 的事件订阅
+        // 验证退订协议栈事件
+        _udsStackMock.VerifyRemove(s => s.StackError -= It.IsAny<EventHandler<UdsStackError>>(), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -715,27 +706,17 @@ public class UdsToolViewModelTests
     #region 事件回调
 
     [Fact]
-    public async Task OnStackError_WhenInvoked_AddsErrorLogEntry()
+    public async Task OnStackError_WhenRaised_AddsErrorLogEntry()
     {
-        // 通过触发协议栈 StackError 事件验证 VM 响应
+        // 通过 Mock.Raise 触发 StackError 事件(VM 在构造时已订阅),而非反射调用 private 方法
         var vm = await CreateViewModelAsync();
-        _udsStackMock.SetupAdd(s => s.StackError += It.IsAny<EventHandler<UdsStackError>>())
-            .Callback<EventHandler<UdsStackError>>(h =>
-            {
-                // 模拟事件触发
-                h?.Invoke(null, new UdsStackError { Message = "测试错误" });
-            });
 
-        // 由于事件已在构造时订阅,直接触发
         await DispatcherHelper.InvokeAsync(() =>
-        {
-            vm.GetType().GetMethod("OnStackError",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-              ?.Invoke(vm, new object?[] { null, new UdsStackError { Message = "测试错误" } });
-        });
+            _udsStackMock.Raise(s => s.StackError += null,
+                this, new UdsStackError { Message = "测试错误" }));
 
-        // 等待 Dispatcher.BeginInvoke 完成
-        await Task.Delay(100);
+        // OnStackError 内部使用 Dispatcher.BeginInvoke 异步添加日志,等待 UI 线程处理
+        await Task.Delay(200);
 
         vm.DiagnosticLog.Should().Contain(e => e.Service == "Stack Error");
     }
