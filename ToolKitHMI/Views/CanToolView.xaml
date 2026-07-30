@@ -379,28 +379,20 @@
                             </ToggleButton>
                             <Popup
                                 x:Name="Popup"
-                                AllowsTransparency="True"
+                                AllowsTransparency="False"
                                 Focusable="False"
                                 IsOpen="{TemplateBinding IsDropDownOpen}"
                                 Placement="Bottom"
-                                PopupAnimation="Slide"
+                                PopupAnimation="None"
                                 StaysOpen="False">
                                 <Border
                                     MinWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
                                     MaxHeight="150"
                                     Background="White"
-                                    BorderBrush="#E0E0E0"
-                                    BorderThickness="1"
-                                    CornerRadius="4"
+                                    BorderBrush="#BBDEFB"
+                                    BorderThickness="1,0,1,1"
+                                    CornerRadius="0"
                                     SnapsToDevicePixels="True">
-                                    <Border.Effect>
-                                        <DropShadowEffect
-                                            BlurRadius="8"
-                                            Direction="270"
-                                            Opacity="0.12"
-                                            ShadowDepth="3"
-                                            Color="#000" />
-                                    </Border.Effect>
                                     <ScrollViewer SnapsToDevicePixels="True">
                                         <VirtualizingStackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
