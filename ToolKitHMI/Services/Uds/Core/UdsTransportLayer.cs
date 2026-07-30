@@ -92,7 +92,7 @@ namespace ToolKitHMI.Services.Uds.Core
 
         /// <summary>
         /// 发送 UDS 请求并等待响应 — 包含重试循环。
-        /// 单帧请求预注册接收器消除竞态；多帧请求由状态机内部处理 FC。
+        /// 超时计时在请求发送完成后才开始，确保 ECU 有完整的响应时间。
         /// </summary>
         public async Task<IsoTpTransactionResult> SendAndWaitAsync(byte[] data, int timeoutMs, CancellationToken ct = default)
         {
@@ -113,14 +113,22 @@ namespace ToolKitHMI.Services.Uds.Core
 
                     var sendStm = CreateStateMachine();
                     byte[] rawResponse;
+
+                    // 关键修复：超时计时在请求发送完成后才开始
+                    // 原实现在接收任务注册时就开始计时，导致发送延迟（N_AsMs=25ms）消耗了响应超时时间
+                    // 修复后：发送完成后才开始计时，ECU 有完整的 timeoutMs 时间响应
                     if (!isMultiFrame)
                     {
-                        var receiveTask = _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                        // 单帧：先发送（包含 N_AsMs 延迟），然后等待响应
+                        // ECU 响应在发送后才会到达，所以在发送完成后再注册接收任务
                         await sendStm.SendAsync(data, ct);
-                        rawResponse = await receiveTask;
+                        
+                        // 发送完成后再开始计时响应超时
+                        rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                     }
                     else
                     {
+                        // 多帧：先发送，再等待响应
                         await sendStm.SendAsync(data, ct);
                         rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                     }

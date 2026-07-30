@@ -1228,11 +1228,17 @@ namespace ToolKitHMI.ViewModels
             }
 
             // 如果有默认选中的 DID 预设且包含有效默认值，则加载；否则清空
-            // 0x2F 服务的 DefaultValue 仅在子功能为 0x03（短期调整）时使用
-            bool shouldApplyDefault = !(_selectedService?.Sid == 0x2F && 
-                SelectedSubFunction?.Value != (byte)InputOutputControlType.ShortTermAdjustment);
-            if (_selectedService?.NeedsDataIdentifier == true && SelectedDidPreset != null && 
-                shouldApplyDefault &&
+            //   - 0x2F 服务：仅在子功能 0x03（短期调整）时使用默认值
+            //   - 0x31 服务：仅在子功能 0x01（启动例程）时使用默认值
+            bool shouldApplyDefault = false;
+            if (_selectedService?.Sid == 0x2F)
+                shouldApplyDefault = SelectedSubFunction?.Value == (byte)InputOutputControlType.ShortTermAdjustment;
+            else if (_selectedService?.Sid == 0x31)
+                shouldApplyDefault = SelectedSubFunction?.Value == (byte)RoutineControlType.StartRoutine;
+            else if (_selectedService?.NeedsDataIdentifier == true)
+                shouldApplyDefault = true;
+
+            if (shouldApplyDefault && SelectedDidPreset != null && 
                 !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue) && 
                 HexDisplayToBytes(SelectedDidPreset.DefaultValue).Length > 0)
             {
@@ -1262,9 +1268,20 @@ namespace ToolKitHMI.ViewModels
                 // 用户单独切换子功能时清空 payload（用户需重新输入），再刷新预览避免旧数据残留
                 DataPayload = string.Empty;
 
-                // 0x2F 服务切换到子功能 0x03（短期调整）时，重新应用 DID 的默认值
-                if (_selectedService?.Sid == 0x2F && 
-                    _selectedSubFunction.Value == (byte)InputOutputControlType.ShortTermAdjustment &&
+                // 应用 DID 预设的默认值：
+                //   - 0x2F 服务：仅在子功能 0x03（短期调整）时使用默认值
+                //   - 0x31 服务：仅在子功能 0x01（启动例程）时使用默认值
+                //   - 其他需要 DID 的服务（如 0x2E）：始终应用默认值
+                bool shouldApplyDefault = false;
+
+                if (_selectedService?.Sid == 0x2F)
+                    shouldApplyDefault = _selectedSubFunction.Value == (byte)InputOutputControlType.ShortTermAdjustment;
+                else if (_selectedService?.Sid == 0x31)
+                    shouldApplyDefault = _selectedSubFunction.Value == (byte)RoutineControlType.StartRoutine;
+                else if (_selectedService?.NeedsDataIdentifier == true)
+                    shouldApplyDefault = true;
+
+                if (shouldApplyDefault &&
                     SelectedDidPreset != null &&
                     !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue) &&
                     HexDisplayToBytes(SelectedDidPreset.DefaultValue).Length > 0)

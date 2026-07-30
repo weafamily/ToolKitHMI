@@ -6,7 +6,13 @@
     "SecurityAlgorithm": "B70KSVIU",
     "SessionTimeoutSeconds": 5,
     "FdFrame": true,
-    "FdBrs": true
+    "FdBrs": true,
+    "P2TimeoutMs": 50,
+    "P2StarTimeoutMs": 5000,
+    "N_BsTimeoutMs": 75,
+    "N_CrTimeoutMs": 75,
+    "STminMs": 10,
+    "BlockSize": 0
   },
   "Services": [
     {
@@ -263,6 +269,6 @@
     ]
   },
   "Version": "1.0",
-  "LastModified": "2026-07-26 09:03:25",
+  "LastModified": "2026-07-30 11:09:49",
   "Description": "UDS 诊断服务默认配置"
 }

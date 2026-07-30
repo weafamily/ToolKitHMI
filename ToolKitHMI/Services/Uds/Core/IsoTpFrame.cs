@@ -362,13 +362,29 @@ public static class IsoTpFrameEncoder
         {
             if (data.Length <= UdsTiming.SingleFrameMaxData)
             {
-                // 短数据（≤7字节）：使用经典 CAN SF 格式（兼容性最好）
+                // 短数据（≤7字节）：使用经典 CAN SF 格式
                 //   格式: [0x0L, data...]  (PCI=0x0L, L=数据长度)
-                //   isCanFd 返回配置值：即使帧格式是经典 CAN，也按配置决定是否使用 CAN FD 总线发送
-                var frame = new byte[data.Length + 1];
-                frame[0] = (byte)(data.Length & 0x0F);
-                Array.Copy(data, 0, frame, 1, data.Length);
-                return (frame, fdFrame);
+                if (fdFrame)
+                {
+                    // CAN FD 模式：填充到至少 8 字节（ISO 15765-2:2016 要求 CAN FD 帧最小 8 字节）
+                    //   有效 DLC 最小为 8，不足部分用 0xAA 填充
+                    const int minCanFdFrameSize = 8;
+                    var frame = new byte[minCanFdFrameSize];
+                    frame[0] = (byte)(data.Length & 0x0F);
+                    Array.Copy(data, 0, frame, 1, data.Length);
+                    // 填充剩余字节为 0xAA（ISO 15765-2 推荐的填充值）
+                    for (int i = data.Length + 1; i < minCanFdFrameSize; i++)
+                        frame[i] = 0xAA;
+                    return (frame, true);
+                }
+                else
+                {
+                    // 经典 CAN 模式：按实际长度返回（CAN 控制器会填充到 8 字节）
+                    var frame = new byte[data.Length + 1];
+                    frame[0] = (byte)(data.Length & 0x0F);
+                    Array.Copy(data, 0, frame, 1, data.Length);
+                    return (frame, false);
+                }
             }
 
             // 长数据（8-62字节）：使用 CAN FD SF escape
