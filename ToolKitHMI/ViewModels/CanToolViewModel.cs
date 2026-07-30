@@ -1034,6 +1034,8 @@ namespace ToolKitHMI.ViewModels
             _lastMessageCount = 0;
             _lastTickCount = Environment.TickCount64;
 
+            // 性能优化§七:速率统计周期从 1000ms 调整为 2000ms,
+            // 降低 Dispatcher 调度频率(每秒少一次 UI 线程封送),用户感知精度仍足够。
             _rateTimer = new Timer(_ =>
             {
                 // 应用关闭时跳过此轮（Dispatcher 已不可用）
@@ -1054,7 +1056,7 @@ namespace ToolKitHMI.ViewModels
                 {
                     MessageRate = Math.Round(rate, 1);
                 }, DispatcherPriority.Background);
-            }, null, 0, 1000);
+            }, null, 0, 2000);
         }
 
         private void StopRateCounter()
@@ -1562,6 +1564,26 @@ namespace ToolKitHMI.ViewModels
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
             LogInfo($"[{nameof(CanToolViewModel)}] 页面失活");
+
+            // 性能优化§五:KeepAlive=true 页面常驻内存,未连接总线时主动清空报文缓冲,
+            // 释放 _mergeDict/Messages/_messageQueue 占用的内存(可达数十 MB)。
+            // 已连接(IsBusOn=true)时保留数据,用户切回页面可继续查看历史报文。
+            // 遵守 AGENTS.md §4.2:OnNavigatedFrom 仅清理数据,不释放硬件资源(由 Destroy 负责)。
+            if (!IsBusOn)
+            {
+                try
+                {
+                    _messageQueue.Clear();
+                    _mergeDict.Clear();
+                    Messages.ClearItemsBatch();
+                    FilterCount = 0;
+                    LogInfo($"[{nameof(CanToolViewModel)}] 未连接总线,已清空报文缓冲释放内存");
+                }
+                catch (Exception ex)
+                {
+                    LogError(ex, $"[{nameof(CanToolViewModel)}] 清空报文缓冲异常");
+                }
+            }
         }
 
         #endregion
