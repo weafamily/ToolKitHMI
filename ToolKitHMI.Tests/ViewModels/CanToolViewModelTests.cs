@@ -1,0 +1,407 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using FluentAssertions;
+using Moq;
+using Prism.Navigation.Regions;
+using ToolKitHMI.Models;
+using ToolKitHMI.Services;
+using ToolKitHMI.Services.Can.Abstractions;
+using ToolKitHMI.Services.Can.Common;
+using ToolKitHMI.Tests.TestInfrastructure;
+using ToolKitHMI.ViewModels;
+using Xunit;
+
+namespace ToolKitHMI.Tests.ViewModels;
+
+/// <summary>
+/// CanToolViewModel 行为测试。
+/// 通过 Mock <see cref="ICanServiceManager"/> 隔离硬件依赖,验证 VM 业务逻辑。
+/// 使用 WpfDispatcherCollection 确保 Dispatcher 可用。
+/// 涉及 <see cref="Globals.BatchObservableCollection{T}"/> 批量操作(如 ClearItemsBatch)的测试,
+/// 必须通过 <see cref="DispatcherHelper.InvokeAsync"/> 在 UI 线程执行,否则会因 Dispatcher.Invoke
+/// 同步等待无消息泵而死锁。
+/// </summary>
+[Collection("WpfDispatcher")]
+public class CanToolViewModelTests
+{
+    private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
+    private readonly Mock<ICanServiceManager> _canManagerMock = new(MockBehavior.Strict);
+
+    /// <summary>
+    /// 创建被测 VM,预设 Mock 的默认行为。
+    /// 在 UI 线程执行(VM 构造涉及 CollectionViewSource.GetDefaultView)。
+    /// </summary>
+    private Task<CanToolViewModel> CreateViewModelAsync() =>
+        DispatcherHelper.InvokeAsync(() =>
+        {
+            _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.TOSUN);
+            _canManagerMock.Setup(m => m.GetAvailableChannels())
+                .Returns(new List<CanChannelInfo>
+                {
+                    new() { ChannelName = "CH0", ChannelValue = 0 }
+                });
+            _canManagerMock.Setup(m => m.GetBaudrates(false))
+                .Returns(new List<CanBaudrateInfo>
+                {
+                    new(500000, "500K"),
+                    new(250000, "250K")
+                });
+            _canManagerMock.Setup(m => m.GetBaudrates(true))
+                .Returns(new List<CanBaudrateInfo>
+                {
+                    new(2000000, "2M")
+                });
+            _canManagerMock.Setup(m => m.SwitchHardwareAsync(It.IsAny<CanHardwareType>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            _canManagerMock.Setup(m => m.IsTosunMappingLoaded()).Returns(true);
+            _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
+            _canManagerMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
+            _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(0.0);
+
+            return new CanToolViewModel(_logMock.Object, _canManagerMock.Object);
+        });
+
+    #region 构造函数
+
+    [Fact]
+    public void Constructor_NullLog_ThrowsArgumentNullException()
+    {
+        var act = () => new CanToolViewModel(null!, _canManagerMock.Object);
+        act.Should().Throw<ArgumentNullException>()
+            .WithParameterName("log");
+    }
+
+    [Fact]
+    public void Constructor_NullCanManager_ThrowsArgumentNullException()
+    {
+        var act = () => new CanToolViewModel(_logMock.Object, null!);
+        act.Should().Throw<ArgumentNullException>()
+            .WithParameterName("canManager");
+    }
+
+    [Fact]
+    public async Task Constructor_ValidArgs_InitializesMessagesCollection()
+    {
+        var vm = await CreateViewModelAsync();
+        vm.Messages.Should().NotBeNull();
+        vm.Messages.Should().BeEmpty();
+    }
+
+    #endregion
+
+    #region 驱动类型选择
+
+    [Fact]
+    public async Task SelectedDriverType_SetTosun_IsTosunSelectedReturnsTrue()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+        vm.IsTosunSelected.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SelectedDriverType_SetKvaser_IsTosunSelectedReturnsFalse()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "KVASER");
+        vm.IsTosunSelected.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SelectedDriverType_SetTosun_TriggersHardwareSwitch()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+
+        // 等待 SafeSwitchHardwareAsync 内部的异步切换完成
+        await Task.Delay(100);
+
+        _canManagerMock.Verify(m => m.SwitchHardwareAsync(CanHardwareType.TOSUN, default), Times.AtLeastOnce);
+    }
+
+    #endregion
+
+    #region 通道与波特率
+
+    [Fact]
+    public async Task SelectedCanChannel_SetValue_TriggersDefaultBaudrateSelection()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedDriverType = "TOSUN";
+            // 选中通道后应自动选中默认波特率(500K)
+            vm.SelectedCanChannel = vm.CanChannels.FirstOrDefault();
+        });
+
+        vm.SelectedCanBaudrate.Should().NotBeNull();
+        vm.SelectedCanBaudrate!.DisplayName.Should().Be("500K");
+    }
+
+    #endregion
+
+    #region 命令可用性
+
+    [Fact]
+    public async Task ToggleBusCommand_NoDriverSelected_CannotExecute()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "");
+        vm.ToggleBusCommand.CanExecute(null).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ToggleBusCommand_DriverAndChannelAndBaudrate_CanExecute()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedDriverType = "TOSUN";
+            vm.SelectedCanChannel = vm.CanChannels.FirstOrDefault();
+            vm.SelectedCanBaudrate = vm.CanBaudrates.FirstOrDefault();
+        });
+
+        // 等待硬件切换完成
+        await Task.Delay(100);
+
+        vm.ToggleBusCommand.CanExecute(null).Should().BeTrue();
+    }
+
+    #endregion
+
+    #region 周期 +1/-1 命令(纯逻辑,无 Dispatcher 依赖)
+
+    [Theory]
+    [InlineData("100", "150")]
+    [InlineData("50", "100")]
+    [InlineData("1000", "1000")]  // 上限
+    public async Task IncreasePeriodCommand_Executes_PeriodChanges(string initial, string expected)
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendPeriod = initial;
+            vm.IncreasePeriodCommand.Execute(null);
+        });
+        vm.SendPeriod.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("100", "50")]
+    [InlineData("50", "50")]     // 下限
+    [InlineData("1000", "950")]
+    public async Task DecreasePeriodCommand_Executes_PeriodChanges(string initial, string expected)
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendPeriod = initial;
+            vm.DecreasePeriodCommand.Execute(null);
+        });
+        vm.SendPeriod.Should().Be(expected);
+    }
+
+    #endregion
+
+    #region 通道 +1/-1 命令
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(5, 6)]
+    [InlineData(15, 15)]  // 上限
+    public async Task IncreaseChannelCommand_Executes_ChannelChanges(int initial, int expected)
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendChannel = initial;
+            vm.IncreaseChannelCommand.Execute(null);
+        });
+        vm.SendChannel.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(5, 4)]
+    [InlineData(0, 0)]    // 下限
+    [InlineData(15, 14)]
+    public async Task DecreaseChannelCommand_Executes_ChannelChanges(int initial, int expected)
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendChannel = initial;
+            vm.DecreaseChannelCommand.Execute(null);
+        });
+        vm.SendChannel.Should().Be(expected);
+    }
+
+    #endregion
+
+    #region 帧类型切换与 DLC
+
+    [Fact]
+    public async Task SendFrameType_SetToFD_RegeneratesDlcOptionsWith15()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SendFrameType = CanFrameType.FD);
+        vm.DlcOptions.Should().HaveCount(16);  // 0-15
+        vm.DlcOptions.Last().Should().Be("15");
+    }
+
+    [Fact]
+    public async Task SendFrameType_SetToSTD_RegeneratesDlcOptionsWith8()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            // 先切到 FD,再切回 STD
+            vm.SendFrameType = CanFrameType.FD;
+            vm.SendFrameType = CanFrameType.STD;
+        });
+        vm.DlcOptions.Should().HaveCount(9);  // 0-8
+        vm.DlcOptions.Last().Should().Be("8");
+    }
+
+    [Fact]
+    public async Task SendFrameType_SetToSTD_WhenDlcGreaterThan8_ResetsTo8()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendFrameType = CanFrameType.FD;
+            vm.SendDlc = "15";
+            vm.SendFrameType = CanFrameType.STD;
+        });
+        vm.SendDlc.Should().Be("8");
+    }
+
+    [Fact]
+    public async Task SendDlc_SetTo8_UpdatesDefaultDataTo8Bytes()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SendDlc = "8");
+        vm.SendData.Should().Be("00 00 00 00 00 00 00 00");
+    }
+
+    [Fact]
+    public async Task SendDlc_SetTo15_CanFd_Generates64BytesData()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendFrameType = CanFrameType.FD;
+            vm.SendDlc = "15";
+        });
+        var parts = vm.SendData.Split(' ');
+        parts.Should().HaveCount(64);
+    }
+
+    #endregion
+
+    #region OnNavigatedFrom(性能优化§五验证)
+
+    [Fact]
+    public async Task OnNavigatedFrom_WhenBusOff_ClearsMessageBuffer()
+    {
+        var vm = await CreateViewModelAsync();
+        // 必须在 UI 线程执行:Messages.ClearItemsBatch() 内部使用 Dispatcher.Invoke
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.Messages.Add(new CanMessageModel { Identifier = "0x100" });
+            vm.Messages.Add(new CanMessageModel { Identifier = "0x200" });
+            vm.IsBusOn = false;
+
+            var navCtx = CreateNavigationContext();
+            vm.OnNavigatedFrom(navCtx);
+        });
+
+        vm.Messages.Should().BeEmpty();
+        vm.FilterCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task OnNavigatedFrom_WhenBusOn_PreservesMessageBuffer()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.Messages.Add(new CanMessageModel { Identifier = "0x100" });
+            vm.IsBusOn = true;
+
+            var navCtx = CreateNavigationContext();
+            vm.OnNavigatedFrom(navCtx);
+        });
+
+        // 总线开启时不应清空(用户切回时可继续查看历史)
+        vm.Messages.Should().HaveCount(1);
+    }
+
+    #endregion
+
+    #region INavigationAware / IRegionMemberLifetime
+
+    [Fact]
+    public async Task KeepAlive_ReturnsTrue()
+    {
+        var vm = await CreateViewModelAsync();
+        vm.KeepAlive.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task IsNavigationTarget_ReturnsTrue()
+    {
+        var vm = await CreateViewModelAsync();
+        var result = await DispatcherHelper.InvokeAsync(() =>
+            vm.IsNavigationTarget(CreateNavigationContext()));
+        result.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task OnNavigatedTo_DoesNotThrow()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateNavigationContext()));
+    }
+
+    #endregion
+
+    #region Destroy
+
+    [Fact]
+    public async Task Destroy_DoesNotThrow()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.Destroy());
+    }
+
+    [Fact]
+    public async Task Destroy_ClearsMessages()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.Messages.Add(new CanMessageModel { Identifier = "0x100" });
+            vm.Destroy();
+        });
+
+        vm.Messages.Should().BeEmpty();
+    }
+
+    #endregion
+
+    #region 辅助方法
+
+    /// <summary>
+    /// 创建测试用 NavigationContext。
+    /// 注意:Uri 必须使用相对路径且不含 "://"(否则被识别为绝对 URI 抛 UriFormatException)。
+    /// </summary>
+    private static NavigationContext CreateNavigationContext() =>
+        new(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+
+    #endregion
+}

@@ -975,36 +975,20 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>格式化时间戳为 HH:mm:ss.fff</summary>
-        private static string FormatTimestamp(DateTime dt)
-        {
-            return dt.ToString("HH:mm:ss.fff");
-        }
+        private static string FormatTimestamp(DateTime dt) =>
+            CanMessageFormatter.FormatTimestamp(dt);
 
-        /// <summary>格式化原始数据，超过 16 字节时每 16 字节一组换行显示</summary>
-        private static string FormatRawData(byte[] data)
-        {
-            var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < data.Length; i += 16)
-            {
-                if (i > 0) sb.AppendLine();
-                var chunk = data.Skip(i).Take(16);
-                sb.Append(string.Join(" ", chunk.Select(b => b.ToString("X2"))));
-            }
-            return sb.ToString();
-        }
+        /// <summary>格式化原始数据,超过 16 字节时每 16 字节一组换行显示</summary>
+        private static string FormatRawData(byte[] data) =>
+            CanMessageFormatter.FormatRawData(data);
 
         private static CanMessageModel MapToViewModel(CanMessage message)
         {
             var ts = FormatTimestamp(DateTime.Now);
             var dataHex = FormatRawData(message.GetDataCopy());
-            // 通过 ID 范围判断是否为扩展帧（11 位 vs 29 位 ID）
-            var idStr = message.Id > 0x7FF
-                ? $"0x{message.Id:X8}"
-                : $"0x{message.Id:X3}";
-
-            // 帧类型显示：FD 帧优先，扩展帧/标准帧通过 ID 范围判断
-            var frameTypeDisplay = message.IsCanFd ? "FD" :
-                message.Id > 0x7FF ? "EXT" : "STD";
+            // 通过 ID 范围判断是否为扩展帧(11 位 vs 29 位 ID)
+            var idStr = CanMessageFormatter.FormatIdentifier(message.Id);
+            var frameTypeDisplay = CanMessageFormatter.FormatFrameTypeDisplay(message.IsCanFd, message.Id);
 
             return new CanMessageModel
             {
@@ -1461,62 +1445,22 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>解析十六进制字符串为 uint（支持最高 29 位 CAN ID，0x1FFFFFFF）</summary>
-        private static uint ParseHexId(string? hex)
-        {
-            if (string.IsNullOrEmpty(hex)) return 0;
-            hex = hex.Trim();
-            if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-                hex = hex[2..];
-            return uint.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : 0;
-        }
+        private static uint ParseHexId(string? hex) => CanMessageFormatter.ParseHexId(hex);
 
-        private static byte[] ParseHexData(string? text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return Array.Empty<byte>();
-            var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            try
-            {
-                return parts.Select(p => Convert.ToByte(p, 16)).ToArray();
-            }
-            catch
-            {
-                return Array.Empty<byte>();
-            }
-        }
+        private static byte[] ParseHexData(string? text) => CanMessageFormatter.ParseHexData(text);
 
         /// <summary>
         /// 将数据调整为指定 DLC 对应的实际字节长度：不足补 0x00，超出则截取。
         /// 对 CAN FD 编码值（9-15）自动映射为实际字节数。
         /// </summary>
-        private static byte[] NormalizeDataLength(byte[] data, int dlc)
-        {
-            var targetLength = DlcToByteLength(dlc);
-            if (data.Length == targetLength) return data;
-            if (data.Length > targetLength) return data.Take(targetLength).ToArray();
-            var padded = new byte[targetLength];
-            Array.Copy(data, padded, data.Length);
-            return padded;
-        }
+        private static byte[] NormalizeDataLength(byte[] data, int dlc) =>
+            CanMessageFormatter.NormalizeDataLength(data, dlc);
 
         /// <summary>
         /// 将 CAN FD DLC 编码值映射为实际字节数。
         /// DLC 0-8 直接对应 0-8 字节；DLC 9-15 对应 CAN FD 编码（12,16,20,24,32,48,64 字节）。
         /// </summary>
-        private static int DlcToByteLength(int dlc)
-        {
-            if (dlc <= 8) return dlc;
-            return dlc switch
-            {
-                9 => 12,
-                10 => 16,
-                11 => 20,
-                12 => 24,
-                13 => 32,
-                14 => 48,
-                15 => 64,
-                _ => dlc // 兼容超出标准范围的值，按原值处理
-            };
-        }
+        private static int DlcToByteLength(int dlc) => CanMessageFormatter.DlcToByteLength(dlc);
 
         /// <summary>
         /// 根据当前 DLC 值自动生成默认数据（空格分隔的 "00"），
@@ -1527,8 +1471,7 @@ namespace ToolKitHMI.ViewModels
         {
             if (int.TryParse(_sendDlc, out int dlc) && dlc >= 0)
             {
-                var byteLength = DlcToByteLength(dlc);
-                SendData = string.Join(" ", Enumerable.Repeat("00", byteLength));
+                SendData = CanMessageFormatter.GenerateDefaultData(dlc);
             }
         }
 
