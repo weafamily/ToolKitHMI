@@ -1,15 +1,16 @@
 using System;
+using System.Collections.Generic;
 using ToolKitHMI.Services.Uds.Interfaces;
 
 namespace ToolKitHMI.Services.Uds.Services
 {
     /// <summary>
     /// <b>策略: SID 0x27 — 安全访问 (SecurityAccess)</b>
-    /// 
+    ///
     /// 实现 Seed→Key 安全握手流程:
     ///   1. RequestSeed: 发送 0x27 01 → 接收 Seed
     ///   2. SendKey: 发送 0x27 02 [Key] → 验证通过/失败
-    /// 
+    ///
     /// 注意: 本 Handler 只负责单条请求/响应构建，完整的 Seed→Key 握手逻辑
     ///       由协议栈层协调调用（两次 ExecuteAsync）。
     /// </summary>
@@ -17,6 +18,24 @@ namespace ToolKitHMI.Services.Uds.Services
     {
         public override byte SupportedSid => 0x27;
         public override string ServiceName => "安全访问 (0x27)";
+
+        /// <summary>
+        /// ISO 14229-1:2020 Annex A.1 — SecurityAccess 支持的 NRC:
+        /// 通用 NRC + 0x35 invalidKey (密钥不匹配)
+        ///           + 0x36 exceededNumberOfAttempts (尝试次数超限,ECU 已锁定)
+        ///           + 0x37 requiredTimeDelayNotExpired (需等待延时结束才能再次请求 Seed)
+        /// </summary>
+        private static readonly HashSet<byte> s_nrcs = new(CommonNrcs) { 0x35, 0x36, 0x37 };
+
+        protected override IReadOnlySet<byte> GetSupportedNrcs() => s_nrcs;
+
+        protected override string? GetServiceSpecificNrcDescription(byte nrc) => nrc switch
+        {
+            0x35 => "提交的密钥与 ECU 计算结果不匹配 (invalidKey)",
+            0x36 => "安全访问失败次数超限,ECU 已锁定 (exceededNumberOfAttempts)",
+            0x37 => "需等待延时结束才能再次请求 Seed (requiredTimeDelayNotExpired)",
+            _ => null
+        };
 
         public override byte[] BuildRequest(UdsServiceContext context)
         {

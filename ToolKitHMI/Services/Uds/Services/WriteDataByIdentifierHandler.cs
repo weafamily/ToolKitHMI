@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ToolKitHMI.Services.Uds.Interfaces;
 
 namespace ToolKitHMI.Services.Uds.Services
@@ -10,6 +11,20 @@ namespace ToolKitHMI.Services.Uds.Services
     {
         public override byte SupportedSid => 0x2E;
         public override string ServiceName => "按标识符写入数据 (0x2E)";
+
+        /// <summary>
+        /// ISO 14229-1:2020 Annex A.1 — WriteDataByIdentifier 支持的 NRC:
+        /// 通用 NRC + 0x72 generalProgrammingFailure (Flash 写入失败)
+        /// </summary>
+        private static readonly HashSet<byte> s_nrcs = new(CommonNrcs) { 0x72 };
+
+        protected override IReadOnlySet<byte> GetSupportedNrcs() => s_nrcs;
+
+        protected override string? GetServiceSpecificNrcDescription(byte nrc) => nrc switch
+        {
+            0x72 => "Flash 编程失败,数据未写入 (generalProgrammingFailure)",
+            _ => null
+        };
 
         public override byte[] BuildRequest(UdsServiceContext context)
         {

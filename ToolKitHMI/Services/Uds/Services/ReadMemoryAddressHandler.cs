@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ToolKitHMI.Services.Uds.Interfaces;
 
 namespace ToolKitHMI.Services.Uds.Services
@@ -10,6 +11,24 @@ namespace ToolKitHMI.Services.Uds.Services
     {
         public override byte SupportedSid => 0x23;
         public override string ServiceName => "按地址读取内存 (0x23)";
+
+        /// <summary>
+        /// ISO 14229-1:2020 Annex A.1 — ReadMemoryByAddress 支持的 NRC:
+        /// 通用 NRC 中去除 0x12/0x7E (本服务无子功能)
+        /// + 0x34 invalidMemoryAccessAddress (地址越界/不可读)
+        /// </summary>
+        private static readonly HashSet<byte> s_nrcs = new()
+        {
+            0x10, 0x11, 0x13, 0x22, 0x31, 0x33, 0x34, 0x78, 0x7E, 0x7F
+        };
+
+        protected override IReadOnlySet<byte> GetSupportedNrcs() => s_nrcs;
+
+        protected override string? GetServiceSpecificNrcDescription(byte nrc) => nrc switch
+        {
+            0x34 => "请求的内存地址无效或越界 (invalidMemoryAccessAddress)",
+            _ => null
+        };
 
         public override byte[] BuildRequest(UdsServiceContext context)
         {

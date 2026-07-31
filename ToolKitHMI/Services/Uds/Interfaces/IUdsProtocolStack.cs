@@ -118,6 +118,19 @@ namespace ToolKitHMI.Services.Uds.Interfaces
             ? UdsResponse.GetNrcDescriptionStatic(NrcCode.Value) : string.Empty;
         public string ErrorMessage => ValidationError ?? TransportError ?? NrcDescription;
 
+        /// <summary>
+        /// 是否为 NRC 0x78 (requestCorrectlyReceivedResponsePending)。
+        /// ISO 14229-1 要求测试仪在 P2* 时间内继续等待,不应触发超时。
+        /// 协议栈层据此判断是否需要重置 P2* 定时器。
+        /// </summary>
+        public bool IsResponsePending => NrcCode.HasValue && NrcCode.Value == 0x78;
+
+        /// <summary>
+        /// 该 NRC 是否未在 ISO 14229-1:2020 Annex A.1 为本服务定义的范围内。
+        /// 由 UdsServiceHandlerBase.BuildNrcResult 设置, true 表示 ECU 返回了非预期的 NRC。
+        /// </summary>
+        public bool IsNrcNonCompliant { get; init; }
+
         public static UdsServiceResult SuccessResult(byte sid, string message, string dataHex)
         {
             var result = new UdsServiceResult { Success = true, Sid = sid, Message = message };

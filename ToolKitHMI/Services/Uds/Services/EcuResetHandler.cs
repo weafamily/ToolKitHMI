@@ -1,11 +1,12 @@
 using System;
+using System.Collections.Generic;
 using ToolKitHMI.Services.Uds.Interfaces;
 
 namespace ToolKitHMI.Services.Uds.Services
 {
     /// <summary>
     /// <b>策略: SID 0x11 — ECU 复位 (EcuReset)</b>
-    /// 
+    ///
     /// 执行 ECU 复位操作（硬复位/软复位/KeyOffOn），
     /// 需要在扩展会话 + 安全访问解锁后才能执行。
     /// </summary>
@@ -13,6 +14,20 @@ namespace ToolKitHMI.Services.Uds.Services
     {
         public override byte SupportedSid => 0x11;
         public override string ServiceName => "ECU 复位 (0x11)";
+
+        /// <summary>
+        /// ISO 14229-1:2020 Annex A.1 — ECUReset 支持的 NRC:
+        /// 通用 NRC + 0x72 generalProgrammingFailure (Flash 复位失败时返回)
+        /// </summary>
+        private static readonly HashSet<byte> s_nrcs = new(CommonNrcs) { 0x72 };
+
+        protected override IReadOnlySet<byte> GetSupportedNrcs() => s_nrcs;
+
+        protected override string? GetServiceSpecificNrcDescription(byte nrc) => nrc switch
+        {
+            0x72 => "Flash 编程失败,ECU 复位未完成 (generalProgrammingFailure)",
+            _ => null
+        };
 
         public override byte[] BuildRequest(UdsServiceContext context)
         {

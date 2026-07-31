@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ToolKitHMI.Services.Uds.Interfaces;
 
 namespace ToolKitHMI.Services.Uds.Services
@@ -10,6 +11,17 @@ namespace ToolKitHMI.Services.Uds.Services
     {
         public override byte SupportedSid => 0x14;
         public override string ServiceName => "清除诊断信息 (0x14)";
+
+        /// <summary>
+        /// ISO 14229-1:2020 Annex A.1 — ClearDiagnosticInformation 支持的 NRC:
+        /// 通用 NRC 中去除 0x12/0x7E (本服务无子功能,故 ECU 不应返回 subFunction 相关 NRC)。
+        /// </summary>
+        private static readonly HashSet<byte> s_nrcs = new()
+        {
+            0x10, 0x11, 0x13, 0x22, 0x31, 0x78, 0x7F
+        };
+
+        protected override IReadOnlySet<byte> GetSupportedNrcs() => s_nrcs;
 
         public override byte[] BuildRequest(UdsServiceContext context)
         {

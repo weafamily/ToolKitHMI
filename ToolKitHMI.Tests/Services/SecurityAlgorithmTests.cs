@@ -1,0 +1,455 @@
+using System;
+using FluentAssertions;
+using ToolKitHMI.Models.Uds;
+using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Security;
+using Xunit;
+
+namespace ToolKitHMI.Tests.Services
+{
+    /// <summary>
+    /// 安全算法测试 — 覆盖 4 种 OEM 算法的 Seed→Key 计算 + 工厂模式。
+    /// B70KSVDC 使用代码注释中的标准数据流验证向量。
+    /// </summary>
+    public class SecurityAlgorithmTests
+    {
+        // ═══════════════════════════════════════════════════════════
+        //  B70KSVDC — AES-CMAC-PRF-128 算法
+        // ═══════════════════════════════════════════════════════════
+
+        public class B70KSVDCSecurityAlgorithmTests
+        {
+            private readonly B70KSVDCSecurityAlgorithm _alg = new();
+
+            [Fact]
+            public void Name_ReturnsB70KSVDC()
+            {
+                _alg.Name.Should().Be("B70KSVDC");
+            }
+
+            [Fact]
+            public void Oem_ReturnsB70KSVDC()
+            {
+                _alg.Oem.Should().Be(OemType.B70KSVDC);
+            }
+
+            /// <summary>
+            /// 标准数据流验证:已知种子应返回已知密钥。
+            /// 验证向量来自 ECU 端 CAN 抓包(代码注释)。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_KnownSeed_ReturnsKnownKey()
+            {
+                var knownSeed = new byte[]
+                {
+                    0x3A, 0x49, 0xFE, 0x09, 0x74, 0x01, 0x7A, 0x31,
+                    0x03, 0xBE, 0xBA, 0x1D, 0xCE, 0x38, 0x33, 0x34
+                };
+                var expectedKey = new byte[]
+                {
+                    0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
+                    0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F,
+                    0xD9, 0x0E, 0x6E, 0x84, 0xF2, 0x56, 0x1F, 0x67,
+                    0x8C, 0xCD, 0xE2, 0x4C, 0xA2, 0xCB, 0xC2, 0x92
+                };
+
+                var key = _alg.CalculateKey(knownSeed, SecurityAccessLevelType.RequestSeedLevel1);
+                key.Should().Equal(expectedKey);
+                key.Length.Should().Be(32, "B70KSVDC 密钥 = Df(16) || Key(16) = 32 字节");
+            }
+
+            [Fact]
+            public void CalculateKey_NullSeed_ThrowsArgumentException()
+            {
+                var act = () => _alg.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+
+            [Fact]
+            public void CalculateKey_EmptySeed_ThrowsArgumentException()
+            {
+                var act = () => _alg.CalculateKey(Array.Empty<byte>(), SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+
+            /// <summary>
+            /// 非标准种子应走实际 AES-CMAC 计算,返回 32 字节。
+            /// 前 16 字节是 Df(固定),后 16 字节是计算结果。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_UnknownSeed_Returns32BytesWithFixedDf()
+            {
+                var seed = new byte[]
+                {
+                    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+                    0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00
+                };
+                var expectedDf = new byte[]
+                {
+                    0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
+                    0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F
+                };
+
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                key.Length.Should().Be(32);
+
+                // 前 16 字节是固定的 Df
+                var dfPart = new byte[16];
+                Array.Copy(key, 0, dfPart, 0, 16);
+                dfPart.Should().Equal(expectedDf);
+
+                // 后 16 字节不应全为 0(计算结果)
+                var calcPart = new byte[16];
+                Array.Copy(key, 16, calcPart, 0, 16);
+                calcPart.Should().NotBeEmpty();
+                calcPart.Should().NotEqual(new byte[16], "计算结果不应全为 0");
+            }
+
+            [Fact]
+            public void CalculateKey_SameSeedTwice_ReturnsSameKey()
+            {
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+                };
+
+                var key1 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var key2 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                key2.Should().Equal(key1, "相同种子应产生相同密钥(确定性算法)");
+            }
+
+            [Fact]
+            public void CalculateKey_DifferentSeeds_ReturnsDifferentKeys()
+            {
+                var seed1 = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+                };
+                var seed2 = new byte[]
+                {
+                    0x10, 0x0F, 0x0E, 0x0D, 0x0C, 0x0B, 0x0A, 0x09,
+                    0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01
+                };
+
+                var key1 = _alg.CalculateKey(seed1, SecurityAccessLevelType.RequestSeedLevel1);
+                var key2 = _alg.CalculateKey(seed2, SecurityAccessLevelType.RequestSeedLevel1);
+                key2.Should().NotEqual(key1, "不同种子应产生不同密钥");
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  B70KSVIU — 同结构 AES-CMAC 但不同主密钥
+        // ═══════════════════════════════════════════════════════════
+
+        public class B70KSVIUSecurityAlgorithmTests
+        {
+            private readonly B70KSVIUSecurityAlgorithm _alg = new();
+
+            [Fact]
+            public void Name_ReturnsB70KSVIU()
+            {
+                _alg.Name.Should().Be("B70KSVIU");
+            }
+
+            [Fact]
+            public void Oem_ReturnsB70KSVIU()
+            {
+                _alg.Oem.Should().Be(OemType.B70KSVIU);
+            }
+
+            [Fact]
+            public void CalculateKey_16ByteSeed_Returns32Bytes()
+            {
+                var seed = new byte[]
+                {
+                    0x3A, 0x49, 0xFE, 0x09, 0x74, 0x01, 0x7A, 0x31,
+                    0x03, 0xBE, 0xBA, 0x1D, 0xCE, 0x38, 0x33, 0x34
+                };
+
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                key.Length.Should().Be(32);
+            }
+
+            [Fact]
+            public void CalculateKey_NullSeed_Throws()
+            {
+                var act = () => _alg.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+
+            /// <summary>
+            /// B70KSVIU 和 B70KSVDC 使用不同主密钥(K_LV1),
+            /// 相同种子应产生不同密钥。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_SameSeed_DiffersFromB70KSVDC()
+            {
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+                };
+
+                var keyDc = new B70KSVDCSecurityAlgorithm().CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var keyIu = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+
+                // 后 16 字节(计算结果)应不同
+                var dcCalc = new byte[16];
+                var iuCalc = new byte[16];
+                Array.Copy(keyDc, 16, dcCalc, 0, 16);
+                Array.Copy(keyIu, 16, iuCalc, 0, 16);
+
+                iuCalc.Should().NotEqual(dcCalc, "不同主密钥应产生不同密钥");
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  Avatr — XOR + 位反转算法
+        // ═══════════════════════════════════════════════════════════
+
+        public class AvatrSecurityAlgorithmTests
+        {
+            private readonly AvatrSecurityAlgorithm _alg = new();
+
+            [Fact]
+            public void Name_ReturnsAvatr()
+            {
+                _alg.Name.Should().Be("Avatr");
+            }
+
+            [Fact]
+            public void CalculateKey_4ByteSeed_Returns4Bytes()
+            {
+                var seed = new byte[] { 0x12, 0x34, 0x56, 0x78 };
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                key.Length.Should().Be(4, "Avatr 算法返回 4 字节密钥");
+            }
+
+            [Fact]
+            public void CalculateKey_NullSeed_Throws()
+            {
+                var act = () => _alg.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+
+            [Fact]
+            public void CalculateKey_EmptySeed_Throws()
+            {
+                var act = () => _alg.CalculateKey(Array.Empty<byte>(), SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+
+            [Fact]
+            public void CalculateKey_SameSeed_ReturnsSameKey()
+            {
+                var seed = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF };
+                var key1 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var key2 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                key2.Should().Equal(key1);
+            }
+
+            [Fact]
+            public void CalculateKey_ShortSeed_Throws()
+            {
+                // Avatr 需要 4 字节种子
+                var act = () => _alg.CalculateKey(new byte[] { 0x01, 0x02 }, SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  Supplier — CRC 变种算法
+        // ═══════════════════════════════════════════════════════════
+
+        public class SupplierSecurityAlgorithmTests
+        {
+            private readonly SupplierSecurityAlgorithm _alg = new();
+
+            [Fact]
+            public void Name_ReturnsSupplier()
+            {
+                _alg.Name.Should().Be("Supplier");
+            }
+
+            [Fact]
+            public void CalculateKey_4ByteSeed_Returns4Bytes()
+            {
+                var seed = new byte[] { 0x00, 0x42, 0x00, 0x00 };
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                key.Length.Should().Be(4);
+            }
+
+            [Fact]
+            public void CalculateKey_NullSeed_Throws()
+            {
+                var act = () => _alg.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+
+            [Fact]
+            public void CalculateKey_SameSeed_ReturnsSameKey()
+            {
+                var seed = new byte[] { 0x12, 0x34, 0x56, 0x78 };
+                var key1 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var key2 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                key2.Should().Equal(key1);
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  SecurityAlgorithmFactory
+        // ═══════════════════════════════════════════════════════════
+
+        public class SecurityAlgorithmFactoryTests
+        {
+            [Fact]
+            public void Create_ByOem_B70KSVDC_ReturnsCorrectAlgorithm()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var alg = factory.Create(OemType.B70KSVDC);
+                alg.Oem.Should().Be(OemType.B70KSVDC);
+                alg.Name.Should().Be("B70KSVDC");
+            }
+
+            [Fact]
+            public void Create_ByOem_Avatr_ReturnsCorrectAlgorithm()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var alg = factory.Create(OemType.Avatr);
+                alg.Oem.Should().Be(OemType.Avatr);
+            }
+
+            [Theory]
+            [InlineData(OemType.B70KSVDC, "B70KSVDC")]
+            [InlineData(OemType.B70KSVIU, "B70KSVIU")]
+            [InlineData(OemType.Avatr, "Avatr")]
+            [InlineData(OemType.Supplier, "Supplier")]
+            public void Create_ByOem_ReturnsMatchingName(OemType oem, string expectedName)
+            {
+                var factory = new SecurityAlgorithmFactory();
+                factory.Create(oem).Name.Should().Be(expectedName);
+            }
+
+            [Theory]
+            [InlineData("B70KSVDC")]
+            [InlineData("B70KSVIU")]
+            [InlineData("Avatr")]
+            [InlineData("Supplier")]
+            public void Create_ByName_ReturnsCorrectAlgorithm(string name)
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var alg = factory.Create(name);
+                alg.Name.Should().Be(name);
+            }
+
+            [Fact]
+            public void Create_ByName_CaseInsensitive()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var alg = factory.Create("avatr");
+                alg.Name.Should().Be("Avatr");
+            }
+
+            [Fact]
+            public void Create_UnknownOem_FallsBackToB70KSVDC()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                // OemType 有 4 个值,创建一个未注册的自定义 OEM
+                var alg = factory.Create((OemType)99);
+                alg.Oem.Should().Be(OemType.B70KSVDC, "未注册 OEM 应回退到 B70KSVDC");
+            }
+
+            [Fact]
+            public void Create_UnknownName_FallsBackToB70KSVDC()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var alg = factory.Create("NonExistent");
+                alg.Oem.Should().Be(OemType.B70KSVDC);
+            }
+
+            [Fact]
+            public void Create_EmptyName_FallsBackToB70KSVDC()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var alg = factory.Create("");
+                alg.Oem.Should().Be(OemType.B70KSVDC);
+            }
+
+            [Fact]
+            public void GetAll_ReturnsAllRegisteredAlgorithms()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var all = factory.GetAll();
+                all.Should().HaveCount(4);
+                all.Should().Contain(a => a.Oem == OemType.B70KSVDC);
+                all.Should().Contain(a => a.Oem == OemType.B70KSVIU);
+                all.Should().Contain(a => a.Oem == OemType.Avatr);
+                all.Should().Contain(a => a.Oem == OemType.Supplier);
+            }
+
+            [Fact]
+            public void Register_CustomAlgorithm_CanBeRetrieved()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var custom = new CustomTestAlgorithm();
+                factory.Register(custom);
+
+                var retrieved = factory.Create(custom.Oem);
+                retrieved.Should().BeSameAs(custom);
+            }
+
+            [Fact]
+            public void Register_NullAlgorithm_ThrowsArgumentNullException()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var act = () => factory.Register(null!);
+                act.Should().Throw<ArgumentNullException>();
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  SecurityAlgorithmManager
+        // ═══════════════════════════════════════════════════════════
+
+        public class SecurityAlgorithmManagerTests
+        {
+            [Fact]
+            public void Constructor_NullFactory_Throws()
+            {
+                var act = () => new SecurityAlgorithmManager(null!);
+                act.Should().Throw<ArgumentNullException>();
+            }
+
+            [Fact]
+            public void CalculateKey_DelegatesToFactoryAlgorithm()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var manager = new SecurityAlgorithmManager(factory);
+                var seed = new byte[] { 0x12, 0x34, 0x56, 0x78 };
+
+                var keyViaManager = manager.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                var keyDirect = factory.Create(OemType.Avatr).CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+
+                keyViaManager.Should().Equal(keyDirect);
+            }
+
+            [Fact]
+            public void GetAllAlgorithms_ReturnsAllFromFactory()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var manager = new SecurityAlgorithmManager(factory);
+                manager.GetAllAlgorithms().Should().HaveCount(4);
+            }
+        }
+
+        /// <summary>测试用自定义算法</summary>
+        private class CustomTestAlgorithm : ISecurityAlgorithm
+        {
+            public string Name => "Custom";
+            public OemType Oem => (OemType)200;
+            public byte[] CalculateKey(byte[] seed, SecurityAccessLevelType accessLevel) => new byte[] { 0xFF };
+        }
+    }
+}
