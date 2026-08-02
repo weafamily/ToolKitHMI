@@ -200,7 +200,7 @@ namespace ToolKitHMI.ViewModels
                     // HWA测试代码生成器 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "枚举类型解析工具",
+                        Title = "ENUM代码生成工具",
                         IconKind = MenuIconType.Image,
                         Icon = "/ToolKitHMI;component/Assets/enum.png",
                         TargetView = "HwaCodeGenerationView",
@@ -209,7 +209,7 @@ namespace ToolKitHMI.ViewModels
                     // Excel解析器 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "EPRM信号解析工具",
+                        Title = "EPRM信号提取工具",
                         IconKind = MenuIconType.Image,
                         Icon = "/ToolKitHMI;component/Assets/xlsx.png",
                         TargetView = "ExcelParserView",

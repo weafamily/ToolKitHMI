@@ -93,8 +93,8 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <TextBlock Text="头文件枚举类型解析" FontSize="18" FontWeight="Bold" Foreground="#212121" />
-                <TextBlock Text=".h → .c 测试代码生成工具" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
+                <TextBlock Text="按头文件枚举类型生成测试代码" FontSize="18" FontWeight="Bold" Foreground="#212121" />
+                <TextBlock Text=".h 头文件 → .c 源文件代码生成工具" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
