@@ -1475,7 +1475,7 @@ namespace ToolKitHMI.ViewModels
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
-                    Service = $"0x{_selectedService.Sid:X2}",
+                    Service = $"0x{_selectedService?.Sid ?? 0:X2}",
                     RequestData = ex.Message,
                     Status = UdsResponseStatus.Exception,
                     IsPositive = false

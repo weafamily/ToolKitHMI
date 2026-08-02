@@ -22,7 +22,7 @@ namespace ToolKitHMI.ViewModels
 {
     /// <summary>
     /// 实时输出数据页面 ViewModel。
-    /// 持久化页面：切换视图时不销毁，保持数据采集持续运行。
+    /// 非持久化页面：切换视图时销毁，重新进入时重新加载配置。
     ///
     /// 工作流程：
     ///   1. 构造时从 output.json 加载信号配置，按 FrameIndex 建立 CanId → 信号解析映射表
@@ -190,10 +190,18 @@ namespace ToolKitHMI.ViewModels
                         testDataLen = tfInfo.DataLength > 0 ? tfInfo.DataLength : 64;
                     }
 
+                    // CanInfo 显示测试帧位置信息：0x{CanId} Byte{TestByteIdx}.{TestBitOffset}
+                    //   DIG: 0x5F0 Byte3.0   （Byte3 的 bit0）
+                    //   DIG: 0x5F0 Byte4.5   （Byte4 的 bit5）
+                    //   PWM: 0x5F0 Byte0     （PWM 按字节控制，不显示 bit）
+                    string canInfo = sig.IsPwm
+                        ? $"0x{testCanId:X} Byte{sig.TestByteIdx}"
+                        : $"0x{testCanId:X} Byte{sig.TestByteIdx}.{sig.TestBitOffset}";
+
                     Cards.Add(new OutputDataCardModel
                     {
                         EnumId = sig.EnumId,
-                        CanInfo = $"0x{frame.CanId:X} Byte{sig.MonitorByteIdx}.{sig.MonitorBitOffset}",
+                        CanInfo = canInfo,
                         Description = sig.Description,
                         IsRunning = false,
                         IsSelected = false,
@@ -543,7 +551,7 @@ namespace ToolKitHMI.ViewModels
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
-        /// <summary>IRegionMemberLifetime：非持久化页面，保持数据采集持续运行</summary>
+        /// <summary>IRegionMemberLifetime：非持久化页面，切换视图时销毁</summary>
         public bool KeepAlive => false;
 
         public void OnNavigatedFrom(NavigationContext navigationContext)

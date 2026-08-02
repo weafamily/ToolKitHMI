@@ -116,16 +116,21 @@ namespace ToolKitHMI.Services.HwaIoGen
             // 1. 提取所有数组声明 → Dictionary<name, size>
             var arraySizes = ExtractArrayDeclarations(source);
 
-            // 2. 提取 (sdu锚点 → CanId) 映射
-            var pduMap = ExtractPduMap(source);
-
-            // 3. 提取 TestFrame CanId + 关联数组
+            // 2. 提取 TestFrame CanId + 关联数组
             var testFrameMap = ExtractTestFrameMap(source, arraySizes);
+
+            // 3. 全局 PDU 映射：arrName → (CanId, IsCanFd)
+            //    扫描整个源文件的 s_pduInfo.sdu/id 配对，作为 BuildFrameCanIdMap 的兜底查找表。
+            //    覆盖 sdu/id 配对在函数外（全局区/初始化函数）声明的非典型代码布局；
+            //    函数内闭合场景仍由 body 重算兜底（见 BuildFrameCanIdMap）。
+            var pduMap = ExtractPduMap(source);
 
             // 4. 按 C 函数体切分
             var functions = SplitFunctions(source);
 
             // 5. 按函数名分发解析
+            //    注：BuildFrameCanIdMap 优先查 pduMap 全局表，未命中时回退到函数 body 内重算，
+            //    兼顾全局声明与函数内闭合两种代码布局。
             foreach (var fn in functions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -167,43 +172,6 @@ namespace ToolKitHMI.Services.HwaIoGen
                     dict[name] = size;
             }
             return dict;
-        }
-
-        // ──────────────────────────────────────────────────────────────── PDU 映射
-
-        /// <summary>
-        /// 提取 (arrName → CanId, IsCanFd) 映射。
-        /// 扫描 s_pduInfo.sdu = arrName; 锚点，关联紧随其后的 s_pduInfo.id = expr;
-        /// </summary>
-        private static List<(string ArrName, int CanId, bool IsCanFd)> ExtractPduMap(string source)
-        {
-            var list = new List<(string, int, bool)>();
-            var sduMatches = _pduSduRe.Matches(source);
-            var idMatches = _pduIdRe.Matches(source);
-
-            foreach (Match sdu in sduMatches)
-            {
-                string arr = sdu.Groups["arr"].Value;
-
-                // 找到 sdu 锚点之后第一个 id 表达式
-                Match? idMatch = null;
-                foreach (Match m in idMatches)
-                {
-                    if (m.Index > sdu.Index) { idMatch = m; break; }
-                }
-                if (idMatch == null) continue;
-
-                string expr = idMatch.Groups["expr"].Value;
-                bool isFd = expr.Contains("CANIF_FD_FLAG", StringComparison.Ordinal);
-
-                // 取 | 左侧的十六进制字面量（剥离 CANIF_FD_FLAG 位）
-                var hexMatch = _hexLiteralRe.Match(expr);
-                if (!hexMatch.Success) continue;
-
-                int canId = int.Parse(hexMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                list.Add((arr, canId, isFd));
-            }
-            return list;
         }
 
         // ──────────────────────────────────────────────────────────────── TestFrame 映射
@@ -282,10 +250,10 @@ namespace ToolKitHMI.Services.HwaIoGen
         // ──────────────────────────────────────────────────────────────── 模式1：InputMonitor
 
         private static void ParseInputMonitor(string body, Dictionary<string, int> arraySizes,
-            List<(string ArrName, int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
+            Dictionary<string, (int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
         {
-            // 提取该函数内所有 sdu 锚点 → CanId 关联
-            var frameCanIds = BuildFrameCanIdMap(body, pduMap, "s_au8_inputData");
+            // 提取该函数内所有 sdu 锚点 → CanId 关联（优先查 pduMap 全局表，回退 body 重算）
+            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_inputData", pduMap);
 
             foreach (Match m in _inputBitPackRe.Matches(body))
             {
@@ -340,9 +308,9 @@ namespace ToolKitHMI.Services.HwaIoGen
         // ──────────────────────────────────────────────────────────────── 模式2：OutputMonitor
 
         private static void ParseOutputMonitor(string body, Dictionary<string, int> arraySizes,
-            List<(string ArrName, int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
+            Dictionary<string, (int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
         {
-            var frameCanIds = BuildFrameCanIdMap(body, pduMap, "s_au8_outputData");
+            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_outputData", pduMap);
 
             // 临时列表：Monitor 位置（EnumId → (byte, bit, isPwm)）
             var monitorMap = new Dictionary<string, (int Byte, int Bit, bool IsPwm)>(StringComparer.Ordinal);
@@ -502,9 +470,9 @@ namespace ToolKitHMI.Services.HwaIoGen
         // ──────────────────────────────────────────────────────────────── 模式4：AdcMonitor
 
         private static void ParseAdcMonitor(string body, Dictionary<string, int> arraySizes,
-            List<(string ArrName, int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
+            Dictionary<string, (int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
         {
-            var frameCanIds = BuildFrameCanIdMap(body, pduMap, "s_au8_AdcData");
+            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_AdcData", pduMap);
 
             // MCU ADC
             foreach (Match m in _adcMcuRe.Matches(body))
@@ -653,10 +621,50 @@ namespace ToolKitHMI.Services.HwaIoGen
         }
 
         /// <summary>
+        /// 从源文件全局提取 (arrName → CanId, IsCanFd) 映射。
+        /// 扫描整个源文件中所有 s_pduInfo.sdu = arrName; 与 s_pduInfo.id = 0xXXX | CANIF_FD_FLAG; 配对，
+        /// 作为 BuildFrameCanIdMap 的兜底查找表。
+        /// 覆盖场景：sdu/id 配对在函数外（全局区/初始化函数）声明，函数体内无法闭合时兜底。
+        /// </summary>
+        private static Dictionary<string, (int CanId, bool IsCanFd)> ExtractPduMap(string source)
+        {
+            var dict = new Dictionary<string, (int CanId, bool IsCanFd)>(StringComparer.Ordinal);
+            var sduMatches = _pduSduRe.Matches(source);
+            var idMatches = _pduIdRe.Matches(source);
+
+            foreach (Match sdu in sduMatches)
+            {
+                string arr = sdu.Groups["arr"].Value;
+
+                // 找该 sdu 锚点之后第一个 id 表达式（全局顺序配对）
+                Match? idMatch = null;
+                foreach (Match m in idMatches)
+                {
+                    if (m.Index > sdu.Index) { idMatch = m; break; }
+                }
+                if (idMatch == null) continue;
+
+                string expr = idMatch.Groups["expr"].Value;
+                bool isFd = expr.Contains("CANIF_FD_FLAG", StringComparison.Ordinal);
+                var hexMatch = _hexLiteralRe.Match(expr);
+                if (!hexMatch.Success) continue;
+
+                int canId = int.Parse(hexMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                // 首次出现为准（避免后续重复声明覆盖）
+                if (!dict.ContainsKey(arr))
+                    dict[arr] = (canId, isFd);
+            }
+            return dict;
+        }
+
+        /// <summary>
         /// 从函数体内提取 (arrName → CanId, IsCanFd) 映射，按数组前缀过滤。
+        /// 采用混合策略：① 优先查 pduMap 全局表（覆盖 sdu/id 在函数外声明的场景）；
+        /// ② 未命中时回退到函数 body 内重算（覆盖函数内闭合场景）。两者互补。
         /// </summary>
         private static List<(string ArrName, int CanId, bool IsCanFd)> BuildFrameCanIdMap(
-            string body, List<(string ArrName, int CanId, bool IsCanFd)> pduMap, string arrPrefix)
+            string body, string arrPrefix,
+            Dictionary<string, (int CanId, bool IsCanFd)> pduMap)
         {
             var result = new List<(string, int, bool)>();
             var sduMatches = _pduSduRe.Matches(body);
@@ -667,7 +675,14 @@ namespace ToolKitHMI.Services.HwaIoGen
                 string arr = sdu.Groups["arr"].Value;
                 if (!arr.StartsWith(arrPrefix, StringComparison.Ordinal)) continue;
 
-                // 找该 sdu 锚点之后第一个 id 表达式
+                // ① 优先查全局表（覆盖 sdu/id 配对在函数外声明的非典型布局）
+                if (pduMap.TryGetValue(arr, out var entry))
+                {
+                    result.Add((arr, entry.CanId, entry.IsCanFd));
+                    continue;
+                }
+
+                // ② 回退：函数体内查找 sdu 锚点之后的第一个 id 表达式（函数内闭合场景）
                 Match? idMatch = null;
                 foreach (Match m in idMatches)
                 {

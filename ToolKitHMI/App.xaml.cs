@@ -26,16 +26,7 @@ using ToolKitHMI.Services.Uds.Security;
 using ToolKitHMI.Services.Excel;
 using ToolKitHMI.ViewModels;
 using ToolKitHMI.Views;
-/*
-# 默认发布
-.\publish.ps1
 
-# 指定版本发布
-.\publish.ps1 -Version "1.0.1"
-
-# 指定配置和运行时
-.\publish.ps1 -Version "1.0.1" -Configuration "Release" -RuntimeIdentifier "win-x64"
-*/
 namespace ToolKitHMI
 {
     public partial class App : PrismApplication

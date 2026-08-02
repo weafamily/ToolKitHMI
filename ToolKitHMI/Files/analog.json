@@ -1,8 +1,7 @@
 {
-  "GeneratedAt": "2026-07-03 13:23:15",
+  "GeneratedAt": "2026-08-02 15:44:53",
   "SourceFiles": [
-    "hwa_Io_test.c",
-    "hwa_inputs_cfg.h"
+    "Hwa_Io_Gen.c"
   ],
   "Frames": [
     {

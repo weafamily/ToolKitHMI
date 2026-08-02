@@ -15,7 +15,7 @@ namespace ToolKitHMI.ViewModels
     /// 侧边栏导航 ViewModel
     /// 负责菜单数据初始化、导航命令处理、侧边栏展开/折叠控制。
     /// </summary>
-    public class SidebarViewModel : BindableBase
+    public class SidebarViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly IRegionManager _regionManager;
         private readonly ILogService _log;
@@ -263,5 +263,32 @@ namespace ToolKitHMI.ViewModels
         }
 
         #endregion
+
+        // ──────────────────────────────────────────────────────────────── INavigationAware
+
+        public void OnNavigatedTo(NavigationContext navigationContext)
+        {
+            LogDebug($"[{nameof(SidebarViewModel)}] OnNavigatedTo");
+        }
+
+        public bool IsNavigationTarget(NavigationContext navigationContext) => true;
+
+        public void OnNavigatedFrom(NavigationContext navigationContext)
+        {
+            LogDebug($"[{nameof(SidebarViewModel)}] OnNavigatedFrom");
+        }
+
+        // ──────────────────────────────────────────────────────────────── IRegionMemberLifetime
+
+        /// <summary>侧边栏随应用生命周期持续存在，不随导航销毁</summary>
+        public bool KeepAlive => true;
+
+        // ──────────────────────────────────────────────────────────────── IDestructible
+
+        public void Destroy()
+        {
+            // 侧边栏无 Timer/CTS/订阅需清理，Destroy 为空实现满足接口契约
+            LogDebug($"[{nameof(SidebarViewModel)}] Destroy");
+        }
     }
 }
