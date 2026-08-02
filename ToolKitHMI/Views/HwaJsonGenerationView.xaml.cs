@@ -2,9 +2,9 @@ using System.Windows.Controls;
 
 namespace ToolKitHMI.Views
 {
-    public partial class SettingsView : UserControl
+    public partial class HwaJsonGenerationView : UserControl
     {
-        public SettingsView()
+        public HwaJsonGenerationView()
         {
             InitializeComponent();
         }

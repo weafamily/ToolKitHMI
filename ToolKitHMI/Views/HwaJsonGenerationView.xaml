@@ -1,4 +1,4 @@
-<UserControl x:Class="ToolKitHMI.Views.SettingsView"
+<UserControl x:Class="ToolKitHMI.Views.HwaJsonGenerationView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:b="http://schemas.microsoft.com/xaml/behaviors"

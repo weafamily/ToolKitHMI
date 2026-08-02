@@ -296,7 +296,7 @@ namespace ToolKitHMI
             containerRegistry.RegisterForNavigation<HwaCodeGenerationView, HwaCodeGenerationViewModel>();
             containerRegistry.RegisterForNavigation<CanToolView, CanToolViewModel>();
             containerRegistry.RegisterForNavigation<UdsToolView, UdsToolViewModel>();
-            containerRegistry.RegisterForNavigation<SettingsView, SettingsViewModel>();
+            containerRegistry.RegisterForNavigation<HwaJsonGenerationView, HwaJsonGenerationViewModel>();
             containerRegistry.RegisterForNavigation<ExcelParserView, ExcelParserViewModel>();
         }
 

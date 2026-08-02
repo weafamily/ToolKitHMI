@@ -1,15 +1,15 @@
-# SettingsViewModel 架构分析
+# HwaJsonGenerationViewModel 架构分析
 
 > 生成日期：2026-08-01
-> 分析对象：`ToolKitHMI/ViewModels/SettingsViewModel.cs`
-> 配套视图：`ToolKitHMI/Views/SettingsView.xaml`
+> 分析对象：`ToolKitHMI/ViewModels/HwaJsonGenerationViewModel.cs`
+> 配套视图：`ToolKitHMI/Views/HwaJsonGenerationView.xaml`
 > 依赖服务：`ILogService`、`IIoSourceParser`
 
 ---
 
 ## 一、功能总览
 
-`SettingsViewModel` 是参数设置页面的 ViewModel，定位为 IO 配置生成工具。它实现"拖拽加载 `hwa_Io_test.c` 源文件 → 异步解析信号映射 → 生成 `input/output/analog.json` 配置文件"的完整链路。属于非持久化页面，切换视图时销毁，下次进入重新加载。
+`HwaJsonGenerationViewModel` 是参数设置页面的 ViewModel，定位为 IO 配置生成工具。它实现"拖拽加载 `hwa_Io_test.c` 源文件 → 异步解析信号映射 → 生成 `input/output/analog.json` 配置文件"的完整链路。属于非持久化页面，切换视图时销毁，下次进入重新加载。
 
 ### 1.1 核心功能模块
 
@@ -24,7 +24,7 @@
 ### 1.2 依赖注入关系
 
 ```
-SettingsViewModel
+HwaJsonGenerationViewModel
 ├── ILogService        ← 日志服务（条件编译 ENABLE_LOG_SETTINGS 控制级别）
 └── IIoSourceParser    ← IO 源码解析器（提取 Input/Output/ADC 信号映射）
 ```

@@ -194,7 +194,7 @@ namespace ToolKitHMI.ViewModels
                         Title = "HWA测试配置工具",
                         IconKind = MenuIconType.Image,
                         Icon = "/ToolKitHMI;component/Assets/json.png",
-                        TargetView = "SettingsView",
+                        TargetView = "HwaJsonGenerationView",
                         IsPersistent = false
                     },
                     // HWA测试代码生成器 — 非持久化

@@ -22,7 +22,7 @@ namespace ToolKitHMI.ViewModels
     /// 功能：拖拽加载 hwa_Io_test.c → 异步解析信号映射 → 生成 input/output/analog.json
     /// 非持久化页面：切换视图时销毁，下次进入重新加载。
     /// </summary>
-    public class SettingsViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
+    public class HwaJsonGenerationViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly ILogService _log;
         private readonly IIoSourceParser _ioSourceParser;
@@ -68,7 +68,7 @@ namespace ToolKitHMI.ViewModels
 
         // ───────────────────────────────────────────────────── 构造
 
-        public SettingsViewModel(ILogService log, IIoSourceParser ioSourceParser)
+        public HwaJsonGenerationViewModel(ILogService log, IIoSourceParser ioSourceParser)
         {
             _log = log;
             _ioSourceParser = ioSourceParser;
@@ -82,7 +82,7 @@ namespace ToolKitHMI.ViewModels
                 .ObservesProperty(() => HasResult)
                 .ObservesProperty(() => IsBusy);
 
-            LogDebug($"[{nameof(SettingsViewModel)}] 构造函数");
+            LogDebug($"[{nameof(HwaJsonGenerationViewModel)}] 构造函数");
         }
 
         // ───────────────────────────────────────────────────── 属性
@@ -496,7 +496,7 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            LogInfo($"[{nameof(SettingsViewModel)}] OnNavigatedTo — 页面激活");
+            LogInfo($"[{nameof(HwaJsonGenerationViewModel)}] OnNavigatedTo — 页面激活");
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -506,12 +506,12 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            LogInfo($"[{nameof(SettingsViewModel)}] OnNavigatedFrom — 页面失活");
+            LogInfo($"[{nameof(HwaJsonGenerationViewModel)}] OnNavigatedFrom — 页面失活");
         }
 
         public void Destroy()
         {
-            LogWarn($"[{nameof(SettingsViewModel)}] Destroy — ViewModel 被销毁");
+            LogWarn($"[{nameof(HwaJsonGenerationViewModel)}] Destroy — ViewModel 被销毁");
             // M-20 修复：先 Cancel 再 Dispose，并防御 ObjectDisposedException
             var cts = _cts;
             _cts = null;
