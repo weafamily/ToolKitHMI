@@ -36,6 +36,8 @@
         <Setter Property="FontSize" Value="11" />
         <Setter Property="FontFamily" Value="Consolas" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="MaxWidth" Value="150" />
     </Style>
 
     <!--  中部描述文字（支持多行）  -->
@@ -46,41 +48,51 @@
         <Setter Property="FontFamily" Value="Consolas" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="MaxWidth" Value="140" />
+        <Setter Property="MaxWidth" Value="150" />
     </Style>
 
-    <!--  右上角状态点  -->
+    <!--  右上角状态点（与 CanInfo 同行，垂直居中对齐）  -->
     <Style x:Key="DataCardStatusDotStyle" TargetType="Ellipse">
         <Setter Property="Width" Value="10" />
         <Setter Property="Height" Value="10" />
         <Setter Property="Fill" Value="{Binding StatusDotBrush}" />
-        <Setter Property="HorizontalAlignment" Value="Right" />
-        <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="Margin" Value="0,8,10,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="4,0,0,0" />
     </Style>
 
     <!--  卡片 DataTemplate (供 ItemsControl + WrapPanel 复用)  -->
     <DataTemplate x:Key="DataCardTemplate" DataType="{x:Type models:InputDataCardModel}">
         <Border Style="{StaticResource DataCardBorderStyle}">
-            <Grid>
-                <!--  右上角状态点 + 中部三行文字  -->
-                <Grid Margin="8,0,8,0">
-                    <!--  右上角状态点 (使用 Ellipse 覆盖到右上角)  -->
-                    <Ellipse Style="{StaticResource DataCardStatusDotStyle}" />
+            <Grid Margin="8,8,8,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                    <StackPanel Margin="0,0,18,0" VerticalAlignment="Center">
-                        <TextBlock Style="{StaticResource DataCardSubTitleStyle}" Text="{Binding CanInfo}" />
-                        <TextBlock
-                            FontSize="10"
-                            Style="{StaticResource DataCardSubTitleStyle}"
-                            Text="{Binding EnumId}" />
-                        <TextBlock
-                            Margin="0,2,0,0"
-                            FontSize="14"
-                            Style="{StaticResource DataCardValueStyle}"
-                            Text="{Binding Description}" />
-                    </StackPanel>
+                <!-- Row 0: CanInfo + 状态点 (同一行，两列布局) -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Style="{StaticResource DataCardSubTitleStyle}" Text="{Binding CanInfo}" />
+                    <Ellipse Grid.Column="1" Style="{StaticResource DataCardStatusDotStyle}" />
                 </Grid>
+
+                <!-- Row 1: EnumId -->
+                <TextBlock Grid.Row="1"
+                           Margin="0,4,0,0"
+                           FontSize="10"
+                           Style="{StaticResource DataCardSubTitleStyle}"
+                           Text="{Binding EnumId}" />
+
+                <!-- Row 2: Description -->
+                <TextBlock Grid.Row="2"
+                           Margin="0,4,0,0"
+                           FontSize="14"
+                           Style="{StaticResource DataCardValueStyle}"
+                           Text="{Binding Description}" />
             </Grid>
         </Border>
     </DataTemplate>
