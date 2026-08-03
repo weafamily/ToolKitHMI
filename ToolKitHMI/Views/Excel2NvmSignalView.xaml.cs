@@ -2,9 +2,9 @@ using System.Windows.Controls;
 
 namespace ToolKitHMI.Views
 {
-    public partial class ExcelParserView : UserControl
+    public partial class Excel2NvmSignalView : UserControl
     {
-        public ExcelParserView()
+        public Excel2NvmSignalView()
         {
             InitializeComponent();
         }

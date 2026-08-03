@@ -206,13 +206,13 @@ namespace ToolKitHMI.ViewModels
                         TargetView = "HwaCodeGenerationView",
                         IsPersistent = false
                     },
-                    // Excel解析器 — 非持久化
+                    // Excel→Nvm信号提取 — 非持久化
                     new MenuItemModel
                     {
                         Title = "EPRM信号提取工具",
                         IconKind = MenuIconType.Image,
                         Icon = "/ToolKitHMI;component/Assets/xlsx.png",
-                        TargetView = "ExcelParserView",
+                        TargetView = "Excel2NvmSignalView",
                         IsPersistent = false
                     }
                 }

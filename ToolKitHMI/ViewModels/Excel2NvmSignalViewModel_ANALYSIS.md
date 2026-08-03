@@ -1,15 +1,15 @@
-# ExcelParserViewModel 架构分析
+# Excel2NvmSignalViewModel 架构分析
 
 > 生成日期：2026-08-02
-> 分析对象：`ToolKitHMI/ViewModels/ExcelParserViewModel.cs`
-> 配套视图：`ToolKitHMI/Views/ExcelParserView.xaml`
+> 分析对象：`ToolKitHMI/ViewModels/Excel2NvmSignalViewModel.cs`
+> 配套视图：`ToolKitHMI/Views/Excel2NvmSignalView.xaml`
 > 依赖服务：`IEPRMSignalParserService`、`IExcelService`、`ILogService`
 
 ---
 
 ## 一、功能总览
 
-`ExcelParserViewModel` 是 EPRM 信号 Excel 解析工具页的 ViewModel，负责将特定格式的 EPRM 信号定义表解析为 `SignalRecord` 列表，并按 `GroupName` 聚合导出为符合 E2 端口配置规范的 Excel 文件。该 ViewModel 仅依赖业务服务接口，不直接持有 ClosedXML 等底层 Excel 库，遵循 MVVM 分层与 DI 解耦原则。
+`Excel2NvmSignalViewModel` 是 EPRM 信号 Excel 解析工具页的 ViewModel，负责将特定格式的 EPRM 信号定义表解析为 `SignalRecord` 列表，并按 `GroupName` 聚合导出为符合 E2 端口配置规范的 Excel 文件。该 ViewModel 仅依赖业务服务接口，不直接持有 ClosedXML 等底层 Excel 库，遵循 MVVM 分层与 DI 解耦原则。
 
 ### 1.1 核心功能模块
 
@@ -25,7 +25,7 @@
 ### 1.2 依赖注入关系
 
 ```
-ExcelParserViewModel
+Excel2NvmSignalViewModel
 ├── IEPRMSignalParserService  ← EPRM 信号解析（业务服务，复用 IExcelService + ClosedXML 样式读取）
 │   └── ParseEprmSignalsAsync(filePath) → List<SignalRecord>
 ├── IExcelService             ← 通用 Excel 读写服务（基于 ClosedXML，屏蔽底层类型）
@@ -226,7 +226,7 @@ KeepAlive = false              // 不持久化，离开 Region 即可被回收
 |---------|------|------|
 | `IEPRMSignalParserService` | 构造注入 + 方法调用 | `ParseEprmSignalsAsync(FilePath)` 触发解析，返回已过滤的 `List<SignalRecord>` |
 | `IExcelService` | 构造注入 + 方法调用 | `ExportListToExcelAsync<E2PortRow>(rows, path, columns, sheetName)` 导出 E2 配置表 |
-| `ILogService` | 构造注入 + 条件编译方法 | `LogDebug`/`LogInfo`/`LogWarn` 受 `ENABLE_LOG_EXCELPARSER` 符号控制，`LogError` 始终生效 |
+| `ILogService` | 构造注入 + 条件编译方法 | `LogDebug`/`LogInfo`/`LogWarn` 受 `ENABLE_LOG_EXCEL2NVMSIGNAL` 符号控制，`LogError` 始终生效 |
 | `SignalRecord` | 数据模型 | `SignalType`/`InterfaceName`/`DataType`/`SpecialProcessing`/`DataTypeConsistent`/`GroupName` |
 | `DropZoneFileDropBehavior` | View Behavior 绑定 | DropZone Border 绑定 `DropFilesCommand` + `AllowedExtensions=".xlsx;.xls"` |
 | `MouseLeftButtonDownCommandBehavior` | View Behavior 绑定 | DropZone Border 绑定 `SelectFileCommand`，将鼠标按下转为命令 |

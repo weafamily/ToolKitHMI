@@ -44,7 +44,7 @@ MenuItems (ObservableCollection<MenuItemModel>)
 └── 工具箱 (IsGroup=true, IsExpanded=true)
     ├── HWA测试配置工具      → SettingsView          (IsPersistent=false)
     ├── 枚举类型解析工具     → HwaCodeGenerationView (IsPersistent=false)
-    └── EPRM信号解析工具     → ExcelParserView      (IsPersistent=false)
+    └── EPRM信号解析工具     → Excel2NvmSignalView  (IsPersistent=false)
 ```
 
 > **注**：`IsPersistent` 字段当前为设计意图标记，实际生命周期由各目标 ViewModel 的 `IsNavigationTarget` 返回值决定（当前均返回 `true`，即所有页面均被 Region 缓存复用）。
@@ -235,7 +235,7 @@ View 中 GroupTemplate 内 ItemsControl.Visibility 绑定 IsExpanded
 | `ILogService` | 条件编译日志 | `ENABLE_LOG_SIDEBAR` 控制 Debug/Info/Warn；Error 级别无条件记录 |
 | `MenuItemModel` | 数据绑定 + 行为触发 | 菜单项模型，承载 Title/Icon/TargetView/IsSelected/IsExpanded/IsPersistent |
 | `RegionNames.ContentRegion` | 常量引用 | 主内容区域名称（位于 `ToolKitHMI.Constants`） |
-| 目标 ViewModel（间接） | 通过 Prism 导航激活 | `CanToolView` / `UdsToolView` / `InputDataView` / `OutputDataView` / `AnalogDataView` / `SettingsView` / `HwaCodeGenerationView` / `ExcelParserView` |
+| 目标 ViewModel（间接） | 通过 Prism 导航激活 | `CanToolView` / `UdsToolView` / `InputDataView` / `OutputDataView` / `AnalogDataView` / `SettingsView` / `HwaCodeGenerationView` / `Excel2NvmSignalView` |
 
 ### 6.1 与 View 的绑定关系
 

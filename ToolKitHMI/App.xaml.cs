@@ -297,7 +297,7 @@ namespace ToolKitHMI
             containerRegistry.RegisterForNavigation<CanToolView, CanToolViewModel>();
             containerRegistry.RegisterForNavigation<UdsToolView, UdsToolViewModel>();
             containerRegistry.RegisterForNavigation<HwaJsonGenerationView, HwaJsonGenerationViewModel>();
-            containerRegistry.RegisterForNavigation<ExcelParserView, ExcelParserViewModel>();
+            containerRegistry.RegisterForNavigation<Excel2NvmSignalView, Excel2NvmSignalViewModel>();
         }
 
         protected override void ConfigureRegionAdapterMappings(RegionAdapterMappings regionAdapterMappings)

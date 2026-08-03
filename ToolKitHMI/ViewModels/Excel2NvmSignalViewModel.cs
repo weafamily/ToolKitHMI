@@ -13,7 +13,7 @@ using ToolKitHMI.Services.Excel;
 
 namespace ToolKitHMI.ViewModels
 {
-    public class ExcelParserViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
+    public class Excel2NvmSignalViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly IEPRMSignalParserService _parserService;
         private readonly IExcelService _excelService;
@@ -23,11 +23,11 @@ namespace ToolKitHMI.ViewModels
         private bool _isBusy;
         private string _statusText = "Please select an Excel file to parse";
 
-        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_EXCELPARSER")]
+        [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
@@ -83,7 +83,7 @@ namespace ToolKitHMI.ViewModels
         public DelegateCommand ParseCommand { get; }
         public DelegateCommand ExportCommand { get; }
 
-        public ExcelParserViewModel(IEPRMSignalParserService parserService, IExcelService excelService, ILogService log)
+        public Excel2NvmSignalViewModel(IEPRMSignalParserService parserService, IExcelService excelService, ILogService log)
         {
             _parserService = parserService ?? throw new ArgumentNullException(nameof(parserService));
             _excelService = excelService ?? throw new ArgumentNullException(nameof(excelService));
@@ -334,7 +334,7 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            LogInfo($"[{nameof(ExcelParserViewModel)}] OnNavigatedTo");
+            LogInfo($"[{nameof(Excel2NvmSignalViewModel)}] OnNavigatedTo");
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -344,12 +344,12 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            LogInfo($"[{nameof(ExcelParserViewModel)}] OnNavigatedFrom");
+            LogInfo($"[{nameof(Excel2NvmSignalViewModel)}] OnNavigatedFrom");
         }
 
         public void Destroy()
         {
-            LogWarn($"[{nameof(ExcelParserViewModel)}] Destroy");
+            LogWarn($"[{nameof(Excel2NvmSignalViewModel)}] Destroy");
             SignalRecords.CollectionChanged -= OnSignalRecordsCollectionChanged;
         }
     }
