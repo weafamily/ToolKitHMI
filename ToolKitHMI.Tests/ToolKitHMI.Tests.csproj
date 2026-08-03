@@ -31,6 +31,12 @@
     <ProjectReference Include="..\ToolKitHMI\ToolKitHMI.csproj" />
   </ItemGroup>
 
+  <!-- 运行时默认编码配置：与主项目保持一致，让 Encoding.Default 返回 UTF-8 -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default" Value="true" />
+    <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default.UseBestFitFallback" Value="false" />
+  </ItemGroup>
+
   <!--
     构建后自动运行测试。
     Condition RunTestsOnBuild=true 时启用。

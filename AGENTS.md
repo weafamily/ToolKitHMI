@@ -30,6 +30,12 @@
 
 - 缩进：4 空格，不使用 Tab
 - 换行：CRLF (Windows 默认)
+- **文件编码：UTF-8 (无 BOM)** 🔴
+  - 由 `.editorconfig` 中 `charset = utf-8` 强制约束（IDE 自动应用）
+  - 源码文件（`.cs`/`.xaml`/`.md`/`.json`）一律以 UTF-8 保存，禁止使用 GBK/UTF-16 等其他编码
+  - 文件 IO（`File.ReadAllText`/`File.WriteAllText`/`StreamReader`/`StreamWriter`/`File.AppendAllText`）必须显式指定 `Encoding.UTF8` 或 `new UTF8Encoding(false)`，禁止依赖 `Encoding.Default`
+  - 运行时通过 `RuntimeHostConfigurationOption` 配置 `System.Text.Encoding.Default = true`，使未显式指定编码的兜底场景也使用 UTF-8（避免中文 Windows 上 GBK 默认导致乱码）
+  - **例外**：与硬件协议交互的字节流解码（如 TOSUN CAN 报文 ASCII 文本）可使用 `Encoding.ASCII`，需在调用处注释说明原因
 - 大括号：Allman 风格（`{` 独占一行）
 - 空行：逻辑块之间 1 空行，方法之间 2 空行
 - 行宽：建议不超过 120 字符

@@ -164,7 +164,8 @@ namespace ToolKitHMI.Services
 
                 lock (_fallbackLock)
                 {
-                    File.AppendAllText(_fallbackLogPath, sb.ToString());
+                    // 显式指定 UTF-8（无 BOM）：避免在中文 Windows 上使用系统默认 GBK 导致含中文的日志乱码
+                    File.AppendAllText(_fallbackLogPath, sb.ToString(), new UTF8Encoding(false));
                 }
             }
             catch { }

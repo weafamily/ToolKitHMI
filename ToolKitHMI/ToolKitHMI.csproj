@@ -82,6 +82,14 @@
     <Folder Include="Librarys\" />
     <Folder Include="Files\" />
   </ItemGroup>
+
+  <!-- 运行时默认编码配置：让 System.Text.Encoding.Default 返回 UTF-8
+       在中文 Windows 上默认为 GBK，统一为 UTF-8 避免未显式指定编码的文件 IO 出现乱码。
+       .NET 8+ 支持的 runtimeconfig.json 静态开关。 -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default" Value="true" />
+    <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default.UseBestFitFallback" Value="false" />
+  </ItemGroup>
   <ItemGroup>
     <Reference Include="Interop.TSMasterAPI">
       <HintPath>Librarys\Interop.TSMasterAPI.dll</HintPath>
