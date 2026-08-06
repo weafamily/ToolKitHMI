@@ -112,42 +112,98 @@
                        TextTrimming="CharacterEllipsis" TextAlignment="Right" Margin="16,0,0,0" />
         </Grid>
 
-        <!-- ━━━━━━━━━━ Row 1：拖拽区 ━━━━━━━━━━ -->
-        <Border Grid.Row="1"
-                Height="110"
-                Margin="0,0,0,12"
-                CornerRadius="10"
-                BorderThickness="2"
-                BorderBrush="#BBDEFB"
-                Background="#F0F7FF"
-                Cursor="Hand"
-                AllowDrop="True">
-            <b:Interaction.Behaviors>
-                <behaviors:DropZoneFileDropBehavior Command="{Binding DropFilesCommand}"
-                                                    AllowedExtensions=".xlsx;.xls" />
-                <behaviors:MouseLeftButtonDownCommandBehavior Command="{Binding SelectFileCommand}" />
-            </b:Interaction.Behaviors>
-            <StackPanel VerticalAlignment="Center"
-                        HorizontalAlignment="Center"
-                        IsHitTestVisible="False">
-                <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
-                      Fill="#1976D2" Width="32" Height="32"
-                      Stretch="Uniform"
-                      HorizontalAlignment="Center"
-                      Margin="0,0,0,8" />
-                <TextBlock Text="{Binding DropHintText}"
-                           FontSize="14"
-                           Foreground="#1565C0"
-                           TextAlignment="Center"
-                           HorizontalAlignment="Center" />
-                <TextBlock Text="支持拖拽 .xlsx / .xls 文件  |  或点击此处浏览选择"
-                           FontSize="11"
-                           Foreground="#90A4AE"
-                           TextAlignment="Center"
-                           HorizontalAlignment="Center"
-                           Margin="0,4,0,0" />
-            </StackPanel>
-        </Border>
+        <!-- ━━━━━━━━━━ Row 1：拖拽区（输入表 + 上次导出表） ━━━━━━━━━━ -->
+        <Grid Grid.Row="1" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左：输入表（SignalList）拖拽区 -->
+            <Border Grid.Column="0"
+                    Height="110"
+                    CornerRadius="10"
+                    BorderThickness="2"
+                    BorderBrush="#BBDEFB"
+                    Background="#F0F7FF"
+                    Cursor="Hand"
+                    AllowDrop="True">
+                <b:Interaction.Behaviors>
+                    <behaviors:DropZoneFileDropBehavior Command="{Binding DropFilesCommand}"
+                                                        AllowedExtensions=".xlsx;.xls" />
+                    <behaviors:MouseLeftButtonDownCommandBehavior Command="{Binding SelectFileCommand}" />
+                </b:Interaction.Behaviors>
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            IsHitTestVisible="False">
+                    <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
+                          Fill="#1976D2" Width="30" Height="30"
+                          Stretch="Uniform"
+                          HorizontalAlignment="Center"
+                          Margin="0,0,0,6" />
+                    <TextBlock Text="输入表（SignalList）"
+                               FontSize="12" FontWeight="Bold"
+                               Foreground="#1565C0"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,3" />
+                    <TextBlock Text="{Binding DropHintText}"
+                               FontSize="12"
+                               Foreground="#1565C0"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="拖拽 .xlsx / .xls  |  或点击此处选择"
+                               FontSize="11"
+                               Foreground="#90A4AE"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- 右：上次导出表拖拽区（可选，用于解析时排序） -->
+            <Border Grid.Column="2"
+                    Height="110"
+                    CornerRadius="10"
+                    BorderThickness="2"
+                    BorderBrush="#C8E6C9"
+                    Background="#F1F8E9"
+                    Cursor="Hand"
+                    AllowDrop="True">
+                <b:Interaction.Behaviors>
+                    <behaviors:DropZoneFileDropBehavior Command="{Binding DropExportedFilesCommand}"
+                                                        AllowedExtensions=".xlsx;.xls" />
+                    <behaviors:MouseLeftButtonDownCommandBehavior Command="{Binding SelectExportedFileCommand}" />
+                </b:Interaction.Behaviors>
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            IsHitTestVisible="False">
+                    <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
+                          Fill="#388E3C" Width="30" Height="30"
+                          Stretch="Uniform"
+                          HorizontalAlignment="Center"
+                          Margin="0,0,0,6" />
+                    <TextBlock Text="上次导出表（可选 · 排序基准）"
+                               FontSize="12" FontWeight="Bold"
+                               Foreground="#2E7D32"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,3" />
+                    <TextBlock Text="{Binding ExportedDropHintText}"
+                               FontSize="12"
+                               Foreground="#2E7D32"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="解析时按其顺序生成，新增同组信号追加到最后"
+                               FontSize="11"
+                               Foreground="#90A4AE"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
 
         <!-- ━━━━━━━━━━ Row 2：DataGrid ━━━━━━━━━━ -->
         <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="0">

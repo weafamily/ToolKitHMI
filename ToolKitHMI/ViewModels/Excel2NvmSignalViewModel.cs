@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Data;
 using System.IO;
 using System.Windows.Data;
 using System.Diagnostics;
@@ -20,6 +21,7 @@ namespace ToolKitHMI.ViewModels
         private readonly ILogService _log;
 
         private string _filePath = string.Empty;
+        private string _exportedFilePath = string.Empty;
         private bool _isBusy;
         private string _statusText = "Please select excel files for parsing";
 
@@ -41,6 +43,22 @@ namespace ToolKitHMI.ViewModels
                 {
                     RaisePropertyChanged(nameof(IsParseEnabled));
                     RaisePropertyChanged(nameof(DropHintText));
+                }
+            }
+        }
+
+        /// <summary>
+        /// 上次导出的 Excel 文件路径（可选）。解析时读取其 EPRM sheet 的 SWC_E2_WRITE_PORT 列顺序，
+        /// 作为本次匹配组的排序基准：已有组按原序，新增组追加到最后。
+        /// </summary>
+        public string ExportedFilePath
+        {
+            get => _exportedFilePath;
+            set
+            {
+                if (SetProperty(ref _exportedFilePath, value))
+                {
+                    RaisePropertyChanged(nameof(ExportedDropHintText));
                 }
             }
         }
@@ -69,6 +87,12 @@ namespace ToolKitHMI.ViewModels
             get => string.IsNullOrWhiteSpace(FilePath) ? "Select The Model SignalList Excel File" : Path.GetFileName(FilePath);
         }
 
+        /// <summary>上次导出表拖拽区提示文本：未选择时提示选择，已选择时显示文件名。</summary>
+        public string ExportedDropHintText
+        {
+            get => string.IsNullOrWhiteSpace(ExportedFilePath) ? "Select Previous Exported Excel (optional)" : Path.GetFileName(ExportedFilePath);
+        }
+
         public string RecordCountText => $"{SignalRecords.Count(r => r.IsPaired)} paired | {SignalRecords.Count(r => !r.IsPaired)} cfg";
 
         public ObservableCollection<SignalRecord> SignalRecords { get; } = new();
@@ -80,6 +104,8 @@ namespace ToolKitHMI.ViewModels
 
         public DelegateCommand SelectFileCommand { get; }
         public DelegateCommand<string[]> DropFilesCommand { get; }
+        public DelegateCommand SelectExportedFileCommand { get; }
+        public DelegateCommand<string[]> DropExportedFilesCommand { get; }
         public DelegateCommand ParseCommand { get; }
         public DelegateCommand ExportCommand { get; }
 
@@ -91,13 +117,16 @@ namespace ToolKitHMI.ViewModels
 
             SelectFileCommand = new DelegateCommand(OnSelectFile);
             DropFilesCommand = new DelegateCommand<string[]>(OnDropFiles);
+            SelectExportedFileCommand = new DelegateCommand(OnSelectExportedFile);
+            DropExportedFilesCommand = new DelegateCommand<string[]>(OnDropExportedFiles);
             ParseCommand = new DelegateCommand(OnParseAsync);
             ExportCommand = new DelegateCommand(OnExportAsync);
 
             SignalRecordsView = CollectionViewSource.GetDefaultView(SignalRecords);
             SignalRecordsView.Filter = obj => ((SignalRecord)obj).IsPaired;
             SignalRecordsView.GroupDescriptions.Add(new PropertyGroupDescription("GroupName"));
-            SignalRecordsView.SortDescriptions.Add(new SortDescription("GroupName", ListSortDirection.Ascending));
+            // 仅按 SignalType 排序（Input 在前、Output 在后）；组顺序由插入顺序决定，
+            // 以便在解析时按"上次导出表顺序"重排 SignalRecords 后，预览顺序与导出顺序一致
             SignalRecordsView.SortDescriptions.Add(new SortDescription("SignalType", ListSortDirection.Ascending));
 
             SignalRecords.CollectionChanged += OnSignalRecordsCollectionChanged;
@@ -138,6 +167,128 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        private void OnSelectExportedFile()
+        {
+            var openFileDialog = new OpenFileDialog
+            {
+                Filter = "Excel Files (*.xlsx;*.xls)|*.xlsx;*.xls|All Files (*.*)|*.*",
+                Title = "Select Previous Exported Excel File",
+                Multiselect = false
+            };
+
+            if (openFileDialog.ShowDialog() == true)
+            {
+                ExportedFilePath = openFileDialog.FileName;
+            }
+        }
+
+        private void OnDropExportedFiles(string[]? files)
+        {
+            if (files == null || files.Length == 0) return;
+
+            var excelFile = files.FirstOrDefault(f =>
+                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
+                f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrEmpty(excelFile))
+            {
+                ExportedFilePath = excelFile;
+            }
+        }
+
+        /// <summary>
+        /// 异步读取上次导出 Excel 的 EPRM sheet，按行序提取 SWC_E2_WRITE_PORT 列值，作为本次导出的排序基准。
+        /// 读取失败或列缺失时返回空列表（不影响解析，仅退化为字母序）。
+        /// </summary>
+        private async Task<List<string>> SafeReadPreviousWritePortsAsync(string filePath)
+        {
+            try
+            {
+                var dt = await _excelService.ReadExcelToDataTableAsync(filePath, "EPRM");
+                if (dt == null || dt.Rows.Count == 0) return new List<string>();
+
+                // 定位列名（容错：忽略大小写）
+                string? writePortCol = null;
+                foreach (DataColumn col in dt.Columns)
+                {
+                    if (string.Equals(col.ColumnName, "SWC_E2_WRITE_PORT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        writePortCol = col.ColumnName;
+                        break;
+                    }
+                }
+                if (writePortCol == null)
+                {
+                    LogWarn($"上次导出表 [{Path.GetFileName(filePath)}] 未找到 SWC_E2_WRITE_PORT 列，忽略排序基准");
+                    return new List<string>();
+                }
+
+                var result = new List<string>(dt.Rows.Count);
+                foreach (DataRow row in dt.Rows)
+                {
+                    var v = row[writePortCol]?.ToString()?.Trim() ?? string.Empty;
+                    result.Add(v);
+                }
+                LogInfo($"读取上次导出表排序基准: {result.Count} 行 WRITE_PORT");
+                return result;
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, $"读取上次导出表失败: {filePath}");
+                return new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// 按 <paramref name="prevWritePorts"/> 顺序重排信号记录。
+        /// <para>匹配组（IsPaired）按上次导出表中的 WRITE_PORT 出现顺序排列；新增的匹配组追加到最后，
+        /// 组间按 GroupName 字母序；只读配置信号（!IsPaired）统一放在所有匹配组之后。</para>
+        /// <para>若 <paramref name="prevWritePorts"/> 为空，则匹配组按 GroupName 字母序（保持原有行为）。</para>
+        /// </summary>
+        private static List<SignalRecord> ReorderRecords(List<SignalRecord> records, List<string>? prevWritePorts)
+        {
+            var matchedGroups = records
+                .Where(r => r.IsPaired)
+                .GroupBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var cfgRecords = records.Where(r => !r.IsPaired).ToList();
+
+            IEnumerable<IGrouping<string, SignalRecord>> orderedGroups;
+            if (prevWritePorts != null && prevWritePorts.Count > 0)
+            {
+                orderedGroups = matchedGroups
+                    .Select(g => new
+                    {
+                        Group = g,
+                        WritePort = g.FirstOrDefault(r => r.SignalType == SignalType.Output)?.InterfaceName ?? string.Empty
+                    })
+                    .Select(x => new
+                    {
+                        x.Group,
+                        x.WritePort,
+                        PrevIdx = prevWritePorts.FindIndex(s => string.Equals(s, x.WritePort, StringComparison.OrdinalIgnoreCase))
+                    })
+                    .OrderBy(x => x.PrevIdx == -1 ? 1 : 0)                       // 已有组(0) 优先于 新增组(1)
+                    .ThenBy(x => x.PrevIdx == -1 ? int.MaxValue : x.PrevIdx)     // 已有组按上次顺序
+                    .ThenBy(x => x.Group.Key, StringComparer.OrdinalIgnoreCase)  // 新增组按 GroupName 字母序
+                    .Select(x => x.Group);
+            }
+            else
+            {
+                orderedGroups = matchedGroups.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+            }
+
+            var result = new List<SignalRecord>(records.Count);
+            foreach (var g in orderedGroups)
+            {
+                // 组内 Input 在前、Output 在后
+                foreach (var r in g.OrderBy(r => r.SignalType))
+                    result.Add(r);
+            }
+            result.AddRange(cfgRecords);
+            return result;
+        }
+
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
         private async void OnParseAsync()
         {
@@ -161,6 +312,16 @@ namespace ToolKitHMI.ViewModels
                 StatusText = "Parsing Excel data...";
 
                 var records = await _parserService.ParseEprmSignalsAsync(FilePath);
+
+                // 若指定了上次导出表，读取其 EPRM sheet 的 WRITE_PORT 顺序作为排序基准（后台线程，避免阻塞 UI）
+                List<string>? prevWritePorts = null;
+                if (!string.IsNullOrWhiteSpace(ExportedFilePath) && File.Exists(ExportedFilePath))
+                {
+                    prevWritePorts = await SafeReadPreviousWritePortsAsync(ExportedFilePath);
+                }
+
+                // 按"上次导出表顺序"重排：已有组按原序，新增同组信号追加到最后；未指定时按 GroupName 字母序
+                records = ReorderRecords(records, prevWritePorts);
 
                 SignalRecords.Clear();
                 foreach (var record in records)
@@ -238,10 +399,11 @@ namespace ToolKitHMI.ViewModels
                 StatusText = "Exporting Excel file...";
 
                 // === E2 Ports Sheet：配对信号（IsPaired == true）===
+                // 组顺序由 SignalRecords 插入顺序决定（解析时已按"上次导出表顺序"重排），此处不再字母序排序，
+                // 以保证导出顺序与预览一致：已有组按上次顺序，新增组追加到最后
                 var groups = SignalRecords
                     .Where(r => r.IsPaired)
                     .GroupBy(r => r.GroupName)
-                    .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
                 int seq = 0;
