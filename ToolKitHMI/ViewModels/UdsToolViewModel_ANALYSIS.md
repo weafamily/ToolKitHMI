@@ -62,7 +62,7 @@
 | G17 | **P3** | `CanStatusDisplay` 用 `—` (em dash) 而非 `-` (hyphen) — 可能造成编码问题 | [UdsToolViewModel.cs#L243](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L243) |
 | G18 | **P3** | `SendUdsRequestCoreAsync` 中 `if (svc !=null && svc.NeedsDataIdentifier)` — `svc` 已在前文 null 检查，此处的 null 检查冗余 | [UdsToolViewModel.cs#L1009](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1009) |
 | G19 | **P3** | `SubscribeToEvents` 中 `if (_udsStack == null) return` — 死代码 | [UdsToolViewModel.cs#L92](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L92) |
-| G20 | **P3** | `ServiceDescriptors` 在构造函数硬编码 12 个服务 — 与 `UdsConfigService.CreateDefaultConfig` 中的 13 个服务（含 0x3E）重复且不一致 | [UdsToolViewModel.cs#L50-64](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L50-64) |
+| G20 | **P3** | `ServiceDescriptors` 在构造函数硬编码 12 个服务 — 与 `UdsConfigService.BuildTemplateConfig` 中的 13 个服务（含 0x3E）重复且不一致 | [UdsToolViewModel.cs#L50-64](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L50-64) |
 
 ---
 
@@ -534,9 +534,9 @@ namespace ToolKitHMI.Tests
 | L3 | **未订阅 ConfigChanged 事件** — `IUdsConfigService.ConfigChanged` 定义了但 ViewModel 没订阅 | 外部修改配置不会通知 ViewModel |
 | L4 | **重复加载** — `OnNavigatedTo` + `LoadConfigCommand` 都调用 `LoadConfiguration`，无去重 | 性能浪费，且第一次加载可能覆盖用户当次修改 |
 | L5 | **错误处理弱** — `LoadConfig` 失败时只 Warn，不抛异常，ViewModel 不知道是否成功 | 用户看到"加载成功"但实际配置未生效 |
-| L6 | **配置同步单向且只同步当前服务** — `SaveConfig` 时 `SyncServiceToConfig` 只同步当前选中服务 | 用户切换服务前未保存，其他服务配置丢失 |
+| L6 | **配置同步单向且只同步当前服务** — `SaveConfig` 时仅导出默认模板（`ApplyDefaultTemplate`），不保存当前 UI 修改 | 用户在 UI 上的修改不会持久化 |
 | L7 | **DID 预设与 Services 配置割裂** — `UdsServiceConfig.Did` 字段与 `UdsParameterPresetConfig` 中 DID 列表不同步 | 持久化的"上次选中 DID"与预设列表可能不一致 |
-| L8 | **默认配置硬编码且重复** — `CreateDefaultConfig` 中 13 个服务 DisplayName 与 ViewModel 中 `ServiceDescriptors` 12 个服务硬编码重复（少 0x3E） | 两处维护，易不一致 |
+| L8 | **默认配置硬编码且重复** — `BuildTemplateConfig` 中 13 个服务 DisplayName 与 ViewModel 中 `ServiceDescriptors` 12 个服务硬编码重复（少 0x3E） | 两处维护，易不一致 |
 
 ### 4.3 配置文件结构问题
 
@@ -574,7 +574,7 @@ namespace ToolKitHMI.Tests
 ┌─────────────────────────────────────────────────────┐
 │ App 启动                                             │
 │   └─ IUdsConfigService 构造时立即 LoadConfig()       │
-│      └─ 失败则 CreateDefaultConfig + SaveConfig      │
+│      └─ 失败则 ApplyDefaultTemplate + SaveConfig      │
 └──────────────────────┬──────────────────────────────┘
                        │ ConfigChanged 事件
                        ▼

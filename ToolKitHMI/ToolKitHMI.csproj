@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <DefineConstants>ENABLE_LOG_ANALOGDATA;ENABLE_LOG_CANTOOL;ENABLE_LOG_EXCEL2NVMSIGNAL;ENABLE_LOG_HWACODEGEN;ENABLE_LOG_INPUTDATA;ENABLE_LOG_OUTPUTDATA;ENABLE_LOG_SETTINGS;ENABLE_LOG_SIDEBAR;ENABLE_LOG_UDSTOOL</DefineConstants>
+    <DefineConstants>ENABLE_LOG_ANALOGDATA;ENABLE_LOG_CANTOOL;ENABLE_LOG_EXCEL2NVMSIGNAL;ENABLE_LOG_HWACODEGEN;ENABLE_LOG_INPUTDATA;ENABLE_LOG_OUTPUTDATA;ENABLE_LOG_SETTINGS;ENABLE_LOG_UDSTOOL</DefineConstants>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyTitle>ToolKitHMI</AssemblyTitle>
     <AssemblyDescription>HMI Toolkit - CAN/LIN/UDS Diagnostic Tool</AssemblyDescription>

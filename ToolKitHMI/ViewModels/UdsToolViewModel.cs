@@ -50,9 +50,6 @@ namespace ToolKitHMI.ViewModels
         /// <summary>CAN ID 批量更新标志：为 true 时 UpdateStackAddressesIfOpen 跳过，由调用方在批量结束后手动触发一次。</summary>
         private bool _isBatchUpdatingCanIds;
 
-        /// <summary>配置加载标志：为 true 时 SyncCurrentServiceToConfig 跳过，避免加载期间把旧 UI 状态覆盖刚读入的配置。</summary>
-        private bool _isLoadingConfiguration;
-
         /// <summary>S3 修复：服务切换标志。为 true 时 OnSubFunctionChanged 和 CustomDid setter 跳过 DataPayload 清空，
         /// 由 OnServiceChanged 末尾统一清空一次，避免 3 次冗余清空。</summary>
         private bool _isServiceChanging;
@@ -341,10 +338,6 @@ namespace ToolKitHMI.ViewModels
             {
                 if (_selectedService != value)
                 {
-                    // 切换服务前先同步旧服务的配置到配置对象，避免丢失
-                    if (_selectedService != null)
-                        SyncCurrentServiceToConfig();
-
                     if (SetProperty(ref _selectedService, value))
                     {
                         OnServiceChanged();
@@ -506,6 +499,22 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>将十六进制字符串解析为 uint（用于 CAN ID 解析）</summary>
         private static uint ParseHexToUInt(string? hex) => UdsMessageFormatter.ParseHexToUInt(hex);
+
+        /// <summary>
+        /// 校验 CAN ID 是否合法：
+        /// 1. 必须以 0x/0X 前缀开头（与项目配置/UI 显示格式一致）
+        /// 2. 有效十六进制且值 > 0
+        /// 3. 值 ≤ 0x1FFFFFFF（29 位扩展帧上限）
+        /// </summary>
+        private static bool IsValidCanId(string? hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex))
+                return false;
+            if (!hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var val = ParseHexToUInt(hex);
+            return val > 0 && val <= 0x1FFFFFFF;
+        }
 
         public class CanIdSet
         {
@@ -674,14 +683,14 @@ namespace ToolKitHMI.ViewModels
         {
             get
             {
-                if (string.IsNullOrEmpty(_udsRequestPreview) || _caretIndex <= 0)
+                if (string.IsNullOrEmpty(_udsRequestPreview) || _caretIndex < 0)
                     return string.Empty;
                 
                 int safeCaretIndex = Math.Min(_caretIndex, _udsRequestPreview.Length);
                 string textBeforeCaret = _udsRequestPreview.Substring(0, safeCaretIndex);
                 string hexChars = new string(textBeforeCaret.Where(c => char.IsLetterOrDigit(c)).ToArray());
                 int bytePos = (hexChars.Length + 1) / 2;
-                return $"@{bytePos}";
+                return bytePos.ToString();
             }
         }
 
@@ -1309,6 +1318,11 @@ namespace ToolKitHMI.ViewModels
                     .Select(e => new EnumOption { Value = (byte)e, Name = DtcControlTypeName(e) }).ToArray(),
                 0x2F => Enum.GetValues<InputOutputControlType>()
                     .Select(e => new EnumOption { Value = (byte)e, Name = InputOutputControlTypeName(e) }).ToArray(),
+                // 0x27 安全访问：仅展示 RequestSeed 等级（奇数 0x01/0x03/0x05），隐藏 SendKey 等级（偶数 0x02/0x04/0x06）。
+                // 原因：SendUdsRequestCoreAsync 中 0x27 走 RequestSecurityAccessAsync 自动 Seed→Key 全流程，
+                // 用户只需选择起始安全等级，协议栈内部自动完成 SendKey（密钥计算+发送），无需用户干预。
+                // 若暴露 SendKey 子功能会导致用户误选后请求语义错乱（ECU 期望先收 Seed 请求）。
+                // 参考：ISO 14229-1 §11.4，SecurityAccessLevelType 枚举定义见 UdsEnums.cs。
                 0x27 => new[]
                 {
                     new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel1, Name = "安全访问等级1" },
@@ -1620,7 +1634,7 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 弹出文件选择对话框，从用户指定的 JSON 配置文件加载完整配置并恢复 UI 状态：
         ///   ① CAN ID（批量更新，协议栈打开时仅热更新一次）
-        ///   ② SelectedService（从配置 Services 列表恢复，跳过 SyncCurrentServiceToConfig）
+        ///   ② SelectedService（从配置 Services 列表恢复）
         ///   ③ SelectedSubFunction / CustomDid / DataPayload
         /// 用户取消选择则不做任何操作。
         /// </summary>
@@ -1647,18 +1661,27 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
-            _isLoadingConfiguration = true;
             _isBatchUpdatingCanIds = true;
             try
             {
                 // ① 恢复 CAN ID（批量：setter 更新 UI 但跳过 UpdateStackAddressesIfOpen）
+                // 非法 CAN ID 不加载到 UI，保留当前值并告警
                 var conn = _configService.CurrentConfig.Connection;
-                RequestCanId = conn.RequestCanId;
-                ResponseCanId = conn.ResponseCanId;
-                FunctionCanId = conn.FunctionCanId;
+                if (IsValidCanId(conn.RequestCanId))
+                    RequestCanId = conn.RequestCanId;
+                else
+                    LogWarn($"[UDS] 配置中的 RequestCanId='{conn.RequestCanId}' 非法，保留当前值 '{RequestCanId}'");
+                if (IsValidCanId(conn.ResponseCanId))
+                    ResponseCanId = conn.ResponseCanId;
+                else
+                    LogWarn($"[UDS] 配置中的 ResponseCanId='{conn.ResponseCanId}' 非法，保留当前值 '{ResponseCanId}'");
+                if (IsValidCanId(conn.FunctionCanId))
+                    FunctionCanId = conn.FunctionCanId;
+                else
+                    LogWarn($"[UDS] 配置中的 FunctionCanId='{conn.FunctionCanId}' 非法，保留当前值 '{FunctionCanId}'");
 
-                // 同步 SelectedCanIdSet：在预设列表中查找匹配项，未匹配则动态添加
-                SyncSelectedCanIdSet(conn.RequestCanId, conn.ResponseCanId, conn.FunctionCanId);
+                // 同步 SelectedCanIdSet：使用实际赋值后的值（可能包含保留的旧值）
+                SyncSelectedCanIdSet(RequestCanId, ResponseCanId, FunctionCanId);
 
                 // 恢复安全算法
                 if (!string.IsNullOrWhiteSpace(conn.SecurityAlgorithm)
@@ -1681,10 +1704,13 @@ namespace ToolKitHMI.ViewModels
                 // ④ 日志输出（文件日志）
                 LogInfo($"[UDS] 配置文件加载成功 — 文件={filePath} TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId} 算法={SelectedSecurityAlgorithm} 服务=0x{_selectedService?.Sid:X2}");
             }
+            catch (Exception ex)
+            {
+                LogError(ex, $"[UDS] 配置恢复 UI 状态时发生异常 — 文件={filePath}");
+            }
             finally
             {
                 _isBatchUpdatingCanIds = false;
-                _isLoadingConfiguration = false;
                 // 批量结束后一次性热更新协议栈 CAN ID
                 UpdateStackAddressesIfOpen();
             }
@@ -1863,41 +1889,6 @@ namespace ToolKitHMI.ViewModels
                 LogInfo($"[UDS] 配置保存成功 — 文件={filePath} 算法={SelectedSecurityAlgorithm}");
             else
                 LogWarn($"[UDS] 配置保存失败 — 文件={filePath}");
-        }
-
-        /// <summary>将当前选中服务的 UI 状态同步到配置对象（不写入文件）。</summary>
-        private void SyncCurrentServiceToConfig()
-        {
-            // 配置加载期间跳过：避免 SelectedService setter 在加载时触发同步，
-            // 把尚未恢复的旧 UI 状态覆盖刚从文件读入的配置
-            if (_isLoadingConfiguration) return;
-            if (_selectedService == null) return;
-
-            // 同步 CAN ID 到配置
-            _configService.CurrentConfig.Connection.RequestCanId = RequestCanId;
-            _configService.CurrentConfig.Connection.ResponseCanId = ResponseCanId;
-            _configService.CurrentConfig.Connection.FunctionCanId = FunctionCanId;
-
-            // 同步安全算法到配置
-            _configService.CurrentConfig.Connection.SecurityAlgorithm = SelectedSecurityAlgorithm.ToString();
-
-            var svc = _configService.CurrentConfig.Services
-                .FirstOrDefault(s => s.Sid == $"0x{_selectedService.Sid:X2}");
-            if (svc == null)
-            {
-                svc = new UdsServiceConfig { Sid = $"0x{_selectedService.Sid:X2}" };
-                _configService.CurrentConfig.Services.Add(svc);
-            }
-
-            // 保存到配置时不带 SID 前缀（前缀仅用于 UI 显示，配置文件保持纯名称）
-            var displayName = _selectedService.DisplayName ?? "";
-            var dashIdx = displayName.IndexOf(" - ");
-            svc.DisplayName = dashIdx > 0 ? displayName.Substring(dashIdx + 3).Trim() : displayName;
-            svc.SubFunctionId = SelectedSubFunction != null
-                ? $"0x{SelectedSubFunction.Value:X2}" : null;
-            svc.Did = !string.IsNullOrWhiteSpace(CustomDid) ? CustomDid
-                : SelectedDidPreset != null ? $"0x{SelectedDidPreset.DataIdentifier:X4}" : null;
-            svc.DataPayload = DataPayload;
         }
 
         #endregion

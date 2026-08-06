@@ -164,7 +164,7 @@ namespace ToolKitHMI.Services
 
                 lock (_fallbackLock)
                 {
-                    // отй╫ж╦╤╗ UTF-8ё╗нч BOMё╘ё╨╠эцБтзжпнд Windows иой╧сцо╣мЁд╛хо GBK ╣╪жб╨╛жпнд╣дхуж╬брбК
+                    // Ф≤╬Е╪▐Ф▄┤Е╝  UTF-8О╪┬Ф≈═ BOMО╪┴О╪ И│©Е┘█Е°╗Д╦╜Ф√┤ Windows Д╦┼Д╫©Г■╗ГЁ╩Г╩÷И╩≤Х╝╓ GBK Е╞╪Х┤╢Е░╚Д╦╜Ф√┤Г └Ф≈╔Е©≈Д╧╠Г═│
                     File.AppendAllText(_fallbackLogPath, sb.ToString(), new UTF8Encoding(false));
                 }
             }

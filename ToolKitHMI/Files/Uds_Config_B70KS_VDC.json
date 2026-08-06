@@ -4,7 +4,15 @@
     "ResponseCanId": "0x7EC",
     "FunctionCanId": "0x7DF",
     "SecurityAlgorithm": "B70KSVDC",
-    "SessionTimeoutSeconds": 5
+    "SessionTimeoutSeconds": 5,
+    "FdFrame": true,
+    "FdBrs": true,
+    "P2TimeoutMs": 50,
+    "P2StarTimeoutMs": 5000,
+    "N_BsTimeoutMs": 75,
+    "N_CrTimeoutMs": 75,
+    "STminMs": 10,
+    "BlockSize": 0
   },
   "Services": [
     {
@@ -64,121 +72,48 @@
           "DataIdentifier": "0xF195",
           "DidDescription": "ECUSoftwareVersionNumber"
         }
-      },
-      {
-        "IsDefault": true,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF191",
-          "DidDescription": "ECUHardwareVersionNumber"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF190",
-          "DidDescription": "VIN"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF1A1",
-          "DidDescription": "VehicleConfiguration"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF183",
-          "DidDescription": "BootloaderSoftwareVersionNumber"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF184",
-          "DidDescription": "ApplicationSoftwareFingerPrint"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF18A",
-          "DidDescription": "SupplierCode"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0x0FD1",
-          "DidDescription": "VehicleFunctionID"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF010",
-          "DidDescription": "CalibrationSoftwareVersionNumber"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0x20F7",
-          "DidDescription": "Read Key Number"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xFDA0",
-          "DidDescription": "HardwardOutputPortStatus"
-        }
       }
     ],
     "0x2E": [
       {
-        "IsDefault": false,
+        "IsDefault": true,
         "DataIdentifier": {
           "DataIdentifier": "0xF190",
           "DidDescription": "VIN"
-        }
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       },
       {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF1A1",
           "DidDescription": "VehicleConfiguration"
-        }
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       }
     ],
     "0x2F": [
       {
-        "IsDefault": false,
+        "IsDefault": true,
         "DataIdentifier": {
           "DataIdentifier": "0xFDA0",
           "DidDescription": "HardwardOutputPortStatus"
-        }
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       }
     ],
     "0x31": [
       {
-        "IsDefault": false,
+        "IsDefault": true,
         "DataIdentifier": {
-          "DataIdentifier": "0x8023",
-          "DidDescription": "VDC Test Frame"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0x3048",
-          "DidDescription": "IGN Control"
-        }
+          "DataIdentifier": "0x7C23",
+          "DidDescription": "Test Frame Control"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00"
       }
     ]
   },
   "Version": "1.0",
-  "LastModified": "2026-07-18 13:02:25",
+  "LastModified": "2026-08-06 15:07:43",
   "Description": "UDS 诊断服务默认配置"
 }

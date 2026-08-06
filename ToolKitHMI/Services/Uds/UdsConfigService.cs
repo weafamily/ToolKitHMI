@@ -37,10 +37,7 @@ namespace ToolKitHMI.Services.Uds
         }
 
         /// <summary>用默认模板替换当前配置（保留所有 DID 预设和完整服务列表）。</summary>
-        public void ApplyDefaultTemplate()
-        {
-            CreateDefaultConfig();
-        }
+        public void ApplyDefaultTemplate() => _config = BuildTemplateConfig();
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
@@ -73,6 +70,11 @@ namespace ToolKitHMI.Services.Uds
                 var config = JsonSerializer.Deserialize<UdsServiceRootConfig>(json, _jsonOptions);
                 if (config == null)
                     return false;
+
+                // 防御 JSON 中显式 null 字段覆盖默认值（System.Text.Json 会用 null 覆盖 = new() 初始值）
+                config.Connection ??= new UdsConnectionConfig();
+                config.Services ??= new List<UdsServiceConfig>();
+                config.ParameterPreset ??= new UdsParameterPresetConfig();
 
                 _config = config;
                 _configFilePath = filePath;  // 后续 SaveConfig 保存到新路径
@@ -113,18 +115,15 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>获取指定 SID 的 DID 预设列表（若当前配置无预设则回退到模板默认值）。</summary>
         public List<UdsParameterPresetJson> GetPresetsForService(byte sid)
         {
+            if (_config.ParameterPreset == null)
+                return new List<UdsParameterPresetJson>();
+
             var presets = _config.ParameterPreset.GetForService(sid);
             if (presets.Count > 0)
                 return presets;
 
             // M-9 修复：使用 Lazy 线程安全访问模板缓存
             return _templateCache.Value.ParameterPreset.GetForService(sid);
-        }
-
-        /// <summary>创建默认诊断服务配置（设置到当前工作配置）。</summary>
-        private void CreateDefaultConfig()
-        {
-            _config = BuildTemplateConfig();
         }
 
         /// <summary>构建完整默认模板配置（不影响当前工作配置）。</summary>
