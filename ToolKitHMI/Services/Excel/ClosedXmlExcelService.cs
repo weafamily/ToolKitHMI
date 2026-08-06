@@ -195,6 +195,36 @@ namespace ToolKitHMI.Services.Excel
         public Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1")
             => Task.Run(() => ExportListToExcel(data, filePath, columns, sheetName));
 
+        /// <inheritdoc/>
+        public void AppendListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName)
+        {
+            filePath = ThrowIfInvalidPath(filePath);
+            ArgumentNullException.ThrowIfNull(data);
+            ArgumentNullException.ThrowIfNull(columns);
+
+            var colList = columns.ToList();
+            if (colList.Count == 0)
+                throw new ArgumentException("列映射列表不能为空。", nameof(columns));
+
+            try
+            {
+                // 文件存在时打开追加新 Sheet，不存在时新建
+                using var workbook = File.Exists(filePath) ? new XLWorkbook(filePath) : new XLWorkbook();
+                var ws = workbook.Worksheets.Add(MakeValidSheetName(sheetName, workbook));
+                WriteMappedListToSheet(ws, data, colList);
+                SaveWorkbook(workbook, filePath);
+            }
+            catch (Exception ex)
+            {
+                _log.Error(ex, $"追加导出实体集合到 Excel 失败: {filePath} [{sheetName}]");
+                throw;
+            }
+        }
+
+        /// <inheritdoc/>
+        public Task AppendListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName)
+            => Task.Run(() => AppendListToExcel(data, filePath, columns, sheetName));
+
         /// <summary>
         /// 按自定义列映射将数据写入 Sheet。
         /// </summary>

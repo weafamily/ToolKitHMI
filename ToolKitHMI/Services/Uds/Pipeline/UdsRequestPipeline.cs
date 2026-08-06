@@ -165,7 +165,7 @@ namespace ToolKitHMI.Services.Uds.Pipeline
                 return null;
             }
 
-            return $"服务 0x{context.Sid:X2} 需要安全访问解锁";
+            return $"诊断服务 0x{context.Sid:X2} 需要安全访问解锁";
         }
     }
 

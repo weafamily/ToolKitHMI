@@ -20,5 +20,14 @@ namespace ToolKitHMI.Models.ExcelParser
         public DataTypeConsistency DataTypeConsistent { get; set; }
 
         public string GroupName { get; set; } = string.Empty;
+
+        /// <summary>是否为配对信号（同组 Input+Output 各一条），用于区分 E2 读写对 vs 只读配置信号。</summary>
+        public bool IsPaired { get; set; }
+
+        [DisplayName("信号说明")]
+        public string Description { get; set; } = string.Empty;
+
+        [DisplayName("详细说明")]
+        public string DetailDescription { get; set; } = string.Empty;
     }
 }

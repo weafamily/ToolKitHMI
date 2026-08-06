@@ -69,7 +69,7 @@ namespace ToolKitHMI.ViewModels
             get => string.IsNullOrWhiteSpace(FilePath) ? "Select Excel File" : Path.GetFileName(FilePath);
         }
 
-        public string RecordCountText => $"{SignalRecords.Count} records";
+        public string RecordCountText => $"{SignalRecords.Count(r => r.IsPaired)} paired | {SignalRecords.Count(r => !r.IsPaired)} cfg";
 
         public ObservableCollection<SignalRecord> SignalRecords { get; } = new();
 
@@ -95,6 +95,7 @@ namespace ToolKitHMI.ViewModels
             ExportCommand = new DelegateCommand(OnExportAsync);
 
             SignalRecordsView = CollectionViewSource.GetDefaultView(SignalRecords);
+            SignalRecordsView.Filter = obj => ((SignalRecord)obj).IsPaired;
             SignalRecordsView.GroupDescriptions.Add(new PropertyGroupDescription("GroupName"));
             SignalRecordsView.SortDescriptions.Add(new SortDescription("GroupName", ListSortDirection.Ascending));
             SignalRecordsView.SortDescriptions.Add(new SortDescription("SignalType", ListSortDirection.Ascending));
@@ -224,7 +225,9 @@ namespace ToolKitHMI.ViewModels
                 IsBusy = true;
                 StatusText = "Exporting Excel file...";
 
+                // === E2 Ports Sheet：配对信号（IsPaired == true）===
                 var groups = SignalRecords
+                    .Where(r => r.IsPaired)
                     .GroupBy(r => r.GroupName)
                     .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
                     .ToList();
@@ -241,8 +244,6 @@ namespace ToolKitHMI.ViewModels
                     string dataType = outputs.FirstOrDefault()?.DataType
                                    ?? inputs.FirstOrDefault()?.DataType
                                    ?? string.Empty;
-                    // 值成员名取输出/输入接口名（输出优先）
-                    string valueMember = writePort != string.Empty ? writePort : readPort;
 
                     string inputSpecial = inputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
                     string outputSpecial = outputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
@@ -253,15 +254,14 @@ namespace ToolKitHMI.ViewModels
                     {
                         No = seq,
                         SwcE2PortDataType = dataType,
-                        // 以下字段在 EPRM 源数据中无直接对应项，按语义补全映射或填空字符串
-                        SwcE2ValueMember = valueMember,
-                        SwcE2ValueMemberDataType = dataType,
-                        Block = g.Key ?? string.Empty,
-                        NvDataTypeClass = string.Empty,   // 源数据无对应字段
+                        SwcE2ValueMember = string.Empty,            // 源数据无对应字段
+                        SwcE2ValueMemberDataType = string.Empty,    // 源数据无对应字段
+                        Block = string.Empty,                       // 源数据无对应字段
+                        NvDataTypeClass = string.Empty,             // 源数据无对应字段
                         SwcE2WritePort = writePort,
                         SwcE2ReadPort = readPort,
-                        NvDataPort = string.Empty,        // 源数据无对应字段
-                        SwcE2InitValue = string.Empty,    // 源数据无对应字段
+                        NvDataPort = string.Empty,                  // 源数据无对应字段
+                        SwcE2InitValue = string.Empty,              // 源数据无对应字段
                         Remark = remark
                     });
                 }
@@ -281,10 +281,44 @@ namespace ToolKitHMI.ViewModels
                     new("Remark", x => x.Remark) { Width = 30 }
                 };
 
-                await _excelService.ExportListToExcelAsync(rows, saveFileDialog.FileName, columns, "E2 Ports");
+                await _excelService.ExportListToExcelAsync(rows, saveFileDialog.FileName, columns, "EPRM");
 
-                StatusText = $"Export complete ({rows.Count} groups)";
-                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} groups)");
+                // === CFG Sheet：只读配置信号（IsPaired == false），同名信号去重 ===
+                var cfgRecords = SignalRecords
+                    .Where(r => !r.IsPaired)
+                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .ToList();
+
+                int cfgSeq = 0;
+                var cfgRows = cfgRecords.Select(r => new CfgRow
+                {
+                    No = ++cfgSeq,
+                    SignalType = r.SignalType.ToString(),
+                    InterfaceName = r.InterfaceName,
+                    DataType = r.DataType,
+                    Description = r.Description,
+                    DetailDescription = r.DetailDescription,
+                    SpecialProcessing = r.SpecialProcessing
+                }).ToList();
+
+                var cfgColumns = new List<ExcelColumnMapping<CfgRow>>
+                {
+                    new("No", x => x.No) { Width = 6 },
+                    new("信号类型", x => x.SignalType) { Width = 10 },
+                    new("接口名称", x => x.InterfaceName) { Width = 45 },
+                    new("数据类型", x => x.DataType) { Width = 30 },
+                    new("信号说明", x => x.Description) { Width = 40 },
+                    new("详细说明", x => x.DetailDescription) { Width = 50 },
+                    new("特殊处理", x => x.SpecialProcessing) { Width = 40 }
+                };
+
+                await _excelService.AppendListToExcelAsync(cfgRows, saveFileDialog.FileName, cfgColumns, "CFG");
+
+                StatusText = $"Export complete ({rows.Count} EPRM + {cfgRows.Count} cfg)";
+                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} EPRM, {cfgRows.Count} cfg)");
             }
             catch (Exception ex)
             {
@@ -313,6 +347,20 @@ namespace ToolKitHMI.ViewModels
             public string NvDataPort { get; set; } = string.Empty;
             public string SwcE2InitValue { get; set; } = string.Empty;
             public string Remark { get; set; } = string.Empty;
+        }
+
+        /// <summary>
+        /// 只读配置信号导出行模型（无配对 Output 的 Input 信号）。
+        /// </summary>
+        private sealed class CfgRow
+        {
+            public int No { get; set; }
+            public string SignalType { get; set; } = string.Empty;
+            public string InterfaceName { get; set; } = string.Empty;
+            public string DataType { get; set; } = string.Empty;
+            public string Description { get; set; } = string.Empty;
+            public string DetailDescription { get; set; } = string.Empty;
+            public string SpecialProcessing { get; set; } = string.Empty;
         }
 
         private bool ValidateFilePath()

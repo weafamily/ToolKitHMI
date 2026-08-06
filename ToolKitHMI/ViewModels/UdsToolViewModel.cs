@@ -825,13 +825,7 @@ namespace ToolKitHMI.ViewModels
                     first = false;
                     
                     var rawData = frameLog.RawData;
-                    int actualLen = rawData.Length;
-                    for (int i = rawData.Length - 1; i >= 0; i--)
-                    {
-                        if (rawData[i] != 0)
-                            break;
-                        actualLen--;
-                    }
+                    int actualLen = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(frameLog.Kind, rawData);
 
                     var dataSb = new System.Text.StringBuilder();
                     for (int i = 0; i < actualLen; i++)

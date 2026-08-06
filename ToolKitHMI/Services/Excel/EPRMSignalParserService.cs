@@ -39,7 +39,11 @@ namespace ToolKitHMI.Services.Excel
             InputRemark,
             OutputRemark,
             InputSpecial,
-            OutputSpecial
+            OutputSpecial,
+            InputDescription,
+            InputDetailDescription,
+            OutputDescription,
+            OutputDetailDescription
         }
 
         /// <summary>
@@ -119,6 +123,30 @@ namespace ToolKitHMI.Services.Excel
                 "OUTPUT 特殊接口(CAN/E2) 信号处理方式",
                 "特殊接口(CAN/E2)信", "特殊接口(CAN/E2) 信",
                 "特殊接口（CAN/E2）信"
+            },
+            [ColumnKey.InputDescription] = new[]
+            {
+                "输入说明", "INPUT说明", "INPUT 说明",
+                "InputDescription", "INPUT_DESCRIPTION",
+                "输入信号说明", "INPUT输入说明", "INPUT 输入说明"
+            },
+            [ColumnKey.InputDetailDescription] = new[]
+            {
+                "输入详细说明", "INPUT详细说明", "INPUT 详细说明",
+                "InputDetailDescription", "INPUT_DETAIL_DESCRIPTION",
+                "输入信号详细说明", "INPUT输入详细说明", "INPUT 输入详细说明"
+            },
+            [ColumnKey.OutputDescription] = new[]
+            {
+                "输出说明", "OUTPUT说明", "OUTPUT 说明",
+                "OutputDescription", "OUTPUT_DESCRIPTION",
+                "输出信号说明", "OUTPUT输出说明", "OUTPUT 输出说明"
+            },
+            [ColumnKey.OutputDetailDescription] = new[]
+            {
+                "输出详细说明", "OUTPUT详细说明", "OUTPUT 详细说明",
+                "OutputDetailDescription", "OUTPUT_DETAIL_DESCRIPTION",
+                "输出信号详细说明", "OUTPUT输出详细说明", "OUTPUT 输出详细说明"
             }
         };
 
@@ -189,16 +217,12 @@ namespace ToolKitHMI.Services.Excel
             AssignGroupNames(allRecords);
             CheckDataTypeConsistency(allRecords);
 
-            // 过滤规则：
-            //   - 组条目数 == 2 时，始终显示（即使 DataTypeConsistent == No，用于人工核对）
-            //   - 组条目数 != 2 且 DataTypeConsistent == No 时，不显示（数据质量存疑）
-            var displayRecords = allRecords.GroupBy(r => r.GroupName)
-                .Where(g => g.Count() == 2 || g.All(r => r.DataTypeConsistent == DataTypeConsistency.Yes))
-                .SelectMany(g => g)
-                .ToList();
-
-            _log.Info($"[EPRM解析] 全部 {allRecords.Count} 条，过滤后显示 {displayRecords.Count} 条");
-            return displayRecords;
+            // 不再过滤：返回全部记录，由调用方通过 IsPaired 区分配对信号 vs 只读配置信号。
+            // 配对信号（IsPaired=true）→ E2 Ports 表
+            // 只读配置信号（IsPaired=false）→ Cfg 表
+            int pairedCount = allRecords.Count(r => r.IsPaired);
+            _log.Info($"[EPRM解析] 全部 {allRecords.Count} 条，配对信号 {pairedCount} 条，只读配置 {allRecords.Count - pairedCount} 条");
+            return allRecords;
         }
 
         /// <summary>
@@ -215,11 +239,14 @@ namespace ToolKitHMI.Services.Excel
         }
 
         /// <summary>
-        /// 校验同组信号的数据类型一致性。
-        /// <para>按 <see cref="SignalRecord.GroupName"/> 分组，组内只有两条且数据类型相同（或一条为空）时标记为 <see cref="DataTypeConsistency.Yes"/>。</para>
-        /// <para>组内不是两条时，全部标记为 <see cref="DataTypeConsistency.No"/>（数据不完整）。</para>
+        /// 校验同组信号的数据类型一致性，并标记是否为配对信号。
+        /// <para>按 <see cref="SignalRecord.GroupName"/> 分组：</para>
+        /// <list type="bullet">
+        /// <item>组内恰好两条 → <see cref="SignalRecord.IsPaired"/> = true，校验数据类型一致性。</item>
+        /// <item>组内非两条 → <see cref="SignalRecord.IsPaired"/> = false，标记为只读配置信号。</item>
+        /// </list>
         /// </summary>
-        /// <param name="records">信号记录列表（就地修改 <see cref="SignalRecord.DataTypeConsistent"/>）。</param>
+        /// <param name="records">信号记录列表（就地修改 <see cref="SignalRecord.DataTypeConsistent"/> 和 <see cref="SignalRecord.IsPaired"/>）。</param>
         private void CheckDataTypeConsistency(List<SignalRecord> records)
         {
             var groups = records.GroupBy(r => r.GroupName).ToList();
@@ -232,6 +259,7 @@ namespace ToolKitHMI.Services.Excel
                     foreach (var record in groupList)
                     {
                         record.DataTypeConsistent = DataTypeConsistency.No;
+                        record.IsPaired = false;
                     }
                     continue;
                 }
@@ -245,6 +273,7 @@ namespace ToolKitHMI.Services.Excel
                 foreach (var record in groupList)
                 {
                     record.DataTypeConsistent = isConsistent ? DataTypeConsistency.Yes : DataTypeConsistency.No;
+                    record.IsPaired = true;
                 }
             }
         }
@@ -330,6 +359,10 @@ namespace ToolKitHMI.Services.Excel
                 int outputRemarkIdx = colMap.GetValueOrDefault(ColumnKey.OutputRemark, -1);
                 int inputSpecialIdx = colMap.GetValueOrDefault(ColumnKey.InputSpecial, -1);
                 int outputSpecialIdx = colMap.GetValueOrDefault(ColumnKey.OutputSpecial, -1);
+                int inputDescIdx = colMap.GetValueOrDefault(ColumnKey.InputDescription, -1);
+                int inputDetailIdx = colMap.GetValueOrDefault(ColumnKey.InputDetailDescription, -1);
+                int outputDescIdx = colMap.GetValueOrDefault(ColumnKey.OutputDescription, -1);
+                int outputDetailIdx = colMap.GetValueOrDefault(ColumnKey.OutputDetailDescription, -1);
 
                 _log.Info($"[EPRM解析] Sheet [{sheetName}] 列索引: " +
                     $"INPUT信号={inputSignalIdx}, INPUTRemark={inputRemarkIdx}, INPUTSpecial={inputSpecialIdx}, " +
@@ -390,7 +423,9 @@ namespace ToolKitHMI.Services.Excel
                                     SignalType = SignalType.Input,
                                     InterfaceName = signalName,
                                     DataType = dataTypeIdx >= 0 ? (GetCellText(ws.Cell(r, dataTypeIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    SpecialProcessing = inputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, inputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty
+                                    SpecialProcessing = inputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, inputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                    Description = inputDescIdx >= 0 ? (GetCellText(ws.Cell(r, inputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                    DetailDescription = inputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, inputDetailIdx))?.Trim() ?? string.Empty) : string.Empty
                                 });
                             }
                         }
@@ -424,7 +459,9 @@ namespace ToolKitHMI.Services.Excel
                                     SignalType = SignalType.Output,
                                     InterfaceName = signalName,
                                     DataType = enumStructIdx >= 0 ? (GetCellText(ws.Cell(r, enumStructIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    SpecialProcessing = outputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, outputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty
+                                    SpecialProcessing = outputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, outputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                    Description = outputDescIdx >= 0 ? (GetCellText(ws.Cell(r, outputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                    DetailDescription = outputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, outputDetailIdx))?.Trim() ?? string.Empty) : string.Empty
                                 });
                             }
                         }

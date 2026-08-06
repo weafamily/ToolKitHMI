@@ -110,6 +110,21 @@ namespace ToolKitHMI.Services.Excel
         Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1");
 
         /// <summary>
+        /// 将实体集合按自定义列映射追加到已存在 Excel 文件的新 Sheet 中。
+        /// <para>如果目标文件不存在则新建文件。用于多 Sheet 导出场景：先调用 <see cref="ExportListToExcel{T}(IEnumerable{T}, string, IEnumerable{ExcelColumnMapping{T}}, string)"/> 创建第一个 Sheet，
+        /// 再调用本方法追加后续 Sheet。</para>
+        /// </summary>
+        /// <typeparam name="T">实体类型。</typeparam>
+        /// <param name="data">待导出集合。</param>
+        /// <param name="filePath">已存在的目标文件路径。</param>
+        /// <param name="columns">自定义列映射列表（顺序即 Excel 中列的顺序）。</param>
+        /// <param name="sheetName">追加的 Sheet 名称。</param>
+        void AppendListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName);
+
+        /// <summary>异步追加实体集合到已存在 Excel 文件的新 Sheet（不阻塞 UI 线程）。</summary>
+        Task AppendListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName);
+
+        /// <summary>
         /// 获取工作簿中所有 Sheet 的名称列表。
         /// </summary>
         /// <param name="filePath">Excel 文件绝对路径。</param>

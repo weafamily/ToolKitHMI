@@ -7,6 +7,7 @@ using ToolKitHMI.Services;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Adapter;
 using ToolKitHMI.Services.Uds.Command;
+using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Events;
 using ToolKitHMI.Services.Uds.Factory;
 using ToolKitHMI.Services.Uds.Interfaces;
@@ -955,13 +956,7 @@ namespace ToolKitHMI.Services.Uds.Core
                     firstLine = false;
 
                     var rawData = frameLog.RawData;
-                    int actualLen = rawData.Length;
-                    for (int i = rawData.Length - 1; i >= 0; i--)
-                    {
-                        if (rawData[i] != 0)
-                            break;
-                        actualLen--;
-                    }
+                    int actualLen = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(frameLog.Kind, rawData);
 
                     for (int i = 0; i < actualLen; i++)
                     {

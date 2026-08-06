@@ -1,6 +1,7 @@
 using System;
 using FluentAssertions;
 using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Core;
 using Xunit;
 
@@ -372,6 +373,94 @@ namespace ToolKitHMI.Tests.Services
             isCanFd.Should().BeTrue();
             frame.Length.Should().Be(64);
             frame[0].Should().Be(0x31); // (FC << 4) | Wait
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  CalculateIsoTpFrameEffectiveLength — 边界测试
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public void CalcEffectiveLength_ClassicSF_ZeroBytesInValidData_ReturnsCorrectLength()
+        {
+            // Classic SF: PCI=0x03, 有效数据=[62 F1 00], 填充=[00 00 00 00]
+            // 数据中含 0x00，填充也恰好是 0x00
+            var raw = new byte[] { 0x03, 0x62, 0xF1, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw);
+            len.Should().Be(4); // 1(PCI) + 3(data) = 4, 填充的 0x00 不应被误裁
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_ClassicSF_AllZeroPayload_ReturnsCorrectLength()
+        {
+            // Classic SF: PCI=0x07, 有效数据全 0x00 (DID 未编程)
+            var raw = new byte[] { 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw);
+            len.Should().Be(8); // 1(PCI) + 7(data) = 8, 全 0x00 是合法有效数据
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_ClassicSF_MaxBoundary_L7()
+        {
+            // Classic SF: PCI=0x07, 最大有效数据长度 (7 字节)
+            var raw = new byte[] { 0x07, 0x22, 0xF1, 0x90, 0x12, 0x34, 0x56, 0x78 };
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw);
+            len.Should().Be(8); // 1 + 7 = 8, 完整 8 字节
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_ClassicSF_MinBoundary_L1()
+        {
+            // Classic SF: PCI=0x01, 最小有效数据长度 (1 字节)
+            var raw = new byte[] { 0x01, 0x50, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA };
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw);
+            len.Should().Be(2); // 1 + 1 = 2
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_CanFdSfEscape_ZeroBytesInValidData_ReturnsCorrectLength()
+        {
+            // CAN FD SF escape: [00 14] [62 F1 90] [00 × 12] [填充 0xAA]
+            // SF_DL=0x14 (20 字节), 数据中含 0x00
+            var raw = new byte[] {
+                0x00, 0x14, 0x62, 0xF1, 0x90,
+                0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00,
+                0xAA, 0xAA, 0xAA, 0xAA  // 4 字节填充 (DLC=24 对齐)
+            };
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, raw);
+            len.Should().Be(22); // 2(PCI escape) + 20(data) = 22, 0xAA 填充不应被误裁
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_CanFdSfEscape_AllZeroPayload_ReturnsCorrectLength()
+        {
+            // CAN FD SF escape: [00 11] [62 F1 00] [00 × 15]
+            // SF_DL=0x11 (17 字节 VIN, 全 0x00 未编程)
+            var raw = new byte[20];
+            raw[0] = 0x00; raw[1] = 0x11; // PCI escape: DL=17
+            raw[2] = 0x62; raw[3] = 0xF1; raw[4] = 0x00; // UDS 响应头
+            // raw[5..21] 全 0x00 (未编程 VIN)
+            // raw[19] = 0xCC (1 字节填充)
+            for (int i = 5; i < 19; i++) raw[i] = 0x00;
+            raw[19] = 0xCC;
+
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, raw);
+            len.Should().Be(19); // 2(PCI) + 17(data) = 19, 全 0x00 是合法有效数据
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_NullInput_ReturnsZero()
+        {
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, null);
+            len.Should().Be(0);
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_EmptyInput_ReturnsZero()
+        {
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, Array.Empty<byte>());
+            len.Should().Be(0);
         }
     }
 }

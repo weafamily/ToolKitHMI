@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Text;
+using ToolKitHMI.Services.Uds.Core;
 
 namespace ToolKitHMI.Services.Uds.Common
 {
@@ -169,6 +170,67 @@ namespace ToolKitHMI.Services.Uds.Common
             if (string.IsNullOrWhiteSpace(hex)) return 0;
             var clean = hex.Replace("0x", "").Replace("0X", "").Replace(" ", "");
             return uint.TryParse(clean, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var val) ? val : 0;
+        }
+
+        /// <summary>
+        /// 根据 ISO-TP 帧类型 + PCI 计算真实有效数据长度（去除 CAN 帧物理填充字节）。
+        /// 绝不通过「末尾 == 0x00」启发式判断，避免误伤有效数据中的 0。
+        /// <para>
+        /// 支持所有 ISO-TP 帧类型:
+        ///   - ClassicSingleFrame: PCI 低 4 位 = SF_DL，返回 1 + SF_DL
+        ///   - CanFdSingleFrameEscape: PCI=0x00，Byte#1 = SF_DL，返回 2 + SF_DL
+        ///   - CanFdSingleFrame: PCI = SF_DL（≤62B），返回 1 + PCI
+        ///   - FirstFrame / EcuFirstFrame / ConsecutiveFrame / FlowControl: 返回物理帧长度
+        /// </para>
+        /// </summary>
+        /// <param name="kind">ISO-TP 帧类型</param>
+        /// <param name="rawData">原始 CAN 帧数据（含 PCI 头）</param>
+        /// <returns>真实有效数据长度（含 PCI 头），最小 0</returns>
+        public static int CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind kind, byte[]? rawData)
+        {
+            if (rawData == null || rawData.Length == 0)
+                return 0;
+
+            byte pci = rawData[0];
+
+            switch (kind)
+            {
+                case IsoTpFrameKind.ClassicSingleFrame:
+                {
+                    int sfDl = pci & 0x0F;
+                    return Math.Min(rawData.Length, 1 + sfDl);
+                }
+
+                case IsoTpFrameKind.CanFdSingleFrameEscape:
+                {
+                    if (rawData.Length < 2) return rawData.Length;
+                    int sfDl = rawData[1];
+                    return Math.Min(rawData.Length, 2 + sfDl);
+                }
+
+                case IsoTpFrameKind.CanFdSingleFrame:
+                {
+                    int sfDl = pci;
+                    if (sfDl < 1 || sfDl > UdsTiming.CanFdSingleFrameMaxData)
+                        sfDl = rawData.Length - 1;
+                    return Math.Min(rawData.Length, 1 + sfDl);
+                }
+
+                case IsoTpFrameKind.FirstFrame:
+                case IsoTpFrameKind.EcuFirstFrame:
+                {
+                    if (rawData.Length >= 7 && (pci & 0x0F) == 0x00 && rawData[1] == 0x00)
+                        return rawData.Length;
+                    return rawData.Length;
+                }
+
+                case IsoTpFrameKind.ConsecutiveFrame:
+                case IsoTpFrameKind.FlowControl:
+                    return rawData.Length;
+
+                default:
+                    return rawData.Length;
+            }
         }
     }
 }
