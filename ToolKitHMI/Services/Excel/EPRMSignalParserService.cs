@@ -30,19 +30,60 @@ namespace ToolKitHMI.Services.Excel
         /// <summary>
         /// 逻辑列枚举，用于白名单字典的键。
         /// </summary>
+        /// <remarks>
+        /// <b>输入表列布局（B70KS_Model_SignalList_R.xlsx 各组件 Sheet，固定 17 列）</b><para />
+        /// 列头在第 1 行，部分列头含 Alt+Enter 换行（下表用 <c>\n</c> 表示）：<para />
+        /// <list type="table">
+        /// <listheader><term>Col</term><term>表头原文</term><term>是否解析</term><term>对应枚举</term></listheader>
+        /// <item><term>1</term><description>No.</description><description>❌ 未解析</description><description>—（行序号，无业务意义）</description></item>
+        /// <item><term>2</term><description>INPUT 输入信号</description><description>✅</description><description><see cref="InputSignal"/></description></item>
+        /// <item><term>3</term><description>输入模块</description><description>❌ 未解析</description><description>—（EPRM/CAN/HWA/BSW/CFG/SP 等）</description></item>
+        /// <item><term>4</term><description>数据类型</description><description>✅</description><description><see cref="DataType"/></description></item>
+        /// <item><term>5</term><description>输入说明</description><description>✅</description><description><see cref="InputDescription"/></description></item>
+        /// <item><term>6</term><description>输入详细说明</description><description>✅</description><description><see cref="InputDetailDescription"/></description></item>
+        /// <item><term>7</term><description>Input \n Remark</description><description>✅</description><description><see cref="InputRemark"/></description></item>
+        /// <item><term>8</term><description>对应信号应用场景</description><description>❌ 未解析</description><description>—（如 0x227/0x320 报文 ID）</description></item>
+        /// <item><term>9</term><description>特殊接口（CAN/E2）信号处理方式</description><description>✅</description><description><see cref="InputSpecial"/></description></item>
+        /// <item><term>10</term><description>OUTPUT 输出信号</description><description>✅</description><description><see cref="OutputSignal"/></description></item>
+        /// <item><term>11</term><description>输出模块</description><description>❌ 未解析</description><description>—（如 DLK/CPC/PLG）</description></item>
+        /// <item><term>12</term><description>ENUM/\n STRUCT</description><description>✅</description><description><see cref="EnumStruct"/></description></item>
+        /// <item><term>13</term><description>输出说明</description><description>✅</description><description><see cref="OutputDescription"/></description></item>
+        /// <item><term>14</term><description>输出详细说明</description><description>✅</description><description><see cref="OutputDetailDescription"/></description></item>
+        /// <item><term>15</term><description>Output \n Remark</description><description>✅</description><description><see cref="OutputRemark"/></description></item>
+        /// <item><term>16</term><description>对应信号应用场景</description><description>❌ 未解析</description><description>—（输出侧应用场景）</description></item>
+        /// <item><term>17</term><description>特殊接口（CAN/E2）信号处理方式</description><description>✅</description><description><see cref="OutputSpecial"/></description></item>
+        /// </list>
+        /// <para>
+        /// <b>合计</b>：17 列中 12 列已解析（Col 2/4/5/6/7/9/10/12/13/14/15/17），
+        /// 5 列未解析（Col 1/3/8/11/16）。未解析列在 <see cref="IdentifyColumns"/> 中不会被采集，
+        /// 如后续业务需要（如按"输入模块"过滤 EPRM 来源、或输出"对应信号应用场景"报文 ID），需新增枚举项并在白名单中补充别名。
+        /// </para>
+        /// </remarks>
         private enum ColumnKey
         {
+            /// <summary>Col 2「INPUT 输入信号」：输入信号接口全名（如 VtINP_EPRM_RLDoorLockStsFromEE_struct）。</summary>
             InputSignal,
+            /// <summary>Col 10「OUTPUT 输出信号」：输出信号接口全名（如 VtOUT_DLK_RLDoorLockStsToEE_struct）。</summary>
             OutputSignal,
+            /// <summary>Col 4「数据类型」：输入信号数据类型（结构体/枚举/基础类型名，如 DLK_LOCKSTS_STRUCT）。</summary>
             DataType,
+            /// <summary>Col 12「ENUM/\n STRUCT」：输出信号数据类型（结构体/枚举名）。</summary>
             EnumStruct,
+            /// <summary>Col 7「Input \n Remark」：输入侧 Remark，含 #CDD_E2#/#CDD_IO#/#CDD_COM# 等分类标识。</summary>
             InputRemark,
+            /// <summary>Col 15「Output \n Remark」：输出侧 Remark，含 #CDD_E2# 等分类标识。</summary>
             OutputRemark,
+            /// <summary>Col 9「特殊接口（CAN/E2）信号处理方式」：输入侧 E2 默认值/有效范围/无效值处理说明。</summary>
             InputSpecial,
+            /// <summary>Col 17「特殊接口（CAN/E2）信号处理方式」：输出侧 E2 处理说明。</summary>
             OutputSpecial,
+            /// <summary>Col 5「输入说明」：输入信号简短描述。</summary>
             InputDescription,
+            /// <summary>Col 6「输入详细说明」：输入信号详细描述（含枚举值定义等）。</summary>
             InputDetailDescription,
+            /// <summary>Col 13「输出说明」：输出信号简短描述。</summary>
             OutputDescription,
+            /// <summary>Col 14「输出详细说明」：输出信号详细描述。</summary>
             OutputDetailDescription
         }
 

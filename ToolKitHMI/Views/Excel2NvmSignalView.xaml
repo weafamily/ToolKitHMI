@@ -96,12 +96,12 @@
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Button Content="解析 Excel"
+                <Button Content="解析 SignalList"
                         Command="{Binding ParseCommand}"
                         Style="{StaticResource PrimaryButton}"
                         IsEnabled="{Binding IsParseEnabled}"
                         Margin="0,0,8,0" />
-                <Button Content="导出 Excel"
+                <Button Content="导出 EPRM"
                         Command="{Binding ExportCommand}"
                         Style="{StaticResource SuccessButton}"
                         IsEnabled="{Binding IsExportEnabled}" />

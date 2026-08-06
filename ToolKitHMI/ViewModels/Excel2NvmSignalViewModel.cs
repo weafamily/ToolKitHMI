@@ -21,7 +21,7 @@ namespace ToolKitHMI.ViewModels
 
         private string _filePath = string.Empty;
         private bool _isBusy;
-        private string _statusText = "Please select an Excel file to parse";
+        private string _statusText = "Please select excel files for parsing";
 
         [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -66,7 +66,7 @@ namespace ToolKitHMI.ViewModels
 
         public string DropHintText
         {
-            get => string.IsNullOrWhiteSpace(FilePath) ? "Select Excel File" : Path.GetFileName(FilePath);
+            get => string.IsNullOrWhiteSpace(FilePath) ? "Select The Model SignalList Excel File" : Path.GetFileName(FilePath);
         }
 
         public string RecordCountText => $"{SignalRecords.Count(r => r.IsPaired)} paired | {SignalRecords.Count(r => !r.IsPaired)} cfg";
@@ -168,10 +168,22 @@ namespace ToolKitHMI.ViewModels
                     SignalRecords.Add(record);
                 }
 
-                StatusText = SignalRecords.Count > 0
-                    ? $"Parse complete, {SignalRecords.Count} EPRM signal records found"
-                    : "Parse complete, no matching EPRM signal records";
-                LogInfo($"Parse complete: {SignalRecords.Count} records");
+                // 信号匹配组 = 同 GroupName 下 Input+Output 配对成功的组（IsPaired==true），按 GroupName 去重计数
+                int matchedGroupCount = SignalRecords
+                    .Where(r => r.IsPaired)
+                    .Select(r => r.GroupName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                // cfg 数按 InterfaceName 去重，与导出 CFG sheet 的去重逻辑一致（见 OnExportAsyncCore）
+                int cfgCount = SignalRecords
+                    .Where(r => !r.IsPaired)
+                    .Select(r => r.InterfaceName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                StatusText = matchedGroupCount > 0
+                    ? $"Parse complete, {matchedGroupCount} signal matching group(s) generated ({SignalRecords.Count} records, {cfgCount} cfg)"
+                    : "Parse complete, no signal matching group generated";
+                LogInfo($"Parse complete: {SignalRecords.Count} records, {matchedGroupCount} matched groups, {cfgCount} cfg");
             }
             catch (Exception ex)
             {
