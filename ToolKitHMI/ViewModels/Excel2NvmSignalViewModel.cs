@@ -18,15 +18,26 @@ namespace ToolKitHMI.ViewModels
     {
         private readonly IEPRMSignalParserService _parserService;
         private readonly IExcelService _excelService;
+        private readonly IRteTypeParserService _rteTypeParserService;
         private readonly ILogService _log;
 
         private string _filePath = string.Empty;
         private string _exportedFilePath = string.Empty;
+        private string _rteTypeFilePath = string.Empty;
         private bool _isBusy;
         private string _statusText = "Please select excel files for parsing";
 
         /// <summary>上次导出表的全行数据（解析时读取并缓存，导出时用于占位保留与排序）。</summary>
         private List<PreviousE2Row>? _prevExportRows;
+
+        /// <summary>Rte_Type.h 解析出的结构体字典（结构体名 → 信息），导出时用于填充 VALUE_MEMBER 等列。</summary>
+        private Dictionary<string, RteStructInfo>? _rteTypeDict;
+
+        /// <summary>上次导出表已变更但未重新解析的标志：为 true 时禁用导出按钮，需重新解析 SignalList 后才能导出。</summary>
+        private bool _isExportedFileDirty;
+
+        /// <summary>Rte_Type.h 已变更但未重新解析的标志：为 true 时禁用导出按钮，需重新解析 SignalList 后才能导出。</summary>
+        private bool _isRteTypeFileDirty;
 
         [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -61,7 +72,31 @@ namespace ToolKitHMI.ViewModels
             {
                 if (SetProperty(ref _exportedFilePath, value))
                 {
+                    // 上次导出表变更：缓存失效，需重新解析 SignalList 后才能导出
+                    _prevExportRows = null;
+                    _isExportedFileDirty = true;
                     RaisePropertyChanged(nameof(ExportedDropHintText));
+                    RaisePropertyChanged(nameof(IsExportEnabled));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Rte_Type.h 头文件路径（可选）。解析时读取其中的结构体定义，导出时用于填充
+        /// SWC_E2_VALUE_MEMBER / SWC_E2_VALUE_MEMBER_DATA_TYPE / NV_DATA_TYPE_CALSS 等列。
+        /// </summary>
+        public string RteTypeFilePath
+        {
+            get => _rteTypeFilePath;
+            set
+            {
+                if (SetProperty(ref _rteTypeFilePath, value))
+                {
+                    // Rte_Type.h 变更：缓存失效，需重新解析 SignalList 后才能导出
+                    _rteTypeDict = null;
+                    _isRteTypeFileDirty = true;
+                    RaisePropertyChanged(nameof(RteTypeDropHintText));
+                    RaisePropertyChanged(nameof(IsExportEnabled));
                 }
             }
         }
@@ -96,6 +131,12 @@ namespace ToolKitHMI.ViewModels
             get => string.IsNullOrWhiteSpace(ExportedFilePath) ? "Select Previous Exported Excel (optional)" : Path.GetFileName(ExportedFilePath);
         }
 
+        /// <summary>Rte_Type.h 拖拽区提示文本：未选择时提示选择，已选择时显示文件名。</summary>
+        public string RteTypeDropHintText
+        {
+            get => string.IsNullOrWhiteSpace(RteTypeFilePath) ? "Select Rte_Type.h (optional)" : Path.GetFileName(RteTypeFilePath);
+        }
+
         public string RecordCountText => $"{SignalRecords.Count(r => r.IsPaired)} paired | {SignalRecords.Count(r => !r.IsPaired)} cfg";
 
         public ObservableCollection<SignalRecord> SignalRecords { get; } = new();
@@ -103,25 +144,34 @@ namespace ToolKitHMI.ViewModels
         public ICollectionView SignalRecordsView { get; }
 
         public bool IsParseEnabled => !IsBusy && !string.IsNullOrWhiteSpace(FilePath);
-        public bool IsExportEnabled => !IsBusy && SignalRecords.Count > 0;
+        public bool IsExportEnabled => !IsBusy && !_isExportedFileDirty && !_isRteTypeFileDirty && SignalRecords.Count > 0;
 
         public DelegateCommand SelectFileCommand { get; }
         public DelegateCommand<string[]> DropFilesCommand { get; }
         public DelegateCommand SelectExportedFileCommand { get; }
         public DelegateCommand<string[]> DropExportedFilesCommand { get; }
+        public DelegateCommand SelectRteTypeFileCommand { get; }
+        public DelegateCommand<string[]> DropRteTypeFilesCommand { get; }
         public DelegateCommand ParseCommand { get; }
         public DelegateCommand ExportCommand { get; }
 
-        public Excel2NvmSignalViewModel(IEPRMSignalParserService parserService, IExcelService excelService, ILogService log)
+        public Excel2NvmSignalViewModel(
+            IEPRMSignalParserService parserService,
+            IExcelService excelService,
+            IRteTypeParserService rteTypeParserService,
+            ILogService log)
         {
             _parserService = parserService ?? throw new ArgumentNullException(nameof(parserService));
             _excelService = excelService ?? throw new ArgumentNullException(nameof(excelService));
+            _rteTypeParserService = rteTypeParserService ?? throw new ArgumentNullException(nameof(rteTypeParserService));
             _log = log ?? throw new ArgumentNullException(nameof(log));
 
             SelectFileCommand = new DelegateCommand(OnSelectFile);
             DropFilesCommand = new DelegateCommand<string[]>(OnDropFiles);
             SelectExportedFileCommand = new DelegateCommand(OnSelectExportedFile);
             DropExportedFilesCommand = new DelegateCommand<string[]>(OnDropExportedFiles);
+            SelectRteTypeFileCommand = new DelegateCommand(OnSelectRteTypeFile);
+            DropRteTypeFilesCommand = new DelegateCommand<string[]>(OnDropRteTypeFiles);
             ParseCommand = new DelegateCommand(OnParseAsync);
             ExportCommand = new DelegateCommand(OnExportAsync);
 
@@ -196,6 +246,34 @@ namespace ToolKitHMI.ViewModels
             if (!string.IsNullOrEmpty(excelFile))
             {
                 ExportedFilePath = excelFile;
+            }
+        }
+
+        private void OnSelectRteTypeFile()
+        {
+            var openFileDialog = new OpenFileDialog
+            {
+                Filter = "Header Files (*.h)|*.h|All Files (*.*)|*.*",
+                Title = "Select Rte_Type.h File",
+                Multiselect = false
+            };
+
+            if (openFileDialog.ShowDialog() == true)
+            {
+                RteTypeFilePath = openFileDialog.FileName;
+            }
+        }
+
+        private void OnDropRteTypeFiles(string[]? files)
+        {
+            if (files == null || files.Length == 0) return;
+
+            var hFile = files.FirstOrDefault(f =>
+                f.EndsWith(".h", StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrEmpty(hFile))
+            {
+                RteTypeFilePath = hFile;
             }
         }
 
@@ -332,11 +410,13 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         /// <param name="records">当前输入表解析出的全部信号记录。</param>
         /// <param name="prevRows">上次导出表的全行数据（按行序）；可为 null。</param>
+        /// <param name="rteTypeDict">Rte_Type.h 解析出的结构体字典；可为 null（不填充 VALUE_MEMBER 等列）。</param>
         /// <param name="placeholderCount">输出：被保留为占位的行数（上次有、当前已删除）。</param>
         /// <param name="newCount">输出：新增组数（当前有、上次没有）。</param>
         internal static List<E2PortRow> BuildE2PortRowsWithPlaceholders(
             List<SignalRecord> records,
             List<PreviousE2Row>? prevRows,
+            Dictionary<string, RteStructInfo>? rteTypeDict,
             out int placeholderCount,
             out int newCount)
         {
@@ -368,14 +448,17 @@ namespace ToolKitHMI.ViewModels
                     if (string.IsNullOrEmpty(prev.SwcE2WritePort))
                         continue; // WRITE_PORT 为空的异常行跳过
 
-                    if (currentByWritePort.TryGetValue(prev.SwcE2WritePort, out var g))
+                    if (currentByWritePort.ContainsKey(prev.SwcE2WritePort))
                     {
-                        rows.Add(BuildE2PortRowFromGroup(g)); // 已有组：用当前数据刷新
+                        // 已有组：基准已包含全部列内容（含手工维护的 VALUE_MEMBER/BLOCK/INIT_VALUE 等），
+                        // 原样保留以与基准保持一致；仅通过 remaining 移除标记其仍存在
+                        rows.Add(BuildPlaceholderRow(prev, isPlaceholder: false));
                         remaining.Remove(prev.SwcE2WritePort);
                     }
                     else
                     {
-                        rows.Add(BuildPlaceholderRow(prev)); // 已删除组：原样保留为占位
+                        // 已删除组：原样保留为占位（导出时应用删除线样式）
+                        rows.Add(BuildPlaceholderRow(prev, isPlaceholder: true));
                         placeholderCount++;
                     }
                 }
@@ -387,13 +470,13 @@ namespace ToolKitHMI.ViewModels
                     .ToList();
                 newCount = newGroups.Count;
                 foreach (var x in newGroups)
-                    rows.Add(BuildE2PortRowFromGroup(x.Group));
+                    rows.Add(BuildE2PortRowFromGroup(x.Group, rteTypeDict));
             }
             else
             {
                 // 无上次导出表：按 SignalRecords 顺序输出当前组（保持原行为）
                 foreach (var x in orderedCurrent)
-                    rows.Add(BuildE2PortRowFromGroup(x.Group));
+                    rows.Add(BuildE2PortRowFromGroup(x.Group, rteTypeDict));
             }
 
             // 重新编号
@@ -403,8 +486,16 @@ namespace ToolKitHMI.ViewModels
             return rows;
         }
 
-        /// <summary>从当前输入的一个配对组构建 E2 端口行（数据来自最新输入）。</summary>
-        private static E2PortRow BuildE2PortRowFromGroup(IGrouping<string, SignalRecord> g)
+        /// <summary>
+        /// 从当前输入的一个配对组构建 E2 端口行（数据来自最新输入）。
+        /// <para>若提供 <paramref name="rteTypeDict"/>，则按 SWC_E2_PORT_DATA_TYPE 对应的结构体定义填充：
+        /// 类别 A（Cnt+单数据字段）→ VALUE_MEMBER/VALUE_MEMBER_DATA_TYPE 取该字段，NV_DATA_TYPE_CALSS=BaseType；
+        /// 类别 B（Cnt+多数据字段）→ NV_DATA_TYPE_CALSS=StructType，VALUE_MEMBER 等列填 None；
+        /// 无 Cnt 或未匹配 → 全部填空字符串。</para>
+        /// </summary>
+        private static E2PortRow BuildE2PortRowFromGroup(
+            IGrouping<string, SignalRecord> g,
+            Dictionary<string, RteStructInfo>? rteTypeDict)
         {
             var outputs = g.Where(r => r.SignalType == SignalType.Output).ToList();
             var inputs = g.Where(r => r.SignalType == SignalType.Input).ToList();
@@ -418,18 +509,67 @@ namespace ToolKitHMI.ViewModels
             string outputSpecial = outputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
             string remark = !string.IsNullOrEmpty(inputSpecial) ? inputSpecial : outputSpecial;
 
+            // 默认值：源数据无对应字段
+            string valueMember = string.Empty;
+            string valueMemberDataType = string.Empty;
+            string nvDataTypeClass = string.Empty;
+            string nvDataPort = string.Empty;
+            string initValue = string.Empty;
+            string block = string.Empty;
+
+            // 按 SWC_E2_PORT_DATA_TYPE 在 Rte_Type.h 中查找结构体定义
+            if (rteTypeDict != null
+                && !string.IsNullOrWhiteSpace(dataType)
+                && rteTypeDict.TryGetValue(dataType, out var structInfo))
+            {
+                switch (structInfo.Category)
+                {
+                    case RteStructCategory.BaseType:
+                        // 类别 A：Cnt + 单个数据字段
+                        var field = structInfo.DataFields[0];
+                        valueMember = field.Name;
+                        valueMemberDataType = field.Type;
+                        nvDataTypeClass = "BaseType";
+                        nvDataPort = "None";
+                        initValue = "0";
+                        block = "Block1";
+                        break;
+                    case RteStructCategory.StructType:
+                        // 类别 B：Cnt + 多个数据字段
+                        valueMember = "None";
+                        valueMemberDataType = "None";
+                        nvDataTypeClass = "StructType";
+                        nvDataPort = $"NV_SWC_{g.Key}";
+                        initValue = "0";
+                        block = "None";
+                        break;
+                    default:
+                        // 无 Cnt 或未识别：保持空字符串
+                        break;
+                }
+            }
+
             return new E2PortRow
             {
                 SwcE2PortDataType = dataType,
+                SwcE2ValueMember = valueMember,
+                SwcE2ValueMemberDataType = valueMemberDataType,
+                Block = block,
+                NvDataTypeClass = nvDataTypeClass,
                 SwcE2WritePort = writePort,
                 SwcE2ReadPort = readPort,
+                NvDataPort = nvDataPort,
+                SwcE2InitValue = initValue,
                 Remark = remark
-                // 其余字段源数据无对应，保持空（与原逻辑一致）
             };
         }
 
-        /// <summary>从上次导出行构建占位行：原样保留全部字段数据。</summary>
-        private static E2PortRow BuildPlaceholderRow(PreviousE2Row prev)
+        /// <summary>
+        /// 从上次导出行构建保留行：原样保留全部字段数据。
+        /// </summary>
+        /// <param name="prev">上次导出表的一行。</param>
+        /// <param name="isPlaceholder">true 表示占位行（当前输入已删除，仅保留基准数据）；false 表示已有组（当前输入仍存在，与基准保持一致）。</param>
+        private static E2PortRow BuildPlaceholderRow(PreviousE2Row prev, bool isPlaceholder)
         {
             return new E2PortRow
             {
@@ -442,7 +582,8 @@ namespace ToolKitHMI.ViewModels
                 SwcE2ReadPort = prev.SwcE2ReadPort,
                 NvDataPort = prev.NvDataPort,
                 SwcE2InitValue = prev.SwcE2InitValue,
-                Remark = prev.Remark
+                Remark = prev.Remark,
+                IsPlaceholder = isPlaceholder
             };
         }
 
@@ -481,6 +622,14 @@ namespace ToolKitHMI.ViewModels
                         .ToList();
                 }
 
+                // 若指定了 Rte_Type.h，解析其中的结构体定义：用于导出时填充 VALUE_MEMBER 等列
+                _rteTypeDict = null;
+                if (!string.IsNullOrWhiteSpace(RteTypeFilePath) && File.Exists(RteTypeFilePath))
+                {
+                    _rteTypeDict = await _rteTypeParserService.ParseRteTypeAsync(RteTypeFilePath);
+                    LogInfo($"Rte_Type.h 解析完成: {_rteTypeDict.Count} 个结构体");
+                }
+
                 // 按"上次导出表顺序"重排：已有组按原序，新增同组信号追加到最后；未指定时按 GroupName 字母序
                 records = ReorderRecords(records, prevWritePorts);
 
@@ -489,6 +638,11 @@ namespace ToolKitHMI.ViewModels
                 {
                     SignalRecords.Add(record);
                 }
+
+                // 解析成功：上次导出表与 Rte_Type.h 均已重新加载，清除 dirty 标志，恢复导出按钮可用性
+                _isExportedFileDirty = false;
+                _isRteTypeFileDirty = false;
+                RaisePropertyChanged(nameof(IsExportEnabled));
 
                 // 信号匹配组 = 同 GroupName 下 Input+Output 配对成功的组（IsPaired==true），按 GroupName 去重计数
                 int matchedGroupCount = SignalRecords
@@ -591,11 +745,11 @@ namespace ToolKitHMI.ViewModels
                 // === E2 Ports Sheet：配对信号（IsPaired == true）===
                 // 合并上次导出表：已有组按上次顺序刷新数据，已删除组保留为占位行，新增组追加到最后
                 var recordsList = SignalRecords.ToList();
-                var rows = BuildE2PortRowsWithPlaceholders(recordsList, _prevExportRows, out int placeholderCount, out int newCount);
+                var rows = BuildE2PortRowsWithPlaceholders(recordsList, _prevExportRows, _rteTypeDict, out int placeholderCount, out int newCount);
 
                 var columns = new List<ExcelColumnMapping<E2PortRow>>
                 {
-                    new("No", x => x.No) { Width = 6 },
+                    new("No", x => x.No) { Width = 6, IsStrikethroughRow = x => x.IsPlaceholder },
                     new("SWC_E2_PORT_DATA_TYPE", x => x.SwcE2PortDataType) { Width = 35 },
                     new("SWC_E2_VALUE_MEMBER", x => x.SwcE2ValueMember) { Width = 30 },
                     new("SWC_E2_VALUE_MEMBER_DATA_TYPE", x => x.SwcE2ValueMemberDataType) { Width = 45 },
@@ -676,6 +830,12 @@ namespace ToolKitHMI.ViewModels
             public string NvDataPort { get; set; } = string.Empty;
             public string SwcE2InitValue { get; set; } = string.Empty;
             public string Remark { get; set; } = string.Empty;
+
+            /// <summary>
+            /// 是否为占位行（基准有、当前输入已删除的信号）。
+            /// <para>仅用于导出时应用删除线样式，不导出为 Excel 列。</para>
+            /// </summary>
+            public bool IsPlaceholder { get; set; }
         }
 
         /// <summary>

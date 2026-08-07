@@ -228,17 +228,33 @@
           "DataIdentifier": "0xFDA0",
           "DidDescription": "HardwardOutputPortStatus"
         },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2022",
+          "DidDescription": "Left front fog lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2023",
+          "DidDescription": "Right front fog lamp drive"
+        },
+        "DefaultValue": "00"
       }
     ],
     "0x31": [
       {
         "IsDefault": true,
         "DataIdentifier": {
-          "DataIdentifier": "0x7C23",
+          "DataIdentifier": "0x8023",
           "DidDescription": "Test Frame Control"
         },
-        "DefaultValue": "00 00 00 00 00 00 00 00"
+        "DefaultValue": "00 00"
       }
     ]
   },

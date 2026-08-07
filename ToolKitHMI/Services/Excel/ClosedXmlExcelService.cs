@@ -230,6 +230,12 @@ namespace ToolKitHMI.Services.Excel
         /// </summary>
         private static void WriteMappedListToSheet<T>(IXLWorksheet ws, IEnumerable<T> data, List<ExcelColumnMapping<T>> columns)
         {
+            // 收集每列的删除线判定委托（避免在循环中重复判断 null）
+            var strikeThroughSelectors = columns
+                .Select(c => c.IsStrikethroughRow)
+                .ToList();
+            bool hasStrikeThrough = strikeThroughSelectors.Any(s => s != null);
+
             // 列头
             for (int i = 0; i < columns.Count; i++)
             {
@@ -250,6 +256,28 @@ namespace ToolKitHMI.Services.Excel
                     var val = columns[i].ValueSelector(item);
                     SetCellValue(ws.Cell(row, i + 1), val);
                 }
+
+                // 行级删除线样式：任一列的 IsStrikethroughRow 返回 true 即应用
+                if (hasStrikeThrough)
+                {
+                    bool applyStrike = false;
+                    foreach (var selector in strikeThroughSelectors)
+                    {
+                        if (selector != null && selector(item))
+                        {
+                            applyStrike = true;
+                            break;
+                        }
+                    }
+                    if (applyStrike)
+                    {
+                        // 红色删除线：对占位行（已删除信号）更醒目的视觉标记
+                        var rowStyle = ws.Row(row).Style;
+                        rowStyle.Font.Strikethrough = true;
+                        rowStyle.Font.FontColor = XLColor.FromArgb(0xD0, 0x32, 0x2D);
+                    }
+                }
+
                 row++;
             }
 

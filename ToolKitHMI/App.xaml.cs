@@ -244,6 +244,8 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<IExcelService, ClosedXmlExcelService>();
             // Excel 解析服务（解析 EPRM 类别信号）
             containerRegistry.RegisterSingleton<IEPRMSignalParserService, EPRMSignalParserService>();
+            // Rte_Type.h 头文件解析服务（解析结构体定义，用于 EPRM 导出列填充）
+            containerRegistry.RegisterSingleton<IRteTypeParserService, RteTypeParserService>();
 
             // HwaCodeGeneration 解析器（Parser 层）
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();

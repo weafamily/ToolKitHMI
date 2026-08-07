@@ -112,9 +112,11 @@
                        TextTrimming="CharacterEllipsis" TextAlignment="Right" Margin="16,0,0,0" />
         </Grid>
 
-        <!-- ━━━━━━━━━━ Row 1：拖拽区（输入表 + 上次导出表） ━━━━━━━━━━ -->
+        <!-- ━━━━━━━━━━ Row 1：拖拽区（输入表 + 上次导出表 + Rte_Type.h） ━━━━━━━━━━ -->
         <Grid Grid.Row="1" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
@@ -162,7 +164,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- 右：上次导出表拖拽区（可选，用于解析时排序） -->
+            <!-- 中：上次导出表拖拽区（可选，用于解析时排序） -->
             <Border Grid.Column="2"
                     Height="110"
                     CornerRadius="10"
@@ -196,6 +198,48 @@
                                TextAlignment="Center"
                                HorizontalAlignment="Center" />
                     <TextBlock Text="解析时按其顺序生成，新增同组信号追加到最后"
+                               FontSize="11"
+                               Foreground="#90A4AE"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- 右：Rte_Type.h 拖拽区（可选，用于导出时填充 VALUE_MEMBER 等列） -->
+            <Border Grid.Column="4"
+                    Height="110"
+                    CornerRadius="10"
+                    BorderThickness="2"
+                    BorderBrush="#FFE0B2"
+                    Background="#FFF8E1"
+                    Cursor="Hand"
+                    AllowDrop="True">
+                <b:Interaction.Behaviors>
+                    <behaviors:DropZoneFileDropBehavior Command="{Binding DropRteTypeFilesCommand}"
+                                                        AllowedExtensions=".h" />
+                    <behaviors:MouseLeftButtonDownCommandBehavior Command="{Binding SelectRteTypeFileCommand}" />
+                </b:Interaction.Behaviors>
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            IsHitTestVisible="False">
+                    <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
+                          Fill="#F57C00" Width="30" Height="30"
+                          Stretch="Uniform"
+                          HorizontalAlignment="Center"
+                          Margin="0,0,0,6" />
+                    <TextBlock Text="Rte_Type.h（可选 · 结构体定义）"
+                               FontSize="12" FontWeight="Bold"
+                               Foreground="#E65100"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,3" />
+                    <TextBlock Text="{Binding RteTypeDropHintText}"
+                               FontSize="12"
+                               Foreground="#E65100"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="导出时按结构体定义填充 VALUE_MEMBER 等列"
                                FontSize="11"
                                Foreground="#90A4AE"
                                TextAlignment="Center"
