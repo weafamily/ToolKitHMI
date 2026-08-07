@@ -248,6 +248,12 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<IRteTypeParserService, RteTypeParserService>();
             // CDD_E2_Cfg.c 源码生成服务（从 EPRM Excel 生成 C 代码，占位行用 // 屏蔽）
             containerRegistry.RegisterSingleton<ICddE2CodeGeneratorService, CddE2CodeGeneratorService>();
+            // E2 信号处理管道子服务
+            containerRegistry.RegisterSingleton<IE2PreviousExportReader, E2PreviousExportReader>();
+            containerRegistry.RegisterSingleton<IE2SignalSorter, E2SignalSorter>();
+            containerRegistry.RegisterSingleton<IE2PortRowBuilder, E2PortRowBuilder>();
+            // E2 信号处理管道（解析→富化→排序→合并 全流程编排）
+            containerRegistry.RegisterSingleton<IE2SignalPipelineService, E2SignalPipelineService>();
 
             // HwaCodeGeneration 解析器（Parser 层）
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();

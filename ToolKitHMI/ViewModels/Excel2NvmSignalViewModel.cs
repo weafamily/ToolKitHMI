@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Data;
 using System.IO;
 using System.Text;
 using System.Windows.Data;
@@ -17,9 +16,8 @@ namespace ToolKitHMI.ViewModels
 {
     public class Excel2NvmSignalViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
-        private readonly IEPRMSignalParserService _parserService;
+        private readonly IE2SignalPipelineService _pipelineService;
         private readonly IExcelService _excelService;
-        private readonly IRteTypeParserService _rteTypeParserService;
         private readonly ICddE2CodeGeneratorService _cddE2CodeGeneratorService;
         private readonly ILogService _log;
 
@@ -34,17 +32,8 @@ namespace ToolKitHMI.ViewModels
         private string _generateStatusText = "Drag CDD_E2_Cfg_Generated.xlsx to generate";
         private byte[] _generatedCCodeBytes = Array.Empty<byte>();
 
-        /// <summary>上次导出表的全行数据（解析时读取并缓存，导出时用于占位保留与排序）。</summary>
-        private List<PreviousE2Row>? _prevExportRows;
-
-        /// <summary>Rte_Type.h 解析出的结构体字典（结构体名 → 信息），导出时用于填充 VALUE_MEMBER 等列。</summary>
-        private Dictionary<string, RteStructInfo>? _rteTypeDict;
-
-        /// <summary>上次导出表已变更但未重新解析的标志：为 true 时禁用导出按钮，需重新解析 SignalList 后才能导出。</summary>
-        private bool _isExportedFileDirty;
-
-        /// <summary>Rte_Type.h 已变更但未重新解析的标志：为 true 时禁用导出按钮，需重新解析 SignalList 后才能导出。</summary>
-        private bool _isRteTypeFileDirty;
+        /// <summary>管道处理结果（解析完成时产生；文件路径变更时置 null，联动禁用导出按钮）。</summary>
+        private E2PipelineResult? _pipelineResult;
 
         [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -79,9 +68,8 @@ namespace ToolKitHMI.ViewModels
             {
                 if (SetProperty(ref _exportedFilePath, value))
                 {
-                    // 上次导出表变更：缓存失效，需重新解析 SignalList 后才能导出
-                    _prevExportRows = null;
-                    _isExportedFileDirty = true;
+                    // 管道结果失效，需重新解析 SignalList 后才能导出
+                    _pipelineResult = null;
                     RaisePropertyChanged(nameof(ExportedDropHintText));
                     RaisePropertyChanged(nameof(IsExportEnabled));
                 }
@@ -99,9 +87,8 @@ namespace ToolKitHMI.ViewModels
             {
                 if (SetProperty(ref _rteTypeFilePath, value))
                 {
-                    // Rte_Type.h 变更：缓存失效，需重新解析 SignalList 后才能导出
-                    _rteTypeDict = null;
-                    _isRteTypeFileDirty = true;
+                    // 管道结果失效，需重新解析 SignalList 后才能导出
+                    _pipelineResult = null;
                     RaisePropertyChanged(nameof(RteTypeDropHintText));
                     RaisePropertyChanged(nameof(IsExportEnabled));
                 }
@@ -191,7 +178,7 @@ namespace ToolKitHMI.ViewModels
         public ICollectionView SignalRecordsView { get; }
 
         public bool IsParseEnabled => !IsBusy && !string.IsNullOrWhiteSpace(FilePath);
-        public bool IsExportEnabled => !IsBusy && !_isExportedFileDirty && !_isRteTypeFileDirty && SignalRecords.Count > 0;
+        public bool IsExportEnabled => !IsBusy && _pipelineResult != null && SignalRecords.Count > 0;
 
         public DelegateCommand SelectFileCommand { get; }
         public DelegateCommand<string[]> DropFilesCommand { get; }
@@ -209,15 +196,13 @@ namespace ToolKitHMI.ViewModels
         public DelegateCommand SaveCCodeCommand { get; }
 
         public Excel2NvmSignalViewModel(
-            IEPRMSignalParserService parserService,
+            IE2SignalPipelineService pipelineService,
             IExcelService excelService,
-            IRteTypeParserService rteTypeParserService,
             ICddE2CodeGeneratorService cddE2CodeGeneratorService,
             ILogService log)
         {
-            _parserService = parserService ?? throw new ArgumentNullException(nameof(parserService));
+            _pipelineService = pipelineService ?? throw new ArgumentNullException(nameof(pipelineService));
             _excelService = excelService ?? throw new ArgumentNullException(nameof(excelService));
-            _rteTypeParserService = rteTypeParserService ?? throw new ArgumentNullException(nameof(rteTypeParserService));
             _cddE2CodeGeneratorService = cddE2CodeGeneratorService ?? throw new ArgumentNullException(nameof(cddE2CodeGeneratorService));
             _log = log ?? throw new ArgumentNullException(nameof(log));
 
@@ -471,316 +456,6 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>
-        /// 异步读取上次导出 Excel 的 EPRM sheet 全行数据，用于排序基准与已删除信号的占位保留。
-        /// 读取失败或列缺失时返回空列表（不影响解析，仅退化为字母序、无占位）。
-        /// </summary>
-        private async Task<List<PreviousE2Row>> SafeReadPreviousExportRowsAsync(string filePath)
-        {
-            try
-            {
-                var dt = await _excelService.ReadExcelToDataTableAsync(filePath, "EPRM");
-                if (dt == null || dt.Rows.Count == 0) return new List<PreviousE2Row>();
-
-                // 列名解析器（忽略大小写；Remark 兼容"接口初始值备注"别名）
-                string? Col(string name, params string[] aliases)
-                {
-                    foreach (DataColumn c in dt.Columns)
-                    {
-                        if (string.Equals(c.ColumnName, name, StringComparison.OrdinalIgnoreCase))
-                            return c.ColumnName;
-                    }
-                    foreach (var a in aliases)
-                        foreach (DataColumn c in dt.Columns)
-                            if (string.Equals(c.ColumnName, a, StringComparison.OrdinalIgnoreCase))
-                                return c.ColumnName;
-                    return null;
-                }
-
-                string? cDataType = Col("SWC_E2_PORT_DATA_TYPE");
-                string? cValueMember = Col("SWC_E2_VALUE_MEMBER");
-                string? cValueMemberDt = Col("SWC_E2_VALUE_MEMBER_DATA_TYPE");
-                string? cBlock = Col("BLOCK");
-                string? cNvClass = Col("NV_DATA_TYPE_CALSS");
-                string? cWritePort = Col("SWC_E2_WRITE_PORT");
-                string? cReadPort = Col("SWC_E2_READ_PORT");
-                string? cNvPort = Col("NV_DATA_PORT");
-                string? cInitVal = Col("SWC_E2_INIT_VALUE");
-                string? cRemark = Col("Remark", "接口初始值备注");
-
-                if (cWritePort == null)
-                {
-                    LogWarn($"上次导出表 [{Path.GetFileName(filePath)}] 未找到 SWC_E2_WRITE_PORT 列，忽略排序基准与占位");
-                    return new List<PreviousE2Row>();
-                }
-
-                string Str(DataRow row, string? col) => col == null ? string.Empty : (row[col]?.ToString()?.Trim() ?? string.Empty);
-
-                var result = new List<PreviousE2Row>(dt.Rows.Count);
-                foreach (DataRow row in dt.Rows)
-                {
-                    result.Add(new PreviousE2Row
-                    {
-                        SwcE2PortDataType = Str(row, cDataType),
-                        SwcE2ValueMember = Str(row, cValueMember),
-                        SwcE2ValueMemberDataType = Str(row, cValueMemberDt),
-                        Block = Str(row, cBlock),
-                        NvDataTypeClass = Str(row, cNvClass),
-                        SwcE2WritePort = Str(row, cWritePort),
-                        SwcE2ReadPort = Str(row, cReadPort),
-                        NvDataPort = Str(row, cNvPort),
-                        SwcE2InitValue = Str(row, cInitVal),
-                        Remark = Str(row, cRemark)
-                    });
-                }
-                LogInfo($"读取上次导出表: {result.Count} 行");
-                return result;
-            }
-            catch (Exception ex)
-            {
-                LogError(ex, $"读取上次导出表失败: {filePath}");
-                return new List<PreviousE2Row>();
-            }
-        }
-
-        /// <summary>
-        /// 按 <paramref name="prevWritePorts"/> 顺序重排信号记录。
-        /// <para>匹配组（IsPaired）按上次导出表中的 WRITE_PORT 出现顺序排列；新增的匹配组追加到最后，
-        /// 组间按 GroupName 字母序；只读配置信号（!IsPaired）统一放在所有匹配组之后。</para>
-        /// <para>若 <paramref name="prevWritePorts"/> 为空，则匹配组按 GroupName 字母序（保持原有行为）。</para>
-        /// </summary>
-        private static List<SignalRecord> ReorderRecords(List<SignalRecord> records, List<string>? prevWritePorts)
-        {
-            var matchedGroups = records
-                .Where(r => r.IsPaired)
-                .GroupBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var cfgRecords = records.Where(r => !r.IsPaired).ToList();
-
-            IEnumerable<IGrouping<string, SignalRecord>> orderedGroups;
-            if (prevWritePorts != null && prevWritePorts.Count > 0)
-            {
-                orderedGroups = matchedGroups
-                    .Select(g => new
-                    {
-                        Group = g,
-                        WritePort = g.FirstOrDefault(r => r.SignalType == SignalType.Output)?.InterfaceName ?? string.Empty
-                    })
-                    .Select(x => new
-                    {
-                        x.Group,
-                        x.WritePort,
-                        PrevIdx = prevWritePorts.FindIndex(s => string.Equals(s, x.WritePort, StringComparison.OrdinalIgnoreCase))
-                    })
-                    .OrderBy(x => x.PrevIdx == -1 ? 1 : 0)                       // 已有组(0) 优先于 新增组(1)
-                    .ThenBy(x => x.PrevIdx == -1 ? int.MaxValue : x.PrevIdx)     // 已有组按上次顺序
-                    .ThenBy(x => x.Group.Key, StringComparer.OrdinalIgnoreCase)  // 新增组按 GroupName 字母序
-                    .Select(x => x.Group);
-            }
-            else
-            {
-                orderedGroups = matchedGroups.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
-            }
-
-            var result = new List<SignalRecord>(records.Count);
-            foreach (var g in orderedGroups)
-            {
-                // 组内 Input 在前、Output 在后
-                foreach (var r in g.OrderBy(r => r.SignalType))
-                    result.Add(r);
-            }
-            result.AddRange(cfgRecords);
-            return result;
-        }
-
-        /// <summary>
-        /// 构建导出 E2 Ports 行列表：按上次导出表顺序合并。
-        /// <para>
-        /// 上次导出表中的每行：若其 SWC_E2_WRITE_PORT 在当前输入中存在 → 用当前输入数据刷新（保持上次顺序位置）；
-        /// 若不存在（已删除）→ 原样保留上次导出行作为<b>占位行</b>。当前输入中不在上次导出表里的组 → 作为新增追加到最后（按 GroupName 字母序）。
-        /// </para>
-        /// <para>占位行会随导出表持久保留：下次以本次导出表为"上次导出表"时，占位行仍匹配不到当前输入、继续作为占位。</para>
-        /// <para>未提供 <paramref name="prevRows"/> 时，退化为按 SignalRecords 顺序输出当前组（保持原行为）。</para>
-        /// </summary>
-        /// <param name="records">当前输入表解析出的全部信号记录。</param>
-        /// <param name="prevRows">上次导出表的全行数据（按行序）；可为 null。</param>
-        /// <param name="rteTypeDict">Rte_Type.h 解析出的结构体字典；可为 null（不填充 VALUE_MEMBER 等列）。</param>
-        /// <param name="placeholderCount">输出：被保留为占位的行数（上次有、当前已删除）。</param>
-        /// <param name="newCount">输出：新增组数（当前有、上次没有）。</param>
-        internal static List<E2PortRow> BuildE2PortRowsWithPlaceholders(
-            List<SignalRecord> records,
-            List<PreviousE2Row>? prevRows,
-            Dictionary<string, RteStructInfo>? rteTypeDict,
-            out int placeholderCount,
-            out int newCount)
-        {
-            // 当前输入的配对组（按 records 出现顺序），并建立 WRITE_PORT -> group 索引
-            var orderedCurrent = records
-                .Where(r => r.IsPaired)
-                .GroupBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
-                .Select(g => (Group: g, WritePort: g.FirstOrDefault(r => r.SignalType == SignalType.Output)?.InterfaceName ?? string.Empty))
-                .Where(x => !string.IsNullOrEmpty(x.WritePort))
-                .ToList();
-
-            var currentByWritePort = new Dictionary<string, IGrouping<string, SignalRecord>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var x in orderedCurrent)
-            {
-                if (!currentByWritePort.ContainsKey(x.WritePort))
-                    currentByWritePort[x.WritePort] = x.Group;
-            }
-
-            var rows = new List<E2PortRow>();
-            var remaining = new HashSet<string>(currentByWritePort.Keys, StringComparer.OrdinalIgnoreCase);
-            placeholderCount = 0;
-            newCount = 0;
-
-            if (prevRows != null && prevRows.Count > 0)
-            {
-                // 第一阶段：按上次导出顺序合并已有组与占位组
-                foreach (var prev in prevRows)
-                {
-                    if (string.IsNullOrEmpty(prev.SwcE2WritePort))
-                        continue; // WRITE_PORT 为空的异常行跳过
-
-                    if (currentByWritePort.ContainsKey(prev.SwcE2WritePort))
-                    {
-                        // 已有组：基准已包含全部列内容（含手工维护的 VALUE_MEMBER/BLOCK/INIT_VALUE 等），
-                        // 原样保留以与基准保持一致；仅通过 remaining 移除标记其仍存在
-                        rows.Add(BuildPlaceholderRow(prev, isPlaceholder: false));
-                        remaining.Remove(prev.SwcE2WritePort);
-                    }
-                    else
-                    {
-                        // 已删除组：原样保留为占位（导出时应用删除线样式）
-                        rows.Add(BuildPlaceholderRow(prev, isPlaceholder: true));
-                        placeholderCount++;
-                    }
-                }
-
-                // 第二阶段：新增组（不在上次导出表中）按 GroupName 字母序追加到最后
-                var newGroups = orderedCurrent
-                    .Where(x => remaining.Contains(x.WritePort))
-                    .OrderBy(x => x.Group.Key, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                newCount = newGroups.Count;
-                foreach (var x in newGroups)
-                    rows.Add(BuildE2PortRowFromGroup(x.Group, rteTypeDict));
-            }
-            else
-            {
-                // 无上次导出表：按 SignalRecords 顺序输出当前组（保持原行为）
-                foreach (var x in orderedCurrent)
-                    rows.Add(BuildE2PortRowFromGroup(x.Group, rteTypeDict));
-            }
-
-            // 重新编号
-            for (int i = 0; i < rows.Count; i++)
-                rows[i].No = i + 1;
-
-            return rows;
-        }
-
-        /// <summary>
-        /// 从当前输入的一个配对组构建 E2 端口行（数据来自最新输入）。
-        /// <para>若提供 <paramref name="rteTypeDict"/>，则按 SWC_E2_PORT_DATA_TYPE 对应的结构体定义填充：
-        /// 类别 A（Cnt+单数据字段）→ VALUE_MEMBER/VALUE_MEMBER_DATA_TYPE 取该字段，NV_DATA_TYPE_CALSS=BaseType；
-        /// 类别 B（Cnt+多数据字段）→ NV_DATA_TYPE_CALSS=StructType，VALUE_MEMBER 等列填 None；
-        /// 无 Cnt 或未匹配 → 全部填空字符串。</para>
-        /// </summary>
-        private static E2PortRow BuildE2PortRowFromGroup(
-            IGrouping<string, SignalRecord> g,
-            Dictionary<string, RteStructInfo>? rteTypeDict)
-        {
-            var outputs = g.Where(r => r.SignalType == SignalType.Output).ToList();
-            var inputs = g.Where(r => r.SignalType == SignalType.Input).ToList();
-
-            string writePort = outputs.FirstOrDefault()?.InterfaceName ?? string.Empty;
-            string readPort = inputs.FirstOrDefault()?.InterfaceName ?? string.Empty;
-            string dataType = outputs.FirstOrDefault()?.DataType
-                           ?? inputs.FirstOrDefault()?.DataType
-                           ?? string.Empty;
-            string inputSpecial = inputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
-            string outputSpecial = outputs.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.SpecialProcessing))?.SpecialProcessing ?? string.Empty;
-            string remark = !string.IsNullOrEmpty(inputSpecial) ? inputSpecial : outputSpecial;
-
-            // 默认值：源数据无对应字段
-            string valueMember = string.Empty;
-            string valueMemberDataType = string.Empty;
-            string nvDataTypeClass = string.Empty;
-            string nvDataPort = string.Empty;
-            string initValue = string.Empty;
-            string block = string.Empty;
-
-            // 按 SWC_E2_PORT_DATA_TYPE 在 Rte_Type.h 中查找结构体定义
-            if (rteTypeDict != null
-                && !string.IsNullOrWhiteSpace(dataType)
-                && rteTypeDict.TryGetValue(dataType, out var structInfo))
-            {
-                switch (structInfo.Category)
-                {
-                    case RteStructCategory.BaseType:
-                        // 类别 A：Cnt + 单个数据字段
-                        var field = structInfo.DataFields[0];
-                        valueMember = field.Name;
-                        valueMemberDataType = field.Type;
-                        nvDataTypeClass = "BaseType";
-                        nvDataPort = "None";
-                        initValue = "0";
-                        block = "Block1";
-                        break;
-                    case RteStructCategory.StructType:
-                        // 类别 B：Cnt + 多个数据字段
-                        valueMember = "None";
-                        valueMemberDataType = "None";
-                        nvDataTypeClass = "StructType";
-                        nvDataPort = $"NV_SWC_{g.Key}";
-                        initValue = "0";
-                        block = "None";
-                        break;
-                    default:
-                        // 无 Cnt 或未识别：保持空字符串
-                        break;
-                }
-            }
-
-            return new E2PortRow
-            {
-                SwcE2PortDataType = dataType,
-                SwcE2ValueMember = valueMember,
-                SwcE2ValueMemberDataType = valueMemberDataType,
-                Block = block,
-                NvDataTypeClass = nvDataTypeClass,
-                SwcE2WritePort = writePort,
-                SwcE2ReadPort = readPort,
-                NvDataPort = nvDataPort,
-                SwcE2InitValue = initValue,
-                Remark = remark
-            };
-        }
-
-        /// <summary>
-        /// 从上次导出行构建保留行：原样保留全部字段数据。
-        /// </summary>
-        /// <param name="prev">上次导出表的一行。</param>
-        /// <param name="isPlaceholder">true 表示占位行（当前输入已删除，仅保留基准数据）；false 表示已有组（当前输入仍存在，与基准保持一致）。</param>
-        private static E2PortRow BuildPlaceholderRow(PreviousE2Row prev, bool isPlaceholder)
-        {
-            return new E2PortRow
-            {
-                SwcE2PortDataType = prev.SwcE2PortDataType,
-                SwcE2ValueMember = prev.SwcE2ValueMember,
-                SwcE2ValueMemberDataType = prev.SwcE2ValueMemberDataType,
-                Block = prev.Block,
-                NvDataTypeClass = prev.NvDataTypeClass,
-                SwcE2WritePort = prev.SwcE2WritePort,
-                SwcE2ReadPort = prev.SwcE2ReadPort,
-                NvDataPort = prev.NvDataPort,
-                SwcE2InitValue = prev.SwcE2InitValue,
-                Remark = prev.Remark,
-                IsPlaceholder = isPlaceholder
-            };
-        }
-
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
         private async void OnParseAsync()
         {
@@ -803,108 +478,38 @@ namespace ToolKitHMI.ViewModels
                 IsBusy = true;
                 StatusText = "Parsing Excel data...";
 
-                var records = await _parserService.ParseEprmSignalsAsync(FilePath);
-
-                // 若指定了上次导出表，读取其 EPRM sheet 全行数据：用于排序基准 + 已删除信号占位保留
-                _prevExportRows = null;
-                List<string>? prevWritePorts = null;
-                if (!string.IsNullOrWhiteSpace(ExportedFilePath) && File.Exists(ExportedFilePath))
-                {
-                    _prevExportRows = await SafeReadPreviousExportRowsAsync(ExportedFilePath);
-                    prevWritePorts = _prevExportRows
-                        .Select(r => r.SwcE2WritePort)
-                        .ToList();
-                }
-
-                // 若指定了 Rte_Type.h，解析其中的结构体定义：用于导出时填充 VALUE_MEMBER 等列
-                _rteTypeDict = null;
-                if (!string.IsNullOrWhiteSpace(RteTypeFilePath) && File.Exists(RteTypeFilePath))
-                {
-                    _rteTypeDict = await _rteTypeParserService.ParseRteTypeAsync(RteTypeFilePath);
-                    LogInfo($"Rte_Type.h 解析完成: {_rteTypeDict.Count} 个结构体");
-                }
-
-                // 按"上次导出表顺序"重排：已有组按原序，新增同组信号追加到最后；未指定时按 GroupName 字母序
-                records = ReorderRecords(records, prevWritePorts);
+                _pipelineResult = await _pipelineService.ProcessAsync(
+                    FilePath, ExportedFilePath, RteTypeFilePath);
 
                 SignalRecords.Clear();
-                foreach (var record in records)
+                foreach (var record in _pipelineResult.SignalRecords)
                 {
                     SignalRecords.Add(record);
                 }
 
-                // 解析成功：上次导出表与 Rte_Type.h 均已重新加载，清除 dirty 标志，恢复导出按钮可用性
-                _isExportedFileDirty = false;
-                _isRteTypeFileDirty = false;
                 RaisePropertyChanged(nameof(IsExportEnabled));
 
-                // 信号匹配组 = 同 GroupName 下 Input+Output 配对成功的组（IsPaired==true），按 GroupName 去重计数
-                int matchedGroupCount = SignalRecords
-                    .Where(r => r.IsPaired)
-                    .Select(r => r.GroupName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Count();
-                // cfg 数按 InterfaceName 去重，与导出 CFG sheet 的去重逻辑一致（见 OnExportAsyncCore）
-                int cfgCount = SignalRecords
-                    .Where(r => !r.IsPaired && r.Category == SignalCategory.CddE2)
-                    .Select(r => r.InterfaceName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Count();
-                // CDD_IO 信号数（Input + Output 各自去重后的计数）
-                int ioInputCount = SignalRecords
-                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Input)
-                    .Select(r => r.InterfaceName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Count();
-                int ioOutputCount = SignalRecords
-                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Output)
-                    .Select(r => r.InterfaceName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Count();
-                // CDD_BSW 信号数（按 InterfaceName 去重）
-                int bswCount = SignalRecords
-                    .Where(r => r.Category == SignalCategory.CddBsw)
-                    .Select(r => r.InterfaceName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Count();
-
-                // 与上次导出表比对：已有/新增/占位（已删除）计数
-                int existingCount = 0, newCount = 0, placeholderCount = 0;
-                if (_prevExportRows != null && _prevExportRows.Count > 0)
+                var r = _pipelineResult;
+                if (r.PrevExportRows != null && r.PrevExportRows.Count > 0)
                 {
-                    var currentWritePorts = SignalRecords
-                        .Where(r => r.IsPaired && r.SignalType == SignalType.Output)
-                        .Select(r => r.InterfaceName)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    var prevWritePortsSet = _prevExportRows
-                        .Where(x => !string.IsNullOrWhiteSpace(x.SwcE2WritePort))
-                        .Select(x => x.SwcE2WritePort)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    existingCount = currentWritePorts.Count(w => prevWritePortsSet.Contains(w));
-                    newCount = matchedGroupCount - existingCount;
-                    placeholderCount = _prevExportRows.Count(x =>
-                        !string.IsNullOrWhiteSpace(x.SwcE2WritePort) && !currentWritePorts.Contains(x.SwcE2WritePort));
-                }
-
-                if (_prevExportRows != null && _prevExportRows.Count > 0)
-                {
-                    StatusText = matchedGroupCount > 0
-                        ? $"Parse complete, {matchedGroupCount} group(s): {existingCount} existing + {newCount} new, {placeholderCount} placeholder(s) retained ({SignalRecords.Count} records, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)"
-                        : $"Parse complete, no group, {placeholderCount} placeholder(s) retained ({cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)";
-                    LogInfo($"Parse complete: {SignalRecords.Count} records, {matchedGroupCount} groups ({existingCount} existing, {newCount} new), {placeholderCount} placeholders, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw");
+                    StatusText = r.MatchedGroupCount > 0
+                        ? $"Parse complete, {r.MatchedGroupCount} group(s): {r.ExistingCount} existing + {r.NewCount} new, {r.PlaceholderCount} placeholder(s) retained ({r.TotalRecordCount} records, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)"
+                        : $"Parse complete, no group, {r.PlaceholderCount} placeholder(s) retained ({r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)";
+                    LogInfo($"Parse complete: {r.TotalRecordCount} records, {r.MatchedGroupCount} groups ({r.ExistingCount} existing, {r.NewCount} new), {r.PlaceholderCount} placeholders, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw");
                 }
                 else
                 {
-                    StatusText = matchedGroupCount > 0
-                        ? $"Parse complete, {matchedGroupCount} signal matching group(s) generated ({SignalRecords.Count} records, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)"
-                        : $"Parse complete, no signal matching group generated ({cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)";
-                    LogInfo($"Parse complete: {SignalRecords.Count} records, {matchedGroupCount} matched groups, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw");
+                    StatusText = r.MatchedGroupCount > 0
+                        ? $"Parse complete, {r.MatchedGroupCount} signal matching group(s) generated ({r.TotalRecordCount} records, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)"
+                        : $"Parse complete, no signal matching group generated ({r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)";
+                    LogInfo($"Parse complete: {r.TotalRecordCount} records, {r.MatchedGroupCount} matched groups, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw");
                 }
             }
             catch (Exception ex)
             {
                 LogError(ex, "Parse Excel failed");
                 SignalRecords.Clear();
+                _pipelineResult = null;
                 StatusText = $"Parse failed: {ex.Message}";
             }
             finally
@@ -953,10 +558,8 @@ namespace ToolKitHMI.ViewModels
                 IsBusy = true;
                 StatusText = "Exporting Excel file...";
 
-                // === E2 Ports Sheet：配对信号（IsPaired == true）===
-                // 合并上次导出表：已有组按上次顺序刷新数据，已删除组保留为占位行，新增组追加到最后
-                var recordsList = SignalRecords.ToList();
-                var rows = BuildE2PortRowsWithPlaceholders(recordsList, _prevExportRows, _rteTypeDict, out int placeholderCount, out int newCount);
+                var pr = _pipelineResult!;
+                var rows = pr.E2PortRows;
 
                 var columns = new List<ExcelColumnMapping<E2PortRow>>
                 {
@@ -1078,10 +681,10 @@ namespace ToolKitHMI.ViewModels
 
                 await _excelService.AppendListToExcelAsync(cddBswRows, saveFileDialog.FileName, cfgColumns, "CDD_BSW");
 
-                StatusText = _prevExportRows != null && _prevExportRows.Count > 0
-                    ? $"Export complete ({rows.Count} EPRM: {newCount} new + {placeholderCount} placeholder, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)"
+                StatusText = pr.PrevExportRows != null && pr.PrevExportRows.Count > 0
+                    ? $"Export complete ({rows.Count} EPRM: {pr.NewCount} new + {pr.PlaceholderCount} placeholder, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)"
                     : $"Export complete ({rows.Count} EPRM + {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)";
-                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} EPRM, {placeholderCount} placeholders, {newCount} new, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)");
+                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} EPRM, {pr.PlaceholderCount} placeholders, {pr.NewCount} new, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)");
             }
             catch (Exception ex)
             {
@@ -1092,61 +695,6 @@ namespace ToolKitHMI.ViewModels
             {
                 IsBusy = false;
             }
-        }
-
-        /// <summary>
-        /// E2 端口导出行模型（按 GroupName 分组后的每一行）。
-        /// </summary>
-        internal sealed class E2PortRow
-        {
-            public int No { get; set; }
-            public string SwcE2PortDataType { get; set; } = string.Empty;
-            public string SwcE2ValueMember { get; set; } = string.Empty;
-            public string SwcE2ValueMemberDataType { get; set; } = string.Empty;
-            public string Block { get; set; } = string.Empty;
-            public string NvDataTypeClass { get; set; } = string.Empty;
-            public string SwcE2WritePort { get; set; } = string.Empty;
-            public string SwcE2ReadPort { get; set; } = string.Empty;
-            public string NvDataPort { get; set; } = string.Empty;
-            public string SwcE2InitValue { get; set; } = string.Empty;
-            public string Remark { get; set; } = string.Empty;
-
-            /// <summary>
-            /// 是否为占位行（基准有、当前输入已删除的信号）。
-            /// <para>仅用于导出时应用删除线样式，不导出为 Excel 列。</para>
-            /// </summary>
-            public bool IsPlaceholder { get; set; }
-        }
-
-        /// <summary>
-        /// 上次导出表的一行（仅用于读取与占位保留，不含 No）。
-        /// </summary>
-        internal sealed class PreviousE2Row
-        {
-            public string SwcE2PortDataType { get; set; } = string.Empty;
-            public string SwcE2ValueMember { get; set; } = string.Empty;
-            public string SwcE2ValueMemberDataType { get; set; } = string.Empty;
-            public string Block { get; set; } = string.Empty;
-            public string NvDataTypeClass { get; set; } = string.Empty;
-            public string SwcE2WritePort { get; set; } = string.Empty;
-            public string SwcE2ReadPort { get; set; } = string.Empty;
-            public string NvDataPort { get; set; } = string.Empty;
-            public string SwcE2InitValue { get; set; } = string.Empty;
-            public string Remark { get; set; } = string.Empty;
-        }
-
-        /// <summary>
-        /// 只读配置信号导出行模型（无配对 Output 的 Input 信号）。
-        /// </summary>
-        private sealed class CfgRow
-        {
-            public int No { get; set; }
-            public string SignalType { get; set; } = string.Empty;
-            public string InterfaceName { get; set; } = string.Empty;
-            public string DataType { get; set; } = string.Empty;
-            public string Description { get; set; } = string.Empty;
-            public string DetailDescription { get; set; } = string.Empty;
-            public string SpecialProcessing { get; set; } = string.Empty;
         }
 
         private bool ValidateFilePath()
