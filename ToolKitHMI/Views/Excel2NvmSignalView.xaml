@@ -4,7 +4,6 @@
              xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
              xmlns:behaviors="clr-namespace:ToolKitHMI.Behaviors"
              xmlns:prism="http://prismlibrary.com/"
-             xmlns:models="clr-namespace:ToolKitHMI.Models.ExcelParser"
              prism:ViewModelLocator.AutoWireViewModel="True"
              Background="Transparent"
              AllowDrop="True">
@@ -13,10 +12,10 @@
         <!-- 卡片面板样式 -->
         <Style x:Key="CardBorder" TargetType="Border">
             <Setter Property="Background" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="BorderBrush" Value="#E0E0E0" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="0" />
+            <Setter Property="Padding" Value="16" />
         </Style>
 
         <!-- 主按钮样式 -->
@@ -62,6 +61,13 @@
             </Style.Triggers>
         </Style>
 
+        <!-- 功能块标题样式 -->
+        <Style x:Key="SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#424242" />
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
         <DataTemplate x:Key="GroupHeaderTemplate">
             <Border Background="#EEF1F6" Padding="16,8" BorderThickness="0,0,0,1" BorderBrush="#DDE2EC">
                 <StackPanel Orientation="Horizontal">
@@ -75,45 +81,27 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Margin="16,16,16,12">
+    <Grid Margin="16">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />   <!-- 标题栏 -->
-            <RowDefinition Height="Auto" />   <!-- 拖拽区 -->
-            <RowDefinition Height="*" />      <!-- 解析结果 DataGrid -->
+            <RowDefinition Height="Auto" />   <!-- 页面标题 -->
+            <RowDefinition Height="Auto" />   <!-- 功能块 1：信号筛选 -->
+            <RowDefinition Height="Auto" />   <!-- 功能块 2：CDD_E2.c 代码生成 -->
         </Grid.RowDefinitions>
 
-        <!-- ━━━━━━━━━━ Row 0：标题 + 操作按钮 ━━━━━━━━━━ -->
-        <Grid Grid.Row="0" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <!-- ━━━━━━━━━━ Row 0：页面标题 ━━━━━━━━━━ -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
 
-            <StackPanel Grid.Column="0" VerticalAlignment="Center">
                 <TextBlock Text="EPRM 信号筛选" FontSize="18" FontWeight="Bold" Foreground="#212121" />
-                <TextBlock Text="Signallist → E2读写信号提取工具" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
+            <TextBlock Text="Signallist → E2 读写信号提取 + CDD_E2.c 源码生成" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
             </StackPanel>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Button Content="解析 SignalList"
-                        Command="{Binding ParseCommand}"
-                        Style="{StaticResource PrimaryButton}"
-                        IsEnabled="{Binding IsParseEnabled}"
-                        Margin="0,0,8,0" />
-                <Button Content="导出 EPRM"
-                        Command="{Binding ExportCommand}"
-                        Style="{StaticResource SuccessButton}"
-                        IsEnabled="{Binding IsExportEnabled}" />
-            </StackPanel>
+        <!-- ━━━━━━━━━━ Row 1：功能块 1 — 信号筛选 ━━━━━━━━━━ -->
+        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="CDD_E2_Cfg.xlsx 文件生成" Style="{StaticResource SectionTitle}" />
 
-            <TextBlock Grid.Column="2" Text="{Binding StatusText}"
-                       FontSize="11" Foreground="#616161" VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis" TextAlignment="Right" Margin="16,0,0,0" />
-        </Grid>
-
-        <!-- ━━━━━━━━━━ Row 1：拖拽区（输入表 + 上次导出表 + Rte_Type.h） ━━━━━━━━━━ -->
-        <Grid Grid.Row="1" Margin="0,0,0,12">
+                <!-- 拖拽区：输入表 + 上次导出表 + Rte_Type.h -->
+                <Grid Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="12" />
@@ -124,8 +112,8 @@
 
             <!-- 左：输入表（SignalList）拖拽区 -->
             <Border Grid.Column="0"
-                    Height="110"
-                    CornerRadius="10"
+                            Height="100"
+                            CornerRadius="8"
                     BorderThickness="2"
                     BorderBrush="#BBDEFB"
                     Background="#F0F7FF"
@@ -140,34 +128,31 @@
                             HorizontalAlignment="Center"
                             IsHitTestVisible="False">
                     <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
-                          Fill="#1976D2" Width="30" Height="30"
+                                  Fill="#1976D2" Width="28" Height="28"
                           Stretch="Uniform"
                           HorizontalAlignment="Center"
-                          Margin="0,0,0,6" />
-                    <TextBlock Text="输入表（SignalList）"
+                                  Margin="0,0,0,4" />
+                            <TextBlock Text="输入表（Model_SignalList）"
                                FontSize="12" FontWeight="Bold"
                                Foreground="#1565C0"
                                TextAlignment="Center"
-                               HorizontalAlignment="Center"
-                               Margin="0,0,0,3" />
+                                       Margin="0,0,0,2" />
                     <TextBlock Text="{Binding DropHintText}"
-                               FontSize="12"
+                                       FontSize="11"
                                Foreground="#1565C0"
-                               TextAlignment="Center"
-                               HorizontalAlignment="Center" />
-                    <TextBlock Text="拖拽 .xlsx / .xls  |  或点击此处选择"
-                               FontSize="11"
+                                       TextAlignment="Center" />
+                            <TextBlock Text="拖拽 .xlsx / .xls  |  或点击选择"
+                                       FontSize="10"
                                Foreground="#90A4AE"
                                TextAlignment="Center"
-                               HorizontalAlignment="Center"
-                               Margin="0,4,0,0" />
+                                       Margin="0,2,0,0" />
                 </StackPanel>
             </Border>
 
-            <!-- 中：上次导出表拖拽区（可选，用于解析时排序） -->
+                    <!-- 中：上次导出表拖拽区 -->
             <Border Grid.Column="2"
-                    Height="110"
-                    CornerRadius="10"
+                            Height="100"
+                            CornerRadius="8"
                     BorderThickness="2"
                     BorderBrush="#C8E6C9"
                     Background="#F1F8E9"
@@ -182,34 +167,31 @@
                             HorizontalAlignment="Center"
                             IsHitTestVisible="False">
                     <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
-                          Fill="#388E3C" Width="30" Height="30"
+                                  Fill="#388E3C" Width="28" Height="28"
                           Stretch="Uniform"
                           HorizontalAlignment="Center"
-                          Margin="0,0,0,6" />
+                                  Margin="0,0,0,4" />
                     <TextBlock Text="上次导出表（可选 · 排序基准）"
                                FontSize="12" FontWeight="Bold"
                                Foreground="#2E7D32"
                                TextAlignment="Center"
-                               HorizontalAlignment="Center"
-                               Margin="0,0,0,3" />
+                                       Margin="0,0,0,2" />
                     <TextBlock Text="{Binding ExportedDropHintText}"
-                               FontSize="12"
+                                       FontSize="11"
                                Foreground="#2E7D32"
-                               TextAlignment="Center"
-                               HorizontalAlignment="Center" />
+                                       TextAlignment="Center" />
                     <TextBlock Text="解析时按其顺序生成，新增同组信号追加到最后"
-                               FontSize="11"
+                                       FontSize="10"
                                Foreground="#90A4AE"
                                TextAlignment="Center"
-                               HorizontalAlignment="Center"
-                               Margin="0,4,0,0" />
+                                       Margin="0,2,0,0" />
                 </StackPanel>
             </Border>
 
-            <!-- 右：Rte_Type.h 拖拽区（可选，用于导出时填充 VALUE_MEMBER 等列） -->
+                    <!-- 右：Rte_Type.h 拖拽区 -->
             <Border Grid.Column="4"
-                    Height="110"
-                    CornerRadius="10"
+                            Height="100"
+                            CornerRadius="8"
                     BorderThickness="2"
                     BorderBrush="#FFE0B2"
                     Background="#FFF8E1"
@@ -224,90 +206,128 @@
                             HorizontalAlignment="Center"
                             IsHitTestVisible="False">
                     <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
-                          Fill="#F57C00" Width="30" Height="30"
+                                  Fill="#F57C00" Width="28" Height="28"
                           Stretch="Uniform"
                           HorizontalAlignment="Center"
-                          Margin="0,0,0,6" />
+                                  Margin="0,0,0,4" />
                     <TextBlock Text="Rte_Type.h（可选 · 结构体定义）"
                                FontSize="12" FontWeight="Bold"
                                Foreground="#E65100"
                                TextAlignment="Center"
-                               HorizontalAlignment="Center"
-                               Margin="0,0,0,3" />
+                                       Margin="0,0,0,2" />
                     <TextBlock Text="{Binding RteTypeDropHintText}"
-                               FontSize="12"
+                                       FontSize="11"
                                Foreground="#E65100"
-                               TextAlignment="Center"
-                               HorizontalAlignment="Center" />
+                                       TextAlignment="Center" />
                     <TextBlock Text="导出时按结构体定义填充 VALUE_MEMBER 等列"
-                               FontSize="11"
+                                       FontSize="10"
                                Foreground="#90A4AE"
                                TextAlignment="Center"
-                               HorizontalAlignment="Center"
-                               Margin="0,4,0,0" />
+                                       Margin="0,2,0,0" />
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- ━━━━━━━━━━ Row 2：DataGrid ━━━━━━━━━━ -->
-        <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="0">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+                <!-- 操作按钮 + 状态文本 -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <Button Content="解析 Excel"
+                                Command="{Binding ParseCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                IsEnabled="{Binding IsParseEnabled}"
+                                Margin="0,0,8,0" />
+                        <Button Content="导出 Excel"
+                                Command="{Binding ExportCommand}"
+                                Style="{StaticResource SuccessButton}"
+                                IsEnabled="{Binding IsExportEnabled}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding StatusText}"
+                               FontSize="11" Foreground="#616161"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               TextAlignment="Right"
+                               Margin="16,0,0,0" />
+                </Grid>
+            </StackPanel>
+        </Border>
+        <!-- ━━━━━━━━━━ Row 2：功能块 2 — CDD_E2.c 代码生成 ━━━━━━━━━━ -->
+        <Border Grid.Row="2" Style="{StaticResource CardBorder}">
+            <StackPanel>
+                <TextBlock Text="CDD_E2_Cfg.c 代码生成" Style="{StaticResource SectionTitle}" />
 
-                <Border Grid.Row="0" Background="#263238" CornerRadius="10,10,0,0" Padding="16,8">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="EPRM 接口列表" FontSize="12" FontWeight="Medium" Foreground="White" />
-                            <TextBlock Text="从 Remark 列含 CDD_E2 的行提取 INPUT/OUTPUT 信号" FontSize="11" Foreground="#B0BEC5" Margin="0,2,0,0" />
-                        </StackPanel>
-                        <TextBlock Grid.Column="2" Text="{Binding RecordCountText}" FontSize="11" Foreground="#B0BEC5" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                    </Grid>
-                </Border>
+            <!-- CDD_E2_Cfg Excel 拖拽区 -->
+                <Border Height="100"
+                            CornerRadius="8"
+                    BorderThickness="2"
+                    BorderBrush="#CE93D8"
+                    Background="#F3E5F5"
+                    Cursor="Hand"
+                        AllowDrop="True"
+                        Margin="0,0,0,12">
+                <b:Interaction.Behaviors>
+                    <behaviors:DropZoneFileDropBehavior Command="{Binding DropCddE2ExcelCommand}"
+                                                        AllowedExtensions=".xlsx;.xls" />
+                    <behaviors:MouseLeftButtonDownCommandBehavior Command="{Binding SelectCddE2ExcelCommand}" />
+                </b:Interaction.Behaviors>
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            IsHitTestVisible="False">
+                    <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
+                              Fill="#7B1FA2" Width="28" Height="28"
+                          Stretch="Uniform"
+                          HorizontalAlignment="Center"
+                          Margin="0,0,0,4" />
+                        <TextBlock Text="CDD_E2_Cfg.xlsx"
+                               FontSize="12" FontWeight="Bold"
+                               Foreground="#6A1B9A"
+                               TextAlignment="Center"
+                               Margin="0,0,0,2" />
+                    <TextBlock Text="{Binding CddE2ExcelHintText}"
+                               FontSize="11"
+                               Foreground="#6A1B9A"
+                                       TextAlignment="Center" />
+                        <TextBlock Text="拖拽 .xlsx / .xls  |  或点击选择"
+                                   FontSize="10"
+                                   Foreground="#90A4AE"
+                                   TextAlignment="Center"
+                                   Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
 
-                <DataGrid Grid.Row="1"
-                          ItemsSource="{Binding SignalRecordsView}"
-                          AutoGenerateColumns="False"
-                          CanUserAddRows="False"
-                          CanUserDeleteRows="False"
-                          IsReadOnly="True"
-                          SelectionMode="Extended"
-                          RowHeaderWidth="0"
-                          ColumnHeaderHeight="36"
-                          BorderThickness="0"
-                          Background="White"
-                          GridLinesVisibility="All"
-                          HorizontalGridLinesBrush="#EDF0F5"
-                          VerticalGridLinesBrush="#EDF0F5"
-                          AlternatingRowBackground="#FAFBFD"
-                          FontSize="12">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="信号类型"
-                                            Binding="{Binding SignalType}"
-                                            Width="120" />
-                        <DataGridTextColumn Header="接口名称"
-                                            Binding="{Binding InterfaceName}"
-                                            Width="*"
-                                            MinWidth="250" />
-                        <DataGridTextColumn Header="数据类型"
-                                            Binding="{Binding DataType}"
-                                            Width="250" />
-                        <DataGridTextColumn Header="特殊处理"
-                                            Binding="{Binding SpecialProcessing}"
-                                            Width="200" />
-                        <DataGridTextColumn Header="一致性"
-                                            Binding="{Binding DataTypeConsistent}"
-                                            Width="100" />
-                    </DataGrid.Columns>
-                </DataGrid>
-            </Grid>
+                <!-- 操作按钮 + 生成状态文本 -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <Button Content="生成 CDD_E2.c"
+                    Command="{Binding GenerateCCodeCommand}"
+                    Style="{StaticResource PrimaryButton}"
+                    IsEnabled="{Binding IsGenerateEnabled}"
+                                Margin="0,0,8,0" />
+
+                        <Button Content="保存 .c 文件"
+                    Command="{Binding SaveCCodeCommand}"
+                    Style="{StaticResource SuccessButton}"
+                                IsEnabled="{Binding IsSaveCCodeEnabled}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding GenerateStatusText}"
+                               FontSize="11" Foreground="#616161"
+                    VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               TextAlignment="Right"
+                               Margin="16,0,0,0" />
+        </Grid>
+
+
+            </StackPanel>
         </Border>
     </Grid>
 </UserControl>

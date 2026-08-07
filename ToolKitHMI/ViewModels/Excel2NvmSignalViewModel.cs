@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Data;
 using System.IO;
+using System.Text;
 using System.Windows.Data;
 using System.Diagnostics;
 using Microsoft.Win32;
@@ -19,6 +20,7 @@ namespace ToolKitHMI.ViewModels
         private readonly IEPRMSignalParserService _parserService;
         private readonly IExcelService _excelService;
         private readonly IRteTypeParserService _rteTypeParserService;
+        private readonly ICddE2CodeGeneratorService _cddE2CodeGeneratorService;
         private readonly ILogService _log;
 
         private string _filePath = string.Empty;
@@ -26,6 +28,11 @@ namespace ToolKitHMI.ViewModels
         private string _rteTypeFilePath = string.Empty;
         private bool _isBusy;
         private string _statusText = "Please select excel files for parsing";
+
+        // === CDD_E2_Cfg.c 代码生成相关 ===
+        private string _cddE2ExcelPath = string.Empty;
+        private string _generateStatusText = "Drag CDD_E2_Cfg_Generated.xlsx to generate";
+        private byte[] _generatedCCodeBytes = Array.Empty<byte>();
 
         /// <summary>上次导出表的全行数据（解析时读取并缓存，导出时用于占位保留与排序）。</summary>
         private List<PreviousE2Row>? _prevExportRows;
@@ -110,6 +117,8 @@ namespace ToolKitHMI.ViewModels
                 {
                     RaisePropertyChanged(nameof(IsParseEnabled));
                     RaisePropertyChanged(nameof(IsExportEnabled));
+                    RaisePropertyChanged(nameof(IsGenerateEnabled));
+                    RaisePropertyChanged(nameof(IsSaveCCodeEnabled));
                 }
             }
         }
@@ -137,7 +146,45 @@ namespace ToolKitHMI.ViewModels
             get => string.IsNullOrWhiteSpace(RteTypeFilePath) ? "Select Rte_Type.h (optional)" : Path.GetFileName(RteTypeFilePath);
         }
 
-        public string RecordCountText => $"{SignalRecords.Count(r => r.IsPaired)} paired | {SignalRecords.Count(r => !r.IsPaired)} cfg";
+        // === CDD_E2_Cfg.c 代码生成相关属性 ===
+
+        /// <summary>CDD_E2_Cfg_Generated.xlsx 文件路径（代码生成的输入）。</summary>
+        public string CddE2ExcelPath
+        {
+            get => _cddE2ExcelPath;
+            set
+            {
+                if (SetProperty(ref _cddE2ExcelPath, value))
+                {
+                    RaisePropertyChanged(nameof(CddE2ExcelHintText));
+                    RaisePropertyChanged(nameof(IsGenerateEnabled));
+                    // 数据源变更后需重新生成代码才能保存
+                    _generatedCCodeBytes = Array.Empty<byte>();
+                    RaisePropertyChanged(nameof(IsSaveCCodeEnabled));
+                }
+            }
+        }
+
+        /// <summary>CDD_E2 Excel 拖拽区提示文本。</summary>
+        public string CddE2ExcelHintText
+        {
+            get => string.IsNullOrWhiteSpace(CddE2ExcelPath) ? "Drag .xlsx / .xls here or click to select" : Path.GetFileName(CddE2ExcelPath);
+        }
+
+        /// <summary>代码生成状态文本。</summary>
+        public string GenerateStatusText
+        {
+            get => _generateStatusText;
+            set => SetProperty(ref _generateStatusText, value);
+        }
+
+        /// <summary>生成按钮可用性（模板文件可选，仅需选择 Excel）。</summary>
+        public bool IsGenerateEnabled => !IsBusy && !string.IsNullOrWhiteSpace(CddE2ExcelPath);
+
+        /// <summary>保存按钮可用性。</summary>
+        public bool IsSaveCCodeEnabled => !IsBusy && _generatedCCodeBytes.Length > 0;
+
+        public string RecordCountText => $"{SignalRecords.Count(r => r.IsPaired)} paired | {SignalRecords.Count(r => !r.IsPaired && r.Category == SignalCategory.CddE2)} cfg | {SignalRecords.Count(r => r.Category == SignalCategory.CddIo)} io | {SignalRecords.Count(r => r.Category == SignalCategory.CddBsw)} bsw";
 
         public ObservableCollection<SignalRecord> SignalRecords { get; } = new();
 
@@ -155,15 +202,23 @@ namespace ToolKitHMI.ViewModels
         public DelegateCommand ParseCommand { get; }
         public DelegateCommand ExportCommand { get; }
 
+        // === CDD_E2_Cfg.c 代码生成命令 ===
+        public DelegateCommand SelectCddE2ExcelCommand { get; }
+        public DelegateCommand<string[]> DropCddE2ExcelCommand { get; }
+        public DelegateCommand GenerateCCodeCommand { get; }
+        public DelegateCommand SaveCCodeCommand { get; }
+
         public Excel2NvmSignalViewModel(
             IEPRMSignalParserService parserService,
             IExcelService excelService,
             IRteTypeParserService rteTypeParserService,
+            ICddE2CodeGeneratorService cddE2CodeGeneratorService,
             ILogService log)
         {
             _parserService = parserService ?? throw new ArgumentNullException(nameof(parserService));
             _excelService = excelService ?? throw new ArgumentNullException(nameof(excelService));
             _rteTypeParserService = rteTypeParserService ?? throw new ArgumentNullException(nameof(rteTypeParserService));
+            _cddE2CodeGeneratorService = cddE2CodeGeneratorService ?? throw new ArgumentNullException(nameof(cddE2CodeGeneratorService));
             _log = log ?? throw new ArgumentNullException(nameof(log));
 
             SelectFileCommand = new DelegateCommand(OnSelectFile);
@@ -174,6 +229,14 @@ namespace ToolKitHMI.ViewModels
             DropRteTypeFilesCommand = new DelegateCommand<string[]>(OnDropRteTypeFiles);
             ParseCommand = new DelegateCommand(OnParseAsync);
             ExportCommand = new DelegateCommand(OnExportAsync);
+
+            SelectCddE2ExcelCommand = new DelegateCommand(OnSelectCddE2Excel);
+            DropCddE2ExcelCommand = new DelegateCommand<string[]>(OnDropCddE2Excel);
+            GenerateCCodeCommand = new DelegateCommand(OnGenerateCCodeAsync, () => IsGenerateEnabled)
+                .ObservesProperty(() => IsBusy)
+                .ObservesProperty(() => CddE2ExcelPath);
+            SaveCCodeCommand = new DelegateCommand(OnSaveCCode, () => !IsBusy && _generatedCCodeBytes.Length > 0)
+                .ObservesProperty(() => IsBusy);
 
             SignalRecordsView = CollectionViewSource.GetDefaultView(SignalRecords);
             SignalRecordsView.Filter = obj => ((SignalRecord)obj).IsPaired;
@@ -274,6 +337,137 @@ namespace ToolKitHMI.ViewModels
             if (!string.IsNullOrEmpty(hFile))
             {
                 RteTypeFilePath = hFile;
+            }
+        }
+
+        // =====================================================================
+        // CDD_E2_Cfg.c 代码生成命令实现
+        // =====================================================================
+
+        private void OnSelectCddE2Excel()
+        {
+            var openFileDialog = new OpenFileDialog
+            {
+                Filter = "Excel Files (*.xlsx;*.xls)|*.xlsx;*.xls|All Files (*.*)|*.*",
+                Title = "Select CDD_E2_Cfg_Generated Excel File",
+                Multiselect = false
+            };
+
+            if (openFileDialog.ShowDialog() == true)
+            {
+                CddE2ExcelPath = openFileDialog.FileName;
+            }
+        }
+
+        private void OnDropCddE2Excel(string[]? files)
+        {
+            if (files == null || files.Length == 0) return;
+
+            var excelFile = files.FirstOrDefault(f =>
+                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
+                f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrEmpty(excelFile))
+            {
+                CddE2ExcelPath = excelFile;
+            }
+        }
+
+        // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
+        private async void OnGenerateCCodeAsync()
+        {
+            try
+            {
+                await OnGenerateCCodeAsyncCore();
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "OnGenerateCCodeAsync 未捕获异常");
+            }
+        }
+
+        private async Task OnGenerateCCodeAsyncCore()
+        {
+            if (string.IsNullOrWhiteSpace(CddE2ExcelPath))
+            {
+                LogWarn("Generate aborted: no CDD_E2 Excel file selected");
+                GenerateStatusText = "Please select CDD_E2_Cfg_Generated.xlsx first";
+                return;
+            }
+            if (!File.Exists(CddE2ExcelPath))
+            {
+                LogWarn($"Excel file does not exist: {CddE2ExcelPath}");
+                GenerateStatusText = "Excel file does not exist";
+                return;
+            }
+
+            try
+            {
+                IsBusy = true;
+                GenerateStatusText = "Generating C code...";
+
+                var result = await _cddE2CodeGeneratorService.GenerateBytesAsync(CddE2ExcelPath);
+
+                if (result.Success)
+                {
+                    _generatedCCodeBytes = result.Content;
+                    GenerateStatusText = $"Generate complete: {result.TotalRows} rows ({result.BaseTypeCount} BaseType + {result.StructTypeCount} StructType), {result.PlaceholderCount} placeholder, {result.Content.Length} bytes";
+                    LogInfo($"CDD_E2.c 代码生成完成: {result.TotalRows} rows, {result.PlaceholderCount} placeholder, {result.Content.Length} bytes");
+                    RaisePropertyChanged(nameof(IsSaveCCodeEnabled));
+                }
+                else
+                {
+                    _generatedCCodeBytes = Array.Empty<byte>();
+                    GenerateStatusText = $"Generate failed: {result.ErrorMessage}";
+                    LogError($"CDD_E2.c 代码生成失败: {result.ErrorMessage}");
+                    RaisePropertyChanged(nameof(IsSaveCCodeEnabled));
+                }
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "Generate C code failed");
+                _generatedCCodeBytes = Array.Empty<byte>();
+                GenerateStatusText = $"Generate failed: {ex.Message}";
+                RaisePropertyChanged(nameof(IsSaveCCodeEnabled));
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        private void OnSaveCCode()
+        {
+            if (_generatedCCodeBytes.Length == 0)
+            {
+                LogWarn("Save aborted: no generated code to save");
+                return;
+            }
+
+            var saveFileDialog = new SaveFileDialog
+            {
+                Filter = "C Source Files (*.c)|*.c|All Files (*.*)|*.*",
+                Title = "Save CDD_E2_Cfg.c File",
+                DefaultExt = ".c",
+                FileName = $"CDD_E2_Cfg_{DateTime.Now:yyyyMMddHHmmss}.c"
+            };
+
+            if (saveFileDialog.ShowDialog() != true)
+            {
+                LogInfo("Save canceled by user");
+                return;
+            }
+
+            try
+            {
+                File.WriteAllBytes(saveFileDialog.FileName, _generatedCCodeBytes);
+                GenerateStatusText = $"Saved to: {saveFileDialog.FileName} ({_generatedCCodeBytes.Length} bytes)";
+                LogInfo($"CDD_E2_Cfg.c 保存成功: {saveFileDialog.FileName} ({_generatedCCodeBytes.Length} bytes)");
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "Save C code failed");
+                GenerateStatusText = $"Save failed: {ex.Message}";
             }
         }
 
@@ -652,7 +846,24 @@ namespace ToolKitHMI.ViewModels
                     .Count();
                 // cfg 数按 InterfaceName 去重，与导出 CFG sheet 的去重逻辑一致（见 OnExportAsyncCore）
                 int cfgCount = SignalRecords
-                    .Where(r => !r.IsPaired)
+                    .Where(r => !r.IsPaired && r.Category == SignalCategory.CddE2)
+                    .Select(r => r.InterfaceName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                // CDD_IO 信号数（Input + Output 各自去重后的计数）
+                int ioInputCount = SignalRecords
+                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Input)
+                    .Select(r => r.InterfaceName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                int ioOutputCount = SignalRecords
+                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Output)
+                    .Select(r => r.InterfaceName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                // CDD_BSW 信号数（按 InterfaceName 去重）
+                int bswCount = SignalRecords
+                    .Where(r => r.Category == SignalCategory.CddBsw)
                     .Select(r => r.InterfaceName)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Count();
@@ -678,16 +889,16 @@ namespace ToolKitHMI.ViewModels
                 if (_prevExportRows != null && _prevExportRows.Count > 0)
                 {
                     StatusText = matchedGroupCount > 0
-                        ? $"Parse complete, {matchedGroupCount} group(s): {existingCount} existing + {newCount} new, {placeholderCount} placeholder(s) retained ({SignalRecords.Count} records, {cfgCount} cfg)"
-                        : $"Parse complete, no group, {placeholderCount} placeholder(s) retained";
-                    LogInfo($"Parse complete: {SignalRecords.Count} records, {matchedGroupCount} groups ({existingCount} existing, {newCount} new), {placeholderCount} placeholders, {cfgCount} cfg");
+                        ? $"Parse complete, {matchedGroupCount} group(s): {existingCount} existing + {newCount} new, {placeholderCount} placeholder(s) retained ({SignalRecords.Count} records, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)"
+                        : $"Parse complete, no group, {placeholderCount} placeholder(s) retained ({cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)";
+                    LogInfo($"Parse complete: {SignalRecords.Count} records, {matchedGroupCount} groups ({existingCount} existing, {newCount} new), {placeholderCount} placeholders, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw");
                 }
                 else
                 {
                     StatusText = matchedGroupCount > 0
-                        ? $"Parse complete, {matchedGroupCount} signal matching group(s) generated ({SignalRecords.Count} records, {cfgCount} cfg)"
-                        : "Parse complete, no signal matching group generated";
-                    LogInfo($"Parse complete: {SignalRecords.Count} records, {matchedGroupCount} matched groups, {cfgCount} cfg");
+                        ? $"Parse complete, {matchedGroupCount} signal matching group(s) generated ({SignalRecords.Count} records, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)"
+                        : $"Parse complete, no signal matching group generated ({cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw)";
+                    LogInfo($"Parse complete: {SignalRecords.Count} records, {matchedGroupCount} matched groups, {cfgCount} cfg, {ioInputCount} io_in, {ioOutputCount} io_out, {bswCount} bsw");
                 }
             }
             catch (Exception ex)
@@ -764,9 +975,9 @@ namespace ToolKitHMI.ViewModels
 
                 await _excelService.ExportListToExcelAsync(rows, saveFileDialog.FileName, columns, "EPRM");
 
-                // === CFG Sheet：只读配置信号（IsPaired == false），同名信号去重 ===
+                // === CFG Sheet：只读配置信号（CddE2 && IsPaired == false），同名信号去重 ===
                 var cfgRecords = SignalRecords
-                    .Where(r => !r.IsPaired)
+                    .Where(r => !r.IsPaired && r.Category == SignalCategory.CddE2)
                     .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
                     .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
@@ -798,10 +1009,79 @@ namespace ToolKitHMI.ViewModels
 
                 await _excelService.AppendListToExcelAsync(cfgRows, saveFileDialog.FileName, cfgColumns, "CFG");
 
+                // === CDD_IO_INPUT Sheet：CDD_IO 标记的 Input 信号，同名去重 ===
+                var cddIoInRecords = SignalRecords
+                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Input)
+                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .ToList();
+
+                int ioInSeq = 0;
+                var cddIoInRows = cddIoInRecords.Select(r => new CfgRow
+                {
+                    No = ++ioInSeq,
+                    SignalType = r.SignalType.ToString(),
+                    InterfaceName = r.InterfaceName,
+                    DataType = r.DataType,
+                    Description = r.Description,
+                    DetailDescription = r.DetailDescription,
+                    SpecialProcessing = r.SpecialProcessing
+                }).ToList();
+
+                await _excelService.AppendListToExcelAsync(cddIoInRows, saveFileDialog.FileName, cfgColumns, "CDD_IO_INPUT");
+
+                // === CDD_IO_OUTPUT Sheet：CDD_IO 标记的 Output 信号，同名去重 ===
+                var cddIoOutRecords = SignalRecords
+                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Output)
+                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .ToList();
+
+                int ioOutSeq = 0;
+                var cddIoOutRows = cddIoOutRecords.Select(r => new CfgRow
+                {
+                    No = ++ioOutSeq,
+                    SignalType = r.SignalType.ToString(),
+                    InterfaceName = r.InterfaceName,
+                    DataType = r.DataType,
+                    Description = r.Description,
+                    DetailDescription = r.DetailDescription,
+                    SpecialProcessing = r.SpecialProcessing
+                }).ToList();
+
+                await _excelService.AppendListToExcelAsync(cddIoOutRows, saveFileDialog.FileName, cfgColumns, "CDD_IO_OUTPUT");
+
+                // === CDD_BSW Sheet：CDD_BSW 标记的信号（Input + Output 合并），同名去重 ===
+                var cddBswRecords = SignalRecords
+                    .Where(r => r.Category == SignalCategory.CddBsw)
+                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .ToList();
+
+                int bswSeq = 0;
+                var cddBswRows = cddBswRecords.Select(r => new CfgRow
+                {
+                    No = ++bswSeq,
+                    SignalType = r.SignalType.ToString(),
+                    InterfaceName = r.InterfaceName,
+                    DataType = r.DataType,
+                    Description = r.Description,
+                    DetailDescription = r.DetailDescription,
+                    SpecialProcessing = r.SpecialProcessing
+                }).ToList();
+
+                await _excelService.AppendListToExcelAsync(cddBswRows, saveFileDialog.FileName, cfgColumns, "CDD_BSW");
+
                 StatusText = _prevExportRows != null && _prevExportRows.Count > 0
-                    ? $"Export complete ({rows.Count} EPRM: {newCount} new + {placeholderCount} placeholder, {cfgRows.Count} cfg)"
-                    : $"Export complete ({rows.Count} EPRM + {cfgRows.Count} cfg)";
-                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} EPRM, {placeholderCount} placeholders, {newCount} new, {cfgRows.Count} cfg)");
+                    ? $"Export complete ({rows.Count} EPRM: {newCount} new + {placeholderCount} placeholder, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)"
+                    : $"Export complete ({rows.Count} EPRM + {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)";
+                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} EPRM, {placeholderCount} placeholders, {newCount} new, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)");
             }
             catch (Exception ex)
             {

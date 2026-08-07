@@ -286,11 +286,26 @@ namespace ToolKitHMI.Services.Excel
         /// <item>组内恰好两条 → <see cref="SignalRecord.IsPaired"/> = true，校验数据类型一致性。</item>
         /// <item>组内非两条 → <see cref="SignalRecord.IsPaired"/> = false，标记为只读配置信号。</item>
         /// </list>
+        /// <para><b>注意：</b>仅对 <see cref="SignalCategory.CddE2"/> 类别的信号进行配对判定，
+        /// <see cref="SignalCategory.CddIo"/> / <see cref="SignalCategory.CddBsw"/> 信号永远 IsPaired=false（不需要配对）。</para>
         /// </summary>
         /// <param name="records">信号记录列表（就地修改 <see cref="SignalRecord.DataTypeConsistent"/> 和 <see cref="SignalRecord.IsPaired"/>）。</param>
         private void CheckDataTypeConsistency(List<SignalRecord> records)
         {
-            var groups = records.GroupBy(r => r.GroupName).ToList();
+            // CDD_IO / CDD_BSW 信号永远不配对
+            foreach (var record in records)
+            {
+                if (record.Category == SignalCategory.CddIo
+                    || record.Category == SignalCategory.CddBsw)
+                {
+                    record.DataTypeConsistent = DataTypeConsistency.No;
+                    record.IsPaired = false;
+                }
+            }
+
+            // 仅对 CDD_E2 信号按 GroupName 分组判定配对
+            var cddE2Records = records.Where(r => r.Category == SignalCategory.CddE2).ToList();
+            var groups = cddE2Records.GroupBy(r => r.GroupName).ToList();
 
             foreach (var group in groups)
             {
@@ -428,7 +443,9 @@ namespace ToolKitHMI.Services.Excel
                 int totalRows = 0;
                 int rowsWithRemark = 0;     // 有多少行 Remark 非空
                 int rowsWithCddE2 = 0;      // 有多少行 Remark 含 CDD_E2
-                int rowsStrikethrough = 0;  // 含 CDD_E2 但被删除线过滤的
+                int rowsWithCddIo = 0;      // 有多少行 Remark 含 CDD_IO
+                int rowsWithCddBsw = 0;     // 有多少行 Remark 含 CDD_BSW
+                int rowsStrikethrough = 0;  // 含 CDD_E2/IO/BSW 但被删除线过滤的
                 var remarkSamples = new List<string>();
                 int sampleLimit = 5;
 
@@ -451,13 +468,17 @@ namespace ToolKitHMI.Services.Excel
 
                             if (!string.IsNullOrEmpty(remark)) rowsWithRemark++;
 
-                            bool hasCddE2 = ContainsCddE2(remark);
+                            // 类别判定优先级：CDD_E2 > CDD_IO > CDD_BSW
+                            SignalCategory? cat = null;
                             bool isStrike = remarkCell.Style.Font.Strikethrough;
 
-                            if (hasCddE2) rowsWithCddE2++;
-                            if (hasCddE2 && isStrike) rowsStrikethrough++;
+                            if (ContainsCddE2(remark)) { cat = SignalCategory.CddE2; rowsWithCddE2++; }
+                            else if (ContainsCddIo(remark)) { cat = SignalCategory.CddIo; rowsWithCddIo++; }
+                            else if (ContainsCddBsw(remark)) { cat = SignalCategory.CddBsw; rowsWithCddBsw++; }
 
-                            if (hasCddE2 && !isStrike)
+                            if (cat.HasValue && isStrike) rowsStrikethrough++;
+
+                            if (cat.HasValue && !isStrike)
                             {
                                 result.Add(new SignalRecord
                                 {
@@ -466,7 +487,8 @@ namespace ToolKitHMI.Services.Excel
                                     DataType = dataTypeIdx >= 0 ? (GetCellText(ws.Cell(r, dataTypeIdx))?.Trim() ?? string.Empty) : string.Empty,
                                     SpecialProcessing = inputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, inputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
                                     Description = inputDescIdx >= 0 ? (GetCellText(ws.Cell(r, inputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    DetailDescription = inputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, inputDetailIdx))?.Trim() ?? string.Empty) : string.Empty
+                                    DetailDescription = inputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, inputDetailIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                    Category = cat.Value
                                 });
                             }
                         }
@@ -487,13 +509,17 @@ namespace ToolKitHMI.Services.Excel
 
                             if (!string.IsNullOrEmpty(remark)) rowsWithRemark++;
 
-                            bool hasCddE2 = ContainsCddE2(remark);
+                            // 类别判定优先级：CDD_E2 > CDD_IO > CDD_BSW
+                            SignalCategory? cat = null;
                             bool isStrike = remarkCell.Style.Font.Strikethrough;
 
-                            if (hasCddE2) rowsWithCddE2++;
-                            if (hasCddE2 && isStrike) rowsStrikethrough++;
+                            if (ContainsCddE2(remark)) { cat = SignalCategory.CddE2; rowsWithCddE2++; }
+                            else if (ContainsCddIo(remark)) { cat = SignalCategory.CddIo; rowsWithCddIo++; }
+                            else if (ContainsCddBsw(remark)) { cat = SignalCategory.CddBsw; rowsWithCddBsw++; }
 
-                            if (hasCddE2 && !isStrike)
+                            if (cat.HasValue && isStrike) rowsStrikethrough++;
+
+                            if (cat.HasValue && !isStrike)
                             {
                                 result.Add(new SignalRecord
                                 {
@@ -502,7 +528,8 @@ namespace ToolKitHMI.Services.Excel
                                     DataType = enumStructIdx >= 0 ? (GetCellText(ws.Cell(r, enumStructIdx))?.Trim() ?? string.Empty) : string.Empty,
                                     SpecialProcessing = outputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, outputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
                                     Description = outputDescIdx >= 0 ? (GetCellText(ws.Cell(r, outputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    DetailDescription = outputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, outputDetailIdx))?.Trim() ?? string.Empty) : string.Empty
+                                    DetailDescription = outputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, outputDetailIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                    Category = cat.Value
                                 });
                             }
                         }
@@ -513,7 +540,7 @@ namespace ToolKitHMI.Services.Excel
 
                 string sampleLog = remarkSamples.Count > 0 ? $" Remark采样=[{string.Join(" | ", remarkSamples)}]" : string.Empty;
                 _log.Info($"[EPRM解析] Sheet [{sheetName}] 解析统计: 数据行={totalRows}, " +
-                    $"Remark非空={rowsWithRemark}, 含CDD_E2={rowsWithCddE2}, " +
+                    $"Remark非空={rowsWithRemark}, 含CDD_E2={rowsWithCddE2}, 含CDD_IO={rowsWithCddIo}, 含CDD_BSW={rowsWithCddBsw}, " +
                     $"删除线过滤={rowsStrikethrough}, 最终通过={result.Count}{sampleLog}");
 
                 // 诊断：数据行 > 0 但结果 = 0 时，给出可能的原因
@@ -521,11 +548,11 @@ namespace ToolKitHMI.Services.Excel
                 {
                     if (rowsWithRemark == 0)
                         _log.Warn($"[EPRM解析] Sheet [{sheetName}] 诊断: Remark 列全为空，检查是否选错了 Remark 列");
-                    else if (rowsWithCddE2 == 0)
-                        _log.Warn($"[EPRM解析] Sheet [{sheetName}] 诊断: 共 {rowsWithRemark} 行有 Remark，但没有一行含 'CDD_E2' 关键词。" +
+                    else if (rowsWithCddE2 == 0 && rowsWithCddIo == 0 && rowsWithCddBsw == 0)
+                        _log.Warn($"[EPRM解析] Sheet [{sheetName}] 诊断: 共 {rowsWithRemark} 行有 Remark，但没有一行含 'CDD_E2' / 'CDD_IO' / 'CDD_BSW' 关键词。" +
                             $"Remark 实际内容见上方采样。如果筛选条件不对，需要调整匹配规则。");
-                    else if (rowsStrikethrough == rowsWithCddE2)
-                        _log.Warn($"[EPRM解析] Sheet [{sheetName}] 诊断: 所有含 CDD_E2 的行都被删除线过滤了（标记为已废弃）");
+                    else if (rowsStrikethrough == (rowsWithCddE2 + rowsWithCddIo + rowsWithCddBsw))
+                        _log.Warn($"[EPRM解析] Sheet [{sheetName}] 诊断: 所有含 CDD_E2/IO/BSW 的行都被删除线过滤了（标记为已废弃）");
                 }
             }
             catch (Exception ex)
@@ -795,6 +822,42 @@ namespace ToolKitHMI.Services.Excel
 
             return cleaned.Contains("CDD_E2", StringComparison.OrdinalIgnoreCase)
                    || cleaned.Contains("CDDE2", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 判断 Remark 内容是否包含 CDD_IO 标识。
+        /// <para>支持多种格式：直接包含 "CDD_IO"、以 "=CDD_IO" 开头的公式、
+        /// 以及 "CDDIO"（下划线丢失的兼容写法）。</para>
+        /// </summary>
+        /// <param name="remark">Remark 列内容。</param>
+        /// <returns>包含 CDD_IO 标识返回 true。</returns>
+        private static bool ContainsCddIo(string remark)
+        {
+            if (string.IsNullOrEmpty(remark)) return false;
+
+            // 去掉开头的 = 号（公式场景）
+            string cleaned = remark.StartsWith("=") ? remark.Substring(1) : remark;
+
+            return cleaned.Contains("CDD_IO", StringComparison.OrdinalIgnoreCase)
+                   || cleaned.Contains("CDDIO", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 判断 Remark 内容是否包含 CDD_BSW 标识。
+        /// <para>支持多种格式：直接包含 "CDD_BSW"、以 "=CDD_BSW" 开头的公式、
+        /// 以及 "CDDBSW"（下划线丢失的兼容写法）。</para>
+        /// </summary>
+        /// <param name="remark">Remark 列内容。</param>
+        /// <returns>包含 CDD_BSW 标识返回 true。</returns>
+        private static bool ContainsCddBsw(string remark)
+        {
+            if (string.IsNullOrEmpty(remark)) return false;
+
+            // 去掉开头的 = 号（公式场景）
+            string cleaned = remark.StartsWith("=") ? remark.Substring(1) : remark;
+
+            return cleaned.Contains("CDD_BSW", StringComparison.OrdinalIgnoreCase)
+                   || cleaned.Contains("CDDBSW", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

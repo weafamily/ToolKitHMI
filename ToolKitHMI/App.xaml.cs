@@ -246,6 +246,8 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<IEPRMSignalParserService, EPRMSignalParserService>();
             // Rte_Type.h 头文件解析服务（解析结构体定义，用于 EPRM 导出列填充）
             containerRegistry.RegisterSingleton<IRteTypeParserService, RteTypeParserService>();
+            // CDD_E2_Cfg.c 源码生成服务（从 EPRM Excel 生成 C 代码，占位行用 // 屏蔽）
+            containerRegistry.RegisterSingleton<ICddE2CodeGeneratorService, CddE2CodeGeneratorService>();
 
             // HwaCodeGeneration 解析器（Parser 层）
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();
