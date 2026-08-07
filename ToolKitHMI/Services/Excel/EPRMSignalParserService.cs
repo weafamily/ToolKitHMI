@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
-using ToolKitHMI.Models.ExcelParser;
+using ToolKitHMI.Services.Excel.Common;
 using ToolKitHMI.Services;
 
 namespace ToolKitHMI.Services.Excel

@@ -9,7 +9,7 @@ using Microsoft.Win32;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
-using ToolKitHMI.Models.ExcelParser;
+using ToolKitHMI.Services.Excel.Common;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Excel;
 

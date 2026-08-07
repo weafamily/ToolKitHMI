@@ -1,4 +1,4 @@
-namespace ToolKitHMI.Models.ExcelParser
+namespace ToolKitHMI.Services.Excel.Common
 {
     public enum SignalType
     {

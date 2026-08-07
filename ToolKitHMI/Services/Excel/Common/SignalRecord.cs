@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace ToolKitHMI.Models.ExcelParser
+namespace ToolKitHMI.Services.Excel.Common
 {
     /// <summary>
     /// 信号类别（按 Remark 列标记区分）。

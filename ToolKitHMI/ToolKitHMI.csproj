@@ -76,7 +76,6 @@
     <PackageReference Include="VirtualizingWrapPanel" Version="2.5.3" />
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="Models\Can\" />
     <Folder Include="Modules\" />
     <Folder Include="Converters\" />
     <Folder Include="Librarys\" />
