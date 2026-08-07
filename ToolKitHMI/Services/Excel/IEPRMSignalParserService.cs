@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using ToolKitHMI.Services.Excel.Common;
 
@@ -20,7 +21,8 @@ namespace ToolKitHMI.Services.Excel
         /// 异步解析 EPRM 信号 Excel 文件。
         /// </summary>
         /// <param name="filePath">Excel 文件绝对路径。</param>
+        /// <param name="token">取消令牌，用于中途取消解析。</param>
         /// <returns>解析后的信号记录列表（已按过滤规则筛选）。</returns>
-        Task<List<SignalRecord>> ParseEprmSignalsAsync(string filePath);
+        Task<List<SignalRecord>> ParseEprmSignalsAsync(string filePath, CancellationToken token = default);
     }
 }

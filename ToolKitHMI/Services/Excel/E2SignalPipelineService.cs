@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Threading;
 using ToolKitHMI.Services.Excel.Common;
 
 namespace ToolKitHMI.Services.Excel
@@ -16,8 +17,10 @@ namespace ToolKitHMI.Services.Excel
         /// <param name="signalListPath">B70KS_Model_SignalList_R.xlsx 的绝对路径。</param>
         /// <param name="prevExportPath">上次导出表的绝对路径（可选）。</param>
         /// <param name="rteTypePath">Rte_Type.h 的绝对路径（可选）。</param>
+        /// <param name="token">取消令牌，用于中途取消管道处理。</param>
         /// <returns>管道处理结果，含信号记录、导出行、各类计数。</returns>
-        Task<E2PipelineResult> ProcessAsync(string signalListPath, string? prevExportPath, string? rteTypePath);
+        Task<E2PipelineResult> ProcessAsync(
+            string signalListPath, string? prevExportPath, string? rteTypePath, CancellationToken token = default);
     }
 
     public sealed class E2SignalPipelineService : IE2SignalPipelineService
@@ -43,17 +46,20 @@ namespace ToolKitHMI.Services.Excel
         }
 
         public async Task<E2PipelineResult> ProcessAsync(
-            string signalListPath, string? prevExportPath, string? rteTypePath)
+            string signalListPath, string? prevExportPath, string? rteTypePath, CancellationToken token = default)
         {
+            token.ThrowIfCancellationRequested();
+
             // 阶段 1：解析 SignalList
-            var records = await _parser.ParseEprmSignalsAsync(signalListPath);
+            var records = await _parser.ParseEprmSignalsAsync(signalListPath, token);
 
             // 阶段 2：读取上次导出表（排序基准 + 占位保留数据源）
             List<PreviousE2Row>? prevExportRows = null;
             List<string>? prevWritePorts = null;
             if (!string.IsNullOrWhiteSpace(prevExportPath) && File.Exists(prevExportPath))
             {
-                prevExportRows = await _prevExportReader.ReadAsync(prevExportPath);
+                token.ThrowIfCancellationRequested();
+                prevExportRows = await _prevExportReader.ReadAsync(prevExportPath, token);
                 prevWritePorts = prevExportRows.Select(r => r.SwcE2WritePort).ToList();
             }
 
@@ -61,7 +67,8 @@ namespace ToolKitHMI.Services.Excel
             Dictionary<string, RteStructInfo>? rteTypeDict = null;
             if (!string.IsNullOrWhiteSpace(rteTypePath) && File.Exists(rteTypePath))
             {
-                rteTypeDict = await _rteTypeParser.ParseRteTypeAsync(rteTypePath);
+                token.ThrowIfCancellationRequested();
+                rteTypeDict = await _rteTypeParser.ParseRteTypeAsync(rteTypePath, token);
             }
 
             // 阶段 4：按上次导出表顺序重排

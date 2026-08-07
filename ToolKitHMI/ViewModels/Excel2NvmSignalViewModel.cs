@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Windows.Data;
 using System.Diagnostics;
 using Microsoft.Win32;
@@ -34,6 +35,9 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>管道处理结果（解析完成时产生；文件路径变更时置 null，联动禁用导出按钮）。</summary>
         private E2PipelineResult? _pipelineResult;
+
+        /// <summary>管道解析的取消令牌源（导航离开时 Cancel，中断进行中的解析）。</summary>
+        private CancellationTokenSource? _parseCts;
 
         [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -473,13 +477,52 @@ namespace ToolKitHMI.ViewModels
         {
             if (!ValidateFilePath()) return;
 
+            // 取消上次未完成的解析（防止用户快速双击触发两个并发解析）
+            _parseCts?.Cancel();
+            _parseCts?.Dispose();
+
+            // 使用局部变量 + ReferenceEquals 守卫，
+            // 避免旧解析的 finally 块误销毁新解析的 CTS
+            var cts = new CancellationTokenSource();
+            _parseCts = cts;
+
             try
             {
                 IsBusy = true;
                 StatusText = "Parsing Excel data...";
 
+                var token = cts.Token;
+
+                // 快照：防止异步等待期间用户修改 ExportedFilePath / RteTypeFilePath 导致数据一致性问题
+                string signalListPath = FilePath;
+                string? prevExportPath = ExportedFilePath;
+                string? rteTypePath = RteTypeFilePath;
+
                 _pipelineResult = await _pipelineService.ProcessAsync(
-                    FilePath, ExportedFilePath, RteTypeFilePath);
+                    signalListPath, prevExportPath, rteTypePath, token);
+
+                // 异步完成后校验路径是否仍与快照一致，不一致则丢弃结果
+                if (!string.Equals(signalListPath, FilePath, StringComparison.Ordinal))
+                {
+                    LogWarn("Parse discarded: SignalList path changed during async processing");
+                    StatusText = "Parse discarded: Input file changed during processing, please re-parse";
+                    _pipelineResult = null;
+                    return;
+                }
+                if (!string.Equals(prevExportPath, ExportedFilePath, StringComparison.Ordinal))
+                {
+                    LogWarn("Parse discarded: Previous Export path changed during async processing");
+                    StatusText = "Parse discarded: Previous export file changed during processing, please re-parse";
+                    _pipelineResult = null;
+                    return;
+                }
+                if (!string.Equals(rteTypePath, RteTypeFilePath, StringComparison.Ordinal))
+                {
+                    LogWarn("Parse discarded: Rte_Type.h path changed during async processing");
+                    StatusText = "Parse discarded: Rte_Type.h changed during processing, please re-parse";
+                    _pipelineResult = null;
+                    return;
+                }
 
                 SignalRecords.Clear();
                 foreach (var record in _pipelineResult.SignalRecords)
@@ -505,6 +548,12 @@ namespace ToolKitHMI.ViewModels
                     LogInfo($"Parse complete: {r.TotalRecordCount} records, {r.MatchedGroupCount} matched groups, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw");
                 }
             }
+            catch (OperationCanceledException)
+            {
+                LogInfo("Parse cancelled by user");
+                StatusText = "Parse cancelled";
+                _pipelineResult = null;
+            }
             catch (Exception ex)
             {
                 LogError(ex, "Parse Excel failed");
@@ -514,6 +563,10 @@ namespace ToolKitHMI.ViewModels
             }
             finally
             {
+                // 只销毁本解析的 CTS；若已被新解析替换，不破坏新解析的资源
+                cts.Dispose();
+                if (ReferenceEquals(_parseCts, cts))
+                    _parseCts = null;
                 IsBusy = false;
             }
         }
@@ -731,8 +784,11 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            LogWarn($"[{nameof(Excel2NvmSignalViewModel)}] Destroy");
+            // 取消进行中的解析（防止 ViewModel 卸载后管道仍在后台运行）
+            try { _parseCts?.Cancel(); _parseCts?.Dispose(); } catch { }
+            _parseCts = null;
             SignalRecords.CollectionChanged -= OnSignalRecordsCollectionChanged;
+            LogWarn($"[{nameof(Excel2NvmSignalViewModel)}] Destroy");
         }
     }
 }

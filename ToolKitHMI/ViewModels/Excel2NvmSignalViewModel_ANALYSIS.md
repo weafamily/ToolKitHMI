@@ -433,3 +433,329 @@ OnExportAsyncCore()
 | `Services/Excel/Common/PreviousE2Row.cs` | ~18 | 上次导出表行模型 |
 | `Services/Excel/Common/CfgRow.cs` | ~16 | 只读配置行模型 |
 | `Services/Excel/Common/E2PipelineResult.cs` | ~35 | 管道结果 DTO |
+
+---
+
+## 附录 A：完整类图（Mermaid）
+
+```mermaid
+classDiagram
+    %% === 分层标记 ===
+
+    %% ── View Layer ──
+    class Excel2NvmSignalView {
+        +三栏 DropZone（蓝=SignalList / 绿=上次导出表 / 橙=Rte_Type.h）
+        +DataGrid（配对信号预览，按 GroupName 分组）
+        +C 代码生成区（载入导出表 → 生成 .c → 保存）
+    }
+
+    %% ── ViewModel Layer ──
+    class Excel2NvmSignalViewModel {
+        -E2PipelineResult? _pipelineResult
+        +string FilePath
+        +string ExportedFilePath
+        +string RteTypeFilePath
+        +string CddE2ExcelPath
+        +string StatusText
+        +string GenerateStatusText
+        +bool IsBusy
+        +bool IsParseEnabled
+        +bool IsExportEnabled
+        +bool IsGenerateEnabled
+        +bool IsSaveCCodeEnabled
+        +ObservableCollection~SignalRecord~ SignalRecords
+        +ICollectionView SignalRecordsView
+        +DelegateCommand ParseCommand
+        +DelegateCommand ExportCommand
+        +DelegateCommand GenerateCCodeCommand
+        +DelegateCommand SaveCCodeCommand
+        +OnParseAsyncCore() Task
+        +OnExportAsyncCore() Task
+        +OnGenerateCCodeAsyncCore() Task
+        +OnSaveCCode() void
+    }
+
+    %% ── Pipeline Layer ──
+    class IE2SignalPipelineService {
+        &lt;&lt;interface&gt;&gt;
+        +ProcessAsync(signalListPath, prevExportPath?, rteTypePath?) Task~E2PipelineResult~
+    }
+    class E2SignalPipelineService {
+        -IEPRMSignalParserService _parser
+        -IE2PreviousExportReader _prevExportReader
+        -IRteTypeParserService _rteTypeParser
+        -IE2SignalSorter _sorter
+        -IE2PortRowBuilder _rowBuilder
+        +ProcessAsync(...) Task~E2PipelineResult~
+    }
+
+    %% ── 子服务：解析器 ──
+    class IEPRMSignalParserService {
+        &lt;&lt;interface&gt;&gt;
+        +ParseEprmSignalsAsync(filePath) Task~List~SignalRecord~~
+    }
+    class EPRMSignalParserService {
+        +ParseEprmSignalsAsync(filePath) Task~List~SignalRecord~~
+    }
+
+    %% ── 子服务：上次导出表读取 ──
+    class IE2PreviousExportReader {
+        &lt;&lt;interface&gt;&gt;
+        +ReadAsync(filePath) Task~List~PreviousE2Row~~
+    }
+    class E2PreviousExportReader {
+        -IExcelService _excelService
+        -ILogService _log
+        +ReadAsync(filePath) Task~List~PreviousE2Row~~
+    }
+
+    %% ── 子服务：Rte_Type.h 解析 ──
+    class IRteTypeParserService {
+        &lt;&lt;interface&gt;&gt;
+        +ParseRteTypeAsync(filePath) Task~Dictionary~string,RteStructInfo~~
+    }
+    class RteTypeParserService {
+        +ParseRteTypeAsync(filePath) Task~Dictionary~string,RteStructInfo~~
+    }
+
+    %% ── 子服务：信号排序 ──
+    class IE2SignalSorter {
+        &lt;&lt;interface&gt;&gt;
+        +Reorder(records, prevWritePorts?) List~SignalRecord~
+    }
+    class E2SignalSorter {
+        +Reorder(records, prevWritePorts?) List~SignalRecord~
+    }
+
+    %% ── 子服务：端口行构建 ──
+    class IE2PortRowBuilder {
+        &lt;&lt;interface&gt;&gt;
+        +BuildWithPreviousExport(records, prevRows?, rteTypeDict?, out ph, out new) List~E2PortRow~
+    }
+    class E2PortRowBuilder {
+        +BuildWithPreviousExport(...) List~E2PortRow~
+        -BuildE2PortRowFromGroup(group, rteTypeDict) E2PortRow
+        -BuildPlaceholderRow(prev, isPlaceholder) E2PortRow
+    }
+
+    %% ── 导出服务 ──
+    class IExcelService {
+        &lt;&lt;interface&gt;&gt;
+        +ExportListToExcelAsync~T~(data, path, columns, sheetName) Task
+        +AppendListToExcelAsync~T~(data, path, columns, sheetName) Task
+        +ReadExcelToDataTableAsync(path, sheetName) Task~DataTable~
+    }
+    class ClosedXmlExcelService {
+    }
+
+    %% ── C 代码生成服务 ──
+    class ICddE2CodeGeneratorService {
+        &lt;&lt;interface&gt;&gt;
+        +GenerateBytesAsync(excelPath) Task~CddE2CodeGenBytes~
+    }
+    class CddE2CodeGeneratorService {
+    }
+
+    %% ── 日志服务 ──
+    class ILogService {
+        &lt;&lt;interface&gt;&gt;
+        +Debug(message)
+        +Info(message)
+        +Warn(message)
+        +Error(ex, message)
+    }
+
+    %% ── 数据模型 ──
+    class SignalRecord {
+        +string GroupName
+        +SignalType SignalType
+        +SignalCategory Category
+        +string InterfaceName
+        +string DataType
+        +string SpecialProcessing
+        +string DataTypeConsistent
+        +bool IsPaired
+        +string Description
+        +string DetailDescription
+    }
+
+    class E2PortRow {
+        +int No
+        +string SwcE2PortDataType
+        +string SwcE2ValueMember
+        +string SwcE2ValueMemberDataType
+        +string Block
+        +string NvDataTypeClass
+        +string SwcE2WritePort
+        +string SwcE2ReadPort
+        +string NvDataPort
+        +string SwcE2InitValue
+        +string Remark
+        +bool IsPlaceholder
+    }
+
+    class PreviousE2Row {
+        +string SwcE2PortDataType
+        +string SwcE2ValueMember
+        +string SwcE2ValueMemberDataType
+        +string Block
+        +string NvDataTypeClass
+        +string SwcE2WritePort
+        +string SwcE2ReadPort
+        +string NvDataPort
+        +string SwcE2InitValue
+        +string Remark
+    }
+
+    class CfgRow {
+        +int No
+        +string SignalType
+        +string InterfaceName
+        +string DataType
+        +string Description
+        +string DetailDescription
+        +string SpecialProcessing
+    }
+
+    class E2PipelineResult {
+        +List~SignalRecord~ SignalRecords
+        +List~E2PortRow~ E2PortRows
+        +List~PreviousE2Row~? PrevExportRows
+        +int MatchedGroupCount
+        +int ExistingCount
+        +int NewCount
+        +int PlaceholderCount
+        +int CfgCount
+        +int IoInputCount
+        +int IoOutputCount
+        +int BswCount
+        +int TotalRecordCount
+    }
+
+    class RteStructInfo {
+        +string Name
+        +bool HasCnt
+        +RteStructCategory Category
+        +List~RteFieldInfo~ DataFields
+    }
+
+    class CddE2CodeGenBytes {
+        +byte[] Content
+        +string FileName
+    }
+
+    %% ═══════════════════════════════════════
+    %% 关系定义
+    %% ═══════════════════════════════════════
+
+    %% View → ViewModel
+    Excel2NvmSignalView ..> Excel2NvmSignalViewModel : "binds to"
+
+    %% ViewModel → Services
+    Excel2NvmSignalViewModel --> IE2SignalPipelineService : "构造注入"
+    Excel2NvmSignalViewModel --> IExcelService : "构造注入"
+    Excel2NvmSignalViewModel --> ICddE2CodeGeneratorService : "构造注入"
+    Excel2NvmSignalViewModel --> ILogService : "构造注入"
+
+    %% Pipeline 实现
+    E2SignalPipelineService ..|> IE2SignalPipelineService
+    E2SignalPipelineService --> IEPRMSignalParserService : "阶段1"
+    E2SignalPipelineService --> IE2PreviousExportReader : "阶段2"
+    E2SignalPipelineService --> IRteTypeParserService : "阶段3"
+    E2SignalPipelineService --> IE2SignalSorter : "阶段4"
+    E2SignalPipelineService --> IE2PortRowBuilder : "阶段5"
+
+    %% 子服务实现
+    EPRMSignalParserService ..|> IEPRMSignalParserService
+    E2PreviousExportReader ..|> IE2PreviousExportReader
+    E2PreviousExportReader --> IExcelService : "读取 Excel"
+    RteTypeParserService ..|> IRteTypeParserService
+    E2SignalSorter ..|> IE2SignalSorter
+    E2PortRowBuilder ..|> IE2PortRowBuilder
+
+    %% Export & CodeGen
+    ClosedXmlExcelService ..|> IExcelService
+    CddE2CodeGeneratorService ..|> ICddE2CodeGeneratorService
+
+    %% 数据生产/消费关系
+    IEPRMSignalParserService ..> SignalRecord : "produces"
+    IE2PreviousExportReader ..> PreviousE2Row : "produces"
+    IRteTypeParserService ..> RteStructInfo : "produces"
+    IE2SignalSorter ..> SignalRecord : "consumes → produces"
+    IE2PortRowBuilder ..> SignalRecord : "consumes"
+    IE2PortRowBuilder ..> PreviousE2Row : "consumes"
+    IE2PortRowBuilder ..> RteStructInfo : "consumes"
+    IE2PortRowBuilder ..> E2PortRow : "produces"
+    IE2SignalPipelineService ..> E2PipelineResult : "returns"
+    Excel2NvmSignalViewModel ..> E2PipelineResult : "reads"
+    Excel2NvmSignalViewModel ..> CfgRow : "creates for export"
+    ICddE2CodeGeneratorService ..> CddE2CodeGenBytes : "returns"
+
+    %% 聚合关系
+    E2PipelineResult *-- SignalRecord : "contains"
+    E2PipelineResult *-- E2PortRow : "contains"
+    E2PipelineResult o-- PreviousE2Row : "optional contains"
+```
+
+> **说明**：以上 Mermaid 类图可在支持 Mermaid 渲染的 Markdown 查看器（GitHub、VS Code + Mermaid 插件、Typora 等）中直接渲染为可视化 UML 类图。
+
+---
+
+## 附录 B：分层职责矩阵
+
+### B.1 按架构层
+
+| 层 | 类/接口 | 数量 | 核心模式 |
+|----|---------|------|---------|
+| **View** | `Excel2NvmSignalView.xaml` | 1 | XAML DataBinding + Behavior（拖放/点击） |
+| **ViewModel** | `Excel2NvmSignalViewModel` | 1 | MVVM + DelegateCommand + `_pipelineResult` 状态机 |
+| **Pipeline（编排）** | `IE2SignalPipelineService` → `E2SignalPipelineService` | 1+1 | Facade 模式：5 阶段串行编排为 1 次调用 |
+| **子服务（解析）** | `IEPRMSignalParserService`、`IRteTypeParserService` | 2+2 | Strategy 模式：不同文件格式不同解析器 |
+| **子服务（数据处理）** | `IE2PreviousExportReader`、`IE2SignalSorter`、`IE2PortRowBuilder` | 3+3 | Builder + Chain of Responsibility |
+| **导出** | `IExcelService` | 1+1 | Adapter 模式：封装 ClosedXML |
+| **代码生成** | `ICddE2CodeGeneratorService` | 1+1 | Template Method：Struct Defined → ReadNvm → Function → Call |
+| **日志** | `ILogService` | 1+1 | Observer 模式（条件编译） |
+| **数据模型** | `SignalRecord`、`E2PortRow`、`PreviousE2Row`、`CfgRow`、`E2PipelineResult`、`RteStructInfo`、`CddE2CodeGenBytes` | 7 | POCO / DTO |
+
+### B.2 按调用依赖方向
+
+```
+┌─ View ────┐     ┌─ ViewModel ─┐     ┌─ Pipeline ────────────────┐     ┌─ Export / CodeGen ─┐
+│            │     │             │     │                          │     │                    │
+│ XAML       │────→│ Commands    │────→│ E2SignalPipelineService  │     │ IExcelService      │
+│ DataGrid   │     │ Properties  │     │   ├─ Parse (阶段1)       │     │   .ExportAsync()   │
+│ DropZone   │     │ _pipeline   │     │   ├─ ReadPrev (阶段2)    │     │   .AppendAsync()   │
+│            │     │   Result    │←────│   ├─ ParseRte (阶段3)    │     │                    │
+│            │     │             │     │   ├─ Sort (阶段4)        │     ├────────────────────│
+│            │     │             │     │   └─ Build (阶段5)       │     │ ICddE2CodeGenerator│
+│            │     │             │     │                          │     │   .GenerateBytes() │
+└────────────┘     └─────────────┘     └──────────────────────────┘     └────────────────────┘
+      ↑                                        ↑                              ↑
+      │ DataBinding                            │ DI                           │ DI
+      │                                        │                              │
+  Prism Region                          App.xaml.cs                     App.xaml.cs
+  AutoWireViewModel                   RegisterTypes()                 RegisterTypes()
+```
+
+### B.3 数据模型生命周期
+
+| 模型 | 产生方 | 消费方 | 存活时间 |
+|------|--------|--------|---------|
+| `SignalRecord` | `IEPRMSignalParserService`（阶段1） | `IE2SignalSorter` → `IE2PortRowBuilder` → `E2PipelineResult` → ViewModel UI 绑定 | 解析完成 → ViewModel GC |
+| `PreviousE2Row` | `IE2PreviousExportReader`（阶段2） | `IE2PortRowBuilder` → `E2PipelineResult` | 读取完成 → 管道返回 |
+| `RteStructInfo` | `IRteTypeParserService`（阶段3） | `IE2PortRowBuilder` | 解析完成 → 管道返回 |
+| `E2PortRow` | `IE2PortRowBuilder`（阶段5） | `E2PipelineResult` → ViewModel 导出 → `IExcelService` | 管道返回 → 导出完成 |
+| `E2PipelineResult` | `IE2SignalPipelineService` | ViewModel（读 StatusText + 导出） | 解析成功 → 下次解析覆盖或 ViewModel GC |
+| `CfgRow` | ViewModel（导出时从 SignalRecords 构造） | `IExcelService` | 导出方法栈内 |
+| `CddE2CodeGenBytes` | `ICddE2CodeGeneratorService` | ViewModel（写文件） | 代码生成 → 保存完成后清空 |
+
+### B.4 管道阶段输入输出矩阵
+
+| 阶段 | 服务 | 输入 | 输出 | 失败策略 |
+|------|------|------|------|---------|
+| 1. 解析 | `IEPRMSignalParserService` | `SignalList.xlsx` 路径 | `List<SignalRecord>` | 异常向上传播 → ViewModel catch → StatusText 错误 |
+| 2. 读取 | `IE2PreviousExportReader` | `导出的 CDD_E2_Cfg*.xlsx` 路径 | `List<PreviousE2Row>?` | 读取失败/列缺失 → 返回空列表（降级为无排序+无占位） |
+| 3. 解析 | `IRteTypeParserService` | `Rte_Type.h` 路径 | `Dictionary<string,RteStructInfo>?` | 解析失败 → 返回 null（VALUE_MEMBER 等列留空） |
+| 4. 排序 | `IE2SignalSorter` | `List<SignalRecord>` + `List<string>?`（writePort 顺序） | `List<SignalRecord>`（重排后） | 无失败路径（纯函数） |
+| 5. 构建 | `IE2PortRowBuilder` | `List<SignalRecord>` + `List<PreviousE2Row>?` + `Dict?` | `List<E2PortRow>` | 无失败路径（纯函数） |
+| 6. 统计 | `E2SignalPipelineService`（内部） | 原始 records + prevRows | 8 个 int 计数 | 无失败路径 |

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ToolKitHMI.Services.Excel
@@ -73,19 +74,20 @@ namespace ToolKitHMI.Services.Excel
         }
 
         /// <inheritdoc/>
-        public Task<Dictionary<string, RteStructInfo>> ParseRteTypeAsync(string filePath)
+        public async Task<Dictionary<string, RteStructInfo>> ParseRteTypeAsync(string filePath, CancellationToken token = default)
         {
+            token.ThrowIfCancellationRequested();
             var result = new Dictionary<string, RteStructInfo>(StringComparer.OrdinalIgnoreCase);
 
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             {
-                return Task.FromResult(result);
+                return result;
             }
 
             try
             {
-                // 按 UTF-8 读取（AGENTS.md §1.2：文件 IO 必须显式指定 UTF-8）
-                var lines = File.ReadAllLines(filePath, Encoding.UTF8);
+                // 将同步 IO（File.ReadAllLines）包装到 Task.Run 中，支持取消令牌
+                var lines = await Task.Run(() => File.ReadAllLines(filePath, Encoding.UTF8), token);
                 _typedefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 ParseLines(lines, result);
                 _log.Info($"[RteType] 解析完成: {result.Count} 个结构体, {_typedefs.Count} 个 typedef 别名");
@@ -95,7 +97,7 @@ namespace ToolKitHMI.Services.Excel
                 _log.Error(ex, $"[RteType] 解析失败: {filePath}");
             }
 
-            return Task.FromResult(result);
+            return result;
         }
 
         private void ParseLines(string[] lines, Dictionary<string, RteStructInfo> result)

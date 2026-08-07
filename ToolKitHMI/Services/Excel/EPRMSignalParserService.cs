@@ -211,9 +211,9 @@ namespace ToolKitHMI.Services.Excel
         }
 
         /// <inheritdoc/>
-        public async Task<List<SignalRecord>> ParseEprmSignalsAsync(string filePath)
+        public async Task<List<SignalRecord>> ParseEprmSignalsAsync(string filePath, CancellationToken token = default)
         {
-            return await Task.Run(() => ParseEprmSignalsSync(filePath));
+            return await Task.Run(() => ParseEprmSignalsSync(filePath), token);
         }
 
         /// <summary>

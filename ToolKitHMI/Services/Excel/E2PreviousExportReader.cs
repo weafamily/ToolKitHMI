@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Threading;
 using ToolKitHMI.Services.Excel.Common;
 
 namespace ToolKitHMI.Services.Excel
@@ -13,7 +14,8 @@ namespace ToolKitHMI.Services.Excel
         /// <summary>
         /// 异步读取上次导出表全行数据。读取失败或列缺失时返回空列表。
         /// </summary>
-        Task<List<PreviousE2Row>> ReadAsync(string filePath);
+        /// <param name="token">取消令牌，用于中途取消读取。</param>
+        Task<List<PreviousE2Row>> ReadAsync(string filePath, CancellationToken token = default);
     }
 
     public sealed class E2PreviousExportReader : IE2PreviousExportReader
@@ -27,8 +29,9 @@ namespace ToolKitHMI.Services.Excel
             _log = log ?? throw new ArgumentNullException(nameof(log));
         }
 
-        public async Task<List<PreviousE2Row>> ReadAsync(string filePath)
+        public async Task<List<PreviousE2Row>> ReadAsync(string filePath, CancellationToken token = default)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
                 var dt = await _excelService.ReadExcelToDataTableAsync(filePath, "EPRM");

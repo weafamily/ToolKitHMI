@@ -121,7 +121,8 @@ namespace ToolKitHMI.Services.Excel
 
             if (rteTypeDict != null
                 && !string.IsNullOrWhiteSpace(dataType)
-                && rteTypeDict.TryGetValue(dataType, out var structInfo))
+                && rteTypeDict.TryGetValue(dataType, out var structInfo)
+                && structInfo.DataFields.Count > 0)
             {
                 switch (structInfo.Category)
                 {

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ToolKitHMI.Services.Excel
@@ -14,8 +15,9 @@ namespace ToolKitHMI.Services.Excel
         /// 异步解析 Rte_Type.h 头文件，返回结构体名 → 结构体信息的字典。
         /// </summary>
         /// <param name="filePath">头文件绝对路径。</param>
+        /// <param name="token">取消令牌，用于中途取消解析。</param>
         /// <returns>结构体字典（键为结构体名，如 DLK_LOCKSTS_STRUCT；忽略大小写）。</returns>
-        Task<Dictionary<string, RteStructInfo>> ParseRteTypeAsync(string filePath);
+        Task<Dictionary<string, RteStructInfo>> ParseRteTypeAsync(string filePath, CancellationToken token = default);
     }
 
     /// <summary>
