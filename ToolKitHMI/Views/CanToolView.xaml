@@ -920,7 +920,11 @@
                                                     FontSize="11"
                                                     Foreground="#555"
                                                     Text="ID(hex)" />
-                                                <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}" />
+                                                <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}">
+                                                    <b:Interaction.Behaviors>
+                                                        <behaviors:CanIdInputBehavior />
+                                                    </b:Interaction.Behaviors>
+                                                </TextBox>
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock

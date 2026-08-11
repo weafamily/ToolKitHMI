@@ -214,7 +214,15 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>是否支持 CAN FD</summary>
+        /// <summary>
+        /// CAN FD 支持开关，控制三向联动：
+        /// <list type="bullet">
+        /// <item><description>ON  → 自动选中默认 FD 波特率(2M) + 自动开启 BRS</description></item>
+        /// <item><description>OFF → 清空 FD 波特率 + 强制关闭 BRS（BRS 是 FD 子特性，FD 关闭后无意义）</description></item>
+        /// <item><description>从 FD Baudrate ComboBox 选中/清空也会反向联动此属性（见 SelectedCanfdBaudrate setter）</description></item>
+        /// </list>
+        /// 注意：手动选中的波特率在 OFF→ON 循环后会丢失，回退到默认 2M，这是预期行为（开关切换 = 重置）。
+        /// </summary>
         public bool IsTosunSelected => SelectedDriverType?.ToUpperInvariant() == "TOSUN";
 
         public bool CanfdSupported
@@ -600,6 +608,17 @@ namespace ToolKitHMI.ViewModels
 
         #region 总线开关
 
+        /// <summary>
+        /// Bus 按钮开关，完整连接流程：
+        /// <para>1. BuildChannelConfig() — 从 UI 控件收集标准 CAN / CAN FD 参数构建配置</para>
+        /// <para>2. SwitchHardwareAsync() — 确保底层驱动已切换到选中类型（Kvaser/TOSUN）</para>
+        /// <para>3. IsTosunMappingLoaded() — TOSUN 专用：检查通道映射是否已从 TSMaster 加载</para>
+        /// <para>4. AttachMessageObserver() — 注册报文观察者 + 启动批量刷新/超时清除定时器</para>
+        /// <para>5. ConnectChannelDetailedAsync() → 驱动 ConnectHardwareAsync() — 打开通道/设置波特率/启动总线</para>
+        /// <para>6. StartRateCounter() — 启动 2 秒周期速率统计</para>
+        /// <para>调用链验证（2026-08）：CanChannelConfig 全字段原样传递至 KvaserCanService / TosunCanService，无截断。</para>
+        /// <para>按钮禁用：通过 DelegateCommand.CanExecute 中 !IsConnecting 控制，Bus 按钮在连接/断开过程中自动灰化。</para>
+        /// </summary>
         private async Task ToggleBusAsync()
         {
             if (IsBusOn)
@@ -739,6 +758,20 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        /// <summary>
+        /// 根据当前 UI 选中值构建 <see cref="CanChannelConfig"/>，传递给驱动层。
+        /// <para>调用链：ToggleBusAsync → BuildChannelConfig → CanServiceManager.ConnectChannelDetailedAsync → 驱动 ConnectAsync</para>
+        /// <para>参数映射验证（2026-08 全链路审查通过）：</para>
+        /// <list type="table">
+        /// <listheader><term>Config 字段</term><description>来源 UI 绑定</description></listheader>
+        /// <item><term>ChannelNumber</term><description> SelectedCanChannel.ChannelValue → Kvaser:canOpenChannel / TOSUN:tsapp_set_mapping</description></item>
+        /// <item><term>Baudrate</term><description> SelectedCanBaudrate.RealValue → Kvaser:canSetBusParams / TOSUN:tsapp_configure_baudrate_can</description></item>
+        /// <item><term>FdBaudrate</term><description> SelectedCanfdBaudrate.RealValue → Kvaser:canSetBusParamsFd / TOSUN:tsapp_configure_baudrate_canfd</description></item>
+        /// <item><term>IsCanFdEnabled</term><description> CanfdSupported ToggleButton → Kvaser:canOPEN_CAN_FD flag / TOSUN:FD 波特率条件调用</description></item>
+        /// <item><term>EnableBitRateSwitch</term><description> CanfdSupported &amp;&amp; BrsEnabled → 不传给连接 API，BRS 是逐帧标志位（发送时 canFDMSG_BRS / FIsBRS）</description></item>
+        /// <item><term>TosunHardwareIndex/Channel/DeviceSubType</term><description> SelectedCanChannel 对应字段 → TOSUN 映射 API 兜底值</description></item>
+        /// </list>
+        /// </summary>
         private CanChannelConfig BuildChannelConfig()
         {
             int channel = SelectedCanChannel?.ChannelValue ?? 0;
