@@ -123,7 +123,7 @@ namespace ToolKitHMI.ViewModels
                     && SelectedCanBaudrate != null
                     && (!CanfdSupported || SelectedCanfdBaudrate != null)
                     && !IsConnecting);
-            ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync(), () => IsBusOn);
+            ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync(), CanSend);
             ApplyFilterCommand = new DelegateCommand(ApplyFilter);
             IncreaseChannelCommand = new DelegateCommand(IncreaseChannel);
             DecreaseChannelCommand = new DelegateCommand(DecreaseChannel);
@@ -360,7 +360,26 @@ namespace ToolKitHMI.ViewModels
             set
             {
                 if (SetProperty(ref _sendDlc, value))
+                {
+                    RaisePropertyChanged(nameof(SendDataMaxBytes));
                     RefreshDefaultData();
+                    ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// SendData 允许的最大字节数，根据 DLC 和帧类型动态计算。
+        /// 用于 HexByteInputBehavior.MaxBytes 绑定，实现 DLC 感知的输入限制。
+        /// <para>STD: DLC 0-8 → 0-8 字节；FD: DLC 0-8 → 0-8 字节，DLC 9-15 → DlcToByteLength 映射值。</para>
+        /// </summary>
+        public int SendDataMaxBytes
+        {
+            get
+            {
+                if (int.TryParse(_sendDlc, out int dlc) && dlc >= 0)
+                    return DlcToByteLength(dlc);
+                return 8;
             }
         }
 
@@ -405,6 +424,7 @@ namespace ToolKitHMI.ViewModels
                     // 切换到 STD 时，若当前 DLC > 8 则重置为 8
                     if (value == CanFrameType.STD && int.TryParse(_sendDlc, out int dlc) && dlc > 8)
                         SendDlc = "8";
+                    RaisePropertyChanged(nameof(SendDataMaxBytes));
                     RegenerateDlcOptions();
                 }
             }
@@ -1113,6 +1133,9 @@ namespace ToolKitHMI.ViewModels
 
         private void NotifyCommandState() =>
             ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
+
+        /// <summary>发送按钮是否可用：总线已开启且 DLC 非 0</summary>
+        private bool CanSend() => IsBusOn && SendDlc != "0";
         #endregion
 
         #region 命令实现
@@ -1530,7 +1553,20 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private void RefreshDefaultData()
         {
-            if (int.TryParse(_sendDlc, out int dlc) && dlc >= 0)
+            if (!int.TryParse(_sendDlc, out int dlc) || dlc < 0)
+                return;
+
+            var currentData = string.IsNullOrWhiteSpace(SendData)
+                ? Array.Empty<byte>()
+                : ParseHexData(SendData);
+
+            // 已有数据 → 补齐/截断；无数据 → 全部用 00 填充
+            if (currentData.Length > 0)
+            {
+                var normalized = NormalizeDataLength(currentData, dlc);
+                SendData = string.Join(" ", normalized.Select(b => b.ToString("X2")));
+            }
+            else
             {
                 SendData = CanMessageFormatter.GenerateDefaultData(dlc);
             }

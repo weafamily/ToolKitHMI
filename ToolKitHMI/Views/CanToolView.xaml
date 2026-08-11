@@ -1071,7 +1071,7 @@
                                             TextWrapping="Wrap"
                                             VerticalScrollBarVisibility="Auto">
                                             <b:Interaction.Behaviors>
-                                                <behaviors:HexByteInputBehavior MaxBytes="64" />
+                                                <behaviors:CanDataHexInputBehavior MaxBytes="{Binding SendDataMaxBytes}" />
                                             </b:Interaction.Behaviors>
                                         </TextBox>
 

@@ -25,6 +25,7 @@ namespace ToolKitHMI.Behaviors
         private Brush? _originalBorderBrush;
         private bool _isValid = true;
         private int _maxHexChars;
+        private bool _hasLostFocus; // 失去焦点后启用空值必填校验
 
         /// <summary>以 MaxValue 的十六进制字符串长度作为最大 hex 字符数</summary>
         private int MaxHexChars
@@ -163,9 +164,10 @@ namespace ToolKitHMI.Behaviors
             ValidateInput();
         }
 
-        /// <summary>失去焦点时最终校验并显示视觉反馈</summary>
+        /// <summary>失去焦点时启用必填校验，空值也标红</summary>
         private void OnLostFocus(object sender, RoutedEventArgs e)
         {
+            _hasLostFocus = true;
             ValidateInput();
         }
 
@@ -173,12 +175,15 @@ namespace ToolKitHMI.Behaviors
         {
             var text = AssociatedObject.Text?.Trim();
 
-            // 空值视为有效（用户尚未输入完成）
+            // 空值：首次使用时不标红，失去焦点后标红（必填校验）
             if (string.IsNullOrEmpty(text))
             {
-                SetValidState(true);
+                SetValidState(!_hasLostFocus);
                 return;
             }
+
+            // 恢复正常输入后重置标志
+            _hasLostFocus = false;
 
             // 解析 hex，自动处理 0x 前缀
             var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
