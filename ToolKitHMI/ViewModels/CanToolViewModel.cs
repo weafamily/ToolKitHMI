@@ -220,7 +220,34 @@ namespace ToolKitHMI.ViewModels
         public bool CanfdSupported
         {
             get => _canfdSupported;
-            set => SetProperty(ref _canfdSupported, value);
+            set
+            {
+                if (SetProperty(ref _canfdSupported, value))
+                {
+                    if (value)
+                    {
+                        // 联动：开启 CAN FD 时自动选中默认 FD 波特率（2M）并开启 BRS
+                        if (_selectedCanfdBaudrate == null)
+                        {
+                            var defaultFdBaud = CanfdBaudrates.FirstOrDefault(r => r.DisplayName == "2M");
+                            if (defaultFdBaud != null)
+                                SelectedCanfdBaudrate = defaultFdBaud;
+                        }
+                        if (!_brsEnabled)
+                            BrsEnabled = true;
+                    }
+                    else
+                    {
+                        // 联动：关闭 CAN FD 时同步清空 FD 波特率并关闭 BRS
+                        if (_selectedCanfdBaudrate != null)
+                            SelectedCanfdBaudrate = null;
+                        if (_brsEnabled)
+                            BrsEnabled = false;
+                    }
+
+                    NotifyCommandState();
+                }
+            }
         }
 
         /// <summary>是否启用 BRS（Bit Rate Switch）</summary>
@@ -286,7 +313,6 @@ namespace ToolKitHMI.ViewModels
 
         #region 右侧面板
 
-        /// <summary>报文发送面板是否展开</summary>
         /// <summary>正在连接中（防止重复点击）</summary>
         public bool IsConnecting
         {
@@ -294,6 +320,7 @@ namespace ToolKitHMI.ViewModels
             set => SetProperty(ref _isConnecting, value);
         }
 
+        /// <summary>报文发送面板是否展开</summary>
         public bool IsSendPanelExpanded
         {
             get => _isSendPanelExpanded;
@@ -462,10 +489,11 @@ namespace ToolKitHMI.ViewModels
         /// <summary>切换报文发送面板展开/折叠</summary>
         public ICommand ToggleSendPanelCommand { get; }
 
-        /// <summary>切换报文筛选面板展开/折叠</summary>
+        /// <summary>打开 TSMaster GUI（仅 TOSUN 驱动下可用）</summary>
         public ICommand OpenTMasterCommand { get; }
         /// <summary>从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。仅 TOSUN 驱动下可用。</summary>
         public ICommand RefreshTosunMappingsCommand { get; }
+        /// <summary>切换报文筛选面板展开/折叠</summary>
         public ICommand ToggleFilterPanelCommand { get; }
 
         #endregion

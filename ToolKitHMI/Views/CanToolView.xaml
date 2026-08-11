@@ -683,6 +683,7 @@
                 <ToggleButton
                     Grid.Column="12"
                     IsChecked="{Binding BrsEnabled}"
+                    IsEnabled="{Binding CanfdSupported}"
                     Style="{StaticResource ToolbarToggleButtonStyle}" />
             </Grid>
         </Border>
