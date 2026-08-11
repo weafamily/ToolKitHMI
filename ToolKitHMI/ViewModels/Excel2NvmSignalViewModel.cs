@@ -30,7 +30,7 @@ namespace ToolKitHMI.ViewModels
 
         // === CDD_E2_Cfg.c 代码生成相关 ===
         private string _cddE2ExcelPath = string.Empty;
-        private string _generateStatusText = "Drag CDD_E2_Cfg_Generated.xlsx to generate";
+        private string _generateStatusText = "Please drag CDD_E2_Cfg_Generated.xlsx to generate";
         private byte[] _generatedCCodeBytes = Array.Empty<byte>();
 
         /// <summary>管道处理结果（解析完成时产生；文件路径变更时置 null，联动禁用导出按钮）。</summary>
@@ -735,8 +735,8 @@ namespace ToolKitHMI.ViewModels
                 await _excelService.AppendListToExcelAsync(cddBswRows, saveFileDialog.FileName, cfgColumns, "CDD_BSW");
 
                 StatusText = pr.PrevExportRows != null && pr.PrevExportRows.Count > 0
-                    ? $"Export complete ({rows.Count} EPRM: {pr.NewCount} new + {pr.PlaceholderCount} placeholder, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)"
-                    : $"Export complete ({rows.Count} EPRM + {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)";
+                    ? $"Saved to {saveFileDialog.FileName} ({rows.Count} EPRM: {pr.NewCount} new + {pr.PlaceholderCount} placeholder, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)"
+                    : $"Saved to {saveFileDialog.FileName} ({rows.Count} EPRM + {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)";
                 LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} EPRM, {pr.PlaceholderCount} placeholders, {pr.NewCount} new, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)");
             }
             catch (Exception ex)
