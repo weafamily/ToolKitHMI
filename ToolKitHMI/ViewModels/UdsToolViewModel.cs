@@ -364,7 +364,7 @@ namespace ToolKitHMI.ViewModels
             0x2E => "格式: 0x2E [DataIdentifier] [Data]",
             0x2F => "格式: 0x2F [DataIdentifier] [SF] [ControlState]",
             0x31 => "格式: 0x31 [SF] [DID] [RoutineControlOptionRecord]",
-            0x14 => "格式: 0x14",
+            0x14 => "格式: 0x14 [GroupOfDTC: 3Byte, FFFFFF 清除全部]",
             0x19 => "格式: 0x19 [SF]",
             0x28 => "格式: 0x28 [SF]",
             0x85 => "格式: 0x85 [SF]",
@@ -1196,7 +1196,8 @@ namespace ToolKitHMI.ViewModels
         ///   - 2 个仅含 DID 的服务(0x22 / 0x2E)
         ///   - 1 个 SubFunc+DID 顺序服务(0x31)
         ///   - 1 个 DID+SubFunc 逆序服务(0x2F 特殊分支)
-        ///   - 2 个无前缀服务(0x14/0x23，由用户在 payload 输入完整数据)
+        ///   - 0x14: SID + GroupOfDTC（默认 FFFFFF 清除所有 DTC 组，用户可在 payload 覆盖）
+        ///   - 0x23: 仅 SID，其余数据由用户在 payload 输入
         /// </summary>
         private string BuildUdsRequestPrefix()
         {
@@ -1204,7 +1205,8 @@ namespace ToolKitHMI.ViewModels
 
             var parts = new List<string> { _selectedService.Sid.ToString("X2") };
 
-            // 0x14 / 0x23: 只有 SID，其余数据由用户在 payload 输入
+            // 0x14: SID + GroupOfDTC（默认 FFFFFF 清除所有 DTC 组）
+            // 0x23: 仅 SID，其余数据由用户在 payload 输入
             if (_selectedService.Sid == 0x14 || _selectedService.Sid == 0x23)
             {
                 if (_selectedService.Sid == 0x14 && string.IsNullOrWhiteSpace(DataPayload))
@@ -1864,11 +1866,12 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
-            // C2 修复：超过预设上限时不再添加新项，仅记录 Warn，避免列表无限增长
+            // C2 修复：超过预设上限时不再添加新项，仅记录 Warn。
+            // 不设置 SelectedCanIdSet = null：CAN ID 属性已持有有效值，
+            // 设为 null 会导致 ComboBox 显示空白，与实际通信状态不一致。
             if (CanIdSets.Count >= MaxCanIdSetPresets)
             {
-                LogWarn($"[UDS] CanIdSets 预设已达上限({MaxCanIdSetPresets})，未添加新项 — TX={txId} RX={rxId} FN={funcId}");
-                SelectedCanIdSet = null;
+                LogWarn($"[UDS] CanIdSets 预设已达上限({MaxCanIdSetPresets})，未添加新项 — TX={txId} RX={rxId} FN={funcId}，当前 CAN ID 仍有效");
                 return;
             }
 
