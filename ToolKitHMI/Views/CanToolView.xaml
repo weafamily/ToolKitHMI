@@ -1135,38 +1135,10 @@
                                                     FontSize="11"
                                                     Foreground="#555"
                                                     Text="通道" />
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBox
-                                                        Grid.Column="0"
-                                                        Style="{StaticResource PanelTextBoxStyle}"
-                                                        Text="{Binding FilterChannel, UpdateSourceTrigger=PropertyChanged}" />
-                                                    <StackPanel
-                                                        Grid.Column="1"
-                                                        Margin="4,0,0,0"
-                                                        VerticalAlignment="Center"
-                                                        Orientation="Horizontal">
-                                                        <Button
-                                                            Width="20"
-                                                            Height="22"
-                                                            Padding="0"
-                                                            Command="{Binding DecreaseFilterChannelCommand}"
-                                                            Content="−"
-                                                            FontSize="14"
-                                                            Style="{StaticResource PanelSmallButtonStyle}" />
-                                                        <Button
-                                                            Width="20"
-                                                            Height="22"
-                                                            Padding="0"
-                                                            Command="{Binding IncreaseFilterChannelCommand}"
-                                                            Content="+"
-                                                            FontSize="14"
-                                                            Style="{StaticResource PanelSmallButtonStyle}" />
-                                                    </StackPanel>
-                                                </Grid>
+                                                <ComboBox
+                                                    ItemsSource="{Binding SendChannelOptions}"
+                                                    SelectedValue="{Binding FilterChannel}"
+                                                    Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock

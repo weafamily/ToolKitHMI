@@ -64,7 +64,7 @@ namespace ToolKitHMI.ViewModels
         // 报文筛选属性
         private string _filterIdStart = "0x0";
         private string _filterIdEnd = "0x1FFFFFFF";  // Fix: 覆盖 29 位扩展帧全范围
-        private int _filterChannel;
+        private int? _filterChannel;
         private CanDirectionType _filterDirection = CanDirectionType.Both;
 
         // 服务运行时
@@ -124,9 +124,9 @@ namespace ToolKitHMI.ViewModels
                     && (!CanfdSupported || SelectedCanfdBaudrate != null)
                     && !IsConnecting);
             ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync(), CanSend);
-            ApplyFilterCommand = new DelegateCommand(ApplyFilter);
-            IncreaseFilterChannelCommand = new DelegateCommand(IncreaseFilterChannel);
-            DecreaseFilterChannelCommand = new DelegateCommand(DecreaseFilterChannel);
+            ApplyFilterCommand = new DelegateCommand(ApplyFilter, CanApplyFilter)
+                .ObservesProperty(() => FilterChannel)
+                .ObservesProperty(() => IsBusOn);
             ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
             OpenTMasterCommand = new DelegateCommand(async () => await OpenTMasterAsync());
             // 修复：Command 的 CanExecute 依赖 IsTosunSelected，但 Prism DelegateCommand 不会自动监听属性变化。
@@ -467,7 +467,7 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>筛选通道</summary>
-        public int FilterChannel
+        public int? FilterChannel
         {
             get => _filterChannel;
             set => SetProperty(ref _filterChannel, value);
@@ -491,12 +491,6 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>应用筛选</summary>
         public ICommand ApplyFilterCommand { get; }
-
-        /// <summary>筛选通道 +1</summary>
-        public ICommand IncreaseFilterChannelCommand { get; }
-
-        /// <summary>筛选通道 -1</summary>
-        public ICommand DecreaseFilterChannelCommand { get; }
 
         /// <summary>统一发送/切换按钮（Manual=单次发送，Cycle=启停周期）</summary>
         public ICommand ToggleSendCommand { get; }
@@ -771,6 +765,10 @@ namespace ToolKitHMI.ViewModels
                     // 发送通道若不在有效范围内，自动重置为第一条
                     if ((!SendChannel.HasValue || !SendChannelOptions.Contains(SendChannel.Value)) && SendChannelOptions.Count > 0)
                         SendChannel = SendChannelOptions[0];
+
+                    // 筛选通道同理：若不在有效范围内，自动填充第一条
+                    if ((!FilterChannel.HasValue || !SendChannelOptions.Contains(FilterChannel.Value)) && SendChannelOptions.Count > 0)
+                        FilterChannel = SendChannelOptions[0];
 
                     LogDebug($"[CAN] 可用通道数: {channels.Count}，首条: {CanChannels[0].ChannelName}");
                 }
@@ -1298,6 +1296,9 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        /// <summary>筛选按钮可用条件：总线已运行 且 筛选通道已选择</summary>
+        private bool CanApplyFilter() => IsBusOn && FilterChannel.HasValue;
+
         private void ApplyFilter()
         {
             if (_messageView == null) return;
@@ -1333,7 +1334,7 @@ namespace ToolKitHMI.ViewModels
                 _filteredDirection = FilterDirection;
                 // FilterChannel == 0 时解读为"显示 CH0"（用户可能确实想只看 CH0）
                 // 若不想限制通道，用户需将方向/ID 也保持默认再点"应用"才会清除
-                _filteredChannel  = FilterChannel;
+                _filteredChannel  = FilterChannel ?? -1;
 
                 // 设置筛选器 + 刷新
                 _messageView.Filter = o => o is Models.CanMessageModel msg && PassFilterModel(msg);
@@ -1341,20 +1342,6 @@ namespace ToolKitHMI.ViewModels
                 FilterCount = _messageView.Cast<CanMessageModel>().Count();
                 LogInfo($"[CAN] 应用筛选 | ID={FilterIdStart}~{FilterIdEnd} 通道={FilterChannel} 方向={FilterDirection} | 匹配={FilterCount}/{Messages.Count}");
             }
-        }
-
-        /// <summary>筛选通道 +1</summary>
-        private void IncreaseFilterChannel()
-        {
-            if (FilterChannel < 15)
-                FilterChannel++;
-        }
-
-        /// <summary>筛选通道 -1</summary>
-        private void DecreaseFilterChannel()
-        {
-            if (FilterChannel > 0)
-                FilterChannel--;
         }
 
         private async Task StartPeriodicAsync()
