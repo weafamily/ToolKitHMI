@@ -96,8 +96,8 @@ namespace ToolKitHMI.ViewModels
             // 默认选中第一个 CAN ID 配置
             SelectedCanIdSet = CanIdSets[0];
 
-            // 默认选中 0x10 诊断会话控制
-            SelectedService = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x10);
+            // 默认选中 0x27 安全访问
+            SelectedService = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
 
             // 初始化 CAN 状态（必须在命令初始化之后，避免 RaiseCanExecuteChanged 空引用）
             RefreshCanStatus();
@@ -688,8 +688,7 @@ namespace ToolKitHMI.ViewModels
                 
                 int safeCaretIndex = Math.Min(_caretIndex, _udsRequestPreview.Length);
                 string textBeforeCaret = _udsRequestPreview.Substring(0, safeCaretIndex);
-                string hexChars = new string(textBeforeCaret.Where(c => char.IsLetterOrDigit(c)).ToArray());
-                int bytePos = (hexChars.Length + 1) / 2;
+                int bytePos = textBeforeCaret.Count(c => c == ' ');
                 return bytePos.ToString();
             }
         }
@@ -1756,24 +1755,8 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
-            // ② 恢复当前选中服务（取配置中第一个服务）
-            var svcConfig = _configService.CurrentConfig.Services.FirstOrDefault();
-            if (svcConfig == null || string.IsNullOrWhiteSpace(svcConfig.Sid))
-            {
-                if (_selectedService?.NeedsDataIdentifier == true)
-                    PopulateDidPresets(_selectedService.Sid);
-                return;
-            }
-
-            var targetSidHex = svcConfig.Sid.Replace("0x", "").Replace("0X", "");
-            if (!byte.TryParse(targetSidHex, System.Globalization.NumberStyles.HexNumber, null, out var targetSid))
-            {
-                if (_selectedService?.NeedsDataIdentifier == true)
-                    PopulateDidPresets(_selectedService.Sid);
-                return;
-            }
-
-            var descriptor = ServiceDescriptors.FirstOrDefault(s => s.Sid == targetSid);
+            // ② 恢复当前选中服务（固定为 0x27 安全访问）
+            var descriptor = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
             if (descriptor == null)
             {
                 if (_selectedService?.NeedsDataIdentifier == true)
@@ -1786,32 +1769,45 @@ namespace ToolKitHMI.ViewModels
             // WARNING: 以下恢复顺序严格依赖此副作用：SubFunction → CustomDid → DataPayload（CustomDid setter 清空 DataPayload，最后必须恢复 DataPayload）
             SelectedService = descriptor;
 
-            // 恢复 SelectedSubFunction（不触及 DID 或 DataPayload）
-            if (!string.IsNullOrWhiteSpace(svcConfig.SubFunctionId))
+            var svcConfig = _configService.CurrentConfig.Services
+                .FirstOrDefault(s =>
+                {
+                    if (string.IsNullOrWhiteSpace(s.Sid)) return false;
+                    var hex = s.Sid.Replace("0x", "").Replace("0X", "");
+                    return byte.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var sid)
+                           && sid == 0x27;
+                });
+
+            // 恢复 SubFunction / DID / DataPayload（仅当配置中存在 0x27 服务时）
+            if (svcConfig != null)
             {
-                var sfHex = svcConfig.SubFunctionId.Replace("0x", "").Replace("0X", "");
-                if (byte.TryParse(sfHex, System.Globalization.NumberStyles.HexNumber, null, out var sfVal))
+                // 恢复 SelectedSubFunction（不触及 DID 或 DataPayload）
+                if (!string.IsNullOrWhiteSpace(svcConfig.SubFunctionId))
                 {
-                    var sfMatch = SubFunctionOptions.FirstOrDefault(o => o.Value == sfVal);
-                    if (sfMatch != null)
-                        SelectedSubFunction = sfMatch;
+                    var sfHex = svcConfig.SubFunctionId.Replace("0x", "").Replace("0X", "");
+                    if (byte.TryParse(sfHex, System.Globalization.NumberStyles.HexNumber, null, out var sfVal))
+                    {
+                        var sfMatch = SubFunctionOptions.FirstOrDefault(o => o.Value == sfVal);
+                        if (sfMatch != null)
+                            SelectedSubFunction = sfMatch;
+                        else
+                            LogWarn($"[UDS] 配置中的子功能 0x{sfVal:X2} 不在当前服务(0x{descriptor.Sid:X2})的可选项中，使用默认值");
+                    }
                     else
-                        LogWarn($"[UDS] 配置中的子功能 0x{sfVal:X2} 不在当前服务(0x{descriptor.Sid:X2})的可选项中，使用默认值");
+                    {
+                        LogWarn($"[UDS] 配置中的子功能 '{svcConfig.SubFunctionId}' 解析失败，使用默认值");
+                    }
                 }
-                else
-                {
-                    LogWarn($"[UDS] 配置中的子功能 '{svcConfig.SubFunctionId}' 解析失败，使用默认值");
-                }
+
+                // 恢复 CustomDid（setter 内部清空 DataPayload + 刷新预览）
+                // 必须在 DataPayload 之前：CustomDid setter 无条件清空 DataPayload
+                if (!string.IsNullOrWhiteSpace(svcConfig.Did))
+                    CustomDid = svcConfig.Did;
+
+                // 恢复 DataPayload（必须在 CustomDid 之后，否则会被 CustomDid setter 清空）
+                if (!string.IsNullOrWhiteSpace(svcConfig.DataPayload))
+                    DataPayload = svcConfig.DataPayload;
             }
-
-            // 恢复 CustomDid（setter 内部清空 DataPayload + 刷新预览）
-            // 必须在 DataPayload 之前：CustomDid setter 无条件清空 DataPayload
-            if (!string.IsNullOrWhiteSpace(svcConfig.Did))
-                CustomDid = svcConfig.Did;
-
-            // 恢复 DataPayload（必须在 CustomDid 之后，否则会被 CustomDid setter 清空）
-            if (!string.IsNullOrWhiteSpace(svcConfig.DataPayload))
-                DataPayload = svcConfig.DataPayload;
 
             UpdateRequestPreview();
         }
