@@ -1248,10 +1248,10 @@ namespace ToolKitHMI.ViewModels
             return string.Join(" ", parts);
         }
 
-        /// <summary>拼接 DataIdentifier 标识符（2 字节，高位在前）</summary>
+        /// <summary>拼接 DataIdentifier 标识符（2 字节，高位在前）。DID 未解析时添加 "00 00" 占位。</summary>
         private void AppendDidPart(List<string> parts)
         {
-            ushort didValue = ResolveDidValue();
+            ushort didValue = ResolveDidValue() ?? 0;
             parts.Add(((byte)(didValue >> 8)).ToString("X2"));
             parts.Add(((byte)(didValue & 0xFF)).ToString("X2"));
         }
@@ -1260,17 +1260,21 @@ namespace ToolKitHMI.ViewModels
         /// 统一的 DID 解析逻辑：
         ///   1. 有自定义输入且能解析 → 用自定义值
         ///   2. 有预设选中 → 用预设值
-        ///   3. 都没有 → 返回 0
+        ///   3. 都没有 → 返回 null
+        /// 调用方需自行处理 null（如跳过前缀拼接或阻止发送）。
         /// </summary>
-        private ushort ResolveDidValue()
+        private ushort? ResolveDidValue()
         {
             if (!string.IsNullOrWhiteSpace(CustomDid))
             {
                 var hex = CustomDid.Replace("0x", "").Replace("0X", "");
                 if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var customVal))
                     return customVal;
+                // 自定义 DID 格式无效，fall through 到预设
             }
-            return SelectedDidPreset?.DataIdentifier ?? 0;
+            if (SelectedDidPreset != null)
+                return SelectedDidPreset.DataIdentifier;
+            return null;
         }
 
         /// <summary>
@@ -1528,8 +1532,22 @@ namespace ToolKitHMI.ViewModels
             byte[]? didBytes = null;
             if (svc !=null && svc.NeedsDataIdentifier)
             {
-                ushort didValue = ResolveDidValue();
-                didBytes = new[] { (byte)(didValue >> 8), (byte)(didValue & 0xFF) };
+                ushort? didValue = ResolveDidValue();
+                if (!didValue.HasValue || didValue.Value == 0)
+                {
+                    LogWarn($"[UDS] 0x{svc.Sid:X2} 需要 DataIdentifier，但未选择 DID 预设且未自定义输入有效 DID，请求已取消");
+                    DiagnosticLog.Add(new UdsLogEntry
+                    {
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                        Direction = "ERR",
+                        Service = $"0x{svc.Sid:X2}",
+                        RequestData = "DID 未指定",
+                        Status = UdsResponseStatus.Validation,
+                        IsPositive = false
+                    });
+                    return;
+                }
+                didBytes = new[] { (byte)(didValue.Value >> 8), (byte)(didValue.Value & 0xFF) };
             }
 
             // 构建数据负载
