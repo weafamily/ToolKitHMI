@@ -47,7 +47,9 @@ namespace ToolKitHMI.ViewModels
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
-        /// <summary>CAN ID 批量更新标志：为 true 时 UpdateStackAddressesIfOpen 跳过，由调用方在批量结束后手动触发一次。</summary>
+        /// <summary>CAN ID 批量更新标志：为 true 时 UpdateStackAddressesIfOpen 跳过（避免中间态热更新），
+        /// 同时也被 SelectedCanIdSet setter 用于跳过非批量分支（快速路径赋值），
+        /// 由调用方在批量结束后手动触发一次 UpdateStackAddressesIfOpen。</summary>
         private bool _isBatchUpdatingCanIds;
 
         /// <summary>S3 修复：服务切换标志。为 true 时 OnSubFunctionChanged 和 CustomDid setter 跳过 DataPayload 清空，
@@ -365,7 +367,7 @@ namespace ToolKitHMI.ViewModels
             0x2F => "格式: 0x2F [DataIdentifier] [SF] [ControlState]",
             0x31 => "格式: 0x31 [SF] [DID] [RoutineControlOptionRecord]",
             0x14 => "格式: 0x14 [GroupOfDTC: 3Byte, FFFFFF 清除全部]",
-            0x19 => "格式: 0x19 [SF]",
+            0x19 => "格式: 0x19 [SF] [StatusMask: 1Byte, 00 报告所有状态DTC]",
             0x28 => "格式: 0x28 [SF]",
             0x85 => "格式: 0x85 [SF]",
             0x23 => "格式: 0x23 [AddressAndLengthFormatIdentifier] [Addr] [Size]",
@@ -471,10 +473,11 @@ namespace ToolKitHMI.ViewModels
                         SelectedDidPreset = null;
                         _isDidInternalUpdate = false;
                     }
-                    // S3 修复：服务切换期间跳过 DataPayload 清空，由 OnServiceChanged 末尾统一清空
+                    // S3 修复：服务切换期间跳过 DataPayload 清空，由 OnServiceChanged 末尾统一清空。
+                    // 非服务切换期间清空 DataPayload：DID 变更意味着目标已变，旧数据负载已无效。
+                    // 注意：DataPayload setter 不清空 CustomDid 是有意设计 — 数据负载变化不影响 DID 目标。
                     if (!_isServiceChanging)
                     {
-                        // 切换 DID 时清空负载，避免旧数据残留
                         DataPayload = string.Empty;
                     }
                     UpdateRequestPreview();
@@ -577,9 +580,9 @@ namespace ToolKitHMI.ViewModels
         }
 
         public ObservableCollection<CanIdSet> CanIdSets { get; } = new()
-        {
-            new CanIdSet { RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF" },
+        {            
             new CanIdSet { RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF" },
+			new CanIdSet { RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF" },
         };
 
         // ────────────────────────────────────────────────────────────
@@ -667,9 +670,16 @@ namespace ToolKitHMI.ViewModels
                 {
                     var prefix = BuildUdsRequestPrefix();
                     if (!string.IsNullOrEmpty(prefix) && value.TrimStart().StartsWith(prefix))
+                    {
                         DataPayload = value.TrimStart().Substring(prefix.Length).Trim();
+                    }
                     else
+                    {
+                        // 前缀不匹配将整个输入作为 DataPayload（可能因 UI 状态变更导致前缀变化）
+                        if (!string.IsNullOrEmpty(prefix))
+                            LogDebug($"[UDS] 预览前缀不匹配，整段作为 DataPayload — 前缀='{prefix}' 输入='{value.TrimStart().Substring(0, Math.Min(value.TrimStart().Length, 20))}'");
                         DataPayload = value.Trim();
+                    }
                     RaisePropertyChanged(nameof(CaretBytePosition));
                 }
             }
@@ -700,7 +710,7 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        private OemType _selectedSecurityAlgorithm = OemType.B70KSVDC;
+        private OemType _selectedSecurityAlgorithm = OemType.B70KSVIU;
         public OemType SelectedSecurityAlgorithm
         {
             get => _selectedSecurityAlgorithm;
@@ -1457,6 +1467,10 @@ namespace ToolKitHMI.ViewModels
                 {
                     did.DataIdentifier = didVal;
                 }
+                else
+                {
+                    LogWarn($"[UDS] 服务 0x{sid:X2} 的预设 DID '{di.DataIdentifier}' 解析失败，DataIdentifier 保持 0");
+                }
 
                 DidPresetOptions.Add(did);
             }
@@ -2003,7 +2017,9 @@ namespace ToolKitHMI.ViewModels
         #endregion
     }
 
-    /// <summary>通用枚举选项模型，用于 ComboBox 绑定</summary>
+    /// <summary>通用枚举选项模型，用于 ComboBox 绑定。
+    /// 注意：Value 为 byte 类型，承载多种不同枚举（SessionType、EcuResetType、InputOutputControlType 等）的值。
+    /// 多个枚举的值在此复用同一 byte 通道，调用方需根据当前 SID 上下文解释其语义。</summary>
     public class EnumOption
     {
         public byte Value { get; set; }
