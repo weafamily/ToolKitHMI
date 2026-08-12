@@ -256,6 +256,7 @@ namespace ToolKitHMI.ViewModels
                     }
 
                     NotifyCommandState();
+                    RaisePropertyChanged(nameof(IsBrsEnabled));
                 }
             }
         }
@@ -266,6 +267,9 @@ namespace ToolKitHMI.ViewModels
             get => _brsEnabled;
             set => SetProperty(ref _brsEnabled, value);
         }
+
+        /// <summary>BRS 可用条件：CAN FD 已开启 且 总线未运行</summary>
+        public bool IsBrsEnabled => CanfdSupported && !IsBusOn;
 
         /// <summary>总线是否已开启</summary>
         public bool IsBusOn
@@ -286,9 +290,14 @@ namespace ToolKitHMI.ViewModels
 
                     // Fix: Bus 状态变化时同步刷新发送按钮的可用状态
                     ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
+                    RaisePropertyChanged(nameof(IsNotBusOn));
+                    RaisePropertyChanged(nameof(IsBrsEnabled));
                 }
             }
         }
+
+        /// <summary>总线未运行时工具栏配置控件可用（驱动/通道/波特率/Canfd/BRS）</summary>
+        public bool IsNotBusOn => !IsBusOn;
 
         /// <summary>总线运行/停止图标（play.png / pause.png）</summary>
         private Uri _canBusRunStopIcon = new("pack://application:,,,/Assets/play.png", UriKind.Absolute);

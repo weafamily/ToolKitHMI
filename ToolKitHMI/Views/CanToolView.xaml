@@ -603,6 +603,7 @@
                     Grid.Column="1"
                     ItemsSource="{Binding DriverTypes}"
                     SelectedItem="{Binding SelectedDriverType}"
+                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource MaterialComboBoxStyle}"
                     Tag="DriverType" />
 
@@ -641,6 +642,7 @@
                     DisplayMemberPath="ChannelName"
                     ItemsSource="{Binding CanChannels}"
                     SelectedItem="{Binding SelectedCanChannel}"
+                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource MaterialComboBoxStyle}"
                     Tag="Channel" />
 
@@ -651,6 +653,7 @@
                     DisplayMemberPath="DisplayName"
                     ItemsSource="{Binding CanBaudrates}"
                     SelectedItem="{Binding SelectedCanBaudrate}"
+                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource MaterialComboBoxStyle}"
                     Tag="Baudrate" />
 
@@ -660,6 +663,7 @@
                     Margin="16,0,0,0"
                     ItemsSource="{Binding CanfdBaudrates}"
                     SelectedItem="{Binding SelectedCanfdBaudrate}"
+                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource MaterialComboBoxStyle}"
                     Tag="FD Brs" />
 
@@ -672,6 +676,7 @@
                 <ToggleButton
                     Grid.Column="10"
                     IsChecked="{Binding CanfdSupported}"
+                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource ToolbarToggleButtonStyle}" />
 
                 <!--  BRS 使能  -->
@@ -683,7 +688,7 @@
                 <ToggleButton
                     Grid.Column="12"
                     IsChecked="{Binding BrsEnabled}"
-                    IsEnabled="{Binding CanfdSupported}"
+                    IsEnabled="{Binding IsBrsEnabled}"
                     Style="{StaticResource ToolbarToggleButtonStyle}" />
             </Grid>
         </Border>
