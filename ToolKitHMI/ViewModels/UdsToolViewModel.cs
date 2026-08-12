@@ -253,6 +253,13 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private async Task<bool> TryOpenUdsStackAsync()
         {
+            // 校验 CAN ID 有效性（0 值表示输入非法，如空字符串或无效十六进制）
+            if (!IsValidCanId(RequestCanId) || !IsValidCanId(ResponseCanId) || !IsValidCanId(FunctionCanId))
+            {
+                LogWarn($"[UDS] CAN ID 无效，无法打开协议栈 — TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId}");
+                return false;
+            }
+
             var txId = ParseHexToUInt(RequestCanId);
             var rxId = ParseHexToUInt(ResponseCanId);
             var funcId = ParseHexToUInt(FunctionCanId);
@@ -1556,12 +1563,22 @@ namespace ToolKitHMI.ViewModels
             {
                 var hexParts = DataPayload.Split(new[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
                 payload = new byte[hexParts.Length];
+                var invalidTokens = new System.Collections.Generic.List<string>();
                 for (int i = 0; i < hexParts.Length; i++)
                 {
                     if (byte.TryParse(hexParts[i], System.Globalization.NumberStyles.HexNumber, null, out var b))
+                    {
                         payload[i] = b;
+                    }
                     else
+                    {
                         payload[i] = 0;
+                        invalidTokens.Add($"#{i}:'{hexParts[i]}'");
+                    }
+                }
+                if (invalidTokens.Count > 0)
+                {
+                    LogWarn($"[UDS] DataPayload 包含 {invalidTokens.Count} 个无效 HEX token（已置 0x00）: {string.Join(", ", invalidTokens)}");
                 }
             }
 
