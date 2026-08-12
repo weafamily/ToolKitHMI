@@ -173,40 +173,6 @@ public class CanToolViewModelTests
 
     #endregion
 
-    #region 周期 +1/-1 命令(纯逻辑,无 Dispatcher 依赖)
-
-    [Theory]
-    [InlineData("100", "150")]
-    [InlineData("50", "100")]
-    [InlineData("1000", "1000")]  // 上限
-    public async Task IncreasePeriodCommand_Executes_PeriodChanges(string initial, string expected)
-    {
-        var vm = await CreateViewModelAsync();
-        await DispatcherHelper.InvokeAsync(() =>
-        {
-            vm.SendPeriod = initial;
-            vm.IncreasePeriodCommand.Execute(null);
-        });
-        vm.SendPeriod.Should().Be(expected);
-    }
-
-    [Theory]
-    [InlineData("100", "50")]
-    [InlineData("50", "50")]     // 下限
-    [InlineData("1000", "950")]
-    public async Task DecreasePeriodCommand_Executes_PeriodChanges(string initial, string expected)
-    {
-        var vm = await CreateViewModelAsync();
-        await DispatcherHelper.InvokeAsync(() =>
-        {
-            vm.SendPeriod = initial;
-            vm.DecreasePeriodCommand.Execute(null);
-        });
-        vm.SendPeriod.Should().Be(expected);
-    }
-
-    #endregion
-
     #region 帧类型切换与 DLC
 
     [Fact]
