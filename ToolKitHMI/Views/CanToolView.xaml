@@ -951,38 +951,10 @@
                                                     FontSize="11"
                                                     Foreground="#555"
                                                     Text="通道" />
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBox
-                                                        Grid.Column="0"
-                                                        Style="{StaticResource PanelTextBoxStyle}"
-                                                        Text="{Binding SendChannel, UpdateSourceTrigger=PropertyChanged}" />
-                                                    <StackPanel
-                                                        Grid.Column="1"
-                                                        Margin="4,0,0,0"
-                                                        VerticalAlignment="Center"
-                                                        Orientation="Horizontal">
-                                                        <Button
-                                                            Width="20"
-                                                            Height="22"
-                                                            Padding="0"
-                                                            Command="{Binding DecreaseChannelCommand}"
-                                                            Content="−"
-                                                            FontSize="14"
-                                                            Style="{StaticResource PanelSmallButtonStyle}" />
-                                                        <Button
-                                                            Width="20"
-                                                            Height="22"
-                                                            Padding="0"
-                                                            Command="{Binding IncreaseChannelCommand}"
-                                                            Content="+"
-                                                            FontSize="14"
-                                                            Style="{StaticResource PanelSmallButtonStyle}" />
-                                                    </StackPanel>
-                                                </Grid>
+                                                <ComboBox
+                                                    ItemsSource="{Binding SendChannelOptions}"
+                                                    SelectedValue="{Binding SendChannel}"
+                                                    Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
 
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
@@ -1010,38 +982,10 @@
                                                     FontSize="11"
                                                     Foreground="#555"
                                                     Text="周期(ms)" />
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBox
-                                                        Grid.Column="0"
-                                                        Style="{StaticResource PanelTextBoxStyle}"
-                                                        Text="{Binding SendPeriod, UpdateSourceTrigger=PropertyChanged}" />
-                                                    <StackPanel
-                                                        Grid.Column="1"
-                                                        Margin="4,0,0,0"
-                                                        VerticalAlignment="Center"
-                                                        Orientation="Horizontal">
-                                                        <Button
-                                                            Width="20"
-                                                            Height="22"
-                                                            Padding="0"
-                                                            Command="{Binding DecreasePeriodCommand}"
-                                                            Content="−"
-                                                            FontSize="14"
-                                                            Style="{StaticResource PanelSmallButtonStyle}" />
-                                                        <Button
-                                                            Width="20"
-                                                            Height="22"
-                                                            Padding="0"
-                                                            Command="{Binding IncreasePeriodCommand}"
-                                                            Content="+"
-                                                            FontSize="14"
-                                                            Style="{StaticResource PanelSmallButtonStyle}" />
-                                                    </StackPanel>
-                                                </Grid>
+                                                <ComboBox
+                                                    ItemsSource="{Binding PeriodOptions}"
+                                                    SelectedItem="{Binding SendPeriod}"
+                                                    Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock

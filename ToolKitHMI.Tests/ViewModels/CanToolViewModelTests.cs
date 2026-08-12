@@ -207,40 +207,6 @@ public class CanToolViewModelTests
 
     #endregion
 
-    #region 通道 +1/-1 命令
-
-    [Theory]
-    [InlineData(0, 1)]
-    [InlineData(5, 6)]
-    [InlineData(15, 15)]  // 上限
-    public async Task IncreaseChannelCommand_Executes_ChannelChanges(int initial, int expected)
-    {
-        var vm = await CreateViewModelAsync();
-        await DispatcherHelper.InvokeAsync(() =>
-        {
-            vm.SendChannel = initial;
-            vm.IncreaseChannelCommand.Execute(null);
-        });
-        vm.SendChannel.Should().Be(expected);
-    }
-
-    [Theory]
-    [InlineData(5, 4)]
-    [InlineData(0, 0)]    // 下限
-    [InlineData(15, 14)]
-    public async Task DecreaseChannelCommand_Executes_ChannelChanges(int initial, int expected)
-    {
-        var vm = await CreateViewModelAsync();
-        await DispatcherHelper.InvokeAsync(() =>
-        {
-            vm.SendChannel = initial;
-            vm.DecreaseChannelCommand.Execute(null);
-        });
-        vm.SendChannel.Should().Be(expected);
-    }
-
-    #endregion
-
     #region 帧类型切换与 DLC
 
     [Fact]

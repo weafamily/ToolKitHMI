@@ -55,7 +55,7 @@ namespace ToolKitHMI.ViewModels
         // 报文发送属性
         private string _sendId = "0x400";
         private string _sendDlc = "8";
-        private int _sendChannel = 0;
+        private int? _sendChannel = 0;
         private string _sendPeriod = "100";
         private TriggerMode _sendTriggerMode = TriggerMode.Cycle;
         private CanFrameType _sendFrameType = CanFrameType.STD;
@@ -125,10 +125,6 @@ namespace ToolKitHMI.ViewModels
                     && !IsConnecting);
             ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync(), CanSend);
             ApplyFilterCommand = new DelegateCommand(ApplyFilter);
-            IncreaseChannelCommand = new DelegateCommand(IncreaseChannel);
-            DecreaseChannelCommand = new DelegateCommand(DecreaseChannel);
-            IncreasePeriodCommand = new DelegateCommand(IncreasePeriod);
-            DecreasePeriodCommand = new DelegateCommand(DecreasePeriod);
             IncreaseFilterChannelCommand = new DelegateCommand(IncreaseFilterChannel);
             DecreaseFilterChannelCommand = new DelegateCommand(DecreaseFilterChannel);
             ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
@@ -166,8 +162,14 @@ namespace ToolKitHMI.ViewModels
                 }
             }
         }
-        /// <summary>CAN 通道选项列表</summary>
+        /// <summary>CAN 通道选项列表（Bus 连接用）</summary>
         public ObservableCollection<CanChannelInfo> CanChannels { get; } = new();
+
+        /// <summary>发送通道选项列表，从驱动通道映射填充（与 CanChannels 的 ChannelValue 同步）</summary>
+        public ObservableCollection<int> SendChannelOptions { get; } = new();
+
+        /// <summary>发送周期预设选项（ms）</summary>
+        public ObservableCollection<string> PeriodOptions { get; } = new() { "1", "10", "20", "100", "1000" };
 
         /// <summary>当前选中的 CAN 通道</summary>
         public CanChannelInfo? SelectedCanChannel
@@ -383,8 +385,8 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>发送通道</summary>
-        public int SendChannel
+        /// <summary>发送通道（null 表示无可用通道）</summary>
+        public int? SendChannel
         {
             get => _sendChannel;
             set => SetProperty(ref _sendChannel, value);
@@ -489,18 +491,6 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>应用筛选</summary>
         public ICommand ApplyFilterCommand { get; }
-
-        /// <summary>通道 +1</summary>
-        public ICommand IncreaseChannelCommand { get; }
-
-        /// <summary>通道 -1</summary>
-        public ICommand DecreaseChannelCommand { get; }
-
-        /// <summary>周期 +50</summary>
-        public ICommand IncreasePeriodCommand { get; }
-
-        /// <summary>周期 -50</summary>
-        public ICommand DecreasePeriodCommand { get; }
 
         /// <summary>筛选通道 +1</summary>
         public ICommand IncreaseFilterChannelCommand { get; }
@@ -753,24 +743,44 @@ namespace ToolKitHMI.ViewModels
             try
             {
                 var channels = _canManager.GetAvailableChannels();
+
+                // 通道即将被清空时，先重置发送通道为 null，
+                // 避免 ComboBox 的 SelectedValue 不在 ItemsSource 中触发验证红色边框
+                if (channels.Count == 0)
+                    SendChannel = null;
+
                 CanChannels.Clear();
+                SendChannelOptions.Clear();
                 if (channels.Count > 0)
                 {
                     foreach (var ch in channels)
                     {
                         CanChannels.Add(ch);
                     }
+
+                    // 同步填充发送通道下拉选项（去重）
+                    foreach (var chVal in CanChannels.Select(c => c.ChannelValue).Distinct().OrderBy(v => v))
+                        SendChannelOptions.Add(chVal);
+
                     // 自动选中第一条，方便用户直接点连接
                     if (SelectedCanChannel == null && CanChannels.Count > 0)
                     {
                         SelectedCanChannel = CanChannels[0];
                     }
+
+                    // 发送通道若不在有效范围内，自动重置为第一条
+                    if ((!SendChannel.HasValue || !SendChannelOptions.Contains(SendChannel.Value)) && SendChannelOptions.Count > 0)
+                        SendChannel = SendChannelOptions[0];
+
                     LogDebug($"[CAN] 可用通道数: {channels.Count}，首条: {CanChannels[0].ChannelName}");
                 }
                 else
                 {
                     LogDebug("[CAN] 当前无可用通道（TOSUN：尚未读取真实通道映射；其他驱动：硬件未枚举到）");
                 }
+
+                // 发送通道变化后刷新发送按钮可用状态
+                ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
             }
             catch (Exception ex)
             {
@@ -1134,8 +1144,8 @@ namespace ToolKitHMI.ViewModels
         private void NotifyCommandState() =>
             ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
 
-        /// <summary>发送按钮是否可用：总线已开启且 DLC 非 0</summary>
-        private bool CanSend() => IsBusOn && SendDlc != "0";
+        /// <summary>发送按钮是否可用：总线已开启、DLC 非 0、有可用通道</summary>
+        private bool CanSend() => IsBusOn && SendDlc != "0" && SendChannel.HasValue;
         #endregion
 
         #region 命令实现
@@ -1150,7 +1160,7 @@ namespace ToolKitHMI.ViewModels
 
             try
             {
-                var channel = SendChannel;
+                var channel = SendChannel ?? 0;
                 var id = ParseHexId(SendId);
                 var data = ParseHexData(SendData);
                 // 根据 DLC 调整数据长度：不足补 0x00，超出则截取
@@ -1333,42 +1343,6 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>通道 +1</summary>
-        private void IncreaseChannel()
-        {
-            if (SendChannel < 15)
-                SendChannel++;
-        }
-
-        /// <summary>通道 -1</summary>
-        private void DecreaseChannel()
-        {
-            if (SendChannel > 0)
-                SendChannel--;
-        }
-
-        /// <summary>发送周期 +50，上限 1000</summary>
-        private void IncreasePeriod()
-        {
-            if (int.TryParse(SendPeriod, out int period))
-            {
-                period += 50;
-                if (period > 1000) period = 1000;
-                SendPeriod = period.ToString();
-            }
-        }
-
-        /// <summary>发送周期 -50，下限 50</summary>
-        private void DecreasePeriod()
-        {
-            if (int.TryParse(SendPeriod, out int period))
-            {
-                period -= 50;
-                if (period < 50) period = 50;
-                SendPeriod = period.ToString();
-            }
-        }
-
         /// <summary>筛选通道 +1</summary>
         private void IncreaseFilterChannel()
         {
@@ -1395,9 +1369,9 @@ namespace ToolKitHMI.ViewModels
             if (IsPeriodicRunning)
                 StopPeriodic();
 
-            if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < 10)
+            if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < 1)
             {
-                LogWarn("[CAN] 周期过短（<10ms），已重置为 100ms");
+                LogWarn("[CAN] 周期过短（<1ms），已重置为 100ms");
                 periodMs = 100;
                 SendPeriod = "100";
             }
