@@ -1137,8 +1137,8 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        private string _batchProgressText = "0 / 0";
-        /// <summary>批量执行进度文本（如 "15 / 15"），空闲时显示 "0 / 总个数"</summary>
+        private string _batchProgressText = "0 / 0 / 0";
+        /// <summary>批量执行进度文本（如 "0 / 15 / 15"，即失败 / 成功 / 总数）</summary>
         public string BatchProgressText
         {
             get => _batchProgressText;
@@ -1159,6 +1159,30 @@ namespace ToolKitHMI.ViewModels
         {
             get => _batchProgressMaximum;
             set => SetProperty(ref _batchProgressMaximum, value);
+        }
+
+        private int _batchFailedCount;
+        /// <summary>批量执行失败次数（进度文字失败部分，红色显示）</summary>
+        public int BatchFailedCount
+        {
+            get => _batchFailedCount;
+            set => SetProperty(ref _batchFailedCount, value);
+        }
+
+        private int _batchSucceededCount;
+        /// <summary>批量执行成功次数（进度文字成功部分，绿色显示）</summary>
+        public int BatchSucceededCount
+        {
+            get => _batchSucceededCount;
+            set => SetProperty(ref _batchSucceededCount, value);
+        }
+
+        private int _batchTotalCount;
+        /// <summary>批量执行总个数（进度文字总数部分，白色显示）</summary>
+        public int BatchTotalCount
+        {
+            get => _batchTotalCount;
+            set => SetProperty(ref _batchTotalCount, value);
         }
 
         /// <summary>批量按钮显示文字（批量执行 / 停止执行）</summary>
@@ -1700,9 +1724,10 @@ namespace ToolKitHMI.ViewModels
         /// <param name="subFunction">子功能（可为 null）</param>
         /// <param name="didBytes">2 字节 DID（可为 null）</param>
         /// <param name="payload">数据负载（可为 null）</param>
-        private async Task ExecuteSingleUdsRequestAsync(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload)
+        /// <returns>true 表示收到正响应（Success），false 表示 NRC 否定响应 / 校验失败 / 传输失败或协议栈不可用。</returns>
+        private async Task<bool> ExecuteSingleUdsRequestAsync(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload)
         {
-            if (_udsStack == null) return;
+            if (_udsStack == null) return false;
 
             var execResult = await _udsStack.ExecuteAsync(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload);
 
@@ -1712,6 +1737,8 @@ namespace ToolKitHMI.ViewModels
                 await Task.Delay(100);
                 await _udsStack.ExecuteAsync(0x22, null, dataIdentifier: didBytes, dataPayload: null);
             }
+
+            return execResult?.Success == true;
         }
 
         /// <summary>
@@ -1791,7 +1818,10 @@ namespace ToolKitHMI.ViewModels
                 IsBatchSending = true;
                 BatchProgressMaximum = DidPresetOptions.Count;
                 BatchProgressValue = 0;
-                BatchProgressText = $"0 / {DidPresetOptions.Count}";
+                BatchFailedCount = 0;
+                BatchSucceededCount = 0;
+                BatchTotalCount = DidPresetOptions.Count;
+                BatchProgressText = $"0 / 0 / {DidPresetOptions.Count}";
 
                 var presets = DidPresetOptions.ToList(); // 执行前快照，防止执行期间用户切换服务导致列表变更
                 int succeeded = 0;    // ExecuteSingleUdsRequestAsync 未抛异常
@@ -1817,7 +1847,10 @@ namespace ToolKitHMI.ViewModels
                         LogWarn($"[UDS] 批量跳过无效 DID — #{i + 1} '{preset.DidDescription}' DataIdentifier=0");
                         skipped++;
                         BatchProgressValue = succeeded + failed + skipped;
-                        BatchProgressText = BuildBatchProgressText(total, succeeded, failed, skipped);
+                        BatchFailedCount = failed;
+                        BatchSucceededCount = succeeded;
+                        BatchTotalCount = total;
+                        BatchProgressText = BuildBatchProgressText(total, succeeded, failed);
                         continue;
                     }
 
@@ -1839,10 +1872,12 @@ namespace ToolKitHMI.ViewModels
                             : null;
                     }
 
+                    bool ok;
                     try
                     {
-                        await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload);
-                        succeeded++;
+                        // 以返回值（UdsServiceResult.Success）为准判断成功/失败，
+                        // NRC 否定响应不抛异常，而是通过 Success=false 表示。
+                        ok = await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload);
                     }
                     catch (OperationCanceledException)
                     {
@@ -1851,13 +1886,26 @@ namespace ToolKitHMI.ViewModels
                     }
                     catch (Exception ex)
                     {
-                        // 单个 DID 失败不中断流程，记录错误后继续下一个
+                        // 单个 DID 抛出异常不中断流程，记录错误后继续下一个
                         LogError(ex, $"[UDS] 批量执行 #{i + 1} DID=0x{preset.DataIdentifier:X4} 异常，继续下一个");
+                        ok = false;
+                    }
+
+                    if (ok)
+                    {
+                        succeeded++;
+                    }
+                    else
+                    {
+                        // 含 NRC 否定响应 / 校验失败 / 传输失败等业务失败
                         failed++;
                     }
 
                     BatchProgressValue = succeeded + failed + skipped;
-                    BatchProgressText = BuildBatchProgressText(total, succeeded, failed, skipped);
+                    BatchFailedCount = failed;
+                    BatchSucceededCount = succeeded;
+                    BatchTotalCount = total;
+                    BatchProgressText = BuildBatchProgressText(total, succeeded, failed);
 
                     // 请求间短暂延迟，避免总线拥塞
                     if (i < total - 1)
@@ -1897,19 +1945,21 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>重置批量执行进度显示为空闲状态：进度归零，文本显示 "0 / 当前 DID 预设总数"。</summary>
+        /// <summary>重置批量执行进度显示为空闲状态：进度归零，文本显示「失败 0 / 成功 0 / 当前 DID 预设总数」。</summary>
         private void ResetBatchProgressDisplay()
         {
             BatchProgressValue = 0;
             BatchProgressMaximum = Math.Max(1, DidPresetOptions.Count);
-            BatchProgressText = $"0 / {DidPresetOptions.Count}";
+            BatchFailedCount = 0;
+            BatchSucceededCount = 0;
+            BatchTotalCount = DidPresetOptions.Count;
+            BatchProgressText = $"0 / 0 / {DidPresetOptions.Count}";
         }
 
-        /// <summary>构建批量执行进度文本，呈现为「执行个数 / 总个数」（执行个数 = 成功 + 失败 + 跳过）。</summary>
-        private static string BuildBatchProgressText(int total, int succeeded, int failed, int skipped)
+        /// <summary>构建批量执行进度文本，呈现为「失败次数 / 成功次数 / 总个数」。</summary>
+        private static string BuildBatchProgressText(int total, int succeeded, int failed)
         {
-            int executed = succeeded + failed + skipped;
-            return $"{executed} / {total}";
+            return $"{failed} / {succeeded} / {total}";
         }
 
         #endregion

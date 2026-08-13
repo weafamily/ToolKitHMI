@@ -873,8 +873,8 @@ public class UdsToolViewModelTests
 
         await InvokeBatchSendAsync(vm);
 
-        // 批量完成后进度保持为完成状态（3 / 3）
-        vm.BatchProgressText.Should().Be("3 / 3");
+        // 批量完成后进度保持为完成状态（失败 0 / 成功 3 / 总数 3）
+        vm.BatchProgressText.Should().Be("0 / 3 / 3");
     }
 
     [Fact]
@@ -916,6 +916,27 @@ public class UdsToolViewModelTests
         _udsStackMock.Verify(
             s => s.ExecuteAsync(0x22, null, It.IsAny<byte[]?>(), null, It.IsAny<CancellationToken>(), It.IsAny<bool>()),
             Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task BatchSendDids_NrcFailure_CountsAsFailed()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 2, setupExecuteAsync: false);
+
+        // NRC 否定响应：Success=false 但不抛异常（例如 0x2E 写入被 ECU 拒绝）
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(
+                It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = false, Sid = 0x22, NrcCode = 0x31 });
+
+        await InvokeBatchSendAsync(vm);
+
+        // NRC 失败应统计为失败，而非成功
+        vm.BatchFailedCount.Should().Be(2);
+        vm.BatchSucceededCount.Should().Be(0);
+        vm.BatchTotalCount.Should().Be(2);
+        vm.BatchProgressText.Should().Be("2 / 0 / 2");
     }
 
     [Fact]
@@ -1009,7 +1030,7 @@ public class UdsToolViewModelTests
 
         // 取消后状态清理，进度停在中断处（第一个请求已成功执行）
         vm.IsBatchSending.Should().BeFalse();
-        vm.BatchProgressText.Should().Be("1 / 5");
+        vm.BatchProgressText.Should().Be("0 / 1 / 5");
         vm.BatchSendButtonText.Should().Be("批量执行");
     }
 
@@ -1039,7 +1060,7 @@ public class UdsToolViewModelTests
 
         // 取消后状态应清理（已切换到 0x10 服务，DID 预设清空）
         vm.IsBatchSending.Should().BeFalse();
-        vm.BatchProgressText.Should().Be("0 / 0");
+        vm.BatchProgressText.Should().Be("0 / 0 / 0");
     }
 
     #endregion
@@ -1201,32 +1222,32 @@ public class UdsToolViewModelTests
     public async Task BuildBatchProgressText_AllSucceeded_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
-            VmType, "BuildBatchProgressText", 15, 15, 0, 0);
-        result.Should().Be("15 / 15");
+            VmType, "BuildBatchProgressText", 15, 15, 0);
+        result.Should().Be("0 / 15 / 15");
     }
 
     [Fact]
     public async Task BuildBatchProgressText_Mixed_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
-            VmType, "BuildBatchProgressText", 15, 12, 1, 2);
-        result.Should().Be("15 / 15"); // 12 + 1 + 2 = 15
+            VmType, "BuildBatchProgressText", 15, 12, 1);
+        result.Should().Be("1 / 12 / 15");
     }
 
     [Fact]
     public async Task BuildBatchProgressText_AllFailed_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
-            VmType, "BuildBatchProgressText", 5, 0, 5, 0);
-        result.Should().Be("5 / 5");
+            VmType, "BuildBatchProgressText", 5, 0, 5);
+        result.Should().Be("5 / 0 / 5");
     }
 
     [Fact]
-    public async Task BuildBatchProgressText_AllSkipped_ReturnsExpectedFormat()
+    public async Task BuildBatchProgressText_NoneExecuted_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
-            VmType, "BuildBatchProgressText", 3, 0, 0, 3);
-        result.Should().Be("3 / 3");
+            VmType, "BuildBatchProgressText", 3, 0, 0);
+        result.Should().Be("0 / 0 / 3");
     }
 
     #endregion

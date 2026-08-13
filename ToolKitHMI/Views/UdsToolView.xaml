@@ -664,27 +664,49 @@
                         </Grid>
                     </Border>
 
-                    <!-- 批量执行进度条（左栏底部，常显示，文字居中叠加） -->
-                    <Border DockPanel.Dock="Bottom" Margin="14,0,14,10">
+                    <!-- 批量执行进度条（左栏底部，常显示，失败/成功/总数三色文字居中叠加） -->
+                    <Border DockPanel.Dock="Bottom" Margin="14,0,14,4">
                         <Grid>
                             <ProgressBar Minimum="0"
                                          Maximum="{Binding BatchProgressMaximum}"
                                          Value="{Binding BatchProgressValue}"
                                          Style="{StaticResource MaterialProgressBarStyle}" />
-                            <TextBlock Text="{Binding BatchProgressText}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       FontSize="10"
-                                       FontWeight="SemiBold"
-                                       Foreground="White">
-                                <TextBlock.Effect>
-                                    <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
-                                </TextBlock.Effect>
-                            </TextBlock>
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{Binding BatchFailedCount}"
+                                           FontSize="10" FontWeight="SemiBold" Foreground="#FF5252">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text=" / " FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text="{Binding BatchSucceededCount}"
+                                           FontSize="10" FontWeight="SemiBold" Foreground="#00E676">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text=" / " FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text="{Binding BatchTotalCount}"
+                                           FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                            </StackPanel>
                         </Grid>
                     </Border>
 
-                    <StackPanel DockPanel.Dock="Bottom" Margin="14,0,14,12">
+                    <StackPanel DockPanel.Dock="Bottom" Margin="14,0,14,6">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
