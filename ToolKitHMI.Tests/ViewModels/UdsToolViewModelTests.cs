@@ -291,6 +291,8 @@ public class UdsToolViewModelTests
             _configServiceMock.SetupGet(c => c.ConfigFileExists).Returns(false);
             _configServiceMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
                 .Returns(new List<UdsParameterPresetJson>());
+            _configServiceMock.Setup(c => c.GetCmdPresets())
+                .Returns(new List<string>());
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);

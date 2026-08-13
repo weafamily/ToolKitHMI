@@ -16,5 +16,6 @@ namespace ToolKitHMI.Services.Uds
         Task<bool> SaveConfigAsync(string? filePath = null);
         void ApplyDefaultTemplate();
         List<UdsParameterPresetJson> GetPresetsForService(byte sid);
+        List<string> GetCmdPresets();
     }
 }

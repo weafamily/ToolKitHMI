@@ -713,11 +713,11 @@
                                     </Style>
                                 </Button.Style>
                             </Button>
-                            <!-- 命令执行按钮（列1，预留，后续开发新功能） -->
+                            <!-- 命令执行按钮（列1，执行当前选中的命令序列） -->
                             <Button Grid.Row="2" Grid.Column="1"
                                     Content="命令执行"
                                     Style="{StaticResource UdsCommandExecuteButtonStyle}"
-                                    IsEnabled="False"
+                                    Command="{Binding ExecuteCmdCommand}"
                                     HorizontalAlignment="Stretch"
                                     Margin="4,4,0,0" />
                         </Grid>
@@ -793,6 +793,20 @@
                                       Text="{Binding DidDisplayText, Mode=OneWay}"
                                       IsDropDownOpen="{Binding IsDidDropDownOpen, Mode=TwoWay}"
                                       Style="{StaticResource MaterialDidComboBoxStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="$Cmd ({0})">
+                                        <Binding Path="CmdCommandOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding CmdCommandOptions}"
+                                      SelectedItem="{Binding SelectedCmdCommand}"
+                                      DisplayMemberPath="DisplayName"
+                                      Style="{StaticResource MaterialComboBoxStyle}" />
                         </StackPanel>
 
                         <Grid Margin="0,0,0,12">

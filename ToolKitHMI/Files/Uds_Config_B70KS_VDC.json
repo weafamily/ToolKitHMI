@@ -258,6 +258,9 @@
       }
     ]
   },
+  "CmdPresets": [
+    "$Cmd:1003,2701,解锁安全等级Level1"
+  ],
   "Version": "1.0",
   "LastModified": "2026-08-06 15:07:43",
   "Description": "UDS 诊断服务默认配置"

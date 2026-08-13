@@ -76,6 +76,7 @@ namespace ToolKitHMI.Services.Uds
                 config.Connection ??= new UdsConnectionConfig();
                 config.Services ??= new List<UdsServiceConfig>();
                 config.ParameterPreset ??= new UdsParameterPresetConfig();
+                config.CmdPresets ??= new List<string>();
 
                 _config = config;
                 _configFilePath = filePath;  // 后续 SaveConfigAsync 保存到新路径
@@ -125,6 +126,16 @@ namespace ToolKitHMI.Services.Uds
 
             // M-9 修复：使用 Lazy 线程安全访问模板缓存
             return _templateCache.Value.ParameterPreset.GetForService(sid);
+        }
+
+        /// <summary>获取命令序列预设列表（当前配置为空时回退到模板默认值）。</summary>
+        public List<string> GetCmdPresets()
+        {
+            if (_config.CmdPresets != null && _config.CmdPresets.Count > 0)
+                return _config.CmdPresets;
+
+            // 未加载配置前使用模板默认命令序列
+            return _templateCache.Value.CmdPresets;
         }
 
         /// <summary>构建完整默认模板配置（不影响当前工作配置）。</summary>
@@ -223,6 +234,10 @@ namespace ToolKitHMI.Services.Uds
                             DefaultValue = "00 00 00 00 00 00 00 00"
                         }
                     }
+                },
+                CmdPresets = new List<string>
+                {
+                    "$Cmd:1003,2701,解锁安全等级Level1"
                 }
             };
         }

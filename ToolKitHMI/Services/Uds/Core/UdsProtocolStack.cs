@@ -667,17 +667,20 @@ namespace ToolKitHMI.Services.Uds.Core
                     result.NrcCode = responseData[2];
 
                 _sessionState.Touch();
+                OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
                 return result;
             }
             catch (Exception ex)
             {
-                return new UdsServiceResult
+                var result = new UdsServiceResult
                 {
                     Success = false, Sid = expectedSid,
                     RequestData = requestData,
                     TransportError = ex.Message,
                     ElapsedMs = sw.ElapsedMilliseconds
                 };
+                OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
+                return result;
             }
             finally
             {

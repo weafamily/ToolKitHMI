@@ -108,6 +108,9 @@ namespace ToolKitHMI.ViewModels
             // 初始化 CAN 状态（必须在命令初始化之后，避免 RaiseCanExecuteChanged 空引用）
             RefreshCanStatus();
 
+            // 未加载配置前也填充默认模板中的命令序列选项
+            PopulateCmdCommandOptions();
+
             LogDebug($"[{nameof(UdsToolViewModel)}] 构造函数");
         }
 
@@ -142,6 +145,15 @@ namespace ToolKitHMI.ViewModels
                 .ObservesProperty(() => IsBatchSending)
                 .ObservesProperty(() => IsCanConnected)
                 .ObservesProperty(() => SelectedService);
+
+            ExecuteCmdCommand = new DelegateCommand(
+                async () => await ExecuteCmdCommandAsync(),
+                () => !IsSending && !IsBatchSending && IsCanConnected
+                      && SelectedCmdCommand != null && _udsStack != null && _udsStack.IsOpen)
+                .ObservesProperty(() => IsSending)
+                .ObservesProperty(() => IsBatchSending)
+                .ObservesProperty(() => IsCanConnected)
+                .ObservesProperty(() => SelectedCmdCommand);
         }
 
         /// <summary>
@@ -456,6 +468,18 @@ namespace ToolKitHMI.ViewModels
             }
         }
         public ObservableCollection<UdsDidDefinition> DidPresetOptions { get; } = new();
+
+        /// <summary>
+        /// 命令序列预设下拉选项（来自配置文件 CmdPresets，格式 $Cmd:...）。
+        /// </summary>
+        public ObservableCollection<UdsCmdPreset> CmdCommandOptions { get; } = new();
+
+        private UdsCmdPreset? _selectedCmdCommand;
+        public UdsCmdPreset? SelectedCmdCommand
+        {
+            get => _selectedCmdCommand;
+            set => SetProperty(ref _selectedCmdCommand, value);
+        }
 
         /// <summary>
         /// 防止 SelectedDidPreset ↔ CustomDid 相互通知导致的无限递归/双清 DataPayload。
@@ -1106,6 +1130,7 @@ namespace ToolKitHMI.ViewModels
         public ICommand ClearLogCommand { get; private set; } = default!;
         public ICommand CommitCustomDidCommand { get; private set; } = default!;
         public ICommand BatchSendDidsCommand { get; private set; } = default!;
+        public ICommand ExecuteCmdCommand { get; private set; } = default!;
 
         /// <summary>发送中标志，用于防止 SendUdsCommand 重入</summary>
         private bool _isSending;
@@ -1767,6 +1792,108 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
+        /// 执行当前选中的命令序列（$Cmd: 预设）。逐条使用原始请求通道发送，
+        /// 每条命令的 expectedSid 取命令首字节，由协议栈自动发布诊断事件记录到日志。
+        /// </summary>
+        private async Task ExecuteCmdCommandAsync()
+        {
+            if (!await _sendLock.WaitAsync(0)) { return; }
+            try
+            {
+                if (_udsStack == null)
+                {
+                    LogWarn("[UDS] 协议栈未初始化，无法执行命令序列");
+                    return;
+                }
+                if (!_udsStack.IsOpen)
+                {
+                    LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
+                    return;
+                }
+
+                var preset = SelectedCmdCommand;
+                if (preset == null || preset.Commands.Count == 0)
+                {
+                    LogWarn("[UDS] 未选择命令序列或命令序列为空");
+                    return;
+                }
+
+                LogInfo($"[UDS] 开始执行命令序列: {preset.DisplayName}（共 {preset.Commands.Count} 条）");
+
+                IsSending = true;
+                foreach (var cmd in preset.Commands)
+                {
+                    if (cmd.Length == 0) continue;
+
+                    // 会话控制 (0x10)：走 ChangeSessionAsync 更新会话状态机，
+                    // 避免后续安全访问等服务的 Phase 2 因状态未同步而重复切换会话。
+                    if (cmd[0] == 0x10 && cmd.Length >= 2)
+                    {
+                        await _udsStack.ChangeSessionAsync((SessionType)cmd[1]);
+                        continue;
+                    }
+
+                    // ECU 复位 (0x11)：走 ExecuteAsync 更新状态机（复位后回 Default + 未解锁），
+                    // 并自动等待 P3 服务器恢复时间，避免与后续命令状态不同步。
+                    if (cmd[0] == 0x11 && cmd.Length >= 2)
+                    {
+                        await _udsStack.ExecuteAsync(0x11, subFunction: cmd[1]);
+                        continue;
+                    }
+
+                    // 安全访问 (0x27)：走完整流程（请求种子 → 计算密钥 → 发送密钥），
+                    // 例如 2701 会自动续发 2702 发送密钥，而非仅发送一条原始请求。
+                    if (cmd[0] == 0x27 && cmd.Length >= 2)
+                    {
+                        var level = (SecurityAccessLevelType)cmd[1];
+                        await _udsStack.RequestSecurityAccessAsync(level, SelectedSecurityAlgorithm);
+                        continue;
+                    }
+
+                    // 其余服务：首字节即 SID，正响应 SID = SID | 0x40
+                    await _udsStack.ExecuteRawAsync(cmd, cmd[0]);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "[UDS] 执行命令序列异常");
+                DiagnosticLog.Add(new UdsLogEntry
+                {
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                    Direction = "ERR",
+                    Service = "CmdSequence",
+                    RequestData = "",
+                    StatusDetail = ex.Message,
+                    Status = UdsResponseStatus.Exception,
+                    IsPositive = false
+                });
+            }
+            finally
+            {
+                IsSending = false;
+                _sendLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// 从当前配置的 CmdPresets 解析并填充命令序列下拉选项。
+        /// </summary>
+        private void PopulateCmdCommandOptions()
+        {
+            CmdCommandOptions.Clear();
+            SelectedCmdCommand = null;
+
+            foreach (var raw in _configService.GetCmdPresets())
+            {
+                var preset = UdsCmdPreset.TryParse(raw);
+                if (preset != null)
+                    CmdCommandOptions.Add(preset);
+            }
+
+            SelectedCmdCommand = CmdCommandOptions.FirstOrDefault();
+        }
+
+        /// <summary>
         /// <summary>
         /// 异步处理 CheckBox TwoWay 绑定触发的 TesterPresent 启停。
         /// 用户点击开关 → WPF 自动写入 IsTesterPresentRunning → setter 调用此方法。
@@ -2068,7 +2195,10 @@ namespace ToolKitHMI.ViewModels
                 // ② ③ 恢复服务状态（SelectedService / SubFunction / DID / DataPayload）
                 RestoreServiceStateFromConfig();
 
-                // ④ 日志输出（文件日志）
+                // ④ 恢复命令序列下拉选项（CmdPresets → CmdCommandOptions）
+                PopulateCmdCommandOptions();
+
+                // ⑤ 日志输出（文件日志）
                 LogInfo($"[UDS] 配置文件加载成功 — 文件={filePath} TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId} 算法={SelectedSecurityAlgorithm} 服务=0x{_selectedService?.Sid:X2}");
             }
             catch (Exception ex)

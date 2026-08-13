@@ -163,6 +163,13 @@
           "DataIdentifier": "0xB002",
           "DidDescription": "YTM32 AppVersion"
         }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF305",
+          "DidDescription": "Function Safely"
+        }
       }
     ],
     "0x2E": [
@@ -197,6 +204,14 @@
           "DidDescription": "ECUSerialNumberDataIdentifier"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF305",
+          "DidDescription": "Function Safely"
+        },
+        "DefaultValue": "AA AA AA"
       }
     ],
     "0x2F": [
@@ -268,6 +283,9 @@
       }
     ]
   },
+  "CmdPresets": [
+    "$Cmd:1003,2701,解锁安全等级Level1"
+  ],
   "Version": "1.0",
   "LastModified": "2026-07-30 11:09:49",
   "Description": "UDS 诊断服务默认配置"
