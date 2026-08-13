@@ -14,6 +14,7 @@ using ToolKitHMI.Services.Can.Common;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Interfaces;
+using ToolKitHMI.Services.Uds.Presentation;
 using ToolKitHMI.Tests.TestInfrastructure;
 using ToolKitHMI.ViewModels;
 using Xunit;
@@ -36,6 +37,8 @@ public class UdsToolViewModelTests
     private readonly Mock<ICanServiceManager> _canManagerMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsProtocolStack> _udsStackMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
+
+    private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
 
     #region 纯函数测试(直接调用 UdsMessageFormatter,无需反射)
 
@@ -290,7 +293,7 @@ public class UdsToolViewModelTests
                 .Returns(new List<UdsParameterPresetJson>());
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-                _udsStackMock.Object, _configServiceMock.Object);
+                _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
         });
 
     #region 构造函数
@@ -299,7 +302,7 @@ public class UdsToolViewModelTests
     public void Constructor_NullLog_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(null!, _canManagerMock.Object,
-            _udsStackMock.Object, _configServiceMock.Object);
+            _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("log");
     }
@@ -308,7 +311,7 @@ public class UdsToolViewModelTests
     public void Constructor_NullCanManager_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(_logMock.Object, null!,
-            _udsStackMock.Object, _configServiceMock.Object);
+            _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("canManager");
     }
@@ -317,7 +320,7 @@ public class UdsToolViewModelTests
     public void Constructor_NullUdsStack_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-            null!, _configServiceMock.Object);
+            null!, _configServiceMock.Object, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("udsStack");
     }
@@ -326,7 +329,7 @@ public class UdsToolViewModelTests
     public void Constructor_NullConfigService_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-            _udsStackMock.Object, null!);
+            _udsStackMock.Object, null!, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("configService");
     }

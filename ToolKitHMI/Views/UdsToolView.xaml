@@ -940,13 +940,10 @@
                                                 HorizontalAlignment="Left">
                                             <Border.Style>
                                                 <Style TargetType="Border">
-                                                    <Setter Property="Background" Value="#FFF3E0" />
+                                                    <Setter Property="Background" Value="#FDE8E8" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsPositive}" Value="True">
                                                             <Setter Property="Background" Value="#D6EDD8" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding Status}" Value="Negative">
-                                                            <Setter Property="Background" Value="#FDE8E8" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
@@ -955,13 +952,10 @@
                                                        TextWrapping="Wrap" TextTrimming="None">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="#F57C00" />
+                                                        <Setter Property="Foreground" Value="{StaticResource UdsRed}" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsPositive}" Value="True">
                                                                 <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding Status}" Value="Negative">
-                                                                <Setter Property="Foreground" Value="{StaticResource UdsRed}" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>

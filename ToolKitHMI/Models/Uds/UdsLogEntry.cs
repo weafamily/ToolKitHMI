@@ -97,24 +97,7 @@ namespace ToolKitHMI.Models.Uds
             }
         }
 
-        /// <summary>UI 显示用的状态文本 (枚举中文 + NRC/详情)</summary>
-        public string StatusDisplay
-        {
-            get
-            {
-                switch (Status)
-                {
-                    case UdsResponseStatus.Positive: return "Positive";
-                    case UdsResponseStatus.Negative: return NrcCode.HasValue ? $"NRC=0x{NrcCode.Value:X2}" : "Negative";
-                    case UdsResponseStatus.Timeout: return "Timeout";
-                    case UdsResponseStatus.Validation: return string.IsNullOrEmpty(StatusDetail) ? "Validation" : StatusDetail;
-                    case UdsResponseStatus.Fail: return "Fail";
-                    case UdsResponseStatus.Error: return "Error";
-                    case UdsResponseStatus.Exception: return "Exception";
-                    case UdsResponseStatus.CanNotConnected: return "CAN Not Connected";
-                    default: return Status.ToString();
-                }
-            }
-        }
+        /// <summary>状态列显示文本（二态：正响应 Positive，其余一律 Negative）。</summary>
+        public string StatusDisplay => IsPositive ? "Positive" : "Negative";
     }
 }

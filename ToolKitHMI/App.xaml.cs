@@ -22,6 +22,7 @@ using ToolKitHMI.Services.Uds.Adapter;
 using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Factory;
 using ToolKitHMI.Services.Uds.Interfaces;
+using ToolKitHMI.Services.Uds.Presentation;
 using ToolKitHMI.Services.Uds.Security;
 using ToolKitHMI.Services.Excel;
 using ToolKitHMI.ViewModels;
@@ -287,6 +288,11 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<ISecurityAlgorithmFactory, SecurityAlgorithmFactory>();
             containerRegistry.RegisterSingleton<SecurityAlgorithmManager>();
             containerRegistry.RegisterSingleton<IUdsProtocolStack, UdsProtocolStack>();
+
+            // UDS 日志状态错误信息呈现注册表（状态列收敛为二态，错误详情下沉详情面板）
+            // 内置策略在 UdsErrorPresenterRegistry 无参构造中注册，避免 Unity 集合注入失效
+            containerRegistry.RegisterSingleton<UdsErrorPresenterRegistry>();
+
             containerRegistry.RegisterSingleton<IUdsConfigService>(sp =>
             {
                 var log = sp.Resolve<ILogService>();

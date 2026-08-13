@@ -21,6 +21,7 @@ using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Interfaces;
+using ToolKitHMI.Services.Uds.Presentation;
 using ToolKitHMI.Services.Uds.Services;
 
 namespace ToolKitHMI.ViewModels
@@ -37,6 +38,7 @@ namespace ToolKitHMI.ViewModels
         private readonly ICanServiceManager _canManager;
         private readonly IUdsConfigService _configService;
         private readonly IUdsProtocolStack _udsStack;
+        private readonly UdsErrorPresenterRegistry _errorPresenterRegistry;
 
         [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -65,12 +67,14 @@ namespace ToolKitHMI.ViewModels
         #region 构造函数
 
         public UdsToolViewModel(ILogService log, ICanServiceManager canManager,
-            IUdsProtocolStack udsStack, IUdsConfigService configService)
+            IUdsProtocolStack udsStack, IUdsConfigService configService,
+            UdsErrorPresenterRegistry errorPresenterRegistry)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _udsStack = udsStack ?? throw new ArgumentNullException(nameof(udsStack));
             _configService = configService ?? throw new ArgumentNullException(nameof(configService));
+            _errorPresenterRegistry = errorPresenterRegistry ?? throw new ArgumentNullException(nameof(errorPresenterRegistry));
 
             // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
             _canManager.AttachObserver(this);
@@ -178,7 +182,8 @@ namespace ToolKitHMI.ViewModels
                     Timestamp = error.Timestamp.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
                     Service = "Stack Error",
-                    RequestData = error.Message,
+                    RequestData = "",
+                    StatusDetail = error.Message,
                     Status = UdsResponseStatus.Error,
                     IsPositive = false
                 }));
@@ -836,11 +841,10 @@ namespace ToolKitHMI.ViewModels
             LogDetailItems.Add(new LogDetailItem { Label = "方向", Value = _selectedLogEntry.Direction });
             LogDetailItems.Add(new LogDetailItem { Label = "服务", Value = _selectedLogEntry.Service });
             LogDetailItems.Add(new LogDetailItem { Label = "状态", Value = _selectedLogEntry.StatusDisplay });
-            if (_selectedLogEntry.NrcCode.HasValue)
-            {
-                byte nrc = _selectedLogEntry.NrcCode.Value;
-                LogDetailItems.Add(new LogDetailItem { Label = "NRC", Value = $"{UdsResponse.GetNrcDescriptionStatic(nrc)}" });
-            }
+
+            var errorMessage = _errorPresenterRegistry.BuildErrorMessage(_selectedLogEntry);
+            if (!string.IsNullOrEmpty(errorMessage))
+                LogDetailItems.Add(new LogDetailItem { Label = "错误信息", Value = errorMessage });
             var dtcStatusMaskInfo = BuildDtcStatusMaskInfo(_selectedLogEntry);
             if (!string.IsNullOrEmpty(dtcStatusMaskInfo))
                 LogDetailItems.Add(new LogDetailItem { Label = "StatusMask", Value = dtcStatusMaskInfo });
@@ -1607,7 +1611,8 @@ namespace ToolKitHMI.ViewModels
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
                     Service = $"0x{_selectedService?.Sid ?? 0:X2}",
-                    RequestData = ex.Message,
+                    RequestData = "",
+                    StatusDetail = ex.Message,
                     Status = UdsResponseStatus.Exception,
                     IsPositive = false
                 });
