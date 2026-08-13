@@ -30,7 +30,7 @@ namespace ToolKitHMI.Tests.Services
             var handler = new SessionControlHandler();
             var ctx = new UdsServiceContext { Sid = 0x10, SubFunctionId = 0x01 };
 
-            var result = handler.ParseResponse(null, ctx);
+            var result = handler.ParseResponse(null!, ctx);
 
             result.Success.Should().BeFalse();
             result.NrcCode.Should().BeNull();

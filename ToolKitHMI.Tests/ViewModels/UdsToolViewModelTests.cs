@@ -1231,7 +1231,7 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task BuildBatchProgressText_AllSucceeded_ReturnsExpectedFormat()
+    public void BuildBatchProgressText_AllSucceeded_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 15, 15, 0);
@@ -1239,7 +1239,7 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task BuildBatchProgressText_Mixed_ReturnsExpectedFormat()
+    public void BuildBatchProgressText_Mixed_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 15, 12, 1);
@@ -1247,7 +1247,7 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task BuildBatchProgressText_AllFailed_ReturnsExpectedFormat()
+    public void BuildBatchProgressText_AllFailed_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 5, 0, 5);
@@ -1255,7 +1255,7 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task BuildBatchProgressText_NoneExecuted_ReturnsExpectedFormat()
+    public void BuildBatchProgressText_NoneExecuted_ReturnsExpectedFormat()
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 3, 0, 0);

@@ -844,7 +844,7 @@ namespace ToolKitHMI.ViewModels
 
             var errorMessage = _errorPresenterRegistry.BuildErrorMessage(_selectedLogEntry);
             if (!string.IsNullOrEmpty(errorMessage))
-                LogDetailItems.Add(new LogDetailItem { Label = "错误信息", Value = errorMessage });
+                LogDetailItems.Add(new LogDetailItem { Label = "错误", Value = errorMessage });
             var dtcStatusMaskInfo = BuildDtcStatusMaskInfo(_selectedLogEntry);
             if (!string.IsNullOrEmpty(dtcStatusMaskInfo))
                 LogDetailItems.Add(new LogDetailItem { Label = "StatusMask", Value = dtcStatusMaskInfo });
@@ -1889,12 +1889,19 @@ namespace ToolKitHMI.ViewModels
                     var didBytes = new[] { (byte)(preset.DataIdentifier >> 8), (byte)(preset.DataIdentifier & 0xFF) };
 
                     // 构建数据负载（写入类服务使用 DefaultValue，读取类为 null）
+                    // 0x2F 仅子功能 0x03(短期调整) 需要控制状态数据；0x31 仅子功能 0x01(启动例程) 需要选项记录。
+                    // 其余子功能（如 0x2F 归还控制权 0x00）不附加数据负载，保持净荷仅 SID+DID+子功能。
                     byte[]? payload = null;
-                    if (sid is 0x2E or 0x2F or 0x31)
+                    bool shouldApplyDefaultValue = sid switch
                     {
-                        payload = !string.IsNullOrEmpty(preset.DefaultValue)
-                            ? ParseDataPayloadToBytes(preset.DefaultValue)
-                            : null;
+                        0x2E => true,
+                        0x2F => subFunction == (byte)InputOutputControlType.ShortTermAdjustment,
+                        0x31 => subFunction == (byte)RoutineControlType.StartRoutine,
+                        _ => false
+                    };
+                    if (shouldApplyDefaultValue && !string.IsNullOrEmpty(preset.DefaultValue))
+                    {
+                        payload = ParseDataPayloadToBytes(preset.DefaultValue);
                     }
 
                     bool ok;

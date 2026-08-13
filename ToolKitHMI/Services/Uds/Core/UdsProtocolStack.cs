@@ -147,7 +147,7 @@ namespace ToolKitHMI.Services.Uds.Core
             return await OpenAsync(channelIndex, config, ct);
         }
 
-        public async Task<bool> OpenAsync(int channelIndex, UdsConnectionConfig config, CancellationToken ct = default)
+        public Task<bool> OpenAsync(int channelIndex, UdsConnectionConfig config, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
@@ -178,12 +178,12 @@ namespace ToolKitHMI.Services.Uds.Core
                 SessionChanged?.Invoke(this, SessionInfo);
                 Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}" +
                                  (config.FdFrame ? $" FD BRS={config.FdBrs}" : ""));
-                return true;
+                return Task.FromResult(true);
             }
             catch (Exception ex)
             {
                 OnStackError("协议栈打开失败", ex);
-                return false;
+                return Task.FromResult(false);
             }
         }
 

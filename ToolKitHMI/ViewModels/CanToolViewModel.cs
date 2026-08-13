@@ -1353,12 +1353,12 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        private async Task StartPeriodicAsync()
+        private Task StartPeriodicAsync()
         {
             if (!IsBusOn)
             {
                 LogWarn("[CAN] 总线未开启，无法启动周期发送");
-                return;
+                return Task.CompletedTask;
             }
 
             // 若已有周期在运行则先停止，避免重复启动
@@ -1380,6 +1380,7 @@ namespace ToolKitHMI.ViewModels
             _periodicTask = RunPeriodicAsync(_periodicCts.Token);
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             LogInfo($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
+            return Task.CompletedTask;
         }
 
         private async Task RunPeriodicAsync(CancellationToken ct)

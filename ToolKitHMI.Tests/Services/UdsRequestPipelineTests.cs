@@ -10,10 +10,10 @@ namespace ToolKitHMI.Tests.Services
     /// <summary>
     /// 请求预处理管道测试 — 覆盖参数校验、定时校验、会话校验。
     ///
-    /// 安全访问校验（原 <see cref="SecurityCheckHandler"/>）已移除：
+    /// 安全访问校验（原 SecurityCheckHandler）已移除：
     ///   0x2E(写DID)/0x2F(IO控制)/0x31(例程控制) 在未解锁安全等级时不再由本地拦截，
     ///   而是实际发送到 ECU，由 ECU 返回 NRC 0x33 (securityAccessDenied) 否定响应。
-    ///   协议栈层 <see cref="UdsProtocolStack.ExecuteAsync"/> 会将该否定响应记录为 Negative，
+    ///   协议栈层 UdsProtocolStack.ExecuteAsync 会将该否定响应记录为 Negative，
     ///   并携带正确的请求数据到诊断日志请求列。
     ///
     /// 注意: UdsSessionStateMachine 内部有后台 Timer，测试必须 Dispose。
@@ -23,7 +23,11 @@ namespace ToolKitHMI.Tests.Services
         private readonly UdsSessionStateMachine _sm = new();
         private readonly UdsRequestPipeline _pipeline = new();
 
-        public void Dispose() => _sm.Dispose();
+        public void Dispose()
+        {
+            _sm.Dispose();
+            GC.SuppressFinalize(this);
+        }
 
         private static UdsServiceContext CreateContext(byte sid) => new() { Sid = sid };
 
