@@ -873,8 +873,8 @@ public class UdsToolViewModelTests
 
         await InvokeBatchSendAsync(vm);
 
-        // 批量完成后进度应清空
-        vm.BatchProgressText.Should().BeEmpty();
+        // 批量完成后进度恢复就绪
+        vm.BatchProgressText.Should().Be("就绪");
     }
 
     [Fact]
@@ -1009,7 +1009,7 @@ public class UdsToolViewModelTests
 
         // 取消后状态应清理
         vm.IsBatchSending.Should().BeFalse();
-        vm.BatchProgressText.Should().BeEmpty();
+        vm.BatchProgressText.Should().Be("就绪");
         vm.BatchSendButtonText.Should().Be("批量执行");
     }
 
@@ -1039,7 +1039,7 @@ public class UdsToolViewModelTests
 
         // 取消后状态应清理
         vm.IsBatchSending.Should().BeFalse();
-        vm.BatchProgressText.Should().BeEmpty();
+        vm.BatchProgressText.Should().Be("就绪");
     }
 
     #endregion

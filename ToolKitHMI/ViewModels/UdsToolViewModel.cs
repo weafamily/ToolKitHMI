@@ -1137,8 +1137,8 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        private string _batchProgressText = string.Empty;
-        /// <summary>批量执行进度文本（如 "√12 ✗1 ⊘2 / 15"），为空时隐藏进度显示</summary>
+        private string _batchProgressText = "就绪";
+        /// <summary>批量执行进度文本（如 "√12 ✗1 ⊘2 / 15"），空闲时显示 "就绪"</summary>
         public string BatchProgressText
         {
             get => _batchProgressText;
@@ -1857,7 +1857,7 @@ namespace ToolKitHMI.ViewModels
             {
                 // 无论正常结束、用户取消还是异常崩溃，统一清理状态
                 IsBatchSending = false;
-                BatchProgressText = string.Empty;
+                BatchProgressText = "就绪";
                 _batchCts?.Dispose();
                 _batchCts = null;
                 _sendLock.Release();

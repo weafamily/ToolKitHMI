@@ -687,41 +687,41 @@
                                     Style="{StaticResource UdsSendDiagnosticButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Margin="4,4,0,0" />
-                            <!-- 批量执行/停止按钮 + 进度文本 -->
-                            <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,6,0,0">
-                                <Button Command="{Binding BatchSendDidsCommand}"
-                                        Padding="16,6"
-                                        Content="{Binding BatchSendButtonText}">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource UdsBatchSendButtonStyle}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsBatchSending}" Value="True">
-                                                    <Setter Property="Background" Value="#FFEBEE" />
-                                                    <Setter Property="Foreground" Value="#C62828" />
-                                                    <Setter Property="BorderBrush" Value="#E57373" />
-                                                    <Setter Property="BorderThickness" Value="1.5" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                                <Border Background="{StaticResource UdsSectionBg}"
-                                        CornerRadius="4"
-                                        Padding="10,4"
-                                        Margin="8,0,0,0"
-                                        Visibility="{Binding IsBatchSending, Converter={StaticResource BoolToVisibility}}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#x23F3; " FontSize="13" VerticalAlignment="Center"
-                                                   Visibility="{Binding IsBatchSending, Converter={StaticResource BoolToVisibility}}" />
-                                        <TextBlock Text="{Binding BatchProgressText}"
-                                                   Style="{StaticResource UdsLabelStyle}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{StaticResource UdsAccent}"
-                                                   VerticalAlignment="Center"
-                                                   Visibility="{Binding IsBatchSending, Converter={StaticResource BoolToVisibility}}" />
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
+                            <!-- 批量执行/停止按钮（列0，对齐加载配置/保存配置） -->
+                            <Button Grid.Row="2" Grid.Column="0"
+                                    Command="{Binding BatchSendDidsCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="0,4,0,0"
+                                    Padding="16,6"
+                                    Content="{Binding BatchSendButtonText}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource UdsBatchSendButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBatchSending}" Value="True">
+                                                <Setter Property="Background" Value="#FFEBEE" />
+                                                <Setter Property="Foreground" Value="#C62828" />
+                                                <Setter Property="BorderBrush" Value="#E57373" />
+                                                <Setter Property="BorderThickness" Value="1.5" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <!-- 执行进度（列1，对齐清空日志/发送诊断，常显示） -->
+                            <Border Grid.Row="2" Grid.Column="1"
+                                    Background="{StaticResource UdsSectionBg}"
+                                    CornerRadius="4"
+                                    Padding="10,4"
+                                    Margin="4,4,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#x23F3; " FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding BatchProgressText}"
+                                               Style="{StaticResource UdsLabelStyle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource UdsAccent}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
                         </Grid>
                     </StackPanel>
 
