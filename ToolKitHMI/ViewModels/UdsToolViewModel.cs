@@ -119,6 +119,24 @@ namespace ToolKitHMI.ViewModels
             SaveConfigCommand = new DelegateCommand(() => SaveConfiguration());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
+            BatchSendDidsCommand = new DelegateCommand(
+                async () =>
+                {
+                    // 批量执行中再次点击 → 取消当前批量任务
+                    if (IsBatchSending)
+                    {
+                        CancelBatchIfRunning();
+                        return;
+                    }
+                    await BatchSendDidsAsync();
+                },
+                () => !IsSending && IsCanConnected && _selectedService != null
+                      && _selectedService.NeedsDataIdentifier && DidPresetOptions.Count > 0
+                      && _udsStack != null && _udsStack.IsOpen)
+                .ObservesProperty(() => IsSending)
+                .ObservesProperty(() => IsBatchSending)
+                .ObservesProperty(() => IsCanConnected)
+                .ObservesProperty(() => SelectedService);
         }
 
         /// <summary>
@@ -229,6 +247,7 @@ namespace ToolKitHMI.ViewModels
                 }
                 else
                 {
+                    CancelBatchIfRunning(); // CAN 断开时取消批量任务
                     if (_udsStack.IsOpen)
                     {
                         await _udsStack.CloseAsync();
@@ -1081,6 +1100,7 @@ namespace ToolKitHMI.ViewModels
         public ICommand SaveConfigCommand { get; private set; } = default!;
         public ICommand ClearLogCommand { get; private set; } = default!;
         public ICommand CommitCustomDidCommand { get; private set; } = default!;
+        public ICommand BatchSendDidsCommand { get; private set; } = default!;
 
         /// <summary>发送中标志，用于防止 SendUdsCommand 重入</summary>
         private bool _isSending;
@@ -1099,6 +1119,35 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        /// <summary>批量执行标志，为 true 时遍历所有 DID 预设自动发送请求</summary>
+        private bool _isBatchSending;
+        public bool IsBatchSending
+        {
+            get => _isBatchSending;
+            set
+            {
+                if (SetProperty(ref _isBatchSending, value))
+                {
+                    RaisePropertyChanged(nameof(BatchSendButtonText));
+                    if (BatchSendDidsCommand != null)
+                        ((DelegateCommand)BatchSendDidsCommand).RaiseCanExecuteChanged();
+                    if (SendUdsCommand != null)
+                        ((DelegateCommand)SendUdsCommand).RaiseCanExecuteChanged();
+                }
+            }
+        }
+
+        private string _batchProgressText = string.Empty;
+        /// <summary>批量执行进度文本（如 "√12 ✗1 ⊘2 / 15"），为空时隐藏进度显示</summary>
+        public string BatchProgressText
+        {
+            get => _batchProgressText;
+            set => SetProperty(ref _batchProgressText, value);
+        }
+
+        /// <summary>批量按钮显示文字（批量执行 / 停止执行）</summary>
+        public string BatchSendButtonText => IsBatchSending ? "停止执行" : "批量执行";
+
         #endregion
 
         #region 服务切换逻辑
@@ -1106,6 +1155,9 @@ namespace ToolKitHMI.ViewModels
         private void OnServiceChanged()
         {
             if (_selectedService == null) return;
+
+            // 服务切换时取消正在执行的批量任务
+            CancelBatchIfRunning();
 
             // S3 修复：服务切换期间设置标志，阻止 OnSubFunctionChanged 和 CustomDid setter
             // 的 DataPayload 清空副作用，由本方法末尾统一清空一次，避免 3 次冗余清空
@@ -1485,6 +1537,7 @@ namespace ToolKitHMI.ViewModels
         /// 修复 P0：完整传递诊断请求参数（DID、数据负载、功能寻址）。
         /// </summary>
         private readonly SemaphoreSlim _sendLock = new(1, 1);
+        private CancellationTokenSource? _batchCts;
         
         private async Task SendUdsRequestAsync()
         {
@@ -1523,7 +1576,8 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// 发送诊断请求核心逻辑（由 SendUdsRequestAsync 包装防重入后调用）
+        /// 发送诊断请求核心逻辑（由 SendUdsRequestAsync 包装防重入后调用）。
+        /// 从 UI 属性中提取参数后委托给 <see cref="ExecuteSingleUdsRequestAsync"/>。
         /// </summary>
         private async Task SendUdsRequestCoreAsync()
         {
@@ -1577,55 +1631,68 @@ namespace ToolKitHMI.ViewModels
             byte[]? payload = null;
             if (!string.IsNullOrWhiteSpace(DataPayload))
             {
-                var hexParts = DataPayload.Split(new[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-                payload = new byte[hexParts.Length];
-                var invalidTokens = new System.Collections.Generic.List<string>();
-                for (int i = 0; i < hexParts.Length; i++)
-                {
-                    if (byte.TryParse(hexParts[i], System.Globalization.NumberStyles.HexNumber, null, out var b))
-                    {
-                        payload[i] = b;
-                    }
-                    else
-                    {
-                        payload[i] = 0;
-                        invalidTokens.Add($"#{i}:'{hexParts[i]}'");
-                    }
-                }
-                if (invalidTokens.Count > 0)
-                {
-                    LogWarn($"[UDS] DataPayload 包含 {invalidTokens.Count} 个无效 HEX token（已置 0x00）: {string.Join(", ", invalidTokens)}");
-                }
+                payload = ParseDataPayloadToBytes(DataPayload);
             }
 
             // 安全访问 (0x27) 特殊处理：自动完成 请求种子 → 计算密钥 → 发送密钥 全流程
             if (svc != null && svc.Sid == 0x27 && subFunction.HasValue)
             {
-                // 安全访问不需要 DataPayload，确保清空
                 DataPayload = string.Empty;
-                payload = null;
-                
                 var level = (SecurityAccessLevelType)subFunction.Value;
                 var oem = SelectedSecurityAlgorithm;
-                var result = await _udsStack.RequestSecurityAccessAsync(level, oem);
-                // 通过事件订阅已自动添加到日志，此处无需手动添加
+                await _udsStack.RequestSecurityAccessAsync(level, oem);
                 return;
             }
 
-            var execResult = await _udsStack.ExecuteAsync(
-                svc!.Sid,
-                subFunction,
-                dataIdentifier: didBytes,
-                dataPayload: payload);
+            await ExecuteSingleUdsRequestAsync(svc!.Sid, subFunction, didBytes, payload);
+        }
 
-            // 如果启用了诊断回读且当前服务是0x2E写DID且执行成功，则自动执行0x22读DID
-            if (IsAutoReadbackEnabled && svc.Sid == 0x2E && execResult != null && execResult.Success && didBytes != null)
+        /// <summary>
+        /// 将 DataPayload 十六进制字符串解析为字节数组。无效 token 记录 Warn 后置 0x00。
+        /// </summary>
+        private byte[] ParseDataPayloadToBytes(string payloadHex)
+        {
+            var hexParts = payloadHex.Split(new[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            var result = new byte[hexParts.Length];
+            var invalidTokens = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < hexParts.Length; i++)
+            {
+                if (byte.TryParse(hexParts[i], System.Globalization.NumberStyles.HexNumber, null, out var b))
+                {
+                    result[i] = b;
+                }
+                else
+                {
+                    result[i] = 0;
+                    invalidTokens.Add($"#{i}:'{hexParts[i]}'");
+                }
+            }
+            if (invalidTokens.Count > 0)
+            {
+                LogWarn($"[UDS] DataPayload 包含 {invalidTokens.Count} 个无效 HEX token（已置 0x00）: {string.Join(", ", invalidTokens)}");
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 执行单个 UDS 请求（参数化入口，供 UI 手动发送和批量自动执行共用）。
+        /// </summary>
+        /// <param name="sid">服务 ID</param>
+        /// <param name="subFunction">子功能（可为 null）</param>
+        /// <param name="didBytes">2 字节 DID（可为 null）</param>
+        /// <param name="payload">数据负载（可为 null）</param>
+        private async Task ExecuteSingleUdsRequestAsync(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload)
+        {
+            if (_udsStack == null) return;
+
+            var execResult = await _udsStack.ExecuteAsync(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload);
+
+            // 如果启用了诊断回读且当前服务是 0x2E 写 DID 且执行成功，则自动执行 0x22 读 DID
+            if (IsAutoReadbackEnabled && sid == 0x2E && execResult != null && execResult.Success && didBytes != null)
             {
                 await Task.Delay(100);
                 await _udsStack.ExecuteAsync(0x22, null, dataIdentifier: didBytes, dataPayload: null);
             }
-
-            // 通过事件订阅已自动添加到日志，此处无需手动添加
         }
 
         /// <summary>
@@ -1669,6 +1736,155 @@ namespace ToolKitHMI.ViewModels
             var actual = _udsStack?.IsTesterPresentRunning ?? false;
             _isTesterPresentRunning = actual;
             RaisePropertyChanged(nameof(IsTesterPresentRunning));
+        }
+
+        #endregion
+
+        #region 批量执行 DID
+
+        /// <summary>
+        /// 按顺序遍历所有 DID 预设，自动发送 UDS 请求。
+        /// 适用于 0x22（读取）/ 0x2E（写入）/ 0x2F（I/O 控制）/ 0x31（例程控制）。
+        /// 写入类服务（0x2E/0x2F/0x31）使用预设的 DefaultValue 作为数据负载；
+        /// 读取类服务（0x22）不发送数据负载。
+        /// </summary>
+        private async Task BatchSendDidsAsync()
+        {
+            if (_selectedService == null || !_selectedService.NeedsDataIdentifier) return;
+            if (DidPresetOptions.Count == 0) return;
+
+            // 持有 _sendLock（超时0=非阻塞尝试）确保串行执行，与 UI 手动发送互斥
+            // 若锁已被持有（如正在手动发送），则直接放弃，避免死等
+            if (!await _sendLock.WaitAsync(0)) { return; }
+            try
+            {
+                if (_udsStack?.IsOpen != true)
+                {
+                    LogWarn("[UDS] 协议栈未打开，无法开始批量执行");
+                    return;
+                }
+
+                var sid = _selectedService.Sid;
+                byte? subFunction = SelectedSubFunction != null ? (byte)SelectedSubFunction.Value : null;
+
+                _batchCts = new CancellationTokenSource();
+                var ct = _batchCts.Token;
+                IsBatchSending = true;
+                BatchProgressText = $"0 / {DidPresetOptions.Count}";
+
+                var presets = DidPresetOptions.ToList(); // 执行前快照，防止执行期间用户切换服务导致列表变更
+                int succeeded = 0;    // ExecuteSingleUdsRequestAsync 未抛异常
+                int failed = 0;       // ExecuteSingleUdsRequestAsync 抛出了非取消异常
+                int skipped = 0;      // DataIdentifier == 0 的无效预设
+                int total = presets.Count;
+
+                LogInfo($"[UDS] 批量执行开始 — 服务=0x{sid:X2} 共 {total} 个 DID");
+
+                for (int i = 0; i < total; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    if (_udsStack?.IsOpen != true)
+                    {
+                        LogWarn("[UDS] 批量执行中止 — 协议栈已关闭");
+                        break;
+                    }
+
+                    var preset = presets[i];
+                    if (preset.DataIdentifier == 0)
+                    {
+                        LogWarn($"[UDS] 批量跳过无效 DID — #{i + 1} '{preset.DidDescription}' DataIdentifier=0");
+                        skipped++;
+                        BatchProgressText = BuildBatchProgressText(total, succeeded, failed, skipped);
+                        continue;
+                    }
+
+                    // 临时更新 UI 选中项（通过字段直写避免触发副作用的 setter）
+                    _isDidInternalUpdate = true;
+                    _selectedDidPreset = preset;
+                    RaisePropertyChanged(nameof(SelectedDidPreset));
+                    _isDidInternalUpdate = false;
+
+                    // 构建 DID 字节
+                    var didBytes = new[] { (byte)(preset.DataIdentifier >> 8), (byte)(preset.DataIdentifier & 0xFF) };
+
+                    // 构建数据负载（写入类服务使用 DefaultValue，读取类为 null）
+                    byte[]? payload = null;
+                    if (sid is 0x2E or 0x2F or 0x31)
+                    {
+                        payload = !string.IsNullOrEmpty(preset.DefaultValue)
+                            ? ParseDataPayloadToBytes(preset.DefaultValue)
+                            : null;
+                    }
+
+                    try
+                    {
+                        await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload);
+                        succeeded++;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // 用户主动停止 → 向上传播，触发 finally 清理
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 单个 DID 失败不中断流程，记录错误后继续下一个
+                        LogError(ex, $"[UDS] 批量执行 #{i + 1} DID=0x{preset.DataIdentifier:X4} 异常，继续下一个");
+                        failed++;
+                    }
+
+                    BatchProgressText = BuildBatchProgressText(total, succeeded, failed, skipped);
+
+                    // 请求间短暂延迟，避免总线拥塞
+                    if (i < total - 1)
+                    {
+                        try { await Task.Delay(50, ct); } catch (OperationCanceledException) { throw; }
+                    }
+                }
+
+                LogInfo($"[UDS] 批量执行完成 — √{succeeded} ✗{failed} ⊘{skipped} / {total}");
+            }
+            catch (OperationCanceledException)
+            {
+                LogInfo("[UDS] 批量执行已取消");
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "[UDS] 批量执行异常");
+            }
+            finally
+            {
+                // 无论正常结束、用户取消还是异常崩溃，统一清理状态
+                IsBatchSending = false;
+                BatchProgressText = string.Empty;
+                _batchCts?.Dispose();
+                _batchCts = null;
+                _sendLock.Release();
+            }
+        }
+
+        /// <summary>取消正在执行的批量任务（服务切换 / CAN 断开 / 销毁时调用）</summary>
+        private void CancelBatchIfRunning()
+        {
+            if (_batchCts != null && !_batchCts.IsCancellationRequested)
+            {
+                try { _batchCts.Cancel(); } catch { }
+            }
+        }
+
+        /// <summary>构建批量执行进度文本，区分成功/失败/跳过。</summary>
+        private static string BuildBatchProgressText(int total, int succeeded, int failed, int skipped)
+        {
+            var parts = new System.Text.StringBuilder();
+            if (succeeded > 0)
+                parts.Append($"\u221A{succeeded} ");    // √
+            if (failed > 0)
+                parts.Append($"\u2717{failed} ");      // ✗
+            if (skipped > 0)
+                parts.Append($"\u2298{skipped} ");     // ⊘
+            parts.Append($"/ {total}");
+            return parts.ToString();
         }
 
         #endregion
@@ -1959,6 +2175,8 @@ namespace ToolKitHMI.ViewModels
         public void Destroy()
         {
             LogWarn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
+
+            CancelBatchIfRunning(); // 销毁时取消批量任务
 
             // 注销 CAN 观察者（必须先注销，防止后续事件触发）
             try { _canManager.DetachObserver(this); }

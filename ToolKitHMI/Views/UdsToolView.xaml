@@ -332,6 +332,24 @@
             </Style.Triggers>
         </Style>
 
+        <!-- ========== 批量执行按钮（绿色系，与发送按钮区分） ========== -->
+        <Style x:Key="UdsBatchSendButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Background" Value="#E8F5E9" />
+            <Setter Property="Foreground" Value="#2E7D32" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#C8E6C9" />
+                    <Setter Property="BorderBrush" Value="#43A047" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#A5D6A7" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <Style x:Key="UdsDataGridHeaderStyle" TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="{StaticResource UdsSectionBg}" />
             <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
@@ -642,6 +660,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -668,6 +687,41 @@
                                     Style="{StaticResource UdsSendDiagnosticButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Margin="4,4,0,0" />
+                            <!-- 批量执行/停止按钮 + 进度文本 -->
+                            <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,6,0,0">
+                                <Button Command="{Binding BatchSendDidsCommand}"
+                                        Padding="16,6"
+                                        Content="{Binding BatchSendButtonText}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource UdsBatchSendButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBatchSending}" Value="True">
+                                                    <Setter Property="Background" Value="#FFEBEE" />
+                                                    <Setter Property="Foreground" Value="#C62828" />
+                                                    <Setter Property="BorderBrush" Value="#E57373" />
+                                                    <Setter Property="BorderThickness" Value="1.5" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Border Background="{StaticResource UdsSectionBg}"
+                                        CornerRadius="4"
+                                        Padding="10,4"
+                                        Margin="8,0,0,0"
+                                        Visibility="{Binding IsBatchSending, Converter={StaticResource BoolToVisibility}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#x23F3; " FontSize="13" VerticalAlignment="Center"
+                                                   Visibility="{Binding IsBatchSending, Converter={StaticResource BoolToVisibility}}" />
+                                        <TextBlock Text="{Binding BatchProgressText}"
+                                                   Style="{StaticResource UdsLabelStyle}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource UdsAccent}"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="{Binding IsBatchSending, Converter={StaticResource BoolToVisibility}}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </Grid>
                     </StackPanel>
 

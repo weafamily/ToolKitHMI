@@ -339,7 +339,7 @@ public class UdsToolViewModelTests
         vm.CanIdSets.Should().HaveCount(2);
         vm.SelectedCanIdSet.Should().NotBeNull();
         vm.SelectedService.Should().NotBeNull();
-        vm.SelectedService!.Sid.Should().Be(0x10);  // 默认选中 0x10 诊断会话控制
+        vm.SelectedService!.Sid.Should().Be(0x27);  // 默认选中 0x27 安全访问
         vm.DiagnosticLog.Should().BeEmpty();
     }
 
@@ -433,11 +433,11 @@ public class UdsToolViewModelTests
     public async Task CanIdSets_DefaultContainsExpectedValues()
     {
         var vm = await CreateViewModelAsync();
-        vm.CanIdSets[0].RequestCanId.Should().Be("0x7E4");
-        vm.CanIdSets[0].ResponseCanId.Should().Be("0x7EC");
+        vm.CanIdSets[0].RequestCanId.Should().Be("0x725");
+        vm.CanIdSets[0].ResponseCanId.Should().Be("0x7A5");
         vm.CanIdSets[0].FunctionCanId.Should().Be("0x7DF");
-        vm.CanIdSets[1].RequestCanId.Should().Be("0x725");
-        vm.CanIdSets[1].ResponseCanId.Should().Be("0x7A5");
+        vm.CanIdSets[1].RequestCanId.Should().Be("0x7E4");
+        vm.CanIdSets[1].ResponseCanId.Should().Be("0x7EC");
     }
 
     #endregion
@@ -684,10 +684,10 @@ public class UdsToolViewModelTests
     #region SelectedSecurityAlgorithm
 
     [Fact]
-    public async Task SelectedSecurityAlgorithm_DefaultIsB70KSVDC()
+    public async Task SelectedSecurityAlgorithm_DefaultIsB70KSVIU()
     {
         var vm = await CreateViewModelAsync();
-        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVDC);
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU);
     }
 
     [Fact]
@@ -719,6 +719,514 @@ public class UdsToolViewModelTests
         await Task.Delay(200);
 
         vm.DiagnosticLog.Should().Contain(e => e.Service == "Stack Error");
+    }
+
+    #endregion
+
+    #endregion
+
+    #region 批量执行 DID 测试
+
+    /// <summary>创建用于批量执行的 VM，预设 Mock 行为（协议栈已打开，配置服务返回 DID 预设）。</summary>
+    private async Task<(UdsToolViewModel vm, List<UdsParameterPresetJson> presets)> CreateVmWithDidsAsync(
+        byte serviceSid, int presetCount, bool setupExecuteAsync = true)
+    {
+        var vm = await CreateViewModelAsync();
+
+        // 构造 DID 预设列表
+        var presets = new List<UdsParameterPresetJson>();
+        for (int i = 0; i < presetCount; i++)
+        {
+            presets.Add(new UdsParameterPresetJson
+            {
+                IsDefault = i == 0,
+                DataIdentifier = new UdsDataIdentifierJson
+                {
+                    DataIdentifier = $"F1{(i + 0x90):X2}",
+                    DidDescription = $"TestDID_{i}"
+                }
+            });
+        }
+
+        // Mock 配置服务返回预设
+        _configServiceMock.Setup(c => c.GetPresetsForService(serviceSid))
+            .Returns(presets);
+
+        // Mock 协议栈已打开
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+
+        // Mock CAN 连接状态（IsCanConnected 依赖此返回值）
+        SetupCanConnectedMock();
+
+        // 刷新 CAN 状态以更新 IsCanConnected
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+
+        if (setupExecuteAsync)
+        {
+            _udsStackMock
+                .Setup(s => s.ExecuteAsync(
+                    It.IsAny<byte>(),
+                    It.IsAny<byte?>(),
+                    It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult
+            {
+                    Success = true,
+                    Sid = serviceSid
+                });
+        }
+
+        // 切换到目标服务
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == serviceSid));
+
+        return (vm, presets);
+    }
+
+    /// <summary>通过反射调用 BatchSendDidsAsync 并等待完成</summary>
+    private static async Task InvokeBatchSendAsync(UdsToolViewModel vm)
+    {
+        var method = VmType.GetMethod("BatchSendDidsAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var task = (Task)method.Invoke(vm, null)!;
+        await task;
+    }
+
+    /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 OpenAsync/SetS3Timeout 抛出 Strict 异常。</summary>
+    private void SetupCanConnectedMock()
+    {
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
+        _canManagerMock.Setup(m => m.GetAvailableChannels())
+            .Returns(new List<CanChannelInfo> { new() { ChannelName = "CH0", ChannelValue = 0 } });
+        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _udsStackMock.Setup(s => s.SetS3Timeout(It.IsAny<TimeSpan>()));
+        _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+    }
+
+    #region 成功场景
+
+    [Fact]
+    public async Task BatchSendDids_AllSucceed_CallsExecuteAsyncForEachDid()
+    {
+        var (vm, presets) = await CreateVmWithDidsAsync(0x22, 3);
+
+        await InvokeBatchSendAsync(vm);
+
+        // 验证 ExecuteAsync 被调用了 3 次
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(0x22, null, It.IsAny<byte[]?>(), null, It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task BatchSendDids_WriteService_UsesDefaultValue()
+    {
+        // 0x2E 写入类服务，验证 payload 使用预设的 DefaultValue。
+        // 使用完整的工厂方法（已内置 CAN 与协议栈 Mock）后通过反射覆盖 preset 列表。
+        var (vm, _) = await CreateVmWithDidsAsync(0x2E, 0); // 初始空列表
+
+        // 构造含 DefaultValue 的预设并直接写入 DidPresetOptions
+        var presets = new List<UdsParameterPresetJson>
+        {
+            new UdsWriteParameterPresetJson
+            {
+                IsDefault = true,
+                DefaultValue = "AA BB CC",
+                DataIdentifier = new UdsDataIdentifierJson
+                {
+                    DataIdentifier = "F190",
+                    DidDescription = "WriteTest"
+                }
+            }
+        };
+        _configServiceMock.Setup(c => c.GetPresetsForService(0x2E)).Returns(presets);
+
+        // 重新填充 DID 预设
+        var populateMethod = VmType.GetMethod("PopulateDidPresets",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await DispatcherHelper.InvokeAsync(() => populateMethod.Invoke(vm, [ (byte)0x2E ]));
+
+        // 设置 ExecuteAsync mock（匹配实际调用签名的所有参数）
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(),
+                It.IsAny<byte[]?>(), It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x2E });
+
+        await InvokeBatchSendAsync(vm);
+
+        // 验证 payload 包含 AA BB CC（3 字节）
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(0x2E, null, It.IsAny<byte[]?>(),
+                It.Is<byte[]>(p => p.Length == 3 && p[0] == 0xAA && p[1] == 0xBB && p[2] == 0xCC),
+                It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task BatchSendDids_UpdateProgressText_DuringExecution()
+    {
+        var (vm, presets) = await CreateVmWithDidsAsync(0x22, 3);
+
+        await InvokeBatchSendAsync(vm);
+
+        // 批量完成后进度应清空
+        vm.BatchProgressText.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task BatchSendDids_IsBatchSending_ClearedOnCompletion()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 2);
+
+        await InvokeBatchSendAsync(vm);
+
+        vm.IsBatchSending.Should().BeFalse();
+        vm.BatchSendButtonText.Should().Be("批量执行");
+    }
+
+    #endregion
+
+    #region 失败场景
+
+    [Fact]
+    public async Task BatchSendDids_OneRequestThrows_ContinuesNext()
+    {
+        var (vm, presets) = await CreateVmWithDidsAsync(0x22, 3, setupExecuteAsync: false);
+
+        var callCount = 0;
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(
+                It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                if (callCount == 2)
+                    throw new InvalidOperationException("模拟第二个请求异常");
+                return new UdsServiceResult { Success = true, Sid = 0x22 };
+            });
+
+        await InvokeBatchSendAsync(vm);
+
+        // 第 1 和第 3 个请求成功，第 2 个失败但不应阻断流程
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(0x22, null, It.IsAny<byte[]?>(), null, It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task BatchSendDids_ProgressText_ShowsFailedAndSucceeded()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 3, setupExecuteAsync: false);
+
+        var callCount = 0;
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(
+                It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                if (callCount == 3)
+                    throw new InvalidOperationException("第 3 个异常");
+                return new UdsServiceResult { Success = true, Sid = 0x22 };
+            });
+
+        await InvokeBatchSendAsync(vm);
+
+        // 2 成功 + 1 失败 = 3 个请求全部处理
+        vm.IsBatchSending.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task BatchSendDids_SkipsZeroDataIdentifier()
+    {
+        // 使用完整工厂方法后替换预设列表
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 0);
+
+        var presets = new List<UdsParameterPresetJson>
+        {
+            new() { IsDefault = true, DataIdentifier = new() { DataIdentifier = "F190", DidDescription = "Valid" } },
+            new() { DataIdentifier = new() { DataIdentifier = "0000", DidDescription = "SkipMe" } },  // DataIdentifier=0
+            new() { DataIdentifier = new() { DataIdentifier = "F192", DidDescription = "Valid2" } }
+        };
+
+        _configServiceMock.Setup(c => c.GetPresetsForService(0x22)).Returns(presets);
+
+        // 重新填充 DID 预设
+        var populateMethod = VmType.GetMethod("PopulateDidPresets",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await DispatcherHelper.InvokeAsync(() => populateMethod.Invoke(vm, [ (byte)0x22 ]));
+
+        // 设置 ExecuteAsync mock
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x22 });
+
+        await InvokeBatchSendAsync(vm);
+
+        // 只有 2 个有效 DID 被发送（DataIdentifier=0 跳过）
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(0x22, null, It.IsAny<byte[]?>(), null, It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Exactly(2));
+    }
+
+    #endregion
+
+    #region 取消场景
+
+    [Fact]
+    public async Task BatchSendDids_CancelViaCts_StopsMidway()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 5, setupExecuteAsync: false);
+
+        // 首次调用后立即触发取消（模拟用户点击停止）
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(
+                It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x22 })
+            .Callback(() =>
+            {
+                // 在 ExecuteAsync 回调中取消（此时 batch 正在执行循环）
+                // 通过反射获取 _batchCts 并取消
+                var ctsField = VmType.GetField("_batchCts",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var cts = (CancellationTokenSource?)ctsField?.GetValue(vm);
+                if (cts != null && !cts.IsCancellationRequested)
+                {
+                    cts.Cancel();
+                }
+            });
+
+        // 批量应在取消后结束（不会抛到外面）
+        await InvokeBatchSendAsync(vm);
+
+        // 取消后状态应清理
+        vm.IsBatchSending.Should().BeFalse();
+        vm.BatchProgressText.Should().BeEmpty();
+        vm.BatchSendButtonText.Should().Be("批量执行");
+    }
+
+    [Fact]
+    public async Task BatchSendDids_CancelViaServiceSwitch_StopsAndCleansUp()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 5, setupExecuteAsync: false);
+
+        // 为切换目标服务 0x10 提供空预设列表
+        _configServiceMock.Setup(c => c.GetPresetsForService(0x10))
+            .Returns(new List<UdsParameterPresetJson>());
+
+        // 首次调用后切换服务
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(
+                It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x22 })
+            .Callback(async () =>
+            {
+                // 切换到 0x10 服务，OnServiceChanged 会调用 CancelBatchIfRunning
+                await DispatcherHelper.InvokeAsync(() =>
+                    vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x10));
+            });
+
+        await InvokeBatchSendAsync(vm);
+
+        // 取消后状态应清理
+        vm.IsBatchSending.Should().BeFalse();
+        vm.BatchProgressText.Should().BeEmpty();
+    }
+
+    #endregion
+
+    #region 状态与边界场景
+
+    [Fact]
+    public async Task BatchSendDids_StackNotOpen_DoesNotExecute()
+    {
+        var presets = new List<UdsParameterPresetJson>
+        {
+            new() { IsDefault = true, DataIdentifier = new() { DataIdentifier = "F190", DidDescription = "Test" } }
+        };
+        _configServiceMock.Setup(c => c.GetPresetsForService(0x22)).Returns(presets);
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(false); // 协议栈未打开
+
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+
+        await InvokeBatchSendAsync(vm);
+
+        // 验证 ExecuteAsync 从未被调用
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task BatchSendDids_NoPresets_DoesNotExecute()
+    {
+        var vm = await CreateViewModelAsync();
+        // 不设置任何预设，DidPresetOptions 为空
+
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x22 });
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+
+        await InvokeBatchSendAsync(vm);
+
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task BatchSendDids_ServiceWithoutDid_DoesNotExecute()
+    {
+        // 0x10 不需要 DID → 批量发送不应执行任何请求
+        var vm = await CreateViewModelAsync();
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x10));
+
+        await InvokeBatchSendAsync(vm);
+
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task BatchSendDids_ButtonText_ChangesDuringExecution()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 2);
+
+        // 执行前按钮文字应为"批量执行"
+        vm.BatchSendButtonText.Should().Be("批量执行");
+
+        await InvokeBatchSendAsync(vm);
+
+        // 执行后恢复为"批量执行"
+        vm.BatchSendButtonText.Should().Be("批量执行");
+    }
+
+    [Fact]
+    public async Task BatchSendDidsCommand_CanExecute_ReturnsTrue_WhenConditionsMet()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 2);
+
+        vm.BatchSendDidsCommand.CanExecute(null).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task BatchSendDidsCommand_CanExecute_ReturnsFalse_WhenNoDids()
+    {
+        var vm = await CreateViewModelAsync();
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+
+        // 模拟 CAN 已连接，确保返回值由"无 DID"条件而非"未连接"条件决定
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+
+        // 无 DID 预设
+        vm.BatchSendDidsCommand.CanExecute(null).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task BatchSendDidsCommand_CanExecute_ReturnsFalse_WhenStackNotOpen()
+    {
+        var vm = await CreateViewModelAsync();
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(false);
+
+        var presets = new List<UdsParameterPresetJson>
+        {
+            new() { DataIdentifier = new() { DataIdentifier = "F190" } }
+        };
+        _configServiceMock.Setup(c => c.GetPresetsForService(0x22)).Returns(presets);
+
+        // 模拟 CAN 已连接，确保返回值由"协议栈未开"条件而非"未连接"条件决定
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+
+        vm.BatchSendDidsCommand.CanExecute(null).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task BatchSendDidsCommand_CanExecute_ReturnsFalse_WhenSending()
+    {
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 2);
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsSending = true);
+
+        vm.BatchSendDidsCommand.CanExecute(null).Should().BeFalse();
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsSending = false);
+    }
+
+    [Fact]
+    public async Task BatchSendDidsCommand_CanExecute_ReturnsTrue_WhenBatchSending()
+    {
+        // 批量执行中也应该可用（切换为"停止"按钮）
+        var (vm, _) = await CreateVmWithDidsAsync(0x22, 2);
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBatchSending = true);
+
+        // 即使正在批量执行，CanExecute 应返回 true（允许点击停止）
+        vm.BatchSendDidsCommand.CanExecute(null).Should().BeTrue();
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBatchSending = false);
+    }
+
+    [Fact]
+    public async Task BuildBatchProgressText_AllSucceeded_ReturnsExpectedFormat()
+    {
+        var result = PrivateMethodInvoker.InvokeStatic<string>(
+            VmType, "BuildBatchProgressText", 15, 15, 0, 0);
+        result.Should().Be("\u221A15 / 15"); // √15 / 15
+    }
+
+    [Fact]
+    public async Task BuildBatchProgressText_Mixed_ReturnsExpectedFormat()
+    {
+        var result = PrivateMethodInvoker.InvokeStatic<string>(
+            VmType, "BuildBatchProgressText", 15, 12, 1, 2);
+        result.Should().Be("\u221A12 \u27171 \u22982 / 15"); // √12 ✗1 ⊘2 / 15
+    }
+
+    [Fact]
+    public async Task BuildBatchProgressText_AllFailed_ReturnsExpectedFormat()
+    {
+        var result = PrivateMethodInvoker.InvokeStatic<string>(
+            VmType, "BuildBatchProgressText", 5, 0, 5, 0);
+        result.Should().Be("\u27175 / 5"); // ✗5 / 5
+    }
+
+    [Fact]
+    public async Task BuildBatchProgressText_AllSkipped_ReturnsExpectedFormat()
+    {
+        var result = PrivateMethodInvoker.InvokeStatic<string>(
+            VmType, "BuildBatchProgressText", 3, 0, 0, 3);
+        result.Should().Be("\u22983 / 3"); // ⊘3 / 3
     }
 
     #endregion

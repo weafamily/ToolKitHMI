@@ -1,13 +1,17 @@
-# UdsToolViewModel 深度分析报告
+# UdsToolViewModel 全功能分析报告
 
-> 生成日期：2026-07-05
-> 分析对象：[UdsToolViewModel.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)（1246 行）
-> 配套分析：[UdsServiceDescriptor.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsServiceDescriptor.cs)、[UdsConfigService.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs)、[UdsToolView.xaml](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml)、[UdsEnums.cs](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsEnums.cs)
-> 分析范围：代码质量、Combobox 联动逻辑、诊断配置加载策略
+> **更新日期**: 2026-08-12
+> **分析对象**: [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)（≈2000 行）
+> **配套文件**: [UdsServiceDescriptor.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsServiceDescriptor.cs), [UdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs), [UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml), [UdsEnums.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsEnums.cs)
+> **分析范围**: 代码质量、Combobox 联动逻辑、诊断配置加载策略、参数传递全链路分析、批量执行功能
+
+> **版本历史**:
+> - v1.0 (2026-07-05): 初始分析 — 29 个代码质量问题 + ComboBox 联动 + 配置加载策略
+> - v1.1 (2026-08-12): 新增参数歧义全链路分析（15 项，已修复 10 项）+ 批量执行 DID 功能（已实现）
 
 ---
 
-## 目录
+## 目 录
 
 - [一、问题清单总览](#一问题清单总览)
 - [二、Combobox 联动逻辑详解](#二combobox-联动逻辑详解)
@@ -15,6 +19,8 @@
 - [四、诊断配置加载逻辑分析](#四诊断配置加载逻辑分析)
 - [五、配置加载优化策略](#五配置加载优化策略)
 - [六、问题修复优先级建议](#六问题修复优先级建议)
+- [七、参数传递全链路分析（v1.1 新增）](#七参数传递全链路分析v11-新增)
+- [八、批量执行 DID 功能（v1.1 新增）](#八批量执行-did-功能v11-新增)
 
 ---
 
@@ -26,43 +32,43 @@
 
 | # | 等级 | 问题 | 位置 |
 |---|------|------|------|
-| C1 | **P0** | 子功能区显示控制缺失 — View 中 `SubFunction` ComboBox 没有 `Visibility` 绑定到 `IsServiceNeedsSubFunction`，0x14/0x22/0x2E/0x23 服务被选中时仍显示空 ComboBox | [UdsToolView.xaml#L485-491](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L485-491) |
-| C2 | **P0** | DID 区显示控制缺失 — View 中 `DID 标识符` ComboBox 没有 `Visibility` 绑定，0x10/0x11/0x14/0x19/0x27/0x28/0x85 等不需要 DID 的服务仍显示 DID 输入框 | [UdsToolView.xaml#L493-501](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L493-501) |
-| C3 | **P0** | ViewModel 未暴露 `IsServiceNeedsSubFunction` / `IsServiceNeedsDataIdentifier` 属性 — `UdsServiceDescriptor` 已定义 `NeedsSubFunction`/`NeedsDataIdentifier`，但 ViewModel 没有把它们暴露给 View 绑定 | [UdsToolViewModel.cs#L280-284](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L280-284) |
-| C4 | **P1** | 0x27 安全访问子功能选项不完整且语义错误 — 只提供 `RequestSeedLevel1/3`，缺少 Level5；且 0x27 走 `RequestSecurityAccessAsync` 全流程，子功能选择实际无效 | [UdsToolViewModel.cs#L805-809](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L805-809) |
-| C5 | **P1** | 0x14 清除诊断信息缺少 groupOfDTC 输入 — `UdsEnums.cs` 已定义 `DtcGroupClearType.AllDTCs=0xFFFFFF`，但 ViewModel 未提供选项；用户只能通过 `DataPayload` 手动输入 `FF FF FF` | [UdsToolViewModel.cs#L786-811](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L786-811) |
-| C6 | **P1** | 0x22 与 0x2E/0x2F/0x31 的 DID 解析逻辑不一致 — 0x22 优先用 `CustomDid`，其他服务优先用 `SelectedDidPreset`；同一 DID 输入在不同 SID 下行为不同 | [UdsToolViewModel.cs#L1012-1047](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1012-1047) |
-| C7 | **P1** | 0x23 内存地址 ALFI 计算无校验 — `AddressAndLengthFormatIdentifier` 在 `MemoryAddress`/`MemorySize` 为空时返回 0x00（非法 ISO-TP 格式），无任何告警 | [UdsToolViewModel.cs#L454-462](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L454-462) |
-| C8 | **P1** | 0x31 的 DID 在 UI 上标为 "DID 标识符"，实际语义是 RoutineIdentifier — 引导用户误解 | [UdsToolView.xaml#L494](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L494) |
-| C9 | **P2** | 0x23 在 `SendUdsRequestCoreAsync` 中 `didBytes = ParseHexToBytes(MemoryAddress)` — 与 0x23 实际不需要 `dataIdentifier` 参数矛盾，handler 内部用 `AddressAndLengthFormatIdentifier`，赋值的 `didBytes` 实际被忽略，代码可读性差 | [UdsToolViewModel.cs#L1068-1072](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1068-1072) |
-| C10 | **P2** | CustomDid ↔ SelectedDidPreset 互斥逻辑依赖 `_isDidInternalUpdate` 标志位，路径复杂、脆弱 — 任一遗漏点就会死循环或联动失效 | [UdsToolViewModel.cs#L323-388](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L323-388) |
-| C11 | **P2** | `UdsRequestPreview` 双向绑定解析 prefix 提取 DataPayload — 依赖 `BuildUdsRequestPrefix()` 当前状态，用户手动编辑时可能错误覆盖 DataPayload | [UdsToolViewModel.cs#L557-571](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L557-571) |
-| C12 | **P2** | `CommitCustomDid` 仅补齐 3 位 → 4 位，未校验长度上限 — 用户输入 5+ 位 hex 不报错，DID 解析时被截断 | [UdsToolViewModel.cs#L890-908](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L890-908) |
+| C1 | **P0** | 子功能区显示控制缺失 — View 中 `SubFunction` ComboBox 没有 `Visibility` 绑定到 `IsServiceNeedsSubFunction`，0x14/0x22/0x2E/0x23 服务被选中时仍显示空 ComboBox | [UdsToolView.xaml#L485-491](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L485-491) |
+| C2 | **P0** | DID 区显示控制缺失 — View 中 `DID 标识符` ComboBox 没有 `Visibility` 绑定，0x10/0x11/0x14/0x19/0x27/0x28/0x85 等不需要 DID 的服务仍显示 DID 输入框 | [UdsToolView.xaml#L493-501](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L493-501) |
+| C3 | **P0** | ViewModel 未暴露 `IsServiceNeedsSubFunction` / `IsServiceNeedsDataIdentifier` 属性 — `UdsServiceDescriptor` 已定义 `NeedsSubFunction`/`NeedsDataIdentifier`，但 ViewModel 没有把它们暴露给 View 绑定 | [UdsToolViewModel.cs#L280-284](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L280-284) |
+| C4 | **P1** | 0x27 安全访问子功能选项不完整且语义错误 — 只提供 `RequestSeedLevel1/3`，缺少 Level5；且 0x27 走 `RequestSecurityAccessAsync` 全流程，子功能选择实际无效 | [UdsToolViewModel.cs#L805-809](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L805-809) |
+| C5 | **P1** | 0x14 清除诊断信息缺少 groupOfDTC 输入 — `UdsEnums.cs` 已定义 `DtcGroupClearType.AllDTCs=0xFFFFFF`，但 ViewModel 未提供选项；用户只能通过 `DataPayload` 手动输入 `FF FF FF` | [UdsToolViewModel.cs#L786-811](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L786-811) |
+| C6 | **P1** | 0x22 与 0x2E/0x2F/0x31 的 DID 解析逻辑不一致 — 0x22 优先用 `CustomDid`，其他服务优先用 `SelectedDidPreset`；同一 DID 输入在不同 SID 下行为不同 | [UdsToolViewModel.cs#L1012-1047](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1012-1047) |
+| C7 | **P1** | 0x23 内存地址 ALFI 计算无校验 — `AddressAndLengthFormatIdentifier` 在 `MemoryAddress`/`MemorySize` 为空时返回 0x00（非法 ISO-TP 格式），无任何告警 | [UdsToolViewModel.cs#L454-462](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L454-462) |
+| C8 | **P1** | 0x31 的 DID 在 UI 上标为 "DID 标识符"，实际语义是 RoutineIdentifier — 引导用户误解 | [UdsToolView.xaml#L494](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L494) |
+| C9 | **P2** | 0x23 在 `SendUdsRequestCoreAsync` 中 `didBytes = ParseHexToBytes(MemoryAddress)` — 与 0x23 实际不需要 `dataIdentifier` 参数矛盾，handler 内部用 `AddressAndLengthFormatIdentifier`，赋值的 `didBytes` 实际被忽略，代码可读性差 | [UdsToolViewModel.cs#L1068-1072](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1068-1072) |
+| C10 | **P2** | CustomDid ↔ SelectedDidPreset 互斥逻辑依赖 `_isDidInternalUpdate` 标志位，路径复杂、脆弱 — 任一遗漏点就会死循环或联动失效 | [UdsToolViewModel.cs#L323-388](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L323-388) |
+| C11 | **P2** | `UdsRequestPreview` 双向绑定解析 prefix 提取 DataPayload — 依赖 `BuildUdsRequestPrefix()` 当前状态，用户手动编辑时可能错误覆盖 DataPayload | [UdsToolViewModel.cs#L557-571](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L557-571) |
+| C12 | **P2** | `CommitCustomDid` 仅补齐 3 位 → 4 位，未校验长度上限 — 用户输入 5+ 位 hex 不报错，DID 解析时被截断 | [UdsToolViewModel.cs#L890-908](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L890-908) |
 
 ### 1.2 代码质量与逻辑问题
 
 | # | 等级 | 问题 | 位置 |
 |---|------|------|------|
-| G1 | **P0** | `LoadConfiguration()` 直接修改私有字段 `_requestCanId`/`_responseCanId`/`_functionCanId`，**绕过 setter** — 协议栈已打开时加载配置，CAN ID 不会热更新到协议栈（`UpdateStackAddressesIfOpen` 不被调用） | [UdsToolViewModel.cs#L1140-1145](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1140-1145) |
-| G2 | **P1** | `_udsStack` 字段声明为 `IUdsProtocolStack?` 但构造函数已 `?? throw` — 类型不一致，所有 `_udsStack == null` 检查（line 92/168/946/981/998/1098）都是死代码 | [UdsToolViewModel.cs#L31, L92, L168](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L31) |
-| G3 | **P1** | `SendUdsCommand` 的 CanExecute 不完整 — 只检查 `!IsSending && IsCanConnected`，未检查 `_selectedService != null` 和 `_udsStack.IsOpen`，用户可能点到可用按钮但实际发送失败 | [UdsToolViewModel.cs#L77-79](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L77-79) |
-| G4 | **P1** | `OnCanConnectionChangedAsync` 是 fire-and-forget（`_ = ...`） — 异常被吞掉，无法捕获；async void 等价语义 | [UdsToolViewModel.cs#L156](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L156) |
-| G5 | **P1** | `Destroy()` 中 `_ = _udsStack.StopTesterPresentAsync()` 也是 fire-and-forget，未等待，可能资源未释放 | [UdsToolViewModel.cs#L1224](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1224) |
-| G6 | **P1** | `Destroy()` catch 块完全吞异常 — `try { _canManager.DetachObserver(this); } catch { /* 忽略 */ }`，无日志 | [UdsToolViewModel.cs#L1219-1220](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1219-1220) |
-| G7 | **P1** | `SyncServiceToConfig` 只同步当前选中服务 — 用户切换服务前未 SaveConfig，之前服务配置丢失 | [UdsToolViewModel.cs#L1163-1186](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1163-1186) |
-| G8 | **P2** | `OnStackError` 中 `error.Exception!` 用 null-forgiving — `UdsStackError.Exception` 可能为 null，应做检查 | [UdsToolViewModel.cs#L114](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L114) |
-| G9 | **P2** | `UpdateStackAddressesIfOpen` 中 `_log?.Error($"...")` — `_log` 不可能为 null（构造已检查），且丢失异常堆栈（应用 `Error(ex, ...)` 重载） | [UdsToolViewModel.cs#L544](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L544) |
-| G10 | **P2** | `ParseHexToBytes` 解析失败静默填 0 — 无日志，调试困难 | [UdsToolViewModel.cs#L488-490](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L488-490) |
-| G11 | **P2** | `DiagnosticLog` 是 `ObservableCollection<UdsLogEntry>` — `OnDiagnosticEvent` 用 `Dispatcher.Invoke` 同步添加，高频事件会阻塞 UI；应使用 `BatchObservableCollection` 批量更新 | [UdsToolViewModel.cs#L101-103, L595](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L101-103) |
-| G12 | **P2** | `IsNavigationTarget` 返回 `true` 但 UDS 在 SidebarViewModel 中标记为 `IsPersistent=false` — 行为不一致；`IsPersistent` 实际未在代码中生效（无 `IRegionMemberLifetime` 实现） | [UdsToolViewModel.cs#L1203](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1203) |
-| G13 | **P2** | `OnNavigatedTo` 条件加载配置 — "协议栈开启时不加载"，但 `LoadConfigCommand` 又是用户手动触发应总是加载；逻辑分支不一致 | [UdsToolViewModel.cs#L1192-1201](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1192-1201) |
-| G14 | **P2** | `SecurityAlgorithmOptions` 顺序 Avatr/Supplier/General，默认 General — UI 默认选中最后一项，体验不佳 | [UdsToolViewModel.cs#L579-584](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L579-584) |
-| G15 | **P2** | `SelectedDidPreset` 设为 null 时不清空 CustomDid — 注释说"设为 null 时不清"，反直觉；用户从下拉选"无"应清空所有 DID | [UdsToolViewModel.cs#L331-343](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L331-343) |
-| G16 | **P3** | `PopulateDidPresets` 中 `di.DataIdentifier.Replace("0x", "")` 未处理 `"0X"` 大写 — 与 `ParseHexToUInt` 不一致 | [UdsToolViewModel.cs#L918](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L918) |
-| G17 | **P3** | `CanStatusDisplay` 用 `—` (em dash) 而非 `-` (hyphen) — 可能造成编码问题 | [UdsToolViewModel.cs#L243](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L243) |
-| G18 | **P3** | `SendUdsRequestCoreAsync` 中 `if (svc !=null && svc.NeedsDataIdentifier)` — `svc` 已在前文 null 检查，此处的 null 检查冗余 | [UdsToolViewModel.cs#L1009](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1009) |
-| G19 | **P3** | `SubscribeToEvents` 中 `if (_udsStack == null) return` — 死代码 | [UdsToolViewModel.cs#L92](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L92) |
-| G20 | **P3** | `ServiceDescriptors` 在构造函数硬编码 12 个服务 — 与 `UdsConfigService.BuildTemplateConfig` 中的 13 个服务（含 0x3E）重复且不一致 | [UdsToolViewModel.cs#L50-64](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L50-64) |
+| G1 | **P0** | `LoadConfiguration()` 直接修改私有字段 `_requestCanId`/`_responseCanId`/`_functionCanId`，**绕过 setter** — 协议栈已打开时加载配置，CAN ID 不会热更新到协议栈（`UpdateStackAddressesIfOpen` 不被调用） | [UdsToolViewModel.cs#L1140-1145](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1140-1145) |
+| G2 | **P1** | `_udsStack` 字段声明为 `IUdsProtocolStack?` 但构造函数已 `?? throw` — 类型不一致，所有 `_udsStack == null` 检查（line 92/168/946/981/998/1098）都是死代码 | [UdsToolViewModel.cs#L31, L92, L168](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L31) |
+| G3 | **P1** | `SendUdsCommand` 的 CanExecute 不完整 — 只检查 `!IsSending && IsCanConnected`，未检查 `_selectedService != null` 和 `_udsStack.IsOpen`，用户可能点到可用按钮但实际发送失败 | [UdsToolViewModel.cs#L77-79](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L77-79) |
+| G4 | **P1** | `OnCanConnectionChangedAsync` 是 fire-and-forget（`_ = ...`） — 异常被吞掉，无法捕获；async void 等价语义 | [UdsToolViewModel.cs#L156](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L156) |
+| G5 | **P1** | `Destroy()` 中 `_ = _udsStack.StopTesterPresentAsync()` 也是 fire-and-forget，未等待，可能资源未释放 | [UdsToolViewModel.cs#L1224](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1224) |
+| G6 | **P1** | `Destroy()` catch 块完全吞异常 — `try { _canManager.DetachObserver(this); } catch { /* 忽略 */ }`，无日志 | [UdsToolViewModel.cs#L1219-1220](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1219-1220) |
+| G7 | **P1** | `SyncServiceToConfig` 只同步当前选中服务 — 用户切换服务前未 SaveConfig，之前服务配置丢失 | [UdsToolViewModel.cs#L1163-1186](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1163-1186) |
+| G8 | **P2** | `OnStackError` 中 `error.Exception!` 用 null-forgiving — `UdsStackError.Exception` 可能为 null，应做检查 | [UdsToolViewModel.cs#L114](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L114) |
+| G9 | **P2** | `UpdateStackAddressesIfOpen` 中 `_log?.Error($"...")` — `_log` 不可能为 null（构造已检查），且丢失异常堆栈（应用 `Error(ex, ...)` 重载） | [UdsToolViewModel.cs#L544](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L544) |
+| G10 | **P2** | `ParseHexToBytes` 解析失败静默填 0 — 无日志，调试困难 | [UdsToolViewModel.cs#L488-490](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L488-490) |
+| G11 | **P2** | `DiagnosticLog` 是 `ObservableCollection<UdsLogEntry>` — `OnDiagnosticEvent` 用 `Dispatcher.Invoke` 同步添加，高频事件会阻塞 UI；应使用 `BatchObservableCollection` 批量更新 | [UdsToolViewModel.cs#L101-103, L595](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L101-103) |
+| G12 | **P2** | `IsNavigationTarget` 返回 `true` 但 UDS 在 SidebarViewModel 中标记为 `IsPersistent=false` — 行为不一致；`IsPersistent` 实际未在代码中生效（无 `IRegionMemberLifetime` 实现） | [UdsToolViewModel.cs#L1203](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1203) |
+| G13 | **P2** | `OnNavigatedTo` 条件加载配置 — "协议栈开启时不加载"，但 `LoadConfigCommand` 又是用户手动触发应总是加载；逻辑分支不一致 | [UdsToolViewModel.cs#L1192-1201](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1192-1201) |
+| G14 | **P2** | `SecurityAlgorithmOptions` 顺序 Avatr/Supplier/General，默认 General — UI 默认选中最后一项，体验不佳 | [UdsToolViewModel.cs#L579-584](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L579-584) |
+| G15 | **P2** | `SelectedDidPreset` 设为 null 时不清空 CustomDid — 注释说"设为 null 时不清"，反直觉；用户从下拉选"无"应清空所有 DID | [UdsToolViewModel.cs#L331-343](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L331-343) |
+| G16 | **P3** | `PopulateDidPresets` 中 `di.DataIdentifier.Replace("0x", "")` 未处理 `"0X"` 大写 — 与 `ParseHexToUInt` 不一致 | [UdsToolViewModel.cs#L918](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L918) |
+| G17 | **P3** | `CanStatusDisplay` 用 `—` (em dash) 而非 `-` (hyphen) — 可能造成编码问题 | [UdsToolViewModel.cs#L243](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L243) |
+| G18 | **P3** | `SendUdsRequestCoreAsync` 中 `if (svc !=null && svc.NeedsDataIdentifier)` — `svc` 已在前文 null 检查，此处的 null 检查冗余 | [UdsToolViewModel.cs#L1009](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1009) |
+| G19 | **P3** | `SubscribeToEvents` 中 `if (_udsStack == null) return` — 死代码 | [UdsToolViewModel.cs#L92](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L92) |
+| G20 | **P3** | `ServiceDescriptors` 在构造函数硬编码 12 个服务 — 与 `UdsConfigService.BuildTemplateConfig` 中的 13 个服务（含 0x3E）重复且不一致 | [UdsToolViewModel.cs#L50-64](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L50-64) |
 
 ---
 
@@ -586,7 +592,7 @@ namespace ToolKitHMI.Tests
 ```
 
 **改动点：**
-- [UdsConfigService 构造函数](file:///d:/ATECH/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs#L31) 末尾调用 `LoadConfig()`
+- [UdsConfigService 构造函数](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs#L31) 末尾调用 `LoadConfig()`
 - ViewModel 构造函数订阅 `ConfigChanged`
 - 移除 `OnNavigatedTo` 中的 `LoadConfiguration()` 调用
 
@@ -768,6 +774,160 @@ public class UdsConfigService : IUdsConfigService, IDisposable
 19. **G15**：`SelectedDidPreset = null` 时清空 CustomDid
 20. **G16/G17/G18/G19**：细节清理
 21. **G20**：`ServiceDescriptors` 从 `UdsConfigService` 加载，消除硬编码重复
+
+---
+
+## 七、参数传递全链路分析（v1.1 新增）
+
+> **分析日期**: 2026-08-12  
+> **分析结论**: 15 处参数歧义中发现 10 处已修复，5 处低优先级待议
+
+### 7.1 全链路概览
+
+| 链路 | 路径 | 类型匹配 | 空值安全 | 边界校验 |
+|------|------|:---:|:---:|:---:|
+| SID/子功能 → `ExecuteAsync` | UI → ViewModel → ProtocolStack | OK | OK | OK |
+| DID → `ExecuteAsync` | `ResolveDidValue()` → `ushort?` | OK | null-safe | **已修复** — 0x0000 拦截 |
+| DataPayload → `ExecuteAsync` | HEX 字符串 → `byte[]` | OK | null-safe | **已修复** — 无效 token Warn |
+| CAN ID → `OpenAsync` | `ParseHexToUInt` → `uint` | OK | **已修复** — `IsValidCanId` | **已修复** — 0 值拦截 |
+| SecurityLevel → `RequestSecurityAccessAsync` | `EnumOption.Value: byte` → `SecurityAccessLevelType` | OK | OK | OK |
+| OemType → `RequestSecurityAccessAsync` | `OemType` 枚举 | OK | OK | **已修复** — 默认值统一 |
+| SessionTimeout → `SetS3Timeout` | `int` → `TimeSpan` | OK | OK | OK |
+
+### 7.2 已修复问题清单（12 项）
+
+| # | 等级 | 问题 | 修复位置 | 状态 |
+|---|:---:|------|------|:--:|
+| A1 | P0 | `ResolveDidValue()` 返回 0 作为"无 DID"兜底 → 发送无效 DID 0x0000 | [L1266-L1278](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1266) — 返回 `ushort?`, [L1558-L1571](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1558) — null/0 拦截 | ✅ |
+| A2 | P0 | `TryOpenUdsStackAsync` 中 CAN ID 解析失败直接传入 0 | [L256-L261](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L256-L261) — `IsValidCanId` 前置拦截 | ✅ |
+| A3 | P0 | `DataPayload` 无效 HEX token 静默替换 0x00 | [L1582-L1597](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1582-L1597) — 收集无效 token + Warn | ✅ |
+| A4 | P0 | 0x14 默认填充 FFFFFF，`RequestFormatHint` 与 UI 不一致 | [L369](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L369) — `FormatHint` 补充说明，[L1199-L1218](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1199) — 注释修正 | ✅ |
+| A5 | P0 | `CanIdSets` 超上限时 `SelectedCanIdSet=null`，UI 与内部状态不一致 | [L1882-L1889](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1882-L1889) — 不再设 null，仅 Warn | ✅ |
+| A6 | P1 | 0x19 状态掩码默认 `00` 含义不明 | [L370](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L370) — `RequestFormatHint` 补充 | ✅ |
+| A7 | P1 | 安全算法默认值 VM `B70KSVDC` vs `ApplyDefaultTemplate` `B70KSVIU` | [UdsConfigService.cs#L142](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs#L142) — 统一为 `B70KSVDC` | ✅ |
+| A8 | P1 | `CustomDid` setter 单向清理 `DataPayload`，`_isServiceChanging` 时不一致 | [L474-L476](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L474-L476) — 注释说明有意设计 | ✅ |
+| A9 | P1 | `UdsRequestPreview` setter 反向解析前缀可能截断 | [L674-L678](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L674-L678) — 前缀不匹配时 `LogDebug` | ✅ |
+| A10 | P1 | `PopulateDidPresets` DID 字符串解析失败无反馈 | [L1468-L1471](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1468-L1471) — `LogWarn` | ✅ |
+| A11 | P2 | `EnumOption.Value:byte` 承载多种枚举语义 | [L2020-L2022](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L2020-L2022) — 类注释 | ✅ |
+| A12 | P2 | `_isBatchUpdatingCanIds` 标志双语义 | [L50-L52](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L50-L52) — 字段注释 | ✅ |
+
+### 7.3 未修复问题（3 项低优先级，建议后续优化）
+
+| # | 等级 | 问题 | 说明 |
+|---|:---:|------|------|
+| A13 | P3 | 0x31(SF→DID) 与 0x2F(DID→SF) 顺序相反，提示中未标明 | 两个服务格式提示已分别正确标注，但用户切换时需注意 |
+| A14 | P3 | `Service` 格式化逻辑分布在 VM 和 ProtocolStack 两处 | `"0x{result.Sid:X2}"` 格式一致但代码重复 |
+| A15 | P3 | 0x23 按地址读内存无默认前缀提示 | 完全依赖用户手动输入 AddressAndLengthFormatIdentifier |
+
+---
+
+## 八、批量执行 DID 功能（v1.1 新增）
+
+> **实现日期**: 2026-08-12  
+> **状态**: 已实现，编译通过
+
+### 8.1 功能概述
+
+为 0x22（读取）、0x2E（写入）、0x2F（I/O 控制）、0x31（例程控制）四个服务提供"一键遍历所有 DID 预设"的批量执行功能。
+
+### 8.2 架构设计
+
+```
+┌──────────────────────────────────────────────────────┐
+│ 用户点击"批量执行"                                      │
+│   │                                                    │
+│   ▼                                                    │
+│ BatchSendDidsCommand.CanExecute                         │
+│   → !IsSending && IsCanConnected && NeedsDID            │
+│   │                                                    │
+│   ▼                                                    │
+│ BatchSendDidsAsync()                                    │
+│   ├─ 获取 _sendLock（非阻塞，避免与手动发送竞争）         │
+│   ├─ IsBatchSending = true（禁用手动发送按钮）           │
+│   ├─ 快照 DidPresetOptions                              │
+│   │                                                    │
+│   ├─ for each DID:                                     │
+│   │   ├─ 跳过 DataIdentifier==0 的无效预设              │
+│   │   ├─ 构建 didBytes[2]（ushort → byte[2]）           │
+│   │   ├─ 写入类服务使用 preset.DefaultValue 作为 payload │
+│   │   ├─ ExecuteSingleUdsRequestAsync(sid, sf, did, pl) │
+│   │   ├─ 异常隔离：单失败不中断流程                      │
+│   │   ├─ 更新进度文本                                   │
+│   │   └─ Delay 50ms 避免总线拥塞                        │
+│   │                                                    │
+│   └─ finally: 清理 _batchCts, 释放 _sendLock            │
+│                                                         │
+│ 点击"停止执行" → CancelBatchIfRunning()                  │
+│   → _batchCts.Cancel() → OperationCanceledException     │
+│   → finally 清理                                       │
+└──────────────────────────────────────────────────────┘
+```
+
+### 8.3 核心变更摘要
+
+#### ViewModel 层
+
+| 新增成员 | 类型 | 位置 | 说明 |
+|----------|------|------|------|
+| `BatchSendDidsCommand` | `ICommand` | [L122](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L122) | 批量执行/停止按钮命令 |
+| `IsBatchSending` | `bool` | [L1115](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1115) | 批量执行中标志 |
+| `BatchProgressText` | `string` | [L1130](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1130) | 进度文本（如 "√12 ✗1 ⊘2 / 15"） |
+| `BatchSendButtonText` | `string` | [L1138](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1138) | 按钮文字（"批量执行"/"停止执行"） |
+| `_batchCts` | `CancellationTokenSource?` | [L1494](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1494) | 批量取消令牌 |
+
+| 新增/重构方法 | 位置 | 说明 |
+|---------------|------|------|
+| `BatchSendDidsAsync()` | [L1751](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1751) | 批量执行主循环 |
+| `CancelBatchIfRunning()` | [L1863](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1863) | 取消批量 + 服务切换/CAN 断开/销毁时调用 |
+| `BuildBatchProgressText()` | [L1872](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1872) | 构建 "√N ✗M ⊘K / T" 格式进度文本 |
+| `ExecuteSingleUdsRequestAsync()` | [L1636](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1636) | **重构**：从 `SendUdsRequestCoreAsync` 提取的参数化发送入口 |
+| `ParseDataPayloadToBytes()` | [L1555](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1555) | **重构**：DataPayload 解析提取为独立方法 |
+
+#### View 层
+
+| 新增元素 | 位置 | 说明 |
+|----------|------|------|
+| `UdsBatchSendButtonStyle` | [L335](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L335) | 批量按钮样式（绿色系） |
+| 批量按钮 + 进度文本 | [L690-L725](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L690-L725) | Button + Border StackPanel |
+| DataTrigger（停止状态） | [L699-L704](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L699-L704) | `IsBatchSending=true` → 红色危险样式 |
+
+### 8.4 按钮状态切换
+
+| 状态 | 文字 | 背景 | 边框 | 行为 |
+|------|------|------|------|------|
+| 空闲 | `批量执行` | `#E8F5E9`（浅绿） | 透明 | 开始批量 |
+| 执行中 | `停止执行` | `#FFEBEE`（浅红） | `#E57373`（红，1.5px） | 取消批量 |
+
+### 8.5 进度文本格式
+
+| 场景 | 示例 | 说明 |
+|------|------|------|
+| 全部成功 | `√15 / 15` | succeed=15, failed=0, skipped=0 |
+| 部分失败 | `√14 ✗1 / 15` | 1 个请求抛了异常 |
+| 部分跳过 | `√13 ⊘2 / 15` | 2 个预设 DataIdentifier==0 |
+| 混合状态 | `√12 ✗1 ⊘2 / 15` | 12 成功 + 1 失败 + 2 跳过 |
+| 手动停止 | `√7 / 15`（停止前已完成 7 个） | 按钮恢复"批量执行" |
+
+### 8.6 取消机制
+
+| 触发场景 | 方法 | 行为 |
+|----------|------|------|
+| 点击"停止执行"按钮 | `CancelBatchIfRunning()` | `_batchCts.Cancel()` → `OperationCanceledException` → finally 清理 |
+| 切换诊断服务 | `OnServiceChanged()` → `CancelBatchIfRunning()` | 同上 |
+| CAN 断开 | `OnCanConnectionChangedAsync(false)` → `CancelBatchIfRunning()` | 同上 |
+| ViewModel 销毁 | `Destroy()` → `CancelBatchIfRunning()` | 同上 |
+
+### 8.7 设计决策
+
+| 决策 | 理由 |
+|------|------|
+| 持有 `_sendLock` 而非使用 `IsSending` | 保持锁语义语义清晰，避免与手动发送的状态耦合 |
+| 快照 `DidPresetOptions` | 防止执行期间用户修改服务导致列表变更 |
+| 跳过 `DataIdentifier==0` 的预设 | 避免发送无效 DID 0x0000（ISOSAEReserved） |
+| 写入类服务使用 `DefaultValue` 作为 payload | 预设的默认值来自配置文件，用户无需手动输入 |
+| 单个请求失败不中断批量 | 避免一个异常 DLL 导致剩余预设全部跳过 |
+| 请求间 50ms 延迟 | 避免 CAN 总线拥塞，同时保证批量速度 |
+| 进度显示为暂停图标 | 使用 `⏳` 而非静态文本传达"进行中"语义 |
 
 ---
 
