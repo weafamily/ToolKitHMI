@@ -2006,12 +2006,6 @@ namespace ToolKitHMI.ViewModels
                         continue;
                     }
 
-                    // 临时更新 UI 选中项（通过字段直写避免触发副作用的 setter）
-                    _isDidInternalUpdate = true;
-                    _selectedDidPreset = preset;
-                    RaisePropertyChanged(nameof(SelectedDidPreset));
-                    _isDidInternalUpdate = false;
-
                     // 构建 DID 字节
                     var didBytes = new[] { (byte)(preset.DataIdentifier >> 8), (byte)(preset.DataIdentifier & 0xFF) };
 
@@ -2030,6 +2024,18 @@ namespace ToolKitHMI.ViewModels
                     {
                         payload = ParseDataPayloadToBytes(preset.DefaultValue);
                     }
+
+                    // 临时更新 UI 选中项（通过字段直写避免触发副作用的 setter），
+                    // 并同步数据预览（DataPayload + UdsRequestPreview）随 DID 变化。
+                    _isDidInternalUpdate = true;
+                    _selectedDidPreset = preset;
+                    RaisePropertyChanged(nameof(SelectedDidPreset));
+                    _isDidInternalUpdate = false;
+
+                    DataPayload = shouldApplyDefaultValue && !string.IsNullOrEmpty(preset.DefaultValue)
+                        ? preset.DefaultValue
+                        : string.Empty;
+                    UpdateRequestPreview();
 
                     bool ok;
                     try

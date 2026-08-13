@@ -9,6 +9,7 @@
 > - v1.0 (2026-07-05): 初始分析 — 29 个代码质量问题 + ComboBox 联动 + 配置加载策略
 > - v1.1 (2026-08-12): 新增参数歧义全链路分析（15 项，已修复 10 项）+ 批量执行 DID 功能（已实现）
 > - v1.2 (2026-08-13): 配置加载/保存异步化（LoadConfig/SaveConfig → Async）+ 批量执行统计逻辑修复 + 进度条 UI 演进（三色文字叠加进度条）
+> - v1.3 (2026-08-13): 命令序列（cmd 命令执行）功能 + 状态机同步修复 + 批量执行数据预览同步修复
 
 ---
 
@@ -24,6 +25,7 @@
 - [八、批量执行 DID 功能（v1.1 新增）](#八批量执行-did-功能v11-新增)
 - [九、配置加载/保存异步化改造（v1.2 新增）](#九配置加载保存异步化改造v12-新增)
 - [十、批量执行统计修复与进度条 UI 演进（v1.2 新增）](#十批量执行统计修复与进度条-ui-演进v12-新增)
+- [十一、命令序列（cmd 命令执行）功能与相关修复（v1.3 新增）](#十一命令序列cmd-命令执行功能与相关修复v13-新增)
 
 ---
 
@@ -1053,6 +1055,92 @@ SendUdsCommand = new DelegateCommand(
 ### 10.6 进度条样式维护提示
 
 后续如需调整进度条颜色或动画，应修改 [ProgressBarStyles.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Styles/ProgressBarStyles.xaml) 中的 `MaterialProgressBarStyle`，而非在 View 内联修改。
+
+---
+
+## 十一、命令序列（cmd 命令执行）功能与相关修复（v1.3 新增）
+
+> **改造日期**: 2026-08-13
+> **背景**: 用户需要新增一个「cmd 命令执行」ComboBox（复用与子功能相同的 `MaterialComboBoxStyle`），用于从配置文件加载并执行 UDS 诊断命令序列。
+
+### 11.1 命令序列数据模型与解析
+
+**配置格式**：`$Cmd:{cmd1},{cmd2},...,{name}`，最后一个字段为命令序列名称，其余为连续十六进制字节流。
+
+```json
+"CmdPresets": [
+  "$Cmd:1003,31011234,3101FF00,3101FFFF,boot热身"
+]
+```
+
+**改动**：
+
+| 文件 | 改动 |
+|------|------|
+| [UdsConfigModels.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigModels.cs) | `UdsServiceRootConfig` 新增 `CmdPresets` 字段；新增 `UdsCmdPreset` 类与 `TryParse`（解析 `$Cmd:` 前缀、逗号分隔、奇数长度/非法 HEX 容错） |
+| [Uds_Config_B70KS_VIU.json](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Files/Uds_Config_B70KS_VIU.json) / [Uds_Config_B70KS_VDC.json](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Files/Uds_Config_B70KS_VDC.json) | 添加 `CmdPresets` 示例 |
+| [UdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs) | `BuildTemplateConfig` 默认模板含命令序列；`LoadConfigAsync` 补 `config.CmdPresets ??= new()` 防御初始化；新增 `GetCmdPresets()`（当前配置为空时回退默认模板，保证未加载配置前下拉也有选项） |
+| [IUdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/IUdsConfigService.cs) | 新增 `GetCmdPresets()` 接口 |
+
+### 11.2 UI 与执行逻辑
+
+**ViewModel** [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)：
+
+- 新增 `CmdCommandOptions`、`SelectedCmdCommand`、`ExecuteCmdCommand`
+- `PopulateCmdCommandOptions()` 在构造函数与 `LoadConfigurationAsync` 中调用
+- `ExecuteCmdCommandAsync()` 逐条执行命令序列，并按服务类型走状态机同步路径（见 11.3）
+
+**View** [UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml)：
+
+- DID 下方新增「命令序列」ComboBox（复用 `MaterialComboBoxStyle`）
+- 「命令执行」按钮移除 `IsEnabled="False"`，绑定 `ExecuteCmdCommand`
+
+### 11.3 命令序列执行的状态机同步修复
+
+**问题**：命令序列中 `1003`（切换扩展会话）原走 `ExecuteRawAsync`，只发原始帧、不更新会话状态机（仅 `Touch()`，不 `TransitionTo`），导致后续 `2701` 的 Phase 2 自动会话切换又发一次 `1003`（重复发送）；同时 `2701` 不会自动续发 `2702`（种子→密钥）。
+
+**修复**：`ExecuteCmdCommandAsync` 对三类会改变协议栈状态的服务改走状态机同步路径：
+
+| 命令 SID | 走哪个方法 | 效果 |
+|----------|-----------|------|
+| `0x10` | `ChangeSessionAsync` | 同步会话状态，避免重复 1003 |
+| `0x11` | `ExecuteAsync(0x11, subFunction)` | 复位后回 Default + 未解锁 + 等待 P3 恢复 |
+| `0x27` | `RequestSecurityAccessAsync` | 请求种子 → 提取种子 → 计算密钥 → 发送密钥全流程 |
+| 其余 | `ExecuteRawAsync` | 原始字节流发送（跳过验证） |
+
+**附带修复**：`ExecuteRawAsync` 原用固定 `ExtendedP2Ms`(5000ms) 盲等响应，导致「第一次延迟很久」；改走 `ExecuteAsync` 后按标准 `P2TimeoutMs` + NRC 0x78 循环时序等待，延迟明显改善。
+
+### 11.4 批量执行数据预览同步修复
+
+**问题**：批量执行时 DID 标识符 ComboBox 在自动切换，但数据预览没有随之变化。
+
+**根因**：[BatchSendDidsAsync](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1949-L2038) 更新当前 DID 时用字段直写 `_selectedDidPreset = preset;` + `RaisePropertyChanged`，绕过了 `SelectedDidPreset` setter（setter 内会更新 `DataPayload` 并调用 `UpdateRequestPreview()`）。
+
+**修复**：将 DID 选中项更新移到数据负载计算之后，并同步 `DataPayload` 与 `UpdateRequestPreview()`：
+
+```csharp
+_isDidInternalUpdate = true;
+_selectedDidPreset = preset;
+RaisePropertyChanged(nameof(SelectedDidPreset));
+_isDidInternalUpdate = false;
+
+DataPayload = shouldApplyDefaultValue && !string.IsNullOrEmpty(preset.DefaultValue)
+    ? preset.DefaultValue
+    : string.Empty;
+UpdateRequestPreview();
+```
+
+### 11.5 字段直写绕过 setter 全量排查
+
+对 [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs) 全部 46 个私有字段逐一排查，确认：
+
+- 唯一「绕过 setter 且未同步副作用」的字段直写是 `_selectedDidPreset`（已修复，见 11.4）。
+- `_isTesterPresentRunning`（`RollbackTesterPresentState`）与 `_udsRequestPreview`（`UpdateRequestPreview`）两处是**有意绕过 setter**（避免触发递归/副作用），且均已手动 `RaisePropertyChanged` 同步，无数据不同步风险。
+- 其余带副作用的属性（`SelectedService`/`SelectedSubFunction`/`SelectedCanIdSet`/`CustomDid`/`IsSending`/`IsBatchSending`/`IsCanConnected` 等）均仅通过 setter 更新。
+
+### 11.6 单元测试
+
+新增 [UdsCmdPresetTests.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI.Tests/Services/UdsCmdPresetTests.cs) 共 7 个用例，覆盖：正常解析、前缀大小写、无前缀、空值、字段不足、非法 HEX、奇数长度字节。
 
 ---
 
