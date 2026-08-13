@@ -448,6 +448,7 @@
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock
                                                     Grid.Column="0"
+                                                    Margin="12,0"
                                                     VerticalAlignment="Center"
                                                     FontWeight="SemiBold"
                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ComboBox}}"

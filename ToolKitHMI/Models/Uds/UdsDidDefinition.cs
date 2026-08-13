@@ -25,8 +25,8 @@ namespace ToolKitHMI.Models.Uds
 
         public string DidHex => $"0x{DataIdentifier:X4}";
 
-        /// <summary>ComboBox 显示文本：名称 + DID 标识符</summary>
+        /// <summary>ComboBox 显示文本：DID 标识符 - 描述</summary>
         public string DisplayWithDid =>
-            string.IsNullOrEmpty(DidDescription) ? DidHex : $"{DidDescription} ({DidHex})";
+            string.IsNullOrEmpty(DidDescription) ? DidHex : $"{DidHex} - {DidDescription}";
     }
 }
