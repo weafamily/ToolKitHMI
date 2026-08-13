@@ -5,6 +5,7 @@ using System.IO;
 using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
@@ -70,26 +71,34 @@ namespace ToolKitHMI.ViewModels
             _log = log;
             _canManager = canManager;
             LogDebug($"[{nameof(InputDataViewModel)}] 构造函数");
-            LoadConfiguration();
+            // 配置加载延迟到 OnNavigatedTo（异步读文件，避免阻塞 UI 线程）
         }
 
         // ── 配置加载 ──
 
-        /// <summary>从 input.json 加载信号配置，建立 CanId → 信号解析映射表</summary>
-        private void LoadConfiguration()
+        /// <summary>从 input.json 异步加载信号配置，建立 CanId → 信号解析映射表</summary>
+        private async Task LoadConfigurationAsync()
         {
             string? json = null;
 
-            var configPath = FindConfigPath();
-            if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
+            try
             {
-                json = File.ReadAllText(configPath, System.Text.Encoding.UTF8);
-                LogInfo($"[{nameof(InputDataViewModel)}] 使用外部配置文件: {configPath}");
+                var configPath = FindConfigPath();
+                if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
+                {
+                    json = await File.ReadAllTextAsync(configPath, System.Text.Encoding.UTF8);
+                    LogInfo($"[{nameof(InputDataViewModel)}] 使用外部配置文件: {configPath}");
+                }
+                else
+                {
+                    json = EmbeddedResourceHelper.ReadResourceAsString("Files.input.json");
+                    LogInfo($"[{nameof(InputDataViewModel)}] 使用嵌入式资源配置");
+                }
             }
-            else
+            catch (Exception ex)
             {
-                json = EmbeddedResourceHelper.ReadResourceAsString("Files.input.json");
-                LogInfo($"[{nameof(InputDataViewModel)}] 使用嵌入式资源配置");
+                LogError(ex, $"[{nameof(InputDataViewModel)}] 读取配置文件失败");
+                return;
             }
 
             if (string.IsNullOrEmpty(json))
@@ -215,9 +224,12 @@ namespace ToolKitHMI.ViewModels
 
         // ── INavigationAware ──
 
-        /// <summary>导航到此页面时：创建匿名观察者并注册到 CAN 管理器</summary>
-        public void OnNavigatedTo(NavigationContext navigationContext)
+        /// <summary>导航到此页面时：异步加载配置，再创建匿名观察者并注册到 CAN 管理器</summary>
+        public async void OnNavigatedTo(NavigationContext navigationContext)
         {
+            // 先异步加载配置（读文件不阻塞 UI 线程），加载完成后再注册观察者
+            await LoadConfigurationAsync();
+
             LogInfo($"[{nameof(InputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
 
             if (_canObserver != null) return;

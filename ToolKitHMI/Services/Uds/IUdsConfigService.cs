@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace ToolKitHMI.Services.Uds
 {
@@ -11,8 +12,8 @@ namespace ToolKitHMI.Services.Uds
         UdsServiceRootConfig CurrentConfig { get; }
         string ConfigFilePath { get; }
         bool ConfigFileExists { get; }
-        bool LoadConfig(string filePath);
-        bool SaveConfig(string? filePath = null);
+        Task<bool> LoadConfigAsync(string filePath);
+        Task<bool> SaveConfigAsync(string? filePath = null);
         void ApplyDefaultTemplate();
         List<UdsParameterPresetJson> GetPresetsForService(byte sid);
     }

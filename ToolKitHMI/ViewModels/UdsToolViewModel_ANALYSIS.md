@@ -1,13 +1,14 @@
 # UdsToolViewModel 全功能分析报告
 
-> **更新日期**: 2026-08-12
-> **分析对象**: [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)（≈2000 行）
-> **配套文件**: [UdsServiceDescriptor.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsServiceDescriptor.cs), [UdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs), [UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml), [UdsEnums.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsEnums.cs)
-> **分析范围**: 代码质量、Combobox 联动逻辑、诊断配置加载策略、参数传递全链路分析、批量执行功能
+> **更新日期**: 2026-08-13
+> **分析对象**: [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)（≈2200 行）
+> **配套文件**: [UdsServiceDescriptor.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsServiceDescriptor.cs), [UdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs), [UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml), [UdsEnums.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsEnums.cs), [ProgressBarStyles.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Styles/ProgressBarStyles.xaml)
+> **分析范围**: 代码质量、Combobox 联动逻辑、诊断配置加载策略、参数传递全链路分析、批量执行功能、异步化改造、进度条 UI 演进
 
 > **版本历史**:
 > - v1.0 (2026-07-05): 初始分析 — 29 个代码质量问题 + ComboBox 联动 + 配置加载策略
 > - v1.1 (2026-08-12): 新增参数歧义全链路分析（15 项，已修复 10 项）+ 批量执行 DID 功能（已实现）
+> - v1.2 (2026-08-13): 配置加载/保存异步化（LoadConfig/SaveConfig → Async）+ 批量执行统计逻辑修复 + 进度条 UI 演进（三色文字叠加进度条）
 
 ---
 
@@ -21,6 +22,8 @@
 - [六、问题修复优先级建议](#六问题修复优先级建议)
 - [七、参数传递全链路分析（v1.1 新增）](#七参数传递全链路分析v11-新增)
 - [八、批量执行 DID 功能（v1.1 新增）](#八批量执行-did-功能v11-新增)
+- [九、配置加载/保存异步化改造（v1.2 新增）](#九配置加载保存异步化改造v12-新增)
+- [十、批量执行统计修复与进度条 UI 演进（v1.2 新增）](#十批量执行统计修复与进度条-ui-演进v12-新增)
 
 ---
 
@@ -825,6 +828,8 @@ public class UdsConfigService : IUdsConfigService, IDisposable
 
 > **实现日期**: 2026-08-12  
 > **状态**: 已实现，编译通过
+>
+> ⚠️ 本章记录 v1.1 初始实现；进度统计逻辑与进度条 UI 已在 v1.2 重构，详见 [第十章](#十批量执行统计修复与进度条-ui-演进v12-新增)。
 
 ### 8.1 功能概述
 
@@ -928,6 +933,126 @@ public class UdsConfigService : IUdsConfigService, IDisposable
 | 单个请求失败不中断批量 | 避免一个异常 DLL 导致剩余预设全部跳过 |
 | 请求间 50ms 延迟 | 避免 CAN 总线拥塞，同时保证批量速度 |
 | 进度显示为暂停图标 | 使用 `⏳` 而非静态文本传达"进行中"语义 |
+
+---
+
+## 九、配置加载/保存异步化改造（v1.2 新增）
+
+> **改造日期**: 2026-08-13
+> **动机**: 加载/保存配置为文件 IO（`File.ReadAllText` / `File.WriteAllText`），原先在 UI 线程同步执行，会阻塞界面。
+
+### 9.1 改造范围
+
+| 层 | 类型 | 改造内容 |
+|----|------|----------|
+| 接口 | [IUdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/IUdsConfigService.cs#L15-L16) | `bool LoadConfig(string)` → `Task<bool> LoadConfigAsync(string)`；`bool SaveConfig(string?)` → `Task<bool> SaveConfigAsync(string?)` |
+| 服务实现 | [UdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs#L63-L106) | `File.ReadAllText` → `await File.ReadAllTextAsync(...)`；`File.WriteAllText` → `await File.WriteAllTextAsync(...)`（均显式 `Encoding.UTF8`） |
+| ViewModel | [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L118-L119) | 命令改为 `async () => await LoadConfigurationAsync()/SaveConfigurationAsync()` |
+| ViewModel | [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1977-L1994) | `LoadConfiguration` → `LoadConfigurationAsync`，内部 `await _configService.LoadConfigAsync(filePath)` |
+| ViewModel | [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L2201-L2221) | `SaveConfiguration` → `SaveConfigurationAsync`，内部 `await _configService.SaveConfigAsync(filePath)` |
+| 测试 | `UdsConfigServiceNullFieldTests.cs` | 4 个测试方法改 `async Task`，`await svc.LoadConfigAsync` |
+
+### 9.2 关键设计决策
+
+| 决策 | 理由 |
+|------|------|
+| 命令回调用 `async () => await ...` 而非 `async void` | `DelegateCommand` 的 `Action` 委托无法返回 `Task`，用 lambda 包裹 `async Task` 方法，异常仍能在方法内被 `try/catch` 捕获并记录日志，不向上抛 |
+| 文件 IO 保留显式 `Encoding.UTF8` | 遵循 AGENTS.md §1.2，禁止依赖 `Encoding.Default`，避免中文 Windows 下 GBK 乱码 |
+| `LoadConfigAsync`/`SaveConfigAsync` 返回 `Task<bool>` | 与原先 `bool` 语义一致，调用方据此判断成功/失败并 `LogWarn`，不改变既有错误处理契约 |
+
+### 9.3 注意事项
+
+- **异步化未改变业务语义**：加载/保存仍通过 `OpenFileDialog`/`SaveFileDialog` 弹窗，用户取消时直接 `return`。
+- **配置加载后仍沿用 `_isBatchUpdatingCanIds` + `finally UpdateStackAddressesIfOpen()`** 的批量热更新策略，异步改造不影响该逻辑。
+- 三个数据页 ViewModel（Analog/Input/Output）也已完成同款异步化改造（构造函数加载延迟到 `OnNavigatedTo`，`async void` 实现 `INavigationAware`），风格与 UDS 保持一致。
+
+---
+
+## 十、批量执行统计修复与进度条 UI 演进（v1.2 新增）
+
+> **改造日期**: 2026-08-13
+> **背景**: v1.1 的批量执行存在两个问题——① 进度仅用文本 `√N ✗M ⊘K / T`，视觉反馈弱；② 统计逻辑错误：2E 服务返回 NRC 否定响应时被误计为成功。
+
+### 10.1 统计逻辑修复
+
+**根因**：v1.1 的 `ExecuteSingleUdsRequestAsync` 返回 `void`，批量循环用「是否抛异常」区分成功/失败。但 `_udsStack.ExecuteAsync` 对 NRC 否定响应**不抛异常**，而是返回 `Success=false`，导致失败被漏计。
+
+**修复**：`ExecuteSingleUdsRequestAsync` 改为返回 `Task<bool>`，返回 `execResult?.Success == true`；批量循环据此统计：
+
+```csharp
+// [UdsToolViewModel.cs#L1729-L1743]
+private async Task<bool> ExecuteSingleUdsRequestAsync(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload)
+{
+    if (_udsStack == null) return false;
+    var execResult = await _udsStack.ExecuteAsync(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload);
+    // ... 0x2E 自动回读 0x22 逻辑不变 ...
+    return execResult?.Success == true;   // ← 以业务结果为准，而非是否抛异常
+}
+```
+
+```csharp
+// [UdsToolViewModel.cs#L1895-L1909]
+if (ok) { succeeded++; }
+else    { failed++; }  // 含 NRC 否定响应 / 校验失败 / 传输失败
+BatchProgressValue = succeeded + failed + skipped;
+BatchFailedCount = failed;
+BatchSucceededCount = succeeded;
+BatchTotalCount = total;
+BatchProgressText = BuildBatchProgressText(total, succeeded, failed);
+```
+
+### 10.2 进度呈现从文本改为进度条 + 三色统计文字
+
+| 维度 | v1.1（旧） | v1.2（新） |
+|------|-----------|-----------|
+| 载体 | 文本 `BatchProgressText` | `ProgressBar`（`MaterialProgressBarStyle`）+ 叠加文字 |
+| 文字格式 | `√N ✗M ⊘K / T` | `失败 / 成功 / 总数`（三色区分） |
+| 失败颜色 | 无 | `#FF5252`（红） |
+| 成功颜色 | 无 | `#00E676`（绿） |
+| 总数颜色 | 无 | `#FFFFFF`（白，带阴影） |
+| 位置 | 左栏按钮区下方 | 左栏 UDS 诊断服务区域底部（`DockPanel.Dock="Bottom"`） |
+
+### 10.3 ViewModel 进度属性拆分
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| `BatchProgressValue` | `int` | 进度条当前值（已处理 = 成功 + 失败 + 跳过） |
+| `BatchProgressMaximum` | `int` | 进度条最大值（空闲时为 1，避免 indeterminate 动画） |
+| `BatchFailedCount` | `int` | 失败次数（红色） |
+| `BatchSucceededCount` | `int` | 成功次数（绿色） |
+| `BatchTotalCount` | `int` | 总个数（白色） |
+| `BatchProgressText` | `string` | 备用文本，格式 `{failed} / {succeeded} / {total}` |
+
+`BuildBatchProgressText` 与 `ResetBatchProgressDisplay` 相应更新为 `0 / 0 / {total}` 初始/重置值。
+
+### 10.4 按钮互斥
+
+`SendUdsCommand`（发送诊断）的 `CanExecute` 增加 `!IsBatchSending` 条件，与 `BatchSendDidsCommand` 双向互斥：
+
+```csharp
+// [UdsToolViewModel.cs#L111-L117]
+SendUdsCommand = new DelegateCommand(
+    async () => await SendUdsRequestAsync(),
+    () => !IsSending && !IsBatchSending && IsCanConnected && _selectedService != null && _udsStack != null && _udsStack.IsOpen)
+    .ObservesProperty(() => IsSending)
+    .ObservesProperty(() => IsBatchSending)
+    ...
+```
+
+### 10.5 UI 布局与样式调整
+
+| 变更 | 位置 |
+|------|------|
+| 删除底部状态栏 | [UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml) |
+| 进度条移至左栏底部 | [UdsToolView.xaml#L622-L662](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L622-L662) |
+| 三色统计文字叠加在进度条上 | 同上（`Grid` + `StackPanel HorizontalAlignment=Center`） |
+| 新增 `MaterialProgressBarStyle`（高度 10px，轨道 `#BBDEFB`，指示器 `#1976D2`） | [ProgressBarStyles.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Styles/ProgressBarStyles.xaml) |
+| 保存配置按钮改青色 Teal 系 `UdsSaveConfigButtonStyle`，与批量按钮区分 | [UdsToolView.xaml#L222](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L222) |
+| 消除按钮视觉抖动：移除所有 `ScaleTransform`/`TranslateTransform`/`RenderTransform` | [UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml) |
+
+### 10.6 进度条样式维护提示
+
+后续如需调整进度条颜色或动画，应修改 [ProgressBarStyles.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Styles/ProgressBarStyles.xaml) 中的 `MaterialProgressBarStyle`，而非在 View 内联修改。
 
 ---
 

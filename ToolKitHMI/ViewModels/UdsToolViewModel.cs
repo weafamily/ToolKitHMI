@@ -116,8 +116,8 @@ namespace ToolKitHMI.ViewModels
                 .ObservesProperty(() => IsBatchSending)
                 .ObservesProperty(() => IsCanConnected)
                 .ObservesProperty(() => SelectedService);
-            LoadConfigCommand = new DelegateCommand(() => LoadConfiguration(), () => _configService != null);
-            SaveConfigCommand = new DelegateCommand(() => SaveConfiguration());
+            LoadConfigCommand = new DelegateCommand(async () => await LoadConfigurationAsync(), () => _configService != null);
+            SaveConfigCommand = new DelegateCommand(async () => await SaveConfigurationAsync());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
             BatchSendDidsCommand = new DelegateCommand(
@@ -1974,7 +1974,7 @@ namespace ToolKitHMI.ViewModels
         ///   ③ SelectedSubFunction / CustomDid / DataPayload
         /// 用户取消选择则不做任何操作。
         /// </summary>
-        private void LoadConfiguration()
+        private async Task LoadConfigurationAsync()
         {
             var dlg = new OpenFileDialog
             {
@@ -1991,7 +1991,7 @@ namespace ToolKitHMI.ViewModels
 
             // 先尝试加载 JSON 文件，成功后再设置批量更新标志并恢复 UI
             // （避免加载失败后 finally 执行无意义的 UpdateStackAddressesIfOpen）
-            if (!_configService.LoadConfig(filePath))
+            if (!await _configService.LoadConfigAsync(filePath))
             {
                 LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误或文件不存在）— 文件={filePath}");
                 return;
@@ -2198,7 +2198,7 @@ namespace ToolKitHMI.ViewModels
         /// 不合并当前 UI 的修改（用于导出标准模板，而非保存用户当前状态）。
         /// 默认文件名格式：Uds_Config_Template.json
         /// </summary>
-        private void SaveConfiguration()
+        private async Task SaveConfigurationAsync()
         {
             // 弹出保存对话框
             var defaultFileName = $"Uds_Config_Template.json";
@@ -2218,7 +2218,7 @@ namespace ToolKitHMI.ViewModels
             _configService.ApplyDefaultTemplate();
 
             var filePath = dlg.FileName;
-            var success = _configService.SaveConfig(filePath);
+            var success = await _configService.SaveConfigAsync(filePath);
             if (success)
                 LogInfo($"[UDS] 配置保存成功 — 文件={filePath} 算法={SelectedSecurityAlgorithm}");
             else

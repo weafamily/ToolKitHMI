@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace ToolKitHMI.Services.Uds
 {
@@ -54,19 +55,19 @@ namespace ToolKitHMI.Services.Uds
         }
 
         /// <summary>
-        /// 从指定路径的 JSON 文件加载配置。
-        /// 加载成功后更新内部 ConfigFilePath，后续 SaveConfig() 将保存到新路径。
+        /// 从指定路径的 JSON 文件异步加载配置。
+        /// 加载成功后更新内部 ConfigFilePath，后续 SaveConfigAsync() 将保存到新路径。
         /// </summary>
         /// <param name="filePath">JSON 配置文件完整路径</param>
         /// <returns>成功返回 true；文件不存在或解析失败返回 false（保持原有配置不变）</returns>
-        public bool LoadConfig(string filePath)
+        public async Task<bool> LoadConfigAsync(string filePath)
         {
             try
             {
                 if (!File.Exists(filePath))
                     return false;
 
-                var json = File.ReadAllText(filePath, Encoding.UTF8);
+                var json = await File.ReadAllTextAsync(filePath, Encoding.UTF8);
                 var config = JsonSerializer.Deserialize<UdsServiceRootConfig>(json, _jsonOptions);
                 if (config == null)
                     return false;
@@ -77,7 +78,7 @@ namespace ToolKitHMI.Services.Uds
                 config.ParameterPreset ??= new UdsParameterPresetConfig();
 
                 _config = config;
-                _configFilePath = filePath;  // 后续 SaveConfig 保存到新路径
+                _configFilePath = filePath;  // 后续 SaveConfigAsync 保存到新路径
                 // M-10 修复：安全触发事件，锁内获取委托引用后锁外 Invoke
                 EventHandler? handlers;
                 lock (_eventLock) handlers = _configChangedHandlers;
@@ -91,8 +92,8 @@ namespace ToolKitHMI.Services.Uds
             }
         }
 
-        /// <summary>保存当前配置到 JSON 文件</summary>
-        public bool SaveConfig(string? filePath = null)
+        /// <summary>异步保存当前配置到 JSON 文件</summary>
+        public async Task<bool> SaveConfigAsync(string? filePath = null)
         {
             try
             {
@@ -102,7 +103,7 @@ namespace ToolKitHMI.Services.Uds
                     Directory.CreateDirectory(dir);
 
                 var json = JsonSerializer.Serialize(_config, _jsonOptions);
-                File.WriteAllText(target, json, Encoding.UTF8);
+                await File.WriteAllTextAsync(target, json, Encoding.UTF8);
                 return true;
             }
             catch (Exception ex)

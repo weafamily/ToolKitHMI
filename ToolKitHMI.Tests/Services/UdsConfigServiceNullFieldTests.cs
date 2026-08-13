@@ -33,7 +33,7 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void LoadConfig_ConnectionNull_ShouldNotCrash()
+        public async Task LoadConfig_ConnectionNull_ShouldNotCrash()
         {
             // Arrange — JSON 中 Connection 显式为 null
             var json = """
@@ -52,7 +52,7 @@ namespace ToolKitHMI.Tests.Services
             var svc = new UdsConfigService(filePath);
 
             // Act
-            var result = svc.LoadConfig(filePath);
+            var result = await svc.LoadConfigAsync(filePath);
 
             // Assert — LoadConfig 成功，Connection 被 ??= 修复为非 null
             result.Should().BeTrue();
@@ -61,7 +61,7 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void LoadConfig_AllFieldsNull_ShouldNotCrash()
+        public async Task LoadConfig_AllFieldsNull_ShouldNotCrash()
         {
             // Arrange — Connection/Services/ParameterPreset 全为 null
             var json = """
@@ -78,7 +78,7 @@ namespace ToolKitHMI.Tests.Services
             var svc = new UdsConfigService(filePath);
 
             // Act
-            var result = svc.LoadConfig(filePath);
+            var result = await svc.LoadConfigAsync(filePath);
 
             // Assert — 所有 null 字段被修复为默认实例
             result.Should().BeTrue();
@@ -89,7 +89,7 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void LoadConfig_AllFieldsNull_GetPresetsForService_ShouldNotCrash()
+        public async Task LoadConfig_AllFieldsNull_GetPresetsForService_ShouldNotCrash()
         {
             // Arrange — ParameterPreset 为 null，验证 GetPresetsForService 的 null 守卫
             var json = """
@@ -102,7 +102,7 @@ namespace ToolKitHMI.Tests.Services
             """;
             var filePath = WriteJson("PresetNull.json", json);
             var svc = new UdsConfigService(filePath);
-            svc.LoadConfig(filePath);
+            await svc.LoadConfigAsync(filePath);
 
             // Act — 调用 GetPresetsForService，不应抛 NullReferenceException
             // 注意：LoadConfig 后 ParameterPreset 已被 ??= 修复，此处验证修复后的正常行为
@@ -114,7 +114,7 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void LoadConfig_MalformedJson_ShouldReturnFalse()
+        public async Task LoadConfig_MalformedJson_ShouldReturnFalse()
         {
             // Arrange — JSON 语法错误
             var json = "{ this is not valid json }";
@@ -122,7 +122,7 @@ namespace ToolKitHMI.Tests.Services
             var svc = new UdsConfigService(filePath);
 
             // Act
-            var result = svc.LoadConfig(filePath);
+            var result = await svc.LoadConfigAsync(filePath);
 
             // Assert — 返回 false，不崩溃
             result.Should().BeFalse();
