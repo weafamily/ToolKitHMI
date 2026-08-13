@@ -43,7 +43,7 @@
     <Style x:Key="MaterialComboBoxStyle" TargetType="ComboBox">
         <!--  布局  -->
         <Setter Property="Height" Value="32" />
-        <Setter Property="MinWidth" Value="120" />
+        <Setter Property="MinWidth" Value="150" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="FontFamily" Value="'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif" />
         <Setter Property="VerticalContentAlignment" Value="Center" />

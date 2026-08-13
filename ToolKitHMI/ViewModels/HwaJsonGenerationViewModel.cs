@@ -283,19 +283,19 @@ namespace ToolKitHMI.ViewModels
 
                 ParsedIoResult result = _lastResult;
 
-                await Task.Run(() =>
+                await Task.Run(async () =>
                 {
                     // 1. input.json
                     var inputCfg = BuildInputConfig(result, sourceFileName, now);
-                    WriteJson(Path.Combine(outputDir, "input.json"), inputCfg, ct);
+                    await WriteJsonAsync(Path.Combine(outputDir, "input.json"), inputCfg, ct);
 
                     // 2. output.json（修正格式）
                     var outputCfg = BuildOutputConfig(result, sourceFileName, now);
-                    WriteJson(Path.Combine(outputDir, "output.json"), outputCfg, ct);
+                    await WriteJsonAsync(Path.Combine(outputDir, "output.json"), outputCfg, ct);
 
                     // 3. analog.json
                     var analogCfg = BuildAnalogConfig(result, sourceFileName, now);
-                    WriteJson(Path.Combine(outputDir, "analog.json"), analogCfg, ct);
+                    await WriteJsonAsync(Path.Combine(outputDir, "analog.json"), analogCfg, ct);
                 }, ct);
 
                 StatusText = $"已生成 3 个 JSON 至 {outputDir}";
@@ -467,14 +467,14 @@ namespace ToolKitHMI.ViewModels
 
         // ───────────────────────────────────────────────────── JSON 写盘（原子写）
 
-        private static void WriteJson<T>(string path, T data, CancellationToken ct)
+        private static async Task WriteJsonAsync<T>(string path, T data, CancellationToken ct)
         {
             string json = JsonSerializer.Serialize(data, _jsonWriteOptions);
             ct.ThrowIfCancellationRequested();
 
             // 临时文件 + 原子替换，避免写一半被中断造成损坏
             string tmp = path + ".tmp";
-            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            await File.WriteAllTextAsync(tmp, json, new UTF8Encoding(false), ct);
             ct.ThrowIfCancellationRequested();
 
             if (File.Exists(path))
