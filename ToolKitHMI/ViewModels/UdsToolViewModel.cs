@@ -111,8 +111,9 @@ namespace ToolKitHMI.ViewModels
         {
             SendUdsCommand = new DelegateCommand(
                 async () => await SendUdsRequestAsync(),
-                () => !IsSending && IsCanConnected && _selectedService != null && _udsStack != null && _udsStack.IsOpen)
+                () => !IsSending && !IsBatchSending && IsCanConnected && _selectedService != null && _udsStack != null && _udsStack.IsOpen)
                 .ObservesProperty(() => IsSending)
+                .ObservesProperty(() => IsBatchSending)
                 .ObservesProperty(() => IsCanConnected)
                 .ObservesProperty(() => SelectedService);
             LoadConfigCommand = new DelegateCommand(() => LoadConfiguration(), () => _configService != null);

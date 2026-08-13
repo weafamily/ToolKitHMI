@@ -146,7 +146,6 @@
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Padding" Value="12,6" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -160,22 +159,9 @@
                                               VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.5" />
+                                <Setter Property="Effect" Value="{x:Null}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -200,23 +186,10 @@
                             <DropShadowEffect Color="#42A5F5" BlurRadius="8" Opacity="0.5" Direction="0" />
                         </Setter.Value>
                     </Setter>
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <TransformGroup>
-                                <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
-                                <TranslateTransform X="0" Y="-1" />
-                            </TransformGroup>
-                        </Setter.Value>
-                    </Setter>
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
                     <Setter Property="Background" Value="#90CAF9" />
                     <Setter Property="Effect" Value="{x:Null}" />
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
-                        </Setter.Value>
-                    </Setter>
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -237,60 +210,34 @@
                             <DropShadowEffect Color="#FF9800" BlurRadius="8" Opacity="0.5" Direction="0" />
                         </Setter.Value>
                     </Setter>
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <TransformGroup>
-                                <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
-                                <TranslateTransform X="0" Y="-1" />
-                            </TransformGroup>
-                        </Setter.Value>
-                    </Setter>
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
                     <Setter Property="Background" Value="#FFCC80" />
                     <Setter Property="Effect" Value="{x:Null}" />
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
-                        </Setter.Value>
-                    </Setter>
                 </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- ========== 保存配置按钮（绿色系） ========== -->
+        <!-- ========== 保存配置按钮（青色 Teal 系，与批量执行绿色区分） ========== -->
         <Style x:Key="UdsSaveConfigButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Background" Value="#E8F5E9" />
-            <Setter Property="Foreground" Value="#388E3C" />
+            <Setter Property="Background" Value="#E0F2F1" />
+            <Setter Property="Foreground" Value="#00796B" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#C8E6C9" />
-                    <Setter Property="BorderBrush" Value="#66BB6A" />
+                    <Setter Property="Background" Value="#B2DFDB" />
+                    <Setter Property="BorderBrush" Value="#26A69A" />
                     <Setter Property="Effect">
                         <Setter.Value>
-                            <DropShadowEffect Color="#66BB6A" BlurRadius="8" Opacity="0.5" Direction="0" />
-                        </Setter.Value>
-                    </Setter>
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <TransformGroup>
-                                <ScaleTransform ScaleX="1.02" ScaleY="1.02" />
-                                <TranslateTransform X="0" Y="-1" />
-                            </TransformGroup>
+                            <DropShadowEffect Color="#26A69A" BlurRadius="8" Opacity="0.5" Direction="0" />
                         </Setter.Value>
                     </Setter>
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#A5D6A7" />
+                    <Setter Property="Background" Value="#80CBC4" />
                     <Setter Property="Effect" Value="{x:Null}" />
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
-                        </Setter.Value>
-                    </Setter>
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -311,23 +258,10 @@
                             <DropShadowEffect Color="#AB47BC" BlurRadius="12" Opacity="0.6" Direction="0" />
                         </Setter.Value>
                     </Setter>
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <TransformGroup>
-                                <ScaleTransform ScaleX="1.03" ScaleY="1.03" />
-                                <TranslateTransform X="0" Y="-2" />
-                            </TransformGroup>
-                        </Setter.Value>
-                    </Setter>
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
                     <Setter Property="Background" Value="#CE93D8" />
                     <Setter Property="Effect" Value="{x:Null}" />
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <ScaleTransform ScaleX="0.97" ScaleY="0.97" />
-                        </Setter.Value>
-                    </Setter>
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -343,9 +277,15 @@
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#C8E6C9" />
                     <Setter Property="BorderBrush" Value="#43A047" />
+                    <Setter Property="Effect">
+                        <Setter.Value>
+                            <DropShadowEffect Color="#43A047" BlurRadius="12" Opacity="0.6" Direction="0" />
+                        </Setter.Value>
+                    </Setter>
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
                     <Setter Property="Background" Value="#A5D6A7" />
+                    <Setter Property="Effect" Value="{x:Null}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -357,6 +297,21 @@
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#CFD8DC" />
+                    <Setter Property="BorderBrush" Value="#78909C" />
+                    <Setter Property="Effect">
+                        <Setter.Value>
+                            <DropShadowEffect Color="#78909C" BlurRadius="12" Opacity="0.6" Direction="0" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#B0BEC5" />
+                    <Setter Property="Effect" Value="{x:Null}" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsDataGridHeaderStyle" TargetType="DataGridColumnHeader">

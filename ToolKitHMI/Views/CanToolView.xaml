@@ -655,7 +655,7 @@
                     SelectedItem="{Binding SelectedCanBaudrate}"
                     IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource MaterialComboBoxStyle}"
-                    Tag="Baudrate" />
+                    Tag="CAN Baudrate" />
 
                 <!--  CAN FD 波特率  -->
                 <ComboBox
@@ -665,7 +665,7 @@
                     SelectedItem="{Binding SelectedCanfdBaudrate}"
                     IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource MaterialComboBoxStyle}"
-                    Tag="FD Brs" />
+                    Tag="FD Baudrate" />
 
                 <!--  CAN FD 支持  -->
                 <TextBlock
@@ -684,7 +684,7 @@
                     Grid.Column="11"
                     Margin="16,0,6,0"
                     Style="{StaticResource ToolbarLabelStyle}"
-                    Text="BRS" />
+                    Text="Brs" />
                 <ToggleButton
                     Grid.Column="12"
                     IsChecked="{Binding BrsEnabled}"
