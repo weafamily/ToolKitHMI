@@ -350,6 +350,15 @@
             </Style.Triggers>
         </Style>
 
+        <!-- ========== 命令执行按钮（灰色系，预留/禁用态占位） ========== -->
+        <Style x:Key="UdsCommandExecuteButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Background" Value="#ECEFF1" />
+            <Setter Property="Foreground" Value="#90A4AE" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+
         <Style x:Key="UdsDataGridHeaderStyle" TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="{StaticResource UdsSectionBg}" />
             <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
@@ -655,6 +664,26 @@
                         </Grid>
                     </Border>
 
+                    <!-- 批量执行进度条（左栏底部，常显示，文字居中叠加） -->
+                    <Border DockPanel.Dock="Bottom" Margin="14,0,14,10">
+                        <Grid>
+                            <ProgressBar Minimum="0"
+                                         Maximum="{Binding BatchProgressMaximum}"
+                                         Value="{Binding BatchProgressValue}"
+                                         Style="{StaticResource MaterialProgressBarStyle}" />
+                            <TextBlock Text="{Binding BatchProgressText}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="White">
+                                <TextBlock.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                </TextBlock.Effect>
+                            </TextBlock>
+                        </Grid>
+                    </Border>
+
                     <StackPanel DockPanel.Dock="Bottom" Margin="14,0,14,12">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -707,21 +736,13 @@
                                     </Style>
                                 </Button.Style>
                             </Button>
-                            <!-- 执行进度（列1，对齐清空日志/发送诊断，常显示） -->
-                            <Border Grid.Row="2" Grid.Column="1"
-                                    Background="{StaticResource UdsSectionBg}"
-                                    CornerRadius="4"
-                                    Padding="10,4"
-                                    Margin="4,4,0,0">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#x23F3; " FontSize="13" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding BatchProgressText}"
-                                               Style="{StaticResource UdsLabelStyle}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{StaticResource UdsAccent}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Border>
+                            <!-- 命令执行按钮（列1，预留，后续开发新功能） -->
+                            <Button Grid.Row="2" Grid.Column="1"
+                                    Content="命令执行"
+                                    Style="{StaticResource UdsCommandExecuteButtonStyle}"
+                                    IsEnabled="False"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="4,4,0,0" />
                         </Grid>
                     </StackPanel>
 

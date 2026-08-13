@@ -873,8 +873,8 @@ public class UdsToolViewModelTests
 
         await InvokeBatchSendAsync(vm);
 
-        // 批量完成后进度恢复就绪
-        vm.BatchProgressText.Should().Be("就绪");
+        // 批量完成后进度保持为完成状态（3 / 3）
+        vm.BatchProgressText.Should().Be("3 / 3");
     }
 
     [Fact]
@@ -1007,9 +1007,9 @@ public class UdsToolViewModelTests
         // 批量应在取消后结束（不会抛到外面）
         await InvokeBatchSendAsync(vm);
 
-        // 取消后状态应清理
+        // 取消后状态清理，进度停在中断处（第一个请求已成功执行）
         vm.IsBatchSending.Should().BeFalse();
-        vm.BatchProgressText.Should().Be("就绪");
+        vm.BatchProgressText.Should().Be("1 / 5");
         vm.BatchSendButtonText.Should().Be("批量执行");
     }
 
@@ -1037,9 +1037,9 @@ public class UdsToolViewModelTests
 
         await InvokeBatchSendAsync(vm);
 
-        // 取消后状态应清理
+        // 取消后状态应清理（已切换到 0x10 服务，DID 预设清空）
         vm.IsBatchSending.Should().BeFalse();
-        vm.BatchProgressText.Should().Be("就绪");
+        vm.BatchProgressText.Should().Be("0 / 0");
     }
 
     #endregion
@@ -1202,7 +1202,7 @@ public class UdsToolViewModelTests
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 15, 15, 0, 0);
-        result.Should().Be("\u221A15 / 15"); // √15 / 15
+        result.Should().Be("15 / 15");
     }
 
     [Fact]
@@ -1210,7 +1210,7 @@ public class UdsToolViewModelTests
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 15, 12, 1, 2);
-        result.Should().Be("\u221A12 \u27171 \u22982 / 15"); // √12 ✗1 ⊘2 / 15
+        result.Should().Be("15 / 15"); // 12 + 1 + 2 = 15
     }
 
     [Fact]
@@ -1218,7 +1218,7 @@ public class UdsToolViewModelTests
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 5, 0, 5, 0);
-        result.Should().Be("\u27175 / 5"); // ✗5 / 5
+        result.Should().Be("5 / 5");
     }
 
     [Fact]
@@ -1226,7 +1226,7 @@ public class UdsToolViewModelTests
     {
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 3, 0, 0, 3);
-        result.Should().Be("\u22983 / 3"); // ⊘3 / 3
+        result.Should().Be("3 / 3");
     }
 
     #endregion

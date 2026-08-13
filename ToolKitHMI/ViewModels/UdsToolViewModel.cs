@@ -1137,12 +1137,28 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        private string _batchProgressText = "就绪";
-        /// <summary>批量执行进度文本（如 "√12 ✗1 ⊘2 / 15"），空闲时显示 "就绪"</summary>
+        private string _batchProgressText = "0 / 0";
+        /// <summary>批量执行进度文本（如 "15 / 15"），空闲时显示 "0 / 总个数"</summary>
         public string BatchProgressText
         {
             get => _batchProgressText;
             set => SetProperty(ref _batchProgressText, value);
+        }
+
+        private int _batchProgressValue;
+        /// <summary>批量执行已处理数量（含成功/失败/跳过），绑定进度条 Value</summary>
+        public int BatchProgressValue
+        {
+            get => _batchProgressValue;
+            set => SetProperty(ref _batchProgressValue, value);
+        }
+
+        private int _batchProgressMaximum = 1;
+        /// <summary>批量执行总数量，绑定进度条 Maximum（空闲时为 1，避免进度条 indeterminate 动画）</summary>
+        public int BatchProgressMaximum
+        {
+            get => _batchProgressMaximum;
+            set => SetProperty(ref _batchProgressMaximum, value);
         }
 
         /// <summary>批量按钮显示文字（批量执行 / 停止执行）</summary>
@@ -1216,6 +1232,9 @@ namespace ToolKitHMI.ViewModels
             UpdateRequestPreview();
 
             RaisePropertyChanged(nameof(RequestFormatHint));
+
+            // 服务切换后重置批量进度显示为空闲状态（0 / 当前 DID 预设总数）
+            ResetBatchProgressDisplay();
         }
 
         private void OnSubFunctionChanged()
@@ -1770,6 +1789,8 @@ namespace ToolKitHMI.ViewModels
                 _batchCts = new CancellationTokenSource();
                 var ct = _batchCts.Token;
                 IsBatchSending = true;
+                BatchProgressMaximum = DidPresetOptions.Count;
+                BatchProgressValue = 0;
                 BatchProgressText = $"0 / {DidPresetOptions.Count}";
 
                 var presets = DidPresetOptions.ToList(); // 执行前快照，防止执行期间用户切换服务导致列表变更
@@ -1795,6 +1816,7 @@ namespace ToolKitHMI.ViewModels
                     {
                         LogWarn($"[UDS] 批量跳过无效 DID — #{i + 1} '{preset.DidDescription}' DataIdentifier=0");
                         skipped++;
+                        BatchProgressValue = succeeded + failed + skipped;
                         BatchProgressText = BuildBatchProgressText(total, succeeded, failed, skipped);
                         continue;
                     }
@@ -1834,6 +1856,7 @@ namespace ToolKitHMI.ViewModels
                         failed++;
                     }
 
+                    BatchProgressValue = succeeded + failed + skipped;
                     BatchProgressText = BuildBatchProgressText(total, succeeded, failed, skipped);
 
                     // 请求间短暂延迟，避免总线拥塞
@@ -1855,9 +1878,10 @@ namespace ToolKitHMI.ViewModels
             }
             finally
             {
-                // 无论正常结束、用户取消还是异常崩溃，统一清理状态
+                // 无论正常结束、用户取消还是异常崩溃，统一清理状态。
+                // 进度条与文字保持当前值（完成时 100%，取消时停在中断处），
+                // 仅在切换服务时由 OnServiceChanged 调用 ResetBatchProgressDisplay 归零。
                 IsBatchSending = false;
-                BatchProgressText = "就绪";
                 _batchCts?.Dispose();
                 _batchCts = null;
                 _sendLock.Release();
@@ -1873,18 +1897,19 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>构建批量执行进度文本，区分成功/失败/跳过。</summary>
+        /// <summary>重置批量执行进度显示为空闲状态：进度归零，文本显示 "0 / 当前 DID 预设总数"。</summary>
+        private void ResetBatchProgressDisplay()
+        {
+            BatchProgressValue = 0;
+            BatchProgressMaximum = Math.Max(1, DidPresetOptions.Count);
+            BatchProgressText = $"0 / {DidPresetOptions.Count}";
+        }
+
+        /// <summary>构建批量执行进度文本，呈现为「执行个数 / 总个数」（执行个数 = 成功 + 失败 + 跳过）。</summary>
         private static string BuildBatchProgressText(int total, int succeeded, int failed, int skipped)
         {
-            var parts = new System.Text.StringBuilder();
-            if (succeeded > 0)
-                parts.Append($"\u221A{succeeded} ");    // √
-            if (failed > 0)
-                parts.Append($"\u2717{failed} ");      // ✗
-            if (skipped > 0)
-                parts.Append($"\u2298{skipped} ");     // ⊘
-            parts.Append($"/ {total}");
-            return parts.ToString();
+            int executed = succeeded + failed + skipped;
+            return $"{executed} / {total}";
         }
 
         #endregion

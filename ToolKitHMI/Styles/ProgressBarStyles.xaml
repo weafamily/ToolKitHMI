@@ -1,0 +1,51 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        ============================================================
+        Material Design 风格 ProgressBar（线性进度条）控件样式
+
+        设计理念：受 Material Design 线性进度指示器（linear progress
+        indicator）启发，采用标准高度（12px）+ 两端圆角（6px 半圆）的
+        胶囊造型，配以浅蓝轨道与品牌蓝强调色，可容纳居中叠加文字。
+
+        颜色体系：
+        Track       : #BBDEFB —— 轨道底色（Material Blue 100）
+        Indicator   : #1976D2 —— 进度填充色（Material Blue 700）
+        ============================================================
+    -->
+
+    <!-- ========== 基础颜色画笔（可全局覆盖定制） ========== -->
+    <SolidColorBrush x:Key="MaterialProgressTrackBrush" Color="#BBDEFB" />
+    <SolidColorBrush x:Key="MaterialProgressIndicatorBrush" Color="#1976D2" />
+
+    <!--
+        ============================================================
+        Material 线性进度条（确定进度 determinate）
+        PART_Track     —— 底部轨道，浅蓝胶囊
+        PART_Indicator —— 进度填充，品牌蓝胶囊，自左向右增长
+        ============================================================
+    -->
+    <Style x:Key="MaterialProgressBarStyle" TargetType="ProgressBar">
+        <Setter Property="Height" Value="12" />
+        <Setter Property="MinHeight" Value="12" />
+        <Setter Property="Background" Value="{StaticResource MaterialProgressTrackBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource MaterialProgressIndicatorBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Grid>
+                        <Border x:Name="PART_Track"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6" />
+                        <Border x:Name="PART_Indicator"
+                                Background="{TemplateBinding Foreground}"
+                                CornerRadius="6"
+                                HorizontalAlignment="Left" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>
