@@ -142,41 +142,12 @@ namespace ToolKitHMI.Services.Uds.Pipeline
     }
 
     /// <summary>
-    /// <b>责任链: 第4关 — 安全权限验证</b>
-    /// </summary>
-    public class SecurityCheckHandler : UdsRequestHandler
-    {
-        private static readonly HashSet<byte> RequiresSecurity = new()
-        {
-            0x2E, 0x2F, 0x31  // 写入/IO/路试需要安全访问
-        };
-
-        protected override string? Process(UdsServiceContext context, UdsSessionStateMachine state)
-        {
-            if (!RequiresSecurity.Contains(context.Sid))
-            {
-                Debug.WriteLine($"[Pipeline] 安全校验跳过 (SID=0x{context.Sid:X2} 无需安全访问)");
-                return null;
-            }
-
-            if (state.IsAuthenticated)
-            {
-                Debug.WriteLine($"[Pipeline] 安全校验通过: Level {state.SecurityLevel}");
-                return null;
-            }
-
-            return $"诊断服务 0x{context.Sid:X2} 需要安全访问解锁";
-        }
-    }
-
-    /// <summary>
     /// <b>责任链模式 (Chain of Responsibility)</b> — UDS 请求预处理管道。
     /// 
-    /// 统一编排 4 个校验处理器:
+    /// 统一编排 3 个校验处理器:
     ///   1. <see cref="ParameterValidationHandler"/>  — 参数合法性
     ///   2. <see cref="TimingCheckHandler"/>           — 定时参数 P2/P2*
     ///   3. <see cref="SessionCheckHandler"/>          — 会话模式
-    ///   4. <see cref="SecurityCheckHandler"/>         — 安全权限
     /// 
     /// 采用预构建链的方式，每次请求复用同一链实例，避免重复构建。
     /// </summary>
@@ -186,16 +157,15 @@ namespace ToolKitHMI.Services.Uds.Pipeline
 
         public UdsRequestPipeline()
         {
-            // 构建责任链: 参数 → 定时 → 会话 → 安全
+            // 构建责任链: 参数 → 定时 → 会话
             var param = new ParameterValidationHandler();
             var timing = new TimingCheckHandler();
             var session = new SessionCheckHandler();
-            var security = new SecurityCheckHandler();
 
-            param.SetNext(timing).SetNext(session).SetNext(security);
+            param.SetNext(timing).SetNext(session);
             _chainHead = param;
 
-            Debug.WriteLine("[Pipeline] 责任链已构建: 参数 → 定时 → 会话 → 安全");
+            Debug.WriteLine("[Pipeline] 责任链已构建: 参数 → 定时 → 会话");
         }
 
         /// <summary>执行完整的请求预处理链</summary>

@@ -400,6 +400,7 @@ namespace ToolKitHMI.Services.Uds.Core
                     result = new UdsServiceResult
                     {
                         Success = false, Sid = sid,
+                        RequestData = TryBuildRequestForDisplay(sid, context),
                         ValidationError = pipelineError,
                         ElapsedMs = sw.ElapsedMilliseconds
                     };
@@ -921,6 +922,24 @@ namespace ToolKitHMI.Services.Uds.Core
         private static string FormatRequestDisplay(byte[] data)
         {
             return UdsMessageFormatter.FormatIsoTpFrames(data, 0xAA, true, true);
+        }
+
+        /// <summary>
+        /// 责任链拦截（如安全校验失败）时，尝试构建请求净荷用于诊断日志显示。
+        /// 构建失败不影响拦截结果（返回空数组，请求列显示为空）。
+        /// </summary>
+        private byte[] TryBuildRequestForDisplay(byte sid, UdsServiceContext context)
+        {
+            try
+            {
+                if (_serviceFactory.IsSupported(sid))
+                    return _serviceFactory.Create(sid).BuildRequest(context);
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[UDS] 责任链拦截时构建请求净荷失败，SID=0x{sid:X2}，异常: {ex.Message}");
+            }
+            return Array.Empty<byte>();
         }
 
         /// <summary>

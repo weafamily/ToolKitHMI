@@ -1279,7 +1279,7 @@ public class UdsToolViewModelTests
         await InvokeSendUdsRequestCoreAsync(vm);
 
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
-            e.Status == UdsResponseStatus.Validation && e.StatusDetail == "DID校验无效").Which;
+            e.Status == UdsResponseStatus.Validation && e.StatusDetail == "DID=0x0000为保留值，校验无效").Which;
         entry.RequestData.Should().Be("03 22 00 00 AA AA AA AA");
     }
 
@@ -1295,8 +1295,8 @@ public class UdsToolViewModelTests
         await InvokeSendUdsRequestCoreAsync(vm);
 
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
-            e.Status == UdsResponseStatus.Validation && e.RequestData == "DID 未指定").Which;
-        entry.StatusDetail.Should().Be("DID未正确指定");
+            e.Status == UdsResponseStatus.Validation && e.RequestData == "01 22 AA AA AA AA AA AA").Which;
+        entry.StatusDetail.Should().Be("DID标识符未指定");
     }
 
     #endregion
