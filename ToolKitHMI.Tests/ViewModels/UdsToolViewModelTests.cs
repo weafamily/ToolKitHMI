@@ -797,6 +797,15 @@ public class UdsToolViewModelTests
         await task;
     }
 
+    /// <summary>通过反射调用 SendUdsRequestCoreAsync 并等待完成</summary>
+    private static async Task InvokeSendUdsRequestCoreAsync(UdsToolViewModel vm)
+    {
+        var method = VmType.GetMethod("SendUdsRequestCoreAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var task = (Task)method.Invoke(vm, null)!;
+        await task;
+    }
+
     /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 OpenAsync/SetS3Timeout 抛出 Strict 异常。</summary>
     private void SetupCanConnectedMock()
     {
@@ -1251,6 +1260,43 @@ public class UdsToolViewModelTests
         var result = PrivateMethodInvoker.InvokeStatic<string>(
             VmType, "BuildBatchProgressText", 3, 0, 0);
         result.Should().Be("0 / 0 / 3");
+    }
+
+    #endregion
+
+    #region DID 校验（0x0000 无效 vs 未指定）
+
+    [Fact]
+    public async Task SendUdsRequestCore_DidZero_AddsDidInvalidValidation()
+    {
+        var vm = await CreateViewModelAsync();
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+        await DispatcherHelper.InvokeAsync(() => vm.CustomDid = "0x0000");
+
+        await InvokeSendUdsRequestCoreAsync(vm);
+
+        var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
+            e.Status == UdsResponseStatus.Validation && e.StatusDetail == "DID校验无效").Which;
+        entry.RequestData.Should().Be("03 22 00 00 AA AA AA AA");
+    }
+
+    [Fact]
+    public async Task SendUdsRequestCore_DidUnspecified_AddsDidNotSpecifiedValidation()
+    {
+        var vm = await CreateViewModelAsync();
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+
+        await InvokeSendUdsRequestCoreAsync(vm);
+
+        var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
+            e.Status == UdsResponseStatus.Validation && e.RequestData == "DID 未指定").Which;
+        entry.StatusDetail.Should().Be("DID未正确指定");
     }
 
     #endregion

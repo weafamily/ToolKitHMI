@@ -920,7 +920,7 @@ namespace ToolKitHMI.Services.Uds.Core
         /// </summary>
         private static string FormatRequestDisplay(byte[] data)
         {
-            return FormatFrameLines(data, 0xAA, true, true);
+            return UdsMessageFormatter.FormatIsoTpFrames(data, 0xAA, true, true);
         }
 
         /// <summary>
@@ -977,75 +977,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 return sb.ToString();
             }
 
-            return FormatFrameLines(data, 0xCC, true, true);
-        }
-
-        /// <summary>
-        /// 统一 CAN 帧格式化引擎：先构建完整字节序列，再按每行 8 字节切分输出。
-        /// 彻底避免字符串拼接的 off-by-one 错误，保证每行严格 8 字节。
-        /// </summary>
-        /// <param name="data">原始 UDS 净荷数据</param>
-        /// <param name="padByte">填充字节（请求=0xAA，响应=0xCC）</param>
-        /// <param name="includePci">是否包含 ISO-TP PCI 头</param>
-        /// <param name="useCanFd">是否使用 CAN FD 格式</param>
-        private static string FormatFrameLines(byte[] data, byte padByte, bool includePci, bool useCanFd)
-        {
-            if (data == null || data.Length == 0)
-                return string.Empty;
-
-            const int LINE_SIZE = 8;
-            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
-
-            var bytes = new System.Collections.Generic.List<byte>(data.Length + 16);
-
-            if (data.Length <= sfMax && includePci)
-            {
-                if (useCanFd && data.Length > UdsTiming.SingleFrameMaxData)
-                {
-                    bytes.Add(0x00);
-                    bytes.Add((byte)data.Length);
-                }
-                else
-                {
-                    bytes.Add((byte)data.Length);
-                }
-                bytes.AddRange(data);
-                while (bytes.Count % LINE_SIZE != 0)
-                    bytes.Add(padByte);
-            }
-            else
-            {
-                if (includePci)
-                {
-                    byte ffPciHigh = (byte)(0x10 | ((data.Length >> 8) & 0x0F));
-                    byte ffPciLow = (byte)(data.Length & 0xFF);
-                    bytes.Add(ffPciHigh);
-                    bytes.Add(ffPciLow);
-                }
-                bytes.AddRange(data);
-                while (bytes.Count % LINE_SIZE != 0)
-                    bytes.Add(padByte);
-
-                if (padByte == 0xAA)
-                {
-                    for (int i = 0; i < LINE_SIZE; i++)
-                        bytes.Add(0xAA);
-                }
-            }
-
-            var sb = new System.Text.StringBuilder(bytes.Count * 3);
-            for (int i = 0; i < bytes.Count; i++)
-            {
-                if (i > 0)
-                {
-                    if (i % LINE_SIZE == 0)
-                        sb.AppendLine();
-                    else
-                        sb.Append(' ');
-                }
-                sb.Append($"{bytes[i]:X2}");
-            }
-            return sb.ToString();
+            return UdsMessageFormatter.FormatIsoTpFrames(data, 0xCC, true, true);
         }
 
         /// <summary>

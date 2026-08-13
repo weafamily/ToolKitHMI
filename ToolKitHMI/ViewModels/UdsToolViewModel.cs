@@ -1659,7 +1659,7 @@ namespace ToolKitHMI.ViewModels
             if (svc !=null && svc.NeedsDataIdentifier)
             {
                 ushort? didValue = ResolveDidValue();
-                if (!didValue.HasValue || didValue.Value == 0)
+                if (!didValue.HasValue)
                 {
                     LogWarn($"[UDS] 0x{svc.Sid:X2} 需要 DataIdentifier，但未选择 DID 预设且未自定义输入有效 DID，请求已取消");
                     DiagnosticLog.Add(new UdsLogEntry
@@ -1667,12 +1667,31 @@ namespace ToolKitHMI.ViewModels
                         Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                         Direction = "ERR",
                         Service = $"0x{svc.Sid:X2}",
-                        RequestData = "DID 未指定",
+                        RequestData = UdsMessageFormatter.FormatIsoTpFrames(new byte[] { svc.Sid }, 0xAA, true, true),
+                        StatusDetail = "DID标识符未指定",
                         Status = UdsResponseStatus.Validation,
                         IsPositive = false
                     });
                     return;
                 }
+
+                // DID=0x0000 为 ISO 14229-1 保留值，视为无效 DID（区别于"未指定"）
+                if (didValue.Value == 0)
+                {
+                    LogWarn($"[UDS] 0x{svc.Sid:X2} 的 DID=0x0000 无效，请求已取消");
+                    DiagnosticLog.Add(new UdsLogEntry
+                    {
+                        Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                        Direction = "ERR",
+                        Service = $"0x{svc.Sid:X2}",
+                        RequestData = UdsMessageFormatter.FormatIsoTpFrames(new byte[] { svc.Sid, 0x00, 0x00 }, 0xAA, true, true),
+                        StatusDetail = "DID=0x0000为保留值，校验无效",
+                        Status = UdsResponseStatus.Validation,
+                        IsPositive = false
+                    });
+                    return;
+                }
+
                 didBytes = new[] { (byte)(didValue.Value >> 8), (byte)(didValue.Value & 0xFF) };
             }
 
