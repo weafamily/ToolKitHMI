@@ -69,20 +69,6 @@
       {
         "IsDefault": true,
         "DataIdentifier": {
-          "DataIdentifier": "0xF195",
-          "DidDescription": "ECUSoftwareVersionNumber"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF191",
-          "DidDescription": "ECUHardwareVersionNumber"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
           "DataIdentifier": "0xF190",
           "DidDescription": "VIN"
         }
@@ -90,8 +76,8 @@
       {
         "IsDefault": false,
         "DataIdentifier": {
-          "DataIdentifier": "0xF1A1",
-          "DidDescription": "VehicleConfiguration"
+          "DataIdentifier": "0xF187",
+          "DidDescription": "PartNumber"
         }
       },
       {
@@ -105,7 +91,7 @@
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF184",
-          "DidDescription": "ApplicationSoftwareFingerPrint"
+          "DidDescription": "ApplicationSoftwareFingerprint"
         }
       },
       {
@@ -118,6 +104,20 @@
       {
         "IsDefault": false,
         "DataIdentifier": {
+          "DataIdentifier": "0xF191",
+          "DidDescription": "ECUHardwareversionnumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF195",
+          "DidDescription": "ECUSoftwareversionnumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
           "DataIdentifier": "0x0FD1",
           "DidDescription": "VehicleFunctionID"
         }
@@ -125,15 +125,8 @@
       {
         "IsDefault": false,
         "DataIdentifier": {
-          "DataIdentifier": "0xF187",
-          "DidDescription": "PartNumber"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xF010",
-          "DidDescription": "CalibrationSoftwareVersionNumber"
+          "DataIdentifier": "0xF1A1",
+          "DidDescription": "VehicleConfiguration"
         }
       },
       {
@@ -148,6 +141,27 @@
         "DataIdentifier": {
           "DataIdentifier": "0x1CF4",
           "DidDescription": "ReadHardwareInputPortStatus"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1CFE",
+          "DidDescription": "DTC test frame"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE2",
+          "DidDescription": "Read installation status"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE3",
+          "DidDescription": "Read current partition"
         }
       },
       {
@@ -174,7 +188,7 @@
     ],
     "0x2E": [
       {
-        "IsDefault": false,
+        "IsDefault": true,
         "DataIdentifier": {
           "DataIdentifier": "0xF190",
           "DidDescription": "VIN"
@@ -182,12 +196,12 @@
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       },
       {
-        "IsDefault": true,
+        "IsDefault": false,
         "DataIdentifier": {
-          "DataIdentifier": "0xF1A1",
-          "DidDescription": "VehicleConfiguration"
+          "DataIdentifier": "0xF184",
+          "DidDescription": "ApplicationSoftwareFingerprint"
         },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
       },
       {
         "IsDefault": false,
@@ -200,10 +214,26 @@
       {
         "IsDefault": false,
         "DataIdentifier": {
+          "DataIdentifier": "0xF1A1",
+          "DidDescription": "VehicleConfiguration"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
           "DataIdentifier": "0xF18C",
           "DidDescription": "ECUSerialNumberDataIdentifier"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1CFE",
+          "DidDescription": "DTC test frame"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       },
       {
         "IsDefault": false,
@@ -217,14 +247,6 @@
     "0x2F": [
       {
         "IsDefault": true,
-        "DataIdentifier": {
-          "DataIdentifier": "0xFDA0",
-          "DidDescription": "HardwardOutputPortStatus"
-        },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-      },
-      {
-        "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0x1C10",
           "DidDescription": "Left rear fog lamp drive"
@@ -270,9 +292,705 @@
           "DidDescription": "Right brake lamp drive"
         },
         "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C16",
+          "DidDescription": "High mounted stop lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C17",
+          "DidDescription": "Left rear position lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C18",
+          "DidDescription": "Right rear position lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C19",
+          "DidDescription": "Left rear turn signal drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C20",
+          "DidDescription": "Right rear turn signal drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C21",
+          "DidDescription": "License plate lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C22",
+          "DidDescription": "Luggage lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C23",
+          "DidDescription": "Rear left seat cushion heating drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C24",
+          "DidDescription": "Rear left seat back heating drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C25",
+          "DidDescription": "Rear middle seat cushion heating drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C26",
+          "DidDescription": "Rear right seat cushion heating drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C27",
+          "DidDescription": "Rear right seat back heating drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C28",
+          "DidDescription": "Rear left seat cushion ventilation drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C29",
+          "DidDescription": "Rear left seat back ventilation drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C30",
+          "DidDescription": "Rear right seat cushion ventilation drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C31",
+          "DidDescription": "Rear right seat back ventilation drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C32",
+          "DidDescription": "Trailer reverse lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C33",
+          "DidDescription": "Trailer left turn signal drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C34",
+          "DidDescription": "Trailer left position lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C35",
+          "DidDescription": "Trailer brake lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C36",
+          "DidDescription": "Trailer right turn signal drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C37",
+          "DidDescription": "Trailer right position lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C38",
+          "DidDescription": "Trailer rear fog lamp drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C39",
+          "DidDescription": "Charging indicator - Red +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C40",
+          "DidDescription": "Charging indicator - Green +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C41",
+          "DidDescription": "Charging indicator - Blue +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C42",
+          "DidDescription": "Left electric side step welcome lamp"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C43",
+          "DidDescription": "Right electric side step welcome lamp"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C44",
+          "DidDescription": "Rear windshield heating"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C45",
+          "DidDescription": "Left rear door unlock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C46",
+          "DidDescription": "Left rear door lock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C47",
+          "DidDescription": "Right rear door unlock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C48",
+          "DidDescription": "Right rear door lock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C49",
+          "DidDescription": "Left electronic child lock unlock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C50",
+          "DidDescription": "Left electronic child lock lock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C51",
+          "DidDescription": "Right electronic child lock unlock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C52",
+          "DidDescription": "Right electronic child lock lock drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C53",
+          "DidDescription": "Rear wiper low speed drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C54",
+          "DidDescription": "Left rear window up drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C55",
+          "DidDescription": "Left rear window down drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C56",
+          "DidDescription": "Right rear window up drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C57",
+          "DidDescription": "Right rear window down drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C58",
+          "DidDescription": "Tailgate lock motor release"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C59",
+          "DidDescription": "Tailgate lock motor latch"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C60",
+          "DidDescription": "Tailgate left strut drive +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C61",
+          "DidDescription": "Tailgate left strut drive -"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C62",
+          "DidDescription": "Tailgate right strut drive +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C63",
+          "DidDescription": "Tailgate right strut drive -"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C64",
+          "DidDescription": "Trunk lock release motor 1"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C65",
+          "DidDescription": "Trunk lock latch motor 1"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C66",
+          "DidDescription": "Trunk lock release motor 2"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C67",
+          "DidDescription": "Trunk lock latch motor 2"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C68",
+          "DidDescription": "Trunk drive +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C69",
+          "DidDescription": "Trunk drive -"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C70",
+          "DidDescription": "Rear left seat back forward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C71",
+          "DidDescription": "Rear left seat back rearward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C72",
+          "DidDescription": "Rear left seat cushion forward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C73",
+          "DidDescription": "Rear left seat cushion rearward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C74",
+          "DidDescription": "Rear right seat back forward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C75",
+          "DidDescription": "Rear right seat back rearward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C76",
+          "DidDescription": "Rear right seat cushion forward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C77",
+          "DidDescription": "Rear right seat cushion rearward adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C78",
+          "DidDescription": "Rear left headrest lock +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C79",
+          "DidDescription": "Rear left headrest lock -"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C80",
+          "DidDescription": "Rear right headrest lock +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C81",
+          "DidDescription": "Rear right headrest lock -"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C82",
+          "DidDescription": "Trailer hitch motor +"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C83",
+          "DidDescription": "Trailer hitch motor -"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C84",
+          "DidDescription": "Fuel filler flap unlock"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C85",
+          "DidDescription": "Fuel filler flap lock"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C86",
+          "DidDescription": "Electric charge port cover open drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C87",
+          "DidDescription": "Electric charge port cover close drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C88",
+          "DidDescription": "Left electric side step extend drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C89",
+          "DidDescription": "Left electric side step retract drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C90",
+          "DidDescription": "Right electric side step extend drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1C91",
+          "DidDescription": "Right electric side step retract drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": true,
+        "DataIdentifier": {
+          "DataIdentifier": "0xFDA0",
+          "DidDescription": "HardwardOutputPortStatus"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       }
     ],
     "0x31": [
+      {
+        "IsDefault": true,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0203",
+          "DidDescription": "checkProgrammingPreconditions"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0202",
+          "DidDescription": "checkProgrammingIntegrity"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xFF00",
+          "DidDescription": "eraseMemory"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xFF01",
+          "DidDescription": "checkProgrammingDependencies"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x7C49",
+          "DidDescription": "windows learning"
+        },
+        "DefaultValue": "00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x7C50",
+          "DidDescription": "Tailgate Learning"
+        },
+        "DefaultValue": "00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x7C51",
+          "DidDescription": "ElePedal Learning"
+        },
+        "DefaultValue": "00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x7C52",
+          "DidDescription": "Towinghook Learning"
+        },
+        "DefaultValue": "00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x7C53",
+          "DidDescription": "Charge Port Door Learning"
+        },
+        "DefaultValue": "00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE1",
+          "DidDescription": "Partition action control"
+        },
+        "DefaultValue": "00"
+      },
       {
         "IsDefault": true,
         "DataIdentifier": {
