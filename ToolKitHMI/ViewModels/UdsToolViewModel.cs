@@ -702,36 +702,28 @@ namespace ToolKitHMI.ViewModels
         }
 
         private string _dataPayload = string.Empty;
+        /// <summary>
+        /// 净载荷数据（十六进制字符串）。由可编辑 TextBox 直接绑定。
+        /// 变化时刷新前缀预览，以处理 0x14/0x19 服务在 payload 为空时自动补默认字节（FF FF FF / 00）的前缀逻辑。
+        /// </summary>
         public string DataPayload
         {
             get => _dataPayload;
-            set => SetProperty(ref _dataPayload, value);
-        }
-
-        /// <summary>UDS 协议请求数据预览（自动组合 SID + 子功能 + DID，支持用户编辑追加数据）</summary>
-        private string _udsRequestPreview = string.Empty;
-        public string UdsRequestPreview
-        {
-            get => _udsRequestPreview;
             set
             {
-                if (SetProperty(ref _udsRequestPreview, value))
+                if (SetProperty(ref _dataPayload, value))
                 {
-                    var prefix = BuildUdsRequestPrefix();
-                    if (!string.IsNullOrEmpty(prefix) && value.TrimStart().StartsWith(prefix))
-                    {
-                        DataPayload = value.TrimStart().Substring(prefix.Length).Trim();
-                    }
-                    else
-                    {
-                        // 前缀不匹配将整个输入作为 DataPayload（可能因 UI 状态变更导致前缀变化）
-                        if (!string.IsNullOrEmpty(prefix))
-                            LogDebug($"[UDS] 预览前缀不匹配，整段作为 DataPayload — 前缀='{prefix}' 输入='{value.TrimStart().Substring(0, Math.Min(value.TrimStart().Length, 20))}'");
-                        DataPayload = value.Trim();
-                    }
-                    RaisePropertyChanged(nameof(CaretBytePosition));
+                    UpdateRequestPreview();
                 }
             }
+        }
+
+        /// <summary>UDS 请求固定前缀预览（SID + 子功能 + DID，由 ComboBox 选择决定，只读不可编辑）。</summary>
+        private string _udsRequestPrefix = string.Empty;
+        public string UdsRequestPrefix
+        {
+            get => _udsRequestPrefix;
+            private set => SetProperty(ref _udsRequestPrefix, value);
         }
 
         private int _caretIndex;
@@ -749,11 +741,11 @@ namespace ToolKitHMI.ViewModels
         {
             get
             {
-                if (string.IsNullOrEmpty(_udsRequestPreview) || _caretIndex < 0)
+                if (string.IsNullOrEmpty(_dataPayload) || _caretIndex < 0)
                     return string.Empty;
                 
-                int safeCaretIndex = Math.Min(_caretIndex, _udsRequestPreview.Length);
-                string textBeforeCaret = _udsRequestPreview.Substring(0, safeCaretIndex);
+                int safeCaretIndex = Math.Min(_caretIndex, _dataPayload.Length);
+                string textBeforeCaret = _dataPayload.Substring(0, safeCaretIndex);
                 int bytePos = textBeforeCaret.Count(c => c == ' ');
                 return bytePos.ToString();
             }
@@ -1422,22 +1414,11 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// 更新 UdsRequestPreview：前缀 + 用户数据负载
+        /// 更新固定前缀预览（SID + 子功能 + DID）。净载荷 DataPayload 由独立可编辑框直接呈现，不在此拼接。
         /// </summary>
         private void UpdateRequestPreview()
         {
-            var prefix = BuildUdsRequestPrefix();
-            if (string.IsNullOrEmpty(prefix))
-            {
-                _udsRequestPreview = string.Empty;
-            }
-            else
-            {
-                _udsRequestPreview = string.IsNullOrWhiteSpace(DataPayload)
-                    ? prefix
-                    : prefix + " " + DataPayload;
-            }
-            RaisePropertyChanged(nameof(UdsRequestPreview));
+            UdsRequestPrefix = BuildUdsRequestPrefix();
         }
 
         private void PopulateSubFunctionOptions(byte sid)
@@ -2026,7 +2007,7 @@ namespace ToolKitHMI.ViewModels
                     }
 
                     // 临时更新 UI 选中项（通过字段直写避免触发副作用的 setter），
-                    // 并同步数据预览（DataPayload + UdsRequestPreview）随 DID 变化。
+                    // 并同步数据预览（DataPayload + 固定前缀）随 DID 变化。
                     _isDidInternalUpdate = true;
                     _selectedDidPreset = preset;
                     RaisePropertyChanged(nameof(SelectedDidPreset));

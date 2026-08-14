@@ -10,6 +10,7 @@
 > - v1.1 (2026-08-12): 新增参数歧义全链路分析（15 项，已修复 10 项）+ 批量执行 DID 功能（已实现）
 > - v1.2 (2026-08-13): 配置加载/保存异步化（LoadConfig/SaveConfig → Async）+ 批量执行统计逻辑修复 + 进度条 UI 演进（三色文字叠加进度条）
 > - v1.3 (2026-08-13): 命令序列（cmd 命令执行）功能 + 状态机同步修复 + 批量执行数据预览同步修复
+> - v1.4 (2026-08-13): 数据预览拆分为「固定前缀（只读）+ 净载荷 payload（可编辑）」两个独立控件
 
 ---
 
@@ -26,6 +27,7 @@
 - [九、配置加载/保存异步化改造（v1.2 新增）](#九配置加载保存异步化改造v12-新增)
 - [十、批量执行统计修复与进度条 UI 演进（v1.2 新增）](#十批量执行统计修复与进度条-ui-演进v12-新增)
 - [十一、命令序列（cmd 命令执行）功能与相关修复（v1.3 新增）](#十一命令序列cmd-命令执行功能与相关修复v13-新增)
+- [十二、数据预览拆分：固定前缀 + 净载荷（v1.4 新增）](#十二数据预览拆分固定前缀--净载荷v14-新增)
 
 ---
 
@@ -47,7 +49,7 @@
 | C8 | **P1** | 0x31 的 DID 在 UI 上标为 "DID 标识符"，实际语义是 RoutineIdentifier — 引导用户误解 | [UdsToolView.xaml#L494](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml#L494) |
 | C9 | **P2** | 0x23 在 `SendUdsRequestCoreAsync` 中 `didBytes = ParseHexToBytes(MemoryAddress)` — 与 0x23 实际不需要 `dataIdentifier` 参数矛盾，handler 内部用 `AddressAndLengthFormatIdentifier`，赋值的 `didBytes` 实际被忽略，代码可读性差 | [UdsToolViewModel.cs#L1068-1072](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L1068-1072) |
 | C10 | **P2** | CustomDid ↔ SelectedDidPreset 互斥逻辑依赖 `_isDidInternalUpdate` 标志位，路径复杂、脆弱 — 任一遗漏点就会死循环或联动失效 | [UdsToolViewModel.cs#L323-388](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L323-388) |
-| C11 | **P2** | `UdsRequestPreview` 双向绑定解析 prefix 提取 DataPayload — 依赖 `BuildUdsRequestPrefix()` 当前状态，用户手动编辑时可能错误覆盖 DataPayload | [UdsToolViewModel.cs#L557-571](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L557-571) |
+| C11 | **P2** | `UdsRequestPreview` 双向绑定解析 prefix 提取 DataPayload — 依赖 `BuildUdsRequestPrefix()` 当前状态，用户手动编辑时可能错误覆盖 DataPayload（✅ 已修复 v1.4） | [UdsToolViewModel.cs#L557-571](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L557-571) |
 | C12 | **P2** | `CommitCustomDid` 仅补齐 3 位 → 4 位，未校验长度上限 — 用户输入 5+ 位 hex 不报错，DID 解析时被截断 | [UdsToolViewModel.cs#L890-908](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs#L890-908) |
 
 ### 1.2 代码质量与逻辑问题
@@ -1135,12 +1137,47 @@ UpdateRequestPreview();
 对 [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs) 全部 46 个私有字段逐一排查，确认：
 
 - 唯一「绕过 setter 且未同步副作用」的字段直写是 `_selectedDidPreset`（已修复，见 11.4）。
-- `_isTesterPresentRunning`（`RollbackTesterPresentState`）与 `_udsRequestPreview`（`UpdateRequestPreview`）两处是**有意绕过 setter**（避免触发递归/副作用），且均已手动 `RaisePropertyChanged` 同步，无数据不同步风险。
+- `_isTesterPresentRunning`（`RollbackTesterPresentState`）是**有意绕过 setter**（避免触发递归/副作用），且已手动 `RaisePropertyChanged` 同步，无数据不同步风险。
+- `_udsRequestPreview`（原 `UpdateRequestPreview`）在 v1.4 已由 `UdsRequestPrefix` 属性（带 private setter）取代，不再属于「有意绕过 setter」范畴。
 - 其余带副作用的属性（`SelectedService`/`SelectedSubFunction`/`SelectedCanIdSet`/`CustomDid`/`IsSending`/`IsBatchSending`/`IsCanConnected` 等）均仅通过 setter 更新。
 
 ### 11.6 单元测试
 
 新增 [UdsCmdPresetTests.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI.Tests/Services/UdsCmdPresetTests.cs) 共 7 个用例，覆盖：正常解析、前缀大小写、无前缀、空值、字段不足、非法 HEX、奇数长度字节。
+
+## 十二、数据预览拆分：固定前缀 + 净载荷（v1.4 新增）
+
+### 12.1 需求与背景
+
+原「数据预览」为单个可编辑 `TextBox`，绑定 `UdsRequestPreview = BuildUdsRequestPrefix() + " " + DataPayload`。用户可编辑整段文本，`UdsRequestPreview` setter 反向剥离前缀回填 `DataPayload`。该设计存在两个问题：
+
+1. 前缀（SID + 子功能 + DID）由 ComboBox 决定，本应固定不可编辑，却暴露给用户修改；
+2. setter 需要「识别前缀 → 剥离 → 回填」的脆弱逻辑，前缀状态变化时可能错误覆盖 payload（见 C11）。
+
+### 12.2 改动内容
+
+#### ViewModel（[UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)）
+
+| 变化点 | 说明 |
+|--------|------|
+| 移除 `_udsRequestPreview` / `UdsRequestPreview` | 删除 setter 前缀剥离逻辑 |
+| 新增 `UdsRequestPrefix` 只读属性 | 缓存 `BuildUdsRequestPrefix()` 结果 |
+| `DataPayload` setter 触发 `UpdateRequestPreview()` | 处理 0x14/0x19 服务 payload 为空时自动补默认字节的前缀逻辑 |
+| `UpdateRequestPreview()` 简化 | 仅 `UdsRequestPrefix = BuildUdsRequestPrefix()` |
+| `CaretBytePosition` 基准变更 | `_udsRequestPreview` → `_dataPayload` |
+
+#### View（[UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml)）
+
+- 数据预览 Grid 由 2 行拆为 3 行：标签 + 只读前缀框 + 可编辑 payload 框。
+- 前缀框绑定 `UdsRequestPrefix`（`IsReadOnly=True`，灰字）。
+- payload 框绑定 `DataPayload`（双向），迁移 `HexByteInputBehavior` + `TextBoxCaretBindingBehavior`。
+- 字节计数 `Run` 由 `UdsRequestPreview` 改为 `DataPayload`，即仅显示 payload 字节数。
+
+### 12.3 关键设计决策
+
+- **字节计数语义**：`数据预览(N)` 的 `N` 由「整帧字节数」改为「仅 payload 字节数」（用户拍板）。
+- **DataPayload setter 刷新前缀**：`BuildUdsRequestPrefix()` 对 0x14（GroupOfDTC 默认 FF FF FF）与 0x19（statusMask 默认 00）依赖 `DataPayload` 是否为空决定是否补默认字节；因此 payload 变化时必须同步刷新前缀。
+- **发送链路无影响**：发送始终走 `ParseDataPayloadToBytes(DataPayload)`，与预览字符串无关。
 
 ---
 

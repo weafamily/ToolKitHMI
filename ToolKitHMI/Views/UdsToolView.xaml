@@ -813,6 +813,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Grid Grid.Row="0">
                                 <Grid.ColumnDefinitions>
@@ -820,17 +821,26 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Style="{StaticResource UdsLabelStyle}"
                                            ToolTip="{Binding RequestFormatHint, Mode=OneWay}">
-                                    <Run Text="数据预览(" /><Run Text="{Binding UdsRequestPreview, Converter={StaticResource HexByteCount}, Mode=OneWay}"
+                                    <Run Text="实时数据(" /><Run Text="{Binding DataPayload, Converter={StaticResource HexByteCount}, Mode=OneWay}"
                                          /><Run Text="@" /><Run Text="{Binding CaretBytePosition, Mode=OneWay}" /><Run Text=")" />
                                 </TextBlock>
                             </Grid>
                             <TextBox Grid.Row="1"
-                                     Text="{Binding UdsRequestPreview, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Text="{Binding UdsRequestPrefix, Mode=OneWay}"
+                                     Style="{StaticResource MaterialMultiLineHexStyle}"
+                                     IsReadOnly="True"
+                                     Foreground="#6A6A6A"
+                                     FontWeight="SemiBold"
+                                     FontSize="14"
+                                     toolkit:WatermarkHelper.Watermark="UDS Request Prefix" />
+                            <TextBox Grid.Row="2"
+                                     Margin="0,4,0,0"
+                                     Text="{Binding DataPayload, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      Style="{StaticResource MaterialMultiLineHexStyle}"
                                      Foreground="#1565C0"
                                      FontWeight="SemiBold"
                                      FontSize="14"
-                                     toolkit:WatermarkHelper.Watermark="UDS Request Data">
+                                     toolkit:WatermarkHelper.Watermark="Payload">
                                 <b:Interaction.Behaviors>
                                     <behaviors:HexByteInputBehavior MaxBytes="256" />
                                     <behaviors:TextBoxCaretBindingBehavior CaretIndex="{Binding CaretIndex, Mode=TwoWay}" />
