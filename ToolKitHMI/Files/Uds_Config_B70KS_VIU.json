@@ -153,20 +153,6 @@
       {
         "IsDefault": false,
         "DataIdentifier": {
-          "DataIdentifier": "0x0FE2",
-          "DidDescription": "Read installation status"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0x0FE3",
-          "DidDescription": "Read current partition"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
           "DataIdentifier": "0xB001",
           "DidDescription": "YTM32 BootVersion"
         }
@@ -198,14 +184,6 @@
       {
         "IsDefault": false,
         "DataIdentifier": {
-          "DataIdentifier": "0xF184",
-          "DidDescription": "ApplicationSoftwareFingerprint"
-        },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00"
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
           "DataIdentifier": "0x0FD1",
           "DidDescription": "VehicleFunctionID"
         },
@@ -226,14 +204,6 @@
           "DidDescription": "ECUSerialNumberDataIdentifier"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00"
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0x1CFE",
-          "DidDescription": "DTC test frame"
-        },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       },
       {
         "IsDefault": false,
@@ -902,7 +872,7 @@
         "DefaultValue": "00"
       },
       {
-        "IsDefault": true,
+        "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xFDA0",
           "DidDescription": "HardwardOutputPortStatus"
@@ -914,42 +884,10 @@
       {
         "IsDefault": true,
         "DataIdentifier": {
-          "DataIdentifier": "0x0203",
-          "DidDescription": "checkProgrammingPreconditions"
-        },
-        "DefaultValue": "00"
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0x0202",
-          "DidDescription": "checkProgrammingIntegrity"
-        },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xFF00",
-          "DidDescription": "eraseMemory"
-        },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00"
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0xFF01",
-          "DidDescription": "checkProgrammingDependencies"
-        },
-        "DefaultValue": "00"
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
           "DataIdentifier": "0x7C49",
           "DidDescription": "windows learning"
         },
-        "DefaultValue": "00 00 00 00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -957,7 +895,7 @@
           "DataIdentifier": "0x7C50",
           "DidDescription": "Tailgate Learning"
         },
-        "DefaultValue": "00 00 00 00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -965,7 +903,7 @@
           "DataIdentifier": "0x7C51",
           "DidDescription": "ElePedal Learning"
         },
-        "DefaultValue": "00 00 00 00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -973,7 +911,7 @@
           "DataIdentifier": "0x7C52",
           "DidDescription": "Towinghook Learning"
         },
-        "DefaultValue": "00 00 00 00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -981,23 +919,23 @@
           "DataIdentifier": "0x7C53",
           "DidDescription": "Charge Port Door Learning"
         },
-        "DefaultValue": "00 00 00 00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
-        "DataIdentifier": {
-          "DataIdentifier": "0x0FE1",
-          "DidDescription": "Partition action control"
-        },
-        "DefaultValue": "00"
-      },
-      {
-        "IsDefault": true,
         "DataIdentifier": {
           "DataIdentifier": "0x7C23",
           "DidDescription": "Test Frame Control"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0203",
+          "DidDescription": "Check Programming Preconditions"
+        },
+        "DefaultValue": ""
       }
     ]
   },

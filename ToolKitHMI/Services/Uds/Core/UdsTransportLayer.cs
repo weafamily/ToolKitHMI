@@ -102,9 +102,14 @@ namespace ToolKitHMI.Services.Uds.Core
             for (int retry = 0; retry <= UdsTiming.MaxRetries; retry++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (retry > 0) await Task.Delay(UdsTiming.RetryDelayMs, ct);
+                if (retry > 0)
+                {
+                    await Task.Delay(UdsTiming.RetryDelayMs, ct);
+                    _log?.Warn($"[ISO-TP] 响应超时后重试 retry={retry}/{UdsTiming.MaxRetries}，重新发送请求 (timeoutMs={timeoutMs})");
+                }
 
                 _adapter.ClearFrameBuffer(_rxId);
+                _adapter.ClearPendingReceivers(_rxId);
 
                 try
                 {
@@ -154,7 +159,11 @@ namespace ToolKitHMI.Services.Uds.Core
                     };
                 }
                 catch (OperationCanceledException) { throw; }
-                catch (TimeoutException) { lastException = new TimeoutException($"响应超时 ({timeoutMs}ms)"); }
+                catch (TimeoutException)
+                {
+                    _log?.Warn($"[ISO-TP] retry={retry} 响应超时 ({timeoutMs}ms)");
+                    lastException = new TimeoutException($"响应超时 ({timeoutMs}ms)");
+                }
                 catch (UdsTransportException ex) { _log?.Warn($"[ISO-TP] 传输异常: {ex.Message}"); lastException = new UdsTransportException("传输错误"); }
                 catch (Exception ex) { _log?.Error(ex, "[ISO-TP] 未预期的异常"); lastException = ex; }
             }
@@ -174,6 +183,9 @@ namespace ToolKitHMI.Services.Uds.Core
                 ct.ThrowIfCancellationRequested();
                 if (retry > 0) await Task.Delay(UdsTiming.RetryDelayMs, ct);
 
+                // 清理上次等待超时残留的已取消接收器，避免干扰后续等待
+                _adapter.ClearPendingReceivers(_rxId);
+
                 try
                 {
                     var stm = CreateStateMachine();
@@ -187,7 +199,11 @@ namespace ToolKitHMI.Services.Uds.Core
                     };
                 }
                 catch (OperationCanceledException) { throw; }
-                catch (TimeoutException) { lastException = new TimeoutException($"响应超时 ({timeoutMs}ms)"); }
+                catch (TimeoutException)
+                {
+                    _log?.Warn($"[ISO-TP] 后续响应 retry={retry} 等待超时 ({timeoutMs}ms)");
+                    lastException = new TimeoutException($"响应超时 ({timeoutMs}ms)");
+                }
                 catch (UdsTransportException ex) { _log?.Warn($"[ISO-TP] 传输异常: {ex.Message}"); lastException = new UdsTransportException("传输错误"); }
                 catch (Exception ex) { _log?.Error(ex, "[ISO-TP] 未预期的异常"); lastException = ex; }
             }

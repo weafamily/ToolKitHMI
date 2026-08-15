@@ -74,17 +74,12 @@ namespace ToolKitHMI.Services.Uds.Pipeline
     /// <summary>
     /// <b>责任链: 第3关 — 会话模式校验</b>
     /// 根据 SID 与会话类型的映射关系校验当前会话是否满足要求。
-    /// 需要 Extended 会话的服务（0x27/0x2E/0x31 等）由 ExecuteAsync Phase 2 自动切换，
-    /// 此处仅记录日志不拦截；需要 Programming 会话的刷写服务做严格校验。
+    /// 需要 Extended 会话的服务（0x2E/0x31 等）依赖用户先手动切会话（Phase 2 自动切换已取消），
+    /// 需要 Programming 会话的刷写服务（0x34/0x36/0x37/0x38）不拦截，依赖 ECU NRC 反馈。
+    /// 本处理器所有分支仅记录日志，不再做硬性校验拦截。
     /// </summary>
     public class SessionCheckHandler : UdsRequestHandler
     {
-        /// <summary>需要 Extended 会话的服务（Phase 2 自动切换覆盖）</summary>
-        private static readonly HashSet<byte> RequiresExtended = new()
-        {
-            0x11, 0x27, 0x2E, 0x2F, 0x31, 0x28, 0x85, 0x14, 0x23
-        };
-
         /// <summary>需要 Programming 会话的服务（刷写相关）</summary>
         private static readonly HashSet<byte> RequiresProgramming = new()
         {
@@ -102,24 +97,19 @@ namespace ToolKitHMI.Services.Uds.Pipeline
             byte sid = context.Sid;
             SessionType current = state.CurrentSession;
 
-            // 需要 Programming 会话的刷写服务 — 严格校验
+            // 需要 Programming 会话的刷写服务 — 不拦截，依赖 ECU NRC 反馈（取消硬性校验门槛）
             if (RequiresProgramming.Contains(sid))
             {
-                if (current != SessionType.Programming)
-                {
-                    Debug.WriteLine($"[Pipeline] 会话校验失败: SID=0x{sid:X2} 需要 Programming 会话，当前={current}");
-                    return $"服务 0x{sid:X2} 需要 Programming 会话，当前会话: {current}";
-                }
-                Debug.WriteLine($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前=Programming");
+                Debug.WriteLine($"[Pipeline] SID=0x{sid:X2} 需要 Programming 会话，当前={current}，不拦截（依赖 ECU NRC 反馈）");
                 return null;
             }
 
-            // 需要 Extended 会话的服务 — Phase 2 会自动切换，此处仅记录日志不拦截
-            if (RequiresExtended.Contains(sid))
+            // 需要 Extended 会话的服务 — 依赖用户先手动切会话，此处仅记录日志不拦截
+            if (UdsSessionRequirements.ExtendedSessionServices.Contains(sid))
             {
                 if (current == SessionType.Default)
                 {
-                    Debug.WriteLine($"[Pipeline] SID=0x{sid:X2} 需要 Extended 会话，将由 Phase 2 自动切换");
+                    Debug.WriteLine($"[Pipeline] SID=0x{sid:X2} 需要 Extended 会话，当前=Default，请先发送 10 03 切换会话");
                 }
                 else
                 {

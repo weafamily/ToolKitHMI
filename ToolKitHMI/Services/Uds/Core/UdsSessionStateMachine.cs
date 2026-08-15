@@ -148,10 +148,6 @@ namespace ToolKitHMI.Services.Uds.Core
             return true;
         }
 
-        public bool IsInSession(SessionType required) => CurrentSession == required;
-
-        public bool NeedsSessionChange(SessionType required) => CurrentSession != required;
-
         public void SetAuthenticated(byte level)
         {
             SessionType newSession;

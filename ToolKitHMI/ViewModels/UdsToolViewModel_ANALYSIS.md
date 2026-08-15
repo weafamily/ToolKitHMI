@@ -1,6 +1,6 @@
 # UdsToolViewModel 全功能分析报告
 
-> **更新日期**: 2026-08-13
+> **更新日期**: 2026-08-14
 > **分析对象**: [UdsToolViewModel.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/ViewModels/UdsToolViewModel.cs)（≈2200 行）
 > **配套文件**: [UdsServiceDescriptor.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsServiceDescriptor.cs), [UdsConfigService.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConfigService.cs), [UdsToolView.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Views/UdsToolView.xaml), [UdsEnums.cs](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsEnums.cs), [ProgressBarStyles.xaml](file:///d:/OHB/ToolKitHMI/ToolKitHMI/Styles/ProgressBarStyles.xaml)
 > **分析范围**: 代码质量、Combobox 联动逻辑、诊断配置加载策略、参数传递全链路分析、批量执行功能、异步化改造、进度条 UI 演进
@@ -11,6 +11,7 @@
 > - v1.2 (2026-08-13): 配置加载/保存异步化（LoadConfig/SaveConfig → Async）+ 批量执行统计逻辑修复 + 进度条 UI 演进（三色文字叠加进度条）
 > - v1.3 (2026-08-13): 命令序列（cmd 命令执行）功能 + 状态机同步修复 + 批量执行数据预览同步修复
 > - v1.4 (2026-08-13): 数据预览拆分为「固定前缀（只读）+ 净载荷 payload（可编辑）」两个独立控件
+> - v1.5 (2026-08-14): 取消 Phase 2 自动会话切换（Extended 服务与 0x27 安全访问均改为手动切会话）+ 会话状态机死代码清理
 
 ---
 
@@ -28,6 +29,7 @@
 - [十、批量执行统计修复与进度条 UI 演进（v1.2 新增）](#十批量执行统计修复与进度条-ui-演进v12-新增)
 - [十一、命令序列（cmd 命令执行）功能与相关修复（v1.3 新增）](#十一命令序列cmd-命令执行功能与相关修复v13-新增)
 - [十二、数据预览拆分：固定前缀 + 净载荷（v1.4 新增）](#十二数据预览拆分固定前缀--净载荷v14-新增)
+- [十三、Phase 2 自动会话切换取消（v1.5 新增）](#十三phase-2-自动会话切换取消v15-新增)
 
 ---
 
@@ -1178,6 +1180,63 @@ UpdateRequestPreview();
 - **字节计数语义**：`数据预览(N)` 的 `N` 由「整帧字节数」改为「仅 payload 字节数」（用户拍板）。
 - **DataPayload setter 刷新前缀**：`BuildUdsRequestPrefix()` 对 0x14（GroupOfDTC 默认 FF FF FF）与 0x19（statusMask 默认 00）依赖 `DataPayload` 是否为空决定是否补默认字节；因此 payload 变化时必须同步刷新前缀。
 - **发送链路无影响**：发送始终走 `ParseDataPayloadToBytes(DataPayload)`，与预览字符串无关。
+
+---
+
+## 十三、Phase 2 自动会话切换取消（v1.5 新增）
+
+### 13.1 背景与目标
+
+UDS 协议栈在 [UdsProtocolStack.ExecuteAsync](file:///e:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/Core/UdsProtocolStack.cs) 中内置 Phase 2 自动会话切换：对需要 Extended 会话的服务（0x11/0x27/0x2E/0x2F/0x31/0x28/0x85/0x14/0x23）在执行前自动发送 `10 03`。该逻辑依赖本地会话镜像判断，存在镜像漂移（S3 超时、外部复位、其他诊断仪抢占）导致误过滤 `10 03`、进而触发 NRC 0x7F 的风险。
+
+本次按「Tester 不做硬性前置门槛、完全依赖 ECU NRC 反馈」的整体方向，**完全取消 Phase 2 自动会话切换**，包括 0x27 安全访问在内；会话切换统一由用户通过命令序列（显式 `10 03`）或手动发送会话控制请求完成。
+
+### 13.2 改动清单
+
+#### 核心代码（[UdsProtocolStack.cs](file:///e:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/Core/UdsProtocolStack.cs)）
+
+| 变化点 | 说明 |
+|--------|------|
+| 删除 Phase 2 代码块 | `ExecuteAsync` 中自动切会话整块移除，Phase 1 之后直接进入 Phase 3 |
+| 删除 `GetRequiredSession` | 失去调用方后删除 |
+| 删除 `IsSecurityAccessSendKey` | 失去调用方后删除 |
+| 简化 `lockHeld` 逻辑 | `WaitAsync` 位于 try 之外，取消时不会进入 finally，改为 finally 直接 `Release()` |
+| `RequestSecurityAccessAsync` 移除会话切换 | 0x27 不再自动切会话，Seed→Key 握手依赖调用方已处于 Extended 会话 |
+
+#### 状态机（[UdsSessionStateMachine.cs](file:///e:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/Core/UdsSessionStateMachine.cs)）
+
+| 变化点 | 说明 |
+|--------|------|
+| 删除 `NeedsSessionChange` | 本地镜像判断失去调用方后删除 |
+
+#### 责任链（[UdsRequestPipeline.cs](file:///e:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/Pipeline/UdsRequestPipeline.cs)）
+
+| 变化点 | 说明 |
+|--------|------|
+| `SessionCheckHandler` 注释与日志更新 | Extended 服务由「Phase 2 自动切换」改为「请先发送 10 03 切换会话」 |
+
+#### 常量与测试
+
+| 文件 | 说明 |
+|--------|------|
+| [UdsConstants.cs](file:///e:/OHB/ToolKitHMI/ToolKitHMI/Services/Uds/UdsConstants.cs) | `UdsSessionRequirements` 注释去除「Phase 2 自动会话切换」描述 |
+| [UdsSessionRequirementsTests.cs](file:///e:/OHB/ToolKitHMI/ToolKitHMI.Tests/Services/UdsSessionRequirementsTests.cs) | 头注释同步更新 |
+| [UdsSessionStateMachineTests.cs](file:///e:/OHB/ToolKitHMI/ToolKitHMI.Tests/Services/UdsSessionStateMachineTests.cs) | 删除 `NeedsSessionChange_ReturnsTrueForDifferentSession` 测试 |
+
+### 13.3 行为变化对照
+
+| 服务 | 取消前 | 取消后 |
+|------|--------|--------|
+| 0x27 安全访问 | Phase 2 自动切会话 | 需手动发 `10 03`，否则 NRC 0x7F |
+| 0x2E/0x2F/0x31/0x28/0x85/0x14/0x23 | 自动切会话 | 需手动发 `10 03`，否则 NRC 0x7F |
+| 0x11 ECU 复位 | 自动切会话 | 直接发送，不切会话 |
+| 命令序列执行 | 本就不走 Phase 2 | 无变化 |
+
+### 13.4 关键设计决策
+
+- **0x27 也取消自动切会话**：安全访问的 Seed→Key 多步握手必须在同一会话内连续完成（若在 `27 01` 与 `27 02` 之间重新切会话会重置 ECU 安全状态），因此会话切换统一交给命令序列——在序列中先执行 `10 03`，再执行 `27 01` 触发完整安全访问流程。
+- **所有 Extended 服务统一取消自动切会话**：完全依赖用户手动发 `10 03`（手动发送或命令序列中显式包含），与「取消 Programming 硬拦截」「取消 NRC 0x7F 自动恢复」的既有方向一致。
+- **`ExecuteAsync` 锁简化**：删除 Phase 2 递归释放锁后，`lockHeld` 恒为 true，简化为 finally 直接 `Release()`。
 
 ---
 

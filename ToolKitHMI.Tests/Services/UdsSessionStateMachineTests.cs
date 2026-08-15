@@ -257,26 +257,6 @@ namespace ToolKitHMI.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
-        //  辅助方法
-        // ═══════════════════════════════════════════════════════════
-
-        [Fact]
-        public void IsInSession_ReturnsTrueForCurrentSession()
-        {
-            _sm.TransitionTo(SessionType.Extended);
-            _sm.IsInSession(SessionType.Extended).Should().BeTrue();
-            _sm.IsInSession(SessionType.Default).Should().BeFalse();
-        }
-
-        [Fact]
-        public void NeedsSessionChange_ReturnsTrueForDifferentSession()
-        {
-            _sm.TransitionTo(SessionType.Extended);
-            _sm.NeedsSessionChange(SessionType.Default).Should().BeTrue();
-            _sm.NeedsSessionChange(SessionType.Extended).Should().BeFalse();
-        }
-
-        // ═══════════════════════════════════════════════════════════
         //  Dispose
         // ═══════════════════════════════════════════════════════════
 

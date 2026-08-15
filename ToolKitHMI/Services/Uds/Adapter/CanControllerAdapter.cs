@@ -121,6 +121,32 @@ namespace ToolKitHMI.Services.Uds.Adapter
             }
         }
 
+        /// <summary>
+        /// 清理指定 CAN ID 待接收队列中已超时/取消的接收器。
+        /// 超时后的 PendingReceiver 残留（IsCancelled=true）会导致队列持续积累，
+        /// 干扰后续请求的响应投递，故在每次发送新请求前主动清理。
+        /// </summary>
+        public void ClearPendingReceivers(uint canId)
+        {
+            if (!_pendingQueues.TryGetValue(canId, out var queue))
+                return;
+
+            var valid = new List<PendingReceiver>();
+            while (queue.TryDequeue(out var r))
+            {
+                if (r.IsCancelled)
+                {
+                    try { r.Cts.Dispose(); } catch { /* 已释放则忽略 */ }
+                }
+                else
+                {
+                    valid.Add(r);
+                }
+            }
+            foreach (var r in valid)
+                queue.Enqueue(r);
+        }
+
         public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
         {
             ThrowIfNotOpen();

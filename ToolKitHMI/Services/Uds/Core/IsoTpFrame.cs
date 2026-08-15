@@ -427,12 +427,15 @@ public static class IsoTpFrameEncoder
         /// <summary>编码流控帧</summary>
         public static (byte[] frame, bool isCanFd) EncodeFlowControl(FlowStatus fs, byte blockSize, byte stMin, bool fdFrame)
         {
-            int frameSize = GetFrameSize(fdFrame);
-            var frame = new byte[frameSize];
+            // FC 帧固定 3 字节有效数据（PCI + BS + STmin），
+            // 无论 CAN FD 还是经典 CAN，均以 8 字节经典 CAN 帧发送（ISO 15765-2:2016），
+            // 与单帧短数据（≤7 字节）规则一致，不带 FD/BRS 标志。
+            // fdFrame 参数保留用于接口兼容，FC 编码不再依赖它。
+            var frame = new byte[8];
             frame[0] = (byte)(((byte)IsoTpPciType.FlowControl << 4) | (byte)fs);
             frame[1] = blockSize;
             frame[2] = stMin;
-            return (frame, fdFrame);
+            return (frame, false);
         }
     }
 }

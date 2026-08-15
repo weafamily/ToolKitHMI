@@ -76,15 +76,18 @@ namespace ToolKitHMI.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
-        //  会话校验 — 编程会话服务在默认会话下仍拦截
+        //  会话校验 — 编程会话服务不再本地拦截，依赖 ECU NRC 反馈
         // ═══════════════════════════════════════════════════════════
 
-        [Fact]
-        public void Execute_ProgrammingRequiredSid_InDefaultSession_ReturnsSessionError()
+        [Theory]
+        [InlineData((byte)0x34)]
+        [InlineData((byte)0x36)]
+        [InlineData((byte)0x37)]
+        [InlineData((byte)0x38)]
+        public void Execute_ProgrammingRequiredSid_InDefaultSession_ReturnsNull(byte sid)
         {
-            var result = _pipeline.Execute(CreateContext(0x34), _sm);
-
-            result.Should().Be("服务 0x34 需要 Programming 会话，当前会话: Default");
+            // 刷写服务不再由本地硬拦截，直接放行发送，由 ECU 返回 NRC 0x7F 反馈
+            _pipeline.Execute(CreateContext(sid), _sm).Should().BeNull();
         }
     }
 }

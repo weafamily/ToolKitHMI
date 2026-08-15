@@ -173,19 +173,18 @@ namespace ToolKitHMI.Services.Uds.Common
         }
 
         /// <summary>
-        /// 根据 ISO-TP 帧类型 + PCI 计算真实有效数据长度（去除 CAN 帧物理填充字节）。
-        /// 绝不通过「末尾 == 0x00」启发式判断，避免误伤有效数据中的 0。
+        /// 根据 ISO-TP 帧类型 + PCI 计算显示用的有效数据长度（去除 CAN 帧物理填充字节）。
         /// <para>
         /// 支持所有 ISO-TP 帧类型:
-        ///   - ClassicSingleFrame: PCI 低 4 位 = SF_DL，返回 1 + SF_DL
-        ///   - CanFdSingleFrameEscape: PCI=0x00，Byte#1 = SF_DL，返回 2 + SF_DL
-        ///   - CanFdSingleFrame: PCI = SF_DL（≤62B），返回 1 + PCI
+        ///   - 单帧（ClassicSingleFrame / CanFdSingleFrameEscape / CanFdSingleFrame）:
+        ///     以 PCI 声明长度为下限，向后延伸到最后一个非零字节，
+        ///     保留 ECU 在物理填充区写入的非零数据（如 FE 01），同时不误删声明长度内的有效 0x00。
         ///   - FirstFrame / EcuFirstFrame / ConsecutiveFrame / FlowControl: 返回物理帧长度
         /// </para>
         /// </summary>
         /// <param name="kind">ISO-TP 帧类型</param>
         /// <param name="rawData">原始 CAN 帧数据（含 PCI 头）</param>
-        /// <returns>真实有效数据长度（含 PCI 头），最小 0</returns>
+        /// <returns>显示用有效数据长度（含 PCI 头），最小 0</returns>
         public static int CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind kind, byte[]? rawData)
         {
             if (rawData == null || rawData.Length == 0)
@@ -198,14 +197,16 @@ namespace ToolKitHMI.Services.Uds.Common
                 case IsoTpFrameKind.ClassicSingleFrame:
                 {
                     int sfDl = pci & 0x0F;
-                    return Math.Min(rawData.Length, 1 + sfDl);
+                    int declaredLen = Math.Min(rawData.Length, 1 + sfDl);
+                    return ExtendToLastNonZero(rawData, declaredLen);
                 }
 
                 case IsoTpFrameKind.CanFdSingleFrameEscape:
                 {
                     if (rawData.Length < 2) return rawData.Length;
                     int sfDl = rawData[1];
-                    return Math.Min(rawData.Length, 2 + sfDl);
+                    int declaredLen = Math.Min(rawData.Length, 2 + sfDl);
+                    return ExtendToLastNonZero(rawData, declaredLen);
                 }
 
                 case IsoTpFrameKind.CanFdSingleFrame:
@@ -213,7 +214,8 @@ namespace ToolKitHMI.Services.Uds.Common
                     int sfDl = pci;
                     if (sfDl < 1 || sfDl > UdsTiming.CanFdSingleFrameMaxData)
                         sfDl = rawData.Length - 1;
-                    return Math.Min(rawData.Length, 1 + sfDl);
+                    int declaredLen = Math.Min(rawData.Length, 1 + sfDl);
+                    return ExtendToLastNonZero(rawData, declaredLen);
                 }
 
                 case IsoTpFrameKind.FirstFrame:
@@ -231,6 +233,22 @@ namespace ToolKitHMI.Services.Uds.Common
                 default:
                     return rawData.Length;
             }
+        }
+
+        /// <summary>
+        /// 在 PCI 声明长度的基础上向后延伸到最后一个非零字节。
+        /// 用于单帧有效长度计算：ECU 可能在 CAN 物理填充区写入非零数据（如 FE 01），
+        /// 这些字节需要被显示；同时保证不会低于声明长度，避免误删声明数据内的有效 0x00。
+        /// </summary>
+        private static int ExtendToLastNonZero(byte[] rawData, int declaredLen)
+        {
+            int lastNonZero = declaredLen - 1;
+            for (int i = declaredLen; i < rawData.Length; i++)
+            {
+                if (rawData[i] != 0x00)
+                    lastNonZero = i;
+            }
+            return lastNonZero + 1;
         }
 
         /// <summary>

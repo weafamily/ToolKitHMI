@@ -365,14 +365,16 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void EncodeFlowControl_CanFd_Produces64ByteFrame()
+        public void EncodeFlowControl_CanFd_Produces8ByteClassicFrame()
         {
             var (frame, isCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
                 FlowStatus.Wait, blockSize: 8, stMin: 0, fdFrame: true);
 
-            isCanFd.Should().BeTrue();
-            frame.Length.Should().Be(64);
+            isCanFd.Should().BeFalse();
+            frame.Length.Should().Be(8);
             frame[0].Should().Be(0x31); // (FC << 4) | Wait
+            frame[1].Should().Be(0x08); // BS
+            frame[2].Should().Be(0x00); // STmin
         }
 
         // ═══════════════════════════════════════════════════════════

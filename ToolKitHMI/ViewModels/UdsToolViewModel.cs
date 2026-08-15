@@ -871,9 +871,6 @@ namespace ToolKitHMI.ViewModels
                 bool first = true;
                 foreach (var frameLog in _selectedLogEntry.FrameLogs)
                 {
-                    if (frameLog.Kind == Services.Uds.Core.IsoTpFrameKind.FlowControl)
-                        continue;
-
                     if (!first)
                     {
                         frameLogsSb.AppendLine();
@@ -2018,6 +2015,7 @@ namespace ToolKitHMI.ViewModels
                         : string.Empty;
                     UpdateRequestPreview();
 
+                    var swPerDid = Stopwatch.StartNew();
                     bool ok;
                     try
                     {
@@ -2036,6 +2034,7 @@ namespace ToolKitHMI.ViewModels
                         LogError(ex, $"[UDS] 批量执行 #{i + 1} DID=0x{preset.DataIdentifier:X4} 异常，继续下一个");
                         ok = false;
                     }
+                    swPerDid.Stop();
 
                     if (ok)
                     {
@@ -2046,6 +2045,9 @@ namespace ToolKitHMI.ViewModels
                         // 含 NRC 否定响应 / 校验失败 / 传输失败等业务失败
                         failed++;
                     }
+
+                    // 记录单个 DID 耗时，耗时 > P2(50ms) 通常意味着超时重发或 NRC 0x78 等待
+                    LogInfo($"[UDS] 批量 #{i + 1}/{total} DID=0x{preset.DataIdentifier:X4} {(ok ? "成功" : "失败")} 耗时={swPerDid.ElapsedMilliseconds}ms");
 
                     BatchProgressValue = succeeded + failed + skipped;
                     BatchFailedCount = failed;

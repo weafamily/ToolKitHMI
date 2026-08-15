@@ -15,7 +15,7 @@ namespace ToolKitHMI.Services.Uds.Interfaces
     ///   - 策略模式 (Strategy)       : 根据 SID 动态切换服务处理器
     ///   - 工厂模式 (Factory)        : 通过 IUdsServiceFactory 创建 Handler
     ///   - 命令模式 (Command)        : 封装请求为命令对象，支持撤销/重做
-    ///   - 责任链模式 (Chain of Resp) : 预处理管道（参数→定时→会话）
+    ///   - 责任链模式 (Chain of Resp) : 预处理管道（参数→定时→会话→安全）
     ///   - 状态模式 (State)          : 会话状态机管理
     ///   - 观察者模式 (Observer)     : Prism EventAggregator 发布事件
     ///   - 建造者模式 (Builder)      : ISO-TP 帧构造器
@@ -49,6 +49,7 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         #region 会话管理
 
         UdsSessionInfo SessionInfo { get; }
+        /// <summary>切换到指定诊断会话（发送 10 xx 会话控制请求）。</summary>
         Task<UdsServiceResult> ChangeSessionAsync(SessionType session, CancellationToken ct = default);
         /// <summary>
         /// 执行安全访问 Seed→Key 握手流程。

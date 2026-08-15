@@ -377,8 +377,10 @@ namespace ToolKitHMI.Services.Uds.Core
             if (!isEcuFf)
             {
                 Transition(IsoTpState.RecvFF_SendFC);
+                // BlockSize 与 STmin 均使用配置值（BlockSize 默认 0=不限制，STmin 默认 10ms），
+                // 与标准数据流一致，避免 ECU 以最快速度连续回传 CF 帧
                 var (fcFrame, fcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
-                    FlowStatus.ContinueToSend, 0, 0, FdFrame);
+                    FlowStatus.ContinueToSend, (byte)ConfigBlockSize, (byte)ConfigSTminMs, FdFrame);
                 await _adapter.SendAsync(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
                 LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
             }

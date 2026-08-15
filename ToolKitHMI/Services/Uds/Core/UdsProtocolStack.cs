@@ -262,6 +262,15 @@ namespace ToolKitHMI.Services.Uds.Core
                 _ => SecurityAccessLevelType.RequestSeedLevel1
             };
 
+            // 安全访问 (0x27) 需要 Extended 会话。Phase 2 自动切换已取消，
+            // 但 0x27 的 Seed→Key 多步握手必须在同一会话内连续完成，故在此单独保证切换到 Extended。
+            //var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended, ct: ct);
+            //if (!sessionResult.Success)
+            //{
+            //    _sessionState.LockSecurity();
+            //    return sessionResult;
+            //}
+
             // Step 1: 请求种子
             var seedResult = await ExecuteAsync(0x27, subFunction: (byte)requestSeedLevel, ct: ct);
             if (!seedResult.Success)
@@ -321,53 +330,6 @@ namespace ToolKitHMI.Services.Uds.Core
             return sendKeyResult;
         }
 
-        /// <summary>
-        /// 缺陷 B 修复：NRC 0x7F（serviceNotSupportedInActiveSession）时的会话 + 安全恢复。
-        /// 当本地会话状态机与 ECU 真实会话脱节（ECU 因 S3 超时回退 Default，本地仍显示 Extended）时，
-        /// 重建目标会话并恢复安全等级，使重试的原请求能在正确会话下执行。
-        /// 调用前提：调用方必须已释放 _executionLock（本方法内部递归调用会自行获取/释放锁）。
-        /// </summary>
-        /// <param name="session">需重建的目标会话（来自 GetRequiredSession）</param>
-        /// <param name="previousSecurityLevel">脱节前本地记录的安全等级（1/3/5，0 表示未解锁）</param>
-        /// <param name="ct">取消令牌</param>
-        private async Task<bool> RecoverSessionAsync(SessionType session, byte previousSecurityLevel, CancellationToken ct)
-        {
-            // 1. 重建会话（ExecuteAsync(0x10) 成功后 Phase 5.1 会 TransitionTo）
-            var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)session, ct: ct, suppressDiagnosticEvent: false);
-            if (!sessionResult.Success)
-            {
-                _log?.Warn($"[UDS] NRC 0x7F 会话恢复失败：无法切换到 {session}（0x{(byte)session:X2}）");
-                return false;
-            }
-
-            // 2. 会话切换后 ECU 安全状态必然重置，强制同步本地状态。
-            //    注意：TransitionTo 对"相同会话"是 no-op（不清安全），故需显式 LockSecurity。
-            _sessionState.LockSecurity();
-
-            // 3. 若此前已解锁某安全等级，重建安全访问（Level 1/3/5）
-            if (previousSecurityLevel > 0)
-            {
-                var level = previousSecurityLevel switch
-                {
-                    1 => SecurityAccessLevelType.RequestSeedLevel1,
-                    3 => SecurityAccessLevelType.RequestSeedLevel3,
-                    5 => SecurityAccessLevelType.RequestSeedLevel5,
-                    _ => SecurityAccessLevelType.RequestSeedLevel1
-                };
-
-                var oem = ResolveCurrentOem();
-                var securityResult = await RequestSecurityAccessAsync(level, oem, ct);
-                if (!securityResult.Success)
-                {
-                    _log?.Warn($"[UDS] NRC 0x7F 会话恢复后安全等级 {previousSecurityLevel} 重建失败");
-                    return false;
-                }
-            }
-
-            _log?.Info($"[UDS] NRC 0x7F 会话恢复成功：已重建 {session} + 安全等级 {previousSecurityLevel}");
-            return true;
-        }
-
         /// <summary>从连接配置解析当前 OEM 安全算法类型（无法解析时回退 B70KSVIU）。</summary>
         private OemType ResolveCurrentOem()
         {
@@ -392,7 +354,7 @@ namespace ToolKitHMI.Services.Uds.Core
         /// <param name="suppressDiagnosticEvent">
         /// 是否抑制诊断日志事件：
         ///   false（默认）— 正常记录请求/响应到诊断日志；
-        ///   true — 不记录（用于内部自动操作，如 Phase 2 自动会话切换）。
+        ///   true — 不记录（用于内部自动操作）。
         /// </param>
         public async Task<UdsServiceResult> ExecuteAsync(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
@@ -402,10 +364,8 @@ namespace ToolKitHMI.Services.Uds.Core
             ThrowIfNotOpen();
 
             // 修复 P1-4：串行化锁，确保并发请求排队执行，避免争抢 _pendingQueues 响应队列
+            // WaitAsync 在 try 之外，取消时不会进入 finally，故此处获取锁成功后由 finally 负责释放
             await _executionLock.WaitAsync(ct);
-            // P1 修复：lockHeld 标志跟踪锁持有状态，防止 Phase 2 递归调用后
-            //   WaitAsync 失败时外层 finally 误调 Release 导致 SemaphoreFullException
-            bool lockHeld = true;
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
             string serviceName = $"0x{sid:X2}";
@@ -437,8 +397,6 @@ namespace ToolKitHMI.Services.Uds.Core
                     SuppressPositiveResponse = IsFunctionalAddressing
                         && sid != 0x3E
                         && !(sid == 0x27 && subFunction.HasValue && subFunction.Value % 2 == 1),
-                    CurrentSession = _sessionState.CurrentSession,
-                    IsAuthenticated = _sessionState.IsAuthenticated,
                     TimeoutMs = sid switch
                     {
                         0x11 => _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms,
@@ -463,54 +421,6 @@ namespace ToolKitHMI.Services.Uds.Core
                     if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
                     return result;
                 }
-
-                // -----------------------------------------------
-                // Phase 2: 自动会话切换（如需要）
-                // -----------------------------------------------
-                var requiredSession = GetRequiredSession(sid);
-                if (requiredSession.HasValue && _sessionState.NeedsSessionChange(requiredSession.Value))
-                {
-                    // 释放锁以允许递归调用 ExecuteAsync（避免自死锁），调用后重新获取
-                    _executionLock.Release();
-                    lockHeld = false;
-
-                    UdsServiceResult sessionResult;
-                    try
-                    {
-                        sessionResult = await ExecuteAsync(0x10, subFunction: (byte)requiredSession.Value,
-                            ct: ct, suppressDiagnosticEvent: false);
-                    }
-                    finally
-                    {
-                        // 无论会话切换成功还是失败，都尝试重新获取锁
-                        // 注意：如果 ct 已取消，WaitAsync 会抛 OperationCanceledException，
-                        // 此时 lockHeld 保持 false，外层 finally 不会重复释放
-                        try
-                        {
-                            await _executionLock.WaitAsync(ct);
-                            lockHeld = true;
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            // 重新获取锁被取消，lockHeld 保持 false
-                            // 让异常继续向上传播，通知调用方请求已取消
-                            throw;
-                        }
-                    }
-
-                    if (!sessionResult.Success)
-                    {
-                        result = new UdsServiceResult
-                        {
-                            Success = false, Sid = sid,
-                            ValidationError = $"无法切换到所需会话: {requiredSession.Value}",
-                            ElapsedMs = sw.ElapsedMilliseconds
-                        };
-                        if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
-                        return result;
-                    }
-                }
-                // 注意: ExecuteAsync(0x10) 的 Phase 5.1 已调用 TransitionTo，无需重复
 
                 // -----------------------------------------------
                 // Phase 3: 策略模式 + 工厂模式 — 创建 Handler 并构建请求
@@ -570,125 +480,82 @@ namespace ToolKitHMI.Services.Uds.Core
                     return result;
                 }
 
-                // Phase 4+5 重试循环（缺陷 B 修复：NRC 0x7F 会话漂移时自动重建会话+安全后重试一次）
-                bool sessionRecoveryAttempted = false;
-                while (true)
+                byte[] responseData;
+                IReadOnlyList<IsoTpFrameLog> allFrameLogs = Array.Empty<IsoTpFrameLog>();
+                int currentTimeout = context.TimeoutMs;
+                bool isFirstResponse = true;
+                int pendingRetryCount = 0;
+
+                _log?.Info($"[UDS] SID=0x{sid:X2} 开始传输，首次响应超时={currentTimeout}ms");
+                try
                 {
-                    byte[] responseData;
-                    IReadOnlyList<IsoTpFrameLog> allFrameLogs = Array.Empty<IsoTpFrameLog>();
-                    int currentTimeout = context.TimeoutMs;
-                    bool isFirstResponse = true;
-                    int pendingRetryCount = 0;
-                    try
+                    while (true)
                     {
-                        while (true)
+                        ct.ThrowIfCancellationRequested();
+
+                        _sessionState.Touch();
+
+                        IsoTpTransactionResult txResult = isFirstResponse
+                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
+                            : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
+
+                        if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
                         {
-                            ct.ThrowIfCancellationRequested();
-
-                            _sessionState.Touch();
-
-                            IsoTpTransactionResult txResult = isFirstResponse
-                                ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
-                                : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
-
-                            if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
-                            {
-                                var logs = new List<IsoTpFrameLog>(allFrameLogs);
-                                logs.AddRange(txResult.FrameLogs);
-                                allFrameLogs = logs.AsReadOnly();
-                            }
-
-                            responseData = txResult.ResponseData;
-
-                            _log?.Debug($"[UDS] 收到响应 len={responseData.Length}"
-                                + (responseData.Length > 0 ? $" sid=0x{responseData[0]:X2}" : string.Empty));
-
-                            bool isNegativeResponse = responseData.Length >= 3 && responseData[0] == 0x7F && responseData[1] == sid;
-                            bool isResponsePending = isNegativeResponse && responseData[2] == 0x78;
-
-                            if (isResponsePending)
-                            {
-                                if (++pendingRetryCount > MaxPendingRetries)
-                                {
-                                    throw new TimeoutException(
-                                        $"NRC 0x78 (ResponsePending) 重试次数超过上限 ({MaxPendingRetries})，SID=0x{sid:X2}");
-                                }
-                                _log?.Debug($"[UDS] 收到 NRC 0x78 (ResponsePending) [{pendingRetryCount}/{MaxPendingRetries}]，切换 P2* 超时继续等待");
-                                currentTimeout = _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms;
-                                isFirstResponse = false;
-                                continue;
-                            }
-
-                            break;
-                        }
-                    }
-                    catch (TimeoutException ex)
-                    {
-                        result = new UdsServiceResult
-                        {
-                            Success = false, Sid = sid,
-                            RequestData = requestData,
-                            TransportError = ex.Message,
-                            ElapsedMs = sw.ElapsedMilliseconds,
-                            FrameLogs = allFrameLogs
-                        };
-                        if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
-                        return result;
-                    }
-
-                    // -----------------------------------------------
-                    // Phase 5: 策略模式 — 解析响应
-                    // -----------------------------------------------
-                    _sessionState.Touch();
-                    result = handler.ParseResponse(responseData, context);
-                    result.RequestData = requestData;
-                    result.ResponseData = responseData;
-                    result.ElapsedMs = sw.ElapsedMilliseconds;
-                    result.FrameLogs = allFrameLogs;
-                    _log?.Debug($"[UDS] ParseResponse: Success={result.Success} Sid=0x{result.Sid:X2}" +
-                        (result.NrcCode.HasValue ? $" NRC=0x{result.NrcCode:X2}" : ""));
-
-                    // -----------------------------------------------
-                    // Phase 5.0: NRC 0x7F 会话漂移恢复（缺陷 B 修复）
-                    //   本地状态机与 ECU 真实会话脱节（ECU 因 S3 超时回退 Default，本地仍显示 Extended），
-                    //   重建目标会话 + 安全等级后重试一次原请求。
-                    // -----------------------------------------------
-                    if (result.NrcCode.HasValue && result.NrcCode.Value == 0x7F
-                        && requiredSession.HasValue && !sessionRecoveryAttempted)
-                    {
-                        sessionRecoveryAttempted = true;
-                        byte previousSecurityLevel = _sessionState.SecurityLevel;
-
-                        // 释放锁以允许递归调用（与 Phase 2 相同模式），恢复完成后重新获取
-                        _executionLock.Release();
-                        lockHeld = false;
-
-                        bool recovered;
-                        try
-                        {
-                            recovered = await RecoverSessionAsync(requiredSession.Value, previousSecurityLevel, ct);
-                        }
-                        finally
-                        {
-                            try
-                            {
-                                await _executionLock.WaitAsync(ct);
-                                lockHeld = true;
-                            }
-                            catch (OperationCanceledException)
-                            {
-                                // 重新获取锁被取消，lockHeld 保持 false，异常向上传播
-                                throw;
-                            }
+                            var logs = new List<IsoTpFrameLog>(allFrameLogs);
+                            logs.AddRange(txResult.FrameLogs);
+                            allFrameLogs = logs.AsReadOnly();
                         }
 
-                        if (recovered)
-                            continue;  // 重试原请求
-                        // 恢复失败：保留原 0x7F 结果，跳出循环返回
-                    }
+                        responseData = txResult.ResponseData;
 
-                    break;
+                        _log?.Debug($"[UDS] 收到响应 len={responseData.Length}"
+                            + (responseData.Length > 0 ? $" sid=0x{responseData[0]:X2}" : string.Empty));
+
+                        bool isNegativeResponse = responseData.Length >= 3 && responseData[0] == 0x7F && responseData[1] == sid;
+                        bool isResponsePending = isNegativeResponse && responseData[2] == 0x78;
+
+                        if (isResponsePending)
+                        {
+                            if (++pendingRetryCount > MaxPendingRetries)
+                            {
+                                throw new TimeoutException(
+                                    $"NRC 0x78 (ResponsePending) 重试次数超过上限 ({MaxPendingRetries})，SID=0x{sid:X2}");
+                            }
+                            currentTimeout = _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms;
+                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending [{pendingRetryCount}/{MaxPendingRetries}]，切换 P2*={currentTimeout}ms 继续等待");
+                            isFirstResponse = false;
+                            continue;
+                        }
+
+                        break;
+                    }
                 }
+                catch (TimeoutException ex)
+                {
+                    _log?.Warn($"[UDS] SID=0x{sid:X2} 传输超时: {ex.Message} (耗时 {sw.ElapsedMilliseconds}ms)");
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        RequestData = requestData,
+                        TransportError = ex.Message,
+                        ElapsedMs = sw.ElapsedMilliseconds,
+                        FrameLogs = allFrameLogs
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
+                // -----------------------------------------------
+                // Phase 5: 策略模式 — 解析响应
+                // -----------------------------------------------
+                _sessionState.Touch();
+                result = handler.ParseResponse(responseData, context);
+                result.RequestData = requestData;
+                result.ResponseData = responseData;
+                result.ElapsedMs = sw.ElapsedMilliseconds;
+                result.FrameLogs = allFrameLogs;
+                _log?.Debug($"[UDS] ParseResponse: Success={result.Success} Sid=0x{result.Sid:X2}" +
+                    (result.NrcCode.HasValue ? $" NRC=0x{result.NrcCode:X2}" : ""));
 
                 // -----------------------------------------------
                 // Phase 5.1: 特殊 SID 状态同步
@@ -734,9 +601,7 @@ namespace ToolKitHMI.Services.Uds.Core
             }
             finally
             {
-                // P1 修复：仅在持有锁时释放，防止 Phase 2 WaitAsync 失败后误调 Release
-                if (lockHeld)
-                    _executionLock.Release();
+                _executionLock.Release();
             }
         }
 
@@ -902,13 +767,6 @@ namespace ToolKitHMI.Services.Uds.Core
         // ============================================================
         //   辅助
         // ============================================================
-
-        private static SessionType? GetRequiredSession(byte sid) => sid switch
-        {
-            // 0x3E (TesterPresent) 已移除 — 在 Default 会话下即可发送，无需 Extended 会话
-            0x11 or 0x27 or 0x2E or 0x2F or 0x31 or 0x28 or 0x85 or 0x14 or 0x23 => SessionType.Extended,
-            _ => null
-        };
 
         private void OnDiagnosticEvent(UdsServiceResult result, string serviceName)
         {

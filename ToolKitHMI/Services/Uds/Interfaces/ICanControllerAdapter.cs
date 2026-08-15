@@ -55,6 +55,13 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// <summary>清空指定 CAN ID 的帧缓存（发送新请求前调用，防止旧帧被新请求消费）</summary>
         void ClearFrameBuffer(uint canId);
 
+        /// <summary>
+        /// 清理指定 CAN ID 的待接收队列中已超时/取消的接收器。
+        /// 超时后的 PendingReceiver 会残留在队列中，仅靠报文到达时被动清理；
+        /// 连续超时场景下会持续积累并干扰后续请求的接收，故在每次发送前主动清理。
+        /// </summary>
+        void ClearPendingReceivers(uint canId);
+
         /// <summary>CAN 通道错误/断开事件，通知上层协议栈触发错误处理</summary>
         event Action<string, Exception?>? ErrorOccurred;
     }

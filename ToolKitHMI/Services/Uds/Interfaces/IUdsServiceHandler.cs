@@ -56,12 +56,6 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// <summary>是否抑制正响应（功能寻址模式）</summary>
         public bool SuppressPositiveResponse { get; set; }
 
-        /// <summary>当前诊断会话类型</summary>
-        public SessionType CurrentSession { get; set; }
-
-        /// <summary>当前安全访问状态（已认证 = true）</summary>
-        public bool IsAuthenticated { get; set; }
-
         /// <summary>OEM 类型（用于安全算法选择）</summary>
         public OemType Oem { get; set; }
 

@@ -1,6 +1,7 @@
 using System;
 using FluentAssertions;
 using ToolKitHMI.Services.Uds.Common;
+using ToolKitHMI.Services.Uds.Core;
 using Xunit;
 
 namespace ToolKitHMI.Tests.Services
@@ -52,6 +53,164 @@ namespace ToolKitHMI.Tests.Services
                 new byte[] { 0x50, 0x03, 0x00, 0x32, 0x01, 0xF4 }, 0xCC, true, true);
 
             result.Should().Be("06 50 03 00 32 01 F4 CC");
+        }
+
+        // ── CalculateIsoTpFrameEffectiveLength 单帧有效长度边界测试 ──
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_ClassicSingleFrame_NonZeroPadding_Preserved()
+        {
+            // 2702 响应 SF：PCI=0x02 声明 2 字节，填充区有非零 FE 01，应保留到最后一个非零字节
+            var raw = new byte[] { 0x02, 0x67, 0x02, 0xFE, 0x01, 0x00, 0x00, 0x00 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw)
+                .Should().Be(5);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_ClassicSingleFrame_TrailingZeroPadding_ReturnsDeclaredLength()
+        {
+            var raw = new byte[] { 0x02, 0x27, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw)
+                .Should().Be(3);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_ClassicSingleFrame_ZeroWithinDeclaredLength_IsPreserved()
+        {
+            // PCI=0x04 声明 4 字节，声明数据内含有效 0x00，不得被误删
+            var raw = new byte[] { 0x04, 0x3E, 0x00, 0x12, 0x00, 0x00, 0x00, 0x00 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw)
+                .Should().Be(5);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_ClassicSingleFrame_FullFrame_NoPadding()
+        {
+            var raw = new byte[] { 0x07, 0x22, 0xF1, 0x90, 0x01, 0x02, 0x03, 0x04 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw)
+                .Should().Be(8);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_ClassicSingleFrame_AllNonZeroPadding_ReturnsFullLength()
+        {
+            // 编码器发送方向用 0xAA 填充，全非零时应返回完整帧长度
+            var raw = new byte[] { 0x02, 0x27, 0x01, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw)
+                .Should().Be(8);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_ClassicSingleFrame_NonZeroAfterZero_ExtendsToLastNonZero()
+        {
+            var raw = new byte[] { 0x02, 0x67, 0x02, 0xFE, 0x00, 0x01, 0x00, 0x00 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw)
+                .Should().Be(6);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrameEscape_Basic_ReturnsDeclaredLength()
+        {
+            var raw = new byte[] { 0x00, 0x03, 0x22, 0xF1, 0x90 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, raw)
+                .Should().Be(5);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrameEscape_NonZeroPadding_Preserved()
+        {
+            var raw = new byte[] { 0x00, 0x02, 0x67, 0x02, 0xFE, 0x01, 0x00, 0x00 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, raw)
+                .Should().Be(6);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrameEscape_LessThanTwoBytes_ReturnsRawLength()
+        {
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, new byte[] { 0x00 })
+                .Should().Be(1);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrameEscape_DeclaredLenExceedsAvailable_Clamps()
+        {
+            // 声明长度 16 但实际仅 2 字节数据，应钳制到原始长度
+            var raw = new byte[] { 0x00, 0x10, 0x22, 0xF1 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, raw)
+                .Should().Be(4);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrame_Basic_ReturnsDeclaredLength()
+        {
+            var raw = new byte[] { 0x03, 0x22, 0xF1, 0x90 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrame, raw)
+                .Should().Be(4);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrame_NonZeroPadding_Preserved()
+        {
+            var raw = new byte[] { 0x02, 0x67, 0x02, 0xFE, 0x01, 0x00, 0x00, 0x00 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrame, raw)
+                .Should().Be(5);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrame_InvalidSfDlZero_FallsBackToFullLength()
+        {
+            var raw = new byte[] { 0x00, 0x22, 0xF1 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrame, raw)
+                .Should().Be(3);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_CanFdSingleFrame_InvalidSfDlExceedsMax_FallsBackToFullLength()
+        {
+            // PCI=0x40=64 超过 CAN FD 单帧最大数据长度 62，应回退到全帧长度
+            var raw = new byte[] { 0x40, 0x22, 0xF1 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrame, raw)
+                .Should().Be(3);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_FirstFrame_ReturnsRawLength()
+        {
+            var raw = new byte[] { 0x10, 0x12, 0x67, 0x01, 0x80, 0xC8, 0xFB, 0x33 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.FirstFrame, raw)
+                .Should().Be(8);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_ConsecutiveFrame_ReturnsRawLength()
+        {
+            var raw = new byte[] { 0x21, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ConsecutiveFrame, raw)
+                .Should().Be(8);
+        }
+
+        [Fact]
+        public void CalculateIsoTpFrameEffectiveLength_NullOrEmpty_ReturnsZero()
+        {
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, null)
+                .Should().Be(0);
+            UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, Array.Empty<byte>())
+                .Should().Be(0);
         }
     }
 }

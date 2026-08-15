@@ -86,13 +86,13 @@ namespace ToolKitHMI.Services.Uds
         [JsonPropertyName("N_CrTimeoutMs")]
         public int N_CrTimeoutMs { get; set; } = 75;
 
-        /// <summary>STmin — 连续帧最小间隔时间 (ms)，ISO 15765-2 默认 10ms</summary>
+        /// <summary>STmin — 连续帧最小间隔时间 (ms)，ISO 15765-2 默认 10ms，取值引用 <see cref="UdsTiming.STminMs"/> 常量</summary>
         [JsonPropertyName("STminMs")]
-        public int STminMs { get; set; } = 10;
+        public int STminMs { get; set; } = UdsTiming.STminMs;
 
-        /// <summary>BS (Block Size) — 流控帧允许的连续帧数量，0 表示不限制</summary>
+        /// <summary>BS (Block Size) — 流控帧允许的连续帧数量，0 表示不限制，取值引用 <see cref="UdsTiming.BlockSize"/> 常量</summary>
         [JsonPropertyName("BlockSize")]
-        public int BlockSize { get; set; } = 0;
+        public int BlockSize { get; set; } = UdsTiming.BlockSize;
 
         /// <summary>启用的 UDS 服务列表（用于运行时服务过滤）</summary>
         [JsonPropertyName("EnabledServices")]
