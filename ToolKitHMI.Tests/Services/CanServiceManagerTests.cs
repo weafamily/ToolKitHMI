@@ -99,5 +99,85 @@ namespace ToolKitHMI.Tests.Services
             snapshot.Channel.Should().Be(-1);
             snapshot.ChannelName.Should().Be("—");
         }
+
+        // ──────────────────────────── P0-3：发送队列 TCS 悬挂 ────────────────────────────
+
+        [Fact]
+        public async Task SendAsync_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang()
+        {
+            // 阻塞发送 mock（感知取消令牌，模拟真实硬件行为）：
+            // 消费循环取走 10 条（并发限流在飞）+ 1 条阻塞在限流信号量，其余填满队列。
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns((CanMessage _, CancellationToken ct) => CreateGateTask(gate, ct));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            // 10 在飞 + 1 限流阻塞 + 1000 排队 = 满；第 1012 条入队触发显式淘汰
+            const int total = 12 + CanSendQueue.MaxCapacity;
+            var sendTasks = new Task<bool>[total];
+            for (int i = 0; i < total; i++)
+                sendTasks[i] = manager.SendAsync(MakeMessage(i));
+
+            // 被淘汰的是"排队区最旧条目"，具体下标取决于消费线程取走数量（0..11 之间），
+            // 但必定是前 12 条之一，且必须完成 false——不得悬挂
+            var firstCompleted = await Task.WhenAny(sendTasks.Take(12)).WaitAsync(TimeSpan.FromSeconds(5));
+            (await firstCompleted).Should().BeFalse();
+
+            // 新条目仍在队列等待消费（未悬挂但未完成）
+            sendTasks[total - 1].IsCompleted.Should().BeFalse();
+            manager.PendingSendCount.Should().Be(CanSendQueue.MaxCapacity);
+
+            // 释放发送门闩：在飞条目完成，队列自然排空
+            gate.SetResult(true);
+            await Task.Delay(300);
+            manager.PendingSendCount.Should().Be(0);
+        }
+
+        [Fact]
+        public async Task Dispose_WithPendingEntries_CompletesThemAsCanceled()
+        {
+            // 阻塞发送 mock（感知取消令牌）：在飞条目在 Dispose 取消时以 Canceled 完成
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns((CanMessage _, CancellationToken ct) => CreateGateTask(gate, ct));
+
+            var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var sendTasks = new Task<bool>[20];
+            for (int i = 0; i < sendTasks.Length; i++)
+                sendTasks[i] = manager.SendAsync(MakeMessage(i));
+
+            // 等待积压形成（在飞 10 + 限流阻塞 1，排队 9）
+            await Task.Delay(200);
+            manager.PendingSendCount.Should().BeGreaterThan(0);
+
+            // Dispose：未决条目必须全部完成（在飞→取消，排队/限流阻塞→取消），不得悬挂
+            manager.Dispose();
+            await Task.Delay(300);
+
+            foreach (var task in sendTasks)
+                task.IsCompleted.Should().BeTrue("Dispose 后所有未决发送必须完成，调用方不得永久挂起");
+
+            gate.SetResult(true); // 释放门闩，避免后台任务滞留
+        }
+
+        /// <summary>构造"等待门闩或取消令牌"的发送任务（模拟感知取消的真实硬件服务）。</summary>
+        private static Task<bool> CreateGateTask(
+            TaskCompletionSource<bool> gate, CancellationToken ct)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ct.Register(() => tcs.TrySetCanceled());
+            gate.Task.ContinueWith(t => tcs.TrySetResult(true), TaskContinuationOptions.ExecuteSynchronously);
+            return tcs.Task;
+        }
+
+        private static CanMessage MakeMessage(int id) =>
+            new(timestampUs: 0, channel: 0, id: (uint)id, data: new byte[] { 0x01 },
+                direction: CanDirectionType.Tx, frameType: CanFrameType.STD);
     }
 }

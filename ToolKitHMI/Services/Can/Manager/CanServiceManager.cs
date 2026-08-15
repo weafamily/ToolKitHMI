@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
@@ -27,11 +26,9 @@ namespace ToolKitHMI.Services.Can.Manager
         private readonly ReaderWriterLockSlim _serviceLock = new(LockRecursionPolicy.SupportsRecursion);
 
         // ── 发送队列与流控 ──
-        private readonly Channel<SendEntry> _sendChannel = Channel.CreateBounded<SendEntry>(
-            new BoundedChannelOptions(1000)
-            {
-                FullMode = BoundedChannelFullMode.DropOldest
-            });
+        // P0-3 修复：发送队列封装为 CanSendQueue（显式淘汰 + 条目 TCS 生命周期完整管理），
+        // 消除 Channel.DropOldest 静默丢弃条目导致 SendAsync 永久挂起的缺陷。
+        private readonly CanSendQueue _sendQueue;
         private readonly SemaphoreSlim _sendRateLimit = new(10, 10);
         private readonly CancellationTokenSource _sendLoopCts = new();
         private readonly Task _sendLoopTask;
@@ -75,7 +72,7 @@ namespace ToolKitHMI.Services.Can.Manager
         public Observer.CanMessageSubject MessageSubject { get; }
 
         /// <summary>发送队列当前积压数量（监控用）</summary>
-        public int PendingSendCount => _sendChannel.Reader.Count;
+        public int PendingSendCount => _sendQueue.Count;
 
         public CanServiceManager(ICanServiceFactory factory) : this(factory, null) { }
 
@@ -85,6 +82,7 @@ namespace ToolKitHMI.Services.Can.Manager
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
             _log = log;
+            _sendQueue = new CanSendQueue(log);
             // P2-7 增强：内部 Subject 也注入日志，硬件层 / 转发层异常统一归集
             MessageSubject = new Observer.CanMessageSubject(log);
             _currentType = CanHardwareType.KVASER;
@@ -223,24 +221,20 @@ namespace ToolKitHMI.Services.Can.Manager
 
         /// <summary>
         /// 异步发送 CAN 报文（带队列缓冲和流控）。
-        /// 将报文写入有界通道（容量 1000，满时丢弃最旧），
+        /// 将报文写入有界队列（容量 1000，满时按淘汰策略丢弃最旧报文），
         /// 由后台消费者线程限流发送。
         /// 返回 true 表示报文已进入发送队列（不等同于硬件确认）。
+        /// P0-3 修复：队列保证每个条目的完成信号必定被触发（发送/淘汰/排空），调用方不会永久挂起。
         /// </summary>
         public async Task<bool> SendAsync(CanMessage message, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
-            var entry = new SendEntry(message, new TaskCompletionSource<bool>());
-            var written = _sendChannel.Writer.TryWrite(entry);
-            if (!written)
-            {
-                // 队列满（容量 1000），DropOldest 已丢弃最旧报文
-                _log?.Warn($"[CAN] 发送队列已满(1000)，丢弃最旧报文并拒绝入队 " +
-                           $"ID=0x{message.Id:X} Ch={message.Channel} DLC={message.DataLength}");
-                return false;
-            }
-            return await entry.Tcs.Task;
+            if (_sendQueue.TryEnqueue(message, out var completion))
+                return await completion;
+
+            _log?.Warn($"[CAN] 发送队列不可用（已关闭或拒绝策略），拒绝入队 ID=0x{message.Id:X} Ch={message.Channel}");
+            return false;
         }
 
         #endregion
@@ -458,17 +452,26 @@ namespace ToolKitHMI.Services.Can.Manager
 
         /// <summary>
         /// 后台发送消费者循环。
-        /// 从 Channel 中读取待发送报文，通过 SemaphoreSlim 控制并发度（最多 10 个并发发送）。
+        /// 从发送队列中读取待发送报文，通过 SemaphoreSlim 控制并发度（最多 10 个并发发送）。
         /// </summary>
         private async Task RunSendLoopAsync()
         {
-            var reader = _sendChannel.Reader;
             try
             {
-                await foreach (var entry in reader.ReadAllAsync(_sendLoopCts.Token))
+                await foreach (var entry in _sendQueue.ReadAllAsync(_sendLoopCts.Token))
                 {
-                    // 并发限流：最多 10 个发送同时进行
-                    await _sendRateLimit.WaitAsync(_sendLoopCts.Token);
+                    try
+                    {
+                        // 并发限流：最多 10 个发送同时进行
+                        await _sendRateLimit.WaitAsync(_sendLoopCts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // P0-3：已出队但尚未开始发送的条目不得遗弃——取消时完成其 TCS 后退出
+                        entry.Tcs.TrySetCanceled();
+                        throw;
+                    }
+
                     _ = ProcessSendEntryAsync(entry);
                 }
             }
@@ -476,6 +479,8 @@ namespace ToolKitHMI.Services.Can.Manager
             catch (Exception ex)
             {
                 _log?.Fatal(ex, "[CAN Manager] 发送循环异常退出");
+                // P0-3 修复：循环异常退出后排空并完成未决条目，避免调用方永久挂起
+                _sendQueue.DrainAndCompleteCanceled();
             }
         }
 
@@ -510,18 +515,7 @@ namespace ToolKitHMI.Services.Can.Manager
             }
         }
 
-        /// <summary>发送队列条目</summary>
-        private readonly struct SendEntry
-        {
-            public CanMessage Message { get; }
-            public TaskCompletionSource<bool> Tcs { get; }
-
-            public SendEntry(CanMessage message, TaskCompletionSource<bool> tcs)
-            {
-                Message = message;
-                Tcs = tcs;
-            }
-        }
+        /// <summary>发送队列条目（定义见 CanSendQueue.cs，TCS 生命周期由队列管理）</summary>
 
         #endregion
 
@@ -531,17 +525,14 @@ namespace ToolKitHMI.Services.Can.Manager
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-            // 修复 P0：原顺序 _sendChannel.Writer.Complete() 后 _sendLoopCts.Cancel() 同步等待 GetResult()，
+            // 修复 P0：原顺序 Writer.Complete() 后 _sendLoopCts.Cancel() 同步等待 GetResult()，
             // 若 Consumer 阻塞（如 ReadAllAsync 在等 ReadAsync），可能永久阻塞 Dispose。
-            // 正确顺序：先 Cancel 触发 Consumer 退出，再 Complete Writer，再带超时等待。
+            // 正确顺序：先 Cancel 触发 Consumer 退出，再关闭队列，再带超时等待。
 
             // 1) 先取消 Consumer 循环
             try { _sendLoopCts.Cancel(); } catch { }
 
-            // 2) 关闭 Writer，Consumer 收到 EOF 也能退出
-            _sendChannel.Writer.TryComplete();
-
-            // 3) 带超时等待 Consumer 退出（避免永久阻塞）
+            // 2) 带超时等待 Consumer 退出（避免永久阻塞）
             try
             {
                 if (_sendLoopTask != null && !_sendLoopTask.Wait(TimeSpan.FromSeconds(3)))
@@ -550,6 +541,9 @@ namespace ToolKitHMI.Services.Can.Manager
                 }
             }
             catch (Exception) { /* AggregateException 内部包含 OCE，吞掉 */ }
+
+            // 3) P0-3 修复：关闭队列写入端并排空未决条目（完成其 TCS=取消），调用方不悬挂
+            _sendQueue.Dispose();
 
             _sendLoopCts.Dispose();
 
