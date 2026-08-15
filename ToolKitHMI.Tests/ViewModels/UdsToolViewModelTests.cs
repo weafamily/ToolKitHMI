@@ -280,6 +280,8 @@ public class UdsToolViewModelTests
             _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
             _canManagerMock.Setup(m => m.GetAvailableChannels())
                 .Returns(new List<CanChannelInfo>());
+            _canManagerMock.Setup(m => m.GetConnectionSnapshot())
+                .Returns(new CanConnectionSnapshot(CanHardwareType.TOSUN, true, -1, "—"));
             _canManagerMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()));
             _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
 
@@ -353,6 +355,59 @@ public class UdsToolViewModelTests
     {
         var vm = await CreateViewModelAsync();
         _canManagerMock.Verify(m => m.AttachObserver(vm), Times.Once);
+    }
+
+    [Fact]
+    public async Task Constructor_WhenCanManagerUnavailable_DoesNotThrow_AndShowsDisconnected()
+    {
+        // P0-1 回归：CAN 驱动初始化失败（服务为 null）时，构造期 RefreshCanStatus
+        // 经 GetConnectionSnapshot 快照降级，不再抛 InvalidOperationException。
+        UdsToolViewModel? vm = null;
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.KVASER);
+            _canManagerMock.SetupGet(m => m.IsAvailable).Returns(false);
+            _canManagerMock.Setup(m => m.GetConnectionSnapshot())
+                .Returns(CanConnectionSnapshot.Unavailable(CanHardwareType.KVASER));
+            _canManagerMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
+
+            _udsStackMock.SetupGet(s => s.IsOpen).Returns(false);
+            _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            _udsStackMock.Setup(s => s.StopTesterPresentAsync()).Returns(Task.CompletedTask);
+            _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
+            _configServiceMock.SetupGet(c => c.ConfigFilePath).Returns("test.json");
+            _configServiceMock.SetupGet(c => c.ConfigFileExists).Returns(false);
+            _configServiceMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
+                .Returns(new List<UdsParameterPresetJson>());
+            _configServiceMock.Setup(c => c.GetCmdPresets())
+                .Returns(new List<string>());
+
+            // 构造不抛异常（P0-1 核心断言）
+            vm = new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
+                _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
+        });
+
+        vm.Should().NotBeNull();
+        vm!.IsCanConnected.Should().BeFalse();
+        vm.ConnectedChannelName.Should().Be("—");
+        vm.IsCanAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RefreshCanStatus_ConnectedSnapshot_MapsDisplayProperties()
+    {
+        var vm = await CreateViewModelAsync();
+
+        // 覆盖为"已连接"快照后手动刷新，验证快照 → 展示属性映射
+        _canManagerMock.Setup(m => m.GetConnectionSnapshot())
+            .Returns(new CanConnectionSnapshot(CanHardwareType.KVASER, true, 3, "Channel 3"));
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+
+        vm.CanDriverType.Should().Be(CanHardwareType.KVASER);
+        vm.IsCanConnected.Should().BeTrue();
+        vm.ConnectedChannelName.Should().Be("Channel 3");
+        vm.CanStatusDisplay.Should().Be("KVASER-Channel 3");
     }
 
     #endregion
@@ -582,7 +637,8 @@ public class UdsToolViewModelTests
     public async Task CanStatusDisplay_WhenNotConnected_ReturnsNotConnected()
     {
         var vm = await CreateViewModelAsync();
-        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
+        _canManagerMock.Setup(m => m.GetConnectionSnapshot())
+            .Returns(new CanConnectionSnapshot(CanHardwareType.TOSUN, true, -1, "—"));
 
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
 
@@ -594,9 +650,8 @@ public class UdsToolViewModelTests
     public async Task RefreshCanStatus_WhenChannelConnected_UpdatesIsCanConnected()
     {
         var vm = await CreateViewModelAsync();
-        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
-        _canManagerMock.Setup(m => m.GetAvailableChannels())
-            .Returns(new List<CanChannelInfo> { new() { ChannelName = "CH0", ChannelValue = 0 } });
+        _canManagerMock.Setup(m => m.GetConnectionSnapshot())
+            .Returns(new CanConnectionSnapshot(CanHardwareType.TOSUN, true, 0, "CH0"));
 
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
 
@@ -814,6 +869,8 @@ public class UdsToolViewModelTests
         _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
         _canManagerMock.Setup(m => m.GetAvailableChannels())
             .Returns(new List<CanChannelInfo> { new() { ChannelName = "CH0", ChannelValue = 0 } });
+        _canManagerMock.Setup(m => m.GetConnectionSnapshot())
+            .Returns(new CanConnectionSnapshot(CanHardwareType.TOSUN, true, 0, "CH0"));
         _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
                 It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);

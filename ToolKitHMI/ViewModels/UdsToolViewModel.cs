@@ -330,18 +330,16 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>
         /// 刷新 CAN 状态（驱动类型、通道、连接状态），通知 UI 更新。
-        /// 通过定时器自动调用，也可手动触发。
+        /// 由 CAN 观察者回调自动调用，也可手动触发。
+        /// 安全性：状态经 <see cref="Abstractions.ICanServiceManager.GetConnectionSnapshot"/> 快照获取，
+        /// 驱动不可用/查询失败时返回安全默认值，本方法保证不抛异常。
         /// </summary>
         public void RefreshCanStatus()
         {
-            CanDriverType = _canManager.CurrentHardwareType;
-
-            var ch = _canManager.GetConnectedChannel();
-            IsCanConnected = ch >= 0;
-            ConnectedChannelName = IsCanConnected
-                ? _canManager.GetAvailableChannels()
-                    .FirstOrDefault(c => c.ChannelValue == ch)?.ChannelName ?? $"CH{ch}"
-                : "—";
+            var snapshot = _canManager.GetConnectionSnapshot();
+            CanDriverType = snapshot.DriverType;
+            IsCanConnected = snapshot.IsConnected;
+            ConnectedChannelName = snapshot.IsConnected ? snapshot.ChannelName : "—";
 
             RaisePropertyChanged(nameof(IsCanAvailable));
         }

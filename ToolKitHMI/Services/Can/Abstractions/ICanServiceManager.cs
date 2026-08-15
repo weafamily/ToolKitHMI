@@ -77,6 +77,14 @@ namespace ToolKitHMI.Services.Can.Abstractions
         int GetConnectedChannel();
 
         /// <summary>
+        /// 获取当前 CAN 连接状态快照。
+        /// 驱动未初始化（构造失败降级）/ 已释放 / 查询失败时返回安全默认值，
+        /// <b>本方法保证永不抛异常</b>——内部降级状态由 Manager 封装，调用方无需了解实现细节。
+        /// </summary>
+        /// <returns>不可变的连接状态快照（含驱动类型、可用性、通道号、通道名）</returns>
+        CanConnectionSnapshot GetConnectionSnapshot();
+
+        /// <summary>
         /// 注册观察者到 Manager 层统一主题。
         /// 修复 P1：消费方通过此方法接入，不再直接访问 Subject。
         /// </summary>

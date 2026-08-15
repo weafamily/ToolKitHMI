@@ -328,6 +328,46 @@ namespace ToolKitHMI.Services.Can.Manager
         }
 
         /// <summary>
+        /// 获取当前 CAN 连接状态快照（安全的单一查询入口）。
+        /// 封装内部降级：服务未初始化（构造失败置空）/ 已释放 / 查询失败时
+        /// 返回安全默认值，不向调用方抛出异常。
+        /// </summary>
+        public CanConnectionSnapshot GetConnectionSnapshot()
+        {
+            // 单次读锁同时读取类型与服务引用，避免 SwitchHardwareAsync 并发切换期间的撕裂读取
+            CanHardwareType type;
+            ICanService? svc;
+            _serviceLock.EnterReadLock();
+            try
+            {
+                type = _currentType;
+                svc = _currentService;
+            }
+            finally { _serviceLock.ExitReadLock(); }
+
+            // 已释放 / 构造期初始化失败（驱动加载失败降级）/ 服务已释放 → 安全默认值
+            if (Volatile.Read(ref _disposed) != 0 || svc == null || svc.IsDisposed)
+                return CanConnectionSnapshot.Unavailable(type);
+
+            try
+            {
+                int ch = svc.GetConnectedChannel();
+                if (ch < 0)
+                    return new CanConnectionSnapshot(type, isAvailable: true, channel: -1, channelName: "—");
+
+                var channelName = svc.GetAvailableChannels()
+                    .FirstOrDefault(c => c.ChannelValue == ch)?.ChannelName ?? $"CH{ch}";
+                return new CanConnectionSnapshot(type, isAvailable: true, channel: ch, channelName: channelName);
+            }
+            catch (Exception ex)
+            {
+                // 查询失败只影响状态展示，不影响调用方主流程：记录并返回安全默认值
+                _log?.Error(ex, "[CAN] 获取连接状态快照失败，返回安全默认值");
+                return new CanConnectionSnapshot(type, isAvailable: true, channel: -1, channelName: "—");
+            }
+        }
+
+        /// <summary>
         /// 获取指定通道的 CAN 总线负载率。
         /// </summary>
         public Task<double> GetBusLoadAsync(int channel, CancellationToken ct = default)
