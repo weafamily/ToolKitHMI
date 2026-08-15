@@ -684,9 +684,18 @@ namespace ToolKitHMI.ViewModels
 
             if (dlg.ShowDialog() == true)
             {
-                File.WriteAllText(dlg.FileName, GeneratedCode, new UTF8Encoding(false));
-                StatusText = $"已保存：{Path.GetFileName(dlg.FileName)}";
-                LogInfo($"[HeaderParser] 保存至：{dlg.FileName}");
+                // P0-9 修复：保存经 CodeFileSaver 封装——IO 异常转换为结果对象，命令层零裸奔
+                var result = CodeFileSaver.SaveTextUtf8(dlg.FileName, GeneratedCode);
+                if (result.Success)
+                {
+                    StatusText = $"已保存：{Path.GetFileName(dlg.FileName)}";
+                    LogInfo($"[HeaderParser] 保存至：{dlg.FileName}");
+                }
+                else
+                {
+                    StatusText = $"保存失败：{result.ErrorMessage}";
+                    LogError($"保存 .c 文件失败（{dlg.FileName}）：{result.ErrorMessage}");
+                }
             }
         }
 

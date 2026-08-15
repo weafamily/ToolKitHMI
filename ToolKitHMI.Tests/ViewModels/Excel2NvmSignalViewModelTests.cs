@@ -127,7 +127,7 @@ namespace ToolKitHMI.Tests.ViewModels
             await Task.Delay(50);
 
             // Destroy 取消当前解析（模拟导航离开）
-            await DispatcherHelper.InvokeAsync(() => vm.Destroy());
+            await DispatcherHelper.InvokeAsync(() => vm!.Destroy());
             gate.SetResult(new E2PipelineResult());
             await parse.WaitAsync(TimeSpan.FromSeconds(5));
         }
