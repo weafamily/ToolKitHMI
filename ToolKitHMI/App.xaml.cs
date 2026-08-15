@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -33,12 +34,29 @@ namespace ToolKitHMI
     public partial class App : PrismApplication
     {
         /// <summary>
+        /// 全局异常三件套注册标志（0=未注册, 1=已注册）。
+        /// 用 Interlocked 保证幂等：App 构造函数与 CreateShell 都可能触发注册。
+        /// </summary>
+        private int _globalHandlersRegistered;
+
+        /// <summary>
         /// 静态构造函数：在任何类型引用之前注册 AssemblyResolve，
         /// 从嵌入式资源加载 3 个硬件驱动 DLL（TOSUN/Kvaser），实现独立 EXE 发布。
         /// </summary>
         static App()
         {
             AppDomain.CurrentDomain.AssemblyResolve += LoadEmbeddedAssembly;
+        }
+
+        /// <summary>
+        /// P0-14 修复：实例构造函数中立即注册全局异常三件套。
+        /// 注册时机早于 App.xaml 资源解析（Main 中 InitializeComponent）与 Prism 容器初始化，
+        /// 确保启动早期异常（资源解析 / DI 注册 / 模块目录配置阶段）也被记录，
+        /// 避免"启动崩溃无日志、以默认 .NET 对话框结束"的问题。
+        /// </summary>
+        public App()
+        {
+            RegisterGlobalExceptionHandlers();
         }
 
         /// <summary>
@@ -68,6 +86,7 @@ namespace ToolKitHMI
 
         protected override Window CreateShell()
         {
+            // P0-14：注册已提前到 App 构造函数，此处保留幂等兜底（Interlocked 保证只注册一次）
             RegisterGlobalExceptionHandlers();
             return Container.Resolve<MainWindow>();
         }
@@ -131,20 +150,20 @@ namespace ToolKitHMI
         /// <summary>
         /// 注册全局异常处理三件套，确保未捕获异常不会导致进程静默崩溃且无日志。
         /// F-5 修复：分级异常处理策略 —— 致命异常不吞并允许崩溃；普通异常吞掉但通知用户。
+        /// P0-14 修复：注册与容器解耦（日志惰性解析），可在 App 构造函数阶段安全调用；
+        /// Interlocked 幂等，重复调用只注册一次。
         /// </summary>
         private void RegisterGlobalExceptionHandlers()
         {
-            // Prism 9.0 的 IContainerProvider 无 TryResolve，用 try-catch 安全获取
-            ILogService? log = null;
-            try { log = Container.Resolve<ILogService>(); }
-            catch { /* 容器未注册时忽略，全局异常处理仍可工作 */ }
+            if (Interlocked.Exchange(ref _globalHandlersRegistered, 1) != 0)
+                return;
 
             // 1) UI 线程未处理异常
             DispatcherUnhandledException += (s, e) =>
             {
                 try
                 {
-                    log?.Fatal(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException");
+                    ResolveLog()?.Fatal(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException");
                 }
                 catch { }
 
@@ -165,7 +184,7 @@ namespace ToolKitHMI
             {
                 try
                 {
-                    log?.Fatal(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException");
+                    ResolveLog()?.Fatal(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException");
                 }
                 catch { }
 
@@ -185,13 +204,32 @@ namespace ToolKitHMI
                 try
                 {
                     if (e.ExceptionObject is Exception ex)
-                        log?.Fatal(ex, "[全局异常] AppDomain UnhandledException");
+                        ResolveLog()?.Fatal(ex, "[全局异常] AppDomain UnhandledException");
                     else
-                        log?.Fatal($"[全局异常] AppDomain UnhandledException: {e.ExceptionObject}");
+                        ResolveLog()?.Fatal($"[全局异常] AppDomain UnhandledException: {e.ExceptionObject}");
                 }
                 catch { }
                 // 此事件无法阻止进程终止，仅记录日志
             };
+        }
+
+        /// <summary>
+        /// 惰性解析日志服务。
+        /// 全局异常处理器可能在容器初始化之前触发（启动早期），此时容器不可用，
+        /// 返回 null 仅表示"日志不可用"，不影响异常处理链本身。
+        /// </summary>
+        private ILogService? ResolveLog()
+        {
+            try
+            {
+                if (Container == null || !Container.IsRegistered<ILogService>())
+                    return null;
+                return Container.Resolve<ILogService>();
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>
