@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using ToolKitHMI.Globals;
 using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Uds;
@@ -58,12 +59,16 @@ namespace ToolKitHMI.Services.Uds.Core
         private readonly Action<SessionType, bool, byte> _onStateChanged;
         private Action<string, Exception?>? _onAdapterError; // 修复 P1-13：存储错误事件处理委托以便 Dispose 时取消订阅
         private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步
-        private bool _disposed;
+        private int _disposed; // P0-4 修复：0=未释放, 1=已释放（Interlocked 原子，Dispose 幂等）
         private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
         private UdsConnectionConfig? _connectionConfig;
 
-        /// <summary>修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层</summary>
-        private readonly SemaphoreSlim _executionLock = new(1, 1);
+        /// <summary>
+        /// 修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层。
+        /// P0-4 修复：改为 AsyncExecutionGate（RAII 作用域句柄 + 关闭前排空 + Release 幂等），
+        /// 根除"Dispose 与在途请求并发时 finally 抛 ObjectDisposedException"缺陷。
+        /// </summary>
+        private readonly AsyncExecutionGate _executionLock = new();
 
         /// <summary>修复 P1-5：NRC 0x78 (ResponsePending) 最大重试次数，防止 ECU 持续 0x78 导致永久挂起</summary>
         private const int MaxPendingRetries = 5;
@@ -199,6 +204,7 @@ namespace ToolKitHMI.Services.Uds.Core
 
         public async Task CloseAsync(CancellationToken ct = default)
         {
+            ThrowIfDisposed();
             await StopTesterPresentAsync();
             _canAdapter.Close();
             _transport.Close();
@@ -236,6 +242,7 @@ namespace ToolKitHMI.Services.Uds.Core
 
         public async Task<UdsServiceResult> ChangeSessionAsync(SessionType session, CancellationToken ct = default)
         {
+            ThrowIfDisposed();
             ThrowIfNotOpen();
             var result = await ExecuteAsync(0x10, subFunction: (byte)session, ct: ct);
             if (result.Success)
@@ -246,6 +253,7 @@ namespace ToolKitHMI.Services.Uds.Core
         public async Task<UdsServiceResult> RequestSecurityAccessAsync(
             SecurityAccessLevelType level, OemType oem, CancellationToken ct = default)
         {
+            ThrowIfDisposed();
             ThrowIfNotOpen();
 
             // 若传入的是 SendKey 级别（偶数），自动转换为对应的 RequestSeed 级别（奇数）
@@ -351,11 +359,13 @@ namespace ToolKitHMI.Services.Uds.Core
             byte[]? dataPayload = null, CancellationToken ct = default,
             bool suppressDiagnosticEvent = false)
         {
+            ThrowIfDisposed();
             ThrowIfNotOpen();
 
             // 修复 P1-4：串行化锁，确保并发请求排队执行，避免争抢 _pendingQueues 响应队列
-            // WaitAsync 在 try 之外，取消时不会进入 finally，故此处获取锁成功后由 finally 负责释放
-            await _executionLock.WaitAsync(ct);
+            // P0-4 修复：RAII 作用域句柄——using 作用域结束（含异常路径）自动释放执行权，
+            // 不再需要 finally Release；锁关闭后 Release 幂等，调用方永不收到 ObjectDisposedException。
+            using var gate = await _executionLock.AcquireAsync(ct);
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
             string serviceName = $"0x{sid:X2}";
@@ -589,19 +599,17 @@ namespace ToolKitHMI.Services.Uds.Core
                 if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
                 return result;
             }
-            finally
-            {
-                _executionLock.Release();
-            }
+            // P0-4：不再需要 finally Release——using 作用域句柄自动释放（RAII）
         }
 
         public async Task<UdsServiceResult> ExecuteRawAsync(
             byte[] requestData, byte expectedSid, CancellationToken ct = default)
         {
+            ThrowIfDisposed();
             ThrowIfNotOpen();
 
-            await _executionLock.WaitAsync(ct);
-            bool lockHeld = true;
+            // P0-4：RAII 作用域句柄自动释放执行权（含异常路径），不再需要 finally
+            using var gate = await _executionLock.AcquireAsync(ct);
             var sw = Stopwatch.StartNew();
 
             try
@@ -638,12 +646,6 @@ namespace ToolKitHMI.Services.Uds.Core
                 };
                 OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
                 return result;
-            }
-            finally
-            {
-                // 仅在持有锁时释放，防止 WaitAsync 取消后误释放
-                if (lockHeld)
-                    _executionLock.Release();
             }
         }
 
@@ -991,48 +993,49 @@ namespace ToolKitHMI.Services.Uds.Core
 
         private void ThrowIfDisposed()
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(UdsProtocolStack));
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(UdsProtocolStack));
         }
 
         public void Dispose()
         {
-            if (!_disposed)
+            // P0-4 修复：Interlocked 原子置位，Dispose 幂等（重复调用安全）
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            // 取消并释放 TesterPresent 的关联 CTS
+            lock (_testerPresentLock)
             {
-                _disposed = true;
+                _linkedCts?.Cancel();
+                _linkedCts?.Dispose();
+                _linkedCts = null;
 
-                // 取消并释放 TesterPresent 的关联 CTS
-                lock (_testerPresentLock)
-                {
-                    _linkedCts?.Cancel();
-                    _linkedCts?.Dispose();
-                    _linkedCts = null;
-
-                    _testerPresentCts?.Cancel();
-                    _testerPresentCts?.Dispose();
-                    _testerPresentCts = null;
-                }
-
-                // 释放传输层
-                _transport.Dispose();
-
-                // 退订状态变更事件，防止 Dispose 后意外回调
-                _sessionState.StateChanged -= _onStateChanged;
-
-                // 修复 P1-13：取消订阅 CAN 适配器错误事件，防止内存泄漏
-                _canAdapter.ErrorOccurred -= _onAdapterError;
-                _onAdapterError = null;
-
-                // 释放会话状态机（包含后台 S3 超时检查定时器）
-                _sessionState.Dispose();
-
-                // 修复 P1-4：释放串行化锁
-                _executionLock.Dispose();
-
-                // 修复 P2：释放 CAN 适配器（实现了 IDisposable）
-                (_canAdapter as IDisposable)?.Dispose();
-
-                Debug.WriteLine("[UDS Stack] 已释放");
+                _testerPresentCts?.Cancel();
+                _testerPresentCts?.Dispose();
+                _testerPresentCts = null;
             }
+
+            // 释放传输层
+            _transport.Dispose();
+
+            // 退订状态变更事件，防止 Dispose 后意外回调
+            _sessionState.StateChanged -= _onStateChanged;
+
+            // 修复 P1-13：取消订阅 CAN 适配器错误事件，防止内存泄漏
+            _canAdapter.ErrorOccurred -= _onAdapterError;
+            _onAdapterError = null;
+
+            // 释放会话状态机（包含后台 S3 超时检查定时器）
+            _sessionState.Dispose();
+
+            // P0-4 修复：释放串行化锁——AsyncExecutionGate.Dispose 内部先等待在途请求排空
+            //（2s 超时尽力而为），在途持有者的 Release 在关闭后调用亦幂等，无 finally 异常
+            _executionLock.Dispose();
+
+            // 修复 P2：释放 CAN 适配器（实现了 IDisposable）
+            (_canAdapter as IDisposable)?.Dispose();
+
+            Debug.WriteLine("[UDS Stack] 已释放");
         }
     }
 }

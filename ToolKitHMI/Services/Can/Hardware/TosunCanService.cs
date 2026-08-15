@@ -133,7 +133,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// 错误码 81 = Invalid application channel mapping（最常见：PC 上没接 TOSUN 设备或设备驱动未就绪）。
         /// 错误码 97 = Not initialized（罕见：tsapp_set_current_application 未先调用）。
         /// </summary>
-        private static string GetTsMasterErrorDescription(int code)
+        private string GetTsMasterErrorDescription(int code)
         {
             // 0 是 TSMaster 的标准成功码
             if (code == 0) return "OK";
@@ -142,7 +142,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             try
             {
                 IntPtr desc = IntPtr.Zero;
-                int rc = OfficialTsMasterApi.tsapp_get_error_description(code, ref desc);
+                int rc = RunNative(() => OfficialTsMasterApi.tsapp_get_error_description(code, ref desc));
                 if (rc == 0 && desc != IntPtr.Zero)
                 {
                     var s = Marshal.PtrToStringAnsi(desc);
@@ -570,11 +570,11 @@ namespace ToolKitHMI.Services.Can.Hardware
                 {
                     if (_libRefCount == 0)
                     {
-                        int ret = OfficialTsMasterApi.initialize_lib_tsmaster(_appName);
+                        int ret = RunNative(() => OfficialTsMasterApi.initialize_lib_tsmaster(_appName));
                         if (ret != 0) { throw new InvalidOperationException($"TSMaster init fail ret={ret}"); }
-                        ret = OfficialTsMasterApi.tsapp_add_application(_appName);
+                        ret = RunNative(() => OfficialTsMasterApi.tsapp_add_application(_appName));
                         if (ret != 0) { throw new InvalidOperationException($"tsapp_add_application fail ret={ret}"); }
-                        ret = OfficialTsMasterApi.tsapp_set_current_application(_appName);
+                        ret = RunNative(() => OfficialTsMasterApi.tsapp_set_current_application(_appName));
                         if (ret != 0) { throw new InvalidOperationException($"tsapp_set_current_application fail ret={ret}"); }
                         _log?.Info($"[TOSUN] Library init OK ({(UseReceiveCallback ? "callback" : "FIFO")} mode)");
                     }
@@ -587,7 +587,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                 {
                     try
                     {
-                        OfficialTsMasterApi.tsfifo_enable_receive_fifo();
+                        RunNative(() => OfficialTsMasterApi.tsfifo_enable_receive_fifo());
                         _log?.Info("[TOSUN] FIFO 接收已启用");
                     }
                     catch (Exception ex)
@@ -679,7 +679,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                 int hwCount = 0;
                 try
                 {
-                    OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount);
+                    RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount));
                 }
                 catch { /* 枚举失败时退回到只校验 FHWDeviceName */ }
 
@@ -692,12 +692,12 @@ namespace ToolKitHMI.Services.Can.Hardware
                     for (int hwIdx = 0; hwIdx < hwCount; hwIdx++)
                     {
                         var info = new TLIBHWInfo();
-                        if (OfficialTsMasterApi.tsapp_get_hw_info_by_index(hwIdx, ref info) == 0)
+                        if (RunNative(() => OfficialTsMasterApi.tsapp_get_hw_info_by_index(hwIdx, ref info)) == 0)
                         {
-                            var hwDevName = DecodeFixedAnsi(info.FDeviceName, 32);
+                            var hwDevName = DecodeFixedAnsi(info.FDeviceName!, 32);
                             if (!string.IsNullOrEmpty(hwDevName) && !serialByDevName.ContainsKey(hwDevName))
                             {
-                                serialByDevName[hwDevName] = DecodeFixedAnsi(info.FSerialString, 64);
+                                serialByDevName[hwDevName] = DecodeFixedAnsi(info.FSerialString!, 64);
                             }
                         }
                     }
@@ -727,7 +727,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                         FMappingDisabled = 0,
                     };
 
-                    int rr = OfficialTsMasterApi.tsapp_get_mapping(ref mapping);
+                    int rr = RunNative(() => OfficialTsMasterApi.tsapp_get_mapping(ref mapping));
                     if (rr != 0 || mapping.FMappingDisabled != 0)
                     {
                         continue;
@@ -946,7 +946,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                     int totalLogicalChannels = config.ChannelNumber + 1;
                     _log?.Info($"[TOSUN] totalLogicalChannels={totalLogicalChannels} (ch={config.ChannelNumber})");
 
-                    int ret = OfficialTsMasterApi.tsapp_set_can_channel_count(totalLogicalChannels);
+                    int ret = RunNative(() => OfficialTsMasterApi.tsapp_set_can_channel_count(totalLogicalChannels));
                     if (ret != 0)
                         throw new CanServiceException(
                             $"set_can_channel_count fail (count={totalLogicalChannels}, code={ret}): {GetTsMasterErrorDescription(ret)}",
@@ -955,12 +955,12 @@ namespace ToolKitHMI.Services.Can.Hardware
 
                     // ========== Step 3: 设置通道映射 ==========
                     // 注意：参数必须与 TSMaster 端实际硬件信息一致，否则映射无效导致 code=81
-                    ret = OfficialTsMasterApi.tsapp_set_mapping_verbose(
+                    ret = RunNative(() => OfficialTsMasterApi.tsapp_set_mapping_verbose(
                         _appName, appChannelType,
                         config.ChannelNumber, deviceName,
                         deviceType,
                         (int)deviceSubType, hwIdx,
-                        hwChannel, true);
+                        hwChannel, true));
                     if (ret != 0)
                     {
                         throw new CanServiceException(
@@ -984,7 +984,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                             FHWDeviceName = new byte[32],
                             FMappingDisabled = 0,
                         };
-                        int verifyRet = OfficialTsMasterApi.tsapp_get_mapping(ref verifyMapping);
+                        int verifyRet = RunNative(() => OfficialTsMasterApi.tsapp_get_mapping(ref verifyMapping));
                         string verifyDevName = DecodeFixedAnsi(verifyMapping.FHWDeviceName, 32);
                         _log?.Info($"[TOSUN] 映射验证: ret={verifyRet}, disabled={verifyMapping.FMappingDisabled}, " +
                                    $"devName={verifyDevName}, hwIdx={verifyMapping.FHWIndex}, hwCh={verifyMapping.FHWChannelIndex}");
@@ -999,22 +999,22 @@ namespace ToolKitHMI.Services.Can.Hardware
                     // 使用 _isGloballyConnected 标记避免重复调用导致已连接通道被重新连接。
                     if (!_isGloballyConnected)
                     {
-                        ret = OfficialTsMasterApi.tsapp_connect();
+                        ret = RunNative(() => OfficialTsMasterApi.tsapp_connect());
                         if (ret != 0)
                         {
                             // 回滚映射：连接失败时清理已设置的映射，避免残留错误映射影响后续连接
                             try
                             {
-                                OfficialTsMasterApi.tsapp_set_mapping_verbose(
+                                RunNative(() => OfficialTsMasterApi.tsapp_set_mapping_verbose(
                                     _appName, appChannelType,
                                     config.ChannelNumber, "",  // 空设备名 = 无效映射
-                                    deviceType, 0, 0, 0, false);
+                                    deviceType, 0, 0, 0, false));
                                 _log?.Info($"[TOSUN] 连接失败，已回滚通道 {config.ChannelNumber} 的映射");
                             }
                             catch { }  // 回滚失败不影响主流程
 
                             int hwCount = 0;
-                            try { OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount); } catch { }
+                            try { RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount)); } catch { }
                             var desc = GetTsMasterErrorDescription(ret);
 
                             string bitnessHint = ret == 81
@@ -1036,16 +1036,16 @@ namespace ToolKitHMI.Services.Can.Hardware
                     }
 
                     // 配置仲裁域波特率（所有模式）
-                    OfficialTsMasterApi.tsapp_configure_baudrate_can(config.ChannelNumber, config.Baudrate / 1000.0f, false, true);
+                    RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(config.ChannelNumber, config.Baudrate / 1000.0f, false, true));
 
                     // 若启用 CAN FD，额外配置数据段波特率
                     if (config.IsCanFdEnabled && config.FdBaudrate > 0)
                     {
-                        ret = OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
+                        ret = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
                             config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
                             TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD 
                             TLIBCANFDControllerMode.lfdmNormal,  // Normal mode
-                            true);
+                            true));
                         if (ret != 0)
                             _log?.Warn($"[TOSUN] FD 波特率配置失败 ret={ret}，将降级为标准 CAN");
                     }
@@ -1124,7 +1124,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                     { 
                         try
                         {
-                            OfficialTsMasterApi.tsapp_disconnect(); 
+                            RunNative(() => OfficialTsMasterApi.tsapp_disconnect()); 
                             _log?.Info("[TOSUN] 全局断开成功");
                         }
                         catch (AccessViolationException ex)
@@ -1205,6 +1205,11 @@ namespace ToolKitHMI.Services.Can.Hardware
             {
                 _rxCallback = (IntPtr _, ref TLIBCANFD fm) =>
                 {
+                    // P0-5：回调入口进入原生租约——Dispose 卸载库前会等待在途回调退出，
+                    // 服务关闭后新回调被拒绝（忽略）
+                    try { EnterNative(); }
+                    catch (ObjectDisposedException) { return; }
+
                     // ---- 入口全量日志（DEBUG 级），不漏任何信号 ----
                     int ch = fm.FIdxChn;
                     uint rawId = (uint)fm.FIdentifier;
@@ -1268,9 +1273,13 @@ namespace ToolKitHMI.Services.Can.Hardware
                         //    必须兜底，防止单帧坏数据瘫痪整个接收链路。
                         _log?.Error(ex, $"[TOSUN] CB! CH{ch} 回调异常 rawId=0x{rawId:X8} — 已吞掉异常防止回调链中断");
                     }
+                    finally
+                    {
+                        ExitNative(); // P0-5：与入口 EnterNative 成对
+                    }
                 };
 
-                OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, _rxCallback);
+                RunNative(() => OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, _rxCallback));
                 _callbackRegistered = true;
             }
 
@@ -1299,8 +1308,8 @@ namespace ToolKitHMI.Services.Can.Hardware
                     {
                         int ctxChannel = ctx.Channel;
                         int rxCount = CanFdReceiveBufferSize;
-                        int ret = OfficialTsMasterApi.tsfifo_receive_canfd_msgs_list(
-                            ref receiveBuffer, ref rxCount, ctxChannel, true);
+                        int ret = RunNative(() => OfficialTsMasterApi.tsfifo_receive_canfd_msgs_list(
+                            ref receiveBuffer, ref rxCount, ctxChannel, true));
 
                         if (ret != 0)
                         {
@@ -1443,7 +1452,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                         FData = paddedData
                     };
 
-                    int ret = OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd);
+                    int ret = RunNative(() => OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd));
                     string frameLabel = isFd ? "FD" : "STD";
                     string brsLabel = isFd ? $" BRS={isBrs}" : "";
                     string dataHex = BitConverter.ToString(data).Replace("-", " ");
@@ -1514,7 +1523,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             {
                 double busLoad = 0;
                 var varName = $"StatisticsCAN{channel}.BusLoad";
-                int ret = OfficialTsMasterApi.tsapp_get_system_var_double(varName, ref busLoad);
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_double(varName, ref busLoad));
                 if (ret == 0)
                     return Task.FromResult(Math.Min(100.0, Math.Max(0.0, busLoad)));
             }
@@ -1548,7 +1557,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             _log?.Info("[TOSUN] 开始打开 TSMaster 主窗口...");
             return RunGui(() =>
             {
-                int ret = OfficialTsMasterApi.tsapp_show_tsmaster_window("TSMaster", false);
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_show_tsmaster_window("TSMaster", false));
                 _log?.Info($"[TOSUN] tsapp_show_tsmaster_window() 返回值={ret}");
                 bool success = ret == 0;
                 if (success)
@@ -1585,7 +1594,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             _log?.Info("[TOSUN] 开始打开 TSMaster 硬件配置窗口...");
             return RunGui(() =>
             {
-                int ret = OfficialTsMasterApi.tsapp_show_hardware_configuration_window();
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_show_hardware_configuration_window());
                 _log?.Info($"[TOSUN] tsapp_show_hardware_configuration_window() 返回值={ret}");
                 bool success = ret == 0;
                 if (success)
@@ -1623,7 +1632,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             return RunGui(() =>
             {
                 _log?.Info("[TOSUN] 调用 tsapp_show_channel_mapping_window()...");
-                int ret = OfficialTsMasterApi.tsapp_show_channel_mapping_window();
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_show_channel_mapping_window());
                 _log?.Info($"[TOSUN] tsapp_show_channel_mapping_window() 返回值={ret}");
                 
                 bool success = ret == 0;
@@ -1663,10 +1672,11 @@ namespace ToolKitHMI.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 清理所有资源：取消所有通道接收、注销回调、断开硬件、卸载 TSMaster 库引用计数。
-        /// 调用基类 Dispose 释放 <c>MessageSubject</c> 与 <c>_connectLock</c>。
+        /// P0-5 修复：硬件资源清理迁入基类模板的 DisposeCore——调用时机保证已无在途原生调用
+        /// （基类先关闭 NativeCallGuard 租约并等待归零），此处可直接执行断开/注销/卸载。
+        /// 注意：tsapp_disconnect 持 _chLock 的问题由 P1-14 单独修复。
         /// </summary>
-        public override void Dispose()
+        protected override void DisposeCore()
         {
             lock (_chLock)
             {
@@ -1683,7 +1693,6 @@ namespace ToolKitHMI.Services.Can.Hardware
                 _callbackRegistered = false;
             }
             FiniLibrary();
-            base.Dispose();
         }
     }
 }

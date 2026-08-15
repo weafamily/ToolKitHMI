@@ -119,8 +119,8 @@ namespace ToolKitHMI.Services.Can.Hardware
                 if (config.IsCanFdEnabled)
                     flags |= Canlib.canOPEN_CAN_FD;
 
-                // 打开 CAN 通道
-                int handle = Canlib.canOpenChannel(config.ChannelNumber, flags);
+                // 打开 CAN 通道（P0-5：原生调用经 RunNative 租约门卫）
+                int handle = RunNative(() => Canlib.canOpenChannel(config.ChannelNumber, flags));
                 if (handle < 0)
                 {
                     _log?.Warn($"Channel {config.ChannelNumber} open failed: {handle} ({GetKvaserErrorDesc(handle)})");
@@ -130,7 +130,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                 try
                 {
                     // 设置仲裁域波特率
-                    var status = Canlib.canSetBusParams(handle, config.Baudrate, 0, 0, 0, 0);
+                    var status = RunNative(() => Canlib.canSetBusParams(handle, config.Baudrate, 0, 0, 0, 0));
                     if (status != Canlib.canStatus.canOK)
                         throw new CanServiceException($"SetBusParams failed: {status}",
                             hardwareType: "Kvaser");
@@ -138,17 +138,17 @@ namespace ToolKitHMI.Services.Can.Hardware
                     // CAN FD 设置数据域波特率
                     if (config.IsCanFdEnabled)
                     {
-                        status = Canlib.canSetBusParamsFd(handle, config.FdBaudrate, 0, 0, 0);
+                        status = RunNative(() => Canlib.canSetBusParamsFd(handle, config.FdBaudrate, 0, 0, 0));
                         if (status != Canlib.canStatus.canOK)
                             throw new CanServiceException($"SetBusParamsFd failed: {status}",
                                 hardwareType: "Kvaser");
                     }
 
                     // 设置硬件过滤器（接收所有报文）
-                    Canlib.canSetAcceptanceFilter(handle, 0, 0, 0);
+                    RunNative(() => Canlib.canSetAcceptanceFilter(handle, 0, 0, 0));
 
                     // 启动总线
-                    status = Canlib.canBusOn(handle);
+                    status = RunNative(() => Canlib.canBusOn(handle));
                     if (status != Canlib.canStatus.canOK)
                     {
                         throw new CanServiceException($"canBusOn failed: {status}",
@@ -167,7 +167,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                 }
                 catch (Exception ex)
                 {
-                    try { Canlib.canClose(handle); }
+                    try { RunNative(() => Canlib.canClose(handle)); }
                     catch (Exception closeEx) { _log?.Debug($"[Kvaser] 连接失败后关闭句柄异常: {closeEx.Message}"); }
                     _log?.Debug($"[Kvaser] 通道 {config.ChannelNumber} 连接失败: {ex.Message}");
                     throw;
@@ -191,7 +191,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             // 2. 停止总线
             await Task.Run(() =>
             {
-                try { Canlib.canBusOff(rt!.Handle); }
+                try { RunNative(() => Canlib.canBusOff(rt!.Handle)); }
                 catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canBusOff 失败: {ex.Message}"); }
             }, ct);
 
@@ -215,7 +215,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             // 4. 关闭通道句柄
             await Task.Run(() =>
             {
-                try { Canlib.canClose(rt!.Handle); }
+                try { RunNative(() => Canlib.canClose(rt!.Handle)); }
                 catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canClose 失败: {ex.Message}"); }
             }, ct);
 
@@ -249,9 +249,12 @@ namespace ToolKitHMI.Services.Can.Hardware
                     {
                         try
                         {
-                            var status = Canlib.canReadWait(
-                                rt.Handle, out int id, buffer, out int dlc,
-                                out int flags, out long timestamp, 10);
+                            // P0-5：canReadWait 为原生调用，经 RunNative 租约门卫（短时调用，单次 10ms 超时）
+                            // 注意：out 变量必须在 lambda 外声明并预初始化（闭包赋值无法通过确定性分析）
+                            int id = 0; int dlc = 0; int flags = 0; long timestamp = 0;
+                            var status = RunNative(() => Canlib.canReadWait(
+                                rt.Handle, out id, buffer, out dlc,
+                                out flags, out timestamp, 10));
 
                             if (status == Canlib.canStatus.canOK)
                             {
@@ -365,7 +368,8 @@ namespace ToolKitHMI.Services.Can.Hardware
             var result = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
-                return Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags);
+                // P0-5：canWrite 为原生调用，经 RunNative 租约门卫
+                return RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags));
             }, ct);
 
             if (result == Canlib.canStatus.canOK)
@@ -376,7 +380,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             if (result == Canlib.canStatus.canERR_TIMEOUT)
             {
                 // 重试一次
-                result = await Task.Run(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags), ct);
+                result = await Task.Run(() => RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags)), ct);
                 if (result == Canlib.canStatus.canOK)
                 {
                     return TransmitResult.Ok();
@@ -396,7 +400,8 @@ namespace ToolKitHMI.Services.Can.Hardware
             if (!_libraryLoaded)
                 return Array.Empty<CanChannelInfo>();
 
-            var status = Canlib.canGetNumberOfChannels(out int count);
+            int count = 0;
+            var status = RunNative(() => Canlib.canGetNumberOfChannels(out count));
             if (status != Canlib.canStatus.canOK || count <= 0 || count > MaxChannelCount)
                 return Array.Empty<CanChannelInfo>();
 
@@ -412,8 +417,8 @@ namespace ToolKitHMI.Services.Can.Hardware
                 {
                     object name = "";
                     object cardCh = 0;
-                    var s1 = Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_NAME, out name);
-                    var s2 = Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh);
+                    var s1 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_NAME, out name));
+                    var s2 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh));
 
                     if (s1 == Canlib.canStatus.canOK && name != null)
                         info.ChannelName = name.ToString() ?? $"Channel {i}";
@@ -465,14 +470,14 @@ namespace ToolKitHMI.Services.Can.Hardware
 
             try
             {
-                // Step 1: 请求硬件上报总线统计
-                var status = Canlib.canRequestBusStatistics(rt.Handle);
+                // Step 1: 请求硬件上报总线统计（P0-5：原生调用经 RunNative 租约门卫）
+                var status = RunNative(() => Canlib.canRequestBusStatistics(rt.Handle));
                 if (status != Canlib.canStatus.canOK)
                     return Task.FromResult(-1.0);
 
                 // Step 2: 读取总线统计（含 busLoad 字段，0~10000 表示 0.00%~100.00%）
-                Canlib.canBusStatistics busStats;
-                status = Canlib.canGetBusStatistics(rt.Handle, out busStats);
+                Canlib.canBusStatistics busStats = null!;
+                status = RunNative(() => Canlib.canGetBusStatistics(rt.Handle, out busStats));
                 if (status != Canlib.canStatus.canOK)
                     return Task.FromResult(-1.0);
 
@@ -485,7 +490,11 @@ namespace ToolKitHMI.Services.Can.Hardware
             }
         }
 
-        public override void Dispose()
+        /// <summary>
+        /// P0-5 修复：硬件资源清理迁入基类模板的 DisposeCore——调用时机保证已无在途原生调用
+        /// （基类先关闭 NativeCallGuard 租约并等待归零），此处可直接执行句柄关闭与库卸载。
+        /// </summary>
+        protected override void DisposeCore()
         {
             List<ChannelRuntime> runtimes;
             lock (_channels)
@@ -506,11 +515,9 @@ namespace ToolKitHMI.Services.Can.Hardware
                 catch (Exception ex) { _log?.Debug($"[Kvaser] Dispose 清理通道句柄 {rt.Handle} 异常: {ex.Message}"); }
             }
 
-            // 卸载 CANlib 库（引用计数模式）
+            // 卸载 CANlib 库（引用计数模式）——此时已保证无在途原生调用（NativeCallGuard 已关闭并排空）
             if (_libraryLoaded)
                 UnloadCanLibrary();
-
-            base.Dispose();
         }
 
         /// <summary>将 Kvaser CANlib 错误码翻译为可读描述</summary>

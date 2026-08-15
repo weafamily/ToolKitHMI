@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ToolKitHMI.Globals;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
@@ -26,6 +27,8 @@ namespace ToolKitHMI.Services.Can.Hardware
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
         private readonly ConcurrentDictionary<int, bool> _connectedChannels = new();
+        // P0-5 修复：原生调用活跃期租约——"卸载原生库前必须无在途 P/Invoke"由本组件统一保证
+        private readonly NativeCallGuard _nativeGuard = new();
         protected readonly CanMessageSubject MessageSubject;
         protected readonly List<ITransmissionStrategy> Strategies = new();
         private int _disposed;
@@ -216,12 +219,82 @@ namespace ToolKitHMI.Services.Can.Hardware
                 throw new ObjectDisposedException(GetType().Name);
         }
 
-        public virtual void Dispose()
+        // ──────────────────────────── P0-5：原生调用门卫 ────────────────────────────
+
+        /// <summary>
+        /// 安全执行原生调用（无返回值）：进入租约计数，调用结束后释放。
+        /// 子类所有 P/Invoke 必须经此执行，确保 Dispose 卸载原生库时无在途调用。
+        /// </summary>
+        /// <param name="nativeCall">原生调用委托</param>
+        /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
+        protected void RunNative(Action nativeCall)
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            _nativeGuard.Enter();
+            try { nativeCall(); }
+            finally { _nativeGuard.Exit(); }
+        }
+
+        /// <summary>
+        /// 安全执行原生调用（有返回值）：进入租约计数，调用结束后释放。
+        /// </summary>
+        /// <typeparam name="T">返回值类型</typeparam>
+        /// <param name="nativeCall">原生调用委托</param>
+        /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
+        protected T RunNative<T>(Func<T> nativeCall)
+        {
+            _nativeGuard.Enter();
+            try { return nativeCall(); }
+            finally { _nativeGuard.Exit(); }
+        }
+
+        /// <summary>
+        /// 手动进入原生调用租约。用于无法用 <see cref="RunNative(Action)"/> 包裹的上下文
+        /// （如原生回调入口——回调签名含 ref 参数，无法闭包捕获）。必须与 <see cref="ExitNative"/> 成对。
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
+        protected void EnterNative() => _nativeGuard.Enter();
+
+        /// <summary>手动退出原生调用租约，与 <see cref="EnterNative"/> 成对。</summary>
+        protected void ExitNative() => _nativeGuard.Exit();
+
+        // ──────────────────────────── 生命周期（模板方法模式） ────────────────────────────
+
+        /// <summary>
+        /// 释放服务（模板方法，P0-5 修复）：流程固化且不可被子类覆盖——
+        /// 1) 原子置位拒绝新操作；
+        /// 2) 关闭原生调用租约并等待在途 P/Invoke 归零（卸载库前的硬性前置条件）；
+        /// 3) 调用 <see cref="DisposeCore"/>（子类清理通道句柄 + 卸载原生库，此时可安全执行）；
+        /// 4) 释放基类资源。
+        /// </summary>
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            // 关闭租约（拒绝新原生调用）+ 等待在途调用归零 —— 之后 DisposeCore 才能安全卸载库
+            _nativeGuard.Dispose();
+
+            try { DisposeCore(); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[{GetType().Name}] DisposeCore 异常: {ex.Message}");
+            }
+
+            // 排空在途 Connect/Disconnect（带超时尽力而为），再释放连接锁，避免持有者 Release 抛异常
+            try { _connectLock.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            try { _connectLock.Release(); } catch { }
             _connectLock.Dispose();
             MessageSubject.Dispose();
             _connectedChannels.Clear();
+        }
+
+        /// <summary>
+        /// 子类硬件资源清理（通道句柄 + 原生库卸载）。
+        /// 调用时机保证：此时已无任何在途原生调用，且新的原生调用已被拒绝——
+        /// 子类可安全执行 canUnloadLibrary / FiniLibrary 等卸载操作。
+        /// </summary>
+        protected virtual void DisposeCore()
+        {
         }
     }
 }
