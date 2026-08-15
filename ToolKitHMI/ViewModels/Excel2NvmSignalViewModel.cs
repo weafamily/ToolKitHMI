@@ -501,6 +501,11 @@ namespace ToolKitHMI.ViewModels
                 _pipelineResult = await _pipelineService.ProcessAsync(
                     signalListPath, prevExportPath, rteTypePath, token);
 
+                // P0-8 修复：代际身份校验——本解析已被更新的解析取代（或已取消）时，
+                // 旧续体必须静默退出，不得写入任何状态（避免旧数据覆盖新结果）
+                if (!ReferenceEquals(_parseCts, cts) || cts.IsCancellationRequested)
+                    return;
+
                 // 异步完成后校验路径是否仍与快照一致，不一致则丢弃结果
                 if (!string.Equals(signalListPath, FilePath, StringComparison.Ordinal))
                 {
@@ -550,12 +555,19 @@ namespace ToolKitHMI.ViewModels
             }
             catch (OperationCanceledException)
             {
+                // P0-8 修复：仅当前解析（未被取代）的取消才更新状态——旧解析被新解析取消时
+                // 不得污染新解析的 StatusText / _pipelineResult
+                if (!ReferenceEquals(_parseCts, cts))
+                    return;
                 LogInfo("Parse cancelled by user");
                 StatusText = "Parse cancelled";
                 _pipelineResult = null;
             }
             catch (Exception ex)
             {
+                // P0-8 修复：旧解析失败同样不得清空新解析的 SignalRecords / 状态
+                if (!ReferenceEquals(_parseCts, cts))
+                    return;
                 LogError(ex, "Parse Excel failed");
                 SignalRecords.Clear();
                 _pipelineResult = null;
@@ -565,9 +577,12 @@ namespace ToolKitHMI.ViewModels
             {
                 // 只销毁本解析的 CTS；若已被新解析替换，不破坏新解析的资源
                 cts.Dispose();
+                // P0-8 修复：IsBusy 生命周期归属当前解析——旧 finally 不得提前复位新解析的 IsBusy
                 if (ReferenceEquals(_parseCts, cts))
+                {
                     _parseCts = null;
-                IsBusy = false;
+                    IsBusy = false;
+                }
             }
         }
 

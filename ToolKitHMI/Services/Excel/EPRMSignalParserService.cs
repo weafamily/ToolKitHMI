@@ -213,21 +213,27 @@ namespace ToolKitHMI.Services.Excel
         /// <inheritdoc/>
         public async Task<List<SignalRecord>> ParseEprmSignalsAsync(string filePath, CancellationToken token = default)
         {
-            return await Task.Run(() => ParseEprmSignalsSync(filePath), token);
+            // P0-8 修复：取消令牌下沉到解析核心（而非只作用于 Task.Run 调度层），
+            // 使大文件解析可被真正中断
+            return await Task.Run(() => ParseEprmSignalsSync(filePath, token), token);
         }
 
         /// <summary>
         /// 同步解析 EPRM 信号 Excel（核心实现）。
         /// </summary>
         /// <param name="filePath">Excel 文件绝对路径。</param>
+        /// <param name="token">取消令牌（入口与 Sheet/行循环内检查，P0-8 修复）</param>
         /// <returns>过滤后的信号记录列表。</returns>
         /// <exception cref="ArgumentException">文件路径为空。</exception>
         /// <exception cref="FileNotFoundException">文件不存在。</exception>
-        private List<SignalRecord> ParseEprmSignalsSync(string filePath)
+        private List<SignalRecord> ParseEprmSignalsSync(string filePath, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             ThrowIfInvalidPath(filePath);
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Excel 文件不存在。", filePath);
+            // P0-7 修复：AGENTS.md §9.1 文件上限 10MB，超大文件全量载入内存会 OOM 崩溃
+            ExcelFileGuard.ThrowIfTooLarge(filePath, context: "EPRM 信号解析");
 
             var allRecords = new List<SignalRecord>();
             var sheetSummary = new List<(string Name, int Count, string Status)>();
@@ -242,7 +248,8 @@ namespace ToolKitHMI.Services.Excel
 
                 foreach (var ws in workbook.Worksheets)
                 {
-                    var records = ParseSheetSync(ws);
+                    token.ThrowIfCancellationRequested(); // P0-8：Sheet 间可取消
+                    var records = ParseSheetSync(ws, token);
                     allRecords.AddRange(records);
                     string status = records.Count > 0 ? "✅ 有数据" : "❌ 0 条";
                     sheetSummary.Add((ws.Name, records.Count, status));
@@ -370,8 +377,9 @@ namespace ToolKitHMI.Services.Excel
         /// <para>包含列头自动定位、列索引识别、行级过滤（CDD_E2 + 非删除线）。</para>
         /// </summary>
         /// <param name="ws">目标工作表。</param>
+        /// <param name="token">取消令牌（行循环内周期检查，P0-8 修复）</param>
         /// <returns>从该 Sheet 提取的信号记录列表。</returns>
-        private List<SignalRecord> ParseSheetSync(IXLWorksheet ws)
+        private List<SignalRecord> ParseSheetSync(IXLWorksheet ws, CancellationToken token)
         {
             var result = new List<SignalRecord>();
             var sheetName = ws.Name;
@@ -451,6 +459,10 @@ namespace ToolKitHMI.Services.Excel
 
                 for (int r = headerRow + 1; r <= lastRow; r++)
                 {
+                    // P0-8：行循环内周期检查取消（每 256 行一次，ThrowIfCancellationRequested 开销极低）
+                    if ((r & 0xFF) == 0)
+                        token.ThrowIfCancellationRequested();
+
                     bool rowHasSignal = false;
 
                     // INPUT 信号

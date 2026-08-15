@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
+using ToolKitHMI.Services.Excel.Common;
 
 namespace ToolKitHMI.Services.Excel
 {
@@ -95,6 +96,9 @@ namespace ToolKitHMI.Services.Excel
         /// </summary>
         private List<E2Row> ReadExcelRows(string filePath)
         {
+            // P0-7 修复：AGENTS.md §9.1 文件上限 10MB，超大文件全量载入内存会 OOM 崩溃
+            ExcelFileGuard.ThrowIfTooLarge(filePath, context: "生成 CDD_E2 代码（读取 Excel）");
+
             var rows = new List<E2Row>();
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var workbook = new XLWorkbook(stream);

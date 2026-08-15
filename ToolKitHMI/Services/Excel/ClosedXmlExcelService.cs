@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using ClosedXML.Excel;
+using ToolKitHMI.Services.Excel.Common;
 
 namespace ToolKitHMI.Services.Excel
 {
@@ -33,6 +34,8 @@ namespace ToolKitHMI.Services.Excel
             filePath = ThrowIfInvalidPath(filePath);
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Excel 文件不存在。", filePath);
+            // P0-7 修复：AGENTS.md §9.1 文件上限 10MB，超大文件全量载入内存会 OOM 崩溃
+            ExcelFileGuard.ThrowIfTooLarge(filePath, context: "读取 Excel 到 DataTable");
 
             try
             {
@@ -56,6 +59,8 @@ namespace ToolKitHMI.Services.Excel
             filePath = ThrowIfInvalidPath(filePath);
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Excel 文件不存在。", filePath);
+            // P0-7 修复：AGENTS.md §9.1 文件上限 10MB
+            ExcelFileGuard.ThrowIfTooLarge(filePath, context: $"读取 Excel 到实体集合 ({typeof(T).Name})");
 
             try
             {
@@ -87,6 +92,8 @@ namespace ToolKitHMI.Services.Excel
             filePath = ThrowIfInvalidPath(filePath);
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Excel 文件不存在。", filePath);
+            // P0-7 修复：AGENTS.md §9.1 文件上限 10MB
+            ExcelFileGuard.ThrowIfTooLarge(filePath, context: "获取 Excel Sheet 名称列表");
 
             try
             {
