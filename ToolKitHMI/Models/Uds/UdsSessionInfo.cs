@@ -1,5 +1,4 @@
 using System;
-using Prism.Mvvm;
 using ToolKitHMI.Services.Uds;
 
 namespace ToolKitHMI.Models.Uds
@@ -20,64 +19,32 @@ namespace ToolKitHMI.Models.Uds
     }
 
     /// <summary>
-    /// UDS 诊断会话信息，用于状态展示绑定。继承 Prism BindableBase 实现属性级变更通知。
+    /// UDS 诊断会话信息快照，用于 UI 状态展示绑定。
+    /// 由状态机一次性构建（<c>UdsSessionStateMachine.Snapshot</c>），构建后不再变更，
+    /// UI 通过 ViewModel 的 <c>SessionInfo</c> 属性整体替换来刷新，无需逐属性变更通知。
     /// </summary>
-    public class UdsSessionInfo : BindableBase
+    public class UdsSessionInfo
     {
-        private string _ecuAddress = string.Empty;
-        private SessionType? _currentSession;
-        private SecurityUnlockState _securityLevel = SecurityUnlockState.Locked;
-        private string _testerPresentStatus = "未启动";
-        private DateTime _lastActivity = DateTime.Now;
-
-        public string EcuAddress
-        {
-            get => _ecuAddress;
-            set => SetProperty(ref _ecuAddress, value);
-        }
+        public string EcuAddress { get; set; } = string.Empty;
 
         /// <summary>当前会话类型 (null 表示协议栈未打开/未激活)</summary>
-        public SessionType? CurrentSession
-        {
-            get => _currentSession;
-            set
-            {
-                if (SetProperty(ref _currentSession, value))
-                    RaisePropertyChanged(nameof(CurrentSessionDisplay));
-            }
-        }
+        public SessionType? CurrentSession { get; set; }
 
         /// <summary>安全解锁状态</summary>
-        public SecurityUnlockState SecurityLevel
-        {
-            get => _securityLevel;
-            set
-            {
-                if (SetProperty(ref _securityLevel, value))
-                    RaisePropertyChanged(nameof(SecurityLevelDisplay));
-            }
-        }
+        public SecurityUnlockState SecurityLevel { get; set; } = SecurityUnlockState.Locked;
 
-        public string TesterPresentStatus
-        {
-            get => _testerPresentStatus;
-            set => SetProperty(ref _testerPresentStatus, value);
-        }
+        public string TesterPresentStatus { get; set; } = "未启动";
 
-        public DateTime LastActivity
-        {
-            get => _lastActivity;
-            set => SetProperty(ref _lastActivity, value);
-        }
+        public DateTime LastActivity { get; set; } = DateTime.Now;
 
         /// <summary>当前会话显示文本</summary>
         public string CurrentSessionDisplay =>
-            _currentSession.HasValue ? _currentSession.Value.ToString() : "未激活";
+            CurrentSession.HasValue ? CurrentSession.Value.ToString() : "未激活";
 
         /// <summary>安全等级显示文本</summary>
         public string SecurityLevelDisplay =>
-            _securityLevel == SecurityUnlockState.Locked
+            SecurityLevel == SecurityUnlockState.Locked
                 ? "未解锁"
-                : $"Level {(byte)_securityLevel}";
+                : $"Level {(byte)SecurityLevel}";
     }
 }

@@ -28,7 +28,7 @@ namespace ToolKitHMI.Services.Uds.Command
         private readonly UdsServiceContext? _rollbackContext;
         private UdsServiceResult? _lastResult;
 
-        public string Description => $"[{Timestamp:HH:mm:ss}] {_context.Sid:X2}: {_stack.SessionInfo.CurrentSessionDisplay}";
+        public string Description => $"[{Timestamp:HH:mm:ss}] {_context.Sid:X2}";
         public DateTime Timestamp { get; private set; } = DateTime.Now;
 
         /// <summary>是否支持撤销（取决于服务类型）</summary>

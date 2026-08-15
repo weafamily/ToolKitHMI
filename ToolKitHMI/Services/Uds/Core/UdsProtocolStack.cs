@@ -8,7 +8,6 @@ using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Adapter;
 using ToolKitHMI.Services.Uds.Command;
 using ToolKitHMI.Services.Uds.Common;
-using ToolKitHMI.Services.Uds.Events;
 using ToolKitHMI.Services.Uds.Factory;
 using ToolKitHMI.Services.Uds.Interfaces;
 using ToolKitHMI.Services.Uds.Pipeline;
@@ -328,15 +327,6 @@ namespace ToolKitHMI.Services.Uds.Core
             else _sessionState.LockSecurity();
 
             return sendKeyResult;
-        }
-
-        /// <summary>从连接配置解析当前 OEM 安全算法类型（无法解析时回退 B70KSVIU）。</summary>
-        private OemType ResolveCurrentOem()
-        {
-            if (!string.IsNullOrWhiteSpace(_connectionConfig?.SecurityAlgorithm)
-                && Enum.TryParse<OemType>(_connectionConfig.SecurityAlgorithm, out var oem))
-                return oem;
-            return OemType.B70KSVIU;
         }
 
         // ============================================================

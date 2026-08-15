@@ -176,7 +176,7 @@ namespace ToolKitHMI.ViewModels
 
         private void OnSessionChanged(object? sender, UdsSessionInfo info)
         {
-            LogInfo($"[UDS] 会话变更: {info.CurrentSessionDisplay} 安全等级={info.SecurityLevelDisplay}");
+            LogInfo($"[UDS] 会话变更: {info.CurrentSession} 安全等级={info.SecurityLevelDisplay}");
             UiDispatcher.TryBeginInvoke(() =>
                 SessionInfo = info);
         }
