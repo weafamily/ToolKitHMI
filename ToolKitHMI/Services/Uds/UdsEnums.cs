@@ -34,7 +34,7 @@ namespace ToolKitHMI.Services.Uds
         ReportDtcByStatusMask = 0x02,
         ReportDtcSnapshotIdentification = 0x03,
         ReportDtcSnapshotRecordByDtcNumber = 0x04,
-        ReportDtcExtendedDataRecord = 0x06,
+        ReportDtcExtendedDataRecordByDtcNumber = 0x06,
         ReportSupportedDtc = 0x0A
     }
 

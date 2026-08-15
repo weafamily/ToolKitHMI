@@ -1474,28 +1474,28 @@ namespace ToolKitHMI.ViewModels
         private static string EcuResetTypeName(EcuResetType t) => t switch
         {
             EcuResetType.HardReset => "硬复位",
-            EcuResetType.KeyOffOnReset => "钥匙复位",
+            EcuResetType.KeyOffOnReset => "开关键复位",
             EcuResetType.SoftReset => "软复位",
             _ => t.ToString()
         };
 
         private static string DtcReportTypeName(DtcReportType t) => t switch
         {
-            DtcReportType.ReportNumberOfDtcByStatusMask => "按状态掩码报告DTC数量",
-            DtcReportType.ReportDtcByStatusMask => "按状态掩码报告DTC",
-            DtcReportType.ReportDtcSnapshotIdentification => "报告DTC快照标识",
-            DtcReportType.ReportDtcSnapshotRecordByDtcNumber => "按DTC编号报告快照记录",
-            DtcReportType.ReportDtcExtendedDataRecord => "报告DTC扩展数据记录",
+            DtcReportType.ReportNumberOfDtcByStatusMask => "通过状态掩码报告DTC数量",
+            DtcReportType.ReportDtcByStatusMask => "通过状态掩码报告DTC",
+            DtcReportType.ReportDtcSnapshotIdentification => "获取DTC快照标志",
+            DtcReportType.ReportDtcSnapshotRecordByDtcNumber => "通过DTC报告Snapshot记录",
+            DtcReportType.ReportDtcExtendedDataRecordByDtcNumber => "通过DTC报告扩展数据记录",
             DtcReportType.ReportSupportedDtc => "报告支持的DTC",
             _ => t.ToString()
         };
 
         private static string CommunicationControlTypeName(CommunicationControlType t) => t switch
         {
-            CommunicationControlType.EnableRxAndTx => "启用收发",
-            CommunicationControlType.EnableRxAndDisableTx => "启用接收/禁用发送",
-            CommunicationControlType.DisableRxAndEnableTx => "禁用接收/启用发送",
-            CommunicationControlType.DisableRxAndTx => "禁用收发",
+            CommunicationControlType.EnableRxAndTx => "使能收发",
+            CommunicationControlType.EnableRxAndDisableTx => "使能收/禁止发",
+            CommunicationControlType.DisableRxAndEnableTx => "禁止收/使能发",
+            CommunicationControlType.DisableRxAndTx => "禁止收发",
             _ => t.ToString()
         };
 
@@ -1509,8 +1509,8 @@ namespace ToolKitHMI.ViewModels
 
         private static string DtcControlTypeName(DtcControlType t) => t switch
         {
-            DtcControlType.EnableDtcSetting => "启用DTC设置",
-            DtcControlType.DisableDtcSetting => "禁用DTC设置",
+            DtcControlType.EnableDtcSetting => "打开DTC设置",
+            DtcControlType.DisableDtcSetting => "关闭DTC设置",
             _ => t.ToString()
         };
 
