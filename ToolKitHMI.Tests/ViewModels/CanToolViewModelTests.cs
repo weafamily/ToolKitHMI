@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
@@ -334,6 +335,78 @@ public class CanToolViewModelTests
     private static NavigationContext CreateNavigationContext() =>
         new(new Mock<IRegionNavigationService>().Object,
             new Uri("test", UriKind.Relative));
+
+    #endregion
+
+    #region 周期发送（P0-2 回归）
+
+    [Fact]
+    public async Task PeriodicSend_StartStopRace_NoException_AndStateConsistent()
+    {
+        var vm = await CreateViewModelAsync();
+        // 慢速发送 mock 放大竞态窗口：SendMessageAsync 进行中触发 StopPeriodic →
+        // 旧实现（循环读字段 _periodicTimer!）会 NRE，新实现（PeriodicLoopRunner 局部引用）必须安全。
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+            .Returns((CanMessage _, CancellationToken _) =>
+                Task.Run(async () => { await Task.Delay(30); return true; }));
+
+        await DispatcherHelper.InvokeAsync(async () =>
+        {
+            vm.IsBusOn = true;
+            vm.SendTriggerMode = TriggerMode.Cycle;
+            vm.SendPeriod = "5";
+            vm.SendData = "11 22 33 44 55 66 77 88";
+
+            for (int i = 0; i < 10; i++)
+            {
+                await InvokeStartPeriodicAsync(vm);
+                InvokeStopPeriodic(vm);
+            }
+        });
+
+        vm.IsPeriodicRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task PeriodicSend_StartTwice_RestartsCleanly()
+    {
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(async () =>
+        {
+            vm.IsBusOn = true;
+            vm.SendTriggerMode = TriggerMode.Cycle;
+            vm.SendPeriod = "5";
+            vm.SendData = "11 22 33 44 55 66 77 88";
+
+            // 连续两次启动（StartPeriodicAsync 内部先停旧循环），不得抛异常
+            await InvokeStartPeriodicAsync(vm);
+            await InvokeStartPeriodicAsync(vm);
+            vm.IsPeriodicRunning.Should().BeTrue();
+
+            InvokeStopPeriodic(vm);
+        });
+
+        vm.IsPeriodicRunning.Should().BeFalse();
+    }
+
+    /// <summary>通过反射调用私有 StartPeriodicAsync（返回 Task）。</summary>
+    private static Task InvokeStartPeriodicAsync(CanToolViewModel vm)
+    {
+        var method = typeof(CanToolViewModel).GetMethod("StartPeriodicAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        return (Task)method.Invoke(vm, null)!;
+    }
+
+    /// <summary>通过反射调用私有 StopPeriodic。</summary>
+    private static void InvokeStopPeriodic(CanToolViewModel vm)
+    {
+        var method = typeof(CanToolViewModel).GetMethod("StopPeriodic",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        method.Invoke(vm, null);
+    }
 
     #endregion
 }

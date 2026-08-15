@@ -70,9 +70,9 @@ namespace ToolKitHMI.ViewModels
         // 服务运行时
         private ICanMessageObserver? _observer;
         private CancellationTokenSource? _receiveCts;
-        private PeriodicTimer? _periodicTimer;
-        private CancellationTokenSource? _periodicCts;
-        private Task? _periodicTask;
+        // P0-2 修复：周期发送状态内聚到 PeriodicLoopRunner（timer/cts/task 生命周期由其封装），
+        // 根除"Stop 置 null 后循环 NRE"与"任务未观察异常"两类缺陷。
+        private PeriodicLoopRunner? _periodicRunner;
         // 硬件切换取消令牌：快速切换时取消上一次未完成的操作，避免竞态
         private CancellationTokenSource? _switchHardwareCts;
         private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
@@ -504,8 +504,8 @@ namespace ToolKitHMI.ViewModels
         /// <summary>统一发送/切换按钮（Manual=单次发送，Cycle=启停周期）</summary>
         public ICommand ToggleSendCommand { get; }
 
-        /// <summary>是否正在周期发送</summary>
-        public bool IsPeriodicRunning => _periodicTimer != null;
+        /// <summary>是否正在周期发送（由 PeriodicLoopRunner 运行状态派生）</summary>
+        public bool IsPeriodicRunning => _periodicRunner?.IsRunning ?? false;
 
         /// <summary>切换报文发送面板展开/折叠</summary>
         public ICommand ToggleSendPanelCommand { get; }
@@ -1372,47 +1372,26 @@ namespace ToolKitHMI.ViewModels
                 SendPeriod = "100";
             }
 
-            _periodicCts = new CancellationTokenSource();
-            // 修复 P0：原来用 System.Threading.Timer 的 async void 回调，
-            // 若 SendMessageAsync 耗时 > periodMs，多个回调会并发堆积，硬件缓冲区溢出。
-            // 改用 PeriodicTimer (.NET 6+) 串行化重入：上一个 tick 未完成则 WaitForNextTickAsync 不触发下一个。
-            _periodicTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(periodMs));
-            _periodicTask = RunPeriodicAsync(_periodicCts.Token);
+            // P0-2 修复：周期状态与生命周期全部委托给 PeriodicLoopRunner 封装类。
+            // - 循环体持有自身的局部引用，Stop 不再影响运行中的循环（无 NRE 竞态）；
+            // - Start/Stop 内部成对管理任务观察与等待（无未观察异常）；
+            // - 单次发送失败经 onTickFaulted 记 Warn 后循环继续（与原行为一致）。
+            _periodicRunner = new PeriodicLoopRunner(
+                tickAction: _ => SendMessageAsync(),
+                interval: TimeSpan.FromMilliseconds(periodMs),
+                onTickFaulted: ex => LogWarn($"[CAN] 周期发送单次失败: {ex.Message}"),
+                onLoopFaulted: ex => LogError(ex, "[CAN] 周期发送循环异常退出"));
+            _periodicRunner.Start();
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             LogInfo($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
             return Task.CompletedTask;
         }
 
-        private async Task RunPeriodicAsync(CancellationToken ct)
-        {
-            try
-            {
-                while (await _periodicTimer!.WaitForNextTickAsync(ct))
-                {
-                    try
-                    {
-                        await SendMessageAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        // 单次发送失败不应终止整个周期循环
-                        LogWarn($"[CAN] 周期发送单次失败: {ex.Message}");
-                    }
-                }
-            }
-            catch (OperationCanceledException) { /* 正常停止 */ }
-            catch (ObjectDisposedException) { /* 正常停止 */ }
-        }
-
-        /// <summary>停止周期触发</summary>
+        /// <summary>停止周期触发（幂等：由 PeriodicLoopRunner.Stop 保证重复调用安全）</summary>
         private void StopPeriodic()
         {
-            try { _periodicCts?.Cancel(); } catch { }
-            _periodicTimer?.Dispose();
-            _periodicTimer = null;
-            _periodicCts?.Dispose();
-            _periodicCts = null;
-            _periodicTask = null;
+            _periodicRunner?.Stop();
+            _periodicRunner = null;
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             LogInfo("[CAN] 停止周期触发");
         }
