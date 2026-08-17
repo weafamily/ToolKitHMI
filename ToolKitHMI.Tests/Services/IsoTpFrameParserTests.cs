@@ -413,9 +413,11 @@ namespace ToolKitHMI.Tests.Services
         public void CalcEffectiveLength_ClassicSF_MinBoundary_L1()
         {
             // Classic SF: PCI=0x01, 最小有效数据长度 (1 字节)
+            // 显示语义（P0-13 定稿）：有效长度 = max(PCI 声明长度, 最后一个非零字节位置)——
+            // 0xAA 为工具自产显示填充（非零），按"保留非零填充"语义计入显示长度 → 1(PCI)+7=8
             var raw = new byte[] { 0x01, 0x50, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA };
             int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw);
-            len.Should().Be(2); // 1 + 1 = 2
+            len.Should().Be(8); // 1 + 7 = 8，非零填充计入显示长度
         }
 
         [Fact]
@@ -423,6 +425,7 @@ namespace ToolKitHMI.Tests.Services
         {
             // CAN FD SF escape: [00 14] [62 F1 90] [00 × 12] [填充 0xAA]
             // SF_DL=0x14 (20 字节), 数据中含 0x00
+            // 显示语义（P0-13 定稿）：非零填充 0xAA 计入显示长度 → 2(PCI)+20(data)+2(0xAA 填充)=24
             var raw = new byte[] {
                 0x00, 0x14, 0x62, 0xF1, 0x90,
                 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -431,7 +434,7 @@ namespace ToolKitHMI.Tests.Services
                 0xAA, 0xAA, 0xAA, 0xAA  // 4 字节填充 (DLC=24 对齐)
             };
             int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, raw);
-            len.Should().Be(22); // 2(PCI escape) + 20(data) = 22, 0xAA 填充不应被误裁
+            len.Should().Be(24); // 2 + 20 + 2(非零填充) = 24，非零填充计入显示长度
         }
 
         [Fact]
@@ -439,6 +442,7 @@ namespace ToolKitHMI.Tests.Services
         {
             // CAN FD SF escape: [00 11] [62 F1 00] [00 × 15]
             // SF_DL=0x11 (17 字节 VIN, 全 0x00 未编程)
+            // 显示语义（P0-13 定稿）：尾部非零填充 0xCC 计入显示长度 → 2(PCI)+17(data)+1(0xCC)=20
             var raw = new byte[20];
             raw[0] = 0x00; raw[1] = 0x11; // PCI escape: DL=17
             raw[2] = 0x62; raw[3] = 0xF1; raw[4] = 0x00; // UDS 响应头
@@ -448,7 +452,27 @@ namespace ToolKitHMI.Tests.Services
             raw[19] = 0xCC;
 
             int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrameEscape, raw);
-            len.Should().Be(19); // 2(PCI) + 17(data) = 19, 全 0x00 是合法有效数据
+            len.Should().Be(20); // 2 + 17 + 1(非零填充) = 20
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_ClassicSF_NonZeroEcuDataInPadding_IsRetained()
+        {
+            // P0-13 规格固化：ECU 在物理填充区写入非零数据（如 FE 01）时必须保留显示——
+            // 有效长度延伸到最后一个非零字节，同时不低于 PCI 声明长度（保护声明内的 0x00）
+            var raw = new byte[] { 0x01, 0x50, 0x00, 0xFE, 0x01, 0x00, 0x00, 0x00 };
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, raw);
+            len.Should().Be(5); // 1(PCI) + 1(声明) + [0x00 跳过] + 2(FE 01 保留) = 5
+        }
+
+        [Fact]
+        public void CalcEffectiveLength_CanFdSingleFrame_DeclaredZeroPayload_NotTruncated()
+        {
+            // P0-13 规格固化：CAN FD 单帧（非转义）声明长度内的 0x00 是合法有效数据，
+            // 不得因扩展逻辑被误裁（声明长度为下限）
+            var raw = new byte[] { 0x03, 0x62, 0xF1, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.CanFdSingleFrame, raw);
+            len.Should().Be(4); // 1(PCI) + 3(声明数据，含 0x00) = 4
         }
 
         [Fact]
