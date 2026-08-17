@@ -113,25 +113,46 @@ namespace ToolKitHMI.Services.HwaIoGen
             // 0. 过滤注释（行注释 //... 和块注释 /* ... */），避免注释中的代码被正则误匹配
             source = StripComments(source);
 
+            try
+            {
+                return ParseCore(source, result, cancellationToken);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                // P0-10：最后防线——未知解析路径的异常转为告警，返回已解析部分（部分成功语义）
+                result.Warnings.Add($"解析中断（未预期异常）: {ex.Message}");
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// 解析主流程（P0-10 拆分：主体容错由各阶段 TryParseField/SplitFunctions 承担，
+        /// 本方法只被 <see cref="Parse"/> 的最后防线包裹）。
+        /// </summary>
+        private ParsedIoResult ParseCore(string source, ParsedIoResult result, CancellationToken cancellationToken)
+        {
             // 1. 提取所有数组声明 → Dictionary<name, size>
-            var arraySizes = ExtractArrayDeclarations(source);
+            var arraySizes = ExtractArrayDeclarations(source, result);
 
             // 2. 提取 TestFrame CanId + 关联数组
-            var testFrameMap = ExtractTestFrameMap(source, arraySizes);
+            var testFrameMap = ExtractTestFrameMap(source, arraySizes, result);
 
             // 3. 全局 PDU 映射：arrName → (CanId, IsCanFd)
             //    扫描整个源文件的 s_pduInfo.sdu/id 配对，作为 BuildFrameCanIdMap 的兜底查找表。
             //    覆盖 sdu/id 配对在函数外（全局区/初始化函数）声明的非典型代码布局；
             //    函数内闭合场景仍由 body 重算兜底（见 BuildFrameCanIdMap）。
-            var pduMap = ExtractPduMap(source);
+            var pduMap = ExtractPduMap(source, result);
 
-            // 4. 按 C 函数体切分
-            var functions = SplitFunctions(source);
+            // 4. 按 C 函数体切分（P0-10：未闭合函数按文件尾截取并计数上报）
+            var splitResult = SplitFunctions(source);
+            if (splitResult.UnterminatedCount > 0)
+                result.Warnings.Add($"函数切分: {splitResult.UnterminatedCount} 个函数未闭合，已按文件尾截取");
 
             // 5. 按函数名分发解析
             //    注：BuildFrameCanIdMap 优先查 pduMap 全局表，未命中时回退到函数 body 内重算，
             //    兼顾全局声明与函数内闭合两种代码布局。
-            foreach (var fn in functions)
+            foreach (var fn in splitResult.Functions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -160,13 +181,15 @@ namespace ToolKitHMI.Services.HwaIoGen
 
         // ──────────────────────────────────────────────────────────────── 数组声明
 
-        private static Dictionary<string, int> ExtractArrayDeclarations(string source)
+        private static Dictionary<string, int> ExtractArrayDeclarations(string source, ParsedIoResult result)
         {
             var dict = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (Match m in _arrayDeclRe.Matches(source))
             {
                 string name = m.Groups["name"].Value;
-                int size = int.Parse(m.Groups["size"].Value, CultureInfo.InvariantCulture);
+                // P0-10：超长数组大小（如 [4294967295]）→ 跳过该项并告警，不中断解析
+                if (!TryParseField(m, "size", isHex: false, result, "数组声明", out int size))
+                    continue;
                 // 首次出现为准（避免函数内局部变量覆盖全局声明）
                 if (!dict.ContainsKey(name))
                     dict[name] = size;
@@ -182,7 +205,7 @@ namespace ToolKitHMI.Services.HwaIoGen
         /// 和 memcpy(g_u8_hwa_test_msgN, ...) 关联。
         /// </summary>
         private static Dictionary<string, (int CanId, bool IsCanFd, int DataLength)> ExtractTestFrameMap(
-            string source, Dictionary<string, int> arraySizes)
+            string source, Dictionary<string, int> arraySizes, ParsedIoResult result)
         {
             var dict = new Dictionary<string, (int, bool, int)>(StringComparer.Ordinal);
 
@@ -194,7 +217,9 @@ namespace ToolKitHMI.Services.HwaIoGen
             int arrIdx = 0;
             foreach (Match idMatch in idMatches)
             {
-                int canId = int.Parse(idMatch.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                // P0-10：超长十六进制 CAN ID → 跳过该项并告警
+                if (!TryParseField(idMatch, "id", isHex: true, result, "TestFrame CanId", out int canId))
+                    continue;
 
                 // 找该 id 块之后的第一个 memcpy 数组
                 string arrName = string.Empty;
@@ -217,9 +242,26 @@ namespace ToolKitHMI.Services.HwaIoGen
 
         // ──────────────────────────────────────────────────────────────── 函数切分
 
-        private static List<(string Name, string Body)> SplitFunctions(string source)
+        /// <summary>
+        /// 函数切分结果（P0-10 修复）：已解析函数列表 + 未闭合函数计数。
+        /// 未闭合函数按文件尾截取（不抛异常），数量由 Parse 记入告警——结构化上报。
+        /// </summary>
+        private readonly struct SplitFunctionsResult
+        {
+            public List<(string Name, string Body)> Functions { get; }
+            public int UnterminatedCount { get; }
+
+            public SplitFunctionsResult(List<(string Name, string Body)> functions, int unterminatedCount)
+            {
+                Functions = functions;
+                UnterminatedCount = unterminatedCount;
+            }
+        }
+
+        private static SplitFunctionsResult SplitFunctions(string source)
         {
             var list = new List<(string, string)>();
+            int unterminatedCount = 0;
             var matches = _funcDeclRe.Matches(source);
 
             for (int i = 0; i < matches.Count; i++)
@@ -241,10 +283,21 @@ namespace ToolKitHMI.Services.HwaIoGen
                     pos++;
                 }
 
+                // P0-10 修复：未闭合函数（扫描到文件尾 depth 仍未归零）→ 按文件尾截取，
+                // 不得出现负长度 Substring（原实现此处抛 ArgumentOutOfRangeException 毁掉整个解析）
+                if (depth > 0)
+                {
+                    unterminatedCount++;
+                    int end = source.Length;
+                    int length = Math.Max(0, end - absBraceStart - 1);
+                    list.Add((name, source.Substring(absBraceStart + 1, length)));
+                    continue;
+                }
+
                 string body = source.Substring(absBraceStart + 1, pos - absBraceStart - 2);
                 list.Add((name, body));
             }
-            return list;
+            return new SplitFunctionsResult(list, unterminatedCount);
         }
 
         // ──────────────────────────────────────────────────────────────── 模式1：InputMonitor
@@ -253,17 +306,20 @@ namespace ToolKitHMI.Services.HwaIoGen
             Dictionary<string, (int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
         {
             // 提取该函数内所有 sdu 锚点 → CanId 关联（优先查 pduMap 全局表，回退 body 重算）
-            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_inputData", pduMap);
+            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_inputData", pduMap, result);
 
             foreach (Match m in _inputBitPackRe.Matches(body))
             {
-                int frameIdx = int.Parse(m.Groups["frame"].Value, CultureInfo.InvariantCulture);
+                // P0-10：字段非法/溢出 → 跳过该项并告警（统一容错策略）
+                if (!TryParseField(m, "frame", isHex: false, result, "InputMonitor", out int frameIdx)) continue;
+                if (!TryParseField(m, "byte", isHex: false, result, "InputMonitor", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit", isHex: false, result, "InputMonitor", out int bit)) continue;
                 result.InputSignals.Add(new ParsedSignalInfo
                 {
                     EnumId = m.Groups["enum"].Value,
                     FrameIndex = frameIdx,
-                    ByteIdx = int.Parse(m.Groups["byte"].Value, CultureInfo.InvariantCulture),
-                    BitOffset = int.Parse(m.Groups["bit"].Value, CultureInfo.InvariantCulture),
+                    ByteIdx = byteIdx,
+                    BitOffset = bit,
                 });
             }
 
@@ -310,7 +366,7 @@ namespace ToolKitHMI.Services.HwaIoGen
         private static void ParseOutputMonitor(string body, Dictionary<string, int> arraySizes,
             Dictionary<string, (int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
         {
-            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_outputData", pduMap);
+            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_outputData", pduMap, result);
 
             // 临时列表：Monitor 位置（EnumId → (byte, bit, isPwm)）
             var monitorMap = new Dictionary<string, (int Byte, int Bit, bool IsPwm)>(StringComparer.Ordinal);
@@ -319,8 +375,8 @@ namespace ToolKitHMI.Services.HwaIoGen
             foreach (Match m in _outputBitPackRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
-                int byteIdx = int.Parse(m.Groups["byte"].Value, CultureInfo.InvariantCulture);
-                int bit = int.Parse(m.Groups["bit"].Value, CultureInfo.InvariantCulture);
+                if (!TryParseField(m, "byte", isHex: false, result, "OutputMonitor", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit", isHex: false, result, "OutputMonitor", out int bit)) continue;
                 monitorMap[enumId] = (byteIdx, bit, false);
             }
 
@@ -328,8 +384,8 @@ namespace ToolKitHMI.Services.HwaIoGen
             foreach (Match m in _outputPwmBitPackRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
-                int byteIdx = int.Parse(m.Groups["byte"].Value, CultureInfo.InvariantCulture);
-                int bit = int.Parse(m.Groups["bit"].Value, CultureInfo.InvariantCulture);
+                if (!TryParseField(m, "byte", isHex: false, result, "OutputMonitor(PWM)", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit", isHex: false, result, "OutputMonitor(PWM)", out int bit)) continue;
                 monitorMap[enumId] = (byteIdx, bit, true);
             }
 
@@ -403,8 +459,8 @@ namespace ToolKitHMI.Services.HwaIoGen
             foreach (Match m in _testOutputPwmRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
-                int frameIdx = int.Parse(m.Groups["frame"].Value, CultureInfo.InvariantCulture);
-                int byteIdx = int.Parse(m.Groups["byte"].Value, CultureInfo.InvariantCulture);
+                if (!TryParseField(m, "frame", isHex: false, result, "HWA_vTestOutput(PWM)", out int frameIdx)) continue;
+                if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(PWM)", out int byteIdx)) continue;
                 testMap[enumId] = (byteIdx, 0, true, frameIdx);
             }
 
@@ -412,9 +468,9 @@ namespace ToolKitHMI.Services.HwaIoGen
             foreach (Match m in _testOutputDigRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
-                int frameIdx = int.Parse(m.Groups["frame"].Value, CultureInfo.InvariantCulture);
-                int byteIdx = int.Parse(m.Groups["byte"].Value, CultureInfo.InvariantCulture);
-                int bit = int.Parse(m.Groups["bit"].Value, CultureInfo.InvariantCulture);
+                if (!TryParseField(m, "frame", isHex: false, result, "HWA_vTestOutput(DIG)", out int frameIdx)) continue;
+                if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(DIG)", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit", isHex: false, result, "HWA_vTestOutput(DIG)", out int bit)) continue;
                 testMap[enumId] = (byteIdx, bit, false, frameIdx);
             }
 
@@ -472,16 +528,18 @@ namespace ToolKitHMI.Services.HwaIoGen
         private static void ParseAdcMonitor(string body, Dictionary<string, int> arraySizes,
             Dictionary<string, (int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
         {
-            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_AdcData", pduMap);
+            var frameCanIds = BuildFrameCanIdMap(body, "s_au8_AdcData", pduMap, result);
 
             // MCU ADC
             foreach (Match m in _adcMcuRe.Matches(body))
             {
+                if (!TryParseField(m, "frame", isHex: false, result, "AdcMonitor(MCU)", out int frameIdx)) continue;
+                if (!TryParseField(m, "byte", isHex: false, result, "AdcMonitor(MCU)", out int byteIdx)) continue;
                 result.AdcSignals.Add(new ParsedAdcSignal
                 {
                     EnumId = m.Groups["enum"].Value,
-                    FrameIndex = int.Parse(m.Groups["frame"].Value, CultureInfo.InvariantCulture),
-                    ByteIdx = int.Parse(m.Groups["byte"].Value, CultureInfo.InvariantCulture),
+                    FrameIndex = frameIdx,
+                    ByteIdx = byteIdx,
                     BitOffset = 0,
                     AdcType = "MCU",
                 });
@@ -492,11 +550,13 @@ namespace ToolKitHMI.Services.HwaIoGen
             // 因为同一个 AN_MUX_x 会有多个 MUX_CHy 通道，必须区分。
             foreach (Match m in _adcMuxRe.Matches(body))
             {
+                if (!TryParseField(m, "frame", isHex: false, result, "AdcMonitor(MUX)", out int frameIdx)) continue;
+                if (!TryParseField(m, "byte", isHex: false, result, "AdcMonitor(MUX)", out int byteIdx)) continue;
                 result.AdcSignals.Add(new ParsedAdcSignal
                 {
                     EnumId = $"{m.Groups["enum"].Value},{m.Groups["ch"].Value}",
-                    FrameIndex = int.Parse(m.Groups["frame"].Value, CultureInfo.InvariantCulture),
-                    ByteIdx = int.Parse(m.Groups["byte"].Value, CultureInfo.InvariantCulture),
+                    FrameIndex = frameIdx,
+                    ByteIdx = byteIdx,
                     BitOffset = 0,
                     AdcType = "MUX",
                 });
@@ -626,7 +686,7 @@ namespace ToolKitHMI.Services.HwaIoGen
         /// 作为 BuildFrameCanIdMap 的兜底查找表。
         /// 覆盖场景：sdu/id 配对在函数外（全局区/初始化函数）声明，函数体内无法闭合时兜底。
         /// </summary>
-        private static Dictionary<string, (int CanId, bool IsCanFd)> ExtractPduMap(string source)
+        private static Dictionary<string, (int CanId, bool IsCanFd)> ExtractPduMap(string source, ParsedIoResult result)
         {
             var dict = new Dictionary<string, (int CanId, bool IsCanFd)>(StringComparer.Ordinal);
             var sduMatches = _pduSduRe.Matches(source);
@@ -649,7 +709,12 @@ namespace ToolKitHMI.Services.HwaIoGen
                 var hexMatch = _hexLiteralRe.Match(expr);
                 if (!hexMatch.Success) continue;
 
-                int canId = int.Parse(hexMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                // P0-10：超长十六进制 CAN ID → 跳过该项并告警（无名字捕获组无法走 TryParseField，格式保持一致）
+                if (!TryParseInt(hexMatch.Groups[1].Value, out int canId, isHex: true))
+                {
+                    result.Warnings.Add($"[PDU CanId] 跳过无效匹配（id 字段非法或溢出）: {Truncate(hexMatch.Value, 80)}");
+                    continue;
+                }
                 // 首次出现为准（避免后续重复声明覆盖）
                 if (!dict.ContainsKey(arr))
                     dict[arr] = (canId, isFd);
@@ -664,9 +729,9 @@ namespace ToolKitHMI.Services.HwaIoGen
         /// </summary>
         private static List<(string ArrName, int CanId, bool IsCanFd)> BuildFrameCanIdMap(
             string body, string arrPrefix,
-            Dictionary<string, (int CanId, bool IsCanFd)> pduMap)
+            Dictionary<string, (int CanId, bool IsCanFd)> pduMap, ParsedIoResult result)
         {
-            var result = new List<(string, int, bool)>();
+            var result2 = new List<(string, int, bool)>();
             var sduMatches = _pduSduRe.Matches(body);
             var idMatches = _pduIdRe.Matches(body);
 
@@ -678,7 +743,7 @@ namespace ToolKitHMI.Services.HwaIoGen
                 // ① 优先查全局表（覆盖 sdu/id 配对在函数外声明的非典型布局）
                 if (pduMap.TryGetValue(arr, out var entry))
                 {
-                    result.Add((arr, entry.CanId, entry.IsCanFd));
+                    result2.Add((arr, entry.CanId, entry.IsCanFd));
                     continue;
                 }
 
@@ -695,10 +760,15 @@ namespace ToolKitHMI.Services.HwaIoGen
                 var hexMatch = _hexLiteralRe.Match(expr);
                 if (!hexMatch.Success) continue;
 
-                int canId = int.Parse(hexMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                result.Add((arr, canId, isFd));
+                // P0-10：超长十六进制 CAN ID → 跳过该项并告警（格式与 TryParseField 统一）
+                if (!TryParseInt(hexMatch.Groups[1].Value, out int canId, isHex: true))
+                {
+                    result.Warnings.Add($"[{arrPrefix}] 跳过无效匹配（id 字段非法或溢出）: {Truncate(hexMatch.Value, 80)}");
+                    continue;
+                }
+                result2.Add((arr, canId, isFd));
             }
-            return result;
+            return result2;
         }
 
         /// <summary>
@@ -712,6 +782,47 @@ namespace ToolKitHMI.Services.HwaIoGen
                 if (int.TryParse(suffix, out int idx)) return idx;
             }
             return 0;
+        }
+
+        // ──────────────────────────── P0-10 修复：统一容错解析助手 ────────────────────────────
+
+        /// <summary>
+        /// 安全解析整数（十进制/十六进制，InvariantCulture）。
+        /// 超长数字/非法格式返回 false——调用方经 <see cref="TryParseField"/> 统一跳过该条目，
+        /// 不再因单个坏值中断整个解析。
+        /// </summary>
+        private static bool TryParseInt(string? text, out int value, bool isHex = false)
+        {
+            var style = isHex ? NumberStyles.HexNumber : NumberStyles.Integer;
+            return int.TryParse(text, style, CultureInfo.InvariantCulture, out value);
+        }
+
+        /// <summary>
+        /// 解析正则匹配中的整数字段；失败时记录统一格式的跳过告警并返回 false。
+        /// <b>容错策略（跳过 + 告警）的唯一归属点</b>——所有模式解析共用，禁止在别处各自实现。
+        /// </summary>
+        /// <param name="m">正则匹配</param>
+        /// <param name="groupName">数值捕获组名</param>
+        /// <param name="isHex">是否为十六进制字段</param>
+        /// <param name="result">解析结果（告警写入通道）</param>
+        /// <param name="patternName">模式名（告警前缀）</param>
+        /// <param name="value">解析出的整数值</param>
+        /// <returns>true=解析成功；false=字段非法/溢出（调用方应跳过该匹配）</returns>
+        private static bool TryParseField(Match m, string groupName, bool isHex,
+            ParsedIoResult result, string patternName, out int value)
+        {
+            if (TryParseInt(m.Groups[groupName].Value, out value, isHex))
+                return true;
+
+            result.Warnings.Add($"[{patternName}] 跳过无效匹配（{groupName} 字段非法或溢出）: {Truncate(m.Value, 80)}");
+            return false;
+        }
+
+        /// <summary>截断长文本用于告警显示。</summary>
+        private static string Truncate(string text, int maxLen)
+        {
+            if (text == null || text.Length <= maxLen) return text ?? string.Empty;
+            return text.Substring(0, maxLen) + "…";
         }
     }
 }

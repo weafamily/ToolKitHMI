@@ -86,6 +86,9 @@ public sealed class WpfApplicationFixture : IDisposable
 /// <summary>
 /// 集合夹具:所有需要 WPF Dispatcher 的测试共享同一个 UI 线程。
 /// 用法:[CollectionDefinition("WpfDispatcher")] 标记集合名。
+/// P0-12 修复:同集合托管 DataPageConfigFixture(大配置文件生成),保证 Dispatcher 生命周期
+/// 与使用它的数据页测试完全对齐(避免跨并行集合共享 Dispatcher 被提前关闭导致挂起)。
 /// </summary>
 [CollectionDefinition("WpfDispatcher")]
-public sealed class WpfDispatcherCollection : ICollectionFixture<WpfApplicationFixture> { }
+public sealed class WpfDispatcherCollection : ICollectionFixture<WpfApplicationFixture>,
+    ICollectionFixture<ToolKitHMI.Tests.ViewModels.DataPageConfigFixture> { }

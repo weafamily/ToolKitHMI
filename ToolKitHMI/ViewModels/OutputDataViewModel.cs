@@ -437,8 +437,14 @@ namespace ToolKitHMI.ViewModels
 
         public async void OnNavigatedTo(NavigationContext navigationContext)
         {
+            // P0-12：进入激活会话——await 期间导航离开会使本会话失效
+            var session = _activationScope.Enter();
+
             // 先异步加载配置（读文件不阻塞 UI 线程），加载完成后再清空输出并注册观察者
             await LoadConfigurationAsync();
+
+            // P0-12：会话失效（已导航离开/销毁）→ 静默退出，不注册观察者
+            if (!session.IsCurrent) return;
 
             LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
 
@@ -565,8 +571,14 @@ namespace ToolKitHMI.ViewModels
         /// <summary>IRegionMemberLifetime：非持久化页面，切换视图时销毁</summary>
         public bool KeepAlive => false;
 
+        /// <summary>P0-12：页面激活会话——防止异步初始化期间导航离开后注册观察者到已销毁 VM</summary>
+        private readonly ActivationScope _activationScope = new();
+
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
+            // P0-12：离开激活会话，使在途初始化会话失效
+            _activationScope.Leave();
+
             LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
             DetachObserver();
 
@@ -580,6 +592,9 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
+            // P0-12：销毁同样使在途初始化会话失效
+            _activationScope.Leave();
+
             LogWarn($"[{nameof(OutputDataViewModel)}] Destroy — ViewModel 被销毁");
             DetachObserver();
 

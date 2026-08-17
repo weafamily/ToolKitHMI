@@ -60,13 +60,10 @@ namespace ToolKitHMI.Services.Excel
         };
 
         /// <summary>
-        /// typedef 别名 → 底层类型字符串字典（在单次解析内使用，支持链式递归解析）。
-        /// <para><b>仅包含非数组形式</b>：如 `typedef uint8 UInt8;`、`typedef uint8 A2LAMP_STS_E;`、
-        /// `typedef Dcm_..._PrimitiveType Dcm_..._Type;`。</para>
-        /// <para>数组形式（`typedef TYPE ALIAS[N];`）、指针、C 类型别名均不加入此字典，
-        /// 让其后续递归查找失败 → StructType。</para>
+        /// P0-11 修复：typedef 别名字典不再作为实例字段——
+        /// 服务注册为 Singleton，可变实例状态在并发解析时会相互覆写。
+        /// 改为解析方法内的局部变量逐级传递，服务变为线程安全的无状态单例。
         /// </summary>
-        private Dictionary<string, string> _typedefs = new(StringComparer.OrdinalIgnoreCase);
 
         public RteTypeParserService(ILogService log)
         {
@@ -88,9 +85,10 @@ namespace ToolKitHMI.Services.Excel
             {
                 // 将同步 IO（File.ReadAllLines）包装到 Task.Run 中，支持取消令牌
                 var lines = await Task.Run(() => File.ReadAllLines(filePath, Encoding.UTF8), token);
-                _typedefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                ParseLines(lines, result);
-                _log.Info($"[RteType] 解析完成: {result.Count} 个结构体, {_typedefs.Count} 个 typedef 别名");
+                // P0-11：typedef 别名字典为本次解析的局部状态（无状态服务，并发安全）
+                var typedefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                ParseLines(lines, result, typedefs);
+                _log.Info($"[RteType] 解析完成: {result.Count} 个结构体, {typedefs.Count} 个 typedef 别名");
             }
             catch (Exception ex)
             {
@@ -100,7 +98,8 @@ namespace ToolKitHMI.Services.Excel
             return result;
         }
 
-        private void ParseLines(string[] lines, Dictionary<string, RteStructInfo> result)
+        private void ParseLines(string[] lines, Dictionary<string, RteStructInfo> result,
+            Dictionary<string, string> typedefs)
         {
             int i = 0;
             while (i < lines.Length)
@@ -122,7 +121,7 @@ namespace ToolKitHMI.Services.Excel
                         {
                             // 命中结束行
                             var structName = endMatch.Groups["name"].Value;
-                            var info = BuildStructInfo(structName, fields);
+                            var info = BuildStructInfo(structName, fields, typedefs);
                             if (info != null)
                             {
                                 // 同名结构体首次出现优先保留（Rte_Type.h 中可能存在重复声明）
@@ -173,9 +172,9 @@ namespace ToolKitHMI.Services.Excel
                             var type = aliasMatch.Groups["type"].Value;
                             var alias = aliasMatch.Groups["alias"].Value;
                             // 同名别名首次出现优先保留
-                            if (!_typedefs.ContainsKey(alias))
+                            if (!typedefs.ContainsKey(alias))
                             {
-                                _typedefs[alias] = type;
+                                typedefs[alias] = type;
                             }
                         }
                     }
@@ -193,7 +192,8 @@ namespace ToolKitHMI.Services.Excel
         /// <para>- 数据字段数 = 1 且字段类型能递归解析到基础类型 → BaseType</para>
         /// <para>- 数据字段数 ≥ 2，或单字段类型无法解析到基础类型（如指向 struct） → StructType</para>
         /// </remarks>
-        private RteStructInfo? BuildStructInfo(string structName, List<RteFieldInfo> fields)
+        private RteStructInfo? BuildStructInfo(string structName, List<RteFieldInfo> fields,
+            Dictionary<string, string> typedefs)
         {
             if (fields.Count == 0) return null;
 
@@ -222,7 +222,7 @@ namespace ToolKitHMI.Services.Excel
             {
                 // 类别 A：Cnt + 单个数据字段
                 // 数据字段类型能递归解析到基础类型 → BaseType；否则 → StructType
-                info.Category = IsBaseType(info.DataFields[0].Type)
+                info.Category = IsBaseType(info.DataFields[0].Type, typedefs)
                     ? RteStructCategory.BaseType
                     : RteStructCategory.StructType;
             }
@@ -241,11 +241,13 @@ namespace ToolKitHMI.Services.Excel
 
         /// <summary>
         /// 判断给定类型名是否为基础类型，或可递归解析到基础类型的 typedef 别名。
-        /// <para>递归通过 <see cref="_typedefs"/> 字典链式查找，遇到 <see cref="s_baseTypes"/> 中的基础类型时返回 true。</para>
+        /// <para>递归通过 typedef 字典（本次解析的局部状态）链式查找，
+        /// 遇到 <see cref="s_baseTypes"/> 中的基础类型时返回 true。</para>
         /// </summary>
         /// <param name="type">类型名（如 UInt8、A2LAMP_STS_E、rt_Array_UInt8_10）。</param>
+        /// <param name="typedefs">本次解析的 typedef 别名字典（P0-11：局部状态，非实例字段）</param>
         /// <returns>能解析到基础类型返回 true；指向 struct 或无法解析返回 false。</returns>
-        private bool IsBaseType(string type)
+        private static bool IsBaseType(string type, Dictionary<string, string> typedefs)
         {
             if (string.IsNullOrWhiteSpace(type)) return false;
 
@@ -258,7 +260,7 @@ namespace ToolKitHMI.Services.Excel
             while (current != null && visited.Add(current))
             {
                 if (s_baseTypes.Contains(current)) return true;
-                if (!_typedefs.TryGetValue(current, out var next)) return false;
+                if (!typedefs.TryGetValue(current, out var next)) return false;
                 current = next;
             }
             return false;
