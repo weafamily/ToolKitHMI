@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services.Uds;
+using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Core;
 
 namespace ToolKitHMI.Services.Uds.Interfaces
@@ -137,10 +138,11 @@ namespace ToolKitHMI.Services.Uds.Interfaces
             var result = new UdsServiceResult { Success = true, Sid = sid, Message = message };
             if (!string.IsNullOrEmpty(dataHex))
             {
-                var bytes = dataHex.Split(new[] { ' ', '-' }, StringSplitOptions.RemoveEmptyEntries)
-                    .Select(s => byte.Parse(s, System.Globalization.NumberStyles.HexNumber))
-                    .ToArray();
-                result.ResponseData = bytes;
+                // P1-24：复用 UdsMessageFormatter.HexDisplayToBytes（防御性解析）——
+                // 原 byte.Parse 遇非法十六进制片段抛 FormatException（潜伏崩溃点）；
+                // 现统一契约：全合法 → 字节数组；含非法片段/空 → 空数组，绝不抛异常。
+                // 连字符分隔符（BitConverter 风格）先归一化为空格。
+                result.ResponseData = UdsMessageFormatter.HexDisplayToBytes(dataHex.Replace('-', ' '));
             }
             return result;
         }

@@ -118,10 +118,11 @@ namespace ToolKitHMI.ViewModels
         {
             SendUdsCommand = new DelegateCommand(
                 async () => await SendUdsRequestAsync(),
-                () => !IsSending && !IsBatchSending && IsCanConnected && _selectedService != null && _udsStack != null && _udsStack.IsOpen)
+                () => !IsSending && !IsBatchSending && IsCanConnected && _selectedService != null && IsUdsStackOpen)
                 .ObservesProperty(() => IsSending)
                 .ObservesProperty(() => IsBatchSending)
                 .ObservesProperty(() => IsCanConnected)
+                .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedService);
             LoadConfigCommand = new DelegateCommand(async () => await LoadConfigurationAsync(), () => _configService != null);
             SaveConfigCommand = new DelegateCommand(async () => await SaveConfigurationAsync());
@@ -140,19 +141,21 @@ namespace ToolKitHMI.ViewModels
                 },
                 () => !IsSending && IsCanConnected && _selectedService != null
                       && _selectedService.NeedsDataIdentifier && DidPresetOptions.Count > 0
-                      && _udsStack != null && _udsStack.IsOpen)
+                      && IsUdsStackOpen) // P1-25：栈打开状态可观察
                 .ObservesProperty(() => IsSending)
                 .ObservesProperty(() => IsBatchSending)
                 .ObservesProperty(() => IsCanConnected)
+                .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedService);
 
             ExecuteCmdCommand = new DelegateCommand(
                 async () => await ExecuteCmdCommandAsync(),
                 () => !IsSending && !IsBatchSending && IsCanConnected
-                      && SelectedCmdCommand != null && _udsStack != null && _udsStack.IsOpen)
+                      && SelectedCmdCommand != null && IsUdsStackOpen) // P1-25：栈打开状态可观察
                 .ObservesProperty(() => IsSending)
                 .ObservesProperty(() => IsBatchSending)
                 .ObservesProperty(() => IsCanConnected)
+                .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedCmdCommand);
         }
 
@@ -244,6 +247,22 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        // P1-25：协议栈打开状态的可观察镜像（_udsStack.IsOpen 是非通知属性，
+        // 命令使能谓词直接读它会导致"OpenAsync 成功后按钮状态陈旧"；
+        // 本属性由连接/断开流程维护，命令通过 ObservesProperty 声明式依赖）
+        private bool _isUdsStackOpen;
+        public bool IsUdsStackOpen
+        {
+            get => _isUdsStackOpen;
+            private set
+            {
+                if (SetProperty(ref _isUdsStackOpen, value))
+                {
+                    LogDebug($"[{nameof(UdsToolViewModel)}] IsUdsStackOpen -> {value}");
+                }
+            }
+        }
+
         /// <summary>
         /// CAN 连接状态变化时自动联动 UDS 协议栈：
         ///   连接 (true)  → 自动 OpenAsync (使用当前 UI 的 RequestCanId/ResponseCanId)
@@ -257,7 +276,13 @@ namespace ToolKitHMI.ViewModels
             {
                 if (connected)
                 {
-                    if (_udsStack.IsOpen) return;
+                    if (_udsStack.IsOpen)
+                    {
+                        // P1-25：已打开路径也同步镜像——幂等保护（不重复 OpenAsync）的同时
+                        // 保证 IsUdsStackOpen 与真实状态一致（命令使能随属性通知刷新）
+                        IsUdsStackOpen = true;
+                        return;
+                    }
                     if (!await TryOpenUdsStackAsync())
                     {
                         LogWarn("[UDS] CAN 已连接但协议栈自动打开失败");
@@ -274,6 +299,8 @@ namespace ToolKitHMI.ViewModels
                         IsTesterPresentRunning = false;
                         LogInfo("[UDS] CAN 断开，协议栈已自动关闭");
                     }
+                    // P1-25：断开后栈状态同步（命令使能随 IsUdsStackOpen 通知刷新）
+                    IsUdsStackOpen = false;
                 }
             }
             catch (Exception ex)
@@ -294,6 +321,9 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private async Task<bool> TryOpenUdsStackAsync()
         {
+            // P1-25：每次尝试打开前复位栈状态（失败路径不再遗漏——所有 return false 均保持 false）
+            IsUdsStackOpen = false;
+
             // 校验 CAN ID 有效性（0 值表示输入非法，如空字符串或无效十六进制）
             if (!IsValidCanId(RequestCanId) || !IsValidCanId(ResponseCanId) || !IsValidCanId(FunctionCanId))
             {
@@ -313,6 +343,8 @@ namespace ToolKitHMI.ViewModels
 
             var opened = await _udsStack.OpenAsync(channel, txId, rxId,
                 useCanFd: _configuredFdFrame, bitRateSwitch: _configuredFdBrs, functionCanId: funcId);
+            // P1-25：打开结果同步到可观察属性（OpenAsync 成功是 CanExecute 缺失的刷新时点）
+            IsUdsStackOpen = opened;
             if (opened)
             {
                 // U-10 修复：OpenAsync 成功后应用配置的 S3 超时时间（默认 5s，可由配置覆盖）
@@ -1659,8 +1691,8 @@ namespace ToolKitHMI.ViewModels
             var svc = _selectedService;
             if (svc == null) { return; }
 
-            // 协议栈未打开 → 说明 CAN 未连接或自动打开失败
-            if (!_udsStack.IsOpen)
+            // P1-25：与命令使能状态一致（协议栈未打开 → 说明 CAN 未连接或自动打开失败）
+            if (!IsUdsStackOpen)
             {
                 LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
                 DiagnosticLog.Add(new UdsLogEntry
@@ -1806,7 +1838,8 @@ namespace ToolKitHMI.ViewModels
                     LogWarn("[UDS] 协议栈未初始化，无法执行命令序列");
                     return;
                 }
-                if (!_udsStack.IsOpen)
+                // P1-25：与命令使能状态一致（IsUdsStackOpen 由连接流程同步）
+                if (!IsUdsStackOpen)
                 {
                     LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
                     return;
@@ -1822,40 +1855,71 @@ namespace ToolKitHMI.ViewModels
                 LogInfo($"[UDS] 开始执行命令序列: {preset.DisplayName}（共 {preset.Commands.Count} 条）");
 
                 IsSending = true;
+                int cmdIndex = 0;
+                bool aborted = false;
                 foreach (var cmd in preset.Commands)
                 {
+                    cmdIndex++;
                     // P1-2：页面级令牌贯穿命令序列——导航离开/销毁/CAN 断开时中断整条序列
                     RequestToken.ThrowIfCancellationRequested();
 
                     if (cmd.Length == 0) continue;
 
+                    UdsServiceResult? result;
+
                     // 会话控制 (0x10)：走 ChangeSessionAsync 更新会话状态机，
                     // 避免后续安全访问等服务的 Phase 2 因状态未同步而重复切换会话。
                     if (cmd[0] == 0x10 && cmd.Length >= 2)
                     {
-                        await _udsStack.ChangeSessionAsync((SessionType)cmd[1], RequestToken);
-                        continue;
+                        result = await _udsStack.ChangeSessionAsync((SessionType)cmd[1], RequestToken);
                     }
-
                     // ECU 复位 (0x11)：走 ExecuteAsync 更新状态机（复位后回 Default + 未解锁），
                     // 并自动等待 P3 服务器恢复时间，避免与后续命令状态不同步。
-                    if (cmd[0] == 0x11 && cmd.Length >= 2)
+                    else if (cmd[0] == 0x11 && cmd.Length >= 2)
                     {
-                        await _udsStack.ExecuteAsync(0x11, subFunction: cmd[1], ct: RequestToken);
-                        continue;
+                        result = await _udsStack.ExecuteAsync(0x11, subFunction: cmd[1], ct: RequestToken);
                     }
-
                     // 安全访问 (0x27)：走完整流程（请求种子 → 计算密钥 → 发送密钥），
                     // 例如 2701 会自动续发 2702 发送密钥，而非仅发送一条原始请求。
-                    if (cmd[0] == 0x27 && cmd.Length >= 2)
+                    else if (cmd[0] == 0x27 && cmd.Length >= 2)
                     {
-                        var level = (SecurityAccessLevelType)cmd[1];
-                        await _udsStack.RequestSecurityAccessAsync(level, SelectedSecurityAlgorithm, RequestToken);
-                        continue;
+                        result = await _udsStack.RequestSecurityAccessAsync(
+                            (SecurityAccessLevelType)cmd[1], SelectedSecurityAlgorithm, RequestToken);
+                    }
+                    // 其余服务：首字节即 SID，正响应 SID = SID | 0x40
+                    else
+                    {
+                        result = await _udsStack.ExecuteRawAsync(cmd, cmd[0], RequestToken);
                     }
 
-                    // 其余服务：首字节即 SID，正响应 SID = SID | 0x40
-                    await _udsStack.ExecuteRawAsync(cmd, cmd[0], RequestToken);
+                    // P1-25：单条命令失败即中止整条序列——在错误状态（如安全未解锁）下
+                    // 继续执行后续命令会造成连锁失败/误导性结果
+                    if (result == null || !result.Success)
+                    {
+                        var reason = result?.ErrorMessage ?? "无返回结果";
+                        LogWarn($"[UDS] 命令序列第 {cmdIndex}/{preset.Commands.Count} 条失败（{reason}），序列中止");
+                        DiagnosticLog.Add(new UdsLogEntry
+                        {
+                            Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                            Direction = "ERR",
+                            Service = "CmdSequence",
+                            RequestData = BitConverter.ToString(cmd).Replace("-", " "),
+                            StatusDetail = $"第 {cmdIndex} 条失败: {reason}",
+                            Status = UdsResponseStatus.Exception,
+                            IsPositive = false
+                        });
+                        aborted = true;
+                        break;
+                    }
+                }
+
+                if (aborted)
+                {
+                    LogWarn($"[UDS] 命令序列未完成: {preset.DisplayName}（失败中止，第 {cmdIndex} 条）");
+                }
+                else
+                {
+                    LogInfo($"[UDS] 命令序列执行完成: {preset.DisplayName}（{preset.Commands.Count} 条）");
                 }
             }
             catch (OperationCanceledException)

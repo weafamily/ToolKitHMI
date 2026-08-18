@@ -683,8 +683,10 @@ public class UdsToolViewModelTests
 
         var vm = await CreateViewModelAsync();
         SetupCanConnectedMock();
-        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        // P1-25：等待连接流程完成栈打开（IsUdsStackOpen 由 OpenAsync 驱动）
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
         await DispatcherHelper.InvokeAsync(() => vm.CustomDid = "0xF190");
@@ -718,8 +720,10 @@ public class UdsToolViewModelTests
 
         var vm = await CreateViewModelAsync();
         SetupCanConnectedMock();
-        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        // P1-25：等待连接流程完成栈打开（IsUdsStackOpen 由 OpenAsync 驱动）
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
         await DispatcherHelper.InvokeAsync(() => vm.CustomDid = "0xF190");
@@ -900,7 +904,8 @@ public class UdsToolViewModelTests
         _configServiceMock.Setup(c => c.GetPresetsForService(serviceSid))
             .Returns(presets);
 
-        // Mock 协议栈已打开
+        // Mock 协议栈已打开（供 BatchSendDidsAsync 循环内实时栈检测；
+        // IsUdsStackOpen 镜像由连接流程的"已打开"路径同步置位）
         _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
 
         // Mock CAN 连接状态（IsCanConnected 依赖此返回值）
@@ -908,6 +913,11 @@ public class UdsToolViewModelTests
 
         // 刷新 CAN 状态以更新 IsCanConnected
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+
+        // P1-25：连接触发 OnCanConnectionChangedAsync（fire-and-forget）→ TryOpenUdsStackAsync
+        // → OpenAsync mock true → IsUdsStackOpen=true。等待该异步链完成，避免断言窗口竞态。
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在 2s 内完成协议栈打开（IsUdsStackOpen=true）");
 
         if (setupExecuteAsync)
         {
@@ -964,6 +974,18 @@ public class UdsToolViewModelTests
             .ReturnsAsync(true);
         _udsStackMock.Setup(s => s.SetS3Timeout(It.IsAny<TimeSpan>()));
         _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+    }
+
+    /// <summary>轮询等待条件成立（带超时），超时抛 TimeoutException——用于等待 fire-and-forget 异步链完成。</summary>
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, string failMessage)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException(failMessage);
+            await Task.Delay(20);
+        }
     }
 
     #region 成功场景
@@ -1343,10 +1365,18 @@ public class UdsToolViewModelTests
 
         // 模拟 CAN 已连接，确保返回值由"协议栈未开"条件而非"未连接"条件决定
         SetupCanConnectedMock();
+        // P1-25：栈打开状态由 OpenAsync 结果驱动——模拟打开失败 → IsUdsStackOpen=false
+        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+
+        // 等待连接流程完成（OpenAsync 失败 → IsUdsStackOpen=false）
+        await WaitUntilAsync(() => !vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "打开失败后 IsUdsStackOpen 应为 false");
 
         vm.BatchSendDidsCommand.CanExecute(null).Should().BeFalse();
     }
@@ -1417,7 +1447,11 @@ public class UdsToolViewModelTests
     public async Task SendUdsRequestCore_DidZero_AddsDidInvalidValidation()
     {
         var vm = await CreateViewModelAsync();
-        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+        // P1-25：SendUdsRequestCoreAsync 检查 IsUdsStackOpen——通过连接流程驱动栈打开
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
@@ -1434,7 +1468,11 @@ public class UdsToolViewModelTests
     public async Task SendUdsRequestCore_DidUnspecified_AddsDidNotSpecifiedValidation()
     {
         var vm = await CreateViewModelAsync();
-        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+        // P1-25：SendUdsRequestCoreAsync 检查 IsUdsStackOpen——通过连接流程驱动栈打开
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
@@ -1444,6 +1482,132 @@ public class UdsToolViewModelTests
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
             e.Status == UdsResponseStatus.Validation && e.RequestData == "01 22 AA AA AA AA AA AA").Which;
         entry.StatusDetail.Should().Be("DID标识符未指定");
+    }
+
+    #endregion
+
+    #region P1-25：命令使能状态 + 命令序列失败中止
+
+    /// <summary>通过反射调用 ExecuteCmdCommandAsync 并等待完成</summary>
+    private static async Task InvokeExecuteCmdAsync(UdsToolViewModel vm)
+    {
+        var method = VmType.GetMethod("ExecuteCmdCommandAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await ((Task)method.Invoke(vm, null)!).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    /// <summary>设置命令序列预设并重新填充下拉选项</summary>
+    private async Task SetupCmdPresetAsync(UdsToolViewModel vm, string presetRaw)
+    {
+        _configServiceMock.Setup(c => c.GetCmdPresets()).Returns(new List<string> { presetRaw });
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            var method = VmType.GetMethod("PopulateCmdCommandOptions",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            method.Invoke(vm, null);
+        });
+    }
+
+    [Fact]
+    public async Task SendUdsCommand_CanExecute_FollowsStackOpenState()
+    {
+        // 连接 + OpenAsync 成功 → IsUdsStackOpen=true → 命令可执行
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+
+        vm.SendUdsCommand.CanExecute(null).Should().BeTrue("栈打开后命令应可执行");
+
+        // 断开 → IsUdsStackOpen=false → 命令不可执行
+        await DispatcherHelper.InvokeAsync(() => vm.IsCanConnected = false);
+        await WaitUntilAsync(() => !vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "断开后 IsUdsStackOpen 应为 false");
+
+        vm.SendUdsCommand.CanExecute(null).Should().BeFalse("栈关闭后命令应禁用");
+    }
+
+    [Fact]
+    public async Task ExecuteCmdCommand_ChangeSessionFails_AbortsSequence_NoFurtherCommands()
+    {
+        // 序列：0x10 03（会话切换）→ 0x22 F190 → 0x22 F191
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+        await SetupCmdPresetAsync(vm, "$Cmd:1003,2201F190,2201F191,测试序列");
+
+        // 第一条（会话切换）失败
+        _udsStackMock.Setup(s => s.ChangeSessionAsync(It.IsAny<SessionType>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UdsServiceResult { Success = false, Sid = 0x10, ValidationError = "模拟会话切换失败" });
+        _udsStackMock.Setup(s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x22 });
+
+        await InvokeExecuteCmdAsync(vm);
+
+        // P1-25：单条失败即中止——后续 ExecuteRawAsync 不得被调用
+        _udsStackMock.Verify(
+            s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteCmdCommand_SecondCommandFails_AbortsSequence_ThirdNotExecuted()
+    {
+        // 序列：0x22 F190 → 0x22 F191（失败）→ 0x22 F192
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+        await SetupCmdPresetAsync(vm, "$Cmd:2201F190,2201F191,2201F192,测试序列");
+
+        int callCount = 0;
+        _udsStackMock.Setup(s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()))
+            .Returns((byte[] _, byte _, CancellationToken _) =>
+            {
+                callCount++;
+                return Task.FromResult(new UdsServiceResult
+                {
+                    Success = callCount < 2, // 第 2 条失败
+                    Sid = 0x22,
+                    ValidationError = callCount < 2 ? null : "模拟第 2 条失败"
+                });
+            });
+
+        await InvokeExecuteCmdAsync(vm);
+
+        // 第 1 条成功、第 2 条失败 → 第 3 条不得执行
+        callCount.Should().Be(2, "失败后不得继续执行第 3 条命令");
+    }
+
+    [Fact]
+    public async Task ExecuteCmdCommand_AllCommandsSucceed_ExecutesAll()
+    {
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+        await SetupCmdPresetAsync(vm, "$Cmd:1003,2201F190,测试序列");
+
+        _udsStackMock.Setup(s => s.ChangeSessionAsync(It.IsAny<SessionType>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x10 });
+        _udsStackMock.Setup(s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x22 });
+
+        await InvokeExecuteCmdAsync(vm);
+
+        _udsStackMock.Verify(
+            s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _udsStackMock.Verify(
+            s => s.ChangeSessionAsync(It.IsAny<SessionType>(), It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     #endregion

@@ -193,6 +193,44 @@ namespace ToolKitHMI.Tests.Services
                 result.ResponseData.Should().BeEmpty();
             }
 
+            // ═══════════════════════════════════════════════════════
+            //  P1-24：SuccessResult 防御性 hex 解析（不抛 FormatException）
+            // ═══════════════════════════════════════════════════════
+
+            [Fact]
+            public void SuccessResult_WithInvalidHexFragment_ReturnsEmpty_WithoutThrowing()
+            {
+                // 原 byte.Parse 遇非法片段抛 FormatException（潜伏崩溃点）；
+                // 修复后：含非法片段 → 空数组，绝不抛异常
+                var act = () => UdsServiceResult.SuccessResult(0x22, "OK", "62 ZZ 01");
+                act.Should().NotThrow();
+                var result = UdsServiceResult.SuccessResult(0x22, "OK", "62 ZZ 01");
+                result.ResponseData.Should().BeEmpty("含非法片段时返回空数组（防御性契约）");
+            }
+
+            [Fact]
+            public void SuccessResult_WithInvalidHexChars_ReturnsEmpty_WithoutThrowing()
+            {
+                var act = () => UdsServiceResult.SuccessResult(0x22, "OK", "0x62 0xF1");
+                act.Should().NotThrow("0x 前缀片段同样不得抛异常");
+                var result = UdsServiceResult.SuccessResult(0x22, "OK", "0x62 0xF1");
+                result.ResponseData.Should().BeEmpty();
+            }
+
+            [Fact]
+            public void SuccessResult_WithWhitespaceHex_ReturnsEmpty()
+            {
+                var result = UdsServiceResult.SuccessResult(0x22, "OK", "   ");
+                result.ResponseData.Should().BeEmpty();
+            }
+
+            [Fact]
+            public void SuccessResult_WithNullHex_ReturnsEmpty()
+            {
+                var result = UdsServiceResult.SuccessResult(0x22, "OK", null!);
+                result.ResponseData.Should().BeEmpty();
+            }
+
             [Fact]
             public void NrcError_SetsSuccessFalseAndNrcCode()
             {

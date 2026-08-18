@@ -1681,7 +1681,9 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// <summary>
         /// P0-5 修复：硬件资源清理迁入基类模板的 DisposeCore——调用时机保证已无在途原生调用
         /// （基类先关闭 NativeCallGuard 租约并等待归零），此处可直接执行断开/注销/卸载。
-        /// 注意：tsapp_disconnect 持 _chLock 的问题由 P1-14 单独修复。
+        /// P1-14 修复：锁内只做轻量状态清理（不调用外部/原生代码——AGENTS 3.2 禁止持锁调外部方法）；
+        /// 原生调用（tsapp_disconnect / 回调注销 / FiniLibrary）移到锁外——依赖上述
+        /// "无在途原生调用"不变量，锁外执行不可能与其他硬件操作并发，安全。
         /// </summary>
         protected override void DisposeCore()
         {
@@ -1689,16 +1691,17 @@ namespace ToolKitHMI.Services.Can.Hardware
             {
                 foreach (var c in _channels.Values) { c.IsReceiving = false; c.Cts?.Cancel(); c.Cts?.Dispose(); }
                 _channels.Clear();
-                try { OfficialTsMasterApi.tsapp_disconnect(); } catch { }
                 _isGloballyConnected = false;
-            }
-            // 注销回调然后置 null 允许 GC 回收
-            if (_callbackRegistered)
-            {
-                try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); } catch { }
                 _rxCallback = null;
                 _callbackRegistered = false;
             }
+
+            // ── 原生调用：锁外执行（P0-5 已保证无在途原生调用）──
+            try { OfficialTsMasterApi.tsapp_disconnect(); } catch { }
+
+            // 注销回调后允许 GC 回收（状态字段已在锁内清理）
+            try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); } catch { }
+
             FiniLibrary();
         }
     }
