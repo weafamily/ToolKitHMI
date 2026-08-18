@@ -293,27 +293,45 @@ namespace ToolKitHMI.Services.Uds.Adapter
             var data = new byte[message.DataLength];
             Array.Copy(message.Data, data, Math.Min(data.Length, message.DataLength));
 
-            // 遍历队列，跳过已取消的，找到第一个有效的
-            while (queue.TryDequeue(out var receiver))
+            // P1-11 ①：帧只投递给"到达时排队最前且仍有效"的等待者——
+            // 前端已过期（超时/取消）说明本帧是上一请求的迟到帧，必须丢弃，
+            // 不得级联投递给队列中下一个 receiver（防止跨请求响应污染）。
+            bool cleanedExpired = false;
+            while (queue.TryPeek(out var front) && (front.IsCancelled || front.Tcs.Task.IsCompleted))
             {
-                if (receiver.IsCancelled)
-                {
-                    receiver.Cts.Dispose();
-                    continue;
-                }
+                queue.TryDequeue(out _);
+                front.Cts.Dispose();
+                cleanedExpired = true;
+            }
 
-                if (receiver.Tcs.TrySetResult(data))
-                {
-                    receiver.Cts.Dispose();
-                    // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式
-                    int dumpLen = Math.Min(data.Length, 20);
-                    string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
-                    _log?.Debug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
+            if (cleanedExpired)
+            {
+                CleanupCancelledReceivers(queue);
+                _log?.Warn($"[Adapter] 丢弃迟到帧 CAN ID=0x{canId:X}（前端等待者已超时/取消，防跨请求污染）");
+                return;
+            }
 
-                    // M-24 修复：清理队列中残留的已取消 receiver，防止无界增长
+            // 前端有效 → 投递给第一个等待者（UDS 栈单请求串行，实际只有一个活跃 receiver）
+            if (queue.TryDequeue(out var receiver))
+            {
+                if (receiver.IsCancelled || receiver.Tcs.Task.IsCompleted || !receiver.Tcs.TrySetResult(data))
+                {
+                    // 投递瞬间过期：本帧为迟到帧，丢弃
+                    receiver.Cts.Dispose();
                     CleanupCancelledReceivers(queue);
+                    _log?.Warn($"[Adapter] 丢弃迟到帧 CAN ID=0x{canId:X}（投递时等待者已过期）");
                     return;
                 }
+
+                receiver.Cts.Dispose();
+                // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式
+                int dumpLen = Math.Min(data.Length, 20);
+                string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
+                _log?.Debug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
+
+                // M-24 修复：清理队列中残留的已取消 receiver，防止无界增长
+                CleanupCancelledReceivers(queue);
+                return;
             }
 			// M-24 修复：若队列中没有有效 receiver，也清理一次已取消的
             CleanupCancelledReceivers(queue);

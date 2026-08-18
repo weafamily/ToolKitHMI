@@ -50,7 +50,8 @@ namespace ToolKitHMI.Tests.Services
 
             // 放行响应：在途请求的句柄释放发生在锁已关闭之后
             //（旧实现：finally Release 抛 ObjectDisposedException；新实现：幂等返回结果）
-            _responseGate.SetResult(new byte[] { 0x62, 0xF1, 0x90, 0x01 });
+            // 合法 SF：pci=0x04（4 字节净荷），P1-11 ④ 后非 ISO-TP 原始字节响应会被拒绝
+            _responseGate.SetResult(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
 
             var result = await requestTask.WaitAsync(TimeSpan.FromSeconds(5));
             result.Should().NotBeNull();
@@ -83,8 +84,9 @@ namespace ToolKitHMI.Tests.Services
             (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new System.Collections.Generic.Queue<byte[]>();
-            responseQueue.Enqueue(new byte[] { 0x62, 0xF1, 0x90, 0x01 });
-            responseQueue.Enqueue(new byte[] { 0x62, 0xF1, 0x90, 0x02 });
+            // 合法 SF 响应（pci=0x04 + 4 字节净荷），P1-11 ④ 后非 ISO-TP 字节会被拒绝
+            responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+            responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x02 });
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 

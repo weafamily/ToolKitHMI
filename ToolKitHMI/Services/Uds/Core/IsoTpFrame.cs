@@ -167,6 +167,9 @@ namespace ToolKitHMI.Services.Uds.Core
                 if (pciType == (int)IsoTpPciType.FirstFrame)
                 {
                     // 检查是否为 CAN FD FF 转义格式
+                    // P1-11 ②：FD 路径保留 8 字节 escape 检测（DLC=8 的 FD 帧合法，
+                    // 经典 FF_DL=(pci低4位<<8)|raw[1] 解码为 0 时仅 escape 解释有意义）；
+                    // 经典路径的防护在 ParseFirstFrame（allowFdEscape=false）。
                     if (raw.Length >= 7 && (pci & 0x0F) == 0x00 && raw[1] == 0x00)
                     {
                         // CAN FD FF 转义: FF_DL 在 Byte #3-#6
@@ -183,7 +186,7 @@ namespace ToolKitHMI.Services.Uds.Core
                     if (classicFfTotalLen > 0 && classicFfTotalLen <= UdsTiming.MaxPduSize
                         && classicFfTotalLen > raw.Length - 2)
                     {
-                        return ParseFirstFrame(raw, pci);
+                        return ParseFirstFrame(raw, pci, allowFdEscape: true);
                     }
                 }
 
@@ -197,7 +200,7 @@ namespace ToolKitHMI.Services.Uds.Core
             // ── 标准 PCI 分派（FF/CF/FC）──
             return pciType switch
             {
-                (int)IsoTpPciType.FirstFrame => ParseFirstFrame(raw, pci),
+                (int)IsoTpPciType.FirstFrame => ParseFirstFrame(raw, pci, allowFdEscape: true),
                 (int)IsoTpPciType.ConsecutiveFrame => ParseConsecutiveFrame(raw, pci),
                 (int)IsoTpPciType.FlowControl => ParseFlowControl(raw, pci),
                 _ => new IsoTpFrame(IsoTpFrameKind.Unknown, pci, raw, rawLength: raw.Length)
@@ -224,7 +227,9 @@ namespace ToolKitHMI.Services.Uds.Core
             // ── 标准 PCI 分派 ──
             return pciType switch
             {
-                (int)IsoTpPciType.FirstFrame => ParseFirstFrame(raw, pci),
+                // P1-11 ②：经典路径永远不允许 FD escape（经典帧最长 8 字节，
+                // (pci低4位<<8)|raw[1] 可能解码出 0x000/0x100 等形态，但绝无 escape 语义）
+                (int)IsoTpPciType.FirstFrame => ParseFirstFrame(raw, pci, allowFdEscape: false),
                 (int)IsoTpPciType.ConsecutiveFrame => ParseConsecutiveFrame(raw, pci),
                 (int)IsoTpPciType.FlowControl => ParseFlowControl(raw, pci),
                 _ => new IsoTpFrame(IsoTpFrameKind.Unknown, pci, raw, rawLength: raw.Length)
@@ -246,13 +251,17 @@ namespace ToolKitHMI.Services.Uds.Core
             return new IsoTpFrame(IsoTpFrameKind.Unknown, pci, raw, rawLength: raw.Length);
         }
 
-        private static IsoTpFrame ParseFirstFrame(byte[] raw, byte pci)
+        private static IsoTpFrame ParseFirstFrame(byte[] raw, byte pci, bool allowFdEscape)
         {
             // 检查是否为 CAN FD FF 转义格式
             // 当 FF_DL > 4095 时，Byte #1低4位=0且Byte #2=0作为转义标志
             // 真正的 FF_DL 放到 Byte #3 至 Byte #6 共4个字节中（大端序）
             // 标准: ISO 15765-2:2016
-            if (raw.Length >= 7 && (pci & 0x0F) == 0x00 && raw[1] == 0x00)
+            // P1-11 ②：escape 分支仅允许在 CAN FD 路径（allowFdEscape=true）命中——
+            // 经典 CAN 路径（useCanFd=false）的 8 字节 FF 即使 pci 低 4 位=0 且 raw[1]=0
+            // 也绝不进入 escape 分支，否则会把 raw[2..5] 拼成 4 字节大端长度，
+            // 产生远超 MaxPduSize 的异常长度 → "多帧响应长度异常"。
+            if (allowFdEscape && raw.Length >= 7 && (pci & 0x0F) == 0x00 && raw[1] == 0x00)
             {
                 int totalLen = (raw[2] << 24) | (raw[3] << 16) | (raw[4] << 8) | raw[5];
                 // CAN FD FF转义: 数据从 byte6 开始

@@ -104,6 +104,20 @@ namespace ToolKitHMI.Tests.Services
             capture.IsCanFd.Should().BeFalse("FC 帧不能带 CAN FD 标志");
         }
 
+        [Fact]
+        public async Task ProcessResponseAsync_UnexpectedFrame_ThrowsTransportException()
+        {
+            // P1-11 ④：孤立 CF 帧（无前置 FF）属于非预期帧——
+            // 旧实现把原始帧当响应返回（假响应）；新实现抛传输异常由重试逻辑处理
+            var config = new UdsConnectionConfig { FdFrame = false, FdBrs = false };
+            var adapterMock = new Mock<ICanControllerAdapter>(MockBehavior.Loose);
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            var act = () => sm.ProcessResponseAsync(
+                BuildClassicConsecutiveFrameRaw(seqNum: 1), timeoutMs: 100, ct: CancellationToken.None);
+            await act.Should().ThrowAsync<UdsTransportException>();
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  辅助方法
         // ═══════════════════════════════════════════════════════════

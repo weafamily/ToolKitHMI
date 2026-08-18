@@ -483,6 +483,52 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
+        public void ParseFirstFrame_ClassicCanFfWithZeroLowByte_NotMisclassifiedAsFdEscape()
+        {
+            // P1-11 ②：经典 CAN 8 字节帧、pci 低 4 位=0 且 raw[1]=0（FF_DL 解码为 0x000 的
+            // 退化形态，真实报文中可能是数据区恰好为 0 的异常帧）。
+            // 旧实现命中 FD escape 判定（raw.Length >= 7 && (pci & 0x0F) == 0 && raw[1] == 0）
+            // → 把 raw[2..5] 拼成 4 字节大端长度（0x62F19001，远超 MaxPduSize）→ 多帧长度异常；
+            // 修复后 raw.Length <= 8 永远走经典 FF 分支 → TotalLen=0x000，绝不产生超大长度。
+            var raw = new byte[] { 0x10, 0x00, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
+            frame.TotalLen.Should().Be(0, "经典 FF_DL = (pci低4位 << 8) | raw[1] = 0x000（未进入 FD escape 分支）");
+            frame.Data.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void ParseFirstFrame_ClassicCanFf_TotalLen0x100_ZeroLowByte_LengthCorrect()
+        {
+            // P1-11 ② 补证：真实的 256 字节经典 FF（FF_DL=0x100 → pci 低 4 位=1 → pci=0x11, raw[1]=0x00）。
+            // 旧 escape 判定 (pci & 0x0F) == 0 在此处为 false，本就不该被劫持；
+            // 本用例锁定经典分支的长度/数据提取语义不被未来改动破坏。
+            var raw = new byte[] { 0x11, 0x00, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
+            frame.TotalLen.Should().Be(0x100, "经典 FF_DL = (pci低4位 << 8) | raw[1] = 0x100");
+            frame.Data.Should().Equal(new byte[] { 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 });
+        }
+
+        [Fact]
+        public void ParseFirstFrame_CanFdEscape_StillDetected()
+        {
+            // P1-11 ② 回归：CAN FD FF escape（raw.Length > 8）仍被正确识别
+            var raw = new byte[16];
+            raw[0] = 0x10; raw[1] = 0x00;                    // PCI 转义标志
+            raw[2] = 0x00; raw[3] = 0x00; raw[4] = 0x00; raw[5] = 0x10; // totalLen=16
+            for (int i = 6; i < 16; i++) raw[i] = (byte)i;   // 10 字节数据
+
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
+            frame.TotalLen.Should().Be(16);
+            frame.Data.Length.Should().Be(10);
+        }
+
+        [Fact]
         public void CalcEffectiveLength_EmptyInput_ReturnsZero()
         {
             int len = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, Array.Empty<byte>());

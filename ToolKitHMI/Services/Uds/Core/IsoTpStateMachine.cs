@@ -336,10 +336,11 @@ namespace ToolKitHMI.Services.Uds.Core
                 throw new UdsTransportException($"FC 后收到非预期帧: {nextFrame.Kind}");
             }
 
-            // 非预期帧
+            // P1-11 ④：非预期帧抛传输异常（由传输层重试逻辑处理），
+            // 不得把原始帧当最终响应返回——避免总线杂帧/孤立 CF 被解析为假响应
             _log?.Warn($"[STM] 非预期帧: {frame.Kind} pci=0x{frame.Pci:X2}");
             Transition(IsoTpState.Idle);
-            return rawFrame;
+            throw new UdsTransportException($"收到非预期帧: {frame.Kind} pci=0x{frame.Pci:X2}");
         }
 
         // ── 接收: 多帧 (FF → SendFC → RecvCF) ──

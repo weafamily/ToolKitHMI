@@ -177,6 +177,10 @@ namespace ToolKitHMI.Services.Uds.Core
         {
             ThrowIfNotOpen();
 
+            // P1-11 ③：等待下一响应前同时清理帧缓存（与 SendAndWaitAsync 发请求前一致）——
+            // 上次中断的多帧残留 CF 不得污染 0x78 等待的最终响应
+            _adapter.ClearFrameBuffer(_rxId);
+
             var lastException = (Exception?)null;
             for (int retry = 0; retry <= UdsTiming.MaxRetries; retry++)
             {

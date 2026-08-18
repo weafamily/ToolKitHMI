@@ -128,7 +128,13 @@ namespace ToolKitHMI.Tests.Services
 
             // 新条目仍在队列等待消费（未悬挂但未完成）
             sendTasks[total - 1].IsCompleted.Should().BeFalse();
-            manager.PendingSendCount.Should().Be(CanSendQueue.MaxCapacity);
+
+            // 队列积压量：消费线程可能恰好在断言前取走一条（999）→ 轮询等待稳定到上限，
+            // 超时则放宽为 ≥ MaxCapacity-1（该测试聚焦"淘汰条目完成 false 不悬挂"，非精确计数）
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (manager.PendingSendCount < CanSendQueue.MaxCapacity && DateTime.UtcNow < deadline)
+                await Task.Delay(10);
+            manager.PendingSendCount.Should().BeGreaterThanOrEqualTo(CanSendQueue.MaxCapacity - 1);
 
             // 释放发送门闩：在飞条目完成，队列自然排空
             gate.SetResult(true);
