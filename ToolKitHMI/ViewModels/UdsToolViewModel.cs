@@ -125,7 +125,7 @@ namespace ToolKitHMI.ViewModels
                 .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedService);
             LoadConfigCommand = new DelegateCommand(async () => await LoadConfigurationAsync(), () => _configService != null);
-            SaveConfigCommand = new DelegateCommand(async () => await SaveConfigurationAsync());
+            ExportTemplateCommand = new DelegateCommand(async () => await ExportTemplateAsync());
             ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
             BatchSendDidsCommand = new DelegateCommand(
@@ -174,7 +174,7 @@ namespace ToolKitHMI.ViewModels
         private void OnDiagnosticEvent(object? sender, UdsLogEntry entry)
         {
             UiDispatcher.TryBeginInvoke(() =>
-                DiagnosticLog.Add(entry));
+                AddDiagnosticLog(entry));
         }
 
         private void OnSessionChanged(object? sender, UdsSessionInfo info)
@@ -192,7 +192,7 @@ namespace ToolKitHMI.ViewModels
                 LogError($"[UDS Stack Error] {error.Message}");
 
             UiDispatcher.TryBeginInvoke(() =>
-                DiagnosticLog.Add(new UdsLogEntry
+                AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = error.Timestamp.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
@@ -845,7 +845,26 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        public ObservableCollection<UdsLogEntry> DiagnosticLog { get; } = new();
+        // P1-4：诊断日志有界化——BatchObservableCollection（批量通知 + 跨线程安全调度）
+        // + 上限裁剪（RemoveRangeBatch 批量移除头部，仅一次 Reset 通知，避免通知风暴）
+        public const int MaxDiagnosticLogEntries = 2000;
+
+        public BatchObservableCollection<UdsLogEntry> DiagnosticLog { get; } = new();
+
+        /// <summary>
+        /// P1-4：诊断日志统一添加入口——超上限时批量裁剪最旧条目（内存有界）。
+        /// 线程安全：BatchObservableCollection 的修改操作自动调度到 UI 线程。
+        /// </summary>
+        private void AddDiagnosticLog(UdsLogEntry entry)
+        {
+            if (entry == null) return;
+            DiagnosticLog.Add(entry);
+            int overflow = DiagnosticLog.Count - MaxDiagnosticLogEntries;
+            if (overflow > 0)
+            {
+                DiagnosticLog.RemoveRangeBatch(overflow);
+            }
+        }
 
         /// <summary>右侧详细信息面板是否可见（默认隐藏，右键菜单切换）</summary>
         private bool _isDetailPanelVisible;
@@ -1147,7 +1166,10 @@ namespace ToolKitHMI.ViewModels
 
         public ICommand SendUdsCommand { get; private set; } = default!;
         public ICommand LoadConfigCommand { get; private set; } = default!;
-        public ICommand SaveConfigCommand { get; private set; } = default!;
+
+        /// <summary>P1-5：导出标准配置模板（原"保存配置"——语义更名，避免误导为保存当前配置）</summary>
+        public ICommand ExportTemplateCommand { get; private set; } = default!;
+
         public ICommand ClearLogCommand { get; private set; } = default!;
         public ICommand CommitCustomDidCommand { get; private set; } = default!;
         public ICommand BatchSendDidsCommand { get; private set; } = default!;
@@ -1620,6 +1642,10 @@ namespace ToolKitHMI.ViewModels
         /// 修复 P0：完整传递诊断请求参数（DID、数据负载、功能寻址）。
         /// </summary>
         private readonly SemaphoreSlim _sendLock = new(1, 1);
+
+        // P1-5：配置文件操作互斥锁——Load 与模板导出串行化，防止交错写回/读取
+        private readonly SemaphoreSlim _configLock = new(1, 1);
+
         private CancellationTokenSource? _batchCts;
 
         // P1-2 修复：页面级请求取消令牌——页面生命周期（导航/销毁/CAN 断开）即取消作用域，
@@ -1663,7 +1689,7 @@ namespace ToolKitHMI.ViewModels
             catch (Exception ex)
             {
                 LogError(ex, "[UDS] 发送诊断请求异常");
-                DiagnosticLog.Add(new UdsLogEntry
+                AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
@@ -1695,7 +1721,7 @@ namespace ToolKitHMI.ViewModels
             if (!IsUdsStackOpen)
             {
                 LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
-                DiagnosticLog.Add(new UdsLogEntry
+                AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
@@ -1719,7 +1745,7 @@ namespace ToolKitHMI.ViewModels
                 if (!didValue.HasValue)
                 {
                     LogWarn($"[UDS] 0x{svc.Sid:X2} 需要 DataIdentifier，但未选择 DID 预设且未自定义输入有效 DID，请求已取消");
-                    DiagnosticLog.Add(new UdsLogEntry
+                    AddDiagnosticLog(new UdsLogEntry
                     {
                         Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                         Direction = "ERR",
@@ -1736,7 +1762,7 @@ namespace ToolKitHMI.ViewModels
                 if (didValue.Value == 0)
                 {
                     LogWarn($"[UDS] 0x{svc.Sid:X2} 的 DID=0x0000 无效，请求已取消");
-                    DiagnosticLog.Add(new UdsLogEntry
+                    AddDiagnosticLog(new UdsLogEntry
                     {
                         Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                         Direction = "ERR",
@@ -1898,7 +1924,7 @@ namespace ToolKitHMI.ViewModels
                     {
                         var reason = result?.ErrorMessage ?? "无返回结果";
                         LogWarn($"[UDS] 命令序列第 {cmdIndex}/{preset.Commands.Count} 条失败（{reason}），序列中止");
-                        DiagnosticLog.Add(new UdsLogEntry
+                        AddDiagnosticLog(new UdsLogEntry
                         {
                             Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                             Direction = "ERR",
@@ -1930,7 +1956,7 @@ namespace ToolKitHMI.ViewModels
             catch (Exception ex)
             {
                 LogError(ex, "[UDS] 执行命令序列异常");
-                DiagnosticLog.Add(new UdsLogEntry
+                AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                     Direction = "ERR",
@@ -2232,17 +2258,20 @@ namespace ToolKitHMI.ViewModels
 
             var filePath = dlg.FileName;
 
-            // 先尝试加载 JSON 文件，成功后再设置批量更新标志并恢复 UI
-            // （避免加载失败后 finally 执行无意义的 UpdateStackAddressesIfOpen）
-            if (!await _configService.LoadConfigAsync(filePath))
-            {
-                LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误或文件不存在）— 文件={filePath}");
-                return;
-            }
-
-            _isBatchUpdatingCanIds = true;
+            // P1-5：配置文件操作串行化（与模板导出互斥，防止交错读写）
+            await _configLock.WaitAsync();
             try
             {
+                // 先尝试加载 JSON 文件，成功后再设置批量更新标志并恢复 UI
+                // （避免加载失败后 finally 执行无意义的 UpdateStackAddressesIfOpen）
+                if (!await _configService.LoadConfigAsync(filePath))
+                {
+                    LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误或文件不存在）— 文件={filePath}");
+                    return;
+                }
+
+                _isBatchUpdatingCanIds = true;
+
                 // ① 恢复 CAN ID（批量：setter 更新 UI 但跳过 UpdateStackAddressesIfOpen）
                 // 非法 CAN ID 不加载到 UI，保留当前值并告警
                 var conn = _configService.CurrentConfig.Connection;
@@ -2295,6 +2324,8 @@ namespace ToolKitHMI.ViewModels
                 _isBatchUpdatingCanIds = false;
                 // 批量结束后一次性热更新协议栈 CAN ID
                 UpdateStackAddressesIfOpen();
+                // P1-5：释放配置文件互斥锁（含异常路径）
+                _configLock.Release();
             }
         }
 
@@ -2444,15 +2475,20 @@ namespace ToolKitHMI.ViewModels
         /// 不合并当前 UI 的修改（用于导出标准模板，而非保存用户当前状态）。
         /// 默认文件名格式：Uds_Config_Template.json
         /// </summary>
-        private async Task SaveConfigurationAsync()
+        /// <summary>
+        /// P1-5：导出标准配置模板（原"保存配置"——语义更名）。
+        /// 导出是只读操作：模板由服务层构建并写入用户选择的文件，<b>不影响当前内存配置</b>
+        /// （已加载/编辑的配置不会被覆盖）；与加载互斥（_configLock 串行化）。
+        /// </summary>
+        private async Task ExportTemplateAsync()
         {
-            // 弹出保存对话框
-            var defaultFileName = $"Uds_Config_Template.json";
+            // 弹出导出对话框
+            const string defaultFileName = "Uds_Config_Template.json";
 
             var dlg = new SaveFileDialog
             {
                 Filter = "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
-                Title = "保存 UDS 配置文件",
+                Title = "导出 UDS 配置模板",
                 FileName = defaultFileName,
                 InitialDirectory = System.IO.Path.GetDirectoryName(_configService.ConfigFilePath) ?? string.Empty
             };
@@ -2460,15 +2496,31 @@ namespace ToolKitHMI.ViewModels
             if (dlg.ShowDialog() != true)
                 return;  // 用户取消
 
-            // 无条件应用默认模板（导出标准模板）
-            _configService.ApplyDefaultTemplate();
-
             var filePath = dlg.FileName;
-            var success = await _configService.SaveConfigAsync(filePath);
-            if (success)
-                LogInfo($"[UDS] 配置保存成功 — 文件={filePath} 算法={SelectedSecurityAlgorithm}");
-            else
-                LogWarn($"[UDS] 配置保存失败 — 文件={filePath}");
+            await ExportTemplateCoreAsync(filePath);
+        }
+
+        /// <summary>
+        /// P1-5：导出模板核心逻辑（无对话框，可单测）。
+        /// 持 _configLock 与加载互斥；调用服务层 ExportTemplateAsync（不触碰内存配置）。
+        /// </summary>
+        /// <returns>导出成功返回 true；失败返回 false</returns>
+        private async Task<bool> ExportTemplateCoreAsync(string filePath)
+        {
+            await _configLock.WaitAsync();
+            try
+            {
+                var success = await _configService.ExportTemplateAsync(filePath);
+                if (success)
+                    LogInfo($"[UDS] 配置模板导出成功 — 文件={filePath}");
+                else
+                    LogWarn($"[UDS] 配置模板导出失败 — 文件={filePath}");
+                return success;
+            }
+            finally
+            {
+                _configLock.Release();
+            }
         }
 
         #endregion

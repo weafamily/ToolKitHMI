@@ -1612,5 +1612,135 @@ public class UdsToolViewModelTests
 
     #endregion
 
+    #region P1-4：DiagnosticLog 有界化
+
+    /// <summary>通过反射调用 AddDiagnosticLog（统一添加入口）</summary>
+    private static void InvokeAddDiagnosticLog(UdsToolViewModel vm, UdsLogEntry entry)
+    {
+        var method = VmType.GetMethod("AddDiagnosticLog",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        method.Invoke(vm, [entry]);
+    }
+
+    [Fact]
+    public async Task DiagnosticLog_ExceedsMaxEntries_TrimsOldestEntries()
+    {
+        var vm = await CreateViewModelAsync();
+
+        // 超过上限的日志量（2100 > 2000）——长时间诊断模拟。
+        // 注意：整个循环放在单个 Dispatcher operation 内执行——BatchObservableCollection
+        // 的跨线程调度（Dispatcher.Invoke）在 Dispatcher 队列回调的 re-entrant 上下文中
+        // 会触发嵌套消息泵，逐条 InvokeAsync 会导致嵌套爆炸（Stack overflow）。
+        const int total = UdsToolViewModel.MaxDiagnosticLogEntries + 100;
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            for (int i = 0; i < total; i++)
+            {
+                InvokeAddDiagnosticLog(vm, new UdsLogEntry
+                {
+                    Timestamp = $"00:00:{i % 60:00}.000",
+                    Direction = "TX",
+                    Service = "0x22",
+                    RequestData = "",
+                    StatusDetail = $"entry-{i}",
+                    Status = UdsResponseStatus.Positive,
+                    IsPositive = true
+                });
+            }
+        });
+
+        vm.DiagnosticLog.Count.Should().Be(UdsToolViewModel.MaxDiagnosticLogEntries,
+            "超上限后应裁剪最旧条目，集合保持有界");
+        // 保留的是最新条目（最旧的 entry-0 已被裁掉）
+        vm.DiagnosticLog[0].StatusDetail.Should().Be($"entry-{total - UdsToolViewModel.MaxDiagnosticLogEntries}");
+    }
+
+    [Fact]
+    public async Task DiagnosticLog_BelowMaxEntries_KeepsAll()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                InvokeAddDiagnosticLog(vm, new UdsLogEntry
+                {
+                    Timestamp = "00:00:00.000",
+                    Direction = "TX",
+                    Service = "0x22",
+                    RequestData = "",
+                    StatusDetail = $"entry-{i}",
+                    Status = UdsResponseStatus.Positive,
+                    IsPositive = true
+                });
+            }
+        });
+
+        vm.DiagnosticLog.Count.Should().Be(100, "未超上限时不应裁剪");
+    }
+
+    #endregion
+
+    #region P1-5：导出模板（语义更名 + 内存零影响 + Load/Export 串行化）
+
+    /// <summary>通过反射调用 ExportTemplateCoreAsync（返回 Task&lt;bool&gt;，调用方决定等待时机）</summary>
+    private static Task<bool> InvokeExportTemplateCoreAsync(UdsToolViewModel vm, string filePath)
+    {
+        var method = VmType.GetMethod("ExportTemplateCoreAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        return (Task<bool>)method.Invoke(vm, [filePath])!;
+    }
+
+    [Fact]
+    public async Task ExportTemplateCore_DelegatesToService_WithGivenPath()
+    {
+        var vm = await CreateViewModelAsync();
+
+        string? capturedPath = null;
+        _configServiceMock.Setup(s => s.ExportTemplateAsync(It.IsAny<string>()))
+            .Returns((string p) => { capturedPath = p; return Task.FromResult(true); });
+
+        var success = await InvokeExportTemplateCoreAsync(vm, @"C:\temp\Uds_Config_Template.json");
+
+        success.Should().BeTrue();
+        capturedPath.Should().Be(@"C:\temp\Uds_Config_Template.json");
+    }
+
+    [Fact]
+    public async Task ExportTemplateCore_ServiceFailure_ReturnsFalse()
+    {
+        var vm = await CreateViewModelAsync();
+        _configServiceMock.Setup(s => s.ExportTemplateAsync(It.IsAny<string>()))
+            .ReturnsAsync(false);
+
+        var success = await InvokeExportTemplateCoreAsync(vm, @"C:\temp\t.json");
+
+        success.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ExportTemplateCore_WaitsForConfigLock_SerializedWithLoad()
+    {
+        var vm = await CreateViewModelAsync();
+        _configServiceMock.Setup(s => s.ExportTemplateAsync(It.IsAny<string>()))
+            .ReturnsAsync(true);
+
+        // 模拟 Load 正在持有 _configLock（配置文件操作互斥）
+        var lockField = VmType.GetField("_configLock",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var configLock = (SemaphoreSlim)lockField.GetValue(vm)!;
+        await configLock.WaitAsync();
+
+        var exportTask = InvokeExportTemplateCoreAsync(vm, @"C:\temp\t.json");
+        await Task.Delay(150);
+        exportTask.IsCompleted.Should().BeFalse("持锁期间导出必须等待（Load 与 Export 串行化）");
+
+        configLock.Release();
+        (await exportTask.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue("释放锁后导出应完成");
+    }
+
+    #endregion
+
     #endregion
 }

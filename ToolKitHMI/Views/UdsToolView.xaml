@@ -218,7 +218,7 @@
             </Style.Triggers>
         </Style>
 
-        <!-- ========== 保存配置按钮（青色 Teal 系，与批量执行绿色区分） ========== -->
+        <!-- ========== 导出模板按钮（青色 Teal 系，与批量执行绿色区分） ========== -->
         <Style x:Key="UdsSaveConfigButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
             <Setter Property="Background" Value="#E0F2F1" />
             <Setter Property="Foreground" Value="#00796B" />
@@ -683,8 +683,8 @@
                                     Style="{StaticResource UdsClearLogButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Margin="4,0,0,0" />
-                            <Button Grid.Row="1" Grid.Column="0" Content="保存配置"
-                                    Command="{Binding SaveConfigCommand}"
+                            <Button Grid.Row="1" Grid.Column="0" Content="模板导出"
+                                    Command="{Binding ExportTemplateCommand}"
                                     Style="{StaticResource UdsSaveConfigButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Margin="0,4,0,0" />
@@ -693,7 +693,7 @@
                                     Style="{StaticResource UdsSendDiagnosticButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Margin="4,4,0,0" />
-                            <!-- 批量执行/停止按钮（列0，对齐加载配置/保存配置） -->
+                            <!-- 批量执行/停止按钮（列0，对齐加载配置/导出模板） -->
                             <Button Grid.Row="2" Grid.Column="0"
                                     Command="{Binding BatchSendDidsCommand}"
                                     HorizontalAlignment="Stretch"

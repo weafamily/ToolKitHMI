@@ -37,9 +37,6 @@ namespace ToolKitHMI.Services.Uds
             remove { lock (_eventLock) _configChangedHandlers -= value; }
         }
 
-        /// <summary>用默认模板替换当前配置（保留所有 DID 预设和完整服务列表）。</summary>
-        public void ApplyDefaultTemplate() => _config = BuildTemplateConfig();
-
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             WriteIndented = true,
@@ -110,6 +107,35 @@ namespace ToolKitHMI.Services.Uds
             catch (Exception ex)
             {
                 _log?.Error(ex, $"[UDS Config] 保存配置失败: {filePath ?? _configFilePath}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// P1-5：导出标准模板到指定文件（只读操作）。
+        /// 构建默认模板 → 序列化 → 写文件；<b>不修改当前内存配置</b>（_config 保持不变），
+        /// 导出后已加载的用户配置不受影响。
+        /// </summary>
+        public async Task<bool> ExportTemplateAsync(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(filePath))
+                    return false;
+
+                var dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                // 每次导出新建模板实例（LastModified 带当前时间戳），不触碰 _config
+                var template = BuildTemplateConfig();
+                var json = JsonSerializer.Serialize(template, _jsonOptions);
+                await File.WriteAllTextAsync(filePath, json, Encoding.UTF8);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log?.Error(ex, $"[UDS Config] 导出配置模板失败: {filePath}");
                 return false;
             }
         }
