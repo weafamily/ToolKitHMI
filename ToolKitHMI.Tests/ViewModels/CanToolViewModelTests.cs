@@ -338,6 +338,82 @@ public class CanToolViewModelTests
 
     #endregion
 
+    #region 消息合并线程归属（P1-3 回归）
+
+    [Fact]
+    public async Task FlushMessages_MergesDuplicates_AccumulatesCount_OnUiThread()
+    {
+        var vm = await CreateViewModelAsync();
+        var enqueue = typeof(CanToolViewModel).GetMethod("EnqueueMessage",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var flush = typeof(CanToolViewModel).GetMethod("FlushMessages",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            enqueue.Invoke(vm, new object[] { MakeModel("1|0x100|Tx") });
+            enqueue.Invoke(vm, new object[] { MakeModel("1|0x100|Tx") });   // 同 MergeKey → 合并计数
+            enqueue.Invoke(vm, new object[] { MakeModel("2|0x200|Tx") });   // 不同 MergeKey → 新增
+            flush.Invoke(vm, null);
+        });
+
+        // 等待后台合并决策 + UI 续体完成
+        await Task.Delay(300);
+
+        vm.Messages.Should().HaveCount(2, "两个不同 MergeKey 的消息应各保留一条");
+        var merged = vm.Messages.First(m => m.MergeKey == "1|0x100|Tx");
+        merged.Count.Should().Be(2, "同 MergeKey 的报文应合并并累加计数");
+        vm.Messages.First(m => m.MergeKey == "2|0x200|Tx").Count.Should().Be(1);
+    }
+
+    private static CanMessageModel MakeModel(string mergeKey) => new()
+    {
+        MergeKey = mergeKey,
+        Identifier = "0x100",
+        Count = 0,
+        RawData = "01 02",
+        Timestamp = "00:00:00.000",
+        FrameTypeDisplay = "STD",
+        BrsDisplay = "",
+    };
+
+    #endregion
+
+    #region 通道故障（P1-1 回归）
+
+    [Fact]
+    public async Task ChannelFaulted_StopsRateCounterTimer()
+    {
+        var vm = await CreateViewModelAsync();
+
+        // 反射启动速率计时器 + 注册内部观察者（模拟总线开启后的状态）
+        var startMethod = typeof(CanToolViewModel).GetMethod("StartRateCounter",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        startMethod.Invoke(vm, null);
+        var attachMethod = typeof(CanToolViewModel).GetMethod("AttachMessageObserver",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        attachMethod.Invoke(vm, null);
+
+        var timerField = typeof(CanToolViewModel).GetField("_rateTimer",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        timerField.GetValue(vm).Should().NotBeNull("总线开启后速率计时器应运行");
+
+        // 取内部匿名观察者并触发 Faulted 通道状态回调（经 Dispatcher 封送）
+        var observerField = typeof(CanToolViewModel).GetField("_observer",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var observer = (ICanMessageObserver)observerField.GetValue(vm)!;
+        await DispatcherHelper.InvokeAsync(() =>
+            observer.OnChannelStatusChanged(this,
+                new ChannelStatusInfo(0, ChannelConnectionState.Faulted, "模拟总线故障")));
+        await Task.Delay(100);
+
+        // P1-1：Faulted 分支必须停止速率计时器（与正常断开路径对称，防泄漏）
+        timerField.GetValue(vm).Should().BeNull("通道故障后速率计时器必须停止（P1-1）");
+        vm.MessageRate.Should().Be(0);
+    }
+
+    #endregion
+
     #region 周期发送（P0-2 回归）
 
     [Fact]

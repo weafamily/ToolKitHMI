@@ -928,11 +928,14 @@ namespace ToolKitHMI.ViewModels
             }
 
             // 2. 合并去重在后台线程执行，UI 线程不阻塞
+            // P1-3 修复：后台线程只做"只读合并决策"，模型属性写入归属 UI 线程——
+            // 消除非 UI 线程 PropertyChanged 与 DateTime 撕裂读（与 CleanupStaleMessages 并发）
             Task.Run(() =>
             {
                 try
                 {
                     var toAdd = new List<CanMessageModel>();
+                    var updates = new List<(CanMessageModel Existing, CanMessageModel Source)>();
 
                     foreach (var model in batch)
                     {
@@ -940,17 +943,12 @@ namespace ToolKitHMI.ViewModels
                         {
                             if (_mergeDict.TryGetValue(model.MergeKey, out var existing))
                             {
-                                existing.Count++;
-                                existing.RawData = model.RawData;
-                                existing.Timestamp = model.Timestamp;
-                                existing.Length = model.Length;
-                                existing.FrameTypeDisplay = model.FrameTypeDisplay;
-                                existing.FrameType = model.FrameType;
-                                existing.BrsDisplay = model.BrsDisplay;
-                                existing.LastUpdated = DateTime.Now;
+                                // 只收集"待更新"对（现有模型已在 UI 集合中，写入必须由 UI 线程执行）
+                                updates.Add((existing, model));
                             }
                             else
                             {
+                                // 新模型尚未进入 UI 集合（未绑定），后台初始化安全
                                 model.Count = 1;
                                 model.LastUpdated = DateTime.Now;
                                 _mergeDict[model.MergeKey] = model;
@@ -959,12 +957,25 @@ namespace ToolKitHMI.ViewModels
                         }
                     }
 
-                    // 3. 仅最后的 AddRange 操作调度到 UI 线程（低优先级）
-                    if (toAdd.Count > 0)
+                    // 3. 属性写入 + 集合变更统一调度到 UI 线程（低优先级）
+                    UiDispatcher.TryBeginInvoke(() =>
                     {
-                        UiDispatcher.TryBeginInvoke(() =>
+                        // P1-3：已展示模型的属性更新在 UI 线程执行（属性变更通知归属 UI 线程）
+                        foreach (var (existing, src) in updates)
                         {
-                            // 批量添加，仅触发一次 CollectionChanged 通知
+                            existing.Count++;
+                            existing.RawData = src.RawData;
+                            existing.Timestamp = src.Timestamp;
+                            existing.Length = src.Length;
+                            existing.FrameTypeDisplay = src.FrameTypeDisplay;
+                            existing.FrameType = src.FrameType;
+                            existing.BrsDisplay = src.BrsDisplay;
+                            existing.LastUpdated = DateTime.Now;
+                        }
+
+                        // 批量添加，仅触发一次 CollectionChanged 通知
+                        if (toAdd.Count > 0)
+                        {
                             Messages.AddRange(toAdd);
 
                             // C-11 修复：批量移除超限消息，仅触发一次 Reset 通知
@@ -988,8 +999,8 @@ namespace ToolKitHMI.ViewModels
                             {
                                 FilterCount = Messages.Count;
                             }
-                        }, DispatcherPriority.Background);
-                    }
+                        }
+                    }, DispatcherPriority.Background);
                 }
                 finally
                 {
@@ -1009,6 +1020,10 @@ namespace ToolKitHMI.ViewModels
                     LogError($"[CAN] 通道故障: {status.ErrorMessage}");
                     IsBusOn = false;
                     DetachMessageObserver();
+                    // P1-1 修复：Faulted 分支补齐速率计时器清理（与正常断开路径对称——
+                    // 总线关闭清理三件套：IsBusOn=false + DetachObserver + StopRateCounter），
+                    // 否则 _rateTimer 持续运行泄漏（KeepAlive 页面常驻）。
+                    StopRateCounter();
 
                     // C-12 修复：Faulted 时主动断开硬件通道，停止底层接收循环，
                     // 避免错误帧持续涌入内部队列导致无法恢复。
