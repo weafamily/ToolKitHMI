@@ -265,6 +265,8 @@ namespace ToolKitHMI.ViewModels
                 }
                 else
                 {
+                    // P1-2：CAN 断开即取消在途请求（重建令牌，重连后可继续使用）
+                    CancelAndResetRequestToken();
                     CancelBatchIfRunning(); // CAN 断开时取消批量任务
                     if (_udsStack.IsOpen)
                     {
@@ -1587,7 +1589,24 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private readonly SemaphoreSlim _sendLock = new(1, 1);
         private CancellationTokenSource? _batchCts;
-        
+
+        // P1-2 修复：页面级请求取消令牌——页面生命周期（导航/销毁/CAN 断开）即取消作用域，
+        // 所有 UDS 请求链路显式传递，使在途请求可被真正中断。
+        private CancellationTokenSource _requestCts = new();
+
+        /// <summary>页面级请求取消令牌（取消点：导航离开 / 销毁 / CAN 断开）。</summary>
+        private CancellationToken RequestToken => _requestCts.Token;
+
+        /// <summary>
+        /// P1-2：取消页面级在途请求并重建令牌（导航离开 / 销毁 / CAN 断开时调用）。
+        /// 重建是必须的——Cancel 后旧令牌永久失效，后续请求需要新令牌。
+        /// </summary>
+        private void CancelAndResetRequestToken()
+        {
+            try { _requestCts.Cancel(); } catch { }
+            _requestCts.Dispose();
+            _requestCts = new CancellationTokenSource();
+        }
         private async Task SendUdsRequestAsync()
         {
             if (!await _sendLock.WaitAsync(0)) { return; } // 非阻塞异步等待
@@ -1603,6 +1622,11 @@ namespace ToolKitHMI.ViewModels
                 IsSending = true;
                 
                 await SendUdsRequestCoreAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // P1-2：取消是用户/生命周期行为，不是故障——记录 Info 而非 Error
+                LogInfo("[UDS] 发送诊断请求已取消");
             }
             catch (Exception ex)
             {
@@ -1709,11 +1733,11 @@ namespace ToolKitHMI.ViewModels
                 DataPayload = string.Empty;
                 var level = (SecurityAccessLevelType)subFunction.Value;
                 var oem = SelectedSecurityAlgorithm;
-                await _udsStack.RequestSecurityAccessAsync(level, oem);
+                await _udsStack.RequestSecurityAccessAsync(level, oem, RequestToken);
                 return;
             }
 
-            await ExecuteSingleUdsRequestAsync(svc!.Sid, subFunction, didBytes, payload);
+            await ExecuteSingleUdsRequestAsync(svc!.Sid, subFunction, didBytes, payload, RequestToken);
         }
 
         /// <summary>
@@ -1750,18 +1774,19 @@ namespace ToolKitHMI.ViewModels
         /// <param name="subFunction">子功能（可为 null）</param>
         /// <param name="didBytes">2 字节 DID（可为 null）</param>
         /// <param name="payload">数据负载（可为 null）</param>
+        /// <param name="ct">取消令牌（P1-2：调用方传入页面级/批量级令牌，使在途请求可被中断）</param>
         /// <returns>true 表示收到正响应（Success），false 表示 NRC 否定响应 / 校验失败 / 传输失败或协议栈不可用。</returns>
-        private async Task<bool> ExecuteSingleUdsRequestAsync(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload)
+        private async Task<bool> ExecuteSingleUdsRequestAsync(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload, CancellationToken ct = default)
         {
             if (_udsStack == null) return false;
 
-            var execResult = await _udsStack.ExecuteAsync(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload);
+            var execResult = await _udsStack.ExecuteAsync(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload, ct: ct);
 
             // 如果启用了诊断回读且当前服务是 0x2E 写 DID 且执行成功，则自动执行 0x22 读 DID
             if (IsAutoReadbackEnabled && sid == 0x2E && execResult != null && execResult.Success && didBytes != null)
             {
-                await Task.Delay(100);
-                await _udsStack.ExecuteAsync(0x22, null, dataIdentifier: didBytes, dataPayload: null);
+                await Task.Delay(100, ct);
+                await _udsStack.ExecuteAsync(0x22, null, dataIdentifier: didBytes, dataPayload: null, ct: ct);
             }
 
             return execResult?.Success == true;
@@ -1799,13 +1824,16 @@ namespace ToolKitHMI.ViewModels
                 IsSending = true;
                 foreach (var cmd in preset.Commands)
                 {
+                    // P1-2：页面级令牌贯穿命令序列——导航离开/销毁/CAN 断开时中断整条序列
+                    RequestToken.ThrowIfCancellationRequested();
+
                     if (cmd.Length == 0) continue;
 
                     // 会话控制 (0x10)：走 ChangeSessionAsync 更新会话状态机，
                     // 避免后续安全访问等服务的 Phase 2 因状态未同步而重复切换会话。
                     if (cmd[0] == 0x10 && cmd.Length >= 2)
                     {
-                        await _udsStack.ChangeSessionAsync((SessionType)cmd[1]);
+                        await _udsStack.ChangeSessionAsync((SessionType)cmd[1], RequestToken);
                         continue;
                     }
 
@@ -1813,7 +1841,7 @@ namespace ToolKitHMI.ViewModels
                     // 并自动等待 P3 服务器恢复时间，避免与后续命令状态不同步。
                     if (cmd[0] == 0x11 && cmd.Length >= 2)
                     {
-                        await _udsStack.ExecuteAsync(0x11, subFunction: cmd[1]);
+                        await _udsStack.ExecuteAsync(0x11, subFunction: cmd[1], ct: RequestToken);
                         continue;
                     }
 
@@ -1822,13 +1850,18 @@ namespace ToolKitHMI.ViewModels
                     if (cmd[0] == 0x27 && cmd.Length >= 2)
                     {
                         var level = (SecurityAccessLevelType)cmd[1];
-                        await _udsStack.RequestSecurityAccessAsync(level, SelectedSecurityAlgorithm);
+                        await _udsStack.RequestSecurityAccessAsync(level, SelectedSecurityAlgorithm, RequestToken);
                         continue;
                     }
 
                     // 其余服务：首字节即 SID，正响应 SID = SID | 0x40
-                    await _udsStack.ExecuteRawAsync(cmd, cmd[0]);
+                    await _udsStack.ExecuteRawAsync(cmd, cmd[0], RequestToken);
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // P1-2：取消是用户/生命周期行为，不是故障——记录 Info 而非 Error
+                LogInfo("[UDS] 命令序列已取消");
             }
             catch (Exception ex)
             {
@@ -2019,7 +2052,8 @@ namespace ToolKitHMI.ViewModels
                     {
                         // 以返回值（UdsServiceResult.Success）为准判断成功/失败，
                         // NRC 否定响应不抛异常，而是通过 Success=false 表示。
-                        ok = await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload);
+                        // P1-2：批量级令牌贯穿单条请求（页面级取消经 CancelBatchIfRunning 级联）
+                        ok = await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload, ct);
                     }
                     catch (OperationCanceledException)
                     {
@@ -2389,6 +2423,10 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
+            // P1-2：导航离开即取消在途请求（并重建令牌，页面 KeepAlive 常驻，下次进入需可用令牌）
+            CancelAndResetRequestToken();
+            CancelBatchIfRunning();
+
             LogInfo($"[{nameof(UdsToolViewModel)}] 页面失活");
         }
 
@@ -2400,6 +2438,8 @@ namespace ToolKitHMI.ViewModels
         {
             LogWarn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
 
+            // P1-2：销毁即取消在途请求（页面级令牌作废；VM 销毁无需重建）
+            CancelAndResetRequestToken();
             CancelBatchIfRunning(); // 销毁时取消批量任务
 
             // 注销 CAN 观察者（必须先注销，防止后续事件触发）

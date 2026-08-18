@@ -662,6 +662,94 @@ public class UdsToolViewModelTests
 
     #endregion
 
+    #region P1-2：页面级请求取消令牌
+
+    [Fact]
+    public async Task OnNavigatedFrom_CancelsInFlightRequestToken()
+    {
+        // ExecuteAsync 挂门闩 + 捕获传入令牌 + 令牌感知（取消时完成）
+        CancellationToken? captured = null;
+        var gate = new TaskCompletionSource<UdsServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Callback<byte, byte?, byte[]?, byte[]?, CancellationToken, bool>((_, _, _, _, ct, _) => captured = ct)
+            .Returns((byte _, byte? _, byte[]? _, byte[]? _, CancellationToken ct, bool _) =>
+            {
+                var tcs = new TaskCompletionSource<UdsServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                ct.Register(() => tcs.TrySetCanceled());
+                return tcs.Task;
+            });
+
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+        await DispatcherHelper.InvokeAsync(() => vm.CustomDid = "0xF190");
+
+        // 启动请求（挂起在门闩）
+        var sendTask = InvokeSendUdsRequestAsync(vm);
+        await Task.Delay(100);
+        captured.Should().NotBeNull("请求必须携带取消令牌");
+
+        // 导航离开 → 令牌取消
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.OnNavigatedFrom(new NavigationContext(
+                new Mock<IRegionNavigationService>().Object, new Uri("test", UriKind.Relative))));
+
+        captured!.Value.IsCancellationRequested.Should().BeTrue("导航离开必须取消在途请求令牌");
+        // 令牌感知的 mock 使在途请求以取消结束，且不得记录 Error（取消不是故障）
+        await sendTask.WaitAsync(TimeSpan.FromSeconds(5));
+        _logMock.Verify(l => l.Error(It.IsAny<Exception>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task NavigateAway_ThenBack_NewRequestUsesFreshToken()
+    {
+        var tokens = new System.Collections.Generic.List<CancellationToken>();
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Callback<byte, byte?, byte[]?, byte[]?, CancellationToken, bool>((_, _, _, _, ct, _) => tokens.Add(ct))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x22 });
+
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+        await DispatcherHelper.InvokeAsync(() => vm.CustomDid = "0xF190");
+
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+
+        // 第一次请求（令牌 A）
+        await InvokeSendUdsRequestAsync(vm);
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(ctx));
+        tokens[0].IsCancellationRequested.Should().BeTrue();
+
+        // 再次导航进入后的新请求（令牌 B）必须可用（未被取消）
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+        await InvokeSendUdsRequestAsync(vm);
+        tokens.Count.Should().Be(2);
+        tokens[1].IsCancellationRequested.Should().BeFalse("重建后的令牌必须可用");
+    }
+
+    /// <summary>通过反射调用私有 SendUdsRequestAsync（含 _sendLock 防重入包装）。</summary>
+    private static async Task InvokeSendUdsRequestAsync(UdsToolViewModel vm)
+    {
+        var method = VmType.GetMethod("SendUdsRequestAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var task = (Task)method.Invoke(vm, null)!;
+        await task;
+    }
+
+    #endregion
+
     #region INavigationAware / IRegionMemberLifetime
 
     [Fact]
