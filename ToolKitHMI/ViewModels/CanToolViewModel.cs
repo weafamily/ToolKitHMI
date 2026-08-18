@@ -132,7 +132,7 @@ namespace ToolKitHMI.ViewModels
             // 修复：Command 的 CanExecute 依赖 IsTosunSelected，但 Prism DelegateCommand 不会自动监听属性变化。
             // 必须显式订阅 PropertyChanged，在 IsTosunSelected 变化时 RaiseCanExecuteChanged。
             RefreshTosunMappingsCommand = new DelegateCommand(
-                () => RefreshTosunMappings(),
+                async () => await RefreshTosunMappingsAsync(), // P1-15：硬件 IO 后台化，不冻结 UI
                 () => IsTosunSelected)
                 .ObservesProperty(() => IsTosunSelected);
             ToggleFilterPanelCommand = new DelegateCommand(() => IsFilterPanelExpanded = !IsFilterPanelExpanded);
@@ -537,14 +537,17 @@ namespace ToolKitHMI.ViewModels
                 await _canManager.SwitchHardwareAsync(hardwareType);
                 ct.ThrowIfCancellationRequested();
 
-                RefreshChannels();
+                // P1-15：通道枚举与波特率查询（同步硬件 IO）统一后台化，不冻结 UI
+                await RefreshChannelsAsync();
+                var (stdBaudrates, fdBaudrates) = await Task.Run(() =>
+                    (std: _canManager.GetBaudrates(false), fd: _canManager.GetBaudrates(true)));
 
                 CanBaudrates.Clear();
-                foreach (var rate in _canManager.GetBaudrates(false))
+                foreach (var rate in stdBaudrates)
                     CanBaudrates.Add(rate);
 
                 CanfdBaudrates.Clear();
-                foreach (var rate in _canManager.GetBaudrates(true))
+                foreach (var rate in fdBaudrates)
                     CanfdBaudrates.Add(rate);
 
                 // RefreshChannels 先于波特率列表填充执行，SelectedCanChannel 的自动选中
@@ -740,12 +743,14 @@ namespace ToolKitHMI.ViewModels
         /// 对于 TOSUN 驱动：只有 OpenTosunGuiAsync / RefreshTosunMappings 成功读到 server 真实映射后才有数据；
         /// 未加载时 GetAvailableChannels 返回空列表，ComboBox 保持空白（不显示任何"理论值"或占位项）。
         /// 成功填充后自动选中第一条通道。
+        /// P1-15：硬件枚举（GetAvailableChannels 为同步硬件 IO）移入后台线程——
+        /// TSMaster server 无响应时不再冻结 UI；await 续体回 UI 线程更新集合。
         /// </summary>
-        private void RefreshChannels()
+        private async Task RefreshChannelsAsync()
         {
             try
             {
-                var channels = _canManager.GetAvailableChannels();
+                var channels = await Task.Run(() => _canManager.GetAvailableChannels());
 
                 // 通道即将被清空时，先重置发送通道为 null，
                 // 避免 ComboBox 的 SelectedValue 不在 ItemsSource 中触发验证红色边框
@@ -1265,7 +1270,7 @@ namespace ToolKitHMI.ViewModels
                 {
                     LogInfo($"[TOSUN] 硬件尚未切换到 TOSUN，先切换硬件...");
                     await _canManager.SwitchHardwareAsync(hwType.Value);
-                    RefreshChannels();
+                    await RefreshChannelsAsync(); // P1-15：后台硬件枚举，不冻结 UI
                 }
 
                 bool result = await _canManager.OpenTosunGuiAsync();
@@ -1289,8 +1294,10 @@ namespace ToolKitHMI.ViewModels
         /// 用法：用户在 TSMaster 的 Channel Mapping 窗口里改完并保存后，点此按钮即可刷新。
         /// 修复 P1：使用 RefreshTosunMappingsResult 结构化结果区分成功/失败/不支持，
         /// 失败时记录警告日志，不静默忽略。
+        /// P1-15：RefreshTosunMappings 为同步硬件 IO（TSMaster server 通信），移入后台线程——
+        /// server 无响应时不再冻结 UI；await 续体回 UI 线程处理结果。
         /// </summary>
-        private void RefreshTosunMappings()
+        private async Task RefreshTosunMappingsAsync()
         {
             if (!IsTosunSelected)
             {
@@ -1299,12 +1306,12 @@ namespace ToolKitHMI.ViewModels
             }
             try
             {
-                var result = _canManager.RefreshTosunMappings();
+                var result = await Task.Run(() => _canManager.RefreshTosunMappings());
                 switch (result.Status)
                 {
                     case RefreshTosunMappingsStatus.Success:
                         LogInfo($"[TOSUN] 刷新成功，共 {result.ChannelCount} 条映射");
-                        RefreshChannels();
+                        await RefreshChannelsAsync();
                         break;
                     case RefreshTosunMappingsStatus.NotTosunDriver:
                         LogWarn($"[TOSUN] {result.ErrorMessage}");

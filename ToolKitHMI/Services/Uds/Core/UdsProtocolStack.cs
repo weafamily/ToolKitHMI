@@ -924,7 +924,11 @@ namespace ToolKitHMI.Services.Uds.Core
                     FrameLogs = result.FrameLogs
                 });
             }
-            catch { /* 事件处理异常不应中断主流程 */ }
+            catch (Exception ex)
+            {
+                // P1-23：事件处理异常不应中断主流程（AGENTS 5.2 禁止裸 catch——记录日志可诊断）
+                _log?.Error(ex, "[UDS] DiagnosticEvent 订阅者异常（已隔离，不影响协议栈）");
+            }
         }
 
         /// <summary>
@@ -1074,12 +1078,23 @@ namespace ToolKitHMI.Services.Uds.Core
                 _log?.Error(ex, $"[UDS Stack] {message}");
             else
                 _log?.Error($"[UDS Stack] {message}");
-            StackError?.Invoke(this, new UdsStackError
+
+            // P1-23：订阅者异常隔离（观察者契约，与 PublishSessionChanged 同模式）——
+            // OnStackError 常在 ExecuteAsync 的 catch 内被调用，订阅者异常逃逸会
+            // 替换原始异常、破坏请求失败语义；隔离后记录日志继续。
+            try
             {
-                Message = message,
-                Exception = ex,
-                Timestamp = DateTime.Now
-            });
+                StackError?.Invoke(this, new UdsStackError
+                {
+                    Message = message,
+                    Exception = ex,
+                    Timestamp = DateTime.Now
+                });
+            }
+            catch (Exception subscriberEx)
+            {
+                _log?.Error(subscriberEx, "[UDS] StackError 订阅者异常（已隔离，不影响协议栈）");
+            }
         }
 
         private void ThrowIfNotOpen()

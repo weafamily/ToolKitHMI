@@ -73,8 +73,12 @@ namespace ToolKitHMI.ViewModels
             _log = log;
             _ioSourceParser = ioSourceParser;
 
-            BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile);
-            DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles);
+            // P1-9：解析中禁用浏览/拖拽换文件（与 CodeGen 页 M-14 守卫一致）——
+            // 防止解析续体把旧文件结果灌入新文件 UI / 生成用错数据
+            BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile, () => !IsBusy)
+                .ObservesProperty(() => IsBusy);
+            DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles, _ => !IsBusy)
+                .ObservesProperty(() => IsBusy);
             ParseCommand = new DelegateCommand(async () => await ExecuteParseAsync(), () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);

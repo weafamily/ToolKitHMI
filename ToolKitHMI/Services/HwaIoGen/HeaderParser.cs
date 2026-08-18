@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using ToolKitHMI.Models;
+using ToolKitHMI.Services;
 
 namespace ToolKitHMI.Services.HwaIoGen
 {
@@ -14,6 +15,14 @@ namespace ToolKitHMI.Services.HwaIoGen
     /// </summary>
     public sealed class HeaderParser : IHeaderParser
     {
+        private readonly ILogService? _log;
+
+        /// <summary>创建解析器（log 可选：无日志时静默处理，不影响解析功能）。</summary>
+        public HeaderParser(ILogService? log = null)
+        {
+            _log = log;
+        }
+
         // ── C 关键字集合（过滤误匹配的 typedef 名称等） ──
         private static readonly HashSet<string> _cKeywords = new(StringComparer.Ordinal)
         {
@@ -130,7 +139,20 @@ namespace ToolKitHMI.Services.HwaIoGen
                     if (!string.IsNullOrEmpty(explicitVal))
                     {
                         if (TryParseEnumValue(explicitVal, valueMap, out int resolvedVal))
-                            currentEnumValue = resolvedVal;  // 跳转到显式值
+                        {
+                            // P1-10：负 GlobalIndex 无位打包语义（生成端 arr[-1] / << -1 非法 C 代码）。
+                            // 解析层保证"GlobalIndex ≥ 0"不变量：负值告警并回退为自动计数，
+                            // 不跳转计数器——生成端消费时无需防御负值。
+                            if (resolvedVal < 0)
+                            {
+                                _log?.Warn($"[HeaderParser] 枚举成员 {memberName} 的显式值 '{explicitVal}' 为负数，" +
+                                           $"GlobalIndex 回退为自动计数 {currentEnumValue}（负值无法位打包）");
+                            }
+                            else
+                            {
+                                currentEnumValue = resolvedVal;  // 跳转到显式值
+                            }
+                        }
                         memberValue = currentEnumValue;
                     }
 

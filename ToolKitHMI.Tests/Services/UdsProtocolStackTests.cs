@@ -159,6 +159,53 @@ namespace ToolKitHMI.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
+        //  P1-23：StackError / DiagnosticEvent 订阅者异常隔离
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task ExecuteAsync_StackErrorSubscriberThrows_ReturnsFailureResult_WithoutEscaping()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 触发错误路径：传输层发送异常（重试耗尽后抛出 → ExecuteAsync catch → OnStackError）
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("模拟硬件发送失败"));
+
+            // StackError 订阅者抛异常：必须被隔离，不得替换原始错误、不得逃逸请求方法
+            stack.StackError += (_, _) => throw new InvalidOperationException("订阅者故障");
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Should().NotBeNull();
+            result.Success.Should().BeFalse("请求应返回失败结果而非抛出订阅者异常");
+            result.TransportError.Should().NotBeNullOrWhiteSpace();
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_DiagnosticEventSubscriberThrows_RequestStillSucceeds()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            // DiagnosticEvent 订阅者抛异常：不得中断主流程
+            stack.DiagnosticEvent += (_, _) => throw new InvalidOperationException("订阅者故障");
+
+            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended);
+
+            result.Success.Should().BeTrue("DiagnosticEvent 订阅者异常不得使请求失败");
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
         //  P1-12 ③：0x78 重试预算（ResponsePendingRetryPolicy）
         // ═══════════════════════════════════════════════════════════
 

@@ -30,16 +30,20 @@ namespace ToolKitHMI.Tests.ViewModels
         private readonly Mock<ICddE2CodeGeneratorService> _cddMock = new(MockBehavior.Loose);
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
         private readonly string _tempFile;
+        private readonly string _tempFile2;
 
         public Excel2NvmSignalViewModelTests()
         {
             _tempFile = Path.Combine(Path.GetTempPath(), $"tkhmi_parse_{Guid.NewGuid():N}.xlsx");
             File.WriteAllBytes(_tempFile, new byte[16]);
+            _tempFile2 = Path.Combine(Path.GetTempPath(), $"tkhmi_parse_{Guid.NewGuid():N}.xlsx");
+            File.WriteAllBytes(_tempFile2, new byte[16]);
         }
 
         public void Dispose()
         {
             try { File.Delete(_tempFile); } catch { }
+            try { File.Delete(_tempFile2); } catch { }
         }
 
         private Excel2NvmSignalViewModel CreateViewModel() =>
@@ -130,6 +134,77 @@ namespace ToolKitHMI.Tests.ViewModels
             await DispatcherHelper.InvokeAsync(() => vm!.Destroy());
             gate.SetResult(new E2PipelineResult());
             await parse.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P1-8：管道结果失效语义（输入文件变更 → 旧结果失效）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task FilePathChange_InvalidatesPipelineResult_ExportDisabled()
+        {
+            // 解析成功 → 可导出
+            _pipelineMock
+                .Setup(p => p.ProcessAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new E2PipelineResult
+                {
+                    SignalRecords = { new SignalRecord { InterfaceName = "SIG_A" } },
+                    TotalRecordCount = 1
+                });
+
+            Excel2NvmSignalViewModel? vm = null;
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                vm = CreateViewModel();
+                vm.FilePath = _tempFile;
+            });
+
+            // 在 UI 线程启动解析（await 续体回 UI 线程修改 SignalRecords，符合 CollectionView 线程亲和性）
+            Task? parse = null;
+            await DispatcherHelper.InvokeAsync(() => { parse = InvokeParseCoreAsync(vm!); });
+            await parse!.WaitAsync(TimeSpan.FromSeconds(5));
+            vm!.IsExportEnabled.Should().BeTrue("解析成功后应可导出");
+            vm.SignalRecords.Should().HaveCount(1);
+
+            // 输入文件变更 → 旧管道结果必须失效（不得导出旧文件数据）
+            await DispatcherHelper.InvokeAsync(() => vm.FilePath = _tempFile2);
+
+            vm.IsExportEnabled.Should().BeFalse("输入文件变更后旧管道结果失效，导出必须禁用");
+        }
+
+        [Fact]
+        public async Task FilePathChange_ThenReParse_RestoresExport()
+        {
+            _pipelineMock
+                .Setup(p => p.ProcessAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new E2PipelineResult
+                {
+                    SignalRecords = { new SignalRecord { InterfaceName = "SIG_B" } },
+                    TotalRecordCount = 1
+                });
+
+            Excel2NvmSignalViewModel? vm = null;
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                vm = CreateViewModel();
+                vm.FilePath = _tempFile;
+            });
+
+            // 在 UI 线程启动解析（await 续体回 UI 线程修改 SignalRecords）
+            Task? parse = null;
+            await DispatcherHelper.InvokeAsync(() => { parse = InvokeParseCoreAsync(vm!); });
+            await parse!.WaitAsync(TimeSpan.FromSeconds(5));
+            vm!.IsExportEnabled.Should().BeTrue();
+
+            // 换为另一个存在的文件（旧管道结果失效）
+            await DispatcherHelper.InvokeAsync(() => vm.FilePath = _tempFile2);
+            vm.IsExportEnabled.Should().BeFalse();
+
+            // 重新解析（UI 线程启动）→ 恢复导出能力
+            await DispatcherHelper.InvokeAsync(() => { parse = InvokeParseCoreAsync(vm!); });
+            await parse!.WaitAsync(TimeSpan.FromSeconds(5));
+            vm.IsExportEnabled.Should().BeTrue("重新解析后应恢复导出能力");
+            vm.SignalRecords.Select(r => r.InterfaceName).Should().Contain("SIG_B");
         }
     }
 }

@@ -55,8 +55,12 @@ namespace ToolKitHMI.ViewModels
             {
                 if (SetProperty(ref _filePath, value))
                 {
+                    // P1-8：输入文件变更 → 旧管道结果失效（导出/生成必须基于当前文件重新解析，
+                    // 否则会导出旧文件的数据）；IsExportEnabled 联动禁用
+                    _pipelineResult = null;
                     RaisePropertyChanged(nameof(IsParseEnabled));
                     RaisePropertyChanged(nameof(DropHintText));
+                    RaisePropertyChanged(nameof(IsExportEnabled));
                 }
             }
         }
@@ -626,7 +630,15 @@ namespace ToolKitHMI.ViewModels
                 IsBusy = true;
                 StatusText = "Exporting Excel file...";
 
-                var pr = _pipelineResult!;
+                // P1-8：管道结果失效语义——输入/辅助文件变更后 _pipelineResult 已置 null，
+                // 此处显式校验（不依赖 `!` 与 try 兜底）：失效即拒绝导出，提示重新解析
+                var pr = _pipelineResult;
+                if (pr == null)
+                {
+                    LogWarn("Export aborted: pipeline result is stale (input changed), please re-parse");
+                    StatusText = "Export aborted: input changed, please re-parse";
+                    return;
+                }
                 var rows = pr.E2PortRows;
 
                 var columns = new List<ExcelColumnMapping<E2PortRow>>

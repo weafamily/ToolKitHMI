@@ -111,7 +111,10 @@ namespace ToolKitHMI.ViewModels
             SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy)
                 .ObservesProperty(() => GeneratedCode)
                 .ObservesProperty(() => IsBusy);
-            BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile);
+            BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile, () => !IsBusy)
+                // P1-9：解析中禁用浏览换文件（与 DropFilesCommand 守卫一致）——
+                // 防止解析续体把旧文件结果灌入新文件 UI
+                .ObservesProperty(() => IsBusy);
             // M-14 修复：解析过程中禁用拖拽，防止 _loadedFiles 集合竞态
             DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles, _ => !IsBusy)
                 .ObservesProperty(() => IsBusy);
@@ -464,20 +467,29 @@ namespace ToolKitHMI.ViewModels
                     m.PropertyChanged -= Member_PropertyChanged;
                 EnumMembers.Clear();
 
-                // ── 预读 .h 文件内容（供 DoutConfigParser 解析 OUTPUTS_TABLE 宏格式） ──
-                var headerSources = new List<string>();
-                foreach (var hPath in _loadedFiles)
+                // ── P1-18：预读 .h 文件内容（供 DoutConfigParser 解析 OUTPUTS_TABLE 宏格式）──
+                // 文件 I/O 在后台线程执行（10MB×N 文件不再卡死 UI）；
+                // 同时构建内容缓存（filePath → text）供主解析复用——消除同一文件的二次读取。
+                var (headerSources, hFileContents) = await Task.Run(() =>
                 {
-                    try
+                    var contents = new Dictionary<string, string>(StringComparer.Ordinal);
+                    var sources = new List<string>();
+                    foreach (var hPath in _loadedFiles.ToList())
                     {
-                        ValidateFileSize(hPath);
-                        headerSources.Add(ReadFileWithAutoEncoding(hPath));
+                        try
+                        {
+                            ValidateFileSize(hPath);
+                            var text = ReadFileWithAutoEncoding(hPath);
+                            contents[hPath] = text;
+                            sources.Add(text);
+                        }
+                        catch (Exception ex)
+                        {
+                            LogWarn($"[HeaderParser] 预读 .h 文件失败 {hPath}：{ex.Message}");
+                        }
                     }
-                    catch (Exception ex)
-                    {
-                        LogWarn($"[HeaderParser] 预读 .h 文件失败 {hPath}：{ex.Message}");
-                    }
-                }
+                    return (sources, contents);
+                });
 
                 // ── 解析输出配置 → List<DoutConfigModel> ──
                 // 优先级：先从 .h 文件解析 OUTPUTS_DEFINE（副本宏格式），
@@ -488,45 +500,50 @@ namespace ToolKitHMI.ViewModels
                 _doutConfigByName.Clear();
                 var hdrSrc = headerSources.Count > 0 ? headerSources : null;
 
-                // 1. 先从 .h 文件解析 OUTPUTS_DEFINE(...) 调用（副本格式）
-                if (hdrSrc != null)
+                // 1+2. 输出配置解析（OUTPUTS_TABLE 宏格式 + .c 硬编码格式）在后台线程执行
+                // P1-18：解析（正则）同样不阻塞 UI；.c 文件在此读取（.h 复用预读缓存）
+                await Task.Run(() =>
                 {
-                    var headerConfigs = _doutConfigParser.Parse("OUTPUTS_TABLE", hdrSrc);
-                    _doutConfigs.AddRange(headerConfigs);
-                    foreach (var cfg in headerConfigs)
+                    // 1. 先从 .h 文件解析 OUTPUTS_DEFINE(...) 调用（副本格式）
+                    if (hdrSrc != null)
                     {
-                        if (!_doutConfigByName.ContainsKey(cfg.OutputIndex))
-                            _doutConfigByName[cfg.OutputIndex] = cfg;
-                    }
-                    if (headerConfigs.Count > 0)
-                        LogInfo($"[HeaderParser] 从 .h 文件解析 OUTPUTS_DEFINE → {headerConfigs.Count} 项");
-                }
-
-                // 2. 再从 .c 文件解析硬编码格式（原始格式），仅补充 .h 未覆盖的条目
-                foreach (var cPath in _loadedCFiles)
-                {
-                    try
-                    {
-                        ValidateFileSize(cPath);
-                        var cSource = ReadFileWithAutoEncoding(cPath);
-                        // 传 null：只走 ParseHardcoded 路径，不触发 ParseOutputsTable
-                        var parsedConfigs = _doutConfigParser.Parse(cSource, null);
-                        foreach (var cfg in parsedConfigs)
+                        var headerConfigs = _doutConfigParser.Parse("OUTPUTS_TABLE", hdrSrc);
+                        _doutConfigs.AddRange(headerConfigs);
+                        foreach (var cfg in headerConfigs)
                         {
                             if (!_doutConfigByName.ContainsKey(cfg.OutputIndex))
-                            {
                                 _doutConfigByName[cfg.OutputIndex] = cfg;
-                                _doutConfigs.Add(cfg);
-                            }
                         }
-                        if (parsedConfigs.Count > 0)
-                            LogInfo($"[HeaderParser] 解析 .c 硬编码配置 {Path.GetFileName(cPath)} → {parsedConfigs.Count} 项");
+                        if (headerConfigs.Count > 0)
+                            LogInfo($"[HeaderParser] 从 .h 文件解析 OUTPUTS_DEFINE → {headerConfigs.Count} 项");
                     }
-                    catch (Exception ex)
+
+                    // 2. 再从 .c 文件解析硬编码格式（原始格式），仅补充 .h 未覆盖的条目
+                    foreach (var cPath in _loadedCFiles.ToList())
                     {
-                        LogWarn($"[HeaderParser] 解析 .c 文件失败 {cPath}：{ex.Message}");
+                        try
+                        {
+                            ValidateFileSize(cPath);
+                            var cSource = ReadFileWithAutoEncoding(cPath);
+                            // 传 null：只走 ParseHardcoded 路径，不触发 ParseOutputsTable
+                            var parsedConfigs = _doutConfigParser.Parse(cSource, null);
+                            foreach (var cfg in parsedConfigs)
+                            {
+                                if (!_doutConfigByName.ContainsKey(cfg.OutputIndex))
+                                {
+                                    _doutConfigByName[cfg.OutputIndex] = cfg;
+                                    _doutConfigs.Add(cfg);
+                                }
+                            }
+                            if (parsedConfigs.Count > 0)
+                                LogInfo($"[HeaderParser] 解析 .c 硬编码配置 {Path.GetFileName(cPath)} → {parsedConfigs.Count} 项");
+                        }
+                        catch (Exception ex)
+                        {
+                            LogWarn($"[HeaderParser] 解析 .c 文件失败 {cPath}：{ex.Message}");
+                        }
                     }
-                }
+                });
 
                 // ── 在后台线程解析 .h 文件（文件 I/O + 正则解析，避免阻塞 UI） ──
                 var counters = new Dictionary<MemberCategory, int>
@@ -547,7 +564,10 @@ namespace ToolKitHMI.ViewModels
                         try
                         {
                             ValidateFileSize(filePath);
-                            string source = ReadFileWithAutoEncoding(filePath);
+                            // P1-18：复用预读缓存（消除同一文件的二次读取）
+                            string source = hFileContents.TryGetValue(filePath, out var cached)
+                                ? cached
+                                : ReadFileWithAutoEncoding(filePath);
                             string fileName = Path.GetFileName(filePath);
 
                             foreach (var (target, category) in _headerParser.InferTargetsAndCategories(fileName))

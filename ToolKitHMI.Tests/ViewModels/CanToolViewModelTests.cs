@@ -132,9 +132,15 @@ public class CanToolViewModelTests
     public async Task SelectedCanChannel_SetValue_TriggersDefaultBaudrateSelection()
     {
         var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+
+        // P1-15：通道枚举已后台化——等待异步切换 + 后台枚举完成后再选中通道
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (vm.CanChannels.Count == 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+
         await DispatcherHelper.InvokeAsync(() =>
         {
-            vm.SelectedDriverType = "TOSUN";
             // 选中通道后应自动选中默认波特率(500K)
             vm.SelectedCanChannel = vm.CanChannels.FirstOrDefault();
         });
@@ -482,6 +488,113 @@ public class CanToolViewModelTests
         var method = typeof(CanToolViewModel).GetMethod("StopPeriodic",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         method.Invoke(vm, null);
+    }
+
+    #endregion
+
+    #region P1-15：硬件 IO 后台化（不冻结 UI）
+
+    /// <summary>通过反射调用私有 RefreshChannelsAsync（返回 Task）。</summary>
+    private static Task InvokeRefreshChannelsAsync(CanToolViewModel vm)
+    {
+        var method = typeof(CanToolViewModel).GetMethod("RefreshChannelsAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        return (Task)method.Invoke(vm, null)!;
+    }
+
+    /// <summary>通过反射调用私有 RefreshTosunMappingsAsync（返回 Task）。</summary>
+    private static Task InvokeRefreshTosunMappingsAsync(CanToolViewModel vm)
+    {
+        var method = typeof(CanToolViewModel).GetMethod("RefreshTosunMappingsAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        return (Task)method.Invoke(vm, null)!;
+    }
+
+    [Fact]
+    public async Task RefreshChannelsAsync_HardwareEnumOnBackgroundThread_UpdatesUiCollections()
+    {
+        int uiThreadId = DispatcherHelper.Dispatcher.Thread.ManagedThreadId;
+        int? hardwareCallThreadId = null;
+
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.GetAvailableChannels())
+            .Returns(() =>
+            {
+                hardwareCallThreadId = Thread.CurrentThread.ManagedThreadId;
+                return new List<CanChannelInfo>
+                {
+                    new() { ChannelName = "CH0", ChannelValue = 0 },
+                    new() { ChannelName = "CH1", ChannelValue = 1 }
+                };
+            });
+
+        // 在 UI 线程启动（await 续体回 UI 线程更新集合），随后等待完成
+        Task? refreshTask = null;
+        await DispatcherHelper.InvokeAsync(() => { refreshTask = InvokeRefreshChannelsAsync(vm); });
+        await refreshTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        hardwareCallThreadId.Should().NotBe(uiThreadId, "硬件枚举必须在后台线程执行（P1-15：不冻结 UI）");
+        vm.CanChannels.Should().HaveCount(2);
+        vm.SendChannelOptions.Should().Contain(new[] { 0, 1 });
+        vm.SelectedCanChannel.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task RefreshTosunMappingsAsync_Success_BackgroundThread_CascadesChannelRefresh()
+    {
+        int uiThreadId = DispatcherHelper.Dispatcher.Thread.ManagedThreadId;
+        int? mappingCallThreadId = null;
+        int channelsCallCount = 0;
+
+        var vm = await CreateViewModelAsync();
+        // IsTosunSelected 依赖 SelectedDriverType
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+        _canManagerMock.Setup(m => m.RefreshTosunMappings())
+            .Returns(() =>
+            {
+                mappingCallThreadId = Thread.CurrentThread.ManagedThreadId;
+                return RefreshTosunMappingsResult.Success(2);
+            });
+        _canManagerMock.Setup(m => m.GetAvailableChannels())
+            .Returns(() =>
+            {
+                channelsCallCount++;
+                return new List<CanChannelInfo> { new() { ChannelName = "CH0", ChannelValue = 0 } };
+            });
+
+        Task? refreshTask = null;
+        await DispatcherHelper.InvokeAsync(() => { refreshTask = InvokeRefreshTosunMappingsAsync(vm); });
+        await refreshTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        mappingCallThreadId.Should().NotBeNull("RefreshTosunMappings 必须被调用");
+        mappingCallThreadId.Should().NotBe(uiThreadId, "TSMaster server 通信必须在后台线程执行（P1-15）");
+        _canManagerMock.Verify(m => m.GetAvailableChannels(), Times.AtLeastOnce);
+        channelsCallCount.Should().BeGreaterThan(0, "刷新成功后应级联刷新通道列表");
+        vm.CanChannels.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task RefreshTosunMappingsAsync_Failed_NoCascadeRefresh()
+    {
+        int channelsCallCount = 0;
+
+        var vm = await CreateViewModelAsync();
+        // IsTosunSelected 依赖 SelectedDriverType
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+        _canManagerMock.Setup(m => m.RefreshTosunMappings())
+            .Returns(() => RefreshTosunMappingsResult.Failed("server 无响应"));
+        _canManagerMock.Setup(m => m.GetAvailableChannels())
+            .Returns(() =>
+            {
+                channelsCallCount++;
+                return new List<CanChannelInfo> { new() { ChannelName = "CH0", ChannelValue = 0 } };
+            });
+
+        Task? refreshTask = null;
+        await DispatcherHelper.InvokeAsync(() => { refreshTask = InvokeRefreshTosunMappingsAsync(vm); });
+        await refreshTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        channelsCallCount.Should().Be(0, "刷新失败不得级联通道刷新");
     }
 
     #endregion

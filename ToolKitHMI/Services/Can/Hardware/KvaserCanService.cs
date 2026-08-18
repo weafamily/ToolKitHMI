@@ -188,38 +188,63 @@ namespace ToolKitHMI.Services.Can.Hardware
             // 1. 取消接收任务
             rt.Cts?.Cancel();
 
-            // 2. 停止总线
-            await Task.Run(() =>
-            {
-                try { RunNative(() => Canlib.canBusOff(rt!.Handle)); }
-                catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canBusOff 失败: {ex.Message}"); }
-            }, ct);
+            // 2-4. P1-17：清理例程——canBusOff → 等待接收任务 → canClose → Cts.Dispose。
+            // 清理是资源释放的必经路径，不随调用方 ct 取消（ct 预取消会跳过 Task.Run 的
+            // lambda，导致 canClose 从未调用 → Kvaser 句柄泄漏）；例程内部异常隔离不外抛。
+            await CloseChannelCoreAsync(rt!, channel);
+        }
 
-            // 3. 等待接收任务结束
-            if (rt.ReceiveTask != null)
+        /// <summary>
+        /// P1-17：通道清理例程（canBusOff → 等待接收任务退出 → canClose → 释放 Cts）。
+        /// 不变量：清理必须完成（尽力而为），不随调用方取消；canClose 与 Cts.Dispose 在
+        /// finally 中保证执行（即使前置步骤异常）；各步异常隔离为 Debug 日志。
+        /// </summary>
+        private async Task CloseChannelCoreAsync(ChannelRuntime rt, int channel)
+        {
+            try
             {
-                try
+                // 2. 停止总线（不取消：清理必经路径）
+                await Task.Run(() =>
                 {
-                    var timeout = Task.Delay(DisconnectTimeoutMs, ct);
-                    var completed = await Task.WhenAny(rt.ReceiveTask, timeout);
-                    if (completed == timeout)
-                        _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
-                }
-                catch (OperationCanceledException) { /* 取消是正常流程 */ }
-                catch (Exception ex)
+                    try { RunNative(() => Canlib.canBusOff(rt.Handle)); }
+                    catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canBusOff 失败: {ex.Message}"); }
+                });
+
+                // 3. 等待接收任务结束（接收任务已被 Cts.Cancel 触发退出，通常快速返回；
+                //    超时兜底防硬件调用卡死拖住清理）
+                if (rt.ReceiveTask != null)
                 {
-                    _log?.Debug($"[Kvaser] 通道 {channel} 等待接收任务结束时异常: {ex.Message}");
+                    try
+                    {
+                        var timeout = Task.Delay(DisconnectTimeoutMs);
+                        var completed = await Task.WhenAny(rt.ReceiveTask, timeout);
+                        if (completed == timeout)
+                            _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
+                    }
+                    catch (Exception ex)
+                    {
+                        _log?.Debug($"[Kvaser] 通道 {channel} 等待接收任务结束时异常: {ex.Message}");
+                    }
                 }
             }
-
-            // 4. 关闭通道句柄
-            await Task.Run(() =>
+            finally
             {
-                try { RunNative(() => Canlib.canClose(rt!.Handle)); }
-                catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canClose 失败: {ex.Message}"); }
-            }, ct);
+                // 4. 关闭通道句柄 + 释放 Cts：任何路径都必须执行（句柄泄漏根因修复）
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        try { RunNative(() => Canlib.canClose(rt.Handle)); }
+                        catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canClose 失败: {ex.Message}"); }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[Kvaser] 通道 {channel} canClose 调度失败: {ex.Message}");
+                }
 
-            rt.Cts?.Dispose();
+                try { rt.Cts?.Dispose(); } catch { /* 已释放则忽略 */ }
+            }
         }
 
         protected override Task<bool> IsChannelConnected(int channel)

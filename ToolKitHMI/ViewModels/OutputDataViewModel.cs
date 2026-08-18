@@ -72,6 +72,12 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private readonly Dictionary<uint, byte[]> _testFrameDataMap = new();
 
+        // P1-6 ③：卡片操作代际——连点竞态守卫。
+        // 每次点击取新代际；仅"最新代际"的发送失败允许回滚（旧 in-flight 失败不得覆盖新状态）。
+        // ConcurrentDictionary：点击（UI 线程写）与回滚判定（后台线程读）并发安全。
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<OutputDataCardModel, int> _cardGeneration = new();
+        private int _nextGeneration;
+
         /// <summary>瀑布流卡片集合</summary>
         public ObservableCollection<OutputDataCardModel> Cards { get; } = new();
 
@@ -279,6 +285,11 @@ namespace ToolKitHMI.ViewModels
         ///   DIG: 按 (TestByteIdx, TestBitOffset) 位置 置1/清0
         ///   PWM: 按 TestByteIdx 字节 0xFF/0x00
         /// </summary>
+        /// <summary>
+        /// 卡片点击：切换 ON/OFF 并发送测试帧。
+        /// P1-6 重构：① 索引守卫前置（失败路径零副作用）→ ② 状态提交后置
+        /// （构造失败不产生任何状态变更，无需回滚）→ ③ 代际守卫（连点仅最新操作可回滚）。
+        /// </summary>
         private void ExecuteCardClick(OutputDataCardModel? card)
         {
             if (card == null) return;
@@ -290,20 +301,39 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
-            int channel = _canManager.GetConnectedChannel();
+            // P1-6 ⑤：GetConnectedChannel 在 IsAvailable 检查后存在竞态窗口
+            //（硬件切换/释放时序 → ObjectDisposed/InvalidOperation）——捕获降级为 Warn，不全局弹窗
+            int channel;
+            try
+            {
+                channel = _canManager.GetConnectedChannel();
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] 获取连接通道失败（硬件状态切换中）: {ex.Message}");
+                return;
+            }
             if (channel < 0)
             {
                 LogWarn($"[{nameof(OutputDataViewModel)}] 无已连接通道，无法发送测试帧");
                 return;
             }
 
-            // CAN 可用，切换状态
-            card.IsSelected = !card.IsSelected;
-            bool turnOn = card.IsSelected;
-
-            // 获取/初始化该 CanId 的数据缓存（保留同 CanId 其它卡片已设置的位状态）
+            // P1-6 ①④：索引/位偏移守卫（状态翻转之前——失败路径零副作用）
             int dataLen = card.TestDataLen > 0 ? card.TestDataLen : 64;
             if (dataLen > 64) dataLen = 64;
+            if (card.TestByteIdx < 0 || card.TestByteIdx >= dataLen)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] TestByteIdx={card.TestByteIdx} 越界（dataLen={dataLen}），忽略点击 | Signal={card.EnumId}");
+                return;
+            }
+            if (!card.IsPwm && (card.TestBitOffset < 0 || card.TestBitOffset > 7))
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] TestBitOffset={card.TestBitOffset} 非法（DIG 仅支持 0..7），忽略点击 | Signal={card.EnumId}");
+                return;
+            }
+
+            // 获取/初始化该 CanId 的数据缓存（保留同 CanId 其它卡片已设置的位状态）
             if (!_testFrameDataMap.TryGetValue(card.TestCanId, out var cached) || cached.Length != dataLen)
             {
                 cached = new byte[dataLen];
@@ -311,28 +341,28 @@ namespace ToolKitHMI.ViewModels
             }
             var data = (byte[])cached.Clone();
 
-            // 只修改当前卡片绑定的 Byte/Bit，不影响其它位
+            // 只修改当前卡片绑定的 Byte/Bit，不影响其它位（仅改局部副本，未提交任何状态）
+            bool turnOn = !card.IsSelected; // 目标状态
+            byte pwmDuty = 0;               // PWM 提交值（非 PWM 时无用）
             if (card.TestByteIdx < dataLen)
             {
                 if (turnOn)
                 {
                     if (card.IsPwm)
                     {
-                        byte duty = (byte)Random.Shared.Next(1, 101);              // PWM: 随机占空比 (0,100]
-                        data[card.TestByteIdx] = duty;
-                        card.PwmDutyCycle = duty;                                  // 更新 UI 显示
+                        pwmDuty = (byte)Random.Shared.Next(1, 101);   // PWM: 随机占空比 (0,100]
+                        data[card.TestByteIdx] = pwmDuty;
                     }
                     else
                     {
-                        data[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset);  // DIG: 按位置 1
+                        data[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset); // DIG: 按位置 1
                     }
                 }
                 else
                 {
                     if (card.IsPwm)
                     {
-                        data[card.TestByteIdx] = 0x00;                             // PWM: 关闭输出
-                        card.PwmDutyCycle = 0;                                     // 清空 UI 显示
+                        data[card.TestByteIdx] = 0x00;               // PWM: 关闭输出
                     }
                     else
                     {
@@ -341,10 +371,7 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
-            // 更新缓存为最新发送的数据
-            _testFrameDataMap[card.TestCanId] = data;
-
-            // 构造 CAN 报文
+            // 构造 CAN 报文（失败 → return，无任何状态变更——P1-6 ②）
             CanMessage message;
             try
             {
@@ -364,11 +391,21 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
+            // 统一提交状态（P1-6 ②：翻转 UI + 更新缓存 + PWM 显示 单点提交）
+            card.IsSelected = turnOn;
+            if (card.IsPwm)
+                card.PwmDutyCycle = pwmDuty;
+            _testFrameDataMap[card.TestCanId] = data;
+
+            // P1-6 ③：操作代际——连点时仅最新操作允许回滚
+            int generation = ++_nextGeneration;
+            _cardGeneration[card] = generation;
+
             // 异步发送
-            _ = SendTestFrameAsync(message, card, turnOn);
+            _ = SendTestFrameAsync(message, card, turnOn, generation);
         }
 
-        private async Task SendTestFrameAsync(CanMessage message, OutputDataCardModel card, bool turnOn)
+        private async Task SendTestFrameAsync(CanMessage message, OutputDataCardModel card, bool turnOn, int generation)
         {
             try
             {
@@ -383,14 +420,28 @@ namespace ToolKitHMI.ViewModels
                 else
                 {
                     LogWarn($"[{nameof(OutputDataViewModel)}] 测试帧发送失败 | Signal={card.EnumId}");
-                    RollbackCardState(card, turnOn);
+                    RollbackIfCurrent(card, turnOn, generation);
                 }
             }
             catch (Exception ex)
             {
                 LogError($"[{nameof(OutputDataViewModel)}] 测试帧发送异常: {ex.Message}");
-                RollbackCardState(card, turnOn);
+                RollbackIfCurrent(card, turnOn, generation);
             }
+        }
+
+        /// <summary>
+        /// P1-6 ③：代际守卫回滚——仅最新操作代际允许回滚。
+        /// 连点场景：旧 in-flight 发送失败时，其回滚不得覆盖新操作已提交的状态。
+        /// </summary>
+        private void RollbackIfCurrent(OutputDataCardModel card, bool turnOn, int generation)
+        {
+            if (_cardGeneration.TryGetValue(card, out var current) && current != generation)
+            {
+                LogDebug($"[{nameof(OutputDataViewModel)}] 忽略过期操作的回滚（代际 {generation} < 当前 {current}）| Signal={card.EnumId}");
+                return;
+            }
+            RollbackCardState(card, turnOn);
         }
 
         /// <summary>
@@ -491,8 +542,9 @@ namespace ToolKitHMI.ViewModels
                 card.PwmDutyCycle = 0;
             }
 
-            // 2. 清空数据缓存
+            // 2. 清空数据缓存 + 作废全部在途操作的回滚资格（P1-6 ③：清空后旧回滚无意义）
             _testFrameDataMap.Clear();
+            _cardGeneration.Clear();
             LogInfo($"[{nameof(OutputDataViewModel)}] 已清空所有卡片输出状态和数据缓存");
 
             // 3. 若 CAN 可用，为每个 TestCanId 发送全 0 清空报文
@@ -502,7 +554,17 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
-            int channel = _canManager.GetConnectedChannel();
+            // P1-6 ⑤：GetConnectedChannel 竞态窗口捕获（硬件切换/释放时序）
+            int channel;
+            try
+            {
+                channel = _canManager.GetConnectedChannel();
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] 获取连接通道失败（硬件状态切换中），跳过清空报文发送: {ex.Message}");
+                return;
+            }
             if (channel < 0)
             {
                 LogWarn($"[{nameof(OutputDataViewModel)}] 无已连接通道，跳过清空报文发送");
