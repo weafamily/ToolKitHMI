@@ -1101,9 +1101,9 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             await Task.Run(() =>
             {
+                ChannelCtx? ctx = null;
                 try
                 {
-                    ChannelCtx? ctx;
                     lock (_chLock)
                     {
                         if (!_channels.TryGetValue(channel, out ctx))
@@ -1144,7 +1144,6 @@ namespace ToolKitHMI.Services.Can.Hardware
                             _isGloballyConnected = false;
                         }
                     }
-                    ctx.Cts?.Dispose();
                     _log?.Info($"[TOSUN] CH{channel} 已断开");
                 }
                 catch (AccessViolationException ex)
@@ -1160,6 +1159,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                 catch (Exception ex)
                 {
                     _log?.Error($"[TOSUN] CH{channel} 断开时发生异常: {ex.GetType().Name}: {ex.Message}");
+                }
+                finally
+                {
+                    // P1-26 释放契约：无论成功/异常，通道上下文 CTS 必释放（防异常路径泄漏）
+                    if (ctx != null)
+                    {
+                        try { ctx.Cts?.Dispose(); } catch { }
+                    }
                 }
             }, ct);
         }

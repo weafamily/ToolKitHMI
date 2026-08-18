@@ -22,7 +22,9 @@ namespace ToolKitHMI.Services.Can.Manager
     {
         private readonly ICanServiceFactory _factory;
         private readonly ILogService? _log; // 修复 P2-5：统一日志
-        private readonly SemaphoreSlim _switchLock = new(1, 1);
+        // P1-26 修复：切换/连接/断开互斥 + 优雅关闭升级为 AsyncExecutionGate（RAII 作用域句柄，
+        // 手工 WaitAsync/Release 配对消除；Dispose 自动排空在途；Release 关闭后幂等）
+        private readonly Globals.AsyncExecutionGate _switchLock = new();
         private readonly ReaderWriterLockSlim _serviceLock = new(LockRecursionPolicy.SupportsRecursion);
 
         // ── 发送队列与流控 ──
@@ -33,7 +35,9 @@ namespace ToolKitHMI.Services.Can.Manager
         private readonly CancellationTokenSource _sendLoopCts = new();
         private readonly Task _sendLoopTask;
 
-        private ICanService? _currentService;
+        // P1-26 修复：构造失败不再置 null——以 NullCanService 空对象替代（查询路径零判空，
+        // 降级策略归属空对象类型；连接路径由显式可用性检查给出精确错误信息）
+        private ICanService _currentService = Hardware.NullCanService.Instance;
         private CanHardwareType _currentType;
         private int _disposed; // 修复 P2-2：0=未释放, 1=已释放，使用 Interlocked 保证可见性
 
@@ -43,13 +47,37 @@ namespace ToolKitHMI.Services.Can.Manager
             get { _serviceLock.EnterReadLock(); try { return _currentType; } finally { _serviceLock.ExitReadLock(); } }
         }
 
-        /// <summary>当前服务是否可用</summary>
+        /// <summary>当前服务是否可用（空对象 / 已释放视为不可用）</summary>
         public bool IsAvailable
         {
             get
             {
                 if (Volatile.Read(ref _disposed) != 0) { return false; }
-                _serviceLock.EnterReadLock(); try { return _currentService != null && !_currentService.IsDisposed; } finally { _serviceLock.ExitReadLock(); }
+                _serviceLock.EnterReadLock();
+                try
+                {
+                    return !ReferenceEquals(_currentService, Hardware.NullCanService.Instance)
+                        && !_currentService.IsDisposed;
+                }
+                finally { _serviceLock.ExitReadLock(); }
+            }
+        }
+
+        /// <summary>
+        /// P1-26：当前服务是否可用（连接路径的显式可用性检查——空对象/已释放时返回 false）。
+        /// 读锁保护，与 IsAvailable 语义一致但供需要精确分支的交互操作使用。
+        /// </summary>
+        private bool IsCurrentServiceAvailable
+        {
+            get
+            {
+                _serviceLock.EnterReadLock();
+                try
+                {
+                    return !ReferenceEquals(_currentService, Hardware.NullCanService.Instance)
+                        && !_currentService.IsDisposed;
+                }
+                finally { _serviceLock.ExitReadLock(); }
             }
         }
 
@@ -88,8 +116,8 @@ namespace ToolKitHMI.Services.Can.Manager
             _currentType = CanHardwareType.KVASER;
 
             // 构造期获取初始服务可能抛异常（如硬件库未安装、DI 解析失败）。
-            // 此处容错：失败时置空并记录，避免拖垮整个应用启动。
-            // 调用方应在使用前检查 IsAvailable，或通过 SwitchHardwareAsync 重新激活。
+            // P1-26 修复：失败时以 NullCanService 空对象降级（查询零判空），
+            // 调用方经 IsAvailable / IsCurrentServiceAvailable 感知，或通过 SwitchHardwareAsync 重新激活。
             try
             {
                 _currentService = _factory.GetOrCreate(_currentType);
@@ -97,7 +125,7 @@ namespace ToolKitHMI.Services.Can.Manager
             catch (Exception ex)
             {
                 _log?.Error($"[CAN] Manager 构造期获取初始服务失败 (type={_currentType}): {ex.Message}");
-                _currentService = null;
+                _currentService = Hardware.NullCanService.Instance;
             }
 
             RegisterForwarding();
@@ -116,20 +144,19 @@ namespace ToolKitHMI.Services.Can.Manager
         {
             ThrowIfDisposed();
 
-            await _switchLock.WaitAsync(ct);
-            try
+            // P1-26：RAII 作用域句柄——切换期间连接/断开自动互斥，作用域结束自动释放
+            using var gate = await _switchLock.AcquireAsync(ct);
+            ct.ThrowIfCancellationRequested();
+
+            var oldService = GetCurrentService(out _);
+
+            // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 为空对象）
+            if (!ReferenceEquals(oldService, Hardware.NullCanService.Instance))
             {
-                ct.ThrowIfCancellationRequested();
-
-                var oldService = GetCurrentService(out _);
-
-                // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 可能为 null）
-                if (oldService != null)
-                {
-                    try { oldService.DetachObserver(_internalForwarder!); } catch { }
+                try { oldService.DetachObserver(_internalForwarder!); } catch { }
                 // 断开旧服务所有通道
-                    await DisconnectAllAsync(oldService, ct);
-                }
+                await DisconnectAllAsync(oldService, ct);
+            }
 
                 // 切换到新服务
                 var newService = _factory.GetOrCreate(newType);
@@ -144,8 +171,7 @@ namespace ToolKitHMI.Services.Can.Manager
 
                 // 新服务注册事件转发
                 RegisterForwarding();
-            }
-            finally { _switchLock.Release(); }
+            // P1-26：RAII 作用域句柄自动释放执行权（不再需要 finally Release）
         }
 
         #endregion
@@ -170,17 +196,30 @@ namespace ToolKitHMI.Services.Can.Manager
         {
             ThrowIfDisposed();
 
-            await _switchLock.WaitAsync(ct);
+            // P1-26：RAII 作用域句柄——连接期间切换/断开自动互斥，作用域结束自动释放
+            using var gate = await _switchLock.AcquireAsync(ct);
+            return await ConnectChannelCoreAsync(config, ct);
+        }
+
+        /// <summary>
+        /// 连接原子性模板（P1-26）：获取服务 → 连接 → 启动接收；任一步失败即回滚已建立连接。
+        /// 回滚不变量单一归属：连接绝不半途而废（通道已打开却返回失败）。
+        /// </summary>
+        private async Task<CanOperationResult> ConnectChannelCoreAsync(CanChannelConfig config, CancellationToken ct)
+        {
             try
             {
                 ct.ThrowIfCancellationRequested();
                 var svc = GetCurrentService(out _);
-                if (svc == null)
+
+                // P1-26：连接路径显式可用性检查（空对象/已释放 → 精确错误信息）
+                if (!IsCurrentServiceAvailable)
                 {
-                    var ex = new CanServiceException("当前硬件服务不可用（构造期初始化失败），请切换硬件类型后重试");
+                    var ex = new CanServiceException("当前硬件服务不可用（驱动加载失败），请切换硬件类型后重试");
                     _log?.Error(ex.Message);
                     return CanOperationResult.Fail(ex.Message, ex);
                 }
+
                 var ok = await svc.ConnectAsync(config, ct);
                 if (!ok)
                 {
@@ -188,7 +227,23 @@ namespace ToolKitHMI.Services.Can.Manager
                     _log?.Error(msg);
                     return CanOperationResult.Fail(msg);
                 }
-                await svc.StartReceiveAsync(config.ChannelNumber, ct);
+
+                try
+                {
+                    await svc.StartReceiveAsync(config.ChannelNumber, ct);
+                }
+                catch (Exception ex)
+                {
+                    // P1-26：启动接收失败 → 回滚已建立的连接（避免通道占用悬挂）
+                    _log?.Error(ex, $"[CAN] 通道 {config.ChannelNumber} 启动接收失败，回滚连接");
+                    try { await svc.DisconnectAsync(config.ChannelNumber, CancellationToken.None); }
+                    catch (Exception rollbackEx)
+                    {
+                        _log?.Warn($"[CAN] 回滚断开失败 (Ch={config.ChannelNumber}): {rollbackEx.Message}");
+                    }
+                    return CanOperationResult.Fail($"启动接收失败: {ex.Message}", ex);
+                }
+
                 return CanOperationResult.Success;
             }
             catch (OperationCanceledException)
@@ -206,17 +261,21 @@ namespace ToolKitHMI.Services.Can.Manager
                 _log?.Error(ex, $"[CAN] 通道连接异常 (Ch={config.ChannelNumber}): {ex.Message}");
                 return CanOperationResult.Fail($"通道连接异常: {ex.Message}", ex);
             }
-            finally { _switchLock.Release(); }
         }
 
-        /// <summary>断开指定通道</summary>
-        public Task DisconnectChannelAsync(int channel, CancellationToken ct = default)
+        /// <summary>
+        /// 断开指定通道（P1-26：纳入切换串行化——与 Switch/Connect 互斥）。
+        /// </summary>
+        public async Task DisconnectChannelAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
+
+            // P1-26：RAII 作用域句柄——断开期间切换/连接自动互斥
+            using var gate = await _switchLock.AcquireAsync(ct);
             var svc = GetCurrentService(out _);
-            if (svc == null)
-                return Task.CompletedTask;  // 服务不可用时静默返回，断开操作无需报错
-            return svc.DisconnectAsync(channel, ct);
+            if (!IsCurrentServiceAvailable)
+                return;  // 服务不可用时静默返回，断开操作无需报错
+            await svc.DisconnectAsync(channel, ct);
         }
 
         /// <summary>
@@ -339,8 +398,10 @@ namespace ToolKitHMI.Services.Can.Manager
             }
             finally { _serviceLock.ExitReadLock(); }
 
-            // 已释放 / 构造期初始化失败（驱动加载失败降级）/ 服务已释放 → 安全默认值
-            if (Volatile.Read(ref _disposed) != 0 || svc == null || svc.IsDisposed)
+            // P1-26：空对象/已释放/构造失败降级 → 安全默认值（快照标记不可用）
+            if (Volatile.Read(ref _disposed) != 0
+                || ReferenceEquals(svc, Hardware.NullCanService.Instance)
+                || svc.IsDisposed)
                 return CanConnectionSnapshot.Unavailable(type);
 
             try
@@ -406,7 +467,8 @@ namespace ToolKitHMI.Services.Can.Manager
             try
             {
                 type = _currentType;
-                return _currentService ?? throw new InvalidOperationException("CAN service not initialized. Call SwitchHardwareAsync first.");
+                // P1-26：永不为 null——构造失败/切换失败时为 NullCanService 空对象（查询零判空）
+                return _currentService;
             }
             finally { _serviceLock.ExitReadLock(); }
         }
@@ -430,8 +492,8 @@ namespace ToolKitHMI.Services.Can.Manager
                     MessageSubject.NotifyMessageReceived(this, msg);
                 },
                 (_, status) => MessageSubject.NotifyChannelStatus(this, status));
-            _currentService?.AttachObserver(_internalForwarder);
-            _log?.Info($"[Mgr] 内部转发器已注册到硬件层 MessageSubject (registered={_currentService != null})");
+            _currentService.AttachObserver(_internalForwarder);
+            _log?.Info($"[Mgr] 内部转发器已注册到硬件层 MessageSubject (registered={!ReferenceEquals(_currentService, Hardware.NullCanService.Instance)})");
         }
 
         /// <summary>断开指定服务的所有已连接通道</summary>
@@ -489,10 +551,13 @@ namespace ToolKitHMI.Services.Can.Manager
             try
             {
                 var svc = GetCurrentService(out _);
-                if (svc == null || svc.IsDisposed)
+                // P1-26：空对象/已释放 → 以明确异常完成条目（不悬挂）
+                if (ReferenceEquals(svc, Hardware.NullCanService.Instance) || svc.IsDisposed)
                 {
                     entry.Tcs.TrySetException(new InvalidOperationException(
-                        svc == null ? "CAN 服务不可用" : "CAN 服务已释放，请重新初始化"));
+                        ReferenceEquals(svc, Hardware.NullCanService.Instance)
+                            ? "CAN 服务不可用（驱动未加载）"
+                            : "CAN 服务已释放，请重新初始化"));
                     return;
                 }
                 var result = await svc.TransmitAsync(entry.Message, _sendLoopCts.Token);

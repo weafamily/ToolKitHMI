@@ -176,6 +176,99 @@ namespace ToolKitHMI.Tests.Services
             return tcs.Task;
         }
 
+        // ──────────────────────────── P1-26：并发语义 ────────────────────────────
+
+        [Fact]
+        public async Task QueryMethods_WhenServiceUnavailable_ReturnSafeDefaults()
+        {
+            // 构造失败 → NullCanService 空对象：查询方法全部返回安全默认值（不抛异常）
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER))
+                .Throws(new InvalidOperationException("驱动加载失败"));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            manager.IsAvailable.Should().BeFalse();
+            manager.GetBaudrates(false).Should().BeEmpty();
+            manager.GetAvailableChannels().Should().BeEmpty();
+            manager.GetConnectedChannel().Should().Be(-1);
+            (await manager.GetBusLoadAsync(0)).Should().Be(-1.0);
+            manager.GetConnectionSnapshot().IsAvailable.Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task ConnectChannel_StartReceiveFails_RollsBackConnection()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            _serviceMock.Setup(s => s.StartReceiveAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("接收启动失败"));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            var result = await manager.ConnectChannelDetailedAsync(
+                new CanChannelConfig(channelNumber: 0, baudrate: 500000));
+
+            result.IsSuccess.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("启动接收失败");
+            _serviceMock.Verify(s => s.DisconnectAsync(0, It.IsAny<CancellationToken>()),
+                Times.Once, "启动接收失败后必须回滚已建立的连接");
+        }
+
+        [Fact]
+        public async Task Dispose_WhileConnectInFlight_WaitsForDrain()
+        {
+            var connectGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .Returns(connectGate.Task);
+
+            var manager = new CanServiceManager(_factoryMock.Object, null);
+            var connect = manager.ConnectChannelDetailedAsync(new CanChannelConfig(channelNumber: 0, baudrate: 500000));
+            await Task.Delay(100);
+
+            var disposeTask = Task.Run(() => manager.Dispose());
+            await Task.Delay(200);
+            disposeTask.IsCompleted.Should().BeFalse("在途 Connect 未完成前 Dispose 必须等待排空（AsyncExecutionGate）");
+
+            connectGate.SetResult(true);
+            await connect.WaitAsync(TimeSpan.FromSeconds(5));
+            await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        [Fact]
+        public async Task SwitchHardware_WhileDisconnectInFlight_WaitsForGate()
+        {
+            // Disconnect 持 Gate（mock DisconnectAsync 挂门闩）→ Switch 必须等待其完成
+            var disconnectGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.GetConnectedChannel()).Returns(0);
+            _serviceMock.Setup(s => s.DisconnectAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns(disconnectGate.Task);
+            var tosunFactoryCalls = 0;
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.TOSUN))
+                .Returns((CanHardwareType _) =>
+                {
+                    Interlocked.Increment(ref tosunFactoryCalls);
+                    return _serviceMock.Object;
+                });
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            var disconnect = manager.DisconnectChannelAsync(0);
+            await Task.Delay(100);
+
+            var switchTask = manager.SwitchHardwareAsync(CanHardwareType.TOSUN);
+            await Task.Delay(100);
+            tosunFactoryCalls.Should().Be(0, "Switch 必须等待 Disconnect 释放 Gate 后才能继续（串行化）");
+
+            disconnectGate.SetResult(true);
+            await disconnect.WaitAsync(TimeSpan.FromSeconds(5));
+            await switchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            tosunFactoryCalls.Should().Be(1);
+        }
+
         private static CanMessage MakeMessage(int id) =>
             new(timestampUs: 0, channel: 0, id: (uint)id, data: new byte[] { 0x01 },
                 direction: CanDirectionType.Tx, frameType: CanFrameType.STD);
