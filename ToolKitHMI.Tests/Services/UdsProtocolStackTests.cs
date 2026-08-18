@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
+using ToolKitHMI.Models.Uds;
+using ToolKitHMI.Services;
+using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Interfaces;
 using Xunit;
@@ -19,7 +23,7 @@ namespace ToolKitHMI.Tests.Services
         private readonly Mock<ICanControllerAdapter> _adapterMock = new(MockBehavior.Loose);
         private TaskCompletionSource<byte[]> _responseGate = null!;
 
-        private UdsProtocolStack CreateStack()
+        private UdsProtocolStack CreateStack(ILogService? log = null)
         {
             _adapterMock.Reset();
             _adapterMock.SetupGet(a => a.TxId).Returns(0x7E0);
@@ -30,7 +34,7 @@ namespace ToolKitHMI.Tests.Services
             _responseGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(_responseGate.Task);
-            return new UdsProtocolStack(_adapterMock.Object);
+            return new UdsProtocolStack(_adapterMock.Object, log);
         }
 
         [Fact]
@@ -95,6 +99,255 @@ namespace ToolKitHMI.Tests.Services
 
             first.Success.Should().BeTrue();
             second.Success.Should().BeTrue();
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P1-12 ①：SessionChanged 锁外发布 + 订阅者异常隔离
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task SessionChanged_PublishedOutsideExecutionLock_SubscriberCanReenter()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 0x10 03（Extended）正响应 + 重入用的 0x22 响应
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 });
+            responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            int publishCount = 0;
+            stack.SessionChanged += (_, _) =>
+            {
+                Interlocked.Increment(ref publishCount);
+                // 订阅者同步重入：若事件在持锁时发布（回归）→ SemaphoreSlim 不可重入 → 死锁；
+                // 锁外发布 → 重入请求正常完成
+                var reenter = stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                    .GetAwaiter().GetResult();
+                reenter.Success.Should().BeTrue();
+            };
+
+            // 0x10 成功 → Phase 5.1 锁内 TransitionTo → 延迟发布 → 锁外调用订阅者
+            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            result.Success.Should().BeTrue();
+            publishCount.Should().BeGreaterThanOrEqualTo(1);
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task SessionChanged_SubscriberThrows_DoesNotPolluteRequestResult()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            // 订阅者抛异常：必须被隔离，不得污染请求结果
+            stack.SessionChanged += (_, _) => throw new InvalidOperationException("订阅者故障");
+
+            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended);
+
+            result.Success.Should().BeTrue("订阅者异常不得使请求误判失败");
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P1-12 ③：0x78 重试预算（ResponsePendingRetryPolicy）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task ExecuteAsync_Nrc78_ExceedsRetryBudget_ReturnsTimeoutFailure_WithoutHang()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // ECU 持续回 0x78：SF [0x03, 0x7F, 0x22, 0x78]（3 字节净荷：7F 22 78）
+            var pendingResponse = new byte[] { 0x03, 0x7F, 0x22, 0x78 };
+            int receiveCount = 0;
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => { Interlocked.Increment(ref receiveCount); return pendingResponse; });
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeFalse();
+            result.TransportError.Should().Contain("0x78");
+            // 固定策略 MaxRetries=3：第 4 次 0x78 判定超限，不再继续等待（不悬挂）
+            receiveCount.Should().Be(4);
+            sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_Nrc78_Cancellation_ReturnsPromptly()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 第一次响应 0x78，之后挂起等待最终响应
+            var pendingResponse = new byte[] { 0x03, 0x7F, 0x22, 0x78 };
+            var hangGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int call = 0;
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns((uint _, int _, CancellationToken ct) =>
+                {
+                    if (Interlocked.Increment(ref call) == 1) return Task.FromResult(pendingResponse);
+                    // 后续等待挂起，但响应取消令牌——0x78 等待必须可取消
+                    var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    ct.Register(() => tcs.TrySetCanceled(ct));
+                    return tcs.Task;
+                });
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }, ct: cts.Token)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            result.Success.Should().BeFalse();
+            sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "0x78 等待中取消应快速返回（释放执行锁）");
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P1-12 ②：安全算法异常不逃逸（SecurityKeyResult）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task RequestSecurityAccess_ShortNonZeroSeed_ReturnsFailure_AndLocksSecurity()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 0x27 01 种子响应：SF [0x03, 0x67, 0x01, 0x01]——1 字节非零种子 {0x01}
+            // （Avatr 算法 BytesToUInt 要求 ≥4 字节 → ArgumentException → 管理边界转 Fail）
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x03, 0x67, 0x01, 0x01 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            var result = await stack.RequestSecurityAccessAsync(
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+
+            result.Success.Should().BeFalse("1 字节非零种子导致算法计算失败，应返回 Fail 结果而非异常逃逸");
+            result.ValidationError.Should().Contain("安全密钥计算失败");
+            // 失败路径必须锁定安全状态（状态一致）
+            stack.SessionInfo.SecurityLevel.Should().Be(SecurityUnlockState.Locked);
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P1-13：TesterPresent 启停竞态（PeriodicLoopRunner 封装）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task TesterPresent_StopWaitsForLoopExit_TickCountStopsGrowing()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 计数每次 0x3E 发送（tick）
+            int tickCount = 0;
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback(() => Interlocked.Increment(ref tickCount));
+
+            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
+            await Task.Delay(200);
+            tickCount.Should().BeGreaterThan(0, "循环应在运行并发送 0x3E");
+
+            // Stop 返回时循环必须已退出——计数不再增长
+            await stack.StopTesterPresentAsync();
+            int afterStop = tickCount;
+            await Task.Delay(200);
+            tickCount.Should().Be(afterStop, "Stop 等待循环退出后，不应再有 tick 发送");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task TesterPresent_RapidStartStop_NoResidualLoop()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            int tickCount = 0;
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback(() => Interlocked.Increment(ref tickCount));
+
+            // Start→Start→Stop 快速切换：Start 幂等停旧 + Stop 等待退出，不得残留双循环
+            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
+            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
+            await Task.Delay(100);
+            await stack.StopTesterPresentAsync();
+
+            int afterStop = tickCount;
+            await Task.Delay(200);
+            tickCount.Should().Be(afterStop, "快速启停后不得有残留循环继续发送");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task TesterPresent_Dispose_NoErrorLogStorm_AndNoTicksAfterDispose()
+        {
+            // 注入 mock 日志：Dispose 后循环不得再调用已关闭的传输层（不得产生 Error 日志风暴）
+            int errorCount = 0;
+            var logMock = new Mock<ILogService>(MockBehavior.Loose);
+            logMock.Setup(l => l.Error(It.IsAny<Exception>(), It.IsAny<string?>(),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()))
+                .Callback(() => Interlocked.Increment(ref errorCount));
+            logMock.Setup(l => l.Error(It.IsAny<string>(), It.IsAny<string>(),
+                    It.IsAny<string>(), It.IsAny<int>()))
+                .Callback(() => Interlocked.Increment(ref errorCount));
+
+            var stack = CreateStack(logMock.Object);
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            int tickCount = 0;
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback(() => Interlocked.Increment(ref tickCount));
+
+            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
+            await Task.Delay(100);
+            tickCount.Should().BeGreaterThan(0);
+
+            // Dispose：先停循环（等待退出）再关传输层——之后不得再有 tick 与 Error
+            stack.Dispose();
+            int ticksAfterDispose = tickCount;
+            int errorsAfterDispose = errorCount;
+            await Task.Delay(300);
+            tickCount.Should().Be(ticksAfterDispose, "Dispose 后循环必须已退出，不得再发送");
+            errorCount.Should().Be(errorsAfterDispose, "Dispose 后不得产生 Error 日志（循环不得调用已关闭传输层）");
+        }
+
+        [Fact]
+        public async Task TesterPresent_ExternalCancellation_StopsLoop()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            using var cts = new CancellationTokenSource();
+            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20), cts.Token);
+            await Task.Delay(100);
+            stack.IsTesterPresentRunning.Should().BeTrue("启动后运行中");
+
+            // 外部 ct 取消 → 联动停止循环
+            cts.Cancel();
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (stack.IsTesterPresentRunning && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            stack.IsTesterPresentRunning.Should().BeFalse("外部 ct 取消后循环应停止");
             stack.Dispose();
         }
     }

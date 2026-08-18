@@ -54,14 +54,28 @@ namespace ToolKitHMI.Services.Uds.Core
         private readonly UdsRequestPipeline _pipeline;
         private readonly IUdsCommandHistory _commandHistory;
         private readonly SecurityAlgorithmManager _securityManager;
-        private CancellationTokenSource? _testerPresentCts;
-        private CancellationTokenSource? _linkedCts;
+
+        // P1-13 修复：TesterPresent 循环生命周期由 PeriodicLoopRunner（P0-2 组件）封装——
+        // 状态内聚（timer/cts/task 私有受 _gate 保护）、Stop 取消并等待循环退出（3s 超时兜底）、
+        // Start 幂等停旧（根治启停竞态与 Dispose 后循环仍调已关闭传输层的问题）。
+        private PeriodicLoopRunner? _testerPresentRunner;
+        private CancellationTokenRegistration _testerPresentExternalCtReg; // 外部 ct 联动停止的注册句柄
         private readonly Action<SessionType, bool, byte> _onStateChanged;
         private Action<string, Exception?>? _onAdapterError; // 修复 P1-13：存储错误事件处理委托以便 Dispose 时取消订阅
-        private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步
+        private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步（runner 字段快照读写）
         private int _disposed; // P0-4 修复：0=未释放, 1=已释放（Interlocked 原子，Dispose 幂等）
         private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
         private UdsConnectionConfig? _connectionConfig;
+
+        // P1-12 ①：会话变更"锁内只记录、锁外发布"——
+        // _insideExecutionLock 标记当前线程是否在执行门内（async 延续可跨线程，
+        // SemaphoreSlim 无绑定持有者，故用进程级标志而非线程级判定）
+        private int _insideExecutionLock; // 0=门外, 1=门内（Interlocked 原子）
+        private int _sessionChangedDirty; // 0=无待发布, 1=有（Interlocked 原子）
+        private UdsSessionInfo _pendingSessionSnapshot = new();
+
+        // P1-12 ③：0x78 重试策略（ISO 14229-1 时序语义 + 工程护栏，连接级可配置）
+        private ResponsePendingRetryPolicy _retryPolicy = ResponsePendingRetryPolicy.Default;
 
         /// <summary>
         /// 修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层。
@@ -70,8 +84,8 @@ namespace ToolKitHMI.Services.Uds.Core
         /// </summary>
         private readonly AsyncExecutionGate _executionLock = new();
 
-        /// <summary>修复 P1-5：NRC 0x78 (ResponsePending) 最大重试次数，防止 ECU 持续 0x78 导致永久挂起</summary>
-        private const int MaxPendingRetries = 5;
+        // P1-12 ③：NRC 0x78 重试护栏由 ResponsePendingRetryPolicy 封装（ISO 14229-1 时序语义
+        // + 次数/总预算双护栏，连接级可配置），不再使用硬编码常量
 
         // ============================================================
         //   属性
@@ -88,13 +102,13 @@ namespace ToolKitHMI.Services.Uds.Core
         }
         public bool IsFunctionalAddressing { get; set; }
 
-        /// <summary>修复 P2：线程安全读取 TesterPresent 运行状态</summary>
+        /// <summary>P1-13：线程安全读取 TesterPresent 运行状态（由 runner 状态推导，无独立 CTS 字段）</summary>
         public bool IsTesterPresentRunning
         {
             get
             {
                 lock (_testerPresentLock)
-                    return _testerPresentCts != null && !_testerPresentCts.IsCancellationRequested;
+                    return _testerPresentRunner?.IsRunning ?? false;
             }
         }
 
@@ -122,7 +136,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _commandHistory = commandHistory ?? new UdsCommandHistory();
             _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory());
 
-            _onStateChanged = (_, _, _) => SessionChanged?.Invoke(this, SessionInfo);
+            _onStateChanged = (_, _, _) => OnSessionStateChanged();
             _sessionState.StateChanged += _onStateChanged;
 
             // 修复 P1-13：订阅 CAN 适配器错误事件，将通道断开/BUS-OFF 传递到上层 StackError
@@ -173,13 +187,15 @@ namespace ToolKitHMI.Services.Uds.Core
             try
             {
                 _connectionConfig = config;
+                // P1-12 ③：0x78 重试预算采用固定默认策略（MaxRetries=3，预算 = 3 × P2* 推导）
+                _retryPolicy = ResponsePendingRetryPolicy.Default;
                 _canAdapter.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
                 _transport.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
                 _functionalCanId = functionCanId;
                 IsOpen = true;
                 _sessionState.Reset();
                 _sessionState.SetEcuAddress($"0x{txId:X}");
-                SessionChanged?.Invoke(this, SessionInfo);
+                PublishSessionChanged(_sessionState.Snapshot); // P1-12 ①：订阅者异常隔离
                 Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}" +
                                  (config.FdFrame ? $" FD BRS={config.FdBrs}" : ""));
                 return Task.FromResult(true);
@@ -210,7 +226,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _transport.Close();
             IsOpen = false;
             _sessionState.Reset();
-            // Reset 触发 StateChanged → SessionChanged，此时 IsOpen=false，SessionInfo 返回"未激活"
+            // Reset 触发 StateChanged → 锁外即时发布（无执行锁），IsOpen=false 时 SessionInfo 返回"未激活"
             Debug.WriteLine("[UDS Stack] 已关闭");
         }
 
@@ -232,7 +248,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _transport.UpdateIds(txId, rxId);
             _functionalCanId = functionCanId;
             _sessionState.SetEcuAddress($"0x{txId:X}");
-            SessionChanged?.Invoke(this, SessionInfo);
+            PublishSessionChanged(_sessionState.Snapshot); // P1-12 ①：订阅者异常隔离
             Debug.WriteLine($"[UDS Stack] 地址已热更新 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
         }
 
@@ -307,7 +323,21 @@ namespace ToolKitHMI.Services.Uds.Core
             }
 
             // Step 3: 计算密钥
-            var key = _securityManager.CalculateKey(seed, requestSeedLevel, oem);
+            // P1-12 ②：算法异常不再逃逸——SecurityAlgorithmManager 在适配边界将其转换为
+            // SecurityKeyResult 业务结果；失败路径必须先锁定安全状态（状态一致）再返回结果。
+            var keyResult = _securityManager.CalculateKey(seed, requestSeedLevel, oem);
+            if (!keyResult.Success)
+            {
+                _sessionState.LockSecurity();
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = 0x27,
+                    ValidationError = $"安全密钥计算失败: {keyResult.ErrorMessage}",
+                    ElapsedMs = 0
+                };
+            }
+            var key = keyResult.Key!;
 
             // Step 4: 发送密钥
             var sendKeyLevel = level switch
@@ -365,7 +395,10 @@ namespace ToolKitHMI.Services.Uds.Core
             // 修复 P1-4：串行化锁，确保并发请求排队执行，避免争抢 _pendingQueues 响应队列
             // P0-4 修复：RAII 作用域句柄——using 作用域结束（含异常路径）自动释放执行权，
             // 不再需要 finally Release；锁关闭后 Release 幂等，调用方永不收到 ObjectDisposedException。
-            using var gate = await _executionLock.AcquireAsync(ct);
+            // P1-12 ①：显式 try/finally——finally 中先释放执行权、再发布延迟的会话变更，
+            // 保证 SessionChanged 订阅者绝不在持锁时被调用（防同步重入自死锁 + 异常污染请求结果）。
+            var gate = await _executionLock.AcquireAsync(ct);
+            Interlocked.Exchange(ref _insideExecutionLock, 1);
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
             string serviceName = $"0x{sid:X2}";
@@ -516,13 +549,17 @@ namespace ToolKitHMI.Services.Uds.Core
 
                         if (isResponsePending)
                         {
-                            if (++pendingRetryCount > MaxPendingRetries)
+                            // P1-12 ③：重试预算由 ResponsePendingRetryPolicy 管控（ISO 14229-1 语义：
+                            // 每次 0x78 重置 P2* 继续等待、不重发请求；次数 + 总时间预算双护栏防 ECU 挂死；
+                            // 全程可取消——循环顶 ct.ThrowIfCancellationRequested）。
+                            if (_retryPolicy.IsExceeded(pendingRetryCount + 1, sw.ElapsedMilliseconds))
                             {
                                 throw new TimeoutException(
-                                    $"NRC 0x78 (ResponsePending) 重试次数超过上限 ({MaxPendingRetries})，SID=0x{sid:X2}");
+                                    _retryPolicy.ExceededMessage(sid, pendingRetryCount + 1));
                             }
-                            currentTimeout = _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms;
-                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending [{pendingRetryCount}/{MaxPendingRetries}]，切换 P2*={currentTimeout}ms 继续等待");
+                            pendingRetryCount++;
+                            currentTimeout = _retryPolicy.NextTimeoutMs();
+                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending [{pendingRetryCount}/{_retryPolicy.MaxRetries}]，切换 P2*={currentTimeout}ms 继续等待");
                             isFirstResponse = false;
                             continue;
                         }
@@ -599,7 +636,14 @@ namespace ToolKitHMI.Services.Uds.Core
                 if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
                 return result;
             }
-            // P0-4：不再需要 finally Release——using 作用域句柄自动释放（RAII）
+            finally
+            {
+                // P1-12 ①：先释放执行权（幂等），再发布锁内累积的会话变更——
+                // 订阅者永远在锁外被调用；订阅者异常由 PublishSessionChanged 隔离。
+                gate.Dispose();
+                Interlocked.Exchange(ref _insideExecutionLock, 0);
+                FlushPendingSessionChanged();
+            }
         }
 
         public async Task<UdsServiceResult> ExecuteRawAsync(
@@ -609,7 +653,9 @@ namespace ToolKitHMI.Services.Uds.Core
             ThrowIfNotOpen();
 
             // P0-4：RAII 作用域句柄自动释放执行权（含异常路径），不再需要 finally
-            using var gate = await _executionLock.AcquireAsync(ct);
+            // P1-12 ①：显式 try/finally——先释放执行权再发布延迟的会话变更（见 ExecuteAsync）
+            var gate = await _executionLock.AcquireAsync(ct);
+            Interlocked.Exchange(ref _insideExecutionLock, 1);
             var sw = Stopwatch.StartNew();
 
             try
@@ -647,6 +693,13 @@ namespace ToolKitHMI.Services.Uds.Core
                 OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
                 return result;
             }
+            finally
+            {
+                // P1-12 ①：先释放执行权（幂等），再发布锁内累积的会话变更
+                gate.Dispose();
+                Interlocked.Exchange(ref _insideExecutionLock, 0);
+                FlushPendingSessionChanged();
+            }
         }
 
         // ============================================================
@@ -656,69 +709,63 @@ namespace ToolKitHMI.Services.Uds.Core
         public async Task StartTesterPresentAsync(TimeSpan interval, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
+
+            // P1-13：先等待旧循环退出（根除 Start→Stop→Start 快速切换的瞬时双循环）
             await StopTesterPresentAsync();
 
+            // 循环动作：功能寻址发送 0x3E 0x80（抑制正响应），不注册接收器，避免竞争 _rxId 队列
+            var runner = new PeriodicLoopRunner(
+                tickAction: token => TesterPresentTickAsync(token),
+                interval: interval,
+                onTickFaulted: ex => _log?.Error(ex, "[UDS] TesterPresent 异常"));
+
+            // 外部 ct 联动停止（保持原 linkedCts 语义）；Stop 时注销
+            var externalReg = ct.CanBeCanceled
+                ? ct.Register(() => runner.Stop())
+                : default;
+
             lock (_testerPresentLock)
             {
-                _testerPresentCts = new CancellationTokenSource();
-                _linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _testerPresentCts.Token);
+                _testerPresentRunner = runner;
+                _testerPresentExternalCtReg = externalReg;
             }
 
-            // M-4 修复：使用 ContinueWith 观察 Task 异常，避免 UnobservedTaskException
-            var task = Task.Run(() => TesterPresentLoopAsync(interval, _linkedCts.Token), _linkedCts.Token);
-            _ = task.ContinueWith(t =>
-            {
-                if (t.IsFaulted)
-                    _log?.Error(t.Exception, "[UDS] TesterPresent 循环异常退出");
-            }, TaskContinuationOptions.OnlyOnFaulted);
+            runner.Start(); // Start 内部幂等停旧 + 循环体持有局部引用，返回后即可安全 Stop
         }
 
-        public Task StopTesterPresentAsync()
+        public async Task StopTesterPresentAsync()
         {
+            PeriodicLoopRunner? runner;
+            CancellationTokenRegistration externalReg;
+
             lock (_testerPresentLock)
             {
-                _linkedCts?.Cancel();
-                _linkedCts?.Dispose();
-                _linkedCts = null;
-
-                if (_testerPresentCts != null)
-                {
-                    _testerPresentCts.Cancel();
-                    _testerPresentCts.Dispose();
-                    _testerPresentCts = null;
-                }
+                runner = _testerPresentRunner;
+                externalReg = _testerPresentExternalCtReg;
+                _testerPresentRunner = null;
+                _testerPresentExternalCtReg = default;
             }
-            return Task.CompletedTask;
+
+            externalReg.Dispose(); // 注销外部 ct 联动（防泄漏）
+
+            if (runner != null)
+            {
+                // P1-13：取消并等待循环退出（runner.Stop 内部 3s 超时兜底）——
+                // 放到线程池执行，不阻塞调用方线程
+                await Task.Run(() => runner.Stop());
+            }
         }
 
         /// <summary>
-        /// TesterPresent 循环 — 使用功能寻址 (默认 0x7DF，可由 OpenAsync 配置) 发送 0x3E 0x80（抑制正响应），
-        /// 避免与用户诊断请求竞争响应接收队列。
+        /// P1-13：TesterPresent 单次 tick——发送 0x3E 0x80（功能寻址，抑制正响应）并刷新会话活动时间。
         /// ISO 14229-1: 0x3E 的 SuppressPositiveResponse 位 (bit 7) 置 1 时 ECU 不回复。
-        /// 功能寻址广播到总线上所有 ECU，维持所有 ECU 的会话在线。
+        /// 单次异常由 PeriodicLoopRunner 的 onTickFaulted 隔离（循环继续），取消由 runner 处理。
         /// </summary>
-        private async Task TesterPresentLoopAsync(TimeSpan interval, CancellationToken ct)
+        private async Task TesterPresentTickAsync(CancellationToken ct)
         {
-            while (!ct.IsCancellationRequested)
-            {
-                try
-                {
-                    // 构建功能寻址 TesterPresent 请求: 3E 80 (子功能 0x00 | 0x80 抑制正响应)
-                    var requestData = new byte[] { 0x3E, 0x80 };
-                    // 使用配置的功能寻址 CAN ID 发送，不注册接收器，避免与诊断请求竞争 _rxId 队列
-                    await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
-                    _sessionState.Touch();
-                }
-                catch (OperationCanceledException) { break; }
-                catch (Exception ex)
-                {
-                    // M-4 修复：使用 ILogService.Error 替代 Debug.WriteLine，确保异常被记录
-                    _log?.Error(ex, "[UDS] TesterPresent 异常");
-                }
-
-                try { await Task.Delay(interval, ct); }
-                catch (OperationCanceledException) { break; }
-            }
+            var requestData = new byte[] { 0x3E, 0x80 };
+            await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
+            _sessionState.Touch();
         }
 
         // ============================================================
@@ -759,6 +806,55 @@ namespace ToolKitHMI.Services.Uds.Core
         // ============================================================
         //   辅助
         // ============================================================
+
+        /// <summary>
+        /// P1-12 ①：状态机内部事件处理器——锁内只记录、锁外发布。
+        /// 持执行锁时（请求在途）延迟到锁外统一发布，防止订阅者同步重入自死锁、
+        /// 订阅者异常污染请求结果、以及订阅者慢操作拉长持锁时间；
+        /// 锁外（S3 定时器回退等）立即发布，保持会话回退的即时性。
+        /// </summary>
+        private void OnSessionStateChanged()
+        {
+            var snapshot = _sessionState.Snapshot; // 原子快照（状态机内部 lock 保护）
+            if (Volatile.Read(ref _insideExecutionLock) != 0)
+            {
+                // 请求在途（执行门内）：延迟到 finally 中锁外发布
+                _pendingSessionSnapshot = snapshot;
+                Interlocked.Exchange(ref _sessionChangedDirty, 1);
+            }
+            else
+            {
+                PublishSessionChanged(snapshot);
+            }
+        }
+
+        /// <summary>
+        /// P1-12 ①：发布会话变更事件——订阅者异常隔离（观察者规范）：
+        /// 单个订阅者抛异常不得影响协议栈其他逻辑，记录 Error 日志后继续。
+        /// </summary>
+        private void PublishSessionChanged(UdsSessionInfo snapshot)
+        {
+            try
+            {
+                SessionChanged?.Invoke(this, snapshot);
+            }
+            catch (Exception ex)
+            {
+                _log?.Error(ex, "[UDS] SessionChanged 订阅者异常（已隔离，不影响协议栈）");
+            }
+        }
+
+        /// <summary>
+        /// P1-12 ①：发布锁内累积的延迟会话变更（必须在执行锁释放后调用）。
+        /// 幂等：无脏标记时不做任何事。
+        /// </summary>
+        private void FlushPendingSessionChanged()
+        {
+            if (Interlocked.Exchange(ref _sessionChangedDirty, 0) == 1)
+            {
+                PublishSessionChanged(_pendingSessionSnapshot);
+            }
+        }
 
         private void OnDiagnosticEvent(UdsServiceResult result, string serviceName)
         {
@@ -1003,17 +1099,9 @@ namespace ToolKitHMI.Services.Uds.Core
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
-            // 取消并释放 TesterPresent 的关联 CTS
-            lock (_testerPresentLock)
-            {
-                _linkedCts?.Cancel();
-                _linkedCts?.Dispose();
-                _linkedCts = null;
-
-                _testerPresentCts?.Cancel();
-                _testerPresentCts?.Dispose();
-                _testerPresentCts = null;
-            }
+            // P1-13：先停止 TesterPresent 循环（取消 + 等待退出，3s 超时兜底）——
+            // 循环不得在传输层关闭后继续发送（否则反复 Error 日志）
+            StopTesterPresentAsync().GetAwaiter().GetResult();
 
             // 释放传输层
             _transport.Dispose();

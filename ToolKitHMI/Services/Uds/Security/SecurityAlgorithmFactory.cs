@@ -84,10 +84,26 @@ namespace ToolKitHMI.Services.Uds.Security
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        /// <summary>使用指定 OEM 算法计算密钥</summary>
-        public byte[] CalculateKey(byte[] seed, SecurityAccessLevelType accessLevel, OemType oem)
+        /// <summary>
+        /// 使用指定 OEM 算法计算密钥（P1-12 ② 修复）。
+        /// 算法实现是插件扩展点，可抛参数类异常（如种子长度不足 4 字节的
+        /// <see cref="ArgumentException"/>）或工厂查找异常（<see cref="InvalidOperationException"/>）；
+        /// 本适配边界将其转换为 <see cref="SecurityKeyResult"/> 业务结果，不向协议栈逃逸。
+        /// 致命异常（OutOfMemory/AccessViolation 等）按 AGENTS 5.3 不捕获。
+        /// </summary>
+        public SecurityKeyResult CalculateKey(byte[] seed, SecurityAccessLevelType accessLevel, OemType oem)
         {
-            return _factory.Create(oem).CalculateKey(seed, accessLevel);
+            try
+            {
+                var algorithm = _factory.Create(oem);
+                return SecurityKeyResult.Ok(algorithm.CalculateKey(seed, accessLevel));
+            }
+            catch (Exception ex) when (ex is ArgumentException
+                or InvalidOperationException
+                or NotSupportedException)
+            {
+                return SecurityKeyResult.Fail(ex.Message);
+            }
         }
 
         /// <summary>获取所有已注册算法（供 UI 列表绑定用）</summary>

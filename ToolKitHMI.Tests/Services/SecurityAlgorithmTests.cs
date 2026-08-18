@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using FluentAssertions;
 using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services.Uds;
@@ -429,10 +430,55 @@ namespace ToolKitHMI.Tests.Services
                 var manager = new SecurityAlgorithmManager(factory);
                 var seed = new byte[] { 0x12, 0x34, 0x56, 0x78 };
 
-                var keyViaManager = manager.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                // P1-12 ②：返回值改为 SecurityKeyResult 结果对象
+                var result = manager.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
                 var keyDirect = factory.Create(OemType.Avatr).CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
 
-                keyViaManager.Should().Equal(keyDirect);
+                result.Success.Should().BeTrue();
+                result.Key.Should().Equal(keyDirect);
+            }
+
+            [Fact]
+            public void CalculateKey_ShortNonZeroSeed_ReturnsFailResult_WithoutThrowing()
+            {
+                // P1-12 ②：ECU 返回 1-3 字节非零种子时，算法实现抛 ArgumentException
+                // （BytesToUInt 要求 ≥4 字节）——管理边界必须转换为 Fail 结果而非逃逸
+                var factory = new SecurityAlgorithmFactory();
+                var manager = new SecurityAlgorithmManager(factory);
+                var shortSeed = new byte[] { 0x01, 0x02 };
+
+                var result = manager.CalculateKey(shortSeed, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+
+                result.Success.Should().BeFalse();
+                result.Key.Should().BeNull();
+                result.ErrorMessage.Should().NotBeNullOrWhiteSpace();
+            }
+
+            [Fact]
+            public void CalculateKey_FactoryCreateFailure_ReturnsFailResult_WithoutThrowing()
+            {
+                // P1-12 ②：工厂查找失败（InvalidOperationException）同样转为 Fail 结果
+                var throwingFactory = new ThrowingFactory();
+                var manager = new SecurityAlgorithmManager(throwingFactory);
+
+                var result = manager.CalculateKey(
+                    new byte[] { 0x12, 0x34, 0x56, 0x78 },
+                    SecurityAccessLevelType.RequestSeedLevel1,
+                    OemType.Avatr);
+
+                result.Success.Should().BeFalse();
+                result.ErrorMessage.Should().Contain("模拟工厂异常");
+            }
+
+            [Fact]
+            public void CalculateKey_NullSeed_ReturnsFailResult_WithoutThrowing()
+            {
+                var factory = new SecurityAlgorithmFactory();
+                var manager = new SecurityAlgorithmManager(factory);
+
+                var result = manager.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+
+                result.Success.Should().BeFalse();
             }
 
             [Fact]
@@ -441,6 +487,18 @@ namespace ToolKitHMI.Tests.Services
                 var factory = new SecurityAlgorithmFactory();
                 var manager = new SecurityAlgorithmManager(factory);
                 manager.GetAllAlgorithms().Should().HaveCount(4);
+            }
+
+            /// <summary>测试用工厂：Create 恒抛 InvalidOperationException</summary>
+            private sealed class ThrowingFactory : ISecurityAlgorithmFactory
+            {
+                public ISecurityAlgorithm Create(OemType oem) =>
+                    throw new InvalidOperationException("模拟工厂异常");
+
+                public ISecurityAlgorithm Create(string name) =>
+                    throw new InvalidOperationException("模拟工厂异常");
+
+                public IReadOnlyList<ISecurityAlgorithm> GetAll() => Array.Empty<ISecurityAlgorithm>();
             }
         }
 
