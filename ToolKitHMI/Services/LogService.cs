@@ -103,8 +103,6 @@ namespace ToolKitHMI.Services
         {
             var formatted = $"[{caller} @ {GetFileName(file)}:{line}] {message}";
 
-            bool isCritical = level == LogLevel.Fatal || level == LogLevel.Error;
-
             if (_useNLog && _logger != null)
             {
                 try
@@ -124,8 +122,19 @@ namespace ToolKitHMI.Services
                 WriteFallback(level.Name, formatted, ex);
             }
 
-            if (isCritical)
+            // P1-21：按级别区分 Flush 策略——
+            //   Fatal：同步 Flush（程序即将终止/崩溃，崩溃前日志必须落盘——ILogService 设计意图）；
+            //   Error：异步 Flush（操作失败但程序继续——日志后端故障（磁盘满/杀软锁）时
+            //          LogManager.Flush 可能阻塞 2s，同步调用会冻结 UI 命令回调线程；
+            //          异步化把阻塞移出调用线程；Flush 内部已有 try/catch 隔离异常）。
+            if (level == LogLevel.Fatal)
+            {
                 Flush();
+            }
+            else if (level == LogLevel.Error)
+            {
+                Task.Run(Flush);
+            }
         }
 
         private static string GetFileName(string file)

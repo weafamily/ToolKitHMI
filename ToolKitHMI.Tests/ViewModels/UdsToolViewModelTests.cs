@@ -1459,6 +1459,10 @@ public class UdsToolViewModelTests
 
         await InvokeSendUdsRequestCoreAsync(vm);
 
+        // P1-22：DiagnosticLog 跨线程 Add 为异步调度——等待日志条目异步生效后再断言
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count >= 1, TimeSpan.FromSeconds(3),
+            "诊断日志条目应异步生效");
+
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
             e.Status == UdsResponseStatus.Validation && e.StatusDetail == "DID=0x0000为保留值，校验无效").Which;
         entry.RequestData.Should().Be("03 22 00 00 AA AA AA AA");
@@ -1478,6 +1482,10 @@ public class UdsToolViewModelTests
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
 
         await InvokeSendUdsRequestCoreAsync(vm);
+
+        // P1-22：DiagnosticLog 跨线程 Add 为异步调度——等待日志条目异步生效后再断言
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count >= 1, TimeSpan.FromSeconds(3),
+            "诊断日志条目应异步生效");
 
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
             e.Status == UdsResponseStatus.Validation && e.RequestData == "01 22 AA AA AA AA AA AA").Which;

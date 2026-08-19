@@ -134,7 +134,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _serviceFactory = serviceFactory ?? new UdsServiceFactory();
             _pipeline = new UdsRequestPipeline();
             _commandHistory = commandHistory ?? new UdsCommandHistory();
-            _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory());
+            _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory(_log));
 
             _onStateChanged = (_, _, _) => OnSessionStateChanged();
             _sessionState.StateChanged += _onStateChanged;

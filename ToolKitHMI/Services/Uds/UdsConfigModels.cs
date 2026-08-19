@@ -179,7 +179,12 @@ namespace ToolKitHMI.Services.Uds
                     return null;
                 return new[] { Convert.ToByte(did.Substring(0, 2), 16), Convert.ToByte(did.Substring(2, 2), 16) };
             }
-            catch
+            // P1-20：限定捕获 Convert.ToByte 实际抛出的两种解析异常（AGENTS 5.2 禁止裸 catch）
+            catch (FormatException)
+            {
+                return null;
+            }
+            catch (OverflowException)
             {
                 return null;
             }
@@ -194,7 +199,12 @@ namespace ToolKitHMI.Services.Uds
                 string[] parts = config.DataPayload.Split(new[] { ' ', ',', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                 return parts.Select(p => Convert.ToByte(p.TrimStart('0', 'x', 'X'), 16)).ToArray();
             }
-            catch
+            // P1-20：限定捕获 Convert.ToByte 实际抛出的两种解析异常（AGENTS 5.2 禁止裸 catch）
+            catch (FormatException)
+            {
+                return null;
+            }
+            catch (OverflowException)
             {
                 return null;
             }

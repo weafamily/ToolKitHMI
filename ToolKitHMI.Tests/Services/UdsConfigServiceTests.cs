@@ -91,5 +91,50 @@ namespace ToolKitHMI.Tests.Services
             (await service.ExportTemplateAsync("")).Should().BeFalse();
             (await service.ExportTemplateAsync("   ")).Should().BeFalse();
         }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P1-20：CurrentConfig 防御性拷贝（Singleton 可变引用风险）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task CurrentConfig_ExternalModification_DoesNotAffectInternalState()
+        {
+            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+
+            var userConfigPath = Path.Combine(_tempDir, "user.json");
+            await File.WriteAllTextAsync(userConfigPath,
+                """{"Version":"1.0","Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVDC"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
+            (await service.LoadConfigAsync(userConfigPath)).Should().BeTrue();
+
+            // 外部修改返回的拷贝（绕过加载流程的非法写入）
+            service.CurrentConfig.Connection.RequestCanId = "0x999";
+            service.CurrentConfig.Connection.SecurityAlgorithm = "HACKED";
+
+            // 服务内部状态不受影响——再次读取仍为加载值
+            service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
+                "外部修改 CurrentConfig 拷贝不得影响服务内部状态（P1-20：防御性拷贝）");
+            service.CurrentConfig.Connection.SecurityAlgorithm.Should().Be("B70KSVDC");
+        }
+
+        [Fact]
+        public void ParseDid_InvalidHex_ReturnsNull_WithoutThrowing()
+        {
+            // P1-20：限定 catch 后非法输入行为不变（null 不抛）
+            var svc = new UdsServiceConfig { Did = "XYZ" };
+            svc.ParseDid().Should().BeNull();
+
+            var svc2 = new UdsServiceConfig { Did = "0x1G" }; // G 非十六进制
+            svc2.ParseDid().Should().BeNull();
+        }
+
+        [Fact]
+        public void ParseDataPayload_InvalidHexToken_ReturnsNull_WithoutThrowing()
+        {
+            var svc = new UdsServiceConfig { DataPayload = "AA ZZ BB" };
+            svc.ParseDataPayload().Should().BeNull();
+
+            var svc2 = new UdsServiceConfig { DataPayload = "FF 100" }; // 100 超 byte 范围
+            svc2.ParseDataPayload().Should().BeNull();
+        }
     }
 }

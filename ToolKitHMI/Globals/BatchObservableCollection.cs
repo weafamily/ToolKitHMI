@@ -43,16 +43,54 @@ namespace ToolKitHMI.Globals
 
         /// <summary>
         /// 判断当前是否在 UI 线程上执行。
+        /// P1-22：无 Application（无 UI 上下文）时直接执行并记录提示——
+        /// 无绑定场景直接修改安全；有绑定但无 Application 的罕见场景可诊断。
         /// </summary>
         private bool CheckAccess()
         {
             var disp = Dispatcher;
-            return disp == null || disp.CheckAccess();
+            if (disp == null)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    "[BatchObservableCollection] 无 Application/Dispatcher 上下文——操作直接执行（跨线程修改需自行保证线程安全）");
+                return true;
+            }
+            return disp.CheckAccess();
+        }
+
+        /// <summary>
+        /// P1-22：跨线程修改统一异步调度到 UI 线程（BeginInvoke）。
+        /// 原同步 Dispatcher.Invoke 在"UI 线程等待后台任务、后台任务调集合"场景互相等待死锁；
+        /// BeginInvoke 不阻塞调用线程（根治死锁），同优先级 FIFO 保持操作顺序；
+        /// lambda 内 try/catch 隔离（fire-and-forget 异常可诊断，不产生未观察异常）。
+        /// </summary>
+        private void InvokeOnUiThread(Action action)
+        {
+            var disp = Dispatcher;
+            if (disp == null)
+            {
+                // 无 UI 上下文：直接执行（与 CheckAccess 的 null 分支一致）
+                try { action(); }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[BatchObservableCollection] 无上下文直接执行异常: {ex.Message}");
+                }
+                return;
+            }
+
+            disp.BeginInvoke(new Action(() =>
+            {
+                try { action(); }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[BatchObservableCollection] UI 线程操作异常: {ex.Message}");
+                }
+            }), DispatcherPriority.Background);
         }
 
         /// <summary>
         /// 批量添加元素，仅在全部添加完成后触发一次通知。
-        /// 自动调度到 UI 线程执行，确保线程安全。
+        /// 自动调度到 UI 线程执行，确保线程安全（P1-22：异步调度，不阻塞调用线程）。
         /// </summary>
         /// <param name="items">要添加的元素集合</param>
         public void AddRange(IEnumerable<T> items)
@@ -66,9 +104,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(() => AddRangeInternal(list), DispatcherPriority.Background);
+                InvokeOnUiThread(() => AddRangeInternal(list));
             }
         }
 
@@ -90,7 +126,7 @@ namespace ToolKitHMI.Globals
 
         /// <summary>
         /// 批量清空元素，仅触发一次 Reset 通知。
-        /// 自动调度到 UI 线程执行，确保线程安全。
+        /// 自动调度到 UI 线程执行，确保线程安全（P1-22：异步调度，不阻塞调用线程）。
         /// </summary>
         public void ClearItemsBatch()
         {
@@ -102,9 +138,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(ClearItemsBatchInternal, DispatcherPriority.Background);
+                InvokeOnUiThread(ClearItemsBatchInternal);
             }
         }
 
@@ -126,7 +160,7 @@ namespace ToolKitHMI.Globals
         /// <summary>
         /// 批量移除前 count 个元素，仅触发一次 Reset 通知。
         /// 避免 RemoveAt(0) 循环逐条移除产生 N 次 CollectionChanged 通知风暴。
-        /// 自动调度到 UI 线程执行，确保线程安全。
+        /// 自动调度到 UI 线程执行，确保线程安全（P1-22：异步调度，不阻塞调用线程）。
         /// </summary>
         /// <param name="count">要移除的元素数量（从头部开始）</param>
         public void RemoveRangeBatch(int count)
@@ -139,9 +173,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(() => RemoveRangeBatchInternal(count), DispatcherPriority.Background);
+                InvokeOnUiThread(() => RemoveRangeBatchInternal(count));
             }
         }
 
@@ -185,9 +217,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(() => base.InsertItem(index, item));
+                InvokeOnUiThread(() => base.InsertItem(index, item));
             }
         }
 
@@ -199,9 +229,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(() => base.RemoveItem(index));
+                InvokeOnUiThread(() => base.RemoveItem(index));
             }
         }
 
@@ -213,9 +241,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(() => base.SetItem(index, item));
+                InvokeOnUiThread(() => base.SetItem(index, item));
             }
         }
 
@@ -227,9 +253,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(base.ClearItems);
+                InvokeOnUiThread(base.ClearItems);
             }
         }
 
@@ -241,9 +265,7 @@ namespace ToolKitHMI.Globals
             }
             else
             {
-                var disp = Dispatcher;
-                if (disp == null) return;
-                disp.Invoke(() => base.MoveItem(oldIndex, newIndex));
+                InvokeOnUiThread(() => base.MoveItem(oldIndex, newIndex));
             }
         }
     }

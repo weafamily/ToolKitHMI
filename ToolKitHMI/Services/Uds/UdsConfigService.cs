@@ -27,7 +27,21 @@ namespace ToolKitHMI.Services.Uds
         private readonly object _eventLock = new();
         private EventHandler? _configChangedHandlers;
 
-        public UdsServiceRootConfig CurrentConfig => _config;
+        /// <summary>
+        /// 当前配置（P1-20：防御性深拷贝——服务是配置的唯一所有权人）。
+        /// 返回 JSON 往返拷贝：外部修改返回对象不影响服务内部状态（内部状态只经
+        /// LoadConfigAsync/SaveConfigAsync/ConfigChanged 变更），杜绝"外部改引用绕过
+        /// 加载流程"的状态不一致；配置 KB 级、低频访问，拷贝开销可忽略。
+        /// </summary>
+        public UdsServiceRootConfig CurrentConfig
+        {
+            get
+            {
+                var json = JsonSerializer.Serialize(_config, _jsonOptions);
+                return JsonSerializer.Deserialize<UdsServiceRootConfig>(json, _jsonOptions)
+                    ?? new UdsServiceRootConfig();
+            }
+        }
         public string ConfigFilePath => _configFilePath;
         public bool ConfigFileExists => File.Exists(_configFilePath);
 

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using FluentAssertions;
+using Moq;
 using ToolKitHMI.Models.Uds;
+using ToolKitHMI.Services;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Security;
 using Xunit;
@@ -479,6 +481,52 @@ namespace ToolKitHMI.Tests.Services
                 var result = manager.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
 
                 result.Success.Should().BeFalse();
+            }
+
+            // ═══════════════════════════════════════════════════════
+            //  P1-19：OEM 未注册回退可诊断化（不再静默）
+            // ═══════════════════════════════════════════════════════
+
+            [Fact]
+            public void Create_UnregisteredOem_FallsBackToDefault_AndLogsWarning()
+            {
+                var logMock = new Mock<ILogService>(MockBehavior.Loose);
+                var factory = new SecurityAlgorithmFactory(logMock.Object);
+
+                var algorithm = factory.Create((OemType)999); // 未注册 OEM
+
+                algorithm.Should().NotBeNull();
+                algorithm.Oem.Should().Be(OemType.B70KSVDC, "未注册 OEM 回退默认算法（设计行为）");
+                logMock.Verify(l => l.Warn(It.Is<string>(m => m.Contains("999") && m.Contains("B70KSVDC")),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Once,
+                    "回退必须显式告警（拼写错误可诊断，P1-19）");
+            }
+
+            [Fact]
+            public void Create_MisspelledName_FallsBackToDefault_AndLogsWarning()
+            {
+                var logMock = new Mock<ILogService>(MockBehavior.Loose);
+                var factory = new SecurityAlgorithmFactory(logMock.Object);
+
+                var algorithm = factory.Create("B70KSV"); // 拼写错误
+
+                algorithm.Oem.Should().Be(OemType.B70KSVDC);
+                logMock.Verify(l => l.Warn(It.Is<string>(m => m.Contains("B70KSV")),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Once,
+                    "拼写错误的非空名字回退必须告警");
+            }
+
+            [Fact]
+            public void Create_EmptyName_FallsBackToDefault_WithoutWarning()
+            {
+                var logMock = new Mock<ILogService>(MockBehavior.Loose);
+                var factory = new SecurityAlgorithmFactory(logMock.Object);
+
+                var algorithm = factory.Create("");
+
+                algorithm.Oem.Should().Be(OemType.B70KSVDC, "空名字回退默认属正常语义");
+                logMock.Verify(l => l.Warn(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                    Times.Never, "空名字默认回退不应告警");
             }
 
             [Fact]

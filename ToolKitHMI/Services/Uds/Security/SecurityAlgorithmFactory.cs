@@ -31,9 +31,13 @@ namespace ToolKitHMI.Services.Uds.Security
     {
         private readonly Dictionary<OemType, ISecurityAlgorithm> _byOem = new();
         private readonly Dictionary<string, ISecurityAlgorithm> _byName = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ILogService? _log;
 
-        public SecurityAlgorithmFactory()
+        /// <summary>创建工厂（log 可选：回退告警可诊断性，无日志时静默）。</summary>
+        public SecurityAlgorithmFactory(ILogService? log = null)
         {
+            _log = log;
+
             // 注册内置算法
             Register(new B70KSVDCSecurityAlgorithm());
             Register(new B70KSVIUSecurityAlgorithm());
@@ -53,6 +57,11 @@ namespace ToolKitHMI.Services.Uds.Security
         {
             if (_byOem.TryGetValue(oem, out var alg))
                 return alg;
+
+            // P1-19：回退可诊断化——OEM 未注册（如配置 SecurityAlgorithm 拼写错误）时
+            // 回退默认算法会算出错误密钥，必须显式告警，不再静默
+            _log?.Warn($"[SecurityAlgorithm] OEM={oem} 未注册，回退 B70KSVDC——" +
+                       "请检查配置中的 SecurityAlgorithm 拼写");
             return _byOem.TryGetValue(OemType.B70KSVDC, out var fallback)
                 ? fallback
                 : throw new InvalidOperationException($"未注册 OEM={oem} 的安全算法，且无 B70KSVDC 回退");
@@ -62,6 +71,13 @@ namespace ToolKitHMI.Services.Uds.Security
         {
             if (!string.IsNullOrEmpty(name) && _byName.TryGetValue(name, out var alg))
                 return alg;
+
+            // P1-19：非空名字未匹配（拼写错误）→ 回退时告警；空/默认名字回退属正常默认语义不告警
+            if (!string.IsNullOrEmpty(name))
+            {
+                _log?.Warn($"[SecurityAlgorithm] 算法名 '{name}' 未注册，回退 B70KSVDC——" +
+                           "请检查配置中的 SecurityAlgorithm 拼写");
+            }
             return Create(OemType.B70KSVDC);
         }
 
