@@ -20,7 +20,6 @@ namespace ToolKitHMI.Models
         private string _mergeKey = string.Empty;
         private string _frameTypeDisplay = string.Empty;
         private string _brsDisplay = "";
-        private double _frameRate;
         private DateTime _lastUpdated = DateTime.Now;
 
         public string Timestamp { get => _timestamp; set => SetProperty(ref _timestamp, value); }
@@ -35,7 +34,6 @@ namespace ToolKitHMI.Models
         public string MergeKey { get => _mergeKey; set => SetProperty(ref _mergeKey, value); }
         public string FrameTypeDisplay { get => _frameTypeDisplay; set => SetProperty(ref _frameTypeDisplay, value); }
         public string BrsDisplay { get => _brsDisplay; set => SetProperty(ref _brsDisplay, value); }
-        public double FrameRate { get => _frameRate; set => SetProperty(ref _frameRate, value); }
         /// <summary>最后一次更新时间，用于超时清除（1 分钟内未更新则移除）</summary>
         public DateTime LastUpdated { get => _lastUpdated; set => SetProperty(ref _lastUpdated, value); }
     }

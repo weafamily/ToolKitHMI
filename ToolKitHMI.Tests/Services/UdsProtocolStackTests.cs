@@ -290,6 +290,58 @@ namespace ToolKitHMI.Tests.Services
             stack.Dispose();
         }
 
+        [Fact]
+        public async Task RequestSecurityAccess_SeedResponseLevelMismatch_ReturnsFailure_AndLocksSecurity()
+        {
+            // P2-10：种子响应 level 与请求不匹配（请求 Level1=0x01，响应 67 03 ...）——
+            // 必须视为响应异常（Fail + Locked），不得误当"已解锁"跳过密钥验证
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x05, 0x67, 0x03, 0x12, 0x34, 0x56 }); // level 3 与请求不符
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            var result = await stack.RequestSecurityAccessAsync(
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+
+            result.Success.Should().BeFalse("level 不匹配必须视为响应异常");
+            result.ValidationError.Should().Contain("level 与请求不匹配");
+            // 不得把异常响应当"已解锁"——安全状态保持 Locked
+            stack.SessionInfo.SecurityLevel.Should().Be(SecurityUnlockState.Locked);
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_QueuedAndCancelled_ReturnsFailureResult_NotThrows()
+        {
+            // P2-18：排队阶段取消（AcquireAsync 抛 OCE）与传输阶段取消语义统一——
+            // 返回失败结果而非裸抛 OCE
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 第一个请求持锁挂起（等待响应）
+            var responseGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns(responseGate.Task);
+            var first = stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            await Task.Delay(100);
+
+            // 第二个请求排队等待执行权 → 取消 → 必须返回失败结果（不抛 OCE）
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+            var second = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }, ct: cts.Token)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            second.Success.Should().BeFalse("排队取消应返回失败结果而非抛 OCE（P2-18 语义统一）");
+            second.TransportError.Should().Contain("取消");
+
+            // 清理：放行第一个请求
+            responseGate.SetResult(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+            (await first.WaitAsync(TimeSpan.FromSeconds(5))).Success.Should().BeTrue();
+            stack.Dispose();
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  P1-13：TesterPresent 启停竞态（PeriodicLoopRunner 封装）
         // ═══════════════════════════════════════════════════════════

@@ -19,6 +19,25 @@ namespace ToolKitHMI.Tests.ViewModels
         private readonly Mock<IDoutConfigParser> _doutConfigParserMock = new(MockBehavior.Loose);
         private readonly Mock<IIoSourceParser> _ioSourceParserMock = new(MockBehavior.Loose);
 
+        // ═══════════════════════════════════════════════════════════
+        //  P2-5：构造函数参数非空校验（AGENTS 2.4）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public void CodeGeneration_Constructor_NullHeaderParser_Throws()
+        {
+            var act = () => new HwaCodeGenerationViewModel(
+                _logMock.Object, null!, _doutConfigParserMock.Object);
+            act.Should().Throw<ArgumentNullException>().WithParameterName("headerParser");
+        }
+
+        [Fact]
+        public void JsonGeneration_Constructor_NullIoSourceParser_Throws()
+        {
+            var act = () => new HwaJsonGenerationViewModel(_logMock.Object, null!);
+            act.Should().Throw<ArgumentNullException>().WithParameterName("ioSourceParser");
+        }
+
         [Fact]
         public void CodeGeneration_BrowseFile_DisabledWhileBusy_EnabledWhenIdle()
         {

@@ -481,27 +481,30 @@ namespace ToolKitHMI.Services.Excel
                             if (!string.IsNullOrEmpty(remark)) rowsWithRemark++;
 
                             // 类别判定优先级：CDD_E2 > CDD_IO > CDD_BSW
+                            // P2-7：Style 访问延迟到类别命中后（ClosedXML 每单元格 Style 解析开销大——
+                            // 万行中绝大多数无 CDD 类别，跳过其 Strikethrough 检查显著提速）
                             SignalCategory? cat = null;
-                            bool isStrike = remarkCell.Style.Font.Strikethrough;
-
                             if (ContainsCddE2(remark)) { cat = SignalCategory.CddE2; rowsWithCddE2++; }
                             else if (ContainsCddIo(remark)) { cat = SignalCategory.CddIo; rowsWithCddIo++; }
                             else if (ContainsCddBsw(remark)) { cat = SignalCategory.CddBsw; rowsWithCddBsw++; }
 
-                            if (cat.HasValue && isStrike) rowsStrikethrough++;
-
-                            if (cat.HasValue && !isStrike)
+                            if (cat.HasValue)
                             {
-                                result.Add(new SignalRecord
+                                bool isStrike = remarkCell.Style.Font.Strikethrough;
+                                if (isStrike) rowsStrikethrough++;
+                                if (!isStrike)
                                 {
-                                    SignalType = SignalType.Input,
-                                    InterfaceName = signalName,
-                                    DataType = dataTypeIdx >= 0 ? (GetCellText(ws.Cell(r, dataTypeIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    SpecialProcessing = inputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, inputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    Description = inputDescIdx >= 0 ? (GetCellText(ws.Cell(r, inputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    DetailDescription = inputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, inputDetailIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    Category = cat.Value
-                                });
+                                    result.Add(new SignalRecord
+                                    {
+                                        SignalType = SignalType.Input,
+                                        InterfaceName = signalName,
+                                        DataType = dataTypeIdx >= 0 ? (GetCellText(ws.Cell(r, dataTypeIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        SpecialProcessing = inputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, inputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        Description = inputDescIdx >= 0 ? (GetCellText(ws.Cell(r, inputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        DetailDescription = inputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, inputDetailIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        Category = cat.Value
+                                    });
+                                }
                             }
                         }
                     }
@@ -522,27 +525,29 @@ namespace ToolKitHMI.Services.Excel
                             if (!string.IsNullOrEmpty(remark)) rowsWithRemark++;
 
                             // 类别判定优先级：CDD_E2 > CDD_IO > CDD_BSW
+                            // P2-7：Style 访问延迟到类别命中后（同 INPUT 分支优化）
                             SignalCategory? cat = null;
-                            bool isStrike = remarkCell.Style.Font.Strikethrough;
-
                             if (ContainsCddE2(remark)) { cat = SignalCategory.CddE2; rowsWithCddE2++; }
                             else if (ContainsCddIo(remark)) { cat = SignalCategory.CddIo; rowsWithCddIo++; }
                             else if (ContainsCddBsw(remark)) { cat = SignalCategory.CddBsw; rowsWithCddBsw++; }
 
-                            if (cat.HasValue && isStrike) rowsStrikethrough++;
-
-                            if (cat.HasValue && !isStrike)
+                            if (cat.HasValue)
                             {
-                                result.Add(new SignalRecord
+                                bool isStrike = remarkCell.Style.Font.Strikethrough;
+                                if (isStrike) rowsStrikethrough++;
+                                if (!isStrike)
                                 {
-                                    SignalType = SignalType.Output,
-                                    InterfaceName = signalName,
-                                    DataType = enumStructIdx >= 0 ? (GetCellText(ws.Cell(r, enumStructIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    SpecialProcessing = outputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, outputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    Description = outputDescIdx >= 0 ? (GetCellText(ws.Cell(r, outputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    DetailDescription = outputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, outputDetailIdx))?.Trim() ?? string.Empty) : string.Empty,
-                                    Category = cat.Value
-                                });
+                                    result.Add(new SignalRecord
+                                    {
+                                        SignalType = SignalType.Output,
+                                        InterfaceName = signalName,
+                                        DataType = enumStructIdx >= 0 ? (GetCellText(ws.Cell(r, enumStructIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        SpecialProcessing = outputSpecialIdx >= 0 ? (GetCellText(ws.Cell(r, outputSpecialIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        Description = outputDescIdx >= 0 ? (GetCellText(ws.Cell(r, outputDescIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        DetailDescription = outputDetailIdx >= 0 ? (GetCellText(ws.Cell(r, outputDetailIdx))?.Trim() ?? string.Empty) : string.Empty,
+                                        Category = cat.Value
+                                    });
+                                }
                             }
                         }
                     }

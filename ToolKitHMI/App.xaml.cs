@@ -161,18 +161,25 @@ namespace ToolKitHMI
             // 1) UI 线程未处理异常
             DispatcherUnhandledException += (s, e) =>
             {
-                try
-                {
-                    ResolveLog()?.Fatal(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException");
-                }
-                catch { }
-
-                // F-5 修复：致命异常不吞并，让进程崩溃（避免应用进入不一致状态继续运行）
+                // P2-3：日志分级——致命 → Fatal（程序无法继续）；普通 → Error（可恢复）
                 if (IsFatalException(e.Exception))
                 {
+                    try
+                    {
+                        ResolveLog()?.Fatal(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException（致命）");
+                    }
+                    catch { }
+
+                    // F-5 修复：致命异常不吞并，让进程崩溃（避免应用进入不一致状态继续运行）
                     e.Handled = false;
                     return;
                 }
+
+                try
+                {
+                    ResolveLog()?.Error(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException");
+                }
+                catch { }
 
                 // 普通异常：吞掉但弹窗通知用户（避免静默失败导致用户无感知）
                 e.Handled = true;
@@ -182,18 +189,28 @@ namespace ToolKitHMI
             // 2) Task 未观察异常（fire-and-forget async 中的异常）
             TaskScheduler.UnobservedTaskException += (s, e) =>
             {
-                try
-                {
-                    ResolveLog()?.Fatal(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException");
-                }
-                catch { }
-
-                // F-5 修复：致命异常不吞并
+                // P2-3：致命 → Fatal + FailFast（与 UI 路径"致命崩溃"策略统一——
+                // 原实现 SetObserved 不崩溃，同一致命异常两种结局；F-5 原则：
+                // 致命异常不允许应用进入不一致状态继续运行）
                 if (IsFatalException(e.Exception))
                 {
-                    e.SetObserved();  // 仍需标记已观察，但日志已记录 Fatal
+                    try
+                    {
+                        ResolveLog()?.Fatal(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException（致命，进程终止）");
+                    }
+                    catch { }
+
+                    e.SetObserved();  // 先标记已观察，防止 FailFast 前二次触发
+                    Environment.FailFast("[全局异常] 检测到未观察的致命异常", e.Exception);
                     return;
                 }
+
+                // P2-3：普通 → Error（不再一律 Fatal——Fatal 仅限程序无法继续）
+                try
+                {
+                    ResolveLog()?.Error(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException");
+                }
+                catch { }
 
                 e.SetObserved();
             };
@@ -280,24 +297,56 @@ namespace ToolKitHMI
             }
         }
 
+        // P2-4：错误弹窗互斥标志——0=无弹窗, 1=正在显示（防堆叠：
+        // 多个异常连续触发时只展示一个，其余仅记录日志）
+        private static int _errorDialogShowing;
+
         /// <summary>
         /// 向用户显示非致命异常的友好提示（非阻塞，异步弹出避免卡死 UI 线程）。
+        /// 语义：普通异常被吞掉继续运行——弹窗告知用户异常发生（防静默失败）
+        /// 并建议保存数据后重启（异常后状态可能部分不一致）。
+        /// P2-4：调度到 UI 线程 + 绑定 MainWindow owner（后台线程无 owner 弹窗可能被遮挡）；
+        /// Interlocked 防堆叠。
         /// </summary>
         private static void ShowUnexpectedError(Exception ex)
         {
-            // 在后台线程弹窗，避免阻塞 Dispatcher 队列导致二次异常
-            Task.Run(() =>
+            // P2-4：防堆叠——已有错误弹窗在显示时，新异常仅记录日志不重复弹窗
+            if (Interlocked.Exchange(ref _errorDialogShowing, 1) != 0)
+                return;
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null)
+            {
+                // 无 UI 上下文（应用关闭中）：复位标志并放弃弹窗
+                Interlocked.Exchange(ref _errorDialogShowing, 0);
+                return;
+            }
+
+            // P2-4：调度到 UI 线程弹窗（BeginInvoke 不阻塞 Dispatcher 队列），带 owner
+            dispatcher.BeginInvoke(new Action(() =>
             {
                 try
                 {
-                    MessageBox.Show(
-                        $"发生未预期错误：\n\n{ex.Message}\n\n详细信息已记录到日志。程序将继续运行，但建议保存数据后重启。",
-                        "错误",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
+                    var owner = Application.Current?.MainWindow;
+                    string message =
+                        $"发生未预期错误：\n\n{ex.Message}\n\n详细信息已记录到日志。程序将继续运行，但建议保存数据后重启。";
+
+                    if (owner != null)
+                    {
+                        MessageBox.Show(owner, message, "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                    else
+                    {
+                        MessageBox.Show(message, "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
                 }
                 catch { /* 弹窗本身失败时静默忽略 */ }
-            });
+                finally
+                {
+                    // 弹窗关闭后复位互斥标志，允许后续异常再次提示
+                    Interlocked.Exchange(ref _errorDialogShowing, 0);
+                }
+            }), System.Windows.Threading.DispatcherPriority.Normal);
         }
 
         protected override void ConfigureModuleCatalog(IModuleCatalog moduleCatalog)

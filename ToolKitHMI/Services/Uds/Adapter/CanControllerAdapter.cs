@@ -57,6 +57,11 @@ namespace ToolKitHMI.Services.Uds.Adapter
             _log = log;
         }
 
+        // P2-6：Debug 日志经条件编译包装——发布构建（未定义 ENABLE_LOG_UDSTOOL）时
+        // 调用点连同字符串插值参数一起被编译期消除（高频 RX 回调零分配）
+        [System.Diagnostics.Conditional("ENABLE_LOG_UDSTOOL")]
+        private void LogDebug(string message) => _log?.Debug(message);
+
         public void Open(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false)
         {
             _connectionConfig = new UdsConnectionConfig { FdFrame = useCanFd, FdBrs = bitRateSwitch };
@@ -117,7 +122,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
             if (_frameBuffer.TryRemove(canId, out var buf))
             {
                 while (buf.TryDequeue(out _)) { }
-                _log?.Debug($"[Adapter] 清空帧缓存 CAN ID=0x{canId:X}");
+                LogDebug($"[Adapter] 清空帧缓存 CAN ID=0x{canId:X}");
             }
         }
 
@@ -188,7 +193,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
             var msg = new CanMessage(0, (byte)_channel, canId, data, CanDirectionType.Tx,
                 effectiveCanFd ? CanFrameType.FD : CanFrameType.STD,
                 isCanFd: effectiveCanFd, bitRateSwitch: effectiveBrs);
-            _log?.Debug($"[Adapter] TX CAN ID=0x{canId:X} [{data.Length}字节]" +
+            LogDebug($"[Adapter] TX CAN ID=0x{canId:X} [{data.Length}字节]" +
                         (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
                         (isExtended ? " EXT" : "") +
                         $" {BitConverter.ToString(data).Replace("-", " ")}");
@@ -215,11 +220,11 @@ namespace ToolKitHMI.Services.Uds.Adapter
                 {
                     int dumpLen = Math.Min(cached.data.Length, 20);
                     string hexDump = BitConverter.ToString(cached.data, 0, dumpLen).Replace("-", " ");
-                    _log?.Debug($"[Adapter] RX(buffered) CAN ID=0x{canId:X} [{cached.data.Length}字节] [{hexDump}{(cached.data.Length > 20 ? "..." : "")}] age={ageMs}ms");
+                    LogDebug($"[Adapter] RX(buffered) CAN ID=0x{canId:X} [{cached.data.Length}字节] [{hexDump}{(cached.data.Length > 20 ? "..." : "")}] age={ageMs}ms");
                     return cached.data;
                 }
                 // 过期帧丢弃，继续正常接收
-                _log?.Debug($"[Adapter] 丢弃过期缓存帧 CAN ID=0x{canId:X} age={ageMs}ms");
+                LogDebug($"[Adapter] 丢弃过期缓存帧 CAN ID=0x{canId:X} age={ageMs}ms");
             }
 
             var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -272,7 +277,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
             var canId = message.Id;
 
             // ★ 入口全量日志（DEBUG 级），不漏任何帧
-            _log?.Debug($"[Adapter] ◉ RX Ch={message.Channel} ID=0x{canId:X} len={message.DataLength}" +
+            LogDebug($"[Adapter] ◉ RX Ch={message.Channel} ID=0x{canId:X} len={message.DataLength}" +
                         (message.IsCanFd ? " FD" : "") + (message.BitRateSwitch ? " BRS" : ""));
 
             // 从队列中取出第一个未取消的等待者
@@ -282,12 +287,12 @@ namespace ToolKitHMI.Services.Uds.Adapter
                 if (canId == _rxId)
                     _log?.Warn($"[Adapter] ⚠ 收到目标 RxId=0x{canId:X} 的帧，但没有等待中的请求！");
                 else
-                    _log?.Debug($"[Adapter] 帧 ID=0x{canId:X} 无队列 (rxId=0x{_rxId:X})，丢弃");
+                    LogDebug($"[Adapter] 帧 ID=0x{canId:X} 无队列 (rxId=0x{_rxId:X})，丢弃");
                 return;
             }
 
             // ★ 诊断日志：输出队列状态
-            _log?.Debug($"[Adapter] 帧 ID=0x{canId:X} 队列状态: queueCount={queue.Count} rxId=0x{_rxId:X}");
+            LogDebug($"[Adapter] 帧 ID=0x{canId:X} 队列状态: queueCount={queue.Count} rxId=0x{_rxId:X}");
 
             // 提取数据
             var data = new byte[message.DataLength];
@@ -327,7 +332,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
                 // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式
                 int dumpLen = Math.Min(data.Length, 20);
                 string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
-                _log?.Debug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
+                LogDebug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
 
                 // M-24 修复：清理队列中残留的已取消 receiver，防止无界增长
                 CleanupCancelledReceivers(queue);
@@ -346,7 +351,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
                 buf.Enqueue((data, Environment.TickCount64));
                 int dumpLen = Math.Min(data.Length, 20);
                 string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
-                _log?.Debug($"[Adapter] RX(buffered-no-rx) CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}] queued={buf.Count} rxId=0x{_rxId:X}");
+                LogDebug($"[Adapter] RX(buffered-no-rx) CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}] queued={buf.Count} rxId=0x{_rxId:X}");
             }
         }
 		
@@ -381,7 +386,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
             // 修复 P1-13：通道状态变化时检测断开/错误，触发 ErrorOccurred 通知上层
             if (_channel >= 0 && status.ChannelNumber == _channel)
             {
-                _log?.Debug($"[Adapter] Ch={status.ChannelNumber} 状态变更: Connected={status.IsConnected}");
+                LogDebug($"[Adapter] Ch={status.ChannelNumber} 状态变更: Connected={status.IsConnected}");
 
                 // 检测断开或故障状态（BUS-OFF 等），触发错误事件通知 UDS 协议栈
                 if (status.State == ChannelConnectionState.Disconnected ||

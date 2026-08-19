@@ -101,6 +101,11 @@ namespace ToolKitHMI.Services
 
         private void Log(LogLevel level, string message, Exception? ex, string caller, string file, int line)
         {
+            // P2-6：NLog 级别过滤前置——被过滤级别跳过字符串格式化与写入
+            //（原实现无条件构造 formatted 插值字符串，高频调用（每帧日志）产生大量无效分配）
+            if (_useNLog && _logger != null && !_logger.IsEnabled(level))
+                return;
+
             var formatted = $"[{caller} @ {GetFileName(file)}:{line}] {message}";
 
             if (_useNLog && _logger != null)

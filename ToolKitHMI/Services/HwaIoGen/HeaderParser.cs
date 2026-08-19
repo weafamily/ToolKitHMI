@@ -275,10 +275,11 @@ namespace ToolKitHMI.Services.HwaIoGen
                 return true;
 
             // 简单表达式：SYMBOL ± offset
+            // P2-17：offset 用 TryParse——超长 offset 抛 OverflowException 会中断整个头文件解析
             var m = Regex.Match(expr, @"^(\w+)\s*([+-])\s*(\d+)$");
-            if (m.Success && valueMap.TryGetValue(m.Groups[1].Value, out int baseVal))
+            if (m.Success && valueMap.TryGetValue(m.Groups[1].Value, out int baseVal)
+                && int.TryParse(m.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int offset))
             {
-                int offset = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
                 value = m.Groups[2].Value == "+" ? baseVal + offset : baseVal - offset;
                 return true;
             }

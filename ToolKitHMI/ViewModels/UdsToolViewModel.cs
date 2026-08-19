@@ -1137,8 +1137,8 @@ namespace ToolKitHMI.ViewModels
 
         private static string BytesToHex(byte[] bytes) => UdsMessageFormatter.BytesToHex(bytes);
 
-        private UdsSessionInfo? _sessionInfo;
-        public UdsSessionInfo? SessionInfo
+        private UdsSessionInfo _sessionInfo = new() { CurrentSession = null };
+        public UdsSessionInfo SessionInfo
         {
             get => _sessionInfo;
             set => SetProperty(ref _sessionInfo, value);
@@ -1641,6 +1641,8 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 修复 P0：完整传递诊断请求参数（DID、数据负载、功能寻址）。
         /// </summary>
+        // P2-19：保护范围注释——手动发送 / 批量 DID / 命令序列三者互斥
+        //（WaitAsync(0) 非阻塞尝试——被占用即放弃，避免死等）
         private readonly SemaphoreSlim _sendLock = new(1, 1);
 
         // P1-5：配置文件操作互斥锁——Load 与模板导出串行化，防止交错写回/读取
@@ -1992,7 +1994,6 @@ namespace ToolKitHMI.ViewModels
             SelectedCmdCommand = CmdCommandOptions.FirstOrDefault();
         }
 
-        /// <summary>
         /// <summary>
         /// 异步处理 CheckBox TwoWay 绑定触发的 TesterPresent 启停。
         /// 用户点击开关 → WPF 自动写入 IsTesterPresentRunning → setter 调用此方法。
@@ -2557,6 +2558,11 @@ namespace ToolKitHMI.ViewModels
             // P1-2：销毁即取消在途请求（页面级令牌作废；VM 销毁无需重建）
             CancelAndResetRequestToken();
             CancelBatchIfRunning(); // 销毁时取消批量任务
+
+            // P2-14：销毁时释放互斥信号量（SemaphoreSlim 实现 IDisposable——
+            // 原实现仅依赖 GC，WaitHandle 惰性分配泄漏极轻微但应显式释放）
+            try { _sendLock.Dispose(); } catch { }
+            try { _configLock.Dispose(); } catch { }
 
             // 注销 CAN 观察者（必须先注销，防止后续事件触发）
             try { _canManager.DetachObserver(this); }

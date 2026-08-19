@@ -9,6 +9,7 @@ using Microsoft.Win32;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
+using ToolKitHMI.Globals;
 using ToolKitHMI.Services.Excel.Common;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Excel;
@@ -181,7 +182,9 @@ namespace ToolKitHMI.ViewModels
 
         public string RecordCountText => $"{SignalRecords.Count(r => r.IsPaired)} paired | {SignalRecords.Count(r => !r.IsPaired && r.Category == SignalCategory.CddE2)} cfg | {SignalRecords.Count(r => r.Category == SignalCategory.CddIo)} io | {SignalRecords.Count(r => r.Category == SignalCategory.CddBsw)} bsw";
 
-        public ObservableCollection<SignalRecord> SignalRecords { get; } = new();
+        // P2-15：BatchObservableCollection——解析结果批量 AddRange（单次 CollectionChanged 通知，
+        // RecordCountText 单次重算；原逐条 Add 每次触发 4 次 Count 重算 → O(n²)）
+        public BatchObservableCollection<SignalRecord> SignalRecords { get; } = new();
 
         public ICollectionView SignalRecordsView { get; }
 
@@ -228,7 +231,10 @@ namespace ToolKitHMI.ViewModels
             GenerateCCodeCommand = new DelegateCommand(OnGenerateCCodeAsync, () => IsGenerateEnabled)
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => CddE2ExcelPath);
-            SaveCCodeCommand = new DelegateCommand(OnSaveCCode, () => !IsBusy && _generatedCCodeBytes.Length > 0)
+            // P2-15：谓词改读 IsSaveCCodeEnabled（属性 + 变更通知）——原直接读 _generatedCCodeBytes
+            // 字段无法 ObservesProperty，生成后按钮不刷新
+            SaveCCodeCommand = new DelegateCommand(OnSaveCCode, () => IsSaveCCodeEnabled)
+                .ObservesProperty(() => IsSaveCCodeEnabled)
                 .ObservesProperty(() => IsBusy);
 
             SignalRecordsView = CollectionViewSource.GetDefaultView(SignalRecords);
@@ -533,11 +539,9 @@ namespace ToolKitHMI.ViewModels
                     return;
                 }
 
+                // P2-15：批量填充（单次通知 → RecordCountText 单次重算，消除 O(n²)）
                 SignalRecords.Clear();
-                foreach (var record in _pipelineResult.SignalRecords)
-                {
-                    SignalRecords.Add(record);
-                }
+                SignalRecords.AddRange(_pipelineResult.SignalRecords);
 
                 RaisePropertyChanged(nameof(IsExportEnabled));
 
@@ -806,6 +810,9 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
+            // P2-15：导航离开即取消进行中的解析（§4.2 三重清理——不等待 Destroy 兜底；
+            // 页面 KeepAlive=false，离开即销毁，Cancel 后由 Destroy 完成 Dispose）
+            try { _parseCts?.Cancel(); } catch { }
             LogInfo($"[{nameof(Excel2NvmSignalViewModel)}] OnNavigatedFrom");
         }
 

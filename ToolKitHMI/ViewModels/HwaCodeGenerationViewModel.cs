@@ -86,9 +86,10 @@ namespace ToolKitHMI.ViewModels
         // ------------------------------------------------------------------ 构造
         public HwaCodeGenerationViewModel(ILogService log, IHeaderParser headerParser, IDoutConfigParser doutConfigParser)
         {
-            _log = log;
-            _headerParser = headerParser;
-            _doutConfigParser = doutConfigParser;
+            // P2-5：构造函数参数非空校验（AGENTS 2.4）
+            _log = log ?? throw new ArgumentNullException(nameof(log));
+            _headerParser = headerParser ?? throw new ArgumentNullException(nameof(headerParser));
+            _doutConfigParser = doutConfigParser ?? throw new ArgumentNullException(nameof(doutConfigParser));
 
             // 代码生成器列表 — 顺序决定生成代码中函数的出现顺序
             _generators = new List<IFunctionGenerator>
@@ -871,7 +872,12 @@ namespace ToolKitHMI.ViewModels
             // M-15 修复：使用快照防止 Destroy 与解析任务并发修改 EnumMembers 导致迭代异常
             List<EnumMemberModel> memberSnapshot;
             try { memberSnapshot = EnumMembers.ToList(); }
-            catch { memberSnapshot = new(); }
+            catch (Exception ex)
+            {
+                // P2-1：并发清理竞态下的快照兜底（返回空列表继续清理），记录便于诊断
+                LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] Destroy 快照失败: {ex.Message}");
+                memberSnapshot = new();
+            }
 
             foreach (var m in memberSnapshot)
             {

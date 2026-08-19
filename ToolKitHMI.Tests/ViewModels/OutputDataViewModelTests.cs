@@ -25,6 +25,24 @@ namespace ToolKitHMI.Tests.ViewModels
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
         private readonly Mock<ICanServiceManager> _canManagerMock = new(MockBehavior.Loose);
 
+        // ═══════════════════════════════════════════════════════════
+        //  P2-5：构造函数参数非空校验（AGENTS 2.4）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public void Constructor_NullLog_ThrowsArgumentNullException()
+        {
+            var act = () => new OutputDataViewModel(null!, _canManagerMock.Object);
+            act.Should().Throw<ArgumentNullException>().WithParameterName("log");
+        }
+
+        [Fact]
+        public void Constructor_NullCanManager_ThrowsArgumentNullException()
+        {
+            var act = () => new OutputDataViewModel(_logMock.Object, null!);
+            act.Should().Throw<ArgumentNullException>().WithParameterName("canManager");
+        }
+
         private OutputDataViewModel CreateVm()
         {
             _canManagerMock.Reset();

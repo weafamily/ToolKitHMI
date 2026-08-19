@@ -24,11 +24,14 @@ namespace ToolKitHMI.Globals
         /// <summary>
         /// 根据函数名和帧序号计算 CAN ID（递减规则）。
         /// 帧 0 使用基址，后续帧逐帧递减：base, base-1, base-2, ...
+        /// P2-9：下溢防护——帧号超过基址时钳制到 0（CAN ID 0 合法；
+        /// 负值经 :X3 格式化会生成非法 C 代码）
         /// </summary>
         public static int GetMonitorCanId(string funcName, int frameIndex)
         {
             int baseId = CanIdMap.TryGetValue(funcName, out var id) ? id : 0x5FF;
-            return baseId - frameIndex;
+            int result = baseId - frameIndex;
+            return result < 0 ? 0 : result;
         }
 
         /// <summary>

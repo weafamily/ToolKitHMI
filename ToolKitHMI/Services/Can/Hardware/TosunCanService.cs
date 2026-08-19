@@ -49,6 +49,11 @@ namespace ToolKitHMI.Services.Can.Hardware
         private readonly ILogService? _log;
         private readonly string _appName;
 
+        // P2-6：Debug 日志经条件编译包装——发布构建（未定义 ENABLE_LOG_CANTOOL）时
+        // 调用点连同字符串插值参数一起被编译期消除（高频回调/每帧 TX 日志零分配）
+        [System.Diagnostics.Conditional("ENABLE_LOG_CANTOOL")]
+        private void LogDebug(string message) => _log?.Debug(message);
+
         // ---- Callback 接收 ----
         /// <summary>实例级 CAN FD 回调委托。必须存为字段防止 GC 回收；注册后由 TSMaster 原生线程回调。</summary>
         private TCANFDQueueEvent_Win32? _rxCallback;
@@ -991,7 +996,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                     }
                     catch (Exception ex)
                     {
-                        _log?.Debug($"[TOSUN] 映射验证失败（不影响连接）: {ex.Message}");
+                        LogDebug($"[TOSUN] 映射验证失败（不影响连接）: {ex.Message}");
                     }
 
                     // ========== Step 5: 连接硬件 ==========
@@ -1011,7 +1016,11 @@ namespace ToolKitHMI.Services.Can.Hardware
                                     deviceType, 0, 0, 0, false));
                                 _log?.Info($"[TOSUN] 连接失败，已回滚通道 {config.ChannelNumber} 的映射");
                             }
-                            catch { }  // 回滚失败不影响主流程
+                            catch (Exception rollbackEx)
+                            {
+                                // P2-1：回滚失败不影响主流程，但需记录便于诊断
+                                LogDebug($"[TOSUN] 连接失败后回滚映射异常: {rollbackEx.Message}");
+                            }
 
                             int hwCount = 0;
                             try { RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount)); } catch { }
@@ -1036,7 +1045,11 @@ namespace ToolKitHMI.Services.Can.Hardware
                     }
 
                     // 配置仲裁域波特率（所有模式）
-                    RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(config.ChannelNumber, config.Baudrate / 1000.0f, false, true));
+                    // P2-12：返回值检查——波特率配置失败会导致通信异常，必须告警
+                    int baudRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(
+                        config.ChannelNumber, config.Baudrate / 1000.0f, false, true));
+                    if (baudRet != 0)
+                        _log?.Warn($"[TOSUN] 仲裁域波特率配置失败 ret={baudRet}（通道 {config.ChannelNumber}）");
 
                     // 若启用 CAN FD，额外配置数据段波特率
                     if (config.IsCanFdEnabled && config.FdBaudrate > 0)
@@ -1222,7 +1235,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                     uint rawId = (uint)fm.FIdentifier;
                     bool isTx = fm.FIsTx;
                     bool isFd = fm.FIsFD;
-                    _log?.Debug($"[TOSUN] CB▸ CH{ch} rawId=0x{rawId:X8} isTx={isTx} isFd={isFd} DLC={fm.FDLC}");
+                    LogDebug($"[TOSUN] CB▸ CH{ch} rawId=0x{rawId:X8} isTx={isTx} isFd={isFd} DLC={fm.FDLC}");
 
                     try
                     {
@@ -1233,13 +1246,13 @@ namespace ToolKitHMI.Services.Can.Hardware
                         {
                             if (!_channels.TryGetValue(ch, out targetCtx))
                             {
-                                _log?.Debug($"[TOSUN] CB◂ CH{ch} 通道未注册，丢弃 rawId=0x{rawId:X8}");
+                                LogDebug($"[TOSUN] CB◂ CH{ch} 通道未注册，丢弃 rawId=0x{rawId:X8}");
                                 return;
                             }
                         }
                         if (targetCtx == null || !targetCtx.IsOpen || !targetCtx.IsReceiving)
                         {
-                            _log?.Debug($"[TOSUN] CB◂ CH{ch} 通道状态异常 IsOpen={targetCtx?.IsOpen} IsReceiving={targetCtx?.IsReceiving}，丢弃 rawId=0x{rawId:X8}");
+                            LogDebug($"[TOSUN] CB◂ CH{ch} 通道状态异常 IsOpen={targetCtx?.IsOpen} IsReceiving={targetCtx?.IsReceiving}，丢弃 rawId=0x{rawId:X8}");
                             return;
                         }
 
@@ -1261,11 +1274,11 @@ namespace ToolKitHMI.Services.Can.Hardware
 
                         if (data.Length == 0)
                         {
-                            _log?.Debug($"[TOSUN] CB◂ CH{ch} canId=0x{canId:X} 零数据帧，丢弃");
+                            LogDebug($"[TOSUN] CB◂ CH{ch} canId=0x{canId:X} 零数据帧，丢弃");
                             return;
                         }
 
-                        _log?.Debug($"[TOSUN] CB✓ CH{ch} canId=0x{canId:X} len={data.Length} fd={isFd} → FireMessageReceived");
+                        LogDebug($"[TOSUN] CB✓ CH{ch} canId=0x{canId:X} len={data.Length} fd={isFd} → FireMessageReceived");
 
                         FireMessageReceived(new CanMessage(
                             (long)fm.FTimeUS, ch, canId, data,
@@ -1326,7 +1339,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                                 break;
                             }
                             if (consecutiveErrors == 1 || consecutiveErrors % 5 == 0)
-                                _log?.Debug($"[TOSUN] FIFO CH{channel} receive error ret={ret} (连续{consecutiveErrors})");
+                                LogDebug($"[TOSUN] FIFO CH{channel} receive error ret={ret} (连续{consecutiveErrors})");
                             await Task.Delay(50, cts.Token);
                             continue;
                         }
@@ -1367,7 +1380,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                             _log?.Error(ex, $"[TOSUN] FIFO CH{channel} 连续异常，退出接收循环");
                             break;
                         }
-                        _log?.Debug($"[TOSUN] FIFO CH{channel} 接收异常 (连续{consecutiveErrors}): {ex.Message}");
+                        LogDebug($"[TOSUN] FIFO CH{channel} 接收异常 (连续{consecutiveErrors}): {ex.Message}");
                         try { await Task.Delay(100, cts.Token); } catch { break; }
                     }
                 }
@@ -1536,7 +1549,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             }
             catch (Exception ex)
             {
-                _log?.Debug($"[TOSUN] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
+                LogDebug($"[TOSUN] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
             }
 
             return Task.FromResult(-1.0);

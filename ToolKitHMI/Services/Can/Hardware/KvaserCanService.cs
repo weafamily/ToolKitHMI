@@ -98,7 +98,12 @@ namespace ToolKitHMI.Services.Can.Hardware
                 {
                     _libraryInitRefCount--;
                     if (_libraryInitRefCount == 0)
+                    {
                         Canlib.canUnloadLibrary();
+                        // P2-12：卸载后必须重置加载标志——否则下次 Connect 误以为库仍加载
+                        //（canOpenChannel 在库已卸载时静默失败/异常，无明确诊断）
+                        _libraryLoaded = false;
+                    }
                 }
             }
         }
@@ -145,7 +150,10 @@ namespace ToolKitHMI.Services.Can.Hardware
                     }
 
                     // 设置硬件过滤器（接收所有报文）
-                    RunNative(() => Canlib.canSetAcceptanceFilter(handle, 0, 0, 0));
+                    // P2-12：返回值检查——过滤器设置失败不影响收发主流程，但需告警诊断
+                    var filterStatus = RunNative(() => Canlib.canSetAcceptanceFilter(handle, 0, 0, 0));
+                    if (filterStatus != Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} canSetAcceptanceFilter 失败: {filterStatus}（继续连接）");
 
                     // 启动总线
                     status = RunNative(() => Canlib.canBusOn(handle));
@@ -481,8 +489,10 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// 获取指定通道的 CAN 总线负载率。
         /// 通过 Kvaser CANlib 官方 <c>canRequestBusStatistics</c> + <c>canGetBusStatistics</c> API 读取
         /// 硬件统计的总线负载率，精度 0.01%。
+        /// P2-12：原生调用移入后台（原实现同步执行原生调用后返回 Task.FromResult——
+        /// 调用方 await 时硬件调用已阻塞当前线程）
         /// </summary>
-        public override Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 
@@ -490,28 +500,32 @@ namespace ToolKitHMI.Services.Can.Hardware
             lock (_channels)
             {
                 if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
-                    return Task.FromResult(-1.0);
+                    return -1.0;
             }
 
             try
             {
-                // Step 1: 请求硬件上报总线统计（P0-5：原生调用经 RunNative 租约门卫）
-                var status = RunNative(() => Canlib.canRequestBusStatistics(rt.Handle));
-                if (status != Canlib.canStatus.canOK)
-                    return Task.FromResult(-1.0);
+                return await Task.Run(() =>
+                {
+                    // Step 1: 请求硬件上报总线统计（P0-5：原生调用经 RunNative 租约门卫）
+                    var status = RunNative(() => Canlib.canRequestBusStatistics(rt!.Handle));
+                    if (status != Canlib.canStatus.canOK)
+                        return -1.0;
 
-                // Step 2: 读取总线统计（含 busLoad 字段，0~10000 表示 0.00%~100.00%）
-                Canlib.canBusStatistics busStats = null!;
-                status = RunNative(() => Canlib.canGetBusStatistics(rt.Handle, out busStats));
-                if (status != Canlib.canStatus.canOK)
-                    return Task.FromResult(-1.0);
+                    // Step 2: 读取总线统计（含 busLoad 字段，0~10000 表示 0.00%~100.00%）
+                    Canlib.canBusStatistics busStats = null!;
+                    status = RunNative(() => Canlib.canGetBusStatistics(rt.Handle, out busStats));
+                    if (status != Canlib.canStatus.canOK)
+                        return -1.0;
 
-                return Task.FromResult(busStats.busLoad / 100.0);
+                    return busStats.busLoad / 100.0;
+                }, cancellationToken);
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 _log?.Debug($"[Kvaser] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
-                return Task.FromResult(-1.0);
+                return -1.0;
             }
         }
 

@@ -48,6 +48,9 @@ namespace ToolKitHMI.Services.Uds.Services
             {
                 0x01 => ParseNumberOfDtc(data),
                 0x02 => ParseDtcList(data, hasAvailabilityMask: true),
+                // P2-10 修正（2026-08-02）：0x0A (reportSupportedDTCs) **含 DTCStatusAvailabilityMask**
+                //（ISO 14229-1:2020 Table A.31——59 0A DTCStatusAvailabilityMask [DTCAndStatusRecord...]，
+                // 与 0x02 同结构，DTC 从 data[3] 开始；此前被错误注释误导改为无 mask 导致解析错位）
                 0x0A => ParseDtcList(data, hasAvailabilityMask: true),
                 0x03 => ParseSnapshotIdentification(data),
                 0x04 => ParseSnapshotRecord(data),
@@ -84,9 +87,10 @@ namespace ToolKitHMI.Services.Uds.Services
 
         /// <summary>
         /// 0x02 reportDTCByStatusMask / 0x0A reportSupportedDTCs
-        /// 响应: 59 [subFn] [availabilityMask?] [DTC_H DTC_M DTC_L Status]...
-        ///   0x02 有 availabilityMask，DTC 列表从 data[3] 开始
-        ///   0x0A 无 availabilityMask，DTC 列表从 data[2] 开始
+        /// 响应: 59 [subFn] [availabilityMask] [DTC_H DTC_M DTC_L Status]...
+        ///   P2-10 修正：**0x02 与 0x0A 均含 availabilityMask**（ISO 14229-1:2020 Table A.31——
+        ///   reportSupportedDTCs 正响应 = 59 0A DTCStatusAvailabilityMask [DTCAndStatusRecord...]），
+        ///   DTC 列表均从 data[3] 开始；0x0B reportFirstTestFailedDTC 才是无 mask 的子功能。
         /// 每个 DTC = 3 字节 DTC 码 + 1 字节状态 = 4 字节
         /// </summary>
         private static string ParseDtcList(byte[] data, bool hasAvailabilityMask)
@@ -219,6 +223,8 @@ namespace ToolKitHMI.Services.Uds.Services
             if (pureSubFn != 0x02 && pureSubFn != 0x0A)
                 return string.Empty;
 
+            // P2-10 修正：0x02 与 0x0A 均含 availabilityMask（ISO 14229-1:2020 Table A.31）——
+            // DTC 列表均从 data[3] 开始（此前被错误注释误导改为 0x0A 从 data[2]，导致解析错位）
             int startIndex = 3;
             int remaining = responseUds.Length - startIndex;
 

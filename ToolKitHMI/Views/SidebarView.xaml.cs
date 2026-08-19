@@ -1,8 +1,4 @@
-using System;
-using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Threading;
-using ToolKitHMI.ViewModels;
 
 namespace ToolKitHMI.Views
 {
@@ -12,7 +8,5 @@ namespace ToolKitHMI.Views
         {
             InitializeComponent();
         }
-
-       
     }
 }

@@ -59,6 +59,15 @@ namespace ToolKitHMI.ViewModels
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
+        /// <summary>
+        /// P2-11：当前时间戳（微秒，频率无关）。
+        /// 原 `Stopwatch.GetTimestamp() / 10` 假定 QPC 频率恒为 10MHz——
+        /// 非 10MHz 平台（Stopwatch.Frequency ≠ 10_000_000）时间戳失真；
+        /// 按实际频率换算：tick × 1e6 / Frequency = 微秒。
+        /// </summary>
+        private static long NowTimestampUs() =>
+            (long)(Stopwatch.GetTimestamp() * 1_000_000.0 / Stopwatch.Frequency);
+
         /// <summary>CanId → 信号解析映射表（监控帧）</summary>
         private Dictionary<uint, List<SignalParseInfo>>? _signalMap;
 
@@ -86,8 +95,9 @@ namespace ToolKitHMI.ViewModels
 
         public OutputDataViewModel(ILogService log, ICanServiceManager canManager)
         {
-            _log = log;
-            _canManager = canManager;
+            // P2-5：构造函数参数非空校验（AGENTS 2.4）
+            _log = log ?? throw new ArgumentNullException(nameof(log));
+            _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             LogDebug($"[{nameof(OutputDataViewModel)}] 构造函数");
             CardClickCommand = new DelegateCommand<OutputDataCardModel>(ExecuteCardClick);
             // 配置加载延迟到 OnNavigatedTo（异步读文件，避免阻塞 UI 线程）
@@ -376,7 +386,7 @@ namespace ToolKitHMI.ViewModels
             try
             {
                 message = new CanMessage(
-                    timestampUs: Stopwatch.GetTimestamp() / 10,
+                    timestampUs: NowTimestampUs(), // P2-11：频率无关的微秒时间戳
                     channel: channel,
                     id: card.TestCanId,
                     data: data,
@@ -606,7 +616,7 @@ namespace ToolKitHMI.ViewModels
                 try
                 {
                     var message = new CanMessage(
-                        timestampUs: Stopwatch.GetTimestamp() / 10,
+                        timestampUs: NowTimestampUs(), // P2-11：频率无关的微秒时间戳
                         channel: channel,
                         id: canId,
                         data: data,

@@ -303,8 +303,21 @@ namespace ToolKitHMI.Services.Uds.Core
             }
 
             // Step 2: 提取种子
-            var seed = ExtractSeed(seedResult.ResponseData);
-            
+            // P2-10：ExtractSeed 校验响应 level 与请求一致——
+            // null = 响应异常（SID/level 不匹配或格式无效）；空数组 = ECU 已解锁（2 字节 67 level）
+            var seed = ExtractSeed(seedResult.ResponseData, (byte)requestSeedLevel);
+            if (seed == null)
+            {
+                _sessionState.LockSecurity();
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = 0x27,
+                    ValidationError = "安全访问响应异常：种子响应 level 与请求不匹配或响应格式无效",
+                    ElapsedMs = 0
+                };
+            }
+
             // ISO 14229-1 标准行为：空种子或全0种子说明ECU已经解锁了安全等级
             // 此时直接标记为已认证状态，不再发送 27 02 请求
             if (seed.Length == 0 || IsAllZero(seed))
@@ -397,7 +410,23 @@ namespace ToolKitHMI.Services.Uds.Core
             // 不再需要 finally Release；锁关闭后 Release 幂等，调用方永不收到 ObjectDisposedException。
             // P1-12 ①：显式 try/finally——finally 中先释放执行权、再发布延迟的会话变更，
             // 保证 SessionChanged 订阅者绝不在持锁时被调用（防同步重入自死锁 + 异常污染请求结果）。
-            var gate = await _executionLock.AcquireAsync(ct);
+            // P2-18：排队阶段取消（AcquireAsync 抛 OCE）与传输阶段取消语义统一——
+            // UDS 层约定返回结果对象而非裸抛（原排队取消 OCE 裸抛，同方法两种语义）
+            AsyncExecutionGate.GateHandle gate;
+            try
+            {
+                gate = await _executionLock.AcquireAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = sid,
+                    TransportError = "请求排队等待执行时被取消",
+                    ElapsedMs = 0
+                };
+            }
             Interlocked.Exchange(ref _insideExecutionLock, 1);
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
@@ -654,7 +683,23 @@ namespace ToolKitHMI.Services.Uds.Core
 
             // P0-4：RAII 作用域句柄自动释放执行权（含异常路径），不再需要 finally
             // P1-12 ①：显式 try/finally——先释放执行权再发布延迟的会话变更（见 ExecuteAsync）
-            var gate = await _executionLock.AcquireAsync(ct);
+            // P2-18：排队取消统一为结果对象（见 ExecuteAsync）
+            AsyncExecutionGate.GateHandle gate;
+            try
+            {
+                gate = await _executionLock.AcquireAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = expectedSid,
+                    RequestData = requestData,
+                    TransportError = "请求排队等待执行时被取消",
+                    ElapsedMs = 0
+                };
+            }
             Interlocked.Exchange(ref _insideExecutionLock, 1);
             var sw = Stopwatch.StartNew();
 
@@ -773,13 +818,16 @@ namespace ToolKitHMI.Services.Uds.Core
         //   (密钥计算已委托给 SecurityAlgorithmManager)
         // ============================================================
 
-        private static byte[] ExtractSeed(byte[] responseData)
+        private static byte[]? ExtractSeed(byte[] responseData, byte expectedLevel)
         {
             // 正响应: 67 [level] [seed...], 负响应: 7F 27 [NRC]
             // 当ECU已解锁安全等级时，返回全0种子，响应可能只有2字节 (67 01)
-            if (responseData == null || responseData.Length < 2) return Array.Empty<byte>();
-            if (responseData[0] != (0x27 | 0x40)) return Array.Empty<byte>();
-            
+            // P2-10：校验响应 level 与请求一致（ISO 14229-1）——
+            // null = 响应异常（SID 非 0x67 / level 不匹配 / 长度不足）；空数组 = ECU 已解锁
+            if (responseData == null || responseData.Length < 2) return null;
+            if (responseData[0] != (0x27 | 0x40)) return null;
+            if (responseData[1] != expectedLevel) return null; // level 不匹配 → 异常（非"已解锁"）
+
             // 提取种子部分（从第3字节开始，可能为空）
             if (responseData.Length > 2)
             {
@@ -788,7 +836,7 @@ namespace ToolKitHMI.Services.Uds.Core
                 Array.Copy(responseData, 2, seed, 0, seedLen);
                 return seed;
             }
-            
+
             // 响应只有2字节 (67 01)，返回空种子（表示ECU已解锁）
             return Array.Empty<byte>();
         }

@@ -13,13 +13,17 @@ namespace ToolKitHMI.Models.Uds
         private string _timestamp = string.Empty;
         public string Timestamp { get => _timestamp; set => SetProperty(ref _timestamp, value); }
 
+        /// <summary>
+        /// 时间显示（去毫秒）：按毫秒分隔符 '.' 截断——原实现假定固定 12 字符格式
+        /// （"HH:mm:ss.fff"）Substring(0,8)，格式变更即错位（P2-19）。
+        /// </summary>
         public string TimeDisplay
         {
             get
             {
                 if (string.IsNullOrEmpty(_timestamp)) return string.Empty;
-                if (_timestamp.Length >= 12) return _timestamp.Substring(0, 8);
-                return _timestamp;
+                int dotIdx = _timestamp.IndexOf('.');
+                return dotIdx > 0 ? _timestamp.Substring(0, dotIdx) : _timestamp;
             }
         }
 

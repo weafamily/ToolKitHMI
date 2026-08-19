@@ -33,8 +33,9 @@ namespace ToolKitHMI.ViewModels
 
         public SidebarViewModel(IRegionManager regionManager, ILogService log)
         {
-            _regionManager = regionManager;
-            _log = log;
+            // P2-5：构造函数参数非空校验（AGENTS 2.4）
+            _regionManager = regionManager ?? throw new ArgumentNullException(nameof(regionManager));
+            _log = log ?? throw new ArgumentNullException(nameof(log));
 
             // 初始化命令
             ToggleSidebarCommand = new DelegateCommand(ToggleSidebar);

@@ -450,6 +450,29 @@ public class CanToolViewModelTests
     }
 
     [Fact]
+    public async Task PeriodicSend_TooShortPeriod_ResetsTo100ms()
+    {
+        // P2-7：周期下限 100ms（AGENTS 9.2）——1/10/20ms 不再被允许
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(async () =>
+        {
+            vm.IsBusOn = true;
+            vm.SendTriggerMode = TriggerMode.Cycle;
+            vm.SendPeriod = "1";  // 低于下限
+            vm.SendData = "11 22 33 44 55 66 77 88";
+
+            await InvokeStartPeriodicAsync(vm);
+        });
+
+        vm.SendPeriod.Should().Be("100", "低于 100ms 的周期必须重置为 100ms（P2-7）");
+        vm.IsPeriodicRunning.Should().BeTrue();
+        InvokeStopPeriodic(vm);
+    }
+
+    [Fact]
     public async Task PeriodicSend_StartTwice_RestartsCleanly()
     {
         var vm = await CreateViewModelAsync();

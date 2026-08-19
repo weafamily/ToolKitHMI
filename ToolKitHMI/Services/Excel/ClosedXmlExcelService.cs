@@ -632,7 +632,14 @@ namespace ToolKitHMI.Services.Excel
                     if (value is IConvertible)
                     {
                         try { cell.Value = Convert.ToDouble(value, CultureInfo.InvariantCulture); }
-                        catch { cell.Value = value.ToString(); }
+                        catch (Exception ex)
+                        {
+                            // P2-1：转换失败回退为字符串（保留数据），补日志可诊断
+                            //（静态工具方法无法访问 _log——用 Debug 输出）
+                            System.Diagnostics.Debug.WriteLine(
+                                $"[ClosedXmlExcel] 数值类型 {value.GetType().Name} 转 double 失败，回退字符串写入: {ex.Message}");
+                            cell.Value = value.ToString();
+                        }
                     }
                     else
                     {

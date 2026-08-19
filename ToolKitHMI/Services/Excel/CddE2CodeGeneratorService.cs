@@ -47,6 +47,12 @@ namespace ToolKitHMI.Services.Excel
             {
                 try
                 {
+                    // P2-17：写前创建目录（与 ClosedXmlExcelService 一致）——
+                    // 原输出目录缺失时 DirectoryNotFoundException 被吞为失败
+                    var outputDir = Path.GetDirectoryName(outputCFilePath);
+                    if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
+                        Directory.CreateDirectory(outputDir);
+
                     await File.WriteAllBytesAsync(outputCFilePath, bytesResult.Content);
                     _log.Info($"CDD_E2.c 生成完成: {outputCFilePath} ({result.TotalRows} rows, {result.PlaceholderCount} placeholder, {result.ByteCount} bytes)");
                 }

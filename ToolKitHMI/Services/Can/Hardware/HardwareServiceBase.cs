@@ -110,6 +110,11 @@ namespace ToolKitHMI.Services.Can.Hardware
                 MessageSubject.NotifyChannelStatus(this,
                     new ChannelStatusInfo(channel, ChannelConnectionState.Disconnected));
             }
+            catch (OperationCanceledException)
+            {
+                // P2-12：取消是正常流程——向上传播（AGENTS 3.4），不得包装成 CanServiceException
+                throw;
+            }
             catch (Exception ex)
             {
                 throw new CanServiceException($"通道 {channel} 断开失败", ex,

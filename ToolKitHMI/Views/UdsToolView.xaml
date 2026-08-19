@@ -37,7 +37,6 @@
 
         <!-- ========== Converter ========== -->
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
-        <converters:BoolToCollapsedConverter x:Key="BoolToCollapsed" />
         <converters:HexByteCountConverter x:Key="HexByteCount" />
 
         <!-- ========== 面板标题栏 ========== -->
@@ -404,65 +403,6 @@
             </Setter>
         </Style>
 
-        <DataTemplate x:Key="LongContentTemplate">
-            <Grid Margin="12,6">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0"
-                           Text="{Binding Label}"
-                           Foreground="{StaticResource UdsTextMuted}"
-                           FontSize="11" />
-                <ScrollViewer Grid.Row="1"
-                              Margin="0,4,0,0"
-                              Height="180"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
-                    <TextBlock Text="{Binding Value}"
-                               Foreground="{StaticResource UdsTextPrimary}"
-                               FontFamily="Consolas" FontSize="11"
-                               TextWrapping="Wrap" />
-                </ScrollViewer>
-            </Grid>
-        </DataTemplate>
-
-        <DataTemplate x:Key="WideContentTemplate">
-            <Grid Margin="12,6">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0"
-                           Text="{Binding Label}"
-                           Foreground="{StaticResource UdsTextMuted}"
-                           FontSize="11" />
-                <TextBlock Grid.Row="1"
-                           Margin="0,4,0,0"
-                           Text="{Binding Value}"
-                           Foreground="{StaticResource UdsTextPrimary}"
-                           FontFamily="Consolas" FontSize="11"
-                           TextWrapping="Wrap" />
-            </Grid>
-        </DataTemplate>
-
-        <DataTemplate x:Key="DefaultContentTemplate">
-            <Grid Margin="12,6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="72" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0"
-                           Text="{Binding Label}"
-                           Foreground="{StaticResource UdsTextMuted}"
-                           FontSize="11" VerticalAlignment="Top" />
-                <TextBlock Grid.Column="1"
-                           Text="{Binding Value}"
-                           Foreground="{StaticResource UdsTextPrimary}"
-                           FontFamily="Consolas" FontSize="11"
-                           TextWrapping="Wrap" VerticalAlignment="Top" />
-            </Grid>
-        </DataTemplate>
     </UserControl.Resources>
 
     <!-- ==================== 根布局 ==================== -->

@@ -88,8 +88,9 @@ namespace ToolKitHMI.ViewModels
 
         public AnalogDataViewModel(ILogService log, ICanServiceManager canManager)
         {
-            _log = log;
-            _canManager = canManager;
+            // P2-5：构造函数参数非空校验（AGENTS 2.4）
+            _log = log ?? throw new ArgumentNullException(nameof(log));
+            _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             LogDebug($"[{nameof(AnalogDataViewModel)}] 构造函数");
             // 配置加载延迟到 OnNavigatedTo（异步读文件，避免阻塞 UI 线程）
         }

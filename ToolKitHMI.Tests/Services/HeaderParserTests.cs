@@ -73,5 +73,30 @@ namespace ToolKitHMI.Tests.Services
             result[1].GlobalIndex.Should().Be(3);
             result[2].GlobalIndex.Should().Be(4, "显式值跳转后计数器继续递增");
         }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P2-17：符号引用 + 超长 offset 不中断解析
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public void ParseEnums_ExpressionWithHugeOffset_DoesNotThrow_ContinuesParsing()
+        {
+            // 符号引用 + 远超 int 范围的 offset：原 int.Parse 抛 OverflowException 中断整个解析；
+            // P2-17：TryParse 失败 → 该成员回退自动计数，解析继续
+            var source = @"typedef enum {
+                MEM_BASE = 10,
+                MEM_OVERFLOW = MEM_BASE + 999999999999999999999,
+                MEM_AFTER
+            } INPUTS_ENUM;";
+
+            var result = Parse(source);
+
+            result.Should().HaveCount(3);
+            result[0].GlobalIndex.Should().Be(10);
+            result[1].MemberName.Should().Be("MEM_OVERFLOW");
+            result[1].GlobalIndex.Should().Be(11, "溢出表达式回退为自动计数（不抛异常）");
+            result[2].MemberName.Should().Be("MEM_AFTER");
+            result[2].GlobalIndex.Should().Be(12, "后续成员继续解析（不中断）");
+        }
     }
 }

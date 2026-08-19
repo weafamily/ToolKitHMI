@@ -1387,9 +1387,11 @@ namespace ToolKitHMI.ViewModels
             if (IsPeriodicRunning)
                 StopPeriodic();
 
-            if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < 1)
+            // P2-7：周期下限 100ms（AGENTS 9.2 定时器周期不低于 100ms——
+            // 原实现仅拒绝 <1ms，1/10/20ms 均被允许，高频周期发送无意义且徒增总线负载）
+            if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < 100)
             {
-                LogWarn("[CAN] 周期过短（<1ms），已重置为 100ms");
+                LogWarn("[CAN] 周期过短（<100ms），已重置为 100ms");
                 periodMs = 100;
                 SendPeriod = "100";
             }

@@ -29,11 +29,12 @@ namespace ToolKitHMI.ViewModels
         private CancellationTokenSource? _cts;
         private ParsedIoResult? _lastResult;
 
-        [Conditional("ENABLE_LOG_SETTINGS")]
+        // P2-16：日志符号独立（原复用 ENABLE_LOG_SETTINGS——JSON 页日志应可单独开关）
+        [Conditional("ENABLE_LOG_HWAJSON")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_SETTINGS")]
+        [Conditional("ENABLE_LOG_HWAJSON")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_SETTINGS")]
+        [Conditional("ENABLE_LOG_HWAJSON")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
@@ -70,8 +71,9 @@ namespace ToolKitHMI.ViewModels
 
         public HwaJsonGenerationViewModel(ILogService log, IIoSourceParser ioSourceParser)
         {
-            _log = log;
-            _ioSourceParser = ioSourceParser;
+            // P2-5：构造函数参数非空校验（AGENTS 2.4）
+            _log = log ?? throw new ArgumentNullException(nameof(log));
+            _ioSourceParser = ioSourceParser ?? throw new ArgumentNullException(nameof(ioSourceParser));
 
             // P1-9：解析中禁用浏览/拖拽换文件（与 CodeGen 页 M-14 守卫一致）——
             // 防止解析续体把旧文件结果灌入新文件 UI / 生成用错数据
@@ -222,9 +224,11 @@ namespace ToolKitHMI.ViewModels
         {
             if (!HasFile || string.IsNullOrEmpty(LoadedFilePath)) return;
 
-            // 取消上一次未完成的解析
-            _cts?.Cancel();
+            // P2-16：替换 CTS 前取消并释放旧实例（原仅 Cancel——WaitHandle 惰性分配泄漏极轻微但应显式释放）
+            var previousCts = _cts;
             _cts = new CancellationTokenSource();
+            try { previousCts?.Cancel(); } catch { }
+            try { previousCts?.Dispose(); } catch { }
             var ct = _cts.Token;
 
             IsBusy = true;
@@ -270,8 +274,11 @@ namespace ToolKitHMI.ViewModels
         {
             if (_lastResult == null) return;
 
-            _cts?.Cancel();
+            // P2-16：替换 CTS 前取消并释放旧实例（同 ExecuteParseAsync）
+            var previousCts = _cts;
             _cts = new CancellationTokenSource();
+            try { previousCts?.Cancel(); } catch { }
+            try { previousCts?.Dispose(); } catch { }
             var ct = _cts.Token;
 
             IsBusy = true;
@@ -287,6 +294,7 @@ namespace ToolKitHMI.ViewModels
 
                 ParsedIoResult result = _lastResult;
 
+                // P2-2：Task.Run 传 ct（启动取消支持；内层 WriteJsonAsync 已传 ct）
                 await Task.Run(async () =>
                 {
                     // 1. input.json

@@ -222,7 +222,7 @@ namespace ToolKitHMI.Tests.Services
         public void ParseResponse_SubFn0A_SupportedDtc_ParsesList()
         {
             var ctx = new UdsServiceContext { Sid = 0x19, SubFunctionId = 0x0A };
-            // 59 0A [availMask] [DTC1: 01 02 03 04]
+            // P2-10 修正（规范对齐）：0x0A 含 availabilityMask——59 0A [mask] [DTC1: 01 02 03 04]
             var response = new byte[]
             {
                 0x59, 0x0A, 0xFF,
@@ -368,6 +368,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public void ParseDtcInfoForDisplay_SubFn0A_ReturnsDtcList()
         {
+            // P2-10 修正（规范对齐）：0x0A 含 availabilityMask——59 0A [mask] [DTC 记录]
             var response = new byte[]
             {
                 0x59, 0x0A, 0xFF,
@@ -401,6 +402,50 @@ namespace ToolKitHMI.Tests.Services
             var display = ReadDtcInfoHandler.ParseDtcInfoForDisplay(response);
             // pureSubFn = 0x82 & 0x7F = 0x02
             display.Should().Contain("DTC Number:1");
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P2-10 修正：0x0A 含 availabilityMask（ISO 14229-1:2020 Table A.31）——
+        //  与 0x02 同结构（59 0A mask [DTCAndStatusRecord...]），DTC 从 data[3] 开始
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public void ParseDtcInfoForDisplay_SubFn0x0A_WithAvailabilityMask_DtcFromIndex3()
+        {
+            // 0x0A 响应：59 0A [mask=0xFF] [DTC1 3字节+status] [DTC2 3字节+status]
+            var response = new byte[]
+            {
+                0x59, 0x0A, 0xFF,
+                0x12, 0x34, 0x56, 0x40,
+                0x78, 0x9A, 0xBC, 0x00
+            };
+
+            var display = ReadDtcInfoHandler.ParseDtcInfoForDisplay(response);
+
+            display.Should().Contain("DTC Number:2");
+            display.Should().Contain("$123456");
+            display.Should().Contain("$789ABC");
+        }
+
+        [Fact]
+        public void ParsePositiveResponse_SubFn0x0A_UsesAvailabilityMask()
+        {
+            // P2-10 修正：0x0A 与 0x02 同结构——59 0A mask + DTC 记录
+            var response = new byte[]
+            {
+                0x59, 0x0A, 0xFF,
+                0x12, 0x34, 0x56, 0x40,
+                0x78, 0x9A, 0xBC, 0x00
+            };
+
+            var result = _handler.ParseResponse(response, new UdsServiceContext { Sid = 0x19, SubFunctionId = 0x0A });
+
+            result.Success.Should().BeTrue();
+            result.Message.Should().Contain("2 个 DTC");
+            result.Message.Should().Contain("123456");
+            result.Message.Should().Contain("789ABC");
+            // 状态可用掩码应被显示（0x0A 含 mask）
+            result.Message.Should().Contain("可用掩码: 0xFF");
         }
     }
 }
