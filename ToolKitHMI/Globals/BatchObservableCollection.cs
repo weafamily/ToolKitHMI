@@ -89,8 +89,15 @@ namespace ToolKitHMI.Globals
         }
 
         /// <summary>
-        /// 批量添加元素，仅在全部添加完成后触发一次通知。
+        /// 批量添加元素，仅在全部添加完成后触发通知。
+        /// <para>
+        /// 通知语义（2026-08-20 优化）：条目静默插入后<b>逐条触发 Add 通知（带正确索引）</b>。
+        /// 相比 Reset：DataGrid 不重建已实现行容器（旧行不动，无跳转/闪烁）；
+        /// 相比多条目范围 Add：WPF ListCollectionView 不支持范围通知
+        /// （ValidateCollectionChangedEventArgs 抛 NotSupportedException），逐条 Add 是框架支持且
+        /// 布局合并代价最低的方式——同一 Dispatcher 回调内的连续 Add 会在单帧内完成布局。
         /// 自动调度到 UI 线程执行，确保线程安全（P1-22：异步调度，不阻塞调用线程）。
+        /// </para>
         /// </summary>
         /// <param name="items">要添加的元素集合</param>
         public void AddRange(IEnumerable<T> items)
@@ -110,6 +117,7 @@ namespace ToolKitHMI.Globals
 
         private void AddRangeInternal(List<T> list)
         {
+            int startIndex = Count;
             Interlocked.Increment(ref _suppressCount);
             try
             {
@@ -121,7 +129,13 @@ namespace ToolKitHMI.Globals
                 Interlocked.Decrement(ref _suppressCount);
             }
 
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            // 逐条 Add 通知（含索引）：ListCollectionView 兼容；DataGrid 仅为新增行生成容器；
+            // 同一调用内连续通知在单帧内合并布局，配合上层的定频冲刷与滚动节流实现平滑跟随。
+            for (int i = 0; i < list.Count; i++)
+            {
+                OnCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Add, list[i], startIndex + i));
+            }
         }
 
         /// <summary>

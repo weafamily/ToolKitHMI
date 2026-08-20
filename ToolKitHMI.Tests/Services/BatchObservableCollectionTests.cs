@@ -74,5 +74,36 @@ namespace ToolKitHMI.Tests.Services
 
             collection.Should().HaveCount(5, "UI 线程直接操作应同步生效（同步路径回归）");
         }
+
+        [Fact]
+        public async Task AddRange_RaisesPerItemAddEvents_WithCorrectIndices_NoReset()
+        {
+            var collection = new BatchObservableCollection<int>();
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                int addEvents = 0;
+                int resetEvents = 0;
+                var addedValues = new List<int>();
+                var addedIndexes = new List<int>();
+                collection.CollectionChanged += (_, e) =>
+                {
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Add)
+                    {
+                        addEvents++;
+                        addedValues.Add((int)e.NewItems![0]!);
+                        addedIndexes.Add(e.NewStartingIndex);
+                    }
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                        resetEvents++;
+                };
+
+                collection.AddRange(new[] { 10, 20, 30 });
+
+                addEvents.Should().Be(3, "批量添加应逐条 Add 通知（WPF ListCollectionView 兼容）");
+                addedValues.Should().Equal(10, 20, 30);
+                addedIndexes.Should().Equal(new[] { 0, 1, 2 }, "逐条通知应携带正确索引");
+                resetEvents.Should().Be(0, "不得触发 Reset（避免 DataGrid 全量重建跳转）");
+            });
+        }
     }
 }

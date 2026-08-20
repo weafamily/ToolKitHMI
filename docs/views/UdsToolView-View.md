@@ -616,3 +616,25 @@ $Cmd:{cmd1},{cmd2},...,{name}
 - **注意事项**：`DiagnosticLog` 跨线程添加为异步调度，断言前必须 `WaitUntilAsync(() => Count >= n)`（`Tests:1463`）；批量添加日志需放在**单个** Dispatcher operation 内，逐条 `InvokeAsync` 会触发嵌套消息泵导致栈溢出（`Tests:1639-1643`）。
 
 **尚未被既有测试覆盖、建议新增的用例**：AC-19（热更新仅 1 次）、AC-26/27（`$2E BackRead` 回读）、AC-41~43（TesterPresent 三态回退）、AC-55/56（详情面板项构建）、AC-57~62（`LoadConfigurationAsync` 恢复顺序与非法字段容错，需将 `OpenFileDialog` 抽出或直接测 `RestoreServiceStateFromConfig`）、AC-63~66（`BuildUdsRequestPrefix` 各 SID 分支）、AC-67（`CaretBytePosition`）、AC-68（`_sendLock` 互斥）。
+
+---
+
+## 7. 更新记录（2026-08-20 · 批量 2F 页面卡滞修复 · 最终方案）
+
+**问题**：批量执行 0x2F 等 DID 类服务时页面卡滞——批量循环全程编排在 UI 线程，每项日志逐条插入 `DiagnosticLog` 并经 `DataGridAutoScrollBehavior` 逐条触发 DataGrid `ScrollIntoView` 强制布局；叠加 2F 长控制状态响应文本（Wrap 换行测量）与 ECU 0x78 长挂起（单条最坏 15s），UI 线程被持续占满。
+
+**最终方案（经三轮迭代定稿：保持逐行实时通知 + 消除卡滞因素）**：
+
+| 组件 | 说明 | 文件 |
+|---|---|---|
+| `UdsLogEntry.CanIdDisplay` 物化 | 由「每次渲染执行 `Regex.Replace`」改为 `Direction` 写入时预计算缓存（`[GeneratedRegex]`），渲染零成本 | `Models/Uds/UdsLogEntry.cs` |
+| `DispatcherThrottle` | UI 动作固定窗口（100ms）尾沿节流器：窗口内多次 Trigger 至多执行一次 action；Dispose 后不再执行 | `Globals/DispatcherThrottle.cs` |
+| `DataGridAutoScrollBehavior` 改造 | 逐条 BeginInvoke 滚动 → `DispatcherThrottle` 合并滚动；智能滚动——仅当用户已处于（或接近）底部时才自动滚动，上翻查看历史不打断 | `Behaviors/DataGridAutoScrollBehavior.cs` |
+| `BatchObservableCollection.AddRange` 语义 | Reset（DataGrid 全量重建旧行→跳转/闪烁）→ **逐条 Add 通知（带索引）**；多条目范围 Add 被 WPF `ListCollectionView` 拒绝（NotSupportedException），逐条 Add 两者兼顾 | `Globals/BatchObservableCollection.cs` |
+| DataGrid 固定行高 + 省略号 | `RowHeight=26` + 行样式 `Height=26`；请求/响应/状态列 `TextTrimming=CharacterEllipsis`（去 Wrap 换行测量）+ 悬停 ToolTip 全文（详情面板本就有全文）——单行渲染测量成本降到最低 | `Views/UdsToolView.xaml` |
+
+**日志行为（用户定稿）**：**逐行实时通知**——每条诊断日志立即写入 `DiagnosticLog`（单条 Add 通知，DataGrid 增量追加，无任何聚合/缓冲/定频冲刷）；性能靠上述"渲染成本治理"而非"通知节流"保证。
+
+**迭代轨迹（备查）**：① 全量聚合（批量结束才见→数据迟滞）→ ② 定频冲刷 500ms（每次冲刷大量报文→Reset 全量重建跳转）→ ③ 逐条 Add 替代 Reset（ListCollectionView 崩溃→改逐行）→ ④ **最终：逐行直写 + 渲染治理**（`BatchCollectionBuffer` 组件已删除，不留死代码）。
+
+**测试**：`BatchObservableCollectionTests`（+AddRange 逐条 Add 索引/零 Reset 断言）、`DispatcherThrottleTests`（4 例）、`UdsLogEntryTests`（5 例）、`UdsToolViewAcceptanceTests.Batch_LogsAppearLive_PerLine_DuringBatch`（批量挂起窗口内日志逐行出现）；全量回归 830/830。

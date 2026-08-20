@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.RegularExpressions;
 using Prism.Mvvm;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Core;
@@ -8,7 +9,7 @@ namespace ToolKitHMI.Models.Uds
     /// <summary>
     /// 诊断日志条目，用于页面列表绑定
     /// </summary>
-    public class UdsLogEntry : BindableBase
+    public partial class UdsLogEntry : BindableBase
     {
         private string _timestamp = string.Empty;
         public string Timestamp { get => _timestamp; set => SetProperty(ref _timestamp, value); }
@@ -27,17 +28,39 @@ namespace ToolKitHMI.Models.Uds
             }
         }
 
-        private string _direction = string.Empty;
-        public string Direction { get => _direction; set => SetProperty(ref _direction, value); }
+        /// <summary>
+        /// 剥离 CAN ID 显示中的 "(dlc=…)" 后缀（ISO-TP 帧日志格式）。
+        /// 编译期生成正则（GeneratedRegex），无运行时解析开销。
+        /// </summary>
+        [GeneratedRegex(@"\(dlc=[^)]+\)")]
+        private static partial Regex DlcSuffixRegex();
 
-        public string CanIdDisplay
+        private string _direction = string.Empty;
+
+        /// <summary>
+        /// 方向文本。设置时同步物化 CanIdDisplay 缓存——
+        /// 行容器在 DataGrid 回收重建时反复渲染，每次渲染执行正则替换会产生大量
+        /// 无效重复计算（批量日志风暴下放大 UI 卡滞），故改为"写入一次、渲染零成本"。
+        /// </summary>
+        public string Direction
         {
-            get
+            get => _direction;
+            set
             {
-                if (string.IsNullOrEmpty(_direction)) return string.Empty;
-                return System.Text.RegularExpressions.Regex.Replace(_direction, @"\(dlc=[^)]+\)", string.Empty);
+                if (SetProperty(ref _direction, value))
+                {
+                    _canIdDisplay = string.IsNullOrEmpty(value)
+                        ? string.Empty
+                        : DlcSuffixRegex().Replace(value, string.Empty);
+                    RaisePropertyChanged(nameof(CanIdDisplay));
+                }
             }
         }
+
+        private string _canIdDisplay = string.Empty;
+
+        /// <summary>CAN ID 显示文本（物化缓存，由 Direction 写入时预计算）。</summary>
+        public string CanIdDisplay => _canIdDisplay;
 
         private string _service = string.Empty;
         public string Service { get => _service; set => SetProperty(ref _service, value); }

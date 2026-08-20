@@ -852,7 +852,12 @@ namespace ToolKitHMI.ViewModels
         public BatchObservableCollection<UdsLogEntry> DiagnosticLog { get; } = new();
 
         /// <summary>
-        /// P1-4：诊断日志统一添加入口——超上限时批量裁剪最旧条目（内存有界）。
+        /// <summary>
+        /// P1-4：诊断日志统一添加入口——逐行实时写入（用户要求逐行通知 UI）：
+        /// 每条日志立即 Add 到 DiagnosticLog（单条 Add 通知，DataGrid 增量追加），
+        /// 超上限时批量裁剪最旧条目（内存有界）。
+        /// UI 响应优化依赖：滚动节流 + 智能滚动（DataGridAutoScrollBehavior）、
+        /// CanIdDisplay 物化（UdsLogEntry）、固定行高 + 省略号（UdsToolView.xaml）。
         /// 线程安全：BatchObservableCollection 的修改操作自动调度到 UI 线程。
         /// </summary>
         private void AddDiagnosticLog(UdsLogEntry entry)
@@ -2084,6 +2089,8 @@ namespace ToolKitHMI.ViewModels
 
                 LogInfo($"[UDS] 批量执行开始 — 服务=0x{sid:X2} 共 {total} 个 DID");
 
+                // 日志逐行实时写入（用户要求逐行通知 UI）；UI 响应优化依赖
+                // 滚动节流 + 智能滚动（DataGridAutoScrollBehavior）与 CanIdDisplay 物化、固定行高。
                 for (int i = 0; i < total; i++)
                 {
                     ct.ThrowIfCancellationRequested();

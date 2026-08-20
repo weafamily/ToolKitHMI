@@ -852,4 +852,65 @@ public class UdsToolViewAcceptanceTests
     }
 
     #endregion
+
+    #region 逐行日志实时通知（2026-08-20 用户要求：批量期间日志逐条即时呈现，无聚合缓冲）
+
+    [Fact(DisplayName = "批量日志逐行实时：批量进行中日志即逐条出现（无聚合缓冲）")]
+    public async Task Batch_LogsAppearLive_PerLine_DuringBatch()
+    {
+        var vm = await CreateViewModelAsync();
+        await ConnectAndOpenStackAsync(vm);
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(true); // 批量循环直读栈 IsOpen
+
+        _configServiceMock.Setup(c => c.GetPresetsForService(0x22))
+            .Returns(new List<UdsParameterPresetJson>
+            {
+                new() { IsDefault = true, DataIdentifier = new UdsDataIdentifierJson { DataIdentifier = "F190", DidDescription = "T1" } },
+                new() { DataIdentifier = new UdsDataIdentifierJson { DataIdentifier = "F191", DidDescription = "T2" } },
+                new() { DataIdentifier = new UdsDataIdentifierJson { DataIdentifier = "F192", DidDescription = "T3" } }
+            });
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+        vm.DidPresetOptions.Should().HaveCount(3, "0x22 预设应已填充");
+
+        // 第 2 条请求挂起（门闩），第 1 条成功后其诊断日志应已逐行出现
+        var secondGate = new TaskCompletionSource<UdsServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int call = 0;
+        _udsStackMock.Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Returns((byte sid, byte? sub, byte[]? did, byte[]? payload, CancellationToken ct, bool suppress) =>
+            {
+                var result = Interlocked.Increment(ref call) == 2
+                    ? secondGate.Task
+                    : Task.FromResult(new UdsServiceResult { Success = true, Sid = sid });
+                return result;
+            });
+
+        var batchTask = InvokeBatchSendAsync(vm);
+        await WaitUntilAsync(() => vm.IsBatchSending, TimeSpan.FromSeconds(3), "批量应已启动");
+        await WaitUntilAsync(() => Volatile.Read(ref call) >= 1, TimeSpan.FromSeconds(3),
+            "第 1 条请求应已发出并完成（第 2 条挂起）");
+
+        // 批量进行中（第 2 条仍挂起）：协议栈发布第 1 条的诊断事件 → 日志应逐行即时出现
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null,
+                this, new UdsLogEntry { Service = "0x22", RequestData = "REQ-1", StatusDetail = "ok" }));
+
+        // 批量尚未结束（第 2 条仍挂起），第 1 条的日志应已逐行出现在 DiagnosticLog
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count >= 1, TimeSpan.FromSeconds(3),
+            "批量进行中第 1 条日志应已逐行出现（无聚合缓冲）");
+        batchTask.IsCompleted.Should().BeFalse("第 2 条请求仍挂起，批量应仍在进行");
+
+        secondGate.SetResult(new UdsServiceResult { Success = true, Sid = 0x22 });
+        await batchTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // 批量结束后再发布一条诊断事件：逐行通知机制持续生效（无聚合残留）
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null,
+                this, new UdsLogEntry { Service = "0x22", RequestData = "REQ-4", StatusDetail = "ok" }));
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count >= 2, TimeSpan.FromSeconds(3),
+            "批量结束后日志应继续逐行实时呈现");
+    }
+
+    #endregion
 }
