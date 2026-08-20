@@ -5,7 +5,8 @@ namespace ToolKitHMI.Services.Uds
     {
         Default = 0x01,
         Programming = 0x02,
-        Extended = 0x03
+        Extended = 0x03,
+        SafetySystem = 0x04
     }
 
     /// <summary>ECU 复位类型 (SID 0x11)</summary>

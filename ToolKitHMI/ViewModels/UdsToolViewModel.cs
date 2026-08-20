@@ -1522,6 +1522,7 @@ namespace ToolKitHMI.ViewModels
             SessionType.Default => "默认会话",
             SessionType.Programming => "编程会话",
             SessionType.Extended => "扩展会话",
+            SessionType.SafetySystem => "安全系统会话",
             _ => t.ToString()
         };
 

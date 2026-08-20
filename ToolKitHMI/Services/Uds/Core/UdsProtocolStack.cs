@@ -462,7 +462,7 @@ namespace ToolKitHMI.Services.Uds.Core
                     TimeoutMs = sid switch
                     {
                         0x11 => _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms,
-                        0x3E => _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.TesterPresentP2Ms,
+                        0x3E => UdsTiming.TesterPresentP2Ms,
                         _    => _connectionConfig?.P2TimeoutMs ?? UdsTiming.DefaultP2Ms
                     }
                 };

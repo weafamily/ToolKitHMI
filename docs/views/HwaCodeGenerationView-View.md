@@ -1,0 +1,466 @@
+# HwaCodeGenerationView 规格文档（HWA C 代码生成页）
+
+> 本文档把 `HwaCodeGenerationView` + `HwaCodeGenerationViewModel` 视为**一个独立应用**，为全功能自动化测试提供规格依据。
+> 所有断言均以代码事实为准，关键处标注 `文件:行号`。
+
+| 项目 | 值 |
+|---|---|
+| View | `ToolKitHMI/Views/HwaCodeGenerationView.xaml`（475 行）+ `HwaCodeGenerationView.xaml.cs`（仅 `InitializeComponent`，无业务逻辑） |
+| ViewModel | `ToolKitHMI/ViewModels/HwaCodeGenerationViewModel.cs`（896 行） |
+| 视图-VM 绑定 | `prism:ViewModelLocator.AutoWireViewModel="True"`（HwaCodeGenerationView.xaml:7） |
+| 导航注册 | `RegisterForNavigation<HwaCodeGenerationView, HwaCodeGenerationViewModel>()`（App.xaml.cs:430） |
+| 宿主 Region | `ContentRegion`（Constants/RegionNames.cs:10，由 SidebarViewModel.cs:255 `RequestNavigate` 驱动） |
+| 生命周期 | `KeepAlive => false`（HwaCodeGenerationViewModel.cs:865）→ 导航离开即销毁重建 |
+| 日志开关 | `ENABLE_LOG_HWACODEGEN`（ToolKitHMI.csproj:8，条件编译方法见 VM:33-40） |
+
+---
+
+## 1. 需求规格
+
+### 1.1 视图职责（一句话）
+
+拖拽/浏览加载 C 语言 `.h` 头文件（可附带 `.c` 源文件），解析 `INPUTS_ENUM / OUTPUTS_ENUM / AN_MCU_ENUM / AN_MUX_ENUM` 枚举成员，按用户勾选与总线模式（CAN/CANFD）生成 HWA IO 测试用 C 代码并导出为 `.c` 文件。
+
+### 1.2 用户场景（Use Case）
+
+| UC | 场景 | 交互路径 | 代码入口 |
+|---|---|---|---|
+| UC-01 | 拖拽加载文件 | 把若干 `.h`/`.c` 拖到拖拽区 → 区域提示文字更新为文件名/统计 | `DropZoneFileDropBehavior`（XAML:133）→ `DropFilesCommand` → `ExecuteDropFiles`（VM:451）→ `LoadFiles`（VM:380） |
+| UC-02 | 点击浏览加载文件 | 单击拖拽区 → 打开多选对话框（过滤 `*.h;*.c`）→ 选定后加载 | `MouseLeftButtonDownCommandBehavior`（XAML:135）→ `BrowseFileCommand` → `ExecuteBrowseFile`（VM:429） |
+| UC-03 | 解析枚举 | 点「解析枚举」→ 后台解析 → DataGrid 填充成员（默认全部勾选） | `ParseCommand` → `ExecuteParseAsync`（VM:457） |
+| UC-04 | 按类别筛选/批量勾选 | 勾选/取消 Input / Output / Adc 复选框 → 该类别成员显示与勾选状态同步变化 | `ShowInput/ShowOutput/ShowAdc`（VM:200-236）→ `ToggleCategorySelection` + `ApplyCategoryFilter` |
+| UC-05 | 搜索成员 | 在搜索框输入关键字 → DataGrid 只显示成员名包含关键字的行 | `SearchText`（VM:249-253）→ `ApplyCategoryFilter`（VM:294） |
+| UC-06 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，已生成代码被清空 | `IsCanFd`（VM:260-272） |
+| UC-07 | 编辑单行勾选 | DataGrid 第一列复选框改 `IsSelected` → 各类别徽章计数与「已勾选 N / M 项」实时更新 | `Member_PropertyChanged`（VM:355）→ `RefreshCategoryCounts`（VM:322） |
+| UC-08 | 生成代码预览 | 点「生成代码」→ 状态栏显示行数；`GeneratedCode` 填充完整 C 文件文本 | `GenerateCommand` → `ExecuteGenerate`（VM:647） |
+| UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `hwa_Io_test.c`）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:689）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
+
+### 1.3 功能清单
+
+| # | 功能 | 输入 | 输出/可见效果 | 约束 |
+|---|---|---|---|---|
+| F-01 | 多文件加载与分类 | 任意路径集合 | `.h` 进 `_loadedFiles`，`.c` 进 `_loadedCFiles`（VM:382-398） | 无有效 `.h` → `StatusText="未发现有效的 .h 头文件"` 并直接返回（VM:389-393） |
+| F-02 | 加载即复位 | — | 清空 `EnumMembers`、`GeneratedCode`、`HasEnums=false`，`HasFile=true`（VM:407-414） | 清空前逐个退订 `PropertyChanged`（VM:411-412） |
+| F-03 | 目标枚举推断 | 文件名 | 名含 `INPUT`→3 个目标；含 `OUTPUT`→1 个目标；否则空（HeaderParser.cs:179-193） | 大小写不敏感（`ToUpperInvariant`） |
+| F-04 | 枚举解析 | `.h` 文本 | `EnumMemberModel` 列表（含 `GlobalIndex`、`Category`、`IsSelected=true`） | 按 Category 独立计数；显式值可跳跃（VM:590-592） |
+| F-05 | PWM 判定 | `.h` 的 `OUTPUTS_DEFINE` / `.c` 的 `c_s_DOUT_CONFIG` | Output 成员 `IsPwm`（VM:580-587，判据 DoutConfigModel.cs:48-49） | `OutputType` 或 `GrpName` 含 `PWM` 即为 PWM |
+| F-06 | 代码预览 | 成员 + 总线策略 | 每行 `CodePreview`（VM:756-817） | 与最终生成代码同格式（复用 `CodeGenHelpers`） |
+| F-07 | 代码生成 | 勾选集合 + 全量快照 | 7 段 C 代码（VM:95-104 顺序） | 未勾选成员以 `//` 注释保留位序（CodeGenHelpers.cs:104） |
+| F-08 | 文件保存 | `GeneratedCode` | UTF-8 无 BOM `.c` 文件 | IO 异常转 `SaveFileResult`，不抛出（CodeFileSaver.cs:52-77） |
+| F-09 | 忙状态守卫 | `IsBusy` | 解析中 5 个命令全部 `CanExecute=false` | 见 §2.2 命令表 |
+
+### 1.4 非功能需求
+
+| 类别 | 要求 | 实现依据 |
+|---|---|---|
+| 性能（UI 不冻结） | 文件 I/O 与正则解析全部在 `Task.Run` 后台执行，UI 线程只做集合填充 | VM:474-493、VM:506-547、VM:559-607 |
+| 性能（去重读取） | 同一 `.h` 只读一次：预读缓存 `hFileContents` 供主解析复用 | VM:474-493、VM:569-571 |
+| 性能（计数缓存） | 类别计数单次遍历缓存，不在属性 getter 里做 LINQ | VM:67-69、VM:275-280、VM:322-352 |
+| 内存 | 单文件上限 10 MB，超限抛 `InvalidOperationException` 并按文件级失败降级 | VM:72、VM:849-855 |
+| 并发安全 | 解析期间禁止换文件（`Browse`/`Drop` 守卫），迭代 `_loadedFiles` 用 `ToList()` 快照 | VM:115-121、VM:478、VM:523、VM:562 |
+| 异常 | 单文件解析失败只计入 `parseErrors` 不中断整体；顶层 `catch` 写 `StatusText` + Error 日志 | VM:601-605、VM:636-640 |
+| 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
+| 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
+
+---
+
+## 2. 设计
+
+### 2.1 MVVM 结构
+
+```
+HwaCodeGenerationView.xaml  (纯声明：样式/布局/DataGrid 列/两个 Behavior)
+        │  绑定：ParseCommand/GenerateCommand/SaveCommand/DropFilesCommand/BrowseFileCommand
+        │        StatusText/DropHintText/EnumMembers/ShowXxx/SearchText/IsCanFd/各计数
+        ▼
+HwaCodeGenerationViewModel  (BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime)
+        │            ├── IHeaderParser        (枚举解析)
+        │            ├── IDoutConfigParser    (输出配置/PWM 判定)
+        │            ├── IBusStrategy         (CAN / CANFD 协议差异)
+        │            ├── List<IFunctionGenerator> (7 个生成器，策略+编排)
+        │            └── ILogService
+        ▼
+Globals/CodeGenHelpers（共享格式化）、Globals/CodeFileSaver（保存结果对象）
+```
+
+View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令，code-behind 零业务逻辑（HwaCodeGenerationView.xaml.cs:10-13）。
+
+### 2.2 状态管理
+
+**可观察属性**
+
+| 属性 | 类型 | 初值 | 变更副作用 |
+|---|---|---|---|
+| `DropHintText` | string | `"将 .h 头文件拖拽到此区域"`（VM:42） | 仅显示 |
+| `LoadedFilePath` / `LoadedFileName` | string | 空 | 保存/浏览对话框默认目录、生成头注释 `Source:` |
+| `StatusText` | string | `"就绪 — 请拖入 .h 头文件"`（VM:45） | 唯一用户可见结果通道 |
+| `GeneratedCode` | string | 空 | 触发 `SaveCommand` CanExecute 重算（VM:112-113） |
+| `HasFile` / `HasEnums` | bool | false | 分别驱动 `ParseCommand` / `GenerateCommand` |
+| `IsBusy` | bool | false | 驱动全部 5 个命令的 CanExecute |
+| `TargetEnumName` | string | `"INPUTS_ENUM"`（VM:49） | 单文件加载时按文件名推断覆盖（VM:418-422），仅显示参考 |
+| `ShowInput/ShowOutput/ShowAdc` | bool | true | **同时**批量改该类别成员 `IsSelected` + 重建过滤（VM:205-233） |
+| `SearchText` | string | 空 | 重建过滤（成员名 `OrdinalIgnoreCase` 包含匹配，VM:313-315） |
+| `IsCanFd` | bool | false | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览（VM:265-270） |
+| `SelectedCount` / `{Input,Output,Adc}{Selected,Total}Count` | int | 0 | 只读缓存，由 `RefreshCategoryCounts` 推送 |
+| `EnumMembers` | `ObservableCollection<EnumMemberModel>` | 空 | DataGrid 数据源；默认视图承载过滤器 |
+
+**命令与 CanExecute**
+
+| 命令 | 类型 | CanExecute | 观察属性 | 代码 |
+|---|---|---|---|---|
+| `ParseCommand` | `DelegateCommand`（async 执行体） | `HasFile && !IsBusy` | HasFile, IsBusy | VM:106-108 |
+| `GenerateCommand` | `DelegateCommand` | `HasEnums && !IsBusy` | HasEnums, IsBusy | VM:109-111 |
+| `SaveCommand` | `DelegateCommand` | `!string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy` | GeneratedCode, IsBusy | VM:112-114 |
+| `BrowseFileCommand` | `DelegateCommand` | `!IsBusy` | IsBusy | VM:115-118（P1-9） |
+| `DropFilesCommand` | `DelegateCommand<string[]>` | `!IsBusy` | IsBusy | VM:120-121（M-14） |
+
+### 2.3 依赖注入
+
+| 依赖 | 注册 | 生命周期 |
+|---|---|---|
+| `ILogService` → `LogService` | App.xaml.cs:360 | Singleton |
+| `IHeaderParser` → `HeaderParser` | App.xaml.cs:378 | Singleton |
+| `IDoutConfigParser` → `DoutConfigParser` | App.xaml.cs:379 | Singleton |
+
+构造函数三参数全部 `?? throw new ArgumentNullException`（VM:90-92），构造体内只做字段赋值、生成器列表构建、命令初始化（VM:95-123），无 IO、无后台任务——符合 AGENTS 2.4。
+
+### 2.4 生命周期
+
+| 阶段 | 行为 |
+|---|---|
+| 导航进入 | `OnNavigatedTo` 仅 Info 日志（VM:859-860）；`IsNavigationTarget => true`（VM:862） |
+| 导航离开 | `OnNavigatedFrom` 仅 Info 日志（VM:867-868） |
+| 持久化 | `KeepAlive => false`（VM:865）→ 离开后 Region 移除视图并触发 `Destroy` |
+| 销毁 | `Destroy()` 退订成员事件 + 清空 `EnumMembers/_loadedFiles/_loadedCFiles/_doutConfigs/_doutConfigByName`（VM:870-894） |
+| 应用退出 | `App.OnExit` 遍历所有 Region View 调 `IDestructible.Destroy`（App.xaml.cs:101-133） |
+
+### 2.5 关键 OOP 决策
+
+1. **守卫前置 + 提交后置**：命令层用 `IsBusy`（前置守卫）阻断"解析中换文件"，解析结果先在后台聚合到 `allMembers` 局部列表，最后一次性在 UI 线程提交到 `EnumMembers`（VM:555、VM:610-614）——避免续体把旧文件结果灌进新文件 UI。
+2. **解析后台化 + 缓存复用**：三段 `Task.Run`（预读、输出配置、枚举主解析）把 I/O 与正则移出 UI 线程；预读产出 `Dictionary<path,text>` 供主解析复用，杜绝二次读盘（VM:474-493、VM:569-571，P1-18）。
+3. **结果对象替代异常穿透**：`CodeFileSaver.SaveTextUtf8` 把 5 类 IO 异常转 `SaveFileResult.Fail(...)`，命令层只做"成功/失败提示 + 日志"（CodeFileSaver.cs:57-76、VM:709-719，P0-9）。
+4. **生成器策略 + 列表编排**：7 个 `IFunctionGenerator` 按声明顺序执行，各自 `ShouldGenerate` 自判（VM:95-104、675-681）；新增函数段只需新增实现类，不改 ViewModel 流程。
+5. **总线策略模式**：`IBusStrategy`（BytesPerFrame / CanIdFlagSuffix / RxPduIdExpr / AppendCopyToGlobalArrays）把 CAN 与 CANFD 差异集中到 `CanStrategy`（8B）与 `CanFdStrategy`（64B + `CANIF_FD_FLAG`），生成器内无 `if (isCanFd)` 分支。
+6. **不变量下沉解析层**：`GlobalIndex ≥ 0` 由 `HeaderParser` 保证（负显式值告警并回退自动计数，HeaderParser.cs:146-150），生成端无需防御 `arr[-1]` / `<< -1`。
+7. **Model 不含生成策略**：`EnumMemberModel.CodePreview` 由 ViewModel 推送（EnumMemberModel.cs:46-54）。
+
+---
+
+## 3. 详细设计与模块划分
+
+### 3.1 模块清单
+
+| 模块 | 文件 | 职责 | 关键成员 |
+|---|---|---|---|
+| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | 拖拽区 110px（:122-158）、类别徽章（:327-379）、PWM 徽章（:415-449） |
+| ViewModel | ViewModels/HwaCodeGenerationViewModel.cs | 状态、命令、编排、预览 | `_loadedFiles`、`_loadedCFiles`、`_doutConfigs`、`_doutConfigByName`、`_generators`、`_bus` |
+| 头文件解析 | Services/HwaIoGen/HeaderParser.cs | 注释剥除、条件编译处理、`OUTPUTS_TABLE` 展开、成员/显式值解析、哨兵过滤 | `ParseEnums`(:47)、`ExpandOutputTablePlaceholder`(:211)、`TryParseEnumValue`(:258) |
+| 输出配置解析 | Services/HwaIoGen/DoutConfigParser.cs | `c_s_DOUT_CONFIG` 硬编码格式 + `OUTPUTS_DEFINE` 宏格式 | `ParseHardcoded`(:61)、`ParseOutputsTable`(:95) |
+| 总线策略 | CanStrategy.cs / CanFdStrategy.cs | 帧长、FD 标志、拷贝循环形态 | `BytesPerFrame` 8/64 |
+| 生成器×7 | GlobalDeclarationsGenerator / BitPackMonitorGenerator(Input,Output) / HwaTestInputGenerator / HwaTestOutputGenerator / HwaRxCalloutGenerator / AdcMonitorGenerator | 各生成一个 C 段 | 见 §3.4 |
+| 生成上下文 | GenerationContext.cs | 传递 `AllMembers` / `DoutConfigByName` / `Bus` | 只读快照（:17-24） |
+| 共享格式化 | Globals/CodeGenHelpers.cs | CAN ID 映射与钳制、帧后缀、getter 表达式、位打包行 | `GetMonitorCanId`(:30)、`AppendBitPackBytes`(:75) |
+| 保存器 | Globals/CodeFileSaver.cs | UTF-8 无 BOM 写盘 + 结果对象 | `SaveTextUtf8`(:45) |
+
+### 3.2 `LoadFiles` 分类流程（VM:380-425）
+
+1. 按扩展名 + `File.Exists` 双条件拆成 `hFiles` / `cFiles`（VM:382-387）；
+2. `hFiles.Count == 0` → `StatusText="未发现有效的 .h 头文件"`，**不修改任何已有状态**并返回（VM:389-393）；
+3. 覆盖式写入 `_loadedFiles` / `_loadedCFiles`（Clear + AddRange，VM:395-398）；
+4. `LoadedFilePath = hFiles[0]`；`LoadedFileName` = 全部 `.h` 文件名逗号连接（VM:401-402）；
+5. `DropHintText`：总数 1 → 单文件名；否则 `已加载 X 个 .h + Y 个 .c 文件：...`（VM:404-406）；
+6. `HasFile=true`、`StatusText="已加载 N 个文件 — 点击「解析枚举」开始"`、`GeneratedCode=""`（VM:407-409）；
+7. 退订旧成员事件 → `EnumMembers.Clear()` → `HasEnums=false`（VM:411-414）；
+8. 仅单 `.h` 时用 `InferTargetAndCategory` 同步 `TargetEnumName`（VM:418-422）。
+
+### 3.3 `ExecuteParseAsync` 流程（VM:457-645）
+
+| 阶段 | 线程 | 动作 | 代码 |
+|---|---|---|---|
+| 0 前置 | UI | `!HasFile` 直接返回；`IsBusy=true`；`StatusText="解析中…"` | :459-462 |
+| 1 复位 | UI | 退订旧成员事件 + `EnumMembers.Clear()` | :467-469 |
+| 2 预读 | 后台 | 逐 `.h`：`ValidateFileSize` → `File.ReadAllText(UTF8)` → 填 `contents`/`sources`；单文件异常仅 Warn | :474-493 |
+| 3 输出配置 | 后台 | ①`.h` 走 `Parse("OUTPUTS_TABLE", hdrSrc)`；②逐 `.c` 走 `Parse(cSource, null)` 仅补 `.h` 未覆盖项（按 `OutputIndex` 去重） | :500-547 |
+| 4 主解析 | 后台 | 对 `_loadedFiles.ToList()` 快照逐文件：复用预读缓存 → `InferTargetsAndCategories` → `ParseEnums(source, target, category, startIndex)` → Output 补 `IsPwm` → 计数器推进为 `max(GlobalIndex)+1` | :559-607 |
+| 5 提交 | UI | 逐个 `EnumMembers.Add` 并订阅 `PropertyChanged` | :610-614 |
+| 6 收尾 | UI | `HasEnums` → `UpdateCodePreviews` → `ApplyCategoryFilter` → `RefreshCategoryCounts` → 三分支 `StatusText` | :616-634 |
+| 7 finally | UI | `IsBusy=false`（异常路径同样释放） | :641-644 |
+
+状态文案三分支（自动化断言锚点）：`解析完成（N 个文件失败）— M 个成员` / `解析完成 — T 个文件共 M 个成员，点击「生成代码」` / `未找到任何目标枚举定义，请确认文件内容`（VM:623/627/632）。
+
+### 3.4 `ExecuteGenerate` 生成器链（VM:647-687）
+
+1. `selected = EnumMembers.Where(IsSelected)`；为空 → `StatusText="没有勾选任何枚举成员，请至少勾选一项"` 并返回（VM:649-654）；
+2. 快照全量成员构造 `GenerationContext{ AllMembers, DoutConfigByName, Bus }`（VM:657-663）；
+3. 写 4 行文件头注释（工具名 / `Source: LoadedFileName` / `Generated: yyyy-MM-dd HH:mm:ss`）（VM:666-671）；
+4. 遍历 `_generators`，`ShouldGenerate(ctx)==false` 跳过；非首段前插空行（VM:675-681）；
+5. `GeneratedCode = sb.ToString()`；行数 = `Split('\n').Length`；`StatusText="代码生成完毕 — 勾选 N 个成员生成 L 行代码，点击「保存 .c 文件」导出"`（VM:683-686）。
+
+| 顺序 | 生成器 | ShouldGenerate 条件 | 产物要点 |
+|---|---|---|---|
+| 1 | `GlobalDeclarationsGenerator` | 恒 true（:15） | `UINT8 g_u8_intputData{i}[帧长]` + `g_u8_hwa_test_msg{i}[帧长]`；Output 字节数 = PWM 数 + ⌈非PWM/8⌉（:29-34） |
+| 2 | `BitPackMonitorGenerator(Input)` | 有勾选 Input（:27-28） | `void InputMonitor(void)`：局部数组 + memset + 逐帧 `\|=` 位打包 + `id=0x5FF-f` + `HWATESTMSG_TRANSMIT_FN` |
+| 3 | `HwaTestInputGenerator` | 有勾选 Input | `void HWA_vTestInput(void)`：`^=` XOR 打包后按策略拷贝到 `g_u8_intputDataN`（:91） |
+| 4 | `BitPackMonitorGenerator(Output)` | 有勾选 Output | `void OutputMonitor(void)`：`HWA_GetOutputStatus`，PWM 成员用 `((...>0)?1:0)`；`id=0x6FF-f` |
+| 5 | `HwaTestOutputGenerator` | 有勾选 Output | `void HWA_vTestOutput(void)`：PWM 同组两两配对为 H 桥（`TLE9210X_LOW/HIGH/HIGHZ`）、PWM 通道独占 1 字节、数字量按位解包 |
+| 6 | `HwaRxCalloutGenerator` | 有勾选 Output | `HWA_IO_Test_Message_Received_Callout`：`#ifdef IO_TEST`，逐帧 `CanRxPduId == 0x5F0+f && DataLength == 帧长` → `memcpy` |
+| 7 | `AdcMonitorGenerator` | 有勾选 AdcMcu/AdcMux（:18-19） | `void AdcMonitor(void)`：MCU 1 槽/成员，MUX 8 槽/成员，帧末补 `0x00`；`id=0x7FF-f`；数组后缀 0-9/A-Z |
+
+未勾选成员在第 2/3/4/5/7 段以 `//` 前缀注释输出，保留位序（CodeGenHelpers.cs:104、HwaTestInputGenerator.cs:84、HwaTestOutputGenerator.cs:101/147/160、AdcMonitorGenerator.cs:77）。
+
+### 3.5 `ExecuteSave` 流程（VM:689-721）
+
+1. `GeneratedCode` 空白 → 直接返回（VM:691）；
+2. 目录 = `LoadedFilePath` 所在目录，空则桌面；建议名 `hwa_Io_test.c`（VM:694-697）；
+3. `SaveFileDialog`（过滤 `*.c`）；取消则无任何状态变更（VM:706）；
+4. `CodeFileSaver.SaveTextUtf8` → 成功 `StatusText="已保存：文件名"`；失败 `StatusText="保存失败：{ErrorMessage}"` + Error 日志（VM:709-719）。
+
+### 3.6 `UpdateCodePreviews` 流程（VM:756-817）
+
+- 先取 `AdcMcu`/`AdcMux` 有序集合，`mcuCount = MCU 成员数`（VM:759-761）；
+- 按 `Category` 分组：`AdcMcu` 槽位 = `GlobalIndex`；`AdcMux` 起始槽位 = `mcuCount + GlobalIndex*8`，行尾追加 `// +CH1..CH7`（VM:768-787）；
+- Input/Output：`bitIdx = GlobalIndex % 8`、`absByte = GlobalIndex / 8`、`frameIdx = absByte / BytesPerFrame`、`dispByte = absByte % BytesPerFrame`；同字节块（每 8 成员）按最长 getter 表达式 `PadRight` 对齐 `<<`（VM:796-814）；
+- Adc 数组名 `s_au8_AdcData{AdcFrameSuffix(frame)}`，帧长同样取自 `_bus.BytesPerFrame`（VM:823-830）。
+
+### 3.7 模块依赖图
+
+```
+HwaCodeGenerationView.xaml
+  ├─ Behaviors.DropZoneFileDropBehavior ─────► DropFilesCommand
+  ├─ Behaviors.MouseLeftButtonDownCommandBehavior ─► BrowseFileCommand
+  └─ Bindings ─────────────────────────────► HwaCodeGenerationViewModel
+                                                  │
+        ┌───────────────┬─────────────────┬───────┴────────┬──────────────────┐
+        ▼               ▼                 ▼                ▼                  ▼
+  IHeaderParser  IDoutConfigParser   IBusStrategy   List<IFunctionGenerator>  ILogService
+   (HeaderParser) (DoutConfigParser) (Can/CanFd)      │                       (LogService)
+                                                      ▼
+                                            GenerationContext ──► CodeGenHelpers
+                                                      │
+                                                      ▼
+                                              CodeFileSaver → 磁盘 .c
+  Models: EnumMemberModel / DoutConfigModel / MemberCategory（被上述各方共享，无反向依赖）
+```
+
+### 3.8 线程模型
+
+| 工作 | 线程 | 说明 |
+|---|---|---|
+| 命令 CanExecute / 属性变更 / 集合填充 | UI | `EnumMembers.Add`、`CodePreview` 赋值均在 await 续体（UI 上下文）执行 |
+| `.h` 预读 + 大小校验 | 线程池（`Task.Run`） | VM:474 |
+| 输出配置解析（含 `.c` 读盘） | 线程池 | VM:506 |
+| 枚举主解析（正则） | 线程池 | VM:559 |
+| 生成代码 / 预览重算 / 保存 | UI（同步） | `ExecuteGenerate`、`UpdateCodePreviews`、`ExecuteSave` 无 `Task.Run` |
+| 竞态防护 | — | 解析期间 `IsBusy=true` 禁用换文件；后台迭代集合前 `ToList()` 快照；`Destroy` 快照 + try/catch 兜底 |
+
+---
+
+## 4. 数据接口
+
+### 4.1 ViewModel 公共接口
+
+| 成员 | 签名 | 说明 |
+|---|---|---|
+| `EnumMembers` | `ObservableCollection<EnumMemberModel>` | 只读引用（getter-only 初始化，VM:196） |
+| `DropHintText` / `StatusText` / `GeneratedCode` / `LoadedFilePath` / `LoadedFileName` / `TargetEnumName` | `string` 读写 | 双向可写（测试可直接赋值） |
+| `HasFile` / `HasEnums` / `IsBusy` | `bool` 读写 | `IsBusy` 公开可写 → 单测可直接驱动守卫（HwaCommandGuardTests 即此用法） |
+| `ShowInput` / `ShowOutput` / `ShowAdc` / `IsCanFd` | `bool` 读写 | 带副作用（见 §2.2） |
+| `SearchText` | `string` 读写 | 触发过滤重建 |
+| `SelectedCount` | `int { get; private set; }` | 只读 |
+| `InputSelectedCount` / `OutputSelectedCount` / `AdcSelectedCount` / `InputTotalCount` / `OutputTotalCount` / `AdcTotalCount` | `int` 只读 | 缓存字段投影 |
+| `ParseCommand` / `GenerateCommand` / `SaveCommand` / `BrowseFileCommand` | `DelegateCommand` | 见命令表 |
+| `DropFilesCommand` | `DelegateCommand<string[]>` | 参数为筛选后的文件路径数组 |
+| `LoadFile(string)` | `void` | 等价 `LoadFiles(new[]{path})`（VM:373） |
+| `LoadFiles(IEnumerable<string>)` | `void` | 公共加载入口（VM:380） |
+| `OnNavigatedTo` / `OnNavigatedFrom` / `IsNavigationTarget` / `KeepAlive` / `Destroy` | Prism 契约 | 见 §2.4 |
+| `ExecuteParseAsync` | `private Task` | 私有；测试通过反射调用（HwaParseBackgroundTests.cs:47-49） |
+
+### 4.2 依赖服务调用
+
+| 服务 | 方法 | 调用点 | 入参 | 返回/用途 |
+|---|---|---|---|---|
+| `IHeaderParser` | `InferTargetAndCategory(fileName)` | VM:420 | 单 `.h` 文件名 | `(target, category)?` → `TargetEnumName` |
+| `IHeaderParser` | `InferTargetsAndCategories(fileName)` | VM:574 | 文件名 | 目标枚举×分类列表（含 3 项/1 项/空） |
+| `IHeaderParser` | `ParseEnums(source, target, category, startIndex)` | VM:577 | 文件文本 + 目标 + 类别 + 起始索引 | `List<EnumMemberModel>` |
+| `IDoutConfigParser` | `Parse("OUTPUTS_TABLE", headerSources)` | VM:511 | 哨兵 source + `.h` 文本集合 | `.h` 宏格式配置项 |
+| `IDoutConfigParser` | `Parse(cSource, null)` | VM:530 | `.c` 文本 + null | `.c` 硬编码配置项（仅补缺） |
+| `ILogService` | `Debug/Info/Warn/Error` | VM:33-40 | — | `Debug/Info/Warn` 受 `ENABLE_LOG_HWACODEGEN` 条件编译 |
+| `CodeFileSaver`（静态） | `SaveTextUtf8(path, content)` | VM:709 | 目标路径 + 文本 | `SaveFileResult` |
+
+### 4.3 数据模型契约
+
+**`EnumMemberModel`**（Models/EnumMemberModel.cs，`BindableBase`）
+
+| 字段 | 类型 | 语义 | 备注 |
+|---|---|---|---|
+| `EnumTypeName` | string | typedef 别名 / tag / `anonymous` | HeaderParser.cs:85-87 |
+| `MemberName` | string | C 标识符 | 搜索匹配字段 |
+| `ExplicitValue` | string? | `=` 右侧原文 | 无显式值为 null |
+| `Category` | `MemberCategory?` | Input/Output/AdcMcu/AdcMux；null=未分类不参与统计与显示 | 过滤器 `_ => false`（VM:308）、计数 `default: break`（VM:336） |
+| `GlobalIndex` | int | 同类别内索引，位打包依据 | 解析层保证 ≥ 0 |
+| `IsPwm` | bool | 仅 Output 有意义 | 由 `DoutConfigModel.IsPwmType` 推导 |
+| `DisplayIndex` | int（只读） | `GlobalIndex + 1` | DataGrid「序号」列 |
+| `IsSelected` | bool（可观察） | 默认 true | 变更触发 `RefreshCategoryCounts` |
+| `CodePreview` | string（可观察） | 单行 C 代码预览 | ViewModel 推送 |
+
+**`DoutConfigModel`**（6 字段 + 2 便捷属性）：`OutputIndex`（对应枚举成员名）、`OutputType`、`GrpName`、`PortName`、`PinIndex`、`ActiveLevel`；`IsPwmType = OutputType 或 GrpName 含 "PWM"`（:48-49）；`IsPwmGroup = GrpName 含 "PWM"`（:52-53，H 桥分组依据）。
+
+**`GenerationContext`**（不可变 init-only）：`AllMembers: IReadOnlyList<EnumMemberModel>`、`DoutConfigByName: IReadOnlyDictionary<string, DoutConfigModel>`、`Bus: IBusStrategy`（默认 `CanStrategy`）。
+
+**`IBusStrategy`**：`BytesPerFrame`（8/64）、`CanIdFlagSuffix`（`""` / `" | CANIF_FD_FLAG"`）、`TypeName`（CAN/CANFD）、`FrameLengthLabel`（`CAN 8B`/`CANFD 64B`）、`RxPduIdExpr(id)`、`AppendCopyToGlobalArrays(...)`（CAN 合并循环 / CANFD 每数组独立循环）。
+
+**`SaveFileResult`**：`Success: bool`、`ErrorMessage: string?`，工厂 `Ok()` / `Fail(msg)`（CodeFileSaver.cs:11-30）。
+
+---
+
+## 5. 文件交互格式
+
+### 5.1 输入 `.h` 约束
+
+| 项 | 规则 | 依据 |
+|---|---|---|
+| 文件名 | 含 `INPUT` → 解析 `INPUTS_ENUM`(Input) + `AN_MCU_ENUM`(AdcMcu) + `AN_MUX_ENUM`(AdcMux)；含 `OUTPUT` → `OUTPUTS_ENUM`(Output)；其它 → 不解析 | HeaderParser.cs:179-193 |
+| 枚举块形态 | `typedef enum [Tag] { ... } Alias;` / `enum Tag { ... };` / 匿名 enum；类型名匹配（不区分大小写）才解析 | HeaderParser.cs:74-93 |
+| 注释 | 行注释与块注释先剥除 | HeaderParser.cs:53-54 |
+| 条件编译 | `#if 0 ... #else X #endif` 保留 X；`#if 0 ... #endif` 整块删除；其余 `#` 指令行整行删除 | HeaderParser.cs:58-63 |
+| 显式值 | 支持 `0x1F` / 十进制 / 已知符号引用 / `SYMBOL ± offset`；解析成功则跳转计数器 | HeaderParser.cs:258-288 |
+| 负显式值 | 告警 + 回退自动计数（不跳转），保证 `GlobalIndex ≥ 0` | HeaderParser.cs:146-150 |
+| 过滤规则 | C 关键字成员丢弃；`NUM_OF_*` 丢弃；Adc 类别中成员名含 `SLAVE_COUNT` 作为哨兵丢弃但记录其值供后续引用 | HeaderParser.cs:112-135 |
+| `OUTPUTS_TABLE` 宏 | 枚举体内 `OUTPUTS_TABLE` 占位符被替换为全部 `OUTPUTS_DEFINE(X, ...)` 首参（去重、跳过 `#define` 行） | HeaderParser.cs:211-249 |
+| `OUTPUTS_DEFINE` | 6 个 C 标识符参数：`(outputIndex, outputType, grpName, portName, pinIndex, activeLevel)` | DoutConfigParser.cs:32-40 |
+
+### 5.2 输入 `.c` 约束
+
+- 必须能定位 `c_s_DOUT_CONFIG` 标识符，其后首个 `{` 到首个 `};` 之间为数组体（DoutConfigParser.cs:65-71）；
+- 条目形态 `{MEMBER, TYPE, GRP, PORT, PIN, LEVEL}`，6 项均为 `[A-Za-z_0-9]+`（首两项须以字母/下划线开头）（DoutConfigParser.cs:22-29）；
+- 若数组体为 `{ OUTPUTS_TABLE }` 且传入了 `.h` 文本，则改走宏格式解析（DoutConfigParser.cs:50-53）；
+- `.c` 结果仅补充 `.h` 未覆盖的 `OutputIndex`（VM:533-537）。
+
+### 5.3 输出 `.c` 文件结构（生成段布局）
+
+```
+/**
+ * Auto-generated by ToolKitHMI CodeGenerator
+ * Source: <LoadedFileName>
+ * Generated: yyyy-MM-dd HH:mm:ss
+ */
+
+// === Global buffers (auto-generated, sized by CAN/CANFD frame length) ===
+// Frame length: CAN 8B | CANFD 64B
+UINT8 g_u8_intputData0[8] = {0};
+UINT8 g_u8_hwa_test_msg0[8] = {0};
+
+void InputMonitor(void)          // 段 2：|= 位打包 + 每帧 HWATESTMSG_TRANSMIT_FN
+void HWA_vTestInput(void)        // 段 3：^= 位打包 + 拷贝到全局
+void OutputMonitor(void)         // 段 4：HWA_GetOutputStatus（PWM → ((x>0)?1:0)）
+void HWA_vTestOutput(void)       // 段 5：H 桥 / PWM 通道 / 数字量解包
+void HWA_IO_Test_Message_Received_Callout(...)  // 段 6：#ifdef IO_TEST + memcpy
+void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
+```
+
+单行范式（对齐宽度按同字节块内最长 getter 表达式）：
+
+```
+    s_au8_inputData0[0] |=  HWA_GetInput(DIN_XXX)                << 0;
+//  s_au8_inputData0[0] |=  HWA_GetInput(DIN_YYY)                << 1;   // 未勾选 → // 前缀
+    s_au8_outputData0[1] |=  ((HWA_GetOutputStatus(SO_ZZZ)>0)?1:0) << 3; // PWM
+    s_au8_AdcData0[5] = HWA_GetAnalogMcuData(AIN_XXX);
+```
+
+### 5.4 CAN ID 与帧分配
+
+| 段 | ID 规则 | 依据 |
+|---|---|---|
+| `InputMonitor` | `0x5FF - frameIndex`（下溢钳制到 0） | CodeGenHelpers.cs:17-35 |
+| `OutputMonitor` | `0x6FF - frameIndex` | 同上 |
+| `AdcMonitor` | `0x7FF - frameIndex` | 同上 |
+| 接收回调 | `0x5F0 + frameIndex`，CANFD 追加 ` \| CANIF_FD_FLAG` | HwaRxCalloutGenerator.cs:34-48 |
+| Adc 数组后缀 | 帧 0-9 → `0..9`；10-35 → `A..Z`；≥36 → 数字 | CodeGenHelpers.cs:42-47 |
+
+### 5.5 编码与大小
+
+| 项 | 规则 |
+|---|---|
+| 读编码 | 严格 UTF-8（不依赖 BOM），非法字节替换为 U+FFFD（VM:839-844） |
+| 写编码 | `new UTF8Encoding(false)` → UTF-8 无 BOM（CodeFileSaver.cs:54） |
+| 运行时兜底 | `System.Text.Encoding.Default=true`（ToolKitHMI.csproj:89） |
+| 单文件上限 | 10 MB（`MaxFileSizeBytes`，VM:72）；超限异常文案 `文件大小 X.X MB 超过限制 10 MB`（VM:853-854） |
+| 拖拽扩展名白名单 | `.h;.c`（DropZoneFileDropBehavior.cs:61） |
+| 浏览对话框过滤 | `C 文件 (*.h;*.c)` / `*.h` / `*.c` / `*.*`，多选（VM:438-441） |
+
+---
+
+## 6. 测试规格
+
+### 6.1 验收点清单
+
+| 编号 | 前置条件 | 操作 | 期望结果 |
+|---|---|---|---|
+| TC-HWA-001 | 新建 VM（3 个 mock） | 读取初始状态 | `StatusText="就绪 — 请拖入 .h 头文件"`；`DropHintText="将 .h 头文件拖拽到此区域"`；`HasFile=HasEnums=IsBusy=false`；`TargetEnumName="INPUTS_ENUM"`；`EnumMembers` 为空 |
+| TC-HWA-002 | 同上 | 分别检查 4 命令 CanExecute | `Parse=false`（无文件）、`Generate=false`、`Save=false`、`Browse=true` |
+| TC-HWA-003 | 存在 `hwa_inputs_cfg.h` | `LoadFiles([该文件])` | `HasFile=true`；`LoadedFilePath` 为该路径；`DropHintText` 为文件名；`StatusText="已加载 1 个文件  —  点击「解析枚举」开始"`；`ParseCommand.CanExecute()=true` |
+| TC-HWA-004 | 同上 + 1 个 `.c` | `LoadFiles([h, c])` | `DropHintText` 含 `已加载 1 个 .h + 1 个 .c 文件`；`StatusText` 显示 2 个文件 |
+| TC-HWA-005 | 任意状态 | `LoadFiles(["a.txt"])`（无 `.h`） | `StatusText="未发现有效的 .h 头文件"`；`HasFile` 与 `EnumMembers` 不变（无副作用） |
+| TC-HWA-006 | 已加载单 `.h`，mock `InferTargetAndCategory` 返回 `("OUTPUTS_ENUM", Output)` | `LoadFiles` | `TargetEnumName=="OUTPUTS_ENUM"` |
+| TC-HWA-007 | mock `InferTargetAndCategory` 返回 null | `LoadFiles(单 .h)` | `TargetEnumName==""`（空串，非 null） |
+| TC-HWA-008 | 已加载 `.h`，mock parser 返回 2 个 Input 成员 | 反射调 `ExecuteParseAsync` 并 await | `EnumMembers.Count==2`；`HasEnums=true`；解析回调所在线程 ID ≠ UI 线程 ID（既有测试 HwaParseBackgroundTests.cs:53-92） |
+| TC-HWA-009 | 同上 | 解析完成后读 `StatusText` | 形如 `解析完成 — 1 个文件共 2 个成员，点击「生成代码」` |
+| TC-HWA-010 | mock `InferTargetsAndCategories` 返回空列表 | 解析 | `HasEnums=false`；`StatusText="未找到任何目标枚举定义，请确认文件内容"` |
+| TC-HWA-011 | 2 个 `.h`，其中 1 个路径在解析前删除/锁定使读取抛异常 | 解析 | `StatusText` 形如 `解析完成（1 个文件失败）— N 个成员`；成功文件的成员仍进入集合 |
+| TC-HWA-012 | 已解析出成员 | 再次 `LoadFiles(新文件)` | `EnumMembers` 清空、`HasEnums=false`、`GeneratedCode==""` |
+| TC-HWA-013 | 已解析 Input+Output+Adc 成员 | 读取计数属性 | `InputTotalCount/OutputTotalCount/AdcTotalCount` 与各类别数量一致；`SelectedCount == 三者选中之和`（默认全选） |
+| TC-HWA-014 | 已解析成员 | `ShowOutput = false` | 该类别全部成员 `IsSelected=false`；`OutputSelectedCount==0`；默认视图过滤后不含 Output 行 |
+| TC-HWA-015 | 承接 014 | `ShowOutput = true` | Output 成员重新全部 `IsSelected=true`；计数恢复 |
+| TC-HWA-016 | 已解析成员含 `MEM_ABC` | `SearchText = "abc"` | 默认视图仅保留成员名含 `abc`（忽略大小写）且类别开关为真的行 |
+| TC-HWA-017 | 已解析成员 | 单个成员 `IsSelected=false` | `SelectedCount` 减 1；对应类别 SelectedCount 减 1（事件链 VM:355-358） |
+| TC-HWA-018 | 已解析 Input 成员（GlobalIndex 0..8） | 读取 `CodePreview` | `GlobalIndex=8` 的行为 `s_au8_inputData1[0] \|=  ... << 0;`（CAN 模式跨帧切数组） |
+| TC-HWA-019 | 承接 018 | `IsCanFd = true` | 同一成员预览变为 `s_au8_inputData0[1] ... << 0;`；`GeneratedCode==""`；`SaveCommand.CanExecute()=false` |
+| TC-HWA-020 | 已解析 Output 成员且其 dout 配置 `OutputType="PWM_OUT"` | 解析后读 `IsPwm` 与预览 | `IsPwm=true`；预览含 `((HWA_GetOutputStatus(X)>0)?1:0)` |
+| TC-HWA-021 | 已解析 AdcMcu 3 个 + AdcMux 1 个 | 读 AdcMux 首成员预览 | 起始槽 = `3 + GlobalIndex*8`，行尾含 `// +CH1..CH7` |
+| TC-HWA-022 | `HasEnums=true` 但全部成员取消勾选 | 执行 `GenerateCommand` | `StatusText="没有勾选任何枚举成员，请至少勾选一项"`；`GeneratedCode` 保持原值 |
+| TC-HWA-023 | 已解析并勾选 Input 成员 | 执行 `GenerateCommand` | `GeneratedCode` 含 `Auto-generated by ToolKitHMI CodeGenerator`、`UINT8 g_u8_intputData0[8]`、`void InputMonitor(void)`、`void HWA_vTestInput(void)`；不含 `void OutputMonitor(void)`、`void AdcMonitor(void)` |
+| TC-HWA-024 | 已勾选 Output 成员 | 生成 | 含 `void OutputMonitor(void)`、`void HWA_vTestOutput(void)`、`HWA_IO_Test_Message_Received_Callout`、`#ifdef IO_TEST`、`CanRxPduId == 0x5F0` |
+| TC-HWA-025 | 已勾选 Adc 成员 | 生成 | 含 `void AdcMonitor(void)`、`s_au8_AdcData0[8]={0}`、`s_pduInfo.id = 0x7FF;` |
+| TC-HWA-026 | 勾选 1 个、取消 1 个同字节 Input 成员 | 生成 | 未勾选行以 `//` 前缀出现且位序保留（`<< bitIdx` 不变） |
+| TC-HWA-027 | `IsCanFd=true` 且有勾选成员 | 生成 | 声明数组为 `[64]`；`s_pduInfo.id` 行以 ` \| CANIF_FD_FLAG` 结尾；接收回调判据为 `(0x5F0 \| CANIF_FD_FLAG)` 且 `DataLength == 64` |
+| TC-HWA-028 | `GeneratedCode` 非空，目标目录可写 | 调 `CodeFileSaver.SaveTextUtf8(path, code)` | 返回 `Success=true`；文件首 3 字节 ≠ `EF BB BF`（无 BOM）；重新读取内容与 `GeneratedCode` 相同 |
+| TC-HWA-029 | 目标路径指向不存在的目录 | 同上 | `Success=false`；`ErrorMessage` 以 `目标目录不存在：` 开头 |
+| TC-HWA-030 | 路径为空字符串 | 同上 | `Success=false`；`ErrorMessage=="保存路径不能为空。"` |
+| TC-HWA-031 | 任意状态 | `IsBusy=true` | `Parse/Generate/Save/Browse/DropFiles` 全部 `CanExecute=false`（既有测试覆盖 Browse/Drop：HwaCommandGuardTests.cs:42-93） |
+| TC-HWA-032 | — | `new HwaCodeGenerationViewModel(log, null, doutParser)` | 抛 `ArgumentNullException`，`ParamName=="headerParser"`（HwaCommandGuardTests.cs:27-32） |
+| TC-HWA-033 | — | 构造时传 `null` log / `null` doutConfigParser | 分别抛 `ArgumentNullException("log")` / `("doutConfigParser")`（VM:90-92） |
+| TC-HWA-034 | 已解析成员 | 调 `Destroy()` | `EnumMembers` 为空；后续修改原成员 `IsSelected` 不再改变 `SelectedCount`（事件已退订） |
+| TC-HWA-035 | — | 读 `KeepAlive` | `false`（导航离开即销毁） |
+
+### 6.2 边界与异常场景
+
+| 场景 | 触发方式 | 期望行为 | 依据 |
+|---|---|---|---|
+| 负 `GlobalIndex` 已钳制 | `.h` 中 `MEM = -1` | 解析层 Warn 日志并回退为自动计数；生成代码中无 `[-1]` / `<< -1` | HeaderParser.cs:146-150 |
+| 显式值溢出/超长表达式 | `MEM = SYM + 99999999999999` | `int.TryParse` 失败 → 该显式值忽略，沿用当前计数器；**不抛 OverflowException**、不中断整个文件解析 | HeaderParser.cs:279-285（P2-17） |
+| CAN ID 下溢 | 帧数超过基址（`frameIndex > 0x5FF`） | `GetMonitorCanId` 返回 0，不生成负 ID | CodeGenHelpers.cs:30-35（P2-9） |
+| Adc 帧号 ≥ 36 | 大量 MUX 成员（CAN 模式） | 数组后缀回退为数字，仍是合法 C 标识符 | CodeGenHelpers.cs:42-47 |
+| 解析中换文件被禁用 | `IsBusy=true` 时触发 Drop/Browse | 命令不执行，`_loadedFiles` 不被修改 | VM:115-121；HwaCommandGuardTests.cs:85-93 |
+| 构造失败零副作用 | 传 null 依赖 | 抛 `ArgumentNullException`，未注册任何事件/未创建后台任务 | VM:90-92（构造体内无 IO） |
+| 保存失败结果化 | 目录不存在 / 无权限 / 文件被占用 / 路径非法 / 格式不支持 | 5 类异常各自映射到 `SaveFileResult.Fail(前缀文案)`；`StatusText="保存失败：..."`；不抛异常到命令层 | CodeFileSaver.cs:57-76、VM:715-719 |
+| 保存对话框取消 | `SaveFileDialog` 返回非 true | 无状态变更、无日志 | VM:706 |
+| 超大文件 | 单文件 > 10 MB | 该文件计入 `parseErrors`，其余文件正常解析 | VM:849-855、VM:601-605 |
+| 非法字节文件 | 含非 UTF-8 字节的 `.h` | 非法字节替换 U+FFFD，合法枚举仍被解析 | VM:839-844 |
+| 无枚举文件 | 文件名不含 INPUT/OUTPUT | `InferTargetsAndCategories` 返回空 → 该文件跳过（不计入 `parseErrors`，但 `totalFiles++`） | HeaderParser.cs:191-192、VM:574-599 |
+| 未分类成员（`Category=null`） | 直接构造 `EnumMemberModel` 注入集合 | 过滤器判定不可见；不计入任何计数；`CategoryToMode(null)` 归为 Input | VM:308、VM:336、VM:743 |
+| 空 `EnumMembers` 生成 | `HasEnums` 被外部置 true 后生成 | 走"未勾选"分支返回，`GeneratedCode` 不变 | VM:649-654 |
+| 帧内 ID 冲突风险（设计观察点） | Input 帧数 ≥ 16 时 `0x5FF-15 == 0x5F0` 与接收回调基址重叠 | 需要用例记录当前行为（无冲突检测），作为回归基线 | CodeGenHelpers.cs:17-22 vs HwaRxCalloutGenerator.cs:34 |
+
+### 6.3 可测性说明
+
+| 项 | 说明 |
+|---|---|
+| Mock 点 | `ILogService`、`IHeaderParser`、`IDoutConfigParser` 三个构造注入接口（Moq `MockBehavior.Loose` 即可，见 HwaCommandGuardTests.cs:17-19） |
+| 无需 mock 的可控点 | `IsBusy`、`HasFile`、`HasEnums`、`GeneratedCode` 均为公共可写属性，可直接构造守卫场景 |
+| 私有方法访问 | `ExecuteParseAsync` 通过反射 `BindingFlags.Instance \| NonPublic` 调用（HwaParseBackgroundTests.cs:47-49） |
+| UI 线程要求 | 涉及 `ObservableCollection` 与 `CollectionViewSource` 的用例需 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync`（HwaParseBackgroundTests.cs:23、62、85） |
+| 线程断言手法 | 在 mock 回调里记录 `Thread.CurrentThread.ManagedThreadId` 与 UI 线程 ID 比较（HwaParseBackgroundTests.cs:69/79/88-89） |
+| 纯函数直测 | `CodeGenHelpers`（`GetMonitorCanId` / `AdcFrameSuffix` / `GetGetterExpr` / `BuildBitPackLine`）、`CodeFileSaver.SaveTextUtf8`、`HeaderParser`、`DoutConfigParser`、7 个 `IFunctionGenerator`（构造 `GenerationContext` 即可，无需 UI 线程） |
+| 生成器快照测试建议 | 固定 `AllMembers` + `Bus` 后对 `Generate(ctx)` 输出做全文快照，可覆盖对齐宽度、注释位序、帧切分等格式细节 |
+| 既有测试基线 | `ToolKitHMI.Tests/ViewModels/HwaCommandGuardTests.cs`（构造非空校验 + 忙态守卫，5 个用例）、`HwaParseBackgroundTests.cs`（解析后台化 + 成员填充，1 个用例） |
+| 覆盖缺口（建议补） | 生成器输出格式、`ExecuteSave` 结果分支、`IsCanFd` 切换后的预览重算、类别开关的"批量勾选"副作用、`parseErrors` 降级路径当前均无自动化用例 |

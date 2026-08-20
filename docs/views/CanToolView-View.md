@@ -1,0 +1,517 @@
+# CanToolView 规格文档（CAN 工具页）
+
+> 代码基线：`ToolKitHMI/Views/CanToolView.xaml`（1170 行）、`ToolKitHMI/ViewModels/CanToolViewModel.cs`（1667 行）、`ToolKitHMI/Services/Can/**`、`ToolKitHMI.Tests/ViewModels/CanToolViewModelTests.cs`（624 行）。
+> 文档内所有行号均指向上述文件的当前版本，格式为 `文件:行号`。
+
+---
+
+## 1. 需求规格
+
+### 1.1 视图职责（一句话）
+
+CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动选择与硬件切换、通道/波特率配置、总线开关、实时报文监控（合并去重 + 速率统计）、单帧与周期报文发送、报文条件筛选、TOSUN TSMaster GUI 与通道映射刷新**。
+
+### 1.2 用户场景（Use Case）
+
+| UC | 场景 | 入口（View） | 主要实现（ViewModel） |
+|---|---|---|---|
+| UC-01 | 开启总线（连接） | Bus 按钮 `CanToolView.xaml:711-738` | `ToggleBusAsync` 连接分支 `CanToolViewModel.cs:656-719` |
+| UC-02 | 关闭总线（断开） | 同一 Bus 按钮（状态切换） | `ToggleBusAsync` 断开分支 + `DisconnectBusAsync` `CanToolViewModel.cs:640-655,722-739` |
+| UC-03 | 发送单帧（Manual） | "单次发送"按钮 `CanToolView.xaml:1029-1051` | `ToggleSendAsync`→`SendMessageAsync` `CanToolViewModel.cs:1490-1503,1180-1245` |
+| UC-04 | 周期发送启停（Cycle） | 同一按钮（"开始周期"/"停止周期"） | `StartPeriodicAsync` / `StopPeriodic` `CanToolViewModel.cs:1378-1421` |
+| UC-05 | 报文列表滤波 | 报文筛选面板 + "条件筛选" `CanToolView.xaml:1095-1160` | `ApplyFilter` + `PassFilter` / `PassFilterModel` `CanToolViewModel.cs:1333-1376,1057-1093` |
+| UC-06 | 硬件切换（KVASER ⇄ TOSUN） | 驱动类型下拉框 `CanToolView.xaml:597-603` | `SelectedDriverType` setter → `SafeSwitchHardwareAsync` `CanToolViewModel.cs:149-164,570-591` |
+| UC-07 | 总线负载/流量观察 | 统计区"速率 msg/s" `CanToolView.xaml:763-775` | `StartRateCounter`（2 秒窗口）`CanToolViewModel.cs:1134-1162` |
+| UC-08 | 打开 TSMaster GUI | "TSMaster GUI" 按钮 `CanToolView.xaml:613-622` | `OpenTMasterAsync`（1 秒消抖）`CanToolViewModel.cs:1248-1290` |
+| UC-09 | 刷新 TOSUN 通道映射 | 刷新图标按钮 `CanToolView.xaml:623-630` | `RefreshTosunMappingsAsync` `CanToolViewModel.cs:1300-1328` |
+| UC-10 | 发送面板/筛选面板折叠 | 面板 Header 点击 `CanToolView.xaml:879-883,1065-1069` | `ToggleSendPanelCommand` / `ToggleFilterPanelCommand` `CanToolViewModel.cs:130,138` |
+| UC-11 | CAN FD / BRS 联动配置 | Canfd、Brs 复选框 `CanToolView.xaml:671-687` | `CanfdSupported` / `SelectedCanfdBaudrate` / `IsBrsEnabled` `CanToolViewModel.cs:202-272` |
+
+> **UC-07 事实说明**：`ICanServiceManager.GetBusLoadAsync` 已在接口（`ICanServiceManager.cs:102`）与两个驱动（`KvaserCanService.cs:495`、`TosunCanService.cs:1534`）实现，但 **CanToolViewModel 当前未调用该 API**，页面上呈现的是 VM 自算的"消息速率（msg/s）"。总线负载率（%）属于**可用但未接入 UI 的能力**，自动化测试仅应针对速率字段断言。
+
+### 1.3 功能清单
+
+| # | 功能 | 绑定/命令 | 关键约束 |
+|---|---|---|---|
+| F-01 | 驱动类型选择（KVASER/TOSUN） | `DriverTypes` / `SelectedDriverType` | 枚举名来源 `CanHardwareType`（`CanToolViewModel.cs:146`）；总线运行时禁用（`IsNotBusOn`） |
+| F-02 | 通道枚举与选择 | `CanChannels` / `SelectedCanChannel` | 后台线程枚举，成功后自动选中首条（`CanToolViewModel.cs:749-801`） |
+| F-03 | CAN 波特率选择 | `CanBaudrates` / `SelectedCanBaudrate` | 默认自动选 `500K`（`CanToolViewModel.cs:605-621`） |
+| F-04 | CAN FD 波特率选择 | `CanfdBaudrates` / `SelectedCanfdBaudrate` | 选中即打开 `CanfdSupported`，清空即关闭（`CanToolViewModel.cs:202-217`） |
+| F-05 | CAN FD / BRS 开关 | `CanfdSupported` / `BrsEnabled` / `IsBrsEnabled` | FD ON→默认 `2M`+BRS ON；FD OFF→清 FD 波特率+BRS OFF（`CanToolViewModel.cs:230-262`） |
+| F-06 | 总线开关 | `ToggleBusCommand` | CanExecute：驱动+通道+波特率齐备、FD 开启时需 FD 波特率、非 `IsConnecting`（`CanToolViewModel.cs:120-125`） |
+| F-07 | 报文列表展示（9 列） | `Messages`（`BatchObservableCollection`） | 行/列虚拟化 + Recycling（`CanToolView.xaml:800-811`） |
+| F-08 | 报文合并去重 | `MergeKey = 通道|ID|方向` | `CanToolViewModel.cs:894,1231`；合并累加 `Count`（`:969-979`） |
+| F-09 | 统计展示 | `FilterCount` / `MessageRate` | 速率 `F1` 格式（`CanToolView.xaml:773`） |
+| F-10 | 单帧发送 | `ToggleSendCommand`（Manual） | CanExecute：`IsBusOn && SendDlc!="0" && SendChannel.HasValue`（`CanToolViewModel.cs:1175`） |
+| F-11 | 周期发送 | `ToggleSendCommand`（Cycle） | 周期下限 100ms，低于则重置（`CanToolViewModel.cs:1392-1397`） |
+| F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
+| F-13 | 条件筛选 | `ApplyFilterCommand` | CanExecute：`IsBusOn && FilterChannel.HasValue`（`CanToolViewModel.cs:1331`） |
+| F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文（`CanToolViewModel.cs:107,1426-1485`） |
+| F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:612`、`CanToolViewModel.cs:134-137`） |
+
+### 1.4 非功能需求
+
+| 类别 | 要求 | 代码依据 |
+|---|---|---|
+| 性能-UI 刷新 | 报文批量刷新周期 50ms，仅触发一次 Reset 通知 | `BatchIntervalMs=50`（`CanToolViewModel.cs:106`）；`BatchObservableCollection.AddRange`（`BatchObservableCollection.cs:96-125`） |
+| 性能-速率统计 | 统计定时器 2000ms（降低 Dispatcher 封送频次） | `CanToolViewModel.cs:1141,1161` |
+| 性能-内存上限 | 待刷新队列 10000、UI 列表 10000、发送队列 1000 | `:80`、`:105`、`CanSendQueue.cs:33` |
+| 性能-硬件 IO | 通道枚举/波特率查询/TOSUN 映射刷新全部 `Task.Run` 后台化 | `CanToolViewModel.cs:542-543,753,1309` |
+| 并发-硬件切换 | 快速切换取消上一次操作；Manager 侧执行门串行化 | `CanToolViewModel.cs:570-591`；`CanServiceManager.cs:27,148,200,274` |
+| 并发-周期发送 | 周期循环状态内聚，Start/Stop 无竞态，退出等待上限 3s | `PeriodicLoopRunner.cs:23,68-119,144-171` |
+| 并发-观察者 | 单消费者批量派发 + 逐条异常隔离；队列满丢新帧告警 | `CanMessageSubject.cs:138-144,150-174` |
+| 异常 | 观察者回调 try/catch 隔离；连接/发送失败转日志不抛；OCE 向上传播 | `CanToolViewModel.cs:886-902,704-713,1237-1244,559` |
+| 异常-驱动缺失 | 驱动加载失败降级为空对象，连接路径给出精确错误 | `CanServiceManager.cs:40,216-221`；`NullCanService.cs:11-45` |
+| 资源 | 三重清理：`OnNavigatedFrom` 清数据、`Destroy` 释放、`App.OnExit` 兜底 | `CanToolViewModel.cs:1578-1601,1607-1662`；`App.xaml.cs:96-120` |
+| 日志 | `ENABLE_LOG_CANTOOL` 条件编译；Error/Fatal 无条件输出 | `CanToolViewModel.cs:31-38`；`ToolKitHMI.csproj:8` |
+
+---
+
+## 2. 设计
+
+### 2.1 MVVM 结构
+
+```
+CanToolView.xaml (UserControl, AutoWireViewModel=True :9)
+   ├─ 顶部工具栏 Border  ── 驱动/TOSUN 按钮组/通道/波特率/FD 波特率/Canfd/Brs   (:564-689)
+   ├─ 统计栏 Border      ── Bus 开关按钮 + 筛选数 + 速率                        (:692-778)
+   └─ 主内容 Grid
+        ├─ DataGrid（Messages，9 列，虚拟化）                                  (:800-861)
+        └─ 右侧 ScrollViewer
+             ├─ 报文发送面板（ID/DLC/通道/帧类型/周期/触发/Data/发送按钮）      (:874-1055)
+             └─ 报文筛选面板（起止 ID/通道/方向/条件筛选）                       (:1060-1164)
+```
+
+ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime`（`CanToolViewModel.cs:26`）。View 无 code-behind 业务逻辑，输入约束由 Behavior 承担：`CanIdInputBehavior`（`CanToolView.xaml:924-926`，上限 `0x1FFFFFFF`）、`CanDataHexInputBehavior MaxBytes={Binding SendDataMaxBytes}`（`:1018`）。
+
+### 2.2 状态管理
+
+**可观察属性（工具栏/状态）**
+
+| 属性 | 类型 | 说明 | 行号 |
+|---|---|---|---|
+| `DriverTypes` | `ObservableCollection<string>` | 驱动枚举名列表 | :146 |
+| `SelectedDriverType` | `string` | setter 触发硬件切换 + 刷新 `IsTosunSelected` | :149-164 |
+| `CanChannels` | `ObservableCollection<CanChannelInfo>` | Bus 连接通道源 | :166 |
+| `SendChannelOptions` | `ObservableCollection<int>` | 发送/筛选通道源（去重升序） | :169,770-771 |
+| `SelectedCanChannel` | `CanChannelInfo?` | setter 触发默认波特率选择 | :175-186 |
+| `CanBaudrates` / `SelectedCanBaudrate` | `CanBaudrateInfo` | 标准波特率 | :189-196 |
+| `CanfdBaudrates` / `SelectedCanfdBaudrate` | `CanBaudrateInfo` | FD 波特率（与 `CanfdSupported` 双向联动） | :199-217 |
+| `IsTosunSelected` | `bool`（只读派生） | `SelectedDriverType == "TOSUN"`（大写不敏感） | :228 |
+| `CanfdSupported` / `BrsEnabled` / `IsBrsEnabled` | `bool` | FD 三向联动；BRS 仅在 FD 且未运行时可用 | :230-272 |
+| `IsBusOn` / `IsNotBusOn` | `bool` | 总线状态；切换图标、停周期、刷新命令态 | :275-300 |
+| `CanBusRunStopIcon` | `Uri` | `play.png` / `pause.png` | :303-308 |
+| `IsConnecting` | `bool` | 连接/断开进行中（Bus 按钮灰化） | :336-340 |
+
+**可观察属性（监控/面板/发送/筛选）**
+
+| 属性 | 类型 | 说明 | 行号 |
+|---|---|---|---|
+| `Messages` | `BatchObservableCollection<CanMessageModel>` | DataGrid 数据源 | :315 |
+| `FilterCount` / `MessageRate` | `int` / `double` | 统计栏 | :318-329 |
+| `IsSendPanelExpanded` / `IsFilterPanelExpanded` | `bool` | 面板折叠态 | :343-354 |
+| `SendId` / `SendDlc` / `SendDataMaxBytes` | `string` / `string` / `int` | 默认 `0x400` / `8` / 由 DLC 派生 | :361-395 |
+| `SendChannel` / `SendPeriod` | `int?` / `string` | 默认 `0` / `"100"` | :398-409 |
+| `SendTriggerMode` / `SendFrameType` / `SendData` | 枚举 / 枚举 / `string` | Manual 切换即停周期；STD 时 DLC>8 重置为 8 | :412-449 |
+| `TriggerModes` / `FrameTypes` / `DlcOptions` / `PeriodOptions` | 集合 | 选项源；`DlcOptions` 随帧类型整体替换 | :452-458,172 |
+| `FilterIdStart` / `FilterIdEnd` / `FilterChannel` / `FilterDirection` | `string`/`string`/`int?`/枚举 | 默认 `0x0` / `0x1FFFFFFF` / null / `Both` | :465-490 |
+| `IsPeriodicRunning` | `bool`（派生） | `_periodicRunner?.IsRunning ?? false` | :508 |
+
+**命令与 CanExecute**
+
+| 命令 | 执行体 | CanExecute | 通知机制 |
+|---|---|---|---|
+| `ToggleBusCommand` | `ToggleBusAsync` | 驱动非空 && 通道非空 && 波特率非空 && (!FD ‖ FD 波特率非空) && !`IsConnecting` | `NotifyCommandState()` 手动 Raise（`:1171-1172`） |
+| `ToggleSendCommand` | `ToggleSendAsync` | `CanSend()`：`IsBusOn && SendDlc!="0" && SendChannel.HasValue` | `IsBusOn`/`SendDlc`/通道刷新时 Raise（`:292,377,795`） |
+| `ApplyFilterCommand` | `ApplyFilter` | `IsBusOn && FilterChannel.HasValue` | `ObservesProperty(FilterChannel, IsBusOn)`（`:127-129`） |
+| `ToggleSendPanelCommand` / `ToggleFilterPanelCommand` | 取反面板状态 | 恒真 | — |
+| `OpenTMasterCommand` | `OpenTMasterAsync` | 恒真（体内校验 TOSUN + 1s 消抖） | — |
+| `RefreshTosunMappingsCommand` | `RefreshTosunMappingsAsync` | `IsTosunSelected` | `ObservesProperty(IsTosunSelected)`（`:137`） |
+
+### 2.3 依赖注入
+
+| 依赖 | 注册 | 说明 |
+|---|---|---|
+| `ILogService` | `containerRegistry.RegisterSingleton<ILogService, LogService>()`（`App.xaml.cs:360`） | 分级日志 |
+| `ICanServiceManager` | `RegisterSingleton<ICanServiceManager, CanServiceManager>()`（`App.xaml.cs:399`） | CAN 门面，唯一硬件出口 |
+| `ICanServiceFactory` | 工厂委托注册，注册 TOSUN/KVASER（`App.xaml.cs:390-396`） | Manager 内部按需创建 |
+| View↔VM | `RegisterForNavigation<CanToolView, CanToolViewModel>()`（`App.xaml.cs:431`） | Prism 自动装配 |
+
+构造函数仅做非空校验、命令初始化、获取 `CollectionView` 引用，**不做硬件操作**（`CanToolViewModel.cs:112-141`），符合 AGENTS §2.4。
+
+### 2.4 生命周期
+
+| 阶段 | 方法 | 行为 |
+|---|---|---|
+| 导航进入 | `OnNavigatedTo` | 仅日志（`:1568-1571`） |
+| 复用判定 | `IsNavigationTarget` → `true` | `:1573` |
+| 持久化 | `KeepAlive => true`（常驻） | `:1576`，符合"运行时持续任务页"约定 |
+| 导航离开 | `OnNavigatedFrom` | **仅在 `!IsBusOn` 时**清 `_messageQueue`/`_mergeDict`/`Messages` 并置 `FilterCount=0`；总线运行时保留历史（`:1578-1601`） |
+| 销毁 | `Destroy()` | 顺序：取消并释放切换 CTS → `StopPeriodic` → 异步断开通道（fire-and-forget，避免 UI 线程死锁）→ `DetachMessageObserver` → `StopRateCounter` → 清合并字典 → `Messages.ClearItemsBatch()`（`:1607-1662`） |
+| 应用退出 | `App.OnExit` 遍历 Region 调 `Destroy` | `App.xaml.cs:96-120` |
+
+### 2.5 关键 OOP 决策
+
+1. **周期任务封装（`PeriodicLoopRunner`）**：`timer/cts/loopTask` 全部内聚私有，循环体只持有局部引用，`Start` 幂等（内部先停旧循环），`Stop` 取消并等待（上限 3s），单次 tick 异常经 `onTickFaulted` 回调后循环继续 —— 根除"Stop 置 null 后循环 NRE"与"未观察任务异常"（`PeriodicLoopRunner.cs:20-171`；VM 用法 `:1403-1408`）。
+2. **批量集合（`BatchObservableCollection`）**：`AddRange` / `RemoveRangeBatch` / `ClearItemsBatch` 用 `_suppressCount` 抑制中间通知，末尾仅发一次 `Reset`；非 UI 线程操作统一 `BeginInvoke(Background)` 异步封送（不用同步 `Invoke`，规避死锁）（`BatchObservableCollection.cs:67-89,96-200`）。
+3. **空对象降级**：驱动构造失败时 Manager 以 `NullCanService.Instance` 替代 null，查询路径零判空返回安全默认值，连接路径由 `IsCurrentServiceAvailable` 给精确错误（`CanServiceManager.cs:40,216-221`；`NullCanService.cs:11-45`）。
+4. **观察者仅注册到 Manager 层**：硬件层消息经内部转发器 `ManagerForwarder` 汇总到 `MessageSubject`，避免双重通知（`CanServiceManager.cs:480-497`；VM 仅调 `AttachObserver` `:853`）。
+5. **筛选条件快照代际化**：`ApplyFilter` 时把 UI 值快照到 `_filteredChannel/_filteredIdStart/_filteredIdEnd/_filteredDirection`，接收路径与视图筛选都只读快照，未点击"条件筛选"的临时编辑不会提前生效（`:100-104,1333-1376`）。
+6. **线程归属明确化（P1-3）**：后台线程只做"只读合并决策"，`CanMessageModel` 属性写入与集合变更统一回 UI 线程执行，消除非 UI 线程 `PropertyChanged` 与 `DateTime` 撕裂读（`:936-1008`）。
+7. **发送时间戳单调化**：以 `Stopwatch` 相对基准计算微秒时间戳，避免依赖墙钟（`:84-89`）。
+
+---
+
+## 3. 详细设计与模块划分
+
+### 3.1 模块清单
+
+| 模块 | 关键字段/成员 | 职责 |
+|---|---|---|
+| 配置区 | `_selectedDriverType`、`_selectedCanChannel`、`_selectedCanBaudrate`、`_selectedCanfdBaudrate`、`_canfdSupported`、`_brsEnabled`（`:42-47`） | 采集连接参数，构建 `CanChannelConfig` |
+| 连接控制 | `_isBusOn`、`_isConnecting`、`_switchHardwareCts`（`:48,51,77`） | 总线开关、硬件切换竞态控制 |
+| 接收管道 | `_observer`、`_receiveCts`、`_messageQueue`、`_mergeDict`、`_mergeLock`、`_isFlushing`、`_batchTimer`（`:71-98`） | 观察者接入、入队、合并去重、批量刷新 |
+| 淘汰/清理 | `MaxQueueSize=10000`、`MaxMessages=10000`、`StaleTimeoutMs=60000`、`_staleCleanupTimer`、`_droppedCount`（`:80,105,107,108,81`） | 队列软上限、列表溢出批量移除、超时清除 |
+| 速率统计 | `_rateTimer`、`_totalMessageCount`、`_lastTickCount`、`_lastMessageCount`（`:91-94`） | 2 秒窗口计算 msg/s |
+| 发送区 | `_sendId`、`_sendDlc`、`_sendChannel`、`_sendPeriod`、`_sendTriggerMode`、`_sendFrameType`、`_sendData`、`_periodicRunner`（`:56-62,75`） | 单帧/周期发送参数与执行器 |
+| 筛选区 | `_filterIdStart/_filterIdEnd/_filterChannel/_filterDirection` + 快照 `_filtered*`、`_messageView`（`:65-68,99-104`） | 条件筛选输入与生效快照 |
+| TOSUN 专属 | `IsTosunSelected`、`_lastOpenGuiClickMs`（`:228,97`） | GUI 打开消抖、映射刷新可用性 |
+
+### 3.2 关键方法流程（步骤级）
+
+**A. 开启总线 `ToggleBusAsync`（连接分支，`:656-719`）**
+1. `ParseHardwareType(SelectedDriverType)`，为 null → `LogWarn` 并返回（`:659-664`）。
+2. `IsConnecting = true` 并 `RaiseCanExecuteChanged()`（Bus 按钮灰化，`:666-667`）。
+3. `BuildChannelConfig()` 收集 9 个参数（`:670,817-835`）。
+4. `await _canManager.SwitchHardwareAsync(driverType)` 确保底层驱动一致（`:674`）。
+5. TOSUN 专用校验：`IsTosunSelected && !IsTosunMappingLoaded()` → Warn + `DetachMessageObserver()` + 返回（`:678-683`）。
+6. `AttachMessageObserver()`：创建观察者、注册到 Manager、启动 50ms 批量定时器与 10s 超时清除定时器（`:686,842-865`）。
+7. `await ConnectChannelDetailedAsync(config)`；失败 → Error（含 `ErrorCode`/堆栈）+ `DetachMessageObserver()` + 返回（`:688-698`）。
+8. 成功 → `IsBusOn = true`（切图标、刷新发送按钮态）→ `StartRateCounter()`（`:700-701`）。
+9. `catch CanServiceException` / `catch Exception` → Error + 卸载观察者；`finally` 恢复 `IsConnecting=false` 并 Raise（`:704-718`）。
+
+**B. 关闭总线 `ToggleBusAsync`（断开分支）+ `DisconnectBusAsync`（`:640-655,722-739`）**
+1. `IsConnecting = true`。
+2. `DisconnectBusAsync()`：`GetConnectedChannel()`，`ch >= 0` 时 `DisconnectChannelAsync(ch)`；异常仅 Warn。
+3. `finally`：`DetachMessageObserver()`（停 `_batchTimer`、停超时清除、Detach、取消并释放 `_receiveCts`）+ `StopRateCounter()`（`MessageRate=0`）。
+4. `IsBusOn = false`（内部若周期在跑则 `StopPeriodic()`，`:287-289`）；`finally` 恢复 `IsConnecting=false`。
+
+**C. 单帧发送 `SendMessageAsync`（`:1180-1245`）**
+1. `!IsBusOn` → Warn 返回。
+2. 解析：`channel = SendChannel ?? 0`、`ParseHexId(SendId)`、`ParseHexData(SendData)`。
+3. `NormalizeDataLength(data, dlc)`：不足补 `0x00`，超出截断（FD 编码值映射实际字节数）。
+4. `isCanFd = data.Length > 8 || SendFrameType == FD`。
+5. `data.Length == 0` → Warn 返回（解析非法时 `ParseHexData` 返回空数组）。
+6. `!CanfdSupported && (FD 帧)` → Warn 返回（防驱动层异常）。
+7. 构造 `CanMessage(CurrentTimestampUs(), channel, id, data, Tx, frameType, isCanFd, isCanFd && BrsEnabled)`。
+8. `await _canManager.SendAsync(message)`：`true` → Info + 将 TX 报文 `MapToViewModel` + `MergeKey` + `EnqueueMessage`（列表显示 TX）；`false` → Warn。
+9. `CanServiceException` / `Exception` → Error（不抛出）。
+
+**D. 批量刷新与合并去重 `FlushMessages`（`:922-1015`，UI 线程 50ms 触发）**
+1. 队列空或 `Interlocked.Exchange(ref _isFlushing, 1) != 0` → 跳过本轮（防重入）。
+2. UI 线程快速 `TryDequeue` 全量到 `batch`（μs 级）。
+3. `Task.Run` 后台：按 `MergeKey` 在 `lock (_mergeLock)` 内决策 —— 命中→加入 `updates`；未命中→`Count=1`、`LastUpdated=Now`、写入 `_mergeDict`、加入 `toAdd`。
+4. `UiDispatcher.TryBeginInvoke(Background)`：先对 `updates` 执行 `Count++` 与 `RawData/Timestamp/Length/FrameTypeDisplay/FrameType/BrsDisplay/LastUpdated` 写入（属性通知归 UI 线程）。
+5. `toAdd.Count > 0` → `Messages.AddRange(toAdd)`（一次 Reset）。
+6. 溢出处理：`overflow = Messages.Count - MaxMessages > 0` → 锁内移除前 `overflow` 项的 `MergeKey` → `Messages.RemoveRangeBatch(overflow)`（一次 Reset）。
+7. 未设筛选（`_messageView?.Filter == null`）时 `FilterCount = Messages.Count`。
+8. `finally` 复位 `_isFlushing = 0`。
+
+**E. 周期发送 `StartPeriodicAsync`（`:1378-1412`）**
+1. `!IsBusOn` → Warn 返回 `Task.CompletedTask`。
+2. `IsPeriodicRunning` → 先 `StopPeriodic()`（防重复启动）。
+3. `int.TryParse(SendPeriod)` 失败或 `< 100` → Warn，`periodMs = 100` 且回写 `SendPeriod = "100"`。
+4. 新建 `PeriodicLoopRunner(tick: SendMessageAsync, interval: periodMs, onTickFaulted: Warn, onLoopFaulted: Error)` 并 `Start()`。
+5. `RaisePropertyChanged(nameof(IsPeriodicRunning))` → 按钮文案切"停止周期"（`CanToolView.xaml:1041-1047`）。
+6. `StopPeriodic()`：`_periodicRunner?.Stop()`（幂等）→ 置 null → Raise → Info（`:1415-1421`）。
+
+**F. 硬件切换 `SelectedDriverType` → `SafeSwitchHardwareAsync` → `SwitchHardwareAsync`（`:149-164,570-591,524-564`）**
+1. setter 变更成功 → `ParseHardwareType` → 非空即 `_ = SafeSwitchHardwareAsync(...)`（fire-and-forget）→ `NotifyCommandState()` → Raise `IsTosunSelected`。
+2. `SafeSwitchHardwareAsync`：取消并释放旧 `_switchHardwareCts`，新建 CTS（快速切换时上一次被取消）。
+3. `SwitchHardwareAsync`：`ct.ThrowIfCancellationRequested()` → 若 `IsBusOn` 先 `DisconnectBusAsync()` 并置 `IsBusOn=false`。
+4. `await _canManager.SwitchHardwareAsync(hardwareType)`（Manager 内 `AsyncExecutionGate` 与连接/断开互斥，`CanServiceManager.cs:148`）。
+5. `await RefreshChannelsAsync()`（后台 `GetAvailableChannels`）。
+6. `Task.Run` 并行查询标准/FD 波特率 → 清空并重填 `CanBaudrates` / `CanfdBaudrates`（UI 线程续体）。
+7. `TrySelectDefaultBaudrates()` 补默认选中（500K / 2M）→ Info 记录通道数。
+8. `OperationCanceledException` 向上传播由 `SafeSwitchHardwareAsync` 记 Info"已取消"；其他异常记 Error（不抛给 UI）。
+
+**G. 条件筛选 `ApplyFilter`（`:1333-1376`）**
+1. `_messageView == null` → 返回。
+2. `ParseHexId(FilterIdStart/FilterIdEnd)`；`idEnd == 0` → 视为 `0x1FFFFFFF`。
+3. 判定"全默认"：ID 全范围 && `FilterChannel==0 且 _filteredChannel<0`（从未改过）&& 方向 `Both`。
+4. 全默认 → `Filter=null`、快照重置为不限、`FilterCount = Messages.Count`、Info"清除筛选"。
+5. 否则 → 写快照（`_filteredChannel = FilterChannel ?? -1`）→ `Filter = o => o is CanMessageModel m && PassFilterModel(m)` → `Refresh()` → `FilterCount = 视图计数` → Info（匹配/总数）。
+6. 接收路径 `OnMessageReceived` 在 `Filter != null` 时先用 `PassFilter(CanMessage)` 丢弃不匹配帧（`:891`）。
+
+**H. TOSUN 映射刷新 `RefreshTosunMappingsAsync`（`:1300-1328`）**
+1. `!IsTosunSelected` → Warn 返回。
+2. `await Task.Run(() => _canManager.RefreshTosunMappings())`（后台 server 通信）。
+3. `Success` → Info（映射条数）+ `await RefreshChannelsAsync()`；`NotTosunDriver` → Warn；`Failed` → Error（**不级联刷新**）。
+4. 异常 → Error。
+
+### 3.3 模块依赖图
+
+```
+CanToolView.xaml
+   │ Binding / Command / Behavior
+   ▼
+CanToolViewModel ──uses──> Globals.PeriodicLoopRunner   （周期发送生命周期）
+   │                 ├────> Globals.BatchObservableCollection<CanMessageModel>
+   │                 ├────> Globals.UiDispatcher         （TryBeginInvoke 封送）
+   │                 └────> Common.CanMessageFormatter   （解析/格式化纯函数）
+   │ ILogService                     ICanServiceManager
+   ▼                                    ▼
+LogService                        CanServiceManager
+                                     ├─ AsyncExecutionGate（切换/连接/断开互斥）
+                                     ├─ CanSendQueue（容量 1000，DropOldest）
+                                     ├─ CanMessageSubject（单消费者派发 + 异常隔离）
+                                     └─ ICanServiceFactory
+                                            ├─ KvaserCanService ──P/Invoke──> canlib32
+                                            ├─ TosunCanService  ──P/Invoke──> TSMaster
+                                            └─ NullCanService（降级空对象）
+硬件 RX → 硬件 MessageSubject → ManagerForwarder → Manager.MessageSubject → VM._observer
+```
+
+### 3.4 线程模型
+
+| 执行体 | 线程 | 说明 |
+|---|---|---|
+| 属性 setter / 命令回调 | UI 线程 | Prism 绑定与 `DelegateCommand` |
+| `_batchTimer.Tick` → `FlushMessages` 出队 | UI 线程（`DispatcherPriority.Background`） | `:856-861` |
+| 合并去重决策 | 线程池（`Task.Run`） | 只读决策，不写已绑定模型（`:938-963`） |
+| 模型属性写入 + 集合变更 | UI 线程（`UiDispatcher.TryBeginInvoke`，Background） | `:966-1008` |
+| `_staleCleanupTimer.Tick` → `CleanupStaleMessages` | UI 线程 | 逐条 `RemoveAt`，锁内清 `MergeKey`（`:1455-1485`） |
+| `_rateTimer` 回调 | `System.Threading.Timer` 线程池 | 计算后 `TryBeginInvoke` 更新 `MessageRate`（`:1141-1161`） |
+| 观察者回调 `OnMessageReceived` | `CanMessageSubject` 派发消费者线程 | VM 内 try/catch 隔离；仅入队，不触碰 UI（`:884-903`） |
+| 观察者回调 `OnChannelStatusChanged` | 同上 → 立即 `TryBeginInvoke` 转 UI | `:1017-1051` |
+| 硬件枚举/波特率/映射刷新 | 线程池（`Task.Run`） | `:542,753,1309` |
+| 周期发送 tick | `PeriodicLoopRunner` 内部循环任务 | 调 `SendMessageAsync`（`:1403-1408`） |
+| Manager 实际发送 | Manager 后台消费循环（并发上限 10） | `CanServiceManager.cs:519-547,34` |
+| `Destroy` 中的硬件断开 | 线程池（fire-and-forget） | 避免 UI 线程同步等待死锁（`:1633-1638`） |
+
+---
+
+## 4. 数据接口
+
+### 4.1 ViewModel 公共接口
+
+| 成员 | 签名 | 说明 |
+|---|---|---|
+| 构造 | `CanToolViewModel(ILogService log, ICanServiceManager canManager)` | 两参数均非空校验，抛 `ArgumentNullException`（`:112-115`） |
+| `DriverTypes` | `ObservableCollection<string> { get; }` | `Enum.GetNames<CanHardwareType>()` = `["KVASER","TOSUN"]` |
+| `SelectedDriverType` | `string { get; set; }` | 设值触发硬件切换（异步、不阻塞 setter） |
+| `CanChannels` | `ObservableCollection<CanChannelInfo> { get; }` | 显示 `ChannelName` |
+| `SendChannelOptions` | `ObservableCollection<int> { get; }` | 发送/筛选通道共用 |
+| `PeriodOptions` | `ObservableCollection<string> { get; }` | `1/10/20/100/1000`（注意：<100 会被 `StartPeriodicAsync` 纠正为 100） |
+| `SelectedCanChannel` | `CanChannelInfo? { get; set; }` | 设值触发默认波特率 |
+| `CanBaudrates` / `CanfdBaudrates` | `ObservableCollection<CanBaudrateInfo> { get; }` | 显示 `DisplayName` |
+| `SelectedCanBaudrate` / `SelectedCanfdBaudrate` | `CanBaudrateInfo? { get; set; }` | FD 项与 `CanfdSupported` 联动 |
+| `IsTosunSelected` | `bool { get; }` | TOSUN 按钮组可见性/命令可用性 |
+| `CanfdSupported` / `BrsEnabled` / `IsBrsEnabled` | `bool` | 三向联动 |
+| `IsBusOn` / `IsNotBusOn` / `IsConnecting` | `bool` | 状态与控件可用性 |
+| `CanBusRunStopIcon` | `Uri { get; set; }` | `pack://application:,,,/Assets/{play|pause}.png` |
+| `Messages` | `BatchObservableCollection<CanMessageModel> { get; }` | DataGrid 源 |
+| `FilterCount` / `MessageRate` | `int` / `double` | 统计栏 |
+| `IsSendPanelExpanded` / `IsFilterPanelExpanded` | `bool` | 折叠态 |
+| `SendId` / `SendDlc` / `SendData` / `SendPeriod` | `string` | 默认 `0x400` / `8` / `00 ×8` / `100` |
+| `SendChannel` | `int?` | 默认 `0`；无通道时置 null |
+| `SendDataMaxBytes` | `int { get; }` | 由 DLC 派生，绑定 Behavior |
+| `SendTriggerMode` / `SendFrameType` | `TriggerMode` / `CanFrameType` | `Cycle|Manual`、`STD|FD` |
+| `TriggerModes` / `FrameTypes` / `DirectionOptions` | 枚举集合 | 下拉源 |
+| `DlcOptions` | `ObservableCollection<string> { get; private set; }` | STD 9 项 / FD 16 项 |
+| `FilterIdStart` / `FilterIdEnd` / `FilterChannel` / `FilterDirection` | `string`/`string`/`int?`/`CanDirectionType` | 筛选输入 |
+| `IsPeriodicRunning` | `bool { get; }` | 按钮文案触发器依据 |
+| `ToggleBusCommand` / `ToggleSendCommand` / `ApplyFilterCommand` / `ToggleSendPanelCommand` / `ToggleFilterPanelCommand` / `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | `ICommand { get; }` | 见 2.2 |
+| `OnNavigatedTo` / `IsNavigationTarget` / `OnNavigatedFrom` | `INavigationAware` | 见 2.4 |
+| `KeepAlive` | `bool { get; }` → `true` | `IRegionMemberLifetime` |
+| `Destroy()` | `void` | `IDestructible` |
+
+> 事件：ViewModel **不对外暴露自定义事件**，对外通知全部经 `INotifyPropertyChanged`（`BindableBase`）与集合 `CollectionChanged`。
+
+### 4.2 依赖服务调用表（`ICanServiceManager`）
+
+| 方法 | VM 调用点 | 用途 |
+|---|---|---|
+| `SwitchHardwareAsync(type, ct)` | `:537`（切换流程）、`:674`（连接前确保）、`:1272`（打开 GUI 前补切） | 切换底层驱动 |
+| `GetAvailableChannels()` | `:753`（`Task.Run` 内） | 枚举通道，填充 `CanChannels`/`SendChannelOptions` |
+| `GetBaudrates(bool isCanFd)` | `:543`（`Task.Run` 内，两次） | 填充标准/FD 波特率列表 |
+| `ConnectChannelDetailedAsync(config)` | `:688` | 连接 + 启动接收（结构化结果） |
+| `GetConnectedChannel()` | `:726`（断开）、`:1628`（Destroy） | 取当前通道号 |
+| `DisconnectChannelAsync(ch)` | `:728`、`:1038`（Faulted 后）、`:1635`（Destroy） | 断开通道 |
+| `SendAsync(message)` | `:1223` | 入队发送（返回 true 仅表示入队/队列完成信号，非硬件确认） |
+| `AttachObserver(observer)` | `:853` | 注册报文/状态观察者（仅 Manager 层） |
+| `DetachObserver(observer)` | `:876` | 注销观察者 |
+| `IsTosunMappingLoaded()` | `:678` | TOSUN 连接前校验 |
+| `OpenTosunGuiAsync()` | `:1276` | 打开 TSMaster GUI |
+| `RefreshTosunMappings()` | `:1309`（`Task.Run` 内） | 读回 server 真实映射（结构化结果） |
+| `CurrentHardwareType` | `:1269` | 判断是否需要先切换硬件 |
+| `GetBusLoadAsync` / `GetConnectionSnapshot` / `ConnectChannelAsync` / `IsAvailable` | **未调用** | 本页未使用（UDS 页使用快照） |
+
+### 4.3 消息与数据契约
+
+**`CanMessage`（服务层不可变模型，`CanMessage.cs:9-64`）**
+
+| 字段 | 类型 | 约束/说明 |
+|---|---|---|
+| `TimestampUs` | `long` | 微秒；VM 发送侧用 `Stopwatch` 相对基准（`:86-89`） |
+| `Channel` | `int` | 构造校验 `0..31`，越界抛 `ArgumentOutOfRangeException`（`:40-41`） |
+| `Id` | `uint` | 校验 `<= 0x1FFFFFFF`（`:44-45`） |
+| `Data` | `byte[]` | 校验非空且 `1..64` 字节，构造内 `Clone()`（`:42-43,50`） |
+| `Direction` / `FrameType` / `IsCanFd` / `BitRateSwitch` | 枚举/bool | `BitRateSwitch = isCanFd && bitRateSwitch`（`:54`） |
+
+**`CanMessageModel`（展示模型，`CanMessageModel.cs:9-39`）**
+
+| 属性 | DataGrid 列 | 来源（`MapToViewModel` `:1103-1128`） |
+|---|---|---|
+| `Timestamp` | 时间戳 | `DateTime.Now` → `HH:mm:ss.fff` |
+| `Count` | 计数 | 首帧置 1，合并时 `++` |
+| `Identifier` | 标识符 | `>0x7FF` → `0xXXXXXXXX`，否则 `0xXXX` |
+| `Channel` | 通道 | `message.Channel` |
+| `Direction` | 方向 | `Rx` 原样，其余映射 `Tx`（防御性） |
+| `FrameTypeDisplay` | 帧类型 | `FD` > `EXT`(>0x7FF) > `STD` |
+| `Length` | DLC | `message.DataLength`（实际字节数） |
+| `BrsDisplay` | BRS | `BitRateSwitch ? "1" : "—"` |
+| `RawData` | 原始数据 | 每 16 字节换行的 `XX XX` 串 |
+| `MergeKey` / `LastUpdated` / `FrameType` / `Countdown` | 不显示 | 合并键 `Ch|ID:X3|(int)Direction`；超时清除依据 |
+
+**`ChannelStatusInfo` 事件契约（`ChannelStatusInfo.cs:18-57`，VM 处理 `:1017-1051`）**
+
+| 字段 | 说明 | VM 反应 |
+|---|---|---|
+| `ChannelNumber` | 通道号 | 日志上下文；`Faulted` 时用于断开 |
+| `State` | `Disconnected/Connecting/Connected/Faulted` | `Faulted` → Error + `IsBusOn=false` + Detach + `StopRateCounter` + 后台 `DisconnectChannelAsync`；`Disconnected` 且 `IsBusOn` → `IsBusOn=false` + Detach |
+| `ErrorMessage` | 故障描述 | 写入 Error 日志 |
+| `Timestamp` | `DateTime.UtcNow` | 仅记录 |
+
+---
+
+## 5. 文件交互格式
+
+### 5.1 无配置文件
+
+CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动类型、通道、波特率、FD/BRS、发送参数、筛选条件全部为运行时内存状态，进程退出即丢弃（`Destroy` 只清理资源，不持久化，`:1607-1662`）。因此本页无 JSON/XLSX/CSV 输入输出契约，也无导入导出用例。若后续新增持久化，须遵循 AGENTS §1.2：UTF-8 无 BOM 且显式指定 `Encoding.UTF8`。
+
+### 5.2 页面外部状态来源
+
+| 来源 | 载体 | 说明 |
+|---|---|---|
+| TOSUN 通道映射 | TSCAN/TSMaster **server 侧内存**（非本项目文件） | 用户在 TSMaster 的 Channel Mapping 窗口修改并保存后，点刷新按钮由 `TosunCanService.RefreshChannelMappingsFromServer()` 读回（`TosunCanService.cs:831`）；未加载时 `GetAvailableChannels()` 返回空列表（`:866`，`IsMappingLoaded` `:80`），下拉框保持空白且连接被拒（`CanToolViewModel.cs:678-683`） |
+| 波特率列表 | **代码常量**（非文件） | Kvaser：标准 `100K/125K/250K/500K`，FD `1M/2M/4M`（`KvaserCanService.cs:469-486`）；TOSUN：标准 `100000/125000/250000/500000`，FD `1M/2M/4M`（`TosunCanService.cs:1509-1528`） |
+| 通道列表 | 硬件枚举 | Kvaser 经 `canGetNumberOfChannels`+`canGetChannelData`（`KvaserCanService.cs:431-468`），库未加载返回空集合（`:433-434`） |
+| 图标资源 | `pack://application:,,,/Assets/play.png`、`pause.png` | `CanToolViewModel.cs:283-285,303` |
+| 日志文件 | `ILogService`（NLog） | 页面所有 Info/Warn/Error 输出目的地；`ENABLE_LOG_CANTOOL` 控制 Debug/Info/Warn 条件编译（`ToolKitHMI.csproj:8`） |
+
+---
+
+## 6. 测试规格
+
+### 6.1 验收点清单（可直接转自动化用例）
+
+| 编号 | 前置条件 | 操作 | 期望 |
+|---|---|---|---|
+| AC-01 | 无 | `new CanToolViewModel(null!, manager)` | 抛 `ArgumentNullException`，`ParamName == "log"`（已覆盖：`CanToolViewModelTests.cs:72-77`） |
+| AC-02 | 无 | `new CanToolViewModel(log, null!)` | 抛 `ArgumentNullException`，`ParamName == "canManager"`（`:80-85`） |
+| AC-03 | 构造成功 | 读 `Messages` | 非 null 且为空（`:88-93`） |
+| AC-04 | 构造成功 | 读 `DriverTypes` | 恰含 `["KVASER","TOSUN"]` 两项 |
+| AC-05 | 构造成功 | 读默认值 | `SendId=="0x400"`、`SendDlc=="8"`、`SendPeriod=="100"`、`SendChannel==0`、`SendTriggerMode==Cycle`、`SendFrameType==STD`、`FilterIdEnd=="0x1FFFFFFF"`、`FilterDirection==Both` |
+| AC-06 | 构造成功 | `SelectedDriverType = "TOSUN"` | `IsTosunSelected == true`（`:100-105`） |
+| AC-07 | 构造成功 | `SelectedDriverType = "KVASER"` | `IsTosunSelected == false`（`:107-113`） |
+| AC-08 | mock `SwitchHardwareAsync` | `SelectedDriverType = "TOSUN"` 后等待 | `SwitchHardwareAsync(TOSUN, default)` 至少调用一次（`:116-125`） |
+| AC-09 | mock 返回 `500K/250K` | 等待通道填充后 `SelectedCanChannel = CanChannels[0]` | `SelectedCanBaudrate.DisplayName == "500K"`（`:132-150`） |
+| AC-10 | mock 通道为空列表 | `RefreshChannelsAsync()` | `CanChannels` 空、`SendChannelOptions` 空、`SendChannel == null` |
+| AC-11 | 构造成功 | `SelectedDriverType = ""` | `ToggleBusCommand.CanExecute(null) == false`（`:157-162`） |
+| AC-12 | 驱动/通道/波特率均已选 | 读 `ToggleBusCommand.CanExecute(null)` | `true`（`:165-179`） |
+| AC-13 | 驱动+通道+标准波特率已选，`CanfdSupported=true` 且 `SelectedCanfdBaudrate=null` | 读 `CanExecute` | `false`（FD 开启必须有 FD 波特率） |
+| AC-14 | 同 AC-12 | 反射置 `IsConnecting = true` | `CanExecute == false`（连接中禁用） |
+| AC-15 | `CanfdBaudrates` 含 `2M` | `CanfdSupported = true` | `SelectedCanfdBaudrate.DisplayName=="2M"` 且 `BrsEnabled==true` |
+| AC-16 | 承 AC-15 | `CanfdSupported = false` | `SelectedCanfdBaudrate == null` 且 `BrsEnabled == false` |
+| AC-17 | `CanfdSupported=false` | 读 `IsBrsEnabled` | `false`；置 `CanfdSupported=true` 且 `IsBusOn=false` 后为 `true` |
+| AC-18 | 构造成功 | `SendFrameType = FD` | `DlcOptions.Count == 16`，末项 `"15"`（`:186-192`） |
+| AC-19 | 承 AC-18 | `SendFrameType = STD` | `DlcOptions.Count == 9`，末项 `"8"`（`:195-206`） |
+| AC-20 | `SendFrameType=FD, SendDlc="15"` | `SendFrameType = STD` | `SendDlc == "8"`（`:209-219`） |
+| AC-21 | 构造成功 | `SendDlc = "8"` | `SendData == "00 00 00 00 00 00 00 00"`（`:222-227`） |
+| AC-22 | `SendFrameType=FD` | `SendDlc = "15"` | `SendData` 分割后 64 段（`:230-240`）；`SendDataMaxBytes == 64` |
+| AC-23 | `SendDlc="9"`，`SendFrameType=FD` | 读 `SendDataMaxBytes` | `12`（DLC 编码映射） |
+| AC-24 | `IsBusOn=false` | 读 `ToggleSendCommand.CanExecute(null)` | `false` |
+| AC-25 | `IsBusOn=true`、`SendChannel=0`、`SendDlc="8"` | 读 `CanExecute` | `true`；置 `SendDlc="0"` 后为 `false` |
+| AC-26 | `IsBusOn=true`，mock `SendAsync` → true | `SendTriggerMode=Manual` 后执行 `ToggleSendCommand` | `SendAsync` 调用一次，报文 `Id==0x400`、`Direction==Tx`、`DataLength==8`；`Messages` 经 Flush 后出现该 TX 条目 |
+| AC-27 | `IsBusOn=false` | 执行 `SendMessageAsync()` | 不调用 `SendAsync`，记录 Warn |
+| AC-28 | `IsBusOn=true`、`CanfdSupported=false`、`SendFrameType=FD` | `SendMessageAsync()` | 不调用 `SendAsync`（拒发 FD 帧），记录 Warn |
+| AC-29 | `IsBusOn=true`、`SendData="ZZ"`（非法） | `SendMessageAsync()` | `ParseHexData` 返回空 → 不调用 `SendAsync` |
+| AC-30 | `IsBusOn=true`、`SendDlc="8"`、`SendData="11 22"` | `SendMessageAsync()` | 发送数据被补齐为 8 字节（后 6 字节 `0x00`） |
+| AC-31 | `IsBusOn=true`、`SendTriggerMode=Cycle`、`SendPeriod="1"` | `StartPeriodicAsync()` | `SendPeriod == "100"` 且 `IsPeriodicRunning == true`（`:453-473`） |
+| AC-32 | 承 AC-31 | `StopPeriodic()` | `IsPeriodicRunning == false`，可重复调用不抛异常 |
+| AC-33 | `IsBusOn=true`、Cycle、慢速 `SendAsync`（30ms） | 连续 10 次 `StartPeriodicAsync()`+`StopPeriodic()` | 不抛异常，最终 `IsPeriodicRunning == false`（`:426-450`） |
+| AC-34 | Cycle 已启动 | 再次 `StartPeriodicAsync()` | 不抛异常，`IsPeriodicRunning == true`（内部先停旧循环，`:476-498`） |
+| AC-35 | Cycle 正在运行 | `SendTriggerMode = Manual` | `IsPeriodicRunning == false`（`:420-421`） |
+| AC-36 | Cycle 正在运行 | `IsBusOn = false` | `IsPeriodicRunning == false`（`:287-289`） |
+| AC-37 | `FilterChannel = null` | 读 `ApplyFilterCommand.CanExecute(null)` | `false` |
+| AC-38 | `IsBusOn=true`、`FilterChannel=0` | 读 `CanExecute` | `true` |
+| AC-39 | `Messages` 含 `0x100`/`0x200` 两条，`FilterIdStart="0x100"`、`FilterIdEnd="0x100"`、`FilterChannel=0`、方向 `Both` | 执行 `ApplyFilterCommand` | `FilterCount == 1`，`CollectionView` 仅含 `0x100` |
+| AC-40 | 承 AC-39 后恢复默认 ID 范围与方向 | 再次执行 `ApplyFilterCommand` | 快照回到不限（`_filteredChannel==-1`），`FilterCount == Messages.Count` |
+| AC-41 | 已设筛选（`Filter != null`） | 触发观察者一条不匹配 ID 的报文 → Flush | 该报文不入 `Messages` |
+| AC-42 | 构造成功 | 反射入队同 `MergeKey` 两条 + 不同键一条后 `FlushMessages()` | `Messages.Count == 2`，同键条目 `Count == 2`，另一条 `Count == 1`（`:350-373`） |
+| AC-43 | mock `GetAvailableChannels` 返回 CH0/CH1 | 在 UI 线程启动 `RefreshChannelsAsync()` | 硬件枚举线程 ID ≠ UI 线程 ID；`CanChannels.Count==2`；`SendChannelOptions` 含 `0,1`；`SelectedCanChannel != null`（`:537-563`） |
+| AC-44 | TOSUN 已选，mock `RefreshTosunMappings` → `Success(2)` | `RefreshTosunMappingsAsync()` | 映射调用在后台线程；级联 `GetAvailableChannels` 至少一次；`CanChannels.Count==1`（`:566-597`） |
+| AC-45 | TOSUN 已选，mock → `Failed("server 无响应")` | `RefreshTosunMappingsAsync()` | `GetAvailableChannels` 调用次数为 0（不级联）（`:600-621`） |
+| AC-46 | 非 TOSUN（KVASER） | 读 `RefreshTosunMappingsCommand.CanExecute(null)` | `false`；切到 TOSUN 后变 `true`（`ObservesProperty`） |
+| AC-47 | TOSUN 已选，mock `OpenTosunGuiAsync` → true | 连续两次执行 `OpenTMasterCommand`（间隔 <1s） | `OpenTosunGuiAsync` 仅调用一次（1s 消抖，`:1256-1264`） |
+| AC-48 | KVASER 已选 | 执行 `OpenTMasterCommand` | 不调用 `OpenTosunGuiAsync`，记录 Warn |
+| AC-49 | TOSUN 已选，`IsTosunMappingLoaded()` → false，参数齐备 | 执行 `ToggleBusCommand` | 不调用 `ConnectChannelDetailedAsync`，`IsBusOn == false`，记录 Warn |
+| AC-50 | 参数齐备，mock `ConnectChannelDetailedAsync` → `Fail("占用")` | 执行 `ToggleBusCommand` | `IsBusOn == false`，`DetachObserver` 被调用，`IsConnecting` 复位为 false |
+| AC-51 | 参数齐备，mock → `Success` | 执行 `ToggleBusCommand` | `IsBusOn == true`；`AttachObserver` 调用一次；`CanBusRunStopIcon` 含 `pause.png`；`_rateTimer != null` |
+| AC-52 | 承 AC-51，`GetConnectedChannel()` → 0 | 再次执行 `ToggleBusCommand` | `DisconnectChannelAsync(0)` 被调用；`IsBusOn == false`；`MessageRate == 0`；`DetachObserver` 被调用 |
+| AC-53 | 已 `StartRateCounter` + `AttachMessageObserver` | 观察者回调 `ChannelStatusInfo(0, Faulted, "模拟总线故障")` | `_rateTimer == null` 且 `MessageRate == 0`（`:391-419`）；`IsBusOn == false` |
+| AC-54 | `IsBusOn=true`，观察者已注册 | 回调 `ChannelStatusInfo(0, Disconnected)` | `IsBusOn == false`，观察者被注销 |
+| AC-55 | `Messages` 含 2 条，`IsBusOn=false` | `OnNavigatedFrom(ctx)` | `Messages` 为空且 `FilterCount == 0`（`:247-263`） |
+| AC-56 | `Messages` 含 1 条，`IsBusOn=true` | `OnNavigatedFrom(ctx)` | `Messages.Count == 1`（保留历史）（`:266-280`） |
+| AC-57 | 构造成功 | 读 `KeepAlive` | `true`（`:287-291`） |
+| AC-58 | 构造成功 | `IsNavigationTarget(ctx)` | `true`（`:294-300`） |
+| AC-59 | 构造成功 | `OnNavigatedTo(ctx)` | 不抛异常（`:303-307`） |
+| AC-60 | 构造成功 | `Destroy()` | 不抛异常（`:314-318`）；`Messages` 被清空（`:321-331`） |
+| AC-61 | Cycle 运行中、`IsBusOn=true` | `Destroy()` | `IsPeriodicRunning == false`、`IsBusOn == false`、观察者注销、`_rateTimer == null` |
+| AC-62 | 构造成功 | 连续两次 `Destroy()` | 不抛异常（幂等） |
+
+### 6.2 边界与异常场景
+
+| 场景 | 触发方式 | 期望行为 | 依据 |
+|---|---|---|---|
+| 驱动不可用（DLL 缺失） | mock `ConnectChannelDetailedAsync` → `Fail("当前硬件服务不可用（驱动加载失败）...")` | 记录 Error（含 ErrorCode/堆栈）、卸载观察者、`IsBusOn` 保持 false，不抛异常到 UI | `:688-698`；`CanServiceManager.cs:216-221` |
+| 通道枚举失败/抛异常 | mock `GetAvailableChannels` 抛异常 | `RefreshChannelsAsync` 捕获记 Warn，不崩溃，集合保持原值 | `:797-800` |
+| 硬件切换竞态 | 快速连续设置 `SelectedDriverType`（TOSUN→KVASER→TOSUN） | 上一次操作被 CTS 取消并记 Info"已取消"，最终列表与最后一次选择一致 | `:570-591` |
+| 切换期间总线在运行 | `IsBusOn=true` 时改驱动 | 先 `DisconnectBusAsync()` 再切换，`IsBusOn` 置 false | `:530-535` |
+| 报文队列超软上限 | 入队 >10000 条后再入队 | 丢弃最旧（`TryDequeue`）并累加 `_droppedCount`，不抛异常 | `:910-919` |
+| UI 列表超上限 | `Messages.Count > 10000` | 批量移除溢出量（一次 Reset），同步清理 `_mergeDict` 键 | `:988-1001` |
+| Flush 重入 | 上轮后台合并未完成时定时器再触发 | `_isFlushing` 门控跳过本轮，不重复处理 | `:925-926` |
+| 周期过短 | `SendPeriod = "1"/"0"/"abc"` | 统一纠正为 100ms 并回写属性，记 Warn | `:1392-1397` |
+| 周期发送单次失败 | mock `SendAsync` 抛异常 | `onTickFaulted` 记 Warn，循环继续，`IsPeriodicRunning` 仍为 true | `:1406`；`PeriodicLoopRunner.cs:158-162` |
+| 周期循环故障退出 | tick 内不可恢复故障 | `onLoopFaulted` 记 Error（无未观察任务异常） | `:1407`；`PeriodicLoopRunner.cs:91-95` |
+| 通道 Faulted | 观察者回调 `Faulted` | Error + `IsBusOn=false` + Detach + `StopRateCounter` + 后台断开硬件通道 | `:1023-1041` |
+| 发送队列满（Manager 层） | 高频 `SendAsync` 超 1000 条 | 丢弃最旧并完成其信号（Warn），调用方不挂起 | `CanSendQueue.cs:33,110-118` |
+| 观察者派发队列满 | 观察者消费过慢 | 丢弃新帧并 Warn，不阻塞硬件线程 | `CanMessageSubject.cs:138-144` |
+| 观察者回调抛异常 | 让 `OnMessageReceived` 处理失败 | VM 内 try/catch 记 Error；Subject 侧逐条隔离，其他观察者不受影响 | `:886-902`；`CanMessageSubject.cs:164-174` |
+| 筛选 ID 非法 | `Identifier` 无法解析为 hex | `PassFilterModel` 返回 false（视为不匹配），不抛 `FormatException` | `:1060-1067` |
+| 筛选 `FilterIdEnd` 为 0/空 | `FilterIdEnd=""` | 视为 `0x1FFFFFFF` 全范围 | `:1339-1340` |
+| 超时清除并发 | 清除定时器与 Flush 同时运行 | 二者均在 UI 线程执行且 `_mergeDict` 操作在 `_mergeLock` 内，无撕裂 | `:992-999,1465-1472` |
+| 无 Dispatcher（关闭中） | `Application.Current == null` | `StartStaleCleanupTimer` 直接返回；`_rateTimer` 回调跳过本轮；`UiDispatcher.TryBeginInvoke` 安全失败 | `:1428-1429,1144-1145` |
+| CAN ID 越界输入 | 输入 > `0x1FFFFFFF` | `CanIdInputBehavior` 拦截并标红（`MaxValue=0x1FFFFFFF`）；VM 侧 `ParseHexId` 失败返回 0 | `CanIdInputBehavior.cs:20`；`CanMessageFormatter.cs:106-114` |
+| 数据超 DLC 字节数 | 粘贴超长 hex | Behavior 按 `MaxBytes` 截断并提示"最大 N 字节"；发送前再 `NormalizeDataLength` 截断 | `CanDataHexInputBehavior.cs:85,173-184`；`:1194-1195` |
+
+### 6.3 可测性说明
+
+**Mock 点（构造函数注入，2 个）**
+- `ILogService`：`Mock<ILogService>(MockBehavior.Loose)`，仅需存在（VM 内所有日志调用无返回值依赖）。
+- `ICanServiceManager`：`Mock<ICanServiceManager>(MockBehavior.Strict)`，需预设 `CurrentHardwareType`、`GetAvailableChannels`、`GetBaudrates(false/true)`、`SwitchHardwareAsync`、`IsTosunMappingLoaded`、`GetConnectedChannel`、`AttachObserver`、`DetachObserver`、`SendAsync`、`ConnectChannelDetailedAsync`、`RefreshTosunMappings`、`OpenTosunGuiAsync`（既有基线见 `CanToolViewModelTests.cs:40-66`）。
+
+**UI 线程要求**
+- 必须使用 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` 在 UI 线程构造 VM（构造函数调用 `CollectionViewSource.GetDefaultView`）与操作 `Messages`（`BatchObservableCollection` 依赖 Dispatcher）（`CanToolViewModelTests.cs:27,37-67`）。
+- 异步链（`SafeSwitchHardwareAsync`、`FlushMessages` 后台段、`Task.Run` 枚举）需轮询等待或 `await` 反射返回的 `Task`，参考 `:121-124,137-140,556-557`。
+
+**私有成员反射入口（既有基线已用）**
+`EnqueueMessage`、`FlushMessages`、`StartRateCounter`、`AttachMessageObserver`、`StartPeriodicAsync`、`StopPeriodic`、`RefreshChannelsAsync`、`RefreshTosunMappingsAsync`，字段 `_rateTimer`、`_observer`（`CanToolViewModelTests.cs:353-356,396-410,501-534`）。新增用例可复用同一模式访问 `_periodicRunner`、`_messageQueue`、`_mergeDict`、`_filteredChannel` 等做白盒断言。
+
+**纯函数直测（无需 mock）**
+`CanMessageFormatter` 的 `FormatRawData`/`FormatTimestamp`/`FormatIdentifier`/`FormatFrameTypeDisplay`/`DlcToByteLength`/`NormalizeDataLength`/`ParseHexId`/`ParseHexData`/`GenerateDefaultData` 全部静态无副作用，可直接覆盖 AC-21~AC-23、AC-29、AC-30 的等价类（`CanMessageFormatter.cs:12-155`）。
+
+**既有测试文件**
+`ToolKitHMI.Tests/ViewModels/CanToolViewModelTests.cs`（624 行）已覆盖：构造校验、驱动切换、默认波特率、命令可用性、DLC/帧类型联动、`OnNavigatedFrom` 双分支、`KeepAlive`/导航、`Destroy`、合并去重线程归属（P1-3）、Faulted 停计时器（P1-1）、周期发送三项（P0-2/P2-7）、硬件 IO 后台化三项（P1-15）。**未覆盖且建议补齐**：AC-13/14、AC-15~AC-17（FD/BRS 联动）、AC-26~AC-30（发送路径）、AC-39~AC-41（筛选生效）、AC-47~AC-52（GUI 消抖与连接/断开全流程）、AC-54、AC-61、AC-62。

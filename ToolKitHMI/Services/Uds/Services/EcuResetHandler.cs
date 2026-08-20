@@ -29,10 +29,18 @@ namespace ToolKitHMI.Services.Uds.Services
             _ => null
         };
 
+        /// <summary>
+        /// ISO 14229-1:2020 Annex A (0x11) 合法子功能由 EcuResetType 枚举声明：
+        /// HardReset=0x01 / KeyOffOnReset=0x02 / SoftReset=0x03。
+        /// </summary>
         public override byte[] BuildRequest(UdsServiceContext context)
         {
             if (!context.SubFunctionId.HasValue)
                 throw new InvalidOperationException("ECU 复位需要指定复位类型");
+
+            if (!Enum.IsDefined(typeof(EcuResetType), context.SubFunctionId.Value))
+                throw new InvalidOperationException(
+                    $"复位类型子功能无效: 0x{context.SubFunctionId.Value:X2}（ISO 14229-1 合法值: 01/02/03）");
 
             byte subFn = context.SuppressPositiveResponse
                 ? (byte)(context.SubFunctionId.Value | 0x80)

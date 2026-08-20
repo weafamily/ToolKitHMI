@@ -19,6 +19,12 @@ namespace ToolKitHMI.Services.Uds.Services
             if (!context.SubFunctionId.HasValue)
                 throw new InvalidOperationException("会话控制需要指定会话类型子功能");
 
+            // ISO 14229-1:2020 Annex A (0x10) 合法子功能由 SessionType 枚举声明
+            // （Default=0x01 / Programming=0x02 / Extended=0x03 / SafetySystem=0x04）
+            if (!Enum.IsDefined(typeof(SessionType), context.SubFunctionId.Value))
+                throw new InvalidOperationException(
+                    $"会话类型子功能无效: 0x{context.SubFunctionId.Value:X2}（ISO 14229-1 合法值: 01/02/03/04）");
+
             byte subFn = context.SuppressPositiveResponse
                 ? (byte)(context.SubFunctionId.Value | 0x80)
                 : context.SubFunctionId.Value;
