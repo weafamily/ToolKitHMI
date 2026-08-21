@@ -59,6 +59,49 @@ if (Test-Path $OutputDir) {
     Remove-Item -Path $OutputDir -Recurse -Force
 }
 
+# ═══════════════════════════════════════════════════════════════
+#  预发布验证：日志规则合规检查（AGENTS.md §6.4）
+#  发布产物运行时不允许向控制台/调试器打印日志，只允许写 Logs/ 文件
+# ═══════════════════════════════════════════════════════════════
+Write-Host "Pre-publish validation: log compliance check (AGENTS.md §6.4)..." -ForegroundColor Cyan
+
+# 1. NLog.config 无 Console / Debugger / OutputDebugString target
+$nlogConfigPath = Join-Path $repoRoot "ToolKitHMI\NLog.config"
+if (Test-Path $nlogConfigPath) {
+    $nlogContent = Get-Content $nlogConfigPath -Raw -Encoding UTF8
+    $forbiddenTargets = @('Console', 'Debugger', 'OutputDebugString')
+    $foundForbidden = @()
+    foreach ($t in $forbiddenTargets) {
+        if ($nlogContent -match "(?i)xsi:type=""$t""") {
+            $foundForbidden += $t
+        }
+    }
+    if ($foundForbidden.Count -gt 0) {
+        Write-Host "  [FAIL] NLog.config contains forbidden targets: $($foundForbidden -join ', ')" -ForegroundColor Red
+        Write-Host "         AGENTS.md §6.4: Release 产物禁止 Console/Debugger/OutputDebugString target" -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "  [OK] NLog.config: no Console/Debugger/OutputDebugString targets" -ForegroundColor Green
+} else {
+    Write-Host "  [FAIL] NLog.config not found at $nlogConfigPath" -ForegroundColor Red
+    exit 1
+}
+
+# 2. 源码无 Console / Debug / Trace / Debugger 直接打印（AGENTS.md §6.4）
+$sourceDir = Join-Path $repoRoot "ToolKitHMI"
+$sourceFiles = Get-ChildItem -Path $sourceDir -Recurse -Filter "*.cs" | Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' }
+$violationPattern = 'Console\.(WriteLine|Write|Error)|Debug\.(WriteLine|Write)\b|Trace\.(WriteLine|Write)\b|Debugger\.(Log|Break)'
+$violations = $sourceFiles | Select-String -Pattern $violationPattern -AllMatches
+if ($violations.Count -gt 0) {
+    Write-Host "  [FAIL] Found $($violations.Count) direct print(s) in source code:" -ForegroundColor Red
+    $violations | Select-Object -First 10 | ForEach-Object {
+        Write-Host "         $($_.Filename):$($_.LineNumber): $($_.Line.Trim())" -ForegroundColor Red
+    }
+    Write-Host "         AGENTS.md §6.4: 业务代码统一经 ILogService，禁止直接打印" -ForegroundColor Red
+    exit 1
+}
+Write-Host "  [OK] Source code: no Console/Debug/Trace/Debugger direct prints" -ForegroundColor Green
+
 Write-Host "`nPublishing ToolKitHMI v$Version" -ForegroundColor Green
 Write-Host "Config: $Configuration | Runtime: $RuntimeIdentifier" -ForegroundColor Gray
 Write-Host "Output: $OutputDir`n" -ForegroundColor Gray
