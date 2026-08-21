@@ -702,6 +702,13 @@ private void LogDebug(string message) => _log.Debug(message);
 
 - 新增或调整任何嵌入资源后，必须执行一次 Release 单文件发布并在干净目录启动验证资源可加载
 
+### 15.5 外部参考文件目录 🔴
+
+- 🔴 项目根目录下 `TestResources/` 为外部原始参考文件的统一存放点（如 ECU 通信矩阵、DBC 文件、规格书 PDF、参考代码片段等）
+- 🔴 `TestResources/` 已在 `.gitignore` 中忽略，**不纳入版本控制**——仅为本地工作辅助，禁止将其中文件作为编译依赖或运行时资源引用
+- 🔴 需要查找或阅读某个外部参考文件时，**优先从 `TestResources/` 目录下查找**；该目录不存在所需文件时，再向用户索取并放入该目录后续统一查找
+- 🟡 文件按来源/用途分子目录组织（如 `TestResources/DBC/`、`TestResources/Specs/`），避免散堆
+
 ---
 
 ## 十六、文档体系维护

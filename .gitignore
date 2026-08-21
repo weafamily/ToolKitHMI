@@ -45,6 +45,8 @@ Generated\ Files/
 [Tt]est[Rr]esult*/
 # UdsTestRunner 生成的 Excel/HTML 报告产物
 [Tt]est[Rr]eports/
+# 外部原始参考文件目录（本地工作辅助，不入库——见 AGENTS.md §15.5）
+[Tt]est[Rr]esources/
 [Bb]uild[Ll]og.*
 
 # NUnit
