@@ -261,16 +261,4 @@ namespace ToolKitHMI.Services.Uds.Core
             _isOpen = false;
         }
     }
-
-    public class UdsTransportException : Exception
-    {
-        public UdsTransportException(string message) : base(message) { }
-        public UdsTransportException(string message, Exception inner) : base(message, inner) { }
-    }
-
-    public class IsoTpTransactionResult
-    {
-        public byte[] ResponseData { get; init; } = Array.Empty<byte>();
-        public IReadOnlyList<IsoTpFrameLog> FrameLogs { get; init; } = Array.Empty<IsoTpFrameLog>();
-    }
 }

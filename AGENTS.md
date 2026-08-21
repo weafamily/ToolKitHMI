@@ -1,6 +1,6 @@
 # AGENTS.md — ToolKitHMI 项目指南
 
-> **版本**: 2.1  
+> **版本**: 2.2  
 > **适用范围**: 全项目代码编写、Bug 修复、Review  
 > **强制级别**: 🔴 强制遵守 / 🟡 建议遵守 / 🟢 参考建议
 
@@ -99,9 +99,10 @@ dotnet publish ToolKitHMI/ToolKitHMI.csproj -c Release
 
 ### 1.3 文件组织 🔴
 
-- 一个文件一个类（接口可放在同命名空间的独立文件）
-- 文件名与类名一致：`CanServiceManager.cs` → `CanServiceManager`
-- 嵌套类型使用嵌套文件（如 `CanServiceManager.SendEntry` 结构体放在主文件内）
+- 🔴 **同一源文件不允许定义多个类或接口**：禁止同文件定义多个类、多个接口、或类与接口混合（`record` 视同类）；"一族相关小类"（如责任链的多个处理器、同一模式的一组实现）同样必须一类型一文件
+- 🔴 文件名与类型名一致：`CanServiceManager.cs` → `CanServiceManager`、`ICanService.cs` → `ICanService`
+- 🔴 例外：**嵌套类型**（私有/内部的结构体、枚举、record、嵌套类）可随宿主类型同文件（如 `CanServiceManager.SendEntry` 结构体放在主文件内）；嵌套类型一旦被宿主外部引用，必须提升为独立文件的顶层类型
+- 🟡 仅与单一宿主类强绑定的枚举/结构体（如 `ChannelStatusInfo` + `ChannelConnectionState`）可暂随宿主文件；一旦被第二个类型引用，必须拆分为独立文件
 - 默认命名空间：`ToolKitHMI.{子目录名}`
 - 🟡 **接口/结果/上下文类型的拆分边界**：`Manager`、接口、值对象、结果类型不得混入同一文件（如 `SecurityAlgorithmManager` 不应与工厂接口同文件、`IsoTpFrame` 不应与解析器/编码器 6 个类型同文件）；仅结构体可随主类嵌套
 
@@ -554,6 +555,17 @@ private void LogDebug(string message) => _log.Debug(message);
 - [ ] **手工验证场景**：覆盖正常流程、异常流程、边界条件三类场景
 - [ ] **Code Review 记录**：在 Pull Request 中附上全链路分析摘要和验证结论
 
+### 10.5 修复方案设计原则（OOP 优先）🔴
+
+- 🔴 问题修复**优先选择满足 OOP 设计思想的方案**，而非过程式补丁：
+  - **依赖注入优于内部获取**：新增依赖经构造函数/方法参数注入抽象接口（如 `ILogService`），禁止在类内部 `new` 实现、抓静态单例或 Service Locator（依赖倒置：高层依赖抽象，不依赖实现）
+  - **多态优于类型分支**：同一行为的不同实现用策略/模板方法/虚方法分派，禁止在调用点散布 `if (type == X)` / `switch (枚举)` 分支
+  - **封装优于外部判断**：状态判定与状态变更收进类型内部（方法/属性），禁止暴露内部字段由调用方读取后再决定行为
+  - **在根因层次修复**：缺陷出在哪一层就在哪一层修正契约，禁止只在调用点绕过（补丁会随调用方增加而繁殖）
+- 🔴 修复引入的新类型必须构造可注入、可替换，从而可单测（联动 12.1/12.2：不 Mock 被测类型的前提是依赖已抽象）
+- 🔴 OOP 优先与最小化变更（10.4）并行不悖：**方案按 OOP 设计，改动范围按最小化控制**；确需结构性调整才能根治时，先打最小安全修复并标注 `// TODO` 说明根治方案，重构另行提交
+- 🟡 参考：本仓日志通道治理（直打 `Debug.WriteLine` → 全链路构造注入 `ILogService`，基础设施类经 `LogService.DefaultInstance` 兜底）即"依赖注入优于内部获取"的范例
+
 ---
 
 ## 十一、工程治理与文档一致性规则
@@ -743,10 +755,89 @@ private void LogDebug(string message) => _log.Debug(message);
 
 **View 层**：
 - [ ] XAML 遵循十三章（绑定模式、样式资源、code-behind 约束）
-- [ ] 页面注册到 Region 导航
+- [ ] 新增页面按十九章固定流程完成 View/VM 配对、DI 注册、日志注入与菜单接入
 
 **收尾**：
 - [ ] 新增公共方法有正/反测试用例（12.4）
 - [ ] 创建/更新 `docs/views/{PageName}-View.md`（十六章）
 - [ ] 新增资产按十五章嵌入并验证
 - [ ] 编译零警告 + 全量测试通过 + 本清单逐项复核
+
+---
+
+## 十九、新增页面（View + ViewModel）固定流程
+
+> 新增一个导航页面必须按本流程逐项完成。核心机制：Prism `ViewModelLocator` 按命名约定自动配对 View/VM，`RegisterForNavigation` 注册后 VM 由容器构造——**构造函数声明的 `ILogService`（NLog 的 `LogService` 实现）等依赖即自动注入，VM 内禁止自建日志对象**。
+
+### 19.1 文件与命名约定 🔴
+
+- 文件成对创建：`Views/XxxView.xaml`（+.cs）与 `ViewModels/XxxViewModel.cs`，命名必须满足约定 `XxxView` ↔ `XxxViewModel`（`ViewModelLocator.AutoWireViewModel` 靠此约定配对）
+- 每文件一个类型（1.3）；页面专属模型放 `Models/`，不放 VM 同文件
+
+### 19.2 View（XAML）固定要点 🔴
+
+```xml
+<UserControl x:Class="ToolKitHMI.Views.XxxView"
+             xmlns:prism="http://prismlibrary.com/"
+             prism:ViewModelLocator.AutoWireViewModel="True">
+    <!-- 绑定一律指向 VM 公共属性；code-behind 仅限纯 UI 行为（13.4） -->
+</UserControl>
+```
+
+- `prism:ViewModelLocator.AutoWireViewModel="True"` 必须设置——DataContext 自动绑定为对应 VM
+- View 构造函数只留 `InitializeComponent()`；**禁止**在 code-behind `new` ViewModel
+
+### 19.3 ViewModel 标准骨架 🔴
+
+```csharp
+public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
+{
+    private readonly ILogService _log;
+
+    // 条件编译日志（6.2/6.4）：Debug/Info/Warn 受符号控制，Error 恒启用
+    [Conditional("ENABLE_LOG_XXX")]
+    private void LogDebug(string message) => _log.Debug(message);
+    [Conditional("ENABLE_LOG_XXX")]
+    private void LogInfo(string message) => _log.Info(message);
+    [Conditional("ENABLE_LOG_XXX")]
+    private void LogWarn(string message) => _log.Warn(message);
+    private void LogError(string message) => _log.Error(message);
+    private void LogError(Exception ex, string message) => _log.Error(ex, message);
+
+    public XxxViewModel(ILogService log)   // 依赖自动注入：容器解析 LogService（NLog）
+    {
+        _log = log ?? throw new ArgumentNullException(nameof(log));
+        // 仅字段赋值/命令初始化/观察者注册（2.4）；禁止硬件操作与长耗时任务
+    }
+
+    public bool KeepAlive => false;        // 按 2.5 判定：工具页 false / 运行时页 true
+
+    // INavigationAware：OnNavigatedTo 刷新状态；OnNavigatedFrom 取消订阅/停定时器
+    // IDestructible：Destroy 兜底释放 CTS/Timer/Task（4.2 三重清理）
+    // KeepAlive=false 的页面：跨越 await 的续体必须过 ActivationScope 代际校验（11.3）
+}
+```
+
+- 🔴 `ILogService` 必经构造注入（10.5 依赖注入原则）；**禁止** `new LogService()`、`LogService.DefaultInstance`（仅限无 DI 通道的基础设施类）、`Debug/Trace/Console.WriteLine`（6.4）
+- 🔴 每页一个独立日志符号 `ENABLE_LOG_XXX`，同步登记 `.csproj` 的 `DefineConstants`（6.2）
+- 🔴 KeepAlive=false 页面异步解析/生成传 `CancellationToken`，`OnNavigatedFrom`/`Destroy` 取消（11.3）
+
+### 19.4 注册与接入（缺一页面无法到达）🔴
+
+1. **DI/导航注册**：`App.xaml.cs.RegisterTypes` 中添加
+   ```csharp
+   containerRegistry.RegisterForNavigation<XxxView, XxxViewModel>();
+   ```
+   注册后 Prism 构造 VM 时自动注入 `ILogService` 等构造依赖
+2. **侧边栏菜单**：`SidebarViewModel` 菜单集合添加 `MenuItemModel { TargetView = nameof(XxxView), ... }`——导航经 `_regionManager.RequestNavigate(RegionNames.ContentRegion, ...)` 到达
+3. **日志符号**：`.csproj` `<DefineConstants>` 追加 `ENABLE_LOG_XXX`
+4. **页面文档**：创建 `docs/views/XxxView-View.md`（十六章）
+
+### 19.5 完成自检 🔴
+
+- [ ] View/VM 命名满足配对约定，`AutoWireViewModel` 已设置
+- [ ] VM 构造注入 `ILogService` 且非空校验；日志走条件编译包装方法
+- [ ] `RegisterForNavigation` + 侧边栏菜单 + `DefineConstants` 三处登记齐全
+- [ ] KeepAlive 已按 2.5 判定；`KeepAlive=false` 页面有 11.3 代际守卫
+- [ ] `docs/views/XxxView-View.md` 已创建
+- [ ] 编译零警告，应用启动后页面可导航、`Logs/` 有该页日志输出

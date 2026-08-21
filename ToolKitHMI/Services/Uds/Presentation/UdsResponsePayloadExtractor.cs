@@ -5,11 +5,6 @@ using ToolKitHMI.Services.Uds.Common;
 namespace ToolKitHMI.Services.Uds.Presentation
 {
     /// <summary>
-    /// 响应净荷分析结果：供 Payload/ASCII 策略共用的中间表示。
-    /// </summary>
-    internal sealed record UdsResponsePayloadInfo(bool IsParseable, bool IsNegativeResponse, byte[] Payload, int Length);
-
-    /// <summary>
     /// 响应净荷提取器：从日志条目中解析请求 SID 与响应 UDS 净荷。
     /// 语义逐字节等价于原 UdsToolViewModel 的 BuildResponsePayloadLength/Hex/Ascii 三方法：
     ///   - 请求或响应净荷不可解析 → IsParseable=false, Length=-1

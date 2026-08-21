@@ -681,7 +681,7 @@ public class UdsToolViewAcceptanceTests
         {
             for (int i = 0; i < 18; i++)
             {
-                vm.CanIdSets.Add(new UdsToolViewModel.CanIdSet
+                vm.CanIdSets.Add(new CanIdSet
                 {
                     RequestCanId = $"0x1{i:X3}",
                     ResponseCanId = $"0x2{i:X3}",

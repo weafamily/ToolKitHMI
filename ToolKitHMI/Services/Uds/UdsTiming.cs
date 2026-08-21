@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace ToolKitHMI.Services.Uds
 {
@@ -95,64 +94,5 @@ namespace ToolKitHMI.Services.Uds
 
         /// <summary>软复位恢复延迟 (ms)，比硬复位快</summary>
         public const int SoftResetDelayMs = 500;
-    }
-
-    /// <summary>
-    /// 诊断服务与所需会话等级的映射常量。
-    /// </summary>
-    public static class UdsSessionRequirements
-    {
-        /// <summary>
-        /// 需要 Extended 会话的诊断服务 SID 集合。
-        /// 由责任链会话校验（SessionCheckHandler）使用，仅用于日志提示（不拦截）。
-        /// 不包含 0x10(SessionControl)/0x22(ReadDataByIdentifier)/0x19(ReadDTCInformation)/0x3E(TesterPresent)
-        /// 等 Default 会话即可执行的服务，亦不包含 0x34/0x36/0x37/0x38 等需 Programming 会话的刷写服务。
-        /// </summary>
-        public static readonly IReadOnlySet<byte> ExtendedSessionServices = new HashSet<byte>
-        {
-            0x11, // ECUReset
-            0x27, // SecurityAccess
-            0x2E, // WriteDataByIdentifier
-            0x2F, // InputOutputControlByIdentifier
-            0x31, // RoutineControl
-            0x28, // CommunicationControl
-            0x85, // ControlDTCSetting
-            0x14, // ClearDiagnosticInformation
-            0x23  // ReadMemoryByAddress
-        };
-    }
-
-    /// <summary>
-    /// ISO-TP PCI (Protocol Control Information) 类型。
-    /// 定义 ISO 15765-2 中四种帧类型的标识。
-    /// </summary>
-    public enum IsoTpPciType : byte
-    {
-        /// <summary>单帧 (SF)：高 4 位 = 0x0</summary>
-        SingleFrame = 0x0,
-
-        /// <summary>首帧 (FF)：高 4 位 = 0x1</summary>
-        FirstFrame = 0x1,
-
-        /// <summary>连续帧 (CF)：高 4 位 = 0x2</summary>
-        ConsecutiveFrame = 0x2,
-
-        /// <summary>流控帧 (FC)：高 4 位 = 0x3</summary>
-        FlowControl = 0x3
-    }
-
-    /// <summary>
-    /// 流控帧状态 (Flow Status)。
-    /// </summary>
-    public enum FlowStatus : byte
-    {
-        /// <summary>继续发送 (CTS)</summary>
-        ContinueToSend = 0x0,
-
-        /// <summary>等待 (WT)</summary>
-        Wait = 0x1,
-
-        /// <summary>溢出/中止 (OVFLW)</summary>
-        Overflow = 0x2
     }
 }

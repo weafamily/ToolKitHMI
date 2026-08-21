@@ -2,15 +2,6 @@ using System;
 
 namespace ToolKitHMI.Services.Can.Common
 {
-    /// <summary>通道连接状态</summary>
-    public enum ChannelConnectionState
-    {
-        Disconnected,
-        Connecting,
-        Connected,
-        Faulted
-    }
-
     /// <summary>
     /// 通道状态变更信息，通过观察者模式通知监听方。
     /// 不可变类型，可安全用于集合操作（去重、比较）。
