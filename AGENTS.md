@@ -405,9 +405,9 @@ private void LogDebug(string message) => _log.Debug(message);
 - 🔴 业务/服务代码**禁止**直接使用 `Console.WriteLine` / `Debug.WriteLine` / `Trace.WriteLine` 输出日志，统一经 `ILogService`（NLog 异步文件通道）：
   - `Debug.WriteLine` 带 `[Conditional("DEBUG")]`，Release 编译时被剔除，导致开发与生产行为不一致
   - `Trace.WriteLine` 在 Release 仍生效，绕过 NLog 级别控制与异步文件通道，发布产物仍会输出
-- 🔴 唯一例外：日志基础设施自身（`LogService`）在 NLog 初始化失败时的兜底输出
-- 🔴 发布产物（Release 单文件 exe）日志**只写文件**（`NLog.config` 的 `fileLog` target，`Logs/{date}.log`）；禁止向 `NLog.config` 添加 Console / Debugger / OutputDebugString 等输出 target
-- 🔴 DI 尚未就绪（App 构造早期）或已销毁（OnExit 后）阶段的日志，走 `LogService` 的静态兜底能力，不得在调用点散落直接打印
+- 🔴 唯一例外：日志基础设施自身（`LogService`）在 NLog 初始化失败时的兜底输出（仅 DEBUG 模式）
+- 🔴 发布产物（Release 单文件 exe）**不产生任何日志输出**：`LogService` 在 `#if !DEBUG` 下跳过 NLog 初始化与 fallback 文件写入，不生成 `Logs/` 目录，所有日志方法变为空操作；禁止向 `NLog.config` 添加 Console / Debugger / OutputDebugString 等输出 target
+- 🔴 DI 尚未就绪（App 构造早期）或已销毁（OnExit 后）阶段的日志，走 `LogService` 的静态兜底能力（仅 DEBUG 模式生效），不得在调用点散落直接打印
 
 ---
 
@@ -738,7 +738,7 @@ private void LogDebug(string message) => _log.Debug(message);
 - [ ] 全量单元测试通过（`dotnet test`）
 - [ ] Release 构建零警告零错误
 - [ ] 发布产物在干净目录冒烟验证：应用启动、各页面导航、无硬件环境下降级提示正常
-- [ ] 日志行为符合 6.4：仅写 `Logs/` 文件，无控制台/调试器输出
+- [ ] 日志行为符合 6.4：Release 产物不生成 `Logs/` 目录、不产生任何日志输出
 - [ ] 新增嵌入资源已按 15.4 验证
 - [ ] csproj 版本号三处已更新
 

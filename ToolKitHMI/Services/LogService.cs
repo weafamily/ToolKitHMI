@@ -27,6 +27,9 @@ namespace ToolKitHMI.Services
         public LogService()
         {
             DefaultInstance = this;
+
+#if DEBUG
+            // 开发环境：启用 NLog 文件日志 + fallback 兜底
             _fallbackLogPath = Path.Combine(
                 AppDomain.CurrentDomain.BaseDirectory,
                 "Logs",
@@ -61,6 +64,12 @@ namespace ToolKitHMI.Services
             }
 
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+#else
+            // 发布环境：禁用所有日志输出，不生成 Logs/ 目录（AGENTS.md §6.4）
+            _useNLog = false;
+            _logger = null;
+            _fallbackLogPath = string.Empty;
+#endif
         }
 
         private void OnProcessExit(object? sender, EventArgs e)
@@ -164,6 +173,10 @@ namespace ToolKitHMI.Services
 
         private void WriteFallback(string level, string message, Exception? ex = null)
         {
+#if !DEBUG
+            // 发布环境：不写任何日志文件（AGENTS.md §6.4）
+            return;
+#else
             try
             {
                 var dir = Path.GetDirectoryName(_fallbackLogPath);
@@ -191,6 +204,7 @@ namespace ToolKitHMI.Services
                 }
             }
             catch { }
+#endif
         }
 
         public void Dispose()
