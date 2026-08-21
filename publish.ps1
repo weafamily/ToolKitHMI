@@ -59,13 +59,13 @@ if (Test-Path $OutputDir) {
     Remove-Item -Path $OutputDir -Recurse -Force
 }
 
-# ═══════════════════════════════════════════════════════════════
-#  预发布验证：日志规则合规检查（AGENTS.md §6.4）
-#  发布产物运行时不允许向控制台/调试器打印日志，只允许写 Logs/ 文件
-# ═══════════════════════════════════════════════════════════════
-Write-Host "Pre-publish validation: log compliance check (AGENTS.md §6.4)..." -ForegroundColor Cyan
+# ==================================================================
+#  Pre-publish validation: log compliance check (AGENTS.md Sec.6.4)
+#  Release build must not print to console/debugger - file logs only
+# ==================================================================
+Write-Host "Pre-publish validation: log compliance check (AGENTS.md 6.4)..." -ForegroundColor Cyan
 
-# 1. NLog.config 无 Console / Debugger / OutputDebugString target
+# 1. NLog.config must not have Console / Debugger / OutputDebugString target
 $nlogConfigPath = Join-Path $repoRoot "ToolKitHMI\NLog.config"
 if (Test-Path $nlogConfigPath) {
     $nlogContent = Get-Content $nlogConfigPath -Raw -Encoding UTF8
@@ -78,7 +78,7 @@ if (Test-Path $nlogConfigPath) {
     }
     if ($foundForbidden.Count -gt 0) {
         Write-Host "  [FAIL] NLog.config contains forbidden targets: $($foundForbidden -join ', ')" -ForegroundColor Red
-        Write-Host "         AGENTS.md §6.4: Release 产物禁止 Console/Debugger/OutputDebugString target" -ForegroundColor Red
+        Write-Host "         AGENTS.md 6.4: Console/Debugger/OutputDebugString targets are forbidden in release" -ForegroundColor Red
         exit 1
     }
     Write-Host "  [OK] NLog.config: no Console/Debugger/OutputDebugString targets" -ForegroundColor Green
@@ -87,7 +87,7 @@ if (Test-Path $nlogConfigPath) {
     exit 1
 }
 
-# 2. 源码无 Console / Debug / Trace / Debugger 直接打印（AGENTS.md §6.4）
+# 2. Source code must not use Console/Debug/Trace/Debugger direct prints (AGENTS.md 6.4)
 $sourceDir = Join-Path $repoRoot "ToolKitHMI"
 $sourceFiles = Get-ChildItem -Path $sourceDir -Recurse -Filter "*.cs" | Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' }
 $violationPattern = 'Console\.(WriteLine|Write|Error)|Debug\.(WriteLine|Write)\b|Trace\.(WriteLine|Write)\b|Debugger\.(Log|Break)'
@@ -97,7 +97,7 @@ if ($violations.Count -gt 0) {
     $violations | Select-Object -First 10 | ForEach-Object {
         Write-Host "         $($_.Filename):$($_.LineNumber): $($_.Line.Trim())" -ForegroundColor Red
     }
-    Write-Host "         AGENTS.md §6.4: 业务代码统一经 ILogService，禁止直接打印" -ForegroundColor Red
+    Write-Host "         AGENTS.md 6.4: use ILogService, direct prints are forbidden" -ForegroundColor Red
     exit 1
 }
 Write-Host "  [OK] Source code: no Console/Debug/Trace/Debugger direct prints" -ForegroundColor Green

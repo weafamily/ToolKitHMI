@@ -126,7 +126,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         {
             _log = log;
             _appName = System.IO.Path.GetFileNameWithoutExtension(
-                System.Reflection.Assembly.GetEntryAssembly()?.Location ?? "ToolKitHMI");
+                Environment.ProcessPath ?? "ToolKitHMI");
             // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
             RegisterFdStrategy();
             InitLibrary();
