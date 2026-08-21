@@ -1,8 +1,64 @@
-# AGENTS.md — ToolKitHMI 代码规范与修复管控规则
+# AGENTS.md — ToolKitHMI 项目指南
 
-> **版本**: 1.0  
+> **版本**: 2.1  
 > **适用范围**: 全项目代码编写、Bug 修复、Review  
 > **强制级别**: 🔴 强制遵守 / 🟡 建议遵守 / 🟢 参考建议
+
+---
+
+## 〇、项目概览
+
+### 0.1 项目定位
+
+ToolKitHMI 是面向汽车 ECU 开发调试的 HMI 工具集桌面应用，提供 CAN 报文收发与总线监控、UDS（ISO 14229）诊断、HWA IO 配置代码/JSON 生成、Excel→NVM 信号映射等能力。
+
+### 0.2 技术栈
+
+| 类别 | 选型 |
+|------|------|
+| 运行时/框架 | .NET 8（`net8.0-windows`），WPF |
+| MVVM / DI | Prism 9.0（Prism.Unity 容器、Region 导航、EventAggregator） |
+| 日志 | NLog（`NLog.config` 内嵌资源，含 Fallback 文件日志） |
+| CAN 硬件 | Kvaser（CanLib）、TOSUN（TSMaster）interop DLL，运行时动态切换 |
+| Excel | ClosedXML |
+| UI 增强 | VirtualizingWrapPanel、Microsoft.Xaml.Behaviors.Wpf |
+| 单元测试 | xUnit + Moq + FluentAssertions + coverlet |
+| 编码约定 | 全仓 UTF-8（`.editorconfig` 强制 + `System.Text.Encoding.Default=true` 运行时开关） |
+
+### 0.3 解决方案结构
+
+```
+ToolKitHMI.sln
+├── ToolKitHMI/                 主应用（WPF WinExe）
+│   ├── Views/ ViewModels/      页面与 VM（Prism Region 导航）
+│   ├── Services/
+│   │   ├── Can/                CAN 服务（Manager / Observer / Hardware / Factory / Abstractions）
+│   │   ├── Uds/                UDS 协议栈（Core / Adapter / Security / Interfaces）
+│   │   ├── HwaIoGen/           HWA IO 代码/JSON 生成
+│   │   └── Excel/              Excel 解析
+│   ├── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
+│   └── Librarys/               硬件 interop DLL（内嵌资源）
+├── ToolKitHMI.Tests/           单元测试（xUnit）
+├── ToolKitHMI.UdsTestRunner/   UDS（ISO 14229）合规测试独立运行器（覆盖率/报告）
+└── docs/                       架构与页面文档（views/*.md）
+```
+
+### 0.4 常用命令
+
+```powershell
+# 构建主应用
+dotnet build ToolKitHMI/ToolKitHMI.csproj
+
+# 构建测试项目（注意：RunTestsOnBuild 默认 true，build 即自动执行全部测试；
+# 仅做编译验证时用 -p:RunTestsOnBuild=false 跳过）
+dotnet build ToolKitHMI.Tests/ToolKitHMI.Tests.csproj -p:RunTestsOnBuild=false
+
+# 运行指定测试
+dotnet test ToolKitHMI.Tests/ToolKitHMI.Tests.csproj --filter "FullyQualifiedName~CanMessageSubject"
+
+# 发布（Release：win-x64 自包含单文件）
+dotnet publish ToolKitHMI/ToolKitHMI.csproj -c Release
+```
 
 ---
 
@@ -238,7 +294,7 @@ public sealed class MyService : IDisposable
 
 - CAN 硬件通道必须成对 `ConnectAsync` / `DisconnectAsync`
 - 切换硬件前必须断开所有已连接通道
-- 驱动 DLL 加载失败时必须降级处理（置空 + 日志 + IsAvailable=false）
+- 驱动 DLL 加载失败时必须降级处理（`NullCanService` 空对象 + Error 日志 + `IsAvailable=false`，服务引用不置 null）
 - **禁止** 手动 `new` Kvaser/TSMaster Service（必须通过工厂获取）
 
 ---
@@ -272,7 +328,7 @@ public sealed class MyService : IDisposable
 - ❌ **禁止在 finally 中抛出异常**
 - ✅ UDS 服务异常必须转换为 `UdsServiceResult`（Success=false + 错误信息）
 - ✅ CAN 操作异常返回 `false` + 日志（不抛出）
-- ✅ 硬件初始化异常被捕获后，服务置 `null` 并记录 Error 日志
+- ✅ 硬件初始化异常被捕获后，服务降级为 `NullCanService` 空对象并记录 Error 日志（`IsAvailable=false`）
 - 🔴 Service 层 `catch (Exception)` 处必须调用 `IsFatalException` 分级，致命异常（OOM/SEH/StackOverflow/AccessViolation）重新抛出
 
 ### 5.3 全局异常分级处理 🔴
@@ -320,9 +376,9 @@ _log.Error(ex, "操作失败"); // 如果 _log 为 null 会 NullReferenceExcepti
 ```xml
 <!-- .csproj DefineConstants -->
 <DefineConstants>
-    ENABLE_LOG_CANTOOL;ENABLE_LOG_UDSTOOL;ENABLE_LOG_INPUTDATA;
-    ENABLE_LOG_OUTPUTDATA;ENABLE_LOG_ANALOGDATA;ENABLE_LOG_SETTINGS;
-    ENABLE_LOG_HWACODEGEN;ENABLE_LOG_EXCEL2NVMSIGNAL;ENABLE_LOG_SIDEBAR
+    ENABLE_LOG_ANALOGDATA;ENABLE_LOG_CANTOOL;ENABLE_LOG_EXCEL2NVMSIGNAL;
+    ENABLE_LOG_HWACODEGEN;ENABLE_LOG_HWAJSON;ENABLE_LOG_INPUTDATA;
+    ENABLE_LOG_OUTPUTDATA;ENABLE_LOG_SETTINGS;ENABLE_LOG_SIDEBAR;ENABLE_LOG_UDSTOOL
 </DefineConstants>
 ```
 
@@ -330,6 +386,8 @@ _log.Error(ex, "操作失败"); // 如果 _log 为 null 会 NullReferenceExcepti
 [Conditional("ENABLE_LOG_CANTOOL")]
 private void LogDebug(string message) => _log.Debug(message);
 ```
+
+- 🔴 新增 ViewModel/Service 时，必须同步在 `.csproj` 的 `DefineConstants` 注册对应 `ENABLE_LOG_XXX` 符号
 
 ### 6.3 日志内容规范 🟡
 
@@ -340,6 +398,15 @@ private void LogDebug(string message) => _log.Debug(message);
 - Fatal/Error 级别日志必须包含完整堆栈信息
 - 使用 `CallerMemberName` / `CallerFilePath` / `CallerLineNumber` 自动记录调用位置
 - **禁止** 日志中包含敏感数据（密码、密钥、完整配置内容）
+
+### 6.4 日志输出通道约束 🔴
+
+- 🔴 业务/服务代码**禁止**直接使用 `Console.WriteLine` / `Debug.WriteLine` / `Trace.WriteLine` 输出日志，统一经 `ILogService`（NLog 异步文件通道）：
+  - `Debug.WriteLine` 带 `[Conditional("DEBUG")]`，Release 编译时被剔除，导致开发与生产行为不一致
+  - `Trace.WriteLine` 在 Release 仍生效，绕过 NLog 级别控制与异步文件通道，发布产物仍会输出
+- 🔴 唯一例外：日志基础设施自身（`LogService`）在 NLog 初始化失败时的兜底输出
+- 🔴 发布产物（Release 单文件 exe）日志**只写文件**（`NLog.config` 的 `fileLog` target，`Logs/{date}.log`）；禁止向 `NLog.config` 添加 Console / Debugger / OutputDebugString 等输出 target
+- 🔴 DI 尚未就绪（App 构造早期）或已销毁（OnExit 后）阶段的日志，走 `LogService` 的静态兜底能力，不得在调用点散落直接打印
 
 ---
 
@@ -356,7 +423,7 @@ private void LogDebug(string message) => _log.Debug(message);
 
 - 所有发送必须通过 `CanServiceManager.SendAsync`（经过队列 + 流控）
 - **禁止** 直接调用硬件 Service 的 `TransmitAsync`
-- 报文入队后返回 `true` 不等同于硬件发送成功
+- `SendAsync` 等待条目完成信号后返回：`true`=硬件发送成功；`false`=入队被拒绝/条目被淘汰/硬件发送失败
 - 队列满时 `DropOldest`，Warning 日志记录丢弃事件
 
 ### 7.3 观察者模式规范 🔴
@@ -493,52 +560,193 @@ private void LogDebug(string message) => _log.Debug(message);
 
 ### 11.1 文档与实现一致性 🔴
 
-> 探索发现大量"注释/架构文档声明"与"实际行为"脱节，是最突出的系统性问题。
-
 - 🔴 修改行为时必须同步更新对应注释、XML 文档与架构 MD，注释只能描述"当前实际行为"，禁止描述"期望/规划行为"
 - 🔴 架构文档中的设计模式、流程阶段、DI 生命周期需与代码逐一核对；删除或废弃的功能必须同步删除文档描述
-- 典型反例：
-  - `CanMessageSubject` 注释声称"写时复制零分配"，实为 `Values.ToArray()` 每帧分配（已于 2026-08 修复：落地 `_observerSnapshot` 写时复制快照，通知路径零分配）
-  - `CanServiceManager.SendAsync` 注释"入队即返回"，实现却 `await` 硬件发送结果（已于 2026-08 修复：注释改为描述实际语义——等待完成信号，true=硬件发送成功；同步修正 CanControllerAdapter 的误导性错误消息）
-  - `UDS_PROTOCOL_STACK_ARCHITECTURE.md` 声称 12 种设计模式，实际建造者/装饰器/命令三模式未落地
+- 🔴 指南文件（含本文件）中的行为描述必须与代码实现保持一致，实现变更时同步修订
 
 ### 11.2 死代码治理 🟡
 
 - 🟡 未使用/未被调用的成员必须删除；确需预留的必须标注 `// TODO 预留` 并说明接入计划
 - 🟡 禁止"声明了设计模式但从未接入"的代码以完整实现形式存在，避免误导维护者与测试覆盖假象
-- 已知死代码：无（`BytesEqual` 已于 2026-08 治理中删除）
 
 ### 11.3 异步生命周期守卫 🔴
 
-> `KeepAlive=false` 页面存在 zombie continuation 写已销毁 ViewModel 的缺陷。
-
-- 🔴 所有 `KeepAlive=false` 页面中跨越 `await` 的异步方法，续体在写 VM 状态或订阅事件前，必须用 `ActivationScope.IsCurrent` 或 `CTS + ReferenceEquals 代际` 校验
+- 🔴 所有 `KeepAlive=false` 页面中跨越 `await` 的异步方法，续体在写 VM 状态或订阅事件前，必须用 `ActivationScope.IsCurrent` 或 `CTS + ReferenceEquals 代际` 校验，防止 zombie 续体写已销毁 ViewModel
 - 🔴 异步解析/生成必须传递 `CancellationToken`，`OnNavigatedFrom`/`Destroy` 取消令牌
-- 已知缺陷：无（HwaCodeGeneration/HwaJsonGeneration 两页已于 2026-08 补齐 CTS + ActivationScope 代际守卫）
 
 ### 11.4 安全算法测试向量隔离 🔴
 
 - 🔴 加密/安全算法实现的测试向量必须隔离到测试项目，生产路径禁止硬编码"已知种子 → 密钥"短路逻辑
-- 已知问题：无（`B70KSVDCSecurityAlgorithm` 的 `KnownSeed`/`KnownKey` 短路已于 2026-08 移除，抓包向量由测试经真实算法验证）
 
 ### 11.5 重复代码治理 🟡
 
 - 🟡 相同业务逻辑出现 2 处以上必须抽取到 `Common/` 共享工具；抽取前确认语义差异（如 OR vs XOR）需保留
 - 🟡 路径校验逻辑必须统一（含长路径 `\\?\` 前缀行为），禁止同一类文件在不同服务中可处理路径长度不一致
-- 已知重复：`ExtractGroupName`、`NormalizeColumnName`、路径校验、Output 缓冲字节数计算、位打包循环、Kvaser/Tosun 波特率列表、AES-CMAC 实现
 
 ---
 
-## 附录：已识别的历史 Bug 模式
+## 十二、单元测试规范
 
-| Bug 类别 | 根因 | 防护规则 |
-|----------|------|----------|
-| CAN 消息队列溢出 | 高频报文无上限 | 有界 Channel + DropOldest + 监控日志 |
-| UDS 自死锁 | 会话切换递归调用 | Phase 2 释放锁 + lockHeld 标志 |
-| 观察者内存泄漏 | OnNavigatedFrom 未取消订阅 | OnNavigatedFrom + Destroy 双重清理 |
-| 发送循环永久阻塞 | Dispose 等待顺序错误 | CTS 先 Cancel → 带超时等待 → 逐个 Dispose |
-| NLog 初始化失败 | 配置加载异常 | Fallback 文件日志 + null 条件运算符 |
-| 硬件切换竞态 | Switch/Connect 无串行化 | _switchLock 统一串行化 |
-| TesterPresent 与诊断竞争 | 共用物理寻址 | 功能寻址 + SuppressPositiveResponse |
-| UI 冻结 | 同步 IO 阻塞 UI 线程 | 全异步 + Dispatcher 封送 |
-| 致命异常被吞没 | 全局异常处理一刀切 | IsFatalException 分级判断 |
+### 12.1 命名与结构 🔴
+
+- 测试类命名 `{被测类名}Tests`，放在 `ToolKitHMI.Tests` 下与源码命名空间镜像的目录（如 `Services/CanMessageSubjectTests.cs` ↔ `ToolKitHMI/Services/Can/Observer/CanMessageSubject.cs`）
+- 测试方法三段式命名：`{方法}_{场景}_{预期结果}`，如 `Attach_NullObserver_ThrowsArgumentNullException`、`SendAsync_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang`
+- 方法体按 AAA 分段：Arrange（构造）/ Act（执行）/ Assert（断言）
+- 断言统一使用 FluentAssertions；依赖替身使用 Moq
+
+### 12.2 测试隔离与 Mock 边界 🔴
+
+- 只 Mock 接口与外部依赖（`ILogService`、`ICanServiceFactory`、硬件适配器）；**禁止 Mock 被测类型本身**
+- 每个测试独立构造被测对象（SUT），测试之间无共享可变状态、无执行顺序依赖
+- 异步通知类验证使用带超时的轮询等待辅助方法（参考 `WaitForAsyncCall` 模式），**禁止**固定 `Task.Delay` 假设时序
+- 观察者/回调类测试必须覆盖异常隔离场景（单个观察者抛异常不影响其他观察者）
+
+### 12.3 构建集成 🟡
+
+- 测试项目 `RunTestsOnBuild` 默认 `true`：`dotnet build` 测试项目即自动执行全部测试；仅做编译验证时加 `-p:RunTestsOnBuild=false`
+- 提交前运行全量测试：`dotnet test ToolKitHMI.Tests/ToolKitHMI.Tests.csproj`
+
+### 12.4 覆盖要求 🔴
+
+- 🔴 Bug 修复必须附带回归测试（联动 10.1 / 10.4）
+- 🔴 新增 Service 公共方法必须提供正/反两类用例（正常流程 + 异常/边界条件）
+- 🟡 覆盖率由 `coverlet.collector` 采集，关键路径（协议栈、安全算法、发送队列）建议 ≥ 80%
+
+---
+
+## 十三、XAML / View 层规范
+
+### 13.1 数据绑定 🔴
+
+- 绑定模式优先级：`OneWay` > `OneTime`（源不变时）> `TwoWay`（仅输入类控件）
+- 只绑定 ViewModel 公共属性；**禁止**绑定 code-behind 字段/方法
+- `FallbackValue`/`TargetNullValue` 用于占位显示，避免 UI 出现空白/绑定错误输出
+
+### 13.2 样式与资源 🟡
+
+- 全局样式、主题资源统一放 `Styles/` 目录；页面级样式仅在确无复用价值时内联
+- 颜色、尺寸、间距等魔法值必须提取为资源（`x:Key`），禁止在多处硬编码
+- 资源字典按功能域拆分，`App.xaml` 合并入口保持精简
+
+### 13.3 转换器 🟡
+
+- 转换器集中在 `Converters/` 目录，实现必须无状态
+- 同一转换逻辑出现 2 处以上才抽 `IValueConverter`；单处使用优先在 VM 暴露计算属性
+- 转换器抛异常必须返回 `Binding.DoNothing` / `DependencyProperty.UnsetValue`，不得向上传播
+
+### 13.4 code-behind 约束 🔴
+
+- code-behind 只允许纯 UI 行为：焦点控制、动画、拖拽事件、视觉状态切换
+- **禁止**在 code-behind 中编写业务逻辑、IO、硬件操作——一律归属 ViewModel
+- 事件处理器保持最小化，转调 VM 命令；视图生命周期钩子（Loaded/Unloaded）只做 UI 资源操作
+
+### 13.5 列表与虚拟化 🟢
+
+- 大数据量列表使用 `VirtualizingWrapPanel`（已在依赖中），禁止关闭虚拟化（`VirtualizationMode="Standard"` 需说明理由）
+- `ItemTemplate` 保持简单，复杂转换逻辑下沉 VM 或预计算模型
+
+---
+
+## 十四、Prism 使用细则
+
+### 14.1 Region 导航 🔴
+
+- 页面通过 `regionManager.RequestNavigate` 进入；VM 实现 `INavigationAware` 接收导航参数与感知离开
+- 页面间传参经 `NavigationParameters`（键值对），**禁止** VM 之间直接持有引用
+- `IsNavigationTarget` 返回 true 复用实例时，必须确保 `OnNavigatedTo` 能完整刷新状态
+
+### 14.2 EventAggregator 🟡
+
+- 跨 VM/模块的松耦合通信用 `IEventAggregator`（Pub/Sub 事件类放 `Models/Events`）
+- 🔴 订阅与退订必须配对：`OnNavigatedFrom` / `Destroy` 中退订，防止内存泄漏
+- 事件载体为不可变 record/class；订阅回调内异常自行捕获，不中断发布方
+
+### 14.3 命令 🔴
+
+- 命令属性只读，`DelegateCommand` / `DelegateCommand<T>` + `CanExecute` 控制可用性
+- 异步命令用 `DelegateCommand.FromAsyncHandler` 或 async lambda，内部 try-catch 全覆盖，**禁止**异常逃逸到 UI 线程
+- `CanExecute` 依赖的状态变化后调用 `RaiseCanExecuteChanged`（或使用 `ObservesProperty`）
+
+---
+
+## 十五、资源文件与资产管理
+
+### 15.1 图标与图片 🔴
+
+- 图标/图片统一放 `ToolKitHMI/Assets/`，文件名小写；csproj 中以 `<Resource>` 嵌入
+- XAML 引用格式 `pack://application:,,,/ToolKitHMI;component/Assets/xxx.png`
+
+### 15.2 嵌入配置 JSON 🔴
+
+- 随应用分发的配置放 `ToolKitHMI/Files/*.json`，csproj 以 `EmbeddedResource` 嵌入，`LogicalName` 命名为 `Files.xxx.json`
+- 读取必须走程序集资源流（`Assembly.GetManifestResourceStream`），**禁止**依赖安装目录文件存在
+
+### 15.3 硬件 interop DLL 🔴
+
+- 硬件驱动 DLL（Kvaser / TSMaster）放 `Librarys/`，同时满足：`<Reference>` + `HintPath` 编译引用，与 `EmbeddedResource` 嵌入（单文件发布自解压需要）
+- 新增/升级 DLL 必须两处同步登记，缺一导致发布产物运行时找不到驱动
+
+### 15.4 变更验证 🔴
+
+- 新增或调整任何嵌入资源后，必须执行一次 Release 单文件发布并在干净目录启动验证资源可加载
+
+---
+
+## 十六、文档体系维护
+
+- 🔴 新增页面必须同步创建 `docs/views/{PageName}-View.md`：功能说明、交互流程、绑定属性、命令清单
+- 🔴 页面交互、绑定属性、命令发生变更时，必须同步更新对应 View.md（联动 11.1）
+- 🟡 架构级变更（协议栈、服务分层、DI 生命周期）更新对应架构文档（如 UDS 协议栈架构文档）
+- 🟡 文档与实现不一致时，以实现为准并**立即修正文档**，不留"文档待更新"状态跨提交
+- 🟢 `docs/` 下文档与代码同样遵守 UTF-8 编码规则（1.2）
+
+---
+
+## 十七、版本与发布
+
+### 17.1 版本号 🟡
+
+- `ToolKitHMI.csproj` 中 `Version` / `FileVersion` / `AssemblyVersion` 三处同步修改
+- 语义化版本：主版本（架构/协议不兼容变更）. 次版本（功能新增）. 修订号（Bug 修复）
+
+### 17.2 发布配置 🔴
+
+- Release 发布即 win-x64 自包含单文件（`SelfContained` + `PublishSingleFile` + `IncludeNativeLibrariesForSelfExtract`，csproj 已固定，**禁止**改为框架依赖或裁剪模式）
+- 发布命令：`dotnet publish ToolKitHMI/ToolKitHMI.csproj -c Release`，产物在 `publish` 目录
+
+### 17.3 发布前检查清单 🔴
+
+- [ ] 全量单元测试通过（`dotnet test`）
+- [ ] Release 构建零警告零错误
+- [ ] 发布产物在干净目录冒烟验证：应用启动、各页面导航、无硬件环境下降级提示正常
+- [ ] 日志行为符合 6.4：仅写 `Logs/` 文件，无控制台/调试器输出
+- [ ] 新增嵌入资源已按 15.4 验证
+- [ ] csproj 版本号三处已更新
+
+---
+
+## 十八、新功能开发流程（端到端 checklist）
+
+> 新增页面 / 服务 / 模块时按序执行，完成后逐项勾选。
+
+**Service 层**：
+- [ ] 接口定义放 `Abstractions/`，方法数 ≤ 8 且带 XML 注释（2.2）
+- [ ] 实现类遵循 IDisposable 规范（4.1）、异常分层策略（5.1）
+- [ ] `App.xaml.cs.RegisterTypes` 完成 DI 注册（2.3）
+- [ ] `.csproj` 注册 `ENABLE_LOG_XXX` 条件编译符号（6.2）
+
+**ViewModel 层**：
+- [ ] 继承 `BindableBase`，实现 `INavigationAware` / `IDestructible` / `IRegionMemberLifetime`（2.4）
+- [ ] 按 2.5 判定 KeepAlive；`KeepAlive=false` 页面补齐异步代际守卫（11.3）
+- [ ] 异步方法遵循 3.4；UI 更新走 UiDispatcher（3.3）
+- [ ] 命令遵循 14.3；EventAggregator 订阅/退订配对（14.2）
+
+**View 层**：
+- [ ] XAML 遵循十三章（绑定模式、样式资源、code-behind 约束）
+- [ ] 页面注册到 Region 导航
+
+**收尾**：
+- [ ] 新增公共方法有正/反测试用例（12.4）
+- [ ] 创建/更新 `docs/views/{PageName}-View.md`（十六章）
+- [ ] 新增资产按十五章嵌入并验证
+- [ ] 编译零警告 + 全量测试通过 + 本清单逐项复核
