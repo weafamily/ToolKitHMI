@@ -43,6 +43,8 @@ Generated\ Files/
 
 # MSTest test Results
 [Tt]est[Rr]esult*/
+# UdsTestRunner 生成的 Excel/HTML 报告产物
+[Tt]est[Rr]eports/
 [Bb]uild[Ll]og.*
 
 # NUnit
