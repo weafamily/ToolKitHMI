@@ -17,8 +17,16 @@ namespace ToolKitHMI.Services
         private readonly object _fallbackLock = new();
         private bool _disposed;
 
+        /// <summary>
+        /// 静态兜底实例（规则 6.4）：供无构造注入通道的基础设施类
+        /// （如 BatchObservableCollection）统一走 ILogService 日志通道。
+        /// DI 单例构造时自注册；null（未构造）时调用方静默跳过。
+        /// </summary>
+        public static ILogService? DefaultInstance { get; private set; }
+
         public LogService()
         {
+            DefaultInstance = this;
             _fallbackLogPath = Path.Combine(
                 AppDomain.CurrentDomain.BaseDirectory,
                 "Logs",

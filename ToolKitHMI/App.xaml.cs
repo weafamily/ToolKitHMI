@@ -100,6 +100,8 @@ namespace ToolKitHMI
         /// </summary>
         protected override void OnExit(ExitEventArgs e)
         {
+            // 规则 6.4：退出阶段日志经容器解析 ILogService（此时容器仍可用；解析失败仅静默）
+            var log = ResolveLog();
             try
             {
                 var regionManager = TryResolveRegionManager();
@@ -113,11 +115,12 @@ namespace ToolKitHMI
                             var vm = (view as FrameworkElement)?.DataContext;
                             if (vm is IDestructible destructible && destroyed.Add(vm))
                             {
-                                
+
                                 try { destructible.Destroy(); }
                                 catch (Exception ex)
                                 {
-                                    System.Diagnostics.Debug.WriteLine($"[OnExit] Destroy 失败 ({vm.GetType().Name}): {ex.Message}");
+                                    try { log?.Error(ex, $"[OnExit] Destroy 失败 ({vm.GetType().Name})"); }
+                                    catch { }
                                 }
                             }
                         }
@@ -126,7 +129,8 @@ namespace ToolKitHMI
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[OnExit] 清理 ViewModel 异常: {ex.Message}");
+                try { log?.Error(ex, "[OnExit] 清理 ViewModel 异常"); }
+                catch { }
             }
 
             base.OnExit(e);

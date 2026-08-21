@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
@@ -55,11 +54,11 @@ namespace ToolKitHMI.Services.Can.Observer
 
         public int ObserverCount => _observers.Count;
 
-        /// <summary>无参构造（向后兼容单测 / 老调用方，无日志能力，仅 Trace 兜底）</summary>
+        /// <summary>无参构造（向后兼容单测 / 老调用方，无日志能力，观察者异常静默）</summary>
         public CanMessageSubject() : this(null) { }
 
         /// <summary>注入构造（生产环境使用）</summary>
-        /// <param name="log">日志服务，可空；为 null 时降级到 Trace 输出</param>
+        /// <param name="log">日志服务，可空；为 null 时不输出（仅单测/无 DI 场景）</param>
         public CanMessageSubject(ILogService? log)
         {
             _log = log;
@@ -73,7 +72,7 @@ namespace ToolKitHMI.Services.Can.Observer
         }
 
         /// <summary>
-        /// 统一日志降级处理。优先使用 ILogService，不可用时使用 Trace 在所有模式下输出。
+        /// 统一日志处理（规则 6.4）：无日志实例（单测/无 DI 场景）时静默，不走 Trace/Debug 直打。
         /// </summary>
         private void LogObserverError(string observerId, string operation, Exception ex)
         {
@@ -81,10 +80,6 @@ namespace ToolKitHMI.Services.Can.Observer
             {
                 try { _log.Error(ex, $"Observer '{observerId}' {operation} 异常"); }
                 catch { }
-            }
-            else
-            {
-                Trace.WriteLine($"[CanMessageSubject] Observer '{observerId}' {operation} 异常: {ex.GetType().Name}: {ex.Message}");
             }
         }
 

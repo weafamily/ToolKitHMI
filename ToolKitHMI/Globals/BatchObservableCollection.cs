@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using ToolKitHMI.Services;
 
 namespace ToolKitHMI.Globals
 {
@@ -50,8 +51,13 @@ namespace ToolKitHMI.Globals
             var disp = Dispatcher;
             if (disp == null)
             {
-                System.Diagnostics.Debug.WriteLine(
-                    "[BatchObservableCollection] 无 Application/Dispatcher 上下文——操作直接执行（跨线程修改需自行保证线程安全）");
+                // 规则 6.4：无 DI 构造通道的基础设施类经 LogService.DefaultInstance 静态兜底统一走 ILogService
+                try
+                {
+                    LogService.DefaultInstance?.Debug(
+                        "[BatchObservableCollection] 无 Application/Dispatcher 上下文——操作直接执行（跨线程修改需自行保证线程安全）");
+                }
+                catch { }
                 return true;
             }
             return disp.CheckAccess();
@@ -72,7 +78,9 @@ namespace ToolKitHMI.Globals
                 try { action(); }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[BatchObservableCollection] 无上下文直接执行异常: {ex.Message}");
+                    // 规则 6.4：统一走 ILogService（静态兜底），Error 含完整堆栈（6.3）
+                    try { LogService.DefaultInstance?.Error(ex, "[BatchObservableCollection] 无上下文直接执行异常"); }
+                    catch { }
                 }
                 return;
             }
@@ -82,7 +90,8 @@ namespace ToolKitHMI.Globals
                 try { action(); }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[BatchObservableCollection] UI 线程操作异常: {ex.Message}");
+                    try { LogService.DefaultInstance?.Error(ex, "[BatchObservableCollection] UI 线程操作异常"); }
+                    catch { }
                 }
             }), DispatcherPriority.Background);
         }

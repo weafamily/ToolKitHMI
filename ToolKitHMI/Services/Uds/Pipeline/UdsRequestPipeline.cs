@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using ToolKitHMI.Services;
 using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Interfaces;
 
@@ -14,6 +14,11 @@ namespace ToolKitHMI.Services.Uds.Pipeline
     public abstract class UdsRequestHandler
     {
         protected UdsRequestHandler? Next { get; private set; }
+
+        /// <summary>日志服务（可空：单测/无 DI 场景静默，规则 6.4 统一日志通道）</summary>
+        protected readonly ILogService? Log;
+
+        protected UdsRequestHandler(ILogService? log = null) => Log = log;
 
         /// <summary>设置下一个处理器（构建责任链）</summary>
         public UdsRequestHandler SetNext(UdsRequestHandler next)
@@ -41,6 +46,8 @@ namespace ToolKitHMI.Services.Uds.Pipeline
     /// </summary>
     public class ParameterValidationHandler : UdsRequestHandler
     {
+        public ParameterValidationHandler(ILogService? log = null) : base(log) { }
+
         protected override string? Process(UdsServiceContext context, UdsSessionStateMachine state)
         {
             if (context.Sid == 0) return "SID 不能为空";
@@ -49,7 +56,7 @@ namespace ToolKitHMI.Services.Uds.Pipeline
             if (context.SubFunctionId.HasValue && context.SubFunctionId.Value > 0xFE)
                 return $"子功能值非法: 0x{context.SubFunctionId.Value:X2}";
 
-            Debug.WriteLine($"[Pipeline] 参数校验通过 SID=0x{context.Sid:X2}");
+            Log?.Debug($"[Pipeline] 参数校验通过 SID=0x{context.Sid:X2}");
             return null;
         }
     }
@@ -59,6 +66,8 @@ namespace ToolKitHMI.Services.Uds.Pipeline
     /// </summary>
     public class TimingCheckHandler : UdsRequestHandler
     {
+        public TimingCheckHandler(ILogService? log = null) : base(log) { }
+
         protected override string? Process(UdsServiceContext context, UdsSessionStateMachine state)
         {
             if (context.TimeoutMs < 10)
@@ -66,7 +75,7 @@ namespace ToolKitHMI.Services.Uds.Pipeline
             if (context.TimeoutMs > 60000)
                 return $"超时时间过长: {context.TimeoutMs}ms（最大 60s）";
 
-            Debug.WriteLine($"[Pipeline] 定时参数 OK: {context.TimeoutMs}ms");
+            Log?.Debug($"[Pipeline] 定时参数 OK: {context.TimeoutMs}ms");
             return null;
         }
     }
@@ -80,6 +89,8 @@ namespace ToolKitHMI.Services.Uds.Pipeline
     /// </summary>
     public class SessionCheckHandler : UdsRequestHandler
     {
+        public SessionCheckHandler(ILogService? log = null) : base(log) { }
+
         /// <summary>需要 Programming 会话的服务（刷写相关）</summary>
         private static readonly HashSet<byte> RequiresProgramming = new()
         {
@@ -100,7 +111,7 @@ namespace ToolKitHMI.Services.Uds.Pipeline
             // 需要 Programming 会话的刷写服务 — 不拦截，依赖 ECU NRC 反馈（取消硬性校验门槛）
             if (RequiresProgramming.Contains(sid))
             {
-                Debug.WriteLine($"[Pipeline] SID=0x{sid:X2} 需要 Programming 会话，当前={current}，不拦截（依赖 ECU NRC 反馈）");
+                Log?.Debug($"[Pipeline] SID=0x{sid:X2} 需要 Programming 会话，当前={current}，不拦截（依赖 ECU NRC 反馈）");
                 return null;
             }
 
@@ -109,11 +120,11 @@ namespace ToolKitHMI.Services.Uds.Pipeline
             {
                 if (current == SessionType.Default)
                 {
-                    Debug.WriteLine($"[Pipeline] SID=0x{sid:X2} 需要 Extended 会话，当前=Default，请先发送 10 03 切换会话");
+                    Log?.Debug($"[Pipeline] SID=0x{sid:X2} 需要 Extended 会话，当前=Default，请先发送 10 03 切换会话");
                 }
                 else
                 {
-                    Debug.WriteLine($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前={current}");
+                    Log?.Debug($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前={current}");
                 }
                 return null;
             }
@@ -121,12 +132,12 @@ namespace ToolKitHMI.Services.Uds.Pipeline
             // 可在 Default 会话执行的服务
             if (AllowedInDefault.Contains(sid))
             {
-                Debug.WriteLine($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前={current}（允许 Default）");
+                Log?.Debug($"[Pipeline] 会话校验通过: SID=0x{sid:X2} 当前={current}（允许 Default）");
                 return null;
             }
 
             // 未识别的 SID，默认放行并记录日志
-            Debug.WriteLine($"[Pipeline] 会话校验跳过: SID=0x{sid:X2} 无会话要求映射");
+            Log?.Debug($"[Pipeline] 会话校验跳过: SID=0x{sid:X2} 无会话要求映射");
             return null;
         }
     }
@@ -144,31 +155,33 @@ namespace ToolKitHMI.Services.Uds.Pipeline
     public class UdsRequestPipeline
     {
         private readonly UdsRequestHandler _chainHead;
+        private readonly ILogService? _log;
 
-        public UdsRequestPipeline()
+        public UdsRequestPipeline(ILogService? log = null)
         {
+            _log = log;
             // 构建责任链: 参数 → 定时 → 会话
-            var param = new ParameterValidationHandler();
-            var timing = new TimingCheckHandler();
-            var session = new SessionCheckHandler();
+            var param = new ParameterValidationHandler(log);
+            var timing = new TimingCheckHandler(log);
+            var session = new SessionCheckHandler(log);
 
             param.SetNext(timing).SetNext(session);
             _chainHead = param;
 
-            Debug.WriteLine("[Pipeline] 责任链已构建: 参数 → 定时 → 会话");
+            _log?.Debug("[Pipeline] 责任链已构建: 参数 → 定时 → 会话");
         }
 
         /// <summary>执行完整的请求预处理链</summary>
         /// <returns>null = 全部通过；非 null = 被某个处理器拦截的原因</returns>
         public string? Execute(UdsServiceContext context, UdsSessionStateMachine state)
         {
-            Debug.WriteLine($"[Pipeline] 开始处理 SID=0x{context.Sid:X2}");
+            _log?.Debug($"[Pipeline] 开始处理 SID=0x{context.Sid:X2}");
             var result = _chainHead.Handle(context, state);
 
             if (result != null)
-                Debug.WriteLine($"[Pipeline] 被拦截: {result}");
+                _log?.Debug($"[Pipeline] 被拦截: {result}");
             else
-                Debug.WriteLine($"[Pipeline] 全部通过");
+                _log?.Debug("[Pipeline] 全部通过");
 
             return result;
         }

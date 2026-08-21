@@ -31,6 +31,10 @@ namespace ToolKitHMI.Services.Can.Hardware
         private readonly NativeCallGuard _nativeGuard = new();
         protected readonly CanMessageSubject MessageSubject;
         protected readonly List<ITransmissionStrategy> Strategies = new();
+
+        /// <summary>日志服务（可空）：基类 DisposeCore 等异常统一走 ILogService（规则 6.4）</summary>
+        protected readonly ILogService? Log;
+
         private int _disposed;
 
         public abstract CanHardwareType HardwareType { get; }
@@ -43,6 +47,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// <param name="log">日志服务，传给 CanMessageSubject 用于观察者异常统一记录</param>
         protected HardwareServiceBase(ILogService? log)
         {
+            Log = log;
             MessageSubject = new CanMessageSubject(log);
             // 修复 P1：构造函数注入 ICanTransmitter，编译期保证 TransmitImpl 不为 null。
             // this 即 ICanTransmitter 自身（OnTransmitAsync 仍由子类实现）。
@@ -282,7 +287,9 @@ namespace ToolKitHMI.Services.Can.Hardware
             try { DisposeCore(); }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[{GetType().Name}] DisposeCore 异常: {ex.Message}");
+                // 规则 6.4：Dispose 异常不向外传播（4.1），统一走 ILogService 记录
+                try { Log?.Error(ex, $"[{GetType().Name}] DisposeCore 异常"); }
+                catch { }
             }
 
             // 排空在途 Connect/Disconnect（带超时尽力而为），再释放连接锁，避免持有者 Release 抛异常

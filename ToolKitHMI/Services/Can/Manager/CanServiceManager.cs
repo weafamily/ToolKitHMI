@@ -16,7 +16,7 @@ namespace ToolKitHMI.Services.Can.Manager
     /// 协调多个硬件服务实例的切换、事件转发、生命周期管理，
     /// 提供带队列缓冲和流控的可靠发送。
     /// 线程安全，支持运行时动态切换硬件类型。
-    /// 修复 P2-5：注入 ILogService，统一日志入口（替换 Debug.WriteLine）。
+    /// 修复 P2-5：注入 ILogService，统一日志入口。
     /// </summary>
     public sealed class CanServiceManager : ICanServiceManager
     {

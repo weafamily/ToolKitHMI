@@ -235,7 +235,7 @@ namespace ToolKitHMI.Services.Excel
         /// <summary>
         /// 按自定义列映射将数据写入 Sheet。
         /// </summary>
-        private static void WriteMappedListToSheet<T>(IXLWorksheet ws, IEnumerable<T> data, List<ExcelColumnMapping<T>> columns)
+        private void WriteMappedListToSheet<T>(IXLWorksheet ws, IEnumerable<T> data, List<ExcelColumnMapping<T>> columns)
         {
             // 收集每列的删除线判定委托（避免在循环中重复判断 null）
             var strikeThroughSelectors = columns
@@ -543,7 +543,7 @@ namespace ToolKitHMI.Services.Excel
         /// </summary>
         /// <param name="ws">目标工作表。</param>
         /// <param name="data">源数据表。</param>
-        private static void WriteDataTableToSheet(IXLWorksheet ws, DataTable data)
+        private void WriteDataTableToSheet(IXLWorksheet ws, DataTable data)
         {
             // 列头
             for (int c = 0; c < data.Columns.Count; c++)
@@ -565,7 +565,7 @@ namespace ToolKitHMI.Services.Excel
         /// <typeparam name="T">实体类型。</typeparam>
         /// <param name="ws">目标工作表。</param>
         /// <param name="data">源数据集合。</param>
-        private static void WriteListToSheet<T>(IXLWorksheet ws, IEnumerable<T> data)
+        private void WriteListToSheet<T>(IXLWorksheet ws, IEnumerable<T> data)
         {
             var maps = GetPropertyMaps<T>();
 
@@ -603,7 +603,7 @@ namespace ToolKitHMI.Services.Excel
         /// </summary>
         /// <param name="cell">目标单元格。</param>
         /// <param name="value">待写入的值。</param>
-        private static void SetCellValue(IXLCell cell, object? value)
+        private void SetCellValue(IXLCell cell, object? value)
         {
             if (value == null || value == DBNull.Value) return;
             switch (value)
@@ -634,10 +634,8 @@ namespace ToolKitHMI.Services.Excel
                         try { cell.Value = Convert.ToDouble(value, CultureInfo.InvariantCulture); }
                         catch (Exception ex)
                         {
-                            // P2-1：转换失败回退为字符串（保留数据），补日志可诊断
-                            //（静态工具方法无法访问 _log——用 Debug 输出）
-                            System.Diagnostics.Debug.WriteLine(
-                                $"[ClosedXmlExcel] 数值类型 {value.GetType().Name} 转 double 失败，回退字符串写入: {ex.Message}");
+                            // P2-1：转换失败回退为字符串（保留数据，可恢复降级 → Warn），统一走 ILogService 可诊断
+                            _log.Warn($"[ClosedXmlExcel] 数值类型 {value.GetType().Name} 转 double 失败，回退字符串写入: {ex.Message}");
                             cell.Value = value.ToString();
                         }
                     }

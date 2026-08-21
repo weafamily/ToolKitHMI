@@ -128,7 +128,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _transport = new UdsTransportLayer(canAdapter, log);
             _sessionState = new UdsSessionStateMachine();
             _serviceFactory = serviceFactory ?? new UdsServiceFactory();
-            _pipeline = new UdsRequestPipeline();
+            _pipeline = new UdsRequestPipeline(log);
             _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory(_log));
 
             _onStateChanged = (_, _, _) => OnSessionStateChanged();
@@ -138,7 +138,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _onAdapterError = (msg, ex) => OnStackError(msg, ex);
             _canAdapter.ErrorOccurred += _onAdapterError;
 
-            Debug.WriteLine("[UDS Stack] 协议栈已初始化 (集成 12 种设计模式)");
+            _log?.Info("[UDS Stack] 协议栈已初始化");
         }
 
         // ============================================================
@@ -191,8 +191,8 @@ namespace ToolKitHMI.Services.Uds.Core
                 _sessionState.Reset();
                 _sessionState.SetEcuAddress($"0x{txId:X}");
                 PublishSessionChanged(_sessionState.Snapshot); // P1-12 ①：订阅者异常隔离
-                Debug.WriteLine($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}" +
-                                 (config.FdFrame ? $" FD BRS={config.FdBrs}" : ""));
+                _log?.Info($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}" +
+                           (config.FdFrame ? $" FD BRS={config.FdBrs}" : ""));
                 return Task.FromResult(true);
             }
             catch (Exception ex)
@@ -222,7 +222,7 @@ namespace ToolKitHMI.Services.Uds.Core
             IsOpen = false;
             _sessionState.Reset();
             // Reset 触发 StateChanged → 锁外即时发布（无执行锁），IsOpen=false 时 SessionInfo 返回"未激活"
-            Debug.WriteLine("[UDS Stack] 已关闭");
+            _log?.Info("[UDS Stack] 已关闭");
         }
 
         /// <summary>
@@ -244,7 +244,7 @@ namespace ToolKitHMI.Services.Uds.Core
             _functionalCanId = functionCanId;
             _sessionState.SetEcuAddress($"0x{txId:X}");
             PublishSessionChanged(_sessionState.Snapshot); // P1-12 ①：订阅者异常隔离
-            Debug.WriteLine($"[UDS Stack] 地址已热更新 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
+            _log?.Info($"[UDS Stack] 地址已热更新 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
         }
 
         // ============================================================
@@ -1163,7 +1163,7 @@ namespace ToolKitHMI.Services.Uds.Core
             // 修复 P2：释放 CAN 适配器（实现了 IDisposable）
             (_canAdapter as IDisposable)?.Dispose();
 
-            Debug.WriteLine("[UDS Stack] 已释放");
+            _log?.Info("[UDS Stack] 已释放");
         }
     }
 }
