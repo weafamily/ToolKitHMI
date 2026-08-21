@@ -45,7 +45,7 @@
 | 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:469`/`:478`/`:487` | 三个 CheckBox（TwoWay） |
 | 进度 | 批量进度条 + 失败/成功/总数 | `xaml:565-599` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
 | 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:806-933` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:832`） |
-| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII | `VM:908-979` | 右栏 ListBox（`xaml:961`） |
+| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 右栏 ListBox（`xaml:965`） |
 
 ### 1.4 非功能需求
 
@@ -631,7 +631,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `DispatcherThrottle` | UI 动作固定窗口（100ms）尾沿节流器：窗口内多次 Trigger 至多执行一次 action；Dispose 后不再执行 | `Globals/DispatcherThrottle.cs` |
 | `DataGridAutoScrollBehavior` 改造 | 逐条 BeginInvoke 滚动 → `DispatcherThrottle` 合并滚动；智能滚动——仅当用户已处于（或接近）底部时才自动滚动，上翻查看历史不打断 | `Behaviors/DataGridAutoScrollBehavior.cs` |
 | `BatchObservableCollection.AddRange` 语义 | Reset（DataGrid 全量重建旧行→跳转/闪烁）→ **逐条 Add 通知（带索引）**；多条目范围 Add 被 WPF `ListCollectionView` 拒绝（NotSupportedException），逐条 Add 两者兼顾 | `Globals/BatchObservableCollection.cs` |
-| DataGrid 固定行高 + 省略号 | `RowHeight=26` + 行样式 `Height=26`；请求/响应/状态列 `TextTrimming=CharacterEllipsis`（去 Wrap 换行测量）+ 悬停 ToolTip 全文（详情面板本就有全文）——单行渲染测量成本降到最低 | `Views/UdsToolView.xaml` |
+| DataGrid 固定行高 + 省略号 | `RowHeight=26` + 行样式 `Height=26`；请求/响应/状态列 `TextTrimming=CharacterEllipsis`（去 Wrap 换行测量，**无 ToolTip**——完整报文由右侧详情面板呈现，用户要求取消悬停提示）——单行渲染测量成本降到最低 | `Views/UdsToolView.xaml` |
 
 **日志行为（用户定稿）**：**逐行实时通知**——每条诊断日志立即写入 `DiagnosticLog`（单条 Add 通知，DataGrid 增量追加，无任何聚合/缓冲/定频冲刷）；性能靠上述"渲染成本治理"而非"通知节流"保证。
 

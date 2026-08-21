@@ -411,6 +411,11 @@ namespace ToolKitHMI
             // 内置策略在 UdsErrorPresenterRegistry 无参构造中注册，避免 Unity 集合注入失效
             containerRegistry.RegisterSingleton<UdsErrorPresenterRegistry>();
 
+            // 日志详情条目组合器（OOP 策略链，2026-08-20 重构）：
+            // 显式注册到容器，避免 UdsToolViewModel 可选构造参数依赖 Unity 的默认值解析行为
+            containerRegistry.RegisterSingleton<UdsLogDetailComposer>(sp =>
+                UdsLogDetailComposer.CreateDefault(sp.Resolve<UdsErrorPresenterRegistry>()));
+
             containerRegistry.RegisterSingleton<IUdsConfigService>(sp =>
             {
                 var log = sp.Resolve<ILogService>();

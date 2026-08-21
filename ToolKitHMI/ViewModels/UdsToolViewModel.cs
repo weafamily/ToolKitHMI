@@ -22,7 +22,6 @@ using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Core;
 using ToolKitHMI.Services.Uds.Interfaces;
 using ToolKitHMI.Services.Uds.Presentation;
-using ToolKitHMI.Services.Uds.Services;
 
 namespace ToolKitHMI.ViewModels
 {
@@ -39,6 +38,7 @@ namespace ToolKitHMI.ViewModels
         private readonly IUdsConfigService _configService;
         private readonly IUdsProtocolStack _udsStack;
         private readonly UdsErrorPresenterRegistry _errorPresenterRegistry;
+        private readonly UdsLogDetailComposer _detailComposer;
 
         [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -68,13 +68,15 @@ namespace ToolKitHMI.ViewModels
 
         public UdsToolViewModel(ILogService log, ICanServiceManager canManager,
             IUdsProtocolStack udsStack, IUdsConfigService configService,
-            UdsErrorPresenterRegistry errorPresenterRegistry)
+            UdsErrorPresenterRegistry errorPresenterRegistry,
+            UdsLogDetailComposer? detailComposer = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _udsStack = udsStack ?? throw new ArgumentNullException(nameof(udsStack));
             _configService = configService ?? throw new ArgumentNullException(nameof(configService));
             _errorPresenterRegistry = errorPresenterRegistry ?? throw new ArgumentNullException(nameof(errorPresenterRegistry));
+            _detailComposer = detailComposer ?? UdsLogDetailComposer.CreateDefault(_errorPresenterRegistry);
 
             // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
             _canManager.AttachObserver(this);
@@ -910,237 +912,14 @@ namespace ToolKitHMI.ViewModels
             LogDetailItems.Clear();
             if (_selectedLogEntry == null) return;
 
-            LogDetailItems.Add(new LogDetailItem { Label = "方向", Value = _selectedLogEntry.Direction });
-            LogDetailItems.Add(new LogDetailItem { Label = "服务", Value = _selectedLogEntry.Service });
-            LogDetailItems.Add(new LogDetailItem { Label = "状态", Value = _selectedLogEntry.StatusDisplay });
-
-            var errorMessage = _errorPresenterRegistry.BuildErrorMessage(_selectedLogEntry);
-            if (!string.IsNullOrEmpty(errorMessage))
-                LogDetailItems.Add(new LogDetailItem { Label = "错误", Value = errorMessage });
-            var dtcStatusMaskInfo = BuildDtcStatusMaskInfo(_selectedLogEntry);
-            if (!string.IsNullOrEmpty(dtcStatusMaskInfo))
-                LogDetailItems.Add(new LogDetailItem { Label = "StatusMask", Value = dtcStatusMaskInfo });
-
-            if (_selectedLogEntry.FrameLogs != null && _selectedLogEntry.FrameLogs.Count > 0)
-            {
-                var frameLogsSb = new System.Text.StringBuilder();
-                bool first = true;
-                foreach (var frameLog in _selectedLogEntry.FrameLogs)
-                {
-                    if (!first)
-                    {
-                        frameLogsSb.AppendLine();
-                    }
-                    first = false;
-                    
-                    var rawData = frameLog.RawData;
-                    int actualLen = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(frameLog.Kind, rawData);
-
-                    var dataSb = new System.Text.StringBuilder();
-                    for (int i = 0; i < actualLen; i++)
-                    {
-                        if (i > 0)
-                            dataSb.Append(' ');
-                        dataSb.Append($"{rawData[i]:X2}");
-                    }
-
-                    int remaining = actualLen % 8;
-                    if (remaining > 0)
-                    {
-                        byte padByte = frameLog.Direction == Services.Uds.Core.IsoTpFrameDirection.Send ? (byte)0xAA : (byte)0xCC;
-                        for (int i = 0; i < 8 - remaining; i++)
-                        {
-                            dataSb.Append($" {padByte:X2}");
-                        }
-                    }
-                    frameLogsSb.Append($"0x{frameLog.CanId:X} [{frameLog.KindDisplay}] {dataSb}");
-                }
-                LogDetailItems.Add(new LogDetailItem { Label = "ISO-TP Frames", Value = frameLogsSb.ToString() });
-            }
-
-            var responsePayloadLength = BuildResponsePayloadLength(_selectedLogEntry);
-            var responsePayloadHex = BuildResponsePayloadHex(_selectedLogEntry);
-            if (!string.IsNullOrEmpty(responsePayloadHex) || responsePayloadLength >= 0)
-            {
-                var payloadValue = new System.Text.StringBuilder();
-                if (responsePayloadLength >= 0)
-                {
-                    payloadValue.Append($"Length:{responsePayloadLength} Byte");
-                    payloadValue.AppendLine();
-                }
-                if (!string.IsNullOrEmpty(responsePayloadHex))
-                {
-                    payloadValue.Append(responsePayloadHex);
-                }
-                LogDetailItems.Add(new LogDetailItem { Label = "Payload", Value = payloadValue.ToString() });
-            }
-
-            var dtcInfo = BuildDtcInfo(_selectedLogEntry);
-            if (!string.IsNullOrEmpty(dtcInfo))
-                LogDetailItems.Add(new LogDetailItem { Label = "DTC", Value = dtcInfo });
-
-            var responseAscii = BuildResponsePayloadAscii(_selectedLogEntry);
-            if (!string.IsNullOrEmpty(responseAscii))
-                LogDetailItems.Add(new LogDetailItem { Label = "ASCII", Value = responseAscii });
-        }
-
-        /// <summary>
-        /// 从日志条目中提取响应有效净荷并转换为十六进制显示。
-        /// </summary>
-        private static string BuildResponsePayloadHex(UdsLogEntry entry)
-        {
-            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
-            if (reqUds.Length == 0) return string.Empty;
-            byte requestSid = reqUds[0];
-
-            if (string.IsNullOrEmpty(entry.ResponsePayload)) return string.Empty;
-            var respUds = HexDisplayToBytes(entry.ResponsePayload);
-            if (respUds.Length == 0) return string.Empty;
-
-            if (respUds[0] == 0x7F) return string.Empty;
-
-            int echoLen = GetResponseEchoLength(requestSid);
-            int headerLen = 1 + echoLen;
-            if (respUds.Length <= headerLen) return string.Empty;
-
-            var payload = new byte[respUds.Length - headerLen];
-            Array.Copy(respUds, headerLen, payload, 0, payload.Length);
-            return BytesToHex(payload);
-        }
-
-        /// <summary>
-        /// 从日志条目中提取响应有效净荷并转换为 ASCII 显示。
-        ///
-        /// 解析步骤:
-        ///   1. 从请求帧剥离 ISO-TP PCI → 取得请求 SID
-        ///   2. 从响应帧剥离 ISO-TP PCI → 取得 UDS 响应净荷（去掉填充字节 0xCC）
-        ///   3. 负响应 (0x7F) 无有效数据，返回空
-        ///   4. 按服务类型剥离响应 SID + DID/子功能回显字节
-        ///   5. 剩余字节即为有效 payload，转 ASCII 显示
-        ///
-        /// 示例:
-        ///   请求 03 22 F1 95          → PCI=03, UDS=22 F1 95, SID=0x22
-        ///   响应 00 0C 62 F1 95 53 30 30 31 2E 30 30 33 00 CC CC
-        ///        → PCI=00 0C, UDS=62 F1 95 53 30 30 31 2E 30 30 33 00
-        ///        → 剥离 SID(62)+DID(F1 95) → 有效 payload = 53 30 30 31 2E 30 30 33 00
-        ///        → ASCII = S001.003.
-        /// </summary>
-        private static string BuildResponsePayloadAscii(UdsLogEntry entry)
-        {
-            // Step 1: 从请求帧提取 SID
-            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
-            if (reqUds.Length == 0) return string.Empty;
-            byte requestSid = reqUds[0];
-
-            // Step 2: 从响应帧提取 UDS 净荷
-            if (string.IsNullOrEmpty(entry.ResponsePayload)) return string.Empty;
-            var respUds = HexDisplayToBytes(entry.ResponsePayload);
-            if (respUds.Length == 0) return string.Empty;
-
-            // Step 3: 负响应 (0x7F) 无有效 payload
-            if (respUds[0] == 0x7F) return string.Empty;
-
-            // Step 4: 剥离响应 SID (1B) + DID/子功能回显字节
-            int echoLen = GetResponseEchoLength(requestSid);
-            int headerLen = 1 + echoLen;
-            if (respUds.Length <= headerLen) return string.Empty;
-
-            // Step 5: 剩余字节转 ASCII
-            var payload = new byte[respUds.Length - headerLen];
-            Array.Copy(respUds, headerLen, payload, 0, payload.Length);
-            return BytesToAscii(payload);
-        }
-
-        /// <summary>
-        /// 从日志条目中提取响应有效净荷长度。
-        /// </summary>
-        private static int BuildResponsePayloadLength(UdsLogEntry entry)
-        {
-            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
-            if (reqUds.Length == 0) return -1;
-            byte requestSid = reqUds[0];
-
-            if (string.IsNullOrEmpty(entry.ResponsePayload)) return -1;
-            var respUds = HexDisplayToBytes(entry.ResponsePayload);
-            if (respUds.Length == 0) return -1;
-
-            if (respUds[0] == 0x7F) return 0;
-
-            int echoLen = GetResponseEchoLength(requestSid);
-            int headerLen = 1 + echoLen;
-            if (respUds.Length <= headerLen) return 0;
-
-            return respUds.Length - headerLen;
-        }
-
-        private static string BuildDtcStatusMaskInfo(UdsLogEntry entry)
-        {
-            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
-            if (reqUds.Length < 3 || reqUds[0] != 0x19) return string.Empty;
-
-            byte subFn = reqUds[1];
-            if (subFn == 0x0A) return string.Empty;
-
-            byte statusMask = reqUds[2];
-
-            var maskDesc = new List<string>();
-            if ((statusMask & 0x01) != 0) maskDesc.Add("Bit0: TestFailed(当前确认故障)");
-            if ((statusMask & 0x02) != 0) maskDesc.Add("Bit1: TestFailedThisOperationCycle(本循环测试失败)");
-            if ((statusMask & 0x04) != 0) maskDesc.Add("Bit2: PendingDTC(待定故障)");
-            if ((statusMask & 0x08) != 0) maskDesc.Add("Bit3: ConfirmedDTC(已确认故障/历史故障)");
-            if ((statusMask & 0x10) != 0) maskDesc.Add("Bit4: TestNotCompletedSinceLastClear(清除后未完成测试)");
-            if ((statusMask & 0x20) != 0) maskDesc.Add("Bit5: TestFailedSinceLastClear(清除后测试失败)");
-            if ((statusMask & 0x40) != 0) maskDesc.Add("Bit6: TestNotCompletedThisOperationCycle(本循环未完成测试)");
-            if ((statusMask & 0x80) != 0) maskDesc.Add("Bit7: WarningIndicatorRequested(请求警告指示)");
-
-            if (maskDesc.Count == 0)
-                maskDesc.Add("无匹配状态统计所有DTC");
-
-            return $"0x{statusMask:X2} ({string.Join(" | ", maskDesc)})";
-        }
-
-        private static string BuildDtcInfo(UdsLogEntry entry)
-        {
-            var reqUds = StripIsoTpPci(HexDisplayToBytes(entry.RequestData));
-            if (reqUds.Length < 2 || reqUds[0] != 0x19) return string.Empty;
-
-            if (string.IsNullOrEmpty(entry.ResponsePayload)) return string.Empty;
-            var respUds = HexDisplayToBytes(entry.ResponsePayload);
-            if (respUds.Length == 0 || respUds[0] == 0x7F) return string.Empty;
-
-            return ReadDtcInfoHandler.ParseDtcInfoForDisplay(respUds);
+            foreach (var item in _detailComposer.Build(_selectedLogEntry))
+                LogDetailItems.Add(item);
         }
 
         /// <summary>
         /// 将日志显示的 HEX 字符串（含空格、换行）解析为字节数组。
         /// </summary>
         private static byte[] HexDisplayToBytes(string hexDisplay) => UdsMessageFormatter.HexDisplayToBytes(hexDisplay);
-
-        /// <summary>
-        /// 判断是否为有效的 UDS 服务ID。
-        /// 正响应 SID: 0x40-0x7F，负响应 SID: 0x7F，请求 SID: 0x00-0x3F
-        /// </summary>
-        private static bool IsValidUdsSid(byte sid) => UdsMessageFormatter.IsValidUdsSid(sid);
-
-        /// <summary>
-        /// 剥离 ISO-TP PCI，提取 UDS 净荷数据（不含填充字节）。
-        /// 支持经典 SF (0x01-0x07) 和 CAN FD SF escape (0x00 + len)。
-        /// </summary>
-        private static byte[] StripIsoTpPci(byte[] rawFrame) => UdsMessageFormatter.StripIsoTpPci(rawFrame);
-
-        /// <summary>
-        /// 根据请求 SID 返回正响应中 SID 之后的回显字节数（DID 或子功能）。
-        /// 响应格式: [ResponseSID] [echo...] [payload...]
-        /// </summary>
-        private static int GetResponseEchoLength(byte requestSid) => UdsMessageFormatter.GetResponseEchoLength(requestSid);
-
-        /// <summary>
-        /// 将字节数组转换为 ASCII 显示。
-        /// 可打印字符 (0x20-0x7E) 原样显示，不可打印字符用 '.' 替代。
-        /// </summary>
-        private static string BytesToAscii(byte[] bytes) => UdsMessageFormatter.BytesToAscii(bytes);
-
-        private static string BytesToHex(byte[] bytes) => UdsMessageFormatter.BytesToHex(bytes);
 
         private UdsSessionInfo _sessionInfo = new() { CurrentSession = null };
         public UdsSessionInfo SessionInfo

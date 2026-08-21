@@ -881,7 +881,6 @@
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                                         <Setter Property="VerticalAlignment" Value="Center" />
                                         <Setter Property="HorizontalAlignment" Value="Left" />
-                                        <Setter Property="ToolTip" Value="{Binding RequestData}" />
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
@@ -897,7 +896,6 @@
                                         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                                         <Setter Property="VerticalAlignment" Value="Center" />
                                         <Setter Property="HorizontalAlignment" Value="Left" />
-                                        <Setter Property="ToolTip" Value="{Binding ResponseData}" />
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
