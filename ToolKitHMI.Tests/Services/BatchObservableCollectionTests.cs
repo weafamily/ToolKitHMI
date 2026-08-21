@@ -105,5 +105,54 @@ namespace ToolKitHMI.Tests.Services
                 resetEvents.Should().Be(0, "不得触发 Reset（避免 DataGrid 全量重建跳转）");
             });
         }
+
+        [Fact]
+        public async Task ReplaceAll_OnUiThread_ReplacesContentWithSingleReset()
+        {
+            var collection = new BatchObservableCollection<int>();
+            await DispatcherHelper.InvokeAsync(() => collection.AddRange(new[] { 1, 2, 3 }));
+
+            int resetEvents = 0;
+            int addEvents = 0;
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                ((System.Collections.Specialized.INotifyCollectionChanged)collection).CollectionChanged += (_, e) =>
+                {
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                        resetEvents++;
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Add)
+                        addEvents++;
+                };
+
+                collection.ReplaceAll(new[] { 10, 20, 30, 40 });
+            });
+
+            collection.Should().HaveCount(4, "替换后应包含新元素");
+            collection.Should().Equal(new[] { 10, 20, 30, 40 }, "旧元素应被完全替换");
+            resetEvents.Should().Be(1, "替换应仅触发一次 Reset（单次重建）");
+            addEvents.Should().Be(0, "不得触发逐条 Add（避免 DataGrid 逐行创建闪烁）");
+        }
+
+        [Fact]
+        public async Task ReplaceAll_WithEmptyList_ClearsExistingWithSingleReset()
+        {
+            var collection = new BatchObservableCollection<int>();
+            await DispatcherHelper.InvokeAsync(() => collection.AddRange(new[] { 1, 2, 3 }));
+
+            int resetEvents = 0;
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                ((System.Collections.Specialized.INotifyCollectionChanged)collection).CollectionChanged += (_, e) =>
+                {
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                        resetEvents++;
+                };
+
+                collection.ReplaceAll(Array.Empty<int>());
+            });
+
+            collection.Should().BeEmpty("空列表替换应清空集合");
+            resetEvents.Should().Be(1, "清空替换应触发一次 Reset");
+        }
     }
 }

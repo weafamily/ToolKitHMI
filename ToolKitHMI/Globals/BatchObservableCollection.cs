@@ -164,6 +164,48 @@ namespace ToolKitHMI.Globals
             }
         }
 
+        /// <summary>
+        /// 原子替换：清空旧元素 + 添加新元素，仅触发一次 Reset 通知。
+        /// 相比 Clear + AddRange 两步操作（先闪空白再填充），ReplaceAll 在单次布局中完成
+        /// 全量替换——DataGrid 仅重建一次行容器，无中间空白闪烁。
+        /// 自动调度到 UI 线程执行，确保线程安全（P1-22：异步调度，不阻塞调用线程）。
+        /// </summary>
+        /// <param name="items">要替换的新元素集合</param>
+        public void ReplaceAll(IEnumerable<T> items)
+        {
+            var list = items.ToList();
+
+            if (CheckAccess())
+            {
+                ReplaceAllInternal(list);
+            }
+            else
+            {
+                InvokeOnUiThread(() => ReplaceAllInternal(list));
+            }
+        }
+
+        private void ReplaceAllInternal(List<T> list)
+        {
+            Interlocked.Increment(ref _suppressCount);
+            try
+            {
+                // 直接操作内部列表——不触发任何 item 级通知
+                Items.Clear();
+                foreach (var item in list)
+                    Items.Add(item);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _suppressCount);
+            }
+
+            // 单次批量通知：Count + Item[] + Reset → DataGrid 单次重建
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Count"));
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+
         private void ClearItemsBatchInternal()
         {
             Interlocked.Increment(ref _suppressCount);

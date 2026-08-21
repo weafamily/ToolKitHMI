@@ -179,9 +179,9 @@ namespace ToolKitHMI.ViewModels
             set => SetProperty(ref _targetEnumName, value);
         }
 
-        /// <summary>解析出的枚举成员列表（DataGrid 数据源）</summary>
-        public ObservableCollection<EnumMemberModel> EnumMembers { get; }
-            = new ObservableCollection<EnumMemberModel>();
+        /// <summary>解析出的枚举成员列表（DataGrid 数据源，BatchObservableCollection 支持批量替换无闪烁）</summary>
+        public BatchObservableCollection<EnumMemberModel> EnumMembers { get; }
+            = new BatchObservableCollection<EnumMemberModel>();
 
         // ──────────── 类别筛选开关（控制 DataGrid 显示哪些类别的成员） ────────────
         public bool ShowInput
@@ -418,7 +418,7 @@ namespace ToolKitHMI.ViewModels
             // 退订旧成员事件再清空（避免内存泄漏）
             foreach (var m in EnumMembers)
                 m.PropertyChanged -= Member_PropertyChanged;
-            EnumMembers.Clear();
+            EnumMembers.ClearItemsBatch();
             HasEnums = false;
 
             LogInfo($"[HeaderParser] 加载文件：新增 {newHCount} .h + {newCCount} .c，累计 {totalLoaded} 个");
@@ -441,7 +441,7 @@ namespace ToolKitHMI.ViewModels
             StatusText = "已清空 — 请拖入 .h 头文件";
             foreach (var m in EnumMembers)
                 m.PropertyChanged -= Member_PropertyChanged;
-            EnumMembers.Clear();
+            EnumMembers.ClearItemsBatch();
             LogInfo("[HeaderParser] 清空已加载文件");
         }
 
@@ -496,7 +496,6 @@ namespace ToolKitHMI.ViewModels
                 // ── 先退订旧成员的 PropertyChanged 事件，再清空集合（避免内存泄漏） ──
                 foreach (var m in EnumMembers)
                     m.PropertyChanged -= Member_PropertyChanged;
-                EnumMembers.Clear();
 
                 // ── 委托 IHwaCodeGenService 解析（文件 I/O + 正则解析在后台线程执行） ──
                 var result = await _codeGenService.ParseAsync(_loadedFiles, _loadedCFiles, ct);
@@ -507,16 +506,17 @@ namespace ToolKitHMI.ViewModels
                 // ── 缓存 DoutConfig 索引（供 ExecuteGenerate 使用） ──
                 _doutConfigByName = result.DoutConfigByName;
 
-                // ── UI 线程：将解析结果添加到 ObservableCollection 并订阅事件 ──
+                // ── 预览前置：在成员入集合前更新 CodePreview，避免入列后逐格刷新闪烁 ──
+                _codeGenService.UpdateCodePreviews(result.Members, _bus);
+
+                // ── 订阅新成员事件 ──
                 foreach (var m in result.Members)
-                {
-                    EnumMembers.Add(m);
                     m.PropertyChanged += Member_PropertyChanged;
-                }
+
+                // ── 单次原子替换：清空旧 + 添加新仅触发一次 Reset，DataGrid 单次重建 ──
+                EnumMembers.ReplaceAll(result.Members);
 
                 HasEnums = EnumMembers.Count > 0;
-                _codeGenService.UpdateCodePreviews(EnumMembers.ToList(), _bus);
-                ApplyCategoryFilter();
                 RefreshCategoryCounts();
 
                 if (result.Errors.Count > 0)
@@ -660,7 +660,7 @@ namespace ToolKitHMI.ViewModels
                 catch { }
             }
 
-            try { EnumMembers.Clear(); } catch { }
+            try { EnumMembers.ClearItemsBatch(); } catch { }
             try { _loadedFiles.Clear(); } catch { }
             try { _loadedCFiles.Clear(); } catch { }
             LogWarn($"[{nameof(HwaCodeGenerationViewModel)}] Destroy");
