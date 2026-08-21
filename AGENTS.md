@@ -514,7 +514,7 @@ private void LogDebug(string message) => _log.Debug(message);
 
 - 🔴 所有 `KeepAlive=false` 页面中跨越 `await` 的异步方法，续体在写 VM 状态或订阅事件前，必须用 `ActivationScope.IsCurrent` 或 `CTS + ReferenceEquals 代际` 校验
 - 🔴 异步解析/生成必须传递 `CancellationToken`，`OnNavigatedFrom`/`Destroy` 取消令牌
-- 已知缺陷：`HwaCodeGenerationViewModel.ExecuteParseAsync` 无 `ActivationScope`/`CancellationToken`；`HwaJsonGenerationViewModel` 解析/生成无代际守卫
+- 已知缺陷：无（HwaCodeGeneration/HwaJsonGeneration 两页已于 2026-08 补齐 CTS + ActivationScope 代际守卫）
 
 ### 11.4 安全算法测试向量隔离 🔴
 

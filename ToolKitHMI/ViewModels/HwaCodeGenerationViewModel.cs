@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Diagnostics;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Data;
 using ToolKitHMI.Globals;
@@ -82,6 +83,15 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>Output 成员名 → DoutConfigModel 快速索引（OutputIndex 去重，首次出现为准）</summary>
         private readonly Dictionary<string, DoutConfigModel> _doutConfigByName = new();
+
+        /// <summary>
+        /// 页面激活代际（规则 11.3）：KeepAlive=false 页面异步解析跨越 await 的续体，
+        /// 写 VM 状态前必须经会话句柄 IsCurrent 校验，杜绝 zombie 续体写已销毁 VM。
+        /// </summary>
+        private readonly ActivationScope _activationScope = new();
+
+        /// <summary>在途解析的取消令牌源（规则 11.3）：导航离开/销毁/新解析时取消</summary>
+        private CancellationTokenSource? _parseCts;
 
         // ------------------------------------------------------------------ 构造
         public HwaCodeGenerationViewModel(ILogService log, IHeaderParser headerParser, IDoutConfigParser doutConfigParser)
@@ -458,6 +468,15 @@ namespace ToolKitHMI.ViewModels
         {
             if (!HasFile) return;
 
+            // 规则 11.3：替换 CTS 前取消并释放旧实例（新解析取代在途解析）；
+            // 进入本次操作代际——await 续体写 VM 状态前经 IsCurrent 校验。
+            var previousCts = _parseCts;
+            _parseCts = new CancellationTokenSource();
+            try { previousCts?.Cancel(); } catch { }
+            try { previousCts?.Dispose(); } catch { }
+            var ct = _parseCts.Token;
+            var session = _activationScope.Enter();
+
             IsBusy = true;
             StatusText = "解析中…";
 
@@ -477,6 +496,7 @@ namespace ToolKitHMI.ViewModels
                     var sources = new List<string>();
                     foreach (var hPath in _loadedFiles.ToList())
                     {
+                        ct.ThrowIfCancellationRequested();
                         try
                         {
                             ValidateFileSize(hPath);
@@ -490,7 +510,10 @@ namespace ToolKitHMI.ViewModels
                         }
                     }
                     return (sources, contents);
-                });
+                }, ct);
+
+                // 规则 11.3：代际校验——await 期间导航离开/销毁或被新解析取代则静默退出
+                if (!session.IsCurrent) return;
 
                 // ── 解析输出配置 → List<DoutConfigModel> ──
                 // 优先级：先从 .h 文件解析 OUTPUTS_DEFINE（副本宏格式），
@@ -522,6 +545,7 @@ namespace ToolKitHMI.ViewModels
                     // 2. 再从 .c 文件解析硬编码格式（原始格式），仅补充 .h 未覆盖的条目
                     foreach (var cPath in _loadedCFiles.ToList())
                     {
+                        ct.ThrowIfCancellationRequested();
                         try
                         {
                             ValidateFileSize(cPath);
@@ -544,7 +568,10 @@ namespace ToolKitHMI.ViewModels
                             LogWarn($"[HeaderParser] 解析 .c 文件失败 {cPath}：{ex.Message}");
                         }
                     }
-                });
+                }, ct);
+
+                // 规则 11.3：代际校验（第二处 await 之后）
+                if (!session.IsCurrent) return;
 
                 // ── 在后台线程解析 .h 文件（文件 I/O + 正则解析，避免阻塞 UI） ──
                 var counters = new Dictionary<MemberCategory, int>
@@ -562,6 +589,7 @@ namespace ToolKitHMI.ViewModels
                     var fileList = _loadedFiles.ToList();
                     foreach (var filePath in fileList)
                     {
+                        ct.ThrowIfCancellationRequested();
                         try
                         {
                             ValidateFileSize(filePath);
@@ -604,7 +632,10 @@ namespace ToolKitHMI.ViewModels
                             LogWarn($"[HeaderParser] 解析 .h 文件失败 {filePath}：{ex.Message}");
                         }
                     }
-                });
+                }, ct);
+
+                // 规则 11.3：代际校验（第三处 await 之后）——通过后才写 UI 状态
+                if (!session.IsCurrent) return;
 
                 // ── UI 线程：将解析结果添加到 ObservableCollection 并订阅事件 ──
                 foreach (var m in allMembers)
@@ -633,14 +664,21 @@ namespace ToolKitHMI.ViewModels
                     LogWarn($"[HeaderParser] 未发现枚举：{string.Join("; ", _loadedFiles)}");
                 }
             }
+            catch (OperationCanceledException)
+            {
+                // 已取消（新解析取代/导航离开/销毁）：不写状态，避免覆盖新操作状态或 zombie 写（规则 11.3）
+                LogInfo("[HeaderParser] 解析已取消");
+            }
             catch (Exception ex)
             {
-                StatusText = $"解析失败：{ex.Message}";
+                if (session.IsCurrent)
+                    StatusText = $"解析失败：{ex.Message}";
                 LogError($"[HeaderParser] 解析异常：{ex}");
             }
             finally
             {
-                IsBusy = false;
+                // 仅当前代际管理 IsBusy——过期会话不清除新操作的状态
+                if (session.IsCurrent) IsBusy = false;
             }
         }
 
@@ -856,6 +894,21 @@ namespace ToolKitHMI.ViewModels
 
         // ------------------------------------------------------------------ Prism 生命周期
 
+        /// <summary>
+        /// 取消在途解析并释放 CTS（规则 11.3）：导航离开/销毁时调用。
+        /// M-20 模式：先 Cancel 再 Dispose，防御 ObjectDisposedException。
+        /// </summary>
+        private void CancelInFlightParse()
+        {
+            var cts = _parseCts;
+            _parseCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+                try { cts.Dispose(); } catch (ObjectDisposedException) { }
+            }
+        }
+
         public void OnNavigatedTo(NavigationContext navigationContext)
             => LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedTo");
 
@@ -865,10 +918,19 @@ namespace ToolKitHMI.ViewModels
         public bool KeepAlive => false;
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
-            => LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedFrom");
+        {
+            // 规则 11.3：离开页面——取消在途解析 + 失效代际，杜绝 zombie 续体写已销毁 VM
+            CancelInFlightParse();
+            _activationScope.Leave();
+            LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedFrom");
+        }
 
         public void Destroy()
         {
+            // 规则 11.3：销毁兜底——取消在途解析 + 失效代际（OnNavigatedFrom 未触发时）
+            CancelInFlightParse();
+            _activationScope.Leave();
+
             // M-15 修复：使用快照防止 Destroy 与解析任务并发修改 EnumMembers 导致迭代异常
             List<EnumMemberModel> memberSnapshot;
             try { memberSnapshot = EnumMembers.ToList(); }

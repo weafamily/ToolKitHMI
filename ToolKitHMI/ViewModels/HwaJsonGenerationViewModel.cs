@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Diagnostics;
+using ToolKitHMI.Globals;
 using ToolKitHMI.Models;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.HwaIoGen;
@@ -28,6 +29,12 @@ namespace ToolKitHMI.ViewModels
         private readonly IIoSourceParser _ioSourceParser;
         private CancellationTokenSource? _cts;
         private ParsedIoResult? _lastResult;
+
+        /// <summary>
+        /// 页面激活代际（规则 11.3）：KeepAlive=false 页面解析/生成跨越 await 的续体，
+        /// 写 VM 状态前必须经会话句柄 IsCurrent 校验，杜绝 zombie 续体写已销毁 VM。
+        /// </summary>
+        private readonly ActivationScope _activationScope = new();
 
         // P2-16：日志符号独立（原复用 ENABLE_LOG_SETTINGS——JSON 页日志应可单独开关）
         [Conditional("ENABLE_LOG_HWAJSON")]
@@ -230,6 +237,8 @@ namespace ToolKitHMI.ViewModels
             try { previousCts?.Cancel(); } catch { }
             try { previousCts?.Dispose(); } catch { }
             var ct = _cts.Token;
+            // 规则 11.3：进入本次操作代际——await 续体写 VM 状态前经 IsCurrent 校验
+            var session = _activationScope.Enter();
 
             IsBusy = true;
             StatusText = "解析中…";
@@ -245,6 +254,9 @@ namespace ToolKitHMI.ViewModels
                 ParsedIoResult result = await Task.Run(
                     () => _ioSourceParser.Parse(source, ct), ct);
 
+                // 规则 11.3：代际校验——导航离开/销毁或新操作取代后，不再写 VM 状态
+                if (!session.IsCurrent) return;
+
                 _lastResult = result;
 
                 // UI 线程更新统计
@@ -255,18 +267,22 @@ namespace ToolKitHMI.ViewModels
             }
             catch (OperationCanceledException)
             {
-                StatusText = "已取消解析";
+                // 已取消（新操作/导航离开/销毁）：不写状态，避免覆盖新操作状态或 zombie 写（规则 11.3）
                 LogInfo("[SettingsViewModel] 解析已取消");
             }
             catch (Exception ex)
             {
-                StatusText = $"解析失败：{ex.Message}";
+                if (session.IsCurrent)
+                {
+                    StatusText = $"解析失败：{ex.Message}";
+                    HasResult = false;
+                }
                 LogError($"[SettingsViewModel] 解析异常：{ex}");
-                HasResult = false;
             }
             finally
             {
-                IsBusy = false;
+                // 仅当前代际管理 IsBusy——过期会话不清除新操作的状态
+                if (session.IsCurrent) IsBusy = false;
             }
         }
 
@@ -280,6 +296,8 @@ namespace ToolKitHMI.ViewModels
             try { previousCts?.Cancel(); } catch { }
             try { previousCts?.Dispose(); } catch { }
             var ct = _cts.Token;
+            // 规则 11.3：进入本次操作代际——await 续体写 VM 状态前经 IsCurrent 校验
+            var session = _activationScope.Enter();
 
             IsBusy = true;
             StatusText = "生成 JSON 中…";
@@ -310,21 +328,27 @@ namespace ToolKitHMI.ViewModels
                     await WriteJsonAsync(Path.Combine(outputDir, "analog.json"), analogCfg, ct);
                 }, ct);
 
+                // 规则 11.3：代际校验——导航离开/销毁或新操作取代后，不再写 VM 状态
+                if (!session.IsCurrent) return;
+
                 StatusText = $"已生成 3 个 JSON 至 {outputDir}";
                 LogInfo($"[SettingsViewModel] JSON 生成完毕：{outputDir}");
             }
             catch (OperationCanceledException)
             {
-                StatusText = "已取消生成";
+                // 已取消（新操作/导航离开/销毁）：不写状态，避免覆盖新操作状态或 zombie 写（规则 11.3）
+                LogInfo("[SettingsViewModel] 生成已取消");
             }
             catch (Exception ex)
             {
-                StatusText = $"生成失败：{ex.Message}";
+                if (session.IsCurrent)
+                    StatusText = $"生成失败：{ex.Message}";
                 LogError($"[SettingsViewModel] 生成异常：{ex}");
             }
             finally
             {
-                IsBusy = false;
+                // 仅当前代际管理 IsBusy——过期会话不清除新操作的状态
+                if (session.IsCurrent) IsBusy = false;
             }
         }
 
@@ -518,13 +542,28 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
+            // 规则 11.3：离开页面——取消在途解析/生成 + 失效代际，杜绝 zombie 续体写已销毁 VM
+            CancelInFlightWork();
+            _activationScope.Leave();
             LogInfo($"[{nameof(HwaJsonGenerationViewModel)}] OnNavigatedFrom — 页面失活");
         }
 
         public void Destroy()
         {
             LogWarn($"[{nameof(HwaJsonGenerationViewModel)}] Destroy — ViewModel 被销毁");
-            // M-20 修复：先 Cancel 再 Dispose，并防御 ObjectDisposedException
+            // 规则 11.3：销毁兜底——取消在途操作 + 失效代际（OnNavigatedFrom 未触发时）
+            CancelInFlightWork();
+            _activationScope.Leave();
+            _lastResult = null;
+            try { Warnings.Clear(); } catch { }
+        }
+
+        /// <summary>
+        /// 取消在途解析/生成并释放 CTS（规则 11.3）：导航离开/销毁时调用。
+        /// M-20 修复：先 Cancel 再 Dispose，并防御 ObjectDisposedException。
+        /// </summary>
+        private void CancelInFlightWork()
+        {
             var cts = _cts;
             _cts = null;
             if (cts != null)
@@ -532,8 +571,6 @@ namespace ToolKitHMI.ViewModels
                 try { cts.Cancel(); } catch (ObjectDisposedException) { }
                 try { cts.Dispose(); } catch (ObjectDisposedException) { }
             }
-            _lastResult = null;
-            try { Warnings.Clear(); } catch { }
         }
     }
 }
