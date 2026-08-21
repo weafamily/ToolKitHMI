@@ -105,6 +105,9 @@ namespace ToolKitHMI.ViewModels
             // M-14 修复：解析过程中禁用拖拽，防止 _loadedFiles 集合竞态
             DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles, _ => !IsBusy)
                 .ObservesProperty(() => IsBusy);
+            ClearFilesCommand = new DelegateCommand(ExecuteClearFiles, () => HasFile && !IsBusy)
+                .ObservesProperty(() => HasFile)
+                .ObservesProperty(() => IsBusy);
 
             LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] 构造");
         }
@@ -350,6 +353,8 @@ namespace ToolKitHMI.ViewModels
         public DelegateCommand BrowseFileCommand { get; }
         /// <summary>拖拽加载文件命令（参数：string[] 文件路径，由 DropZoneFileDropBehavior 调用）</summary>
         public DelegateCommand<string[]> DropFilesCommand { get; }
+        /// <summary>清空已加载文件命令（重置到初始状态）</summary>
+        public DelegateCommand ClearFilesCommand { get; }
 
         // ------------------------------------------------------------------ 公共方法（供 View code-behind 调用）
 
@@ -357,9 +362,9 @@ namespace ToolKitHMI.ViewModels
         public void LoadFile(string filePath) => LoadFiles(new[] { filePath });
 
         /// <summary>
-        /// 加载多个 .h 文件（拖拽场景）。
-        /// 支持一次性拖入 inputs/outputs 多个头文件，每个文件独立推断目标枚举与分类，
-        /// 解析时按 Category 分别计数 GlobalIndex，生成时按 Category 分组输出。
+        /// 加载 .h/.c 文件（拖拽/浏览场景）。
+        /// 支持多次拖拽追加：每次拖入的新文件追加到已加载列表，重复路径自动跳过。
+        /// 每个文件独立推断目标枚举与分类，解析时按 Category 分别计数 GlobalIndex。
         /// </summary>
         public void LoadFiles(IEnumerable<string> filePaths)
         {
@@ -370,26 +375,45 @@ namespace ToolKitHMI.ViewModels
                 .Where(p => p.EndsWith(".c", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
                 .ToList();
 
-            if (hFiles.Count == 0)
+            if (hFiles.Count == 0 && cFiles.Count == 0)
             {
-                StatusText = "未发现有效的 .h 头文件";
+                StatusText = "未发现有效的 .h / .c 文件";
                 return;
             }
 
-            _loadedFiles.Clear();
-            _loadedFiles.AddRange(hFiles);
-            _loadedCFiles.Clear();
-            _loadedCFiles.AddRange(cFiles);
+            // 追加模式：跳过已加载的重复文件路径（Windows 路径不区分大小写）
+            var existingH = new HashSet<string>(_loadedFiles, StringComparer.OrdinalIgnoreCase);
+            var existingC = new HashSet<string>(_loadedCFiles, StringComparer.OrdinalIgnoreCase);
+            int newHCount = 0, newCCount = 0;
+
+            foreach (var f in hFiles)
+            {
+                if (existingH.Add(f)) { _loadedFiles.Add(f); newHCount++; }
+            }
+            foreach (var f in cFiles)
+            {
+                if (existingC.Add(f)) { _loadedCFiles.Add(f); newCCount++; }
+            }
+
+            if (newHCount == 0 && newCCount == 0)
+            {
+                StatusText = "文件已加载，无需重复添加";
+                return;
+            }
 
             // LoadedFilePath 取第一个文件，用于保存对话框默认目录
-            LoadedFilePath = hFiles[0];
-            LoadedFileName = string.Join(", ", hFiles.Select(Path.GetFileName));
-            int totalLoaded = hFiles.Count + cFiles.Count;
+            if (string.IsNullOrEmpty(LoadedFilePath) && _loadedFiles.Count > 0)
+                LoadedFilePath = _loadedFiles[0];
+            LoadedFileName = string.Join(", ", _loadedFiles.Select(Path.GetFileName));
+            int totalH = _loadedFiles.Count;
+            int totalC = _loadedCFiles.Count;
+            int totalLoaded = totalH + totalC;
             DropHintText = totalLoaded == 1
-                ? (hFiles.Count == 1 ? Path.GetFileName(hFiles[0]) : Path.GetFileName(cFiles[0]))
-                : $"已加载 {hFiles.Count} 个 .h + {cFiles.Count} 个 .c 文件：{LoadedFileName}";
+                ? Path.GetFileName(_loadedFiles.Count > 0 ? _loadedFiles[0] : _loadedCFiles[0])
+                : $"已加载 {totalH} 个 .h + {totalC} 个 .c 文件：{LoadedFileName}";
             HasFile = true;
-            StatusText = $"已加载 {totalLoaded} 个文件  —  点击「解析枚举」开始";
+            string addedMsg = (newHCount + newCCount) == 1 ? "新增 1 个文件" : $"新增 {newHCount + newCCount} 个文件";
+            StatusText = $"{addedMsg}，累计 {totalLoaded} 个文件 — 点击「解析枚举」开始";
             GeneratedCode = string.Empty;
             // 退订旧成员事件再清空（避免内存泄漏）
             foreach (var m in EnumMembers)
@@ -397,7 +421,28 @@ namespace ToolKitHMI.ViewModels
             EnumMembers.Clear();
             HasEnums = false;
 
-            LogInfo($"[HeaderParser] 加载文件：{string.Join("; ", hFiles)}");
+            LogInfo($"[HeaderParser] 加载文件：新增 {newHCount} .h + {newCCount} .c，累计 {totalLoaded} 个");
+        }
+
+        /// <summary>
+        /// 清空已加载文件，重置到初始状态。
+        /// 退订成员事件 + 清空集合 + 重置 UI 状态。
+        /// </summary>
+        private void ExecuteClearFiles()
+        {
+            _loadedFiles.Clear();
+            _loadedCFiles.Clear();
+            LoadedFilePath = string.Empty;
+            LoadedFileName = string.Empty;
+            DropHintText = "将 .h 头文件拖拽到此区域";
+            HasFile = false;
+            HasEnums = false;
+            GeneratedCode = string.Empty;
+            StatusText = "已清空 — 请拖入 .h 头文件";
+            foreach (var m in EnumMembers)
+                m.PropertyChanged -= Member_PropertyChanged;
+            EnumMembers.Clear();
+            LogInfo("[HeaderParser] 清空已加载文件");
         }
 
         // ------------------------------------------------------------------ 私有方法

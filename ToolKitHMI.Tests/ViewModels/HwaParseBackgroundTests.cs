@@ -119,5 +119,73 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.HasEnums.Should().BeFalse();
             vm.IsBusy.Should().BeFalse();
         }
+
+        [Fact]
+        public async Task LoadFiles_SecondDrag_AppendsToExisting_NotReplaces()
+        {
+            // 第二个临时 .h 文件
+            var tempHeader2 = Path.Combine(_tempDir, "hwa_outputs_cfg.h");
+            File.WriteAllText(tempHeader2, "typedef enum { OUT_A } OUTPUTS_ENUM;");
+
+            IReadOnlyList<string>? capturedHeaders = null;
+            _codeGenServiceMock.Setup(s => s.ParseAsync(
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken>(
+                    (h, _, _) => capturedHeaders = h)
+                .ReturnsAsync(new HwaParseResult());
+
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+
+            // 第一次拖拽：加载 file1
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
+            vm.StatusText.Should().Contain("累计 1 个文件", "首次加载 1 个文件");
+
+            // 第二次拖拽：加载 file2（应追加，不替换）
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { tempHeader2 }));
+            vm.StatusText.Should().Contain("累计 2 个文件", "第二次拖拽应追加而非替换");
+
+            // 解析时 Service 应收到 2 个文件
+            Task? parseTask = null;
+            await DispatcherHelper.InvokeAsync(() => { parseTask = InvokeParseAsync(vm); });
+            await parseTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+            capturedHeaders.Should().HaveCount(2, "两次拖拽的文件都应传递给 Service");
+            capturedHeaders.Should().Contain(_tempHeader);
+            capturedHeaders.Should().Contain(tempHeader2);
+        }
+
+        [Fact]
+        public async Task LoadFiles_DuplicatePath_SkipsDuplicate()
+        {
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+
+            // 第一次加载
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
+            vm.StatusText.Should().Contain("累计 1 个文件");
+
+            // 重复加载同一文件
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
+            vm.StatusText.Should().Contain("无需重复添加", "重复文件应被跳过");
+        }
+
+        [Fact]
+        public async Task ClearFilesCommand_ResetsToInitialState()
+        {
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
+            vm.HasFile.Should().BeTrue();
+
+            // 清空
+            await DispatcherHelper.InvokeAsync(() => vm.ClearFilesCommand.Execute());
+            vm.HasFile.Should().BeFalse("清空后 HasFile 应为 false");
+            vm.HasEnums.Should().BeFalse();
+            vm.EnumMembers.Should().BeEmpty();
+            vm.GeneratedCode.Should().BeEmpty();
+            vm.DropHintText.Should().Contain("拖拽");
+            vm.ClearFilesCommand.CanExecute().Should().BeFalse("无文件时清空按钮应禁用");
+        }
     }
 }

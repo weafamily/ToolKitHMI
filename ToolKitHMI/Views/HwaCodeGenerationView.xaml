@@ -18,29 +18,72 @@
             <Setter Property="Padding" Value="0" />
         </Style>
 
-        <!-- 主按钮样式 -->
+        <!-- Material Design 按钮基础样式：等宽 + 海拔阴影 + 悬停白色叠加层 -->
         <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#1976D2" />
+            <Setter Property="Background" Value="#1976D2" />   <!-- Blue 700 -->
             <Setter Property="Foreground" Value="White" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Width" Value="96" />
+            <Setter Property="Height" Value="32" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="UseLayoutRounding" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
+                        <Grid>
+                            <!-- 底层：背景色 + 阴影（Material elevation z-depth 1） -->
+                            <Border x:Name="MainBorder"
+                                    Background="{TemplateBinding Background}" CornerRadius="4">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="4" Opacity="0.15"
+                                                      ShadowDepth="1" Direction="270"
+                                                      Color="Black" />
+                                </Border.Effect>
+                            </Border>
+                            <!-- 悬停/按压高亮层（白色半透明覆盖，模拟 Material 状态色） -->
+                            <Border x:Name="HoverOverlay"
+                                    Background="White" CornerRadius="4"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <!-- 文本内容 -->
                             <ContentPresenter HorizontalAlignment="Center"
                                               VerticalAlignment="Center" />
-                        </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
+                            <!-- Hover: z-depth 2 + 12% 白色高亮 -->
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#1565C0" />
+                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0.12" />
+                                <Setter TargetName="MainBorder" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="8" Opacity="0.25"
+                                                          ShadowDepth="2" Direction="270"
+                                                          Color="Black" />
+                                    </Setter.Value>
+                                </Setter>
                             </Trigger>
+                            <!-- Pressed: z-depth 4 + 20% 白色高亮 -->
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0.20" />
+                                <Setter TargetName="MainBorder" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="12" Opacity="0.30"
+                                                          ShadowDepth="3" Direction="270"
+                                                          Color="Black" />
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                            <!-- Disabled: 灰色背景 + 无阴影 -->
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Background" Value="#BDBDBD" />
+                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0" />
+                                <Setter TargetName="MainBorder" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="0" Opacity="0"
+                                                          ShadowDepth="0" Color="Black" />
+                                    </Setter.Value>
+                                </Setter>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -48,30 +91,19 @@
             </Setter>
         </Style>
 
-        <!-- 生成代码按钮样式（紫色系） -->
+        <!-- 生成代码按钮样式（Indigo 600 — 与主色蓝相邻，同冷色调） -->
         <Style x:Key="GenerateButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#7B1FA2" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#6A1B9A" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#BDBDBD" />
-                </Trigger>
-            </Style.Triggers>
+            <Setter Property="Background" Value="#3949AB" />
         </Style>
 
-        <!-- 成功按钮样式 -->
+        <!-- 保存按钮样式（Teal 600 — 冷色向绿过渡，区分操作类型） -->
         <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#388E3C" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#2E7D32" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#BDBDBD" />
-                </Trigger>
-            </Style.Triggers>
+            <Setter Property="Background" Value="#00897B" />
+        </Style>
+
+        <!-- 中性按钮样式（Blue Grey 600 — 去饱和蓝灰，不刺眼） -->
+        <Style x:Key="NeutralButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#546E7A" />
         </Style>
 
     </UserControl.Resources>
@@ -110,7 +142,13 @@
 
                 <Button Content="保存 .c 文件"
                         Command="{Binding SaveCommand}"
-                        Style="{StaticResource SuccessButton}" />
+                        Style="{StaticResource SuccessButton}"
+                        Margin="0,0,8,0" />
+
+                <Button Content="清空"
+                        Command="{Binding ClearFilesCommand}"
+                        Style="{StaticResource NeutralButton}"
+                        Margin="0,0,8,0" />
             </StackPanel>
 
             <TextBlock Grid.Column="2" Text="{Binding StatusText}"
@@ -148,7 +186,7 @@
                            Foreground="#1565C0"
                            TextAlignment="Center"
                            HorizontalAlignment="Center" />
-                <TextBlock Text="支持拖拽多个 .h 头文件 / .c 源文件  |  或点击此处浏览选择"
+                <TextBlock Text="支持拖拽多个 .h / .c 文件（可分次拖拽追加）|  或点击此处浏览选择"
                            FontSize="11"
                            Foreground="#90A4AE"
                            TextAlignment="Center"
