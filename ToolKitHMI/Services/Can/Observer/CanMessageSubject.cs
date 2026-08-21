@@ -35,6 +35,13 @@ namespace ToolKitHMI.Services.Can.Observer
         private const int DispatchBatchSize = 64;
 
         private readonly ConcurrentDictionary<string, ICanMessageObserver> _observers = new();
+
+        /// <summary>
+        /// 观察者快照（写时复制）：仅在 Attach/Detach/Clear 变更字典时重建；
+        /// 通知路径只读迭代此数组（foreach 数组无枚举器分配），实现每帧零分配。
+        /// </summary>
+        private ICanMessageObserver[] _observerSnapshot = Array.Empty<ICanMessageObserver>();
+
         private readonly ILogService? _log;
         private readonly Channel<DispatchItem> _dispatchChannel;
         private readonly CancellationTokenSource _dispatchCts = new();
@@ -88,26 +95,39 @@ namespace ToolKitHMI.Services.Can.Observer
             if (Volatile.Read(ref _disposed) != 0)
                 throw new ObjectDisposedException(nameof(CanMessageSubject));
             _observers[observer.ObserverId] = observer;
+            RebuildSnapshot();
         }
 
         /// <summary>注销指定观察者。</summary>
         public void Detach(ICanMessageObserver observer)
         {
             if (observer == null) return;
-            _observers.TryRemove(observer.ObserverId, out _);
+            if (_observers.TryRemove(observer.ObserverId, out _))
+                RebuildSnapshot();
         }
 
         /// <summary>根据 ObserverId 注销观察者。</summary>
         public void Detach(string observerId)
         {
             if (string.IsNullOrEmpty(observerId)) return;
-            _observers.TryRemove(observerId, out _);
+            if (_observers.TryRemove(observerId, out _))
+                RebuildSnapshot();
         }
 
         /// <summary>清空所有观察者。</summary>
         public void Clear()
         {
             _observers.Clear();
+            RebuildSnapshot();
+        }
+
+        /// <summary>
+        /// 写时复制：从字典重建观察者快照数组（仅注册/注销/清空时调用）。
+        /// 字典是唯一事实源，重建总是读取当前字典状态，并发变更下最终快照收敛一致。
+        /// </summary>
+        private void RebuildSnapshot()
+        {
+            Volatile.Write(ref _observerSnapshot, _observers.Values.ToArray());
         }
 
         /// <summary>
@@ -116,7 +136,8 @@ namespace ToolKitHMI.Services.Can.Observer
         public void NotifyMessageReceived(object sender, CanMessage message)
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            foreach (var observer in _observers.Values.ToArray())
+            // P1-16：写时复制快照——通知路径只读迭代，零分配（不再每帧 Values.ToArray()）
+            foreach (var observer in Volatile.Read(ref _observerSnapshot))
             {
                 Enqueue(new DispatchItem(sender, observer, IsMessage: true, Message: message, Status: null));
             }
@@ -128,7 +149,8 @@ namespace ToolKitHMI.Services.Can.Observer
         public void NotifyChannelStatus(object sender, ChannelStatusInfo status)
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            foreach (var observer in _observers.Values.ToArray())
+            // P1-16：写时复制快照——通知路径只读迭代，零分配（不再每帧 Values.ToArray()）
+            foreach (var observer in Volatile.Read(ref _observerSnapshot))
             {
                 Enqueue(new DispatchItem(sender, observer, IsMessage: false, Message: null, Status: status));
             }
