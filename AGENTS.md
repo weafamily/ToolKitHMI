@@ -47,6 +47,7 @@
 - 文件名与类名一致：`CanServiceManager.cs` → `CanServiceManager`
 - 嵌套类型使用嵌套文件（如 `CanServiceManager.SendEntry` 结构体放在主文件内）
 - 默认命名空间：`ToolKitHMI.{子目录名}`
+- 🟡 **接口/结果/上下文类型的拆分边界**：`Manager`、接口、值对象、结果类型不得混入同一文件（如 `SecurityAlgorithmManager` 不应与工厂接口同文件、`IsoTpFrame` 不应与解析器/编码器 6 个类型同文件）；仅结构体可随主类嵌套
 
 ---
 
@@ -144,6 +145,7 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
 
 - 所有 UI 属性变更 (`PropertyChanged`) 必须在 UI 线程执行
 - 后台线程更新 UI：`Application.Current.Dispatcher.InvokeAsync(...)`
+- 🟡 跨线程 UI 更新统一走 `UiDispatcher.TryBeginInvoke` / `TryInvoke`，禁止直接 `Application.Current?.Dispatcher.BeginInvoke`（后者对 `Application.Current == null` 不稳健）
 - **禁止** 在 ViewModel 构造函数中启动长耗时后台任务
 - **禁止** 在按钮/命令回调中直接执行同步 IO 操作
 - 批量更新使用 `DispatcherTimer` + `BatchObservableCollection` 减少 UI 渲染压力
@@ -158,6 +160,7 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
   ```
 - `OperationCanceledException` 必须向上传播，不能吞没
 - 异步方法命名以 `Async` 结尾，调用方使用 `await`
+- 🔴 Dispose/同步方法中**禁止** `.GetAwaiter().GetResult()` / `.Result` / `.Wait()` 阻塞异步（UI 线程潜在死锁）；采用 fire-and-forget + 带超时等待或异步释放模式
 
 ### 3.5 具体场景防护清单 🔴
 
@@ -213,6 +216,8 @@ public sealed class MyService : IDisposable
 - 🔴 每个公共方法入口必须调用 `ThrowIfDisposed()`
 - 🔴 Dispose 方法必须幂等（多次调用安全）
 - 🔴 Dispose 中的异常不能向外传播
+- 🔴 持有 `SemaphoreSlim`/`AsyncExecutionGate` 的类，`Destroy`/`Dispose` 必须先取消并等待在途持有者释放，再 Dispose 信号量
+- 🔴 `Release()` 处需容忍 `ObjectDisposedException` / `SemaphoreFullException`，避免 finally 抛异常
 
 ### 4.2 ViewModel 资源清理规则 🔴
 
@@ -268,6 +273,7 @@ public sealed class MyService : IDisposable
 - ✅ UDS 服务异常必须转换为 `UdsServiceResult`（Success=false + 错误信息）
 - ✅ CAN 操作异常返回 `false` + 日志（不抛出）
 - ✅ 硬件初始化异常被捕获后，服务置 `null` 并记录 Error 日志
+- 🔴 Service 层 `catch (Exception)` 处必须调用 `IsFatalException` 分级，致命异常（OOM/SEH/StackOverflow/AccessViolation）重新抛出
 
 ### 5.3 全局异常分级处理 🔴
 
@@ -480,6 +486,46 @@ private void LogDebug(string message) => _log.Debug(message);
 - [ ] **回归测试覆盖**：执行现有测试套件，确保修复未引入新的回归 Bug
 - [ ] **手工验证场景**：覆盖正常流程、异常流程、边界条件三类场景
 - [ ] **Code Review 记录**：在 Pull Request 中附上全链路分析摘要和验证结论
+
+---
+
+## 十一、工程治理与文档一致性规则
+
+### 11.1 文档与实现一致性 🔴
+
+> 探索发现大量"注释/架构文档声明"与"实际行为"脱节，是最突出的系统性问题。
+
+- 🔴 修改行为时必须同步更新对应注释、XML 文档与架构 MD，注释只能描述"当前实际行为"，禁止描述"期望/规划行为"
+- 🔴 架构文档中的设计模式、流程阶段、DI 生命周期需与代码逐一核对；删除或废弃的功能必须同步删除文档描述
+- 典型反例：
+  - `CanMessageSubject` 注释声称"写时复制零分配"，实为 `Values.ToArray()` 每帧分配
+  - `CanServiceManager.SendAsync` 注释"入队即返回"，实现却 `await` 硬件发送结果
+  - `UDS_PROTOCOL_STACK_ARCHITECTURE.md` 声称 12 种设计模式，实际建造者/装饰器/命令三模式未落地
+
+### 11.2 死代码治理 🟡
+
+- 🟡 未使用/未被调用的成员必须删除；确需预留的必须标注 `// TODO 预留` 并说明接入计划
+- 🟡 禁止"声明了设计模式但从未接入"的代码以完整实现形式存在，避免误导维护者与测试覆盖假象
+- 已知死代码：`IsoTpFrameBuilder`、`UdsDecorators`、`Command/UdsRequestCommand + UdsCommandHistory`、`ITransmissionStrategy.ValidateConfig`、`FormatHexMultiLine`、`EcuFirstFrame`、`BytesEqual`、`BatchObservableCollection._lock`
+
+### 11.3 异步生命周期守卫 🔴
+
+> `KeepAlive=false` 页面存在 zombie continuation 写已销毁 ViewModel 的缺陷。
+
+- 🔴 所有 `KeepAlive=false` 页面中跨越 `await` 的异步方法，续体在写 VM 状态或订阅事件前，必须用 `ActivationScope.IsCurrent` 或 `CTS + ReferenceEquals 代际` 校验
+- 🔴 异步解析/生成必须传递 `CancellationToken`，`OnNavigatedFrom`/`Destroy` 取消令牌
+- 已知缺陷：`HwaCodeGenerationViewModel.ExecuteParseAsync` 无 `ActivationScope`/`CancellationToken`；`HwaJsonGenerationViewModel` 解析/生成无代际守卫
+
+### 11.4 安全算法测试向量隔离 🔴
+
+- 🔴 加密/安全算法实现的测试向量必须隔离到测试项目，生产路径禁止硬编码"已知种子 → 密钥"短路逻辑
+- 已知问题：`B70KSVDCSecurityAlgorithm` 生产路径内置 `KnownSeed`/`KnownKey` 硬编码短路
+
+### 11.5 重复代码治理 🟡
+
+- 🟡 相同业务逻辑出现 2 处以上必须抽取到 `Common/` 共享工具；抽取前确认语义差异（如 OR vs XOR）需保留
+- 🟡 路径校验逻辑必须统一（含长路径 `\\?\` 前缀行为），禁止同一类文件在不同服务中可处理路径长度不一致
+- 已知重复：`ExtractGroupName`、`NormalizeColumnName`、路径校验、Output 缓冲字节数计算、位打包循环、Kvaser/Tosun 波特率列表、AES-CMAC 实现
 
 ---
 
