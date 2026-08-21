@@ -106,14 +106,5 @@ namespace ToolKitHMI.Services.Uds.Security
             }
             return result;
         }
-
-        private static bool BytesEqual(byte[] a, byte[] b)
-        {
-            if (a.Length != b.Length) return false;
-            int diff = 0;
-            for (int i = 0; i < a.Length; i++)
-                diff |= a[i] ^ b[i];
-            return diff == 0;
-        }
     }
 }

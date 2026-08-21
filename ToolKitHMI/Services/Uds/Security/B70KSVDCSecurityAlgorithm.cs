@@ -48,24 +48,9 @@ namespace ToolKitHMI.Services.Uds.Security
         };
 
         // ============================================================
-        // 标准数据流验证向量
+        // 标准数据流验证向量已隔离到测试项目
+        // （ToolKitHMI.Tests/Services/SecurityAlgorithmTests.cs，规则 11.4）
         // ============================================================
-
-        private static readonly byte[] KnownSeed =
-        {
-            0x3A, 0x49, 0xFE, 0x09, 0x74, 0x01, 0x7A, 0x31,
-            0x03, 0xBE, 0xBA, 0x1D, 0xCE, 0x38, 0x33, 0x34
-        };
-
-        private static readonly byte[] KnownKey =
-        {
-            // Df (16字节)
-            0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
-            0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F,
-            // Key (16字节)
-            0xD9, 0x0E, 0x6E, 0x84, 0xF2, 0x56, 0x1F, 0x67,
-            0x8C, 0xCD, 0xE2, 0x4C, 0xA2, 0xCB, 0xC2, 0x92
-        };
 
         /// <summary>
         /// 根据种子计算密钥（实现 ISecurityAlgorithm 接口）。
@@ -78,12 +63,6 @@ namespace ToolKitHMI.Services.Uds.Security
         {
             if (seed == null || seed.Length == 0)
                 throw new ArgumentException("种子不能为空", nameof(seed));
-
-            // ------------------------------------------------------------
-            // 标准数据流验证：已知种子直接返回已知密钥（用于流程验证）
-            // ------------------------------------------------------------
-            if (BytesEqual(seed, KnownSeed))
-                return KnownKey;
 
             // ------------------------------------------------------------
             // 实际算法计算：seedToKey_LV1
@@ -209,16 +188,6 @@ namespace ToolKitHMI.Services.Uds.Security
                     result[i] |= 0x01;
             }
             return result;
-        }
-
-        /// <summary>常量时间字节比较</summary>
-        private static bool BytesEqual(byte[] a, byte[] b)
-        {
-            if (a.Length != b.Length) return false;
-            int diff = 0;
-            for (int i = 0; i < a.Length; i++)
-                diff |= a[i] ^ b[i];
-            return diff == 0;
         }
     }
 }

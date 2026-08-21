@@ -37,8 +37,8 @@ namespace ToolKitHMI.Tests.Services
             }
 
             /// <summary>
-            /// 标准数据流验证:已知种子应返回已知密钥。
-            /// 验证向量来自 ECU 端 CAN 抓包(代码注释)。
+            /// 标准数据流验证:已知种子经真实 AES-CMAC-PRF-128 算法计算应得到抓包密钥。
+            /// 验证向量来自 ECU 端 CAN 抓包(规则 11.4:测试向量隔离到测试项目,生产路径无短路)。
             /// </summary>
             [Fact]
             public void CalculateKey_KnownSeed_ReturnsKnownKey()

@@ -506,7 +506,7 @@ private void LogDebug(string message) => _log.Debug(message);
 
 - 🟡 未使用/未被调用的成员必须删除；确需预留的必须标注 `// TODO 预留` 并说明接入计划
 - 🟡 禁止"声明了设计模式但从未接入"的代码以完整实现形式存在，避免误导维护者与测试覆盖假象
-- 已知死代码：`BytesEqual`（其余项已于治理中删除）
+- 已知死代码：无（`BytesEqual` 已于 2026-08 治理中删除）
 
 ### 11.3 异步生命周期守卫 🔴
 
@@ -519,7 +519,7 @@ private void LogDebug(string message) => _log.Debug(message);
 ### 11.4 安全算法测试向量隔离 🔴
 
 - 🔴 加密/安全算法实现的测试向量必须隔离到测试项目，生产路径禁止硬编码"已知种子 → 密钥"短路逻辑
-- 已知问题：`B70KSVDCSecurityAlgorithm` 生产路径内置 `KnownSeed`/`KnownKey` 硬编码短路
+- 已知问题：无（`B70KSVDCSecurityAlgorithm` 的 `KnownSeed`/`KnownKey` 短路已于 2026-08 移除，抓包向量由测试经真实算法验证）
 
 ### 11.5 重复代码治理 🟡
 
