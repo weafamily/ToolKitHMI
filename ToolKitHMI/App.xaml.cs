@@ -381,6 +381,8 @@ namespace ToolKitHMI
             // HwaCodeGeneration 解析器（Parser 层）
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();
             containerRegistry.RegisterSingleton<IDoutConfigParser, DoutConfigParser>();
+            // HWA IO 代码生成服务（编排 Parser + Generator，业务逻辑门面）
+            containerRegistry.RegisterSingleton<IHwaCodeGenService, HwaCodeGenService>();
             // IO 源文件解析器（SettingsView：hwa_Io_test.c → input/output/analog.json）
             containerRegistry.RegisterSingleton<IIoSourceParser, IoSourceParser>();
 

@@ -15,8 +15,7 @@ namespace ToolKitHMI.Tests.ViewModels
     public class HwaCommandGuardTests
     {
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
-        private readonly Mock<IHeaderParser> _headerParserMock = new(MockBehavior.Loose);
-        private readonly Mock<IDoutConfigParser> _doutConfigParserMock = new(MockBehavior.Loose);
+        private readonly Mock<IHwaCodeGenService> _codeGenServiceMock = new(MockBehavior.Loose);
         private readonly Mock<IIoSourceParser> _ioSourceParserMock = new(MockBehavior.Loose);
 
         // ═══════════════════════════════════════════════════════════
@@ -24,11 +23,11 @@ namespace ToolKitHMI.Tests.ViewModels
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public void CodeGeneration_Constructor_NullHeaderParser_Throws()
+        public void CodeGeneration_Constructor_NullCodeGenService_Throws()
         {
             var act = () => new HwaCodeGenerationViewModel(
-                _logMock.Object, null!, _doutConfigParserMock.Object);
-            act.Should().Throw<ArgumentNullException>().WithParameterName("headerParser");
+                _logMock.Object, null!);
+            act.Should().Throw<ArgumentNullException>().WithParameterName("codeGenService");
         }
 
         [Fact]
@@ -42,7 +41,7 @@ namespace ToolKitHMI.Tests.ViewModels
         public void CodeGeneration_BrowseFile_DisabledWhileBusy_EnabledWhenIdle()
         {
             var vm = new HwaCodeGenerationViewModel(
-                _logMock.Object, _headerParserMock.Object, _doutConfigParserMock.Object);
+                _logMock.Object, _codeGenServiceMock.Object);
 
             // 空闲：可浏览换文件
             vm.IsBusy = false;
@@ -86,7 +85,7 @@ namespace ToolKitHMI.Tests.ViewModels
         {
             // M-14 既有守卫回归：拖拽在解析中保持禁用
             var vm = new HwaCodeGenerationViewModel(
-                _logMock.Object, _headerParserMock.Object, _doutConfigParserMock.Object);
+                _logMock.Object, _codeGenServiceMock.Object);
 
             vm.IsBusy = true;
             vm.DropFilesCommand.CanExecute(Array.Empty<string>()).Should().BeFalse("解析中不得拖拽换文件");

@@ -3,7 +3,7 @@ using System.Linq;
 using System.Text;
 using ToolKitHMI.Models;
 
-namespace ToolKitHMI.Globals
+namespace ToolKitHMI.Services.HwaIoGen
 {
     /// <summary>
     /// 代码生成共享静态工具方法 — 供各 IFunctionGenerator 实现和 ViewModel 预览共用。
@@ -11,10 +11,10 @@ namespace ToolKitHMI.Globals
     public static class CodeGenHelpers
     {
         /// <summary>
-        /// Monitor 函数 → CAN ID 基址映射。
+        /// Monitor 函数 → CAN ID 基址映射（不可变，防止外部修改）。
         /// InputMonitor=0x5FF，OutputMonitor=0x6FF，AdcMonitor=0x7FF。
         /// </summary>
-        public static readonly Dictionary<string, int> CanIdMap = new()
+        private static readonly IReadOnlyDictionary<string, int> s_canIdMap = new Dictionary<string, int>
         {
             { "InputMonitor", 0x5FF },
             { "OutputMonitor", 0x6FF },
@@ -29,7 +29,7 @@ namespace ToolKitHMI.Globals
         /// </summary>
         public static int GetMonitorCanId(string funcName, int frameIndex)
         {
-            int baseId = CanIdMap.TryGetValue(funcName, out var id) ? id : 0x5FF;
+            int baseId = s_canIdMap.TryGetValue(funcName, out var id) ? id : 0x5FF;
             int result = baseId - frameIndex;
             return result < 0 ? 0 : result;
         }

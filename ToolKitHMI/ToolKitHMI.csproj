@@ -12,9 +12,9 @@
     <AssemblyCompany>ToolKit Development Team</AssemblyCompany>
     <AssemblyProduct>ToolKitHMI</AssemblyProduct>
     <AssemblyCopyright>Copyright ? 2026 ToolKitHMI. All rights reserved.</AssemblyCopyright>
-    <Version>1.0.0</Version>
-    <FileVersion>1.0.0</FileVersion>
-    <AssemblyVersion>1.0.0</AssemblyVersion>
+    <Version>1.0.3</Version>
+    <FileVersion>1.0.3</FileVersion>
+    <AssemblyVersion>1.0.3</AssemblyVersion>
     <ApplicationIcon>Assets\car.ico</ApplicationIcon>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
@@ -80,7 +80,6 @@
     <Folder Include="Librarys\" />
     <Folder Include="Files\" />
   </ItemGroup>
-
   <!-- 运行时默认编码配置：让 System.Text.Encoding.Default 返回 UTF-8
        在中文 Windows 上默认为 GBK，统一为 UTF-8 避免未显式指定编码的文件 IO 出现乱码。
        .NET 8+ 支持的 runtimeconfig.json 静态开关。 -->

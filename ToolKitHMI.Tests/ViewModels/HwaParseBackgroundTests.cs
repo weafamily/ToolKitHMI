@@ -16,16 +16,16 @@ using Xunit;
 namespace ToolKitHMI.Tests.ViewModels
 {
     /// <summary>
-    /// HWA 代码页解析后台化测试（P1-18）。
-    /// 验证：文件预读/解析在后台线程执行（不再卡死 UI）；
-    /// 主解析复用预读缓存（同一文件不二次读取——通过 parser 调用线程 + 文件读取次数间接验证）。
+    /// HWA 代码页解析委托测试（P1-18 重构后）。
+    /// 验证：ViewModel 正确委托 IHwaCodeGenService.ParseAsync 解析文件，
+    /// 并将返回的 HwaParseResult.Members 填充到 ObservableCollection；
+    /// HasEnums/状态文本随结果正确更新。
     /// </summary>
     [Collection("WpfDispatcher")]
     public class HwaParseBackgroundTests : IDisposable
     {
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
-        private readonly Mock<IHeaderParser> _headerParserMock = new(MockBehavior.Loose);
-        private readonly Mock<IDoutConfigParser> _doutConfigParserMock = new(MockBehavior.Loose);
+        private readonly Mock<IHwaCodeGenService> _codeGenServiceMock = new(MockBehavior.Loose);
         private readonly string _tempDir;
         private readonly string _tempHeader;
 
@@ -50,45 +50,74 @@ namespace ToolKitHMI.Tests.ViewModels
         }
 
         [Fact]
-        public async Task ExecuteParseAsync_FileReadingAndParsingOnBackgroundThread_FillsMembers()
+        public async Task ExecuteParseAsync_DelegatesToService_AndFillsMembers()
         {
-            int uiThreadId = DispatcherHelper.Dispatcher.Thread.ManagedThreadId;
-            int? parseThreadId = null;
-            int? doutThreadId = null;
+            var expectedMembers = new List<EnumMemberModel>
+            {
+                new() { MemberName = "MEM_A", GlobalIndex = 0, Category = MemberCategory.Input },
+                new() { MemberName = "MEM_B", GlobalIndex = 1, Category = MemberCategory.Input }
+            };
 
-            var vm = new HwaCodeGenerationViewModel(
-                _logMock.Object, _headerParserMock.Object, _doutConfigParserMock.Object);
-            // LoadFiles 是 public API（IEnumerable<string>）
+            IReadOnlyList<string>? capturedHeaderFiles = null;
+            IReadOnlyList<string>? capturedCFiles = null;
+
+            _codeGenServiceMock.Setup(s => s.ParseAsync(
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken>(
+                    (h, c, _) => { capturedHeaderFiles = h; capturedCFiles = c; })
+                .ReturnsAsync(new HwaParseResult
+                {
+                    Members = expectedMembers,
+                    DoutConfigByName = new Dictionary<string, DoutConfigModel>(),
+                    ParsedFileCount = 1,
+                    Errors = new List<string>(),
+                });
+
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
 
-            _headerParserMock.Setup(p => p.InferTargetsAndCategories(It.IsAny<string>()))
-                .Returns(new List<(string, MemberCategory)> { ("INPUTS_ENUM", MemberCategory.Input) });
-            _headerParserMock.Setup(p => p.ParseEnums(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<MemberCategory>(), It.IsAny<int>()))
-                .Returns((string _, string _, MemberCategory _, int startIndex) =>
-                {
-                    parseThreadId = Thread.CurrentThread.ManagedThreadId;
-                    return new List<EnumMemberModel>
-                    {
-                        new() { MemberName = "MEM_A", GlobalIndex = startIndex, Category = MemberCategory.Input },
-                        new() { MemberName = "MEM_B", GlobalIndex = startIndex + 1, Category = MemberCategory.Input }
-                    };
-                });
-            _doutConfigParserMock.Setup(p => p.Parse(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>()))
-                .Returns((string _, IReadOnlyList<string>? _) =>
-                {
-                    doutThreadId = Thread.CurrentThread.ManagedThreadId;
-                    return new List<DoutConfigModel>();
-                });
-
-            // 在 UI 线程启动解析（await 续体回 UI 线程填充 EnumMembers）
+            // 在 UI 线程启动解析
             Task? parseTask = null;
             await DispatcherHelper.InvokeAsync(() => { parseTask = InvokeParseAsync(vm); });
             await parseTask!.WaitAsync(TimeSpan.FromSeconds(10));
 
-            parseThreadId.Should().NotBe(uiThreadId, "枚举解析必须在后台线程执行（P1-18：文件 I/O + 正则不卡 UI）");
-            doutThreadId.Should().NotBe(uiThreadId, "OUTPUTS_TABLE 解析必须在后台线程执行");
+            // 验证：VM 将文件路径正确传递给服务
+            capturedHeaderFiles.Should().ContainSingle().Which.Should().Be(_tempHeader);
+            capturedCFiles.Should().BeEmpty("未加载 .c 文件");
+
+            // 验证：结果成员填充到 ObservableCollection
             vm.EnumMembers.Should().HaveCount(2);
             vm.HasEnums.Should().BeTrue();
+            vm.IsBusy.Should().BeFalse("解析完成后 IsBusy 应回到 false");
+        }
+
+        [Fact]
+        public async Task ExecuteParseAsync_EmptyResult_SetsStatusAndNoEnums()
+        {
+            _codeGenServiceMock.Setup(s => s.ParseAsync(
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new HwaParseResult
+                {
+                    Members = new List<EnumMemberModel>(),
+                    DoutConfigByName = new Dictionary<string, DoutConfigModel>(),
+                    ParsedFileCount = 0,
+                    Errors = new List<string>(),
+                });
+
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
+
+            Task? parseTask = null;
+            await DispatcherHelper.InvokeAsync(() => { parseTask = InvokeParseAsync(vm); });
+            await parseTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+            vm.EnumMembers.Should().BeEmpty();
+            vm.HasEnums.Should().BeFalse();
+            vm.IsBusy.Should().BeFalse();
         }
     }
 }

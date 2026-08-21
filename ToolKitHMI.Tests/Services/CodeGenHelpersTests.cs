@@ -1,5 +1,5 @@
 using FluentAssertions;
-using ToolKitHMI.Globals;
+using ToolKitHMI.Services.HwaIoGen;
 using Xunit;
 
 namespace ToolKitHMI.Tests.Services

@@ -40,19 +40,17 @@ namespace ToolKitHMI.Services.HwaIoGen
             RegexOptions.Compiled);
 
         /// <inheritdoc/>
-        public List<DoutConfigModel> Parse(string source, IReadOnlyList<string>? headerSources = null)
+        public List<DoutConfigModel> ParseFromCSource(string cSource)
         {
-            // 先尝试硬编码格式（c_s_DOUT_CONFIG 数组中直接列出条目）
-            var result = ParseHardcoded(source);
-            if (result.Count > 0) return result;
+            if (string.IsNullOrEmpty(cSource)) return new List<DoutConfigModel>();
+            return ParseHardcoded(cSource);
+        }
 
-            // 检测 OUTPUTS_TABLE 宏格式：c_s_DOUT_CONFIG[...] = { OUTPUTS_TABLE };
-            if (source.Contains("OUTPUTS_TABLE") && headerSources != null)
-            {
-                result = ParseOutputsTable(headerSources);
-            }
-
-            return result;
+        /// <inheritdoc/>
+        public List<DoutConfigModel> ParseFromHeaders(IReadOnlyList<string> headerSources)
+        {
+            if (headerSources is null || headerSources.Count == 0) return new List<DoutConfigModel>();
+            return ParseOutputsTable(headerSources);
         }
 
         /// <summary>
