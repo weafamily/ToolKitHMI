@@ -367,24 +367,19 @@ namespace ToolKitHMI.Services.Uds.Core
                 return result;
             }
 
-            // ECU 非标准 FF (prefix=0x30/0x00/0x11): 隐式 CTS，不发送 FC
-            bool isEcuFf = ff.Kind == IsoTpFrameKind.EcuFirstFrame;
             // PCI=0x11 的非标准 FF: CF 数据从 byte1 开始（标准格式）
             int cfDataOffset = 1;
 
             // ★ 先预注册 CF 接收器，再发送 FC，消除竞态窗口
             Task<byte[]> nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
 
-            if (!isEcuFf)
-            {
-                Transition(IsoTpState.RecvFF_SendFC);
-                // BlockSize 与 STmin 均使用配置值（BlockSize 默认 0=不限制，STmin 默认 10ms），
-                // 与标准数据流一致，避免 ECU 以最快速度连续回传 CF 帧
-                var (fcFrame, fcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
-                    FlowStatus.ContinueToSend, (byte)ConfigBlockSize, (byte)ConfigSTminMs, FdFrame);
-                await _adapter.SendAsync(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
-                LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
-            }
+            Transition(IsoTpState.RecvFF_SendFC);
+            // BlockSize 与 STmin 均使用配置值（BlockSize 默认 0=不限制，STmin 默认 10ms），
+            // 与标准数据流一致，避免 ECU 以最快速度连续回传 CF 帧
+            var (fcFrame, fcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
+                FlowStatus.ContinueToSend, (byte)ConfigBlockSize, (byte)ConfigSTminMs, FdFrame);
+            await _adapter.SendAsync(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
+            LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
 
             // ── 接收 CF ──
             Transition(IsoTpState.RecvCF);

@@ -24,11 +24,6 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>发送结果</returns>
         Task<TransmitResult> TransmitAsync(int channel, CanMessage message, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// 验证当前配置能否支持该策略。
-        /// </summary>
-        bool ValidateConfig(CanChannelConfig config);
     }
 
     /// <summary>发送结果</summary>
