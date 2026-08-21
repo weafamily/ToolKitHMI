@@ -19,8 +19,6 @@ namespace ToolKitHMI.Services.Uds.Core
         CanFdSingleFrame,
         /// <summary>标准首帧 (PCI高4位=0x1)</summary>
         FirstFrame,
-        /// <summary>ECU 非标准首帧 (prefix 0x30/0x00, [prefix, lenHi, lenLo, data...])</summary>
-        EcuFirstFrame,
         /// <summary>连续帧 (PCI高4位=0x2)</summary>
         ConsecutiveFrame,
         /// <summary>流控帧 (PCI高4位=0x3)</summary>
@@ -82,8 +80,7 @@ namespace ToolKitHMI.Services.Uds.Core
             or IsoTpFrameKind.CanFdSingleFrameEscape
             or IsoTpFrameKind.CanFdSingleFrame;
 
-        public bool IsFirstFrame => Kind is IsoTpFrameKind.FirstFrame
-            or IsoTpFrameKind.EcuFirstFrame;
+        public bool IsFirstFrame => Kind is IsoTpFrameKind.FirstFrame;
 
         public bool IsMultiFrameData => IsFirstFrame || Kind == IsoTpFrameKind.ConsecutiveFrame;
     }
@@ -337,7 +334,6 @@ public class IsoTpFrameLog
         IsoTpFrameKind.CanFdSingleFrameEscape => "SF",
         IsoTpFrameKind.CanFdSingleFrame => "SF",
         IsoTpFrameKind.FirstFrame => "FF",
-        IsoTpFrameKind.EcuFirstFrame => "FF",
         IsoTpFrameKind.ConsecutiveFrame => "CF",
         IsoTpFrameKind.FlowControl => "FC",
         _ => "Unknown"

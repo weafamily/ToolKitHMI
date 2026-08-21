@@ -7,7 +7,6 @@ using ToolKitHMI.Models.Uds;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Uds;
 using ToolKitHMI.Services.Uds.Adapter;
-using ToolKitHMI.Services.Uds.Command;
 using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Factory;
 using ToolKitHMI.Services.Uds.Interfaces;
@@ -18,12 +17,11 @@ using ToolKitHMI.Services.Uds.Services;
 namespace ToolKitHMI.Services.Uds.Core
 {
     /// <summary>
-    /// <b>UDS 协议栈完整实现 — 集成 12 种设计模式</b>
-    /// 
+    /// <b>UDS 协议栈完整实现</b>
+    ///
     /// 架构层次（自顶向下）:
     /// ┌─────────────────────────────────────────────────────────┐
-    /// │  ViewModel (LinToolViewModel)                          │
-    /// │  ├── IUdsCommand / IUdsCommandHistory (命令模式)        │
+    /// │  ViewModel (UdsToolViewModel) — IUdsProtocolStack 调用方 │
     /// └──────────────────────────────┬──────────────────────────┘
     ///                                ↓
     /// ┌─────────────────────────────────────────────────────────┐
@@ -52,7 +50,6 @@ namespace ToolKitHMI.Services.Uds.Core
         private readonly UdsSessionStateMachine _sessionState;
         private readonly IUdsServiceFactory _serviceFactory;
         private readonly UdsRequestPipeline _pipeline;
-        private readonly IUdsCommandHistory _commandHistory;
         private readonly SecurityAlgorithmManager _securityManager;
 
         // P1-13 修复：TesterPresent 循环生命周期由 PeriodicLoopRunner（P0-2 组件）封装——
@@ -124,7 +121,6 @@ namespace ToolKitHMI.Services.Uds.Core
             ICanControllerAdapter canAdapter,
             ILogService? log = null,
             IUdsServiceFactory? serviceFactory = null,
-            IUdsCommandHistory? commandHistory = null,
             SecurityAlgorithmManager? securityManager = null)
         {
             _canAdapter = canAdapter ?? throw new ArgumentNullException(nameof(canAdapter));
@@ -133,7 +129,6 @@ namespace ToolKitHMI.Services.Uds.Core
             _sessionState = new UdsSessionStateMachine();
             _serviceFactory = serviceFactory ?? new UdsServiceFactory();
             _pipeline = new UdsRequestPipeline();
-            _commandHistory = commandHistory ?? new UdsCommandHistory();
             _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory(_log));
 
             _onStateChanged = (_, _, _) => OnSessionStateChanged();
@@ -1100,24 +1095,6 @@ namespace ToolKitHMI.Services.Uds.Core
             }
 
             return UdsMessageFormatter.FormatIsoTpFrames(data, 0xCC, true, true);
-        }
-
-        /// <summary>
-        /// 将 hex 字符串按每行 bytesPerLine 个字节换行。
-        /// 例如 "02 3E 00 00 00 00 00 00 03 7F 22" → "02 3E 00 00 00 00 00 00\n03 7F 22"
-        /// </summary>
-        private static string FormatHexMultiLine(string hex, int bytesPerLine = 8)
-        {
-            if (string.IsNullOrEmpty(hex)) return string.Empty;
-            var parts = hex.Split(' ');
-            var sb = new System.Text.StringBuilder(hex.Length + 16);
-            for (int i = 0; i < parts.Length; i++)
-            {
-                if (i > 0)
-                    sb.Append(i % bytesPerLine == 0 ? Environment.NewLine : ' ');
-                sb.Append(parts[i]);
-            }
-            return sb.ToString();
         }
 
         private void OnStackError(string message, Exception? ex = null)

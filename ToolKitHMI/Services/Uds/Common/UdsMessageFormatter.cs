@@ -179,7 +179,7 @@ namespace ToolKitHMI.Services.Uds.Common
         ///   - 单帧（ClassicSingleFrame / CanFdSingleFrameEscape / CanFdSingleFrame）:
         ///     以 PCI 声明长度为下限，向后延伸到最后一个非零字节，
         ///     保留 ECU 在物理填充区写入的非零数据（如 FE 01），同时不误删声明长度内的有效 0x00。
-        ///   - FirstFrame / EcuFirstFrame / ConsecutiveFrame / FlowControl: 返回物理帧长度
+        ///   - FirstFrame / ConsecutiveFrame / FlowControl: 返回物理帧长度
         /// </para>
         /// </summary>
         /// <param name="kind">ISO-TP 帧类型</param>
@@ -219,7 +219,6 @@ namespace ToolKitHMI.Services.Uds.Common
                 }
 
                 case IsoTpFrameKind.FirstFrame:
-                case IsoTpFrameKind.EcuFirstFrame:
                 {
                     if (rawData.Length >= 7 && (pci & 0x0F) == 0x00 && rawData[1] == 0x00)
                         return rawData.Length;

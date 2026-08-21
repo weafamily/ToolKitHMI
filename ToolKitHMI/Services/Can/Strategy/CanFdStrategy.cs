@@ -30,13 +30,5 @@ namespace ToolKitHMI.Services.Can.Strategy
 
             return _transmitter.TransmitAsync(channel, message, ct);
         }
-
-        public bool ValidateConfig(CanChannelConfig config)
-        {
-            if (config == null) return false;
-            if (!config.IsCanFdEnabled) return false;
-            if (config.FdBaudrate <= 0) return false;
-            return true;
-        }
     }
 }

@@ -19,7 +19,6 @@ namespace ToolKitHMI.Globals
     {
         // M-13 修复：使用计数器替代 bool，支持嵌套批量操作
         private int _suppressCount;
-        private readonly object _lock = new();
 
         private Dispatcher? _dispatcher;
 

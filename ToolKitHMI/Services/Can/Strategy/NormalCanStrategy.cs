@@ -30,13 +30,5 @@ namespace ToolKitHMI.Services.Can.Strategy
 
             return _transmitter.TransmitAsync(channel, message, ct);
         }
-
-        public bool ValidateConfig(CanChannelConfig config)
-        {
-            if (config == null) return false;
-            if (config.Baudrate <= 0) return false;
-            if (config.Baudrate > 1_000_000) return false; // std CAN max 1Mbps
-            return true;
-        }
     }
 }

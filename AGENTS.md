@@ -506,7 +506,7 @@ private void LogDebug(string message) => _log.Debug(message);
 
 - 🟡 未使用/未被调用的成员必须删除；确需预留的必须标注 `// TODO 预留` 并说明接入计划
 - 🟡 禁止"声明了设计模式但从未接入"的代码以完整实现形式存在，避免误导维护者与测试覆盖假象
-- 已知死代码：`IsoTpFrameBuilder`、`UdsDecorators`、`Command/UdsRequestCommand + UdsCommandHistory`、`ITransmissionStrategy.ValidateConfig`、`FormatHexMultiLine`、`EcuFirstFrame`、`BytesEqual`、`BatchObservableCollection._lock`
+- 已知死代码：`BytesEqual`（其余项已于治理中删除）
 
 ### 11.3 异步生命周期守卫 🔴
 
