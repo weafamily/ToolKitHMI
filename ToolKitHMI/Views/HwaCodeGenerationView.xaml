@@ -33,22 +33,25 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <!-- 底层：背景色 + 阴影（Material elevation z-depth 1） -->
+                            <!-- 底层：背景色（静止态无阴影——避免持续 DropShadowEffect
+                                 在同行 Sibling 文本变化时被 WPF 合成器重新渲染导致闪烁） -->
                             <Border x:Name="MainBorder"
-                                    Background="{TemplateBinding Background}" CornerRadius="4">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="4" Opacity="0.15"
-                                                      ShadowDepth="1" Direction="270"
-                                                      Color="Black" />
-                                </Border.Effect>
-                            </Border>
+                                    Background="{TemplateBinding Background}" CornerRadius="4" />
                             <!-- 悬停/按压高亮层（白色半透明覆盖，模拟 Material 状态色） -->
                             <Border x:Name="HoverOverlay"
                                     Background="White" CornerRadius="4"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
+                            <!-- 禁用态降饱和层：在原色背景上叠 45% 不透明白色，
+                                 保留原色相（蓝/靛/青绿/蓝灰仍可区分），
+                                 避免 4 色→同灰(#BDBDBD) 同步瞬切造成"一排齐闪"观感 -->
+                            <Border x:Name="DisabledOverlay"
+                                    Background="White" CornerRadius="4"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
                             <!-- 文本内容 -->
-                            <ContentPresenter HorizontalAlignment="Center"
+                            <ContentPresenter x:Name="ButtonContent"
+                                              HorizontalAlignment="Center"
                                               VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
@@ -74,16 +77,13 @@
                                     </Setter.Value>
                                 </Setter>
                             </Trigger>
-                            <!-- Disabled: 灰色背景 + 无阴影 -->
+                            <!-- Disabled: 保留原色背景 + 45% 不透明白色降饱和 + 文字褪色
+                                 → 避免原蓝/靛/青绿/蓝灰 4 色同步变为灰色造成"一排齐闪" -->
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Background" Value="#BDBDBD" />
                                 <Setter TargetName="HoverOverlay" Property="Opacity" Value="0" />
-                                <Setter TargetName="MainBorder" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect BlurRadius="0" Opacity="0"
-                                                          ShadowDepth="0" Color="Black" />
-                                    </Setter.Value>
-                                </Setter>
+                                <Setter TargetName="DisabledOverlay" Property="Opacity" Value="0.45" />
+                                <Setter TargetName="ButtonContent" Property="Opacity" Value="0.70" />
+                                <Setter TargetName="MainBorder" Property="Effect" Value="{x:Null}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

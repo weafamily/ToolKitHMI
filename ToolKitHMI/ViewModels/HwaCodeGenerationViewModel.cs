@@ -10,7 +10,9 @@ using System.Linq;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Data;
+using System.Windows.Threading;
 using ToolKitHMI.Globals;
 using ToolKitHMI.Models;
 using ToolKitHMI.Services;
@@ -58,6 +60,14 @@ namespace ToolKitHMI.ViewModels
         /// <summary>总线策略实例：与 _isCanFd 同步切换，传递给 IHwaCodeGenService</summary>
         private IBusStrategy _bus = new CanStrategy();
         private bool _isBusy;   // 解析/生成进行中，用于禁用命令按钮
+        /// <summary>
+        /// 忙状态设置代际号——用于与 Background 优先级延迟调度协作。
+        /// 每次 ExecuteParseAsync 开始时递增（偶数=待设置），finally 结束时再递增（奇数=已结束）。
+        /// 延迟调度的 IsBusy=true 回调捕获代际号，执行前比对：
+        /// 若代际号不再匹配（例如 finally 已递增号、或被新解析取代），
+        /// 则跳过 IsBusy=true，避免覆盖掉已结算的 false 状态。
+        /// </summary>
+        private int _busySetVersion;
 
         // ──────────── 缓存的类别计数（避免每次属性访问都 LINQ 遍历） ────────────
         private int _inputSelectedCount, _outputSelectedCount, _adcSelectedCount;
@@ -488,8 +498,22 @@ namespace ToolKitHMI.ViewModels
             var ct = _parseCts.Token;
             var session = _activationScope.Enter();
 
-            IsBusy = true;
-            StatusText = "解析中…";
+            // 延迟到 DispatcherPriority.Background 设置忙状态：
+            // 让出当前输入帧完成按钮 IsPressed→弹起 的视觉过渡，
+            // 避免 IsBusy=true 触发 4 个命令同步禁用 + StatusText 重渲染
+            // 与按钮按下态瞬切堆在同一帧，造成"一排齐闪"观感。
+            //（Background 优先级在 Input 之后、Render 之前执行）
+            //
+            // 代际号保护：延迟回调执行前检查 _busySetVersion 是否仍匹配——
+            // 若解析极快完成（如 Mock ReturnsAsync），finally 已递增版本号并设 IsBusy=false，
+            // 此处检测到版本不匹配即跳过，避免延迟回调覆盖已结算的 false 状态。
+            var expectedVersion = Interlocked.Increment(ref _busySetVersion);
+            UiDispatcher.TryBeginInvoke(() =>
+            {
+                if (Volatile.Read(ref _busySetVersion) != expectedVersion) return;
+                IsBusy = true;
+                StatusText = "解析中…";
+            }, DispatcherPriority.Background);
 
             try
             {
@@ -547,6 +571,9 @@ namespace ToolKitHMI.ViewModels
             }
             finally
             {
+                // 递增代际号：通知 Background 调度的 IsBusy=true 回调（若尚未执行）跳过，
+                // 避免它在 finally 之后执行，把已结算的 false 状态覆盖回 true。
+                Interlocked.Increment(ref _busySetVersion);
                 // 仅当前代际管理 IsBusy——过期会话不清除新操作的状态
                 if (session.IsCurrent) IsBusy = false;
             }
