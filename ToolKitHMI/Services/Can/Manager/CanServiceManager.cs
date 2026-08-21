@@ -281,8 +281,9 @@ namespace ToolKitHMI.Services.Can.Manager
         /// <summary>
         /// 异步发送 CAN 报文（带队列缓冲和流控）。
         /// 将报文写入有界队列（容量 1000，满时按淘汰策略丢弃最旧报文），
-        /// 由后台消费者线程限流发送。
-        /// 返回 true 表示报文已进入发送队列（不等同于硬件确认）。
+        /// 由后台消费者线程限流发送，并<b>等待该条目的完成信号</b>：
+        /// 返回 true 表示硬件发送成功；false 表示入队被拒绝、条目被淘汰或硬件发送失败；
+        /// 队列排空（Dispose）时抛出 TaskCanceledException，硬件发送异常时向上传播。
         /// P0-3 修复：队列保证每个条目的完成信号必定被触发（发送/淘汰/排空），调用方不会永久挂起。
         /// </summary>
         public async Task<bool> SendAsync(CanMessage message, CancellationToken ct = default)

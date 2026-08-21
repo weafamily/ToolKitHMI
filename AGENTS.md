@@ -499,7 +499,7 @@ private void LogDebug(string message) => _log.Debug(message);
 - 🔴 架构文档中的设计模式、流程阶段、DI 生命周期需与代码逐一核对；删除或废弃的功能必须同步删除文档描述
 - 典型反例：
   - `CanMessageSubject` 注释声称"写时复制零分配"，实为 `Values.ToArray()` 每帧分配（已于 2026-08 修复：落地 `_observerSnapshot` 写时复制快照，通知路径零分配）
-  - `CanServiceManager.SendAsync` 注释"入队即返回"，实现却 `await` 硬件发送结果
+  - `CanServiceManager.SendAsync` 注释"入队即返回"，实现却 `await` 硬件发送结果（已于 2026-08 修复：注释改为描述实际语义——等待完成信号，true=硬件发送成功；同步修正 CanControllerAdapter 的误导性错误消息）
   - `UDS_PROTOCOL_STACK_ARCHITECTURE.md` 声称 12 种设计模式，实际建造者/装饰器/命令三模式未落地
 
 ### 11.2 死代码治理 🟡

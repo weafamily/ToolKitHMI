@@ -44,6 +44,7 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// <summary>
         /// 发送 CAN 报文（带队列缓冲和流控）。
         /// 高频调用时自动排队，避免硬件缓冲区溢出。
+        /// 等待条目完成信号：true=硬件发送成功；false=入队被拒绝/条目被淘汰/硬件发送失败。
         /// </summary>
         Task<bool> SendAsync(CanMessage message, CancellationToken ct = default);
 

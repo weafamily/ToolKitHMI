@@ -197,11 +197,11 @@ namespace ToolKitHMI.Services.Uds.Adapter
                         (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
                         (isExtended ? " EXT" : "") +
                         $" {BitConverter.ToString(data).Replace("-", " ")}");
-            var queued = await _canManager.SendAsync(msg, ct);
-            if (!queued)
+            var sent = await _canManager.SendAsync(msg, ct);
+            if (!sent)
             {
-                // 发送队列已满（容量 1000），报文被 DropOldest 丢弃
-                var errorMsg = $"UDS 发送失败：CAN 发送队列已满，报文被丢弃 (ID=0x{canId:X})";
+                // false 三种来源：入队被拒绝（队列关闭）/ 条目被淘汰（队列满 DropOldest）/ 硬件发送失败
+                var errorMsg = $"UDS 发送失败：CAN 报文未能成功发送（队列不可用/被淘汰/硬件发送失败）(ID=0x{canId:X})";
                 _log?.Error($"[Adapter] {errorMsg}");
                 ErrorOccurred?.Invoke(errorMsg, null);
                 throw new CanServiceException(errorMsg);
