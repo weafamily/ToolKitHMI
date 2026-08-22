@@ -11,7 +11,6 @@
 
     <UserControl.Resources>
         <!-- Converter -->
-        <converters:DecimalHintConverter x:Key="DecimalHint" />
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
 
         <!-- 卡片面板样式 -->
@@ -90,15 +89,14 @@
             <Setter Property="Background" Value="#00897B" />
         </Style>
 
-        <!-- 清空按钮样式 — Material Outlined 次要操作：白底 + Teal 600 描边 + Teal 700 文字，
-             悬停浅 Teal 50 底；与保存按钮（Teal 600 实心主操作）同色系呼应，主次分明。
-             不 BasedOn PrimaryButton（其实心模板无边框层，描边需独立模板），尺寸/圆角/交互与主按钮一致 -->
+        <!-- 清空按钮样式 — Teal 同色系浅底深字（Material Tonal 次操作）：
+             Teal 50 底 + Teal 700 文字 + 悬停 Teal 100，与保存按钮（Teal 600 实心 Filled 主操作）
+             构成 Filled/Tonal 标准主次配对；色系与 CanId 面板「恢复默认」按钮统一 -->
         <Style x:Key="ClearButton" TargetType="Button">
-            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Background" Value="#E0F2F1" />
             <Setter Property="Foreground" Value="#00796B" />
-            <Setter Property="BorderBrush" Value="#00897B" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Width" Value="96" />
             <Setter Property="Height" Value="32" />
             <Setter Property="Cursor" Value="Hand" />
@@ -109,23 +107,16 @@
                         <Grid>
                             <Border x:Name="MainBorder"
                                     Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="1"
                                     CornerRadius="4" />
-                            <Border x:Name="HoverOverlay"
-                                    Background="#E0F2F1" CornerRadius="4"
-                                    Opacity="0"
-                                    IsHitTestVisible="False" />
                             <ContentPresenter HorizontalAlignment="Center"
                                               VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="1" />
+                                <Setter TargetName="MainBorder" Property="Background" Value="#B2DFDB" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="MainBorder" Property="Opacity" Value="0.45" />
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0" />
+                                <Setter Property="Opacity" Value="0.5" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -141,7 +132,6 @@
         <SolidColorBrush x:Key="CanIdTextPrimary" Color="#333333" />
         <SolidColorBrush x:Key="CanIdTextSecondary" Color="#666666" />
         <SolidColorBrush x:Key="CanIdTextMuted" Color="#888888" />
-        <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
         <SolidColorBrush x:Key="CanIdGridLine" Color="#E0E4EB" />
 
         <Style x:Key="CanIdPanelHeaderStyle" TargetType="Border">
@@ -156,41 +146,6 @@
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Foreground" Value="{StaticResource CanIdTextSecondary}" />
             <Setter Property="Margin" Value="0,0,0,4" />
-        </Style>
-
-        <!--  CanId 基址输入框样式 — 底部线条风格（与 CanToolView 的 PanelTextBoxStyle 同视觉；独立定义，不共享资源字典，互不影响）  -->
-        <Style x:Key="CanIdPanelTextBoxStyle" TargetType="TextBox">
-            <Setter Property="Height" Value="26" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="4,2" />
-            <Setter Property="Foreground" Value="#333" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="#DDE0E8" />
-            <Setter Property="BorderThickness" Value="0,0,0,1" />
-            <Setter Property="CaretBrush" Value="#0078D4" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}">
-                            <ScrollViewer
-                                x:Name="PART_ContentHost"
-                                VerticalAlignment="Center"
-                                Focusable="False" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="BorderBrush" Value="#0078D4" />
-                            </Trigger>
-                            <Trigger Property="IsFocused" Value="True">
-                                <Setter Property="BorderBrush" Value="#0078D4" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
         <!--  帧映射手动修正单元格输入框 — 紧凑底线风格；手动修正（IsManual）时蓝色高亮  -->
@@ -404,12 +359,12 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <!-- 解析枚举/生成代码按钮已移除：拖拽/浏览检测到合法文件输入时自动执行解析+生成，
                          DataGrid 勾选变化经防抖自动重新生成（VM ExecuteAutoParseAndGenerateAsync） -->
-                    <Button Content="保存 .c 文件"
+                    <Button Content="保存 .c 源文件"
                             Command="{Binding SaveCommand}"
                             Style="{StaticResource SuccessButton}"
                             Margin="0,0,8,0" />
 
-                    <Button Content="清空"
+                    <Button Content="清空 .h 头文件"
                             Command="{Binding ClearFilesCommand}"
                             Style="{StaticResource ClearButton}"
                             Margin="0,0,8,0" />
@@ -513,7 +468,7 @@
                                   Foreground="#37474F" FontSize="11"
                                   VerticalAlignment="Center"
                                   Cursor="Hand">
-                            <TextBlock Text="CanFd" Foreground="#7C9C92" FontWeight="Medium"/>
+                            <TextBlock Text="CanFd" Foreground="#7E57C2" FontWeight="Medium"/>
                         </CheckBox>
                         <!-- CanId 面板开关：TwoWay 纯绑定（AGENTS 13.5.1），属性 setter 内驱动预览刷新；
                              异步期间禁用同 IsInputEnabled（面板操作触发的预览重算与成员填充竞争） -->
@@ -532,8 +487,8 @@
                                    Foreground="#616161"
                                    VerticalAlignment="Center"
                                    Margin="4,0,8,0" />
-                        <!-- 搜索框 — 底部线条风格（与 CanId 基址输入框 CanIdPanelTextBoxStyle 同视觉），
-                             模板内联不共享样式：需携带水印占位层（基址框无水印），其余视觉参数一致 -->
+                        <!-- 搜索框 — 底部线条风格（透明底、底部 1px #DDE0E8 边线、悬停/聚焦 #0078D4 蓝色底线），
+                             模板内联：需携带水印占位层，无法与其他输入框共享样式 -->
                         <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                                  Width="240"
                                  Height="26"
@@ -838,142 +793,16 @@
                               Padding="0,0,0,0">
                     <StackPanel Margin="6,12,6,12">
 
-                        <!-- ===== 基址输入：InputMonitor ===== -->
-                        <StackPanel Margin="0,0,0,12">
-                            <TextBlock Style="{StaticResource CanIdLabelStyle}">
-                                <Run Text="InputMonitor 基址 (0x000 – 0x7FF)" />
-                                <Run Text="{Binding CanIdInputDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
-                            </TextBlock>
-                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
-                                     Text="{Binding CanIdInputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-
-                        <!-- ===== 基址输入：OutputMonitor ===== -->
-                        <StackPanel Margin="0,0,0,12">
-                            <TextBlock Style="{StaticResource CanIdLabelStyle}">
-                                <Run Text="OutputMonitor 基址 (0x000 – 0x7FF)" />
-                                <Run Text="{Binding CanIdOutputDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
-                            </TextBlock>
-                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
-                                     Text="{Binding CanIdOutputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-
-                        <!-- ===== 基址输入：AdcMonitor ===== -->
-                        <StackPanel Margin="0,0,0,14">
-                            <TextBlock Style="{StaticResource CanIdLabelStyle}">
-                                <Run Text="AdcMonitor 基址 (0x000 – 0x7FF)" />
-                                <Run Text="{Binding CanIdAdcDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
-                            </TextBlock>
-                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
-                                     Text="{Binding CanIdAdcText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-
-                        <!-- ===== 基址输入：接收回调 CanRxPduId（HWA_IO_Test_Message_Received_Callout，帧号恒递增） ===== -->
-                        <StackPanel Margin="0,0,0,14">
-                            <TextBlock Style="{StaticResource CanIdLabelStyle}">
-                                <Run Text="接收回调基址 (CanRxPduId, 0x000 – 0x7FF)" />
-                                <Run Text="{Binding CanIdRxDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
-                            </TextBlock>
-                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
-                                     Text="{Binding CanIdRxText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-
-                        <!-- ===== 帧方向（RadioButton 二选一） ===== -->
-                        <StackPanel Margin="0,0,0,14">
-                            <TextBlock Style="{StaticResource CanIdLabelStyle}" Margin="0,0,0,6">帧序号方向</TextBlock>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="6" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <!-- 递减 -->
-                                <RadioButton Grid.Column="0"
-                                             IsChecked="{Binding IsCanIdOrderDecrement, Mode=TwoWay}"
-                                             Content="帧号递减（帧0=基址）"
-                                             FontSize="12"
-                                             Foreground="{StaticResource CanIdTextPrimary}"
-                                             Padding="10,6"
-                                             Cursor="Hand">
-                                    <RadioButton.Style>
-                                        <Style TargetType="RadioButton">
-                                            <Setter Property="Background" Value="#F5F7FA" />
-                                            <Setter Property="BorderBrush" Value="{StaticResource CanIdBorder}" />
-                                            <Setter Property="BorderThickness" Value="1" />
-                                            <Setter Property="Template">
-                                                <Setter.Value>
-                                                    <ControlTemplate TargetType="RadioButton">
-                                                        <Border Background="{TemplateBinding Background}"
-                                                                BorderBrush="{TemplateBinding BorderBrush}"
-                                                                BorderThickness="{TemplateBinding BorderThickness}"
-                                                                CornerRadius="4"
-                                                                Padding="{TemplateBinding Padding}">
-                                                            <ContentPresenter VerticalAlignment="Center" />
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsChecked" Value="True">
-                                                                <Setter Property="Background" Value="#E3F2FD" />
-                                                                <Setter Property="BorderBrush" Value="{StaticResource CanIdAccent}" />
-                                                            </Trigger>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter Property="Background" Value="#EBEDF3" />
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Setter.Value>
-                                            </Setter>
-                                        </Style>
-                                    </RadioButton.Style>
-                                </RadioButton>
-                                <!-- 递增 -->
-                                <RadioButton Grid.Column="2"
-                                             IsChecked="{Binding IsCanIdOrderIncrement, Mode=TwoWay}"
-                                             Content="帧号递增（帧0=基址）"
-                                             FontSize="12"
-                                             Foreground="{StaticResource CanIdTextPrimary}"
-                                             Padding="10,6"
-                                             Cursor="Hand">
-                                    <RadioButton.Style>
-                                        <Style TargetType="RadioButton">
-                                            <Setter Property="Background" Value="#F5F7FA" />
-                                            <Setter Property="BorderBrush" Value="{StaticResource CanIdBorder}" />
-                                            <Setter Property="BorderThickness" Value="1" />
-                                            <Setter Property="Template">
-                                                <Setter.Value>
-                                                    <ControlTemplate TargetType="RadioButton">
-                                                        <Border Background="{TemplateBinding Background}"
-                                                                BorderBrush="{TemplateBinding BorderBrush}"
-                                                                BorderThickness="{TemplateBinding BorderThickness}"
-                                                                CornerRadius="4"
-                                                                Padding="{TemplateBinding Padding}">
-                                                            <ContentPresenter VerticalAlignment="Center" />
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsChecked" Value="True">
-                                                                <Setter Property="Background" Value="#E3F2FD" />
-                                                                <Setter Property="BorderBrush" Value="{StaticResource CanIdAccent}" />
-                                                            </Trigger>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter Property="Background" Value="#EBEDF3" />
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Setter.Value>
-                                            </Setter>
-                                        </Style>
-                                    </RadioButton.Style>
-                                </RadioButton>
-                            </Grid>
-                        </StackPanel>
-
-                        <!-- ===== 帧映射手动修正列表 ===== -->
+                        <!-- ===== 帧映射手动修正列表 =====
+                             基址输入与帧方向 RadioButton 已移除：帧 ID 默认值由配置链计算
+                             （外部 JSON > 内嵌资源 > 内置默认），面板唯一编辑入口为帧单元格 -->
                         <TextBlock Style="{StaticResource CanIdLabelStyle}"
                                    Margin="0,0,0,6"
                                    FontSize="11"
                                    FontWeight="SemiBold">
                             <Run Text="帧映射手动修正" />
                         </TextBlock>
-                        <TextBlock Text="直接编辑帧 ID（蓝色 = 手动修正），点击「仅本次生效」后按修正值生成代码"
+                        <TextBlock Text="默认帧 ID 按配置基址自动计算（可经外部 JSON 配置）；直接编辑帧 ID（蓝色 = 手动修正），点击「仅本次生效」后按修正值生成代码"
                                    FontSize="10"
                                    Foreground="{StaticResource CanIdTextMuted}"
                                    Margin="0,0,0,6"
@@ -996,24 +825,6 @@
                                                        Foreground="{StaticResource CanIdTextPrimary}"
                                                        FontWeight="Medium"
                                                        FontSize="11" />
-
-                                            <!-- 错误占位行：基址非法时显示错误描述（无可编辑单元格） -->
-                                            <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}"
-                                                       Margin="0,4,0,0">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
-                                                        <Setter Property="FontSize" Value="11" />
-                                                        <Setter Property="TextWrapping" Value="Wrap" />
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsErrorRow, Mode=OneWay}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
 
                                             <!-- 每帧一个原子单元格（帧标签 + 可编辑 ID 输入框），WrapPanel 整块换行——
                                                  单元格（帧00=0x5FF）永不被拆断，换行后各列天然对齐 -->

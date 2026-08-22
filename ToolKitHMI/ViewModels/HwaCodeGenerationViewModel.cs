@@ -43,11 +43,6 @@ namespace ToolKitHMI.ViewModels
 
         // ──────────── 右侧 CAN ID 配置面板（GridSplitter 可折叠）专属字段 ────────────
         private bool _isCanIdPanelVisible;            // 右侧面板展开状态（折叠=false）
-        private string _canIdInputText = FormatCanIdHex(HwaCanIdConfig.Default.InputMonitorBaseId);
-        private string _canIdOutputText = FormatCanIdHex(HwaCanIdConfig.Default.OutputMonitorBaseId);
-        private string _canIdAdcText = FormatCanIdHex(HwaCanIdConfig.Default.AdcMonitorBaseId);
-        private string _canIdRxText = FormatCanIdHex(HwaCanIdConfig.Default.RxCalloutBaseId);
-        private FrameIdOrder _canIdFrameOrder = HwaCanIdConfig.Default.FrameOrder;
         private string _canIdErrorText = string.Empty;
         private int _canIdInputFrames = 1;
         private int _canIdOutputFrames = 1;
@@ -55,8 +50,10 @@ namespace ToolKitHMI.ViewModels
         private int _canIdRxFrames = 1;
         private bool _isCanIdPanelReady;             // 面板属性初始化完成标志
         /// <summary>帧映射手动修正存储（key = HwaCanIdConfig.BuildFrameOverrideKey，value = 修正后 CAN ID）。
-        /// 会话内持久：基址变更/帧数变化时保留（修正值为绝对 ID）；Reset/配置加载时重建。</summary>
+        /// 会话内持久：帧数变化时保留（修正值为绝对 ID）；Reset/配置加载时重建。</summary>
         private readonly Dictionary<string, int> _manualFrameIds = new();
+        /// <summary>空帧修正表：预览计算配置须剥离已生效的帧级修正（见 RefreshCanIdPreview）</summary>
+        private static readonly IReadOnlyDictionary<string, int> NoFrameOverrides = new Dictionary<string, int>();
         /// <summary>勾选变化 → 自动重新生成防抖定时器（UI 线程构造，Tick 回调走 Dispatcher 队列）</summary>
         private readonly DispatcherTimer _regenDebounce;
         /// <summary>防抖间隔（毫秒）：勾选静置该时长后才重新生成（AGENTS 9.2：定时器周期 ≥100ms）</summary>
@@ -251,58 +248,6 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        public string CanIdInputText
-        {
-            get => _canIdInputText;
-            set { if (SetProperty(ref _canIdInputText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
-        }
-
-        public string CanIdOutputText
-        {
-            get => _canIdOutputText;
-            set { if (SetProperty(ref _canIdOutputText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
-        }
-
-        public string CanIdAdcText
-        {
-            get => _canIdAdcText;
-            set { if (SetProperty(ref _canIdAdcText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
-        }
-
-        /// <summary>接收回调（HWA_IO_Test_Message_Received_Callout）CanRxPduId 基址文本。</summary>
-        public string CanIdRxText
-        {
-            get => _canIdRxText;
-            set { if (SetProperty(ref _canIdRxText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
-        }
-
-        /// <summary>帧方向主存储；UI 用两个 bool 包装属性（IsCanIdOrderDecrement/Increment）绑定 RadioButton。</summary>
-        public FrameIdOrder CanIdFrameOrder
-        {
-            get => _canIdFrameOrder;
-            set
-            {
-                if (SetProperty(ref _canIdFrameOrder, value))
-                {
-                    RaisePropertyChanged(nameof(IsCanIdOrderDecrement));
-                    RaisePropertyChanged(nameof(IsCanIdOrderIncrement));
-                    if (_isCanIdPanelReady) RefreshCanIdPreview();
-                }
-            }
-        }
-
-        public bool IsCanIdOrderDecrement
-        {
-            get => CanIdFrameOrder == FrameIdOrder.Decrement;
-            set { if (value) CanIdFrameOrder = FrameIdOrder.Decrement; }
-        }
-
-        public bool IsCanIdOrderIncrement
-        {
-            get => CanIdFrameOrder == FrameIdOrder.Increment;
-            set { if (value) CanIdFrameOrder = FrameIdOrder.Increment; }
-        }
-
         public string CanIdErrorText
         {
             get => _canIdErrorText;
@@ -318,18 +263,6 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>右侧面板帧映射预览行（ItemsSource 绑定）。</summary>
         public ObservableCollection<CanIdPreviewRow> CanIdPreviewRows { get; }
-
-        private int _canIdInputDec;
-        public int CanIdInputDecimal { get => _canIdInputDec; private set => SetProperty(ref _canIdInputDec, value); }
-
-        private int _canIdOutputDec;
-        public int CanIdOutputDecimal { get => _canIdOutputDec; private set => SetProperty(ref _canIdOutputDec, value); }
-
-        private int _canIdAdcDec;
-        public int CanIdAdcDecimal { get => _canIdAdcDec; private set => SetProperty(ref _canIdAdcDec, value); }
-
-        private int _canIdRxDec;
-        public int CanIdRxDecimal { get => _canIdRxDec; private set => SetProperty(ref _canIdRxDec, value); }
 
         // ────────────────────── 命令（公共属性，供 XAML Command 绑定） ──────────────────────
 
@@ -377,14 +310,10 @@ namespace ToolKitHMI.ViewModels
             catch (Exception ex) { LogError(ex, "重置 CAN ID 配置异常"); }
         }
 
-        /// <summary>仅本次生效：从输入构建基址配置 → 合并帧映射手动修正 → 调用 ApplyCanIdConfig。</summary>
+        /// <summary>仅本次生效：当前配置合并帧映射手动修正 → 调用 ApplyCanIdConfig。
+        /// 基址输入已移除：基址/帧方向仅经配置链（外部 JSON > 内嵌资源 > 默认值）确定，面板唯一编辑入口为帧单元格。</summary>
         private void ExecuteApplyCanIdOnly()
         {
-            if (!TryBuildCanIdPanelConfig(out var baseCfg, out var error))
-            {
-                CanIdErrorText = error ?? string.Empty;
-                return;
-            }
             // 帧单元格存在非法文本（如编辑中）时禁止应用——CanExecute 已由 CanIdErrorText 拦截，此处兜底
             if (!TryValidateFrameCells(out string? cellError))
             {
@@ -393,7 +322,7 @@ namespace ToolKitHMI.ViewModels
             }
             try
             {
-                var cfg = baseCfg.WithFrameIdOverrides(_manualFrameIds);
+                var cfg = _currentCanIdConfig.WithFrameIdOverrides(_manualFrameIds);
                 string? applyErr = ApplyCanIdConfig(cfg);
                 if (applyErr != null)
                 {
@@ -414,25 +343,13 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>把当前生效的 _currentCanIdConfig 同步回面板输入属性 → 刷新预览。
-        /// 帧级覆盖存储随配置重建：Apply 后保持、Reset/加载新配置后清空。</summary>
+        /// <summary>把当前生效的 _currentCanIdConfig 的帧级覆盖同步到面板修正存储 → 刷新预览。
+        /// 帧级覆盖存储随配置重建：Apply 后保持（内容一致）、Reset/加载新配置后按新配置重建。</summary>
         private void SyncCanIdPanelFromCurrent()
         {
             _manualFrameIds.Clear();
             foreach (var kv in _currentCanIdConfig.FrameIdOverrides)
                 _manualFrameIds[kv.Key] = kv.Value;
-            _canIdInputText = FormatCanIdHex(_currentCanIdConfig.InputMonitorBaseId);
-            _canIdOutputText = FormatCanIdHex(_currentCanIdConfig.OutputMonitorBaseId);
-            _canIdAdcText = FormatCanIdHex(_currentCanIdConfig.AdcMonitorBaseId);
-            _canIdRxText = FormatCanIdHex(_currentCanIdConfig.RxCalloutBaseId);
-            _canIdFrameOrder = _currentCanIdConfig.FrameOrder;
-            RaisePropertyChanged(nameof(CanIdInputText));
-            RaisePropertyChanged(nameof(CanIdOutputText));
-            RaisePropertyChanged(nameof(CanIdAdcText));
-            RaisePropertyChanged(nameof(CanIdRxText));
-            RaisePropertyChanged(nameof(CanIdFrameOrder));
-            RaisePropertyChanged(nameof(IsCanIdOrderDecrement));
-            RaisePropertyChanged(nameof(IsCanIdOrderIncrement));
             if (_isCanIdPanelReady) RefreshCanIdPreview();
         }
 
@@ -473,23 +390,15 @@ namespace ToolKitHMI.ViewModels
             _canIdRxFrames = rxFrames;
         }
 
-        /// <summary>重新计算帧映射手动修正行 + 十进制提示 + 错误文本。</summary>
+        /// <summary>重新计算帧映射手动修正行 + 错误文本。
+        /// 计算配置须剥离已生效的帧级修正（WithFrameIdOverrides(NoFrameOverrides)）：
+        /// 单元格 computed 必须是纯基址计算值，修正态由 _manualFrameIds 单独叠加显示；
+        /// 若含修正会使 CreateFrameCell 误判冗余（stored == computed）并清除修正存储。</summary>
         internal void RefreshCanIdPreview()
         {
             if (!_isCanIdPanelReady) return;
-            if (!TryBuildCanIdPanelConfig(out var cfg, out var error))
-            {
-                CanIdErrorText = error ?? string.Empty;
-                CanIdInputDecimal = CanIdOutputDecimal = CanIdAdcDecimal = CanIdRxDecimal = 0;
-                CanIdPreviewRows.Clear();
-                CanIdPreviewRows.Add(new CanIdPreviewRow(error ?? "请填写合法的十六进制基址"));
-                return;
-            }
+            var cfg = _currentCanIdConfig.WithFrameIdOverrides(NoFrameOverrides);
             CanIdErrorText = string.Empty;
-            CanIdInputDecimal = cfg.InputMonitorBaseId;
-            CanIdOutputDecimal = cfg.OutputMonitorBaseId;
-            CanIdAdcDecimal = cfg.AdcMonitorBaseId;
-            CanIdRxDecimal = cfg.RxCalloutBaseId;
 
             // 全量帧显示（无截断）——帧数口径与生成器一致，见 RefreshCanIdFrameCounts
             CanIdPreviewRows.Clear();
@@ -544,7 +453,7 @@ namespace ToolKitHMI.ViewModels
                 if (cell.IsManual) _manualFrameIds[key] = cell.ParsedValue!.Value;
                 else _manualFrameIds.Remove(key);
             }
-            // 单元格仅在基址合法时存在，故此处错误状态仅由单元格合法性决定
+            // 基址经配置链加载（已预校验），故面板错误状态仅由单元格合法性决定
             CanIdErrorText = TryValidateFrameCells(out string? cellError) ? string.Empty : cellError!;
         }
 
@@ -553,7 +462,6 @@ namespace ToolKitHMI.ViewModels
         {
             foreach (var row in CanIdPreviewRows)
             {
-                if (row.IsErrorRow) continue;
                 foreach (var cell in row.FrameCells)
                 {
                     if (!cell.IsValid)
@@ -566,31 +474,6 @@ namespace ToolKitHMI.ViewModels
             error = null;
             return true;
         }
-
-        /// <summary>从面板基址文本输入构建 HwaCanIdConfig（不含帧级修正——由 Apply 单独合并）；失败写 error 描述。</summary>
-        internal bool TryBuildCanIdPanelConfig(out HwaCanIdConfig cfg, out string? error)
-        {
-            cfg = HwaCanIdConfig.Default;
-            error = null;
-            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdInputText, out var inputId)) { error = "InputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
-            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdOutputText, out var outputId)) { error = "OutputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
-            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdAdcText, out var adcId)) { error = "AdcMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
-            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdRxText, out var rxId)) { error = "接收回调基址格式无效（期望 0x000 – 0x7FF）"; return false; }
-            var built = new HwaCanIdConfig
-            {
-                InputMonitorBaseId = inputId,
-                OutputMonitorBaseId = outputId,
-                AdcMonitorBaseId = adcId,
-                RxCalloutBaseId = rxId,
-                FrameOrder = CanIdFrameOrder,
-            };
-            string? v = built.Validate();
-            if (v != null) { error = v; return false; }
-            cfg = built;
-            return true;
-        }
-
-        internal static string FormatCanIdHex(int value) => $"0x{value:X3}";
 
         /// <summary>
         /// 目标枚举类型名（默认 INPUTS_ENUM，仅作显示参考）。

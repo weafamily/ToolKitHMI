@@ -19,8 +19,9 @@ namespace ToolKitHMI.Tests.ViewModels
     /// <summary>
     /// HwaCodeGenerationViewModel 右侧 CAN ID 配置面板测试。
     /// 覆盖：面板初始状态（TC-HWA-036）、展开刷新（TC-HWA-037）、重置默认（TC-HWA-046）、
-    /// 接收回调基址生效（TC-HWA-051）、非法输入守卫（TC-HWA-052）、
+    /// 配置级基址生效与 Apply 保持（TC-HWA-051）、配置携带帧修正 → 预览保留修正并按新基址重算、
     /// 解析完成/清空后面板预览即时同步（回归：面板展开时预览不再滞留旧估算值）。
+    /// 基址输入与帧方向 RadioButton 已移除：基址仅经配置链（JSON/默认值）确定，非法输入守卫仅存在于帧单元格层。
     /// </summary>
     [Collection("WpfDispatcher")]
     public class HwaCanIdPanelTests : IDisposable
@@ -116,13 +117,13 @@ namespace ToolKitHMI.Tests.ViewModels
             var vm = CreateVm();
 
             vm.IsCanIdPanelVisible.Should().BeFalse();
-            vm.CanIdInputText.Should().Be("0x5FF");
-            vm.CanIdOutputText.Should().Be("0x6FF");
-            vm.CanIdAdcText.Should().Be("0x7FF");
-            vm.CanIdRxText.Should().Be("0x5F0");
             vm.CanIdErrorText.Should().BeEmpty();
             vm.HasCanIdError.Should().BeFalse();
             vm.CanIdPreviewRows.Should().HaveCount(4);
+            vm.CanIdPreviewRows[0].FrameCells[0].Text.Should().Be("0x5FF", "InputMonitor 帧0 按默认配置基址计算");
+            vm.CanIdPreviewRows[1].FrameCells[0].Text.Should().Be("0x6FF");
+            vm.CanIdPreviewRows[2].FrameCells[0].Text.Should().Be("0x7FF");
+            vm.CanIdPreviewRows[3].FrameCells[0].Text.Should().Be("0x5F0", "接收回调帧0 = RxCallout 基址");
         }
 
         // ────────────────────────── TC-HWA-037：面板展开刷新 ──────────────────────────
@@ -163,47 +164,28 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.CurrentCanIdConfig.OutputMonitorBaseId.Should().Be(0x6FF);
             vm.CurrentCanIdConfig.AdcMonitorBaseId.Should().Be(0x7FF);
             vm.CurrentCanIdConfig.RxCalloutBaseId.Should().Be(0x5F0);
-            vm.CanIdInputText.Should().Be("0x5FF");
-            vm.CanIdOutputText.Should().Be("0x6FF");
-            vm.CanIdAdcText.Should().Be("0x7FF");
-            vm.CanIdRxText.Should().Be("0x5F0");
+            vm.CanIdPreviewRows[0].FrameCells[0].Text.Should().Be("0x5FF", "预览单元格随重置回落默认基址计算值");
         }
 
-        // ────────────────────────── TC-HWA-051：接收回调基址生效 ──────────────────────────
+        // ────────────────────────── TC-HWA-051：配置级基址生效与 Apply 保持 ──────────────────────────
 
         [Fact]
-        public void ApplyCanIdOnly_AfterCanIdRxTextChanged_CurrentConfigUsesRxBase()
+        public void ApplyCanIdOnly_AfterConfigRxBaseChange_KeepsConfigBaseWithoutError()
         {
             var vm = CreateVm();
 
-            vm.CanIdRxText = "0x600";
+            // 基址变更仅经配置链（基址输入已移除）：应用 RxCallout 基址 0x600 的配置后再仅本次生效
+            vm.ApplyCanIdConfig(new HwaCanIdConfig { RxCalloutBaseId = 0x600 });
             vm.ApplyCanIdOnlyCommand.Execute();
 
-            vm.CurrentCanIdConfig.RxCalloutBaseId.Should().Be(0x600);
+            vm.CurrentCanIdConfig.RxCalloutBaseId.Should().Be(0x600, "Apply 保持配置级基址");
             vm.CurrentCanIdConfig.InputMonitorBaseId.Should().Be(0x5FF, "未修改的基址保持默认");
             vm.CurrentCanIdConfig.OutputMonitorBaseId.Should().Be(0x6FF);
             vm.CurrentCanIdConfig.AdcMonitorBaseId.Should().Be(0x7FF);
             vm.HasCanIdError.Should().BeFalse();
-        }
-
-        // ────────────────────────── TC-HWA-052：非法输入守卫 ──────────────────────────
-
-        [Fact]
-        public void CanIdRxText_InvalidHex_ShowsErrorAndDisablesApply()
-        {
-            var vm = CreateVm();
-
-            vm.CanIdRxText = "GG";
-
-            vm.HasCanIdError.Should().BeTrue();
-            vm.CanIdErrorText.Should().Contain("接收回调基址格式无效");
-            vm.ApplyCanIdOnlyCommand.CanExecute().Should().BeFalse("非法输入时 Apply 按钮禁用");
-            vm.CanIdPreviewRows.Should().HaveCount(1, "非法输入时预览替换为错误占位行");
-            vm.CanIdPreviewRows[0].IsLastRow.Should().BeTrue("唯一行即最后一行，不渲染底部分隔线");
-            vm.CanIdPreviewRows[0].IsErrorRow.Should().BeTrue("基址非法行为错误占位行");
-            vm.CanIdPreviewRows[0].FrameCells.Should().BeEmpty("错误占位行无可编辑单元格");
-            vm.CanIdPreviewRows[0].ErrorMessage.Should().Contain("接收回调基址格式无效（期望 0x000 – 0x7FF）",
-                "错误占位行显示具体错误描述");
+            vm.CurrentCanIdConfig.GetRxCalloutPduId(0).Should().Be(0x600, "接收回调按配置基址计算");
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == HwaCanIdConfig.RxCalloutFuncName)
+                .FrameCells[0].Text.Should().Be("0x600", "预览单元格同步配置级基址");
         }
 
         // ─────────────── 回归：面板展开时解析完成 → 预览即时同步（无需重开面板） ───────────────
@@ -362,14 +344,16 @@ namespace ToolKitHMI.Tests.ViewModels
         }
 
         [Fact]
-        public async Task ManualFrameEdit_BaseAddressChange_OverridesPreserved()
+        public async Task ApplyCanIdConfig_WithNewBaseAndOverrides_KeepsOverridesAndRecomputesOthers()
         {
             var vm = await ParseMembersAsync(BuildMultiFrameMembers());
-            var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
-            inputRow.FrameCells[2].Text = "0x5FA";   // 修正帧 2
 
-            // Act：修改基址 → 预览重建（修正为绝对 ID，应保留）
-            vm.CanIdInputText = "0x600";
+            // Act：应用携带帧修正的新配置（InputMonitor 基址 0x600 + 帧2 修正 0x5FA）
+            vm.ApplyCanIdConfig(new HwaCanIdConfig { InputMonitorBaseId = 0x600 }
+                .WithFrameIdOverrides(new Dictionary<string, int>
+                {
+                    [HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 2)] = 0x5FA,
+                }));
             var rebuiltRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
 
             // Assert：未修正帧按新基址重算，修正帧保留手动值
@@ -378,10 +362,32 @@ namespace ToolKitHMI.Tests.ViewModels
             rebuiltRow.FrameCells[2].Text.Should().Be("0x5FA", "修正值为绝对 ID，基址变更后保留");
             rebuiltRow.FrameCells[2].IsManual.Should().BeTrue();
 
-            // 应用后修正帧仍生效
-            vm.ApplyCanIdOnlyCommand.Execute();
+            // 生效配置：修正帧按修正值，未修正帧按新基址
             vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FA);
             vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 0).Should().Be(0x600);
+        }
+
+        // ─────────── 回归：Apply 后预览刷新不得清除手动修正态（计算配置须剥离已生效修正） ───────────
+
+        [Fact]
+        public async Task RefreshCanIdPreview_AfterApply_KeepsManualCellState()
+        {
+            // Arrange：Input 3 帧（帧2 计算值 0x5FD），修正帧 2 → 0x5FA 并应用
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[2].Text = "0x5FA";
+            vm.ApplyCanIdOnlyCommand.Execute();
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().HaveCount(1, "前置：修正已应用");
+
+            // Act：重开面板触发 RefreshCanIdPreview（计算配置剥离已生效修正后重建单元格）
+            vm.IsCanIdPanelVisible = false;
+            vm.IsCanIdPanelVisible = true;
+
+            // Assert：修正态保留——若计算配置未剥离已生效修正，
+            // CreateFrameCell 会误判冗余（stored == computed）并清除修正存储
+            var cell = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[2];
+            cell.Text.Should().Be("0x5FA");
+            cell.IsManual.Should().BeTrue("计算值 0x5FD ≠ 修正值 0x5FA → 手动修正态");
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FA, "生效配置不受预览刷新影响");
         }
 
         [Fact]

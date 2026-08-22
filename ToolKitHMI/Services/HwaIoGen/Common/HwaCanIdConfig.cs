@@ -19,7 +19,7 @@ namespace ToolKitHMI.Services.HwaIoGen
 
     /// <summary>
     /// HWA IO 代码生成用 CAN ID 配置模型。
-    /// 由 JSON（外部 Files/hwa_canid_config.json 或内嵌默认）或用户弹窗设置驱动，
+    /// 由 JSON（外部 Files/hwa_canid_config.json 或内嵌默认）加载驱动，
     /// 最终注入 GenerationContext，在 IFunctionGenerator 内按规则计算每帧 CanId。
     /// </summary>
     /// <remarks>
@@ -85,7 +85,8 @@ namespace ToolKitHMI.Services.HwaIoGen
 
         /// <summary>
         /// 解析十六进制 CAN ID 文本（可带 0x/0X/&amp;h 前缀或不带）。
-        /// 空串/空白/非法格式/溢出返回 false。供面板基址输入与帧单元格编辑共用。
+        /// 空串/空白/非法格式/溢出返回 false。供帧单元格编辑使用
+        /// （基址输入已移除，基址经配置链 JSON/默认值确定）。
         /// </summary>
         public static bool TryParseCanIdHex(string? text, out int value)
         {
