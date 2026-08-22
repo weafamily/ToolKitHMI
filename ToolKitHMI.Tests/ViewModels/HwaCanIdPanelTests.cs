@@ -218,7 +218,7 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.CanIdPreviewRows.Should().HaveCount(4);
             var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
             inputRow.FrameCount.Should().Be(3, "130 Input 成员 → 3 帧");
-            inputRow.DisplayName.Should().Be("InputMonitor（3 帧）", "标题行带帧数目统计");
+            inputRow.DisplayName.Should().Be("InputMonitor(3)", "标题行带帧数目统计");
             inputRow.FrameCells.Should().HaveCount(3);
             inputRow.FrameCells.Should().Contain("帧02=0x5FD", "定宽单元格格式（两位零填充），解析完成即刷新");
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "OutputMonitor")

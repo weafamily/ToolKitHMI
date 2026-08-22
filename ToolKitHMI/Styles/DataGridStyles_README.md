@@ -65,6 +65,17 @@
 | `MaterialDataGridColumnHeaderStyle` | DataGridColumnHeader | 列头样式 |
 | `MaterialDataGridTextColumnStyle` | DataGridTextColumn | 文本列样式 |
 
+### 行高策略
+
+| 样式 | 行高 | 说明 |
+|------|------|------|
+| `MaterialDataGridStyle` | **自适应（NaN）** | 单行取 `MinRowHeight=28` 地板；`TextWrapping="Wrap"` 的单元格换行后行高自动扩展，内容不被裁剪 |
+| `MaterialDataGridStyle.Dense` | 固定 26px | 大数据量紧凑场景，保持固定行高 |
+| `MaterialDataGridStyle.Flat` | 自适应（继承主样式） | 同主样式 |
+
+需要单行省略号（不换行）的列请自行设置 `TextTrimming="CharacterEllipsis"`（参考 UdsToolView）；
+需要固定行高的页面可局部覆盖 `RowHeight`（参考 UdsToolView `RowHeight="26"`）。
+
 ---
 
 ## 三、使用方式

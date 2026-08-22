@@ -16,9 +16,9 @@ namespace ToolKitHMI.Models
         IReadOnlyList<string> FrameCells,
         bool IsLastRow = false)
     {
-        /// <summary>标题行显示文本：函数名 + 帧数目统计（如 "InputMonitor（3 帧）"；错误占位行仅显示函数名）。</summary>
+        /// <summary>标题行显示文本：函数名 + 帧数目统计（如 "InputMonitor(3)"；错误占位行仅显示函数名）。</summary>
         public string DisplayName => FrameCount > 0
-            ? string.Format(CultureInfo.InvariantCulture, "{0}（{1} 帧）", FunctionName, FrameCount)
+            ? string.Format(CultureInfo.InvariantCulture, "{0}({1})", FunctionName, FrameCount)
             : FunctionName;
     }
 }

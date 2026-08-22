@@ -68,6 +68,8 @@
 | 内存 | 单文件上限 10 MB，超限抛 `InvalidOperationException` 并按文件级失败降级 | VM:72、VM:849-855 |
 | 并发安全 | 解析期间禁止换文件（`Browse`/`Drop` 守卫），迭代 `_loadedFiles` 用 `ToList()` 快照 | VM:115-121、VM:478、VM:523、VM:562 |
 | 异常 | 单文件解析失败只计入 `parseErrors` 不中断整体；顶层 `catch` 写 `StatusText` + Error 日志 | VM:601-605、VM:636-640 |
+| 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
+| 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:605/621/673 |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
 
@@ -177,6 +179,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 8. **配置不可变 + 三优先级加载**：`HwaCanIdConfig` 为 init-only 不可变对象（生成期间无法被 Apply 突变）；`IHwaCanIdConfigProvider` 实现"外部 JSON → 内嵌资源 → 硬编码默认"逐级回退，VM 不感知来源细节（DIP）。默认值以 `private const` 常量注入，避免静态实例 ↔ 实例属性默认值的循环初始化依赖（曾致 cctor 抛 NRE，HwaCanIdConfig.cs:34-39）。
 9. **bool 包装属性绑定枚举**：`FrameIdOrder` 主存储 + `IsCanIdOrderDecrement/Increment` 两个 bool 包装（setter 仅响应 `value==true`）——RadioButton 直绑枚举需 Converter，包装属性让 XAML 保持零 Converter 且可单测（VM:275-295）。
 10. **面板开关联动集中 setter**：`IsCanIdPanelVisible` setter 内做"展开即刷新帧数与预览"，CheckBox 两态纯绑定无需命令；与 `GridSplitterResetBehavior` 附加行为协作清除拖动残留的列宽本地值（XAML:216-222，行为见 Behaviors/GridSplitterResetBehavior.cs）。
+11. **异常过滤器统一分级（P0 修复）**：命令回调与属性 setter 统一用 `catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))`——非致命转状态提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常被过滤器放行（保留原始堆栈，交由全局防线崩溃进程）。分级逻辑集中在 `Globals/FatalExceptionClassifier.cs`（与 App 全局处理器共用同一标准），`when` 过滤器优于 catch 内 rethrow：不进入 catch 块、不重置堆栈、finally 照常执行。
 
 ---
 
@@ -199,7 +202,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | CanId 配置来源 | Common/HwaCanIdConfigSource.cs + Common/HwaCanIdConfigLoadResult.cs | 枚举（ExternalFile/EmbeddedResource/FallbackHardcode）+ 加载结果 | 一类型一文件 |
 | CanId 配置供应器 | Services/HwaIoGen/HwaCanIdConfigProvider.cs | 三优先级加载 + 外部 JSON 保存 | `LoadAsync`、`SaveExternalAsync` |
 | CanId 配置接口 | Services/HwaIoGen/Abstractions/IHwaCanIdConfigProvider.cs | 配置供应契约 | XML 注释完整 |
-| 面板预览行模型 | Models/CanIdPreviewRow.cs | 预览 ListBox 显示模型 | sealed record `(FunctionName, FrameCount, FrameCells, IsLastRow=false)` + 计算属性 `DisplayName`（`"InputMonitor（3 帧）"`，标题行带帧数目统计；错误占位行 FrameCount=0 仅显示函数名）。`FrameCells` 为帧 CAN ID 定宽单元格集合（`"帧00=0x5FF"`），UI 逐单元格布局；`IsLastRow=true` 的行不渲染底部分隔线（避免与预览区域外框重复） |
+| 面板预览行模型 | Models/CanIdPreviewRow.cs | 预览 ListBox 显示模型 | sealed record `(FunctionName, FrameCount, FrameCells, IsLastRow=false)` + 计算属性 `DisplayName`（`"InputMonitor(3)"`，标题行带帧数目统计；错误占位行 FrameCount=0 仅显示函数名）。`FrameCells` 为帧 CAN ID 定宽单元格集合（`"帧00=0x5FF"`），UI 逐单元格布局；`IsLastRow=true` 的行不渲染底部分隔线（避免与预览区域外框重复） |
 | 十进制提示转换器 | Converters/DecimalHintConverter.cs | 基址 int → `（十进制 N）` | 无状态 |
 | 分割线重置行为 | Behaviors/GridSplitterResetBehavior.cs | 面板关闭时清除拖动残留列宽本地值 | 附加属性 `ResetTrigger`/`LeftColumnIndex`/`RightColumnIndex` 等 |
 | 保存器 | Globals/CodeFileSaver.cs | UTF-8 无 BOM 写盘 + 结果对象 | `SaveTextUtf8`(:45) |
@@ -622,6 +625,11 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | 外部 JSON 非法 | 外部文件写坏 JSON | Provider 逐级回退内嵌资源，页面正常显示内嵌默认 | HwaCanIdConfigProvider.cs |
 | 保存路径不可写 | 外部 JSON 目录只读 | `SaveExternalAsync` 返回 false → `CanIdErrorText="保存外部 JSON 文件失败"`，内存配置不变（先存盘成功才更新） | VM:344-349 |
 | OnNavigatedTo 竞态 | 配置加载 await 期间导航离开 | `!_activationScope.IsActive` 校验后放弃写状态，不抛不写 | VM:1024（规则 11.3） |
+| 生成器抛非致命异常 | mock `Generate` 抛 `InvalidOperationException` | `StatusText="代码生成失败：..."`；`GeneratedCode` 清空；异常不逃逸命令层 | VM:1017-1031；HwaCommandExceptionIsolationTests.cs |
+| 生成器抛致命异常 | mock `Generate` 抛 `OutOfMemoryException` | 异常过滤器放行，冒泡给全局防线（进程崩溃语义），finally 复位 IsBusy | HwaCommandExceptionIsolationTests.cs |
+| 解析器抛非致命/致命异常 | mock `ParseAsync` 抛普通/OOM 异常 | 非致命：`StatusText="解析失败：..."` + 任务正常完成；致命：任务 faulted 携带原异常 | HwaCommandExceptionIsolationTests.cs |
+| 总线切换抛非致命/致命异常 | mock `UpdateCodePreviews` 抛普通/OOM 异常 | 非致命：`StatusText="总线模式切换失败：..."` 不逃逸绑定引擎；致命：setter 放行 | HwaCommandExceptionIsolationTests.cs |
+| Browse/Drop 命令层异常 | 对话框 COM 失败 / `LoadFiles` 内部异常 | 命令层 try-catch 转 `StatusText` 提示 + Error 日志，不逃逸 Behavior/绑定调用链 | VM:880-924 |
 
 ### 6.3 可测性说明
 

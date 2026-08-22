@@ -191,7 +191,10 @@
         <Setter Property="VerticalGridLinesBrush" Value="{StaticResource MaterialGridLineBrush}" />
         <Setter Property="FontSize" Value="12.5" />
         <Setter Property="FontFamily" Value="'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif" />
-        <Setter Property="RowHeight" Value="32" />
+        <!--  行高自适应（NaN）：单行取 MinRowHeight=28 地板，TextWrapping=Wrap 的单元格换行后行高自动扩展。
+             固定行高会裁剪 Wrap 内容（与 CanToolView 局部 RowHeight=NaN 的既有行为统一）；
+             Dense 变体仍覆盖为固定 26px（大数据量紧凑场景）  -->
+        <Setter Property="RowHeight" Value="NaN" />
         <Setter Property="MinRowHeight" Value="28" />
         <Setter Property="ColumnHeaderHeight" Value="36" />
         <Setter Property="SelectionMode" Value="Single" />
