@@ -671,12 +671,22 @@ namespace ToolKitHMI.ViewModels
             {
                 if (SetProperty(ref _isCanFd, value))
                 {
-                    _bus = value ? new CanFdStrategy() : new CanStrategy();
-                    GeneratedCode = string.Empty;
-                    _codeGenService.UpdateCodePreviews(EnumMembers.ToList(), _bus);
-                    // 总线切换 → 帧切分口径变化（CAN 8字节/帧 ↔ CANFD 64字节/帧），CanId 预览联动刷新
-                    RefreshCanIdFrameCounts();
-                    RefreshCanIdPreview();
+                    // P0 修复（AGENTS 14.3）：setter 由 CheckBox TwoWay 绑定驱动——
+                    // UpdateCodePreviews 异常会逃逸到绑定引擎，必须在属性内隔离
+                    try
+                    {
+                        _bus = value ? new CanFdStrategy() : new CanStrategy();
+                        GeneratedCode = string.Empty;
+                        _codeGenService.UpdateCodePreviews(EnumMembers.ToList(), _bus);
+                        // 总线切换 → 帧切分口径变化（CAN 8字节/帧 ↔ CANFD 64字节/帧），CanId 预览联动刷新
+                        RefreshCanIdFrameCounts();
+                        RefreshCanIdPreview();
+                    }
+                    catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                    {
+                        StatusText = $"总线模式切换失败：{ex.Message}";
+                        LogError(ex, "[CodeGenerator] 切换总线模式异常");
+                    }
                 }
             }
         }
@@ -877,20 +887,30 @@ namespace ToolKitHMI.ViewModels
 
         private void ExecuteBrowseFile()
         {
-            // 默认目录：优先使用已加载文件所在目录，空则回退到桌面
-            string? dir = Path.GetDirectoryName(LoadedFilePath);
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-                dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-
-            var dlg = new OpenFileDialog
+            // P0 修复（AGENTS 14.3）：命令回调全覆盖 try-catch——
+            // 对话框/路径异常（系统对话框 COM 失败、非法路径字符等）不得逃逸到 UI 线程
+            try
             {
-                Title = "选择 C 头/源文件（可多选）",
-                Filter = "C 文件 (*.h;*.c)|*.h;*.c|C 头文件 (*.h)|*.h|C 源文件 (*.c)|*.c|所有文件 (*.*)|*.*",
-                Multiselect = true,
-                InitialDirectory = dir
-            };
-            if (dlg.ShowDialog() == true)
-                LoadFiles(dlg.FileNames);
+                // 默认目录：优先使用已加载文件所在目录，空则回退到桌面
+                string? dir = Path.GetDirectoryName(LoadedFilePath);
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                    dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+
+                var dlg = new OpenFileDialog
+                {
+                    Title = "选择 C 头/源文件（可多选）",
+                    Filter = "C 文件 (*.h;*.c)|*.h;*.c|C 头文件 (*.h)|*.h|C 源文件 (*.c)|*.c|所有文件 (*.*)|*.*",
+                    Multiselect = true,
+                    InitialDirectory = dir
+                };
+                if (dlg.ShowDialog() == true)
+                    LoadFiles(dlg.FileNames);
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                StatusText = $"打开文件对话框失败：{ex.Message}";
+                LogError(ex, "[HeaderParser] 浏览文件异常");
+            }
         }
 
         /// <summary>
@@ -900,7 +920,17 @@ namespace ToolKitHMI.ViewModels
         private void ExecuteDropFiles(string[]? files)
         {
             if (files == null || files.Length == 0) return;
-            LoadFiles(files);
+            // P0 修复（AGENTS 14.3）：Behavior 调用链上无任何 catch——
+            // LoadFiles 异常会逃逸到 WPF 拖放事件处理器，必须在命令层隔离
+            try
+            {
+                LoadFiles(files);
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                StatusText = $"加载拖入文件失败：{ex.Message}";
+                LogError(ex, "[HeaderParser] 拖拽加载文件异常");
+            }
         }
 
         private async Task ExecuteParseAsync()
@@ -986,8 +1016,11 @@ namespace ToolKitHMI.ViewModels
                 // 已取消（新解析取代/导航离开/销毁）：不写状态，避免覆盖新操作状态或 zombie 写（规则 11.3）
                 LogInfo("[HeaderParser] 解析已取消");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
+                // P0 修复（AGENTS 5.2）：catch (Exception) 必须做致命分级——
+                // 非致命转状态提示 + 日志；致命（OOM/SEH/StackOverflow 等）经 when 过滤器放行，
+                // 交由全局防线让进程崩溃（finally 仍执行 IsBusy 复位）
                 if (session.IsCurrent)
                     StatusText = $"解析失败：{ex.Message}";
                 LogError($"[HeaderParser] 解析异常：{ex}");
@@ -1014,8 +1047,21 @@ namespace ToolKitHMI.ViewModels
             // 一次性快照全部成员，避免在生成过程中响应 UI 变更
             var allMembersSnapshot = EnumMembers.ToList();
 
-            GeneratedCode = _codeGenService.Generate(
-                allMembersSnapshot, _doutConfigByName, _bus, LoadedFileName, _currentCanIdConfig);
+            try
+            {
+                GeneratedCode = _codeGenService.Generate(
+                    allMembersSnapshot, _doutConfigByName, _bus, LoadedFileName, _currentCanIdConfig);
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                // P0 修复（AGENTS 14.3/5.2）：生成异常不得逃逸到 UI 线程——
+                // 非致命转为状态提示 + 日志；致命异常经 when 过滤器放行（保留原始堆栈，
+                // 交由全局防线让进程崩溃，避免不一致状态继续运行）
+                GeneratedCode = string.Empty;
+                StatusText = $"代码生成失败：{ex.Message}";
+                LogError(ex, "[CodeGenerator] 代码生成异常");
+                return;
+            }
 
             int lineCount = GeneratedCode.Split('\n').Length;
             StatusText = $"代码生成完毕 — 勾选 {selected.Count} 个成员生成 {lineCount} 行代码，点击「保存 .c 文件」导出";
@@ -1099,8 +1145,10 @@ namespace ToolKitHMI.ViewModels
                         SyncCanIdPanelFromCurrent();
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
                 {
+                    // P0 修复（AGENTS 5.2）：async void 中 catch (Exception) 必须致命分级——
+                    // 非致命降级为硬编码默认；致命异常放行给全局防线（进程崩溃）
                     LogError(ex, "加载 CAN ID 配置失败，使用硬编码默认");
                 }
             }

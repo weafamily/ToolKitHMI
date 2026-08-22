@@ -11,6 +11,7 @@ using Prism.Ioc;
 using Prism.Modularity;
 using Prism.Navigation.Regions;
 using ToolKitHMI.Modules;
+using ToolKitHMI.Globals;
 using ToolKitHMI.Services;
 using ToolKitHMI.Services.Can.Abstractions;
 using ToolKitHMI.Services.Can.Common;
@@ -166,7 +167,8 @@ namespace ToolKitHMI
             DispatcherUnhandledException += (s, e) =>
             {
                 // P2-3：日志分级——致命 → Fatal（程序无法继续）；普通 → Error（可恢复）
-                if (IsFatalException(e.Exception))
+                // P0 修复：分级逻辑提取至 FatalExceptionClassifier（与 ViewModel/Service 层共用同一标准）
+                if (FatalExceptionClassifier.IsFatal(e.Exception))
                 {
                     try
                     {
@@ -196,7 +198,7 @@ namespace ToolKitHMI
                 // P2-3：致命 → Fatal + FailFast（与 UI 路径"致命崩溃"策略统一——
                 // 原实现 SetObserved 不崩溃，同一致命异常两种结局；F-5 原则：
                 // 致命异常不允许应用进入不一致状态继续运行）
-                if (IsFatalException(e.Exception))
+                if (FatalExceptionClassifier.IsFatal(e.Exception))
                 {
                     try
                     {
@@ -250,54 +252,6 @@ namespace ToolKitHMI
             catch
             {
                 return null;
-            }
-        }
-
-        /// <summary>
-        /// 判断是否为致命异常 —— 这类异常不应被吞掉，应让进程崩溃
-        /// 避免应用进入不一致状态继续运行，造成数据损坏。
-        /// P0-6 修复：递归展开 AggregateException / TypeInitializationException / TargetInvocationException
-        /// 至最内层真实异常后再判断，避免"包装内的致命异常被误判为非致命"导致反复弹窗死循环。
-        /// </summary>
-        private static bool IsFatalException(Exception ex)
-        {
-            ex = UnwrapToInnerMost(ex);
-
-            // 展开后仍为 TypeInitializationException（无内部异常可展的纯包装）→ 判为致命：
-            // 类型初始化失败意味着应用状态不可信，继续运行只会反复失败（弹窗死循环）
-            if (ex is TypeInitializationException)
-                return true;
-
-            return ex is StackOverflowException          // 栈溢出，状态不可恢复
-                || ex is OutOfMemoryException             // 内存耗尽，无法继续
-                || ex is System.Runtime.InteropServices.SEHException  // 本机代码严重错误
-                || ex is ThreadAbortException            // 线程被强制终止
-                || ex is AccessViolationException;       // 内存访问违规
-        }
-
-        /// <summary>
-        /// 递归展开包装型异常（AggregateException / TypeInitializationException / TargetInvocationException）
-        /// 至最内层真实异常。P0-6 修复。
-        /// 设计要点：
-        /// 1. 用 while 迭代而非递归——解包逻辑自身不能冒栈溢出风险；
-        /// 2. 终止条件：无内部异常可展（返回 null）或引用相同（ReferenceEquals 防异常图成环死循环）；
-        /// 3. 空 AggregateException（InnerExceptions 为空）原样返回，由调用方按非致命处理。
-        /// </summary>
-        private static Exception UnwrapToInnerMost(Exception ex)
-        {
-            while (true)
-            {
-                Exception? inner = ex switch
-                {
-                    AggregateException ae when ae.InnerExceptions.Count > 0 => ae.InnerExceptions[0],
-                    TypeInitializationException tie when tie.InnerException != null => tie.InnerException,
-                    TargetInvocationException tie when tie.InnerException != null => tie.InnerException,
-                    _ => null
-                };
-
-                if (inner == null || ReferenceEquals(inner, ex))
-                    return ex;
-                ex = inner;
             }
         }
 

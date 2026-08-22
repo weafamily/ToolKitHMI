@@ -94,8 +94,8 @@ MainWindowViewModel : BindableBase（无服务依赖、无命令、无 Prism 生
 ### 2.5 关键 OOP 决策
 
 1. **Prism Region 宿主（壳与内容解耦）**：Shell 只声明两个 `ContentControl` + Region 名常量，不引用任何具体 View 类型；页面由 `RegisterForNavigation` / `RegisterViewWithRegion` 后置装配，新增页面零改动 Shell（MainWindow.xaml:23/32、App.xaml.cs:427-434）。`{x:Static inf:RegionNames.*}` 让 XAML 与 C# 共用常量源，杜绝拼写漂移。
-2. **全局异常三件套 + 分级策略**：三个入口统一走 `IsFatalException` —— 致命者 Fatal 日志后崩溃（UI 路径 `e.Handled=false`，Task 路径 `FailFast`），非致命者 Error 日志 + 吞掉 + 弹窗（App.xaml.cs:162-231）。
-3. **包装异常递归展开**：`UnwrapToInnerMost` 用 `while` 迭代（不递归，避免自身栈溢出）展开 `AggregateException`/`TypeInitializationException`/`TargetInvocationException`，`ReferenceEquals` 防成环死循环；展开后仍为纯 `TypeInitializationException` 判为致命（App.xaml.cs:258-298）。
+2. **全局异常三件套 + 分级策略**：三个入口统一走 `FatalExceptionClassifier.IsFatal` —— 致命者 Fatal 日志后崩溃（UI 路径 `e.Handled=false`，Task 路径 `FailFast`），非致命者 Error 日志 + 吞掉 + 弹窗（App.xaml.cs:162-231）。
+3. **包装异常递归展开**：`UnwrapToInnerMost` 用 `while` 迭代（不递归，避免自身栈溢出）展开 `AggregateException`/`TypeInitializationException`/`TargetInvocationException`，`ReferenceEquals` 防成环死循环；展开后仍为纯 `TypeInitializationException` 判为致命。P0 提取：分级逻辑自 App 私有方法迁移至公共工具类 `Globals/FatalExceptionClassifier.cs`，ViewModel/Service 层 `catch (Exception)` 经异常过滤器 `when (!IsFatal(ex))` 复用同一分级标准（FatalExceptionClassifier.cs:24-90）。
 4. **注册幂等 + 日志惰性 + 弹窗防堆叠**：`Interlocked.Exchange` 保证处理器只注册一次；`ResolveLog()` 容器不可用时返回 null；`_errorDialogShowing` 互斥且弹窗绑定 `MainWindow` owner（App.xaml.cs:158-159、238-250、302-341）。
 5. **退出兜底销毁**：Prism 仅在 Region 移除视图时调 `Destroy`，故 `OnExit` 主动补齐持久化页面（KeepAlive=true）的资源释放（App.xaml.cs:94-100）。
 
@@ -109,7 +109,8 @@ MainWindowViewModel : BindableBase（无服务依赖、无命令、无 Prism 生
 |---|---|---|---|
 | Shell 视图 + code-behind | Views/MainWindow.xaml、MainWindow.xaml.cs | 两列 Grid + 两个 Region 宿主 + 窗口外观；`InitializeComponent` 后赋 `DataContext` | `SideBarRegion`(xaml:23)、`ContentRegion`(xaml:32)、构造参数 `MainWindowViewModel`(cs:8) |
 | Shell ViewModel | ViewModels/MainWindowViewModel.cs | 提供 `Title` | `GetVersionString()`(:16-22) |
-| 应用宿主 | App.xaml.cs | DI 注册、模块目录、Shell 创建、全局异常、退出清理 | `CreateShell`(:87)、`OnExit`(:101)、`RegisterGlobalExceptionHandlers`(:156)、`IsFatalException`(:258)、`UnwrapToInnerMost`(:282) |
+| 应用宿主 | App.xaml.cs | DI 注册、模块目录、Shell 创建、全局异常、退出清理 | `CreateShell`(:87)、`OnExit`(:101)、`RegisterGlobalExceptionHandlers`(:160) |
+| 致命异常分级 | Globals/FatalExceptionClassifier.cs | 致命异常判定（OOM/SEH/StackOverflow 等）+ 包装链递归展开；App 全局处理器与 VM/Service 层 `catch` 异常过滤器共用 | `IsFatal`(:31)、`UnwrapToInnerMost`(:66) |
 | 侧边栏模块 | Modules/SidebarModule.cs | 把 `SidebarView` 注册进 `SideBarRegion` | `OnInitialized`(:19-22) |
 | 导航发起方 | ViewModels/SidebarViewModel.cs | `RequestNavigate` 到 `ContentRegion` + 失败日志 | `OnNavigate`(:241-264)、`KeepAlive=true`(:285) |
 | 常量与资源 | Constants/RegionNames.cs、App.xaml | Region 名常量；6 个样式字典 + `IconFont` | RegionNames:7/10、App.xaml:7-20 |
@@ -211,10 +212,10 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 | TC-MW-009 | mock `IRegionManager`，回调返回 `Success=true` | 触发 `SidebarViewModel` 导航（非分组项） | 调用参数为 `("ContentRegion", item.TargetView, callback)`；无 Error 日志 |
 | TC-MW-010 | 同上，回调返回 `Success=false` + Exception | 触发导航 | `ILogService.Error` 调用一次，消息含 `导航失败` 与目标视图名 |
 | TC-MW-011 | 同上 | 对 `IsGroup=true` 或 `TargetView` 为空的项触发导航 | `RequestNavigate` **零调用** |
-| TC-MW-012 | 反射 `App.IsFatalException` | 依次传 `OutOfMemoryException` / `StackOverflowException` / `AccessViolationException` / `SEHException` / `ThreadAbortException` | 每例返回 `true` |
+| TC-MW-012 | 直调 `FatalExceptionClassifier.IsFatal`（P0 提取后为公共 API，无需反射） | 依次传 `OutOfMemoryException` / `StackOverflowException` / `AccessViolationException` / `SEHException` / `ThreadAbortException` | 每例返回 `true` |
 | TC-MW-013 | 同上 | 传 `AggregateException(OOM)`、`TargetInvocationException(AV)`、`TypeInitializationException("T", null)` | 每例返回 `true`（递归展开 + 纯包装判致命） |
 | TC-MW-014 | 同上 | 传 `new InvalidOperationException()` | 返回 `false` |
-| TC-MW-015 | 反射 `App.UnwrapToInnerMost` | 传空 `AggregateException`（`InnerExceptions.Count==0`）与 `InnerException` 指向自身的异常 | 均原样返回同一引用且不死循环 |
+| TC-MW-015 | 直调 `FatalExceptionClassifier.IsFatal` | 传空 `AggregateException`（`InnerExceptions.Count==0`）与 `InnerException` 指向自身的异常 | 均原样返回同一引用且不死循环 |
 | TC-MW-016 | 新建 `App` 实例（不启动） | 连续两次反射调 `RegisterGlobalExceptionHandlers` | `DispatcherUnhandledException` 订阅数不增加（幂等） |
 | TC-MW-017 | `App` 实例，容器未初始化/未注册 | 反射调 `ResolveLog()` 与 `TryResolveRegionManager()` | 均返回 `null`，不抛异常 |
 | TC-MW-018 | 假 `IRegionManager`：1 Region、1 View（`DataContext` 实现 `IDestructible`） | 调 `OnExit` | 该 VM 的 `Destroy()` 被调用恰好 1 次 |
@@ -244,7 +245,7 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 | 无 mock 依赖 | `MainWindowViewModel` 无构造参数，可直接 `new`，是最易测的 VM |
 | Mock 点 | `IRegionManager`（导航与退出清理）、`ILogService`（异常/导航日志）、`IDestructible`（退出清理断言） |
 | UI 线程要求 | 实例化 `MainWindow`、遍历可视树须在 STA/Dispatcher 环境：`[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync`（基线用法见 `ToolKitHMI.Tests/ViewModels/HwaParseBackgroundTests.cs:23、62`） |
-| 私有静态方法 | `IsFatalException` / `UnwrapToInnerMost` / `LoadEmbeddedAssembly` 为 `private static`，需 `BindingFlags.Static \| NonPublic` 反射；建议改 `internal` + `InternalsVisibleTo` 降低测试脆性 |
+| 私有静态方法 | `LoadEmbeddedAssembly` 为 `private static`，需 `BindingFlags.Static \| NonPublic` 反射（P0 提取后 `IsFatalException`/`UnwrapToInnerMost` 已迁移至公共 `FatalExceptionClassifier`，测试直调公共 API 无反射脆性） |
 | `OnExit` 可测性 | `protected override void OnExit(ExitEventArgs)`：需继承 `App` 的测试子类或反射调用，并注入含假 Region/View 的 `IRegionManager` |
-| 不宜自动化 | 真实 `MessageBox.Show`（模态阻塞）与 `Environment.FailFast`（终止进程）不可在测试进程内直接触发，应通过 `IsFatalException` 分级判定 + 日志断言间接覆盖 |
+| 不宜自动化 | 真实 `MessageBox.Show`（模态阻塞）与 `Environment.FailFast`（终止进程）不可在测试进程内直接触发，应通过 `FatalExceptionClassifier.IsFatal` 分级判定 + 日志断言间接覆盖 |
 | 既有基线 | `ToolKitHMI.Tests` 目前无 MainWindow/App 专项用例 —— 本章 TC-MW-001~022 全部为新增覆盖点 |

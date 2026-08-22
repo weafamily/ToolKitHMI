@@ -3,20 +3,20 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using FluentAssertions;
-using ToolKitHMI.Tests.TestInfrastructure;
+using ToolKitHMI.Globals;
 using Xunit;
 
 namespace ToolKitHMI.Tests
 {
     /// <summary>
-    /// App.IsFatalException 全局异常分级测试（P0-6 修复）。
+    /// 全局异常分级测试（P0-6 修复；P0 提取后逻辑位于 FatalExceptionClassifier）。
     /// 验证包装型异常（AggregateException / TypeInitializationException / TargetInvocationException）
     /// 被递归展开至最内层后再做致命判断，杜绝"包装内的致命异常被吞掉导致反复弹窗死循环"。
     /// </summary>
     public class AppGlobalExceptionTests
     {
-        private static bool IsFatal(Exception ex) =>
-            (bool)PrivateMethodInvoker.InvokeStatic<bool>(typeof(App), "IsFatalException", ex)!;
+        // P0 提取：分级逻辑自 App 私有方法迁移至公共工具类，测试改为直接调用公共 API
+        private static bool IsFatal(Exception ex) => FatalExceptionClassifier.IsFatal(ex);
 
         // ──────────── P0-6 核心回归：包装链展开后命中致命类型 ────────────
 
