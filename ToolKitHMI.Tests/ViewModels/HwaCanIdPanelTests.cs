@@ -200,8 +200,10 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.ApplyCanIdOnlyCommand.CanExecute().Should().BeFalse("非法输入时 Apply 按钮禁用");
             vm.CanIdPreviewRows.Should().HaveCount(1, "非法输入时预览替换为错误占位行");
             vm.CanIdPreviewRows[0].IsLastRow.Should().BeTrue("唯一行即最后一行，不渲染底部分隔线");
-            vm.CanIdPreviewRows[0].FrameCells.Should().HaveCount(1)
-                .And.Contain("接收回调基址格式无效（期望 0x000 – 0x7FF）", "错误占位行 FrameCells 为具体错误文本单元格");
+            vm.CanIdPreviewRows[0].IsErrorRow.Should().BeTrue("基址非法行为错误占位行");
+            vm.CanIdPreviewRows[0].FrameCells.Should().BeEmpty("错误占位行无可编辑单元格");
+            vm.CanIdPreviewRows[0].ErrorMessage.Should().Contain("接收回调基址格式无效（期望 0x000 – 0x7FF）",
+                "错误占位行显示具体错误描述");
         }
 
         // ─────────────── 回归：面板展开时解析完成 → 预览即时同步（无需重开面板） ───────────────
@@ -219,11 +221,13 @@ namespace ToolKitHMI.Tests.ViewModels
             inputRow.FrameCount.Should().Be(3, "130 Input 成员 → 3 帧");
             inputRow.DisplayName.Should().Be("InputMonitor(3)", "标题行带帧数目统计");
             inputRow.FrameCells.Should().HaveCount(3);
-            inputRow.FrameCells.Should().Contain("帧02=0x5FD", "定宽单元格格式（两位零填充），解析完成即刷新");
+            inputRow.FrameCells[2].FrameLabel.Should().Be("帧02=", "帧标签两位零填充前缀");
+            inputRow.FrameCells[2].Text.Should().Be("0x5FD", "解析完成即刷新");
+            inputRow.FrameCells[2].IsManual.Should().BeFalse("未修正单元格为计算值");
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "OutputMonitor")
-                .FrameCells.Should().Contain("帧01=0x6FE");
+                .FrameCells[1].Text.Should().Be("0x6FE");
             vm.CanIdPreviewRows.Single(r => r.FunctionName == HwaCanIdConfig.RxCalloutFuncName)
-                .FrameCells.Should().Contain("帧01=0x5F1", "100 Output 成员 → 2 接收帧");
+                .FrameCells[1].Text.Should().Be("0x5F1", "100 Output 成员 → 2 接收帧");
             vm.CanIdPreviewRows.Count(r => r.IsLastRow).Should().Be(1, "仅最后一行（接收回调）无底部分隔线");
             vm.CanIdPreviewRows.Last().IsLastRow.Should().BeTrue();
         }
@@ -233,7 +237,7 @@ namespace ToolKitHMI.Tests.ViewModels
         {
             var vm = await ParseMembersAsync(BuildMultiFrameMembers());
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor")
-                .FrameCells.Should().Contain("帧02=0x5FD", "前置：解析后多帧预览");
+                .FrameCells[2].Text.Should().Be("0x5FD", "前置：解析后多帧预览");
 
             // Act：清空文件（命令在生产中由 UI 按钮触发，镜像其线程模型：
             // ClearItemsBatch 仅在集合访问线程同步执行，非该线程时异步调度后返回）
@@ -241,10 +245,13 @@ namespace ToolKitHMI.Tests.ViewModels
 
             // Assert：成员清空 → 预览回落单帧默认
             vm.EnumMembers.Should().BeEmpty();
-            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor")
-                .FrameCells.Should().Equal(new[] { "帧00=0x5FF" }, "清空后帧数估算回落 1 帧");
-            vm.CanIdPreviewRows.Single(r => r.FunctionName == HwaCanIdConfig.RxCalloutFuncName)
-                .FrameCells.Should().Equal(new[] { "帧00=0x5F0" });
+            var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
+            inputRow.FrameCells.Should().HaveCount(1, "清空后帧数估算回落 1 帧");
+            inputRow.FrameCells[0].FrameLabel.Should().Be("帧00=");
+            inputRow.FrameCells[0].Text.Should().Be("0x5FF");
+            var rxRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == HwaCanIdConfig.RxCalloutFuncName);
+            rxRow.FrameCells.Should().HaveCount(1);
+            rxRow.FrameCells[0].Text.Should().Be("0x5F0");
         }
 
         // ─────────── 回归：AdcMonitor 帧数估算与生成器总线口径一致（CANFD 不再多显帧） ───────────
@@ -260,13 +267,14 @@ namespace ToolKitHMI.Tests.ViewModels
             var adcRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "AdcMonitor");
             adcRow.FrameCount.Should().Be(9, "经典 CAN 66 槽 → 9 帧");
             adcRow.FrameCells.Should().HaveCount(9);
-            adcRow.FrameCells[8].Should().Be("帧08=0x7F7");
+            adcRow.FrameCells[8].FrameLabel.Should().Be("帧08=");
+            adcRow.FrameCells[8].Text.Should().Be("0x7F7");
 
             vm.IsCanFd = true;   // 总线切换 → 预览联动刷新（集合重建，重新取行）
 
             adcRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "AdcMonitor");
             adcRow.FrameCount.Should().Be(2, "CANFD 66 槽 → 2 帧，与生成器一致");
-            adcRow.FrameCells.Should().Equal(new[] { "帧00=0x7FF", "帧01=0x7FE" },
+            adcRow.FrameCells.Select(c => c.Text).Should().Equal(new[] { "0x7FF", "0x7FE" },
                 "CANFD 实际只生成 2 帧，预览不得多显");
         }
 
@@ -284,8 +292,130 @@ namespace ToolKitHMI.Tests.ViewModels
             var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
             inputRow.FrameCount.Should().Be(10, "600 Input 成员 → 10 帧");
             inputRow.FrameCells.Should().HaveCount(10);
-            inputRow.FrameCells.Should().Contain("帧07=0x5F8", "前 8 帧照常显示");
-            inputRow.FrameCells.Should().Contain("帧09=0x5F6", "第 9、10 帧不再被截断（修复前 maxPerFunc=8 丢弃）");
+            inputRow.FrameCells[7].Text.Should().Be("0x5F8", "前 8 帧照常显示");
+            inputRow.FrameCells[9].Text.Should().Be("0x5F6", "第 9、10 帧不再被截断（修复前 maxPerFunc=8 丢弃）");
+        }
+
+        // ─────────── 帧映射手动修正：单元格编辑 → 仅本次生效按修正值生成 ───────────
+
+        [Fact]
+        public async Task ApplyCanIdOnly_AfterManualFrameEdit_CurrentConfigUsesCorrectedId()
+        {
+            // Arrange：Input 3 帧（帧2 计算值 0x5FD）
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
+
+            // Act：手动修正帧 2 → 0x5FA → 仅本次生效
+            inputRow.FrameCells[2].Text = "0x5FA";
+            vm.ApplyCanIdOnlyCommand.Execute();
+
+            // Assert：生效配置按修正值返回帧 ID，其余帧保持计算值
+            vm.HasCanIdError.Should().BeFalse();
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FA, "修正帧按手动值");
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 0).Should().Be(0x5FF, "未修正帧保持计算值");
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 1).Should().Be(0x5FE);
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().ContainKey(
+                HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 2), "修正值进入覆盖表");
+        }
+
+        [Fact]
+        public async Task FrameCell_EditToInvalidText_SetsErrorThenFixRestoresApply()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            var cell = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[2];
+
+            // Act 1：输入非法文本
+            cell.Text = "GG";
+
+            // Assert 1：错误置位 + Apply 禁用（CanIdErrorText 观察）
+            vm.HasCanIdError.Should().BeTrue();
+            vm.CanIdErrorText.Should().Contain("InputMonitor 帧02");
+            vm.ApplyCanIdOnlyCommand.CanExecute().Should().BeFalse("单元格非法时 Apply 禁用");
+
+            // Act 2：改回合法值
+            cell.Text = "0x5FA";
+
+            // Assert 2：错误清除 + Apply 恢复
+            vm.HasCanIdError.Should().BeFalse();
+            vm.ApplyCanIdOnlyCommand.CanExecute().Should().BeTrue();
+            cell.IsManual.Should().BeTrue("0x5FA ≠ 计算值 0x5FD → 手动修正态");
+        }
+
+        [Fact]
+        public async Task FrameCell_EditBackToComputed_RemovesOverride()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            var cell = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[2];
+
+            cell.Text = "0x5FA";   // 修正
+            vm.ApplyCanIdOnlyCommand.Execute();
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().HaveCount(1, "前置：修正已应用");
+
+            // Act：改回计算值
+            cell.Text = "0x5FD";
+            vm.ApplyCanIdOnlyCommand.Execute();
+
+            // Assert：覆盖移除，配置按计算值
+            cell.IsManual.Should().BeFalse("改回计算值 → 非手动修正态");
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().BeEmpty("改回计算值 → 覆盖移除");
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FD);
+        }
+
+        [Fact]
+        public async Task ManualFrameEdit_BaseAddressChange_OverridesPreserved()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
+            inputRow.FrameCells[2].Text = "0x5FA";   // 修正帧 2
+
+            // Act：修改基址 → 预览重建（修正为绝对 ID，应保留）
+            vm.CanIdInputText = "0x600";
+            var rebuiltRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
+
+            // Assert：未修正帧按新基址重算，修正帧保留手动值
+            rebuiltRow.FrameCells[0].Text.Should().Be("0x600", "未修正帧按新基址 0x600 重算");
+            rebuiltRow.FrameCells[1].Text.Should().Be("0x5FF");
+            rebuiltRow.FrameCells[2].Text.Should().Be("0x5FA", "修正值为绝对 ID，基址变更后保留");
+            rebuiltRow.FrameCells[2].IsManual.Should().BeTrue();
+
+            // 应用后修正帧仍生效
+            vm.ApplyCanIdOnlyCommand.Execute();
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FA);
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 0).Should().Be(0x600);
+        }
+
+        [Fact]
+        public async Task ResetCanIdConfigToDefault_ClearsManualOverrides()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
+            inputRow.FrameCells[2].Text = "0x5FA";
+            vm.ApplyCanIdOnlyCommand.Execute();
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().HaveCount(1, "前置：修正已应用");
+
+            // Act：恢复默认
+            vm.ResetCanIdConfigToDefault();
+            var resetRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
+
+            // Assert：覆盖清空，单元格回到计算值
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().BeEmpty("重置清空全部帧级修正");
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FD, "重置后按默认基址计算");
+            resetRow.FrameCells[2].Text.Should().Be("0x5FD");
+            resetRow.FrameCells[2].IsManual.Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task ApplyCanIdOnly_AfterRxFrameEdit_CurrentConfigUsesCorrectedRxId()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            var rxRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == HwaCanIdConfig.RxCalloutFuncName);
+
+            rxRow.FrameCells[1].Text = "0x6AB";   // 接收回调帧 1 手动修正
+            vm.ApplyCanIdOnlyCommand.Execute();
+
+            vm.HasCanIdError.Should().BeFalse();
+            vm.CurrentCanIdConfig.GetRxCalloutPduId(1).Should().Be(0x6AB, "接收回调修正帧按手动值");
+            vm.CurrentCanIdConfig.GetRxCalloutPduId(0).Should().Be(0x5F0, "未修正帧保持基址计算值");
         }
     }
 }

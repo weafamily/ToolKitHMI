@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace ToolKitHMI.Services.HwaIoGen
@@ -71,11 +72,42 @@ namespace ToolKitHMI.Services.HwaIoGen
         public FrameIdOrder FrameOrder { get; init; } = DefaultFrameOrder;
 
         /// <summary>
-        /// 按 Monitor 函数名 + 帧序号计算最终 CAN ID（考虑越界钳制）。
-        /// 未知函数名回落到 InputMonitor 基址。
+        /// 帧映射手动修正表：key = <see cref="BuildFrameOverrideKey(funcName, frameIndex)"/>，
+        /// value = 该帧手动指定的 CAN ID（绝对值，覆盖基址+方向计算结果）。
+        /// 仅会话内生效（「仅本次生效」应用），不参与 JSON 持久化。
+        /// </summary>
+        public IReadOnlyDictionary<string, int> FrameIdOverrides { get; init; }
+            = new Dictionary<string, int>();
+
+        /// <summary>构造帧级覆盖 key："函数名:帧序号"（如 "InputMonitor:3"）。</summary>
+        public static string BuildFrameOverrideKey(string funcName, int frameIndex)
+            => string.Format(CultureInfo.InvariantCulture, "{0}:{1}", funcName, frameIndex);
+
+        /// <summary>
+        /// 解析十六进制 CAN ID 文本（可带 0x/0X/&amp;h 前缀或不带）。
+        /// 空串/空白/非法格式/溢出返回 false。供面板基址输入与帧单元格编辑共用。
+        /// </summary>
+        public static bool TryParseCanIdHex(string? text, out int value)
+        {
+            value = 0;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            var trimmed = text.Trim();
+            bool hasPrefix = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
+                             trimmed.StartsWith("&h", StringComparison.OrdinalIgnoreCase);
+            string core = hasPrefix ? trimmed.Substring(2) : trimmed;
+            if (core.Length == 0) return false;
+            return int.TryParse(core, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
+        }
+
+        /// <summary>
+        /// 按 Monitor 函数名 + 帧序号计算最终 CAN ID：优先取手动修正值，
+        /// 无修正时按基址+方向计算（考虑越界钳制）。未知函数名回落到 InputMonitor 基址。
         /// </summary>
         public int GetMonitorCanId(string funcName, int frameIndex)
         {
+            if (TryGetFrameOverride(funcName, frameIndex, out int manualId))
+                return manualId;
+
             int baseId = funcName switch
             {
                 nameof(InputMonitorBaseId) or "InputMonitor" => InputMonitorBaseId,
@@ -94,22 +126,43 @@ namespace ToolKitHMI.Services.HwaIoGen
         }
 
         /// <summary>
-        /// 按接收回调帧序号计算最终 CanRxPduId（恒递增 + 上界钳制 [0x000, 0x7FF]）。
+        /// 按接收回调帧序号计算最终 CanRxPduId：优先取手动修正值，
+        /// 无修正时按基址恒递增 + 钳制 [0x000, 0x7FF]。
         /// 接收方向帧序号语义与 Monitor 相反（命令按序递增），不使用 <see cref="FrameOrder"/>。
         /// </summary>
         public int GetRxCalloutPduId(int frameIndex)
         {
+            if (TryGetFrameOverride(RxCalloutFuncName, frameIndex, out int manualId))
+                return manualId;
+
             int result = RxCalloutBaseId + frameIndex;
             if (result < MinCanId) result = MinCanId;
             if (result > MaxCanId) result = MaxCanId;
             return result;
         }
 
+        /// <summary>查询帧级手动修正值（函数名 + 帧序号命中）。</summary>
+        private bool TryGetFrameOverride(string funcName, int frameIndex, out int manualId)
+            => FrameIdOverrides.TryGetValue(BuildFrameOverrideKey(funcName, frameIndex), out manualId);
+
+        /// <summary>
+        /// 拷贝当前配置并替换帧级手动修正表（快照拷贝，后续调用方修改源字典不影响本实例）。
+        /// </summary>
+        public HwaCanIdConfig WithFrameIdOverrides(IReadOnlyDictionary<string, int> overrides) => new()
+        {
+            InputMonitorBaseId = InputMonitorBaseId,
+            OutputMonitorBaseId = OutputMonitorBaseId,
+            AdcMonitorBaseId = AdcMonitorBaseId,
+            RxCalloutBaseId = RxCalloutBaseId,
+            FrameOrder = FrameOrder,
+            FrameIdOverrides = new Dictionary<string, int>(overrides),
+        };
+
         /// <summary>接收回调函数名（预览行 key，与生成器 FunctionName 一致）</summary>
         public const string RxCalloutFuncName = "HWA_IO_Test_Message_Received_Callout";
 
         /// <summary>
-        /// 校验 4 个基址是否都落在 [0x000, 0x7FF]。
+        /// 校验 4 个基址与全部帧级手动修正值是否都落在 [0x000, 0x7FF]。
         /// 返回 null 表示全部合法，否则返回包含字段名 + 当前值 + 合法范围的描述。
         /// </summary>
         public string? Validate()
@@ -126,6 +179,12 @@ namespace ToolKitHMI.Services.HwaIoGen
                 Check(nameof(AdcMonitorBaseId), AdcMonitorBaseId),
                 Check(nameof(RxCalloutBaseId), RxCalloutBaseId),
             }.Where(e => e != null).ToList();
+
+            foreach (var kv in FrameIdOverrides)
+            {
+                string? frameError = Check($"帧修正[{kv.Key}]", kv.Value);
+                if (frameError != null) errors.Add(frameError);
+            }
 
             return errors.Count == 0 ? null : string.Join("; ", errors!);
         }

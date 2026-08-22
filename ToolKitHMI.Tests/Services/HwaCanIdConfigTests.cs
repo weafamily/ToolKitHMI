@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using FluentAssertions;
 using ToolKitHMI.Models;
@@ -199,6 +200,150 @@ namespace ToolKitHMI.Tests.Services
             cfg.GetRxCalloutPduId(1).Should().Be(0x7FF);
             cfg.GetRxCalloutPduId(2).Should().Be(0x7FF);   // 钳制
             cfg.GetRxCalloutPduId(999).Should().Be(0x7FF);
+        }
+
+        // ────────────────────────── 帧级手动修正（FrameIdOverrides） ──────────────────────────
+
+        [Fact]
+        public void BuildFrameOverrideKey_CombinesFuncNameAndFrameIndex()
+        {
+            HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 3).Should().Be("InputMonitor:3");
+            HwaCanIdConfig.BuildFrameOverrideKey(HwaCanIdConfig.RxCalloutFuncName, 0)
+                .Should().Be("HWA_IO_Test_Message_Received_Callout:0");
+        }
+
+        [Fact]
+        public void TryParseCanIdHex_ValidPrefixAndBareHex_Parses()
+        {
+            HwaCanIdConfig.TryParseCanIdHex("0x5FF", out int v1).Should().BeTrue();
+            v1.Should().Be(0x5FF);
+
+            HwaCanIdConfig.TryParseCanIdHex("0X5ff", out int v2).Should().BeTrue();
+            v2.Should().Be(0x5FF);
+
+            HwaCanIdConfig.TryParseCanIdHex("&h5FF", out int v3).Should().BeTrue();
+            v3.Should().Be(0x5FF);
+
+            HwaCanIdConfig.TryParseCanIdHex("5FF", out int v4).Should().BeTrue();
+            v4.Should().Be(0x5FF);
+
+            HwaCanIdConfig.TryParseCanIdHex(" 0x5FF ", out int v5).Should().BeTrue();
+            v5.Should().Be(0x5FF);
+        }
+
+        [Fact]
+        public void TryParseCanIdHex_InvalidText_ReturnsFalse()
+        {
+            HwaCanIdConfig.TryParseCanIdHex(null, out _).Should().BeFalse();
+            HwaCanIdConfig.TryParseCanIdHex(string.Empty, out _).Should().BeFalse();
+            HwaCanIdConfig.TryParseCanIdHex("   ", out _).Should().BeFalse();
+            HwaCanIdConfig.TryParseCanIdHex("GG", out _).Should().BeFalse();
+            HwaCanIdConfig.TryParseCanIdHex("0x", out _).Should().BeFalse("前缀后无十六进制主体");
+            HwaCanIdConfig.TryParseCanIdHex("12345678901", out _).Should().BeFalse("超出 int 的十六进制溢出");
+        }
+
+        [Fact]
+        public void GetMonitorCanId_FrameOverride_TakesPrecedenceOverBaseCalc()
+        {
+            // Arrange：帧 2 手动修正为 0x5FA（默认递减计算值应为 0x5FD）
+            var cfg = HwaCanIdConfig.Default.WithFrameIdOverrides(
+                new Dictionary<string, int> { [HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 2)] = 0x5FA });
+
+            // Act / Assert：修正帧按手动值，同函数其余帧保持计算值
+            cfg.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FA);
+            cfg.GetMonitorCanId("InputMonitor", 0).Should().Be(0x5FF);
+            cfg.GetMonitorCanId("InputMonitor", 1).Should().Be(0x5FE);
+        }
+
+        [Fact]
+        public void GetMonitorCanId_OverrideOnOtherFunction_DoesNotAffectInputFrames()
+        {
+            // Arrange：仅修正 OutputMonitor 帧 1
+            var cfg = HwaCanIdConfig.Default.WithFrameIdOverrides(
+                new Dictionary<string, int> { [HwaCanIdConfig.BuildFrameOverrideKey("OutputMonitor", 1)] = 0x6FA });
+
+            // Act / Assert：InputMonitor 计算不受影响
+            cfg.GetMonitorCanId("InputMonitor", 1).Should().Be(0x5FE);
+            cfg.GetMonitorCanId("OutputMonitor", 1).Should().Be(0x6FA);
+        }
+
+        [Fact]
+        public void GetRxCalloutPduId_FrameOverride_TakesPrecedence()
+        {
+            // Arrange：接收回调帧 1 修正为 0x6AB（默认恒递增值应为 0x5F1）
+            var cfg = HwaCanIdConfig.Default.WithFrameIdOverrides(
+                new Dictionary<string, int>
+                {
+                    [HwaCanIdConfig.BuildFrameOverrideKey(HwaCanIdConfig.RxCalloutFuncName, 1)] = 0x6AB,
+                });
+
+            // Act / Assert
+            cfg.GetRxCalloutPduId(1).Should().Be(0x6AB);
+            cfg.GetRxCalloutPduId(0).Should().Be(0x5F0, "未修正帧保持基址");
+        }
+
+        [Fact]
+        public void WithFrameIdOverrides_CopiesBaseFieldsAndSnapshotsOverrides()
+        {
+            // Arrange：自定义基址 + 一处修正
+            var source = new HwaCanIdConfig
+            {
+                InputMonitorBaseId = 0x600,
+                OutputMonitorBaseId = 0x6F0,
+                AdcMonitorBaseId = 0x7F0,
+                RxCalloutBaseId = 0x500,
+                FrameOrder = FrameIdOrder.Increment,
+            };
+            var overrides = new Dictionary<string, int>
+            {
+                [HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 1)] = 0x605,
+            };
+
+            // Act
+            var cfg = source.WithFrameIdOverrides(overrides);
+            overrides[HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 1)] = 0x100;   // 源字典突变
+
+            // Assert：基址/方向拷贝保留；覆盖表为快照（源突变不影响）
+            cfg.InputMonitorBaseId.Should().Be(0x600);
+            cfg.OutputMonitorBaseId.Should().Be(0x6F0);
+            cfg.AdcMonitorBaseId.Should().Be(0x7F0);
+            cfg.RxCalloutBaseId.Should().Be(0x500);
+            cfg.FrameOrder.Should().Be(FrameIdOrder.Increment);
+            cfg.GetMonitorCanId("InputMonitor", 1).Should().Be(0x605, "覆盖表为快照拷贝");
+
+            // Assert：源实例不含覆盖（不可变拷贝语义）
+            source.FrameIdOverrides.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Validate_FrameOverrideOutOfRange_ReturnsErrorMessage()
+        {
+            // Arrange：修正值超出 11-bit 上限
+            var cfg = HwaCanIdConfig.Default.WithFrameIdOverrides(
+                new Dictionary<string, int> { [HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 0)] = 0x800 });
+
+            // Act
+            var error = cfg.Validate();
+
+            // Assert
+            error.Should().NotBeNull();
+            error.Should().Contain("帧修正[InputMonitor:0]");
+            error.Should().Contain("0x800");
+        }
+
+        [Fact]
+        public void Validate_FrameOverrideInRange_ReturnsNull()
+        {
+            // Arrange：边界值 0x000 与 0x7FF 均合法
+            var cfg = HwaCanIdConfig.Default.WithFrameIdOverrides(
+                new Dictionary<string, int>
+                {
+                    [HwaCanIdConfig.BuildFrameOverrideKey("InputMonitor", 0)] = 0x000,
+                    [HwaCanIdConfig.BuildFrameOverrideKey("AdcMonitor", 1)] = 0x7FF,
+                });
+
+            // Act / Assert
+            cfg.Validate().Should().BeNull();
         }
 
         // ────────────────────────── 生成器消费配置 ──────────────────────────

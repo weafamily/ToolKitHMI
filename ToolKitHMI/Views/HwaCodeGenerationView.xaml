@@ -109,6 +109,7 @@
         <SolidColorBrush x:Key="CanIdTextPrimary" Color="#333333" />
         <SolidColorBrush x:Key="CanIdTextSecondary" Color="#666666" />
         <SolidColorBrush x:Key="CanIdTextMuted" Color="#888888" />
+        <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
         <SolidColorBrush x:Key="CanIdGridLine" Color="#E0E4EB" />
 
         <Style x:Key="CanIdPanelHeaderStyle" TargetType="Border">
@@ -158,6 +159,47 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <!--  帧映射手动修正单元格输入框 — 紧凑底线风格；手动修正（IsManual）时蓝色高亮  -->
+        <Style x:Key="CanIdFrameCellBoxStyle" TargetType="TextBox">
+            <Setter Property="Width" Value="48" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="Padding" Value="2,1" />
+            <Setter Property="Foreground" Value="{StaticResource CanIdTextSecondary}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource CanIdBorder}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="CaretBrush" Value="{StaticResource CanIdAccent}" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer
+                                x:Name="PART_ContentHost"
+                                VerticalAlignment="Center"
+                                Focusable="False" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter Property="BorderBrush" Value="{StaticResource CanIdAccent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsManual, Mode=OneWay}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource CanIdAccent}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="CanIdSmallButtonStyle" TargetType="Button">
@@ -888,13 +930,18 @@
                             </Grid>
                         </StackPanel>
 
-                        <!-- ===== 预览列表 ===== -->
+                        <!-- ===== 帧映射手动修正列表 ===== -->
                         <TextBlock Style="{StaticResource CanIdLabelStyle}"
                                    Margin="0,0,0,6"
                                    FontSize="11"
                                    FontWeight="SemiBold">
-                            <Run Text="帧映射预览" />
+                            <Run Text="帧映射手动修正" />
                         </TextBlock>
+                        <TextBlock Text="直接编辑帧 ID（蓝色 = 手动修正），点击「仅本次生效」后按修正值生成代码"
+                                   FontSize="10"
+                                   Foreground="{StaticResource CanIdTextMuted}"
+                                   Margin="0,0,0,6"
+                                   TextWrapping="Wrap" />
                         <Border BorderBrush="{StaticResource CanIdBorder}"
                                 BorderThickness="1"
                                 CornerRadius="4"
@@ -913,7 +960,26 @@
                                                        Foreground="{StaticResource CanIdTextPrimary}"
                                                        FontWeight="Medium"
                                                        FontSize="11" />
-                                            <!-- 每帧一个独立单元格（TextBlock），WrapPanel 整块换行——
+
+                                            <!-- 错误占位行：基址非法时显示错误描述（无可编辑单元格） -->
+                                            <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}"
+                                                       Margin="0,4,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
+                                                        <Setter Property="FontSize" Value="11" />
+                                                        <Setter Property="TextWrapping" Value="Wrap" />
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsErrorRow, Mode=OneWay}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+
+                                            <!-- 每帧一个原子单元格（帧标签 + 可编辑 ID 输入框），WrapPanel 整块换行——
                                                  单元格（帧00=0x5FF）永不被拆断，换行后各列天然对齐 -->
                                             <ItemsControl ItemsSource="{Binding FrameCells, Mode=OneWay}">
                                                 <ItemsControl.ItemsPanel>
@@ -923,11 +989,17 @@
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding Mode=OneWay}"
-                                                                   Foreground="{StaticResource CanIdTextSecondary}"
-                                                                   FontFamily="Consolas"
-                                                                   FontSize="11"
-                                                                   Margin="0,3,12,0" />
+                                                        <StackPanel Orientation="Horizontal"
+                                                                    Margin="0,3,12,0">
+                                                            <TextBlock Text="{Binding FrameLabel, Mode=OneWay}"
+                                                                       Foreground="{StaticResource CanIdTextSecondary}"
+                                                                       FontFamily="Consolas"
+                                                                       FontSize="11"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBox Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                     Style="{StaticResource CanIdFrameCellBoxStyle}"
+                                                                     ToolTip="手动修正该帧 CAN ID（0x000 – 0x7FF）" />
+                                                        </StackPanel>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>

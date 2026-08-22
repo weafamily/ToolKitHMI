@@ -5,7 +5,6 @@ using Prism.Navigation.Regions;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
@@ -55,6 +54,9 @@ namespace ToolKitHMI.ViewModels
         private int _canIdAdcFrames = 1;
         private int _canIdRxFrames = 1;
         private bool _isCanIdPanelReady;             // 面板属性初始化完成标志
+        /// <summary>帧映射手动修正存储（key = HwaCanIdConfig.BuildFrameOverrideKey，value = 修正后 CAN ID）。
+        /// 会话内持久：基址变更/帧数变化时保留（修正值为绝对 ID）；Reset/配置加载时重建。</summary>
+        private readonly Dictionary<string, int> _manualFrameIds = new();
 
         [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -364,16 +366,23 @@ namespace ToolKitHMI.ViewModels
             catch (Exception ex) { LogError(ex, "重置 CAN ID 配置异常"); }
         }
 
-        /// <summary>仅本次生效：从输入构建 HwaCanIdConfig → 调用 ApplyCanIdConfig。</summary>
+        /// <summary>仅本次生效：从输入构建基址配置 → 合并帧映射手动修正 → 调用 ApplyCanIdConfig。</summary>
         private void ExecuteApplyCanIdOnly()
         {
-            if (!TryBuildCanIdPanelConfig(out var cfg, out var error))
+            if (!TryBuildCanIdPanelConfig(out var baseCfg, out var error))
             {
                 CanIdErrorText = error ?? string.Empty;
                 return;
             }
+            // 帧单元格存在非法文本（如编辑中）时禁止应用——CanExecute 已由 CanIdErrorText 拦截，此处兜底
+            if (!TryValidateFrameCells(out string? cellError))
+            {
+                CanIdErrorText = cellError ?? string.Empty;
+                return;
+            }
             try
             {
+                var cfg = baseCfg.WithFrameIdOverrides(_manualFrameIds);
                 string? applyErr = ApplyCanIdConfig(cfg);
                 if (applyErr != null)
                 {
@@ -384,7 +393,8 @@ namespace ToolKitHMI.ViewModels
                 StatusText = $"CAN ID 配置已更新：{_canIdConfigSourceDisplay}";
                 LogInfo($"CAN ID 配置（仅本次生效）：Input=0x{cfg.InputMonitorBaseId:X3}, " +
                         $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, " +
-                        $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}");
+                        $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}, " +
+                        $"帧修正={cfg.FrameIdOverrides.Count} 处");
             }
             catch (Exception ex)
             {
@@ -393,9 +403,13 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        /// <summary>把当前生效的 _currentCanIdConfig 同步回面板输入属性 → 刷新预览。</summary>
+        /// <summary>把当前生效的 _currentCanIdConfig 同步回面板输入属性 → 刷新预览。
+        /// 帧级覆盖存储随配置重建：Apply 后保持、Reset/加载新配置后清空。</summary>
         private void SyncCanIdPanelFromCurrent()
         {
+            _manualFrameIds.Clear();
+            foreach (var kv in _currentCanIdConfig.FrameIdOverrides)
+                _manualFrameIds[kv.Key] = kv.Value;
             _canIdInputText = FormatCanIdHex(_currentCanIdConfig.InputMonitorBaseId);
             _canIdOutputText = FormatCanIdHex(_currentCanIdConfig.OutputMonitorBaseId);
             _canIdAdcText = FormatCanIdHex(_currentCanIdConfig.AdcMonitorBaseId);
@@ -448,7 +462,7 @@ namespace ToolKitHMI.ViewModels
             _canIdRxFrames = rxFrames;
         }
 
-        /// <summary>重新计算预览行 + 十进制提示 + 错误文本。</summary>
+        /// <summary>重新计算帧映射手动修正行 + 十进制提示 + 错误文本。</summary>
         internal void RefreshCanIdPreview()
         {
             if (!_isCanIdPanelReady) return;
@@ -457,8 +471,7 @@ namespace ToolKitHMI.ViewModels
                 CanIdErrorText = error ?? string.Empty;
                 CanIdInputDecimal = CanIdOutputDecimal = CanIdAdcDecimal = CanIdRxDecimal = 0;
                 CanIdPreviewRows.Clear();
-                CanIdPreviewRows.Add(new CanIdPreviewRow("⚠ 输入无效", 0,
-                    new[] { error ?? "请填写合法的十六进制基址" }, IsLastRow: true));
+                CanIdPreviewRows.Add(new CanIdPreviewRow(error ?? "请填写合法的十六进制基址"));
                 return;
             }
             CanIdErrorText = string.Empty;
@@ -476,35 +489,82 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// 构建监控函数预览行。每帧生成一个定宽单元格（帧序号两位零填充 + 0xXXX），
+        /// 构建监控函数修正行。每帧一个可编辑单元格（帧序号两位零填充前缀 + 0xXXX 文本框），
         /// UI 层 WrapPanel 逐单元格布局——整帧作为原子元素换行，各列天然对齐。
         /// </summary>
-        private static CanIdPreviewRow BuildCanIdPreviewRow(string funcName, HwaCanIdConfig cfg, int frames)
+        private CanIdPreviewRow BuildCanIdPreviewRow(string funcName, HwaCanIdConfig cfg, int frames)
         {
-            var cells = new List<string>(frames);
+            var cells = new List<CanIdFrameCell>(frames);
             for (int f = 0; f < frames; f++)
-                cells.Add(string.Format(CultureInfo.InvariantCulture, "帧{0:D2}=0x{1:X3}", f, cfg.GetMonitorCanId(funcName, f)));
+                cells.Add(CreateFrameCell(funcName, f, cfg.GetMonitorCanId(funcName, f)));
             return new CanIdPreviewRow(funcName, frames, cells);
         }
 
-        /// <summary>接收回调预览行：帧序号恒递增（与 HwaRxCalloutGenerator 同语义）；预览列表最后一行（无底部分隔线）。</summary>
-        private static CanIdPreviewRow BuildCanIdRxPreviewRow(HwaCanIdConfig cfg, int frames)
+        /// <summary>接收回调修正行：帧序号恒递增（与 HwaRxCalloutGenerator 同语义）；列表最后一行（无底部分隔线）。</summary>
+        private CanIdPreviewRow BuildCanIdRxPreviewRow(HwaCanIdConfig cfg, int frames)
         {
-            var cells = new List<string>(frames);
+            var cells = new List<CanIdFrameCell>(frames);
             for (int f = 0; f < frames; f++)
-                cells.Add(string.Format(CultureInfo.InvariantCulture, "帧{0:D2}=0x{1:X3}", f, cfg.GetRxCalloutPduId(f)));
-            return new CanIdPreviewRow(HwaCanIdConfig.RxCalloutFuncName, frames, cells, IsLastRow: true);
+                cells.Add(CreateFrameCell(HwaCanIdConfig.RxCalloutFuncName, f, cfg.GetRxCalloutPduId(f)));
+            return new CanIdPreviewRow(HwaCanIdConfig.RxCalloutFuncName, frames, cells, isLastRow: true);
         }
 
-        /// <summary>从面板文本输入构建 HwaCanIdConfig；失败写 error 描述。</summary>
+        /// <summary>
+        /// 构造帧单元格：优先显示手动修正值；修正值已与计算值一致时视为冗余并从存储移除。
+        /// </summary>
+        private CanIdFrameCell CreateFrameCell(string funcName, int frameIndex, int computed)
+        {
+            int? manual = null;
+            string key = HwaCanIdConfig.BuildFrameOverrideKey(funcName, frameIndex);
+            if (_manualFrameIds.TryGetValue(key, out int stored))
+            {
+                if (stored == computed) _manualFrameIds.Remove(key);
+                else manual = stored;
+            }
+            return new CanIdFrameCell(frameIndex, computed, manual, cell => OnFrameCellEdited(funcName, cell));
+        }
+
+        /// <summary>帧单元格编辑回调：合法修正写入覆盖存储（改回计算值则移除）→ 重算单元格错误状态。</summary>
+        private void OnFrameCellEdited(string funcName, CanIdFrameCell cell)
+        {
+            string key = HwaCanIdConfig.BuildFrameOverrideKey(funcName, cell.FrameIndex);
+            if (cell.IsValid)
+            {
+                if (cell.IsManual) _manualFrameIds[key] = cell.ParsedValue!.Value;
+                else _manualFrameIds.Remove(key);
+            }
+            // 单元格仅在基址合法时存在，故此处错误状态仅由单元格合法性决定
+            CanIdErrorText = TryValidateFrameCells(out string? cellError) ? string.Empty : cellError!;
+        }
+
+        /// <summary>校验当前修正行全部单元格文本；任一非法返回 false 并给出首处错误描述。</summary>
+        internal bool TryValidateFrameCells(out string? error)
+        {
+            foreach (var row in CanIdPreviewRows)
+            {
+                if (row.IsErrorRow) continue;
+                foreach (var cell in row.FrameCells)
+                {
+                    if (!cell.IsValid)
+                    {
+                        error = $"{row.FunctionName} 帧{cell.FrameIndex:D2} ID 格式无效（期望 0x000 – 0x7FF）";
+                        return false;
+                    }
+                }
+            }
+            error = null;
+            return true;
+        }
+
+        /// <summary>从面板基址文本输入构建 HwaCanIdConfig（不含帧级修正——由 Apply 单独合并）；失败写 error 描述。</summary>
         internal bool TryBuildCanIdPanelConfig(out HwaCanIdConfig cfg, out string? error)
         {
             cfg = HwaCanIdConfig.Default;
             error = null;
-            if (!TryParseCanIdHex(CanIdInputText, out var inputId)) { error = "InputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
-            if (!TryParseCanIdHex(CanIdOutputText, out var outputId)) { error = "OutputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
-            if (!TryParseCanIdHex(CanIdAdcText, out var adcId)) { error = "AdcMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
-            if (!TryParseCanIdHex(CanIdRxText, out var rxId)) { error = "接收回调基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdInputText, out var inputId)) { error = "InputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdOutputText, out var outputId)) { error = "OutputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdAdcText, out var adcId)) { error = "AdcMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            if (!HwaCanIdConfig.TryParseCanIdHex(CanIdRxText, out var rxId)) { error = "接收回调基址格式无效（期望 0x000 – 0x7FF）"; return false; }
             var built = new HwaCanIdConfig
             {
                 InputMonitorBaseId = inputId,
@@ -520,18 +580,6 @@ namespace ToolKitHMI.ViewModels
         }
 
         internal static string FormatCanIdHex(int value) => $"0x{value:X3}";
-
-        internal static bool TryParseCanIdHex(string? text, out int value)
-        {
-            value = 0;
-            if (string.IsNullOrWhiteSpace(text)) return false;
-            var trimmed = text.Trim();
-            bool hasPrefix = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
-                             trimmed.StartsWith("&h", StringComparison.OrdinalIgnoreCase);
-            string core = hasPrefix ? trimmed.Substring(2) : trimmed;
-            if (core.Length == 0) return false;
-            return int.TryParse(core, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
-        }
 
         /// <summary>
         /// 目标枚举类型名（默认 INPUTS_ENUM，仅作显示参考）。
