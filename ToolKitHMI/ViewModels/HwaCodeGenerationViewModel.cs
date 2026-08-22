@@ -1127,7 +1127,8 @@ namespace ToolKitHMI.ViewModels
             string? dir = Path.GetDirectoryName(LoadedFilePath);
             if (string.IsNullOrEmpty(dir))
                 dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-            string suggest = Path.Combine(dir, "hwa_Io_test.c");
+            // 建议文件名带生成时间戳（yyyyMMdd_HHmmss），多次导出互不覆盖
+            string suggest = Path.Combine(dir, $"Hwa_Io_Gen_{DateTime.Now:yyyyMMdd_HHmmss}.c");
 
             var dlg = new SaveFileDialog
             {

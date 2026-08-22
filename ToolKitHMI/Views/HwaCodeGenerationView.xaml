@@ -90,10 +90,47 @@
             <Setter Property="Background" Value="#00897B" />
         </Style>
 
-        <!-- 清空按钮样式（Blue Grey 600）：与保存按钮（Teal 600）同为冷色系同明度阶，
-             低饱和灰蓝作次要/中性操作色，主次分明且不与 Teal 冲突 -->
-        <Style x:Key="ClearButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#546E7A" />
+        <!-- 清空按钮样式 — Material Outlined 次要操作：白底 + Teal 600 描边 + Teal 700 文字，
+             悬停浅 Teal 50 底；与保存按钮（Teal 600 实心主操作）同色系呼应，主次分明。
+             不 BasedOn PrimaryButton（其实心模板无边框层，描边需独立模板），尺寸/圆角/交互与主按钮一致 -->
+        <Style x:Key="ClearButton" TargetType="Button">
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="#00796B" />
+            <Setter Property="BorderBrush" Value="#00897B" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Width" Value="96" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="MainBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4" />
+                            <Border x:Name="HoverOverlay"
+                                    Background="#E0F2F1" CornerRadius="4"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="1" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="MainBorder" Property="Opacity" Value="0.45" />
+                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <!-- ========== CAN ID 右侧面板专属样式 ========== -->
@@ -495,32 +532,37 @@
                                    Foreground="#616161"
                                    VerticalAlignment="Center"
                                    Margin="4,0,8,0" />
+                        <!-- 搜索框 — 底部线条风格（与 CanId 基址输入框 CanIdPanelTextBoxStyle 同视觉），
+                             模板内联不共享样式：需携带水印占位层（基址框无水印），其余视觉参数一致 -->
                         <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                                  Width="240"
+                                 Height="26"
                                  FontSize="12"
                                  FontFamily="Consolas"
-                                 VerticalContentAlignment="Center"
-                                 Padding="6,4"
-                                 BorderBrush="#BBDEFB"
-                                 BorderThickness="1">
+                                 Padding="4,2"
+                                 Foreground="#333"
+                                 Background="Transparent"
+                                 BorderBrush="#DDE0E8"
+                                 BorderThickness="0,0,0,1"
+                                 CaretBrush="#0078D4">
                             <TextBox.Template>
                                 <ControlTemplate TargetType="TextBox">
-                                    <Border Background="#F5F8FF"
+                                    <Border Background="{TemplateBinding Background}"
                                             BorderBrush="{TemplateBinding BorderBrush}"
-                                            BorderThickness="{TemplateBinding BorderThickness}"
-                                            CornerRadius="4"
-                                            Padding="{TemplateBinding Padding}">
+                                            BorderThickness="{TemplateBinding BorderThickness}">
                                         <Grid>
                                             <!-- 水印靠右：输入文本从左起始，水印提示固定右端（需求：水印效果靠右侧显示） -->
                                             <TextBlock x:Name="Placeholder"
-                                                   Text="输入成员名关键字…"
+                                                   Text="输入成员名关键字"
                                                    FontSize="12"
                                                    Foreground="#BDBDBD"
                                                    HorizontalAlignment="Right"
                                                    VerticalAlignment="Center"
                                                    IsHitTestVisible="False"
                                                    Visibility="Collapsed" />
-                                            <ScrollViewer x:Name="PART_ContentHost" />
+                                            <ScrollViewer x:Name="PART_ContentHost"
+                                                          VerticalAlignment="Center"
+                                                          Focusable="False" />
                                         </Grid>
                                     </Border>
                                     <ControlTemplate.Triggers>
@@ -530,9 +572,12 @@
                                         <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="{x:Null}">
                                             <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
                                         </DataTrigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter Property="BorderBrush" Value="#0078D4" />
+                                        </Trigger>
                                         <Trigger Property="IsFocused" Value="True">
-                                        <Setter Property="BorderBrush" Value="#1976D2" />
-                                    </Trigger>
+                                            <Setter Property="BorderBrush" Value="#0078D4" />
+                                        </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </TextBox.Template>

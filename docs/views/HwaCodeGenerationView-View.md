@@ -34,7 +34,7 @@
 | UC-06 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，**已解析时自动按新模式重新生成代码**（`ExecuteGenerate` 幂等守卫内联）；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:670-697）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:479-480） |
 | UC-07 | 编辑单行勾选 | DataGrid 第一列复选框改 `IsSelected` → 徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + 防抖重启 → `OnRegenDebounceTick`（VM:1075）→ `ExecuteGenerate` |
 | UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1080）→ `ExecuteGenerate`（VM:1083，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
-| UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `hwa_Io_test.c`）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1014）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
+| UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `Hwa_Io_Gen_{yyyyMMdd_HHmmss}.c`，带生成时间戳多次导出互不覆盖）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1122）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
 | UC-10 | 展开/收起 CanId 面板 | 勾选/取消搜索栏「CANID配置」CheckBox → 右侧面板随 GridSplitter 三列布局展开/收起，左侧功能区占满全宽 | CheckBox `IsChecked="{Binding IsCanIdPanelVisible, Mode=TwoWay}"`（XAML:493）→ setter 联动 `RefreshCanIdFrameCounts`+`RefreshCanIdPreview`（VM:227-239） |
 | UC-11 | 修改 CanId 基址 | 面板输入框编辑十六进制基址（如 `0x600`）→ 十进制提示与帧映射手动修正列表实时刷新（已修正帧显示修正值，未修正帧按新基址重算） | `CanIdInputText/CanIdOutputText/CanIdAdcText/CanIdRxText`（VM:241-263，TwoWay+UpdateSourceTrigger=PropertyChanged）→ `RefreshCanIdPreview`（VM:466） |
 | UC-12 | 切换帧方向 | 点「帧号递减 / 帧号递增」RadioButton → 修正列表 `帧N=0x...` 序列反向 | `IsCanIdOrderDecrement/IsCanIdOrderIncrement` 包装属性（VM:281-291）→ `CanIdFrameOrder` 主存储（VM:267-279） |
@@ -74,8 +74,8 @@
 | 异常 | 单文件解析失败只计入 `parseErrors` 不中断整体；顶层 `catch` 写 `StatusText` + Error 日志 | VM:601-605、VM:636-640 |
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:605/621/673 |
-| 操作按钮配色 | 标题栏两操作按钮冷色系深色阶实心样式：保存 .c 文件 Teal 600 `#00897B`（主操作）、清空 Blue Grey 600 `#546E7A`（次要/中性操作，与 Teal 同冷色系同明度阶，主次分明）；共享 `PrimaryButton` 基模板（96×32、悬停白色浮层 12%、按压阴影加深、禁用 45% 白罩降透明）。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-97（样式定义）、XAML:369-377（按钮组） |
-| 搜索框水印 | 搜索框水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:444-479（TextBox 模板）、XAML:461-468（Placeholder） |
+| 操作按钮配色 | 标题栏两操作按钮同色系（Teal）主次搭配：保存 .c 文件 Teal 600 `#00897B` 实心（主操作，`PrimaryButton` 基模板：96×32、悬停白色浮层、禁用 45% 白罩）；清空为 Material Outlined 次要风格——白底 + Teal 600 描边 + Teal 700 `#00796B` 文字、悬停浅 Teal 50 `#E0F2F1` 底、禁用降透明 45%（独立模板 `ClearButton`，不 BasedOn 实心基模板）。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-134（样式定义）、XAML:369-377（按钮组） |
+| 搜索框样式 | 底部线条风格（与 CanId 基址输入框 `CanIdPanelTextBoxStyle` 同视觉：透明背景、底部 1px `#DDE0E8` 边线、高 26、悬停/聚焦 `#0078D4` 蓝色底线）；因需携带水印层而内联模板、不共享样式。水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:535-584（TextBox 模板）、XAML:554-562（Placeholder） |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
 
@@ -195,7 +195,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 | 模块 | 文件 | 职责 | 关键成员 |
 |---|---|---|---|
-| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | 四操作按钮冷色系样式（:27-103）、拖拽区 110px（:338-371）、类别徽章（:384-421）、搜索框水印靠右（:444-479）、PWM 徽章（:629-653） |
+| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | 两操作按钮 Teal 同色系主次样式（:27-134）、拖拽区 110px、类别徽章、搜索框底线风格+水印靠右（:535-584）、PWM 徽章 |
 | ViewModel | ViewModels/HwaCodeGenerationViewModel.cs | 状态、命令、编排 | `_loadedFiles`、`_loadedCFiles`、`_doutConfigByName`、`_bus`、`_codeGenService` |
 | 代码生成服务 | Services/HwaIoGen/HwaCodeGenService.cs | 解析+生成+预览业务门面 | `ParseAsync`、`Generate`、`UpdateCodePreviews`、`_generators` |
 | 头文件解析 | Services/HwaIoGen/HeaderParser.cs | 注释剥除、条件编译处理、`OUTPUTS_TABLE` 展开、成员/显式值解析、哨兵过滤 | `ParseEnums`(:47)、`ExpandOutputTablePlaceholder`(:211)、`TryParseEnumValue`(:258) |
@@ -261,7 +261,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 ### 3.5 `ExecuteSave` 流程（VM:959-991）
 
 1. `GeneratedCode` 空白 → 直接返回（VM:961）；
-2. 目录 = `LoadedFilePath` 所在目录，空则桌面；建议名 `hwa_Io_test.c`（VM:964-967）；
+2. 目录 = `LoadedFilePath` 所在目录，空则桌面；建议名 `Hwa_Io_Gen_{yyyyMMdd_HHmmss}.c`（VM:1126-1131，时间戳精确到秒，多次导出互不覆盖）；
 3. `SaveFileDialog`（过滤 `*.c`）；取消则无任何状态变更（VM:976）；
 4. `CodeFileSaver.SaveTextUtf8` → 成功 `StatusText="已保存：文件名"`；失败 `StatusText="保存失败：{ErrorMessage}"` + Error 日志（VM:979-989）。
 
