@@ -54,7 +54,7 @@
 | F-08 | 文件保存 | `GeneratedCode` | UTF-8 无 BOM `.c` 文件 | IO 异常转 `SaveFileResult`，不抛出（CodeFileSaver.cs:52-77） |
 | F-09 | 忙状态守卫 | `IsBusy` | 解析中 5 个命令全部 `CanExecute=false` | 见 §2.2 命令表 |
 | F-10 | CanId 配置三优先级加载 | 外部 `Files/hwa_canid_config.json` / 内嵌资源 | `OnNavigatedTo` 异步加载 → `_currentCanIdConfig` → 面板同步（VM:1010-1041） | 外部文件非法/缺失逐级回退；加载失败保留硬编码默认 |
-| F-11 | 基址输入与实时预览 | 4 个十六进制文本（`0x000`–`0x7FF`，含接收回调 CanRxPduId 基址） | 十进制提示 + 帧映射预览（全量帧无截断，帧数口径与生成器一致；每帧独立单元格 + WrapPanel 整块换行，单元格不拆断、各列对齐；最后一行无底部分隔线） | 非法格式 → `CanIdErrorText` 红色提示 + Apply 按钮禁用（VM:506-531） |
+| F-11 | 基址输入与实时预览 | 4 个十六进制文本（`0x000`–`0x7FF`，含接收回调 CanRxPduId 基址） | 十进制提示 + 帧映射预览（全量帧无截断，帧数口径与生成器一致；每帧独立单元格 + WrapPanel 整块换行，单元格不拆断、各列对齐；最后一行无底部分隔线） | 非法格式 → Apply 按钮禁用（VM 内部校验状态，无 UI 错误提示文本） |
 | F-12 | 配置两级应用 | 面板输入 | 仅本次生效（内存）/ 恢复默认（内嵌） | Apply 前经 `HwaCanIdConfig.Validate()` 范围校验（HwaCanIdConfig.cs:116-131） |
 | F-13 | 配置驱动生成 | `_currentCanIdConfig` | 生成器经 `GenerationContext.GetMonitorCanId` 按基址+帧方向计算 ID，双向钳制 [0x000,0x7FF] | `BitPackMonitorGenerator`/`AdcMonitorGenerator` 无硬编码基址 |
 
@@ -126,8 +126,8 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `IsCanIdPanelVisible` | bool | false | true=右侧面板展开；setter 展开时联动 `RefreshCanIdFrameCounts`+`RefreshCanIdPreview`（VM:228-240）；驱动三列 Grid ColumnDefinition Style Trigger 与 `GridSplitterResetBehavior`（XAML:218-222） |
 | `CanIdInputText` / `CanIdOutputText` / `CanIdAdcText` | string | `"0x5FF"` / `"0x6FF"` / `"0x7FF"`（构造期来自 `HwaCanIdConfig.Default`） | TwoWay 输入；每次变更 `RefreshCanIdPreview`（VM:252-268） |
 | `CanIdFrameOrder` | `FrameIdOrder` | `Decrement` | 主存储；`IsCanIdOrderDecrement/Increment` 两个 bool 包装属性绑定 RadioButton（VM:271-295），变更刷新预览 |
-| `CanIdErrorText` | string | 空 | 非法输入/保存失败的红色提示；setter 联动 `HasCanIdError` 可见性投影（VM:287-298） |
-| `HasCanIdError` | bool | false | 计算属性 `!string.IsNullOrEmpty(CanIdErrorText)`，供错误提示 Visibility 绑定（VM:298） |
+| `CanIdErrorText` | string | 空 | 非法输入/应用失败的内部校验状态（驱动 Apply 按钮禁用；UI 无展示文本） |
+| `HasCanIdError` | bool | false | 计算属性 `!string.IsNullOrEmpty(CanIdErrorText)`，供单元测试断言校验状态（VM:298；UI 无绑定） |
 | `CanIdInputDecimal` / `CanIdOutputDecimal` / `CanIdAdcDecimal` | int | 0 | 基址十进制值，经 `DecimalHintConverter` 显示 `（十进制 N）` |
 | `CanIdPreviewRows` | `ObservableCollection<CanIdPreviewRow>` | 4 行默认 | 面板帧映射预览 ListBox 数据源（VM:301） |
 | `CurrentCanIdConfig` | `HwaCanIdConfig` | `HwaCanIdConfig.Default` | 只读投影 `_currentCanIdConfig`；OnNavigatedTo 加载 / Apply / Save / Reset 时 `RaisePropertyChanged` |
@@ -319,8 +319,7 @@ HwaCodeGenerationView.xaml
            └─ Fill：ScrollViewer（配置表单 + 预览）
                 ├─ 4 个基址输入框（TextBox TwoWay + UpdateSourceTrigger=PropertyChanged，样式 `CanIdPanelTextBoxStyle`：底部线条风格——26px 高、字号 12、下边框 `#DDE0E8`、悬停/聚焦变 `#0078D4`，与 CanToolView `PanelTextBoxStyle` 同视觉但独立定义，互不影响，XAML:129-162）
                 ├─ 帧方向 RadioButton×2（卡片式，选中 #E3F2FD 高亮，XAML:798-846）
-                ├─ 错误提示 TextBlock（红色，Visibility 绑 HasCanIdError）
-                ├─ 分隔线 + 「帧映射预览」标题
+                ├─ 「帧映射预览」标题
                 └─ 预览 ListBox（ItemsSource=CanIdPreviewRows，每项两行式：`DisplayName`（函数名+帧数统计）/ 嵌套 ItemsControl+WrapPanel 逐帧单元格布局——每帧一个独立 TextBlock（如 `帧00=0x5FF`），WrapPanel 整块换行（单元格永不被拆断，换行后各列天然对齐），XAML:933-976）
 ```
 

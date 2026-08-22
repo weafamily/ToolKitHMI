@@ -109,7 +109,6 @@
         <SolidColorBrush x:Key="CanIdTextPrimary" Color="#333333" />
         <SolidColorBrush x:Key="CanIdTextSecondary" Color="#666666" />
         <SolidColorBrush x:Key="CanIdTextMuted" Color="#888888" />
-        <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
         <SolidColorBrush x:Key="CanIdGridLine" Color="#E0E4EB" />
 
         <Style x:Key="CanIdPanelHeaderStyle" TargetType="Border">
@@ -799,9 +798,6 @@
                             </TextBlock>
                             <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
                                      Text="{Binding CanIdRxText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <TextBlock Text="用于 HWA_IO_Test_Message_Received_Callout，帧号自基址恒递增（不受帧序号方向影响）"
-                                       FontSize="10" Foreground="{StaticResource CanIdTextSecondary}"
-                                       Margin="2,4,0,0" TextWrapping="Wrap" />
                         </StackPanel>
 
                         <!-- ===== 帧方向（RadioButton 二选一） ===== -->
@@ -891,19 +887,6 @@
                                 </RadioButton>
                             </Grid>
                         </StackPanel>
-
-                        <!-- ===== 错误提示 ===== -->
-                        <TextBlock Text="{Binding CanIdErrorText, Mode=OneWay}"
-                                   FontSize="11"
-                                   Foreground="{StaticResource CanIdError}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,0,0,10"
-                                   Visibility="{Binding HasCanIdError, Converter={StaticResource BoolToVisibility}, Mode=OneWay}" />
-
-                        <!-- ===== 分隔线 ===== -->
-                        <Border Height="1"
-                                Background="{StaticResource CanIdBorder}"
-                                Margin="0,2,0,10" />
 
                         <!-- ===== 预览列表 ===== -->
                         <TextBlock Style="{StaticResource CanIdLabelStyle}"
