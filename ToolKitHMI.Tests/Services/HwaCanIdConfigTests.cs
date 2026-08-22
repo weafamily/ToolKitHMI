@@ -1,5 +1,6 @@
 using System.Linq;
 using FluentAssertions;
+using ToolKitHMI.Models;
 using ToolKitHMI.Services.HwaIoGen;
 using Xunit;
 
@@ -7,19 +8,21 @@ namespace ToolKitHMI.Tests.Services
 {
     /// <summary>
     /// <see cref="HwaCanIdConfig"/> 单元测试：
-    /// 覆盖基址范围校验、帧映射计算（递增/递减）、越界钳制、默认值与 VIU 黄金参考一致。
+    /// 覆盖 4 基址范围校验、帧映射计算（递增/递减）、接收回调恒递增、越界钳制、
+    /// 默认值与 VIU 黄金参考一致、生成器消费配置。
     /// </summary>
     public class HwaCanIdConfigTests
     {
         // ────────────────────────── 默认值 / Validate ──────────────────────────
 
         [Fact]
-        public void Default_MatchesViuGoldenReference_Input5FF_Output6FF_Adc7FF_Decrement()
+        public void Default_MatchesViuGoldenReference_Input5FF_Output6FF_Adc7FF_Rx5F0_Decrement()
         {
             var cfg = HwaCanIdConfig.Default;
             cfg.InputMonitorBaseId.Should().Be(0x5FF);
             cfg.OutputMonitorBaseId.Should().Be(0x6FF);
             cfg.AdcMonitorBaseId.Should().Be(0x7FF);
+            cfg.RxCalloutBaseId.Should().Be(0x5F0);
             cfg.FrameOrder.Should().Be(FrameIdOrder.Decrement);
             cfg.Validate().Should().BeNull();
         }
@@ -149,21 +152,88 @@ namespace ToolKitHMI.Tests.Services
             cfg.GetMonitorCanId("AdcMonitor", 999).Should().Be(0x7FF);
         }
 
-        // ────────────────────────── BuildPreviewMap ──────────────────────────
+        [Fact]
+        public void Validate_RxCalloutBaseOverflow_ReturnsErrorMessage()
+        {
+            var cfg = new HwaCanIdConfig
+            {
+                InputMonitorBaseId = 0x5FF,
+                OutputMonitorBaseId = 0x6FF,
+                AdcMonitorBaseId = 0x7FF,
+                RxCalloutBaseId = 0x800,   // 超过 11-bit 上限
+            };
+            var error = cfg.Validate();
+            error.Should().NotBeNull();
+            error.Should().Contain(nameof(HwaCanIdConfig.RxCalloutBaseId));
+            error.Should().Contain("0x800");
+        }
+
+        // ────────────────────────── 接收回调 CanRxPduId ──────────────────────────
 
         [Fact]
-        public void BuildPreviewMap_Returns3Functions_EachUpToMax8Frames()
+        public void GetRxCalloutPduId_Default5F0_AlwaysIncrement_EvenInDecrementFrameOrder()
         {
-            var cfg = HwaCanIdConfig.Default;
-            var map = cfg.BuildPreviewMap(inputFrameCount: 20, outputFrameCount: 5, adcFrameCount: 1, maxFramesPerFunc: 8);
+            var cfg = HwaCanIdConfig.Default;   // FrameOrder = Decrement
+            cfg.GetRxCalloutPduId(0).Should().Be(0x5F0);
+            cfg.GetRxCalloutPduId(1).Should().Be(0x5F1);
+            cfg.GetRxCalloutPduId(10).Should().Be(0x5FA);
+        }
 
-            map.Should().HaveCount(3);
-            map["InputMonitor"].Select(x => x.Frame).Should().Equal(0, 1, 2, 3, 4, 5, 6, 7);   // max 8 截断
-            map["InputMonitor"][0].CanId.Should().Be(0x5FF);
-            map["OutputMonitor"].Select(x => x.Frame).Should().Equal(0, 1, 2, 3, 4);               // 实际 5
-            map["OutputMonitor"][2].CanId.Should().Be(0x6FF - 2);
-            map["AdcMonitor"].Select(x => x.Frame).Should().Equal(0);                               // 实际 1
-            map["AdcMonitor"][0].CanId.Should().Be(0x7FF);
+        [Fact]
+        public void GetRxCalloutPduId_CustomBase_IncrementIndependentOfFrameOrder()
+        {
+            var cfg = new HwaCanIdConfig
+            {
+                RxCalloutBaseId = 0x300,
+                FrameOrder = FrameIdOrder.Increment,
+            };
+            cfg.GetRxCalloutPduId(0).Should().Be(0x300);
+            cfg.GetRxCalloutPduId(2).Should().Be(0x302);
+        }
+
+        [Fact]
+        public void GetRxCalloutPduId_Overflow_ClampedToMax0x7FF()
+        {
+            var cfg = new HwaCanIdConfig { RxCalloutBaseId = 0x7FE };
+            cfg.GetRxCalloutPduId(0).Should().Be(0x7FE);
+            cfg.GetRxCalloutPduId(1).Should().Be(0x7FF);
+            cfg.GetRxCalloutPduId(2).Should().Be(0x7FF);   // 钳制
+            cfg.GetRxCalloutPduId(999).Should().Be(0x7FF);
+        }
+
+        // ────────────────────────── 生成器消费配置 ──────────────────────────
+
+        [Fact]
+        public void HwaRxCalloutGenerator_DefaultConfig_Generates5F0Base()
+        {
+            var code = GenerateRxCallout(HwaCanIdConfig.Default);
+            code.Should().Contain("CanRxPduId == 0x5F0");
+        }
+
+        [Fact]
+        public void HwaRxCalloutGenerator_CustomRxBase_GeneratesConfiguredBase()
+        {
+            var code = GenerateRxCallout(new HwaCanIdConfig { RxCalloutBaseId = 0x300 });
+            code.Should().Contain("CanRxPduId == 0x300");
+            code.Should().NotContain("0x5F0");
+        }
+
+        /// <summary>构造 2 个已勾选 Output 成员的单帧上下文，返回接收回调生成代码。</summary>
+        private static string GenerateRxCallout(HwaCanIdConfig canIdConfig)
+        {
+            var members = new[]
+            {
+                new EnumMemberModel { MemberName = "DOUT_LED1", Category = MemberCategory.Output, IsSelected = true },
+                new EnumMemberModel { MemberName = "DOUT_LED2", Category = MemberCategory.Output, IsSelected = true },
+            };
+            var ctx = new GenerationContext
+            {
+                AllMembers = members,
+                CanIdConfig = canIdConfig,
+            };
+            var generator = new HwaRxCalloutGenerator();
+            generator.ShouldGenerate(ctx).Should().BeTrue();
+            return generator.Generate(ctx);
         }
     }
 }

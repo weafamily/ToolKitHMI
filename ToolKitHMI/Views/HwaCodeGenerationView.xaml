@@ -195,16 +195,35 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 预览列表行样式 -->
-        <Style x:Key="CanIdPreviewRowStyle" TargetType="DataGridRow">
+        <!-- 预览列表行样式（ListBox：函数名 + 帧单元格两行式布局，底部分隔线 + 悬停高亮；
+             最后一行（IsLastRow=true）去掉底部分隔线，避免与预览区域外框重复） -->
+        <Style x:Key="CanIdPreviewItemStyle" TargetType="ListBoxItem">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Foreground" Value="{StaticResource CanIdTextPrimary}" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Focusable" Value="False" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#EFF3FB" />
-                </Trigger>
-            </Style.Triggers>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{StaticResource CanIdGridLine}"
+                                BorderThickness="0,0,0,1"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsLastRow, Mode=OneWay}" Value="True">
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="0" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#EFF3FB" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </UserControl.Resources>
 
@@ -785,6 +804,28 @@
                             </Border>
                         </StackPanel>
 
+                        <!-- ===== 基址输入：接收回调 CanRxPduId（HWA_IO_Test_Message_Received_Callout，帧号恒递增） ===== -->
+                        <StackPanel Margin="0,0,0,14">
+                            <TextBlock Style="{StaticResource CanIdLabelStyle}">
+                                <Run Text="接收回调基址 (CanRxPduId, 0x000 – 0x7FF)" />
+                                <Run Text="{Binding CanIdRxDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
+                            </TextBlock>
+                            <Border Background="{StaticResource CanIdInputBg}"
+                                    BorderBrush="{StaticResource CanIdBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="4">
+                                <TextBox Text="{Binding CanIdRxText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="Consolas" FontSize="13"
+                                         Padding="8,6"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         VerticalContentAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="用于 HWA_IO_Test_Message_Received_Callout，帧号自基址恒递增（不受帧序号方向影响）"
+                                       FontSize="10" Foreground="{StaticResource CanIdTextSecondary}"
+                                       Margin="2,4,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+
                         <!-- ===== 帧方向（RadioButton 二选一） ===== -->
                         <StackPanel Margin="0,0,0,14">
                             <TextBlock Style="{StaticResource CanIdLabelStyle}" Margin="0,0,0,6">帧序号方向</TextBlock>
@@ -891,82 +932,48 @@
                                    Margin="0,0,0,6"
                                    FontSize="11"
                                    FontWeight="SemiBold">
-                            <Run Text="帧映射预览（最多展示前 8 帧）" />
+                            <Run Text="帧映射预览" />
                         </TextBlock>
                         <Border BorderBrush="{StaticResource CanIdBorder}"
                                 BorderThickness="1"
                                 CornerRadius="4"
                                 Background="#FFFFFF">
-                            <DataGrid ItemsSource="{Binding CanIdPreviewRows, Mode=OneWay}"
-                                      AutoGenerateColumns="False"
-                                      CanUserAddRows="False"
-                                      CanUserDeleteRows="False"
-                                      CanUserResizeColumns="False"
-                                      CanUserResizeRows="False"
-                                      CanUserSortColumns="False"
-                                      IsReadOnly="True"
-                                      HeadersVisibility="Column"
-                                      GridLinesVisibility="Horizontal"
-                                      HorizontalGridLinesBrush="{StaticResource CanIdGridLine}"
-                                      Background="#FFFFFF"
-                                      RowBackground="#FFFFFF"
-                                      RowHeaderWidth="0"
-                                      ColumnHeaderHeight="30"
-                                      FontSize="11"
-                                      BorderThickness="0"
-                                      RowStyle="{StaticResource CanIdPreviewRowStyle}">
-                                <DataGrid.ColumnHeaderStyle>
-                                    <Style TargetType="DataGridColumnHeader">
-                                        <Setter Property="Background" Value="{StaticResource CanIdSectionBg}" />
-                                        <Setter Property="Foreground" Value="{StaticResource CanIdTextPrimary}" />
-                                        <Setter Property="FontSize" Value="11" />
-                                        <Setter Property="FontWeight" Value="SemiBold" />
-                                        <Setter Property="Padding" Value="8,6" />
-                                        <Setter Property="BorderBrush" Value="{StaticResource CanIdBorder}" />
-                                        <Setter Property="BorderThickness" Value="0,0,0,1" />
-                                        <Setter Property="Height" Value="30" />
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="DataGridColumnHeader">
-                                                    <Border Background="{TemplateBinding Background}"
-                                                            BorderBrush="{TemplateBinding BorderBrush}"
-                                                            BorderThickness="{TemplateBinding BorderThickness}"
-                                                            Padding="{TemplateBinding Padding}">
-                                                        <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
-                                                    </Border>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </Style>
-                                </DataGrid.ColumnHeaderStyle>
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="类型" Width="92"
-                                                        Binding="{Binding FunctionName, Mode=OneWay}"
-                                                        IsReadOnly="True">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{StaticResource CanIdTextPrimary}" />
-                                                <Setter Property="FontWeight" Value="Medium" />
-                                                <Setter Property="Padding" Value="8,4" />
-                                                <Setter Property="VerticalAlignment" Value="Center" />
-                                            </Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                    <DataGridTextColumn Header="帧 CAN ID 映射" Width="*"
-                                                        Binding="{Binding FrameIdsDisplay, Mode=OneWay}"
-                                                        IsReadOnly="True">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{StaticResource CanIdTextSecondary}" />
-                                                <Setter Property="FontFamily" Value="Consolas" />
-                                                <Setter Property="Padding" Value="8,4" />
-                                                <Setter Property="VerticalAlignment" Value="Center" />
-                                                <Setter Property="TextWrapping" Value="Wrap" />
-                                            </Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                </DataGrid.Columns>
-                            </DataGrid>
+                            <ListBox ItemsSource="{Binding CanIdPreviewRows, Mode=OneWay}"
+                                     ItemContainerStyle="{StaticResource CanIdPreviewItemStyle}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Padding="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="10,7">
+                                            <TextBlock Text="{Binding DisplayName, Mode=OneWay}"
+                                                       Foreground="{StaticResource CanIdTextPrimary}"
+                                                       FontWeight="Medium"
+                                                       FontSize="11" />
+                                            <!-- 每帧一个独立单元格（TextBlock），WrapPanel 整块换行——
+                                                 单元格（帧00=0x5FF）永不被拆断，换行后各列天然对齐 -->
+                                            <ItemsControl ItemsSource="{Binding FrameCells, Mode=OneWay}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Mode=OneWay}"
+                                                                   Foreground="{StaticResource CanIdTextSecondary}"
+                                                                   FontFamily="Consolas"
+                                                                   FontSize="11"
+                                                                   Margin="0,3,12,0" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                         </Border>
 
                         <!-- 底部留空，防止滚动条贴边 -->

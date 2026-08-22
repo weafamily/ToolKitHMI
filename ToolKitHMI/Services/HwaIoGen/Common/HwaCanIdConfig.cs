@@ -36,17 +36,19 @@ namespace ToolKitHMI.Services.HwaIoGen
         private const int DefaultInputBaseId = 0x5FF;
         private const int DefaultOutputBaseId = 0x6FF;
         private const int DefaultAdcBaseId = 0x7FF;
+        private const int DefaultRxCalloutBaseId = 0x5F0;
         private const FrameIdOrder DefaultFrameOrder = FrameIdOrder.Decrement;
 
         /// <summary>
         /// 硬编码默认值，作为"JSON 解析失败"的最后兜底。
-        /// 默认值即当前 VIU 项目（0x5FF/0x6FF/0x7FF 递减）。
+        /// 默认值即当前 VIU 项目（0x5FF/0x6FF/0x7FF 递减 + 接收回调 0x5F0）。
         /// </summary>
         public static HwaCanIdConfig Default { get; } = new()
         {
             InputMonitorBaseId = DefaultInputBaseId,
             OutputMonitorBaseId = DefaultOutputBaseId,
             AdcMonitorBaseId = DefaultAdcBaseId,
+            RxCalloutBaseId = DefaultRxCalloutBaseId,
             FrameOrder = DefaultFrameOrder,
         };
 
@@ -58,6 +60,12 @@ namespace ToolKitHMI.Services.HwaIoGen
 
         /// <summary>AdcMonitor 第一帧（帧 0）CAN ID 基址，默认 0x7FF</summary>
         public int AdcMonitorBaseId { get; init; } = DefaultAdcBaseId;
+
+        /// <summary>
+        /// HWA_IO_Test_Message_Received_Callout 接收回调第一帧（帧 0）CanRxPduId 基址，默认 0x5F0。
+        /// 接收方向帧序号恒递增（协议语义），不受 <see cref="FrameOrder"/> 影响。
+        /// </summary>
+        public int RxCalloutBaseId { get; init; } = DefaultRxCalloutBaseId;
 
         /// <summary>帧序号 → CanId 计算方向</summary>
         public FrameIdOrder FrameOrder { get; init; } = DefaultFrameOrder;
@@ -86,31 +94,22 @@ namespace ToolKitHMI.Services.HwaIoGen
         }
 
         /// <summary>
-        /// 生成预览用：按当前成员分布计算每帧 CanId（返回至多前 8 帧防止过长）。
-        /// key = 函数名，value = (帧号, canId) 列表。
+        /// 按接收回调帧序号计算最终 CanRxPduId（恒递增 + 上界钳制 [0x000, 0x7FF]）。
+        /// 接收方向帧序号语义与 Monitor 相反（命令按序递增），不使用 <see cref="FrameOrder"/>。
         /// </summary>
-        public IReadOnlyDictionary<string, List<(int Frame, int CanId)>> BuildPreviewMap(
-            int inputFrameCount, int outputFrameCount, int adcFrameCount, int maxFramesPerFunc = 8)
+        public int GetRxCalloutPduId(int frameIndex)
         {
-            var result = new Dictionary<string, List<(int, int)>>(StringComparer.Ordinal)
-            {
-                ["InputMonitor"] = BuildPreviewList("InputMonitor", Math.Min(inputFrameCount, maxFramesPerFunc)),
-                ["OutputMonitor"] = BuildPreviewList("OutputMonitor", Math.Min(outputFrameCount, maxFramesPerFunc)),
-                ["AdcMonitor"] = BuildPreviewList("AdcMonitor", Math.Min(adcFrameCount, maxFramesPerFunc)),
-            };
+            int result = RxCalloutBaseId + frameIndex;
+            if (result < MinCanId) result = MinCanId;
+            if (result > MaxCanId) result = MaxCanId;
             return result;
         }
 
-        private List<(int, int)> BuildPreviewList(string funcName, int frameCount)
-        {
-            var list = new List<(int, int)>(frameCount);
-            for (int f = 0; f < frameCount; f++)
-                list.Add((f, GetMonitorCanId(funcName, f)));
-            return list;
-        }
+        /// <summary>接收回调函数名（预览行 key，与生成器 FunctionName 一致）</summary>
+        public const string RxCalloutFuncName = "HWA_IO_Test_Message_Received_Callout";
 
         /// <summary>
-        /// 校验 3 个基址是否都落在 [0x000, 0x7FF]。
+        /// 校验 4 个基址是否都落在 [0x000, 0x7FF]。
         /// 返回 null 表示全部合法，否则返回包含字段名 + 当前值 + 合法范围的描述。
         /// </summary>
         public string? Validate()
@@ -125,6 +124,7 @@ namespace ToolKitHMI.Services.HwaIoGen
                 Check(nameof(InputMonitorBaseId), InputMonitorBaseId),
                 Check(nameof(OutputMonitorBaseId), OutputMonitorBaseId),
                 Check(nameof(AdcMonitorBaseId), AdcMonitorBaseId),
+                Check(nameof(RxCalloutBaseId), RxCalloutBaseId),
             }.Where(e => e != null).ToList();
 
             return errors.Count == 0 ? null : string.Join("; ", errors!);

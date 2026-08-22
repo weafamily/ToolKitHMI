@@ -7,8 +7,8 @@ namespace ToolKitHMI.Services.HwaIoGen
     /// <summary>
     /// HWA_IO_Test_Message_Received_Callout 函数生成器（CAN 接收回调）。
     /// 接收测试工具发送的输出控制命令，按 CanRxPduId 路由到 g_u8_hwa_test_msgN 对应数组。
-    ///   - CAN   模式：每帧 8 字节，CanRxPduId 从 0x5F0 递增
-    ///   - CANFD 模式：每帧 64 字节，CanRxPduId 从 0x5F0 递增，带 CANIF_FD_FLAG
+    ///   - CAN   模式：每帧 8 字节，CanRxPduId 基址可配置（默认 0x5F0）恒递增
+    ///   - CANFD 模式：每帧 64 字节，同上，带 CANIF_FD_FLAG
     /// </summary>
     public sealed class HwaRxCalloutGenerator : IFunctionGenerator
     {
@@ -31,8 +31,6 @@ namespace ToolKitHMI.Services.HwaIoGen
             int frameCount = (totalBytes + bytesPerFrame - 1) / bytesPerFrame;
             if (frameCount < 1) frameCount = 1;
 
-            const int baseRxPduId = 0x5F0;
-
             var sb = new StringBuilder();
             sb.AppendLine("void HWA_IO_Test_Message_Received_Callout(Can_IdType CanRxPduId, Can_DataPtrType PduInfoPtr, UINT8 DataLength)");
             sb.AppendLine("{");
@@ -41,7 +39,8 @@ namespace ToolKitHMI.Services.HwaIoGen
 
             for (int f = 0; f < frameCount; f++)
             {
-                int rxPduId = baseRxPduId + f;
+                // 基址来自 GenerationContext.CanIdConfig（可配置，默认 0x5F0），帧序号恒递增
+                int rxPduId = ctx.GetRxCalloutPduId(f);
 
                 // 接收回调 PduId 表达式由总线策略决定（CANFD 需带 CANIF_FD_FLAG）
                 string idExpr = ctx.Bus.RxPduIdExpr(rxPduId);

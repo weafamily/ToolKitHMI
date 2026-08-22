@@ -40,5 +40,15 @@ namespace ToolKitHMI.Services.HwaIoGen
                 return CanIdConfig.GetMonitorCanId(funcName, frameIndex);
             return CodeGenHelpers.GetMonitorCanId(funcName, frameIndex);
         }
+
+        /// <summary>
+        /// 按接收回调帧序号计算最终 CanRxPduId（恒递增）。
+        /// 优先使用 <see cref="CanIdConfig"/>；缺失时回退硬编码默认 0x5F0。
+        /// </summary>
+        public int GetRxCalloutPduId(int frameIndex)
+            => CanIdConfig?.GetRxCalloutPduId(frameIndex) ?? DefaultRxCalloutBaseId + frameIndex;
+
+        /// <summary>CanIdConfig 缺失时接收回调的硬编码兜底基址（向后兼容）</summary>
+        private const int DefaultRxCalloutBaseId = 0x5F0;
     }
 }

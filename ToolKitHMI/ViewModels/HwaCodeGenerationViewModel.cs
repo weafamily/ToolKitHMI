@@ -47,11 +47,13 @@ namespace ToolKitHMI.ViewModels
         private string _canIdInputText = FormatCanIdHex(HwaCanIdConfig.Default.InputMonitorBaseId);
         private string _canIdOutputText = FormatCanIdHex(HwaCanIdConfig.Default.OutputMonitorBaseId);
         private string _canIdAdcText = FormatCanIdHex(HwaCanIdConfig.Default.AdcMonitorBaseId);
+        private string _canIdRxText = FormatCanIdHex(HwaCanIdConfig.Default.RxCalloutBaseId);
         private FrameIdOrder _canIdFrameOrder = HwaCanIdConfig.Default.FrameOrder;
         private string _canIdErrorText = string.Empty;
         private int _canIdInputFrames = 1;
         private int _canIdOutputFrames = 1;
         private int _canIdAdcFrames = 1;
+        private int _canIdRxFrames = 1;
         private bool _isCanIdPanelReady;             // 面板属性初始化完成标志
 
         [Conditional("ENABLE_LOG_HWACODEGEN")]
@@ -257,6 +259,13 @@ namespace ToolKitHMI.ViewModels
             set { if (SetProperty(ref _canIdAdcText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
         }
 
+        /// <summary>接收回调（HWA_IO_Test_Message_Received_Callout）CanRxPduId 基址文本。</summary>
+        public string CanIdRxText
+        {
+            get => _canIdRxText;
+            set { if (SetProperty(ref _canIdRxText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
+        }
+
         /// <summary>帧方向主存储；UI 用两个 bool 包装属性（IsCanIdOrderDecrement/Increment）绑定 RadioButton。</summary>
         public FrameIdOrder CanIdFrameOrder
         {
@@ -308,6 +317,9 @@ namespace ToolKitHMI.ViewModels
 
         private int _canIdAdcDec;
         public int CanIdAdcDecimal { get => _canIdAdcDec; private set => SetProperty(ref _canIdAdcDec, value); }
+
+        private int _canIdRxDec;
+        public int CanIdRxDecimal { get => _canIdRxDec; private set => SetProperty(ref _canIdRxDec, value); }
 
         // ────────────────────── 命令（公共属性，供 XAML Command 绑定） ──────────────────────
 
@@ -399,7 +411,8 @@ namespace ToolKitHMI.ViewModels
                 CanIdErrorText = string.Empty;
                 StatusText = $"CAN ID 配置已更新：{_canIdConfigSourceDisplay}";
                 LogInfo($"CAN ID 配置（仅本次生效）：Input=0x{cfg.InputMonitorBaseId:X3}, " +
-                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, 方向={cfg.FrameOrder}");
+                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, " +
+                        $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}");
             }
             catch (Exception ex)
             {
@@ -427,7 +440,8 @@ namespace ToolKitHMI.ViewModels
                 CanIdErrorText = string.Empty;
                 StatusText = $"CAN ID 配置已更新：{_canIdConfigSourceDisplay}";
                 LogInfo($"CAN ID 配置（已保存）：Input=0x{cfg.InputMonitorBaseId:X3}, " +
-                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, 方向={cfg.FrameOrder}");
+                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, " +
+                        $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}");
             }
             catch (Exception ex)
             {
@@ -442,28 +456,53 @@ namespace ToolKitHMI.ViewModels
             _canIdInputText = FormatCanIdHex(_currentCanIdConfig.InputMonitorBaseId);
             _canIdOutputText = FormatCanIdHex(_currentCanIdConfig.OutputMonitorBaseId);
             _canIdAdcText = FormatCanIdHex(_currentCanIdConfig.AdcMonitorBaseId);
+            _canIdRxText = FormatCanIdHex(_currentCanIdConfig.RxCalloutBaseId);
             _canIdFrameOrder = _currentCanIdConfig.FrameOrder;
             RaisePropertyChanged(nameof(CanIdInputText));
             RaisePropertyChanged(nameof(CanIdOutputText));
             RaisePropertyChanged(nameof(CanIdAdcText));
+            RaisePropertyChanged(nameof(CanIdRxText));
             RaisePropertyChanged(nameof(CanIdFrameOrder));
             RaisePropertyChanged(nameof(IsCanIdOrderDecrement));
             RaisePropertyChanged(nameof(IsCanIdOrderIncrement));
             if (_isCanIdPanelReady) RefreshCanIdPreview();
         }
 
-        /// <summary>按 EnumMembers 当前状态重新估算 Monitor 帧数（供预览列表使用）。</summary>
+        /// <summary>
+        /// 按 EnumMembers 当前状态重新估算各函数帧数（供预览列表使用）。
+        /// 口径与生成器一致，均按总线帧长（_bus.BytesPerFrame：CAN=8 / CANFD=64）切帧：
+        ///   - InputMonitor/OutputMonitor（BitPackMonitorGenerator）：成员位打包，每帧 bytesPerFrame×8 成员
+        ///   - AdcMonitor（AdcMonitorGenerator）：MCU 成员 1 槽 + MUX 成员 8 槽，每帧 bytesPerFrame 槽
+        ///   - 接收回调（HwaRxCalloutGenerator）：PWM 成员每字节 + 非 PWM 每 8 成员一字节
+        /// </summary>
         internal void RefreshCanIdFrameCounts()
         {
-            int inputFrames = EnumMembers?.Count(m => m.Category == MemberCategory.Input) / 64 + 1 ?? 1;
-            int outputFrames = EnumMembers?.Count(m => m.Category == MemberCategory.Output) / 64 + 1 ?? 1;
+            int bytesPerFrame = _bus.BytesPerFrame;
+
+            // BitPackMonitorGenerator 口径：ceil(成员数 / (帧字节 × 8))，下限 1
+            int bitsPerFrame = bytesPerFrame * 8;
+            int inputCount = EnumMembers?.Count(m => m.Category == MemberCategory.Input) ?? 0;
+            int outputCount = EnumMembers?.Count(m => m.Category == MemberCategory.Output) ?? 0;
+            _canIdInputFrames = Math.Max(1, (inputCount + bitsPerFrame - 1) / bitsPerFrame);
+            _canIdOutputFrames = Math.Max(1, (outputCount + bitsPerFrame - 1) / bitsPerFrame);
+
+            // AdcMonitorGenerator 口径：ceil(槽位数 / 帧字节)，下限 1
             int adcMcu = EnumMembers?.Count(m => m.Category == MemberCategory.AdcMcu) ?? 0;
             int adcMux = EnumMembers?.Count(m => m.Category == MemberCategory.AdcMux) ?? 0;
             int adcSlots = adcMcu + adcMux * 8;
-            int adcFrames = Math.Max(1, (adcSlots + 7) / 8);
-            _canIdInputFrames = inputFrames;
-            _canIdOutputFrames = outputFrames;
-            _canIdAdcFrames = adcFrames;
+            _canIdAdcFrames = Math.Max(1, (adcSlots + bytesPerFrame - 1) / bytesPerFrame);
+
+            // HwaRxCalloutGenerator 口径：PWM 每字节 + 非 PWM 每 8 成员一字节，按帧容量切帧
+            var outputs = EnumMembers?.Where(m => m.Category == MemberCategory.Output).ToList();
+            int rxFrames = 1;
+            if (outputs != null && outputs.Count > 0)
+            {
+                int pwmCount = outputs.Count(m => m.IsPwm);
+                int nonPwmCount = outputs.Count - pwmCount;
+                int totalBytes = Math.Max(1, pwmCount + (nonPwmCount + 7) / 8);
+                rxFrames = Math.Max(1, (totalBytes + bytesPerFrame - 1) / bytesPerFrame);
+            }
+            _canIdRxFrames = rxFrames;
         }
 
         /// <summary>重新计算预览行 + 十进制提示 + 错误文本。</summary>
@@ -473,33 +512,45 @@ namespace ToolKitHMI.ViewModels
             if (!TryBuildCanIdPanelConfig(out var cfg, out var error))
             {
                 CanIdErrorText = error ?? string.Empty;
-                CanIdInputDecimal = CanIdOutputDecimal = CanIdAdcDecimal = 0;
+                CanIdInputDecimal = CanIdOutputDecimal = CanIdAdcDecimal = CanIdRxDecimal = 0;
                 CanIdPreviewRows.Clear();
-                CanIdPreviewRows.Add(new CanIdPreviewRow("⚠ 输入无效", error ?? "请填写合法的十六进制基址"));
+                CanIdPreviewRows.Add(new CanIdPreviewRow("⚠ 输入无效", 0,
+                    new[] { error ?? "请填写合法的十六进制基址" }, IsLastRow: true));
                 return;
             }
             CanIdErrorText = string.Empty;
             CanIdInputDecimal = cfg.InputMonitorBaseId;
             CanIdOutputDecimal = cfg.OutputMonitorBaseId;
             CanIdAdcDecimal = cfg.AdcMonitorBaseId;
+            CanIdRxDecimal = cfg.RxCalloutBaseId;
 
-            const int maxPerFunc = 8;
+            // 全量帧显示（无截断）——帧数口径与生成器一致，见 RefreshCanIdFrameCounts
             CanIdPreviewRows.Clear();
-            CanIdPreviewRows.Add(BuildCanIdPreviewRow("InputMonitor", cfg, Math.Min(_canIdInputFrames, maxPerFunc)));
-            CanIdPreviewRows.Add(BuildCanIdPreviewRow("OutputMonitor", cfg, Math.Min(_canIdOutputFrames, maxPerFunc)));
-            CanIdPreviewRows.Add(BuildCanIdPreviewRow("AdcMonitor", cfg, Math.Min(_canIdAdcFrames, maxPerFunc)));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("InputMonitor", cfg, _canIdInputFrames));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("OutputMonitor", cfg, _canIdOutputFrames));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("AdcMonitor", cfg, _canIdAdcFrames));
+            CanIdPreviewRows.Add(BuildCanIdRxPreviewRow(cfg, _canIdRxFrames));
         }
 
+        /// <summary>
+        /// 构建监控函数预览行。每帧生成一个定宽单元格（帧序号两位零填充 + 0xXXX），
+        /// UI 层 WrapPanel 逐单元格布局——整帧作为原子元素换行，各列天然对齐。
+        /// </summary>
         private static CanIdPreviewRow BuildCanIdPreviewRow(string funcName, HwaCanIdConfig cfg, int frames)
         {
-            var sb = new StringBuilder(capacity: frames * 16);
+            var cells = new List<string>(frames);
             for (int f = 0; f < frames; f++)
-            {
-                int id = cfg.GetMonitorCanId(funcName, f);
-                if (f > 0) sb.Append("  ");
-                sb.Append(CultureInfo.InvariantCulture, $"帧{f}=0x{id:X3}");
-            }
-            return new CanIdPreviewRow(funcName, sb.ToString());
+                cells.Add(string.Format(CultureInfo.InvariantCulture, "帧{0:D2}=0x{1:X3}", f, cfg.GetMonitorCanId(funcName, f)));
+            return new CanIdPreviewRow(funcName, frames, cells);
+        }
+
+        /// <summary>接收回调预览行：帧序号恒递增（与 HwaRxCalloutGenerator 同语义）；预览列表最后一行（无底部分隔线）。</summary>
+        private static CanIdPreviewRow BuildCanIdRxPreviewRow(HwaCanIdConfig cfg, int frames)
+        {
+            var cells = new List<string>(frames);
+            for (int f = 0; f < frames; f++)
+                cells.Add(string.Format(CultureInfo.InvariantCulture, "帧{0:D2}=0x{1:X3}", f, cfg.GetRxCalloutPduId(f)));
+            return new CanIdPreviewRow(HwaCanIdConfig.RxCalloutFuncName, frames, cells, IsLastRow: true);
         }
 
         /// <summary>从面板文本输入构建 HwaCanIdConfig；失败写 error 描述。</summary>
@@ -510,11 +561,13 @@ namespace ToolKitHMI.ViewModels
             if (!TryParseCanIdHex(CanIdInputText, out var inputId)) { error = "InputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
             if (!TryParseCanIdHex(CanIdOutputText, out var outputId)) { error = "OutputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
             if (!TryParseCanIdHex(CanIdAdcText, out var adcId)) { error = "AdcMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            if (!TryParseCanIdHex(CanIdRxText, out var rxId)) { error = "接收回调基址格式无效（期望 0x000 – 0x7FF）"; return false; }
             var built = new HwaCanIdConfig
             {
                 InputMonitorBaseId = inputId,
                 OutputMonitorBaseId = outputId,
                 AdcMonitorBaseId = adcId,
+                RxCalloutBaseId = rxId,
                 FrameOrder = CanIdFrameOrder,
             };
             string? v = built.Validate();
@@ -621,6 +674,9 @@ namespace ToolKitHMI.ViewModels
                     _bus = value ? new CanFdStrategy() : new CanStrategy();
                     GeneratedCode = string.Empty;
                     _codeGenService.UpdateCodePreviews(EnumMembers.ToList(), _bus);
+                    // 总线切换 → 帧切分口径变化（CAN 8字节/帧 ↔ CANFD 64字节/帧），CanId 预览联动刷新
+                    RefreshCanIdFrameCounts();
+                    RefreshCanIdPreview();
                 }
             }
         }
@@ -809,6 +865,11 @@ namespace ToolKitHMI.ViewModels
             foreach (var m in EnumMembers)
                 m.PropertyChanged -= Member_PropertyChanged;
             EnumMembers.ClearItemsBatch();
+
+            // ── 同步 CanId 面板：成员清空 → 帧数估算与预览回落单帧默认 ──
+            RefreshCanIdFrameCounts();
+            RefreshCanIdPreview();
+
             LogInfo("[HeaderParser] 清空已加载文件");
         }
 
@@ -899,6 +960,11 @@ namespace ToolKitHMI.ViewModels
 
                 HasEnums = EnumMembers.Count > 0;
                 RefreshCategoryCounts();
+
+                // ── 同步 CanId 面板：成员数变化 → 帧数估算与预览实时刷新 ──
+                // （面板展开时解析新文件，预览不再滞留旧估算值）
+                RefreshCanIdFrameCounts();
+                RefreshCanIdPreview();
 
                 if (result.Errors.Count > 0)
                 {
