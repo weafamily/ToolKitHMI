@@ -143,11 +143,9 @@ namespace ToolKitHMI.ViewModels
             ClearFilesCommand = new DelegateCommand(ExecuteClearFiles, () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);
-            // 右侧面板三个操作按钮（面板开关由 CheckBox TwoWay 绑定 IsCanIdPanelVisible 驱动）
+            // 右侧面板两个操作按钮（面板开关由 CheckBox TwoWay 绑定 IsCanIdPanelVisible 驱动）
             ResetCanIdPanelCommand = new DelegateCommand(ExecuteResetCanIdPanel);
             ApplyCanIdOnlyCommand = new DelegateCommand(ExecuteApplyCanIdOnly, CanExecuteCanIdApply)
-                .ObservesProperty(() => CanIdErrorText);
-            ApplyCanIdSaveCommand = new DelegateCommand(() => _ = ExecuteApplyCanIdSaveAsync(), CanExecuteCanIdApply)
                 .ObservesProperty(() => CanIdErrorText);
 
             CanIdPreviewRows = new ObservableCollection<CanIdPreviewRow>();
@@ -216,8 +214,7 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// 当前生效的 CAN ID 配置——只读获取；修改通过 <see cref="ApplyCanIdConfig"/> 或
-        /// <see cref="SaveCanIdConfigAsync"/> 方法生效。
+        /// 当前生效的 CAN ID 配置——只读获取；修改通过 <see cref="ApplyCanIdConfig"/> 方法生效。
         /// </summary>
         public HwaCanIdConfig CurrentCanIdConfig => _currentCanIdConfig;
 
@@ -325,7 +322,6 @@ namespace ToolKitHMI.ViewModels
 
         public DelegateCommand ResetCanIdPanelCommand { get; }
         public DelegateCommand ApplyCanIdOnlyCommand { get; }
-        public DelegateCommand ApplyCanIdSaveCommand { get; }
 
         /// <summary>
         /// 仅本次生效地应用 CAN ID 配置——写入内存但不持久化到外部 JSON。
@@ -345,30 +341,6 @@ namespace ToolKitHMI.ViewModels
             return null;
         }
 
-        /// <summary>
-        /// 应用配置并持久化到外部 Files/hwa_canid_config.json（下次启动自动载入）。
-        /// 校验失败或写文件失败返回错误文本；成功返回 null。
-        /// </summary>
-        public async Task<string?> SaveCanIdConfigAsync(HwaCanIdConfig config)
-        {
-            if (config == null) return "配置不能为空";
-            string? error = config.Validate();
-            if (error != null) return error;
-            if (_canIdConfigProvider == null) return "应用环境：CanIdConfigProvider 未注册，无法持久化";
-
-            bool saved = await _canIdConfigProvider.SaveExternalAsync(config, CancellationToken.None)
-                .ConfigureAwait(true);
-            if (!saved) return "保存外部 JSON 文件失败";
-
-            _currentCanIdConfig = config;
-            _canIdConfigSource = HwaCanIdConfigSource.ExternalFile;
-            _canIdConfigSourceDisplay = "已保存到外部 Files/hwa_canid_config.json";
-            RaisePropertyChanged(nameof(CurrentCanIdConfig));
-            RaisePropertyChanged(nameof(CanIdConfigSourceDisplay));
-            SyncCanIdPanelFromCurrent();
-            return null;
-        }
-
         /// <summary>恢复为内置默认（不删除外部 JSON——仅运行时回退到内嵌默认配置）</summary>
         public void ResetCanIdConfigToDefault()
         {
@@ -382,7 +354,7 @@ namespace ToolKitHMI.ViewModels
 
         // ══════════════════════ 右侧 CAN ID 配置面板：命令实现与辅助 ══════════════════════
 
-        /// <summary>CanId Apply 按钮可执行条件：无错误文本时允许应用/保存。</summary>
+        /// <summary>CanId Apply 按钮可执行条件：无错误文本时允许应用。</summary>
         private bool CanExecuteCanIdApply() => string.IsNullOrEmpty(CanIdErrorText);
 
         /// <summary>恢复默认按钮：调用 ResetCanIdConfigToDefault（内部会触发 SyncCanIdPanelFromCurrent）。</summary>
@@ -418,35 +390,6 @@ namespace ToolKitHMI.ViewModels
             {
                 LogError(ex, "应用 CAN ID 配置异常");
                 CanIdErrorText = $"应用失败：{ex.Message}";
-            }
-        }
-
-        /// <summary>应用并保存：构建配置 → 调用 SaveCanIdConfigAsync，结果写状态提示。</summary>
-        private async Task ExecuteApplyCanIdSaveAsync()
-        {
-            if (!TryBuildCanIdPanelConfig(out var cfg, out var error))
-            {
-                CanIdErrorText = error ?? string.Empty;
-                return;
-            }
-            try
-            {
-                string? err = await SaveCanIdConfigAsync(cfg).ConfigureAwait(true);
-                if (err != null)
-                {
-                    CanIdErrorText = err;
-                    return;
-                }
-                CanIdErrorText = string.Empty;
-                StatusText = $"CAN ID 配置已更新：{_canIdConfigSourceDisplay}";
-                LogInfo($"CAN ID 配置（已保存）：Input=0x{cfg.InputMonitorBaseId:X3}, " +
-                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, " +
-                        $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}");
-            }
-            catch (Exception ex)
-            {
-                LogError(ex, "保存 CAN ID 配置异常");
-                CanIdErrorText = $"保存异常：{ex.Message}";
             }
         }
 

@@ -198,7 +198,6 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.HasCanIdError.Should().BeTrue();
             vm.CanIdErrorText.Should().Contain("接收回调基址格式无效");
             vm.ApplyCanIdOnlyCommand.CanExecute().Should().BeFalse("非法输入时 Apply 按钮禁用");
-            vm.ApplyCanIdSaveCommand.CanExecute().Should().BeFalse();
             vm.CanIdPreviewRows.Should().HaveCount(1, "非法输入时预览替换为错误占位行");
             vm.CanIdPreviewRows[0].IsLastRow.Should().BeTrue("唯一行即最后一行，不渲染底部分隔线");
             vm.CanIdPreviewRows[0].FrameCells.Should().HaveCount(1)

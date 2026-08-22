@@ -110,7 +110,6 @@
         <SolidColorBrush x:Key="CanIdTextSecondary" Color="#666666" />
         <SolidColorBrush x:Key="CanIdTextMuted" Color="#888888" />
         <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
-        <SolidColorBrush x:Key="CanIdInputBg" Color="#FFFFFF" />
         <SolidColorBrush x:Key="CanIdGridLine" Color="#E0E4EB" />
 
         <Style x:Key="CanIdPanelHeaderStyle" TargetType="Border">
@@ -125,6 +124,41 @@
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Foreground" Value="{StaticResource CanIdTextSecondary}" />
             <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+
+        <!--  CanId 基址输入框样式 — 底部线条风格（与 CanToolView 的 PanelTextBoxStyle 同视觉；独立定义，不共享资源字典，互不影响）  -->
+        <Style x:Key="CanIdPanelTextBoxStyle" TargetType="TextBox">
+            <Setter Property="Height" Value="26" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="Foreground" Value="#333" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="#DDE0E8" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="CaretBrush" Value="#0078D4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer
+                                x:Name="PART_ContentHost"
+                                VerticalAlignment="Center"
+                                Focusable="False" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="BorderBrush" Value="#0078D4" />
+                            </Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter Property="BorderBrush" Value="#0078D4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <Style x:Key="CanIdSmallButtonStyle" TargetType="Button">
@@ -160,14 +194,14 @@
             </Setter>
         </Style>
 
-        <!-- 恢复默认（灰色系） -->
+        <!-- 恢复默认（Teal 系，承接原"应用并保存"按钮样式） -->
         <Style x:Key="CanIdResetButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Background" Value="#ECEFF1" />
-            <Setter Property="Foreground" Value="#546E7A" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Background" Value="#E0F2F1" />
+            <Setter Property="Foreground" Value="#00796B" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#CFD8DC" />
+                    <Setter Property="Background" Value="#B2DFDB" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -180,18 +214,6 @@
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#BBDEFB" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- 应用并保存（Teal 系） -->
-        <Style x:Key="CanIdApplySaveButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Background" Value="#E0F2F1" />
-            <Setter Property="Foreground" Value="#00796B" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#B2DFDB" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -714,32 +736,22 @@
                         BorderThickness="0,1,0,0"
                         Padding="6,10">
                     <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Row="0" Grid.Column="0"
+                        <Button Grid.Column="0"
                                 Content="恢复默认"
                                 Command="{Binding ResetCanIdPanelCommand}"
                                 Style="{StaticResource CanIdResetButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Margin="0,0,0,0" />
-                        <Button Grid.Row="0" Grid.Column="1"
+                        <Button Grid.Column="1"
                                 Content="仅本次生效"
                                 Command="{Binding ApplyCanIdOnlyCommand}"
                                 Style="{StaticResource CanIdApplyOnlyButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Margin="6,0,0,0" />
-                        <Button Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
-                                Content="应用并保存到配置文件"
-                                Command="{Binding ApplyCanIdSaveCommand}"
-                                Style="{StaticResource CanIdApplySaveButtonStyle}"
-                                HorizontalAlignment="Stretch"
-                                Margin="0,6,0,0" />
                     </Grid>
                 </Border>
 
@@ -755,18 +767,8 @@
                                 <Run Text="InputMonitor 基址 (0x000 – 0x7FF)" />
                                 <Run Text="{Binding CanIdInputDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
                             </TextBlock>
-                            <Border x:Name="InputBoxBorder"
-                                    Background="{StaticResource CanIdInputBg}"
-                                    BorderBrush="{StaticResource CanIdBorder}"
-                                    BorderThickness="1"
-                                    CornerRadius="4">
-                                <TextBox Text="{Binding CanIdInputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         FontFamily="Consolas" FontSize="13"
-                                         Padding="8,6"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         VerticalContentAlignment="Center" />
-                            </Border>
+                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
+                                     Text="{Binding CanIdInputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
 
                         <!-- ===== 基址输入：OutputMonitor ===== -->
@@ -775,17 +777,8 @@
                                 <Run Text="OutputMonitor 基址 (0x000 – 0x7FF)" />
                                 <Run Text="{Binding CanIdOutputDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
                             </TextBlock>
-                            <Border Background="{StaticResource CanIdInputBg}"
-                                    BorderBrush="{StaticResource CanIdBorder}"
-                                    BorderThickness="1"
-                                    CornerRadius="4">
-                                <TextBox Text="{Binding CanIdOutputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         FontFamily="Consolas" FontSize="13"
-                                         Padding="8,6"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         VerticalContentAlignment="Center" />
-                            </Border>
+                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
+                                     Text="{Binding CanIdOutputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
 
                         <!-- ===== 基址输入：AdcMonitor ===== -->
@@ -794,17 +787,8 @@
                                 <Run Text="AdcMonitor 基址 (0x000 – 0x7FF)" />
                                 <Run Text="{Binding CanIdAdcDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
                             </TextBlock>
-                            <Border Background="{StaticResource CanIdInputBg}"
-                                    BorderBrush="{StaticResource CanIdBorder}"
-                                    BorderThickness="1"
-                                    CornerRadius="4">
-                                <TextBox Text="{Binding CanIdAdcText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         FontFamily="Consolas" FontSize="13"
-                                         Padding="8,6"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         VerticalContentAlignment="Center" />
-                            </Border>
+                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
+                                     Text="{Binding CanIdAdcText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
 
                         <!-- ===== 基址输入：接收回调 CanRxPduId（HWA_IO_Test_Message_Received_Callout，帧号恒递增） ===== -->
@@ -813,17 +797,8 @@
                                 <Run Text="接收回调基址 (CanRxPduId, 0x000 – 0x7FF)" />
                                 <Run Text="{Binding CanIdRxDecimal, Converter={StaticResource DecimalHint}, Mode=OneWay}" />
                             </TextBlock>
-                            <Border Background="{StaticResource CanIdInputBg}"
-                                    BorderBrush="{StaticResource CanIdBorder}"
-                                    BorderThickness="1"
-                                    CornerRadius="4">
-                                <TextBox Text="{Binding CanIdRxText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         FontFamily="Consolas" FontSize="13"
-                                         Padding="8,6"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         VerticalContentAlignment="Center" />
-                            </Border>
+                            <TextBox Style="{StaticResource CanIdPanelTextBoxStyle}"
+                                     Text="{Binding CanIdRxText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                             <TextBlock Text="用于 HWA_IO_Test_Message_Received_Callout，帧号自基址恒递增（不受帧序号方向影响）"
                                        FontSize="10" Foreground="{StaticResource CanIdTextSecondary}"
                                        Margin="2,4,0,0" TextWrapping="Wrap" />

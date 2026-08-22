@@ -13,10 +13,9 @@ namespace ToolKitHMI.Services.HwaIoGen
     /// <summary>
     /// HWA IO 代码生成 CAN ID 配置供应器默认实现。
     /// 三优先级加载：
-    ///   1) 应用运行目录 Files/hwa_canid_config.json（ExternalFile，可用户手动改或弹窗保存）
+    ///   1) 应用运行目录 Files/hwa_canid_config.json（ExternalFile，可用户手动编辑）
     ///   2) 程序集内嵌资源 Files.hwa_canid_config.json（EmbeddedResource，由 csproj EmbeddedResource 嵌入）
     ///   3) <see cref="HwaCanIdConfig.Default"/> 硬编码（FallbackHardcode，任何解析失败都回退到这里）
-    /// SaveExternalAsync 始终写入优先级最高的外部路径，不修改内嵌资源。
     /// </summary>
     public sealed class HwaCanIdConfigProvider : IHwaCanIdConfigProvider
     {
@@ -29,13 +28,6 @@ namespace ToolKitHMI.Services.HwaIoGen
             Converters = { new JsonStringEnumConverter() },
             ReadCommentHandling = JsonCommentHandling.Skip,
             AllowTrailingCommas = true,
-        };
-
-        private static readonly JsonSerializerOptions WriteOptions = new()
-        {
-            WriteIndented = true,
-            PropertyNamingPolicy = null,
-            Converters = { new JsonStringEnumConverter() },
         };
 
         private readonly ILogService? _log;
@@ -112,42 +104,6 @@ namespace ToolKitHMI.Services.HwaIoGen
             };
         }
 
-        /// <inheritdoc/>
-        public async Task<bool> SaveExternalAsync(HwaCanIdConfig config, CancellationToken cancellationToken = default)
-        {
-            if (config == null) throw new ArgumentNullException(nameof(config));
-
-            string? error = config.Validate();
-            if (error != null)
-            {
-                LogWarn($"CAN ID 配置：保存被拒绝 — {error}");
-                return false;
-            }
-
-            try
-            {
-                string externalPath = GetExternalFilePath();
-                string? dir = Path.GetDirectoryName(externalPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-
-                string json = JsonSerializer.Serialize(config, WriteOptions);
-                // UTF-8 无 BOM（AGENTS 1.2）
-                await using var fs = new FileStream(externalPath, FileMode.Create, FileAccess.Write, FileShare.None,
-                    bufferSize: 4096, useAsync: true);
-                await using var writer = new StreamWriter(fs, new UTF8Encoding(false));
-                await writer.WriteAsync(json.AsMemory(), cancellationToken).ConfigureAwait(false);
-
-                LogInfo($"CAN ID 配置：已保存到外部文件 {externalPath}");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                LogError(ex, "CAN ID 配置：保存外部文件失败");
-                return false;
-            }
-        }
-
         private static string GetExternalFilePath()
         {
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, JsonSubPath);
@@ -173,11 +129,6 @@ namespace ToolKitHMI.Services.HwaIoGen
         private void LogWarn(string message)
         {
             try { _log?.Warn(message); } catch { }
-        }
-
-        private void LogError(Exception ex, string message)
-        {
-            try { _log?.Error(ex, message); } catch { }
         }
     }
 }
