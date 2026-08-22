@@ -1,3 +1,6 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using ToolKitHMI.Services;
@@ -16,7 +19,21 @@ namespace ToolKitHMI.Tests.ViewModels
     {
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
         private readonly Mock<IHwaCodeGenService> _codeGenServiceMock = new(MockBehavior.Loose);
+        private readonly Mock<IHwaCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Loose);
         private readonly Mock<IIoSourceParser> _ioSourceParserMock = new(MockBehavior.Loose);
+
+        public HwaCommandGuardTests()
+        {
+            // IHwaCanIdConfigProvider.LoadAsync 返回默认配置 + 硬编码来源（不影响命令守卫逻辑）
+            _canIdConfigProviderMock
+                .Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new HwaCanIdConfigLoadResult
+                {
+                    Config = HwaCanIdConfig.Default,
+                    Source = HwaCanIdConfigSource.FallbackHardcode,
+                    SourceDisplay = "硬编码兜底（测试用）",
+                });
+        }
 
         // ═══════════════════════════════════════════════════════════
         //  P2-5：构造函数参数非空校验（AGENTS 2.4）
@@ -26,8 +43,16 @@ namespace ToolKitHMI.Tests.ViewModels
         public void CodeGeneration_Constructor_NullCodeGenService_Throws()
         {
             var act = () => new HwaCodeGenerationViewModel(
-                _logMock.Object, null!);
+                _logMock.Object, null!, _canIdConfigProviderMock.Object);
             act.Should().Throw<ArgumentNullException>().WithParameterName("codeGenService");
+        }
+
+        [Fact]
+        public void CodeGeneration_Constructor_NullCanIdConfigProvider_Throws()
+        {
+            var act = () => new HwaCodeGenerationViewModel(
+                _logMock.Object, _codeGenServiceMock.Object, null!);
+            act.Should().Throw<ArgumentNullException>().WithParameterName("canIdConfigProvider");
         }
 
         [Fact]
@@ -41,7 +66,7 @@ namespace ToolKitHMI.Tests.ViewModels
         public void CodeGeneration_BrowseFile_DisabledWhileBusy_EnabledWhenIdle()
         {
             var vm = new HwaCodeGenerationViewModel(
-                _logMock.Object, _codeGenServiceMock.Object);
+                _logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
 
             // 空闲：可浏览换文件
             vm.IsBusy = false;
@@ -85,7 +110,7 @@ namespace ToolKitHMI.Tests.ViewModels
         {
             // M-14 既有守卫回归：拖拽在解析中保持禁用
             var vm = new HwaCodeGenerationViewModel(
-                _logMock.Object, _codeGenServiceMock.Object);
+                _logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
 
             vm.IsBusy = true;
             vm.DropFilesCommand.CanExecute(Array.Empty<string>()).Should().BeFalse("解析中不得拖拽换文件");

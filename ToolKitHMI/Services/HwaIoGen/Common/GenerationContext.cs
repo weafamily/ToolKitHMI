@@ -22,5 +22,23 @@ namespace ToolKitHMI.Services.HwaIoGen
 
         /// <summary>总线策略实例（CAN / CANFD）</summary>
         public IBusStrategy Bus { get; init; } = new CanStrategy();
+
+        /// <summary>
+        /// CAN ID 配置（3 个基址 + 帧序号方向）。
+        /// 调用方通过 <see cref="GetMonitorCanId"/> 读取；null 时回退到
+        /// <see cref="CodeGenHelpers.GetMonitorCanId"/> 的硬编码默认（仅向后兼容）。
+        /// </summary>
+        public HwaCanIdConfig? CanIdConfig { get; init; }
+
+        /// <summary>
+        /// 按 Monitor 函数名 + 帧序号计算最终 CAN ID。
+        /// 优先使用 <see cref="CanIdConfig"/>；缺失时回退硬编码默认。
+        /// </summary>
+        public int GetMonitorCanId(string funcName, int frameIndex)
+        {
+            if (CanIdConfig != null)
+                return CanIdConfig.GetMonitorCanId(funcName, frameIndex);
+            return CodeGenHelpers.GetMonitorCanId(funcName, frameIndex);
+        }
     }
 }

@@ -50,6 +50,9 @@
     <EmbeddedResource Include="Files\output.json">
       <LogicalName>Files.output.json</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Files\hwa_canid_config.json">
+      <LogicalName>Files.hwa_canid_config.json</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="NLog.config">
       <LogicalName>NLog.config</LogicalName>
     </EmbeddedResource>

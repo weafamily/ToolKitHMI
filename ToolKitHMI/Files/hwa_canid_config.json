@@ -1,0 +1,7 @@
+{
+  "InputMonitorBaseId": 1535,
+  "OutputMonitorBaseId": 1791,
+  "AdcMonitorBaseId": 2047,
+  "FrameOrder": "Decrement",
+  "$schema_note": "3 个基址为十六进制：InputMonitor=0x5FF, OutputMonitor=0x6FF, AdcMonitor=0x7FF；FrameOrder 可选 Decrement（帧0=基址,帧1=基址-1）或 Increment（帧0=基址,帧1=基址+1）；本文件作为内嵌默认，发布后如需覆盖把同内容放到应用目录 Files/hwa_canid_config.json。"
+}

@@ -86,7 +86,7 @@ namespace ToolKitHMI.Services.HwaIoGen
                 sb.AppendLine();
                 sb.AppendLine($"    s_pduInfo.sdu = {arrName};");
                 sb.AppendLine($"    s_pduInfo.length = sizeof({arrName});");
-                sb.AppendLine($"    s_pduInfo.id = 0x{CodeGenHelpers.GetMonitorCanId("AdcMonitor", f):X3}{ctx.Bus.CanIdFlagSuffix};");
+                sb.AppendLine($"    s_pduInfo.id = 0x{ctx.GetMonitorCanId("AdcMonitor", f):X3}{ctx.Bus.CanIdFlagSuffix};");
                 sb.AppendLine();
                 sb.AppendLine("    HWATESTMSG_TRANSMIT_FN(s_pduInfo.id, s_pduInfo.sdu, s_pduInfo.length);");
             }

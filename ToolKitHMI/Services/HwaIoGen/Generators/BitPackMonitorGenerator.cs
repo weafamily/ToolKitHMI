@@ -80,7 +80,7 @@ namespace ToolKitHMI.Services.HwaIoGen
                 sb.AppendLine($"    s_pduInfo.sdu = {dataArray};");
                 // sizeof 作用于局部数组名（非指针），返回完整数组字节数
                 sb.AppendLine($"    s_pduInfo.length = sizeof({dataArray});");
-                sb.AppendLine($"    s_pduInfo.id = 0x{CodeGenHelpers.GetMonitorCanId(funcName, f):X3}{ctx.Bus.CanIdFlagSuffix};");
+                sb.AppendLine($"    s_pduInfo.id = 0x{ctx.GetMonitorCanId(funcName, f):X3}{ctx.Bus.CanIdFlagSuffix};");
                 sb.AppendLine();
                 sb.AppendLine("    HWATESTMSG_TRANSMIT_FN(s_pduInfo.id, s_pduInfo.sdu, s_pduInfo.length);");
                 sb.AppendLine("    ");

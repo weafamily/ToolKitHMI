@@ -43,6 +43,22 @@ namespace ToolKitHMI.Services.HwaIoGen
             string sourceName);
 
         /// <summary>
+        /// 根据成员快照与总线策略生成完整 C 代码（可指定 CAN ID 配置）。
+        /// </summary>
+        /// <param name="allMembers">全部成员快照（含未勾选，保留位序）</param>
+        /// <param name="doutConfigByName">Output 成员名 → DoutConfigModel 索引</param>
+        /// <param name="bus">总线策略（CAN / CANFD）</param>
+        /// <param name="sourceName">源文件名（写入生成代码头部注释）</param>
+        /// <param name="canIdConfig">CAN ID 配置（3 个基址 + 帧序号方向）；null 时回退硬编码默认</param>
+        /// <returns>生成的 C 代码文本</returns>
+        string Generate(
+            IReadOnlyList<EnumMemberModel> allMembers,
+            IReadOnlyDictionary<string, DoutConfigModel> doutConfigByName,
+            IBusStrategy bus,
+            string sourceName,
+            HwaCanIdConfig? canIdConfig);
+
+        /// <summary>
         /// 更新各成员的 <see cref="EnumMemberModel.CodePreview"/> 属性。
         /// 解析完成或总线模式切换后调用，使 UI 预览与最终生成代码一致。
         /// Input/Output 成员按字节块对齐 &lt;&lt;；AdcMcu 每成员 1 槽；AdcMux 每成员 8 槽。

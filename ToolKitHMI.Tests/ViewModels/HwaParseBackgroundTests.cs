@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -26,11 +26,20 @@ namespace ToolKitHMI.Tests.ViewModels
     {
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
         private readonly Mock<IHwaCodeGenService> _codeGenServiceMock = new(MockBehavior.Loose);
+        private readonly Mock<IHwaCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Loose);
         private readonly string _tempDir;
         private readonly string _tempHeader;
 
         public HwaParseBackgroundTests()
         {
+            _canIdConfigProviderMock
+                .Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new HwaCanIdConfigLoadResult
+                {
+                    Config = HwaCanIdConfig.Default,
+                    Source = HwaCanIdConfigSource.FallbackHardcode,
+                    SourceDisplay = "硬编码兜底（测试用）",
+                });
             _tempDir = Path.Combine(Path.GetTempPath(), "HwaParse_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
             _tempHeader = Path.Combine(_tempDir, "hwa_inputs_cfg.h");
@@ -75,7 +84,7 @@ namespace ToolKitHMI.Tests.ViewModels
                     Errors = new List<string>(),
                 });
 
-            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
 
             // 在 UI 线程启动解析
@@ -108,7 +117,7 @@ namespace ToolKitHMI.Tests.ViewModels
                     Errors = new List<string>(),
                 });
 
-            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
 
             Task? parseTask = null;
@@ -136,7 +145,7 @@ namespace ToolKitHMI.Tests.ViewModels
                     (h, _, _) => capturedHeaders = h)
                 .ReturnsAsync(new HwaParseResult());
 
-            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
 
             // 第一次拖拽：加载 file1
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
@@ -159,7 +168,7 @@ namespace ToolKitHMI.Tests.ViewModels
         [Fact]
         public async Task LoadFiles_DuplicatePath_SkipsDuplicate()
         {
-            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
 
             // 第一次加载
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
@@ -173,7 +182,7 @@ namespace ToolKitHMI.Tests.ViewModels
         [Fact]
         public async Task ClearFilesCommand_ResetsToInitialState()
         {
-            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object);
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
 
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
             vm.HasFile.Should().BeTrue();

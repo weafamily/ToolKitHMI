@@ -5,9 +5,11 @@ using Prism.Navigation.Regions;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -32,6 +34,25 @@ namespace ToolKitHMI.ViewModels
         // ------------------------------------------------------------------ 字段
         private readonly ILogService _log;
         private readonly IHwaCodeGenService _codeGenService;
+        private readonly IHwaCanIdConfigProvider _canIdConfigProvider;
+        /// <summary>当前生效的 CAN ID 配置——经 Provider 三优先级加载或 Apply 后更新</summary>
+        private HwaCanIdConfig _currentCanIdConfig = HwaCanIdConfig.Default;
+        /// <summary>配置来源展示——用于面板与 StatusText 提示</summary>
+        private string _canIdConfigSourceDisplay = "硬编码默认";
+        /// <summary>配置来源枚举</summary>
+        private HwaCanIdConfigSource _canIdConfigSource = HwaCanIdConfigSource.FallbackHardcode;
+
+        // ──────────── 右侧 CAN ID 配置面板（GridSplitter 可折叠）专属字段 ────────────
+        private bool _isCanIdPanelVisible;            // 右侧面板展开状态（折叠=false）
+        private string _canIdInputText = FormatCanIdHex(HwaCanIdConfig.Default.InputMonitorBaseId);
+        private string _canIdOutputText = FormatCanIdHex(HwaCanIdConfig.Default.OutputMonitorBaseId);
+        private string _canIdAdcText = FormatCanIdHex(HwaCanIdConfig.Default.AdcMonitorBaseId);
+        private FrameIdOrder _canIdFrameOrder = HwaCanIdConfig.Default.FrameOrder;
+        private string _canIdErrorText = string.Empty;
+        private int _canIdInputFrames = 1;
+        private int _canIdOutputFrames = 1;
+        private int _canIdAdcFrames = 1;
+        private bool _isCanIdPanelReady;             // 面板属性初始化完成标志
 
         [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -93,11 +114,13 @@ namespace ToolKitHMI.ViewModels
         private CancellationTokenSource? _parseCts;
 
         // ------------------------------------------------------------------ 构造
-        public HwaCodeGenerationViewModel(ILogService log, IHwaCodeGenService codeGenService)
+        public HwaCodeGenerationViewModel(ILogService log, IHwaCodeGenService codeGenService,
+            IHwaCanIdConfigProvider canIdConfigProvider)
         {
             // P2-5：构造函数参数非空校验（AGENTS 2.4）
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _codeGenService = codeGenService ?? throw new ArgumentNullException(nameof(codeGenService));
+            _canIdConfigProvider = canIdConfigProvider ?? throw new ArgumentNullException(nameof(canIdConfigProvider));
 
             ParseCommand = new DelegateCommand(async () => await ExecuteParseAsync(), () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
@@ -118,6 +141,16 @@ namespace ToolKitHMI.ViewModels
             ClearFilesCommand = new DelegateCommand(ExecuteClearFiles, () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);
+            // 右侧面板三个操作按钮（面板开关由 CheckBox TwoWay 绑定 IsCanIdPanelVisible 驱动）
+            ResetCanIdPanelCommand = new DelegateCommand(ExecuteResetCanIdPanel);
+            ApplyCanIdOnlyCommand = new DelegateCommand(ExecuteApplyCanIdOnly, CanExecuteCanIdApply)
+                .ObservesProperty(() => CanIdErrorText);
+            ApplyCanIdSaveCommand = new DelegateCommand(() => _ = ExecuteApplyCanIdSaveAsync(), CanExecuteCanIdApply)
+                .ObservesProperty(() => CanIdErrorText);
+
+            CanIdPreviewRows = new ObservableCollection<CanIdPreviewRow>();
+            _isCanIdPanelReady = true;
+            RefreshCanIdPreview();
 
             LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] 构造");
         }
@@ -178,6 +211,330 @@ namespace ToolKitHMI.ViewModels
         {
             get => _isBusy;
             set => SetProperty(ref _isBusy, value);
+        }
+
+        /// <summary>
+        /// 当前生效的 CAN ID 配置——只读获取；修改通过 <see cref="ApplyCanIdConfig"/> 或
+        /// <see cref="SaveCanIdConfigAsync"/> 方法生效。
+        /// </summary>
+        public HwaCanIdConfig CurrentCanIdConfig => _currentCanIdConfig;
+
+        /// <summary>CAN ID 配置来源描述（供面板与状态提示显示）</summary>
+        public string CanIdConfigSourceDisplay => _canIdConfigSourceDisplay;
+
+        // ═══════════════════ 右侧 CAN ID 配置面板（GridSplitter）绑定属性 ═══════════════════
+
+        /// <summary>右侧 CAN ID 配置面板是否展开（Gear Icon 切换，GridSplitter 右列宽度触发器）。</summary>
+        public bool IsCanIdPanelVisible
+        {
+            get => _isCanIdPanelVisible;
+            set
+            {
+                if (SetProperty(ref _isCanIdPanelVisible, value) && value)
+                {
+                    // 展开时立即同步最新帧数与预览（避免解析新文件后仍显示旧估算值）
+                    RefreshCanIdFrameCounts();
+                    RefreshCanIdPreview();
+                }
+            }
+        }
+
+        public string CanIdInputText
+        {
+            get => _canIdInputText;
+            set { if (SetProperty(ref _canIdInputText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
+        }
+
+        public string CanIdOutputText
+        {
+            get => _canIdOutputText;
+            set { if (SetProperty(ref _canIdOutputText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
+        }
+
+        public string CanIdAdcText
+        {
+            get => _canIdAdcText;
+            set { if (SetProperty(ref _canIdAdcText, value) && _isCanIdPanelReady) RefreshCanIdPreview(); }
+        }
+
+        /// <summary>帧方向主存储；UI 用两个 bool 包装属性（IsCanIdOrderDecrement/Increment）绑定 RadioButton。</summary>
+        public FrameIdOrder CanIdFrameOrder
+        {
+            get => _canIdFrameOrder;
+            set
+            {
+                if (SetProperty(ref _canIdFrameOrder, value))
+                {
+                    RaisePropertyChanged(nameof(IsCanIdOrderDecrement));
+                    RaisePropertyChanged(nameof(IsCanIdOrderIncrement));
+                    if (_isCanIdPanelReady) RefreshCanIdPreview();
+                }
+            }
+        }
+
+        public bool IsCanIdOrderDecrement
+        {
+            get => CanIdFrameOrder == FrameIdOrder.Decrement;
+            set { if (value) CanIdFrameOrder = FrameIdOrder.Decrement; }
+        }
+
+        public bool IsCanIdOrderIncrement
+        {
+            get => CanIdFrameOrder == FrameIdOrder.Increment;
+            set { if (value) CanIdFrameOrder = FrameIdOrder.Increment; }
+        }
+
+        public string CanIdErrorText
+        {
+            get => _canIdErrorText;
+            private set
+            {
+                if (SetProperty(ref _canIdErrorText, value))
+                    RaisePropertyChanged(nameof(HasCanIdError));
+            }
+        }
+
+        /// <summary>错误文本非空（供错误提示 Visibility 绑定，避免字符串误绑 Bool 转换器）</summary>
+        public bool HasCanIdError => !string.IsNullOrEmpty(_canIdErrorText);
+
+        /// <summary>右侧面板帧映射预览行（ItemsSource 绑定）。</summary>
+        public ObservableCollection<CanIdPreviewRow> CanIdPreviewRows { get; }
+
+        private int _canIdInputDec;
+        public int CanIdInputDecimal { get => _canIdInputDec; private set => SetProperty(ref _canIdInputDec, value); }
+
+        private int _canIdOutputDec;
+        public int CanIdOutputDecimal { get => _canIdOutputDec; private set => SetProperty(ref _canIdOutputDec, value); }
+
+        private int _canIdAdcDec;
+        public int CanIdAdcDecimal { get => _canIdAdcDec; private set => SetProperty(ref _canIdAdcDec, value); }
+
+        // ────────────────────── 命令（公共属性，供 XAML Command 绑定） ──────────────────────
+
+        public DelegateCommand ResetCanIdPanelCommand { get; }
+        public DelegateCommand ApplyCanIdOnlyCommand { get; }
+        public DelegateCommand ApplyCanIdSaveCommand { get; }
+
+        /// <summary>
+        /// 仅本次生效地应用 CAN ID 配置——写入内存但不持久化到外部 JSON。
+        /// 校验失败返回错误文本；成功返回 null。
+        /// </summary>
+        public string? ApplyCanIdConfig(HwaCanIdConfig config)
+        {
+            if (config == null) return "配置不能为空";
+            string? error = config.Validate();
+            if (error != null) return error;
+            _currentCanIdConfig = config;
+            _canIdConfigSource = HwaCanIdConfigSource.FallbackHardcode; // 仅本次生效视作运行时覆盖
+            _canIdConfigSourceDisplay = "本次生效（未保存）";
+            RaisePropertyChanged(nameof(CurrentCanIdConfig));
+            RaisePropertyChanged(nameof(CanIdConfigSourceDisplay));
+            SyncCanIdPanelFromCurrent();
+            return null;
+        }
+
+        /// <summary>
+        /// 应用配置并持久化到外部 Files/hwa_canid_config.json（下次启动自动载入）。
+        /// 校验失败或写文件失败返回错误文本；成功返回 null。
+        /// </summary>
+        public async Task<string?> SaveCanIdConfigAsync(HwaCanIdConfig config)
+        {
+            if (config == null) return "配置不能为空";
+            string? error = config.Validate();
+            if (error != null) return error;
+            if (_canIdConfigProvider == null) return "应用环境：CanIdConfigProvider 未注册，无法持久化";
+
+            bool saved = await _canIdConfigProvider.SaveExternalAsync(config, CancellationToken.None)
+                .ConfigureAwait(true);
+            if (!saved) return "保存外部 JSON 文件失败";
+
+            _currentCanIdConfig = config;
+            _canIdConfigSource = HwaCanIdConfigSource.ExternalFile;
+            _canIdConfigSourceDisplay = "已保存到外部 Files/hwa_canid_config.json";
+            RaisePropertyChanged(nameof(CurrentCanIdConfig));
+            RaisePropertyChanged(nameof(CanIdConfigSourceDisplay));
+            SyncCanIdPanelFromCurrent();
+            return null;
+        }
+
+        /// <summary>恢复为内置默认（不删除外部 JSON——仅运行时回退到内嵌默认配置）</summary>
+        public void ResetCanIdConfigToDefault()
+        {
+            _currentCanIdConfig = HwaCanIdConfig.Default;
+            _canIdConfigSource = HwaCanIdConfigSource.EmbeddedResource;
+            _canIdConfigSourceDisplay = "已重置为内嵌默认（已保存的外部 JSON 未删除）";
+            RaisePropertyChanged(nameof(CurrentCanIdConfig));
+            RaisePropertyChanged(nameof(CanIdConfigSourceDisplay));
+            SyncCanIdPanelFromCurrent();
+        }
+
+        // ══════════════════════ 右侧 CAN ID 配置面板：命令实现与辅助 ══════════════════════
+
+        /// <summary>CanId Apply 按钮可执行条件：无错误文本时允许应用/保存。</summary>
+        private bool CanExecuteCanIdApply() => string.IsNullOrEmpty(CanIdErrorText);
+
+        /// <summary>恢复默认按钮：调用 ResetCanIdConfigToDefault（内部会触发 SyncCanIdPanelFromCurrent）。</summary>
+        private void ExecuteResetCanIdPanel()
+        {
+            try { ResetCanIdConfigToDefault(); }
+            catch (Exception ex) { LogError(ex, "重置 CAN ID 配置异常"); }
+        }
+
+        /// <summary>仅本次生效：从输入构建 HwaCanIdConfig → 调用 ApplyCanIdConfig。</summary>
+        private void ExecuteApplyCanIdOnly()
+        {
+            if (!TryBuildCanIdPanelConfig(out var cfg, out var error))
+            {
+                CanIdErrorText = error ?? string.Empty;
+                return;
+            }
+            try
+            {
+                string? applyErr = ApplyCanIdConfig(cfg);
+                if (applyErr != null)
+                {
+                    CanIdErrorText = applyErr;
+                    return;
+                }
+                CanIdErrorText = string.Empty;
+                StatusText = $"CAN ID 配置已更新：{_canIdConfigSourceDisplay}";
+                LogInfo($"CAN ID 配置（仅本次生效）：Input=0x{cfg.InputMonitorBaseId:X3}, " +
+                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, 方向={cfg.FrameOrder}");
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "应用 CAN ID 配置异常");
+                CanIdErrorText = $"应用失败：{ex.Message}";
+            }
+        }
+
+        /// <summary>应用并保存：构建配置 → 调用 SaveCanIdConfigAsync，结果写状态提示。</summary>
+        private async Task ExecuteApplyCanIdSaveAsync()
+        {
+            if (!TryBuildCanIdPanelConfig(out var cfg, out var error))
+            {
+                CanIdErrorText = error ?? string.Empty;
+                return;
+            }
+            try
+            {
+                string? err = await SaveCanIdConfigAsync(cfg).ConfigureAwait(true);
+                if (err != null)
+                {
+                    CanIdErrorText = err;
+                    return;
+                }
+                CanIdErrorText = string.Empty;
+                StatusText = $"CAN ID 配置已更新：{_canIdConfigSourceDisplay}";
+                LogInfo($"CAN ID 配置（已保存）：Input=0x{cfg.InputMonitorBaseId:X3}, " +
+                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, 方向={cfg.FrameOrder}");
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "保存 CAN ID 配置异常");
+                CanIdErrorText = $"保存异常：{ex.Message}";
+            }
+        }
+
+        /// <summary>把当前生效的 _currentCanIdConfig 同步回面板输入属性 → 刷新预览。</summary>
+        private void SyncCanIdPanelFromCurrent()
+        {
+            _canIdInputText = FormatCanIdHex(_currentCanIdConfig.InputMonitorBaseId);
+            _canIdOutputText = FormatCanIdHex(_currentCanIdConfig.OutputMonitorBaseId);
+            _canIdAdcText = FormatCanIdHex(_currentCanIdConfig.AdcMonitorBaseId);
+            _canIdFrameOrder = _currentCanIdConfig.FrameOrder;
+            RaisePropertyChanged(nameof(CanIdInputText));
+            RaisePropertyChanged(nameof(CanIdOutputText));
+            RaisePropertyChanged(nameof(CanIdAdcText));
+            RaisePropertyChanged(nameof(CanIdFrameOrder));
+            RaisePropertyChanged(nameof(IsCanIdOrderDecrement));
+            RaisePropertyChanged(nameof(IsCanIdOrderIncrement));
+            if (_isCanIdPanelReady) RefreshCanIdPreview();
+        }
+
+        /// <summary>按 EnumMembers 当前状态重新估算 Monitor 帧数（供预览列表使用）。</summary>
+        internal void RefreshCanIdFrameCounts()
+        {
+            int inputFrames = EnumMembers?.Count(m => m.Category == MemberCategory.Input) / 64 + 1 ?? 1;
+            int outputFrames = EnumMembers?.Count(m => m.Category == MemberCategory.Output) / 64 + 1 ?? 1;
+            int adcMcu = EnumMembers?.Count(m => m.Category == MemberCategory.AdcMcu) ?? 0;
+            int adcMux = EnumMembers?.Count(m => m.Category == MemberCategory.AdcMux) ?? 0;
+            int adcSlots = adcMcu + adcMux * 8;
+            int adcFrames = Math.Max(1, (adcSlots + 7) / 8);
+            _canIdInputFrames = inputFrames;
+            _canIdOutputFrames = outputFrames;
+            _canIdAdcFrames = adcFrames;
+        }
+
+        /// <summary>重新计算预览行 + 十进制提示 + 错误文本。</summary>
+        internal void RefreshCanIdPreview()
+        {
+            if (!_isCanIdPanelReady) return;
+            if (!TryBuildCanIdPanelConfig(out var cfg, out var error))
+            {
+                CanIdErrorText = error ?? string.Empty;
+                CanIdInputDecimal = CanIdOutputDecimal = CanIdAdcDecimal = 0;
+                CanIdPreviewRows.Clear();
+                CanIdPreviewRows.Add(new CanIdPreviewRow("⚠ 输入无效", error ?? "请填写合法的十六进制基址"));
+                return;
+            }
+            CanIdErrorText = string.Empty;
+            CanIdInputDecimal = cfg.InputMonitorBaseId;
+            CanIdOutputDecimal = cfg.OutputMonitorBaseId;
+            CanIdAdcDecimal = cfg.AdcMonitorBaseId;
+
+            const int maxPerFunc = 8;
+            CanIdPreviewRows.Clear();
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("InputMonitor", cfg, Math.Min(_canIdInputFrames, maxPerFunc)));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("OutputMonitor", cfg, Math.Min(_canIdOutputFrames, maxPerFunc)));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("AdcMonitor", cfg, Math.Min(_canIdAdcFrames, maxPerFunc)));
+        }
+
+        private static CanIdPreviewRow BuildCanIdPreviewRow(string funcName, HwaCanIdConfig cfg, int frames)
+        {
+            var sb = new StringBuilder(capacity: frames * 16);
+            for (int f = 0; f < frames; f++)
+            {
+                int id = cfg.GetMonitorCanId(funcName, f);
+                if (f > 0) sb.Append("  ");
+                sb.Append(CultureInfo.InvariantCulture, $"帧{f}=0x{id:X3}");
+            }
+            return new CanIdPreviewRow(funcName, sb.ToString());
+        }
+
+        /// <summary>从面板文本输入构建 HwaCanIdConfig；失败写 error 描述。</summary>
+        internal bool TryBuildCanIdPanelConfig(out HwaCanIdConfig cfg, out string? error)
+        {
+            cfg = HwaCanIdConfig.Default;
+            error = null;
+            if (!TryParseCanIdHex(CanIdInputText, out var inputId)) { error = "InputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            if (!TryParseCanIdHex(CanIdOutputText, out var outputId)) { error = "OutputMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            if (!TryParseCanIdHex(CanIdAdcText, out var adcId)) { error = "AdcMonitor 基址格式无效（期望 0x000 – 0x7FF）"; return false; }
+            var built = new HwaCanIdConfig
+            {
+                InputMonitorBaseId = inputId,
+                OutputMonitorBaseId = outputId,
+                AdcMonitorBaseId = adcId,
+                FrameOrder = CanIdFrameOrder,
+            };
+            string? v = built.Validate();
+            if (v != null) { error = v; return false; }
+            cfg = built;
+            return true;
+        }
+
+        internal static string FormatCanIdHex(int value) => $"0x{value:X3}";
+
+        internal static bool TryParseCanIdHex(string? text, out int value)
+        {
+            value = 0;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            var trimmed = text.Trim();
+            bool hasPrefix = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
+                             trimmed.StartsWith("&h", StringComparison.OrdinalIgnoreCase);
+            string core = hasPrefix ? trimmed.Substring(2) : trimmed;
+            if (core.Length == 0) return false;
+            return int.TryParse(core, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
         }
 
         /// <summary>
@@ -591,7 +948,8 @@ namespace ToolKitHMI.ViewModels
             // 一次性快照全部成员，避免在生成过程中响应 UI 变更
             var allMembersSnapshot = EnumMembers.ToList();
 
-            GeneratedCode = _codeGenService.Generate(allMembersSnapshot, _doutConfigByName, _bus, LoadedFileName);
+            GeneratedCode = _codeGenService.Generate(
+                allMembersSnapshot, _doutConfigByName, _bus, LoadedFileName, _currentCanIdConfig);
 
             int lineCount = GeneratedCode.Split('\n').Length;
             StatusText = $"代码生成完毕 — 勾选 {selected.Count} 个成员生成 {lineCount} 行代码，点击「保存 .c 文件」导出";
@@ -649,8 +1007,38 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        public void OnNavigatedTo(NavigationContext navigationContext)
-            => LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedTo");
+        public async void OnNavigatedTo(NavigationContext navigationContext)
+        {
+            LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedTo");
+            // 进入页面后异步加载 CAN ID 配置（三优先级：外部JSON→内嵌→硬编码）。
+            if (_canIdConfigProvider != null)
+            {
+                try
+                {
+                    var result = await _canIdConfigProvider.LoadAsync(CancellationToken.None)
+                        .ConfigureAwait(true);
+                    // 规则 11.3：await 期间导航离开/销毁则放弃写状态。
+                    // 用 IsActive 单布尔校验而非代际句柄——OnNavigatedTo 与解析任务共享
+                    // 同一 ActivationScope 的代际计数器，若用 Enter() 句柄会被解析的
+                    // Enter 取代导致配置被静默丢弃；IsActive 仅在 Leave（导航离开/销毁）时变 false。
+                    if (!_activationScope.IsActive) return;
+                    if (result.Config.Validate() == null)
+                    {
+                        _currentCanIdConfig = result.Config;
+                        _canIdConfigSource = result.Source;
+                        _canIdConfigSourceDisplay = result.SourceDisplay;
+                        RaisePropertyChanged(nameof(CurrentCanIdConfig));
+                        // 面板同步：外部 JSON 配置可能与构造期面板显示的默认值不同，
+                        // 不同步会导致面板文本与实际生效配置不一致（Apply 时误用面板旧值）
+                        SyncCanIdPanelFromCurrent();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogError(ex, "加载 CAN ID 配置失败，使用硬编码默认");
+                }
+            }
+        }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 

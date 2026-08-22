@@ -20,6 +20,7 @@ namespace ToolKitHMI.Services.HwaIoGen
         private readonly ILogService _log;
         private readonly IHeaderParser _headerParser;
         private readonly IDoutConfigParser _doutConfigParser;
+        private readonly IHwaCanIdConfigProvider? _canIdConfigProvider;
 
         /// <summary>单文件最大允许大小（10 MB），防止 OOM</summary>
         private const long MaxFileSizeBytes = 10 * 1024 * 1024;
@@ -42,15 +43,15 @@ namespace ToolKitHMI.Services.HwaIoGen
 
         /// <summary>
         /// 构造函数 — 依赖经 DI 注入（AGENTS 2.3/10.5）。
+        /// canIdConfigProvider 可选（向后兼容：测试手动 new 时不注入；正式运行由容器注入）。
         /// </summary>
-        /// <param name="log">日志服务</param>
-        /// <param name="headerParser">头文件枚举解析器</param>
-        /// <param name="doutConfigParser">输出配置解析器</param>
-        public HwaCodeGenService(ILogService log, IHeaderParser headerParser, IDoutConfigParser doutConfigParser)
+        public HwaCodeGenService(ILogService log, IHeaderParser headerParser, IDoutConfigParser doutConfigParser,
+            IHwaCanIdConfigProvider? canIdConfigProvider = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _headerParser = headerParser ?? throw new ArgumentNullException(nameof(headerParser));
             _doutConfigParser = doutConfigParser ?? throw new ArgumentNullException(nameof(doutConfigParser));
+            _canIdConfigProvider = canIdConfigProvider;
 
             // 代码生成器列表 — 顺序决定生成代码中函数的出现顺序
             _generators = new List<IFunctionGenerator>
@@ -220,12 +221,22 @@ namespace ToolKitHMI.Services.HwaIoGen
             IReadOnlyDictionary<string, DoutConfigModel> doutConfigByName,
             IBusStrategy bus,
             string sourceName)
+            => Generate(allMembers, doutConfigByName, bus, sourceName, canIdConfig: null);
+
+        /// <inheritdoc/>
+        public string Generate(
+            IReadOnlyList<EnumMemberModel> allMembers,
+            IReadOnlyDictionary<string, DoutConfigModel> doutConfigByName,
+            IBusStrategy bus,
+            string sourceName,
+            HwaCanIdConfig? canIdConfig)
         {
             var ctx = new GenerationContext
             {
                 AllMembers = allMembers,
                 DoutConfigByName = doutConfigByName,
                 Bus = bus,
+                CanIdConfig = canIdConfig,
             };
 
             var sb = new StringBuilder();
