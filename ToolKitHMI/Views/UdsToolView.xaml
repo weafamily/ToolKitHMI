@@ -185,11 +185,39 @@
                                     </Setter.Value>
                                 </Setter>
                             </Trigger>
+                            <!-- 禁用态：Setter 兜底初始禁用视觉（加载即禁用的按钮不触发 EnterActions）；
+                                 Enter/Exit Storyboard 提供 180ms 淡入淡出，弱化三执行按钮互斥禁用时的视觉突变。
+                                 悬停浮层（HoverOverlay）与阴影（MainBorder.Effect）不在禁用时强制清零：贯穿
+                                 禁用期保持，避免请求完成重新启用时悬停视觉 pop-on/pop-off 瞬跳（阴影闪动） -->
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0" />
                                 <Setter TargetName="DisabledOverlay" Property="Opacity" Value="0.45" />
                                 <Setter TargetName="ButtonContent" Property="Opacity" Value="0.70" />
-                                <Setter TargetName="MainBorder" Property="Effect" Value="{x:Null}" />
+                                <Trigger.EnterActions>
+                                    <RemoveStoryboard BeginStoryboardName="DisabledFadeOut" />
+                                    <BeginStoryboard x:Name="DisabledFadeIn">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="DisabledOverlay"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="0" To="0.45" Duration="0:0:0.18" FillBehavior="Stop" />
+                                            <DoubleAnimation Storyboard.TargetName="ButtonContent"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="1" To="0.70" Duration="0:0:0.18" FillBehavior="Stop" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <RemoveStoryboard BeginStoryboardName="DisabledFadeIn" />
+                                    <BeginStoryboard x:Name="DisabledFadeOut">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="DisabledOverlay"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="0.45" To="0" Duration="0:0:0.18" FillBehavior="Stop" />
+                                            <DoubleAnimation Storyboard.TargetName="ButtonContent"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="0.70" To="1" Duration="0:0:0.18" FillBehavior="Stop" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
