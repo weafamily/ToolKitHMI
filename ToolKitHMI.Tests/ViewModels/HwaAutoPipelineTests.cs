@@ -208,6 +208,69 @@ namespace ToolKitHMI.Tests.ViewModels
         }
 
         [Fact]
+        public async Task AutoPipeline_GeneratesCode_SaveCommandEnabled()
+        {
+            // Arrange
+            SetupParseSuccess();
+            SetupGenerateCounting();
+            var vm = await CreateVmOnUiAsync();
+
+            // Act：自动链路完成解析+生成
+            await DispatcherHelper.InvokeAsync(() => vm.DropFilesCommand.Execute(new[] { _tempHeader }));
+            (await WaitUntilAsync(() => vm.GeneratedCode.Length > 0)).Should().BeTrue();
+
+            // Assert：生成代码非空且非忙态 → 保存按钮 CanExecute 必须为 true（禁用未解除即缺陷）
+            vm.IsBusy.Should().BeFalse("自动链路结束后应退出忙态");
+            vm.SaveCommand.CanExecute().Should().BeTrue("生成代码后保存按钮应解除禁用");
+        }
+
+        [Fact]
+        public async Task IsCanFd_ToggledAfterParse_RegeneratesCodeAutomatically()
+        {
+            // Arrange：自动链路完成首次生成（默认 CAN 模式）
+            SetupParseSuccess();
+            SetupGenerateCounting();
+            var vm = await CreateVmOnUiAsync();
+            await DispatcherHelper.InvokeAsync(() => vm.DropFilesCommand.Execute(new[] { _tempHeader }));
+            (await WaitUntilAsync(() => vm.GeneratedCode == "// V1")).Should().BeTrue();
+            Volatile.Read(ref _generateCalls).Should().Be(1);
+
+            // Act：切换到 CANFD —— 总线口径变化应自动按新模式重新生成代码
+            await DispatcherHelper.InvokeAsync(() => vm.IsCanFd = true);
+
+            // Assert：生成代码按新模式重建（不再清空后滞留）
+            (await WaitUntilAsync(() => vm.GeneratedCode == "// V2"))
+                .Should().BeTrue("切换 CanFd 后应自动重新生成代码");
+            vm.SaveCommand.CanExecute().Should().BeTrue("重生成后保存按钮应可用");
+        }
+
+        [Fact]
+        public async Task AutoPipeline_GeneratesCode_CanExecuteChangedEventFiresForUiButton()
+        {
+            // Arrange：诊断用例——VM 层 CanExecute 为 true 但 UI 按钮仍禁用时，
+            // 须验证 CanExecuteChanged 事件确实送达订阅者（WPF Button 靠该事件刷新 IsEnabled）
+            SetupParseSuccess();
+            SetupGenerateCounting();
+            var vm = await CreateVmOnUiAsync();
+
+            int canExecuteChangedCount = 0;
+            await DispatcherHelper.InvokeAsync(() =>
+                vm.SaveCommand.CanExecuteChanged += (_, _) => canExecuteChangedCount++);
+
+            // Act：自动链路完成解析+生成
+            await DispatcherHelper.InvokeAsync(() => vm.DropFilesCommand.Execute(new[] { _tempHeader }));
+            (await WaitUntilAsync(() => vm.GeneratedCode.Length > 0)).Should().BeTrue();
+            // 等 Dispatcher 处理完延迟回调与潜在 Post 的事件
+            await Task.Delay(200);
+            await DispatcherHelper.InvokeAsync(() => { });
+
+            // Assert：事件至少触发一次（IsBusy 或 GeneratedCode 变化都应通知）
+            Volatile.Read(ref canExecuteChangedCount).Should().BeGreaterThan(0,
+                "属性变化必须触发 CanExecuteChanged，否则 WPF Button 永远不刷新禁用状态");
+            vm.SaveCommand.CanExecute().Should().BeTrue();
+        }
+
+        [Fact]
         public async Task AutoPipeline_ParseThrows_GeneratedCodeStaysEmpty()
         {
             // Arrange：解析服务抛非致命异常

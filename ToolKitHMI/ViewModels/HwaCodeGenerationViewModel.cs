@@ -683,6 +683,9 @@ namespace ToolKitHMI.ViewModels
                         // 总线切换 → 帧切分口径变化（CAN 8字节/帧 ↔ CANFD 64字节/帧），CanId 预览联动刷新
                         RefreshCanIdFrameCounts();
                         RefreshCanIdPreview();
+                        // 总线口径变化 → 自动按新模式重新生成代码（生成按钮已移除）；
+                        // 否则 GeneratedCode 滞留空值导致保存按钮永久禁用（HasEnums 守卫由 ExecuteGenerate 内部处理）
+                        ExecuteGenerate();
                     }
                     catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
                     {

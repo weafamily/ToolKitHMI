@@ -31,7 +31,7 @@
 | UC-03 | 解析枚举（自动链路内） | 拖入/浏览后自动后台解析 → DataGrid 填充成员（默认全部勾选）→ 解析成功立即生成代码 | `ExecuteAutoParseAndGenerateAsync` → `ExecuteParseAsync`（VM:948；代际校验用 `ActivationScope.IsActive`，非 Enter 句柄） |
 | UC-04 | 按类别筛选/批量勾选 | 勾选/取消 Input / Output / Adc 复选框 → 该类别成员显示与勾选状态同步变化 | `ShowInput/ShowOutput/ShowAdc`（VM:549-585）→ `ToggleCategorySelection` + `ApplyCategoryFilter` |
 | UC-05 | 搜索成员 | 在搜索框输入关键字 → DataGrid 只显示成员名包含关键字的行 | `SearchText`（VM:598-602）→ `ApplyCategoryFilter`（VM:656） |
-| UC-06 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，已生成代码被清空；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:670-695）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:479-480） |
+| UC-06 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，**已解析时自动按新模式重新生成代码**（`ExecuteGenerate` 幂等守卫内联）；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:670-697）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:479-480） |
 | UC-07 | 编辑单行勾选 | DataGrid 第一列复选框改 `IsSelected` → 徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + 防抖重启 → `OnRegenDebounceTick`（VM:1075）→ `ExecuteGenerate` |
 | UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1080）→ `ExecuteGenerate`（VM:1083，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
 | UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `hwa_Io_test.c`）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1014）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
@@ -74,7 +74,7 @@
 | 异常 | 单文件解析失败只计入 `parseErrors` 不中断整体；顶层 `catch` 写 `StatusText` + Error 日志 | VM:601-605、VM:636-640 |
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:605/621/673 |
-| 操作按钮配色 | 标题栏四操作按钮统一冷色系深色阶实心样式、等权重并列：解析枚举 Blue 700 `#1976D2`、生成代码 Indigo 600 `#3949AB`、保存 .c 文件 Teal 600 `#00897B`、清空 Deep Purple 600 `#5E35B1`；共享 `PrimaryButton` 基模板（96×32、悬停白色浮层 12%、按压阴影加深、禁用 45% 白罩降透明） | XAML:27-103（样式定义）、XAML:309-328（按钮组） |
+| 操作按钮配色 | 标题栏两操作按钮冷色系深色阶实心样式：保存 .c 文件 Teal 600 `#00897B`（主操作）、清空 Blue Grey 600 `#546E7A`（次要/中性操作，与 Teal 同冷色系同明度阶，主次分明）；共享 `PrimaryButton` 基模板（96×32、悬停白色浮层 12%、按压阴影加深、禁用 45% 白罩降透明）。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-97（样式定义）、XAML:369-377（按钮组） |
 | 搜索框水印 | 搜索框水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:444-479（TextBox 模板）、XAML:461-468（Placeholder） |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
@@ -125,7 +125,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `TargetEnumName` | string | `"INPUTS_ENUM"`（VM:49） | 单文件加载时按文件名推断覆盖（VM:418-422），仅显示参考 |
 | `ShowInput/ShowOutput/ShowAdc` | bool | true | **同时**批量改该类别成员 `IsSelected` + 重建过滤（VM:205-233） |
 | `SearchText` | string | 空 | 重建过滤（成员名 `OrdinalIgnoreCase` 包含匹配，VM:313-315） |
-| `IsCanFd` | bool | false | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览（VM:265-270） |
+| `IsCanFd` | bool | false | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览 → **已解析时自动按新模式重新生成代码**（VM:680-688） |
 | `SelectedCount` / `{Input,Output,Adc}{Selected,Total}Count` | int | 0 | 只读缓存，由 `RefreshCategoryCounts` 推送 |
 | `EnumMembers` | `ObservableCollection<EnumMemberModel>` | 空 | DataGrid 数据源；默认视图承载过滤器 |
 | `IsCanIdPanelVisible` | bool | false | true=右侧面板展开；setter 展开时联动 `RefreshCanIdFrameCounts`+`RefreshCanIdPreview`（VM:228-240）；驱动三列 Grid ColumnDefinition Style Trigger 与 `GridSplitterResetBehavior`（XAML:218-222） |
@@ -584,7 +584,7 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-016 | 已解析成员含 `MEM_ABC` | `SearchText = "abc"` | 默认视图仅保留成员名含 `abc`（忽略大小写）且类别开关为真的行 |
 | TC-HWA-017 | 已解析成员 | 单个成员 `IsSelected=false` | `SelectedCount` 减 1；对应类别 SelectedCount 减 1（事件链 VM:355-358） |
 | TC-HWA-018 | 已解析 Input 成员（GlobalIndex 0..8） | 读取 `CodePreview` | `GlobalIndex=8` 的行为 `s_au8_inputData1[0] \|=  ... << 0;`（CAN 模式跨帧切数组） |
-| TC-HWA-019 | 承接 018 | `IsCanFd = true` | 同一成员预览变为 `s_au8_inputData0[1] ... << 0;`；`GeneratedCode==""`；`SaveCommand.CanExecute()=false` |
+| TC-HWA-019 | 承接 018 | `IsCanFd = true` | 同一成员预览变为 `s_au8_inputData0[1] ... << 0;`；`GeneratedCode` 自动按 CANFD 模式重建（非空）；`SaveCommand.CanExecute()=true` |
 | TC-HWA-020 | 已解析 Output 成员且其 dout 配置 `OutputType="PWM_OUT"` | 解析后读 `IsPwm` 与预览 | `IsPwm=true`；预览含 `((HWA_GetOutputStatus(X)>0)?1:0)` |
 | TC-HWA-021 | 已解析 AdcMcu 3 个 + AdcMux 1 个 | 读 AdcMux 首成员预览 | 起始槽 = `3 + GlobalIndex*8`，行尾含 `// +CH1..CH7` |
 | TC-HWA-022 | `HasEnums=true` 但全部成员取消勾选 | 执行 `GenerateCommand` | `StatusText="没有勾选任何枚举成员，请至少勾选一项"`；`GeneratedCode` 保持原值 |
@@ -625,6 +625,15 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-059 | 同上 | 修正帧 2 → `0x5FA` 后改基址 `0x600` | 修正列表重建：未修正帧按新基址重算（0x600/0x5FF），帧 2 保留 `0x5FA` 且 `IsManual==true`（修正值为绝对 ID） |
 | TC-HWA-060 | 同上 | 修正若干帧后点「恢复默认」 | 全部修正清空，帧 ID 回到默认计算值，`IsManual==false` |
 | TC-HWA-061 | 已解析含 PWM 的 Output（Rx 2 帧） | 修正接收回调帧 1 → `0x6AB` → 仅本次生效 | `CurrentCanIdConfig.GetRxCalloutPduId(1)==0x6AB`（接收回调帧级修正同样生效） |
+| TC-HWA-062 | Mock 解析 2 成员 + Generate 计数 | 拖入合法 .h | `GeneratedCode=="// V1"`、`HasEnums=true`、`Generate` 恰好调用 1 次（自动链路，无手动按钮）（HwaAutoPipelineTests） |
+| TC-HWA-063 | 无 | 拖入不存在路径 | `StatusText` 含「未发现有效」；`ParseAsync` 从未调用 |
+| TC-HWA-064 | 承接 062 完成首次链路 | 再次拖入同一文件 | `StatusText` 含「无需重复添加」；`ParseAsync` 仍仅 1 次 |
+| TC-HWA-065 | 无 | `IsBusy=true` → 读 `IsInputEnabled` → `IsBusy=false` | 忙态 `IsInputEnabled=false`（CanFd/CanId 面板禁用），复位后恢复 true |
+| TC-HWA-066 | 承接 062 | 取消勾选首个成员，等待 300ms 防抖 | `GeneratedCode=="// V2"`（按最新勾选自动重生成） |
+| TC-HWA-067 | Mock ParseAsync 抛 `InvalidOperationException` | 拖入合法 .h | `StatusText` 含「解析失败」；`GeneratedCode` 保持空；不生成 |
+| TC-HWA-068 | 承接 062 | 读 `SaveCommand.CanExecute()` | `IsBusy=false` 且 `CanExecute()=true`（生成后保存按钮禁用必须解除） |
+| TC-HWA-069 | 承接 062 | `IsCanFd = true` | `GeneratedCode=="// V2"`（总线口径变化自动重生成）；`SaveCommand.CanExecute()=true` |
+| TC-HWA-070 | 订阅 `SaveCommand.CanExecuteChanged` 计数 | 拖入合法 .h 完成自动链路 | 事件触发次数 >0（WPF Button 依赖该事件刷新禁用状态；防命令通知链回归） |
 
 ### 6.2 边界与异常场景
 

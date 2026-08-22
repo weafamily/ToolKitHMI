@@ -90,9 +90,10 @@
             <Setter Property="Background" Value="#00897B" />
         </Style>
 
-        <!-- 清空按钮样式（Deep Purple 600）：与保存按钮（Teal 600）同为深色阶冷色系，两按钮等权重并列 -->
+        <!-- 清空按钮样式（Blue Grey 600）：与保存按钮（Teal 600）同为冷色系同明度阶，
+             低饱和灰蓝作次要/中性操作色，主次分明且不与 Teal 冲突 -->
         <Style x:Key="ClearButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#5E35B1" />
+            <Setter Property="Background" Value="#546E7A" />
         </Style>
 
         <!-- ========== CAN ID 右侧面板专属样式 ========== -->

@@ -106,7 +106,7 @@ namespace ToolKitHMI.Tests.Services
         public async Task SendAsync_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang()
         {
             // 阻塞发送 mock（感知取消令牌，模拟真实硬件行为）：
-            // 消费循环取走 10 条（并发限流在飞）+ 1 条阻塞在限流信号量，其余填满队列。
+            // 消费循环持有 10 条在飞（限流信号量满）+ 1 条阻塞在信号量等待，其余填满队列。
             var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
             _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
@@ -115,31 +115,45 @@ namespace ToolKitHMI.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
-            // 10 在飞 + 1 限流阻塞 + 1000 排队 = 满；第 1012 条入队触发显式淘汰
             const int total = 12 + CanSendQueue.MaxCapacity;
             var sendTasks = new Task<bool>[total];
-            for (int i = 0; i < total; i++)
+
+            // ── 阶段 1（饱和优先，消除竞态）：先入队 11 条，轮询等待消费者全部取走——
+            // 10 条在飞持满限流信号量 + 1 条阻塞在信号量等待，消费者进入饱和态。
+            // 原实现一次性入队 1012 条：填队与消费并发推进，淘汰数量随线程调度漂移
+            // （稳态积压 989..1000 不等），固定断言 ≥999 在慢消费调度下偶发失败。
+            const int saturation = 11;
+            for (int i = 0; i < saturation; i++)
+                sendTasks[i] = manager.SendAsync(MakeMessage(i));
+            await WaitUntilAsync(() => manager.PendingSendCount == 0, TimeSpan.FromSeconds(5));
+            manager.PendingSendCount.Should().Be(0, "消费者应取走全部 11 条（10 在飞 + 1 限流阻塞）进入饱和态");
+
+            // ── 阶段 2：饱和态下填满队列 + 第 1012 条触发显式淘汰（消费者已阻塞，数量确定）
+            for (int i = saturation; i < total; i++)
                 sendTasks[i] = manager.SendAsync(MakeMessage(i));
 
-            // 被淘汰的是"排队区最旧条目"，具体下标取决于消费线程取走数量（0..11 之间），
-            // 但必定是前 12 条之一，且必须完成 false——不得悬挂
+            // 被淘汰的是"排队区最旧条目"= 第 12 条（前 11 条已被消费者持有），
+            // 必定完成 false——不得悬挂
             var firstCompleted = await Task.WhenAny(sendTasks.Take(12)).WaitAsync(TimeSpan.FromSeconds(5));
             (await firstCompleted).Should().BeFalse();
 
             // 新条目仍在队列等待消费（未悬挂但未完成）
             sendTasks[total - 1].IsCompleted.Should().BeFalse();
 
-            // 队列积压量：消费线程可能恰好在断言前取走一条（999）→ 轮询等待稳定到上限，
-            // 超时则放宽为 ≥ MaxCapacity-1（该测试聚焦"淘汰条目完成 false 不悬挂"，非精确计数）
-            var deadline = DateTime.UtcNow.AddSeconds(2);
-            while (manager.PendingSendCount < CanSendQueue.MaxCapacity && DateTime.UtcNow < deadline)
-                await Task.Delay(10);
-            manager.PendingSendCount.Should().BeGreaterThanOrEqualTo(CanSendQueue.MaxCapacity - 1);
+            // 消费者饱和后队列稳定在容量上限（确定性：恰好淘汰 1 条）
+            manager.PendingSendCount.Should().Be(CanSendQueue.MaxCapacity);
 
-            // 释放发送门闩：在飞条目完成，队列自然排空
+            // ── 释放发送门闩：在飞条目完成，队列自然排空。
+            // 轮询等待排空与全部条目完成（AGENTS 12.2：禁止固定 Task.Delay 假设时序，
+            // 全量测试并行负载下 ~1000 条排空可能超过固定 300ms）
             gate.SetResult(true);
-            await Task.Delay(300);
+            await WaitUntilAsync(() => manager.PendingSendCount == 0
+                && sendTasks.All(t => t.IsCompleted), TimeSpan.FromSeconds(5));
+
             manager.PendingSendCount.Should().Be(0);
+            var results = await Task.WhenAll(sendTasks).WaitAsync(TimeSpan.FromSeconds(5));
+            results.Count(r => !r).Should().Be(1, "仅被淘汰的第 12 条返回 false，其余全部发送成功");
+            results[11].Should().BeFalse("淘汰的必须是排队区最旧条目（第 12 条）");
         }
 
         [Fact]
@@ -180,6 +194,17 @@ namespace ToolKitHMI.Tests.Services
             ct.Register(() => tcs.TrySetCanceled());
             gate.Task.ContinueWith(t => tcs.TrySetResult(true), TaskContinuationOptions.ExecuteSynchronously);
             return tcs.Task;
+        }
+
+        /// <summary>轮询等待条件成立（带超时；AGENTS 12.2 禁止固定 Task.Delay 假设时序）。</summary>
+        private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+        {
+            var deadline = DateTime.UtcNow + timeout;
+            while (DateTime.UtcNow < deadline)
+            {
+                if (condition()) return;
+                await Task.Delay(10);
+            }
         }
 
         // ──────────────────────────── P1-26：并发语义 ────────────────────────────
