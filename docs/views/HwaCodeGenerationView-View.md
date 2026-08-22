@@ -26,14 +26,14 @@
 
 | UC | 场景 | 交互路径 | 代码入口 |
 |---|---|---|---|
-| UC-01 | 拖拽加载文件 | 把若干 `.h`/`.c` 拖到拖拽区 → 区域提示文字更新为文件名/统计 | `DropZoneFileDropBehavior`（XAML:337）→ `DropFilesCommand` → `ExecuteDropFiles`（VM:863）→ `LoadFiles`（VM:745） |
-| UC-02 | 点击浏览加载文件 | 单击拖拽区 → 打开多选对话框（过滤 `*.h;*.c`）→ 选定后加载 | `MouseLeftButtonDownCommandBehavior`（XAML:338）→ `BrowseFileCommand` → `ExecuteBrowseFile`（VM:831） |
-| UC-03 | 解析枚举 | 点「解析枚举」→ 后台解析 → DataGrid 填充成员（默认全部勾选） | `ParseCommand` → `ExecuteParseAsync`（VM:879） |
+| UC-01 | 拖拽加载并自动生成 | 把若干 `.h`/`.c` 拖到拖拽区 → 新增文件成功即**自动执行后台解析+代码生成**（无手动按钮）；无效路径/全部重复仅提示不触发 | `DropZoneFileDropBehavior`（XAML:337）→ `DropFilesCommand` → `ExecuteDropFilesAsync`（VM:931）→ `LoadFiles`（VM:809，返回 bool）→ `ExecuteAutoParseAndGenerateAsync`（VM:1055） |
+| UC-02 | 点击浏览加载并自动生成 | 单击拖拽区 → 打开多选对话框（过滤 `*.h;*.c`）→ 选定新增文件后**与拖拽一致自动解析+生成** | `MouseLeftButtonDownCommandBehavior`（XAML:338）→ `BrowseFileCommand` → `ExecuteBrowseFileAsync`（VM:899） |
+| UC-03 | 解析枚举（自动链路内） | 拖入/浏览后自动后台解析 → DataGrid 填充成员（默认全部勾选）→ 解析成功立即生成代码 | `ExecuteAutoParseAndGenerateAsync` → `ExecuteParseAsync`（VM:948；代际校验用 `ActivationScope.IsActive`，非 Enter 句柄） |
 | UC-04 | 按类别筛选/批量勾选 | 勾选/取消 Input / Output / Adc 复选框 → 该类别成员显示与勾选状态同步变化 | `ShowInput/ShowOutput/ShowAdc`（VM:549-585）→ `ToggleCategorySelection` + `ApplyCategoryFilter` |
 | UC-05 | 搜索成员 | 在搜索框输入关键字 → DataGrid 只显示成员名包含关键字的行 | `SearchText`（VM:598-602）→ `ApplyCategoryFilter`（VM:656） |
-| UC-06 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，已生成代码被清空 | `IsCanFd`（VM:609-634） |
-| UC-07 | 编辑单行勾选 | DataGrid 第一列复选框改 `IsSelected` → 各类别徽章计数与「已勾选 N / M 项」实时更新 | `Member_PropertyChanged`（VM:718）→ `RefreshCategoryCounts`（VM:685） |
-| UC-08 | 生成代码预览 | 点「生成代码」→ 状态栏显示行数；`GeneratedCode` 填充完整 C 文件文本 | `GenerateCommand` → `ExecuteGenerate`（VM:981） |
+| UC-06 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，已生成代码被清空；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:670-695）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:479-480） |
+| UC-07 | 编辑单行勾选 | DataGrid 第一列复选框改 `IsSelected` → 徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + 防抖重启 → `OnRegenDebounceTick`（VM:1075）→ `ExecuteGenerate` |
+| UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1080）→ `ExecuteGenerate`（VM:1083，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
 | UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `hwa_Io_test.c`）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1014）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
 | UC-10 | 展开/收起 CanId 面板 | 勾选/取消搜索栏「CANID配置」CheckBox → 右侧面板随 GridSplitter 三列布局展开/收起，左侧功能区占满全宽 | CheckBox `IsChecked="{Binding IsCanIdPanelVisible, Mode=TwoWay}"`（XAML:493）→ setter 联动 `RefreshCanIdFrameCounts`+`RefreshCanIdPreview`（VM:227-239） |
 | UC-11 | 修改 CanId 基址 | 面板输入框编辑十六进制基址（如 `0x600`）→ 十进制提示与帧映射手动修正列表实时刷新（已修正帧显示修正值，未修正帧按新基址重算） | `CanIdInputText/CanIdOutputText/CanIdAdcText/CanIdRxText`（VM:241-263，TwoWay+UpdateSourceTrigger=PropertyChanged）→ `RefreshCanIdPreview`（VM:466） |
@@ -45,7 +45,7 @@
 
 | # | 功能 | 输入 | 输出/可见效果 | 约束 |
 |---|---|---|---|---|
-| F-01 | 多文件加载与分类 | 任意路径集合 | `.h` 进 `_loadedFiles`，`.c` 进 `_loadedCFiles`（VM:747-772） | 无有效 `.h`/`.c` → `StatusText="未发现有效的 .h / .c 文件"` 并直接返回（VM:754-758） |
+| F-01 | 多文件加载与分类 | 任意路径集合 | `.h` 进 `_loadedFiles`，`.c` 进 `_loadedCFiles`（VM:811-836） | 无有效 `.h`/`.c` → `StatusText="未发现有效的 .h / .c 文件"` 返回 false（VM:818-822）；全部重复返回 false（VM:838-842）；新增成功返回 true 触发自动链路 |
 | F-02 | 加载即复位 | — | 清空 `EnumMembers`、`GeneratedCode`、`HasEnums=false`，`HasFile=true`（VM:790-798） | 清空前逐个退订 `PropertyChanged`（VM:794-796） |
 | F-03 | 目标枚举推断 | 文件名 | 名含 `INPUT`→3 个目标；含 `OUTPUT`→1 个目标；否则空（HeaderParser.cs:179-193） | 大小写不敏感（`ToUpperInvariant`） |
 | F-04 | 枚举解析 | `.h` 文本 | `EnumMemberModel` 列表（含 `GlobalIndex`、`Category`、`IsSelected=true`） | 按 Category 独立计数；显式值可跳跃（VM:590-592） |
@@ -53,7 +53,9 @@
 | F-06 | 代码预览 | 成员 + 总线策略 | 每行 `CodePreview`（VM:756-817） | 与最终生成代码同格式（复用 `CodeGenHelpers`） |
 | F-07 | 代码生成 | 勾选集合 + 全量快照 | 7 段 C 代码（VM:95-104 顺序） | 未勾选成员以 `//` 注释保留位序（CodeGenHelpers.cs:104） |
 | F-08 | 文件保存 | `GeneratedCode` | UTF-8 无 BOM `.c` 文件 | IO 异常转 `SaveFileResult`，不抛出（CodeFileSaver.cs:52-77） |
-| F-09 | 忙状态守卫 | `IsBusy` | 解析中 5 个命令全部 `CanExecute=false` | 见 §2.2 命令表 |
+| F-09 | 忙状态守卫 | `IsBusy` | 异步解析/生成中 4 个命令（Save/Browse/Drop/Clear）`CanExecute=false` + `IsInputEnabled=false` 禁用 CanFd 与 CANID配置 CheckBox（VM:212-227） | 见 §2.2 命令表 |
+| F-15 | 文件输入自动链路 | 拖拽/浏览新增文件（`LoadFiles` 返回 true） | 自动后台解析 → 解析成功立即生成代码（`ExecuteAutoParseAndGenerateAsync` VM:1055）；无效/重复文件仅提示不触发 | 代际校验用 `ActivationScope.IsActive`（`ExecuteParseAsync` 内部 Enter 会取代外层句柄）；解析失败/取消时 `HasEnums=false` 不生成 |
+| F-16 | 勾选防抖自动重生成 | DataGrid 单行 `IsSelected` 变化 | `DispatcherTimer` 300ms 防抖（停止-重启，连续勾选仅最后一次触发）→ `ExecuteGenerate` 按最新勾选重新生成（VM:129-131、777-787、1074-1081） | `LoadFiles`/`ExecuteClearFiles`/`OnNavigatedFrom`/`Destroy` 停止在途防抖；Tick 幂等守卫 `!HasEnums \|\| IsBusy \|\| !IsActive` |
 | F-10 | CanId 配置三优先级加载 | 外部 `Files/hwa_canid_config.json` / 内嵌资源 | `OnNavigatedTo` 异步加载 → `_currentCanIdConfig` → 面板同步（VM:1010-1041） | 外部文件非法/缺失逐级回退；加载失败保留硬编码默认 |
 | F-11 | 基址输入与实时刷新 | 4 个十六进制文本（`0x000`–`0x7FF`，含接收回调 CanRxPduId 基址） | 十进制提示 + 帧映射手动修正列表（全量帧无截断，帧数口径与生成器一致；每帧独立可编辑单元格 + WrapPanel 整块换行，单元格不拆断、各列对齐；最后一行无底部分隔线） | 基址非法格式 → Apply 按钮禁用（VM 内部校验状态，无 UI 错误提示文本）；非法基址时列表显示错误占位行（`⚠ 输入无效`） |
 | F-12 | 配置两级应用 | 面板输入 + 帧级修正 | 仅本次生效（内存，含帧级修正）/ 恢复默认（内嵌，清空帧级修正） | Apply 前经 `HwaCanIdConfig.Validate()` 范围校验 + `TryValidateFrameCells`（VM:541）逐单元格校验；任一帧 ID 文本非法 → Apply 按钮禁用 |
@@ -85,10 +87,10 @@
 
 ```
 HwaCodeGenerationView.xaml  (纯声明：三列 GridSplitter 布局/样式/DataGrid 列/2 个 Behavior)
-        │  绑定：ParseCommand/GenerateCommand/SaveCommand/DropFilesCommand/BrowseFileCommand
+        │  绑定：SaveCommand/DropFilesCommand/BrowseFileCommand/ClearFilesCommand
         │        StatusText/DropHintText/EnumMembers/ShowXxx/SearchText/IsCanFd/各计数
         │        IsCanIdPanelVisible(开关CheckBox)/CanIdXxxText(基址输入)/CanIdPreviewRows(预览)
-        │        ResetCanIdPanelCommand/ApplyCanIdOnlyCommand
+        │        ResetCanIdPanelCommand/ApplyCanIdOnlyCommand/IsInputEnabled(忙态禁用CanFd与面板开关)
         ▼
 HwaCodeGenerationViewModel  (BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime)
         │            ├── IHwaCodeGenService        (解析+生成+预览 业务门面)
@@ -117,8 +119,9 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `LoadedFilePath` / `LoadedFileName` | string | 空 | 保存/浏览对话框默认目录、生成头注释 `Source:` |
 | `StatusText` | string | `"就绪 — 请拖入 .h 头文件"`（VM:45） | 唯一用户可见结果通道 |
 | `GeneratedCode` | string | 空 | 触发 `SaveCommand` CanExecute 重算（VM:112-113） |
-| `HasFile` / `HasEnums` | bool | false | 分别驱动 `ParseCommand` / `GenerateCommand` |
-| `IsBusy` | bool | false | 驱动全部 5 个命令的 CanExecute |
+| `HasFile` / `HasEnums` | bool | false | `HasFile` 驱动 Clear 命令；`HasEnums` 是自动生成/防抖重生成的幂等守卫条件 |
+| `IsBusy` | bool | false | 驱动 4 个命令 CanExecute + 联动 `IsInputEnabled`（setter 内 `RaisePropertyChanged`） |
+| `IsInputEnabled` | bool（计算属性 `!IsBusy`） | true | 异步解析/生成期间禁用 CanFd 与 CANID配置 CheckBox（XAML:479-480、488-489 绑定）；消除总线/面板切换与后台成员填充的数据竞争 |
 | `TargetEnumName` | string | `"INPUTS_ENUM"`（VM:49） | 单文件加载时按文件名推断覆盖（VM:418-422），仅显示参考 |
 | `ShowInput/ShowOutput/ShowAdc` | bool | true | **同时**批量改该类别成员 `IsSelected` + 重建过滤（VM:205-233） |
 | `SearchText` | string | 空 | 重建过滤（成员名 `OrdinalIgnoreCase` 包含匹配，VM:313-315） |
@@ -139,14 +142,14 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 | 命令 | 类型 | CanExecute | 观察属性 | 代码 |
 |---|---|---|---|---|
-| `ParseCommand` | `DelegateCommand`（async 执行体） | `HasFile && !IsBusy` | HasFile, IsBusy | VM:125-127 |
-| `GenerateCommand` | `DelegateCommand` | `HasEnums && !IsBusy` | HasEnums, IsBusy | VM:128-130 |
-| `SaveCommand` | `DelegateCommand` | `!string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy` | GeneratedCode, IsBusy | VM:131-133 |
-| `BrowseFileCommand` | `DelegateCommand` | `!IsBusy` | IsBusy | VM:134-137（P1-9） |
-| `DropFilesCommand` | `DelegateCommand<string[]>` | `!IsBusy` | IsBusy | VM:139-140（M-14） |
-| `ClearFilesCommand` | `DelegateCommand` | `HasFile && !IsBusy` | HasFile, IsBusy | VM:141-143 |
+| `SaveCommand` | `DelegateCommand` | `!string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy` | GeneratedCode, IsBusy | VM:132-134 |
+| `BrowseFileCommand` | `DelegateCommand`（async 执行体） | `!IsBusy` | IsBusy | VM:135-138（P1-9）→ `ExecuteBrowseFileAsync`（VM:899）：选文件成功且 `LoadFiles` 返回 true → 自动链路 |
+| `DropFilesCommand` | `DelegateCommand<string[]>`（async 执行体） | `!IsBusy` | IsBusy | VM:139-141（M-14）→ `ExecuteDropFilesAsync`（VM:931）：`LoadFiles` 返回 true → 自动链路 |
+| `ClearFilesCommand` | `DelegateCommand` | `HasFile && !IsBusy` | HasFile, IsBusy | VM:142-144 |
 | `ResetCanIdPanelCommand` | `DelegateCommand` | 恒 true | — | VM:149 → `ExecuteResetCanIdPanel`（VM:363-367） |
 | `ApplyCanIdOnlyCommand` | `DelegateCommand` | `string.IsNullOrEmpty(CanIdErrorText)` | CanIdErrorText | VM:150 → `ExecuteApplyCanIdOnly`（VM:370-404）：基址校验 → 帧单元格校验 → `WithFrameIdOverrides(_manualFrameIds)` 合并 → `ApplyCanIdConfig` |
+
+> **已移除命令**：`ParseCommand` / `GenerateCommand`（解析枚举/生成代码按钮已删除）——解析与生成合并为文件输入自动链路（F-15），勾选调整经防抖自动重生成（F-16）。`ExecuteParseAsync`（VM:948）与 `ExecuteGenerate`（VM:1083）保留为私有方法，由自动链路/防抖 Tick 调用。
 
 ### 2.3 依赖注入
 

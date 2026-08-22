@@ -85,18 +85,12 @@
             </Setter>
         </Style>
 
-        <!-- 生成代码按钮样式（Indigo 600） -->
-        <Style x:Key="GenerateButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#3949AB" />
-        </Style>
-
         <!-- 保存按钮样式（Teal 600） -->
         <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
             <Setter Property="Background" Value="#00897B" />
         </Style>
 
-        <!-- 清空按钮样式（Deep Purple 600）：与前三个按钮（Blue 700 / Indigo 600 / Teal 600）
-             同为深色阶冷色系，四按钮等权重并列 -->
+        <!-- 清空按钮样式（Deep Purple 600）：与保存按钮（Teal 600）同为深色阶冷色系，两按钮等权重并列 -->
         <Style x:Key="ClearButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
             <Setter Property="Background" Value="#5E35B1" />
         </Style>
@@ -370,16 +364,8 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Button Content="解析枚举"
-                            Command="{Binding ParseCommand}"
-                            Style="{StaticResource PrimaryButton}"
-                            Margin="0,0,8,0" />
-
-                    <Button Content="生成代码"
-                            Command="{Binding GenerateCommand}"
-                            Style="{StaticResource GenerateButton}"
-                            Margin="0,0,8,0" />
-
+                    <!-- 解析枚举/生成代码按钮已移除：拖拽/浏览检测到合法文件输入时自动执行解析+生成，
+                         DataGrid 勾选变化经防抖自动重新生成（VM ExecuteAutoParseAndGenerateAsync） -->
                     <Button Content="保存 .c 文件"
                             Command="{Binding SaveCommand}"
                             Style="{StaticResource SuccessButton}"
@@ -483,14 +469,18 @@
                                 <Run Text=")"/>
                             </TextBlock>
                         </CheckBox>
+                        <!-- IsInputEnabled：异步解析/生成期间禁用（切换总线会重算预览，与后台成员填充存在数据竞争） -->
                         <CheckBox IsChecked="{Binding IsCanFd, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
                                   Foreground="#37474F" FontSize="11"
                                   VerticalAlignment="Center"
                                   Cursor="Hand">
                             <TextBlock Text="CanFd" Foreground="#7C9C92" FontWeight="Medium"/>
                         </CheckBox>
-                        <!-- CanId 面板开关：TwoWay 纯绑定（AGENTS 13.5.1），属性 setter 内驱动预览刷新 -->
+                        <!-- CanId 面板开关：TwoWay 纯绑定（AGENTS 13.5.1），属性 setter 内驱动预览刷新；
+                             异步期间禁用同 IsInputEnabled（面板操作触发的预览重算与成员填充竞争） -->
                         <CheckBox IsChecked="{Binding IsCanIdPanelVisible, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
                                   Foreground="#37474F" FontSize="11"
                                   VerticalAlignment="Center" Margin="14,0,0,0"
                                   Cursor="Hand">

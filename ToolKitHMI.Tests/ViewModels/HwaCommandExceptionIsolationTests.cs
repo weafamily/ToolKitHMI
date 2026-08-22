@@ -48,6 +48,19 @@ namespace ToolKitHMI.Tests.ViewModels
             return (Task)method.Invoke(vm, null)!;
         }
 
+        /// <summary>反射触发私有 ExecuteGenerate（生成命令已移除，生成由自动链路/防抖调用）。
+        /// 解包 TargetInvocationException 重抛内部异常，保留原始类型与堆栈供断言。</summary>
+        private static void InvokeExecuteGenerate(HwaCodeGenerationViewModel vm)
+        {
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerate",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            try { method.Invoke(vm, null); }
+            catch (TargetInvocationException tie) when (tie.InnerException != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(tie.InnerException).Throw();
+            }
+        }
+
         private static void FillOneSelectedMember(HwaCodeGenerationViewModel vm)
         {
             vm.EnumMembers.Add(new EnumMemberModel
@@ -75,8 +88,8 @@ namespace ToolKitHMI.Tests.ViewModels
                     It.IsAny<HwaCanIdConfig?>()))
                 .Throws(new InvalidOperationException("生成器内部状态错误"));
 
-            // Act：命令回调内异常必须被隔离，不得逃逸（AGENTS 14.3）
-            var act = () => vm.GenerateCommand.Execute();
+            // Act：生成回调内异常必须被隔离，不得逃逸（AGENTS 14.3）
+            var act = () => InvokeExecuteGenerate(vm);
 
             act.Should().NotThrow("非致命异常应转换为状态提示而非逃逸到 UI 线程");
             vm.StatusText.Should().Contain("代码生成失败").And.Contain("生成器内部状态错误");
@@ -98,7 +111,7 @@ namespace ToolKitHMI.Tests.ViewModels
                 .Throws(new OutOfMemoryException());
 
             // Act：致命异常必须放行（让进程崩溃，避免不一致状态继续运行）
-            var act = () => vm.GenerateCommand.Execute();
+            var act = () => InvokeExecuteGenerate(vm);
 
             act.Should().Throw<OutOfMemoryException>(
                 "致命异常不得被命令层吞没，必须交由全局防线处理");

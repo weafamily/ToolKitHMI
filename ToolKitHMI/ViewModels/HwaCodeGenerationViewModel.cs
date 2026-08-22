@@ -57,6 +57,10 @@ namespace ToolKitHMI.ViewModels
         /// <summary>帧映射手动修正存储（key = HwaCanIdConfig.BuildFrameOverrideKey，value = 修正后 CAN ID）。
         /// 会话内持久：基址变更/帧数变化时保留（修正值为绝对 ID）；Reset/配置加载时重建。</summary>
         private readonly Dictionary<string, int> _manualFrameIds = new();
+        /// <summary>勾选变化 → 自动重新生成防抖定时器（UI 线程构造，Tick 回调走 Dispatcher 队列）</summary>
+        private readonly DispatcherTimer _regenDebounce;
+        /// <summary>防抖间隔（毫秒）：勾选静置该时长后才重新生成（AGENTS 9.2：定时器周期 ≥100ms）</summary>
+        private const int RegenDebounceIntervalMs = 300;
 
         [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -126,21 +130,18 @@ namespace ToolKitHMI.ViewModels
             _codeGenService = codeGenService ?? throw new ArgumentNullException(nameof(codeGenService));
             _canIdConfigProvider = canIdConfigProvider ?? throw new ArgumentNullException(nameof(canIdConfigProvider));
 
-            ParseCommand = new DelegateCommand(async () => await ExecuteParseAsync(), () => HasFile && !IsBusy)
-                .ObservesProperty(() => HasFile)
-                .ObservesProperty(() => IsBusy);
-            GenerateCommand = new DelegateCommand(ExecuteGenerate, () => HasEnums && !IsBusy)
-                .ObservesProperty(() => HasEnums)
-                .ObservesProperty(() => IsBusy);
+            // 勾选变化 → 防抖自动重新生成（拖入文件即自动解析+生成，无手动生成按钮）
+            _regenDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(RegenDebounceIntervalMs) };
+            _regenDebounce.Tick += OnRegenDebounceTick;
             SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy)
                 .ObservesProperty(() => GeneratedCode)
                 .ObservesProperty(() => IsBusy);
-            BrowseFileCommand = new DelegateCommand(ExecuteBrowseFile, () => !IsBusy)
+            BrowseFileCommand = new DelegateCommand(async () => await ExecuteBrowseFileAsync(), () => !IsBusy)
                 // P1-9：解析中禁用浏览换文件（与 DropFilesCommand 守卫一致）——
                 // 防止解析续体把旧文件结果灌入新文件 UI
                 .ObservesProperty(() => IsBusy);
             // M-14 修复：解析过程中禁用拖拽，防止 _loadedFiles 集合竞态
-            DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles, _ => !IsBusy)
+            DropFilesCommand = new DelegateCommand<string[]>(async f => await ExecuteDropFilesAsync(f), _ => !IsBusy)
                 .ObservesProperty(() => IsBusy);
             ClearFilesCommand = new DelegateCommand(ExecuteClearFiles, () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
@@ -212,8 +213,18 @@ namespace ToolKitHMI.ViewModels
         public bool IsBusy
         {
             get => _isBusy;
-            set => SetProperty(ref _isBusy, value);
+            set
+            {
+                if (SetProperty(ref _isBusy, value))
+                    RaisePropertyChanged(nameof(IsInputEnabled));
+            }
         }
+
+        /// <summary>
+        /// 文件输入与总线模式控件可用性：异步解析/生成期间禁用 CanFd CheckBox 与 CANID配置面板开关。
+        /// 切换总线/面板开关会重算预览与 CanId 帧映射，与后台成员填充存在数据竞争，须与 IsBusy 联动禁用。
+        /// </summary>
+        public bool IsInputEnabled => !IsBusy;
 
         /// <summary>
         /// 当前生效的 CAN ID 配置——只读获取；修改通过 <see cref="ApplyCanIdConfig"/> 方法生效。
@@ -762,17 +773,21 @@ namespace ToolKitHMI.ViewModels
             RaisePropertyChanged(nameof(AdcSelectedCount));
         }
 
-        /// <summary>成员属性变化时刷新计数（IsSelected 勾选/取消）</summary>
+        /// <summary>成员属性变化时刷新计数（IsSelected 勾选/取消）并防抖重新生成代码</summary>
         private void Member_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(EnumMemberModel.IsSelected))
+            {
                 RefreshCategoryCounts();
+                // 勾选变化 → 防抖后自动重新生成（文件输入自动链路后无手动「生成代码」按钮）；
+                // 停止-重启模式：连续勾选仅最后一次触发
+                _regenDebounce.Stop();
+                _regenDebounce.Start();
+            }
         }
 
         // ------------------------------------------------------------------ 命令
 
-        public DelegateCommand ParseCommand { get; }
-        public DelegateCommand GenerateCommand { get; }
         public DelegateCommand SaveCommand { get; }
         public DelegateCommand BrowseFileCommand { get; }
         /// <summary>拖拽加载文件命令（参数：string[] 文件路径，由 DropZoneFileDropBehavior 调用）</summary>
@@ -790,7 +805,8 @@ namespace ToolKitHMI.ViewModels
         /// 支持多次拖拽追加：每次拖入的新文件追加到已加载列表，重复路径自动跳过。
         /// 每个文件独立推断目标枚举与分类，解析时按 Category 分别计数 GlobalIndex。
         /// </summary>
-        public void LoadFiles(IEnumerable<string> filePaths)
+        /// <returns>true = 本次新增了文件（调用方应触发自动解析+生成链路）；false = 无有效文件或全部重复。</returns>
+        public bool LoadFiles(IEnumerable<string> filePaths)
         {
             var hFiles = filePaths
                 .Where(p => p.EndsWith(".h", StringComparison.OrdinalIgnoreCase) && File.Exists(p))
@@ -802,7 +818,7 @@ namespace ToolKitHMI.ViewModels
             if (hFiles.Count == 0 && cFiles.Count == 0)
             {
                 StatusText = "未发现有效的 .h / .c 文件";
-                return;
+                return false;
             }
 
             // 追加模式：跳过已加载的重复文件路径（Windows 路径不区分大小写）
@@ -822,7 +838,7 @@ namespace ToolKitHMI.ViewModels
             if (newHCount == 0 && newCCount == 0)
             {
                 StatusText = "文件已加载，无需重复添加";
-                return;
+                return false;
             }
 
             // LoadedFilePath 取第一个文件，用于保存对话框默认目录
@@ -837,8 +853,10 @@ namespace ToolKitHMI.ViewModels
                 : $"已加载 {totalH} 个 .h + {totalC} 个 .c 文件：{LoadedFileName}";
             HasFile = true;
             string addedMsg = (newHCount + newCCount) == 1 ? "新增 1 个文件" : $"新增 {newHCount + newCCount} 个文件";
-            StatusText = $"{addedMsg}，累计 {totalLoaded} 个文件 — 点击「解析枚举」开始";
+            StatusText = $"{addedMsg}，累计 {totalLoaded} 个文件 — 正在解析并生成代码…";
             GeneratedCode = string.Empty;
+            // 新文件解析启动前取消在途的勾选防抖重生成（防旧成员快照生成与新解析结果竞争）
+            _regenDebounce.Stop();
             // 退订旧成员事件再清空（避免内存泄漏）
             foreach (var m in EnumMembers)
                 m.PropertyChanged -= Member_PropertyChanged;
@@ -846,6 +864,7 @@ namespace ToolKitHMI.ViewModels
             HasEnums = false;
 
             LogInfo($"[HeaderParser] 加载文件：新增 {newHCount} .h + {newCCount} .c，累计 {totalLoaded} 个");
+            return true;
         }
 
         /// <summary>
@@ -854,6 +873,7 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private void ExecuteClearFiles()
         {
+            _regenDebounce.Stop();
             _loadedFiles.Clear();
             _loadedCFiles.Clear();
             LoadedFilePath = string.Empty;
@@ -876,7 +896,7 @@ namespace ToolKitHMI.ViewModels
 
         // ------------------------------------------------------------------ 私有方法
 
-        private void ExecuteBrowseFile()
+        private async Task ExecuteBrowseFileAsync()
         {
             // P0 修复（AGENTS 14.3）：命令回调全覆盖 try-catch——
             // 对话框/路径异常（系统对话框 COM 失败、非法路径字符等）不得逃逸到 UI 线程
@@ -894,8 +914,8 @@ namespace ToolKitHMI.ViewModels
                     Multiselect = true,
                     InitialDirectory = dir
                 };
-                if (dlg.ShowDialog() == true)
-                    LoadFiles(dlg.FileNames);
+                if (dlg.ShowDialog() == true && LoadFiles(dlg.FileNames))
+                    await ExecuteAutoParseAndGenerateAsync();
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -906,16 +926,17 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>
         /// 拖拽加载文件命令执行体（由 DropZoneFileDropBehavior 触发）。
-        /// 参数为筛选后的 .h 文件路径数组。
+        /// 参数为筛选后的 .h 文件路径数组；新增文件成功后自动执行解析+生成链路。
         /// </summary>
-        private void ExecuteDropFiles(string[]? files)
+        private async Task ExecuteDropFilesAsync(string[]? files)
         {
             if (files == null || files.Length == 0) return;
             // P0 修复（AGENTS 14.3）：Behavior 调用链上无任何 catch——
-            // LoadFiles 异常会逃逸到 WPF 拖放事件处理器，必须在命令层隔离
+            // LoadFiles/自动链路异常会逃逸到 WPF 拖放事件处理器，必须在命令层隔离
             try
             {
-                LoadFiles(files);
+                if (LoadFiles(files))
+                    await ExecuteAutoParseAndGenerateAsync();
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -993,7 +1014,7 @@ namespace ToolKitHMI.ViewModels
                 }
                 else if (HasEnums)
                 {
-                    StatusText = $"解析完成 — {result.ParsedFileCount} 个文件共 {EnumMembers.Count} 个成员，点击「生成代码」";
+                    StatusText = $"解析完成 — {result.ParsedFileCount} 个文件共 {EnumMembers.Count} 个成员";
                     LogInfo($"[HeaderParser] 解析完成，共 {EnumMembers.Count} 个枚举成员");
                 }
                 else
@@ -1026,8 +1047,44 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
+        /// <summary>
+        /// 文件输入自动链路：拖拽/浏览新增文件成功后，后台解析并立即生成代码。
+        /// 代际校验用 <see cref="ActivationScope.IsActive"/> 而非 Enter 句柄——
+        /// <see cref="ExecuteParseAsync"/> 内部 Enter 会取代外层句柄（OnNavigatedTo 同款约束）。
+        /// </summary>
+        private async Task ExecuteAutoParseAndGenerateAsync()
+        {
+            try
+            {
+                await ExecuteParseAsync();
+                // 规则 11.3：解析期间导航离开/销毁则不继续生成；
+                // 解析失败/取消/未找到枚举时 HasEnums=false，状态文案已由解析内部写
+                if (!_activationScope.IsActive || !HasEnums) return;
+                ExecuteGenerate();
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                // 兜底：ExecuteParseAsync/ExecuteGenerate 内部已有分级捕获，
+                // 此处隔离链路编排层异常（AGENTS 14.3 异步命令全覆盖）
+                StatusText = $"自动解析生成失败：{ex.Message}";
+                LogError(ex, "[AutoPipeline] 自动解析生成链路异常");
+            }
+        }
+
+        /// <summary>防抖到期回调：页面活跃且非忙时按最新勾选自动重新生成代码</summary>
+        private void OnRegenDebounceTick(object? sender, EventArgs e)
+        {
+            _regenDebounce.Stop();
+            // 幂等守卫：无解析结果、异步解析/生成进行中、页面已离开/销毁均不生成（规则 11.3）
+            if (!HasEnums || IsBusy || !_activationScope.IsActive) return;
+            ExecuteGenerate();
+        }
+
         private void ExecuteGenerate()
         {
+            // 幂等守卫：无解析结果或异步解析/生成进行中不生成
+            //（防抖 Tick 与自动链路的并发窗口、旧链路被新文件解析取代的场景）
+            if (!HasEnums || IsBusy) return;
             var selected = EnumMembers.Where(m => m.IsSelected).ToList();
             if (selected.Count == 0)
             {
@@ -1152,7 +1209,8 @@ namespace ToolKitHMI.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            // 规则 11.3：离开页面——取消在途解析 + 失效代际，杜绝 zombie 续体写已销毁 VM
+            // 规则 11.3：离开页面——取消在途解析 + 停防抖 + 失效代际，杜绝 zombie 续体写已销毁 VM
+            _regenDebounce.Stop();
             CancelInFlightParse();
             _activationScope.Leave();
             LogInfo($"[{nameof(HwaCodeGenerationViewModel)}] OnNavigatedFrom");
@@ -1160,7 +1218,8 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            // 规则 11.3：销毁兜底——取消在途解析 + 失效代际（OnNavigatedFrom 未触发时）
+            // 规则 11.3：销毁兜底——取消在途解析 + 停防抖 + 失效代际（OnNavigatedFrom 未触发时）
+            try { _regenDebounce.Stop(); } catch { }
             CancelInFlightParse();
             _activationScope.Leave();
 
