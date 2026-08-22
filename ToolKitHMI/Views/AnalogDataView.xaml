@@ -48,10 +48,12 @@
                                     CornerRadius="4"
                                     Padding="{TemplateBinding Padding}">
                                 <Grid>
+                                    <!-- 水印靠右：与 HwaCodeGenerationView 搜索框一致（输入文本仍从左起始） -->
                                     <TextBlock x:Name="Placeholder"
                                                Text="输入 EnumId 关键字…"
                                                FontSize="12"
                                                Foreground="#BDBDBD"
+                                               HorizontalAlignment="Right"
                                                VerticalAlignment="Center"
                                                IsHitTestVisible="False"
                                                Visibility="Collapsed" />

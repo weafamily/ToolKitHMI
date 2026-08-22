@@ -20,7 +20,7 @@
 | UC-02 | 手动发送单条诊断服务 | 点击「发送诊断」 | `UdsToolViewModel.cs:1670` `SendUdsRequestAsync` → `:1716` `SendUdsRequestCoreAsync` |
 | UC-03 | 批量遍历 DID 预设执行 | 点击「批量执行」，执行中再次点击即停止 | `UdsToolViewModel.cs:131`（命令）→ `:2049` `BatchSendDidsAsync` |
 | UC-04 | 执行 `$Cmd` 命令序列 | 选中 `$Cmd` 下拉项后点击「命令执行」 | `UdsToolViewModel.cs:1859` `ExecuteCmdCommandAsync` |
-| UC-05 | TesterPresent（诊断在线）开关 | 勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:469` → `UdsToolViewModel.cs:838` setter → `:2002` `HandleTesterPresentChangeAsync` |
+| UC-05 | TesterPresent（诊断在线）开关 | 勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:384` → `UdsToolViewModel.cs:838` setter → `:2002` `HandleTesterPresentChangeAsync` |
 | UC-06 | 加载 JSON 配置恢复 UI 状态 | 点击「加载配置」→ 文件对话框 | `UdsToolViewModel.cs:2247` `LoadConfigurationAsync` |
 | UC-07 | 导出标准配置模板 | 点击「模板导出」→ 保存对话框 | `UdsToolViewModel.cs:2484` `ExportTemplateAsync` → `:2509` `ExportTemplateCoreAsync` |
 | UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示右栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
@@ -32,20 +32,20 @@
 
 | 分类 | 功能 | 绑定/实现 | 说明 |
 |---|---|---|---|
-| 状态展示 | 本地会话 / 安全等级 | `UdsToolView.xaml:448`/`:454` ← `SessionInfo` | 由 `SessionChanged` 事件整体替换快照 |
-| 状态展示 | CAN 驱动状态 | `xaml:460` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
-| 选择项 | 寻址配置（TX/RX/FN） | `xaml:675` ← `CanIdSets`/`SelectedCanIdSet` | 默认 2 组：`0x725/0x7A5/0x7DF`、`0x7E4/0x7EC/0x7DF`（`VM:663`） |
-| 选择项 | 安全算法 | `xaml:689` ← `SecurityAlgorithmOptions` | 4 种 OEM：Avatr/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:786`） |
-| 选择项 | 诊断服务（SID） | `xaml:702` ← `ServiceDescriptors` | 内置 12 种（`VM:83-97`），默认选中 0x27（`VM:106`） |
-| 选择项 | 子功能 | `xaml:716` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
-| 选择项 | DID 标识符（含自定义输入） | `xaml:730` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
-| 选择项 | `$Cmd` 命令序列 | `xaml:746` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
-| 输入 | 请求前缀（只读）+ 净荷 | `xaml:768`/`:776` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:785`） |
-| 命令 | 加载配置 / 清空日志 / 模板导出 / 发送诊断 / 批量执行(停止) / 命令执行 | `xaml:616-662` | 6 个按钮 |
-| 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:469`/`:478`/`:487` | 三个 CheckBox（TwoWay） |
-| 进度 | 批量进度条 + 失败/成功/总数 | `xaml:565-599` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
-| 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:806-933` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:832`） |
-| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 右栏 ListBox（`xaml:965`） |
+| 状态展示 | 本地会话 / 安全等级 | `UdsToolView.xaml:363`/`:369` ← `SessionInfo` | 由 `SessionChanged` 事件整体替换快照 |
+| 状态展示 | CAN 驱动状态 | `xaml:375` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
+| 选择项 | 寻址配置（TX/RX/FN） | `xaml:589` ← `CanIdSets`/`SelectedCanIdSet` | 默认 2 组：`0x725/0x7A5/0x7DF`、`0x7E4/0x7EC/0x7DF`（`VM:663`） |
+| 选择项 | 安全算法 | `xaml:603` ← `SecurityAlgorithmOptions` | 4 种 OEM：Avatr/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:786`） |
+| 选择项 | 诊断服务（SID） | `xaml:616` ← `ServiceDescriptors` | 内置 12 种（`VM:83-97`），默认选中 0x27（`VM:106`） |
+| 选择项 | 子功能 | `xaml:630` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
+| 选择项 | DID 标识符（含自定义输入） | `xaml:644` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
+| 选择项 | `$Cmd` 命令序列 | `xaml:660` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
+| 输入 | 请求前缀（只读）+ 净荷 | `xaml:683`/`:690` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:699`） |
+| 命令 | 加载配置 / 清空日志 / 模板导出 / 发送诊断 / 批量执行(停止) / 命令执行 | `xaml:531-576` | 6 个按钮，冷色系深色阶实心样式（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 白字，悬停/按压/禁用统一由 `UdsSmallButtonStyle` 基模板（白色浮层+阴影）提供，与 HwaCodeGenerationView 按钮色系统一；批量执行中变停止态（实心红 `#E53935`） |
+| 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:384`/`:393`/`:402` | 三个 CheckBox（TwoWay） |
+| 进度 | 批量进度条 + 失败/成功/总数 | `xaml:476-510` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
+| 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:720-848` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:747`） |
+| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 右栏 ListBox（`xaml:876`） |
 
 ### 1.4 非功能需求
 
@@ -144,7 +144,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 
 | 模块 | 位置 | 职责 | 关键字段/成员 |
 |---|---|---|---|
-| 视图层 | `Views/UdsToolView.xaml` | 三栏布局（配置/日志/详情）+ 顶部工具栏；列宽随 `IsDetailPanelVisible` 触发（`xaml:501-540`） | `GridSplitterResetBehavior`（`xaml:495`） |
+| 视图层 | `Views/UdsToolView.xaml` | 三栏布局（配置/日志/详情）+ 顶部工具栏；列宽随 `IsDetailPanelVisible` 触发（`xaml:416-455`） | `GridSplitterResetBehavior`（`xaml:410`） |
 | CAN 状态模块 | `VM:209-390` | 快照读取、连接联动、栈自动开关 | `CanDriverType`/`ConnectedChannelName`/`IsCanConnected`/`IsUdsStackOpen` |
 | 观察者实现 | `VM:392-407` | `ICanMessageObserver`：只处理通道状态变化，报文回调空实现 | `ObserverId = "UdsToolViewModel"` |
 | 服务选择模块 | `VM:409-447`、`:1266-1580` | SID/子功能/DID 联动、请求前缀构建 | `OnServiceChanged`/`OnSubFunctionChanged`/`BuildUdsRequestPrefix` |
@@ -389,7 +389,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected（`UdsResponseStatus.cs:13`） |
 | `NrcCode` | `byte?` | 仅 `Negative` 有效 |
 | `StatusDetail` | `string` | 校验错误/中止原因等 |
-| `IsPositive` | `bool` | 状态列二态染色依据（`xaml:909`/`:921`） |
+| `IsPositive` | `bool` | 状态列二态染色依据（`xaml:824`/`:836`） |
 | `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 详情面板「ISO-TP Frames」来源（`VM:919`） |
 
 **`SessionChanged : EventHandler<UdsSessionInfo>`**（载荷 `UdsSessionInfo.cs:26`）：`EcuAddress`、`CurrentSession`（`SessionType?`，null=未激活）、`SecurityLevel`（`Locked/Level1/Level3/Level5`）、`TesterPresentStatus`、`LastActivity`；派生 `CurrentSessionDisplay`（`:41`）、`SecurityLevelDisplay`（`:45`）直接绑定工具栏。VM 侧记 Info 后整体替换 `SessionInfo`（`VM:180-185`）。
@@ -488,7 +488,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | DID 预设 | 十六进制可解析 | `DataIdentifier = 0` + Warn；批量执行时跳过 | `VM:1623`、`:2097` |
 | 自定义 DID | 3 位补齐为 4 位，统一 `0x` + 大写 | 无效格式回退到预设值 | `VM:1599`、`:1455` |
 | 净荷 HEX | 空白分隔 token 可解析为字节 | 非法 token 置 `0x00` + Warn（不中止） | `VM:1806-1826` |
-| 净荷长度 | ≤ 256 字节 | 由 `HexByteInputBehavior MaxBytes="256"` 在输入层限制 | `xaml:785` |
+| 净荷长度 | ≤ 256 字节 | 由 `HexByteInputBehavior MaxBytes="256"` 在输入层限制 | `xaml:699` |
 | 服务使能 | `EnabledServices` 未包含该 SID | 协议栈 Phase 0 返回 `ValidationError`「服务 0xXX 未在配置中启用」 | `UdsProtocolStack.cs:441-450` |
 | CanIdSets 预设 | 上限 20 组 | 达上限不新增，仅 Warn，当前 CAN ID 仍有效 | `VM:2440`、`:2456` |
 | 命令序列 | `$Cmd:` 前缀 + ≥2 字段 + 偶数长度 HEX | `TryParse` 返回 null，该条不进入下拉 | `UdsConfigModels.cs:263-305` |

@@ -37,8 +37,8 @@
 | F-05 | 解析 Rx 报文为 AD 值 | 收到报文 | `AnalogDataViewModel.cs:349-392` | `AdValue = message.Data[ByteIdx]` |
 | F-06 | 活跃指示（绿点/灰点） | 收到报文 / 离开 / 断开 | `AnalogDataCardModel.cs:89-91` | `IsRunning` → `StatusDotBrush` |
 | F-07 | 位变化圆环动画 | AD 值百/十/个位变化 | `AnalogDataViewModel.cs:453-527` | 30 帧 / 600 ms，颜色按变化位 |
-| F-08 | EnumId 模糊搜索 | 搜索框输入 | `AnalogDataViewModel.cs:77-87, 535-541` | `ICollectionView.Filter`，忽略大小写 |
-| F-09 | 记录总数显示 | 配置加载后 | `AnalogDataView.xaml:82-85` | 绑定 `Cards.Count`（**总数，非过滤后条数**） |
+| F-08 | EnumId 模糊搜索 | 搜索框输入 | `AnalogDataViewModel.cs:77-87, 535-541` | `ICollectionView.Filter`，忽略大小写；水印「输入 EnumId 关键字…」固定右端显示（`AnalogDataView.xaml:51-59`，与 HwaCodeGenerationView 搜索框一致） |
+| F-09 | 记录总数显示 | 配置加载后 | `AnalogDataView.xaml:84-87` | 绑定 `Cards.Count`（**总数，非过滤后条数**） |
 | F-10 | 通道状态响应 | 通道连接/断开 | `AnalogDataViewModel.cs:395-417` | 断开时整表复位 |
 | F-11 | 离开/销毁清理 | `OnNavigatedFrom` / `Destroy` | `AnalogDataViewModel.cs:310-338` | 双重清理（AGENTS 4.2） |
 
@@ -127,7 +127,7 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 2. **匿名观察者工厂**：`ObserverExtensions.CreateMessageObserver(id, onMessage, onStatus)` 用私有 `AnonymousObserver` 封装两个委托（`Observer/ObserverExtensions.cs:15-45`），ViewModel 无需为一次订阅定义类型；`id` 用 `$"AnalogDataViewModel_{Guid.NewGuid():N}"`（:286）保证唯一，避免 `CanMessageSubject` 按 `ObserverId` 覆盖注册（`CanMessageSubject.cs:90`）。
 3. **信号解析元信息值类型**：私有 `struct AnalogParseInfo { CardIndex, ByteIdx }`（:544-548）——热路径按索引直取，避免高频回调中构造对象（AGENTS 9.1）。
 4. **索引对齐的独立计数器**：`cardIndex` 与循环变量 `i` 分离（:163、:196），跳过 `FrameIndex` 未匹配的信号后仍保证 `映射表.CardIndex ≡ Cards 下标`。
-5. **动画状态下沉到行模型**：`RingColor/RingOpacity/RingDashOffset` 由行模型暴露，XAML 用 `StrokeDashArray="62.83 62.83"` + `StrokeDashOffset` 绑定实现"从空到满"绘制（`AnalogDataView.xaml:158-169`），周长常量与模型一致（`AnalogDataCardModel.cs:21-24`），避免在 `ItemTemplate` 中写 Storyboard 或复杂转换器（AGENTS 9.3）。
+5. **动画状态下沉到行模型**：`RingColor/RingOpacity/RingDashOffset` 由行模型暴露，XAML 用 `StrokeDashArray="62.83 62.83"` + `StrokeDashOffset` 绑定实现"从空到满"绘制（`AnalogDataView.xaml:160-171`），周长常量与模型一致（`AnalogDataCardModel.cs:21-24`），避免在 `ItemTemplate` 中写 Storyboard 或复杂转换器（AGENTS 9.3）。
 6. **属性设值带 epsilon 去抖**：`RingOpacity` 阈值 0.001、`RingDashOffset` 阈值 0.01（`AnalogDataCardModel.cs:108, 122`），30 帧动画下减少无效 `PropertyChanged`。
 7. **视图过滤而非重建集合**：搜索用 `ICollectionView.Filter`（:205、:535-541），不重建 `ObservableCollection`，保留行对象与其动画状态。
 
@@ -139,7 +139,7 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 
 | 模块 | 文件 | 职责 | 关键成员 |
 |---|---|---|---|
-| 视图层 | `Views/AnalogDataView.xaml` | 搜索栏 + 6 列只读 DataGrid + 状态列模板 | 列定义 :96-177，状态列 :144-176 |
+| 视图层 | `Views/AnalogDataView.xaml` | 搜索栏 + 6 列只读 DataGrid + 状态列模板 | 列定义 :98-179，状态列 :146-178 |
 | 视图代码 | `Views/AnalogDataView.xaml.cs` | 仅 `InitializeComponent` | :7-10 |
 | ViewModel | `ViewModels/AnalogDataViewModel.cs` | 配置加载、映射、订阅、解析、动画、过滤 | 见 3.2 |
 | 行模型 | `Models/AnalogDataCardModel.cs` | 表格行状态 + 动画属性（手写 `INotifyPropertyChanged`） | `RingCircumference` :24 |
