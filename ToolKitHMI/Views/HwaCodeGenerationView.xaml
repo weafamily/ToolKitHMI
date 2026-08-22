@@ -95,9 +95,10 @@
             <Setter Property="Background" Value="#00897B" />
         </Style>
 
-        <!-- 中性按钮样式（Blue Grey 600） -->
-        <Style x:Key="NeutralButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#546E7A" />
+        <!-- 清空按钮样式（Deep Purple 600）：与前三个按钮（Blue 700 / Indigo 600 / Teal 600）
+             同为深色阶冷色系，四按钮等权重并列 -->
+        <Style x:Key="ClearButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#5E35B1" />
         </Style>
 
         <!-- ========== CAN ID 右侧面板专属样式 ========== -->
@@ -323,7 +324,7 @@
 
                     <Button Content="清空"
                             Command="{Binding ClearFilesCommand}"
-                            Style="{StaticResource NeutralButton}"
+                            Style="{StaticResource ClearButton}"
                             Margin="0,0,8,0" />
                 </StackPanel>
 
@@ -456,10 +457,12 @@
                                             CornerRadius="4"
                                             Padding="{TemplateBinding Padding}">
                                         <Grid>
+                                            <!-- 水印靠右：输入文本从左起始，水印提示固定右端（需求：水印效果靠右侧显示） -->
                                             <TextBlock x:Name="Placeholder"
                                                    Text="输入成员名关键字…"
                                                    FontSize="12"
                                                    Foreground="#BDBDBD"
+                                                   HorizontalAlignment="Right"
                                                    VerticalAlignment="Center"
                                                    IsHitTestVisible="False"
                                                    Visibility="Collapsed" />

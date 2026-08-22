@@ -5,8 +5,8 @@
 
 | 项目 | 值 |
 |---|---|
-| View | `ToolKitHMI/Views/HwaCodeGenerationView.xaml`（980 行，三列 GridSplitter 布局）+ `HwaCodeGenerationView.xaml.cs`（仅 `InitializeComponent`，无业务逻辑） |
-| ViewModel | `ToolKitHMI/ViewModels/HwaCodeGenerationViewModel.cs`（1084 行） |
+| View | `ToolKitHMI/Views/HwaCodeGenerationView.xaml`（942 行，三列 GridSplitter 布局）+ `HwaCodeGenerationView.xaml.cs`（仅 `InitializeComponent`，无业务逻辑） |
+| ViewModel | `ToolKitHMI/ViewModels/HwaCodeGenerationViewModel.cs`（1065 行） |
 | 视图-VM 绑定 | `prism:ViewModelLocator.AutoWireViewModel="True"`（HwaCodeGenerationView.xaml:7） |
 | 导航注册 | `RegisterForNavigation<HwaCodeGenerationView, HwaCodeGenerationViewModel>()`（App.xaml.cs:430） |
 | 宿主 Region | `ContentRegion`（Constants/RegionNames.cs:10，由 SidebarViewModel.cs:255 `RequestNavigate` 驱动） |
@@ -70,6 +70,8 @@
 | 异常 | 单文件解析失败只计入 `parseErrors` 不中断整体；顶层 `catch` 写 `StatusText` + Error 日志 | VM:601-605、VM:636-640 |
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:605/621/673 |
+| 操作按钮配色 | 标题栏四操作按钮统一冷色系深色阶实心样式、等权重并列：解析枚举 Blue 700 `#1976D2`、生成代码 Indigo 600 `#3949AB`、保存 .c 文件 Teal 600 `#00897B`、清空 Deep Purple 600 `#5E35B1`；共享 `PrimaryButton` 基模板（96×32、悬停白色浮层 12%、按压阴影加深、禁用 45% 白罩降透明） | XAML:27-103（样式定义）、XAML:309-328（按钮组） |
+| 搜索框水印 | 搜索框水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:444-479（TextBox 模板）、XAML:461-468（Placeholder） |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
 
@@ -189,7 +191,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 | 模块 | 文件 | 职责 | 关键成员 |
 |---|---|---|---|
-| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | 拖拽区 110px（:122-158）、类别徽章（:327-379）、PWM 徽章（:415-449） |
+| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | 四操作按钮冷色系样式（:27-103）、拖拽区 110px（:338-371）、类别徽章（:384-421）、搜索框水印靠右（:444-479）、PWM 徽章（:629-653） |
 | ViewModel | ViewModels/HwaCodeGenerationViewModel.cs | 状态、命令、编排 | `_loadedFiles`、`_loadedCFiles`、`_doutConfigByName`、`_bus`、`_codeGenService` |
 | 代码生成服务 | Services/HwaIoGen/HwaCodeGenService.cs | 解析+生成+预览业务门面 | `ParseAsync`、`Generate`、`UpdateCodePreviews`、`_generators` |
 | 头文件解析 | Services/HwaIoGen/HeaderParser.cs | 注释剥除、条件编译处理、`OUTPUTS_TABLE` 展开、成员/显式值解析、哨兵过滤 | `ParseEnums`(:47)、`ExpandOutputTablePlaceholder`(:211)、`TryParseEnumValue`(:258) |
