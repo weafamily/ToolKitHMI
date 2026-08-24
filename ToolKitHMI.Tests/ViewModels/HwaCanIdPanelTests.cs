@@ -489,18 +489,202 @@ namespace ToolKitHMI.Tests.ViewModels
         }
 
         [Fact]
-        public async Task ValidateFrameIdsCommand_AfterCellEdit_ClearsStaleValidationResult()
+        public async Task ValidateFrameIdsCommand_AfterCellEdit_KeepsValidationResult()
         {
             var vm = await ParseMembersAsync(BuildMultiFrameMembers());
             vm.ValidateFrameIdsCommand.Execute();
             vm.HasCanIdValidationResult.Should().BeTrue("前置：校验结果已显示");
+            string before = vm.CanIdValidationText;
 
-            // Act：编辑任一单元格（合法值）→ 上次校验结果失效
+            // Act：编辑任一单元格（合法值）→ 校验提示保留（仅下次校验覆盖，不清空）
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[0].Text = "0x5FA";
 
             // Assert
-            vm.CanIdValidationText.Should().BeEmpty("编辑即失效，防止过期「通过」误导");
-            vm.HasCanIdValidationResult.Should().BeFalse();
+            vm.HasCanIdValidationResult.Should().BeTrue("编辑帧 ID 不清空校验提示");
+            vm.CanIdValidationText.Should().Be(before, "校验结果保持上一次内容");
+        }
+
+        // ─────────── 仅本次生效：联动帧ID校验 + 通过后自动重新生成 ───────────
+
+        [Fact]
+        public async Task ApplyCanIdOnly_DuplicateFrameId_BlocksApplyAndReportsDuplicate()
+        {
+            // Arrange：InputMonitor 帧0 修正为 0x5F0 → 与接收回调帧0（默认基址 0x5F0）跨函数重复
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[0].Text = "0x5F0";
+
+            // Act：仅本次生效（前置联动帧ID校验应发现重复并阻止应用）
+            vm.ApplyCanIdOnlyCommand.Execute();
+
+            // Assert：校验结果写入面板（含重复报告），应用被阻止——生效配置无帧修正（未应用）
+            vm.IsCanIdValidationPassed.Should().BeFalse("重复 ID 使联动校验不通过");
+            vm.CanIdValidationText.Should().Contain("重复 ID 0x5F0");
+            vm.StatusText.Should().Contain("未通过");
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().BeEmpty("校验不通过 → 应用被阻止，配置未变");
+        }
+
+        // ─────────── 校验结果 ListBox 数据源 + 重复帧高亮 ───────────
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_DuplicateIds_MarksDuplicateCellsHighlighted()
+        {
+            // Arrange：InputMonitor 帧0 → 0x5F0 与接收回调帧0（默认 0x5F0）跨函数重复
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[0].Text = "0x5F0";
+
+            // Act
+            vm.ValidateFrameIdsCommand.Execute();
+
+            // Assert：仅参与重复的 2 个单元格被标记高亮，其余全部未标记
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[0]
+                .HasValidationIssue.Should().BeTrue("InputMonitor 帧0 参与重复分配 → 高亮");
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == HwaCanIdConfig.RxCalloutFuncName).FrameCells[0]
+                .HasValidationIssue.Should().BeTrue("接收回调帧0 参与重复分配 → 高亮");
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1]
+                .HasValidationIssue.Should().BeFalse("未参与重复的帧不高亮");
+        }
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_AfterFixDuplicate_ResetsHighlightFlags()
+        {
+            // Arrange：制造重复并校验 → 高亮已标记
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            var inputRow = vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor");
+            inputRow.FrameCells[0].Text = "0x5F0";
+            vm.ValidateFrameIdsCommand.Execute();
+            inputRow.FrameCells[0].HasValidationIssue.Should().BeTrue("前置：重复帧已高亮");
+
+            // Act：修复重复（改回计算值 0x5FF）后再次校验
+            inputRow.FrameCells[0].Text = "0x5FF";
+            vm.ValidateFrameIdsCommand.Execute();
+
+            // Assert：重复消失 → 高亮全部重置
+            vm.IsCanIdValidationPassed.Should().BeTrue();
+            vm.CanIdPreviewRows.SelectMany(r => r.FrameCells)
+                .Should().OnlyContain(c => !c.HasValidationIssue, "校验通过后全部单元格重置为非高亮");
+        }
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_PopulatesIssuesCollection()
+        {
+            // Arrange：制造格式错误（Input 帧1 = "GG"）
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
+
+            // Act
+            vm.ValidateFrameIdsCommand.Execute();
+
+            // Assert：ListBox 数据源按行填充（每条问题一个条目）
+            vm.CanIdValidationIssues.Should().HaveCount(1, "仅一条「格式/范围错误」问题");
+            vm.CanIdValidationIssues[0].Should().Contain("格式/范围错误").And.Contain("InputMonitor 帧01");
+
+            // Act：修复后通过 → 集合变为通过摘要单行
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "0x5FE";
+            vm.ValidateFrameIdsCommand.Execute();
+            vm.IsCanIdValidationPassed.Should().BeTrue();
+            vm.CanIdValidationIssues.Should().HaveCount(1, "通过时显示单行通过摘要");
+            vm.CanIdValidationIssues[0].Should().Contain("校验通过");
+        }
+
+        [Fact]
+        public async Task ApplyCanIdOnly_PassValidation_AutoRegeneratesCode()
+        {
+            // Arrange：mock Generate 返回固定代码；修正一帧合法值后仅本次生效
+            _codeGenServiceMock.Setup(s => s.Generate(
+                    It.IsAny<IReadOnlyList<EnumMemberModel>>(),
+                    It.IsAny<IReadOnlyDictionary<string, DoutConfigModel>>(),
+                    It.IsAny<IBusStrategy>(),
+                    It.IsAny<string>(),
+                    It.IsAny<HwaCanIdConfig>()))
+                .Returns("// V1");
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[2].Text = "0x5FA";
+
+            // Act：仅本次生效（校验通过 → 应用 → 自动重新生成）
+            vm.ApplyCanIdOnlyCommand.Execute();
+
+            // Assert：校验通过、配置生效、代码按新配置自动重新生成一次
+            vm.IsCanIdValidationPassed.Should().BeTrue("默认映射 + 单帧合法修正 → 联动校验通过");
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FA, "修正已应用");
+            vm.GeneratedCode.Should().Be("// V1", "校验通过后自动重新生成代码");
+            vm.CanIdValidationText.Should().Contain("校验通过", "Apply 后预览刷新不清空联动校验结果");
+            _codeGenServiceMock.Verify(s => s.Generate(
+                It.IsAny<IReadOnlyList<EnumMemberModel>>(),
+                It.IsAny<IReadOnlyDictionary<string, DoutConfigModel>>(),
+                It.IsAny<IBusStrategy>(),
+                It.IsAny<string>(),
+                It.IsAny<HwaCanIdConfig>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task BuildFrameIdValidationReport_MultipleIssues_SeparatedByNewlineAfterSemicolon()
+        {
+            // Arrange：制造两类问题（格式错误 + 重复 ID）→ 报告应含分号+换行
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "AdcMonitor").FrameCells[0].Text = "0x5F0";
+
+            // Act：帧ID校验命令（报告写入面板 CanIdValidationText）
+            vm.ValidateFrameIdsCommand.Execute();
+
+            // Assert：分号后换行（每条问题独立一行，面板结果区 TextBlock 分行显示）
+            vm.IsCanIdValidationPassed.Should().BeFalse();
+            vm.CanIdValidationText.Should().Contain("；\n", "问题之间以「分号+换行」分隔，供 TextBlock 分行显示");
+        }
+
+        // ─────────── 清空头文件：恢复配置链默认（JSON 嵌入式资源） ───────────
+
+        [Fact]
+        public async Task ClearFiles_AfterApply_RestoresConfigChainDefaults()
+        {
+            // Arrange：Provider 返回非默认配置（InputMonitorBaseId=0x600），模拟 OnNavigatedTo 加载配置链默认
+            _canIdConfigProviderMock.Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new HwaCanIdConfigLoadResult
+                {
+                    Config = new HwaCanIdConfig { InputMonitorBaseId = 0x600 },
+                    Source = HwaCanIdConfigSource.EmbeddedResource,
+                    SourceDisplay = "内嵌资源（测试用）",
+                });
+            var vm = CreateVm();
+            vm.IsCanIdPanelVisible = true;
+
+            // Arrange：加载文件并解析——ExecuteParseAsync 内 Enter 激活 ActivationScope，
+            // 使 OnNavigatedTo 的 IsActive 代际校验通过（直接调用无导航时 scope 未激活）
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
+            Task? parseTask = null;
+            await DispatcherHelper.InvokeAsync(() => { parseTask = InvokeParseAsync(vm); });
+            await parseTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+            // Act：OnNavigatedTo 加载配置链默认（0x600）
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(null!));
+            (await WaitUntilAsync(() => vm.CanIdConfigSourceDisplay == "内嵌资源（测试用）"))
+                .Should().BeTrue("配置链默认应在 OnNavigatedTo 后加载");
+
+            // Arrange：手动修正一帧 → 仅本次生效（会话覆盖生效）
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[0].Text = "0x5FA";
+            vm.ApplyCanIdOnlyCommand.Execute();
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 0).Should().Be(0x5FA, "前置：Apply 会话覆盖生效");
+
+            // Act：清空头文件
+            vm.ClearFilesCommand.Execute();
+
+            // Assert：恢复配置链默认（0x600 基址），修正清空，来源恢复，校验结果清除
+            vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 0).Should().Be(0x600, "清空后恢复 JSON 配置链默认基址");
+            vm.CurrentCanIdConfig.FrameIdOverrides.Should().BeEmpty("清空头文件清除全部手动修正");
+            vm.CanIdConfigSourceDisplay.Should().Be("内嵌资源（测试用）", "来源展示恢复为配置链默认");
+            vm.HasCanIdValidationResult.Should().BeFalse("清空头文件后校验结果一并清除");
+        }
+
+        /// <summary>轮询等待条件成立（带超时，避免固定 Task.Delay 假设时序）。</summary>
+        private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (!condition())
+            {
+                if (DateTime.UtcNow > deadline) return false;
+                await Task.Delay(20);
+            }
+            return true;
         }
     }
 }

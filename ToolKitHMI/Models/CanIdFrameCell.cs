@@ -14,6 +14,7 @@ namespace ToolKitHMI.Models
     {
         private string _text;
         private bool _isManual;
+        private bool _hasValidationIssue;
 
         /// <summary>文本解析结果；非法格式或超出 [0x000, 0x7FF] 时为 null。</summary>
         public int? ParsedValue { get; private set; }
@@ -72,6 +73,14 @@ namespace ToolKitHMI.Models
         {
             get => _isManual;
             private set => SetProperty(ref _isManual, value);
+        }
+
+        /// <summary>帧 ID 校验发现该帧与其他帧重复分配同一 CAN ID（合法但冲突），UI 橙色高亮提醒。
+        /// 由 ViewModel 校验链路设置/重置，编辑文本后随校验失效一并清除。</summary>
+        public bool HasValidationIssue
+        {
+            get => _hasValidationIssue;
+            internal set => SetProperty(ref _hasValidationIssue, value);
         }
 
         private void OnTextChanged()

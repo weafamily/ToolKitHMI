@@ -22,86 +22,17 @@
             <Setter Property="Padding" Value="0" />
         </Style>
 
-        <!-- Material Design 按钮基础样式：等宽 + 海拔阴影 + 悬停白色叠加层 -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#1976D2" />   <!-- Blue 700 -->
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Width" Value="96" />
-            <Setter Property="Height" Value="32" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="MainBorder"
-                                    Background="{TemplateBinding Background}" CornerRadius="4" />
-                            <Border x:Name="HoverOverlay"
-                                    Background="White" CornerRadius="4"
-                                    Opacity="0"
-                                    IsHitTestVisible="False" />
-                            <Border x:Name="DisabledOverlay"
-                                    Background="White" CornerRadius="4"
-                                    Opacity="0"
-                                    IsHitTestVisible="False" />
-                            <ContentPresenter x:Name="ButtonContent"
-                                              HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0.12" />
-                                <Setter TargetName="MainBorder" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect BlurRadius="8" Opacity="0.25"
-                                                          ShadowDepth="2" Direction="270"
-                                                          Color="Black" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0.20" />
-                                <Setter TargetName="MainBorder" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect BlurRadius="12" Opacity="0.30"
-                                                          ShadowDepth="3" Direction="270"
-                                                          Color="Black" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0" />
-                                <Setter TargetName="DisabledOverlay" Property="Opacity" Value="0.45" />
-                                <Setter TargetName="ButtonContent" Property="Opacity" Value="0.70" />
-                                <Setter TargetName="MainBorder" Property="Effect" Value="{x:Null}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 保存按钮样式（Green 700 实心 Filled 主操作）：
-             与 Excel2NvmSignal / HwaJsonGeneration 页的生成/保存主按钮统一色系 -->
-        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#388E3C" />
-        </Style>
-
-        <!-- 清空按钮样式 — Green 系 Outlined 次操作（描边风格）：
+        <!-- 保存按钮样式 — Green 系 Outlined 主操作（描边风格）：
              透明底 + Green 700 描边/文字 + 悬停 Green 50 浅底 + 按下 Green 100，
-             与保存按钮（Green 700 实心主操作）构成 Material Filled/Outlined 标准主次配对——
-             同色系呼应主操作，描边保证存在感又不与实心主按钮争抢视觉层级 -->
-        <Style x:Key="ClearButton" TargetType="Button">
+             与同工具栏的 BlueGrey 描边清空按钮同属 Outlined 家族，绿色标主操作 -->
+        <Style x:Key="SuccessButton" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="#388E3C" />
             <Setter Property="BorderBrush" Value="#388E3C" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Width" Value="96" />
+            <Setter Property="Width" Value="112" />
             <Setter Property="Height" Value="32" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="UseLayoutRounding" Value="True" />
@@ -123,6 +54,49 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="MainBorder" Property="Background" Value="#C8E6C9" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 清空按钮样式 — BlueGrey 中性描边（Outlined 次操作）：
+             透明底 + BlueGrey 600 描边/文字 + 悬停 BlueGrey 50 浅底 + 按下 BlueGrey 100，
+             与保存按钮（Green Outlined 主操作）同属 Outlined 家族——
+             中性色层级最低不抢焦点，与绿色主操作色彩协调 -->
+        <Style x:Key="ClearButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#546E7A" />
+            <Setter Property="BorderBrush" Value="#546E7A" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Width" Value="112" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="MainBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="4" />
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="MainBorder" Property="Background" Value="#ECEFF1" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="MainBorder" Property="Background" Value="#CFD8DC" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.5" />
@@ -199,6 +173,13 @@
                 <DataTrigger Binding="{Binding IsManual, Mode=OneWay}" Value="True">
                     <Setter Property="Foreground" Value="{StaticResource CanIdAccent}" />
                     <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+                <!-- 帧ID校验发现重复分配：橙色字 + 浅橙底高亮提醒（后置触发器优先级高于手动蓝；
+                     合法但冲突，与非法红（Behavior 本地值）互不干扰） -->
+                <DataTrigger Binding="{Binding HasValidationIssue, Mode=OneWay}" Value="True">
+                    <Setter Property="Foreground" Value="#E65100" />
+                    <Setter Property="FontWeight" Value="Bold" />
+                    <Setter Property="Background" Value="#FFF3E0" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -775,11 +756,10 @@
                 Visibility="{Binding IsCanIdPanelVisible, Converter={StaticResource BoolToVisibility}}">
             <DockPanel LastChildFill="True">
 
-                <!-- ── 底部操作按钮 ── -->
+                <!-- ── 底部操作按钮（上方无分隔线：与滚动区连为一体，仅白底过渡） ── -->
                 <Border DockPanel.Dock="Bottom"
                         Background="#FFFFFF"
-                        BorderBrush="{StaticResource CanIdBorder}"
-                        BorderThickness="0,1,0,0"
+                        BorderThickness="0"
                         Padding="6,10">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -877,24 +857,64 @@
                             </ListBox>
                         </Border>
 
-                        <!-- 帧ID校验结果（点「帧ID校验」后显示；绿色 = 通过，红色 = 存在问题；
-                             单元格编辑或预览刷新后清除，避免过期结果误导） -->
-                        <TextBlock Text="{Binding CanIdValidationText, Mode=OneWay}"
-                                   FontSize="10"
-                                   Margin="0,8,0,0"
-                                   TextWrapping="Wrap"
-                                   Visibility="{Binding HasCanIdValidationResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsCanIdValidationPassed, Mode=OneWay}" Value="True">
-                                            <Setter Property="Foreground" Value="{StaticResource CanIdSuccess}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                        <!-- 帧ID校验结果列表（点「帧ID校验」后显示；绿色 = 通过，红色 = 存在问题；
+                             每条问题一个条目（ListBox 数据源 CanIdValidationIssues）；外层 Border 描边，
+                             条目悬停浅灰/选中浅蓝，移除默认蓝底高亮；单元格编辑或预览刷新后保留直至下次校验） -->
+                        <Border BorderBrush="{StaticResource CanIdBorder}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="4"
+                                Margin="0,8,0,0"
+                                Visibility="{Binding HasCanIdValidationResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                            <ListBox ItemsSource="{Binding CanIdValidationIssues, Mode=OneWay}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border x:Name="IssueItemBorder"
+                                                            Background="Transparent"
+                                                            CornerRadius="3"
+                                                            Padding="4,2">
+                                                        <ContentPresenter />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="IssueItemBorder" Property="Background" Value="#EBEDF3" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter TargetName="IssueItemBorder" Property="Background" Value="#E3F2FD" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}"
+                                                   FontSize="10"
+                                                   TextWrapping="Wrap">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding DataContext.IsCanIdValidationPassed, Mode=OneWay, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource CanIdSuccess}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
 
                         <!-- 底部留空，防止滚动条贴边 -->
                         <Border Height="8" />

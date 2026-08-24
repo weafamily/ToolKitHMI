@@ -136,7 +136,7 @@
             </Setter>
         </Style>
 
-        <!-- ========== 小操作按钮（基础样式：冷色系实心，模板与 HwaCodeGenerationView PrimaryButton 统一） ========== -->
+        <!-- ========== 小操作按钮（基础样式：冷色系实心，悬停浮层交互） ========== -->
         <Style x:Key="UdsSmallButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="#546E7A" />   <!-- 默认底色（Blue Grey 600），具体按钮经派生样式覆盖 -->
             <Setter Property="Foreground" Value="White" />

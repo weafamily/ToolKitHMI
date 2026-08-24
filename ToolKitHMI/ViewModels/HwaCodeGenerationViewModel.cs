@@ -36,10 +36,16 @@ namespace ToolKitHMI.ViewModels
         private readonly IHwaCanIdConfigProvider _canIdConfigProvider;
         /// <summary>当前生效的 CAN ID 配置——经 Provider 三优先级加载或 Apply 后更新</summary>
         private HwaCanIdConfig _currentCanIdConfig = HwaCanIdConfig.Default;
+        /// <summary>配置链加载的默认配置（外部 JSON > 内嵌资源 > 硬编码）——「清空头文件」恢复目标</summary>
+        private HwaCanIdConfig _defaultCanIdConfig = HwaCanIdConfig.Default;
         /// <summary>配置来源展示——用于面板与 StatusText 提示</summary>
         private string _canIdConfigSourceDisplay = "硬编码默认";
         /// <summary>配置来源枚举</summary>
         private HwaCanIdConfigSource _canIdConfigSource = HwaCanIdConfigSource.FallbackHardcode;
+        /// <summary>配置链默认配置的来源展示（清空头文件后恢复显示用）</summary>
+        private string _defaultCanIdConfigSourceDisplay = "硬编码默认";
+        /// <summary>配置链默认配置的来源枚举</summary>
+        private HwaCanIdConfigSource _defaultCanIdConfigSource = HwaCanIdConfigSource.FallbackHardcode;
 
         // ──────────── 右侧 CAN ID 配置面板（GridSplitter 可折叠）专属字段 ────────────
         private bool _isCanIdPanelVisible;            // 右侧面板展开状态（折叠=false）
@@ -264,14 +270,27 @@ namespace ToolKitHMI.ViewModels
         private string _canIdValidationText = string.Empty;
         private bool _isCanIdValidationPassed;
 
-        /// <summary>帧 ID 校验结果文本（空 = 尚未校验或已被编辑清除；面板校验结果区显示）。</summary>
+        /// <summary>帧 ID 校验问题清单（每条问题一行，面板结果区 ListBox 数据源；
+        /// 由 CanIdValidationText 按换行拆分同步维护）。</summary>
+        public ObservableCollection<string> CanIdValidationIssues { get; } = new();
+
+        /// <summary>帧 ID 校验结果文本（空 = 尚未校验或已被编辑清除；面板结果区列表按行拆分展示）。</summary>
         public string CanIdValidationText
         {
             get => _canIdValidationText;
             private set
             {
                 if (SetProperty(ref _canIdValidationText, value))
+                {
+                    // 同步问题清单（ListBox 数据源）：按换行拆分为独立条目
+                    CanIdValidationIssues.Clear();
+                    if (!string.IsNullOrEmpty(value))
+                    {
+                        foreach (var line in value.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                            CanIdValidationIssues.Add(line);
+                    }
                     RaisePropertyChanged(nameof(HasCanIdValidationResult));
+                }
             }
         }
 
@@ -356,6 +375,11 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         internal (bool Passed, string Report) BuildFrameIdValidationReport()
         {
+            // 重置上次校验的重复高亮标记（单元格全部清空，仅本次检测出的重复帧置位）
+            foreach (var row in CanIdPreviewRows)
+                foreach (var cell in row.FrameCells)
+                    cell.HasValidationIssue = false;
+
             var formatErrors = new List<string>();
             // 同一 CanId → 占用帧列表（函数名, 帧序号）；跨函数共用一张表（同总线 ID 冲突）
             var byValue = new Dictionary<int, List<(string FuncName, int FrameIndex)>>();
@@ -380,6 +404,8 @@ namespace ToolKitHMI.ViewModels
             }
 
             var issues = new List<string>();
+            // 参与重复分配的帧（用于 UI 橙色高亮提醒）
+            var duplicateHolders = new List<(string FuncName, int FrameIndex)>();
             if (formatErrors.Count > 0)
             {
                 issues.Add($"格式/范围错误 {formatErrors.Count} 处：{string.Join("、", formatErrors)}（期望 0x000 – 0x7FF）");
@@ -389,6 +415,15 @@ namespace ToolKitHMI.ViewModels
             {
                 string frames = string.Join(" / ", dup.Value.Select(t => $"{t.FuncName} 帧{t.FrameIndex:D2}"));
                 issues.Add($"重复 ID 0x{dup.Key:X3}：{frames}");
+                duplicateHolders.AddRange(dup.Value);
+            }
+
+            // 标记重复帧单元格高亮（橙色提醒），供 UI DataTrigger 显示
+            foreach (var (func, idx) in duplicateHolders)
+            {
+                var row = CanIdPreviewRows.FirstOrDefault(r => r.FunctionName == func);
+                var cell = row?.FrameCells.FirstOrDefault(c => c.FrameIndex == idx);
+                if (cell != null) cell.HasValidationIssue = true;
             }
 
             if (issues.Count == 0)
@@ -396,10 +431,11 @@ namespace ToolKitHMI.ViewModels
                 int total = CanIdPreviewRows.Sum(r => r.FrameCells.Count);
                 return (true, $"校验通过：{total} 帧全部合法，无重复 ID");
             }
-            return (false, string.Join("；", issues));
+            // 分号后跟换行：面板结果区按「每条问题一行」拆分显示
+            return (false, string.Join("；\n", issues));
         }
 
-        /// <summary>仅本次生效：当前配置合并帧映射手动修正 → 调用 ApplyCanIdConfig。
+        /// <summary>仅本次生效：联动帧ID校验（格式/范围 + 跨函数重复分配）→ 校验通过后合并帧修正应用 → 按新配置自动重新生成一次代码。
         /// 基址输入已移除：基址/帧方向仅经配置链（外部 JSON > 内嵌资源 > 默认值）确定，面板唯一编辑入口为帧单元格。</summary>
         private void ExecuteApplyCanIdOnly()
         {
@@ -409,6 +445,19 @@ namespace ToolKitHMI.ViewModels
                 CanIdErrorText = cellError ?? string.Empty;
                 return;
             }
+
+            // 联动帧ID校验（与「帧ID校验」按钮同口径）：格式/范围 + 跨函数重复分配，
+            // 任一问题阻止应用，结果同步写面板校验结果区（IsCanIdValidationPassed / CanIdValidationText）
+            var (passed, report) = BuildFrameIdValidationReport();
+            IsCanIdValidationPassed = passed;
+            CanIdValidationText = report;
+            if (!passed)
+            {
+                StatusText = "帧 ID 校验未通过，无法生成代码";
+                LogWarn($"帧 ID 校验未通过，阻止应用：{report}");
+                return;
+            }
+
             try
             {
                 var cfg = _currentCanIdConfig.WithFrameIdOverrides(_manualFrameIds);
@@ -424,8 +473,11 @@ namespace ToolKitHMI.ViewModels
                         $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, " +
                         $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}, " +
                         $"帧修正={cfg.FrameIdOverrides.Count} 处");
+
+                // 校验通过且应用成功 → 按新配置自动重新生成一次代码（ExecuteGenerate 内部幂等守卫：!HasEnums || IsBusy 直接返回）
+                ExecuteGenerate();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
                 LogError(ex, "应用 CAN ID 配置异常");
                 CanIdErrorText = $"应用失败：{ex.Message}";
@@ -488,8 +540,6 @@ namespace ToolKitHMI.ViewModels
             if (!_isCanIdPanelReady) return;
             var cfg = _currentCanIdConfig.WithFrameIdOverrides(NoFrameOverrides);
             CanIdErrorText = string.Empty;
-            // 单元格全部重建：上次校验结果不再描述当前状态，一并清除
-            CanIdValidationText = string.Empty;
 
             // 全量帧显示（无截断）——帧数口径与生成器一致，见 RefreshCanIdFrameCounts
             CanIdPreviewRows.Clear();
@@ -546,8 +596,6 @@ namespace ToolKitHMI.ViewModels
             }
             // 基址经配置链加载（已预校验），故面板错误状态仅由单元格合法性决定
             CanIdErrorText = TryValidateFrameCells(out string? cellError) ? string.Empty : cellError!;
-            // 编辑即失效：上次校验结果不再描述当前状态，防止过期「通过」误导
-            CanIdValidationText = string.Empty;
         }
 
         /// <summary>校验当前修正行全部单元格文本；任一非法返回 false 并给出首处错误描述。</summary>
@@ -866,9 +914,20 @@ namespace ToolKitHMI.ViewModels
                 m.PropertyChanged -= Member_PropertyChanged;
             EnumMembers.ClearItemsBatch();
 
-            // ── 同步 CanId 面板：成员清空 → 帧数估算与预览回落单帧默认 ──
+            // ── 同步 CanId 面板：恢复配置链默认（外部 JSON > 内嵌资源 > 硬编码），
+            //    清除 Apply 会话覆盖与手动修正，帧映射区域回落 JSON 嵌入式资源默认值 ──
+            _currentCanIdConfig = _defaultCanIdConfig;
+            _canIdConfigSource = _defaultCanIdConfigSource;
+            _canIdConfigSourceDisplay = _defaultCanIdConfigSourceDisplay;
+            RaisePropertyChanged(nameof(CurrentCanIdConfig));
+            RaisePropertyChanged(nameof(CanIdConfigSourceDisplay));
+            // 帧区域已重置为默认：清空校验结果与重复高亮（旧结果不再描述当前状态）
+            CanIdValidationText = string.Empty;
+            foreach (var row in CanIdPreviewRows)
+                foreach (var cell in row.FrameCells)
+                    cell.HasValidationIssue = false;
             RefreshCanIdFrameCounts();
-            RefreshCanIdPreview();
+            SyncCanIdPanelFromCurrent();
 
             LogInfo("[HeaderParser] 清空已加载文件");
         }
@@ -1076,8 +1135,14 @@ namespace ToolKitHMI.ViewModels
 
             try
             {
+                // 生成器返回 null 视为失败（防御：不允许 null 流出 try，行数统计/状态写入同受保护）
                 GeneratedCode = _codeGenService.Generate(
-                    allMembersSnapshot, _doutConfigByName, _bus, LoadedFileName, _currentCanIdConfig);
+                        allMembersSnapshot, _doutConfigByName, _bus, LoadedFileName, _currentCanIdConfig)
+                    ?? throw new InvalidOperationException("代码生成器返回空结果");
+
+                int lineCount = GeneratedCode.Split('\n').Length;
+                StatusText = $"代码生成完毕 — 勾选 {selected.Count} 个成员生成 {lineCount} 行代码，点击「保存 .c 文件」导出";
+                LogInfo($"[CodeGenerator] 勾选 {selected.Count} 个成员生成代码 {lineCount} 行");
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -1087,12 +1152,7 @@ namespace ToolKitHMI.ViewModels
                 GeneratedCode = string.Empty;
                 StatusText = $"代码生成失败：{ex.Message}";
                 LogError(ex, "[CodeGenerator] 代码生成异常");
-                return;
             }
-
-            int lineCount = GeneratedCode.Split('\n').Length;
-            StatusText = $"代码生成完毕 — 勾选 {selected.Count} 个成员生成 {lineCount} 行代码，点击「保存 .c 文件」导出";
-            LogInfo($"[CodeGenerator] 勾选 {selected.Count} 个成员生成代码 {lineCount} 行");
         }
 
         private void ExecuteSave()
@@ -1167,6 +1227,10 @@ namespace ToolKitHMI.ViewModels
                         _currentCanIdConfig = result.Config;
                         _canIdConfigSource = result.Source;
                         _canIdConfigSourceDisplay = result.SourceDisplay;
+                        // 记录配置链默认：清空头文件时恢复该默认（而非 Apply 后的会话覆盖）
+                        _defaultCanIdConfig = result.Config;
+                        _defaultCanIdConfigSource = result.Source;
+                        _defaultCanIdConfigSourceDisplay = result.SourceDisplay;
                         RaisePropertyChanged(nameof(CurrentCanIdConfig));
                         // 面板同步：外部 JSON 配置可能与构造期面板显示的默认值不同，
                         // 不同步会导致面板文本与实际生效配置不一致（Apply 时误用面板旧值）
