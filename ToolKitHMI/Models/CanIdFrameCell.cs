@@ -59,7 +59,8 @@ namespace ToolKitHMI.Models
             }
         }
 
-        /// <summary>当前文本是否为合法 CAN ID（十六进制可解析且在 [0x000, 0x7FF]）。</summary>
+        /// <summary>当前文本是否为合法 CAN ID（十六进制可解析且在 [0x000, 0x7FF]）。
+        /// 文本变更时经 <see cref="OnTextChanged"/> 触发变更通知，驱动 UI 红色错误反馈。</summary>
         public bool IsValid =>
             HwaCanIdConfig.TryParseCanIdHex(Text, out int v) &&
             v >= HwaCanIdConfig.MinCanId && v <= HwaCanIdConfig.MaxCanId;
@@ -83,6 +84,8 @@ namespace ToolKitHMI.Models
             {
                 ParsedValue = null;
             }
+            // IsValid 为 Text 的计算属性：通知 UI 错误反馈触发器（红色底线/红字）重估
+            RaisePropertyChanged(nameof(IsValid));
             Edited?.Invoke(this);
         }
     }

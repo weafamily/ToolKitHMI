@@ -20,7 +20,8 @@ namespace ToolKitHMI.Tests.ViewModels
     /// HwaCodeGenerationViewModel 右侧 CAN ID 配置面板测试。
     /// 覆盖：面板初始状态（TC-HWA-036）、展开刷新（TC-HWA-037）、重置默认（TC-HWA-046）、
     /// 配置级基址生效与 Apply 保持（TC-HWA-051）、配置携带帧修正 → 预览保留修正并按新基址重算、
-    /// 解析完成/清空后面板预览即时同步（回归：面板展开时预览不再滞留旧估算值）。
+    /// 解析完成/清空后面板预览即时同步（回归：面板展开时预览不再滞留旧估算值）、
+    /// 帧ID校验（格式/范围错误、跨函数重复分配、通过报告、编辑清除过期结果）。
     /// 基址输入与帧方向 RadioButton 已移除：基址仅经配置链（JSON/默认值）确定，非法输入守卫仅存在于帧单元格层。
     /// </summary>
     [Collection("WpfDispatcher")]
@@ -119,6 +120,9 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.IsCanIdPanelVisible.Should().BeFalse();
             vm.CanIdErrorText.Should().BeEmpty();
             vm.HasCanIdError.Should().BeFalse();
+            vm.CanIdValidationText.Should().BeEmpty("构造后尚未校验");
+            vm.HasCanIdValidationResult.Should().BeFalse();
+            vm.IsCanIdValidationPassed.Should().BeFalse();
             vm.CanIdPreviewRows.Should().HaveCount(4);
             vm.CanIdPreviewRows[0].FrameCells[0].Text.Should().Be("0x5FF", "InputMonitor 帧0 按默认配置基址计算");
             vm.CanIdPreviewRows[1].FrameCells[0].Text.Should().Be("0x6FF");
@@ -422,6 +426,81 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.HasCanIdError.Should().BeFalse();
             vm.CurrentCanIdConfig.GetRxCalloutPduId(1).Should().Be(0x6AB, "接收回调修正帧按手动值");
             vm.CurrentCanIdConfig.GetRxCalloutPduId(0).Should().Be(0x5F0, "未修正帧保持基址计算值");
+        }
+
+        // ────────────────────────── 帧ID校验（ValidateFrameIdsCommand） ──────────────────────────
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_DefaultMappings_ReportsPass()
+        {
+            // Arrange：130 Input + 100 Output → Input 3 / Output 2 / Adc 1 / Rx 2 帧，默认无重复
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+
+            // Act
+            vm.ValidateFrameIdsCommand.Execute();
+
+            // Assert
+            vm.IsCanIdValidationPassed.Should().BeTrue();
+            vm.HasCanIdValidationResult.Should().BeTrue();
+            vm.CanIdValidationText.Should().Contain("校验通过").And.Contain("8 帧",
+                "3+2+1+2 帧全部参与校验（帧数口径与生成器一致）");
+            vm.StatusText.Should().Contain("校验通过");
+        }
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_InvalidFormatCell_ReportsFormatError()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
+
+            vm.ValidateFrameIdsCommand.Execute();
+
+            vm.IsCanIdValidationPassed.Should().BeFalse();
+            vm.CanIdValidationText.Should().Contain("格式/范围错误").And.Contain("InputMonitor 帧01")
+                .And.Contain("0x000 – 0x7FF");
+        }
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_OutOfRangeCell_ReportsRangeError()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            // 0x800 可解析为十六进制但超出 11-bit 上限 0x7FF → 按格式/范围错误报告
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "AdcMonitor").FrameCells[0].Text = "0x800";
+
+            vm.ValidateFrameIdsCommand.Execute();
+
+            vm.IsCanIdValidationPassed.Should().BeFalse();
+            vm.CanIdValidationText.Should().Contain("格式/范围错误").And.Contain("AdcMonitor 帧00");
+        }
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_DuplicateIds_ReportsDuplicateAcrossFunctions()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            // InputMonitor 帧0 修正为 0x5F0 → 与接收回调帧0（默认基址 0x5F0）跨函数重复分配
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[0].Text = "0x5F0";
+
+            vm.ValidateFrameIdsCommand.Execute();
+
+            vm.IsCanIdValidationPassed.Should().BeFalse();
+            vm.CanIdValidationText.Should().Contain("重复 ID 0x5F0")
+                .And.Contain("InputMonitor 帧00")
+                .And.Contain($"{HwaCanIdConfig.RxCalloutFuncName} 帧00");
+        }
+
+        [Fact]
+        public async Task ValidateFrameIdsCommand_AfterCellEdit_ClearsStaleValidationResult()
+        {
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            vm.ValidateFrameIdsCommand.Execute();
+            vm.HasCanIdValidationResult.Should().BeTrue("前置：校验结果已显示");
+
+            // Act：编辑任一单元格（合法值）→ 上次校验结果失效
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[0].Text = "0x5FA";
+
+            // Assert
+            vm.CanIdValidationText.Should().BeEmpty("编辑即失效，防止过期「通过」误导");
+            vm.HasCanIdValidationResult.Should().BeFalse();
         }
     }
 }

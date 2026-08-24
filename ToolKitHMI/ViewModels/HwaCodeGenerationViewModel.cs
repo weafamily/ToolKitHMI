@@ -144,7 +144,7 @@ namespace ToolKitHMI.ViewModels
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);
             // 右侧面板两个操作按钮（面板开关由 CheckBox TwoWay 绑定 IsCanIdPanelVisible 驱动）
-            ResetCanIdPanelCommand = new DelegateCommand(ExecuteResetCanIdPanel);
+            ValidateFrameIdsCommand = new DelegateCommand(ExecuteValidateFrameIds);
             ApplyCanIdOnlyCommand = new DelegateCommand(ExecuteApplyCanIdOnly, CanExecuteCanIdApply)
                 .ObservesProperty(() => CanIdErrorText);
 
@@ -261,12 +261,36 @@ namespace ToolKitHMI.ViewModels
         /// <summary>错误文本非空（供错误提示 Visibility 绑定，避免字符串误绑 Bool 转换器）</summary>
         public bool HasCanIdError => !string.IsNullOrEmpty(_canIdErrorText);
 
+        private string _canIdValidationText = string.Empty;
+        private bool _isCanIdValidationPassed;
+
+        /// <summary>帧 ID 校验结果文本（空 = 尚未校验或已被编辑清除；面板校验结果区显示）。</summary>
+        public string CanIdValidationText
+        {
+            get => _canIdValidationText;
+            private set
+            {
+                if (SetProperty(ref _canIdValidationText, value))
+                    RaisePropertyChanged(nameof(HasCanIdValidationResult));
+            }
+        }
+
+        /// <summary>是否已有校验结果（控制校验结果文本可见性）。</summary>
+        public bool HasCanIdValidationResult => !string.IsNullOrEmpty(_canIdValidationText);
+
+        /// <summary>最近一次帧 ID 校验是否通过（通过 = 绿色文本，存在问题 = 红色文本）。</summary>
+        public bool IsCanIdValidationPassed
+        {
+            get => _isCanIdValidationPassed;
+            private set => SetProperty(ref _isCanIdValidationPassed, value);
+        }
+
         /// <summary>右侧面板帧映射预览行（ItemsSource 绑定）。</summary>
         public ObservableCollection<CanIdPreviewRow> CanIdPreviewRows { get; }
 
         // ────────────────────── 命令（公共属性，供 XAML Command 绑定） ──────────────────────
 
-        public DelegateCommand ResetCanIdPanelCommand { get; }
+        public DelegateCommand ValidateFrameIdsCommand { get; }
         public DelegateCommand ApplyCanIdOnlyCommand { get; }
 
         /// <summary>
@@ -303,11 +327,76 @@ namespace ToolKitHMI.ViewModels
         /// <summary>CanId Apply 按钮可执行条件：无错误文本时允许应用。</summary>
         private bool CanExecuteCanIdApply() => string.IsNullOrEmpty(CanIdErrorText);
 
-        /// <summary>恢复默认按钮：调用 ResetCanIdConfigToDefault（内部会触发 SyncCanIdPanelFromCurrent）。</summary>
-        private void ExecuteResetCanIdPanel()
+        /// <summary>帧ID校验按钮：校验帧映射手动修正区域全部帧 ID，结果写入 CanIdValidationText 并显示于面板。
+        /// （原「恢复默认」按钮已移除；ResetCanIdConfigToDefault 保留为编程/测试入口）</summary>
+        private void ExecuteValidateFrameIds()
         {
-            try { ResetCanIdConfigToDefault(); }
-            catch (Exception ex) { LogError(ex, "重置 CAN ID 配置异常"); }
+            try
+            {
+                var (passed, report) = BuildFrameIdValidationReport();
+                IsCanIdValidationPassed = passed;
+                CanIdValidationText = report;
+                StatusText = passed ? "帧 ID 校验通过" : "帧 ID 校验发现问题（详见 CANID 配置面板）";
+                if (passed) LogInfo($"帧 ID 校验通过：{report}");
+                else LogWarn($"帧 ID 校验发现问题：{report}");
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                LogError(ex, "帧 ID 校验异常");
+                IsCanIdValidationPassed = false;
+                CanIdValidationText = $"校验失败：{ex.Message}";
+            }
+        }
+
+        /// <summary>
+        /// 构建帧 ID 校验报告，覆盖帧映射手动修正区域全部单元格：
+        /// 1) 合理性/范围——十六进制可解析且在 [0x000, 0x7FF]（CanIdFrameCell.IsValid）；
+        /// 2) 重复分配——同一 CAN ID 被多个帧占用（含跨函数：Input/Output/Adc/Rx 同总线收发）。
+        /// 返回 (是否通过, 报告文本)；通过时报告含总帧数统计。
+        /// </summary>
+        internal (bool Passed, string Report) BuildFrameIdValidationReport()
+        {
+            var formatErrors = new List<string>();
+            // 同一 CanId → 占用帧列表（函数名, 帧序号）；跨函数共用一张表（同总线 ID 冲突）
+            var byValue = new Dictionary<int, List<(string FuncName, int FrameIndex)>>();
+
+            foreach (var row in CanIdPreviewRows)
+            {
+                foreach (var cell in row.FrameCells)
+                {
+                    if (!cell.IsValid)
+                    {
+                        formatErrors.Add($"{row.FunctionName} 帧{cell.FrameIndex:D2}");
+                        continue;
+                    }
+                    int value = cell.ParsedValue!.Value;
+                    if (!byValue.TryGetValue(value, out var holders))
+                    {
+                        holders = new List<(string, int)>();
+                        byValue[value] = holders;
+                    }
+                    holders.Add((row.FunctionName, cell.FrameIndex));
+                }
+            }
+
+            var issues = new List<string>();
+            if (formatErrors.Count > 0)
+            {
+                issues.Add($"格式/范围错误 {formatErrors.Count} 处：{string.Join("、", formatErrors)}（期望 0x000 – 0x7FF）");
+            }
+
+            foreach (var dup in byValue.Where(kv => kv.Value.Count > 1).OrderBy(kv => kv.Key))
+            {
+                string frames = string.Join(" / ", dup.Value.Select(t => $"{t.FuncName} 帧{t.FrameIndex:D2}"));
+                issues.Add($"重复 ID 0x{dup.Key:X3}：{frames}");
+            }
+
+            if (issues.Count == 0)
+            {
+                int total = CanIdPreviewRows.Sum(r => r.FrameCells.Count);
+                return (true, $"校验通过：{total} 帧全部合法，无重复 ID");
+            }
+            return (false, string.Join("；", issues));
         }
 
         /// <summary>仅本次生效：当前配置合并帧映射手动修正 → 调用 ApplyCanIdConfig。
@@ -399,6 +488,8 @@ namespace ToolKitHMI.ViewModels
             if (!_isCanIdPanelReady) return;
             var cfg = _currentCanIdConfig.WithFrameIdOverrides(NoFrameOverrides);
             CanIdErrorText = string.Empty;
+            // 单元格全部重建：上次校验结果不再描述当前状态，一并清除
+            CanIdValidationText = string.Empty;
 
             // 全量帧显示（无截断）——帧数口径与生成器一致，见 RefreshCanIdFrameCounts
             CanIdPreviewRows.Clear();
@@ -455,6 +546,8 @@ namespace ToolKitHMI.ViewModels
             }
             // 基址经配置链加载（已预校验），故面板错误状态仅由单元格合法性决定
             CanIdErrorText = TryValidateFrameCells(out string? cellError) ? string.Empty : cellError!;
+            // 编辑即失效：上次校验结果不再描述当前状态，防止过期「通过」误导
+            CanIdValidationText = string.Empty;
         }
 
         /// <summary>校验当前修正行全部单元格文本；任一非法返回 false 并给出首处错误描述。</summary>

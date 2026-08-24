@@ -84,17 +84,19 @@
             </Setter>
         </Style>
 
-        <!-- 保存按钮样式（Teal 600） -->
+        <!-- 保存按钮样式（Green 700 实心 Filled 主操作）：
+             与 Excel2NvmSignal / HwaJsonGeneration 页的生成/保存主按钮统一色系 -->
         <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#00897B" />
+            <Setter Property="Background" Value="#388E3C" />
         </Style>
 
-        <!-- 清空按钮样式 — Teal 同色系浅底深字（Material Tonal 次操作）：
-             Teal 50 底 + Teal 700 文字 + 悬停 Teal 100，与保存按钮（Teal 600 实心 Filled 主操作）
-             构成 Filled/Tonal 标准主次配对；色系与 CanId 面板「恢复默认」按钮统一 -->
+        <!-- 清空按钮样式 — BlueGrey 中性次操作（Material Tonal 浅底深字）：
+             BlueGrey 50 底 + BlueGrey 600 文字 + 悬停 BlueGrey 100，
+             与保存按钮（Green 700 实心主操作）构成 Filled/Tonal 主次配对；
+             中性色不与页面蓝色主题争抢视觉焦点 -->
         <Style x:Key="ClearButton" TargetType="Button">
-            <Setter Property="Background" Value="#E0F2F1" />
-            <Setter Property="Foreground" Value="#00796B" />
+            <Setter Property="Background" Value="#ECEFF1" />
+            <Setter Property="Foreground" Value="#546E7A" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Width" Value="96" />
@@ -113,7 +115,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="MainBorder" Property="Background" Value="#B2DFDB" />
+                                <Setter TargetName="MainBorder" Property="Background" Value="#CFD8DC" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.5" />
@@ -133,6 +135,9 @@
         <SolidColorBrush x:Key="CanIdTextSecondary" Color="#666666" />
         <SolidColorBrush x:Key="CanIdTextMuted" Color="#888888" />
         <SolidColorBrush x:Key="CanIdGridLine" Color="#E0E4EB" />
+        <!-- 校验反馈色：单元格非法文本红（Error）/ 帧ID校验通过绿（Success） -->
+        <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
+        <SolidColorBrush x:Key="CanIdSuccess" Color="#2E7D32" />
 
         <Style x:Key="CanIdPanelHeaderStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource CanIdSectionBg}" />
@@ -148,7 +153,8 @@
             <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
 
-        <!--  帧映射手动修正单元格输入框 — 紧凑底线风格；手动修正（IsManual）时蓝色高亮  -->
+        <!--  帧映射手动修正单元格输入框 — 紧凑底线风格；手动修正（IsManual）时蓝色高亮；
+              非法文本（IsValid=False，不可解析或超出 0x000–0x7FF）时红色错误反馈（优先于聚焦蓝色）  -->
         <Style x:Key="CanIdFrameCellBoxStyle" TargetType="TextBox">
             <Setter Property="Width" Value="48" />
             <Setter Property="FontSize" Value="11" />
@@ -177,6 +183,11 @@
                             <Trigger Property="IsFocused" Value="True">
                                 <Setter Property="BorderBrush" Value="{StaticResource CanIdAccent}" />
                             </Trigger>
+                            <!-- 验证行为：非法文本红色底线 + 红字（模板触发器后置 → 优先级高于聚焦蓝与手动蓝） -->
+                            <DataTrigger Binding="{Binding IsValid, Mode=OneWay}" Value="False">
+                                <Setter Property="BorderBrush" Value="{StaticResource CanIdError}" />
+                                <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -222,8 +233,8 @@
             </Setter>
         </Style>
 
-        <!-- 恢复默认（Teal 系，承接原"应用并保存"按钮样式） -->
-        <Style x:Key="CanIdResetButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
+        <!-- 帧ID校验（Teal 系诊断操作）：校验帧映射手动修正区域全部帧 ID 的格式/范围与重复分配 -->
+        <Style x:Key="CanIdValidateButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
             <Setter Property="Background" Value="#E0F2F1" />
             <Setter Property="Foreground" Value="#00796B" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -773,9 +784,10 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Button Grid.Column="0"
-                                Content="恢复默认"
-                                Command="{Binding ResetCanIdPanelCommand}"
-                                Style="{StaticResource CanIdResetButtonStyle}"
+                                Content="帧ID校验"
+                                Command="{Binding ValidateFrameIdsCommand}"
+                                Style="{StaticResource CanIdValidateButtonStyle}"
+                                ToolTip="校验帧映射手动修正区域全部帧 ID：格式/范围（0x000 – 0x7FF）与重复分配"
                                 HorizontalAlignment="Stretch"
                                 Margin="0,0,0,0" />
                         <Button Grid.Column="1"
@@ -802,7 +814,7 @@
                                    FontWeight="SemiBold">
                             <Run Text="帧映射手动修正" />
                         </TextBlock>
-                        <TextBlock Text="默认帧 ID 按配置基址自动计算（可经外部 JSON 配置）；直接编辑帧 ID（蓝色 = 手动修正），点击「仅本次生效」后按修正值生成代码"
+                        <TextBlock Text="默认帧 ID 按配置基址自动计算（可经外部 JSON 配置）；直接编辑帧 ID（蓝色 = 手动修正，红色 = 非法输入），点击「帧ID校验」检查全部帧 ID，「仅本次生效」后按修正值生成代码"
                                    FontSize="10"
                                    Foreground="{StaticResource CanIdTextMuted}"
                                    Margin="0,0,0,6"
@@ -855,6 +867,25 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
                         </Border>
+
+                        <!-- 帧ID校验结果（点「帧ID校验」后显示；绿色 = 通过，红色 = 存在问题；
+                             单元格编辑或预览刷新后清除，避免过期结果误导） -->
+                        <TextBlock Text="{Binding CanIdValidationText, Mode=OneWay}"
+                                   FontSize="10"
+                                   Margin="0,8,0,0"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding HasCanIdValidationResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCanIdValidationPassed, Mode=OneWay}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource CanIdSuccess}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
 
                         <!-- 底部留空，防止滚动条贴边 -->
                         <Border Height="8" />
