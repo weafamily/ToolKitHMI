@@ -90,13 +90,15 @@
             <Setter Property="Background" Value="#388E3C" />
         </Style>
 
-        <!-- 清空按钮样式 — BlueGrey 中性次操作（Material Tonal 浅底深字）：
-             BlueGrey 50 底 + BlueGrey 600 文字 + 悬停 BlueGrey 100，
-             与保存按钮（Green 700 实心主操作）构成 Filled/Tonal 主次配对；
-             中性色不与页面蓝色主题争抢视觉焦点 -->
+        <!-- 清空按钮样式 — Green 系 Outlined 次操作（描边风格）：
+             透明底 + Green 700 描边/文字 + 悬停 Green 50 浅底 + 按下 Green 100，
+             与保存按钮（Green 700 实心主操作）构成 Material Filled/Outlined 标准主次配对——
+             同色系呼应主操作，描边保证存在感又不与实心主按钮争抢视觉层级 -->
         <Style x:Key="ClearButton" TargetType="Button">
-            <Setter Property="Background" Value="#ECEFF1" />
-            <Setter Property="Foreground" Value="#546E7A" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#388E3C" />
+            <Setter Property="BorderBrush" Value="#388E3C" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Width" Value="96" />
@@ -109,13 +111,18 @@
                         <Grid>
                             <Border x:Name="MainBorder"
                                     Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
                                     CornerRadius="4" />
                             <ContentPresenter HorizontalAlignment="Center"
                                               VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="MainBorder" Property="Background" Value="#CFD8DC" />
+                                <Setter TargetName="MainBorder" Property="Background" Value="#E8F5E9" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="MainBorder" Property="Background" Value="#C8E6C9" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.5" />
@@ -154,7 +161,8 @@
         </Style>
 
         <!--  帧映射手动修正单元格输入框 — 紧凑底线风格；手动修正（IsManual）时蓝色高亮；
-              非法文本（IsValid=False，不可解析或超出 0x000–0x7FF）时红色错误反馈（优先于聚焦蓝色）  -->
+              非法文本（不可解析或超出 0x000–0x7FF）的红色错误反馈由 CanIdFrameIdValidationBehavior
+              以本地值注入（本地值优先级最高 → 高于聚焦蓝与手动蓝触发器），合法时清除交还触发器  -->
         <Style x:Key="CanIdFrameCellBoxStyle" TargetType="TextBox">
             <Setter Property="Width" Value="48" />
             <Setter Property="FontSize" Value="11" />
@@ -183,11 +191,6 @@
                             <Trigger Property="IsFocused" Value="True">
                                 <Setter Property="BorderBrush" Value="{StaticResource CanIdAccent}" />
                             </Trigger>
-                            <!-- 验证行为：非法文本红色底线 + 红字（模板触发器后置 → 优先级高于聚焦蓝与手动蓝） -->
-                            <DataTrigger Binding="{Binding IsValid, Mode=OneWay}" Value="False">
-                                <Setter Property="BorderBrush" Value="{StaticResource CanIdError}" />
-                                <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
-                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -857,7 +860,13 @@
                                                                        VerticalAlignment="Center" />
                                                             <TextBox Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                                      Style="{StaticResource CanIdFrameCellBoxStyle}"
-                                                                     ToolTip="手动修正该帧 CAN ID（0x000 – 0x7FF）" />
+                                                                     ToolTip="手动修正该帧 CAN ID（0x000 – 0x7FF）">
+                                                                <!-- 帧ID验证行为：非法文本（不可解析/超范围 0x000–0x7FF）标红底线与文字 + 错误提示；
+                                                                     合法时清除本地值，交还聚焦蓝/手动蓝触发器 -->
+                                                                <b:Interaction.Behaviors>
+                                                                    <behaviors:CanIdFrameIdValidationBehavior ErrorBrush="{StaticResource CanIdError}" />
+                                                                </b:Interaction.Behaviors>
+                                                            </TextBox>
                                                         </StackPanel>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>

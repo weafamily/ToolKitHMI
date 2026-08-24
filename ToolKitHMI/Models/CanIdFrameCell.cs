@@ -60,7 +60,9 @@ namespace ToolKitHMI.Models
         }
 
         /// <summary>当前文本是否为合法 CAN ID（十六进制可解析且在 [0x000, 0x7FF]）。
-        /// 文本变更时经 <see cref="OnTextChanged"/> 触发变更通知，驱动 UI 红色错误反馈。</summary>
+        /// 文本变更时经 <see cref="OnTextChanged"/> 触发变更通知，供 VM 校验链
+        /// （CanIdErrorText / 帧ID校验报告）消费；UI 红色错误反馈由 CanIdFrameIdValidationBehavior
+        /// 以同一校验口径独立驱动（与触发器解耦，二者同源于 HwaCanIdConfig）。</summary>
         public bool IsValid =>
             HwaCanIdConfig.TryParseCanIdHex(Text, out int v) &&
             v >= HwaCanIdConfig.MinCanId && v <= HwaCanIdConfig.MaxCanId;
