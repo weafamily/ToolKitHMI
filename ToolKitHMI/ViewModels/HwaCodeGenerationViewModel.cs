@@ -257,15 +257,8 @@ namespace ToolKitHMI.ViewModels
         public string CanIdErrorText
         {
             get => _canIdErrorText;
-            private set
-            {
-                if (SetProperty(ref _canIdErrorText, value))
-                    RaisePropertyChanged(nameof(HasCanIdError));
-            }
+            private set => SetProperty(ref _canIdErrorText, value);
         }
-
-        /// <summary>错误文本非空（供错误提示 Visibility 绑定，避免字符串误绑 Bool 转换器）</summary>
-        public bool HasCanIdError => !string.IsNullOrEmpty(_canIdErrorText);
 
         private string _canIdValidationText = string.Empty;
         private bool _isCanIdValidationPassed;
@@ -474,8 +467,8 @@ namespace ToolKitHMI.ViewModels
                         $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}, " +
                         $"帧修正={cfg.FrameIdOverrides.Count} 处");
 
-                // 校验通过且应用成功 → 按新配置自动重新生成一次代码（ExecuteGenerate 内部幂等守卫：!HasEnums || IsBusy 直接返回）
-                ExecuteGenerate();
+                // 校验通过且应用成功 → 按新配置立即重新生成一次代码（统一请求入口，即时路径）
+                RequestRegeneration(debounce: false);
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -708,8 +701,8 @@ namespace ToolKitHMI.ViewModels
                         RefreshCanIdFrameCounts();
                         RefreshCanIdPreview();
                         // 总线口径变化 → 自动按新模式重新生成代码（生成按钮已移除）；
-                        // 否则 GeneratedCode 滞留空值导致保存按钮永久禁用（HasEnums 守卫由 ExecuteGenerate 内部处理）
-                        ExecuteGenerate();
+                        // 否则 GeneratedCode 滞留空值导致保存按钮永久禁用（守卫由 RequestRegeneration 前置）
+                        RequestRegeneration(debounce: false);
                     }
                     catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
                     {
@@ -806,10 +799,9 @@ namespace ToolKitHMI.ViewModels
             if (e.PropertyName == nameof(EnumMemberModel.IsSelected))
             {
                 RefreshCategoryCounts();
-                // 勾选变化 → 防抖后自动重新生成（文件输入自动链路后无手动「生成代码」按钮）；
+                // 勾选变化 → 统一请求入口防抖后自动重新生成（文件输入自动链路后无手动「生成代码」按钮）；
                 // 停止-重启模式：连续勾选仅最后一次触发
-                _regenDebounce.Stop();
-                _regenDebounce.Start();
+                RequestRegeneration();
             }
         }
 
@@ -823,9 +815,6 @@ namespace ToolKitHMI.ViewModels
         public DelegateCommand ClearFilesCommand { get; }
 
         // ------------------------------------------------------------------ 公共方法（供 View code-behind 调用）
-
-        /// <summary>加载单个 .h 文件（向后兼容，浏览器单选场景）</summary>
-        public void LoadFile(string filePath) => LoadFiles(new[] { filePath });
 
         /// <summary>
         /// 加载 .h/.c 文件（拖拽/浏览场景）。
@@ -1098,7 +1087,8 @@ namespace ToolKitHMI.ViewModels
                 // 规则 11.3：解析期间导航离开/销毁则不继续生成；
                 // 解析失败/取消/未找到枚举时 HasEnums=false，状态文案已由解析内部写
                 if (!_activationScope.IsActive || !HasEnums) return;
-                ExecuteGenerate();
+                // 解析完成 → 首次生成（即时路径，统一请求入口）
+                RequestRegeneration(debounce: false);
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -1116,6 +1106,28 @@ namespace ToolKitHMI.ViewModels
             // 幂等守卫：无解析结果、异步解析/生成进行中、页面已离开/销毁均不生成（规则 11.3）
             if (!HasEnums || IsBusy || !_activationScope.IsActive) return;
             ExecuteGenerate();
+        }
+
+        /// <summary>
+        /// 重新生成统一请求入口（Mediator 收敛）：所有输入源变更——文件加载/勾选变化/总线切换/配置应用——
+        /// 统一走此入口 → 防抖合并 → 单一 <see cref="ExecuteGenerate"/>。
+        /// 幂等守卫集中前置：无解析结果、异步忙、页面失效均不调度。
+        /// </summary>
+        /// <param name="debounce">true=经 300ms 防抖合并高频连续变更（如连续勾选）；false=立即生成（解析后首次/CanFd 切换/仅本次生效等需即时反馈路径）</param>
+        private void RequestRegeneration(bool debounce = true)
+        {
+            if (!HasEnums || IsBusy || !_activationScope.IsActive) return;
+            if (debounce)
+            {
+                // 停止-重启：高频连续变更仅最后一次触发
+                _regenDebounce.Stop();
+                _regenDebounce.Start();
+            }
+            else
+            {
+                _regenDebounce.Stop();
+                ExecuteGenerate();
+            }
         }
 
         private void ExecuteGenerate()

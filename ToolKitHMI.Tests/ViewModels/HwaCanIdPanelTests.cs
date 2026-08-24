@@ -119,7 +119,6 @@ namespace ToolKitHMI.Tests.ViewModels
 
             vm.IsCanIdPanelVisible.Should().BeFalse();
             vm.CanIdErrorText.Should().BeEmpty();
-            vm.HasCanIdError.Should().BeFalse();
             vm.CanIdValidationText.Should().BeEmpty("构造后尚未校验");
             vm.HasCanIdValidationResult.Should().BeFalse();
             vm.IsCanIdValidationPassed.Should().BeFalse();
@@ -186,7 +185,7 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.CurrentCanIdConfig.InputMonitorBaseId.Should().Be(0x5FF, "未修改的基址保持默认");
             vm.CurrentCanIdConfig.OutputMonitorBaseId.Should().Be(0x6FF);
             vm.CurrentCanIdConfig.AdcMonitorBaseId.Should().Be(0x7FF);
-            vm.HasCanIdError.Should().BeFalse();
+            vm.CanIdErrorText.Should().BeEmpty();
             vm.CurrentCanIdConfig.GetRxCalloutPduId(0).Should().Be(0x600, "接收回调按配置基址计算");
             vm.CanIdPreviewRows.Single(r => r.FunctionName == HwaCanIdConfig.RxCalloutFuncName)
                 .FrameCells[0].Text.Should().Be("0x600", "预览单元格同步配置级基址");
@@ -296,7 +295,7 @@ namespace ToolKitHMI.Tests.ViewModels
             vm.ApplyCanIdOnlyCommand.Execute();
 
             // Assert：生效配置按修正值返回帧 ID，其余帧保持计算值
-            vm.HasCanIdError.Should().BeFalse();
+            vm.CanIdErrorText.Should().BeEmpty();
             vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 2).Should().Be(0x5FA, "修正帧按手动值");
             vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 0).Should().Be(0x5FF, "未修正帧保持计算值");
             vm.CurrentCanIdConfig.GetMonitorCanId("InputMonitor", 1).Should().Be(0x5FE);
@@ -314,15 +313,14 @@ namespace ToolKitHMI.Tests.ViewModels
             cell.Text = "GG";
 
             // Assert 1：错误置位 + Apply 禁用（CanIdErrorText 观察）
-            vm.HasCanIdError.Should().BeTrue();
-            vm.CanIdErrorText.Should().Contain("InputMonitor 帧02");
+            vm.CanIdErrorText.Should().NotBeEmpty().And.Contain("InputMonitor 帧02");
             vm.ApplyCanIdOnlyCommand.CanExecute().Should().BeFalse("单元格非法时 Apply 禁用");
 
             // Act 2：改回合法值
             cell.Text = "0x5FA";
 
             // Assert 2：错误清除 + Apply 恢复
-            vm.HasCanIdError.Should().BeFalse();
+            vm.CanIdErrorText.Should().BeEmpty();
             vm.ApplyCanIdOnlyCommand.CanExecute().Should().BeTrue();
             cell.IsManual.Should().BeTrue("0x5FA ≠ 计算值 0x5FD → 手动修正态");
         }
@@ -423,7 +421,7 @@ namespace ToolKitHMI.Tests.ViewModels
             rxRow.FrameCells[1].Text = "0x6AB";   // 接收回调帧 1 手动修正
             vm.ApplyCanIdOnlyCommand.Execute();
 
-            vm.HasCanIdError.Should().BeFalse();
+            vm.CanIdErrorText.Should().BeEmpty();
             vm.CurrentCanIdConfig.GetRxCalloutPduId(1).Should().Be(0x6AB, "接收回调修正帧按手动值");
             vm.CurrentCanIdConfig.GetRxCalloutPduId(0).Should().Be(0x5F0, "未修正帧保持基址计算值");
         }

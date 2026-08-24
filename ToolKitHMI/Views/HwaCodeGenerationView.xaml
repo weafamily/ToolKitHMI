@@ -22,13 +22,10 @@
             <Setter Property="Padding" Value="0" />
         </Style>
 
-        <!-- 保存按钮样式 — Green 系 Outlined 主操作（描边风格）：
-             透明底 + Green 700 描边/文字 + 悬停 Green 50 浅底 + 按下 Green 100，
-             与同工具栏的 BlueGrey 描边清空按钮同属 Outlined 家族，绿色标主操作 -->
-        <Style x:Key="SuccessButton" TargetType="Button">
+        <!-- 工具栏 Outlined 描边按钮基样式：透明底 + 1px 描边 + 圆角，
+             悬停/按下底色由派生样式经 Style.Triggers 覆写 Background（模板无硬编码悬停色，避免压制派生值） -->
+        <Style x:Key="OutlinedButtonBase" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#388E3C" />
-            <Setter Property="BorderBrush" Value="#388E3C" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -49,12 +46,6 @@
                                               VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="MainBorder" Property="Background" Value="#E8F5E9" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="MainBorder" Property="Background" Value="#C8E6C9" />
-                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.5" />
                             </Trigger>
@@ -64,52 +55,37 @@
             </Setter>
         </Style>
 
-        <!-- 清空按钮样式 — BlueGrey 中性描边（Outlined 次操作）：
-             透明底 + BlueGrey 600 描边/文字 + 悬停 BlueGrey 50 浅底 + 按下 BlueGrey 100，
-             与保存按钮（Green Outlined 主操作）同属 Outlined 家族——
-             中性色层级最低不抢焦点，与绿色主操作色彩协调 -->
-        <Style x:Key="ClearButton" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#546E7A" />
-            <Setter Property="BorderBrush" Value="#546E7A" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Width" Value="112" />
-            <Setter Property="Height" Value="32" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="MainBorder"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="4" />
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="MainBorder" Property="Background" Value="#ECEFF1" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="MainBorder" Property="Background" Value="#CFD8DC" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+        <!-- 保存 .c 源文件（Green Outlined 主操作）：绿描边/文字 + 悬停 Green 50 + 按下 Green 100 -->
+        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource OutlinedButtonBase}">
+            <Setter Property="Foreground" Value="#388E3C" />
+            <Setter Property="BorderBrush" Value="#388E3C" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E8F5E9" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#C8E6C9" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 清空 .h 头文件（紫色系 Outlined 次操作）：Deep Purple 400 描边/文字 + 悬停 Deep Purple 50 + 按下 Deep Purple 100；
+             紫与绿互补（色轮相对），与保存主操作视觉协调醒目 -->
+        <Style x:Key="ClearButton" TargetType="Button" BasedOn="{StaticResource OutlinedButtonBase}">
+            <Setter Property="Foreground" Value="#7E57C2" />
+            <Setter Property="BorderBrush" Value="#7E57C2" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#EDE7F6" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#D1C4E9" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <!-- ========== CAN ID 右侧面板专属样式 ========== -->
         <SolidColorBrush x:Key="CanIdPanelBg" Color="#FEFEFF" />
-        <SolidColorBrush x:Key="CanIdSectionBg" Color="#EBEDF3" />
         <SolidColorBrush x:Key="CanIdBorder" Color="#DDE0E8" />
         <SolidColorBrush x:Key="CanIdAccent" Color="#1976D2" />
         <SolidColorBrush x:Key="CanIdTextPrimary" Color="#333333" />
@@ -119,14 +95,6 @@
         <!-- 校验反馈色：单元格非法文本红（Error）/ 帧ID校验通过绿（Success） -->
         <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
         <SolidColorBrush x:Key="CanIdSuccess" Color="#2E7D32" />
-
-        <Style x:Key="CanIdPanelHeaderStyle" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource CanIdSectionBg}" />
-            <Setter Property="BorderBrush" Value="{StaticResource CanIdBorder}" />
-            <Setter Property="BorderThickness" Value="0,0,0,1" />
-            <Setter Property="Height" Value="36" />
-            <Setter Property="Padding" Value="12,0" />
-        </Style>
 
         <Style x:Key="CanIdLabelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11" />
@@ -184,11 +152,14 @@
             </Style.Triggers>
         </Style>
 
+        <!-- 面板小按钮基样式（Outlined 描边）：透明底 + 1px 描边 + 圆角，
+             悬停/按下底色由派生样式经 Style.Triggers 覆写 Background（模板无硬编码悬停色）——
+             与工具栏保存/清空按钮同款描边视觉语言 -->
         <Style x:Key="CanIdSmallButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#EBEDF3" />
+            <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource CanIdTextPrimary}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="#B0BEC5" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Padding" Value="12,6" />
             <Setter Property="Cursor" Value="Hand" />
@@ -205,9 +176,6 @@
                                               VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="#DFE3EB" />
-                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.5" />
                             </Trigger>
@@ -217,25 +185,31 @@
             </Setter>
         </Style>
 
-        <!-- 帧ID校验（Teal 系诊断操作）：校验帧映射手动修正区域全部帧 ID 的格式/范围与重复分配 -->
+        <!-- 帧ID校验（Teal Outlined 描边，参考保存/清空按钮效果）：透明底 + Teal 700 描边/文字 + 悬停 Teal 50 + 按下 Teal 100 -->
         <Style x:Key="CanIdValidateButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Background" Value="#E0F2F1" />
             <Setter Property="Foreground" Value="#00796B" />
+            <Setter Property="BorderBrush" Value="#00796B" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E0F2F1" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
                     <Setter Property="Background" Value="#B2DFDB" />
                 </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- 仅本次生效（蓝色系） -->
+        <!-- 仅本次生效（Blue Outlined 描边主操作）：透明底 + Blue 700 描边/文字（页面主题色，与帧ID校验 Teal 区分主次）+ 悬停 Blue 50 + 按下 Blue 100 -->
         <Style x:Key="CanIdApplyOnlyButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Background" Value="#E3F2FD" />
             <Setter Property="Foreground" Value="#1976D2" />
-            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="BorderBrush" Value="#1976D2" />
+            <Setter Property="FontWeight" Value="Bold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E3F2FD" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
                     <Setter Property="Background" Value="#BBDEFB" />
                 </Trigger>
             </Style.Triggers>
@@ -770,7 +744,6 @@
                                 Content="帧ID校验"
                                 Command="{Binding ValidateFrameIdsCommand}"
                                 Style="{StaticResource CanIdValidateButtonStyle}"
-                                ToolTip="校验帧映射手动修正区域全部帧 ID：格式/范围（0x000 – 0x7FF）与重复分配"
                                 HorizontalAlignment="Stretch"
                                 Margin="0,0,0,0" />
                         <Button Grid.Column="1"
@@ -797,7 +770,7 @@
                                    FontWeight="SemiBold">
                             <Run Text="帧映射手动修正" />
                         </TextBlock>
-                        <TextBlock Text="默认帧 ID 按配置基址自动计算（可经外部 JSON 配置）；直接编辑帧 ID（蓝色 = 手动修正，红色 = 非法输入），点击「帧ID校验」检查全部帧 ID，「仅本次生效」后按修正值生成代码"
+                        <TextBlock Text="默认帧ID分配按JSON配置基址自动计算；直接编辑帧 ID（蓝色 = 手动修正，红色 = 非法输入），点击「帧ID校验」检查全部帧 ID，「仅本次生效」后按修正值生成代码"
                                    FontSize="10"
                                    Foreground="{StaticResource CanIdTextMuted}"
                                    Margin="0,0,0,6"
@@ -839,8 +812,7 @@
                                                                        FontSize="11"
                                                                        VerticalAlignment="Center" />
                                                             <TextBox Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                                     Style="{StaticResource CanIdFrameCellBoxStyle}"
-                                                                     ToolTip="手动修正该帧 CAN ID（0x000 – 0x7FF）">
+                                                                     Style="{StaticResource CanIdFrameCellBoxStyle}">
                                                                 <!-- 帧ID验证行为：非法文本（不可解析/超范围 0x000–0x7FF）标红底线与文字 + 错误提示；
                                                                      合法时清除本地值，交还聚焦蓝/手动蓝触发器 -->
                                                                 <b:Interaction.Behaviors>
