@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -39,6 +40,11 @@ namespace ToolKitHMI.ViewModels
         private readonly IUdsProtocolStack _udsStack;
         private readonly UdsErrorPresenterRegistry _errorPresenterRegistry;
         private readonly UdsLogDetailComposer _detailComposer;
+
+        /// <summary>销毁标志（0=存活, 1=已销毁），Destroy 经 Interlocked 置位。
+        /// 连接联动（OnCanConnectionChangedAsync → TryOpenUdsStackAsync）为 fire-and-forget，
+        /// 续体跨越 await 后据此守卫，防止销毁后写 VM 状态 / 泄漏已打开的传输层（AGENTS 11.3）。</summary>
+        private int _destroyed;
 
         [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -107,9 +113,9 @@ namespace ToolKitHMI.ViewModels
             // 默认选中 0x27 安全访问
             SelectedService = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
 
-            // 初始化 CAN 状态（必须在命令初始化之后，避免 RaiseCanExecuteChanged 空引用）
-            RefreshCanStatus();
-
+            // 注：CAN 状态刷新（RefreshCanStatus）不放在构造函数——构造期 UI 绑定未就绪，
+            // 且 IsCanConnected setter 触发的协议栈联动为 fire-and-forget，续体无守卫；
+            // 已移至 OnNavigatedTo（每次导航进入时刷新，命令此时已初始化完毕）
             // 未加载配置前也填充默认模板中的命令序列选项
             PopulateCmdCommandOptions();
 
@@ -273,6 +279,7 @@ namespace ToolKitHMI.ViewModels
         private async Task OnCanConnectionChangedAsync(bool connected)
         {
             if (_udsStack == null) return;
+            if (Volatile.Read(ref _destroyed) != 0) return; // 销毁守卫：VM 已销毁，不再触碰协议栈/VM 状态
 
             try
             {
@@ -349,6 +356,16 @@ namespace ToolKitHMI.ViewModels
             IsUdsStackOpen = opened;
             if (opened)
             {
+                // 销毁竞态守卫：OpenAsync 在途期间 VM 被销毁（Destroy 快照 IsOpen=false 漏关）→
+                // 回滚关闭刚打开的传输层，避免泄漏；后续 S3/日志等状态不再写入
+                if (Volatile.Read(ref _destroyed) != 0)
+                {
+                    try { await _udsStack.CloseAsync(); }
+                    catch (Exception ex) { LogError(ex, "[UDS] 销毁竞态回滚关闭协议栈失败"); }
+                    IsUdsStackOpen = false;
+                    return false;
+                }
+
                 // U-10 修复：OpenAsync 成功后应用配置的 S3 超时时间（默认 5s，可由配置覆盖）
                 try
                 {
@@ -2310,6 +2327,11 @@ namespace ToolKitHMI.ViewModels
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
             LogInfo($"[{nameof(UdsToolViewModel)}] 页面激活");
+
+            // 每次导航进入刷新 CAN 状态（快照 → 展示属性 → IsCanConnected setter 联动协议栈打开）：
+            // - 首次进入：此处是协议栈自动打开的触发点（原在构造函数，构造期 UI 未就绪且续体无守卫）
+            // - 再次进入：兜底纠正离开期间可能漏通知的陈旧状态（观察者回调之外的第二道防线）
+            RefreshCanStatus();
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -2332,6 +2354,10 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
+            // 先置销毁标志：在途 fire-and-forget 连动续体（OnCanConnectionChangedAsync /
+            // TryOpenUdsStackAsync）跨越 await 后据此中止或回滚，防止销毁后打开/写状态
+            Interlocked.Exchange(ref _destroyed, 1);
+
             LogWarn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
 
             // P1-2：销毁即取消在途请求（页面级令牌作废；VM 销毁无需重建）

@@ -428,7 +428,7 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal"
                             VerticalAlignment="Center" Margin="4,0,0,0">
                     <TextBlock VerticalAlignment="Center">
-                        <Run Text="本地会话: " Foreground="{StaticResource UdsTextSecondary}" />
+                        <Run Text="会话镜像: " Foreground="{StaticResource UdsTextSecondary}" />
                         <Run Text="{Binding SessionInfo.CurrentSessionDisplay, Mode=OneWay, FallbackValue='未激活'}"
                              Foreground="{StaticResource UdsSession}" FontWeight="SemiBold" />
                     </TextBlock>

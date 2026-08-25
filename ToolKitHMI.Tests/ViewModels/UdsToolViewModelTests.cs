@@ -358,9 +358,9 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task Constructor_WhenCanManagerUnavailable_DoesNotThrow_AndShowsDisconnected()
+    public async Task OnNavigatedTo_WhenCanManagerUnavailable_DoesNotThrow_AndShowsDisconnected()
     {
-        // P0-1 回归：CAN 驱动初始化失败（服务为 null）时，构造期 RefreshCanStatus
+        // P0-1 回归：CAN 驱动初始化失败（服务为 null）时，RefreshCanStatus（现由 OnNavigatedTo 触发）
         // 经 GetConnectionSnapshot 快照降级，不再抛 InvalidOperationException。
         UdsToolViewModel? vm = null;
         await DispatcherHelper.InvokeAsync(() =>
@@ -383,10 +383,14 @@ public class UdsToolViewModelTests
             _configServiceMock.Setup(c => c.GetCmdPresets())
                 .Returns(new List<string>());
 
-            // 构造不抛异常（P0-1 核心断言）
             vm = new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
         });
+
+        // OnNavigatedTo 触发 RefreshCanStatus 不抛异常（P0-1 核心断言）
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+        await DispatcherHelper.InvokeAsync(() => vm!.OnNavigatedTo(ctx));
 
         vm.Should().NotBeNull();
         vm!.IsCanConnected.Should().BeFalse();
@@ -782,6 +786,38 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
+    public async Task OnNavigatedTo_BusConnectedSnapshot_RefreshesStatusAndOpensStack()
+    {
+        // 回归：RefreshCanStatus 已从构造函数移至 OnNavigatedTo——
+        // 总线先连接、再首次导航进入 UDS 页时，协议栈自动打开的触发点必须是 OnNavigatedTo
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+
+        vm.IsCanConnected.Should().BeTrue("进入页面读取到已连接快照");
+        vm.ConnectedChannelName.Should().Be("CH0");
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "进入页面应经 IsCanConnected setter 联动自动打开协议栈");
+        _udsStackMock.Verify(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+            It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Constructor_BusConnectedSnapshot_DoesNotOpenStackBeforeNavigation()
+    {
+        // 回归：构造函数不再触发 CAN 状态刷新/协议栈联动（AGENTS 2.4 禁止构造期硬件操作）
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+
+        vm.IsCanConnected.Should().BeFalse("构造期不读快照，保持默认未连接");
+        _udsStackMock.Verify(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+            It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task OnNavigatedFrom_DoesNotThrow()
     {
         var vm = await CreateViewModelAsync();
@@ -808,6 +844,61 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() => vm.Destroy());
 
         _canManagerMock.Verify(m => m.DetachObserver(vm), Times.Once);
+    }
+
+    /// <summary>反射调用私有 OnCanConnectionChangedAsync 并等待完成（避免 fire-and-forget 时序不确定）。</summary>
+    private static async Task InvokeOnCanConnectionChangedAsync(UdsToolViewModel vm, bool connected)
+    {
+        var method = VmType.GetMethod("OnCanConnectionChangedAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await (Task)method.Invoke(vm, new object[] { connected })!;
+    }
+
+    [Fact]
+    public async Task OnCanConnectionChanged_AfterDestroy_DoesNotOpenStack()
+    {
+        // 回归：销毁守卫——Destroy 后连接联动续体不得再触碰协议栈
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.Destroy());
+
+        await InvokeOnCanConnectionChangedAsync(vm, connected: true);
+
+        _udsStackMock.Verify(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+            It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConnectFlow_DestroyDuringStackOpen_RollsBackAndClosesStack()
+    {
+        // 回归：销毁竞态——OpenAsync 在途期间 Destroy（Destroy 快照 IsOpen=false 漏关）→
+        // 打开完成后必须回滚 CloseAsync，避免泄漏打开的传输层
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+
+        var openInvoked = false;
+        var closeInvoked = false;
+        var openTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+            .Callback(() => openInvoked = true)
+            .Returns(openTcs.Task);
+        _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => closeInvoked = true)
+            .Returns(Task.CompletedTask);
+
+        // 触发连接联动（fire-and-forget），OpenAsync 挂起在 TCS 上
+        await DispatcherHelper.InvokeAsync(() => vm.IsCanConnected = true);
+        await WaitUntilAsync(() => openInvoked, TimeSpan.FromSeconds(2), "OpenAsync 应被调用");
+
+        // OpenAsync 在途期间销毁（mock IsOpen=false → Destroy 的常规关闭路径不触发）
+        await DispatcherHelper.InvokeAsync(() => vm.Destroy());
+
+        // 打开在销毁后才完成 → 回滚关闭
+        openTcs.SetResult(true);
+        await WaitUntilAsync(() => closeInvoked, TimeSpan.FromSeconds(2),
+            "销毁竞态应回滚关闭刚打开的协议栈");
+        vm.IsUdsStackOpen.Should().BeFalse("回滚后栈状态镜像必须复位为关闭");
     }
 
     [Fact]
