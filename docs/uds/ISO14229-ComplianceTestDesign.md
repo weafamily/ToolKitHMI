@@ -2,7 +2,7 @@
 
 > 版本 1.0 · 2026-08-19 · 状态：待评审
 > 目标：为 ToolKitHMI 的 UDS 请求指令（UdsToolView 手动/批量/命令序列入口 → UdsProtocolStack 六阶段管线 → ISO-TP 传输）设计满足 ISO 14229-1 规范的测试用例，并给出自动化落地与报告方案。
-> 前置交付物：`docs/views/UdsToolView-View.md`（VM 层 AC-01~68 已全覆盖）、`ToolKitHMI.UdsTestRunner`（TRX→Excel 报告引擎，可复用）。
+> 前置交付物：`docs/views/UdsToolView-View.md`（VM 层 AC-01~68 已全覆盖）。
 
 ---
 
@@ -280,20 +280,7 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 ### 7.2 命名与追溯
 
 - 方法名：`ISO14229_<域>_<编号>_<简述>`，`[Fact(DisplayName = "...")]` + `[Trait("IsoClause", "Table A.1 0x22")]`；
-- 报告映射 `docs/uds/iso14229-clause-map.json`：`{"ISO14229-ENC-0x22-P01": ["..."]}`（编号 → 用例名子串），与 UdsTestRunner 现有 ac-map 机制同构。
-
-### 7.3 运行器扩展（✅ 阶段 3 已实现，2026-08-20）
-
-| 改动 | 说明 |
-|---|---|
-| `--mode ac\|iso` | 模式开关：ac（默认，AC 验收点）/ iso（ISO 14229 条款） |
-| `--title <名称>` | 报告标题/文件名前缀（默认 UdsToolView / UdsIso14229） |
-| 条款覆盖 sheet | iso 模式覆盖工作表「条款覆盖」：编号/标题/关联用例/结果，标题从本设计文档 §5 表格解析（支持 `X-01/02` 合并行展开） |
-| `--map <json>` | 已复用（`--ac-map` 参数），iso 模式默认 `iso14229-clause-map.json` |
-| `--sheet <名称>` | 覆盖工作表名覆盖（默认 AC覆盖 / 条款覆盖） |
-| 报告路径 | `TestReports/UdsIso14229_<时间戳>.xlsx`（一命令：`dotnet run --project ToolKitHMI.UdsTestRunner -- --mode iso`） |
-
-条款编号匹配策略：用例名两侧统一将 `-` 规范化为 `_` 后做包含匹配——同时兼容 Theory 参数名中的连字符编号（`id: "ISO14229-ENC-0x22-P01"`）与 Fact 方法名的下划线编号（`ISO14229_TP_SF_01_…`）；既有测试经映射子串关联（如 0x78 预算 → `Nrc78_ExceedsRetryBudget`）。
+- 报告映射 `docs/uds/iso14229-clause-map.json`：`{"ISO14229-ENC-0x22-P01": ["..."]}`（编号 → 用例名子串）。
 
 ### 7.4 验收标准（每阶段）
 
@@ -301,7 +288,6 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 |---|---|
 | 1 协议栈合规 | ENC/NRC/TIM 全部用例绿；全量回归（752+）无破坏；零真实 sleep 断言 |
 | 2 传输层 | TP 用例绿；STmin/BS/FC 状态覆盖表 100% |
-| 3 运行器 | 一命令生成合规 Excel；条款覆盖 sheet 无「未覆盖」行（除显式豁免） |
 | 4 HIL（可选） | 向量表在虚拟通道回放通过；报告含真实硬件列 |
 
 ## 8. 实施步骤（每步评审后进入下一步）
@@ -372,16 +358,3 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 | D6 | ParseStMin 100μs 档（0xF1-0xF9）向上取整为 1ms（0xF5→1 而非 0.5） | IsoTpStateMachine.cs:442-443 | 设计已修正；可接受（int 毫秒精度） |
 | D7 | 客户端无安全拦截：密钥被拒后仅 LockSecurity，受保护服务依赖 ECU NRC 拒绝 | UdsRequestPipeline.cs:144-159 | 设计已修正；是否增加客户端拦截属独立决策 |
 | D8 | 0x27 偶数等级仅校验"必须携带密钥"，不校验"偶数等级禁止" | SecurityAccessHandler.cs:52-57 | 与阶段 1 D4 类同，已互引记录 |
-
-### 阶段 3 实施记录（2026-08-20）
-
-**运行器扩展完成**（`ToolKitHMI.UdsTestRunner`，0 警告 0 错误）：
-- `--mode ac|iso`、`--title`、`--sheet` 参数；iso 模式默认过滤器 `~UdsIso14229|~UdsProtocolStackTests|~UdsSessionStateMachineTests`；
-- 覆盖计算器泛化：`IPointIdMatcher` 策略接口 + `AcPointIdMatcher`（正则）/ `Iso14229PointIdMatcher`（规范化包含匹配）两个实现，`CoverageReport` 新增用例→条款反向关联列；
-- 新增 `iso14229-clause-map.json`（65 个条款点；0x78 预算/取消、S3、0x27-SPR 例外经子串映射既有测试）；
-- 规格标题解析支持 `X-01/02` 合并编号行展开；§5.1/§5.2/§5.3 补齐全部编号行作为标题来源。
-
-**合规报告实测结果**（`TestReports/UdsIso14229_20260820_081008.xlsx`）：
-- 109 用例全通过（100%）；条款点 65 个：覆盖通过 63、未覆盖 2；
-- 未覆盖 2 项 = **生产未实现的校验**（ENC-0x19-N01 设计前提错误、ENC-0x22-N01 仅 VM 层实现），已在 §5.1 行内与 §10 D3/D4 标注，报告如实呈现缺口；
-- AC 模式回归：68/68 覆盖通过，无退化。

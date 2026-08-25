@@ -39,7 +39,6 @@ ToolKitHMI.sln
 │   ├── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
 │   └── Librarys/               硬件 interop DLL（内嵌资源）
 ├── ToolKitHMI.Tests/           单元测试（xUnit）
-├── ToolKitHMI.UdsTestRunner/   UDS（ISO 14229）合规测试独立运行器（覆盖率/报告）
 └── docs/                       架构与页面文档（views/*.md）
 ```
 
