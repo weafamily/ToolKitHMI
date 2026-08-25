@@ -136,25 +136,27 @@
             </Setter>
         </Style>
 
-        <!-- ========== 小操作按钮（基础样式：冷色系实心，悬停浮层交互） ========== -->
+        <!-- ========== 小操作按钮（基础样式：Outlined 描边，参考 HwaCodeGenerationView 帧ID校验按钮；
+             透明底 + 1px 描边 + 圆角，悬停/按下浅色填充由派生样式 Style.Triggers 覆写 Background；
+             禁用淡入淡出逻辑保留——三执行按钮互斥禁用需要） ========== -->
         <Style x:Key="UdsSmallButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#546E7A" />   <!-- 默认底色（Blue Grey 600），具体按钮经派生样式覆盖 -->
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="Transparent" />   <!-- 默认透明底，具体按钮经派生样式覆写悬停/按下填充 -->
+            <Setter Property="Foreground" Value="#546E7A" />       <!-- 默认文字色（Blue Grey 600），派生覆写为原配色 -->
+            <Setter Property="BorderBrush" Value="#546E7A" />      <!-- 默认描边色，派生覆写为原配色 -->
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Padding" Value="12,6" />
-            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
                             <Border x:Name="MainBorder"
-                                    Background="{TemplateBinding Background}" CornerRadius="6" />
-                            <Border x:Name="HoverOverlay"
-                                    Background="White" CornerRadius="6"
-                                    Opacity="0"
-                                    IsHitTestVisible="False" />
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="6" />
                             <Border x:Name="DisabledOverlay"
                                     Background="White" CornerRadius="6"
                                     Opacity="0"
@@ -165,30 +167,9 @@
                                               Margin="{TemplateBinding Padding}" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0.12" />
-                                <Setter TargetName="MainBorder" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect BlurRadius="8" Opacity="0.25"
-                                                          ShadowDepth="2" Direction="270"
-                                                          Color="Black" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="HoverOverlay" Property="Opacity" Value="0.20" />
-                                <Setter TargetName="MainBorder" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect BlurRadius="12" Opacity="0.30"
-                                                          ShadowDepth="3" Direction="270"
-                                                          Color="Black" />
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
                             <!-- 禁用态：Setter 兜底初始禁用视觉（加载即禁用的按钮不触发 EnterActions）；
                                  Enter/Exit Storyboard 提供 180ms 淡入淡出，弱化三执行按钮互斥禁用时的视觉突变。
-                                 悬停浮层（HoverOverlay）与阴影（MainBorder.Effect）不在禁用时强制清零：贯穿
-                                 禁用期保持，避免请求完成重新启用时悬停视觉 pop-on/pop-off 瞬跳（阴影闪动） -->
+                                 描边样式不再使用悬停浮层/阴影（透明底 + 浅色填充即可表达交互态） -->
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="DisabledOverlay" Property="Opacity" Value="0.45" />
                                 <Setter TargetName="ButtonContent" Property="Opacity" Value="0.70" />
@@ -225,32 +206,92 @@
             </Setter>
         </Style>
 
-        <!-- ========== 六操作按钮：冷色系深色阶实心（与 HwaCodeGenerationView 按钮色系统一） ==========
+        <!-- ========== 六操作按钮：Outlined 描边（参考 HwaCodeGenerationView 帧ID校验按钮），保留原配色：
              加载配置 Blue 700 / 清空日志 Deep Purple 600 / 模板导出 Teal 600 /
-             发送诊断 Indigo 600 / 批量执行 Light Blue 600 / 命令执行 Cyan 700；
-             悬停/按压/禁用效果统一由 UdsSmallButtonStyle 基模板提供 -->
+             发送诊断 Indigo 600 / 批量执行 Light Blue 600 / 命令执行 Cyan 700——
+             描边与文字用原色，悬停/按下浅色填充（50/100 色阶）由各派生样式 Style.Triggers 覆写 -->
         <Style x:Key="UdsLoadConfigButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Background" Value="#1976D2" />
+            <Setter Property="Foreground" Value="#1976D2" />
+            <Setter Property="BorderBrush" Value="#1976D2" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E3F2FD" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#BBDEFB" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsClearLogButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Background" Value="#5E35B1" />
+            <Setter Property="Foreground" Value="#5E35B1" />
+            <Setter Property="BorderBrush" Value="#5E35B1" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#EDE7F6" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#D1C4E9" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsSaveConfigButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Background" Value="#00897B" />
+            <Setter Property="Foreground" Value="#00897B" />
+            <Setter Property="BorderBrush" Value="#00897B" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E0F2F1" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#B2DFDB" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsSendDiagnosticButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Background" Value="#3949AB" />
+            <Setter Property="Foreground" Value="#3949AB" />
+            <Setter Property="BorderBrush" Value="#3949AB" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E8EAF6" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#C5CAE9" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsBatchSendButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Background" Value="#039BE5" />
+            <Setter Property="Foreground" Value="#039BE5" />
+            <Setter Property="BorderBrush" Value="#039BE5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E1F5FE" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#B3E5FC" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsCommandExecuteButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Background" Value="#0097A7" />
+            <Setter Property="Foreground" Value="#0097A7" />
+            <Setter Property="BorderBrush" Value="#0097A7" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E0F7FA" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#B2EBF2" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="UdsDataGridHeaderStyle" TargetType="DataGridColumnHeader">
@@ -586,10 +627,11 @@
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource UdsBatchSendButtonStyle}">
                                         <Style.Triggers>
-                                            <!-- 执行中变"停止"按钮：实心红（Red 600）+ 白字，与新实心冷色系视觉一致 -->
+                                            <!-- 执行中变"停止"按钮：红色系描边（Red 600 描边/文字 + Red 50 浅红底），与描边家族一致 -->
                                             <DataTrigger Binding="{Binding IsBatchSending}" Value="True">
-                                                <Setter Property="Background" Value="#E53935" />
-                                                <Setter Property="Foreground" Value="White" />
+                                                <Setter Property="Foreground" Value="#E53935" />
+                                                <Setter Property="BorderBrush" Value="#E53935" />
+                                                <Setter Property="Background" Value="#FFEBEE" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>

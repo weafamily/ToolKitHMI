@@ -192,7 +192,7 @@ namespace ToolKitHMI.ViewModels
                     // 参数设置 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "HWA测试配置工具",
+                        Title = "解析源代码导出JSON配置",
                         IconKind = MenuIconType.Image,
                         Icon = "/ToolKitHMI;component/Assets/json.png",
                         TargetView = "HwaJsonGenerationView",
@@ -201,7 +201,7 @@ namespace ToolKitHMI.ViewModels
                     // HWA测试代码生成器 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "ENUM代码生成工具",
+                        Title = "解析头文件生成测试代码",
                         IconKind = MenuIconType.Image,
                         Icon = "/ToolKitHMI;component/Assets/enum.png",
                         TargetView = "HwaCodeGenerationView",
