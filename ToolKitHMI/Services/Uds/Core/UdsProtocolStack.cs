@@ -742,8 +742,10 @@ namespace ToolKitHMI.Services.Uds.Core
             }
             catch (Exception ex)
             {
-                // 传输超时异常携带实测帧日志（含重发的请求帧）→ 显示层以实测帧渲染请求列
-                var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs;
+                // 传输超时异常携带实测帧日志（含重发的请求帧）→ 显示层以实测帧渲染请求列；
+                // 非超时异常（无携带帧）回退空帧日志
+                var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs
+                    ?? Array.Empty<IsoTpFrameLog>();
                 var result = new UdsServiceResult
                 {
                     Success = false, Sid = expectedSid,

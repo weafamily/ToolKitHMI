@@ -37,8 +37,16 @@ public class UdsToolViewModelTests
     private readonly Mock<ICanServiceManager> _canManagerMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsProtocolStack> _udsStackMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
+    private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Loose);
 
     private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
+
+    /// <summary>与历史硬编码一致的内置预设（保证既有断言如 CanIdSets.Count==2 不受影响）</summary>
+    private static readonly List<CanIdSet> DefaultCanIdPresets = new()
+    {
+        new() { Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF" },
+        new() { Name = "B70KSVDC", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF" }
+    };
 
     #region 纯函数测试(直接调用 UdsMessageFormatter,无需反射)
 
@@ -300,9 +308,12 @@ public class UdsToolViewModelTests
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())
                 .Returns(new List<string>());
+            _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
+                .Returns(DefaultCanIdPresets);
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-                _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
+                _udsStackMock.Object, _configServiceMock.Object,
+                _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
         });
 
     #region 构造函数
@@ -311,7 +322,8 @@ public class UdsToolViewModelTests
     public void Constructor_NullLog_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(null!, _canManagerMock.Object,
-            _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
+            _udsStackMock.Object, _configServiceMock.Object,
+            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("log");
     }
@@ -320,7 +332,8 @@ public class UdsToolViewModelTests
     public void Constructor_NullCanManager_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(_logMock.Object, null!,
-            _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
+            _udsStackMock.Object, _configServiceMock.Object,
+            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("canManager");
     }
@@ -329,7 +342,8 @@ public class UdsToolViewModelTests
     public void Constructor_NullUdsStack_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-            null!, _configServiceMock.Object, DefaultErrorPresenterRegistry);
+            null!, _configServiceMock.Object,
+            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("udsStack");
     }
@@ -338,9 +352,20 @@ public class UdsToolViewModelTests
     public void Constructor_NullConfigService_ThrowsArgumentNullException()
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-            _udsStackMock.Object, null!, DefaultErrorPresenterRegistry);
+            _udsStackMock.Object, null!,
+            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("configService");
+    }
+
+    [Fact]
+    public void Constructor_NullCanIdConfigProvider_ThrowsArgumentNullException()
+    {
+        var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
+            _udsStackMock.Object, _configServiceMock.Object,
+            null!, DefaultErrorPresenterRegistry);
+        act.Should().Throw<ArgumentNullException>()
+            .WithParameterName("canIdConfigProvider");
     }
 
     [Fact]
@@ -387,9 +412,12 @@ public class UdsToolViewModelTests
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())
                 .Returns(new List<string>());
+            _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
+                .Returns(DefaultCanIdPresets);
 
             vm = new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-                _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
+                _udsStackMock.Object, _configServiceMock.Object,
+                _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
         });
 
         // OnNavigatedTo 触发 RefreshCanStatus 不抛异常（P0-1 核心断言）
@@ -947,6 +975,54 @@ public class UdsToolViewModelTests
         vm.SecurityAlgorithmOptions.Should().Contain(OemType.Supplier);
         vm.SecurityAlgorithmOptions.Should().Contain(OemType.B70KSVDC);
         vm.SecurityAlgorithmOptions.Should().Contain(OemType.B70KSVIU);
+    }
+
+    [Fact]
+    public async Task SelectedCanIdSet_PresetNameMatchesOemType_LinksSecurityAlgorithm()
+    {
+        // 寻址预设 → 安全算法单向联动：预设 name 为 OemType 同名字符串时同步选中同名算法
+        var vm = await CreateViewModelAsync();
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU,
+            "构造选中 CanIdSets[0]（B70KSVIU 预设）应联动同名算法");
+
+        vm.SelectedCanIdSet = vm.CanIdSets[1]; // B70KSVDC 预设（0x7E4/0x7EC/0x7DF）
+
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVDC,
+            "切换预设应单向联动选中同名安全算法");
+        vm.RequestCanId.Should().Be("0x7E4", "CAN ID 切换行为不受联动影响");
+    }
+
+    [Fact]
+    public async Task SelectedSecurityAlgorithm_ChangedManually_DoesNotAffectCanIdSet()
+    {
+        // 单向验证：算法手动变更不反向联动寻址配置
+        var vm = await CreateViewModelAsync();
+        var presetBefore = vm.SelectedCanIdSet;
+
+        vm.SelectedSecurityAlgorithm = OemType.Avatr;
+
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.Avatr);
+        vm.SelectedCanIdSet.Should().Be(presetBefore, "算法手动变更不得反向修改寻址预设");
+        vm.RequestCanId.Should().Be("0x725", "算法手动变更不得反向修改 CAN ID");
+    }
+
+    [Fact]
+    public async Task SelectedCanIdSet_PresetNameNotOemType_KeepsCurrentAlgorithm()
+    {
+        // 非 OemType 名字（如遗留 "B70"）不触发联动，仅作人工标注
+        var vm = await CreateViewModelAsync();
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU);
+
+        vm.SelectedCanIdSet = new CanIdSet
+        {
+            Name = "B70",
+            RequestCanId = "0x733",
+            ResponseCanId = "0x77A",
+            FunctionCanId = "0x7DF"
+        };
+
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU, "非 OemType 名字不应触发算法联动");
+        vm.RequestCanId.Should().Be("0x733", "CAN ID 仍应正常切换");
     }
 
     #endregion

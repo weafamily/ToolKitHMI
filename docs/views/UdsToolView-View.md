@@ -21,12 +21,12 @@
 | UC-03 | 批量遍历 DID 预设执行 | 点击「批量执行」，执行中再次点击即停止 | `UdsToolViewModel.cs:131`（命令）→ `:2049` `BatchSendDidsAsync` |
 | UC-04 | 执行 `$Cmd` 命令序列 | 选中 `$Cmd` 下拉项后点击「命令执行」 | `UdsToolViewModel.cs:1859` `ExecuteCmdCommandAsync` |
 | UC-05 | TesterPresent（诊断在线）开关 | 协议栈成功打开自动勾选；CAN 断开自动取消；用户手动勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:412` → `UdsToolViewModel.cs:869` setter → `:1831` `HandleTesterPresentChangeAsync`；栈打开自动勾选入口 `:390`（`TryOpenUdsStackAsync`），断开自动取消 `:314` |
-| UC-06 | 加载 JSON 配置恢复 UI 状态 | 点击「加载配置」→ 文件对话框 | `UdsToolViewModel.cs:2247` `LoadConfigurationAsync` |
+| UC-06 | 加载 JSON 配置恢复 UI 状态（含 CanId 门禁） | 点击「加载配置」→ 文件对话框 | `UdsToolViewModel.cs:2247` `LoadConfigurationAsync` → `UdsConfigService.cs:107` CanId 门禁 |
 | UC-07 | 导出标准配置模板 | 点击「模板导出」→ 保存对话框 | `UdsToolViewModel.cs:2484` `ExportTemplateAsync` → `:2509` `ExportTemplateCoreAsync` |
 | UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示右栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
 | UC-09 | 写 DID 后自动回读 | 勾选「$2E BackRead」，执行 0x2E 成功 | `UdsToolViewModel.cs:1846`（0x2E 成功后延时 100ms 补发 0x22） |
 | UC-10 | 清空诊断日志 | 点击「清空日志」 | `UdsToolViewModel.cs:129` `ClearLogCommand` |
-| UC-11 | 切换寻址配置热更新协议栈地址 | 「寻址配置」下拉切换 | `UdsToolViewModel.cs:619` setter → `:709` `UpdateStackAddressesIfOpen` |
+| UC-11 | 切换寻址配置热更新协议栈地址 + 单向联动安全算法 | 「寻址配置」下拉切换 | `UdsToolViewModel.cs:619` setter（`:695` LinkedOemType 联动算法）→ `:709` `UpdateStackAddressesIfOpen` |
 
 ### 1.3 功能清单
 
@@ -34,8 +34,8 @@
 |---|---|---|---|
 | 状态展示 | 本地会话 / 安全等级 | `UdsToolView.xaml:391`/`:397` ← `SessionInfo` | 由 `SessionChanged` 事件整体替换快照 |
 | 状态展示 | CAN 驱动状态 | `xaml:403` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
-| 选择项 | 寻址配置（TX/RX/FN） | `xaml:617` ← `CanIdSets`/`SelectedCanIdSet` | 默认 2 组：`0x725/0x7A5/0x7DF`、`0x7E4/0x7EC/0x7DF`（`VM:663`） |
-| 选择项 | 安全算法 | `xaml:631` ← `SecurityAlgorithmOptions` | 4 种 OEM：Avatr/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:786`） |
+| 选择项 | 寻址配置（TX/RX/FN） | `xaml:617` ← `CanIdSets`/`SelectedCanIdSet` | 初始项来自 app.config `udsCanIdPresets` 自定义配置节（`VM:98`，经 `IUdsCanIdConfigProvider` 读取，每组 `<add name="..." requestCanId="..." responseCanId="..." functionCanId="..."/>`）；name 约定为 OemType 同名字符串，切换预设时单向联动选中同名安全算法（`VM:695`，非 OemType 名字不联动）；配置节缺失/空/全部非法时回落内置兜底默认：`B70KSVIU 0x725/0x7A5/0x7DF`、`B70KSVDC 0x7E4/0x7EC/0x7DF` |
+| 选择项 | 安全算法 | `xaml:631` ← `SecurityAlgorithmOptions` | 4 种 OEM：Avatr/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:786`；切换寻址预设时经 LinkedOemType 联动覆盖，见 UC-11） |
 | 选择项 | 诊断服务（SID） | `xaml:644` ← `ServiceDescriptors` | 内置 12 种（`VM:83-97`），默认选中第一项 0x10 诊断会话控制（`VM:117`） |
 | 选择项 | 子功能 | `xaml:658` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
 | 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
@@ -154,7 +154,8 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 | 配置模块 | `VM:2238-2527` | 加载/恢复/同步 CanIdSet/导出模板 | `_configLock`/`RestoreServiceStateFromConfig`/`SyncSelectedCanIdSet`（上限 20，`:2440`） |
 | 日志详情模块 | `VM:885-1138` | 详情键值构建、ISO-TP 帧格式化、DTC/ASCII/Payload 解析 | `RefreshLogDetailItems`、`BuildResponsePayloadAscii` |
 | 协议栈 | `Services/Uds/Core/UdsProtocolStack.cs` | 六阶段执行、会话/安全/TP、事件发布 | `_executionLock`（`:85`）、`_retryPolicy`（`:78`） |
-| 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载/保存/模板导出、预设回退 | `_templateCache`（`:23`，Lazy）、`CurrentConfig` 深拷贝（`:36`） |
+| 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载（含 CanId 门禁）/保存/模板导出、预设回退 | `_templateCache`（`:23`，Lazy）、`CurrentConfig` 深拷贝（`:36`）、门禁（`:107`） |
+| CanId 预设提供者 | `Services/Uds/AppConfigUdsCanIdConfigProvider.cs` + `UdsCanIdPresetsSection/ElementCollection/Element` | app.config `udsCanIdPresets` 配置节反序列化（非法条目跳过、空节/缺失/格式错误兜底）、三元组数值匹配 | `GetBuiltInPresets()`/`IsMatch()`；接口 `IUdsCanIdConfigProvider` |
 
 ### 3.2 关键方法流程
 
@@ -255,10 +256,13 @@ shouldRun → StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval = 3
 OpenFileDialog（初始目录 = _configService.ConfigFilePath 所在目录）；取消 → return      VM:2249-2258
 await _configLock.WaitAsync()                                                            VM:2263
 LoadConfigAsync(filePath) == false → Warn return（不进入恢复流程）                       VM:2268
+   └─ 服务层门禁：Connection 三元组（TX/RX/FN）经 IUdsCanIdConfigProvider.IsMatch
+      与 app.config 内置预设数值比较，均不匹配 → 拒绝加载（CurrentConfig/路径不变）   UdsConfigService.cs:107
 _isBatchUpdatingCanIds = true                                                            VM:2274
 ① CAN ID：逐个 IsValidCanId 校验，非法则保留当前值 + Warn                                VM:2279-2290
-   SyncSelectedCanIdSet(实际值)：匹配则选中，未匹配且 < 20 则新增并选中，达上限仅 Warn   VM:2293 / :2442
-   安全算法：Enum.TryParse<OemType>                                                      VM:2296
+   SyncSelectedCanIdSet(实际值)：匹配则选中（触发 LinkedOemType 算法联动），
+   未匹配且 < 20 则新增并选中，达上限仅 Warn                                             VM:2293 / :2442
+   安全算法：Enum.TryParse<OemType>（配置显式指定时覆盖预设联动值，配置优先）             VM:2296
    S3：SessionTimeoutSeconds > 0 ? 覆盖 : 回落 5s；FdFrame/FdBrs 缓存                    VM:2302-2308
 ②③ RestoreServiceStateFromConfig()：                                                     VM:2311 / :2338
    - 遍历 Services：更新已有 DisplayName（去重 "0x10 - " 前缀）/补全缺失 SID             VM:2343-2377
@@ -295,7 +299,8 @@ UdsToolViewModel
    │      ├── ExecuteAsync/ExecuteRawAsync/ChangeSessionAsync/RequestSecurityAccessAsync
    │      ├── Start·StopTesterPresentAsync
    │      └── 事件 DiagnosticEvent / SessionChanged / StackError → VM:174/:180/:187
-   ├── IUdsConfigService              （LoadConfigAsync / ExportTemplateAsync / GetPresetsForService / GetCmdPresets）
+   ├── IUdsConfigService              （LoadConfigAsync 含 CanId 门禁 / ExportTemplateAsync / GetPresetsForService / GetCmdPresets）
+   │      └── IUdsCanIdConfigProvider （app.config udsCanIdPresets 配置节：CanIdSets 初始数据源 + 加载门禁匹配基准）
    └── UdsErrorPresenterRegistry      （BuildErrorMessage → 详情面板「错误」项 VM:912）
                                       │
 UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFactory
@@ -578,6 +583,8 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-69 | 连接成功打开协议栈（`OpenAsync` 成功且 `IsOpen=true`）→ 断开连接 | 打开后 `IsTesterPresentRunning==true` 且 `StartTesterPresentAsync(3s)` 恰 1 次；断开后 `IsTesterPresentRunning==false` |
 | AC-70 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="CAN 通道断开: Ch=0", Kind=ChannelError})` | `DiagnosticLog` 无新增条目；文件 Error 恰 1 次（通道断开不进诊断日志） |
 | AC-71 | 栈打开，序列 `$Cmd:2201F190,测试序列`，`ExecuteRawAsync` 返回 `Success=false`（Mock 不触发 DiagnosticEvent） | 调 `ExecuteCmdCommandAsync` | `DiagnosticLog` 无 VM 合成错误行（失败由协议栈 DiagnosticEvent 呈现，不重复） |
+| AC-72 | 外部配置 Connection 三元组与 app.config `udsCanIdPresets` 配置节任一预设数值匹配 / 均不匹配（含非法 CanId） | 调 `UdsConfigService.LoadConfigAsync`（`UdsConfigServiceTests`，provider Mock 控制决策） | 匹配 → 正常加载；不匹配 → 返回 false、`CurrentConfig`/`ConfigFilePath` 保持原值（外部数据不泄露）；provider 解析/匹配细节见 `AppConfigUdsCanIdConfigProviderTests`（含真实 App.config 反序列化契约测试） |
+| AC-73 | VM 已创建（预设 name 为 OemType 同名，如 B70KSVIU/B70KSVDC） | ① 切换 `SelectedCanIdSet` 至另一预设；② 手动改 `SelectedSecurityAlgorithm`；③ 切换至非 OemType 名字预设 | ① `SelectedSecurityAlgorithm` 变为同名算法（单向联动）；② 寻址预设与 CAN ID 不受影响（反向不联动）；③ 算法保持当前值（非 OemType 名字不联动，CAN ID 正常切换） |
 
 ### 6.2 边界与异常场景
 

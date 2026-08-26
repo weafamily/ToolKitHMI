@@ -37,6 +37,7 @@ namespace ToolKitHMI.ViewModels
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
         private readonly IUdsConfigService _configService;
+        private readonly IUdsCanIdConfigProvider _canIdConfigProvider;
         private readonly IUdsProtocolStack _udsStack;
         private readonly UdsErrorPresenterRegistry _errorPresenterRegistry;
         private readonly UdsLogDetailComposer _detailComposer;
@@ -77,6 +78,7 @@ namespace ToolKitHMI.ViewModels
 
         public UdsToolViewModel(ILogService log, ICanServiceManager canManager,
             IUdsProtocolStack udsStack, IUdsConfigService configService,
+            IUdsCanIdConfigProvider canIdConfigProvider,
             UdsErrorPresenterRegistry errorPresenterRegistry,
             UdsLogDetailComposer? detailComposer = null)
         {
@@ -84,11 +86,17 @@ namespace ToolKitHMI.ViewModels
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _udsStack = udsStack ?? throw new ArgumentNullException(nameof(udsStack));
             _configService = configService ?? throw new ArgumentNullException(nameof(configService));
+            _canIdConfigProvider = canIdConfigProvider ?? throw new ArgumentNullException(nameof(canIdConfigProvider));
             _errorPresenterRegistry = errorPresenterRegistry ?? throw new ArgumentNullException(nameof(errorPresenterRegistry));
             _detailComposer = detailComposer ?? UdsLogDetailComposer.CreateDefault(_errorPresenterRegistry);
 
             // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
             _canManager.AttachObserver(this);
+
+            // 内置寻址预设来自 app.config（udsCanIdPresets 配置节，经 IUdsCanIdConfigProvider
+            // 读取；配置节缺失/非法时 provider 返回兜底默认，保证至少一组可选中）
+            foreach (var preset in _canIdConfigProvider.GetBuiltInPresets())
+                CanIdSets.Add(preset);
 
             // 默认 SID 列表（12 种 UDS 服务，0x3E 诊断在线独立控制）
             ServiceDescriptors = new ObservableCollection<UdsServiceDescriptor>
@@ -680,6 +688,13 @@ namespace ToolKitHMI.ViewModels
                     return;
                 }
 
+                // 单向联动安全算法：预设 name 为 OemType 同名字符串（app.config
+                // udsCanIdPresets 约定）时同步选中同名算法；空/非 OemType 名字不联动。
+                // 单向：算法手动变更不反向影响寻址配置。LoadConfiguration 场景下
+                // 本联动先执行，随后配置文件显式指定的 SecurityAlgorithm 覆盖（配置优先）。
+                if (value.LinkedOemType is { } oem)
+                    SelectedSecurityAlgorithm = oem;
+
                 // C5 修复：_isBatchUpdatingCanIds 在 C1 修复后仅用于 LoadConfiguration 期间
                 // 防止本 setter 走非批量分支（避免在此期间触发热更新），由 LoadConfiguration
                 // finally 统一调用 UpdateStackAddressesIfOpen。
@@ -709,11 +724,10 @@ namespace ToolKitHMI.ViewModels
             }
         }
 
-        public ObservableCollection<CanIdSet> CanIdSets { get; } = new()
-        {            
-            new CanIdSet { RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF" },
-			new CanIdSet { RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF" },
-        };
+        /// <summary>寻址配置预设集合：初始项来自 app.config（构造时经 IUdsCanIdConfigProvider 填充，
+        /// 配置节缺失/非法时为兜底默认）；运行期可由 SyncSelectedCanIdSet 动态追加（上限 MaxCanIdSetPresets）。
+        /// 预设 name 为 OemType 同名字符串时，切换预设单向联动安全算法（见 SelectedCanIdSet setter）。</summary>
+        public ObservableCollection<CanIdSet> CanIdSets { get; } = new();
 
         // ────────────────────────────────────────────────────────────
         // CAN ID 属性 setter 设计说明（C1 修复）:
@@ -2097,7 +2111,7 @@ namespace ToolKitHMI.ViewModels
                 // （避免加载失败后 finally 执行无意义的 UpdateStackAddressesIfOpen）
                 if (!await _configService.LoadConfigAsync(filePath))
                 {
-                    LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误或文件不存在）— 文件={filePath}");
+                    LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误、文件不存在或诊断 CanId 与 app.config 内置预设均不匹配）— 文件={filePath}");
                     return;
                 }
 

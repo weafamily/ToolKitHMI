@@ -40,8 +40,17 @@ public class UdsToolViewAcceptanceTests
     private readonly Mock<ICanServiceManager> _canManagerMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsProtocolStack> _udsStackMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
+    private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Strict);
 
     private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
+
+    /// <summary>内置 CanId 预设（与 app.config 兜底默认一致），供 VM 构造时填充 CanIdSets。
+    /// name 为 OemType 同名字符串（驱动安全算法单向联动）。</summary>
+    private static readonly List<CanIdSet> DefaultCanIdPresets = new()
+    {
+        new() { Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF" },
+        new() { Name = "B70KSVDC", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF" }
+    };
 
     #region 辅助方法
 
@@ -74,9 +83,12 @@ public class UdsToolViewAcceptanceTests
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())
                 .Returns(new List<string>());
+            _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
+                .Returns(DefaultCanIdPresets);
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
-                _udsStackMock.Object, _configServiceMock.Object, DefaultErrorPresenterRegistry);
+                _udsStackMock.Object, _configServiceMock.Object,
+                _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
         });
 
     /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 OpenAsync/SetS3Timeout 抛出 Strict 异常。</summary>
