@@ -646,16 +646,16 @@ public class UdsToolViewAcceptanceTests
         _udsStackMock.Verify(s => s.SetS3Timeout(TimeSpan.FromSeconds(5)), Times.Once);
     }
 
-    [Fact(DisplayName = "AC-59 配置 0x27 节点按 SubFunction→CustomDid→DataPayload 顺序恢复")]
-    public async Task AC59_Config0x27_RestoresSubFunctionDidPayloadInOrder()
+    [Fact(DisplayName = "AC-59 加载配置后默认选中第一个服务并按 SubFunction→CustomDid→DataPayload 顺序恢复")]
+    public async Task AC59_ConfigFirstService_RestoresSubFunctionDidPayloadInOrder()
     {
         var vm = await CreateViewModelAsync();
 
         var config = new UdsServiceRootConfig();
         config.Services.Add(new UdsServiceConfig
         {
-            Sid = "0x27",
-            DisplayName = "安全访问",
+            Sid = "0x10",
+            DisplayName = "诊断会话控制",
             SubFunctionId = "0x03",
             Did = "0xF190",
             DataPayload = "AA BB CC"
@@ -665,7 +665,8 @@ public class UdsToolViewAcceptanceTests
         await InvokeVoidPrivateAsync(vm, "RestoreServiceStateFromConfig");
 
         vm.SelectedService.Should().NotBeNull();
-        vm.SelectedService!.Sid.Should().Be(0x27);
+        // 加载配置后默认选中服务列表第一项（0x10），其配置节点的参数按顺序恢复
+        vm.SelectedService!.Sid.Should().Be(0x10);
         vm.SelectedSubFunction.Should().NotBeNull();
         vm.SelectedSubFunction!.Value.Should().Be((byte)0x03);
         vm.CustomDid.Should().Be("0xF190");

@@ -346,7 +346,7 @@ public class UdsToolViewModelTests
         vm.CanIdSets.Should().HaveCount(2);
         vm.SelectedCanIdSet.Should().NotBeNull();
         vm.SelectedService.Should().NotBeNull();
-        vm.SelectedService!.Sid.Should().Be(0x27);  // 默认选中 0x27 安全访问
+        vm.SelectedService!.Sid.Should().Be(0x10);  // 默认选中第一个诊断服务（0x10 诊断会话控制）
         vm.DiagnosticLog.Should().BeEmpty();
     }
 

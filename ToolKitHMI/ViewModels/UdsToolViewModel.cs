@@ -113,8 +113,8 @@ namespace ToolKitHMI.ViewModels
             // 默认选中第一个 CAN ID 配置
             SelectedCanIdSet = CanIdSets[0];
 
-            // 默认选中 0x27 安全访问
-            SelectedService = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
+            // 默认选中第一个诊断服务（0x10 诊断会话控制）
+            SelectedService = ServiceDescriptors.FirstOrDefault();
 
             // 注：CAN 状态刷新（RefreshCanStatus）不放在构造函数——构造期 UI 绑定未就绪，
             // 且 IsCanConnected setter 触发的协议栈联动为 fire-and-forget，续体无守卫；
@@ -2208,22 +2208,14 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
-            // ② 恢复目标服务：选择"配置中第一个非空服务"，再兜底 0x27 安全访问
-            byte? targetSid = null;
-            foreach (var s in _configService.CurrentConfig.Services)
-            {
-                if (s.TryParseSid(out var s2))
-                { targetSid = s2; break; }
-            }
-            targetSid ??= 0x27;
-
-            var descriptor = ServiceDescriptors.FirstOrDefault(s => s.Sid == targetSid.Value)
-                             ?? ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
+            // ② 恢复目标服务：默认选中服务列表第一项（与构造函数初始选中行为一致），
+            //    后续仍按该服务从配置恢复 SubFunction / DID / DataPayload
+            var descriptor = ServiceDescriptors.FirstOrDefault();
             if (descriptor == null)
             {
                 if (_selectedService?.NeedsDataIdentifier == true)
                     PopulateDidPresets(_selectedService.Sid);
-                LogWarn($"[UDS] 目标服务 0x{targetSid.Value:X2} 在 ServiceDescriptors 中不存在，跳过服务恢复");
+                LogWarn("[UDS] 服务列表为空，跳过服务恢复");
                 return;
             }
 

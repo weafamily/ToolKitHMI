@@ -36,7 +36,7 @@
 | 状态展示 | CAN 驱动状态 | `xaml:403` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
 | 选择项 | 寻址配置（TX/RX/FN） | `xaml:617` ← `CanIdSets`/`SelectedCanIdSet` | 默认 2 组：`0x725/0x7A5/0x7DF`、`0x7E4/0x7EC/0x7DF`（`VM:663`） |
 | 选择项 | 安全算法 | `xaml:631` ← `SecurityAlgorithmOptions` | 4 种 OEM：Avatr/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:786`） |
-| 选择项 | 诊断服务（SID） | `xaml:644` ← `ServiceDescriptors` | 内置 12 种（`VM:83-97`），默认选中 0x27（`VM:106`） |
+| 选择项 | 诊断服务（SID） | `xaml:644` ← `ServiceDescriptors` | 内置 12 种（`VM:83-97`），默认选中第一项 0x10 诊断会话控制（`VM:117`） |
 | 选择项 | 子功能 | `xaml:658` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
 | 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
 | 选择项 | `$Cmd` 命令序列 | `xaml:688` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
@@ -256,7 +256,7 @@ _isBatchUpdatingCanIds = true                                                   
    S3：SessionTimeoutSeconds > 0 ? 覆盖 : 回落 5s；FdFrame/FdBrs 缓存                    VM:2302-2308
 ②③ RestoreServiceStateFromConfig()：                                                     VM:2311 / :2338
    - 遍历 Services：更新已有 DisplayName（去重 "0x10 - " 前缀）/补全缺失 SID             VM:2343-2377
-   - 固定恢复 SelectedService = 0x27（触发 OnServiceChanged 清空 DID/Payload）           VM:2380-2391
+   - 默认恢复选中服务列表第一项（0x10，触发 OnServiceChanged 清空 DID/Payload）   VM:2211-2220
    - 严格顺序：SubFunction → CustomDid → DataPayload
      （CustomDid setter 无条件清空 DataPayload，故 DataPayload 必须最后）                 VM:2406-2430
 ④ PopulateCmdCommandOptions()（CmdPresets → 下拉）                                       VM:2314
@@ -425,7 +425,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `STminMs` / `BlockSize` | int | `10` / `0`（不限制） | 流控帧参数 |
 | `EnabledServices` | `List<string>?` | `null` | `IsServiceEnabled(sid)`：null 或空=全部启用（`UdsConfigModels.cs:101`） |
 
-**`Services`（`UdsServiceConfig`，`:111`）**：`Sid`（如 `"0x27"`）、`DisplayName`、`SubFunctionId`、`Did`、`DataPayload`。加载时遍历全部条目更新/补全 `ServiceDescriptors`（`VM:2343`），但当前选中服务**固定恢复为 0x27**（`VM:2380`），且仅从 0x27 节点恢复 SubFunction/Did/DataPayload（`VM:2393-2431`）。
+**`Services`（`UdsServiceConfig`，`:111`）**：`Sid`（如 `"0x27"`）、`DisplayName`、`SubFunctionId`、`Did`、`DataPayload`。加载时遍历全部条目更新/补全 `ServiceDescriptors`（`VM:2343`），当前选中服务**恢复为列表第一项（0x10）**（`VM:2213`），并仅从该服务对应配置节点恢复 SubFunction/Did/DataPayload（`VM:2226` 起）。
 
 **`ParameterPreset`（`:130`）**：键为 `"0x22"`/`"0x2E"`/`"0x2F"`/`"0x31"`；`0x22` 为 `UdsParameterPresetJson`（`IsDefault` + `DataIdentifier{DataIdentifier, DidDescription}`），写类服务额外含 `DefaultValue`（`UdsWriteParameterPresetJson`，`:225`）。VM 侧 `PopulateDidPresets` 解析 DID 十六进制，失败则 `DataIdentifier = 0` 并 Warn（`VM:1623-1630`），并优先选中 `IsDefault` 项（`:1635`）。
 
