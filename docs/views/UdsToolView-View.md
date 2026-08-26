@@ -37,7 +37,7 @@
 | 状态展示 | CAN 驱动状态 | `xaml:403` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
 | 选择项 | 寻址配置（TX/RX/FN） | `xaml:617` ← `CanIdSets`/`SelectedCanIdSet` | 初始项来自 app.config `udsCanIdPresets` 自定义配置节（`VM:98`，经 `IUdsCanIdConfigProvider` 读取，每组 `<add name="..." requestCanId="..." responseCanId="..." functionCanId="..." embeddedConfig="..."/>`）；name 约定为 OemType 同名字符串，切换预设时单向联动选中同名安全算法（`VM:698`，非 OemType 名字不联动）；`embeddedConfig` 关联嵌入式 JSON 资源（csproj `EmbeddedResource` 的 `LogicalName`），切换预设时联动加载对应整套配置（见 UC-12），留空表示无关联；配置节缺失/空/全部非法时返回**空集合**（真实加载，无硬编码兜底，`VM:126` 构造期空预设不赋值）：`SelectedCanIdSet` 保持 null——不执行算法联动、不加载嵌入式出厂配置，CanId 门禁同样拒绝外部配置加载（运维需修正 app.config 后重启恢复） |
 | 选择项 | 安全算法 | `xaml:631` ← `SecurityAlgorithmOptions` | 选项集合由 `Enum.GetValues<OemType>()` 直接驱动（按枚举声明顺序，新增枚举成员自动出现，需同步在 SecurityAlgorithmFactory 注册算法实现）：AVATR/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:874`；切换寻址预设时经 LinkedOemType 联动覆盖，见 UC-11） |
-| 选择项 | 诊断服务（SID） | `xaml:644` ← `ServiceDescriptors` | 内置 12 种（`VM:83-97`），默认选中第一项 0x10 诊断会话控制（`VM:117`） |
+| 选择项 | 诊断服务（SID） | `xaml:644` ← `ServiceDescriptors` | 目录来自 app.config `udsStandardServices` 自定义配置节（`VM:106-114`，经 `IUdsStandardServiceConfigProvider` 读取，每项 `<add sid="0x10" displayName="诊断会话控制"/>`，显示层统一拼接为 `0x{SID} - {名称}`）；0x3E 诊断在线为独立开关，不在目录；默认选中第一项 0x10 诊断会话控制（`VM:130`）；JSON 配置文件的 `Services` 段**不参与设置服务目录**（仅按 SID 匹配恢复子功能/DID/净荷状态，目录外条目被忽略，`DisplayName` 亦不被 JSON 覆盖）；配置节缺失/空/全部非法时返回**空集合**（真实加载，无硬编码兜底）：服务下拉无可选项、`SelectedService` 保持 null（发送命令 CanExecute 已有 null 防护，运维需修正 app.config 后重启恢复） |
 | 选择项 | 子功能 | `xaml:658` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
 | 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
 | 选择项 | `$Cmd` 命令序列 | `xaml:688` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
@@ -157,6 +157,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 | 协议栈 | `Services/Uds/Core/UdsProtocolStack.cs` | 六阶段执行、会话/安全/TP、事件发布 | `_executionLock`（`:85`）、`_retryPolicy`（`:78`） |
 | 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载（外部文件 `:91` / 嵌入式资源 `:125`，公共路径 `ApplyLoadedConfig` `:171` 含 CanId 门禁 `:183`）/保存/模板导出、预设回退、BOM 剥离（`:155`） | `_templateCache`（`:26`，Lazy）、`CurrentConfig` 深拷贝（`:39`）、`_embeddedResourceReader` 委托（`:82`，默认 `EmbeddedResourceHelper.ReadResourceAsString`，测试注入内存字典） |
 | CanId 预设提供者 | `Services/Uds/AppConfigUdsCanIdConfigProvider.cs` + `UdsCanIdPresetsSection/ElementCollection/Element` | app.config `udsCanIdPresets` 配置节反序列化（非法条目跳过、空节/缺失/格式错误返回**空集合**——真实加载无硬编码兜底）、三元组数值匹配、`embeddedConfig` 属性携带（`CanIdSet.EmbeddedConfigResource`） | `GetBuiltInPresets()`/`IsMatch()`；接口 `IUdsCanIdConfigProvider` |
+| 标准服务目录提供者 | `Services/Uds/AppConfigUdsStandardServiceConfigProvider.cs` + `UdsStandardServicesSection/ElementCollection/Element` | app.config `udsStandardServices` 配置节反序列化（非法条目跳过、空节/缺失/格式错误返回**空集合**——真实加载无硬编码兜底）、`DisplayName` 统一拼接 `0x{SID} - {原始名}`、结果缓存；VM `ServiceDescriptors` 与 `UdsConfigService` 导出模板 Services 段共用此目录（单一数据源，JSON 配置不参与设置目录） | `GetStandardServices()`；接口 `IUdsStandardServiceConfigProvider` |
 
 ### 3.2 关键方法流程
 
@@ -323,6 +324,8 @@ UdsToolViewModel
    ├── IUdsConfigService              （LoadConfigAsync 外部文件加载含 CanId 门禁 / LoadEmbeddedConfigAsync 嵌入式资源加载含门禁
    │                                   / ExportTemplateAsync / GetPresetsForService / GetCmdPresets）
    │      ├── IUdsCanIdConfigProvider （app.config udsCanIdPresets 配置节：CanIdSets 初始数据源 + 加载门禁匹配基准 + embeddedConfig 关联）
+   │      ├── IUdsStandardServiceConfigProvider （app.config udsStandardServices 配置节：ServiceDescriptors 唯一数据源
+   │      │                                     + 导出模板 Services 段生成；JSON Services 段仅恢复 UI 状态，不设置目录）
    │      └── EmbeddedResourceHelper  （嵌入式 JSON 资源读取，经 Func<string,string?> 委托注入——测试可替换）
    └── UdsErrorPresenterRegistry      （BuildErrorMessage → 详情面板「错误」项 VM:912）
                                       │
@@ -365,7 +368,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `CustomDidInput` / `CustomDid` / `DidDisplayText` / `IsDidDropDownOpen` | `string` / `string` / `string{get;}` / `bool` | `VM:527`/`:534`/`:572`/`:585` |
 | `SelectedCmdCommand` / `CmdCommandOptions` | `UdsCmdPreset?` / `ObservableCollection<UdsCmdPreset>` | `VM:510`/`:507` |
 | `SelectedCanIdSet` / `CanIdSets` | `CanIdSet?` / `ObservableCollection<CanIdSet>` | `null` 不改 CAN ID，仅 Warn（`VM:628`） |
-| `RequestCanId` / `ResponseCanId` / `FunctionCanId` | `string` ×3 | 默认 `0x7E4`/`0x7EC`/`0x7DF`（`VM:683`/`:690`/`:697`） |
+| `RequestCanId` / `ResponseCanId` / `FunctionCanId` | `string` ×3 | 初始空/空/`0x7DF`（`VM:765`/`:772`/`:779`；TX/RX 无硬编码兜底——构造期由首个预设覆盖，空预设时为空字符串待手填；0x7DF 为 ISO 14229 标准功能寻址广播地址） |
 | `DataPayload` / `UdsRequestPrefix` | `string` / `string{get; private set;}` | 前缀只读（`VM:741`/`:755`） |
 | `CaretIndex` / `CaretBytePosition` | `int` / `string{get;}` | 字节位 = 光标前空格数（`VM:762`/`:772`） |
 | `SelectedSecurityAlgorithm` / `SecurityAlgorithmOptions` | `OemType` / `IReadOnlyList<OemType>`（`Enum.GetValues` 驱动） | `VM:868`/`:874` |
@@ -461,7 +464,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `STminMs` / `BlockSize` | int | `10` / `0`（不限制） | 流控帧参数 |
 | `EnabledServices` | `List<string>?` | `null` | `IsServiceEnabled(sid)`：null 或空=全部启用（`UdsConfigModels.cs:101`） |
 
-**`Services`（`UdsServiceConfig`，`:111`）**：`Sid`（如 `"0x27"`）、`DisplayName`、`SubFunctionId`、`Did`、`DataPayload`。加载时遍历全部条目更新/补全 `ServiceDescriptors`（`VM:2343`），当前选中服务**恢复为列表第一项（0x10）**（`VM:2213`），并仅从该服务对应配置节点恢复 SubFunction/Did/DataPayload（`VM:2226` 起）。
+**`Services`（`UdsServiceConfig`，`:111`）**：`Sid`（如 `"0x27"`）、`DisplayName`、`SubFunctionId`、`Did`、`DataPayload`。**不参与设置服务目录**（目录固定来自 app.config `udsStandardServices` 配置节）：加载时当前选中服务**恢复为列表第一项（0x10）**（`VM:2258`），并仅从该服务对应配置节点恢复 SubFunction/Did/DataPayload（`VM:2273` 起，目录外服务条目被忽略、`DisplayName` 不覆盖目录显示名）。导出模板的 `Services` 段同样由标准服务目录 provider 生成（单一数据源，`UdsConfigService.cs:283`）。
 
 **`ParameterPreset`（`:130`）**：键为 `"0x22"`/`"0x2E"`/`"0x2F"`/`"0x31"`；`0x22` 为 `UdsParameterPresetJson`（`IsDefault` + `DataIdentifier{DataIdentifier, DidDescription}`），写类服务额外含 `DefaultValue`（`UdsWriteParameterPresetJson`，`:225`）。VM 侧 `PopulateDidPresets` 解析 DID 十六进制，失败则 `DataIdentifier = 0` 并 Warn（`VM:1623-1630`），并优先选中 `IsDefault` 项（`:1635`）。
 

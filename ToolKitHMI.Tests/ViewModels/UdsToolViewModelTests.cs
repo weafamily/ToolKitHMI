@@ -38,8 +38,26 @@ public class UdsToolViewModelTests
     private readonly Mock<IUdsProtocolStack> _udsStackMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Loose);
+    private readonly Mock<IUdsStandardServiceConfigProvider> _standardServiceConfigProviderMock = new(MockBehavior.Loose);
 
     private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
+
+    /// <summary>与 app.config udsStandardServices 一致的标准服务目录（保证既有断言如 ServiceDescriptors.Count==12 不受影响）</summary>
+    private static readonly List<UdsServiceDescriptor> DefaultStandardServices = new()
+    {
+        new() { Sid = 0x10, DisplayName = "0x10 - 诊断会话控制" },
+        new() { Sid = 0x27, DisplayName = "0x27 - 安全访问" },
+        new() { Sid = 0x22, DisplayName = "0x22 - 按标识符读取" },
+        new() { Sid = 0x2E, DisplayName = "0x2E - 按标识符写入" },
+        new() { Sid = 0x2F, DisplayName = "0x2F - 输入输出控制" },
+        new() { Sid = 0x31, DisplayName = "0x31 - 路由控制" },
+        new() { Sid = 0x11, DisplayName = "0x11 - ECU 复位" },
+        new() { Sid = 0x14, DisplayName = "0x14 - 清除诊断信息" },
+        new() { Sid = 0x19, DisplayName = "0x19 - 读取 DTC 信息" },
+        new() { Sid = 0x28, DisplayName = "0x28 - 通信控制" },
+        new() { Sid = 0x85, DisplayName = "0x85 - DTC 设置控制" },
+        new() { Sid = 0x23, DisplayName = "0x23 - 按地址读内存" }
+    };
 
     /// <summary>与历史硬编码一致的内置预设（保证既有断言如 CanIdSets.Count==2 不受影响）</summary>
     private static readonly List<CanIdSet> DefaultCanIdPresets = new()
@@ -327,10 +345,13 @@ public class UdsToolViewModelTests
                 .ReturnsAsync(false);
             _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
                 .Returns(_providerPresets);
+            _standardServiceConfigProviderMock.Setup(p => p.GetStandardServices())
+                .Returns(DefaultStandardServices);
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+                DefaultErrorPresenterRegistry);
         });
 
     #region 构造函数
@@ -340,7 +361,8 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(null!, _canManagerMock.Object,
             _udsStackMock.Object, _configServiceMock.Object,
-            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+            DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("log");
     }
@@ -350,7 +372,8 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, null!,
             _udsStackMock.Object, _configServiceMock.Object,
-            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+            DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("canManager");
     }
@@ -360,7 +383,8 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
             null!, _configServiceMock.Object,
-            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+            DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("udsStack");
     }
@@ -370,7 +394,8 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
             _udsStackMock.Object, null!,
-            _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+            DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("configService");
     }
@@ -380,9 +405,21 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
             _udsStackMock.Object, _configServiceMock.Object,
-            null!, DefaultErrorPresenterRegistry);
+            null!, _standardServiceConfigProviderMock.Object,
+            DefaultErrorPresenterRegistry);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("canIdConfigProvider");
+    }
+
+    [Fact]
+    public void Constructor_NullStandardServiceConfigProvider_ThrowsArgumentNullException()
+    {
+        var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
+            _udsStackMock.Object, _configServiceMock.Object,
+            _canIdConfigProviderMock.Object, null!,
+            DefaultErrorPresenterRegistry);
+        act.Should().Throw<ArgumentNullException>()
+            .WithParameterName("standardServiceConfigProvider");
     }
 
     [Fact]
@@ -410,7 +447,10 @@ public class UdsToolViewModelTests
         vm.SelectedCanIdSet.Should().BeNull("空预设时不应选中任何寻址配置");
         vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU,
             "无寻址配置时不执行算法联动，保持默认算法");
-        vm.RequestCanId.Should().NotBeNullOrEmpty("CAN ID 属性保持模板默认值（UI 手动输入仍可用）");
+        vm.RequestCanId.Should().BeEmpty("无预设时 TX CanId 为空字符串（无硬编码兜底，UI 手动输入后生效）");
+        vm.ResponseCanId.Should().BeEmpty("无预设时 RX CanId 为空字符串（无硬编码兜底，UI 手动输入后生效）");
+        vm.FunctionCanId.Should().Be("0x7DF",
+            "功能寻址 CanId 为 ISO 14229 标准广播地址，不属于 OEM 预设数据，保留默认");
 
         // OnNavigatedTo 出厂默认：空预设 → FirstOrDefault 无结果 → 不触发嵌入式加载
         var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
@@ -457,10 +497,13 @@ public class UdsToolViewModelTests
                 .ReturnsAsync(false);
             _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
                 .Returns(DefaultCanIdPresets);
+            _standardServiceConfigProviderMock.Setup(p => p.GetStandardServices())
+                .Returns(DefaultStandardServices);
 
             vm = new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+                DefaultErrorPresenterRegistry);
         });
 
         // OnNavigatedTo 触发 RefreshCanStatus 不抛异常（P0-1 核心断言）
@@ -1087,7 +1130,10 @@ public class UdsToolViewModelTests
         }
     }
 
-    /// <summary>构造含自定义服务 SID 的出厂配置（RestoreServiceStateFromConfig 会动态添加到 ServiceDescriptors，作为恢复完成的可观察证据）</summary>
+    /// <summary>构造含状态标记的出厂配置：标准服务 0x10 携带子功能 0x02（扩展会话）
+    /// 作为恢复完成的可观察证据（SelectedSubFunction.Value==0x02），其 DisplayName 用
+    /// 与 app.config 不同的标记名（验证 JSON 不覆盖目录显示名）；
+    /// 目录外服务 0x99 用于验证 JSON 不参与设置服务目录（加载成功后也不得出现在服务下拉）</summary>
     private static UdsServiceRootConfig FactoryConfigWithMarker(string tx, string rx, string fn, string algorithm) =>
         new()
         {
@@ -1097,6 +1143,7 @@ public class UdsToolViewModelTests
             },
             Services = new List<UdsServiceConfig>
             {
+                new() { Sid = "0x10", DisplayName = "出厂配置标记名", SubFunctionId = "0x02" },
                 new() { Sid = "0x99", DisplayName = "出厂测试服务" }
             }
         };
@@ -1115,12 +1162,16 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
 
         await WaitUntilPumpedAsync(
-            () => vm.ServiceDescriptors.Any(s => s.Sid == 0x99),
-            "出厂默认嵌入式配置未在超时内恢复到 UI（标记服务 0x99 未出现）");
+            () => vm.SelectedSubFunction?.Value == 0x02,
+            "出厂默认嵌入式配置未在超时内恢复到 UI（0x10 子功能 0x02 未恢复）");
 
         vm.RequestCanId.Should().Be("0x725");
         vm.ResponseCanId.Should().Be("0x7A5");
         vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU);
+        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
+            "JSON Services 段中的目录外服务（0x99）不得出现在服务下拉（目录固定来自 app.config）");
+        vm.ServiceDescriptors.First(s => s.Sid == 0x10).DisplayName.Should().Be("0x10 - 诊断会话控制",
+            "JSON 中的 DisplayName（出厂配置标记名）不得覆盖 app.config 目录显示名");
 
         // 幂等：再次导航不重复加载（KeepAlive=true 页面仅首次加载出厂默认）
         await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
@@ -1140,8 +1191,8 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() => vm.SelectedCanIdSet = vm.CanIdSets[1]);
 
         await WaitUntilPumpedAsync(
-            () => vm.ServiceDescriptors.Any(s => s.Sid == 0x99),
-            "切换预设后关联的嵌入式配置未在超时内加载（标记服务 0x99 未出现）");
+            () => vm.SelectedSubFunction?.Value == 0x02,
+            "切换预设后关联的嵌入式配置未在超时内加载（0x10 子功能 0x02 未恢复）");
 
         vm.RequestCanId.Should().Be("0x7E4");
         vm.ResponseCanId.Should().Be("0x7EC");
@@ -1212,8 +1263,8 @@ public class UdsToolViewModelTests
         vm.RequestCanId.Should().Be("0x725",
             "加载失败时 CAN ID 保持构造期选中预设（VIU）的初始值");
         vm.ResponseCanId.Should().Be("0x7A5");
-        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
-            "加载失败时出厂配置不得恢复到 UI（标记服务 0x99 不出现）");
+        vm.SelectedSubFunction?.Value.Should().NotBe((byte)0x02,
+            "加载失败时出厂配置状态不得恢复到 UI（0x10 子功能保持构造默认，非 0x02 扩展会话）");
         _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VIU.json"),
             Times.Once, "首次导航应恰好尝试加载一次出厂默认");
 
@@ -1250,8 +1301,8 @@ public class UdsToolViewModelTests
         vm.ResponseCanId.Should().Be("0x7EC");
         vm.SelectedSecurityAlgorithm.Should().Be(OemType.Supplier,
             "name 为 OemType 同名的预设仍应单向联动算法");
-        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
-            "无关联预设切换不得加载/恢复任何嵌入式配置");
+        vm.SelectedSubFunction?.Value.Should().NotBe((byte)0x02,
+            "无关联预设切换不得加载/恢复任何嵌入式配置（0x10 子功能保持构造默认）");
 
         await Task.Delay(200);  // 给潜在 fire-and-forget 留出暴露窗口（不应有任何调用）
         _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()), Times.Never,
@@ -1279,8 +1330,8 @@ public class UdsToolViewModelTests
             "CAN ID 来自 app.config 预设（setter 同步切换），不受嵌入式加载失败影响");
         vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVDC,
             "算法联动同样在 setter 内同步完成");
-        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
-            "加载被拒绝时预设配置不得恢复到 UI（标记服务 0x99 不出现）");
+        vm.SelectedSubFunction?.Value.Should().NotBe((byte)0x02,
+            "加载被拒绝时预设配置状态不得恢复到 UI（0x10 子功能保持构造默认）");
         _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VDC.json"),
             Times.Once, "切换预设应恰好尝试加载一次关联的嵌入式配置");
     }

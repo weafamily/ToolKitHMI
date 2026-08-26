@@ -378,18 +378,25 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<UdsLogDetailComposer>(sp =>
                 UdsLogDetailComposer.CreateDefault(sp.Resolve<UdsErrorPresenterRegistry>()));
 
-            // 内置诊断 CanId 预设提供者（app.config UdsCanIdPresets 键）：
+            // 内置诊断 CanId 预设提供者（app.config udsCanIdPresets 配置节）：
             // ① 寻址配置 ComboBox 初始数据源；② 外部 JSON 配置加载门禁的匹配基准
-            // （键缺失/非法时 provider 内部回退兜底默认，保证功能不因配置缺失失效）
+            // （配置节缺失/全部非法时返回空集合，真实加载无硬编码兜底）
             containerRegistry.RegisterSingleton<IUdsCanIdConfigProvider>(sp =>
                 new AppConfigUdsCanIdConfigProvider(sp.Resolve<ILogService>()));
+
+            // UDS 标准诊断服务目录提供者（app.config udsStandardServices 配置节）：
+            // 诊断服务 ComboBox 的唯一数据源；JSON 配置的 Services 段仅用于恢复 UI 状态，
+            // 不参与设置服务目录（配置节缺失/全部非法时返回空集合，真实加载无硬编码兜底）
+            containerRegistry.RegisterSingleton<IUdsStandardServiceConfigProvider>(sp =>
+                new AppConfigUdsStandardServiceConfigProvider(sp.Resolve<ILogService>()));
 
             containerRegistry.RegisterSingleton<IUdsConfigService>(sp =>
             {
                 var log = sp.Resolve<ILogService>();
                 var configPath = System.IO.Path.Combine(
                     AppDomain.CurrentDomain.BaseDirectory, "Configs", "UdsServiceConfig.json");
-                return new UdsConfigService(configPath, log, sp.Resolve<IUdsCanIdConfigProvider>());
+                return new UdsConfigService(configPath, log, sp.Resolve<IUdsCanIdConfigProvider>(),
+                    sp.Resolve<IUdsStandardServiceConfigProvider>());
             });
 
             // ViewModels

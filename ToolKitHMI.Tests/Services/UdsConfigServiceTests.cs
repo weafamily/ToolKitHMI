@@ -32,7 +32,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task ExportTemplateAsync_WritesTemplateContent()
         {
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = CreateServiceWithStandardServices();
             var target = Path.Combine(_tempDir, "template.json");
 
             var success = await service.ExportTemplateAsync(target);
@@ -47,7 +47,41 @@ namespace ToolKitHMI.Tests.Services
             exported!.Connection.RequestCanId.Should().Be("0x725");
             exported.Connection.ResponseCanId.Should().Be("0x7A5");
             exported.Connection.SecurityAlgorithm.Should().Be("B70KSVIU");
-            exported.Services.Should().NotBeEmpty();
+            // Services 段由标准服务目录 provider 生成（单一数据源：app.config）
+            exported.Services.Should().HaveCount(2);
+            exported.Services[0].Sid.Should().Be("0x10");
+            exported.Services[0].DisplayName.Should().Be("诊断会话控制",
+                "模板 DisplayName 为原始名（不含 SID 前缀，与模板历史格式一致）");
+            exported.Services[1].Sid.Should().Be("0x22");
+        }
+
+        [Fact]
+        public async Task ExportTemplateAsync_WithoutProvider_TemplateServicesEmpty()
+        {
+            // provider 未注入（测试便捷构造）：模板 Services 段为空——
+            // 服务目录不写入 JSON，加载时目录固定来自 app.config
+            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var target = Path.Combine(_tempDir, "template.json");
+
+            (await service.ExportTemplateAsync(target)).Should().BeTrue();
+
+            var json = await File.ReadAllTextAsync(target);
+            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(json);
+            exported!.Services.Should().BeEmpty("无 provider 时模板不含服务目录（单一数据源原则）");
+        }
+
+        /// <summary>构造注入标准服务目录 provider mock 的服务（返回 0x10/0x22 两项目录）</summary>
+        private UdsConfigService CreateServiceWithStandardServices()
+        {
+            var providerMock = new Mock<IUdsStandardServiceConfigProvider>(MockBehavior.Loose);
+            providerMock.Setup(p => p.GetStandardServices())
+                .Returns(new List<UdsServiceDescriptor>
+                {
+                    new() { Sid = 0x10, DisplayName = "0x10 - 诊断会话控制" },
+                    new() { Sid = 0x22, DisplayName = "0x22 - 按标识符读取" }
+                });
+            return new UdsConfigService(Path.Combine(_tempDir, "dummy.json"),
+                null, null, providerMock.Object);
         }
 
         [Fact]

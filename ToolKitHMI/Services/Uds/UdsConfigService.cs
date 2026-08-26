@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -18,13 +19,13 @@ namespace ToolKitHMI.Services.Uds
     {
         private readonly ILogService? _log;
         private readonly IUdsCanIdConfigProvider? _canIdConfigProvider;
+        private readonly IUdsStandardServiceConfigProvider? _standardServiceConfigProvider;
         private readonly Func<string, string?> _embeddedResourceReader;
         private string _configFilePath;
         private UdsServiceRootConfig _config = new();
 
         // M-9 修复：使用 Lazy 线程安全初始化模板缓存
-        private readonly Lazy<UdsServiceRootConfig> _templateCache =
-            new(() => BuildTemplateConfig(), LazyThreadSafetyMode.ExecutionAndPublication);
+        private readonly Lazy<UdsServiceRootConfig> _templateCache;
 
         // M-10 修复：事件锁，保护订阅/退订/Invoke 的线程安全
         private readonly object _eventLock = new();
@@ -70,16 +71,23 @@ namespace ToolKitHMI.Services.Uds
         /// <param name="canIdConfigProvider">内置 CanId 预设提供者（app.config）；
         /// 非 null 时启用加载门禁——外部/嵌入式配置的诊断 CanId 三元组与内置预设均不匹配则拒绝加载；
         /// null 时跳过门禁（生产经 DI 注入，测试可不注入）</param>
+        /// <param name="standardServiceConfigProvider">标准服务目录提供者（app.config）；
+        /// 非 null 时导出模板的 Services 段由其生成（单一数据源）；
+        /// null 时模板 Services 段为空（服务目录不写入 JSON）</param>
         /// <param name="embeddedResourceReader">嵌入式资源读取委托（默认
         /// <see cref="EmbeddedResourceHelper.ReadResourceAsString"/>；测试注入内存字典模拟）</param>
         public UdsConfigService(string configFilePath, ILogService? log = null,
             IUdsCanIdConfigProvider? canIdConfigProvider = null,
+            IUdsStandardServiceConfigProvider? standardServiceConfigProvider = null,
             Func<string, string?>? embeddedResourceReader = null)
         {
             _configFilePath = configFilePath;
             _log = log;
             _canIdConfigProvider = canIdConfigProvider;
+            _standardServiceConfigProvider = standardServiceConfigProvider;
             _embeddedResourceReader = embeddedResourceReader ?? EmbeddedResourceHelper.ReadResourceAsString;
+            _templateCache = new Lazy<UdsServiceRootConfig>(BuildTemplateConfig,
+                LazyThreadSafetyMode.ExecutionAndPublication);
         }
 
         /// <summary>
@@ -270,8 +278,10 @@ namespace ToolKitHMI.Services.Uds
             return _templateCache.Value.CmdPresets;
         }
 
-        /// <summary>构建完整默认模板配置（不影响当前工作配置）。</summary>
-        private static UdsServiceRootConfig BuildTemplateConfig()
+        /// <summary>构建完整默认模板配置（不影响当前工作配置）。
+        /// Services 段由标准服务目录提供者（app.config）生成——单一数据源；
+        /// provider 未注入时为空列表（服务目录不写入 JSON，加载时目录固定来自 app.config）。</summary>
+        private UdsServiceRootConfig BuildTemplateConfig()
         {
             return new UdsServiceRootConfig
             {
@@ -288,21 +298,19 @@ namespace ToolKitHMI.Services.Uds
                     FdFrame = true,
                     FdBrs = true
                 },
-                Services = new List<UdsServiceConfig>
-                {
-                    new() { Sid = "0x10", DisplayName = "诊断会话控制" },
-                    new() { Sid = "0x27", DisplayName = "安全访问" },
-                    new() { Sid = "0x22", DisplayName = "按标识符读取数据" },
-                    new() { Sid = "0x2E", DisplayName = "按标识符写入数据" },
-                    new() { Sid = "0x2F", DisplayName = "输入输出控制" },
-                    new() { Sid = "0x31", DisplayName = "路由控制" },
-                    new() { Sid = "0x11", DisplayName = "ECU 复位" },
-                    new() { Sid = "0x14", DisplayName = "清除诊断信息" },
-                    new() { Sid = "0x19", DisplayName = "读取 DTC 信息" },
-                    new() { Sid = "0x28", DisplayName = "通信控制" },
-                    new() { Sid = "0x85", DisplayName = "DTC 设置控制" },
-                    new() { Sid = "0x23", DisplayName = "按地址读取内存" }
-                },
+                Services = _standardServiceConfigProvider != null
+                    ? _standardServiceConfigProvider.GetStandardServices()
+                        .Select(d => new UdsServiceConfig
+                        {
+                            Sid = $"0x{d.Sid:X2}",
+                            // 原始名（不含 SID 前缀，与模板历史格式一致）——
+                            // DisplayName 在 JSON 中仅作文档性信息，加载时不覆盖 UI 目录
+                            DisplayName = d.DisplayName.StartsWith($"0x{d.Sid:X2} - ", StringComparison.Ordinal)
+                                ? d.DisplayName.Substring($"0x{d.Sid:X2} - ".Length)
+                                : d.DisplayName
+                        })
+                        .ToList()
+                    : new List<UdsServiceConfig>(),
                 ParameterPreset = new UdsParameterPresetConfig
                 {
                     Service0x22 = new List<UdsParameterPresetJson>

@@ -38,6 +38,7 @@ namespace ToolKitHMI.ViewModels
         private readonly ICanServiceManager _canManager;
         private readonly IUdsConfigService _configService;
         private readonly IUdsCanIdConfigProvider _canIdConfigProvider;
+        private readonly IUdsStandardServiceConfigProvider _standardServiceConfigProvider;
         private readonly IUdsProtocolStack _udsStack;
         private readonly UdsErrorPresenterRegistry _errorPresenterRegistry;
         private readonly UdsLogDetailComposer _detailComposer;
@@ -79,6 +80,7 @@ namespace ToolKitHMI.ViewModels
         public UdsToolViewModel(ILogService log, ICanServiceManager canManager,
             IUdsProtocolStack udsStack, IUdsConfigService configService,
             IUdsCanIdConfigProvider canIdConfigProvider,
+            IUdsStandardServiceConfigProvider standardServiceConfigProvider,
             UdsErrorPresenterRegistry errorPresenterRegistry,
             UdsLogDetailComposer? detailComposer = null)
         {
@@ -87,6 +89,8 @@ namespace ToolKitHMI.ViewModels
             _udsStack = udsStack ?? throw new ArgumentNullException(nameof(udsStack));
             _configService = configService ?? throw new ArgumentNullException(nameof(configService));
             _canIdConfigProvider = canIdConfigProvider ?? throw new ArgumentNullException(nameof(canIdConfigProvider));
+            _standardServiceConfigProvider = standardServiceConfigProvider
+                ?? throw new ArgumentNullException(nameof(standardServiceConfigProvider));
             _errorPresenterRegistry = errorPresenterRegistry ?? throw new ArgumentNullException(nameof(errorPresenterRegistry));
             _detailComposer = detailComposer ?? UdsLogDetailComposer.CreateDefault(_errorPresenterRegistry);
 
@@ -99,22 +103,15 @@ namespace ToolKitHMI.ViewModels
             foreach (var preset in _canIdConfigProvider.GetBuiltInPresets())
                 CanIdSets.Add(preset);
 
-            // 默认 SID 列表（12 种 UDS 服务，0x3E 诊断在线独立控制）
-            ServiceDescriptors = new ObservableCollection<UdsServiceDescriptor>
-            {
-                new() { Sid = 0x10, DisplayName = "0x10 - 诊断会话控制" },                
-                new() { Sid = 0x27, DisplayName = "0x27 - 安全访问" },
-                new() { Sid = 0x22, DisplayName = "0x22 - 按标识符读取" },
-                new() { Sid = 0x2E, DisplayName = "0x2E - 按标识符写入" },
-                new() { Sid = 0x2F, DisplayName = "0x2F - 输入输出控制" },
-                new() { Sid = 0x31, DisplayName = "0x31 - 路由控制" },
-                new() { Sid = 0x11, DisplayName = "0x11 - ECU 复位" },
-                new() { Sid = 0x14, DisplayName = "0x14 - 清除诊断信息" },
-                new() { Sid = 0x19, DisplayName = "0x19 - 读取 DTC 信息" },
-                new() { Sid = 0x28, DisplayName = "0x28 - 通信控制" },
-                new() { Sid = 0x85, DisplayName = "0x85 - DTC 设置控制" },
-                new() { Sid = 0x23, DisplayName = "0x23 - 按地址读内存" }
-            };
+            // 标准诊断服务目录来自 app.config（udsStandardServices 配置节，经
+            // IUdsStandardServiceConfigProvider 读取，真实加载无硬编码兜底）；
+            // 0x3E 诊断在线（TesterPresent）为独立开关控制，不在此目录。
+            // JSON 配置文件的 Services 段不参与设置服务目录（仅恢复 UI 状态）。
+            // 配置节缺失/全部非法时为空集合：SelectedService 保持 null
+            // （发送命令 CanExecute 已有 null 防护）
+            ServiceDescriptors = new ObservableCollection<UdsServiceDescriptor>();
+            foreach (var descriptor in _standardServiceConfigProvider.GetStandardServices())
+                ServiceDescriptors.Add(descriptor);
 
             InitializeCommands();
             SubscribeToEvents();
@@ -762,14 +759,14 @@ namespace ToolKitHMI.ViewModels
         //   跳过重复触发热更新。
         // ────────────────────────────────────────────────────────────
 
-        private string _requestCanId = "0x7E4";//0x725, 0x7E4
+        private string _requestCanId = string.Empty;
         public string RequestCanId
         {
             get => _requestCanId;
             set => SetProperty(ref _requestCanId, value);
         }
 
-        private string _responseCanId = "0x7EC";//0x7A5, 0x7EC
+        private string _responseCanId = string.Empty;
         public string ResponseCanId
         {
             get => _responseCanId;
@@ -2251,50 +2248,14 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 从配置对象恢复服务相关 UI 状态（SelectedService / SubFunction / DID / DataPayload）。
         /// 恢复顺序约束：SelectedService → SubFunction → DID → DataPayload
-        /// （OnServiceChanged 会清空 DID/DataPayload；CustomDid setter 会清空 DataPayload）
+        /// （OnServiceChanged 会清空 DID/DataPayload；CustomDid setter 会清空 DataPayload）。
+        /// 标准服务目录固定来自 app.config（udsStandardServices 配置节）——
+        /// 本方法只恢复 UI 状态，不改服务目录：JSON Services 段中目录外的服务条目被忽略，
+        /// DisplayName 也不被 JSON 覆盖（以 app.config 为单一事实来源）。
         /// </summary>
         private void RestoreServiceStateFromConfig()
         {
-            // ① 同步 DisplayName + 补全缺失服务：
-            //    遍历配置中所有服务 → 已存在则更新 DisplayName，不存在则动态添加到列表末尾
-            //    统一格式：0x{SID} - {DisplayName}（与构造函数默认格式一致）
-            foreach (var cfg in _configService.CurrentConfig.Services)
-            {
-                if (string.IsNullOrWhiteSpace(cfg.Sid)) continue;
-
-                var sidHex = cfg.Sid.Replace("0x", "").Replace("0X", "");
-                if (!byte.TryParse(sidHex, System.Globalization.NumberStyles.HexNumber, null, out var sid))
-                    continue;
-
-                // 去除已有 SID 前缀，再统一构造 "0x10 - 诊断会话控制" 格式
-                // （JSON 中 DisplayName 可能已是 "0x10 - 诊断会话控制"，不处理会产生 "0x10 - 0x10 - ..."）
-                var rawName = cfg.DisplayName ?? "";
-                if (rawName.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && rawName.Length > 4)
-                {
-                    var dashIdx = rawName.IndexOf('-');
-                    if (dashIdx > 0)
-                        rawName = rawName.Substring(dashIdx + 1).Trim();
-                }
-                if (string.IsNullOrWhiteSpace(rawName))
-                    rawName = $"0x{sid:X2}";
-                var formattedName = $"0x{sid:X2} - {rawName}";
-
-                var existing = ServiceDescriptors.FirstOrDefault(d => d.Sid == sid);
-                if (existing != null)
-                {
-                    existing.DisplayName = formattedName;
-                }
-                else
-                {
-                    ServiceDescriptors.Add(new UdsServiceDescriptor
-                    {
-                        Sid = sid,
-                        DisplayName = formattedName
-                    });
-                }
-            }
-
-            // ② 恢复目标服务：默认选中服务列表第一项（与构造函数初始选中行为一致），
+            // ① 恢复目标服务：默认选中服务列表第一项（与构造函数初始选中行为一致），
             //    后续仍按该服务从配置恢复 SubFunction / DID / DataPayload
             var descriptor = ServiceDescriptors.FirstOrDefault();
             if (descriptor == null)

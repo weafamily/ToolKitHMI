@@ -41,8 +41,26 @@ public class UdsToolViewAcceptanceTests
     private readonly Mock<IUdsProtocolStack> _udsStackMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Strict);
+    private readonly Mock<IUdsStandardServiceConfigProvider> _standardServiceConfigProviderMock = new(MockBehavior.Strict);
 
     private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
+
+    /// <summary>标准服务目录（与 app.config udsStandardServices 一致），供 VM 构造时填充 ServiceDescriptors</summary>
+    private static readonly List<UdsServiceDescriptor> DefaultStandardServices = new()
+    {
+        new() { Sid = 0x10, DisplayName = "0x10 - 诊断会话控制" },
+        new() { Sid = 0x27, DisplayName = "0x27 - 安全访问" },
+        new() { Sid = 0x22, DisplayName = "0x22 - 按标识符读取" },
+        new() { Sid = 0x2E, DisplayName = "0x2E - 按标识符写入" },
+        new() { Sid = 0x2F, DisplayName = "0x2F - 输入输出控制" },
+        new() { Sid = 0x31, DisplayName = "0x31 - 路由控制" },
+        new() { Sid = 0x11, DisplayName = "0x11 - ECU 复位" },
+        new() { Sid = 0x14, DisplayName = "0x14 - 清除诊断信息" },
+        new() { Sid = 0x19, DisplayName = "0x19 - 读取 DTC 信息" },
+        new() { Sid = 0x28, DisplayName = "0x28 - 通信控制" },
+        new() { Sid = 0x85, DisplayName = "0x85 - DTC 设置控制" },
+        new() { Sid = 0x23, DisplayName = "0x23 - 按地址读内存" }
+    };
 
     /// <summary>内置 CanId 预设（与 app.config 内置一致），供 VM 构造时填充 CanIdSets。
     /// name 为 OemType 同名字符串（驱动安全算法单向联动）。</summary>
@@ -85,10 +103,13 @@ public class UdsToolViewAcceptanceTests
                 .Returns(new List<string>());
             _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
                 .Returns(DefaultCanIdPresets);
+            _standardServiceConfigProviderMock.Setup(p => p.GetStandardServices())
+                .Returns(DefaultStandardServices);
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, DefaultErrorPresenterRegistry);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+                DefaultErrorPresenterRegistry);
         });
 
     /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 OpenAsync/SetS3Timeout 抛出 Strict 异常。</summary>
