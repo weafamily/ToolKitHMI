@@ -94,7 +94,8 @@ namespace ToolKitHMI.ViewModels
             _canManager.AttachObserver(this);
 
             // 内置寻址预设来自 app.config（udsCanIdPresets 配置节，经 IUdsCanIdConfigProvider
-            // 读取；配置节缺失/非法时 provider 返回兜底默认，保证至少一组可选中）
+            // 读取，真实加载无硬编码兜底；配置节缺失/全部非法时为空集合——
+            // SelectedCanIdSet 保持 null：不执行安全算法联动、不加载嵌入式出厂配置）
             foreach (var preset in _canIdConfigProvider.GetBuiltInPresets())
                 CanIdSets.Add(preset);
 
@@ -119,10 +120,15 @@ namespace ToolKitHMI.ViewModels
             SubscribeToEvents();
 
             // 默认选中第一个 CAN ID 配置（批量保护：构造期不触发预设嵌入式配置联动加载，
-            // 出厂默认配置由 OnNavigatedTo 首次进入时统一加载）
-            _isBatchUpdatingCanIds = true;
-            try { SelectedCanIdSet = CanIdSets[0]; }
-            finally { _isBatchUpdatingCanIds = false; }
+            // 出厂默认配置由 OnNavigatedTo 首次进入时统一加载）。
+            // app.config 未配置预设时 CanIdSets 为空：跳过赋值，SelectedCanIdSet
+            // 保持 null —— 不触发安全算法联动（LinkedOemType 判定在 null guard 之后）
+            if (CanIdSets.Count > 0)
+            {
+                _isBatchUpdatingCanIds = true;
+                try { SelectedCanIdSet = CanIdSets[0]; }
+                finally { _isBatchUpdatingCanIds = false; }
+            }
 
             // 默认选中第一个诊断服务（0x10 诊断会话控制）
             SelectedService = ServiceDescriptors.FirstOrDefault();
@@ -684,7 +690,9 @@ namespace ToolKitHMI.ViewModels
                 if (!SetProperty(ref _selectedCanIdSet, value)) return;
 
                 // C3 修复：value 为 null 时（如 CanIdSets 清空或超过上限），
-                // CAN ID 属性保持当前值不变，记录 Warn 提示 UI 与实际状态可能不一致
+                // CAN ID 属性保持当前值不变，记录 Warn 提示 UI 与实际状态可能不一致。
+                // app.config 未配置预设时构造期不赋值（字段初始即 null，不触发本分支）；
+                // 即便运行期被设为 null：安全算法联动与嵌入式配置加载均在下方，null 提前返回不执行
                 if (value == null)
                 {
                     LogWarn("[UDS] SelectedCanIdSet 被设为 null，CAN ID 属性保持当前值不变");
@@ -735,7 +743,8 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>寻址配置预设集合：初始项来自 app.config（构造时经 IUdsCanIdConfigProvider 填充，
-        /// 配置节缺失/非法时为兜底默认）；运行期可由 SyncSelectedCanIdSet 动态追加（上限 MaxCanIdSetPresets）。
+        /// 真实加载无硬编码兜底——配置节缺失/空/全部非法时为空集合，SelectedCanIdSet 保持 null，
+        /// 不执行安全算法联动与嵌入式配置加载）；运行期可由 SyncSelectedCanIdSet 动态追加（上限 MaxCanIdSetPresets）。
         /// 预设 name 为 OemType 同名字符串时，切换预设单向联动安全算法（见 SelectedCanIdSet setter）。</summary>
         public ObservableCollection<CanIdSet> CanIdSets { get; } = new();
 

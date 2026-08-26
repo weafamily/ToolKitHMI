@@ -44,7 +44,7 @@ public class UdsToolViewAcceptanceTests
 
     private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
 
-    /// <summary>内置 CanId 预设（与 app.config 兜底默认一致），供 VM 构造时填充 CanIdSets。
+    /// <summary>内置 CanId 预设（与 app.config 内置一致），供 VM 构造时填充 CanIdSets。
     /// name 为 OemType 同名字符串（驱动安全算法单向联动）。</summary>
     private static readonly List<CanIdSet> DefaultCanIdPresets = new()
     {

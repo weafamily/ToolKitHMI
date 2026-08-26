@@ -11,9 +11,10 @@ namespace ToolKitHMI.Services.Uds
     /// <see cref="IUdsCanIdConfigProvider"/> 的 app.config 实现。
     /// 从自定义配置节 udsCanIdPresets 读取内置诊断 CanId 预设
     /// （每组 &lt;add&gt; 元素含 name/requestCanId/responseCanId/functionCanId 独立属性，
-    /// XML 结构见 App.config）。配置节缺失/空/全部非法/配置文件格式错误时回退到
-    /// 与历史硬编码一致的兜底默认，保证功能不因配置文件缺失
-    /// （如单文件发布部署遗漏 .dll.config）或手工编辑错误而失效。
+    /// XML 结构见 App.config）。配置节缺失/空/全部非法/配置文件格式错误时返回
+    /// <b>空集合</b>（真实加载，无硬编码兜底）：寻址下拉无可选项、不执行安全算法
+    /// 单向联动、不加载嵌入式出厂配置，CanId 门禁同样拒绝外部配置加载——
+    /// 运维需修正 app.config 后重启应用恢复。
     /// </summary>
     public class AppConfigUdsCanIdConfigProvider : IUdsCanIdConfigProvider
     {
@@ -22,23 +23,6 @@ namespace ToolKitHMI.Services.Uds
 
         /// <summary>29 位扩展帧 CAN ID 上限</summary>
         private const uint MaxCanIdValue = 0x1FFFFFFF;
-
-        /// <summary>兜底默认预设（配置节缺失/全部非法时使用，与历史硬编码一致；
-        /// name 为 OemType 同名字符串，切换预设时单向联动安全算法；
-        /// EmbeddedConfigResource 关联嵌入式出厂配置，无 app.config 部署同样可用）</summary>
-        private static readonly CanIdSet[] FallbackPresets =
-        {
-            new()
-            {
-                Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF",
-                EmbeddedConfigResource = "Files.Uds_Config_B70KS_VIU.json"
-            },
-            new()
-            {
-                Name = "B70KSVDC", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF",
-                EmbeddedConfigResource = "Files.Uds_Config_B70KS_VDC.json"
-            }
-        };
 
         private readonly ILogService? _log;
         private readonly Func<UdsCanIdPresetsSection?>? _sectionLoader;
@@ -66,14 +50,14 @@ namespace ToolKitHMI.Services.Uds
             var presets = ParsePresets(LoadSection());
             if (presets.Count == 0)
             {
-                _log?.Warn($"[UDS Config] app.config 内置 CanId 预设缺失或全部非法（配置节={SectionName}），使用兜底默认预设");
-                _cachedPresets = FallbackPresets;
+                _log?.Warn($"[UDS Config] app.config 内置 CanId 预设缺失或全部非法（配置节={SectionName}），" +
+                           "返回空集合：寻址下拉无可选项、安全算法不联动、CanId 门禁将拒绝外部配置加载");
             }
             else
             {
                 _log?.Debug($"[UDS Config] 已加载 app.config 内置 CanId 预设 {presets.Count} 组（配置节={SectionName}）");
-                _cachedPresets = presets;
             }
+            _cachedPresets = presets;
             return _cachedPresets;
         }
 
@@ -112,7 +96,7 @@ namespace ToolKitHMI.Services.Uds
             catch (ConfigurationErrorsException ex)
             {
                 _log?.Warn($"[UDS Config] 读取配置节 {SectionName} 失败（配置文件格式错误或节声明类型异常），" +
-                           $"使用兜底默认预设 — {ex.Message}");
+                           $"预设返回空集合 — {ex.Message}");
                 return null;
             }
         }

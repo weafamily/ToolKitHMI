@@ -398,6 +398,30 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
+    public async Task Constructor_EmptyProviderPresets_SelectedCanIdSetStaysNull_NoAlgorithmLinkage()
+    {
+        // app.config 未配置预设（真实加载无兜底）：构造不得抛异常（CanIdSets[0] 越界防护），
+        // SelectedCanIdSet 保持 null —— 不执行安全算法单向联动（保持默认 B70KSVIU）
+        _providerPresets = new List<CanIdSet>();
+
+        var vm = await CreateViewModelAsync();
+
+        vm.CanIdSets.Should().BeEmpty("provider 返回空集合时寻址下拉应为空（无硬编码兜底）");
+        vm.SelectedCanIdSet.Should().BeNull("空预设时不应选中任何寻址配置");
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU,
+            "无寻址配置时不执行算法联动，保持默认算法");
+        vm.RequestCanId.Should().NotBeNullOrEmpty("CAN ID 属性保持模板默认值（UI 手动输入仍可用）");
+
+        // OnNavigatedTo 出厂默认：空预设 → FirstOrDefault 无结果 → 不触发嵌入式加载
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+        await Task.Delay(100);
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()), Times.Never,
+            "空预设时不应加载任何嵌入式出厂配置");
+    }
+
+    [Fact]
     public async Task Constructor_RegistersAsCanMessageObserver()
     {
         var vm = await CreateViewModelAsync();

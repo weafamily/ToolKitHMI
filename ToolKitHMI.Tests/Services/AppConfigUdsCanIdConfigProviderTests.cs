@@ -10,9 +10,9 @@ namespace ToolKitHMI.Tests.Services
 {
     /// <summary>
     /// AppConfigUdsCanIdConfigProvider 单元测试。
-    /// 覆盖：udsCanIdPresets 配置节解析（正常/非法条目跳过/空节与缺失节兜底/读取异常兜底/
-    /// 真实 App.config 反序列化契约）、IsMatch 三元组数值匹配
-    /// （大小写/前导零容忍、部分匹配拒绝、非法 CanId 拒绝）。
+    /// 覆盖：udsCanIdPresets 配置节解析（正常/非法条目跳过/空节与缺失节返回空集合/
+    /// 读取异常返回空集合/真实 App.config 反序列化契约）、IsMatch 三元组数值匹配
+    /// （大小写/前导零容忍、部分匹配拒绝、非法 CanId 拒绝、空预设拒绝）。
     /// </summary>
     public class AppConfigUdsCanIdConfigProviderTests
     {
@@ -68,49 +68,37 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void GetBuiltInPresets_MissingSection_ReturnsFallbackDefaults()
+        public void GetBuiltInPresets_MissingSection_ReturnsEmpty()
         {
             // app.config 无 udsCanIdPresets 节（如部署遗漏 .dll.config）：
-            // 兜底默认与历史硬编码一致（B70KSVIU 725/7A5/7DF + B70KSVDC 7E4/7EC/7DF）
+            // 真实加载无硬编码兜底——返回空集合（寻址下拉无可选项/算法不联动/门禁拒绝）
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => null);
 
             var presets = provider.GetBuiltInPresets();
 
-            presets.Should().HaveCount(2);
-            presets[0].Name.Should().Be("B70KSVIU", "兜底预设同样携带 OemType 同名（保证联动可用）");
-            presets[0].EmbeddedConfigResource.Should().Be("Files.Uds_Config_B70KS_VIU.json",
-                "兜底预设同样携带嵌入式配置关联（无 app.config 部署时出厂默认仍可用）");
-            presets[0].RequestCanId.Should().Be("0x725");
-            presets[0].ResponseCanId.Should().Be("0x7A5");
-            presets[0].FunctionCanId.Should().Be("0x7DF");
-            presets[1].Name.Should().Be("B70KSVDC");
-            presets[1].EmbeddedConfigResource.Should().Be("Files.Uds_Config_B70KS_VDC.json");
-            presets[1].RequestCanId.Should().Be("0x7E4");
-            presets[1].ResponseCanId.Should().Be("0x7EC");
-            presets[1].FunctionCanId.Should().Be("0x7DF");
+            presets.Should().BeEmpty("配置节缺失应返回空集合（不回落硬编码默认预设）");
         }
 
         [Fact]
-        public void GetBuiltInPresets_EmptySection_ReturnsFallbackDefaults()
+        public void GetBuiltInPresets_EmptySection_ReturnsEmpty()
         {
-            // 节存在但 <presets> 为空：视为无可用预设，回退兜底默认
+            // 节存在但 <presets> 为空：视为无可用预设，返回空集合
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section());
 
-            provider.GetBuiltInPresets().Should().HaveCount(2, "空配置节应回退兜底默认");
+            provider.GetBuiltInPresets().Should().BeEmpty("空配置节应返回空集合（不回落硬编码默认预设）");
         }
 
         [Fact]
-        public void GetBuiltInPresets_SectionLoadFailure_ReturnsFallbackDefaults()
+        public void GetBuiltInPresets_SectionLoadFailure_ReturnsEmpty()
         {
             // 配置文件格式错误（手工编辑损坏）：GetSection 抛 ConfigurationErrorsException，
-            // Provider 捕获后兜底，应用不得因配置损坏启动失败
+            // Provider 捕获后返回空集合（应用不得因配置损坏启动失败，但也不虚构默认预设）
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () =>
                 throw new ConfigurationErrorsException("模拟配置文件格式错误"));
 
             var presets = provider.GetBuiltInPresets();
 
-            presets.Should().HaveCount(2, "配置节读取异常应回退兜底默认");
-            presets[0].RequestCanId.Should().Be("0x725");
+            presets.Should().BeEmpty("配置节读取异常应返回空集合（不回落硬编码默认预设）");
         }
 
         [Fact]
@@ -131,15 +119,14 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void GetBuiltInPresets_AllEntriesMalformed_ReturnsFallbackDefaults()
+        public void GetBuiltInPresets_AllEntriesMalformed_ReturnsEmpty()
         {
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
                 ("P1", "a", "b", "c", ""), ("P2", "1", "2", "3", "")));
 
             var presets = provider.GetBuiltInPresets();
 
-            presets.Should().HaveCount(2, "全部非法时应回退兜底默认");
-            presets[0].RequestCanId.Should().Be("0x725");
+            presets.Should().BeEmpty("全部条目非法时应返回空集合（不回落硬编码默认预设）");
         }
 
         [Fact]
@@ -174,7 +161,7 @@ namespace ToolKitHMI.Tests.Services
         {
             // 端到端契约：App.config 源文件中的 udsCanIdPresets 节必须能按
             // UdsCanIdPresetsSection 声明的 XML 结构（configSections 注册 + <presets><add>）
-            // 正确反序列化——防止节名/属性名拼写错误导致运行时静默回退兜底默认
+            // 正确反序列化——防止节名/属性名拼写错误导致运行时静默返回空集合
             var appConfigPath = FindRepositoryFile("ToolKitHMI", "App.config");
 
             var map = new ExeConfigurationFileMap { ExeConfigFilename = appConfigPath };
@@ -213,12 +200,12 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void GetBuiltInPresets_NoProcessConfigSection_FallsBackToDefaults()
+        public void GetBuiltInPresets_NoProcessConfigSection_ReturnsEmpty()
         {
             // 生产代码路径验证：不经 sectionLoader 注入，直接走
             // ConfigurationManager.GetSection。测试宿主（testhost）的入口程序集
             // 不是 ToolKitHMI.Tests，宿主进程无匹配 .dll.config → GetSection
-            // 返回 null → 验证「配置文件缺失/无配置节」时的兜底默认分支
+            // 返回 null → 验证「配置文件缺失/无配置节」时返回空集合的分支
             // （生产中对应单文件部署遗漏 .dll.config 的场景）。
             // 配置节存在且可解析的场景由 RealAppConfigFile 契约测试覆盖；
             // 生产 exe 的 EntryAssembly 与 ToolKitHMI.dll.config 同名同目录，机制可靠。
@@ -226,13 +213,7 @@ namespace ToolKitHMI.Tests.Services
 
             var presets = provider.GetBuiltInPresets();
 
-            presets.Should().HaveCount(2, "宿主无配置节时应回退兜底默认");
-            presets[0].RequestCanId.Should().Be("0x725");
-            presets[0].ResponseCanId.Should().Be("0x7A5");
-            presets[0].FunctionCanId.Should().Be("0x7DF");
-            presets[1].RequestCanId.Should().Be("0x7E4");
-            presets[1].ResponseCanId.Should().Be("0x7EC");
-            presets[1].FunctionCanId.Should().Be("0x7DF");
+            presets.Should().BeEmpty("宿主无配置节时应返回空集合（不回落硬编码默认预设）");
         }
 
         #endregion
@@ -297,14 +278,15 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public void IsMatch_FallbackPresets_StillMatchDefaults()
+        public void IsMatch_EmptyPresets_ReturnsFalse()
         {
-            // app.config 缺失（兜底默认）场景下，默认 CanId 组合仍可匹配——
-            // 保证无 app.config 部署中默认配置文件可正常加载
+            // app.config 未配置预设（空集合）场景：无内置基准可匹配 → 门禁拒绝一切
+            // 外部配置加载（运维需修正 app.config 后重启恢复）
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => null);
 
-            provider.IsMatch(Connection("0x7E4", "0x7EC", "0x7DF")).Should().BeTrue();
-            provider.IsMatch(Connection("0x725", "0x7A5", "0x7DF")).Should().BeTrue();
+            provider.IsMatch(Connection("0x7E4", "0x7EC", "0x7DF")).Should().BeFalse(
+                "无内置预设时任何 CanId 组合都不应匹配（门禁拒绝外部配置加载）");
+            provider.IsMatch(Connection("0x725", "0x7A5", "0x7DF")).Should().BeFalse();
         }
 
         #endregion
