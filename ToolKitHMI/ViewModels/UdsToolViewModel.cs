@@ -2208,25 +2208,14 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
-            // ② P0 修复：优先用配置中 LastUsedSid 恢复「上次离开时使用的服务」，不再硬编码 0x27
-            //    向后兼容：LastUsedSid 为空或不合法时回退到首个有配置内容的服务，最后兜底 0x27
+            // ② 恢复目标服务：选择"配置中第一个非空服务"，再兜底 0x27 安全访问
             byte? targetSid = null;
-            if (!string.IsNullOrWhiteSpace(_configService.CurrentConfig.LastUsedSid))
+            foreach (var s in _configService.CurrentConfig.Services)
             {
-                var luh = _configService.CurrentConfig.LastUsedSid.Replace("0x", "").Replace("0X", "");
-                if (byte.TryParse(luh, System.Globalization.NumberStyles.HexNumber, null, out var parsed))
-                    targetSid = parsed;
+                if (s.TryParseSid(out var s2))
+                { targetSid = s2; break; }
             }
-            if (targetSid == null)
-            {
-                // 兜底：选择"配置中第一个非空服务"，再兜底 0x27
-                foreach (var s in _configService.CurrentConfig.Services)
-                {
-                    if (s.TryParseSid(out var s2))
-                    { targetSid = s2; break; }
-                }
-                targetSid ??= 0x27;
-            }
+            targetSid ??= 0x27;
 
             var descriptor = ServiceDescriptors.FirstOrDefault(s => s.Sid == targetSid.Value)
                              ?? ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
