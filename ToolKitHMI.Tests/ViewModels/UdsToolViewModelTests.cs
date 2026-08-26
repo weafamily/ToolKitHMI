@@ -1719,10 +1719,11 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task ExecuteCmdCommand_CommandFails_ErrorEntryCarriesRequestDirectionAndService()
+    public async Task ExecuteCmdCommand_CommandFails_DoesNotAddDuplicateSyntheticEntry()
     {
-        // P1-25 补充：错误条目应用失败命令的真实 Direction/Service 标识，
-        // 而非泛化的 "ERR"/"CmdSequence"（用户无法从日志行定位是哪个服务失败）
+        // 回归：命令失败时诊断日志只保留协议栈 DiagnosticEvent 发布的行——
+        // VM 不再追加合成错误行（重复行 + 请求列格式（无 PCI）与栈行（含 PCI）不一致，
+        // 曾让用户误以为同一请求被发送了两次）；序列中止上下文仅记文件日志
         var vm = await CreateViewModelAsync();
         SetupCanConnectedMock();
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
@@ -1733,23 +1734,14 @@ public class UdsToolViewModelTests
         _udsStackMock.Setup(s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UdsServiceResult { Success = false, Sid = 0x22, ValidationError = "模拟失败" });
 
+        var countBefore = vm.DiagnosticLog.Count;
         await InvokeExecuteCmdAsync(vm);
+        await Task.Delay(200);
 
-        // P1-22：DiagnosticLog 跨线程 Add 为异步调度——等待日志条目异步生效后再断言
-        await WaitUntilAsync(() => vm.DiagnosticLog.Any(e => e.Status == UdsResponseStatus.Exception),
-            TimeSpan.FromSeconds(3), "失败中止的错误日志条目应异步生效");
-
-        var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
-            e.Status == UdsResponseStatus.Exception).Which;
-
-        // Service 用失败命令的真实 SID（0x22），而非 "CmdSequence"
-        entry.Service.Should().Be("0x22");
-        // Direction 用当前请求→响应 CAN ID 对（与协议栈正常日志行同格式），而非 "ERR"
-        var expectedDirection =
-            $"{Convert.ToUInt32(vm.RequestCanId.Replace("0x", ""), 16):X}→{Convert.ToUInt32(vm.ResponseCanId.Replace("0x", ""), 16):X}";
-        entry.Direction.Should().Be(expectedDirection);
-        entry.RequestData.Should().Be("22 01 F1 90");
-        entry.StatusDetail.Should().Be("第 1 条失败: 模拟失败");
+        // 栈事件未发布（Mock 不触发）时，VM 也不得添加合成行
+        //（序列中止上下文记文件日志——LogWarn 受 ENABLE_LOG_UDSTOOL 符号控制，测试项目未定义，无法断言）
+        vm.DiagnosticLog.Count.Should().Be(countBefore,
+            "命令失败由协议栈 DiagnosticEvent 呈现，VM 不得重复添加合成错误行");
     }
 
     [Fact]

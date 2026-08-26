@@ -229,7 +229,9 @@ IsSending = true；foreach cmd:
   cmd[0]==0x27 且 len≥2 → RequestSecurityAccessAsync(level, SelectedSecurityAlgorithm) VM:1914
   其他 → ExecuteRawAsync(cmd, expectedSid=cmd[0])                                    VM:1920
   result == null || !result.Success →
-      Warn「第 n/N 条失败（reason），序列中止」+ 追加 CmdSequence 日志条目 + break    VM:1925-1941
+      Warn「第 n/N 条失败（reason），序列中止」+ break（诊断日志不重复添加合成行：
+      协议栈对该失败已发布 DiagnosticEvent——含真实方向/服务 SID/请求列实测帧；
+      重复行 + 请求列格式不一致曾让用户误以为同一请求发送了两次）
 结束：aborted ? Warn「未完成」: Info「执行完成」                                     VM:1944-1951
 finally：IsSending=false、_sendLock.Release()                                        VM:1972-1976
 ```
@@ -387,14 +389,14 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 按 `.` 截断（`UdsLogEntry.cs:20`） |
 | `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`） |
 | `Service` | `string` | `0x{Sid:X2}` |
-| `RequestData` | `string` | 请求 ISO-TP 有效字节流（各帧 PCI 头 + 净荷，空格分隔，无填充不分行，随列宽自然换行；2026-08-26 起 `UdsMessageFormatter.BuildIsoTpMessageHex`，SF PCI 携带净荷长度声明如 `02 10 03`） |
+| `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔，无填充不分行，随列宽自然换行） |
 | `ResponseData` | `string` | 基于帧日志渲染，填充 `0xCC`；跳过流控帧（`:1059`） |
 | `ResponsePayload` | `string` | 原始响应字节 HEX（详情面板 Payload/ASCII/DTC 解析源） |
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected（`UdsResponseStatus.cs:13`） |
 | `NrcCode` | `byte?` | 仅 `Negative` 有效 |
-| `StatusDetail` | `string` | 校验错误/中止原因等 |
+| `StatusDetail` | `string` | 校验错误/中止原因等；传输超时含「响应超时 (Nms)，已重发 N 次仍无响应」 |
 | `IsPositive` | `bool` | 状态列二态染色依据（`xaml:852`/`:864`） |
-| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 详情面板「ISO-TP Frames」来源（`VM:919`） |
+| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 详情面板「ISO-TP Frames」来源（`VM:919`）；超时重发场景**保留全部重发帧**（帧级证据，与请求列去重互补） |
 
 **`SessionChanged : EventHandler<UdsSessionInfo>`**（载荷 `UdsSessionInfo.cs:26`）：`EcuAddress`、`CurrentSession`（`SessionType?`，null=未激活）、`SecurityLevel`（`Locked/Level1/Level3/Level5`）、`TesterPresentStatus`、`LastActivity`；派生 `CurrentSessionDisplay`（`:41`）、`SecurityLevelDisplay`（`:45`）直接绑定工具栏。VM 侧记 Info 后整体替换 `SessionInfo`（`VM:180-185`）。
 
@@ -541,7 +543,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-34 | `IsOpen=false` + 有预设 | 调 `BatchSendDidsAsync` | `ExecuteAsync` 从不调用；Warn「无法开始批量执行」 |
 | AC-35 | 0x22 + 5 个预设，首次 `ExecuteAsync` 回调内取消 `_batchCts` | 调 `BatchSendDidsAsync` | 不向外抛异常；`IsBatchSending==false`；`BatchProgressText=="0 / 1 / 5"` |
 | AC-36 | 0x22 + 5 个预设，首次回调内切换 `SelectedService` 到 0x10 | 调 `BatchSendDidsAsync` | `IsBatchSending==false`；`BatchProgressText=="0 / 0 / 0"`（`ResetBatchProgressDisplay`） |
-| AC-37 | 栈打开，序列 `$Cmd:1003,2201F190,2201F191,测试序列`，`ChangeSessionAsync` 返回 `Success=false` | 调 `ExecuteCmdCommandAsync` | `ExecuteRawAsync` **从不调用**；Warn 含「序列中止」；追加 `Service=="CmdSequence"`、`Status==Exception` 日志 |
+| AC-37 | 栈打开，序列 `$Cmd:1003,2201F190,2201F191,测试序列`，`ChangeSessionAsync` 返回 `Success=false` | 调 `ExecuteCmdCommandAsync` | `ExecuteRawAsync` **从不调用**；Warn 含「序列中止」；诊断日志**不追加** VM 合成错误行（失败由协议栈 DiagnosticEvent 呈现） |
 | AC-38 | 序列 `$Cmd:2201F190,2201F191,2201F192,测试序列`，第 2 条 `Success=false` | 调 `ExecuteCmdCommandAsync` | `ExecuteRawAsync` 恰 2 次（第 3 条不执行） |
 | AC-39 | 序列 `$Cmd:1003,2201F190,测试序列`，全部成功 | 调 `ExecuteCmdCommandAsync` | `ChangeSessionAsync` 1 次 + `ExecuteRawAsync` 1 次；Info「命令序列执行完成」 |
 | AC-40 | 序列含 `2701` | 调 `ExecuteCmdCommandAsync` | 走 `RequestSecurityAccessAsync`（非 `ExecuteRawAsync`），参数为当前 `SelectedSecurityAlgorithm` |
@@ -575,6 +577,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-68 | 手动发送在途（`_sendLock` 被占） | 立即调 `BatchSendDidsAsync` | 直接返回，不调 `ExecuteAsync`，`IsBatchSending` 保持 false |
 | AC-69 | 连接成功打开协议栈（`OpenAsync` 成功且 `IsOpen=true`）→ 断开连接 | 打开后 `IsTesterPresentRunning==true` 且 `StartTesterPresentAsync(3s)` 恰 1 次；断开后 `IsTesterPresentRunning==false` |
 | AC-70 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="CAN 通道断开: Ch=0", Kind=ChannelError})` | `DiagnosticLog` 无新增条目；文件 Error 恰 1 次（通道断开不进诊断日志） |
+| AC-71 | 栈打开，序列 `$Cmd:2201F190,测试序列`，`ExecuteRawAsync` 返回 `Success=false`（Mock 不触发 DiagnosticEvent） | 调 `ExecuteCmdCommandAsync` | `DiagnosticLog` 无 VM 合成错误行（失败由协议栈 DiagnosticEvent 呈现，不重复） |
 
 ### 6.2 边界与异常场景
 
@@ -583,7 +586,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `OpenAsync` 失败 | Mock 返回 false | `IsUdsStackOpen=false`；三个执行命令全部禁用；不调 `SetS3Timeout`；Warn | `VM:347`、`:288` |
 | `SetS3Timeout` 抛异常 | Mock throw | 仅 Warn，`IsUdsStackOpen` 仍为 true（打开成功不回滚） | `VM:355-358` |
 | 通道号 `-1` | `GetConnectedChannel()=-1` | 不调 `OpenAsync`；Warn「无法获取已连接的 CAN 通道」 | `VM:337` |
-| 命令序列失败中止 | 任一条 `Success=false` 或返回 null | 立刻 break，后续命令不执行；日志 `StatusDetail=="第 n 条失败: {reason}"` | `VM:1925-1941` |
+| 命令序列失败中止 | 任一条 `Success=false` 或返回 null | 立刻 break，后续命令不执行；**不追加** VM 合成错误日志行（失败由协议栈 DiagnosticEvent 呈现，Warn 记序列中止上下文）；见 AC-71 | `VM:1925-1941` |
 | 命令序列取消 | 执行中 `OnNavigatedFrom` | 抛 OCE 被捕获，记 **Info**（非 Error）；`IsSending` 复位；锁释放 | `VM:1892`、`:1953-1957` |
 | NRC 0x78 重试 | 协议栈连续返回 `7F xx 78` | 每次重置 P2*（默认 5000ms）继续等待、不重发请求；超 `MaxRetries`(3) 或总预算 → `TimeoutException` → `Status=Timeout` | `UdsProtocolStack.cs:579-594`、`:599-612` |
 | 0x78 期间批量耗时 | 单条 DID 耗时远大于 P2(50ms) | 每条记 Info「耗时=Nms」，用于识别重发/等待 | `VM:2172-2173` |

@@ -207,19 +207,11 @@ namespace ToolKitHMI.ViewModels
             if (error.Kind == UdsErrorKind.ChannelError) return;
 
             UiDispatcher.TryBeginInvoke(() =>
-                AddDiagnosticLog(new UdsLogEntry
-                {
-                    Timestamp = error.Timestamp.ToString("HH:mm:ss.fff"),
-                    // Direction 用真实请求→响应 CAN ID 对；Service 用当前选中服务 SID。
-                    // 栈级错误无单一请求上下文，具体原因（含协议栈侧 SID 信息）经
-                    // StatusDetail 在详情面板定位（StatusDetailBuilder/ErrorDetailBuilder 无条件输出）
-                    Direction = BuildErrorDirection(),
-                    Service = $"0x{_selectedService?.Sid ?? 0:X2}",
-                    RequestData = "",
-                    StatusDetail = error.Message,
-                    Status = UdsResponseStatus.Error,
-                    IsPositive = false
-                }));
+                AddDiagnosticLog(BuildErrorLogEntry(
+                    $"0x{_selectedService?.Sid ?? 0:X2}",
+                    UdsResponseStatus.Error,
+                    error.Message,
+                    timestamp: error.Timestamp)));
         }
 
         #endregion
@@ -631,6 +623,30 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private string BuildErrorDirection() =>
             $"{ParseHexToUInt(RequestCanId):X}→{ParseHexToUInt(ResponseCanId):X}";
+
+        /// <summary>
+        /// 构造错误/失败类诊断日志条目——VM 内 7 处手工构造的统一入口（11.5 重复代码治理）。
+        /// 公共部分固定填充：Timestamp（默认当前时刻）、Direction（<see cref="BuildErrorDirection"/>）、
+        /// IsPositive=false；差异部分经参数注入：
+        ///   • Service：错误上下文的服务标识（选中服务 SID / 失败命令首字节 SID / "CmdSequence"）
+        ///   • Status：错误状态（Exception/Validation/CanNotConnected/Error）
+        ///   • StatusDetail / RequestData：按调用场景可选
+        /// </summary>
+        private UdsLogEntry BuildErrorLogEntry(
+            string service,
+            UdsResponseStatus status,
+            string statusDetail = "",
+            string requestData = "",
+            DateTime? timestamp = null) => new()
+        {
+            Timestamp = (timestamp ?? DateTime.Now).ToString("HH:mm:ss.fff"),
+            Direction = BuildErrorDirection(),
+            Service = service,
+            RequestData = requestData,
+            StatusDetail = statusDetail,
+            Status = status,
+            IsPositive = false
+        };
 
         /// <summary>
         /// 校验 CAN ID 是否合法：
@@ -1515,16 +1531,10 @@ namespace ToolKitHMI.ViewModels
             catch (Exception ex)
             {
                 LogError(ex, "[UDS] 发送诊断请求异常");
-                AddDiagnosticLog(new UdsLogEntry
-                {
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                    Direction = BuildErrorDirection(),
-                    Service = $"0x{_selectedService?.Sid ?? 0:X2}",
-                    RequestData = "",
-                    StatusDetail = ex.Message,
-                    Status = UdsResponseStatus.Exception,
-                    IsPositive = false
-                });
+                AddDiagnosticLog(BuildErrorLogEntry(
+                    $"0x{_selectedService?.Sid ?? 0:X2}",
+                    UdsResponseStatus.Exception,
+                    ex.Message));
             }
             finally
             {
@@ -1547,15 +1557,9 @@ namespace ToolKitHMI.ViewModels
             if (!IsUdsStackOpen)
             {
                 LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
-                AddDiagnosticLog(new UdsLogEntry
-                {
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                    Direction = BuildErrorDirection(),
-                    Service = $"0x{svc.Sid:X2}",
-                    RequestData = "",
-                    Status = UdsResponseStatus.CanNotConnected,
-                    IsPositive = false
-                });
+                AddDiagnosticLog(BuildErrorLogEntry(
+                    $"0x{svc.Sid:X2}",
+                    UdsResponseStatus.CanNotConnected));
                 return;
             }
 
@@ -1571,16 +1575,11 @@ namespace ToolKitHMI.ViewModels
                 if (!didValue.HasValue)
                 {
                     LogWarn($"[UDS] 0x{svc.Sid:X2} 需要 DataIdentifier，但未选择 DID 预设且未自定义输入有效 DID，请求已取消");
-                    AddDiagnosticLog(new UdsLogEntry
-                    {
-                        Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                        Direction = BuildErrorDirection(),
-                        Service = $"0x{svc.Sid:X2}",
-                        RequestData = UdsMessageFormatter.BuildIsoTpMessageHex(new[] { svc.Sid }, _configuredFdFrame),
-                        StatusDetail = "DID标识符未指定",
-                        Status = UdsResponseStatus.Validation,
-                        IsPositive = false
-                    });
+                    AddDiagnosticLog(BuildErrorLogEntry(
+                        $"0x{svc.Sid:X2}",
+                        UdsResponseStatus.Validation,
+                        "DID标识符未指定",
+                        UdsMessageFormatter.BuildIsoTpMessageHex(new[] { svc.Sid }, _configuredFdFrame)));
                     return;
                 }
 
@@ -1588,16 +1587,11 @@ namespace ToolKitHMI.ViewModels
                 if (didValue.Value == 0)
                 {
                     LogWarn($"[UDS] 0x{svc.Sid:X2} 的 DID=0x0000 无效，请求已取消");
-                    AddDiagnosticLog(new UdsLogEntry
-                    {
-                        Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                        Direction = BuildErrorDirection(),
-                        Service = $"0x{svc.Sid:X2}",
-                        RequestData = UdsMessageFormatter.BuildIsoTpMessageHex(new byte[] { svc.Sid, 0x00, 0x00 }, _configuredFdFrame),
-                        StatusDetail = "DID=0x0000为保留值，校验无效",
-                        Status = UdsResponseStatus.Validation,
-                        IsPositive = false
-                    });
+                    AddDiagnosticLog(BuildErrorLogEntry(
+                        $"0x{svc.Sid:X2}",
+                        UdsResponseStatus.Validation,
+                        "DID=0x0000为保留值，校验无效",
+                        UdsMessageFormatter.BuildIsoTpMessageHex(new byte[] { svc.Sid, 0x00, 0x00 }, _configuredFdFrame)));
                     return;
                 }
 
@@ -1748,23 +1742,14 @@ namespace ToolKitHMI.ViewModels
                     }
 
                     // P1-25：单条命令失败即中止整条序列——在错误状态（如安全未解锁）下
-                    // 继续执行后续命令会造成连锁失败/误导性结果
+                    // 继续执行后续命令会造成连锁失败/误导性结果。
+                    // 诊断日志不重复添加合成行：协议栈对该失败已发布 DiagnosticEvent
+                    // （含真实方向/服务 SID/请求列实测帧），重复行会让用户误以为发送了两次；
+                    // 序列中止上下文（第 N 条失败）仅记文件日志
                     if (result == null || !result.Success)
                     {
                         var reason = result?.ErrorMessage ?? "无返回结果";
                         LogWarn($"[UDS] 命令序列第 {cmdIndex}/{preset.Commands.Count} 条失败（{reason}），序列中止");
-                        AddDiagnosticLog(new UdsLogEntry
-                        {
-                            Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                            // 用失败命令的真实方向（请求→响应 CAN ID）与服务 SID 标识，
-                            // 与协议栈正常日志行格式一致（方向列 CanIdDisplay 剥离 dlc 后显示 "7E4→7EC"）
-                            Direction = BuildErrorDirection(),
-                            Service = $"0x{cmd[0]:X2}",
-                            RequestData = BitConverter.ToString(cmd).Replace("-", " "),
-                            StatusDetail = $"第 {cmdIndex} 条失败: {reason}",
-                            Status = UdsResponseStatus.Exception,
-                            IsPositive = false
-                        });
                         aborted = true;
                         break;
                     }
@@ -1787,20 +1772,13 @@ namespace ToolKitHMI.ViewModels
             catch (Exception ex)
             {
                 LogError(ex, "[UDS] 执行命令序列异常");
-                AddDiagnosticLog(new UdsLogEntry
-                {
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                    // 用异常发生时正在执行的命令的真实 SID 与请求→响应 CAN ID 对标识
-                    //（序列启动前异常无命令上下文时回退 "CmdSequence"）
-                    Direction = BuildErrorDirection(),
-                    Service = currentCmd is { Length: > 0 } ? $"0x{currentCmd[0]:X2}" : "CmdSequence",
-                    RequestData = currentCmd is { Length: > 0 }
-                        ? BitConverter.ToString(currentCmd).Replace("-", " ")
-                        : string.Empty,
-                    StatusDetail = ex.Message,
-                    Status = UdsResponseStatus.Exception,
-                    IsPositive = false
-                });
+                // 用异常发生时正在执行的命令的真实 SID 与请求→响应 CAN ID 对标识
+                //（序列启动前异常无命令上下文时回退 "CmdSequence"）
+                AddDiagnosticLog(BuildErrorLogEntry(
+                    currentCmd is { Length: > 0 } ? $"0x{currentCmd[0]:X2}" : "CmdSequence",
+                    UdsResponseStatus.Exception,
+                    ex.Message,
+                    currentCmd is { Length: > 0 } ? UdsMessageFormatter.BytesToHex(currentCmd) : string.Empty));
             }
             finally
             {

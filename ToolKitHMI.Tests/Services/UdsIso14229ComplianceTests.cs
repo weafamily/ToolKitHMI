@@ -232,6 +232,27 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
+        public async Task ISO14229_TIM_P2_02_TimeoutResult_CarriesMeasuredFrameLogsWithAllRetries()
+        {
+            // 回归：超时结果的 FrameLogs 必须携带实测上总线的请求帧（含全部 3 次重发）——
+            // 此前超时路径丢弃传输层帧日志，显示层回退合成帧（按编码规则推测，与实测帧
+            // 格式不一致）；修复后诊断日志请求列以实测帧为单一来源（含重发）
+            var stack = await OpenStackAsync();
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("响应超时 (mock)"));
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+
+            result.Success.Should().BeFalse();
+            result.TransportError.Should().Contain("已重发 2 次",
+                "超时错误信息应注明重发次数（请求列已去重只显示首次发送帧）");
+            result.FrameLogs.Should().NotBeEmpty("超时结果应携带传输层实测帧日志");
+            result.FrameLogs.Count(f => f.Direction == IsoTpFrameDirection.Send)
+                .Should().Be(3, "超时异常应携带全部 3 次重发的请求帧（帧级证据保留在 ISO-TP Frames 详情）");
+            stack.Dispose();
+        }
+
+        [Fact]
         public async Task ISO14229_TIM_P2STAR_01_EcuReset_UsesP2StarTimeout()
         {
             var stack = await OpenStackAsync();

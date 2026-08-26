@@ -595,13 +595,17 @@ namespace ToolKitHMI.Services.Uds.Core
                 catch (TimeoutException ex)
                 {
                     _log?.Warn($"[UDS] SID=0x{sid:X2} 传输超时: {ex.Message} (耗时 {sw.ElapsedMilliseconds}ms)");
+                    // 超时异常携带实测帧日志（含传输层重发的请求帧）→ 显示层以实测帧
+                    // 渲染请求列；无实测帧（如 0x78 预算超限）回退累计帧或空
+                    var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs
+                        ?? allFrameLogs;
                     result = new UdsServiceResult
                     {
                         Success = false, Sid = sid,
                         RequestData = requestData,
                         TransportError = ex.Message,
                         ElapsedMs = sw.ElapsedMilliseconds,
-                        FrameLogs = allFrameLogs
+                        FrameLogs = timeoutFrameLogs
                     };
                     if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
                     return result;
@@ -738,12 +742,15 @@ namespace ToolKitHMI.Services.Uds.Core
             }
             catch (Exception ex)
             {
+                // 传输超时异常携带实测帧日志（含重发的请求帧）→ 显示层以实测帧渲染请求列
+                var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs;
                 var result = new UdsServiceResult
                 {
                     Success = false, Sid = expectedSid,
                     RequestData = requestData,
                     TransportError = ex.Message,
-                    ElapsedMs = sw.ElapsedMilliseconds
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    FrameLogs = timeoutFrameLogs
                 };
                 OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
                 return result;

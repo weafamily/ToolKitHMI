@@ -99,6 +99,10 @@ namespace ToolKitHMI.Services.Uds.Core
             ThrowIfNotOpen();
 
             var lastException = (Exception?)null;
+            // 实测帧累计（含全部重试的发送帧）：成功路径随结果返回；
+            // 超时路径经 UdsTransportTimeoutException 携带抛出——显示层据此以
+            // 实测帧渲染请求列（含重发），替代按编码规则合成的推测帧
+            var accumulatedLogs = new List<IsoTpFrameLog>();
             for (int retry = 0; retry <= UdsTiming.MaxRetries; retry++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -111,12 +115,15 @@ namespace ToolKitHMI.Services.Uds.Core
                 _adapter.ClearFrameBuffer(_rxId);
                 _adapter.ClearPendingReceivers(_rxId);
 
+                // 本轮发送状态机提到 try 外：响应等待超时时其 FrameLogs（已实测上总线的
+                // 请求帧）仍可在 catch 中累计，供异常携带
+                var sendStm = CreateStateMachine();
+
                 try
                 {
                     int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame);
                     bool isMultiFrame = data.Length > sfMax;
 
-                    var sendStm = CreateStateMachine();
                     byte[] rawResponse;
 
                     // 关键修复：超时计时在请求发送完成后才开始
@@ -127,7 +134,7 @@ namespace ToolKitHMI.Services.Uds.Core
                         // 单帧：先发送（包含 N_AsMs 延迟），然后等待响应
                         // ECU 响应在发送后才会到达，所以在发送完成后再注册接收任务
                         await sendStm.SendAsync(data, ct);
-                        
+
                         // 发送完成后再开始计时响应超时
                         rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                     }
@@ -137,7 +144,6 @@ namespace ToolKitHMI.Services.Uds.Core
                         await sendStm.SendAsync(data, ct);
                         rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                     }
-
                     _log?.Debug($"[ISO-TP] 收到原始帧 len={rawResponse.Length}"
                                 + (rawResponse.Length > 0 ? $" pci=0x{rawResponse[0]:X2}" : string.Empty)
                                 + $" raw[0..19]={BitConverter.ToString(rawResponse, 0, Math.Min(rawResponse.Length, 20)).Replace("-", " ")}"
@@ -148,26 +154,37 @@ namespace ToolKitHMI.Services.Uds.Core
                     _log?.Debug($"[ISO-TP] 解包完成 len={result.Length}"
                                 + (result.Length > 0 ? $" data=0x{result[0]:X2}..." : string.Empty));
 
-                    var allLogs = new List<IsoTpFrameLog>();
-                    allLogs.AddRange(sendStm.FrameLogs);
-                    allLogs.AddRange(recvStm.FrameLogs);
+                    accumulatedLogs.AddRange(sendStm.FrameLogs);
+                    accumulatedLogs.AddRange(recvStm.FrameLogs);
 
                     return new IsoTpTransactionResult
                     {
                         ResponseData = result,
-                        FrameLogs = allLogs.AsReadOnly()
+                        FrameLogs = accumulatedLogs.AsReadOnly()
                     };
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (TimeoutException)
                 {
                     _log?.Warn($"[ISO-TP] retry={retry} 响应超时 ({timeoutMs}ms)");
-                    lastException = new TimeoutException($"响应超时 ({timeoutMs}ms)");
+                    // 累计本轮已实测上总线的请求帧（含重发）——超时异常携带实测帧日志
+                    accumulatedLogs.AddRange(sendStm.FrameLogs);
+                    lastException = new UdsTransportTimeoutException(
+                        $"响应超时 ({timeoutMs}ms)", accumulatedLogs.AsReadOnly());
                 }
                 catch (UdsTransportException ex) { _log?.Warn($"[ISO-TP] 传输异常: {ex.Message}"); lastException = new UdsTransportException("传输错误"); }
                 catch (Exception ex) { _log?.Error(ex, "[ISO-TP] 未预期的异常"); lastException = ex; }
             }
-            throw lastException ?? new TimeoutException("请求失败（已达最大重试次数）");
+            // 超时路径：错误信息注明重发次数（诊断日志 StatusDetail 呈现）；
+            // 帧级证据（全部重发帧）经 FrameLogs 携带，保留在 ISO-TP Frames 详情面板
+            throw lastException switch
+            {
+                UdsTransportTimeoutException timeoutEx => new UdsTransportTimeoutException(
+                    $"{timeoutEx.Message}，已重发 {UdsTiming.MaxRetries} 次仍无响应",
+                    timeoutEx.FrameLogs),
+                null => new TimeoutException("请求失败（已达最大重试次数）"),
+                _ => lastException
+            };
         }
 
         /// <summary>

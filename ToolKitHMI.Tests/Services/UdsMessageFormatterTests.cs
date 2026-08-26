@@ -315,6 +315,47 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
+        public void BuildFrameStreamHex_RetriedIdenticalSends_ExtractsFirstAttemptOnly()
+        {
+            // 超时重发去重：传输层累计 3 次相同发送帧（1 次首发 + 2 次重发），
+            // 请求列仅提取首次传输尝试的字节流——重发次数由错误信息注明，
+            // 全部重发帧保留在 ISO-TP Frames 详情面板（帧级证据）
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x02, 0x10, 0x03 } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x02, 0x10, 0x03 } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x02, 0x10, 0x03 } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Send)
+                .Should().Be("02 10 03");
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_RetriedMultiFrame_ExtractsFirstAttemptOnly()
+        {
+            // 多帧请求重发：每轮尝试为 FF+CF 完整帧序，第二轮 FF 出现即截止，
+            // 仅提取首轮 FF+CF
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.FirstFrame,
+                        RawData = new byte[] { 0x10, 0x0E, 0x2E, 0xF1, 0x90, 0x01, 0x02, 0x03 } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ConsecutiveFrame,
+                        RawData = new byte[] { 0x21, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.FirstFrame,
+                        RawData = new byte[] { 0x10, 0x0E, 0x2E, 0xF1, 0x90, 0x01, 0x02, 0x03 } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ConsecutiveFrame,
+                        RawData = new byte[] { 0x21, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Send)
+                .Should().Be("10 0E 2E F1 90 01 02 03 21 04 05 06 07 08 09 0A");
+        }
+
+        [Fact]
         public void BuildFrameStreamHex_NullOrEmpty_ReturnsEmpty()
         {
             UdsMessageFormatter.BuildFrameStreamHex(null, IsoTpFrameDirection.Send)

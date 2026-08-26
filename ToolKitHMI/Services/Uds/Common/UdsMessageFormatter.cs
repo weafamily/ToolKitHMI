@@ -261,20 +261,33 @@ namespace ToolKitHMI.Services.Uds.Common
         /// 保证"列显示 = 详情面板 = 实际总线字节"三者一致。
         /// CAN FD 短帧含编码器 0xAA 物理填充、经典 CAN 发送帧为编码器有效字节、
         /// 接收帧为 ECU 实际发送字节（含其真实填充）——所见即总线所传。
+        /// 重发去重：超时重试会累计多次相同发送帧，仅取<b>首次传输尝试</b>的帧
+        /// （SF/FF 起始一次尝试，再次出现 SF/FF 即下一轮重发，截止）——
+        /// 重发次数由传输层错误信息注明，帧级证据（全部重发帧）保留在 ISO-TP Frames 详情面板。
         /// </summary>
         /// <param name="frameLogs">本次请求的帧日志（收发双向）</param>
         /// <param name="direction">提取方向（Send=请求列，Receive=响应列）</param>
-        /// <returns>连续 hex 流；该方向无任何帧时返回空串（调用方走推测兜底）</returns>
+        /// <returns>首次传输尝试的连续 hex 流；该方向无任何帧时返回空串（调用方走推测兜底）</returns>
         public static string BuildFrameStreamHex(IReadOnlyList<IsoTpFrameLog>? frameLogs, IsoTpFrameDirection direction)
         {
             if (frameLogs == null || frameLogs.Count == 0)
                 return string.Empty;
 
             var sb = new StringBuilder();
+            bool attemptStarted = false;
             foreach (IsoTpFrameLog frame in frameLogs)
             {
                 if (frame.Direction != direction || frame.Kind == IsoTpFrameKind.FlowControl)
                     continue;
+
+                // SF/FF 开启新一轮传输尝试：首次尝试已开始时遇到第二个 SF/FF，
+                // 说明是超时重发（重发必重发完整帧序），停止提取
+                if (frame.Kind != IsoTpFrameKind.ConsecutiveFrame)
+                {
+                    if (attemptStarted)
+                        break;
+                    attemptStarted = true;
+                }
 
                 byte[] raw = frame.RawData ?? Array.Empty<byte>();
                 for (int i = 0; i < raw.Length; i++)
