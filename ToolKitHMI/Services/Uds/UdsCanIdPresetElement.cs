@@ -13,6 +13,7 @@ namespace ToolKitHMI.Services.Uds
         private const string RequestCanIdAttribute = "requestCanId";
         private const string ResponseCanIdAttribute = "responseCanId";
         private const string FunctionCanIdAttribute = "functionCanId";
+        private const string EmbeddedConfigAttribute = "embeddedConfig";
 
         /// <summary>预设名称：约定为 OemType 枚举同名字符串（切换预设时单向联动安全算法）；
         /// 非 OemType 名字仅作人工标注（无联动）</summary>
@@ -21,6 +22,16 @@ namespace ToolKitHMI.Services.Uds
         {
             get => (string)this[NameAttribute];
             set => this[NameAttribute] = value;
+        }
+
+        /// <summary>关联的嵌入式 JSON 配置资源名（csproj EmbeddedResource 的 LogicalName）：
+        /// 启动时自动加载第一个含此属性的预设配置作为出厂默认；
+        /// 切换预设时联动加载对应嵌入式配置；空表示无关联</summary>
+        [ConfigurationProperty(EmbeddedConfigAttribute, DefaultValue = "")]
+        public string EmbeddedConfig
+        {
+            get => (string)this[EmbeddedConfigAttribute];
+            set => this[EmbeddedConfigAttribute] = value;
         }
 
         /// <summary>请求 CanId（Tester → ECU）</summary>

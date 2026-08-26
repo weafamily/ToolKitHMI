@@ -26,7 +26,8 @@
 | UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示右栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
 | UC-09 | 写 DID 后自动回读 | 勾选「$2E BackRead」，执行 0x2E 成功 | `UdsToolViewModel.cs:1846`（0x2E 成功后延时 100ms 补发 0x22） |
 | UC-10 | 清空诊断日志 | 点击「清空日志」 | `UdsToolViewModel.cs:129` `ClearLogCommand` |
-| UC-11 | 切换寻址配置热更新协议栈地址 + 单向联动安全算法 | 「寻址配置」下拉切换 | `UdsToolViewModel.cs:619` setter（`:695` LinkedOemType 联动算法）→ `:709` `UpdateStackAddressesIfOpen` |
+| UC-11 | 切换寻址配置热更新协议栈地址 + 单向联动安全算法 | 「寻址配置」下拉切换 | `UdsToolViewModel.cs:680` setter（`:698` LinkedOemType 联动算法、`:731` 嵌入式配置联动加载）→ `:724` `UpdateStackAddressesIfOpen` |
+| UC-12 | 出厂默认/切换预设时加载嵌入式配置 | 首次导航进入页面；「寻址配置」下拉切换至含 `embeddedConfig` 关联的预设 | `UdsToolViewModel.cs:2453`（OnNavigatedTo 出厂默认，`_defaultConfigLoaded` 幂等）→ `:2144` `LoadPresetEmbeddedConfigAsync` → `UdsConfigService.cs:125` `LoadEmbeddedConfigAsync`（含 CanId 门禁） |
 
 ### 1.3 功能清单
 
@@ -34,7 +35,7 @@
 |---|---|---|---|
 | 状态展示 | 本地会话 / 安全等级 | `UdsToolView.xaml:391`/`:397` ← `SessionInfo` | 由 `SessionChanged` 事件整体替换快照 |
 | 状态展示 | CAN 驱动状态 | `xaml:403` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
-| 选择项 | 寻址配置（TX/RX/FN） | `xaml:617` ← `CanIdSets`/`SelectedCanIdSet` | 初始项来自 app.config `udsCanIdPresets` 自定义配置节（`VM:98`，经 `IUdsCanIdConfigProvider` 读取，每组 `<add name="..." requestCanId="..." responseCanId="..." functionCanId="..."/>`）；name 约定为 OemType 同名字符串，切换预设时单向联动选中同名安全算法（`VM:695`，非 OemType 名字不联动）；配置节缺失/空/全部非法时回落内置兜底默认：`B70KSVIU 0x725/0x7A5/0x7DF`、`B70KSVDC 0x7E4/0x7EC/0x7DF` |
+| 选择项 | 寻址配置（TX/RX/FN） | `xaml:617` ← `CanIdSets`/`SelectedCanIdSet` | 初始项来自 app.config `udsCanIdPresets` 自定义配置节（`VM:98`，经 `IUdsCanIdConfigProvider` 读取，每组 `<add name="..." requestCanId="..." responseCanId="..." functionCanId="..." embeddedConfig="..."/>`）；name 约定为 OemType 同名字符串，切换预设时单向联动选中同名安全算法（`VM:698`，非 OemType 名字不联动）；`embeddedConfig` 关联嵌入式 JSON 资源（csproj `EmbeddedResource` 的 `LogicalName`），切换预设时联动加载对应整套配置（见 UC-12），留空表示无关联；配置节缺失/空/全部非法时回落内置兜底默认：`B70KSVIU 0x725/0x7A5/0x7DF`（关联 `Files.Uds_Config_B70KS_VIU.json`）、`B70KSVDC 0x7E4/0x7EC/0x7DF`（关联 `Files.Uds_Config_B70KS_VDC.json`） |
 | 选择项 | 安全算法 | `xaml:631` ← `SecurityAlgorithmOptions` | 4 种 OEM：Avatr/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:786`；切换寻址预设时经 LinkedOemType 联动覆盖，见 UC-11） |
 | 选择项 | 诊断服务（SID） | `xaml:644` ← `ServiceDescriptors` | 内置 12 种（`VM:83-97`），默认选中第一项 0x10 诊断会话控制（`VM:117`） |
 | 选择项 | 子功能 | `xaml:658` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
@@ -151,11 +152,11 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 | DID 模块 | `VM:449-590`、`:1607-1637` | 预设填充、自定义 DID 提交与规范化 | `ResolveDidValue`（`:1453`）、`PopulateDidPresets` |
 | 发送模块 | `VM:1639-2039` | 单发、命令序列、TesterPresent 启停 | `_sendLock`/`_requestCts`/`ExecuteSingleUdsRequestAsync` |
 | 批量模块 | `VM:2041-2235` | DID 遍历、进度统计、取消 | `_batchCts`/`BuildBatchProgressText` |
-| 配置模块 | `VM:2238-2527` | 加载/恢复/同步 CanIdSet/导出模板 | `_configLock`/`RestoreServiceStateFromConfig`/`SyncSelectedCanIdSet`（上限 20，`:2440`） |
+| 配置模块 | `VM:2101-2432` | 加载（外部文件/嵌入式资源）/恢复/同步 CanIdSet/导出模板 | `_configLock`/`RestoreUiFromCurrentConfig`（`:2183`）/`LoadPresetEmbeddedConfigAsync`（`:2144`）/`SyncSelectedCanIdSet`（上限 20） |
 | 日志详情模块 | `VM:885-1138` | 详情键值构建、ISO-TP 帧格式化、DTC/ASCII/Payload 解析 | `RefreshLogDetailItems`、`BuildResponsePayloadAscii` |
 | 协议栈 | `Services/Uds/Core/UdsProtocolStack.cs` | 六阶段执行、会话/安全/TP、事件发布 | `_executionLock`（`:85`）、`_retryPolicy`（`:78`） |
-| 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载（含 CanId 门禁）/保存/模板导出、预设回退 | `_templateCache`（`:23`，Lazy）、`CurrentConfig` 深拷贝（`:36`）、门禁（`:107`） |
-| CanId 预设提供者 | `Services/Uds/AppConfigUdsCanIdConfigProvider.cs` + `UdsCanIdPresetsSection/ElementCollection/Element` | app.config `udsCanIdPresets` 配置节反序列化（非法条目跳过、空节/缺失/格式错误兜底）、三元组数值匹配 | `GetBuiltInPresets()`/`IsMatch()`；接口 `IUdsCanIdConfigProvider` |
+| 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载（外部文件 `:91` / 嵌入式资源 `:125`，公共路径 `ApplyLoadedConfig` `:171` 含 CanId 门禁 `:183`）/保存/模板导出、预设回退、BOM 剥离（`:155`） | `_templateCache`（`:26`，Lazy）、`CurrentConfig` 深拷贝（`:39`）、`_embeddedResourceReader` 委托（`:82`，默认 `EmbeddedResourceHelper.ReadResourceAsString`，测试注入内存字典） |
+| CanId 预设提供者 | `Services/Uds/AppConfigUdsCanIdConfigProvider.cs` + `UdsCanIdPresetsSection/ElementCollection/Element` | app.config `udsCanIdPresets` 配置节反序列化（非法条目跳过、空节/缺失/格式错误兜底）、三元组数值匹配、`embeddedConfig` 属性携带（`CanIdSet.EmbeddedConfigResource`） | `GetBuiltInPresets()`/`IsMatch()`；接口 `IUdsCanIdConfigProvider` |
 
 ### 3.2 关键方法流程
 
@@ -250,32 +251,52 @@ shouldRun → StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval = 3
           tick = 功能寻址 0x7DF 发送 [3E 80] 且不注册接收器 + 会话 Touch                  UdsProtocolStack.cs:809
 ```
 
-**⑥ `LoadConfigurationAsync()` — 恢复顺序**（`VM:2247`）
+**⑥ `LoadConfigurationAsync()` — 外部文件加载**（`VM:2101`）
 
 ```
-OpenFileDialog（初始目录 = _configService.ConfigFilePath 所在目录）；取消 → return      VM:2249-2258
-await _configLock.WaitAsync()                                                            VM:2263
-LoadConfigAsync(filePath) == false → Warn return（不进入恢复流程）                       VM:2268
+OpenFileDialog（初始目录 = _configService.ConfigFilePath 所在目录）；取消 → return      VM:2103-2112
+await _configLock.WaitAsync()                                                            VM:2117
+LoadConfigAsync(filePath) == false → Warn return（不进入恢复流程）                       VM:2122
    └─ 服务层门禁：Connection 三元组（TX/RX/FN）经 IUdsCanIdConfigProvider.IsMatch
-      与 app.config 内置预设数值比较，均不匹配 → 拒绝加载（CurrentConfig/路径不变）   UdsConfigService.cs:107
-_isBatchUpdatingCanIds = true                                                            VM:2274
-① CAN ID：逐个 IsValidCanId 校验，非法则保留当前值 + Warn                                VM:2279-2290
-   SyncSelectedCanIdSet(实际值)：匹配则选中（触发 LinkedOemType 算法联动），
-   未匹配且 < 20 则新增并选中，达上限仅 Warn                                             VM:2293 / :2442
-   安全算法：Enum.TryParse<OemType>（配置显式指定时覆盖预设联动值，配置优先）             VM:2296
-   S3：SessionTimeoutSeconds > 0 ? 覆盖 : 回落 5s；FdFrame/FdBrs 缓存                    VM:2302-2308
-②③ RestoreServiceStateFromConfig()：                                                     VM:2311 / :2338
-   - 遍历 Services：更新已有 DisplayName（去重 "0x10 - " 前缀）/补全缺失 SID             VM:2343-2377
-   - 默认恢复选中服务列表第一项（0x10，触发 OnServiceChanged 清空 DID/Payload）   VM:2211-2220
-   - 严格顺序：SubFunction → CustomDid → DataPayload
-     （CustomDid setter 无条件清空 DataPayload，故 DataPayload 必须最后）                 VM:2406-2430
-④ PopulateCmdCommandOptions()（CmdPresets → 下拉）                                       VM:2314
-⑤ Info 日志汇总                                                                          VM:2317
-finally：_isBatchUpdatingCanIds=false → UpdateStackAddressesIfOpen()（一次性热更新）
-        → _configLock.Release()                                                          VM:2323-2330
+      与 app.config 内置预设数值比较，均不匹配 → 拒绝加载（CurrentConfig/路径不变）   UdsConfigService.cs:183
+RestoreUiFromCurrentConfig($"file:{filePath}")（恢复顺序见 ⑦c）                          VM:2128
+finally：_configLock.Release()                                                           VM:2133
 ```
 
-**⑦ `ExportTemplateAsync()`**（`VM:2484` / 核心 `:2509`）
+**⑦ `LoadPresetEmbeddedConfigAsync()` — 嵌入式配置加载（出厂默认 + 预设切换联动）**（`VM:2144`）
+
+```
+a) 触发源（两处，均 fire-and-forget、异常全覆盖）：
+   ① OnNavigatedTo 首次进入：_defaultConfigLoaded 幂等标志，取 CanIdSets 中第一个
+      含 EmbeddedConfigResource 的预设加载出厂默认；无关联预设保持模板默认        VM:2439 / :2453-2461
+      （KeepAlive=true 页面仅加载一次，不覆盖用户此后手动加载的外部配置）
+   ② SelectedCanIdSet setter 非批量分支：用户主动切换预设且预设含
+      EmbeddedConfigResource 时联动加载整套配置（DID 预设/命令序列/超时参数等）     VM:731-732
+      批量分支（RestoreUi 内 SyncSelectedCanIdSet 恢复期）不触发——
+      防止"外部配置加载→预设联动→再加载"循环及外部加载结果被预设配置覆盖
+b) 执行流程：
+   _destroyed != 0 → return（跨越 await 的续体守卫）                                      VM:2147
+   await _configLock.WaitAsync()（与外部配置加载/模板导出串行化）                          VM:2153
+   LoadEmbeddedConfigAsync(resource) == false → Warn return                               VM:2156
+      └─ 服务层：_embeddedResourceReader 委托读资源（默认 EmbeddedResourceHelper.
+         ReadResourceAsString）→ DeserializeConfig（剥 BOM）→ ApplyLoadedConfig
+         （null 字段防御 + CanId 门禁 + 触发 ConfigChanged）→ 不更新 ConfigFilePath   UdsConfigService.cs:125-150
+   RestoreUiFromCurrentConfig($"embedded:{resource}")                                     VM:2162
+c) RestoreUiFromCurrentConfig(sourceDescription)（外部文件/嵌入式资源加载的公共恢复路径） VM:2183
+   _isBatchUpdatingCanIds = true（批量保护：SyncSelectedCanIdSet 不触发嵌入式联动加载）   VM:2185
+   ① CAN ID：逐个 IsValidCanId 校验，非法则保留当前值 + Warn                              VM:2191-2202
+      SyncSelectedCanIdSet(实际值)：匹配则选中（LinkedOemType 算法联动），
+      未匹配且 < 20 则新增并选中，达上限仅 Warn
+   ② 安全算法：Enum.TryParse<OemType>（配置显式指定时覆盖预设联动值，配置优先）           VM:2208-2210
+   ③ S3：SessionTimeoutSeconds > 0 ? 覆盖 : 回落 5s；FdFrame/FdBrs 缓存                  VM:2214-2220
+   ④ RestoreServiceStateFromConfig()（严格顺序：SelectedService → SubFunction →
+      CustomDid → DataPayload）                                                           VM:2223
+   ⑤ PopulateCmdCommandOptions()（CmdPresets → 下拉）                                     VM:2226
+   ⑥ Info 日志汇总（来源=file:路径 / embedded:资源名）                                    VM:2229
+   finally：_isBatchUpdatingCanIds=false → UpdateStackAddressesIfOpen()（一次性热更新）   VM:2237-2239
+```
+
+**⑧ `ExportTemplateAsync()`**（`VM:2484` / 核心 `:2509`）
 
 ```
 SaveFileDialog（默认文件名 "Uds_Config_Template.json"，初始目录同配置目录）；取消 → return  VM:2487-2498
@@ -299,8 +320,10 @@ UdsToolViewModel
    │      ├── ExecuteAsync/ExecuteRawAsync/ChangeSessionAsync/RequestSecurityAccessAsync
    │      ├── Start·StopTesterPresentAsync
    │      └── 事件 DiagnosticEvent / SessionChanged / StackError → VM:174/:180/:187
-   ├── IUdsConfigService              （LoadConfigAsync 含 CanId 门禁 / ExportTemplateAsync / GetPresetsForService / GetCmdPresets）
-   │      └── IUdsCanIdConfigProvider （app.config udsCanIdPresets 配置节：CanIdSets 初始数据源 + 加载门禁匹配基准）
+   ├── IUdsConfigService              （LoadConfigAsync 外部文件加载含 CanId 门禁 / LoadEmbeddedConfigAsync 嵌入式资源加载含门禁
+   │                                   / ExportTemplateAsync / GetPresetsForService / GetCmdPresets）
+   │      ├── IUdsCanIdConfigProvider （app.config udsCanIdPresets 配置节：CanIdSets 初始数据源 + 加载门禁匹配基准 + embeddedConfig 关联）
+   │      └── EmbeddedResourceHelper  （嵌入式 JSON 资源读取，经 Func<string,string?> 委托注入——测试可替换）
    └── UdsErrorPresenterRegistry      （BuildErrorMessage → 详情面板「错误」项 VM:912）
                                       │
 UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFactory
@@ -374,7 +397,8 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | | `StartTesterPresentAsync(interval, ct)` / `StopTesterPresentAsync()` | `VM:2015`/`:2020`、`:2601` | TP 启停 |
 | | `IsTesterPresentRunning` | `VM:2034` | UI 状态回退基准 |
 | | 事件 `DiagnosticEvent` / `SessionChanged` / `StackError` | 订阅 `VM:169-171`，退订 `:2576-2578` | 日志/会话/错误 |
-| `IUdsConfigService` | `LoadConfigAsync(filePath)` | `VM:2268` | 加载 JSON |
+| `IUdsConfigService` | `LoadConfigAsync(filePath)` | `VM:2122` | 加载外部 JSON（含 CanId 门禁） |
+| | `LoadEmbeddedConfigAsync(resourceName)` | `VM:2156`（经 `LoadPresetEmbeddedConfigAsync` `:2144`） | 加载嵌入式 JSON 配置（出厂默认/预设切换联动，含 CanId 门禁，不更新 `ConfigFilePath`） |
 | | `ExportTemplateAsync(filePath)` | `VM:2514` | 导出模板（内存零影响） |
 | | `GetPresetsForService(sid)` | `VM:1610` | DID 预设（空则回落模板） |
 | | `GetCmdPresets()` | `VM:1987` | `$Cmd` 原始字符串列表 |
@@ -416,7 +440,8 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 ### 5.1 UDS 配置文件（JSON）
 
 - 默认路径：`<AppBaseDir>/Configs/UdsServiceConfig.json`（`App.xaml.cs:418`）
-- 加载：用户通过 `OpenFileDialog` 选择任意 `*.json`；加载成功后服务内部 `ConfigFilePath` 切换到新路径（`UdsConfigService.cs:93`）
+- 加载：用户通过 `OpenFileDialog` 选择任意 `*.json`；加载成功后服务内部 `ConfigFilePath` 切换到新路径（`UdsConfigService.cs:106`）
+- 嵌入式出厂配置：app.config `udsCanIdPresets` 预设的 `embeddedConfig` 属性关联嵌入式 JSON 资源（csproj `EmbeddedResource`，`LogicalName` 如 `Files.Uds_Config_B70KS_VIU.json`），格式与外部配置文件完全一致；启动/切换预设时加载且**不更新** `ConfigFilePath`（`UdsConfigService.cs:125`）
 - 根对象 `UdsServiceRootConfig`（`UdsConfigModels.cs:8`）：`Connection` / `Services` / `ParameterPreset` / `CmdPresets` / `Version` / `LastModified` / `Description`
 
 **`Connection`（`UdsConnectionConfig`，`UdsConfigModels.cs:38`）字段表**
@@ -585,6 +610,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-71 | 栈打开，序列 `$Cmd:2201F190,测试序列`，`ExecuteRawAsync` 返回 `Success=false`（Mock 不触发 DiagnosticEvent） | 调 `ExecuteCmdCommandAsync` | `DiagnosticLog` 无 VM 合成错误行（失败由协议栈 DiagnosticEvent 呈现，不重复） |
 | AC-72 | 外部配置 Connection 三元组与 app.config `udsCanIdPresets` 配置节任一预设数值匹配 / 均不匹配（含非法 CanId） | 调 `UdsConfigService.LoadConfigAsync`（`UdsConfigServiceTests`，provider Mock 控制决策） | 匹配 → 正常加载；不匹配 → 返回 false、`CurrentConfig`/`ConfigFilePath` 保持原值（外部数据不泄露）；provider 解析/匹配细节见 `AppConfigUdsCanIdConfigProviderTests`（含真实 App.config 反序列化契约测试） |
 | AC-73 | VM 已创建（预设 name 为 OemType 同名，如 B70KSVIU/B70KSVDC） | ① 切换 `SelectedCanIdSet` 至另一预设；② 手动改 `SelectedSecurityAlgorithm`；③ 切换至非 OemType 名字预设 | ① `SelectedSecurityAlgorithm` 变为同名算法（单向联动）；② 寻址预设与 CAN ID 不受影响（反向不联动）；③ 算法保持当前值（非 OemType 名字不联动，CAN ID 正常切换） |
+| AC-74 | ① 首次 `OnNavigatedTo`（`LoadEmbeddedConfigAsync` Mock 返回 true + 标记配置）；② 用户切换 `SelectedCanIdSet` 至含 `EmbeddedConfigResource` 的预设；③ 批量恢复期（外部配置加载触发的 `SyncSelectedCanIdSet`）；④ `LoadEmbeddedConfigAsync` 返回 false（资源缺失/JSON 错误/门禁拒绝）；⑤ 无任何预设含 `EmbeddedConfigResource` | ①②③④⑤ 分别构造后观察 | ① 出厂默认配置恢复到 UI（标记服务/CanId/算法出现），`_defaultConfigLoaded` 置位后二次导航不再触发；② 预设关联的整套配置（DID 预设/命令序列）联动加载；③ **不**触发嵌入式加载（外部配置加载结果不被预设配置覆盖）；④ Warn 且 UI 状态不变；⑤ 保持模板默认（Debug 日志）。服务层细节见 `UdsConfigServiceTests`（资源读取/BOM 剥离/门禁/`ConfigFilePath` 不变）与 `AppConfigUdsCanIdConfigProviderTests`（`embeddedConfig` 属性解析与兜底默认补全） |
 
 ### 6.2 边界与异常场景
 
@@ -621,7 +647,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `ILogService` | `MockBehavior.Loose` | 用 `Verify(l => l.Error(...), Times.Never)` 断言「取消不是故障」 |
 | `ICanServiceManager` | `MockBehavior.Strict` | `GetConnectionSnapshot`（驱动状态注入）、`GetConnectedChannel`、`AttachObserver`/`DetachObserver`、`IsAvailable` |
 | `IUdsProtocolStack` | `MockBehavior.Strict` | `IsOpen`、`OpenAsync`、`CloseAsync`、`SetS3Timeout`、`ExecuteAsync`、`ExecuteRawAsync`、`ChangeSessionAsync`、`RequestSecurityAccessAsync`、`Start/StopTesterPresentAsync`；事件用 `Mock.Raise` 触发 |
-| `IUdsConfigService` | `MockBehavior.Strict` | `CurrentConfig`、`ConfigFilePath`、`GetPresetsForService`、`GetCmdPresets`、`ExportTemplateAsync`、`LoadConfigAsync` |
+| `IUdsConfigService` | `MockBehavior.Strict` | `CurrentConfig`、`ConfigFilePath`、`GetPresetsForService`、`GetCmdPresets`、`ExportTemplateAsync`、`LoadConfigAsync`、`LoadEmbeddedConfigAsync`（嵌入式配置加载 Mock，配合标记配置断言 UI 恢复） |
 | `UdsErrorPresenterRegistry` | 直接 `new()`（内置策略在无参构造注册） | 详情面板「错误」文案 |
 
 **测试基础设施**（`ToolKitHMI.Tests`，xUnit + Moq + FluentAssertions）
@@ -656,3 +682,25 @@ $Cmd:{cmd1},{cmd2},...,{name}
 **迭代轨迹（备查）**：① 全量聚合（批量结束才见→数据迟滞）→ ② 定频冲刷 500ms（每次冲刷大量报文→Reset 全量重建跳转）→ ③ 逐条 Add 替代 Reset（ListCollectionView 崩溃→改逐行）→ ④ **最终：逐行直写 + 渲染治理**（`BatchCollectionBuffer` 组件已删除，不留死代码）。
 
 **测试**：`BatchObservableCollectionTests`（+AddRange 逐条 Add 索引/零 Reset 断言）、`DispatcherThrottleTests`（4 例）、`UdsLogEntryTests`（5 例）、`UdsToolViewAcceptanceTests.Batch_LogsAppearLive_PerLine_DuringBatch`（批量挂起窗口内日志逐行出现）；全量回归 830/830。
+
+---
+
+## 8. 更新记录（2026-08-26 · app.config 关联嵌入式 JSON 配置资源）
+
+**需求**：app.config 寻址预设增加 `embeddedConfig` 字段关联嵌入式 JSON 资源——应用启动时自动加载第一个含此属性的预设配置作为出厂默认；用户切换预设时联动加载对应嵌入式配置；无关联预设时保持模板默认（仍可手动加载外部配置）。
+
+**方案（单一数据源 + 门禁复用）**：
+
+| 组件 | 说明 | 文件 |
+|---|---|---|
+| `UdsCanIdPresetElement.EmbeddedConfig` | 配置节元素新增属性（`[ConfigurationProperty]`），承载关联资源名 | `Services/Uds/UdsCanIdPresetElement.cs` |
+| `CanIdSet.EmbeddedConfigResource` | 模型层镜像属性，随预设集合流经 Provider → VM | `Models/Uds/CanIdSet.cs` |
+| `AppConfigUdsCanIdConfigProvider` | 解析 `embeddedConfig` 属性并携带；`FallbackPresets` 兜底默认同步补全关联（VIU/VDC 各自 JSON） | `Services/Uds/AppConfigUdsCanIdConfigProvider.cs` |
+| `IUdsConfigService.LoadEmbeddedConfigAsync` | 接口新增方法：嵌入式资源加载（同样受 CanId 门禁约束；成功**不更新** `ConfigFilePath`） | `Services/Uds/IUdsConfigService.cs` |
+| `UdsConfigService` | 实现：`_embeddedResourceReader` 委托（默认 `EmbeddedResourceHelper.ReadResourceAsString`，测试注入内存字典）→ `DeserializeConfig`（提取为私有方法 + **BOM 剥离**防御）→ `ApplyLoadedConfig`（提取的公共应用路径：null 防御 → 门禁 → 赋值 → `ConfigChanged`，外部文件/嵌入式共用） | `Services/Uds/UdsConfigService.cs` |
+| `UdsToolViewModel` | ① 构造期 `_isBatchUpdatingCanIds` 批量保护（出厂默认不在构造函数加载）；② `SelectedCanIdSet` setter 非批量分支联动 `LoadPresetEmbeddedConfigAsync`（fire-and-forget，内部异常全覆盖 + `_destroyed` 续体守卫 + `_configLock` 串行化）；③ `OnNavigatedTo` 首次进入 `_defaultConfigLoaded` 幂等加载出厂默认；④ `RestoreUiFromCurrentConfig` 提取为公共恢复路径（外部文件/嵌入式共用，批量保护防止"加载→联动→再加载"循环） | `ViewModels/UdsToolViewModel.cs` |
+| 嵌入资源 | `Files/Uds_Config_B70KS_VIU.json` + `Files/Uds_Config_B70KS_VDC.json`（csproj `EmbeddedResource` + `LogicalName`，单文件发布自解压需要） | `ToolKitHMI.csproj` |
+
+**行为要点**：嵌入式加载不更新 `ConfigFilePath`（`SaveConfigAsync` 仍保存到原路径）；批量恢复期（`SyncSelectedCanIdSet`）不触发嵌入式联动——外部配置加载结果不被预设配置覆盖；门禁对嵌入式配置同样生效（资源 CanId 与预设不一致即拒绝，防错配资源）；KeepAlive=true 页面出厂默认仅加载一次，不覆盖用户此后手动加载的外部配置。
+
+**测试**：`UdsConfigServiceTests`（嵌入式加载成功/资源缺失/非法 JSON/BOM 剥离/门禁拒绝不触发事件/**门禁拒绝后内存配置保持上一成功值（状态零污染）**/**显式 null 字段防御填充**/`ConfigFilePath` 不变/真实嵌入资源契约）、`AppConfigUdsCanIdConfigProviderTests`（`embeddedConfig` 解析 + 兜底默认补全）、`UdsToolViewModelTests`（OnNavigatedTo 出厂默认恢复 + 二次导航幂等 + 切换预设联动加载 + 批量恢复期不触发 + **加载失败保持模板默认且失败后二次导航不重试** + **无 embeddedConfig 预设切换只切 CanId 不加载** + **门禁拒绝时 CanId 同步切换成功/配置不恢复/Warn 告警**）；全量回归 1016/1016。

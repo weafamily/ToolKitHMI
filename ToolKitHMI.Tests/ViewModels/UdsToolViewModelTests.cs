@@ -44,9 +44,23 @@ public class UdsToolViewModelTests
     /// <summary>与历史硬编码一致的内置预设（保证既有断言如 CanIdSets.Count==2 不受影响）</summary>
     private static readonly List<CanIdSet> DefaultCanIdPresets = new()
     {
-        new() { Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF" },
-        new() { Name = "B70KSVDC", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF" }
+        new()
+        {
+            Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF",
+            EmbeddedConfigResource = "Files.Uds_Config_B70KS_VIU.json"
+        },
+        new()
+        {
+            Name = "B70KSVDC", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF",
+            EmbeddedConfigResource = "Files.Uds_Config_B70KS_VDC.json"
+        }
     };
+
+    /// <summary>configService.CurrentConfig 的可变测试替身（LoadEmbeddedConfigAsync 成功后测试改写此值模拟加载结果）</summary>
+    private UdsServiceRootConfig _currentConfig = new();
+
+    /// <summary>provider 预设的可变测试替身（默认与生产一致；无嵌入式关联场景测试在 VM 构造前覆写）</summary>
+    private List<CanIdSet> _providerPresets = DefaultCanIdPresets;
 
     #region 纯函数测试(直接调用 UdsMessageFormatter,无需反射)
 
@@ -301,15 +315,18 @@ public class UdsToolViewModelTests
             _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
             _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
-            _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
+            _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(() => _currentConfig);
             _configServiceMock.SetupGet(c => c.ConfigFilePath).Returns("test.json");
             _configServiceMock.SetupGet(c => c.ConfigFileExists).Returns(false);
             _configServiceMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())
                 .Returns(new List<string>());
+            // 嵌入式配置加载默认失败（无出厂默认场景；联动测试按资源名覆写）
+            _configServiceMock.Setup(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()))
+                .ReturnsAsync(false);
             _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
-                .Returns(DefaultCanIdPresets);
+                .Returns(_providerPresets);
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
@@ -412,6 +429,8 @@ public class UdsToolViewModelTests
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())
                 .Returns(new List<string>());
+            _configServiceMock.Setup(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()))
+                .ReturnsAsync(false);
             _canIdConfigProviderMock.Setup(p => p.GetBuiltInPresets())
                 .Returns(DefaultCanIdPresets);
 
@@ -1023,6 +1042,224 @@ public class UdsToolViewModelTests
 
         vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU, "非 OemType 名字不应触发算法联动");
         vm.RequestCanId.Should().Be("0x733", "CAN ID 仍应正常切换");
+    }
+
+    #endregion
+
+    #region 嵌入式出厂配置加载（app.config embeddedConfig 关联）
+
+    /// <summary>
+    /// 带 Dispatcher 泵的轮询等待：fire-and-forget 联动续体投递到 Dispatcher 队列，
+    /// 必须泵空操作才能得到执行时机（纯 Task.Delay 无法驱动，AGENTS 12.2 轮询等待模式）。
+    /// </summary>
+    private async Task WaitUntilPumpedAsync(Func<bool> condition, string failMessage)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException(failMessage);
+            await DispatcherHelper.InvokeAsync(() => { });
+            await Task.Delay(20);
+        }
+    }
+
+    /// <summary>构造含自定义服务 SID 的出厂配置（RestoreServiceStateFromConfig 会动态添加到 ServiceDescriptors，作为恢复完成的可观察证据）</summary>
+    private static UdsServiceRootConfig FactoryConfigWithMarker(string tx, string rx, string fn, string algorithm) =>
+        new()
+        {
+            Connection = new UdsConnectionConfig
+            {
+                RequestCanId = tx, ResponseCanId = rx, FunctionCanId = fn, SecurityAlgorithm = algorithm
+            },
+            Services = new List<UdsServiceConfig>
+            {
+                new() { Sid = "0x99", DisplayName = "出厂测试服务" }
+            }
+        };
+
+    [Fact]
+    public async Task OnNavigatedTo_FirstTime_LoadsDefaultEmbeddedConfigAndRestoresUi()
+    {
+        // 启动默认：首次导航进入时加载第一个含 embeddedConfig 的预设关联配置
+        var vm = await CreateViewModelAsync();
+        _currentConfig = FactoryConfigWithMarker("0x725", "0x7A5", "0x7DF", "B70KSVIU");
+        _configServiceMock.Setup(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VIU.json"))
+            .ReturnsAsync(true);
+
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+
+        await WaitUntilPumpedAsync(
+            () => vm.ServiceDescriptors.Any(s => s.Sid == 0x99),
+            "出厂默认嵌入式配置未在超时内恢复到 UI（标记服务 0x99 未出现）");
+
+        vm.RequestCanId.Should().Be("0x725");
+        vm.ResponseCanId.Should().Be("0x7A5");
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU);
+
+        // 幂等：再次导航不重复加载（KeepAlive=true 页面仅首次加载出厂默认）
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+        await Task.Delay(100);
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SelectedCanIdSet_UserSwitchToPreset_LoadsLinkedEmbeddedConfig()
+    {
+        // 切换联动：用户主动切换预设时加载对应的嵌入式配置（叠加在算法单向联动之上）
+        var vm = await CreateViewModelAsync();
+        _currentConfig = FactoryConfigWithMarker("0x7E4", "0x7EC", "0x7DF", "B70KSVDC");
+        _configServiceMock.Setup(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VDC.json"))
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedCanIdSet = vm.CanIdSets[1]);
+
+        await WaitUntilPumpedAsync(
+            () => vm.ServiceDescriptors.Any(s => s.Sid == 0x99),
+            "切换预设后关联的嵌入式配置未在超时内加载（标记服务 0x99 未出现）");
+
+        vm.RequestCanId.Should().Be("0x7E4");
+        vm.ResponseCanId.Should().Be("0x7EC");
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVDC,
+            "配置显式算法应与预设 name 联动一致");
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VDC.json"),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task SelectedCanIdSet_BatchRestore_DoesNotTriggerEmbeddedLoad()
+    {
+        // 批量保护：外部配置加载恢复期（LoadConfigurationAsync 内 SyncSelectedCanIdSet）
+        // 走批量分支，不触发嵌入式加载——外部配置结果不被预设出厂配置覆盖
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            var field = typeof(UdsToolViewModel).GetField("_isBatchUpdatingCanIds",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            field!.SetValue(vm, true);
+            try { vm.SelectedCanIdSet = vm.CanIdSets[1]; }
+            finally { field.SetValue(vm, false); }
+        });
+
+        await Task.Delay(200);  // 给潜在 fire-and-forget 留出暴露窗口（不应有任何调用）
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()), Times.Never,
+            "批量恢复期间切换预设不得触发嵌入式配置加载");
+    }
+
+    [Fact]
+    public async Task OnNavigatedTo_NoPresetWithEmbeddedConfig_KeepsTemplateDefault()
+    {
+        // 无 embeddedConfig 预设：启动保持模板默认，不调用嵌入式加载
+        _providerPresets = new List<CanIdSet>
+        {
+            new() { Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF" }
+        };
+        var vm = await CreateViewModelAsync();
+
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+
+        await Task.Delay(100);
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()), Times.Never,
+            "无 embeddedConfig 关联的预设不应触发嵌入式加载");
+    }
+
+    [Fact]
+    public async Task OnNavigatedTo_FirstTime_LoadRejected_KeepsTemplateDefaultAndWarns()
+    {
+        // 门禁拒绝/资源缺失：出厂默认加载失败 → Warn 日志 + UI 保持构造期模板初始状态，
+        // 且失败后二次导航不重试（_defaultConfigLoaded 幂等标志已置位）
+        var vm = await CreateViewModelAsync();
+        _currentConfig = FactoryConfigWithMarker("0x725", "0x7A5", "0x7DF", "B70KSVIU");
+        // LoadEmbeddedConfigAsync 默认 mock 返回 false（CreateViewModelAsync 铺底）
+
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+
+        await WaitUntilPumpedAsync(
+            () => _logMock.Invocations.Any(i => i.Method.Name == nameof(ILogService.Warn)
+                && i.Arguments[0] is string msg && msg.Contains("加载失败")),
+            "出厂默认加载失败应记录含「加载失败」的 Warn 日志");
+
+        vm.RequestCanId.Should().Be("0x725",
+            "加载失败时 CAN ID 保持构造期选中预设（VIU）的初始值");
+        vm.ResponseCanId.Should().Be("0x7A5");
+        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
+            "加载失败时出厂配置不得恢复到 UI（标记服务 0x99 不出现）");
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VIU.json"),
+            Times.Once, "首次导航应恰好尝试加载一次出厂默认");
+
+        // 幂等：失败后二次导航不得重试（与成功路径的幂等行为一致）
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+        await Task.Delay(100);
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()), Times.Once,
+            "加载失败后二次导航不得重试出厂默认加载");
+    }
+
+    [Fact]
+    public async Task SelectedCanIdSet_UserSwitchToPresetWithoutEmbeddedConfig_SwitchesCanIdOnly()
+    {
+        // 空 embeddedConfig 预设切换：CAN ID 与算法联动正常切换，但不触发嵌入式配置加载
+        _providerPresets = new List<CanIdSet>
+        {
+            new()
+            {
+                Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF",
+                EmbeddedConfigResource = "Files.Uds_Config_B70KS_VIU.json"
+            },
+            new()
+            {
+                Name = "Supplier", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF"
+                // 无 EmbeddedConfigResource：该预设不关联嵌入式配置
+            }
+        };
+        var vm = await CreateViewModelAsync();
+        _currentConfig = FactoryConfigWithMarker("0x7E4", "0x7EC", "0x7DF", "B70KSVDC");
+
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedCanIdSet = vm.CanIdSets[1]);
+
+        vm.RequestCanId.Should().Be("0x7E4", "无关联预设切换仍应正常切换 CAN ID");
+        vm.ResponseCanId.Should().Be("0x7EC");
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.Supplier,
+            "name 为 OemType 同名的预设仍应单向联动算法");
+        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
+            "无关联预设切换不得加载/恢复任何嵌入式配置");
+
+        await Task.Delay(200);  // 给潜在 fire-and-forget 留出暴露窗口（不应有任何调用）
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync(It.IsAny<string>()), Times.Never,
+            "无 embeddedConfig 关联的预设切换不应触发嵌入式配置加载");
+    }
+
+    [Fact]
+    public async Task SelectedCanIdSet_UserSwitchToPreset_LoadRejected_CanIdSwitchedUiKeepsOldState()
+    {
+        // 门禁拒绝（LoadEmbeddedConfigAsync=false）的「明确告警的部分成功」：
+        // CanId/算法在 setter 内同步切换成功（数据来自 app.config 预设，与 JSON 无关），
+        // 但预设关联的整套配置（DID 预设/命令序列/超时参数）不恢复 + Warn 告警
+        var vm = await CreateViewModelAsync();
+        _currentConfig = FactoryConfigWithMarker("0x7E4", "0x7EC", "0x7DF", "B70KSVDC");
+        // LoadEmbeddedConfigAsync 默认 mock 返回 false（模拟门禁拒绝/资源缺失）
+
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedCanIdSet = vm.CanIdSets[1]);
+
+        await WaitUntilPumpedAsync(
+            () => _logMock.Invocations.Any(i => i.Method.Name == nameof(ILogService.Warn)
+                && i.Arguments[0] is string msg && msg.Contains("加载失败")),
+            "门禁拒绝应记录含「加载失败」的 Warn 日志");
+
+        vm.RequestCanId.Should().Be("0x7E4",
+            "CAN ID 来自 app.config 预设（setter 同步切换），不受嵌入式加载失败影响");
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVDC,
+            "算法联动同样在 setter 内同步完成");
+        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
+            "加载被拒绝时预设配置不得恢复到 UI（标记服务 0x99 不出现）");
+        _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VDC.json"),
+            Times.Once, "切换预设应恰好尝试加载一次关联的嵌入式配置");
     }
 
     #endregion

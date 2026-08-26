@@ -24,11 +24,20 @@ namespace ToolKitHMI.Services.Uds
         private const uint MaxCanIdValue = 0x1FFFFFFF;
 
         /// <summary>兜底默认预设（配置节缺失/全部非法时使用，与历史硬编码一致；
-        /// name 为 OemType 同名字符串，切换预设时单向联动安全算法）</summary>
+        /// name 为 OemType 同名字符串，切换预设时单向联动安全算法；
+        /// EmbeddedConfigResource 关联嵌入式出厂配置，无 app.config 部署同样可用）</summary>
         private static readonly CanIdSet[] FallbackPresets =
         {
-            new() { Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF" },
-            new() { Name = "B70KSVDC", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF" }
+            new()
+            {
+                Name = "B70KSVIU", RequestCanId = "0x725", ResponseCanId = "0x7A5", FunctionCanId = "0x7DF",
+                EmbeddedConfigResource = "Files.Uds_Config_B70KS_VIU.json"
+            },
+            new()
+            {
+                Name = "B70KSVDC", RequestCanId = "0x7E4", ResponseCanId = "0x7EC", FunctionCanId = "0x7DF",
+                EmbeddedConfigResource = "Files.Uds_Config_B70KS_VDC.json"
+            }
         };
 
         private readonly ILogService? _log;
@@ -135,6 +144,7 @@ namespace ToolKitHMI.Services.Uds
                 result.Add(new CanIdSet
                 {
                     Name = element.Name?.Trim() ?? string.Empty,
+                    EmbeddedConfigResource = element.EmbeddedConfig?.Trim() ?? string.Empty,
                     RequestCanId = tx!,
                     ResponseCanId = rx!,
                     FunctionCanId = fn!

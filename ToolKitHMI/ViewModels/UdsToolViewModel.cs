@@ -118,8 +118,11 @@ namespace ToolKitHMI.ViewModels
             InitializeCommands();
             SubscribeToEvents();
 
-            // 默认选中第一个 CAN ID 配置
-            SelectedCanIdSet = CanIdSets[0];
+            // 默认选中第一个 CAN ID 配置（批量保护：构造期不触发预设嵌入式配置联动加载，
+            // 出厂默认配置由 OnNavigatedTo 首次进入时统一加载）
+            _isBatchUpdatingCanIds = true;
+            try { SelectedCanIdSet = CanIdSets[0]; }
+            finally { _isBatchUpdatingCanIds = false; }
 
             // 默认选中第一个诊断服务（0x10 诊断会话控制）
             SelectedService = ServiceDescriptors.FirstOrDefault();
@@ -720,6 +723,13 @@ namespace ToolKitHMI.ViewModels
                         _isBatchUpdatingCanIds = false;
                         UpdateStackAddressesIfOpen();
                     }
+
+                    // 预设嵌入式配置联动加载（app.config embeddedConfig 关联）：用户主动
+                    // 切换预设时加载对应的整套配置（DID 预设/命令序列/超时参数等）。
+                    // 批量分支（LoadConfiguration/SyncSelectedCanIdSet 恢复期）不触发——
+                    // 外部配置加载结果不被预设配置覆盖。fire-and-forget：内部异常全覆盖。
+                    if (!string.IsNullOrEmpty(value.EmbeddedConfigResource))
+                        _ = LoadPresetEmbeddedConfigAsync(value);
                 }
             }
         }
@@ -2115,8 +2125,66 @@ namespace ToolKitHMI.ViewModels
                     return;
                 }
 
-                _isBatchUpdatingCanIds = true;
+                RestoreUiFromCurrentConfig($"file:{filePath}");
+            }
+            finally
+            {
+                // P1-5：释放配置文件互斥锁（含异常路径）
+                _configLock.Release();
+            }
+        }
 
+        /// <summary>
+        /// 加载寻址预设关联的嵌入式配置并恢复 UI（app.config udsCanIdPresets 的
+        /// embeddedConfig 关联）。供两处调用：① OnNavigatedTo 首次进入加载出厂默认；
+        /// ② SelectedCanIdSet setter 用户主动切换预设时联动加载。
+        /// fire-and-forget 调用（内部异常全覆盖，不向 UI 线程抛出）。
+        /// </summary>
+        /// <param name="preset">含 EmbeddedConfigResource 的寻址预设</param>
+        private async Task LoadPresetEmbeddedConfigAsync(CanIdSet preset)
+        {
+            // 跨越 await 的续体守卫：销毁后不再写 VM 状态
+            if (Volatile.Read(ref _destroyed) != 0)
+                return;
+
+            try
+            {
+                // P1-5：与外部配置加载/模板导出串行化，防止交错
+                await _configLock.WaitAsync();
+                try
+                {
+                    if (!await _configService.LoadEmbeddedConfigAsync(preset.EmbeddedConfigResource))
+                    {
+                        LogWarn($"[UDS] 预设嵌入式配置加载失败（资源缺失、JSON 错误或 CanId 门禁拒绝）— 预设={preset.Name} 资源={preset.EmbeddedConfigResource}");
+                        return;
+                    }
+
+                    RestoreUiFromCurrentConfig($"embedded:{preset.EmbeddedConfigResource}");
+                }
+                finally
+                {
+                    _configLock.Release();
+                }
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, $"[UDS] 加载预设嵌入式配置异常 — 预设={preset.Name}");
+            }
+        }
+
+        /// <summary>
+        /// 从 <see cref="_configService"/> 当前配置恢复全部 UI 状态（外部文件/嵌入式资源
+        /// 加载成功后的公共恢复路径）：① CAN ID + SelectedCanIdSet 同步 → ② 安全算法 →
+        /// ③ S3/Fd 缓存 → ④ 服务状态 → ⑤ 命令序列选项 → ⑥ 日志。
+        /// 批量保护内执行（RestoreUi 内的 SyncSelectedCanIdSet 不触发嵌入式联动加载，
+        /// 防止加载→联动→再加载的循环）。
+        /// </summary>
+        /// <param name="sourceDescription">来源描述（file:路径 / embedded:资源名，用于日志）</param>
+        private void RestoreUiFromCurrentConfig(string sourceDescription)
+        {
+            _isBatchUpdatingCanIds = true;
+            try
+            {
                 // ① 恢复 CAN ID（批量：setter 更新 UI 但跳过 UpdateStackAddressesIfOpen）
                 // 非法 CAN ID 不加载到 UI，保留当前值并告警
                 var conn = _configService.CurrentConfig.Connection;
@@ -2136,12 +2204,12 @@ namespace ToolKitHMI.ViewModels
                 // 同步 SelectedCanIdSet：使用实际赋值后的值（可能包含保留的旧值）
                 SyncSelectedCanIdSet(RequestCanId, ResponseCanId, FunctionCanId);
 
-                // 恢复安全算法
+                // ② 恢复安全算法（配置显式指定时覆盖预设联动值，配置优先）
                 if (!string.IsNullOrWhiteSpace(conn.SecurityAlgorithm)
                     && Enum.TryParse<OemType>(conn.SecurityAlgorithm, out var oem))
                     SelectedSecurityAlgorithm = oem;
 
-                // U-10 修复：读取 S3 会话超时时间（仅在配置文件显式指定且 > 0 时覆盖默认 5s）
+                // ③ U-10 修复：读取 S3 会话超时时间（仅在配置显式指定且 > 0 时覆盖默认 5s）
                 // 实际应用到协议栈在 TryOpenUdsStackAsync 中完成
                 if (conn.SessionTimeoutSeconds > 0)
                     _configuredS3TimeoutSeconds = conn.SessionTimeoutSeconds;
@@ -2151,26 +2219,24 @@ namespace ToolKitHMI.ViewModels
                 _configuredFdFrame = conn.FdFrame;
                 _configuredFdBrs = conn.FdBrs;
 
-                // ② ③ 恢复服务状态（SelectedService / SubFunction / DID / DataPayload）
+                // ④ 恢复服务状态（SelectedService / SubFunction / DID / DataPayload）
                 RestoreServiceStateFromConfig();
 
-                // ④ 恢复命令序列下拉选项（CmdPresets → CmdCommandOptions）
+                // ⑤ 恢复命令序列下拉选项（CmdPresets → CmdCommandOptions）
                 PopulateCmdCommandOptions();
 
-                // ⑤ 日志输出（文件日志）
-                LogInfo($"[UDS] 配置文件加载成功 — 文件={filePath} TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId} 算法={SelectedSecurityAlgorithm} 服务=0x{_selectedService?.Sid:X2}");
+                // ⑥ 日志输出（文件日志）
+                LogInfo($"[UDS] 配置加载成功并恢复 UI — 来源={sourceDescription} TX={RequestCanId} RX={ResponseCanId} FN={FunctionCanId} 算法={SelectedSecurityAlgorithm} 服务=0x{_selectedService?.Sid:X2}");
             }
             catch (Exception ex)
             {
-                LogError(ex, $"[UDS] 配置恢复 UI 状态时发生异常 — 文件={filePath}");
+                LogError(ex, $"[UDS] 配置恢复 UI 状态时发生异常 — 来源={sourceDescription}");
             }
             finally
             {
                 _isBatchUpdatingCanIds = false;
                 // 批量结束后一次性热更新协议栈 CAN ID
                 UpdateStackAddressesIfOpen();
-                // P1-5：释放配置文件互斥锁（含异常路径）
-                _configLock.Release();
             }
         }
 
@@ -2369,6 +2435,9 @@ namespace ToolKitHMI.ViewModels
 
         #region INavigationAware
 
+        /// <summary>出厂默认嵌入式配置是否已加载（幂等标志：OnNavigatedTo 仅首次触发）</summary>
+        private bool _defaultConfigLoaded;
+
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
             LogInfo($"[{nameof(UdsToolViewModel)}] 页面激活");
@@ -2377,6 +2446,19 @@ namespace ToolKitHMI.ViewModels
             // - 首次进入：此处是协议栈自动打开的触发点（原在构造函数，构造期 UI 未就绪且续体无守卫）
             // - 再次进入：兜底纠正离开期间可能漏通知的陈旧状态（观察者回调之外的第二道防线）
             RefreshCanStatus();
+
+            // 首次进入：加载出厂默认嵌入式配置（app.config 第一个含 embeddedConfig 的
+            // 预设关联）；无关联预设时保持模板默认。KeepAlive=true 页面仅加载一次，
+            // 不覆盖用户此后手动加载的外部配置
+            if (!_defaultConfigLoaded)
+            {
+                _defaultConfigLoaded = true;
+                var preset = CanIdSets.FirstOrDefault(p => !string.IsNullOrEmpty(p.EmbeddedConfigResource));
+                if (preset != null)
+                    _ = LoadPresetEmbeddedConfigAsync(preset);
+                else
+                    LogDebug("[UDS] 无预设关联嵌入式出厂配置，保持模板默认");
+            }
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;

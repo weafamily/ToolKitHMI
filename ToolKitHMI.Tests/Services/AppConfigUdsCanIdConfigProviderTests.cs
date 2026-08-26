@@ -21,14 +21,15 @@ namespace ToolKitHMI.Tests.Services
 
         /// <summary>构造含指定预设的配置节（程序化注入，绕过 app.config 读取）</summary>
         private static UdsCanIdPresetsSection Section(
-            params (string Name, string Tx, string Rx, string Fn)[] presets)
+            params (string Name, string Tx, string Rx, string Fn, string EmbeddedConfig)[] presets)
         {
             var section = new UdsCanIdPresetsSection();
-            foreach (var (name, tx, rx, fn) in presets)
+            foreach (var (name, tx, rx, fn, embeddedConfig) in presets)
             {
                 section.Presets.Add(new UdsCanIdPresetElement
                 {
                     Name = name,
+                    EmbeddedConfig = embeddedConfig,
                     RequestCanId = tx,
                     ResponseCanId = rx,
                     FunctionCanId = fn
@@ -40,8 +41,8 @@ namespace ToolKitHMI.Tests.Services
         /// <summary>默认双预设 Provider（B70KSVIU 725/7A5/7DF + B70KSVDC 7E4/7EC/7DF，与 App.config 内置一致）</summary>
         private static AppConfigUdsCanIdConfigProvider DefaultProvider() =>
             new(sectionLoader: () => Section(
-                ("B70KSVIU", "0x725", "0x7A5", "0x7DF"),
-                ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF")));
+                ("B70KSVIU", "0x725", "0x7A5", "0x7DF", "Files.Uds_Config_B70KS_VIU.json"),
+                ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF", "Files.Uds_Config_B70KS_VDC.json")));
 
         #region GetBuiltInPresets 解析
 
@@ -54,10 +55,13 @@ namespace ToolKitHMI.Tests.Services
 
             presets.Should().HaveCount(2);
             presets[0].Name.Should().Be("B70KSVIU", "name 应原样携带（驱动安全算法单向联动）");
+            presets[0].EmbeddedConfigResource.Should().Be("Files.Uds_Config_B70KS_VIU.json",
+                "embeddedConfig 应原样携带（驱动嵌入式配置联动加载）");
             presets[0].RequestCanId.Should().Be("0x725");
             presets[0].ResponseCanId.Should().Be("0x7A5");
             presets[0].FunctionCanId.Should().Be("0x7DF");
             presets[1].Name.Should().Be("B70KSVDC");
+            presets[1].EmbeddedConfigResource.Should().Be("Files.Uds_Config_B70KS_VDC.json");
             presets[1].RequestCanId.Should().Be("0x7E4");
             presets[1].ResponseCanId.Should().Be("0x7EC");
             presets[1].FunctionCanId.Should().Be("0x7DF");
@@ -74,10 +78,13 @@ namespace ToolKitHMI.Tests.Services
 
             presets.Should().HaveCount(2);
             presets[0].Name.Should().Be("B70KSVIU", "兜底预设同样携带 OemType 同名（保证联动可用）");
+            presets[0].EmbeddedConfigResource.Should().Be("Files.Uds_Config_B70KS_VIU.json",
+                "兜底预设同样携带嵌入式配置关联（无 app.config 部署时出厂默认仍可用）");
             presets[0].RequestCanId.Should().Be("0x725");
             presets[0].ResponseCanId.Should().Be("0x7A5");
             presets[0].FunctionCanId.Should().Be("0x7DF");
             presets[1].Name.Should().Be("B70KSVDC");
+            presets[1].EmbeddedConfigResource.Should().Be("Files.Uds_Config_B70KS_VDC.json");
             presets[1].RequestCanId.Should().Be("0x7E4");
             presets[1].ResponseCanId.Should().Be("0x7EC");
             presets[1].FunctionCanId.Should().Be("0x7DF");
@@ -111,10 +118,10 @@ namespace ToolKitHMI.Tests.Services
         {
             // 非法条目（属性缺失/超 29 位上限/非 0x 前缀）跳过，合法条目保留
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
-                ("P1", "0x725", "0x7A5", ""),               // functionCanId 缺失
-                ("P2", "0x20000000", "0x456", "0x789"),     // 超 29 位上限
-                ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF"),    // 合法
-                ("P4", "ZZ", "0x1", "0x2")));               // 非 0x 前缀
+                ("P1", "0x725", "0x7A5", "", ""),
+                ("P2", "0x20000000", "0x456", "0x789", ""),
+                ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF", "Files.Uds_Config_B70KS_VDC.json"),
+                ("P4", "ZZ", "0x1", "0x2", "")));
 
             var presets = provider.GetBuiltInPresets();
 
@@ -127,7 +134,7 @@ namespace ToolKitHMI.Tests.Services
         public void GetBuiltInPresets_AllEntriesMalformed_ReturnsFallbackDefaults()
         {
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
-                ("P1", "a", "b", "c"), ("P2", "1", "2", "3")));
+                ("P1", "a", "b", "c", ""), ("P2", "1", "2", "3", "")));
 
             var presets = provider.GetBuiltInPresets();
 
@@ -139,8 +146,8 @@ namespace ToolKitHMI.Tests.Services
         public void GetBuiltInPresets_TrimsWhitespaceAroundAttributeValues()
         {
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
-                (" B70KSVIU ", " 0x725 ", " 0x7A5 ", " 0x7DF "),
-                ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF")));
+                (" B70KSVIU ", " 0x725 ", " 0x7A5 ", " 0x7DF ", " Files.Uds_Config_B70KS_VIU.json "),
+                ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF", "")));
 
             var presets = provider.GetBuiltInPresets();
 
@@ -154,7 +161,7 @@ namespace ToolKitHMI.Tests.Services
         {
             // 仅一组自定义预设：正常使用该预设（组数不限于 2）
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
-                ("Avatr", "0x733", "0x77A", "0x7DF")));
+                ("Avatr", "0x733", "0x77A", "0x7DF", "")));
 
             var presets = provider.GetBuiltInPresets();
 
@@ -194,9 +201,15 @@ namespace ToolKitHMI.Tests.Services
                     $"第 {i} 组预设的 responseCanId 应原样保留");
                 presets[i].FunctionCanId.Should().Be(element.FunctionCanId.Trim(),
                     $"第 {i} 组预设的 functionCanId 应原样保留");
+                presets[i].EmbeddedConfigResource.Should().Be(element.EmbeddedConfig?.Trim() ?? string.Empty,
+                    $"第 {i} 组预设的 embeddedConfig 应原样保留");
                 presets[i].LinkedOemType.Should().NotBeNull(
                     $"第 {i} 组预设的 name='{element.Name}' 必须是 OemType 同名字符串，否则安全算法联动静默失效");
             }
+
+            // 出厂默认可用性契约：至少一组预设关联嵌入式配置（否则启动默认加载静默失效）
+            presets.Should().Contain(p => !string.IsNullOrEmpty(p.EmbeddedConfigResource),
+                "App.config 至少一组预设必须声明 embeddedConfig，否则无出厂默认配置可加载");
         }
 
         [Fact]

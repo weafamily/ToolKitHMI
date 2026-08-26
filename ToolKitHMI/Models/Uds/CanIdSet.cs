@@ -13,6 +13,12 @@ namespace ToolKitHMI.Models.Uds
         /// 空/非 OemType 名字不联动（仅作人工标注）</summary>
         public string Name { get; set; } = string.Empty;
 
+        /// <summary>关联的嵌入式 JSON 配置资源名（app.config embeddedConfig 属性，
+        /// 对应 csproj EmbeddedResource 的 LogicalName）：启动时自动加载第一个含此属性的
+        /// 预设配置作为出厂默认；切换预设时联动加载对应嵌入式配置；
+        /// 空表示该预设无关联嵌入式配置</summary>
+        public string EmbeddedConfigResource { get; set; } = string.Empty;
+
         public string RequestCanId { get; set; } = string.Empty;
         public string ResponseCanId { get; set; } = string.Empty;
         public string FunctionCanId { get; set; } = string.Empty;

@@ -53,6 +53,12 @@
     <EmbeddedResource Include="Files\hwa_canid_config.json">
       <LogicalName>Files.hwa_canid_config.json</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Files\Uds_Config_B70KS_VIU.json">
+      <LogicalName>Files.Uds_Config_B70KS_VIU.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Files\Uds_Config_B70KS_VDC.json">
+      <LogicalName>Files.Uds_Config_B70KS_VDC.json</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="NLog.config">
       <LogicalName>NLog.config</LogicalName>
     </EmbeddedResource>

@@ -6,17 +6,19 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ToolKitHMI.Globals;
 
 namespace ToolKitHMI.Services.Uds
 {
     /// <summary>
     /// UDS 配置服务（Repository 模式）。
-    /// 负责从 JSON 文件加载/保存诊断服务配置和 DID 预设。
+    /// 负责从 JSON 文件/嵌入式 JSON 资源加载、保存诊断服务配置和 DID 预设。
     /// </summary>
     public class UdsConfigService : IUdsConfigService
     {
         private readonly ILogService? _log;
         private readonly IUdsCanIdConfigProvider? _canIdConfigProvider;
+        private readonly Func<string, string?> _embeddedResourceReader;
         private string _configFilePath;
         private UdsServiceRootConfig _config = new();
 
@@ -66,14 +68,18 @@ namespace ToolKitHMI.Services.Uds
         /// <param name="configFilePath">默认配置文件路径</param>
         /// <param name="log">日志服务（可为 null）</param>
         /// <param name="canIdConfigProvider">内置 CanId 预设提供者（app.config）；
-        /// 非 null 时启用加载门禁——外部配置的诊断 CanId 三元组与内置预设均不匹配则拒绝加载；
+        /// 非 null 时启用加载门禁——外部/嵌入式配置的诊断 CanId 三元组与内置预设均不匹配则拒绝加载；
         /// null 时跳过门禁（生产经 DI 注入，测试可不注入）</param>
+        /// <param name="embeddedResourceReader">嵌入式资源读取委托（默认
+        /// <see cref="EmbeddedResourceHelper.ReadResourceAsString"/>；测试注入内存字典模拟）</param>
         public UdsConfigService(string configFilePath, ILogService? log = null,
-            IUdsCanIdConfigProvider? canIdConfigProvider = null)
+            IUdsCanIdConfigProvider? canIdConfigProvider = null,
+            Func<string, string?>? embeddedResourceReader = null)
         {
             _configFilePath = configFilePath;
             _log = log;
             _canIdConfigProvider = canIdConfigProvider;
+            _embeddedResourceReader = embeddedResourceReader ?? EmbeddedResourceHelper.ReadResourceAsString;
         }
 
         /// <summary>
@@ -90,34 +96,14 @@ namespace ToolKitHMI.Services.Uds
                     return false;
 
                 var json = await File.ReadAllTextAsync(filePath, Encoding.UTF8);
-                var config = JsonSerializer.Deserialize<UdsServiceRootConfig>(json, _jsonOptions);
+                var config = DeserializeConfig(json);
                 if (config == null)
                     return false;
 
-                // 防御 JSON 中显式 null 字段覆盖默认值（System.Text.Json 会用 null 覆盖 = new() 初始值）
-                config.Connection ??= new UdsConnectionConfig();
-                config.Services ??= new List<UdsServiceConfig>();
-                config.ParameterPreset ??= new UdsParameterPresetConfig();
-                config.CmdPresets ??= new List<string>();
-
-                // 加载门禁：外部配置的诊断 CanId 三元组必须匹配内置预设（app.config
-                // UdsCanIdPresets）之一，均不匹配则拒绝加载——防止错误 ECU 的配置把
-                // 诊断报文发往错误 CAN ID。拒绝时 CurrentConfig/ConfigFilePath 保持
-                // 不变（"不加载外部配置数据"）；provider 未注入（null）时跳过门禁。
-                if (_canIdConfigProvider != null && !_canIdConfigProvider.IsMatch(config.Connection))
-                {
-                    _log?.Warn($"[UDS Config] 配置文件诊断 CanId (TX={config.Connection.RequestCanId} " +
-                               $"RX={config.Connection.ResponseCanId} FN={config.Connection.FunctionCanId}) " +
-                               $"与 app.config 内置预设均不匹配，拒绝加载 — 文件={filePath}");
+                if (!ApplyLoadedConfig(config, filePath))
                     return false;
-                }
 
-                _config = config;
                 _configFilePath = filePath;  // 后续 SaveConfigAsync 保存到新路径
-                // M-10 修复：安全触发事件，锁内获取委托引用后锁外 Invoke
-                EventHandler? handlers;
-                lock (_eventLock) handlers = _configChangedHandlers;
-                handlers?.Invoke(this, EventArgs.Empty);
                 return true;
             }
             catch (Exception ex)
@@ -125,6 +111,89 @@ namespace ToolKitHMI.Services.Uds
                 _log?.Error(ex, $"[UDS Config] 从 {filePath} 加载配置失败");
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 从嵌入式 JSON 资源加载配置（app.config udsCanIdPresets 的 embeddedConfig 关联）。
+        /// 应用作出厂默认配置（启动时自动加载）或切换寻址预设时的联动加载。
+        /// 同样受 CanId 门禁约束（嵌入式配置 CanId 必须匹配内置预设）；
+        /// 加载成功<b>不更新</b> ConfigFilePath（嵌入式资源无文件路径，
+        /// SaveConfigAsync 仍保存到原路径）。
+        /// </summary>
+        /// <param name="resourceName">嵌入式资源名（csproj EmbeddedResource 的 LogicalName）</param>
+        /// <returns>成功返回 true；资源不存在或解析失败返回 false（保持原有配置不变）</returns>
+        public Task<bool> LoadEmbeddedConfigAsync(string resourceName)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(resourceName))
+                    return Task.FromResult(false);
+
+                var json = _embeddedResourceReader(resourceName);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    _log?.Warn($"[UDS Config] 嵌入式配置资源不存在或为空 — 资源={resourceName}");
+                    return Task.FromResult(false);
+                }
+
+                var config = DeserializeConfig(json);
+                if (config == null)
+                    return Task.FromResult(false);
+
+                return Task.FromResult(ApplyLoadedConfig(config, $"embedded:{resourceName}"));
+            }
+            catch (Exception ex)
+            {
+                _log?.Error(ex, $"[UDS Config] 从嵌入式资源 {resourceName} 加载配置失败");
+                return Task.FromResult(false);
+            }
+        }
+
+        /// <summary>反序列化 JSON 文本为配置对象（null/空文本返回 null）。
+        /// 剥离 UTF-8 BOM 前缀：StreamReader 读流时已剥离，但字符串直传场景
+        /// （委托注入/未来读取方式）需防御——<see cref="JsonSerializer"/> 不容忍 BOM。</summary>
+        private static UdsServiceRootConfig? DeserializeConfig(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+            if (json[0] == '\uFEFF')
+                json = json[1..];
+            return JsonSerializer.Deserialize<UdsServiceRootConfig>(json, _jsonOptions);
+        }
+
+        /// <summary>
+        /// 应用已反序列化的配置到服务内部状态（文件/嵌入式资源加载的公共路径）：
+        /// null 字段防御 → CanId 门禁 → 更新 _config → 触发 ConfigChanged。
+        /// </summary>
+        /// <param name="config">已反序列化的配置对象</param>
+        /// <param name="sourceDescription">来源描述（文件路径或 embedded:资源名，用于日志）</param>
+        /// <returns>门禁通过并应用返回 true；拒绝返回 false（内部状态不变）</returns>
+        private bool ApplyLoadedConfig(UdsServiceRootConfig config, string sourceDescription)
+        {
+            // 防御 JSON 中显式 null 字段覆盖默认值（System.Text.Json 会用 null 覆盖 = new() 初始值）
+            config.Connection ??= new UdsConnectionConfig();
+            config.Services ??= new List<UdsServiceConfig>();
+            config.ParameterPreset ??= new UdsParameterPresetConfig();
+            config.CmdPresets ??= new List<string>();
+
+            // 加载门禁：配置的诊断 CanId 三元组必须匹配内置预设（app.config
+            // udsCanIdPresets）之一，均不匹配则拒绝加载——防止错误 ECU 的配置把
+            // 诊断报文发往错误 CAN ID。拒绝时 CurrentConfig/ConfigFilePath 保持
+            // 不变（"不加载外部配置数据"）；provider 未注入（null）时跳过门禁。
+            if (_canIdConfigProvider != null && !_canIdConfigProvider.IsMatch(config.Connection))
+            {
+                _log?.Warn($"[UDS Config] 配置诊断 CanId (TX={config.Connection.RequestCanId} " +
+                           $"RX={config.Connection.ResponseCanId} FN={config.Connection.FunctionCanId}) " +
+                           $"与 app.config 内置预设均不匹配，拒绝加载 — 来源={sourceDescription}");
+                return false;
+            }
+
+            _config = config;
+            // M-10 修复：安全触发事件，锁内获取委托引用后锁外 Invoke
+            EventHandler? handlers;
+            lock (_eventLock) handlers = _configChangedHandlers;
+            handlers?.Invoke(this, EventArgs.Empty);
+            return true;
         }
 
         /// <summary>异步保存当前配置到 JSON 文件</summary>
