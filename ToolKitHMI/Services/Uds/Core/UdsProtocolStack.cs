@@ -922,10 +922,9 @@ namespace ToolKitHMI.Services.Uds.Core
                 var rxId = _transport.RxId;
                 var sid = $"0x{result.Sid:X2}";
 
-                // 请求列: ISO-TP 消息有效字节流（各帧 PCI + 净荷），无填充不分行
-                var reqHex = FormatRequestDisplay(result.RequestData);
+                // 请求/响应列: 实测帧日志的实际帧字节流（与详情面板 ISO-TP Frames 同源）
+                var reqHex = FormatRequestDisplay(result.RequestData, result.FrameLogs);
 
-                // 响应列: 基于实际帧日志显示，包含PCI信息，8字节一行，0xCC 填充
                 var respHex = FormatResponseDisplay(result.ResponseData, result.FrameLogs);
 
                 // DLC 计算 — 实际总线传输总字节数（实测帧日志优先，无帧日志按编码规则推测）：
@@ -1051,16 +1050,17 @@ namespace ToolKitHMI.Services.Uds.Core
         }
 
         /// <summary>
-        /// 格式化请求数据为显示字符串：ISO-TP 消息有效字节流（各帧 PCI 头 + 净荷），
-        /// 无填充、不强制分行，随列宽自然换行。
-        ///
-        /// 2026-08-26 两轮调整：先取消 8 字节分行 + 0xAA 填充（用户需求"取消请求列
-        /// 8 字节截断"），但纯净荷丢失了 SF PCI 长度声明（如 [10 03] 只显示 "10 03"，
-        /// 长度信息 02 不可见）；现按编码规则重建含 PCI 的完整有效字节流
-        /// （[10 03](2B) → "02 10 03"），帧级填充/分帧明细仍经详情面板查看。
+        /// 格式化请求列显示：实测优先——直接取帧日志中发送方向（跳过流控帧）的实际帧字节流，
+        /// 与详情面板 ISO-TP Frames 条目、DLC 实测同源（Single Source of Truth），
+        /// CAN FD 短帧的 0xAA 物理填充、多帧全部帧序均如实显示。
+        /// 无帧日志时（理论不发生于常规路径）按编码规则推测兜底。
         /// </summary>
-        private string FormatRequestDisplay(byte[] data)
+        private string FormatRequestDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
+            string measured = UdsMessageFormatter.BuildFrameStreamHex(frameLogs, IsoTpFrameDirection.Send);
+            if (measured.Length > 0)
+                return measured;
+
             return UdsMessageFormatter.BuildIsoTpMessageHex(data, _connectionConfig?.FdFrame ?? true);
         }
 
@@ -1083,58 +1083,23 @@ namespace ToolKitHMI.Services.Uds.Core
         }
 
         /// <summary>
-        /// 格式化响应数据为显示字符串，每行恰好 8 字节，不足用 0xCC 填充。
-        /// 
-        /// 基于实际帧日志显示，包含真实的PCI信息。
-        /// 
-        /// 单帧（≤7字节）→ [SF PCI] [data…] [CC 填充到8字节]，共 1 行
-        ///   例: [50 03 00 32 01 F4](6B) → "06 50 03 00 32 01 F4 CC"
-        /// 多帧（>7字节）→ 按实际帧序列显示，每行8字节，包含PCI信息
-        ///   例: FF帧 "11 3F 59 0A 09 91 1A 11"
-        ///       CF帧 "21 00 90 80 16 00 90 80"
+        /// 格式化响应列显示：实测优先——直接取帧日志中接收方向（跳过流控帧）的实际帧字节流，
+        /// 与请求列、详情面板 ISO-TP Frames 条目、DLC 实测同源（Single Source of Truth）。
+        ///
+        /// 2026-08-26 统一数据来源：原实现做三处显示层加工导致与详情面板/请求列不一致——
+        /// ① 截断尾部 0x00 填充（ECU 实际发送的填充字节被丢弃）② 补 0xCC 合成填充
+        /// （覆盖 ECU 真实填充，总线数据被显示层篡改）③ 强制 8 字节分行（与请求列格式不对称）。
+        /// 统一后显示 ECU 实际发送的完整字节序列，所见即总线所传。
+        /// 无帧日志时按编码规则推测兜底（0xCC 填充、8 字节分行仅保留于此兜底路径）。
         /// </summary>
         private static string FormatResponseDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
             if (data == null || data.Length == 0)
                 return string.Empty;
 
-            if (frameLogs != null && frameLogs.Count > 0)
-            {
-                var sb = new System.Text.StringBuilder();
-                bool firstLine = true;
-                foreach (var frameLog in frameLogs)
-                {
-                    if (frameLog.Direction != IsoTpFrameDirection.Receive)
-                        continue;
-
-                    if (frameLog.Kind == IsoTpFrameKind.FlowControl)
-                        continue;
-
-                    if (!firstLine)
-                        sb.AppendLine();
-                    firstLine = false;
-
-                    var rawData = frameLog.RawData;
-                    int actualLen = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(frameLog.Kind, rawData);
-
-                    for (int i = 0; i < actualLen; i++)
-                    {
-                        if (i > 0)
-                            sb.Append(' ');
-                        sb.Append($"{rawData[i]:X2}");
-                    }
-
-                    int remaining = actualLen % 8;
-                    if (remaining > 0)
-                    {
-                        for (int i = 0; i < 8 - remaining; i++)
-                        {
-                            sb.Append(" CC");
-                        }
-                    }
-                }
-                return sb.ToString();
-            }
+            string measured = UdsMessageFormatter.BuildFrameStreamHex(frameLogs, IsoTpFrameDirection.Receive);
+            if (measured.Length > 0)
+                return measured;
 
             return UdsMessageFormatter.FormatIsoTpFrames(data, 0xCC, true, true);
         }

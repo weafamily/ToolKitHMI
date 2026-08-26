@@ -29,7 +29,5 @@ namespace ToolKitHMI.Services.Uds.Core
         };
 
         public string RawDataHex => BitConverter.ToString(RawData).Replace("-", " ");
-
-        public string FrameSummary => $"{Timestamp} {DirectionDisplay} 0x{CanId:X} [{KindDisplay}] PCI=0x{Pci:X2} {RawDataHex}";
     }
 }

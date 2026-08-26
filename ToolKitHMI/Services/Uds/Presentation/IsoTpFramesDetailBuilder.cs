@@ -1,11 +1,17 @@
 using System.Text;
 using ToolKitHMI.Models.Uds;
-using ToolKitHMI.Services.Uds.Common;
 using ToolKitHMI.Services.Uds.Core;
 
 namespace ToolKitHMI.Services.Uds.Presentation
 {
-    /// <summary>ISO-TP Frames 条目：FrameLogs 非空时逐帧输出。</summary>
+    /// <summary>
+    /// ISO-TP Frames 条目：FrameLogs 非空时逐帧输出。
+    ///
+    /// 2026-08-26 统一数据来源：直接显示 RawData 实际字节（状态机记录的总线原始帧），
+    /// 不截断尾部填充、不补合成填充（原 0xAA/0xCC 合成会覆盖 ECU 真实填充字节）——
+    /// 与诊断日志请求/响应列（UdsMessageFormatter.BuildFrameStreamHex）、DLC 实测同源，
+    /// 保证"列显示 = 详情面板 = 实际总线字节"一致。
+    /// </summary>
     internal sealed class IsoTpFramesDetailBuilder : IUdsLogDetailBuilder
     {
         public LogDetailItem? Build(UdsLogEntry entry)
@@ -23,26 +29,15 @@ namespace ToolKitHMI.Services.Uds.Presentation
                 }
                 first = false;
 
-                var rawData = frameLog.RawData;
-                int actualLen = UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(frameLog.Kind, rawData);
-
                 var dataSb = new StringBuilder();
-                for (int i = 0; i < actualLen; i++)
+                byte[] raw = frameLog.RawData ?? System.Array.Empty<byte>();
+                for (int i = 0; i < raw.Length; i++)
                 {
                     if (i > 0)
                         dataSb.Append(' ');
-                    dataSb.Append($"{rawData[i]:X2}");
+                    dataSb.Append(raw[i].ToString("X2"));
                 }
 
-                int remaining = actualLen % 8;
-                if (remaining > 0)
-                {
-                    byte padByte = frameLog.Direction == IsoTpFrameDirection.Send ? (byte)0xAA : (byte)0xCC;
-                    for (int i = 0; i < 8 - remaining; i++)
-                    {
-                        dataSb.Append($" {padByte:X2}");
-                    }
-                }
                 frameLogsSb.Append($"0x{frameLog.CanId:X} [{frameLog.KindDisplay}] {dataSb}");
             }
 

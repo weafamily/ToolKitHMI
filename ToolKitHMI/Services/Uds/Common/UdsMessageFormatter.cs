@@ -252,6 +252,42 @@ namespace ToolKitHMI.Services.Uds.Common
         }
 
         /// <summary>
+        /// 从帧日志提取指定方向的实际帧字节流 hex 显示（空格分隔，连续流）：
+        /// 按帧顺序串联各帧 RawData（跳过流控帧），不做任何显示层加工——
+        /// 不截断尾部填充、不合成填充字节、不分行（换行由 UI 按列宽自然处理）。
+        ///
+        /// 这是诊断日志请求/响应列的统一数据入口（Single Source of Truth）：
+        /// 帧日志（状态机 LogFrame 记录）与详情面板 ISO-TP Frames 条目同源，
+        /// 保证"列显示 = 详情面板 = 实际总线字节"三者一致。
+        /// CAN FD 短帧含编码器 0xAA 物理填充、经典 CAN 发送帧为编码器有效字节、
+        /// 接收帧为 ECU 实际发送字节（含其真实填充）——所见即总线所传。
+        /// </summary>
+        /// <param name="frameLogs">本次请求的帧日志（收发双向）</param>
+        /// <param name="direction">提取方向（Send=请求列，Receive=响应列）</param>
+        /// <returns>连续 hex 流；该方向无任何帧时返回空串（调用方走推测兜底）</returns>
+        public static string BuildFrameStreamHex(IReadOnlyList<IsoTpFrameLog>? frameLogs, IsoTpFrameDirection direction)
+        {
+            if (frameLogs == null || frameLogs.Count == 0)
+                return string.Empty;
+
+            var sb = new StringBuilder();
+            foreach (IsoTpFrameLog frame in frameLogs)
+            {
+                if (frame.Direction != direction || frame.Kind == IsoTpFrameKind.FlowControl)
+                    continue;
+
+                byte[] raw = frame.RawData ?? Array.Empty<byte>();
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    if (sb.Length > 0)
+                        sb.Append(' ');
+                    sb.Append(raw[i].ToString("X2"));
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
         /// 构造 ISO-TP 消息的"有效字节流"hex 显示（空格分隔）：包含各帧 PCI 头与全部净荷，
         /// 不含物理层填充字节、不强制 8 字节分行（换行由 UI 按列宽自然处理）。
         ///
@@ -261,6 +297,9 @@ namespace ToolKitHMI.Services.Uds.Common
         ///   净荷 > 上限: [FF PCI: 1H LL] [首帧净荷] [CF PCI: 2i] [后续净荷]…
         ///
         /// 例: [10 03](2B) → "02 10 03"（02 为 SF PCI 长度声明）。
+        ///
+        /// 仅作无帧日志时的兜底推测路径（如 VM 校验失败条目、TesterPresent）；
+        /// 有帧日志时必须用 <see cref="BuildFrameStreamHex"/> 实测路径，保证与详情面板一致。
         /// </summary>
         /// <param name="data">UDS 净荷（不含 PCI）</param>
         /// <param name="useCanFd">CAN FD 帧格式（true=62B 单帧上限/64B 多帧，false=经典 8 字节帧）</param>

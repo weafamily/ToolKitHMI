@@ -259,5 +259,82 @@ namespace ToolKitHMI.Tests.Services
             UdsMessageFormatter.BuildIsoTpMessageHex(Array.Empty<byte>(), useCanFd: false)
                 .Should().BeEmpty();
         }
+
+        // ── BuildFrameStreamHex 帧日志实测字节流提取测试（统一数据入口）──
+
+        [Fact]
+        public void BuildFrameStreamHex_SendSingleFrame_PreservesPhysicalPadding()
+        {
+            // CAN FD 短帧含编码器 0xAA 物理填充——实测路径必须原样保留（不截断、不合成）
+            var logs = new List<IsoTpFrameLog>
+            {
+                new()
+                {
+                    Direction = IsoTpFrameDirection.Send, CanId = 0x7E4,
+                    Kind = IsoTpFrameKind.ClassicSingleFrame,
+                    RawData = new byte[] { 0x02, 0x10, 0x03, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA }
+                }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Send)
+                .Should().Be("02 10 03 AA AA AA AA AA");
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_MultiFrame_ConcatenatesInOrderSkipsFlowControl()
+        {
+            // 多帧请求：FF + CF 按序串联；对向 FC 帧（Receive）与发送路径中的 FC 均跳过
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.FirstFrame,
+                        RawData = new byte[] { 0x10, 0x0E, 0x2E, 0xF1, 0x90, 0x01, 0x02, 0x03 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.FlowControl,
+                        RawData = new byte[] { 0x30, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ConsecutiveFrame,
+                        RawData = new byte[] { 0x21, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Send)
+                .Should().Be("10 0E 2E F1 90 01 02 03 21 04 05 06 07 08 09 0A");
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_ReceiveDirection_IncludesEcuRealPadding()
+        {
+            // 响应列：提取 Receive 方向帧（ECU 实际发送字节，含其真实填充），跳过 Send 帧
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x22, 0xF1, 0x90, 0xAA, 0xAA, 0xAA, 0xAA } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x31, 0x00, 0x00, 0x00 } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
+                .Should().Be("04 62 F1 90 31 00 00 00");
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_NullOrEmpty_ReturnsEmpty()
+        {
+            UdsMessageFormatter.BuildFrameStreamHex(null, IsoTpFrameDirection.Send)
+                .Should().BeEmpty();
+            UdsMessageFormatter.BuildFrameStreamHex(new List<IsoTpFrameLog>(), IsoTpFrameDirection.Receive)
+                .Should().BeEmpty();
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_NoFramesInDirection_ReturnsEmptyForFallback()
+        {
+            // 指定方向无任何帧（如超时场景的响应方向）→ 空串，调用方走推测兜底
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x02, 0x10, 0x03 } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
+                .Should().BeEmpty();
+        }
     }
 }

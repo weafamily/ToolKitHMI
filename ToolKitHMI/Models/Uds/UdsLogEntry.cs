@@ -107,23 +107,6 @@ namespace ToolKitHMI.Models.Uds
             set => SetProperty(ref _frameLogs, value);
         }
 
-        public string FrameLogsDisplay
-        {
-            get
-            {
-                if (_frameLogs == null || _frameLogs.Count == 0)
-                    return string.Empty;
-                var sb = new System.Text.StringBuilder();
-                foreach (var log in _frameLogs)
-                {
-                    if (sb.Length > 0)
-                        sb.AppendLine();
-                    sb.Append(log.FrameSummary);
-                }
-                return sb.ToString();
-            }
-        }
-
         /// <summary>状态列显示文本（二态：正响应 Positive，其余一律 Negative）。</summary>
         public string StatusDisplay => IsPositive ? "Positive" : "Negative";
     }
