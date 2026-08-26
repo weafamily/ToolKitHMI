@@ -170,6 +170,20 @@
           "DataIdentifier": "0xF305",
           "DidDescription": "Function Safely"
         }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE2",
+          "DidDescription": "Read Installation Status"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE3",
+          "DidDescription": "Read Current Partition"
+        }
       }
     ],
     "0x2E": [
@@ -936,6 +950,14 @@
           "DidDescription": "Check Programming Preconditions"
         },
         "DefaultValue": ""
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE1",
+          "DidDescription": "Tailgate Learning"
+        },
+        "DefaultValue": "00"
       }
     ]
   },
