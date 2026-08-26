@@ -202,6 +202,10 @@ namespace ToolKitHMI.ViewModels
             else
                 LogError($"[UDS Stack Error] {error.Message}");
 
+            // 通道生命周期事件（断开/BUS-OFF）不是诊断执行结果——仅记录文件日志，
+            // 不写入诊断日志 DataGrid（正常断开流程不应被误报为错误行）
+            if (error.Kind == UdsErrorKind.ChannelError) return;
+
             UiDispatcher.TryBeginInvoke(() =>
                 AddDiagnosticLog(new UdsLogEntry
                 {

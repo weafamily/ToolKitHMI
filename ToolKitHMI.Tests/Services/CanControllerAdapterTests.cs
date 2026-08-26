@@ -95,5 +95,85 @@ namespace ToolKitHMI.Tests.Services
                 adapter.Close();
             }
         }
+
+        [Fact]
+        public void OnChannelStatusChanged_Disconnected_RaisesErrorOccurredWithChannelErrorKind()
+        {
+            // 回归：通道断开属总线生命周期事件——ErrorOccurred 须标注 ChannelError，
+            // 供呈现层路由（仅记文件日志，不写诊断日志 DataGrid）
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                string? raisedMsg = null;
+                UdsErrorKind raisedKind = default;
+                adapter.ErrorOccurred += (msg, _, kind) => { raisedMsg = msg; raisedKind = kind; };
+
+                ((ICanMessageObserver)adapter).OnChannelStatusChanged(this,
+                    new ChannelStatusInfo(0, ChannelConnectionState.Disconnected));
+
+                raisedMsg.Should().NotBeNull("通道断开应触发 ErrorOccurred");
+                raisedMsg.Should().Contain("CAN 通道断开");
+                raisedKind.Should().Be(UdsErrorKind.ChannelError,
+                    "断开是总线生命周期事件而非诊断执行结果");
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
+        [Fact]
+        public void OnChannelStatusChanged_Faulted_RaisesErrorOccurredWithChannelErrorKind()
+        {
+            // BUS-OFF/Faulted 同属通道生命周期事件，标注 ChannelError
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                string? raisedMsg = null;
+                UdsErrorKind raisedKind = default;
+                adapter.ErrorOccurred += (msg, _, kind) => { raisedMsg = msg; raisedKind = kind; };
+
+                ((ICanMessageObserver)adapter).OnChannelStatusChanged(this,
+                    new ChannelStatusInfo(0, ChannelConnectionState.Faulted, "BUS-OFF"));
+
+                raisedMsg.Should().NotBeNull("通道故障应触发 ErrorOccurred");
+                raisedMsg.Should().Contain("CAN 通道故障");
+                raisedKind.Should().Be(UdsErrorKind.ChannelError);
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
+        [Fact]
+        public void OnChannelStatusChanged_Connected_DoesNotRaiseErrorOccurred()
+        {
+            // 反向用例：正常连接状态变化不构成错误事件
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                var raised = false;
+                adapter.ErrorOccurred += (_, _, _) => raised = true;
+
+                ((ICanMessageObserver)adapter).OnChannelStatusChanged(this,
+                    new ChannelStatusInfo(0, ChannelConnectionState.Connected));
+
+                raised.Should().BeFalse("正常连接状态变化不得触发错误事件");
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
     }
 }

@@ -976,6 +976,27 @@ public class UdsToolViewModelTests
         entry.IsPositive.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task OnStackError_ChannelErrorKind_DoesNotAddDiagnosticLogEntry()
+    {
+        // 回归：CAN 通道断开（总线生命周期事件）不得写入诊断日志 DataGrid——
+        // 正常断开流程被误报为错误行的根因；文件日志仍保留排障能力
+        var vm = await CreateViewModelAsync();
+        var countBefore = vm.DiagnosticLog.Count;
+
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.StackError += null,
+                this, new UdsStackError { Message = "CAN 通道断开: Ch=0", Kind = UdsErrorKind.ChannelError }));
+
+        await Task.Delay(200);
+
+        vm.DiagnosticLog.Count.Should().Be(countBefore,
+            "通道生命周期事件（ChannelError）不得写入诊断日志 DataGrid");
+        _logMock.Verify(l => l.Error(It.Is<string>(s => s.Contains("CAN 通道断开")),
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Once,
+            "通道断开仍应记录文件日志（Error 通道保留排障能力）");
+    }
+
     #endregion
 
     #endregion

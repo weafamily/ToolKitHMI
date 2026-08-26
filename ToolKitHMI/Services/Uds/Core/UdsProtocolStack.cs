@@ -58,7 +58,7 @@ namespace ToolKitHMI.Services.Uds.Core
         private PeriodicLoopRunner? _testerPresentRunner;
         private CancellationTokenRegistration _testerPresentExternalCtReg; // 外部 ct 联动停止的注册句柄
         private readonly Action<SessionType, bool, byte> _onStateChanged;
-        private Action<string, Exception?>? _onAdapterError; // 修复 P1-13：存储错误事件处理委托以便 Dispose 时取消订阅
+        private Action<string, Exception?, UdsErrorKind>? _onAdapterError; // 修复 P1-13：存储错误事件处理委托以便 Dispose 时取消订阅
         private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步（runner 字段快照读写）
         private int _disposed; // P0-4 修复：0=未释放, 1=已释放（Interlocked 原子，Dispose 幂等）
         private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
@@ -134,8 +134,9 @@ namespace ToolKitHMI.Services.Uds.Core
             _onStateChanged = (_, _, _) => OnSessionStateChanged();
             _sessionState.StateChanged += _onStateChanged;
 
-            // 修复 P1-13：订阅 CAN 适配器错误事件，将通道断开/BUS-OFF 传递到上层 StackError
-            _onAdapterError = (msg, ex) => OnStackError(msg, ex);
+            // 修复 P1-13：订阅 CAN 适配器错误事件，将通道断开/BUS-OFF 传递到上层 StackError；
+            // kind 沿链路传递（ChannelError=总线生命周期 / DiagnosticError=诊断执行相关）
+            _onAdapterError = (msg, ex, kind) => OnStackError(msg, ex, kind);
             _canAdapter.ErrorOccurred += _onAdapterError;
 
             _log?.Info("[UDS Stack] 协议栈已初始化");
@@ -1104,7 +1105,8 @@ namespace ToolKitHMI.Services.Uds.Core
             return UdsMessageFormatter.FormatIsoTpFrames(data, 0xCC, true, true);
         }
 
-        private void OnStackError(string message, Exception? ex = null)
+        private void OnStackError(string message, Exception? ex = null,
+            UdsErrorKind kind = UdsErrorKind.DiagnosticError)
         {
             if (ex != null)
                 _log?.Error(ex, $"[UDS Stack] {message}");
@@ -1120,7 +1122,8 @@ namespace ToolKitHMI.Services.Uds.Core
                 {
                     Message = message,
                     Exception = ex,
-                    Timestamp = DateTime.Now
+                    Timestamp = DateTime.Now,
+                    Kind = kind
                 });
             }
             catch (Exception subscriberEx)

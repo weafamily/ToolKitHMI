@@ -41,7 +41,7 @@
 | 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
 | 选择项 | `$Cmd` 命令序列 | `xaml:688` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
 | 输入 | 请求前缀（只读）+ 净荷 | `xaml:711`/`:718` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:727`） |
-| 命令 | 加载配置 / 批量执行(停止) / 模板导出 / 发送诊断 / 清空日志 / 命令执行 | `xaml:600-646` | 6 个按钮，2×3 网格布局：列0=加载配置/模板导出/清空日志，列1=批量执行(停止)/发送诊断/命令执行（批量执行对齐发送诊断、命令执行同列；清空日志对齐加载配置、模板导出同列）。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
+| 命令 | 加载配置 / 发送诊断 / 模板导出 / 批量执行(停止) / 清空日志 / 命令执行 | `xaml:600-646` | 6 个按钮，2×3 网格布局：列0=加载配置/模板导出/清空日志，列1=发送诊断/批量执行(停止)/命令执行。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
 | 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:412`/`:421`/`:430` | 三个 CheckBox（TwoWay）；「诊断在线」随协议栈打开自动勾选、CAN 断开自动取消（见 UC-05） |
 | 进度 | 批量进度条 + 失败/成功/总数 | `xaml:504-538` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
 | 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:748-876` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:775`） |
@@ -398,7 +398,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 
 **`SessionChanged : EventHandler<UdsSessionInfo>`**（载荷 `UdsSessionInfo.cs:26`）：`EcuAddress`、`CurrentSession`（`SessionType?`，null=未激活）、`SecurityLevel`（`Locked/Level1/Level3/Level5`）、`TesterPresentStatus`、`LastActivity`；派生 `CurrentSessionDisplay`（`:41`）、`SecurityLevelDisplay`（`:45`）直接绑定工具栏。VM 侧记 Info 后整体替换 `SessionInfo`（`VM:180-185`）。
 
-**`StackError : EventHandler<UdsStackError>`**（载荷 `IUdsProtocolStack.cs:181`）：`Message`、`Exception?`、`Timestamp`。VM 侧记 Error 并追加日志条目：`Direction="ERR"`、`Service="Stack Error"`、`Status=Error`、`IsPositive=false`（`VM:187-205`）。
+**`StackError : EventHandler<UdsStackError>`**（载荷 `UdsStackError.cs`）：`Message`、`Exception?`、`Timestamp`、`Kind`（`UdsErrorKind`，默认 `DiagnosticError`）。VM 侧按 Kind 路由（`VM:198-223`）：`DiagnosticError` 记 Error 并追加日志条目（`Direction=BuildErrorDirection()` 请求→响应 CAN ID 对、`Service=当前选中服务 SID`、`Status=Error`、`IsPositive=false`，具体原因经 StatusDetail 在详情面板定位）；`ChannelError`（通道断开/BUS-OFF，由适配器在产生处标注）仅记 Error 文件日志、**不写入诊断日志 DataGrid**。错误类别沿 `CanControllerAdapter.ErrorOccurred(msg, ex, kind)` → `UdsProtocolStack.OnStackError(msg, ex, kind)` → `StackError` 链路传递。
 
 **VM 本地构造的日志条目**（不来自协议栈）：`Status=CanNotConnected`（栈未打开，`VM:1732`）、`Status=Validation`（DID 未指定/0x0000，`VM:1757`/`:1774`）、`Status=Exception`（发送异常 `VM:1701`、命令序列失败 `VM:1936`/异常 `VM:1968`）。
 
@@ -555,7 +555,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-48 | 同上，取消后再 `OnNavigatedTo` 并发新请求 | 连续两次发送 | 收集到 2 个令牌；`tokens[0]` 已取消、`tokens[1]` 未取消 |
 | AC-49 | VM 已创建 | 读 `KeepAlive` / `IsNavigationTarget(ctx)` | 均为 `true` |
 | AC-50 | VM 已创建 | 调 `Destroy()` | 不抛异常；`DetachObserver(vm)` 1 次；`StackError -=` 至少 1 次；连续调 2 次仍不抛 |
-| AC-51 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="测试错误"})` | ≤200ms 内 `DiagnosticLog` 含 `Service=="Stack Error"` 的条目 |
+| AC-51 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="测试错误"})` | ≤200ms 内 `DiagnosticLog` 含该 StatusDetail 的条目；`Service==当前选中服务 SID`（默认 Kind=DiagnosticError） |
 | AC-52 | VM 已创建 | 连续 `AddDiagnosticLog` 2100 条 | `DiagnosticLog.Count == 2000`；`DiagnosticLog[0].StatusDetail == "entry-100"` |
 | AC-53 | VM 已创建 | 连续添加 100 条 | `Count == 100`（不裁剪） |
 | AC-54 | 日志中有 2 条 | 执行 `ClearLogCommand` | `DiagnosticLog` 为空 |
@@ -574,6 +574,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-67 | `DataPayload="12 34 56"`，`CaretIndex=6` | 读 `CaretBytePosition` | `"2"`（光标前空格数）；`DataPayload` 为空时返回 `string.Empty` |
 | AC-68 | 手动发送在途（`_sendLock` 被占） | 立即调 `BatchSendDidsAsync` | 直接返回，不调 `ExecuteAsync`，`IsBatchSending` 保持 false |
 | AC-69 | 连接成功打开协议栈（`OpenAsync` 成功且 `IsOpen=true`）→ 断开连接 | 打开后 `IsTesterPresentRunning==true` 且 `StartTesterPresentAsync(3s)` 恰 1 次；断开后 `IsTesterPresentRunning==false` |
+| AC-70 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="CAN 通道断开: Ch=0", Kind=ChannelError})` | `DiagnosticLog` 无新增条目；文件 Error 恰 1 次（通道断开不进诊断日志） |
 
 ### 6.2 边界与异常场景
 
@@ -589,6 +590,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | TesterPresent 竞态（快速连点） | 连续 true/false/true | 协议栈 `Start` 内部先 `Stop` 等旧循环退出，不出现双循环；UI 状态与 `_udsStack.IsTesterPresentRunning` 一致 | `UdsProtocolStack.cs:759`、`VM:2032` |
 | TP 与诊断请求隔离 | TP 运行中发单条诊断 | TP 走功能寻址 `0x7DF` + `SuppressPositiveResponse`，不注册接收器，不占用 `_rxId` 响应队列 | `UdsProtocolStack.cs:809-814`、`:533-543` |
 | CAN 断开时 TP 在跑 | 断开连接 | `CloseAsync` 内先 `StopTesterPresentAsync`；`IsTesterPresentRunning=false` | `UdsProtocolStack.cs:224`、`VM:299` |
+| CAN 通道连接→关闭 | 适配器 `OnChannelStatusChanged` 收到 Disconnected/Faulted | `ErrorOccurred(ChannelError)` → `StackError(Kind=ChannelError)`：仅记 Error 文件日志，**诊断日志 DataGrid 不新增错误行**（总线生命周期事件非诊断结果） | `CanControllerAdapter.cs:397-408`、`UdsProtocolStack.cs:137-140`、`VM:205-207` |
 | 配置字段拼错 | `SecurityAlgorithm="XXX"` / DID `"F1G0"` | 算法：`TryParse` 失败保持当前值；DID：`DataIdentifier=0` + Warn，批量执行时跳过并计入 skipped | `VM:2296`、`:1623`、`:2097` |
 | 净荷含非法 token | `"12 ZZ 34"` | 非法位置置 `0x00`，Warn 列出 `#1:'ZZ'`；请求仍发出 | `VM:1806-1826` |
 | `$Cmd` 奇数长度 HEX | `"$Cmd:100,name"` | 该条命令被丢弃；若无有效命令则整条预设不入下拉 | `UdsConfigModels.cs:295`、`:290` |

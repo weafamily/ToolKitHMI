@@ -46,8 +46,11 @@ namespace ToolKitHMI.Services.Uds.Adapter
         private bool UseCanFd => _connectionConfig?.FdFrame ?? false;
         private bool BitRateSwitch => _connectionConfig?.FdBrs ?? false;
 
-        /// <summary>修复 P1-13：CAN 通道错误/断开事件，通知上层协议栈触发 StackError</summary>
-        public event Action<string, Exception?>? ErrorOccurred;
+        /// <summary>
+        /// 修复 P1-13：CAN 通道错误/断开事件，通知上层协议栈触发 StackError。
+        /// kind 标注错误类别（通道生命周期 vs 诊断执行相关），供呈现层路由。
+        /// </summary>
+        public event Action<string, Exception?, UdsErrorKind>? ErrorOccurred;
 
         string ICanMessageObserver.ObserverId => $"UdsAdapter_Ch{_channel}";
 
@@ -203,7 +206,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
                 // false 三种来源：入队被拒绝（队列关闭）/ 条目被淘汰（队列满 DropOldest）/ 硬件发送失败
                 var errorMsg = $"UDS 发送失败：CAN 报文未能成功发送（队列不可用/被淘汰/硬件发送失败）(ID=0x{canId:X})";
                 _log?.Error($"[Adapter] {errorMsg}");
-                ErrorOccurred?.Invoke(errorMsg, null);
+                ErrorOccurred?.Invoke(errorMsg, null, UdsErrorKind.DiagnosticError);
                 throw new CanServiceException(errorMsg);
             }
         }
@@ -388,7 +391,9 @@ namespace ToolKitHMI.Services.Uds.Adapter
             {
                 LogDebug($"[Adapter] Ch={status.ChannelNumber} 状态变更: Connected={status.IsConnected}");
 
-                // 检测断开或故障状态（BUS-OFF 等），触发错误事件通知 UDS 协议栈
+                // 检测断开或故障状态（BUS-OFF 等），触发错误事件通知 UDS 协议栈。
+                // 类别为 ChannelError：总线生命周期事件而非诊断执行结果，
+                // 呈现层据此仅记文件日志、不写入诊断日志 DataGrid
                 if (status.State == ChannelConnectionState.Disconnected ||
                     status.State == ChannelConnectionState.Faulted)
                 {
@@ -399,7 +404,7 @@ namespace ToolKitHMI.Services.Uds.Adapter
                         errorMsg += $" — {status.ErrorMessage}";
 
                     _log?.Error($"[Adapter] {errorMsg}");
-                    ErrorOccurred?.Invoke(errorMsg, null);
+                    ErrorOccurred?.Invoke(errorMsg, null, UdsErrorKind.ChannelError);
                 }
             }
         }

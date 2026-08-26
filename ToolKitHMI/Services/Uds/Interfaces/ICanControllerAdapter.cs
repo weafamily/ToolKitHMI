@@ -62,7 +62,11 @@ namespace ToolKitHMI.Services.Uds.Interfaces
         /// </summary>
         void ClearPendingReceivers(uint canId);
 
-        /// <summary>CAN 通道错误/断开事件，通知上层协议栈触发错误处理</summary>
-        event Action<string, Exception?>? ErrorOccurred;
+        /// <summary>
+        /// CAN 通道错误/断开事件，通知上层协议栈触发错误处理。
+        /// kind 标注错误类别：通道生命周期事件（断开/BUS-OFF） vs 诊断执行相关错误（发送失败），
+        /// 供上层决定呈现路由（诊断日志 DataGrid 只收录诊断执行相关错误）。
+        /// </summary>
+        event Action<string, Exception?, UdsErrorKind>? ErrorOccurred;
     }
 }
