@@ -41,7 +41,7 @@
 | 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
 | 选择项 | `$Cmd` 命令序列 | `xaml:688` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
 | 输入 | 请求前缀（只读）+ 净荷 | `xaml:711`/`:718` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:727`） |
-| 命令 | 加载配置 / 清空日志 / 模板导出 / 发送诊断 / 批量执行(停止) / 命令执行 | `xaml:600-645` | 6 个按钮，Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
+| 命令 | 加载配置 / 清空日志 / 模板导出 / 发送诊断 / 批量执行(停止) / 命令执行 | `xaml:600-646` | 6 个按钮，Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
 | 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:412`/`:421`/`:430` | 三个 CheckBox（TwoWay） |
 | 进度 | 批量进度条 + 失败/成功/总数 | `xaml:504-538` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
 | 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:748-876` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:775`） |

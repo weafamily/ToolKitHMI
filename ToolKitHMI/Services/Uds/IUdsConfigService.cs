@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -8,7 +9,7 @@ namespace ToolKitHMI.Services.Uds
     /// </summary>
     public interface IUdsConfigService
     {
-        event System.EventHandler? ConfigChanged;
+        event EventHandler? ConfigChanged;
         UdsServiceRootConfig CurrentConfig { get; }
         string ConfigFilePath { get; }
         bool ConfigFileExists { get; }

@@ -596,7 +596,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            
+
                             <Button Grid.Row="0" Grid.Column="0" Content="加载配置"
                                     Command="{Binding LoadConfigCommand}"
                                     Style="{StaticResource UdsLoadConfigButtonStyle}"

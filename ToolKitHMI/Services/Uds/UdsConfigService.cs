@@ -198,7 +198,7 @@ namespace ToolKitHMI.Services.Uds
                 },
                 Services = new List<UdsServiceConfig>
                 {
-                    new() { Sid = "0x10", DisplayName = "诊断会话控制" },                    
+                    new() { Sid = "0x10", DisplayName = "诊断会话控制" },
                     new() { Sid = "0x27", DisplayName = "安全访问" },
                     new() { Sid = "0x22", DisplayName = "按标识符读取数据" },
                     new() { Sid = "0x2E", DisplayName = "按标识符写入数据" },

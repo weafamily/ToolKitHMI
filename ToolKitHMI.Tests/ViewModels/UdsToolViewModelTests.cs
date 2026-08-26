@@ -953,6 +953,8 @@ public class UdsToolViewModelTests
     {
         // 通过 Mock.Raise 触发 StackError 事件(VM 在构造时已订阅),而非反射调用 private 方法
         var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
 
         await DispatcherHelper.InvokeAsync(() =>
             _udsStackMock.Raise(s => s.StackError += null,
@@ -961,7 +963,12 @@ public class UdsToolViewModelTests
         // OnStackError 内部使用 Dispatcher.BeginInvoke 异步添加日志,等待 UI 线程处理
         await Task.Delay(200);
 
-        vm.DiagnosticLog.Should().Contain(e => e.Service == "Stack Error");
+        // Service 用当前选中服务 SID（非 "Stack Error"），具体原因经 StatusDetail 在详情面板定位
+        var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
+            e.Status == UdsResponseStatus.Error && e.StatusDetail == "测试错误").Which;
+        entry.Service.Should().Be("0x22");
+        entry.Direction.Should().NotBeNullOrEmpty("方向列应填充请求→响应 CAN ID 对");
+        entry.IsPositive.Should().BeFalse();
     }
 
     #endregion
@@ -1682,6 +1689,40 @@ public class UdsToolViewModelTests
 
         // 第 1 条成功、第 2 条失败 → 第 3 条不得执行
         callCount.Should().Be(2, "失败后不得继续执行第 3 条命令");
+    }
+
+    [Fact]
+    public async Task ExecuteCmdCommand_CommandFails_ErrorEntryCarriesRequestDirectionAndService()
+    {
+        // P1-25 补充：错误条目应用失败命令的真实 Direction/Service 标识，
+        // 而非泛化的 "ERR"/"CmdSequence"（用户无法从日志行定位是哪个服务失败）
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+        await SetupCmdPresetAsync(vm, "$Cmd:2201F190,测试序列");
+
+        _udsStackMock.Setup(s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UdsServiceResult { Success = false, Sid = 0x22, ValidationError = "模拟失败" });
+
+        await InvokeExecuteCmdAsync(vm);
+
+        // P1-22：DiagnosticLog 跨线程 Add 为异步调度——等待日志条目异步生效后再断言
+        await WaitUntilAsync(() => vm.DiagnosticLog.Any(e => e.Status == UdsResponseStatus.Exception),
+            TimeSpan.FromSeconds(3), "失败中止的错误日志条目应异步生效");
+
+        var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
+            e.Status == UdsResponseStatus.Exception).Which;
+
+        // Service 用失败命令的真实 SID（0x22），而非 "CmdSequence"
+        entry.Service.Should().Be("0x22");
+        // Direction 用当前请求→响应 CAN ID 对（与协议栈正常日志行同格式），而非 "ERR"
+        var expectedDirection =
+            $"{Convert.ToUInt32(vm.RequestCanId.Replace("0x", ""), 16):X}→{Convert.ToUInt32(vm.ResponseCanId.Replace("0x", ""), 16):X}";
+        entry.Direction.Should().Be(expectedDirection);
+        entry.RequestData.Should().Be("22 01 F1 90");
+        entry.StatusDetail.Should().Be("第 1 条失败: 模拟失败");
     }
 
     [Fact]

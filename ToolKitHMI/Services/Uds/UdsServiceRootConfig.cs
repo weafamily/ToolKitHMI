@@ -9,6 +9,14 @@ namespace ToolKitHMI.Services.Uds
         [JsonPropertyName("Connection")]
         public UdsConnectionConfig Connection { get; set; } = new();
 
+        /// <summary>
+        /// 上次使用的 UDS 服务 SID（十六进制字符串，如 "0x22"）。
+        /// 加载配置时优先按此 SID 恢复 SelectedService，
+        /// 缺省为 null（向后兼容：旧版本 JSON 无此字段时降级恢复 0x27 安全访问）。
+        /// </summary>
+        [JsonPropertyName("LastUsedSid")]
+        public string? LastUsedSid { get; set; }
+
         [JsonPropertyName("Services")]
         public List<UdsServiceConfig> Services { get; set; } = new();
 

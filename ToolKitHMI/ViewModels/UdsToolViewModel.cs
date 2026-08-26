@@ -46,6 +46,9 @@ namespace ToolKitHMI.ViewModels
         /// 续体跨越 await 后据此守卫，防止销毁后写 VM 状态 / 泄漏已打开的传输层（AGENTS 11.3）。</summary>
         private int _destroyed;
 
+        /// <summary>Destroy 里启动的 Task.Run 关栈任务引用持有，防止 GC 提前回收导致异步回调中断。</summary>
+        private Task? _destroyCloseUdsStackTask;
+
         [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
         [Conditional("ENABLE_LOG_UDSTOOL")]
@@ -203,8 +206,11 @@ namespace ToolKitHMI.ViewModels
                 AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = error.Timestamp.ToString("HH:mm:ss.fff"),
-                    Direction = "ERR",
-                    Service = "Stack Error",
+                    // Direction 用真实请求→响应 CAN ID 对；Service 用当前选中服务 SID。
+                    // 栈级错误无单一请求上下文，具体原因（含协议栈侧 SID 信息）经
+                    // StatusDetail 在详情面板定位（StatusDetailBuilder/ErrorDetailBuilder 无条件输出）
+                    Direction = BuildErrorDirection(),
+                    Service = $"0x{_selectedService?.Sid ?? 0:X2}",
                     RequestData = "",
                     StatusDetail = error.Message,
                     Status = UdsResponseStatus.Error,
@@ -506,9 +512,8 @@ namespace ToolKitHMI.ViewModels
                         if (!_isServiceChanging)
                         {
                             // 如果有默认值且是有效的十六进制则加载，否则清空
-                            // 0x2F 服务的 DefaultValue 仅在子功能为 0x03（短期调整）时使用
-                            bool shouldApplyDefault = !(_selectedService?.Sid == 0x2F && 
-                                SelectedSubFunction?.Value != (byte)InputOutputControlType.ShortTermAdjustment);
+                            // （OOP 封装：默认值适用规则由服务自描述 ShouldApplyDefaultValue 统一收敛，消除 4 处重复）
+                            bool shouldApplyDefault = _selectedService?.ShouldApplyDefaultValue(SelectedSubFunction?.Value) ?? false;
                             DataPayload = shouldApplyDefault && !string.IsNullOrEmpty(value.DefaultValue) && HexDisplayToBytes(value.DefaultValue).Length > 0
                                 ? value.DefaultValue
                                 : string.Empty;
@@ -609,6 +614,14 @@ namespace ToolKitHMI.ViewModels
 
         /// <summary>将十六进制字符串解析为 uint（用于 CAN ID 解析）</summary>
         private static uint ParseHexToUInt(string? hex) => UdsMessageFormatter.ParseHexToUInt(hex);
+
+        /// <summary>
+        /// 构造错误日志行的方向文本：请求→响应 CAN ID 对（如 "7E4→7EC"）。
+        /// 与协议栈正常日志行格式一致（正常行带 dlc 后缀，方向列 CanIdDisplay 剥离后同为 "7E4→7EC"），
+        /// 错误行无帧长度信息故不带 dlc。CAN ID 输入非法时显示 "0→0"。
+        /// </summary>
+        private string BuildErrorDirection() =>
+            $"{ParseHexToUInt(RequestCanId):X}→{ParseHexToUInt(ResponseCanId):X}";
 
         /// <summary>
         /// 校验 CAN ID 是否合法：
@@ -1093,18 +1106,11 @@ namespace ToolKitHMI.ViewModels
             }
 
             // 如果有默认选中的 DID 预设且包含有效默认值，则加载；否则清空
-            //   - 0x2F 服务：仅在子功能 0x03（短期调整）时使用默认值
-            //   - 0x31 服务：仅在子功能 0x01（启动例程）时使用默认值
-            bool shouldApplyDefault = false;
-            if (_selectedService?.Sid == 0x2F)
-                shouldApplyDefault = SelectedSubFunction?.Value == (byte)InputOutputControlType.ShortTermAdjustment;
-            else if (_selectedService?.Sid == 0x31)
-                shouldApplyDefault = SelectedSubFunction?.Value == (byte)RoutineControlType.StartRoutine;
-            else if (_selectedService?.NeedsDataIdentifier == true)
-                shouldApplyDefault = true;
+            // （OOP 封装：默认值适用规则由服务自描述统一收敛，消除 4 处 SID 类型分支）
+            bool shouldApplyDefault = _selectedService?.ShouldApplyDefaultValue(SelectedSubFunction?.Value) ?? false;
 
-            if (shouldApplyDefault && SelectedDidPreset != null && 
-                !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue) && 
+            if (shouldApplyDefault && SelectedDidPreset != null &&
+                !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue) &&
                 HexDisplayToBytes(SelectedDidPreset.DefaultValue).Length > 0)
             {
                 DataPayload = SelectedDidPreset.DefaultValue;
@@ -1136,18 +1142,8 @@ namespace ToolKitHMI.ViewModels
                 // 用户单独切换子功能时清空 payload（用户需重新输入），再刷新预览避免旧数据残留
                 DataPayload = string.Empty;
 
-                // 应用 DID 预设的默认值：
-                //   - 0x2F 服务：仅在子功能 0x03（短期调整）时使用默认值
-                //   - 0x31 服务：仅在子功能 0x01（启动例程）时使用默认值
-                //   - 其他需要 DID 的服务（如 0x2E）：始终应用默认值
-                bool shouldApplyDefault = false;
-
-                if (_selectedService?.Sid == 0x2F)
-                    shouldApplyDefault = _selectedSubFunction.Value == (byte)InputOutputControlType.ShortTermAdjustment;
-                else if (_selectedService?.Sid == 0x31)
-                    shouldApplyDefault = _selectedSubFunction.Value == (byte)RoutineControlType.StartRoutine;
-                else if (_selectedService?.NeedsDataIdentifier == true)
-                    shouldApplyDefault = true;
+                // 应用 DID 预设的默认值（OOP 封装：服务自描述统一收敛默认值规则）
+                bool shouldApplyDefault = _selectedService?.ShouldApplyDefaultValue(_selectedSubFunction?.Value) ?? false;
 
                 if (shouldApplyDefault &&
                     SelectedDidPreset != null &&
@@ -1428,6 +1424,11 @@ namespace ToolKitHMI.ViewModels
 
             SelectedDidPreset = DidPresetOptions.FirstOrDefault(p => p.IsDefault)
                                 ?? DidPresetOptions.FirstOrDefault();
+
+            // P2-7：ObservableCollection.Count 变化不会通过 ObservesProperty 触发 INotifyPropertyChanged，
+            // 手动刷新批量 DID 按钮使能状态。
+            if (BatchSendDidsCommand is DelegateCommand bdCmd)
+                bdCmd.RaiseCanExecuteChanged();
         }
 
         #region UDS 发送
@@ -1452,13 +1453,28 @@ namespace ToolKitHMI.ViewModels
         private CancellationToken RequestToken => _requestCts.Token;
 
         /// <summary>
-        /// P1-2：取消页面级在途请求并重建令牌（导航离开 / 销毁 / CAN 断开时调用）。
-        /// 重建是必须的——Cancel 后旧令牌永久失效，后续请求需要新令牌。
+        /// 取消页面级在途请求并作废令牌（Destroy 专用——不重建）。
+        /// 与 CancelAndResetRequestToken 语义拆分（单一职责）：
+        ///   • OnNavigatedFrom → Cancel 并重建（KeepAlive=true，下次进入还要用）
+        ///   • Destroy         → Cancel 并永久作废（VM 生命周期结束）
+        /// </summary>
+        private void CancelAndDisposeRequestToken()
+        {
+            try { _requestCts.Cancel(); } catch { }
+            try { _requestCts.Dispose(); } catch { }
+            _requestCts = null!;
+        }
+
+        /// <summary>
+        /// P1-2：取消页面级在途请求并重建令牌（导航离开 / CAN 断开时调用）。
+        /// Destroy 路径不可调用本方法——应用 CancelAndDisposeRequestToken 替代，
+        /// 防止销毁阶段新建令牌后无人 Dispose 造成的资源泄漏。
         /// </summary>
         private void CancelAndResetRequestToken()
         {
+            if (Volatile.Read(ref _destroyed) != 0) return;
             try { _requestCts.Cancel(); } catch { }
-            _requestCts.Dispose();
+            try { _requestCts.Dispose(); } catch { }
             _requestCts = new CancellationTokenSource();
         }
         private async Task SendUdsRequestAsync()
@@ -1474,8 +1490,11 @@ namespace ToolKitHMI.ViewModels
                 }
 
                 IsSending = true;
-                
+
                 await SendUdsRequestCoreAsync();
+
+                // P1-3：纵深防御——跨越 await 后如恰好 Destroy，不再写状态
+                if (Volatile.Read(ref _destroyed) != 0) return;
             }
             catch (OperationCanceledException)
             {
@@ -1488,7 +1507,7 @@ namespace ToolKitHMI.ViewModels
                 AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                    Direction = "ERR",
+                    Direction = BuildErrorDirection(),
                     Service = $"0x{_selectedService?.Sid ?? 0:X2}",
                     RequestData = "",
                     StatusDetail = ex.Message,
@@ -1520,7 +1539,7 @@ namespace ToolKitHMI.ViewModels
                 AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                    Direction = "ERR",
+                    Direction = BuildErrorDirection(),
                     Service = $"0x{svc.Sid:X2}",
                     RequestData = "",
                     Status = UdsResponseStatus.CanNotConnected,
@@ -1544,7 +1563,7 @@ namespace ToolKitHMI.ViewModels
                     AddDiagnosticLog(new UdsLogEntry
                     {
                         Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                        Direction = "ERR",
+                        Direction = BuildErrorDirection(),
                         Service = $"0x{svc.Sid:X2}",
                         RequestData = UdsMessageFormatter.FormatIsoTpFrames(new byte[] { svc.Sid }, 0xAA, true, true),
                         StatusDetail = "DID标识符未指定",
@@ -1561,7 +1580,7 @@ namespace ToolKitHMI.ViewModels
                     AddDiagnosticLog(new UdsLogEntry
                     {
                         Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                        Direction = "ERR",
+                        Direction = BuildErrorDirection(),
                         Service = $"0x{svc.Sid:X2}",
                         RequestData = UdsMessageFormatter.FormatIsoTpFrames(new byte[] { svc.Sid, 0x00, 0x00 }, 0xAA, true, true),
                         StatusDetail = "DID=0x0000为保留值，校验无效",
@@ -1653,6 +1672,8 @@ namespace ToolKitHMI.ViewModels
         private async Task ExecuteCmdCommandAsync()
         {
             if (!await _sendLock.WaitAsync(0)) { return; }
+            // 异常路径的请求上下文：记录当前执行到的命令（try 内局部变量对 catch 不可见，提升到方法体）
+            byte[]? currentCmd = null;
             try
             {
                 if (_udsStack == null)
@@ -1682,6 +1703,7 @@ namespace ToolKitHMI.ViewModels
                 foreach (var cmd in preset.Commands)
                 {
                     cmdIndex++;
+                    currentCmd = cmd;
                     // P1-2：页面级令牌贯穿命令序列——导航离开/销毁/CAN 断开时中断整条序列
                     RequestToken.ThrowIfCancellationRequested();
 
@@ -1723,8 +1745,10 @@ namespace ToolKitHMI.ViewModels
                         AddDiagnosticLog(new UdsLogEntry
                         {
                             Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                            Direction = "ERR",
-                            Service = "CmdSequence",
+                            // 用失败命令的真实方向（请求→响应 CAN ID）与服务 SID 标识，
+                            // 与协议栈正常日志行格式一致（方向列 CanIdDisplay 剥离 dlc 后显示 "7E4→7EC"）
+                            Direction = BuildErrorDirection(),
+                            Service = $"0x{cmd[0]:X2}",
                             RequestData = BitConverter.ToString(cmd).Replace("-", " "),
                             StatusDetail = $"第 {cmdIndex} 条失败: {reason}",
                             Status = UdsResponseStatus.Exception,
@@ -1755,9 +1779,13 @@ namespace ToolKitHMI.ViewModels
                 AddDiagnosticLog(new UdsLogEntry
                 {
                     Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
-                    Direction = "ERR",
-                    Service = "CmdSequence",
-                    RequestData = "",
+                    // 用异常发生时正在执行的命令的真实 SID 与请求→响应 CAN ID 对标识
+                    //（序列启动前异常无命令上下文时回退 "CmdSequence"）
+                    Direction = BuildErrorDirection(),
+                    Service = currentCmd is { Length: > 0 } ? $"0x{currentCmd[0]:X2}" : "CmdSequence",
+                    RequestData = currentCmd is { Length: > 0 }
+                        ? BitConverter.ToString(currentCmd).Replace("-", " ")
+                        : string.Empty,
                     StatusDetail = ex.Message,
                     Status = UdsResponseStatus.Exception,
                     IsPositive = false
@@ -1795,6 +1823,8 @@ namespace ToolKitHMI.ViewModels
         /// </summary>
         private async Task HandleTesterPresentChangeAsync(bool shouldRun)
         {
+            // P1-3：纵深防御——Destroy 后不再启停 TesterPresent，避免与 Task.Run 关栈流程竞态
+            if (Volatile.Read(ref _destroyed) != 0) return;
             try
             {
                 if (_udsStack?.IsOpen != true)
@@ -1883,6 +1913,9 @@ namespace ToolKitHMI.ViewModels
                 {
                     ct.ThrowIfCancellationRequested();
 
+                    // P1-3：纵深防御——Destroy 后不再继续循环与写状态
+                    if (Volatile.Read(ref _destroyed) != 0) break;
+
                     if (_udsStack?.IsOpen != true)
                     {
                         LogWarn("[UDS] 批量执行中止 — 协议栈已关闭");
@@ -1909,14 +1942,10 @@ namespace ToolKitHMI.ViewModels
                     // 0x2F 仅子功能 0x03(短期调整) 需要控制状态数据；0x31 仅子功能 0x01(启动例程) 需要选项记录。
                     // 其余子功能（如 0x2F 归还控制权 0x00）不附加数据负载，保持净荷仅 SID+DID+子功能。
                     byte[]? payload = null;
-                    bool shouldApplyDefaultValue = sid switch
-                    {
-                        0x2E => true,
-                        0x2F => subFunction == (byte)InputOutputControlType.ShortTermAdjustment,
-                        0x31 => subFunction == (byte)RoutineControlType.StartRoutine,
-                        _ => false
-                    };
-                    if (shouldApplyDefaultValue && !string.IsNullOrEmpty(preset.DefaultValue))
+                    // OOP 封装：发送净荷默认值 = NeedsDataPayload ∧ ShouldApplyDefaultValue
+                    bool shouldAttachPayload = _selectedService?.NeedsDataPayload == true
+                                            && _selectedService.ShouldApplyDefaultValue(subFunction);
+                    if (shouldAttachPayload && !string.IsNullOrEmpty(preset.DefaultValue))
                     {
                         payload = ParseDataPayloadToBytes(preset.DefaultValue);
                     }
@@ -1928,7 +1957,7 @@ namespace ToolKitHMI.ViewModels
                     RaisePropertyChanged(nameof(SelectedDidPreset));
                     _isDidInternalUpdate = false;
 
-                    DataPayload = shouldApplyDefaultValue && !string.IsNullOrEmpty(preset.DefaultValue)
+                    DataPayload = shouldAttachPayload && !string.IsNullOrEmpty(preset.DefaultValue)
                         ? preset.DefaultValue
                         : string.Empty;
                     UpdateRequestPreview();
@@ -1941,6 +1970,9 @@ namespace ToolKitHMI.ViewModels
                         // NRC 否定响应不抛异常，而是通过 Success=false 表示。
                         // P1-2：批量级令牌贯穿单条请求（页面级取消经 CancelBatchIfRunning 级联）
                         ok = await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload, ct);
+
+                        // P1-3：纵深防御——跨越 await 后如恰好 Destroy，立刻跳出不再写状态
+                        if (Volatile.Read(ref _destroyed) != 0) break;
                     }
                     catch (OperationCanceledException)
                     {
@@ -1994,12 +2026,16 @@ namespace ToolKitHMI.ViewModels
             finally
             {
                 // 无论正常结束、用户取消还是异常崩溃，统一清理状态。
+                // P1-3：纵深防御——已 Destroy 时不再更新 UI（防止跨线程写已回收绑定）
+                if (Volatile.Read(ref _destroyed) == 0)
+                {
+                    IsBatchSending = false;
+                }
                 // 进度条与文字保持当前值（完成时 100%，取消时停在中断处），
                 // 仅在切换服务时由 OnServiceChanged 调用 ResetBatchProgressDisplay 归零。
-                IsBatchSending = false;
-                _batchCts?.Dispose();
+                try { _batchCts?.Dispose(); } catch (ObjectDisposedException) { } catch (Exception ex) { LogError(ex, "[UDS] Batch finally _batchCts Dispose 异常"); }
                 _batchCts = null;
-                _sendLock.Release();
+                try { _sendLock?.Release(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { } catch (Exception ex) { LogError(ex, "[UDS] Batch finally _sendLock Release 异常"); }
             }
         }
 
@@ -2172,58 +2208,74 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
-            // ② 恢复当前选中服务（固定为 0x27 安全访问）
-            var descriptor = ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
+            // ② P0 修复：优先用配置中 LastUsedSid 恢复「上次离开时使用的服务」，不再硬编码 0x27
+            //    向后兼容：LastUsedSid 为空或不合法时回退到首个有配置内容的服务，最后兜底 0x27
+            byte? targetSid = null;
+            if (!string.IsNullOrWhiteSpace(_configService.CurrentConfig.LastUsedSid))
+            {
+                var luh = _configService.CurrentConfig.LastUsedSid.Replace("0x", "").Replace("0X", "");
+                if (byte.TryParse(luh, System.Globalization.NumberStyles.HexNumber, null, out var parsed))
+                    targetSid = parsed;
+            }
+            if (targetSid == null)
+            {
+                // 兜底：选择"配置中第一个非空服务"，再兜底 0x27
+                foreach (var s in _configService.CurrentConfig.Services)
+                {
+                    if (s.TryParseSid(out var s2))
+                    { targetSid = s2; break; }
+                }
+                targetSid ??= 0x27;
+            }
+
+            var descriptor = ServiceDescriptors.FirstOrDefault(s => s.Sid == targetSid.Value)
+                             ?? ServiceDescriptors.FirstOrDefault(s => s.Sid == 0x27);
             if (descriptor == null)
             {
                 if (_selectedService?.NeedsDataIdentifier == true)
                     PopulateDidPresets(_selectedService.Sid);
+                LogWarn($"[UDS] 目标服务 0x{targetSid.Value:X2} 在 ServiceDescriptors 中不存在，跳过服务恢复");
                 return;
             }
 
             // 恢复 SelectedService（触发 OnServiceChanged → PopulateDidPresets → 自动选中默认 DID → 清空 CustomDid/DataPayload）。
-            // 这是第一步副作用，后续恢复会覆盖自动选择的默认值。
             // WARNING: 以下恢复顺序严格依赖此副作用：SubFunction → CustomDid → DataPayload（CustomDid setter 清空 DataPayload，最后必须恢复 DataPayload）
             SelectedService = descriptor;
 
             var svcConfig = _configService.CurrentConfig.Services
-                .FirstOrDefault(s =>
-                {
-                    if (string.IsNullOrWhiteSpace(s.Sid)) return false;
-                    var hex = s.Sid.Replace("0x", "").Replace("0X", "");
-                    return byte.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var sid)
-                           && sid == 0x27;
-                });
+                .FirstOrDefault(s => s.TryParseSid(out var sVal) && sVal == descriptor.Sid);
 
-            // 恢复 SubFunction / DID / DataPayload（仅当配置中存在 0x27 服务时）
+            // ③ 恢复 SubFunction / DID / DataPayload
+            //    OOP：ApplyConfig 返回 tuple（解析后的 sf/did/payload + 警告），VM 只按副作用顺序赋给 UI 属性，
+            //    不内联任何 Sid 类型判断（根因规则由服务自描述统一收敛）。
             if (svcConfig != null)
             {
-                // 恢复 SelectedSubFunction（不触及 DID 或 DataPayload）
-                if (!string.IsNullOrWhiteSpace(svcConfig.SubFunctionId))
+                var (parsedSf, didFromCfg, payloadFromCfg, warnings) = descriptor.ApplyConfig(svcConfig);
+                foreach (var w in warnings)
+                    LogWarn(w);
+
+                // 顺序 1：SelectedSubFunction（严格在 DID 之前——子功能变化会触发 DID 预设刷新）
+                if (parsedSf.HasValue)
                 {
-                    var sfHex = svcConfig.SubFunctionId.Replace("0x", "").Replace("0X", "");
-                    if (byte.TryParse(sfHex, System.Globalization.NumberStyles.HexNumber, null, out var sfVal))
-                    {
-                        var sfMatch = SubFunctionOptions.FirstOrDefault(o => o.Value == sfVal);
-                        if (sfMatch != null)
-                            SelectedSubFunction = sfMatch;
-                        else
-                            LogWarn($"[UDS] 配置中的子功能 0x{sfVal:X2} 不在当前服务(0x{descriptor.Sid:X2})的可选项中，使用默认值");
-                    }
+                    var sfMatch = SubFunctionOptions.FirstOrDefault(o => o.Value == parsedSf.Value);
+                    if (sfMatch != null)
+                        SelectedSubFunction = sfMatch;
                     else
-                    {
-                        LogWarn($"[UDS] 配置中的子功能 '{svcConfig.SubFunctionId}' 解析失败，使用默认值");
-                    }
+                        LogWarn($"[UDS] 配置中子功能 0x{parsedSf.Value:X2} 不在当前服务(0x{descriptor.Sid:X2})的可选项中");
                 }
 
-                // 恢复 CustomDid（setter 内部清空 DataPayload + 刷新预览）
-                // 必须在 DataPayload 之前：CustomDid setter 无条件清空 DataPayload
-                if (!string.IsNullOrWhiteSpace(svcConfig.Did))
-                    CustomDid = svcConfig.Did;
+                // 顺序 2：CustomDid（setter 内部清空 DataPayload + 刷新预览），必须在 DataPayload 之前
+                if (!string.IsNullOrWhiteSpace(didFromCfg))
+                    CustomDid = didFromCfg;
 
-                // 恢复 DataPayload（必须在 CustomDid 之后，否则会被 CustomDid setter 清空）
-                if (!string.IsNullOrWhiteSpace(svcConfig.DataPayload))
-                    DataPayload = svcConfig.DataPayload;
+                // 顺序 3：DataPayload（必须在 CustomDid 之后，否则被 setter 清空）
+                // 配置显式值无条件恢复；未显式配置时按服务自描述规则回退到 DID 预设默认值
+                //（ShouldApplyDefaultValue 只管"预设默认值是否适用"，不裁剪配置显式值）
+                if (!string.IsNullOrWhiteSpace(payloadFromCfg))
+                    DataPayload = payloadFromCfg;
+                else if (descriptor.ShouldApplyDefaultValue(SelectedSubFunction?.Value)
+                         && SelectedDidPreset != null && !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue))
+                    DataPayload = SelectedDidPreset.DefaultValue;
             }
 
             UpdateRequestPreview();
@@ -2354,26 +2406,40 @@ namespace ToolKitHMI.ViewModels
 
         public void Destroy()
         {
-            // 先置销毁标志：在途 fire-and-forget 连动续体（OnCanConnectionChangedAsync /
-            // TryOpenUdsStackAsync）跨越 await 后据此中止或回滚，防止销毁后打开/写状态
+            // P1-1：销毁顺序严格按 AGENTS §4.1 执行：
+            //   1. 置销毁标志 _destroyed（所有异步续体的纵深防御第一关）
+            //   2. 取消 CTS（批量 → 请求级级联），并等待锁持有者退出
+            //   3. 退订观察者 / 协议栈事件（防止后续事件写已销毁 VM）
+            //   4. TP 字段直写 + 协议栈异步关闭（持有 Task 引用避免 GC 提前回收）
+            //   5. 最后 Dispose 信号量 / 其他 IDisposable 字段（且容忍 ODE/SFE）
+
+            // 1. 先置销毁标志：在途 fire-and-forget 连动续体跨越 await 后据此中止或回滚
             Interlocked.Exchange(ref _destroyed, 1);
 
             LogWarn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
 
-            // P1-2：销毁即取消在途请求（页面级令牌作废；VM 销毁无需重建）
-            CancelAndResetRequestToken();
-            CancelBatchIfRunning(); // 销毁时取消批量任务
+            // 2. 取消 CTS：先批量再页面级，保证所有在途请求的 ct 触发；
+            //    CancelAndDisposeRequestToken（拆分后的销毁专用）一次性作废，不再新建令牌
+            CancelBatchIfRunning();
+            CancelAndDisposeRequestToken();
 
-            // P2-14：销毁时释放互斥信号量（SemaphoreSlim 实现 IDisposable——
-            // 原实现仅依赖 GC，WaitHandle 惰性分配泄漏极轻微但应显式释放）
-            try { _sendLock.Dispose(); } catch { }
-            try { _configLock.Dispose(); } catch { }
+            // 3. 等待 _sendLock 在途持有者（SendUdsRequest / BatchSendDids / ExecuteCmd）退出，
+            //    避免它们在后续 Dispose 锁后仍执行 Release() 导致 SFE/ODE；超时 2s 即放弃（硬容错）
+            try
+            {
+                if (_sendLock != null && _sendLock.CurrentCount == 0)
+                {
+                    using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    _sendLock.Wait(waitCts.Token);
+                }
+            }
+            catch (OperationCanceledException) { /* 超时放弃即可 */ }
+            catch (Exception ex) { LogError(ex, "[UDS] Destroy 等待 _sendLock 持有者退出异常"); }
 
-            // 注销 CAN 观察者（必须先注销，防止后续事件触发）
+            // 4. 注销 CAN 观察者 + 协议栈事件（先退订，防止后续事件回调写已销毁 VM）
             try { _canManager.DetachObserver(this); }
             catch (Exception ex) { LogError(ex, "[UDS] 注销 CAN 观察者失败"); }
 
-            // 退订协议栈事件（先退订，防止异步关闭过程中事件回调）
             if (_udsStack != null)
             {
                 try
@@ -2388,17 +2454,19 @@ namespace ToolKitHMI.ViewModels
                 }
             }
 
-            // 异步停止 TesterPresent + 关闭协议栈
-            // M-2 修复：避免在 UI 线程上 sync-over-async（GetAwaiter().GetResult()）导致死锁
-            // M-22 修复：确保先停止 TesterPresent 再关闭协议栈，避免发送时适配器已关闭
+            // 5. TesterPresent 字段直写避免触发 setter → HandleTesterPresentChangeAsync（已被 Destroy）；
+            //    异步停止 TP + 关闭协议栈，把 Task 引用保存到 _destroyCloseUdsStackTask 防止 GC 提前回收
             if (_udsStack != null)
             {
                 var stack = _udsStack;
-                var needStopTester = IsTesterPresentRunning;
+                var needStopTester = _isTesterPresentRunning;   // 字段直读，避免走属性 getter
                 var needClose = stack.IsOpen;
-                IsTesterPresentRunning = false;
+                // 字段直写：不触发 setter（防止 setter 内逻辑与关栈竞态）
+                _isTesterPresentRunning = false;
+                // 允许事件回调的 TP 启动续体立即看到标志位变化
+                RaisePropertyChanged(nameof(IsTesterPresentRunning));
 
-                _ = Task.Run(async () =>
+                _destroyCloseUdsStackTask = Task.Run(async () =>
                 {
                     try
                     {
@@ -2407,7 +2475,7 @@ namespace ToolKitHMI.ViewModels
                     }
                     catch (Exception ex)
                     {
-                        LogError(ex, "[UDS] Destroy 时停止 TesterPresent 失败");
+                        try { LogError(ex, "[UDS] Destroy 时停止 TesterPresent 失败"); } catch { /* 日志失败不影响关栈 */ }
                     }
 
                     try
@@ -2417,10 +2485,15 @@ namespace ToolKitHMI.ViewModels
                     }
                     catch (Exception ex)
                     {
-                        LogError(ex, "[UDS] Destroy 时关闭协议栈失败");
+                        try { LogError(ex, "[UDS] Destroy 时关闭协议栈失败"); } catch { }
                     }
                 });
             }
+
+            // 6. Dispose IDisposable 字段；容忍 ObjectDisposedException / SemaphoreFullException
+            try { _batchCts?.Dispose(); } catch (ObjectDisposedException) { } catch (Exception ex) { LogError(ex, "[UDS] Destroy _batchCts Dispose 异常"); }
+            try { _sendLock?.Dispose(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { } catch (Exception ex) { LogError(ex, "[UDS] Destroy _sendLock Dispose 异常"); }
+            try { _configLock?.Dispose(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { } catch (Exception ex) { LogError(ex, "[UDS] Destroy _configLock Dispose 异常"); }
         }
 
         #endregion
