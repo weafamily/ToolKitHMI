@@ -62,6 +62,11 @@ public class UdsToolViewAcceptanceTests
             _udsStackMock.SetupGet(s => s.IsOpen).Returns(false);
             _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             _udsStackMock.Setup(s => s.StopTesterPresentAsync()).Returns(Task.CompletedTask);
+            // 栈打开后自动勾选「诊断在线」→ StartTesterPresentAsync 必须可调用；
+            // 回退路径（RollbackTesterPresentState）会读取 IsTesterPresentRunning，需一并补齐
+            _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
             _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
             _configServiceMock.SetupGet(c => c.ConfigFilePath).Returns("test.json");
             _configServiceMock.SetupGet(c => c.ConfigFileExists).Returns(false);
@@ -274,6 +279,53 @@ public class UdsToolViewAcceptanceTests
         vm.IsUdsStackOpen.Should().BeFalse();
         vm.IsTesterPresentRunning.Should().BeFalse();
         _udsStackMock.Verify(s => s.CloseAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "AC-69 协议栈打开成功自动勾选诊断在线、断开连接自动取消勾选")]
+    public async Task AC69_StackLifecycle_AutoTogglesTesterPresentCheckbox()
+    {
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        SetupTesterPresentMock();
+
+        // 模拟真实协议栈状态机：OpenAsync 成功后 IsOpen 翻转为 true
+        // （自动勾选启停与断开流程均读取该状态判定）
+        bool stackOpen = false;
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(() => stackOpen);
+        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+            .Callback(() => stackOpen = true)
+            .ReturnsAsync(true);
+        _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => stackOpen = false)
+            .Returns(Task.CompletedTask);
+
+        bool startCalled = false;
+        TimeSpan capturedInterval = default;
+        _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<TimeSpan, CancellationToken>((interval, _) =>
+            {
+                startCalled = true;
+                capturedInterval = interval;
+            })
+            .Returns(Task.CompletedTask);
+
+        // 连接 → 协议栈自动打开 → 自动勾选「诊断在线」并按 3s 周期启动 TesterPresent
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在 2s 内打开协议栈");
+
+        await WaitUntilAsync(() => startCalled, TimeSpan.FromSeconds(2),
+            "栈打开成功后应自动调用 StartTesterPresentAsync");
+        vm.IsTesterPresentRunning.Should().BeTrue("栈打开成功后应自动勾选诊断在线");
+        capturedInterval.Should().Be(TimeSpan.FromSeconds(3));
+
+        // 断开连接 → 协议栈自动关闭 → 自动取消勾选
+        await DispatcherHelper.InvokeAsync(() => vm.IsCanConnected = false);
+        await WaitUntilAsync(() => !vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "断开后 IsUdsStackOpen 应变为 false");
+
+        vm.IsTesterPresentRunning.Should().BeFalse("断开连接后应自动取消勾选诊断在线");
     }
 
     #endregion

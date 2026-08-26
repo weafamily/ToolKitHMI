@@ -383,6 +383,11 @@ namespace ToolKitHMI.ViewModels
                 }
 
                 LogInfo($"[UDS] 协议栈已自动打开 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{funcId:X} S3={_configuredS3TimeoutSeconds}s");
+
+                // 栈成功打开 → 自动勾选「诊断在线」：走属性 setter 复用启停/回退/销毁守卫
+                // 机制（单一入口），启动 TesterPresent 维持总线会话；
+                // 断开连接时 OnCanConnectionChangedAsync 自动取消勾选（成对生命周期）
+                IsTesterPresentRunning = true;
             }
             return opened;
         }
@@ -832,9 +837,10 @@ namespace ToolKitHMI.ViewModels
         //     Default Session。
         //
         //   完整数据流：
-        //     CheckBox (TwoWay) → IsTesterPresentRunning.setter
+        //     ① 栈成功打开（TryOpenUdsStackAsync）→ 自动置 true（自动勾选启动）
+        //     ② CheckBox (TwoWay) → IsTesterPresentRunning.setter
         //       → HandleTesterPresentChangeAsync(bool)
-        //         ├─ 协议栈未打开 → RollbackTesterPresentState → UI 回退
+        //         ├─ 协议栈未打开 → 启动方向 Warn + 回退；停止方向静默回退（幂等）
         //         ├─ shouldRun=true  → StartTesterPresentAsync(3s)
         //         │    → StopTesterPresentAsync (清理旧循环)
         //         │    → new CTS → Task.Run(TesterPresentLoopAsync)
@@ -844,9 +850,10 @@ namespace ToolKitHMI.ViewModels
         //              → Cancel CTS → 循环捕获 OCE 退出
         //
         //   覆盖场景：
+        //     [S0] 栈成功打开 — TryOpenUdsStackAsync 自动置 true（自动勾选启动）
         //     [S1] 用户手动启停 — CheckBox TwoWay 自动同步 + 失败回退
-        //     [S2] CAN 断开 — CloseAsync 内部停止 TP，CheckBox 复位 ✗
-        //     [S3] 协议栈未打开时点击 — Rollback 回退，CheckBox 恢复 ✗
+        //     [S2] CAN 断开 — CloseAsync 内部停止 TP + VM 复位 CheckBox（自动取消勾选）
+        //     [S3] 协议栈未打开时启动 — Warn + Rollback 回退；停止方向静默回退
         //     [S4] TP 启停异常 — catch → Rollback 回退到协议栈真实状态
         //     [S5] VM 销毁 (Destroy) — 同步停止 TP 循环
         //     [S6] CloseAsync 内部 — StopTesterPresentAsync 作为关闭流程首步
@@ -1829,7 +1836,10 @@ namespace ToolKitHMI.ViewModels
             {
                 if (_udsStack?.IsOpen != true)
                 {
-                    LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
+                    // 仅「启动」被拒需要提示；「停止」时栈已关闭意味着 CloseAsync 已停 TP
+                    // （幂等），静默回退即可——断开连接流程的自动取消勾选不应产生误导性 Warn
+                    if (shouldRun)
+                        LogWarn("[UDS] 协议栈未打开，请先连接 CAN 总线");
                     RollbackTesterPresentState();
                     return;
                 }

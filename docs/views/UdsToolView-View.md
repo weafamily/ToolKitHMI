@@ -20,7 +20,7 @@
 | UC-02 | 手动发送单条诊断服务 | 点击「发送诊断」 | `UdsToolViewModel.cs:1670` `SendUdsRequestAsync` → `:1716` `SendUdsRequestCoreAsync` |
 | UC-03 | 批量遍历 DID 预设执行 | 点击「批量执行」，执行中再次点击即停止 | `UdsToolViewModel.cs:131`（命令）→ `:2049` `BatchSendDidsAsync` |
 | UC-04 | 执行 `$Cmd` 命令序列 | 选中 `$Cmd` 下拉项后点击「命令执行」 | `UdsToolViewModel.cs:1859` `ExecuteCmdCommandAsync` |
-| UC-05 | TesterPresent（诊断在线）开关 | 勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:412` → `UdsToolViewModel.cs:838` setter → `:2002` `HandleTesterPresentChangeAsync` |
+| UC-05 | TesterPresent（诊断在线）开关 | 协议栈成功打开自动勾选；CAN 断开自动取消；用户手动勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:412` → `UdsToolViewModel.cs:869` setter → `:1831` `HandleTesterPresentChangeAsync`；栈打开自动勾选入口 `:390`（`TryOpenUdsStackAsync`），断开自动取消 `:314` |
 | UC-06 | 加载 JSON 配置恢复 UI 状态 | 点击「加载配置」→ 文件对话框 | `UdsToolViewModel.cs:2247` `LoadConfigurationAsync` |
 | UC-07 | 导出标准配置模板 | 点击「模板导出」→ 保存对话框 | `UdsToolViewModel.cs:2484` `ExportTemplateAsync` → `:2509` `ExportTemplateCoreAsync` |
 | UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示右栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
@@ -41,8 +41,8 @@
 | 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
 | 选择项 | `$Cmd` 命令序列 | `xaml:688` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
 | 输入 | 请求前缀（只读）+ 净荷 | `xaml:711`/`:718` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:727`） |
-| 命令 | 加载配置 / 清空日志 / 模板导出 / 发送诊断 / 批量执行(停止) / 命令执行 | `xaml:600-646` | 6 个按钮，Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
-| 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:412`/`:421`/`:430` | 三个 CheckBox（TwoWay） |
+| 命令 | 加载配置 / 批量执行(停止) / 模板导出 / 发送诊断 / 清空日志 / 命令执行 | `xaml:600-646` | 6 个按钮，2×3 网格布局：列0=加载配置/模板导出/清空日志，列1=批量执行(停止)/发送诊断/命令执行（批量执行对齐发送诊断、命令执行同列；清空日志对齐加载配置、模板导出同列）。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
+| 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:412`/`:421`/`:430` | 三个 CheckBox（TwoWay）；「诊断在线」随协议栈打开自动勾选、CAN 断开自动取消（见 UC-05） |
 | 进度 | 批量进度条 + 失败/成功/总数 | `xaml:504-538` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
 | 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:748-876` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:775`） |
 | 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 右栏 ListBox（`xaml:904`） |
@@ -171,6 +171,8 @@ connected == true:
                   bitRateSwitch=_configuredFdBrs, functionCanId=func)              VM:344
      e. IsUdsStackOpen = opened；成功则 SetS3Timeout(_configuredS3TimeoutSeconds)  VM:347-353
         （SetS3Timeout 抛异常仅 Warn，沿用协议栈默认值）                          VM:355
+     f. 打开成功 → IsTesterPresentRunning = true（自动勾选「诊断在线」，
+        经属性 setter 单一入口启动 TesterPresent）                                VM:387-390
   3. 返回 false → Warn「协议栈自动打开失败」                                      VM:288
 connected == false:
   1. CancelAndResetRequestToken() + CancelBatchIfRunning()                         VM:294-295
@@ -232,13 +234,15 @@ IsSending = true；foreach cmd:
 finally：IsSending=false、_sendLock.Release()                                        VM:1972-1976
 ```
 
-**⑤ `HandleTesterPresentChangeAsync(bool)`**（`VM:2002`）
+**⑤ `HandleTesterPresentChangeAsync(bool)`**（`VM:1831`）
 
 ```
-_udsStack?.IsOpen != true → Warn + RollbackTesterPresentState()（CheckBox 回退）return  VM:2006-2011
-shouldRun → StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval = 3s)         VM:2015
-!shouldRun → StopTesterPresentAsync()                                                    VM:2020
-异常 → LogError + RollbackTesterPresentState()（回退到 _udsStack.IsTesterPresentRunning） VM:2024-2028
+触发源：①栈打开成功自动置 true（VM:390）②CheckBox TwoWay 手动启停 ③CAN 断开自动置 false（VM:314）
+_udsStack?.IsOpen != true → shouldRun=true 方向 Warn + Rollback（CheckBox 回退）；
+                            停止方向静默回退（断开流程 CloseAsync 已停 TP，幂等）     VM:1837-1845
+shouldRun → StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval = 3s)         VM:1849
+!shouldRun → StopTesterPresentAsync()                                                    VM:1854
+异常 → LogError + RollbackTesterPresentState()（回退到 _udsStack.IsTesterPresentRunning） VM:1858-1862
 协议栈侧：Start 先 StopTesterPresentAsync 停旧（幂等，杜绝双循环）                        UdsProtocolStack.cs:759
           tick = 功能寻址 0x7DF 发送 [3E 80] 且不注册接收器 + 会话 Touch                  UdsProtocolStack.cs:809
 ```
@@ -569,6 +573,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-66 | 服务 0x2E，DID=0xF190，子功能为 null | 读 `UdsRequestPrefix` | `"2E F1 90"` |
 | AC-67 | `DataPayload="12 34 56"`，`CaretIndex=6` | 读 `CaretBytePosition` | `"2"`（光标前空格数）；`DataPayload` 为空时返回 `string.Empty` |
 | AC-68 | 手动发送在途（`_sendLock` 被占） | 立即调 `BatchSendDidsAsync` | 直接返回，不调 `ExecuteAsync`，`IsBatchSending` 保持 false |
+| AC-69 | 连接成功打开协议栈（`OpenAsync` 成功且 `IsOpen=true`）→ 断开连接 | 打开后 `IsTesterPresentRunning==true` 且 `StartTesterPresentAsync(3s)` 恰 1 次；断开后 `IsTesterPresentRunning==false` |
 
 ### 6.2 边界与异常场景
 

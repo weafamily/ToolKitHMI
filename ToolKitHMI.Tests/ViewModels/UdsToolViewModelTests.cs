@@ -288,6 +288,11 @@ public class UdsToolViewModelTests
             _udsStackMock.SetupGet(s => s.IsOpen).Returns(false);
             _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             _udsStackMock.Setup(s => s.StopTesterPresentAsync()).Returns(Task.CompletedTask);
+            // 栈打开后自动勾选「诊断在线」→ StartTesterPresentAsync 必须可调用；
+            // 回退路径（RollbackTesterPresentState）会读取 IsTesterPresentRunning，需一并补齐
+            _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
             _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
             _configServiceMock.SetupGet(c => c.ConfigFilePath).Returns("test.json");
             _configServiceMock.SetupGet(c => c.ConfigFileExists).Returns(false);
