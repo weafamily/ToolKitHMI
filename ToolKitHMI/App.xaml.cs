@@ -385,8 +385,8 @@ namespace ToolKitHMI
                 new AppConfigUdsCanIdConfigProvider(sp.Resolve<ILogService>()));
 
             // UDS 标准诊断服务目录提供者（app.config udsStandardServices 配置节）：
-            // 诊断服务 ComboBox 的唯一数据源；JSON 配置的 Services 段仅用于恢复 UI 状态，
-            // 不参与设置服务目录（配置节缺失/全部非法时返回空集合，真实加载无硬编码兜底）
+            // 诊断服务 ComboBox 的唯一数据源；JSON 配置不承载服务目录与状态
+            // （配置节缺失/全部非法时返回空集合，真实加载无硬编码兜底）
             containerRegistry.RegisterSingleton<IUdsStandardServiceConfigProvider>(sp =>
                 new AppConfigUdsStandardServiceConfigProvider(sp.Resolve<ILogService>()));
 
@@ -395,8 +395,7 @@ namespace ToolKitHMI
                 var log = sp.Resolve<ILogService>();
                 var configPath = System.IO.Path.Combine(
                     AppDomain.CurrentDomain.BaseDirectory, "Configs", "UdsServiceConfig.json");
-                return new UdsConfigService(configPath, log, sp.Resolve<IUdsCanIdConfigProvider>(),
-                    sp.Resolve<IUdsStandardServiceConfigProvider>());
+                return new UdsConfigService(configPath, log, sp.Resolve<IUdsCanIdConfigProvider>());
             });
 
             // ViewModels

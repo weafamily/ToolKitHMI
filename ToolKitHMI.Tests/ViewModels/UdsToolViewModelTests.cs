@@ -1130,21 +1130,14 @@ public class UdsToolViewModelTests
         }
     }
 
-    /// <summary>构造含状态标记的出厂配置：标准服务 0x10 携带子功能 0x02（扩展会话）
-    /// 作为恢复完成的可观察证据（SelectedSubFunction.Value==0x02），其 DisplayName 用
-    /// 与 app.config 不同的标记名（验证 JSON 不覆盖目录显示名）；
-    /// 目录外服务 0x99 用于验证 JSON 不参与设置服务目录（加载成功后也不得出现在服务下拉）</summary>
+    /// <summary>构造出厂配置：仅含 Connection 段（服务目录与状态不写入 JSON，
+    /// 由 app.config udsStandardServices 统一承载；加载完成以 Info 日志为可观察证据）</summary>
     private static UdsServiceRootConfig FactoryConfigWithMarker(string tx, string rx, string fn, string algorithm) =>
         new()
         {
             Connection = new UdsConnectionConfig
             {
                 RequestCanId = tx, ResponseCanId = rx, FunctionCanId = fn, SecurityAlgorithm = algorithm
-            },
-            Services = new List<UdsServiceConfig>
-            {
-                new() { Sid = "0x10", DisplayName = "出厂配置标记名", SubFunctionId = "0x02" },
-                new() { Sid = "0x99", DisplayName = "出厂测试服务" }
             }
         };
 
@@ -1161,17 +1154,18 @@ public class UdsToolViewModelTests
             new Uri("test", UriKind.Relative));
         await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
 
+        // 加载完成证据：RestoreUiFromCurrentConfig 末尾的 Info 日志
+        //（JSON 不再承载服务状态，子功能无法作为恢复信号）
         await WaitUntilPumpedAsync(
-            () => vm.SelectedSubFunction?.Value == 0x02,
-            "出厂默认嵌入式配置未在超时内恢复到 UI（0x10 子功能 0x02 未恢复）");
+            () => _logMock.Invocations.Any(i => i.Method.Name == nameof(ILogService.Info)
+                && i.Arguments[0] is string msg && msg.Contains("配置加载成功并恢复 UI")),
+            "出厂默认嵌入式配置未在超时内恢复到 UI（未观测到加载成功 Info 日志）");
 
         vm.RequestCanId.Should().Be("0x725");
         vm.ResponseCanId.Should().Be("0x7A5");
         vm.SelectedSecurityAlgorithm.Should().Be(OemType.B70KSVIU);
-        vm.ServiceDescriptors.Any(s => s.Sid == 0x99).Should().BeFalse(
-            "JSON Services 段中的目录外服务（0x99）不得出现在服务下拉（目录固定来自 app.config）");
-        vm.ServiceDescriptors.First(s => s.Sid == 0x10).DisplayName.Should().Be("0x10 - 诊断会话控制",
-            "JSON 中的 DisplayName（出厂配置标记名）不得覆盖 app.config 目录显示名");
+        vm.SelectedSubFunction!.Value.Should().Be((byte)0x03,
+            "服务状态按目录第一项默认链重置（0x10 默认子功能 Extended=0x03，JSON 不承载子功能状态）");
 
         // 幂等：再次导航不重复加载（KeepAlive=true 页面仅首次加载出厂默认）
         await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
@@ -1190,9 +1184,11 @@ public class UdsToolViewModelTests
 
         await DispatcherHelper.InvokeAsync(() => vm.SelectedCanIdSet = vm.CanIdSets[1]);
 
+        // 加载完成证据：RestoreUiFromCurrentConfig 末尾的 Info 日志（JSON 不承载服务状态）
         await WaitUntilPumpedAsync(
-            () => vm.SelectedSubFunction?.Value == 0x02,
-            "切换预设后关联的嵌入式配置未在超时内加载（0x10 子功能 0x02 未恢复）");
+            () => _logMock.Invocations.Any(i => i.Method.Name == nameof(ILogService.Info)
+                && i.Arguments[0] is string msg && msg.Contains("配置加载成功并恢复 UI")),
+            "切换预设后关联的嵌入式配置未在超时内加载（未观测到加载成功 Info 日志）");
 
         vm.RequestCanId.Should().Be("0x7E4");
         vm.ResponseCanId.Should().Be("0x7EC");
@@ -1264,7 +1260,7 @@ public class UdsToolViewModelTests
             "加载失败时 CAN ID 保持构造期选中预设（VIU）的初始值");
         vm.ResponseCanId.Should().Be("0x7A5");
         vm.SelectedSubFunction?.Value.Should().NotBe((byte)0x02,
-            "加载失败时出厂配置状态不得恢复到 UI（0x10 子功能保持构造默认，非 0x02 扩展会话）");
+            "JSON 服务状态段已删除：无论加载成败，子功能始终保持构造默认（非 0x02 扩展会话）");
         _configServiceMock.Verify(c => c.LoadEmbeddedConfigAsync("Files.Uds_Config_B70KS_VIU.json"),
             Times.Once, "首次导航应恰好尝试加载一次出厂默认");
 

@@ -3,14 +3,15 @@ using System.Text.Json.Serialization;
 
 namespace ToolKitHMI.Services.Uds
 {
-    /// <summary>JSON 诊断服务配置根对象</summary>
+    /// <summary>
+    /// JSON 诊断服务配置根对象。
+    /// 服务目录不在 JSON 中配置（固定来自 app.config udsStandardServices 配置节）；
+    /// JSON 仅承载连接参数、DID 参数预设与命令序列预设。
+    /// </summary>
     public class UdsServiceRootConfig
     {
         [JsonPropertyName("Connection")]
         public UdsConnectionConfig Connection { get; set; } = new();
-
-        [JsonPropertyName("Services")]
-        public List<UdsServiceConfig> Services { get; set; } = new();
 
         [JsonPropertyName("ParameterPreset")]
         public UdsParameterPresetConfig ParameterPreset { get; set; } = new();

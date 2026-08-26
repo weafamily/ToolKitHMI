@@ -106,7 +106,7 @@ namespace ToolKitHMI.ViewModels
             // 标准诊断服务目录来自 app.config（udsStandardServices 配置节，经
             // IUdsStandardServiceConfigProvider 读取，真实加载无硬编码兜底）；
             // 0x3E 诊断在线（TesterPresent）为独立开关控制，不在此目录。
-            // JSON 配置文件的 Services 段不参与设置服务目录（仅恢复 UI 状态）。
+            // JSON 配置文件不承载服务目录（服务状态段已删除，目录仅此一处）。
             // 配置节缺失/全部非法时为空集合：SelectedService 保持 null
             // （发送命令 CanExecute 已有 null 防护）
             ServiceDescriptors = new ObservableCollection<UdsServiceDescriptor>();
@@ -2098,8 +2098,9 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 弹出文件选择对话框，从用户指定的 JSON 配置文件加载完整配置并恢复 UI 状态：
         ///   ① CAN ID（批量更新，协议栈打开时仅热更新一次）
-        ///   ② SelectedService（从配置 Services 列表恢复）
-        ///   ③ SelectedSubFunction / CustomDid / DataPayload
+        ///   ② SelectedService 重置为目录第一项（服务目录固定来自 app.config，
+        ///      JSON 不承载服务配置；子功能/DID/净荷按默认链填充）
+        ///   ③ S3 超时 / FD 标志 / 安全算法 / 命令序列预设
         /// 用户取消选择则不做任何操作。
         /// </summary>
         private async Task LoadConfigurationAsync()
@@ -2179,7 +2180,7 @@ namespace ToolKitHMI.ViewModels
         /// <summary>
         /// 从 <see cref="_configService"/> 当前配置恢复全部 UI 状态（外部文件/嵌入式资源
         /// 加载成功后的公共恢复路径）：① CAN ID + SelectedCanIdSet 同步 → ② 安全算法 →
-        /// ③ S3/Fd 缓存 → ④ 服务状态 → ⑤ 命令序列选项 → ⑥ 日志。
+        /// ③ S3/Fd 缓存 → ④ 服务状态重置（目录第一项） → ⑤ 命令序列选项 → ⑥ 日志。
         /// 批量保护内执行（RestoreUi 内的 SyncSelectedCanIdSet 不触发嵌入式联动加载，
         /// 防止加载→联动→再加载的循环）。
         /// </summary>
@@ -2224,7 +2225,7 @@ namespace ToolKitHMI.ViewModels
                 _configuredFdFrame = conn.FdFrame;
                 _configuredFdBrs = conn.FdBrs;
 
-                // ④ 恢复服务状态（SelectedService / SubFunction / DID / DataPayload）
+                // ④ 重置服务状态（SelectedService → 目录第一项，SubFunction/DID/净荷按默认链）
                 RestoreServiceStateFromConfig();
 
                 // ⑤ 恢复命令序列下拉选项（CmdPresets → CmdCommandOptions）
@@ -2246,17 +2247,14 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
-        /// 从配置对象恢复服务相关 UI 状态（SelectedService / SubFunction / DID / DataPayload）。
-        /// 恢复顺序约束：SelectedService → SubFunction → DID → DataPayload
-        /// （OnServiceChanged 会清空 DID/DataPayload；CustomDid setter 会清空 DataPayload）。
-        /// 标准服务目录固定来自 app.config（udsStandardServices 配置节）——
-        /// 本方法只恢复 UI 状态，不改服务目录：JSON Services 段中目录外的服务条目被忽略，
-        /// DisplayName 也不被 JSON 覆盖（以 app.config 为单一事实来源）。
+        /// 重置服务相关 UI 状态（SelectedService / SubFunction / DID / DataPayload）。
+        /// 服务目录固定来自 app.config（udsStandardServices 配置节），JSON 配置不含
+        /// 服务状态段——配置加载后始终默认选中服务列表第一项（与构造函数初始选中
+        /// 行为一致），SubFunction / DID / DataPayload 由该服务默认链填充：
+        /// OnServiceChanged → PopulateDidPresets → 自动选中默认 DID → 默认净荷。
         /// </summary>
         private void RestoreServiceStateFromConfig()
         {
-            // ① 恢复目标服务：默认选中服务列表第一项（与构造函数初始选中行为一致），
-            //    后续仍按该服务从配置恢复 SubFunction / DID / DataPayload
             var descriptor = ServiceDescriptors.FirstOrDefault();
             if (descriptor == null)
             {
@@ -2266,45 +2264,9 @@ namespace ToolKitHMI.ViewModels
                 return;
             }
 
-            // 恢复 SelectedService（触发 OnServiceChanged → PopulateDidPresets → 自动选中默认 DID → 清空 CustomDid/DataPayload）。
-            // WARNING: 以下恢复顺序严格依赖此副作用：SubFunction → CustomDid → DataPayload（CustomDid setter 清空 DataPayload，最后必须恢复 DataPayload）
+            // 选中第一项服务：触发 OnServiceChanged → PopulateDidPresets →
+            // 自动选中默认 DID → 清空 CustomDid/DataPayload → 应用预设默认净荷
             SelectedService = descriptor;
-
-            var svcConfig = _configService.CurrentConfig.Services
-                .FirstOrDefault(s => s.TryParseSid(out var sVal) && sVal == descriptor.Sid);
-
-            // ③ 恢复 SubFunction / DID / DataPayload
-            //    OOP：ApplyConfig 返回 tuple（解析后的 sf/did/payload + 警告），VM 只按副作用顺序赋给 UI 属性，
-            //    不内联任何 Sid 类型判断（根因规则由服务自描述统一收敛）。
-            if (svcConfig != null)
-            {
-                var (parsedSf, didFromCfg, payloadFromCfg, warnings) = descriptor.ApplyConfig(svcConfig);
-                foreach (var w in warnings)
-                    LogWarn(w);
-
-                // 顺序 1：SelectedSubFunction（严格在 DID 之前——子功能变化会触发 DID 预设刷新）
-                if (parsedSf.HasValue)
-                {
-                    var sfMatch = SubFunctionOptions.FirstOrDefault(o => o.Value == parsedSf.Value);
-                    if (sfMatch != null)
-                        SelectedSubFunction = sfMatch;
-                    else
-                        LogWarn($"[UDS] 配置中子功能 0x{parsedSf.Value:X2} 不在当前服务(0x{descriptor.Sid:X2})的可选项中");
-                }
-
-                // 顺序 2：CustomDid（setter 内部清空 DataPayload + 刷新预览），必须在 DataPayload 之前
-                if (!string.IsNullOrWhiteSpace(didFromCfg))
-                    CustomDid = didFromCfg;
-
-                // 顺序 3：DataPayload（必须在 CustomDid 之后，否则被 setter 清空）
-                // 配置显式值无条件恢复；未显式配置时按服务自描述规则回退到 DID 预设默认值
-                //（ShouldApplyDefaultValue 只管"预设默认值是否适用"，不裁剪配置显式值）
-                if (!string.IsNullOrWhiteSpace(payloadFromCfg))
-                    DataPayload = payloadFromCfg;
-                else if (descriptor.ShouldApplyDefaultValue(SelectedSubFunction?.Value)
-                         && SelectedDidPreset != null && !string.IsNullOrEmpty(SelectedDidPreset.DefaultValue))
-                    DataPayload = SelectedDidPreset.DefaultValue;
-            }
 
             UpdateRequestPreview();
         }

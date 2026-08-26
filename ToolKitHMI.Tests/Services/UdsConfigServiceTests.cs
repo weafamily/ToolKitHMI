@@ -11,7 +11,8 @@ namespace ToolKitHMI.Tests.Services
 {
     /// <summary>
     /// UdsConfigService 导出模板测试（P1-5）。
-    /// 验证：导出内容是标准模板；导出为只读操作（不修改当前内存配置）；
+    /// 验证：导出内容是标准模板（不含 Services 段——服务目录固定来自 app.config）；
+    /// 旧格式 JSON（含 Services 段）向后兼容；导出为只读操作（不修改当前内存配置）；
     /// 目录不存在自动创建；失败路径返回 false。
     /// </summary>
     public class UdsConfigServiceTests : IDisposable
@@ -30,9 +31,9 @@ namespace ToolKitHMI.Tests.Services
         }
 
         [Fact]
-        public async Task ExportTemplateAsync_WritesTemplateContent()
+        public async Task ExportTemplateAsync_WritesTemplateContent_WithoutServicesSection()
         {
-            var service = CreateServiceWithStandardServices();
+            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
             var target = Path.Combine(_tempDir, "template.json");
 
             var success = await service.ExportTemplateAsync(target);
@@ -47,41 +48,25 @@ namespace ToolKitHMI.Tests.Services
             exported!.Connection.RequestCanId.Should().Be("0x725");
             exported.Connection.ResponseCanId.Should().Be("0x7A5");
             exported.Connection.SecurityAlgorithm.Should().Be("B70KSVIU");
-            // Services 段由标准服务目录 provider 生成（单一数据源：app.config）
-            exported.Services.Should().HaveCount(2);
-            exported.Services[0].Sid.Should().Be("0x10");
-            exported.Services[0].DisplayName.Should().Be("诊断会话控制",
-                "模板 DisplayName 为原始名（不含 SID 前缀，与模板历史格式一致）");
-            exported.Services[1].Sid.Should().Be("0x22");
+            // 模板不包含服务目录段——目录固定来自 app.config（单一数据源），
+            // 避免误导用户以为改 JSON 能改服务列表
+            json.Should().NotContain("\"Services\"",
+                "模板不得包含 Services 段（服务目录仅由 app.config udsStandardServices 承载）");
         }
 
         [Fact]
-        public async Task ExportTemplateAsync_WithoutProvider_TemplateServicesEmpty()
+        public async Task LoadConfigAsync_LegacyJsonWithServicesSection_StillLoads()
         {
-            // provider 未注入（测试便捷构造）：模板 Services 段为空——
-            // 服务目录不写入 JSON，加载时目录固定来自 app.config
+            // 向后兼容：旧版配置文件含 Services 段——服务目录已删除该字段，
+            // System.Text.Json 默认忽略未知属性，旧文件仍可正常加载（不报错不生效）
             var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
-            var target = Path.Combine(_tempDir, "template.json");
+            var legacyPath = Path.Combine(_tempDir, "legacy.json");
+            await File.WriteAllTextAsync(legacyPath,
+                """{"Version":"1.0","Connection":{"RequestCanId":"0x725","ResponseCanId":"0x7A5","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVIU"},"Services":[{"Sid":"0x10","DisplayName":"诊断会话控制"}],"ParameterPreset":null,"CmdPresets":[]}""");
 
-            (await service.ExportTemplateAsync(target)).Should().BeTrue();
-
-            var json = await File.ReadAllTextAsync(target);
-            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(json);
-            exported!.Services.Should().BeEmpty("无 provider 时模板不含服务目录（单一数据源原则）");
-        }
-
-        /// <summary>构造注入标准服务目录 provider mock 的服务（返回 0x10/0x22 两项目录）</summary>
-        private UdsConfigService CreateServiceWithStandardServices()
-        {
-            var providerMock = new Mock<IUdsStandardServiceConfigProvider>(MockBehavior.Loose);
-            providerMock.Setup(p => p.GetStandardServices())
-                .Returns(new List<UdsServiceDescriptor>
-                {
-                    new() { Sid = 0x10, DisplayName = "0x10 - 诊断会话控制" },
-                    new() { Sid = 0x22, DisplayName = "0x22 - 按标识符读取" }
-                });
-            return new UdsConfigService(Path.Combine(_tempDir, "dummy.json"),
-                null, null, providerMock.Object);
+            (await service.LoadConfigAsync(legacyPath)).Should().BeTrue(
+                "旧 JSON 含已删除的 Services 段（未知属性）应被忽略并正常加载");
+            service.CurrentConfig.Connection.RequestCanId.Should().Be("0x725");
         }
 
         [Fact]
@@ -149,27 +134,6 @@ namespace ToolKitHMI.Tests.Services
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "外部修改 CurrentConfig 拷贝不得影响服务内部状态（P1-20：防御性拷贝）");
             service.CurrentConfig.Connection.SecurityAlgorithm.Should().Be("B70KSVDC");
-        }
-
-        [Fact]
-        public void ParseDid_InvalidHex_ReturnsNull_WithoutThrowing()
-        {
-            // P1-20：限定 catch 后非法输入行为不变（null 不抛）
-            var svc = new UdsServiceConfig { Did = "XYZ" };
-            svc.ParseDid().Should().BeNull();
-
-            var svc2 = new UdsServiceConfig { Did = "0x1G" }; // G 非十六进制
-            svc2.ParseDid().Should().BeNull();
-        }
-
-        [Fact]
-        public void ParseDataPayload_InvalidHexToken_ReturnsNull_WithoutThrowing()
-        {
-            var svc = new UdsServiceConfig { DataPayload = "AA ZZ BB" };
-            svc.ParseDataPayload().Should().BeNull();
-
-            var svc2 = new UdsServiceConfig { DataPayload = "FF 100" }; // 100 超 byte 范围
-            svc2.ParseDataPayload().Should().BeNull();
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -397,7 +361,6 @@ namespace ToolKitHMI.Tests.Services
             service.CurrentConfig.Connection.Should().NotBeNull("null Connection 应被填充默认实例");
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "填充的默认实例应携带 UdsConnectionConfig 默认 CanId");
-            service.CurrentConfig.Services.Should().NotBeNull("null Services 应被填充空集合");
             service.CurrentConfig.CmdPresets.Should().NotBeNull("null CmdPresets 应被填充空集合");
         }
 

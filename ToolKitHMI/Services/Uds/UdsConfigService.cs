@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -19,7 +18,6 @@ namespace ToolKitHMI.Services.Uds
     {
         private readonly ILogService? _log;
         private readonly IUdsCanIdConfigProvider? _canIdConfigProvider;
-        private readonly IUdsStandardServiceConfigProvider? _standardServiceConfigProvider;
         private readonly Func<string, string?> _embeddedResourceReader;
         private string _configFilePath;
         private UdsServiceRootConfig _config = new();
@@ -71,20 +69,15 @@ namespace ToolKitHMI.Services.Uds
         /// <param name="canIdConfigProvider">内置 CanId 预设提供者（app.config）；
         /// 非 null 时启用加载门禁——外部/嵌入式配置的诊断 CanId 三元组与内置预设均不匹配则拒绝加载；
         /// null 时跳过门禁（生产经 DI 注入，测试可不注入）</param>
-        /// <param name="standardServiceConfigProvider">标准服务目录提供者（app.config）；
-        /// 非 null 时导出模板的 Services 段由其生成（单一数据源）；
-        /// null 时模板 Services 段为空（服务目录不写入 JSON）</param>
         /// <param name="embeddedResourceReader">嵌入式资源读取委托（默认
         /// <see cref="EmbeddedResourceHelper.ReadResourceAsString"/>；测试注入内存字典模拟）</param>
         public UdsConfigService(string configFilePath, ILogService? log = null,
             IUdsCanIdConfigProvider? canIdConfigProvider = null,
-            IUdsStandardServiceConfigProvider? standardServiceConfigProvider = null,
             Func<string, string?>? embeddedResourceReader = null)
         {
             _configFilePath = configFilePath;
             _log = log;
             _canIdConfigProvider = canIdConfigProvider;
-            _standardServiceConfigProvider = standardServiceConfigProvider;
             _embeddedResourceReader = embeddedResourceReader ?? EmbeddedResourceHelper.ReadResourceAsString;
             _templateCache = new Lazy<UdsServiceRootConfig>(BuildTemplateConfig,
                 LazyThreadSafetyMode.ExecutionAndPublication);
@@ -180,7 +173,6 @@ namespace ToolKitHMI.Services.Uds
         {
             // 防御 JSON 中显式 null 字段覆盖默认值（System.Text.Json 会用 null 覆盖 = new() 初始值）
             config.Connection ??= new UdsConnectionConfig();
-            config.Services ??= new List<UdsServiceConfig>();
             config.ParameterPreset ??= new UdsParameterPresetConfig();
             config.CmdPresets ??= new List<string>();
 
@@ -279,8 +271,8 @@ namespace ToolKitHMI.Services.Uds
         }
 
         /// <summary>构建完整默认模板配置（不影响当前工作配置）。
-        /// Services 段由标准服务目录提供者（app.config）生成——单一数据源；
-        /// provider 未注入时为空列表（服务目录不写入 JSON，加载时目录固定来自 app.config）。</summary>
+        /// 模板不包含服务目录——目录固定来自 app.config udsStandardServices 配置节，
+        /// JSON 不承载服务配置（单一数据源）。</summary>
         private UdsServiceRootConfig BuildTemplateConfig()
         {
             return new UdsServiceRootConfig
@@ -298,19 +290,6 @@ namespace ToolKitHMI.Services.Uds
                     FdFrame = true,
                     FdBrs = true
                 },
-                Services = _standardServiceConfigProvider != null
-                    ? _standardServiceConfigProvider.GetStandardServices()
-                        .Select(d => new UdsServiceConfig
-                        {
-                            Sid = $"0x{d.Sid:X2}",
-                            // 原始名（不含 SID 前缀，与模板历史格式一致）——
-                            // DisplayName 在 JSON 中仅作文档性信息，加载时不覆盖 UI 目录
-                            DisplayName = d.DisplayName.StartsWith($"0x{d.Sid:X2} - ", StringComparison.Ordinal)
-                                ? d.DisplayName.Substring($"0x{d.Sid:X2} - ".Length)
-                                : d.DisplayName
-                        })
-                        .ToList()
-                    : new List<UdsServiceConfig>(),
                 ParameterPreset = new UdsParameterPresetConfig
                 {
                     Service0x22 = new List<UdsParameterPresetJson>

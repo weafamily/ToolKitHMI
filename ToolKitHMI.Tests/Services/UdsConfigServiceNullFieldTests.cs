@@ -81,10 +81,9 @@ namespace ToolKitHMI.Tests.Services
             var result = await svc.LoadConfigAsync(filePath);
 
             // Assert — 所有 null 字段被修复为默认实例
+            //（JSON 中的 "Services":null 为旧格式字段——已删除，反序列化时被忽略）
             result.Should().BeTrue();
             svc.CurrentConfig.Connection.Should().NotBeNull();
-            svc.CurrentConfig.Services.Should().NotBeNull();
-            svc.CurrentConfig.Services.Should().BeEmpty();
             svc.CurrentConfig.ParameterPreset.Should().NotBeNull();
         }
 

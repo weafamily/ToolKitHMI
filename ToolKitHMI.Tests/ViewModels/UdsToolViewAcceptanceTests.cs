@@ -731,31 +731,25 @@ public class UdsToolViewAcceptanceTests
         _udsStackMock.Verify(s => s.SetS3Timeout(TimeSpan.FromSeconds(5)), Times.Once);
     }
 
-    [Fact(DisplayName = "AC-59 加载配置后默认选中第一个服务并按 SubFunction→CustomDid→DataPayload 顺序恢复")]
-    public async Task AC59_ConfigFirstService_RestoresSubFunctionDidPayloadInOrder()
+    [Fact(DisplayName = "AC-59 加载配置后默认选中第一个服务，子功能/DID/净荷按服务默认链填充（JSON 不承载服务状态）")]
+    public async Task AC59_ConfigFirstService_ServiceStateFromDefaultChain()
     {
         var vm = await CreateViewModelAsync();
 
         var config = new UdsServiceRootConfig();
-        config.Services.Add(new UdsServiceConfig
-        {
-            Sid = "0x10",
-            DisplayName = "诊断会话控制",
-            SubFunctionId = "0x03",
-            Did = "0xF190",
-            DataPayload = "AA BB CC"
-        });
         _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(config);
 
         await InvokeVoidPrivateAsync(vm, "RestoreServiceStateFromConfig");
 
+        // 配置加载后始终重置为服务目录第一项（0x10），子功能/DID/净荷由默认链填充
+        //（OnServiceChanged → 子功能默认第一项；0x10 无 DID/净荷 → 保持空）
         vm.SelectedService.Should().NotBeNull();
-        // 加载配置后默认选中服务列表第一项（0x10），其配置节点的参数按顺序恢复
         vm.SelectedService!.Sid.Should().Be(0x10);
         vm.SelectedSubFunction.Should().NotBeNull();
-        vm.SelectedSubFunction!.Value.Should().Be((byte)0x03);
-        vm.CustomDid.Should().Be("0xF190");
-        vm.DataPayload.Should().Be("AA BB CC");
+        vm.SelectedSubFunction!.Value.Should().Be((byte)0x03,
+            "0x10 默认子功能为 SessionType.Extended（PopulateSubFunctionOptions 显式默认）");
+        vm.CustomDid.Should().BeNullOrEmpty("0x10 无 DID 输入，默认链不填充");
+        vm.DataPayload.Should().BeNullOrEmpty("0x10 无净荷输入，默认链不填充");
     }
 
     [Fact(DisplayName = "AC-60 CAN ID 组不在预设中且已达上限时不新增并记录 Warn")]
