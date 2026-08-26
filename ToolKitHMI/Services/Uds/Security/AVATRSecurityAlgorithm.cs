@@ -5,12 +5,12 @@ using ToolKitHMI.Services.Uds;
 namespace ToolKitHMI.Services.Uds.Security
 {
     /// <summary>
-    /// 
+    /// AVATR 安全算法（XOR + 位反转）：种子与常量异或、位反转后异或，两结果相加得 4 字节密钥。
     /// </summary>
-    public class AvatrSecurityAlgorithm : ISecurityAlgorithm
+    public class AVATRSecurityAlgorithm : ISecurityAlgorithm
     {
-        public string Name => "Avatr";
-        public OemType Oem => OemType.Avatr;
+        public string Name => "AVATR";
+        public OemType Oem => OemType.AVATR;
 
         public byte[] CalculateKey(byte[] seed, SecurityAccessLevelType accessLevel)
         {

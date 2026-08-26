@@ -24,7 +24,7 @@ namespace ToolKitHMI.Services.Uds.Security
             // 注册内置算法
             Register(new B70KSVDCSecurityAlgorithm());
             Register(new B70KSVIUSecurityAlgorithm());
-            Register(new AvatrSecurityAlgorithm());
+            Register(new AVATRSecurityAlgorithm());
             Register(new SupplierSecurityAlgorithm());
         }
 

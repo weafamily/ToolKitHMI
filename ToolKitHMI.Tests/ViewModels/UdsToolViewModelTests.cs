@@ -1012,12 +1012,11 @@ public class UdsToolViewModelTests
     [Fact]
     public async Task SecurityAlgorithmOptions_ContainsAllOemTypes()
     {
+        // 选项集合直接驱动自枚举：与 OemType 全部成员按声明顺序完全一致
+        //（新增枚举成员自动出现，本测试同时是枚举完整性的回归防线）
         var vm = await CreateViewModelAsync();
-        vm.SecurityAlgorithmOptions.Should().HaveCount(4);
-        vm.SecurityAlgorithmOptions.Should().Contain(OemType.Avatr);
-        vm.SecurityAlgorithmOptions.Should().Contain(OemType.Supplier);
-        vm.SecurityAlgorithmOptions.Should().Contain(OemType.B70KSVDC);
-        vm.SecurityAlgorithmOptions.Should().Contain(OemType.B70KSVIU);
+        vm.SecurityAlgorithmOptions.Should().Equal(Enum.GetValues<OemType>(),
+            "安全算法选项应与 OemType 枚举成员按声明顺序一致（Enum.GetValues 驱动）");
     }
 
     [Fact]
@@ -1042,9 +1041,9 @@ public class UdsToolViewModelTests
         var vm = await CreateViewModelAsync();
         var presetBefore = vm.SelectedCanIdSet;
 
-        vm.SelectedSecurityAlgorithm = OemType.Avatr;
+        vm.SelectedSecurityAlgorithm = OemType.AVATR;
 
-        vm.SelectedSecurityAlgorithm.Should().Be(OemType.Avatr);
+        vm.SelectedSecurityAlgorithm.Should().Be(OemType.AVATR);
         vm.SelectedCanIdSet.Should().Be(presetBefore, "算法手动变更不得反向修改寻址预设");
         vm.RequestCanId.Should().Be("0x725", "算法手动变更不得反向修改 CAN ID");
     }

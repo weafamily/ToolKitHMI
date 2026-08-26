@@ -187,7 +187,7 @@ namespace ToolKitHMI.Tests.Services
 
             var rejectedPath = Path.Combine(_tempDir, "rejected.json");
             await File.WriteAllTextAsync(rejectedPath,
-                """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF","SecurityAlgorithm":"Avatr"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
+                """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF","SecurityAlgorithm":"AVATR"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
 
             (await service.LoadConfigAsync(rejectedPath)).Should().BeFalse(
                 "诊断 CanId 与内置预设均不匹配的外部配置应被门禁拒绝");
@@ -207,7 +207,7 @@ namespace ToolKitHMI.Tests.Services
 
             var configPath = Path.Combine(_tempDir, "any.json");
             await File.WriteAllTextAsync(configPath,
-                """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF","SecurityAlgorithm":"Avatr"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
+                """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF","SecurityAlgorithm":"AVATR"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
 
             (await service.LoadConfigAsync(configPath)).Should().BeTrue(
                 "未注入 provider 时应跳过门禁直接加载");

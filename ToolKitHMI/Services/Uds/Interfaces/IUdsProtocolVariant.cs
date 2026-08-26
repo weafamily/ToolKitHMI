@@ -19,7 +19,7 @@ namespace ToolKitHMI.Services.Uds.Interfaces
     /// </summary>
     public interface IUdsProtocolVariant
     {
-        /// <summary>协议变体唯一标识（如 "ISO14229-Base", "ISO14229-Enhanced", "OEM-Avatr"）</summary>
+        /// <summary>协议变体唯一标识（如 "ISO14229-Base", "ISO14229-Enhanced", "OEM-AVATR"）</summary>
         string VariantName { get; }
 
         /// <summary>该变体支持的 SID 列表</summary>

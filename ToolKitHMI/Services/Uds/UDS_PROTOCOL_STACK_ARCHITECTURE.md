@@ -82,7 +82,7 @@ Services/Uds/
 │   ├── SecurityKeyResult.cs             ← 密钥计算结果模型
 │   ├── B70KSVDCSecurityAlgorithm.cs     ← B70 KSV DC 算法
 │   ├── B70KSVIUSecurityAlgorithm.cs     ← B70 KSV IU 算法
-│   ├── AvatrSecurityAlgorithm.cs        ← Avatr 算法
+│   ├── AVATRSecurityAlgorithm.cs        ← AVATR 算法
 │   └── SupplierSecurityAlgorithm.cs     ← 供应商算法
 │
 └── Presentation/                        ← 日志呈现层（诊断日志状态/详情构建）

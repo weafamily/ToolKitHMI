@@ -20,7 +20,7 @@ namespace ToolKitHMI.Services.Uds
         [JsonPropertyName("FunctionCanId")]
         public string FunctionCanId { get; set; } = "0x7DF";
 
-        /// <summary>安全算法类型（对应 OemType 枚举名，如 B70KSVDC / B70KSVIU / Avatr / Supplier）</summary>
+        /// <summary>安全算法类型（对应 OemType 枚举名，如 B70KSVDC / B70KSVIU / AVATR / Supplier）</summary>
         [JsonPropertyName("SecurityAlgorithm")]
         public string SecurityAlgorithm { get; set; } = "B70KSVDC";
 

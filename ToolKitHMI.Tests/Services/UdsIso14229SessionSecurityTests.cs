@@ -175,14 +175,14 @@ namespace ToolKitHMI.Tests.Services
                 .ReturnsAsync(() => responses.Dequeue());
 
             var result = await stack.RequestSecurityAccessAsync(
-                SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeTrue();
             _sendCount.Should().Be(2, "请求种子 27 01 + 发送密钥 27 02 共两次发送");
 
             var payloads = SentPayloads();
             payloads[0].Should().Equal(new byte[] { 0x27, 0x01 });
-            byte[] expectedKey = new AvatrSecurityAlgorithm().CalculateKey(
+            byte[] expectedKey = new AVATRSecurityAlgorithm().CalculateKey(
                 seed, SecurityAccessLevelType.RequestSeedLevel1);
             payloads[1].Should().Equal(new byte[] { 0x27, 0x02 }.Concat(expectedKey).ToArray(),
                 "第二帧应携带由安全算法计算出的密钥");
@@ -199,7 +199,7 @@ namespace ToolKitHMI.Tests.Services
                 .ReturnsAsync(Sf(0x67, 0x01, 0x00, 0x00, 0x00, 0x00));   // 全零种子
 
             var result = await stack.RequestSecurityAccessAsync(
-                SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeTrue();
             result.Message.Should().Contain("已解锁");
@@ -219,7 +219,7 @@ namespace ToolKitHMI.Tests.Services
                 .ReturnsAsync(() => responses.Dequeue());
 
             var result = await stack.RequestSecurityAccessAsync(
-                SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse();
             result.NrcCode.Should().Be(0x35);

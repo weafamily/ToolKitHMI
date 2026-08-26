@@ -209,17 +209,17 @@ namespace ToolKitHMI.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
-        //  Avatr — XOR + 位反转算法
+        //  AVATR — XOR + 位反转算法
         // ═══════════════════════════════════════════════════════════
 
-        public class AvatrSecurityAlgorithmTests
+        public class AVATRSecurityAlgorithmTests
         {
-            private readonly AvatrSecurityAlgorithm _alg = new();
+            private readonly AVATRSecurityAlgorithm _alg = new();
 
             [Fact]
-            public void Name_ReturnsAvatr()
+            public void Name_ReturnsAVATR()
             {
-                _alg.Name.Should().Be("Avatr");
+                _alg.Name.Should().Be("AVATR");
             }
 
             [Fact]
@@ -227,7 +227,7 @@ namespace ToolKitHMI.Tests.Services
             {
                 var seed = new byte[] { 0x12, 0x34, 0x56, 0x78 };
                 var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
-                key.Length.Should().Be(4, "Avatr 算法返回 4 字节密钥");
+                key.Length.Should().Be(4, "AVATR 算法返回 4 字节密钥");
             }
 
             [Fact]
@@ -256,7 +256,7 @@ namespace ToolKitHMI.Tests.Services
             [Fact]
             public void CalculateKey_ShortSeed_Throws()
             {
-                // Avatr 需要 4 字节种子
+                // AVATR 需要 4 字节种子
                 var act = () => _alg.CalculateKey(new byte[] { 0x01, 0x02 }, SecurityAccessLevelType.RequestSeedLevel1);
                 act.Should().Throw<ArgumentException>();
             }
@@ -317,17 +317,17 @@ namespace ToolKitHMI.Tests.Services
             }
 
             [Fact]
-            public void Create_ByOem_Avatr_ReturnsCorrectAlgorithm()
+            public void Create_ByOem_AVATR_ReturnsCorrectAlgorithm()
             {
                 var factory = new SecurityAlgorithmFactory();
-                var alg = factory.Create(OemType.Avatr);
-                alg.Oem.Should().Be(OemType.Avatr);
+                var alg = factory.Create(OemType.AVATR);
+                alg.Oem.Should().Be(OemType.AVATR);
             }
 
             [Theory]
             [InlineData(OemType.B70KSVDC, "B70KSVDC")]
             [InlineData(OemType.B70KSVIU, "B70KSVIU")]
-            [InlineData(OemType.Avatr, "Avatr")]
+            [InlineData(OemType.AVATR, "AVATR")]
             [InlineData(OemType.Supplier, "Supplier")]
             public void Create_ByOem_ReturnsMatchingName(OemType oem, string expectedName)
             {
@@ -338,7 +338,7 @@ namespace ToolKitHMI.Tests.Services
             [Theory]
             [InlineData("B70KSVDC")]
             [InlineData("B70KSVIU")]
-            [InlineData("Avatr")]
+            [InlineData("AVATR")]
             [InlineData("Supplier")]
             public void Create_ByName_ReturnsCorrectAlgorithm(string name)
             {
@@ -352,7 +352,7 @@ namespace ToolKitHMI.Tests.Services
             {
                 var factory = new SecurityAlgorithmFactory();
                 var alg = factory.Create("avatr");
-                alg.Name.Should().Be("Avatr");
+                alg.Name.Should().Be("AVATR");
             }
 
             [Fact]
@@ -388,7 +388,7 @@ namespace ToolKitHMI.Tests.Services
                 all.Should().HaveCount(4);
                 all.Should().Contain(a => a.Oem == OemType.B70KSVDC);
                 all.Should().Contain(a => a.Oem == OemType.B70KSVIU);
-                all.Should().Contain(a => a.Oem == OemType.Avatr);
+                all.Should().Contain(a => a.Oem == OemType.AVATR);
                 all.Should().Contain(a => a.Oem == OemType.Supplier);
             }
 
@@ -433,8 +433,8 @@ namespace ToolKitHMI.Tests.Services
                 var seed = new byte[] { 0x12, 0x34, 0x56, 0x78 };
 
                 // P1-12 ②：返回值改为 SecurityKeyResult 结果对象
-                var result = manager.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
-                var keyDirect = factory.Create(OemType.Avatr).CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var result = manager.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
+                var keyDirect = factory.Create(OemType.AVATR).CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
 
                 result.Success.Should().BeTrue();
                 result.Key.Should().Equal(keyDirect);
@@ -449,7 +449,7 @@ namespace ToolKitHMI.Tests.Services
                 var manager = new SecurityAlgorithmManager(factory);
                 var shortSeed = new byte[] { 0x01, 0x02 };
 
-                var result = manager.CalculateKey(shortSeed, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                var result = manager.CalculateKey(shortSeed, SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
                 result.Success.Should().BeFalse();
                 result.Key.Should().BeNull();
@@ -466,7 +466,7 @@ namespace ToolKitHMI.Tests.Services
                 var result = manager.CalculateKey(
                     new byte[] { 0x12, 0x34, 0x56, 0x78 },
                     SecurityAccessLevelType.RequestSeedLevel1,
-                    OemType.Avatr);
+                    OemType.AVATR);
 
                 result.Success.Should().BeFalse();
                 result.ErrorMessage.Should().Contain("模拟工厂异常");
@@ -478,7 +478,7 @@ namespace ToolKitHMI.Tests.Services
                 var factory = new SecurityAlgorithmFactory();
                 var manager = new SecurityAlgorithmManager(factory);
 
-                var result = manager.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                var result = manager.CalculateKey(null!, SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
                 result.Success.Should().BeFalse();
             }

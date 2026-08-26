@@ -871,13 +871,11 @@ namespace ToolKitHMI.ViewModels
             get => _selectedSecurityAlgorithm;
             set => SetProperty(ref _selectedSecurityAlgorithm, value);
         }
-        public ObservableCollection<OemType> SecurityAlgorithmOptions { get; } = new()
-        {
-            OemType.Avatr,
-            OemType.Supplier,
-            OemType.B70KSVDC,
-            OemType.B70KSVIU
-        };
+        /// <summary>安全算法可选项：直接来自 OemType 枚举全部成员（按声明顺序）——
+        /// 新增枚举成员自动出现在下拉框，无需在此同步维护。
+        /// 注意：枚举新增成员后需在 SecurityAlgorithmFactory 注册对应算法实现，
+        /// 否则选中该项时工厂按未注册回退 B70KSVDC（P1-19 Warn 告警）</summary>
+        public IReadOnlyList<OemType> SecurityAlgorithmOptions { get; } = Enum.GetValues<OemType>().ToArray();
 
         #endregion
 
@@ -2213,9 +2211,10 @@ namespace ToolKitHMI.ViewModels
                 // 同步 SelectedCanIdSet：使用实际赋值后的值（可能包含保留的旧值）
                 SyncSelectedCanIdSet(RequestCanId, ResponseCanId, FunctionCanId);
 
-                // ② 恢复安全算法（配置显式指定时覆盖预设联动值，配置优先）
+                // ② 恢复安全算法（配置显式指定时覆盖预设联动值，配置优先）。
+                // ignoreCase：兼容 OemType.Avatr → AVATR 重命名前旧配置文件中的 "Avatr" 写法
                 if (!string.IsNullOrWhiteSpace(conn.SecurityAlgorithm)
-                    && Enum.TryParse<OemType>(conn.SecurityAlgorithm, out var oem))
+                    && Enum.TryParse<OemType>(conn.SecurityAlgorithm, ignoreCase: true, out var oem))
                     SelectedSecurityAlgorithm = oem;
 
                 // ③ U-10 修复：读取 S3 会话超时时间（仅在配置显式指定且 > 0 时覆盖默认 5s）

@@ -148,7 +148,7 @@ namespace ToolKitHMI.Tests.Services
         {
             // 仅一组自定义预设：正常使用该预设（组数不限于 2）
             var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
-                ("Avatr", "0x733", "0x77A", "0x7DF", "")));
+                ("AVATR", "0x733", "0x77A", "0x7DF", "")));
 
             var presets = provider.GetBuiltInPresets();
 

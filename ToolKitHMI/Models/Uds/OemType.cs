@@ -11,8 +11,8 @@ namespace ToolKitHMI.Models.Uds
     /// </summary>
     public enum OemType
     {
-        Avatr,
-        Supplier,
+		Supplier,
+        AVATR,        
         B70KSVDC,
         B70KSVIU
     }

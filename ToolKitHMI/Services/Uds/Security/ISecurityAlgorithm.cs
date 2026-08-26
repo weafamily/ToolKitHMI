@@ -12,7 +12,7 @@ namespace ToolKitHMI.Services.Uds.Security
     /// </summary>
     public interface ISecurityAlgorithm
     {
-        /// <summary>算法标识名称（与 OemType 对应，如 "General"/"Avatr"/"Supplier"）</summary>
+        /// <summary>算法标识名称（与 OemType 对应，如 "General"/"AVATR"/"Supplier"）</summary>
         string Name { get; }
 
         /// <summary>算法所属 OEM 类型</summary>

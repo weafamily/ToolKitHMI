@@ -274,14 +274,14 @@ namespace ToolKitHMI.Tests.Services
             (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 0x27 01 种子响应：SF [0x03, 0x67, 0x01, 0x01]——1 字节非零种子 {0x01}
-            // （Avatr 算法 BytesToUInt 要求 ≥4 字节 → ArgumentException → 管理边界转 Fail）
+            // （AVATR 算法 BytesToUInt 要求 ≥4 字节 → ArgumentException → 管理边界转 Fail）
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x03, 0x67, 0x01, 0x01 });
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             var result = await stack.RequestSecurityAccessAsync(
-                SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse("1 字节非零种子导致算法计算失败，应返回 Fail 结果而非异常逃逸");
             result.ValidationError.Should().Contain("安全密钥计算失败");
@@ -304,7 +304,7 @@ namespace ToolKitHMI.Tests.Services
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             var result = await stack.RequestSecurityAccessAsync(
-                SecurityAccessLevelType.RequestSeedLevel1, OemType.Avatr);
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse("level 不匹配必须视为响应异常");
             result.ValidationError.Should().Contain("level 与请求不匹配");
