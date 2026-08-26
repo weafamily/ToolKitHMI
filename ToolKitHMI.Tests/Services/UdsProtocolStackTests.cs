@@ -449,5 +449,35 @@ namespace ToolKitHMI.Tests.Services
             stack.IsTesterPresentRunning.Should().BeFalse("外部 ct 取消后循环应停止");
             stack.Dispose();
         }
+        [Fact]
+        public async Task ExecuteAsync_CancellationDuringTransport_ReturnsCancelledResult_WithoutStackError()
+        {
+            // 批量执行点停止：在途请求在传输等待中被 ct 取消——
+            // 预期控制流：返回结果对象（TransportError 含"取消"），不触发 StackError 事件
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            int stackErrorCount = 0;
+            stack.StackError += (_, _) => stackErrorCount++;
+
+            using var cts = new CancellationTokenSource();
+
+            // ReceiveAsync 挂起（模拟等待 ECU 响应中），收到取消时抛 OperationCanceledException
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns<uint, int, CancellationToken>((_, _, token) => Task.FromException<byte[]>(
+                    new OperationCanceledException(token)));
+
+            // 用户点击停止：令牌取消后才发起请求，传输等待中被中断
+            cts.Cancel();
+            var result = await stack.ExecuteAsync(0x2F, subFunction: 0x03,
+                dataIdentifier: new byte[] { 0x1C, 0x25 }, ct: cts.Token);
+
+            result.Should().NotBeNull();
+            result.Success.Should().BeFalse();
+            result.Sid.Should().Be(0x2F);
+            result.TransportError.Should().Contain("取消");
+            stackErrorCount.Should().Be(0, "用户主动取消是预期控制流，不得触发 StackError（错误面板误报根因）");
+            stack.Dispose();
+        }
     }
 }

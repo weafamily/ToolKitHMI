@@ -590,6 +590,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 日志裁剪 | 超 2000 条 | `RemoveRangeBatch(overflow)` 一次性移除头部，仅一次 Reset 通知 | `VM:862-866` |
 | 服务未启用 | `EnabledServices` 不含该 SID | 协议栈返回 `ValidationError`「服务 0xXX 未在配置中启用」→ 日志 `Status=Validation` | `UdsProtocolStack.cs:441-450` |
 | 批量执行中栈被关闭 | 循环中途 `IsOpen=false` | 立即 break + Warn「批量执行中止 — 协议栈已关闭」，已完成进度保留 | `VM:2090-2094` |
+| 批量停止打断在途请求（取消竞态） | 请求传输等待中点「停止」 | 协议栈 OCE 分支：返回 `TransportError="请求执行被取消"`、记 **Info**（不触发 StackError/诊断事件，详情面板无误报）；VM 该条不计入 failed（已成功条目正常计数） | `UdsProtocolStack.cs:650-665`、`VM:1974-1978` |
 | 单条 DID 抛非取消异常 | Mock 第 2 条 throw | 记 Error 后 `ok=false` 继续下一条（不中断整批） | `VM:2154-2159` |
 | `Destroy` 时 TP 在跑且栈打开 | 直接 `Destroy()` | 后台 `Task.Run` 内先 `StopTesterPresentAsync` 再 `CloseAsync`；UI 线程不阻塞 | `VM:2596-2617` |
 | 重复 `Destroy` | 连调 2 次 | 不抛异常（`_sendLock`/`_configLock` Dispose 包裹在 try/catch） | `VM:2564-2565` |

@@ -648,6 +648,20 @@ namespace ToolKitHMI.Services.Uds.Core
 
                 return result;
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 传输阶段取消（用户停止批量/断开/销毁）：预期控制流而非服务异常——
+                // 遵循 P2-18 约定返回结果对象而非裸抛（与排队阶段取消语义一致），
+                // 不触发 OnStackError/OnDiagnosticEvent（取消不是诊断结果，避免错误面板误报）
+                _log?.Info($"[UDS] SID=0x{sid:X2} 执行被取消（耗时 {sw.ElapsedMilliseconds}ms）");
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = sid,
+                    TransportError = "请求执行被取消",
+                    ElapsedMs = sw.ElapsedMilliseconds
+                };
+            }
             catch (Exception ex)
             {
                 OnStackError($"服务执行异常 SID=0x{sid:X2}", ex);

@@ -1971,6 +1971,12 @@ namespace ToolKitHMI.ViewModels
                         // P1-2：批量级令牌贯穿单条请求（页面级取消经 CancelBatchIfRunning 级联）
                         ok = await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload, ct);
 
+                        // 取消竞态修正：请求在传输等待中被停止中断（协议栈返回
+                        // Success=false）且令牌已取消时，该条不计入 failed——
+                        // 被取消≠诊断失败；已成功完成的请求仍正常计数
+                        if (!ok && ct.IsCancellationRequested)
+                            throw new OperationCanceledException(ct);
+
                         // P1-3：纵深防御——跨越 await 后如恰好 Destroy，立刻跳出不再写状态
                         if (Volatile.Read(ref _destroyed) != 0) break;
                     }
