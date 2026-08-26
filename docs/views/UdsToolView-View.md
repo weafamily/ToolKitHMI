@@ -381,9 +381,9 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | 字段 | 类型 | 取值 |
 |---|---|---|
 | `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 按 `.` 截断（`UdsLogEntry.cs:20`） |
-| `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`） |
+| `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`） |
 | `Service` | `string` | `0x{Sid:X2}` |
-| `RequestData` | `string` | 请求净荷 hex 流（空格分隔，随列宽自然换行；2026-08-26 起取消 8 字节分行 + 0xAA 填充，`UdsProtocolStack.cs:1026`） |
+| `RequestData` | `string` | 请求 ISO-TP 有效字节流（各帧 PCI 头 + 净荷，空格分隔，无填充不分行，随列宽自然换行；2026-08-26 起 `UdsMessageFormatter.BuildIsoTpMessageHex`，SF PCI 携带净荷长度声明如 `02 10 03`） |
 | `ResponseData` | `string` | 基于帧日志渲染，填充 `0xCC`；跳过流控帧（`:1059`） |
 | `ResponsePayload` | `string` | 原始响应字节 HEX（详情面板 Payload/ASCII/DTC 解析源） |
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected（`UdsResponseStatus.cs:13`） |

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using ToolKitHMI.Services.Uds.Core;
@@ -248,6 +249,68 @@ namespace ToolKitHMI.Services.Uds.Common
                     lastNonZero = i;
             }
             return lastNonZero + 1;
+        }
+
+        /// <summary>
+        /// 构造 ISO-TP 消息的"有效字节流"hex 显示（空格分隔）：包含各帧 PCI 头与全部净荷，
+        /// 不含物理层填充字节、不强制 8 字节分行（换行由 UI 按列宽自然处理）。
+        ///
+        /// 帧结构与 <see cref="Core.IsoTpFrameEncoder"/> 编码规则一致：
+        ///   净荷 ≤ 7B:  [SF PCI: 0x0L] [payload]                 —— 经典 SF（FD 模式短净荷同样用 1 字节 PCI）
+        ///   净荷 8-62B: [SF escape: 00 LL] [payload]             —— 仅 CAN FD
+        ///   净荷 > 上限: [FF PCI: 1H LL] [首帧净荷] [CF PCI: 2i] [后续净荷]…
+        ///
+        /// 例: [10 03](2B) → "02 10 03"（02 为 SF PCI 长度声明）。
+        /// </summary>
+        /// <param name="data">UDS 净荷（不含 PCI）</param>
+        /// <param name="useCanFd">CAN FD 帧格式（true=62B 单帧上限/64B 多帧，false=经典 8 字节帧）</param>
+        public static string BuildIsoTpMessageHex(byte[]? data, bool useCanFd)
+        {
+            if (data == null || data.Length == 0)
+                return string.Empty;
+
+            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+
+            var bytes = new List<byte>(data.Length + 8);
+
+            if (data.Length <= sfMax)
+            {
+                if (useCanFd && data.Length > UdsTiming.SingleFrameMaxData)
+                {
+                    // CAN FD SF escape（净荷 8-62B）：2 字节 PCI
+                    bytes.Add(0x00);
+                    bytes.Add((byte)data.Length);
+                }
+                else
+                {
+                    // 经典 SF PCI（FD 模式短净荷同样使用 1 字节 PCI）
+                    bytes.Add((byte)data.Length);
+                }
+                bytes.AddRange(data);
+            }
+            else
+            {
+                // 多帧：FF PCI + 首帧净荷 + 逐 CF PCI + 后续净荷
+                int ffMax = useCanFd ? UdsTiming.CanFdFirstFrameMaxData : UdsTiming.FirstFrameMaxData;
+                int cfMax = useCanFd ? UdsTiming.CanFdConsecutiveFrameMaxData : UdsTiming.ConsecutiveFrameMaxData;
+
+                bytes.Add((byte)(0x10 | ((data.Length >> 8) & 0x0F)));
+                bytes.Add((byte)(data.Length & 0xFF));
+                int offset = Math.Min(ffMax, data.Length);
+                bytes.AddRange(data.AsSpan(0, offset));
+
+                byte seq = 1;
+                while (offset < data.Length)
+                {
+                    int len = Math.Min(cfMax, data.Length - offset);
+                    bytes.Add((byte)(0x20 | (seq & 0x0F)));
+                    bytes.AddRange(data.AsSpan(offset, len));
+                    offset += len;
+                    seq = (byte)((seq + 1) & 0x0F);
+                }
+            }
+
+            return BitConverter.ToString(bytes.ToArray()).Replace("-", " ");
         }
 
         /// <summary>

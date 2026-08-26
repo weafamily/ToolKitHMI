@@ -479,5 +479,31 @@ namespace ToolKitHMI.Tests.Services
             stackErrorCount.Should().Be(0, "用户主动取消是预期控制流，不得触发 StackError（错误面板误报根因）");
             stack.Dispose();
         }
+
+        [Fact]
+        public async Task OnDiagnosticEvent_DirectionDlc_MeasuredFromFrameLogs()
+        {
+            // DLC 实测回归：请求/响应 DLC 取自帧日志中实际收发帧的长度求和，
+            // 而非按净荷长度推测（CAN FD 推测会漏掉物理层填充到 8 字节的规则）
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 经典 CAN SF 响应：04 62 F1 90 01（PCI=04 声明 4B 净荷）
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+
+            UdsLogEntry? entry = null;
+            stack.DiagnosticEvent += (_, e) => entry = e;
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            result.Success.Should().BeTrue();
+
+            entry.Should().NotBeNull("成功请求应发布 DiagnosticEvent");
+            // 请求 SF 帧实测 4B（03 22 F1 90）；响应 SF 帧实测 5B（04 62 F1 90 01）
+            entry!.Direction.Should().Be("7E0(dlc=4)→7E8(dlc=5)");
+            // 请求列含 SF PCI 长度声明（02/03 恢复长度信息）
+            entry.RequestData.Should().Be("03 22 F1 90");
+            stack.Dispose();
+        }
     }
 }

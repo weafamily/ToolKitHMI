@@ -922,23 +922,17 @@ namespace ToolKitHMI.Services.Uds.Core
                 var rxId = _transport.RxId;
                 var sid = $"0x{result.Sid:X2}";
 
-                // 请求列: CAN 帧格式，8字节一行，0xAA 填充
+                // 请求列: ISO-TP 消息有效字节流（各帧 PCI + 净荷），无填充不分行
                 var reqHex = FormatRequestDisplay(result.RequestData);
 
                 // 响应列: 基于实际帧日志显示，包含PCI信息，8字节一行，0xCC 填充
                 var respHex = FormatResponseDisplay(result.ResponseData, result.FrameLogs);
 
-                // DLC 计算 — 返回 CAN 帧的有效数据字节数（不含填充字节）
-                //   请求帧: 根据净荷长度判断帧格式
-                //     ≤7B:   经典 CAN SF,    DLC = PCI(1) + 净荷
-                //     8-62B: CAN FD SF escape, DLC = escape(1) + len(1) + 净荷
-                //     >62B:  CAN FD 多帧,     DLC = 64 (首帧)
-                //   响应帧: 根据响应净荷长度独立判断（ECU 可用 CAN FD 响应经典 CAN 请求）
-                //     ≤7B:   SF (经典 CAN 或 CAN FD), DLC = PCI(1) + 净荷
-                //     8-62B: CAN FD SF escape, DLC = escape(1) + len(1) + 净荷
-                //     >62B:  CAN FD FF,       DLC = 64 (首帧)
-                int reqDlc = CalculateRequestDlc(result.RequestData);
-                int respDlc = CalculateResponseDlc(result.ResponseData);
+                // DLC 计算 — 实际总线传输总字节数（实测帧日志优先，无帧日志按编码规则推测）：
+                //   请求方向: 发送帧（SF/FF/CF，不含流控）长度求和
+                //   响应方向: 接收帧长度求和；ECU 可用 CAN FD 响应经典 CAN 请求，故按实测帧判定
+                int reqDlc = CalculateRequestDlc(result.RequestData, result.FrameLogs);
+                int respDlc = CalculateResponseDlc(result.ResponseData, result.FrameLogs);
                 
                 // 响应状态
                 UdsResponseStatus rxStatus;
@@ -989,54 +983,85 @@ namespace ToolKitHMI.Services.Uds.Core
         }
 
         /// <summary>
-        /// 计算请求 CAN 帧的 DLC（帧有效数据字节数，不含填充）。
+        /// 计算请求方向的 DLC（实际总线传输总字节数）。
         ///
-        ///   净荷 ≤ 7B:   经典 CAN SF,      DLC = PCI(1) + 净荷
-        ///   净荷 8-62B:  CAN FD SF escape, DLC = escape(1) + len(1) + 净荷
-        ///   净荷 > 62B:  CAN FD 多帧,      DLC = 64 (首帧)
+        /// 实测优先：从帧日志取发送方向（不含流控帧）的原始帧长度求和——这是
+        /// 真实发送到总线的字节数（CAN FD 单帧含物理层填充到 8 字节、多帧含全部帧）。
+        /// 无帧日志（如 TesterPresent 无等待发送路径）时按编码规则推测：
+        ///   净荷 ≤ 7B:   经典 SF, DLC = 1 + 净荷；CAN FD 模式帧填充到 8（ISO 15765-2 最小帧长），DLC = 8
+        ///   净荷 8-62B:  CAN FD SF escape, DLC = 2 + 净荷
+        ///   净荷 > 上限:  多帧, DLC = 首帧帧长（8/64）
         /// </summary>
-        private int CalculateRequestDlc(byte[] requestData)
+        private int CalculateRequestDlc(byte[] requestData, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
             if (requestData == null || requestData.Length == 0)
                 return 0;
 
-            bool useCanFd = _connectionConfig?.FdFrame ?? true;
-            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
-            int pciOverhead = useCanFd ? 2 : 1;
+            int measured = SumFrameLengths(frameLogs, IsoTpFrameDirection.Send);
+            if (measured >= 0)
+                return measured;
 
-            if (requestData.Length <= sfMax)
-                return requestData.Length + pciOverhead;
-            return useCanFd ? UdsTiming.CanFdFrameSize : 8;
+            return EstimateDlc(requestData.Length, _connectionConfig?.FdFrame ?? true);
         }
 
-        private int CalculateResponseDlc(byte[] responseData)
+        /// <summary>计算响应方向的 DLC，规则同 <see cref="CalculateRequestDlc"/>（实测 Receive 方向帧）。</summary>
+        private int CalculateResponseDlc(byte[] responseData, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
             if (responseData == null || responseData.Length == 0)
                 return 0;
 
-            bool useCanFd = _connectionConfig?.FdFrame ?? true;
-            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
-            int pciOverhead = useCanFd ? 2 : 1;
+            int measured = SumFrameLengths(frameLogs, IsoTpFrameDirection.Receive);
+            if (measured >= 0)
+                return measured;
 
-            if (responseData.Length <= sfMax)
-                return responseData.Length + pciOverhead;
+            return EstimateDlc(responseData.Length, _connectionConfig?.FdFrame ?? true);
+        }
+
+        /// <summary>按编码规则推测 DLC（帧日志不可用时的兜底路径）。</summary>
+        private static int EstimateDlc(int payloadLength, bool useCanFd)
+        {
+            if (payloadLength <= UdsTiming.SingleFrameMaxData)
+                return useCanFd ? 8 : payloadLength + 1;
+
+            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+            if (payloadLength <= sfMax)
+                return payloadLength + 2;
+
             return useCanFd ? UdsTiming.CanFdFrameSize : 8;
         }
 
         /// <summary>
-        /// 格式化请求数据为显示字符串：净荷 hex 流（空格分隔），随列宽自然换行。
-        ///
-        /// 2026-08-26 取消 8 字节分行 + 0xAA 填充（用户需求"取消请求列 8 字节截断"）——
-        /// 原 CAN 帧格式（[SF/FF PCI][payload][AA 填充]、每行严格 8 字节）把数据流按
-        /// 8 字节截断成多行且掺入合成填充字节；现直接显示真实净荷，与命令序列条目
-        /// （BitConverter 格式）保持一致；帧级明细（PCI/填充/实际分帧）经详情面板
-        /// FrameLogsDisplay 查看，请求 DLC 经方向列 "(dlc=N)" 后缀查看。
+        /// 汇总指定方向（不含流控帧）的原始帧字节数；该方向无任何帧时返回 -1 表示不可实测。
         /// </summary>
-        private static string FormatRequestDisplay(byte[] data)
+        private static int SumFrameLengths(IReadOnlyList<IsoTpFrameLog>? frameLogs, IsoTpFrameDirection direction)
         {
-            if (data == null || data.Length == 0)
-                return string.Empty;
-            return BitConverter.ToString(data).Replace("-", " ");
+            if (frameLogs == null || frameLogs.Count == 0)
+                return -1;
+
+            int total = 0;
+            bool any = false;
+            foreach (IsoTpFrameLog frame in frameLogs)
+            {
+                if (frame.Direction != direction || frame.Kind == IsoTpFrameKind.FlowControl)
+                    continue;
+                total += frame.RawData?.Length ?? 0;
+                any = true;
+            }
+            return any ? total : -1;
+        }
+
+        /// <summary>
+        /// 格式化请求数据为显示字符串：ISO-TP 消息有效字节流（各帧 PCI 头 + 净荷），
+        /// 无填充、不强制分行，随列宽自然换行。
+        ///
+        /// 2026-08-26 两轮调整：先取消 8 字节分行 + 0xAA 填充（用户需求"取消请求列
+        /// 8 字节截断"），但纯净荷丢失了 SF PCI 长度声明（如 [10 03] 只显示 "10 03"，
+        /// 长度信息 02 不可见）；现按编码规则重建含 PCI 的完整有效字节流
+        /// （[10 03](2B) → "02 10 03"），帧级填充/分帧明细仍经详情面板查看。
+        /// </summary>
+        private string FormatRequestDisplay(byte[] data)
+        {
+            return UdsMessageFormatter.BuildIsoTpMessageHex(data, _connectionConfig?.FdFrame ?? true);
         }
 
         /// <summary>

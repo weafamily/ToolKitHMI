@@ -1563,8 +1563,8 @@ public class UdsToolViewModelTests
 
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
             e.Status == UdsResponseStatus.Validation && e.StatusDetail == "DID=0x0000为保留值，校验无效").Which;
-        // 2026-08-26：请求列取消 8 字节分行 + 0xAA 填充，直接显示净荷 hex 流
-        entry.RequestData.Should().Be("22 00 00");
+        // 2026-08-26：请求列显示 ISO-TP 有效字节流（SF PCI 长度声明 + 净荷，无填充无分行）
+        entry.RequestData.Should().Be("03 22 00 00");
     }
 
     [Fact]
@@ -1587,7 +1587,7 @@ public class UdsToolViewModelTests
             "诊断日志条目应异步生效");
 
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
-            e.Status == UdsResponseStatus.Validation && e.RequestData == "22").Which;
+            e.Status == UdsResponseStatus.Validation && e.RequestData == "01 22").Which;
         entry.StatusDetail.Should().Be("DID标识符未指定");
     }
 

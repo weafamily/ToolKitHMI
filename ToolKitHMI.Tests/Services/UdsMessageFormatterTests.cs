@@ -212,5 +212,52 @@ namespace ToolKitHMI.Tests.Services
             UdsMessageFormatter.CalculateIsoTpFrameEffectiveLength(IsoTpFrameKind.ClassicSingleFrame, Array.Empty<byte>())
                 .Should().Be(0);
         }
+
+        // ── BuildIsoTpMessageHex ISO-TP 有效字节流构造测试（请求列显示格式）──
+
+        [Fact]
+        public void BuildIsoTpMessageHex_ClassicSf_IncludesPciLengthWithoutPadding()
+        {
+            // 0x10 会话控制净荷 2B：SF PCI=02 + 净荷，无 0xAA 填充
+            UdsMessageFormatter.BuildIsoTpMessageHex(new byte[] { 0x10, 0x03 }, useCanFd: false)
+                .Should().Be("02 10 03");
+        }
+
+        [Fact]
+        public void BuildIsoTpMessageHex_CanFdShortSf_UsesClassicPci()
+        {
+            // CAN FD 模式短净荷（≤7B）同样用 1 字节经典 PCI（与编码器规则一致）
+            UdsMessageFormatter.BuildIsoTpMessageHex(new byte[] { 0x22, 0xF1, 0x90 }, useCanFd: true)
+                .Should().Be("03 22 F1 90");
+        }
+
+        [Fact]
+        public void BuildIsoTpMessageHex_CanFdEscapeSf_UsesTwoBytePci()
+        {
+            // 净荷 8-62B：SF escape PCI（00 LL）
+            var payload = new byte[] { 0x2E, 0xF1, 0x90, 0x01, 0x02, 0x03, 0x04, 0x05 };
+
+            UdsMessageFormatter.BuildIsoTpMessageHex(payload, useCanFd: true)
+                .Should().Be("00 08 2E F1 90 01 02 03 04 05");
+        }
+
+        [Fact]
+        public void BuildIsoTpMessageHex_ClassicMultiFrame_BuildsFfAndCfPciSequence()
+        {
+            // 净荷 9B（>7 经典上限）：FF PCI(10 09)+首帧净荷 6B + CF PCI(21)+余 3B
+            var payload = new byte[] { 0x36, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+
+            UdsMessageFormatter.BuildIsoTpMessageHex(payload, useCanFd: false)
+                .Should().Be("10 09 36 01 02 03 04 05 21 06 07 08");
+        }
+
+        [Fact]
+        public void BuildIsoTpMessageHex_NullOrEmpty_ReturnsEmpty()
+        {
+            UdsMessageFormatter.BuildIsoTpMessageHex(null, useCanFd: true)
+                .Should().BeEmpty();
+            UdsMessageFormatter.BuildIsoTpMessageHex(Array.Empty<byte>(), useCanFd: false)
+                .Should().BeEmpty();
+        }
     }
 }
