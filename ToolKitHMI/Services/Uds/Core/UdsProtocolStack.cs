@@ -1024,16 +1024,19 @@ namespace ToolKitHMI.Services.Uds.Core
         }
 
         /// <summary>
-        /// 格式化请求数据为 CAN 帧显示字符串，每行恰好 8 字节。
-        /// 
-        /// 单帧（≤7字节）→ [SF PCI] [payload…] [AA 填充到8字节]，共 1 行
-        ///   例: [10 03](2B) → "02 10 03 AA AA AA AA AA"
-        /// 多帧（>7字节）→ [FF PCI: 00 XX] [payload…] [末行AA填满8字节]
-        ///   例: [27 02 + 32B key](34B) → 5行，每行严格 8 字节
+        /// 格式化请求数据为显示字符串：净荷 hex 流（空格分隔），随列宽自然换行。
+        ///
+        /// 2026-08-26 取消 8 字节分行 + 0xAA 填充（用户需求"取消请求列 8 字节截断"）——
+        /// 原 CAN 帧格式（[SF/FF PCI][payload][AA 填充]、每行严格 8 字节）把数据流按
+        /// 8 字节截断成多行且掺入合成填充字节；现直接显示真实净荷，与命令序列条目
+        /// （BitConverter 格式）保持一致；帧级明细（PCI/填充/实际分帧）经详情面板
+        /// FrameLogsDisplay 查看，请求 DLC 经方向列 "(dlc=N)" 后缀查看。
         /// </summary>
         private static string FormatRequestDisplay(byte[] data)
         {
-            return UdsMessageFormatter.FormatIsoTpFrames(data, 0xAA, true, true);
+            if (data == null || data.Length == 0)
+                return string.Empty;
+            return BitConverter.ToString(data).Replace("-", " ");
         }
 
         /// <summary>

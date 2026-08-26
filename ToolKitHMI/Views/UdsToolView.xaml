@@ -7,6 +7,7 @@
              xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
              xmlns:converters="clr-namespace:ToolKitHMI.Converters"
              xmlns:behaviors="clr-namespace:ToolKitHMI.Behaviors"
+             xmlns:controls="clr-namespace:ToolKitHMI.Controls"
              xmlns:toolkit="clr-namespace:ToolKitHMI"
              prism:ViewModelLocator.AutoWireViewModel="True"
              mc:Ignorable="d"
@@ -334,13 +335,15 @@
         </Style>
 
         <!-- ========== 诊断日志 DataGrid 行样式（浅蓝色系选中，与主界面 #1976D2 协调）========== -->
-        <!-- 2026-08-20：固定行高 26px——行高 Auto + 文本换行会迫使 DataGrid 逐行测量文本高度，
-             高频日志逐行追加时显著放大 UI 测量成本；固定行高后单行渲染成本降到最低，
-             长文本经省略号截断（悬停 ToolTip / 详情面板可见全文）。 -->
+        <!-- 2026-08-26：请求/响应列多行显示数据流（用户需求）。行高统一定为 3 行（48px，
+             DataGrid.RowHeight）而非自动增高——变高行会迫使 VirtualizingStackPanel 走
+             "估高-纠偏"路径（滚动抖动/翻历史测量风暴/自动滚动补偿测量），统一定高恢复
+             O(1) 精确滚动偏移。≤3 行的报文完整换行显示；超长报文经 MaxLinesTextBlock
+             截断并在第 3 行末尾显示省略号（WPF TextBlock 无 MaxLines、高度截断原生不
+             产生省略号），完整内容经右侧详情面板查看。 -->
         <Style x:Key="UdsLogRowStyle" TargetType="DataGridRow">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="MinHeight" Value="26" />
-            <Setter Property="Height" Value="26" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
             <Style.Triggers>
                 <!-- 鼠标悬停：极浅蓝灰 -->
@@ -377,9 +380,13 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="DataGridCell">
+                        <!-- ClipToBounds：纵深防御——MaxLinesTextBlock 已将文本截断至
+                             ≤3 行，正常不溢出；若字体/DPI 边缘致超出 1-2 DIP，几何
+                             裁剪兜底防止溢绘到相邻行 -->
                         <Border Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}">
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                ClipToBounds="True">
                             <ContentPresenter VerticalAlignment="Center" />
                         </Border>
                     </ControlTemplate>
@@ -799,7 +806,7 @@
                               IsReadOnly="True"
                               EnableRowVirtualization="True"
                               VirtualizingPanel.VirtualizationMode="Recycling"
-                              RowHeight="26"
+                              RowHeight="48"
                               GridLinesVisibility="Horizontal"
                               HorizontalGridLinesBrush="{StaticResource UdsGridLine}"
                               Background="{StaticResource UdsRowBg}"
@@ -851,35 +858,34 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTextColumn Header="请求" Width="2*" MinWidth="185" CanUserSort="False"
-                                              Binding="{Binding RequestData}">
-                                <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource UdsAccent}" />
-                                        <Setter Property="FontFamily" Value="Consolas" />
-                                        <Setter Property="FontSize" Value="11" />
-                                        <Setter Property="Margin" Value="6,0" />
-                                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                                        <Setter Property="VerticalAlignment" Value="Center" />
-                                        <Setter Property="HorizontalAlignment" Value="Left" />
-                                    </Style>
-                                </DataGridTextColumn.ElementStyle>
-                            </DataGridTextColumn>
+                            <!-- 请求/响应列：MaxLinesTextBlock 实现"≤3 行完整换行 + 超出第 3 行末尾
+                                 省略号"（WPF TextBlock 无 MaxLines、高度截断不产生省略号），
+                                 FullText 绑定完整数据，显示文本由控件按列宽测量截断。 -->
+                            <DataGridTemplateColumn Header="请求" Width="2*" MinWidth="185" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <controls:MaxLinesTextBlock FullText="{Binding RequestData}" MaxLines="3"
+                                                                    Foreground="{StaticResource UdsAccent}"
+                                                                    FontFamily="Consolas" FontSize="11"
+                                                                    Margin="6,3,6,3" TextWrapping="Wrap"
+                                                                    VerticalAlignment="Center"
+                                                                    HorizontalAlignment="Left" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
 
-                            <DataGridTextColumn Header="响应" Width="3*" MinWidth="185" CanUserSort="False"
-                                              Binding="{Binding ResponseData}">
-                                <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource UdsOrange}" />
-                                        <Setter Property="FontFamily" Value="Consolas" />
-                                        <Setter Property="FontSize" Value="11" />
-                                        <Setter Property="Margin" Value="6,0" />
-                                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                                        <Setter Property="VerticalAlignment" Value="Center" />
-                                        <Setter Property="HorizontalAlignment" Value="Left" />
-                                    </Style>
-                                </DataGridTextColumn.ElementStyle>
-                            </DataGridTextColumn>
+                            <DataGridTemplateColumn Header="响应" Width="3*" MinWidth="185" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <controls:MaxLinesTextBlock FullText="{Binding ResponseData}" MaxLines="3"
+                                                                    Foreground="{StaticResource UdsOrange}"
+                                                                    FontFamily="Consolas" FontSize="11"
+                                                                    Margin="6,3,6,3" TextWrapping="Wrap"
+                                                                    VerticalAlignment="Center"
+                                                                    HorizontalAlignment="Left" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
 
                             <DataGridTemplateColumn Header="状态" Width="70" CanUserSort="False">
                                 <DataGridTemplateColumn.CellTemplate>

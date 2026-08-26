@@ -1565,7 +1565,7 @@ namespace ToolKitHMI.ViewModels
                         Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                         Direction = BuildErrorDirection(),
                         Service = $"0x{svc.Sid:X2}",
-                        RequestData = UdsMessageFormatter.FormatIsoTpFrames(new byte[] { svc.Sid }, 0xAA, true, true),
+                        RequestData = BitConverter.ToString(new[] { svc.Sid }).Replace("-", " "),
                         StatusDetail = "DID标识符未指定",
                         Status = UdsResponseStatus.Validation,
                         IsPositive = false
@@ -1582,7 +1582,7 @@ namespace ToolKitHMI.ViewModels
                         Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
                         Direction = BuildErrorDirection(),
                         Service = $"0x{svc.Sid:X2}",
-                        RequestData = UdsMessageFormatter.FormatIsoTpFrames(new byte[] { svc.Sid, 0x00, 0x00 }, 0xAA, true, true),
+                        RequestData = BitConverter.ToString(new byte[] { svc.Sid, 0x00, 0x00 }).Replace("-", " "),
                         StatusDetail = "DID=0x0000为保留值，校验无效",
                         Status = UdsResponseStatus.Validation,
                         IsPositive = false

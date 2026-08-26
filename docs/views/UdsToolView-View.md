@@ -185,7 +185,7 @@ finally: SendUdsCommand.RaiseCanExecuteChanged()                                
 1. _udsStack == null → return；!IsUdsStackOpen → 追加 CanNotConnected 日志后 return   VM:1723-1736
 2. subFunction = SelectedSubFunction?.Value                                            VM:1739
 3. NeedsDataIdentifier(0x22/0x2E/0x2F/0x31):
-     ResolveDidValue() == null → Validation「DID标识符未指定」，请求列 "01 22 AA…"     VM:1747-1761
+     ResolveDidValue() == null → Validation「DID标识符未指定」，请求列 "22"（净荷）     VM:1747-1761
      DID == 0x0000（ISO 保留）→ Validation「DID=0x0000为保留值，校验无效」            VM:1764-1778
 4. payload = ParseDataPayloadToBytes(DataPayload)（无效 token 置 0x00 + Warn）          VM:1785 / :1806
 5. SID == 0x27 且有子功能 → 清空 DataPayload，走 RequestSecurityAccessAsync(level, oem) VM:1791-1798
@@ -383,7 +383,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 按 `.` 截断（`UdsLogEntry.cs:20`） |
 | `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`） |
 | `Service` | `string` | `0x{Sid:X2}` |
-| `RequestData` | `string` | ISO-TP 帧格式化，8 字节/行，填充 `0xAA`（`UdsProtocolStack.cs:1025`） |
+| `RequestData` | `string` | 请求净荷 hex 流（空格分隔，随列宽自然换行；2026-08-26 起取消 8 字节分行 + 0xAA 填充，`UdsProtocolStack.cs:1026`） |
 | `ResponseData` | `string` | 基于帧日志渲染，填充 `0xCC`；跳过流控帧（`:1059`） |
 | `ResponsePayload` | `string` | 原始响应字节 HEX（详情面板 Payload/ASCII/DTC 解析源） |
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected（`UdsResponseStatus.cs:13`） |
@@ -632,7 +632,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `DispatcherThrottle` | UI 动作固定窗口（100ms）尾沿节流器：窗口内多次 Trigger 至多执行一次 action；Dispose 后不再执行 | `Globals/DispatcherThrottle.cs` |
 | `DataGridAutoScrollBehavior` 改造 | 逐条 BeginInvoke 滚动 → `DispatcherThrottle` 合并滚动；智能滚动——仅当用户已处于（或接近）底部时才自动滚动，上翻查看历史不打断 | `Behaviors/DataGridAutoScrollBehavior.cs` |
 | `BatchObservableCollection.AddRange` 语义 | Reset（DataGrid 全量重建旧行→跳转/闪烁）→ **逐条 Add 通知（带索引）**；多条目范围 Add 被 WPF `ListCollectionView` 拒绝（NotSupportedException），逐条 Add 两者兼顾 | `Globals/BatchObservableCollection.cs` |
-| DataGrid 固定行高 + 省略号 | `RowHeight=26` + 行样式 `Height=26`；请求/响应/状态列 `TextTrimming=CharacterEllipsis`（去 Wrap 换行测量，**无 ToolTip**——完整报文由右侧详情面板呈现，用户要求取消悬停提示）——单行渲染测量成本降到最低 | `Views/UdsToolView.xaml` |
+| DataGrid 请求/响应列 3 行定高换行 | `RowHeight=48`（3 行定高，2026-08-26）+ `TextWrapping=Wrap` + 各列垂直居中；**请求列显示净荷 hex 流**（取消 8 字节分行 + 0xAA 填充，数据随列宽自然换行），响应列保持实际帧日志格式（8 字节/行 + 0xCC 填充，帧级证据）；两列经 `MaxLinesTextBlock`（`Controls/MaxLinesTextBlock.cs`，FullText/MaxLines 依赖属性 + FormattedText 测量 + 二分截断）实现"≤3 行完整显示 + 超出第 3 行末尾省略号"（WPF TextBlock 无 MaxLines、MeasureOverride 密封，原生高度截断不产生省略号），单元格 `ClipToBounds` 仅作 DPI 边缘纵深防御；完整内容经详情面板查看。定高而非自动增高：变高行迫使 VSP 走"估高-纠偏"（滚动抖动/翻历史测量风暴），统一定高恢复 O(1) 精确滚动偏移——批量执行实时追加 + 自动滚动零卡滞。状态列保持单行省略号 | `Views/UdsToolView.xaml` |
 
 **日志行为（用户定稿）**：**逐行实时通知**——每条诊断日志立即写入 `DiagnosticLog`（单条 Add 通知，DataGrid 增量追加，无任何聚合/缓冲/定频冲刷）；性能靠上述"渲染成本治理"而非"通知节流"保证。
 
