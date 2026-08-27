@@ -95,8 +95,6 @@ public class UdsToolViewAcceptanceTests
                 .Returns(Task.CompletedTask);
             _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
             _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
-            _configServiceMock.SetupGet(c => c.ConfigFilePath).Returns("test.json");
-            _configServiceMock.SetupGet(c => c.ConfigFileExists).Returns(false);
             _configServiceMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())

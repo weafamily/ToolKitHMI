@@ -11,20 +11,22 @@ namespace ToolKitHMI.Services.Uds
     {
         event EventHandler? ConfigChanged;
         UdsServiceRootConfig CurrentConfig { get; }
-        string ConfigFilePath { get; }
-        bool ConfigFileExists { get; }
+
+        /// <summary>
+        /// 从指定路径的 JSON 文件异步加载配置。
+        /// </summary>
+        /// <param name="filePath">JSON 配置文件完整路径</param>
+        /// <returns>成功返回 true；文件不存在或解析失败返回 false（保持原有配置不变）</returns>
         Task<bool> LoadConfigAsync(string filePath);
 
         /// <summary>
         /// 从嵌入式 JSON 资源加载配置（app.config udsCanIdPresets 的 embeddedConfig 关联）。
         /// 用作出厂默认配置（启动时自动加载）或切换寻址预设时的联动加载；
-        /// 同样受 CanId 门禁约束；成功后<b>不更新</b> ConfigFilePath。
+        /// 同样受 CanId 门禁约束。
         /// </summary>
         /// <param name="resourceName">嵌入式资源名（csproj EmbeddedResource 的 LogicalName）</param>
         /// <returns>成功返回 true；资源不存在或解析失败返回 false（保持原有配置不变）</returns>
         Task<bool> LoadEmbeddedConfigAsync(string resourceName);
-
-        Task<bool> SaveConfigAsync(string? filePath = null);
 
         /// <summary>
         /// 导出标准模板到指定文件（P1-5）。

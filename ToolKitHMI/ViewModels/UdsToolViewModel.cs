@@ -1498,6 +1498,11 @@ namespace ToolKitHMI.ViewModels
         // P1-5：配置文件操作互斥锁——Load 与模板导出串行化，防止交错写回/读取
         private readonly SemaphoreSlim _configLock = new(1, 1);
 
+        // 配置对话框起始目录（UI 状态）：加载/导出成功后记录文件所在目录，
+        // 作为后续文件对话框的 InitialDirectory；初始为空（对话框回退到系统
+        // 记住的上次位置）。服务层不持有路径状态，由 VM 自行维护。
+        private string _lastConfigDirectory = string.Empty;
+
         private CancellationTokenSource? _batchCts;
 
         // P1-2 修复：页面级请求取消令牌——页面生命周期（导航/销毁/CAN 断开）即取消作用域，
@@ -2110,7 +2115,7 @@ namespace ToolKitHMI.ViewModels
                 Filter = "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
                 Title = "选择 UDS 配置文件",
                 Multiselect = false,
-                InitialDirectory = System.IO.Path.GetDirectoryName(_configService.ConfigFilePath) ?? string.Empty
+                InitialDirectory = _lastConfigDirectory
             };
 
             if (dlg.ShowDialog() != true)
@@ -2129,6 +2134,9 @@ namespace ToolKitHMI.ViewModels
                     LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误、文件不存在或诊断 CanId 与 app.config 内置预设均不匹配）— 文件={filePath}");
                     return;
                 }
+
+                // 记录本次加载目录，作为后续配置对话框起始目录（UI 状态归 VM）
+                _lastConfigDirectory = System.IO.Path.GetDirectoryName(filePath) ?? string.Empty;
 
                 RestoreUiFromCurrentConfig($"file:{filePath}");
             }
@@ -2329,7 +2337,7 @@ namespace ToolKitHMI.ViewModels
                 Filter = "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
                 Title = "导出 UDS 配置模板",
                 FileName = defaultFileName,
-                InitialDirectory = System.IO.Path.GetDirectoryName(_configService.ConfigFilePath) ?? string.Empty
+                InitialDirectory = _lastConfigDirectory
             };
 
             if (dlg.ShowDialog() != true)
@@ -2351,7 +2359,11 @@ namespace ToolKitHMI.ViewModels
             {
                 var success = await _configService.ExportTemplateAsync(filePath);
                 if (success)
+                {
+                    // 记录导出目录，作为后续配置对话框起始目录（UI 状态归 VM）
+                    _lastConfigDirectory = System.IO.Path.GetDirectoryName(filePath) ?? string.Empty;
                     LogInfo($"[UDS] 配置模板导出成功 — 文件={filePath}");
+                }
                 else
                     LogWarn($"[UDS] 配置模板导出失败 — 文件={filePath}");
                 return success;

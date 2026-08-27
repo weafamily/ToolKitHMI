@@ -33,7 +33,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task ExportTemplateAsync_WritesTemplateContent_WithoutServicesSection()
         {
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = new UdsConfigService();
             var target = Path.Combine(_tempDir, "template.json");
 
             var success = await service.ExportTemplateAsync(target);
@@ -59,7 +59,7 @@ namespace ToolKitHMI.Tests.Services
         {
             // 向后兼容：旧版配置文件含 Services 段——服务目录已删除该字段，
             // System.Text.Json 默认忽略未知属性，旧文件仍可正常加载（不报错不生效）
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = new UdsConfigService();
             var legacyPath = Path.Combine(_tempDir, "legacy.json");
             await File.WriteAllTextAsync(legacyPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x725","ResponseCanId":"0x7A5","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVIU"},"Services":[{"Sid":"0x10","DisplayName":"诊断会话控制"}],"ParameterPreset":null,"CmdPresets":[]}""");
@@ -72,7 +72,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task ExportTemplateAsync_DoesNotModifyCurrentConfig()
         {
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = new UdsConfigService();
 
             // 先加载一个"用户配置"（自定义 CAN ID）
             var userConfigPath = Path.Combine(_tempDir, "user.json");
@@ -93,7 +93,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task ExportTemplateAsync_CreatesMissingDirectory()
         {
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = new UdsConfigService();
             var target = Path.Combine(_tempDir, "nested", "sub", "template.json");
 
             var success = await service.ExportTemplateAsync(target);
@@ -105,7 +105,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task ExportTemplateAsync_NullOrEmptyPath_ReturnsFalse()
         {
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = new UdsConfigService();
 
             (await service.ExportTemplateAsync(null!)).Should().BeFalse();
             (await service.ExportTemplateAsync("")).Should().BeFalse();
@@ -119,7 +119,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task CurrentConfig_ExternalModification_DoesNotAffectInternalState()
         {
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = new UdsConfigService();
 
             var userConfigPath = Path.Combine(_tempDir, "user.json");
             await File.WriteAllTextAsync(userConfigPath,
@@ -151,7 +151,7 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task LoadConfigAsync_CanIdMatchesBuiltInPresets_LoadsConfig()
         {
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"),
+            var service = new UdsConfigService(
                 canIdConfigProvider: CreateProviderMock(isMatch: true).Object);
 
             var configPath = Path.Combine(_tempDir, "matched.json");
@@ -166,14 +166,14 @@ namespace ToolKitHMI.Tests.Services
         [Fact]
         public async Task LoadConfigAsync_CanIdNotMatchBuiltInPresets_RejectsAndKeepsCurrentConfig()
         {
-            // 门禁拒绝：CurrentConfig/ConfigFilePath 均保持不变（不加载外部配置数据）。
+            // 门禁拒绝：CurrentConfig 保持不变（不加载外部配置数据）。
             // provider 决策可变：首次放行建立"当前配置"，随后拒绝验证门禁
             var allow = true;
             var providerMock = new Mock<IUdsCanIdConfigProvider>();
             providerMock.Setup(p => p.IsMatch(It.IsAny<UdsConnectionConfig>()))
                 .Returns(() => allow);
 
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"),
+            var service = new UdsConfigService(
                 canIdConfigProvider: providerMock.Object);
 
             var firstPath = Path.Combine(_tempDir, "current.json");
@@ -193,15 +193,13 @@ namespace ToolKitHMI.Tests.Services
                 "拒绝加载后 CurrentConfig 应保持原有配置");
             service.CurrentConfig.Connection.SecurityAlgorithm.Should().Be("B70KSVDC",
                 "拒绝加载后外部配置的数据（算法等）不得泄露到内存配置");
-            service.ConfigFilePath.Should().Be(firstPath,
-                "拒绝加载后 ConfigFilePath 不应更新为被拒文件");
         }
 
         [Fact]
         public async Task LoadConfigAsync_NullProvider_SkipsGateAndLoads()
         {
             // provider 未注入（null）：跳过门禁，任意 CanId 均可加载（兼容无预设场景）
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"));
+            var service = new UdsConfigService();
 
             var configPath = Path.Combine(_tempDir, "any.json");
             await File.WriteAllTextAsync(configPath,
@@ -216,7 +214,7 @@ namespace ToolKitHMI.Tests.Services
         public async Task LoadConfigAsync_RejectedConfig_DoesNotFireConfigChanged()
         {
             // 门禁拒绝时不得触发 ConfigChanged 事件（加载未发生）
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"),
+            var service = new UdsConfigService(
                 canIdConfigProvider: CreateProviderMock(isMatch: false).Object);
 
             var fired = 0;
@@ -236,13 +234,13 @@ namespace ToolKitHMI.Tests.Services
 
         /// <summary>构造注入内存资源字典的配置服务（模拟嵌入式资源读取）</summary>
         private static UdsConfigService CreateServiceWithResources(
-            Dictionary<string, string> resources, string configFilePath,
+            Dictionary<string, string> resources,
             IUdsCanIdConfigProvider? provider = null) =>
-            new(configFilePath, canIdConfigProvider: provider,
+            new(canIdConfigProvider: provider,
                 embeddedResourceReader: name => resources.TryGetValue(name, out var json) ? json : null);
 
         [Fact]
-        public async Task LoadEmbeddedConfigAsync_ValidResource_LoadsConfigWithoutFilePathChange()
+        public async Task LoadEmbeddedConfigAsync_ValidResource_LoadsConfig()
         {
             var service = CreateServiceWithResources(
                 new Dictionary<string, string>
@@ -250,22 +248,19 @@ namespace ToolKitHMI.Tests.Services
                     ["Files.Test.json"] =
                         """{"Version":"1.0","Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVDC"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}"""
                 },
-                Path.Combine(_tempDir, "dummy.json"),
                 CreateProviderMock(isMatch: true).Object);
 
             (await service.LoadEmbeddedConfigAsync("Files.Test.json")).Should().BeTrue();
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "嵌入式配置应加载到内存配置");
             service.CurrentConfig.Connection.SecurityAlgorithm.Should().Be("B70KSVDC");
-            service.ConfigFilePath.Should().Be(Path.Combine(_tempDir, "dummy.json"),
-                "嵌入式加载不得更新 ConfigFilePath（无文件路径，SaveConfigAsync 仍保存到原路径）");
         }
 
         [Fact]
         public async Task LoadEmbeddedConfigAsync_MissingOrEmptyResource_ReturnsFalseKeepsConfig()
         {
             var service = CreateServiceWithResources(
-                new Dictionary<string, string>(), Path.Combine(_tempDir, "dummy.json"));
+                new Dictionary<string, string>());
 
             (await service.LoadEmbeddedConfigAsync("Files.Missing.json")).Should().BeFalse(
                 "资源不存在应返回 false");
@@ -281,8 +276,7 @@ namespace ToolKitHMI.Tests.Services
         public async Task LoadEmbeddedConfigAsync_InvalidJson_ReturnsFalse()
         {
             var service = CreateServiceWithResources(
-                new Dictionary<string, string> { ["Files.Bad.json"] = "not a json {{{" },
-                Path.Combine(_tempDir, "dummy.json"));
+                new Dictionary<string, string> { ["Files.Bad.json"] = "not a json {{{" });
 
             (await service.LoadEmbeddedConfigAsync("Files.Bad.json")).Should().BeFalse(
                 "非法 JSON 应返回 false（异常内部消化，不上抛）");
@@ -297,7 +291,6 @@ namespace ToolKitHMI.Tests.Services
                     ["Files.Gate.json"] =
                         """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}"""
                 },
-                Path.Combine(_tempDir, "dummy.json"),
                 CreateProviderMock(isMatch: false).Object);
 
             var fired = 0;
@@ -326,7 +319,6 @@ namespace ToolKitHMI.Tests.Services
                     ["Files.Bad.json"] =
                         """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}"""
                 },
-                Path.Combine(_tempDir, "dummy.json"),
                 providerMock.Object);
 
             (await service.LoadEmbeddedConfigAsync("Files.Good.json")).Should().BeTrue(
@@ -338,8 +330,6 @@ namespace ToolKitHMI.Tests.Services
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "拒绝后内存配置保持上一个成功加载的值（状态零污染）");
             service.CurrentConfig.Connection.SecurityAlgorithm.Should().Be("B70KSVDC");
-            service.ConfigFilePath.Should().Be(Path.Combine(_tempDir, "dummy.json"),
-                "拒绝路径同样不得更新 ConfigFilePath");
         }
 
         [Fact]
@@ -353,7 +343,6 @@ namespace ToolKitHMI.Tests.Services
                     ["Files.NullConn.json"] =
                         """{"Version":"1.0","Connection":null,"Services":null,"ParameterPreset":null,"CmdPresets":null}"""
                 },
-                Path.Combine(_tempDir, "dummy.json"),
                 CreateProviderMock(isMatch: true).Object);
 
             (await service.LoadEmbeddedConfigAsync("Files.NullConn.json")).Should().BeTrue(
@@ -373,7 +362,6 @@ namespace ToolKitHMI.Tests.Services
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""";
             var service = CreateServiceWithResources(
                 new Dictionary<string, string> { ["Files.Bom.json"] = bomJson },
-                Path.Combine(_tempDir, "dummy.json"),
                 CreateProviderMock(isMatch: true).Object);
 
             (await service.LoadEmbeddedConfigAsync("Files.Bom.json")).Should().BeTrue(
@@ -393,7 +381,7 @@ namespace ToolKitHMI.Tests.Services
             // 契约：app.config 兜底默认/配置节引用的嵌入式出厂配置必须真实嵌入主程序集，
             // 且 CanId 三元组 + 算法与预设一致——防止 JSON 与预设漂移导致门禁拒绝启动默认
             var readerInvoked = false;
-            var service = new UdsConfigService(Path.Combine(_tempDir, "dummy.json"),
+            var service = new UdsConfigService(
                 canIdConfigProvider: CreateProviderMock(isMatch: true).Object,
                 embeddedResourceReader: _ =>
                 {

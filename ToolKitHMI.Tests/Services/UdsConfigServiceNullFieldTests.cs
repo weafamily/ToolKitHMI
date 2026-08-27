@@ -49,7 +49,7 @@ namespace ToolKitHMI.Tests.Services
             }
             """;
             var filePath = WriteJson("ConnectionNull.json", json);
-            var svc = new UdsConfigService(filePath);
+            var svc = new UdsConfigService();
 
             // Act
             var result = await svc.LoadConfigAsync(filePath);
@@ -75,7 +75,7 @@ namespace ToolKitHMI.Tests.Services
             }
             """;
             var filePath = WriteJson("AllNull.json", json);
-            var svc = new UdsConfigService(filePath);
+            var svc = new UdsConfigService();
 
             // Act
             var result = await svc.LoadConfigAsync(filePath);
@@ -100,7 +100,7 @@ namespace ToolKitHMI.Tests.Services
             }
             """;
             var filePath = WriteJson("PresetNull.json", json);
-            var svc = new UdsConfigService(filePath);
+            var svc = new UdsConfigService();
             await svc.LoadConfigAsync(filePath);
 
             // Act — 调用 GetPresetsForService，不应抛 NullReferenceException
@@ -118,7 +118,7 @@ namespace ToolKitHMI.Tests.Services
             // Arrange — JSON 语法错误
             var json = "{ this is not valid json }";
             var filePath = WriteJson("Malformed.json", json);
-            var svc = new UdsConfigService(filePath);
+            var svc = new UdsConfigService();
 
             // Act
             var result = await svc.LoadConfigAsync(filePath);

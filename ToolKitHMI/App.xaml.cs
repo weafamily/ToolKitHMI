@@ -390,13 +390,11 @@ namespace ToolKitHMI
             containerRegistry.RegisterSingleton<IUdsStandardServiceConfigProvider>(sp =>
                 new AppConfigUdsStandardServiceConfigProvider(sp.Resolve<ILogService>()));
 
+            // UDS 配置服务（Repository）：JSON 文件/嵌入式资源加载 + 模板导出。
+            // 不持有工作路径状态——文件路径由 VM 在每次加载/导出时显式传入
+            //（对话框起始目录为 VM 层 UI 状态 _lastConfigDirectory）
             containerRegistry.RegisterSingleton<IUdsConfigService>(sp =>
-            {
-                var log = sp.Resolve<ILogService>();
-                var configPath = System.IO.Path.Combine(
-                    AppDomain.CurrentDomain.BaseDirectory, "Configs", "UdsServiceConfig.json");
-                return new UdsConfigService(configPath, log, sp.Resolve<IUdsCanIdConfigProvider>());
-            });
+                new UdsConfigService(sp.Resolve<ILogService>(), sp.Resolve<IUdsCanIdConfigProvider>()));
 
             // ViewModels
             containerRegistry.Register<SidebarViewModel>();

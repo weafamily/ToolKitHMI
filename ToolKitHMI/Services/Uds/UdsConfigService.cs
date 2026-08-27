@@ -12,14 +12,14 @@ namespace ToolKitHMI.Services.Uds
 {
     /// <summary>
     /// UDS 配置服务（Repository 模式）。
-    /// 负责从 JSON 文件/嵌入式 JSON 资源加载、保存诊断服务配置和 DID 预设。
+    /// 负责从 JSON 文件/嵌入式 JSON 资源加载诊断服务配置和 DID 预设，并导出标准模板。
+    /// 服务不持有"工作路径"状态——路径由调用方（VM）在每次加载/导出时显式传入。
     /// </summary>
     public class UdsConfigService : IUdsConfigService
     {
         private readonly ILogService? _log;
         private readonly IUdsCanIdConfigProvider? _canIdConfigProvider;
         private readonly Func<string, string?> _embeddedResourceReader;
-        private string _configFilePath;
         private UdsServiceRootConfig _config = new();
 
         // M-9 修复：使用 Lazy 线程安全初始化模板缓存
@@ -32,7 +32,7 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>
         /// 当前配置（P1-20：防御性深拷贝——服务是配置的唯一所有权人）。
         /// 返回 JSON 往返拷贝：外部修改返回对象不影响服务内部状态（内部状态只经
-        /// LoadConfigAsync/SaveConfigAsync/ConfigChanged 变更），杜绝"外部改引用绕过
+        /// LoadConfigAsync/LoadEmbeddedConfigAsync/ConfigChanged 变更），杜绝"外部改引用绕过
         /// 加载流程"的状态不一致；配置 KB 级、低频访问，拷贝开销可忽略。
         /// </summary>
         public UdsServiceRootConfig CurrentConfig
@@ -44,8 +44,6 @@ namespace ToolKitHMI.Services.Uds
                     ?? new UdsServiceRootConfig();
             }
         }
-        public string ConfigFilePath => _configFilePath;
-        public bool ConfigFileExists => File.Exists(_configFilePath);
 
         public event EventHandler? ConfigChanged
         {
@@ -64,18 +62,16 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>
         /// 构造配置服务。
         /// </summary>
-        /// <param name="configFilePath">默认配置文件路径</param>
         /// <param name="log">日志服务（可为 null）</param>
         /// <param name="canIdConfigProvider">内置 CanId 预设提供者（app.config）；
         /// 非 null 时启用加载门禁——外部/嵌入式配置的诊断 CanId 三元组与内置预设均不匹配则拒绝加载；
         /// null 时跳过门禁（生产经 DI 注入，测试可不注入）</param>
         /// <param name="embeddedResourceReader">嵌入式资源读取委托（默认
         /// <see cref="EmbeddedResourceHelper.ReadResourceAsString"/>；测试注入内存字典模拟）</param>
-        public UdsConfigService(string configFilePath, ILogService? log = null,
+        public UdsConfigService(ILogService? log = null,
             IUdsCanIdConfigProvider? canIdConfigProvider = null,
             Func<string, string?>? embeddedResourceReader = null)
         {
-            _configFilePath = configFilePath;
             _log = log;
             _canIdConfigProvider = canIdConfigProvider;
             _embeddedResourceReader = embeddedResourceReader ?? EmbeddedResourceHelper.ReadResourceAsString;
@@ -85,7 +81,6 @@ namespace ToolKitHMI.Services.Uds
 
         /// <summary>
         /// 从指定路径的 JSON 文件异步加载配置。
-        /// 加载成功后更新内部 ConfigFilePath，后续 SaveConfigAsync() 将保存到新路径。
         /// </summary>
         /// <param name="filePath">JSON 配置文件完整路径</param>
         /// <returns>成功返回 true；文件不存在或解析失败返回 false（保持原有配置不变）</returns>
@@ -101,11 +96,7 @@ namespace ToolKitHMI.Services.Uds
                 if (config == null)
                     return false;
 
-                if (!ApplyLoadedConfig(config, filePath))
-                    return false;
-
-                _configFilePath = filePath;  // 后续 SaveConfigAsync 保存到新路径
-                return true;
+                return ApplyLoadedConfig(config, filePath);
             }
             catch (Exception ex)
             {
@@ -117,9 +108,7 @@ namespace ToolKitHMI.Services.Uds
         /// <summary>
         /// 从嵌入式 JSON 资源加载配置（app.config udsCanIdPresets 的 embeddedConfig 关联）。
         /// 应用作出厂默认配置（启动时自动加载）或切换寻址预设时的联动加载。
-        /// 同样受 CanId 门禁约束（嵌入式配置 CanId 必须匹配内置预设）；
-        /// 加载成功<b>不更新</b> ConfigFilePath（嵌入式资源无文件路径，
-        /// SaveConfigAsync 仍保存到原路径）。
+        /// 同样受 CanId 门禁约束（嵌入式配置 CanId 必须匹配内置预设）。
         /// </summary>
         /// <param name="resourceName">嵌入式资源名（csproj EmbeddedResource 的 LogicalName）</param>
         /// <returns>成功返回 true；资源不存在或解析失败返回 false（保持原有配置不变）</returns>
@@ -178,8 +167,8 @@ namespace ToolKitHMI.Services.Uds
 
             // 加载门禁：配置的诊断 CanId 三元组必须匹配内置预设（app.config
             // udsCanIdPresets）之一，均不匹配则拒绝加载——防止错误 ECU 的配置把
-            // 诊断报文发往错误 CAN ID。拒绝时 CurrentConfig/ConfigFilePath 保持
-            // 不变（"不加载外部配置数据"）；provider 未注入（null）时跳过门禁。
+            // 诊断报文发往错误 CAN ID。拒绝时 CurrentConfig 保持不变
+            // （"不加载外部配置数据"）；provider 未注入（null）时跳过门禁。
             if (_canIdConfigProvider != null && !_canIdConfigProvider.IsMatch(config.Connection))
             {
                 _log?.Warn($"[UDS Config] 配置诊断 CanId (TX={config.Connection.RequestCanId} " +
@@ -194,27 +183,6 @@ namespace ToolKitHMI.Services.Uds
             lock (_eventLock) handlers = _configChangedHandlers;
             handlers?.Invoke(this, EventArgs.Empty);
             return true;
-        }
-
-        /// <summary>异步保存当前配置到 JSON 文件</summary>
-        public async Task<bool> SaveConfigAsync(string? filePath = null)
-        {
-            try
-            {
-                var target = filePath ?? _configFilePath;
-                var dir = Path.GetDirectoryName(target);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-
-                var json = JsonSerializer.Serialize(_config, _jsonOptions);
-                await File.WriteAllTextAsync(target, json, Encoding.UTF8);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _log?.Error(ex, $"[UDS Config] 保存配置失败: {filePath ?? _configFilePath}");
-                return false;
-            }
         }
 
         /// <summary>
