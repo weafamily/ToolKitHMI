@@ -4,6 +4,7 @@
              xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
              xmlns:behaviors="clr-namespace:ToolKitHMI.Behaviors"
              xmlns:prism="http://prismlibrary.com/"
+             xmlns:converters="clr-namespace:ToolKitHMI.Converters"
              prism:ViewModelLocator.AutoWireViewModel="True"
              Background="Transparent"
              AllowDrop="True">
@@ -14,7 +15,7 @@
             <Setter Property="Background" Value="#FFFFFF" />
             <Setter Property="BorderBrush" Value="#DDE0E8" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="16" />
         </Style>
 
@@ -217,6 +218,12 @@
 
         <!-- ━━━━━━━━━━ Row 3：告警列表 ━━━━━━━━━━ -->
         <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0">
+            <Border.Clip>
+                <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                    <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                    <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                </MultiBinding>
+            </Border.Clip>
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />

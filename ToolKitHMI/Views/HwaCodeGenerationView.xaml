@@ -18,7 +18,7 @@
             <Setter Property="Background" Value="#FFFFFF" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="0" />
         </Style>
 
@@ -521,7 +521,15 @@
             </Border>
 
             <!-- ━━━━━━━━━━ Row 3：DataGrid ━━━━━━━━━━ -->
-            <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,0">
+            <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,0" CornerRadius="6">
+                <!--  圆角裁剪：CardBorder 默认只裁自身背景，不裁子元素；
+                      覆盖 CornerRadius 为 6 并绑定圆角矩形几何，使 DataGrid 内容一并被裁成 6 圆角  -->
+                <Border.Clip>
+                    <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                    </MultiBinding>
+                </Border.Clip>
                 <DataGrid
                           ItemsSource="{Binding EnumMembers}"
                           Style="{StaticResource MaterialDataGridStyle}"
@@ -726,8 +734,13 @@
                 Background="{StaticResource CanIdPanelBg}"
                 BorderThickness="0"
                 CornerRadius="6"
-                ClipToBounds="True"
                 Visibility="{Binding IsCanIdPanelVisible, Converter={StaticResource BoolToVisibility}}">
+            <Border.Clip>
+                <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                    <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                    <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                </MultiBinding>
+            </Border.Clip>
             <DockPanel LastChildFill="True">
 
                 <!-- ── 底部操作按钮（上方无分隔线：与滚动区连为一体，仅白底过渡） ── -->

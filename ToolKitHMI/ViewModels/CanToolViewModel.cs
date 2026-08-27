@@ -49,7 +49,7 @@ namespace ToolKitHMI.ViewModels
         private int _filterCount;
         private double _messageRate;
         private bool _isConnecting;
-        private bool _isSendPanelExpanded;
+        private bool _isSendPanelExpanded = true;
         private bool _isFilterPanelExpanded;
 
         // 报文发送属性
@@ -80,13 +80,16 @@ namespace ToolKitHMI.ViewModels
         private const int MaxQueueSize = 10000;
         private long _droppedCount;
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
-        // 修复 P1：发送报文时间戳基准。Stopwatch.Frequency 是 1 秒内的 tick 数，
-        // 转微秒公式 = (elapsedTicks * 1_000_000) / Stopwatch.Frequency。
-        // 使用相对启动时间戳而非绝对时间，多设备间也无需同步时钟。
+        // 时间戳统一基准：全进程共享 Stopwatch 纪元（static）——接收侧（Kvaser/TOSUN 首帧校准）
+        // 与发送侧（CurrentTimestampUs）的 CanMessage.TimestampUs 均为"进程相对微秒"，同一基准。
+        // s_epochWall 与 s_epochTicks 按声明顺序相邻取样（间隔 ns~μs 级），
+        // 用于 MapToViewModel 把相对微秒还原为硬件级精度的墙钟时间。
+        // Stopwatch.Frequency 是 1 秒内的 tick 数，转微秒公式 = (elapsedTicks * 1_000_000) / Frequency。
         private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
-        private readonly long _epochTicks = Stopwatch.GetTimestamp();
-        private long CurrentTimestampUs() =>
-            (long)((Stopwatch.GetTimestamp() - _epochTicks) * s_ticksToUs);
+        private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
+        private static readonly DateTime s_epochWall = DateTime.Now;
+        private static long CurrentTimestampUs() =>
+            (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
         private readonly object _mergeLock = new();
         private long _totalMessageCount;
         private Timer? _rateTimer;
@@ -893,6 +896,9 @@ namespace ToolKitHMI.ViewModels
                 var model = MapToViewModel(message);
                 model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
 
+                // TXACK echo 防御已在硬件层根治（KvaserCanService 连接时 canIOCTL_SET_TXACK 关闭回送 +
+                // 接收循环对 TXACK 帧过滤，与 TOSUN 对齐），TX 方向帧只来自发送侧乐观插入，无需应用层标记
+
                 EnqueueMessage(model);
             }
             catch (Exception ex)
@@ -1102,7 +1108,10 @@ namespace ToolKitHMI.ViewModels
 
         private static CanMessageModel MapToViewModel(CanMessage message)
         {
-            var ts = FormatTimestamp(DateTime.Now);
+            // 时间戳修复：用硬件时间戳（进程相对微秒 → 墙钟）而非回调时刻的 DateTime.Now，
+            // 消除"驱动排队 + Subject 批量派发（批量 64）"引入的显示延迟（高负载下可达数十毫秒）；
+            // 接收侧经首帧校准后保留硬件 μs 级相对精度，发送侧为发送时刻的进程相对微秒
+            var ts = FormatTimestamp(s_epochWall.AddMicroseconds(message.TimestampUs));
             var dataHex = FormatRawData(message.GetDataCopy());
             // 通过 ID 范围判断是否为扩展帧(11 位 vs 29 位 ID)
             var idStr = CanMessageFormatter.FormatIdentifier(message.Id);

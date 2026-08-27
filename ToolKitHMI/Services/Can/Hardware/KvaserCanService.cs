@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security;
@@ -38,12 +39,39 @@ namespace ToolKitHMI.Services.Can.Hardware
             public CancellationTokenSource? Cts { get; set; }
             public Task? ReceiveTask { get; set; }
             public bool IsOpen => Handle >= 0 && (Cts?.IsCancellationRequested ?? true) == false;
+
+            // ── 时间戳首帧校准基准（接收任务单线程访问，无需同步）──
+            /// <summary>首帧的 Kvaser 硬件时间戳（-1 = 尚未校准）</summary>
+            public long TsCalHardware = -1;
+            /// <summary>首帧到达时刻对应的进程相对微秒</summary>
+            public long TsCalProcessUs;
         }
 
         private readonly Dictionary<int, ChannelRuntime> _channels = new();
 
         private static int _libraryInitRefCount;
         private static readonly object _libraryInitLock = new();
+
+        // ── 统一时间戳基准：进程相对微秒（与 CanToolViewModel 发送侧 / TOSUN 接收侧同一基准）──
+        private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
+        private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
+
+        /// <summary>
+        /// 首帧校准：把 Kvaser 硬件时间戳（起点语义随驱动/型号而异——通道打开或设备上电起算）
+        /// 换算为"进程相对微秒"。首帧以到达时刻的进程相对微秒为锚点，后续帧保留硬件
+        /// us 级相对精度，仅首帧引入一次驱动排队延迟（亚毫秒级）。
+        /// 每通道独立校准（断开重连后 ChannelRuntime 重建，自动重新校准）。
+        /// </summary>
+        private static long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampUs)
+        {
+            long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+            if (rt.TsCalHardware < 0)
+            {
+                rt.TsCalHardware = hardwareTimestampUs;
+                rt.TsCalProcessUs = nowUs;
+            }
+            return rt.TsCalProcessUs + (hardwareTimestampUs - rt.TsCalHardware);
+        }
 
         private readonly ILogService? _log;
 
@@ -154,6 +182,17 @@ namespace ToolKitHMI.Services.Can.Hardware
                     var filterStatus = RunNative(() => Canlib.canSetAcceptanceFilter(handle, 0, 0, 0));
                     if (filterStatus != Canlib.canStatus.canOK)
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} canSetAcceptanceFilter 失败: {filterStatus}（继续连接）");
+
+                    // 关闭驱动层 TXACK 回送（canIOCTL_SET_TXACK，arg=0 禁用）：
+                    // 应用层在发送成功后已乐观插入 TX 行（CanToolViewModel.SendMessageAsync），
+                    // 驱动回送的 TXACK 帧是冗余回执；且 Kvaser 内部 TXACK 缓冲会延迟派发
+                    // 数秒~数十秒，快速启停周期发送时历史 echo 以"孤儿行"污染报文列表。
+                    // 失败仅告警不阻断连接（接收循环对 TXACK 帧的过滤是本 ioctl 的兜底）。
+                    // 注：arg 为 blittable int 的 out 参数，运行时传指针，初值 0 对驱动可见（禁用语义）。
+                    int txackArg = 0;
+                    var txackStatus = RunNative(() => Canlib.canIoCtl(handle, Canlib.canIOCTL_SET_TXACK, out txackArg));
+                    if (txackStatus != Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 关闭 TXACK 回送失败: {txackStatus}（由接收层过滤兜底）");
 
                     // 启动总线
                     status = RunNative(() => Canlib.canBusOn(handle));
@@ -293,6 +332,31 @@ namespace ToolKitHMI.Services.Can.Hardware
                             {
                                 errorCount = 0;
 
+                                // 解析标志位（先于 DLC 处理：FD 标志决定 DLC 的解码方式）
+                                bool isErrorFrame = (flags & (int)Canlib.canMSG_ERROR_FRAME) != 0;
+                                bool isTx = (flags & (int)Canlib.canMSG_TXACK) != 0;
+                                bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
+                                bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
+                                bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
+                                bool brs = (flags & (int)Canlib.canFDMSG_BRS) != 0;
+
+                                // 总线错误帧：payload 为错误计数器等诊断信息而非真实报文，
+                                // 不进入业务链路（此前未过滤，CRC/位填充错误的残骸会以怪异 ID + 乱码数据混入 UI）
+                                if (isErrorFrame)
+                                {
+                                    _log?.Warn($"[Kvaser] 通道 {channel} 收到总线错误帧 (flags=0x{flags:X})，丢弃");
+                                    continue;
+                                }
+
+                                // TXACK echo 帧不进入业务链路（与 TOSUN 回调 if (isTx) return 对齐）：
+                                // 应用层发送成功后已乐观插入 TX 行，驱动回送的 TXACK 是冗余回执；
+                                // 其内部缓冲延迟派发会以历史帧的"孤儿行"污染 UI。
+                                // 注：canIOCTL_SET_TXACK 已在连接时尝试关闭回送，此处过滤是驱动不支持该 ioctl 时的兜底。
+                                if (isTx)
+                                {
+                                    continue;
+                                }
+
                                 // 防御性校验：dlc 必须在合理范围内
                                 if (dlc < 0 || dlc > ReceiveBufferSize)
                                 {
@@ -301,12 +365,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                                     continue;
                                 }
 
-                                // 解析标志位
-                                bool isTx = (flags & (int)Canlib.canMSG_TXACK) != 0;
-                                bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
-                                bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
-                                bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
-                                bool brs = (flags & (int)Canlib.canFDMSG_BRS) != 0;
+                                // DLC 兜底解码：canReadWait 正常返回实际字节数；若驱动在边缘情况下
+                                // 返回 CAN FD 编码 DLC（9~15），按 ISO 11898-1 映射为实际长度
+                                // （12/16/20/24/32/48/64），否则只取 9~15 字节导致长帧被截断
+                                if (isCanFd && dlc > 8 && dlc < 16)
+                                    dlc = CanMessageFormatter.DlcToByteLength(dlc);
+                                // 经典 CAN 帧 DLC 上限 8（9~15 为非法保留值，截断防止拷贝越界垃圾数据）
+                                if (!isCanFd && dlc > 8)
+                                    dlc = 8;
 
                                 var data = new byte[dlc];
                                 Array.Copy(buffer, 0, data, 0, dlc);
@@ -314,12 +380,14 @@ namespace ToolKitHMI.Services.Can.Hardware
                                 // CanFrameType 枚举仅区分 STD/FD（CAN 2.0 vs CAN FD），
                                 // isExt（29 位扩展 ID）的区分在 UI 层通过 Id > 0x7FF 判断（与发送侧
                                 // KvaserCanService L330 的 ID 范围判定一致），此处保留 isExt 读取以备扩展。
+                                // 时间戳经首帧校准统一为"进程相对微秒"，UI 据此还原硬件级精度的墙钟时间。
+                                // 方向恒为 Rx：TXACK echo 帧已在上方过滤，TX 行由发送侧乐观插入承担。
                                 var model = new CanMessage(
-                                    timestampUs: timestamp,
+                                    timestampUs: CalibrateTimestamp(rt, timestamp),
                                     channel: channel,
                                     id: (uint)id,
                                     data: data,
-                                    direction: isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
+                                    direction: CanDirectionType.Rx,
                                     frameType: isCanFd ? CanFrameType.FD : CanFrameType.STD,
                                     isCanFd: isCanFd,
                                     bitRateSwitch: brs);

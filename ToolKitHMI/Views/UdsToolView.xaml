@@ -796,6 +796,14 @@
                     Background="{StaticResource UdsPanelBg}"
                     BorderBrush="{StaticResource UdsBorder}"
                     BorderThickness="1" CornerRadius="6">
+                <!--  圆角裁剪：Border 默认只裁自身背景，不裁子元素；
+                      用 ActualWidth/ActualHeight 绑定圆角矩形几何，使 DataGrid 内容一并被裁成圆角  -->
+                <Border.Clip>
+                    <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                    </MultiBinding>
+                </Border.Clip>
                 <DataGrid x:Name="DiagnosticLogDataGrid"
                               ItemsSource="{Binding DiagnosticLog}"
                               SelectedItem="{Binding SelectedLogEntry}"

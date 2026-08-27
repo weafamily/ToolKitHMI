@@ -49,6 +49,28 @@ namespace ToolKitHMI.Services.Can.Hardware
         private readonly ILogService? _log;
         private readonly string _appName;
 
+        // ── 统一时间戳基准：进程相对微秒（与 KvaserCanService 接收侧 / CanToolViewModel 发送侧同一基准）──
+        private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
+        private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
+
+        // ── TOSUN 时间戳首帧校准基准（回调线程访问，Interlocked 保护首帧竞争）──
+        private long _tsCalHardware = -1;
+        private long _tsCalProcessUs;
+
+        /// <summary>
+        /// 首帧校准：把 TSMaster 的绝对微秒时间戳（FTimeUS）换算为"进程相对微秒"，
+        /// 与 Kvaser 接收路径、CanToolViewModel 发送侧同一基准，UI 据此统一还原墙钟时间。
+        /// 首帧由 Interlocked 保证只初始化一次；竞争窗口下两基准可能来自不同帧，
+        /// 偏离仅数微秒，对 ms 级 UI 显示无影响。
+        /// </summary>
+        private long CalibrateTimestamp(long hardwareTimestampUs)
+        {
+            long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+            if (Interlocked.CompareExchange(ref _tsCalHardware, hardwareTimestampUs, -1) == -1)
+                Interlocked.Exchange(ref _tsCalProcessUs, nowUs);
+            return Volatile.Read(ref _tsCalProcessUs) + (hardwareTimestampUs - Volatile.Read(ref _tsCalHardware));
+        }
+
         // P2-6：Debug 日志经条件编译包装——发布构建（未定义 ENABLE_LOG_CANTOOL）时
         // 调用点连同字符串插值参数一起被编译期消除（高频回调/每帧 TX 日志零分配）
         [System.Diagnostics.Conditional("ENABLE_LOG_CANTOOL")]
@@ -1281,7 +1303,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                         LogDebug($"[TOSUN] CB✓ CH{ch} canId=0x{canId:X} len={data.Length} fd={isFd} → FireMessageReceived");
 
                         FireMessageReceived(new CanMessage(
-                            (long)fm.FTimeUS, ch, canId, data,
+                            CalibrateTimestamp((long)fm.FTimeUS), ch, canId, data,
                             CanDirectionType.Rx,
                             isFd ? CanFrameType.FD : CanFrameType.STD,
                             isCanFd: isFd,
@@ -1362,7 +1384,7 @@ namespace ToolKitHMI.Services.Can.Hardware
 
                             bool isFd = fm.FIsFD;
                             FireMessageReceived(new CanMessage(
-                                (long)fm.FTimeUS, ctxChannel, canId, data,
+                                CalibrateTimestamp((long)fm.FTimeUS), ctxChannel, canId, data,
                                 CanDirectionType.Rx,
                                 isFd ? CanFrameType.FD : CanFrameType.STD,
                                 isCanFd: isFd,

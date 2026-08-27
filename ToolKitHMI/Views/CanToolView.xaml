@@ -260,12 +260,27 @@
             </Setter>
         </Style>
 
-        <!--  右侧折叠面板 Header 样式  -->
+        <!--  右侧折叠面板 Header 样式 — 背景用 Bus Off 按钮色 #4FB872（来自 BoolToBusForegroundConverter 的 IsBusOn=false 分支，即 Bus Off 状态文字/图标前景绿）+ 白字（TextElement 统一内部标题），
+              与 DataGrid 列标题（湖绿 #56ACAC）形成状态色呼应：白字 + 11.5 + SemiBold  -->
         <Style x:Key="PanelHeaderStyle" TargetType="Border">
             <Setter Property="Background" Value="#EBEDF3" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="TextElement.Foreground" Value="#2B3A4B" />
+            <Setter Property="TextElement.FontSize" Value="11.5" />
+            <Setter Property="TextElement.FontWeight" Value="SemiBold" />
+        </Style>
+
+        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：背景湖绿 #56ACAC + 白字，
+              与右侧面板标题栏（PanelHeaderStyle）视觉一致；白字配深底对比约 11:1 清晰  -->
+        <Style x:Key="CanToolColumnHeaderStyle"
+               BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
+               TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#56ACAC" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 
         <!--  面板 TextBox 样式 — 底部线条风格  -->
@@ -503,6 +518,79 @@
         <Style x:Key="PanelSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource PanelButtonBaseStyle}">
             <Setter Property="Foreground" Value="#00A86B" />
             <Setter Property="Background" Value="#B8E6D5" />
+        </Style>
+
+        <!--  主操作按钮样式 — "实色背景填充 + 背景加深"区分状态（悬停/按下加深、禁用降透明）；
+              白字 + SemiBold，与标题栏（PanelHeaderStyle / CanToolColumnHeaderStyle）字体风格统一；
+              实色填充（#4FB872 浅绿底 + 白字，作为主操作强调色），悬停/按下逐级加深；
+              纯静态样式，不含 IsPeriodicRunning 运行态切换，可安全用于条件筛选等普通按钮  -->
+        <Style x:Key="PanelSendButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="34" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#4FB872" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BtnBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <!--  悬停：标题栏浅绿底加深一档  -->
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#43A564" />
+                </Trigger>
+                <!--  按下：标题栏浅绿底再加深一档  -->
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#3A9057" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!--  发送切换按钮样式 — 在主操作按钮基础上叠加周期运行态：运行中（显示"停止周期"）切橙紫色系实色填充 + 白字，
+              悬停/按下逐级加深，与默认浅绿态形成明显区分；仅用于 ToggleSendCommand 发送按钮  -->
+        <Style x:Key="PanelSendToggleButtonStyle"
+               BasedOn="{StaticResource PanelSendButtonStyle}"
+               TargetType="Button">
+            <Style.Triggers>
+                <!--  周期运行中（显示"停止周期"）：橙紫色系实色填充 + 白字，明显区别于默认浅绿态  -->
+                <DataTrigger Binding="{Binding IsPeriodicRunning}" Value="True">
+                    <Setter Property="Foreground" Value="White" />
+                    <Setter Property="Background" Value="#9B5BB0" />
+                </DataTrigger>
+                <!--  运行中 + 悬停：橙紫加深  -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsPeriodicRunning}" Value="True" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="#8A4F9E" />
+                </MultiDataTrigger>
+                <!--  运行中 + 按下：橙紫更深  -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsPeriodicRunning}" Value="True" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsPressed}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="#77438A" />
+                </MultiDataTrigger>
+            </Style.Triggers>
         </Style>
 
         <!--  ==================== Bus 按钮样式 ====================  -->
@@ -792,6 +880,14 @@
                 Margin="0,0,4,0"
                 Background="#FEFEFF"
                 CornerRadius="6">
+                <!--  圆角裁剪：WPF Border 默认只裁自身背景，不裁子元素；
+                      用 ActualWidth/ActualHeight 绑定圆角矩形几何，使 DataGrid 内容一并被裁成圆角  -->
+                <Border.Clip>
+                    <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                    </MultiBinding>
+                </Border.Clip>
                 <!--  EnableRowVirtualization="True" — 启用行虚拟化，只渲染可视区域内的行  -->
                 <!--  EnableColumnVirtualization="True" — 启用列虚拟化，只渲染可视区域内的列  -->
                 <!--  VirtualizingPanel.IsVirtualizing="True" — 启用虚拟化，只渲染可视区域内的行  -->
@@ -799,7 +895,7 @@
                 <!--  VirtualizingPanel.IsVirtualizingWhenGrouping="True" — 启用分组虚拟化，只渲染分组内的行  -->
                 <DataGrid
                     CellStyle="{StaticResource MaterialDataGridCellStyle}"
-                    ColumnHeaderStyle="{StaticResource MaterialDataGridColumnHeaderStyle}"
+                    ColumnHeaderStyle="{StaticResource CanToolColumnHeaderStyle}"
                     EnableColumnVirtualization="True"
                     EnableRowVirtualization="True"
                     ItemsSource="{Binding Messages}"
@@ -868,7 +964,13 @@
                 Background="#FEFEFF"
                 BorderBrush="#DDE0E8"
                 BorderThickness="0"
-                CornerRadius="4">
+                CornerRadius="6">
+                <Border.Clip>
+                    <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                    </MultiBinding>
+                </Border.Clip>
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <!--  ==================== 报文发送面板 ====================  -->
@@ -882,25 +984,57 @@
                                         </b:EventTrigger>
                                     </b:Interaction.Triggers>
                                     <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
-                                        <TextBlock
+                                        <Path
+                                            Width="12"
+                                            Height="12"
                                             Margin="0,0,6,0"
-                                            FontSize="10"
-                                            Foreground="#666">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Text" Value="▶" />
+                                            VerticalAlignment="Center"
+                                            Data="M2,5 L7,10 L12,5"
+                                            Stretch="Uniform"
+                                            Stroke="#2B3A4B"
+                                            StrokeThickness="2"
+                                            StrokeEndLineCap="Round"
+                                            StrokeStartLineCap="Round"
+                                            RenderTransformOrigin="0.5,0.5">
+                                            <Path.Style>
+                                                <Style TargetType="Path">
+                                                    <Setter Property="RenderTransform">
+                                                        <Setter.Value>
+                                                            <!--  报文发送面板默认展开，箭头初始即朝下（0°）  -->
+                                                            <RotateTransform Angle="0" />
+                                                        </Setter.Value>
+                                                    </Setter>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsSendPanelExpanded}" Value="True">
-                                                            <Setter Property="Text" Value="▼" />
+                                                            <DataTrigger.EnterActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <DoubleAnimation
+                                                                            Storyboard.TargetProperty="RenderTransform.(RotateTransform.Angle)"
+                                                                            To="0"
+                                                                            Duration="0:0:0.2" />
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.EnterActions>
+                                                            <DataTrigger.ExitActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <DoubleAnimation
+                                                                            Storyboard.TargetProperty="RenderTransform.(RotateTransform.Angle)"
+                                                                            To="-90"
+                                                                            Duration="0:0:0.2" />
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.ExitActions>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
+                                            </Path.Style>
+                                        </Path>
                                         <TextBlock
                                             FontSize="11.5"
                                             FontWeight="SemiBold"
-                                            Foreground="#333"
+                                            Foreground="#2B3A4B"
                                             Text="报文发送" />
                                     </StackPanel>
                                 </Border>
@@ -1019,16 +1153,10 @@
                                             </b:Interaction.Behaviors>
                                         </TextBox>
 
-                                        <!--  分隔线  -->
-                                        <Border
-                                            Height="1"
-                                            Margin="0,0,0,10"
-                                            Background="#E0E0E0" />
-
                                         <!--  按钮：根据触发方式和运行状态动态切换文字  -->
                                         <Button Command="{Binding ToggleSendCommand}">
                                             <Button.Style>
-                                                <Style BasedOn="{StaticResource PanelPrimaryButtonStyle}" TargetType="Button">
+                                                <Style BasedOn="{StaticResource PanelSendToggleButtonStyle}" TargetType="Button">
                                                     <Setter Property="Content" Value="单次发送" />
                                                     <Style.Triggers>
                                                         <MultiDataTrigger>
@@ -1068,25 +1196,56 @@
                                         </b:EventTrigger>
                                     </b:Interaction.Triggers>
                                     <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
-                                        <TextBlock
+                                        <Path
+                                            Width="12"
+                                            Height="12"
                                             Margin="0,0,6,0"
-                                            FontSize="10"
-                                            Foreground="#666">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Text" Value="▶" />
+                                            VerticalAlignment="Center"
+                                            Data="M2,5 L7,10 L12,5"
+                                            Stretch="Uniform"
+                                            Stroke="#2B3A4B"
+                                            StrokeThickness="2"
+                                            StrokeEndLineCap="Round"
+                                            StrokeStartLineCap="Round"
+                                            RenderTransformOrigin="0.5,0.5">
+                                            <Path.Style>
+                                                <Style TargetType="Path">
+                                                    <Setter Property="RenderTransform">
+                                                        <Setter.Value>
+                                                            <RotateTransform Angle="-90" />
+                                                        </Setter.Value>
+                                                    </Setter>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsFilterPanelExpanded}" Value="True">
-                                                            <Setter Property="Text" Value="▼" />
+                                                            <DataTrigger.EnterActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <DoubleAnimation
+                                                                            Storyboard.TargetProperty="RenderTransform.(RotateTransform.Angle)"
+                                                                            To="0"
+                                                                            Duration="0:0:0.2" />
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.EnterActions>
+                                                            <DataTrigger.ExitActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <DoubleAnimation
+                                                                            Storyboard.TargetProperty="RenderTransform.(RotateTransform.Angle)"
+                                                                            To="-90"
+                                                                            Duration="0:0:0.2" />
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.ExitActions>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
+                                            </Path.Style>
+                                        </Path>
                                         <TextBlock
                                             FontSize="11.5"
                                             FontWeight="SemiBold"
-                                            Foreground="#333"
+                                            Foreground="#2B3A4B"
                                             Text="报文筛选" />
                                     </StackPanel>
                                 </Border>
@@ -1157,7 +1316,7 @@
                                             Margin="0,10,0,0"
                                             Command="{Binding ApplyFilterCommand}"
                                             Content="条件筛选"
-                                            Style="{StaticResource PanelPrimaryButtonStyle}" />
+                                            Style="{StaticResource PanelSendButtonStyle}" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
