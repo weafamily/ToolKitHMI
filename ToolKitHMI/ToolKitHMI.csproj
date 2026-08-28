@@ -12,9 +12,9 @@
     <AssemblyCompany>ToolKit Development Team</AssemblyCompany>
     <AssemblyProduct>ToolKitHMI</AssemblyProduct>
     <AssemblyCopyright>Copyright ? 2026 ToolKitHMI. All rights reserved.</AssemblyCopyright>
-    <Version>1.2.0</Version>
-    <FileVersion>1.2.0</FileVersion>
-    <AssemblyVersion>1.2.0</AssemblyVersion>
+    <Version>1.2.1</Version>
+    <FileVersion>1.2.1</FileVersion>
+    <AssemblyVersion>1.2.1</AssemblyVersion>
     <ApplicationIcon>Assets\car.ico</ApplicationIcon>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
