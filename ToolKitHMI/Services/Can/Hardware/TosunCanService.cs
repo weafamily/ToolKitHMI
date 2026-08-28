@@ -1009,18 +1009,19 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// 连接 TOSUN 硬件通道。
         ///
         /// 【连接工作流】
-        /// 1. 解析映射参数：优先使用缓存（用户刷新确认过的），否则用配置默认值
-        /// 2. 声明逻辑通道总数：max(目标通道号+1, 缓存通道数)
+        /// 1. 解析映射参数：唯一来源 = server 真实缓存映射（_cachedChannels），缺失则 fail-fast 失败
+        /// 2. 声明逻辑通道总数：目标通道号+1
         /// 3. 设置通道映射：调用 tsapp_set_mapping_verbose
         /// 4. 验证映射：用 tsapp_get_mapping 回读确认（仅日志，不阻塞）
         /// 5. 连接硬件：tsapp_connect
         /// 6. 配置波特率：CAN 仲裁域 + 可选 CAN FD 数据域
         /// 7. 注册通道状态，准备接收
         ///
-        /// 【参数来源优先级】
-        /// - 缓存（_cachedChannels）：用户点击刷新按钮时从 TSCAN server 读取，用户可见可确认，最可靠
-        /// - 配置默认值：TosunDeviceSubType.ToString() + TS_USB_DEVICE + APP_CAN
-        ///   （注意：不再实时查询 GetCurrentChannelMappings()，因为虚拟设备等场景会返回 64 条假数据，反而不可靠）
+        /// 【映射参数来源】
+        /// - 唯一权威来源：TSCAN server 真实映射（_cachedChannels，用户经 GUI 配置或手动刷新确认）。
+        ///   缓存找不到目标通道时直接抛 CanServiceException 失败（提示刷新映射），
+        ///   不再用 config 合成 deviceName/deviceType 等理论值硬连（deviceType 硬编码 TS_USB_DEVICE
+        ///   会误连虚拟设备、deviceName 枚举名不可靠，极易 code=81）。
         /// </summary>
         protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
         {
@@ -1029,7 +1030,7 @@ namespace ToolKitHMI.Services.Can.Hardware
             {
                 try
                 {
-                    // ========== Step 1: 解析映射参数（缓存优先，默认值兜底） ==========
+                    // ========== Step 1: 解析映射参数（唯一来源 = TSCAN server 真实缓存映射） ==========
                     CanChannelInfo? targetMapping = null;
                     if (_realMappingLoaded && _cachedChannels != null)
                     {
@@ -1037,31 +1038,29 @@ namespace ToolKitHMI.Services.Can.Hardware
                             m => m.ChannelValue == config.ChannelNumber && m.HardwareIndex >= 0);
                     }
 
-                    // 默认参数（当缓存中找不到目标通道时使用）
-                    int hwIdx = config.TosunHardwareIndex;
-                    int hwChannel = config.TosunHardwareChannel;
-                    var deviceSubType = (TLIB_TS_Device_Sub_Type)(int)config.TosunDeviceSubType;
-                    string deviceName = config.TosunDeviceSubType.ToString();
-                    var deviceType = TLIBBusToolDeviceType.TS_USB_DEVICE;
-                    var appChannelType = TLIBApplicationChannelType.APP_CAN;
+                    // fail-fast：TOSUN 通道映射的唯一权威来源是 TSCAN server（经 GUI 配置或手动刷新确认）。
+                    // 缓存找不到目标通道 = 映射未加载/已失效。不再用 config 合成 deviceName/deviceType/appChannelType
+                    // 等理论值硬连（deviceType 硬编码 TS_USB_DEVICE 会误连虚拟设备，deviceName 用枚举名不可靠，
+                    // 极易 code=81）——直接失败并提示刷新映射，与显示侧"只反映 server 真实映射"原则一致。
+                    if (targetMapping == null)
+                    {
+                        _log?.Error($"[TOSUN] 通道 {config.ChannelNumber} 无有效 server 映射" +
+                                    $"（_realMappingLoaded={_realMappingLoaded}），请先在 TSMaster GUI 配置映射" +
+                                    "并点击\"刷新映射\"后重试");
+                        throw new CanServiceException(
+                            $"通道 {config.ChannelNumber} 的 TOSUN 映射未加载或已失效，请刷新通道映射后重试",
+                            hardwareType: "TOSUN");
+                    }
 
-                    if (targetMapping != null)
-                    {
-                        hwIdx = targetMapping.HardwareIndex;
-                        hwChannel = targetMapping.HardwareChannel;
-                        deviceSubType = (TLIB_TS_Device_Sub_Type)targetMapping.TosunDeviceSubType;
-                        deviceName = targetMapping.HardwareDeviceName;
-                        deviceType = (TLIBBusToolDeviceType)targetMapping.HardwareDeviceType;
-                        appChannelType = (TLIBApplicationChannelType)targetMapping.AppChannelType;
-                        _log?.Info($"[TOSUN] 映射参数来源=缓存: hwIdx={hwIdx}, hwCh={hwChannel}, " +
-                                   $"devSubType={deviceSubType}, devName={deviceName}, " +
-                                   $"devType={deviceType}, appChType={appChannelType}");
-                    }
-                    else
-                    {
-                        _log?.Info($"[TOSUN] 映射参数来源=配置默认值: device={config.TosunDeviceSubType}, " +
-                                   $"hwIdx={hwIdx}, hwCh={hwChannel}");
-                    }
+                    int hwIdx = targetMapping.HardwareIndex;
+                    int hwChannel = targetMapping.HardwareChannel;
+                    var deviceSubType = (TLIB_TS_Device_Sub_Type)targetMapping.TosunDeviceSubType;
+                    string deviceName = targetMapping.HardwareDeviceName;
+                    var deviceType = (TLIBBusToolDeviceType)targetMapping.HardwareDeviceType;
+                    var appChannelType = (TLIBApplicationChannelType)targetMapping.AppChannelType;
+                    _log?.Info($"[TOSUN] 映射参数来源=server缓存: hwIdx={hwIdx}, hwCh={hwChannel}, " +
+                               $"devSubType={deviceSubType}, devName={deviceName}, " +
+                               $"devType={deviceType}, appChType={appChannelType}");
 
                     // ========== Step 2: 声明逻辑通道总数 ==========
                     // 必须 >= 目标通道号+1，否则 tsapp_connect 会报 code=81
@@ -1195,7 +1194,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                     }
                     _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000}k" +
                                (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000}k BRS={config.EnableBitRateSwitch}" : "") +
-                               $" device={config.TosunDeviceSubType}");
+                               $" device={deviceName}({deviceSubType})");
                     return true;
                 }
                 catch (AccessViolationException ex)

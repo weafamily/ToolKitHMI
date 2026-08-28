@@ -186,7 +186,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 2. `IsConnecting = true` 并 `RaiseCanExecuteChanged()`（Bus 按钮灰化，`:666-667`）。
 3. `BuildChannelConfig()` 收集 9 个参数（`:670,817-835`）。
 4. `await _canManager.SwitchHardwareAsync(driverType)` 确保底层驱动一致（`:674`）。
-5. TOSUN 专用校验：`IsTosunSelected && !IsTosunMappingLoaded()` → Warn + `DetachMessageObserver()` + 返回（`:678-683`）。
+5. TOSUN 专用校验：`IsTosunSelected && !IsTosunMappingLoaded()` → Warn + `DetachMessageObserver()` + 返回（`:678-683`）。驱动层 `ConnectHardwareAsync` 另有 fail-fast 兜底：server 缓存中查不到目标通道映射时直接抛 `CanServiceException`（不再用 config 合成 deviceName/deviceType 等理论值硬连，避免误连虚拟设备/code=81），连接参数唯一权威来源为 TSCAN server 真实映射。
 6. `AttachMessageObserver()`：创建观察者、注册到 Manager、启动 50ms 批量定时器（`:686,924-947`）。注：10s 超时清除定时器由 `OnNavigatedTo` 启动（页面生命周期），不在此启动。
 7. `await ConnectChannelDetailedAsync(config)`；失败 → Error（含 `ErrorCode`/堆栈）+ `DetachMessageObserver()` + 返回（`:688-698`）。
 8. 成功 → `IsBusOn = true`（切图标、刷新发送按钮态）→ `StartRateCounter()`（`:700-701`）。
