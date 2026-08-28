@@ -15,7 +15,7 @@ using OfficialTsMasterApi = TSMaster.TsMasterApi;
 
 namespace ToolKitHMI.Services.Can.Hardware
 {
-    public sealed class TosunCanService : HardwareServiceBase
+    public sealed class TosunCanService : HardwareServiceBase, ICanDeviceScanner
     {
         public override CanHardwareType HardwareType => CanHardwareType.TOSUN;
 
@@ -894,6 +894,105 @@ namespace ToolKitHMI.Services.Can.Hardware
         }
 
         /// <summary>
+        /// 热插拔重扫描：实时向 TSCAN server 重新枚举物理设备与逻辑通道映射，
+        /// 无条件覆盖本地缓存（复用 <see cref="RefreshChannelMappingsFromServer"/>）。
+        /// TOSUN 的通道由 TSMaster server 侧映射决定，重扫描即重新读取 server 真实映射。
+        /// <para>
+        /// <b>设备拔出检测（回调模式主路径）</b>：TOSUN 回调接收在设备拔出时<b>无错误回调</b>
+        /// （不再收到帧而已），无法像 Kvaser 那样在接收循环即时发现。故在热插拔事件触发的
+        /// 重扫描中做活跃性校验——重枚举后若<b>已连接通道</b>对应的映射从 server 消失
+        /// （物理设备已拔出，<c>GetCurrentChannelMappings</c> 会将其过滤掉），
+        /// 经 <see cref="HardwareServiceBase.MarkChannelFaulted"/> 上报 Faulted，
+        /// 上层 VM 自动执行断开清理。仅在重扫描<b>成功</b>时判定，避免枚举瞬态失败误报。
+        /// </para>
+        /// </summary>
+        public IReadOnlyList<CanChannelInfo> RescanChannels()
+        {
+            ThrowIfDisposed();
+            try
+            {
+                // 重扫描前快照已连接通道（-1 = 无连接，无需活跃性校验）
+                int connectedCh = GetConnectedChannel();
+                // 快照连接时使用的硬件设备名（物理设备在线性比对依据）
+                string? connectedHwName = null;
+                if (connectedCh >= 0)
+                {
+                    lock (_chLock)
+                    {
+                        // 从缓存映射取该逻辑通道对应的物理设备名（连接参数即来源于此）
+                        connectedHwName = _cachedChannels
+                            .FirstOrDefault(c => c.ChannelValue == connectedCh)?.HardwareDeviceName;
+                    }
+                }
+
+                var result = RefreshChannelMappingsFromServer();
+
+                if (connectedCh >= 0 && result.IsSuccess)
+                {
+                    // 失效判定 1：重枚举后该逻辑通道映射从 server 消失（GetCurrentChannelMappings
+                    // 会过滤掉已移除硬件的映射）。
+                    bool mappingPresent = _cachedChannels.Any(c => c.ChannelValue == connectedCh);
+
+                    // 失效判定 2：物理设备在线性显式校验（与 Kvaser 严格过滤对称，覆盖
+                    // "映射仍残留但物理设备已消失"的边缘情况）——枚举当前在线物理设备，
+                    // 连接时引用的硬件设备名不在在线集合中即判定拔出。
+                    bool hardwareOnline = true;
+                    if (!string.IsNullOrEmpty(connectedHwName))
+                        hardwareOnline = IsHardwareDeviceOnline(connectedHwName);
+
+                    if (!mappingPresent || !hardwareOnline)
+                    {
+                        var reason = !mappingPresent
+                            ? $"热插拔重扫描发现通道 {connectedCh} 对应硬件已移除（TSCAN server 映射消失）"
+                            : $"热插拔重扫描发现通道 {connectedCh} 的物理设备 {connectedHwName} 已离线";
+                        _log?.Warn($"[TOSUN] {reason}");
+                        MarkChannelFaulted(connectedCh, reason);
+                    }
+                }
+
+                return _cachedChannels;
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[TOSUN] 热插拔通道重扫描失败：{ex.Message}");
+                return Array.Empty<CanChannelInfo>();
+            }
+        }
+
+        /// <summary>
+        /// 枚举当前在线物理硬件设备，判定指定设备名是否仍连接（热插拔拔出检测）。
+        /// 用 <c>tsapp_enumerate_hw_devices</c> + <c>tsapp_get_hw_info_by_index</c> 遍历，
+        /// 设备名按 OrdinalIgnoreCase 匹配（TSMaster 返回的设备名大小写不稳定）。
+        /// 枚举 API 失败时返回 true（保守判定，避免 server 瞬态故障误报拔出）。
+        /// </summary>
+        private bool IsHardwareDeviceOnline(string deviceName)
+        {
+            try
+            {
+                int hwCount = 0;
+                if (RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount)) != 0)
+                    return true; // 枚举失败：不据此判定拔出
+
+                for (int i = 0; i < hwCount; i++)
+                {
+                    var info = new TLIBHWInfo();
+                    if (RunNative(() => OfficialTsMasterApi.tsapp_get_hw_info_by_index(i, ref info)) != 0)
+                        continue;
+                    var onlineName = DecodeFixedAnsi(info.FDeviceName!, 32);
+                    if (!string.IsNullOrEmpty(onlineName)
+                        && onlineName.Equals(deviceName, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[TOSUN] 物理设备在线性枚举异常，保守视为在线: {ex.Message}");
+                return true;
+            }
+        }
+
+        /// <summary>
         /// 把 TSMaster 给的固定长度 byte[] 转成可读字符串。去除尾部 NUL 与空白。
         /// </summary>
         private static string DecodeFixedAnsi(byte[] buffer, int maxLen)
@@ -1358,6 +1457,9 @@ namespace ToolKitHMI.Services.Can.Hardware
                             if (++consecutiveErrors >= MaxReceiveErrors)
                             {
                                 _log?.Warn($"[TOSUN] FIFO CH{channel} 连续 {consecutiveErrors} 次错误 ret={ret}，暂停接收");
+                                // FIFO 模式（预留路径）：连续错误达上限判定通道失效，
+                                // 上报 Faulted 由上层 VM 主动断开（与 Kvaser 接收循环语义对称）
+                                MarkChannelFaulted(channel, $"FIFO 连续接收错误达上限 {MaxReceiveErrors}（ret={ret}，通道失效）");
                                 break;
                             }
                             if (consecutiveErrors == 1 || consecutiveErrors % 5 == 0)
@@ -1400,6 +1502,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                         if (++consecutiveErrors >= MaxReceiveErrors)
                         {
                             _log?.Error(ex, $"[TOSUN] FIFO CH{channel} 连续异常，退出接收循环");
+                            MarkChannelFaulted(channel, $"FIFO 连续接收异常达上限 {MaxReceiveErrors}（通道失效）");
                             break;
                         }
                         LogDebug($"[TOSUN] FIFO CH{channel} 接收异常 (连续{consecutiveErrors}): {ex.Message}");

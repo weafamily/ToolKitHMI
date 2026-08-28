@@ -27,6 +27,7 @@ namespace ToolKitHMI.ViewModels
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
+        private readonly IHardwareDeviceMonitor? _deviceMonitor;
 
         [Conditional("ENABLE_LOG_CANTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
@@ -39,7 +40,9 @@ namespace ToolKitHMI.ViewModels
 
         #region 字段
 
-        private string _selectedDriverType = "";
+        // 默认选中 KVASER——与 CanServiceManager 构造期默认硬件（_currentType=KVASER）保持一致，
+        // 否则下拉框显示"未选中"而底层已是 KVASER，首扫会加载 KVASER 通道造成 UI 状态不一致。
+        private string _selectedDriverType = nameof(CanHardwareType.KVASER);
         private CanChannelInfo? _selectedCanChannel;
         private CanBaudrateInfo? _selectedCanBaudrate;
         private CanBaudrateInfo? _selectedCanfdBaudrate;
@@ -51,6 +54,10 @@ namespace ToolKitHMI.ViewModels
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
         private bool _isFilterPanelExpanded;
+
+        // 热插拔重扫描守卫：设备插拔事件可能在短时间内连发（ARRIVAL + 多次通知），
+        // 0=空闲，1=重扫描在途；Interlocked 保证只跑一次，在途期间的后续事件跳过
+        private int _channelsRescanning;
 
         // 报文发送属性
         private string _sendId = "0x400";
@@ -112,12 +119,18 @@ namespace ToolKitHMI.ViewModels
 
         #endregion
 
-        public CanToolViewModel(ILogService log, ICanServiceManager canManager)
+        public CanToolViewModel(ILogService log, ICanServiceManager canManager,
+            IHardwareDeviceMonitor? deviceMonitor = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
+            _deviceMonitor = deviceMonitor;
 
             LogDebug($"[{nameof(CanToolViewModel)}] 构造函数");
+
+            // 热插拔订阅：设备插入/拔出时强制重扫描通道（监视器为单例，VM 存活期间订阅，Destroy 退订）
+            if (_deviceMonitor != null)
+                _deviceMonitor.DeviceChanged += OnHardwareDeviceChanged;
 
             // 初始化命令
             ToggleBusCommand = new DelegateCommand(async () => await ToggleBusAsync(),
@@ -804,6 +817,73 @@ namespace ToolKitHMI.ViewModels
         }
 
         /// <summary>
+        /// 硬件热插拔事件回调（WM_DEVICECHANGE 到达/移除）。强制驱动重扫描通道。
+        /// 事件来自窗口过程（UI 线程）；重扫描硬件 IO 放到后台线程，连发事件经
+        /// <see cref="_channelsRescanning"/> 去重（在途期间跳过）。
+        /// </summary>
+        private void OnHardwareDeviceChanged(object? sender, EventArgs e)
+        {
+            _ = RescanChannelsOnDeviceChangeAsync();
+        }
+
+        private async Task RescanChannelsOnDeviceChangeAsync(bool force = false)
+        {
+            // Interlocked 去重：一次重扫描在途时，后续插拔事件直接跳过。
+            // force=true（Faulted 断开后的收尾重扫）跳过去重，且不操作去重标志——
+            // 避免与在途的普通重扫竞争时提前清零标志。
+            if (!force && Interlocked.Exchange(ref _channelsRescanning, 1) != 0)
+                return;
+
+            try
+            {
+                LogInfo("[CAN] 检测到硬件设备变更，重新扫描通道");
+                // RefreshAvailableChannels 内部强制驱动重初始化/重枚举（Kvaser 重建 CANlib
+                // 通道表、TOSUN 重读 server 映射），区别于 GetAvailableChannels 的缓存读取
+                var channels = await Task.Run(() => _canManager.RefreshAvailableChannels());
+                ApplyScannedChannels(channels);
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"[CAN] 热插拔通道重扫描失败: {ex.Message}");
+            }
+            finally
+            {
+                if (!force)
+                    Interlocked.Exchange(ref _channelsRescanning, 0);
+            }
+        }
+
+        /// <summary>将重扫描得到的通道应用到 UI 集合（回 UI 线程执行），逻辑与 RefreshChannelsAsync 一致。</summary>
+        private void ApplyScannedChannels(IReadOnlyList<CanChannelInfo> channels)
+        {
+            UiDispatcher.TryBeginInvoke(() =>
+            {
+                if (channels.Count == 0)
+                    SendChannel = null;
+
+                CanChannels.Clear();
+                SendChannelOptions.Clear();
+                foreach (var ch in channels)
+                    CanChannels.Add(ch);
+
+                foreach (var chVal in CanChannels.Select(c => c.ChannelValue).Distinct().OrderBy(v => v))
+                    SendChannelOptions.Add(chVal);
+
+                if (SelectedCanChannel == null && CanChannels.Count > 0)
+                    SelectedCanChannel = CanChannels[0];
+
+                if ((!SendChannel.HasValue || !SendChannelOptions.Contains(SendChannel.Value)) && SendChannelOptions.Count > 0)
+                    SendChannel = SendChannelOptions[0];
+
+                if ((!FilterChannel.HasValue || !SendChannelOptions.Contains(FilterChannel.Value)) && SendChannelOptions.Count > 0)
+                    FilterChannel = SendChannelOptions[0];
+
+                LogInfo($"[CAN] 热插拔重扫描完成，可用通道数: {channels.Count}");
+                ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
+            });
+        }
+
+        /// <summary>
         /// 根据当前 UI 选中值构建 <see cref="CanChannelConfig"/>，传递给驱动层。
         /// <para>调用链：ToggleBusAsync → BuildChannelConfig → CanServiceManager.ConnectChannelDetailedAsync → 驱动 ConnectAsync</para>
         /// <para>参数映射验证（2026-08 全链路审查通过）：</para>
@@ -862,9 +942,6 @@ namespace ToolKitHMI.ViewModels
             };
             _batchTimer.Tick += (_, _) => FlushMessages();
             _batchTimer.Start();
-
-            // 启动超时清除定时器（每 10 秒扫描，移除 1 分钟未更新的报文）
-            StartStaleCleanupTimer();
         }
 
         private void DetachMessageObserver()
@@ -874,7 +951,9 @@ namespace ToolKitHMI.ViewModels
             _batchTimer?.Stop();
             _batchTimer = null;
 
-            StopStaleCleanupTimer();
+            // 注意：超时清理定时器（_staleCleanupTimer）不在此停止——它与页面生命周期绑定
+            //（OnNavigatedTo 启动 / Destroy 停止），而非总线连接。总线断开或热插拔 Faulted
+            // 后报文仍残留在列表中，必须继续超时清理，否则旧报文永不消失（清理失效）。
 
             _canManager.DetachObserver(_observer);
             _observer = null;
@@ -1043,6 +1122,13 @@ namespace ToolKitHMI.ViewModels
                     {
                         try { await _canManager.DisconnectChannelAsync(status.ChannelNumber); }
                         catch (Exception ex) { LogWarn($"[CAN] Faulted 后断开通道异常: {ex.Message}"); }
+
+                        // 断开完成后强制重扫通道列表：设备拔出后驱动重枚举会过滤掉失效通道
+                        // （Kvaser 重建通道表并跳过 CHANNEL_NAME 查询失败的索引、TOSUN 重读 server 映射），
+                        // 否则下拉框残留以改名形式存在的失效通道。force=true 跳过插拔事件去重，
+                        // 保证 Faulted 断开后列表必然刷新（即使此刻正有一次热插拔重扫在途）。
+                        try { await RescanChannelsOnDeviceChangeAsync(force: true); }
+                        catch (Exception ex) { LogWarn($"[CAN] Faulted 后通道重扫异常: {ex.Message}"); }
                     });
                 }
                 else if (status.State == ChannelConnectionState.Disconnected)
@@ -1574,9 +1660,28 @@ namespace ToolKitHMI.ViewModels
 
         #region INavigationAware
 
+        private bool _channelsInitialScanDone;
+
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
             LogInfo($"[{nameof(CanToolViewModel)}] 页面激活");
+
+            // 首次进入页面按"当前选中驱动"走完整硬件切换流程：既覆盖"启动前已插设备"场景，
+            // 又同时加载通道与波特率（SwitchHardwareAsync 内 RefreshChannels + GetBaudrates），
+            // 保证下拉驱动、通道、波特率三者状态一致。默认驱动为 KVASER，与 Manager 默认硬件对齐。
+            // 热插拔（启动后插/拔设备）由 DeviceChanged 事件驱动重扫描。
+            if (!_channelsInitialScanDone)
+            {
+                _channelsInitialScanDone = true;
+                var hwType = ParseHardwareType(SelectedDriverType);
+                if (hwType != null)
+                    _ = SafeSwitchHardwareAsync(hwType.Value);
+            }
+
+            // 超时清理定时器与页面生命周期绑定（而非总线连接）：页面常驻期间持续清理
+            // 60 秒未更新的报文，无论总线开/关。修复"断开总线或热插拔 Faulted 后定时器随
+            // DetachMessageObserver 停止、残留报文永不超时清理"的失效问题。
+            StartStaleCleanupTimer();
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -1619,6 +1724,14 @@ namespace ToolKitHMI.ViewModels
 
             try
             {
+                // 退订硬件热插拔事件，防止 VM 销毁后回调泄漏（AGENTS.md 4.2/14.2 订阅退订配对）
+                if (_deviceMonitor != null)
+                    _deviceMonitor.DeviceChanged -= OnHardwareDeviceChanged;
+
+                // 停止超时清理定时器（与 OnNavigatedTo 的 StartStaleCleanupTimer 配对，页面生命周期收尾）
+                try { StopStaleCleanupTimer(); }
+                catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止超时清理定时器异常"); }
+
                 // 0. 取消并释放硬件切换 CTS
                 try { _switchHardwareCts?.Cancel(); } catch { }
                 try { _switchHardwareCts?.Dispose(); } catch { }

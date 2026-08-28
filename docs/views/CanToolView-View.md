@@ -33,8 +33,10 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 
 | # | 功能 | 绑定/命令 | 关键约束 |
 |---|---|---|---|
-| F-01 | 驱动类型选择（KVASER/TOSUN） | `DriverTypes` / `SelectedDriverType` | 枚举名来源 `CanHardwareType`（`CanToolViewModel.cs:146`）；总线运行时禁用（`IsNotBusOn`） |
-| F-02 | 通道枚举与选择 | `CanChannels` / `SelectedCanChannel` | 后台线程枚举，成功后自动选中首条（`CanToolViewModel.cs:749-801`） |
+| F-01 | 驱动类型选择（KVASER/TOSUN） | `DriverTypes` / `SelectedDriverType` | 枚举名来源 `CanHardwareType`（`CanToolViewModel.cs:160`）；**默认选中 KVASER**（与 Manager 构造期默认硬件一致，避免"下拉未选中却加载 KVASER 通道"的状态不一致）；总线运行时禁用（`IsNotBusOn`） |
+| F-02 | 通道枚举与选择 | `CanChannels` / `SelectedCanChannel` | 后台线程枚举，成功后自动选中首条（`CanToolViewModel.cs:749-801`）。**热插拔**：`IHardwareDeviceMonitor` 监听 WM_DEVICECHANGE，设备插入/拔出时调 `ICanServiceManager.RefreshAvailableChannels()` 强制驱动重扫描（Kvaser 无连接时 unload+re-initialize 重建 CANlib 通道表、TOSUN 重读 server 映射），连发事件经 `Interlocked` 去重；首次进页面（`OnNavigatedTo`）按当前选中驱动走完整硬件切换流程（`SafeSwitchHardwareAsync`，同时加载通道与波特率，三者状态一致）覆盖"启动前已插设备"。**总线运行中拔出设备**：统一经 `HardwareServiceBase.MarkChannelFaulted`（幂等）上报 `Faulted` 状态，VM 的 `OnChannelStatusChanged` Faulted 分支自动执行断开清理（`IsBusOn=false` + 退订观察者 + 停速率计时器 + 硬件断开 + **强制重扫通道列表**），用户无需手动关总线。两种驱动的检测点不同：
+  - **Kvaser**：接收循环 `canReadWait` 返回设备级致命错误（`canERR_INVHANDLE/NOTFOUND/DRIVER/NOTINITIALIZED/NOCHANNELS`）即时上报；连续错误达 10 次兜底上报；`RescanChannels` 有连接时用 `canGetChannelData` 探测存在性再兜底。**拔出后通道不再残留**：`ProbeAvailableChannels` 仅收录 `canGetChannelData(CHANNEL_NAME)` 成功且名称非空的通道索引，设备拔出后陈旧索引查询失败即跳过（不再以 fallback 名 "Channel i" 残留）；Faulted 断开后再 `force` 重扫一次刷新下拉框。
+  - **TOSUN**：设备由 TSCAN server 管理，回调接收在拔出时无错误回调（仅不再来帧），故检测点在热插拔事件触发的 `RescanChannels`——**双重失效判定**：①重枚举后已连接通道对应的映射从 server 消失（`GetCurrentChannelMappings` 过滤掉已移除硬件）；②`IsHardwareDeviceOnline` 显式枚举在线物理设备，连接时引用的硬件设备名（`HardwareDeviceName`）不在在线集合中（覆盖"映射残留但物理设备已离线"边缘情况，枚举 API 失败时保守视为在线防误报）。任一命中即上报 Faulted；FIFO 模式（预留路径）连续错误/异常达上限时对称上报。 |
 | F-03 | CAN 波特率选择 | `CanBaudrates` / `SelectedCanBaudrate` | 默认自动选 `500K`（`CanToolViewModel.cs:605-621`） |
 | F-04 | CAN FD 波特率选择 | `CanfdBaudrates` / `SelectedCanfdBaudrate` | 选中即打开 `CanfdSupported`，清空即关闭（`CanToolViewModel.cs:202-217`） |
 | F-05 | CAN FD / BRS 开关 | `CanfdSupported` / `BrsEnabled` / `IsBrsEnabled` | FD ON→默认 `2M`+BRS ON；FD OFF→清 FD 波特率+BRS OFF（`CanToolViewModel.cs:230-262`） |
@@ -46,7 +48,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-11 | 周期发送 | `ToggleSendCommand`（Cycle） | 周期下限 100ms，低于则重置（`CanToolViewModel.cs:1392-1397`） |
 | F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
 | F-13 | 条件筛选 | `ApplyFilterCommand` | CanExecute：`IsBusOn && FilterChannel.HasValue`（`CanToolViewModel.cs:1331`） |
-| F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文（`CanToolViewModel.cs:107,1426-1485`） |
+| F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1551-1581`） |
 | F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:612`、`CanToolViewModel.cs:134-137`） |
 
 ### 1.4 非功能需求
@@ -143,11 +145,11 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 
 | 阶段 | 方法 | 行为 |
 |---|---|---|
-| 导航进入 | `OnNavigatedTo` | 仅日志（`:1568-1571`） |
+| 导航进入 | `OnNavigatedTo` | 首次进入按当前选中驱动（默认 KVASER）走 `SafeSwitchHardwareAsync` 完整切换：加载通道 + 波特率；日志（`:1664-1679`） |
 | 复用判定 | `IsNavigationTarget` → `true` | `:1573` |
 | 持久化 | `KeepAlive => true`（常驻） | `:1576`，符合"运行时持续任务页"约定 |
 | 导航离开 | `OnNavigatedFrom` | **仅在 `!IsBusOn` 时**清 `_messageQueue`/`_mergeDict`/`Messages` 并置 `FilterCount=0`；总线运行时保留历史（`:1578-1601`） |
-| 销毁 | `Destroy()` | 顺序：取消并释放切换 CTS → `StopPeriodic` → 异步断开通道（fire-and-forget，避免 UI 线程死锁）→ `DetachMessageObserver` → `StopRateCounter` → 清合并字典 → `Messages.ClearItemsBatch()`（`:1607-1662`） |
+| 销毁 | `Destroy()` | 顺序：退订热插拔事件 → `StopStaleCleanupTimer`（停止超时清理）→ 取消并释放切换 CTS → `StopPeriodic` → 异步断开通道（fire-and-forget，避免 UI 线程死锁）→ `DetachMessageObserver` → `StopRateCounter` → 清合并字典 → `Messages.ClearItemsBatch()` |
 | 应用退出 | `App.OnExit` 遍历 Region 调 `Destroy` | `App.xaml.cs:96-120` |
 
 ### 2.5 关键 OOP 决策
@@ -185,7 +187,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 3. `BuildChannelConfig()` 收集 9 个参数（`:670,817-835`）。
 4. `await _canManager.SwitchHardwareAsync(driverType)` 确保底层驱动一致（`:674`）。
 5. TOSUN 专用校验：`IsTosunSelected && !IsTosunMappingLoaded()` → Warn + `DetachMessageObserver()` + 返回（`:678-683`）。
-6. `AttachMessageObserver()`：创建观察者、注册到 Manager、启动 50ms 批量定时器与 10s 超时清除定时器（`:686,842-865`）。
+6. `AttachMessageObserver()`：创建观察者、注册到 Manager、启动 50ms 批量定时器（`:686,924-947`）。注：10s 超时清除定时器由 `OnNavigatedTo` 启动（页面生命周期），不在此启动。
 7. `await ConnectChannelDetailedAsync(config)`；失败 → Error（含 `ErrorCode`/堆栈）+ `DetachMessageObserver()` + 返回（`:688-698`）。
 8. 成功 → `IsBusOn = true`（切图标、刷新发送按钮态）→ `StartRateCounter()`（`:700-701`）。
 9. `catch CanServiceException` / `catch Exception` → Error + 卸载观察者；`finally` 恢复 `IsConnecting=false` 并 Raise（`:704-718`）。
@@ -193,7 +195,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 **B. 关闭总线 `ToggleBusAsync`（断开分支）+ `DisconnectBusAsync`（`:640-655,722-739`）**
 1. `IsConnecting = true`。
 2. `DisconnectBusAsync()`：`GetConnectedChannel()`，`ch >= 0` 时 `DisconnectChannelAsync(ch)`；异常仅 Warn。
-3. `finally`：`DetachMessageObserver()`（停 `_batchTimer`、停超时清除、Detach、取消并释放 `_receiveCts`）+ `StopRateCounter()`（`MessageRate=0`）。
+3. `finally`：`DetachMessageObserver()`（停 `_batchTimer`、Detach、取消并释放 `_receiveCts`；**不停超时清除定时器**——其属页面生命周期，断开后仍清理残留报文）+ `StopRateCounter()`（`MessageRate=0`）。
 4. `IsBusOn = false`（内部若周期在跑则 `StopPeriodic()`，`:287-289`）；`finally` 恢复 `IsConnecting=false`。
 
 **C. 单帧发送 `SendMessageAsync`（`:1180-1245`）**
@@ -333,7 +335,9 @@ LogService                        CanServiceManager
 | 方法 | VM 调用点 | 用途 |
 |---|---|---|
 | `SwitchHardwareAsync(type, ct)` | `:537`（切换流程）、`:674`（连接前确保）、`:1272`（打开 GUI 前补切） | 切换底层驱动 |
-| `GetAvailableChannels()` | `:753`（`Task.Run` 内） | 枚举通道，填充 `CanChannels`/`SendChannelOptions` |
+| `GetAvailableChannels()` | `:753`（`Task.Run` 内） | 枚举通道（缓存读取），填充 `CanChannels`/`SendChannelOptions` |
+| `RefreshAvailableChannels()` | `:838`（热插拔 `Task.Run` 内） | 强制重扫描通道：Manager 多态分派到 `ICanDeviceScanner.RescanChannels()`（Kvaser 重初始化 CANlib、TOSUN 重读 server 映射），不支持则降级普通枚举；保证不抛异常 |
+| `IHardwareDeviceMonitor.DeviceChanged` | 构造函数订阅、`Destroy` 退订（`:124`/`:1708`） | WM_DEVICECHANGE 设备插拔事件 → `RescanChannelsOnDeviceChangeAsync` 重扫描；连发事件经 `_channelsRescanning` Interlocked 去重 |
 | `GetBaudrates(bool isCanFd)` | `:543`（`Task.Run` 内，两次） | 填充标准/FD 波特率列表 |
 | `ConnectChannelDetailedAsync(config)` | `:688` | 连接 + 启动接收（结构化结果） |
 | `GetConnectedChannel()` | `:726`（断开）、`:1628`（Destroy） | 取当前通道号 |

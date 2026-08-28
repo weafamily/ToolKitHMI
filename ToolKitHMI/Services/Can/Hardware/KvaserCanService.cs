@@ -19,7 +19,7 @@ namespace ToolKitHMI.Services.Can.Hardware
     /// Kvaser CAN 硬件服务实现。
     /// 调用 Kvaser CANlib API 完成底层通信。
     /// </summary>
-    public sealed class KvaserCanService : HardwareServiceBase
+    public sealed class KvaserCanService : HardwareServiceBase, ICanDeviceScanner
     {
         public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
@@ -399,6 +399,15 @@ namespace ToolKitHMI.Services.Can.Hardware
                                 // 无消息，正常等待
                                 await Task.Delay(NoMsgBackoffMs, ct);
                             }
+                            else if (IsDeviceFatalError(status))
+                            {
+                                // 设备级致命错误（热插拔拔出 / 句柄失效 / 驱动错误）：
+                                // 通道已不可恢复，立即标记 Faulted → 上层 VM 主动断开
+                                var reason = $"设备级错误 {GetKvaserErrorDesc((int)status)}（通道失效）";
+                                _log?.Warn($"[Kvaser] 通道 {channel} {reason}");
+                                MarkChannelFaulted(channel, reason);
+                                errorCount = MaxReceiveErrors; // 退出循环
+                            }
                             else
                             {
                                 errorCount++;
@@ -430,7 +439,11 @@ namespace ToolKitHMI.Services.Can.Hardware
                 catch (OperationCanceledException) { }
 
                 if (errorCount >= MaxReceiveErrors)
+                {
+                    // 累积错误上限同样判定通道失效（设备拔出后驱动持续返回非致命错误的兜底路径）
                     _log?.Warn($"[Kvaser] 通道 {channel} 接收错误过多，已停止");
+                    MarkChannelFaulted(channel, $"连续接收错误达上限 {MaxReceiveErrors}（通道失效）");
+                }
             }, ct);
 
             return Task.CompletedTask;
@@ -446,6 +459,19 @@ namespace ToolKitHMI.Services.Can.Hardware
             }
             return Task.CompletedTask;
         }
+
+        /// <summary>
+        /// 判定 canReadWait 返回值是否为设备级致命错误（通道不可恢复，需标记 Faulted）。
+        /// 典型场景：Bus On 状态下热插拔拔出设备——canlib 句柄随设备消失而失效，
+        /// 返回 INVHANDLE / NOTFOUND / DRIVER / NOTINITIALIZED / NOCHANNELS 之一。
+        /// 与总线级瞬时错误（超时、缓冲溢出等）区分：后者可重试，前者必须上报断开。
+        /// </summary>
+        private static bool IsDeviceFatalError(Canlib.canStatus status) =>
+            status == Canlib.canStatus.canERR_INVHANDLE
+            || status == Canlib.canStatus.canERR_NOTFOUND
+            || status == Canlib.canStatus.canERR_DRIVER
+            || status == Canlib.canStatus.canERR_NOTINITIALIZED
+            || status == Canlib.canStatus.canERR_NOCHANNELS;
 
         protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
         {
@@ -494,7 +520,14 @@ namespace ToolKitHMI.Services.Can.Hardware
 
         /// <summary>
         /// 调用 Kvaser CANlib kvGetNumberOfChannels 原生 API 枚举实际设备。
-        /// DLL 缺失或调用失败时回退到默认 2 通道。
+        /// <para>
+        /// <b>热插拔有效性过滤</b>：设备拔出后 <c>canGetNumberOfChannels</c> 在库未重建通道表时
+        /// 可能仍返回陈旧计数，而对已消失通道索引调用 <c>canGetChannelData(CHANNEL_NAME)</c>
+        /// 会返回错误。因此<b>仅当通道名查询成功且名称非空时才收录</b>该通道——
+        /// 查询失败/返回空名的索引视为"无真实设备"，直接跳过（此前用 fallback 名 "Channel i"
+        /// 照样收录，导致拔出后通道以改名方式残留下拉框）。
+        /// </para>
+        /// DLL 缺失或调用失败时返回空列表。
         /// </summary>
         protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
         {
@@ -509,11 +542,6 @@ namespace ToolKitHMI.Services.Can.Hardware
             var result = new List<CanChannelInfo>(count);
             for (int i = 0; i < count; i++)
             {
-                var info = new CanChannelInfo
-                {
-                    ChannelValue = i,
-                    ChannelName = $"Channel {i}"
-                };
                 try
                 {
                     object name = "";
@@ -521,18 +549,100 @@ namespace ToolKitHMI.Services.Can.Hardware
                     var s1 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_NAME, out name));
                     var s2 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh));
 
-                    if (s1 == Canlib.canStatus.canOK && name != null)
-                        info.ChannelName = name.ToString() ?? $"Channel {i}";
+                    // 有效性判定：通道名查询必须成功且非空。设备拔出后该索引查询失败 → 跳过，
+                    // 不再以 fallback 名收录（修复拔出后通道改名残留）。
+                    var channelName = s1 == Canlib.canStatus.canOK ? name?.ToString() : null;
+                    if (string.IsNullOrWhiteSpace(channelName))
+                    {
+                        _log?.Debug($"[Kvaser] 通道索引 {i} 无真实设备（CHANNEL_NAME 查询 status={s1}），跳过");
+                        continue;
+                    }
+
+                    var info = new CanChannelInfo
+                    {
+                        ChannelValue = i,
+                        ChannelName = channelName
+                    };
                     if (s2 == Canlib.canStatus.canOK && cardCh is int cv)
                         info.ChannelValue = cv;
+
+                    result.Add(info);
                 }
                 catch (Exception ex)
                 {
-                    _log?.Debug($"[Kvaser] 读取通道 {i} 信息失败: {ex.Message}");
+                    // 单条通道信息读取异常视为该通道不可用，跳过（不让坏索引污染整个列表）
+                    _log?.Debug($"[Kvaser] 读取通道 {i} 信息失败，跳过: {ex.Message}");
                 }
-                result.Add(info);
             }
             return result;
+        }
+
+        /// <summary>
+        /// 热插拔重扫描：重建 CANlib 设备通道表后实时枚举通道。
+        /// <para>
+        /// CANlib 在<b>库加载时</b>枚举一次设备并建立通道表；重复调用
+        /// <see cref="Canlib.canInitializeLibrary"/> 仅是引用计数，<b>不会</b>重新扫描 PnP
+        /// 设备树（这是热插拔后通道数不变的根因）。要感知新插入/拔出的设备，必须
+        /// <see cref="Canlib.canUnloadLibrary"/> 卸载后重新初始化——但 unload 会使既有
+        /// 打开句柄失效。因此按连接状态分派（封装在驱动内部，调用方无感知）：
+        /// </para>
+        /// <list type="bullet">
+        /// <item>无在途连接：unload + re-initialize 完整重建通道表（典型场景：启动时未接设备，插入后重扫）</item>
+        /// <item>有在途连接：不能 unload，降级为仅重复 initialize + 实时枚举（尽力刷新）</item>
+        /// </list>
+        /// </summary>
+        public IReadOnlyList<CanChannelInfo> RescanChannels()
+        {
+            ThrowIfDisposed();
+            try
+            {
+                lock (_libraryInitLock)
+                {
+                    try
+                    {
+                        int connectedCh = GetConnectedChannel();
+                        if (connectedCh < 0)
+                        {
+                            // 无在途连接：unload+load 完整重建通道表（复用引用计数方法保持计数一致）
+                            UnloadCanLibrary();
+                            LoadCanLibrary();
+                            _log?.Info("[Kvaser] CANlib 已 unload+re-initialize 重建通道表（热插拔重扫描）");
+                        }
+                        else
+                        {
+                            // 有在途连接：unload 会失效已打开句柄，仅重复 initialize（不会重建通道表，尽力而为）。
+                            // 设备拔出的即时检测由接收循环的致命错误判定承担（主路径）；此处再做一次
+                            // 存在性校验作为兜底（防御致命错误码未命中集合的边缘情况）：
+                            // canGetChannelData 对已消失的设备通道返回错误 → 上报 Faulted 主动断开。
+                            Canlib.canInitializeLibrary();
+                            object probeName = "";
+                            var probeStatus = Canlib.canGetChannelData(
+                                connectedCh, Canlib.canCHANNELDATA_CHANNEL_NAME, out probeName);
+                            if (probeStatus != Canlib.canStatus.canOK)
+                            {
+                                var reason = $"热插拔重扫描探测通道 {connectedCh} 失败（{GetKvaserErrorDesc((int)probeStatus)}），设备可能已移除";
+                                _log?.Warn($"[Kvaser] {reason}");
+                                MarkChannelFaulted(connectedCh, reason);
+                            }
+                            else
+                            {
+                                _log?.Info("[Kvaser] 存在已连接通道，热插拔仅重新 initialize（不 unload）");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _log?.Warn($"[Kvaser] CANlib 重扫描失败，降级为直接枚举：{ex.Message}");
+                    }
+                }
+
+                return GetAvailableChannels();
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[Kvaser] 热插拔通道重扫描失败：{ex.Message}");
+                return Array.Empty<CanChannelInfo>();
+            }
         }
         public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
         {

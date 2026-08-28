@@ -621,4 +621,103 @@ public class CanToolViewModelTests
     }
 
     #endregion
+
+    #region 硬件热插拔重扫描
+
+    /// <summary>测试用设备监视器：手动触发 DeviceChanged 事件模拟 WM_DEVICECHANGE。</summary>
+    private sealed class FakeDeviceMonitor : IHardwareDeviceMonitor
+    {
+        public event EventHandler? DeviceChanged;
+        public void Attach(object handleSource) { }
+        public void Detach() { }
+        public void RaiseDeviceChanged() => DeviceChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    [Fact]
+    public async Task DeviceChanged_Event_TriggersRescanAndUpdatesChannels()
+    {
+        var monitor = new FakeDeviceMonitor();
+        // 初始无通道；RefreshAvailableChannels（热插拔重扫描）返回 2 条
+        _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.KVASER);
+        _canManagerMock.Setup(m => m.GetAvailableChannels())
+            .Returns(new List<CanChannelInfo>());
+        _canManagerMock.Setup(m => m.RefreshAvailableChannels())
+            .Returns(new List<CanChannelInfo>
+            {
+                new() { ChannelName = "CH0", ChannelValue = 0 },
+                new() { ChannelName = "CH1", ChannelValue = 1 }
+            });
+        _canManagerMock.Setup(m => m.GetBaudrates(false)).Returns(new List<CanBaudrateInfo>());
+        _canManagerMock.Setup(m => m.GetBaudrates(true)).Returns(new List<CanBaudrateInfo>());
+        _canManagerMock.Setup(m => m.SwitchHardwareAsync(It.IsAny<CanHardwareType>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _canManagerMock.Setup(m => m.IsTosunMappingLoaded()).Returns(false);
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
+        _canManagerMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()));
+        _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
+        _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0.0);
+
+        CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
+            () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));
+
+        // 模拟设备插入：触发 WM_DEVICECHANGE
+        await DispatcherHelper.InvokeAsync(() => monitor.RaiseDeviceChanged());
+
+        // 等待后台 Task.Run 重扫描 + Dispatcher 续体完成
+        await WaitForAsync(() => vm.CanChannels.Count == 2, TimeSpan.FromSeconds(5));
+
+        vm.CanChannels.Should().HaveCount(2, "热插拔事件应强制重扫描并更新通道列表");
+        vm.SendChannelOptions.Should().BeEquivalentTo(new[] { 0, 1 });
+        _canManagerMock.Verify(m => m.RefreshAvailableChannels(), Times.AtLeastOnce,
+            "热插拔必须走强制重扫描（RefreshAvailableChannels），而非缓存读取");
+    }
+
+    [Fact]
+    public async Task Destroy_UnsubscribesDeviceChangedEvent()
+    {
+        var monitor = new FakeDeviceMonitor();
+        _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.KVASER);
+        _canManagerMock.Setup(m => m.GetAvailableChannels()).Returns(new List<CanChannelInfo>());
+        _canManagerMock.Setup(m => m.RefreshAvailableChannels()).Returns(new List<CanChannelInfo>());
+        _canManagerMock.Setup(m => m.GetBaudrates(false)).Returns(new List<CanBaudrateInfo>());
+        _canManagerMock.Setup(m => m.GetBaudrates(true)).Returns(new List<CanBaudrateInfo>());
+        _canManagerMock.Setup(m => m.SwitchHardwareAsync(It.IsAny<CanHardwareType>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _canManagerMock.Setup(m => m.IsTosunMappingLoaded()).Returns(false);
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
+        _canManagerMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()));
+        _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
+        _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0.0);
+
+        CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
+            () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));
+
+        int rescanCount = 0;
+        _canManagerMock.Setup(m => m.RefreshAvailableChannels())
+            .Callback(() => rescanCount++).Returns(new List<CanChannelInfo>());
+
+        await DispatcherHelper.InvokeAsync(() => vm.Destroy());
+
+        // Destroy 后再触发事件，不应再调用重扫描（无订阅、无泄漏回调）
+        await DispatcherHelper.InvokeAsync(() => monitor.RaiseDeviceChanged());
+        await Task.Delay(200);
+
+        rescanCount.Should().Be(0, "Destroy 后退订事件，设备变更不再触发重扫描");
+    }
+
+    /// <summary>轮询等待条件成立（带超时），避免固定 Task.Delay 假设时序（AGENTS.md 12.2）。</summary>
+    private static async Task WaitForAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition()) return;
+            await Task.Delay(50);
+        }
+        condition().Should().BeTrue("等待条件超时未满足");
+    }
+
+    #endregion
 }

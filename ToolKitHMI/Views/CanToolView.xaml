@@ -165,6 +165,7 @@
             <Setter Property="Height" Value="32" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="Padding" Value="16,0" />
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="Background" Value="#F5F5F5" />
             <Setter Property="Foreground" Value="#1976D2" />
@@ -332,6 +333,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
                         <Grid>
+                            <!--  空列表（HasItems=false）时禁用开关：不打开 Popup，
+                                  避免空弹出框坍缩为 1px 浅蓝线及手型光标无法恢复（与 ComboBoxStyles 同型修复）  -->
                             <ToggleButton
                                 x:Name="MainToggleButton"
                                 Background="Transparent"
@@ -340,6 +343,7 @@
                                 ClickMode="Press"
                                 Cursor="{TemplateBinding Cursor}"
                                 Focusable="False"
+                                IsEnabled="{TemplateBinding HasItems}"
                                 IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
@@ -390,11 +394,14 @@
                             <Popup
                                 x:Name="Popup"
                                 AllowsTransparency="False"
+                                Cursor="Arrow"
                                 Focusable="False"
                                 IsOpen="{TemplateBinding IsDropDownOpen}"
                                 Placement="Bottom"
                                 PopupAnimation="None"
                                 StaysOpen="False">
+                                <!--  浮层根显式箭头：兜底切断 Cursor 继承（主修复在 Popup 的 Cursor="Arrow"——
+                                      SubTree 捕获下子树外 hit test 回退到 WPF 内部 PopupRoot，只认 Popup 的继承值）  -->
                                 <Border
                                     MinWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
                                     MaxHeight="150"
@@ -402,6 +409,7 @@
                                     BorderBrush="#BBDEFB"
                                     BorderThickness="1,0,1,1"
                                     CornerRadius="0"
+                                    Cursor="Arrow"
                                     SnapsToDevicePixels="True">
                                     <ScrollViewer SnapsToDevicePixels="True">
                                         <VirtualizingStackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
@@ -687,7 +695,7 @@
                     ItemsSource="{Binding DriverTypes}"
                     SelectedItem="{Binding SelectedDriverType}"
                     IsEnabled="{Binding IsNotBusOn}"
-                    Style="{StaticResource MaterialComboBoxStyle}"
+                    Style="{StaticResource ToolbarComboBoxStyle}"
                     Tag="DriverType" />
 
                 <!--  TOSUN TSMaster 按钮组（仅 TOSUN 驱动时可见）
@@ -702,10 +710,8 @@
                         Command="{Binding OpenTMasterCommand}"
                         Style="{StaticResource ToolbarButtonGroupLeftStyle}">
                         <TextBlock
-                            Text="TSMaster GUI"
-                            FontSize="12"
-			    Margin="8,0,8,0"
-                            FontWeight="SemiBold"
+                            Text="TSMaster Mapping"
+                            Margin="8,0,8,0"
                             VerticalAlignment="Center" />
                     </Button>
                     <Button
@@ -726,7 +732,7 @@
                     ItemsSource="{Binding CanChannels}"
                     SelectedItem="{Binding SelectedCanChannel}"
                     IsEnabled="{Binding IsNotBusOn}"
-                    Style="{StaticResource MaterialComboBoxStyle}"
+                    Style="{StaticResource ToolbarComboBoxStyle}"
                     Tag="Channel" />
 
                 <!--  CAN 波特率  -->
@@ -737,7 +743,7 @@
                     ItemsSource="{Binding CanBaudrates}"
                     SelectedItem="{Binding SelectedCanBaudrate}"
                     IsEnabled="{Binding IsNotBusOn}"
-                    Style="{StaticResource MaterialComboBoxStyle}"
+                    Style="{StaticResource ToolbarComboBoxStyle}"
                     Tag="CAN Baudrate" />
 
                 <!--  CAN FD 波特率  -->
@@ -747,7 +753,7 @@
                     ItemsSource="{Binding CanfdBaudrates}"
                     SelectedItem="{Binding SelectedCanfdBaudrate}"
                     IsEnabled="{Binding IsNotBusOn}"
-                    Style="{StaticResource MaterialComboBoxStyle}"
+                    Style="{StaticResource ToolbarComboBoxStyle}"
                     Tag="FD Baudrate" />
 
                 <!--  CAN FD 支持  -->

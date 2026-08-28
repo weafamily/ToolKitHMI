@@ -360,6 +360,9 @@ namespace ToolKitHMI
             // CAN 服务管理器，注入工厂
             containerRegistry.RegisterSingleton<ICanServiceManager, CanServiceManager>();
 
+            // 硬件热插拔监视器（WM_DEVICECHANGE）：MainWindow 挂接窗口句柄，CanToolViewModel 订阅重扫描
+            containerRegistry.RegisterSingleton<IHardwareDeviceMonitor, WpfDeviceChangeMonitor>();
+
             // UDS 协议栈相关服务 (修复 DI 缺失)
             containerRegistry.RegisterSingleton<UdsServiceFactory>();
             containerRegistry.RegisterSingleton<IUdsServiceFactory>(sp => sp.Resolve<UdsServiceFactory>());

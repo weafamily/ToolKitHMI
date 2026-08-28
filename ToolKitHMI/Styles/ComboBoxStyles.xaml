@@ -36,6 +36,65 @@
 
     <!--
         ============================================================
+        共享字体族：ComboBox 选中项 / 下拉项 / 工具栏按钮文本统一使用。
+        抽取为资源，消除多处内联重复（AGENTS §13.5.4 魔法值走资源）。
+        ============================================================
+    -->
+    <FontFamily x:Key="ComboFontFamily">'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif</FontFamily>
+
+    <!--
+        ============================================================
+        ComboBoxItem 基础样式（下拉列表项）
+        字号 12 / SemiBold / 深色文本；工具栏派生样式覆盖为 12.5。
+        ============================================================
+    -->
+    <Style x:Key="MaterialComboBoxItemStyle" TargetType="ComboBoxItem">
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                    <Border
+                        x:Name="ItemBorder"
+                        Padding="{TemplateBinding Padding}"
+                        Background="Transparent"
+                        SnapsToDevicePixels="True"
+                        UseLayoutRounding="True">
+                        <ContentPresenter VerticalAlignment="Center" SnapsToDevicePixels="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <!--  悬停态：浅蓝底色  -->
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource MaterialComboBoxItemHoverBrush}" />
+                        </Trigger>
+                        <!--  选中态：中蓝底色  -->
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource MaterialComboBoxItemSelectedBrush}" />
+                        </Trigger>
+                        <!--  选中 + 悬停：更深的蓝色  -->
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsSelected" Value="True" />
+                                <Condition Property="IsMouseOver" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="ItemBorder" Property="Background" Value="#90CAF9" />
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--  工具栏下拉项：与工具栏 ComboBox 选中项一致（12.5 SemiBold）  -->
+    <Style x:Key="ToolbarComboBoxItemStyle" TargetType="ComboBoxItem" BasedOn="{StaticResource MaterialComboBoxItemStyle}">
+        <Setter Property="FontSize" Value="12.5" />
+    </Style>
+
+    <!--
+        ============================================================
         ComboBox 主样式
         填充式设计，底部强调线，圆角顶部边框
         ============================================================
@@ -45,7 +104,7 @@
         <Setter Property="Height" Value="32" />
         <Setter Property="MinWidth" Value="150" />
         <Setter Property="FontSize" Value="14" />
-        <Setter Property="FontFamily" Value="'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif" />
+        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Padding" Value="12,0" />
         <Setter Property="Foreground" Value="#1565C0" />
@@ -62,20 +121,25 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBox">
                     <Grid>
-                        <!--  ToggleButton 承载选中项显示和点击行为  -->
+                        <!--  ToggleButton 承载选中项显示和点击行为；
+                              空列表（HasItems=false）时禁用开关——下拉框无内容则不打开 Popup，
+                              避免空弹出框坍缩为 1px 浅蓝线、且无选项可关闭导致的光标卡顿  -->
                         <ToggleButton
                             x:Name="MainToggleButton"
                             Padding="{TemplateBinding Padding}"
                             ClickMode="Press"
                             Cursor="{TemplateBinding Cursor}"
                             Focusable="False"
+                            IsEnabled="{TemplateBinding HasItems}"
                             IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Border
                                         x:Name="Border"
                                         Background="{StaticResource MaterialComboBoxSurfaceBrush}"
-                                        CornerRadius="4,4,0,0"
+                                        BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
+                                        BorderThickness="0,0,0,2"
+                                        CornerRadius="4"
                                         SnapsToDevicePixels="True"
                                         UseLayoutRounding="True">
                                         <Grid>
@@ -109,26 +173,21 @@
                                                         Stretch="Fill" />
                                                 </Border>
                                             </Grid>
-                                            <!--  底部强调线（accent line）  -->
-                                            <Border
-                                                x:Name="AccentLine"
-                                                Grid.Row="1"
-                                                Height="2"
-                                                Background="{StaticResource MaterialComboBoxInactiveBrush}"
-                                                SnapsToDevicePixels="True" />
+                                            <!--  底部强调线：Border 自身 BorderThickness 底部 2px，随 CornerRadius
+                                                  沿圆角弧线连续渲染（收起/悬停/展开三态通宽，无缺口）  -->
                                         </Grid>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <!--  悬停态：底色略深，强调线变为蓝色  -->
                                         <Trigger Property="IsMouseOver" Value="True">
                                             <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxHoverBrush}" />
-                                            <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
                                         </Trigger>
-                                        <!--  下拉打开态：底色淡蓝，强调线 2px 蓝色  -->
+                                        <!--  下拉打开态：底色淡蓝，底部 2px 蓝色强调线
+                                              （主体始终四角圆角，与悬停态一致；直角 Popup 为独立浮层）  -->
                                         <Trigger Property="IsChecked" Value="True">
                                             <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxFocusedBrush}" />
-                                            <Setter TargetName="AccentLine" Property="Height" Value="2" />
-                                            <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -160,11 +219,15 @@
                         <Popup
                             x:Name="PART_Popup"
                             AllowsTransparency="False"
+                            Cursor="Arrow"
                             Focusable="False"
                             IsOpen="{TemplateBinding IsDropDownOpen}"
                             Placement="Bottom"
                             PopupAnimation="None"
                             StaysOpen="False">
+                            <!--  下拉根显式箭头：兜底切断继承（主修复在 Popup 的 Cursor="Arrow"——
+                                  SubTree 捕获下子树外 hit test 回退到 WPF 内部 PopupRoot，
+                                  该根位于本 Border 之上，只认 Popup 的继承值）  -->
                             <Border
                                 x:Name="DropDownBorder"
                                 MinWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
@@ -173,6 +236,7 @@
                                 BorderBrush="#BBDEFB"
                                 BorderThickness="1,0,1,1"
                                 CornerRadius="0"
+                                Cursor="Arrow"
                                 SnapsToDevicePixels="True">
                                 <ScrollViewer
                                     HorizontalScrollBarVisibility="Auto"
@@ -193,50 +257,23 @@
             </Setter.Value>
         </Setter>
 
-        <!--  ComboBoxItem 样式  -->
-        <Setter Property="ItemContainerStyle">
-            <Setter.Value>
-                <Style TargetType="ComboBoxItem">
-                    <Setter Property="Padding" Value="12,8" />
-                    <Setter Property="FontSize" Value="12" />
-                    <Setter Property="FontWeight" Value="SemiBold" />
-                    <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
-                    <Setter Property="Cursor" Value="Hand" />
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="ComboBoxItem">
-                                <Border
-                                    x:Name="ItemBorder"
-                                    Padding="{TemplateBinding Padding}"
-                                    Background="Transparent"
-                                    SnapsToDevicePixels="True"
-                                    UseLayoutRounding="True">
-                                    <ContentPresenter VerticalAlignment="Center" SnapsToDevicePixels="True" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <!--  悬停态：浅蓝底色  -->
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource MaterialComboBoxItemHoverBrush}" />
-                                    </Trigger>
-                                    <!--  选中态：中蓝底色  -->
-                                    <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource MaterialComboBoxItemSelectedBrush}" />
-                                    </Trigger>
-                                    <!--  选中 + 悬停：更深的蓝色  -->
-                                    <MultiTrigger>
-                                        <MultiTrigger.Conditions>
-                                            <Condition Property="IsSelected" Value="True" />
-                                            <Condition Property="IsMouseOver" Value="True" />
-                                        </MultiTrigger.Conditions>
-                                        <Setter TargetName="ItemBorder" Property="Background" Value="#90CAF9" />
-                                    </MultiTrigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-            </Setter.Value>
-        </Setter>
+        <!--  ComboBoxItem 样式（引用共享资源，工具栏派生样式可覆盖为 ToolbarComboBoxItemStyle）  -->
+        <Setter Property="ItemContainerStyle" Value="{StaticResource MaterialComboBoxItemStyle}" />
+    </Style>
+
+    <!--
+        ============================================================
+        工具栏 ComboBox 样式（CanToolView 顶部工具行专用）
+        基于 MaterialComboBoxStyle，仅统一字号/字色，与同排按钮文本
+        （12.5 SemiBold + #1976D2）一致；不改模板与交互。
+        ============================================================
+    -->
+    <Style x:Key="ToolbarComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource MaterialComboBoxStyle}">
+        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="Foreground" Value="#1976D2" />
+        <!--  下拉项字号与选中项统一为 12.5  -->
+        <Setter Property="ItemContainerStyle" Value="{StaticResource ToolbarComboBoxItemStyle}" />
     </Style>
 
     <!--
@@ -249,7 +286,7 @@
         <Setter Property="Height" Value="32" />
         <Setter Property="MinWidth" Value="120" />
         <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontFamily" Value="'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif" />
+        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Padding" Value="12,0" />
         <Setter Property="Foreground" Value="#1565C0" />
@@ -267,7 +304,9 @@
                         <Border
                             x:Name="Border"
                             Background="{StaticResource MaterialComboBoxSurfaceBrush}"
-                            CornerRadius="4,4,0,0"
+                            BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
+                            BorderThickness="0,0,0,2"
+                            CornerRadius="4"
                             SnapsToDevicePixels="True"
                             UseLayoutRounding="True">
                             <Grid>
@@ -311,25 +350,21 @@
                                             Stretch="Fill" />
                                     </Border>
                                 </Grid>
-                                <!--  底部强调线  -->
-                                <Border
-                                    x:Name="AccentLine"
-                                    Grid.Row="1"
-                                    Height="2"
-                                    Background="{StaticResource MaterialComboBoxInactiveBrush}"
-                                    SnapsToDevicePixels="True" />
+                                <!--  底部强调线：Border 自身 BorderThickness 底部 2px（同上）  -->
                             </Grid>
                         </Border>
 
                         <!--  下拉弹出层（AllowsTransparency=False 启用硬件加速）  -->
                         <Popup
-                            x:Name="PART_Popup"
-                            AllowsTransparency="False"
-                            Focusable="False"
-                            IsOpen="{TemplateBinding IsDropDownOpen}"
-                            Placement="Bottom"
-                            PopupAnimation="None"
-                            StaysOpen="False">
+                                x:Name="PART_Popup"
+                                AllowsTransparency="False"
+                                Cursor="Arrow"
+                                Focusable="False"
+                                IsOpen="{TemplateBinding IsDropDownOpen}"
+                                Placement="Bottom"
+                                PopupAnimation="None"
+                                StaysOpen="False">
+                            <!--  下拉根显式箭头：切断 Cursor 继承（原理同 MaterialComboBoxStyle 注释）  -->
                             <Border
                                 x:Name="DropDownBorder"
                                 MinWidth="{Binding ActualWidth, ElementName=Border}"
@@ -338,6 +373,7 @@
                                 BorderBrush="#BBDEFB"
                                 BorderThickness="1,0,1,1"
                                 CornerRadius="0"
+                                Cursor="Arrow"
                                 SnapsToDevicePixels="True">
                                 <ScrollViewer
                                     HorizontalScrollBarVisibility="Auto"
@@ -351,12 +387,11 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxHoverBrush}" />
-                            <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
                         </Trigger>
                         <Trigger Property="IsDropDownOpen" Value="True">
                             <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxFocusedBrush}" />
-                            <Setter TargetName="AccentLine" Property="Height" Value="2" />
-                            <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -432,7 +467,9 @@
                                     <Border
                                         x:Name="Border"
                                         Background="{StaticResource MaterialComboBoxSurfaceBrush}"
-                                        CornerRadius="4,4,0,0"
+                                        BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
+                                        BorderThickness="0,0,0,2"
+                                        CornerRadius="4"
                                         SnapsToDevicePixels="True"
                                         UseLayoutRounding="True">
                                         <Grid>
@@ -468,24 +505,17 @@
                                                         Stretch="Fill" />
                                                 </Border>
                                             </Grid>
-                                            <!--  底部强调线  -->
-                                            <Border
-                                                x:Name="AccentLine"
-                                                Grid.Row="1"
-                                                Height="2"
-                                                Background="{StaticResource MaterialComboBoxInactiveBrush}"
-                                                SnapsToDevicePixels="True" />
+                                            <!--  底部强调线：Border 自身 BorderThickness 底部 2px（同上）  -->
                                         </Grid>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
                                             <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxHoverBrush}" />
-                                            <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
                                         </Trigger>
                                         <Trigger Property="IsChecked" Value="True">
                                             <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxFocusedBrush}" />
-                                            <Setter TargetName="AccentLine" Property="Height" Value="2" />
-                                            <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -508,11 +538,13 @@
                         <Popup
                             x:Name="PART_Popup"
                             AllowsTransparency="False"
+                            Cursor="Arrow"
                             Focusable="False"
                             IsOpen="{TemplateBinding IsDropDownOpen}"
                             Placement="Bottom"
                             PopupAnimation="None"
                             StaysOpen="False">
+                            <!--  下拉根显式箭头：切断 Cursor 继承（原理同 MaterialComboBoxStyle 注释）  -->
                             <Border
                                 x:Name="DropDownBorder"
                                 Width="{Binding ActualWidth, ElementName=MainToggleButton}"
@@ -521,6 +553,7 @@
                                 BorderBrush="#BBDEFB"
                                 BorderThickness="1,0,1,1"
                                 CornerRadius="0"
+                                Cursor="Arrow"
                                 SnapsToDevicePixels="True">
                                 <Grid>
                                     <Grid.RowDefinitions>

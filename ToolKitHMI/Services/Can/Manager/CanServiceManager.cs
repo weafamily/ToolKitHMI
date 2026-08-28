@@ -374,6 +374,29 @@ namespace ToolKitHMI.Services.Can.Manager
             return GetCurrentService(out _).GetAvailableChannels();
         }
 
+        /// <summary>
+        /// 热插拔重扫描：强制当前硬件驱动重新枚举设备通道。
+        /// 多态分派——驱动实现 <see cref="Abstractions.ICanDeviceScanner"/> 则调用其重扫描
+        /// （Kvaser 重初始化 CANlib、TOSUN 重读 server 映射）；不支持的驱动降级为普通枚举。
+        /// 类型判定封装在 Manager 内，调用方（ViewModel）无硬件类型分支。
+        /// </summary>
+        public IReadOnlyList<CanChannelInfo> RefreshAvailableChannels()
+        {
+            ThrowIfDisposed();
+            var svc = GetCurrentService(out _);
+            try
+            {
+                return svc is Abstractions.ICanDeviceScanner scanner
+                    ? scanner.RescanChannels()
+                    : svc.GetAvailableChannels();
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[CAN] 热插拔通道重扫描失败：{ex.Message}");
+                return Array.Empty<CanChannelInfo>();
+            }
+        }
+
         /// <summary>获取当前已连接的有效通道</summary>
         public int GetConnectedChannel()
         {

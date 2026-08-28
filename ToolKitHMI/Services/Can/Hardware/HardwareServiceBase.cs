@@ -174,6 +174,26 @@ namespace ToolKitHMI.Services.Can.Hardware
         }
 
         /// <summary>
+        /// 标记指定通道已失效（设备拔出 / 驱动级致命错误）。
+        /// 状态变更封装在基类内部：从连接表移除该通道并经 MessageSubject 广播
+        /// <see cref="ChannelConnectionState.Faulted"/> 状态（含失效原因）。
+        /// 上层（VM 的 OnChannelStatusChanged Faulted 分支）接收后执行主动断开清理。
+        /// 幂等：通道不在连接表时不广播（避免断开流程产生冗余 Faulted 通知）。
+        /// </summary>
+        /// <param name="channel">失效通道编号</param>
+        /// <param name="reason">失效原因（进入状态通知的 ErrorMessage）</param>
+        protected void MarkChannelFaulted(int channel, string reason)
+        {
+            // 仅当通道仍在连接表中才广播——正常断开（DisconnectAsync）已移除通道，
+            // 重复 Faulted 会让上层重复执行断开清理
+            if (!_connectedChannels.TryRemove(channel, out _))
+                return;
+
+            MessageSubject.NotifyChannelStatus(this,
+                new ChannelStatusInfo(channel, ChannelConnectionState.Faulted, reason));
+        }
+
+        /// <summary>
         /// 枚举可用通道信息列表。虚方法 —— 子类可重写以调用硬件 API 扫描实际设备。
         /// </summary>
         public virtual IReadOnlyList<CanChannelInfo> GetAvailableChannels()

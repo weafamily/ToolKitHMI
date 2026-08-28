@@ -74,6 +74,14 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// <summary>枚举当前硬件驱动可用的通道信息</summary>
         IReadOnlyList<CanChannelInfo> GetAvailableChannels();
 
+        /// <summary>
+        /// 热插拔重扫描：强制当前硬件驱动重新初始化/重枚举设备通道。
+        /// 用于设备热插拔（USB 插入/拔出）后刷新通道列表。驱动支持重扫描时
+        /// （Kvaser 重初始化 CANlib、TOSUN 重读 server 映射）执行实时重枚举，
+        /// 不支持时降级为普通枚举。<b>本方法保证不抛异常</b>，失败返回空列表。
+        /// </summary>
+        IReadOnlyList<CanChannelInfo> RefreshAvailableChannels();
+
         /// <summary>获取当前已连接的有效通道编号</summary>
         int GetConnectedChannel();
 
