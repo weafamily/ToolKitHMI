@@ -23,17 +23,17 @@ namespace ToolKitHMI.Tests.Services
             => UdsLogDetailComposer.CreateDefault(new UdsErrorPresenterRegistry());
 
         // ═══════════════════════════════════════════════════════════
-        //  固定三件套
+        //  固定两件套
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public void Build_AnyEntry_ReturnsDirectionServiceStatusInOrder()
+        public void Build_AnyEntry_ReturnsServiceStatusInOrder()
         {
             var composer = CreateComposer();
 
             var items = composer.Build(new UdsLogEntry());
 
-            items.Select(i => i.Label).Should().Equal("方向", "服务", "状态");
+            items.Select(i => i.Label).Should().Equal("服务", "状态");
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -143,6 +143,7 @@ namespace ToolKitHMI.Tests.Services
 
             frames.Value.Should().Contain("SF");
             frames.Value.Should().Contain("0x7E4");
+            frames.Value.Should().Contain("[08]");
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -311,10 +312,10 @@ namespace ToolKitHMI.Tests.Services
 
             var labels = composer.Build(entry).Select(i => i.Label).ToList();
 
-            // ASCII 仅针对 0x22 服务；StatusMask/DTC 仅针对 0x19——单条目不可能同时出现全部 9 项，
+            // ASCII 仅针对 0x22 服务；StatusMask/DTC 仅针对 0x19——单条目不可能同时出现全部 8 项，
             // 此处断言 0x22 条目的规范顺序（含 ASCII）。
             labels.Should().Equal(
-                "方向", "服务", "状态", "错误", "ISO-TP Frames", "Payload", "ASCII");
+                "服务", "状态", "错误", "ISO-TP Frames", "Payload", "ASCII");
         }
 
         [Fact]
@@ -346,7 +347,7 @@ namespace ToolKitHMI.Tests.Services
 
             // 0x19 条目：含 StatusMask 与 DTC，因非 0x22 服务不出现 ASCII
             labels.Should().Equal(
-                "方向", "服务", "状态", "错误", "StatusMask", "ISO-TP Frames", "Payload", "DTC");
+                "服务", "状态", "错误", "StatusMask", "ISO-TP Frames", "Payload", "DTC");
         }
     }
 }

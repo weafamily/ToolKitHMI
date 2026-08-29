@@ -821,8 +821,12 @@ namespace ToolKitHMI.ViewModels
         /// 事件来自窗口过程（UI 线程）；重扫描硬件 IO 放到后台线程，连发事件经
         /// <see cref="_channelsRescanning"/> 去重（在途期间跳过）。
         /// </summary>
-        private void OnHardwareDeviceChanged(object? sender, EventArgs e)
+        private void OnHardwareDeviceChanged(object? sender, DeviceChangeEventArgs e)
         {
+            // 任意设备变更（插入/拔出/树变化）统一触发重扫描。
+            // 物理在位裁剪由 TosunCanService.GetCurrentChannelMappings 基于 TSMaster 在线设备名校验完成；
+            // 连接态的拔出断开由 TosunCanService 的 TSMaster 原生 USB 拔出事件（register_usb_removal_event，
+            // 方案 C）精确驱动，不依赖 WM_DEVICECHANGE 的具体移除事件（WPF 上 DBT_DEVICEREMOVECOMPLETE 不可靠）。
             _ = RescanChannelsOnDeviceChangeAsync();
         }
 
@@ -836,10 +840,37 @@ namespace ToolKitHMI.ViewModels
 
             try
             {
+                // 连接态（bus on）保护：已连接时收到 USB 变化<b>不重扫通道列表</b>。
+                // 原因：连接态下 tsapp_enumerate_hw_devices / tsapp_get_mapping 视图滞后且抖动
+                // （17:38 实测拔 USB 后三次重扫均"共 1 条"；拔<b>其它无关</b> USB 也会触发重扫
+                // 覆盖 _cachedChannels + IsHardwareDeviceOnline 过滤，瞬态误判导致通道列表
+                // 数量/内容/选中项异常变化）。重扫这条路径在连接态不可信，必须跳过。
+                // 连接态热插拔改由<b>精确信号</b>驱动，二者各司其职：
+                //   - 本设备拔出：TosunCanService 的 TSMaster 原生 USB 拔出事件（方案 C，
+                //     register_usb_removal_event，Serial 精确比对）→ MarkChannelFaulted →
+                //     OnChannelStatusChanged 的 Faulted 分支断开 + 此处 force 重扫刷新列表。
+                //   - 无关 USB：连接与通道列表均应保持不变，不刷新。
+                // 通道列表刷新推迟到断开后（force 重扫）或 bus off 态，此时 TSMaster 视图已稳定。
+                int connectedBefore = _canManager.GetConnectedChannel();
+                if (!force && connectedBefore >= 0)
+                {
+                    LogInfo($"[CAN] 已连接态（Ch{connectedBefore}）收到设备变更，跳过通道重扫描" +
+                            "（本设备拔出由 TSMaster 原生 USB 事件处理，无关 USB 不影响连接与通道列表）");
+                    return;
+                }
+
                 LogInfo("[CAN] 检测到硬件设备变更，重新扫描通道");
+                // 延迟再重扫：TSMaster 在收到 WM_DEVICECHANGE 后会于自身消息循环内刷新硬件视图，
+                // 立即重枚举往往拿到旧列表（"滞后"根因）。等待其处理完成，使 tsapp_enumerate_hw_devices
+                // 返回当前真实在线设备，设备名驱动的在位校验才能准确剔除已移除通道。
+                // 仅设备变更路径延迟；force 收尾重扫（断开后）TSMaster 视图已稳定，无需等待。
+                if (!force)
+                    await Task.Delay(500);
+
                 // RefreshAvailableChannels 内部强制驱动重初始化/重枚举（Kvaser 重建 CANlib
                 // 通道表、TOSUN 重读 server 映射），区别于 GetAvailableChannels 的缓存读取
                 var channels = await Task.Run(() => _canManager.RefreshAvailableChannels());
+
                 ApplyScannedChannels(channels);
             }
             catch (Exception ex)
@@ -869,8 +900,13 @@ namespace ToolKitHMI.ViewModels
                 foreach (var chVal in CanChannels.Select(c => c.ChannelValue).Distinct().OrderBy(v => v))
                     SendChannelOptions.Add(chVal);
 
-                if (SelectedCanChannel == null && CanChannels.Count > 0)
-                    SelectedCanChannel = CanChannels[0];
+                // 若当前选中通道已不在新列表（被拔出裁剪），复位选择，避免 UI 绑定陈旧数据
+                if (SelectedCanChannel == null
+                    || !CanChannels.Any(c => c.ChannelValue == SelectedCanChannel.ChannelValue
+                        && string.Equals(c.HardwareDeviceName, SelectedCanChannel.HardwareDeviceName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    SelectedCanChannel = CanChannels.Count > 0 ? CanChannels[0] : null;
+                }
 
                 if ((!SendChannel.HasValue || !SendChannelOptions.Contains(SendChannel.Value)) && SendChannelOptions.Count > 0)
                     SendChannel = SendChannelOptions[0];

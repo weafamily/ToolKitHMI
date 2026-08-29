@@ -35,7 +35,7 @@ namespace ToolKitHMI.Services.Uds.Presentation
 
         /// <summary>
         /// 按当前输出顺序注册 9 个默认策略：
-        /// Direction → Service → Status → Error → StatusMask → IsoTpFrames → Payload → Dtc → Ascii。
+        /// Service → Status → Error → StatusMask → IsoTpFrames → Payload → Dtc → Ascii。
         /// </summary>
         public static UdsLogDetailComposer CreateDefault(UdsErrorPresenterRegistry registry)
         {
@@ -43,7 +43,6 @@ namespace ToolKitHMI.Services.Uds.Presentation
 
             return new UdsLogDetailComposer(new IUdsLogDetailBuilder[]
             {
-                new DirectionDetailBuilder(),
                 new ServiceDetailBuilder(),
                 new StatusDetailBuilder(),
                 new ErrorDetailBuilder(registry),

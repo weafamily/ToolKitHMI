@@ -41,6 +41,7 @@ namespace ToolKitHMI.Services.Can.Hardware
         private const int CanFdReceiveBufferSize = 256;
         /// <summary>FIFO 接收最大连续错误数（仅 FIFO 模式，当前未启用）</summary>
         private const int MaxReceiveErrors = 10;
+
         #endregion
 
         private static int _libRefCount;
@@ -100,6 +101,19 @@ namespace ToolKitHMI.Services.Can.Hardware
         /// <summary>是否已加载真实通道映射（用户已点击刷新映射或打开 TSMaster GUI）。
         /// 用于连接前校验：若未加载映射，提示用户先刷新。</summary>
         public bool IsMappingLoaded => _realMappingLoaded;
+
+        // ---- USB 拔出事件（方案 C：TSMaster 原生设备事件，连接态热插拔精确检测）----
+        /// <summary>
+        /// TSMaster 原生 USB 拔出回调（register_usb_removal_event）。必须存字段防 GC 回收；
+        /// 由 TSMaster 原生线程调用，与 <c>_rxCallback</c> 同一套 EnterNative/ExitNative 租约保护。
+        /// </summary>
+        private TOnUSBPlugEvent? _usbRemovalCallback;
+        /// <summary>USB 拔出事件是否已注册（进程级注册，仅一次）。</summary>
+        private volatile bool _usbRemovalEventRegistered;
+        /// <summary>连接时快照的设备序列号（来自 server 映射缓存 CanChannelInfo.Serial，拔出事件比对依据）。</summary>
+        private volatile string? _connectedDeviceSerial;
+        /// <summary>连接时快照的设备名（拔出故障消息与日志用）。</summary>
+        private volatile string? _connectedDeviceName;
 
         private bool IsTsMasterProcessRunning
         {
@@ -240,6 +254,16 @@ namespace ToolKitHMI.Services.Can.Hardware
                 try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); } catch { }
                 _rxCallback = null;
                 _callbackRegistered = false;
+            }
+
+            // 4b) 注销 USB 拔出回调（如果已注册）——库即将卸载重载，原生回调指针必须先失效
+            if (_usbRemovalEventRegistered)
+            {
+                try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); } catch { }
+                _usbRemovalCallback = null;
+                _usbRemovalEventRegistered = false;
+                _connectedDeviceSerial = null;
+                _connectedDeviceName = null;
             }
             
             // 5) 尝试断开硬件（可能失败，但必须尝试）
@@ -797,10 +821,32 @@ namespace ToolKitHMI.Services.Can.Hardware
                         HardwareDeviceName = devName,
                         HardwareDeviceType = (int)mapping.FHWDeviceType,
                         AppChannelType = (int)mapping.FAppChannelType,
+                        Serial = serial,
                     });
                 }
 
                 _log?.Info($"[TOSUN] 通道映射查询: 使用空应用名（全局映射），找到 {result.Count} 条");
+
+                // 物理在位门控（方案 A：TSMaster 设备名驱动，不依赖 OS USB VID）：
+                // TSCAN server 的映射/硬件枚举会滞后于物理插拔，不能单独作为"通道是否有效"的权威。
+                // 这里用 TSMaster 自身"当前在线设备名集合"（tsapp_enumerate_hw_devices 的 FDeviceName）
+                // 与每条映射的 FHWDeviceName 求交，剔除已物理移除的通道。
+                // 设备名来自 TSMaster 域（如 "TC1013"），与 OS USB VID / 设备型号无关，换设备/换厂商天然兼容。
+                // 枚举失败或返回空集合时保守保留（避免 TSMaster 瞬态未就绪误清空）。
+                try
+                {
+                    int before = result.Count;
+                    if (before > 0)
+                    {
+                        result = result.FindAll(r => IsHardwareDeviceOnline(r.HardwareDeviceName));
+                        if (result.Count != before)
+                            _log?.Info($"[TOSUN] 物理在位校验(设备名驱动): 剔除 {before - result.Count} 条 TSMaster 当前不在线的通道");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log?.Warn($"[TOSUN] 物理在位校验失败，保守保留映射: {ex.Message}");
+                }
 
                 // 按 ChannelValue 排序，让 UI 显示稳定
                 result.Sort((a, b) => a.ChannelValue.CompareTo(b.ChannelValue));
@@ -960,18 +1006,26 @@ namespace ToolKitHMI.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 枚举当前在线物理硬件设备，判定指定设备名是否仍连接（热插拔拔出检测）。
-        /// 用 <c>tsapp_enumerate_hw_devices</c> + <c>tsapp_get_hw_info_by_index</c> 遍历，
-        /// 设备名按 OrdinalIgnoreCase 匹配（TSMaster 返回的设备名大小写不稳定）。
-        /// 枚举 API 失败时返回 true（保守判定，避免 server 瞬态故障误报拔出）。
+        /// 判定指定 TOSUN 设备当前是否物理在线（热插拔拔出检测，方案 A：TSMaster 设备名驱动）。
+        /// <para>
+        /// 用 <c>tsapp_enumerate_hw_devices</c> + <c>tsapp_get_hw_info_by_index</c> 遍历 TSMaster 当前在线的硬件，
+        /// 按 <paramref name="deviceName"/> 与 <c>FDeviceName</c> 做 <see cref="StringComparison.OrdinalIgnoreCase"/> 匹配。
+        /// 设备名来自 TSMaster 自身域（如 "TC1013"），与 OS USB VID / 设备型号无关，换设备/换厂商天然兼容。
+        /// </para>
+        /// 枚举失败、返回空集合、或无法确认时返回 <c>true</c>（保守判定，避免瞬态故障误报拔出）。
         /// </summary>
         private bool IsHardwareDeviceOnline(string deviceName)
         {
+            if (string.IsNullOrEmpty(deviceName))
+                return true; // 无设备名无法校验：保守保留
+
             try
             {
                 int hwCount = 0;
                 if (RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount)) != 0)
-                    return true; // 枚举失败：不据此判定拔出
+                    return true; // 枚举 API 失败：保守保留
+                if (hwCount == 0)
+                    return true; // TSMaster 未枚举到任何设备（可能瞬态未就绪）：保守保留，避免误清空
 
                 for (int i = 0; i < hwCount; i++)
                 {
@@ -983,7 +1037,7 @@ namespace ToolKitHMI.Services.Can.Hardware
                         && onlineName.Equals(deviceName, StringComparison.OrdinalIgnoreCase))
                         return true;
                 }
-                return false;
+                return false; // TSMaster 在线设备集中不含该设备名 → 已物理移除
             }
             catch (Exception ex)
             {
@@ -1003,6 +1057,106 @@ namespace ToolKitHMI.Services.Can.Hardware
             while (end < len && buffer[end] != 0) end++;
             try { return System.Text.Encoding.ASCII.GetString(buffer, 0, end).Trim(); }
             catch { return string.Empty; }
+        }
+
+        /// <summary>
+        /// 注册 TSMaster 原生 USB 拔出事件（方案 C：register_usb_removal_event）。
+        /// <para>
+        /// 回调来自 TSCAN server 内部 USB 监视（TSMaster 原生线程），携带被拔设备的 VidPid 与 Serial，
+        /// 与连接时快照的设备序列号（<c>_connectedDeviceSerial</c>）精确比对——仅当<b>当前连接的
+        /// TOSUN 设备</b>被物理拔出才经 <see cref="HardwareServiceBase.MarkChannelFaulted"/> 上报
+        /// Faulted，由 VM 的 OnChannelStatusChanged Faulted 分支执行断开清理 + force 重扫。
+        /// 相比 WM_DEVICECHANGE（全系统广播、无设备标识，任何无关 USB 插拔都触发）实现精确热插拔检测。
+        /// </para>
+        /// 序列号任一侧缺失无法精确比对时保守视为本设备拔出（TSMaster 事件域远窄于系统级广播）。
+        /// <para>
+        /// 线程安全：依赖 <c>HardwareServiceBase._connectLock</c> 串行化连接/断开操作
+        /// （与 <c>_callbackRegistered</c> 同一约定），不会并发进入此方法。
+        /// </para>
+        /// </summary>
+        private void RegisterUsbRemovalEvent()
+        {
+            if (_usbRemovalEventRegistered) return;
+
+            _usbRemovalCallback = (string vidPid, string serial) =>
+            {
+                // P0-5：回调入口进入原生租约——Dispose 卸载库前会等待在途回调退出，
+                // 服务关闭后新回调被拒绝（忽略）
+                try { EnterNative(); }
+                catch (ObjectDisposedException) { return; }
+
+                try
+                {
+                    int connectedCh = GetConnectedChannel();
+                    if (connectedCh < 0) return; // 无连接：无需处理（通道插入/刷新由 WM_DEVICECHANGE 重扫负责）
+
+                    string? connSerial = _connectedDeviceSerial;
+                    bool matched = string.IsNullOrEmpty(connSerial) || string.IsNullOrEmpty(serial)
+                        || connSerial.Equals(serial, StringComparison.OrdinalIgnoreCase);
+
+                    _log?.Warn($"[TOSUN] USB 拔出事件: vidPid={vidPid}, serial={serial}, " +
+                               $"连接设备={_connectedDeviceName}(S/N={connSerial ?? "未知"}), 匹配={matched}");
+
+                    if (matched)
+                    {
+                        MarkChannelFaulted(connectedCh,
+                            $"物理设备 {_connectedDeviceName} 已拔出（TSMaster USB 拔出事件: S/N={serial}）");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // 与 _rxCallback 同一铁律：回调内任何异常必须吞掉，防止 TSMaster 停止调用此回调
+                    _log?.Error(ex, "[TOSUN] USB 拔出回调异常 — 已吞掉防止回调链中断");
+                }
+                finally
+                {
+                    ExitNative(); // 与入口 EnterNative 成对
+                }
+            };
+
+            try
+            {
+                int ret = RunNative(() => OfficialTsMasterApi.register_usb_removal_event(_usbRemovalCallback));
+                if (ret != 0)
+                {
+                    _log?.Warn($"[TOSUN] USB 拔出事件注册失败 ret={ret}（回退：由热插拔重扫描活跃性校验兜底）");
+                    _usbRemovalCallback = null;
+                    return;
+                }
+                _usbRemovalEventRegistered = true;
+                _log?.Info("[TOSUN] TSMaster USB 拔出事件已注册（连接态热插拔精确检测，方案 C）");
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[TOSUN] USB 拔出事件注册异常（回退：由热插拔重扫描活跃性校验兜底）: {ex.Message}");
+                _usbRemovalCallback = null;
+            }
+        }
+
+        /// <summary>
+        /// 注销 TSMaster 原生 USB 拔出事件并清空连接设备快照。
+        /// 最后一个通道断开时调用（无连接时无需监听）；致命异常恢复 / Dispose 时强制调用。
+        /// </summary>
+        private void UnregisterUsbRemovalEvent()
+        {
+            _connectedDeviceSerial = null;
+            _connectedDeviceName = null;
+
+            if (!_usbRemovalEventRegistered) return;
+            try
+            {
+                if (_usbRemovalCallback != null)
+                    RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback));
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[TOSUN] USB 拔出事件注销失败（忽略）: {ex.Message}");
+            }
+            finally
+            {
+                _usbRemovalEventRegistered = false;
+                _usbRemovalCallback = null;
+            }
         }
 
         /// <summary>
@@ -1195,6 +1349,16 @@ namespace ToolKitHMI.Services.Can.Hardware
                     _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000}k" +
                                (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000}k BRS={config.EnableBitRateSwitch}" : "") +
                                $" device={deviceName}({deviceSubType})");
+
+                    // 连接成功：快照设备标识 + 注册 TSMaster 原生 USB 拔出事件（方案 C 热插拔精确检测）。
+                    // Serial 唯一来源 = server 映射缓存（GetCurrentChannelMappings 经 TLIBHWInfo.FSerialString 填充），
+                    // 与拔出事件回调的 ASerial 参数精确比对，确保只对本设备被拔出做出反应。
+                    _connectedDeviceSerial = string.IsNullOrWhiteSpace(targetMapping.Serial)
+                        ? null
+                        : targetMapping.Serial.Trim();
+                    _connectedDeviceName = deviceName;
+                    RegisterUsbRemovalEvent();
+
                     return true;
                 }
                 catch (AccessViolationException ex)
@@ -1277,6 +1441,11 @@ namespace ToolKitHMI.Services.Can.Hardware
                             _isGloballyConnected = false;
                         }
                     }
+
+                    // 最后一个通道已断开：连接设备快照失效，注销 USB 拔出事件（无连接时无需监听）
+                    if (needDisconnect)
+                        UnregisterUsbRemovalEvent();
+
                     _log?.Info($"[TOSUN] CH{channel} 已断开");
                 }
                 catch (AccessViolationException ex)
@@ -1838,6 +2007,13 @@ namespace ToolKitHMI.Services.Can.Hardware
 
             // 注销回调后允许 GC 回收（状态字段已在锁内清理）
             try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); } catch { }
+
+            // 注销 USB 拔出事件（方案 C）：库即将卸载，原生回调指针必须先失效再允许 GC 回收
+            try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); } catch { }
+            _usbRemovalCallback = null;
+            _usbRemovalEventRegistered = false;
+            _connectedDeviceSerial = null;
+            _connectedDeviceName = null;
 
             FiniLibrary();
         }

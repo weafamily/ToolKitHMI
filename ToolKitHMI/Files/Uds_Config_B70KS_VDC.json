@@ -23,28 +23,28 @@
           "DidDescription": "ECUSoftwareVersionNumber"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF191",
           "DidDescription": "ECUHardwareVersionNumber"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF190",
           "DidDescription": "VIN"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF1A1",
           "DidDescription": "VehicleConfiguration"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF183",
@@ -58,7 +58,7 @@
           "DidDescription": "ApplicationSoftwareFingerPrint"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF18A",
@@ -72,7 +72,7 @@
           "DidDescription": "VehicleFunctionID"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF187",
@@ -86,35 +86,35 @@
           "DidDescription": "CalibrationSoftwareVersionNumber"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF18C",
           "DidDescription": "ECUSerialNumberDataIdentifier"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF1A2",
           "DidDescription": "VehicleNodeConfiguration"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0x0401",
           "DidDescription": "GWAntiModeSts"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0x20F4",
           "DidDescription": "ReadHardwareInputPortStatus"
         }
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xB001",
@@ -126,6 +126,622 @@
         "DataIdentifier": {
           "DataIdentifier": "0xB002",
           "DidDescription": "YTM32 AppVersion"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F01",
+          "DidDescription": "VehicleHVProgrammingMode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F02",
+          "DidDescription": "VehicleNearHVProgrammingModeRequest"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F03",
+          "DidDescription": "VehicleLVProgrammingMode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F04",
+          "DidDescription": "learn status"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F05",
+          "DidDescription": "learn mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F06",
+          "DidDescription": "ECU information"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F07",
+          "DidDescription": "Request Random Number"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F08",
+          "DidDescription": "write SC"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F09",
+          "DidDescription": "replacement status"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F10",
+          "DidDescription": "CMAC confirmation"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F11",
+          "DidDescription": "VehicleSpeed"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F12",
+          "DidDescription": "Engine Coolant Temperature"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F13",
+          "DidDescription": "Engine Actual Speed"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F14",
+          "DidDescription": "Atomsphere Pressure"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F15",
+          "DidDescription": "Battery voltage"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F16",
+          "DidDescription": "Environment Temperature"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F17",
+          "DidDescription": "Acceleration Pedal Position"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F18",
+          "DidDescription": "High Voltage Battery SOC"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F19",
+          "DidDescription": "High Voltage Battery Actual SOC"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F20",
+          "DidDescription": "Powerup Reason"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F21",
+          "DidDescription": "Date"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F22",
+          "DidDescription": "Vehicle Odometer"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F23",
+          "DidDescription": "Vehicle HV State"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F24",
+          "DidDescription": "Vehicle Hybrid Control State"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F25",
+          "DidDescription": "Engine Start Reason"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F26",
+          "DidDescription": "Engine Stop Reason"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F27",
+          "DidDescription": "APU Power Request for Idle Charge"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F28",
+          "DidDescription": "APU Power Request for Serious Drive"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F29",
+          "DidDescription": "Engine Available Max Torque"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F30",
+          "DidDescription": "Driver Request Torque"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F31",
+          "DidDescription": "Drive Mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F32",
+          "DidDescription": "Special Conditon"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F33",
+          "DidDescription": "Brake Switch State"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F34",
+          "DidDescription": "DCDC output voltage"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F35",
+          "DidDescription": "Vehicle Slope"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F36",
+          "DidDescription": "Brake Pedal Position"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F37",
+          "DidDescription": "Steering Wheel Angle"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F38",
+          "DidDescription": "Regeneration Level"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F39",
+          "DidDescription": "MCUF DC Voltage"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F40",
+          "DidDescription": "MCUR DC Voltage"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F41",
+          "DidDescription": "EAS DC Voltage"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F42",
+          "DidDescription": "Crash Input Duty Cycle"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F43",
+          "DidDescription": "Crash Reason"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F44",
+          "DidDescription": "Ready State"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F45",
+          "DidDescription": "Actual Gear position"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F46",
+          "DidDescription": "Low Voltage Battery SOC"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F47",
+          "DidDescription": "Wheel speed of the front right wheel"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F48",
+          "DidDescription": "Wheel speed of the front left wheel"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F49",
+          "DidDescription": "Wheel speed of the rear right wheel"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F50",
+          "DidDescription": "Wheel speed of the rear left wheel"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F51",
+          "DidDescription": "High Voltage Battery Positive Resistance to GND"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F52",
+          "DidDescription": "High Voltage Battery Negative Resistance to GND"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F53",
+          "DidDescription": "Range of EV Mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F54",
+          "DidDescription": "Range of Fuel Mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F55",
+          "DidDescription": "Range of All Energy"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F56",
+          "DidDescription": "Refuel Not Allow Reason"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F57",
+          "DidDescription": "Engine Running State"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F58",
+          "DidDescription": "GCU Running Mode Request"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F59",
+          "DidDescription": "GCU Running Mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F60",
+          "DidDescription": "MCUF Running Mode Request"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F61",
+          "DidDescription": "MCUF Running Mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F62",
+          "DidDescription": "MCUR Running Mode Request"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F63",
+          "DidDescription": "MCUR Running Mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F64",
+          "DidDescription": "Smart Charge Complete Reason1"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F65",
+          "DidDescription": "Smart Charge Complete Reason2"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F66",
+          "DidDescription": "Smart Charge Time"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F67",
+          "DidDescription": "DCDC Running Mode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F68",
+          "DidDescription": "Doors State"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F69",
+          "DidDescription": "Hood And Little Door State"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x20F7",
+          "DidDescription": "Read Key Number"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x20F5",
+          "DidDescription": "TPMS Sensor ID"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x20B0",
+          "DidDescription": "ETH port link status"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x20B1",
+          "DidDescription": "Minimum SQI of the Ethernet port"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x20B2",
+          "DidDescription": "Current port SQI"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x20B3",
+          "DidDescription": "Number of frames dropped by switch"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0C13",
+          "DidDescription": "Channel Mirror to ICC ETH"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE2",
+          "DidDescription": "Read installation status"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE3",
+          "DidDescription": "Read Read current partition"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0301",
+          "DidDescription": "UserCode"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0302",
+          "DidDescription": "CertificateState"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0303",
+          "DidDescription": "AntitheftKeyState"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2001",
+          "DidDescription": "Air Spring dual valve control"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2002",
+          "DidDescription": "Air Spring Dual Valve Feedback information"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2003",
+          "DidDescription": "Height information"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2004",
+          "DidDescription": "Damper Set Current"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2005",
+          "DidDescription": "Damper feedback Current"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2006",
+          "DidDescription": "Height Sensor_Angle"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2007",
+          "DidDescription": "Leveling Task Halt"
         }
       }
     ],
@@ -146,7 +762,7 @@
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF1A2",
@@ -154,7 +770,7 @@
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0x0FD1",
@@ -162,7 +778,7 @@
         },
         "DefaultValue": "00"
       },
-	  {
+      {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF18C",
@@ -195,6 +811,518 @@
           "DidDescription": "Right front fog lamp drive"
         },
         "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2010",
+          "DidDescription": "Left Front Position Lamp Enable / Left Mirror AD Blue Light"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2011",
+          "DidDescription": "Left Front Position Lamp High Drive(A2)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2012",
+          "DidDescription": "Left Front Position Lamp Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2013",
+          "DidDescription": "Right Front Position Lamp Enable / Right Mirror AD Blue Light"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2014",
+          "DidDescription": "Right Front Position Lamp High Drive(A2)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2015",
+          "DidDescription": "Right Front Position Lamp Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2016",
+          "DidDescription": "Left Low Beam Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2017",
+          "DidDescription": "Right Low Beam Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2018",
+          "DidDescription": "Left High Beam Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2019",
+          "DidDescription": "Right High Beam Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2024",
+          "DidDescription": "Left Front Turn Signal Drive(Mirror included)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2025",
+          "DidDescription": "Right Front Turn Signal Drive(Mirror included)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2026",
+          "DidDescription": "AD Marker Lamp Drive(Reserved)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2027",
+          "DidDescription": "AD Marker Lamp Hi/Lo Enable"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2028",
+          "DidDescription": "Left Mirror Logo Lamp Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2029",
+          "DidDescription": "Right Mirror Logo Lamp Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2030",
+          "DidDescription": "Left Mirror Slow Speed Lamp Drive / Left Front AD Blue Light"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2031",
+          "DidDescription": "Right Mirror Slow Speed Lamp Drive / Right Front AD Blue Light"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2032",
+          "DidDescription": "Central Lock Status Indicator"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2033",
+          "DidDescription": "Washer Nozzle Heating"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2035",
+          "DidDescription": "Front Footwell Lamp Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2036",
+          "DidDescription": "Left Mirror BSD Indicator"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2037",
+          "DidDescription": "Right Mirror BSD Indicator"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2038",
+          "DidDescription": "Outer Mirror Heating"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2039",
+          "DidDescription": "Steering Wheel Heating"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2040",
+          "DidDescription": "Front Wiper High-Speed Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2041",
+          "DidDescription": "Wash Pump+"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2042",
+          "DidDescription": "Wash Pump-"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2043",
+          "DidDescription": "Sunshade Drive+"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2044",
+          "DidDescription": "Sunshade Drive-"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2045",
+          "DidDescription": "Left Outer Mirror Fold Motor Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2046",
+          "DidDescription": "Left Outer Mirror Unfold Motor Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2047",
+          "DidDescription": "Right Outer Mirror Fold Motor Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2048",
+          "DidDescription": "Right Outer Mirror Unfold Motor Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2049",
+          "DidDescription": "IGN Relay Control"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2050",
+          "DidDescription": "Driver Door Unlock Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2051",
+          "DidDescription": "Driver Door Lock Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2052",
+          "DidDescription": "Passenger Door Unlock Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2053",
+          "DidDescription": "Passenger Door Lock Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2054",
+          "DidDescription": "Driver Window Up Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2055",
+          "DidDescription": "Driver Window Down Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2056",
+          "DidDescription": "Passenger Window Up Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2057",
+          "DidDescription": "Passenger Window Down Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2060",
+          "DidDescription": "Left Outer Mirror Glass Left Adjustment Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2061",
+          "DidDescription": "Left Outer Mirror Glass Up Adjustment Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2062",
+          "DidDescription": "Right Outer Mirror Glass Left Adjustment Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2063",
+          "DidDescription": "Right Outer Mirror Glass Up Adjustment Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2064",
+          "DidDescription": "Right Outer Mirror Glass Down/Right Adjustment Common Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2065",
+          "DidDescription": "Front Wiper Low-Speed Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2066",
+          "DidDescription": "Left Front Dome Light Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2067",
+          "DidDescription": "Right Front Dome Light Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2068",
+          "DidDescription": "Rear Dome Light Left Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2069",
+          "DidDescription": "Rear Dome Light Right Drive"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2072",
+          "DidDescription": "Horn Control"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2073",
+          "DidDescription": "Left Rear Child Lock Switch Indicator"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2074",
+          "DidDescription": "Right Rear Child Lock Switch Indicator"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2075",
+          "DidDescription": "Backlight Driver"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2076",
+          "DidDescription": "Single-Color Ambient Light Driver (Front)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2077",
+          "DidDescription": "Single-Color Ambient Light Driver (Rear)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2078",
+          "DidDescription": "Left Outer Mirror Tilt Down/Right Common Terminal Driver"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2079",
+          "DidDescription": "Steering Column Up Adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2080",
+          "DidDescription": "Steering Column Down Adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2081",
+          "DidDescription": "Steering Column Forward Adjustment"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2082",
+          "DidDescription": "Steering Column Rearward Adjustment"
+        },
+        "DefaultValue": "00"
       }
     ],
     "0x31": [
@@ -205,13 +1333,229 @@
           "DidDescription": "Test Frame Control"
         },
         "DefaultValue": "00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0203",
+          "DidDescription": "checkProgrammingPreconditions"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0202",
+          "DidDescription": "checkProgrammingIntegrity"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xFF00",
+          "DidDescription": "eraseMemory"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xFF01",
+          "DidDescription": "checkProgrammingDependencies"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FD0",
+          "DidDescription": "EOLJumpConditionCheck"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0301",
+          "DidDescription": "Vehicle Mode Change Request"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8049",
+          "DidDescription": "windows learning"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8060",
+          "DidDescription": "Refrigerant Charging Mode"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8061",
+          "DidDescription": "Coolant Charging Mode"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x80F1",
+          "DidDescription": "Learn Key"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x80F2",
+          "DidDescription": "Erase Key"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x80F3",
+          "DidDescription": "Steering Column Learning"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x83F0",
+          "DidDescription": "Ethernet Cable Diag"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x83F2",
+          "DidDescription": "Ethernet Enable Test Mode"
+        },
+        "DefaultValue": "00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x83F3",
+          "DidDescription": "Switch mirroring control"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FE1",
+          "DidDescription": "Partition action control"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FB1",
+          "DidDescription": "ReadCertificateData"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FB2",
+          "DidDescription": "WriteCertificateData"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FB3",
+          "DidDescription": "ReadUpdateCertificateData"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FB4",
+          "DidDescription": "WriteUpdateCertificateData"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0FB5",
+          "DidDescription": "WriteAntitheftKeyData"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8071",
+          "DidDescription": "Height Sensor Calibration Airsprings"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8072",
+          "DidDescription": "Level to Target Height"
+        },
+        "DefaultValue": "00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8073",
+          "DidDescription": "Fill Air Spring By Time"
+        },
+        "DefaultValue": "00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8074",
+          "DidDescription": "Deflate Air Spring By Time"
+        },
+        "DefaultValue": "00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8075",
+          "DidDescription": "Measure the Pressure in Component(s)"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x8076",
+          "DidDescription": "Fill Reservoir from Air by Pressure"
+        },
+        "DefaultValue": "00 00"
       }
     ]
   },
   "CmdPresets": [
     "$Cmd:1003,2701,解锁安全等级Level1"
   ],
-  "Version": "1.0",
-  "LastModified": "2026-08-06 15:07:43",
-  "Description": "UDS 诊断服务默认配置"
+  "Version": "1.1",
+  "LastModified": "2026-08-29 08:47:49",
+  "Description": "UDS 诊断服务配置（B70KS VDC，基于 V2.0-20260731 诊断调查问卷全量补充 ParameterPreset）"
 }

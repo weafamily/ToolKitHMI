@@ -627,10 +627,10 @@ public class CanToolViewModelTests
     /// <summary>测试用设备监视器：手动触发 DeviceChanged 事件模拟 WM_DEVICECHANGE。</summary>
     private sealed class FakeDeviceMonitor : IHardwareDeviceMonitor
     {
-        public event EventHandler? DeviceChanged;
+        public event EventHandler<DeviceChangeEventArgs>? DeviceChanged;
         public void Attach(object handleSource) { }
         public void Detach() { }
-        public void RaiseDeviceChanged() => DeviceChanged?.Invoke(this, EventArgs.Empty);
+        public void RaiseDeviceChanged() => DeviceChanged?.Invoke(this, new DeviceChangeEventArgs(DeviceChangeKind.TreeChanged, null, null, null, null));
     }
 
     [Fact]
@@ -647,6 +647,8 @@ public class CanToolViewModelTests
                 new() { ChannelName = "CH0", ChannelValue = 0 },
                 new() { ChannelName = "CH1", ChannelValue = 1 }
             });
+        _canManagerMock.Setup(m => m.ApplyPhysicalDeviceRemoval(It.IsAny<DeviceChangeEventArgs>()))
+            .Returns(new List<CanChannelInfo>());
         _canManagerMock.Setup(m => m.GetBaudrates(false)).Returns(new List<CanBaudrateInfo>());
         _canManagerMock.Setup(m => m.GetBaudrates(true)).Returns(new List<CanBaudrateInfo>());
         _canManagerMock.Setup(m => m.SwitchHardwareAsync(It.IsAny<CanHardwareType>(), It.IsAny<CancellationToken>()))

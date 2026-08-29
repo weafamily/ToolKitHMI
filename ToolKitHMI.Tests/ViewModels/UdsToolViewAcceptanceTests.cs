@@ -639,7 +639,6 @@ public class UdsToolViewAcceptanceTests
 
         await DispatcherHelper.InvokeAsync(() => vm.SelectedLogEntry = entry);
 
-        vm.LogDetailItems.Should().Contain(i => i.Label == "方向");
         vm.LogDetailItems.Should().Contain(i => i.Label == "服务");
         vm.LogDetailItems.Should().Contain(i => i.Label == "状态");
         vm.LogDetailItems.Should().Contain(i => i.Label == "ISO-TP Frames");

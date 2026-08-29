@@ -52,5 +52,12 @@ namespace ToolKitHMI.Models
         /// 从 tsapp_get_mapping 的 FAppChannelType 字段读取。
         /// </summary>
         public int AppChannelType { get; set; }
+
+        /// <summary>
+        /// 硬件设备序列号（从 TSCAN server 映射反查得到，如 "6603670B83DC"）。
+        /// 用于热插拔时与 OS 层 USB 移除事件携带的序列号比对，精准识别"被拔出的具体设备"，
+        /// 从而裁剪对应通道并复位选择，避免依赖 server 持久化静态映射导致 UI 显示陈旧数据。
+        /// </summary>
+        public string Serial { get; set; } = "";
     }
 }

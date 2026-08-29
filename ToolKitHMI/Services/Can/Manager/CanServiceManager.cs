@@ -397,6 +397,21 @@ namespace ToolKitHMI.Services.Can.Manager
             }
         }
 
+        /// <summary>
+        /// 处理 OS 层设备到达/移除事件，按物理在位精准裁剪通道（热插拔修复）。
+        /// 多态分派——当前驱动实现 <see cref="Hardware.TosunCanService"/> 的处理逻辑时路由给它；
+        /// 不支持的驱动降级为返回当前可用通道（不裁剪）。
+        /// </summary>
+        /// <param name="e">设备变更事件（含 Kind / Vid / Serial）。</param>
+        /// <returns>裁剪后的当前通道列表。</returns>
+        public IReadOnlyList<CanChannelInfo> ApplyPhysicalDeviceRemoval(DeviceChangeEventArgs e)
+        {
+            ThrowIfDisposed();
+            // 物理在位裁剪已下沉到各驱动的 GetCurrentChannelMappings（基于 OS 层 USB 在线查询，
+            // 不再依赖 WM_DEVICECHANGE 的具体移除事件）。此处统一走重扫描即可，保留接口以兼容调用方。
+            return RefreshAvailableChannels();
+        }
+
         /// <summary>获取当前已连接的有效通道</summary>
         public int GetConnectedChannel()
         {

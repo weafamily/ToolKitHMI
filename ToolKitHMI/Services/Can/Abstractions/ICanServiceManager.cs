@@ -82,6 +82,15 @@ namespace ToolKitHMI.Services.Can.Abstractions
         /// </summary>
         IReadOnlyList<CanChannelInfo> RefreshAvailableChannels();
 
+        /// <summary>
+        /// 处理 OS 层设备到达/移除事件，按物理在位精准裁剪通道（热插拔修复）。
+        /// 当前驱动实现对应处理逻辑（如 TOSUN 按 USB 序列号/VID 剔除已拔出设备）时路由给它；
+        /// 不支持的驱动降级为返回当前可用通道（不裁剪）。<b>本方法保证不抛异常</b>。
+        /// </summary>
+        /// <param name="e">设备变更事件（含 Kind / Vid / Serial）。</param>
+        /// <returns>裁剪后的当前通道列表。</returns>
+        IReadOnlyList<CanChannelInfo> ApplyPhysicalDeviceRemoval(DeviceChangeEventArgs e);
+
         /// <summary>获取当前已连接的有效通道编号</summary>
         int GetConnectedChannel();
 

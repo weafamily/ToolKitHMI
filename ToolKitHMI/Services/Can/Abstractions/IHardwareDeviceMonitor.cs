@@ -11,10 +11,11 @@ namespace ToolKitHMI.Services.Can.Abstractions
     public interface IHardwareDeviceMonitor
     {
         /// <summary>
-        /// 设备配置变更事件（设备插入或拔出，WM_DEVICECHANGE DBT_DEVICEARRIVAL/REMOVECOMPLETE）。
-        /// 订阅回调内异常需自行隔离，不影响监视器后续通知。
+        /// 设备配置变更事件（设备插入或拔出，WM_DEVICECHANGE DBT_DEVICEARRIVAL/REMOVECOMPLETE/DEVNODES_CHANGED）。
+        /// 事件参数 <see cref="DeviceChangeEventArgs"/> 携带被变更设备的具体标识（VID/序列号等），
+        /// 供上层按物理在位精准裁剪通道。订阅回调内异常需自行隔离，不影响监视器后续通知。
         /// </summary>
-        event EventHandler? DeviceChanged;
+        event EventHandler<DeviceChangeEventArgs>? DeviceChanged;
 
         /// <summary>
         /// 挂接到指定窗口句柄源，开始监听设备变更消息。
