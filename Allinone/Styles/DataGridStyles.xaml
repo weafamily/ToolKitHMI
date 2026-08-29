@@ -189,8 +189,9 @@
         <Setter Property="AlternatingRowBackground" Value="{StaticResource MaterialRowAlternateBrush}" />
         <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource MaterialGridLineBrush}" />
         <Setter Property="VerticalGridLinesBrush" Value="{StaticResource MaterialGridLineBrush}" />
+        <!--  字体族复用 ComboFontFamily（内容相同的第二份硬编码已消除，AGENTS §13.5.4）  -->
         <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontFamily" Value="'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif" />
+        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
         <!--  行高自适应（NaN）：单行取 MinRowHeight=28 地板，TextWrapping=Wrap 的单元格换行后行高自动扩展。
              固定行高会裁剪 Wrap 内容（与 CanToolView 局部 RowHeight=NaN 的既有行为统一）；
              Dense 变体仍覆盖为固定 26px（大数据量紧凑场景）  -->

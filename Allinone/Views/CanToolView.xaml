@@ -10,12 +10,44 @@
     Background="#F5F7FA">
 
     <UserControl.Resources>
-        <!--  工具栏标签文本样式  -->
+        <!--  提示文本前景色（AGENTS §13.5.4 零硬编码）：
+              ToolbarLabel  #616161 —— Material 灰阶，白底对比度 5.7:1（达标 AA），区别于 ComboBox 值的强调蓝 #1976D2
+              PanelLabel    #555555 —— 白底对比度 7.0:1，与输入值 #333 保持层级差
+              StatValue     #7B1FA2 —— 统计数值强调，与运行态发送按钮 #9B5BB0 同紫系  -->
+        <SolidColorBrush x:Key="ToolbarLabelForegroundBrush" Color="#616161" />
+        <SolidColorBrush x:Key="PanelLabelForegroundBrush" Color="#555555" />
+        <SolidColorBrush x:Key="StatValueForegroundBrush" Color="#7B1FA2" />
+        <!--  与 PanelLabelForegroundBrush 同值但语义独立：+ / − 按钮字形色，标签改色时不应牵连按钮  -->
+        <SolidColorBrush x:Key="PanelGlyphForegroundBrush" Color="#555555" />
+
+        <!--  工具栏标签文本样式 — 对齐 ToolbarComboBoxStyle 显示区（12.5 / SemiBold / ComboFontFamily），
+              前景用中性灰而非强调蓝：同排已有 4 个蓝字 ComboBox，标签再上蓝会与选中值混淆  -->
         <Style x:Key="ToolbarLabelStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="Foreground" Value="#888" />
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource ToolbarLabelForegroundBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
+
+        <!--  面板字段提示文本样式 — 对齐 PanelComboBoxStyle / PanelTextBoxStyle 显示区（12 / ComboFontFamily）。
+              统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
+        <Style x:Key="PanelFieldLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource PanelLabelForegroundBrush}" />
+            <Setter Property="Margin" Value="0,0,0,3" />
+        </Style>
+
+        <!--  工具条统计读数样式 — 字号 12 与面板控件区一致，前景并入 PanelLabelForegroundBrush（原 #666 与 #555 差异无信息价值）；
+              行内 Run 用 SemiBold + StatValueForegroundBrush 强调数值  -->
+        <Style x:Key="ToolbarStatLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource PanelLabelForegroundBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
 
 
@@ -74,7 +106,9 @@
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="Background" Value="#0078D4" />
             <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontSize" Value="11" />
+            <!--  字号 11 → 12.5，与同排 ToolbarButtonGroupLeftStyle / ComboBox 显示区一致；补字体族  -->
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+            <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
@@ -287,6 +321,7 @@
         <!--  面板 TextBox 样式 — 底部线条风格  -->
         <Style x:Key="PanelTextBoxStyle" TargetType="TextBox">
             <Setter Property="Height" Value="26" />
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Padding" Value="4,2" />
             <Setter Property="Foreground" Value="#333" />
@@ -322,6 +357,7 @@
         <!--  面板 ComboBox 样式 — 底部线条风格  -->
         <Style x:Key="PanelComboBoxStyle" TargetType="ComboBox">
             <Setter Property="Height" Value="26" />
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Padding" Value="4,2" />
             <Setter Property="Foreground" Value="#333" />
@@ -422,9 +458,14 @@
             </Setter>
             <Setter Property="ItemContainerStyle">
                 <Setter.Value>
+                    <!--  补齐字体三属性，与全局 MaterialComboBoxItemStyle（SemiBold / #212121 / ComboFontFamily）观感一致；
+                          保留本面板的悬停/选中配色（#E8F0FE / #D0E4FF），故不改为 BasedOn 全局项样式  -->
                     <Style TargetType="ComboBoxItem">
                         <Setter Property="Padding" Value="8,4" />
+                        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
                         <Setter Property="FontSize" Value="12" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                        <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
                         <Setter Property="Cursor" Value="Hand" />
                         <Setter Property="Template">
                             <Setter.Value>
@@ -455,7 +496,10 @@
         <!--  面板小按钮样式（+ / -）  -->
         <Style x:Key="PanelSmallButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="#EBEDF3" />
-            <Setter Property="Foreground" Value="#555" />
+            <!--  原无任何字体设置，+ / − 字形靠继承；显式设为面板区字号 12 与 ComboFontFamily  -->
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource PanelGlyphForegroundBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -484,6 +528,7 @@
         <!--  面板按钮基样式 — 统一模板 + 悬停/按下透明度反馈  -->
         <Style x:Key="PanelButtonBaseStyle" TargetType="Button">
             <Setter Property="Height" Value="34" />
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="BorderThickness" Value="0" />
@@ -534,6 +579,7 @@
               纯静态样式，不含 IsPeriodicRunning 运行态切换，可安全用于条件筛选等普通按钮  -->
         <Style x:Key="PanelSendButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="34" />
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="White" />
@@ -843,27 +889,21 @@
 
                     <TextBlock
                         Grid.Column="0"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        FontSize="12"
-                        Foreground="#666">
+                        Style="{StaticResource ToolbarStatLabelStyle}">
                         <Run Text="筛选: " />
                         <Run
                             FontWeight="SemiBold"
-                            Foreground="#7B1FA2"
+                            Foreground="{StaticResource StatValueForegroundBrush}"
                             Text="{Binding FilterCount}" />
                     </TextBlock>
 
                     <TextBlock
                         Grid.Column="1"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        FontSize="12"
-                        Foreground="#666">
+                        Style="{StaticResource ToolbarStatLabelStyle}">
                         <Run Text="速率: " />
                         <Run
                             FontWeight="SemiBold"
-                            Foreground="#7B1FA2"
+                            Foreground="{StaticResource StatValueForegroundBrush}"
                             Text="{Binding MessageRate, StringFormat={}{0:F1}}" />
                         <Run Text=" msg/s" />
                     </TextBlock>
@@ -950,10 +990,12 @@
                             SortMemberPath="RawData">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
+                                    <!--  保留 Consolas 等宽（HEX 数据需按字节对齐），字号 11 → 12.5 与表体
+                                          （MaterialDataGridStyle 的 12.5）一致，消除同数据行内两种字号  -->
                                     <TextBlock
                                         VerticalAlignment="Center"
                                         FontFamily="Consolas"
-                                        FontSize="11"
+                                        FontSize="12.5"
                                         Text="{Binding RawData}"
                                         TextWrapping="Wrap" />
                                 </DataTemplate>
@@ -1037,11 +1079,7 @@
                                                 </Style>
                                             </Path.Style>
                                         </Path>
-                                        <TextBlock
-                                            FontSize="11.5"
-                                            FontWeight="SemiBold"
-                                            Foreground="#2B3A4B"
-                                            Text="报文发送" />
+                                        <TextBlock Text="报文发送" />
                                     </StackPanel>
                                 </Border>
 
@@ -1056,9 +1094,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="ID(hex)" />
                                                 <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}">
                                                     <b:Interaction.Behaviors>
@@ -1068,9 +1104,7 @@
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="DLC" />
                                                 <ComboBox
                                                     ItemsSource="{Binding DlcOptions}"
@@ -1087,9 +1121,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="通道" />
                                                 <ComboBox
                                                     ItemsSource="{Binding SendChannelOptions}"
@@ -1099,9 +1131,7 @@
 
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="帧类型" />
                                                 <ComboBox
                                                     ItemsSource="{Binding FrameTypes}"
@@ -1118,9 +1148,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="周期(ms)" />
                                                 <ComboBox
                                                     ItemsSource="{Binding PeriodOptions}"
@@ -1129,9 +1157,7 @@
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="触发方式" />
                                                 <ComboBox
                                                     ItemsSource="{Binding TriggerModes}"
@@ -1142,9 +1168,7 @@
 
                                         <!--  Data 区域  -->
                                         <TextBlock
-                                            Margin="0,0,0,3"
-                                            FontSize="11"
-                                            Foreground="#555"
+                                            Style="{StaticResource PanelFieldLabelStyle}"
                                             Text="Data" />
                                         <TextBox
                                             Height="Auto"
@@ -1248,11 +1272,7 @@
                                                 </Style>
                                             </Path.Style>
                                         </Path>
-                                        <TextBlock
-                                            FontSize="11.5"
-                                            FontWeight="SemiBold"
-                                            Foreground="#2B3A4B"
-                                            Text="报文筛选" />
+                                        <TextBlock Text="报文筛选" />
                                     </StackPanel>
                                 </Border>
 
@@ -1261,9 +1281,7 @@
                                     <StackPanel>
                                         <!--  范围：起始ID - 结束ID  -->
                                         <TextBlock
-                                            Margin="0,0,0,3"
-                                            FontSize="11"
-                                            Foreground="#555"
+                                            Style="{StaticResource PanelFieldLabelStyle}"
                                             Text="ID(hex)" />
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
@@ -1279,8 +1297,7 @@
                                                 Grid.Column="1"
                                                 Margin="6,0"
                                                 VerticalAlignment="Center"
-                                                FontSize="12"
-                                                Foreground="#555"
+                                                Style="{StaticResource PanelFieldLabelStyle}"
                                                 Text=" - " />
                                             <TextBox
                                                 Grid.Column="2"
@@ -1296,9 +1313,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="通道" />
                                                 <ComboBox
                                                     ItemsSource="{Binding SendChannelOptions}"
@@ -1307,9 +1322,7 @@
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock
-                                                    Margin="0,0,0,3"
-                                                    FontSize="11"
-                                                    Foreground="#555"
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="方向" />
                                                 <ComboBox
                                                     ItemsSource="{Binding DirectionOptions}"
