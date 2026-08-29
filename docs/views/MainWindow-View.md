@@ -4,8 +4,8 @@
 
 | 项目 | 值 |
 |---|---|
-| View | `ToolKitHMI/Views/MainWindow.xaml`（35 行）+ `MainWindow.xaml.cs`（14 行） |
-| ViewModel | `ToolKitHMI/ViewModels/MainWindowViewModel.cs`（24 行） |
+| View | `Allinone/Views/MainWindow.xaml`（35 行）+ `MainWindow.xaml.cs`（14 行） |
+| ViewModel | `Allinone/ViewModels/MainWindowViewModel.cs`（24 行） |
 | VM 装配 | **构造注入** + 手动 `DataContext = viewModel`（MainWindow.xaml.cs:8-12），**未使用** `AutoWireViewModel` |
 | DI 注册 | `Register<MainWindowViewModel>()`（App.xaml.cs:424，瞬态）；Shell 由 `Container.Resolve<MainWindow>()` 创建（App.xaml.cs:87-92） |
 | 承载 Region | `SideBarRegion`（MainWindow.xaml:23）、`ContentRegion`（MainWindow.xaml:32），常量见 Constants/RegionNames.cs:7-10 |
@@ -23,7 +23,7 @@
 
 | UC | 场景 | 交互路径 | 代码依据 |
 |---|---|---|---|
-| UC-01 | 启动应用 | 屏幕居中弹出 1400×850 窗口，标题 `ToolKit v<版本>`，左栏侧边栏已加载，右栏内容区为空 | App.xaml.cs:87-92；MainWindowViewModel.cs:14；SidebarModule.cs:21 |
+| UC-01 | 启动应用 | 屏幕居中弹出 1400×850 窗口，标题 `Allinone v<版本>`，左栏侧边栏已加载，右栏内容区为空 | App.xaml.cs:87-92；MainWindowViewModel.cs:14；SidebarModule.cs:21 |
 | UC-02 | 侧边栏导航 | 点击菜单项 → 右侧 `ContentRegion` 切换为目标视图 | SidebarViewModel.cs:255 `RequestNavigate(ContentRegion, TargetView, callback)` |
 | UC-03 | 导航失败可观测 | 目标视图未注册或构造抛异常 | 导航回调记 Error 日志（SidebarViewModel.cs:255-263），窗口不崩溃 |
 | UC-04 | 普通异常提示 | 任意页面在 UI 线程抛非致命异常 | 吞掉异常 + 以 `MainWindow` 为 owner 弹「错误」对话框（App.xaml.cs:162-187、311-350） |
@@ -35,7 +35,7 @@
 | # | 功能 | 实现 | 约束 |
 |---|---|---|---|
 | F-01 | 双 Region 布局 | `Grid` 两列：列 0 `Width=Auto` 承载 `SideBarRegion`；列 1 `Width=*` 的圆角 `Border` 内承载 `ContentRegion`（MainWindow.xaml:14-33） | Region 名用 `x:Static`，禁止字面量 |
-| F-02 | 标题版本号 | `Title = $"ToolKit v{GetVersionString()}"`（MainWindowViewModel.cs:14）；`Title="{Binding Title}"`（MainWindow.xaml:10） | 只读、构造期一次性求值，无 setter/无通知 |
+| F-02 | 标题版本号 | `Title = $"Allinone v{GetVersionString()}"`（MainWindowViewModel.cs:14）；`Title="{Binding Title}"`（MainWindow.xaml:10） | 只读、构造期一次性求值，无 setter/无通知 |
 | F-03 | 版本回退链 | `AssemblyInformationalVersion` → `AssemblyName.Version` → `"0.0.0"`（MainWindowViewModel.cs:16-22） | 避免渲染成 4 段 `1.0.0.0` |
 | F-04 | 侧边栏装载 | `RegisterViewWithRegion(SideBarRegion, typeof(SidebarView))`（SidebarModule.cs:21） | 模块目录仅注册 `SidebarModule`（App.xaml.cs:352-355） |
 | F-05 | 内容区导航目标 | 8 个页面经 `RegisterForNavigation` 注册（App.xaml.cs:427-434） | 启动时 `ContentRegion` 为空，首个视图由点击触发 |
@@ -160,7 +160,7 @@ App (PrismApplication)
 
 | 成员 | 签名 | 说明 |
 |---|---|---|
-| `Title` | `public string Title { get; }` | `"ToolKit v" + 版本串`；不可写、无通知 |
+| `Title` | `public string Title { get; }` | `"Allinone v" + 版本串`；不可写、无通知 |
 | `GetVersionString` | `private static string` | 三级回退，见 §4.3 |
 
 无命令、无事件、无公共方法、无依赖服务 —— 全项目最薄的 ViewModel（24 行）。
@@ -177,7 +177,7 @@ App (PrismApplication)
 
 ### 4.3 契约细节
 
-**版本串解析**（MainWindowViewModel.cs:16-22）：优先 `AssemblyInformationalVersionAttribute.InformationalVersion`（对应 csproj `<Version>1.0.0</Version>`，ToolKitHMI.csproj:15，SDK 可能追加 `+<commit>`）→ 回退 `Assembly.GetName().Version?.ToString()`（4 段 `1.0.0.0`）→ 兜底 `"0.0.0"`。
+**版本串解析**（MainWindowViewModel.cs:16-22）：优先 `AssemblyInformationalVersionAttribute.InformationalVersion`（对应 csproj `<Version>1.0.0</Version>`，Allinone.csproj:15，SDK 可能追加 `+<commit>`）→ 回退 `Assembly.GetName().Version?.ToString()`（4 段 `1.0.0.0`）→ 兜底 `"0.0.0"`。
 
 **Region 契约**：`SideBarRegion`（列 0 `ContentControl`，`RegisterViewWithRegion` 装载 `SidebarView`，`KeepAlive=true`）；`ContentRegion`（列 1 圆角 `Border` 内 `ContentControl`，`RequestNavigate` 装载 8 个已注册页面之一，启动时为空）。
 
@@ -192,9 +192,9 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 | 类型 | 路径/来源 | 用途 | 约束 |
 |---|---|---|---|
 | 窗口图标 + 样式资源 | `/Assets/car.ico`（MainWindow.xaml:11）；`Styles/*.xaml` 6 个 + `IconFont`（App.xaml:10-18） | 标题栏/任务栏图标；应用级视觉资源 | 必须作为 Resource 打包；缺失或语法错误 → 启动期 XAML/资源解析异常，由构造期已注册的处理器记录 |
-| 程序集版本 | 自身程序集元数据 | 标题版本号 | `<Version>1.0.0</Version>`（ToolKitHMI.csproj:15），发布时由 `publish.ps1` 注入 |
+| 程序集版本 | 自身程序集元数据 | 标题版本号 | `<Version>1.0.0</Version>`（Allinone.csproj:15），发布时由 `publish.ps1` 注入 |
 | 嵌入式驱动 DLL | 清单资源（`Interop.TSMasterAPI` / `Kvaser.CanLib` / `Kvaser.KvrLib`） | 独立 EXE 发布时按需加载 | 流长度须 `>0 且 ≤ int.MaxValue`，否则返回 null（App.xaml.cs:74-75） |
-| 编码约定 | 全项目 UTF-8 无 BOM；运行时 `System.Text.Encoding.Default=true`（ToolKitHMI.csproj:89） | 避免中文 Windows 上 GBK 乱码 | 本页无文件 IO，仅继承约定 |
+| 编码约定 | 全项目 UTF-8 无 BOM；运行时 `System.Text.Encoding.Default=true`（Allinone.csproj:89） | 避免中文 Windows 上 GBK 乱码 | 本页无文件 IO，仅继承约定 |
 
 ---
 
@@ -204,7 +204,7 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 
 | 编号 | 前置条件 | 操作 | 期望结果 |
 |---|---|---|---|
-| TC-MW-001 | 可反射当前程序集 | 读 `new MainWindowViewModel().Title` 两次 | 以 `"ToolKit v"` 开头、版本串非空、两次值相等（只读初始化器无重复计算） |
+| TC-MW-001 | 可反射当前程序集 | 读 `new MainWindowViewModel().Title` 两次 | 以 `"Allinone v"` 开头、版本串非空、两次值相等（只读初始化器无重复计算） |
 | TC-MW-002 | 同上 | 断言版本来源 | `AssemblyInformationalVersion` 存在时，`Title` 中版本串等于该特性值（非 `x.y.z.0` 形式） |
 | TC-MW-004 | `[Collection("WpfDispatcher")]` UI 线程 | `new MainWindow(new MainWindowViewModel())` | 构造成功；`DataContext` 与传入实例引用相等；`Title == vm.Title`；`Width==1400`、`Height==850`、`WindowStartupLocation==CenterScreen` |
 | TC-MW-006 | 承接 004 | 遍历可视树查 `RegionManager.RegionNameProperty`，并读 `RegionNames` 常量 | 恰好 2 个宿主，值分别为 `"SideBarRegion"` 与 `"ContentRegion"`，与常量一致（防漂移） |
@@ -244,8 +244,8 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 |---|---|
 | 无 mock 依赖 | `MainWindowViewModel` 无构造参数，可直接 `new`，是最易测的 VM |
 | Mock 点 | `IRegionManager`（导航与退出清理）、`ILogService`（异常/导航日志）、`IDestructible`（退出清理断言） |
-| UI 线程要求 | 实例化 `MainWindow`、遍历可视树须在 STA/Dispatcher 环境：`[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync`（基线用法见 `ToolKitHMI.Tests/ViewModels/HwaParseBackgroundTests.cs:23、62`） |
+| UI 线程要求 | 实例化 `MainWindow`、遍历可视树须在 STA/Dispatcher 环境：`[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync`（基线用法见 `Allinone.Tests/ViewModels/HwaParseBackgroundTests.cs:23、62`） |
 | 私有静态方法 | `LoadEmbeddedAssembly` 为 `private static`，需 `BindingFlags.Static \| NonPublic` 反射（P0 提取后 `IsFatalException`/`UnwrapToInnerMost` 已迁移至公共 `FatalExceptionClassifier`，测试直调公共 API 无反射脆性） |
 | `OnExit` 可测性 | `protected override void OnExit(ExitEventArgs)`：需继承 `App` 的测试子类或反射调用，并注入含假 Region/View 的 `IRegionManager` |
 | 不宜自动化 | 真实 `MessageBox.Show`（模态阻塞）与 `Environment.FailFast`（终止进程）不可在测试进程内直接触发，应通过 `FatalExceptionClassifier.IsFatal` 分级判定 + 日志断言间接覆盖 |
-| 既有基线 | `ToolKitHMI.Tests` 目前无 MainWindow/App 专项用例 —— 本章 TC-MW-001~022 全部为新增覆盖点 |
+| 既有基线 | `Allinone.Tests` 目前无 MainWindow/App 专项用例 —— 本章 TC-MW-001~022 全部为新增覆盖点 |

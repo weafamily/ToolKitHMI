@@ -33,7 +33,7 @@
 | F-05 | 报文位解析 → 点亮/熄灭 | CAN Rx 报文 | `:328-363` | 仅 `Direction==Rx`；`(Data[ByteIdx] >> BitOffset) & 1` |
 | F-06 | 通道状态联动 | 通道状态变更 | `:366-385` | 断开→全灭；连接→记录活跃通道 |
 | F-07 | 观察者注销 | `OnNavigatedFrom` / `Destroy` | `:389-402` | 幂等（`_canObserver==null` 直接返回） |
-| F-08 | 条件编译日志 | 全流程 | `:51-58` | `ENABLE_LOG_INPUTDATA`（`ToolKitHMI.csproj:8` 已开启）；Error 级无条件输出 |
+| F-08 | 条件编译日志 | 全流程 | `:51-58` | `ENABLE_LOG_INPUTDATA`（`Allinone.csproj:8` 已开启）；Error 级无条件输出 |
 
 > 本页 **无任何用户可写交互**：无命令、无输入框、卡片不可点击（`InputDataCardStyles.xaml:22-31` 无 `Cursor`/交互触发器）——这是与 OutputDataView 的核心差别。
 
@@ -237,7 +237,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | `ICanServiceManager.AttachObserver(ICanMessageObserver)` | `:268` | 注册成功 | try-catch → Error + `_canObserver=null`（`:274-278`）；Subject 已释放时抛 `ObjectDisposedException`（`CanMessageSubject.cs:88-89`） |
 | `ICanServiceManager.DetachObserver(ICanMessageObserver)` | `:394` | 注销成功 | try-catch → Error（`:398-401`），`_canObserver` 不复位 |
 | `ICanServiceManager.GetConnectedChannel()` | `:381` | 返回活跃通道号，`<0` 表示无 | **未捕获**（依赖 Subject 异常隔离） |
-| `ILogService.Debug/Info/Warn` / `Error(...)` | `:52,54,56` / `:57-58` | —— | 前者受 `ENABLE_LOG_INPUTDATA` 条件编译（`ToolKitHMI.csproj:8`）；后者始终输出 |
+| `ILogService.Debug/Info/Warn` / `Error(...)` | `:52,54,56` / `:57-58` | —— | 前者受 `ENABLE_LOG_INPUTDATA` 条件编译（`Allinone.csproj:8`）；后者始终输出 |
 | `ObserverExtensions.CreateMessageObserver(id, onMessageReceived, onChannelStatus)` | `:263-266` | 返回 `ICanMessageObserver` | `id` 空或回调 null 抛 `ArgumentNullException`（`ObserverExtensions.cs:20-21`） |
 
 ### 4.3 消息契约
@@ -268,7 +268,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 |---|---|
 | 文件 | `input.json`（**只读**，本页从不写文件） |
 | 外部路径优先级 | ① `{BaseDirectory}\Files\input.json`（`:201`）② `BaseDirectory` 起上溯 ≤4 级目录下的 `input.json`（`:212-219`） |
-| 兜底 | 嵌入式资源，逻辑名 `Files.input.json`（`ToolKitHMI.csproj:47-49`）；查 `ToolKitHMI.Files.input.json` 后回退无前缀名（`EmbeddedResourceHelper.cs:15-28`） |
+| 兜底 | 嵌入式资源，逻辑名 `Files.input.json`（`Allinone.csproj:47-49`）；查 `Allinone.Files.input.json` 后回退无前缀名（`EmbeddedResourceHelper.cs:15-28`） |
 | 编码 | **UTF-8（无 BOM）**：外部 `Encoding.UTF8`（`:93`），嵌入资源 `StreamReader(stream, Encoding.UTF8)`（`EmbeddedResourceHelper.cs:19`） |
 | 反序列化 | `System.Text.Json`，`PropertyNameCaseInsensitive=true`、`PropertyNamingPolicy=null`（`:38-42`）→ 字段名大小写不敏感，仍以 `[JsonPropertyName]` 声明名为准 |
 | 大小上限 | 无显式限制（全文一次性读入内存） |
@@ -303,7 +303,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | `EnumId` | string | **是** | 卡片主标识，来自 `hwa_inputs_cfg.h` 枚举名 |
 | `Description` | string | 否 | 中文描述；空串时描述行显示空（模型默认 `"--"` 仅在未赋值时生效） |
 
-### 5.3 示例片段（截自 `ToolKitHMI/Files/input.json`）
+### 5.3 示例片段（截自 `Allinone/Files/input.json`）
 
 ```json
 {

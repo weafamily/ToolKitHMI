@@ -1,0 +1,1188 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using Allinone.Globals;
+using Allinone.Models.Uds;
+using Allinone.Services;
+using Allinone.Services.Uds;
+using Allinone.Services.Uds.Adapter;
+using Allinone.Services.Uds.Common;
+using Allinone.Services.Uds.Factory;
+using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Pipeline;
+using Allinone.Services.Uds.Security;
+using Allinone.Services.Uds.Services;
+
+namespace Allinone.Services.Uds.Core
+{
+    /// <summary>
+    /// <b>UDS 协议栈完整实现</b>
+    ///
+    /// 架构层次（自顶向下）:
+    /// ┌─────────────────────────────────────────────────────────┐
+    /// │  ViewModel (UdsToolViewModel) — IUdsProtocolStack 调用方 │
+    /// └──────────────────────────────┬──────────────────────────┘
+    ///                                ↓
+    /// ┌─────────────────────────────────────────────────────────┐
+    /// │  UdsProtocolStack (本类) — 单例/门面                    │
+    /// │  ├── UdsRequestPipeline         (责任链模式)            │
+    /// │  ├── UdsSessionStateMachine     (状态模式)              │
+    /// │  ├── IUdsServiceFactory         (工厂模式)              │
+    /// │  ├── ICanControllerAdapter      (适配器模式)            │
+    /// │  └── EventAggregator              (观察者模式)            │
+    /// └──────────────────────────────┬──────────────────────────┘
+    ///                                ↓
+    /// ┌─────────────────────────────────────────────────────────┐
+    /// │  Services 层 (策略模式 — 按 SID 分发)                    │
+    /// │  └── UdsServiceHandlerBase (模板方法骨架)               │
+    /// │       ├── SessionControlHandler       (SID 0x10)        │
+    /// │       ├── ReadDataByIdentifierHandler (SID 0x22)        │
+    /// │       ├── WriteDataByIdentifierHandler(SID 0x2E)        │
+    /// │       └── ... (共 13 个)                                │
+    /// └─────────────────────────────────────────────────────────┘
+    /// </summary>
+    public class UdsProtocolStack : IUdsProtocolStack
+    {
+        private readonly ICanControllerAdapter _canAdapter;
+        private readonly UdsTransportLayer _transport;
+        private readonly ILogService? _log;
+        private readonly UdsSessionStateMachine _sessionState;
+        private readonly IUdsServiceFactory _serviceFactory;
+        private readonly UdsRequestPipeline _pipeline;
+        private readonly SecurityAlgorithmManager _securityManager;
+
+        // P1-13 修复：TesterPresent 循环生命周期由 PeriodicLoopRunner（P0-2 组件）封装——
+        // 状态内聚（timer/cts/task 私有受 _gate 保护）、Stop 取消并等待循环退出（3s 超时兜底）、
+        // Start 幂等停旧（根治启停竞态与 Dispose 后循环仍调已关闭传输层的问题）。
+        private PeriodicLoopRunner? _testerPresentRunner;
+        private CancellationTokenRegistration _testerPresentExternalCtReg; // 外部 ct 联动停止的注册句柄
+        private readonly Action<SessionType, bool, byte> _onStateChanged;
+        private Action<string, Exception?, UdsErrorKind>? _onAdapterError; // 修复 P1-13：存储错误事件处理委托以便 Dispose 时取消订阅
+        private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步（runner 字段快照读写）
+        private int _disposed; // P0-4 修复：0=未释放, 1=已释放（Interlocked 原子，Dispose 幂等）
+        private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
+        private UdsConnectionConfig? _connectionConfig;
+
+        // P1-12 ①：会话变更"锁内只记录、锁外发布"——
+        // _insideExecutionLock 标记当前线程是否在执行门内（async 延续可跨线程，
+        // SemaphoreSlim 无绑定持有者，故用进程级标志而非线程级判定）
+        private int _insideExecutionLock; // 0=门外, 1=门内（Interlocked 原子）
+        private int _sessionChangedDirty; // 0=无待发布, 1=有（Interlocked 原子）
+        private UdsSessionInfo _pendingSessionSnapshot = new();
+
+        // P1-12 ③：0x78 重试策略（ISO 14229-1 时序语义 + 工程护栏，连接级可配置）
+        private ResponsePendingRetryPolicy _retryPolicy = ResponsePendingRetryPolicy.Default;
+
+        /// <summary>
+        /// 修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层。
+        /// P0-4 修复：改为 AsyncExecutionGate（RAII 作用域句柄 + 关闭前排空 + Release 幂等），
+        /// 根除"Dispose 与在途请求并发时 finally 抛 ObjectDisposedException"缺陷。
+        /// </summary>
+        private readonly AsyncExecutionGate _executionLock = new();
+
+        // P1-12 ③：NRC 0x78 重试护栏由 ResponsePendingRetryPolicy 封装（ISO 14229-1 时序语义
+        // + 次数/总预算双护栏，连接级可配置），不再使用硬编码常量
+
+        // ============================================================
+        //   属性
+        // ============================================================
+
+        public UdsSessionInfo SessionInfo =>
+            IsOpen ? _sessionState.Snapshot : new UdsSessionInfo { CurrentSession = null };
+        public bool IsOpen { get; private set; }
+
+        public void SetS3Timeout(TimeSpan timeout)
+        {
+            ThrowIfDisposed();
+            _sessionState.SetS3Timeout(timeout);
+        }
+        public bool IsFunctionalAddressing { get; set; }
+
+        /// <summary>P1-13：线程安全读取 TesterPresent 运行状态（由 runner 状态推导，无独立 CTS 字段）</summary>
+        public bool IsTesterPresentRunning
+        {
+            get
+            {
+                lock (_testerPresentLock)
+                    return _testerPresentRunner?.IsRunning ?? false;
+            }
+        }
+
+        public event EventHandler<UdsLogEntry>? DiagnosticEvent;
+        public event EventHandler<UdsSessionInfo>? SessionChanged;
+        public event EventHandler<UdsStackError>? StackError;
+
+        // ============================================================
+        //   构造函数 — 依赖注入所有模式组件
+        // ============================================================
+
+        public UdsProtocolStack(
+            ICanControllerAdapter canAdapter,
+            ILogService? log = null,
+            IUdsServiceFactory? serviceFactory = null,
+            SecurityAlgorithmManager? securityManager = null)
+        {
+            _canAdapter = canAdapter ?? throw new ArgumentNullException(nameof(canAdapter));
+            _log = log;
+            _transport = new UdsTransportLayer(canAdapter, log);
+            _sessionState = new UdsSessionStateMachine();
+            _serviceFactory = serviceFactory ?? new UdsServiceFactory();
+            _pipeline = new UdsRequestPipeline(log);
+            _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityAlgorithmFactory(_log));
+
+            _onStateChanged = (_, _, _) => OnSessionStateChanged();
+            _sessionState.StateChanged += _onStateChanged;
+
+            // 修复 P1-13：订阅 CAN 适配器错误事件，将通道断开/BUS-OFF 传递到上层 StackError；
+            // kind 沿链路传递（ChannelError=总线生命周期 / DiagnosticError=诊断执行相关）
+            _onAdapterError = (msg, ex, kind) => OnStackError(msg, ex, kind);
+            _canAdapter.ErrorOccurred += _onAdapterError;
+
+            _log?.Info("[UDS Stack] 协议栈已初始化");
+        }
+
+        // ============================================================
+        //   生命周期
+        // ============================================================
+
+        public async Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId,
+            bool useCanFd = false, bool bitRateSwitch = false,
+            uint functionCanId = 0x7DF, CancellationToken ct = default)
+        {
+            var config = new UdsConnectionConfig
+            {
+                RequestCanId = $"0x{txId:X}",
+                ResponseCanId = $"0x{rxId:X}",
+                FunctionCanId = $"0x{functionCanId:X}",
+                FdFrame = useCanFd,
+                FdBrs = bitRateSwitch
+            };
+            return await OpenAsync(channelIndex, config, ct);
+        }
+
+        public Task<bool> OpenAsync(int channelIndex, UdsConnectionConfig config, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+
+            if (config == null)
+                throw new ArgumentNullException(nameof(config));
+
+            uint txId = ParseCanId(config.RequestCanId);
+            uint rxId = ParseCanId(config.ResponseCanId);
+            uint functionCanId = ParseCanId(config.FunctionCanId);
+
+            // 修复 P3：验证 CAN ID 范围
+            if (txId > 0x1FFFFFFF || rxId > 0x1FFFFFFF)
+                throw new ArgumentException($"CAN ID 超出有效范围 (29位): TX=0x{txId:X} RX=0x{rxId:X}");
+            if (functionCanId > 0x1FFFFFFF)
+                throw new ArgumentException($"功能寻址 CAN ID 超出有效范围 (29位): 0x{functionCanId:X}");
+            if (channelIndex < 0)
+                throw new ArgumentException($"通道索引无效: {channelIndex}");
+
+            try
+            {
+                _connectionConfig = config;
+                // P1-12 ③：0x78 重试预算采用固定默认策略（MaxRetries=3，预算 = 3 × P2* 推导）
+                _retryPolicy = ResponsePendingRetryPolicy.Default;
+                _canAdapter.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
+                _transport.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
+                _functionalCanId = functionCanId;
+                IsOpen = true;
+                _sessionState.Reset();
+                _sessionState.SetEcuAddress($"0x{txId:X}");
+                PublishSessionChanged(_sessionState.Snapshot); // P1-12 ①：订阅者异常隔离
+                _log?.Info($"[UDS Stack] 已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}" +
+                           (config.FdFrame ? $" FD BRS={config.FdBrs}" : ""));
+                return Task.FromResult(true);
+            }
+            catch (Exception ex)
+            {
+                OnStackError("协议栈打开失败", ex);
+                return Task.FromResult(false);
+            }
+        }
+
+        private static uint ParseCanId(string? canId)
+        {
+            if (string.IsNullOrWhiteSpace(canId))
+                return 0x7DF;
+            if (canId.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                canId = canId[2..];
+            if (uint.TryParse(canId, System.Globalization.NumberStyles.HexNumber, null, out uint result))
+                return result;
+            return 0x7DF;
+        }
+
+        public async Task CloseAsync(CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            await StopTesterPresentAsync();
+            _canAdapter.Close();
+            _transport.Close();
+            IsOpen = false;
+            _sessionState.Reset();
+            // Reset 触发 StateChanged → 锁外即时发布（无执行锁），IsOpen=false 时 SessionInfo 返回"未激活"
+            _log?.Info("[UDS Stack] 已关闭");
+        }
+
+        /// <summary>
+        /// 热更新协议栈 CAN ID（物理寻址收发 + 功能寻址）。
+        /// 仅更新内部 ID 字段，不重置会话、不中断 TesterPresent、不重注册 CAN 观察者。
+        /// 下一帧发送/接收自动使用新 ID。用于运行时修改 RequestCanId/ResponseCanId/FunctionCanId。
+        /// </summary>
+        /// <remarks>未打开时不执行任何操作（等待 OpenAsync 时使用新 ID）。</remarks>
+        public void UpdateAddresses(uint txId, uint rxId, uint functionCanId)
+        {
+            ThrowIfDisposed();
+            if (!IsOpen) return;
+
+            if (txId > 0x1FFFFFFF || rxId > 0x1FFFFFFF || functionCanId > 0x1FFFFFFF)
+                throw new ArgumentException(
+                    $"CAN ID 超出有效范围 (29位): TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
+
+            _transport.UpdateIds(txId, rxId);
+            _functionalCanId = functionCanId;
+            _sessionState.SetEcuAddress($"0x{txId:X}");
+            PublishSessionChanged(_sessionState.Snapshot); // P1-12 ①：订阅者异常隔离
+            _log?.Info($"[UDS Stack] 地址已热更新 TX=0x{txId:X} RX=0x{rxId:X} Func=0x{functionCanId:X}");
+        }
+
+        // ============================================================
+        //   会话管理
+        // ============================================================
+
+        public async Task<UdsServiceResult> ChangeSessionAsync(SessionType session, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            ThrowIfNotOpen();
+            var result = await ExecuteAsync(0x10, subFunction: (byte)session, ct: ct);
+            if (result.Success)
+                _sessionState.TransitionTo(session);
+            return result;
+        }
+
+        public async Task<UdsServiceResult> RequestSecurityAccessAsync(
+            SecurityAccessLevelType level, OemType oem, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            ThrowIfNotOpen();
+
+            // 若传入的是 SendKey 级别（偶数），自动转换为对应的 RequestSeed 级别（奇数）
+            // ISO 14229-1: RequestSeed = 奇数, SendKey = 偶数 (RequestSeed + 1)
+            var requestSeedLevel = level switch
+            {
+                SecurityAccessLevelType.RequestSeedLevel1 or SecurityAccessLevelType.SendKeyLevel1
+                    => SecurityAccessLevelType.RequestSeedLevel1,
+                SecurityAccessLevelType.RequestSeedLevel3 or SecurityAccessLevelType.SendKeyLevel3
+                    => SecurityAccessLevelType.RequestSeedLevel3,
+                SecurityAccessLevelType.RequestSeedLevel5 or SecurityAccessLevelType.SendKeyLevel5
+                    => SecurityAccessLevelType.RequestSeedLevel5,
+                _ => SecurityAccessLevelType.RequestSeedLevel1
+            };
+
+            // 安全访问 (0x27) 需要 Extended 会话。Phase 2 自动切换已取消，
+            // 但 0x27 的 Seed→Key 多步握手必须在同一会话内连续完成，故在此单独保证切换到 Extended。
+            //var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended, ct: ct);
+            //if (!sessionResult.Success)
+            //{
+            //    _sessionState.LockSecurity();
+            //    return sessionResult;
+            //}
+
+            // Step 1: 请求种子
+            var seedResult = await ExecuteAsync(0x27, subFunction: (byte)requestSeedLevel, ct: ct);
+            if (!seedResult.Success)
+            {
+                _sessionState.LockSecurity();
+                return seedResult;
+            }
+
+            // Step 2: 提取种子
+            // P2-10：ExtractSeed 校验响应 level 与请求一致——
+            // null = 响应异常（SID/level 不匹配或格式无效）；空数组 = ECU 已解锁（2 字节 67 level）
+            var seed = ExtractSeed(seedResult.ResponseData, (byte)requestSeedLevel);
+            if (seed == null)
+            {
+                _sessionState.LockSecurity();
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = 0x27,
+                    ValidationError = "安全访问响应异常：种子响应 level 与请求不匹配或响应格式无效",
+                    ElapsedMs = 0
+                };
+            }
+
+            // ISO 14229-1 标准行为：空种子或全0种子说明ECU已经解锁了安全等级
+            // 此时直接标记为已认证状态，不再发送 27 02 请求
+            if (seed.Length == 0 || IsAllZero(seed))
+            {
+                byte authLevel = requestSeedLevel switch
+                {
+                    SecurityAccessLevelType.RequestSeedLevel1 => 1,
+                    SecurityAccessLevelType.RequestSeedLevel3 => 3,
+                    SecurityAccessLevelType.RequestSeedLevel5 => 5,
+                    _ => 1
+                };
+                _sessionState.SetAuthenticated(authLevel);
+                return UdsServiceResult.SuccessResult(0x27,
+                    $"安全等级 {authLevel} 已解锁（收到全0种子，跳过密钥验证）",
+                    BitConverter.ToString(seed).Replace("-", " "));
+            }
+
+            // Step 3: 计算密钥
+            // P1-12 ②：算法异常不再逃逸——SecurityAlgorithmManager 在适配边界将其转换为
+            // SecurityKeyResult 业务结果；失败路径必须先锁定安全状态（状态一致）再返回结果。
+            var keyResult = _securityManager.CalculateKey(seed, requestSeedLevel, oem);
+            if (!keyResult.Success)
+            {
+                _sessionState.LockSecurity();
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = 0x27,
+                    ValidationError = $"安全密钥计算失败: {keyResult.ErrorMessage}",
+                    ElapsedMs = 0
+                };
+            }
+            var key = keyResult.Key!;
+
+            // Step 4: 发送密钥
+            var sendKeyLevel = level switch
+            {
+                SecurityAccessLevelType.RequestSeedLevel1 => SecurityAccessLevelType.SendKeyLevel1,
+                SecurityAccessLevelType.RequestSeedLevel3 => SecurityAccessLevelType.SendKeyLevel3,
+                SecurityAccessLevelType.RequestSeedLevel5 => SecurityAccessLevelType.SendKeyLevel5,
+                _ => SecurityAccessLevelType.SendKeyLevel1
+            };
+
+            var sendKeyResult = await ExecuteAsync(0x27, subFunction: (byte)sendKeyLevel,
+                dataPayload: key, ct: ct);
+
+            if (sendKeyResult.Success)
+            {
+                byte authLevel = requestSeedLevel switch
+                {
+                    SecurityAccessLevelType.RequestSeedLevel1 => 1,
+                    SecurityAccessLevelType.RequestSeedLevel3 => 3,
+                    SecurityAccessLevelType.RequestSeedLevel5 => 5,
+                    _ => 1
+                };
+                _sessionState.SetAuthenticated(authLevel);
+            }
+            else _sessionState.LockSecurity();
+
+            return sendKeyResult;
+        }
+
+        // ============================================================
+        //   诊断服务执行（核心路径 — 整合 5 个设计模式）
+        // ============================================================
+
+        /// <summary>
+        /// 执行 UDS 诊断服务请求（6 阶段流水线）。
+        /// </summary>
+        /// <param name="sid">服务 ID</param>
+        /// <param name="subFunction">子功能码</param>
+        /// <param name="dataIdentifier">数据标识符 (DID)</param>
+        /// <param name="dataPayload">数据负载</param>
+        /// <param name="ct">取消令牌</param>
+        /// <param name="suppressDiagnosticEvent">
+        /// 是否抑制诊断日志事件：
+        ///   false（默认）— 正常记录请求/响应到诊断日志；
+        ///   true — 不记录（用于内部自动操作）。
+        /// </param>
+        public async Task<UdsServiceResult> ExecuteAsync(
+            byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
+            byte[]? dataPayload = null, CancellationToken ct = default,
+            bool suppressDiagnosticEvent = false)
+        {
+            ThrowIfDisposed();
+            ThrowIfNotOpen();
+
+            // 修复 P1-4：串行化锁，确保并发请求排队执行，避免争抢 _pendingQueues 响应队列
+            // P0-4 修复：RAII 作用域句柄——using 作用域结束（含异常路径）自动释放执行权，
+            // 不再需要 finally Release；锁关闭后 Release 幂等，调用方永不收到 ObjectDisposedException。
+            // P1-12 ①：显式 try/finally——finally 中先释放执行权、再发布延迟的会话变更，
+            // 保证 SessionChanged 订阅者绝不在持锁时被调用（防同步重入自死锁 + 异常污染请求结果）。
+            // P2-18：排队阶段取消（AcquireAsync 抛 OCE）与传输阶段取消语义统一——
+            // UDS 层约定返回结果对象而非裸抛（原排队取消 OCE 裸抛，同方法两种语义）
+            AsyncExecutionGate.GateHandle gate;
+            try
+            {
+                gate = await _executionLock.AcquireAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = sid,
+                    TransportError = "请求排队等待执行时被取消",
+                    ElapsedMs = 0
+                };
+            }
+            Interlocked.Exchange(ref _insideExecutionLock, 1);
+            var sw = Stopwatch.StartNew();
+            UdsServiceResult result;
+            string serviceName = $"0x{sid:X2}";
+
+            try
+            {
+                // -----------------------------------------------
+                // Phase 0: 构建上下文
+                // -----------------------------------------------
+                // 检查服务是否在配置中启用
+                if (!_connectionConfig?.IsServiceEnabled(sid) ?? false)
+                {
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        ValidationError = $"服务 0x{sid:X2} 未在配置中启用",
+                        ElapsedMs = sw.ElapsedMilliseconds
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
+                var context = new UdsServiceContext
+                {
+                    Sid = sid,
+                    SubFunctionId = subFunction,
+                    DataIdentifier = dataIdentifier,
+                    DataPayload = dataPayload,
+                    SuppressPositiveResponse = IsFunctionalAddressing
+                        && sid != 0x3E
+                        && !(sid == 0x27 && subFunction.HasValue && subFunction.Value % 2 == 1),
+                    TimeoutMs = sid switch
+                    {
+                        0x11 => _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms,
+                        0x3E => UdsTiming.TesterPresentP2Ms,
+                        _    => _connectionConfig?.P2TimeoutMs ?? UdsTiming.DefaultP2Ms
+                    }
+                };
+
+                // -----------------------------------------------
+                // Phase 1: 责任链预处理 (Chain of Responsibility)
+                // -----------------------------------------------
+                var pipelineError = _pipeline.Execute(context, _sessionState);
+                if (pipelineError != null)
+                {
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        RequestData = TryBuildRequestForDisplay(sid, context),
+                        ValidationError = pipelineError,
+                        ElapsedMs = sw.ElapsedMilliseconds
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
+                // -----------------------------------------------
+                // Phase 3: 策略模式 + 工厂模式 — 创建 Handler 并构建请求
+                // -----------------------------------------------
+                if (!_serviceFactory.IsSupported(sid))
+                {
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        ValidationError = $"不支持的 SID: 0x{sid:X2}",
+                        ElapsedMs = sw.ElapsedMilliseconds
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
+                var handler = _serviceFactory.Create(sid);
+                serviceName = handler.ServiceName;
+                byte[] requestData;
+
+                try { requestData = handler.BuildRequest(context); }
+                catch (Exception ex)
+                {
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        ValidationError = $"请求构建失败: {ex.Message}",
+                        ElapsedMs = sw.ElapsedMilliseconds
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
+                _log?.Debug($"[UDS] 0x{sid:X2} 请求构建完成: {BitConverter.ToString(requestData).Replace("-", " ")} len={requestData.Length}");
+                _log?.Debug($"[UDS] context: SubFunctionId={context.SubFunctionId} DataPayloadLen={context.DataPayload?.Length} SuppressPositiveResponse={context.SuppressPositiveResponse}");
+
+                // -----------------------------------------------
+                // Phase 4: ISO-TP 帧传输
+                //   P0 修复：当 SuppressPositiveResponse=true 时，ECU 不会回复正响应，
+                //   使用无等待发送（功能寻址广播），避免 SendAndWaitAsync 必然超时。
+                //   支持 NRC 0x78 (ResponsePending) 循环等待（仅 SPR=false 时）：
+                //   - 首次请求使用标准 P2 超时
+                //   - 收到 0x78 后切换到 P2* (ExtendedP2Ms) 继续等待最终响应
+                //   - 只对最终响应触发一次 DiagnosticEvent
+                // -----------------------------------------------
+
+                // P0 修复：SPR 分支 — 发送后不等待响应
+                if (context.SuppressPositiveResponse)
+                {
+                    await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
+                    result = UdsServiceResult.SuccessResult(sid, "已发送（抑制正响应）",
+                        BitConverter.ToString(requestData).Replace("-", " "));
+                    result.RequestData = requestData;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    _sessionState.Touch();
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
+                byte[] responseData;
+                IReadOnlyList<IsoTpFrameLog> allFrameLogs = Array.Empty<IsoTpFrameLog>();
+                int currentTimeout = context.TimeoutMs;
+                bool isFirstResponse = true;
+                int pendingRetryCount = 0;
+
+                _log?.Info($"[UDS] SID=0x{sid:X2} 开始传输，首次响应超时={currentTimeout}ms");
+                try
+                {
+                    while (true)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        _sessionState.Touch();
+
+                        IsoTpTransactionResult txResult = isFirstResponse
+                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
+                            : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
+
+                        if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
+                        {
+                            var logs = new List<IsoTpFrameLog>(allFrameLogs);
+                            logs.AddRange(txResult.FrameLogs);
+                            allFrameLogs = logs.AsReadOnly();
+                        }
+
+                        responseData = txResult.ResponseData;
+
+                        _log?.Debug($"[UDS] 收到响应 len={responseData.Length}"
+                            + (responseData.Length > 0 ? $" sid=0x{responseData[0]:X2}" : string.Empty));
+
+                        bool isNegativeResponse = responseData.Length >= 3 && responseData[0] == 0x7F && responseData[1] == sid;
+                        bool isResponsePending = isNegativeResponse && responseData[2] == 0x78;
+
+                        if (isResponsePending)
+                        {
+                            // P1-12 ③：重试预算由 ResponsePendingRetryPolicy 管控（ISO 14229-1 语义：
+                            // 每次 0x78 重置 P2* 继续等待、不重发请求；次数 + 总时间预算双护栏防 ECU 挂死；
+                            // 全程可取消——循环顶 ct.ThrowIfCancellationRequested）。
+                            if (_retryPolicy.IsExceeded(pendingRetryCount + 1, sw.ElapsedMilliseconds))
+                            {
+                                throw new TimeoutException(
+                                    _retryPolicy.ExceededMessage(sid, pendingRetryCount + 1));
+                            }
+                            pendingRetryCount++;
+                            currentTimeout = _retryPolicy.NextTimeoutMs();
+                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending [{pendingRetryCount}/{_retryPolicy.MaxRetries}]，切换 P2*={currentTimeout}ms 继续等待");
+                            isFirstResponse = false;
+                            continue;
+                        }
+
+                        break;
+                    }
+                }
+                catch (TimeoutException ex)
+                {
+                    _log?.Warn($"[UDS] SID=0x{sid:X2} 传输超时: {ex.Message} (耗时 {sw.ElapsedMilliseconds}ms)");
+                    // 超时异常携带实测帧日志（含传输层重发的请求帧）→ 显示层以实测帧
+                    // 渲染请求列；无实测帧（如 0x78 预算超限）回退累计帧或空
+                    var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs
+                        ?? allFrameLogs;
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        RequestData = requestData,
+                        TransportError = ex.Message,
+                        ElapsedMs = sw.ElapsedMilliseconds,
+                        FrameLogs = timeoutFrameLogs
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
+
+                // -----------------------------------------------
+                // Phase 5: 策略模式 — 解析响应
+                // -----------------------------------------------
+                _sessionState.Touch();
+                result = handler.ParseResponse(responseData, context);
+                result.RequestData = requestData;
+                result.ResponseData = responseData;
+                result.ElapsedMs = sw.ElapsedMilliseconds;
+                result.FrameLogs = allFrameLogs;
+                _log?.Debug($"[UDS] ParseResponse: Success={result.Success} Sid=0x{result.Sid:X2}" +
+                    (result.NrcCode.HasValue ? $" NRC=0x{result.NrcCode:X2}" : ""));
+
+                // -----------------------------------------------
+                // Phase 5.1: 特殊 SID 状态同步
+                //   0x10 正响应 → 更新会话状态
+                //   0x11 正响应 → ECU 复位后回到 Default + Locked
+                // -----------------------------------------------
+                if (result.Success && sid == 0x10 && subFunction.HasValue)
+                {
+                    _sessionState.TransitionTo((SessionType)subFunction.Value);
+                }
+                else if (result.Success && sid == 0x11)
+                {
+                    // ECU 复位后回到 Default + 未解锁，但不影响 CAN 连接（地址不变）
+                    _sessionState.LockSecurity();
+                    _sessionState.TransitionTo(SessionType.Default);
+
+                    // 根据 ISO 14229-1，ECU 复位后需要等待 P3 服务器恢复时间
+                    // 硬复位(0x01)/KeyOffOn(0x02) 需要较长时间，软复位(0x03)相对较短
+                    int resetDelayMs = subFunction.HasValue && subFunction.Value == 0x03
+                        ? UdsTiming.SoftResetDelayMs
+                        : UdsTiming.HardResetDelayMs;
+                    await Task.Delay(resetDelayMs, ct);
+                }
+
+                // -----------------------------------------------
+                // Phase 6: 观察者模式 — 发布事件 + 记录日志
+                // -----------------------------------------------
+                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+
+                return result;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 传输阶段取消（用户停止批量/断开/销毁）：预期控制流而非服务异常——
+                // 遵循 P2-18 约定返回结果对象而非裸抛（与排队阶段取消语义一致），
+                // 不触发 OnStackError/OnDiagnosticEvent（取消不是诊断结果，避免错误面板误报）
+                _log?.Info($"[UDS] SID=0x{sid:X2} 执行被取消（耗时 {sw.ElapsedMilliseconds}ms）");
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = sid,
+                    TransportError = "请求执行被取消",
+                    ElapsedMs = sw.ElapsedMilliseconds
+                };
+            }
+            catch (Exception ex)
+            {
+                OnStackError($"服务执行异常 SID=0x{sid:X2}", ex);
+                result = new UdsServiceResult
+                {
+                    Success = false, Sid = sid,
+                    TransportError = ex.Message,
+                    ElapsedMs = sw.ElapsedMilliseconds
+                };
+                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                return result;
+            }
+            finally
+            {
+                // P1-12 ①：先释放执行权（幂等），再发布锁内累积的会话变更——
+                // 订阅者永远在锁外被调用；订阅者异常由 PublishSessionChanged 隔离。
+                gate.Dispose();
+                Interlocked.Exchange(ref _insideExecutionLock, 0);
+                FlushPendingSessionChanged();
+            }
+        }
+
+        public async Task<UdsServiceResult> ExecuteRawAsync(
+            byte[] requestData, byte expectedSid, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            ThrowIfNotOpen();
+
+            // P0-4：RAII 作用域句柄自动释放执行权（含异常路径），不再需要 finally
+            // P1-12 ①：显式 try/finally——先释放执行权再发布延迟的会话变更（见 ExecuteAsync）
+            // P2-18：排队取消统一为结果对象（见 ExecuteAsync）
+            AsyncExecutionGate.GateHandle gate;
+            try
+            {
+                gate = await _executionLock.AcquireAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = expectedSid,
+                    RequestData = requestData,
+                    TransportError = "请求排队等待执行时被取消",
+                    ElapsedMs = 0
+                };
+            }
+            Interlocked.Exchange(ref _insideExecutionLock, 1);
+            var sw = Stopwatch.StartNew();
+
+            try
+            {
+                var txResult = await _transport.SendAndWaitAsync(
+                    requestData, UdsTiming.ExtendedP2Ms, ct);
+                var responseData = txResult.ResponseData;
+
+                var result = new UdsServiceResult
+                {
+                    Success = responseData.Length > 0 && responseData[0] == (expectedSid | 0x40),
+                    Sid = expectedSid,
+                    RequestData = requestData,
+                    ResponseData = responseData,
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    FrameLogs = txResult.FrameLogs
+                };
+
+                if (!result.Success && responseData.Length >= 3 && responseData[0] == 0x7F)
+                    result.NrcCode = responseData[2];
+
+                _sessionState.Touch();
+                OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
+                return result;
+            }
+            catch (Exception ex)
+            {
+                // 传输超时异常携带实测帧日志（含重发的请求帧）→ 显示层以实测帧渲染请求列；
+                // 非超时异常（无携带帧）回退空帧日志
+                var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs
+                    ?? Array.Empty<IsoTpFrameLog>();
+                var result = new UdsServiceResult
+                {
+                    Success = false, Sid = expectedSid,
+                    RequestData = requestData,
+                    TransportError = ex.Message,
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    FrameLogs = timeoutFrameLogs
+                };
+                OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
+                return result;
+            }
+            finally
+            {
+                // P1-12 ①：先释放执行权（幂等），再发布锁内累积的会话变更
+                gate.Dispose();
+                Interlocked.Exchange(ref _insideExecutionLock, 0);
+                FlushPendingSessionChanged();
+            }
+        }
+
+        // ============================================================
+        //   Tester Present
+        // ============================================================
+
+        public async Task StartTesterPresentAsync(TimeSpan interval, CancellationToken ct = default)
+        {
+            ThrowIfNotOpen();
+
+            // P1-13：先等待旧循环退出（根除 Start→Stop→Start 快速切换的瞬时双循环）
+            await StopTesterPresentAsync();
+
+            // 循环动作：功能寻址发送 0x3E 0x80（抑制正响应），不注册接收器，避免竞争 _rxId 队列
+            var runner = new PeriodicLoopRunner(
+                tickAction: token => TesterPresentTickAsync(token),
+                interval: interval,
+                onTickFaulted: ex => _log?.Error(ex, "[UDS] TesterPresent 异常"));
+
+            // 外部 ct 联动停止（保持原 linkedCts 语义）；Stop 时注销
+            var externalReg = ct.CanBeCanceled
+                ? ct.Register(() => runner.Stop())
+                : default;
+
+            lock (_testerPresentLock)
+            {
+                _testerPresentRunner = runner;
+                _testerPresentExternalCtReg = externalReg;
+            }
+
+            runner.Start(); // Start 内部幂等停旧 + 循环体持有局部引用，返回后即可安全 Stop
+        }
+
+        public async Task StopTesterPresentAsync()
+        {
+            PeriodicLoopRunner? runner;
+            CancellationTokenRegistration externalReg;
+
+            lock (_testerPresentLock)
+            {
+                runner = _testerPresentRunner;
+                externalReg = _testerPresentExternalCtReg;
+                _testerPresentRunner = null;
+                _testerPresentExternalCtReg = default;
+            }
+
+            externalReg.Dispose(); // 注销外部 ct 联动（防泄漏）
+
+            if (runner != null)
+            {
+                // P1-13：取消并等待循环退出（runner.Stop 内部 3s 超时兜底）——
+                // 放到线程池执行，不阻塞调用方线程
+                await Task.Run(() => runner.Stop());
+            }
+        }
+
+        /// <summary>
+        /// P1-13：TesterPresent 单次 tick——发送 0x3E 0x80（功能寻址，抑制正响应）并刷新会话活动时间。
+        /// ISO 14229-1: 0x3E 的 SuppressPositiveResponse 位 (bit 7) 置 1 时 ECU 不回复。
+        /// 单次异常由 PeriodicLoopRunner 的 onTickFaulted 隔离（循环继续），取消由 runner 处理。
+        /// </summary>
+        private async Task TesterPresentTickAsync(CancellationToken ct)
+        {
+            var requestData = new byte[] { 0x3E, 0x80 };
+            await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
+            _sessionState.Touch();
+        }
+
+        // ============================================================
+        //   响应解析 — 安全访问 Seed 提取
+        //   (密钥计算已委托给 SecurityAlgorithmManager)
+        // ============================================================
+
+        private static byte[]? ExtractSeed(byte[] responseData, byte expectedLevel)
+        {
+            // 正响应: 67 [level] [seed...], 负响应: 7F 27 [NRC]
+            // 当ECU已解锁安全等级时，返回全0种子，响应可能只有2字节 (67 01)
+            // P2-10：校验响应 level 与请求一致（ISO 14229-1）——
+            // null = 响应异常（SID 非 0x67 / level 不匹配 / 长度不足）；空数组 = ECU 已解锁
+            if (responseData == null || responseData.Length < 2) return null;
+            if (responseData[0] != (0x27 | 0x40)) return null;
+            if (responseData[1] != expectedLevel) return null; // level 不匹配 → 异常（非"已解锁"）
+
+            // 提取种子部分（从第3字节开始，可能为空）
+            if (responseData.Length > 2)
+            {
+                int seedLen = responseData.Length - 2;
+                byte[] seed = new byte[seedLen];
+                Array.Copy(responseData, 2, seed, 0, seedLen);
+                return seed;
+            }
+
+            // 响应只有2字节 (67 01)，返回空种子（表示ECU已解锁）
+            return Array.Empty<byte>();
+        }
+
+        private static bool IsAllZero(byte[] data)
+        {
+            if (data == null) return true;
+            foreach (byte b in data)
+            {
+                if (b != 0) return false;
+            }
+            return true;
+        }
+
+        // ============================================================
+        //   辅助
+        // ============================================================
+
+        /// <summary>
+        /// P1-12 ①：状态机内部事件处理器——锁内只记录、锁外发布。
+        /// 持执行锁时（请求在途）延迟到锁外统一发布，防止订阅者同步重入自死锁、
+        /// 订阅者异常污染请求结果、以及订阅者慢操作拉长持锁时间；
+        /// 锁外（S3 定时器回退等）立即发布，保持会话回退的即时性。
+        /// </summary>
+        private void OnSessionStateChanged()
+        {
+            var snapshot = _sessionState.Snapshot; // 原子快照（状态机内部 lock 保护）
+            if (Volatile.Read(ref _insideExecutionLock) != 0)
+            {
+                // 请求在途（执行门内）：延迟到 finally 中锁外发布
+                _pendingSessionSnapshot = snapshot;
+                Interlocked.Exchange(ref _sessionChangedDirty, 1);
+            }
+            else
+            {
+                PublishSessionChanged(snapshot);
+            }
+        }
+
+        /// <summary>
+        /// P1-12 ①：发布会话变更事件——订阅者异常隔离（观察者规范）：
+        /// 单个订阅者抛异常不得影响协议栈其他逻辑，记录 Error 日志后继续。
+        /// </summary>
+        private void PublishSessionChanged(UdsSessionInfo snapshot)
+        {
+            try
+            {
+                SessionChanged?.Invoke(this, snapshot);
+            }
+            catch (Exception ex)
+            {
+                _log?.Error(ex, "[UDS] SessionChanged 订阅者异常（已隔离，不影响协议栈）");
+            }
+        }
+
+        /// <summary>
+        /// P1-12 ①：发布锁内累积的延迟会话变更（必须在执行锁释放后调用）。
+        /// 幂等：无脏标记时不做任何事。
+        /// </summary>
+        private void FlushPendingSessionChanged()
+        {
+            if (Interlocked.Exchange(ref _sessionChangedDirty, 0) == 1)
+            {
+                PublishSessionChanged(_pendingSessionSnapshot);
+            }
+        }
+
+        private void OnDiagnosticEvent(UdsServiceResult result, string serviceName)
+        {
+            try
+            {
+                var now = DateTime.Now.ToString("HH:mm:ss.fff");
+                var txId = _transport.TxId;
+                var rxId = _transport.RxId;
+                var sid = $"0x{result.Sid:X2}";
+
+                // 请求/响应列: 实测帧日志的实际帧字节流（与详情面板 ISO-TP Frames 同源）
+                var reqHex = FormatRequestDisplay(result.RequestData, result.FrameLogs);
+
+                var respHex = FormatResponseDisplay(result.ResponseData, result.FrameLogs);
+
+                // DLC 计算 — 实际总线传输总字节数（实测帧日志优先，无帧日志按编码规则推测）：
+                //   请求方向: 发送帧（SF/FF/CF，不含流控）长度求和
+                //   响应方向: 接收帧长度求和；ECU 可用 CAN FD 响应经典 CAN 请求，故按实测帧判定
+                int reqDlc = CalculateRequestDlc(result.RequestData, result.FrameLogs);
+                int respDlc = CalculateResponseDlc(result.ResponseData, result.FrameLogs);
+                
+                // 响应状态
+                UdsResponseStatus rxStatus;
+                byte? nrcCode = null;
+                string statusDetail = string.Empty;
+                if (result.Success)
+                    rxStatus = UdsResponseStatus.Positive;
+                else if (result.NrcCode.HasValue)
+                {
+                    rxStatus = UdsResponseStatus.Negative;
+                    nrcCode = result.NrcCode;
+                }
+                else if (!string.IsNullOrEmpty(result.TransportError))
+                    rxStatus = UdsResponseStatus.Timeout;
+                else if (!string.IsNullOrEmpty(result.ValidationError))
+                {
+                    rxStatus = UdsResponseStatus.Validation;
+                    statusDetail = result.ValidationError;
+                }
+                else
+                    rxStatus = UdsResponseStatus.Fail;
+
+                var respPayloadHex = result.ResponseData.Length > 0
+                    ? BitConverter.ToString(result.ResponseData).Replace("-", " ")
+                    : string.Empty;
+
+                // ★ 合并为单行：请求 + 响应在同一行显示
+                DiagnosticEvent?.Invoke(this, new UdsLogEntry
+                {
+                    Timestamp = now,
+                    Direction = $"{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})",
+                    Service = sid,
+                    RequestData = reqHex,
+                    ResponseData = respHex,
+                    ResponsePayload = respPayloadHex,
+                    Status = rxStatus,
+                    NrcCode = nrcCode,
+                    StatusDetail = statusDetail,
+                    IsPositive = result.Success,
+                    FrameLogs = result.FrameLogs
+                });
+            }
+            catch (Exception ex)
+            {
+                // P1-23：事件处理异常不应中断主流程（AGENTS 5.2 禁止裸 catch——记录日志可诊断）
+                _log?.Error(ex, "[UDS] DiagnosticEvent 订阅者异常（已隔离，不影响协议栈）");
+            }
+        }
+
+        /// <summary>
+        /// 计算请求方向的 DLC（实际总线传输总字节数）。
+        ///
+        /// 实测优先：从帧日志取发送方向（不含流控帧）的原始帧长度求和——这是
+        /// 真实发送到总线的字节数（CAN FD 单帧含物理层填充到 8 字节、多帧含全部帧）。
+        /// 无帧日志（如 TesterPresent 无等待发送路径）时按编码规则推测：
+        ///   净荷 ≤ 7B:   经典 SF, DLC = 1 + 净荷；CAN FD 模式帧填充到 8（ISO 15765-2 最小帧长），DLC = 8
+        ///   净荷 8-62B:  CAN FD SF escape, DLC = 2 + 净荷
+        ///   净荷 > 上限:  多帧, DLC = 首帧帧长（8/64）
+        /// </summary>
+        private int CalculateRequestDlc(byte[] requestData, IReadOnlyList<IsoTpFrameLog>? frameLogs)
+        {
+            if (requestData == null || requestData.Length == 0)
+                return 0;
+
+            int measured = SumFrameLengths(frameLogs, IsoTpFrameDirection.Send);
+            if (measured >= 0)
+                return measured;
+
+            return EstimateDlc(requestData.Length, _connectionConfig?.FdFrame ?? true);
+        }
+
+        /// <summary>计算响应方向的 DLC，规则同 <see cref="CalculateRequestDlc"/>（实测 Receive 方向帧）。</summary>
+        private int CalculateResponseDlc(byte[] responseData, IReadOnlyList<IsoTpFrameLog>? frameLogs)
+        {
+            if (responseData == null || responseData.Length == 0)
+                return 0;
+
+            int measured = SumFrameLengths(frameLogs, IsoTpFrameDirection.Receive);
+            if (measured >= 0)
+                return measured;
+
+            return EstimateDlc(responseData.Length, _connectionConfig?.FdFrame ?? true);
+        }
+
+        /// <summary>按编码规则推测 DLC（帧日志不可用时的兜底路径）。</summary>
+        private static int EstimateDlc(int payloadLength, bool useCanFd)
+        {
+            if (payloadLength <= UdsTiming.SingleFrameMaxData)
+                return useCanFd ? 8 : payloadLength + 1;
+
+            int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
+            if (payloadLength <= sfMax)
+                return payloadLength + 2;
+
+            return useCanFd ? UdsTiming.CanFdFrameSize : 8;
+        }
+
+        /// <summary>
+        /// 汇总指定方向（不含流控帧）的原始帧字节数；该方向无任何帧时返回 -1 表示不可实测。
+        /// </summary>
+        private static int SumFrameLengths(IReadOnlyList<IsoTpFrameLog>? frameLogs, IsoTpFrameDirection direction)
+        {
+            if (frameLogs == null || frameLogs.Count == 0)
+                return -1;
+
+            int total = 0;
+            bool any = false;
+            foreach (IsoTpFrameLog frame in frameLogs)
+            {
+                if (frame.Direction != direction || frame.Kind == IsoTpFrameKind.FlowControl)
+                    continue;
+                total += frame.RawData?.Length ?? 0;
+                any = true;
+            }
+            return any ? total : -1;
+        }
+
+        /// <summary>
+        /// 格式化请求列显示：实测优先——直接取帧日志中发送方向（跳过流控帧）的实际帧字节流，
+        /// 与详情面板 ISO-TP Frames 条目、DLC 实测同源（Single Source of Truth），
+        /// CAN FD 短帧的 0xAA 物理填充、多帧全部帧序均如实显示。
+        /// 无帧日志时（理论不发生于常规路径）按编码规则推测兜底。
+        /// </summary>
+        private string FormatRequestDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
+        {
+            string measured = UdsMessageFormatter.BuildFrameStreamHex(frameLogs, IsoTpFrameDirection.Send);
+            if (measured.Length > 0)
+                return measured;
+
+            return UdsMessageFormatter.BuildIsoTpMessageHex(data, _connectionConfig?.FdFrame ?? true);
+        }
+
+        /// <summary>
+        /// 责任链拦截（如安全校验失败）时，尝试构建请求净荷用于诊断日志显示。
+        /// 构建失败不影响拦截结果（返回空数组，请求列显示为空）。
+        /// </summary>
+        private byte[] TryBuildRequestForDisplay(byte sid, UdsServiceContext context)
+        {
+            try
+            {
+                if (_serviceFactory.IsSupported(sid))
+                    return _serviceFactory.Create(sid).BuildRequest(context);
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[UDS] 责任链拦截时构建请求净荷失败，SID=0x{sid:X2}，异常: {ex.Message}");
+            }
+            return Array.Empty<byte>();
+        }
+
+        /// <summary>
+        /// 格式化响应列显示：实测优先——直接取帧日志中接收方向（跳过流控帧）的实际帧字节流，
+        /// 与请求列、详情面板 ISO-TP Frames 条目、DLC 实测同源（Single Source of Truth）。
+        ///
+        /// 2026-08-26 统一数据来源：原实现做三处显示层加工导致与详情面板/请求列不一致——
+        /// ① 截断尾部 0x00 填充（ECU 实际发送的填充字节被丢弃）② 补 0xCC 合成填充
+        /// （覆盖 ECU 真实填充，总线数据被显示层篡改）③ 强制 8 字节分行（与请求列格式不对称）。
+        /// 统一后显示 ECU 实际发送的完整字节序列，所见即总线所传。
+        /// 无帧日志时按编码规则推测兜底（0xCC 填充、8 字节分行仅保留于此兜底路径）。
+        /// </summary>
+        private static string FormatResponseDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
+        {
+            if (data == null || data.Length == 0)
+                return string.Empty;
+
+            string measured = UdsMessageFormatter.BuildFrameStreamHex(frameLogs, IsoTpFrameDirection.Receive);
+            if (measured.Length > 0)
+                return measured;
+
+            return UdsMessageFormatter.FormatIsoTpFrames(data, 0xCC, true, true);
+        }
+
+        private void OnStackError(string message, Exception? ex = null,
+            UdsErrorKind kind = UdsErrorKind.DiagnosticError)
+        {
+            if (ex != null)
+                _log?.Error(ex, $"[UDS Stack] {message}");
+            else
+                _log?.Error($"[UDS Stack] {message}");
+
+            // P1-23：订阅者异常隔离（观察者契约，与 PublishSessionChanged 同模式）——
+            // OnStackError 常在 ExecuteAsync 的 catch 内被调用，订阅者异常逃逸会
+            // 替换原始异常、破坏请求失败语义；隔离后记录日志继续。
+            try
+            {
+                StackError?.Invoke(this, new UdsStackError
+                {
+                    Message = message,
+                    Exception = ex,
+                    Timestamp = DateTime.Now,
+                    Kind = kind
+                });
+            }
+            catch (Exception subscriberEx)
+            {
+                _log?.Error(subscriberEx, "[UDS] StackError 订阅者异常（已隔离，不影响协议栈）");
+            }
+        }
+
+        private void ThrowIfNotOpen()
+        {
+            if (!IsOpen) throw new InvalidOperationException("协议栈未打开");
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(UdsProtocolStack));
+        }
+
+        public void Dispose()
+        {
+            // P0-4 修复：Interlocked 原子置位，Dispose 幂等（重复调用安全）
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            // P1-13：先停止 TesterPresent 循环（取消 + 等待退出，3s 超时兜底）——
+            // 循环不得在传输层关闭后继续发送（否则反复 Error 日志）
+            StopTesterPresentAsync().GetAwaiter().GetResult();
+
+            // 释放传输层
+            _transport.Dispose();
+
+            // 退订状态变更事件，防止 Dispose 后意外回调
+            _sessionState.StateChanged -= _onStateChanged;
+
+            // 修复 P1-13：取消订阅 CAN 适配器错误事件，防止内存泄漏
+            _canAdapter.ErrorOccurred -= _onAdapterError;
+            _onAdapterError = null;
+
+            // 释放会话状态机（包含后台 S3 超时检查定时器）
+            _sessionState.Dispose();
+
+            // P0-4 修复：释放串行化锁——AsyncExecutionGate.Dispose 内部先等待在途请求排空
+            //（2s 超时尽力而为），在途持有者的 Release 在关闭后调用亦幂等，无 finally 异常
+            _executionLock.Dispose();
+
+            // 修复 P2：释放 CAN 适配器（实现了 IDisposable）
+            (_canAdapter as IDisposable)?.Dispose();
+
+            _log?.Info("[UDS Stack] 已释放");
+        }
+    }
+}

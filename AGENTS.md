@@ -1,4 +1,4 @@
-# AGENTS.md — ToolKitHMI 项目指南
+# AGENTS.md — Allinone 项目指南
 
 > **版本**: 2.2  
 > **适用范围**: 全项目代码编写、Bug 修复、Review  
@@ -10,7 +10,7 @@
 
 ### 0.1 项目定位
 
-ToolKitHMI 是面向汽车 ECU 开发调试的 HMI 工具集桌面应用，提供 CAN 报文收发与总线监控、UDS（ISO 14229）诊断、HWA IO 配置代码/JSON 生成、Excel→NVM 信号映射等能力。
+Allinone 是面向汽车 ECU 开发调试的 HMI 工具集桌面应用，提供 CAN 报文收发与总线监控、UDS（ISO 14229）诊断、HWA IO 配置代码/JSON 生成、Excel→NVM 信号映射等能力。
 
 ### 0.2 技术栈
 
@@ -28,8 +28,8 @@ ToolKitHMI 是面向汽车 ECU 开发调试的 HMI 工具集桌面应用，提�
 ### 0.3 解决方案结构
 
 ```
-ToolKitHMI.sln
-├── ToolKitHMI/                 主应用（WPF WinExe）
+Allinone.sln
+├── Allinone/                 主应用（WPF WinExe）
 │   ├── Views/ ViewModels/      页面与 VM（Prism Region 导航）
 │   ├── Services/
 │   │   ├── Can/                CAN 服务（Manager / Observer / Hardware / Factory / Abstractions）
@@ -38,7 +38,7 @@ ToolKitHMI.sln
 │   │   └── Excel/              Excel 解析
 │   ├── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
 │   └── Librarys/               硬件 interop DLL（内嵌资源）
-├── ToolKitHMI.Tests/           单元测试（xUnit）
+├── Allinone.Tests/           单元测试（xUnit）
 └── docs/                       架构与页面文档（views/*.md）
 ```
 
@@ -46,17 +46,17 @@ ToolKitHMI.sln
 
 ```powershell
 # 构建主应用
-dotnet build ToolKitHMI/ToolKitHMI.csproj
+dotnet build Allinone/Allinone.csproj
 
 # 构建测试项目（注意：RunTestsOnBuild 默认 true，build 即自动执行全部测试；
 # 仅做编译验证时用 -p:RunTestsOnBuild=false 跳过）
-dotnet build ToolKitHMI.Tests/ToolKitHMI.Tests.csproj -p:RunTestsOnBuild=false
+dotnet build Allinone.Tests/Allinone.Tests.csproj -p:RunTestsOnBuild=false
 
 # 运行指定测试
-dotnet test ToolKitHMI.Tests/ToolKitHMI.Tests.csproj --filter "FullyQualifiedName~CanMessageSubject"
+dotnet test Allinone.Tests/Allinone.Tests.csproj --filter "FullyQualifiedName~CanMessageSubject"
 
 # 发布（Release：win-x64 自包含单文件）
-dotnet publish ToolKitHMI/ToolKitHMI.csproj -c Release
+dotnet publish Allinone/Allinone.csproj -c Release
 ```
 
 ---
@@ -102,7 +102,7 @@ dotnet publish ToolKitHMI/ToolKitHMI.csproj -c Release
 - 🔴 文件名与类型名一致：`CanServiceManager.cs` → `CanServiceManager`、`ICanService.cs` → `ICanService`
 - 🔴 例外：**嵌套类型**（私有/内部的结构体、枚举、record、嵌套类）可随宿主类型同文件（如 `CanServiceManager.SendEntry` 结构体放在主文件内）；嵌套类型一旦被宿主外部引用，必须提升为独立文件的顶层类型
 - 🟡 仅与单一宿主类强绑定的枚举/结构体（如 `ChannelStatusInfo` + `ChannelConnectionState`）可暂随宿主文件；一旦被第二个类型引用，必须拆分为独立文件
-- 默认命名空间：`ToolKitHMI.{子目录名}`
+- 默认命名空间：`Allinone.{子目录名}`
 - 🟡 **接口/结果/上下文类型的拆分边界**：`Manager`、接口、值对象、结果类型不得混入同一文件（如 `SecurityAlgorithmManager` 不应与工厂接口同文件、`IsoTpFrame` 不应与解析器/编码器 6 个类型同文件）；仅结构体可随主类嵌套
 
 ---
@@ -600,7 +600,7 @@ private void LogDebug(string message) => _log.Debug(message);
 
 ### 12.1 命名与结构 🔴
 
-- 测试类命名 `{被测类名}Tests`，放在 `ToolKitHMI.Tests` 下与源码命名空间镜像的目录（如 `Services/CanMessageSubjectTests.cs` ↔ `ToolKitHMI/Services/Can/Observer/CanMessageSubject.cs`）
+- 测试类命名 `{被测类名}Tests`，放在 `Allinone.Tests` 下与源码命名空间镜像的目录（如 `Services/CanMessageSubjectTests.cs` ↔ `Allinone/Services/Can/Observer/CanMessageSubject.cs`）
 - 测试方法三段式命名：`{方法}_{场景}_{预期结果}`，如 `Attach_NullObserver_ThrowsArgumentNullException`、`SendAsync_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang`
 - 方法体按 AAA 分段：Arrange（构造）/ Act（执行）/ Assert（断言）
 - 断言统一使用 FluentAssertions；依赖替身使用 Moq
@@ -615,7 +615,7 @@ private void LogDebug(string message) => _log.Debug(message);
 ### 12.3 构建集成 🟡
 
 - 测试项目 `RunTestsOnBuild` 默认 `true`：`dotnet build` 测试项目即自动执行全部测试；仅做编译验证时加 `-p:RunTestsOnBuild=false`
-- 提交前运行全量测试：`dotnet test ToolKitHMI.Tests/ToolKitHMI.Tests.csproj`
+- 提交前运行全量测试：`dotnet test Allinone.Tests/Allinone.Tests.csproj`
 
 ### 12.4 覆盖要求 🔴
 
@@ -761,12 +761,12 @@ private void LogDebug(string message) => _log.Debug(message);
 
 ### 15.1 图标与图片 🔴
 
-- 图标/图片统一放 `ToolKitHMI/Assets/`，文件名小写；csproj 中以 `<Resource>` 嵌入
-- XAML 引用格式 `pack://application:,,,/ToolKitHMI;component/Assets/xxx.png`
+- 图标/图片统一放 `Allinone/Assets/`，文件名小写；csproj 中以 `<Resource>` 嵌入
+- XAML 引用格式 `pack://application:,,,/Allinone;component/Assets/xxx.png`
 
 ### 15.2 嵌入配置 JSON 🔴
 
-- 随应用分发的配置放 `ToolKitHMI/Files/*.json`，csproj 以 `EmbeddedResource` 嵌入，`LogicalName` 命名为 `Files.xxx.json`
+- 随应用分发的配置放 `Allinone/Files/*.json`，csproj 以 `EmbeddedResource` 嵌入，`LogicalName` 命名为 `Files.xxx.json`
 - 读取必须走程序集资源流（`Assembly.GetManifestResourceStream`），**禁止**依赖安装目录文件存在
 
 ### 15.3 硬件 interop DLL 🔴
@@ -801,13 +801,13 @@ private void LogDebug(string message) => _log.Debug(message);
 
 ### 17.1 版本号 🟡
 
-- `ToolKitHMI.csproj` 中 `Version` / `FileVersion` / `AssemblyVersion` 三处同步修改
+- `Allinone.csproj` 中 `Version` / `FileVersion` / `AssemblyVersion` 三处同步修改
 - 语义化版本：主版本（架构/协议不兼容变更）. 次版本（功能新增）. 修订号（Bug 修复）
 
 ### 17.2 发布配置 🔴
 
 - Release 发布即 win-x64 自包含单文件（`SelfContained` + `PublishSingleFile` + `IncludeNativeLibrariesForSelfExtract`，csproj 已固定，**禁止**改为框架依赖或裁剪模式）
-- 发布命令：`dotnet publish ToolKitHMI/ToolKitHMI.csproj -c Release`，产物在 `publish` 目录
+- 发布命令：`dotnet publish Allinone/Allinone.csproj -c Release`，产物在 `publish` 目录
 
 ### 17.3 发布前检查清单 🔴
 
@@ -860,7 +860,7 @@ private void LogDebug(string message) => _log.Debug(message);
 ### 19.2 View（XAML）固定要点 🔴
 
 ```xml
-<UserControl x:Class="ToolKitHMI.Views.XxxView"
+<UserControl x:Class="Allinone.Views.XxxView"
              xmlns:prism="http://prismlibrary.com/"
              prism:ViewModelLocator.AutoWireViewModel="True">
     <!-- 绑定一律指向 VM 公共属性；code-behind 仅限纯 UI 行为（13.4） -->

@@ -1,0 +1,148 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Allinone">
+
+    <!--  ========== Material CAN ID TextBox（带水印提示） ==========  -->
+    <Style x:Key="MaterialCanIdTextBoxStyle" TargetType="TextBox">
+        <Setter Property="Height" Value="32" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontFamily" Value="Consolas" />
+        <Setter Property="Foreground" Value="{DynamicResource UdsTextPrimary}" />
+        <Setter Property="Background" Value="{DynamicResource UdsInputBg}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource UdsAccent}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="local:WatermarkHelper.Watermark" Value="" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="4">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!--  水印提示（默认隐藏，文本为空且未聚焦时显示）  -->
+                            <TextBlock
+                                x:Name="WatermarkText"
+                                Grid.Row="0"
+                                Margin="{TemplateBinding Padding}"
+                                VerticalAlignment="Center"
+                                FontStyle="Italic"
+                                Foreground="{DynamicResource UdsTextMuted}"
+                                IsHitTestVisible="False"
+                                Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=(local:WatermarkHelper.Watermark)}"
+                                Visibility="Collapsed" />
+
+                            <!--  输入内容  -->
+                            <ScrollViewer
+                                x:Name="PART_ContentHost"
+                                Grid.Row="0"
+                                Margin="{TemplateBinding Padding}"
+                                VerticalAlignment="Center" />
+
+                            <!--  底部强调线  -->
+                            <Border
+                                x:Name="AccentLine"
+                                Grid.Row="1"
+                                Height="1"
+                                Background="{DynamicResource UdsBorder}"
+                                SnapsToDevicePixels="True" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <!--  文本为空时显示水印  -->
+                        <Trigger Property="Text" Value="">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="Text" Value="{x:Null}">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <!--  聚焦时隐藏水印  -->
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="AccentLine" Property="Background" Value="{DynamicResource UdsAccent}" />
+                        </Trigger>
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter TargetName="AccentLine" Property="Height" Value="2" />
+                            <Setter TargetName="AccentLine" Property="Background" Value="{DynamicResource UdsAccent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--  ========== Material 多行 HEX TextBox（与 CAN ID 同款视觉，支持多行 + 自动换行 + 滚动） ==========  -->
+    <Style x:Key="MaterialMultiLineHexStyle" TargetType="TextBox"
+           BasedOn="{StaticResource MaterialCanIdTextBoxStyle}">
+        <Setter Property="Height" Value="Auto" />
+        <Setter Property="MaxHeight" Value="150" />
+        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="VerticalContentAlignment" Value="Top" />
+        <Setter Property="AcceptsReturn" Value="True" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="4">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock
+                                x:Name="WatermarkText"
+                                Grid.Row="0"
+                                Margin="{TemplateBinding Padding}"
+                                VerticalAlignment="Top"
+                                FontStyle="Italic"
+                                Foreground="{DynamicResource UdsTextMuted}"
+                                IsHitTestVisible="False"
+                                Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=(local:WatermarkHelper.Watermark)}"
+                                Visibility="Collapsed" />
+
+                            <ScrollViewer
+                                x:Name="PART_ContentHost"
+                                Grid.Row="0"
+                                Margin="{TemplateBinding Padding}"
+                                VerticalAlignment="Top" />
+
+                            <Border
+                                x:Name="AccentLine"
+                                Grid.Row="1"
+                                Height="1"
+                                Background="{DynamicResource UdsBorder}"
+                                SnapsToDevicePixels="True" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Text" Value="">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="Text" Value="{x:Null}">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="AccentLine" Property="Background" Value="{DynamicResource UdsAccent}" />
+                        </Trigger>
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter TargetName="AccentLine" Property="Height" Value="2" />
+                            <Setter TargetName="AccentLine" Property="Background" Value="{DynamicResource UdsAccent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

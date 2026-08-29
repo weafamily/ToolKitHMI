@@ -1,7 +1,7 @@
 # SidebarView 规格文档（侧边栏导航页）
 
-> 视图：`ToolKitHMI/Views/SidebarView.xaml`（429 行）+ `SidebarView.xaml.cs`（12 行，仅 `InitializeComponent`）
-> ViewModel：`ToolKitHMI/ViewModels/SidebarViewModel.cs`（295 行）
+> 视图：`Allinone/Views/SidebarView.xaml`（429 行）+ `SidebarView.xaml.cs`（12 行，仅 `InitializeComponent`）
+> ViewModel：`Allinone/ViewModels/SidebarViewModel.cs`（295 行）
 > 模块注册：`Modules/SidebarModule.cs:21` → `RegisterViewWithRegion(RegionNames.SideBarRegion, typeof(SidebarView))`
 > 宿主：`Views/MainWindow.xaml` 左列 `ContentControl`（`SideBarRegion`），导航目标落到右列 `ContentRegion`
 > 本文档把 View + ViewModel 视为一个独立应用，作为全功能自动化测试的规格依据。
@@ -54,7 +54,7 @@
 | 资源 | 无订阅、无 Timer、无 CTS → `Destroy` 空实现符合接口契约 | `SidebarViewModel.cs:289-293` |
 | 生命周期 | 常驻页：`KeepAlive => true` | `SidebarViewModel.cs:285` |
 | 可靠性 | 构造参数非空校验 | `SidebarViewModel.cs:37-38` |
-| 日志 | Debug/Info/Warn 受 `ENABLE_LOG_SIDEBAR` 控制，Error 始终输出 | `SidebarViewModel.cs:25-32`；`ToolKitHMI.csproj:8` |
+| 日志 | Debug/Info/Warn 受 `ENABLE_LOG_SIDEBAR` 控制，Error 始终输出 | `SidebarViewModel.cs:25-32`；`Allinone.csproj:8` |
 | 一致性 | `TargetView` 字符串必须与 `App.xaml.cs` 的 `RegisterForNavigation` 名称一致 | `App.xaml.cs:427-434` |
 
 ---
@@ -128,7 +128,7 @@ View 通过 `Microsoft.Xaml.Behaviors` 的 `EventTrigger(MouseLeftButtonDown) + 
 
 1. **菜单分组折叠的组合结构**：`MenuItemModel` 自身既是分组也是子项（`IsGroup` + `Children`，`MenuItemModel.cs:38, 55`），组合模式的轻量实现——只有两级、无递归模板，因此展开态用 `GroupTemplate`（标题 + 子项 `ItemsControl`，`SidebarView.xaml:281-289`）静态嵌套即可，避免 `HierarchicalDataTemplate` 的开销。
 2. **展开/折叠双模板切换**：顶层 `ItemsControl` 用 `Style.Triggers` 依 `IsSidebarExpanded` 在 `GroupTemplate` 与 `CollapsedGroupTemplate` 间切换（`SidebarView.xaml:415-424`）。折叠态模板**直接铺开 `Children` 且不渲染分组标题**（:364-367），因此折叠态下 `IsExpanded` 不影响可见性、`ToggleGroupCommand` 也无入口——这是刻意的信息密度取舍。
-3. **图标渲染策略（`ContentControl` + `DataTrigger`）**：默认字体图标（`IconFont` = `Segoe MDL2 Assets`，`App.xaml:18`），`IconKind==Geometry` 换 `Path`，`IconKind==Image` 换 `Image`（`SidebarView.xaml:194-233`）。当前所有子项均为 `Image`（pack 相对路径 `/ToolKitHMI;component/Assets/*.png`），汉堡按钮用字体图标 `&#xE700;`（:388）。
+3. **图标渲染策略（`ContentControl` + `DataTrigger`）**：默认字体图标（`IconFont` = `Segoe MDL2 Assets`，`App.xaml:18`），`IconKind==Geometry` 换 `Path`，`IconKind==Image` 换 `Image`（`SidebarView.xaml:194-233`）。当前所有子项均为 `Image`（pack 相对路径 `/Allinone;component/Assets/*.png`），汉堡按钮用字体图标 `&#xE700;`（:388）。
 4. **导航单出口**：只有 `SelectedItem` 的 setter 会调用 `OnNavigate`（:58-62），`SelectItem` 命令只负责合法性过滤后赋值（:100-101）。由 `SetProperty` 的相等判断天然去重——**重复点击同一项不会重复导航**。
 5. **导航结果回调而非返回值**：`RequestNavigate` 的第三参回调判定 `result == null || !result.Success` 并记录 `result?.Exception?.Message`（:255-263），适配 Prism 9 的 `INavigationResult` 属性改名（注释 :257）。
 6. **条件编译日志包装**：`[Conditional("ENABLE_LOG_SIDEBAR")]` 修饰 `LogDebug/LogInfo/LogWarn`（:25-30），未定义符号时调用点被编译期擦除，零运行时开销；`LogError` 无条件保留（:31-32）。
@@ -164,7 +164,7 @@ View 通过 `Microsoft.Xaml.Behaviors` 的 `EventTrigger(MouseLeftButtonDown) + 
 4. 三个分组均 `IsGroup=true`、`IsExpanded=true`；子项 `IconKind=Image` 且 `Icon` 为 pack 相对路径。
 5. `MenuItems.SelectMany(g => g.Children).FirstOrDefault()` 取首项（:223）→ 设 `IsSelected=true` → 赋值 `SelectedItem` → **在构造函数阶段即触发一次 `RequestNavigate`**（:226-228）+ Info 日志。
 
-**B. `ToggleSidebar()`（:84-88）**：取反 `IsSidebarExpanded` → `SetProperty` 触发 `PropertyChanged` → 根 `Border.Width` 220/56、`ToolKit` 标题与分隔线可见性、顶层 `ItemTemplate` 切换 → Info 日志"侧边栏 展开/折叠"。
+**B. `ToggleSidebar()`（:84-88）**：取反 `IsSidebarExpanded` → `SetProperty` 触发 `PropertyChanged` → 根 `Border.Width` 220/56、`Allinone` 标题与分隔线可见性、顶层 `ItemTemplate` 切换 → Info 日志"侧边栏 展开/折叠"。
 
 **C. `ToggleGroup(group)`（:91-95）**：`group != null && group.IsGroup` → 取反 `IsExpanded`；否则静默忽略（无日志）。UI 侧联动：子项 `ItemsControl.Visibility`（:287）与箭头 `RotateTransform.Angle`（:160-161，`CenterX=4, CenterY=3`）。
 
@@ -286,11 +286,11 @@ SidebarView.xaml ──DataTemplate/Behaviors──> SidebarViewModel
 |---|---|---|---|
 | 汉堡按钮图标 | `&#xE700;` | 字体字形 | `SidebarView.xaml:388` |
 | 图标字体 | `Segoe MDL2 Assets`（`x:Key="IconFont"`，全局） | `FontFamily` | `App.xaml:18` |
-| CAN | `/ToolKitHMI;component/Assets/canoe.png` | pack 相对路径 | `SidebarViewModel.cs:130` |
-| UDS | `/ToolKitHMI;component/Assets/iso.png` | 同上 | :139 |
+| CAN | `/Allinone;component/Assets/canoe.png` | pack 相对路径 | `SidebarViewModel.cs:130` |
+| UDS | `/Allinone;component/Assets/iso.png` | 同上 | :139 |
 | INPUT / OUTPUT / ANALOG | `input.png` / `output.png` / `analog.png` | 同上 | :159, :168, :177 |
 | 工具箱三项 | `json.png` / `enum.png` / `xlsx.png` | 同上 | :197, :206, :215 |
-| 资源打包 | `<Resource Include="Assets\*.png" />` | MSBuild Resource | `ToolKitHMI.csproj:111-115` |
+| 资源打包 | `<Resource Include="Assets\*.png" />` | MSBuild Resource | `Allinone.csproj:111-115` |
 
 ### 5.4 编码与样式常量
 
@@ -326,7 +326,7 @@ SidebarView.xaml ──DataTemplate/Behaviors──> SidebarViewModel
 | AC-SB-01 | Mock `IRegionManager`、`ILogService` | `new SidebarViewModel(rm, log)` | `MenuItems.Count == 3`；标题依次为「通信工具」「输入采集输出控制」「工具箱」 |
 | AC-SB-02 | 同上 | 统计所有 `Children` | 共 8 个子项；顺序为 CAN, UDS, INPUT, OUTPUT, ANALOG, HWA测试配置工具, ENUM代码生成工具, EPRM信号提取工具 |
 | AC-SB-03 | 同上 | 检查每个分组 | `IsGroup==true`、`IsExpanded==true`、`TargetView==null` |
-| AC-SB-04 | 同上 | 检查每个子项 | `IsGroup==false`、`IconKind==MenuIconType.Image`、`Icon` 以 `/ToolKitHMI;component/Assets/` 开头、`TargetView` 非空 |
+| AC-SB-04 | 同上 | 检查每个子项 | `IsGroup==false`、`IconKind==MenuIconType.Image`、`Icon` 以 `/Allinone;component/Assets/` 开头、`TargetView` 非空 |
 | AC-SB-05 | 构造完成 | 检查 `SelectedItem` 与高亮 | `SelectedItem.Title=="CAN"`；仅该项 `IsSelected==true` |
 | AC-SB-06 | 构造完成 | 断言 `RequestNavigate` 调用 | 被调用 1 次，参数 `("ContentRegion", "CanToolView", <callback>)` |
 | AC-SB-07 | 构造完成 | 执行 `SelectItemCommand`（ANALOG 项） | `RequestNavigate` 以 `("ContentRegion","AnalogDataView",...)` 调用；`SelectedItem` 为 ANALOG |

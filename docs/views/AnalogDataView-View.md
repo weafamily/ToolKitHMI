@@ -1,8 +1,8 @@
 # AnalogDataView 规格文档（模拟量监控页）
 
-> 视图：`ToolKitHMI/Views/AnalogDataView.xaml`（180 行）+ `AnalogDataView.xaml.cs`（12 行，仅 `InitializeComponent`）
-> ViewModel：`ToolKitHMI/ViewModels/AnalogDataViewModel.cs`（550 行）
-> 配置：`ToolKitHMI/Files/analog.json`（963 行，嵌入资源 `Files.analog.json`）
+> 视图：`Allinone/Views/AnalogDataView.xaml`（180 行）+ `AnalogDataView.xaml.cs`（12 行，仅 `InitializeComponent`）
+> ViewModel：`Allinone/ViewModels/AnalogDataViewModel.cs`（550 行）
+> 配置：`Allinone/Files/analog.json`（963 行，嵌入资源 `Files.analog.json`）
 > 导航注册：`App.xaml.cs:429` → `RegisterForNavigation<AnalogDataView, AnalogDataViewModel>()`，宿主区域 `ContentRegion`
 > 本文档把 View + ViewModel 视为一个独立应用，作为全功能自动化测试的规格依据。
 
@@ -54,7 +54,7 @@
 | 异常 | 动画任务异常必须自吞，避免 `UnobservedTaskException` | `AnalogDataViewModel.cs:520-526` |
 | 资源 | 观察者注册必须有对应注销（离开 + 销毁 + `App.OnExit`） | `AnalogDataViewModel.cs:316, 332`；`App.xaml.cs:101-133` |
 | 生命周期 | 非持久化页：离开即从 Region 移除 | `AnalogDataViewModel.cs:307` `KeepAlive => false` |
-| 日志 | Debug/Info/Warn 受 `ENABLE_LOG_ANALOGDATA` 条件编译控制；Error 始终输出 | `AnalogDataViewModel.cs:52-59`；`ToolKitHMI.csproj:8` |
+| 日志 | Debug/Info/Warn 受 `ENABLE_LOG_ANALOGDATA` 条件编译控制；Error 始终输出 | `AnalogDataViewModel.cs:52-59`；`Allinone.csproj:8` |
 | 编码 | 配置读取显式 UTF-8 | `AnalogDataViewModel.cs:110`；`EmbeddedResourceHelper.cs:19` |
 
 ---
@@ -123,7 +123,7 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 
 ### 2.5 关键 OOP 决策
 
-1. **ActivationScope（代际句柄状态机）**：`Enter()` 返回不可变句柄并自增代际，`Leave()` 再自增使所有在途句柄失效，`IsCurrent` 是唯一校验点（`Globals/ActivationScope.cs:26-58`）。解决"await 期间导航离开 → 观察者注册到已销毁 VM 且永不注销"的泄漏（回归测试 `ToolKitHMI.Tests/ViewModels/DataPageActivationTests.cs:168-193`）。
+1. **ActivationScope（代际句柄状态机）**：`Enter()` 返回不可变句柄并自增代际，`Leave()` 再自增使所有在途句柄失效，`IsCurrent` 是唯一校验点（`Globals/ActivationScope.cs:26-58`）。解决"await 期间导航离开 → 观察者注册到已销毁 VM 且永不注销"的泄漏（回归测试 `Allinone.Tests/ViewModels/DataPageActivationTests.cs:168-193`）。
 2. **匿名观察者工厂**：`ObserverExtensions.CreateMessageObserver(id, onMessage, onStatus)` 用私有 `AnonymousObserver` 封装两个委托（`Observer/ObserverExtensions.cs:15-45`），ViewModel 无需为一次订阅定义类型；`id` 用 `$"AnalogDataViewModel_{Guid.NewGuid():N}"`（:286）保证唯一，避免 `CanMessageSubject` 按 `ObserverId` 覆盖注册（`CanMessageSubject.cs:90`）。
 3. **信号解析元信息值类型**：私有 `struct AnalogParseInfo { CardIndex, ByteIdx }`（:544-548）——热路径按索引直取，避免高频回调中构造对象（AGENTS 9.1）。
 4. **索引对齐的独立计数器**：`cardIndex` 与循环变量 `i` 分离（:163、:196），跳过 `FrameIndex` 未匹配的信号后仍保证 `映射表.CardIndex ≡ Cards 下标`。
@@ -276,7 +276,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 |---|---|---|
 | 1 | `{BaseDirectory}\Files\analog.json` | :222 |
 | 2 | 从 `BaseDirectory` 起向上最多 4 级目录下的 `analog.json` | :233-240 |
-| 3 | 嵌入资源 `Files.analog.json`（`ToolKitHMI.Files.analog.json` 或裸逻辑名） | :115；`csproj:44-46`；`EmbeddedResourceHelper.cs:15-27` |
+| 3 | 嵌入资源 `Files.analog.json`（`Allinone.Files.analog.json` 或裸逻辑名） | :115；`csproj:44-46`；`EmbeddedResourceHelper.cs:15-27` |
 
 写入：**本页不写任何文件**（analog.json 由 HwaJsonGenerationView 生成）。编码：读取显式 UTF-8，仓库内配置为 UTF-8 无 BOM。
 
@@ -342,8 +342,8 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 |---|---|---|
 | 宿主 Region | `ContentRegion` | `Constants/RegionNames.cs:10`；`Views/MainWindow.xaml` 右侧 `ContentControl` |
 | 导航目标名 | `"AnalogDataView"` | `SidebarViewModel.cs:178`（`TargetView`）↔ `App.xaml.cs:429` 注册名 |
-| 嵌入资源逻辑名 | `Files.analog.json` | `ToolKitHMI.csproj:44-46` |
-| 条件编译符号 | `ENABLE_LOG_ANALOGDATA` | `ToolKitHMI.csproj:8` |
+| 嵌入资源逻辑名 | `Files.analog.json` | `Allinone.csproj:44-46` |
+| 条件编译符号 | `ENABLE_LOG_ANALOGDATA` | `Allinone.csproj:8` |
 
 ### 5.5 校验规则（自动化数据驱动用）
 

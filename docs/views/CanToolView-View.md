@@ -1,6 +1,6 @@
 # CanToolView 规格文档（CAN 工具页）
 
-> 代码基线：`ToolKitHMI/Views/CanToolView.xaml`（1170 行）、`ToolKitHMI/ViewModels/CanToolViewModel.cs`（1667 行）、`ToolKitHMI/Services/Can/**`、`ToolKitHMI.Tests/ViewModels/CanToolViewModelTests.cs`（624 行）。
+> 代码基线：`Allinone/Views/CanToolView.xaml`（1170 行）、`Allinone/ViewModels/CanToolViewModel.cs`（1667 行）、`Allinone/Services/Can/**`、`Allinone.Tests/ViewModels/CanToolViewModelTests.cs`（624 行）。
 > 文档内所有行号均指向上述文件的当前版本，格式为 `文件:行号`。
 
 ---
@@ -65,7 +65,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | 异常 | 观察者回调 try/catch 隔离；连接/发送失败转日志不抛；OCE 向上传播 | `CanToolViewModel.cs:886-902,704-713,1237-1244,559` |
 | 异常-驱动缺失 | 驱动加载失败降级为空对象，连接路径给出精确错误 | `CanServiceManager.cs:40,216-221`；`NullCanService.cs:11-45` |
 | 资源 | 三重清理：`OnNavigatedFrom` 清数据、`Destroy` 释放、`App.OnExit` 兜底 | `CanToolViewModel.cs:1578-1601,1607-1662`；`App.xaml.cs:96-120` |
-| 日志 | `ENABLE_LOG_CANTOOL` 条件编译；Error/Fatal 无条件输出 | `CanToolViewModel.cs:31-38`；`ToolKitHMI.csproj:8` |
+| 日志 | `ENABLE_LOG_CANTOOL` 条件编译；Error/Fatal 无条件输出 | `CanToolViewModel.cs:31-38`；`Allinone.csproj:8` |
 
 ---
 
@@ -403,7 +403,7 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | 波特率列表 | **代码常量**（非文件） | Kvaser：标准 `100K/125K/250K/500K`，FD `1M/2M/4M`（`KvaserCanService.cs:469-486`）；TOSUN：标准 `100000/125000/250000/500000`，FD `1M/2M/4M`（`TosunCanService.cs:1509-1528`） |
 | 通道列表 | 硬件枚举 | Kvaser 经 `canGetNumberOfChannels`+`canGetChannelData`（`KvaserCanService.cs:431-468`），库未加载返回空集合（`:433-434`） |
 | 图标资源 | `pack://application:,,,/Assets/play.png`、`pause.png` | `CanToolViewModel.cs:283-285,303` |
-| 日志文件 | `ILogService`（NLog） | 页面所有 Info/Warn/Error 输出目的地；`ENABLE_LOG_CANTOOL` 控制 Debug/Info/Warn 条件编译（`ToolKitHMI.csproj:8`） |
+| 日志文件 | `ILogService`（NLog） | 页面所有 Info/Warn/Error 输出目的地；`ENABLE_LOG_CANTOOL` 控制 Debug/Info/Warn 条件编译（`Allinone.csproj:8`） |
 
 ---
 
@@ -518,4 +518,4 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 `CanMessageFormatter` 的 `FormatRawData`/`FormatTimestamp`/`FormatIdentifier`/`FormatFrameTypeDisplay`/`DlcToByteLength`/`NormalizeDataLength`/`ParseHexId`/`ParseHexData`/`GenerateDefaultData` 全部静态无副作用，可直接覆盖 AC-21~AC-23、AC-29、AC-30 的等价类（`CanMessageFormatter.cs:12-155`）。
 
 **既有测试文件**
-`ToolKitHMI.Tests/ViewModels/CanToolViewModelTests.cs`（624 行）已覆盖：构造校验、驱动切换、默认波特率、命令可用性、DLC/帧类型联动、`OnNavigatedFrom` 双分支、`KeepAlive`/导航、`Destroy`、合并去重线程归属（P1-3）、Faulted 停计时器（P1-1）、周期发送三项（P0-2/P2-7）、硬件 IO 后台化三项（P1-15）。**未覆盖且建议补齐**：AC-13/14、AC-15~AC-17（FD/BRS 联动）、AC-26~AC-30（发送路径）、AC-39~AC-41（筛选生效）、AC-47~AC-52（GUI 消抖与连接/断开全流程）、AC-54、AC-61、AC-62。
+`Allinone.Tests/ViewModels/CanToolViewModelTests.cs`（624 行）已覆盖：构造校验、驱动切换、默认波特率、命令可用性、DLC/帧类型联动、`OnNavigatedFrom` 双分支、`KeepAlive`/导航、`Destroy`、合并去重线程归属（P1-3）、Faulted 停计时器（P1-1）、周期发送三项（P0-2/P2-7）、硬件 IO 后台化三项（P1-15）。**未覆盖且建议补齐**：AC-13/14、AC-15~AC-17（FD/BRS 联动）、AC-26~AC-30（发送路径）、AC-39~AC-41（筛选生效）、AC-47~AC-52（GUI 消抖与连接/断开全流程）、AC-54、AC-61、AC-62。

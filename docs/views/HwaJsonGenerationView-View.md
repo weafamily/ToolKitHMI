@@ -1,7 +1,7 @@
 # HwaJsonGenerationView 规格文档（测试 JSON 文件生成 / IO 源→JSON 配置生成页）
 
-> 视图：`ToolKitHMI/Views/HwaJsonGenerationView.xaml`（245 行）
-> ViewModel：`ToolKitHMI/ViewModels/HwaJsonGenerationViewModel.cs`（539 行）
+> 视图：`Allinone/Views/HwaJsonGenerationView.xaml`（245 行）
+> ViewModel：`Allinone/ViewModels/HwaJsonGenerationViewModel.cs`（539 行）
 > 导航注册：`App.xaml.cs:433` `containerRegistry.RegisterForNavigation<HwaJsonGenerationView, HwaJsonGenerationViewModel>()`
 > 本文档把该 View + ViewModel 视为一个独立应用，作为全功能自动化测试的规格依据；所有结论均标注代码出处（`文件:行号`）。
 
@@ -51,7 +51,7 @@
 | 写盘安全 | 临时文件 + 原子替换，避免半写损坏 | `WriteJsonAsync`：写 `path + ".tmp"` → `File.Replace` 或 `File.Move`（VM `482`-`496`） |
 | 编码 | JSON 以 UTF-8 无 BOM 写出，中文不转义 | `new UTF8Encoding(false)`（VM `489`）、`JavaScriptEncoder.UnsafeRelaxedJsonEscaping`（VM `49`）；源文件按 `Encoding.UTF8` 读取（VM `242`） |
 | 容错 | 解析异常不清空已解析部分（部分成功语义） | `IoSourceParser.Parse` 末端防线把未知异常转告警（`IoSourceParser.cs:121`-`126`） |
-| 日志 | 独立条件编译符号 `ENABLE_LOG_HWAJSON` | VM `33`-`38`；`ToolKitHMI.csproj:8` |
+| 日志 | 独立条件编译符号 `ENABLE_LOG_HWAJSON` | VM `33`-`38`；`Allinone.csproj:8` |
 | 异常处理 | 命令内 `try/catch`，`OperationCanceledException` 单独分支 | VM `256`-`266`、`316`-`324` |
 
 ---
@@ -478,8 +478,8 @@ HwaJsonGenerationView.xaml
 | Mock 点 | 构造函数仅两个接口依赖：`Mock<ILogService>`、`Mock<IIoSourceParser>`（`HwaCommandGuardTests.cs:17`、`20`），无需 UI 线程即可实例化（无 `CollectionViewSource`，与 Excel2Nvm 页不同） |
 | 命令使能可直接断言 | 4 个命令均带谓词 + `ObservesProperty`，`CanExecute()` 即规格；`IsBusy`/`HasFile`/`HasResult` 均为公共可写属性，便于构造状态（VM `125`-`143`） |
 | 解析结果注入 | `Mock<IIoSourceParser>.Setup(p => p.Parse(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(构造的 ParsedIoResult)`，集合属性为只读 `List<T>`，用集合初始化器填充（`ParsedIoResultModel.cs:12`-`33`） |
-| 私有方法入口 | `ExecuteParseAsync` / `ExecuteGenerateAsync` / `LoadFile` / `WriteJsonAsync` / `ValidateFileSize` 均为私有，需反射调用（可复用 `ToolKitHMI.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` 为 `async void` 路径，不可直接 await |
+| 私有方法入口 | `ExecuteParseAsync` / `ExecuteGenerateAsync` / `LoadFile` / `WriteJsonAsync` / `ValidateFileSize` 均为私有，需反射调用（可复用 `Allinone.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` 为 `async void` 路径，不可直接 await |
 | 输出路径隔离 | 输出目录固定为 `AppDomain.CurrentDomain.BaseDirectory\Files`，测试进程即测试宿主目录；用例需在断言后清理 `input.json` / `output.json` / `analog.json` 及 `.tmp` |
 | 不可直接自动化的部分 | `ExecuteBrowseFile` 内含 `OpenFileDialog`（VM `172`），需 UI 自动化或抽出对话框接口；`DropFilesCommand` 路径可完全单测（不依赖真实拖拽） |
-| 既有测试基线 | `ToolKitHMI.Tests/ViewModels/HwaCommandGuardTests.cs`（构造非空校验、Browse/Drop 忙态禁用共 3 个用例覆盖本页）；解析器侧 `ToolKitHMI.Tests/Services/IoSourceParserTests.cs`（6 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析） |
+| 既有测试基线 | `Allinone.Tests/ViewModels/HwaCommandGuardTests.cs`（构造非空校验、Browse/Drop 忙态禁用共 3 个用例覆盖本页）；解析器侧 `Allinone.Tests/Services/IoSourceParserTests.cs`（6 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析） |
 | 覆盖缺口提示 | 当前无用例覆盖 `ExecuteParseAsync` 状态机、`UpdateStatistics` 映射、3 个 `Build*Config` 映射与 `WriteJsonAsync` 原子写；本章 AC-08~AC-17、EX-13~EX-16 为建议新增的优先用例 |

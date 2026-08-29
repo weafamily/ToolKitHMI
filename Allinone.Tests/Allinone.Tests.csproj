@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <AssemblyName>Allinone.Tests</AssemblyName>
+    <RootNamespace>Allinone.Tests</RootNamespace>
+    <!--
+      构建后自动运行测试开关。
+      默认 true:每次 dotnet build 测试项目后自动跑一遍测试,实现"修改即可见测试结果"。
+      可通过 dotnet build -p:RunTestsOnBuild=false 临时禁用(例如仅做编译验证时)。
+      注意:仅作用于本测试项目,不影响主项目 Allinone 的构建速度。
+    -->
+    <RunTestsOnBuild Condition="'$(RunTestsOnBuild)' == ''">true</RunTestsOnBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <PackageReference Include="FluentAssertions" Version="6.12.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="Moq" Version="4.20.72" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Allinone\Allinone.csproj" />
+  </ItemGroup>
+
+  <!-- 运行时默认编码配置：与主项目保持一致，让 Encoding.Default 返回 UTF-8 -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default" Value="true" />
+    <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default.UseBestFitFallback" Value="false" />
+  </ItemGroup>
+
+  <!--
+    构建后自动运行测试。
+    Condition RunTestsOnBuild=true 时启用。
+    IgnoreExitCode=true 防止测试失败时中断整个构建链(测试结果仍可在日志中查看)。
+    使用 no-build 避免重复构建,no-restore 跳过还原。
+  -->
+  <Target Name="RunTestsAfterBuild" AfterTargets="Build" Condition="'$(RunTestsOnBuild)' == 'true'">
+    <Exec Command="dotnet test --no-build --no-restore --logger &quot;console;verbosity=minimal&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          IgnoreExitCode="true" />
+  </Target>
+
+</Project>
+

@@ -1,0 +1,759 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Threading;
+using System.Threading.Tasks;
+using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
+using Allinone.Services.Can.Strategy;
+using Allinone.Models;
+using Kvaser.CanLib;
+using System.Linq;
+
+namespace Allinone.Services.Can.Hardware
+{
+    /// <summary>
+    /// Kvaser CAN 硬件服务实现。
+    /// 调用 Kvaser CANlib API 完成底层通信。
+    /// </summary>
+    public sealed class KvaserCanService : HardwareServiceBase, ICanDeviceScanner
+    {
+        public override CanHardwareType HardwareType => CanHardwareType.KVASER;
+
+        // ── 接收循环配置（P2-4：魔法数字提取为常量） ──
+        private const int ReceiveBufferSize = 64;       // CAN FD 最大单帧字节数
+        private const int MaxReceiveErrors = 10;        // 连续错误上限
+        private const int NoMsgBackoffMs = 1;           // 无消息回退延时
+        private const int ErrorBackoffMs = 10;          // 错误回退延时
+        private const int RetryBackoffMs = 50;          // 异常回退延时
+        private const int DisconnectTimeoutMs = 3000;   // 断开时等待接收任务退出的超时
+        private const int MaxChannelCount = 64;         // 通道数上限（防御性）
+
+        // 通道运行时信息
+        private class ChannelRuntime
+        {
+            public int Handle { get; set; }
+            public CancellationTokenSource? Cts { get; set; }
+            public Task? ReceiveTask { get; set; }
+            public bool IsOpen => Handle >= 0 && (Cts?.IsCancellationRequested ?? true) == false;
+
+            // ── 时间戳首帧校准基准（接收任务单线程访问，无需同步）──
+            /// <summary>首帧的 Kvaser 硬件时间戳（-1 = 尚未校准）</summary>
+            public long TsCalHardware = -1;
+            /// <summary>首帧到达时刻对应的进程相对微秒</summary>
+            public long TsCalProcessUs;
+        }
+
+        private readonly Dictionary<int, ChannelRuntime> _channels = new();
+
+        private static int _libraryInitRefCount;
+        private static readonly object _libraryInitLock = new();
+
+        // ── 统一时间戳基准：进程相对微秒（与 CanToolViewModel 发送侧 / TOSUN 接收侧同一基准）──
+        private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
+        private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
+
+        /// <summary>
+        /// 首帧校准：把 Kvaser 硬件时间戳（起点语义随驱动/型号而异——通道打开或设备上电起算）
+        /// 换算为"进程相对微秒"。首帧以到达时刻的进程相对微秒为锚点，后续帧保留硬件
+        /// us 级相对精度，仅首帧引入一次驱动排队延迟（亚毫秒级）。
+        /// 每通道独立校准（断开重连后 ChannelRuntime 重建，自动重新校准）。
+        /// </summary>
+        private static long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampUs)
+        {
+            long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+            if (rt.TsCalHardware < 0)
+            {
+                rt.TsCalHardware = hardwareTimestampUs;
+                rt.TsCalProcessUs = nowUs;
+            }
+            return rt.TsCalProcessUs + (hardwareTimestampUs - rt.TsCalHardware);
+        }
+
+        private readonly ILogService? _log;
+
+        /// <summary>标记原生 CANlib 库是否已成功加载。</summary>
+        private static volatile bool _libraryLoaded;
+
+        public KvaserCanService() : this(null) { }
+
+        public KvaserCanService(ILogService? log) : base(log)
+        {
+            _log = log;
+
+            // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
+            RegisterFdStrategy();
+
+            // 构造时直接加载原生库，失败只记日志不抛异常
+            LoadCanLibrary();
+        }
+
+        /// <summary>加载 CANlib 原生库（引用计数模式）。失败只记日志，不抛异常。</summary>
+        private void LoadCanLibrary()
+        {
+            lock (_libraryInitLock)
+            {
+                if (_libraryLoaded) return;
+
+                try
+                {
+                    if (_libraryInitRefCount == 0)
+                        Canlib.canInitializeLibrary();
+                    _libraryInitRefCount++;
+                    _libraryLoaded = true;
+                    _log?.Info("[Kvaser] CANlib 原生库加载成功");
+                }
+                catch (DllNotFoundException)
+                {
+                    _log?.Warn("[Kvaser] 原生库 canlib32.dll 未找到，Kvaser 硬件不可用。请安装 Kvaser CAN 驱动程序。");
+                }
+                catch (Exception ex)
+                {
+                    _log?.Warn($"[Kvaser] CANlib 初始化失败，Kvaser 硬件不可用：{ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>卸载 CANlib 库（引用计数模式）</summary>
+        private static void UnloadCanLibrary()
+        {
+            lock (_libraryInitLock)
+            {
+                if (_libraryInitRefCount > 0)
+                {
+                    _libraryInitRefCount--;
+                    if (_libraryInitRefCount == 0)
+                    {
+                        Canlib.canUnloadLibrary();
+                        // P2-12：卸载后必须重置加载标志——否则下次 Connect 误以为库仍加载
+                        //（canOpenChannel 在库已卸载时静默失败/异常，无明确诊断）
+                        _libraryLoaded = false;
+                    }
+                }
+            }
+        }
+
+        protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
+        {
+            if (!_libraryLoaded)
+            {
+                throw new CanServiceException(
+                    "Kvaser CANlib 原生库 (canlib32.dll) 未加载。请安装 Kvaser CAN 驱动程序。",
+                    hardwareType: "Kvaser");
+            }
+
+            return await Task.Run(() =>
+            {
+                // CAN FD 模式需要在打开通道时就指定标志
+                int flags = Canlib.canOPEN_ACCEPT_VIRTUAL;
+                if (config.IsCanFdEnabled)
+                    flags |= Canlib.canOPEN_CAN_FD;
+
+                // 打开 CAN 通道（P0-5：原生调用经 RunNative 租约门卫）
+                int handle = RunNative(() => Canlib.canOpenChannel(config.ChannelNumber, flags));
+                if (handle < 0)
+                {
+                    _log?.Warn($"Channel {config.ChannelNumber} open failed: {handle} ({GetKvaserErrorDesc(handle)})");
+                    return false;
+                }
+
+                try
+                {
+                    // 设置仲裁域波特率
+                    var status = RunNative(() => Canlib.canSetBusParams(handle, config.Baudrate, 0, 0, 0, 0));
+                    if (status != Canlib.canStatus.canOK)
+                        throw new CanServiceException($"SetBusParams failed: {status}",
+                            hardwareType: "Kvaser");
+
+                    // CAN FD 设置数据域波特率
+                    if (config.IsCanFdEnabled)
+                    {
+                        status = RunNative(() => Canlib.canSetBusParamsFd(handle, config.FdBaudrate, 0, 0, 0));
+                        if (status != Canlib.canStatus.canOK)
+                            throw new CanServiceException($"SetBusParamsFd failed: {status}",
+                                hardwareType: "Kvaser");
+                    }
+
+                    // 设置硬件过滤器（接收所有报文）
+                    // P2-12：返回值检查——过滤器设置失败不影响收发主流程，但需告警诊断
+                    var filterStatus = RunNative(() => Canlib.canSetAcceptanceFilter(handle, 0, 0, 0));
+                    if (filterStatus != Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} canSetAcceptanceFilter 失败: {filterStatus}（继续连接）");
+
+                    // 关闭驱动层 TXACK 回送（canIOCTL_SET_TXACK，arg=0 禁用）：
+                    // 应用层在发送成功后已乐观插入 TX 行（CanToolViewModel.SendMessageAsync），
+                    // 驱动回送的 TXACK 帧是冗余回执；且 Kvaser 内部 TXACK 缓冲会延迟派发
+                    // 数秒~数十秒，快速启停周期发送时历史 echo 以"孤儿行"污染报文列表。
+                    // 失败仅告警不阻断连接（接收循环对 TXACK 帧的过滤是本 ioctl 的兜底）。
+                    // 注：arg 为 blittable int 的 out 参数，运行时传指针，初值 0 对驱动可见（禁用语义）。
+                    int txackArg = 0;
+                    var txackStatus = RunNative(() => Canlib.canIoCtl(handle, Canlib.canIOCTL_SET_TXACK, out txackArg));
+                    if (txackStatus != Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 关闭 TXACK 回送失败: {txackStatus}（由接收层过滤兜底）");
+
+                    // 启动总线
+                    status = RunNative(() => Canlib.canBusOn(handle));
+                    if (status != Canlib.canStatus.canOK)
+                    {
+                        throw new CanServiceException($"canBusOn failed: {status}",
+                            hardwareType: "Kvaser");
+                    }
+
+                    // 保存通道运行时信息
+                    var rt = new ChannelRuntime
+                    {
+                        Handle = handle,
+                        Cts = new CancellationTokenSource()
+                    };
+                    lock (_channels) { _channels[config.ChannelNumber] = rt; }
+
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    try { RunNative(() => Canlib.canClose(handle)); }
+                    catch (Exception closeEx) { _log?.Debug($"[Kvaser] 连接失败后关闭句柄异常: {closeEx.Message}"); }
+                    _log?.Debug($"[Kvaser] 通道 {config.ChannelNumber} 连接失败: {ex.Message}");
+                    throw;
+                }
+            }, ct);
+        }
+
+        protected override async Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt))
+                    return;
+                _channels.Remove(channel);
+            }
+
+            // 1. 取消接收任务
+            rt.Cts?.Cancel();
+
+            // 2-4. P1-17：清理例程——canBusOff → 等待接收任务 → canClose → Cts.Dispose。
+            // 清理是资源释放的必经路径，不随调用方 ct 取消（ct 预取消会跳过 Task.Run 的
+            // lambda，导致 canClose 从未调用 → Kvaser 句柄泄漏）；例程内部异常隔离不外抛。
+            await CloseChannelCoreAsync(rt!, channel);
+        }
+
+        /// <summary>
+        /// P1-17：通道清理例程（canBusOff → 等待接收任务退出 → canClose → 释放 Cts）。
+        /// 不变量：清理必须完成（尽力而为），不随调用方取消；canClose 与 Cts.Dispose 在
+        /// finally 中保证执行（即使前置步骤异常）；各步异常隔离为 Debug 日志。
+        /// </summary>
+        private async Task CloseChannelCoreAsync(ChannelRuntime rt, int channel)
+        {
+            try
+            {
+                // 2. 停止总线（不取消：清理必经路径）
+                await Task.Run(() =>
+                {
+                    try { RunNative(() => Canlib.canBusOff(rt.Handle)); }
+                    catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canBusOff 失败: {ex.Message}"); }
+                });
+
+                // 3. 等待接收任务结束（接收任务已被 Cts.Cancel 触发退出，通常快速返回；
+                //    超时兜底防硬件调用卡死拖住清理）
+                if (rt.ReceiveTask != null)
+                {
+                    try
+                    {
+                        var timeout = Task.Delay(DisconnectTimeoutMs);
+                        var completed = await Task.WhenAny(rt.ReceiveTask, timeout);
+                        if (completed == timeout)
+                            _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
+                    }
+                    catch (Exception ex)
+                    {
+                        _log?.Debug($"[Kvaser] 通道 {channel} 等待接收任务结束时异常: {ex.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                // 4. 关闭通道句柄 + 释放 Cts：任何路径都必须执行（句柄泄漏根因修复）
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        try { RunNative(() => Canlib.canClose(rt.Handle)); }
+                        catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canClose 失败: {ex.Message}"); }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[Kvaser] 通道 {channel} canClose 调度失败: {ex.Message}");
+                }
+
+                try { rt.Cts?.Dispose(); } catch { /* 已释放则忽略 */ }
+            }
+        }
+
+        protected override Task<bool> IsChannelConnected(int channel)
+        {
+            lock (_channels)
+                return Task.FromResult(_channels.TryGetValue(channel, out var rt) && rt.IsOpen);
+        }
+
+        protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt))
+                    return Task.CompletedTask;
+            }
+
+            // 启动后台接收任务（与 Samples StartReceiveLoop 逻辑一致）
+            rt.ReceiveTask = Task.Run(async () =>
+            {
+                var buffer = new byte[ReceiveBufferSize];
+                int errorCount = 0;
+
+                try
+                {
+                    while (!ct.IsCancellationRequested && errorCount < MaxReceiveErrors && rt.IsOpen)
+                    {
+                        try
+                        {
+                            // P0-5：canReadWait 为原生调用，经 RunNative 租约门卫（短时调用，单次 10ms 超时）
+                            // 注意：out 变量必须在 lambda 外声明并预初始化（闭包赋值无法通过确定性分析）
+                            int id = 0; int dlc = 0; int flags = 0; long timestamp = 0;
+                            var status = RunNative(() => Canlib.canReadWait(
+                                rt.Handle, out id, buffer, out dlc,
+                                out flags, out timestamp, 10));
+
+                            if (status == Canlib.canStatus.canOK)
+                            {
+                                errorCount = 0;
+
+                                // 解析标志位（先于 DLC 处理：FD 标志决定 DLC 的解码方式）
+                                bool isErrorFrame = (flags & (int)Canlib.canMSG_ERROR_FRAME) != 0;
+                                bool isTx = (flags & (int)Canlib.canMSG_TXACK) != 0;
+                                bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
+                                bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
+                                bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
+                                bool brs = (flags & (int)Canlib.canFDMSG_BRS) != 0;
+
+                                // 总线错误帧：payload 为错误计数器等诊断信息而非真实报文，
+                                // 不进入业务链路（此前未过滤，CRC/位填充错误的残骸会以怪异 ID + 乱码数据混入 UI）
+                                if (isErrorFrame)
+                                {
+                                    _log?.Warn($"[Kvaser] 通道 {channel} 收到总线错误帧 (flags=0x{flags:X})，丢弃");
+                                    continue;
+                                }
+
+                                // TXACK echo 帧不进入业务链路（与 TOSUN 回调 if (isTx) return 对齐）：
+                                // 应用层发送成功后已乐观插入 TX 行，驱动回送的 TXACK 是冗余回执；
+                                // 其内部缓冲延迟派发会以历史帧的"孤儿行"污染 UI。
+                                // 注：canIOCTL_SET_TXACK 已在连接时尝试关闭回送，此处过滤是驱动不支持该 ioctl 时的兜底。
+                                if (isTx)
+                                {
+                                    continue;
+                                }
+
+                                // 防御性校验：dlc 必须在合理范围内
+                                if (dlc < 0 || dlc > ReceiveBufferSize)
+                                {
+                                    _log?.Warn($"[Kvaser] 接收异常 DLC={dlc}，丢弃");
+                                    errorCount++;
+                                    continue;
+                                }
+
+                                // DLC 兜底解码：canReadWait 正常返回实际字节数；若驱动在边缘情况下
+                                // 返回 CAN FD 编码 DLC（9~15），按 ISO 11898-1 映射为实际长度
+                                // （12/16/20/24/32/48/64），否则只取 9~15 字节导致长帧被截断
+                                if (isCanFd && dlc > 8 && dlc < 16)
+                                    dlc = CanMessageFormatter.DlcToByteLength(dlc);
+                                // 经典 CAN 帧 DLC 上限 8（9~15 为非法保留值，截断防止拷贝越界垃圾数据）
+                                if (!isCanFd && dlc > 8)
+                                    dlc = 8;
+
+                                var data = new byte[dlc];
+                                Array.Copy(buffer, 0, data, 0, dlc);
+                                // 根据硬件标志设置帧类型：CAN FD 帧映射为 FD，标准/扩展 CAN 2.0 帧映射为 STD。
+                                // CanFrameType 枚举仅区分 STD/FD（CAN 2.0 vs CAN FD），
+                                // isExt（29 位扩展 ID）的区分在 UI 层通过 Id > 0x7FF 判断（与发送侧
+                                // KvaserCanService L330 的 ID 范围判定一致），此处保留 isExt 读取以备扩展。
+                                // 时间戳经首帧校准统一为"进程相对微秒"，UI 据此还原硬件级精度的墙钟时间。
+                                // 方向恒为 Rx：TXACK echo 帧已在上方过滤，TX 行由发送侧乐观插入承担。
+                                var model = new CanMessage(
+                                    timestampUs: CalibrateTimestamp(rt, timestamp),
+                                    channel: channel,
+                                    id: (uint)id,
+                                    data: data,
+                                    direction: CanDirectionType.Rx,
+                                    frameType: isCanFd ? CanFrameType.FD : CanFrameType.STD,
+                                    isCanFd: isCanFd,
+                                    bitRateSwitch: brs);
+
+                                FireMessageReceived(model);
+                            }
+                            else if (status == Canlib.canStatus.canERR_NOMSG)
+                            {
+                                // 无消息，正常等待
+                                await Task.Delay(NoMsgBackoffMs, ct);
+                            }
+                            else if (IsDeviceFatalError(status))
+                            {
+                                // 设备级致命错误（热插拔拔出 / 句柄失效 / 驱动错误）：
+                                // 通道已不可恢复，立即标记 Faulted → 上层 VM 主动断开
+                                var reason = $"设备级错误 {GetKvaserErrorDesc((int)status)}（通道失效）";
+                                _log?.Warn($"[Kvaser] 通道 {channel} {reason}");
+                                MarkChannelFaulted(channel, reason);
+                                errorCount = MaxReceiveErrors; // 退出循环
+                            }
+                            else
+                            {
+                                errorCount++;
+                                await Task.Delay(ErrorBackoffMs, ct);
+                            }
+                        }
+                        catch (OperationCanceledException) { break; }
+                        catch (AccessViolationException ex)
+                        {
+                            _log?.Fatal(ex, $"[Kvaser] 接收时发生内存访问异常 (AccessViolationException) Ch{channel}");
+                            errorCount = MaxReceiveErrors; // 立即退出循环
+                        }
+                        catch (SEHException ex)
+                        {
+                            _log?.Fatal(ex, $"[Kvaser] 接收时发生原生 SEH 异常 Ch{channel}");
+                            errorCount = MaxReceiveErrors; // 立即退出循环
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!ct.IsCancellationRequested)
+                            {
+                                _log?.Debug($"[Kvaser] 接收异常 Ch{channel}: {ex.Message}");
+                                errorCount++;
+                                await Task.Delay(RetryBackoffMs, ct);
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { }
+
+                if (errorCount >= MaxReceiveErrors)
+                {
+                    // 累积错误上限同样判定通道失效（设备拔出后驱动持续返回非致命错误的兜底路径）
+                    _log?.Warn($"[Kvaser] 通道 {channel} 接收错误过多，已停止");
+                    MarkChannelFaulted(channel, $"连续接收错误达上限 {MaxReceiveErrors}（通道失效）");
+                }
+            }, ct);
+
+            return Task.CompletedTask;
+        }
+
+        protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (_channels.TryGetValue(channel, out rt))
+                    rt.Cts?.Cancel();
+            }
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// 判定 canReadWait 返回值是否为设备级致命错误（通道不可恢复，需标记 Faulted）。
+        /// 典型场景：Bus On 状态下热插拔拔出设备——canlib 句柄随设备消失而失效，
+        /// 返回 INVHANDLE / NOTFOUND / DRIVER / NOTINITIALIZED / NOCHANNELS 之一。
+        /// 与总线级瞬时错误（超时、缓冲溢出等）区分：后者可重试，前者必须上报断开。
+        /// </summary>
+        private static bool IsDeviceFatalError(Canlib.canStatus status) =>
+            status == Canlib.canStatus.canERR_INVHANDLE
+            || status == Canlib.canStatus.canERR_NOTFOUND
+            || status == Canlib.canStatus.canERR_DRIVER
+            || status == Canlib.canStatus.canERR_NOTINITIALIZED
+            || status == Canlib.canStatus.canERR_NOCHANNELS;
+
+        protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
+                    return TransmitResult.Fail("通道未连接");
+            }
+
+
+            // 标准帧与扩展帧互斥，通过 ID 范围选择（11 位 vs 29 位 ID）
+            int flags = message.Id > 0x7FF ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
+            if (message.IsCanFd)
+            {
+                flags |= Canlib.canFDMSG_FDF; // 启用 FD 格式
+                if (message.BitRateSwitch)
+                    flags |= Canlib.canFDMSG_BRS; // 启用比特率切换，表示该帧在数据段切换到更高的比特率
+            }
+
+            var result = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                // P0-5：canWrite 为原生调用，经 RunNative 租约门卫
+                return RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags));
+            }, ct);
+
+            if (result == Canlib.canStatus.canOK)
+            {
+                return TransmitResult.Ok();
+            }
+
+            if (result == Canlib.canStatus.canERR_TIMEOUT)
+            {
+                // 重试一次
+                result = await Task.Run(() => RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags)), ct);
+                if (result == Canlib.canStatus.canOK)
+                {
+                    return TransmitResult.Ok();
+                }
+                return TransmitResult.Fail($"发送超时, 错误码={result}");
+            }
+
+            return TransmitResult.Fail($"发送失败, 错误码={result}");
+        }
+
+        /// <summary>
+        /// 调用 Kvaser CANlib kvGetNumberOfChannels 原生 API 枚举实际设备。
+        /// <para>
+        /// <b>热插拔有效性过滤</b>：设备拔出后 <c>canGetNumberOfChannels</c> 在库未重建通道表时
+        /// 可能仍返回陈旧计数，而对已消失通道索引调用 <c>canGetChannelData(CHANNEL_NAME)</c>
+        /// 会返回错误。因此<b>仅当通道名查询成功且名称非空时才收录</b>该通道——
+        /// 查询失败/返回空名的索引视为"无真实设备"，直接跳过（此前用 fallback 名 "Channel i"
+        /// 照样收录，导致拔出后通道以改名方式残留下拉框）。
+        /// </para>
+        /// DLL 缺失或调用失败时返回空列表。
+        /// </summary>
+        protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
+        {
+            if (!_libraryLoaded)
+                return Array.Empty<CanChannelInfo>();
+
+            int count = 0;
+            var status = RunNative(() => Canlib.canGetNumberOfChannels(out count));
+            if (status != Canlib.canStatus.canOK || count <= 0 || count > MaxChannelCount)
+                return Array.Empty<CanChannelInfo>();
+
+            var result = new List<CanChannelInfo>(count);
+            for (int i = 0; i < count; i++)
+            {
+                try
+                {
+                    object name = "";
+                    object cardCh = 0;
+                    var s1 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_NAME, out name));
+                    var s2 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh));
+
+                    // 有效性判定：通道名查询必须成功且非空。设备拔出后该索引查询失败 → 跳过，
+                    // 不再以 fallback 名收录（修复拔出后通道改名残留）。
+                    var channelName = s1 == Canlib.canStatus.canOK ? name?.ToString() : null;
+                    if (string.IsNullOrWhiteSpace(channelName))
+                    {
+                        _log?.Debug($"[Kvaser] 通道索引 {i} 无真实设备（CHANNEL_NAME 查询 status={s1}），跳过");
+                        continue;
+                    }
+
+                    var info = new CanChannelInfo
+                    {
+                        ChannelValue = i,
+                        ChannelName = channelName
+                    };
+                    if (s2 == Canlib.canStatus.canOK && cardCh is int cv)
+                        info.ChannelValue = cv;
+
+                    result.Add(info);
+                }
+                catch (Exception ex)
+                {
+                    // 单条通道信息读取异常视为该通道不可用，跳过（不让坏索引污染整个列表）
+                    _log?.Debug($"[Kvaser] 读取通道 {i} 信息失败，跳过: {ex.Message}");
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 热插拔重扫描：重建 CANlib 设备通道表后实时枚举通道。
+        /// <para>
+        /// CANlib 在<b>库加载时</b>枚举一次设备并建立通道表；重复调用
+        /// <see cref="Canlib.canInitializeLibrary"/> 仅是引用计数，<b>不会</b>重新扫描 PnP
+        /// 设备树（这是热插拔后通道数不变的根因）。要感知新插入/拔出的设备，必须
+        /// <see cref="Canlib.canUnloadLibrary"/> 卸载后重新初始化——但 unload 会使既有
+        /// 打开句柄失效。因此按连接状态分派（封装在驱动内部，调用方无感知）：
+        /// </para>
+        /// <list type="bullet">
+        /// <item>无在途连接：unload + re-initialize 完整重建通道表（典型场景：启动时未接设备，插入后重扫）</item>
+        /// <item>有在途连接：不能 unload，降级为仅重复 initialize + 实时枚举（尽力刷新）</item>
+        /// </list>
+        /// </summary>
+        public IReadOnlyList<CanChannelInfo> RescanChannels()
+        {
+            ThrowIfDisposed();
+            try
+            {
+                lock (_libraryInitLock)
+                {
+                    try
+                    {
+                        int connectedCh = GetConnectedChannel();
+                        if (connectedCh < 0)
+                        {
+                            // 无在途连接：unload+load 完整重建通道表（复用引用计数方法保持计数一致）
+                            UnloadCanLibrary();
+                            LoadCanLibrary();
+                            _log?.Info("[Kvaser] CANlib 已 unload+re-initialize 重建通道表（热插拔重扫描）");
+                        }
+                        else
+                        {
+                            // 有在途连接：unload 会失效已打开句柄，仅重复 initialize（不会重建通道表，尽力而为）。
+                            // 设备拔出的即时检测由接收循环的致命错误判定承担（主路径）；此处再做一次
+                            // 存在性校验作为兜底（防御致命错误码未命中集合的边缘情况）：
+                            // canGetChannelData 对已消失的设备通道返回错误 → 上报 Faulted 主动断开。
+                            Canlib.canInitializeLibrary();
+                            object probeName = "";
+                            var probeStatus = Canlib.canGetChannelData(
+                                connectedCh, Canlib.canCHANNELDATA_CHANNEL_NAME, out probeName);
+                            if (probeStatus != Canlib.canStatus.canOK)
+                            {
+                                var reason = $"热插拔重扫描探测通道 {connectedCh} 失败（{GetKvaserErrorDesc((int)probeStatus)}），设备可能已移除";
+                                _log?.Warn($"[Kvaser] {reason}");
+                                MarkChannelFaulted(connectedCh, reason);
+                            }
+                            else
+                            {
+                                _log?.Info("[Kvaser] 存在已连接通道，热插拔仅重新 initialize（不 unload）");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _log?.Warn($"[Kvaser] CANlib 重扫描失败，降级为直接枚举：{ex.Message}");
+                    }
+                }
+
+                return GetAvailableChannels();
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[Kvaser] 热插拔通道重扫描失败：{ex.Message}");
+                return Array.Empty<CanChannelInfo>();
+            }
+        }
+        public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
+        {
+            var list = new List<CanBaudrateInfo>();
+            if (!isCanFd)
+            {
+                list.Add(new(Canlib.canBITRATE_100K, "100K"));
+                list.Add(new(Canlib.canBITRATE_125K, "125K"));
+                list.Add(new(Canlib.canBITRATE_250K, "250K"));
+                list.Add(new(Canlib.canBITRATE_500K, "500K"));
+            }
+            else
+            {
+                list.Add(new(Canlib.canFD_BITRATE_1M_80P, "1M"));
+                list.Add(new(Canlib.canFD_BITRATE_2M_80P, "2M"));
+                list.Add(new(Canlib.canFD_BITRATE_4M_80P, "4M"));
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// 获取指定通道的 CAN 总线负载率。
+        /// 通过 Kvaser CANlib 官方 <c>canRequestBusStatistics</c> + <c>canGetBusStatistics</c> API 读取
+        /// 硬件统计的总线负载率，精度 0.01%。
+        /// P2-12：原生调用移入后台（原实现同步执行原生调用后返回 Task.FromResult——
+        /// 调用方 await 时硬件调用已阻塞当前线程）
+        /// </summary>
+        public override async Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
+                    return -1.0;
+            }
+
+            try
+            {
+                return await Task.Run(() =>
+                {
+                    // Step 1: 请求硬件上报总线统计（P0-5：原生调用经 RunNative 租约门卫）
+                    var status = RunNative(() => Canlib.canRequestBusStatistics(rt!.Handle));
+                    if (status != Canlib.canStatus.canOK)
+                        return -1.0;
+
+                    // Step 2: 读取总线统计（含 busLoad 字段，0~10000 表示 0.00%~100.00%）
+                    Canlib.canBusStatistics busStats = null!;
+                    status = RunNative(() => Canlib.canGetBusStatistics(rt.Handle, out busStats));
+                    if (status != Canlib.canStatus.canOK)
+                        return -1.0;
+
+                    return busStats.busLoad / 100.0;
+                }, cancellationToken);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[Kvaser] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
+                return -1.0;
+            }
+        }
+
+        /// <summary>
+        /// P0-5 修复：硬件资源清理迁入基类模板的 DisposeCore——调用时机保证已无在途原生调用
+        /// （基类先关闭 NativeCallGuard 租约并等待归零），此处可直接执行句柄关闭与库卸载。
+        /// </summary>
+        protected override void DisposeCore()
+        {
+            List<ChannelRuntime> runtimes;
+            lock (_channels)
+            {
+                runtimes = _channels.Values.ToList();
+                _channels.Clear();
+            }
+
+            foreach (var rt in runtimes)
+            {
+                try
+                {
+                    rt.Cts?.Cancel();
+                    Canlib.canBusOff(rt.Handle);
+                    Canlib.canClose(rt.Handle);
+                    rt.Cts?.Dispose();
+                }
+                catch (Exception ex) { _log?.Debug($"[Kvaser] Dispose 清理通道句柄 {rt.Handle} 异常: {ex.Message}"); }
+            }
+
+            // 卸载 CANlib 库（引用计数模式）——此时已保证无在途原生调用（NativeCallGuard 已关闭并排空）
+            if (_libraryLoaded)
+                UnloadCanLibrary();
+        }
+
+        /// <summary>将 Kvaser CANlib 错误码翻译为可读描述</summary>
+        private static string GetKvaserErrorDesc(int code) => code switch
+        {
+            0 => "OK",
+            -1 => "canERR_PARAM: 参数错误",
+            -2 => "canERR_NOMSG: 队列中无消息",
+            -3 => "canERR_NOTFOUND: 未找到硬件设备（通道可能被其他应用占用，请关闭 Kvaser CanKing 等工具后重试）",
+            -4 => "canERR_NOMEM: 内存不足",
+            -5 => "canERR_NOCHANNELS: 无可用通道",
+            -7 => "canERR_TIMEOUT: 超时",
+            -8 => "canERR_NOTINITIALIZED: 库未初始化",
+            -9 => "canERR_NOHANDLES: 无可用句柄",
+            -10 => "canERR_INVHANDLE: 无效句柄",
+            -11 => "canERR_INIFILE: INI 文件错误",
+            -12 => "canERR_DRIVER: 驱动错误",
+            -13 => "canERR_TXBUFOFL: 发送缓冲区溢出",
+            _ => $"未知错误 ({code})"
+        };
+    }
+}

@@ -1,7 +1,7 @@
 # Excel2NvmSignalView 规格文档（EPRM 读写信号提取 / Excel→NVM 信号转换页）
 
-> 视图：`ToolKitHMI/Views/Excel2NvmSignalView.xaml`（336 行）
-> ViewModel：`ToolKitHMI/ViewModels/Excel2NvmSignalViewModel.cs`（828 行）
+> 视图：`Allinone/Views/Excel2NvmSignalView.xaml`（336 行）
+> ViewModel：`Allinone/ViewModels/Excel2NvmSignalViewModel.cs`（828 行）
 > 导航注册：`App.xaml.cs:434` `containerRegistry.RegisterForNavigation<Excel2NvmSignalView, Excel2NvmSignalViewModel>()`
 > 本文档把该 View + ViewModel 视为一个独立应用，作为全功能自动化测试的规格依据；所有结论均标注代码出处（`文件:行号`）。
 
@@ -54,7 +54,7 @@
 | 集合性能 | 批量填充，避免逐条 `Add` 造成 O(n²) 计数重算 | `BatchObservableCollection`（VM `187`）、`AddRange`（VM `544`） |
 | 排序性能 | 上次导出顺序索引 O(1) 查找（原 `FindIndex` 为 O(n×m)） | `E2SignalSorter.cs:23`-`30` |
 | 解析性能 | 仅在类别命中后访问 ClosedXML `Style`（删除线判定） | `EPRMSignalParserService.cs:484`-`493` |
-| 日志 | 条件编译符号 `ENABLE_LOG_EXCEL2NVMSIGNAL`；Error 级别不条件编译 | VM `43`-`50`；`ToolKitHMI.csproj:8` |
+| 日志 | 条件编译符号 `ENABLE_LOG_EXCEL2NVMSIGNAL`；Error 级别不条件编译 | VM `43`-`50`；`Allinone.csproj:8` |
 | 异常隔离 | 命令入口 `async void` 包装器捕获全部异常，避免进程崩溃 | VM `376`-`386`、`474`-`484`、`598`-`608` |
 
 ---
@@ -448,5 +448,5 @@ Excel2NvmSignalView.xaml
 | 私有方法入口 | 用反射调用 `OnParseAsyncCore`（返回 `Task`，可等待）与 `OnGenerateCCodeAsync`（`async void` 包装器），避免依赖文件对话框（测试 `:52`-`58`、`:231`-`233`） |
 | 竞态构造 | 用 `TaskCompletionSource<E2PipelineResult>(RunContinuationsAsynchronously)` 作门闩精确控制解析完成时机（测试 `:64`-`69`） |
 | 不可直接自动化的部分 | `OnSelectFile` / `OnSelectExportedFile` / `OnSelectRteTypeFile` / `OnSelectCddE2Excel` / `OnSaveCCode` / `OnExportAsyncCore` 内含 `OpenFileDialog`/`SaveFileDialog`（VM `258`、`446`、`618`），需 UI 自动化或抽出对话框接口后才能纯单测；当前可测到“对话框前的守卫分支”（空集合、空路径、结果失效） |
-| 既有测试基线 | `ToolKitHMI.Tests/ViewModels/Excel2NvmSignalViewModelTests.cs`（5 个用例：竞态丢弃、Destroy 取消、失效/恢复导出、保存命令使能、批量填充计数）；服务侧另有 `EPRMSignalParserServiceTests`、`E2SignalSorterTests`、`ClosedXmlExcelServiceTests`、`ExcelFileGuardTests`、`RteTypeParserServiceTests` |
+| 既有测试基线 | `Allinone.Tests/ViewModels/Excel2NvmSignalViewModelTests.cs`（5 个用例：竞态丢弃、Destroy 取消、失效/恢复导出、保存命令使能、批量填充计数）；服务侧另有 `EPRMSignalParserServiceTests`、`E2SignalSorterTests`、`ClosedXmlExcelServiceTests`、`ExcelFileGuardTests`、`RteTypeParserServiceTests` |
 | 断言盲区提示 | `SignalRecordsView`、`RecordCountText`、`GroupHeaderTemplate` 未被 XAML 消费，UI 层不可断言解析明细；如需 UI 级验收需先补充列表控件绑定 |

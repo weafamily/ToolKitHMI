@@ -1,0 +1,1050 @@
+<UserControl x:Class="Allinone.Views.UdsToolView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:prism="http://prismlibrary.com/"
+             xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
+             xmlns:converters="clr-namespace:Allinone.Converters"
+             xmlns:behaviors="clr-namespace:Allinone.Behaviors"
+             xmlns:controls="clr-namespace:Allinone.Controls"
+             xmlns:toolkit="clr-namespace:Allinone"
+             prism:ViewModelLocator.AutoWireViewModel="True"
+             mc:Ignorable="d"
+             Background="Transparent">
+
+    <UserControl.Resources>
+        <!-- ========== 颜色常量（匹配主界面 / 侧边导航栏风格） ========== -->
+        <SolidColorBrush x:Key="UdsPageBg" Color="#F5F7FA" />
+        <SolidColorBrush x:Key="UdsPanelBg" Color="#FEFEFF" />
+        <SolidColorBrush x:Key="UdsSectionBg" Color="#EBEDF3" />
+        <SolidColorBrush x:Key="UdsBorder" Color="#DDE0E8" />
+        <SolidColorBrush x:Key="UdsAccent" Color="#1976D2" />
+        <SolidColorBrush x:Key="UdsAccentHover" Color="#1565C0" />
+        <SolidColorBrush x:Key="UdsTextPrimary" Color="#333333" />
+        <SolidColorBrush x:Key="UdsTextSecondary" Color="#666666" />
+        <SolidColorBrush x:Key="UdsTextMuted" Color="#888888" />
+        <SolidColorBrush x:Key="UdsGreen" Color="#00A86B" />
+        <SolidColorBrush x:Key="UdsSession" Color="#5C6BC0" />
+        <SolidColorBrush x:Key="UdsSecurity" Color="#FF7043" />
+        <SolidColorBrush x:Key="UdsRed" Color="#E53935" />
+        <SolidColorBrush x:Key="UdsPurple" Color="#7B1FA2" />
+        <SolidColorBrush x:Key="UdsPurpleLight" Color="#AB47BC" />
+        <SolidColorBrush x:Key="UdsOrange" Color="#EF6C00" />
+        <SolidColorBrush x:Key="UdsRowBg" Color="#FEFEFF" />
+        <SolidColorBrush x:Key="UdsRowAltBg" Color="#F5F7FA" />
+        <SolidColorBrush x:Key="UdsInputBg" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="UdsGridLine" Color="#E0E4EB" />
+
+        <!-- ========== Converter ========== -->
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+        <converters:HexByteCountConverter x:Key="HexByteCount" />
+
+        <!-- ========== 面板标题栏 ========== -->
+        <Style x:Key="UdsPanelHeaderStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource UdsSectionBg}" />
+            <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="12,0" />
+        </Style>
+
+        <!-- ========== 工具栏标题栏（与面板标题栏等高） ========== -->
+        <Style x:Key="UdsToolbarHeaderStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource UdsSectionBg}" />
+            <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="12,0" />
+        </Style>
+
+        <!-- ========== 诊断在线 CheckBox 样式 ========== -->
+        <Style x:Key="UdsCheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Width="18" Height="18">
+                            <!-- 复选框背景框 -->
+                            <Border x:Name="CheckBoxBorder"
+                                    Width="18" Height="18"
+                                    Background="Transparent"
+                                    BorderBrush="#B0BEC5"
+                                    BorderThickness="1.5"
+                                    CornerRadius="2"
+                                    SnapsToDevicePixels="True" />
+                            <!-- 勾选符号 (✓) -->
+                            <Path x:Name="CheckMark"
+                                  Width="12" Height="10"
+                                  Stretch="Uniform"
+                                  Data="M 2,6 L 5,9 L 11,2"
+                                  Fill="Transparent"
+                                  Stroke="White"
+                                  StrokeThickness="2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Visibility="Hidden"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CheckBoxBorder" Property="Background" Value="{StaticResource UdsAccent}" />
+                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="{StaticResource UdsAccent}" />
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ========== 标签文字 ========== -->
+        <Style x:Key="UdsLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource UdsTextSecondary}" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+
+        <!-- ========== 主操作按钮 ========== -->
+        <Style x:Key="UdsPrimaryButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource UdsAccent}" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="24,8" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{StaticResource UdsAccentHover}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ========== 小操作按钮（基础样式：Outlined 描边，参考 HwaCodeGenerationView 帧ID校验按钮；
+             透明底 + 1px 描边 + 圆角，悬停/按下浅色填充由派生样式 Style.Triggers 覆写 Background；
+             禁用淡入淡出逻辑保留——三执行按钮互斥禁用需要） ========== -->
+        <Style x:Key="UdsSmallButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />   <!-- 默认透明底，具体按钮经派生样式覆写悬停/按下填充 -->
+            <Setter Property="Foreground" Value="#546E7A" />       <!-- 默认文字色（Blue Grey 600），派生覆写为原配色 -->
+            <Setter Property="BorderBrush" Value="#546E7A" />      <!-- 默认描边色，派生覆写为原配色 -->
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="MainBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="6" />
+                            <Border x:Name="DisabledOverlay"
+                                    Background="White" CornerRadius="6"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <ContentPresenter x:Name="ButtonContent"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <!-- 禁用态：Setter 兜底初始禁用视觉（加载即禁用的按钮不触发 EnterActions）；
+                                 Enter/Exit Storyboard 提供 180ms 淡入淡出，弱化三执行按钮互斥禁用时的视觉突变。
+                                 描边样式不再使用悬停浮层/阴影（透明底 + 浅色填充即可表达交互态） -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="DisabledOverlay" Property="Opacity" Value="0.45" />
+                                <Setter TargetName="ButtonContent" Property="Opacity" Value="0.70" />
+                                <Trigger.EnterActions>
+                                    <RemoveStoryboard BeginStoryboardName="DisabledFadeOut" />
+                                    <BeginStoryboard x:Name="DisabledFadeIn">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="DisabledOverlay"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="0" To="0.45" Duration="0:0:0.18" FillBehavior="Stop" />
+                                            <DoubleAnimation Storyboard.TargetName="ButtonContent"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="1" To="0.70" Duration="0:0:0.18" FillBehavior="Stop" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <RemoveStoryboard BeginStoryboardName="DisabledFadeIn" />
+                                    <BeginStoryboard x:Name="DisabledFadeOut">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="DisabledOverlay"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="0.45" To="0" Duration="0:0:0.18" FillBehavior="Stop" />
+                                            <DoubleAnimation Storyboard.TargetName="ButtonContent"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="0.70" To="1" Duration="0:0:0.18" FillBehavior="Stop" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ========== 六操作按钮：Outlined 描边（参考 HwaCodeGenerationView 帧ID校验按钮），保留原配色：
+             加载配置 Blue 700 / 清空日志 Deep Purple 600 / 模板导出 Teal 600 /
+             发送诊断 Indigo 600 / 批量执行 Light Blue 600 / 命令执行 Cyan 700——
+             描边与文字用原色，悬停/按下浅色填充（50/100 色阶）由各派生样式 Style.Triggers 覆写 -->
+        <Style x:Key="UdsLoadConfigButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#1976D2" />
+            <Setter Property="BorderBrush" Value="#1976D2" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E3F2FD" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#BBDEFB" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="UdsClearLogButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#5E35B1" />
+            <Setter Property="BorderBrush" Value="#5E35B1" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#EDE7F6" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#D1C4E9" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="UdsSaveConfigButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#00897B" />
+            <Setter Property="BorderBrush" Value="#00897B" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E0F2F1" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#B2DFDB" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="UdsSendDiagnosticButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#3949AB" />
+            <Setter Property="BorderBrush" Value="#3949AB" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E8EAF6" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#C5CAE9" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="UdsBatchSendButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#039BE5" />
+            <Setter Property="BorderBrush" Value="#039BE5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E1F5FE" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#B3E5FC" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="UdsCommandExecuteButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#0097A7" />
+            <Setter Property="BorderBrush" Value="#0097A7" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E0F7FA" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#B2EBF2" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="UdsDataGridHeaderStyle" TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="{StaticResource UdsSectionBg}" />
+            <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="6,6" />
+            <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridColumnHeader">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ========== 诊断日志 DataGrid 行头样式（隐藏行头选择指示器，消除最左侧竖直小方格）========== -->
+        <Style x:Key="UdsLogRowHeaderStyle" TargetType="DataGridRowHeader">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Setter Property="Width" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridRowHeader">
+                        <Grid Width="0" Background="Transparent" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ========== 诊断日志 DataGrid 行样式（浅蓝色系选中，与主界面 #1976D2 协调）========== -->
+        <!-- 2026-08-26：请求/响应列多行显示数据流（用户需求）。行高统一定为 3 行（48px，
+             DataGrid.RowHeight）而非自动增高——变高行会迫使 VirtualizingStackPanel 走
+             "估高-纠偏"路径（滚动抖动/翻历史测量风暴/自动滚动补偿测量），统一定高恢复
+             O(1) 精确滚动偏移。≤3 行的报文完整换行显示；超长报文经 MaxLinesTextBlock
+             截断并在第 3 行末尾显示省略号（WPF TextBlock 无 MaxLines、高度截断原生不
+             产生省略号），完整内容经右侧详情面板查看。 -->
+        <Style x:Key="UdsLogRowStyle" TargetType="DataGridRow">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Style.Triggers>
+                <!-- 鼠标悬停：极浅蓝灰 -->
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#EFF3FB" />
+                </Trigger>
+                <!-- 选中态：浅蓝，底部 3px 主色边框，与 #1976D2 色系协调 -->
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#E3EDFB" />
+                    <Setter Property="BorderBrush" Value="#90CAF9" />
+                    <Setter Property="BorderThickness" Value="0,0,0,3" />
+                </Trigger>
+                <!-- 失焦选中：更浅，柔和提示 -->
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsSelected" Value="True" />
+                        <Condition Property="IsKeyboardFocusWithin" Value="False" />
+                    </MultiTrigger.Conditions>
+                    <Setter Property="Background" Value="#F0F4FD" />
+                    <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
+                    <Setter Property="BorderThickness" Value="0,0,0,2" />
+                </MultiTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- ========== 诊断日志 DataGrid 单元格样式（去除选中时蓝色高亮底色）========== -->
+        <Style x:Key="UdsLogCellStyle" TargetType="DataGridCell">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridCell">
+                        <!-- ClipToBounds：纵深防御——MaxLinesTextBlock 已将文本截断至
+                             ≤3 行，正常不溢出；若字体/DPI 边缘致超出 1-2 DIP，几何
+                             裁剪兜底防止溢绘到相邻行 -->
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                ClipToBounds="True">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+    </UserControl.Resources>
+
+    <!-- ==================== 根布局 ==================== -->
+    <Grid Background="{StaticResource UdsPageBg}" Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />   <!-- 工具栏 -->
+            <RowDefinition Height="*" />      <!-- 主内容 -->
+        </Grid.RowDefinitions>
+
+        <!-- ==================== Row 0: 顶部工具栏 ==================== -->
+        <Border Grid.Row="0"
+                Style="{StaticResource UdsToolbarHeaderStyle}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Margin="0,0,0,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 标题 -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="&#x25A0;" Foreground="{StaticResource UdsAccent}"
+                               FontSize="9" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBlock Text="UDS 诊断工具"
+                               Foreground="{StaticResource UdsTextPrimary}"
+                               FontWeight="SemiBold" FontSize="13"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- 分隔 -->
+                <Rectangle Grid.Column="1" Width="1" Fill="{StaticResource UdsBorder}"
+                           Margin="16,4" />
+
+                <!-- 状态指示 -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal"
+                            VerticalAlignment="Center" Margin="4,0,0,0">
+                    <TextBlock VerticalAlignment="Center">
+                        <Run Text="会话镜像: " Foreground="{StaticResource UdsTextSecondary}" />
+                        <Run Text="{Binding SessionInfo.CurrentSessionDisplay, Mode=OneWay, FallbackValue='未激活'}"
+                             Foreground="{StaticResource UdsSession}" FontWeight="SemiBold" />
+                    </TextBlock>
+                    <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
+                    <TextBlock VerticalAlignment="Center">
+                        <Run Text="安全等级: " Foreground="{StaticResource UdsTextSecondary}" />
+                        <Run Text="{Binding SessionInfo.SecurityLevelDisplay, Mode=OneWay, FallbackValue='未解锁'}"
+                             Foreground="{StaticResource UdsSecurity}" FontWeight="SemiBold" />
+                    </TextBlock>
+                    <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
+                    <TextBlock VerticalAlignment="Center">
+                        <Run Text="CAN 驱动: " Foreground="{StaticResource UdsTextSecondary}" />
+                        <Run Text="{Binding CanStatusDisplay, Mode=OneWay, FallbackValue='未连接'}"
+                             Foreground="{StaticResource UdsGreen}" FontWeight="SemiBold" />
+                    </TextBlock>
+                </StackPanel>
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="诊断在线" Foreground="{StaticResource UdsTextSecondary}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <CheckBox IsChecked="{Binding IsTesterPresentRunning}"
+                                  Style="{StaticResource UdsCheckBoxStyle}" />
+                    </StackPanel>
+
+                    <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="16,4" />
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="$2E BackRead" Foreground="{StaticResource UdsTextSecondary}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <CheckBox IsChecked="{Binding IsAutoReadbackEnabled}"
+                                  Style="{StaticResource UdsCheckBoxStyle}" />
+                    </StackPanel>
+
+                    <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="16,4" />
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="详细信息" Foreground="{StaticResource UdsTextSecondary}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <CheckBox IsChecked="{Binding IsDetailPanelVisible}"
+                                  Style="{StaticResource UdsCheckBoxStyle}" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1"
+              behaviors:GridSplitterResetBehavior.ResetTrigger="{Binding IsDetailPanelVisible}"
+              behaviors:GridSplitterResetBehavior.LeftColumnIndex="0"
+              behaviors:GridSplitterResetBehavior.MiddleColumnIndex="2"
+              behaviors:GridSplitterResetBehavior.RightColumnIndex="4"
+              behaviors:GridSplitterResetBehavior.LeftColumnHiddenStarWidth="30"
+              behaviors:GridSplitterResetBehavior.MiddleColumnHiddenStarWidth="70">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition MinWidth="240">
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="30*" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                    <Setter Property="Width" Value="20*" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition>
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="70*" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                    <Setter Property="Width" Value="60*" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition>
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="0" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                    <Setter Property="Width" Value="20*" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
+            </Grid.ColumnDefinitions>
+
+            <!-- ===== 左栏：配置面板 ===== -->
+            <Border Grid.Column="0" Margin="0,0,0,0"
+                    Background="{StaticResource UdsPanelBg}"
+                    BorderBrush="{StaticResource UdsBorder}"
+                    BorderThickness="1" CornerRadius="6">
+                <DockPanel LastChildFill="True">
+                    <Border DockPanel.Dock="Top" Style="{StaticResource UdsPanelHeaderStyle}"
+                            CornerRadius="6,6,0,0">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                <TextBlock Text="&#x25A0;" Foreground="{StaticResource UdsAccent}"
+                                           FontSize="9" VerticalAlignment="Center" />
+                                <TextBlock Text="UDS 诊断服务"
+                                           Foreground="{StaticResource UdsTextPrimary}"
+                                           FontWeight="SemiBold" FontSize="13"
+                                           Margin="8,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 批量执行进度条（左栏底部，常显示，失败/成功/总数三色文字居中叠加） -->
+                    <Border DockPanel.Dock="Bottom" Margin="14,0,14,4">
+                        <Grid>
+                            <ProgressBar Minimum="0"
+                                         Maximum="{Binding BatchProgressMaximum}"
+                                         Value="{Binding BatchProgressValue}"
+                                         Style="{StaticResource MaterialProgressBarStyle}" />
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{Binding BatchFailedCount}"
+                                           FontSize="10" FontWeight="SemiBold" Foreground="#FF5252">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text=" / " FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text="{Binding BatchSucceededCount}"
+                                           FontSize="10" FontWeight="SemiBold" Foreground="#00E676">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text=" / " FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text="{Binding BatchTotalCount}"
+                                           FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="1" Opacity="0.45" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel DockPanel.Dock="Bottom" Margin="14,0,14,6">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button Grid.Row="0" Grid.Column="0" Content="加载配置"
+                                    Command="{Binding LoadConfigCommand}"
+                                    Style="{StaticResource UdsLoadConfigButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="0,0,0,0" />
+                            <!-- 发送诊断按钮（列1第0行） -->
+                            <Button Grid.Row="0" Grid.Column="1" Content="发送诊断"
+                                    Command="{Binding SendUdsCommand}"
+                                    Style="{StaticResource UdsSendDiagnosticButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="4,0,0,0" />
+                            <Button Grid.Row="1" Grid.Column="0" Content="模板导出"
+                                    Command="{Binding ExportTemplateCommand}"
+                                    Style="{StaticResource UdsSaveConfigButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="0,4,0,0" />
+                            <!-- 批量执行/停止按钮（列1第1行，对齐发送诊断/命令执行） -->
+                            <Button Grid.Row="1" Grid.Column="1"
+                                    Command="{Binding BatchSendDidsCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="4,4,0,0"
+                                    Padding="16,6"
+                                    Content="{Binding BatchSendButtonText}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource UdsBatchSendButtonStyle}">
+                                        <Style.Triggers>
+                                            <!-- 执行中变"停止"按钮：红色系描边（Red 600 描边/文字 + Red 50 浅红底），与描边家族一致 -->
+                                            <DataTrigger Binding="{Binding IsBatchSending}" Value="True">
+                                                <Setter Property="Foreground" Value="#E53935" />
+                                                <Setter Property="BorderBrush" Value="#E53935" />
+                                                <Setter Property="Background" Value="#FFEBEE" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <!-- 清空日志按钮（列0，对齐加载配置/模板导出） -->
+                            <Button Grid.Row="2" Grid.Column="0" Content="清空日志"
+                                    Command="{Binding ClearLogCommand}"
+                                    Style="{StaticResource UdsClearLogButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="0,4,0,0" />
+                            <!-- 命令执行按钮（列1，执行当前选中的命令序列） -->
+                            <Button Grid.Row="2" Grid.Column="1"
+                                    Content="命令执行"
+                                    Style="{StaticResource UdsCommandExecuteButtonStyle}"
+                                    Command="{Binding ExecuteCmdCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="4,4,0,0" />
+                        </Grid>
+                    </StackPanel>
+
+                    <StackPanel Margin="14,12,14,0">
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="寻址配置 ({0})">
+                                        <Binding Path="CanIdSets.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding CanIdSets}"
+                                      SelectedItem="{Binding SelectedCanIdSet, Mode=TwoWay}"
+                                      DisplayMemberPath="DisplayName"
+                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="安全算法 ({0})">
+                                        <Binding Path="SecurityAlgorithmOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding SecurityAlgorithmOptions}"
+                                      SelectedItem="{Binding SelectedSecurityAlgorithm}"
+                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="诊断服务 ({0})">
+                                        <Binding Path="ServiceDescriptors.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding ServiceDescriptors}"
+                                      SelectedItem="{Binding SelectedService}"
+                                      DisplayMemberPath="DisplayName"
+                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="子功能 ({0})">
+                                        <Binding Path="SubFunctionOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding SubFunctionOptions}"
+                                      SelectedItem="{Binding SelectedSubFunction}"
+                                      DisplayMemberPath="DisplayName"
+                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="DID 标识符 ({0})">
+                                        <Binding Path="DidPresetOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding DidPresetOptions}"
+                                      SelectedItem="{Binding SelectedDidPreset}"
+                                      DisplayMemberPath="DisplayWithDid"
+                                      Text="{Binding DidDisplayText, Mode=OneWay}"
+                                      IsDropDownOpen="{Binding IsDidDropDownOpen, Mode=TwoWay}"
+                                      Style="{StaticResource MaterialDidComboBoxStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="$Cmd ({0})">
+                                        <Binding Path="CmdCommandOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding CmdCommandOptions}"
+                                      SelectedItem="{Binding SelectedCmdCommand}"
+                                      DisplayMemberPath="DisplayName"
+                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                        </StackPanel>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Style="{StaticResource UdsLabelStyle}"
+                                           ToolTip="{Binding RequestFormatHint, Mode=OneWay}">
+                                    <Run Text="实时数据(" /><Run Text="{Binding DataPayload, Converter={StaticResource HexByteCount}, Mode=OneWay}"
+                                         /><Run Text="@" /><Run Text="{Binding CaretBytePosition, Mode=OneWay}" /><Run Text=")" />
+                                </TextBlock>
+                            </Grid>
+                            <TextBox Grid.Row="1"
+                                     Text="{Binding UdsRequestPrefix, Mode=OneWay}"
+                                     Style="{StaticResource MaterialMultiLineHexStyle}"
+                                     IsReadOnly="True"
+                                     Foreground="#6A6A6A"
+                                     FontWeight="SemiBold"
+                                     FontSize="14"
+                                     toolkit:WatermarkHelper.Watermark="UDS Request Prefix" />
+                            <TextBox Grid.Row="2"
+                                     Margin="0,4,0,0"
+                                     Text="{Binding DataPayload, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource MaterialMultiLineHexStyle}"
+                                     Foreground="#1565C0"
+                                     FontWeight="SemiBold"
+                                     FontSize="14"
+                                     toolkit:WatermarkHelper.Watermark="Payload">
+                                <b:Interaction.Behaviors>
+                                    <behaviors:HexByteInputBehavior MaxBytes="256" />
+                                    <behaviors:TextBoxCaretBindingBehavior CaretIndex="{Binding CaretIndex, Mode=TwoWay}" />
+                                </b:Interaction.Behaviors>
+                            </TextBox>
+                        </Grid>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- ===== 左分隔线 ===== -->
+            <GridSplitter Grid.Column="1" Width="4" Margin="0"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          Background="{StaticResource UdsBorder}"
+                          ResizeBehavior="PreviousAndNext" />
+
+            <!-- ===== 中栏：日志列表 ===== -->
+            <Border Grid.Column="2"
+                    Background="{StaticResource UdsPanelBg}"
+                    BorderBrush="{StaticResource UdsBorder}"
+                    BorderThickness="1" CornerRadius="6">
+                <!--  圆角裁剪：Border 默认只裁自身背景，不裁子元素；
+                      用 ActualWidth/ActualHeight 绑定圆角矩形几何，使 DataGrid 内容一并被裁成圆角  -->
+                <Border.Clip>
+                    <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                    </MultiBinding>
+                </Border.Clip>
+                <DataGrid x:Name="DiagnosticLogDataGrid"
+                              ItemsSource="{Binding DiagnosticLog}"
+                              SelectedItem="{Binding SelectedLogEntry}"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              CanUserResizeColumns="False"
+                              CanUserReorderColumns="False"
+                              CanUserSortColumns="False"
+                              IsReadOnly="True"
+                              EnableRowVirtualization="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling"
+                              RowHeight="48"
+                              GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="{StaticResource UdsGridLine}"
+                              Background="{StaticResource UdsRowBg}"
+                              RowBackground="{StaticResource UdsRowBg}"
+                              AlternatingRowBackground="{StaticResource UdsRowAltBg}"
+                              HeadersVisibility="Column"
+                              RowHeaderWidth="0"
+                              RowHeaderStyle="{StaticResource UdsLogRowHeaderStyle}"
+                              HorizontalScrollBarVisibility="Disabled"
+                              ColumnHeaderStyle="{StaticResource UdsDataGridHeaderStyle}"
+                              RowStyle="{StaticResource UdsLogRowStyle}"
+                              CellStyle="{StaticResource UdsLogCellStyle}"
+                              BorderThickness="0">
+                        <b:Interaction.Behaviors>
+                            <behaviors:DataGridAutoScrollBehavior />
+                        </b:Interaction.Behaviors>
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="时间" Width="85" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding TimeDisplay}"
+                                                   Foreground="{StaticResource UdsTextMuted}"
+                                                   FontFamily="Consolas" FontSize="11"
+                                                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="方向" Width="60" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding CanIdDisplay}"
+                                                   Foreground="{StaticResource UdsTextPrimary}"
+                                                   FontFamily="Consolas" FontWeight="SemiBold"
+                                                   FontSize="11" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="服务" Width="55" MinWidth="50" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Service}"
+                                                   Foreground="{StaticResource UdsTextPrimary}"
+                                                   FontFamily="Consolas" FontSize="11"
+                                                   FontWeight="Bold"
+                                                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <!-- 请求/响应列：MaxLinesTextBlock 实现"≤3 行完整换行 + 超出第 3 行末尾
+                                 省略号"（WPF TextBlock 无 MaxLines、高度截断不产生省略号），
+                                 FullText 绑定完整数据，显示文本由控件按列宽测量截断。 -->
+                            <DataGridTemplateColumn Header="请求" Width="2*" MinWidth="185" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <controls:MaxLinesTextBlock FullText="{Binding RequestData}" MaxLines="3"
+                                                                    Foreground="{StaticResource UdsAccent}"
+                                                                    FontFamily="Consolas" FontSize="11"
+                                                                    Margin="6,3,6,3" TextWrapping="Wrap"
+                                                                    VerticalAlignment="Center"
+                                                                    HorizontalAlignment="Left" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="响应" Width="3*" MinWidth="185" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <controls:MaxLinesTextBlock FullText="{Binding ResponseData}" MaxLines="3"
+                                                                    Foreground="{StaticResource UdsOrange}"
+                                                                    FontFamily="Consolas" FontSize="11"
+                                                                    Margin="6,3,6,3" TextWrapping="Wrap"
+                                                                    VerticalAlignment="Center"
+                                                                    HorizontalAlignment="Left" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="状态" Width="70" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="3" Padding="6,2"
+                                                Margin="6,3"
+                                                HorizontalAlignment="Left">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#FDE8E8" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPositive}" Value="True">
+                                                            <Setter Property="Background" Value="#D6EDD8" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding StatusDisplay}" FontSize="10"
+                                                       TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{StaticResource UdsRed}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsPositive}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+            </Border>
+
+            <GridSplitter Grid.Column="3" Width="4" Margin="0"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          Background="{StaticResource UdsBorder}"
+                          ResizeBehavior="PreviousAndNext"
+                          Visibility="{Binding IsDetailPanelVisible, Converter={StaticResource BoolToVisibility}}" />
+
+            <Border Grid.Column="4"
+                    Visibility="{Binding IsDetailPanelVisible, Converter={StaticResource BoolToVisibility}}"
+                    Background="{StaticResource UdsPanelBg}"
+                    BorderBrush="{StaticResource UdsBorder}"
+                    BorderThickness="1" CornerRadius="6">
+                <DockPanel LastChildFill="True">
+                    <Border DockPanel.Dock="Top" Style="{StaticResource UdsPanelHeaderStyle}"
+                            CornerRadius="6,6,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#x25A0;" Foreground="{StaticResource UdsAccent}"
+                                       FontSize="9" VerticalAlignment="Center" />
+                            <TextBlock Text="详细信息"
+                                       Foreground="{StaticResource UdsTextPrimary}"
+                                       FontWeight="SemiBold" FontSize="13"
+                                       Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <ListBox ItemsSource="{Binding LogDetailItems}"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Padding="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="BorderBrush" Value="{StaticResource UdsGridLine}" />
+                                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="12,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="LabelTextBlock"
+                                               Grid.Column="0" Grid.Row="0"
+                                               Text="{Binding Label}"
+                                               Foreground="{StaticResource UdsTextMuted}"
+                                               FontSize="11" VerticalAlignment="Top" />
+                                    <ScrollViewer x:Name="ValueContainer" Grid.Column="1" Grid.Row="0"
+                                              VerticalScrollBarVisibility="Disabled"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                        <TextBlock x:Name="ValueTextBlock"
+                                                   Text="{Binding Value}"
+                                                   Foreground="{StaticResource UdsTextPrimary}"
+                                                   FontFamily="Consolas" FontSize="11"
+                                                   TextWrapping="Wrap" VerticalAlignment="Top" />
+                                    </ScrollViewer>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Label}" Value="ISO-TP Frames">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
+                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Label}" Value="Payload">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
+                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Label}" Value="ASCII">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Label}" Value="DTC">
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
+                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
+                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
+                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

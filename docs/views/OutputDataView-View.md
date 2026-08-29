@@ -39,7 +39,7 @@
 | F-09 | 监控帧位解析 | CAN Rx | `:681-716` | 与 Input 页同构，只写 `IsRunning` |
 | F-10 | 通道状态联动 / 观察者管理 | 状态变更 / 导航 | `:718-737`、`:516-537,741-754` | 断链全灭；注册与注销均幂等 |
 | F-11 | UI 虚拟化瀑布流 | 滚动 | `OutputDataView.xaml:26-28,39-44` | `VirtualizingWrapPanel` + `Recycling` + `CanContentScroll=True` |
-| F-12 | 条件编译日志 | 全流程 | `:53-60` | `ENABLE_LOG_OUTPUTDATA`（`ToolKitHMI.csproj:8` 已开启）；Error 级无条件输出 |
+| F-12 | 条件编译日志 | 全流程 | `:53-60` | `ENABLE_LOG_OUTPUTDATA`（`Allinone.csproj:8` 已开启）；Error 级无条件输出 |
 
 ### 1.4 非功能需求
 
@@ -349,7 +349,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 |---|---|
 | 文件 | `output.json`（**只读**，本页从不写文件） |
 | 外部路径优先级 | ① `{BaseDirectory}\Files\output.json`（`:262`）② `BaseDirectory` 起上溯 ≤4 级的 `output.json`（`:273-280`，路径异常静默忽略 `:282-285`） |
-| 兜底 | 嵌入式资源，逻辑名 `Files.output.json`（`ToolKitHMI.csproj:50-52`）；查 `ToolKitHMI.Files.output.json` 后回退无前缀名（`EmbeddedResourceHelper.cs:15-28`） |
+| 兜底 | 嵌入式资源，逻辑名 `Files.output.json`（`Allinone.csproj:50-52`）；查 `Allinone.Files.output.json` 后回退无前缀名（`EmbeddedResourceHelper.cs:15-28`） |
 | 编码 | **UTF-8（无 BOM）**：外部 `Encoding.UTF8`（`:118`），嵌入资源 `StreamReader(stream, Encoding.UTF8)`（`EmbeddedResourceHelper.cs:19`） |
 | 反序列化 / 大小上限 | `System.Text.Json`，大小写不敏感（`:42-46`），仍以 `[JsonPropertyName]` 声明名为准；无显式大小限制（全文一次性读入内存） |
 
@@ -390,7 +390,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | `MonitorBitOffset` | int | **是** | 0..7；**无范围校验**，`>7` 移位恒 0（常灭） |
 | `Description` | string | 否 | 中文描述，空串则卡片描述行为空 |
 
-### 5.3 示例片段（截自 `ToolKitHMI/Files/output.json`）
+### 5.3 示例片段（截自 `Allinone/Files/output.json`）
 
 ```json
 {

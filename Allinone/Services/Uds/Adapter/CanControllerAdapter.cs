@@ -1,0 +1,465 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Tasks;
+using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
+using Allinone.Services.Uds.Interfaces;
+
+namespace Allinone.Services.Uds.Adapter
+{
+    /// <summary>
+    /// <b>适配器模式 (Adapter Pattern)</b> — CAN 控制器适配器。
+    /// 
+    /// 将项目现有的 <c>ICanServiceManager</c> 适配为 <see cref="ICanControllerAdapter"/> 标准接口。
+    /// 接收侧通过 Manager 的观察者模式订阅报文，
+    /// 使用 TaskCompletionSource 将其转换为 async/await 模型。
+    /// 
+    /// 修复 P0：ReceiveAsync 从占位实现改为基于观察者模式的实时 CAN 接收。
+    /// </summary>
+    public class CanControllerAdapter : ICanControllerAdapter, ICanMessageObserver, IDisposable
+    {
+        private readonly ICanServiceManager _canManager;
+        private readonly ILogService? _log;
+        private int _channel = -1;
+        private uint _txId;
+        private uint _rxId;
+        private volatile bool _isOpen;
+        private volatile bool _observerRegistered;
+        private volatile bool _disposed;
+        private UdsConnectionConfig? _connectionConfig;
+
+        // 按 CAN ID 分组的待接收任务队列，支持同 ID 并发接收（如 TesterPresent + 诊断请求并行）
+        private readonly ConcurrentDictionary<uint, ConcurrentQueue<PendingReceiver>> _pendingQueues = new();
+
+        // ★ 帧缓存：当 ECU 不等待 FC 就发送 CF 帧时，CF 帧可能在 receiver 注册前到达。
+        //    缓存这些帧，让后续的 ReceiveAsync 可以立即取回，避免丢帧。
+        //    每个 CAN ID 缓存最近 N 帧，超过 2 秒自动过期。
+        private readonly ConcurrentDictionary<uint, ConcurrentQueue<(byte[] data, long timestamp)>> _frameBuffer = new();
+        private const int MaxBufferedFramesPerId = 16;
+        private const long FrameBufferTtlTicks = 2_000; // 2 秒（ms）
+
+        public bool IsOpen => _isOpen && !_disposed;
+        public uint TxId => _txId;
+        public uint RxId => _rxId;
+
+        private bool UseCanFd => _connectionConfig?.FdFrame ?? false;
+        private bool BitRateSwitch => _connectionConfig?.FdBrs ?? false;
+
+        /// <summary>
+        /// 修复 P1-13：CAN 通道错误/断开事件，通知上层协议栈触发 StackError。
+        /// kind 标注错误类别（通道生命周期 vs 诊断执行相关），供呈现层路由。
+        /// </summary>
+        public event Action<string, Exception?, UdsErrorKind>? ErrorOccurred;
+
+        string ICanMessageObserver.ObserverId => $"UdsAdapter_Ch{_channel}";
+
+        public CanControllerAdapter(ICanServiceManager canManager, ILogService? log = null)
+        {
+            _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
+            _log = log;
+        }
+
+        // P2-6：Debug 日志经条件编译包装——发布构建（未定义 ENABLE_LOG_UDSTOOL）时
+        // 调用点连同字符串插值参数一起被编译期消除（高频 RX 回调零分配）
+        [System.Diagnostics.Conditional("ENABLE_LOG_UDSTOOL")]
+        private void LogDebug(string message) => _log?.Debug(message);
+
+        public void Open(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false)
+        {
+            _connectionConfig = new UdsConnectionConfig { FdFrame = useCanFd, FdBrs = bitRateSwitch };
+            OpenInternal(channelIndex, txId, rxId);
+        }
+
+        public void Open(int channelIndex, uint txId, uint rxId, UdsConnectionConfig config)
+        {
+            _connectionConfig = config ?? throw new ArgumentNullException(nameof(config));
+            OpenInternal(channelIndex, txId, rxId);
+        }
+
+        private void OpenInternal(int channelIndex, uint txId, uint rxId)
+        {
+            ThrowIfDisposed();
+            _channel = channelIndex;
+            _txId = txId;
+            _rxId = rxId;
+            _isOpen = true;
+
+            // 注册观察者以接收 CAN 报文
+            if (!_observerRegistered)
+            {
+                _canManager.AttachObserver(this);
+                _observerRegistered = true;
+            }
+            _log?.Info($"[Adapter] CAN 适配器已打开 Ch={channelIndex} TX=0x{txId:X} RX=0x{rxId:X}" +
+                       (UseCanFd ? $" FD BRS={BitRateSwitch}" : ""));
+        }
+
+        public void Close()
+        {
+            _isOpen = false;
+            _channel = -1;
+
+            // 取消所有待接收任务
+            foreach (var kvp in _pendingQueues)
+            {
+                while (kvp.Value.TryDequeue(out var pr))
+                {
+                    pr.Cts?.Cancel();
+                    pr.Cts?.Dispose();
+                }
+            }
+            _pendingQueues.Clear();
+
+            // 注销观察者
+            if (_observerRegistered)
+            {
+                try { _canManager.DetachObserver(this); } catch { }
+                _observerRegistered = false;
+            }
+        }
+
+        /// <summary>清空指定 CAN ID 的帧缓存</summary>
+        public void ClearFrameBuffer(uint canId)
+        {
+            if (_frameBuffer.TryRemove(canId, out var buf))
+            {
+                while (buf.TryDequeue(out _)) { }
+                LogDebug($"[Adapter] 清空帧缓存 CAN ID=0x{canId:X}");
+            }
+        }
+
+        /// <summary>
+        /// 清理指定 CAN ID 待接收队列中已超时/取消的接收器。
+        /// 超时后的 PendingReceiver 残留（IsCancelled=true）会导致队列持续积累，
+        /// 干扰后续请求的响应投递，故在每次发送新请求前主动清理。
+        /// </summary>
+        public void ClearPendingReceivers(uint canId)
+        {
+            if (!_pendingQueues.TryGetValue(canId, out var queue))
+                return;
+
+            var valid = new List<PendingReceiver>();
+            while (queue.TryDequeue(out var r))
+            {
+                if (r.IsCancelled)
+                {
+                    try { r.Cts.Dispose(); } catch { /* 已释放则忽略 */ }
+                }
+                else
+                {
+                    valid.Add(r);
+                }
+            }
+            foreach (var r in valid)
+                queue.Enqueue(r);
+        }
+
+        public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
+        {
+            ThrowIfNotOpen();
+            // 按帧决定 CAN FD 模式: 参数 isCanFd 完全覆盖全局 _useCanFd
+            //   isCanFd=false → 强制经典 CAN（即使全局 _useCanFd=true）
+            //   isCanFd=true  → 使用 CAN FD
+            bool effectiveCanFd = isCanFd;
+            int maxLen = effectiveCanFd ? 64 : 8;
+            if (data.Length > maxLen) throw new ArgumentException($"CAN 帧数据最多 {maxLen} 字节");
+
+            // ★ 经典 CAN 帧必须填充到 8 字节 (ISO 15765-2 要求)
+            //   ECU 期望完整的 8 字节帧，DLC < 8 会导致不响应
+            if (!effectiveCanFd && data.Length < 8)
+            {
+                var padded = new byte[8];
+                Array.Copy(data, 0, padded, 0, data.Length);
+                data = padded;
+            }
+
+            // ★ CAN FD 帧必须填充到有效 DLC (ISO 15765-2:2016 §8.2)
+            //   有效 DLC: 0-8, 12, 16, 20, 24, 32, 48, 64
+            //   未填充到有效 DLC 的帧（如 36 字节）会被 CAN 控制器截断或拒绝，
+            //   导致 ECU 收不到完整数据从而不响应（典型场景: 0x27 02 SendKey 34B → 36B escape 帧）。
+            //   填充字节使用 0xAA（与 ISO 15765-2 推荐及 ECU 标准数据流一致）。
+            if (effectiveCanFd && data.Length > 8)
+            {
+                int validDlc = GetValidCanFdDlc(data.Length);
+                if (validDlc != data.Length)
+                {
+                    var padded = new byte[validDlc];
+                    Array.Copy(data, 0, padded, 0, data.Length);
+                    for (int i = data.Length; i < validDlc; i++)
+                        padded[i] = 0xAA;
+                    data = padded;
+                }
+            }
+
+            bool effectiveBrs = effectiveCanFd && bitRateSwitch;
+            var msg = new CanMessage(0, (byte)_channel, canId, data, CanDirectionType.Tx,
+                effectiveCanFd ? CanFrameType.FD : CanFrameType.STD,
+                isCanFd: effectiveCanFd, bitRateSwitch: effectiveBrs);
+            LogDebug($"[Adapter] TX CAN ID=0x{canId:X} [{data.Length}字节]" +
+                        (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
+                        (isExtended ? " EXT" : "") +
+                        $" {BitConverter.ToString(data).Replace("-", " ")}");
+            var sent = await _canManager.SendAsync(msg, ct);
+            if (!sent)
+            {
+                // false 三种来源：入队被拒绝（队列关闭）/ 条目被淘汰（队列满 DropOldest）/ 硬件发送失败
+                var errorMsg = $"UDS 发送失败：CAN 报文未能成功发送（队列不可用/被淘汰/硬件发送失败）(ID=0x{canId:X})";
+                _log?.Error($"[Adapter] {errorMsg}");
+                ErrorOccurred?.Invoke(errorMsg, null, UdsErrorKind.DiagnosticError);
+                throw new CanServiceException(errorMsg);
+            }
+        }
+
+        public async Task<byte[]> ReceiveAsync(uint canId, int timeoutMs, CancellationToken ct = default)
+        {
+            ThrowIfNotOpen();
+
+            // ★ 先检查帧缓存：如果之前有未消费的帧（如 ECU 不等 FC 就发 CF），立即返回
+            if (_frameBuffer.TryGetValue(canId, out var buffer) && buffer.TryDequeue(out var cached))
+            {
+                long ageMs = Environment.TickCount64 - cached.timestamp;
+                if (ageMs < FrameBufferTtlTicks)
+                {
+                    int dumpLen = Math.Min(cached.data.Length, 20);
+                    string hexDump = BitConverter.ToString(cached.data, 0, dumpLen).Replace("-", " ");
+                    LogDebug($"[Adapter] RX(buffered) CAN ID=0x{canId:X} [{cached.data.Length}字节] [{hexDump}{(cached.data.Length > 20 ? "..." : "")}] age={ageMs}ms");
+                    return cached.data;
+                }
+                // 过期帧丢弃，继续正常接收
+                LogDebug($"[Adapter] 丢弃过期缓存帧 CAN ID=0x{canId:X} age={ageMs}ms");
+            }
+
+            var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var receiver = new PendingReceiver(tcs, cts);
+
+            // 入队到对应 CAN ID 的等待队列（支持同 ID 并发接收）
+            var queue = _pendingQueues.GetOrAdd(canId, _ => new ConcurrentQueue<PendingReceiver>());
+            queue.Enqueue(receiver);
+
+            try
+            {
+                // 设置超时
+                using var timeoutCts = new CancellationTokenSource(timeoutMs);
+                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, timeoutCts.Token);
+
+                linkedCts.Token.Register(() =>
+                {
+                    // 标记为超时/取消，让 OnMessageReceived 跳过此 receiver
+                    receiver.IsCancelled = true;
+                    // U-6 修复：超时/取消时立即 Dispose CTS，避免 PendingReceiver 泄漏。
+                    // 原问题：若该 canId 再无报文到达，OnMessageReceived 不会触发清理，
+                    // 队列中的 cancelled receiver 及其 CTS 将永久残留，造成内存泄漏。
+                    // 此处主动释放 CTS，receiver 本身由 OnMessageReceived 后续遍历时清理，
+                    // 或由 _pendingQueues 的定期清理兜底（若仍残留则仅占轻量内存）。
+                    try { receiver.Cts.Dispose(); }
+                    catch { /* CTS 已 Dispose 时忽略 */ }
+                    tcs.TrySetException(new TimeoutException(
+                        $"接收超时: CAN ID=0x{canId:X} ({timeoutMs}ms)"));
+                }, useSynchronizationContext: false);
+
+                return await tcs.Task;
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+
+        #region ICanMessageObserver 实现 — 观察者模式获取 CAN 响应
+
+        void ICanMessageObserver.OnMessageReceived(object sender, CanMessage message)
+        {
+            if (!_isOpen || _disposed) return;
+
+            // 只处理接收方向的报文，且匹配当前通道
+            if (message.Direction != CanDirectionType.Rx) return;
+            if (_channel >= 0 && message.Channel != _channel) return;
+
+            var canId = message.Id;
+
+            // ★ 入口全量日志（DEBUG 级），不漏任何帧
+            LogDebug($"[Adapter] ◉ RX Ch={message.Channel} ID=0x{canId:X} len={message.DataLength}" +
+                        (message.IsCanFd ? " FD" : "") + (message.BitRateSwitch ? " BRS" : ""));
+
+            // 从队列中取出第一个未取消的等待者
+            if (!_pendingQueues.TryGetValue(canId, out var queue))
+            {
+                // 收的是非目标 ID 的帧（可能 ECU 在其他 ID 响应），定期采样诊断
+                if (canId == _rxId)
+                    _log?.Warn($"[Adapter] ⚠ 收到目标 RxId=0x{canId:X} 的帧，但没有等待中的请求！");
+                else
+                    LogDebug($"[Adapter] 帧 ID=0x{canId:X} 无队列 (rxId=0x{_rxId:X})，丢弃");
+                return;
+            }
+
+            // ★ 诊断日志：输出队列状态
+            LogDebug($"[Adapter] 帧 ID=0x{canId:X} 队列状态: queueCount={queue.Count} rxId=0x{_rxId:X}");
+
+            // 提取数据
+            var data = new byte[message.DataLength];
+            Array.Copy(message.Data, data, Math.Min(data.Length, message.DataLength));
+
+            // P1-11 ①：帧只投递给"到达时排队最前且仍有效"的等待者——
+            // 前端已过期（超时/取消）说明本帧是上一请求的迟到帧，必须丢弃，
+            // 不得级联投递给队列中下一个 receiver（防止跨请求响应污染）。
+            bool cleanedExpired = false;
+            while (queue.TryPeek(out var front) && (front.IsCancelled || front.Tcs.Task.IsCompleted))
+            {
+                queue.TryDequeue(out _);
+                front.Cts.Dispose();
+                cleanedExpired = true;
+            }
+
+            if (cleanedExpired)
+            {
+                CleanupCancelledReceivers(queue);
+                _log?.Warn($"[Adapter] 丢弃迟到帧 CAN ID=0x{canId:X}（前端等待者已超时/取消，防跨请求污染）");
+                return;
+            }
+
+            // 前端有效 → 投递给第一个等待者（UDS 栈单请求串行，实际只有一个活跃 receiver）
+            if (queue.TryDequeue(out var receiver))
+            {
+                if (receiver.IsCancelled || receiver.Tcs.Task.IsCompleted || !receiver.Tcs.TrySetResult(data))
+                {
+                    // 投递瞬间过期：本帧为迟到帧，丢弃
+                    receiver.Cts.Dispose();
+                    CleanupCancelledReceivers(queue);
+                    _log?.Warn($"[Adapter] 丢弃迟到帧 CAN ID=0x{canId:X}（投递时等待者已过期）");
+                    return;
+                }
+
+                receiver.Cts.Dispose();
+                // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式
+                int dumpLen = Math.Min(data.Length, 20);
+                string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
+                LogDebug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
+
+                // M-24 修复：清理队列中残留的已取消 receiver，防止无界增长
+                CleanupCancelledReceivers(queue);
+                return;
+            }
+			// M-24 修复：若队列中没有有效 receiver，也清理一次已取消的
+            CleanupCancelledReceivers(queue);
+
+            // ★ 没有等待中的 receiver — 缓存帧，防止 ECU 不等 FC 就发 CF 时丢帧
+            //    不检查 canId == _rxId，因为 _rxId 可能在某些场景下未正确设置。
+            //    只要 _pendingQueues 中有此 canId 的条目（说明有人调过 ReceiveAsync），就缓存。
+            {
+                var buf = _frameBuffer.GetOrAdd(canId, _ => new ConcurrentQueue<(byte[], long)>());
+                while (buf.Count >= MaxBufferedFramesPerId)
+                    buf.TryDequeue(out _);
+                buf.Enqueue((data, Environment.TickCount64));
+                int dumpLen = Math.Min(data.Length, 20);
+                string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
+                LogDebug($"[Adapter] RX(buffered-no-rx) CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}] queued={buf.Count} rxId=0x{_rxId:X}");
+            }
+        }
+		
+		/// <summary>
+        /// M-24 修复：清理队列中已取消的 PendingReceiver，防止无界内存增长。
+        /// 在 OnMessageReceived 时顺带清理，无需额外定时器。
+        /// </summary>
+        private void CleanupCancelledReceivers(ConcurrentQueue<PendingReceiver> queue)
+        {
+            // 仅当队列较大时才清理，避免每次都遍历
+            if (queue.Count < 10) return;
+
+            try
+            {
+                // 重新入队未取消的，清理已取消的
+                var valid = new List<PendingReceiver>();
+                while (queue.TryDequeue(out var r))
+                {
+                    if (r.IsCancelled)
+                        r.Cts.Dispose();
+                    else
+                        valid.Add(r);
+                }
+                foreach (var r in valid)
+                    queue.Enqueue(r);
+            }
+            catch { /* 并发修改时忽略 */ }
+        }
+
+        void ICanMessageObserver.OnChannelStatusChanged(object sender, ChannelStatusInfo status)
+        {
+            // 修复 P1-13：通道状态变化时检测断开/错误，触发 ErrorOccurred 通知上层
+            if (_channel >= 0 && status.ChannelNumber == _channel)
+            {
+                LogDebug($"[Adapter] Ch={status.ChannelNumber} 状态变更: Connected={status.IsConnected}");
+
+                // 检测断开或故障状态（BUS-OFF 等），触发错误事件通知 UDS 协议栈。
+                // 类别为 ChannelError：总线生命周期事件而非诊断执行结果，
+                // 呈现层据此仅记文件日志、不写入诊断日志 DataGrid
+                if (status.State == ChannelConnectionState.Disconnected ||
+                    status.State == ChannelConnectionState.Faulted)
+                {
+                    var errorMsg = status.State == ChannelConnectionState.Faulted
+                        ? $"CAN 通道故障 (BUS-OFF/Faulted): Ch={status.ChannelNumber}"
+                        : $"CAN 通道断开: Ch={status.ChannelNumber}";
+                    if (!string.IsNullOrEmpty(status.ErrorMessage))
+                        errorMsg += $" — {status.ErrorMessage}";
+
+                    _log?.Error($"[Adapter] {errorMsg}");
+                    ErrorOccurred?.Invoke(errorMsg, null, UdsErrorKind.ChannelError);
+                }
+            }
+        }
+
+        #endregion
+
+        #region IDisposable
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Close();
+        }
+
+        #endregion
+
+        #region 辅助
+
+        private void ThrowIfNotOpen()
+        {
+            if (!_isOpen || _disposed) throw new InvalidOperationException("CAN 适配器未打开");
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(CanControllerAdapter));
+        }
+
+        /// <summary>
+        /// 返回 ≥ length 的最小有效 CAN FD DLC。
+        /// CAN FD 有效 DLC: 0-8, 12, 16, 20, 24, 32, 48, 64 (ISO 11898-1)
+        /// </summary>
+        private static int GetValidCanFdDlc(int length)
+        {
+            int[] validDlcs = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64 };
+            foreach (int dlc in validDlcs)
+                if (dlc >= length) return dlc;
+            return 64;
+        }
+
+        #endregion
+
+        /// <summary>待接收请求的内部结构</summary>
+        private sealed class PendingReceiver
+        {
+            public TaskCompletionSource<byte[]> Tcs { get; }
+            public CancellationTokenSource Cts { get; }
+            public volatile bool IsCancelled;
+
+            public PendingReceiver(TaskCompletionSource<byte[]> tcs, CancellationTokenSource cts)
+            {
+                Tcs = tcs;
+                Cts = cts;
+            }
+        }
+    }
+}

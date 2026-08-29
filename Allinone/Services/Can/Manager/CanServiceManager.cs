@@ -1,0 +1,672 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Allinone.Services;
+using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
+using Allinone.Models;
+using Allinone.Services.Can.Factory;
+
+namespace Allinone.Services.Can.Manager
+{
+    /// <summary>
+    /// CAN 服务管理器（门面模式）。
+    /// 协调多个硬件服务实例的切换、事件转发、生命周期管理，
+    /// 提供带队列缓冲和流控的可靠发送。
+    /// 线程安全，支持运行时动态切换硬件类型。
+    /// 修复 P2-5：注入 ILogService，统一日志入口。
+    /// </summary>
+    public sealed class CanServiceManager : ICanServiceManager
+    {
+        private readonly ICanServiceFactory _factory;
+        private readonly ILogService? _log; // 修复 P2-5：统一日志
+        // P1-26 修复：切换/连接/断开互斥 + 优雅关闭升级为 AsyncExecutionGate（RAII 作用域句柄，
+        // 手工 WaitAsync/Release 配对消除；Dispose 自动排空在途；Release 关闭后幂等）
+        private readonly Globals.AsyncExecutionGate _switchLock = new();
+        private readonly ReaderWriterLockSlim _serviceLock = new(LockRecursionPolicy.SupportsRecursion);
+
+        // ── 发送队列与流控 ──
+        // P0-3 修复：发送队列封装为 CanSendQueue（显式淘汰 + 条目 TCS 生命周期完整管理），
+        // 消除 Channel.DropOldest 静默丢弃条目导致 SendAsync 永久挂起的缺陷。
+        private readonly CanSendQueue _sendQueue;
+        private readonly SemaphoreSlim _sendRateLimit = new(10, 10);
+        private readonly CancellationTokenSource _sendLoopCts = new();
+        private readonly Task _sendLoopTask;
+
+        // P1-26 修复：构造失败不再置 null——以 NullCanService 空对象替代（查询路径零判空，
+        // 降级策略归属空对象类型；连接路径由显式可用性检查给出精确错误信息）
+        private ICanService _currentService = Hardware.NullCanService.Instance;
+        private CanHardwareType _currentType;
+        private int _disposed; // 修复 P2-2：0=未释放, 1=已释放，使用 Interlocked 保证可见性
+
+        /// <summary>当前硬件类型</summary>
+        public CanHardwareType CurrentHardwareType
+        {
+            get { _serviceLock.EnterReadLock(); try { return _currentType; } finally { _serviceLock.ExitReadLock(); } }
+        }
+
+        /// <summary>当前服务是否可用（空对象 / 已释放视为不可用）</summary>
+        public bool IsAvailable
+        {
+            get
+            {
+                if (Volatile.Read(ref _disposed) != 0) { return false; }
+                _serviceLock.EnterReadLock();
+                try
+                {
+                    return !ReferenceEquals(_currentService, Hardware.NullCanService.Instance)
+                        && !_currentService.IsDisposed;
+                }
+                finally { _serviceLock.ExitReadLock(); }
+            }
+        }
+
+        /// <summary>
+        /// P1-26：当前服务是否可用（连接路径的显式可用性检查——空对象/已释放时返回 false）。
+        /// 读锁保护，与 IsAvailable 语义一致但供需要精确分支的交互操作使用。
+        /// </summary>
+        private bool IsCurrentServiceAvailable
+        {
+            get
+            {
+                _serviceLock.EnterReadLock();
+                try
+                {
+                    return !ReferenceEquals(_currentService, Hardware.NullCanService.Instance)
+                        && !_currentService.IsDisposed;
+                }
+                finally { _serviceLock.ExitReadLock(); }
+            }
+        }
+
+        /// <summary>当前服务已连接的通道编号列表。</summary>
+        public IReadOnlyList<int> ConnectedChannels
+        {
+            get
+            {
+                _serviceLock.EnterReadLock();
+                try
+                {
+                    var ch = _currentService?.GetConnectedChannel() ?? -1;
+                    return ch >= 0 ? new[] { ch } : Array.Empty<int>();
+                }
+                finally { _serviceLock.ExitReadLock(); }
+            }
+        }
+
+        /// <summary>观察者主题，所有硬件实例的报文/状态变更均通过此主题分发</summary>
+        public Observer.CanMessageSubject MessageSubject { get; }
+
+        /// <summary>发送队列当前积压数量（监控用）</summary>
+        public int PendingSendCount => _sendQueue.Count;
+
+        public CanServiceManager(ICanServiceFactory factory) : this(factory, null) { }
+
+        /// <summary>支持注入日志服务（P2-5 修复）
+        /// 同时把 log 注入到内部 CanMessageSubject，让硬件层观察者异常走统一日志（修复 P2-7 增强）</summary>
+        public CanServiceManager(ICanServiceFactory factory, ILogService? log)
+        {
+            _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+            _log = log;
+            _sendQueue = new CanSendQueue(log);
+            // P2-7 增强：内部 Subject 也注入日志，硬件层 / 转发层异常统一归集
+            MessageSubject = new Observer.CanMessageSubject(log);
+            _currentType = CanHardwareType.KVASER;
+
+            // 构造期获取初始服务可能抛异常（如硬件库未安装、DI 解析失败）。
+            // P1-26 修复：失败时以 NullCanService 空对象降级（查询零判空），
+            // 调用方经 IsAvailable / IsCurrentServiceAvailable 感知，或通过 SwitchHardwareAsync 重新激活。
+            try
+            {
+                _currentService = _factory.GetOrCreate(_currentType);
+            }
+            catch (Exception ex)
+            {
+                _log?.Error($"[CAN] Manager 构造期获取初始服务失败 (type={_currentType}): {ex.Message}");
+                _currentService = Hardware.NullCanService.Instance;
+            }
+
+            RegisterForwarding();
+
+            // 启动后台发送消费者
+            _sendLoopTask = Task.Run(RunSendLoopAsync);
+        }
+
+        #region 硬件切换
+
+        /// <summary>
+        /// 运行时切换 CAN 硬件类型。
+        /// 会先断开旧服务的所有连接并清理转发观察者，再激活新服务。
+        /// </summary>
+        public async Task SwitchHardwareAsync(CanHardwareType newType, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+
+            // P1-26：RAII 作用域句柄——切换期间连接/断开自动互斥，作用域结束自动释放
+            using var gate = await _switchLock.AcquireAsync(ct);
+            ct.ThrowIfCancellationRequested();
+
+            var oldService = GetCurrentService(out _);
+
+            // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 为空对象）
+            if (!ReferenceEquals(oldService, Hardware.NullCanService.Instance))
+            {
+                try { oldService.DetachObserver(_internalForwarder!); } catch { }
+                // 断开旧服务所有通道
+                await DisconnectAllAsync(oldService, ct);
+            }
+
+                // 切换到新服务
+                var newService = _factory.GetOrCreate(newType);
+
+                _serviceLock.EnterWriteLock();
+                try
+                {
+                    _currentService = newService;
+                    _currentType = newType;
+                }
+                finally { _serviceLock.ExitWriteLock(); }
+
+                // 新服务注册事件转发
+                RegisterForwarding();
+            // P1-26：RAII 作用域句柄自动释放执行权（不再需要 finally Release）
+        }
+
+        #endregion
+
+        #region CAN 操作
+
+        /// <summary>
+        /// 连接指定通道并启动接收监听。
+        /// 内部委托给 ConnectChannelDetailedAsync 获取详细结果后转换为 bool。
+        /// </summary>
+        public async Task<bool> ConnectChannelAsync(CanChannelConfig config, CancellationToken ct = default)
+        {
+            var result = await ConnectChannelDetailedAsync(config, ct);
+            return result.IsSuccess;
+        }
+
+        /// <summary>
+        /// 连接指定通道并返回详细操作结果。
+        /// 内部在 _switchLock 保护下执行获取服务 → 连接 → 启动接收的原子操作。
+        /// </summary>
+        public async Task<CanOperationResult> ConnectChannelDetailedAsync(CanChannelConfig config, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+
+            // P1-26：RAII 作用域句柄——连接期间切换/断开自动互斥，作用域结束自动释放
+            using var gate = await _switchLock.AcquireAsync(ct);
+            return await ConnectChannelCoreAsync(config, ct);
+        }
+
+        /// <summary>
+        /// 连接原子性模板（P1-26）：获取服务 → 连接 → 启动接收；任一步失败即回滚已建立连接。
+        /// 回滚不变量单一归属：连接绝不半途而废（通道已打开却返回失败）。
+        /// </summary>
+        private async Task<CanOperationResult> ConnectChannelCoreAsync(CanChannelConfig config, CancellationToken ct)
+        {
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var svc = GetCurrentService(out _);
+
+                // P1-26：连接路径显式可用性检查（空对象/已释放 → 精确错误信息）
+                if (!IsCurrentServiceAvailable)
+                {
+                    var ex = new CanServiceException("当前硬件服务不可用（驱动加载失败），请切换硬件类型后重试");
+                    _log?.Error(ex.Message);
+                    return CanOperationResult.Fail(ex.Message, ex);
+                }
+
+                var ok = await svc.ConnectAsync(config, ct);
+                if (!ok)
+                {
+                    var msg = $"通道连接失败: 通道 {config.ChannelNumber} 可能被占用或波特率 {config.Baudrate} 不支持";
+                    _log?.Error(msg);
+                    return CanOperationResult.Fail(msg);
+                }
+
+                try
+                {
+                    await svc.StartReceiveAsync(config.ChannelNumber, ct);
+                }
+                catch (Exception ex)
+                {
+                    // P1-26：启动接收失败 → 回滚已建立的连接（避免通道占用悬挂）
+                    _log?.Error(ex, $"[CAN] 通道 {config.ChannelNumber} 启动接收失败，回滚连接");
+                    try { await svc.DisconnectAsync(config.ChannelNumber, CancellationToken.None); }
+                    catch (Exception rollbackEx)
+                    {
+                        _log?.Warn($"[CAN] 回滚断开失败 (Ch={config.ChannelNumber}): {rollbackEx.Message}");
+                    }
+                    return CanOperationResult.Fail($"启动接收失败: {ex.Message}", ex);
+                }
+
+                return CanOperationResult.Success;
+            }
+            catch (OperationCanceledException)
+            {
+                _log?.Warn($"[CAN] 通道连接已取消 (Ch={config.ChannelNumber})");
+                return CanOperationResult.Fail("操作已取消");
+            }
+            catch (CanServiceException ex)
+            {
+                _log?.Error($"[CAN] 通道连接失败 (Code={ex.ErrorCode}): {ex.Message}");
+                return CanOperationResult.Fail(ex.Message, ex, ex.ErrorCode);
+            }
+            catch (Exception ex)
+            {
+                _log?.Error(ex, $"[CAN] 通道连接异常 (Ch={config.ChannelNumber}): {ex.Message}");
+                return CanOperationResult.Fail($"通道连接异常: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>
+        /// 断开指定通道（P1-26：纳入切换串行化——与 Switch/Connect 互斥）。
+        /// </summary>
+        public async Task DisconnectChannelAsync(int channel, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+
+            // P1-26：RAII 作用域句柄——断开期间切换/连接自动互斥
+            using var gate = await _switchLock.AcquireAsync(ct);
+            var svc = GetCurrentService(out _);
+            if (!IsCurrentServiceAvailable)
+                return;  // 服务不可用时静默返回，断开操作无需报错
+            await svc.DisconnectAsync(channel, ct);
+        }
+
+        /// <summary>
+        /// 异步发送 CAN 报文（带队列缓冲和流控）。
+        /// 将报文写入有界队列（容量 1000，满时按淘汰策略丢弃最旧报文），
+        /// 由后台消费者线程限流发送，并<b>等待该条目的完成信号</b>：
+        /// 返回 true 表示硬件发送成功；false 表示入队被拒绝、条目被淘汰或硬件发送失败；
+        /// 队列排空（Dispose）时抛出 TaskCanceledException，硬件发送异常时向上传播。
+        /// P0-3 修复：队列保证每个条目的完成信号必定被触发（发送/淘汰/排空），调用方不会永久挂起。
+        /// </summary>
+        public async Task<bool> SendAsync(CanMessage message, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+
+            if (_sendQueue.TryEnqueue(message, out var completion))
+                return await completion;
+
+            _log?.Warn($"[CAN] 发送队列不可用（已关闭或拒绝策略），拒绝入队 ID=0x{message.Id:X} Ch={message.Channel}");
+            return false;
+        }
+
+        #endregion
+
+        #region 信息查询
+
+        /// <summary>获取当前服务支持的波特率</summary>
+        public IReadOnlyList<CanBaudrateInfo> GetBaudrates(bool isCanFd)
+        {
+            ThrowIfDisposed();
+            return GetCurrentService(out _).GetBaudrateInfos(isCanFd);
+        }
+
+        /// <summary>枚举当前硬件驱动可用的通道编号</summary>
+        /// <summary>
+        /// 把 TSCAN server 当前生效的"应用逻辑通道 → 物理硬件"映射读回来，
+        /// 覆盖 ProbeAvailableChannels 的"理论值"，保证 CanChannels 与 server 一致。
+        /// 修复 P1：返回值改为结构化 RefreshTosunMappingsResult，VM 端可区分成功/失败/驱动不支持。
+        /// </summary>
+        public RefreshTosunMappingsResult RefreshTosunMappings()
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is Hardware.TosunCanService tosun)
+                {
+                    // 日志由 TosunCanService 内部输出
+                    return tosun.RefreshChannelMappingsFromServer();
+                }
+                return RefreshTosunMappingsResult.NotSupported();
+            }
+            catch (Exception ex)
+            {
+                return RefreshTosunMappingsResult.Failed(ex.Message);
+            }
+        }
+
+        /// <summary>检查当前驱动是否已加载通道映射（仅 TOSUN 驱动有效）。
+        /// 用于连接前校验：若未加载映射，提示用户先刷新。</summary>
+        /// <returns>true=已加载映射，false=未加载映射或非 TOSUN 驱动</returns>
+        public bool IsTosunMappingLoaded()
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is Hardware.TosunCanService tosun)
+                {
+                    return tosun.IsMappingLoaded;
+                }
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// 弹出 TSMaster 主窗口 + 硬件配置 + 通道映射三窗口，
+        /// 并把 TSCAN server 里真实生效的"应用逻辑通道 → 物理硬件"映射读回来，
+        /// 覆盖 ProbeAvailableChannels 的"理论值"，保证 CanChannels 与 server 一致。
+        /// 仅负责打开 GUI，不执行刷新操作。刷新由调用方按需触发。
+        /// </summary>
+        public async Task<bool> OpenTosunGuiAsync(CancellationToken ct = default)
+        {
+            var svc = GetCurrentService(out _);
+            if (svc is Hardware.TosunCanService tosun)
+            {
+                return await tosun.OpenChannelMappingAsync();
+            }
+            return false;
+        }
+
+        public IReadOnlyList<CanChannelInfo> GetAvailableChannels()
+        {
+            ThrowIfDisposed();
+            return GetCurrentService(out _).GetAvailableChannels();
+        }
+
+        /// <summary>
+        /// 热插拔重扫描：强制当前硬件驱动重新枚举设备通道。
+        /// 多态分派——驱动实现 <see cref="Abstractions.ICanDeviceScanner"/> 则调用其重扫描
+        /// （Kvaser 重初始化 CANlib、TOSUN 重读 server 映射）；不支持的驱动降级为普通枚举。
+        /// 类型判定封装在 Manager 内，调用方（ViewModel）无硬件类型分支。
+        /// </summary>
+        public IReadOnlyList<CanChannelInfo> RefreshAvailableChannels()
+        {
+            ThrowIfDisposed();
+            var svc = GetCurrentService(out _);
+            try
+            {
+                return svc is Abstractions.ICanDeviceScanner scanner
+                    ? scanner.RescanChannels()
+                    : svc.GetAvailableChannels();
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[CAN] 热插拔通道重扫描失败：{ex.Message}");
+                return Array.Empty<CanChannelInfo>();
+            }
+        }
+
+        /// <summary>
+        /// 处理 OS 层设备到达/移除事件，按物理在位精准裁剪通道（热插拔修复）。
+        /// 多态分派——当前驱动实现 <see cref="Hardware.TosunCanService"/> 的处理逻辑时路由给它；
+        /// 不支持的驱动降级为返回当前可用通道（不裁剪）。
+        /// </summary>
+        /// <param name="e">设备变更事件（含 Kind / Vid / Serial）。</param>
+        /// <returns>裁剪后的当前通道列表。</returns>
+        public IReadOnlyList<CanChannelInfo> ApplyPhysicalDeviceRemoval(DeviceChangeEventArgs e)
+        {
+            ThrowIfDisposed();
+            // 物理在位裁剪已下沉到各驱动的 GetCurrentChannelMappings（基于 OS 层 USB 在线查询，
+            // 不再依赖 WM_DEVICECHANGE 的具体移除事件）。此处统一走重扫描即可，保留接口以兼容调用方。
+            return RefreshAvailableChannels();
+        }
+
+        /// <summary>获取当前已连接的有效通道</summary>
+        public int GetConnectedChannel()
+        {
+            ThrowIfDisposed();
+            return GetCurrentService(out _).GetConnectedChannel();
+        }
+
+        /// <summary>
+        /// 获取当前 CAN 连接状态快照（安全的单一查询入口）。
+        /// 封装内部降级：服务未初始化（构造失败置空）/ 已释放 / 查询失败时
+        /// 返回安全默认值，不向调用方抛出异常。
+        /// </summary>
+        public CanConnectionSnapshot GetConnectionSnapshot()
+        {
+            // 单次读锁同时读取类型与服务引用，避免 SwitchHardwareAsync 并发切换期间的撕裂读取
+            CanHardwareType type;
+            ICanService? svc;
+            _serviceLock.EnterReadLock();
+            try
+            {
+                type = _currentType;
+                svc = _currentService;
+            }
+            finally { _serviceLock.ExitReadLock(); }
+
+            // P1-26：空对象/已释放/构造失败降级 → 安全默认值（快照标记不可用）
+            if (Volatile.Read(ref _disposed) != 0
+                || ReferenceEquals(svc, Hardware.NullCanService.Instance)
+                || svc.IsDisposed)
+                return CanConnectionSnapshot.Unavailable(type);
+
+            try
+            {
+                int ch = svc.GetConnectedChannel();
+                if (ch < 0)
+                    return new CanConnectionSnapshot(type, isAvailable: true, channel: -1, channelName: "—");
+
+                var channelName = svc.GetAvailableChannels()
+                    .FirstOrDefault(c => c.ChannelValue == ch)?.ChannelName ?? $"CH{ch}";
+                return new CanConnectionSnapshot(type, isAvailable: true, channel: ch, channelName: channelName);
+            }
+            catch (Exception ex)
+            {
+                // 查询失败只影响状态展示，不影响调用方主流程：记录并返回安全默认值
+                _log?.Error(ex, "[CAN] 获取连接状态快照失败，返回安全默认值");
+                return new CanConnectionSnapshot(type, isAvailable: true, channel: -1, channelName: "—");
+            }
+        }
+
+        /// <summary>
+        /// 获取指定通道的 CAN 总线负载率。
+        /// </summary>
+        public Task<double> GetBusLoadAsync(int channel, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            return GetCurrentService(out _).GetBusLoadAsync(channel, ct);
+        }
+
+        #endregion
+
+        #region 观察者管理
+
+        /// <summary>
+        /// 注册观察者到 Manager 统一主题（仅此一层，避免双重通知）。
+        /// 硬件层消息已通过内部转发通道汇总到本层 MessageSubject。
+        /// </summary>
+        public void AttachObserver(ICanMessageObserver observer)
+        {
+            ThrowIfDisposed();
+            // 只注册到 Manager 层 MessageSubject，不直接注册到硬件层
+            // 硬件层消息已通过 RegisterForwarding() 内部的 _internalForwarder 转发到此
+            MessageSubject.Attach(observer);
+            _log?.Info($"[Mgr] 观察者已注册: {observer.ObserverId} (当前总数={MessageSubject.ObserverCount})");
+        }
+
+        /// <summary>注销观察者</summary>
+        public void DetachObserver(ICanMessageObserver observer)
+        {
+            ThrowIfDisposed();
+            MessageSubject.Detach(observer);
+        }
+
+        #endregion
+
+        #region 内部方法
+
+        private ICanMessageObserver? _internalForwarder;
+
+        private ICanService GetCurrentService(out CanHardwareType type)
+        {
+            _serviceLock.EnterReadLock();
+            try
+            {
+                type = _currentType;
+                // P1-26：永不为 null——构造失败/切换失败时为 NullCanService 空对象（查询零判空）
+                return _currentService;
+            }
+            finally { _serviceLock.ExitReadLock(); }
+        }
+
+        /// <summary>
+        /// 注册内部事件转发：硬件层 MessageSubject → Manager 统一 MessageSubject。
+        /// 上层消费者只注册到 Manager 层，避免每帧重复通知。
+        /// </summary>
+        private void RegisterForwarding()
+        {
+            int fwdCount = 0;
+            _internalForwarder = Observer.ObserverExtensions.CreateMessageObserver(
+                "ManagerForwarder",
+                (_, msg) =>
+                {
+                    var cnt = Interlocked.Increment(ref fwdCount);
+                    // 每 100 帧输出一次转发心跳（INFO 级），便于验证转发链路存活
+                    if (cnt % 100 == 1)
+                        _log?.Info($"[Mgr] FWD▸ 已转发 {cnt} 帧 (最新 ID=0x{msg.Id:X} Ch={msg.Channel}" +
+                                   (msg.IsCanFd ? " FD" : "") + ")");
+                    MessageSubject.NotifyMessageReceived(this, msg);
+                },
+                (_, status) => MessageSubject.NotifyChannelStatus(this, status));
+            _currentService.AttachObserver(_internalForwarder);
+            _log?.Info($"[Mgr] 内部转发器已注册到硬件层 MessageSubject (registered={!ReferenceEquals(_currentService, Hardware.NullCanService.Instance)})");
+        }
+
+        /// <summary>断开指定服务的所有已连接通道</summary>
+        private static async Task DisconnectAllAsync(ICanService service, CancellationToken ct)
+        {
+            const int maxAttempts = 8;
+            for (int i = 0; i < maxAttempts; i++)
+            {
+                var ch = service.GetConnectedChannel();
+                if (ch < 0) { return; }
+                await service.DisconnectAsync(ch, ct);
+            }
+        }
+
+        #endregion
+
+        #region 发送队列消费者
+
+        /// <summary>
+        /// 后台发送消费者循环。
+        /// 从发送队列中读取待发送报文，通过 SemaphoreSlim 控制并发度（最多 10 个并发发送）。
+        /// </summary>
+        private async Task RunSendLoopAsync()
+        {
+            try
+            {
+                await foreach (var entry in _sendQueue.ReadAllAsync(_sendLoopCts.Token))
+                {
+                    try
+                    {
+                        // 并发限流：最多 10 个发送同时进行
+                        await _sendRateLimit.WaitAsync(_sendLoopCts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // P0-3：已出队但尚未开始发送的条目不得遗弃——取消时完成其 TCS 后退出
+                        entry.Tcs.TrySetCanceled();
+                        throw;
+                    }
+
+                    _ = ProcessSendEntryAsync(entry);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                _log?.Fatal(ex, "[CAN Manager] 发送循环异常退出");
+                // P0-3 修复：循环异常退出后排空并完成未决条目，避免调用方永久挂起
+                _sendQueue.DrainAndCompleteCanceled();
+            }
+        }
+
+        private async Task ProcessSendEntryAsync(SendEntry entry)
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                // P1-26：空对象/已释放 → 以明确异常完成条目（不悬挂）
+                if (ReferenceEquals(svc, Hardware.NullCanService.Instance) || svc.IsDisposed)
+                {
+                    entry.Tcs.TrySetException(new InvalidOperationException(
+                        ReferenceEquals(svc, Hardware.NullCanService.Instance)
+                            ? "CAN 服务不可用（驱动未加载）"
+                            : "CAN 服务已释放，请重新初始化"));
+                    return;
+                }
+                var result = await svc.TransmitAsync(entry.Message, _sendLoopCts.Token);
+                entry.Tcs.TrySetResult(result);
+            }
+            catch (OperationCanceledException)
+            {
+                entry.Tcs.TrySetCanceled();
+            }
+            catch (Exception ex)
+            {
+                try { entry.Tcs.TrySetException(ex); }
+                catch { /* TCS 可能已完成 */ }
+                _log?.Error(ex, $"[CAN Manager] 发送失败 ID=0x{entry.Message.Id:X}");
+            }
+            finally
+            {
+                try { _sendRateLimit.Release(); }
+                catch (ObjectDisposedException) { /* 释放时正常 */ }
+            }
+        }
+
+        /// <summary>发送队列条目（定义见 CanSendQueue.cs，TCS 生命周期由队列管理）</summary>
+
+        #endregion
+
+        #region 生命周期
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+            // 修复 P0：原顺序 Writer.Complete() 后 _sendLoopCts.Cancel() 同步等待 GetResult()，
+            // 若 Consumer 阻塞（如 ReadAllAsync 在等 ReadAsync），可能永久阻塞 Dispose。
+            // 正确顺序：先 Cancel 触发 Consumer 退出，再关闭队列，再带超时等待。
+
+            // 1) 先取消 Consumer 循环
+            try { _sendLoopCts.Cancel(); } catch { }
+
+            // 2) 带超时等待 Consumer 退出（避免永久阻塞）
+            try
+            {
+                if (_sendLoopTask != null && !_sendLoopTask.Wait(TimeSpan.FromSeconds(3)))
+                {
+                    // 超时则放弃等待，Consumer 会被进程结束自然终止
+                }
+            }
+            catch (Exception) { /* AggregateException 内部包含 OCE，吞掉 */ }
+
+            // 3) P0-3 修复：关闭队列写入端并排空未决条目（完成其 TCS=取消），调用方不悬挂
+            _sendQueue.Dispose();
+
+            _sendLoopCts.Dispose();
+
+            // 释放流控信号量
+            _sendRateLimit.Dispose();
+
+            _switchLock.Dispose();
+            _serviceLock.Dispose();
+            MessageSubject.Dispose();
+            // 注意：不释放 _factory。Factory 是 Singleton，由 DI 容器统一管理生命周期；
+            // Manager 不拥有 Factory，不应主动 Dispose 它。
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(CanServiceManager));
+        }
+
+        #endregion
+    }
+}

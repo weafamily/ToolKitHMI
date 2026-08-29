@@ -1,7 +1,7 @@
 # ISO 14229 UDS 请求指令合规测试设计
 
 > 版本 1.0 · 2026-08-19 · 状态：待评审
-> 目标：为 ToolKitHMI 的 UDS 请求指令（UdsToolView 手动/批量/命令序列入口 → UdsProtocolStack 六阶段管线 → ISO-TP 传输）设计满足 ISO 14229-1 规范的测试用例，并给出自动化落地与报告方案。
+> 目标：为 Allinone 的 UDS 请求指令（UdsToolView 手动/批量/命令序列入口 → UdsProtocolStack 六阶段管线 → ISO-TP 传输）设计满足 ISO 14229-1 规范的测试用例，并给出自动化落地与报告方案。
 > 前置交付物：`docs/views/UdsToolView-View.md`（VM 层 AC-01~68 已全覆盖）。
 
 ---
@@ -221,7 +221,7 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 
 ## 6. 数据驱动向量表格式
 
-一份 JSON 向量表同时供协议栈单测与（未来）HIL 回放，单一事实来源。文件：`ToolKitHMI.Tests/TestData/iso14229-vectors.json`。
+一份 JSON 向量表同时供协议栈单测与（未来）HIL 回放，单一事实来源。文件：`Allinone.Tests/TestData/iso14229-vectors.json`。
 
 ```json
 {
@@ -314,8 +314,8 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 ## 10. 阶段 1 实施记录与差异清单（2026-08-19）
 
 **已实施**（46 用例全绿，全量回归 798/798）：
-- `ToolKitHMI.Tests\TestData\iso14229-vectors.json`（21 条 ENC 向量）
-- `ToolKitHMI.Tests\Services\UdsIso14229ComplianceTests.cs`（ENC 21 + NRC 14 + TIM 6 + Phase 0/1 集成 5）
+- `Allinone.Tests\TestData\iso14229-vectors.json`（21 条 ENC 向量）
+- `Allinone.Tests\Services\UdsIso14229ComplianceTests.cs`（ENC 21 + NRC 14 + TIM 6 + Phase 0/1 集成 5）
 - 未重复既有覆盖：0x78 预算耗尽/取消、Dispose/序列化、TesterPresent、管线空 SID/非法子功能（XML 注释互引）。
 
 **D1/D2 修复记录（2026-08-19，已回归验证）**：
@@ -346,8 +346,8 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 ### 阶段 2 实施记录（2026-08-19）
 
 **已实施**（21 用例全绿，全量回归 819/819）：
-- `ToolKitHMI.Tests\Services\UdsIso14229TransportTests.cs`（13 用例）：TP-SF/FF 边界、STmin 解码（含 100μs 档取整 1ms）、BS 分块、FC=WT/OVFLW 抛异常、N_Bs 超时、CF 序号回绕、PDU>4095 拒绝
-- `ToolKitHMI.Tests\Services\UdsIso14229SessionSecurityTests.cs`（8 用例）：SES-01~04 栈级会话序列、SEC-01 种子→密钥全序列、SEC-02 全零种子跳过、SEC-03 密钥被拒 LockSecurity、SEC-04 偶数子功能零发送
+- `Allinone.Tests\Services\UdsIso14229TransportTests.cs`（13 用例）：TP-SF/FF 边界、STmin 解码（含 100μs 档取整 1ms）、BS 分块、FC=WT/OVFLW 抛异常、N_Bs 超时、CF 序号回绕、PDU>4095 拒绝
+- `Allinone.Tests\Services\UdsIso14229SessionSecurityTests.cs`（8 用例）：SES-01~04 栈级会话序列、SEC-01 种子→密钥全序列、SEC-02 全零种子跳过、SEC-03 密钥被拒 LockSecurity、SEC-04 偶数子功能零发送
 - 未重复：帧级编码/解析（IsoTpFrameParserTests 42 例）、状态机基础语义（UdsSessionStateMachineTests）、RequestSecurityAccess 失败路径（UdsProtocolStackTests:271-314）
 
 **阶段 2 差异记录（按实际行为断言）**：

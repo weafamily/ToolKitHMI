@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    ToolKitHMI Green Release Script
+    Allinone Green Release Script
 .DESCRIPTION
     Publish as .NET Single File (SelfContained + PublishSingleFile), generating standalone EXE with .NET runtime embedded.
     NLog.config, Files/*.json and 3 hardware driver DLLs (TOSUN/Kvaser) are compiled as embedded resources,
@@ -33,7 +33,7 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $repoRoot = $PSScriptRoot
-$projectPath = Join-Path $repoRoot "ToolKitHMI\ToolKitHMI.csproj"
+$projectPath = Join-Path $repoRoot "Allinone\Allinone.csproj"
 $csprojPath = $projectPath
 
 if ([string]::IsNullOrEmpty($OutputDir)) {
@@ -66,7 +66,7 @@ if (Test-Path $OutputDir) {
 Write-Host "Pre-publish validation: log compliance check (AGENTS.md 6.4)..." -ForegroundColor Cyan
 
 # 1. NLog.config must not have Console / Debugger / OutputDebugString target
-$nlogConfigPath = Join-Path $repoRoot "ToolKitHMI\NLog.config"
+$nlogConfigPath = Join-Path $repoRoot "Allinone\NLog.config"
 if (Test-Path $nlogConfigPath) {
     $nlogContent = Get-Content $nlogConfigPath -Raw -Encoding UTF8
     $forbiddenTargets = @('Console', 'Debugger', 'OutputDebugString')
@@ -88,7 +88,7 @@ if (Test-Path $nlogConfigPath) {
 }
 
 # 2. Source code must not use Console/Debug/Trace/Debugger direct prints (AGENTS.md 6.4)
-$sourceDir = Join-Path $repoRoot "ToolKitHMI"
+$sourceDir = Join-Path $repoRoot "Allinone"
 $sourceFiles = Get-ChildItem -Path $sourceDir -Recurse -Filter "*.cs" | Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' }
 $violationPattern = 'Console\.(WriteLine|Write|Error)|Debug\.(WriteLine|Write)\b|Trace\.(WriteLine|Write)\b|Debugger\.(Log|Break)'
 $violations = $sourceFiles | Select-String -Pattern $violationPattern -AllMatches
@@ -102,7 +102,7 @@ if ($violations.Count -gt 0) {
 }
 Write-Host "  [OK] Source code: no Console/Debug/Trace/Debugger direct prints" -ForegroundColor Green
 
-Write-Host "`nPublishing ToolKitHMI v$Version" -ForegroundColor Green
+Write-Host "`nPublishing Allinone v$Version" -ForegroundColor Green
 Write-Host "Config: $Configuration | Runtime: $RuntimeIdentifier" -ForegroundColor Gray
 Write-Host "Output: $OutputDir`n" -ForegroundColor Gray
 
@@ -118,7 +118,7 @@ Write-Host "  NLog.config, Files/*.json, 3 hardware DLLs are embedded" -Foregrou
 
 Write-Host "`nVerifying publish result..." -ForegroundColor Cyan
 
-$exePath = Join-Path $OutputDir "ToolKitHMI.exe"
+$exePath = Join-Path $OutputDir "Allinone.exe"
 if (Test-Path $exePath) {
     $exeInfo = Get-Item $exePath
     $versionInfo = $exeInfo.VersionInfo
@@ -136,7 +136,7 @@ Write-Host "Output directory: $OutputDir" -ForegroundColor Cyan
 Write-Host "Total files: $totalFiles" -ForegroundColor Cyan
 
 if ($Zip) {
-    $zipPath = Join-Path (Split-Path $OutputDir -Parent) "ToolKitHMI_v$Version.zip"
+    $zipPath = Join-Path (Split-Path $OutputDir -Parent) "Allinone_v$Version.zip"
     Write-Host "`nPackaging ZIP: $zipPath" -ForegroundColor Cyan
 
     if (Test-Path $zipPath) {
@@ -155,12 +155,12 @@ if ($Zip) {
 
 Write-Host "`n========== Deployment Guide ==========" -ForegroundColor Green
 Write-Host "Single File Mode (Standalone EXE):" -ForegroundColor Green
-Write-Host "  - ToolKitHMI.exe contains .NET runtime and ALL resources" -ForegroundColor Gray
+Write-Host "  - Allinone.exe contains .NET runtime and ALL resources" -ForegroundColor Gray
 Write-Host "  - NLog.config, Files/*.json, 3 hardware DLLs are embedded" -ForegroundColor Gray
 Write-Host "  - No external files needed" -ForegroundColor Gray
 Write-Host ""
 Write-Host "Green Deployment:" -ForegroundColor Green
-Write-Host "  1. Copy ToolKitHMI.exe to target machine" -ForegroundColor Gray
+Write-Host "  1. Copy Allinone.exe to target machine" -ForegroundColor Gray
 Write-Host "  2. No .NET runtime installation required (SelfContained)" -ForegroundColor Gray
 Write-Host "  3. Install TSMaster driver for TOSUN hardware" -ForegroundColor Gray
 Write-Host "  4. Install Kvaser driver for Kvaser hardware" -ForegroundColor Gray

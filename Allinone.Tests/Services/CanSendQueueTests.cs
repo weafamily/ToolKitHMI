@@ -1,0 +1,91 @@
+using System;
+using System.Threading.Tasks;
+using FluentAssertions;
+using Allinone.Services.Can.Common;
+using Allinone.Services.Can.Manager;
+using Xunit;
+
+namespace Allinone.Tests.Services
+{
+    /// <summary>
+    /// CanSendQueue 单元测试（P0-3 修复）。
+    /// 验证"条目完成契约"：任何被接收的条目必定被完成（正常/淘汰/排空），调用方不会永久挂起。
+    /// 全部为确定性测试：不启动消费循环即可验证满队列淘汰与排空语义。
+    /// </summary>
+    public class CanSendQueueTests
+    {
+        private static CanMessage MakeMessage(int id) =>
+            new(timestampUs: 0, channel: 0, id: (uint)id, data: new byte[] { 0x01 },
+                direction: CanDirectionType.Tx, frameType: CanFrameType.STD);
+
+        [Fact]
+        public async Task Enqueue_WhenFull_DropsOldest_AndCompletesItsTaskAsFalse()
+        {
+            using var queue = new CanSendQueue();
+
+            var completions = new Task<bool>[CanSendQueue.MaxCapacity + 1];
+            for (int i = 0; i <= CanSendQueue.MaxCapacity; i++)
+                queue.TryEnqueue(MakeMessage(i), out completions[i]).Should().BeTrue();
+
+            // 第 1001 次入队触发显式淘汰：最旧条目（第一条）被完成且结果为 false——不悬挂
+            (await completions[0].WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
+
+            // 容量不超限；新条目仍在队列等待消费
+            queue.Count.Should().Be(CanSendQueue.MaxCapacity);
+            completions[CanSendQueue.MaxCapacity].IsCompleted.Should().BeFalse();
+        }
+
+        [Fact]
+        public void DrainAndCompleteCanceled_CompletesPendingAsCanceled()
+        {
+            using var queue = new CanSendQueue();
+            queue.TryEnqueue(MakeMessage(1), out var first);
+            queue.TryEnqueue(MakeMessage(2), out var second);
+
+            queue.DrainAndCompleteCanceled();
+
+            first.IsCompleted.Should().BeTrue();
+            first.IsCanceled.Should().BeTrue();
+            second.IsCompleted.Should().BeTrue();
+            second.IsCanceled.Should().BeTrue();
+            queue.Count.Should().Be(0);
+        }
+
+        [Fact]
+        public async Task TryEnqueue_AfterDispose_CompletesImmediately_WithFalse()
+        {
+            var queue = new CanSendQueue();
+            queue.Dispose();
+
+            var ok = queue.TryEnqueue(MakeMessage(1), out var completion);
+
+            ok.Should().BeFalse();
+            (await completion.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
+        }
+
+        [Fact]
+        public void Dispose_IsIdempotent()
+        {
+            var queue = new CanSendQueue();
+            queue.Dispose();
+            // 重复 Dispose 不抛异常
+            queue.Dispose();
+        }
+
+        [Fact]
+        public async Task Enqueue_RejectNewPolicy_WhenFull_RejectsNewEntry_WithoutDroppingOldest()
+        {
+            using var queue = new CanSendQueue(null, SendQueueEvictionPolicy.RejectNew);
+
+            for (int i = 0; i < CanSendQueue.MaxCapacity; i++)
+                queue.TryEnqueue(MakeMessage(i), out _);
+
+            // 满队列 + RejectNew：新条目立即完成 false，已有条目不被淘汰
+            var ok = queue.TryEnqueue(MakeMessage(999), out var rejected);
+
+            ok.Should().BeFalse();
+            (await rejected.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
+            queue.Count.Should().Be(CanSendQueue.MaxCapacity);
+        }
+    }
+}

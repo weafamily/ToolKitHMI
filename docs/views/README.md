@@ -1,4 +1,4 @@
-# ToolKitHMI 视图规格文档集
+# Allinone 视图规格文档集
 
 > 本文档集将每个 **View + ViewModel 视为一个独立应用**，为后续**全功能自动化测试**提供规格依据。
 > 每个视图文档包含六大章节：**需求规格 / 设计 / 详细设计与模块划分 / 数据接口 / 文件交互格式 / 测试规格**。
@@ -7,7 +7,7 @@
 
 ## 一、项目总览
 
-ToolKitHMI 是 WPF + Prism 9（Unity）+ .NET 8 的 CAN/LIN/UDS 诊断工具。分层架构：
+Allinone 是 WPF + Prism 9（Unity）+ .NET 8 的 CAN/LIN/UDS 诊断工具。分层架构：
 
 ```
 View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 → 硬件 P/Invoke
@@ -84,20 +84,20 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
     └─ 测试规格     → 自动化测试直接映射（每条验收点 → 一个测试用例）
 ```
 
-现有测试基线：ToolKitHMI.Tests（xUnit + Moq + FluentAssertions，`[Collection("WpfDispatcher")]` 提供 UI 线程）。
+现有测试基线：Allinone.Tests（xUnit + Moq + FluentAssertions，`[Collection("WpfDispatcher")]` 提供 UI 线程）。
 
 ---
 
 ## 六、自动化测试环境与文件输入准备
 
-> 汇总自各视图文档第 6 章「测试规格」与既有测试工程 `ToolKitHMI.Tests`（722/722 用例）。
+> 汇总自各视图文档第 6 章「测试规格」与既有测试工程 `Allinone.Tests`（722/722 用例）。
 
 ### 6.1 环境清单
 
 | 项 | 要求 | 说明 |
 |---|---|---|
 | 操作系统 | Windows 10/11 | WPF（net8.0-windows）无法在 Linux/macOS 运行测试 |
-| SDK | .NET 8 SDK（Windows Desktop 负载） | `dotnet test` 直接运行 `ToolKitHMI.Tests` |
+| SDK | .NET 8 SDK（Windows Desktop 负载） | `dotnet test` 直接运行 `Allinone.Tests` |
 | 测试框架 | xUnit + Moq + FluentAssertions | 已在测试工程引用，无需额外安装 |
 | UI 线程设施 | `WpfApplicationFixture`（STA 线程 + `Dispatcher.Run` 泵）+ `[Collection("WpfDispatcher")]` | 凡涉及 `Dispatcher`/`ObservableCollection` 跨线程的 VM 测试必须加入该 Collection（`TestInfrastructure/WpfApplicationFixture.cs`） |
 | 调度辅助 | `DispatcherHelper.InvokeAsync`（Action/Func——异步任务须在委托内启动、委托外 `await task`）；`WaitUntilAsync` 超时轮询；`PrivateMethodInvoker` | 位于 `TestInfrastructure/`；禁止 `async () => await` 模式（不被等待） |

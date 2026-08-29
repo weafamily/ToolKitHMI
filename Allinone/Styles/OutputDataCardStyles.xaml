@@ -1,0 +1,121 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
+    xmlns:models="clr-namespace:Allinone.Models">
+
+    <!--  卡片基样式 (白底圆角 + 浅灰边框 + 间距)  -->
+    <Style x:Key="OutputDataCardBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="#FFFFFF" />
+        <Setter Property="BorderBrush" Value="{Binding CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Margin" Value="10" />
+        <Setter Property="Width" Value="170" />
+        <Setter Property="MinHeight" Value="78" />
+        <Setter Property="ClipToBounds" Value="True" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <!--  中部灰色小字  -->
+    <Style x:Key="OutputDataCardSubTitleStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="#6B707B" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontFamily" Value="Consolas" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="MaxWidth" Value="150" />
+    </Style>
+
+    <!--  中部描述文字（支持多行）  -->
+    <Style x:Key="OutputDataCardDescriptionStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="#1A1C2E" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontFamily" Value="Consolas" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="MaxWidth" Value="150" />
+    </Style>
+
+    <!--  右上角状态点（与 CanInfo 同行，垂直居中对齐）  -->
+    <Style x:Key="OutputDataCardStatusDotStyle" TargetType="Ellipse">
+        <Setter Property="Width" Value="10" />
+        <Setter Property="Height" Value="10" />
+        <Setter Property="Fill" Value="{Binding StatusDotBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="4,0,0,0" />
+    </Style>
+
+    <!--  卡片 DataTemplate (支持多行描述)  -->
+    <DataTemplate x:Key="OutputDataCardTemplate" DataType="{x:Type models:OutputDataCardModel}">
+        <Border Style="{StaticResource OutputDataCardBorderStyle}">
+            <!--  Behavior: 鼠标点击卡片 → 绑定到父级 ItemsControl.DataContext.CardClickCommand  -->
+            <b:Interaction.Triggers>
+                <b:EventTrigger EventName="MouseLeftButtonUp">
+                    <b:InvokeCommandAction
+                        Command="{Binding DataContext.CardClickCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                        CommandParameter="{Binding}" />
+                </b:EventTrigger>
+            </b:Interaction.Triggers>
+            <Grid>
+                <!-- 主内容区：3 行布局，Row 0 为 CanInfo + 状态点同行 -->
+                <Grid Margin="8,8,8,8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Row 0: CanInfo + 状态点 (同一行，两列布局) -->
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Style="{StaticResource OutputDataCardSubTitleStyle}" Text="{Binding CanInfo}" />
+                        <Ellipse Grid.Column="1" Style="{StaticResource OutputDataCardStatusDotStyle}" />
+                    </Grid>
+
+                    <!-- Row 1: EnumId -->
+                <TextBlock Grid.Row="1"
+                           Margin="0,4,0,0"
+                           FontSize="10"
+                           Style="{StaticResource OutputDataCardSubTitleStyle}"
+                           Text="{Binding EnumId}" />
+
+                <!-- Row 2: Description (左) + PWM 占空比 (右，同一行) -->
+                    <Grid Grid.Row="2" Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Style="{StaticResource OutputDataCardDescriptionStyle}"
+                                   Text="{Binding Description}" />
+                        <!--  PWM 占空比显示（仅 PWM 卡片可见）  -->
+                        <TextBlock Grid.Column="1"
+                                   VerticalAlignment="Center"
+                                   Margin="4,0,0,0"
+                                   Text="{Binding PwmDutyText}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#7B1FA2" />
+                                    <Setter Property="FontSize" Value="10" />
+                                    <Setter Property="FontFamily" Value="Consolas" />
+                                    <Setter Property="FontWeight" Value="Bold" />
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPwm}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Border>
+    </DataTemplate>
+</ResourceDictionary>

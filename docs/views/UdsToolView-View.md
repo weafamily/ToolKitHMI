@@ -1,7 +1,7 @@
 # UdsToolView 规格文档（UDS 诊断工具页）
 
-> 代码基线：`ToolKitHMI/Views/UdsToolView.xaml`（1049 行）、`ToolKitHMI/ViewModels/UdsToolViewModel.cs`（2633 行）、`ToolKitHMI/Services/Uds/**`
-> 既有测试：`ToolKitHMI.Tests/ViewModels/UdsToolViewModelTests.cs`（1754 行）
+> 代码基线：`Allinone/Views/UdsToolView.xaml`（1049 行）、`Allinone/ViewModels/UdsToolViewModel.cs`（2633 行）、`Allinone/Services/Uds/**`
+> 既有测试：`Allinone.Tests/ViewModels/UdsToolViewModelTests.cs`（1754 行）
 > 文档编码：UTF-8 无 BOM；引用格式 `文件:行号`
 
 ---
@@ -650,7 +650,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `IUdsConfigService` | `MockBehavior.Strict` | `CurrentConfig`、`GetPresetsForService`、`GetCmdPresets`、`ExportTemplateAsync`、`LoadConfigAsync`、`LoadEmbeddedConfigAsync`（嵌入式配置加载 Mock，配合 Info 日志断言 UI 恢复） |
 | `UdsErrorPresenterRegistry` | 直接 `new()`（内置策略在无参构造注册） | 详情面板「错误」文案 |
 
-**测试基础设施**（`ToolKitHMI.Tests`，xUnit + Moq + FluentAssertions）
+**测试基础设施**（`Allinone.Tests`，xUnit + Moq + FluentAssertions）
 
 - `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync(...)`：VM 构造与属性变更需 UI 线程（`UdsToolViewModelTests.cs:31`/`:276`）。
 - `WaitUntilAsync(condition, timeout, msg)`：等待 fire-and-forget 异步链（如 `IsUdsStackOpen`），避免断言窗口竞态（`Tests:980`）。
@@ -699,7 +699,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `IUdsConfigService.LoadEmbeddedConfigAsync` | 接口新增方法：嵌入式资源加载（同样受 CanId 门禁约束） | `Services/Uds/IUdsConfigService.cs` |
 | `UdsConfigService` | 实现：`_embeddedResourceReader` 委托（默认 `EmbeddedResourceHelper.ReadResourceAsString`，测试注入内存字典）→ `DeserializeConfig`（提取为私有方法 + **BOM 剥离**防御）→ `ApplyLoadedConfig`（提取的公共应用路径：null 防御 → 门禁 → 赋值 → `ConfigChanged`，外部文件/嵌入式共用） | `Services/Uds/UdsConfigService.cs` |
 | `UdsToolViewModel` | ① 构造期 `_isBatchUpdatingCanIds` 批量保护（出厂默认不在构造函数加载）；② `SelectedCanIdSet` setter 非批量分支联动 `LoadPresetEmbeddedConfigAsync`（fire-and-forget，内部异常全覆盖 + `_destroyed` 续体守卫 + `_configLock` 串行化）；③ `OnNavigatedTo` 首次进入 `_defaultConfigLoaded` 幂等加载出厂默认；④ `RestoreUiFromCurrentConfig` 提取为公共恢复路径（外部文件/嵌入式共用，批量保护防止"加载→联动→再加载"循环） | `ViewModels/UdsToolViewModel.cs` |
-| 嵌入资源 | `Files/Uds_Config_B70KS_VIU.json` + `Files/Uds_Config_B70KS_VDC.json`（csproj `EmbeddedResource` + `LogicalName`，单文件发布自解压需要） | `ToolKitHMI.csproj` |
+| 嵌入资源 | `Files/Uds_Config_B70KS_VIU.json` + `Files/Uds_Config_B70KS_VDC.json`（csproj `EmbeddedResource` + `LogicalName`，单文件发布自解压需要） | `Allinone.csproj` |
 
 **行为要点**：服务不持有工作路径状态（`ConfigFilePath`/`SaveConfigAsync` 已随路径状态删除——文件路径由 VM 每次显式传入，对话框起始目录为 VM 层 `_lastConfigDirectory`）；批量恢复期（`SyncSelectedCanIdSet`）不触发嵌入式联动——外部配置加载结果不被预设配置覆盖；门禁对嵌入式配置同样生效（资源 CanId 与预设不一致即拒绝，防错配资源）；KeepAlive=true 页面出厂默认仅加载一次，不覆盖用户此后手动加载的外部配置。
 
