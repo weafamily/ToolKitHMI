@@ -331,6 +331,10 @@ namespace Allinone
             containerRegistry.RegisterSingleton<IE2PortRowBuilder, E2PortRowBuilder>();
             // E2 信号处理管道（解析→富化→排序→合并 全流程编排）
             containerRegistry.RegisterSingleton<IE2SignalPipelineService, E2SignalPipelineService>();
+            // SignalList 按 CDD 模块拆分服务（从 Remark 的 #CDD_XXX# 提取模块，用于按模块建 Sheet）
+            containerRegistry.RegisterSingleton<ICddSignalSplitterService, CddSignalSplitterService>();
+            // 源文件（.c/.h）信号映射服务（展开文件夹，按标识符匹配信号是否被引用）
+            containerRegistry.RegisterSingleton<ISourceSignalMappingService, SourceSignalMappingService>();
 
             // HwaCodeGeneration 解析器（Parser 层）
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();
@@ -412,6 +416,7 @@ namespace Allinone
             containerRegistry.RegisterForNavigation<UdsToolView, UdsToolViewModel>();
             containerRegistry.RegisterForNavigation<HwaJsonGenerationView, HwaJsonGenerationViewModel>();
             containerRegistry.RegisterForNavigation<Excel2NvmSignalView, Excel2NvmSignalViewModel>();
+            containerRegistry.RegisterForNavigation<CddSignalMappingView, CddSignalMappingViewModel>();
         }
 
         protected override void ConfigureRegionAdapterMappings(RegionAdapterMappings regionAdapterMappings)

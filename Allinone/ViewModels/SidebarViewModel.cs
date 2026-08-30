@@ -215,6 +215,15 @@ namespace Allinone.ViewModels
                         Icon = "/Allinone;component/Assets/xlsx.png",
                         TargetView = "Excel2NvmSignalView",
                         IsPersistent = false
+                    },
+                    // CDD模块信号拆分 + 源文件映射 — 非持久化
+                    new MenuItemModel
+                    {
+                        Title = "CDD信号映射检查",
+                        IconKind = MenuIconType.Image,
+                        Icon = "/Allinone;component/Assets/check.png",
+                        TargetView = "CddSignalMappingView",
+                        IsPersistent = false
                     }
                 }
             });
