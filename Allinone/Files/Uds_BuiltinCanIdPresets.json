@@ -1,0 +1,18 @@
+{
+  "Presets": [
+    {
+      "Name": "B70KSVIU",
+      "RequestCanId": "0x725",
+      "ResponseCanId": "0x7A5",
+      "FunctionCanId": "0x7DF",
+      "EmbeddedConfig": "Files.Uds_Config_B70KS_VIU.json"
+    },
+    {
+      "Name": "B70KSVDC",
+      "RequestCanId": "0x7E4",
+      "ResponseCanId": "0x7EC",
+      "FunctionCanId": "0x7DF",
+      "EmbeddedConfig": "Files.Uds_Config_B70KS_VDC.json"
+    }
+  ]
+}

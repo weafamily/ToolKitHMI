@@ -45,10 +45,10 @@
 
 | # | 文件 | 内容 | 漏改后果 |
 |---|------|------|----------|
-| 1 | `Allinone/App.config` | `type="Allinone.Services.Uds.UdsCanIdPresetsSection, Allinone"`（2 处）| **程序集限定名**。不改 → `ConfigurationErrorsException`，UDS 寻址预设 / 标准服务目录全部读空，两个下拉框无选项 |
+| 1 | `Allinone/Files/Uds_BuiltinCanIdPresets.json` + `Uds_BuiltinStandardServices.json` | UDS 内置 CanId 预设 / 标准服务目录改为**内嵌 JSON 资源**（csproj EmbeddedResource，LogicalName `Files.Uds_Builtin*.json`），由 `AppConfigUds{CanId,StandardService}ConfigProvider` 经 `EmbeddedResourceHelper` 读取，随单文件发布打包进 exe | 不再依赖 `App.config` 程序集限定名（旧 `UdsCanIdPresetsSection` 等自定义配置节已删除）。改名后资源随程序集自动重命名，无隐藏绑定 |
 | 2 | `Allinone/ViewModels/SidebarViewModel.cs` | `/Allinone;component/Assets/*.png`（8 处 pack URI）| 不改 → 侧边栏 8 个菜单图标全部空白 |
 | 3 | `Allinone.Tests/Services/UdsIso14229ComplianceTests.cs` | 硬编码 `"Allinone.sln"` 向上定位仓库根 | 不改 → ISO-14229 合规测试找不到 `iso14229-vectors.json`，直接 `FileNotFoundException` |
-| 4 | `Allinone.Tests/Services/AppConfigUds{CanId,StandardService}ConfigProviderTests.cs` | `FindRepositoryFile("Allinone", "App.config")` | 不改 → 端到端配置节反序列化测试抛 `InvalidOperationException` |
+| 4 | `Allinone.Tests/Services/AppConfigUds{CanId,StandardService}ConfigProviderTests.cs` | `FindRepositoryFile("Allinone", "Files", "Uds_Builtin*.json")` 读取内嵌资源源文件做契约验证 | 不改 → 端到端资源反序列化测试抛 `InvalidOperationException` |
 | 5 | `Allinone/app.manifest` | `<assemblyIdentity name="Allinone" />` | ClickOnce/清单标识名不匹配 |
 | 6 | `Allinone/Allinone.csproj` | `AssemblyTitle` / `AssemblyProduct` | 决定产物名 `Allinone.dll` / `Allinone.exe` |
 | 7 | `Allinone.Tests/Allinone.Tests.csproj` | `AssemblyName` / `RootNamespace` / `ProjectReference ..\Allinone\Allinone.csproj` | 程序集名与项目引用路径 |

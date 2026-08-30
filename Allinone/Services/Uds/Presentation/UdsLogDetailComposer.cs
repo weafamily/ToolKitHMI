@@ -34,8 +34,9 @@ namespace Allinone.Services.Uds.Presentation
         }
 
         /// <summary>
-        /// 按当前输出顺序注册 9 个默认策略：
-        /// Service → Status → Error → StatusMask → IsoTpFrames → Payload → Dtc → Ascii。
+        /// 按当前输出顺序注册 7 个默认策略：
+        /// Error → StatusMask → IsoTpFrames → Payload → Dtc → Ascii。
+        /// （"服务"/"状态"条目已从详情面板移除，对应 builder 一并删除。）
         /// </summary>
         public static UdsLogDetailComposer CreateDefault(UdsErrorPresenterRegistry registry)
         {
@@ -43,8 +44,6 @@ namespace Allinone.Services.Uds.Presentation
 
             return new UdsLogDetailComposer(new IUdsLogDetailBuilder[]
             {
-                new ServiceDetailBuilder(),
-                new StatusDetailBuilder(),
                 new ErrorDetailBuilder(registry),
                 new StatusMaskDetailBuilder(),
                 new IsoTpFramesDetailBuilder(),

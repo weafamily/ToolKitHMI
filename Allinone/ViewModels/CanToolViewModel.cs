@@ -926,8 +926,8 @@ namespace Allinone.ViewModels
         /// <list type="table">
         /// <listheader><term>Config 字段</term><description>来源 UI 绑定</description></listheader>
         /// <item><term>ChannelNumber</term><description> SelectedCanChannel.ChannelValue → Kvaser:canOpenChannel / TOSUN:tsapp_set_mapping</description></item>
-        /// <item><term>Baudrate</term><description> SelectedCanBaudrate.RealValue → Kvaser:canSetBusParams / TOSUN:tsapp_configure_baudrate_can</description></item>
-        /// <item><term>FdBaudrate</term><description> SelectedCanfdBaudrate.RealValue → Kvaser:canSetBusParamsFd / TOSUN:tsapp_configure_baudrate_canfd</description></item>
+        /// <item><term>Baudrate</term><description> SelectedCanBaudrate.RealValue →（bps，如 500000）→ Kvaser:canSetBusParams（直接 bps） / TOSUN:tsapp_configure_baudrate_can（调用点 Baudrate / 1000.0f 转 kbps）</description></item>
+        /// <item><term>FdBaudrate</term><description> SelectedCanfdBaudrate.RealValue →（bps，如 2000000）→ Kvaser:canSetBusParamsFd（直接 bps） / TOSUN:tsapp_configure_baudrate_canfd（调用点 FdBaudrate / 1000.0f 转 kbps）</description></item>
         /// <item><term>IsCanFdEnabled</term><description> CanfdSupported ToggleButton → Kvaser:canOPEN_CAN_FD flag / TOSUN:FD 波特率条件调用</description></item>
         /// <item><term>EnableBitRateSwitch</term><description> CanfdSupported &amp;&amp; BrsEnabled → 不传给连接 API，BRS 是逐帧标志位（发送时 canFDMSG_BRS / FIsBRS）</description></item>
         /// <item><term>TosunHardwareIndex/Channel/DeviceSubType</term><description> SelectedCanChannel 对应字段 → TOSUN 映射 API 兜底值</description></item>

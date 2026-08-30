@@ -8,12 +8,12 @@ namespace Allinone.Models.Uds
     /// </summary>
     public class CanIdSet
     {
-        /// <summary>预设名称（app.config udsCanIdPresets 节的 name 属性）：
+        /// <summary>预设名称（内嵌资源 udsCanIdPresets 节的 name 属性）：
         /// 约定为 OemType 枚举同名字符串，切换预设时据此单向联动安全算法；
         /// 空/非 OemType 名字不联动（仅作人工标注）</summary>
         public string Name { get; set; } = string.Empty;
 
-        /// <summary>关联的嵌入式 JSON 配置资源名（app.config embeddedConfig 属性，
+        /// <summary>关联的嵌入式 JSON 配置资源名（内嵌资源 embeddedConfig 属性，
         /// 对应 csproj EmbeddedResource 的 LogicalName）：启动时自动加载第一个含此属性的
         /// 预设配置作为出厂默认；切换预设时联动加载对应嵌入式配置；
         /// 空表示该预设无关联嵌入式配置</summary>

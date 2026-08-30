@@ -163,6 +163,7 @@ namespace Allinone.Services.Can.Hardware
                 try
                 {
                     // 设置仲裁域波特率
+                    // config.Baudrate 规范单位为 bps，与 Kvaser canSetBusParams 所需单位一致，无需转换
                     var status = RunNative(() => Canlib.canSetBusParams(handle, config.Baudrate, 0, 0, 0, 0));
                     if (status != Canlib.canStatus.canOK)
                         throw new CanServiceException($"SetBusParams failed: {status}",
@@ -171,6 +172,7 @@ namespace Allinone.Services.Can.Hardware
                     // CAN FD 设置数据域波特率
                     if (config.IsCanFdEnabled)
                     {
+                        // config.FdBaudrate 规范单位为 bps，与 Kvaser canSetBusParamsFd 所需单位一致，无需转换
                         status = RunNative(() => Canlib.canSetBusParamsFd(handle, config.FdBaudrate, 0, 0, 0));
                         if (status != Canlib.canStatus.canOK)
                             throw new CanServiceException($"SetBusParamsFd failed: {status}",
@@ -649,6 +651,7 @@ namespace Allinone.Services.Can.Hardware
             var list = new List<CanBaudrateInfo>();
             if (!isCanFd)
             {
+                // RealValue 规范单位为 bps，与 Kvaser CANlib 常量一致，canSetBusParams 直接使用
                 list.Add(new(Canlib.canBITRATE_100K, "100K"));
                 list.Add(new(Canlib.canBITRATE_125K, "125K"));
                 list.Add(new(Canlib.canBITRATE_250K, "250K"));

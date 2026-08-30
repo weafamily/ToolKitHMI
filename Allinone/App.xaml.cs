@@ -385,15 +385,15 @@ namespace Allinone
             containerRegistry.RegisterSingleton<UdsLogDetailComposer>(sp =>
                 UdsLogDetailComposer.CreateDefault(sp.Resolve<UdsErrorPresenterRegistry>()));
 
-            // 内置诊断 CanId 预设提供者（app.config udsCanIdPresets 配置节）：
+            // 内置诊断 CanId 预设提供者（内嵌资源 Files.Uds_BuiltinCanIdPresets.json）：
             // ① 寻址配置 ComboBox 初始数据源；② 外部 JSON 配置加载门禁的匹配基准
-            // （配置节缺失/全部非法时返回空集合，真实加载无硬编码兜底）
+            // （资源缺失/全部非法时返回空集合，真实加载无硬编码兜底）
             containerRegistry.RegisterSingleton<IUdsCanIdConfigProvider>(sp =>
                 new AppConfigUdsCanIdConfigProvider(sp.Resolve<ILogService>()));
 
-            // UDS 标准诊断服务目录提供者（app.config udsStandardServices 配置节）：
+            // UDS 标准诊断服务目录提供者（内嵌资源 Files.Uds_BuiltinStandardServices.json）：
             // 诊断服务 ComboBox 的唯一数据源；JSON 配置不承载服务目录与状态
-            // （配置节缺失/全部非法时返回空集合，真实加载无硬编码兜底）
+            // （资源缺失/全部非法时返回空集合，真实加载无硬编码兜底）
             containerRegistry.RegisterSingleton<IUdsStandardServiceConfigProvider>(sp =>
                 new AppConfigUdsStandardServiceConfigProvider(sp.Resolve<ILogService>()));
 

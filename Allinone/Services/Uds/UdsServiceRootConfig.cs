@@ -5,7 +5,7 @@ namespace Allinone.Services.Uds
 {
     /// <summary>
     /// JSON 诊断服务配置根对象。
-    /// 服务目录不在 JSON 中配置（固定来自 app.config udsStandardServices 配置节）；
+    /// 服务目录不在 JSON 中配置（固定来自 内嵌资源 udsStandardServices 配置节）；
     /// JSON 仅承载连接参数、DID 参数预设与命令序列预设。
     /// </summary>
     public class UdsServiceRootConfig

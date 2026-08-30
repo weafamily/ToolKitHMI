@@ -27,13 +27,13 @@ namespace Allinone.Tests.Services
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public void Build_AnyEntry_ReturnsServiceStatusInOrder()
+        public void Build_AnyEntry_ExcludesRemovedServiceAndStatus()
         {
             var composer = CreateComposer();
 
             var items = composer.Build(new UdsLogEntry());
 
-            items.Select(i => i.Label).Should().Equal("服务", "状态");
+            items.Should().NotContain(i => i.Label == "服务" || i.Label == "状态");
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -56,7 +56,7 @@ namespace Allinone.Tests.Services
         public void Build_PositiveEntry_NoErrorItem()
         {
             var composer = CreateComposer();
-            var entry = new UdsLogEntry { Status = UdsResponseStatus.Positive, IsPositive = true };
+            var entry = new UdsLogEntry { Status = UdsResponseStatus.Positive };
 
             composer.Build(entry).Should().NotContain(i => i.Label == "错误");
         }
@@ -292,7 +292,6 @@ namespace Allinone.Tests.Services
             var entry = new UdsLogEntry
             {
                 Direction = "TX",
-                Service = "0x22",
                 Status = UdsResponseStatus.Validation,
                 StatusDetail = "响应长度不匹配",
                 RequestData = "03 22 F1 90",
@@ -313,9 +312,9 @@ namespace Allinone.Tests.Services
             var labels = composer.Build(entry).Select(i => i.Label).ToList();
 
             // ASCII 仅针对 0x22 服务；StatusMask/DTC 仅针对 0x19——单条目不可能同时出现全部 8 项，
-            // 此处断言 0x22 条目的规范顺序（含 ASCII）。
+            // 此处断言 0x22 条目的规范顺序（含 ASCII）。"服务"/"状态"已随 builder 删除移除。
             labels.Should().Equal(
-                "服务", "状态", "错误", "ISO-TP Frames", "Payload", "ASCII");
+                "错误", "ISO-TP Frames", "Payload", "ASCII");
         }
 
         [Fact]
@@ -325,7 +324,6 @@ namespace Allinone.Tests.Services
             var entry = new UdsLogEntry
             {
                 Direction = "TX",
-                Service = "0x19",
                 Status = UdsResponseStatus.Validation,
                 StatusDetail = "响应长度不匹配",
                 RequestData = "03 19 02 08",
@@ -347,7 +345,7 @@ namespace Allinone.Tests.Services
 
             // 0x19 条目：含 StatusMask 与 DTC，因非 0x22 服务不出现 ASCII
             labels.Should().Equal(
-                "服务", "状态", "错误", "StatusMask", "ISO-TP Frames", "Payload", "DTC");
+                "错误", "StatusMask", "ISO-TP Frames", "Payload", "DTC");
         }
     }
 }

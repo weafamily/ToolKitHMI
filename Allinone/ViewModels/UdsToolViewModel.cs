@@ -97,13 +97,13 @@ namespace Allinone.ViewModels
             // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
             _canManager.AttachObserver(this);
 
-            // 内置寻址预设来自 app.config（udsCanIdPresets 配置节，经 IUdsCanIdConfigProvider
+            // 内置寻址预设来自 内嵌资源（udsCanIdPresets 配置节，经 IUdsCanIdConfigProvider
             // 读取，真实加载无硬编码兜底；配置节缺失/全部非法时为空集合——
             // SelectedCanIdSet 保持 null：不执行安全算法联动、不加载嵌入式出厂配置）
             foreach (var preset in _canIdConfigProvider.GetBuiltInPresets())
                 CanIdSets.Add(preset);
 
-            // 标准诊断服务目录来自 app.config（udsStandardServices 配置节，经
+            // 标准诊断服务目录来自 内嵌资源（udsStandardServices 配置节，经
             // IUdsStandardServiceConfigProvider 读取，真实加载无硬编码兜底）；
             // 0x3E 诊断在线（TesterPresent）为独立开关控制，不在此目录。
             // JSON 配置文件不承载服务目录（服务状态段已删除，目录仅此一处）。
@@ -118,7 +118,7 @@ namespace Allinone.ViewModels
 
             // 默认选中第一个 CAN ID 配置（批量保护：构造期不触发预设嵌入式配置联动加载，
             // 出厂默认配置由 OnNavigatedTo 首次进入时统一加载）。
-            // app.config 未配置预设时 CanIdSets 为空：跳过赋值，SelectedCanIdSet
+            // 内嵌资源 未配置预设时 CanIdSets 为空：跳过赋值，SelectedCanIdSet
             // 保持 null —— 不触发安全算法联动（LinkedOemType 判定在 null guard 之后）
             if (CanIdSets.Count > 0)
             {
@@ -641,7 +641,7 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 构造错误/失败类诊断日志条目——VM 内 7 处手工构造的统一入口（11.5 重复代码治理）。
         /// 公共部分固定填充：Timestamp（默认当前时刻）、Direction（<see cref="BuildErrorDirection"/>）、
-        /// IsPositive=false；差异部分经参数注入：
+        /// IsPositive=false（错误/失败行一律显示 Negative）；差异部分经参数注入：
         ///   • Service：错误上下文的服务标识（选中服务 SID / 失败命令首字节 SID / "CmdSequence"）
         ///   • Status：错误状态（Exception/Validation/CanNotConnected/Error）
         ///   • StatusDetail / RequestData：按调用场景可选
@@ -688,7 +688,7 @@ namespace Allinone.ViewModels
 
                 // C3 修复：value 为 null 时（如 CanIdSets 清空或超过上限），
                 // CAN ID 属性保持当前值不变，记录 Warn 提示 UI 与实际状态可能不一致。
-                // app.config 未配置预设时构造期不赋值（字段初始即 null，不触发本分支）；
+                // 内嵌资源 未配置预设时构造期不赋值（字段初始即 null，不触发本分支）；
                 // 即便运行期被设为 null：安全算法联动与嵌入式配置加载均在下方，null 提前返回不执行
                 if (value == null)
                 {
@@ -696,7 +696,7 @@ namespace Allinone.ViewModels
                     return;
                 }
 
-                // 单向联动安全算法：预设 name 为 OemType 同名字符串（app.config
+                // 单向联动安全算法：预设 name 为 OemType 同名字符串（内嵌资源
                 // udsCanIdPresets 约定）时同步选中同名算法；空/非 OemType 名字不联动。
                 // 单向：算法手动变更不反向影响寻址配置。LoadConfiguration 场景下
                 // 本联动先执行，随后配置文件显式指定的 SecurityAlgorithm 覆盖（配置优先）。
@@ -729,7 +729,7 @@ namespace Allinone.ViewModels
                         UpdateStackAddressesIfOpen();
                     }
 
-                    // 预设嵌入式配置联动加载（app.config embeddedConfig 关联）：用户主动
+                    // 预设嵌入式配置联动加载（内嵌资源 embeddedConfig 关联）：用户主动
                     // 切换预设时加载对应的整套配置（DID 预设/命令序列/超时参数等）。
                     // 批量分支（LoadConfiguration/SyncSelectedCanIdSet 恢复期）不触发——
                     // 外部配置加载结果不被预设配置覆盖。fire-and-forget：内部异常全覆盖。
@@ -739,7 +739,7 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>寻址配置预设集合：初始项来自 app.config（构造时经 IUdsCanIdConfigProvider 填充，
+        /// <summary>寻址配置预设集合：初始项来自 内嵌资源（构造时经 IUdsCanIdConfigProvider 填充，
         /// 真实加载无硬编码兜底——配置节缺失/空/全部非法时为空集合，SelectedCanIdSet 保持 null，
         /// 不执行安全算法联动与嵌入式配置加载）；运行期可由 SyncSelectedCanIdSet 动态追加（上限 MaxCanIdSetPresets）。
         /// 预设 name 为 OemType 同名字符串时，切换预设单向联动安全算法（见 SelectedCanIdSet setter）。</summary>
@@ -2103,7 +2103,7 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 弹出文件选择对话框，从用户指定的 JSON 配置文件加载完整配置并恢复 UI 状态：
         ///   ① CAN ID（批量更新，协议栈打开时仅热更新一次）
-        ///   ② SelectedService 重置为目录第一项（服务目录固定来自 app.config，
+        ///   ② SelectedService 重置为目录第一项（服务目录固定来自 内嵌资源，
         ///      JSON 不承载服务配置；子功能/DID/净荷按默认链填充）
         ///   ③ S3 超时 / FD 标志 / 安全算法 / 命令序列预设
         /// 用户取消选择则不做任何操作。
@@ -2131,7 +2131,7 @@ namespace Allinone.ViewModels
                 // （避免加载失败后 finally 执行无意义的 UpdateStackAddressesIfOpen）
                 if (!await _configService.LoadConfigAsync(filePath))
                 {
-                    LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误、文件不存在或诊断 CanId 与 app.config 内置预设均不匹配）— 文件={filePath}");
+                    LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误、文件不存在或诊断 CanId 与内置预设均不匹配）— 文件={filePath}");
                     return;
                 }
 
@@ -2148,7 +2148,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 加载寻址预设关联的嵌入式配置并恢复 UI（app.config udsCanIdPresets 的
+        /// 加载寻址预设关联的嵌入式配置并恢复 UI（内嵌资源 udsCanIdPresets 的
         /// embeddedConfig 关联）。供两处调用：① OnNavigatedTo 首次进入加载出厂默认；
         /// ② SelectedCanIdSet setter 用户主动切换预设时联动加载。
         /// fire-and-forget 调用（内部异常全覆盖，不向 UI 线程抛出）。
@@ -2256,7 +2256,7 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 重置服务相关 UI 状态（SelectedService / SubFunction / DID / DataPayload）。
-        /// 服务目录固定来自 app.config（udsStandardServices 配置节），JSON 配置不含
+        /// 服务目录固定来自 内嵌资源（udsStandardServices 配置节），JSON 配置不含
         /// 服务状态段——配置加载后始终默认选中服务列表第一项（与构造函数初始选中
         /// 行为一致），SubFunction / DID / DataPayload 由该服务默认链填充：
         /// OnServiceChanged → PopulateDidPresets → 自动选中默认 DID → 默认净荷。
@@ -2390,7 +2390,7 @@ namespace Allinone.ViewModels
             // - 再次进入：兜底纠正离开期间可能漏通知的陈旧状态（观察者回调之外的第二道防线）
             RefreshCanStatus();
 
-            // 首次进入：加载出厂默认嵌入式配置（app.config 第一个含 embeddedConfig 的
+            // 首次进入：加载出厂默认嵌入式配置（内嵌资源 第一个含 embeddedConfig 的
             // 预设关联）；无关联预设时保持模板默认。KeepAlive=true 页面仅加载一次，
             // 不覆盖用户此后手动加载的外部配置
             if (!_defaultConfigLoaded)

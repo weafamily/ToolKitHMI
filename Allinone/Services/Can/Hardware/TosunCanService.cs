@@ -1273,6 +1273,35 @@ namespace Allinone.Services.Can.Hardware
                         LogDebug($"[TOSUN] 映射验证失败（不影响连接）: {ex.Message}");
                     }
 
+                    // ========== Step 4.5: 配置波特率 / FD（必须在 tsapp_connect 之前） ==========
+                    // 【P0-TOSUN 根因修复】TSMaster 的 tsapp_connect() 会按"当前已生效的波特率/FD 模式"
+                    // 立即让控制器上线。若先 connect（控制器以经典 CAN 上线）再调用
+                    // tsapp_configure_baudrate_can(..., true) 把通道从经典 CAN 运行时切换到 CAN FD 模式，
+                    // TC1013 控制器会卡在错误/总线关闭态：表现为回调持续刷 0x1FFFFFFF 幽灵帧、
+                    // TX ret=0 但无任何有效 RX（即"Bus On 后通信失败"，Kvaser 因显式 canBusOn 且走经典 CAN 不受影响）。
+                    // 正确顺序：set_channel_count → set_mapping → 【配置波特率/FD】→ tsapp_connect。
+                    // 第 4 参数 = 是否 CAN FD 模式，必须按用户真实选择（config.IsCanFdEnabled）传，
+                    // 不能硬编码 true（原代码对所有通道强制 FD 模式，经典 CAN 总线会被迫进 FD 而报错）。
+                    // TSMaster 的 tsapp_configure_baudrate_can / _canfd 第 2/3 参数需要 kbps，
+                    // config.Baudrate / FdBaudrate 规范单位为 bps，此处按 /1000.0f 转换为 kbps，
+                    // 仅作用于 TSMaster 边界，Kvaser 侧代码（直接使用 bps）完全不受影响。
+                    int baudRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(
+                        config.ChannelNumber, config.Baudrate / 1000.0f, false, config.IsCanFdEnabled));
+                    if (baudRet != 0)
+                        _log?.Warn($"[TOSUN] 仲裁域波特率配置失败 ret={baudRet}（通道 {config.ChannelNumber}）");
+
+                    // 仅当通道真正启用 CAN FD 时才配置数据段波特率与 FD 控制器模式
+                    if (config.IsCanFdEnabled && config.FdBaudrate > 0)
+                    {
+                        int fdRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
+                            config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
+                            TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD
+                            TLIBCANFDControllerMode.lfdmNormal,  // Normal mode
+                            true));
+                        if (fdRet != 0)
+                            _log?.Warn($"[TOSUN] FD 波特率配置失败 ret={fdRet}，将降级为标准 CAN");
+                    }
+
                     // ========== Step 5: 连接硬件 ==========
                     // tsapp_connect() 是全局操作，连接所有已配置通道。
                     // 使用 _isGloballyConnected 标记避免重复调用导致已连接通道被重新连接。
@@ -1318,24 +1347,8 @@ namespace Allinone.Services.Can.Hardware
                         _log?.Info("[TOSUN] 全局连接已存在，跳过 tsapp_connect()");
                     }
 
-                    // 配置仲裁域波特率（所有模式）
-                    // P2-12：返回值检查——波特率配置失败会导致通信异常，必须告警
-                    int baudRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(
-                        config.ChannelNumber, config.Baudrate / 1000.0f, false, true));
-                    if (baudRet != 0)
-                        _log?.Warn($"[TOSUN] 仲裁域波特率配置失败 ret={baudRet}（通道 {config.ChannelNumber}）");
-
-                    // 若启用 CAN FD，额外配置数据段波特率
-                    if (config.IsCanFdEnabled && config.FdBaudrate > 0)
-                    {
-                        ret = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
-                            config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
-                            TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD 
-                            TLIBCANFDControllerMode.lfdmNormal,  // Normal mode
-                            true));
-                        if (ret != 0)
-                            _log?.Warn($"[TOSUN] FD 波特率配置失败 ret={ret}，将降级为标准 CAN");
-                    }
+                    // 波特率 / FD 配置已提前到 tsapp_connect() 之前（见 Step 4.5）：
+                    // 避免在控制器已上线（经典 CAN）后再运行时切到 FD 模式导致卡错误态。
 
                     lock (_chLock)
                     {
@@ -1346,8 +1359,8 @@ namespace Allinone.Services.Can.Hardware
                             IsOpen = true
                         };
                     }
-                    _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000}k" +
-                               (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000}k BRS={config.EnableBitRateSwitch}" : "") +
+                    _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000.0f}k" +
+                               (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000.0f}k BRS={config.EnableBitRateSwitch}" : "") +
                                $" device={deviceName}({deviceSubType})");
 
                     // 连接成功：快照设备标识 + 注册 TSMaster 原生 USB 拔出事件（方案 C 热插拔精确检测）。
@@ -1803,6 +1816,8 @@ namespace Allinone.Services.Can.Hardware
         {
             // 修复 P1：与 Kvaser 行为对齐 —— isCanFd=false 仅返回标准速率，isCanFd=true 仅返回 FD 速率。
             // 原实现：isCanFd=true 时返回标准+FD 全部速率，导致 FD 下拉框出现不应有的 100K/125K/250K/500K。
+            // RealValue 规范单位为 bps（与 UI 选择、Kvaser 配置一致）；TSMaster 的 tsapp_configure_baudrate_can*
+            // 需要 kbps，调用处在 TosunCanService 内按 Baudrate / 1000.0f 转换。
             var l = new List<CanBaudrateInfo>();
             if (!isFd)
             {

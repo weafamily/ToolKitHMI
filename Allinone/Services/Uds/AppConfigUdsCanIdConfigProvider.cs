@@ -1,44 +1,51 @@
 using System;
 using System.Collections.Generic;
-using System.Configuration;
 using System.Globalization;
-using System.Linq;
+using System.Text.Json;
+using Allinone.Globals;
 using Allinone.Models.Uds;
 
 namespace Allinone.Services.Uds
 {
     /// <summary>
-    /// <see cref="IUdsCanIdConfigProvider"/> 的 app.config 实现。
-    /// 从自定义配置节 udsCanIdPresets 读取内置诊断 CanId 预设
-    /// （每组 &lt;add&gt; 元素含 name/requestCanId/responseCanId/functionCanId 独立属性，
-    /// XML 结构见 App.config）。配置节缺失/空/全部非法/配置文件格式错误时返回
+    /// <see cref="IUdsCanIdConfigProvider"/> 的内嵌资源实现。
+    /// 从程序集内嵌 JSON 资源（<c>Files.Uds_BuiltinCanIdPresets.json</c>，由 csproj
+    /// EmbeddedResource 嵌入，随单文件自包含发布打包进 exe）读取内置诊断 CanId 预设
+    /// （每组含 Name/RequestCanId/ResponseCanId/FunctionCanId/EmbeddedConfig 字段，
+    /// JSON 结构见该资源文件）。资源缺失/空/全部非法/JSON 格式错误时返回
     /// <b>空集合</b>（真实加载，无硬编码兜底）：寻址下拉无可选项、不执行安全算法
     /// 单向联动、不加载嵌入式出厂配置，CanId 门禁同样拒绝外部配置加载——
-    /// 运维需修正 app.config 后重启应用恢复。
+    /// 运维需修正嵌入资源后重新发布恢复。
     /// </summary>
     public class AppConfigUdsCanIdConfigProvider : IUdsCanIdConfigProvider
     {
-        /// <summary>app.config 自定义配置节名：内置诊断 CanId 预设</summary>
-        public const string SectionName = "udsCanIdPresets";
+        /// <summary>内嵌 JSON 资源名（csproj EmbeddedResource 的 LogicalName）</summary>
+        public const string ResourceName = "Files.Uds_BuiltinCanIdPresets.json";
 
         /// <summary>29 位扩展帧 CAN ID 上限</summary>
         private const uint MaxCanIdValue = 0x1FFFFFFF;
 
+        private static readonly JsonSerializerOptions ReadOptions = new()
+        {
+            PropertyNameCaseInsensitive = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        };
+
         private readonly ILogService? _log;
-        private readonly Func<UdsCanIdPresetsSection?>? _sectionLoader;
+        private readonly Func<string?>? _jsonLoader;
         private IReadOnlyList<CanIdSet>? _cachedPresets;
 
         /// <summary>
         /// 构造提供者。
         /// </summary>
         /// <param name="log">日志服务（可为 null，仅影响告警输出）</param>
-        /// <param name="sectionLoader">配置节加载委托（测试注入，绕过 app.config 读取）；
-        /// null 时经 ConfigurationManager.GetSection 读取 app.config 的 udsCanIdPresets 节</param>
-        public AppConfigUdsCanIdConfigProvider(ILogService? log = null,
-            Func<UdsCanIdPresetsSection?>? sectionLoader = null)
+        /// <param name="jsonLoader">JSON 原文加载委托（测试注入，绕过内嵌资源读取）；
+        /// null 时经 <see cref="EmbeddedResourceHelper.ReadResourceAsString"/> 读取内嵌资源</param>
+        public AppConfigUdsCanIdConfigProvider(ILogService? log = null, Func<string?>? jsonLoader = null)
         {
             _log = log;
-            _sectionLoader = sectionLoader;
+            _jsonLoader = jsonLoader;
         }
 
         /// <inheritdoc />
@@ -47,15 +54,15 @@ namespace Allinone.Services.Uds
             if (_cachedPresets != null)
                 return _cachedPresets;
 
-            var presets = ParsePresets(LoadSection());
+            var presets = ParsePresets(LoadJson());
             if (presets.Count == 0)
             {
-                _log?.Warn($"[UDS Config] app.config 内置 CanId 预设缺失或全部非法（配置节={SectionName}），" +
+                _log?.Warn($"[UDS Config] 内嵌 UDS CanId 预设缺失或全部非法（资源={ResourceName}），" +
                            "返回空集合：寻址下拉无可选项、安全算法不联动、CanId 门禁将拒绝外部配置加载");
             }
             else
             {
-                _log?.Debug($"[UDS Config] 已加载 app.config 内置 CanId 预设 {presets.Count} 组（配置节={SectionName}）");
+                _log?.Debug($"[UDS Config] 已加载内嵌 UDS CanId 预设 {presets.Count} 组（资源={ResourceName}）");
             }
             _cachedPresets = presets;
             return _cachedPresets;
@@ -84,32 +91,45 @@ namespace Allinone.Services.Uds
             return false;
         }
 
-        /// <summary>加载配置节：优先测试注入委托，否则读 app.config；配置文件格式错误时兜底返回 null</summary>
-        private UdsCanIdPresetsSection? LoadSection()
+        /// <summary>加载内嵌 JSON：优先测试注入委托，否则读内嵌资源；资源缺失/解析异常时兜底返回 null</summary>
+        private UdsBuiltinCanIdPresetsDto? LoadJson()
         {
+            string? json;
             try
             {
-                return _sectionLoader != null
-                    ? _sectionLoader()
-                    : ConfigurationManager.GetSection(SectionName) as UdsCanIdPresetsSection;
+                json = _jsonLoader != null
+                    ? _jsonLoader()
+                    : EmbeddedResourceHelper.ReadResourceAsString(ResourceName);
             }
-            catch (ConfigurationErrorsException ex)
+            catch (Exception ex)
             {
-                _log?.Warn($"[UDS Config] 读取配置节 {SectionName} 失败（配置文件格式错误或节声明类型异常），" +
-                           $"预设返回空集合 — {ex.Message}");
+                _log?.Warn($"[UDS Config] 读取内嵌资源 {ResourceName} 失败，预设返回空集合 — {ex.Message}");
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+
+            try
+            {
+                return JsonSerializer.Deserialize<UdsBuiltinCanIdPresetsDto>(json, ReadOptions);
+            }
+            catch (JsonException ex)
+            {
+                _log?.Warn($"[UDS Config] 解析内嵌资源 {ResourceName} 失败（JSON 格式错误），预设返回空集合 — {ex.Message}");
                 return null;
             }
         }
 
-        /// <summary>解析配置节内全部预设条目；非法条目跳过（仅收集可完整解析的条目）</summary>
-        private List<CanIdSet> ParsePresets(UdsCanIdPresetsSection? section)
+        /// <summary>解析 JSON 内全部预设条目；非法条目跳过（仅收集可完整解析的条目）</summary>
+        private List<CanIdSet> ParsePresets(UdsBuiltinCanIdPresetsDto? dto)
         {
             var result = new List<CanIdSet>();
-            var elements = section?.Presets;
+            var elements = dto?.Presets;
             if (elements == null)
                 return result;
 
-            foreach (var element in elements.Cast<UdsCanIdPresetElement>())
+            foreach (var element in elements)
             {
                 // 容忍属性值周围空白（与历史 appSettings 解析行为一致）
                 var tx = element.RequestCanId?.Trim();
@@ -121,7 +141,7 @@ namespace Allinone.Services.Uds
                 {
                     _log?.Warn($"[UDS Config] 内置 CanId 预设条目非法，已跳过 — name='{element.Name}' " +
                                $"TX={tx} RX={rx} FN={fn}" +
-                               $"（期望：requestCanId/responseCanId/functionCanId 均为 0x 前缀十六进制且 ≤ 0x1FFFFFFF）");
+                               $"（期望：RequestCanId/ResponseCanId/FunctionCanId 均为 0x 前缀十六进制且 ≤ 0x1FFFFFFF）");
                     continue;
                 }
 
@@ -135,6 +155,22 @@ namespace Allinone.Services.Uds
                 });
             }
             return result;
+        }
+
+        /// <summary>DTO：内嵌 JSON 根对象</summary>
+        private sealed class UdsBuiltinCanIdPresetsDto
+        {
+            public List<UdsBuiltinCanIdPresetDto>? Presets { get; set; }
+        }
+
+        /// <summary>DTO：单条预设</summary>
+        private sealed class UdsBuiltinCanIdPresetDto
+        {
+            public string? Name { get; set; }
+            public string? RequestCanId { get; set; }
+            public string? ResponseCanId { get; set; }
+            public string? FunctionCanId { get; set; }
+            public string? EmbeddedConfig { get; set; }
         }
 
         /// <summary>

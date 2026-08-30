@@ -1,6 +1,6 @@
 using System;
-using System.Configuration;
 using System.IO;
+using System.Text;
 using FluentAssertions;
 using Allinone.Models.Uds;
 using Allinone.Services.Uds;
@@ -10,8 +10,8 @@ namespace Allinone.Tests.Services
 {
     /// <summary>
     /// AppConfigUdsCanIdConfigProvider 单元测试。
-    /// 覆盖：udsCanIdPresets 配置节解析（正常/非法条目跳过/空节与缺失节返回空集合/
-    /// 读取异常返回空集合/真实 App.config 反序列化契约）、IsMatch 三元组数值匹配
+    /// 覆盖：内嵌 JSON 资源解析（正常/非法条目跳过/空与缺失资源返回空集合/
+    /// 读取/解析异常返回空集合/真实内嵌资源文件契约）、IsMatch 三元组数值匹配
     /// （大小写/前导零容忍、部分匹配拒绝、非法 CanId 拒绝、空预设拒绝）。
     /// </summary>
     public class AppConfigUdsCanIdConfigProviderTests
@@ -19,35 +19,38 @@ namespace Allinone.Tests.Services
         private static UdsConnectionConfig Connection(string tx, string rx, string fn) =>
             new() { RequestCanId = tx, ResponseCanId = rx, FunctionCanId = fn };
 
-        /// <summary>构造含指定预设的配置节（程序化注入，绕过 app.config 读取）</summary>
-        private static UdsCanIdPresetsSection Section(
+        /// <summary>构造含指定预设的 JSON（程序化注入，绕过内嵌资源读取）</summary>
+        private static string JsonPresets(
             params (string Name, string Tx, string Rx, string Fn, string EmbeddedConfig)[] presets)
         {
-            var section = new UdsCanIdPresetsSection();
-            foreach (var (name, tx, rx, fn, embeddedConfig) in presets)
+            var sb = new StringBuilder();
+            sb.Append("{\"Presets\":[");
+            for (var i = 0; i < presets.Length; i++)
             {
-                section.Presets.Add(new UdsCanIdPresetElement
-                {
-                    Name = name,
-                    EmbeddedConfig = embeddedConfig,
-                    RequestCanId = tx,
-                    ResponseCanId = rx,
-                    FunctionCanId = fn
-                });
+                var (name, tx, rx, fn, ec) = presets[i];
+                if (i > 0) sb.Append(',');
+                sb.Append('{')
+                    .Append($"\"Name\":\"{name}\"")
+                    .Append($",\"RequestCanId\":\"{tx}\"")
+                    .Append($",\"ResponseCanId\":\"{rx}\"")
+                    .Append($",\"FunctionCanId\":\"{fn}\"")
+                    .Append($",\"EmbeddedConfig\":\"{ec}\"")
+                    .Append('}');
             }
-            return section;
+            sb.Append("]}");
+            return sb.ToString();
         }
 
-        /// <summary>默认双预设 Provider（B70KSVIU 725/7A5/7DF + B70KSVDC 7E4/7EC/7DF，与 App.config 内置一致）</summary>
+        /// <summary>默认双预设 Provider（B70KSVIU 725/7A5/7DF + B70KSVDC 7E4/7EC/7DF，与内嵌资源一致）</summary>
         private static AppConfigUdsCanIdConfigProvider DefaultProvider() =>
-            new(sectionLoader: () => Section(
+            new(jsonLoader: () => JsonPresets(
                 ("B70KSVIU", "0x725", "0x7A5", "0x7DF", "Files.Uds_Config_B70KS_VIU.json"),
                 ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF", "Files.Uds_Config_B70KS_VDC.json")));
 
         #region GetBuiltInPresets 解析
 
         [Fact]
-        public void GetBuiltInPresets_ValidSection_ParsesAllPresets()
+        public void GetBuiltInPresets_ValidJson_ParsesAllPresets()
         {
             var provider = DefaultProvider();
 
@@ -68,44 +71,53 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void GetBuiltInPresets_MissingSection_ReturnsEmpty()
+        public void GetBuiltInPresets_MissingResource_ReturnsEmpty()
         {
-            // app.config 无 udsCanIdPresets 节（如部署遗漏 .dll.config）：
+            // 内嵌资源缺失（如嵌入流程遗漏）：
             // 真实加载无硬编码兜底——返回空集合（寻址下拉无可选项/算法不联动/门禁拒绝）
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => null);
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => null);
 
             var presets = provider.GetBuiltInPresets();
 
-            presets.Should().BeEmpty("配置节缺失应返回空集合（不回落硬编码默认预设）");
+            presets.Should().BeEmpty("内嵌资源缺失应返回空集合（不回落硬编码默认预设）");
         }
 
         [Fact]
-        public void GetBuiltInPresets_EmptySection_ReturnsEmpty()
+        public void GetBuiltInPresets_EmptyJson_ReturnsEmpty()
         {
-            // 节存在但 <presets> 为空：视为无可用预设，返回空集合
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section());
+            // JSON 存在但 Presets 为空：视为无可用预设，返回空集合
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => "{\"Presets\":[]}");
 
-            provider.GetBuiltInPresets().Should().BeEmpty("空配置节应返回空集合（不回落硬编码默认预设）");
+            provider.GetBuiltInPresets().Should().BeEmpty("空资源应返回空集合（不回落硬编码默认预设）");
         }
 
         [Fact]
-        public void GetBuiltInPresets_SectionLoadFailure_ReturnsEmpty()
+        public void GetBuiltInPresets_JsonLoadFailure_ReturnsEmpty()
         {
-            // 配置文件格式错误（手工编辑损坏）：GetSection 抛 ConfigurationErrorsException，
-            // Provider 捕获后返回空集合（应用不得因配置损坏启动失败，但也不虚构默认预设）
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () =>
-                throw new ConfigurationErrorsException("模拟配置文件格式错误"));
+            // 资源读取抛异常（如流损坏）：Provider 捕获后返回空集合
+            // （应用不得因资源损坏启动失败，但也不虚构默认预设）
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () =>
+                throw new InvalidOperationException("模拟内嵌资源读取失败"));
 
             var presets = provider.GetBuiltInPresets();
 
-            presets.Should().BeEmpty("配置节读取异常应返回空集合（不回落硬编码默认预设）");
+            presets.Should().BeEmpty("内嵌资源读取异常应返回空集合（不回落硬编码默认预设）");
+        }
+
+        [Fact]
+        public void GetBuiltInPresets_MalformedJson_ReturnsEmpty()
+        {
+            // JSON 格式错误：解析抛 JsonException，Provider 捕获后返回空集合
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => "{不是合法JSON");
+
+            provider.GetBuiltInPresets().Should().BeEmpty("内嵌资源 JSON 格式错误应返回空集合");
         }
 
         [Fact]
         public void GetBuiltInPresets_MalformedEntries_SkippedValidKept()
         {
             // 非法条目（属性缺失/超 29 位上限/非 0x 前缀）跳过，合法条目保留
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => JsonPresets(
                 ("P1", "0x725", "0x7A5", "", ""),
                 ("P2", "0x20000000", "0x456", "0x789", ""),
                 ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF", "Files.Uds_Config_B70KS_VDC.json"),
@@ -121,7 +133,7 @@ namespace Allinone.Tests.Services
         [Fact]
         public void GetBuiltInPresets_AllEntriesMalformed_ReturnsEmpty()
         {
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => JsonPresets(
                 ("P1", "a", "b", "c", ""), ("P2", "1", "2", "3", "")));
 
             var presets = provider.GetBuiltInPresets();
@@ -130,9 +142,9 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void GetBuiltInPresets_TrimsWhitespaceAroundAttributeValues()
+        public void GetBuiltInPresets_TrimsWhitespaceAroundValues()
         {
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => JsonPresets(
                 (" B70KSVIU ", " 0x725 ", " 0x7A5 ", " 0x7DF ", " Files.Uds_Config_B70KS_VIU.json "),
                 ("B70KSVDC", "0x7E4", "0x7EC", "0x7DF", "")));
 
@@ -147,7 +159,7 @@ namespace Allinone.Tests.Services
         public void GetBuiltInPresets_SingleValidEntry_KeptWithoutFallback()
         {
             // 仅一组自定义预设：正常使用该预设（组数不限于 2）
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => Section(
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => JsonPresets(
                 ("AVATR", "0x733", "0x77A", "0x7DF", "")));
 
             var presets = provider.GetBuiltInPresets();
@@ -157,63 +169,38 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void GetBuiltInPresets_RealAppConfigFile_AllEntriesParsedValid()
+        public void GetBuiltInPresets_DefaultLoader_ReadsEmbeddedResource()
         {
-            // 端到端契约：App.config 源文件中的 udsCanIdPresets 节必须能按
-            // UdsCanIdPresetsSection 声明的 XML 结构（configSections 注册 + <presets><add>）
-            // 正确反序列化——防止节名/属性名拼写错误导致运行时静默返回空集合
-            var appConfigPath = FindRepositoryFile("Allinone", "App.config");
-
-            var map = new ExeConfigurationFileMap { ExeConfigFilename = appConfigPath };
-            var config = ConfigurationManager.OpenMappedExeConfiguration(map, ConfigurationUserLevel.None);
-            var section = config.GetSection(AppConfigUdsCanIdConfigProvider.SectionName) as UdsCanIdPresetsSection;
-            section.Should().NotBeNull(
-                "App.config 声明的配置节应能反序列化为 UdsCanIdPresetsSection（检查节名与类型声明）");
-
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => section);
-
-            var presets = provider.GetBuiltInPresets();
-
-            presets.Should().NotBeEmpty("App.config 至少内置一组预设");
-            presets.Count.Should().Be(section!.Presets.Count,
-                "App.config 内置预设应全部合法（无条目被跳过，未触发兜底默认）");
-            for (var i = 0; i < presets.Count; i++)
-            {
-                var element = section.Presets[i];
-                presets[i].Name.Should().Be(element.Name.Trim(),
-                    $"第 {i} 组预设的 name 应原样保留");
-                presets[i].RequestCanId.Should().Be(element.RequestCanId.Trim(),
-                    $"第 {i} 组预设的 requestCanId 应原样保留");
-                presets[i].ResponseCanId.Should().Be(element.ResponseCanId.Trim(),
-                    $"第 {i} 组预设的 responseCanId 应原样保留");
-                presets[i].FunctionCanId.Should().Be(element.FunctionCanId.Trim(),
-                    $"第 {i} 组预设的 functionCanId 应原样保留");
-                presets[i].EmbeddedConfigResource.Should().Be(element.EmbeddedConfig?.Trim() ?? string.Empty,
-                    $"第 {i} 组预设的 embeddedConfig 应原样保留");
-                presets[i].LinkedOemType.Should().NotBeNull(
-                    $"第 {i} 组预设的 name='{element.Name}' 必须是 OemType 同名字符串，否则安全算法联动静默失效");
-            }
-
-            // 出厂默认可用性契约：至少一组预设关联嵌入式配置（否则启动默认加载静默失效）
-            presets.Should().Contain(p => !string.IsNullOrEmpty(p.EmbeddedConfigResource),
-                "App.config 至少一组预设必须声明 embeddedConfig，否则无出厂默认配置可加载");
-        }
-
-        [Fact]
-        public void GetBuiltInPresets_NoProcessConfigSection_ReturnsEmpty()
-        {
-            // 生产代码路径验证：不经 sectionLoader 注入，直接走
-            // ConfigurationManager.GetSection。测试宿主（testhost）的入口程序集
-            // 不是 Allinone.Tests，宿主进程无匹配 .dll.config → GetSection
-            // 返回 null → 验证「配置文件缺失/无配置节」时返回空集合的分支
-            // （生产中对应单文件部署遗漏 .dll.config 的场景）。
-            // 配置节存在且可解析的场景由 RealAppConfigFile 契约测试覆盖；
-            // 生产 exe 的 EntryAssembly 与 Allinone.dll.config 同名同目录，机制可靠。
+            // 生产代码路径验证：不经 jsonLoader 注入，直接走
+            // EmbeddedResourceHelper.ReadResourceAsString 读取 Allinone.dll 内嵌的
+            // Files.Uds_BuiltinCanIdPresets.json（证明单文件发布后数据已随 exe 打包，
+            // 不再依赖发布目录下的 Allinone.dll.config）。
             var provider = new AppConfigUdsCanIdConfigProvider();
 
             var presets = provider.GetBuiltInPresets();
 
-            presets.Should().BeEmpty("宿主无配置节时应返回空集合（不回落硬编码默认预设）");
+            presets.Should().NotBeEmpty("内嵌资源应随程序集发布，默认加载器必须能读到内置预设");
+            presets.Count.Should().Be(2, "内嵌资源内置 B70KSVIU / B70KSVDC 两组预设");
+        }
+
+        [Fact]
+        public void GetBuiltInPresets_RealEmbeddedResourceFile_AllEntriesParsedValid()
+        {
+            // 端到端契约：源码树中的 Files/Uds_BuiltinCanIdPresets.json 必须能被
+            // System.Text.Json 正确反序列化——防止字段名拼写错误导致运行时静默返回空集合
+            var jsonPath = FindRepositoryFile("Allinone", "Files", "Uds_BuiltinCanIdPresets.json");
+            var json = File.ReadAllText(jsonPath, Encoding.UTF8);
+
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => json);
+
+            var presets = provider.GetBuiltInPresets();
+
+            presets.Should().NotBeEmpty("内嵌资源至少内置一组预设");
+            presets.Should().HaveCount(2, "内嵌资源内置预设应全部合法（无条目被跳过）");
+            presets.Should().OnlyContain(p => p.LinkedOemType != null,
+                "预设 name 必须是 OemType 同名字符串，否则安全算法联动静默失效");
+            presets.Should().Contain(p => !string.IsNullOrEmpty(p.EmbeddedConfigResource),
+                "至少一组预设必须声明 EmbeddedConfig，否则无出厂默认配置可加载");
         }
 
         #endregion
@@ -280,9 +267,9 @@ namespace Allinone.Tests.Services
         [Fact]
         public void IsMatch_EmptyPresets_ReturnsFalse()
         {
-            // app.config 未配置预设（空集合）场景：无内置基准可匹配 → 门禁拒绝一切
-            // 外部配置加载（运维需修正 app.config 后重启恢复）
-            var provider = new AppConfigUdsCanIdConfigProvider(sectionLoader: () => null);
+            // 内嵌资源未配置预设（空集合）场景：无内置基准可匹配 → 门禁拒绝一切
+            // 外部配置加载（运维需修正嵌入资源后重新发布恢复）
+            var provider = new AppConfigUdsCanIdConfigProvider(jsonLoader: () => null);
 
             provider.IsMatch(Connection("0x7E4", "0x7EC", "0x7DF")).Should().BeFalse(
                 "无内置预设时任何 CanId 组合都不应匹配（门禁拒绝外部配置加载）");
@@ -291,7 +278,7 @@ namespace Allinone.Tests.Services
 
         #endregion
 
-        /// <summary>从测试程序集目录向上查找仓库内相对路径文件（定位源码树中的 App.config）</summary>
+        /// <summary>从测试程序集目录向上查找仓库内相对路径文件（定位源码树中的资源）</summary>
         private static string FindRepositoryFile(params string[] relativeSegments)
         {
             var relativePath = Path.Combine(relativeSegments);

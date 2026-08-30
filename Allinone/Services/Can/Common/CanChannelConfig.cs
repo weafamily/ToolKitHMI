@@ -95,8 +95,8 @@ namespace Allinone.Services.Can.Common
                 TosunHardwareIndex, TosunHardwareChannel);
 
         public override string ToString() =>
-            $"Ch{ChannelNumber} | {Baudrate / 1000}kbps" +
-            (IsCanFdEnabled ? $" / FD:{FdBaudrate / 1000}kbps BRS={EnableBitRateSwitch}" : "") +
+            $"Ch{ChannelNumber} | {Baudrate} bps" +
+            (IsCanFdEnabled ? $" / FD:{FdBaudrate} bps BRS={EnableBitRateSwitch}" : "") +
             (TosunHardwareIndex != 0 || TosunHardwareChannel != 0
                 ? $" [HW={TosunHardwareIndex},CH={TosunHardwareChannel}]"
                 : "");

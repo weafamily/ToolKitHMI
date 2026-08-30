@@ -20,7 +20,7 @@ namespace Allinone.Services.Uds
         Task<bool> LoadConfigAsync(string filePath);
 
         /// <summary>
-        /// 从嵌入式 JSON 资源加载配置（app.config udsCanIdPresets 的 embeddedConfig 关联）。
+        /// 从嵌入式 JSON 资源加载配置（内嵌资源 udsCanIdPresets 的 embeddedConfig 关联）。
         /// 用作出厂默认配置（启动时自动加载）或切换寻址预设时的联动加载；
         /// 同样受 CanId 门禁约束。
         /// </summary>

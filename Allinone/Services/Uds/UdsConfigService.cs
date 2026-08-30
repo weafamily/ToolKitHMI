@@ -63,7 +63,7 @@ namespace Allinone.Services.Uds
         /// 构造配置服务。
         /// </summary>
         /// <param name="log">日志服务（可为 null）</param>
-        /// <param name="canIdConfigProvider">内置 CanId 预设提供者（app.config）；
+        /// <param name="canIdConfigProvider">内置 CanId 预设提供者（内嵌资源）；
         /// 非 null 时启用加载门禁——外部/嵌入式配置的诊断 CanId 三元组与内置预设均不匹配则拒绝加载；
         /// null 时跳过门禁（生产经 DI 注入，测试可不注入）</param>
         /// <param name="embeddedResourceReader">嵌入式资源读取委托（默认
@@ -106,7 +106,7 @@ namespace Allinone.Services.Uds
         }
 
         /// <summary>
-        /// 从嵌入式 JSON 资源加载配置（app.config udsCanIdPresets 的 embeddedConfig 关联）。
+        /// 从嵌入式 JSON 资源加载配置（内嵌资源 udsCanIdPresets 的 embeddedConfig 关联）。
         /// 应用作出厂默认配置（启动时自动加载）或切换寻址预设时的联动加载。
         /// 同样受 CanId 门禁约束（嵌入式配置 CanId 必须匹配内置预设）。
         /// </summary>
@@ -165,7 +165,7 @@ namespace Allinone.Services.Uds
             config.ParameterPreset ??= new UdsParameterPresetConfig();
             config.CmdPresets ??= new List<string>();
 
-            // 加载门禁：配置的诊断 CanId 三元组必须匹配内置预设（app.config
+            // 加载门禁：配置的诊断 CanId 三元组必须匹配内置预设（内嵌资源
             // udsCanIdPresets）之一，均不匹配则拒绝加载——防止错误 ECU 的配置把
             // 诊断报文发往错误 CAN ID。拒绝时 CurrentConfig 保持不变
             // （"不加载外部配置数据"）；provider 未注入（null）时跳过门禁。
@@ -173,7 +173,7 @@ namespace Allinone.Services.Uds
             {
                 _log?.Warn($"[UDS Config] 配置诊断 CanId (TX={config.Connection.RequestCanId} " +
                            $"RX={config.Connection.ResponseCanId} FN={config.Connection.FunctionCanId}) " +
-                           $"与 app.config 内置预设均不匹配，拒绝加载 — 来源={sourceDescription}");
+                           $"与内置预设均不匹配，拒绝加载 — 来源={sourceDescription}");
                 return false;
             }
 
@@ -239,7 +239,7 @@ namespace Allinone.Services.Uds
         }
 
         /// <summary>构建完整默认模板配置（不影响当前工作配置）。
-        /// 模板不包含服务目录——目录固定来自 app.config udsStandardServices 配置节，
+        /// 模板不包含服务目录——目录固定来自 内嵌资源 udsStandardServices 配置节，
         /// JSON 不承载服务配置（单一数据源）。</summary>
         private UdsServiceRootConfig BuildTemplateConfig()
         {

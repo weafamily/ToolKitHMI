@@ -619,11 +619,9 @@ public class UdsToolViewAcceptanceTests
         var entry = new UdsLogEntry
         {
             Direction = "0x7E4→0x7EC",
-            Service = "0x22",
             RequestData = "03 22 F1 90 AA AA AA AA",
             ResponsePayload = "62 F1 90 48 65 6C 6C 6F",
             Status = UdsResponseStatus.Positive,
-            IsPositive = true,
             FrameLogs = new List<IsoTpFrameLog>
             {
                 new IsoTpFrameLog
@@ -639,8 +637,8 @@ public class UdsToolViewAcceptanceTests
 
         await DispatcherHelper.InvokeAsync(() => vm.SelectedLogEntry = entry);
 
-        vm.LogDetailItems.Should().Contain(i => i.Label == "服务");
-        vm.LogDetailItems.Should().Contain(i => i.Label == "状态");
+        vm.LogDetailItems.Should().NotContain(i => i.Label == "服务");
+        vm.LogDetailItems.Should().NotContain(i => i.Label == "状态");
         vm.LogDetailItems.Should().Contain(i => i.Label == "ISO-TP Frames");
         vm.LogDetailItems.Should().Contain(i => i.Label == "ASCII");
 

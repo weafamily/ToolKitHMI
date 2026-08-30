@@ -125,8 +125,8 @@ private CanChannelConfig BuildChannelConfig()
 {
     // 从 UI 字符串解析
     int channel = int.TryParse(SelectedCanChannel?.Replace("Channel ", ""), out var ch) ? ch : 0;
-    int baud = ParseBaudrate(SelectedCanBaudrate);   // "500K" → 500000
-    int fdbaud = ParseBaudrate(SelectedCanfdBaudrate); // "2M" → 2000000
+    int baud = ParseBaudrate(SelectedCanBaudrate);   // "500K" → 500000 (bps)
+    int fdbaud = ParseBaudrate(SelectedCanfdBaudrate); // "2M" → 2000000 (bps)
 
     // 使用原型创建：从默认模板克隆并修改
     var defaultConfig = new CanChannelConfig(

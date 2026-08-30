@@ -1159,8 +1159,11 @@ namespace Allinone.Services.Uds.Core
                 return;
 
             // P1-13：先停止 TesterPresent 循环（取消 + 等待退出，3s 超时兜底）——
-            // 循环不得在传输层关闭后继续发送（否则反复 Error 日志）
-            StopTesterPresentAsync().GetAwaiter().GetResult();
+            // 循环不得在传输层关闭后继续发送（否则反复 Error 日志）。
+            // Dispose 可能在 UI 线程触发，故经 Task.Run 封入线程池 + 超时有界等待，
+            // 避免 .GetAwaiter().GetResult() 在 UI 线程造成死锁（AGENTS.md §3.4/§4.1）。
+            try { Task.Run(async () => await StopTesterPresentAsync()).Wait(TimeSpan.FromSeconds(3)); }
+            catch { }
 
             // 释放传输层
             _transport.Dispose();

@@ -1,0 +1,16 @@
+{
+  "Services": [
+    { "Sid": "0x10", "DisplayName": "诊断会话控制" },
+    { "Sid": "0x27", "DisplayName": "安全访问" },
+    { "Sid": "0x22", "DisplayName": "按标识符读取" },
+    { "Sid": "0x2E", "DisplayName": "按标识符写入" },
+    { "Sid": "0x2F", "DisplayName": "输入输出控制" },
+    { "Sid": "0x31", "DisplayName": "路由控制" },
+    { "Sid": "0x11", "DisplayName": "ECU 复位" },
+    { "Sid": "0x14", "DisplayName": "清除诊断信息" },
+    { "Sid": "0x19", "DisplayName": "读取 DTC 信息" },
+    { "Sid": "0x28", "DisplayName": "通信控制" },
+    { "Sid": "0x85", "DisplayName": "DTC 设置控制" },
+    { "Sid": "0x23", "DisplayName": "按地址读内存" }
+  ]
+}

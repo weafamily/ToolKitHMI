@@ -3,8 +3,9 @@
     Allinone Green Release Script
 .DESCRIPTION
     Publish as .NET Single File (SelfContained + PublishSingleFile), generating standalone EXE with .NET runtime embedded.
-    NLog.config, Files/*.json and 3 hardware driver DLLs (TOSUN/Kvaser) are compiled as embedded resources,
-    no external files needed - truly standalone single EXE.
+    NLog.config, Files/*.json (incl. UDS built-in CanId presets & standard services) and 3 hardware driver DLLs
+    (TOSUN/Kvaser) are compiled as embedded resources, no external files needed - truly standalone single EXE.
+    Note: App.config was removed (its custom sections migrated to embedded JSON); no *.dll.config is emitted.
 .PARAMETER Version
     Version number (default 1.0.0), injected into csproj Version/FileVersion/AssemblyVersion
 .PARAMETER Configuration
@@ -115,6 +116,15 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "`nPublish succeeded! All resources embedded in EXE." -ForegroundColor Green
 Write-Host "  NLog.config, Files/*.json, 3 hardware DLLs are embedded" -ForegroundColor Gray
+
+# Verify no loose application config was emitted (App.config removed; config is now embedded JSON)
+$looseConfigs = Get-ChildItem $OutputDir -Filter "*.dll.config" -File
+if ($looseConfigs.Count -gt 0) {
+    Write-Host "  [WARN] Loose config file(s) found (should be none after App.config removal):" -ForegroundColor Yellow
+    $looseConfigs | ForEach-Object { Write-Host "         $($_.Name)" -ForegroundColor Yellow }
+} else {
+    Write-Host "  [OK] No loose *.dll.config emitted (all config embedded)" -ForegroundColor Green
+}
 
 Write-Host "`nVerifying publish result..." -ForegroundColor Cyan
 

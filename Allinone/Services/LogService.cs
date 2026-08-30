@@ -30,10 +30,16 @@ namespace Allinone.Services
 
 #if DEBUG
             // 开发环境：启用 NLog 文件日志 + fallback 兜底
+            // 每次启动生成独立会话日志文件（文件名含启动时间 + 进程号），便于按"每一次打开应用"
+            // 单独保留日志、互不覆盖（需求：每打开一次应用单独一份 log，文件名含时间信息）。
+            // 必须在加载 NLog.config 之前写入 GlobalDiagnosticContext，文件目标 fileName 引用该值。
+            string sessionId = $"{DateTime.Now:yyyyMMdd_HHmmssfff}_p{Environment.ProcessId}";
+            NLog.GlobalDiagnosticsContext.Set("sessionId", sessionId);
+
             _fallbackLogPath = Path.Combine(
                 AppDomain.CurrentDomain.BaseDirectory,
                 "Logs",
-                $"fallback_{DateTime.Now:yyyyMMdd}.log");
+                $"fallback_{sessionId}.log");
 
             try
             {

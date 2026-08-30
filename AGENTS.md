@@ -71,12 +71,12 @@ dotnet publish Allinone/Allinone.csproj -c Release
 | 接口 | I 前缀 + PascalCase | `ICanService`, `IUdsProtocolStack` |
 | 私有字段 | _camelCase | `_currentService`, `_executionLock` |
 | 常量 | PascalCase | `MaxPendingRetries`, `MaxQueueSize` |
-| 静态只读 | PascalCase | `s_ticksToUs` |
+| 静态只读 | PascalCase | `s_TicksToUs` |
 | 方法 | PascalCase，动词开头 | `ConnectChannelAsync`, `ChangeSessionAsync` |
 | 属性 | PascalCase | `IsAvailable`, `SessionInfo` |
 | 事件 | PascalCase | `DiagnosticEvent`, `SessionChanged` |
 | 枚举类型 | PascalCase | `CanHardwareType`, `SessionType` |
-| 枚举值 | PascalCase | `KvaserCanService`, `TOSUN` |
+| 枚举值 | PascalCase | `ExtendedSession`, `TOSUN`（品牌缩写如 `KvaserCanService` 可保留全大写） |
 | 布尔属性 | is/has/can 前缀 | `IsConnected`, `HasError` |
 | 异步方法 | Async 后缀 | `SendAsync`, `OpenAsync` |
 | 扩展方法 | PascalCase | `CreateMessageObserver`, `Attach` |
@@ -216,7 +216,8 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
   ```
 - `OperationCanceledException` 必须向上传播，不能吞没
 - 异步方法命名以 `Async` 结尾，调用方使用 `await`
-- 🔴 Dispose/同步方法中**禁止** `.GetAwaiter().GetResult()` / `.Result` / `.Wait()` 阻塞异步（UI 线程潜在死锁）；采用 fire-and-forget + 带超时等待或异步释放模式
+- 🔴 Dispose/同步方法中**禁止无界（unbounded）阻塞**：`.GetAwaiter().GetResult()` / `.Result` / 无超时的 `.Wait()` 在 UI 线程会导致死锁，一律禁止
+- 🟢 允许**有界（bounded）等待**：需等待异步退出时用 `Task.Run(() => AsyncStop()).Wait(TimeSpan.FromSeconds(3))` 或 `Task.WhenAny(task, Task.Delay(timeout))` 带超时等待；或改用 `await DisposeAsync()` 真正的异步释放模式（见 §4.1）
 
 ### 3.5 具体场景防护清单 🔴
 
@@ -273,7 +274,8 @@ public sealed class MyService : IDisposable
 - 🔴 Dispose 方法必须幂等（多次调用安全）
 - 🔴 Dispose 中的异常不能向外传播
 - 🔴 持有 `SemaphoreSlim`/`AsyncExecutionGate` 的类，`Destroy`/`Dispose` 必须先取消并等待在途持有者释放，再 Dispose 信号量
-- 🔴 `Release()` 处需容忍 `ObjectDisposedException` / `SemaphoreFullException`，避免 finally 抛异常
+- 🔴 `Release()`（指信号量的 `SemaphoreSlim.Release()`）处需容忍 `ObjectDisposedException` / `SemaphoreFullException`，避免 finally 抛异常
+- 🔴 同步 `Dispose()` 中**禁止无界阻塞异步**（与 §3.4 一致）：需等待异步退出时改用 `Task.Run(() => AsyncStop()).Wait(TimeSpan.FromSeconds(3))` 有界超时等待，禁止 `.GetAwaiter().GetResult()`
 
 ### 4.2 ViewModel 资源清理规则 🔴
 
@@ -355,6 +357,8 @@ try { _log.Error(ex, "操作失败"); } catch { }
 _log.Error(ex, "操作失败"); // 如果 _log 为 null 会 NullReferenceException
 ```
 
+> **全局异常处理器实现约定（🔴）**：应用级未捕获异常统一在 `App.xaml.cs` 的 `RegisterGlobalExceptionHandlers` 中按 §5.3 分级处理——致命异常（`StackOverflowException`/`OutOfMemoryException`/`AccessViolationException`/`SEHException` 等）不吞没，通过 `Environment.FailFast` 或 `e.Handled = false` 让进程崩溃；普通异常记录日志并弹出友好对话框。所有页面/服务**不得**在各自作用域私自吞掉跨线程未捕获异常，统一交由该处理器兜底（详见 `App.xaml.cs`）。
+
 ---
 
 ## 六、日志规范
@@ -388,6 +392,8 @@ private void LogDebug(string message) => _log.Debug(message);
 ```
 
 - 🔴 新增 ViewModel/Service 时，必须同步在 `.csproj` 的 `DefineConstants` 注册对应 `ENABLE_LOG_XXX` 符号
+- 🟢 `ENABLE_LOG_XXX` 在 `.csproj` 中**无条件常驻**（Release 亦定义）；`[Conditional]` 仅让调用点在未定义符号时不被 JIT 编译，**不会**剥离已定义符号的调用
+- 🟢 Release 静默来源：`LogService` 在 `#if !DEBUG` 分支将 `_useNLog=false`、`_logger=null`，所有写日志方法 no-op（零输出），**并非**「Error 恒输出」。故 Debug 可见的日志在 Release 下可能完全无痕，调试 Release 问题需结合其它证据
 
 ### 6.3 日志内容规范 🟡
 
@@ -743,7 +749,7 @@ private void LogDebug(string message) => _log.Debug(message);
 - 页面间传参经 `NavigationParameters`（键值对），**禁止** VM 之间直接持有引用
 - `IsNavigationTarget` 返回 true 复用实例时，必须确保 `OnNavigatedTo` 能完整刷新状态
 
-### 14.2 EventAggregator 🟡
+### 14.2 EventAggregator 🔴
 
 - 跨 VM/模块的松耦合通信用 `IEventAggregator`（Pub/Sub 事件类放 `Models/Events`）
 - 🔴 订阅与退订必须配对：`OnNavigatedFrom` / `Destroy` 中退订，防止内存泄漏
@@ -877,7 +883,7 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 {
     private readonly ILogService _log;
 
-    // 条件编译日志（6.2/6.4）：Debug/Info/Warn 受符号控制，Error 恒启用
+    // 条件编译日志（6.2/6.4）：Debug/Info/Warn 受符号控制；Release 下 LogService 整体 no-op（6.2），Error 亦无输出，并非「恒启用」
     [Conditional("ENABLE_LOG_XXX")]
     private void LogDebug(string message) => _log.Debug(message);
     [Conditional("ENABLE_LOG_XXX")]

@@ -209,9 +209,8 @@
                             x:Name="Watermark"
                             Margin="12,0"
                             VerticalAlignment="Center"
-                            FontFamily="{TemplateBinding FontFamily}"
                             FontSize="{TemplateBinding FontSize}"
-                            Foreground="{StaticResource MaterialComboBoxInactiveBrush}"
+                            Foreground="#BDBDBD"
                             IsHitTestVisible="False"
                             Text="{TemplateBinding Tag}"
                             Visibility="Collapsed" />

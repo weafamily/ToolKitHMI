@@ -4,7 +4,7 @@ using Allinone.Models.Uds;
 namespace Allinone.Services.Uds
 {
     /// <summary>
-    /// UDS 诊断内置寻址预设（app.config）提供者。
+    /// UDS 诊断内置寻址预设（内嵌 JSON 资源）提供者。
     /// 单一事实来源：既作寻址配置 ComboBox 的初始数据源，
     /// 也作外部 JSON 配置加载门禁的匹配基准。
     /// </summary>
@@ -12,8 +12,9 @@ namespace Allinone.Services.Uds
     {
         /// <summary>
         /// 获取内置诊断 CanId 预设列表。
-        /// 读取 app.config 的 UdsCanIdPresets 键；键缺失/全部非法时返回兜底默认
-        /// （与历史硬编码一致），保证至少一组可用预设。
+        /// 读取内嵌资源 Files.Uds_BuiltinCanIdPresets.json；资源缺失/空/全部非法时返回
+        /// <b>空集合</b>（真实加载，无硬编码兜底）：寻址下拉无可选项、
+        /// 安全算法不联动、门禁拒绝外部配置加载。
         /// </summary>
         IReadOnlyList<CanIdSet> GetBuiltInPresets();
 
