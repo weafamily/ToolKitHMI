@@ -365,3 +365,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# WorkBuddy agent 记忆目录（本地工作辅助产物，不入库——其中文件为 AI 会话笔记）
+.workbuddy/
