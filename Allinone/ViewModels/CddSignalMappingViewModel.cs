@@ -1,15 +1,12 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading;
-using System.Windows.Data;
 using Microsoft.Win32;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
-using Allinone.Globals;
 using Allinone.Services;
 using Allinone.Services.Excel;
 using Allinone.Services.Excel.Common;
@@ -102,11 +99,6 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => IsExportMappingEnabled);
 
-            MappingRecordsView = CollectionViewSource.GetDefaultView(MappingRecords);
-            MappingRecordsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(SourceMappingRecord.CddModule)));
-            MappingRecordsView.SortDescriptions.Add(new SortDescription(nameof(SourceMappingRecord.SignalType), ListSortDirection.Ascending));
-
-            MappingRecords.CollectionChanged += OnMappingRecordsCollectionChanged;
         }
 
         // ───────────────────────────────────────────────────────────── 属性
@@ -127,6 +119,7 @@ namespace Allinone.ViewModels
                     RaisePropertyChanged(nameof(IsScanEnabled));
                     RaisePropertyChanged(nameof(IsExportMappingEnabled));
                     RaisePropertyChanged(nameof(SignalListHintText));
+                    RaisePropertyChanged(nameof(MappingCountText));
                 }
             }
         }
@@ -188,15 +181,10 @@ namespace Allinone.ViewModels
             ? "尚未扫描"
             : $"已映射 {_mappingResult.MappedCount} | 未映射 {_mappingResult.UnmappedCount} | 合计 {_mappingResult.Records.Count}";
 
-        // 批量填充：单次 CollectionChanged 通知，避免 O(n²) 重算
-        public BatchObservableCollection<SourceMappingRecord> MappingRecords { get; } = new();
-
-        public ICollectionView MappingRecordsView { get; }
-
         public bool IsParseEnabled => !IsBusy && !string.IsNullOrWhiteSpace(SignalListPath);
         public bool IsExportSplitEnabled => !IsBusy && _splitResult != null && _splitResult.Signals.Count > 0;
         public bool IsScanEnabled => !IsBusy && _splitResult != null && SourcePaths.Count > 0;
-        public bool IsExportMappingEnabled => !IsBusy && _mappingResult != null && MappingRecords.Count > 0;
+        public bool IsExportMappingEnabled => !IsBusy && _mappingResult != null && _mappingResult.Records.Count > 0;
 
         // ───────────────────────────────────────────────────────────── 命令
 
@@ -210,12 +198,6 @@ namespace Allinone.ViewModels
         public DelegateCommand ClearSourcesCommand { get; }
         public DelegateCommand ScanMappingCommand { get; }
         public DelegateCommand ExportMappingCommand { get; }
-
-        private void OnMappingRecordsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
-        {
-            RaisePropertyChanged(nameof(IsExportMappingEnabled));
-            RaisePropertyChanged(nameof(MappingCountText));
-        }
 
         // ───────────────────────────────────────────────────────────── 命令实现
 
@@ -318,6 +300,7 @@ namespace Allinone.ViewModels
                 RaisePropertyChanged(nameof(SourceHintText));
                 RaisePropertyChanged(nameof(IsScanEnabled));
                 RaisePropertyChanged(nameof(IsExportMappingEnabled));
+                RaisePropertyChanged(nameof(MappingCountText));
                 MappingStatusText = $"已加入 {SourcePaths.Count} 项源文件 / 文件夹，可执行映射扫描";
             }
         }
@@ -328,10 +311,10 @@ namespace Allinone.ViewModels
 
             SourcePaths.Clear();
             _mappingResult = null;
-            MappingRecords.Clear();
             RaisePropertyChanged(nameof(SourceHintText));
             RaisePropertyChanged(nameof(IsScanEnabled));
             RaisePropertyChanged(nameof(IsExportMappingEnabled));
+            RaisePropertyChanged(nameof(MappingCountText));
             MappingStatusText = "已清空源文件列表";
         }
 
@@ -394,15 +377,15 @@ namespace Allinone.ViewModels
                     return;
                 }
 
+                // 解析结果仅保留在 _splitResult 供导出 / 映射扫描使用，不再填充界面集合
                 _splitResult = result;
                 _mappingResult = null;
 
-                // 解析结果仅保留在 _splitResult 供导出 / 映射扫描使用，不再填充界面集合
-                MappingRecords.Clear();
-
                 RaisePropertyChanged(nameof(IsExportSplitEnabled));
                 RaisePropertyChanged(nameof(IsScanEnabled));
+                RaisePropertyChanged(nameof(IsExportMappingEnabled));
                 RaisePropertyChanged(nameof(RecordCountText));
+                RaisePropertyChanged(nameof(MappingCountText));
 
                 StatusText = $"解析完成：{result.ModuleNames.Count} 个 CDD 模块，输入 {result.InputCount} / 输出 {result.OutputCount}，未分类 {result.UnclassifiedCount}，共 {result.Signals.Count} 条";
                 LogInfo($"CDD 拆分解析完成: {result.Signals.Count} 条，模块 {result.ModuleNames.Count} 个（输入 {result.InputCount}，输出 {result.OutputCount}，未分类 {result.UnclassifiedCount}）");
@@ -580,9 +563,8 @@ namespace Allinone.ViewModels
                 if (!ReferenceEquals(_scanCts, cts) || cts.IsCancellationRequested)
                     return;
 
+                // 映射结果仅保留在 _mappingResult 供导出使用，不再填充界面集合
                 _mappingResult = result;
-                MappingRecords.Clear();
-                MappingRecords.AddRange(result.Records);
 
                 RaisePropertyChanged(nameof(IsExportMappingEnabled));
                 RaisePropertyChanged(nameof(MappingCountText));
@@ -596,13 +578,16 @@ namespace Allinone.ViewModels
                 LogInfo("映射扫描已取消");
                 MappingStatusText = "映射扫描已取消";
                 _mappingResult = null;
+                RaisePropertyChanged(nameof(IsExportMappingEnabled));
+                RaisePropertyChanged(nameof(MappingCountText));
             }
             catch (Exception ex)
             {
                 if (!ReferenceEquals(_scanCts, cts)) return;
                 LogError(ex, "映射扫描失败");
-                MappingRecords.Clear();
                 _mappingResult = null;
+                RaisePropertyChanged(nameof(IsExportMappingEnabled));
+                RaisePropertyChanged(nameof(MappingCountText));
                 MappingStatusText = $"映射扫描失败: {ex.Message}";
             }
             finally
@@ -943,7 +928,6 @@ namespace Allinone.ViewModels
             _parseCts = null;
             _scanCts = null;
             _exportCts = null;
-            MappingRecords.CollectionChanged -= OnMappingRecordsCollectionChanged;
             LogWarn($"[{nameof(CddSignalMappingViewModel)}] Destroy");
         }
     }

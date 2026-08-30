@@ -89,19 +89,6 @@
             <Setter Property="Foreground" Value="#616161" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-
-        <!-- 分组头模板：按 CDD 模块分组 -->
-        <DataTemplate x:Key="CddGroupHeaderTemplate">
-            <Border Background="#EEF1F6" Padding="12,6" BorderThickness="0,0,0,1" BorderBrush="#DDE2EC">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="CDD模块: " FontSize="12" FontWeight="Bold" Foreground="#5A6478" />
-                    <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="Bold" Foreground="#1976D2" />
-                    <TextBlock Text=" (" FontSize="12" Foreground="#9AA3B5" Margin="5,0,0,0" />
-                    <TextBlock Text="{Binding ItemCount}" FontSize="12" FontWeight="Bold" Foreground="#1976D2" />
-                    <TextBlock Text=" 条)" FontSize="12" Foreground="#9AA3B5" />
-                </StackPanel>
-            </Border>
-        </DataTemplate>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -110,7 +97,6 @@
                 <RowDefinition Height="Auto" />   <!-- 页面标题 -->
                 <RowDefinition Height="Auto" />   <!-- 功能块 1：SignalList 解析 -->
                 <RowDefinition Height="Auto" />   <!-- 功能块 2：源文件映射 -->
-                <RowDefinition Height="Auto" />   <!-- 功能块 3：映射结果 -->
             </Grid.RowDefinitions>
 
             <!-- ━━━━━━━━━━ Row 0：页面标题 ━━━━━━━━━━ -->
@@ -123,7 +109,7 @@
             <!-- ━━━━━━━━━━ Row 1：功能块 1 — SignalList 解析 ━━━━━━━━━━ -->
             <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
                 <StackPanel>
-                    <TextBlock Text="① 加载并解析 SignalList" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="加载Model SignalList解析归类" Style="{StaticResource SectionTitle}" />
 
                     <Border Height="100"
                             CornerRadius="8"
@@ -205,9 +191,9 @@
             </Border>
 
             <!-- ━━━━━━━━━━ Row 2：功能块 2 — 源文件映射 ━━━━━━━━━━ -->
-            <Border Grid.Row="2" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+            <Border Grid.Row="2" Style="{StaticResource CardBorder}">
                 <StackPanel>
-                    <TextBlock Text="③ 源文件映射扫描" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="接口映射扫描查询" Style="{StaticResource SectionTitle}" />
 
                     <Border Height="100"
                             CornerRadius="8"
@@ -302,43 +288,6 @@
                     <TextBlock Text="{Binding MappingCountText}"
                                Style="{StaticResource StatText}"
                                Margin="0,8,0,0" />
-                </StackPanel>
-            </Border>
-
-            <!-- ━━━━━━━━━━ Row 3：功能块 3 — 映射结果 ━━━━━━━━━━ -->
-            <Border Grid.Row="3" Style="{StaticResource CardBorder}">
-                <StackPanel>
-                    <TextBlock Text="④ 映射结果（按 CDD 模块分组）" Style="{StaticResource SectionTitle}" />
-                    <DataGrid ItemsSource="{Binding MappingRecordsView}"
-                              Height="280"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              CanUserAddRows="False"
-                              HeadersVisibility="Column"
-                              GridLinesVisibility="Horizontal"
-                              HorizontalGridLinesBrush="{StaticResource MaterialGridLineBrush}"
-                              RowStyle="{StaticResource MaterialDataGridRowStyle}"
-                              CellStyle="{StaticResource MaterialDataGridCellStyle}"
-                              ColumnHeaderStyle="{StaticResource MaterialDataGridColumnHeaderStyle}"
-                              Style="{StaticResource MaterialDataGridStyle}"
-                              SelectionMode="Single">
-                        <DataGrid.GroupStyle>
-                            <GroupStyle>
-                                <GroupStyle.HeaderTemplate>
-                                    <StaticResource ResourceKey="CddGroupHeaderTemplate" />
-                                </GroupStyle.HeaderTemplate>
-                            </GroupStyle>
-                        </DataGrid.GroupStyle>
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="信号类型" Binding="{Binding SignalType}" Width="80" />
-                            <DataGridTextColumn Header="CDD模块" Binding="{Binding CddModule}" Width="120" />
-                            <DataGridTextColumn Header="信号名" Binding="{Binding SignalName}" Width="*" />
-                            <DataGridTextColumn Header="数据类型" Binding="{Binding DataType}" Width="140" />
-                            <DataGridCheckBoxColumn Header="已映射" Binding="{Binding IsMapped, Mode=OneWay}" Width="70" />
-                            <DataGridTextColumn Header="命中文件" Binding="{Binding FirstMatchedFile}" Width="220" />
-                            <DataGridTextColumn Header="文件数" Binding="{Binding MatchCount}" Width="70" />
-                        </DataGrid.Columns>
-                    </DataGrid>
                 </StackPanel>
             </Border>
         </Grid>
