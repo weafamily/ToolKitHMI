@@ -56,6 +56,9 @@ namespace Allinone.ViewModels
         /// <summary>映射扫描的取消令牌源。</summary>
         private CancellationTokenSource? _scanCts;
 
+        /// <summary>导出（拆分表 / 映射结果）的取消令牌源。</summary>
+        private CancellationTokenSource? _exportCts;
+
         /// <summary>未归类到任何 CDD 模块的信号所在 Sheet 名称。</summary>
         private const string UnclassifiedSheetName = "未分类";
 
@@ -88,8 +91,8 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => IsExportSplitEnabled);
 
-            SelectSourcesCommand = new DelegateCommand(OnSelectSources);
-            DropSourcesCommand = new DelegateCommand<string[]>(OnDropSources);
+            SelectSourcesCommand = new DelegateCommand(OnSelectSourcesAsync);
+            DropSourcesCommand = new DelegateCommand<string[]>(OnDropSourcesAsync);
             ClearSourcesCommand = new DelegateCommand(OnClearSources)
                 .ObservesProperty(() => IsBusy);
             ScanMappingCommand = new DelegateCommand(OnScanMappingAsync)
@@ -99,16 +102,10 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => IsExportMappingEnabled);
 
-            ParsedSignalsView = CollectionViewSource.GetDefaultView(ParsedSignals);
-            ParsedSignalsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(CddSignalRecord.CddModule)));
-            // Input 枚举值 0、Output 为 1，升序即「输入在前、输出在后」
-            ParsedSignalsView.SortDescriptions.Add(new SortDescription(nameof(CddSignalRecord.SignalType), ListSortDirection.Ascending));
-
             MappingRecordsView = CollectionViewSource.GetDefaultView(MappingRecords);
             MappingRecordsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(SourceMappingRecord.CddModule)));
             MappingRecordsView.SortDescriptions.Add(new SortDescription(nameof(SourceMappingRecord.SignalType), ListSortDirection.Ascending));
 
-            ParsedSignals.CollectionChanged += OnParsedSignalsCollectionChanged;
             MappingRecords.CollectionChanged += OnMappingRecordsCollectionChanged;
         }
 
@@ -192,16 +189,12 @@ namespace Allinone.ViewModels
             : $"已映射 {_mappingResult.MappedCount} | 未映射 {_mappingResult.UnmappedCount} | 合计 {_mappingResult.Records.Count}";
 
         // 批量填充：单次 CollectionChanged 通知，避免 O(n²) 重算
-        public BatchObservableCollection<CddSignalRecord> ParsedSignals { get; } = new();
-
-        public ICollectionView ParsedSignalsView { get; }
-
         public BatchObservableCollection<SourceMappingRecord> MappingRecords { get; } = new();
 
         public ICollectionView MappingRecordsView { get; }
 
         public bool IsParseEnabled => !IsBusy && !string.IsNullOrWhiteSpace(SignalListPath);
-        public bool IsExportSplitEnabled => !IsBusy && _splitResult != null && ParsedSignals.Count > 0;
+        public bool IsExportSplitEnabled => !IsBusy && _splitResult != null && _splitResult.Signals.Count > 0;
         public bool IsScanEnabled => !IsBusy && _splitResult != null && SourcePaths.Count > 0;
         public bool IsExportMappingEnabled => !IsBusy && _mappingResult != null && MappingRecords.Count > 0;
 
@@ -217,12 +210,6 @@ namespace Allinone.ViewModels
         public DelegateCommand ClearSourcesCommand { get; }
         public DelegateCommand ScanMappingCommand { get; }
         public DelegateCommand ExportMappingCommand { get; }
-
-        private void OnParsedSignalsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
-        {
-            RaisePropertyChanged(nameof(IsExportSplitEnabled));
-            RaisePropertyChanged(nameof(RecordCountText));
-        }
 
         private void OnMappingRecordsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
         {
@@ -257,7 +244,8 @@ namespace Allinone.ViewModels
                 SignalListPath = excelFile;
         }
 
-        private void OnSelectSources()
+        // async void 包装器：作为 DelegateCommand 的 Action 入口，确保未捕获异常不会导致进程崩溃
+        private async void OnSelectSourcesAsync()
         {
             var dialog = new OpenFileDialog
             {
@@ -266,30 +254,57 @@ namespace Allinone.ViewModels
                 Multiselect = true
             };
 
-            if (dialog.ShowDialog() == true)
-                AppendSources(dialog.FileNames);
+            if (dialog.ShowDialog() != true) return;
+
+            try
+            {
+                await AppendSourcesAsync(dialog.FileNames);
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "OnSelectSourcesAsync 未捕获异常");
+            }
         }
 
         /// <summary>拖拽加入源文件 / 文件夹（支持多次拖拽、自动去重）。</summary>
-        private void OnDropSources(string[]? paths)
+        // async void 包装器：作为 DelegateCommand 的 Action 入口
+        private async void OnDropSourcesAsync(string[]? paths)
         {
-            AppendSources(paths);
+            try
+            {
+                await AppendSourcesAsync(paths);
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "OnDropSourcesAsync 未捕获异常");
+            }
         }
 
-        private void AppendSources(IEnumerable<string>? paths)
+        /// <summary>
+        /// 追加源文件 / 文件夹（支持多次拖拽、自动去重）。
+        /// <para>路径存在性校验会访问文件系统（拖入项可能是网络路径，单次可达数百毫秒），
+        /// 因此放到线程池执行，避免阻塞 UI 线程；校验完成后再回到 UI 线程更新集合。</para>
+        /// </summary>
+        private async Task AppendSourcesAsync(IEnumerable<string>? paths)
         {
             if (paths == null) return;
 
+            var candidates = paths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (candidates.Count == 0) return;
+
+            var existing = await Task.Run(() =>
+                candidates.Where(p => Directory.Exists(p) || File.Exists(p)).ToList());
+
+            foreach (var path in candidates.Except(existing, StringComparer.OrdinalIgnoreCase))
+                LogWarn($"映射源路径不存在，已忽略: {path}");
+
             int added = 0;
-            foreach (var path in paths)
+            foreach (var path in existing)
             {
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                bool exists = Directory.Exists(path) || File.Exists(path);
-                if (!exists)
-                {
-                    LogWarn($"映射源路径不存在，已忽略: {path}");
-                    continue;
-                }
                 if (SourcePaths.Contains(path)) continue;
 
                 SourcePaths.Add(path);
@@ -341,13 +356,6 @@ namespace Allinone.ViewModels
                 StatusText = "请先选择 SignalList Excel 文件";
                 return;
             }
-            if (!File.Exists(SignalListPath))
-            {
-                LogWarn($"解析中止：文件不存在 {SignalListPath}");
-                StatusText = "文件不存在";
-                return;
-            }
-
             // 取消上次未完成的解析（防止用户快速双击触发两个并发解析）
             _parseCts?.Cancel();
             _parseCts?.Dispose();
@@ -362,6 +370,16 @@ namespace Allinone.ViewModels
                 StatusText = "正在解析 SignalList...";
 
                 string snapshotPath = SignalListPath;
+
+                // 文件存在性校验放到线程池：路径可能位于网络驱动器，单次可达数百毫秒，
+                // 直接在 UI 线程调用会阻塞界面
+                if (!await Task.Run(() => File.Exists(snapshotPath), cts.Token))
+                {
+                    LogWarn($"解析中止：文件不存在 {snapshotPath}");
+                    StatusText = "文件不存在";
+                    return;
+                }
+
                 var result = await _splitter.SplitByCddModuleAsync(snapshotPath, cts.Token);
 
                 if (!ReferenceEquals(_parseCts, cts) || cts.IsCancellationRequested)
@@ -379,8 +397,7 @@ namespace Allinone.ViewModels
                 _splitResult = result;
                 _mappingResult = null;
 
-                ParsedSignals.Clear();
-                ParsedSignals.AddRange(result.Signals);
+                // 解析结果仅保留在 _splitResult 供导出 / 映射扫描使用，不再填充界面集合
                 MappingRecords.Clear();
 
                 RaisePropertyChanged(nameof(IsExportSplitEnabled));
@@ -401,7 +418,6 @@ namespace Allinone.ViewModels
             {
                 if (!ReferenceEquals(_parseCts, cts)) return;
                 LogError(ex, "解析 SignalList 失败");
-                ParsedSignals.Clear();
                 _splitResult = null;
                 StatusText = $"解析失败: {ex.Message}";
             }
@@ -453,37 +469,24 @@ namespace Allinone.ViewModels
                 return;
             }
 
+            // 取消上次未完成的导出（防止用户快速双击触发两个并发导出写同一文件）
+            _exportCts?.Cancel();
+            _exportCts?.Dispose();
+
+            // 局部变量 + ReferenceEquals 守卫，避免旧导出的 finally 块误销毁新导出的 CTS
+            var cts = new CancellationTokenSource();
+            _exportCts = cts;
+
             try
             {
                 IsBusy = true;
                 StatusText = "正在导出 CDD 模块拆分表...";
 
-                // === 汇总 Sheet（先建文件） ===
-                var summaryRows = new List<CddModuleSummaryRow>();
-                foreach (var module in split.ModuleNames)
-                {
-                    int inCount = split.Signals.Count(s => s.CddModule == module && s.SignalType == SignalType.Input);
-                    int outCount = split.Signals.Count(s => s.CddModule == module && s.SignalType == SignalType.Output);
-                    summaryRows.Add(new CddModuleSummaryRow
-                    {
-                        CddModule = module,
-                        InputCount = inCount,
-                        OutputCount = outCount,
-                        TotalCount = inCount + outCount
-                    });
-                }
-                if (split.UnclassifiedCount > 0)
-                {
-                    int unIn = split.Signals.Count(s => string.IsNullOrEmpty(s.CddModule) && s.SignalType == SignalType.Input);
-                    int unOut = split.Signals.Count(s => string.IsNullOrEmpty(s.CddModule) && s.SignalType == SignalType.Output);
-                    summaryRows.Add(new CddModuleSummaryRow
-                    {
-                        CddModule = UnclassifiedSheetName,
-                        InputCount = unIn,
-                        OutputCount = unOut,
-                        TotalCount = unIn + unOut
-                    });
-                }
+                // 汇总统计与分模块行构建属 CPU 密集操作：SignalList 常达上万条信号，
+                // 若在 UI 线程按模块逐次遍历全表（原实现 O(模块数 × 信号数)）会造成明显卡顿，故放到线程池
+                var (summaryRows, moduleSheets) = await Task.Run(() => BuildSplitSheets(split), cts.Token);
+
+                if (!ReferenceEquals(_exportCts, cts) || cts.IsCancellationRequested) return;
 
                 var summaryColumns = new List<ExcelColumnMapping<CddModuleSummaryRow>>
                 {
@@ -497,32 +500,37 @@ namespace Allinone.ViewModels
 
                 // === 各 CDD 模块 Sheet：先所有输入信号，再所有输出信号 ===
                 var signalColumns = BuildSignalColumns();
-                foreach (var module in split.ModuleNames)
+                foreach (var sheet in moduleSheets)
                 {
-                    var rows = BuildSignalRows(split.Signals.Where(s => s.CddModule == module));
-                    await _excelService.AppendListToExcelAsync(rows, dialog.FileName, signalColumns, SanitizeSheetName(module));
-                }
-
-                // === 未分类 Sheet（Remark 无 #CDD_XXX# 标记） ===
-                if (split.UnclassifiedCount > 0)
-                {
-                    var rows = BuildSignalRows(split.Signals.Where(s => string.IsNullOrEmpty(s.CddModule)));
-                    await _excelService.AppendListToExcelAsync(rows, dialog.FileName, signalColumns, UnclassifiedSheetName);
+                    if (cts.IsCancellationRequested) return;
+                    await _excelService.AppendListToExcelAsync(sheet.Rows, dialog.FileName, signalColumns, sheet.SheetName);
                 }
 
                 _exportedSplitPath = dialog.FileName;
                 RaisePropertyChanged(nameof(ExportedSplitText));
-                StatusText = $"已导出: {dialog.FileName}（{split.ModuleNames.Count} 个 CDD 模块 Sheet，输入 {split.InputCount} / 输出 {split.OutputCount}）";
-                LogInfo($"CDD 模块拆分表导出成功: {dialog.FileName}（{split.ModuleNames.Count} 个模块 Sheet）");
+                StatusText = $"已导出: {dialog.FileName}（{moduleSheets.Count} 个 Sheet，输入 {split.InputCount} / 输出 {split.OutputCount}）";
+                LogInfo($"CDD 模块拆分表导出成功: {dialog.FileName}（{moduleSheets.Count} 个 Sheet）");
+            }
+            catch (OperationCanceledException)
+            {
+                if (!ReferenceEquals(_exportCts, cts)) return;
+                LogInfo("导出已取消");
+                StatusText = "导出已取消";
             }
             catch (Exception ex)
             {
+                if (!ReferenceEquals(_exportCts, cts)) return;
                 LogError(ex, "导出 CDD 模块拆分表失败");
                 StatusText = $"导出失败: {ex.Message}";
             }
             finally
             {
-                IsBusy = false;
+                cts.Dispose();
+                if (ReferenceEquals(_exportCts, cts))
+                {
+                    _exportCts = null;
+                    IsBusy = false;
+                }
             }
         }
 
@@ -645,25 +653,23 @@ namespace Allinone.ViewModels
                 return;
             }
 
+            // 取消上次未完成的导出（防止用户快速双击触发两个并发导出写同一文件）
+            _exportCts?.Cancel();
+            _exportCts?.Dispose();
+
+            // 局部变量 + ReferenceEquals 守卫，避免旧导出的 finally 块误销毁新导出的 CTS
+            var cts = new CancellationTokenSource();
+            _exportCts = cts;
+
             try
             {
                 IsBusy = true;
                 MappingStatusText = "正在导出映射结果表...";
 
-                // === 汇总 Sheet ===
-                var summaryRows = new List<CddModuleSummaryRow>();
-                foreach (var module in mapping.ModuleNames)
-                {
-                    var inRecs = mapping.Records.Where(r => r.CddModule == module && r.SignalType == SignalType.Input).ToList();
-                    var outRecs = mapping.Records.Where(r => r.CddModule == module && r.SignalType == SignalType.Output).ToList();
-                    summaryRows.Add(new CddModuleSummaryRow
-                    {
-                        CddModule = string.IsNullOrEmpty(module) ? UnclassifiedSheetName : module,
-                        InputCount = inRecs.Count,
-                        OutputCount = outRecs.Count,
-                        TotalCount = inRecs.Count + outRecs.Count
-                    });
-                }
+                // 汇总统计与分模块行构建放到线程池：与拆分表同理，避免在 UI 线程逐模块遍历全表
+                var (summaryRows, mappingSheets) = await Task.Run(() => BuildMappingSheets(mapping), cts.Token);
+
+                if (!ReferenceEquals(_exportCts, cts) || cts.IsCancellationRequested) return;
 
                 var summaryColumns = new List<ExcelColumnMapping<CddModuleSummaryRow>>
                 {
@@ -688,24 +694,35 @@ namespace Allinone.ViewModels
                     new("命中文件数", x => x.MatchCount) { Width = 12 }
                 };
 
-                foreach (var module in mapping.ModuleNames)
+                foreach (var sheet in mappingSheets)
                 {
-                    var rows = BuildMappingRows(mapping.Records.Where(r => r.CddModule == module));
-                    var sheetName = SanitizeSheetName(string.IsNullOrEmpty(module) ? UnclassifiedSheetName : module);
-                    await _excelService.AppendListToExcelAsync(rows, dialog.FileName, mappingColumns, sheetName);
+                    if (cts.IsCancellationRequested) return;
+                    await _excelService.AppendListToExcelAsync(sheet.Rows, dialog.FileName, mappingColumns, sheet.SheetName);
                 }
 
-                MappingStatusText = $"已导出: {dialog.FileName}（已映射 {mapping.MappedCount} / 未映射 {mapping.UnmappedCount}）";
-                LogInfo($"映射结果导出成功: {dialog.FileName}（已映射 {mapping.MappedCount}，未映射 {mapping.UnmappedCount}）");
+                MappingStatusText = $"已导出: {dialog.FileName}（{mappingSheets.Count} 个 Sheet，已映射 {mapping.MappedCount} / 未映射 {mapping.UnmappedCount}）";
+                LogInfo($"映射结果导出成功: {dialog.FileName}（{mappingSheets.Count} 个 Sheet，已映射 {mapping.MappedCount}，未映射 {mapping.UnmappedCount}）");
+            }
+            catch (OperationCanceledException)
+            {
+                if (!ReferenceEquals(_exportCts, cts)) return;
+                LogInfo("映射结果导出已取消");
+                MappingStatusText = "导出已取消";
             }
             catch (Exception ex)
             {
+                if (!ReferenceEquals(_exportCts, cts)) return;
                 LogError(ex, "导出映射结果失败");
                 MappingStatusText = $"导出失败: {ex.Message}";
             }
             finally
             {
-                IsBusy = false;
+                cts.Dispose();
+                if (ReferenceEquals(_exportCts, cts))
+                {
+                    _exportCts = null;
+                    IsBusy = false;
+                }
             }
         }
 
@@ -810,6 +827,95 @@ namespace Allinone.ViewModels
             return string.IsNullOrWhiteSpace(result) ? UnclassifiedSheetName : result;
         }
 
+        /// <summary>待导出的拆分表 Sheet 数据（在线程池中构建）。</summary>
+        private sealed record ModuleSheet(string SheetName, List<CddSignalExportRow> Rows);
+
+        /// <summary>待导出的映射结果 Sheet 数据（在线程池中构建）。</summary>
+        private sealed record MappingSheet(string SheetName, List<SourceMappingExportRow> Rows);
+
+        /// <summary>
+        /// 构建拆分表导出数据：按 CDD 模块<b>一次性分组</b>（O(n)），生成汇总行与各模块 Sheet 行。
+        /// <para>仅在线程池中调用。原实现对每个模块各遍历一次全表，复杂度 O(模块数 × 信号数)；
+        /// SignalList 常达上万条信号、数十个模块，在 UI 线程执行会造成明显卡顿。</para>
+        /// </summary>
+        private static (List<CddModuleSummaryRow> Summary, List<ModuleSheet> Sheets) BuildSplitSheets(CddSignalSplitResult split)
+        {
+            // CddModule 为 null / 空时统一归入「未分类」
+            var byModule = split.Signals
+                .GroupBy(s => s.CddModule ?? string.Empty, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+
+            var summary = new List<CddModuleSummaryRow>();
+            var sheets = new List<ModuleSheet>();
+
+            foreach (var module in split.ModuleNames)
+            {
+                var records = byModule.GetValueOrDefault(module);
+                if (records == null || records.Count == 0) continue;
+
+                summary.Add(CountSignalSummary(module, records));
+                sheets.Add(new ModuleSheet(SanitizeSheetName(module), BuildSignalRows(records)));
+            }
+
+            // 未分类 Sheet（Remark 无 #CDD_XXX# 标记）
+            if (byModule.TryGetValue(string.Empty, out var unclassified) && unclassified.Count > 0)
+            {
+                summary.Add(CountSignalSummary(UnclassifiedSheetName, unclassified));
+                sheets.Add(new ModuleSheet(UnclassifiedSheetName, BuildSignalRows(unclassified)));
+            }
+
+            return (summary, sheets);
+        }
+
+        private static CddModuleSummaryRow CountSignalSummary(string module, List<CddSignalRecord> records)
+        {
+            int inputCount = records.Count(x => x.SignalType == SignalType.Input);
+            return new CddModuleSummaryRow
+            {
+                CddModule = module,
+                InputCount = inputCount,
+                OutputCount = records.Count - inputCount,
+                TotalCount = records.Count
+            };
+        }
+
+        /// <summary>
+        /// 构建映射结果导出数据：按 CDD 模块一次性分组（O(n)），同 <see cref="BuildSplitSheets"/>。
+        /// </summary>
+        private static (List<CddModuleSummaryRow> Summary, List<MappingSheet> Sheets) BuildMappingSheets(SourceMappingResult mapping)
+        {
+            var byModule = mapping.Records
+                .GroupBy(r => r.CddModule ?? string.Empty, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+
+            var summary = new List<CddModuleSummaryRow>();
+            var sheets = new List<MappingSheet>();
+
+            foreach (var module in mapping.ModuleNames)
+            {
+                var records = byModule.GetValueOrDefault(module ?? string.Empty);
+                if (records == null || records.Count == 0) continue;
+
+                var displayName = string.IsNullOrEmpty(module) ? UnclassifiedSheetName : module;
+                summary.Add(CountMappingSummary(displayName, records));
+                sheets.Add(new MappingSheet(SanitizeSheetName(displayName), BuildMappingRows(records)));
+            }
+
+            return (summary, sheets);
+        }
+
+        private static CddModuleSummaryRow CountMappingSummary(string displayName, List<SourceMappingRecord> records)
+        {
+            int inputCount = records.Count(x => x.SignalType == SignalType.Input);
+            return new CddModuleSummaryRow
+            {
+                CddModule = displayName,
+                InputCount = inputCount,
+                OutputCount = records.Count - inputCount,
+                TotalCount = records.Count
+            };
+        }
+
         // ───────────────────────────────────────────────────────────── 导航生命周期
 
         public void OnNavigatedTo(NavigationContext navigationContext)
@@ -824,8 +930,8 @@ namespace Allinone.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
-            // 导航离开即取消进行中的解析/扫描（页面 KeepAlive=false，离开即销毁）
-            try { _parseCts?.Cancel(); _scanCts?.Cancel(); } catch (Exception ex) { LogError(ex, "取消进行中的任务失败"); }
+            // 导航离开即取消进行中的解析/扫描/导出（页面 KeepAlive=false，离开即销毁）
+            try { _parseCts?.Cancel(); _scanCts?.Cancel(); _exportCts?.Cancel(); } catch (Exception ex) { LogError(ex, "取消进行中的任务失败"); }
             LogInfo($"[{nameof(CddSignalMappingViewModel)}] OnNavigatedFrom");
         }
 
@@ -833,9 +939,10 @@ namespace Allinone.ViewModels
         {
             try { _parseCts?.Cancel(); _parseCts?.Dispose(); } catch (Exception ex) { LogError(ex, "释放解析 CTS 失败"); }
             try { _scanCts?.Cancel(); _scanCts?.Dispose(); } catch (Exception ex) { LogError(ex, "释放扫描 CTS 失败"); }
+            try { _exportCts?.Cancel(); _exportCts?.Dispose(); } catch (Exception ex) { LogError(ex, "释放导出 CTS 失败"); }
             _parseCts = null;
             _scanCts = null;
-            ParsedSignals.CollectionChanged -= OnParsedSignalsCollectionChanged;
+            _exportCts = null;
             MappingRecords.CollectionChanged -= OnMappingRecordsCollectionChanged;
             LogWarn($"[{nameof(CddSignalMappingViewModel)}] Destroy");
         }
