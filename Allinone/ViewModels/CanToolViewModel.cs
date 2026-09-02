@@ -49,11 +49,9 @@ namespace Allinone.ViewModels
         private bool _canfdSupported;
         private bool _brsEnabled;
         private bool _isBusOn;
-        private int _filterCount;
         private double _messageRate;
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
-        private bool _isFilterPanelExpanded;
 
         // 热插拔重扫描守卫：设备插拔事件可能在短时间内连发（ARRIVAL + 多次通知），
         // 0=空闲，1=重扫描在途；Interlocked 保证只跑一次，在途期间的后续事件跳过
@@ -64,15 +62,9 @@ namespace Allinone.ViewModels
         private string _sendDlc = "8";
         private int? _sendChannel = 0;
         private string _sendPeriod = "100";
-        private TriggerMode _sendTriggerMode = TriggerMode.Cycle;
+        private bool _isPeriodicSendChecked;
         private CanFrameType _sendFrameType = CanFrameType.STD;
         private string _sendData = "00 00 00 00 00 00 00 00";
-
-        // 报文筛选属性
-        private string _filterIdStart = "0x0";
-        private string _filterIdEnd = "0x1FFFFFFF";  // Fix: 覆盖 29 位扩展帧全范围
-        private int? _filterChannel;
-        private CanDirectionType _filterDirection = CanDirectionType.Both;
 
         // 服务运行时
         private ICanMessageObserver? _observer;
@@ -106,15 +98,10 @@ namespace Allinone.ViewModels
         /// <summary>OpenTMaster 按钮消抖：上次点击时间戳（ms）</summary>
         private long _lastOpenGuiClickMs;
         private DispatcherTimer? _batchTimer;
-        private System.ComponentModel.ICollectionView? _messageView;
-        // 点击"应用筛选"时快照的筛选条件，PassFilter 使用这些值而非实时 UI 属性
-        private int _filteredChannel = -1;
-        private uint _filteredIdStart;
-        private uint _filteredIdEnd = 0x1FFFFFFF;
-        private CanDirectionType _filteredDirection = CanDirectionType.Both;
         private const int MaxMessages = 10000;
         private const int BatchIntervalMs = 50;
-        private const int StaleTimeoutMs = 60000;
+        /// <summary>过期报文判定时效：超过该时长（15 分钟 = 900000 ms）未更新的报文将被清理</summary>
+        private const int StaleTimeoutMs = 900000;
         private DispatcherTimer? _staleCleanupTimer;
 
         #endregion
@@ -139,10 +126,6 @@ namespace Allinone.ViewModels
                     && SelectedCanBaudrate != null
                     && (!CanfdSupported || SelectedCanfdBaudrate != null)
                     && !IsConnecting);
-            ToggleSendCommand = new DelegateCommand(async () => await ToggleSendAsync(), CanSend);
-            ApplyFilterCommand = new DelegateCommand(ApplyFilter, CanApplyFilter)
-                .ObservesProperty(() => FilterChannel)
-                .ObservesProperty(() => IsBusOn);
             ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
             OpenTMasterCommand = new DelegateCommand(async () => await OpenTMasterAsync());
             // 修复：Command 的 CanExecute 依赖 IsTosunSelected，但 Prism DelegateCommand 不会自动监听属性变化。
@@ -151,9 +134,6 @@ namespace Allinone.ViewModels
                 async () => await RefreshTosunMappingsAsync(), // P1-15：硬件 IO 后台化，不冻结 UI
                 () => IsTosunSelected)
                 .ObservesProperty(() => IsTosunSelected);
-            ToggleFilterPanelCommand = new DelegateCommand(() => IsFilterPanelExpanded = !IsFilterPanelExpanded);
-            // 初始化 DataGrid 筛选视图（仅获取引用，不设 Filter——点击"应用筛选"后才生效）
-            _messageView = System.Windows.Data.CollectionViewSource.GetDefaultView(Messages);
         }
 
         #region 工具栏属性
@@ -300,12 +280,13 @@ namespace Allinone.ViewModels
                         ? new Uri("pack://application:,,,/Assets/pause.png", UriKind.Absolute)
                         : new Uri("pack://application:,,,/Assets/play.png", UriKind.Absolute);
 
-                    // 关闭总线时停止周期发送（仅在正在运行时才执行）
-                    if (!value && IsPeriodicRunning)
-                        StopPeriodic();
+                    // 关闭总线时停止周期发送：清除"周期发送"复选框勾选态（TwoWay 绑定回 VM setter → StopPeriodic），
+                    // 复选框随之自动取消勾选、循环停止。已为未勾选时 SetProperty 短路，不会重复停。
+                    if (!value)
+                        IsPeriodicSendChecked = false;
 
                     // Fix: Bus 状态变化时同步刷新发送按钮的可用状态
-                    ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
+                    RaisePropertyChanged(nameof(CanSendEnabled));
                     RaisePropertyChanged(nameof(IsNotBusOn));
                     RaisePropertyChanged(nameof(IsBrsEnabled));
                 }
@@ -329,13 +310,6 @@ namespace Allinone.ViewModels
 
         /// <summary>CAN 报文列表（数据源），使用批量通知集合减少 UI 刷新频率</summary>
         public BatchObservableCollection<CanMessageModel> Messages { get; } = new();
-
-        /// <summary>筛选数量</summary>
-        public int FilterCount
-        {
-            get => _filterCount;
-            set => SetProperty(ref _filterCount, value);
-        }
 
         /// <summary>消息速率（条/秒）</summary>
         public double MessageRate
@@ -362,13 +336,6 @@ namespace Allinone.ViewModels
             set => SetProperty(ref _isSendPanelExpanded, value);
         }
 
-        /// <summary>报文筛选面板是否展开</summary>
-        public bool IsFilterPanelExpanded
-        {
-            get => _isFilterPanelExpanded;
-            set => SetProperty(ref _isFilterPanelExpanded, value);
-        }
-
         #endregion
 
         #region 报文发送属性
@@ -390,7 +357,7 @@ namespace Allinone.ViewModels
                 {
                     RaisePropertyChanged(nameof(SendDataMaxBytes));
                     RefreshDefaultData();
-                    ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
+                    RaisePropertyChanged(nameof(CanSendEnabled));
                 }
             }
         }
@@ -414,27 +381,58 @@ namespace Allinone.ViewModels
         public int? SendChannel
         {
             get => _sendChannel;
-            set => SetProperty(ref _sendChannel, value);
+            set
+            {
+                if (SetProperty(ref _sendChannel, value))
+                    RaisePropertyChanged(nameof(CanSendEnabled));
+            }
         }
 
-        /// <summary>发送周期(ms)</summary>
+        /// <summary>发送周期(ms)。运行中修改会即时重启周期循环（新间隔生效），无需取消重勾。</summary>
         public string SendPeriod
         {
             get => _sendPeriod;
-            set => SetProperty(ref _sendPeriod, value);
-        }
-
-        /// <summary>触发方式</summary>
-        public TriggerMode SendTriggerMode
-        {
-            get => _sendTriggerMode;
             set
             {
-                if (SetProperty(ref _sendTriggerMode, value))
+                if (!SetProperty(ref _sendPeriod, value))
+                    return;
+                // 运行中改周期：停掉旧循环、用当前值重启，使新间隔即时生效
+                if (IsPeriodicRunning)
+                    RestartPeriodic();
+            }
+        }
+
+        /// <summary>
+        /// 周期发送复选框状态（可写，<b>TwoWay</b> 绑定）。
+        /// 用户勾选/取消 → setter 启停周期循环；VM 程序化修改（如总线断开）同样走此路径。
+        /// <para>
+        /// <b>根因修复</b>：此前用只读派生 + Checked/Unchecked 命令事件，VM 端
+        /// <c>RaisePropertyChanged</c> 会反向触发 CheckBox 的 Checked/Unchecked 路由事件 →
+        /// 命令 → 再进 Start/Stop，形成"停→通知→停…"回环，切换周期时界面卡死。
+        /// 改为 TwoWay 绑定 + 可写 setter 后，WPF 仅在<b>用户操作控件</b>时回调本 setter，
+        /// VM 程序化改值只推送 UI、不会回触发 setter，回环从根上消除；命令事件一并移除。
+        /// </para>
+        /// </summary>
+        public bool IsPeriodicSendChecked
+        {
+            get => _isPeriodicSendChecked;
+            set
+            {
+                if (!SetProperty(ref _isPeriodicSendChecked, value))
+                    return;
+
+                // TwoWay 绑定：用户勾选/取消（UI→VM）或 VM 程序化改值（如 IsBusOn 断开置 false）进入此 setter。
+                // VM 改值后 WPF 仅推送 UI、不回调本 setter，故无事件回环（Checked/Unchecked 命令已移除）。
+                if (value)
                 {
-                    // 切换到 Manual 模式时，停止正在运行的周期发送
-                    if (value == TriggerMode.Manual && IsPeriodicRunning)
-                        StopPeriodic();
+                    _ = StartPeriodicAsync();
+                    // 启动未生效（总线未开/已在运行被幂等短路）则回滚未勾选，保持 UI 与真实状态一致
+                    if (!IsPeriodicRunning)
+                        SetProperty(ref _isPeriodicSendChecked, false);
+                }
+                else
+                {
+                    StopPeriodic();
                 }
             }
         }
@@ -464,9 +462,6 @@ namespace Allinone.ViewModels
             set => SetProperty(ref _sendData, value);
         }
 
-        /// <summary>触发方式选项</summary>
-        public ObservableCollection<TriggerMode> TriggerModes { get; } = new(Enum.GetValues<TriggerMode>());
-
         /// <summary>帧类型选项（来自 CanFrameType 枚举）</summary>
         public ObservableCollection<CanFrameType> FrameTypes { get; } = new(Enum.GetValues<CanFrameType>());
 
@@ -475,50 +470,10 @@ namespace Allinone.ViewModels
 
         #endregion
 
-        #region 报文筛选属性
-
-        /// <summary>筛选起始 ID</summary>
-        public string FilterIdStart
-        {
-            get => _filterIdStart;
-            set => SetProperty(ref _filterIdStart, value);
-        }
-
-        /// <summary>筛选结束 ID</summary>
-        public string FilterIdEnd
-        {
-            get => _filterIdEnd;
-            set => SetProperty(ref _filterIdEnd, value);
-        }
-
-        /// <summary>筛选通道</summary>
-        public int? FilterChannel
-        {
-            get => _filterChannel;
-            set => SetProperty(ref _filterChannel, value);
-        }
-
-        /// <summary>筛选方向</summary>
-        public CanDirectionType FilterDirection
-        {
-            get => _filterDirection;
-            set => SetProperty(ref _filterDirection, value);
-        }
-
-        /// <summary>方向选项</summary>
-        public ObservableCollection<CanDirectionType> DirectionOptions { get; } = new(Enum.GetValues<CanDirectionType>());
-        #endregion
-
         #region 命令
 
         /// <summary>切换总线状态（开启/关闭）</summary>
         public ICommand ToggleBusCommand { get; }
-
-        /// <summary>应用筛选</summary>
-        public ICommand ApplyFilterCommand { get; }
-
-        /// <summary>统一发送/切换按钮（Manual=单次发送，Cycle=启停周期）</summary>
-        public ICommand ToggleSendCommand { get; }
 
         /// <summary>是否正在周期发送（由 PeriodicLoopRunner 运行状态派生）</summary>
         public bool IsPeriodicRunning => _periodicRunner?.IsRunning ?? false;
@@ -530,8 +485,6 @@ namespace Allinone.ViewModels
         public ICommand OpenTMasterCommand { get; }
         /// <summary>从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。仅 TOSUN 驱动下可用。</summary>
         public ICommand RefreshTosunMappingsCommand { get; }
-        /// <summary>切换报文筛选面板展开/折叠</summary>
-        public ICommand ToggleFilterPanelCommand { get; }
 
         #endregion
 
@@ -796,10 +749,6 @@ namespace Allinone.ViewModels
                     if ((!SendChannel.HasValue || !SendChannelOptions.Contains(SendChannel.Value)) && SendChannelOptions.Count > 0)
                         SendChannel = SendChannelOptions[0];
 
-                    // 筛选通道同理：若不在有效范围内，自动填充第一条
-                    if ((!FilterChannel.HasValue || !SendChannelOptions.Contains(FilterChannel.Value)) && SendChannelOptions.Count > 0)
-                        FilterChannel = SendChannelOptions[0];
-
                     LogDebug($"[CAN] 可用通道数: {channels.Count}，首条: {CanChannels[0].ChannelName}");
                 }
                 else
@@ -808,7 +757,7 @@ namespace Allinone.ViewModels
                 }
 
                 // 发送通道变化后刷新发送按钮可用状态
-                ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
+                RaisePropertyChanged(nameof(CanSendEnabled));
             }
             catch (Exception ex)
             {
@@ -911,11 +860,8 @@ namespace Allinone.ViewModels
                 if ((!SendChannel.HasValue || !SendChannelOptions.Contains(SendChannel.Value)) && SendChannelOptions.Count > 0)
                     SendChannel = SendChannelOptions[0];
 
-                if ((!FilterChannel.HasValue || !SendChannelOptions.Contains(FilterChannel.Value)) && SendChannelOptions.Count > 0)
-                    FilterChannel = SendChannelOptions[0];
-
                 LogInfo($"[CAN] 热插拔重扫描完成，可用通道数: {channels.Count}");
-                ((DelegateCommand)ToggleSendCommand).RaiseCanExecuteChanged();
+                RaisePropertyChanged(nameof(CanSendEnabled));
             });
         }
 
@@ -1005,9 +951,6 @@ namespace Allinone.ViewModels
             // P0 修复已将通知调度到 ThreadPool，单条消息处理失败不应导致观察者链中断。
             try
             {
-                // 仅在用户点击过"应用筛选"后才执行接收时过滤，否则全部消息入队
-                if (_messageView?.Filter != null && !PassFilter(message)) return;
-
                 var model = MapToViewModel(message);
                 model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
 
@@ -1118,15 +1061,10 @@ namespace Allinone.ViewModels
                                             _mergeDict.TryRemove(Messages[i].MergeKey, out _);
                                     }
                                 }
-                                Messages.RemoveRangeBatch(overflow);
-                            }
-
-                            if (_messageView?.Filter == null)
-                            {
-                                FilterCount = Messages.Count;
-                            }
+                            Messages.RemoveRangeBatch(overflow);
                         }
-                    }, DispatcherPriority.Background);
+                    }
+                }, DispatcherPriority.Background);
                 }
                 finally
                 {
@@ -1176,48 +1114,6 @@ namespace Allinone.ViewModels
                     }
                 }
             });
-        }
-
-        /// <summary>
-        /// 对已在 Messages 集合中的消息执行 CollectionView 筛选。
-        /// Fix: 使用点击"应用筛选"时的快照值，而非实时 UI 属性，避免未提交的修改提前生效。
-        /// </summary>
-        private bool PassFilterModel(CanMessageModel msg)
-        {
-            // ID 范围筛选（使用快照值）
-            // M-7 修复：使用 TryParse 替代 Convert.ToUInt32，防止空字符串或非法字符导致 FormatException/OverflowException
-            var hexStr = msg.Identifier.AsSpan().Trim().ToString()
-                .Replace("0x", "", StringComparison.OrdinalIgnoreCase);
-            if (!uint.TryParse(hexStr, System.Globalization.NumberStyles.HexNumber, null, out var id))
-            {
-                // 解析失败的消息不参与筛选（视为不匹配）
-                return false;
-            }
-            if (id < _filteredIdStart || id > _filteredIdEnd) { return false; }
-
-            // 通道筛选：_filteredChannel < 0 表示不限（Fix: 避免 CH0 歧义）
-            if (_filteredChannel >= 0 && _filteredChannel != msg.Channel)
-            {
-                return false;
-            }
-
-            // 方向筛选
-            if (_filteredDirection == CanDirectionType.Rx && msg.Direction != CanDirectionType.Rx) { return false; }
-            if (_filteredDirection == CanDirectionType.Tx && msg.Direction != CanDirectionType.Tx) { return false; }
-
-            return true;
-        }
-
-        private bool PassFilter(CanMessage message)
-        {
-            // 以下使用点击"应用筛选"时快照的值，不受实时 UI 属性变化影响
-            if (_filteredChannel >= 0 && _filteredChannel != message.Channel)
-                return false;
-            if (message.Id < _filteredIdStart || message.Id > _filteredIdEnd)
-                return false;
-            if (_filteredDirection == CanDirectionType.Rx && message.Direction != CanDirectionType.Rx) return false;
-            if (_filteredDirection == CanDirectionType.Tx && message.Direction != CanDirectionType.Tx) return false;
-            return true;
         }
 
         /// <summary>格式化时间戳为 HH:mm:ss.fff</summary>
@@ -1302,8 +1198,8 @@ namespace Allinone.ViewModels
         private void NotifyCommandState() =>
             ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
 
-        /// <summary>发送按钮是否可用：总线已开启、DLC 非 0、有可用通道</summary>
-        private bool CanSend() => IsBusOn && SendDlc != "0" && SendChannel.HasValue;
+        /// <summary>发送类控件是否可用：总线已开启、DLC 非 0、有可用通道</summary>
+        public bool CanSendEnabled => IsBusOn && SendDlc != "0" && SendChannel.HasValue;
         #endregion
 
         #region 命令实现
@@ -1458,54 +1354,6 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>筛选按钮可用条件：总线已运行 且 筛选通道已选择</summary>
-        private bool CanApplyFilter() => IsBusOn && FilterChannel.HasValue;
-
-        private void ApplyFilter()
-        {
-            if (_messageView == null) return;
-
-            // 解析当前 UI 中的筛选参数
-            var idStart = ParseHexId(FilterIdStart);
-            var idEnd = ParseHexId(FilterIdEnd);
-            if (idEnd == 0) idEnd = 0x1FFFFFFF;
-
-            // Fix: isDefault 判断改为基于解析后的数值范围，而非字符串字面量
-            // 同时 FilterChannel == 0 时不再视为"不限"，只有明确输入过"全通道"时才清除通道筛选
-            bool idRangeIsDefault  = idStart == 0 && idEnd >= 0x1FFFFFFF;
-            bool channelIsDefault  = FilterChannel == 0 && _filteredChannel < 0; // 首次打开，从未改过
-            bool directionIsDefault = FilterDirection == CanDirectionType.Both;
-            bool isDefault = idRangeIsDefault && channelIsDefault && directionIsDefault;
-
-            if (isDefault)
-            {
-                // 全部为默认值 → 清除筛选
-                _messageView.Filter = null;
-                _filteredChannel = -1;
-                _filteredIdStart = 0;
-                _filteredIdEnd = 0x1FFFFFFF;
-                _filteredDirection = CanDirectionType.Both;
-                FilterCount = Messages.Count;
-                LogInfo($"[CAN] 清除筛选 | 显示全部 {FilterCount} 条");
-            }
-            else
-            {
-                // 快照当前筛选条件（Fix: _filteredChannel 仅在用户有意选择通道时才赋值，否则保持 -1）
-                _filteredIdStart  = idStart;
-                _filteredIdEnd    = idEnd;
-                _filteredDirection = FilterDirection;
-                // FilterChannel == 0 时解读为"显示 CH0"（用户可能确实想只看 CH0）
-                // 若不想限制通道，用户需将方向/ID 也保持默认再点"应用"才会清除
-                _filteredChannel  = FilterChannel ?? -1;
-
-                // 设置筛选器 + 刷新
-                _messageView.Filter = o => o is Models.CanMessageModel msg && PassFilterModel(msg);
-                _messageView.Refresh();
-                FilterCount = _messageView.Cast<CanMessageModel>().Count();
-                LogInfo($"[CAN] 应用筛选 | ID={FilterIdStart}~{FilterIdEnd} 通道={FilterChannel} 方向={FilterDirection} | 匹配={FilterCount}/{Messages.Count}");
-            }
-        }
-
         private Task StartPeriodicAsync()
         {
             if (!IsBusOn)
@@ -1514,9 +1362,9 @@ namespace Allinone.ViewModels
                 return Task.CompletedTask;
             }
 
-            // 若已有周期在运行则先停止，避免重复启动
+            // 幂等守卫：已在运行时直接返回，不再 stop+start（防止 RestartPeriodic/setter 重入下重复重建循环）。
             if (IsPeriodicRunning)
-                StopPeriodic();
+                return Task.CompletedTask;
 
             // P2-7：周期下限 100ms（AGENTS 9.2 定时器周期不低于 100ms——
             // 原实现仅拒绝 <1ms，1/10/20ms 均被允许，高频周期发送无意义且徒增总线负载）
@@ -1530,7 +1378,7 @@ namespace Allinone.ViewModels
             // P0-2 修复：周期状态与生命周期全部委托给 PeriodicLoopRunner 封装类。
             // - 循环体持有自身的局部引用，Stop 不再影响运行中的循环（无 NRE 竞态）；
             // - Start/Stop 内部成对管理任务观察与等待（无未观察异常）；
-            // - 单次发送失败经 onTickFaulted 记 Warn 后循环继续（与原行为一致）。
+            // - 单帧发送失败经 onTickFaulted 记 Warn 后循环继续（与原行为一致）。
             _periodicRunner = new PeriodicLoopRunner(
                 tickAction: _ => SendMessageAsync(),
                 interval: TimeSpan.FromMilliseconds(periodMs),
@@ -1542,10 +1390,31 @@ namespace Allinone.ViewModels
             return Task.CompletedTask;
         }
 
-        /// <summary>停止周期触发（幂等：由 PeriodicLoopRunner.Stop 保证重复调用安全）</summary>
+        /// <summary>
+        /// 运行中重启周期循环：先停后起，使新的周期(间隔)即时生效。
+        /// 由 <see cref="SendPeriod"/> setter 在运行态修改周期时调用。
+        /// </summary>
+        private void RestartPeriodic()
+        {
+            StopPeriodic();
+            _ = StartPeriodicAsync();
+        }
+
+        /// <summary>
+        /// 停止周期触发（幂等：已停止时直接返回，避免重复日志/通知）。
+        /// <para>
+        /// <b>不</b>在此 Raise <see cref="IsPeriodicSendChecked"/>：该属性现为可写 TwoWay 绑定，
+        /// 由调用方（用户复选框 setter / <see cref="IsBusOn"/> 断开置 false / Destroy）负责其值与 UI 同步；
+        /// 此处仅管理 <c>_periodicRunner</c> 与 <see cref="IsPeriodicRunning"/>。
+        /// </para>
+        /// </summary>
         private void StopPeriodic()
         {
-            _periodicRunner?.Stop();
+            // 幂等守卫：已停止则跳过（不重复日志/通知）
+            if (_periodicRunner == null)
+                return;
+
+            _periodicRunner.Stop();
             _periodicRunner = null;
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             LogInfo("[CAN] 停止周期触发");
@@ -1609,28 +1478,7 @@ namespace Allinone.ViewModels
                     Messages.RemoveAt(i);
             }
 
-            if (_messageView?.Filter == null)
-                FilterCount = Messages.Count;
-
             LogInfo($"[CAN] 超时清除 {staleMessages.Count} 条报文");
-        }
-
-        /// <summary>
-        /// 统一发送入口：Manual → 单次发送，Cycle → 启停周期。
-        /// </summary>
-        private async Task ToggleSendAsync()
-        {
-            if (_sendTriggerMode == TriggerMode.Cycle)
-            {
-                if (IsPeriodicRunning)
-                    StopPeriodic();
-                else
-                    await StartPeriodicAsync();
-            }
-            else
-            {
-                await SendMessageAsync();
-            }
         }
 
         /// <summary>解析十六进制字符串为 uint（支持最高 29 位 CAN ID，0x1FFFFFFF）</summary>
@@ -1740,7 +1588,6 @@ namespace Allinone.ViewModels
                     _messageQueue.Clear();
                     _mergeDict.Clear();
                     Messages.ClearItemsBatch();
-                    FilterCount = 0;
                     LogInfo($"[{nameof(CanToolViewModel)}] 未连接总线,已清空报文缓冲释放内存");
                 }
                 catch (Exception ex)

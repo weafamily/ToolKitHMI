@@ -252,7 +252,6 @@ private void OnMessageReceived(object sender, CanMessage message)
 {
     try
     {
-        if (_messageView?.Filter != null && !PassFilter(message)) return;
         var model = MapToViewModel(message);
         model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
         _messageQueue.Enqueue(model);
@@ -546,7 +545,7 @@ CAN 总线在高负载下可达 5000+ 帧/秒，若每帧都通过 `Dispatcher.I
 |---|---|---|
 | `BatchIntervalMs` | 50ms | 20 FPS 刷新，平衡流畅度与 CPU |
 | `MaxMessages` | 10000 | 防内存溢出，超出时移除最旧消息 |
-| `StaleTimeoutMs` | 60000 | 60 秒未更新的报文标记为过期 |
+| `StaleTimeoutMs` | 900000 | 15 分钟（900000 ms）未更新的报文标记为过期 |
 
 **合并去重策略**：
 

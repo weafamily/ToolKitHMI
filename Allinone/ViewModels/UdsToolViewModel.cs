@@ -1174,7 +1174,7 @@ namespace Allinone.ViewModels
             {
                 DataPayload = string.Empty;
             }
-            
+
             // 安全访问服务 (0x27) 不需要 DataPayload，确保清空
             if (_selectedService?.Sid == 0x27)
             {
@@ -1194,6 +1194,14 @@ namespace Allinone.ViewModels
             // S3 修复：服务切换期间跳过 DataPayload 清空，由 OnServiceChanged 末尾统一清空
             if (_selectedSubFunction != null && !_isServiceChanging)
             {
+                // 0x14 DTC 组下拉：选中项经 SelectedSubFunction.Payload 直接驱动请求，
+                // 不写入 DataPayload 框（用户手动输入才进 DataPayload 框作为覆盖）
+                if (_selectedService?.Sid == 0x14)
+                {
+                    UpdateRequestPreview();
+                    return;
+                }
+
                 // 用户单独切换子功能时清空 payload（用户需重新输入），再刷新预览避免旧数据残留
                 DataPayload = string.Empty;
 
@@ -1218,7 +1226,7 @@ namespace Allinone.ViewModels
         ///   - 2 个仅含 DID 的服务(0x22 / 0x2E)
         ///   - 1 个 SubFunc+DID 顺序服务(0x31)
         ///   - 1 个 DID+SubFunc 逆序服务(0x2F 特殊分支)
-        ///   - 0x14: SID + GroupOfDTC（默认 FFFFFF 清除所有 DTC 组，用户可在 payload 覆盖）
+        ///   - 0x14: SID + GroupOfDTC（默认 FFFFFF 清除所有 DTC 组，GroupOfDTC 恒取自下拉选中的 DTC 组，忽略 DataPayload 框）
         ///   - 0x23: 仅 SID，其余数据由用户在 payload 输入
         /// </summary>
         private string BuildUdsRequestPrefix()
@@ -1231,11 +1239,17 @@ namespace Allinone.ViewModels
             // 0x23: 仅 SID，其余数据由用户在 payload 输入
             if (_selectedService.Sid == 0x14 || _selectedService.Sid == 0x23)
             {
-                if (_selectedService.Sid == 0x14 && string.IsNullOrWhiteSpace(DataPayload))
+                if (_selectedService.Sid == 0x14)
                 {
-                    parts.Add("FF");
-                    parts.Add("FF");
-                    parts.Add("FF");
+                    // 0x14 的 GroupOfDTC 恒取自下拉选中的 DTC 组（SelectedSubFunction.Payload），
+                    // DataPayload 框完全无效（追加到 DTC 组之后会导致 ECU 否定响应 NRC），故忽略该框。
+                    var group = _selectedSubFunction?.Payload ?? new byte[] { 0xFF, 0xFF, 0xFF };
+                    if (group.Length == 3)
+                    {
+                        parts.Add(group[0].ToString("X2"));
+                        parts.Add(group[1].ToString("X2"));
+                        parts.Add(group[2].ToString("X2"));
+                    }
                 }
                 return string.Join(" ", parts);
             }
@@ -1325,6 +1339,14 @@ namespace Allinone.ViewModels
                     .Select(e => new EnumOption { Value = (byte)e, Name = SessionTypeName(e) }).ToArray(),
                 0x11 => Enum.GetValues<EcuResetType>()
                     .Select(e => new EnumOption { Value = (byte)e, Name = EcuResetTypeName(e) }).ToArray(),
+                0x14 => Enum.GetValues<DtcGroupClearType>()
+                    .Select(e => new EnumOption
+                    {
+                        Value = 0,
+                        Name = DtcGroupClearTypeName(e),
+                        DisplayName = DtcGroupClearTypeDisplayName(e),
+                        Payload = GetDtcGroupBytes(e)
+                    }).ToArray(),
                 0x19 => Enum.GetValues<DtcReportType>()
                     .Select(e => new EnumOption { Value = (byte)e, Name = DtcReportTypeName(e) }).ToArray(),
                 0x28 => Enum.GetValues<CommunicationControlType>()
@@ -1342,9 +1364,11 @@ namespace Allinone.ViewModels
                 // 参考：ISO 14229-1 §11.4，SecurityAccessLevelType 枚举定义见 UdsEnums.cs。
                 0x27 => new[]
                 {
-                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel1, Name = "安全访问等级1" },
-                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel3, Name = "安全访问等级3" },
-                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel5, Name = "安全访问等级5" },
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel1, Name = "安全访问等级$1" },
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel3, Name = "安全访问等级$3" },
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel5, Name = "安全访问等级$5" },
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel17, Name = "安全访问等级$11" },
+                    new EnumOption { Value = (byte)SecurityAccessLevelType.RequestSeedLevel97, Name = "安全访问等级$61" },
                 },
                 _ => Array.Empty<EnumOption>()
             };
@@ -1352,11 +1376,16 @@ namespace Allinone.ViewModels
             foreach (var opt in options)
                 SubFunctionOptions.Add(opt);
 
-            // 默认子功能选择：0x10 → 扩展会话(0x03)，0x2F → 短期调整(0x03)，其他服务 → 首个选项
+            // 默认子功能选择：0x10 → 扩展会话(0x03)，0x19 → 报告支持的DTC(0x0A)，
+            // 0x2F → 短期调整(0x03)，0x14 → 所有 DTC 组(0xFFFFFF)，其他服务 → 首个选项
             if (sid == 0x10)
                 SelectedSubFunction = SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)SessionType.Extended);
+            else if (sid == 0x19)
+                SelectedSubFunction = SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)DtcReportType.ReportSupportedDtc);
             else if (sid == 0x2F)
                 SelectedSubFunction = SubFunctionOptions.FirstOrDefault(o => o.Value == (byte)InputOutputControlType.ShortTermAdjustment);
+            else if (sid == 0x14)
+                SelectedSubFunction = SubFunctionOptions.FirstOrDefault(o => o.Payload != null && o.Payload.SequenceEqual(new byte[] { 0xFF, 0xFF, 0xFF }));
             else
                 SelectedSubFunction = SubFunctionOptions.FirstOrDefault();
         }
@@ -1366,7 +1395,7 @@ namespace Allinone.ViewModels
             SessionType.Default => "默认会话",
             SessionType.Programming => "编程会话",
             SessionType.Extended => "扩展会话",
-            SessionType.SafetySystem => "安全系统会话",
+            SessionType.SafetySystem => "安全会话",
             _ => t.ToString()
         };
 
@@ -1421,6 +1450,30 @@ namespace Allinone.ViewModels
             InputOutputControlType.ShortTermAdjustment => "短期调整",
             _ => t.ToString()
         };
+
+        private static string DtcGroupClearTypeName(DtcGroupClearType t) => t switch
+        {
+            DtcGroupClearType.EmissionsRelatedSystems => "排放相关系统",
+            DtcGroupClearType.PowertrainGroup => "动力组",
+            DtcGroupClearType.ChassisGroup => "底盘组",
+            DtcGroupClearType.BodyGroup => "车身组",
+            DtcGroupClearType.NetworkCommunicationGroup => "网络通信组",
+            DtcGroupClearType.AllDTCs => "所有DTC组",
+            _ => t.ToString()
+        };
+
+        private static string DtcGroupClearTypeDisplayName(DtcGroupClearType t)
+        {
+            var bytes = GetDtcGroupBytes(t);
+            var hex = string.Concat(bytes.Select(b => b.ToString("X2")));
+            return $"0x{hex} - {DtcGroupClearTypeName(t)}";
+        }
+
+        private static byte[] GetDtcGroupBytes(DtcGroupClearType t)
+        {
+            var v = (uint)t;
+            return new[] { (byte)(v >> 16), (byte)(v >> 8), (byte)v };
+        }
 
         #endregion
 
@@ -1585,6 +1638,8 @@ namespace Allinone.ViewModels
             if (_udsStack == null) { return; }
             var svc = _selectedService;
             if (svc == null) { return; }
+            // 捕获 SID 到非可空局部，避免后续使用 svc.Sid 触发可空性告警
+            byte sid = svc.Sid;
 
             // P1-25：与命令使能状态一致（协议栈未打开 → 说明 CAN 未连接或自动打开失败）
             if (!IsUdsStackOpen)
@@ -1596,8 +1651,8 @@ namespace Allinone.ViewModels
                 return;
             }
 
-            // 获取子功能值
-            byte? subFunction = SelectedSubFunction != null
+            // 获取子功能值。0x14 下拉项为 DTC 组（Payload），不作为 UDS 子功能发送。
+            byte? subFunction = (SelectedSubFunction != null && svc.Sid != 0x14)
                 ? (byte)SelectedSubFunction.Value : null;
 
             // 构建 DID 数据标识符（统一逻辑：CustomDid 优先，解析失败回退预设）
@@ -1633,9 +1688,29 @@ namespace Allinone.ViewModels
 
             // 构建数据负载
             byte[]? payload = null;
-            if (!string.IsNullOrWhiteSpace(DataPayload))
+            if (sid == 0x14)
+            {
+                // 0x14 ClearDiagnosticInformation：GroupOfDTC 恒取自下拉选中的 DTC 组（SelectedSubFunction.Payload）。
+                // 若用户在 DataPayload 框输入了额外数据，则直接追加到 DTC 组之后一并发送。
+                var group = SelectedSubFunction?.Payload ?? new byte[] { 0xFF, 0xFF, 0xFF };
+                if (!string.IsNullOrWhiteSpace(DataPayload))
+                {
+                    var extra = ParseDataPayloadToBytes(DataPayload);
+                    payload = group.Concat(extra).ToArray();
+                }
+                else
+                {
+                    payload = group;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(DataPayload))
             {
                 payload = ParseDataPayloadToBytes(DataPayload);
+            }
+            else if (SelectedSubFunction?.Payload != null)
+            {
+                // 其他服务（如带 DataIdentifier 的子功能）的 Payload 兜底
+                payload = SelectedSubFunction.Payload;
             }
 
             // 安全访问 (0x27) 特殊处理：自动完成 请求种子 → 计算密钥 → 发送密钥 全流程

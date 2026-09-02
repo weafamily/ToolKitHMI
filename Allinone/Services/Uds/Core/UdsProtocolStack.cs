@@ -268,18 +268,11 @@ namespace Allinone.Services.Uds.Core
             ThrowIfDisposed();
             ThrowIfNotOpen();
 
-            // 若传入的是 SendKey 级别（偶数），自动转换为对应的 RequestSeed 级别（奇数）
-            // ISO 14229-1: RequestSeed = 奇数, SendKey = 偶数 (RequestSeed + 1)
-            var requestSeedLevel = level switch
-            {
-                SecurityAccessLevelType.RequestSeedLevel1 or SecurityAccessLevelType.SendKeyLevel1
-                    => SecurityAccessLevelType.RequestSeedLevel1,
-                SecurityAccessLevelType.RequestSeedLevel3 or SecurityAccessLevelType.SendKeyLevel3
-                    => SecurityAccessLevelType.RequestSeedLevel3,
-                SecurityAccessLevelType.RequestSeedLevel5 or SecurityAccessLevelType.SendKeyLevel5
-                    => SecurityAccessLevelType.RequestSeedLevel5,
-                _ => SecurityAccessLevelType.RequestSeedLevel1
-            };
+            // 按 ISO 14229-1 归一化：RequestSeed = 奇数、SendKey = 偶数 (= RequestSeed + 1)。
+            // 任意安全等级（含 0x11 / 0x61 等扩展等级）均按奇偶性推导，避免硬编码导致
+            // 未知等级被原 switch 的 `_ => RequestSeedLevel1` 分支静默降级为 0x01。
+            var rawLevel = (byte)level;
+            var requestSeedLevel = (SecurityAccessLevelType)(rawLevel % 2 == 0 ? rawLevel - 1 : rawLevel);
 
             // 安全访问 (0x27) 需要 Extended 会话。Phase 2 自动切换已取消，
             // 但 0x27 的 Seed→Key 多步握手必须在同一会话内连续完成，故在此单独保证切换到 Extended。
@@ -291,10 +284,18 @@ namespace Allinone.Services.Uds.Core
             //}
 
             // Step 1: 请求种子
-            var seedResult = await ExecuteAsync(0x27, subFunction: (byte)requestSeedLevel, ct: ct);
+            // 安全访问握手的第一步 —— 禁止传输层重发：重复 0x27 RequestSeed 会干扰 ECU
+            // 安全状态机、可能触发防篡改锁定。一次失败即放弃，不再重试同一个 RequestSeed。
+            var seedResult = await ExecuteAsync(0x27, subFunction: (byte)requestSeedLevel,
+                dataIdentifier: null, dataPayload: null, ct: ct,
+                suppressDiagnosticEvent: false, allowRetry: false);
             if (!seedResult.Success)
             {
+                // 失败一次即放弃，并恢复 ECU 安全状态机：重新发送 0x10 会话控制
+                // （ISO 14229-1：会话切换会重置安全访问状态，清除半开的 Seed 握手），
+                // 避免残留状态污染后续诊断通信。
                 _sessionState.LockSecurity();
+                await RestoreEcuSecurityStateAsync(ct);
                 return seedResult;
             }
 
@@ -318,13 +319,7 @@ namespace Allinone.Services.Uds.Core
             // 此时直接标记为已认证状态，不再发送 27 02 请求
             if (seed.Length == 0 || IsAllZero(seed))
             {
-                byte authLevel = requestSeedLevel switch
-                {
-                    SecurityAccessLevelType.RequestSeedLevel1 => 1,
-                    SecurityAccessLevelType.RequestSeedLevel3 => 3,
-                    SecurityAccessLevelType.RequestSeedLevel5 => 5,
-                    _ => 1
-                };
+                byte authLevel = (byte)requestSeedLevel;
                 _sessionState.SetAuthenticated(authLevel);
                 return UdsServiceResult.SuccessResult(0x27,
                     $"安全等级 {authLevel} 已解锁（收到全0种子，跳过密钥验证）",
@@ -349,31 +344,48 @@ namespace Allinone.Services.Uds.Core
             var key = keyResult.Key!;
 
             // Step 4: 发送密钥
-            var sendKeyLevel = level switch
-            {
-                SecurityAccessLevelType.RequestSeedLevel1 => SecurityAccessLevelType.SendKeyLevel1,
-                SecurityAccessLevelType.RequestSeedLevel3 => SecurityAccessLevelType.SendKeyLevel3,
-                SecurityAccessLevelType.RequestSeedLevel5 => SecurityAccessLevelType.SendKeyLevel5,
-                _ => SecurityAccessLevelType.SendKeyLevel1
-            };
+            // SendKey = RequestSeed + 1（ISO 14229-1：偶数子功能），对任意等级通用。
+            var sendKeyLevel = (SecurityAccessLevelType)((byte)requestSeedLevel + 1);
 
             var sendKeyResult = await ExecuteAsync(0x27, subFunction: (byte)sendKeyLevel,
                 dataPayload: key, ct: ct);
 
             if (sendKeyResult.Success)
             {
-                byte authLevel = requestSeedLevel switch
-                {
-                    SecurityAccessLevelType.RequestSeedLevel1 => 1,
-                    SecurityAccessLevelType.RequestSeedLevel3 => 3,
-                    SecurityAccessLevelType.RequestSeedLevel5 => 5,
-                    _ => 1
-                };
+                byte authLevel = (byte)requestSeedLevel;
                 _sessionState.SetAuthenticated(authLevel);
             }
             else _sessionState.LockSecurity();
 
             return sendKeyResult;
+        }
+
+        /// <summary>
+        /// 安全访问失败后恢复 ECU 安全状态机。
+        /// 重新发送一次 0x10 会话控制（使用当前会话类型）。依据 ISO 14229-1，
+        /// 会话切换会重置 ECU 的安全访问状态（清除半开的 Seed 握手 / 待校验 Key），
+        /// 使 ECU 回到干净的未解锁状态，避免残留握手状态污染后续诊断通信。
+        /// 该操作尽力而为：失败（含超时/取消）不冒泡、不阻断本次失败的返回结果。
+        /// </summary>
+        private async Task RestoreEcuSecurityStateAsync(CancellationToken ct)
+        {
+            try
+            {
+                var current = _sessionState.CurrentSession;
+                var restore = await ExecuteAsync(0x10, subFunction: (byte)current,
+                    dataIdentifier: null, dataPayload: null, ct: ct,
+                    suppressDiagnosticEvent: true, allowRetry: false);
+                if (restore.Success)
+                    _log?.Info($"[UDS] 安全访问失败后已恢复 ECU 会话状态 0x{(byte)current:X2}");
+                else
+                    _log?.Warn($"[UDS] 安全访问失败后恢复 ECU 会话失败: " +
+                               $"{restore.TransportError ?? restore.ValidationError}");
+            }
+            catch (OperationCanceledException) { /* 取消不冒泡 */ }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[UDS] 安全访问失败后恢复 ECU 会话异常: {ex.Message}");
+            }
         }
 
         // ============================================================
@@ -393,10 +405,22 @@ namespace Allinone.Services.Uds.Core
         ///   false（默认）— 正常记录请求/响应到诊断日志；
         ///   true — 不记录（用于内部自动操作）。
         /// </param>
-        public async Task<UdsServiceResult> ExecuteAsync(
+        /// <param name="allowRetry">
+        /// 是否允许传输层在 P2 超时后重发请求（仅影响首次发送，0x78 等待逻辑不变）。
+        ///   true（默认）— 超时后按 <see cref="UdsTiming.MaxRetries"/> 重发（标准服务适用）；
+        ///   false — 仅发送一次，超时即放弃（安全访问 RequestSeed 等不可重发的握手步骤）。
+        /// </param>
+        /// <summary>执行一条 UDS 诊断服务（完整参数形式，默认允许传输层重发）。</summary>
+        public Task<UdsServiceResult> ExecuteAsync(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
             byte[]? dataPayload = null, CancellationToken ct = default,
             bool suppressDiagnosticEvent = false)
+            => ExecuteAsync(sid, subFunction, dataIdentifier, dataPayload, ct, suppressDiagnosticEvent, allowRetry: true);
+
+        /// <summary>执行一条 UDS 诊断服务（允许控制传输层是否重发）。</summary>
+        public async Task<UdsServiceResult> ExecuteAsync(
+            byte sid, byte? subFunction, byte[]? dataIdentifier, byte[]? dataPayload,
+            CancellationToken ct, bool suppressDiagnosticEvent, bool allowRetry)
         {
             ThrowIfDisposed();
             ThrowIfNotOpen();
@@ -554,7 +578,7 @@ namespace Allinone.Services.Uds.Core
                         _sessionState.Touch();
 
                         IsoTpTransactionResult txResult = isFirstResponse
-                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
+                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct, allowRetry)
                             : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
 
                         if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
@@ -637,19 +661,26 @@ namespace Allinone.Services.Uds.Core
                     // ECU 复位后回到 Default + 未解锁，但不影响 CAN 连接（地址不变）
                     _sessionState.LockSecurity();
                     _sessionState.TransitionTo(SessionType.Default);
+                }
 
-                    // 根据 ISO 14229-1，ECU 复位后需要等待 P3 服务器恢复时间
-                    // 硬复位(0x01)/KeyOffOn(0x02) 需要较长时间，软复位(0x03)相对较短
+                // -----------------------------------------------
+                // Phase 6: 观察者模式 — 发布事件 + 记录日志
+                // 必须在复位等待延迟之前发布：ECU 已回正响应，诊断行应即时上屏，
+                // 不应被下方 P3 复位延迟阻塞（延迟仅用于串行化后续请求）。
+                // -----------------------------------------------
+                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+
+                // 0x11 复位后等待 P3 服务器恢复时间（ISO 14229-1）：
+                // 硬复位(0x01)/KeyOffOn(0x02) 需要较长时间，软复位(0x03)相对较短。
+                // 仅占用执行锁串行化后续诊断请求，待 ECU 恢复后再放行；
+                // 不再阻塞上面已发布的诊断日志。
+                if (result.Success && sid == 0x11)
+                {
                     int resetDelayMs = subFunction.HasValue && subFunction.Value == 0x03
                         ? UdsTiming.SoftResetDelayMs
                         : UdsTiming.HardResetDelayMs;
                     await Task.Delay(resetDelayMs, ct);
                 }
-
-                // -----------------------------------------------
-                // Phase 6: 观察者模式 — 发布事件 + 记录日志
-                // -----------------------------------------------
-                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
 
                 return result;
             }

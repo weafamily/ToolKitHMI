@@ -187,7 +187,7 @@ namespace Allinone.Tests.Services
             payloads[1].Should().Equal(new byte[] { 0x27, 0x02 }.Concat(expectedKey).ToArray(),
                 "第二帧应携带由安全算法计算出的密钥");
 
-            stack.SessionInfo.SecurityLevel.Should().Be(SecurityUnlockState.Level1);
+            stack.SessionInfo.SecurityLevel.Should().Be(1);
             stack.Dispose();
         }
 
@@ -204,7 +204,7 @@ namespace Allinone.Tests.Services
             result.Success.Should().BeTrue();
             result.Message.Should().Contain("已解锁");
             _sendCount.Should().Be(1, "全零种子应跳过密钥计算与发送，仅发送 27 01");
-            stack.SessionInfo.SecurityLevel.Should().Be(SecurityUnlockState.Level1);
+            stack.SessionInfo.SecurityLevel.Should().Be(1);
             stack.Dispose();
         }
 
@@ -223,7 +223,7 @@ namespace Allinone.Tests.Services
 
             result.Success.Should().BeFalse();
             result.NrcCode.Should().Be(0x35);
-            stack.SessionInfo.SecurityLevel.Should().Be(SecurityUnlockState.Locked, "密钥被拒后必须锁定安全状态");
+            stack.SessionInfo.SecurityLevel.Should().Be(0, "密钥被拒后必须锁定安全状态");
             _sendCount.Should().Be(2, "请求种子 + 发送密钥 共两次发送");
             // 注：设计 §5.4 "后续受保护服务被拒"依赖客户端安全校验，但责任链当前无安全校验处理器
             // （UdsRequestPipeline.cs:144-159），故锁定后客户端不拦截，依赖 ECU NRC 反馈——此处不写假测试。

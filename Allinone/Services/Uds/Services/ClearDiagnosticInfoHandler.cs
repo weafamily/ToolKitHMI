@@ -25,15 +25,25 @@ namespace Allinone.Services.Uds.Services
 
         public override byte[] BuildRequest(UdsServiceContext context)
         {
-            // 0x14 [DTC组高] [DTC组中] [DTC组低]
-            // 0xFFFFFF = 清除所有 DTC
-            byte[] dtcGroup = context.DataPayload != null && context.DataPayload.Length == 3
-                ? context.DataPayload
+            // 0x14 [DTC组高] [DTC组中] [DTC组低] [可选追加数据...]
+            // 0xFFFFFF = 清除所有 DTC。
+            // UI 层通过下拉选择 DTC 组（固定 3 字节），并允许用户在 DataPayload 框追加额外字节，
+            // 因此 DataPayload 长度可能大于 3：前 3 字节作为 DTC 组，后续字节原样追加。
+            byte[] dtcGroup = context.DataPayload != null && context.DataPayload.Length >= 3
+                ? new[] { context.DataPayload[0], context.DataPayload[1], context.DataPayload[2] }
                 : new byte[] { 0xFF, 0xFF, 0xFF };
 
-            byte[] req = new byte[4];
+            int extraLength = context.DataPayload != null && context.DataPayload.Length > 3
+                ? context.DataPayload.Length - 3
+                : 0;
+
+            byte[] req = new byte[4 + extraLength];
             req[0] = SupportedSid;
             Array.Copy(dtcGroup, 0, req, 1, 3);
+            if (extraLength > 0)
+            {
+                Array.Copy(context.DataPayload!, 3, req, 4, extraLength);
+            }
             return req;
         }
 

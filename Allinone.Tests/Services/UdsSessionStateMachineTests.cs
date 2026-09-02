@@ -112,7 +112,7 @@ namespace Allinone.Tests.Services
 
             var snapshot = _sm.Snapshot;
             snapshot.CurrentSession.Should().Be(SessionType.Extended);
-            snapshot.SecurityLevel.Should().Be(SecurityUnlockState.Level1);
+            snapshot.SecurityLevel.Should().Be(1);
         }
 
         [Fact]
@@ -121,15 +121,16 @@ namespace Allinone.Tests.Services
             _sm.TransitionTo(SessionType.Extended);
 
             var snapshot = _sm.Snapshot;
-            snapshot.SecurityLevel.Should().Be(SecurityUnlockState.Locked);
+            snapshot.SecurityLevel.Should().Be(0);
         }
 
         [Theory]
-        [InlineData(1, SecurityUnlockState.Level1)]
-        [InlineData(3, SecurityUnlockState.Level3)]
-        [InlineData(5, SecurityUnlockState.Level5)]
-        [InlineData(2, SecurityUnlockState.Locked)] // 非标准等级 → Locked
-        public void Snapshot_SecurityLevel_MapsToUnlockState(byte level, SecurityUnlockState expected)
+        [InlineData(1, 1)]
+        [InlineData(3, 3)]
+        [InlineData(5, 5)]
+        [InlineData(0x11, 0x11)] // 扩展等级 FBL
+        [InlineData(0x61, 0x61)] // 扩展等级（用户截图场景）
+        public void Snapshot_SecurityLevel_ReturnsRawLevel(byte level, byte expected)
         {
             _sm.TransitionTo(SessionType.Extended);
             _sm.SetAuthenticated(level);

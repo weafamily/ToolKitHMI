@@ -32,6 +32,15 @@ namespace Allinone.Services.Can.Hardware
         private const int DisconnectTimeoutMs = 3000;   // 断开时等待接收任务退出的超时
         private const int MaxChannelCount = 64;         // 通道数上限（防御性）
 
+        /// <summary>
+        /// 接收循环读取一帧的委托类型（封装原生 canReadWait + RunNative 租约门卫）。
+        /// 仅作为单测注入点：生产路径恒为 null，走下方原生实现；单测通过反射赋值以注入脚本帧源，
+        /// 无需真实 Kvaser 硬件即可覆盖接收过滤逻辑（NERR / 错误帧 / 错误掩码 / TXACK 丢弃等）。
+        /// </summary>
+        private delegate Canlib.canStatus FrameReaderDelegate(
+            int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp);
+        private FrameReaderDelegate? _frameReader = null;
+
         // 通道运行时信息
         private class ChannelRuntime
         {
@@ -302,6 +311,24 @@ namespace Allinone.Services.Can.Hardware
                 return Task.FromResult(_channels.TryGetValue(channel, out var rt) && rt.IsOpen);
         }
 
+        /// <summary>
+        /// 从硬件读取一帧：优先走注入的 <see cref="_frameReader"/>（单测），否则走原生 canReadWait + RunNative 租约门卫。
+        /// </summary>
+        private Canlib.canStatus ReadFrame(
+            int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp)
+        {
+            if (_frameReader != null)
+                return _frameReader(handle, buffer, out id, out dlc, out flags, out timestamp);
+
+            // 局部变量承接 out 参数：避免 lambda 捕获方法 out 参数（CS1628）
+            int localId = 0, localDlc = 0, localFlags = 0;
+            long localTs = 0;
+            var status = RunNative(() => Canlib.canReadWait(
+                handle, out localId, buffer, out localDlc, out localFlags, out localTs, 10));
+            id = localId; dlc = localDlc; flags = localFlags; timestamp = localTs;
+            return status;
+        }
+
         protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
         {
             ChannelRuntime? rt;
@@ -326,9 +353,7 @@ namespace Allinone.Services.Can.Hardware
                             // P0-5：canReadWait 为原生调用，经 RunNative 租约门卫（短时调用，单次 10ms 超时）
                             // 注意：out 变量必须在 lambda 外声明并预初始化（闭包赋值无法通过确定性分析）
                             int id = 0; int dlc = 0; int flags = 0; long timestamp = 0;
-                            var status = RunNative(() => Canlib.canReadWait(
-                                rt.Handle, out id, buffer, out dlc,
-                                out flags, out timestamp, 10));
+                            var status = ReadFrame(rt.Handle, buffer, out id, out dlc, out flags, out timestamp);
 
                             if (status == Canlib.canStatus.canOK)
                             {
@@ -336,17 +361,22 @@ namespace Allinone.Services.Can.Hardware
 
                                 // 解析标志位（先于 DLC 处理：FD 标志决定 DLC 的解码方式）
                                 bool isErrorFrame = (flags & (int)Canlib.canMSG_ERROR_FRAME) != 0;
+                                bool isNerr = (flags & (int)Canlib.canMSG_NERR) != 0;
+                                bool isErrorMask = (flags & (int)Canlib.canMSGERR_MASK) != 0;
                                 bool isTx = (flags & (int)Canlib.canMSG_TXACK) != 0;
                                 bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
                                 bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
                                 bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
                                 bool brs = (flags & (int)Canlib.canFDMSG_BRS) != 0;
 
-                                // 总线错误帧：payload 为错误计数器等诊断信息而非真实报文，
-                                // 不进入业务链路（此前未过滤，CRC/位填充错误的残骸会以怪异 ID + 乱码数据混入 UI）
-                                if (isErrorFrame)
+                                // 异常/状态帧一律丢弃，不进入业务链路：
+                                //  • canMSG_ERROR_FRAME：总线错误帧（CRC/位填充错误的残骸会以怪异 ID + 乱码数据混入 UI）
+                                //  • canMSG_NERR：NERR 信号激活（收发器/控制器报告 bus off、error passive 等严重状态），
+                                //    其 ID/DLC/data 未定义，正是 0x01D 这类非法 CAN ID 的来源
+                                //  • canMSGERR_MASK：硬件/软件溢出、stuff/form/crc/bit 等各类错误子类型（含 OVERRUN）
+                                if (isErrorFrame || isNerr || isErrorMask)
                                 {
-                                    _log?.Warn($"[Kvaser] 通道 {channel} 收到总线错误帧 (flags=0x{flags:X})，丢弃");
+                                    _log?.Warn($"[Kvaser] 通道 {channel} 收到异常/状态帧 (flags=0x{flags:X})，丢弃");
                                     continue;
                                 }
 
@@ -529,6 +559,15 @@ namespace Allinone.Services.Can.Hardware
         /// 查询失败/返回空名的索引视为"无真实设备"，直接跳过（此前用 fallback 名 "Channel i"
         /// 照样收录，导致拔出后通道以改名方式残留下拉框）。
         /// </para>
+        /// <para>
+        /// <b>虚拟通道过滤</b>：<c>canGetNumberOfChannels</c> 把<b>物理硬件通道</b>与 Kvaser 驱动内置的
+        /// <b>软件虚拟通道</b>（用于 offline replay / 仿真，名称形如 "Virtual #0"）<b>合并计数</b>，
+        /// 故外接单台双通道设备时枚举结果可能是 4 条（2 物理 + 2 虚拟）。虚拟通道背后无真实总线，
+        /// 不能用于连接与发送，按 <c>canCHANNELDATA_CHANNEL_CAP</c> 能力位图中的
+        /// <c>canCHANNEL_CAP_VIRTUAL</c> 标志剔除。
+        /// <b>仅在查询成功且明确命中该标志时才跳过</b>；查询失败视为"能力未知"而<b>保守保留</b>——
+        /// 旧版驱动可能不支持该查询项，激进过滤会在这些环境上误杀真实通道。
+        /// </para>
         /// DLL 缺失或调用失败时返回空列表。
         /// </summary>
         protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
@@ -548,6 +587,7 @@ namespace Allinone.Services.Can.Hardware
                 {
                     object name = "";
                     object cardCh = 0;
+                    object cap = 0;
                     var s1 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_NAME, out name));
                     var s2 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh));
 
@@ -557,6 +597,20 @@ namespace Allinone.Services.Can.Hardware
                     if (string.IsNullOrWhiteSpace(channelName))
                     {
                         _log?.Debug($"[Kvaser] 通道索引 {i} 无真实设备（CHANNEL_NAME 查询 status={s1}），跳过");
+                        continue;
+                    }
+
+                    // 虚拟通道过滤：canGetNumberOfChannels 把物理通道与驱动内置虚拟通道合并计数，
+                    // 虚拟通道无真实总线（仅用于 offline replay/仿真），按能力位图标志剔除。
+                    // 仅当查询成功且明确命中 canCHANNEL_CAP_VIRTUAL 才跳过；查询失败保守保留，
+                    // 避免旧驱动不支持该查询项时误杀真实通道。
+                    // 查询放在名称校验之后：已判定无效的索引不必再多一次原生调用。
+                    var s3 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_CAP, out cap));
+                    if (s3 == Canlib.canStatus.canOK
+                        && TryGetChannelCapability(cap, out long capValue)
+                        && (capValue & Canlib.canCHANNEL_CAP_VIRTUAL) != 0)
+                    {
+                        _log?.Info($"[Kvaser] 通道索引 {i} 为虚拟通道（{channelName}，cap=0x{capValue:X}），已过滤");
                         continue;
                     }
 
@@ -577,6 +631,46 @@ namespace Allinone.Services.Can.Hardware
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// 将 <c>canGetChannelData</c> 返回的装箱值安全转换为能力位图（long）。
+        /// <para>
+        /// 原生 API 按查询项返回不同宽度的整型（<c>canCHANNELDATA_CHANNEL_CAP</c> 在 canlib 中是
+        /// <c>unsigned int</c> 位图），.NET 包装层封箱后的实际类型随版本可能是 int/uint/long。
+        /// 这里做宽入严出：仅接受可无损表达的整型，其它一律返回 false（调用方对 false 采取
+        /// 保守保留策略，避免误杀真实通道）。
+        /// </para>
+        /// </summary>
+        /// <param name="boxed">原生 API 输出的装箱值。</param>
+        /// <param name="value">转换得到的位图值；失败时为 0。</param>
+        /// <returns>转换成功返回 true；类型未知返回 false。</returns>
+        private static bool TryGetChannelCapability(object? boxed, out long value)
+        {
+            switch (boxed)
+            {
+                case int i:
+                    value = i;
+                    return true;
+                case uint u:
+                    value = u;
+                    return true;
+                case long l:
+                    value = l;
+                    return true;
+                case short s:
+                    value = s;
+                    return true;
+                case ushort us:
+                    value = us;
+                    return true;
+                case byte b:
+                    value = b;
+                    return true;
+                default:
+                    value = 0;
+                    return false;
+            }
         }
 
         /// <summary>

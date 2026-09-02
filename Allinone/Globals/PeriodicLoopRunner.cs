@@ -4,24 +4,27 @@ using System.Threading.Tasks;
 
 namespace Allinone.Globals
 {
-    /// <summary>
-    /// 周期任务执行器：封装 PeriodicTimer + CancellationTokenSource + 循环任务的生命周期（P0-2 修复）。
-    /// <para>
-    /// 设计要点：
-    /// 1. <b>状态内聚</b>：timer/cts/loopTask 全部私有，受 <see cref="_gate"/> 保护，外部代码无法直接修改；
-    /// 2. <b>竞态消除</b>：循环体通过参数持有自身的局部 timer/cts 引用，Start/Stop 对字段的替换
-    ///    不影响运行中的循环——根除"Stop 置 null 后循环 NRE"缺陷；
-    /// 3. <b>任务归属</b>：循环任务创建即挂 ContinueWith(OnlyOnFaulted) 观察；Stop 时取消并等待循环退出
-    ///    （带超时）——任务永不丢失、不产生未观察任务异常；
-    /// 4. <b>异常隔离</b>：单次 tick 异常经 <see cref="_onTickFaulted"/> 回调后循环继续；
-    ///    循环级故障经 <see cref="_onLoopFaulted"/> 上报。
-    /// </para>
-    /// </summary>
+        /// <summary>
+        /// 周期任务执行器：封装 PeriodicTimer + CancellationTokenSource + 循环任务的生命周期（P0-2 修复）。
+        /// <para>
+        /// 设计要点：
+        /// 1. <b>状态内聚</b>：timer/cts/loopTask 全部私有，受 <see cref="_gate"/> 保护，外部代码无法直接修改；
+        /// 2. <b>竞态消除</b>：循环体通过参数持有自身的局部 timer/cts 引用，Start/Stop 对字段的替换
+        ///    不影响运行中的循环——根除"Stop 置 null 后循环 NRE"缺陷；
+        /// 3. <b>任务归属</b>：循环任务创建即挂 ContinueWith(OnlyOnFaulted) 观察；Stop 仅<b>取消并释放取消源</b>
+        ///    （<b>不阻塞调用方</b>），循环体捕获 OCE/ODE 后于下一拍自行退出——任务永不丢失、不产生未观察任务异常；
+        /// 4. <b>异常隔离</b>：单次 tick 异常经 <see cref="_onTickFaulted"/> 回调后循环继续；
+        ///    循环级故障经 <see cref="_onLoopFaulted"/> 上报。
+        /// </para>
+        /// <para>
+        /// <b>停止零阻塞</b>：<see cref="Stop"/> 与 <see cref="Dispose"/> 调用方常位于 UI 线程
+        /// （如 SendPeriod setter 触发 RestartPeriodic→StopPeriodic→Stop）。若在此同步 <c>Task.Wait</c>，
+        /// 切换周期时会冻结界面，甚至与 tick 内经 Dispatcher 回到 UI 线程的 SendAsync/Log 形成死锁。
+        /// 故停止仅做取消+释放，循环靠自身取消语义退出，调用方无需（也不应）阻塞等待。
+        /// </para>
+        /// </summary>
     public sealed class PeriodicLoopRunner : IDisposable
     {
-        /// <summary>等待循环退出时的最大超时（硬件调用卡死时兜底，不拖住调用方）</summary>
-        private static readonly TimeSpan LoopExitTimeout = TimeSpan.FromSeconds(3);
-
         private readonly Func<CancellationToken, Task> _tickAction;
         private readonly TimeSpan _interval;
         private readonly Action<Exception>? _onTickFaulted;
@@ -82,8 +85,11 @@ namespace Allinone.Globals
 
                 // 启动新循环：闭包捕获局部 timer/cts，后续字段清空不影响本循环
                 var cts = new CancellationTokenSource();
+                // 必须在 cts 仍存活时同步取出 Token（结构体）：闭包延迟读取 cts.Token
+                // 会在 Stop/Dispose 之后执行而抛 ObjectDisposedException（周期重启高频触发该竞态）
+                var token = cts.Token;
                 var timer = new PeriodicTimer(_interval);
-                var task = Task.Run(() => RunLoopAsync(timer, cts.Token));
+                var task = Task.Run(() => RunLoopAsync(timer, token));
                 _cts = cts;
                 _loopTask = task;
 
@@ -99,7 +105,8 @@ namespace Allinone.Globals
         }
 
         /// <summary>
-        /// 停止周期循环：取消 → 等待循环退出（最多 3 秒）→ 释放取消源。
+        /// 停止周期循环：取消并释放取消源（<b>不阻塞调用方</b>）。
+        /// 循环体捕获 OCE/ODE 后于下一拍自行退出，故本方法立即返回，UI 线程不会被冻结。
         /// 幂等：可重复调用；未在运行时为空操作；释放后调用亦为空操作。
         /// </summary>
         public void Stop()
@@ -170,7 +177,15 @@ namespace Allinone.Globals
             }
         }
 
-        /// <summary>取消并等待循环退出，随后释放取消源。不抛异常。</summary>
+        /// <summary>
+        /// 取消并释放取消源，<b>不阻塞</b>地让循环于下一拍自行退出。
+        /// <para>
+        /// 旧实现在此同步 <c>loopTask.Wait(3s)</c>，会在调用方为 UI 线程（SendPeriod setter
+        /// → RestartPeriodic → StopPeriodic → Stop）时冻结界面，甚至与 tick 内经 Dispatcher
+        /// 回到 UI 线程的 SendAsync/Log 形成死锁。循环体已捕获 OCE/ODE，取消后必于下一拍退出，
+        /// 无需调用方阻塞等待；任务故障已由 <see cref="Start"/> 的 ContinueWith(OnlyOnFaulted) 观察上报。
+        /// </para>
+        /// </summary>
         private static void WaitLoopExit(Task? loopTask, CancellationTokenSource? cts)
         {
             if (cts != null)
@@ -179,21 +194,13 @@ namespace Allinone.Globals
                 try { cts.Dispose(); } catch { }
             }
 
+            // 不再同步 Task.Wait：火并遗忘式续体观察任务完成，避免未观察任务异常
+            // （故障路径已由 Start 的 ContinueWith(OnlyOnFaulted) 上报，这里仅作兜底观察）。
             if (loopTask != null)
             {
-                try
-                {
-                    // 循环内部捕获 OCE/ODE，正常快速退出；超时兜底防止硬件调用卡死拖住调用方
-                    loopTask.Wait(LoopExitTimeout);
-                }
-                catch (AggregateException)
-                {
-                    // 循环故障已由 ContinueWith(OnlyOnFaulted) 观察并上报，这里仅等待
-                }
-                catch (Exception)
-                {
-                    // 等待过程异常不影响停止语义
-                }
+                _ = loopTask.ContinueWith(
+                    _ => { },
+                    TaskScheduler.Default);
             }
         }
 

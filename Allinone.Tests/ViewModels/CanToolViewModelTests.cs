@@ -259,7 +259,6 @@ public class CanToolViewModelTests
         });
 
         vm.Messages.Should().BeEmpty();
-        vm.FilterCount.Should().Be(0);
     }
 
     [Fact]
@@ -435,7 +434,6 @@ public class CanToolViewModelTests
         await DispatcherHelper.InvokeAsync(async () =>
         {
             vm.IsBusOn = true;
-            vm.SendTriggerMode = TriggerMode.Cycle;
             vm.SendPeriod = "5";
             vm.SendData = "11 22 33 44 55 66 77 88";
 
@@ -460,7 +458,6 @@ public class CanToolViewModelTests
         await DispatcherHelper.InvokeAsync(async () =>
         {
             vm.IsBusOn = true;
-            vm.SendTriggerMode = TriggerMode.Cycle;
             vm.SendPeriod = "1";  // 低于下限
             vm.SendData = "11 22 33 44 55 66 77 88";
 
@@ -482,7 +479,6 @@ public class CanToolViewModelTests
         await DispatcherHelper.InvokeAsync(async () =>
         {
             vm.IsBusOn = true;
-            vm.SendTriggerMode = TriggerMode.Cycle;
             vm.SendPeriod = "5";
             vm.SendData = "11 22 33 44 55 66 77 88";
 

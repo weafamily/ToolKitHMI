@@ -363,15 +363,15 @@ public class UdsToolViewAcceptanceTests
 
     #region AC-15 ~ AC-16：服务/子功能联动
 
-    [Fact(DisplayName = "AC-15 切到 0x27 时子功能恰 3 项且为 RequestSeed 奇数等级")]
+    [Fact(DisplayName = "AC-15 切到 0x27 时子功能恰 5 项且为 RequestSeed 奇数等级")]
     public async Task AC15_SwitchTo0x27_ExposesOnlyRequestSeedLevels()
     {
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x27));
 
-        vm.SubFunctionOptions.Should().HaveCount(3);
-        vm.SubFunctionOptions.Select(o => (int)o.Value).Should().Equal(1, 3, 5);
+        vm.SubFunctionOptions.Should().HaveCount(5);
+        vm.SubFunctionOptions.Select(o => (int)o.Value).Should().Equal(1, 3, 5, 17, 97);
         vm.SubFunctionOptions.Should().OnlyContain(o => o.Value % 2 == 1);
     }
 
@@ -825,17 +825,19 @@ public class UdsToolViewAcceptanceTests
 
     #region AC-63 ~ AC-67：请求前缀与 CaretBytePosition
 
-    [Fact(DisplayName = "AC-63 服务 0x14 空负载前缀为 FF FF FF，填充负载后仅 SID")]
+    [Fact(DisplayName = "AC-63 服务 0x14 前缀恒为下拉选中的 DTC 组；DataPayload 框可见且不改变前缀（追加在发送时处理）")]
     public async Task AC63_0x14EmptyPayload_PrefixFFFF_WithPayload_PrefixSidOnly()
     {
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
 
+        // 默认选中“所有 DTC 组”(0xFFFFFF)
         vm.UdsRequestPrefix.Should().Be("14 FF FF FF");
 
-        await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "AA BB");
-        vm.UdsRequestPrefix.Should().Be("14");
+        // 前缀（下拉 DTC 组部分）不受 DataPayload 框影响；框内数据在发送时追加到 DTC 组之后。
+        await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "AA BB CC");
+        vm.UdsRequestPrefix.Should().Be("14 FF FF FF");
     }
 
     [Fact(DisplayName = "AC-64 服务 0x19 非 0x0A 子功能前缀含状态掩码，0x0A 时无尾随 00")]

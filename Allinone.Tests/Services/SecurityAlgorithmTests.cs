@@ -206,6 +206,135 @@ namespace Allinone.Tests.Services
 
                 iuCalc.Should().NotEqual(dcCalc, "不同主密钥应产生不同密钥");
             }
+
+            private static byte[] InvokeAesCmacPrf128(B70KSVIUSecurityAlgorithm alg, byte[] key, byte[] input)
+            {
+                var method = typeof(B70KSVIUSecurityAlgorithm).GetMethod(
+                    "AesCmacPrf128",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                return (byte[])method!.Invoke(null, new object[] { key, input })!;
+            }
+
+            /// <summary>
+            /// 0x61 安全等级：密钥须为 ECU 侧 seedToKey_CMAC 的精确结果
+            /// Key = CMAC(CMAC(K_LV61, Df), Seed)，且前 16 字节为 Df（ECU 回读 wku8_key[0]）。
+            /// 通过反射调用算法内部 AesCmacPrf128 完成 ECU 侧 CompareKey 的等价复算。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_Level61_MatchesEcuDoubleCmac()
+            {
+                var seed = new byte[]
+                {
+                    0x52, 0x20, 0xC7, 0xB4, 0x61, 0xBD, 0x57, 0x30,
+                    0x5A, 0xC0, 0x66, 0xD6, 0x71, 0xFB, 0x9C, 0xA4
+                };
+
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
+                key.Length.Should().Be(32);
+
+                var kLv61 = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16
+                };
+                var df = new byte[]
+                {
+                    0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
+                    0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F
+                };
+
+                var dfActual = new byte[16];
+                Array.Copy(key, 0, dfActual, 0, 16);
+                dfActual.Should().Equal(df, "密钥前 16 字节应为 Diversifier Df");
+
+                var sessionKey = InvokeAesCmacPrf128(_alg, kLv61, df);
+                var expected = InvokeAesCmacPrf128(_alg, sessionKey, seed);
+
+                var actual = new byte[16];
+                Array.Copy(key, 16, actual, 0, 16);
+                actual.Should().Equal(expected,
+                    "后 16 字节须等于 CMAC(CMAC(K_LV61, Df), Seed)，即 ECU CompareKey 期望值");
+            }
+
+            [Fact]
+            public void CalculateKey_Level61_DiffersFromLevel1()
+            {
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+                };
+                var k1 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var k61 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
+                k61.Should().NotEqual(k1, "0x61 应使用 K_LV61，结果须不同于 0x01 的 K_LV1");
+            }
+
+            [Fact]
+            public void CalculateKey_Level61_Deterministic()
+            {
+                var seed = new byte[]
+                {
+                    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+                    0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00
+                };
+                var a = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
+                var b = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
+                a.Should().Equal(b, "相同种子应得到相同密钥");
+            }
+
+            /// <summary>
+            /// 0x11 安全等级：映射 ECU 侧 SecurityAccess_Unlocked_Level_FBL 的 K_FBL，
+            /// 密钥须为 ECU 侧 seedToKey_CMAC 的精确结果 Key = CMAC(CMAC(K_FBL, Df), Seed)，
+            /// 且前 16 字节为 Df（ECU 回读 wku8_key[0]）。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_Level11_MatchesEcuDoubleCmac()
+            {
+                var seed = new byte[]
+                {
+                    0x52, 0x20, 0xC7, 0xB4, 0x61, 0xBD, 0x57, 0x30,
+                    0x5A, 0xC0, 0x66, 0xD6, 0x71, 0xFB, 0x9C, 0xA4
+                };
+
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel17);
+                key.Length.Should().Be(32);
+
+                var kFbl = new byte[]
+                {
+                    0xF4, 0xDF, 0xFC, 0x99, 0xFA, 0xCE, 0x13, 0x6F,
+                    0xFA, 0x91, 0x89, 0xD8, 0xB4, 0xA5, 0x96, 0xF9
+                };
+                var df = new byte[]
+                {
+                    0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
+                    0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F
+                };
+
+                var dfActual = new byte[16];
+                Array.Copy(key, 0, dfActual, 0, 16);
+                dfActual.Should().Equal(df, "密钥前 16 字节应为 Diversifier Df");
+
+                var sessionKey = InvokeAesCmacPrf128(_alg, kFbl, df);
+                var expected = InvokeAesCmacPrf128(_alg, sessionKey, seed);
+
+                var actual = new byte[16];
+                Array.Copy(key, 16, actual, 0, 16);
+                actual.Should().Equal(expected,
+                    "后 16 字节须等于 CMAC(CMAC(K_FBL, Df), Seed)，即 ECU CompareKey 期望值");
+            }
+
+            [Fact]
+            public void CalculateKey_Level11_DiffersFromLevel1()
+            {
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+                };
+                var k1 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var k11 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel17);
+                k11.Should().NotEqual(k1, "0x11 应使用 K_FBL，结果须不同于 0x01 的 K_LV1");
+            }
         }
 
         // ═══════════════════════════════════════════════════════════

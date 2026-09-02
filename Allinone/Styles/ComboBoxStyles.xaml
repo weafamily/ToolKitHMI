@@ -1,4 +1,4 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:i="http://schemas.microsoft.com/xaml/behaviors" xmlns:behaviors="clr-namespace:Allinone.Behaviors">
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:i="http://schemas.microsoft.com/xaml/behaviors" xmlns:behaviors="clr-namespace:Allinone.Behaviors" xmlns:local="clr-namespace:Allinone">
 
     <!--
         ============================================================
@@ -54,6 +54,7 @@
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBoxItem">
@@ -231,6 +232,7 @@
                             <Border
                                 x:Name="DropDownBorder"
                                 MinWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
+                                MaxWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
                                 MaxHeight="240"
                                 Background="White"
                                 BorderBrush="#BBDEFB"
@@ -406,6 +408,7 @@
                     <Setter Property="FontWeight" Value="SemiBold" />
                     <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
                     <Setter Property="Cursor" Value="Hand" />
+                    <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ComboBoxItem">
@@ -570,38 +573,19 @@
                                         Background="{StaticResource MaterialComboBoxFocusedBrush}"
                                         BorderBrush="{StaticResource MaterialComboBoxAccentBrush}"
                                         BorderThickness="0,0,0,1">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock
-                                                Grid.Column="0"
-                                                Margin="0,0,8,0"
-                                                VerticalAlignment="Center"
-                                                FontSize="11"
-                                                Foreground="{StaticResource MaterialComboBoxAccentBrush}"
-                                                Text="自定义(HEX)" />
-                                            <TextBox
-                                                x:Name="CustomDidInputBox"
-                                                Grid.Column="1"
-                                                Padding="4,2"
-                                                Background="White"
-                                                BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
-                                                BorderThickness="1"
-                                                FontFamily="Consolas"
-                                                FontSize="12"
-                                                Foreground="{StaticResource MaterialComboBoxTextBrush}"
-                                                Text="{Binding DataContext.CustomDidInput, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
-                                                <TextBox.InputBindings>
-                                                    <KeyBinding Key="Enter"
-                                                                Command="{Binding DataContext.CommitCustomDidCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}" />
-                                                </TextBox.InputBindings>
-                                                <i:Interaction.Behaviors>
-                                                    <behaviors:HexRawInputBehavior MaxLength="6" />
-                                                </i:Interaction.Behaviors>
-                                            </TextBox>
-                                        </Grid>
+                                        <TextBox
+                                            x:Name="CustomDidInputBox"
+                                            Style="{DynamicResource PanelTextBoxStyle}"
+                                            local:WatermarkHelper.Watermark="Custom Data Identifier(HEX)"
+                                            Text="{Binding DataContext.CustomDidInput, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                            <TextBox.InputBindings>
+                                                <KeyBinding Key="Enter"
+                                                            Command="{Binding DataContext.CommitCustomDidCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}" />
+                                            </TextBox.InputBindings>
+                                            <i:Interaction.Behaviors>
+                                                <behaviors:HexRawInputBehavior MaxLength="6" />
+                                            </i:Interaction.Behaviors>
+                                        </TextBox>
                                     </Border>
 
                                     <!--  分隔线  -->

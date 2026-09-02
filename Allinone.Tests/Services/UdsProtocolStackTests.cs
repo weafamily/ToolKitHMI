@@ -286,7 +286,7 @@ namespace Allinone.Tests.Services
             result.Success.Should().BeFalse("1 字节非零种子导致算法计算失败，应返回 Fail 结果而非异常逃逸");
             result.ValidationError.Should().Contain("安全密钥计算失败");
             // 失败路径必须锁定安全状态（状态一致）
-            stack.SessionInfo.SecurityLevel.Should().Be(SecurityUnlockState.Locked);
+            stack.SessionInfo.SecurityLevel.Should().Be(0);
             stack.Dispose();
         }
 
@@ -309,7 +309,83 @@ namespace Allinone.Tests.Services
             result.Success.Should().BeFalse("level 不匹配必须视为响应异常");
             result.ValidationError.Should().Contain("level 与请求不匹配");
             // 不得把异常响应当"已解锁"——安全状态保持 Locked
-            stack.SessionInfo.SecurityLevel.Should().Be(SecurityUnlockState.Locked);
+            stack.SessionInfo.SecurityLevel.Should().Be(0);
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task RequestSecurityAccess_RequestSeedTimeout_NoRetryAndRestoresEcuState()
+        {
+            // 用户要求：安全访问 RequestSeed 失败（如 P2 超时）时——
+            //  1) 不重试同一个 RequestSeed（传输层仅发送一次，避免重复请求干扰 ECU 安全状态机）；
+            //  2) 一次失败即放弃，并恢复 ECU 状态（重新发送 0x10 会话控制，ISO 14229-1：
+            //     会话切换重置安全访问状态，清除半开 Seed 握手）。
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 捕获总线上的全部发送帧；RequestSeed 与恢复 0x10 均会触发 SendAsync
+            var sentFrames = new List<byte[]>();
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) => sentFrames.Add(data))
+                .Returns(Task.CompletedTask);
+            // RequestSeed 无响应（P2 超时）——ReceiveAsync 直接抛 TimeoutException
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("响应超时 (50ms)"));
+
+            var result = await stack.RequestSecurityAccessAsync(
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
+
+            result.Success.Should().BeFalse("RequestSeed 超时必须返回失败（不重试）");
+            // 客户端安全状态保持锁定（状态一致）
+            stack.SessionInfo.SecurityLevel.Should().Be(0);
+
+            static bool Contains(byte[] frame, byte a, byte b)
+            {
+                for (int i = 0; i + 1 < frame.Length; i++)
+                    if (frame[i] == a && frame[i + 1] == b) return true;
+                return false;
+            }
+
+            // 1) RequestSeed（0x27 0x01）仅发送一次——不得被传输层重发
+            var seedFrames = sentFrames.Where(f => Contains(f, 0x27, 0x01)).ToList();
+            seedFrames.Should().HaveCount(1, "RequestSeed 不得被传输层重发（避免干扰 ECU 安全状态机）");
+
+            // 2) 失败后尝试恢复 ECU 状态：至少发送一次 0x10 会话控制
+            var restoreFrames = sentFrames.Where(f => Contains(f, 0x10, 0x01) || Contains(f, 0x10, 0x03)).ToList();
+            restoreFrames.Should().HaveCountGreaterThanOrEqualTo(1,
+                "失败后必须尝试恢复 ECU 会话状态（重发 0x10）");
+
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task EcuReset_0x11_PositiveDiagnosticEventFiresBeforeResetDelay()
+        {
+            // 用户报障：发送 0x11 0x01 复位后，诊断行要等 HardResetDelayMs(2s) 才上屏。
+            // 修复：OnDiagnosticEvent 必须在复位延迟之前发布——诊断行即时上屏，
+            // 延迟仅用于串行化后续请求。验证事件在 P3 复位延迟完成前触发。
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 0x11 0x01 正响应：SF [0x02, 0x51, 0x01]
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new byte[] { 0x02, 0x51, 0x01 });
+
+            var eventFiredAt = DateTime.MinValue;
+            stack.DiagnosticEvent += (_, _) => { eventFiredAt = DateTime.Now; };
+
+            var start = DateTime.Now;
+            var result = await stack.ExecuteAsync(0x11, subFunction: 0x01)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            result.Success.Should().BeTrue("0x11 0x01 正响应应成功");
+            eventFiredAt.Should().NotBe(DateTime.MinValue, "必须发布诊断事件");
+            // 事件应在复位延迟（2000ms）完成前触发——证明不再被延迟阻塞
+            (eventFiredAt - start).Should().BeLessThan(
+                TimeSpan.FromMilliseconds(UdsTiming.HardResetDelayMs),
+                "诊断行应在复位等待延迟之前上屏，而非等满 2 秒");
+
             stack.Dispose();
         }
 

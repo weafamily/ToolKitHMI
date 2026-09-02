@@ -31,6 +31,13 @@
     <ProjectReference Include="..\Allinone\Allinone.csproj" />
   </ItemGroup>
 
+  <!-- Kvaser.CanLib 为 HintPath 引用（非 NuGet），ProjectReference 不自动透传，单测需显式引用以使用 Canlib 常量 -->
+  <ItemGroup>
+    <Reference Include="Kvaser.CanLib">
+      <HintPath>..\Allinone\Librarys\Kvaser.CanLib.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
   <!-- 运行时默认编码配置：与主项目保持一致，让 Encoding.Default 返回 UTF-8 -->
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default" Value="true" />

@@ -64,18 +64,17 @@
                 <Setter Property="Background" Value="{StaticResource MaterialRowHoverBrush}" />
             </Trigger>
             <Trigger Property="IsSelected" Value="True">
-                <Setter Property="Background" Value="{StaticResource MaterialRowSelectedBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource MaterialRowSelectedBorderBrush}" />
-                <Setter Property="BorderThickness" Value="3,0,0,0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{StaticResource MaterialPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0,0,0,2" />
             </Trigger>
             <MultiTrigger>
                 <MultiTrigger.Conditions>
                     <Condition Property="IsSelected" Value="True" />
                     <Condition Property="IsKeyboardFocusWithin" Value="False" />
                 </MultiTrigger.Conditions>
-                <Setter Property="Background" Value="{StaticResource MaterialRowInactiveSelectedBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource MaterialDividerBrush}" />
-                <Setter Property="BorderThickness" Value="1,0,0,0" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
             </MultiTrigger>
         </Style.Triggers>
     </Style>
@@ -189,9 +188,10 @@
         <Setter Property="AlternatingRowBackground" Value="{StaticResource MaterialRowAlternateBrush}" />
         <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource MaterialGridLineBrush}" />
         <Setter Property="VerticalGridLinesBrush" Value="{StaticResource MaterialGridLineBrush}" />
-        <!--  字体族复用 ComboFontFamily（内容相同的第二份硬编码已消除，AGENTS §13.5.4）  -->
+        <!--  字体族复用 ComboFontFamily（内容相同的第二份硬编码已消除，AGENTS §13.5.4）。ComboFontFamily 定义在 ComboBoxStyles.xaml，为避
+              免 DataGridStyles.xaml 独立打开时 XAML 设计器解析不到该资源，此处使用 DynamicResource（运行时由 App.xaml 统一合并后解析）。  -->
         <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+        <Setter Property="FontFamily" Value="{DynamicResource ComboFontFamily}" />
         <!--  行高自适应（NaN）：单行取 MinRowHeight=28 地板，TextWrapping=Wrap 的单元格换行后行高自动扩展。
              固定行高会裁剪 Wrap 内容（与 CanToolView 局部 RowHeight=NaN 的既有行为统一）；
              Dense 变体仍覆盖为固定 26px（大数据量紧凑场景）  -->

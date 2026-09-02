@@ -88,6 +88,10 @@
                                 <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#0078D4" />
                                 <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
                             </Trigger>
+                            <!--  禁用态：整体淡化，明确“锁定/不可操作”（同时作用于工具栏 Canfd / Brs 复选框）  -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -295,20 +299,21 @@
             </Setter>
         </Style>
 
-        <!--  右侧折叠面板 Header 样式 — 背景用 Bus Off 按钮色 #4FB872（来自 BoolToBusForegroundConverter 的 IsBusOn=false 分支，即 Bus Off 状态文字/图标前景绿）+ 白字（TextElement 统一内部标题），
-              与 DataGrid 列标题（湖绿 #56ACAC）形成状态色呼应：白字 + 11.5 + SemiBold  -->
+        <!--  右侧折叠面板 Header 样式 — 湖绿背景 #56ACAC + 白字（回退至最初/原始视觉），
+              11.5 / SemiBold；与 DataGrid 列标题（CanToolColumnHeaderStyle，同样湖绿底+白字）视觉完全一致；
+              白字配深底对比约 11:1 清晰；内部箭头 Stroke 同步白字  -->
         <Style x:Key="PanelHeaderStyle" TargetType="Border">
-            <Setter Property="Background" Value="#EBEDF3" />
+            <Setter Property="Background" Value="#56ACAC" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="TextElement.Foreground" Value="#2B3A4B" />
+            <Setter Property="TextElement.Foreground" Value="White" />
             <Setter Property="TextElement.FontSize" Value="11.5" />
             <Setter Property="TextElement.FontWeight" Value="SemiBold" />
         </Style>
 
-        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：背景湖绿 #56ACAC + 白字，
-              与右侧面板标题栏（PanelHeaderStyle）视觉一致；白字配深底对比约 11:1 清晰  -->
+        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：背景湖绿 #56ACAC + 白字（回退至最初样式），
+              与右侧面板标题栏（PanelHeaderStyle，同样湖绿底+白字）视觉完全一致；白字配深底对比约 11:1 清晰  -->
         <Style x:Key="CanToolColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
@@ -316,42 +321,6 @@
             <Setter Property="Foreground" Value="White" />
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
-        </Style>
-
-        <!--  面板 TextBox 样式 — 底部线条风格  -->
-        <Style x:Key="PanelTextBoxStyle" TargetType="TextBox">
-            <Setter Property="Height" Value="26" />
-            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="4,2" />
-            <Setter Property="Foreground" Value="#333" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="#DDE0E8" />
-            <Setter Property="BorderThickness" Value="0,0,0,1" />
-            <Setter Property="CaretBrush" Value="#0078D4" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}">
-                            <ScrollViewer
-                                x:Name="PART_ContentHost"
-                                VerticalAlignment="Center"
-                                Focusable="False" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="BorderBrush" Value="#0078D4" />
-                            </Trigger>
-                            <Trigger Property="IsFocused" Value="True">
-                                <Setter Property="BorderBrush" Value="#0078D4" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
         <!--  面板 ComboBox 样式 — 底部线条风格  -->
@@ -573,79 +542,6 @@
             <Setter Property="Background" Value="#B8E6D5" />
         </Style>
 
-        <!--  主操作按钮样式 — "实色背景填充 + 背景加深"区分状态（悬停/按下加深、禁用降透明）；
-              白字 + SemiBold，与标题栏（PanelHeaderStyle / CanToolColumnHeaderStyle）字体风格统一；
-              实色填充（#4FB872 浅绿底 + 白字，作为主操作强调色），悬停/按下逐级加深；
-              纯静态样式，不含 IsPeriodicRunning 运行态切换，可安全用于条件筛选等普通按钮  -->
-        <Style x:Key="PanelSendButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="34" />
-            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="Background" Value="#4FB872" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="BtnBorder"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="6"
-                                SnapsToDevicePixels="True">
-                            <ContentPresenter
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <!--  悬停：标题栏浅绿底加深一档  -->
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#43A564" />
-                </Trigger>
-                <!--  按下：标题栏浅绿底再加深一档  -->
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#3A9057" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!--  发送切换按钮样式 — 在主操作按钮基础上叠加周期运行态：运行中（显示"停止周期"）切橙紫色系实色填充 + 白字，
-              悬停/按下逐级加深，与默认浅绿态形成明显区分；仅用于 ToggleSendCommand 发送按钮  -->
-        <Style x:Key="PanelSendToggleButtonStyle"
-               BasedOn="{StaticResource PanelSendButtonStyle}"
-               TargetType="Button">
-            <Style.Triggers>
-                <!--  周期运行中（显示"停止周期"）：橙紫色系实色填充 + 白字，明显区别于默认浅绿态  -->
-                <DataTrigger Binding="{Binding IsPeriodicRunning}" Value="True">
-                    <Setter Property="Foreground" Value="White" />
-                    <Setter Property="Background" Value="#9B5BB0" />
-                </DataTrigger>
-                <!--  运行中 + 悬停：橙紫加深  -->
-                <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                        <Condition Binding="{Binding IsPeriodicRunning}" Value="True" />
-                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="#8A4F9E" />
-                </MultiDataTrigger>
-                <!--  运行中 + 按下：橙紫更深  -->
-                <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                        <Condition Binding="{Binding IsPeriodicRunning}" Value="True" />
-                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsPressed}" Value="True" />
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="#77438A" />
-                </MultiDataTrigger>
-            </Style.Triggers>
-        </Style>
 
         <!--  ==================== Bus 按钮样式 ====================  -->
         <Style x:Key="CanBusButtonStyle" TargetType="Button">
@@ -689,6 +585,55 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <!--  报文行样式：基于共享 MaterialDataGridRowStyle，按方向（Tx/Rx）着色，并保留悬停/选中反馈  -->
+        <Style x:Key="CanToolMessageRowStyle" TargetType="DataGridRow" BasedOn="{StaticResource MaterialDataGridRowStyle}">
+            <Style.Triggers>
+                <!--  方向着色：Rx 默认 = 柔蓝灰悬停灰(#F5F5F5)，Tx = 浅绿（发送）  -->
+                <DataTrigger Binding="{Binding Direction}" Value="Rx">
+                    <Setter Property="Background" Value="#F5F5F5" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Direction}" Value="Tx">
+                    <Setter Property="Background" Value="#E8F5E9" />
+                </DataTrigger>
+                <!--  交互状态：悬停 / 选中 覆盖方向底色（声明顺序晚于方向 DataTrigger，保证优先级）  -->
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{StaticResource MaterialRowHoverBrush}" />
+                </Trigger>
+                <!--  选中：仅底部 2px 主色高亮边（无整行背景填充）  -->
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="BorderBrush" Value="#1976D2" />
+                    <Setter Property="BorderThickness" Value="0,0,0,2" />
+                </Trigger>
+                <!--  失焦选中：取消高亮，回退默认（无底边框、保留方向底色）  -->
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsSelected" Value="True" />
+                        <Condition Property="IsKeyboardFocusWithin" Value="False" />
+                    </MultiTrigger.Conditions>
+                    <Setter Property="BorderBrush" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                </MultiTrigger>
+                <!--  Rx 悬停：与默认互换 —— 默认灰(#F5F5F5)，悬停柔蓝灰(#E4EAF0)；仅未选中时生效，不抢占选中态  -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Direction}" Value="Rx" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="#E4EAF0" />
+                </MultiDataTrigger>
+                <!--  Tx 悬停：对称 Rx —— 默认浅绿(#E8F5E9)，悬停更深一档绿(#D7EFDA)，保持发送绿身份；仅未选中时生效  -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Direction}" Value="Tx" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="#D7EFDA" />
+                </MultiDataTrigger>
+            </Style.Triggers>
         </Style>
     </UserControl.Resources>
 
@@ -877,37 +822,19 @@
                     </Button.ContentTemplate>
                 </Button>
 
-                <!--  右侧统计信息（等宽 grid 布局）  -->
-                <Grid
+                <!--  右侧统计信息（速率）  -->
+                <TextBlock
                     Grid.Column="2"
                     Margin="0,0,8,0"
-                    VerticalAlignment="Center">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MinWidth="100" />
-                        <ColumnDefinition Width="*" MinWidth="100" />
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock
-                        Grid.Column="0"
-                        Style="{StaticResource ToolbarStatLabelStyle}">
-                        <Run Text="筛选: " />
-                        <Run
-                            FontWeight="SemiBold"
-                            Foreground="{StaticResource StatValueForegroundBrush}"
-                            Text="{Binding FilterCount}" />
-                    </TextBlock>
-
-                    <TextBlock
-                        Grid.Column="1"
-                        Style="{StaticResource ToolbarStatLabelStyle}">
-                        <Run Text="速率: " />
-                        <Run
-                            FontWeight="SemiBold"
-                            Foreground="{StaticResource StatValueForegroundBrush}"
-                            Text="{Binding MessageRate, StringFormat={}{0:F1}}" />
-                        <Run Text=" msg/s" />
-                    </TextBlock>
-                </Grid>
+                    VerticalAlignment="Center"
+                    Style="{StaticResource ToolbarStatLabelStyle}">
+                    <Run Text="速率: " />
+                    <Run
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource StatValueForegroundBrush}"
+                        Text="{Binding MessageRate, StringFormat={}{0:F1}}" />
+                    <Run Text=" msg/s" />
+                </TextBlock>
             </Grid>
         </Border>
 
@@ -944,9 +871,13 @@
                     ColumnHeaderStyle="{StaticResource CanToolColumnHeaderStyle}"
                     EnableColumnVirtualization="True"
                     EnableRowVirtualization="True"
+                    FontSize="11.5"
+                    GridLinesVisibility="Horizontal"
+                    HorizontalGridLinesBrush="{StaticResource MaterialDividerBrush}"
                     ItemsSource="{Binding Messages}"
                     RowHeight="NaN"
-                    RowStyle="{StaticResource MaterialDataGridRowStyle}"
+                    RowStyle="{StaticResource CanToolMessageRowStyle}"
+                    SelectionUnit="FullRow"
                     Style="{StaticResource MaterialDataGridStyle}"
                     VirtualizingPanel.IsVirtualizing="True"
                     VirtualizingPanel.IsVirtualizingWhenGrouping="True"
@@ -990,12 +921,12 @@
                             SortMemberPath="RawData">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <!--  保留 Consolas 等宽（HEX 数据需按字节对齐），字号 11 → 12.5 与表体
-                                          （MaterialDataGridStyle 的 12.5）一致，消除同数据行内两种字号  -->
+                                    <!--  保留 Consolas 等宽（HEX 数据需按字节对齐），字号 11.5 → 与表体
+                                          （DataGrid FontSize=11.5 覆盖，比默认 12.5 小一号）一致，消除同数据行内两种字号  -->
                                     <TextBlock
                                         VerticalAlignment="Center"
                                         FontFamily="Consolas"
-                                        FontSize="12.5"
+                                        FontSize="11.5"
                                         Text="{Binding RawData}"
                                         TextWrapping="Wrap" />
                                 </DataTemplate>
@@ -1039,7 +970,7 @@
                                             VerticalAlignment="Center"
                                             Data="M2,5 L7,10 L12,5"
                                             Stretch="Uniform"
-                                            Stroke="#2B3A4B"
+                                            Stroke="White"
                                             StrokeThickness="2"
                                             StrokeEndLineCap="Round"
                                             StrokeStartLineCap="Round"
@@ -1140,7 +1071,7 @@
                                             </StackPanel>
                                         </Grid>
 
-                                        <!--  第三行：周期(ms) / 触发方式  -->
+                                        <!--  第三行：周期(ms) / 周期发送  -->
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -1155,14 +1086,13 @@
                                                     SelectedItem="{Binding SendPeriod}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
-                                            <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                                                <TextBlock
-                                                    Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="触发方式" />
-                                                <ComboBox
-                                                    ItemsSource="{Binding TriggerModes}"
-                                                    SelectedItem="{Binding SendTriggerMode}"
-                                                    Style="{StaticResource PanelComboBoxStyle}" />
+                                            <StackPanel Grid.Column="1" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <CheckBox IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
+                                                              IsEnabled="{Binding CanSendEnabled}"
+                                                              Style="{StaticResource ToolbarCheckBoxStyle}" />
+                                                    <TextBlock Text="周期发送" Style="{StaticResource PanelFieldLabelStyle}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                                </StackPanel>
                                             </StackPanel>
                                         </Grid>
 
@@ -1183,163 +1113,11 @@
                                             </b:Interaction.Behaviors>
                                         </TextBox>
 
-                                        <!--  按钮：根据触发方式和运行状态动态切换文字  -->
-                                        <Button Command="{Binding ToggleSendCommand}">
-                                            <Button.Style>
-                                                <Style BasedOn="{StaticResource PanelSendToggleButtonStyle}" TargetType="Button">
-                                                    <Setter Property="Content" Value="单次发送" />
-                                                    <Style.Triggers>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding SendTriggerMode}" Value="Cycle" />
-                                                                <Condition Binding="{Binding IsPeriodicRunning}" Value="False" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Content" Value="开始周期" />
-                                                        </MultiDataTrigger>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding SendTriggerMode}" Value="Cycle" />
-                                                                <Condition Binding="{Binding IsPeriodicRunning}" Value="True" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Content" Value="停止周期" />
-                                                        </MultiDataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
                         </Border>
 
-                        <!--  分隔线  -->
-                        <Border Height="1" Background="#DDE0E8" />
-
-                        <!--  ==================== 报文筛选面板 ====================  -->
-                        <Border>
-                            <StackPanel>
-                                <!--  面板 Header  -->
-                                <Border Style="{StaticResource PanelHeaderStyle}">
-                                    <b:Interaction.Triggers>
-                                        <b:EventTrigger EventName="MouseLeftButtonDown">
-                                            <b:InvokeCommandAction Command="{Binding ToggleFilterPanelCommand}" />
-                                        </b:EventTrigger>
-                                    </b:Interaction.Triggers>
-                                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
-                                        <Path
-                                            Width="12"
-                                            Height="12"
-                                            Margin="0,0,6,0"
-                                            VerticalAlignment="Center"
-                                            Data="M2,5 L7,10 L12,5"
-                                            Stretch="Uniform"
-                                            Stroke="#2B3A4B"
-                                            StrokeThickness="2"
-                                            StrokeEndLineCap="Round"
-                                            StrokeStartLineCap="Round"
-                                            RenderTransformOrigin="0.5,0.5">
-                                            <Path.Style>
-                                                <Style TargetType="Path">
-                                                    <Setter Property="RenderTransform">
-                                                        <Setter.Value>
-                                                            <RotateTransform Angle="-90" />
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsFilterPanelExpanded}" Value="True">
-                                                            <DataTrigger.EnterActions>
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <DoubleAnimation
-                                                                            Storyboard.TargetProperty="RenderTransform.(RotateTransform.Angle)"
-                                                                            To="0"
-                                                                            Duration="0:0:0.2" />
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </DataTrigger.EnterActions>
-                                                            <DataTrigger.ExitActions>
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <DoubleAnimation
-                                                                            Storyboard.TargetProperty="RenderTransform.(RotateTransform.Angle)"
-                                                                            To="-90"
-                                                                            Duration="0:0:0.2" />
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </DataTrigger.ExitActions>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Path.Style>
-                                        </Path>
-                                        <TextBlock Text="报文筛选" />
-                                    </StackPanel>
-                                </Border>
-
-                                <!--  面板内容  -->
-                                <Border Padding="12,10" Visibility="{Binding IsFilterPanelExpanded, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}">
-                                    <StackPanel>
-                                        <!--  范围：起始ID - 结束ID  -->
-                                        <TextBlock
-                                            Style="{StaticResource PanelFieldLabelStyle}"
-                                            Text="ID(hex)" />
-                                        <Grid Margin="0,0,0,8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBox
-                                                Grid.Column="0"
-                                                Style="{StaticResource PanelTextBoxStyle}"
-                                                Text="{Binding FilterIdStart, UpdateSourceTrigger=PropertyChanged}" />
-                                            <TextBlock
-                                                Grid.Column="1"
-                                                Margin="6,0"
-                                                VerticalAlignment="Center"
-                                                Style="{StaticResource PanelFieldLabelStyle}"
-                                                Text=" - " />
-                                            <TextBox
-                                                Grid.Column="2"
-                                                Style="{StaticResource PanelTextBoxStyle}"
-                                                Text="{Binding FilterIdEnd, UpdateSourceTrigger=PropertyChanged}" />
-                                        </Grid>
-
-                                        <!--  通道 / 方向  -->
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock
-                                                    Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="通道" />
-                                                <ComboBox
-                                                    ItemsSource="{Binding SendChannelOptions}"
-                                                    SelectedValue="{Binding FilterChannel}"
-                                                    Style="{StaticResource PanelComboBoxStyle}" />
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                                                <TextBlock
-                                                    Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="方向" />
-                                                <ComboBox
-                                                    ItemsSource="{Binding DirectionOptions}"
-                                                    SelectedItem="{Binding FilterDirection}"
-                                                    Style="{StaticResource PanelComboBoxStyle}" />
-                                            </StackPanel>
-                                        </Grid>
-                                        <!--  应用筛选按钮  -->
-                                        <Button
-                                            Margin="0,10,0,0"
-                                            Command="{Binding ApplyFilterCommand}"
-                                            Content="条件筛选"
-                                            Style="{StaticResource PanelSendButtonStyle}" />
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

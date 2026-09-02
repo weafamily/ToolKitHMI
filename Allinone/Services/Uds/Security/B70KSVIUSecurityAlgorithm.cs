@@ -16,6 +16,20 @@ namespace Allinone.Services.Uds.Security
             0xED, 0x22, 0x4A, 0xEE, 0xC3, 0xF1, 0x92, 0xFA
         };
 
+        // 0x61 安全等级主密钥（与 ECU 侧 CDD_DCM.c SecurityAccess_ATECH_Level61 的 K_LV61 一致）
+        private static readonly byte[] K_LV61 =
+        {
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+            0x09, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16
+        };
+
+        // 0x11 安全等级主密钥（与 ECU 侧 CDD_DCM.c SecurityAccess_Unlocked_Level_FBL 的 K_FBL 一致）
+        private static readonly byte[] K_FBL =
+        {
+            0xF4, 0xDF, 0xFC, 0x99, 0xFA, 0xCE, 0x13, 0x6F,
+            0xFA, 0x91, 0x89, 0xD8, 0xB4, 0xA5, 0x96, 0xF9
+        };
+
         private static readonly byte[] Df =
         {
             0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
@@ -27,7 +41,21 @@ namespace Allinone.Services.Uds.Security
             if (seed == null || seed.Length == 0)
                 throw new ArgumentException("种子不能为空", nameof(seed));
 
-            byte[] sessionKey = AesCmacPrf128(K_LV1, Df);
+            // 主密钥按安全等级选择：
+            //   0x11 → K_FBL（与 ECU 侧 CDD_DCM.c SecurityAccess_Unlocked_Level_FBL 一致）
+            //   0x61 → K_LV61（与 ECU 侧 CDD_DCM.c SecurityAccess_ATECH_Level61 一致）
+            //   其余(0x01/0x03/0x05…) → K_LV1
+            // 算法与 ECU 侧 seedToKey_CMAC 一致：SessionKey = CMAC(K, Df)，Key = CMAC(SessionKey, Seed)。
+            // Df 为工具侧自选的 16 字节 Diversifier，ECU 在 CompareKey 时直接从密钥前 16 字节回读
+            // （wku8_key[0]），无需与 ECU 预共享，故各等级复用同一 Df 即可。
+            byte[] masterKey = accessLevel switch
+            {
+                SecurityAccessLevelType.RequestSeedLevel17 => K_FBL,
+                SecurityAccessLevelType.RequestSeedLevel97 => K_LV61,
+                _ => K_LV1
+            };
+
+            byte[] sessionKey = AesCmacPrf128(masterKey, Df);
 
             byte[] seedInput = seed.Length == 16 ? seed : seed.AsSpan(0, Math.Min(16, seed.Length)).ToArray();
             byte[] key = AesCmacPrf128(sessionKey, seedInput);

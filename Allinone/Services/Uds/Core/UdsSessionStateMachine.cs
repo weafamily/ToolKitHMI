@@ -52,20 +52,12 @@ namespace Allinone.Services.Uds.Core
                     {
                         EcuAddress = _ecuAddress,
                         CurrentSession = _currentSession,
-                        SecurityLevel = _isAuthenticated ? ToUnlockState(_securityLevel) : SecurityUnlockState.Locked,
+                        SecurityLevel = _isAuthenticated ? _securityLevel : (byte)0,
                         LastActivity = _lastActivity
                     };
                 }
             }
         }
-
-        private static SecurityUnlockState ToUnlockState(byte level) => level switch
-        {
-            1 => SecurityUnlockState.Level1,
-            3 => SecurityUnlockState.Level3,
-            5 => SecurityUnlockState.Level5,
-            _ => SecurityUnlockState.Locked
-        };
 
         public event Action<SessionType, bool, byte>? StateChanged;
 

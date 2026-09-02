@@ -34,7 +34,7 @@ namespace Allinone.Models
         public string MergeKey { get => _mergeKey; set => SetProperty(ref _mergeKey, value); }
         public string FrameTypeDisplay { get => _frameTypeDisplay; set => SetProperty(ref _frameTypeDisplay, value); }
         public string BrsDisplay { get => _brsDisplay; set => SetProperty(ref _brsDisplay, value); }
-        /// <summary>最后一次更新时间，用于超时清除（1 分钟内未更新则移除）</summary>
+        /// <summary>最后一次更新时间，用于超时清除（15 分钟内未更新则移除）</summary>
         public DateTime LastUpdated { get => _lastUpdated; set => SetProperty(ref _lastUpdated, value); }
     }
 }

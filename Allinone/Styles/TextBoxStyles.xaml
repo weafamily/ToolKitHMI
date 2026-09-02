@@ -145,4 +145,65 @@
         </Setter>
     </Style>
 
+    <!--  ========== 面板 TextBox 样式 — 底部线条风格（与 CanToolView.SendId 输入框一致，全局共享） ==========  -->
+    <!--  FontFamily 用 DynamicResource：避免在 TextBoxStyles.xaml 独立设计时找不到 ComboBoxStyles.xaml 的 ComboFontFamily 而报 XDG001  -->
+    <Style x:Key="PanelTextBoxStyle" TargetType="TextBox">
+        <Setter Property="Height" Value="26" />
+        <Setter Property="FontFamily" Value="{DynamicResource ComboFontFamily}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Padding" Value="4,2" />
+        <Setter Property="Foreground" Value="#333" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="#DDE0E8" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="CaretBrush" Value="#0078D4" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}">
+                        <Grid>
+                            <!--  水印提示（文本为空且未聚焦时显示）  -->
+                            <TextBlock
+                                x:Name="WatermarkText"
+                                Margin="{TemplateBinding Padding}"
+                                VerticalAlignment="Center"
+                                FontStyle="Italic"
+                                Foreground="#9E9E9E"
+                                IsHitTestVisible="False"
+                                Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=(local:WatermarkHelper.Watermark)}"
+                                Visibility="Collapsed" />
+                            <ScrollViewer
+                                x:Name="PART_ContentHost"
+                                Margin="{TemplateBinding Padding}"
+                                VerticalAlignment="Center"
+                                Focusable="False" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <!--  文本为空时显示水印  -->
+                        <Trigger Property="Text" Value="">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="Text" Value="{x:Null}">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <!--  聚焦时隐藏水印  -->
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter TargetName="WatermarkText" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="BorderBrush" Value="#0078D4" />
+                        </Trigger>
+                        <Trigger Property="IsFocused" Value="True">
+                            <Setter Property="BorderBrush" Value="#0078D4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
 </ResourceDictionary>

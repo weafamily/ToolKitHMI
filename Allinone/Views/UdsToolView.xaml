@@ -40,6 +40,14 @@
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
         <converters:HexByteCountConverter x:Key="HexByteCount" />
 
+        <!-- ========== ComboBox 项样式：抑制自动 BringIntoView 造成的滚动条跳动 ========== -->
+        <!-- 选中/高亮项时 WPF 默认会触发 RequestBringIntoView 让 ScrollViewer 自动把它滚入完整可见，
+             在 MaxHeight 锁定下拉高度的场景下会导致滚动条下跳、点击命中偏差。此处统一关闭该行为。 -->
+        <Style x:Key="UdsComboBoxItemNoAutoScrollStyle" TargetType="ComboBoxItem"
+               BasedOn="{StaticResource MaterialComboBoxItemStyle}">
+            <Setter Property="behaviors:ComboBoxSuppressAutoScrollBehavior.SuppressAutoScroll" Value="True" />
+        </Style>
+
         <!-- ========== 面板标题栏 ========== -->
         <Style x:Key="UdsPanelHeaderStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource UdsSectionBg}" />
@@ -350,21 +358,20 @@
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#EFF3FB" />
                 </Trigger>
-                <!-- 选中态：浅蓝，底部 3px 主色边框，与 #1976D2 色系协调 -->
+                <!-- 选中态：无整行底色，仅底部 2px 主色高亮边框 -->
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="#E3EDFB" />
-                    <Setter Property="BorderBrush" Value="#90CAF9" />
-                    <Setter Property="BorderThickness" Value="0,0,0,3" />
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderBrush" Value="#1976D2" />
+                    <Setter Property="BorderThickness" Value="0,0,0,2" />
                 </Trigger>
-                <!-- 失焦选中：更浅，柔和提示 -->
+                <!-- 失焦选中：取消高亮，回退默认（无底边框、无底色） -->
                 <MultiTrigger>
                     <MultiTrigger.Conditions>
                         <Condition Property="IsSelected" Value="True" />
                         <Condition Property="IsKeyboardFocusWithin" Value="False" />
                     </MultiTrigger.Conditions>
-                    <Setter Property="Background" Value="#F0F4FD" />
-                    <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
-                    <Setter Property="BorderThickness" Value="0,0,0,2" />
+                    <Setter Property="BorderBrush" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
                 </MultiTrigger>
             </Style.Triggers>
         </Style>
@@ -668,7 +675,8 @@
                             <ComboBox ItemsSource="{Binding CanIdSets}"
                                       SelectedItem="{Binding SelectedCanIdSet, Mode=TwoWay}"
                                       DisplayMemberPath="DisplayName"
-                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                                      Style="{StaticResource MaterialComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
@@ -681,7 +689,8 @@
                             </TextBlock>
                             <ComboBox ItemsSource="{Binding SecurityAlgorithmOptions}"
                                       SelectedItem="{Binding SelectedSecurityAlgorithm}"
-                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                                      Style="{StaticResource MaterialComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
@@ -695,7 +704,8 @@
                             <ComboBox ItemsSource="{Binding ServiceDescriptors}"
                                       SelectedItem="{Binding SelectedService}"
                                       DisplayMemberPath="DisplayName"
-                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                                      Style="{StaticResource MaterialComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
@@ -709,7 +719,8 @@
                             <ComboBox ItemsSource="{Binding SubFunctionOptions}"
                                       SelectedItem="{Binding SelectedSubFunction}"
                                       DisplayMemberPath="DisplayName"
-                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                                      Style="{StaticResource MaterialComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
@@ -725,7 +736,8 @@
                                       DisplayMemberPath="DisplayWithDid"
                                       Text="{Binding DidDisplayText, Mode=OneWay}"
                                       IsDropDownOpen="{Binding IsDidDropDownOpen, Mode=TwoWay}"
-                                      Style="{StaticResource MaterialDidComboBoxStyle}" />
+                                      Style="{StaticResource MaterialDidComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
@@ -739,7 +751,8 @@
                             <ComboBox ItemsSource="{Binding CmdCommandOptions}"
                                       SelectedItem="{Binding SelectedCmdCommand}"
                                       DisplayMemberPath="DisplayName"
-                                      Style="{StaticResource MaterialComboBoxStyle}" />
+                                      Style="{StaticResource MaterialComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
                         <Grid Margin="0,0,0,12">

@@ -174,8 +174,8 @@
 | 交互行为 | 触发器 | 视觉效果 |
 |----------|--------|----------|
 | 行悬停 | `IsMouseOver=True` | 浅灰底色 (#F5F5F5) |
-| 行选中（焦点内） | `IsSelected=True` | 浅蓝底色 + 蓝色左侧边栏指示条 |
-| 行选中（失焦） | MultiTrigger | 浅灰底色 + 灰色左侧边栏 |
+| 行选中（焦点内） | `IsSelected=True` | 无整行底色 + 底部 2px 主色高亮边框 (#1976D2) |
+| 行选中（失焦） | MultiTrigger | 取消高亮，回退默认（无底边框、无底色） |
 | 交替行 | `AlternationCount=2` | 极浅灰底色 (#F8F9FB) |
 | 列头悬停 | `IsMouseOver=True` | 浅灰底色 (#F0F0F0) |
 | 列头按下 | `IsPressed=True` | 灰底色 (#E0E0E0) |

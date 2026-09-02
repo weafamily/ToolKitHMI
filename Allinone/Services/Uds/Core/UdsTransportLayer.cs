@@ -94,7 +94,13 @@ namespace Allinone.Services.Uds.Core
         /// 发送 UDS 请求并等待响应 — 包含重试循环。
         /// 超时计时在请求发送完成后才开始，确保 ECU 有完整的响应时间。
         /// </summary>
-        public async Task<IsoTpTransactionResult> SendAndWaitAsync(byte[] data, int timeoutMs, CancellationToken ct = default)
+        /// <param name="allowRetry">
+        /// 是否允许传输层在 P2 超时后重发请求。
+        ///   true（默认）— 超时后按 <see cref="UdsTiming.MaxRetries"/> 重发（标准服务适用）；
+        ///   false — 仅发送一次，超时即放弃（用于安全访问 RequestSeed 等
+        ///           不可重发的握手步骤，避免重复请求干扰 ECU 安全状态机）。
+        /// </param>
+        public async Task<IsoTpTransactionResult> SendAndWaitAsync(byte[] data, int timeoutMs, CancellationToken ct = default, bool allowRetry = true)
         {
             ThrowIfNotOpen();
 
@@ -103,7 +109,8 @@ namespace Allinone.Services.Uds.Core
             // 超时路径经 UdsTransportTimeoutException 携带抛出——显示层据此以
             // 实测帧渲染请求列（含重发），替代按编码规则合成的推测帧
             var accumulatedLogs = new List<IsoTpFrameLog>();
-            for (int retry = 0; retry <= UdsTiming.MaxRetries; retry++)
+            int maxRetry = allowRetry ? UdsTiming.MaxRetries : 0;
+            for (int retry = 0; retry <= maxRetry; retry++)
             {
                 ct.ThrowIfCancellationRequested();
                 if (retry > 0)
@@ -180,7 +187,9 @@ namespace Allinone.Services.Uds.Core
             throw lastException switch
             {
                 UdsTransportTimeoutException timeoutEx => new UdsTransportTimeoutException(
-                    $"{timeoutEx.Message}，已重发 {UdsTiming.MaxRetries} 次仍无响应",
+                    maxRetry == 0
+                        ? timeoutEx.Message
+                        : $"{timeoutEx.Message}，已重发 {maxRetry} 次仍无响应",
                     timeoutEx.FrameLogs),
                 null => new TimeoutException("请求失败（已达最大重试次数）"),
                 _ => lastException

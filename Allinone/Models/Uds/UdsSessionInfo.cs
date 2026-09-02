@@ -15,8 +15,12 @@ namespace Allinone.Models.Uds
         /// <summary>当前会话类型 (null 表示协议栈未打开/未激活)</summary>
         public SessionType? CurrentSession { get; set; }
 
-        /// <summary>安全解锁状态</summary>
-        public SecurityUnlockState SecurityLevel { get; set; } = SecurityUnlockState.Locked;
+        /// <summary>
+        /// 安全解锁等级（原始子功能值，0 表示未解锁）。
+        /// ISO 14229-1 中安全等级为单字节，常见值如 0x01/0x03/0x05/0x11/0x61 等，
+        /// 故用 byte 而非枚举，避免新增扩展等级时被误映射为"未解锁"。
+        /// </summary>
+        public byte SecurityLevel { get; set; }
 
         public string TesterPresentStatus { get; set; } = "未启动";
 
@@ -28,8 +32,8 @@ namespace Allinone.Models.Uds
 
         /// <summary>安全等级显示文本</summary>
         public string SecurityLevelDisplay =>
-            SecurityLevel == SecurityUnlockState.Locked
+            SecurityLevel == 0
                 ? "未解锁"
-                : $"Level {(byte)SecurityLevel}";
+                : $"Level ${SecurityLevel:X2}";
     }
 }

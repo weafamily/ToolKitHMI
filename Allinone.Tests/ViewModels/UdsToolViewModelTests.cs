@@ -556,14 +556,50 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task SelectedService_SwitchTo0x14_HasNoSubFunctionOptions()
+    public async Task SelectedService_SwitchTo0x14_PopulatesDtcGroupOptionsAndDefaultsToAllDtcs()
     {
-        // 0x14 (清除诊断信息) 无子功能
+        // 0x14 (清除诊断信息) 以下拉方式选择 DTC 组，默认选中 0xFFFFFF
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
 
-        vm.SubFunctionOptions.Should().BeEmpty();
+        vm.SubFunctionOptions.Should().NotBeEmpty();
+        vm.SelectedSubFunction.Should().NotBeNull();
+        vm.SelectedSubFunction!.Payload.Should().Equal(new byte[] { 0xFF, 0xFF, 0xFF });
+        // 选中下拉不应把 DTC 组写入 DataPayload 框
+        vm.DataPayload.Should().BeEmpty();
+        // 负载框为空时前缀展示默认选中的组（0xFFFFFF）
+        vm.UdsRequestPrefix.Should().Be("14 FF FF FF");
+    }
+
+    [Fact]
+    public async Task SelectedService_SwitchTo0x14_DropdownChange_DoesNotLoadPayloadAndDrivesPrefix()
+    {
+        // 0x14 切换 DTC 组下拉：DataPayload 框保持空，前缀随选中组变化
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Payload!.SequenceEqual(new byte[] { 0x10, 0x00, 0x00 })));
+
+        // 切换下拉后 DataPayload 框仍为空
+        vm.DataPayload.Should().BeEmpty();
+        // 前缀跟随选中的 DTC 组（动力组 0x100000）
+        vm.UdsRequestPrefix.Should().Be("14 10 00 00");
+    }
+
+    [Fact]
+    public async Task SelectedService_SwitchTo0x19_DefaultsToReportSupportedDtc0x0A()
+    {
+        // 0x19 (读取 DTC 信息) 默认选中子功能 0x0A（报告支持的 DTC）
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19));
+
+        vm.SubFunctionOptions.Should().NotBeEmpty();
+        vm.SelectedSubFunction.Should().NotBeNull();
+        vm.SelectedSubFunction!.Value.Should().Be(0x0A);
     }
 
     [Fact]
@@ -1996,9 +2032,119 @@ public class UdsToolViewModelTests
         entry.StatusDetail.Should().Be("DID标识符未指定");
     }
 
+    [Fact]
+    public async Task SendUdsRequestCore_0x14_EmptyPayload_SendsGroupOnly()
+    {
+        var vm = await CreateViewModelAsync();
+        // P1-25：SendUdsRequestCoreAsync 检查 IsUdsStackOpen——通过连接流程驱动栈打开
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
+
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x14 });
+
+        await InvokeSendUdsRequestCoreAsync(vm);
+
+        // 验证实际发送：subFunction=null，DataPayload 恒为下拉选中的 DTC 组（默认所有 DTC=FF FF FF），无追加。
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(
+                0x14,
+                null,
+                null,
+                It.Is<byte[]?>(p => p != null && p.Length == 3 && p[0] == 0xFF && p[1] == 0xFF && p[2] == 0xFF),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<bool>()),
+            Times.Once());
+    }
+
+    [Fact]
+    public async Task SendUdsRequestCore_0x14_AppendsPayloadAfterGroup()
+    {
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
+
+        // 切换下拉到“动力组”(0x100000 → 10 00 00)
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions
+                .First(o => o.Payload != null && o.Payload.SequenceEqual(new byte[] { 0x10, 0x00, 0x00 })));
+
+        // 用户在 DataPayload 框输入额外数据 → 直接追加到 DTC 组之后一并发送
+        await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "DE AD BE EF");
+
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x14 });
+
+        await InvokeSendUdsRequestCoreAsync(vm);
+
+        // 完整请求 = 下拉 DTC 组 (10 00 00) + DataPayload 框内容 (DE AD BE EF)
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(
+                0x14,
+                null,
+                null,
+                It.Is<byte[]?>(p => p != null && p.Length == 7
+                    && p[0] == 0x10 && p[1] == 0x00 && p[2] == 0x00
+                    && p[3] == 0xDE && p[4] == 0xAD && p[5] == 0xBE && p[6] == 0xEF),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<bool>()),
+            Times.Once());
+    }
+
+    [Fact]
+    public async Task SendUdsRequestCore_0x14_GroupFFFFF_Payload02_Sends14FFFFF02()
+    {
+        // 用户场景：DTC 组下拉选 0xFFFFFF（所有 DTC），DataPayload 框输入 "02"
+        // 期望实际发送请求 = 14 FF FF FF 02（组在前，payload 在后追加）
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
+        // 默认已选中 0xFFFFFF；显式确认
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions
+                .First(o => o.Payload != null && o.Payload.SequenceEqual(new byte[] { 0xFF, 0xFF, 0xFF })));
+        await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "02");
+
+        _udsStackMock
+            .Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x14 });
+
+        await InvokeSendUdsRequestCoreAsync(vm);
+
+        _udsStackMock.Verify(
+            s => s.ExecuteAsync(
+                0x14,
+                null,
+                null,
+                It.Is<byte[]?>(p => p != null && p.Length == 4
+                    && p[0] == 0xFF && p[1] == 0xFF && p[2] == 0xFF && p[3] == 0x02),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<bool>()),
+            Times.Once());
+    }
+
     #endregion
 
-    #region P1-25：命令使能状态 + 命令序列失败中止
 
     /// <summary>通过反射调用 ExecuteCmdCommandAsync 并等待完成</summary>
     private static async Task InvokeExecuteCmdAsync(UdsToolViewModel vm)
@@ -2277,8 +2423,6 @@ public class UdsToolViewModelTests
         configLock.Release();
         (await exportTask.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue("释放锁后导出应完成");
     }
-
-    #endregion
 
     #endregion
 }
