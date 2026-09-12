@@ -1,6 +1,6 @@
 # AGENTS.md — Allinone 项目指南
 
-> **版本**: 2.2  
+> **版本**: 2.3  
 > **适用范围**: 全项目代码编写、Bug 修复、Review  
 > **强制级别**: 🔴 强制遵守 / 🟡 建议遵守 / 🟢 参考建议
 
@@ -85,9 +85,10 @@ dotnet publish Allinone/Allinone.csproj -c Release
 
 - 缩进：4 空格，不使用 Tab
 - 换行：CRLF (Windows 默认)
-- **文件编码：UTF-8 (无 BOM)** 🔴
+- **文件编码：全仓统一 UTF-8 (无 BOM)** 🔴
   - 由 `.editorconfig` 中 `charset = utf-8` 强制约束（IDE 自动应用）
-  - 源码文件（`.cs`/`.xaml`/`.md`/`.json`）一律以 UTF-8 保存，禁止使用 GBK/UTF-16 等其他编码
+  - **所有文本文件**（`.cs`/`.xaml`/`.md`/`.json`/`.csproj`/`.editorconfig`/`.gitattributes` 等工程文件）一律以 UTF-8 保存，禁止使用 GBK/UTF-16 等其他编码；新建文件由 `.editorconfig` 自动落到 UTF-8
+  - **代码生成器输出文件**（HwaIoGen 生成的 `.c`/`.h`/`.json` 等）默认同样写 UTF-8 (无 BOM)；仅当下游 ECU 工具链有明确编码要求时可例外，须在生成器处注释说明
   - 文件 IO（`File.ReadAllText`/`File.WriteAllText`/`StreamReader`/`StreamWriter`/`File.AppendAllText`）必须显式指定 `Encoding.UTF8` 或 `new UTF8Encoding(false)`，禁止依赖 `Encoding.Default`
   - 运行时通过 `RuntimeHostConfigurationOption` 配置 `System.Text.Encoding.Default = true`，使未显式指定编码的兜底场景也使用 UTF-8（避免中文 Windows 上 GBK 默认导致乱码）
   - **例外**：与硬件协议交互的字节流解码（如 TOSUN CAN 报文 ASCII 文本）可使用 `Encoding.ASCII`，需在调用处注释说明原因
@@ -251,10 +252,11 @@ public sealed class MyService : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
         // 释放顺序：先取消/停止后台任务，再关闭通道，最后释放 IDisposable 字段
-        try { _backgroundCts?.Cancel(); } catch { }
+        try { _backgroundCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已被并发释放（§5.2.1 容忍语境）
         _channelWriter?.TryComplete();
         // 带超时等待
-        try { _backgroundTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
+        try { _backgroundTask?.Wait(TimeSpan.FromSeconds(3)); }
+        catch (AggregateException) { } // 后台任务内部异常：任务侧已观察，释放路径不得外抛（§5.2.1 容忍语境）
         _cts?.Dispose();
         _semaphore?.Dispose();
     }
@@ -324,7 +326,8 @@ public sealed class MyService : IDisposable
 
 ### 5.2 异常处理红线 🔴
 
-- ❌ **禁止裸 catch** (`catch { }`) — 必须指定异常类型或记录日志
+- ❌ **禁止无类型裸 catch** (`catch { }`) — 任何场景都必须指定异常类型（含 §5.2.1 容忍语境）
+- ❌ **禁止空体 catch 泛滥** — 空 catch 块仅允许出现在 §5.2.1 列举的容忍语境，且必须带行内注释说明容忍原因；其余 catch 至少记录 Debug 日志
 - ❌ **禁止吞没致命异常** — StackOverflowException / OutOfMemoryException 等必须向上传播
 - ❌ **禁止 catch 后不做任何处理** — 至少记录 Debug 日志
 - ❌ **禁止在 finally 中抛出异常**
@@ -332,6 +335,32 @@ public sealed class MyService : IDisposable
 - ✅ CAN 操作异常返回 `false` + 日志（不抛出）
 - ✅ 硬件初始化异常被捕获后，服务降级为 `NullCanService` 空对象并记录 Error 日志（`IsAvailable=false`）
 - 🔴 Service 层 `catch (Exception)` 处必须调用 `IsFatalException` 分级，致命异常（OOM/SEH/StackOverflow/AccessViolation）重新抛出
+
+### 5.2.1 容忍性 catch 合法语境 🔴
+
+> 判定要件（三者缺一不可）：**指定具体异常类型** + **空体或注释** + **语境属于下列清单之一**。
+> 语境外的 `catch (Exception)` 必须记录日志并按红线走 `IsFatalException` 分级。
+
+| # | 语境 | 典型异常类型 | 说明 |
+|---|------|-------------|------|
+| 1 | Dispose / Close / 释放路径 | `ObjectDisposedException`、`AggregateException` | 释放竞态下对象已被并发释放/后台任务异常已由任务侧观察（§4.1 模板即此写法） |
+| 2 | CTS 触发点（`Cancel()`） | `ObjectDisposedException` | CTS 已被并发释放 |
+| 3 | 信号量 `Release()` | `ObjectDisposedException`、`SemaphoreFullException` | §4.1 已有条款，避免 finally 抛异常 |
+| 4 | 日志兜底（日志基础设施自身故障） | `Exception`（类型不可预知） | 故障源即日志通道自身，无日志可写（§5.4 示例即此写法）；**唯一**允许 `catch (Exception)` 空体的语境 |
+| 5 | 事件订阅者异常隔离 | `catch (Exception)` + **必须记日志后继续** | 非空体：记录后不影响其他订阅者（§7.3 / §14.2） |
+
+**违规示例**：
+```csharp
+catch { }                                  // ❌ 无类型裸 catch（任何场景禁止）
+catch (Exception) { }                       // ❌ 宽类型空体且非日志兜底语境
+catch (ObjectDisposedException) { }        // ❌ 类型正确但无注释、且无语境依据（出现在普通业务方法中）
+```
+
+**合规示例**：
+```csharp
+try { _cts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（§5.2.1-2）
+try { _log.Error(ex, "失败"); } catch (Exception) { }     // 日志兜底（§5.2.1-4）
+```
 
 ### 5.3 全局异常分级处理 🔴
 
@@ -351,7 +380,8 @@ public sealed class MyService : IDisposable
 
 ```csharp
 // ✅ 正确：日志调用自带 try-catch，日志失败不影响主流程
-try { _log.Error(ex, "操作失败"); } catch { }
+// （§5.2.1-4 日志兜底语境：故障源即日志通道自身，无日志可写，允许 catch (Exception) 空体）
+try { _log.Error(ex, "操作失败"); } catch (Exception) { }
 
 // ❌ 禁止：日志失败导致主流程崩溃
 _log.Error(ex, "操作失败"); // 如果 _log 为 null 会 NullReferenceException
@@ -930,3 +960,45 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 - [ ] KeepAlive 已按 2.5 判定；`KeepAlive=false` 页面有 11.3 代际守卫
 - [ ] `docs/views/XxxView-View.md` 已创建
 - [ ] 编译零警告，应用启动后页面可导航、`Logs/` 有该页日志输出
+
+---
+
+## 二十、版本控制与提交规范
+
+### 20.1 提交粒度 🔴
+
+- 🔴 **单主题单提交**：一次提交只承载一个 Bug 修复 / 一个功能 / 一类重构；禁止在同一提交中混合语义无关的改动
+- 🔴 修复与"顺手重构"分离提交；同一变更语义的测试适配（如因默认值变更导致的断言更新）随主提交一起提交，不留独立尾巴
+- 🟡 提交前运行 `git status` / `git diff --stat` 复核暂存内容，确认无无关文件混入（禁止 `git add .` / `git add -A` 一把梭）
+
+### 20.2 Commit Message 规范 🔴
+
+- 🔴 语言：中文
+- 🔴 三段式结构：
+  1. **主题行**：一句话概括变更类型与对象（可含"模块 + 动作"），如 `UDS 0x78 等待策略重构为 ISO 14229-2 标准语义 + 诊断日志两阶段发布`
+  2. **正文**：按逻辑域分节（`小标题：`）列要点，说明**为什么改**与**关键设计**，而非代码流水账
+  3. **验证结论**：结尾固定一行，注明构建与测试结果（如 `验证：dotnet build 零警告；全量 1099 测试通过`）
+- 🔴 多行消息提交方式（PowerShell 环境禁止 bash heredoc 语法）：
+  ```powershell
+  # 消息写入临时文件 → git commit -F → 用后删除
+  git commit -F .git/COMMIT_MSG_TMP
+  Remove-Item .git/COMMIT_MSG_TMP
+  ```
+
+### 20.3 提交前置检查 🔴
+
+执行 `git commit` 前必须逐项确认：
+
+- [ ] `dotnet build Allinone/Allinone.csproj` 零警告零错误
+- [ ] `dotnet test Allinone.Tests/Allinone.Tests.csproj` 全量通过（联动 §10.4 / §12.3）
+- [ ] 文档已同步（架构 MD / `docs/views/*.md`，联动 §11.1 / §16）
+- [ ] 回归测试已覆盖修改点（联动 §10.1 / §12.4）
+- [ ] 新增/修改的文本文件均为 UTF-8 无 BOM 编码（联动 §1.2；`.editorconfig` 生效范围外的手工创建文件需逐一确认）
+- [ ] 工作区无未暂存的遗漏文件（`git status` 干净后再提交）
+
+### 20.4 Push 审批 🔴
+
+- 🔴 **本地 commit 完成后不得自动 push**：必须先向用户展示提交摘要（commit 主题、文件数、增删行数、验证结论），经用户明确 review / approval 后方可执行 `git push`
+- 🔴 本仓为单分支模型（直接推 `main`，无 PR 流程）：用户的 push 批准即等价于 Code Review 通过
+- 🔴 push 失败（网络 / 凭据问题）重试不超过 1 次，仍失败则如实报告并等待用户处理；禁止静默反复重试或使用 `--force` 类破坏性操作（联动 Git 安全约定）
+- 🟡 push 成功后向用户回报推送区间（如 `aae559e..f7307a6 main -> main`）
