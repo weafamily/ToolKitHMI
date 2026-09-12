@@ -43,6 +43,14 @@
     <FontFamily x:Key="ComboFontFamily">'Segoe UI', 'Microsoft YaHei UI', 'Microsoft JhengHei UI', sans-serif</FontFamily>
 
     <!--
+        诊断日志/HEX 等宽字族：优先 CJK 等宽字体（中英文均等宽，保证日志含中文也对齐），
+        逐级回退：Sarasa Mono SC(更纱黑体等宽) → Noto Sans Mono CJK SC → Consolas(仅拉丁等宽)
+        → 微软雅黑 UI(比例，含中文时退化为当前行为) → 通用等宽。
+        目标机需安装任一 CJK 等宽字体（推荐开源更纱黑体 Sarasa Mono SC）才能对中文生效。
+    -->
+    <FontFamily x:Key="LogMonoFontFamily">'Sarasa Mono SC', 'Noto Sans Mono CJK SC', Consolas, 'Microsoft YaHei UI', monospace</FontFamily>
+
+    <!--
         ============================================================
         ComboBoxItem 基础样式（下拉列表项）
         字号 12 / SemiBold / 深色文本；工具栏派生样式覆盖为 12.5。
@@ -52,6 +60,8 @@
         <Setter Property="Padding" Value="12,8" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="SemiBold" />
+        <!-- 显式锁定下拉项字族，避免依赖继承产生差异；与 ComboBox 控制体统一为 ComboFontFamily -->
+        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
         <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
@@ -106,6 +116,7 @@
         <Setter Property="MinWidth" Value="150" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Padding" Value="12,0" />
         <Setter Property="Foreground" Value="#1565C0" />

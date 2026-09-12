@@ -134,6 +134,20 @@
           "DataIdentifier": "0x0FE3",
           "DidDescription": "Read Current Partition"
         }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF199",
+          "DidDescription": "ECUHardwareversionnumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF185",
+          "DidDescription": "PartNumber"
+        }
       }
     ],
     "0x2E": [
@@ -176,6 +190,22 @@
           "DidDescription": "Function Safely"
         },
         "DefaultValue": "AA AA AA"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF199",
+          "DidDescription": "ECUHardwareversionnumber"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF185",
+          "DidDescription": "PartNumber"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
       }
     ],
     "0x2F": [

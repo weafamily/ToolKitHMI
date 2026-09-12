@@ -100,6 +100,14 @@ namespace Allinone.Models.Uds
         private bool _isPositive;
         public bool IsPositive { get => _isPositive; set => SetProperty(ref _isPositive, value); }
 
+        private long _pendingId;
+
+        /// <summary>
+        /// 两阶段发布关联 ID：阶段一（Pending，请求发送即上屏）与阶段二（最终结果）
+        /// 携带同一 ID 配对，供 UI 原行补全；0 表示单阶段事件（发送前失败/SPR/错误行等）。
+        /// </summary>
+        public long PendingId { get => _pendingId; set => SetProperty(ref _pendingId, value); }
+
         private IReadOnlyList<IsoTpFrameLog> _frameLogs = Array.Empty<IsoTpFrameLog>();
         public IReadOnlyList<IsoTpFrameLog> FrameLogs
         {
@@ -107,7 +115,9 @@ namespace Allinone.Models.Uds
             set => SetProperty(ref _frameLogs, value);
         }
 
-        /// <summary>状态列显示文本（二态：正响应 Positive，其余一律 Negative）。</summary>
-        public string StatusDisplay => IsPositive ? "Positive" : "Negative";
+        /// <summary>状态列显示文本（三态：等待响应 Pending、正响应 Positive、其余 Negative）。</summary>
+        public string StatusDisplay => Status == UdsResponseStatus.Pending
+            ? "Pending"
+            : IsPositive ? "Positive" : "Negative";
     }
 }

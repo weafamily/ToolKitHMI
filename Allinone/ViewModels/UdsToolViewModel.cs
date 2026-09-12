@@ -151,7 +151,12 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => SelectedService);
             LoadConfigCommand = new DelegateCommand(async () => await LoadConfigurationAsync(), () => _configService != null);
             ExportTemplateCommand = new DelegateCommand(async () => await ExportTemplateAsync());
-            ClearLogCommand = new DelegateCommand(() => DiagnosticLog.Clear());
+            // 清空日志同步作废两阶段关联表——残留 Pending 行的补全事件将按新行追加
+            ClearLogCommand = new DelegateCommand(() =>
+            {
+                DiagnosticLog.Clear();
+                _pendingEntries.Clear();
+            });
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
             BatchSendDidsCommand = new DelegateCommand(
                 async () =>
@@ -465,22 +470,63 @@ namespace Allinone.ViewModels
         }
         public ObservableCollection<UdsServiceDescriptor> ServiceDescriptors { get; }
 
-        /// <summary>当前选中服务对应的 UDS 请求数据格式提示</summary>
-        public string RequestFormatHint => _selectedService?.Sid switch
+        /// <summary>
+        /// DataPayload 输入框水印：按当前服务/子功能提示需要输入的可变信息（方案 A——
+        /// 0x19 等"结构占位"不再预填到框内，框留空由本水印引导用户输入）。
+        /// 框非空时由 <see cref="MaterialMultiLineHexStyle"/> 模板自动隐藏。
+        /// </summary>
+        public string DataPayloadWatermark => _selectedService?.Sid switch
         {
-            0x10 => "格式: 0x10 [SubFunction]",
-            0x11 => "格式: 0x11 [SubFunction]",
-            0x27 => "格式: 0x27 [SubFunction]",
-            0x22 => "格式: 0x22 [DataIdentifier]",
-            0x2E => "格式: 0x2E [DataIdentifier] [Data]",
-            0x2F => "格式: 0x2F [DataIdentifier] [SF] [ControlState]",
-            0x31 => "格式: 0x31 [SF] [DID] [RoutineControlOptionRecord]",
-            0x14 => "格式: 0x14 [GroupOfDTC: 3Byte, FFFFFF 清除全部]",
-            0x19 => "格式: 0x19 [SF] [StatusMask: 1Byte, 00 报告所有状态DTC]",
-            0x28 => "格式: 0x28 [SF]",
-            0x85 => "格式: 0x85 [SF]",
-            0x23 => "格式: 0x23 [AddressAndLengthFormatIdentifier] [Addr] [Size]",
+            0x10 => "$10 诊断会话控制：无需输入数据（仅子功能）",
+            0x11 => "$11 ECU 复位：无需输入数据（仅子功能）",
+            0x27 => "$27 安全访问：密钥自动计算，无需输入",
+            0x22 => "$22 按标识符读取：无需输入数据（仅 DID）",
+            0x85 => "$85 DTC 设置控制：无需输入数据（仅子功能）",
+            0x14 => "$14 清除诊断：DTC 组通过下拉选择，无需输入数据",
+            0x19 => SelectedSubFunction?.Value switch
+            {
+                0x01 or 0x02 => "$19 状态掩码 1 字节",
+                0x03 => "$19 DTC 3 字节",
+                0x04 or 0x06 => "$19 DTC 3 字节 + 记录号 1 字节",
+                0x0A => "$19 0A子功能无需参数",
+                _ => "$19 输入可变参数",
+            },
+            0x2E => "$2E 写入数据 (HEX, 空格分隔)",
+            0x2F => SelectedSubFunction?.Value switch
+            {
+                0x00 => "$2F 归还控制权给 ECU：无需控制状态",
+                0x01 => "$2F 重置默认值：可选控制状态 (HEX)",
+                0x02 => "$2F 冻结当前状态：可选控制状态 (HEX)",
+                0x03 => "$2F 短期调整：控制状态 (HEX)",
+                _ => "$2F 控制状态 (HEX)",
+            },
+            0x31 => SelectedSubFunction?.Value switch
+            {
+                0x01 => "$31 启动例程：可选例程参数 (HEX)",
+                0x02 => "$31 停止例程：可选参数 (HEX)",
+                0x03 => "$31 请求例程结果：可选例程参数 (HEX)",
+                _ => "$31 例程参数 RoutineControlOptionRecord (HEX)",
+            },
+            // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
+            // 默认预填 "01"(普通通信报文)，框内值即实际发送字节，network 节点号由用户按需追加（可变输入）。
+            0x28 => "$28 network 1 字节(1=Normal, 2=Network, 3=Both)",
+            0x23 => "$23 MemoryAddress + MemorySize (HEX) — 当前不可用",
             _ => string.Empty
+        };
+
+        /// <summary>
+        /// DataPayload 输入框是否可编辑。仅当当前服务/子功能确实需要可变载荷输入时为 true；
+        /// 无需载荷的服务（0x10/0x11/0x22/0x27/0x85、0x14 的 DTC 组走下拉、0x19 的 0x0A、0x2F 的归还控制权 0x00）
+        /// 返回 false，UI 禁用输入——避免用户误输入被静默忽略，或（0x2F/0x31 非控制类子功能）
+        /// 被错误追加到报文尾部导致 NRC。0x2F 的 0x01/0x02 与 0x31 的 0x02/0x03 参数可选，故保留输入并提示"可选"。
+        /// </summary>
+        public bool IsDataPayloadEnabled => _selectedService?.Sid switch
+        {
+            0x10 or 0x11 or 0x22 or 0x27 or 0x85 or 0x14 => false,
+            0x19 => SelectedSubFunction?.Value != (byte)DtcReportType.ReportSupportedDtc,
+            0x2F => SelectedSubFunction?.Value != (byte)InputOutputControlType.ReturnControlToEcu,
+            0x31 => true, // 0x31 所有子功能均允许（0x02 停止/0x03 请求结果为可选参数，保留输入）
+            _ => true, // 0x2E 写入数据 / 0x28 通讯类型 / 0x23 地址大小 均允许
         };
 
 
@@ -930,11 +976,18 @@ namespace Allinone.ViewModels
 
         public BatchObservableCollection<UdsLogEntry> DiagnosticLog { get; } = new();
 
-        /// <summary>
+        // 两阶段发布关联表：PendingId → 已上屏的 Pending 行（等待最终结果补全）。
+        // 仅 UI 线程访问（AddDiagnosticLog 由 UiDispatcher 调度），无需加锁；
+        // Pending 行被上限裁剪淘汰时由完成路径兜底移除，不泄漏。
+        private readonly Dictionary<long, UdsLogEntry> _pendingEntries = new();
+
         /// <summary>
         /// P1-4：诊断日志统一添加入口——逐行实时写入（用户要求逐行通知 UI）：
         /// 每条日志立即 Add 到 DiagnosticLog（单条 Add 通知，DataGrid 增量追加），
         /// 超上限时批量裁剪最旧条目（内存有界）。
+        /// 两阶段发布：阶段一（Pending，发送即上屏）登记关联表；阶段二（最终结果）
+        /// 按 PendingId 原行补全（保持行位置/滚动位置，仅刷新该行属性），
+        /// Pending 行已被裁剪淘汰时回退为新行追加。
         /// UI 响应优化依赖：滚动节流 + 智能滚动（DataGridAutoScrollBehavior）、
         /// CanIdDisplay 物化（UdsLogEntry）、固定行高 + 省略号（UdsToolView.xaml）。
         /// 线程安全：BatchObservableCollection 的修改操作自动调度到 UI 线程。
@@ -942,12 +995,53 @@ namespace Allinone.ViewModels
         private void AddDiagnosticLog(UdsLogEntry entry)
         {
             if (entry == null) return;
+
+            // 两阶段发布：阶段二（最终结果）按 PendingId 原行补全
+            if (entry.PendingId != 0 && entry.Status != UdsResponseStatus.Pending)
+            {
+                if (_pendingEntries.TryGetValue(entry.PendingId, out var pending)
+                    && DiagnosticLog.Contains(pending))
+                {
+                    _pendingEntries.Remove(entry.PendingId);
+                    CompletePendingEntry(pending, entry);
+                    // 用户正查看该行详情时同步刷新（原地补全不触发 SelectionChanged）
+                    if (ReferenceEquals(_selectedLogEntry, pending))
+                        RefreshLogDetailItems();
+                    return;
+                }
+                // Pending 行已被裁剪淘汰/日志已清空——移除悬挂关联后按新行追加
+                _pendingEntries.Remove(entry.PendingId);
+            }
+            else if (entry.PendingId != 0)
+            {
+                _pendingEntries[entry.PendingId] = entry;
+            }
+
             DiagnosticLog.Add(entry);
             int overflow = DiagnosticLog.Count - MaxDiagnosticLogEntries;
             if (overflow > 0)
             {
                 DiagnosticLog.RemoveRangeBatch(overflow);
             }
+        }
+
+        /// <summary>
+        /// 将最终结果补全到既有 Pending 行（原地更新全部展示属性，行位置不变）。
+        /// UdsLogEntry 为 BindableBase，属性逐个触发 PropertyChanged，DataGrid 仅刷新该行。
+        /// </summary>
+        private static void CompletePendingEntry(UdsLogEntry pending, UdsLogEntry completion)
+        {
+            pending.Timestamp = completion.Timestamp;
+            pending.Direction = completion.Direction; // 同步刷新 CanIdDisplay 物化缓存
+            pending.Service = completion.Service;
+            pending.RequestData = completion.RequestData; // 补实测帧渲染（含超时重发帧）
+            pending.ResponseData = completion.ResponseData;
+            pending.ResponsePayload = completion.ResponsePayload;
+            pending.Status = completion.Status; // 触发 StatusDisplay 重算（Pending → 终态）
+            pending.NrcCode = completion.NrcCode;
+            pending.StatusDetail = completion.StatusDetail;
+            pending.IsPositive = completion.IsPositive;
+            pending.FrameLogs = completion.FrameLogs;
         }
 
         /// <summary>右侧详细信息面板是否可见（默认隐藏，右键菜单切换）</summary>
@@ -1130,8 +1224,8 @@ namespace Allinone.ViewModels
         {
             if (_selectedService == null) return;
 
-            // 服务切换时取消正在执行的批量任务
-            CancelBatchIfRunning();
+            // 服务切换时取消正在执行的批量任务，并标记取消后由批量循环 finally 将进度归零
+            CancelBatchIfRunning(resetProgress: true);
 
             // S3 修复：服务切换期间设置标志，阻止 OnSubFunctionChanged 和 CustomDid setter
             // 的 DataPayload 清空副作用，由本方法末尾统一清空一次，避免 3 次冗余清空
@@ -1180,9 +1274,19 @@ namespace Allinone.ViewModels
             {
                 DataPayload = string.Empty;
             }
+
+            // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
+            // 默认预填 "01"(普通通信报文)，使框内值与实际发送字节一致（修复"框空却发 28 01 01"的错位），
+            // network 节点号由用户按需追加（可变输入，非写死）。
+            if (_selectedService?.Sid == 0x28)
+            {
+                DataPayload = "01";
+            }
+
             UpdateRequestPreview();
 
-            RaisePropertyChanged(nameof(RequestFormatHint));
+            RaisePropertyChanged(nameof(DataPayloadWatermark));
+            RaisePropertyChanged(nameof(IsDataPayloadEnabled));
 
             // 服务切换后重置批量进度显示为空闲状态（0 / 当前 DID 预设总数）
             ResetBatchProgressDisplay();
@@ -1202,7 +1306,9 @@ namespace Allinone.ViewModels
                     return;
                 }
 
-                // 用户单独切换子功能时清空 payload（用户需重新输入），再刷新预览避免旧数据残留
+                // 方案 A：0x19 等"结构占位"不再预填到 DataPayload，框留空由
+                // DataPayloadWatermark 水印引导用户输入（撤销此前 0x19 预填占位行为）。
+                // 用户单独切换子功能时清空 payload（用户需重新输入），再刷新预览避免旧数据残留。
                 DataPayload = string.Empty;
 
                 // 应用 DID 预设的默认值（OOP 封装：服务自描述统一收敛默认值规则）
@@ -1215,7 +1321,16 @@ namespace Allinone.ViewModels
                 {
                     DataPayload = SelectedDidPreset.DefaultValue;
                 }
+
+                // 0x28 通讯控制：子功能切换后重新填充默认 communicationType(01)，
+                // network 节点号由用户按需追加；保证框内值与实际发送字节一致（非写死）。
+                if (_selectedService?.Sid == 0x28)
+                {
+                    DataPayload = "01";
+                }
             }
+            RaisePropertyChanged(nameof(DataPayloadWatermark));
+            RaisePropertyChanged(nameof(IsDataPayloadEnabled));
             UpdateRequestPreview();
         }
 
@@ -1254,17 +1369,14 @@ namespace Allinone.ViewModels
                 return string.Join(" ", parts);
             }
 
-            // 0x19: 读取 DTC 信息，需要状态掩码（1字节，默认 0x00）
-            // 子功能 0x0A (ReportSupportedDtc) 不需要状态掩码
+            // 0x19: 读取 DTC 信息。前缀只展示结构（SID + 子功能），
+            // 状态掩码由 DataPayload 框承载（0x01/0x02 需要，默认 0x00），不进入前缀显示，
+            // 与实际报文的可变数据保持分离（前缀=结构，Payload 框=可变数据）。
             if (_selectedService.Sid == 0x19)
             {
                 if (SelectedSubFunction != null)
                 {
                     parts.Add(SelectedSubFunction.Value.ToString("X2"));
-                }
-                if (SelectedSubFunction?.Value != 0x0A && string.IsNullOrWhiteSpace(DataPayload))
-                {
-                    parts.Add("00");
                 }
                 return string.Join(" ", parts);
             }
@@ -1558,6 +1670,9 @@ namespace Allinone.ViewModels
 
         private CancellationTokenSource? _batchCts;
 
+        // 服务切换取消批量任务后，由批量循环 finally 将进度显示归零（区别于直取消"停在中断处"）。
+        private bool _resetProgressOnBatchCancel;
+
         // P1-2 修复：页面级请求取消令牌——页面生命周期（导航/销毁/CAN 断开）即取消作用域，
         // 所有 UDS 请求链路显式传递，使在途请求可被真正中断。
         private CancellationTokenSource _requestCts = new();
@@ -1691,17 +1806,9 @@ namespace Allinone.ViewModels
             if (sid == 0x14)
             {
                 // 0x14 ClearDiagnosticInformation：GroupOfDTC 恒取自下拉选中的 DTC 组（SelectedSubFunction.Payload）。
-                // 若用户在 DataPayload 框输入了额外数据，则直接追加到 DTC 组之后一并发送。
-                var group = SelectedSubFunction?.Payload ?? new byte[] { 0xFF, 0xFF, 0xFF };
-                if (!string.IsNullOrWhiteSpace(DataPayload))
-                {
-                    var extra = ParseDataPayloadToBytes(DataPayload);
-                    payload = group.Concat(extra).ToArray();
-                }
-                else
-                {
-                    payload = group;
-                }
+                // DTC 组已通过下拉选择，DataPayload 框对 0x14 无效（已禁用且忽略），仅发送 DTC 组，
+                // 避免追加额外字节导致 ECU 否定响应 NRC（与 BuildUdsRequestPrefix 前缀注释保持一致）。
+                payload = SelectedSubFunction?.Payload ?? new byte[] { 0xFF, 0xFF, 0xFF };
             }
             else if (!string.IsNullOrWhiteSpace(DataPayload))
             {
@@ -2137,6 +2244,13 @@ namespace Allinone.ViewModels
                 {
                     IsBatchSending = false;
                 }
+                // 服务切换取消：循环 line 2085 写回的中断进度会盖过 OnServiceChanged 的复位，
+                // 故在此（finally，晚于该写回）再次归零；空闲切换由 OnServiceChanged 已处理。
+                if (_resetProgressOnBatchCancel)
+                {
+                    ResetBatchProgressDisplay();
+                    _resetProgressOnBatchCancel = false;
+                }
                 // 进度条与文字保持当前值（完成时 100%，取消时停在中断处），
                 // 仅在切换服务时由 OnServiceChanged 调用 ResetBatchProgressDisplay 归零。
                 try { _batchCts?.Dispose(); } catch (ObjectDisposedException) { } catch (Exception ex) { LogError(ex, "[UDS] Batch finally _batchCts Dispose 异常"); }
@@ -2146,10 +2260,12 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>取消正在执行的批量任务（服务切换 / CAN 断开 / 销毁时调用）</summary>
-        private void CancelBatchIfRunning()
+        /// <param name="resetProgress">true 时（服务切换）标记循环 finally 将进度显示归零；false（直取消/CAN 断开/销毁）停在中断处。</param>
+        private void CancelBatchIfRunning(bool resetProgress = false)
         {
             if (_batchCts != null && !_batchCts.IsCancellationRequested)
             {
+                _resetProgressOnBatchCancel = resetProgress;
                 try { _batchCts.Cancel(); } catch { }
             }
         }

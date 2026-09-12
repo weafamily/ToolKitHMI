@@ -11,7 +11,8 @@
              xmlns:toolkit="clr-namespace:Allinone"
              prism:ViewModelLocator.AutoWireViewModel="True"
              mc:Ignorable="d"
-             Background="Transparent">
+             Background="Transparent"
+             FontFamily="{StaticResource ComboFontFamily}">
 
     <UserControl.Resources>
         <!-- ========== 颜色常量（匹配主界面 / 侧边导航栏风格） ========== -->
@@ -113,6 +114,7 @@
         <!-- ========== 标签文字 ========== -->
         <Style x:Key="UdsLabelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="Foreground" Value="{StaticResource UdsTextSecondary}" />
             <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
@@ -262,15 +264,15 @@
         </Style>
 
         <Style x:Key="UdsSendDiagnosticButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
-            <Setter Property="Foreground" Value="#3949AB" />
-            <Setter Property="BorderBrush" Value="#3949AB" />
+            <Setter Property="Foreground" Value="{StaticResource UdsSecurity}" />
+            <Setter Property="BorderBrush" Value="{StaticResource UdsSecurity}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E8EAF6" />
+                    <Setter Property="Background" Value="#FBE9E7" />
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#C5CAE9" />
+                    <Setter Property="Background" Value="#FFCCBC" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -765,8 +767,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Style="{StaticResource UdsLabelStyle}"
-                                           ToolTip="{Binding RequestFormatHint, Mode=OneWay}">
+                                <TextBlock Grid.Column="0" Style="{StaticResource UdsLabelStyle}">
                                     <Run Text="实时数据(" /><Run Text="{Binding DataPayload, Converter={StaticResource HexByteCount}, Mode=OneWay}"
                                          /><Run Text="@" /><Run Text="{Binding CaretBytePosition, Mode=OneWay}" /><Run Text=")" />
                                 </TextBlock>
@@ -786,7 +787,8 @@
                                      Foreground="#1565C0"
                                      FontWeight="SemiBold"
                                      FontSize="14"
-                                     toolkit:WatermarkHelper.Watermark="Payload">
+                                     IsEnabled="{Binding IsDataPayloadEnabled, Mode=OneWay}"
+                                     toolkit:WatermarkHelper.Watermark="{Binding DataPayloadWatermark, Mode=OneWay}">
                                 <b:Interaction.Behaviors>
                                     <behaviors:HexByteInputBehavior MaxBytes="256" />
                                     <behaviors:TextBoxCaretBindingBehavior CaretIndex="{Binding CaretIndex, Mode=TwoWay}" />
@@ -852,7 +854,7 @@
                                     <DataTemplate>
                                         <TextBlock Text="{Binding TimeDisplay}"
                                                    Foreground="{StaticResource UdsTextMuted}"
-                                                   FontFamily="Consolas" FontSize="11"
+                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
                                                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -863,7 +865,7 @@
                                     <DataTemplate>
                                         <TextBlock Text="{Binding CanIdDisplay}"
                                                    Foreground="{StaticResource UdsTextPrimary}"
-                                                   FontFamily="Consolas" FontWeight="SemiBold"
+                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontWeight="SemiBold"
                                                    FontSize="11" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -874,7 +876,7 @@
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Service}"
                                                    Foreground="{StaticResource UdsTextPrimary}"
-                                                   FontFamily="Consolas" FontSize="11"
+                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
                                                    FontWeight="Bold"
                                                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
                                     </DataTemplate>
@@ -889,7 +891,7 @@
                                     <DataTemplate>
                                         <controls:MaxLinesTextBlock FullText="{Binding RequestData}" MaxLines="3"
                                                                     Foreground="{StaticResource UdsAccent}"
-                                                                    FontFamily="Consolas" FontSize="11"
+                                                                    FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
                                                                     Margin="6,3,6,3" TextWrapping="Wrap"
                                                                     VerticalAlignment="Center"
                                                                     HorizontalAlignment="Left" />
@@ -901,8 +903,8 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <controls:MaxLinesTextBlock FullText="{Binding ResponseData}" MaxLines="3"
-                                                                    Foreground="{StaticResource UdsOrange}"
-                                                                    FontFamily="Consolas" FontSize="11"
+                                                                    Foreground="{StaticResource UdsSecurity}"
+                                                                    FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
                                                                     Margin="6,3,6,3" TextWrapping="Wrap"
                                                                     VerticalAlignment="Center"
                                                                     HorizontalAlignment="Left" />
@@ -923,6 +925,10 @@
                                                         <DataTrigger Binding="{Binding IsPositive}" Value="True">
                                                             <Setter Property="Background" Value="#D6EDD8" />
                                                         </DataTrigger>
+                                                        <!-- 两阶段发布：请求已发送等待响应（含 0x78 等待）——中性蓝 -->
+                                                        <DataTrigger Binding="{Binding Status}" Value="Pending">
+                                                            <Setter Property="Background" Value="#E3F2FD" />
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
@@ -934,6 +940,9 @@
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsPositive}" Value="True">
                                                                 <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Status}" Value="Pending">
+                                                                <Setter Property="Foreground" Value="{StaticResource UdsAccent}" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -1009,7 +1018,7 @@
                                         <TextBlock x:Name="ValueTextBlock"
                                                    Text="{Binding Value}"
                                                    Foreground="{StaticResource UdsTextPrimary}"
-                                                   FontFamily="Consolas" FontSize="11"
+                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
                                                    TextWrapping="Wrap" VerticalAlignment="Top" />
                                     </ScrollViewer>
                                 </Grid>

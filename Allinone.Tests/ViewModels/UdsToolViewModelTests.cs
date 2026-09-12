@@ -534,25 +534,25 @@ public class UdsToolViewModelTests
     #region 服务选择
 
     [Fact]
-    public async Task SelectedService_SwitchTo0x22_UpdatesRequestFormatHint()
+    public async Task SelectedService_SwitchTo0x22_UpdatesDataPayloadWatermark()
     {
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
 
-        vm.RequestFormatHint.Should().Contain("0x22");
-        vm.RequestFormatHint.Should().Contain("DataIdentifier");
+        vm.DataPayloadWatermark.Should().Contain("22");
+        vm.DataPayloadWatermark.Should().Contain("按标识符读取");
     }
 
     [Fact]
-    public async Task SelectedService_SwitchTo0x27_UpdatesRequestFormatHint()
+    public async Task SelectedService_SwitchTo0x27_UpdatesDataPayloadWatermark()
     {
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x27));
 
-        vm.RequestFormatHint.Should().Contain("0x27");
-        vm.RequestFormatHint.Should().Contain("SubFunction");
+        vm.DataPayloadWatermark.Should().Contain("27");
+        vm.DataPayloadWatermark.Should().Contain("安全访问");
     }
 
     [Fact]
@@ -600,6 +600,243 @@ public class UdsToolViewModelTests
         vm.SubFunctionOptions.Should().NotBeEmpty();
         vm.SelectedSubFunction.Should().NotBeNull();
         vm.SelectedSubFunction!.Value.Should().Be(0x0A);
+    }
+
+    [Fact]
+    public async Task SelectedSubFunction_0x19_SubFn01_ShowsStatusMaskWatermarkEmptyPayload()
+    {
+        // 方案 A：0x19 子功能 0x01(reportNumberOfDTCByStatusMask) 不再预填占位，
+        // DataPayload 框留空、由水印"状态掩码 1 字节"引导用户输入；
+        // 前缀只展示结构(SID+子功能)
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01);
+        });
+
+        vm.DataPayload.Should().Be(string.Empty, "方案A: 0x19 不再预填占位，框留空由水印引导");
+        vm.DataPayloadWatermark.Should().Be("$19 状态掩码 1 字节");
+        vm.UdsRequestPrefix.Should().Be("19 01", "前缀只含 SID+子功能，状态掩码由 Payload 框承载");
+    }
+
+    [Fact]
+    public async Task SelectedSubFunction_0x19_SubFn02_PrefixOmitsStatusMask()
+    {
+        // 0x19 子功能 0x02(reportDTCByStatusMask)：状态掩码由 DataPayload 框承载，
+        // 不论框内填何值，前缀始终只展示 SID+子功能（19 02），不随掩码变化
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02);
+        });
+        vm.DataPayload.Should().Be(string.Empty, "方案A: 0x19 框留空由水印引导");
+        vm.DataPayloadWatermark.Should().Be("$19 状态掩码 1 字节");
+        vm.UdsRequestPrefix.Should().Be("19 02");
+
+        await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "08");
+        vm.UdsRequestPrefix.Should().Be("19 02", "前缀不含状态掩码，掩码仅在 Payload 框中");
+        vm.DataPayload.Should().Be("08", "状态掩码由 Payload 框驱动实际请求");
+    }
+
+    [Fact]
+    public async Task SelectedSubFunction_0x19_SubFn03_ShowsDtcWatermarkEmptyPayload()
+    {
+        // 方案 A：0x19 子功能 0x03(reportDTCSnapshotIdentification) 需要 DTC 号(3 字节)，
+        // DataPayload 框留空、由水印"$19 DTC 3 字节"引导；前缀只展示结构(19 03)
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x03);
+        });
+
+        vm.DataPayload.Should().Be(string.Empty, "方案A: 0x19 框留空由水印引导");
+        vm.DataPayloadWatermark.Should().Be("$19 DTC 3 字节");
+        vm.UdsRequestPrefix.Should().Be("19 03", "前缀只含 SID+子功能，DTC 由 Payload 框承载");
+    }
+
+    [Fact]
+    public async Task SelectedSubFunction_0x19_SubFn04_ShowsDtcAndRecordWatermarkEmptyPayload()
+    {
+        // 方案 A：0x19 子功能 0x04(reportDTCSnapshotRecordByDTCNumber) 需要 DTC 号(3 字节)+记录号(1 字节)，
+        // DataPayload 框留空、由水印引导；前缀只展示结构(19 04)
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x04);
+        });
+
+        vm.DataPayload.Should().Be(string.Empty, "方案A: 0x19 框留空由水印引导");
+        vm.DataPayloadWatermark.Should().Be("$19 DTC 3 字节 + 记录号 1 字节");
+        vm.UdsRequestPrefix.Should().Be("19 04");
+    }
+
+    [Fact]
+    public async Task DataPayloadWatermark_VariesByServiceAndSubFunction()
+    {
+        // 水印按服务/子功能提示需输入的可变信息；无载荷服务提示"无需输入"，
+        // 0x19 不同子功能水印不同（方案 A：框留空由水印引导）
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x10));
+        vm.DataPayloadWatermark.Should().Be("$10 诊断会话控制：无需输入数据（仅子功能）");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x2E));
+        vm.DataPayloadWatermark.Should().Be("$2E 写入数据 (HEX, 空格分隔)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x0A);
+        });
+        vm.DataPayloadWatermark.Should().Be("$19 0A子功能无需参数");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
+        vm.DataPayloadWatermark.Should().Be("$19 状态掩码 1 字节");
+    }
+
+    [Fact]
+    public async Task DataPayloadWatermark_2FAnd31_VaryBySubFunction()
+    {
+        // 0x2F/0x31 不同子功能要求的控制状态/例程参数不同，水印应随子功能切换而更新；
+        // 0x2F 0x01/0x02、0x31 0x02/0x03 参数可选，提示词含"可选"。
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x2F);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x00);
+        });
+        vm.DataPayloadWatermark.Should().Be("$2F 归还控制权给 ECU：无需控制状态");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x03));
+        vm.DataPayloadWatermark.Should().Be("$2F 短期调整：控制状态 (HEX)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
+        vm.DataPayloadWatermark.Should().Be("$2F 重置默认值：可选控制状态 (HEX)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02));
+        vm.DataPayloadWatermark.Should().Be("$2F 冻结当前状态：可选控制状态 (HEX)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x31);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02);
+        });
+        vm.DataPayloadWatermark.Should().Be("$31 停止例程：可选参数 (HEX)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
+        vm.DataPayloadWatermark.Should().Be("$31 启动例程：可选例程参数 (HEX)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x03));
+        vm.DataPayloadWatermark.Should().Be("$31 请求例程结果：可选例程参数 (HEX)");
+    }
+
+    [Fact]
+    public async Task SelectedService_0x28_PrepopulatesCommTypeAndKeepsNetworkVariable()
+    {
+        // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
+        // 关键修复：框内值必须与实际发送字节一致（此前框空却发 28 01 01，存在错位），
+        // 故服务/子功能切换后默认预填 "01"，network 节点号由用户按需追加（可变输入，非写死）。
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x28));
+        vm.SelectedSubFunction.Should().NotBeNull("0x28 应提供通讯控制类型下拉");
+
+        vm.DataPayloadWatermark.Should().Be("$28 network 1 字节(1=Normal, 2=Network, 3=Both)");
+        vm.DataPayload.Should().Be("01", "框内值即实际发送的首字节 communicationType，避免与发送值错位");
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x28 需要用户输入 communicationType/network，不应禁用");
+
+        // 切换子功能后默认 communicationType 仍保持为 "01"，network 节点号由用户追加
+        var otherSub = vm.SubFunctionOptions.First(o => o.Value != vm.SelectedSubFunction!.Value);
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedSubFunction = otherSub);
+        vm.DataPayload.Should().Be("01", "切换子功能后 communicationType 默认值保持，network 仍可追加");
+    }
+
+    [Fact]
+    public async Task IsDataPayloadEnabled_VariesByServiceAndSubFunction()
+    {
+        // 无需载荷的服务/子功能应禁用 DataPayload 输入，避免误输入被忽略或错误追加
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x10));
+        vm.IsDataPayloadEnabled.Should().BeFalse("0x10 仅子功能，无需载荷");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x22));
+        vm.IsDataPayloadEnabled.Should().BeFalse("0x22 读 DID 无载荷");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x27));
+        vm.IsDataPayloadEnabled.Should().BeFalse("0x27 密钥自动计算");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x2E));
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x2E 写入数据需要载荷");
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x0A);
+        });
+        vm.IsDataPayloadEnabled.Should().BeFalse("0x19 0x0A 无需参数");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x19 0x01 需要状态掩码");
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x2F);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x00);
+        });
+        vm.IsDataPayloadEnabled.Should().BeFalse("0x2F 归还控制权无需控制状态");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x2F 重置默认值控制状态可选，保留输入");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02));
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x2F 冻结当前状态控制状态可选，保留输入");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x03));
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x2F 短期调整需要控制状态");
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14);
+        });
+        vm.IsDataPayloadEnabled.Should().BeFalse("0x14 DTC 组走下拉，无需载荷");
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x31);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02);
+        });
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x31 停止例程参数可选，保留输入");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x03));
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x31 请求例程结果参数可选，保留输入");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x31 启动例程需要例程参数");
     }
 
     [Fact]
@@ -2065,8 +2302,10 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task SendUdsRequestCore_0x14_AppendsPayloadAfterGroup()
+    public async Task SendUdsRequestCore_0x14_IgnoresPayload_SendsGroupOnly()
     {
+        // 0x14 的 DTC 组已通过下拉选择，DataPayload 框对 0x14 无效（禁用且忽略）；
+        // 即便程序化设置 DataPayload，也仅发送下拉选中的 DTC 组，不追加任何额外字节。
         var vm = await CreateViewModelAsync();
         SetupCanConnectedMock();
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
@@ -2076,12 +2315,12 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
 
-        // 切换下拉到“动力组”(0x100000 → 10 00 00)
+        // 切换下拉到"动力组"(0x100000 → 10 00 00)
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions
                 .First(o => o.Payload != null && o.Payload.SequenceEqual(new byte[] { 0x10, 0x00, 0x00 })));
 
-        // 用户在 DataPayload 框输入额外数据 → 直接追加到 DTC 组之后一并发送
+        // 即便 DataPayload 框被设置额外数据，0x14 也应忽略，仅发送 DTC 组
         await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "DE AD BE EF");
 
         _udsStackMock
@@ -2091,25 +2330,24 @@ public class UdsToolViewModelTests
 
         await InvokeSendUdsRequestCoreAsync(vm);
 
-        // 完整请求 = 下拉 DTC 组 (10 00 00) + DataPayload 框内容 (DE AD BE EF)
+        // 实际发送 = 仅下拉 DTC 组 (10 00 00)，长度 3，无追加
         _udsStackMock.Verify(
             s => s.ExecuteAsync(
                 0x14,
                 null,
                 null,
-                It.Is<byte[]?>(p => p != null && p.Length == 7
-                    && p[0] == 0x10 && p[1] == 0x00 && p[2] == 0x00
-                    && p[3] == 0xDE && p[4] == 0xAD && p[5] == 0xBE && p[6] == 0xEF),
+                It.Is<byte[]?>(p => p != null && p.Length == 3
+                    && p[0] == 0x10 && p[1] == 0x00 && p[2] == 0x00),
                 It.IsAny<CancellationToken>(),
                 It.IsAny<bool>()),
             Times.Once());
     }
 
     [Fact]
-    public async Task SendUdsRequestCore_0x14_GroupFFFFF_Payload02_Sends14FFFFF02()
+    public async Task SendUdsRequestCore_0x14_GroupFFFFF_Payload02_Sends14FFFFF()
     {
         // 用户场景：DTC 组下拉选 0xFFFFFF（所有 DTC），DataPayload 框输入 "02"
-        // 期望实际发送请求 = 14 FF FF FF 02（组在前，payload 在后追加）
+        // 期望实际发送请求 = 14 FF FF FF（组在前，payload 被忽略，不追加）
         var vm = await CreateViewModelAsync();
         SetupCanConnectedMock();
         await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
@@ -2136,8 +2374,8 @@ public class UdsToolViewModelTests
                 0x14,
                 null,
                 null,
-                It.Is<byte[]?>(p => p != null && p.Length == 4
-                    && p[0] == 0xFF && p[1] == 0xFF && p[2] == 0xFF && p[3] == 0x02),
+                It.Is<byte[]?>(p => p != null && p.Length == 3
+                    && p[0] == 0xFF && p[1] == 0xFF && p[2] == 0xFF),
                 It.IsAny<CancellationToken>(),
                 It.IsAny<bool>()),
             Times.Once());
@@ -2422,6 +2660,85 @@ public class UdsToolViewModelTests
 
         configLock.Release();
         (await exportTask.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue("释放锁后导出应完成");
+    }
+
+    #endregion
+
+    #region 两阶段发布：Pending 行上屏 + 最终结果原行补全
+
+    [Fact]
+    public async Task DiagnosticEvent_TwoPhaseCompletion_UpdatesPendingRowInPlace()
+    {
+        // 协议栈两阶段发布：阶段一 Pending 行（发送即上屏）→ 阶段二最终结果携带
+        // 同一 PendingId → VM 原行补全（不追加新行，行位置/滚动位置保持）
+        var vm = await CreateViewModelAsync();
+
+        var pending = new UdsLogEntry
+        {
+            PendingId = 1, Service = "0x22", RequestData = "22 F1 90",
+            Status = UdsResponseStatus.Pending
+        };
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null, this, pending));
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count == 1, TimeSpan.FromSeconds(2),
+            "阶段一 Pending 行应已上屏");
+
+        vm.DiagnosticLog[0].Status.Should().Be(UdsResponseStatus.Pending);
+        vm.DiagnosticLog[0].StatusDisplay.Should().Be("Pending");
+
+        // 阶段二：正响应携带同一 PendingId → 原行补全
+        var completion = new UdsLogEntry
+        {
+            PendingId = 1, Service = "0x22", RequestData = "22 F1 90",
+            ResponseData = "62 F1 90 01", ResponsePayload = "62 F1 90 01",
+            Status = UdsResponseStatus.Positive, IsPositive = true
+        };
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null, this, completion));
+        await WaitUntilAsync(
+            () => vm.DiagnosticLog.Count == 1 && vm.DiagnosticLog[0].Status == UdsResponseStatus.Positive,
+            TimeSpan.FromSeconds(2), "阶段二应将 Pending 行补全为正响应终态");
+
+        vm.DiagnosticLog.Count.Should().Be(1, "完成事件应原行补全而非追加新行");
+        vm.DiagnosticLog[0].Should().BeSameAs(pending, "原地更新同一 UdsLogEntry 实例（行位置不变）");
+        vm.DiagnosticLog[0].ResponseData.Should().Be("62 F1 90 01");
+        vm.DiagnosticLog[0].StatusDisplay.Should().Be("Positive");
+    }
+
+    [Fact]
+    public async Task DiagnosticEvent_CompletionAfterClearLog_AppendsAsNewRow()
+    {
+        // 清空日志作废两阶段关联表后，迟到的完成事件不得写入已不存在的 Pending 行——
+        // 回退为按新行追加（含被上限裁剪淘汰的同场景兜底）
+        var vm = await CreateViewModelAsync();
+
+        var pending = new UdsLogEntry
+        {
+            PendingId = 7, Service = "0x22", RequestData = "22 F1 90",
+            Status = UdsResponseStatus.Pending
+        };
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null, this, pending));
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count == 1, TimeSpan.FromSeconds(2),
+            "Pending 行应已上屏");
+
+        // 清空日志：关联表同步作废
+        await DispatcherHelper.InvokeAsync(() => vm.ClearLogCommand.Execute(null));
+        vm.DiagnosticLog.Count.Should().Be(0);
+
+        // 迟到的完成事件：关联已失效 → 按新行追加（不得丢失最终结果）
+        var completion = new UdsLogEntry
+        {
+            PendingId = 7, Service = "0x22", RequestData = "22 F1 90",
+            Status = UdsResponseStatus.Timeout
+        };
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null, this, completion));
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count == 1, TimeSpan.FromSeconds(2),
+            "关联失效后完成事件应按新行追加");
+
+        vm.DiagnosticLog[0].Status.Should().Be(UdsResponseStatus.Timeout);
+        vm.DiagnosticLog[0].PendingId.Should().Be(7);
     }
 
     #endregion

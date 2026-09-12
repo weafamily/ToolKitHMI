@@ -221,15 +221,16 @@ namespace Allinone.Behaviors
             if (_isValid == isValid) return;
             _isValid = isValid;
 
+            // 仅以红色边框表达非法输入，不再弹出 ToolTip 提示（ErrorTooltip 保留以备扩展）。
+            AssociatedObject.ToolTip = null;
+
             if (isValid)
             {
                 AssociatedObject.BorderBrush = _originalBorderBrush;
-                AssociatedObject.ToolTip = null;
             }
             else
             {
                 AssociatedObject.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF4, 0x43, 0x36));
-                AssociatedObject.ToolTip = ErrorTooltip;
             }
         }
 

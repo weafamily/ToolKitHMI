@@ -64,7 +64,7 @@ namespace Allinone.ViewModels
         private string _sendPeriod = "100";
         private bool _isPeriodicSendChecked;
         private CanFrameType _sendFrameType = CanFrameType.STD;
-        private string _sendData = "00 00 00 00 00 00 00 00";
+        private string _sendData = "00 40 3F 00 00 00 00 00";
 
         // 服务运行时
         private ICanMessageObserver? _observer;
@@ -477,6 +477,9 @@ namespace Allinone.ViewModels
 
         /// <summary>是否正在周期发送（由 PeriodicLoopRunner 运行状态派生）</summary>
         public bool IsPeriodicRunning => _periodicRunner?.IsRunning ?? false;
+
+        /// <summary>SendId 输入框是否可编辑：周期发送运行中锁定，需停止后方可修改（避免运行期误改出非法 ID）</summary>
+        public bool IsSendIdEditable => !IsPeriodicRunning;
 
         /// <summary>切换报文发送面板展开/折叠</summary>
         public ICommand ToggleSendPanelCommand { get; }
@@ -1386,6 +1389,7 @@ namespace Allinone.ViewModels
                 onLoopFaulted: ex => LogError(ex, "[CAN] 周期发送循环异常退出"));
             _periodicRunner.Start();
             RaisePropertyChanged(nameof(IsPeriodicRunning));
+            RaisePropertyChanged(nameof(IsSendIdEditable));
             LogInfo($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
             return Task.CompletedTask;
         }
@@ -1417,6 +1421,7 @@ namespace Allinone.ViewModels
             _periodicRunner.Stop();
             _periodicRunner = null;
             RaisePropertyChanged(nameof(IsPeriodicRunning));
+            RaisePropertyChanged(nameof(IsSendIdEditable));
             LogInfo("[CAN] 停止周期触发");
         }
 

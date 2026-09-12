@@ -38,7 +38,7 @@
 | Phase 3 工厂+策略 | `IsSupported`/`Create`/`BuildRequest`；构建异常→ValidationError | 编码层 |
 | Phase 4 ISO-TP 传输 | SPR 分支无等待发送；否则 SendAndWait + NRC 0x78 循环（P2→P2*） | 时序层/传输层 |
 | Phase 5 解析响应 | 正响应/NRC/超时解析；5.1 特殊 SID 状态同步（会话/安全） | NRC 层/会话层 |
-| Phase 6 发布事件+日志 | `DiagnosticEvent`（仅最终响应触发一次） | 可观测性 |
+| Phase 6 发布事件+日志 | `DiagnosticEvent` 两阶段发布：发送前 Pending 行（UI 时效性，非 ISO 要求）+ 最终结果同 `PendingId` 原行补全；最终结果语义不变（仅对最终响应呈现完整行） | 可观测性 |
 
 ### 3.2 服务处理器（15 个，`Services/Uds/Services/`）
 
@@ -71,7 +71,7 @@
 | P2（默认响应超时） | 50ms | ISO 14229-2（服务器 25~5000ms 区间内） |
 | P2*（扩展） | 5000ms | Annex C，用于 0x11 复位等 |
 | P2_TP（0x3E） | 常量 2000ms；**D1 已修复（2026-08-19）**：0x3E 分支改读 `UdsTiming.TesterPresentP2Ms`（UdsProtocolStack.cs:465），实际生效 2000ms | 项目工程选择 |
-| 0x78 重试 | 最多 3 次 × P2*=5000ms，总预算 15s（`ResponsePendingRetryPolicy`）；每次 0x78 重置 P2*；等待期间不重发 | ISO 不设次数上限，工程双护栏 |
+| 0x78 重试 | 每次收到 0x78（含 ECU 连发）重启 P2* 窗口继续等待（`ResponsePendingRetryPolicy.WindowTimeoutMs`），不重发请求、不设次数上限；仅当 P2* 窗口内 ECU 无任何响应（含后续 0x78）→ 传输层窗口超时失败；窗口初值取配置 `P2StarTimeoutMs`（默认 5000ms），0x50 正响应广播的 P2*ServerMax 动态覆盖 | ISO 14229-2 标准语义（0x27/0x31/0x34/0x36 长处理 ECU 合法连发不被截断） |
 | S3Client | 4000ms < min(P2*, S3Server) | ISO 14229-2 |
 | TesterPresent 间隔 | 3000ms，功能寻址 0x7DF + SPR | §8.3 项目规则 |
 | ISO-TP | N_As/N_Ar=25ms、N_Bs/N_Br/N_Cs/N_Cr=75ms、STmin=10ms、BS=0（不限） | ISO 15765-2 |
@@ -180,13 +180,13 @@
 | ISO14229-TIM-P2STAR-01 | 0x11 用 P2* | 发送 0x11 | 上下文 TimeoutMs=5000ms |
 | ISO14229-TIM-P2TP-01 | 0x3E 用 P2_TP | 发送 0x3E | 上下文 TimeoutMs=2000ms（D1 已修复，测试断言 2000） |
 | ISO14229-TIM-078-01 | 0x78 单次挂起 | mock 先回 `7F xx 78`，再回正响应 | 最终 Success；等待切换 P2*；**不重发请求**（发送次数=1） |
-| ISO14229-TIM-078-02 | 预算耗尽 | mock 恒回 0x78 | 第 4 次后放弃（MaxRetries=3），Status=Timeout，文案含「重试超过预算上限」 |
+| ISO14229-TIM-078-02 | 窗口超时 | mock 连发 0x78 若干次后沉默 | 每次连发均重启 P2* 窗口继续等待（不重发、不截断）；窗口内 ECU 沉默 → Status=Timeout（不悬挂），断言等待超时序列逐次为 P2* |
 | ISO14229-TIM-078-03 | 0x78 期间取消 | 第 2 次挂起时 Cancel | 抛/转 OCE 语义统一（P2-18），不产生 Error 事件 |
 | ISO14229-TIM-SPR-01 | SPR 不等待 | 功能寻址 + 非 0x3E | `SendFramesWithoutWaitAsync` 被调，无超时等待，Success「已发送（抑制正响应）」 |
 | ISO14229-TIM-0x27-01 | 0x27 奇数等级 SPR 例外 | 功能寻址 + 0x27 奇数子功能 | 不抑制（Phase 0 例外规则），走正常等待路径（ReceiveAsync 被调） |
 | ISO14229-TIM-S3-01 | S3 客户端策略 | 参数校验 | S3Client(4000ms) < min(P2*=5000, S3Server)；TP 间隔 3000ms |
 
-> 实现技巧：时序测试全部**注入小值策略**（如 PerRetryTimeoutMs=50）或直接单测 `ResponsePendingRetryPolicy` 预算运算，禁止真实 sleep 断言；端到端 0x78 循环用 TaskCompletionSource 控制 mock 响应时序。
+> 实现技巧：时序测试全部**注入小值窗口**（如 P2StarTimeoutMs=100）或直接单测 `ResponsePendingRetryPolicy` 窗口值，禁止真实 sleep 断言；端到端 0x78 循环用 TaskCompletionSource / 队列 mock 控制 ECU 连发-沉默时序。
 
 ### 5.4 会话与安全序列（SES/SEC，P1）
 

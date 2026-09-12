@@ -840,7 +840,7 @@ public class UdsToolViewAcceptanceTests
         vm.UdsRequestPrefix.Should().Be("14 FF FF FF");
     }
 
-    [Fact(DisplayName = "AC-64 服务 0x19 非 0x0A 子功能前缀含状态掩码，0x0A 时无尾随 00")]
+    [Fact(DisplayName = "AC-64 服务 0x19 前缀只含 SID+子功能，状态掩码由 Payload 框承载")]
     public async Task AC64_0x19SubFunction_PrefixWithStatusMask()
     {
         var vm = await CreateViewModelAsync();
@@ -849,7 +849,7 @@ public class UdsToolViewAcceptanceTests
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02));
-        vm.UdsRequestPrefix.Should().Be("19 02 00");
+        vm.UdsRequestPrefix.Should().Be("19 02", "状态掩码已移至 Payload 框，前缀不显示");
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x0A));

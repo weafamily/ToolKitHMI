@@ -76,6 +76,61 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void BuildRequest_SubFn03_UsesDtcFromPayload()
+        {
+            // 0x03 reportDTCSnapshotIdentification: 19 03 [DTC: 3 字节]
+            var ctx = new UdsServiceContext
+            {
+                Sid = 0x19,
+                SubFunctionId = 0x03,
+                DataPayload = new byte[] { 0x01, 0x02, 0x03 }
+            };
+            var request = _handler.BuildRequest(ctx);
+
+            request.Should().Equal(new byte[] { 0x19, 0x03, 0x01, 0x02, 0x03 });
+        }
+
+        [Fact]
+        public void BuildRequest_SubFn03_EmptyPayload_Sends19_03()
+        {
+            // 无 DTC 输入时仅发出 SID+子功能（实际字节数由用户在 Payload 框补齐）
+            var ctx = new UdsServiceContext { Sid = 0x19, SubFunctionId = 0x03 };
+            var request = _handler.BuildRequest(ctx);
+
+            request.Should().Equal(new byte[] { 0x19, 0x03 });
+        }
+
+        [Fact]
+        public void BuildRequest_SubFn04_UsesDtcAndSnapshotRecordFromPayload()
+        {
+            // 0x04 reportDTCSnapshotRecordByDTCNumber: 19 04 [DTC: 3 字节] [SnapshotRecordNumber: 1 字节]
+            var ctx = new UdsServiceContext
+            {
+                Sid = 0x19,
+                SubFunctionId = 0x04,
+                DataPayload = new byte[] { 0x01, 0x02, 0x03, 0x04 }
+            };
+            var request = _handler.BuildRequest(ctx);
+
+            request.Should().Equal(new byte[] { 0x19, 0x04, 0x01, 0x02, 0x03, 0x04 });
+        }
+
+        [Fact]
+        public void BuildRequest_SubFn06_UsesDtcAndExtendedRecordFromPayload()
+        {
+            // 0x06 reportDTCExtendedDataRecordByDTCNumber: 19 06 [DTC: 3 字节] [ExtendedDataRecordNumber: 1 字节]
+            var ctx = new UdsServiceContext
+            {
+                Sid = 0x19,
+                SubFunctionId = 0x06,
+                DataPayload = new byte[] { 0x0A, 0x0B, 0x0C, 0x0D }
+            };
+            var request = _handler.BuildRequest(ctx);
+
+            request.Should().Equal(new byte[] { 0x19, 0x06, 0x0A, 0x0B, 0x0C, 0x0D });
+        }
+
+        [Fact]
         public void BuildRequest_SuppressPositiveResponse_SetsBit7()
         {
             var ctx = new UdsServiceContext

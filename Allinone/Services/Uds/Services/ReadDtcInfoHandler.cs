@@ -24,17 +24,33 @@ namespace Allinone.Services.Uds.Services
         {
             byte subFn = context.SubFunctionId ?? 0x02;
             if (context.SuppressPositiveResponse) subFn |= 0x80;
+            byte pureSubFn = (byte)(subFn & 0x7F);
 
-            byte statusMask = context.DataPayload != null && context.DataPayload.Length >= 1
-                ? context.DataPayload[0]
-                : (byte)0x00;
-
-            // 0x0A (reportSupportedDTCs) 无需状态掩码，请求格式: 19 0A
-            if ((subFn & 0x7F) == 0x0A)
+            // 0x0A (reportSupportedDTCs) 无参数，请求格式: 19 0A
+            if (pureSubFn == 0x0A)
                 return new byte[] { SupportedSid, subFn };
 
-            // 其他子功能: 19 [subFn] [statusMask]
-            return new byte[] { SupportedSid, subFn, statusMask };
+            // 0x01/0x02: 状态掩码类（1 字节），缺省 0x00
+            if (pureSubFn == 0x01 || pureSubFn == 0x02)
+            {
+                byte statusMask = context.DataPayload != null && context.DataPayload.Length >= 1
+                    ? context.DataPayload[0]
+                    : (byte)0x00;
+                return new byte[] { SupportedSid, subFn, statusMask };
+            }
+
+            // 0x03/0x04/0x06: 按 DTC 号类（非状态掩码类）
+            //   0x03     → 19 03 [DTC: 3 字节]
+            //   0x04/0x06 → 19 [SF] [DTC: 3 字节] [记录号: 1 字节]
+            // 参数全部取自 DataPayload 框（用户按子功能在 Payload 中输入对应字节数：
+            // 0x03 输入 3 字节 DTC，0x04/0x06 输入 3 字节 DTC + 1 字节记录号）。
+            byte[] payload = context.DataPayload ?? Array.Empty<byte>();
+            byte[] req = new byte[2 + payload.Length];
+            req[0] = SupportedSid;
+            req[1] = subFn;
+            if (payload.Length > 0)
+                Array.Copy(payload, 0, req, 2, payload.Length);
+            return req;
         }
 
         protected override UdsServiceResult ParsePositiveResponse(byte[] data, UdsServiceContext context)

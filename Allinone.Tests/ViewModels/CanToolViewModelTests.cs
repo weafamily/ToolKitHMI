@@ -222,7 +222,14 @@ public class CanToolViewModelTests
     public async Task SendDlc_SetTo8_UpdatesDefaultDataTo8Bytes()
     {
         var vm = await CreateViewModelAsync();
-        await DispatcherHelper.InvokeAsync(() => vm.SendDlc = "8");
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            // 清空已有数据 → RefreshDefaultData 走 GenerateDefaultData 全 0 填充路径；
+            // 初始 SendDlc 已为 "8"（SetProperty 相同值不触发），故先变更为 "7" 再设回 "8"
+            vm.SendData = string.Empty;
+            vm.SendDlc = "7";
+            vm.SendDlc = "8";
+        });
         vm.SendData.Should().Be("00 00 00 00 00 00 00 00");
     }
 

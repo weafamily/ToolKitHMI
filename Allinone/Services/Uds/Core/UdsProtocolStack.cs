@@ -71,8 +71,18 @@ namespace Allinone.Services.Uds.Core
         private int _sessionChangedDirty; // 0=无待发布, 1=有（Interlocked 原子）
         private UdsSessionInfo _pendingSessionSnapshot = new();
 
-        // P1-12 ③：0x78 重试策略（ISO 14229-1 时序语义 + 工程护栏，连接级可配置）
+        // P1-12 ③ + 0x78 优化：0x78 等待策略（ISO 14229-2 标准语义）——
+        // ECU 连发 0x78 每次重启 P2* 窗口继续等待（不重发请求、不设次数上限），
+        // 仅当 P2* 窗口内 ECU 无任何响应（含 0x78）→ 传输层窗口超时结束本次请求；
+        // OpenAsync 时由 UdsConnectionConfig.P2StarTimeoutMs 构建窗口初值，
+        // 收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 重建（ISO 14229-2 客户端义务）；
+        // 读写均发生在执行门内（Phase 5.1 写 / 0x78 循环读，同门串行），引用赋值原子
         private ResponsePendingRetryPolicy _retryPolicy = ResponsePendingRetryPolicy.Default;
+
+        // 两阶段发布：Pending 行关联 ID 序列（单调递增）。长耗时 0x78 等待期间 UI 无法
+        // 及时看到请求——请求发送即发布 Pending 行（阶段一），最终结果携带同一 ID 原行
+        // 补全（阶段二）。Interlocked 递增保证并发安全（多请求串行执行时也保持唯一）。
+        private long _pendingSeq;
 
         /// <summary>
         /// 修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层。
@@ -81,8 +91,7 @@ namespace Allinone.Services.Uds.Core
         /// </summary>
         private readonly AsyncExecutionGate _executionLock = new();
 
-        // P1-12 ③：NRC 0x78 重试护栏由 ResponsePendingRetryPolicy 封装（ISO 14229-1 时序语义
-        // + 次数/总预算双护栏，连接级可配置），不再使用硬编码常量
+        // P1-12 ③：NRC 0x78 重试护栏由 ResponsePendingRetryPolicy 封装（次数/总预算双护栏）
 
         // ============================================================
         //   属性
@@ -183,8 +192,10 @@ namespace Allinone.Services.Uds.Core
             try
             {
                 _connectionConfig = config;
-                // P1-12 ③：0x78 重试预算采用固定默认策略（MaxRetries=3，预算 = 3 × P2* 推导）
-                _retryPolicy = ResponsePendingRetryPolicy.Default;
+                // 0x78 优化：等待窗口由连接配置构建——P2* 初值取 P2StarTimeoutMs（非法值 ≤0 回退默认）；
+                // 收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 重建（见 Phase 5.1）
+                int p2StarMs = config.P2StarTimeoutMs > 0 ? config.P2StarTimeoutMs : UdsTiming.ExtendedP2Ms;
+                _retryPolicy = ResponsePendingRetryPolicy.Create(p2StarMs);
                 _canAdapter.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
                 _transport.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
                 _functionalCanId = functionCanId;
@@ -452,6 +463,11 @@ namespace Allinone.Services.Uds.Core
             UdsServiceResult result;
             string serviceName = $"0x{sid:X2}";
 
+            // 两阶段发布关联 ID 与请求字节——提升到外层 try 之外：外层 catch（取消/异常）
+            // 补全 Pending 行时需引用；发送前保持 0/空（发送前失败为单阶段事件）
+            long pendingId = 0;
+            byte[] requestData = Array.Empty<byte>();
+
             try
             {
                 // -----------------------------------------------
@@ -521,7 +537,6 @@ namespace Allinone.Services.Uds.Core
 
                 var handler = _serviceFactory.Create(sid);
                 serviceName = handler.ServiceName;
-                byte[] requestData;
 
                 try { requestData = handler.BuildRequest(context); }
                 catch (Exception ex)
@@ -546,7 +561,7 @@ namespace Allinone.Services.Uds.Core
                 //   支持 NRC 0x78 (ResponsePending) 循环等待（仅 SPR=false 时）：
                 //   - 首次请求使用标准 P2 超时
                 //   - 收到 0x78 后切换到 P2* (ExtendedP2Ms) 继续等待最终响应
-                //   - 只对最终响应触发一次 DiagnosticEvent
+                //   - 两阶段发布：发送即上屏 Pending 行，最终响应携带同一 PendingId 补全
                 // -----------------------------------------------
 
                 // P0 修复：SPR 分支 — 发送后不等待响应
@@ -567,6 +582,13 @@ namespace Allinone.Services.Uds.Core
                 int currentTimeout = context.TimeoutMs;
                 bool isFirstResponse = true;
                 int pendingRetryCount = 0;
+
+                // 两阶段发布（阶段 1/2）：请求即将进入传输（含 0x78 长等待）——
+                // 先发布 Pending 行使请求列即时上屏，最终结果携带同一 PendingId 原行补全。
+                // SPR 分支发送即返回、suppress 路径不出诊断行，均无需两阶段。
+                pendingId = !suppressDiagnosticEvent
+                    ? PublishPendingRequest(sid, requestData)
+                    : 0;
 
                 _log?.Info($"[UDS] SID=0x{sid:X2} 开始传输，首次响应超时={currentTimeout}ms");
                 try
@@ -598,17 +620,13 @@ namespace Allinone.Services.Uds.Core
 
                         if (isResponsePending)
                         {
-                            // P1-12 ③：重试预算由 ResponsePendingRetryPolicy 管控（ISO 14229-1 语义：
-                            // 每次 0x78 重置 P2* 继续等待、不重发请求；次数 + 总时间预算双护栏防 ECU 挂死；
-                            // 全程可取消——循环顶 ct.ThrowIfCancellationRequested）。
-                            if (_retryPolicy.IsExceeded(pendingRetryCount + 1, sw.ElapsedMilliseconds))
-                            {
-                                throw new TimeoutException(
-                                    _retryPolicy.ExceededMessage(sid, pendingRetryCount + 1));
-                            }
+                            // ISO 14229-2 标准语义（ResponsePendingRetryPolicy 管控）：
+                            // 每次收到 0x78（含 ECU 连发）重启 P2* 计时器继续等待、不重发请求、
+                            // 不设次数上限；仅当 P2* 窗口内 ECU 无任何响应（含 0x78）时
+                            // 由传输层窗口超时结束本次请求。全程可取消——循环顶 ct.ThrowIfCancellationRequested。
                             pendingRetryCount++;
-                            currentTimeout = _retryPolicy.NextTimeoutMs();
-                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending [{pendingRetryCount}/{_retryPolicy.MaxRetries}]，切换 P2*={currentTimeout}ms 继续等待");
+                            currentTimeout = _retryPolicy.WindowTimeoutMs;
+                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending（第 {pendingRetryCount} 次），重启 P2*={currentTimeout}ms 继续等待");
                             isFirstResponse = false;
                             continue;
                         }
@@ -620,7 +638,7 @@ namespace Allinone.Services.Uds.Core
                 {
                     _log?.Warn($"[UDS] SID=0x{sid:X2} 传输超时: {ex.Message} (耗时 {sw.ElapsedMilliseconds}ms)");
                     // 超时异常携带实测帧日志（含传输层重发的请求帧）→ 显示层以实测帧
-                    // 渲染请求列；无实测帧（如 0x78 预算超限）回退累计帧或空
+                    // 渲染请求列；无实测帧时回退累计帧或空（0x78 窗口超时亦走此路径）
                     var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs
                         ?? allFrameLogs;
                     result = new UdsServiceResult
@@ -631,7 +649,7 @@ namespace Allinone.Services.Uds.Core
                         ElapsedMs = sw.ElapsedMilliseconds,
                         FrameLogs = timeoutFrameLogs
                     };
-                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName, pendingId);
                     return result;
                 }
 
@@ -655,6 +673,8 @@ namespace Allinone.Services.Uds.Core
                 if (result.Success && sid == 0x10 && subFunction.HasValue)
                 {
                     _sessionState.TransitionTo((SessionType)subFunction.Value);
+                    // 0x78 优化（策略1）：采用 ECU 在 0x50 正响应中广播的 P2*ServerMax（ISO 14229-2）
+                    ApplyAdvertisedTimingFromSessionControl(responseData);
                 }
                 else if (result.Success && sid == 0x11)
                 {
@@ -668,7 +688,7 @@ namespace Allinone.Services.Uds.Core
                 // 必须在复位等待延迟之前发布：ECU 已回正响应，诊断行应即时上屏，
                 // 不应被下方 P3 复位延迟阻塞（延迟仅用于串行化后续请求）。
                 // -----------------------------------------------
-                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName, pendingId);
 
                 // 0x11 复位后等待 P3 服务器恢复时间（ISO 14229-1）：
                 // 硬复位(0x01)/KeyOffOn(0x02) 需要较长时间，软复位(0x03)相对较短。
@@ -688,8 +708,21 @@ namespace Allinone.Services.Uds.Core
             {
                 // 传输阶段取消（用户停止批量/断开/销毁）：预期控制流而非服务异常——
                 // 遵循 P2-18 约定返回结果对象而非裸抛（与排队阶段取消语义一致），
-                // 不触发 OnStackError/OnDiagnosticEvent（取消不是诊断结果，避免错误面板误报）
+                // 不触发 OnStackError（取消不是诊断结果，避免错误面板误报）。
+                // 两阶段补全例外：已上屏的 Pending 行必须给出终态，否则悬挂的
+                // "等待响应"会误导用户；未发布阶段一（发送前取消/抑制）则维持无事件。
                 _log?.Info($"[UDS] SID=0x{sid:X2} 执行被取消（耗时 {sw.ElapsedMilliseconds}ms）");
+                if (!suppressDiagnosticEvent && pendingId != 0)
+                {
+                    OnDiagnosticEvent(new UdsServiceResult
+                    {
+                        Success = false,
+                        Sid = sid,
+                        RequestData = requestData,
+                        TransportError = "请求执行被取消",
+                        ElapsedMs = sw.ElapsedMilliseconds
+                    }, serviceName, pendingId);
+                }
                 return new UdsServiceResult
                 {
                     Success = false,
@@ -707,7 +740,7 @@ namespace Allinone.Services.Uds.Core
                     TransportError = ex.Message,
                     ElapsedMs = sw.ElapsedMilliseconds
                 };
-                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName, pendingId);
                 return result;
             }
             finally
@@ -718,6 +751,28 @@ namespace Allinone.Services.Uds.Core
                 Interlocked.Exchange(ref _insideExecutionLock, 0);
                 FlushPendingSessionChanged();
             }
+        }
+
+        /// <summary>
+        /// 0x78 优化（策略1）：0x10 正响应后采用 ECU 广播的时序参数（ISO 14229-1 §9.3.1.2）——
+        /// 按 P2*ServerMax 重建 0x78 等待策略（P2* 窗口 = 广播值）。
+        /// 仅在执行门内（Phase 5.1）调用，与 0x78 循环的读取点同门串行，引用赋值原子。
+        /// </summary>
+        private void ApplyAdvertisedTimingFromSessionControl(byte[] responseData)
+        {
+            if (!SessionControlHandler.TryExtractTimingParameters(responseData, out int p2Ms, out int p2StarMs))
+                return; // 响应缺时序参数（截断帧/非标准 ECU）→ 保持当前策略
+
+            if (p2StarMs <= 0)
+            {
+                _log?.Warn($"[UDS] ECU 广播的 P2*ServerMax 无效（{p2StarMs}ms），" +
+                           $"保持当前 0x78 等待策略（{_retryPolicy.WindowTimeoutMs}ms）");
+                return;
+            }
+
+            _retryPolicy = ResponsePendingRetryPolicy.Create(p2StarMs);
+            _log?.Info($"[UDS] 采用 ECU 广播时序: P2={p2Ms}ms, P2*={p2StarMs}ms" +
+                       $" → 0x78 等待窗口 = {p2StarMs}ms");
         }
 
         public async Task<UdsServiceResult> ExecuteRawAsync(
@@ -748,11 +803,57 @@ namespace Allinone.Services.Uds.Core
             Interlocked.Exchange(ref _insideExecutionLock, 1);
             var sw = Stopwatch.StartNew();
 
+            // 两阶段发布关联 ID——提升到 try 之外：catch（超时/异常）补全 Pending 行时引用
+            long pendingId = 0;
+
             try
             {
-                var txResult = await _transport.SendAndWaitAsync(
-                    requestData, UdsTiming.ExtendedP2Ms, ct);
-                var responseData = txResult.ResponseData;
+                byte[] responseData;
+                IReadOnlyList<IsoTpFrameLog> allFrameLogs = Array.Empty<IsoTpFrameLog>();
+                int currentTimeout = UdsTiming.ExtendedP2Ms;
+                bool isFirstResponse = true;
+                int pendingRetryCount = 0;
+
+                // 两阶段发布（阶段 1/2）：发送即上屏 Pending 行，最终结果携带同一 PendingId 补全
+                pendingId = PublishPendingRequest(expectedSid, requestData);
+
+                // 0x78 (ResponsePending) 循环——与 ExecuteAsync 同构（ISO 14229-2 语义）：
+                // 每次收到 NRC 0x78（含 ECU 连发）不重发请求、重启 P2* 窗口继续等待最终响应；
+                // 仅当 P2* 窗口内无任何响应（含 0x78）由传输层超时结束，全程可取消。
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _sessionState.Touch();
+
+                    IsoTpTransactionResult txResult = isFirstResponse
+                        ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
+                        : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
+
+                    if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
+                    {
+                        var logs = new List<IsoTpFrameLog>(allFrameLogs);
+                        logs.AddRange(txResult.FrameLogs);
+                        allFrameLogs = logs.AsReadOnly();
+                    }
+
+                    responseData = txResult.ResponseData;
+
+                    bool isNegativeResponse = responseData.Length >= 3
+                        && responseData[0] == 0x7F && responseData[1] == expectedSid;
+                    bool isResponsePending = isNegativeResponse && responseData[2] == 0x78;
+
+                    if (isResponsePending)
+                    {
+                        pendingRetryCount++;
+                        currentTimeout = _retryPolicy.WindowTimeoutMs;
+                        _log?.Info($"[UDS] Raw SID=0x{expectedSid:X2} 收到 NRC 0x78 ResponsePending " +
+                                   $"（第 {pendingRetryCount} 次），重启 P2*={currentTimeout}ms 继续等待");
+                        isFirstResponse = false;
+                        continue;
+                    }
+
+                    break;
+                }
 
                 var result = new UdsServiceResult
                 {
@@ -761,14 +862,30 @@ namespace Allinone.Services.Uds.Core
                     RequestData = requestData,
                     ResponseData = responseData,
                     ElapsedMs = sw.ElapsedMilliseconds,
-                    FrameLogs = txResult.FrameLogs
+                    FrameLogs = allFrameLogs
                 };
 
                 if (!result.Success && responseData.Length >= 3 && responseData[0] == 0x7F)
                     result.NrcCode = responseData[2];
 
                 _sessionState.Touch();
-                OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
+                OnDiagnosticEvent(result, $"0x{expectedSid:X2}", pendingId);
+                return result;
+            }
+            catch (TimeoutException ex)
+            {
+                // 传输超时（含 0x78 窗口超时）——使用携带帧日志渲染请求列，无携带时回退空
+                var timeoutFrameLogs = (ex as UdsTransportTimeoutException)?.FrameLogs
+                    ?? Array.Empty<IsoTpFrameLog>();
+                var result = new UdsServiceResult
+                {
+                    Success = false, Sid = expectedSid,
+                    RequestData = requestData,
+                    TransportError = ex.Message,
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    FrameLogs = timeoutFrameLogs
+                };
+                OnDiagnosticEvent(result, $"0x{expectedSid:X2}", pendingId);
                 return result;
             }
             catch (Exception ex)
@@ -785,7 +902,7 @@ namespace Allinone.Services.Uds.Core
                     ElapsedMs = sw.ElapsedMilliseconds,
                     FrameLogs = timeoutFrameLogs
                 };
-                OnDiagnosticEvent(result, $"0x{expectedSid:X2}");
+                OnDiagnosticEvent(result, $"0x{expectedSid:X2}", pendingId);
                 return result;
             }
             finally
@@ -954,7 +1071,45 @@ namespace Allinone.Services.Uds.Core
             }
         }
 
-        private void OnDiagnosticEvent(UdsServiceResult result, string serviceName)
+        /// <summary>
+        /// 两阶段发布（阶段 1/2）：请求已构建、即将发送——立即发布 Pending 诊断行，
+        /// 请求列先行上屏（响应列留空），使长耗时 0x78 等待期间 UI 即时可见。
+        /// 返回关联 ID，供阶段 2（最终结果）携带以完成原行补全；调用方须在
+        /// 全部退出路径（最终响应/超时/取消/异常）发布携带同一 ID 的完成事件。
+        /// </summary>
+        private long PublishPendingRequest(byte sid, byte[] requestData)
+        {
+            long pendingId = Interlocked.Increment(ref _pendingSeq);
+            try
+            {
+                // 无实测帧日志（尚未发送）——DLC 按编码规则推测，请求列按 ISO-TP 编码
+                // 渲染（含 PCI 头，与完成行同构：FormatRequestDisplay 无帧时走
+                // BuildIsoTpMessageHex 推测兜底，Pending 行与最终行显示格式一致）
+                int reqDlc = CalculateRequestDlc(requestData, null);
+                DiagnosticEvent?.Invoke(this, new UdsLogEntry
+                {
+                    PendingId = pendingId,
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                    Direction = $"{_transport.TxId:X}(dlc={reqDlc})→{_transport.RxId:X}",
+                    Service = $"0x{sid:X2}",
+                    RequestData = FormatRequestDisplay(requestData, null),
+                    ResponseData = string.Empty,
+                    ResponsePayload = string.Empty,
+                    Status = UdsResponseStatus.Pending,
+                    IsPositive = false,
+                    FrameLogs = Array.Empty<IsoTpFrameLog>()
+                });
+                _log?.Debug($"[UDS] SID=0x{sid:X2} 请求已发送（PendingId={pendingId}），等待最终响应");
+            }
+            catch (Exception ex)
+            {
+                // P1-23：订阅者异常隔离，不影响主流程（AGENTS 5.2 禁止裸 catch——记录日志可诊断）
+                _log?.Error(ex, "[UDS] Pending DiagnosticEvent 订阅者异常（已隔离，不影响协议栈）");
+            }
+            return pendingId;
+        }
+
+        private void OnDiagnosticEvent(UdsServiceResult result, string serviceName, long pendingId = 0)
         {
             try
             {
@@ -968,9 +1123,10 @@ namespace Allinone.Services.Uds.Core
 
                 var respHex = FormatResponseDisplay(result.ResponseData, result.FrameLogs);
 
-                // DLC 计算 — 实际总线传输总字节数（实测帧日志优先，无帧日志按编码规则推测）：
-                //   请求方向: 发送帧（SF/FF/CF，不含流控）长度求和
-                //   响应方向: 接收帧长度求和；ECU 可用 CAN FD 响应经典 CAN 请求，故按实测帧判定
+                // DLC 计算 — 实际总线传输字节数（实测帧日志优先，无帧日志按编码规则推测）：
+                //   请求方向: 发送帧（SF/FF/CF，不含流控）长度求和（含超时重发）
+                //   响应方向: 仅计最后一段帧序（最终有效响应）——0x78 等多响应场景 DLC
+                //             与响应列显示同源对齐；ECU 可用 CAN FD 响应经典 CAN 请求，故按实测帧判定
                 int reqDlc = CalculateRequestDlc(result.RequestData, result.FrameLogs);
                 int respDlc = CalculateResponseDlc(result.ResponseData, result.FrameLogs);
                 
@@ -1002,6 +1158,7 @@ namespace Allinone.Services.Uds.Core
                 // ★ 合并为单行：请求 + 响应在同一行显示
                 DiagnosticEvent?.Invoke(this, new UdsLogEntry
                 {
+                    PendingId = pendingId,
                     Timestamp = now,
                     Direction = $"{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})",
                     Service = sid,
@@ -1044,7 +1201,11 @@ namespace Allinone.Services.Uds.Core
             return EstimateDlc(requestData.Length, _connectionConfig?.FdFrame ?? true);
         }
 
-        /// <summary>计算响应方向的 DLC，规则同 <see cref="CalculateRequestDlc"/>（实测 Receive 方向帧）。</summary>
+        /// <summary>
+        /// 计算响应方向的 DLC：实测 Receive 方向<b>最后一段帧序</b>（最终有效响应）的帧长求和，
+        /// 与响应列显示（BuildFrameStreamHex Receive）同源对齐——0x78 等多响应场景
+        /// 中间响应字节不计入；无帧日志时按编码规则推测兜底。
+        /// </summary>
         private int CalculateResponseDlc(byte[] responseData, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
             if (responseData == null || responseData.Length == 0)
@@ -1072,6 +1233,10 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 汇总指定方向（不含流控帧）的原始帧字节数；该方向无任何帧时返回 -1 表示不可实测。
+        /// 方向差异（与 BuildFrameStreamHex 同构，保证 DLC 与列显示一致）：
+        /// - 发送方向：全部发送帧求和（DLC = 总线实际传输总字节数，含超时重发）。
+        /// - 接收方向：仅计<b>最后一段帧序</b>（新 SF/FF 重置累加）——0x78 等多响应场景下
+        ///   DLC = 最终有效响应的字节数，与响应列显示同源对齐；中间响应（0x78）不计入。
         /// </summary>
         private static int SumFrameLengths(IReadOnlyList<IsoTpFrameLog>? frameLogs, IsoTpFrameDirection direction)
         {
@@ -1080,10 +1245,14 @@ namespace Allinone.Services.Uds.Core
 
             int total = 0;
             bool any = false;
+            bool lastSequenceOnly = direction == IsoTpFrameDirection.Receive;
             foreach (IsoTpFrameLog frame in frameLogs)
             {
                 if (frame.Direction != direction || frame.Kind == IsoTpFrameKind.FlowControl)
                     continue;
+                // 接收方向：新 SF/FF 开启新一段响应（0x78/首负后正），重置只计最后一段
+                if (lastSequenceOnly && frame.Kind != IsoTpFrameKind.ConsecutiveFrame)
+                    total = 0;
                 total += frame.RawData?.Length ?? 0;
                 any = true;
             }

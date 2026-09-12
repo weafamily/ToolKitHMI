@@ -27,6 +27,8 @@ namespace Allinone.Models.Uds
         /// <summary>UI 层捕获异常</summary>
         Exception,
         /// <summary>CAN 适配器未连接</summary>
-        CanNotConnected
+        CanNotConnected,
+        /// <summary>请求已发送，等待最终响应（含 NRC 0x78 等待窗口）——两阶段发布的第一阶段</summary>
+        Pending
     }
 }

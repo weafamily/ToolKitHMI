@@ -203,15 +203,20 @@ namespace Allinone.Services.Uds.Core
         {
             ThrowIfNotOpen();
 
-            // P1-11 ③：等待下一响应前同时清理帧缓存（与 SendAndWaitAsync 发请求前一致）——
-            // 上次中断的多帧残留 CF 不得污染 0x78 等待的最终响应
-            _adapter.ClearFrameBuffer(_rxId);
-
+            // ★ 0x78 竞态修复：移除入口处的 ClearFrameBuffer——0x78 后 ECU 可能已紧随
+            //    发送最终响应帧，该帧可能已缓存到 _frameBuffer，应让 ReceiveAsync 先查缓存
+            //    拾取它。仅在重试路径（前一 receiver 超时后）清空过期帧，避免污染本次重试。
             var lastException = (Exception?)null;
             for (int retry = 0; retry <= UdsTiming.MaxRetries; retry++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (retry > 0) await Task.Delay(UdsTiming.RetryDelayMs, ct);
+                if (retry > 0)
+                {
+                    await Task.Delay(UdsTiming.RetryDelayMs, ct);
+                    // ★ 仅重试时清空：前一 receiver 超时说明等待失败，
+                    //    缓存中的帧是迟到帧，应清除避免污染本次重试
+                    _adapter.ClearFrameBuffer(_rxId);
+                }
 
                 // 清理上次等待超时残留的已取消接收器，避免干扰后续等待
                 _adapter.ClearPendingReceivers(_rxId);

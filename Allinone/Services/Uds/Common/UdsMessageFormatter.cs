@@ -257,17 +257,22 @@ namespace Allinone.Services.Uds.Common
         /// 不截断尾部填充、不合成填充字节、不分行（换行由 UI 按列宽自然处理）。
         ///
         /// 这是诊断日志请求/响应列的统一数据入口（Single Source of Truth）：
-        /// 帧日志（状态机 LogFrame 记录）与详情面板 ISO-TP Frames 条目同源，
-        /// 保证"列显示 = 详情面板 = 实际总线字节"三者一致。
+        /// 帧日志（状态机 LogFrame 记录）与详情面板 ISO-TP Frames 条目同源。
         /// CAN FD 短帧含编码器 0xAA 物理填充、经典 CAN 发送帧为编码器有效字节、
         /// 接收帧为 ECU 实际发送字节（含其真实填充）——所见即总线所传。
-        /// 重发去重：超时重试会累计多次相同发送帧，仅取<b>首次传输尝试</b>的帧
-        /// （SF/FF 起始一次尝试，再次出现 SF/FF 即下一轮重发，截止）——
-        /// 重发次数由传输层错误信息注明，帧级证据（全部重发帧）保留在 ISO-TP Frames 详情面板。
+        ///
+        /// 方向差异（2026-09-04 0x78 显示缺陷修复）：
+        /// - 发送方向：超时重试会累计多次相同发送帧，仅取<b>首次传输尝试</b>的帧
+        ///   （SF/FF 起始一次尝试，再次出现 SF/FF 即下一轮重发，截止）——
+        ///   重发次数由传输层错误信息注明，帧级证据（全部重发帧）保留在 ISO-TP Frames 详情面板。
+        /// - 接收方向：新 SF/FF 开启<b>新一段响应</b>（0x78 中间响应、首负后正等合法多响应序列），
+        ///   <b>重置累加器只保留最后一段</b> = 最终有效响应——与 result.ResponseData、状态列
+        ///   语义一致；与 UdsProtocolStack.SumFrameLengths 接收方向的"最后一段"逻辑同构（DLC 对齐）。
+        ///   中间响应的帧级证据保留在 ISO-TP Frames 详情面板。
         /// </summary>
         /// <param name="frameLogs">本次请求的帧日志（收发双向）</param>
         /// <param name="direction">提取方向（Send=请求列，Receive=响应列）</param>
-        /// <returns>首次传输尝试的连续 hex 流；该方向无任何帧时返回空串（调用方走推测兜底）</returns>
+        /// <returns>发送方向=首次传输尝试 / 接收方向=最后一段响应的连续 hex 流；该方向无任何帧时返回空串（调用方走推测兜底）</returns>
         public static string BuildFrameStreamHex(IReadOnlyList<IsoTpFrameLog>? frameLogs, IsoTpFrameDirection direction)
         {
             if (frameLogs == null || frameLogs.Count == 0)
@@ -280,12 +285,21 @@ namespace Allinone.Services.Uds.Common
                 if (frame.Direction != direction || frame.Kind == IsoTpFrameKind.FlowControl)
                     continue;
 
-                // SF/FF 开启新一轮传输尝试：首次尝试已开始时遇到第二个 SF/FF，
-                // 说明是超时重发（重发必重发完整帧序），停止提取
                 if (frame.Kind != IsoTpFrameKind.ConsecutiveFrame)
                 {
-                    if (attemptStarted)
-                        break;
+                    if (direction == IsoTpFrameDirection.Send)
+                    {
+                        // 发送方向：SF/FF 开启新一轮传输尝试——超时重发必重发完整帧序，
+                        // 仅取首次尝试（再次出现 SF/FF 即下一轮重发，截止）
+                        if (attemptStarted)
+                            break;
+                    }
+                    else
+                    {
+                        // 接收方向：新 SF/FF 开启新一段响应（0x78 中间响应、首负后正等），
+                        // 重置累加器只保留最后一段 = 最终有效响应（与响应 DLC 同源对齐）
+                        sb.Clear();
+                    }
                     attemptStarted = true;
                 }
 

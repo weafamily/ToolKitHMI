@@ -892,7 +892,7 @@
                             Binding="{Binding Count}"
                             Header="计数" />
                         <DataGridTextColumn
-                            Width="80"
+                            Width="110"
                             Binding="{Binding Identifier}"
                             Header="标识符" />
                         <DataGridTextColumn
@@ -1026,8 +1026,8 @@
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="ID(hex)" />
-                                                <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}">
+                                                    Text="CanId" />
+                                                <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsSendIdEditable}">
                                                     <b:Interaction.Behaviors>
                                                         <behaviors:CanIdInputBehavior />
                                                     </b:Interaction.Behaviors>

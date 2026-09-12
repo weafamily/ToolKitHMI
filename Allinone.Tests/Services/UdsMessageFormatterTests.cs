@@ -377,5 +377,89 @@ namespace Allinone.Tests.Services
             UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
                 .Should().BeEmpty();
         }
+
+        // ── 0x78 显示缺陷修复（2026-09-04）：接收方向多响应序列只取最后一段 ──
+
+        [Fact]
+        public void BuildFrameStreamHex_ReceiveNrc78ThenFinal_ShowsFinalResponseOnly()
+        {
+            // 0x78 场景：SF(7F 22 78) + SF(最终响应)——响应列只显示最终有效响应，
+            // 0x78 中间响应不出现在列中（帧级证据保留在 ISO-TP Frames 详情面板）
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x22, 0xF1, 0x90 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x7F, 0x22, 0x78 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
+                .Should().Be("04 62 F1 90 01");
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_ReceiveNegativeThenPositive_ShowsFinalResponseOnly()
+        {
+            // 首负后正场景（用户截屏实测）：SF(7F 31 75) + SF(71 01 ...)——只显示最终肯定响应
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x05, 0x31, 0x01, 0x0F, 0xE1, 0x02, 0xAA, 0xAA } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x7F, 0x31, 0x75, 0x01, 0x00, 0x00, 0x00 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x05, 0x71, 0x01, 0x0F, 0xE1, 0x01, 0x00, 0x00 } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
+                .Should().Be("05 71 01 0F E1 01 00 00");
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_ReceiveMultiPendingThenMultiFrameFinal_ShowsLastSequence()
+        {
+            // 多次 0x78 + 多帧最终响应：只保留最后一段（FF+CF），前面的 0x78 SF 被重置；
+            // 对向 FC 帧照常跳过
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x7F, 0x22, 0x78 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x7F, 0x22, 0x78 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.FirstFrame,
+                        RawData = new byte[] { 0x10, 0x0E, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.FlowControl,
+                        RawData = new byte[] { 0x30, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ConsecutiveFrame,
+                        RawData = new byte[] { 0x21, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
+                .Should().Be("10 0E 62 F1 90 01 02 03 21 04 05 06 07 08 09 0A");
+        }
+
+        [Fact]
+        public void BuildFrameStreamHex_MixedDirections_MultiResponse_KeepsSendFirstAttemptAndReceiveLastSequence()
+        {
+            // 混合场景回归：发送方向"首次尝试"截断不受接收方向"最后一段"重置逻辑影响
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x22, 0xF1, 0x90 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x7F, 0x22, 0x78 } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x03, 0x22, 0xF1, 0x90 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ClassicSingleFrame,
+                        RawData = new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 } }
+            };
+
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Send)
+                .Should().Be("03 22 F1 90");
+            UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
+                .Should().Be("04 62 F1 90 01");
+        }
     }
 }

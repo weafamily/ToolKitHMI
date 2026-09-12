@@ -206,30 +206,205 @@ namespace Allinone.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
-        //  P1-12 ③：0x78 重试预算（ResponsePendingRetryPolicy）
+        //  两阶段发布：发送即上屏 Pending 行，最终结果携带同一 PendingId 补全
+        //  （长耗时 0x78 等待期间 UI 即时可见请求，响应结束再原行刷新）
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public async Task ExecuteAsync_Nrc78_ExceedsRetryBudget_ReturnsTimeoutFailure_WithoutHang()
+        public async Task ExecuteAsync_TwoPhasePublish_PendingThenPositiveWithSamePendingId()
         {
             var stack = CreateStack();
             (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
-            // ECU 持续回 0x78：SF [0x03, 0x7F, 0x22, 0x78]（3 字节净荷：7F 22 78）
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+
+            result.Success.Should().BeTrue();
+            entries.Should().HaveCount(2, "两阶段发布：阶段一 Pending + 阶段二最终结果");
+            entries[0].Status.Should().Be(UdsResponseStatus.Pending, "请求发送即上屏 Pending 行");
+            entries[0].PendingId.Should().BeGreaterThan(0);
+            entries[0].RequestData.Should().StartWith("03 22 F1 90",
+                "Pending 行请求列须含 ISO-TP PCI 头（SF 长度字节），与完成行显示格式同构");
+            entries[0].ResponseData.Should().BeNullOrEmpty("Pending 行响应列应留空等待补全");
+            entries[1].Status.Should().Be(UdsResponseStatus.Positive);
+            entries[1].PendingId.Should().Be(entries[0].PendingId, "最终结果与 Pending 行同 ID 配对（原行补全）");
+            entries[1].ResponseData.Should().NotBeNullOrEmpty();
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_TransportTimeout_CompletesPendingRowWithSamePendingId()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 适配器超时（含 0x78 窗口超时同路径）——Pending 行须补全为超时终态
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns((uint _, int _, CancellationToken _) => throw new TimeoutException("响应超时 (mock)"));
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+
+            result.Success.Should().BeFalse();
+            entries.Should().HaveCount(2);
+            entries[0].Status.Should().Be(UdsResponseStatus.Pending);
+            entries[1].Status.Should().Be(UdsResponseStatus.Timeout);
+            entries[1].PendingId.Should().Be(entries[0].PendingId, "超时终态须补全到既有 Pending 行");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_SuppressPositiveResponse_SingleEventWithoutPendingRow()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            stack.IsFunctionalAddressing = true; // 功能寻址 + 非 0x3E → 抑制正响应，发送即返回
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended);
+
+            result.Success.Should().BeTrue();
+            entries.Should().ContainSingle("SPR 分支发送即返回，无需两阶段");
+            entries[0].Status.Should().NotBe(UdsResponseStatus.Pending);
+            entries[0].PendingId.Should().Be(0, "单阶段事件不携带两阶段关联 ID");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_PreSendFailure_SingleEventWithoutPendingRow()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            // 0x60 非标准诊断服务——发送前即失败（未启用/不支持），不得出现悬挂 Pending 行
+            var result = await stack.ExecuteAsync(0x60);
+
+            result.Success.Should().BeFalse();
+            entries.Should().ContainSingle("发送前失败为单阶段事件");
+            entries[0].Status.Should().NotBe(UdsResponseStatus.Pending);
+            entries[0].PendingId.Should().Be(0);
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteRawAsync_TwoPhasePublish_PendingThenFinalWithSamePendingId()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            var result = await stack.ExecuteRawAsync(new byte[] { 0x22, 0xF1, 0x90 }, 0x22);
+
+            result.Success.Should().BeTrue();
+            entries.Should().HaveCount(2, "ExecuteRawAsync 同样两阶段发布");
+            entries[0].Status.Should().Be(UdsResponseStatus.Pending);
+            entries[1].Status.Should().Be(UdsResponseStatus.Positive);
+            entries[1].PendingId.Should().Be(entries[0].PendingId);
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  P1-12 ③ + ISO 14229-2：0x78 等待窗口（ResponsePendingRetryPolicy）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task ExecuteAsync_Nrc78_EcuPendsRepeatedly_ThenSilent_TimesOut_WithoutHang()
+        {
+            // ISO 14229-2：ECU 连发 0x78 每次重启 P2* 窗口继续等待（不设次数上限、不重发请求）；
+            // 仅当窗口内 ECU 沉默（不再回 0x78 也无最终响应）→ 传输层 P2* 窗口超时失败
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, new UdsConnectionConfig
+            {
+                RequestCanId = "0x7E0",
+                ResponseCanId = "0x7E8",
+                FunctionCanId = "0x7DF",
+                P2StarTimeoutMs = 100 // 小窗口：连发结束后快速超时
+            })).Should().BeTrue();
+
             var pendingResponse = new byte[] { 0x03, 0x7F, 0x22, 0x78 };
+            var receiveTimeouts = new List<int>();
             int receiveCount = 0;
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => { Interlocked.Increment(ref receiveCount); return pendingResponse; });
+                .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
+                .Returns((uint _, int _, CancellationToken _) =>
+                    // ECU 连发 5 次 0x78（超出任何历史次数护栏），随后沉默
+                    Interlocked.Increment(ref receiveCount) <= 5
+                        ? Task.FromResult(pendingResponse)
+                        : throw new TimeoutException("响应超时 (mock)"));
+            int sendCount = 0;
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback(() => Interlocked.Increment(ref sendCount));
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
             result.Success.Should().BeFalse();
-            result.TransportError.Should().Contain("0x78");
-            // 固定策略 MaxRetries=3：第 4 次 0x78 判定超限，不再继续等待（不悬挂）
-            receiveCount.Should().Be(4);
-            sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+            result.TransportError.Should().Contain("超时");
+            sendCount.Should().Be(1, "0x78 等待期间不得重发请求");
+            // 首次 P2=50ms；连发 5 次 0x78 每次重启 P2*=100ms 窗口继续等待；
+            // 第 6 次等待 ECU 沉默，传输层内部重试（retry 0..2）均以 100ms 窗口超时
+            receiveTimeouts.Should().Equal(new[] { 50, 100, 100, 100, 100, 100, 100, 100 },
+                "连发 0x78 逐次重启 P2* 窗口，而非按次数截断");
+            sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "P2*=100ms 小窗口快速失败（不悬挂）");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_Nrc78_EcuPendsRepeatedly_ThenFinalResponse_Succeeds()
+        {
+            // ISO 14229-2：ECU 连发 0x78 属长处理合法行为（总耗时可超 1×P2*，
+            // 常见 0x27/0x31/0x34/0x36），客户端每次重启 P2* 窗口等待，最终正响应 → 成功
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, new UdsConnectionConfig
+            {
+                RequestCanId = "0x7E0",
+                ResponseCanId = "0x7E8",
+                FunctionCanId = "0x7DF",
+                P2StarTimeoutMs = 100
+            })).Should().BeTrue();
+
+            int receiveCount = 0;
+            var receiveTimeouts = new List<int>();
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
+                .Returns((uint _, int _, CancellationToken _) =>
+                {
+                    int call = Interlocked.Increment(ref receiveCount);
+                    return call <= 3
+                        ? Task.FromResult(new byte[] { 0x03, 0x7F, 0x22, 0x78 })
+                        : Task.FromResult(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+                });
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeTrue("ECU 连发 0x78 后的最终正响应应被接受");
+            receiveTimeouts.Should().Equal(new[] { 50, 100, 100, 100 },
+                "首次 P2=50ms，3 次连发 0x78 每次重启 P2*=100ms 窗口继续等待");
             stack.Dispose();
         }
 
@@ -579,6 +754,83 @@ namespace Allinone.Tests.Services
             entry!.Direction.Should().Be("7E0(dlc=4)→7E8(dlc=5)");
             // 请求列含 SF PCI 长度声明（02/03 恢复长度信息）
             entry.RequestData.Should().Be("03 22 F1 90");
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  0x78 优化：等待窗口接入配置（策略2）+ ECU 广播 P2*（策略1）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task ExecuteAsync_SessionControlPositive_AdvertisedP2StarOverridesWaitWindow()
+        {
+            // 策略1：0x50 正响应广播 P2ServerMax=0x0032(50ms)、P2*ServerMax=0x000A(10×10ms=100ms)
+            // → 后续 0x78 等待窗口 = 广播 P2*(100ms)，覆盖连接配置默认 5000ms
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            // SF（PCI=06，6B 净荷）: 50 03 00 32 00 0A（P2=50ms，P2*=100ms）
+            responseQueue.Enqueue(new byte[] { 0x06, 0x50, 0x03, 0x00, 0x32, 0x00, 0x0A });
+            responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 }); // 0x22 首个响应：0x78
+            var receiveTimeouts = new List<int>();
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
+                .Returns((uint _, int _, CancellationToken _) =>
+                    responseQueue.Count > 0
+                        ? Task.FromResult(responseQueue.Dequeue())
+                        : throw new TimeoutException("响应超时 (mock)"));
+
+            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)
+                .WaitAsync(TimeSpan.FromSeconds(5))).Success.Should().BeTrue();
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeFalse();
+            // 跳过 0x10 首次与 0x22 首次等待：0x78 后所有等待窗口均为广播 P2*=100ms
+            //（沉默窗口由传输层内部重试 3 次尝试，仍以 100ms 窗口计）——证明采用 ECU 广播值而非默认 5000ms
+            receiveTimeouts.Skip(2).Should().HaveCount(3, "1 个 0x78 后窗口 + 传输层 2 次内部重试");
+            receiveTimeouts.Skip(2).Should().OnlyContain(t => t == 100,
+                "0x50 广播的 P2*ServerMax=100ms 已覆盖默认 5000ms 等待窗口");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_SessionControlPositiveWithoutTiming_KeepsConfiguredWindow()
+        {
+            // 反向用例：截断的 0x50 响应（无时序参数字节）不得更新策略，
+            // 保持连接配置的 0x78 等待窗口（P2StarTimeoutMs=150ms）
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, new UdsConnectionConfig
+            {
+                RequestCanId = "0x7E0",
+                ResponseCanId = "0x7E8",
+                FunctionCanId = "0x7DF",
+                P2StarTimeoutMs = 150
+            })).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 }); // 仅 SID+会话类型，无 P2/P2* 字节
+            responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 });
+            var receiveTimeouts = new List<int>();
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
+                .Returns((uint _, int _, CancellationToken _) =>
+                    responseQueue.Count > 0
+                        ? Task.FromResult(responseQueue.Dequeue())
+                        : throw new TimeoutException("响应超时 (mock)"));
+
+            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)
+                .WaitAsync(TimeSpan.FromSeconds(5))).Success.Should().BeTrue();
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeFalse();
+            receiveTimeouts.Skip(2).Should().HaveCount(3, "1 个 0x78 后窗口 + 传输层 2 次内部重试");
+            receiveTimeouts.Skip(2).Should().OnlyContain(t => t == 150,
+                "截断响应未携带时序参数，0x78 等待窗口保持配置 P2StarTimeoutMs=150ms");
             stack.Dispose();
         }
     }

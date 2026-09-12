@@ -134,7 +134,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 2. **非阻塞互斥**：`_sendLock`（`VM:1646`）三处 `WaitAsync(0)`——被占用直接放弃而非死等，杜绝 UI 命令排队堆积；`_configLock`（`VM:1649`）用 `WaitAsync()` 阻塞等待，保证加载/导出串行不丢操作。
 3. **代际身份 / 快照隔离**：批量执行前 `DidPresetOptions.ToList()` 快照（`VM:2078`），执行期间用户切换服务不影响正在跑的列表；`_batchCts` 每次新建、finally 释放并置 null（`VM:2068`/`:2204`）。
 4. **副作用抑制标志**：`_isBatchUpdatingCanIds`（`VM:55`）避免 CAN ID 中间态热更新（tx 新 / rx 旧）；`_isServiceChanging`（`VM:59`）把服务切换期间的 3 次 `DataPayload` 清空收敛为末尾统一 1 次；`_isDidInternalUpdate`（`VM:521`）阻断 `SelectedDidPreset ↔ CustomDid` 互相通知递归。
-5. **订阅者异常隔离**（协议栈侧）：`PublishSessionChanged`（`UdsProtocolStack.cs:883`）、`OnDiagnosticEvent`（`:907`）、`OnStackError`（`:1123`）均 try/catch 记 Error 后继续；会话变更「锁内只记录、锁外发布」（`:864`/`:899`），防订阅者同步重入自死锁。
+5. **订阅者异常隔离**（协议栈侧）：`PublishSessionChanged`（`UdsProtocolStack.cs:1050`）、`PublishPendingRequest`（`:1080`）、`OnDiagnosticEvent`（`:1110`）、`OnStackError`（`:1315`）均 try/catch 记 Error 后继续；会话变更「锁内只记录、锁外发布」，防订阅者同步重入自死锁。
 6. **DiagnosticLog 有界化**：`BatchObservableCollection` + `RemoveRangeBatch`（`VM:852`/`:865`），超限一次 Reset 通知，避免逐条移除的通知风暴。
 
 ---
@@ -363,7 +363,6 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `CanStatusDisplay` | `string { get; }` | `未连接` 或 `{驱动}-{通道}`（`VM:386`） |
 | `RefreshCanStatus()` | `void` | 从快照刷新，保证不抛异常（`VM:371`） |
 | `SelectedService` / `ServiceDescriptors` | `UdsServiceDescriptor?` / `ObservableCollection<UdsServiceDescriptor>` | 12 项内置（`VM:412`/`:426`） |
-| `RequestFormatHint` | `string { get; }` | 按 SID 返回格式提示（`VM:429`） |
 | `SelectedSubFunction` / `SubFunctionOptions` | `EnumOption?` / `ObservableCollection<EnumOption>` | `VM:452`/`:463` |
 | `SelectedDidPreset` / `DidPresetOptions` | `UdsDidDefinition?` / `ObservableCollection<UdsDidDefinition>` | `VM:471`/`:502` |
 | `CustomDidInput` / `CustomDid` / `DidDisplayText` / `IsDidDropDownOpen` | `string` / `string` / `string{get;}` / `bool` | `VM:527`/`:534`/`:572`/`:585` |
@@ -415,21 +414,22 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 
 ### 4.3 事件契约
 
-**`DiagnosticEvent : EventHandler<UdsLogEntry>`**——协议栈 `OnDiagnosticEvent`（`UdsProtocolStack.cs:907`）构造后发布：
+**`DiagnosticEvent : EventHandler<UdsLogEntry>`**——**两阶段发布**（长耗时 0x78 等待期间 UI 即时可见请求）：阶段一（`PublishPendingRequest`，`UdsProtocolStack.cs:1073`）在请求发送前发布 `Status=Pending` 行（请求列/DLC 已就绪、响应列留空）；阶段二（`OnDiagnosticEvent`，`UdsProtocolStack.cs:1103`）在最终响应/超时/取消/异常时发布携带同一 `PendingId` 的完整行。VM 按 `PendingId` 原行补全（`VM:991-1022`），行位置与滚动位置不变；SPR 分支、发送前失败（校验/未启用/构建失败）为单阶段事件（`PendingId=0`，直接整行追加）。字段表：
 
 | 字段 | 类型 | 取值 |
 |---|---|---|
+| `PendingId` | `long` | 两阶段关联 ID（阶段一/阶段二配对）；0=单阶段事件（发送前失败/SPR） |
 | `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 按 `.` 截断（`UdsLogEntry.cs:20`） |
-| `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`） |
+| `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`）；Pending 行为 `{txId:X}(dlc={reqDlc})→{rxId:X}`（响应 DLC 待补全） |
 | `Service` | `string` | `0x{Sid:X2}` |
-| `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔，无填充不分行，随列宽自然换行） |
-| `ResponseData` | `string` | 基于帧日志渲染，填充 `0xCC`；跳过流控帧（`:1059`） |
+| `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔，无填充不分行，随列宽自然换行）；Pending 行同样按 ISO-TP 编码渲染（含 PCI 头，与完成行同构——`FormatRequestDisplay(requestData, null)` 推测兜底） |
+| `ResponseData` | `string` | 基于帧日志渲染，填充 `0xCC`；跳过流控帧（`:1059`）；Pending 行为空（等待补全） |
 | `ResponsePayload` | `string` | 原始响应字节 HEX（详情面板 Payload/ASCII/DTC 解析源） |
-| `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected（`UdsResponseStatus.cs:13`） |
+| `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected/**Pending**（两阶段瞬态等待态，`UdsResponseStatus.cs:13`） |
 | `NrcCode` | `byte?` | 仅 `Negative` 有效 |
 | `StatusDetail` | `string` | 校验错误/中止原因等；传输超时含「响应超时 (Nms)，已重发 N 次仍无响应」 |
-| `IsPositive` | `bool` | 状态列二态染色依据（`xaml:852`/`:864`） |
-| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 详情面板「ISO-TP Frames」来源（`VM:919`）；超时重发场景**保留全部重发帧**（帧级证据，与请求列去重互补） |
+| `IsPositive` | `bool` | 状态列染色依据：正响应绿/其余红/等待响应蓝（`xaml:852`-`:872`） |
+| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 详情面板「ISO-TP Frames」来源（`VM:919`）；超时重发场景**保留全部重发帧**（帧级证据，与请求列去重互补）；Pending 行为空 |
 
 **`SessionChanged : EventHandler<UdsSessionInfo>`**（载荷 `UdsSessionInfo.cs:26`）：`EcuAddress`、`CurrentSession`（`SessionType?`，null=未激活）、`SecurityLevel`（`Locked/Level1/Level3/Level5`）、`TesterPresentStatus`、`LastActivity`；派生 `CurrentSessionDisplay`（`:41`）、`SecurityLevelDisplay`（`:45`）直接绑定工具栏。VM 侧记 Info 后整体替换 `SessionInfo`（`VM:180-185`）。
 
@@ -548,7 +548,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-10 | 栈打开，`SelectedService=0x22` | 读 `SendUdsCommand.CanExecute(null)` | `true`；随后 `IsCanConnected=false` → `false` |
 | AC-11 | 栈打开 | 设 `IsSending=true` | `SendUdsCommand.CanExecute()==false`；`CanExecuteChanged` 被触发（≤150ms 内可观测） |
 | AC-12 | 栈打开，DID 预设 2 条 | 设 `IsBatchSending=true` | `BatchSendDidsCommand.CanExecute()==true`（可点击停止）；`BatchSendButtonText == "停止执行"` |
-| AC-13 | 切换 `SelectedService` 到 0x22 | 读 `RequestFormatHint` | 含 `0x22` 与 `DataIdentifier`；0x27 时含 `SubFunction` |
+| AC-13 | 切换 `SelectedService` 到 0x22 | 读 `DataPayloadWatermark` | 含 `$22` 与 `按标识符读取`；0x27 时含 `安全访问` |
 | AC-14 | 切到 0x14 | 读 `SubFunctionOptions` | 空集合；切到 0x10 时非空 |
 | AC-15 | 切到 0x27 | 读 `SubFunctionOptions` | 恰 3 项，`Value` 为 RequestSeed 奇数等级（无偶数 SendKey） |
 | AC-16 | 切到 0x10 | 读 `SelectedSubFunction` | 默认选中 `SessionType.Extended`（0x03）；0x2F 默认 `ShortTermAdjustment`（0x03） |
@@ -598,7 +598,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-60 | 配置 CAN ID 组不在 `CanIdSets` 中且当前 20 组已满 | 执行加载 | 不新增项；`SelectedCanIdSet` 不变为 null；Warn 含「已达上限」 |
 | AC-61 | 配置 `CmdPresets` 含 1 条合法 + 1 条 `"1003,2701,x"`（缺前缀） | 执行加载 | `CmdCommandOptions.Count == 1`；`SelectedCmdCommand` 为该合法项 |
 | AC-62 | 配置文件不存在 / JSON 语法错误 | 执行加载 | `LoadConfigAsync` 返回 false；Warn；UI 状态完全不变；`_configLock` 已释放（可立即再次导出） |
-| AC-63 | 服务 0x14，`DataPayload` 为空 | 读 `UdsRequestPrefix` | `"14 FF FF FF"`；填入 payload 后前缀变为 `"14"` |
+| AC-63 | 服务 0x14，`DataPayload` 为空 | 读 `UdsRequestPrefix` | `"14 FF FF FF"`；`DataPayload` 对 0x14 无效（输入框禁用且忽略，仅发送下拉选中的 DTC 组） |
 | AC-64 | 服务 0x19 子功能非 0x0A，`DataPayload` 为空 | 读 `UdsRequestPrefix` | 形如 `"19 02 00"`；子功能 0x0A 时无尾随 `00` |
 | AC-65 | 服务 0x2F，DID=0xFDA0，子功能 0x03 | 读 `UdsRequestPrefix` | `"2F FD A0 03"`（DID 在子功能之前，逆序） |
 | AC-66 | 服务 0x2E，DID=0xF190，子功能为 null | 读 `UdsRequestPrefix` | `"2E F1 90"` |
@@ -611,6 +611,9 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-73 | VM 已创建（预设 name 为 OemType 同名，如 B70KSVIU/B70KSVDC） | ① 切换 `SelectedCanIdSet` 至另一预设；② 手动改 `SelectedSecurityAlgorithm`；③ 切换至非 OemType 名字预设 | ① `SelectedSecurityAlgorithm` 变为同名算法（单向联动）；② 寻址预设与 CAN ID 不受影响（反向不联动）；③ 算法保持当前值（非 OemType 名字不联动，CAN ID 正常切换） |
 | AC-74 | ① 首次 `OnNavigatedTo`（`LoadEmbeddedConfigAsync` Mock 返回 true + 标记配置）；② 用户切换 `SelectedCanIdSet` 至含 `EmbeddedConfigResource` 的预设；③ 批量恢复期（外部配置加载触发的 `SyncSelectedCanIdSet`）；④ `LoadEmbeddedConfigAsync` 返回 false（资源缺失/JSON 错误/门禁拒绝）；⑤ 无任何预设含 `EmbeddedConfigResource` | ①②③④⑤ 分别构造后观察 | ① 出厂默认配置恢复到 UI（标记服务/CanId/算法出现），`_defaultConfigLoaded` 置位后二次导航不再触发；② 预设关联的整套配置（DID 预设/命令序列）联动加载；③ **不**触发嵌入式加载（外部配置加载结果不被预设配置覆盖）；④ Warn 且 UI 状态不变；⑤ 保持模板默认（Debug 日志）。服务层细节见 `UdsConfigServiceTests`（资源读取/BOM 剥离/门禁）与 `AppConfigUdsCanIdConfigProviderTests`（`embeddedConfig` 属性解析与空配置返回空集合） |
 | AC-75 | Provider 返回空预设集合（内嵌资源未配置/全部非法/缺失/格式错误） | 构造 VM（`UdsToolViewModelTests.Constructor_EmptyProviderPresets_...`）；provider 各空场景（`AppConfigUdsCanIdConfigProviderTests`） | VM 构造不抛异常；`CanIdSets` 为空、`SelectedCanIdSet` 为 null、算法保持默认 B70KSVIU（**不执行联动**）、不加载嵌入式出厂配置、CAN ID 属性保持模板默认（手动输入仍可用）；provider 侧 `GetBuiltInPresets` 各空场景返回空集合、`IsMatch` 恒 false（门禁拒绝外部配置加载） |
+| AC-76 | 栈打开，`ExecuteAsync` 正响应（适配器 Mock 返回 `62 F1 90 01`） | 订阅 `DiagnosticEvent` 收集条目 | 恰 2 条且同 `PendingId`：第 1 条 `Status=Pending`（请求列非空、响应列空），第 2 条 `Status=Positive`（响应列补全）——两阶段发布（`UdsProtocolStackTests.ExecuteAsync_TwoPhasePublish_...`） |
+| AC-77 | 栈打开，`ExecuteAsync` 适配器超时 / SPR 功能寻址请求 / 发送前失败（0x60） | 同 AC-76 订阅收集 | 超时：Pending → Timeout 同 ID 补全；SPR：单事件无 Pending（`PendingId=0`）；发送前失败：单事件无 Pending——防悬挂（`UdsProtocolStackTests`） |
+| AC-78 | VM 已创建，`Mock.Raise(DiagnosticEvent, PendingId=1)` 上屏 Pending 行 → 再 `Raise` 同 `PendingId=1` 正响应 | 观察 `DiagnosticLog` | 行数保持 1、同一 `UdsLogEntry` 实例原地补全（`Status=Positive`、响应列填充）；清空日志后再 `Raise` 同 ID 完成 → 回退新行追加不丢失（`UdsToolViewModelTests.DiagnosticEvent_...`） |
 
 ### 6.2 边界与异常场景
 
@@ -621,7 +624,8 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 通道号 `-1` | `GetConnectedChannel()=-1` | 不调 `OpenAsync`；Warn「无法获取已连接的 CAN 通道」 | `VM:337` |
 | 命令序列失败中止 | 任一条 `Success=false` 或返回 null | 立刻 break，后续命令不执行；**不追加** VM 合成错误日志行（失败由协议栈 DiagnosticEvent 呈现，Warn 记序列中止上下文）；见 AC-71 | `VM:1925-1941` |
 | 命令序列取消 | 执行中 `OnNavigatedFrom` | 抛 OCE 被捕获，记 **Info**（非 Error）；`IsSending` 复位；锁释放 | `VM:1892`、`:1953-1957` |
-| NRC 0x78 重试 | 协议栈连续返回 `7F xx 78` | 每次重置 P2*（默认 5000ms）继续等待、不重发请求；超 `MaxRetries`(3) 或总预算 → `TimeoutException` → `Status=Timeout` | `UdsProtocolStack.cs:579-594`、`:599-612` |
+| NRC 0x78 重试 | 协议栈连续返回 `7F xx 78` | ISO 14229-2 语义：每次收到 0x78（含 ECU 连发）重启 P2* 窗口继续等待、不重发请求、不设次数上限；仅当 P2* 窗口内 ECU 无任何响应（含后续 0x78）→ 传输层窗口超时 → `TimeoutException` → `Status=Timeout`；P2* 窗口初值取连接配置 `P2StarTimeoutMs`，收到 0x50 正响应后按 ECU 广播的 P2*ServerMax（字节 4-5，单位 10ms）覆盖。等待期间诊断行以 **Pending** 态先行上屏（请求列即时可见），最终结果原行补全 | `UdsProtocolStack.cs:605-616`（策略构建 `:190-193`）、`:663-668`（时序采纳 `:727-747`） |
+| 两阶段发布（UI 时效性） | 单条/批量/命令序列请求进入传输（含 0x78 长等待） | 阶段一 Pending 行发送即上屏（`StatusDisplay=Pending`、蓝色中性徽标、响应列空）；阶段二最终结果携带同一 `PendingId` 原行补全（不追加新行，行位置/滚动位置不变；正选中该行时详情面板同步刷新）；Pending 行被上限裁剪淘汰或日志已清空 → 完成事件回退为新行追加；取消路径对已上屏 Pending 行补全 `Timeout` 终态（防悬挂） | `UdsProtocolStack.cs:1073-1101`（阶段一）、`VM:991-1022`（原行补全）、`VM:1028-1041`（字段拷贝） |
 | 0x78 期间批量耗时 | 单条 DID 耗时远大于 P2(50ms) | 每条记 Info「耗时=Nms」，用于识别重发/等待 | `VM:2172-2173` |
 | TesterPresent 竞态（快速连点） | 连续 true/false/true | 协议栈 `Start` 内部先 `Stop` 等旧循环退出，不出现双循环；UI 状态与 `_udsStack.IsTesterPresentRunning` 一致 | `UdsProtocolStack.cs:759`、`VM:2032` |
 | TP 与诊断请求隔离 | TP 运行中发单条诊断 | TP 走功能寻址 `0x7DF` + `SuppressPositiveResponse`，不注册接收器，不占用 `_rxId` 响应队列 | `UdsProtocolStack.cs:809-814`、`:533-543` |
@@ -633,7 +637,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 日志裁剪 | 超 2000 条 | `RemoveRangeBatch(overflow)` 一次性移除头部，仅一次 Reset 通知 | `VM:862-866` |
 | 服务未启用 | `EnabledServices` 不含该 SID | 协议栈返回 `ValidationError`「服务 0xXX 未在配置中启用」→ 日志 `Status=Validation` | `UdsProtocolStack.cs:441-450` |
 | 批量执行中栈被关闭 | 循环中途 `IsOpen=false` | 立即 break + Warn「批量执行中止 — 协议栈已关闭」，已完成进度保留 | `VM:2090-2094` |
-| 批量停止打断在途请求（取消竞态） | 请求传输等待中点「停止」 | 协议栈 OCE 分支：返回 `TransportError="请求执行被取消"`、记 **Info**（不触发 StackError/诊断事件，详情面板无误报）；VM 该条不计入 failed（已成功条目正常计数） | `UdsProtocolStack.cs:650-665`、`VM:1974-1978` |
+| 批量停止打断在途请求（取消竞态） | 请求传输等待中点「停止」 | 协议栈 OCE 分支：返回 `TransportError="请求执行被取消"`、记 **Info**（不触发 StackError，详情面板无误报）；已上屏的 Pending 行补全 `Status=Timeout` 终态（防悬挂「等待响应」）；VM 该条不计入 failed（已成功条目正常计数） | `UdsProtocolStack.cs:650-665`、`VM:1974-1978` |
 | 单条 DID 抛非取消异常 | Mock 第 2 条 throw | 记 Error 后 `ok=false` 继续下一条（不中断整批） | `VM:2154-2159` |
 | `Destroy` 时 TP 在跑且栈打开 | 直接 `Destroy()` | 后台 `Task.Run` 内先 `StopTesterPresentAsync` 再 `CloseAsync`；UI 线程不阻塞 | `VM:2596-2617` |
 | 重复 `Destroy` | 连调 2 次 | 不抛异常（`_sendLock`/`_configLock` Dispose 包裹在 try/catch） | `VM:2564-2565` |

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using Allinone.Services.Uds.Core;
 
 namespace Allinone.Services.Uds
 {
@@ -45,7 +46,9 @@ namespace Allinone.Services.Uds
         [JsonPropertyName("P2TimeoutMs")]
         public int P2TimeoutMs { get; set; } = 50;
 
-        /// <summary>P2*_CAN — 扩展响应超时 (ms)，ISO 14229-1 默认 5000ms</summary>
+        /// <summary>P2*_CAN — 扩展响应超时 (ms)，ISO 14229-1 默认 5000ms。
+        /// 亦作为 NRC 0x78 等待窗口时长的初值——ECU 连发 0x78 每次重启该窗口继续等待，
+        /// 仅当窗口内 ECU 无任何响应才超时失败（收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 动态覆盖）</summary>
         [JsonPropertyName("P2StarTimeoutMs")]
         public int P2StarTimeoutMs { get; set; } = 5000;
 

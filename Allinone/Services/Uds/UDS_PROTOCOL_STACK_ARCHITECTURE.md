@@ -45,7 +45,7 @@ Services/Uds/
 │   ├── UdsSessionStateMachine.cs         ← 会话状态机（状态模式）
 │   ├── IsoTpFrame.cs                     ← ISO-TP 帧模型 + 解析器/编码器
 │   ├── IsoTpStateMachine.cs              ← ISO-TP 多帧接收状态机
-│   └── ResponsePendingRetryPolicy.cs     ← NRC 0x78 响应等待重试策略
+│   └── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略
 │
 ├── Services/                             ← 策略层（13 个 UDS 服务处理器）
 │   ├── UdsServiceHandlerBase.cs          ← 模板方法基类
@@ -166,9 +166,9 @@ Services/Uds/
 │  ┌────────┴─────────┐  ┌──────────────────┐  ┌──────────────────┐  │
 │  │ICanController    │  │ResponsePending   │  │协议栈事件(观察者)│  │
 │  │Adapter (适配器)  │  │RetryPolicy       │  │                  │  │
-│  │                  │  │(NRC 0x78 重试)   │  │DiagnosticEvent   │  │
-│  │SendAsync()       │  │                  │  │SessionChanged    │  │
-│  │ReceiveAsync()    │  │IsExceeded()      │  │StackError        │  │
+│  │                  │  │(NRC 0x78 等待)   │  │DiagnosticEvent   │  │
+│  │SendAsync()       │  │WindowTimeoutMs   │  │SessionChanged    │  │
+│  │ReceiveAsync()    │  │                  │  │StackError        │  │
 │  └────────┬─────────┘  └──────────────────┘  └──────────────────┘  │
 │           │                                                        │
 └───────────┼────────────────────────────────────────────────────────┘

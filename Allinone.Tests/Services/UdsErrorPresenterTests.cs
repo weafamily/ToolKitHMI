@@ -196,7 +196,8 @@ namespace Allinone.Tests.Services
                 var entry = new UdsLogEntry { Status = status, NrcCode = 0x35, StatusDetail = "detail" };
 
                 var message = registry.BuildErrorMessage(entry);
-                if (status == UdsResponseStatus.Positive)
+                // Positive 与 Pending 为非错误状态（Pending 为两阶段发布的瞬态等待态）→ 无错误信息
+                if (status is UdsResponseStatus.Positive or UdsResponseStatus.Pending)
                     message.Should().BeNull();
                 else
                     message.Should().NotBeNullOrEmpty();
