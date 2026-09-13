@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Allinone.Services.Excel.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Excel
 {

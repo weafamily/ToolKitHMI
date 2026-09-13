@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using Allinone.Services.Excel.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Excel
 {

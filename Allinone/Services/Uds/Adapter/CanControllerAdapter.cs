@@ -6,6 +6,7 @@ using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Uds.Interfaces;
 using Allinone.Services.Uds.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Uds.Adapter
 {

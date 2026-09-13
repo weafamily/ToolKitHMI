@@ -374,7 +374,7 @@ SidebarView.xaml ──DataTemplate/Behaviors──> SidebarViewModel
 | Mock 点 | 类型 | 用法 |
 |---|---|---|
 | `IRegionManager` | Prism 接口 | `Mock<IRegionManager>`；`Setup(m => m.RequestNavigate(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Action<INavigationResult>>()))` 并在 `Callback` 中捕获参数、主动回调注入成功/失败结果 |
-| `ILogService` | 接口（`Services/ILogService.cs:10`） | `Mock<ILogService>(MockBehavior.Loose)`；用 `Verify` 断言导航失败日志 |
+| `ILogService` | 接口（`Services/Logging/Abstractions/ILogService.cs:10`） | `Mock<ILogService>(MockBehavior.Loose)`；用 `Verify` 断言导航失败日志 |
 | `INavigationResult` | Prism 接口 | `Mock<INavigationResult>`：`SetupGet(Success)`、`SetupGet(Exception)`；也可直接传 `null` 覆盖 :260 分支 |
 | 命令入口 | `ICommand.Execute(object?)` | 三个命令均为公共属性，测试可直接 `Execute`，无需 UI |
 | 菜单结构 | 公共属性 `MenuItems` / `SelectedItem` | 结构断言与高亮唯一性断言 |

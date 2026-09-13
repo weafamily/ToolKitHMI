@@ -9,6 +9,7 @@ using Allinone.Services;
 using Allinone.Services.Can.Hardware;
 using Kvaser.CanLib;
 using Xunit;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.Services
 {

@@ -10,6 +10,7 @@ using Prism.Navigation.Regions;
 using Allinone.Services;
 using Allinone.Services.Excel;
 using Allinone.Services.Excel.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
 {

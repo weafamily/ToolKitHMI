@@ -9,6 +9,7 @@ using Allinone.Services.Excel;
 using Allinone.Services.Excel.Common;
 using Allinone.Tests.TestInfrastructure;
 using Xunit;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.Services
 {

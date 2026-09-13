@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using Allinone.Globals;
 using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Uds
 {

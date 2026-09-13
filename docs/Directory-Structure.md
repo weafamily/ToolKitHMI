@@ -38,8 +38,9 @@ Allinone.sln
 │   │   ├── Uds/                     #   域子目录（既有 Uds 域；新域见准入规则）
 │   │   └── XxxModel.cs              #   通用/未成域模型（平铺）
 │   ├── Services/                    # 🔴 业务服务（按域分子目录）
-│   │   ├── ILogService.cs           #   ⚠️ 存量：日志接口散根（backlog §6.5）
-│   │   ├── LogService.cs            #   ⚠️ 存量：日志实现散根（backlog §6.5）
+│   │   ├── Logging/                 #   日志域
+│   │   │   ├── Abstractions/        #     🔴 接口（ILogService）
+│   │   │   └── （域根实现：LogService，NLog 通道）
 │   │   ├── Can/                     #   CAN 域
 │   │   │   ├── Abstractions/        #     🔴 接口 + 接口配套值对象
 │   │   │   ├── Common/ Factory/ Hardware/ Manager/ Observer/ Strategy/
@@ -200,7 +201,6 @@ Allinone.sln
 | 6.2 | `Allinone/Styles/ComboBoxStyles_README.md`、`DataGridStyles_README.md` | → `docs/styles/` | 低 |
 | 6.3 | `Models/` 平铺 28 文件按域分组（Analog/Can/Input/Output/Hwa） | → `Models/{域}/` 子目录（命名空间同步改，影响面大，须全量测试+单独提交） | 中 |
 | 6.4 | UDS 接口目录 `Interfaces/` 与其他域 `Abstractions/` 命名不一致 | **不物理迁移**：定为既成事实（§4 映射已按域区分），新增域一律用 `Abstractions/` | — |
-| 6.5 | `ILogService.cs`/`LogService.cs` 散在 `Services/` 根 | → 新建 `Services/Logging/`（含 `Abstractions/`），命名空间与 DI 注册同步 | 中 |
 | 6.6 | `AppGlobalExceptionTests.cs` 散在测试根 | 保持现状（App 层全局测试位于根，语义成立） | — |
 | 6.7 | `docs/Rename-To-Allinone.md` 历史记录 | → `docs/history/` 或保持（无功能影响） | 低 |
 | 6.8 | `Librarys` 拼写（正确为 Libraries） | **不迁移**：csproj 路径/文档引用面广，成本 > 收益；新代码引用时沿用现名 | — |

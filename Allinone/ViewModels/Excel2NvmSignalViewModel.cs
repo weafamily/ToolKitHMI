@@ -13,6 +13,7 @@ using Allinone.Globals;
 using Allinone.Services.Excel.Common;
 using Allinone.Services;
 using Allinone.Services.Excel;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
 {

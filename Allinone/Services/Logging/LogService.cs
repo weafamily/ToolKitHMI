@@ -5,8 +5,9 @@ using System.Text;
 using NLog;
 using NLog.Config;
 using Allinone.Globals;
+using Allinone.Services.Logging.Abstractions;
 
-namespace Allinone.Services
+namespace Allinone.Services.Logging
 {
     public class LogService : ILogService, IDisposable
     {

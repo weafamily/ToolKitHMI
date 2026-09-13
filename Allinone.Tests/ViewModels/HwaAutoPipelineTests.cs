@@ -11,6 +11,7 @@ using Allinone.Services.HwaIoGen;
 using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.ViewModels
 {

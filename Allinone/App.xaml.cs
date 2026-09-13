@@ -29,6 +29,8 @@ using Allinone.Services.Uds.Security;
 using Allinone.Services.Excel;
 using Allinone.ViewModels;
 using Allinone.Views;
+using Allinone.Services.Logging;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone
 {

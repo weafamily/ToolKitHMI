@@ -14,6 +14,7 @@ using FluentAssertions;
 using Kvaser.CanLib;
 using Moq;
 using Xunit;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.Services
 {

@@ -18,6 +18,7 @@ using Allinone.Globals;
 using Allinone.Models;
 using Allinone.Services;
 using Allinone.Services.HwaIoGen;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
 {

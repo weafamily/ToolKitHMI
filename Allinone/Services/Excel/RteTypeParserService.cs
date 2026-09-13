@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Excel
 {

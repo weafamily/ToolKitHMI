@@ -6,7 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
-using Allinone.Services;
+using Allinone.Services.Logging;
 
 namespace Allinone.Globals
 {

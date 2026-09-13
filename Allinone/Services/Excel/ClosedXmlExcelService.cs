@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using ClosedXML.Excel;
 using Allinone.Services.Excel.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Excel
 {

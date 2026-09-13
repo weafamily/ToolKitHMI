@@ -12,6 +12,7 @@ using Allinone.Services.Can.Strategy;
 using Allinone.Models;
 using Kvaser.CanLib;
 using System.Linq;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Can.Hardware
 {

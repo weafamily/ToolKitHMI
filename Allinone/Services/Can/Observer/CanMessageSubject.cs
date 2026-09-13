@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Can.Observer
 {

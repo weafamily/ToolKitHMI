@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Allinone.Services;
 using Allinone.Services.Can.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Can.Manager
 {

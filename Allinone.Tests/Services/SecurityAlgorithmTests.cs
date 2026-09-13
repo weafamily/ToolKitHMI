@@ -8,6 +8,7 @@ using Allinone.Services.Uds;
 using Allinone.Services.Uds.Security;
 using Xunit;
 using Allinone.Services.Uds.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.Services
 {

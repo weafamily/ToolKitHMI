@@ -45,7 +45,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 
 | 接口 | 所在目录 | 职责 | 主要消费者 |
 |---|---|---|---|
-| `ILogService` | Services/ILogService.cs | 分级日志（Debug/Info/Warn/Error/Fatal） | 全部 |
+| `ILogService` | Services/Logging/Abstractions/ILogService.cs | 分级日志（Debug/Info/Warn/Error/Fatal） | 全部 |
 | `ICanServiceManager` | Services/Can/Abstractions | CAN 门面：连接/断开/发送/观察者/快照/硬件切换 | CAN/UDS/输入/输出/模拟页 |
 | `ICanService` / `ICanTransmitter` | Services/Can/Abstractions | 硬件服务契约 | CanServiceManager |
 | `ICanMessageObserver` | Services/Can/Abstractions | CAN 报文观察者（OnMessageReceived/OnChannelStatusChanged） | 各监控页 |

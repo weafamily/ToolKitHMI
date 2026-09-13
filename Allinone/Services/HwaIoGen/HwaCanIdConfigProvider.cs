@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Globals;
 using Allinone.Services;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.HwaIoGen
 {

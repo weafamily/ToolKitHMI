@@ -8,6 +8,7 @@ using Moq;
 using Allinone.Services;
 using Allinone.Services.Excel;
 using Xunit;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.Services
 {

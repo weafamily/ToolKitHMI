@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Allinone.Models;
 using Allinone.Services;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.HwaIoGen
 {

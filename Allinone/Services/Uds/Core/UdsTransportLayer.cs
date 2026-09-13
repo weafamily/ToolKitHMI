@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Allinone.Services;
 using Allinone.Services.Uds.Interfaces;
 using Allinone.Services.Uds.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Uds.Core
 {

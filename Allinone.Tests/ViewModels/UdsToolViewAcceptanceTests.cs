@@ -19,6 +19,7 @@ using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
 using Allinone.Services.Uds.Common;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.ViewModels;
 

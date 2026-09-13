@@ -414,7 +414,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 
 | Mock 点 | 类型 | 用法 |
 |---|---|---|
-| `ILogService` | 接口（`Services/ILogService.cs:10`） | `Mock<ILogService>(MockBehavior.Loose)`；可断言 Warn/Error 调用 |
+| `ILogService` | 接口（`Services/Logging/Abstractions/ILogService.cs:10`） | `Mock<ILogService>(MockBehavior.Loose)`；可断言 Warn/Error 调用 |
 | `ICanServiceManager` | 接口（`Services/Can/Abstractions/ICanServiceManager.cs`） | `SetupGet(IsAvailable)`；`Setup(AttachObserver).Callback(...)` **捕获 observer 实例作为报文注入入口** |
 | 报文注入 | `ICanMessageObserver.OnMessageReceived(sender, CanMessage)` | 直接在测试线程调用，无需真实硬件；`CanMessage` 为公共可构造不可变类型 |
 | 状态注入 | `ICanMessageObserver.OnChannelStatusChanged(sender, ChannelStatusInfo)` | `new ChannelStatusInfo(ch, ChannelConnectionState.Disconnected)` |

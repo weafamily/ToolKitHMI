@@ -10,6 +10,7 @@ using Allinone.Models;
 using Allinone.Services;
 using Allinone.Services.HwaIoGen;
 using Xunit;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.Services
 {

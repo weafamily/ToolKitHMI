@@ -8,6 +8,7 @@ using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Models;
 using Allinone.Services.Can.Factory;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Can.Manager
 {

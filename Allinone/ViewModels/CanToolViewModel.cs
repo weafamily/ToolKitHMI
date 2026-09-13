@@ -20,6 +20,7 @@ using Allinone.Services.Can.Observer;
 
 
 using Allinone.Globals;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
 {

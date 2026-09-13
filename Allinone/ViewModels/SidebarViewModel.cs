@@ -8,6 +8,7 @@ using Prism.Navigation.Regions;
 using Allinone.Constants;
 using Allinone.Models;
 using Allinone.Services;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
 {

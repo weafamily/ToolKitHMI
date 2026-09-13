@@ -23,6 +23,7 @@ using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
 using Allinone.Services.Uds.Interfaces;
 using Allinone.Services.Uds.Presentation;
+using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
 {

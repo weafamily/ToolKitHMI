@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 
-namespace Allinone.Services
+namespace Allinone.Services.Logging.Abstractions
 {
     /// <summary>
     /// 系统运行日志服务接口。
