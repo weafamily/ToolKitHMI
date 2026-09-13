@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Interfaces
 {
     /// <summary>
     /// UDS 配置服务接口

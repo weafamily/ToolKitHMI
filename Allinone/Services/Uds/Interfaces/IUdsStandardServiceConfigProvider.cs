@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Interfaces
 {
     /// <summary>
     /// UDS 标准诊断服务目录（内嵌 JSON 资源）提供者。

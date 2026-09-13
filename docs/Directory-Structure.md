@@ -46,7 +46,7 @@ Allinone.sln
 │   │   ├── Uds/                     #   UDS 域
 │   │   │   ├── Interfaces/          #     ⚠️ 存量：UDS 域接口目录（历史命名，见 §6.4）
 │   │   │   ├── Core/ Adapter/ Common/ Factory/ Pipeline/ Presentation/ Security/ Services/
-│   │   │   └── （域根实现 + ⚠️ 存量散置的协议枚举/配置类/3 个接口，见 §6.9 / §6.10）
+│   │   │   └── （域根实现 + ⚠️ 存量散置的协议枚举/配置类，见 §6.10）
 │   │   ├── HwaIoGen/                #   HWA IO 生成域
 │   │   │   ├── Abstractions/ Common/ Generators/ Parsers/ Strategy/
 │   │   │   └── （域根实现：HwaCanIdConfigProvider、HwaCodeGenService）
@@ -204,7 +204,6 @@ Allinone.sln
 | 6.6 | `AppGlobalExceptionTests.cs` 散在测试根 | 保持现状（App 层全局测试位于根，语义成立） | — |
 | 6.7 | `docs/Rename-To-Allinone.md` 历史记录 | → `docs/history/` 或保持（无功能影响） | 低 |
 | 6.8 | `Librarys` 拼写（正确为 Libraries） | **不迁移**：csproj 路径/文档引用面广，成本 > 收益；新代码引用时沿用现名 | — |
-| 6.9 | `Services/Uds/` 根散置 3 个接口：`IUdsCanIdConfigProvider`、`IUdsConfigService`、`IUdsStandardServiceConfigProvider` | → `Uds/Interfaces/`（命名空间同步 `Allinone.Services.Uds` → `.Interfaces`，须全链路 using 扫描 + 全量测试，独立提交） | 中 |
 | 6.10 | `Services/Uds/` 根散置约 26 个协议枚举/配置/JSON 模型类（`SessionType`、`EcuResetType`、`UdsTiming` 等） | 按新规范条目（§4"域级协议枚举"）分批迁 `Uds/Common/`（命名空间变更影响面大，须独立提交 + 全量测试） | 中 |
 | 6.11 | `docs/uds/UDS_PROTOCOL_STACK_ARCHITECTURE.md` 第二章目录树与实现脱节（描述 `UdsEnums.cs` 等已拆分前的旧结构） | 按当前实现重写目录树章节（联动 AGENTS §11.1 文档一致性） | 低 |
 

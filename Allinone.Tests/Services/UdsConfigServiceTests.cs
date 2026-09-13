@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using Allinone.Services.Uds;
+using Allinone.Services.Uds.Interfaces;
 using Xunit;
 
 namespace Allinone.Tests.Services
