@@ -2,7 +2,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Models.Uds;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// <b>策略模式 (Strategy Pattern)</b> — UDS 服务处理器接口。

@@ -1,7 +1,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// <b>适配器模式 (Adapter Pattern)</b> — CAN 控制器适配接口。

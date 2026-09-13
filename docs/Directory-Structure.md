@@ -45,7 +45,7 @@ Allinone.sln
 │   │   │   ├── Abstractions/        #     🔴 接口 + 接口配套值对象
 │   │   │   ├── Common/ Factory/ Hardware/ Manager/ Observer/ Strategy/
 │   │   ├── Uds/                     #   UDS 域
-│   │   │   ├── Interfaces/          #     ⚠️ 存量：UDS 域接口目录（历史命名，见 §6.4）
+│   │   │   ├── Abstractions/       #     🔴 接口 + 接口配套值对象
 │   │   │   ├── Core/ Adapter/ Common/ Factory/ Pipeline/ Presentation/ Security/ Services/
 │   │   │   └── （域根：配置服务实现 + UI 预设/目录模型——UdsConfigService、AppConfigUds*Provider、UdsCmdPreset、UdsServiceDescriptor）
 │   │   ├── HwaIoGen/                #   HWA IO 生成域
@@ -64,7 +64,7 @@ Allinone.sln
 │   ├── Styles/                      # 🔴 XAML 样式资源字典（仅 .xaml）
 │   ├── Assets/                      # 🔴 图标/图片（小写文件名）
 │   ├── Files/                       # 🔴 嵌入配置 JSON
-│   └── Librarys/                    # 🔴 硬件 interop DLL（历史拼写，保持）
+│   └── Libraries/                   # 🔴 硬件 interop DLL
 │
 ├── Allinone.Tests/                  # 单元测试
 │   ├── Services/                    #   Service 层测试（含 Models 测试，见 §4 注 2）
@@ -72,15 +72,15 @@ Allinone.sln
 │   ├── Globals/                     #   通用设施测试
 │   ├── Behaviors/                   #   行为测试
 │   ├── TestInfrastructure/          #   测试基建（DispatcherHelper 等）
-│   └── AppGlobalExceptionTests.cs   #   ⚠️ 存量：App 全局异常测试散根（backlog §6.6）
+│   └── Allinone.Tests.csproj
 │
 ├── docs/                            # 🔴 全部文档（唯一文档根）
 │   ├── views/                       #   页面规格文档（XxxView-View.md + README 索引）
 │   ├── uds/                         #   UDS 架构/合规文档
 │   ├── guides/                      #   使用指南（UsageGuide-*.md）
 │   ├── styles/                      #   样式资源说明（*_README.md）
-│   ├── Directory-Structure.md       #   本规范
-│   └── Rename-To-Allinone.md        #   ⚠️ 存量：历史迁移记录（backlog §6.7）
+│   ├── history/                     #   历史迁移记录（Rename-To-Allinone.md）
+│   └── Directory-Structure.md       #   本规范
 │
 ├── TestResources/                   # 外部参考文件（gitignored，不入库）
 └── publish/                         # 发布产物（gitignored）
@@ -109,7 +109,7 @@ Allinone.sln
 | `Styles/` | 样式资源字典 | `XxxStyles.xaml` | 🔴 `.md`/`.cs`/图标 |
 | `Assets/` | 图标/图片 | 小写文件名图片，csproj 以 `<Resource>` 嵌入 | 文档 |
 | `Files/` | 嵌入配置 JSON | `*.json`（`EmbeddedResource`，LogicalName=`Files.xxx.json`） | 代码 |
-| `Librarys/` | 硬件 interop DLL | `*.dll`（`<Reference>`+`<EmbeddedResource>` 双登记） | 其他 |
+| `Libraries/` | 硬件 interop DLL | `*.dll`（`<Reference>`+`<EmbeddedResource>` 双登记） | 其他 |
 
 ### 3.2 测试项目（Allinone.Tests/）
 
@@ -143,7 +143,7 @@ Allinone.sln
 | 页面 VM | `ViewModels/` | `XxxViewModel.cs` |
 | 页面/域专属模型 | `Models/{域}/`（无对应域目录时 `Models/` 平铺，见 §5.2） | `XxxModel.cs` |
 | 服务接口（新域） | `Services/{域}/Abstractions/` | `IXxxService.cs` |
-| 服务接口（新文件加入既有域） | 与该域既有接口目录一致（Can/Excel/HwaIoGen→`Abstractions/`；Uds→`Interfaces/`） | `IXxx.cs` |
+| 服务接口（新文件加入既有域） | 该域 `Abstractions/`（全部域统一） | `IXxx.cs` |
 | 服务实现 | `Services/{域}/{职责子目录}/` | `XxxService.cs` |
 | 跨模块通用设施 | `Globals/` | 名词 PascalCase |
 | 全局常量 | `Constants/` | `XxxNames.cs` / `XxxConstants.cs` |
@@ -155,7 +155,7 @@ Allinone.sln
 | 样式资源字典 | `Styles/` | `XxxStyles.xaml` |
 | 图标/图片 | `Assets/` | 小写 + 下划线 |
 | 嵌入配置 JSON | `Files/` | 小写下划线 |
-| 硬件 interop DLL | `Librarys/` | 原厂文件名 |
+| 硬件 interop DLL | `Libraries/` | 原厂文件名 |
 | 单元测试 | `Allinone.Tests/{层}/` | `{被测类名}Tests.cs` |
 | 页面规格文档 | `docs/views/` | `XxxView-View.md` |
 | 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | PascalCase-短横线 |
@@ -197,20 +197,19 @@ Allinone.sln
 
 ## 六、存量迁移 backlog（🟡 低优先级，逐项独立提交，禁止与功能改动混合）
 
-| # | 迁移项 | 动作 | 风险 |
-|---|--------|------|------|
-| 6.4 | UDS 接口目录 `Interfaces/` 与其他域 `Abstractions/` 命名不一致 | **不物理迁移**：定为既成事实（§4 映射已按域区分），新增域一律用 `Abstractions/` | — |
-| 6.6 | `AppGlobalExceptionTests.cs` 散在测试根 | 保持现状（App 层全局测试位于根，语义成立） | — |
-| 6.7 | `docs/Rename-To-Allinone.md` 历史记录 | → `docs/history/` 或保持（无功能影响） | 低 |
-| 6.8 | `Librarys` 拼写（正确为 Libraries） | **不迁移**：csproj 路径/文档引用面广，成本 > 收益；新代码引用时沿用现名 | — |
+> **已全部处置完毕**：6.1–6.11 收敛完成（2026-09-13）。最后一批（6.4/6.6/6.7/6.8）处置方式：
+> - 6.4：UDS `Interfaces/` 已重命名为 `Abstractions/`（命名空间同步 `Allinone.Services.Uds.Abstractions`，全量引用修补）
+> - 6.6：`AppGlobalExceptionTests.cs` 独有用例并入 `Globals/FatalExceptionClassifierTests.cs` 后删除（被测对象 P0 提取后为 FatalExceptionClassifier，按命名空间镜像归位）
+> - 6.7：`Rename-To-Allinone.md` 迁入 `docs/history/`
+> - 6.8：`Librarys/` 重命名为 `Libraries/`（csproj 双登记 + 文档引用同步）
 
 ---
 
 ## 七、违规判定 Checklist（Code Review 必查 🔴）
 
-- [ ] 新增 `.md` 出现在任何代码目录（Views/ViewModels/Models/Services/Globals/Styles/Assets/Files/Librarys）
+- [ ] 新增 `.md` 出现在任何代码目录（Views/ViewModels/Models/Services/Globals/Styles/Assets/Files/Libraries）
 - [ ] 新增代码/资源文件出现在 `docs/`
-- [ ] 新增接口未落在所属域的 `Abstractions/`（或 UDS 的 `Interfaces/`）
+- [ ] 新增接口未落在所属域的 `Abstractions/`
 - [ ] 新增页面未与 VM 满足 `XxxView`↔`XxxViewModel` 平铺配对
 - [ ] 新建了可预见文件数 <3 的目录
 - [ ] 新增文件类型不在第四章映射表且未先补表

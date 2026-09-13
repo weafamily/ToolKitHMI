@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using Allinone.Services.Uds;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Xunit;
 using Allinone.Services.Uds.Common;
 

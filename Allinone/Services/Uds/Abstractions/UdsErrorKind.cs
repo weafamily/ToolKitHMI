@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// 协议栈错误类别——由错误源（适配器/协议栈）在产生处标注，

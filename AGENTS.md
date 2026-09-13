@@ -33,11 +33,11 @@ Allinone.sln
 │   ├── Views/ ViewModels/      页面与 VM（Prism Region 导航）
 │   ├── Services/
 │   │   ├── Can/                CAN 服务（Manager / Observer / Hardware / Factory / Abstractions）
-│   │   ├── Uds/                UDS 协议栈（Core / Adapter / Security / Interfaces）
+│   │   ├── Uds/                UDS 协议栈（Core / Adapter / Security / Abstractions）
 │   │   ├── HwaIoGen/           HWA IO 代码/JSON 生成
 │   │   └── Excel/              Excel 解析
 │   ├── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
-│   └── Librarys/               硬件 interop DLL（内嵌资源）
+│   └── Libraries/              硬件 interop DLL（内嵌资源）
 ├── Allinone.Tests/           单元测试（xUnit）
 └── docs/                       架构与页面文档（views/*.md）
 ```
@@ -809,7 +809,7 @@ private void LogDebug(string message) => _log.Debug(message);
 
 ### 15.3 硬件 interop DLL 🔴
 
-- 硬件驱动 DLL（Kvaser / TSMaster）放 `Librarys/`，同时满足：`<Reference>` + `HintPath` 编译引用，与 `EmbeddedResource` 嵌入（单文件发布自解压需要）
+- 硬件驱动 DLL（Kvaser / TSMaster）放 `Libraries/`，同时满足：`<Reference>` + `HintPath` 编译引用，与 `EmbeddedResource` 嵌入（单文件发布自解压需要）
 - 新增/升级 DLL 必须两处同步登记，缺一导致发布产物运行时找不到驱动
 
 ### 15.4 变更验证 🔴

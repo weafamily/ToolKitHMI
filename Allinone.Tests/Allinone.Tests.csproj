@@ -34,7 +34,7 @@
   <!-- Kvaser.CanLib 为 HintPath 引用（非 NuGet），ProjectReference 不自动透传，单测需显式引用以使用 Canlib 常量 -->
   <ItemGroup>
     <Reference Include="Kvaser.CanLib">
-      <HintPath>..\Allinone\Librarys\Kvaser.CanLib.dll</HintPath>
+      <HintPath>..\Allinone\Libraries\Kvaser.CanLib.dll</HintPath>
     </Reference>
   </ItemGroup>
 

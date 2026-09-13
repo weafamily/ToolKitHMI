@@ -9,7 +9,7 @@ using Allinone.Services.Uds;
 using Allinone.Services.Uds.Adapter;
 using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Factory;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Allinone.Services.Uds.Pipeline;
 using Allinone.Services.Uds.Security;
 using Allinone.Services.Uds.Services;

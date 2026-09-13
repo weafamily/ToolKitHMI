@@ -6,7 +6,7 @@ using Moq;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Uds.Adapter;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Xunit;
 
 namespace Allinone.Tests.Services

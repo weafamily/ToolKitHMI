@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// <b>工厂模式 (Factory Pattern)</b> — UDS 服务处理器工厂接口。

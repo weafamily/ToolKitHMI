@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Allinone.Services.Uds.Services;
 
 namespace Allinone.Services.Uds.Factory

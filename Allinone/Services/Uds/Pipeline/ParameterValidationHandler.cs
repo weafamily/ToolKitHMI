@@ -1,6 +1,6 @@
 using Allinone.Services;
 using Allinone.Services.Uds.Core;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Services.Uds.Pipeline

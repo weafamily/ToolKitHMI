@@ -69,13 +69,13 @@
     <EmbeddedResource Include="NLog.config">
       <LogicalName>NLog.config</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Librarys\Interop.TSMasterAPI.dll">
+    <EmbeddedResource Include="Libraries\Interop.TSMasterAPI.dll">
       <LogicalName>Interop.TSMasterAPI.dll</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Librarys\Kvaser.CanLib.dll">
+    <EmbeddedResource Include="Libraries\Kvaser.CanLib.dll">
       <LogicalName>Kvaser.CanLib.dll</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Librarys\Kvaser.KvrLib.dll">
+    <EmbeddedResource Include="Libraries\Kvaser.KvrLib.dll">
       <LogicalName>Kvaser.KvrLib.dll</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
@@ -93,7 +93,7 @@
   <ItemGroup>
     <Folder Include="Modules\" />
     <Folder Include="Converters\" />
-    <Folder Include="Librarys\" />
+    <Folder Include="Libraries\" />
     <Folder Include="Files\" />
   </ItemGroup>
   <!-- 运行时默认编码配置：让 System.Text.Encoding.Default 返回 UTF-8
@@ -105,13 +105,13 @@
   </ItemGroup>
   <ItemGroup>
     <Reference Include="Interop.TSMasterAPI">
-      <HintPath>Librarys\Interop.TSMasterAPI.dll</HintPath>
+      <HintPath>Libraries\Interop.TSMasterAPI.dll</HintPath>
     </Reference>
     <Reference Include="Kvaser.CanLib">
-      <HintPath>Librarys\Kvaser.CanLib.dll</HintPath>
+      <HintPath>Libraries\Kvaser.CanLib.dll</HintPath>
     </Reference>
     <Reference Include="Kvaser.KvrLib">
-      <HintPath>Librarys\Kvaser.KvrLib.dll</HintPath>
+      <HintPath>Libraries\Kvaser.KvrLib.dll</HintPath>
     </Reference>
   </ItemGroup>
   <ItemGroup>

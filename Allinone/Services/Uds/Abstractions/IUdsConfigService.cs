@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Allinone.Services.Uds.Common;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// UDS 配置服务接口

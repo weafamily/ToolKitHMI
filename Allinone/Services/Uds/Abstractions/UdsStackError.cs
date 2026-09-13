@@ -1,6 +1,6 @@
 using System;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>协议栈错误信息</summary>
     public class UdsStackError : EventArgs

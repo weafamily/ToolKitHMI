@@ -7,7 +7,7 @@ using Allinone.Services.Uds;
 using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// <b>单例模式 (Singleton Pattern)</b> — UDS 诊断协议栈核心接口。

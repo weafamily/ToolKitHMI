@@ -8,7 +8,7 @@ using Allinone.Models.Uds;
 using Allinone.Services;
 using Allinone.Services.Uds;
 using Allinone.Services.Uds.Core;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Xunit;
 using Allinone.Services.Uds.Common;
 using Allinone.Services.Logging.Abstractions;

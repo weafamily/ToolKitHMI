@@ -1,6 +1,6 @@
 using System;
 using System.Text;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 
 namespace Allinone.Services.Uds.Services
 {

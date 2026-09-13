@@ -109,5 +109,60 @@ namespace Allinone.Tests.Globals
             // 首个内层为非致命 → 判非致命（既有语义保持，不做行为变更）
             FatalExceptionClassifier.IsFatal(ex).Should().BeFalse();
         }
+
+        // ──────────── 包装组合补充（并入自 AppGlobalExceptionTests，P0-6 回归） ────────────
+
+        [Fact]
+        public void IsFatal_AggregateWrapsTypeInitializationWrapsOom_ReturnsTrue()
+        {
+            // 两级包装（Aggregate → TypeInitialization → OOM）：逐层递归展开后命中致命
+            var ex = new AggregateException(
+                new TypeInitializationException("MyType", new OutOfMemoryException()));
+            FatalExceptionClassifier.IsFatal(ex).Should().BeTrue(
+                "两级包装的致命异常必须递归展开至最内层判定");
+        }
+
+        [Fact]
+        public void IsFatal_TypeInitializationWrapsStackOverflow_ReturnsTrue()
+        {
+            var ex = new TypeInitializationException("MyType", new StackOverflowException());
+            FatalExceptionClassifier.IsFatal(ex).Should().BeTrue(
+                "TypeInitializationException 包装 StackOverflow 展开后判致命");
+        }
+
+        [Fact]
+        public void IsFatal_TargetInvocationWrapsAccessViolation_ReturnsTrue()
+        {
+            var ex = new TargetInvocationException(new AccessViolationException());
+            FatalExceptionClassifier.IsFatal(ex).Should().BeTrue(
+                "TargetInvocationException 包装 AccessViolation 展开后判致命");
+        }
+
+        [Fact]
+        public void IsFatal_NestedAggregateMultiLevel_UnwrapsToInnermost()
+        {
+            // 四层嵌套：Aggregate → Aggregate → TypeInitialization → SEH
+            var ex = new AggregateException(
+                new AggregateException(
+                    new TypeInitializationException("T", new SEHException())));
+            FatalExceptionClassifier.IsFatal(ex).Should().BeTrue(
+                "多级嵌套聚合必须展开至最内层致命类型");
+        }
+
+        [Fact]
+        public void IsFatal_TargetInvocationWrapsOrdinary_ReturnsFalse()
+        {
+            var ex = new TargetInvocationException(new InvalidOperationException("普通业务异常"));
+            FatalExceptionClassifier.IsFatal(ex).Should().BeFalse(
+                "TargetInvocationException 包装普通异常展开后仍非致命");
+        }
+
+        [Fact]
+        public void IsFatal_OrdinaryExceptionChain_ReturnsFalse()
+        {
+            // 普通异常套普通异常：不展开也非致命，且不得误判
+            var ex = new InvalidOperationException("外层", new ArgumentException("内层"));
+            FatalExceptionClassifier.IsFatal(ex).Should().BeFalse();
+        }
     }
 }

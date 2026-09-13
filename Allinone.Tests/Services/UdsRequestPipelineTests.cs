@@ -1,7 +1,7 @@
 using System;
 using FluentAssertions;
 using Allinone.Services.Uds.Core;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Allinone.Services.Uds.Pipeline;
 using Xunit;
 

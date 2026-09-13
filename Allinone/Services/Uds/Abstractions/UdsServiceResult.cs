@@ -5,7 +5,7 @@ using Allinone.Services.Uds;
 using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>UDS 服务执行结果</summary>
     public class UdsServiceResult

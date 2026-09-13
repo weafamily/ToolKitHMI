@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// <b>抽象工厂</b> — 协议变体工厂接口，负责创建完整的协议变体实例。

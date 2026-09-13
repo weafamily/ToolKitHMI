@@ -21,7 +21,7 @@ using Allinone.Services.Can.Common;
 using Allinone.Services.Uds;
 using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
-using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Abstractions;
 using Allinone.Services.Uds.Presentation;
 using Allinone.Services.Logging.Abstractions;
 

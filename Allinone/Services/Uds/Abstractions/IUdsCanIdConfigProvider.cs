@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using Allinone.Models.Uds;
 using Allinone.Services.Uds.Common;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// UDS 诊断内置寻址预设（内嵌 JSON 资源）提供者。

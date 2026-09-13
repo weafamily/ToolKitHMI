@@ -1,6 +1,6 @@
 using Allinone.Models.Uds;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// UDS 服务执行上下文 — 封装一次诊断服务调用所需的全部参数。

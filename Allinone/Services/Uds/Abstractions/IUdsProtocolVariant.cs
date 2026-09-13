@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Allinone.Services.Uds.Interfaces
+namespace Allinone.Services.Uds.Abstractions
 {
     /// <summary>
     /// <b>抽象工厂模式 (Abstract Factory Pattern)</b> — UDS 协议变体族接口。
