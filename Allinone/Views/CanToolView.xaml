@@ -701,7 +701,7 @@
                         Command="{Binding OpenTMasterCommand}"
                         Style="{StaticResource ToolbarButtonGroupLeftStyle}">
                         <TextBlock
-                            Text="TSMaster Mapping"
+                            Text="Channel Mapping"
                             Margin="8,0,8,0"
                             VerticalAlignment="Center" />
                     </Button>
