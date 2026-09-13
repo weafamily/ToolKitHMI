@@ -23,7 +23,6 @@
 
 ```
 Services/Uds/
-├── UDS_PROTOCOL_STACK_ARCHITECTURE.md    ← 本文件
 ├── UdsEnums.cs                           ← UDS 枚举定义（会话/安全/NRC/SID/OEM）
 ├── UdsResponse.cs                        ← NRC 错误码描述工具类
 ├── UdsConstants.cs                       ← ISO-TP 时序参数常量
