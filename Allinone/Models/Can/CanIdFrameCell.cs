@@ -3,7 +3,7 @@ using System.Globalization;
 using Prism.Mvvm;
 using Allinone.Services.HwaIoGen;
 
-namespace Allinone.Models
+namespace Allinone.Models.Can
 {
     /// <summary>
     /// 帧映射手动修正单元格（帧序号 + 可编辑 CAN ID 文本）。

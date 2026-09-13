@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Allinone.Globals;
 using Allinone.Models;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {

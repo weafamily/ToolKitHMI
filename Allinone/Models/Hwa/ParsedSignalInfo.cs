@@ -1,4 +1,4 @@
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>
     /// 通用信号信息（输入/ADC 共用基类）。

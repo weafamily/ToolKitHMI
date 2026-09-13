@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Allinone.Models;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Allinone.Models;
 using Allinone.Services;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {

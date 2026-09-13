@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using Allinone.Globals;
 using Allinone.Models;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {

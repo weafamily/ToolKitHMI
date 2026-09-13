@@ -9,6 +9,7 @@ using Allinone.Services.Can.Common;
 using Allinone.Models;
 using Allinone.Services.Can.Factory;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Manager
 {

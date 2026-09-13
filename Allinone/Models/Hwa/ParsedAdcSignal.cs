@@ -1,4 +1,4 @@
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>
     /// ADC 模拟量信号信息。

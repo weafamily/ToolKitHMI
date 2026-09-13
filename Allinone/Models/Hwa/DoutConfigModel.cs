@@ -1,4 +1,4 @@
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>
     /// 对应 C 头文件中的 DOUT_CONFIG_STRUCT 结构体。

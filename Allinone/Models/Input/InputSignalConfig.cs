@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Input
 {
     /// <summary>
     /// 单个 DI 信号的位布局。

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FluentAssertions;
 using Moq;
 using Allinone.Models;
+using Allinone.Models.Can;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Manager;

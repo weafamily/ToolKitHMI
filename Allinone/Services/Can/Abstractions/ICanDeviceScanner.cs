@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Allinone.Models;
+using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Abstractions
 {

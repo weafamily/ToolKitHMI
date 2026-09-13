@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
 
-namespace Allinone.Models
+namespace Allinone.Models.Analog
 {
     /// <summary>
     /// 模拟量数据列表行模型（DataGrid 绑定）。

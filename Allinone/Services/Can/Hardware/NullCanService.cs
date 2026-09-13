@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Allinone.Models;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
+using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Hardware
 {

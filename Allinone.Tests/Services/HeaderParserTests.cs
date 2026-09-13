@@ -3,6 +3,7 @@ using FluentAssertions;
 using Allinone.Models;
 using Allinone.Services.HwaIoGen;
 using Xunit;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Tests.Services
 {

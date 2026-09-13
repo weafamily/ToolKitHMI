@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Output
 {
     /// <summary>
     /// 输出监控帧元信息。

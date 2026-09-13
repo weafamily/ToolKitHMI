@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FluentAssertions;
 using Allinone.Models;
+using Allinone.Models.Hwa;
 using Allinone.Services.HwaIoGen;
 using Xunit;
 

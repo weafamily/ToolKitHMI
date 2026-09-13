@@ -21,6 +21,7 @@ using Allinone.Services.Can.Observer;
 
 using Allinone.Globals;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Can;
 
 namespace Allinone.ViewModels
 {

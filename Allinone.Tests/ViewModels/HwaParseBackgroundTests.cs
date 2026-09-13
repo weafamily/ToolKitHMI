@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using Allinone.Models;
+using Allinone.Models.Hwa;
 using Allinone.Services;
 using Allinone.Services.HwaIoGen;
 using Allinone.Tests.TestInfrastructure;

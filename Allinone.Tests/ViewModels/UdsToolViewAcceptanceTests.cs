@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using Allinone.Models;
+using Allinone.Models.Can;
 using Allinone.Models.Uds;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;

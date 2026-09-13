@@ -1,4 +1,4 @@
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>
     /// 枚举成员分类 — 决定该成员的代码生成模式。

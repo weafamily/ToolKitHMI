@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Can
 {
     /// <summary>
     /// 帧映射手动修正行（右侧面板 ListBox 显示模型），

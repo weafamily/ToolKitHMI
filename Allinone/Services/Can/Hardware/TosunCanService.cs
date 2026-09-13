@@ -13,6 +13,7 @@ using Allinone.Services.Can.Strategy;
 using TSMaster;
 using OfficialTsMasterApi = TSMaster.TsMasterApi;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Hardware
 {

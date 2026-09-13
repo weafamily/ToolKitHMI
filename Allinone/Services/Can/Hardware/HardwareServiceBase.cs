@@ -12,6 +12,7 @@ using Allinone.Services.Can.Strategy;
 using Allinone.Services.Can.Observer;
 using Allinone.Models;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Hardware
 {

@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
 
-namespace Allinone.Models
+namespace Allinone.Models.Input
 {
     /// <summary>
     /// 实时数据瀑布流卡片数据模型 — 模拟"测试设备通道"实时数据展示。

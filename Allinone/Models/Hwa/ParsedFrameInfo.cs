@@ -1,4 +1,4 @@
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>
     /// CAN 帧元信息（解析中间格式）。

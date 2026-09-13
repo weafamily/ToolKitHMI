@@ -18,6 +18,7 @@ using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Observer;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Output;
 
 namespace Allinone.ViewModels
 {

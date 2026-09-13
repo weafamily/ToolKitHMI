@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Models;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {

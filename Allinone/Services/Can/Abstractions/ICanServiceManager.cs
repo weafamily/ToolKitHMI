@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Services.Can.Common;
 using Allinone.Models;
+using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Abstractions
 {

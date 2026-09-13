@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace Allinone.Models
+namespace Allinone.Models.Output
 {
     /// <summary>
     /// 输出数据瀑布流卡片数据模型。

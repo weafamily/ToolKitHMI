@@ -1,12 +1,14 @@
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
+using Allinone.Models.Input;
 
-namespace Allinone.Models
+namespace Allinone.Models.Analog
 {
     /// <summary>
-    /// input.json 根配置 — 完整描述一个 CAN 输入帧及其携带的信号布局。
+    /// analog.json 根配置 — 描述 ADC 模拟量信号及其 CAN 帧布局。
+    /// Frames / Signals 结构与 input.json 类似，Signals 额外包含 AdcType。
     /// </summary>
-    public class InputFrameConfig
+    public class AnalogFrameConfig
     {
         [JsonPropertyName("GeneratedAt")]
         public string GeneratedAt { get; set; } = string.Empty;
@@ -21,6 +23,6 @@ namespace Allinone.Models
         public int SignalCount { get; set; }
 
         [JsonPropertyName("Signals")]
-        public List<InputSignalConfig> Signals { get; set; } = new();
+        public List<AnalogSignalConfig> Signals { get; set; } = new();
     }
 }

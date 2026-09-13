@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Analog
 {
     /// <summary>
     /// 单个 ADC 模拟量信号配置。

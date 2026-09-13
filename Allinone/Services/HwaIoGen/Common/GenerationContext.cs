@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Allinone.Models;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {

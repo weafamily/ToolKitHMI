@@ -1,5 +1,6 @@
 using System.Threading;
 using Allinone.Models;
+using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {

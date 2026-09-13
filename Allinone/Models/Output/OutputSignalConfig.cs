@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Output
 {
     /// <summary>
     /// 单个输出信号配置（同时包含测试帧位置和监控帧位置）。

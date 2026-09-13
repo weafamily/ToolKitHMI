@@ -7,6 +7,7 @@ using FluentAssertions;
 using Moq;
 using Prism.Navigation.Regions;
 using Allinone.Models;
+using Allinone.Models.Can;
 using Allinone.Models.Uds;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;

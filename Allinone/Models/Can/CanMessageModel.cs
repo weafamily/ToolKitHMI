@@ -3,7 +3,7 @@ using System.Collections.ObjectModel;
 using Prism.Mvvm;
 using Allinone.Services.Can.Common;
 
-namespace Allinone.Models
+namespace Allinone.Models.Can
 {
     /// <summary>CAN 报文数据模型</summary>
     public class CanMessageModel : BindableBase

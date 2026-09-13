@@ -34,9 +34,9 @@ Allinone.sln
 │   │   └── XxxView.xaml + XxxView.xaml.cs
 │   ├── ViewModels/                  # 🔴 页面 VM（平铺，禁止子目录）
 │   │   └── XxxViewModel.cs
-│   ├── Models/                      # 🔴 数据模型
-│   │   ├── Uds/                     #   域子目录（既有 Uds 域；新域见准入规则）
-│   │   └── XxxModel.cs              #   通用/未成域模型（平铺）
+│   ├── Models/                      # 🔴 数据模型（按域分子目录）
+│   │   ├── Analog/ Can/ Hwa/ Input/ Output/ Uds/   # 域子目录（域内模型/枚举/值对象）
+│   │   └── XxxModel.cs              #   通用/未成域模型（平铺：EnumOption、MenuIconType、MenuItemModel）
 │   ├── Services/                    # 🔴 业务服务（按域分子目录）
 │   │   ├── Logging/                 #   日志域
 │   │   │   ├── Abstractions/        #     🔴 接口（ILogService）
@@ -178,7 +178,7 @@ Allinone.sln
 
 ### 5.2 Models 域子目录准入 🟡
 
-- 单一业务域模型 ≥ 5 个文件时，允许建 `Models/{域}/` 子目录（既有 `Models/Uds/` 为先例）
+- 单一业务域模型 ≥ 5 个文件时，允许建 `Models/{域}/` 子目录（既有 Analog/Can/Hwa/Input/Output/Uds 六域为先例，backlog 6.3 已完成）
 - 不足 5 个时平铺于 `Models/`，以 PascalCase 域前缀命名（如 `AnalogXxxModel`）
 
 ### 5.3 禁止新建单文件目录 🔴
@@ -199,7 +199,6 @@ Allinone.sln
 
 | # | 迁移项 | 动作 | 风险 |
 |---|--------|------|------|
-| 6.3 | `Models/` 平铺 28 文件按域分组（Analog/Can/Input/Output/Hwa） | → `Models/{域}/` 子目录（命名空间同步改，影响面大，须全量测试+单独提交） | 中 |
 | 6.4 | UDS 接口目录 `Interfaces/` 与其他域 `Abstractions/` 命名不一致 | **不物理迁移**：定为既成事实（§4 映射已按域区分），新增域一律用 `Abstractions/` | — |
 | 6.6 | `AppGlobalExceptionTests.cs` 散在测试根 | 保持现状（App 层全局测试位于根，语义成立） | — |
 | 6.7 | `docs/Rename-To-Allinone.md` 历史记录 | → `docs/history/` 或保持（无功能影响） | 低 |

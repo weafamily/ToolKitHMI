@@ -16,6 +16,10 @@ using Allinone.Models;
 using Allinone.Services;
 using Allinone.Services.HwaIoGen;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Models.Hwa;
+using Allinone.Models.Analog;
+using Allinone.Models.Input;
+using Allinone.Models.Output;
 
 namespace Allinone.ViewModels
 {

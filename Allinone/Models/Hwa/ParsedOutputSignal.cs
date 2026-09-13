@@ -1,4 +1,4 @@
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>
     /// 输出信号信息（合并 Monitor 位置 + Test 位置）。

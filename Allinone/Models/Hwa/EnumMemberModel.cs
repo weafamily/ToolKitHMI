@@ -1,6 +1,6 @@
 using Prism.Mvvm;
 
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>C 头文件中解析出的枚举成员模型</summary>
     public class EnumMemberModel : BindableBase

@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Allinone.Models
+namespace Allinone.Models.Hwa
 {
     /// <summary>
     /// IoSourceParser 解析中间结果（纯 POCO，不序列化为 JSON）。

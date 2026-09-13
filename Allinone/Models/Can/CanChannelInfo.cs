@@ -1,4 +1,4 @@
-namespace Allinone.Models
+namespace Allinone.Models.Can
 {
     /// <summary>
     /// CAN 通道信息。

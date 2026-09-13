@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Input
 {
     /// <summary>
     /// CAN 帧元信息。

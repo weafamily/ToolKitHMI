@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Output
 {
     /// <summary>
     /// output.json 根配置 — 描述输出信号的测试帧（下发控制）和监控帧（上报状态）。

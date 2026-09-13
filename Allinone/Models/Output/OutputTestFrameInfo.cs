@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Allinone.Models
+namespace Allinone.Models.Output
 {
     /// <summary>
     /// 输出测试帧元信息。
