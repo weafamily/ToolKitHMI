@@ -14,7 +14,7 @@
         Secondary : #757575
         Divider   : #E0E0E0
         Error     : #D32F2F
-        使用方法见 DataGridStyles_README.md
+        使用方法见 docs/styles/DataGridStyles_README.md
         ============================================================
     -->
     <!--  第一部分：颜色画笔资源  -->

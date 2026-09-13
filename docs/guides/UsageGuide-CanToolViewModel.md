@@ -1,4 +1,4 @@
-﻿# CanToolViewModel 集成指南
+# CanToolViewModel 集成指南
 
 本文档说明如何将新的 CAN 服务架构集成到 `CanToolViewModel` 中，
 将页面交互参数（驱动类型、通道、波特率等）映射到架构组件。

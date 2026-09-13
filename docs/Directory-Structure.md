@@ -77,6 +77,8 @@ Allinone.sln
 ├── docs/                            # 🔴 全部文档（唯一文档根）
 │   ├── views/                       #   页面规格文档（XxxView-View.md + README 索引）
 │   ├── uds/                         #   UDS 架构/合规文档
+│   ├── guides/                      #   使用指南（UsageGuide-*.md）
+│   ├── styles/                      #   样式资源说明（*_README.md）
 │   ├── Directory-Structure.md       #   本规范
 │   └── Rename-To-Allinone.md        #   ⚠️ 存量：历史迁移记录（backlog §6.7）
 │
@@ -126,8 +128,8 @@ Allinone.sln
 | `docs/` 根 | 跨页面架构级文档（本规范、改名记录等） |
 | `docs/views/` | 页面规格文档 `XxxView-View.md` + `README.md` 索引 |
 | `docs/uds/` | UDS 域架构/合规文档 |
-| `docs/styles/`（新增） | 样式资源说明（承接 `Styles/*_README.md` 迁入，见 backlog） |
-| `docs/guides/`（新增） | 使用指南（承接 `UsageGuide_*.md` 迁入，见 backlog） |
+| `docs/styles/` | 样式资源说明（`ComboBoxStyles_README.md`、`DataGridStyles_README.md`） |
+| `docs/guides/` | 使用指南（`UsageGuide-CanToolViewModel.md`） |
 
 ---
 
@@ -197,8 +199,6 @@ Allinone.sln
 
 | # | 迁移项 | 动作 | 风险 |
 |---|--------|------|------|
-| 6.1 | `Allinone/Services/UsageGuide_CanToolViewModel.md` | → `docs/guides/UsageGuide-CanToolViewModel.md`（评估过时则删除） | 低 |
-| 6.2 | `Allinone/Styles/ComboBoxStyles_README.md`、`DataGridStyles_README.md` | → `docs/styles/` | 低 |
 | 6.3 | `Models/` 平铺 28 文件按域分组（Analog/Can/Input/Output/Hwa） | → `Models/{域}/` 子目录（命名空间同步改，影响面大，须全量测试+单独提交） | 中 |
 | 6.4 | UDS 接口目录 `Interfaces/` 与其他域 `Abstractions/` 命名不一致 | **不物理迁移**：定为既成事实（§4 映射已按域区分），新增域一律用 `Abstractions/` | — |
 | 6.6 | `AppGlobalExceptionTests.cs` 散在测试根 | 保持现状（App 层全局测试位于根，语义成立） | — |
