@@ -46,10 +46,13 @@ Allinone.sln
 │   │   ├── Uds/                     #   UDS 域
 │   │   │   ├── Interfaces/          #     ⚠️ 存量：UDS 域接口目录（历史命名，见 §6.4）
 │   │   │   ├── Core/ Adapter/ Common/ Factory/ Pipeline/ Presentation/ Security/ Services/
+│   │   │   └── （域根实现 + ⚠️ 存量散置的协议枚举/配置类/3 个接口，见 §6.9 / §6.10）
 │   │   ├── HwaIoGen/                #   HWA IO 生成域
-│   │   │   └── Abstractions/ Common/ Generators/ Parsers/ Strategy/
+│   │   │   ├── Abstractions/ Common/ Generators/ Parsers/ Strategy/
+│   │   │   └── （域根实现：HwaCanIdConfigProvider、HwaCodeGenService）
 │   │   └── Excel/                    #   Excel 解析域
-│   │       └── Abstractions/ Common/
+│   │       ├── Abstractions/ Common/
+│   │       └── （域根实现：CddE2*/E2*/ClosedXml/EPRM/RteType/SourceSignalMapping 系列）
 │   │
 │   ├── Globals/                     # 🔴 跨模块通用设施（无业务语义）
 │   ├── Constants/                   # 🔴 全局常量（RegionNames 等）
@@ -141,7 +144,8 @@ Allinone.sln
 | 服务实现 | `Services/{域}/{职责子目录}/` | `XxxService.cs` |
 | 跨模块通用设施 | `Globals/` | 名词 PascalCase |
 | 全局常量 | `Constants/` | `XxxNames.cs` / `XxxConstants.cs` |
-| XAML 行为/附加属性 | `Behaviors/` | `XxxBehavior.cs` |
+| XAML 行为/附加属性 | `Behaviors/` | 行为类 `XxxBehavior.cs`；附加属性类 `XxxHelper.cs`（WPF 惯例，如 `WatermarkHelper`） |
+| 域级协议枚举/常量类型 | `Services/{域}/Common/`（域尚无 `Common/` 且文件 <3 时暂置域根，并遵循 §5.3 不新建单文件目录） | `XxxType.cs` / `XxxStatus.cs` / `XxxKind.cs`（协议语义枚举，如 `SessionType`、`EcuResetType`） |
 | 值转换器 | `Converters/` | `XxxConverter.cs` |
 | 自定义控件 | `Controls/` | `XxxControl.cs` |
 | Prism 模块 | `Modules/` | `XxxModule.cs` |
@@ -200,6 +204,9 @@ Allinone.sln
 | 6.6 | `AppGlobalExceptionTests.cs` 散在测试根 | 保持现状（App 层全局测试位于根，语义成立） | — |
 | 6.7 | `docs/Rename-To-Allinone.md` 历史记录 | → `docs/history/` 或保持（无功能影响） | 低 |
 | 6.8 | `Librarys` 拼写（正确为 Libraries） | **不迁移**：csproj 路径/文档引用面广，成本 > 收益；新代码引用时沿用现名 | — |
+| 6.9 | `Services/Uds/` 根散置 3 个接口：`IUdsCanIdConfigProvider`、`IUdsConfigService`、`IUdsStandardServiceConfigProvider` | → `Uds/Interfaces/`（命名空间同步 `Allinone.Services.Uds` → `.Interfaces`，须全链路 using 扫描 + 全量测试，独立提交） | 中 |
+| 6.10 | `Services/Uds/` 根散置约 26 个协议枚举/配置/JSON 模型类（`SessionType`、`EcuResetType`、`UdsTiming` 等） | 按新规范条目（§4"域级协议枚举"）分批迁 `Uds/Common/`（命名空间变更影响面大，须独立提交 + 全量测试） | 中 |
+| 6.11 | `docs/uds/UDS_PROTOCOL_STACK_ARCHITECTURE.md` 第二章目录树与实现脱节（描述 `UdsEnums.cs` 等已拆分前的旧结构） | 按当前实现重写目录树章节（联动 AGENTS §11.1 文档一致性） | 低 |
 
 ---
 
