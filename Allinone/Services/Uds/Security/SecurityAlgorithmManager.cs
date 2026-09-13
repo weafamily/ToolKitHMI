@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Allinone.Models.Uds;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Services.Uds.Security
 {

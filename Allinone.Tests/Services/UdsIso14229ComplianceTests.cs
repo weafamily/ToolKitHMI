@@ -12,6 +12,7 @@ using Allinone.Services.Uds.Factory;
 using Allinone.Services.Uds.Interfaces;
 using Allinone.Services.Uds.Pipeline;
 using Xunit;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Tests.Services
 {

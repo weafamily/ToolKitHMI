@@ -3,6 +3,7 @@ using FluentAssertions;
 using Allinone.Services.Uds;
 using Allinone.Services.Uds.Interfaces;
 using Xunit;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Tests.Services
 {

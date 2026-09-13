@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>
     /// 流控帧状态 (Flow Status)。

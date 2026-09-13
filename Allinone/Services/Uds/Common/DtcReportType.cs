@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>DTC 报告类型 (SID 0x19)</summary>
     public enum DtcReportType : byte

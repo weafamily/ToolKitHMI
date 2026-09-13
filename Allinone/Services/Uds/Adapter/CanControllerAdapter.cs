@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Services.Uds.Adapter
 {

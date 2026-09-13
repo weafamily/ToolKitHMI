@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>
     /// JSON 诊断服务配置根对象。

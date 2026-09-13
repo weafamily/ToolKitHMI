@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>输入输出控制类型 (SID 0x2F)</summary>
     public enum InputOutputControlType : byte

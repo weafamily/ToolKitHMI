@@ -1,5 +1,6 @@
 using System;
 using Allinone.Services.Uds;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Models.Uds
 {

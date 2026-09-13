@@ -1,4 +1,5 @@
 using System;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Services.Uds.Core
 {

@@ -10,6 +10,7 @@ using Allinone.Services.Uds.Core;
 using Allinone.Services.Uds.Interfaces;
 using Allinone.Services.Uds.Security;
 using Xunit;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Tests.Services
 {

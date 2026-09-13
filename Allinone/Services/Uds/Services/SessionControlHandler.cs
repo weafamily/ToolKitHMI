@@ -1,5 +1,6 @@
 using System;
 using Allinone.Services.Uds.Interfaces;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Services.Uds.Services
 {

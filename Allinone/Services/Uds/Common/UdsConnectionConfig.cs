@@ -4,7 +4,7 @@ using System.Linq;
 using System.Text.Json.Serialization;
 using Allinone.Services.Uds.Core;
 
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>UDS 连接配置（CAN ID + 安全算法）</summary>
     public class UdsConnectionConfig

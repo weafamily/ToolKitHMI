@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>JSON DataIdentifier 定义</summary>
     public class UdsDataIdentifierJson

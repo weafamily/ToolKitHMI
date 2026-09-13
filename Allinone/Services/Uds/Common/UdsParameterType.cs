@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>参数类型</summary>
     public enum UdsParameterType

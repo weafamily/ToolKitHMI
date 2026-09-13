@@ -1,6 +1,6 @@
 using System;
 
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>
     /// ISO 15765-2 (ISO-TP) 传输层时序参数常量。

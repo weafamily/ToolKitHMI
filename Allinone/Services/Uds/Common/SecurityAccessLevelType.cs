@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>安全访问等级 (SID 0x27)</summary>
     public enum SecurityAccessLevelType : byte

@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>
     /// 诊断服务与所需会话等级的映射常量。

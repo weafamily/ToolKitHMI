@@ -18,6 +18,7 @@ using Allinone.Services.Uds.Presentation;
 using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Tests.ViewModels;
 

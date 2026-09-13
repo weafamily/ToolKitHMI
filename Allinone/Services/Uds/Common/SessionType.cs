@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>诊断会话类型 (SID 0x10)</summary>
     public enum SessionType : byte

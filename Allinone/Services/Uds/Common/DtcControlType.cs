@@ -1,4 +1,4 @@
-namespace Allinone.Services.Uds
+namespace Allinone.Services.Uds.Common
 {
     /// <summary>DTC 控制类型 (SID 0x85)</summary>
     public enum DtcControlType : byte
