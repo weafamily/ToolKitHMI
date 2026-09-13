@@ -42,6 +42,8 @@ Allinone.sln
 └── docs/                       架构与页面文档（views/*.md）
 ```
 
+> 🔴 **目录结构强制规范**：新增任何文件前，必须先查阅 [docs/Directory-Structure.md](docs/Directory-Structure.md)——按其第四章"归位映射表"确定唯一归属目录；存量错位文件按该规范第六章 backlog 渐进收敛，禁止顺手迁移混入功能提交。
+
 ### 0.4 常用命令
 
 ```powershell
@@ -1000,5 +1002,5 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 
 - 🔴 **本地 commit 完成后不得自动 push**：必须先向用户展示提交摘要（commit 主题、文件数、增删行数、验证结论），经用户明确 review / approval 后方可执行 `git push`
 - 🔴 本仓为单分支模型（直接推 `main`，无 PR 流程）：用户的 push 批准即等价于 Code Review 通过
-- 🔴 push 失败（网络 / 凭据问题）重试不超过 1 次，仍失败则如实报告并等待用户处理；禁止静默反复重试或使用 `--force` 类破坏性操作（联动 Git 安全约定）
+- 🔴 push 失败（网络 / 凭据问题）重试不超过 1 次，仍失败则如实报告并等待用户处理；禁止静默反复重试或使用 `--force` / `reset --hard` 类破坏性操作
 - 🟡 push 成功后向用户回报推送区间（如 `aae559e..f7307a6 main -> main`）
