@@ -23,28 +23,47 @@
 
 ```
 Services/Uds/
-├── UdsEnums.cs                           ← UDS 枚举定义（会话/安全/NRC/SID/OEM）
-├── UdsResponse.cs                        ← NRC 错误码描述工具类
-├── UdsConstants.cs                       ← ISO-TP 时序参数常量
+├── UdsConfigService.cs                   ← 配置服务实现（Repository 模式）
+├── AppConfigUdsCanIdConfigProvider.cs    ← 内嵌资源 CanId 预设提供者实现
+├── AppConfigUdsStandardServiceConfigProvider.cs ← 内嵌资源标准服务目录实现
+├── UdsCmdPreset.cs                       ← 请求预设 UI 模型
 ├── UdsServiceDescriptor.cs               ← 诊断服务 UI 绑定模型
-├── UdsConfigModels.cs                    ← JSON 配置模型定义
-├── UdsConfigService.cs                   ← 配置服务（Repository 模式）
-├── IUdsConfigService.cs                  ← 配置服务接口
 │
-├── Interfaces/                           ← 接口层（所有抽象定义）
-│   ├── IUdsProtocolStack.cs              ← 协议栈顶层接口 + UdsServiceResult + UdsStackError
-│   ├── IUdsServiceHandler.cs             ← 策略接口 + UdsServiceContext
+├── Interfaces/                           ← 接口层（抽象定义 + 配套值对象）
+│   ├── IUdsProtocolStack.cs              ← 协议栈顶层接口
+│   ├── IUdsServiceHandler.cs             ← 策略接口
 │   ├── IUdsServiceFactory.cs             ← 工厂接口
+│   ├── IUdsProtocolVariant.cs / IUdsProtocolVariantFactory.cs ← 抽象工厂接口
 │   ├── ICanControllerAdapter.cs          ← 适配器接口
-│   └── IUdsProtocolVariant.cs            ← 抽象工厂接口（协议变体族）
+│   ├── IUdsConfigService.cs              ← 配置服务接口
+│   ├── IUdsCanIdConfigProvider.cs        ← 内置寻址预设提供者接口
+│   ├── IUdsStandardServiceConfigProvider.cs ← 标准服务目录接口
+│   ├── UdsServiceResult.cs / UdsStackError.cs / UdsErrorKind.cs ← 结果与错误值对象
+│   └── UdsServiceContext.cs              ← 服务执行上下文
 │
-├── Core/                                 ← 核心层（协议栈主控 + 传输 + 状态机）
+├── Common/                               ← 公共层（协议枚举 + 配置模型 + 工具）
+│   ├── （16 个协议枚举）SessionType / EcuResetType / SecurityAccessLevelType /
+│   │   TesterPresentType / DtcControlType / DtcReportType / DtcGroupClearType /
+│   │   CommunicationControlType / CommunicationType / RoutineControlType /
+│   │   InputOutputControlType / UdsParameterType / FlowStatus / IsoTpPciType /
+│   │   MemoryAddressLengthAlignType / MemorySizeLengthAlignType
+│   ├── （8 个配置/JSON 模型）UdsConnectionConfig / UdsServiceRootConfig /
+│   │   UdsSessionRequirements / UdsTiming / UdsDataIdentifierJson /
+│   │   UdsParameterPresetConfig / UdsParameterPresetJson / UdsWriteParameterPresetJson
+│   ├── UdsResponse.cs                    ← NRC 错误码描述工具类
+│   └── UdsMessageFormatter.cs           ← UDS/ISO-TP 报文文本格式化
+│
+├── Core/                                 ← 核心层（协议栈主控 + ISO-TP 传输）
 │   ├── UdsProtocolStack.cs               ← 协议栈主类（门面模式）
 │   ├── UdsTransportLayer.cs              ← 传输层（ISO 15765-2）
 │   ├── UdsSessionStateMachine.cs         ← 会话状态机（状态模式）
-│   ├── IsoTpFrame.cs                     ← ISO-TP 帧模型 + 解析器/编码器
+│   ├── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略
+│   ├── IsoTpFrame.cs                     ← ISO-TP 帧模型
+│   ├── IsoTpFrameEncoder.cs / IsoTpFrameParser.cs ← 帧编码器 / 帧解析器
 │   ├── IsoTpStateMachine.cs              ← ISO-TP 多帧接收状态机
-│   └── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略
+│   ├── IsoTpState.cs / IsoTpFrameKind.cs / IsoTpFrameDirection.cs ← 状态与帧类型枚举
+│   ├── IsoTpFrameLog.cs / IsoTpTransactionResult.cs ← 帧日志 / 事务结果模型
+│   └── UdsTransportException.cs / UdsTransportTimeoutException.cs ← 传输异常
 │
 ├── Services/                             ← 策略层（13 个 UDS 服务处理器）
 │   ├── UdsServiceHandlerBase.cs          ← 模板方法基类
@@ -64,30 +83,37 @@ Services/Uds/
 │
 ├── Factory/                             ← 工厂层
 │   ├── UdsServiceFactory.cs             ← 服务工厂（工厂模式）
-│   └── UdsProtocolVariantFactory.cs     ← 抽象工厂（协议变体管理）
+│   ├── UdsProtocolVariantFactory.cs     ← 抽象工厂（协议变体管理）
+│   └── UdsProtocolVariant.cs            ← 协议变体实现
 │
-├── Pipeline/                            ← 责任链层
-│   └── UdsRequestPipeline.cs            ← 请求预处理验证链
+├── Pipeline/                             ← 责任链层（请求预处理验证链）
+│   ├── UdsRequestPipeline.cs            ← 管道编排
+│   ├── UdsRequestHandler.cs             ← 链节点基类
+│   ├── ParameterValidationHandler.cs    ← 参数校验
+│   ├── TimingCheckHandler.cs            ← 时序校验
+│   └── SessionCheckHandler.cs           ← 会话校验
 │
 ├── Adapter/                             ← 适配器层
 │   └── CanControllerAdapter.cs          ← CAN 控制器适配器
 │
-├── Common/                              ← 公共工具层
-│   └── UdsMessageFormatter.cs           ← UDS/ISO-TP 报文文本格式化
-│
 ├── Security/                            ← 安全算法层（Seed/Key）
-│   ├── ISecurityAlgorithm.cs            ← 安全算法接口
-│   ├── SecurityAlgorithmFactory.cs      ← 算法工厂 + 算法管理器
+│   ├── ISecurityAlgorithm.cs / ISecurityAlgorithmFactory.cs ← 算法接口
+│   ├── SecurityAlgorithmManager.cs      ← 算法管理器（注册与密钥计算调度）
+│   ├── SecurityAlgorithmFactory.cs      ← 算法工厂
 │   ├── SecurityKeyResult.cs             ← 密钥计算结果模型
 │   ├── B70KSVDCSecurityAlgorithm.cs     ← B70 KSV DC 算法
 │   ├── B70KSVIUSecurityAlgorithm.cs     ← B70 KSV IU 算法
 │   ├── AVATRSecurityAlgorithm.cs        ← AVATR 算法
 │   └── SupplierSecurityAlgorithm.cs     ← 供应商算法
 │
-└── Presentation/                        ← 日志呈现层（诊断日志状态/详情构建）
+└── Presentation/                        ← 日志呈现层（状态呈现器 + 详情构建器）
     ├── IUdsErrorPresenter.cs / IUdsLogDetailBuilder.cs ← 呈现器/构建器接口
     ├── UdsErrorPresenterRegistry.cs     ← 错误呈现器注册表
-    └── UdsLogDetailComposer.cs          ← 诊断日志详情组装器
+    ├── UdsLogDetailComposer.cs          ← 诊断日志详情组装器
+    ├── （8 个状态呈现器）Positive / Negative / Error / Fail / Timeout /
+    │   Validation / Exception / CanNotConnected
+    └── （详情构建器）Payload / Dtc / Ascii / Error / IsoTpFrames / StatusMask
+        + UdsResponsePayloadInfo / UdsResponsePayloadExtractor
 ```
 
 ---
@@ -104,9 +130,9 @@ Services/Uds/
 | `UdsServiceHandlerBase` | `Services/UdsServiceHandlerBase.cs` | 服务处理器基类，定义构建/解析骨架 | 模板方法(Template) |
 | `UdsServiceFactory` | `Factory/UdsServiceFactory.cs` | 根据 SID 动态创建服务处理器实例 | 工厂(Factory) |
 | `UdsProtocolVariantFactory` | `Factory/UdsProtocolVariantFactory.cs` | 管理协议变体族，切换整套服务实现 | 抽象工厂(Abstract) |
-| `UdsRequestPipeline` | `Pipeline/UdsRequestPipeline.cs` | 编排 4 个校验处理器，统一请求预处理 | 责任链(Chain) |
+| `UdsRequestPipeline` | `Pipeline/UdsRequestPipeline.cs` | 编排 3 个校验处理器（参数→时序→会话），统一请求预处理 | 责任链(Chain) |
 | `CanControllerAdapter` | `Adapter/CanControllerAdapter.cs` | 将 CAN 驱动适配为统一接口 | 适配器(Adapter) |
-| `SecurityAlgorithmManager` | `Security/SecurityAlgorithmFactory.cs` | 管理 Seed/Key 安全算法注册与密钥计算 | 工厂(Factory) |
+| `SecurityAlgorithmManager` | `Security/SecurityAlgorithmManager.cs` | 管理 Seed/Key 安全算法注册与密钥计算 | 工厂(Factory) |
 | `UdsConfigService` | `UdsConfigService.cs` | 加载/保存 JSON 诊断配置 | 仓储(Repository) |
 | `UdsServiceDescriptor` | `UdsServiceDescriptor.cs` | UI 绑定模型，描述诊断服务属性 | — |
 
@@ -150,8 +176,8 @@ Services/Uds/
 │  │ParameterValid    │  │CurrentSession    │  │Create(sid)       │  │
 │  │  → TimingCheck   │  │IsAuthenticated   │  │IsSupported(sid)  │  │
 │  │  → SessionCheck  │  │TransitionTo()    │  │RegisterHandler() │  │
-│  │  → SecurityCheck │  │SetAuthenticated()│  └────────┬─────────┘  │
-│  └──────────────────┘  └──────────────────┘           │            │
+│  └──────────────────┘  │SetAuthenticated()│  └────────┬─────────┘  │
+│                       └──────────────────┘           │            │
 │                                                       ▼            │
 │  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐  │
 │  │UdsTransportLayer │  │SecurityAlgorithm │  │13个ServiceHandler│  │

@@ -204,7 +204,6 @@ Allinone.sln
 | 6.6 | `AppGlobalExceptionTests.cs` 散在测试根 | 保持现状（App 层全局测试位于根，语义成立） | — |
 | 6.7 | `docs/Rename-To-Allinone.md` 历史记录 | → `docs/history/` 或保持（无功能影响） | 低 |
 | 6.8 | `Librarys` 拼写（正确为 Libraries） | **不迁移**：csproj 路径/文档引用面广，成本 > 收益；新代码引用时沿用现名 | — |
-| 6.11 | `docs/uds/UDS_PROTOCOL_STACK_ARCHITECTURE.md` 第二章目录树与实现脱节（描述 `UdsEnums.cs` 等已拆分前的旧结构） | 按当前实现重写目录树章节（联动 AGENTS §11.1 文档一致性） | 低 |
 
 ---
 
