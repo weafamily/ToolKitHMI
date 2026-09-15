@@ -31,11 +31,12 @@
             <Setter Property="Margin" Value="0,0,4,0" />
         </Style>
 
-        <!--  面板字段提示文本样式 — 对齐 PanelComboBoxStyle / PanelTextBoxStyle 显示区（12 / ComboFontFamily）。
+        <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
               统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
         <Style x:Key="PanelFieldLabelStyle" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource PanelLabelForegroundBrush}" />
             <Setter Property="Margin" Value="0,0,0,3" />
         </Style>
@@ -1053,7 +1054,7 @@
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="通道" />
+                                                    Text="Channel" />
                                                 <ComboBox
                                                     ItemsSource="{Binding SendChannelOptions}"
                                                     SelectedValue="{Binding SendChannel}"
@@ -1063,7 +1064,7 @@
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="帧类型" />
+                                                    Text="Frame Type" />
                                                 <ComboBox
                                                     ItemsSource="{Binding FrameTypes}"
                                                     SelectedItem="{Binding SendFrameType}"
@@ -1080,7 +1081,7 @@
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="周期(ms)" />
+                                                    Text="Period (ms)" />
                                                 <ComboBox
                                                     ItemsSource="{Binding PeriodOptions}"
                                                     SelectedItem="{Binding SendPeriod}"
@@ -1091,7 +1092,7 @@
                                                     <CheckBox IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
                                                               IsEnabled="{Binding CanSendEnabled}"
                                                               Style="{StaticResource ToolbarCheckBoxStyle}" />
-                                                    <TextBlock Text="周期发送" Style="{StaticResource PanelFieldLabelStyle}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="Periodic Send" Style="{StaticResource PanelFieldLabelStyle}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </StackPanel>
                                         </Grid>

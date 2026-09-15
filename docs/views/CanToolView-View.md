@@ -42,7 +42,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-07 | 报文列表展示（9 列） | `Messages`（`BatchObservableCollection`） | 行/列虚拟化 + Recycling（`CanToolView.xaml:800-811`） |
 | F-08 | 报文合并去重 | `MergeKey = 通道|ID|方向` | `CanToolViewModel.cs:894,1231`；合并累加 `Count`（`:969-979`） |
 | F-09 | 统计展示 | `MessageRate` | 速率 `F1` 格式 |
-| F-11 | 周期发送 | "周期发送"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改周期(ms)即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
+| F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period (ms) 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
 | F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
 | F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1551-1581`） |
 | F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:612`、`CanToolViewModel.cs:134-137`） |
@@ -76,7 +76,7 @@ CanToolView.xaml (UserControl, AutoWireViewModel=True :9)
    └─ 主内容 Grid
         ├─ DataGrid（Messages，9 列，虚拟化）                                  (:800-861)
         └─ 右侧 ScrollViewer
-             └─ 报文发送面板（ID/DLC/通道/帧类型/周期/触发/Data/发送按钮）      (:874-1055)
+             └─ 报文发送面板（CanId/DLC/Channel/Frame Type/Period (ms)/Periodic Send/Data/发送按钮）      (:874-1055)
 ```
 
 ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime`（`CanToolViewModel.cs:26`）。View 无 code-behind 业务逻辑，输入约束由 Behavior 承担：`CanIdInputBehavior`（`CanToolView.xaml:924-926`，上限 `0x1FFFFFFF`）、`CanDataHexInputBehavior MaxBytes={Binding SendDataMaxBytes}`（`:1018`）。
@@ -109,7 +109,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 | `IsSendPanelExpanded` | `bool` | 发送面板折叠态 | :343 |
 | `SendId` / `SendDlc` / `SendDataMaxBytes` | `string` / `string` / `int` | 默认 `0x400` / `8` / 由 DLC 派生 | :361-395 |
 | `SendChannel` / `SendPeriod` | `int?` / `string` | 默认 `0` / `"100"` | :398-409 |
-| `IsPeriodicSendChecked` / `SendFrameType` / `SendData` / `CanSendEnabled` | `bool`(可写,TwoWay) / 枚举 / `string` / `bool` | "周期发送"复选框 **TwoWay** 绑定（setter 启停周期，不再派生自 `IsPeriodicRunning`）；STD 时 DLC>8 重置为 8 | :412-440 |
+| `IsPeriodicSendChecked` / `SendFrameType` / `SendData` / `CanSendEnabled` | `bool`(可写,TwoWay) / 枚举 / `string` / `bool` | "Periodic Send"（周期发送）复选框 **TwoWay** 绑定（setter 启停周期，不再派生自 `IsPeriodicRunning`）；STD 时 DLC>8 重置为 8 | :412-440 |
 | `FrameTypes` / `DlcOptions` / `PeriodOptions` | 集合 | 选项源；`DlcOptions` 随帧类型整体替换（原 `TriggerModes` 已随触发方式下拉移除） | :452-458 |
 | `IsPeriodicRunning` | `bool`（派生） | `_periodicRunner?.IsRunning ?? false` | :508 |
 
@@ -211,7 +211,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 8. `finally` 复位 `_isFlushing = 0`。
 
 **E. 周期发送（`IsPeriodicSendChecked` setter → `StartPeriodicAsync`/`StopPeriodic`，`:412-440,1365-1437`）**
-> **入口**：用户勾/取消"周期发送"复选框（TwoWay）→ 进 `IsPeriodicSendChecked` setter（UI→VM）；VM 程序化置值（如 `IsBusOn` 断开置 false、启动失败回滚置 false）也进 setter，但 WPF TwoWay 绑定下 VM 改值仅推送 UI、**不回触发本 setter**，故无事件回环（Checked/Unchecked 命令已移除）。
+> **入口**：用户勾/取消"Periodic Send"复选框（TwoWay）→ 进 `IsPeriodicSendChecked` setter（UI→VM）；VM 程序化置值（如 `IsBusOn` 断开置 false、启动失败回滚置 false）也进 setter，但 WPF TwoWay 绑定下 VM 改值仅推送 UI、**不回触发本 setter**，故无事件回环（Checked/Unchecked 命令已移除）。
 
 `StartPeriodicAsync`（`:1365-1404`）：
 1. `!IsBusOn` → Warn 返回 `Task.CompletedTask`（启动失败，setter 回滚置 `IsPeriodicSendChecked=false`）。
@@ -308,7 +308,7 @@ LogService                        CanServiceManager
 | `SendId` / `SendDlc` / `SendData` / `SendPeriod` | `string` | 默认 `0x400` / `8` / `00 ×8` / `100` |
 | `SendChannel` | `int?` | 默认 `0`；无通道时置 null |
 | `SendDataMaxBytes` | `int { get; }` | 由 DLC 派生，绑定 Behavior |
-| `IsPeriodicSendChecked` | `bool`（可写,TwoWay） | "周期发送"复选框绑定；setter 内启停周期（勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；启动失败回滚未勾选） |
+| `IsPeriodicSendChecked` | `bool`（可写,TwoWay） | "Periodic Send"（周期发送）复选框绑定；setter 内启停周期（勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；启动失败回滚未勾选） |
 | `SendFrameType` / `CanSendEnabled` | `CanFrameType`/`bool` | `STD|FD`、发送可用条件 |
 | `FrameTypes` / `DirectionOptions` | 枚举集合 | 下拉源 |
 | `DlcOptions` | `ObservableCollection<string> { get; private set; }` | STD 9 项 / FD 16 项 |
@@ -434,11 +434,11 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | AC-28 | `IsBusOn=true`、`CanfdSupported=false`、`SendFrameType=FD` | `SendMessageAsync()` | 不调用 `SendAsync`（拒发 FD 帧），记录 Warn |
 | AC-29 | `IsBusOn=true`、`SendData="ZZ"`（非法） | `SendMessageAsync()` | `ParseHexData` 返回空 → 不调用 `SendAsync` |
 | AC-30 | `IsBusOn=true`、`SendDlc="8"`、`SendData="11 22"` | `SendMessageAsync()` | 发送数据被补齐为 8 字节（后 6 字节 `0x00`） |
-| AC-31 | `IsBusOn=true`、`SendPeriod="1"` | 勾选"周期发送"复选框（`IsPeriodicSendChecked` setter→`StartPeriodicAsync()`） | `SendPeriod == "100"` 且 `IsPeriodicRunning == true`（`:412-440,1365-1404`） |
+| AC-31 | `IsBusOn=true`、`SendPeriod="1"` | 勾选"Periodic Send"复选框（`IsPeriodicSendChecked` setter→`StartPeriodicAsync()`） | `SendPeriod == "100"` 且 `IsPeriodicRunning == true`（`:412-440,1365-1404`） |
 | AC-32 | 承 AC-31 | `StopPeriodic()` | `IsPeriodicRunning == false`，可重复调用不抛异常 |
 | AC-33 | `IsBusOn=true`、Cycle、慢速 `SendAsync`（30ms） | 连续 10 次 `StartPeriodicAsync()`+`StopPeriodic()` | 不抛异常，最终 `IsPeriodicRunning == false`（`:426-450`） |
 | AC-34 | Cycle 已启动 | 再次 `StartPeriodicAsync()` | 不抛异常，`IsPeriodicRunning == true`（幂等短路，`:476-498`） |
-| AC-35 | 周期发送正在运行 | 取消勾选"周期发送"复选框（`IsPeriodicSendChecked` setter→`StopPeriodic`） | `IsPeriodicRunning == false`（`:412-440`） |
+| AC-35 | 周期发送正在运行 | 取消勾选"Periodic Send"复选框（`IsPeriodicSendChecked` setter→`StopPeriodic`） | `IsPeriodicRunning == false`（`:412-440`） |
 | AC-36 | Cycle 正在运行 | `IsBusOn = false` | `IsPeriodicRunning == false`（`IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 调 `StopPeriodic`，`:287-289`） |
 | AC-37 | `IsBusOn=true`、`IsPeriodicRunning=true`、`SendPeriod="100"` | 运行中设 `SendPeriod="200"`（触发 `SendPeriod` setter→`RestartPeriodic`：`StopPeriodic`→`StartPeriodicAsync`） | 不抛异常；`IsPeriodicRunning == true`、`IsPeriodicSendChecked == true` 持续；后续 tick 按 200ms 新间隔发送（新间隔即时生效，无需取消重勾，`:399-410` `RestartPeriodic`） |
 | AC-42 | 构造成功 | 反射入队同 `MergeKey` 两条 + 不同键一条后 `FlushMessages()` | `Messages.Count == 2`，同键条目 `Count == 2`，另一条 `Count == 1`（`:350-373`） |
