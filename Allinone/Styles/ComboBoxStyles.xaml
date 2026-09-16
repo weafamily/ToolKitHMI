@@ -106,6 +106,84 @@
 
     <!--
         ============================================================
+        ComboBox 下拉浮层共享覆盖式滚动条
+
+        设计动机：默认 Aero2 滚动条为 17px 浅色带（近白 track + 浅灰箭头
+        按钮），紧贴浮层右边框内侧会把 1px 边框线视觉稀释（右边框显细显
+        淡）；水平滚动条以对称机制稀释底边框。覆盖式透明轨道 + 8px 圆角
+        thumb 悬浮于选项之上，不挤占内容宽度，边框内侧保持白底，四边观
+        感一致。供 MaterialComboBoxStyle / MaterialDidComboBoxStyle 及
+        CanToolView 面板下拉浮层统一复用。
+        ============================================================
+    -->
+    <Style x:Key="MaterialComboScrollBarStyle" TargetType="ScrollBar">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Width" Value="8" />
+        <Setter Property="MinWidth" Value="8" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Border Background="Transparent">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Style>
+                                        <Style TargetType="Thumb">
+                                            <Setter Property="Background" Value="#A0A3B0" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="Thumb">
+                                                        <Border Background="{TemplateBinding Background}"
+                                                                CornerRadius="4"
+                                                                Margin="0,2" />
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Style.Triggers>
+                                                <!--  悬停与 Material 强调线同色  -->
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Thumb.Style>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--  下拉浮层共享 ScrollViewer：仅含垂直悬浮滚动条（浮层选项横向由 TextTrimming
+          裁剪，禁止水平滚动条出现）；CanContentScroll 绑定保留虚拟化像素滚动  -->
+    <Style x:Key="MaterialComboScrollViewerStyle" TargetType="ScrollViewer">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollViewer">
+                    <Grid>
+                        <ScrollContentPresenter Content="{TemplateBinding Content}"
+                                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                CanContentScroll="{TemplateBinding CanContentScroll}" />
+                        <ScrollBar x:Name="PART_VerticalScrollBar"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Stretch"
+                                   Style="{StaticResource MaterialComboScrollBarStyle}"
+                                   Minimum="0"
+                                   Maximum="{TemplateBinding ScrollableHeight}"
+                                   ViewportSize="{TemplateBinding ViewportHeight}"
+                                   Value="{TemplateBinding VerticalOffset}"
+                                   Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--
+        ============================================================
         ComboBox 主样式
         填充式设计，底部强调线，圆角顶部边框
         ============================================================
@@ -126,7 +204,10 @@
         <!--  虚拟化  -->
         <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
         <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
-        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
+        <!--  滚动条显隐：垂直需要时出现（共享覆盖式细滚动条）；水平禁止——
+              超长选项由 ItemContainerStyle 的 TextTrimming 裁剪加省略号，
+              且水平滚动条的 17px 浅色横带会以对称机制稀释底边框  -->
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
         <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
 
         <Setter Property="Template">
@@ -246,15 +327,15 @@
                                 MaxWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
                                 MaxHeight="240"
                                 Background="White"
-                                BorderBrush="#BBDEFB"
+                                BorderBrush="#90CAF9"
                                 BorderThickness="1,0,1,1"
                                 CornerRadius="0"
                                 Cursor="Arrow"
                                 SnapsToDevicePixels="True">
-                                <ScrollViewer
-                                    HorizontalScrollBarVisibility="Auto"
-                                    SnapsToDevicePixels="True"
-                                    VerticalScrollBarVisibility="Auto">
+                                <!--  浮层边框 #90CAF9（Blue 200）与选项选中高亮 #BBDEFB（Blue 100）区分，
+                                      避免选中行处左右边框被高亮融合；滚动条用共享覆盖式样式，
+                                      防止默认 17px 浅色带稀释右边框  -->
+                                <ScrollViewer Style="{StaticResource MaterialComboScrollViewerStyle}" SnapsToDevicePixels="True">
                                     <VirtualizingStackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
                                 </ScrollViewer>
                             </Border>
@@ -287,171 +368,6 @@
         <Setter Property="Foreground" Value="#1976D2" />
         <!--  下拉项字号与选中项统一为 12.5  -->
         <Setter Property="ItemContainerStyle" Value="{StaticResource ToolbarComboBoxItemStyle}" />
-    </Style>
-
-    <!--
-        ============================================================
-        Material Design 风格可编辑 ComboBox 样式
-        基于 MaterialComboBoxStyle，增加 PART_EditableTextBox 支持 IsEditable="True"
-        ============================================================
-    -->
-    <Style x:Key="MaterialEditableComboBoxStyle" TargetType="ComboBox">
-        <Setter Property="Height" Value="32" />
-        <Setter Property="MinWidth" Value="120" />
-        <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
-        <Setter Property="Padding" Value="12,0" />
-        <Setter Property="Foreground" Value="#1565C0" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
-        <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
-        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
-        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
-
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="ComboBox">
-                    <Grid>
-                        <Border
-                            x:Name="Border"
-                            Background="{StaticResource MaterialComboBoxSurfaceBrush}"
-                            BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
-                            BorderThickness="0,0,0,2"
-                            CornerRadius="4"
-                            SnapsToDevicePixels="True"
-                            UseLayoutRounding="True">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Grid Grid.Row="0" Margin="{TemplateBinding Padding}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <!--  可编辑文本框  -->
-                                    <TextBox
-                                        x:Name="PART_EditableTextBox"
-                                        Grid.Column="0"
-                                        Padding="0"
-                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                        VerticalAlignment="Center"
-                                        Background="Transparent"
-                                        BorderThickness="0"
-                                        CaretBrush="{StaticResource MaterialComboBoxAccentBrush}"
-                                        FontFamily="{TemplateBinding FontFamily}"
-                                        FontSize="{TemplateBinding FontSize}"
-                                        FontWeight="SemiBold"
-                                        Foreground="{TemplateBinding Foreground}"
-                                        IsReadOnly="{TemplateBinding IsReadOnly}"
-                                        Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <!--  下拉箭头  -->
-                                    <Border
-                                        Grid.Column="1"
-                                        Padding="6,4"
-                                        Background="Transparent">
-                                        <Path
-                                            x:Name="Arrow"
-                                            Width="10"
-                                            Height="5"
-                                            Data="M0,0 L5,5 L10,0 Z"
-                                            Fill="{StaticResource MaterialComboBoxSecondaryBrush}"
-                                            SnapsToDevicePixels="True"
-                                            Stretch="Fill" />
-                                    </Border>
-                                </Grid>
-                                <!--  底部强调线：Border 自身 BorderThickness 底部 2px（同上）  -->
-                            </Grid>
-                        </Border>
-
-                        <!--  下拉弹出层（AllowsTransparency=False 启用硬件加速）  -->
-                        <Popup
-                                x:Name="PART_Popup"
-                                AllowsTransparency="False"
-                                Cursor="Arrow"
-                                Focusable="False"
-                                IsOpen="{TemplateBinding IsDropDownOpen}"
-                                Placement="Bottom"
-                                PopupAnimation="None"
-                                StaysOpen="False">
-                            <!--  下拉根显式箭头：切断 Cursor 继承（原理同 MaterialComboBoxStyle 注释）  -->
-                            <Border
-                                x:Name="DropDownBorder"
-                                MinWidth="{Binding ActualWidth, ElementName=Border}"
-                                MaxHeight="240"
-                                Background="White"
-                                BorderBrush="#BBDEFB"
-                                BorderThickness="1,0,1,1"
-                                CornerRadius="0"
-                                Cursor="Arrow"
-                                SnapsToDevicePixels="True">
-                                <ScrollViewer
-                                    HorizontalScrollBarVisibility="Auto"
-                                    SnapsToDevicePixels="True"
-                                    VerticalScrollBarVisibility="Auto">
-                                    <VirtualizingStackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
-                                </ScrollViewer>
-                            </Border>
-                        </Popup>
-                    </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxHoverBrush}" />
-                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
-                        </Trigger>
-                        <Trigger Property="IsDropDownOpen" Value="True">
-                            <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxFocusedBrush}" />
-                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-
-        <Setter Property="ItemContainerStyle">
-            <Setter.Value>
-                <Style TargetType="ComboBoxItem">
-                    <Setter Property="Padding" Value="12,8" />
-                    <Setter Property="FontSize" Value="12" />
-                    <Setter Property="FontWeight" Value="SemiBold" />
-                    <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
-                    <Setter Property="Cursor" Value="Hand" />
-                    <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="ComboBoxItem">
-                                <Border
-                                    x:Name="ItemBorder"
-                                    Padding="{TemplateBinding Padding}"
-                                    Background="Transparent"
-                                    SnapsToDevicePixels="True"
-                                    UseLayoutRounding="True">
-                                    <ContentPresenter VerticalAlignment="Center" SnapsToDevicePixels="True" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource MaterialComboBoxItemHoverBrush}" />
-                                    </Trigger>
-                                    <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource MaterialComboBoxItemSelectedBrush}" />
-                                    </Trigger>
-                                    <MultiTrigger>
-                                        <MultiTrigger.Conditions>
-                                            <Condition Property="IsSelected" Value="True" />
-                                            <Condition Property="IsMouseOver" Value="True" />
-                                        </MultiTrigger.Conditions>
-                                        <Setter TargetName="ItemBorder" Property="Background" Value="#90CAF9" />
-                                    </MultiTrigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-            </Setter.Value>
-        </Setter>
     </Style>
 
     <!--
@@ -565,7 +481,7 @@
                                 Width="{Binding ActualWidth, ElementName=MainToggleButton}"
                                 MaxHeight="300"
                                 Background="White"
-                                BorderBrush="#BBDEFB"
+                                BorderBrush="#90CAF9"
                                 BorderThickness="1,0,1,1"
                                 CornerRadius="0"
                                 Cursor="Arrow"
@@ -605,12 +521,12 @@
                                         Height="1"
                                         Background="{StaticResource MaterialComboBoxInactiveBrush}" />
 
-                                    <!--  预设选项列表  -->
+                                    <!--  预设选项列表：滚动条用共享覆盖式样式（防止稀释右边框），
+                                          水平禁止（选项超长由 TextTrimming 裁剪）  -->
                                     <ScrollViewer
                                         Grid.Row="2"
-                                        HorizontalScrollBarVisibility="Auto"
-                                        SnapsToDevicePixels="True"
-                                        VerticalScrollBarVisibility="Auto">
+                                        Style="{StaticResource MaterialComboScrollViewerStyle}"
+                                        SnapsToDevicePixels="True">
                                         <VirtualizingStackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
                                 </Grid>
