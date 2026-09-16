@@ -51,7 +51,7 @@ namespace Allinone.ViewModels
         private bool _canfdSupported;
         private bool _brsEnabled;
         private bool _isBusOn;
-        private double _messageRate;
+        private double _messageRate = -1;
         private double _busLoad = -1;
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
@@ -314,12 +314,28 @@ namespace Allinone.ViewModels
         /// <summary>CAN 报文列表（数据源），使用批量通知集合减少 UI 刷新频率</summary>
         public BatchObservableCollection<CanMessageModel> Messages { get; } = new();
 
-        /// <summary>消息速率（条/秒）</summary>
+        /// <summary>
+        /// 消息速率（条/秒，VM 自算）。
+        /// -1 表示统计未启动（未连接/BusOff/断开后复位），与 <see cref="BusLoad"/> 的降级语义一致。
+        /// </summary>
         public double MessageRate
         {
             get => _messageRate;
-            set => SetProperty(ref _messageRate, value);
+            set
+            {
+                if (SetProperty(ref _messageRate, value))
+                {
+                    // 派生文本属性联动通知（MessageRateText 由 MessageRate 计算得出）
+                    RaisePropertyChanged(nameof(MessageRateText));
+                }
+            }
         }
+
+        /// <summary>
+        /// 消息速率显示文本：有效值格式化为 "xx.x"，-1（统计未启动）显示 "--"。
+        /// 与 <see cref="BusLoadText"/> 同模式的消息文本计算属性（AGENTS §13.5.4）。
+        /// </summary>
+        public string MessageRateText => MessageRate < 0 ? "--" : $"{MessageRate:F1}";
 
         /// <summary>
         /// 当前通道 CAN 总线负载率（0.0~100.0，百分数值不带 % 号）。
@@ -1254,8 +1270,8 @@ namespace Allinone.ViewModels
         {
             _rateTimer?.Dispose();
             _rateTimer = null;
-            MessageRate = 0;
-            // 负载率随统计停止复位为不支持态（BusLoadText 显示 "--"）
+            // 速率/负载率随统计停止复位为占位态（两个 Text 属性显示 "--"）
+            MessageRate = -1;
             BusLoad = -1;
         }
 

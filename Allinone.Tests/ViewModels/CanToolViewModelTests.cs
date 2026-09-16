@@ -423,7 +423,8 @@ public class CanToolViewModelTests
 
         // P1-1：Faulted 分支必须停止速率计时器（与正常断开路径对称，防泄漏）
         timerField.GetValue(vm).Should().BeNull("通道故障后速率计时器必须停止（P1-1）");
-        vm.MessageRate.Should().Be(0);
+        vm.MessageRate.Should().Be(-1, "统计停止后速率应复位为占位态");
+        vm.MessageRateText.Should().Be("--");
     }
 
     #endregion
@@ -431,11 +432,21 @@ public class CanToolViewModelTests
     #region 总线负载率
 
     [Fact]
-    public async Task BusLoad_InitialValue_IsUnsupportedState()
+    public async Task RateAndBusLoad_InitialValue_ShowPlaceholder()
     {
         var vm = await CreateViewModelAsync();
+        vm.MessageRate.Should().Be(-1, "统计未启动时速率应处于占位态");
+        vm.MessageRateText.Should().Be("--");
         vm.BusLoad.Should().Be(-1, "未连接时负载率应处于不支持态");
         vm.BusLoadText.Should().Be("--");
+    }
+
+    [Fact]
+    public async Task MessageRate_SetValidValue_MessageRateTextFormatsOneDecimal()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.MessageRate = 123.44);
+        vm.MessageRateText.Should().Be("123.4", "有效速率应格式化为一位小数");
     }
 
     [Fact]

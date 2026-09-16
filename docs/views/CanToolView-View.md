@@ -41,7 +41,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-06 | 总线开关 | `ToggleBusCommand` | CanExecute：驱动+通道+波特率齐备、FD 开启时需 FD 波特率、非 `IsConnecting`（`CanToolViewModel.cs:120-125`） |
 | F-07 | 报文列表展示（9 列） | `Messages`（`BatchObservableCollection`） | 行/列虚拟化 + Recycling（`CanToolView.xaml:800-811`） |
 | F-08 | 报文合并去重 | `MergeKey = 通道|ID|方向` | `CanToolViewModel.cs:894,1231`；合并累加 `Count`（`:969-979`） |
-| F-09 | 统计展示 | `MessageRate` / `BusLoadText` | 速率 `F1` 格式；负载率为硬件侧查询值（-1 时 `BusLoadText` 显示 `--`），2 秒周期随速率统计同步刷新 |
+| F-09 | 统计展示 | `MessageRateText` / `BusLoadText` | 速率为 VM 自算（-1 统计未启动 → `--`）；负载率为硬件侧查询值（-1 → `--`）；2 秒周期同步刷新 |
 | F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
 | F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
 | F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1551-1581`） |
@@ -105,8 +105,8 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 | 属性 | 类型 | 说明 | 行号 |
 |---|---|---|---|
 | `Messages` | `BatchObservableCollection<CanMessageModel>` | DataGrid 数据源 | :315 |
-| `MessageRate` | `double` | 统计栏 | :318 |
-| `BusLoad` / `BusLoadText` | `double` / `string` | 统计栏负载率原始值与显示文本（-1 → `--`） | :330,345 |
+| `MessageRate` / `MessageRateText` | `double`（可写）/ `string { get; }` | 统计栏速率原始值（-1 统计未启动）与显示文本（`--` / `xx.x`） | :321,338 |
+| `BusLoad` / `BusLoadText` | `double` / `string` | 统计栏负载率原始值与显示文本（-1 → `--`） | :355,361 |
 | `IsSendPanelExpanded` | `bool` | 发送面板折叠态 | :343 |
 | `SendId` / `SendDlc` / `SendDataMaxBytes` | `string` / `string` / `int` | 默认 `0x400` / `8` / 由 DLC 派生 | :361-395 |
 | `SendChannel` / `SendPeriod` | `int?` / `string` | 默认 `0` / `"100"` | :398-409 |
@@ -187,7 +187,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 **B. 关闭总线 `ToggleBusAsync`（断开分支）+ `DisconnectBusAsync`（`:640-655,722-739`）**
 1. `IsConnecting = true`。
 2. `DisconnectBusAsync()`：`GetConnectedChannel()`，`ch >= 0` 时 `DisconnectChannelAsync(ch)`；异常仅 Warn。
-3. `finally`：`DetachMessageObserver()`（停 `_batchTimer`、Detach、取消并释放 `_receiveCts`；**不停超时清除定时器**——其属页面生命周期，断开后仍清理残留报文）+ `StopRateCounter()`（`MessageRate=0`）。
+3. `finally`：`DetachMessageObserver()`（停 `_batchTimer`、Detach、取消并释放 `_receiveCts`；**不停超时清除定时器**——其属页面生命周期，断开后仍清理残留报文）+ `StopRateCounter()`（`MessageRate=-1`、`BusLoad=-1`，统计栏显示 `--`）。
 4. `IsBusOn = false`（setter 内置 `IsPeriodicSendChecked = false`：TwoWay 回写 → setter 调 `StopPeriodic` 停循环 + UI 自动取消勾选；已为未勾选时 `SetProperty` 短路不重复停，`:287-289`）；`finally` 恢复 `IsConnecting=false`。
 
 **C. 单帧发送 `SendMessageAsync`（`:1180-1245`）**
@@ -208,7 +208,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 4. `UiDispatcher.TryBeginInvoke(Background)`：先对 `updates` 执行 `Count++` 与 `RawData/Timestamp/Length/FrameTypeDisplay/FrameType/BrsDisplay/LastUpdated` 写入（属性通知归 UI 线程）。
 5. `toAdd.Count > 0` → `Messages.AddRange(toAdd)`（一次 Reset）。
 6. 溢出处理：`overflow = Messages.Count - MaxMessages > 0` → 锁内移除前 `overflow` 项的 `MergeKey` → `Messages.RemoveRangeBatch(overflow)`（一次 Reset）。
-7. 无筛选：统计栏展示 `MessageRate`（速率）与 `BusLoadText`（负载率，由 `_rateTimer` 同周期经 `QueryBusLoadAsync` 刷新）。
+7. 无筛选：统计栏展示 `MessageRateText`（速率）与 `BusLoadText`（负载率）——两者均为 VM 计算属性，-1 时显示 `--` 占位（统计未启动/不支持/未连接）。
 8. `finally` 复位 `_isFlushing = 0`。
 
 **E. 周期发送（`IsPeriodicSendChecked` setter → `StartPeriodicAsync`/`StopPeriodic`，`:412-440,1365-1437`）**
@@ -304,7 +304,7 @@ LogService                        CanServiceManager
 | `IsBusOn` / `IsNotBusOn` / `IsConnecting` | `bool` | 状态与控件可用性 |
 | `CanBusRunStopIcon` | `Uri { get; set; }` | `pack://application:,,,/Assets/{play|pause}.png` |
 | `Messages` | `BatchObservableCollection<CanMessageModel> { get; }` | DataGrid 源 |
-| `MessageRate` | `double` | 统计栏 |
+| `MessageRate` / `MessageRateText` | `double`（可写）/ `string { get; }` | 统计栏速率：原始值（-1 统计未启动）与显示文本（`--` / `xx.x`） |
 | `BusLoad` / `BusLoadText` | `double`（可写）/ `string { get; }` | 统计栏负载率：原始值 0.0~100.0（-1 不支持/未连接）与显示文本（`--` / `xx.x%`）；由 `_rateTimer` 2 秒周期经 `QueryBusLoadAsync` 刷新 |
 | `IsSendPanelExpanded` | `bool` | 折叠态 |
 | `SendId` / `SendDlc` / `SendData` / `SendPeriod` | `string` | 默认 `0x400` / `8` / `00 ×8` / `100` |
@@ -453,8 +453,8 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | AC-49 | TOSUN 已选，`IsTosunMappingLoaded()` → false，参数齐备 | 执行 `ToggleBusCommand` | 不调用 `ConnectChannelDetailedAsync`，`IsBusOn == false`，记录 Warn |
 | AC-50 | 参数齐备，mock `ConnectChannelDetailedAsync` → `Fail("占用")` | 执行 `ToggleBusCommand` | `IsBusOn == false`，`DetachObserver` 被调用，`IsConnecting` 复位为 false |
 | AC-51 | 参数齐备，mock → `Success` | 执行 `ToggleBusCommand` | `IsBusOn == true`；`AttachObserver` 调用一次；`CanBusRunStopIcon` 含 `pause.png`；`_rateTimer != null` |
-| AC-52 | 承 AC-51，`GetConnectedChannel()` → 0 | 再次执行 `ToggleBusCommand` | `DisconnectChannelAsync(0)` 被调用；`IsBusOn == false`；`MessageRate == 0`；`DetachObserver` 被调用 |
-| AC-53 | 已 `StartRateCounter` + `AttachMessageObserver` | 观察者回调 `ChannelStatusInfo(0, Faulted, "模拟总线故障")` | `_rateTimer == null` 且 `MessageRate == 0`（`:391-419`）；`IsBusOn == false` |
+| AC-52 | 承 AC-51，`GetConnectedChannel()` → 0 | 再次执行 `ToggleBusCommand` | `DisconnectChannelAsync(0)` 被调用；`IsBusOn == false`；`MessageRate == -1`（`MessageRateText == "--"`）；`DetachObserver` 被调用 |
+| AC-53 | 已 `StartRateCounter` + `AttachMessageObserver` | 观察者回调 `ChannelStatusInfo(0, Faulted, "模拟总线故障")` | `_rateTimer == null` 且 `MessageRate == -1`（`:391-419`）；`IsBusOn == false` |
 | AC-54 | `IsBusOn=true`，观察者已注册 | 回调 `ChannelStatusInfo(0, Disconnected)` | `IsBusOn == false`，观察者被注销 |
 | AC-55 | `Messages` 含 2 条，`IsBusOn=false` | `OnNavigatedFrom(ctx)` | `Messages` 为空（`:247-263`） |
 | AC-56 | `Messages` 含 1 条，`IsBusOn=true` | `OnNavigatedFrom(ctx)` | `Messages.Count == 1`（保留历史）（`:266-280`） |

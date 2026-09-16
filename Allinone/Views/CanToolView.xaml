@@ -853,13 +853,14 @@
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Style="{StaticResource ToolbarStatLabelStyle}">
-                    <Run Text="速率: " />
+                    <Run Text="消息速率: " />
+                    <!--  速率文本由 VM 计算属性输出（占位符表示统计未启动）  -->
                     <Run
                         FontWeight="SemiBold"
                         Foreground="{StaticResource StatValueForegroundBrush}"
-                        Text="{Binding MessageRate, StringFormat={}{0:F1}}" />
+                        Text="{Binding MessageRateText, Mode=OneWay}" />
                     <Run Text=" msg/s" />
-                    <Run Text="   |   负载: " />
+                    <Run Text="   |   总线负载率: " />
                     <!--  负载率文本由 VM 计算属性输出（"占位符"表示不支持/未连接）  -->
                     <Run
                         FontWeight="SemiBold"
@@ -917,7 +918,7 @@
                         <DataGridTextColumn
                             Width="130"
                             Binding="{Binding Timestamp}"
-                            Header="时间戳" />
+                            Header="时间" />
                         <DataGridTextColumn
                             Width="80"
                             Binding="{Binding Count}"
