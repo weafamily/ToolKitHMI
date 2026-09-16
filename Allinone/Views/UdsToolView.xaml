@@ -111,11 +111,10 @@
             </Setter>
         </Style>
 
-        <!-- ========== 标签文字 ========== -->
-        <Style x:Key="UdsLabelStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-            <Setter Property="Foreground" Value="{StaticResource UdsTextSecondary}" />
+        <!--  输入区/下拉框上方提示文本样式 — 复用共享 ToolbarLabelStyle 字体（12.5 / SemiBold / ComboFontFamily，
+              与 CanToolView 工具栏标签一致），仅覆盖 Margin 为下方留白以适配"标签在上、控件在下"的堆叠布局  -->
+        <Style x:Key="UdsComboLabelStyle" TargetType="TextBlock"
+               BasedOn="{StaticResource ToolbarLabelStyle}">
             <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
 
@@ -667,7 +666,7 @@
 
                     <StackPanel Margin="14,12,14,0">
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="寻址配置 ({0})">
                                         <Binding Path="CanIdSets.Count" />
@@ -682,7 +681,7 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="安全算法 ({0})">
                                         <Binding Path="SecurityAlgorithmOptions.Count" />
@@ -696,7 +695,7 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="诊断服务 ({0})">
                                         <Binding Path="ServiceDescriptors.Count" />
@@ -711,7 +710,7 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="子功能 ({0})">
                                         <Binding Path="SubFunctionOptions.Count" />
@@ -726,7 +725,7 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="DID 标识符 ({0})">
                                         <Binding Path="DidPresetOptions.Count" />
@@ -743,7 +742,7 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsLabelStyle}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="$Cmd ({0})">
                                         <Binding Path="CmdCommandOptions.Count" />
@@ -767,10 +766,29 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Style="{StaticResource UdsLabelStyle}">
-                                    <Run Text="实时数据(" /><Run Text="{Binding DataPayload, Converter={StaticResource HexByteCount}, Mode=OneWay}"
-                                         /><Run Text="@" /><Run Text="{Binding CaretBytePosition, Mode=OneWay}" /><Run Text=")" />
-                                </TextBlock>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <TextBlock Style="{StaticResource UdsComboLabelStyle}">
+                                        <Run Text="实时数据(" /><Run Text="{Binding DataPayload, Converter={StaticResource HexByteCount}, Mode=OneWay}"
+                                             /><Run Text=")" />
+                                    </TextBlock>
+                                    <!--  光标字节位提示（含 @ 前缀，负载空时为空文本）：仅在 DataPayload 输入框持有键盘焦点时
+                                          显示；无焦点或空负载时隐藏，避免过期/无意义信息；字体对齐共享 ToolbarLabelStyle  -->
+                                    <TextBlock>
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock"
+                                                   BasedOn="{StaticResource ToolbarLabelStyle}">
+                                                <Setter Property="Margin" Value="0,0,0,4" />
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=DataPayloadInput}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                        <Run Text="{Binding CaretIndicatorText, Mode=OneWay}" />
+                                    </TextBlock>
+                                </StackPanel>
                             </Grid>
                             <TextBox Grid.Row="1"
                                      Text="{Binding UdsRequestPrefix, Mode=OneWay}"
@@ -780,7 +798,7 @@
                                      FontWeight="SemiBold"
                                      FontSize="14"
                                      toolkit:WatermarkHelper.Watermark="UDS Request Prefix" />
-                            <TextBox Grid.Row="2"
+                            <TextBox x:Name="DataPayloadInput" Grid.Row="2"
                                      Margin="0,4,0,0"
                                      Text="{Binding DataPayload, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      Style="{StaticResource MaterialMultiLineHexStyle}"

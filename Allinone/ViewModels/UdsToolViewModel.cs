@@ -872,6 +872,9 @@ namespace Allinone.ViewModels
                 if (SetProperty(ref _dataPayload, value))
                 {
                     UpdateRequestPreview();
+                    // 负载变化（含清空）影响光标字节位/指示文本，派生属性联动通知
+                    RaisePropertyChanged(nameof(CaretBytePosition));
+                    RaisePropertyChanged(nameof(CaretIndicatorText));
                 }
             }
         }
@@ -891,7 +894,10 @@ namespace Allinone.ViewModels
             set
             {
                 if (SetProperty(ref _caretIndex, value))
+                {
                     RaisePropertyChanged(nameof(CaretBytePosition));
+                    RaisePropertyChanged(nameof(CaretIndicatorText));
+                }
             }
         }
 
@@ -906,6 +912,19 @@ namespace Allinone.ViewModels
                 string textBeforeCaret = _dataPayload.Substring(0, safeCaretIndex);
                 int bytePos = textBeforeCaret.Count(c => c == ' ');
                 return bytePos.ToString();
+            }
+        }
+
+        /// <summary>
+        /// 光标字节位指示文本（含 "@" 前缀）：负载非空且已定位时光标处显示 "@N"，
+        /// 否则返回空串（空负载时连 "@" 也不显示，避免无意义符号）。与 <see cref="CaretBytePosition"/> 同源。
+        /// </summary>
+        public string CaretIndicatorText
+        {
+            get
+            {
+                var pos = CaretBytePosition;
+                return string.IsNullOrEmpty(pos) ? string.Empty : "@" + pos;
             }
         }
 

@@ -52,6 +52,25 @@
 
     <!--
         ============================================================
+        工具栏标签文本样式（CanToolView / UdsToolView 共用）
+        对齐 ToolbarComboBoxStyle 显示区（12.5 / SemiBold / ComboFontFamily），
+        前景用中性灰而非强调蓝：同排已有多个蓝字 ComboBox，标签再上蓝会与选中值混淆。
+        原为 CanToolView 页面级资源，跨视图复用后提升到共享样式
+        （AGENTS §13.2 复用样式放 Styles/，§11.5 避免重复定义）。
+        ============================================================
+    -->
+    <SolidColorBrush x:Key="ToolbarLabelForegroundBrush" Color="#616161" />
+    <Style x:Key="ToolbarLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource ToolbarLabelForegroundBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="0,0,4,0" />
+    </Style>
+
+    <!--
+        ============================================================
         ComboBoxItem 基础样式（下拉列表项）
         字号 12 / SemiBold / 深色文本；工具栏派生样式覆盖为 12.5。
         ============================================================

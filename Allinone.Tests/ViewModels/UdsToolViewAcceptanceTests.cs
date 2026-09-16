@@ -897,6 +897,50 @@ public class UdsToolViewAcceptanceTests
         vm.CaretBytePosition.Should().Be(string.Empty);
     }
 
+    [Fact(DisplayName = "AC-67b CaretIndicatorText 负载非空且已定位时返回带 @ 前缀的字节位")]
+    public async Task AC67B_CaretIndicatorText_NonEmptyPayload_ReturnsAtPrefixBytePos()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.DataPayload = "12 34 56";
+            vm.CaretIndex = 6;
+        });
+
+        vm.CaretIndicatorText.Should().Be("@2");
+    }
+
+    [Fact(DisplayName = "AC-67c CaretIndicatorText 空负载时返回空串（不显示裸 @）")]
+    public async Task AC67C_CaretIndicatorText_EmptyPayload_ReturnsEmpty()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.DataPayload = "12 34 56";
+            vm.CaretIndex = 6;
+            vm.DataPayload = "";
+        });
+
+        vm.CaretIndicatorText.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "AC-67d CaretIndicatorText 负载清空后残留位置不再显示指示文本")]
+    public async Task AC67D_CaretIndicatorText_ClearPayloadWhileFocused_HidesIndicator()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.DataPayload = "12 34 56";
+            vm.CaretIndex = 9;   // 光标置于末尾
+        });
+
+        vm.CaretIndicatorText.Should().Be("@2");
+
+        // 清空负载后 CaretIndex 仍指向旧位置，但指示文本应随负载变化联动为空
+        await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "");
+        vm.CaretIndicatorText.Should().BeEmpty();
+    }
+
     #endregion
 
     #region AC-68：手动发送与批量互斥

@@ -370,7 +370,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `SelectedCanIdSet` / `CanIdSets` | `CanIdSet?` / `ObservableCollection<CanIdSet>` | `null` 不改 CAN ID，仅 Warn（`VM:628`） |
 | `RequestCanId` / `ResponseCanId` / `FunctionCanId` | `string` ×3 | 初始空/空/`0x7DF`（`VM:765`/`:772`/`:779`；TX/RX 无硬编码兜底——构造期由首个预设覆盖，空预设时为空字符串待手填；0x7DF 为 ISO 14229 标准功能寻址广播地址） |
 | `DataPayload` / `UdsRequestPrefix` | `string` / `string{get; private set;}` | 前缀只读（`VM:741`/`:755`） |
-| `CaretIndex` / `CaretBytePosition` | `int` / `string{get;}` | 字节位 = 光标前空格数（`VM:762`/`:772`） |
+| `CaretIndex` / `CaretBytePosition` / `CaretIndicatorText` | `int` / `string{get;}` / `string{get;}` | 字节位 = 光标前空格数；`CaretIndicatorText` = 空负载时 `string.Empty`，否则 `"@" + CaretBytePosition`（含 `@` 前缀并入可单测逻辑，空负载不显示裸 `@`）。三者随 `DataPayload`/`CaretIndex` 变化联动通知 |
 | `SelectedSecurityAlgorithm` / `SecurityAlgorithmOptions` | `OemType` / `IReadOnlyList<OemType>`（`Enum.GetValues` 驱动） | `VM:868`/`:874` |
 | `IsTesterPresentRunning` | `bool { get; set; }` | TwoWay CheckBox（`VM:838`） |
 | `IsAutoReadbackEnabled` / `IsDetailPanelVisible` | `bool` ×2 | `VM:879`/`:871` |
@@ -603,6 +603,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-65 | 服务 0x2F，DID=0xFDA0，子功能 0x03 | 读 `UdsRequestPrefix` | `"2F FD A0 03"`（DID 在子功能之前，逆序） |
 | AC-66 | 服务 0x2E，DID=0xF190，子功能为 null | 读 `UdsRequestPrefix` | `"2E F1 90"` |
 | AC-67 | `DataPayload="12 34 56"`，`CaretIndex=6` | 读 `CaretBytePosition` | `"2"`（光标前空格数）；`DataPayload` 为空时返回 `string.Empty` |
+| AC-67b | `DataPayload="12 34 56"`，`CaretIndex=6` | 读 `CaretIndicatorText` | `"@2"`（含 `@` 前缀）；空负载时返回 `string.Empty` 不显示裸 `@` |
 | AC-68 | 手动发送在途（`_sendLock` 被占） | 立即调 `BatchSendDidsAsync` | 直接返回，不调 `ExecuteAsync`，`IsBatchSending` 保持 false |
 | AC-69 | 连接成功打开协议栈（`OpenAsync` 成功且 `IsOpen=true`）→ 断开连接 | 打开后 `IsTesterPresentRunning==true` 且 `StartTesterPresentAsync(3s)` 恰 1 次；断开后 `IsTesterPresentRunning==false` |
 | AC-70 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="CAN 通道断开: Ch=0", Kind=ChannelError})` | `DiagnosticLog` 无新增条目；文件 Error 恰 1 次（通道断开不进诊断日志） |
@@ -663,7 +664,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 - 纯函数直测 `UdsMessageFormatter`（`HexDisplayToBytes`/`BytesToHex`/`BytesToAscii`/`ParseHexToUInt`/`IsValidUdsSid`/`GetResponseEchoLength`/`StripIsoTpPci`），无需 VM（`Tests:43-267`）。
 - **注意事项**：`DiagnosticLog` 跨线程添加为异步调度，断言前必须 `WaitUntilAsync(() => Count >= n)`（`Tests:1463`）；批量添加日志需放在**单个** Dispatcher operation 内，逐条 `InvokeAsync` 会触发嵌套消息泵导致栈溢出（`Tests:1639-1643`）。
 
-**尚未被既有测试覆盖、建议新增的用例**：AC-19（热更新仅 1 次）、AC-26/27（`$2E BackRead` 回读）、AC-41~43（TesterPresent 三态回退）、AC-55/56（详情面板项构建）、AC-57~62（`LoadConfigurationAsync` 恢复顺序与非法字段容错，需将 `OpenFileDialog` 抽出或直接测 `RestoreServiceStateFromConfig`）、AC-63~66（`BuildUdsRequestPrefix` 各 SID 分支）、AC-67（`CaretBytePosition`）、AC-68（`_sendLock` 互斥）。
+**尚未被既有测试覆盖、建议新增的用例**：AC-19（热更新仅 1 次）、AC-26/27（`$2E BackRead` 回读）、AC-41~43（TesterPresent 三态回退）、AC-55/56（详情面板项构建）、AC-57~62（`LoadConfigurationAsync` 恢复顺序与非法字段容错，需将 `OpenFileDialog` 抽出或直接测 `RestoreServiceStateFromConfig`）、AC-63~66（`BuildUdsRequestPrefix` 各 SID 分支）、AC-68（`_sendLock` 互斥）。
 
 ---
 

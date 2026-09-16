@@ -10,26 +10,15 @@
     Background="#F5F7FA">
 
     <UserControl.Resources>
-        <!--  提示文本前景色（AGENTS §13.5.4 零硬编码）：
-              ToolbarLabel  #616161 —— Material 灰阶，白底对比度 5.7:1（达标 AA），区别于 ComboBox 值的强调蓝 #1976D2
+        <!--  提示文本前景色（AGENTS §13.5.4 零硬编码）。
+              ToolbarLabel  #616161 已随共享 ToolbarLabelStyle 提升至 Styles/ComboBoxStyles.xaml；
+              此处保留 CanToolView 专属的前景色：
               PanelLabel    #555555 —— 白底对比度 7.0:1，与输入值 #333 保持层级差
               StatValue     #7B1FA2 —— 统计数值强调，与运行态发送按钮 #9B5BB0 同紫系  -->
-        <SolidColorBrush x:Key="ToolbarLabelForegroundBrush" Color="#616161" />
         <SolidColorBrush x:Key="PanelLabelForegroundBrush" Color="#555555" />
         <SolidColorBrush x:Key="StatValueForegroundBrush" Color="#7B1FA2" />
         <!--  与 PanelLabelForegroundBrush 同值但语义独立：+ / − 按钮字形色，标签改色时不应牵连按钮  -->
         <SolidColorBrush x:Key="PanelGlyphForegroundBrush" Color="#555555" />
-
-        <!--  工具栏标签文本样式 — 对齐 ToolbarComboBoxStyle 显示区（12.5 / SemiBold / ComboFontFamily），
-              前景用中性灰而非强调蓝：同排已有 4 个蓝字 ComboBox，标签再上蓝会与选中值混淆  -->
-        <Style x:Key="ToolbarLabelStyle" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-            <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{StaticResource ToolbarLabelForegroundBrush}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Margin" Value="0,0,4,0" />
-        </Style>
 
         <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
               统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
