@@ -103,6 +103,7 @@
                                 Margin="{TemplateBinding Padding}"
                                 VerticalAlignment="Top"
                                 FontStyle="Italic"
+                                FontSize="12"
                                 Foreground="{DynamicResource UdsTextMuted}"
                                 IsHitTestVisible="False"
                                 Text="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=(local:WatermarkHelper.Watermark)}"

@@ -719,7 +719,7 @@ public class UdsToolViewModelTests
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x03));
-        vm.DataPayloadWatermark.Should().Be("$2F 短期调整：控制状态 (HEX)");
+        vm.DataPayloadWatermark.Should().Be("$2F 短期调整：可选控制状态 (HEX)");
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));

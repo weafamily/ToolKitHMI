@@ -498,7 +498,7 @@ namespace Allinone.ViewModels
                 0x00 => "$2F 归还控制权给 ECU：无需控制状态",
                 0x01 => "$2F 重置默认值：可选控制状态 (HEX)",
                 0x02 => "$2F 冻结当前状态：可选控制状态 (HEX)",
-                0x03 => "$2F 短期调整：控制状态 (HEX)",
+                0x03 => "$2F 短期调整：可选控制状态 (HEX)",
                 _ => "$2F 控制状态 (HEX)",
             },
             0x31 => SelectedSubFunction?.Value switch
@@ -511,7 +511,7 @@ namespace Allinone.ViewModels
             // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
             // 默认预填 "01"(普通通信报文)，框内值即实际发送字节，network 节点号由用户按需追加（可变输入）。
             0x28 => "$28 network 1 字节(1=Normal, 2=Network, 3=Both)",
-            0x23 => "$23 MemoryAddress + MemorySize (HEX) — 当前不可用",
+            0x23 => "$23 MemoryAddress + MemorySize — 当前不可用",
             _ => string.Empty
         };
 
