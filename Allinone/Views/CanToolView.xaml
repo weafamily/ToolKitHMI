@@ -861,11 +861,12 @@
                         Text="{Binding MessageRateText, Mode=OneWay}" />
                     <Run Text=" msg/s" />
                     <Run Text="   |   总线负载率: " />
-                    <!--  负载率文本由 VM 计算属性输出（"占位符"表示不支持/未连接）  -->
+                    <!--  负载率文本由 VM 计算属性输出（"占位符"表示不支持/未连接），单位 % 固定在视图  -->
                     <Run
                         FontWeight="SemiBold"
                         Foreground="{StaticResource StatValueForegroundBrush}"
                         Text="{Binding BusLoadText, Mode=OneWay}" />
+                    <Run Text=" %" />
                 </TextBlock>
             </Grid>
         </Border>

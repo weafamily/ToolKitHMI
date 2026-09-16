@@ -19,7 +19,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | UC-02 | 关闭总线（断开） | 同一 Bus 按钮（状态切换） | `ToggleBusAsync` 断开分支 + `DisconnectBusAsync` `CanToolViewModel.cs:640-655,722-739` |
 | UC-04 | 周期发送启停（Cycle） | 同一按钮（"开始周期"/"停止周期"） | `StartPeriodicAsync` / `StopPeriodic` `CanToolViewModel.cs:1378-1421` |
 | UC-06 | 硬件切换（KVASER ⇄ TOSUN） | 驱动类型下拉框 `CanToolView.xaml:597-603` | `SelectedDriverType` setter → `SafeSwitchHardwareAsync` `CanToolViewModel.cs:149-164,570-591` |
-| UC-07 | 总线负载/流量观察 | 统计区"速率 msg/s \| 负载 xx.x%" `CanToolView.xaml:850-868` | `StartRateCounter`（2 秒窗口，速率 + `QueryBusLoadAsync` 负载率轮询）`CanToolViewModel.cs:1188-1259` |
+| UC-07 | 总线负载/流量观察 | 统计区"消息速率 xx.x msg/s \| 总线负载率 xx.x %" `CanToolView.xaml:850-870` | `StartRateCounter`（2 秒窗口，速率 + `QueryBusLoadAsync` 负载率轮询）`CanToolViewModel.cs:1188-1259` |
 | UC-08 | 打开 TSMaster GUI | "TSMaster GUI" 按钮 `CanToolView.xaml:613-622` | `OpenTMasterAsync`（1 秒消抖）`CanToolViewModel.cs:1248-1290` |
 | UC-09 | 刷新 TOSUN 通道映射 | 刷新图标按钮 `CanToolView.xaml:623-630` | `RefreshTosunMappingsAsync` `CanToolViewModel.cs:1300-1328` |
 | UC-10 | 发送面板折叠 | 面板 Header 点击 `CanToolView.xaml:879-883,1065-1069` | `ToggleSendPanelCommand` `CanToolViewModel.cs:130` |
@@ -106,7 +106,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 |---|---|---|---|
 | `Messages` | `BatchObservableCollection<CanMessageModel>` | DataGrid 数据源 | :315 |
 | `MessageRate` / `MessageRateText` | `double`（可写）/ `string { get; }` | 统计栏速率原始值（-1 统计未启动）与显示文本（`--` / `xx.x`） | :321,338 |
-| `BusLoad` / `BusLoadText` | `double` / `string` | 统计栏负载率原始值与显示文本（-1 → `--`） | :355,361 |
+| `BusLoad` / `BusLoadText` | `double` / `string` | 统计栏负载率原始值与显示文本（-1 → `--`，单位 % 固定在视图层） | :355,363 |
 | `IsSendPanelExpanded` | `bool` | 发送面板折叠态 | :343 |
 | `SendId` / `SendDlc` / `SendDataMaxBytes` | `string` / `string` / `int` | 默认 `0x400` / `8` / 由 DLC 派生 | :361-395 |
 | `SendChannel` / `SendPeriod` | `int?` / `string` | 默认 `0` / `"100"` | :398-409 |
@@ -305,7 +305,7 @@ LogService                        CanServiceManager
 | `CanBusRunStopIcon` | `Uri { get; set; }` | `pack://application:,,,/Assets/{play|pause}.png` |
 | `Messages` | `BatchObservableCollection<CanMessageModel> { get; }` | DataGrid 源 |
 | `MessageRate` / `MessageRateText` | `double`（可写）/ `string { get; }` | 统计栏速率：原始值（-1 统计未启动）与显示文本（`--` / `xx.x`） |
-| `BusLoad` / `BusLoadText` | `double`（可写）/ `string { get; }` | 统计栏负载率：原始值 0.0~100.0（-1 不支持/未连接）与显示文本（`--` / `xx.x%`）；由 `_rateTimer` 2 秒周期经 `QueryBusLoadAsync` 刷新 |
+| `BusLoad` / `BusLoadText` | `double`（可写）/ `string { get; }` | 统计栏负载率：原始值 0.0~100.0（-1 不支持/未连接）与显示文本（`--` / `xx.x`，单位 % 固定在视图层）；由 `_rateTimer` 2 秒周期经 `QueryBusLoadAsync` 刷新 |
 | `IsSendPanelExpanded` | `bool` | 折叠态 |
 | `SendId` / `SendDlc` / `SendData` / `SendPeriod` | `string` | 默认 `0x400` / `8` / `00 ×8` / `100` |
 | `SendChannel` | `int?` | 默认 `0`；无通道时置 null |

@@ -357,10 +357,10 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 总线负载率显示文本：有效值格式化为 "xx.x%"，-1（不支持/未连接）显示 "--"。
-        /// 消息文本走 VM 计算属性保证可单测（AGENTS §13.5.4）。
+        /// 总线负载率显示文本（仅数值，单位 % 固定在视图层与 msg/s 同模式）：
+        /// 有效值格式化为 "xx.x"，-1（不支持/未连接）显示 "--"。
         /// </summary>
-        public string BusLoadText => BusLoad < 0 ? "--" : $"{BusLoad:F1}%";
+        public string BusLoadText => BusLoad < 0 ? "--" : $"{BusLoad:F1}";
 
         #endregion
 

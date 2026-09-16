@@ -450,11 +450,11 @@ public class CanToolViewModelTests
     }
 
     [Fact]
-    public async Task BusLoad_SetValidValue_BusLoadTextFormatsPercent()
+    public async Task BusLoad_SetValidValue_BusLoadTextFormatsOneDecimal()
     {
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() => vm.BusLoad = 45.67);
-        vm.BusLoadText.Should().Be("45.7%", "有效负载率应格式化为一位小数百分比");
+        vm.BusLoadText.Should().Be("45.7", "有效负载率应格式化为一位小数（单位 % 固定在视图层）");
     }
 
     [Fact]
