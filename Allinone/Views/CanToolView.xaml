@@ -324,6 +324,78 @@
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 
+        <!--  面板 ComboBox 下拉浮层滚动条 — 覆盖式细滚动条（8px 圆角 thumb / 透明轨道）：
+              默认 Aero2 滚动条为 17px 浅色带，紧贴浮层右边框内侧会把 1px 边框线视觉
+              稀释（右边框显细显淡）；覆盖式透明轨道悬浮于选项之上，边框内侧保持白底，
+              四边观感一致。结构参考 SidebarView.OverlayScrollBarStyle，配色改用本面板
+              体系（thumb 悬停色与下拉箭头 #0078D4 统一）  -->
+        <Style x:Key="PanelComboScrollBarStyle" TargetType="ScrollBar">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Width" Value="8" />
+            <Setter Property="MinWidth" Value="8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Border Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Style>
+                                            <Style TargetType="Thumb">
+                                                <Setter Property="Background" Value="#A0A3B0" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="Thumb">
+                                                            <Border Background="{TemplateBinding Background}"
+                                                                    CornerRadius="4"
+                                                                    Margin="0,2" />
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="#0078D4" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Thumb.Style>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!--  下拉浮层 ScrollViewer：滚动条悬浮于内容之上（不挤占选项区宽度）；
+              仅含垂直滚动条——浮层选项均为短文本，HorizontalScrollBarVisibility=Hidden
+              禁止横向滚动（若包含水平条，其浅色横带会以对称机制稀释底边框）；
+              CanContentScroll 绑定保留 VirtualizingStackPanel 虚拟化所需的像素滚动  -->
+        <Style x:Key="PanelComboScrollViewerStyle" TargetType="ScrollViewer">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollViewer">
+                        <Grid>
+                            <ScrollContentPresenter Content="{TemplateBinding Content}"
+                                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                    CanContentScroll="{TemplateBinding CanContentScroll}" />
+                            <ScrollBar x:Name="PART_VerticalScrollBar"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Stretch"
+                                       Style="{StaticResource PanelComboScrollBarStyle}"
+                                       Minimum="0"
+                                       Maximum="{TemplateBinding ScrollableHeight}"
+                                       ViewportSize="{TemplateBinding ViewportHeight}"
+                                       Value="{TemplateBinding VerticalOffset}"
+                                       Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!--  面板 ComboBox 样式 — 底部线条风格  -->
         <Style x:Key="PanelComboBoxStyle" TargetType="ComboBox">
             <Setter Property="Height" Value="26" />
@@ -335,6 +407,10 @@
             <Setter Property="BorderBrush" Value="#DDE0E8" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="Cursor" Value="Hand" />
+            <!--  滚动条显隐显式声明（与 MaterialComboBoxStyle 对齐）：垂直需要时出现；
+                  水平禁止（短文本选项不横向滚动，超长由 ItemContainerStyle 裁剪加省略号）  -->
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
@@ -435,7 +511,7 @@
                                     CornerRadius="0"
                                     Cursor="Arrow"
                                     SnapsToDevicePixels="True">
-                                    <ScrollViewer SnapsToDevicePixels="True">
+                                    <ScrollViewer Style="{StaticResource PanelComboScrollViewerStyle}" SnapsToDevicePixels="True">
                                         <VirtualizingStackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
                                 </Border>
@@ -455,6 +531,8 @@
                         <Setter Property="FontWeight" Value="SemiBold" />
                         <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
                         <Setter Property="Cursor" Value="Hand" />
+                        <!--  浮层禁止横向滚动（Hidden）：超长选项裁剪加省略号，防止撑破浮层宽度  -->
+                        <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ComboBoxItem">
