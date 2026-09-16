@@ -864,7 +864,7 @@
                     <Run
                         FontWeight="SemiBold"
                         Foreground="{StaticResource StatValueForegroundBrush}"
-                        Text="{Binding BusLoadText}" />
+                        Text="{Binding BusLoadText, Mode=OneWay}" />
                 </TextBlock>
             </Grid>
         </Border>
