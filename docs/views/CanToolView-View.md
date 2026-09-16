@@ -42,7 +42,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-07 | 报文列表展示（9 列） | `Messages`（`BatchObservableCollection`） | 行/列虚拟化 + Recycling（`CanToolView.xaml:800-811`） |
 | F-08 | 报文合并去重 | `MergeKey = 通道|ID|方向` | `CanToolViewModel.cs:894,1231`；合并累加 `Count`（`:969-979`） |
 | F-09 | 统计展示 | `MessageRate` | 速率 `F1` 格式 |
-| F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period (ms) 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
+| F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
 | F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
 | F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1551-1581`） |
 | F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:612`、`CanToolViewModel.cs:134-137`） |
@@ -76,7 +76,7 @@ CanToolView.xaml (UserControl, AutoWireViewModel=True :9)
    └─ 主内容 Grid
         ├─ DataGrid（Messages，9 列，虚拟化）                                  (:800-861)
         └─ 右侧 ScrollViewer
-             └─ 报文发送面板（CanId/DLC/Channel/Frame Type/Period (ms)/Periodic Send/Data/发送按钮）      (:874-1055)
+             └─ 报文发送面板（CanId/DLC/Channel/Frame Type/Period/Periodic Send/Data/发送按钮）      (:874-1055)
 ```
 
 ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime`（`CanToolViewModel.cs:26`）。View 无 code-behind 业务逻辑，输入约束由 Behavior 承担：`CanIdInputBehavior`（`CanToolView.xaml:924-926`，上限 `0x1FFFFFFF`）、`CanDataHexInputBehavior MaxBytes={Binding SendDataMaxBytes}`（`:1018`）。
@@ -294,7 +294,7 @@ LogService                        CanServiceManager
 | `SelectedDriverType` | `string { get; set; }` | 设值触发硬件切换（异步、不阻塞 setter） |
 | `CanChannels` | `ObservableCollection<CanChannelInfo> { get; }` | 显示 `ChannelName` |
 | `SendChannelOptions` | `ObservableCollection<int> { get; }` | 发送通道共用 |
-| `PeriodOptions` | `ObservableCollection<string> { get; }` | `1/10/20/100/1000`（注意：<100 会被 `StartPeriodicAsync` 纠正为 100） |
+| `PeriodOptions` | `ObservableCollection<string> { get; }` | `1/10/20/100/1000`（值保持纯数字，`SendPeriod` 不含单位；下拉项与选中区经 `ItemStringFormat` 显示 `N ms`）（注意：<100 会被 `StartPeriodicAsync` 纠正为 100） |
 | `SelectedCanChannel` | `CanChannelInfo? { get; set; }` | 设值触发默认波特率 |
 | `CanBaudrates` / `CanfdBaudrates` | `ObservableCollection<CanBaudrateInfo> { get; }` | 显示 `DisplayName` |
 | `SelectedCanBaudrate` / `SelectedCanfdBaudrate` | `CanBaudrateInfo? { get; set; }` | FD 项与 `CanfdSupported` 联动 |

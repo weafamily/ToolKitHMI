@@ -354,6 +354,7 @@
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
                                         <Border
+                                            x:Name="ToggleBorder"
                                             Background="Transparent"
                                             BorderBrush="{TemplateBinding BorderBrush}"
                                             BorderThickness="{TemplateBinding BorderThickness}">
@@ -379,12 +380,17 @@
                                             </Grid>
                                         </Border>
                                         <ControlTemplate.Triggers>
+                                            <!--  触发器须 TargetName 指向模板内 ToggleBorder：
+                                                  无 TargetName 时设置的是 ToggleButton 的 BorderBrush，
+                                                  被 ComboBox 模板赋的 {TemplateBinding}（本地值层）压制而失效  -->
                                             <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter Property="BorderBrush" Value="#0078D4" />
+                                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#0078D4" />
                                                 <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
                                             </Trigger>
+                                            <!--  展开态下划线与下拉浮层三边同色（#BBDEFB），消除顶边与其他三边色差；
+                                                  箭头保留 #0078D4 高亮作为展开指示  -->
                                             <Trigger Property="IsChecked" Value="True">
-                                                <Setter Property="BorderBrush" Value="#0078D4" />
+                                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#BBDEFB" />
                                                 <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
@@ -1081,8 +1087,9 @@
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="Period (ms)" />
+                                                    Text="Period" />
                                                 <ComboBox
+                                                    ItemStringFormat="{}{0} ms"
                                                     ItemsSource="{Binding PeriodOptions}"
                                                     SelectedItem="{Binding SendPeriod}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
