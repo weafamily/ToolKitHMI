@@ -383,12 +383,19 @@
                                             <!--  触发器须 TargetName 指向模板内 ToggleBorder：
                                                   无 TargetName 时设置的是 ToggleButton 的 BorderBrush，
                                                   被 ComboBox 模板赋的 {TemplateBinding}（本地值层）压制而失效  -->
-                                            <Trigger Property="IsMouseOver" Value="True">
+                                            <!--  悬停高亮仅限未展开态（IsChecked=False）：展开+悬停时若依赖两个 Trigger
+                                                  的声明顺序竞争，顶边会短暂呈现悬停蓝 #0078D4 而与浮层三边 #BBDEFB 不一致，
+                                                  故用 MultiTrigger 显式排除展开态，消除对顺序优先级的依赖  -->
+                                            <MultiTrigger>
+                                                <MultiTrigger.Conditions>
+                                                    <Condition Property="IsMouseOver" Value="True" />
+                                                    <Condition Property="IsChecked" Value="False" />
+                                                </MultiTrigger.Conditions>
                                                 <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#0078D4" />
                                                 <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
-                                            </Trigger>
-                                            <!--  展开态下划线与下拉浮层三边同色（#BBDEFB），消除顶边与其他三边色差；
-                                                  箭头保留 #0078D4 高亮作为展开指示  -->
+                                            </MultiTrigger>
+                                            <!--  展开态（无论悬停与否）下划线固定与下拉浮层三边同色（#BBDEFB），
+                                                  消除顶边与其他三边色差；箭头保留 #0078D4 高亮作为展开指示  -->
                                             <Trigger Property="IsChecked" Value="True">
                                                 <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#BBDEFB" />
                                                 <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
