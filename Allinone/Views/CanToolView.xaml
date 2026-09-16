@@ -394,13 +394,12 @@
                                                 <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#0078D4" />
                                                 <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
                                             </MultiTrigger>
-                                            <!--  展开态（无论悬停与否）下划线即下拉浮层的视觉顶边，固定与浮层三边
-                                                  同色 #90CAF9：不可用 #BBDEFB——其与首项选中高亮 #D0E4FF / 悬停高亮
-                                                  #E8F0FE 色值过近（差值 <(33,30,15)），选中首项展开时顶边被高亮
-                                                  背景视觉吞没；#90CAF9 对高亮与白底均有足够对比，四边均清晰可见；
-                                                  箭头保留 #0078D4 高亮作为展开指示  -->
+                                            <!--  展开态（无论悬停与否）下划线置为透明：下拉浮层顶边已自画 1px #90CAF9
+                                                  （见 Popup 内 Border），隐藏下划线避免与其叠成 2px 粗边；四边边框全部由
+                                                  浮层同一 Border 绘制，粗细/颜色/渲染层完全一致，消除 Popup 独立窗口在
+                                                  非整数 DPI 缩放下的拼接对齐偏差；箭头保留 #0078D4 高亮作为展开指示  -->
                                             <Trigger Property="IsChecked" Value="True">
-                                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#90CAF9" />
+                                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="Transparent" />
                                                 <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
@@ -424,15 +423,15 @@
                                 StaysOpen="False">
                                 <!--  浮层根显式箭头：兜底切断 Cursor 继承（主修复在 Popup 的 Cursor="Arrow"——
                                       SubTree 捕获下子树外 hit test 回退到 WPF 内部 PopupRoot，只认 Popup 的继承值）  -->
-                                <!--  浮层顶边 0px：展开时视觉顶边由 ComboBox 展开态下划线（同色 #90CAF9）补齐，
-                                      避免与下划线叠成 2px 粗边；边框色须与首项选中/悬停高亮保持足够对比
-                                      （#90CAF9 vs #D0E4FF/#E8F0FE，见 IsChecked 触发器注释）  -->
+                                <!--  浮层四边 1px #90CAF9 自绘（含顶边）：展开态 ComboBox 下划线置为透明
+                                      （见 IsChecked 触发器），四边同源同层、粗细颜色完全一致；边框色与首项
+                                      选中/悬停高亮（#D0E4FF/#E8F0FE）保持足够对比，防止顶边被高亮吞没  -->
                                 <Border
                                     MinWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
                                     MaxHeight="150"
                                     Background="White"
                                     BorderBrush="#90CAF9"
-                                    BorderThickness="1,0,1,1"
+                                    BorderThickness="1"
                                     CornerRadius="0"
                                     Cursor="Arrow"
                                     SnapsToDevicePixels="True">
