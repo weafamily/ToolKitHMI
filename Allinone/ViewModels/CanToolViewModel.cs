@@ -52,6 +52,7 @@ namespace Allinone.ViewModels
         private bool _brsEnabled;
         private bool _isBusOn;
         private double _messageRate;
+        private double _busLoad = -1;
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
 
@@ -319,6 +320,31 @@ namespace Allinone.ViewModels
             get => _messageRate;
             set => SetProperty(ref _messageRate, value);
         }
+
+        /// <summary>
+        /// 当前通道 CAN 总线负载率（0.0~100.0，百分数值不带 % 号）。
+        /// -1 表示不支持或未连接（NullCanService 恒为 -1；硬件查询失败亦降级为 -1）。
+        /// 由速率统计定时器（2 秒周期）经 <see cref="QueryBusLoadAsync"/> 异步刷新；
+        /// setter 公开以支持单元测试直接赋值（与 <see cref="MessageRate"/> 同模式）。
+        /// </summary>
+        public double BusLoad
+        {
+            get => _busLoad;
+            set
+            {
+                if (SetProperty(ref _busLoad, value))
+                {
+                    // 派生文本属性联动通知（BusLoadText 由 BusLoad 计算得出）
+                    RaisePropertyChanged(nameof(BusLoadText));
+                }
+            }
+        }
+
+        /// <summary>
+        /// 总线负载率显示文本：有效值格式化为 "xx.x%"，-1（不支持/未连接）显示 "--"。
+        /// 消息文本走 VM 计算属性保证可单测（AGENTS §13.5.4）。
+        /// </summary>
+        public string BusLoadText => BusLoad < 0 ? "--" : $"{BusLoad:F1}%";
 
         #endregion
 
@@ -605,7 +631,7 @@ namespace Allinone.ViewModels
         /// <para>3. IsTosunMappingLoaded() — TOSUN 专用：检查通道映射是否已从 TSMaster 加载</para>
         /// <para>4. AttachMessageObserver() — 注册报文观察者 + 启动批量刷新/超时清除定时器</para>
         /// <para>5. ConnectChannelDetailedAsync() → 驱动 ConnectHardwareAsync() — 打开通道/设置波特率/启动总线</para>
-        /// <para>6. StartRateCounter() — 启动 2 秒周期速率统计</para>
+        /// <para>6. StartRateCounter() — 启动 2 秒周期速率统计 + 总线负载率轮询</para>
         /// <para>调用链验证（2026-08）：CanChannelConfig 全字段原样传递至 KvaserCanService / TosunCanService，无截断。</para>
         /// <para>按钮禁用：通过 DelegateCommand.CanExecute 中 !IsConnecting 控制，Bus 按钮在连接/断开过程中自动灰化。</para>
         /// </summary>
@@ -1190,7 +1216,38 @@ namespace Allinone.ViewModels
                 {
                     MessageRate = Math.Round(rate, 1);
                 }, DispatcherPriority.Background);
+
+                // 同周期轮询总线负载率（Kvaser canBusStatistics / TOSUN 系统变量，均支持）
+                var channel = _canManager.GetConnectedChannel();
+                if (channel >= 0)
+                {
+                    // fire-and-forget：查询在线程池执行，结果经 QueryBusLoadAsync 内部封送 UI（§3.4 长任务异常观察）
+                    _ = QueryBusLoadAsync(channel);
+                }
+                else
+                {
+                    UiDispatcher.TryBeginInvoke(() => BusLoad = -1, DispatcherPriority.Background);
+                }
             }, null, 0, 2000);
+        }
+
+        /// <summary>
+        /// 查询当前通道总线负载率并封送 UI 更新。
+        /// 查询失败（如驱动异常）按不支持处理置 -1，不中断速率统计循环（§5.1 分层：异常在此降级不外抛）。
+        /// </summary>
+        /// <param name="channel">当前连接的通道编号</param>
+        private async Task QueryBusLoadAsync(int channel)
+        {
+            try
+            {
+                var load = await _canManager.GetBusLoadAsync(channel);
+                UiDispatcher.TryBeginInvoke(() => BusLoad = load, DispatcherPriority.Background);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogWarn($"[CAN] 查询总线负载率失败 (Ch{channel}): {ex.Message}");
+                UiDispatcher.TryBeginInvoke(() => BusLoad = -1, DispatcherPriority.Background);
+            }
         }
 
         private void StopRateCounter()
@@ -1198,6 +1255,8 @@ namespace Allinone.ViewModels
             _rateTimer?.Dispose();
             _rateTimer = null;
             MessageRate = 0;
+            // 负载率随统计停止复位为不支持态（BusLoadText 显示 "--"）
+            BusLoad = -1;
         }
 
         private void NotifyCommandState() =>

@@ -19,13 +19,13 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | UC-02 | 关闭总线（断开） | 同一 Bus 按钮（状态切换） | `ToggleBusAsync` 断开分支 + `DisconnectBusAsync` `CanToolViewModel.cs:640-655,722-739` |
 | UC-04 | 周期发送启停（Cycle） | 同一按钮（"开始周期"/"停止周期"） | `StartPeriodicAsync` / `StopPeriodic` `CanToolViewModel.cs:1378-1421` |
 | UC-06 | 硬件切换（KVASER ⇄ TOSUN） | 驱动类型下拉框 `CanToolView.xaml:597-603` | `SelectedDriverType` setter → `SafeSwitchHardwareAsync` `CanToolViewModel.cs:149-164,570-591` |
-| UC-07 | 总线负载/流量观察 | 统计区"速率 msg/s" `CanToolView.xaml:763-775` | `StartRateCounter`（2 秒窗口）`CanToolViewModel.cs:1134-1162` |
+| UC-07 | 总线负载/流量观察 | 统计区"速率 msg/s \| 负载 xx.x%" `CanToolView.xaml:850-868` | `StartRateCounter`（2 秒窗口，速率 + `QueryBusLoadAsync` 负载率轮询）`CanToolViewModel.cs:1188-1259` |
 | UC-08 | 打开 TSMaster GUI | "TSMaster GUI" 按钮 `CanToolView.xaml:613-622` | `OpenTMasterAsync`（1 秒消抖）`CanToolViewModel.cs:1248-1290` |
 | UC-09 | 刷新 TOSUN 通道映射 | 刷新图标按钮 `CanToolView.xaml:623-630` | `RefreshTosunMappingsAsync` `CanToolViewModel.cs:1300-1328` |
 | UC-10 | 发送面板折叠 | 面板 Header 点击 `CanToolView.xaml:879-883,1065-1069` | `ToggleSendPanelCommand` `CanToolViewModel.cs:130` |
 | UC-11 | CAN FD / BRS 联动配置 | Canfd、Brs 复选框 `CanToolView.xaml:671-687` | `CanfdSupported` / `SelectedCanfdBaudrate` / `IsBrsEnabled` `CanToolViewModel.cs:202-272` |
 
-> **UC-07 事实说明**：`ICanServiceManager.GetBusLoadAsync` 已在接口（`ICanServiceManager.cs:102`）与两个驱动（`KvaserCanService.cs:495`、`TosunCanService.cs:1534`）实现，但 **CanToolViewModel 当前未调用该 API**，页面上呈现的是 VM 自算的"消息速率（msg/s）"。总线负载率（%）属于**可用但未接入 UI 的能力**，自动化测试仅应针对速率字段断言。
+> **UC-07 负载率接入说明**：统计区同时展示 VM 自算的消息速率（msg/s）与硬件侧总线负载率（%）——后者经 `ICanServiceManager.GetBusLoadAsync` 查询（Kvaser `canBusStatistics` / TOSUN 系统变量 `StatisticsCAN{ch}.BusLoad`），由 `_rateTimer`（2 秒周期）回调内经 `QueryBusLoadAsync` 异步获取并封送 UI；`-1`（不支持/未连接/查询失败）经 `BusLoadText` 计算属性显示为 `--`。
 
 ### 1.3 功能清单
 
@@ -41,7 +41,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-06 | 总线开关 | `ToggleBusCommand` | CanExecute：驱动+通道+波特率齐备、FD 开启时需 FD 波特率、非 `IsConnecting`（`CanToolViewModel.cs:120-125`） |
 | F-07 | 报文列表展示（9 列） | `Messages`（`BatchObservableCollection`） | 行/列虚拟化 + Recycling（`CanToolView.xaml:800-811`） |
 | F-08 | 报文合并去重 | `MergeKey = 通道|ID|方向` | `CanToolViewModel.cs:894,1231`；合并累加 `Count`（`:969-979`） |
-| F-09 | 统计展示 | `MessageRate` | 速率 `F1` 格式 |
+| F-09 | 统计展示 | `MessageRate` / `BusLoadText` | 速率 `F1` 格式；负载率为硬件侧查询值（-1 时 `BusLoadText` 显示 `--`），2 秒周期随速率统计同步刷新 |
 | F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
 | F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
 | F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1551-1581`） |
@@ -106,6 +106,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 |---|---|---|---|
 | `Messages` | `BatchObservableCollection<CanMessageModel>` | DataGrid 数据源 | :315 |
 | `MessageRate` | `double` | 统计栏 | :318 |
+| `BusLoad` / `BusLoadText` | `double` / `string` | 统计栏负载率原始值与显示文本（-1 → `--`） | :330,345 |
 | `IsSendPanelExpanded` | `bool` | 发送面板折叠态 | :343 |
 | `SendId` / `SendDlc` / `SendDataMaxBytes` | `string` / `string` / `int` | 默认 `0x400` / `8` / 由 DLC 派生 | :361-395 |
 | `SendChannel` / `SendPeriod` | `int?` / `string` | 默认 `0` / `"100"` | :398-409 |
@@ -166,7 +167,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 | 连接控制 | `_isBusOn`、`_isConnecting`、`_switchHardwareCts`（`:48,51,77`） | 总线开关、硬件切换竞态控制 |
 | 接收管道 | `_observer`、`_receiveCts`、`_messageQueue`、`_mergeDict`、`_mergeLock`、`_isFlushing`、`_batchTimer`（`:71-98`） | 观察者接入、入队、合并去重、批量刷新 |
 | 淘汰/清理 | `MaxQueueSize=10000`、`MaxMessages=10000`、`StaleTimeoutMs=900000`（15 分钟）、`_staleCleanupTimer`、`_droppedCount`（`:80,104,105,107,108,81`） | 队列软上限、列表溢出批量移除、超时清除（15 分钟未更新则移除） |
-| 速率统计 | `_rateTimer`、`_totalMessageCount`、`_lastTickCount`、`_lastMessageCount`（`:91-94`） | 2 秒窗口计算 msg/s |
+| 速率统计 | `_rateTimer`、`_totalMessageCount`、`_lastTickCount`、`_lastMessageCount`、`_busLoad`（`:91-94,55`） | 2 秒窗口计算 msg/s；同周期经 `QueryBusLoadAsync` 轮询硬件总线负载率 |
 | 发送区 | `_sendId`、`_sendDlc`、`_sendChannel`、`_sendPeriod`、`_sendFrameType`、`_sendData`、`_periodicRunner`（`:56-62,75`） | 周期发送参数与执行器 |
 | TOSUN 专属 | `IsTosunSelected`、`_lastOpenGuiClickMs`（`:228,97`） | GUI 打开消抖、映射刷新可用性 |
 
@@ -207,7 +208,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 4. `UiDispatcher.TryBeginInvoke(Background)`：先对 `updates` 执行 `Count++` 与 `RawData/Timestamp/Length/FrameTypeDisplay/FrameType/BrsDisplay/LastUpdated` 写入（属性通知归 UI 线程）。
 5. `toAdd.Count > 0` → `Messages.AddRange(toAdd)`（一次 Reset）。
 6. 溢出处理：`overflow = Messages.Count - MaxMessages > 0` → 锁内移除前 `overflow` 项的 `MergeKey` → `Messages.RemoveRangeBatch(overflow)`（一次 Reset）。
-7. 无筛选：统计栏仅展示 `MessageRate`（速率）。
+7. 无筛选：统计栏展示 `MessageRate`（速率）与 `BusLoadText`（负载率，由 `_rateTimer` 同周期经 `QueryBusLoadAsync` 刷新）。
 8. `finally` 复位 `_isFlushing = 0`。
 
 **E. 周期发送（`IsPeriodicSendChecked` setter → `StartPeriodicAsync`/`StopPeriodic`，`:412-440,1365-1437`）**
@@ -273,7 +274,7 @@ LogService                        CanServiceManager
 | 合并去重决策 | 线程池（`Task.Run`） | 只读决策，不写已绑定模型（`:938-963`） |
 | 模型属性写入 + 集合变更 | UI 线程（`UiDispatcher.TryBeginInvoke`，Background） | `:966-1008` |
 | `_staleCleanupTimer.Tick` → `CleanupStaleMessages` | UI 线程 | 逐条 `RemoveAt`，锁内清 `MergeKey`（`:1455-1485`） |
-| `_rateTimer` 回调 | `System.Threading.Timer` 线程池 | 计算后 `TryBeginInvoke` 更新 `MessageRate`（`:1141-1161`） |
+| `_rateTimer` 回调 | `System.Threading.Timer` 线程池 | 计算后 `TryBeginInvoke` 更新 `MessageRate`；同周期触发 `QueryBusLoadAsync`（fire-and-forget，内部 `TryBeginInvoke` 更新 `BusLoad`）（`:1141-1230`） |
 | 观察者回调 `OnMessageReceived` | `CanMessageSubject` 派发消费者线程 | VM 内 try/catch 隔离；仅入队，不触碰 UI（`:884-903`） |
 | 观察者回调 `OnChannelStatusChanged` | 同上 → 立即 `TryBeginInvoke` 转 UI | `:1017-1051` |
 | 硬件枚举/波特率/映射刷新 | 线程池（`Task.Run`） | `:542,753,1309` |
@@ -304,6 +305,7 @@ LogService                        CanServiceManager
 | `CanBusRunStopIcon` | `Uri { get; set; }` | `pack://application:,,,/Assets/{play|pause}.png` |
 | `Messages` | `BatchObservableCollection<CanMessageModel> { get; }` | DataGrid 源 |
 | `MessageRate` | `double` | 统计栏 |
+| `BusLoad` / `BusLoadText` | `double`（可写）/ `string { get; }` | 统计栏负载率：原始值 0.0~100.0（-1 不支持/未连接）与显示文本（`--` / `xx.x%`）；由 `_rateTimer` 2 秒周期经 `QueryBusLoadAsync` 刷新 |
 | `IsSendPanelExpanded` | `bool` | 折叠态 |
 | `SendId` / `SendDlc` / `SendData` / `SendPeriod` | `string` | 默认 `0x400` / `8` / `00 ×8` / `100` |
 | `SendChannel` | `int?` | 默认 `0`；无通道时置 null |

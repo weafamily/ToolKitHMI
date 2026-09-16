@@ -847,7 +847,7 @@
                     </Button.ContentTemplate>
                 </Button>
 
-                <!--  右侧统计信息（速率）  -->
+                <!--  右侧统计信息（速率 + 总线负载率）  -->
                 <TextBlock
                     Grid.Column="2"
                     Margin="0,0,8,0"
@@ -859,6 +859,12 @@
                         Foreground="{StaticResource StatValueForegroundBrush}"
                         Text="{Binding MessageRate, StringFormat={}{0:F1}}" />
                     <Run Text=" msg/s" />
+                    <Run Text="   |   负载: " />
+                    <!--  负载率文本由 VM 计算属性输出（"占位符"表示不支持/未连接）  -->
+                    <Run
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource StatValueForegroundBrush}"
+                        Text="{Binding BusLoadText}" />
                 </TextBlock>
             </Grid>
         </Border>

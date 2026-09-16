@@ -428,6 +428,35 @@ public class CanToolViewModelTests
 
     #endregion
 
+    #region 总线负载率
+
+    [Fact]
+    public async Task BusLoad_InitialValue_IsUnsupportedState()
+    {
+        var vm = await CreateViewModelAsync();
+        vm.BusLoad.Should().Be(-1, "未连接时负载率应处于不支持态");
+        vm.BusLoadText.Should().Be("--");
+    }
+
+    [Fact]
+    public async Task BusLoad_SetValidValue_BusLoadTextFormatsPercent()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.BusLoad = 45.67);
+        vm.BusLoadText.Should().Be("45.7%", "有效负载率应格式化为一位小数百分比");
+    }
+
+    [Fact]
+    public async Task BusLoad_SetUnsupportedValue_BusLoadTextShowsPlaceholder()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.BusLoad = 12.5);
+        await DispatcherHelper.InvokeAsync(() => vm.BusLoad = -1);
+        vm.BusLoadText.Should().Be("--", "负载率降级为 -1 后应显示占位符");
+    }
+
+    #endregion
+
     #region 周期发送（P0-2 回归）
 
     [Fact]
