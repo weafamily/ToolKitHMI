@@ -30,7 +30,7 @@
 | UC-02 | 点击浏览加载并自动生成 | 单击拖拽区 → 打开多选对话框（过滤 `*.h;*.c`）→ 选定新增文件后**与拖拽一致自动解析+生成** | `MouseLeftButtonDownCommandBehavior`（XAML:358）→ `BrowseFileCommand` → `ExecuteBrowseFileAsync`（VM:899） |
 | UC-03 | 解析枚举（自动链路内） | 拖入/浏览后自动后台解析 → DataGrid 填充成员（默认全部勾选）→ 解析成功立即生成代码 | `ExecuteAutoParseAndGenerateAsync` → `ExecuteParseAsync`（VM:948；代际校验用 `ActivationScope.IsActive`，非 Enter 句柄） |
 | UC-04 | 按类别筛选/批量勾选 | 勾选/取消 Input / Output / Adc 复选框 → 该类别成员显示与勾选状态同步变化 | `ShowInput/ShowOutput/ShowAdc`（VM:549-585）→ `ToggleCategorySelection` + `ApplyCategoryFilter` |
-| UC-05 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，**已解析时自动按新模式重新生成代码**（经统一请求入口 `RequestRegeneration` 即时路径，取消防抖）；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:670-697）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:432-433） |
+| UC-05 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，**已解析时自动按新模式重新生成代码**（经统一请求入口 `RequestRegeneration` 即时路径，取消防抖）；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:680-688）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:373） |
 | UC-07 | 类别级勾选（行勾选列已删） | DataGrid 不含行级复选框；生成范围由 Input/Output/Adc 类别开关决定 → 该类全部成员 `IsSelected` 联动、徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + `RequestRegeneration()`（防抖，VM:1117-1131）→ `OnRegenDebounceTick`（VM:1103）→ `ExecuteGenerate` |
 | UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1103）→ `RequestRegeneration(debounce:false)` 即时 / `ExecuteGenerate`（VM:1133，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
 | UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `Hwa_Io_Gen_{yyyyMMdd_HHmmss}.c`，带生成时间戳多次导出互不覆盖）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1122）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
@@ -84,8 +84,7 @@
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:618/633/685 |
 | 操作按钮配色 | 标题栏两操作按钮主次搭配（Material Outlined 描边配对，共享 `OutlinedButtonBase` 基样式——模板统一、悬停/按下底色经派生样式 Style.Triggers 覆写）：保存 .c 文件 Green 系 Outlined——透明底 + Green 700 `#388E3C` 描边/文字 + 悬停 Green 50 `#E8F5E9` + 按下 Green 100 `#C8E6C9`（主操作，绿色标主）；清空 .h 头文件 紫色系 Outlined——透明底 + Deep Purple 400 `#7E57C2` 描边/文字 + 悬停 Deep Purple 50 `#EDE7F6` + 按下 Deep Purple 100 `#D1C4E9`（次操作，紫与绿互补醒目）；两者均 112×32、禁用降透明 50%。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-85（OutlinedButtonBase+派生）、XAML:328-336（按钮组） |
-| CanFd/输入/输出宏展开标签 | 右面板底部三个 CheckBox 文字标签前景色与「帧映射手动修正」标题 TextBlock 一致（`CanIdTextSecondary` 灰 `#666666`，SemiBold 11，同「帧ID校验」按钮字号），勾选框本体仍 `#37474F`；三标签由原分色（紫/青/橙）统一为主标题同色，降低视觉噪点 | XAML:663-691 |
-| 搜索框样式 | 底部线条风格（透明背景、底部 1px `#DDE0E8` 边线、高 26、悬停/聚焦 `#0078D4` 蓝色底线）；因需携带水印层而内联模板、不共享样式。水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:451-500（TextBox 模板）、XAML:476-484（Placeholder） |
+| CanFd/输入/输出宏展开开关 | 三个功能开关与 Input/Output/Adc 类别 CheckBox **同款样式**（标签作为 CheckBox 内容文本、`FontSize=11`、`FontWeight=Medium`、整体前景 `#37474F`），提示文案保持「FD帧支持 / 输入宏展开 / 输出宏展开」；三开关自定义配色与类别区分——FD帧支持 青 `#00838F`、输入宏展开 绿 `#388E3C`、输出宏展开 棕 `#6D4C41`（类别为蓝/紫/橙）；忙态 `IsInputEnabled=false` 禁用 | XAML:369-394 |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
 
@@ -131,7 +130,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `GeneratedCode` | string | 空 | 触发 `SaveCommand` CanExecute 重算（VM:112-113） |
 | `HasFile` / `HasEnums` | bool | false | `HasFile` 驱动 Clear 命令；`HasEnums` 是自动生成/防抖重生成的幂等守卫条件 |
 | `IsBusy` | bool | false | 驱动 4 个命令 CanExecute + 联动 `IsInputEnabled`（setter 内 `RaisePropertyChanged`） |
-| `IsInputEnabled` | bool（计算属性 `!IsBusy`） | true | 异步解析/生成期间禁用 CanFd CheckBox（XAML:432-433 绑定）；消除总线切换与后台成员填充的数据竞争 |
+| `IsInputEnabled` | bool（计算属性 `!IsBusy`） | true | 异步解析/生成期间禁用三个功能开关 CheckBox（IsCanFd/输入宏展开/输出宏展开，XAML:373 绑定）；消除总线切换与后台成员填充的数据竞争 |
 | `TargetEnumName` | string | `"INPUTS_ENUM"`（VM:49） | 单文件加载时按文件名推断覆盖（VM:418-422），仅显示参考 |
 | `ShowInput/ShowOutput/ShowAdc` | bool | true | **同时**批量改该类别成员 `IsSelected` + 重建过滤（VM:205-233） |
 | `IsCanFd` | bool | **true**（默认勾选 FD 帧，按 CANFD 生成） | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览 → **已解析时经 `RequestRegeneration(debounce:false)` 按新模式立即重新生成**（VM:680-688） |
@@ -320,7 +319,7 @@ HwaCodeGenerationView.xaml
 
 ```
 根 Grid（三列，Margin=16,16,16,12）
- ├─ Column 0（左列）：原功能区（标题栏+拖拽区+搜索栏+DataGrid），MinWidth=760，Width=70*
+ ├─ Column 0（左列）：原功能区（标题栏+拖拽区+筛选排（统计/功能开关/类别 CheckBox）+DataGrid），MinWidth=760，Width=70*
  │    宽度：70*（与右列按星号份数分配）
  ├─ Column 1（中列）：GridSplitter（宽 4，ResizeBehavior=PreviousAndNext，XAML:708）
  │    宽度：Auto（常驻，鼠标拖拽调节左右列）

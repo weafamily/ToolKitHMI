@@ -320,7 +320,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- ━━━━━━━━━━ Row 3：已勾选统计 + 类别筛选 ━━━━━━━━━━ -->
+            <!-- ━━━━━━━━━━ Row 3：已勾选统计 + 功能开关 + 类别筛选（同一排） ━━━━━━━━━━ -->
             <Border Grid.Row="3"
                     Background="#FFFFFF"
                     BorderThickness="0"
@@ -359,6 +359,36 @@
                                 <Run Text="("/>
                                 <Run Text="{Binding AdcTotalCount, Mode=OneWay}"/>
                                 <Run Text=")"/>
+                            </TextBlock>
+                        </CheckBox>
+                    </StackPanel>
+
+                    <!-- 功能开关（与类别筛选同一排：FD帧支持 / 输入宏展开 / 输出宏展开。
+                         样式与 Input/Output/Adc 类别 CheckBox 一致——标签作为 CheckBox 内容文本、彩色 Medium
+                         （青/绿/棕，与类别蓝/紫/橙区分搭配）；忙态 IsInputEnabled=false 禁用） -->
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox IsChecked="{Binding IsCanFd, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
+                                  Foreground="#37474F" FontSize="11"
+                                  VerticalAlignment="Center" Margin="0,0,14,0" Cursor="Hand">
+                            <TextBlock>
+                                <Run Text="FD帧支持  " Foreground="#00838F" FontWeight="Medium"/>
+                            </TextBlock>
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
+                                  Foreground="#37474F" FontSize="11"
+                                  VerticalAlignment="Center" Margin="0,0,14,0" Cursor="Hand">
+                            <TextBlock>
+                                <Run Text="输入宏展开  " Foreground="#388E3C" FontWeight="Medium"/>
+                            </TextBlock>
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding OutputEnumMacroExpandEnabled, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
+                                  Foreground="#37474F" FontSize="11"
+                                  VerticalAlignment="Center" Margin="0,0,14,0" Cursor="Hand">
+                            <TextBlock>
+                                <Run Text="输出宏展开  " Foreground="#6D4C41" FontWeight="Medium"/>
                             </TextBlock>
                         </CheckBox>
                     </StackPanel>
@@ -596,72 +626,30 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <!-- CanFd / 输入宏展开开关（原在左成员筛选区，移至帧ID校验上方）：
-                         复用共享 ToolbarCheckBoxStyle（CanToolView Brs 同款方块样式），
-                         垂直排列，行间距与下方按钮行动间距（8px）一致；忙态 IsInputEnabled=false 禁用 -->
-                        <StackPanel Grid.Row="0" Grid.IsSharedSizeScope="True" Orientation="Vertical" VerticalAlignment="Center" Margin="0,0,0,8">
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
-                                    <ColumnDefinition />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="FD帧支持" Foreground="{StaticResource CanIdTextSecondary}" FontWeight="SemiBold"
-                                           FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                          IsChecked="{Binding IsCanFd, Mode=TwoWay}"
-                                          IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
-                                          Style="{StaticResource ToolbarCheckBoxStyle}" />
-                            </Grid>
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
-                                    <ColumnDefinition />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="输入宏展开" Foreground="{StaticResource CanIdTextSecondary}" FontWeight="SemiBold"
-                                           FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                          IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
-                                          IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
-                                          Style="{StaticResource ToolbarCheckBoxStyle}" />
-                            </Grid>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
-                                    <ColumnDefinition />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="输出宏展开" Foreground="{StaticResource CanIdTextSecondary}" FontWeight="SemiBold"
-                                           FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                          IsChecked="{Binding OutputEnumMacroExpandEnabled, Mode=TwoWay}"
-                                          IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
-                                          Style="{StaticResource ToolbarCheckBoxStyle}" />
-                            </Grid>
-                        </StackPanel>
-                        <Button Grid.Row="1" Grid.Column="0"
+                        <Button Grid.Row="0" Grid.Column="0"
                                 Content="帧ID校验"
                                 Command="{Binding ValidateFrameIdsCommand}"
                                 Style="{StaticResource CanIdValidateButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Margin="0,0,0,0" />
-                        <Button Grid.Row="1" Grid.Column="1"
+                        <Button Grid.Row="0" Grid.Column="1"
                                 Content="仅本次生效"
                                 Command="{Binding ApplyCanIdOnlyCommand}"
                                 Style="{StaticResource CanIdApplyOnlyButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Margin="6,0,0,0" />
-                        <Button Grid.Row="2" Grid.Column="0"
+                        <Button Grid.Row="1" Grid.Column="0"
                                 Content="保存 .c 源文件"
                                 Command="{Binding SaveCommand}"
                                 Style="{StaticResource CanIdSaveButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Margin="0,8,0,0" />
-                        <Button Grid.Row="2" Grid.Column="1"
+                        <Button Grid.Row="1" Grid.Column="1"
                                 Content="清空 .h 头文件"
                                 Command="{Binding ClearFilesCommand}"
                                 Style="{StaticResource CanIdClearButtonStyle}"
