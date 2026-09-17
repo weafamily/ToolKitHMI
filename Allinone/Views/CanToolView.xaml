@@ -19,9 +19,13 @@
         <SolidColorBrush x:Key="StatValueForegroundBrush" Color="#7B1FA2" />
         <!--  与 PanelLabelForegroundBrush 同值但语义独立：+ / − 按钮字形色，标签改色时不应牵连按钮  -->
         <SolidColorBrush x:Key="PanelGlyphForegroundBrush" Color="#555555" />
-        <!--  顶部工具区/统计区段背景 — 与 UdsToolView 区段标题（UDS 诊断服务）同色 #EBEDF3，
-              高度 36、顶边距 8 对齐，形成一致的区段灰底观感  -->
-        <SolidColorBrush x:Key="CanToolSectionBg" Color="#EBEDF3" />
+        <!--  顶部工具区/统计区段背景 — 磨砂玻璃质感：顶部亮白高光渐变到浅灰蓝，
+              模拟车窗玻璃（WPF 无 AllowsTransparency，无法真正穿透模糊，用渐变拟高光玻璃）  -->
+        <LinearGradientBrush x:Key="CanToolSectionBg" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#FCFDFF" Offset="0" />
+            <GradientStop Color="#EEF2F7" Offset="0.5" />
+            <GradientStop Color="#E3EAF3" Offset="1" />
+        </LinearGradientBrush>
 
         <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
               统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
