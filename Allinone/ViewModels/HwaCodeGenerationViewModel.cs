@@ -685,6 +685,25 @@ namespace Allinone.ViewModels
             }
         }
 
+        /// <summary>把类别筛选开关的勾选状态同步到成员集合：重解析（如宏展开开关切换）会重建成员
+        /// （默认全勾选，IsSelected=true），需把被取消勾选的类别（ShowX=false）成员重新置为未勾选，
+        /// 避免隐藏类别成员被悄悄重新勾选，导致 SelectedCount 与类别 CheckBox 显示不一致。</summary>
+        private void ApplyCategorySelectionToMembers()
+        {
+            foreach (var m in EnumMembers)
+            {
+                bool categoryVisible = m.Category switch
+                {
+                    MemberCategory.Input  => ShowInput,
+                    MemberCategory.Output => ShowOutput,
+                    MemberCategory.AdcMcu or MemberCategory.AdcMux => ShowAdc,
+                    // null 或未知类别默认不可见，同步置为未勾选
+                    _ => false
+                };
+                if (!categoryVisible) m.IsSelected = false;
+            }
+        }
+
         /// <summary>
         /// 总线模式开关：false=CAN（每 8 字节切换数组 s_au8_xxxDataN[8]，每数组对应一个 CAN 帧 + 独立 ID）；
         ///               true =CANFD（每 64 字节切换数组 s_au8_xxxDataN[64]，每数组对应一个 CANFD 帧 + 独立 ID + CANIF_FD_FLAG）。
@@ -1074,6 +1093,10 @@ namespace Allinone.ViewModels
 
                 // ── 单次原子替换：清空旧 + 添加新仅触发一次 Reset，DataGrid 单次重建 ──
                 EnumMembers.ReplaceAll(result.Members);
+
+                // 类别勾选一致性：重解析重建成员（默认全勾选）后，把被取消勾选的类别成员重新置为未勾选，
+                // 再统计计数，保证 SelectedCount 与类别 CheckBox 显示一致（宏展开开关切换重解析即触发此路径）
+                ApplyCategorySelectionToMembers();
 
                 HasEnums = EnumMembers.Count > 0;
                 RefreshCategoryCounts();

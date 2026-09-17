@@ -299,5 +299,60 @@ namespace Allinone.Tests.ViewModels
             await WaitUntilAsync(() => generateCalls == 1);
             generateCalls.Should().Be(1, "空闲后请求应触发生成");
         }
+
+        /// <summary>
+        /// 回归：取消 Input 类别勾选后，切换输入宏展开触发重解析，Input 成员不应被悄悄重新勾选。
+        /// 重解析重建成员（默认全勾选）须与类别筛选状态保持一致，SelectedCount 不应回升到全选。
+        /// </summary>
+        [Fact]
+        public async Task MacroToggleAfterInputUncheck_KeepsInputUnselected_CountReconciled()
+        {
+            // 130 Input + 100 Output 成员（默认全勾选）
+            var members = new List<EnumMemberModel>();
+            for (int i = 0; i < 130; i++)
+                members.Add(new EnumMemberModel { MemberName = $"IN_{i}", GlobalIndex = i, Category = MemberCategory.Input });
+            for (int i = 0; i < 100; i++)
+                members.Add(new EnumMemberModel { MemberName = $"OUT_{i}", GlobalIndex = 130 + i, Category = MemberCategory.Output });
+
+            // 统计解析次数：首次解析 + 宏展开开关切换触发的重解析
+            var parseCalls = 0;
+            _codeGenServiceMock.Setup(s => s.ParseAsync(
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
+                .Callback(() => parseCalls++)
+                .ReturnsAsync(new HwaParseResult
+                {
+                    Members = members,
+                    DoutConfigByName = new Dictionary<string, DoutConfigModel>(),
+                    ParsedFileCount = 1,
+                    Errors = new List<string>(),
+                });
+
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
+            await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
+
+            Task? parseTask = null;
+            await DispatcherHelper.InvokeAsync(() => { parseTask = InvokeParseAsync(vm); });
+            await parseTask!.WaitAsync(TimeSpan.FromSeconds(10));
+            parseCalls.Should().Be(1, "首次解析应调用一次");
+
+            // 取消 Input 类别勾选：130 Input 全部未勾 → 仅 100 Output 勾选
+            await DispatcherHelper.InvokeAsync(() => vm.ShowInput = false);
+            vm.SelectedCount.Should().Be(100, "取消 Input 类别勾选后仅 Output 100 项勾选");
+
+            // 切换输入宏展开 → 触发完整重解析（成员重建，默认全勾选）
+            await DispatcherHelper.InvokeAsync(() => vm.InputEnumMacroExpandEnabled = false);
+
+            // 轮询等宏展开重解析执行完成（parseCalls 恢复到 2 次；断言前确保重解析确已发生，
+            // 避免"空闲 + 同成员数"导致轮询在重解析尚未启动时提前通过）
+            await WaitUntilAsync(() => parseCalls == 2 && !vm.IsBusy && vm.EnumMembers.Count == 230 && vm.SelectedCount == 100);
+
+            vm.ShowInput.Should().BeFalse("宏展开开关重解析不应重置类别勾选状态");
+            vm.EnumMembers.Count(m => m.Category == MemberCategory.Input && m.IsSelected)
+                .Should().Be(0, "隐藏类别 Input 成员不得被悄悄重新勾选");
+            vm.EnumMembers.Count(m => m.Category == MemberCategory.Output && m.IsSelected)
+                .Should().Be(100, "可见类别 Output 成员保持勾选");
+        }
     }
 }

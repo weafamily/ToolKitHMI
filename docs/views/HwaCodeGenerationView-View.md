@@ -61,6 +61,7 @@
 > - **帧数与帧ID联动**：取消某类会减少对应 Monitor 帧数并经 `Generate` 重算帧 ID，CanId 面板预览与帧ID校验同步更新。
 > - **自动重生成**：切换后走 `RequestRegeneration()` 防抖路径，静置 300ms 自动重新生成；异步生成期间 checkbox 由 `IsInputEnabled` 禁用。
 > - **粒度为类别级**：行级勾选列已删除，仅能整类纳入/排除，不支持单独排除单个成员。
+> - **重解析后保持**：类别开关切换仅改 `IsSelected`，而**输入/输出宏展开**开关会触发完整重解析重建成员（默认全勾选）；重解析后在 `ExecuteParseAsync` 内经 `ApplyCategorySelectionToMembers` 把已取消的类别（`ShowX=false`）成员重新置为未勾选，保证 `SelectedCount` 与类别 CheckBox 显示一致——隐藏类别成员不会被悄悄重新勾选（回归 `MacroToggleAfterInputUncheck_KeepsInputUnselected_CountReconciled`）。
 > - **与 CanFd 维度正交**：本三开关决定"是否纳入"，CanFd 只改变帧长（64B/8B），二者互不影响。
 >
 | F-17 | INPUTS_ENUM 宏展开开关 | 搜索栏「输入宏展开」CheckBox（`InputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML:664-688） | **开启**：Service `ParseCore` 预读阶段构建 `HeaderMacroTable` 宏上下文，`HeaderParser` 解析 `INPUTS_ENUM`/`AN_MCU_ENUM`/`AN_MUX_ENUM` 前先 `Expand(source)` 展开内嵌宏 token（对象宏/函数宏，如 `SLAVE1/2_DIGITAL_INPUT_TABLE` + `DI1/DI2_DEFINE`）；**关闭**：宏上下文传 null，回退不展开的原样解析 | 开关影响**成员集合本身**（展开/不展开产生不同成员），故已解析时切换走 `ExecuteAutoParseAndGenerateAsync` 完整重解析而非 `RequestRegeneration` 防抖路径；忙态 `IsInputEnabled=false` 禁用；实现见 VM:707-729、HwaCodeGenService.cs:72-100 |
@@ -680,6 +681,7 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-074 | 拖入合法 .h 完成自动链路 | 设 `OutputEnumMacroExpandEnabled = false` | 触发**完整重解析**且第 5 参实参为 `false`、第 4 参（输入宏展开）保持 `true`（两开关独立）；Verify Times.Exactly(2) |
 | TC-HWA-075 | `ParseEnums`（Output 类别） | 传 `expandOutputPlaceholder=false` | `OUTPUTS_TABLE` 占位不还原为真实成员，结果为空（占位 token 被降级剔除） |
 | TC-HWA-076 | `ParseEnums`（Input 类别） | 传 `macroContext=null` | 普通枚举成员按原样解析不展开（输入/输出路径互不干扰） |
+| TC-HWA-077 | 已解析 130 Input + 100 Output，`ShowInput=false` 后设 `InputEnumMacroExpandEnabled=false` | 宏展开重解析（成员重建默认全勾选）后校验 | `ShowInput` 保持 `false`；Input 成员全部仍 `IsSelected=false`（`SelectedCount` 不为 230/全选回升），Output 100 项保持勾选——`ApplyCategorySelectionToMembers` 保证类别勾选一致性（HwaParseBackgroundTests `MacroToggleAfterInputUncheck_KeepsInputUnselected_CountReconciled`） |
 
 ### 6.2 边界与异常场景
 
