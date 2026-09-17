@@ -462,16 +462,6 @@
                           FontSize="12"
                           SelectionMode="Single">
                     <DataGrid.Columns>
-                        <DataGridTemplateColumn Width="48" CanUserResize="False" CanUserSort="False">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
-                                              HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-
                         <DataGridTextColumn Header="序号" Width="56"
                                             Binding="{Binding DisplayIndex}"
                                             IsReadOnly="True">
