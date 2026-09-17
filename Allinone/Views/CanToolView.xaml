@@ -19,6 +19,9 @@
         <SolidColorBrush x:Key="StatValueForegroundBrush" Color="#7B1FA2" />
         <!--  与 PanelLabelForegroundBrush 同值但语义独立：+ / − 按钮字形色，标签改色时不应牵连按钮  -->
         <SolidColorBrush x:Key="PanelGlyphForegroundBrush" Color="#555555" />
+        <!--  顶部工具区/统计区段背景 — 与 UdsToolView 区段标题（UDS 诊断服务）同色 #EBEDF3，
+              高度 36、顶边距 8 对齐，形成一致的区段灰底观感  -->
+        <SolidColorBrush x:Key="CanToolSectionBg" Color="#EBEDF3" />
 
         <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
               统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
@@ -620,12 +623,13 @@
         <Border
             Grid.Row="0"
             Margin="0,0,0,6"
-            Padding="12,10"
-            Background="#FEFEFF"
+            Padding="12,0"
+            Height="36"
+            Background="{StaticResource CanToolSectionBg}"
             BorderBrush="#DDE0E8"
             BorderThickness="1"
             CornerRadius="6">
-            <Grid>
+            <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <!--  驱动类型  -->
                     <ColumnDefinition Width="Auto" />
@@ -746,8 +750,9 @@
         <Border
             Grid.Row="1"
             Margin="0,0,0,6"
-            Padding="12,8"
-            Background="#FEFEFF"
+            Padding="12,0"
+            Height="36"
+            Background="{StaticResource CanToolSectionBg}"
             BorderBrush="#DDE0E8"
             BorderThickness="1"
             CornerRadius="6">
