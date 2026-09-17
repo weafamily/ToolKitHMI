@@ -88,7 +88,6 @@ namespace Allinone.ViewModels
         private bool _showInput = true;
         private bool _showOutput = true;
         private bool _showAdc = true;
-        private string _searchText = string.Empty;
         private bool _isCanFd = true;    // false=CAN（每8字节切数组+独立CAN帧）  true=CANFD（每64字节切数组+独立CANFD帧）——默认选中 FD 帧
         private bool _inputEnumMacroExpandEnabled = true;   // 默认开启 X-Macro 宏展开（保持既有解析行为）
         private bool _outputEnumMacroExpandEnabled = true;  // 默认开启 OUTPUTS_TABLE 占位展开（保持既有解析行为）
@@ -679,13 +678,6 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>搜索框文本（按成员名模糊匹配，不区分大小写）</summary>
-        public string SearchText
-        {
-            get => _searchText;
-            set { if (SetProperty(ref _searchText, value)) ApplyCategoryFilter(); }
-        }
-
         /// <summary>
         /// 总线模式开关：false=CAN（每 8 字节切换数组 s_au8_xxxDataN[8]，每数组对应一个 CAN 帧 + 独立 ID）；
         ///               true =CANFD（每 64 字节切换数组 s_au8_xxxDataN[64]，每数组对应一个 CANFD 帧 + 独立 ID + CANIF_FD_FLAG）。
@@ -789,8 +781,8 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 根据 ShowInput/ShowOutput/ShowAdc + SearchText 过滤 EnumMembers 的默认视图。
-        /// 类别筛选和搜索文本同时生效（AND 关系）。
+        /// 根据 ShowInput/ShowOutput/ShowAdc 过滤 EnumMembers 的默认视图。
+        /// 类别筛选为行显示唯一开关（搜索功能已移除）。
         /// </summary>
         private void ApplyCategoryFilter()
         {
@@ -799,7 +791,7 @@ namespace Allinone.ViewModels
             {
                 if (obj is not EnumMemberModel m) return true;
 
-                // 1. 类别筛选
+                // 类别筛选
                 bool categoryVisible = m.Category switch
                 {
                     MemberCategory.Input  => ShowInput,
@@ -808,14 +800,8 @@ namespace Allinone.ViewModels
                     // null 或未知类别默认不显示
                     _ => false
                 };
-                if (!categoryVisible) return false;
 
-                // 2. 搜索文本筛选（不区分大小写）
-                if (!string.IsNullOrWhiteSpace(SearchText) &&
-                    !m.MemberName.Contains(SearchText, StringComparison.OrdinalIgnoreCase))
-                    return false;
-
-                return true;
+                return categoryVisible;
             };
         }
 

@@ -30,8 +30,7 @@
 | UC-02 | 点击浏览加载并自动生成 | 单击拖拽区 → 打开多选对话框（过滤 `*.h;*.c`）→ 选定新增文件后**与拖拽一致自动解析+生成** | `MouseLeftButtonDownCommandBehavior`（XAML:358）→ `BrowseFileCommand` → `ExecuteBrowseFileAsync`（VM:899） |
 | UC-03 | 解析枚举（自动链路内） | 拖入/浏览后自动后台解析 → DataGrid 填充成员（默认全部勾选）→ 解析成功立即生成代码 | `ExecuteAutoParseAndGenerateAsync` → `ExecuteParseAsync`（VM:948；代际校验用 `ActivationScope.IsActive`，非 Enter 句柄） |
 | UC-04 | 按类别筛选/批量勾选 | 勾选/取消 Input / Output / Adc 复选框 → 该类别成员显示与勾选状态同步变化 | `ShowInput/ShowOutput/ShowAdc`（VM:549-585）→ `ToggleCategorySelection` + `ApplyCategoryFilter` |
-| UC-05 | 搜索成员 | 在搜索框输入关键字 → DataGrid 只显示成员名包含关键字的行 | `SearchText`（VM:598-602）→ `ApplyCategoryFilter`（VM:656） |
-| UC-06 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，**已解析时自动按新模式重新生成代码**（经统一请求入口 `RequestRegeneration` 即时路径，取消防抖）；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:670-697）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:432-433） |
+| UC-05 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，**已解析时自动按新模式重新生成代码**（经统一请求入口 `RequestRegeneration` 即时路径，取消防抖）；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:670-697）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:432-433） |
 | UC-07 | 类别级勾选（行勾选列已删） | DataGrid 不含行级复选框；生成范围由 Input/Output/Adc 类别开关决定 → 该类全部成员 `IsSelected` 联动、徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + `RequestRegeneration()`（防抖，VM:1117-1131）→ `OnRegenDebounceTick`（VM:1103）→ `ExecuteGenerate` |
 | UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1103）→ `RequestRegeneration(debounce:false)` 即时 / `ExecuteGenerate`（VM:1133，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
 | UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `Hwa_Io_Gen_{yyyyMMdd_HHmmss}.c`，带生成时间戳多次导出互不覆盖）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1122）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
@@ -39,7 +38,7 @@
 | UC-11 | 帧ID校验 / 应用配置 | 点「帧ID校验」→ 校验全部帧 ID（格式/范围 + 跨函数重复分配），结果区 ListBox 逐条显示（绿色=通过/红色=问题），**重复帧单元格橙色高亮**；点「仅本次生效」→ **联动执行帧ID校验**，通过后应用（仅内存生效）并按新配置**自动重新生成一次代码** | `ValidateFrameIdsCommand` → `ExecuteValidateFrameIds`（VM:332）/ `ApplyCanIdOnlyCommand` → `ExecuteApplyCanIdOnly`（VM:405，联动 `BuildFrameIdValidationReport` + 通过后 `ExecuteGenerate`） |
 | UC-12 | 手动修正帧 ID | 在帧映射手动修正列表直接编辑某帧 CAN ID（蓝色高亮 = 已修正，红色 = 非法输入）→ 点「仅本次生效」后生成代码按修正后的帧 ID 生成 | `CanIdFrameCell.Text`（TwoWay+UpdateSourceTrigger=PropertyChanged）→ `OnFrameCellEdited`（VM:556）维护 `_manualFrameIds`（VM:59）→ `ExecuteApplyCanIdOnly`（VM:405）经 `WithFrameIdOverrides` 合并进生效配置 |
 
-> **已移除用例**：UC「修改 CanId 基址」（面板基址输入框）与 UC「切换帧方向」（帧号递减/递增 RadioButton）——基址与帧方向仅经配置链（外部 JSON > 内嵌资源 > 内置默认）确定，面板唯一编辑入口为帧映射手动修正单元格；UC「恢复默认」按钮已改为「帧ID校验」（`ResetCanIdConfigToDefault()` 保留为编程/测试入口）。
+> **已移除用例**：UC「修改 CanId 基址」（面板基址输入框）与 UC「切换帧方向」（帧号递减/递增 RadioButton）——基址与帧方向仅经配置链（外部 JSON > 内嵌资源 > 内置默认）确定，面板唯一编辑入口为帧映射手动修正单元格；UC「恢复默认」按钮已改为「帧ID校验」（`ResetCanIdConfigToDefault()` 保留为编程/测试入口）；UC「搜索成员」已移除——搜索框无实际作用，成员显示仅由类别筛选（ShowInput/ShowOutput/ShowAdc）控制，`SearchText` 属性一并删除。
 
 ### 1.3 功能清单
 
@@ -99,7 +98,7 @@
 ```
 HwaCodeGenerationView.xaml  (纯声明：三列 GridSplitter 布局/样式/DataGrid 列/2 个 Behavior)
         │  绑定：SaveCommand/DropFilesCommand/BrowseFileCommand/ClearFilesCommand
-        │        StatusText/DropHintText/EnumMembers/ShowXxx/SearchText/IsCanFd/各计数
+        │        StatusText/DropHintText/EnumMembers/ShowXxx/IsCanFd/各计数
         │        CanIdPreviewRows(预览)/CanIdValidationText(校验结果)
         │        ValidateFrameIdsCommand/ApplyCanIdOnlyCommand/IsInputEnabled(忙态禁用CanFd)
         ▼
@@ -135,7 +134,6 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `IsInputEnabled` | bool（计算属性 `!IsBusy`） | true | 异步解析/生成期间禁用 CanFd CheckBox（XAML:432-433 绑定）；消除总线切换与后台成员填充的数据竞争 |
 | `TargetEnumName` | string | `"INPUTS_ENUM"`（VM:49） | 单文件加载时按文件名推断覆盖（VM:418-422），仅显示参考 |
 | `ShowInput/ShowOutput/ShowAdc` | bool | true | **同时**批量改该类别成员 `IsSelected` + 重建过滤（VM:205-233） |
-| `SearchText` | string | 空 | 重建过滤（成员名 `OrdinalIgnoreCase` 包含匹配，VM:313-315） |
 | `IsCanFd` | bool | **true**（默认勾选 FD 帧，按 CANFD 生成） | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览 → **已解析时经 `RequestRegeneration(debounce:false)` 按新模式立即重新生成**（VM:680-688） |
 | `SelectedCount` / `{Input,Output,Adc}TotalCount` | int | 0 | 只读缓存，由 `RefreshCategoryCounts` 推送 |
 | `EnumMembers` | `ObservableCollection<EnumMemberModel>` | 空 | DataGrid 数据源；默认视图承载过滤器 |
@@ -435,7 +433,6 @@ _currentCanIdConfig（配置链加载/Apply 后更新）──► RefreshCanIdPr
 | `ShowInput` / `ShowOutput` / `ShowAdc` / `IsCanFd` | `bool` 读写 | 带副作用（见 §2.2） |
 | `InputEnumMacroExpandEnabled` | `bool` 读写（默认 true） | 输入（INPUT/ADC）X-Macro 宏展开开关：置 false 已解析时触发完整重解析（VM:707-729）；忙态禁用 |
 | `OutputEnumMacroExpandEnabled` | `bool` 读写（默认 true） | 输出（OUTPUT）OUTPUTS_TABLE 占位展开开关：置 false 已解析时触发完整重解析（VM:732-756）；忙态禁用 |
-| `SearchText` | `string` 读写 | 触发过滤重建 |
 | `SelectedCount` | `int { get; private set; }` | 只读 |
 | `InputTotalCount` / `OutputTotalCount` / `AdcTotalCount` | `int` 只读 | 缓存字段投影（类别 CheckBox 标签计数，仅显总数） |
 | `SaveCommand` / `BrowseFileCommand` / `DropFilesCommand` | `DelegateCommand` | 见命令表（Parse/Generate 命令已移除，自动链路替代） |
@@ -618,7 +615,6 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-013 | 已解析 Input+Output+Adc 成员 | 读取计数属性 | `InputTotalCount/OutputTotalCount/AdcTotalCount` 与各类别数量一致；`SelectedCount == 所有选中成员之和`（默认全选） |
 | TC-HWA-014 | 已解析成员 | `ShowOutput = false` | 该类别全部成员 `IsSelected=false`（`IsSelected` 不再对外暴露类别选中数，仅以总量/总选中判定）；默认视图过滤后不含 Output 行 |
 | TC-HWA-015 | 承接 014 | `ShowOutput = true` | Output 成员重新全部 `IsSelected=true`；计数恢复 |
-| TC-HWA-016 | 已解析成员含 `MEM_ABC` | `SearchText = "abc"` | 默认视图仅保留成员名含 `abc`（忽略大小写）且类别开关为真的行 |
 | TC-HWA-017 | 已解析成员 | 单个成员 `IsSelected=false` | `SelectedCount` 减 1（事件链 VM:355-358） |
 | TC-HWA-018 | 已解析 Input 成员（GlobalIndex 0..8） | 读取 `CodePreview` | `GlobalIndex=8` 的行为 `s_au8_inputData1[0] \|=  ... << 0;`（CAN 模式跨帧切数组） |
 | TC-HWA-019 | 承接 018 | `IsCanFd = true` | 同一成员预览变为 `s_au8_inputData0[1] ... << 0;`；`GeneratedCode` 自动按 CANFD 模式重建（非空）；`SaveCommand.CanExecute()=true` |

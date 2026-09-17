@@ -320,7 +320,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- ━━━━━━━━━━ Row 3：搜索栏 + 类别筛选 ━━━━━━━━━━ -->
+            <!-- ━━━━━━━━━━ Row 3：已勾选统计 + 类别筛选 ━━━━━━━━━━ -->
             <Border Grid.Row="3"
                     Background="#FFFFFF"
                     BorderThickness="0"
@@ -363,73 +363,16 @@
                         </CheckBox>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="搜索成员名:"
-                                   FontSize="12"
-                                   Foreground="#616161"
-                                   VerticalAlignment="Center"
-                                   Margin="4,0,8,0" />
-                        <!-- 搜索框 — 底部线条风格（透明底、底部 1px #DDE0E8 边线、悬停/聚焦 #0078D4 蓝色底线），
-                             模板内联：需携带水印占位层，无法与其他输入框共享样式 -->
-                        <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 Width="240"
-                                 Height="26"
-                                 FontSize="12"
-                                 FontFamily="Consolas"
-                                 Padding="4,2"
-                                 Foreground="#333"
-                                 Background="Transparent"
-                                 BorderBrush="#DDE0E8"
-                                 BorderThickness="0,0,0,1"
-                                 CaretBrush="#0078D4">
-                            <TextBox.Template>
-                                <ControlTemplate TargetType="TextBox">
-                                    <Border Background="{TemplateBinding Background}"
-                                            BorderBrush="{TemplateBinding BorderBrush}"
-                                            BorderThickness="{TemplateBinding BorderThickness}">
-                                        <Grid>
-                                            <!-- 水印靠右：输入文本从左起始，水印提示固定右端（需求：水印效果靠右侧显示） -->
-                                            <TextBlock x:Name="Placeholder"
-                                                   Text="输入成员名关键字"
-                                                   FontSize="12"
-                                                   Foreground="#BDBDBD"
-                                                   HorizontalAlignment="Right"
-                                                   VerticalAlignment="Center"
-                                                   IsHitTestVisible="False"
-                                                   Visibility="Collapsed" />
-                                            <ScrollViewer x:Name="PART_ContentHost"
-                                                          VerticalAlignment="Center"
-                                                          Focusable="False" />
-                                        </Grid>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="">
-                                            <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="{x:Null}">
-                                            <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter Property="BorderBrush" Value="#0078D4" />
-                                        </Trigger>
-                                        <Trigger Property="IsFocused" Value="True">
-                                            <Setter Property="BorderBrush" Value="#0078D4" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </TextBox.Template>
-                        </TextBox>
-                        <TextBlock Margin="10,0,0,0"
-                                   FontSize="11"
-                                   Foreground="#9AA0A6"
-                                   VerticalAlignment="Center">
-                            <Run Text="已勾选 " />
-                            <Run Text="{Binding SelectedCount, Mode=OneWay}" />
-                            <Run Text=" / 共 " />
-                            <Run Text="{Binding EnumMembers.Count, Mode=OneWay}" />
-                            <Run Text=" 项" />
-                        </TextBlock>
-                    </StackPanel>
+                    <TextBlock Margin="4,0,0,0"
+                               FontSize="11"
+                               Foreground="#9AA0A6"
+                               VerticalAlignment="Center">
+                        <Run Text="已勾选 " />
+                        <Run Text="{Binding SelectedCount, Mode=OneWay}" />
+                        <Run Text=" / 共 " />
+                        <Run Text="{Binding EnumMembers.Count, Mode=OneWay}" />
+                        <Run Text=" 项" />
+                    </TextBlock>
                 </DockPanel>
             </Border>
 
