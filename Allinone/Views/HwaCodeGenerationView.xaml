@@ -22,68 +22,6 @@
             <Setter Property="Padding" Value="0" />
         </Style>
 
-        <!-- 工具栏 Outlined 描边按钮基样式：透明底 + 1px 描边 + 圆角，
-             悬停/按下底色由派生样式经 Style.Triggers 覆写 Background（模板无硬编码悬停色，避免压制派生值） -->
-        <Style x:Key="OutlinedButtonBase" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Width" Value="112" />
-            <Setter Property="Height" Value="32" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="UseLayoutRounding" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="MainBorder"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="4" />
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 保存 .c 源文件（Green Outlined 主操作）：绿描边/文字 + 悬停 Green 50 + 按下 Green 100 -->
-        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource OutlinedButtonBase}">
-            <Setter Property="Foreground" Value="#388E3C" />
-            <Setter Property="BorderBrush" Value="#388E3C" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E8F5E9" />
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#C8E6C9" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- 清空 .h 头文件（紫色系 Outlined 次操作）：Deep Purple 400 描边/文字 + 悬停 Deep Purple 50 + 按下 Deep Purple 100；
-             紫与绿互补（色轮相对），与保存主操作视觉协调醒目 -->
-        <Style x:Key="ClearButton" TargetType="Button" BasedOn="{StaticResource OutlinedButtonBase}">
-            <Setter Property="Foreground" Value="#7E57C2" />
-            <Setter Property="BorderBrush" Value="#7E57C2" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#EDE7F6" />
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#D1C4E9" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
         <!-- ========== CAN ID 右侧面板专属样式 ========== -->
         <SolidColorBrush x:Key="CanIdPanelBg" Color="#FEFEFF" />
         <SolidColorBrush x:Key="CanIdBorder" Color="#DDE0E8" />
@@ -215,6 +153,38 @@
             </Style.Triggers>
         </Style>
 
+        <!-- 保存 .c 源文件（Green Outlined 描边，外形同帧ID校验按钮）：复用 CanIdSmallButtonStyle，保留 SuccessButton 绿配色 -->
+        <Style x:Key="CanIdSaveButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#388E3C" />
+            <Setter Property="BorderBrush" Value="#388E3C" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#E8F5E9" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#C8E6C9" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 清空 .h 头文件（Coral/红橙 Outlined 描边，外形同帧ID校验按钮）：复用 CanIdSmallButtonStyle，
+             配色取 AdcMux 标签字体的深红橙 #BF360C（见下方预览列表 Category=AdcMux 前景色），
+             悬停/按下用 AdcMux 标签同系浅底强化联动 -->
+        <Style x:Key="CanIdClearButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
+            <Setter Property="Foreground" Value="#BF360C" />
+            <Setter Property="BorderBrush" Value="#BF360C" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#FFCCBC" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#FFAB91" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- 预览列表行样式（ListBox：函数名 + 帧单元格两行式布局，底部分隔线 + 悬停高亮；
              最后一行（IsLastRow=true）去掉底部分隔线，避免与预览区域外框重复） -->
         <Style x:Key="CanIdPreviewItemStyle" TargetType="ListBoxItem">
@@ -327,16 +297,8 @@
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <!-- 解析枚举/生成代码按钮已移除：拖拽/浏览检测到合法文件输入时自动执行解析+生成，
-                         DataGrid 勾选变化经防抖自动重新生成（VM ExecuteAutoParseAndGenerateAsync） -->
-                    <Button Content="保存 .c 源文件"
-                            Command="{Binding SaveCommand}"
-                            Style="{StaticResource SuccessButton}"
-                            Margin="0,0,8,0" />
-
-                    <Button Content="清空 .h 头文件"
-                            Command="{Binding ClearFilesCommand}"
-                            Style="{StaticResource ClearButton}"
-                            Margin="0,0,8,0" />
+                         DataGrid 勾选变化经防抖自动重新生成（VM ExecuteAutoParseAndGenerateAsync）。
+                         保存/清空按钮已移至帧ID校验面板（见右侧 CanId 面板第二行） -->
                 </StackPanel>
 
                 <!-- Gear Icon 按钮已移除：CanId 面板开关改为搜索栏 CanFd 右侧 CheckBox（IsCanIdPanelVisible TwoWay 绑定） -->
@@ -572,7 +534,7 @@
                             </DataGridTextColumn.ElementStyle>
                         </DataGridTextColumn>
 
-                        <DataGridTemplateColumn Header="类别" Width="78"
+                        <DataGridTemplateColumn Header="类别" Width="110"
                                                 CanUserResize="False" CanUserSort="True"
                                                 SortMemberPath="Category">
                             <DataGridTemplateColumn.CellTemplate>
@@ -626,7 +588,7 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <DataGridTextColumn Header="枚举类型" Width="160"
+                        <DataGridTextColumn Header="枚举类型" Width="120"
                                             Binding="{Binding EnumTypeName}"
                                             IsReadOnly="True">
                             <DataGridTextColumn.ElementStyle>
@@ -749,22 +711,38 @@
                         BorderThickness="0"
                         Padding="6,10">
                     <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0"
+                        <Button Grid.Row="0" Grid.Column="0"
                                 Content="帧ID校验"
                                 Command="{Binding ValidateFrameIdsCommand}"
                                 Style="{StaticResource CanIdValidateButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Margin="0,0,0,0" />
-                        <Button Grid.Column="1"
+                        <Button Grid.Row="0" Grid.Column="1"
                                 Content="仅本次生效"
                                 Command="{Binding ApplyCanIdOnlyCommand}"
                                 Style="{StaticResource CanIdApplyOnlyButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Margin="6,0,0,0" />
+                        <Button Grid.Row="1" Grid.Column="0"
+                                Content="保存 .c 源文件"
+                                Command="{Binding SaveCommand}"
+                                Style="{StaticResource CanIdSaveButtonStyle}"
+                                HorizontalAlignment="Stretch"
+                                Margin="0,8,0,0" />
+                        <Button Grid.Row="1" Grid.Column="1"
+                                Content="清空 .h 头文件"
+                                Command="{Binding ClearFilesCommand}"
+                                Style="{StaticResource CanIdClearButtonStyle}"
+                                HorizontalAlignment="Stretch"
+                                Margin="6,8,0,0" />
                     </Grid>
                 </Border>
 
