@@ -47,6 +47,10 @@ namespace Allinone.Tests.Services
             // ── 1. 收集 .h / .c 文件（inputs 在前，outputs 在后，目录内按文件名排序） ──
             var inputDir = Path.Combine(ViuRoot, "hwa_inputs");
             var outputDir = Path.Combine(ViuRoot, "hwa_outputs");
+            // TestResources 为开发临时目录（gitignored，非编译/运行依赖）：子目录缺失时跳过，
+            // 与 ViuRoot 不存在时同理，避免 Directory.GetFiles 抛出 DirectoryNotFoundException
+            if (!Directory.Exists(inputDir) || !Directory.Exists(outputDir))
+                return;
             var hFiles = new List<string>();
             var cFiles = new List<string>();
             foreach (var dir in new[] { inputDir, outputDir })
