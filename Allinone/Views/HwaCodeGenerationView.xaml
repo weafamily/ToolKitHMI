@@ -378,7 +378,7 @@
                                   Foreground="#37474F" FontSize="11"
                                   VerticalAlignment="Center" Margin="12,0,0,0"
                                   Cursor="Hand">
-                            <TextBlock Text="宏展开" Foreground="#56ACAC" FontWeight="Medium"/>
+                            <TextBlock Text="输入宏展开" Foreground="#56ACAC" FontWeight="Medium"/>
                         </CheckBox>
                     </StackPanel>
 
