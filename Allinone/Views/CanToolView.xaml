@@ -7,7 +7,7 @@
     xmlns:converters="clr-namespace:Allinone.Converters"
     xmlns:prism="http://prismlibrary.com/"
     prism:ViewModelLocator.AutoWireViewModel="True"
-    Background="#F5F7FA">
+    Background="Transparent">
 
     <UserControl.Resources>
         <!--  提示文本前景色（AGENTS §13.5.4 零硬编码）。
