@@ -1033,11 +1033,23 @@
                                     <ScrollViewer x:Name="ValueContainer" Grid.Column="1" Grid.Row="0"
                                               VerticalScrollBarVisibility="Disabled"
                                               HorizontalScrollBarVisibility="Disabled">
-                                        <TextBlock x:Name="ValueTextBlock"
-                                                   Text="{Binding Value}"
-                                                   Foreground="{StaticResource UdsTextPrimary}"
-                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
-                                                   TextWrapping="Wrap" VerticalAlignment="Top" />
+                                        <!-- 只读 TextBox（非 TextBlock）：WPF TextBlock 不支持文本选择/复制，
+                                             只读 TextBox 原生提供拖动选区 + Ctrl+C + 右键复制菜单，
+                                             外观以零边框/透明背景/零内边距还原为纯文本 -->
+                                        <TextBox x:Name="ValueTextBox"
+                                                 Text="{Binding Value, Mode=OneWay}"
+                                                 IsReadOnly="True"
+                                                 IsReadOnlyCaretVisible="False"
+                                                 IsTabStop="False"
+                                                 BorderThickness="0"
+                                                 Background="Transparent"
+                                                 Padding="0"
+                                                 Foreground="{StaticResource UdsTextPrimary}"
+                                                 FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
+                                                 TextWrapping="Wrap" Cursor="IBeam"
+                                                 VerticalAlignment="Top"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
                                     </ScrollViewer>
                                 </Grid>
                                 <DataTemplate.Triggers>
