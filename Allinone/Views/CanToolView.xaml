@@ -630,11 +630,11 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <!--  工具行  -->
-                    <RowDefinition Height="36" />
+                    <RowDefinition Height="44" />
                     <!--  细分隔线  -->
                     <RowDefinition Height="1" />
                     <!--  Bus + 统计行  -->
-                    <RowDefinition Height="36" />
+                    <RowDefinition Height="44" />
                 </Grid.RowDefinitions>
                 <Grid Grid.Row="0" VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
@@ -768,6 +768,8 @@
                 <!--  Bus On/Off 开关按钮 — 图片图标 + 矩形按钮样式  -->
                 <Button
                     Grid.Column="0"
+                    Margin="0,0,8,0"
+                    Padding="0,2,8,2"
                     VerticalAlignment="Center"
                     Command="{Binding ToggleBusCommand}"
                     Style="{StaticResource CanBusButtonStyle}">
