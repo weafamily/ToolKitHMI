@@ -252,10 +252,13 @@ namespace Allinone.ViewModels
         private bool _isCanIdValidationPassed;
 
         /// <summary>帧 ID 校验问题清单（每条问题一行，面板结果区 ListBox 数据源；
-        /// 由 CanIdValidationText 按换行拆分同步维护）。</summary>
-        public ObservableCollection<string> CanIdValidationIssues { get; } = new();
+        /// 追加显示并保留历次校验历史：每次校验经 CanIdValidationText 非空赋值追加，
+        /// 带时间戳行头标识，每条携带所属校验结果状态以独立着色；空值赋值时整表清空
+        /// （帧区域还原默认等重置场景）。</summary>
+        public ObservableCollection<CanIdValidationEntry> CanIdValidationIssues { get; } = new();
 
-        /// <summary>帧 ID 校验结果文本（空 = 尚未校验或已被编辑清除；面板结果区列表按行拆分展示）。</summary>
+        /// <summary>帧 ID 校验结果文本（空 = 尚未校验或已被编辑清除；非空 = 新一次校验结果，
+        /// 按行追加到问题清单并附时间戳行头，每条记录所属结果状态）。</summary>
         public string CanIdValidationText
         {
             get => _canIdValidationText;
@@ -263,12 +266,17 @@ namespace Allinone.ViewModels
             {
                 if (SetProperty(ref _canIdValidationText, value))
                 {
-                    // 同步问题清单（ListBox 数据源）：按换行拆分为独立条目
-                    CanIdValidationIssues.Clear();
-                    if (!string.IsNullOrEmpty(value))
+                    // 追加显示：非空 = 新一次校验结果，追加时间戳行头 + 报告行（保留历次历史），
+                    // 每条携带 IsCanIdValidationPassed 以按各自结果着色；空值 = 重置场景，清空清单
+                    if (string.IsNullOrEmpty(value))
                     {
+                        CanIdValidationIssues.Clear();
+                    }
+                    else
+                    {
+                        CanIdValidationIssues.Add(new CanIdValidationEntry($"[{DateTime.Now:HH:mm:ss}]", IsCanIdValidationPassed));
                         foreach (var line in value.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                            CanIdValidationIssues.Add(line);
+                            CanIdValidationIssues.Add(new CanIdValidationEntry(line, IsCanIdValidationPassed));
                     }
                     RaisePropertyChanged(nameof(HasCanIdValidationResult));
                 }

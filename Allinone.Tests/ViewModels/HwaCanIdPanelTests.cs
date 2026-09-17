@@ -563,19 +563,25 @@ namespace Allinone.Tests.ViewModels
             var vm = await ParseMembersAsync(BuildMultiFrameMembers());
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
 
-            // Act
+            // Act：首次校验
             vm.ValidateFrameIdsCommand.Execute();
 
-            // Assert：ListBox 数据源按行填充（每条问题一个条目）
-            vm.CanIdValidationIssues.Should().HaveCount(1, "仅一条「格式/范围错误」问题");
-            vm.CanIdValidationIssues[0].Should().Contain("格式/范围错误").And.Contain("InputMonitor 帧01");
+            // Assert：追加显示——时间戳行头 + 问题行（一条「格式/范围错误」问题）
+            vm.CanIdValidationIssues.Should().HaveCount(2, "追加时间戳行头 + 一条问题行");
+            vm.CanIdValidationIssues[0].Text.Should().StartWith("[", "行头为时间戳");
+            vm.CanIdValidationIssues[0].IsPassed.Should().BeFalse("失败块时间戳行头着红");
+            vm.CanIdValidationIssues[1].Text.Should().Contain("格式/范围错误").And.Contain("InputMonitor 帧01");
+            vm.CanIdValidationIssues[1].IsPassed.Should().BeFalse("失败块报告行着红");
 
-            // Act：修复后通过 → 集合变为通过摘要单行
+            // Act：修复后再次校验 → 继续追加（不覆盖历史，且各条独立着色）
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "0x5FE";
             vm.ValidateFrameIdsCommand.Execute();
             vm.IsCanIdValidationPassed.Should().BeTrue();
-            vm.CanIdValidationIssues.Should().HaveCount(1, "通过时显示单行通过摘要");
-            vm.CanIdValidationIssues[0].Should().Contain("校验通过");
+            vm.CanIdValidationIssues.Should().HaveCount(4, "两次校验各追加时间戳行头 + 结果行，历史保留");
+            vm.CanIdValidationIssues[2].IsPassed.Should().BeTrue("通过块时间戳行头着绿");
+            vm.CanIdValidationIssues[3].Text.Should().Contain("校验通过", "最新一次结果追加在末尾");
+            vm.CanIdValidationIssues[3].IsPassed.Should().BeTrue("通过块报告行着绿");
+            vm.CanIdValidationIssues[1].IsPassed.Should().BeFalse("历史失败条目不随后续校验翻绿");
         }
 
         [Fact]

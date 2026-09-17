@@ -5,6 +5,7 @@
              xmlns:behaviors="clr-namespace:Allinone.Behaviors"
              xmlns:prism="http://prismlibrary.com/"
              xmlns:converters="clr-namespace:Allinone.Converters"
+             xmlns:sys="clr-namespace:System;assembly=mscorlib"
              prism:ViewModelLocator.AutoWireViewModel="True"
              Background="Transparent"
              AllowDrop="True">
@@ -33,6 +34,9 @@
         <!-- 校验反馈色：单元格非法文本红（Error）/ 帧ID校验通过绿（Success） -->
         <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
         <SolidColorBrush x:Key="CanIdSuccess" Color="#2E7D32" />
+        <!-- 帧ID校验结果 Log 列表上限高度：超出后在 ListBox 内部滚动并显示垂直滚动条，
+             避免竖向 StackPanel 给予无限高度导致撑满全部条目（外层 ScrollViewer 才滚动） -->
+        <sys:Double x:Key="CanIdLogMaxHeight">280</sys:Double>
 
         <Style x:Key="CanIdLabelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11" />
@@ -798,18 +802,16 @@
                         </Border>
 
                         <!-- 帧ID校验结果列表（点「帧ID校验」后显示；绿色 = 通过，红色 = 存在问题；
-                             每条问题一个条目（ListBox 数据源 CanIdValidationIssues）；外层 Border 描边，
-                             条目悬停浅灰/选中浅蓝，移除默认蓝底高亮；单元格编辑或预览刷新后保留直至下次校验） -->
-                        <Border BorderBrush="{StaticResource CanIdBorder}"
-                                BorderThickness="1"
-                                CornerRadius="4"
-                                Padding="4"
-                                Margin="0,8,0,0"
-                                Visibility="{Binding HasCanIdValidationResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                            <ListBox ItemsSource="{Binding CanIdValidationIssues, Mode=OneWay}"
-                                     Background="Transparent"
-                                     BorderThickness="0"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                             无外层描边容器；条目悬停浅灰/选中浅蓝+左指示条，移除默认蓝底高亮；
+                             单元格编辑或预览刷新后保留直至下次校验） -->
+                        <ListBox ItemsSource="{Binding CanIdValidationIssues, Mode=OneWay}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Margin="0,8,0,0"
+                                 MaxHeight="{StaticResource CanIdLogMaxHeight}"
+                                 Visibility="{Binding HasCanIdValidationResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -837,14 +839,16 @@
                                 </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding}"
+                                        <TextBlock Text="{Binding Text}"
                                                    FontSize="10"
                                                    TextWrapping="Wrap">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Foreground" Value="{StaticResource CanIdError}" />
+                                                    <!--  按条目自身结果着色：所属校验通过=绿，失败=红，
+                                                         追加显示时各条独立，不被后续校验结果覆盖  -->
                                                     <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding DataContext.IsCanIdValidationPassed, Mode=OneWay, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+                                                        <DataTrigger Binding="{Binding IsPassed}" Value="True">
                                                             <Setter Property="Foreground" Value="{StaticResource CanIdSuccess}" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
@@ -854,7 +858,6 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                        </Border>
 
                         <!-- 底部留空，防止滚动条贴边 -->
                         <Border Height="8" />
