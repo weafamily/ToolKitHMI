@@ -41,52 +41,7 @@
         </Style>
 
 
-        <!--  工具栏 CheckBox 样式（替代 ToggleButton，与 UDS 页风格统一）  -->
-        <Style x:Key="ToolbarCheckBoxStyle" TargetType="CheckBox">
-            <Setter Property="Width" Value="18" />
-            <Setter Property="Height" Value="18" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="CheckBox">
-                        <Grid Width="18" Height="18">
-                            <Border x:Name="CheckBoxBorder"
-                                    Width="18" Height="18"
-                                    Background="Transparent"
-                                    BorderBrush="#B0BEC5"
-                                    BorderThickness="1.5"
-                                    CornerRadius="2"
-                                    SnapsToDevicePixels="True" />
-                            <Path x:Name="CheckMark"
-                                  Width="12" Height="10"
-                                  Stretch="Uniform"
-                                  Data="M 2,6 L 5,9 L 11,2"
-                                  Fill="Transparent"
-                                  Stroke="White"
-                                  StrokeThickness="2"
-                                  StrokeStartLineCap="Round"
-                                  StrokeEndLineCap="Round"
-                                  StrokeLineJoin="Round"
-                                  Visibility="Hidden"
-                                  HorizontalAlignment="Center"
-                                  VerticalAlignment="Center" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="CheckBoxBorder" Property="Background" Value="#0078D4" />
-                                <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#0078D4" />
-                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
-                            </Trigger>
-                            <!--  禁用态：整体淡化，明确“锁定/不可操作”（同时作用于工具栏 Canfd / Brs 复选框）  -->
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <!--  工具栏 CheckBox 样式已抽取至共享 Styles/CheckBoxStyles.xaml（HWA 页复用）  -->
 
         <!--  工具栏操作按钮样式 — 主色蓝（OpenTMaster / RefreshTosunMappings 共用）
               风格与 ToolbarCheckBoxStyle 选中色 (#0078D4) 协调，按交互状态分级：
