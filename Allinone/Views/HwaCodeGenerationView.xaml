@@ -274,8 +274,8 @@
                     Margin="0,0,0,12"
                     CornerRadius="10"
                     BorderThickness="2"
-                    BorderBrush="#BBDEFB"
-                    Background="#F0F7FF"
+                    BorderBrush="#C8E6B4"
+                    Background="#F0F7E6"
                     Cursor="Hand"
                     AllowDrop="True">
                 <b:Interaction.Behaviors>
@@ -286,18 +286,18 @@
                             HorizontalAlignment="Center"
                             IsHitTestVisible="False">
                     <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
-                          Fill="#1976D2" Width="32" Height="32"
+                          Fill="#5CB85C" Width="32" Height="32"
                           Stretch="Uniform"
                           HorizontalAlignment="Center"
                           Margin="0,0,0,8" />
                     <TextBlock Text="{Binding DropHintText}"
                                FontSize="14"
-                               Foreground="#1565C0"
+                               Foreground="#3C763D"
                                TextAlignment="Center"
                                HorizontalAlignment="Center" />
                     <TextBlock Text="支持拖拽多个 .h / .c 文件（可分次拖拽追加）|  或点击此处浏览选择"
                                FontSize="11"
-                               Foreground="#90A4AE"
+                               Foreground="#999999"
                                TextAlignment="Center"
                                HorizontalAlignment="Center"
                                Margin="0,4,0,0" />
