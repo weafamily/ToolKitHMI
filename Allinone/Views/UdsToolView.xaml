@@ -69,8 +69,18 @@
         </Style>
 
         <!-- ========== 工具栏标题栏（与面板标题栏等高） ========== -->
+        <!--  顶部工具栏「UDS 诊断工具」标题背景：磨砂玻璃渐变（顶亮白 → 浅灰蓝）  -->
+        <LinearGradientBrush
+            x:Key="UdsToolbarBg"
+            StartPoint="0,0"
+            EndPoint="0,1">
+            <GradientStop Color="#FCFDFF" Offset="0" />
+            <GradientStop Color="#EEF2F7" Offset="0.5" />
+            <GradientStop Color="#E3EAF3" Offset="1" />
+        </LinearGradientBrush>
+
         <Style x:Key="UdsToolbarHeaderStyle" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource UdsSectionBg}" />
+            <Setter Property="Background" Value="{StaticResource UdsToolbarBg}" />
             <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="12,0" />
