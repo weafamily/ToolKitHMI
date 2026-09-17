@@ -625,6 +625,36 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
+        public async Task ExecuteSave_FramesInvalid_AbortsWithoutDialog()
+        {
+            // Arrange：Generate mock 返回固定代码；制造非法帧且"从未点过校验"
+            _codeGenServiceMock.Setup(s => s.Generate(
+                    It.IsAny<IReadOnlyList<EnumMemberModel>>(),
+                    It.IsAny<IReadOnlyDictionary<string, DoutConfigModel>>(),
+                    It.IsAny<IBusStrategy>(),
+                    It.IsAny<string>(),
+                    It.IsAny<HwaCanIdConfig>()))
+                .Returns("// V1");
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            InvokeGenerate(vm);
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
+
+            // Act：触发保存（保存前应主动校验：非法 → 中止，不走到保存对话框）
+            InvokeSave(vm);
+
+            // Assert：主动校验捕获非法帧并中止，状态给出提示
+            vm.CanIdValidationFailed.Should().BeTrue("保存前主动校验捕获非法帧");
+            vm.StatusText.Should().Contain("已取消保存", "校验未通过不弹保存对话框");
+        }
+
+        /// <summary>触发私有 ExecuteSave（参数内变量：非法帧分支中止于校验，不触达保存对话框）。</summary>
+        private static void InvokeSave(HwaCodeGenerationViewModel vm)
+        {
+            typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteSave",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
+        }
+
+        [Fact]
         public async Task ApplyCanIdOnly_PassValidation_AutoRegeneratesCode()
         {
             // Arrange：mock Generate 返回固定代码；修正一帧合法值后仅本次生效

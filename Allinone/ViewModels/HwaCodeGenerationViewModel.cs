@@ -1226,6 +1226,17 @@ namespace Allinone.ViewModels
         {
             if (string.IsNullOrWhiteSpace(GeneratedCode)) return;
 
+            // 保存前主动触发一次帧 ID 校验：任一帧非法即中止保存，避免导出非法配置；
+            // 即使 CanExecute 已按 CanIdValidationFailed 禁用，此处仍兜底校验
+            // （覆盖"从未点过校验、但帧已被改成非法值"的场景）
+            ExecuteValidateFrameIds();
+            if (CanIdValidationFailed)
+            {
+                StatusText = "帧ID校验未通过，已取消保存，请修正后重试";
+                LogWarn("[HeaderParser] 帧ID校验未通过，取消保存源文件");
+                return;
+            }
+
             // 确定建议保存目录：优先使用已加载文件所在目录，空则回退到桌面
             string? dir = Path.GetDirectoryName(LoadedFilePath);
             if (string.IsNullOrEmpty(dir))
