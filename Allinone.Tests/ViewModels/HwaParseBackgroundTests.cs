@@ -14,6 +14,7 @@ using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Globals;
 
 namespace Allinone.Tests.ViewModels
 {
@@ -197,6 +198,106 @@ namespace Allinone.Tests.ViewModels
             vm.GeneratedCode.Should().BeEmpty();
             vm.DropHintText.Should().Contain("拖拽");
             vm.ClearFilesCommand.CanExecute().Should().BeFalse("无文件时清空按钮应禁用");
+        }
+
+        private static Task InvokeGenerateAsync(HwaCodeGenerationViewModel vm)
+        {
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerateAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            return (Task)method.Invoke(vm, null)!;
+        }
+
+        /// <summary>带超时轮询等待条件成立（生成已后台化，异步回写完成前不断言；AGENTS 12.2 禁固定 Delay）。</summary>
+        private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 2000)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (condition()) return;
+                await Task.Delay(15);
+            }
+            condition().Should().BeTrue("等待后台生成完成超时");
+        }
+
+        /// <summary>后台化生成：Generate 在非 UI 线程执行、结果回写 GeneratedCode、IsBusy 回落。</summary>
+        [Fact]
+        public async Task ExecuteGenerateAsync_BackgroundThread_FillsGeneratedCodeAndResetsBusy()
+        {
+            int? generatedThreadId = null;
+            int invokeThreadId = Thread.CurrentThread.ManagedThreadId;
+            _codeGenServiceMock.Setup(s => s.Generate(
+                    It.IsAny<IReadOnlyList<EnumMemberModel>>(),
+                    It.IsAny<IReadOnlyDictionary<string, DoutConfigModel>>(),
+                    It.IsAny<IBusStrategy>(),
+                    It.IsAny<string>(),
+                    It.IsAny<HwaCanIdConfig?>()))
+                .Returns<IReadOnlyList<EnumMemberModel>, IReadOnlyDictionary<string, DoutConfigModel>, IBusStrategy, string, HwaCanIdConfig?>((_, _, _, _, _) =>
+                {
+                    generatedThreadId = Thread.CurrentThread.ManagedThreadId;
+                    return "// GEN /* 后台生成 */";
+                });
+
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                vm.HasEnums = true;
+                vm.EnumMembers.Add(new EnumMemberModel
+                { MemberName = "MEM_A", GlobalIndex = 0, Category = MemberCategory.Input, IsSelected = true });
+            });
+
+            Task? genTask = null;
+            await DispatcherHelper.InvokeAsync(() => { genTask = InvokeGenerateAsync(vm); });
+            await genTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+            vm.GeneratedCode.Should().Be("// GEN /* 后台生成 */", "后台生成结果应回写 GeneratedCode");
+            vm.IsBusy.Should().BeFalse("生成完成后 IsBusy 应回落 false");
+            generatedThreadId.Should().NotBe(invokeThreadId, "Generate 应在后台线程执行，避免阻塞 UI 线程");
+        }
+
+        /// <summary>忙期脏标记：RequestRegeneration 在 IsBusy 时只置脏不立即生成，回落空闲后可正常触发生成。</summary>
+        [Fact]
+        public async Task RequestRegeneration_WhileBusy_SetsDirtyWithoutGenerating()
+        {
+            var generateCalls = 0;
+            _codeGenServiceMock.Setup(s => s.Generate(
+                    It.IsAny<IReadOnlyList<EnumMemberModel>>(),
+                    It.IsAny<IReadOnlyDictionary<string, DoutConfigModel>>(),
+                    It.IsAny<IBusStrategy>(),
+                    It.IsAny<string>(),
+                    It.IsAny<HwaCanIdConfig?>()))
+                .Callback(() => generateCalls++)
+                .Returns("// X");
+
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                // 页面激活（等价页面存活，否则 RequestRegeneration 的页面有效性守卫直接返回不置脏）
+                var scope = (ActivationScope)typeof(HwaCodeGenerationViewModel)
+                    .GetField("_activationScope", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                scope.Enter();
+
+                vm.HasEnums = true;
+                vm.EnumMembers.Add(new EnumMemberModel
+                { MemberName = "MEM_A", GlobalIndex = 0, Category = MemberCategory.Input, IsSelected = true });
+                vm.IsBusy = true;
+                vm.GetType().GetMethod("RequestRegeneration", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(vm, new object[] { /* debounce */ true });
+            });
+
+            var dirty = (bool)typeof(HwaCodeGenerationViewModel)
+                .GetField("_pendingRegenDirty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+            dirty.Should().BeTrue("忙期重生成请求应记录为脏标记，避免静默丢弃");
+            generateCalls.Should().Be(0, "忙期不得立即触发生成（执行路径接受后台解析中）");
+
+            // 回落空闲后再请求：应正常触发一次后台生成（Task.Run 异步执行，轮询等待计数——AGENTS 12.2）
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                vm.IsBusy = false;
+                vm.GetType().GetMethod("RequestRegeneration", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(vm, new object[] { /* debounce */ false });
+            });
+            await WaitUntilAsync(() => generateCalls == 1);
+            generateCalls.Should().Be(1, "空闲后请求应触发生成");
         }
     }
 }

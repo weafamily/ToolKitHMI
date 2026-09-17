@@ -596,7 +596,7 @@ namespace Allinone.Tests.ViewModels
                     It.IsAny<HwaCanIdConfig>()))
                 .Returns("// V1");
             var vm = await ParseMembersAsync(BuildMultiFrameMembers());
-            InvokeGenerate(vm);
+            await InvokeGenerate(vm);
 
             // ① 未点过校验：CanIdValidationFailed=false，保存可用（不因未校验而拦截）
             vm.GeneratedCode.Should().Be("// V1", "已生成代码");
@@ -617,11 +617,13 @@ namespace Allinone.Tests.ViewModels
             vm.SaveCommand.CanExecute().Should().BeTrue("校验通过允许保存");
         }
 
-        /// <summary>触发私有 ExecuteGenerate，使 GeneratedCode 非空（模拟"未点校验直接生成/保存"）。</summary>
-        private static void InvokeGenerate(HwaCodeGenerationViewModel vm)
+        /// <summary>触发私有 ExecuteGenerateAsync（后台线程生成），等待其完成后使 GeneratedCode 非空
+        ///（模拟"未点校验直接生成/保存"）。</summary>
+        private static async Task InvokeGenerate(HwaCodeGenerationViewModel vm)
         {
-            typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerate",
-                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerateAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await (Task)method.Invoke(vm, null)!;
         }
 
         [Fact]
@@ -636,7 +638,7 @@ namespace Allinone.Tests.ViewModels
                     It.IsAny<HwaCanIdConfig>()))
                 .Returns("// V1");
             var vm = await ParseMembersAsync(BuildMultiFrameMembers());
-            InvokeGenerate(vm);
+            await InvokeGenerate(vm);
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
 
             // Act：触发保存（保存前应主动校验：非法 → 中止，不走到保存对话框）
@@ -645,6 +647,18 @@ namespace Allinone.Tests.ViewModels
             // Assert：主动校验捕获非法帧并中止，状态给出提示
             vm.CanIdValidationFailed.Should().BeTrue("保存前主动校验捕获非法帧");
             vm.StatusText.Should().Contain("已取消保存", "校验未通过不弹保存对话框");
+        }
+
+        /// <summary>带超时轮询等待条件成立（生成已后台化，异步回写完成前不断言；AGENTS 12.2 禁固定 Delay）。</summary>
+        private static async Task WaitUntilAsync(Func<bool> condition, string because, int timeoutMs = 2000)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (condition()) return;
+                await Task.Delay(15);
+            }
+            condition().Should().BeTrue(because);
         }
 
         /// <summary>触发私有 ExecuteSave（参数内变量：非法帧分支中止于校验，不触达保存对话框）。</summary>
@@ -670,6 +684,9 @@ namespace Allinone.Tests.ViewModels
 
             // Act：仅本次生效（校验通过 → 应用 → 自动重新生成）
             vm.ApplyCanIdOnlyCommand.Execute();
+
+            // 生成已后台化（Task.Run + UI 回写）：等待回落空闲 + 代码写回后再断言（AGENTS 12.2 带超时轮询，禁固定 Delay）
+            await WaitUntilAsync(() => !vm.IsBusy && vm.GeneratedCode == "// V1", "校验通过后自动重新生成代码");
 
             // Assert：校验通过、配置生效、代码按新配置自动重新生成一次
             vm.IsCanIdValidationPassed.Should().BeTrue("默认映射 + 单帧合法修正 → 联动校验通过");

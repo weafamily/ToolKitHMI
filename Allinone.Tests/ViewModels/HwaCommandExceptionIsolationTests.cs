@@ -50,17 +50,14 @@ namespace Allinone.Tests.ViewModels
             return (Task)method.Invoke(vm, null)!;
         }
 
-        /// <summary>反射触发私有 ExecuteGenerate（生成命令已移除，生成由自动链路/防抖调用）。
-        /// 解包 TargetInvocationException 重抛内部异常，保留原始类型与堆栈供断言。</summary>
-        private static void InvokeExecuteGenerate(HwaCodeGenerationViewModel vm)
+        /// <summary>反射触发私有 ExecuteGenerateAsync（生成命令已移除，生成由自动链路/防抖调用）。
+        /// await 返回的 Task：非致命异常由方法内部捕获，致命异常经 when 放行从而在 await 处重新抛出，
+        /// 保留原始类型与堆栈供断言。</summary>
+        private static async Task InvokeExecuteGenerate(HwaCodeGenerationViewModel vm)
         {
-            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerate",
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerateAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
-            try { method.Invoke(vm, null); }
-            catch (TargetInvocationException tie) when (tie.InnerException != null)
-            {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(tie.InnerException).Throw();
-            }
+            await (Task)method.Invoke(vm, null)!;
         }
 
         private static void FillOneSelectedMember(HwaCodeGenerationViewModel vm)
@@ -77,7 +74,7 @@ namespace Allinone.Tests.ViewModels
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public void ExecuteGenerate_ServiceThrowsNonFatal_StatusTextShowsError_NoEscape()
+        public async Task ExecuteGenerate_ServiceThrowsNonFatal_StatusTextShowsError_NoEscape()
         {
             var vm = CreateVm();
             FillOneSelectedMember(vm);
@@ -91,15 +88,15 @@ namespace Allinone.Tests.ViewModels
                 .Throws(new InvalidOperationException("生成器内部状态错误"));
 
             // Act：生成回调内异常必须被隔离，不得逃逸（AGENTS 14.3）
-            var act = () => InvokeExecuteGenerate(vm);
+            var act = async () => await InvokeExecuteGenerate(vm);
 
-            act.Should().NotThrow("非致命异常应转换为状态提示而非逃逸到 UI 线程");
+            await act.Should().NotThrowAsync("非致命异常应转换为状态提示而非逃逸到 UI 线程");
             vm.StatusText.Should().Contain("代码生成失败").And.Contain("生成器内部状态错误");
             vm.GeneratedCode.Should().BeEmpty("生成失败后不得残留半成品代码");
         }
 
         [Fact]
-        public void ExecuteGenerate_ServiceThrowsFatal_ExceptionEscapesToGlobalHandler()
+        public async Task ExecuteGenerate_ServiceThrowsFatal_ExceptionEscapesToGlobalHandler()
         {
             var vm = CreateVm();
             FillOneSelectedMember(vm);
@@ -113,9 +110,9 @@ namespace Allinone.Tests.ViewModels
                 .Throws(new OutOfMemoryException());
 
             // Act：致命异常必须放行（让进程崩溃，避免不一致状态继续运行）
-            var act = () => InvokeExecuteGenerate(vm);
+            var act = async () => await InvokeExecuteGenerate(vm);
 
-            act.Should().Throw<OutOfMemoryException>(
+            await act.Should().ThrowAsync<OutOfMemoryException>(
                 "致命异常不得被命令层吞没，必须交由全局防线处理");
         }
 

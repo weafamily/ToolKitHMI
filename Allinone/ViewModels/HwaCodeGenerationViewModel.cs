@@ -126,6 +126,13 @@ namespace Allinone.ViewModels
         /// <summary>在途解析的取消令牌源（规则 11.3）：导航离开/销毁/新解析时取消</summary>
         private CancellationTokenSource? _parseCts;
 
+        /// <summary>忙期重新生成脏标记：RequestRegeneration 被 IsBusy 拦断时置位，
+        /// 解析/生成回落空闲（IsBusy=false）后补一次生成，避免忙期变更静默丢弃。</summary>
+        private bool _pendingRegenDirty;
+
+        /// <summary>生成线程防重入标志（0=空闲，1=生成中）：防止后台化生成与防抖/自动链路重入并发写入。</summary>
+        private int _generating;
+
         // ------------------------------------------------------------------ 构造
         public HwaCodeGenerationViewModel(ILogService log, IHwaCodeGenService codeGenService,
             IHwaCanIdConfigProvider canIdConfigProvider)
@@ -1111,7 +1118,17 @@ namespace Allinone.ViewModels
                 // 避免它在 finally 之后执行，把已结算的 false 状态覆盖回 true。
                 Interlocked.Increment(ref _busySetVersion);
                 // 仅当前代际管理 IsBusy——过期会话不清除新操作的状态
-                if (session.IsCurrent) IsBusy = false;
+                if (session.IsCurrent)
+                {
+                    IsBusy = false;
+                    // 忙期脏标记补生成：解析回落空闲（IsBusy=false）后，若忙期内有被 IsBusy 拦断的
+                    // 重生成请求则补一次，避免忙期变更静默丢弃（规则 11.3 同 UI 线程读写，无需原子）
+                    if (_pendingRegenDirty)
+                    {
+                        _pendingRegenDirty = false;
+                        RequestRegeneration(debounce: false);
+                    }
+                }
             }
         }
 
@@ -1146,18 +1163,26 @@ namespace Allinone.ViewModels
             _regenDebounce.Stop();
             // 幂等守卫：无解析结果、异步解析/生成进行中、页面已离开/销毁均不生成（规则 11.3）
             if (!HasEnums || IsBusy || !_activationScope.IsActive) return;
-            ExecuteGenerate();
+            _ = ExecuteGenerateAsync();
         }
 
         /// <summary>
         /// 重新生成统一请求入口（Mediator 收敛）：所有输入源变更——文件加载/勾选变化/总线切换/配置应用——
-        /// 统一走此入口 → 防抖合并 → 单一 <see cref="ExecuteGenerate"/>。
+        /// 统一走此入口 → 防抖合并/忙期脏标记 → 单一 <see cref="ExecuteGenerateAsync"/>。
         /// 幂等守卫集中前置：无解析结果、异步忙、页面失效均不调度。
         /// </summary>
         /// <param name="debounce">true=经 300ms 防抖合并高频连续变更（如连续勾选）；false=立即生成（解析后首次/CanFd 切换/仅本次生效等需即时反馈路径）</param>
         private void RequestRegeneration(bool debounce = true)
         {
-            if (!HasEnums || IsBusy || !_activationScope.IsActive) return;
+            if (!HasEnums || !_activationScope.IsActive) return;
+            // 仅忙态被拦断：置脏标记，空闲回落（IsBusy=false）后补一次生成，避免"一次操作不生效"
+            //（无枚举 / 页面失效仍直接返回，不置脏，杜绝僵尸补生成）
+            if (IsBusy)
+            {
+                _pendingRegenDirty = true;
+                return;
+            }
+
             if (debounce)
             {
                 // 停止-重启：高频连续变更仅最后一次触发
@@ -1167,35 +1192,56 @@ namespace Allinone.ViewModels
             else
             {
                 _regenDebounce.Stop();
-                ExecuteGenerate();
+                _ = ExecuteGenerateAsync();
             }
         }
 
-        private void ExecuteGenerate()
+        private async Task ExecuteGenerateAsync()
         {
-            // 幂等守卫：无解析结果或异步解析/生成进行中不生成
-            //（防抖 Tick 与自动链路的并发窗口、旧链路被新文件解析取代的场景）
-            if (!HasEnums || IsBusy) return;
+            // 幂等守卫：无解析结果不生成；_generating 原子防重入——后台化生成同一时刻仅一个在途，
+            // 避免防抖 Tick 与自动链路在高频触发窗口内并发写入 GeneratedCode。
+            if (!HasEnums || Interlocked.Exchange(ref _generating, 1) != 0) return;
+
             var selected = EnumMembers.Where(m => m.IsSelected).ToList();
             if (selected.Count == 0)
             {
+                Interlocked.Exchange(ref _generating, 0);
                 StatusText = "没有勾选任何枚举成员，请至少勾选一项";
                 return;
             }
 
-            // 一次性快照全部成员，避免在生成过程中响应 UI 变更
+            // 一次性快照全部成员与依赖，避免生成期间响应 UI 变更（后台线程原样读取快照）
             var allMembersSnapshot = EnumMembers.ToList();
+            var doutConfig = _doutConfigByName;
+            var bus = _bus;
+            var fileName = LoadedFileName;
+            var canIdConfig = _currentCanIdConfig;
+            var ct = _parseCts?.Token ?? default;
 
             try
             {
-                // 生成器返回 null 视为失败（防御：不允许 null 流出 try，行数统计/状态写入同受保护）
-                GeneratedCode = _codeGenService.Generate(
-                        allMembersSnapshot, _doutConfigByName, _bus, LoadedFileName, _currentCanIdConfig)
-                    ?? throw new InvalidOperationException("代码生成器返回空结果");
+                // 生成期统一忙态：禁用输入/保存（IsInputEnabled => !IsBusy），并提示进行中
+                IsBusy = true;
+                StatusText = "正在生成…";
 
-                int lineCount = GeneratedCode.Split('\n').Length;
+                // 委托生成器在后台线程执行（大枚举不阻塞 UI），取消令牌对齐解析同一 _parseCts
+                var code = await Task.Run(
+                    () => _codeGenService.Generate(allMembersSnapshot, doutConfig, bus, fileName, canIdConfig),
+                    ct);
+
+                // 规则 11.3：后台续体写 VM 状态前须防 zombie——本方法复用 _parseCts 取消实现：
+                // 页面导航离开/销毁时 Destroy 取消 token → Task.Run 抛 OperationCanceledException → 静默返回，不写状态
+                if (code == null) throw new InvalidOperationException("代码生成器返回空结果");
+
+                GeneratedCode = code;
+                int lineCount = code.Split('\n').Length;
                 StatusText = $"代码生成完毕 — 勾选 {selected.Count} 个成员生成 {lineCount} 行代码，点击「保存 .c 文件」导出";
                 LogInfo($"[CodeGenerator] 勾选 {selected.Count} 个成员生成代码 {lineCount} 行");
+            }
+            catch (OperationCanceledException)
+            {
+                // 已取消（新解析取代/导航离开/销毁）：不写状态，避免覆盖新操作（规则 11.3）
+                LogInfo("[CodeGenerator] 代码生成已取消");
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -1205,6 +1251,11 @@ namespace Allinone.ViewModels
                 GeneratedCode = string.Empty;
                 StatusText = $"代码生成失败：{ex.Message}";
                 LogError(ex, "[CodeGenerator] 代码生成异常");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _generating, 0);
+                IsBusy = false;
             }
         }
 
