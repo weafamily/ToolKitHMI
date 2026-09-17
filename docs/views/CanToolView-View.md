@@ -71,8 +71,9 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 
 ```
 CanToolView.xaml (UserControl, AutoWireViewModel=True :9)
-   ├─ 顶部工具栏 Border  ── 驱动/TOSUN 按钮组/通道/波特率/FD 波特率/Canfd/Brs   (:564-689)
-   ├─ 统计栏 Border      ── Bus 开关按钮 + 速率                        (:692-778)
+   ├─ 顶部工具区 Border（合并单一灰色区段，内部分隔线分两行）                 (:620-821)
+   │    ├─ 工具行 ── 驱动/TOSUN 按钮组/通道/波特率/FD 波特率/Canfd/Brs   (高36)
+   │    └─ Bus+统计行 ── Bus 开关按钮 + 速率/负载率                  (高36)
    └─ 主内容 Grid
         ├─ DataGrid（Messages，9 列，虚拟化）                                  (:800-861)
         └─ 右侧 ScrollViewer
