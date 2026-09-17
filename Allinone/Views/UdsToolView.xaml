@@ -564,6 +564,13 @@
                     Background="{StaticResource UdsPanelBg}"
                     BorderBrush="{StaticResource UdsBorder}"
                     BorderThickness="1" CornerRadius="6">
+                <!--  圆角裁剪：Border 默认只裁自身背景，不裁子元素；用圆角矩形几何把内容一并裁成圆角  -->
+                <Border.Clip>
+                    <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                    </MultiBinding>
+                </Border.Clip>
                 <DockPanel LastChildFill="True">
                     <Border DockPanel.Dock="Top" Style="{StaticResource UdsPanelHeaderStyle}"
                             CornerRadius="6,6,0,0">
@@ -1007,6 +1014,13 @@
                     Background="{StaticResource UdsPanelBg}"
                     BorderBrush="{StaticResource UdsBorder}"
                     BorderThickness="1" CornerRadius="6">
+                <!--  圆角裁剪：Border 默认只裁自身背景，不裁子元素；用圆角矩形几何把内容一并裁成圆角  -->
+                <Border.Clip>
+                    <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                    </MultiBinding>
+                </Border.Clip>
                 <DockPanel LastChildFill="True">
                     <Border DockPanel.Dock="Top" Style="{StaticResource UdsPanelHeaderStyle}"
                             CornerRadius="6,6,0,0">
