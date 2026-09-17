@@ -85,7 +85,7 @@
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:618/633/685 |
 | 操作按钮配色 | 标题栏两操作按钮主次搭配（Material Outlined 描边配对，共享 `OutlinedButtonBase` 基样式——模板统一、悬停/按下底色经派生样式 Style.Triggers 覆写）：保存 .c 文件 Green 系 Outlined——透明底 + Green 700 `#388E3C` 描边/文字 + 悬停 Green 50 `#E8F5E9` + 按下 Green 100 `#C8E6C9`（主操作，绿色标主）；清空 .h 头文件 紫色系 Outlined——透明底 + Deep Purple 400 `#7E57C2` 描边/文字 + 悬停 Deep Purple 50 `#EDE7F6` + 按下 Deep Purple 100 `#D1C4E9`（次操作，紫与绿互补醒目）；两者均 112×32、禁用降透明 50%。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-85（OutlinedButtonBase+派生）、XAML:328-336（按钮组） |
-| CanFd/输入/输出宏展开标签 | 右面板底部三个 CheckBox 文字标签统一为黑色（`#212121`，SemiBold 11，与「帧ID校验」按钮文本同款字体），勾选框本体仍 `#37474F`；三标签由原分色（紫/青/橙）统一为黑，降低视觉噪点 | XAML:663-678 |
+| CanFd/输入/输出宏展开标签 | 右面板底部三个 CheckBox 文字标签前景色与「帧映射手动修改」单元格一致（`CanIdAccent` 蓝 `#1976D2`，SemiBold 11，同「帧ID校验」按钮字号），勾选框本体仍 `#37474F`；三标签由原分色（紫/青/橙）统一为主色系，降低视觉噪点 | XAML:663-691 |
 | 搜索框样式 | 底部线条风格（透明背景、底部 1px `#DDE0E8` 边线、高 26、悬停/聚焦 `#0078D4` 蓝色底线）；因需携带水印层而内联模板、不共享样式。水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:451-500（TextBox 模板）、XAML:476-484（Placeholder） |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |

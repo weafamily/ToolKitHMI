@@ -664,7 +664,7 @@
                                     <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
                                     <ColumnDefinition />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="FD帧支持" Foreground="#212121" FontWeight="SemiBold"
+                                <TextBlock Grid.Column="0" Text="FD帧支持" Foreground="{StaticResource CanIdAccent}" FontWeight="SemiBold"
                                            FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
                                           IsChecked="{Binding IsCanFd, Mode=TwoWay}"
@@ -676,7 +676,7 @@
                                     <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
                                     <ColumnDefinition />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="输入宏展开" Foreground="#212121" FontWeight="SemiBold"
+                                <TextBlock Grid.Column="0" Text="输入宏展开" Foreground="{StaticResource CanIdAccent}" FontWeight="SemiBold"
                                            FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
                                           IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
@@ -688,7 +688,7 @@
                                     <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
                                     <ColumnDefinition />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="输出宏展开" Foreground="#212121" FontWeight="SemiBold"
+                                <TextBlock Grid.Column="0" Text="输出宏展开" Foreground="{StaticResource CanIdAccent}" FontWeight="SemiBold"
                                            FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
                                           IsChecked="{Binding OutputEnumMacroExpandEnabled, Mode=TwoWay}"
