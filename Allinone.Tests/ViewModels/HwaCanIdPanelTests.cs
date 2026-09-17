@@ -585,6 +585,46 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
+        public async Task SaveCommand_CanIdValidationFailed_DisablesSaveUntilPassed()
+        {
+            // Arrange：Generate mock 返回固定代码；经私有 ExecuteGenerate 触发一次生成以填充 GeneratedCode
+            _codeGenServiceMock.Setup(s => s.Generate(
+                    It.IsAny<IReadOnlyList<EnumMemberModel>>(),
+                    It.IsAny<IReadOnlyDictionary<string, DoutConfigModel>>(),
+                    It.IsAny<IBusStrategy>(),
+                    It.IsAny<string>(),
+                    It.IsAny<HwaCanIdConfig>()))
+                .Returns("// V1");
+            var vm = await ParseMembersAsync(BuildMultiFrameMembers());
+            InvokeGenerate(vm);
+
+            // ① 未点过校验：CanIdValidationFailed=false，保存可用（不因未校验而拦截）
+            vm.GeneratedCode.Should().Be("// V1", "已生成代码");
+            vm.CanIdValidationFailed.Should().BeFalse("未点过校验不视为失败");
+            vm.SaveCommand.CanExecute().Should().BeTrue("未校验也可保存，仅校验失败才禁用");
+
+            // ② 制造非法帧 → 校验失败 → CanIdValidationFailed=true，保存禁用
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
+            vm.ValidateFrameIdsCommand.Execute();
+            vm.IsCanIdValidationPassed.Should().BeFalse();
+            vm.CanIdValidationFailed.Should().BeTrue("已校验且存在非法帧");
+            vm.SaveCommand.CanExecute().Should().BeFalse("校验失败禁止保存");
+
+            // ③ 修复 → 校验通过 → 恢复可保存
+            vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "0x5FE";
+            vm.ValidateFrameIdsCommand.Execute();
+            vm.IsCanIdValidationPassed.Should().BeTrue();
+            vm.SaveCommand.CanExecute().Should().BeTrue("校验通过允许保存");
+        }
+
+        /// <summary>触发私有 ExecuteGenerate，使 GeneratedCode 非空（模拟"未点校验直接生成/保存"）。</summary>
+        private static void InvokeGenerate(HwaCodeGenerationViewModel vm)
+        {
+            typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerate",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
+        }
+
+        [Fact]
         public async Task ApplyCanIdOnly_PassValidation_AutoRegeneratesCode()
         {
             // Arrange：mock Generate 返回固定代码；修正一帧合法值后仅本次生效

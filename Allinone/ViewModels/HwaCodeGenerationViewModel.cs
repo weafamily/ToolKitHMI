@@ -139,9 +139,10 @@ namespace Allinone.ViewModels
             // 勾选变化 → 防抖自动重新生成（拖入文件即自动解析+生成，无手动生成按钮）
             _regenDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(RegenDebounceIntervalMs) };
             _regenDebounce.Tick += OnRegenDebounceTick;
-            SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy)
+            SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy && !CanIdValidationFailed)
                 .ObservesProperty(() => GeneratedCode)
-                .ObservesProperty(() => IsBusy);
+                .ObservesProperty(() => IsBusy)
+                .ObservesProperty(() => CanIdValidationFailed);
             BrowseFileCommand = new DelegateCommand(async () => await ExecuteBrowseFileAsync(), () => !IsBusy)
                 // P1-9：解析中禁用浏览换文件（与 DropFilesCommand 守卫一致）——
                 // 防止解析续体把旧文件结果灌入新文件 UI
@@ -279,6 +280,8 @@ namespace Allinone.ViewModels
                             CanIdValidationIssues.Add(new CanIdValidationEntry(line, IsCanIdValidationPassed));
                     }
                     RaisePropertyChanged(nameof(HasCanIdValidationResult));
+                    // 结果存在性翻转（清空/首次校验）联动门控保存的 CanExecute 状态
+                    RaisePropertyChanged(nameof(CanIdValidationFailed));
                 }
             }
         }
@@ -286,11 +289,20 @@ namespace Allinone.ViewModels
         /// <summary>是否已有校验结果（控制校验结果文本可见性）。</summary>
         public bool HasCanIdValidationResult => !string.IsNullOrEmpty(_canIdValidationText);
 
+        /// <summary>帧 ID 校验是否失败（已执行校验且存在问题）。仅"校验过且失败"时为 true，
+        /// 未校验或校验通过均为 false——用于门控「保存源文件」，未点过校验不拦截保存。</summary>
+        public bool CanIdValidationFailed => HasCanIdValidationResult && !IsCanIdValidationPassed;
+
         /// <summary>最近一次帧 ID 校验是否通过（通过 = 绿色文本，存在问题 = 红色文本）。</summary>
         public bool IsCanIdValidationPassed
         {
             get => _isCanIdValidationPassed;
-            private set => SetProperty(ref _isCanIdValidationPassed, value);
+            private set
+            {
+                // 通过状态翻转会联动 CanIdValidationFailed（门控保存的 CanExecute）
+                if (SetProperty(ref _isCanIdValidationPassed, value))
+                    RaisePropertyChanged(nameof(CanIdValidationFailed));
+            }
         }
 
         /// <summary>右侧面板帧映射预览行（ItemsSource 绑定）。</summary>
