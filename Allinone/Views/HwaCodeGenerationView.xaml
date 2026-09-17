@@ -371,6 +371,15 @@
                                   Cursor="Hand">
                             <TextBlock Text="CanFd" Foreground="#7E57C2" FontWeight="Medium"/>
                         </CheckBox>
+                        <!-- InputEnumMacroExpandEnabled：X-Macro 宏展开开关（默认勾选）；已解析时切换即整体重解析
+                             （影响成员集合，非仅重生成）。同 CanFd，忙态（IsInputEnabled=false）禁用 -->
+                        <CheckBox IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
+                                  Foreground="#37474F" FontSize="11"
+                                  VerticalAlignment="Center" Margin="12,0,0,0"
+                                  Cursor="Hand">
+                            <TextBlock Text="宏展开" Foreground="#56ACAC" FontWeight="Medium"/>
+                        </CheckBox>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

@@ -57,6 +57,14 @@
 | F-09 | 忙状态守卫 | `IsBusy` | 异步解析/生成中 4 个命令（Save/Browse/Drop/Clear）`CanExecute=false` + `IsInputEnabled=false` 禁用 CanFd CheckBox（VM:212-227） | 见 §2.2 命令表 |
 | F-15 | 文件输入自动链路 | 拖拽/浏览新增文件（`LoadFiles` 返回 true） | 自动后台解析 → 解析成功立即生成代码（`ExecuteAutoParseAndGenerateAsync` VM:1055）；无效/重复文件仅提示不触发 | 代际校验用 `ActivationScope.IsActive`（`ExecuteParseAsync` 内部 Enter 会取代外层句柄）；解析失败/取消时 `HasEnums=false` 不生成 |
 | F-16 | 勾选防抖自动重生成 | 类别开关 `ShowInput/ShowOutput/ShowAdc` → `ToggleCategorySelection` 批量置 `IsSelected`（DataGrid 行级勾选列已删除） | `Member_PropertyChanged` → `RequestRegeneration()`（VM:1117-1131）：守卫前置（`!HasEnums \|\| IsBusy \|\| !IsActive`）→ `DispatcherTimer` 300ms 停止-重启，连续勾选仅最后一次触发 → Tick 到期 `ExecuteGenerate` | `LoadFiles`/`ExecuteClearFiles`/`OnNavigatedFrom`/`Destroy` 停止在途防抖；CanFd 切换/仅本次生效/解析完成走 `RequestRegeneration(debounce:false)` 即时路径 |
+> **类别勾选对代码生成的影响**（F-16 细化）：生成入口 `ExecuteGenerate` 取 `EnumMembers.Where(m => m.IsSelected)`，`IsSelected` 由 Input/Output/ADC 三个类别开关批量驱动——
+> - **纳入/排除**：勾选=该类全部 `IsSelected=true` 参与生成；取消=该类成员不生成，但输出中仍以 `//` 注释保留位序占位（不破坏帧序）。
+> - **帧数与帧ID联动**：取消某类会减少对应 Monitor 帧数并经 `Generate` 重算帧 ID，CanId 面板预览与帧ID校验同步更新。
+> - **自动重生成**：切换后走 `RequestRegeneration()` 防抖路径，静置 300ms 自动重新生成；异步生成期间 checkbox 由 `IsInputEnabled` 禁用。
+> - **粒度为类别级**：行级勾选列已删除，仅能整类纳入/排除，不支持单独排除单个成员。
+> - **与 CanFd 维度正交**：本三开关决定"是否纳入"，CanFd 只改变帧长（64B/8B），二者互不影响。
+>
+| F-17 | INPUTS_ENUM 宏展开开关 | 搜索栏「宏展开」CheckBox（`InputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML:374-382） | **开启**：Service `ParseCore` 预读阶段构建 `HeaderMacroTable` 宏上下文，`HeaderParser` 解析 `INPUTS_ENUM` 前先 `Expand(source)` 展开内嵌宏 token（对象宏/函数宏，如 `SLAVE1/2_DIGITAL_INPUT_TABLE` + `DI1/DI2_DEFINE`）；**关闭**：宏上下文传 null，回退不展开的原样解析 | 开关影响**成员集合本身**（展开/不展开产生不同成员），故已解析时切换走 `ExecuteAutoParseAndGenerateAsync` 完整重解析而非 `RequestRegeneration` 防抖路径；忙态 `IsInputEnabled=false` 禁用；实现见 VM:704-729、HwaCodeGenService.cs:72-97,110 |
 | F-10 | CanId 配置三优先级加载 | 外部 `Files/hwa_canid_config.json` / 内嵌资源 | `OnNavigatedTo` 异步加载 → `_currentCanIdConfig` → 面板同步（VM:1010-1041） | 外部文件非法/缺失逐级回退；加载失败保留硬编码默认 |
 | F-11 | 帧映射手动修正列表 | 帧单元格（`0x000`–`0x7FF`，含接收回调帧） | 全量帧无截断（帧数口径与生成器一致）；每帧独立可编辑单元格 + WrapPanel 整块换行，单元格不拆断、各列对齐；最后一行无底部分隔线 | 默认帧 ID 按配置基址自动计算（基址输入已移除，仅经配置链变更）；单元格非法文本 → 红色底线/红字即时反馈（`CanIdFrameIdValidationBehavior`）+ Apply 按钮禁用 |
 | F-12 | 帧ID校验 + 配置应用 | 帧映射手动修正区域全部单元格 | 帧ID校验：格式/范围错误（期望 0x000 – 0x7FF）+ 跨函数重复 ID 报告（结果区 ListBox 逐条显示，外层 Border 描边，条目悬停浅灰/选中浅蓝，绿色=通过/红色=问题；**参与重复分配的帧单元格橙色高亮**；结果在编辑/预览刷新后**保留**直至下次校验，仅清空头文件时清除）；仅本次生效：**联动帧ID校验**——任一问题阻止应用，通过后内存生效（含帧级修正）并按新配置**自动重新生成一次代码** | 校验经 `BuildFrameIdValidationReport`（VM:357-400）：非法单元格报格式错误，合法值按 CanId 分组检测重复占用（含 Rx 接收回调跨函数）并置 `CanIdFrameCell.HasValidationIssue` 高亮（XAML DataTrigger 橙色）；Apply 前经 `HwaCanIdConfig.Validate()` + `TryValidateFrameCells`（VM:554）逐单元格校验，任一非法 → Apply 按钮禁用；Apply 后 `ExecuteGenerate`（VM:1079）重新生成 |
@@ -424,6 +432,7 @@ _currentCanIdConfig（配置链加载/Apply 后更新）──► RefreshCanIdPr
 | `DropHintText` / `StatusText` / `GeneratedCode` / `LoadedFilePath` / `LoadedFileName` / `TargetEnumName` | `string` 读写 | 双向可写（测试可直接赋值） |
 | `HasFile` / `HasEnums` / `IsBusy` | `bool` 读写 | `IsBusy` 公开可写 → 单测可直接驱动守卫（HwaCommandGuardTests 即此用法） |
 | `ShowInput` / `ShowOutput` / `ShowAdc` / `IsCanFd` | `bool` 读写 | 带副作用（见 §2.2） |
+| `InputEnumMacroExpandEnabled` | `bool` 读写（默认 true） | X-Macro 宏展开开关：置 false 已解析时触发完整重解析（VM:704-729）；忙态禁用 |
 | `SearchText` | `string` 读写 | 触发过滤重建 |
 | `SelectedCount` | `int { get; private set; }` | 只读 |
 | `InputSelectedCount` / `OutputSelectedCount` / `AdcSelectedCount` / `InputTotalCount` / `OutputTotalCount` / `AdcTotalCount` | `int` 只读 | 缓存字段投影 |
@@ -651,6 +660,8 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-068 | 承接 062 | 读 `SaveCommand.CanExecute()` | `IsBusy=false` 且 `CanExecute()=true`（生成后保存按钮禁用必须解除） |
 | TC-HWA-069 | 承接 062 | `IsCanFd = true` | `GeneratedCode=="// V2"`（总线口径变化自动重生成）；`SaveCommand.CanExecute()=true` |
 | TC-HWA-070 | 订阅 `SaveCommand.CanExecuteChanged` 计数 | 拖入合法 .h 完成自动链路 | 事件触发次数 >0（WPF Button 依赖该事件刷新禁用状态；防命令通知链回归） |
+| TC-HWA-071 | 新建 VM（3 个 mock） | 读 `InputEnumMacroExpandEnabled` 初始值 | 默认 `true`（宏展开默认开启） |
+| TC-HWA-072 | 拖入合法 .h 完成自动链路 | 设 `InputEnumMacroExpandEnabled = false` | 宏开关影响成员集合 → 触发**完整重解析**：`ParseAsync` 再次被调用且第 4 参 `It.IsAny<bool>()` 实参为 `false`；`GeneratedCode` 按关闭口径重生成（Verify Times.Exactly(2)） |
 
 ### 6.2 边界与异常场景
 

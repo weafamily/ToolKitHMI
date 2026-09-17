@@ -132,7 +132,7 @@ namespace Allinone.Tests.ViewModels
                 .Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>()))
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
                 .ThrowsAsync(new InvalidOperationException("解析器正则失败"));
 
             Task? parseTask = null;
@@ -154,7 +154,7 @@ namespace Allinone.Tests.ViewModels
                 .Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>()))
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
                 .ThrowsAsync(new OutOfMemoryException());
 
             Task? parseTask = null;

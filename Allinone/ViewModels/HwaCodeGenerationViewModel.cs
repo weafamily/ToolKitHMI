@@ -90,6 +90,7 @@ namespace Allinone.ViewModels
         private bool _showAdc = true;
         private string _searchText = string.Empty;
         private bool _isCanFd = false;   // false=CAN（每8字节切数组+独立CAN帧）  true=CANFD（每64字节切数组+独立CANFD帧）
+        private bool _inputEnumMacroExpandEnabled = true;   // 默认开启 X-Macro 宏展开（保持既有解析行为）
 
         /// <summary>总线策略实例：与 _isCanFd 同步切换，传递给 IHwaCodeGenService</summary>
         private IBusStrategy _bus = new CanStrategy();
@@ -700,6 +701,33 @@ namespace Allinone.ViewModels
             }
         }
 
+        /// <summary>
+        /// 枚举宏展开开关：true（默认）=解析前用 HeaderMacroTable 展开 INPUTS_ENUM 等枚举体引用的
+        /// config 宏（X-Macro）；false=关闭宏展开，回退不展开的原样解析。
+        /// 即时生效：已有文件且非忙态时切换，立即按新模式重新解析+生成。
+        /// </summary>
+        public bool InputEnumMacroExpandEnabled
+        {
+            get => _inputEnumMacroExpandEnabled;
+            set
+            {
+                if (SetProperty(ref _inputEnumMacroExpandEnabled, value))
+                {
+                    // 切换影响成员集合本身（展开/不展开），非仅重新生成——需完整重新解析。
+                    // 仅已有文件且非忙态时触发（忙态下 IsInputEnabled 禁用，正常无法交互）。
+                    if (HasFile && !IsBusy)
+                    {
+                        try { _ = ExecuteAutoParseAndGenerateAsync(); }
+                        catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                        {
+                            StatusText = $"宏展开开关重解析失败：{ex.Message}";
+                            LogError(ex, "[HeaderParser] 宏展开开关重解析异常");
+                        }
+                    }
+                }
+            }
+        }
+
         /// <summary>各类别已勾选成员数（用于标题栏徽章显示，值由 RefreshCategoryCounts 缓存）</summary>
         public int InputSelectedCount  => _inputSelectedCount;
         public int OutputSelectedCount => _outputSelectedCount;
@@ -996,7 +1024,7 @@ namespace Allinone.ViewModels
                     m.PropertyChanged -= Member_PropertyChanged;
 
                 // ── 委托 IHwaCodeGenService 解析（文件 I/O + 正则解析在后台线程执行） ──
-                var result = await _codeGenService.ParseAsync(_loadedFiles, _loadedCFiles, ct);
+                var result = await _codeGenService.ParseAsync(_loadedFiles, _loadedCFiles, ct, _inputEnumMacroExpandEnabled);
 
                 // 规则 11.3：代际校验——await 期间导航离开/销毁或被新解析取代则静默退出
                 if (!session.IsCurrent) return;

@@ -72,10 +72,11 @@ namespace Allinone.Services.HwaIoGen
         public async Task<HwaParseResult> ParseAsync(
             IReadOnlyList<string> headerFiles,
             IReadOnlyList<string> cFiles,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool macroExpandEnabled = true)
         {
             // 文件 I/O + 正则解析在后台线程执行，避免阻塞 UI（调用方通常在 UI 线程）
-            return await Task.Run(() => ParseCore(headerFiles, cFiles, cancellationToken), cancellationToken);
+            return await Task.Run(() => ParseCore(headerFiles, cFiles, cancellationToken, macroExpandEnabled), cancellationToken);
         }
 
         /// <summary>
@@ -85,12 +86,15 @@ namespace Allinone.Services.HwaIoGen
         private HwaParseResult ParseCore(
             IReadOnlyList<string> headerFiles,
             IReadOnlyList<string> cFiles,
-            CancellationToken ct)
+            CancellationToken ct,
+            bool macroExpandEnabled)
         {
             // ── 1. 预读 .h 文件内容（供 DoutConfigParser 解析 OUTPUTS_TABLE 宏格式 + 枚举解析复用） ──
             var hFileContents = new Dictionary<string, string>(StringComparer.Ordinal);
             var headerSources = new List<string>();
-            var macroContext = new HeaderMacroTable();  // X-Macro 宏上下文：从所有 .h 文件累积宏定义
+            // X-Macro 宏上下文：仅当开关开启时从所有 .h 文件累积宏定义；
+            // 关闭时传 null → HeaderParser 不做 Expand 预处理，回退不展开的原样解析
+            HeaderMacroTable? macroContext = macroExpandEnabled ? new HeaderMacroTable() : null;
             foreach (var hPath in headerFiles)
             {
                 ct.ThrowIfCancellationRequested();
@@ -103,7 +107,7 @@ namespace Allinone.Services.HwaIoGen
                     // 捕获宏定义（对象宏 + 函数宏，如 SLAVE1/2_DIGITAL_INPUT_TABLE + DI1/DI2_DEFINE）。
                     // 配置宏文件（hwa_YTM32Config1.h/2.h）文件名不含 INPUT/OUTPUT，本阶段不会被当作
                     // 枚举目标解析，仅作为宏上下文来源——HeaderParser 展开 INPUTS_ENUM 时复用。
-                    macroContext.Capture(text);
+                    macroContext?.Capture(text);
                 }
                 catch (Exception ex)
                 {

@@ -75,9 +75,9 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken>(
-                    (h, c, _) => { capturedHeaderFiles = h; capturedCFiles = c; })
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken, bool>(
+                    (h, c, _, _) => { capturedHeaderFiles = h; capturedCFiles = c; })
                 .ReturnsAsync(new HwaParseResult
                 {
                     Members = expectedMembers,
@@ -110,7 +110,7 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>()))
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
                 .ReturnsAsync(new HwaParseResult
                 {
                     Members = new List<EnumMemberModel>(),
@@ -142,9 +142,9 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken>(
-                    (h, _, _) => capturedHeaders = h)
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken, bool>(
+                    (h, _, _, _) => capturedHeaders = h)
                 .ReturnsAsync(new HwaParseResult());
 
             var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
