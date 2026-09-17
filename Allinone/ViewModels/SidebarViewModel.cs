@@ -185,7 +185,7 @@ namespace Allinone.ViewModels
             // ========== 系统配置分组 ==========
             MenuItems.Add(new MenuItemModel
             {
-                Title = "工具箱",
+                Title = "开发工具箱",
                 IsGroup = true,
                 IsExpanded = true,
                 Children =
@@ -202,7 +202,7 @@ namespace Allinone.ViewModels
                     // HWA测试代码生成器 — 非持久化
                     new MenuItemModel
                     {
-                        Title = "解析头文件生成测试代码",
+                        Title = "解析枚举成员生成测试代码",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/enum.png",
                         TargetView = "HwaCodeGenerationView",
