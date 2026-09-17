@@ -616,7 +616,7 @@
              Column 1：GridSplitter（常驻，用于调节左右列宽度）
              ============================================================= -->
         <GridSplitter Grid.Column="1"
-                      Width="4"
+                      Width="3"
                       HorizontalAlignment="Stretch"
                       VerticalAlignment="Stretch"
                       Background="{StaticResource CanIdBorder}"
