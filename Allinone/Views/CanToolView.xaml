@@ -19,12 +19,12 @@
         <SolidColorBrush x:Key="StatValueForegroundBrush" Color="#7B1FA2" />
         <!--  与 PanelLabelForegroundBrush 同值但语义独立：+ / − 按钮字形色，标签改色时不应牵连按钮  -->
         <SolidColorBrush x:Key="PanelGlyphForegroundBrush" Color="#555555" />
-        <!--  顶部工具区/统计区段背景 — 磨砂玻璃质感：顶部亮白高光渐变到浅灰蓝，
-              模拟车窗玻璃（WPF 无 AllowsTransparency，无法真正穿透模糊，用渐变拟高光玻璃）  -->
+        <!--  顶部工具区/统计区段背景 — 磨砂玻璃质感（更透）：半透明白 + 顶部亮白高光，
+              透明 Alpha 让底层页面色透出，观感更清澈（WPF 无 AllowsTransparency，仅以半透明拟玻璃）  -->
         <LinearGradientBrush x:Key="CanToolSectionBg" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#FCFDFF" Offset="0" />
-            <GradientStop Color="#EEF2F7" Offset="0.5" />
-            <GradientStop Color="#E3EAF3" Offset="1" />
+            <GradientStop Color="#ECFFFFFF" Offset="0" />
+            <GradientStop Color="#D2FFFFFF" Offset="0.5" />
+            <GradientStop Color="#B8F2F8FC" Offset="1" />
         </LinearGradientBrush>
 
         <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
