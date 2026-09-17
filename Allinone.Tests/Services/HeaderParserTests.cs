@@ -265,5 +265,46 @@ typedef enum {
             result[1].MemberName.Should().Be("SO_RF_POS_LAMP_EN_OUT");
             result[1].GlobalIndex.Should().Be(1);
         }
+
+        [Fact]
+        public void ParseEnums_Output_DisableOutputExpand_KeepsPlaceholderOnly()
+        {
+            // 输出宏展开关闭（expandOutputPlaceholder=false）：OUTPUTS_TABLE 占位不展开，
+            // 仅保留 NUM_OF_OUTPUTS（占位 token 自身被解析跳过），即无真实成员。
+            var source = @"#define OUTPUTS_DEFINE(u8_outputIndex, u8_outputType, u8_grpName, u8_portName, u8_pinIndex, u8_activeLevel) u8_outputIndex
+#define OUTPUTS_TABLE \
+    OUTPUTS_DEFINE(SO_LF_POS_LAMP_EN_OUT, NSD83xx_OUT, 0, NSD83xx_SEL_1, NSD83xx_CHANNEL1, H),\
+    OUTPUTS_DEFINE(SO_RF_POS_LAMP_EN_OUT, NSD83xx_OUT, 0, NSD83xx_SEL_1, NSD83xx_CHANNEL2, H)
+typedef enum {
+    OUTPUTS_TABLE,
+    NUM_OF_OUTPUTS
+} OUTPUTS_ENUM;";
+
+            var parser = new HeaderParser();
+            var result = parser.ParseEnums(source, "OUTPUTS_ENUM", MemberCategory.Output, startIndex: 0, expandOutputPlaceholder: false);
+
+            result.Should().BeEmpty("关闭输出宏展开后 OUTPUTS_TABLE 占位不得还原为真实成员");
+        }
+
+        [Fact]
+        public void ParseEnums_Input_DoesNotExpansionMacrosWhenContextNull()
+        {
+            // 输入宏展开关闭（macroContext=null）：对象宏 token 不展开，且 INPUT 伪 token 不执行
+            // 降级剔除（原样解析保留其原文）。验证输入/输出两条路径互不干扰。
+            var source = @"#define IN_DEFINE(v) v
+#if 1
+typedef enum {
+    IN_SIG_A,
+    IN_SIG_B,
+    NUM_OF_IN
+} INPUTS_ENUM;
+#endif";
+            var parser = new HeaderParser();
+            var result = parser.ParseEnums(source, "INPUTS_ENUM", MemberCategory.Input, startIndex: 0, macroContext: null);
+
+            result.Should().HaveCount(2, "关闭输入宏展开时按原样解析普通枚举成员");
+            result[0].MemberName.Should().Be("IN_SIG_A");
+            result[1].MemberName.Should().Be("IN_SIG_B");
+        }
     }
 }

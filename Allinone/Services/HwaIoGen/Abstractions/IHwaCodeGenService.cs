@@ -20,14 +20,18 @@ namespace Allinone.Services.HwaIoGen
         /// <param name="headerFiles">.h 头文件路径列表</param>
         /// <param name="cFiles">.c 源文件路径列表（用于补充解析硬编码输出配置）</param>
         /// <param name="cancellationToken">取消令牌（导航离开/新解析取代时取消）</param>
-        /// <param name="macroExpandEnabled">是否启用 X-Macro 宏展开：true（默认）=解析前用 <c>HeaderMacroTable</c>
-        /// 展开 <c>INPUTS_ENUM</c> 等枚举体引用的 config 宏；false=关闭宏展开，回退不展开的原样解析</param>
+        /// <param name="inputMacroExpandEnabled">是否启用输入（INPUT/ADC）X-Macro 宏展开：true（默认）=解析前用
+        /// <c>HeaderMacroTable</c> 展开 <c>INPUTS_ENUM</c>/<c>AN_MCU_ENUM</c>/<c>AN_MUX_ENUM</c> 枚举体引用的
+        /// config 宏；false=关闭输入宏展开，回退不展开的原样解析</param>
+        /// <param name="outputMacroExpandEnabled">是否启用输出（OUTPUT）OUTPUTS_TABLE 占位展开：true（默认）=
+        /// 将枚举中的 <c>OUTPUTS_TABLE</c> 占位还原为真实 <c>SO_XX</c> 成员；false=保留占位不展开。</param>
         /// <returns>解析结果（成员列表、输出配置索引、错误清单）</returns>
         Task<HwaParseResult> ParseAsync(
             IReadOnlyList<string> headerFiles,
             IReadOnlyList<string> cFiles,
             CancellationToken cancellationToken = default,
-            bool macroExpandEnabled = true);
+            bool inputMacroExpandEnabled = true,
+            bool outputMacroExpandEnabled = true);
 
         /// <summary>
         /// 根据成员快照与总线策略生成完整 C 代码。

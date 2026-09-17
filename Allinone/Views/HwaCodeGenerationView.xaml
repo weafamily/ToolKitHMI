@@ -672,10 +672,17 @@
                                           IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
                                           Style="{StaticResource ToolbarCheckBoxStyle}" />
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                 <TextBlock Text="输入宏展开" Foreground="#56ACAC" FontWeight="Medium"
                                            FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <CheckBox IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
+                                          IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
+                                          Style="{StaticResource ToolbarCheckBoxStyle}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="输出宏展开" Foreground="#FFB74D" FontWeight="Medium"
+                                           FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <CheckBox IsChecked="{Binding OutputEnumMacroExpandEnabled, Mode=TwoWay}"
                                           IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
                                           Style="{StaticResource ToolbarCheckBoxStyle}" />
                             </StackPanel>

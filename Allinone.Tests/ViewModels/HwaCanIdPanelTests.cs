@@ -94,7 +94,7 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
                 .ReturnsAsync(new HwaParseResult
                 {
                     Members = members,

@@ -73,10 +73,11 @@ namespace Allinone.Services.HwaIoGen
             IReadOnlyList<string> headerFiles,
             IReadOnlyList<string> cFiles,
             CancellationToken cancellationToken = default,
-            bool macroExpandEnabled = true)
+            bool inputMacroExpandEnabled = true,
+            bool outputMacroExpandEnabled = true)
         {
             // 文件 I/O + 正则解析在后台线程执行，避免阻塞 UI（调用方通常在 UI 线程）
-            return await Task.Run(() => ParseCore(headerFiles, cFiles, cancellationToken, macroExpandEnabled), cancellationToken);
+            return await Task.Run(() => ParseCore(headerFiles, cFiles, cancellationToken, inputMacroExpandEnabled, outputMacroExpandEnabled), cancellationToken);
         }
 
         /// <summary>
@@ -87,14 +88,16 @@ namespace Allinone.Services.HwaIoGen
             IReadOnlyList<string> headerFiles,
             IReadOnlyList<string> cFiles,
             CancellationToken ct,
-            bool macroExpandEnabled)
+            bool inputMacroExpandEnabled,
+            bool outputMacroExpandEnabled)
         {
             // ── 1. 预读 .h 文件内容（供 DoutConfigParser 解析 OUTPUTS_TABLE 宏格式 + 枚举解析复用） ──
             var hFileContents = new Dictionary<string, string>(StringComparer.Ordinal);
             var headerSources = new List<string>();
-            // X-Macro 宏上下文：仅当开关开启时从所有 .h 文件累积宏定义；
-            // 关闭时传 null → HeaderParser 不做 Expand 预处理，回退不展开的原样解析
-            HeaderMacroTable? macroContext = macroExpandEnabled ? new HeaderMacroTable() : null;
+            // X-Macro 宏上下文：仅当输入宏展开开关开启时从所有 .h 文件累积宏定义；
+            // 关闭时传 null → HeaderParser 不做 INPUT/ADC 的 Expand 预处理，回退不展开的原样解析。
+            // （输出宏展开独立于该上下文，由 outputMacroExpandEnabled 在 ParseEnums 层控制 OUTPUTS_TABLE 占位）
+            HeaderMacroTable? macroContext = inputMacroExpandEnabled ? new HeaderMacroTable() : null;
             foreach (var hPath in headerFiles)
             {
                 ct.ThrowIfCancellationRequested();
@@ -183,7 +186,7 @@ namespace Allinone.Services.HwaIoGen
                     foreach (var (target, category) in _headerParser.InferTargetsAndCategories(fileName))
                     {
                         int startIndex = counters[category];
-                        var members = _headerParser.ParseEnums(source, target, category, startIndex, macroContext);
+                        var members = _headerParser.ParseEnums(source, target, category, startIndex, macroContext, outputMacroExpandEnabled);
 
                         // Output 成员：根据 c_s_DOUT_CONFIG 的 outputType 判定是否 PWM
                         if (category == MemberCategory.Output)

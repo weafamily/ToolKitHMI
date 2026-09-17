@@ -64,7 +64,8 @@
 > - **粒度为类别级**：行级勾选列已删除，仅能整类纳入/排除，不支持单独排除单个成员。
 > - **与 CanFd 维度正交**：本三开关决定"是否纳入"，CanFd 只改变帧长（64B/8B），二者互不影响。
 >
-| F-17 | INPUTS_ENUM 宏展开开关 | 搜索栏「宏展开」CheckBox（`InputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML:374-382） | **开启**：Service `ParseCore` 预读阶段构建 `HeaderMacroTable` 宏上下文，`HeaderParser` 解析 `INPUTS_ENUM` 前先 `Expand(source)` 展开内嵌宏 token（对象宏/函数宏，如 `SLAVE1/2_DIGITAL_INPUT_TABLE` + `DI1/DI2_DEFINE`）；**关闭**：宏上下文传 null，回退不展开的原样解析 | 开关影响**成员集合本身**（展开/不展开产生不同成员），故已解析时切换走 `ExecuteAutoParseAndGenerateAsync` 完整重解析而非 `RequestRegeneration` 防抖路径；忙态 `IsInputEnabled=false` 禁用；实现见 VM:704-729、HwaCodeGenService.cs:72-97,110 |
+| F-17 | INPUTS_ENUM 宏展开开关 | 搜索栏「输入宏展开」CheckBox（`InputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML:664-688） | **开启**：Service `ParseCore` 预读阶段构建 `HeaderMacroTable` 宏上下文，`HeaderParser` 解析 `INPUTS_ENUM`/`AN_MCU_ENUM`/`AN_MUX_ENUM` 前先 `Expand(source)` 展开内嵌宏 token（对象宏/函数宏，如 `SLAVE1/2_DIGITAL_INPUT_TABLE` + `DI1/DI2_DEFINE`）；**关闭**：宏上下文传 null，回退不展开的原样解析 | 开关影响**成员集合本身**（展开/不展开产生不同成员），故已解析时切换走 `ExecuteAutoParseAndGenerateAsync` 完整重解析而非 `RequestRegeneration` 防抖路径；忙态 `IsInputEnabled=false` 禁用；实现见 VM:707-729、HwaCodeGenService.cs:72-100 |
+| F-18 | OUTPUTS_ENUM 宏展开开关 | 搜索栏「输出宏展开」CheckBox（`OutputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML 中 CanFd/输入宏展开同行列组，垂直排列） | **开启**：`HeaderParser` 解析 `OUTPUTS_ENUM` 时将 `OUTPUTS_TABLE` 占位还原为真实 `SO_XX` 成员；**关闭**：占位 token 不展开且被降级剔除（非真实成员），不产生输出成员 | 输入/输出两条展开路径**相互独立**，分别由两个开关控制；已解析时切换走完整重解析；忙态禁用；实现见 VM:732-756、HeaderParser.cs:112-135 |
 | F-10 | CanId 配置三优先级加载 | 外部 `Files/hwa_canid_config.json` / 内嵌资源 | `OnNavigatedTo` 异步加载 → `_currentCanIdConfig` → 面板同步（VM:1010-1041） | 外部文件非法/缺失逐级回退；加载失败保留硬编码默认 |
 | F-11 | 帧映射手动修正列表 | 帧单元格（`0x000`–`0x7FF`，含接收回调帧） | 全量帧无截断（帧数口径与生成器一致）；每帧独立可编辑单元格 + WrapPanel 整块换行，单元格不拆断、各列对齐；最后一行无底部分隔线 | 默认帧 ID 按配置基址自动计算（基址输入已移除，仅经配置链变更）；单元格非法文本 → 红色底线/红字即时反馈（`CanIdFrameIdValidationBehavior`）+ Apply 按钮禁用 |
 | F-12 | 帧ID校验 + 配置应用 | 帧映射手动修正区域全部单元格 | 帧ID校验：格式/范围错误（期望 0x000 – 0x7FF）+ 跨函数重复 ID 报告（结果区 ListBox 逐条显示，外层 Border 描边，条目悬停浅灰/选中浅蓝，绿色=通过/红色=问题；**参与重复分配的帧单元格橙色高亮**；结果在编辑/预览刷新后**保留**直至下次校验，仅清空头文件时清除）；仅本次生效：**联动帧ID校验**——任一问题阻止应用，通过后内存生效（含帧级修正）并按新配置**自动重新生成一次代码** | 校验经 `BuildFrameIdValidationReport`（VM:357-400）：非法单元格报格式错误，合法值按 CanId 分组检测重复占用（含 Rx 接收回调跨函数）并置 `CanIdFrameCell.HasValidationIssue` 高亮（XAML DataTrigger 橙色）；Apply 前经 `HwaCanIdConfig.Validate()` + `TryValidateFrameCells`（VM:554）逐单元格校验，任一非法 → Apply 按钮禁用；Apply 后 `ExecuteGenerate`（VM:1079）重新生成 |
@@ -432,7 +433,8 @@ _currentCanIdConfig（配置链加载/Apply 后更新）──► RefreshCanIdPr
 | `DropHintText` / `StatusText` / `GeneratedCode` / `LoadedFilePath` / `LoadedFileName` / `TargetEnumName` | `string` 读写 | 双向可写（测试可直接赋值） |
 | `HasFile` / `HasEnums` / `IsBusy` | `bool` 读写 | `IsBusy` 公开可写 → 单测可直接驱动守卫（HwaCommandGuardTests 即此用法） |
 | `ShowInput` / `ShowOutput` / `ShowAdc` / `IsCanFd` | `bool` 读写 | 带副作用（见 §2.2） |
-| `InputEnumMacroExpandEnabled` | `bool` 读写（默认 true） | X-Macro 宏展开开关：置 false 已解析时触发完整重解析（VM:704-729）；忙态禁用 |
+| `InputEnumMacroExpandEnabled` | `bool` 读写（默认 true） | 输入（INPUT/ADC）X-Macro 宏展开开关：置 false 已解析时触发完整重解析（VM:707-729）；忙态禁用 |
+| `OutputEnumMacroExpandEnabled` | `bool` 读写（默认 true） | 输出（OUTPUT）OUTPUTS_TABLE 占位展开开关：置 false 已解析时触发完整重解析（VM:732-756）；忙态禁用 |
 | `SearchText` | `string` 读写 | 触发过滤重建 |
 | `SelectedCount` | `int { get; private set; }` | 只读 |
 | `InputSelectedCount` / `OutputSelectedCount` / `AdcSelectedCount` / `InputTotalCount` / `OutputTotalCount` / `AdcTotalCount` | `int` 只读 | 缓存字段投影 |
@@ -662,6 +664,10 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-070 | 订阅 `SaveCommand.CanExecuteChanged` 计数 | 拖入合法 .h 完成自动链路 | 事件触发次数 >0（WPF Button 依赖该事件刷新禁用状态；防命令通知链回归） |
 | TC-HWA-071 | 新建 VM（3 个 mock） | 读 `InputEnumMacroExpandEnabled` 初始值 | 默认 `true`（宏展开默认开启） |
 | TC-HWA-072 | 拖入合法 .h 完成自动链路 | 设 `InputEnumMacroExpandEnabled = false` | 宏开关影响成员集合 → 触发**完整重解析**：`ParseAsync` 再次被调用且第 4 参 `It.IsAny<bool>()` 实参为 `false`；`GeneratedCode` 按关闭口径重生成（Verify Times.Exactly(2)） |
+| TC-HWA-073 | 新建 VM（3 个 mock） | 读 `OutputEnumMacroExpandEnabled` 初始值 | 默认 `true`（输出宏展开默认开启） |
+| TC-HWA-074 | 拖入合法 .h 完成自动链路 | 设 `OutputEnumMacroExpandEnabled = false` | 触发**完整重解析**且第 5 参实参为 `false`、第 4 参（输入宏展开）保持 `true`（两开关独立）；Verify Times.Exactly(2) |
+| TC-HWA-075 | `ParseEnums`（Output 类别） | 传 `expandOutputPlaceholder=false` | `OUTPUTS_TABLE` 占位不还原为真实成员，结果为空（占位 token 被降级剔除） |
+| TC-HWA-076 | `ParseEnums`（Input 类别） | 传 `macroContext=null` | 普通枚举成员按原样解析不展开（输入/输出路径互不干扰） |
 
 ### 6.2 边界与异常场景
 

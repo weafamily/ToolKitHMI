@@ -64,7 +64,7 @@ namespace Allinone.Tests.ViewModels
                 .Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
                 .ReturnsAsync(new HwaParseResult
                 {
                     Members = new List<EnumMemberModel>
@@ -131,7 +131,7 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Verify(s => s.ParseAsync(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Once);
+                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Once);
         }
 
         [Fact]
@@ -149,7 +149,7 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Verify(s => s.ParseAsync(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Never, "无效文件输入不得触发自动解析");
+                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Never, "无效文件输入不得触发自动解析");
         }
 
         [Fact]
@@ -172,7 +172,7 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Verify(s => s.ParseAsync(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Once, "重复文件不得重复触发自动解析");
+                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Once, "重复文件不得重复触发自动解析");
         }
 
         [Fact]
@@ -280,7 +280,7 @@ namespace Allinone.Tests.ViewModels
                 .Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
                 .ThrowsAsync(new InvalidOperationException("解析器内部错误"));
             SetupGenerateCounting();
             var vm = await CreateVmOnUiAsync();
@@ -313,9 +313,9 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Setup(s => s.ParseAsync(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
-                    It.IsAny<CancellationToken>(), It.IsAny<bool>()))
-                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken, bool>(
-                    (_, _, _, expandEnabled) => lastMacroExpand = expandEnabled)
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
+                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken, bool, bool>(
+                    (_, _, _, inputExpand, _) => lastMacroExpand = inputExpand)
                 .ReturnsAsync(new HwaParseResult
                 {
                     Members = new List<EnumMemberModel>
@@ -343,7 +343,60 @@ namespace Allinone.Tests.ViewModels
             _codeGenServiceMock.Verify(s => s.ParseAsync(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Exactly(2));
+                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Exactly(2));
+        }
+
+        [Fact]
+        public void OutputEnumMacroExpandEnabled_NewVm_DefaultsToTrue()
+        {
+            // Arrange / Act：新建 VM（未触发任何解析）
+            var vm = CreateVm();
+
+            // Assert：输出宏展开开关默认开启
+            vm.OutputEnumMacroExpandEnabled.Should().BeTrue("输出宏展开默认应开启");
+        }
+
+        [Fact]
+        public async Task OutputEnumMacroExpandEnabled_DisableAfterParse_TriggersFullReparse()
+        {
+            // Arrange：自动链路完成首次解析（输出宏展开开启，默认 true）
+            bool lastInputExpand = true;
+            bool lastOutputExpand = true;
+            _codeGenServiceMock.Setup(s => s.ParseAsync(
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<IReadOnlyList<string>>(),
+                    It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
+                .Callback<IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken, bool, bool>(
+                    (_, _, _, inputExpand, outputExpand) => { lastInputExpand = inputExpand; lastOutputExpand = outputExpand; })
+                .ReturnsAsync(new HwaParseResult
+                {
+                    Members = new List<EnumMemberModel>
+                    {
+                        new() { MemberName = "MEM_A", GlobalIndex = 0, Category = MemberCategory.Input },
+                    },
+                    DoutConfigByName = new Dictionary<string, DoutConfigModel>(),
+                    ParsedFileCount = 1,
+                    Errors = new List<string>(),
+                });
+            SetupGenerateCounting();
+            var vm = await CreateVmOnUiAsync();
+            await DispatcherHelper.InvokeAsync(() => vm.DropFilesCommand.Execute(new[] { _tempHeader }));
+            (await WaitUntilAsync(() => vm.GeneratedCode == "// V1")).Should().BeTrue();
+            lastOutputExpand.Should().BeTrue("首次自动解析应默认开启输出宏展开");
+
+            // Act：关闭输出宏展开 —— 开关影响成员集合本身（展开/不展开产生不同成员），
+            // 必须走完整重解析（ExecuteAutoParseAndGenerateAsync）而非防抖仅重生成
+            await DispatcherHelper.InvokeAsync(() => vm.OutputEnumMacroExpandEnabled = false);
+
+            // Assert：触发第二次解析且第 5 参为 false，同时第 4 参（输入宏展开）不受影响仍为 true
+            (await WaitUntilAsync(() => vm.GeneratedCode == "// V2"))
+                .Should().BeTrue("关闭输出宏展开应触发完整重解析并自动重新生成代码");
+            lastOutputExpand.Should().BeFalse("第二次解析应收到 outputMacroExpandEnabled=false");
+            lastInputExpand.Should().BeTrue("关闭输出宏展开不得影响输入宏展开开关值");
+            _codeGenServiceMock.Verify(s => s.ParseAsync(
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Exactly(2));
         }
     }
 }

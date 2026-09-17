@@ -109,21 +109,34 @@ namespace Allinone.Services.HwaIoGen
         }
 
         /// <inheritdoc/>
-        public List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex, HeaderMacroTable? macroContext = null)
+        public List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex, HeaderMacroTable? macroContext = null, bool expandOutputPlaceholder = true)
         {
-            // 0. X-Macro 宏展开预处理：还原对象宏/函数宏 token 为真实成员名序列。
-            //    必须在剥注释与移除 #define 行之前执行——宏定义（SLAVE1_DIGITAL_INPUT_TABLE
-            //    等）来自独立的 hwa_YTM32Config*.h，宏上下文由调用方传入。
-            // 识别「本应宏展开」的宏 token：靠 #if 块内「局部展开器（#define FOO(…) 首形参）」
-            // 与 #undef 之间调用的大写 token。该结构为纯 ASCII、不依赖注释，宏展开开启与否均可识别。
-            // 必须在展开前对原始 source 扫描——展开成功后宏名会被宏体替换，届时无法再定位。
-            var expansionMacros = ExtractExpanderMacroTokens(source);
+            // 0. 宏展开预处理按类别分流为两条相互独立的路径，语义分别由 input/output 两个开关控制：
+            //    - OUTPUT 枚举：仅展开 OUTPUTS_TABLE 占位符（受 output 开关 expandOutputPlaceholder 控制），
+            //      不存在对象宏 token，故不执行 ExtractExpanderMacroTokens / Expand；
+            //      真实成员（SO_XX）绝不能被降级剔除，因此仅当输出宏展开关闭时把占位 token
+            //      OUTPUTS_TABLE（非真实成员）加入剔除集合。
+            //    - INPUT/ADC 枚举：还原对象宏/函数宏 token（受 input 开关 macroContext 控制），
+            //      并收集「本应展开却被剔除」的降级 token；不处理 OUTPUTS_TABLE 占位。
+            bool isOutput = category == MemberCategory.Output;
+            var expansionMacros = new HashSet<string>(StringComparer.Ordinal);
+            if (isOutput)
+            {
+                // 输出宏展开关闭时，未展开的 OUTPUTS_TABLE 占位 token 并非真实成员，
+                // 走下方降级剔除（L193）避免污染输出成员列表（与 INPUT 宏 token 未定义时降级剔除一致）。
+                if (!expandOutputPlaceholder)
+                    expansionMacros.Add("OUTPUTS_TABLE");
+            }
+            else
+            {
+                expansionMacros = ExtractExpanderMacroTokens(source);
+            }
 
-            if (macroContext != null && !macroContext.IsEmpty)
+            if (!isOutput && macroContext != null && !macroContext.IsEmpty)
                 source = macroContext.Expand(source);
 
-            // 1. 展开 OUTPUTS_TABLE 宏占位符（在枚举定义中替换为实际成员名列表）
-            source = ExpandOutputTablePlaceholder(source);
+            if (isOutput && expandOutputPlaceholder)
+                source = ExpandOutputTablePlaceholder(source);
 
             // 2. 去掉行注释 // ... 和块注释 /* ... */
             source = Regex.Replace(source, @"//[^\n]*", " ");
