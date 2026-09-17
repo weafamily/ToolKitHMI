@@ -35,21 +35,22 @@
                            Margin="4,0,8,0" />
                 <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                          Width="240"
+                         Height="26"
                          FontSize="12"
                          FontFamily="Consolas"
-                         VerticalContentAlignment="Center"
-                         Padding="6,4"
-                         BorderBrush="#BBDEFB"
-                         BorderThickness="1">
+                         Padding="4,2"
+                         Foreground="#333"
+                         Background="Transparent"
+                         BorderBrush="#DDE0E8"
+                         BorderThickness="0,0,0,1"
+                         CaretBrush="#0078D4">
                     <TextBox.Template>
                         <ControlTemplate TargetType="TextBox">
-                            <Border Background="#F5F8FF"
+                            <Border Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="4"
-                                    Padding="{TemplateBinding Padding}">
+                                    BorderThickness="{TemplateBinding BorderThickness}">
                                 <Grid>
-                                    <!-- 水印靠右：与 HwaCodeGenerationView 搜索框一致（输入文本仍从左起始） -->
+                                    <!-- 水印靠右：输入文本从左起始，水印提示固定右端（与 HwaCodeGenerationView 搜索框一致） -->
                                     <TextBlock x:Name="Placeholder"
                                                Text="输入 EnumId 关键字…"
                                                FontSize="12"
@@ -58,7 +59,9 @@
                                                VerticalAlignment="Center"
                                                IsHitTestVisible="False"
                                                Visibility="Collapsed" />
-                                    <ScrollViewer x:Name="PART_ContentHost" />
+                                    <ScrollViewer x:Name="PART_ContentHost"
+                                                  VerticalAlignment="Center"
+                                                  Focusable="False" />
                                 </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
@@ -68,11 +71,11 @@
                                 <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="{x:Null}">
                                     <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
                                 </DataTrigger>
-                                <Trigger Property="Text" Value="">
-                                    <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="BorderBrush" Value="#0078D4" />
                                 </Trigger>
                                 <Trigger Property="IsFocused" Value="True">
-                                    <Setter Property="BorderBrush" Value="#1976D2" />
+                                    <Setter Property="BorderBrush" Value="#0078D4" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
