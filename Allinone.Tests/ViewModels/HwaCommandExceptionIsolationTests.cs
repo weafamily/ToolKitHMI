@@ -182,8 +182,9 @@ namespace Allinone.Tests.ViewModels
                     It.IsAny<IBusStrategy>()))
                 .Throws(new InvalidOperationException("预览刷新失败"));
 
-            // Act：TwoWay 绑定驱动的 setter 异常必须被隔离（防逃逸到绑定引擎）
-            var act = () => vm.IsCanFd = true;
+            // Act：TwoWay 绑定驱动的 setter 异常必须被隔离（防逃逸到绑定引擎）。
+            // IsCanFd 默认已勾选为 true，切 false 才触发状态变更 → 走进 setter 体调用 UpdateCodePreviews
+            var act = () => vm.IsCanFd = false;
 
             act.Should().NotThrow("非致命异常应转换为状态提示而非逃逸到绑定引擎");
             vm.StatusText.Should().Contain("总线模式切换失败").And.Contain("预览刷新失败");
@@ -199,8 +200,8 @@ namespace Allinone.Tests.ViewModels
                     It.IsAny<IBusStrategy>()))
                 .Throws(new OutOfMemoryException());
 
-            // Act：致命异常必须放行
-            var act = () => vm.IsCanFd = true;
+            // Act：致命异常必须放行（默认已为 true，切 false 触发 setter 体）
+            var act = () => vm.IsCanFd = false;
 
             act.Should().Throw<OutOfMemoryException>(
                 "致命异常不得被 setter 的 catch 吞没");

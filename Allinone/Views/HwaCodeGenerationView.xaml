@@ -331,8 +331,6 @@
                             <TextBlock>
                                 <Run Text="Input  " Foreground="#1565C0" FontWeight="Medium"/>
                                 <Run Text="("/>
-                                <Run Text="{Binding InputSelectedCount, Mode=OneWay}"/>
-                                <Run Text="/"/>
                                 <Run Text="{Binding InputTotalCount, Mode=OneWay}"/>
                                 <Run Text=")"/>
                             </TextBlock>
@@ -344,8 +342,6 @@
                             <TextBlock>
                                 <Run Text="Output  " Foreground="#6A1B9A" FontWeight="Medium"/>
                                 <Run Text="("/>
-                                <Run Text="{Binding OutputSelectedCount, Mode=OneWay}"/>
-                                <Run Text="/"/>
                                 <Run Text="{Binding OutputTotalCount, Mode=OneWay}"/>
                                 <Run Text=")"/>
                             </TextBlock>
@@ -357,8 +353,6 @@
                             <TextBlock>
                                 <Run Text="Adc  " Foreground="#E65100" FontWeight="Medium"/>
                                 <Run Text="("/>
-                                <Run Text="{Binding AdcSelectedCount, Mode=OneWay}"/>
-                                <Run Text="/"/>
                                 <Run Text="{Binding AdcTotalCount, Mode=OneWay}"/>
                                 <Run Text=")"/>
                             </TextBlock>
@@ -664,28 +658,43 @@
                         <!-- CanFd / 输入宏展开开关（原在左成员筛选区，移至帧ID校验上方）：
                          复用共享 ToolbarCheckBoxStyle（CanToolView Brs 同款方块样式），
                          垂直排列，行间距与下方按钮行动间距（8px）一致；忙态 IsInputEnabled=false 禁用 -->
-                        <StackPanel Grid.Row="0" Orientation="Vertical" VerticalAlignment="Center" Margin="0,0,0,8">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <TextBlock Text="CanFd" Foreground="#7E57C2" FontWeight="Medium"
+                        <StackPanel Grid.Row="0" Grid.IsSharedSizeScope="True" Orientation="Vertical" VerticalAlignment="Center" Margin="0,0,0,8">
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="FD帧支持" Foreground="#212121" FontWeight="SemiBold"
                                            FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <CheckBox IsChecked="{Binding IsCanFd, Mode=TwoWay}"
+                                <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          IsChecked="{Binding IsCanFd, Mode=TwoWay}"
                                           IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
                                           Style="{StaticResource ToolbarCheckBoxStyle}" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <TextBlock Text="输入宏展开" Foreground="#56ACAC" FontWeight="Medium"
+                            </Grid>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="输入宏展开" Foreground="#212121" FontWeight="SemiBold"
                                            FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <CheckBox IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
+                                <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
                                           IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
                                           Style="{StaticResource ToolbarCheckBoxStyle}" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="输出宏展开" Foreground="#FFB74D" FontWeight="Medium"
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="HwaCfgLabel" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="输出宏展开" Foreground="#212121" FontWeight="SemiBold"
                                            FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <CheckBox IsChecked="{Binding OutputEnumMacroExpandEnabled, Mode=TwoWay}"
+                                <CheckBox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          IsChecked="{Binding OutputEnumMacroExpandEnabled, Mode=TwoWay}"
                                           IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
                                           Style="{StaticResource ToolbarCheckBoxStyle}" />
-                            </StackPanel>
+                            </Grid>
                         </StackPanel>
                         <Button Grid.Row="1" Grid.Column="0"
                                 Content="帧ID校验"

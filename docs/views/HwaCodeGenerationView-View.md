@@ -85,7 +85,7 @@
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:618/633/685 |
 | 操作按钮配色 | 标题栏两操作按钮主次搭配（Material Outlined 描边配对，共享 `OutlinedButtonBase` 基样式——模板统一、悬停/按下底色经派生样式 Style.Triggers 覆写）：保存 .c 文件 Green 系 Outlined——透明底 + Green 700 `#388E3C` 描边/文字 + 悬停 Green 50 `#E8F5E9` + 按下 Green 100 `#C8E6C9`（主操作，绿色标主）；清空 .h 头文件 紫色系 Outlined——透明底 + Deep Purple 400 `#7E57C2` 描边/文字 + 悬停 Deep Purple 50 `#EDE7F6` + 按下 Deep Purple 100 `#D1C4E9`（次操作，紫与绿互补醒目）；两者均 112×32、禁用降透明 50%。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-85（OutlinedButtonBase+派生）、XAML:328-336（按钮组） |
-| CanFd 勾选标签 | CanFd CheckBox 的文字标签紫色系（Material Deep Purple 400 `#7E57C2`，Medium 字重），勾选框本体仍 `#37474F` | XAML:437 |
+| CanFd/输入/输出宏展开标签 | 右面板底部三个 CheckBox 文字标签统一为黑色（`#212121`，SemiBold 11，与「帧ID校验」按钮文本同款字体），勾选框本体仍 `#37474F`；三标签由原分色（紫/青/橙）统一为黑，降低视觉噪点 | XAML:663-678 |
 | 搜索框样式 | 底部线条风格（透明背景、底部 1px `#DDE0E8` 边线、高 26、悬停/聚焦 `#0078D4` 蓝色底线）；因需携带水印层而内联模板、不共享样式。水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:451-500（TextBox 模板）、XAML:476-484（Placeholder） |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
@@ -136,8 +136,8 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `TargetEnumName` | string | `"INPUTS_ENUM"`（VM:49） | 单文件加载时按文件名推断覆盖（VM:418-422），仅显示参考 |
 | `ShowInput/ShowOutput/ShowAdc` | bool | true | **同时**批量改该类别成员 `IsSelected` + 重建过滤（VM:205-233） |
 | `SearchText` | string | 空 | 重建过滤（成员名 `OrdinalIgnoreCase` 包含匹配，VM:313-315） |
-| `IsCanFd` | bool | false | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览 → **已解析时经 `RequestRegeneration(debounce:false)` 按新模式立即重新生成**（VM:680-688） |
-| `SelectedCount` / `{Input,Output,Adc}{Selected,Total}Count` | int | 0 | 只读缓存，由 `RefreshCategoryCounts` 推送 |
+| `IsCanFd` | bool | **true**（默认勾选 FD 帧，按 CANFD 生成） | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览 → **已解析时经 `RequestRegeneration(debounce:false)` 按新模式立即重新生成**（VM:680-688） |
+| `SelectedCount` / `{Input,Output,Adc}TotalCount` | int | 0 | 只读缓存，由 `RefreshCategoryCounts` 推送 |
 | `EnumMembers` | `ObservableCollection<EnumMemberModel>` | 空 | DataGrid 数据源；默认视图承载过滤器 |
 | `CanIdErrorText` | string | 空 | 帧单元格非法文本/应用失败的内部校验状态（驱动 Apply 按钮禁用；UI 无展示文本；基址输入已移除，基址经配置链预校验） |
 | `CanIdValidationText` | string | 空 | 帧ID校验结果文本（点「帧ID校验」写入；编辑/预览刷新后保留直至下次校验，仅清空头文件时清除）；setter 同步按 `\n` 拆分填充 `CanIdValidationIssues` |
@@ -437,7 +437,7 @@ _currentCanIdConfig（配置链加载/Apply 后更新）──► RefreshCanIdPr
 | `OutputEnumMacroExpandEnabled` | `bool` 读写（默认 true） | 输出（OUTPUT）OUTPUTS_TABLE 占位展开开关：置 false 已解析时触发完整重解析（VM:732-756）；忙态禁用 |
 | `SearchText` | `string` 读写 | 触发过滤重建 |
 | `SelectedCount` | `int { get; private set; }` | 只读 |
-| `InputSelectedCount` / `OutputSelectedCount` / `AdcSelectedCount` / `InputTotalCount` / `OutputTotalCount` / `AdcTotalCount` | `int` 只读 | 缓存字段投影 |
+| `InputTotalCount` / `OutputTotalCount` / `AdcTotalCount` | `int` 只读 | 缓存字段投影（类别 CheckBox 标签计数，仅显总数） |
 | `SaveCommand` / `BrowseFileCommand` / `DropFilesCommand` | `DelegateCommand` | 见命令表（Parse/Generate 命令已移除，自动链路替代） |
 | `ClearFilesCommand` | `DelegateCommand` | 清空已加载文件，重置初始状态 |
 | `ValidateFrameIdsCommand` / `ApplyCanIdOnlyCommand` | `DelegateCommand` | CanId 面板两命令（见 §2.2 命令表） |
@@ -615,11 +615,11 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-010 | mock `InferTargetsAndCategories` 返回空列表 | 解析 | `HasEnums=false`；`StatusText="未找到任何目标枚举定义，请确认文件内容"` |
 | TC-HWA-011 | 2 个 `.h`，其中 1 个路径在解析前删除/锁定使读取抛异常 | 解析 | `StatusText` 形如 `解析完成（1 个文件失败）— N 个成员`；成功文件的成员仍进入集合 |
 | TC-HWA-012 | 已解析出成员 | 再次 `LoadFiles(新文件)` | `EnumMembers` 清空、`HasEnums=false`、`GeneratedCode==""` |
-| TC-HWA-013 | 已解析 Input+Output+Adc 成员 | 读取计数属性 | `InputTotalCount/OutputTotalCount/AdcTotalCount` 与各类别数量一致；`SelectedCount == 三者选中之和`（默认全选） |
-| TC-HWA-014 | 已解析成员 | `ShowOutput = false` | 该类别全部成员 `IsSelected=false`；`OutputSelectedCount==0`；默认视图过滤后不含 Output 行 |
+| TC-HWA-013 | 已解析 Input+Output+Adc 成员 | 读取计数属性 | `InputTotalCount/OutputTotalCount/AdcTotalCount` 与各类别数量一致；`SelectedCount == 所有选中成员之和`（默认全选） |
+| TC-HWA-014 | 已解析成员 | `ShowOutput = false` | 该类别全部成员 `IsSelected=false`（`IsSelected` 不再对外暴露类别选中数，仅以总量/总选中判定）；默认视图过滤后不含 Output 行 |
 | TC-HWA-015 | 承接 014 | `ShowOutput = true` | Output 成员重新全部 `IsSelected=true`；计数恢复 |
 | TC-HWA-016 | 已解析成员含 `MEM_ABC` | `SearchText = "abc"` | 默认视图仅保留成员名含 `abc`（忽略大小写）且类别开关为真的行 |
-| TC-HWA-017 | 已解析成员 | 单个成员 `IsSelected=false` | `SelectedCount` 减 1；对应类别 SelectedCount 减 1（事件链 VM:355-358） |
+| TC-HWA-017 | 已解析成员 | 单个成员 `IsSelected=false` | `SelectedCount` 减 1（事件链 VM:355-358） |
 | TC-HWA-018 | 已解析 Input 成员（GlobalIndex 0..8） | 读取 `CodePreview` | `GlobalIndex=8` 的行为 `s_au8_inputData1[0] \|=  ... << 0;`（CAN 模式跨帧切数组） |
 | TC-HWA-019 | 承接 018 | `IsCanFd = true` | 同一成员预览变为 `s_au8_inputData0[1] ... << 0;`；`GeneratedCode` 自动按 CANFD 模式重建（非空）；`SaveCommand.CanExecute()=true` |
 | TC-HWA-020 | 已解析 Output 成员且其 dout 配置 `OutputType="PWM_OUT"` | 解析后读 `IsPwm` 与预览 | `IsPwm=true`；预览含 `((HWA_GetOutputStatus(X)>0)?1:0)` |

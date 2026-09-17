@@ -229,10 +229,11 @@ namespace Allinone.Tests.ViewModels
         [Fact]
         public async Task IsCanFd_ToggledAfterParse_RegeneratesCodeAutomatically()
         {
-            // Arrange：自动链路完成首次生成（默认 CAN 模式）
+            // Arrange：自动链路完成首次生成（IsCanFd 默认已勾选为 CANFD，先切回经典 CAN 作首轮基线）
             SetupParseSuccess();
             SetupGenerateCounting();
             var vm = await CreateVmOnUiAsync();
+            await DispatcherHelper.InvokeAsync(() => vm.IsCanFd = false);
             await DispatcherHelper.InvokeAsync(() => vm.DropFilesCommand.Execute(new[] { _tempHeader }));
             (await WaitUntilAsync(() => vm.GeneratedCode == "// V1")).Should().BeTrue();
             Volatile.Read(ref _generateCalls).Should().Be(1);

@@ -89,12 +89,12 @@ namespace Allinone.ViewModels
         private bool _showOutput = true;
         private bool _showAdc = true;
         private string _searchText = string.Empty;
-        private bool _isCanFd = false;   // false=CAN（每8字节切数组+独立CAN帧）  true=CANFD（每64字节切数组+独立CANFD帧）
+        private bool _isCanFd = true;    // false=CAN（每8字节切数组+独立CAN帧）  true=CANFD（每64字节切数组+独立CANFD帧）——默认选中 FD 帧
         private bool _inputEnumMacroExpandEnabled = true;   // 默认开启 X-Macro 宏展开（保持既有解析行为）
         private bool _outputEnumMacroExpandEnabled = true;  // 默认开启 OUTPUTS_TABLE 占位展开（保持既有解析行为）
 
         /// <summary>总线策略实例：与 _isCanFd 同步切换，传递给 IHwaCodeGenService</summary>
-        private IBusStrategy _bus = new CanStrategy();
+        private IBusStrategy _bus = new CanFdStrategy();
         private bool _isBusy;   // 解析/生成进行中，用于禁用命令按钮
         /// <summary>
         /// 忙状态设置代际号——用于与 Background 优先级延迟调度协作。
@@ -106,7 +106,6 @@ namespace Allinone.ViewModels
         private int _busySetVersion;
 
         // ──────────── 缓存的类别计数（避免每次属性访问都 LINQ 遍历） ────────────
-        private int _inputSelectedCount, _outputSelectedCount, _adcSelectedCount;
         private int _inputTotalCount, _outputTotalCount, _adcTotalCount;
 
         /// <summary>当前加载的所有 .h 文件路径（支持多文件拖拽）</summary>
@@ -756,10 +755,7 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>各类别已勾选成员数（用于标题栏徽章显示，值由 RefreshCategoryCounts 缓存）</summary>
-        public int InputSelectedCount  => _inputSelectedCount;
-        public int OutputSelectedCount => _outputSelectedCount;
-        public int AdcSelectedCount    => _adcSelectedCount;
+        /// <summary>各类别成员总数（用于类别 CheckBox 标签计数显示，值由 RefreshCategoryCounts 缓存）</summary>
         public int InputTotalCount  => _inputTotalCount;
         public int OutputTotalCount => _outputTotalCount;
         public int AdcTotalCount    => _adcTotalCount;
@@ -803,7 +799,8 @@ namespace Allinone.ViewModels
             };
         }
 
-        /// <summary>刷新各类别计数属性（DataGrid 徽章显示）。单次遍历缓存，避免重复 LINQ。</summary>
+        /// <summary>刷新各类别成员总数（类别 CheckBox 标签计数显示）与已勾选总数（状态提示）。
+        /// 单次遍历缓存，避免重复 LINQ。</summary>
         private void RefreshCategoryCounts()
         {
             int inSel = 0, outSel = 0, adcSel = 0;
@@ -822,8 +819,6 @@ namespace Allinone.ViewModels
                 }
             }
 
-            _inputSelectedCount  = inSel;   _outputSelectedCount = outSel;
-            _adcSelectedCount    = adcSel;
             _inputTotalCount     = inTot;   _outputTotalCount    = outTot;
             _adcTotalCount       = adcTot;
             SelectedCount = inSel + outSel + adcSel;
@@ -831,9 +826,6 @@ namespace Allinone.ViewModels
             RaisePropertyChanged(nameof(InputTotalCount));
             RaisePropertyChanged(nameof(OutputTotalCount));
             RaisePropertyChanged(nameof(AdcTotalCount));
-            RaisePropertyChanged(nameof(InputSelectedCount));
-            RaisePropertyChanged(nameof(OutputSelectedCount));
-            RaisePropertyChanged(nameof(AdcSelectedCount));
         }
 
         /// <summary>成员属性变化时刷新计数（IsSelected 勾选/取消）并防抖重新生成代码</summary>

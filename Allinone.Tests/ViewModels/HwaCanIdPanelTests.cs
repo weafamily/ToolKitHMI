@@ -57,8 +57,15 @@ namespace Allinone.Tests.ViewModels
             try { Directory.Delete(_tempDir, recursive: true); } catch { }
         }
 
-        private HwaCodeGenerationViewModel CreateVm() =>
-            new(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
+        private HwaCodeGenerationViewModel CreateVm()
+        {
+            var vm = new HwaCodeGenerationViewModel(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
+            // IsCanFd 已默认勾选为 true(CANFD，64 字节/帧)；本文件用例全部按经典 CAN 帧数口径
+            // （Input 130→3 帧 / Output 100→2 帧 / Rx 2 帧 / Adc 66 槽→9 帧）编写，
+            // 显式切回 CAN 使总线确定化，避免依赖默认值导致帧数口径漂移。
+            vm.IsCanFd = false;
+            return vm;
+        }
 
         private static Task InvokeParseAsync(HwaCodeGenerationViewModel vm)
         {
