@@ -421,7 +421,7 @@
                                    VerticalAlignment="Center">
                             <Run Text="已勾选 " />
                             <Run Text="{Binding SelectedCount, Mode=OneWay}" />
-                            <Run Text=" / " />
+                            <Run Text=" / 共 " />
                             <Run Text="{Binding EnumMembers.Count, Mode=OneWay}" />
                             <Run Text=" 项" />
                         </TextBlock>
