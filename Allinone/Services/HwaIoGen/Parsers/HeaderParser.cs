@@ -46,12 +46,18 @@ namespace Allinone.Services.HwaIoGen
             RegexOptions.Compiled);
 
         /// <inheritdoc/>
-        public List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex)
+        public List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex, HeaderMacroTable? macroContext = null)
         {
-            // 0. 展开 OUTPUTS_TABLE 宏占位符（在枚举定义中替换为实际成员名列表）
+            // 0. X-Macro 宏展开预处理：还原对象宏/函数宏 token 为真实成员名序列。
+            //    必须在剥注释与移除 #define 行之前执行——宏定义（SLAVE1_DIGITAL_INPUT_TABLE
+            //    等）来自独立的 hwa_YTM32Config*.h，宏上下文由调用方传入。
+            if (macroContext != null && !macroContext.IsEmpty)
+                source = macroContext.Expand(source);
+
+            // 1. 展开 OUTPUTS_TABLE 宏占位符（在枚举定义中替换为实际成员名列表）
             source = ExpandOutputTablePlaceholder(source);
 
-            // 1. 去掉行注释 // ... 和块注释 /* ... */
+            // 2. 去掉行注释 // ... 和块注释 /* ... */
             source = Regex.Replace(source, @"//[^\n]*", " ");
             source = Regex.Replace(source, @"/\*.*?\*/", " ", RegexOptions.Singleline);
 

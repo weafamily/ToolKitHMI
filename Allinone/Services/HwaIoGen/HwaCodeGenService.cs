@@ -90,6 +90,7 @@ namespace Allinone.Services.HwaIoGen
             // ── 1. 预读 .h 文件内容（供 DoutConfigParser 解析 OUTPUTS_TABLE 宏格式 + 枚举解析复用） ──
             var hFileContents = new Dictionary<string, string>(StringComparer.Ordinal);
             var headerSources = new List<string>();
+            var macroContext = new HeaderMacroTable();  // X-Macro 宏上下文：从所有 .h 文件累积宏定义
             foreach (var hPath in headerFiles)
             {
                 ct.ThrowIfCancellationRequested();
@@ -99,6 +100,10 @@ namespace Allinone.Services.HwaIoGen
                     var text = ReadFileWithAutoEncoding(hPath);
                     hFileContents[hPath] = text;
                     headerSources.Add(text);
+                    // 捕获宏定义（对象宏 + 函数宏，如 SLAVE1/2_DIGITAL_INPUT_TABLE + DI1/DI2_DEFINE）。
+                    // 配置宏文件（hwa_YTM32Config1.h/2.h）文件名不含 INPUT/OUTPUT，本阶段不会被当作
+                    // 枚举目标解析，仅作为宏上下文来源——HeaderParser 展开 INPUTS_ENUM 时复用。
+                    macroContext.Capture(text);
                 }
                 catch (Exception ex)
                 {
@@ -174,7 +179,7 @@ namespace Allinone.Services.HwaIoGen
                     foreach (var (target, category) in _headerParser.InferTargetsAndCategories(fileName))
                     {
                         int startIndex = counters[category];
-                        var members = _headerParser.ParseEnums(source, target, category, startIndex);
+                        var members = _headerParser.ParseEnums(source, target, category, startIndex, macroContext);
 
                         // Output 成员：根据 c_s_DOUT_CONFIG 的 outputType 判定是否 PWM
                         if (category == MemberCategory.Output)

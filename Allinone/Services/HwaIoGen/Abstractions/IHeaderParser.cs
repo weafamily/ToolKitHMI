@@ -16,8 +16,10 @@ namespace Allinone.Services.HwaIoGen
         /// 当 <paramref name="targetEnumName"/> 非空时，仅解析 typedef 别名或 tag
         /// 与之匹配的枚举（如 INPUTS_ENUM），其余枚举忽略。
         /// 支持 typedef enum / enum tag / 匿名 enum、显式值、注释剥除、条件编译处理。
+        /// 可传入 <paramref name="macroContext"/>，在解析前对源做宏展开预处理
+        /// （还原 X-Macro 对象宏/函数宏 token，如 SLAVE1_DIGITAL_INPUT_TABLE）。
         /// </summary>
-        List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex);
+        List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex, HeaderMacroTable? macroContext = null);
 
         /// <summary>
         /// 根据文件名推断该文件需解析的目标枚举与分类列表。

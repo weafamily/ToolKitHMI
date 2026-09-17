@@ -99,5 +99,67 @@ namespace Allinone.Tests.Services
             result[2].MemberName.Should().Be("MEM_AFTER");
             result[2].GlobalIndex.Should().Be(12, "后续成员继续解析（不中断）");
         }
+
+        // ═══════════════════════════════════════════════════════════
+        //  X-Macro（宏展开枚举）：SLAVE1/2_DIGITAL_INPUT_TABLE 宏 token
+        // ═══════════════════════════════════════════════════════════
+
+        /// <summary>构造一份 hwa_YTM32Config1.h 形状的宏上下文（函数宏 DI1_DEFINE + 对象宏 TABLE）。</summary>
+        private static HeaderMacroTable BuildConfigMacroTable()
+        {
+            var config = @"#define DI1_DEFINE(u8_signalName, u8_signalType, u8_mux, u8_channel) u8_signalName
+#define SLAVE1_DIGITAL_INPUT_TABLE \
+        DI1_DEFINE(SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, AINTYPE_MUX_DG, DG_MUX_A_1, MUX_CH0),\
+        DI1_DEFINE(SI_S1_HORN_CONTROL_OUT_DIAG_IN, AINTYPE_MUX_DG, DG_MUX_A_1, MUX_CH1)";
+            var table = new HeaderMacroTable();
+            table.Capture(config);
+            return table;
+        }
+
+        [Fact]
+        public void ParseEnums_XMacroTableExpandsMembers_NoPhantomToken_IndexesContinuous()
+        {
+            // INPUTS_ENUM 中嵌入了 SLAVE1_DIGITAL_INPUT_TABLE 宏 token；
+            // 传入宏上下文后，应展开为真实成员（无 SLAVE1_DIGITAL_INPUT_TABLE 伪成员）且索引连续。
+            var source = @"typedef enum {
+                SI_BRAKE_PEDAL_SIG1_IN,
+                SLAVE1_DIGITAL_INPUT_TABLE,
+                SI_IGN_FB_IN
+            } INPUTS_ENUM;";
+
+            var table = BuildConfigMacroTable();
+            var parser = new HeaderParser();
+            var result = parser.ParseEnums(source, "INPUTS_ENUM", MemberCategory.Input, startIndex: 0, table);
+
+            // SI_BRAKE + 展开后的2个Slave信号 + SI_IGN_FB
+            result.Should().HaveCount(4);
+            // 宏 token 不应作为伪成员出现
+            result.Should().NotContain(m => m.MemberName.Contains("DIGITAL_INPUT_TABLE"));
+            result[0].MemberName.Should().Be("SI_BRAKE_PEDAL_SIG1_IN");
+            result[1].MemberName.Should().Be("SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN");
+            result[2].MemberName.Should().Be("SI_S1_HORN_CONTROL_OUT_DIAG_IN");
+            result[3].MemberName.Should().Be("SI_IGN_FB_IN");
+            // GlobalIndex 连续递增（无错位）
+            for (int i = 0; i < result.Count; i++)
+                result[i].GlobalIndex.Should().Be(i, "宏展开成员索引应连续，不对后续位打包造成错位");
+        }
+
+        [Fact]
+        public void ParseEnums_WithoutMacroContext_PhantomTokenRemainsAsFalseMember()
+        {
+            // 不加宏上下文时（旧行为）SLAVE1_DIGITAL_INPUT_TABLE 会被当作一个字面伪成员解析，
+            // 造成索引错位——回归基线用于说明修复的必要性。
+            var source = @"typedef enum {
+                SI_A,
+                SLAVE1_DIGITAL_INPUT_TABLE,
+                SI_B
+            } INPUTS_ENUM;";
+
+            var parser = new HeaderParser();
+            var result = parser.ParseEnums(source, "INPUTS_ENUM", MemberCategory.Input, startIndex: 0);
+
+            result.Should().HaveCount(3);
+            result[1].MemberName.Should().Be("SLAVE1_DIGITAL_INPUT_TABLE", "无宏上下文时宏 token 退化为伪成员（旧行为基线）");
+        }
     }
 }

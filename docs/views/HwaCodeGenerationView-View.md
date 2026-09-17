@@ -495,6 +495,37 @@ _currentCanIdConfig（配置链加载/Apply 后更新）──► RefreshCanIdPr
 | 过滤规则 | C 关键字成员丢弃；`NUM_OF_*` 丢弃；Adc 类别中成员名含 `SLAVE_COUNT` 作为哨兵丢弃但记录其值供后续引用 | HeaderParser.cs:112-135 |
 | `OUTPUTS_TABLE` 宏 | 枚举体内 `OUTPUTS_TABLE` 占位符被替换为全部 `OUTPUTS_DEFINE(X, ...)` 首参（去重、跳过 `#define` 行） | HeaderParser.cs:211-249 |
 | `OUTPUTS_DEFINE` | 6 个 C 标识符参数：`(outputIndex, outputType, grpName, portName, pinIndex, activeLevel)` | DoutConfigParser.cs:32-40 |
+| X-Macro 宏展开 | 枚举体内嵌的宏 token（对象宏/函数宏）在解析前先展开为真实成员名序列 | HeaderParser.cs:51-55；HeaderMacroTable.cs |
+
+#### 5.1.1 X-Macro（宏展开枚举）支持
+
+`INPUTS_ENUM` 等枚举可能内嵌 X-Macro 表 token，例如：
+
+```c
+typedef enum {
+    SI_BRAKE_PEDAL_SIG1_IN, ...
+#if (YTM32No1MaxDigitalInputByte > 0)
+    SLAVE1_DIGITAL_INPUT_TABLE,        // ← 对象宏，定义于 hwa_YTM32Config1.h
+#endif
+    ...
+} INPUTS_ENUM;
+```
+
+其中 `hwa_YTM32Config1.h / hwa_YTM32Config2.h`：
+
+```c
+#define DI1_DEFINE(u8_signalName, u8_signalType, u8_mux, u8_channel) u8_signalName
+#define SLAVE1_DIGITAL_INPUT_TABLE \
+        DI1_DEFINE(SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, AINTYPE_MUX_DG, DG_MUX_A_1, MUX_CH0),\
+        DI1_DEFINE(SI_S1_HORN_CONTROL_OUT_DIAG_IN, ...), ...
+```
+
+机制：
+
+- **宏上下文收集**：`HwaCodeGenService` 预读所有 `.h` 时，将每个文件经 `HeaderMacroTable.Capture()` 收集对象宏 + 函数宏（剥注释、拼接反斜杠续行）统一累积（HwaCodeGenService.cs:93-106）。`hwa_YTM32Config1.h/2.h` 文件名不含 `INPUT/OUTPUT`，不会被当作枚举目标解析，仅作为宏上下文来源。
+- **解析前展开**：`HeaderParser.ParseEnums` 在剥注释 / 移除 `#define` 行 **之前** 调用 `HeaderMacroTable.Expand()`，把枚举体内的宏 token 还原为真实成员名序列（对象宏内联 + 函数宏实参替换，多轮防自引用循环）（HeaderParser.cs:51-55）。
+- **不展开 include**：宏定义需作为输入文件一并手动拖入（`hwa_YTM32Config1.h`、`hwa_YTM32Config2.h`），HeaderParser 不会自动跟随 `#include`。
+- **修复前缺陷**：不传宏上下文时，`SLAVE1_DIGITAL_INPUT_TABLE` 会被当作一个字面伪成员解析，真实 Slave 输入全部丢失，导致 `GlobalIndex` 位打包错位（回归基线见 HeaderParserTests）。
 
 ### 5.2 输入 `.c` 约束
 
