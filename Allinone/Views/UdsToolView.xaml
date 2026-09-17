@@ -891,6 +891,14 @@
                               RowStyle="{StaticResource UdsLogRowStyle}"
                               CellStyle="{StaticResource UdsLogCellStyle}"
                               BorderThickness="0">
+                        <!--  DataGrid 内部（列头、ScrollViewer）不受祖先 Border.Clip 裁剪，
+                              这里对 DataGrid 自身直接施加圆角裁剪，与左右两栏视觉统一  -->
+                        <DataGrid.Clip>
+                            <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
+                                <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
+                                <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
+                            </MultiBinding>
+                        </DataGrid.Clip>
                         <b:Interaction.Behaviors>
                             <behaviors:DataGridAutoScrollBehavior />
                         </b:Interaction.Behaviors>
