@@ -215,6 +215,18 @@
                 </Setter.Value>
             </Setter>
         </Style>
+    <!--  HwaCodeGenerationView 列标题样式 — 局部覆盖共享样式（移植 CanToolView 湖绿列头）：
+              背景湖绿 #56ACAC + 白字，BasedOn 共享 MaterialDataGridColumnHeaderStyle；
+              白字配深底对比清晰，与右列 CanId 面板绿色系（拖拽区/校验按钮）视觉一致  -->
+        <Style x:Key="HwaColumnHeaderStyle"
+               BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
+               TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#56ACAC" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
     </UserControl.Resources>
 
     <!-- ═══════════════════════════════════════════════════════════════════
@@ -307,10 +319,8 @@
             <!-- ━━━━━━━━━━ Row 3：搜索栏 + 类别筛选 ━━━━━━━━━━ -->
             <Border Grid.Row="3"
                     Background="#FFFFFF"
-                    BorderBrush="#DDE0E8"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="8,6"
+                    BorderThickness="0"
+                    Padding="0,6"
                     Margin="0,8,0,0">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -446,11 +456,11 @@
                 <DataGrid
                           ItemsSource="{Binding EnumMembers}"
                           Style="{StaticResource MaterialDataGridStyle}"
-                          ColumnHeaderStyle="{StaticResource MaterialDataGridColumnHeaderStyle}"
+                          ColumnHeaderStyle="{StaticResource HwaColumnHeaderStyle}"
                           RowStyle="{StaticResource MaterialDataGridRowStyle}"
                           CellStyle="{StaticResource MaterialDataGridCellStyle}"
                           AutoGenerateColumns="False"
-                          IsReadOnly="False"
+                          IsReadOnly="True"
                           CanUserAddRows="False"
                           CanUserDeleteRows="False"
                           CanUserResizeRows="True"
