@@ -238,8 +238,8 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />   <!-- 标题栏 -->
                 <RowDefinition Height="Auto" />   <!-- 拖拽区 + 操作按钮 -->
-                <RowDefinition Height="Auto" />   <!-- 搜索栏 -->
                 <RowDefinition Height="*" />      <!-- 解析结果 DataGrid -->
+                <RowDefinition Height="Auto" />   <!-- 搜索栏 + 类别筛选 -->
             </Grid.RowDefinitions>
 
             <!-- ━━━━━━━━━━ Row 0：标题 + 操作按钮 ━━━━━━━━━━ -->
@@ -304,14 +304,14 @@
                 </StackPanel>
             </Border>
 
-            <!-- ━━━━━━━━━━ Row 2：搜索栏 + 类别筛选 ━━━━━━━━━━ -->
-            <Border Grid.Row="2"
+            <!-- ━━━━━━━━━━ Row 3：搜索栏 + 类别筛选 ━━━━━━━━━━ -->
+            <Border Grid.Row="3"
                     Background="#FFFFFF"
                     BorderBrush="#DDE0E8"
                     BorderThickness="1"
                     CornerRadius="6"
                     Padding="8,6"
-                    Margin="0,0,0,8">
+                    Margin="0,8,0,0">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <CheckBox IsChecked="{Binding ShowInput, Mode=TwoWay}"
@@ -433,8 +433,8 @@
                 </DockPanel>
             </Border>
 
-            <!-- ━━━━━━━━━━ Row 3：DataGrid ━━━━━━━━━━ -->
-            <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,0" CornerRadius="6">
+            <!-- ━━━━━━━━━━ Row 2：DataGrid ━━━━━━━━━━ -->
+            <Border Grid.Row="2" Style="{StaticResource CardBorder}" Padding="0" Margin="0,0,0,0" CornerRadius="6">
                 <!--  圆角裁剪：CardBorder 默认只裁自身背景，不裁子元素；
                       覆盖 CornerRadius 为 6 并绑定圆角矩形几何，使 DataGrid 内容一并被裁成 6 圆角  -->
                 <Border.Clip>
