@@ -45,12 +45,80 @@ namespace Allinone.Services.HwaIoGen
             @"OUTPUTS_DEFINE\s*\(\s*([A-Za-z_][A-Za-z_0-9]*)",
             RegexOptions.Compiled);
 
+        /// <summary>
+        /// 通过 <c>#if … #endif</c> 块内「局部展开器」结构识别本应宏展开的 token（未定义宏的静默降级依据）。
+        /// 真实 ECU 头文件中对 X-Macro 占位的块注释常为 GBK 编码、按 UTF-8 读取即成乱码，故不采用注释信号；
+        /// 而下方标准 X-Macro 模板为纯 ASCII 结构，可靠识别：
+        /// <para><c>#define DI1_DEFINE(a,b,c,d) a</c>（仅透传首实参作展开器），</para>
+        /// 其调用 token（如 SLAVE1_DIGITAL_INPUT_TABLE）位于该 <c>#define</c> 与 <c>#undef DI1_DEFINE</c> 之间。
+        /// 借用「展开器 + #undef」而非裸 <c>#if</c> 判定，可避免把被条件编译包裹的真实大写成员误判为宏。
+        /// </summary>
+        private static HashSet<string> ExtractExpanderMacroTokens(string source)
+        {
+            var tokens = new HashSet<string>(StringComparer.Ordinal);
+            // 展开器定义：函数宏且展开体恰为其首形参（透传选择器），如「#define DI1_DEFINE(a,b,c,d) a」
+            var defineRegex = new Regex(
+                @"#define\s+(?<exp>[A-Za-z_]\w*)\s*\((?<params>[^)]*)\)\s*(?<body>[^\r\n]*)",
+                RegexOptions.Compiled);
+            var tokenRegex = new Regex(@"(?<![A-Za-z0-9_])(?<t>[A-Z][A-Z0-9_]{1,})(?![A-Za-z0-9_])", RegexOptions.Compiled);
+
+            foreach (Match def in defineRegex.Matches(source))
+            {
+                var paramNames = def.Groups["params"].Value.Split(',',
+                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                string body = def.Groups["body"].Value.Trim();
+                // 仅识别「展开体 = 首形参」的透传展开器（其余宏定义不构成 X-Macro 展开块）
+                if (paramNames.Length == 0 || body.Length == 0 || !string.Equals(body, paramNames[0], StringComparison.Ordinal))
+                    continue;
+
+                string expander = def.Groups["exp"].Value;
+                int start = def.Index + def.Length;
+                // 本展开器对应的 #undef（X-Macro 模板中 token 位于 #define 展开器 与 #undef 之间）。
+                // 仅识别「瞬态展开器（define+undef 作用域内）」：若无 #undef，说明这是 OUTPUTS_DEFINE 这类
+                // 全局展开器，其函数实参是真实成员（如 SO_XX），不得据此剔除以误伤 OUTPUT 枚举。
+                int undefSearch = FindUndefIndex(source, start, expander);
+                if (undefSearch < 0) continue;
+                int end = undefSearch;
+
+                // 收集「#define 展开器 → #undef」这一临时作用域内的「独立大写标识符」。
+                // 仅当整行首个标识符与当前 token 相同（裸调用语句，如 SLAVE1_DIGITAL_INPUT_TABLE）
+                // 才认定为「本应宏展开」的宏名；若 token 是函数宏调用实参（如 OUTPUTS_DEFINE(SO_XX…) 的
+                // SO_XX），其行首标识符不同（为 OUTPUTS_DEFINE），不收集——避免误删真实成员。
+                for (Match t = tokenRegex.Match(source, start, end - start); t.Success; t = t.NextMatch())
+                {
+                    int lineStart = source.LastIndexOf('\n', t.Index);
+                    int lineBegin = lineStart >= 0 ? lineStart + 1 : 0;
+                    int lineEnd = source.IndexOf('\n', t.Index);
+                    if (lineEnd < 0) lineEnd = source.Length;
+                    string line = source.Substring(lineBegin, lineEnd - lineBegin).TrimStart();
+                    if (line.StartsWith("#", StringComparison.Ordinal)) continue; // 指令行跳过
+                    var leading = Regex.Match(line, @"^[A-Za-z_]\w*");
+                    if (leading.Success && leading.Value == t.Groups["t"].Value)
+                        tokens.Add(t.Groups["t"].Value);
+                }
+            }
+            return tokens;
+        }
+
+        /// <summary>在 source[searchFrom..] 中定位「#undef &lt;expander&gt;」的起始索引，找不到返回 -1。</summary>
+        private static int FindUndefIndex(string source, int searchFrom, string expander)
+        {
+            var matcher = new Regex(@"^[ \t]*#undef\s+" + Regex.Escape(expander) + @"\b", RegexOptions.Multiline);
+            var m = matcher.Match(source, searchFrom < source.Length ? searchFrom : source.Length);
+            return m.Success ? m.Index : -1;
+        }
+
         /// <inheritdoc/>
         public List<EnumMemberModel> ParseEnums(string source, string targetEnumName, MemberCategory category, int startIndex, HeaderMacroTable? macroContext = null)
         {
             // 0. X-Macro 宏展开预处理：还原对象宏/函数宏 token 为真实成员名序列。
             //    必须在剥注释与移除 #define 行之前执行——宏定义（SLAVE1_DIGITAL_INPUT_TABLE
             //    等）来自独立的 hwa_YTM32Config*.h，宏上下文由调用方传入。
+            // 识别「本应宏展开」的宏 token：靠 #if 块内「局部展开器（#define FOO(…) 首形参）」
+            // 与 #undef 之间调用的大写 token。该结构为纯 ASCII、不依赖注释，宏展开开启与否均可识别。
+            // 必须在展开前对原始 source 扫描——展开成功后宏名会被宏体替换，届时无法再定位。
+            var expansionMacros = ExtractExpanderMacroTokens(source);
+
             if (macroContext != null && !macroContext.IsEmpty)
                 source = macroContext.Expand(source);
 
@@ -118,6 +186,16 @@ namespace Allinone.Services.HwaIoGen
 
                     // 过滤掉 C 关键字和全小写 typedef 名称漏进来的情况
                     if (IsCKeyword(memberName)) continue;
+
+                    // 未定义宏的静默降级：跳过「本应宏展开却在展开后仍以宏名残留」的 token
+                    // （如 SLAVE1_DIGITAL_INPUT_TABLE，说明宏未在加载文件中定义）。#if 展开器结构已证明
+                    // 该 token 是宏调用占位（而非真实成员），故不依赖宏展开开关：宏已定义并成功展开时，
+                    // 真实成员名不会是该宏名，此判断不误伤；宏未定义/未加载配置源时直接剔除残留 token。
+                    if (expansionMacros.Contains(memberName))
+                    {
+                        _log?.Warn($"[HeaderParser] 宏 {memberName} 未在加载的文件中找到定义，已忽略其展开 token（可能漏拖配置宏文件）");
+                        continue;
+                    }
 
                     // 剔除 NUM_OF_xxx 计数结尾标记（如 NUM_OF_INPUTS），它们不是真实输入
                     if (memberName.StartsWith("NUM_OF_", StringComparison.Ordinal))

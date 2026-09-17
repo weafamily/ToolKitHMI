@@ -161,5 +161,109 @@ namespace Allinone.Tests.Services
             result.Should().HaveCount(3);
             result[1].MemberName.Should().Be("SLAVE1_DIGITAL_INPUT_TABLE", "无宏上下文时宏 token 退化为伪成员（旧行为基线）");
         }
+
+        [Fact]
+        public void ParseEnums_MacroDisabled_IfExpanderStruct_DropsPhantomToken_KeepsOthers()
+        {
+            // 宏展开开关关闭（macroContext = null）时 Expand 不执行，SLAVE1_DIGITAL_INPUT_TABLE 以字面
+            // token 残留；但 #if 展开器结构已证明它是宏调用占位（非真实成员），仍应剔除——修复
+            // 「SLAVE 伪 token 仍出现在生成代码」问题。识别只依赖 #if 结构，与注释、开关无关。
+            var source = @"typedef enum {
+                SI_A,
+#if (YTM32No1MaxDigitalInputByte > 0)
+#ifdef DI1_DEFINE
+#undef DI1_DEFINE
+#endif
+#define DI1_DEFINE(u8_signalName, u8_signalType, u8_mux, u8_channel) u8_signalName
+    SLAVE1_DIGITAL_INPUT_TABLE,
+#undef DI1_DEFINE
+#endif
+                SI_B
+            } INPUTS_ENUM;";
+
+            var parser = new HeaderParser();
+            // macroContext = null：等价于宏展开开关关闭
+            var result = parser.ParseEnums(source, "INPUTS_ENUM", MemberCategory.Input, startIndex: 0, null);
+
+            // 未定义宏 token 被剔除，SI_A / SI_B 保序且索引连续
+            result.Should().HaveCount(2);
+            result.Should().NotContain(m => m.MemberName.Contains("DIGITAL_INPUT_TABLE"), "未定义宏的残留 token 必须被忽略");
+            result[0].MemberName.Should().Be("SI_A");
+            result[0].GlobalIndex.Should().Be(0);
+            result[1].MemberName.Should().Be("SI_B");
+            result[1].GlobalIndex.Should().Be(1, "忽略伪成员后其余成员索引不得错位");
+        }
+
+        [Fact]
+        public void ParseEnums_MacroEnabledWithoutCommentDeclaration_KeepsTokenAsMember()
+        {
+            // 识别仅依赖 #if 展开器结构（不含该结构时的字面成员不得被误删）：源码既无 #if 展开器
+            // 也无注释时，SLAVE1_DIGITAL_INPUT_TABLE 无法被判定为宏——仍按字面成员保留。
+            var source = @"typedef enum {
+                SLAVE1_DIGITAL_INPUT_TABLE,
+                SI_B
+            } INPUTS_ENUM;";
+
+            var unrelatedContext = new HeaderMacroTable();
+            unrelatedContext.Capture("#define OTHER_CONFIG_MACRO 1");
+
+            var parser = new HeaderParser();
+            var result = parser.ParseEnums(source, "INPUTS_ENUM", MemberCategory.Input, startIndex: 0, unrelatedContext);
+
+            result.Should().HaveCount(2);
+            result[0].MemberName.Should().Be("SLAVE1_DIGITAL_INPUT_TABLE", "无注释声明时不识别为宏，按字面成员保留");
+        }
+
+        [Fact]
+        public void ParseEnums_MacroUndefined_NoComment_RecognizedByIfExpanderStruct_KeepsOthers()
+        {
+            // 无块注释，但符合标准 X-Macro #if 模板：#define 透传展开器（DI1_DEFINE(a…) a）
+            // 与 #undef 之间调用 SLAVE1_DIGITAL_INPUT_TABLE。宏未定义时应靠展开器结构识别并忽略。
+            var source = @"typedef enum {
+#if (YTM32No1MaxDigitalInputByte > 0)
+#ifdef DI1_DEFINE
+#undef DI1_DEFINE
+#endif
+#define DI1_DEFINE(u8_signalName, u8_signalType, u8_mux, u8_channel) u8_signalName
+    SLAVE1_DIGITAL_INPUT_TABLE,
+#undef DI1_DEFINE
+#endif
+    SI_B
+} INPUTS_ENUM;";
+
+            var unrelatedContext = new HeaderMacroTable();
+            unrelatedContext.Capture("#define OTHER_CONFIG_MACRO 1");
+
+            var parser = new HeaderParser();
+            var result = parser.ParseEnums(source, "INPUTS_ENUM", MemberCategory.Input, startIndex: 0, unrelatedContext);
+
+            result.Should().HaveCount(1, "无注释时靠 #if 展开器结构识别并忽略未定义宏 token，仅保留 SI_B");
+            result[0].MemberName.Should().Be("SI_B");
+            result[0].GlobalIndex.Should().Be(0, "忽略伪成员后索引连续");
+        }
+
+        [Fact]
+        public void ParseEnums_OutputGlobalExpander_KeepsRealMembers()
+        {
+            // OUTPUTS_DEFINE 是「全局展开器」（无 #undef 的透传函数宏）：其函数实参（SO_XX）是真实输出成员，
+            // 不得被当作「本应宏展开」的宏 token。回归：修复宏逻辑误删 OUTPUT 枚举全部成员。
+            var source = @"#define OUTPUTS_DEFINE(u8_outputIndex, u8_outputType, u8_grpName, u8_portName, u8_pinIndex, u8_activeLevel) u8_outputIndex
+#define OUTPUTS_TABLE \
+    OUTPUTS_DEFINE(SO_LF_POS_LAMP_EN_OUT, NSD83xx_OUT, 0, NSD83xx_SEL_1, NSD83xx_CHANNEL1, H),\
+    OUTPUTS_DEFINE(SO_RF_POS_LAMP_EN_OUT, NSD83xx_OUT, 0, NSD83xx_SEL_1, NSD83xx_CHANNEL2, H)
+typedef enum {
+    OUTPUTS_TABLE,
+    NUM_OF_OUTPUTS
+} OUTPUTS_ENUM;";
+
+            var parser = new HeaderParser();
+            var result = parser.ParseEnums(source, "OUTPUTS_ENUM", MemberCategory.Output, startIndex: 0);
+
+            result.Should().HaveCount(2, "OUTPUTS_TABLE 占位展开为真实成员，且不可被宏逻辑误删");
+            result[0].MemberName.Should().Be("SO_LF_POS_LAMP_EN_OUT");
+            result[0].GlobalIndex.Should().Be(0);
+            result[1].MemberName.Should().Be("SO_RF_POS_LAMP_EN_OUT");
+            result[1].GlobalIndex.Should().Be(1);
+        }
     }
 }
