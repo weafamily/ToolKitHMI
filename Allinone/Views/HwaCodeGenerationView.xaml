@@ -812,6 +812,10 @@
                                  Visibility="{Binding HasCanIdValidationResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                <!-- 追加校验信息时自动滚动到底部（用户上翻查看历史时不打断） -->
+                                <b:Interaction.Behaviors>
+                                    <behaviors:ListBoxAutoScrollBehavior />
+                                </b:Interaction.Behaviors>
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
