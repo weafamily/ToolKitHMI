@@ -35,7 +35,7 @@
 | UC-07 | 编辑单行勾选 | DataGrid 第一列复选框改 `IsSelected` → 徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + `RequestRegeneration()`（防抖，VM:1117-1131）→ `OnRegenDebounceTick`（VM:1103）→ `ExecuteGenerate` |
 | UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1103）→ `RequestRegeneration(debounce:false)` 即时 / `ExecuteGenerate`（VM:1133，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
 | UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `Hwa_Io_Gen_{yyyyMMdd_HHmmss}.c`，带生成时间戳多次导出互不覆盖）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1122）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
-| UC-10 | 展开/收起 CanId 面板 | 勾选/取消搜索栏「CANID配置」CheckBox → 右侧面板随 GridSplitter 三列布局展开/收起，左侧功能区占满全宽 | CheckBox `IsChecked="{Binding IsCanIdPanelVisible, Mode=TwoWay}"`（XAML:441）→ setter 联动 `RefreshCanIdFrameCounts`+`RefreshCanIdPreview`（VM:227-239） |
+| UC-10 | CanId 面板常驻展开、拖拽调宽 | 右侧 CanId 面板**常驻展开**（无收起开关）；三列布局左 70*/右 30*，左列 `MinWidth=760` / 右列 `MinWidth=360`（按 1K=1920 全屏核算，默认比例不触边界；大窗口右列按 30% 比例放大不设上限），经 GridSplitter 鼠标拖拽调节宽度（防挤压左侧） | 列定义（XAML:225-233）Column 0 `Width="70*" MinWidth=760` / Column 2 `Width="30*" MinWidth=360` |
 | UC-11 | 帧ID校验 / 应用配置 | 点「帧ID校验」→ 校验全部帧 ID（格式/范围 + 跨函数重复分配），结果区 ListBox 逐条显示（绿色=通过/红色=问题），**重复帧单元格橙色高亮**；点「仅本次生效」→ **联动执行帧ID校验**，通过后应用（仅内存生效）并按新配置**自动重新生成一次代码** | `ValidateFrameIdsCommand` → `ExecuteValidateFrameIds`（VM:332）/ `ApplyCanIdOnlyCommand` → `ExecuteApplyCanIdOnly`（VM:405，联动 `BuildFrameIdValidationReport` + 通过后 `ExecuteGenerate`） |
 | UC-12 | 手动修正帧 ID | 在帧映射手动修正列表直接编辑某帧 CAN ID（蓝色高亮 = 已修正，红色 = 非法输入）→ 点「仅本次生效」后生成代码按修正后的帧 ID 生成 | `CanIdFrameCell.Text`（TwoWay+UpdateSourceTrigger=PropertyChanged）→ `OnFrameCellEdited`（VM:556）维护 `_manualFrameIds`（VM:59）→ `ExecuteApplyCanIdOnly`（VM:405）经 `WithFrameIdOverrides` 合并进生效配置 |
 
@@ -54,7 +54,7 @@
 | F-06 | 代码预览 | 成员 + 总线策略 | 每行 `CodePreview`（VM:756-817） | 与最终生成代码同格式（复用 `CodeGenHelpers`） |
 | F-07 | 代码生成 | 勾选集合 + 全量快照 | 7 段 C 代码（VM:95-104 顺序） | 未勾选成员以 `//` 注释保留位序（CodeGenHelpers.cs:104） |
 | F-08 | 文件保存 | `GeneratedCode` | UTF-8 无 BOM `.c` 文件 | IO 异常转 `SaveFileResult`，不抛出（CodeFileSaver.cs:52-77） |
-| F-09 | 忙状态守卫 | `IsBusy` | 异步解析/生成中 4 个命令（Save/Browse/Drop/Clear）`CanExecute=false` + `IsInputEnabled=false` 禁用 CanFd 与 CANID配置 CheckBox（VM:212-227） | 见 §2.2 命令表 |
+| F-09 | 忙状态守卫 | `IsBusy` | 异步解析/生成中 4 个命令（Save/Browse/Drop/Clear）`CanExecute=false` + `IsInputEnabled=false` 禁用 CanFd CheckBox（VM:212-227） | 见 §2.2 命令表 |
 | F-15 | 文件输入自动链路 | 拖拽/浏览新增文件（`LoadFiles` 返回 true） | 自动后台解析 → 解析成功立即生成代码（`ExecuteAutoParseAndGenerateAsync` VM:1055）；无效/重复文件仅提示不触发 | 代际校验用 `ActivationScope.IsActive`（`ExecuteParseAsync` 内部 Enter 会取代外层句柄）；解析失败/取消时 `HasEnums=false` 不生成 |
 | F-16 | 勾选防抖自动重生成 | DataGrid 单行 `IsSelected` 变化 | `Member_PropertyChanged` → `RequestRegeneration()`（VM:1117-1131）：守卫前置（`!HasEnums \|\| IsBusy \|\| !IsActive`）→ `DispatcherTimer` 300ms 停止-重启，连续勾选仅最后一次触发 → Tick 到期 `ExecuteGenerate` | `LoadFiles`/`ExecuteClearFiles`/`OnNavigatedFrom`/`Destroy` 停止在途防抖；CanFd 切换/仅本次生效/解析完成走 `RequestRegeneration(debounce:false)` 即时路径 |
 | F-10 | CanId 配置三优先级加载 | 外部 `Files/hwa_canid_config.json` / 内嵌资源 | `OnNavigatedTo` 异步加载 → `_currentCanIdConfig` → 面板同步（VM:1010-1041） | 外部文件非法/缺失逐级回退；加载失败保留硬编码默认 |
@@ -76,7 +76,7 @@
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:618/633/685 |
 | 操作按钮配色 | 标题栏两操作按钮主次搭配（Material Outlined 描边配对，共享 `OutlinedButtonBase` 基样式——模板统一、悬停/按下底色经派生样式 Style.Triggers 覆写）：保存 .c 文件 Green 系 Outlined——透明底 + Green 700 `#388E3C` 描边/文字 + 悬停 Green 50 `#E8F5E9` + 按下 Green 100 `#C8E6C9`（主操作，绿色标主）；清空 .h 头文件 紫色系 Outlined——透明底 + Deep Purple 400 `#7E57C2` 描边/文字 + 悬停 Deep Purple 50 `#EDE7F6` + 按下 Deep Purple 100 `#D1C4E9`（次操作，紫与绿互补醒目）；两者均 112×32、禁用降透明 50%。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-85（OutlinedButtonBase+派生）、XAML:328-336（按钮组） |
-| CanFd 勾选标签 | CanFd CheckBox 的文字标签紫色系（Material Deep Purple 400 `#7E57C2`，Medium 字重），勾选框本体仍 `#37474F`；与面板开关「CANID配置」标签（`#7C9C92`）形成区分 | XAML:437 |
+| CanFd 勾选标签 | CanFd CheckBox 的文字标签紫色系（Material Deep Purple 400 `#7E57C2`，Medium 字重），勾选框本体仍 `#37474F` | XAML:437 |
 | 搜索框样式 | 底部线条风格（透明背景、底部 1px `#DDE0E8` 边线、高 26、悬停/聚焦 `#0078D4` 蓝色底线）；因需携带水印层而内联模板、不共享样式。水印「输入成员名关键字…」固定右端显示（`HorizontalAlignment=Right`；输入文本仍从左起始）；Text 为空串/null 时显示、有输入即隐藏，`IsHitTestVisible=False` 不拦截点击 | XAML:451-500（TextBox 模板）、XAML:476-484（Placeholder） |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
@@ -91,8 +91,8 @@
 HwaCodeGenerationView.xaml  (纯声明：三列 GridSplitter 布局/样式/DataGrid 列/2 个 Behavior)
         │  绑定：SaveCommand/DropFilesCommand/BrowseFileCommand/ClearFilesCommand
         │        StatusText/DropHintText/EnumMembers/ShowXxx/SearchText/IsCanFd/各计数
-        │        IsCanIdPanelVisible(开关CheckBox)/CanIdPreviewRows(预览)/CanIdValidationText(校验结果)
-        │        ValidateFrameIdsCommand/ApplyCanIdOnlyCommand/IsInputEnabled(忙态禁用CanFd与面板开关)
+        │        CanIdPreviewRows(预览)/CanIdValidationText(校验结果)
+        │        ValidateFrameIdsCommand/ApplyCanIdOnlyCommand/IsInputEnabled(忙态禁用CanFd)
         ▼
 HwaCodeGenerationViewModel  (BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime)
         │            ├── IHwaCodeGenService        (解析+生成+预览 业务门面)
@@ -109,7 +109,7 @@ HwaCodeGenService (编排 HeaderParser + DoutConfigParser + 7 个 IFunctionGener
 Common/CodeGenHelpers、Common/HwaCanIdConfig（共享格式化/配置模型）、Globals/CodeFileSaver（保存结果对象）
 ```
 
-View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令，code-behind 零业务逻辑（HwaCodeGenerationView.xaml.cs:11-17）。CanId 面板开关/输入/预览全部纯绑定（AGENTS 13.5），无任何事件处理器与 x:Name 访问。
+View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令，code-behind 零业务逻辑（HwaCodeGenerationView.xaml.cs:11-17）。CanId 面板输入/预览全部纯绑定（AGENTS 13.5），无任何事件处理器与 x:Name 访问。
 
 ### 2.2 状态管理
 
@@ -123,14 +123,13 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `GeneratedCode` | string | 空 | 触发 `SaveCommand` CanExecute 重算（VM:112-113） |
 | `HasFile` / `HasEnums` | bool | false | `HasFile` 驱动 Clear 命令；`HasEnums` 是自动生成/防抖重生成的幂等守卫条件 |
 | `IsBusy` | bool | false | 驱动 4 个命令 CanExecute + 联动 `IsInputEnabled`（setter 内 `RaisePropertyChanged`） |
-| `IsInputEnabled` | bool（计算属性 `!IsBusy`） | true | 异步解析/生成期间禁用 CanFd 与 CANID配置 CheckBox（XAML:432-433、441-442 绑定）；消除总线/面板切换与后台成员填充的数据竞争 |
+| `IsInputEnabled` | bool（计算属性 `!IsBusy`） | true | 异步解析/生成期间禁用 CanFd CheckBox（XAML:432-433 绑定）；消除总线切换与后台成员填充的数据竞争 |
 | `TargetEnumName` | string | `"INPUTS_ENUM"`（VM:49） | 单文件加载时按文件名推断覆盖（VM:418-422），仅显示参考 |
 | `ShowInput/ShowOutput/ShowAdc` | bool | true | **同时**批量改该类别成员 `IsSelected` + 重建过滤（VM:205-233） |
 | `SearchText` | string | 空 | 重建过滤（成员名 `OrdinalIgnoreCase` 包含匹配，VM:313-315） |
 | `IsCanFd` | bool | false | 切换 `_bus` 策略 → 清空 `GeneratedCode` → 重算全部预览 → **已解析时经 `RequestRegeneration(debounce:false)` 按新模式立即重新生成**（VM:680-688） |
 | `SelectedCount` / `{Input,Output,Adc}{Selected,Total}Count` | int | 0 | 只读缓存，由 `RefreshCategoryCounts` 推送 |
 | `EnumMembers` | `ObservableCollection<EnumMemberModel>` | 空 | DataGrid 数据源；默认视图承载过滤器 |
-| `IsCanIdPanelVisible` | bool | false | true=右侧面板展开；setter 展开时联动 `RefreshCanIdFrameCounts`+`RefreshCanIdPreview`（VM:228-240）；驱动三列 Grid ColumnDefinition Style Trigger 与 `GridSplitterResetBehavior`（XAML:254-258） |
 | `CanIdErrorText` | string | 空 | 帧单元格非法文本/应用失败的内部校验状态（驱动 Apply 按钮禁用；UI 无展示文本；基址输入已移除，基址经配置链预校验） |
 | `CanIdValidationText` | string | 空 | 帧ID校验结果文本（点「帧ID校验」写入；编辑/预览刷新后保留直至下次校验，仅清空头文件时清除）；setter 同步按 `\n` 拆分填充 `CanIdValidationIssues` |
 | `CanIdValidationIssues` | `ObservableCollection<string>` | 空 | 校验结果条目集合（每条问题一行，面板结果区 ListBox 数据源；由 `CanIdValidationText` setter 联动维护） |
@@ -185,7 +184,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 6. **不变量下沉解析层**：`GlobalIndex ≥ 0` 由 `HeaderParser` 保证（负显式值告警并回退自动计数，HeaderParser.cs:146-150），生成端无需防御 `arr[-1]` / `<< -1`。
 7. **业务逻辑门面**：`IHwaCodeGenService` 封装解析+生成+预览全流程，ViewModel 仅负责 UI 状态绑定与命令编排（SRP/DIP）。
 8. **配置不可变 + 三优先级加载**：`HwaCanIdConfig` 为 init-only 不可变对象（生成期间无法被 Apply 突变）；`IHwaCanIdConfigProvider` 实现"外部 JSON → 内嵌资源 → 硬编码默认"逐级回退，VM 不感知来源细节（DIP）。默认值以 `private const` 常量注入，避免静态实例 ↔ 实例属性默认值的循环初始化依赖（曾致 cctor 抛 NRE，HwaCanIdConfig.cs:34-39）。
-9. **面板开关联动集中 setter**：`IsCanIdPanelVisible` setter 内做"展开即刷新帧数与预览"，CheckBox 两态纯绑定无需命令；与 `GridSplitterResetBehavior` 附加行为协作清除拖动残留的列宽本地值（XAML:254-258，行为见 Behaviors/GridSplitterResetBehavior.cs）。
+9. **CanId 面板常驻 + 拖拽调宽**：右侧面板无收起开关，三列布局左 `70*`/右 `30*`，左列 `MinWidth=760` / 右列 `MinWidth=360`（无上限，大窗口随比例放大）；经 GridSplitter 鼠标拖拽调节，防挤压左侧功能区（XAML:225-233）。面板预览/帧数刷新由解析、帧数变更、Apply 等路径统一触发（`RefreshCanIdFrameCounts`+`RefreshCanIdPreview`），不再依赖展开 setter。
 10. **异常过滤器统一分级（P0 修复）**：命令回调与属性 setter 统一用 `catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))`——非致命转状态提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常被过滤器放行（保留原始堆栈，交由全局防线崩溃进程）。分级逻辑集中在 `Globals/FatalExceptionClassifier.cs`（与 App 全局处理器共用同一标准），`when` 过滤器优于 catch 内 rethrow：不进入 catch 块、不重置堆栈、finally 照常执行。
 
 ---
@@ -211,7 +210,6 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | CanId 配置接口 | Services/HwaIoGen/Abstractions/IHwaCanIdConfigProvider.cs | 配置供应契约 | XML 注释完整 |
 | 面板修正行模型 | Models/CanIdPreviewRow.cs | 修正列表 ListBox 显示模型 | sealed 类，单构造 `(FunctionName, FrameCount, FrameCells, IsLastRow=false)`（基址输入移除后错误占位行机制随之删除，基址经配置链预校验）。计算属性 `DisplayName`（`"InputMonitor(3)"`）；`IsLastRow=true` 的行不渲染底部分隔线 |
 | 帧修正单元格模型 | Models/CanIdFrameCell.cs | 每帧可编辑 CAN ID 单元格 | `BindableBase`；`(FrameIndex, ComputedValue, manualValue, edited)` 构造。`Text`（TwoWay，`"0x5FF"` 格式）变更时自行解析 → 更新 `ParsedValue`/`IsManual` → 经 `Edited` 回调通知 VM；`IsValid` = 十六进制可解析且 [0x000,0x7FF]；`IsManual`（解析值≠计算值）驱动 UI 蓝色高亮；`HasValidationIssue`（校验发现重复分配）驱动 UI 橙色高亮，由 VM 校验链路设置/重置；`FrameLabel` = `"帧00="` 前缀 |
-| 分割线重置行为 | Behaviors/GridSplitterResetBehavior.cs | 面板关闭时清除拖动残留列宽本地值 | 附加属性 `ResetTrigger`/`LeftColumnIndex`/`RightColumnIndex` 等 |
 | 帧ID验证行为 | Behaviors/CanIdFrameIdValidationBehavior.cs | 帧单元格 TextBox 的输入过滤 + 非法文本红色错误反馈（两层防护） | `Behavior<TextBox>`：①输入过滤（事前拦截）——PreviewTextInput 仅放行 hex 字符（x/X/h/H 仅限 `0x`/`&h` 前缀位置）、hex 部分长度 ≤ 3 位（0x7FF）、Ctrl+V 粘贴清洗（剔除非 hex、截断超长、保留前缀）、禁用输入法；②值校验（事后反馈）——TextChanged 复用 `HwaCanIdConfig.TryParseCanIdHex` + Min/Max（与 Model `IsValid` 同源）；非法 → 本地值注入 `ErrorBrush`（XAML 经 `{StaticResource CanIdError}` 注入）标红底线/文字 + `ErrorTooltip`；合法 → ClearValue 交还聚焦蓝/手动蓝触发器、恢复原始 ToolTip；分离时清除错误视觉 |
 | 保存器 | Globals/CodeFileSaver.cs | UTF-8 无 BOM 写盘 + 结果对象 | `SaveTextUtf8`(:45) |
 
@@ -314,12 +312,12 @@ HwaCodeGenerationView.xaml
 #### 3.9.1 布局结构（XAML:250-300、708、720-858）
 
 ```
-根 Grid（三列，Margin=16,16,16,12，挂 GridSplitterResetBehavior）
- ├─ Column 0（左列）：原功能区（标题栏+拖拽区+搜索栏+DataGrid），MinWidth=520
- │    宽度：面板收起 100* / 展开 72*（ColumnDefinition.Style + DataTrigger 绑 IsCanIdPanelVisible，XAML:266-292）
+根 Grid（三列，Margin=16,16,16,12）
+ ├─ Column 0（左列）：原功能区（标题栏+拖拽区+搜索栏+DataGrid），MinWidth=760，Width=70*
+ │    宽度：70*（与右列按星号份数分配）
  ├─ Column 1（中列）：GridSplitter（宽 4，ResizeBehavior=PreviousAndNext，XAML:708）
- │    宽度：收起 0（Width=0 隐藏）/ 展开 Auto
- └─ Column 2（右列）：CanId 配置面板（收起 0 / 展开 28*）
+ │    宽度：Auto（常驻，鼠标拖拽调节左右列）
+ └─ Column 2（右列）：CanId 配置面板（常驻展开，30*，MinWidth=360，无上限）
       Border（Margin=8,0,0,0，BorderThickness=0，CornerRadius=8，ClipToBounds）
       └─ DockPanel
            ├─ Bottom：操作按钮区（帧ID校验 Teal Outlined 描边 `#00796B` | 仅本次生效 Blue Outlined 描边 `#1976D2` Bold（页面主题色），参考工具栏保存/清空按钮的描边视觉语言，悬停/按下浅色填充经 Style.Triggers 覆写；单行两按钮等宽；上方无分隔线——白底与滚动区连为一体，XAML:727-757；按钮样式 XAML:155-214）
@@ -329,8 +327,7 @@ HwaCodeGenerationView.xaml
                 └─ 帧ID校验结果 ListBox（ItemsSource=CanIdValidationIssues，每条问题一个条目；外层 Border 描边 + 圆角，条目悬停浅灰 `#EBEDF3`/选中浅蓝 `#E3F2FD`（重写 ItemContainer 模板，移除默认蓝底）；绿色=通过/红色=问题，`Visibility` 由 `HasCanIdValidationResult` 控制）
 ```
 
-- **面板开关**：搜索栏 CanFd CheckBox 右侧的「CANID配置」CheckBox（XAML:441，`IsCanIdPanelVisible` TwoWay）——无命令、无事件、无 x:Name 访问（AGENTS 13.5 纯绑定）。
-- **GridSplitterResetBehavior**（XAML:251-258）：解决"拖动 splitter 后关闭面板，左列残留本地像素宽度不占满"——关闭时代码写本地值（左列=`100*`、右列=`0`）覆盖拖动残留；再次打开时 `ClearValue` 清除本地值交还 Style Trigger。参数：`LeftColumnIndex=0`、`MiddleColumnIndex=-1`（splitter 自身列不改写，跳过）、`RightColumnIndex=2`。
+- **GridSplitter 常驻拖拽**：左右列宽度由列定义钳制下限——左 `MinWidth=760` / 右 `MinWidth=360`（XAML:226-231），窗口过窄时两侧不被挤压、无限拖拽受限；按 1K=1920 全屏默认 70*/30* 比例不触边界。无面板开关（CheckBox 已移除），常驻展开。
 
 #### 3.9.2 配置数据流
 
@@ -385,7 +382,7 @@ _currentCanIdConfig（配置链加载/Apply 后更新）──► RefreshCanIdPr
 
 预览**全量帧显示、无截断**——帧数与生成器输出一一对应（生成器按实际成员数切帧，无上限）。
 
-**修正列表刷新触发点**（`RefreshCanIdFrameCounts`+`RefreshCanIdPreview` 成对调用）：① 构造函数（初始默认，VM:155）；② 面板展开（`IsCanIdPanelVisible` setter，VM:237-238）；③ 基址文本/帧方向变更；④ **解析完成**（`ExecuteParseAsync` 成员填充后，VM:987——面板展开时解析新文件修正列表即时同步，无需重开面板；已修正值为绝对 ID，刷新后保留）；⑤ **清空文件**（`ExecuteClearFiles` 后，修正列表回落单帧默认，VM:871）；⑥ **总线模式切换**（`IsCanFd` setter——帧切分口径随 CAN↔CANFD 变化，修正列表联动刷新，VM:673）。
+**修正列表刷新触发点**（`RefreshCanIdFrameCounts`+`RefreshCanIdPreview` 成对调用）：① 构造函数（初始默认，VM:155）；② 基址文本/帧方向变更；③ **解析完成**（`ExecuteParseAsync` 成员填充后，VM:987——面板展开时解析新文件修正列表即时同步，无需重开面板；已修正值为绝对 ID，刷新后保留）；④ **清空文件**（`ExecuteClearFiles` 后，修正列表回落单帧默认，VM:871）；⑤ **总线模式切换**（`IsCanFd` setter——帧切分口径随 CAN↔CANFD 变化，修正列表联动刷新，VM:673）。
 
 **帧映射手动修正语义**：
 - 修正值为**绝对 CAN ID**（覆盖基址+方向计算结果），会话内持久——基址变更、帧方向切换、帧数变化、文件重新解析后均保留；
@@ -433,7 +430,6 @@ _currentCanIdConfig（配置链加载/Apply 后更新）──► RefreshCanIdPr
 | `SaveCommand` / `BrowseFileCommand` / `DropFilesCommand` | `DelegateCommand` | 见命令表（Parse/Generate 命令已移除，自动链路替代） |
 | `ClearFilesCommand` | `DelegateCommand` | 清空已加载文件，重置初始状态 |
 | `ValidateFrameIdsCommand` / `ApplyCanIdOnlyCommand` | `DelegateCommand` | CanId 面板两命令（见 §2.2 命令表） |
-| `IsCanIdPanelVisible` | bool 读写 | 面板开关联动（展开即刷帧数与预览） |
 | `CurrentCanIdConfig` | `HwaCanIdConfig` 只读 | 当前生效配置投影 |
 | `CanIdErrorText` | string 只读 | 帧单元格非法/应用失败的内部校验状态（驱动 Apply 禁用；无 UI 展示） |
 | `CanIdPreviewRows` | `ObservableCollection<CanIdPreviewRow>` | 修正 ListBox 数据源（每行持可编辑 `FrameCells`） |
@@ -631,8 +627,8 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-033 | — | 构造时传 `null` log | 抛 `ArgumentNullException("log")`（VM:88-90） |
 | TC-HWA-034 | 已解析成员 | 调 `Destroy()` | `EnumMembers` 为空；后续修改原成员 `IsSelected` 不再改变 `SelectedCount`（事件已退订） |
 | TC-HWA-035 | — | 读 `KeepAlive` | `false`（导航离开即销毁） |
-| TC-HWA-036 | 新建 VM（3 个 mock） | 读 CanId 面板初始状态 | `IsCanIdPanelVisible=false`；`CanIdErrorText==""`；`CanIdPreviewRows.Count==4` 且各行 `FrameCells[0].Text` = `0x5FF`/`0x6FF`/`0x7FF`/`0x5F0`（按默认配置基址计算） |
-| TC-HWA-037 | 同上 | `IsCanIdPanelVisible = true` | 变更生效且 `CanIdPreviewRows` 刷新为 4 行默认预览（InputMonitor/OutputMonitor/AdcMonitor/接收回调） |
+| TC-HWA-036 | 新建 VM（3 个 mock） | 读 CanId 面板初始状态 | 面板常驻展开（无 `IsCanIdPanelVisible` 折叠属性）；`CanIdErrorText==""`；`CanIdPreviewRows.Count==4` 且各行 `FrameCells[0].Text` = `0x5FF`/`0x6FF`/`0x7FF`/`0x5F0`（按默认配置基址计算） |
+| TC-HWA-037 | 新建 VM | 面板常驻展开后经解析/Apply 路径 | `CanIdPreviewRows` 刷新为 4 行默认预览（InputMonitor/OutputMonitor/AdcMonitor/接收回调）；解析完成即即时同步（同 TC-HWA-046 回归，无需重开面板） |
 | TC-HWA-046 | 同 TC-036 | 先 `ApplyCanIdConfig` 自定义四基址，再 `ResetCanIdConfigToDefault()` | `CurrentCanIdConfig` 四基址回到 0x5FF/0x6FF/0x7FF/0x5F0；预览单元格同步回落默认计算值；帧级修正全部清空；外部 JSON 文件不被删除 |
 | TC-HWA-047 | 已加载 Input 成员并 Apply 基址 0x600 | 执行自动生成链路 | `GeneratedCode` 含 `s_pduInfo.id = 0x600;`（配置驱动生成） |
 | TC-HWA-050 | 已构造 VM | 传 null `canIdConfigProvider` 构造 | 抛 `ArgumentNullException("canIdConfigProvider")` |
@@ -649,7 +645,7 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-062 | Mock 解析 2 成员 + Generate 计数 | 拖入合法 .h | `GeneratedCode=="// V1"`、`HasEnums=true`、`Generate` 恰好调用 1 次（自动链路，无手动按钮）（HwaAutoPipelineTests） |
 | TC-HWA-063 | 无 | 拖入不存在路径 | `StatusText` 含「未发现有效」；`ParseAsync` 从未调用 |
 | TC-HWA-064 | 承接 062 完成首次链路 | 再次拖入同一文件 | `StatusText` 含「无需重复添加」；`ParseAsync` 仍仅 1 次 |
-| TC-HWA-065 | 无 | `IsBusy=true` → 读 `IsInputEnabled` → `IsBusy=false` | 忙态 `IsInputEnabled=false`（CanFd/CanId 面板禁用），复位后恢复 true |
+| TC-HWA-065 | 无 | `IsBusy=true` → 读 `IsInputEnabled` → `IsBusy=false` | 忙态 `IsInputEnabled=false`（CanFd 禁用），复位后恢复 true |
 | TC-HWA-066 | 承接 062 | 取消勾选首个成员，等待 300ms 防抖 | `GeneratedCode=="// V2"`（按最新勾选自动重生成） |
 | TC-HWA-067 | Mock ParseAsync 抛 `InvalidOperationException` | 拖入合法 .h | `StatusText` 含「解析失败」；`GeneratedCode` 保持空；不生成 |
 | TC-HWA-068 | 承接 062 | 读 `SaveCommand.CanExecute()` | `IsBusy=false` 且 `CanExecute()=true`（生成后保存按钮禁用必须解除） |
@@ -688,7 +684,7 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | 项 | 说明 |
 |---|---|
 | Mock 点 | `ILogService`、`IHeaderParser`、`IDoutConfigParser`、`IHwaCanIdConfigProvider` 四个构造注入接口（Moq `MockBehavior.Loose`，见 HwaCommandGuardTests.cs:17-24）；`LoadAsync` 可按需 Setup |
-| 无需 mock 的可控点 | `IsBusy`、`HasFile`、`HasEnums`、`GeneratedCode`、`IsCanIdPanelVisible` 均为公共可写属性，可直接构造守卫/面板场景；帧修正经 `CanIdPreviewRows` 单元格 `Text` 驱动（`ApplyCanIdConfig(HwaCanIdConfig)` 可直接注入配置级基址变更） |
+| 无需 mock 的可控点 | `IsBusy`、`HasFile`、`HasEnums`、`GeneratedCode` 均为公共可写属性，可直接构造守卫场景；帧修正经 `CanIdPreviewRows` 单元格 `Text` 驱动（`ApplyCanIdConfig(HwaCanIdConfig)` 可直接注入配置级基址变更；面板常驻展开，无折叠属性） |
 | 私有方法访问 | `ExecuteParseAsync` 通过反射 `BindingFlags.Instance \| NonPublic` 调用（HwaParseBackgroundTests.cs:47-49） |
 | UI 线程要求 | 涉及 `ObservableCollection` 与 `CollectionViewSource` 的用例需 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync`（HwaParseBackgroundTests.cs:23、62、85） |
 | 线程断言手法 | 在 mock 回调里记录 `Thread.CurrentThread.ManagedThreadId` 与 UI 线程 ID 比较（HwaParseBackgroundTests.cs:69/79/88-89） |

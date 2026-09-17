@@ -104,7 +104,7 @@ namespace Allinone.Tests.ViewModels
                 });
 
             var vm = CreateVm();
-            vm.IsCanIdPanelVisible = true;
+            // 面板常驻展开，构造后即生成预览；无需显式展开标记
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
             Task? parseTask = null;
             await DispatcherHelper.InvokeAsync(() => { parseTask = InvokeParseAsync(vm); });
@@ -119,7 +119,7 @@ namespace Allinone.Tests.ViewModels
         {
             var vm = CreateVm();
 
-            vm.IsCanIdPanelVisible.Should().BeFalse();
+            // 面板常驻展开，无 IsCanIdPanelVisible 折叠属性；构造后即按默认配置生成预览
             vm.CanIdErrorText.Should().BeEmpty();
             vm.CanIdValidationText.Should().BeEmpty("构造后尚未校验");
             vm.HasCanIdValidationResult.Should().BeFalse();
@@ -131,23 +131,8 @@ namespace Allinone.Tests.ViewModels
             vm.CanIdPreviewRows[3].FrameCells[0].Text.Should().Be("0x5F0", "接收回调帧0 = RxCallout 基址");
         }
 
-        // ────────────────────────── TC-HWA-037：面板展开刷新 ──────────────────────────
-
-        [Fact]
-        public void IsCanIdPanelVisible_SetTrue_RefreshesPreview4Rows()
-        {
-            var vm = CreateVm();
-
-            vm.IsCanIdPanelVisible = true;
-
-            vm.IsCanIdPanelVisible.Should().BeTrue();
-            vm.CanIdPreviewRows.Should().HaveCount(4);
-            vm.CanIdPreviewRows.Select(r => r.FunctionName).Should().Equal(
-                "InputMonitor",
-                "OutputMonitor",
-                "AdcMonitor",
-                HwaCanIdConfig.RxCalloutFuncName);
-        }
+        // （原 IsCanIdPanelVisible_SetTrue_RefreshesPreview4Rows 已随 CheckBox/折叠属性移除，
+        //   面板常驻展开，构造后即时生成 4 行预览，由 TC-HWA-036 的计数/顺序断言覆盖）
 
         // ────────────────────────── TC-HWA-046：重置默认 ──────────────────────────
 
@@ -382,9 +367,9 @@ namespace Allinone.Tests.ViewModels
             vm.ApplyCanIdOnlyCommand.Execute();
             vm.CurrentCanIdConfig.FrameIdOverrides.Should().HaveCount(1, "前置：修正已应用");
 
-            // Act：重开面板触发 RefreshCanIdPreview（计算配置剥离已生效修正后重建单元格）
-            vm.IsCanIdPanelVisible = false;
-            vm.IsCanIdPanelVisible = true;
+            // Act：常驻面板下帧数/配置变更触发预览重建（运算配置剥离已生效修正后重绘单元格），
+            // 二次 Apply 走同一刷新路径验证修正态保留
+            vm.ApplyCanIdOnlyCommand.Execute();
 
             // Assert：修正态保留——若计算配置未剥离已生效修正，
             // CreateFrameCell 会误判冗余（stored == computed）并清除修正存储
@@ -646,7 +631,6 @@ namespace Allinone.Tests.ViewModels
                     SourceDisplay = "内嵌资源（测试用）",
                 });
             var vm = CreateVm();
-            vm.IsCanIdPanelVisible = true;
 
             // Arrange：加载文件并解析——ExecuteParseAsync 内 Enter 激活 ActivationScope，
             // 使 OnNavigatedTo 的 IsActive 代际校验通过（直接调用无导航时 scope 未激活）

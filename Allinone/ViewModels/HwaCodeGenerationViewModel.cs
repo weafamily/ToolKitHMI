@@ -50,8 +50,7 @@ namespace Allinone.ViewModels
         /// <summary>配置链默认配置的来源枚举</summary>
         private HwaCanIdConfigSource _defaultCanIdConfigSource = HwaCanIdConfigSource.FallbackHardcode;
 
-        // ──────────── 右侧 CAN ID 配置面板（GridSplitter 可折叠）专属字段 ────────────
-        private bool _isCanIdPanelVisible;            // 右侧面板展开状态（折叠=false）
+        // ──────────── 右侧 CAN ID 配置面板（GridSplitter 常驻展开）专属字段 ────────────
         private string _canIdErrorText = string.Empty;
         private int _canIdInputFrames = 1;
         private int _canIdOutputFrames = 1;
@@ -152,7 +151,7 @@ namespace Allinone.ViewModels
             ClearFilesCommand = new DelegateCommand(ExecuteClearFiles, () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);
-            // 右侧面板两个操作按钮（面板开关由 CheckBox TwoWay 绑定 IsCanIdPanelVisible 驱动）
+            // 右侧 CanId 面板操作按钮
             ValidateFrameIdsCommand = new DelegateCommand(ExecuteValidateFrameIds);
             ApplyCanIdOnlyCommand = new DelegateCommand(ExecuteApplyCanIdOnly, CanExecuteCanIdApply)
                 .ObservesProperty(() => CanIdErrorText);
@@ -241,21 +240,6 @@ namespace Allinone.ViewModels
         public string CanIdConfigSourceDisplay => _canIdConfigSourceDisplay;
 
         // ═══════════════════ 右侧 CAN ID 配置面板（GridSplitter）绑定属性 ═══════════════════
-
-        /// <summary>右侧 CAN ID 配置面板是否展开（Gear Icon 切换，GridSplitter 右列宽度触发器）。</summary>
-        public bool IsCanIdPanelVisible
-        {
-            get => _isCanIdPanelVisible;
-            set
-            {
-                if (SetProperty(ref _isCanIdPanelVisible, value) && value)
-                {
-                    // 展开时立即同步最新帧数与预览（避免解析新文件后仍显示旧估算值）
-                    RefreshCanIdFrameCounts();
-                    RefreshCanIdPreview();
-                }
-            }
-        }
 
         public string CanIdErrorText
         {

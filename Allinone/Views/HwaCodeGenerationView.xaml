@@ -219,56 +219,16 @@
 
     <!-- ═══════════════════════════════════════════════════════════════════
          根布局：3 列 Grid（左=原功能区 | 中=GridSplitter | 右=CanId配置面板）
-         参考 UdsToolView：ColumnDefinition.Style + DataTrigger 控制右列折叠
-         ═══════════════════════════════════════════════════════════════════ -->
-    <!-- GridSplitterResetBehavior：面板关闭时清除拖动残留的像素宽度本地值，
-         恢复左列 100* 占满、右列 0 折叠；打开时 ClearValue 交还 Style Trigger 接管 -->
-    <Grid Margin="16,16,16,12"
-          behaviors:GridSplitterResetBehavior.ResetTrigger="{Binding IsCanIdPanelVisible}"
-          behaviors:GridSplitterResetBehavior.LeftColumnIndex="0"
-          behaviors:GridSplitterResetBehavior.MiddleColumnIndex="-1"
-          behaviors:GridSplitterResetBehavior.RightColumnIndex="2"
-          behaviors:GridSplitterResetBehavior.LeftColumnHiddenStarWidth="100">
+         右列常驻展开（不再折叠），经 GridSplitter 鼠标拖拽调节宽度；
+         左右列 MinWidth：左 760 / 右 360（按 1K=1920 全屏核算，默认 70*/30* 比例不触边界）-->
+    <Grid Margin="16,16,16,12">
         <Grid.ColumnDefinitions>
-            <!-- 左列：原功能区（展开时 100*，面板展开后自动分配剩余空间） -->
-            <ColumnDefinition MinWidth="520">
-                <ColumnDefinition.Style>
-                    <Style TargetType="ColumnDefinition">
-                        <Setter Property="Width" Value="100*" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsCanIdPanelVisible}" Value="True">
-                                <Setter Property="Width" Value="72*" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ColumnDefinition.Style>
-            </ColumnDefinition>
-            <!-- 中列：GridSplitter（仅面板展开时可见，否则宽度为0） -->
-            <ColumnDefinition Width="Auto">
-                <ColumnDefinition.Style>
-                    <Style TargetType="ColumnDefinition">
-                        <Setter Property="Width" Value="0" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsCanIdPanelVisible}" Value="True">
-                                <Setter Property="Width" Value="Auto" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ColumnDefinition.Style>
-            </ColumnDefinition>
-            <!-- 右列：CanId 配置面板（折叠态宽度 0，展开态 28*，最小宽度 360px） -->
-            <ColumnDefinition MinWidth="0">
-                <ColumnDefinition.Style>
-                    <Style TargetType="ColumnDefinition">
-                        <Setter Property="Width" Value="0" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsCanIdPanelVisible}" Value="True">
-                                <Setter Property="Width" Value="28*" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ColumnDefinition.Style>
-            </ColumnDefinition>
+            <!-- 左列：原功能区（70*/30* → 左70% 右30%），MinWidth=760；右列 MinWidth=360 -->
+            <ColumnDefinition MinWidth="760" Width="70*" />
+            <!-- 中列：GridSplitter（常驻，用于调节左右列宽度） -->
+            <ColumnDefinition Width="Auto" />
+            <!-- 右列：CanId 配置面板（占 30 份，MinWidth=360 防过窄；大窗口按比例放大不设上限） -->
+            <ColumnDefinition Width="30*" MinWidth="360" />
         </Grid.ColumnDefinitions>
 
         <!-- =============================================================
@@ -301,7 +261,7 @@
                          保存/清空按钮已移至帧ID校验面板（见右侧 CanId 面板第二行） -->
                 </StackPanel>
 
-                <!-- Gear Icon 按钮已移除：CanId 面板开关改为搜索栏 CanFd 右侧 CheckBox（IsCanIdPanelVisible TwoWay 绑定） -->
+                <!-- 旧 Gear Icon / CheckBox 面板开关已移除：右侧 CanId 面板改为常驻展开，宽度经 GridSplitter 鼠标拖拽调节 -->
 
                 <TextBlock Grid.Column="2" Text="{Binding StatusText}"
                            FontSize="11" Foreground="#616161" VerticalAlignment="Center"
@@ -400,15 +360,6 @@
                                   VerticalAlignment="Center"
                                   Cursor="Hand">
                             <TextBlock Text="CanFd" Foreground="#7E57C2" FontWeight="Medium"/>
-                        </CheckBox>
-                        <!-- CanId 面板开关：TwoWay 纯绑定（AGENTS 13.5.1），属性 setter 内驱动预览刷新；
-                             异步期间禁用同 IsInputEnabled（面板操作触发的预览重算与成员填充竞争） -->
-                        <CheckBox IsChecked="{Binding IsCanIdPanelVisible, Mode=TwoWay}"
-                                  IsEnabled="{Binding IsInputEnabled, Mode=OneWay}"
-                                  Foreground="#37474F" FontSize="11"
-                                  VerticalAlignment="Center" Margin="14,0,0,0"
-                                  Cursor="Hand">
-                            <TextBlock Text="CanId" Foreground="#C55A6F" FontWeight="Medium"/>
                         </CheckBox>
                     </StackPanel>
 
@@ -676,18 +627,17 @@
         </Grid>
 
         <!-- =============================================================
-             Column 1：GridSplitter（仅面板展开时显示）
+             Column 1：GridSplitter（常驻，用于调节左右列宽度）
              ============================================================= -->
         <GridSplitter Grid.Column="1"
                       Width="4"
                       HorizontalAlignment="Stretch"
                       VerticalAlignment="Stretch"
                       Background="{StaticResource CanIdBorder}"
-                      ResizeBehavior="PreviousAndNext"
-                      Visibility="{Binding IsCanIdPanelVisible, Converter={StaticResource BoolToVisibility}}" />
+                      ResizeBehavior="PreviousAndNext" />
 
         <!-- =============================================================
-             Column 2：右侧 CAN ID 配置面板（可折叠，GridSplitter 模式）
+             Column 2：右侧 CAN ID 配置面板（常驻展开，GridSplitter 调节宽度）
              右列 CAN ID 配置面板，绑定到 HwaCodeGenerationViewModel
              的 CanId* 属性与 Reset/Apply/ApplySave 命令。
              ============================================================= -->
@@ -695,8 +645,7 @@
                 Margin="8,0,0,0"
                 Background="{StaticResource CanIdPanelBg}"
                 BorderThickness="0"
-                CornerRadius="6"
-                Visibility="{Binding IsCanIdPanelVisible, Converter={StaticResource BoolToVisibility}}">
+                CornerRadius="6">
             <Border.Clip>
                 <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
                     <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
