@@ -44,7 +44,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-09 | 统计展示 | `MessageRateText` / `BusLoadText` | 速率为 VM 自算（-1 统计未启动 → `--`）；负载率为硬件侧查询值（-1 → `--`）；2 秒周期同步刷新 |
 | F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
 | F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
-| F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1568-1595`） |
+| F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 15 分钟（`StaleTimeoutMs = 900000` ms）未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1568-1595`） |
 | F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:683`、`CanToolViewModel.cs:141-152`）；**总线运行中禁用**（与其余工具栏配置控件一致）：映射窗口会改变 server 端映射使在跑连接与映射失配，刷新映射会无条件覆盖通道缓存并经 `RefreshChannelsAsync` 重建列表（`ItemsSource` 清空会把 `SelectedCanChannel` 回写 null → 默认波特率/发送通道复位），两条路径均会使 UI 显示与实际连接脱钩；命令体内另有 `IsBusOn` 兜底守卫 |
 
 ### 1.4 非功能需求

@@ -1534,7 +1534,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 启动超时清除定时器：每 10 秒扫描一次，移除 1 分钟内未更新的报文。
+        /// 启动超时清除定时器：每 10 秒扫描一次，移除超过 <see cref="StaleTimeoutMs"/>（15 分钟）未更新的报文。
         /// </summary>
         private void StartStaleCleanupTimer()
         {
@@ -1676,7 +1676,7 @@ namespace Allinone.ViewModels
             }
 
             // 超时清理定时器与页面生命周期绑定（而非总线连接）：页面常驻期间持续清理
-            // 60 秒未更新的报文，无论总线开/关。修复"断开总线或热插拔 Faulted 后定时器随
+            // 15 分钟未更新的报文，无论总线开/关。修复"断开总线或热插拔 Faulted 后定时器随
             // DetachMessageObserver 停止、残留报文永不超时清理"的失效问题。
             StartStaleCleanupTimer();
         }
