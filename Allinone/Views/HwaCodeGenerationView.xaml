@@ -43,6 +43,16 @@
             <GradientStop Color="#56ACAC" Offset="0.5" />
             <GradientStop Color="#3F8C8C" Offset="1" />
         </LinearGradientBrush>
+        <!--  拖拽区配色 — 与 DataGrid 列标题渐变（HwaHeaderBg）同族：底 / 描边 / 图标 / 主提示
+              同取湖绿 H=180、S≈34%，仅按明度分层（L 96% → 71% → 50.6%（= 列头中点实色）→ 32%）；
+              次提示降饱和至 S≈10%（湖绿灰）作弱化层级。
+              原为黄绿系（#F0F7E6 底 + #C8E6B4 描边 + #5CB85C 图标 + #3C763D 文字），与湖绿列头冷暖相冲；
+              新配色亦贴近右列 CanId 面板的 Teal 系（校验按钮 #00796B），三者同属青绿家族  -->
+        <SolidColorBrush x:Key="DropZoneBg" Color="#F1F8F8" />
+        <SolidColorBrush x:Key="DropZoneBorder" Color="#9CCECE" />
+        <SolidColorBrush x:Key="DropZoneIcon" Color="#56ACAC" />
+        <SolidColorBrush x:Key="DropZoneText" Color="#366D6D" />
+        <SolidColorBrush x:Key="DropZoneHint" Color="#6E8585" />
         <!-- 帧ID校验结果 Log 列表上限高度：超出后在 ListBox 内部滚动并显示垂直滚动条，
              避免竖向 StackPanel 给予无限高度导致撑满全部条目（外层 ScrollViewer 才滚动） -->
         <sys:Double x:Key="CanIdLogMaxHeight">280</sys:Double>
@@ -230,7 +240,7 @@
         </Style>
     <!--  HwaCodeGenerationView 列标题样式 — 局部覆盖共享样式（与 CanToolView 列头同款湖绿渐变）：
               背景 HwaHeaderBg 湖绿同色系渐变 + 白字，BasedOn 共享 MaterialDataGridColumnHeaderStyle；
-              与右列 CanId 面板绿色系（拖拽区/校验按钮）视觉一致  -->
+              与拖拽区（DropZone* 湖绿系）、右列 CanId 面板 Teal 系（校验按钮 #00796B）同属青绿家族  -->
         <Style x:Key="HwaColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
@@ -299,8 +309,8 @@
                     Margin="0,0,0,12"
                     CornerRadius="10"
                     BorderThickness="2"
-                    BorderBrush="#C8E6B4"
-                    Background="#F0F7E6"
+                    BorderBrush="{StaticResource DropZoneBorder}"
+                    Background="{StaticResource DropZoneBg}"
                     Cursor="Hand"
                     AllowDrop="True">
                 <b:Interaction.Behaviors>
@@ -311,18 +321,18 @@
                             HorizontalAlignment="Center"
                             IsHitTestVisible="False">
                     <Path Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 13v-4H8l4-4 4 4h-3v4h-2z"
-                          Fill="#5CB85C" Width="32" Height="32"
+                          Fill="{StaticResource DropZoneIcon}" Width="32" Height="32"
                           Stretch="Uniform"
                           HorizontalAlignment="Center"
                           Margin="0,0,0,8" />
                     <TextBlock Text="{Binding DropHintText}"
                                FontSize="14"
-                               Foreground="#3C763D"
+                               Foreground="{StaticResource DropZoneText}"
                                TextAlignment="Center"
                                HorizontalAlignment="Center" />
                     <TextBlock Text="支持拖拽多个 .h / .c 文件（可分次拖拽追加）|  或点击此处浏览选择"
                                FontSize="11"
-                               Foreground="#999999"
+                               Foreground="{StaticResource DropZoneHint}"
                                TextAlignment="Center"
                                HorizontalAlignment="Center"
                                Margin="0,4,0,0" />
