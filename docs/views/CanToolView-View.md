@@ -134,7 +134,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 | `ICanServiceFactory` | 工厂委托注册，注册 TOSUN/KVASER（`App.xaml.cs:358-364`） | Manager 内部按需创建 |
 | View↔VM | `RegisterForNavigation<CanToolView, CanToolViewModel>()`（`App.xaml.cs:417`） | Prism 自动装配 |
 
-构造函数仅做非空校验、命令初始化、获取 `CollectionView` 引用，**不做硬件操作**（`CanToolViewModel.cs:112-153`），符合 AGENTS §2.4。
+构造函数仅做非空校验、热插拔订阅（`deviceMonitor` 非空时挂 `DeviceChanged`）、命令初始化，**不做硬件操作**（`CanToolViewModel.cs:111-152`），符合 AGENTS §2.4。
 
 ### 2.4 生命周期
 
@@ -292,7 +292,7 @@ LogService                        CanServiceManager
 
 | 成员 | 签名 | 说明 |
 |---|---|---|
-| 构造 | `CanToolViewModel(ILogService log, ICanServiceManager canManager)` | 两参数均非空校验，抛 `ArgumentNullException`（`:115-116`） |
+| 构造 | `CanToolViewModel(ILogService log, ICanServiceManager canManager, IHardwareDeviceMonitor? deviceMonitor = null)` | `log`/`canManager` 非空校验抛 `ArgumentNullException`（`:114-115`）；`deviceMonitor` 为可选参数（DI 注入热插拔监视器单例），非空时订阅 `DeviceChanged`（`:121-122`），`Destroy` 退订（`:1725`） |
 | `DriverTypes` | `ObservableCollection<string> { get; }` | `Enum.GetNames<CanHardwareType>()` = `["KVASER","TOSUN"]` |
 | `SelectedDriverType` | `string { get; set; }` | 设值触发硬件切换（异步、不阻塞 setter） |
 | `CanChannels` | `ObservableCollection<CanChannelInfo> { get; }` | 显示 `ChannelName` |
@@ -317,6 +317,7 @@ LogService                        CanServiceManager
 | `FrameTypes` / `DirectionOptions` | 枚举集合 | 下拉源 |
 | `DlcOptions` | `ObservableCollection<string> { get; private set; }` | STD 9 项 / FD 16 项 |
 | `IsPeriodicRunning` | `bool { get; }` | 派生自 `_periodicRunner?.IsRunning`；无 XAML 绑定，用于 Start/Stop 幂等判定与状态通知（`:536`） |
+| `IsSendIdEditable` | `bool { get; }` | `!IsPeriodicRunning`（`:539`）；"SendId" 输入框 `IsEnabled` 绑定（`CanToolView.xaml:1018`）——周期发送运行中锁定 ID，停止后方可修改 |
 | `ToggleBusCommand` / `ToggleSendPanelCommand` / `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | `ICommand { get; }` | 见 2.2（周期启停已无独立命令，由 `IsPeriodicSendChecked` setter 驱动） |
 | `OnNavigatedTo` / `IsNavigationTarget` / `OnNavigatedFrom` | `INavigationAware` | 见 2.4 |
 | `KeepAlive` | `bool { get; }` → `true` | `IRegionMemberLifetime` |
@@ -331,7 +332,7 @@ LogService                        CanServiceManager
 | `SwitchHardwareAsync(type, ct)` | `:566`（VM `SwitchHardwareAsync` 内，切换流程与"打开 GUI 前补切"共用）、`:703`（连接前确保） | 切换底层驱动；激活新驱动后强制其重枚举设备通道（`Task.Run` 后台调 `RefreshAvailableChannels()`），覆盖跨类型热插拔。**打开 TSMaster GUI 前的补切不再直调本方法**，改走 VM 守卫版 `SwitchHardwareAsync`（`:1401`）——直调只换服务引用并断开通道，会让 `IsBusOn` 与实际连接状态脱钩 |
 | `GetAvailableChannels()` | `:782`（`Task.Run` 内） | 枚举通道（缓存读取），填充 `CanChannels`/`SendChannelOptions` |
 | `RefreshAvailableChannels()` | `:881`（热插拔 `Task.Run` 内） | 强制重扫描通道：Manager 多态分派到 `ICanDeviceScanner.RescanChannels()`（Kvaser 重初始化 CANlib、TOSUN 重读 server 映射），不支持则降级普通枚举；保证不抛异常 |
-| `IHardwareDeviceMonitor.DeviceChanged` | 构造函数订阅、`Destroy` 退订（`:123`/`:1725`） | WM_DEVICECHANGE 设备插拔事件 → `RescanChannelsOnDeviceChangeAsync` 重扫描；连发事件经 `_channelsRescanning` Interlocked 去重 |
+| `IHardwareDeviceMonitor.DeviceChanged` | 构造函数订阅、`Destroy` 退订（`:122`/`:1725`） | WM_DEVICECHANGE 设备插拔事件 → `RescanChannelsOnDeviceChangeAsync` 重扫描；连发事件经 `_channelsRescanning` Interlocked 去重 |
 | `GetBaudrates(bool isCanFd)` | `:572`（`Task.Run` 内，两次） | 填充标准/FD 波特率列表 |
 | `ConnectChannelDetailedAsync(config)` | `:717` | 连接 + 启动接收（结构化结果） |
 | `GetConnectedChannel()` | `:755`（断开）、`:1746`（Destroy） | 取当前通道号 |
@@ -503,7 +504,7 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 - `ICanServiceManager`：`Mock<ICanServiceManager>(MockBehavior.Strict)`，需预设 `CurrentHardwareType`、`GetAvailableChannels`、`GetBaudrates(false/true)`、`SwitchHardwareAsync`、`IsTosunMappingLoaded`、`GetConnectedChannel`、`AttachObserver`、`DetachObserver`、`SendAsync`、`ConnectChannelDetailedAsync`、`RefreshTosunMappings`、`OpenTosunGuiAsync`（既有基线见 `CanToolViewModelTests.cs:39-69`）。
 
 **UI 线程要求**
-- 必须使用 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` 在 UI 线程构造 VM（构造函数调用 `CollectionViewSource.GetDefaultView`）与操作 `Messages`（`BatchObservableCollection` 依赖 Dispatcher）（`CanToolViewModelTests.cs:29,39-69`）。
+- 必须使用 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` 在 UI 线程构造 VM 与操作 `Messages`（`BatchObservableCollection` 的跨线程调度取自 `Application.Current.Dispatcher`）（`CanToolViewModelTests.cs:29,39-69`）。
 - 异步链（`SafeSwitchHardwareAsync`、`FlushMessages` 后台段、`Task.Run` 枚举）需轮询等待或 `await` 反射返回的 `Task`，参考 `:121-124,137-141,585-586`。
 
 **私有成员反射入口（既有基线已用）**
