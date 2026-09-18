@@ -57,6 +57,12 @@ namespace Allinone.Tests.Services
                 RunNative(() => Interlocked.Increment(ref NativeCalls));
             }
 
+            /// <summary>S1 测试用：执行自定义原生调用体（观测互斥性）。</summary>
+            public void DoNativeCall(Action body)
+            {
+                RunNative(body);
+            }
+
             /// <summary>模拟阻塞原生调用（等待 ReleaseNative 信号后才返回）。</summary>
             public void DoBlockingNativeCall()
             {
@@ -130,6 +136,69 @@ namespace Allinone.Tests.Services
             svc.Dispose();
             svc.DisposeCoreCalls.Should().Be(1);
         }
+
+        #region S1：原生调用串行化（TSMaster AV 崩溃修复）
+
+        [Fact]
+        public async Task RunNative_ConcurrentCalls_AreMutuallyExclusive()
+        {
+            // Arrange：并发进入原生层的线程数观测（互斥时峰值恒为 1）
+            var svc = new FakeHardwareService();
+            int inFlight = 0, maxInFlight = 0;
+            const int parallelism = 8;
+
+            // Act：8 个线程并发执行原生调用，体内观测同时在原生层内的线程数
+            var tasks = Enumerable.Range(0, parallelism).Select(_ => Task.Run(() =>
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    svc.DoNativeCall(() =>
+                    {
+                        int now = Interlocked.Increment(ref inFlight);
+                        int observed;
+                        do { observed = maxInFlight; }
+                        while (now > observed &&
+                               Interlocked.CompareExchange(ref maxInFlight, now, observed) != observed);
+                        Thread.SpinWait(200); // 拉长窗口放大竞态
+                        Interlocked.Decrement(ref inFlight);
+                    });
+                }
+            })).ToArray();
+            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(15));
+
+            // Assert：任何时刻原生层内至多 1 个线程
+            maxInFlight.Should().Be(1, "原生 API 非线程安全，RunNative 必须串行化（S1）");
+            svc.Dispose();
+        }
+
+        [Fact]
+        public async Task Dispose_WithThreadWaitingOnNativeLock_CompletesWithoutDeadlock()
+        {
+            // Arrange：线程 A 持有串行锁（阻塞原生调用）；线程 B 持有租约、阻塞在锁等待上
+            var svc = new FakeHardwareService();
+            var taskA = Task.Run(() => svc.DoBlockingNativeCall());
+            svc.NativeEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+            var bStarted = new ManualResetEventSlim(false);
+            var taskB = Task.Run(() => { bStarted.Set(); svc.DoNativeCall(); });
+            bStarted.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+            await Task.Delay(100);
+            taskB.IsCompleted.Should().BeFalse("锁被 A 持有期间 B 必须等待（串行化生效）");
+
+            // Act：此刻 Dispose——B 持有租约阻塞在锁上，guard 必须等 B 放行后归零
+            var disposeTask = Task.Run(() => svc.Dispose());
+            await Task.Delay(200);
+            disposeTask.IsCompleted.Should().BeFalse("B 的在途租约未退出前 Dispose 不得完成");
+
+            svc.ReleaseNative.Set(); // A 退出 → 释放锁 → B 进入并退出 → 租约归零 → Dispose 完成
+            await Task.WhenAll(taskA, taskB, disposeTask).WaitAsync(TimeSpan.FromSeconds(10));
+
+            // Assert
+            svc.NativeCalls.Should().Be(2);
+            svc.DisposeCoreCalls.Should().Be(1);
+        }
+
+        #endregion
 
         #region MarkChannelFaulted（热插拔断开回归测试）
 

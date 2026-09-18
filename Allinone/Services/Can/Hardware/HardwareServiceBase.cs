@@ -31,6 +31,12 @@ namespace Allinone.Services.Can.Hardware
         private readonly ConcurrentDictionary<int, bool> _connectedChannels = new();
         // P0-5 修复：原生调用活跃期租约——"卸载原生库前必须无在途 P/Invoke"由本组件统一保证
         private readonly NativeCallGuard _nativeGuard = new();
+        // S1 修复：原生调用串行化锁——TSMaster（Delphi DLL）/ Kvaser canlib 原生 API 均非线程安全，
+        // 所有经 RunNative 的 P/Invoke 必须互斥进入；否则并发调用（如 connect 序列与热插拔重扫的
+        // tsapp_get_mapping 循环）会损坏原生堆，表现为后续原生调用内 AccessViolationException。
+        // 注意：原生回调路径（EnterNative/ExitNative）不持有本锁——回调由原生线程发起，
+        // 阻塞回调线程可能与原生内部锁形成死锁，且回调内不调用原生 API（无需互斥）。
+        private readonly SemaphoreSlim _nativeCallLock = new(1, 1);
         protected readonly CanMessageSubject MessageSubject;
         protected readonly List<ITransmissionStrategy> Strategies = new();
 
@@ -256,18 +262,27 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 安全执行原生调用（无返回值）：进入租约计数，调用结束后释放。
         /// 子类所有 P/Invoke 必须经此执行，确保 Dispose 卸载原生库时无在途调用。
+        /// S1：进入原生层前先取 <see cref="_nativeCallLock"/> 串行化——原生 API 非线程安全。
+        /// 锁获取顺序：租约（Enter）→ 串行锁（Wait）；等待串行锁期间持有租约，
+        /// Dispose 会等待其完成，不会在在途调用存在时卸载原生库。
         /// </summary>
         /// <param name="nativeCall">原生调用委托</param>
         /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
         protected void RunNative(Action nativeCall)
         {
             _nativeGuard.Enter();
-            try { nativeCall(); }
+            try
+            {
+                _nativeCallLock.Wait();
+                try { nativeCall(); }
+                finally { ReleaseNativeCallLock(); }
+            }
             finally { _nativeGuard.Exit(); }
         }
 
         /// <summary>
-        /// 安全执行原生调用（有返回值）：进入租约计数，调用结束后释放。
+        /// 安全执行原生调用（有返回值）：进入租约计数 + 串行化（同 <see cref="RunNative(Action)"/>），
+        /// 调用结束后释放。
         /// </summary>
         /// <typeparam name="T">返回值类型</typeparam>
         /// <param name="nativeCall">原生调用委托</param>
@@ -275,8 +290,24 @@ namespace Allinone.Services.Can.Hardware
         protected T RunNative<T>(Func<T> nativeCall)
         {
             _nativeGuard.Enter();
-            try { return nativeCall(); }
+            try
+            {
+                _nativeCallLock.Wait();
+                try { return nativeCall(); }
+                finally { ReleaseNativeCallLock(); }
+            }
             finally { _nativeGuard.Exit(); }
+        }
+
+        /// <summary>
+        /// 释放原生调用串行锁。按 AGENTS 4.1 容忍 ObjectDisposedException / SemaphoreFullException，
+        /// 避免 finally 中抛异常掩盖原生调用的真实结果。
+        /// </summary>
+        private void ReleaseNativeCallLock()
+        {
+            try { _nativeCallLock.Release(); }
+            catch (ObjectDisposedException) { }
+            catch (SemaphoreFullException) { }
         }
 
         /// <summary>
@@ -318,6 +349,8 @@ namespace Allinone.Services.Can.Hardware
             try { _connectLock.Wait(TimeSpan.FromSeconds(2)); } catch { }
             try { _connectLock.Release(); } catch { }
             _connectLock.Dispose();
+            // 原生串行锁：_nativeGuard.Dispose 已保证在途原生调用（含等待锁者）全部归零后才走到这里
+            _nativeCallLock.Dispose();
             MessageSubject.Dispose();
             _connectedChannels.Clear();
         }
