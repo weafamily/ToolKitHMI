@@ -130,13 +130,26 @@ namespace Allinone.ViewModels
                     && (!CanfdSupported || SelectedCanfdBaudrate != null)
                     && !IsConnecting);
             ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
-            OpenTMasterCommand = new DelegateCommand(async () => await OpenTMasterAsync());
-            // 修复：Command 的 CanExecute 依赖 IsTosunSelected，但 Prism DelegateCommand 不会自动监听属性变化。
-            // 必须显式订阅 PropertyChanged，在 IsTosunSelected 变化时 RaiseCanExecuteChanged。
+            // 两个 TOSUN 专用按钮与其余工具栏配置控件保持一致：总线运行期间一律禁用。
+            // 原因：它们触达的是被设计判定为"连接态不可信"的路径——
+            //   ①打开映射窗口（tsapp_show_channel_mapping_window）会改变 server 端映射，
+            //     运行中的连接句柄与映射随即失配，服务不校验、不会自动断开；
+            //   ②刷新映射会无条件覆盖 _cachedChannels，并经 RefreshChannelsAsync 重建
+            //     CanChannels/SendChannelOptions，清空 ItemsSource 会把 SelectedCanChannel
+            //     回写为 null 并触发默认波特率与发送通道复位 → UI 显示与实际连接脱钩
+            //     （连接态热插拔路径正是为此显式跳过重扫，见 RescanChannelsOnDeviceChangeAsync）。
+            OpenTMasterCommand = new DelegateCommand(
+                async () => await OpenTMasterAsync(),
+                () => IsTosunSelected && IsNotBusOn)
+                // 修复：Command 的 CanExecute 依赖 IsTosunSelected / IsBusOn，但 Prism DelegateCommand
+                // 不会自动监听属性变化，必须显式订阅 PropertyChanged 以触发 RaiseCanExecuteChanged。
+                .ObservesProperty(() => IsTosunSelected)
+                .ObservesProperty(() => IsBusOn);
             RefreshTosunMappingsCommand = new DelegateCommand(
                 async () => await RefreshTosunMappingsAsync(), // P1-15：硬件 IO 后台化，不冻结 UI
-                () => IsTosunSelected)
-                .ObservesProperty(() => IsTosunSelected);
+                () => IsTosunSelected && IsNotBusOn)
+                .ObservesProperty(() => IsTosunSelected)
+                .ObservesProperty(() => IsBusOn);
         }
 
         #region 工具栏属性
@@ -1360,6 +1373,13 @@ namespace Allinone.ViewModels
                 return;
             }
 
+            // 兜底守卫（命令 CanExecute 已禁用按钮）：运行中改映射会使连接句柄与映射失配
+            if (IsBusOn)
+            {
+                LogWarn("[TOSUN] 总线运行中，无法打开通道映射窗口，请先关闭总线");
+                return;
+            }
+
             // 消抖：1秒内连续点击只响应第一次
             long nowMs = Environment.TickCount64;
             long lastMs = Interlocked.Read(ref _lastOpenGuiClickMs);
@@ -1376,8 +1396,9 @@ namespace Allinone.ViewModels
                 if (hwType != null && _canManager.CurrentHardwareType != hwType.Value)
                 {
                     LogInfo($"[TOSUN] 硬件尚未切换到 TOSUN，先切换硬件...");
-                    await _canManager.SwitchHardwareAsync(hwType.Value);
-                    await RefreshChannelsAsync(); // P1-15：后台硬件枚举，不冻结 UI
+                    // 走 VM 守卫版切换流程（含断开总线、通道/波特率刷新），
+                    // 不直调 Manager——后者只换服务引用并断开通道，会让 IsBusOn 与实际连接状态脱钩
+                    await SwitchHardwareAsync(hwType.Value);
                 }
 
                 bool result = await _canManager.OpenTosunGuiAsync();
@@ -1411,6 +1432,16 @@ namespace Allinone.ViewModels
                 LogWarn("[TOSUN] 仅 TOSUN 驱动支持刷新真实通道映射");
                 return;
             }
+
+            // 兜底守卫（命令 CanExecute 已禁用按钮）：连接态 server 映射视图滞后且抖动，
+            // 重扫会覆盖 _cachedChannels 并经 RefreshChannelsAsync 重建列表，
+            // 导致显示通道/波特率/发送通道与硬件实际连接脱钩（同 RescanChannelsOnDeviceChangeAsync 的连接态跳过约定）
+            if (IsBusOn)
+            {
+                LogWarn("[TOSUN] 总线运行中，无法刷新通道映射，请先关闭总线");
+                return;
+            }
+
             try
             {
                 var result = await Task.Run(() => _canManager.RefreshTosunMappings());

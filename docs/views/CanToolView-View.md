@@ -20,8 +20,8 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | UC-04 | 周期发送启停（Cycle） | 同一按钮（"开始周期"/"停止周期"） | `StartPeriodicAsync` / `StopPeriodic` `CanToolViewModel.cs:1378-1421` |
 | UC-06 | 硬件切换（KVASER ⇄ TOSUN） | 驱动类型下拉框 `CanToolView.xaml:597-603` | `SelectedDriverType` setter → `SafeSwitchHardwareAsync` `CanToolViewModel.cs:149-164,570-591` |
 | UC-07 | 总线负载/流量观察 | 统计区"消息速率 xx.x msg/s \| 总线负载率 xx.x %" `CanToolView.xaml:850-870` | `StartRateCounter`（2 秒窗口，速率 + `QueryBusLoadAsync` 负载率轮询）`CanToolViewModel.cs:1188-1259` |
-| UC-08 | 打开 TSMaster GUI | "TSMaster GUI" 按钮 `CanToolView.xaml:613-622` | `OpenTMasterAsync`（1 秒消抖）`CanToolViewModel.cs:1248-1290` |
-| UC-09 | 刷新 TOSUN 通道映射 | 刷新图标按钮 `CanToolView.xaml:623-630` | `RefreshTosunMappingsAsync` `CanToolViewModel.cs:1300-1328` |
+| UC-08 | 打开 TSMaster GUI | "TSMaster GUI" 按钮 `CanToolView.xaml:613-622` | `OpenTMasterAsync`（1 秒消抖；**总线运行中禁用**）`CanToolViewModel.cs:1368-1418` |
+| UC-09 | 刷新 TOSUN 通道映射 | 刷新图标按钮 `CanToolView.xaml:623-630` | `RefreshTosunMappingsAsync`（**总线运行中禁用**）`CanToolViewModel.cs:1428-1466` |
 | UC-10 | 发送面板折叠 | 面板 Header 点击 `CanToolView.xaml:879-883,1065-1069` | `ToggleSendPanelCommand` `CanToolViewModel.cs:130` |
 | UC-11 | CAN FD / BRS 联动配置 | Canfd、Brs 复选框 `CanToolView.xaml:671-687` | `CanfdSupported` / `SelectedCanfdBaudrate` / `IsBrsEnabled` `CanToolViewModel.cs:202-272` |
 
@@ -45,7 +45,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
 | F-12 | DLC 感知的数据输入 | `SendDataMaxBytes` + `CanDataHexInputBehavior` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`） |
 | F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 60s 未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:107,1551-1581`） |
-| F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:612`、`CanToolViewModel.cs:134-137`） |
+| F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:612`、`CanToolViewModel.cs:138-153`）；**总线运行中禁用**（与其余工具栏配置控件一致）：映射窗口会改变 server 端映射使在跑连接与映射失配，刷新映射会无条件覆盖通道缓存并经 `RefreshChannelsAsync` 重建列表（`ItemsSource` 清空会把 `SelectedCanChannel` 回写 null → 默认波特率/发送通道复位），两条路径均会使 UI 显示与实际连接脱钩；命令体内另有 `IsBusOn` 兜底守卫 |
 
 ### 1.4 非功能需求
 
@@ -122,8 +122,8 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 | `ToggleBusCommand` | `ToggleBusAsync` | 驱动非空 && 通道非空 && 波特率非空 && (!FD ‖ FD 波特率非空) && !`IsConnecting` | `NotifyCommandState()` 手动 Raise（`:1171-1172`） |
 | ~~`StartPeriodicCommand`/`StopPeriodicCommand`~~ | ~~`StartPeriodicAsync`/`StopPeriodic`~~ | **已移除**：周期启停改由 `IsPeriodicSendChecked`（TwoWay 可写属性）setter 驱动——勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；运行中改 `SendPeriod` 即时重启（新间隔生效）；`CanSendEnabled` 门控发送按钮 | — |
 | `ToggleSendPanelCommand` | 取反发送面板状态 | 恒真 | — |
-| `OpenTMasterCommand` | `OpenTMasterAsync` | 恒真（体内校验 TOSUN + 1s 消抖） | — |
-| `RefreshTosunMappingsCommand` | `RefreshTosunMappingsAsync` | `IsTosunSelected` | `ObservesProperty(IsTosunSelected)`（`:137`） |
+| `OpenTMasterCommand` | `OpenTMasterAsync` | `IsTosunSelected && IsNotBusOn`（体内另有 `IsBusOn` 兜底守卫 + 1s 消抖） | `ObservesProperty(IsTosunSelected)` / `ObservesProperty(IsBusOn)`（`:143-146`） |
+| `RefreshTosunMappingsCommand` | `RefreshTosunMappingsAsync` | `IsTosunSelected && IsNotBusOn`（体内另有 `IsBusOn` 兜底守卫） | `ObservesProperty(IsTosunSelected)` / `ObservesProperty(IsBusOn)`（`:150-153`） |
 
 ### 2.3 依赖注入
 
@@ -237,11 +237,12 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 8. `OperationCanceledException` 向上传播由 `SafeSwitchHardwareAsync` 记 Info"已取消"；其他异常记 Error（不抛给 UI）。
 
 
-**H. TOSUN 映射刷新 `RefreshTosunMappingsAsync`（`:1300-1328`）**
+**H. TOSUN 映射刷新 `RefreshTosunMappingsAsync`（`:1428-1466`）**
 1. `!IsTosunSelected` → Warn 返回。
-2. `await Task.Run(() => _canManager.RefreshTosunMappings())`（后台 server 通信）。
-3. `Success` → Info（映射条数）+ `await RefreshChannelsAsync()`；`NotTosunDriver` → Warn；`Failed` → Error（**不级联刷新**）。
-4. 异常 → Error。
+2. `IsBusOn` → Warn"总线运行中无法刷新通道映射"返回（兜底守卫；命令 `CanExecute` 已禁用按钮，此处覆盖程序化调用）。连接态 server 映射视图滞后且抖动，重扫会覆盖 `_cachedChannels` 并经 `RefreshChannelsAsync` 重建列表，使显示通道/波特率/发送通道与硬件实际连接脱钩（同 `RescanChannelsOnDeviceChangeAsync` 的连接态跳过约定）。
+3. `await Task.Run(() => _canManager.RefreshTosunMappings())`（后台 server 通信）。
+4. `Success` → Info（映射条数）+ `await RefreshChannelsAsync()`；`NotTosunDriver` → Warn；`Failed` → Error（**不级联刷新**）。
+5. 异常 → Error。
 
 ### 3.3 模块依赖图
 
@@ -327,7 +328,7 @@ LogService                        CanServiceManager
 
 | 方法 | VM 调用点 | 用途 |
 |---|---|---|
-| `SwitchHardwareAsync(type, ct)` | `:537`（切换流程）、`:674`（连接前确保）、`:1272`（打开 GUI 前补切） | 切换底层驱动；激活新驱动后强制其重枚举设备通道（`Task.Run` 后台调 `RefreshAvailableChannels()`），覆盖跨类型热插拔 |
+| `SwitchHardwareAsync(type, ct)` | `:566`（VM `SwitchHardwareAsync` 内，切换流程与"打开 GUI 前补切"共用）、`:703`（连接前确保） | 切换底层驱动；激活新驱动后强制其重枚举设备通道（`Task.Run` 后台调 `RefreshAvailableChannels()`），覆盖跨类型热插拔。**打开 TSMaster GUI 前的补切不再直调本方法**，改走 VM 守卫版 `SwitchHardwareAsync`（`:1401`）——直调只换服务引用并断开通道，会让 `IsBusOn` 与实际连接状态脱钩 |
 | `GetAvailableChannels()` | `:753`（`Task.Run` 内） | 枚举通道（缓存读取），填充 `CanChannels`/`SendChannelOptions` |
 | `RefreshAvailableChannels()` | `:838`（热插拔 `Task.Run` 内） | 强制重扫描通道：Manager 多态分派到 `ICanDeviceScanner.RescanChannels()`（Kvaser 重初始化 CANlib、TOSUN 重读 server 映射），不支持则降级普通枚举；保证不抛异常 |
 | `IHardwareDeviceMonitor.DeviceChanged` | 构造函数订阅、`Destroy` 退订（`:124`/`:1708`） | WM_DEVICECHANGE 设备插拔事件 → `RescanChannelsOnDeviceChangeAsync` 重扫描；连发事件经 `_channelsRescanning` Interlocked 去重 |
@@ -465,6 +466,9 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | AC-60 | 构造成功 | `Destroy()` | 不抛异常（`:314-318`）；`Messages` 被清空（`:321-331`） |
 | AC-61 | Cycle 运行中、`IsBusOn=true` | `Destroy()` | `IsPeriodicRunning == false`、`IsBusOn == false`、观察者注销、`_rateTimer == null` |
 | AC-62 | 构造成功 | 连续两次 `Destroy()` | 不抛异常（幂等） |
+| AC-63 | TOSUN 已选、总线关闭 | 读 `OpenTMasterCommand.CanExecute(null)` → 置 `IsBusOn = true` 后再读 | 前者 `true`，后者 `false`（`ObservesProperty(IsBusOn)` 即时通知）；命令被程序化 `Execute(null)` 时体内守卫拦截，不调用 `OpenTosunGuiAsync`（`:183-199`） |
+| AC-64 | TOSUN 已选、总线关闭 | 读 `RefreshTosunMappingsCommand.CanExecute(null)` → 置 `IsBusOn = true` 后再读 | 前者 `true`，后者 `false`；程序化 `Execute(null)` 不调用 `RefreshTosunMappings()`（连接态不得重读 server 映射覆盖通道缓存，`:201-218`） |
+| AC-65 | KVASER 已选 | 读两个 TOSUN 工具命令 `CanExecute(null)` | 均为 `false`（命令可用性与按钮组可见性同步收敛，`:220-231`） |
 
 ### 6.2 边界与异常场景
 
@@ -476,6 +480,7 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | Kvaser 能力位图查询失败 | 旧驱动不支持 `canCHANNELDATA_CHANNEL_CAP`（返回非 canOK） | **保守保留**该通道（判定为"能力未知"），不因无法判定而误杀真实通道 | `KvaserCanService.cs:609-611` |
 | 硬件切换竞态 | 快速连续设置 `SelectedDriverType`（TOSUN→KVASER→TOSUN） | 上一次操作被 CTS 取消并记 Info"已取消"，最终列表与最后一次选择一致 | `:570-591` |
 | 切换期间总线在运行 | `IsBusOn=true` 时改驱动 | 先 `DisconnectBusAsync()` 再切换，`IsBusOn` 置 false | `:530-535` |
+| 总线运行中触发 TOSUN 工具 | `IsBusOn=true` 时点"TSMaster GUI"/"刷新映射"（或程序化调用命令） | 按钮经 `CanExecute` 禁用；命令体内 `IsBusOn` 守卫再拦一次（记 Warn 并返回），不打开映射窗口、不重读 server 映射 | `:1376-1381,1436-1443` |
 | 报文队列超软上限 | 入队 >10000 条后再入队 | 丢弃最旧（`TryDequeue`）并累加 `_droppedCount`，不抛异常 | `:910-919` |
 | UI 列表超上限 | `Messages.Count > 10000` | 批量移除溢出量（一次 Reset），同步清理 `_mergeDict` 键 | `:988-1001` |
 | Flush 重入 | 上轮后台合并未完成时定时器再触发 | `_isFlushing` 门控跳过本轮，不重复处理 | `:925-926` |

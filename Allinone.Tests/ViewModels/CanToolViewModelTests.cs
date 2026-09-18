@@ -180,6 +180,56 @@ public class CanToolViewModelTests
         vm.ToggleBusCommand.CanExecute(null).Should().BeTrue();
     }
 
+    [Fact]
+    public async Task OpenTMasterCommand_BusOn_CannotExecuteAndGuardBlocksGui()
+    {
+        // 回归：总线运行中打开映射窗口会改变 server 映射，使在跑连接与映射失配
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+        await Task.Delay(100);
+        vm.OpenTMasterCommand.CanExecute(null).Should().BeTrue("TOSUN + 总线关闭时应可用");
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = true);
+        vm.OpenTMasterCommand.CanExecute(null).Should().BeFalse("总线运行中必须禁用（与其余工具栏配置控件一致）");
+
+        // 命令内部兜底守卫：命令被程序化调用时也不得打开 GUI
+        await DispatcherHelper.InvokeAsync(() => vm.OpenTMasterCommand.Execute(null));
+        await Task.Delay(100);
+        _canManagerMock.Verify(m => m.OpenTosunGuiAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RefreshTosunMappingsCommand_BusOn_CannotExecuteAndGuardSkipsRefresh()
+    {
+        // 回归：连接态刷新映射会覆盖 _cachedChannels 并经 RefreshChannelsAsync 重建通道列表，
+        // 使显示通道/波特率/发送通道与硬件实际连接脱钩
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+        await Task.Delay(100);
+        vm.RefreshTosunMappingsCommand.CanExecute(null).Should().BeTrue("TOSUN + 总线关闭时应可用");
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = true);
+        vm.RefreshTosunMappingsCommand.CanExecute(null).Should().BeFalse("总线运行中必须禁用");
+
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshTosunMappingsCommand.Execute(null));
+        await Task.Delay(100);
+        _canManagerMock.Verify(m => m.RefreshTosunMappings(), Times.Never,
+            "连接态不得重读 server 映射覆盖缓存");
+    }
+
+    [Fact]
+    public async Task TosunToolsCommands_KvaserSelected_CannotExecute()
+    {
+        // 两个按钮仅在 TOSUN 驱动下可见，CanExecute 同步收敛（非 TOSUN 一律不可用）
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "KVASER");
+        await Task.Delay(100);
+
+        vm.IsTosunSelected.Should().BeFalse();
+        vm.OpenTMasterCommand.CanExecute(null).Should().BeFalse();
+        vm.RefreshTosunMappingsCommand.CanExecute(null).Should().BeFalse();
+    }
+
     #endregion
 
     #region 帧类型切换与 DLC
