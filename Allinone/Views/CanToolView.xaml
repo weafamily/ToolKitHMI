@@ -26,6 +26,16 @@
             <GradientStop Color="#D2FFFFFF" Offset="0.5" />
             <GradientStop Color="#B8F2F8FC" Offset="1" />
         </LinearGradientBrush>
+        <!--  列标题 / 报文发送面板标题共用背景 — 湖绿 #56ACAC 同色系渐变（顶亮 → 底暗）。
+              借用 UdsToolView「UDS 诊断工具」标题栏渐变的分层手法（3 段 0 / 0.5 / 1），
+              但色相锁定湖绿（H=180）只升降明度：L 52.5% → 50.6% → 43.9%，不引入异色。
+              白色文字对比度：最亮端约 2.5:1、中点约 2.7:1（= 原 #56ACAC 实色）、最暗端约 3.5:1，
+              故换渐变不降低标题文字可读性（原实色本身即约 2.7:1，非高对比配色）  -->
+        <LinearGradientBrush x:Key="CanToolHeaderBg" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#5CB0B0" Offset="0" />
+            <GradientStop Color="#56ACAC" Offset="0.5" />
+            <GradientStop Color="#4A9696" Offset="1" />
+        </LinearGradientBrush>
 
         <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
               统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
@@ -251,11 +261,11 @@
             </Setter>
         </Style>
 
-        <!--  右侧折叠面板 Header 样式 — 湖绿背景 #56ACAC + 白字（回退至最初/原始视觉），
-              11.5 / SemiBold；与 DataGrid 列标题（CanToolColumnHeaderStyle，同样湖绿底+白字）视觉完全一致；
-              白字配深底对比约 11:1 清晰；内部箭头 Stroke 同步白字  -->
+        <!--  右侧折叠面板 Header 样式 — 湖绿同色系渐变 CanToolHeaderBg（顶亮 → 底暗）+ 白字，
+              11.5 / SemiBold；与 DataGrid 列标题（CanToolColumnHeaderStyle，同款渐变背景）视觉完全一致；
+              渐变仅升降湖绿明度、不改底色基调，白字观感与实色 #56ACAC 时一致；内部箭头 Stroke 同步白字  -->
         <Style x:Key="PanelHeaderStyle" TargetType="Border">
-            <Setter Property="Background" Value="#56ACAC" />
+            <Setter Property="Background" Value="{StaticResource CanToolHeaderBg}" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Cursor" Value="Hand" />
@@ -264,12 +274,12 @@
             <Setter Property="TextElement.FontWeight" Value="SemiBold" />
         </Style>
 
-        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：背景湖绿 #56ACAC + 白字（回退至最初样式），
-              与右侧面板标题栏（PanelHeaderStyle，同样湖绿底+白字）视觉完全一致；白字配深底对比约 11:1 清晰  -->
+        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：背景湖绿同色系渐变 CanToolHeaderBg + 白字，
+              与右侧面板标题栏（PanelHeaderStyle，同款渐变背景）视觉完全一致  -->
         <Style x:Key="CanToolColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
-            <Setter Property="Background" Value="#56ACAC" />
+            <Setter Property="Background" Value="{StaticResource CanToolHeaderBg}" />
             <Setter Property="Foreground" Value="White" />
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
