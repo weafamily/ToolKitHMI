@@ -317,7 +317,7 @@
                     Height="110"
                     Margin="0,0,0,12"
                     CornerRadius="10"
-                    BorderThickness="2"
+                    BorderThickness="1"
                     BorderBrush="{StaticResource DropZoneBorder}"
                     Background="{StaticResource DropZoneBg}"
                     Cursor="Hand"

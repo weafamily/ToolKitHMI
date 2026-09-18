@@ -219,7 +219,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 | 模块 | 文件 | 职责 | 关键成员 |
 |---|---|---|---|
-| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | CanId 面板按钮区 2×2 四按钮 Outlined 样式（共享 `CanIdSmallButtonStyle` 基样式 + 4 个派生，XAML:126-217）、拖拽区 110px（湖绿系配色资源 XAML:46-62，描边为横向渐变 #87C4C4→#5DAFAF→#438989，左亮右暗）、类别徽章、搜索框底线风格+水印靠右（:535-584）、PWM 徽章 |
+| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | CanId 面板按钮区 2×2 四按钮 Outlined 样式（共享 `CanIdSmallButtonStyle` 基样式 + 4 个派生，XAML:126-217）、拖拽区 110px（湖绿系配色资源 XAML:46-62，1px 描边为横向渐变 #87C4C4→#5DAFAF→#438989，左亮右暗）、类别徽章、搜索框底线风格+水印靠右（:535-584）、PWM 徽章 |
 | ViewModel | ViewModels/HwaCodeGenerationViewModel.cs | 状态、命令、编排 | `_loadedFiles`、`_loadedCFiles`、`_doutConfigByName`、`_bus`、`_codeGenService` |
 | 代码生成服务 | Services/HwaIoGen/HwaCodeGenService.cs | 解析+生成+预览业务门面 | `ParseAsync`、`Generate`、`UpdateCodePreviews`、`_generators` |
 | 头文件解析 | Services/HwaIoGen/HeaderParser.cs | 注释剥除、条件编译处理、`OUTPUTS_TABLE` 展开、成员/显式值解析、哨兵过滤 | `ParseEnums`(:47)、`ExpandOutputTablePlaceholder`(:211)、`TryParseEnumValue`(:258) |
