@@ -34,6 +34,15 @@
         <!-- 校验反馈色：单元格非法文本红（Error）/ 帧ID校验通过绿（Success） -->
         <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
         <SolidColorBrush x:Key="CanIdSuccess" Color="#2E7D32" />
+        <!--  DataGrid 列标题背景 — 湖绿 #56ACAC 同色系渐变（顶亮 → 底暗）。
+              与 CanToolView 的 CanToolHeaderBg 色值一致（按约定两页各自持有一份，改色需两侧同步）；
+              借用 UdsToolView「UDS 诊断工具」标题栏渐变的分层手法（3 段 0 / 0.5 / 1），
+              色相锁定湖绿（H=180）只升降明度：L 55.5% → 50.6% → 39.8%  -->
+        <LinearGradientBrush x:Key="HwaHeaderBg" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#63B8B8" Offset="0" />
+            <GradientStop Color="#56ACAC" Offset="0.5" />
+            <GradientStop Color="#3F8C8C" Offset="1" />
+        </LinearGradientBrush>
         <!-- 帧ID校验结果 Log 列表上限高度：超出后在 ListBox 内部滚动并显示垂直滚动条，
              避免竖向 StackPanel 给予无限高度导致撑满全部条目（外层 ScrollViewer 才滚动） -->
         <sys:Double x:Key="CanIdLogMaxHeight">280</sys:Double>
@@ -219,13 +228,13 @@
                 </Setter.Value>
             </Setter>
         </Style>
-    <!--  HwaCodeGenerationView 列标题样式 — 局部覆盖共享样式（移植 CanToolView 湖绿列头）：
-              背景湖绿 #56ACAC + 白字，BasedOn 共享 MaterialDataGridColumnHeaderStyle；
-              白字配深底对比清晰，与右列 CanId 面板绿色系（拖拽区/校验按钮）视觉一致  -->
+    <!--  HwaCodeGenerationView 列标题样式 — 局部覆盖共享样式（与 CanToolView 列头同款湖绿渐变）：
+              背景 HwaHeaderBg 湖绿同色系渐变 + 白字，BasedOn 共享 MaterialDataGridColumnHeaderStyle；
+              与右列 CanId 面板绿色系（拖拽区/校验按钮）视觉一致  -->
         <Style x:Key="HwaColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
-            <Setter Property="Background" Value="#56ACAC" />
+            <Setter Property="Background" Value="{StaticResource HwaHeaderBg}" />
             <Setter Property="Foreground" Value="White" />
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
