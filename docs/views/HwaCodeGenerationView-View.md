@@ -84,7 +84,7 @@
 | 异常 | 单文件解析失败只计入 `parseErrors` 不中断整体；顶层 `catch` 写 `StatusText` + Error 日志 | VM:601-605、VM:636-640 |
 | 异常（命令层隔离） | 命令回调（Browse/Drop/Parse/Generate）与 `IsCanFd` setter 全部 try-catch：非致命异常转 `StatusText` 提示 + Error 日志（不逃逸 UI 线程/绑定引擎），致命异常经 `when (!FatalExceptionClassifier.IsFatal(ex))` 过滤器放行给全局防线 | VM:676-690、VM:880-924、VM:1017-1031 |
 | 行高自适应 | DataGrid 行高由全局样式 `MaterialDataGridStyle` 的 `RowHeight=NaN` 决定：单行取 `MinRowHeight=28` 地板，`枚举类型`/`成员名`/`生成代码预览` 三列 `TextWrapping=Wrap` 换行后行高自动扩展（内容不裁剪；与 CanToolView 既有自适应行为统一） | DataGridStyles.xaml:194-198、XAML:618/633/685 |
-| 操作按钮配色 | 标题栏两操作按钮主次搭配（Material Outlined 描边配对，共享 `OutlinedButtonBase` 基样式——模板统一、悬停/按下底色经派生样式 Style.Triggers 覆写）：保存 .c 文件 Green 系 Outlined——透明底 + Green 700 `#388E3C` 描边/文字 + 悬停 Green 50 `#E8F5E9` + 按下 Green 100 `#C8E6C9`（主操作，绿色标主）；清空 .h 头文件 紫色系 Outlined——透明底 + Deep Purple 400 `#7E57C2` 描边/文字 + 悬停 Deep Purple 50 `#EDE7F6` + 按下 Deep Purple 100 `#D1C4E9`（次操作，紫与绿互补醒目）；两者均 112×32、禁用降透明 50%。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:27-85（OutlinedButtonBase+派生）、XAML:328-336（按钮组） |
+| 操作按钮配色 | 右侧 CanId 面板按钮区 2×2 四个 Outlined 按钮（共享 `CanIdSmallButtonStyle` 基样式——模板统一、悬停/按下底色经派生样式 Style.Triggers 覆写）：帧ID校验 Green 系 Outlined——透明底 + Green 700 `#388E3C` 描边/文字 + 悬停 Green 50 `#E8F5E9` + 按下 Green 100 `#C8E6C9`；仅本次生效 Blue 系 Outlined——透明底 + Blue 700 `#1976D2` 描边/文字（Bold）+ 悬停 Blue 50 `#E3F2FD` + 按下 Blue 100 `#BBDEFB`；保存 .c 源文件 Teal 系 Outlined——透明底 + Teal 700 `#00796B` 描边/文字 + 悬停 Teal 50 `#E0F2F1` + 按下 Teal 100 `#B2DFDB`（原 Green 系）；清空 .h 头文件 深红橙 Outlined——透明底 + `#BF360C` 描边/文字（取 AdcMux 标签同色）+ 悬停 `#FFCCBC` + 按下 `#FFAB91`；均禁用降透明 50%。帧ID校验与保存 .c 源文件的配色于本次互换（Green ⇄ Teal）。解析枚举/生成代码按钮已移除（F-15 自动链路） | XAML:120-211（`CanIdSmallButtonStyle` + 4 个派生）、XAML:659/665/671/677（按钮使用处） |
 | CanFd/输入/输出宏展开开关 | 三个功能开关与 Input/Output/Adc 类别 CheckBox **同款样式**（标签作为 CheckBox 内容文本、`FontSize=11`、`FontWeight=Medium`、整体前景 `#37474F`），提示文案保持「FD帧支持 / 输入宏展开 / 输出宏展开」；三开关自定义配色与类别区分——FD帧支持 青 `#00838F`、输入宏展开 绿 `#388E3C`、输出宏展开 棕 `#6D4C41`（类别为蓝/紫/橙）；忙态 `IsInputEnabled=false` 禁用 | XAML:369-394 |
 | 资源 | `Destroy()` 退订全部成员事件并清空 5 个集合，快照失败兜底为空列表 | VM:870-894 |
 | 编码 | 读按 UTF-8（非法字节→U+FFFD）；写 UTF-8 无 BOM | VM:839-844、CodeFileSaver.cs:54 |
@@ -219,7 +219,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 | 模块 | 文件 | 职责 | 关键成员 |
 |---|---|---|---|
-| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | 两操作按钮 Teal 同色系主次样式（:27-134）、拖拽区 110px、类别徽章、搜索框底线风格+水印靠右（:535-584）、PWM 徽章 |
+| 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | CanId 面板按钮区 2×2 四按钮 Outlined 样式（共享 `CanIdSmallButtonStyle` 基样式 + 4 个派生，:120-211）、拖拽区 110px（湖绿系配色资源 :46-56）、类别徽章、搜索框底线风格+水印靠右（:535-584）、PWM 徽章 |
 | ViewModel | ViewModels/HwaCodeGenerationViewModel.cs | 状态、命令、编排 | `_loadedFiles`、`_loadedCFiles`、`_doutConfigByName`、`_bus`、`_codeGenService` |
 | 代码生成服务 | Services/HwaIoGen/HwaCodeGenService.cs | 解析+生成+预览业务门面 | `ParseAsync`、`Generate`、`UpdateCodePreviews`、`_generators` |
 | 头文件解析 | Services/HwaIoGen/HeaderParser.cs | 注释剥除、条件编译处理、`OUTPUTS_TABLE` 展开、成员/显式值解析、哨兵过滤 | `ParseEnums`(:47)、`ExpandOutputTablePlaceholder`(:211)、`TryParseEnumValue`(:258) |
@@ -344,7 +344,7 @@ HwaCodeGenerationView.xaml
  └─ Column 2（右列）：CanId 配置面板（常驻展开，30*，MinWidth=360，无上限）
       Border（Margin=8,0,0,0，BorderThickness=0，CornerRadius=8，ClipToBounds）
       └─ DockPanel
-           ├─ Bottom：操作按钮区（帧ID校验 Teal Outlined 描边 `#00796B` | 仅本次生效 Blue Outlined 描边 `#1976D2` Bold（页面主题色），参考工具栏保存/清空按钮的描边视觉语言，悬停/按下浅色填充经 Style.Triggers 覆写；单行两按钮等宽；上方无分隔线——白底与滚动区连为一体，XAML:727-757；按钮样式 XAML:155-214）
+           ├─ Bottom：操作按钮区（2×2 两行两列四按钮，共享 `CanIdSmallButtonStyle` 的 Outlined 描边视觉语言，悬停/按下浅色填充经 Style.Triggers 覆写，列等宽 `ColumnDefinition Width=*`；上行：帧ID校验 Green Outlined 描边 `#388E3C`（悬停 `#E8F5E9`/按下 `#C8E6C9`）| 仅本次生效 Blue Outlined 描边 `#1976D2` Bold（页面主题色）；下行：保存 .c 源文件 Teal Outlined 描边 `#00796B`（悬停 `#E0F2F1`/按下 `#B2DFDB`）| 清空 .h 头文件 深红橙 Outlined 描边 `#BF360C`（悬停 `#FFCCBC`/按下 `#FFAB91`）；上方无分隔线——白底与滚动区连为一体，XAML:643-681；按钮样式 XAML:120-211）
            └─ Fill：ScrollViewer（配置来源提示 + 修正列表 + 校验结果；基址输入框与帧方向 RadioButton 已移除，基址/帧方向仅经配置链确定）
                 ├─ 「帧映射手动修正」标题 + 说明文本（直接编辑帧 ID，蓝色 = 手动修正、橙色 = 校验发现重复、红色 = 非法输入；点「仅本次生效」后按修正值生成代码）
                 ├─ 修正 ListBox（ItemsSource=CanIdPreviewRows，每项两行式：`DisplayName`（函数名+帧数统计）/ 嵌套 ItemsControl+WrapPanel 逐帧单元格布局——每帧一个原子编辑单元（帧标签 TextBlock `帧00=` + 可编辑 ID TextBox，样式 `CanIdFrameCellBoxStyle`：紧凑底线风格，聚焦蓝色下划线，`IsManual=True` 时 DataTrigger 蓝色 SemiBold 高亮、`HasValidationIssue=True` 时 DataTrigger 橙色 `#E65100` 字 + `#FFF3E0` 浅橙底高亮（后置优先级高于手动蓝），XAML:108-150；TextBox 挂接 `CanIdFrameIdValidationBehavior`——非法文本以本地值标红底线/红字 + 错误 ToolTip，合法清除本地值交还触发器），WrapPanel 整块换行（单元格永不被拆断，换行后各列天然对齐））

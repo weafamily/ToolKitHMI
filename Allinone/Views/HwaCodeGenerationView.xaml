@@ -44,15 +44,16 @@
             <GradientStop Color="#3F8C8C" Offset="1" />
         </LinearGradientBrush>
         <!--  拖拽区配色 — 与 DataGrid 列标题渐变（HwaHeaderBg）同族：底 / 描边 / 图标 / 主提示
-              同取湖绿 H=180、S≈34%，仅按明度分层（L 96% → 71% → 50.6%（= 列头中点实色）→ 32%）；
-              次提示降饱和至 S≈10%（湖绿灰）作弱化层级。
+              同取湖绿 H=180、S≈34%，仅按明度分层（L 93% → 65% → 45.5% → 27%；
+              图标明度落在列头渐变区间内，界于中点 50.6% 与底端 39.8% 之间）；
+              次提示降饱和至 S≈10%（湖绿灰，L 42%）作弱化层级。
               原为黄绿系（#F0F7E6 底 + #C8E6B4 描边 + #5CB85C 图标 + #3C763D 文字），与湖绿列头冷暖相冲；
-              新配色亦贴近右列 CanId 面板的 Teal 系（校验按钮 #00796B），三者同属青绿家族  -->
-        <SolidColorBrush x:Key="DropZoneBg" Color="#F1F8F8" />
-        <SolidColorBrush x:Key="DropZoneBorder" Color="#9CCECE" />
-        <SolidColorBrush x:Key="DropZoneIcon" Color="#56ACAC" />
-        <SolidColorBrush x:Key="DropZoneText" Color="#366D6D" />
-        <SolidColorBrush x:Key="DropZoneHint" Color="#6E8585" />
+              新配色亦贴近右列 CanId 面板的 Teal 系（保存 .c 按钮 #00796B），三者同属青绿家族  -->
+        <SolidColorBrush x:Key="DropZoneBg" Color="#E7F3F3" />
+        <SolidColorBrush x:Key="DropZoneBorder" Color="#87C4C4" />
+        <SolidColorBrush x:Key="DropZoneIcon" Color="#4C9C9C" />
+        <SolidColorBrush x:Key="DropZoneText" Color="#2D5C5C" />
+        <SolidColorBrush x:Key="DropZoneHint" Color="#617575" />
         <!-- 帧ID校验结果 Log 列表上限高度：超出后在 ListBox 内部滚动并显示垂直滚动条，
              避免竖向 StackPanel 给予无限高度导致撑满全部条目（外层 ScrollViewer 才滚动） -->
         <sys:Double x:Key="CanIdLogMaxHeight">280</sys:Double>
@@ -146,22 +147,23 @@
             </Setter>
         </Style>
 
-        <!-- 帧ID校验（Teal Outlined 描边，参考保存/清空按钮效果）：透明底 + Teal 700 描边/文字 + 悬停 Teal 50 + 按下 Teal 100 -->
+        <!-- 帧ID校验（Green Outlined 描边）：透明底 + 绿（MaterialSuccessBrush #388E3C）描边/文字 + 悬停 #E8F5E9 + 按下 #C8E6C9；
+             与保存 .c 源文件按钮互换配色（原为 Teal 700），保持"外形同款、以色相区分用途" -->
         <Style x:Key="CanIdValidateButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Foreground" Value="#00796B" />
-            <Setter Property="BorderBrush" Value="#00796B" />
+            <Setter Property="Foreground" Value="#388E3C" />
+            <Setter Property="BorderBrush" Value="#388E3C" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E0F2F1" />
+                    <Setter Property="Background" Value="#E8F5E9" />
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#B2DFDB" />
+                    <Setter Property="Background" Value="#C8E6C9" />
                 </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- 仅本次生效（Blue Outlined 描边主操作）：透明底 + Blue 700 描边/文字（页面主题色，与帧ID校验 Teal 区分主次）+ 悬停 Blue 50 + 按下 Blue 100 -->
+        <!-- 仅本次生效（Blue Outlined 描边主操作）：透明底 + Blue 700 描边/文字（页面主题色，与帧ID校验 Green / 保存 .c Teal 区分主次）+ 悬停 Blue 50 + 按下 Blue 100 -->
         <Style x:Key="CanIdApplyOnlyButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
             <Setter Property="Foreground" Value="#1976D2" />
             <Setter Property="BorderBrush" Value="#1976D2" />
@@ -176,17 +178,18 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 保存 .c 源文件（Green Outlined 描边，外形同帧ID校验按钮）：复用 CanIdSmallButtonStyle，保留 SuccessButton 绿配色 -->
+        <!-- 保存 .c 源文件（Teal Outlined 描边）：透明底 + Teal 700 (#00796B) 描边/文字 + 悬停 Teal 50 (#E0F2F1) + 按下 Teal 100 (#B2DFDB)；
+             与帧ID校验按钮互换配色（原为 MaterialSuccessBrush 绿），外形同款 -->
         <Style x:Key="CanIdSaveButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Foreground" Value="#388E3C" />
-            <Setter Property="BorderBrush" Value="#388E3C" />
+            <Setter Property="Foreground" Value="#00796B" />
+            <Setter Property="BorderBrush" Value="#00796B" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E8F5E9" />
+                    <Setter Property="Background" Value="#E0F2F1" />
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#C8E6C9" />
+                    <Setter Property="Background" Value="#B2DFDB" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -240,7 +243,7 @@
         </Style>
     <!--  HwaCodeGenerationView 列标题样式 — 局部覆盖共享样式（与 CanToolView 列头同款湖绿渐变）：
               背景 HwaHeaderBg 湖绿同色系渐变 + 白字，BasedOn 共享 MaterialDataGridColumnHeaderStyle；
-              与拖拽区（DropZone* 湖绿系）、右列 CanId 面板 Teal 系（校验按钮 #00796B）同属青绿家族  -->
+              与拖拽区（DropZone* 湖绿系）、右列 CanId 面板 Teal 系（保存 .c 按钮 #00796B）同属青绿家族  -->
         <Style x:Key="HwaColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
