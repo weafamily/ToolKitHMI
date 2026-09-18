@@ -169,17 +169,18 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 仅本次生效（Blue Outlined 描边主操作）：透明底 + Blue 700 描边/文字（页面主题色，与帧ID校验 Green / 保存 .c Teal 区分主次）+ 悬停 Blue 50 + 按下 Blue 100 -->
+        <!-- 仅本次生效（Coral/红橙 Outlined 描边主操作）：透明底 + 深红橙 #BF360C 描边/文字 + 悬停 #FFCCBC + 按下 #FFAB91；
+             与清空 .h 头文件按钮互换配色（原为 Blue 700），字重保留 Bold 以标示主操作；深红橙沿用预览列表 AdcMux 标签的同色系 -->
         <Style x:Key="CanIdApplyOnlyButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Foreground" Value="#1976D2" />
-            <Setter Property="BorderBrush" Value="#1976D2" />
+            <Setter Property="Foreground" Value="#BF360C" />
+            <Setter Property="BorderBrush" Value="#BF360C" />
             <Setter Property="FontWeight" Value="Bold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E3F2FD" />
+                    <Setter Property="Background" Value="#FFCCBC" />
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#BBDEFB" />
+                    <Setter Property="Background" Value="#FFAB91" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -200,19 +201,18 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 清空 .h 头文件（Coral/红橙 Outlined 描边，外形同帧ID校验按钮）：复用 CanIdSmallButtonStyle，
-             配色取 AdcMux 标签字体的深红橙 #BF360C（见下方预览列表 Category=AdcMux 前景色），
-             悬停/按下用 AdcMux 标签同系浅底强化联动 -->
+        <!-- 清空 .h 头文件（Blue Outlined 描边，外形同帧ID校验按钮）：透明底 + Blue 700 #1976D2 描边/文字（页面主题色，与帧ID校验 Green / 保存 .c Teal 区分主次）
+             + 悬停 Blue 50 #E3F2FD + 按下 Blue 100 #BBDEFB；与仅本次生效按钮互换配色（原为深红橙 #BF360C） -->
         <Style x:Key="CanIdClearButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Foreground" Value="#BF360C" />
-            <Setter Property="BorderBrush" Value="#BF360C" />
+            <Setter Property="Foreground" Value="#1976D2" />
+            <Setter Property="BorderBrush" Value="#1976D2" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#FFCCBC" />
+                    <Setter Property="Background" Value="#E3F2FD" />
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#FFAB91" />
+                    <Setter Property="Background" Value="#BBDEFB" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -400,7 +400,7 @@
                                   Foreground="#37474F" FontSize="11"
                                   VerticalAlignment="Center" Margin="0,0,14,0" Cursor="Hand">
                             <TextBlock>
-                                <Run Text="FD帧支持  " Foreground="#00838F" FontWeight="Medium"/>
+                                <Run Text="FD测试帧  " Foreground="#00838F" FontWeight="Medium"/>
                             </TextBlock>
                         </CheckBox>
                         <CheckBox IsChecked="{Binding InputEnumMacroExpandEnabled, Mode=TwoWay}"
