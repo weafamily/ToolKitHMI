@@ -301,6 +301,47 @@ namespace Allinone.Tests.Services
             tosunFactoryCalls.Should().Be(1);
         }
 
+        // ──────────────────── 跨类型热插拔：切换激活点强制重枚举 ────────────────────
+
+        [Fact]
+        public async Task SwitchHardware_ForcesNewDriverRescan_SoCrossTypeHotPlugIsPickedUp()
+        {
+            // 复现场景：UI 选中 TOSUN 时插入 Kvaser 设备（WM_DEVICECHANGE 只重扫当前激活的 TOSUN，
+            // Kvaser 驱动的设备视图停留在上次激活时刻）→ 再切回 KVASER。
+            // 期望：切换必须在激活点强制新驱动重枚举（Kvaser 走 ICanDeviceScanner.RescanChannels，
+            // 重建 CANlib 通道表），而不是依赖缓存枚举，否则通道列表为空。
+            var kvaserMock = new Mock<ICanService>(MockBehavior.Loose);
+            kvaserMock.SetupGet(s => s.IsDisposed).Returns(false);
+            kvaserMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            kvaserMock.Setup(s => s.GetConnectedChannel()).Returns(-1);
+
+            var tosunMock = new Mock<ICanService>(MockBehavior.Loose);
+            tosunMock.SetupGet(s => s.IsDisposed).Returns(false);
+            tosunMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            tosunMock.Setup(s => s.GetConnectedChannel()).Returns(-1);
+            tosunMock.Setup(s => s.GetAvailableChannels()).Returns(Array.Empty<CanChannelInfo>());
+
+            var kvaserScanner = kvaserMock.As<ICanDeviceScanner>();
+            kvaserScanner.Setup(s => s.RescanChannels())
+                .Returns(new List<CanChannelInfo> { new() { ChannelValue = 0, ChannelName = "Kvaser CH0" } });
+
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(kvaserMock.Object);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.TOSUN)).Returns(tosunMock.Object);
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            await manager.SwitchHardwareAsync(CanHardwareType.TOSUN);
+            kvaserScanner.Invocations.Clear();   // 只观测"切回 Kvaser"这一次
+
+            await manager.SwitchHardwareAsync(CanHardwareType.KVASER);
+
+            // Assert：切换路径必须走 ICanDeviceScanner.RescanChannels（重建 CANlib 通道表），
+            // 而非返回构造期定型的缓存枚举；且重扫描结果即为新驱动的可用通道。
+            kvaserScanner.Verify(s => s.RescanChannels(), Times.Once,
+                "切换到某驱动时必须在激活点强制该驱动重枚举设备，覆盖跨类型热插拔");
+            manager.RefreshAvailableChannels().Should().ContainSingle(c => c.ChannelName == "Kvaser CH0");
+        }
+
         private static CanMessage MakeMessage(int id) =>
             new(timestampUs: 0, channel: 0, id: (uint)id, data: new byte[] { 0x01 },
                 direction: CanDirectionType.Tx, frameType: CanFrameType.STD);

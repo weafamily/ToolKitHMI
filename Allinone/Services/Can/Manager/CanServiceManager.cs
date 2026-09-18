@@ -140,7 +140,9 @@ namespace Allinone.Services.Can.Manager
 
         /// <summary>
         /// 运行时切换 CAN 硬件类型。
-        /// 会先断开旧服务的所有连接并清理转发观察者，再激活新服务。
+        /// 会先断开旧服务的所有连接并清理转发观察者，再激活新服务，
+        /// 最后<b>在激活点强制新驱动重枚举设备通道</b>（见方法内注释：非激活驱动收不到
+        /// 设备插拔事件，其设备视图可能停留在上次激活时刻）。
         /// </summary>
         public async Task SwitchHardwareAsync(CanHardwareType newType, CancellationToken ct = default)
         {
@@ -173,6 +175,16 @@ namespace Allinone.Services.Can.Manager
 
                 // 新服务注册事件转发
                 RegisterForwarding();
+
+                // 激活点强制重枚举设备通道（跨类型热插拔缺陷修复）：
+                // 设备插拔事件（WM_DEVICECHANGE → VM 重扫描）只重扫"当前激活驱动"，
+                // 非激活驱动在此期间收不到任何重扫，其设备视图会停留在上次激活时刻——
+                // Kvaser 的 CANlib 通道表在库加载时建立，不随 PnP 变化自动更新；
+                // TOSUN 的 server 映射缓存同理。表现为"TOSUN 激活时插入 Kvaser 设备，
+                // 再切回 Kvaser 通道列表为空"。在此强制新驱动重扫描即可覆盖所有切换入口
+                // （驱动下拉、打开 TSMaster GUI 前的自动切换等），无需调用点逐个打补丁。
+                // 硬件 IO 放后台线程（P1-15），复用 RefreshAvailableChannels 的多态分派与降级日志。
+                await Task.Run(() => RefreshAvailableChannels(), ct);
             // P1-26：RAII 作用域句柄自动释放执行权（不再需要 finally Release）
         }
 

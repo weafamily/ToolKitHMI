@@ -507,7 +507,7 @@ UI 线程调用 Destroy()
 - 观察者回调内必须 `try/catch`，单条消息处理失败不应中断观察者链
 
 ### 8.3 边界条件
-- 切换硬件前自动断开旧连接（`CanServiceManager.SwitchHardwareAsync` 内部处理）
+- 切换硬件前自动断开旧连接，且激活新驱动后强制其重枚举设备通道（`CanServiceManager.SwitchHardwareAsync` 内部处理；后者覆盖"非激活驱动期间发生的热插拔"）
 - 列表超过 10000 条自动裁剪（防内存溢出）
 - 通道号 0-31 边界由 `CanChannelConfig` 构造函数保证
 - 数据长度 1-64 字节由 `CanMessage` 构造函数保证
