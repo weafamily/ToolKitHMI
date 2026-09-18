@@ -23,8 +23,9 @@ namespace Allinone.Tests.ViewModels;
 /// 通过 Mock <see cref="ICanServiceManager"/> 隔离硬件依赖,验证 VM 业务逻辑。
 /// 使用 WpfDispatcherCollection 确保 Dispatcher 可用。
 /// 涉及 <see cref="Globals.BatchObservableCollection{T}"/> 批量操作(如 ClearItemsBatch)的测试,
-/// 必须通过 <see cref="DispatcherHelper.InvokeAsync"/> 在 UI 线程执行,否则会因 Dispatcher.Invoke
-/// 同步等待无消息泵而死锁。
+/// 必须通过 <see cref="DispatcherHelper.InvokeAsync"/> 在 UI 线程执行:BatchObservableCollection
+/// 对非 UI 线程的修改经 BeginInvoke(DispatcherPriority.Background) 异步封送,直接操作会异步生效、
+/// 断言时序不可控。
 /// </summary>
 [Collection("WpfDispatcher")]
 public class CanToolViewModelTests
@@ -34,7 +35,7 @@ public class CanToolViewModelTests
 
     /// <summary>
     /// 创建被测 VM,预设 Mock 的默认行为。
-    /// 在 UI 线程执行(VM 构造涉及 CollectionViewSource.GetDefaultView)。
+    /// 经 <see cref="DispatcherHelper.InvokeAsync"/> 在 UI 线程构造(与后续 VM 状态写入同线程,避免跨线程状态竞态)。
     /// </summary>
     private Task<CanToolViewModel> CreateViewModelAsync() =>
         DispatcherHelper.InvokeAsync(() =>
