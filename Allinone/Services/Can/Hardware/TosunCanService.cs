@@ -1343,6 +1343,12 @@ namespace Allinone.Services.Can.Hardware
                         }
                         _isGloballyConnected = true;
                         _log?.Info("[TOSUN] 全局连接已建立");
+
+                        // 总线负载统计引擎默认关闭，StatisticsCAN 系统变量与
+                        // tsapp_get_bus_statistics 均依赖其运行；启用失败仅告警（辅助功能，不阻塞连接）。
+                        int statRet = RunNative(() => OfficialTsMasterApi.tsapp_enable_bus_statistics(true));
+                        if (statRet != 0)
+                            _log?.Warn($"[TOSUN] 启用总线统计失败 ret={statRet}（{GetTsMasterErrorDescription(statRet)}），负载率将不可用");
                     }
                     else
                     {
@@ -1839,27 +1845,28 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 获取指定通道的 CAN 总线负载率。
-        /// 通过 TSMaster 系统变量 <c>StatisticsCAN{channel}.BusLoad</c> 读取总线负载率。
+        /// 经 TOSUN 专用统计接口 <c>tsapp_get_bus_statistics</c>（cbsBusLoad）读取；
+        /// 统计引擎在 tsapp_connect 成功后已由 ConnectHardwareAsync 显式启用。
         /// </summary>
         public override Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 
-            if (!_libraryAvailable)
+            if (!_libraryAvailable || !_isGloballyConnected)
                 return Task.FromResult(-1.0);
 
-            // 优先使用 TSMaster 系统变量读取总线负载率
             try
             {
                 double busLoad = 0;
-                var varName = $"StatisticsCAN{channel}.BusLoad";
-                int ret = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_double(varName, ref busLoad));
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_get_bus_statistics(
+                    TLIBApplicationChannelType.APP_CAN, channel, TLIBCANBusStatistics.cbsBusLoad, ref busLoad));
                 if (ret == 0)
                     return Task.FromResult(Math.Min(100.0, Math.Max(0.0, busLoad)));
+                LogDebug($"[TOSUN] 读取总线负载率失败 (Ch{channel}): ret={ret}");
             }
             catch (Exception ex)
             {
-                LogDebug($"[TOSUN] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
+                LogDebug($"[TOSUN] 读取总线负载率异常 (Ch{channel}): {ex.Message}");
             }
 
             return Task.FromResult(-1.0);

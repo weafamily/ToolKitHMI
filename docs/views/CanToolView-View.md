@@ -25,7 +25,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | UC-10 | 发送面板折叠 | 面板 Header 点击 `CanToolView.xaml:879-883,1065-1069` | `ToggleSendPanelCommand` `CanToolViewModel.cs:130` |
 | UC-11 | CAN FD / BRS 联动配置 | Canfd、Brs 复选框 `CanToolView.xaml:671-687` | `CanfdSupported` / `SelectedCanfdBaudrate` / `IsBrsEnabled` `CanToolViewModel.cs:202-272` |
 
-> **UC-07 负载率接入说明**：统计区同时展示 VM 自算的消息速率（msg/s）与硬件侧总线负载率（%）——后者经 `ICanServiceManager.GetBusLoadAsync` 查询（Kvaser `canBusStatistics` / TOSUN 系统变量 `StatisticsCAN{ch}.BusLoad`），由 `_rateTimer`（2 秒周期）回调内经 `QueryBusLoadAsync` 异步获取并封送 UI；`-1`（不支持/未连接/查询失败）经 `BusLoadText` 计算属性显示为 `--`。
+> **UC-07 负载率接入说明**：统计区同时展示 VM 自算的消息速率（msg/s）与硬件侧总线负载率（%）——后者经 `ICanServiceManager.GetBusLoadAsync` 查询（Kvaser `canBusStatistics` / TOSUN `tsapp_get_bus_statistics` 的 `cbsBusLoad`，统计引擎在 `tsapp_connect` 成功后由 `ConnectHardwareAsync` 经 `tsapp_enable_bus_statistics(true)` 启用），由 `_rateTimer`（2 秒周期）回调内经 `QueryBusLoadAsync` 异步获取并封送 UI；`-1`（不支持/未连接/查询失败）经 `BusLoadText` 计算属性显示为 `--`。
 
 ### 1.3 功能清单
 
