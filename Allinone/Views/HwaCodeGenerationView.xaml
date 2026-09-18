@@ -44,13 +44,19 @@
             <GradientStop Color="#3F8C8C" Offset="1" />
         </LinearGradientBrush>
         <!--  拖拽区配色 — 与 DataGrid 列标题渐变（HwaHeaderBg）同族：底 / 描边 / 图标 / 主提示
-              同取湖绿 H=180、S≈34%，仅按明度分层（L 93% → 65% → 45.5% → 27%；
+              同取湖绿 H=180、S≈34%，仅按明度分层（底 L 93% → 图标 L 45.5% → 主提示 L 27%；
               图标明度落在列头渐变区间内，界于中点 50.6% 与底端 39.8% 之间）；
               次提示降饱和至 S≈10%（湖绿灰，L 42%）作弱化层级。
+              描边为横向渐变（0,0→1,0，L 65% → 52.5% → 40%，左亮右暗）：色阶落在上/下两条约 760px 长边上；
+              竖直渐变时仅左右两条 110px 短边承载且 ΔL 仅 10 档、肉眼近乎不可辨，故改为长边承载并加倍幅度，左端维持加深后的 #87C4C4。
               原为黄绿系（#F0F7E6 底 + #C8E6B4 描边 + #5CB85C 图标 + #3C763D 文字），与湖绿列头冷暖相冲；
               新配色亦贴近右列 CanId 面板的 Teal 系（保存 .c 按钮 #00796B），三者同属青绿家族  -->
         <SolidColorBrush x:Key="DropZoneBg" Color="#E7F3F3" />
-        <SolidColorBrush x:Key="DropZoneBorder" Color="#87C4C4" />
+        <LinearGradientBrush x:Key="DropZoneBorder" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#87C4C4" Offset="0" />
+            <GradientStop Color="#5DAFAF" Offset="0.5" />
+            <GradientStop Color="#438989" Offset="1" />
+        </LinearGradientBrush>
         <SolidColorBrush x:Key="DropZoneIcon" Color="#4C9C9C" />
         <SolidColorBrush x:Key="DropZoneText" Color="#2D5C5C" />
         <SolidColorBrush x:Key="DropZoneHint" Color="#617575" />
