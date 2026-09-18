@@ -103,46 +103,109 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>加载 CANlib 原生库（引用计数模式）。失败只记日志，不抛异常。</summary>
+        /// <remarks>
+        /// 库级原生调用经 <see cref="RunLibraryNative"/> 进入统一原生串行锁（S1），
+        /// 不会与在途 P/Invoke 并发。
+        /// </remarks>
         private void LoadCanLibrary()
         {
             lock (_libraryInitLock)
             {
                 if (_libraryLoaded) return;
-
-                try
-                {
-                    if (_libraryInitRefCount == 0)
-                        Canlib.canInitializeLibrary();
-                    _libraryInitRefCount++;
-                    _libraryLoaded = true;
-                    _log?.Info("[Kvaser] CANlib 原生库加载成功");
-                }
-                catch (DllNotFoundException)
-                {
-                    _log?.Warn("[Kvaser] 原生库 canlib32.dll 未找到，Kvaser 硬件不可用。请安装 Kvaser CAN 驱动程序。");
-                }
-                catch (Exception ex)
-                {
-                    _log?.Warn($"[Kvaser] CANlib 初始化失败，Kvaser 硬件不可用：{ex.Message}");
-                }
+                RunLibraryNative(LoadCanLibraryCore);
             }
         }
 
-        /// <summary>卸载 CANlib 库（引用计数模式）</summary>
-        private static void UnloadCanLibrary()
+        /// <summary>卸载 CANlib 库（引用计数模式）。</summary>
+        /// <remarks>
+        /// 库级原生调用经 <see cref="RunLibraryNative"/> 串行化；Dispose 阶段
+        /// （NativeCallGuard 已关闭并排空在途调用）直接执行，保证库一定被卸载。
+        /// </remarks>
+        private void UnloadCanLibrary()
         {
             lock (_libraryInitLock)
             {
-                if (_libraryInitRefCount > 0)
+                RunLibraryNative(UnloadCanLibraryCore);
+            }
+        }
+
+        /// <summary>
+        /// 重建 CANlib 设备通道表：在<b>同一个原生临界区</b>内完成 unload + re-initialize。
+        /// <para>
+        /// 必须整体互斥——若在 unload 与 initialize 之间放开串行锁，其它线程会在"库已卸载"
+        /// 窗口内发起 P/Invoke（canERR_NOTINITIALIZED，甚至调用已卸载 DLL 的导出函数）。
+        /// </para>
+        /// </summary>
+        /// <returns>true=已实际重新初始化（通道表重建）；false=仍有其它实例共享库（无法卸载，通道表未重建）</returns>
+        private bool RebuildCanLibrary()
+        {
+            lock (_libraryInitLock)
+            {
+                bool rebuilt = false;
+                RunLibraryNative(() =>
                 {
-                    _libraryInitRefCount--;
-                    if (_libraryInitRefCount == 0)
-                    {
-                        Canlib.canUnloadLibrary();
-                        // P2-12：卸载后必须重置加载标志——否则下次 Connect 误以为库仍加载
-                        //（canOpenChannel 在库已卸载时静默失败/异常，无明确诊断）
-                        _libraryLoaded = false;
-                    }
+                    UnloadCanLibraryCore();
+                    rebuilt = _libraryInitRefCount == 0;
+                    LoadCanLibraryCore();
+                });
+                return rebuilt;
+            }
+        }
+
+        /// <summary>
+        /// 库级原生调用（canInitializeLibrary / canUnloadLibrary）的串行化入口。
+        /// <para>
+        /// 服务存活期等价于 <see cref="HardwareServiceBase.RunNative(Action)"/>——与在途 P/Invoke
+        /// 互斥进入；Dispose 阶段 <see cref="HardwareServiceBase.IsDisposed"/> 为 true 时直接执行，
+        /// 因为基类 Dispose 模板已保证在途原生调用归零（卸库前的前置条件），
+        /// 此时再走 RunNative 会被租约拒绝，导致"卸载库"被静默跳过。
+        /// </para>
+        /// <para>锁获取顺序固定为 _libraryInitLock → 原生串行锁，禁止反向获取（避免死锁）。</para>
+        /// </summary>
+        private void RunLibraryNative(Action libraryCall)
+        {
+            if (IsDisposed)
+            {
+                // 释放路径：无在途 P/Invoke（基类 Dispose 模板保证），直接执行
+                libraryCall();
+                return;
+            }
+            RunNative(libraryCall);
+        }
+
+        /// <summary>引用计数式加载实现（不含锁：由 <see cref="RunLibraryNative"/> 临界区内的调用方执行）。</summary>
+        private void LoadCanLibraryCore()
+        {
+            try
+            {
+                if (_libraryInitRefCount == 0)
+                    Canlib.canInitializeLibrary();
+                _libraryInitRefCount++;
+                _libraryLoaded = true;
+                _log?.Info("[Kvaser] CANlib 原生库加载成功");
+            }
+            catch (DllNotFoundException)
+            {
+                _log?.Warn("[Kvaser] 原生库 canlib32.dll 未找到，Kvaser 硬件不可用。请安装 Kvaser CAN 驱动程序。");
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[Kvaser] CANlib 初始化失败，Kvaser 硬件不可用：{ex.Message}");
+            }
+        }
+
+        /// <summary>引用计数式卸载实现（不含锁：由 <see cref="RunLibraryNative"/> 临界区内的调用方执行）。</summary>
+        private static void UnloadCanLibraryCore()
+        {
+            if (_libraryInitRefCount > 0)
+            {
+                _libraryInitRefCount--;
+                if (_libraryInitRefCount == 0)
+                {
+                    Canlib.canUnloadLibrary();
+                    // P2-12：卸载后必须重置加载标志——否则下次 Connect 误以为库仍加载
+                    //（canOpenChannel 在库已卸载时静默失败/异常，无明确诊断）
+                    _libraryLoaded = false;
                 }
             }
         }
@@ -701,10 +764,17 @@ namespace Allinone.Services.Can.Hardware
                         int connectedCh = GetConnectedChannel();
                         if (connectedCh < 0)
                         {
-                            // 无在途连接：unload+load 完整重建通道表（复用引用计数方法保持计数一致）
-                            UnloadCanLibrary();
-                            LoadCanLibrary();
-                            _log?.Info("[Kvaser] CANlib 已 unload+re-initialize 重建通道表（热插拔重扫描）");
+                            // 无在途连接：unload+re-initialize 完整重建通道表。
+                            // 两步必须在同一原生临界区内完成（RebuildCanLibrary 保证），
+                            // 否则"库已卸载"窗口内的其它 P/Invoke 会失败/崩溃。
+                            if (RebuildCanLibrary())
+                            {
+                                _log?.Info("[Kvaser] CANlib 已 unload+re-initialize 重建通道表（热插拔重扫描）");
+                            }
+                            else
+                            {
+                                _log?.Info("[Kvaser] 存在其它实例共享 CANlib，未 unload，通道表未重建（尽力枚举）");
+                            }
                         }
                         else
                         {
@@ -712,10 +782,13 @@ namespace Allinone.Services.Can.Hardware
                             // 设备拔出的即时检测由接收循环的致命错误判定承担（主路径）；此处再做一次
                             // 存在性校验作为兜底（防御致命错误码未命中集合的边缘情况）：
                             // canGetChannelData 对已消失的设备通道返回错误 → 上报 Faulted 主动断开。
-                            Canlib.canInitializeLibrary();
-                            object probeName = "";
-                            var probeStatus = Canlib.canGetChannelData(
-                                connectedCh, Canlib.canCHANNELDATA_CHANNEL_NAME, out probeName);
+                            // 两个原生调用纳入同一临界区（S1：canlib 原生 API 非线程安全）。
+                            var probeStatus = RunNative(() =>
+                            {
+                                Canlib.canInitializeLibrary();
+                                return Canlib.canGetChannelData(
+                                    connectedCh, Canlib.canCHANNELDATA_CHANNEL_NAME, out _);
+                            });
                             if (probeStatus != Canlib.canStatus.canOK)
                             {
                                 var reason = $"热插拔重扫描探测通道 {connectedCh} 失败（{GetKvaserErrorDesc((int)probeStatus)}），设备可能已移除";
@@ -831,7 +904,8 @@ namespace Allinone.Services.Can.Hardware
                 catch (Exception ex) { _log?.Debug($"[Kvaser] Dispose 清理通道句柄 {rt.Handle} 异常: {ex.Message}"); }
             }
 
-            // 卸载 CANlib 库（引用计数模式）——此时已保证无在途原生调用（NativeCallGuard 已关闭并排空）
+            // 卸载 CANlib 库（引用计数模式）——此时已保证无在途原生调用（NativeCallGuard 已关闭并排空），
+            // 故 UnloadCanLibrary → RunLibraryNative 走 IsDisposed 分支直接执行（不再取原生串行锁）
             if (_libraryLoaded)
                 UnloadCanLibrary();
         }

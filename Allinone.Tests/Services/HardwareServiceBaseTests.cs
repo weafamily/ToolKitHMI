@@ -198,6 +198,39 @@ namespace Allinone.Tests.Services
             svc.DisposeCoreCalls.Should().Be(1);
         }
 
+        [Fact]
+        public async Task RunNative_RegionWithTwoPhases_BlocksOtherThreadsBetweenPhases()
+        {
+            // 模拟 Kvaser 的"库级重建"（unload → re-initialize 两段原生调用）：
+            // 两段必须处于同一个原生临界区，否则其它线程会在"库已卸载"窗口内进入原生层
+            // （对已卸载 DLL 的 P/Invoke → 崩溃/错误码）。
+            var svc = new FakeHardwareService();
+            var phase1Entered = new ManualResetEventSlim(false);
+            var releasePhase2 = new ManualResetEventSlim(false);
+            int intruders = 0;
+
+            var rebuild = Task.Run(() => svc.DoNativeCall(() =>
+            {
+                phase1Entered.Set();                          // 第一段：canUnloadLibrary
+                releasePhase2.Wait(TimeSpan.FromSeconds(10));
+                Interlocked.Increment(ref svc.NativeCalls);   // 第二段：canInitializeLibrary（同一临界区）
+            }));
+            phase1Entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+            var otherTask = Task.Run(() => svc.DoNativeCall(() => Interlocked.Increment(ref intruders)));
+            await Task.Delay(150);
+
+            // Assert：两段之间不得被其它线程插入
+            otherTask.IsCompleted.Should().BeFalse("区域持有期间其它线程必须等待");
+            intruders.Should().Be(0, "第二段执行前不得有其它线程进入原生层（unload 窗口必须封闭）");
+
+            releasePhase2.Set();
+            await Task.WhenAll(rebuild, otherTask).WaitAsync(TimeSpan.FromSeconds(10));
+
+            intruders.Should().Be(1);
+            svc.Dispose();
+        }
+
         #endregion
 
         #region MarkChannelFaulted（热插拔断开回归测试）
