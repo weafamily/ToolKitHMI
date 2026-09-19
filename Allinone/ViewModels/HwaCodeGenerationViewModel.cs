@@ -429,8 +429,10 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 基址配置切换（配置链加载 / 重置默认 / 清空头文件）后：丢弃上一个基址下的帧修正 + 刷新预览。
-        /// 生效配置 = 基址 + 修正表，基址变更后旧修正失去参照意义，故一并清空。
+        /// 配置链侧基址切换（配置链加载 / 重置默认 / 清空头文件）后：清空帧修正表 + 刷新预览。
+        /// 这三个入口伴随函数/帧布局整体更替，上一布局下的帧修正失去参照意义，故一并清空；
+        /// 编程入口 <see cref="ApplyCanIdConfig"/> 为刻意例外——帧修正为绝对 ID、独立于基址，不予清空
+        /// （回归用例：HwaCanIdPanelTests.ApplyCanIdConfig_AfterManualEdit_KeepsOverrideAndRecomputesOthers）。
         /// </summary>
         private void ResetCanIdPanelOverrides()
         {
