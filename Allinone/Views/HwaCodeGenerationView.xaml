@@ -612,11 +612,14 @@
             </Border.Clip>
             <DockPanel LastChildFill="True">
 
-                <!-- ── 底部操作按钮（上方无分隔线：与滚动区连为一体，仅白底过渡） ── -->
+                <!-- ── 底部操作按钮（上方无分隔线：与滚动区连为一体，仅白底过渡） ──
+                     纵向内边距上 10 / 下 6：下值与左列 Row3 类别筛选区的 Padding 下值 6 一致，
+                     两侧内容底边同在根 Grid 内容底（12px）之上 6px，保证按钮与左侧
+                     Input/Output/Adc checkbox 底边齐平；上值保持 10 维持与滚动区的留白 -->
                 <Border DockPanel.Dock="Bottom"
                         Background="#FFFFFF"
                         BorderThickness="0"
-                        Padding="6,10">
+                        Padding="6,10,6,6">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
