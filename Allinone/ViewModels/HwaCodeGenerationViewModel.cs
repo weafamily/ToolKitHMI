@@ -145,10 +145,11 @@ namespace Allinone.ViewModels
             // 勾选变化 → 防抖自动重新生成（拖入文件即自动解析+生成，无手动生成按钮）
             _regenDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(RegenDebounceIntervalMs) };
             _regenDebounce.Tick += OnRegenDebounceTick;
-            SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy && !CanIdValidationFailed)
+            // 保存按钮不按帧 ID 校验结果置灰（有能力生成即可点），校验由 ExecuteSave 保存前兜底执行：
+            // 未通过时以 StatusText 说明原因并中止——避免"按钮莫名灰掉、用户不知为何、也无从反馈"
+            SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy)
                 .ObservesProperty(() => GeneratedCode)
-                .ObservesProperty(() => IsBusy)
-                .ObservesProperty(() => CanIdValidationFailed);
+                .ObservesProperty(() => IsBusy);
             BrowseFileCommand = new DelegateCommand(async () => await ExecuteBrowseFileAsync(), () => !IsBusy)
                 // P1-9：解析中禁用浏览换文件（与 DropFilesCommand 守卫一致）——
                 // 防止解析续体把旧文件结果灌入新文件 UI
@@ -273,7 +274,7 @@ namespace Allinone.ViewModels
                             CanIdValidationIssues.Add(new CanIdValidationEntry(line, IsCanIdValidationPassed));
                     }
                     RaisePropertyChanged(nameof(HasCanIdValidationResult));
-                    // 结果存在性翻转（清空/首次校验）联动门控保存的 CanExecute 状态
+                    // 结果存在性翻转（清空/首次校验）联动 CanIdValidationFailed 通知
                     RaisePropertyChanged(nameof(CanIdValidationFailed));
                 }
             }
@@ -283,8 +284,9 @@ namespace Allinone.ViewModels
         public bool HasCanIdValidationResult => !string.IsNullOrEmpty(_canIdValidationText);
 
         /// <summary>帧 ID 校验是否失败（已执行校验且存在问题）。仅"校验过且失败"时为 true，
-        /// 未校验或校验通过均为 false——用于门控「保存源文件」；未产生过校验结果的初始状态不拦截保存，
-        /// 且 <see cref="ExecuteSave"/> 保存前仍会兜底校验一次。</summary>
+        /// 未校验或校验通过均为 false——作为 <see cref="ExecuteSave"/> 保存前中止判断的依据；
+        /// 该结果不参与 <see cref="SaveCommand"/> 的 CanExecute（保存按钮不按校验结果置灰），
+        /// 保存前仍会兜底校验一次后决定是否放行。</summary>
         public bool CanIdValidationFailed => HasCanIdValidationResult && !IsCanIdValidationPassed;
 
         /// <summary>最近一次帧 ID 校验是否通过（通过 = 绿色文本，存在问题 = 红色文本）。</summary>
@@ -293,7 +295,7 @@ namespace Allinone.ViewModels
             get => _isCanIdValidationPassed;
             private set
             {
-                // 通过状态翻转会联动 CanIdValidationFailed（门控保存的 CanExecute）
+                // 通过状态翻转会联动 CanIdValidationFailed 通知（保存前中止判断的依据）
                 if (SetProperty(ref _isCanIdValidationPassed, value))
                     RaisePropertyChanged(nameof(CanIdValidationFailed));
             }
@@ -337,7 +339,7 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 执行帧 ID 校验：结果写入 <see cref="IsCanIdValidationPassed"/> / <see cref="CanIdValidationText"/>
-        /// 与重复帧橙色高亮，并由 <see cref="CanIdValidationFailed"/> 联动保存门控。
+        /// 与重复帧橙色高亮，并由 <see cref="CanIdValidationFailed"/> 给出保存前中止依据。
         /// 触发点：① 帧单元格编辑（即时，替代原「帧ID校验」按钮）；
         /// ② 预览行结构变化后按当前行重算；③ <see cref="ExecuteSave"/> 保存前兜底。
         /// 不写 StatusText——状态栏由生成/解析链路掌管，校验结果以面板结果区呈现。
@@ -1209,9 +1211,9 @@ namespace Allinone.ViewModels
         {
             if (string.IsNullOrWhiteSpace(GeneratedCode)) return;
 
-            // 保存前主动触发一次帧 ID 校验：任一帧非法即中止保存，避免导出非法配置；
-            // 即使 CanExecute 已按 CanIdValidationFailed 禁用，此处仍兜底校验
-            // （覆盖"校验结果尚未产生、仅发生过非法编辑"的场景）
+            // 保存前主动触发一次帧 ID 校验：任一帧非法即中止保存，避免导出非法配置。
+            // 保存按钮不按校验结果置灰，故本校验是唯一的保存门控——同时覆盖
+            //「校验结果尚未产生、仅发生过非法编辑」的场景（编辑即校验，正常时结果已存在）
             RunFrameIdValidation();
             if (CanIdValidationFailed)
             {

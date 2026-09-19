@@ -655,7 +655,7 @@
                                    FontWeight="SemiBold">
                             <Run Text="帧映射手动修正" />
                         </TextBlock>
-                        <TextBlock Text="默认帧ID分配按JSON配置基址自动计算；直接编辑帧 ID（蓝色 = 手动修正，橙色 = 校验发现重复，红色 = 非法输入）即刻生效并按修正值生成代码，同时自动校验全部帧 ID，校验不通过时无法保存"
+                        <TextBlock Text="默认帧ID分配按JSON配置基址自动计算；直接编辑帧 ID（蓝色 = 手动修正，橙色 = 校验发现重复，红色 = 非法输入）即刻生效并按修正值生成代码，同时自动校验全部帧 ID，校验不通过时保存会被拒绝并提示原因"
                                    FontSize="10"
                                    Foreground="{StaticResource CanIdTextMuted}"
                                    Margin="0,0,0,6"

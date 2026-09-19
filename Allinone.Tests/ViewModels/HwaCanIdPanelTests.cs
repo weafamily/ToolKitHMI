@@ -561,7 +561,7 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
-        public async Task SaveCommand_CanIdValidationFailed_DisablesSaveUntilPassed()
+        public async Task SaveCommand_FrameValidationFailed_StaysExecutable_GateMovedIntoExecuteSave()
         {
             // Arrange：Generate mock 返回固定代码；经私有 ExecuteGenerate 触发一次生成以填充 GeneratedCode
             _codeGenServiceMock.Setup(s => s.Generate(
@@ -578,17 +578,20 @@ namespace Allinone.Tests.ViewModels
             vm.GeneratedCode.Should().Be("// V1", "已生成代码");
             vm.HasCanIdValidationResult.Should().BeFalse("未编辑帧单元格时无校验结果");
             vm.CanIdValidationFailed.Should().BeFalse("无校验结果不视为失败");
-            vm.SaveCommand.CanExecute().Should().BeTrue("无校验结果也可保存，仅校验失败才禁用");
+            vm.SaveCommand.CanExecute().Should().BeTrue("无校验结果也可保存");
 
-            // ② 制造非法帧 → 编辑即联动校验失败 → CanIdValidationFailed=true，保存禁用
+            // ② 制造非法帧 → 编辑即联动校验失败 → CanIdValidationFailed=true，
+            //    但保存按钮**不再置灰**：门控已移入 ExecuteSave 的保存前校验
+            //   （执行落点与提示语由 ExecuteSave_FramesInvalid_AbortsWithoutDialog 覆盖）
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "GG";
             vm.IsCanIdValidationPassed.Should().BeFalse("编辑即触发校验，无需再点校验按钮");
             vm.CanIdValidationFailed.Should().BeTrue("已校验且存在非法帧");
-            vm.SaveCommand.CanExecute().Should().BeFalse("校验失败禁止保存");
+            vm.SaveCommand.CanExecute().Should().BeTrue("保存按钮不按校验结果置灰，可见即可点并给出原因");
 
-            // ③ 修复 → 编辑即联动校验通过 → 恢复可保存
+            // ③ 修复 → 编辑即联动校验通过 → 保存放行
             vm.CanIdPreviewRows.Single(r => r.FunctionName == "InputMonitor").FrameCells[1].Text = "0x5FE";
             vm.IsCanIdValidationPassed.Should().BeTrue();
+            vm.CanIdValidationFailed.Should().BeFalse("校验通过后失败标记清除");
             vm.SaveCommand.CanExecute().Should().BeTrue("校验通过允许保存");
         }
 
