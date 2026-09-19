@@ -36,8 +36,9 @@ namespace Allinone.Models.Hwa
 
         /// <summary>
         /// 仅 Output 类别：DOUT 配置 u8_outputType 对应的已知类型（未识别或该成员无配置项时为 Unknown）。
-        /// 决定 OutputMonitor 中该成员的 getter 形态——已知类型归一化为
-        /// ((HWA_GetOutputStatus(MEMBER)>0)?1:0)，Unknown 回落裸调用 HWA_GetOutputStatus(MEMBER)。
+        /// 决定 OutputMonitor 中该成员的 getter 形态——PWM 类（PWM_OUT / SA521xxhhp_PWM_OUT）与
+        /// L9305_POINT_OUT 归一化为 ((HWA_GetOutputStatus(MEMBER)>0)?1:0)，
+        /// 其余已知类型与 Unknown 回落裸调用 HWA_GetOutputStatus(MEMBER)。
         /// 不影响 HWA_vTestOutput / 缓冲估算（那两处仍用 <see cref="IsPwm"/>）。
         /// </summary>
         public OutputTypeKind OutputTypeKind { get; set; }

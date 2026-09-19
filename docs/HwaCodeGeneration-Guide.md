@@ -99,7 +99,7 @@ SLAVE1_DIGITAL_INPUT_TABLE  →  SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, SI_S1_HORN
 |---|---|---|
 | 段2 | `InputMonitor()` | 输入|= 位打包 + 每帧发送 |
 | 段3 | `HWA_vTestInput()` | 输入 ^= 位打包 + 拷贝到全局 |
-| 段4 | `OutputMonitor()` | 输出读取（已知 outputType 类型 → `((x>0)?1:0)` 归一化，未识别类型 → 裸调用 `x`） |
+| 段4 | `OutputMonitor()` | 输出读取（PWM 类与 `L9305_POINT_OUT` → `((x>0)?1:0)` 归一化，其余已知类型与未识别类型 → 裸调用 `x`） |
 | 段5 | `HWA_vTestOutput()` | H 桥 / PWM / 数字量解包 |
 | 段6 | `HWA_IO_Test_Message_Received_Callout()` | `#ifdef IO_TEST` + `memcpy` |
 | 段7 | `AdcMonitor()` | ADC-MCU 每成员 1 字节槽 / ADC-MUX 每成员 8 通道 |
@@ -114,7 +114,7 @@ SLAVE1_DIGITAL_INPUT_TABLE  →  SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, SI_S1_HORN
 |---|---|---|---|
 | `InputMonitor()`（段2） | `Input` | `INPUTS_ENUM` | 输入位打包，含 X-Macro 展开的 Slave1/2 数字输入 |
 | `HWA_vTestInput()`（段3） | `Input` | `INPUTS_ENUM` | 与 InputMonitor 同布局，仅 ^= 与拷贝全局 |
-| `OutputMonitor()`（段4） | `Output` | `OUTPUTS_ENUM` | 输出读取，已知 outputType 类型（含非 PWM，如 `L9305_POINT_OUT`）归一化为 `((x>0)?1:0)`；未识别类型回落裸调用 |
+| `OutputMonitor()`（段4） | `Output` | `OUTPUTS_ENUM` | 输出读取，PWM 类（`PWM_OUT` / `SA521xxhhp_PWM_OUT`）与 `L9305_POINT_OUT` 归一化为 `((x>0)?1:0)`；其余已知类型（数字/驱动开关量）与未识别类型回落裸调用 |
 | `HWA_vTestOutput()`（段5） | `Output` | `OUTPUTS_ENUM` | 输出解包（H 桥 / PWM / 数字量），依赖 `c_s_DOUT_CONFIG` |
 | `HWA_IO_Test_Message_Received_Callout()`（段6） | `Output` | `OUTPUTS_ENUM` | PDU 接收回调，入参布局按 OutputMonitor 位打包 |
 | `AdcMonitor()`（段7） | `AdcMcu` + `AdcMux` | `AN_MCU_ENUM` + `AN_MUX_ENUM` | MCU 段在前每成员 1 槽，MUX 段在后每成员 8 槽 |

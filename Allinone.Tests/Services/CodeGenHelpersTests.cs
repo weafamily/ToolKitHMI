@@ -8,7 +8,7 @@ namespace Allinone.Tests.Services
     /// <summary>
     /// CodeGenHelpers 测试。
     /// 验证：Monitor CAN ID 递减规则 + 下溢钳制（帧号超基址 → 0，不生成非法 C 代码）；
-    /// getter 形态按 outputType 枚举归一化（已知类型 → 三元，未识别 → 裸调用）。
+    /// getter 形态按 outputType 枚举分派（PWM 类 + L9305_POINT_OUT → 三元，其余 → 裸调用）。
     /// </summary>
     public class CodeGenHelpersTests
     {
@@ -69,7 +69,7 @@ namespace Allinone.Tests.Services
         [Fact]
         public void ShouldNormalizeGetter_KnownNonPwmOutput_ReturnsTrue()
         {
-            // 用户主诉场景：非 PWM 但 outputType 已知（L9305_POINT_OUT）→ 仍归一化为三元
+            // 需求指定场景：非 PWM 但 outputType 为 L9305_POINT_OUT → 仍归一化为三元
             var member = new EnumMemberModel
             {
                 MemberName = "SO_POINT_OUT",
@@ -79,6 +79,35 @@ namespace Allinone.Tests.Services
             };
 
             CodeGenHelpers.ShouldNormalizeGetter(member).Should().BeTrue();
+        }
+
+        [Fact]
+        public void ShouldNormalizeGetter_KnownPwmOutput_ReturnsTrue()
+        {
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_ROOF_LIGHT_PWM_OUT",
+                Category = MemberCategory.Output,
+                IsPwm = true,
+                OutputTypeKind = OutputTypeKind.SA521xxhhp_PWM_OUT,
+            };
+
+            CodeGenHelpers.ShouldNormalizeGetter(member).Should().BeTrue();
+        }
+
+        [Fact]
+        public void ShouldNormalizeGetter_KnownDigitalOutput_ReturnsFalse()
+        {
+            // 数字/驱动开关量（含 NSD83xx / YTM32 等）：原始状态即 0/1 → 裸调用
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_LAMP_OUT",
+                Category = MemberCategory.Output,
+                IsPwm = false,
+                OutputTypeKind = OutputTypeKind.NSD83xx_OUT,
+            };
+
+            CodeGenHelpers.ShouldNormalizeGetter(member).Should().BeFalse();
         }
 
         [Fact]

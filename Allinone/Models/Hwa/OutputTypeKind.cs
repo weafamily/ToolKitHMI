@@ -5,9 +5,11 @@ namespace Allinone.Models.Hwa
     /// 成员名与 C 源文件中的 u8_outputType 宏字面量完全同名
     /// （来源：.c 的 c_s_DOUT_CONFIG / .h 的 OUTPUTS_DEFINE(...) 第 2 个参数），
     /// 便于宏与枚举逐一对照。
-    /// 用途：决定 OutputMonitor 中该成员的 getter 形态——已知类型统一归一化为三元
-    /// <c>((HWA_GetOutputStatus(M)&gt;0)?1:0)</c>，<see cref="Unknown"/> 回落裸调用
-    /// <c>HWA_GetOutputStatus(M)</c>（分派见 OutputTypeClassifier）。
+    /// 用途：决定 OutputMonitor 中该成员的 getter 形态——PWM 类（<see cref="PWM_OUT"/>、
+    /// <see cref="SA521xxhhp_PWM_OUT"/>）与 <see cref="L9305_POINT_OUT"/> 归一化为三元
+    /// <c>((HWA_GetOutputStatus(M)&gt;0)?1:0)</c>，其余已知类型（数字/驱动开关量）与
+    /// <see cref="Unknown"/> 回落裸调用 <c>HWA_GetOutputStatus(M)</c>
+    /// （分派见 OutputTypeClassifier）。
     /// 不影响 HWA_vTestOutput / 缓冲估算（那两处仍用 <see cref="EnumMemberModel.IsPwm"/>）。
     /// </summary>
     public enum OutputTypeKind

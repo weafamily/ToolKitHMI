@@ -8,7 +8,8 @@ namespace Allinone.Tests.Services
     /// <summary>
     /// OutputTypeClassifier 测试。
     /// 验证：u8_outputType 宏 → 枚举的精确映射（含未识别回落）、
-    /// 以及 OutputMonitor getter 归一化分派（已知类型归一化 / Unknown 依赖 PWM 启发式兜底）。
+    /// 以及 OutputMonitor getter 归一化分派（PWM 类 + L9305_POINT_OUT 归一化，
+    /// 其余已知类型与 Unknown 按 PWM 启发式兜底）。
     /// </summary>
     public class OutputTypeClassifierTests
     {
@@ -45,21 +46,45 @@ namespace Allinone.Tests.Services
 
         // ──────────── UsesNormalizedGetter：按枚举分派 ────────────
 
+        // 归一化白名单：PWM 类 + L9305_POINT_OUT —— 与 isPwmLike 无关，恒为三元
+        [Theory]
+        [InlineData(OutputTypeKind.PWM_OUT)]
+        [InlineData(OutputTypeKind.SA521xxhhp_PWM_OUT)]
+        [InlineData(OutputTypeKind.L9305_POINT_OUT)]
+        public void UsesNormalizedGetter_NormalizedKind_AlwaysTrue_RegardlessOfPwmFlag(OutputTypeKind kind)
+        {
+            OutputTypeClassifier.UsesNormalizedGetter(kind, isPwmLike: false).Should().BeTrue();
+            OutputTypeClassifier.UsesNormalizedGetter(kind, isPwmLike: true).Should().BeTrue();
+        }
+
+        // 其余已知类型（数字/驱动开关量）：非 PWM → 裸调用
         [Theory]
         [InlineData(OutputTypeKind.TMM8512_OUT)]
         [InlineData(OutputTypeKind.YTM32_DIGITAL_OUT)]
         [InlineData(OutputTypeKind.DRV780X_OUT)]
-        [InlineData(OutputTypeKind.PWM_OUT)]
         [InlineData(OutputTypeKind.MCU_OUT)]
         [InlineData(OutputTypeKind.NSD83xx_OUT)]
         [InlineData(OutputTypeKind.SA521xxhhp_OUT)]
         [InlineData(OutputTypeKind.SILM9210x_OUT)]
         [InlineData(OutputTypeKind.L9305_MODE_OUT)]
-        [InlineData(OutputTypeKind.SA521xxhhp_PWM_OUT)]
-        [InlineData(OutputTypeKind.L9305_POINT_OUT)]
-        public void UsesNormalizedGetter_KnownKind_AlwaysTrue_RegardlessOfPwmFlag(OutputTypeKind kind)
+        public void UsesNormalizedGetter_OtherKnownKind_WithoutPwmFlag_ReturnsFalse(OutputTypeKind kind)
         {
-            OutputTypeClassifier.UsesNormalizedGetter(kind, isPwmLike: false).Should().BeTrue();
+            OutputTypeClassifier.UsesNormalizedGetter(kind, isPwmLike: false).Should().BeFalse();
+        }
+
+        // 同上类型但被 PWM 启发式命中（grpName 含 PWM 的新格式）→ 仍须归一化，
+        // 否则占空比原始值会被写进单个 bit
+        [Theory]
+        [InlineData(OutputTypeKind.TMM8512_OUT)]
+        [InlineData(OutputTypeKind.YTM32_DIGITAL_OUT)]
+        [InlineData(OutputTypeKind.DRV780X_OUT)]
+        [InlineData(OutputTypeKind.MCU_OUT)]
+        [InlineData(OutputTypeKind.NSD83xx_OUT)]
+        [InlineData(OutputTypeKind.SA521xxhhp_OUT)]
+        [InlineData(OutputTypeKind.SILM9210x_OUT)]
+        [InlineData(OutputTypeKind.L9305_MODE_OUT)]
+        public void UsesNormalizedGetter_OtherKnownKind_WithPwmFlag_ReturnsTrue(OutputTypeKind kind)
+        {
             OutputTypeClassifier.UsesNormalizedGetter(kind, isPwmLike: true).Should().BeTrue();
         }
 
