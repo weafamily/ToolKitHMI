@@ -78,7 +78,6 @@ dotnet publish Allinone/Allinone.csproj -c Release
 | 属性 | PascalCase | `IsAvailable`, `SessionInfo` |
 | 事件 | PascalCase | `DiagnosticEvent`, `SessionChanged` |
 | 枚举类型 | PascalCase | `CanHardwareType`, `SessionType` |
-| 枚举值 | PascalCase | `ExtendedSession`, `TOSUN`（品牌缩写如 `KvaserCanService` 可保留全大写） |
 | 布尔属性 | is/has/can 前缀 | `IsConnected`, `HasError` |
 | 异步方法 | Async 后缀 | `SendAsync`, `OpenAsync` |
 | 扩展方法 | PascalCase | `CreateMessageObserver`, `Attach` |
