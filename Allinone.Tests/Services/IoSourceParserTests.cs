@@ -94,13 +94,13 @@ void OutputMonitor(void) {
     UINT8 s_au8_outputData0[64]={0};
     s_pduInfo.sdu = s_au8_outputData0;
     s_pduInfo.id = 0x5FE | CANIF_FD_FLAG;
-    s_au8_outputData0[6] |= HWA_GetOutputStatus(SO_LF_LAMP_OUT) << 2;
-    s_au8_outputData0[7] |= ((HWA_GetOutputStatus(SO_PWM_OUT)>0)?1:0) << 0;
+    s_au8_outputData0[6] |= ((HWA_GetOutputStatus(SO_LF_LAMP_OUT)>0)?1:0) << 2;
+    s_au8_outputData0[7] |= HWA_GetOutputStatus(SO_FUTURE_OUT) << 0;
 }
 void HWA_vTestOutput(void) {
     UINT8 g_u8_hwa_test_msg0[64]={0};
     HWA_SetOutput(SO_LF_LAMP_OUT, (g_u8_hwa_test_msg0[30]&0x01)>>0);
-    HWA_SetOutput(SO_PWM_OUT, g_u8_hwa_test_msg0[0]);
+    HWA_SetOutput(SO_FUTURE_OUT, g_u8_hwa_test_msg0[0]);
 }
 void AdcMonitor(void) {
     UINT8 s_au8_AdcData0[64]={0};
@@ -122,9 +122,16 @@ void AdcMonitor(void) {
 
             // Output：Monitor + Test 合并（2 个信号均保留）
             result.OutputSignals.Should().HaveCount(2);
-            result.OutputSignals.Should().Contain(s => s.EnumId == "SO_PWM_OUT" && s.IsPwm);
+
+            // 归一化三元（已知 outputType 的通用 getter 形态）+ 掩码位解包 → 非 PWM（三元不再代表 PWM）
             result.OutputSignals.Should().Contain(s => s.EnumId == "SO_LF_LAMP_OUT"
+                && !s.IsPwm && s.MonitorByteIdx == 6 && s.MonitorBitOffset == 2
                 && s.TestByteIdx == 30 && s.TestBitOffset == 0);
+
+            // 裸调用（未识别 outputType）+ 整字节传值 → PWM（判据取自 HWA_vTestOutput 形态）
+            result.OutputSignals.Should().Contain(s => s.EnumId == "SO_FUTURE_OUT"
+                && s.IsPwm && s.MonitorByteIdx == 7 && s.MonitorBitOffset == 0
+                && s.TestByteIdx == 0 && s.TestBitOffset == 0);
 
             // TestFrame：CanId=0x5F0
             result.OutputTestFrames.Should().ContainSingle(f => f.ArrayName == "g_u8_hwa_test_msg0");

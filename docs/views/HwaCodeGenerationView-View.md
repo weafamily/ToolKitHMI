@@ -49,7 +49,7 @@
 | F-02b | 清空头文件复位 CanId 面板 | — | `ExecuteClearFiles`（VM:901-932）：恢复**配置链默认**（OnNavigatedTo 记录的外部 JSON > 内嵌资源 > 硬编码，`_defaultCanIdConfig`），清除运行时基址覆盖与全部手动修正，帧映射区域回落 JSON 默认值；清空校验结果与重复高亮 | 与 `ResetCanIdConfigToDefault`（硬编码 `HwaCanIdConfig.Default`）语义不同：清空头文件恢复的是配置链加载结果（VM:1228-1231 记录默认） |
 | F-03 | 目标枚举推断 | 文件名 | 名含 `INPUT`→3 个目标；含 `OUTPUT`→1 个目标；否则空（HeaderParser.cs:179-193） | 大小写不敏感（`ToUpperInvariant`） |
 | F-04 | 枚举解析 | `.h` 文本 | `EnumMemberModel` 列表（含 `GlobalIndex`、`Category`、`IsSelected=true`） | 按 Category 独立计数；显式值可跳跃（VM:590-592） |
-| F-05 | PWM 判定 | `.h` 的 `OUTPUTS_DEFINE` / `.c` 的 `c_s_DOUT_CONFIG` | Output 成员 `IsPwm`（VM:580-587，判据 DoutConfigModel.cs:48-49） | `OutputType` 或 `GrpName` 含 `PWM` 即为 PWM |
+| F-05 | 输出类型判定 | `.h` 的 `OUTPUTS_DEFINE` / `.c` 的 `c_s_DOUT_CONFIG` 的 `u8_outputType` | Output 成员 `IsPwm`（VM:580-587，判据 DoutConfigModel.cs:48-49）与 `OutputTypeKind`（`OutputTypeClassifier.Classify`，已知 11 类宏） | `IsPwm`：`OutputType` 或 `GrpName` 含 `PWM`，供 `HWA_vTestOutput` / `HwaRxCalloutGenerator` / 缓冲估算；`OutputTypeKind`：精确匹配已知宏（未识别为 `Unknown`），决定 `OutputMonitor` 与侧栏预览的 getter 形态——已知类型（含非 PWM 如 `L9305_POINT_OUT`）归一化为 `((x>0)?1:0)`，`Unknown` 回落裸调用 |
 | F-06 | 代码预览 | 成员 + 总线策略 | 每行 `CodePreview`（VM:756-817） | 与最终生成代码同格式（复用 `CodeGenHelpers`） |
 | F-07 | 代码生成 | 勾选集合 + 全量快照 | 7 段 C 代码（VM:95-104 顺序） | 未勾选成员以 `//` 注释保留位序（CodeGenHelpers.cs:104） |
 | F-08 | 文件保存 | `GeneratedCode` | UTF-8 无 BOM `.c` 文件 | IO 异常转 `SaveFileResult`，不抛出（CodeFileSaver.cs:52-77） |
@@ -225,7 +225,8 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | 总线策略 | CanStrategy.cs / CanFdStrategy.cs | 帧长、FD 标志、拷贝循环形态 | `BytesPerFrame` 8/64 |
 | 生成器×7 | GlobalDeclarationsGenerator / BitPackMonitorGenerator(Input,Output) / HwaTestInputGenerator / HwaTestOutputGenerator / HwaRxCalloutGenerator / AdcMonitorGenerator | 各生成一个 C 段 | 见 §3.4 |
 | 生成上下文 | GenerationContext.cs | 传递 `AllMembers` / `DoutConfigByName` / `Bus` / `CanIdConfig` | 只读快照（:17-24）；`GetMonitorCanId` 委托配置计算 |
-| 共享格式化 | Globals/CodeGenHelpers.cs | 帧后缀、getter 表达式、位打包行 | `AdcFrameSuffix`、`GetGetterExpr`、`AppendBitPackBytes`（CanId 计算已迁移至 GenerationContext/HwaCanIdConfig） |
+| 共享格式化 | Globals/CodeGenHelpers.cs | 帧后缀、getter 表达式、位打包行 | `AdcFrameSuffix`、`GetGetterExpr`、`ShouldNormalizeGetter`（按 `OutputTypeKind` 分派 getter 形态）、`AppendBitPackBytes`（CanId 计算已迁移至 GenerationContext/HwaCanIdConfig） |
+| 输出类型归类 | Services/HwaIoGen/Common/OutputTypeClassifier.cs + Models/Hwa/OutputTypeKind.cs | `u8_outputType` 宏 → 枚举（11 类已知 + `Unknown`）；逐枚举分派是否归一化 getter | `Classify`、`UsesNormalizedGetter`（`Unknown` 时保留 `IsPwm` 启发式兜底，避免白名单外的 PWM 宏被写成裸调用） |
 | CanId 配置模型 | Services/HwaIoGen/Common/HwaCanIdConfig.cs | 4 基址 + `FrameIdOrder` + `FrameIdOverrides` + 校验/帧 ID 计算/预览映射 | `Validate`(:183 含覆盖表校验)、`GetMonitorCanId`(:106，帧级修正优先、钳制 [0,0x7FF])、`WithFrameIdOverrides`(:151)、`BuildFrameOverrideKey`（`"函数名:帧序号"`）、`Default` |
 | CanId 配置来源 | Common/HwaCanIdConfigSource.cs + Common/HwaCanIdConfigLoadResult.cs | 枚举（ExternalFile/EmbeddedResource/FallbackHardcode）+ 加载结果 | 一类型一文件 |
 | CanId 配置供应器 | Services/HwaIoGen/HwaCanIdConfigProvider.cs | 三优先级加载 | `LoadAsync` |
@@ -484,12 +485,13 @@ _canIdBaseConfig（配置链加载 / ApplyCanIdConfig 后更新的**基址**，V
 | `ExplicitValue` | string? | `=` 右侧原文 | 无显式值为 null |
 | `Category` | `MemberCategory?` | Input/Output/AdcMcu/AdcMux；null=未分类不参与统计与显示 | 过滤器 `_ => false`（VM:308）、计数 `default: break`（VM:336） |
 | `GlobalIndex` | int | 同类别内索引，位打包依据 | 解析层保证 ≥ 0 |
-| `IsPwm` | bool | 仅 Output 有意义 | 由 `DoutConfigModel.IsPwmType` 推导 |
+| `IsPwm` | bool | 仅 Output 有意义 | 由 `DoutConfigModel.IsPwmType` 推导；消费方为 `HWA_vTestOutput` 解包分支 / `HwaRxCalloutGenerator` / 全局缓冲估算（**不再**决定 `OutputMonitor` getter 形态） |
+| `OutputTypeKind` | `OutputTypeKind`（默认 `Unknown`） | 仅 Output 有意义 | 由 `OutputTypeClassifier.Classify(u8_outputType)` 推导；决定 `OutputMonitor` 与侧栏预览的 getter 形态（已知类型 → 三元归一化，`Unknown` → 裸调用） |
 | `DisplayIndex` | int（只读） | `GlobalIndex + 1` | DataGrid「序号」列 |
 | `IsSelected` | bool（可观察） | 默认 true | 变更触发 `RefreshCategoryCounts` |
 | `CodePreview` | string（可观察） | 单行 C 代码预览 | ViewModel 推送 |
 
-**`DoutConfigModel`**（6 字段 + 2 便捷属性）：`OutputIndex`（对应枚举成员名）、`OutputType`、`GrpName`、`PortName`、`PinIndex`、`ActiveLevel`；`IsPwmType = OutputType 或 GrpName 含 "PWM"`（:48-49）；`IsPwmGroup = GrpName 含 "PWM"`（:52-53，H 桥分组依据）。
+**`DoutConfigModel`**（6 字段 + 2 便捷属性）：`OutputIndex`（对应枚举成员名）、`OutputType`、`GrpName`、`PortName`、`PinIndex`、`ActiveLevel`；`IsPwmType = OutputType 或 GrpName 含 "PWM"`（:48-49）；`IsPwmGroup = GrpName 含 "PWM"`（:52-53，H 桥分组依据）。`u8_outputType` → `OutputTypeKind` 的归类由 `OutputTypeClassifier.Classify` 承担（本模型不含该属性，避免 Model 层依赖 Service 层）。
 
 **`GenerationContext`**（不可变 init-only）：`AllMembers: IReadOnlyList<EnumMemberModel>`、`DoutConfigByName: IReadOnlyDictionary<string, DoutConfigModel>`、`Bus: IBusStrategy`（默认 `CanStrategy`）。
 
@@ -633,7 +635,9 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-017 | 已解析成员 | 单个成员 `IsSelected=false` | `SelectedCount` 减 1（事件链 VM:355-358） |
 | TC-HWA-018 | 已解析 Input 成员（GlobalIndex 0..8） | 读取 `CodePreview` | `GlobalIndex=8` 的行为 `s_au8_inputData1[0] \|=  ... << 0;`（CAN 模式跨帧切数组） |
 | TC-HWA-019 | 承接 018 | `IsCanFd = true` | 同一成员预览变为 `s_au8_inputData0[1] ... << 0;`；`GeneratedCode` 自动按 CANFD 模式重建（非空）；`SaveCommand.CanExecute()=true` |
-| TC-HWA-020 | 已解析 Output 成员且其 dout 配置 `OutputType="PWM_OUT"` | 解析后读 `IsPwm` 与预览 | `IsPwm=true`；预览含 `((HWA_GetOutputStatus(X)>0)?1:0)` |
+| TC-HWA-020 | 已解析 Output 成员且其 dout 配置 `OutputType="PWM_OUT"` | 解析后读 `IsPwm` / `OutputTypeKind` 与预览 | `IsPwm=true`、`OutputTypeKind=PWM_OUT`；预览含 `((HWA_GetOutputStatus(X)>0)?1:0)` |
+| TC-HWA-020b | 已解析 Output 成员且其 dout 配置 `OutputType="L9305_POINT_OUT"`（非 PWM） | 解析后读 `IsPwm` / `OutputTypeKind` 与预览 | `IsPwm=false` 但 `OutputTypeKind=L9305_POINT_OUT`；预览仍含 `((HWA_GetOutputStatus(X)>0)?1:0)`（getter 形态按枚举而非 PWM 判定） |
+| TC-HWA-020c | 已解析 Output 成员，其成员名在 `c_s_DOUT_CONFIG` 中无对应条目 | 解析后读 `OutputTypeKind` 与预览 | `OutputTypeKind=Unknown`；预览为裸调用 `HWA_GetOutputStatus(X) << n` |
 | TC-HWA-021 | 已解析 AdcMcu 3 个 + AdcMux 1 个 | 读 AdcMux 首成员预览 | 起始槽 = `3 + GlobalIndex*8`，行尾含 `// +CH1..CH7` |
 | TC-HWA-022 | `HasEnums=true` 但全部成员取消勾选 | 执行 `GenerateCommand` | `StatusText="没有勾选任何枚举成员，请至少勾选一项"`；`GeneratedCode` 保持原值 |
 | TC-HWA-023 | 已解析并勾选 Input 成员 | 执行 `GenerateCommand` | `GeneratedCode` 含 `Auto-generated by Allinone CodeGenerator`、`UINT8 g_u8_intputData0[8]`、`void InputMonitor(void)`、`void HWA_vTestInput(void)`；不含 `void OutputMonitor(void)`、`void AdcMonitor(void)` |
@@ -717,7 +721,7 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | 私有方法访问 | `ExecuteParseAsync` 通过反射 `BindingFlags.Instance \| NonPublic` 调用（HwaParseBackgroundTests.cs:47-49） |
 | UI 线程要求 | 涉及 `ObservableCollection` 与 `CollectionViewSource` 的用例需 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync`（HwaParseBackgroundTests.cs:23、62、85） |
 | 线程断言手法 | 在 mock 回调里记录 `Thread.CurrentThread.ManagedThreadId` 与 UI 线程 ID 比较（HwaParseBackgroundTests.cs:69/79/88-89） |
-| 纯函数直测 | `HwaCanIdConfig`（`GetMonitorCanId` / `GetRxCalloutPduId` / `Validate` / `Default`）、`CodeGenHelpers`（`AdcFrameSuffix` / `GetGetterExpr` / `BuildBitPackLine`）、`CodeFileSaver.SaveTextUtf8`、`HeaderParser`、`DoutConfigParser`、7 个 `IFunctionGenerator`（构造 `GenerationContext` 即可，无需 UI 线程） |
+| 纯函数直测 | `HwaCanIdConfig`（`GetMonitorCanId` / `GetRxCalloutPduId` / `Validate` / `Default`）、`OutputTypeClassifier`（`Classify` 11 类已知宏 + 未识别回落 / `UsesNormalizedGetter` 逐枚举分派）、`CodeGenHelpers`（`AdcFrameSuffix` / `GetGetterExpr` / `BuildBitPackLine` / `ShouldNormalizeGetter`）、`CodeFileSaver.SaveTextUtf8`、`HeaderParser`、`DoutConfigParser`、`BitPackMonitorGenerator`（已知非 PWM 类型三元 vs `Unknown` 裸调用）、7 个 `IFunctionGenerator`（构造 `GenerationContext` 即可，无需 UI 线程） |
 | 生成器快照测试建议 | 固定 `AllMembers` + `Bus` + `CanIdConfig` 后对 `Generate(ctx)` 输出做全文快照，可覆盖对齐宽度、注释位序、帧切分、CanId 基址等格式细节 |
 | 既有测试基线 | `HwaCommandGuardTests.cs`（构造非空校验 + 忙态守卫）、`HwaParseBackgroundTests.cs`（解析后台化 + 成员填充）、`Services/HwaCanIdConfigTests.cs`（CanId 帧映射/校验/钳制/帧级覆盖/生成器消费配置，覆盖 4 基址默认值、范围校验、递增递减、接收回调恒递增与钳制、边界、未知函数名回落、FrameIdOverrides 覆盖优先与 WithFrameIdOverrides 拷贝、RxCalloutGenerator 配置驱动）、`ViewModels/HwaCanIdPanelTests.cs`（面板级 VM 交互 27 个 Fact：TC-HWA-036 初始状态 / 046 重置默认 / 051 接收回调基址生效 / 回归-面板展开时解析完成修正列表即时同步 / 回归-清空文件后回落单帧 / 回归-AdcMonitor 帧数估算与生成器总线口径一致 / 回归-超 8 帧全量显示无截断 / TC-056 单元格编辑即时并入生效配置 / TC-057 非法文本校验失败后修复恢复 / TC-058 改回计算值移除修正 / TC-059 基址变更后修正保留且其余帧重算 / TC-060 ResetCanIdConfigToDefault 编程入口清空修正 / TC-061 接收回调帧级修正即时生效 / 帧 ID 校验：默认映射通过报告 + 格式错误 + 超范围 + 跨函数重复分配 + 下次编辑整体重建结果 / 保存门控：重复 ID 阻止保存且保留修正 + `SaveCommand` 禁用直至校验通过 + `ExecuteSave` 非法帧中止保存不弹对话框 / 校验结果 ListBox：Issues 集合填充 + 重复帧高亮标记 + 修复后高亮重置 / 帧编辑触发防抖自动重生成 + 多问题分号换行分隔 / 清空头文件：基址覆盖后恢复配置链默认（0x600 基址））、`Behaviors/CanIdFrameIdValidationBehaviorTests.cs`（验证行为 11 个 Fact：非法格式标红 / 超范围标红 / 合法初始无本地值且保留原始 ToolTip / 非法→合法清除本地值并恢复 ToolTip / 合法→非法标红 / 分离清除错误视觉 / 输入过滤：非 hex 键入拦截 / hex 长度封顶 3 位 / 前缀字符位置校验 / 粘贴混合文本清洗截断 / 无前缀超长 hex 粘贴截断） |
 | 覆盖缺口（建议补） | 生成器输出格式、`ExecuteSave` 结果分支、类别开关的"批量勾选"副作用、`parseErrors` 降级路径、面板级 VM 交互（TC-HWA-036~050 中 038/039/042/043/047/048 尚无自动化用例） |

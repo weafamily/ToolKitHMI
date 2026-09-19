@@ -11,7 +11,9 @@ namespace Allinone.Services.HwaIoGen
     /// <summary>
     /// IO 源文件解析器实现 — 从 hwa_Io_test.c 解析 4 种信号映射模式：
     ///   1. InputMonitor    — s_au8_inputData{N}[byte] |= HWA_GetInput(ENUM) << bit;
-    ///   2. OutputMonitor   — s_au8_outputData{N}[byte] |= HWA_GetOutputStatus(ENUM) << bit;  (含 PWM 三元包装变体)
+    ///   2. OutputMonitor   — s_au8_outputData{N}[byte] |= HWA_GetOutputStatus(ENUM) << bit;
+    ///                        （含三元归一化变体 ((HWA_GetOutputStatus(ENUM)>0)?1:0)，为已知 outputType 类型的通用形态，
+    ///                          不代表 PWM；PWM 判定改由 HWA_vTestOutput 形态给出）
     ///   3. HWA_vTestOutput — HWA_SetOutput(ENUM, g_u8_hwa_test_msg{N}[byte]);  (PWM) / (g_u8_hwa_test_msg{N}[byte]&0xMASK)>>bit;  (DIG)
     ///   4. AdcMonitor      — s_au8_AdcData{N}[byte] = HWA_GetAnalogMcuData(ENUM);  / HWA_GetAnalogMuxData(ENUM, MUX_CHx);
     ///
@@ -33,9 +35,10 @@ namespace Allinone.Services.HwaIoGen
             @"s_au8_outputData(?<frame>\d+)\[(?<byte>\d+)\]\s*\|=\s*HWA_GetOutputStatus\(\s*(?<enum>\w+)\s*\)\s*<<\s*(?<bit>\d+)",
             RegexOptions.Compiled);
 
-        // ── 模式2b：OutputMonitor 位打包 - PWM 三元包装 ──
+        // ── 模式2b：OutputMonitor 位打包 - 三元归一化包装 ──
         //   s_au8_outputData0[6] |=  ((HWA_GetOutputStatus(SO_LF_ROOF_LIGHT_PWM_OUT)>0)?1:0) << 2;
-        private static readonly Regex _outputPwmBitPackRe = new(
+        //   注意：三元是「已知 outputType 类型」的通用 getter 形态，不代表 PWM
+        private static readonly Regex _outputNormalizedBitPackRe = new(
             @"s_au8_outputData(?<frame>\d+)\[(?<byte>\d+)\]\s*\|=\s*\(\s*\(\s*HWA_GetOutputStatus\(\s*(?<enum>\w+)\s*\)\s*>\s*0\s*\)\s*\?\s*1\s*:\s*0\s*\)\s*<<\s*(?<bit>\d+)",
             RegexOptions.Compiled);
 
@@ -369,25 +372,27 @@ namespace Allinone.Services.HwaIoGen
         {
             var frameCanIds = BuildFrameCanIdMap(body, "s_au8_outputData", pduMap, result);
 
-            // 临时列表：Monitor 位置（EnumId → (byte, bit, isPwm)）
-            var monitorMap = new Dictionary<string, (int Byte, int Bit, bool IsPwm)>(StringComparer.Ordinal);
+            // 临时列表：Monitor 位置（EnumId → (byte, bit)）
+            // 注：Monitor 侧不产出 PWM 标记——三元归一化形态不再代表 PWM，
+            // PWM 判定由 HWA_vTestOutput 的解包形态给出（见 ParseHwaTestOutput）
+            var monitorMap = new Dictionary<string, (int Byte, int Bit)>(StringComparer.Ordinal);
 
-            // 先匹配普通格式
+            // 先匹配普通格式（未识别 outputType 的裸调用）
             foreach (Match m in _outputBitPackRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
                 if (!TryParseField(m, "byte", isHex: false, result, "OutputMonitor", out int byteIdx)) continue;
                 if (!TryParseField(m, "bit", isHex: false, result, "OutputMonitor", out int bit)) continue;
-                monitorMap[enumId] = (byteIdx, bit, false);
+                monitorMap[enumId] = (byteIdx, bit);
             }
 
-            // 再匹配 PWM 三元包装格式（覆盖普通格式的 IsPwm）
-            foreach (Match m in _outputPwmBitPackRe.Matches(body))
+            // 再匹配三元归一化格式（已知 outputType 类型；与普通格式互斥，两者不会命中同一行）
+            foreach (Match m in _outputNormalizedBitPackRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
-                if (!TryParseField(m, "byte", isHex: false, result, "OutputMonitor(PWM)", out int byteIdx)) continue;
-                if (!TryParseField(m, "bit", isHex: false, result, "OutputMonitor(PWM)", out int bit)) continue;
-                monitorMap[enumId] = (byteIdx, bit, true);
+                if (!TryParseField(m, "byte", isHex: false, result, "OutputMonitor(归一化)", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit", isHex: false, result, "OutputMonitor(归一化)", out int bit)) continue;
+                monitorMap[enumId] = (byteIdx, bit);
             }
 
             // 存储到临时字段（供 MergeOutputSignals 使用）
@@ -402,7 +407,8 @@ namespace Allinone.Services.HwaIoGen
                 {
                     EnumId = kv.Key,
                     FrameIndex = frameIdx0,
-                    IsPwm = kv.Value.IsPwm,
+                    // PWM 标记由 ParseHwaTestOutput 按 HWA_vTestOutput 形态回填
+                    IsPwm = false,
                     MonitorByteIdx = kv.Value.Byte,
                     MonitorBitOffset = kv.Value.Bit,
                     // Test 部分由 MergeOutputSignals 填充
@@ -486,7 +492,8 @@ namespace Allinone.Services.HwaIoGen
                     existing.TestFrameIndex = kv.Value.FrameIdx;
                     existing.TestByteIdx = kv.Value.Byte;
                     existing.TestBitOffset = kv.Value.Bit;
-                    // 若 OutputMonitor 未标记 IsPwm 但 Test 标记了，则更新
+                    // PWM 标记以 HWA_vTestOutput 形态为准（整字节传值 = PWM 通道，掩码位解包 = 数字输出），
+                    // OutputMonitor 侧不产出该标记（三元归一化形态与 PWM 无关）
                     if (kv.Value.IsPwm) existing.IsPwm = true;
                 }
                 else

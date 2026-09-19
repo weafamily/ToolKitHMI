@@ -182,10 +182,10 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 | 模式 | 源码形态 | 落到 |
 |---|---|---|
 | InputMonitor | `s_au8_inputData{N}[b] \|= HWA_GetInput(ENUM) << bit;` | `InputSignals` + `InputFrames` |
-| OutputMonitor（普通） | `s_au8_outputData{N}[b] \|= HWA_GetOutputStatus(ENUM) << bit;` | `OutputSignals`（Monitor 位置） |
-| OutputMonitor（PWM 三元） | `s_au8_outputData{N}[b] \|= ((HWA_GetOutputStatus(ENUM)>0)?1:0) << bit;` | 同上，`IsPwm=true` |
-| HWA_vTestOutput（PWM） | `HWA_SetOutput(ENUM, g_u8_hwa_test_msg{N}[b]);` | `OutputSignals`（Test 位置，`TestBitOffset=0`） |
-| HWA_vTestOutput（DIG） | `HWA_SetOutput(ENUM, (g_u8_hwa_test_msg{N}[b]&0xMM)>>bit);` | 同上（含位偏移） |
+| OutputMonitor（普通） | `s_au8_outputData{N}[b] \|= HWA_GetOutputStatus(ENUM) << bit;` | `OutputSignals`（Monitor 位置）；`IsPwm` 不由该形态决定 |
+| OutputMonitor（三元归一化） | `s_au8_outputData{N}[b] \|= ((HWA_GetOutputStatus(ENUM)>0)?1:0) << bit;` | 同上——三元是「已知 outputType 类型」的通用 getter 形态，**不代表 PWM**；`IsPwm` 由 `HWA_vTestOutput` 形态给出 |
+| HWA_vTestOutput（PWM） | `HWA_SetOutput(ENUM, g_u8_hwa_test_msg{N}[b]);` | `OutputSignals`（Test 位置，`TestBitOffset=0`）；整字节传值 → `IsPwm=true` |
+| HWA_vTestOutput（DIG） | `HWA_SetOutput(ENUM, (g_u8_hwa_test_msg{N}[b]&0xMM)>>bit);` | 同上（含位偏移）；掩码位解包 → `IsPwm=false` |
 | AdcMonitor（MCU） | `s_au8_AdcData{N}[b] = HWA_GetAnalogMcuData(ENUM);` | `AdcSignals`，`AdcType="MCU"` |
 | AdcMonitor（MUX） | `s_au8_AdcData{N}[b] = HWA_GetAnalogMuxData(AN_MUX_x, MUX_CHy);` | `AdcSignals`，`EnumId="AN_MUX_x,MUX_CHy"`，`AdcType="MUX"` |
 

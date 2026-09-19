@@ -1,12 +1,14 @@
 using FluentAssertions;
+using Allinone.Models.Hwa;
 using Allinone.Services.HwaIoGen;
 using Xunit;
 
 namespace Allinone.Tests.Services
 {
     /// <summary>
-    /// CodeGenHelpers 测试（P2-9）。
-    /// 验证：Monitor CAN ID 递减规则 + 下溢钳制（帧号超基址 → 0，不生成非法 C 代码）。
+    /// CodeGenHelpers 测试。
+    /// 验证：Monitor CAN ID 递减规则 + 下溢钳制（帧号超基址 → 0，不生成非法 C 代码）；
+    /// getter 形态按 outputType 枚举归一化（已知类型 → 三元，未识别 → 裸调用）。
     /// </summary>
     public class CodeGenHelpersTests
     {
@@ -39,6 +41,85 @@ namespace Allinone.Tests.Services
         public void GetMonitorCanId_UnknownFunction_FallsBackToDefaultBase()
         {
             CodeGenHelpers.GetMonitorCanId("UnknownFunc", 0).Should().Be(0x5FF);
+        }
+
+        // ──────────── getter 形态（按 outputType 枚举归一化） ────────────
+
+        [Fact]
+        public void GetGetterExpr_BareAndNormalized_ProduceExpectedForms()
+        {
+            CodeGenHelpers.GetGetterExpr("SO_XXX_OUT", "HWA_GetOutputStatus", normalized: false)
+                .Should().Be("HWA_GetOutputStatus(SO_XXX_OUT)");
+            CodeGenHelpers.GetGetterExpr("SO_XXX_OUT", "HWA_GetOutputStatus", normalized: true)
+                .Should().Be("((HWA_GetOutputStatus(SO_XXX_OUT)>0)?1:0)");
+            // Input 侧同一入口（getter=HWA_GetInput），归一化参数为 false
+            CodeGenHelpers.GetGetterExpr("SI_YYY_IN", "HWA_GetInput", normalized: false)
+                .Should().Be("HWA_GetInput(SI_YYY_IN)");
+        }
+
+        [Fact]
+        public void BuildBitPackLine_Normalized_GeneratesTernaryWithBitAndAlign()
+        {
+            var line = CodeGenHelpers.BuildBitPackLine("SO_PWM_CH1", byteIdx: 0, bitIdx: 1,
+                dataArray: "s_au8_outputData0", getter: "HWA_GetOutputStatus", alignWidth: 0, normalized: true);
+
+            line.Should().Be("    s_au8_outputData0[0] |=  ((HWA_GetOutputStatus(SO_PWM_CH1)>0)?1:0) << 1;");
+        }
+
+        [Fact]
+        public void ShouldNormalizeGetter_KnownNonPwmOutput_ReturnsTrue()
+        {
+            // 用户主诉场景：非 PWM 但 outputType 已知（L9305_POINT_OUT）→ 仍归一化为三元
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_POINT_OUT",
+                Category = MemberCategory.Output,
+                IsPwm = false,
+                OutputTypeKind = OutputTypeKind.L9305_POINT_OUT,
+            };
+
+            CodeGenHelpers.ShouldNormalizeGetter(member).Should().BeTrue();
+        }
+
+        [Fact]
+        public void ShouldNormalizeGetter_UnknownNonPwmOutput_ReturnsFalse()
+        {
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_UNKNOWN_OUT",
+                Category = MemberCategory.Output,
+                IsPwm = false,
+                OutputTypeKind = OutputTypeKind.Unknown,
+            };
+
+            CodeGenHelpers.ShouldNormalizeGetter(member).Should().BeFalse();
+        }
+
+        [Fact]
+        public void ShouldNormalizeGetter_UnknownPwmLikeOutput_ReturnsTrue()
+        {
+            // 白名单外的 PWM 宏：保留 IsPwm 启发式兜底
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_FUTURE_PWM_OUT",
+                Category = MemberCategory.Output,
+                IsPwm = true,
+                OutputTypeKind = OutputTypeKind.Unknown,
+            };
+
+            CodeGenHelpers.ShouldNormalizeGetter(member).Should().BeTrue();
+        }
+
+        [Fact]
+        public void ShouldNormalizeGetter_InputMember_ReturnsFalse()
+        {
+            var member = new EnumMemberModel
+            {
+                MemberName = "SI_BRAKE_IN",
+                Category = MemberCategory.Input,
+            };
+
+            CodeGenHelpers.ShouldNormalizeGetter(member).Should().BeFalse();
         }
     }
 }

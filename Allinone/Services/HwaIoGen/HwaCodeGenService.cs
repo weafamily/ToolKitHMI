@@ -188,13 +188,17 @@ namespace Allinone.Services.HwaIoGen
                         int startIndex = counters[category];
                         var members = _headerParser.ParseEnums(source, target, category, startIndex, macroContext, outputMacroExpandEnabled);
 
-                        // Output 成员：根据 c_s_DOUT_CONFIG 的 outputType 判定是否 PWM
+                        // Output 成员：根据 c_s_DOUT_CONFIG 的 outputType 判定 PWM（HWA_vTestOutput 用）
+                        // 与已知类型（决定 OutputMonitor 的 getter 形态）；未命中配置项的成员保持 Unknown
                         if (category == MemberCategory.Output)
                         {
                             foreach (var m in members)
                             {
                                 if (doutConfigByName.TryGetValue(m.MemberName, out var cfg))
+                                {
                                     m.IsPwm = cfg.IsPwmType;
+                                    m.OutputTypeKind = OutputTypeClassifier.Classify(cfg.OutputType);
+                                }
                             }
                         }
 
@@ -322,7 +326,7 @@ namespace Allinone.Services.HwaIoGen
                 {
                     var blockMembers = byteBlock.OrderBy(m => m.GlobalIndex).ToList();
                     int alignWidth = blockMembers.Count > 0
-                        ? blockMembers.Max(m => CodeGenHelpers.GetGetterExpr(m.MemberName, getter, m.IsPwm).Length)
+                        ? blockMembers.Max(m => CodeGenHelpers.GetGetterExpr(m.MemberName, getter, CodeGenHelpers.ShouldNormalizeGetter(m)).Length)
                         : 0;
 
                     foreach (var m in blockMembers)
@@ -335,7 +339,7 @@ namespace Allinone.Services.HwaIoGen
                         string dataArray = $"{arrayBase}{frameIdx}";
                         int dispByte = absByte % bytesPerFrame;
 
-                        m.CodePreview = CodeGenHelpers.BuildBitPackLine(m.MemberName, dispByte, bitIdx, dataArray, getter, alignWidth, m.IsPwm);
+                        m.CodePreview = CodeGenHelpers.BuildBitPackLine(m.MemberName, dispByte, bitIdx, dataArray, getter, alignWidth, CodeGenHelpers.ShouldNormalizeGetter(m));
                     }
                 }
             }

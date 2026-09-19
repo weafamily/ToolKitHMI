@@ -29,9 +29,18 @@ namespace Allinone.Models.Hwa
 
         /// <summary>
         /// 仅 Output 类别：是否为 PWM 类型输出（由 .c 文件中 c_s_DOUT_CONFIG 的 u8_outputType 字段判定）。
-        /// PWM 输出生成三元格式 ((HWA_GetOutputStatus(MEMBER)>0)?1:0)，非 PWM 生成 HWA_GetOutputStatus(MEMBER)。
+        /// 消费方：HWA_vTestOutput 的解包分支、HwaRxCalloutGenerator 与全局缓冲大小估算；
+        /// OutputMonitor 的 getter 形态改由 <see cref="OutputTypeKind"/> 决定（见 OutputTypeClassifier）。
         /// </summary>
         public bool IsPwm { get; set; }
+
+        /// <summary>
+        /// 仅 Output 类别：DOUT 配置 u8_outputType 对应的已知类型（未识别或该成员无配置项时为 Unknown）。
+        /// 决定 OutputMonitor 中该成员的 getter 形态——已知类型归一化为
+        /// ((HWA_GetOutputStatus(MEMBER)>0)?1:0)，Unknown 回落裸调用 HWA_GetOutputStatus(MEMBER)。
+        /// 不影响 HWA_vTestOutput / 缓冲估算（那两处仍用 <see cref="IsPwm"/>）。
+        /// </summary>
+        public OutputTypeKind OutputTypeKind { get; set; }
 
         /// <summary>UI 显示用序号（从 1 开始，与 GlobalIndex 0-based 对应）</summary>
         public int DisplayIndex => GlobalIndex + 1;

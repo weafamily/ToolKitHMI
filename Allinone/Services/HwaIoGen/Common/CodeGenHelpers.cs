@@ -49,21 +49,30 @@ namespace Allinone.Services.HwaIoGen
 
         /// <summary>
         /// 构建 getter 表达式。
-        /// 非 PWM：getter(MemberName)；PWM（仅 Output）：((getter(MemberName)>0)?1:0)。
+        /// normalized=false：getter(MemberName)；
+        /// normalized=true（Output 已知 outputType 类型）：((getter(MemberName)&gt;0)?1:0)。
         /// </summary>
-        public static string GetGetterExpr(string memberName, string getter, bool isPwm)
-            => isPwm ? $"(({getter}({memberName})>0)?1:0)" : $"{getter}({memberName})";
+        public static string GetGetterExpr(string memberName, string getter, bool normalized)
+            => normalized ? $"(({getter}({memberName})>0)?1:0)" : $"{getter}({memberName})";
+
+        /// <summary>
+        /// 成员 → 是否使用归一化 getter 形态。
+        /// 依据 DOUT 配置的 outputType 归类（<see cref="OutputTypeClassifier"/>）；
+        /// Input 成员 OutputTypeKind 恒为 Unknown 且 IsPwm=false，故恒为 false（保持裸调用）。
+        /// </summary>
+        public static bool ShouldNormalizeGetter(EnumMemberModel member)
+            => OutputTypeClassifier.UsesNormalizedGetter(member.OutputTypeKind, member.IsPwm);
 
         /// <summary>
         /// 生成单个位打包成员行（带 &lt;&lt; 对齐）。
         /// 格式：    s_au8_inputData0[byteIdx] |=  HWA_GetInput(MEMBER)          &lt;&lt; bitIdx;
         /// alignWidth 为 getter 表达式部分的目标宽度，用 PadRight 填充使同字节块内 &lt;&lt; 对齐。
-        /// isPwm=true（仅 Output）时生成三元格式 ((HWA_GetOutputStatus(MEMBER)>0)?1:0)。
+        /// normalized=true 时生成三元格式 ((HWA_GetOutputStatus(MEMBER)&gt;0)?1:0)。
         /// </summary>
         public static string BuildBitPackLine(string memberName, int byteIdx, int bitIdx,
-            string dataArray, string getter, int alignWidth, bool isPwm = false)
+            string dataArray, string getter, int alignWidth, bool normalized = false)
         {
-            string getterExpr = GetGetterExpr(memberName, getter, isPwm);
+            string getterExpr = GetGetterExpr(memberName, getter, normalized);
             string padded = getterExpr.PadRight(alignWidth);
             return $"    {dataArray}[{byteIdx}] |=  {padded} << {bitIdx};";
         }
@@ -95,13 +104,13 @@ namespace Allinone.Services.HwaIoGen
                     .ToList();
 
                 int alignWidth = byteMembers.Count > 0
-                    ? byteMembers.Max(m => GetGetterExpr(m.MemberName, getter, m.IsPwm).Length)
+                    ? byteMembers.Max(m => GetGetterExpr(m.MemberName, getter, ShouldNormalizeGetter(m)).Length)
                     : 0;
 
                 foreach (var m in byteMembers)
                 {
                     int bitIdx = m.GlobalIndex % 8;
-                    string line = BuildBitPackLine(m.MemberName, localByte, bitIdx, dataArray, getter, alignWidth, m.IsPwm);
+                    string line = BuildBitPackLine(m.MemberName, localByte, bitIdx, dataArray, getter, alignWidth, ShouldNormalizeGetter(m));
                     sb.AppendLine(m.IsSelected ? line : "//" + line);
                 }
             }
