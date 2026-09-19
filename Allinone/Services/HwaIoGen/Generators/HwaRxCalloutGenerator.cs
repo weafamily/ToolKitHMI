@@ -8,6 +8,7 @@ namespace Allinone.Services.HwaIoGen
     /// <summary>
     /// HWA_IO_Test_Message_Received_Callout 函数生成器（CAN 接收回调）。
     /// 接收测试工具发送的输出控制命令，按 CanRxPduId 路由到 g_u8_hwa_test_msgN 对应数组。
+    /// 帧数由 <see cref="OutputLayoutPlanner"/> 单点规划（与全局缓冲声明、vTestOutput 生成器同源）。
     ///   - CAN   模式：每帧 8 字节，CanRxPduId 基址可配置（默认 0x5F0）恒递增
     ///   - CANFD 模式：每帧 64 字节，同上，带 CANIF_FD_FLAG
     /// </summary>
@@ -22,15 +23,11 @@ namespace Allinone.Services.HwaIoGen
         {
             var members = ctx.AllMembers.Where(m => m.Category == MemberCategory.Output).ToList();
 
-            // 计算 g_u8_hwa_test_msgN 实际占用字节数（与 GlobalDeclarationsGenerator 一致）
-            var pwmMembers = members.Where(m => m.IsPwm).ToList();
-            var nonPwmMembers = members.Where(m => !m.IsPwm).ToList();
-            int totalBytes = pwmMembers.Count + (nonPwmMembers.Count + 7) / 8;
-            if (totalBytes < 1) totalBytes = 1;
-
             int bytesPerFrame = ctx.Bus.BytesPerFrame;
-            int frameCount = (totalBytes + bytesPerFrame - 1) / bytesPerFrame;
-            if (frameCount < 1) frameCount = 1;
+
+            // 帧数取 OutputLayoutPlanner 规划结果（与 HwaTestOutputGenerator / GlobalDeclarationsGenerator 同源）
+            var outputLayout = OutputLayoutPlanner.Plan(members, ctx.DoutConfigByName, bytesPerFrame);
+            int frameCount = outputLayout.FrameCount;
 
             var sb = new StringBuilder();
             sb.AppendLine("void HWA_IO_Test_Message_Received_Callout(Can_IdType CanRxPduId, Can_DataPtrType PduInfoPtr, UINT8 DataLength)");

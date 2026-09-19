@@ -446,7 +446,7 @@ namespace Allinone.ViewModels
         /// 口径与生成器一致，均按总线帧长（_bus.BytesPerFrame：CAN=8 / CANFD=64）切帧：
         ///   - InputMonitor/OutputMonitor（BitPackMonitorGenerator）：成员位打包，每帧 bytesPerFrame×8 成员
         ///   - AdcMonitor（AdcMonitorGenerator）：MCU 成员 1 槽 + MUX 成员 8 槽，每帧 bytesPerFrame 槽
-        ///   - 接收回调（HwaRxCalloutGenerator）：PWM 成员每字节 + 非 PWM 每 8 成员一字节
+        ///   - 接收回调（HwaRxCalloutGenerator）：OutputLayoutPlanner 单点规划的 Output 缓冲真实帧数
         /// </summary>
         internal void RefreshCanIdFrameCounts()
         {
@@ -465,17 +465,10 @@ namespace Allinone.ViewModels
             int adcSlots = adcMcu + adcMux * 8;
             _canIdAdcFrames = Math.Max(1, (adcSlots + bytesPerFrame - 1) / bytesPerFrame);
 
-            // HwaRxCalloutGenerator 口径：PWM 每字节 + 非 PWM 每 8 成员一字节，按帧容量切帧
-            var outputs = EnumMembers?.Where(m => m.Category == MemberCategory.Output).ToList();
-            int rxFrames = 1;
-            if (outputs != null && outputs.Count > 0)
-            {
-                int pwmCount = outputs.Count(m => m.IsPwm);
-                int nonPwmCount = outputs.Count - pwmCount;
-                int totalBytes = Math.Max(1, pwmCount + (nonPwmCount + 7) / 8);
-                rxFrames = Math.Max(1, (totalBytes + bytesPerFrame - 1) / bytesPerFrame);
-            }
-            _canIdRxFrames = rxFrames;
+            // HwaRxCalloutGenerator 口径：OutputLayoutPlanner 单点规划帧数（与生成器/全局缓冲声明同源）
+            var outputs = EnumMembers?.Where(m => m.Category == MemberCategory.Output).ToList()
+                ?? new List<EnumMemberModel>();
+            _canIdRxFrames = OutputLayoutPlanner.Plan(outputs, _doutConfigByName, bytesPerFrame).FrameCount;
         }
 
         /// <summary>按基址配置重建帧映射预览行（含手动修正单元格）。

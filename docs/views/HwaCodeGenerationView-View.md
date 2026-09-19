@@ -225,6 +225,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | 总线策略 | CanStrategy.cs / CanFdStrategy.cs | 帧长、FD 标志、拷贝循环形态 | `BytesPerFrame` 8/64 |
 | 生成器×7 | GlobalDeclarationsGenerator / BitPackMonitorGenerator(Input,Output) / HwaTestInputGenerator / HwaTestOutputGenerator / HwaRxCalloutGenerator / AdcMonitorGenerator | 各生成一个 C 段 | 见 §3.4 |
 | 生成上下文 | GenerationContext.cs | 传递 `AllMembers` / `DoutConfigByName` / `Bus` / `CanIdConfig` | 只读快照（:17-24）；`GetMonitorCanId` 委托配置计算 |
+| **Output 布局规划（单点）** | Services/HwaIoGen/Common/OutputLayoutPlanner.cs + OutputLayout.cs / OutputLayoutEntry.cs / OutputLayoutForm.cs / HBridgeGroupPlan.cs | 输入「Output 成员表 + DOUT 配置 + 帧长」→ 每成员 `(形态, 绝对字节, 位偏移)`、H 桥分组、`TotalBytes` / `FrameCount` | `Plan`：数字量 1 bit 位打包 / PWM 通道独占 1 字节（先强对齐） / H 桥同 `grpName` 两两配对占 2 bit（不跨字节）；生成器、全局缓冲声明、接收回调、预览帧数四处共用 |
 | 共享格式化 | Globals/CodeGenHelpers.cs | 帧后缀、getter 表达式、位打包行 | `AdcFrameSuffix`、`GetGetterExpr`、`ShouldNormalizeGetter`（按 `OutputTypeKind` 分派 getter 形态）、`AppendBitPackBytes`（CanId 计算已迁移至 GenerationContext/HwaCanIdConfig） |
 | 输出类型归类 | Services/HwaIoGen/Common/OutputTypeClassifier.cs + Models/Hwa/OutputTypeKind.cs | `u8_outputType` 宏 → 枚举（11 类已知 + `Unknown`）；逐枚举分派是否归一化 getter | `Classify`、`UsesNormalizedGetter`（PWM 类 + `L9305_POINT_OUT` 归一化；其余已知类型与 `Unknown` 按 `IsPwm` 启发式兜底，避免 grpName 标 PWM 的通道被写成裸调用） |
 | CanId 配置模型 | Services/HwaIoGen/Common/HwaCanIdConfig.cs | 4 基址 + `FrameIdOrder` + `FrameIdOverrides` + 校验/帧 ID 计算/预览映射 | `Validate`(:183 含覆盖表校验)、`GetMonitorCanId`(:106，帧级修正优先、钳制 [0,0x7FF])、`WithFrameIdOverrides`(:151)、`BuildFrameOverrideKey`（`"函数名:帧序号"`）、`Default` |
@@ -270,15 +271,15 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 | 顺序 | 生成器 | ShouldGenerate 条件 | 产物要点 |
 |---|---|---|---|
-| 1 | `GlobalDeclarationsGenerator` | 恒 true（:15） | `UINT8 g_u8_intputData{i}[帧长]` + `g_u8_hwa_test_msg{i}[帧长]`；Output 字节数 = PWM 数 + ⌈非PWM/8⌉（:29-34） |
+| 1 | `GlobalDeclarationsGenerator` | 恒 true（:15） | `UINT8 g_u8_intputData{i}[帧长]` + `g_u8_hwa_test_msg{i}[帧长]`；Output 数组个数 = `OutputLayoutPlanner.Plan(...).FrameCount`（真实占用字节数，:29-33）；Input 仍按 `GlobalIndex/8+1` 估算 |
 | 2 | `BitPackMonitorGenerator(Input)` | 有勾选 Input（:27-28） | `void InputMonitor(void)`：局部数组 + memset + 逐帧 `\|=` 位打包 + `id=0x5FF-f` + `HWATESTMSG_TRANSMIT_FN` |
 | 3 | `HwaTestInputGenerator` | 有勾选 Input | `void HWA_vTestInput(void)`：`^=` XOR 打包后按策略拷贝到 `g_u8_intputDataN`（:91） |
 | 4 | `BitPackMonitorGenerator(Output)` | 有勾选 Output | `void OutputMonitor(void)`：`HWA_GetOutputStatus`，PWM 成员用 `((...>0)?1:0)`；`id=0x6FF-f` |
-| 5 | `HwaTestOutputGenerator` | 有勾选 Output | `void HWA_vTestOutput(void)`：PWM 同组两两配对为 H 桥（`TLE9210X_LOW/HIGH/HIGHZ`）、PWM 通道独占 1 字节、数字量按位解包 |
-| 6 | `HwaRxCalloutGenerator` | 有勾选 Output | `HWA_IO_Test_Message_Received_Callout`：`#ifdef IO_TEST`，逐帧 `CanRxPduId == 0x5F0+f && DataLength == 帧长` → `memcpy` |
+| 5 | `HwaTestOutputGenerator` | 有勾选 Output | `void HWA_vTestOutput(void)`：布局全部来自 `OutputLayoutPlanner`，本生成器只按 `OutputLayoutForm` 渲染——H 桥（`TLE9210X_LOW/HIGH/HIGHZ`）、PWM 通道整字节传值、数字量按位解包 |
+| 6 | `HwaRxCalloutGenerator` | 有勾选 Output | `HWA_IO_Test_Message_Received_Callout`：`#ifdef IO_TEST`，帧数 = `OutputLayoutPlanner` 的 `FrameCount`，逐帧 `CanRxPduId == 0x5F0+f && DataLength == 帧长` → `memcpy` |
 | 7 | `AdcMonitorGenerator` | 有勾选 AdcMcu/AdcMux（:18-19） | `void AdcMonitor(void)`：MCU 1 槽/成员，MUX 8 槽/成员，帧末补 `0x00`；`id=0x7FF-f`；数组后缀 0-9/A-Z |
 
-未勾选成员在第 2/3/4/5/7 段以 `//` 前缀注释输出，保留位序（CodeGenHelpers.cs:104、HwaTestInputGenerator.cs:84、HwaTestOutputGenerator.cs:101/147/160、AdcMonitorGenerator.cs:77）。
+未勾选成员在第 2/3/4/5/7 段以 `//` 前缀注释输出，保留位序（CodeGenHelpers.cs:104、HwaTestInputGenerator.cs:84、HwaTestOutputGenerator.cs:77/88/97/109/120、AdcMonitorGenerator.cs:77）。
 
 ### 3.5 `ExecuteSave` 流程（VM:959-991）
 
@@ -402,7 +403,7 @@ _canIdBaseConfig（配置链加载 / ApplyCanIdConfig 后更新的**基址**，V
 **帧数估算**（`RefreshCanIdFrameCounts`，VM:435-464）——与生成器同口径，均按总线帧长（`_bus.BytesPerFrame`：CAN=8 / CANFD=64）切帧：
 - InputMonitor/OutputMonitor（BitPackMonitorGenerator 口径）：`⌈成员数 / (帧字节×8)⌉`（CAN 64 成员/帧、CANFD 512 成员/帧），下限 1
 - AdcMonitor（AdcMonitorGenerator 口径）：槽位 = `AdcMcu 数 + AdcMux 数 × 8`，`⌈槽位 / 帧字节⌉`（CAN 8 槽/帧、CANFD 64 槽/帧），下限 1
-- 接收回调 Rx（HwaRxCalloutGenerator 口径）：PWM 成员每字节 + 非 PWM 每 8 成员一字节，按帧容量切帧
+- 接收回调 Rx（HwaRxCalloutGenerator 口径）：`OutputLayoutPlanner` 单点规划的 Output 缓冲真实帧数（数字量位打包 / PWM 通道整字节强对齐 / H 桥 2 bit 不跨字节），下限 1
 
 预览**全量帧显示、无截断**——帧数与生成器输出一一对应（生成器按实际成员数切帧，无上限）。
 
@@ -485,13 +486,15 @@ _canIdBaseConfig（配置链加载 / ApplyCanIdConfig 后更新的**基址**，V
 | `ExplicitValue` | string? | `=` 右侧原文 | 无显式值为 null |
 | `Category` | `MemberCategory?` | Input/Output/AdcMcu/AdcMux；null=未分类不参与统计与显示 | 过滤器 `_ => false`（VM:308）、计数 `default: break`（VM:336） |
 | `GlobalIndex` | int | 同类别内索引，位打包依据 | 解析层保证 ≥ 0 |
-| `IsPwm` | bool | 仅 Output 有意义 | 由 `DoutConfigModel.IsPwmType` 推导；消费方为 `HWA_vTestOutput` 解包分支 / `HwaRxCalloutGenerator` / 全局缓冲估算（**不再**决定 `OutputMonitor` getter 形态） |
+| `IsPwm` | bool | 仅 Output 有意义 | 由 `DoutConfigModel.IsPwmType` 推导；消费方收敛为 `OutputLayoutPlanner`（决定 `HWA_vTestOutput` 解包形态、全局缓冲与接收回调帧数）——4 处消费方不再各自用该启发式重推布局（**不**决定 `OutputMonitor` getter 形态） |
 | `OutputTypeKind` | `OutputTypeKind`（默认 `Unknown`） | 仅 Output 有意义 | 由 `OutputTypeClassifier.Classify(u8_outputType)` 推导；决定 `OutputMonitor` 与侧栏预览的 getter 形态（PWM 类 + `L9305_POINT_OUT` → 三元归一化，其余已知类型与 `Unknown` → 裸调用） |
 | `DisplayIndex` | int（只读） | `GlobalIndex + 1` | DataGrid「序号」列 |
 | `IsSelected` | bool（可观察） | 默认 true | 变更触发 `RefreshCategoryCounts` |
 | `CodePreview` | string（可观察） | 单行 C 代码预览 | ViewModel 推送 |
 
-**`DoutConfigModel`**（6 字段 + 2 便捷属性）：`OutputIndex`（对应枚举成员名）、`OutputType`、`GrpName`、`PortName`、`PinIndex`、`ActiveLevel`；`IsPwmType = OutputType 或 GrpName 含 "PWM"`（:48-49）；`IsPwmGroup = GrpName 含 "PWM"`（:52-53，H 桥分组依据）。`u8_outputType` → `OutputTypeKind` 的归类由 `OutputTypeClassifier.Classify` 承担（本模型不含该属性，避免 Model 层依赖 Service 层）。
+**`DoutConfigModel`**（6 字段 + 2 便捷属性）：`OutputIndex`（对应枚举成员名）、`OutputType`、`GrpName`、`PortName`、`PinIndex`、`ActiveLevel`；`IsPwmType = OutputType 或 GrpName 含 "PWM"`（:48-49）；`IsPwmGroup = GrpName 含 "PWM"`（:52-53，H 桥分组依据，由 `OutputLayoutPlanner` 消费）。`u8_outputType` → `OutputTypeKind` 的归类由 `OutputTypeClassifier.Classify` 承担（本模型不含该属性，避免 Model 层依赖 Service 层）。
+
+**`OutputLayout` / `OutputLayoutEntry` / `OutputLayoutForm` / `HBridgeGroupPlan`**：Output 消息缓冲布局的单点结果——`Entries`（逐成员 `MemberName`/`GlobalIndex`/`Form`/`ByteIdx`/`BitIdx`/`GroupIndex`）、`HBridgeGroups`（`GrpName` + 组内成员名 + 组占用字节/位）、`TotalBytes`（真实占用字节数，≥1）、`FrameCount`（按帧长向上取整，≥1）、`Find(memberName)`。`OutputLayoutForm` = `Digital` / `PwmChannel` / `HBridge`。
 
 **`GenerationContext`**（不可变 init-only）：`AllMembers: IReadOnlyList<EnumMemberModel>`、`DoutConfigByName: IReadOnlyDictionary<string, DoutConfigModel>`、`Bus: IBusStrategy`（默认 `CanStrategy`）。
 
@@ -686,6 +689,11 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-075 | `ParseEnums`（Output 类别） | 传 `expandOutputPlaceholder=false` | `OUTPUTS_TABLE` 占位不还原为真实成员，结果为空（占位 token 被降级剔除） |
 | TC-HWA-076 | `ParseEnums`（Input 类别） | 传 `macroContext=null` | 普通枚举成员按原样解析不展开（输入/输出路径互不干扰） |
 | TC-HWA-077 | 已解析 130 Input + 100 Output，`ShowInput=false` 后设 `InputEnumMacroExpandEnabled=false` | 宏展开重解析（成员重建默认全勾选）后校验 | `ShowInput` 保持 `false`；Input 成员全部仍 `IsSelected=false`（`SelectedCount` 不为 230/全选回升），Output 100 项保持勾选——`ApplyCategorySelectionToMembers` 保证类别勾选一致性（HwaParseBackgroundTests `MacroToggleAfterInputUncheck_KeepsInputUnselected_CountReconciled`） |
+| TC-HWA-078 | 6 个数字量 + 6 个 PWM 通道按 `GlobalIndex` 交替 | `OutputLayoutPlanner.Plan(...)` | `TotalBytes==12`（PWM 前强对齐丢弃半字节必须计入）、`FrameCount==2`；旧估算式 `6+⌈6/8⌉=7` 字节会欠分配（OutputLayoutPlannerTests `Plan_InterleavedDigitalAndPwm_TotalBytesCountsDiscardedNibbles`） |
+| TC-HWA-079 | 7 个数字量（占满 bit0-6）+ 同 `grpName` 含 PWM 的 2 成员 | 同上看 H 桥组位置 | 组整体跳到下一字节（`bitIdx>6` 不跨字节），组首 `(byte1,bit0)`、次成员 `(byte1,bit1)`；奇数余量成员退回 PWM 通道分支（`Plan_HBridgeAtBit7_JumpsToNextByteWithoutCrossing` / `Plan_OddGroupMembers_LeftoverFallsBackToPwmChannel`） |
+| TC-HWA-080 | 数字量 + PWM + H 桥混合成员 | 生成 `HWA_vTestOutput` 后从文本反推 `(帧号, 帧内字节)` | 与 `plan.Entries` 的 `ByteIdx`/`BitIdx` 逐条一致（HwaTestOutputGeneratorTests `Generate_GeneratedAddresses_MatchPlannerEntries`） |
+| TC-HWA-081 | 同 TC-078 的交错成员表 | 生成全局声明与接收回调 | 声明 `g_u8_hwa_test_msg0[8]` 与 `msg1[8]` 两个数组；回调生成 2 个 `memcpy` 分支（GlobalDeclarationsGeneratorTests / HwaRxCalloutGeneratorTests） |
+| TC-HWA-082 | 无任何 Output 成员 | `Plan(空表, 帧长 8)` 与预览帧数 | `TotalBytes==1`、`FrameCount==1`，接收回调仍生成 1 个分支（下限兜底，与既有行为一致） |
 
 ### 6.2 边界与异常场景
 

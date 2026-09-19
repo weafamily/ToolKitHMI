@@ -6,6 +6,11 @@ using Allinone.Models.Hwa;
 
 namespace Allinone.Services.HwaIoGen
 {
+    /// <summary>
+    /// <c>HWA_vTestOutput</c> 函数生成器。
+    /// 布局（成员形态、字节/位偏移、H 桥分组）全部来自 <see cref="OutputLayoutPlanner"/> 单点规划结果，
+    /// 本生成器只负责按形态渲染代码文本，不再自行推进光标或用 <c>IsPwm</c> 启发式重推布局。
+    /// </summary>
     public sealed class HwaTestOutputGenerator : IFunctionGenerator
     {
         public string FunctionName => "HWA_vTestOutput";
@@ -16,8 +21,13 @@ namespace Allinone.Services.HwaIoGen
         public string Generate(GenerationContext ctx)
         {
             var members = ctx.AllMembers.Where(m => m.Category == MemberCategory.Output).ToList();
-            var doutConfigByName = ctx.DoutConfigByName;
             int bytesPerFrame = ctx.Bus.BytesPerFrame;
+
+            var plan = OutputLayoutPlanner.Plan(members, ctx.DoutConfigByName, bytesPerFrame);
+
+            var memberByName = new Dictionary<string, EnumMemberModel>();
+            foreach (var m in members)
+                memberByName[m.MemberName] = m;
 
             string Msg(int byteIdx)
             {
@@ -30,69 +40,34 @@ namespace Allinone.Services.HwaIoGen
             sb.AppendLine("void HWA_vTestOutput(void)");
             sb.AppendLine("{");
 
-            var pwmGrpMembers = new Dictionary<string, List<EnumMemberModel>>();
-            foreach (var m in members)
-            {
-                if (doutConfigByName.TryGetValue(m.MemberName, out var cfg) && cfg.IsPwmGroup)
-                {
-                    if (!pwmGrpMembers.ContainsKey(cfg.GrpName))
-                        pwmGrpMembers[cfg.GrpName] = new List<EnumMemberModel>();
-                    pwmGrpMembers[cfg.GrpName].Add(m);
-                }
-            }
-
-            var hBridgeGroups = new List<(string grpName, List<EnumMemberModel> dirMembers)>();
-            foreach (var (grpName, membersList) in pwmGrpMembers)
-            {
-                var sorted = membersList.OrderBy(m => m.GlobalIndex).ToList();
-                for (int i = 0; i < sorted.Count; i += 2)
-                {
-                    if (i + 1 < sorted.Count)
-                        hBridgeGroups.Add((grpName, new List<EnumMemberModel> { sorted[i], sorted[i + 1] }));
-                }
-            }
-
-            hBridgeGroups.Sort((a, b) => a.dirMembers[0].GlobalIndex.CompareTo(b.dirMembers[0].GlobalIndex));
-
-            var hBridgeMembers = new HashSet<EnumMemberModel>(hBridgeGroups.SelectMany(g => g.dirMembers));
+            bool firstSection = true;
             var generatedGroups = new HashSet<int>();
 
-            var allMembersOrdered = members.OrderBy(m => m.GlobalIndex).ToList();
-
-            bool firstSection = true;
-            int currentByteIdx = 0;
-            int currentBitIdx = 0;
-
-            foreach (var m in allMembersOrdered)
+            foreach (var entry in plan.Entries)
             {
-                if (hBridgeMembers.Contains(m))
+                bool isSelected = memberByName[entry.MemberName].IsSelected;
+
+                switch (entry.Form)
                 {
-                    var groupIdx = hBridgeGroups.FindIndex(g => g.dirMembers.Contains(m));
-                    if (groupIdx >= 0 && !generatedGroups.Contains(groupIdx))
-                    {
-                        generatedGroups.Add(groupIdx);
-                        var (grpName, dirMembers) = hBridgeGroups[groupIdx];
+                    case OutputLayoutForm.HBridge:
+                        // 组位置由组首成员一次性渲染，后续成员跳过
+                        if (!generatedGroups.Add(entry.GroupIndex)) continue;
+
+                        var group = plan.HBridgeGroups[entry.GroupIndex];
+                        var dirMembers = group.MemberNames
+                            .Select(name => memberByName[name])
+                            .ToList();
 
                         if (!firstSection) sb.AppendLine();
                         firstSection = false;
 
                         sb.AppendLine("    /* PWM H-bridge group */");
 
-                        if (currentBitIdx > 6)
-                        {
-                            currentByteIdx++;
-                            currentBitIdx = 0;
-                        }
-
-                        int bit0Byte = currentByteIdx;
-                        int bit0Bit = currentBitIdx;
-                        int bit0Mask = 1 << bit0Bit;
-
-                        int bit1Byte = currentByteIdx;
-                        int bit1Bit = currentBitIdx + 1;
+                        int bit0Mask = 1 << group.BitIdx;
+                        int bit1Bit = group.BitIdx + 1;
                         int bit1Mask = 1 << bit1Bit;
 
-                        sb.AppendLine($"    if(({Msg(bit0Byte)}&0x{bit0Mask:X02})>>{bit0Bit})");
+                        sb.AppendLine($"    if(({Msg(group.ByteIdx)}&0x{bit0Mask:X02})>>{group.BitIdx})");
                         sb.AppendLine("    {");
                         for (int di = 0; di < dirMembers.Count; di++)
                         {
@@ -103,7 +78,7 @@ namespace Allinone.Services.HwaIoGen
                         }
                         sb.AppendLine("    }");
 
-                        sb.AppendLine($"    else if(({Msg(bit1Byte)}&0x{bit1Mask:X02})>>{bit1Bit})");
+                        sb.AppendLine($"    else if(({Msg(group.ByteIdx)}&0x{bit1Mask:X02})>>{bit1Bit})");
                         sb.AppendLine("    {");
                         for (int di = dirMembers.Count - 1; di >= 0; di--)
                         {
@@ -122,50 +97,28 @@ namespace Allinone.Services.HwaIoGen
                             sb.AppendLine(d.IsSelected ? line : "//" + line);
                         }
                         sb.AppendLine("    }");
+                        break;
 
-                        currentBitIdx += 2;
-                        if (currentBitIdx >= 8)
-                        {
-                            currentByteIdx++;
-                            currentBitIdx = 0;
-                        }
-                    }
-                }
-                else if (m.IsPwm)
-                {
-                    if (!firstSection) sb.AppendLine();
-                    firstSection = false;
+                    case OutputLayoutForm.PwmChannel:
+                        if (!firstSection) sb.AppendLine();
+                        firstSection = false;
 
-                    sb.AppendLine("    /* PWM channel output */");
-                    
-                    if (currentBitIdx > 0)
-                    {
-                        currentByteIdx++;
-                        currentBitIdx = 0;
-                    }
+                        sb.AppendLine("    /* PWM channel output */");
 
-                    string line = $"    HWA_SetOutput({m.MemberName}, {Msg(currentByteIdx)});";
-                    sb.AppendLine(m.IsSelected ? line : "//" + line);
+                        string pwmLine = $"    HWA_SetOutput({entry.MemberName}, {Msg(entry.ByteIdx)});";
+                        sb.AppendLine(isSelected ? pwmLine : "//" + pwmLine);
+                        break;
 
-                    currentByteIdx++;
-                    currentBitIdx = 0;
-                }
-                else
-                {
-                    if (!firstSection) sb.AppendLine();
-                    firstSection = false;
+                    default:
+                        if (!firstSection) sb.AppendLine();
+                        firstSection = false;
 
-                    sb.AppendLine("    /* Digital output (bit-packed) */");
-                    int mask = 1 << currentBitIdx;
-                    string line = $"    HWA_SetOutput({m.MemberName}, ({Msg(currentByteIdx)}&0x{mask:X02})>>{currentBitIdx});";
-                    sb.AppendLine(m.IsSelected ? line : "//" + line);
-
-                    currentBitIdx++;
-                    if (currentBitIdx >= 8)
-                    {
-                        currentByteIdx++;
-                        currentBitIdx = 0;
-                    }
+                        sb.AppendLine("    /* Digital output (bit-packed) */");
+                        int mask = 1 << entry.BitIdx;
+                        string digitalLine =
+                            $"    HWA_SetOutput({entry.MemberName}, ({Msg(entry.ByteIdx)}&0x{mask:X02})>>{entry.BitIdx});";
+                        sb.AppendLine(isSelected ? digitalLine : "//" + digitalLine);
+                        break;
                 }
             }
 

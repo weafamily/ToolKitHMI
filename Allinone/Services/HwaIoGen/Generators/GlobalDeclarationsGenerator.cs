@@ -7,7 +7,8 @@ namespace Allinone.Services.HwaIoGen
 {
     /// <summary>
     /// 全局缓冲声明生成器 — 在生成代码顶部输出 g_u8_intputDataN / g_u8_hwa_test_msgN 声明。
-    /// 按 CAN/CANFD 帧长（8/64）自动计算数组数量与每个数组的大小。
+    /// 按 CAN/CANFD 帧长（8/64）自动计算数组数量与每个数组的大小：
+    /// Input 按 GlobalIndex 位打包占用估算；Output 由 <see cref="OutputLayoutPlanner"/> 单点规划取真实占用字节数。
     /// </summary>
     public sealed class GlobalDeclarationsGenerator : IFunctionGenerator
     {
@@ -26,13 +27,11 @@ namespace Allinone.Services.HwaIoGen
             int inputArrayCount = inputTotalBytes > 0
                 ? (inputTotalBytes + bytesPerFrame - 1) / bytesPerFrame : 1;
 
-            // Output 缓冲：PWM + 位打包非PWM（与 HwaRxCalloutGenerator / HwaTestOutputGenerator 一致）
-            var pwmMembers = ctx.AllMembers.Where(m => m.Category == MemberCategory.Output && m.IsPwm).ToList();
-            var nonPwmMembers = ctx.AllMembers.Where(m => m.Category == MemberCategory.Output && !m.IsPwm).ToList();
-            int outputMsgTotalBytes = pwmMembers.Count + (nonPwmMembers.Count + 7) / 8;
-            if (outputMsgTotalBytes < 1) outputMsgTotalBytes = 1;
-            int outputArrayCount = (outputMsgTotalBytes + bytesPerFrame - 1) / bytesPerFrame;
-            if (outputArrayCount < 1) outputArrayCount = 1;
+            // Output 缓冲：布局与 HWA_vTestOutput 生成器同源（OutputLayoutPlanner 单点规划），
+            // 取真实占用字节数——含 PWM 通道字节强对齐丢弃的半字节，避免交错场景欠分配数组
+            var outputMembers = ctx.AllMembers.Where(m => m.Category == MemberCategory.Output).ToList();
+            var outputLayout = OutputLayoutPlanner.Plan(outputMembers, ctx.DoutConfigByName, bytesPerFrame);
+            int outputArrayCount = outputLayout.FrameCount;
 
             var sb = new StringBuilder();
             sb.AppendLine("// === Global buffers (auto-generated, sized by CAN/CANFD frame length) ===");

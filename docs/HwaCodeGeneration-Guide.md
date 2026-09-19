@@ -100,11 +100,21 @@ SLAVE1_DIGITAL_INPUT_TABLE  →  SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, SI_S1_HORN
 | 段2 | `InputMonitor()` | 输入|= 位打包 + 每帧发送 |
 | 段3 | `HWA_vTestInput()` | 输入 ^= 位打包 + 拷贝到全局 |
 | 段4 | `OutputMonitor()` | 输出读取（PWM 类与 `L9305_POINT_OUT` → `((x>0)?1:0)` 归一化，其余已知类型与未识别类型 → 裸调用 `x`） |
-| 段5 | `HWA_vTestOutput()` | H 桥 / PWM / 数字量解包 |
+| 段5 | `HWA_vTestOutput()` | H 桥 / PWM / 数字量解包（布局由 `OutputLayoutPlanner` 单点规划） |
 | 段6 | `HWA_IO_Test_Message_Received_Callout()` | `#ifdef IO_TEST` + `memcpy` |
 | 段7 | `AdcMonitor()` | ADC-MCU 每成员 1 字节槽 / ADC-MUX 每成员 8 通道 |
 
 文件头注释自动标注来源文件与生成时间。生成数组长度按帧长：CAN=8 字节，CAN FD=64 字节。
+
+**Output 消息缓冲布局由 `OutputLayoutPlanner` 单点规划**（`Services/HwaIoGen/Common/`）：输入「Output 成员表 + `c_s_DOUT_CONFIG` + 帧长」，输出每个成员的 `(形态, 绝对字节, 位偏移)`、H 桥分组与真实占用字节数 / 帧数。三分支形态：
+
+| 形态 | 触发 | 占用 |
+|---|---|---|
+| 数字量 | 其余 Output 成员 | 1 bit 位打包 |
+| PWM 通道 | `IsPwm`（`outputType` 或 `grpName` 含 "PWM"，且未构成 H 桥组） | 独占 1 字节（先强对齐到字节边界，丢弃当前半字节） |
+| H 桥 | `grpName` 含 "PWM" 且同组按 `GlobalIndex` 两两配对 | 2 bit，不跨字节（剩余 1 bit 时整组跳下一字节） |
+
+段1 全局缓冲声明、段5 生成器、段6 接收回调帧数与 VM 预览帧数**共用同一规划结果**，避免四处各自用 `IsPwm` 启发式重推导致口径分叉（旧估算式 `PWM 数 + ⌈非PWM/8⌉` 漏计 PWM 强对齐丢弃的半字节，数字量与 PWM 交替时会欠分配数组）。
 
 ### 5.1 函数 ↔ 枚举类型对应关系（维护必读）
 
@@ -115,7 +125,7 @@ SLAVE1_DIGITAL_INPUT_TABLE  →  SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, SI_S1_HORN
 | `InputMonitor()`（段2） | `Input` | `INPUTS_ENUM` | 输入位打包，含 X-Macro 展开的 Slave1/2 数字输入 |
 | `HWA_vTestInput()`（段3） | `Input` | `INPUTS_ENUM` | 与 InputMonitor 同布局，仅 ^= 与拷贝全局 |
 | `OutputMonitor()`（段4） | `Output` | `OUTPUTS_ENUM` | 输出读取，PWM 类（`PWM_OUT` / `SA521xxhhp_PWM_OUT`）与 `L9305_POINT_OUT` 归一化为 `((x>0)?1:0)`；其余已知类型（数字/驱动开关量）与未识别类型回落裸调用 |
-| `HWA_vTestOutput()`（段5） | `Output` | `OUTPUTS_ENUM` | 输出解包（H 桥 / PWM / 数字量），依赖 `c_s_DOUT_CONFIG` |
+| `HWA_vTestOutput()`（段5） | `Output` | `OUTPUTS_ENUM` | 输出解包（H 桥 / PWM / 数字量），依赖 `c_s_DOUT_CONFIG`；布局由 `OutputLayoutPlanner` 单点规划 |
 | `HWA_IO_Test_Message_Received_Callout()`（段6） | `Output` | `OUTPUTS_ENUM` | PDU 接收回调，入参布局按 OutputMonitor 位打包 |
 | `AdcMonitor()`（段7） | `AdcMcu` + `AdcMux` | `AN_MCU_ENUM` + `AN_MUX_ENUM` | MCU 段在前每成员 1 槽，MUX 段在后每成员 8 槽 |
 
