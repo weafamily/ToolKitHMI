@@ -153,40 +153,7 @@
             </Setter>
         </Style>
 
-        <!-- 帧ID校验（Green Outlined 描边）：透明底 + 绿（MaterialSuccessBrush #388E3C）描边/文字 + 悬停 #E8F5E9 + 按下 #C8E6C9；
-             与保存 .c 源文件按钮互换配色（原为 Teal 700），保持"外形同款、以色相区分用途" -->
-        <Style x:Key="CanIdValidateButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Foreground" Value="#388E3C" />
-            <Setter Property="BorderBrush" Value="#388E3C" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E8F5E9" />
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#C8E6C9" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- 仅本次生效（Coral/红橙 Outlined 描边主操作）：透明底 + 深红橙 #BF360C 描边/文字 + 悬停 #FFCCBC + 按下 #FFAB91；
-             与清空 .h 头文件按钮互换配色（原为 Blue 700），字重保留 Bold 以标示主操作；深红橙沿用预览列表 AdcMux 标签的同色系 -->
-        <Style x:Key="CanIdApplyOnlyButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
-            <Setter Property="Foreground" Value="#BF360C" />
-            <Setter Property="BorderBrush" Value="#BF360C" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#FFCCBC" />
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#FFAB91" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- 保存 .c 源文件（Teal Outlined 描边）：透明底 + Teal 700 (#00796B) 描边/文字 + 悬停 Teal 50 (#E0F2F1) + 按下 Teal 100 (#B2DFDB)；
-             与帧ID校验按钮互换配色（原为 MaterialSuccessBrush 绿），外形同款 -->
+        <!-- 保存 .c 源文件（Teal Outlined 描边）：透明底 + Teal 700 (#00796B) 描边/文字 + 悬停 Teal 50 (#E0F2F1) + 按下 Teal 100 (#B2DFDB) -->
         <Style x:Key="CanIdSaveButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
             <Setter Property="Foreground" Value="#00796B" />
             <Setter Property="BorderBrush" Value="#00796B" />
@@ -201,8 +168,8 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 清空 .h 头文件（Blue Outlined 描边，外形同帧ID校验按钮）：透明底 + Blue 700 #1976D2 描边/文字（页面主题色，与帧ID校验 Green / 保存 .c Teal 区分主次）
-             + 悬停 Blue 50 #E3F2FD + 按下 Blue 100 #BBDEFB；与仅本次生效按钮互换配色（原为深红橙 #BF360C） -->
+        <!-- 清空 .h 头文件（Blue Outlined 描边）：透明底 + Blue 700 #1976D2 描边/文字（页面主题色，与保存 .c 的 Teal 区分主次）
+             + 悬停 Blue 50 #E3F2FD + 按下 Blue 100 #BBDEFB -->
         <Style x:Key="CanIdClearButtonStyle" TargetType="Button" BasedOn="{StaticResource CanIdSmallButtonStyle}">
             <Setter Property="Foreground" Value="#1976D2" />
             <Setter Property="BorderBrush" Value="#1976D2" />
@@ -630,7 +597,7 @@
         <!-- =============================================================
              Column 2：右侧 CAN ID 配置面板（常驻展开，GridSplitter 调节宽度）
              右列 CAN ID 配置面板，绑定到 HwaCodeGenerationViewModel
-             的 CanId* 属性与 Reset/Apply/ApplySave 命令。
+             的 CanId* 属性与 Save/ClearFiles 命令。
              ============================================================= -->
         <Border Grid.Column="2"
                 Margin="8,0,0,0"
@@ -651,38 +618,22 @@
                         BorderThickness="0"
                         Padding="6,10">
                     <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Row="0" Grid.Column="0"
-                                Content="帧ID校验"
-                                Command="{Binding ValidateFrameIdsCommand}"
-                                Style="{StaticResource CanIdValidateButtonStyle}"
-                                HorizontalAlignment="Stretch"
-                                Margin="0,0,0,0" />
-                        <Button Grid.Row="0" Grid.Column="1"
-                                Content="仅本次生效"
-                                Command="{Binding ApplyCanIdOnlyCommand}"
-                                Style="{StaticResource CanIdApplyOnlyButtonStyle}"
-                                HorizontalAlignment="Stretch"
-                                Margin="6,0,0,0" />
-                        <Button Grid.Row="1" Grid.Column="0"
+                        <Button Grid.Column="0"
                                 Content="保存 .c 源文件"
                                 Command="{Binding SaveCommand}"
                                 Style="{StaticResource CanIdSaveButtonStyle}"
                                 HorizontalAlignment="Stretch"
-                                Margin="0,8,0,0" />
-                        <Button Grid.Row="1" Grid.Column="1"
+                                Margin="0,0,0,0" />
+                        <Button Grid.Column="1"
                                 Content="清空 .h 头文件"
                                 Command="{Binding ClearFilesCommand}"
                                 Style="{StaticResource CanIdClearButtonStyle}"
                                 HorizontalAlignment="Stretch"
-                                Margin="6,8,0,0" />
+                                Margin="6,0,0,0" />
                     </Grid>
                 </Border>
 
@@ -701,7 +652,7 @@
                                    FontWeight="SemiBold">
                             <Run Text="帧映射手动修正" />
                         </TextBlock>
-                        <TextBlock Text="默认帧ID分配按JSON配置基址自动计算；直接编辑帧 ID（蓝色 = 手动修正，红色 = 非法输入），点击「帧ID校验」检查全部帧 ID，「仅本次生效」后按修正值生成代码"
+                        <TextBlock Text="默认帧ID分配按JSON配置基址自动计算；直接编辑帧 ID（蓝色 = 手动修正，橙色 = 校验发现重复，红色 = 非法输入）即刻生效并按修正值生成代码，同时自动校验全部帧 ID，校验不通过时无法保存"
                                    FontSize="10"
                                    Foreground="{StaticResource CanIdTextMuted}"
                                    Margin="0,0,0,6"
@@ -760,9 +711,9 @@
                             </ListBox>
                         </Border>
 
-                        <!-- 帧ID校验结果列表（点「帧ID校验」后显示；绿色 = 通过，红色 = 存在问题；
+                        <!-- 帧ID校验结果列表（编辑帧 ID 即校验后即时显示；绿色 = 通过，红色 = 存在问题；
                              无外层描边容器；条目悬停浅灰/选中浅蓝+左指示条，移除默认蓝底高亮；
-                             单元格编辑或预览刷新后保留直至下次校验） -->
+                             结果区始终呈现最近一次校验状态，下次编辑即整体重建） -->
                         <ListBox ItemsSource="{Binding CanIdValidationIssues, Mode=OneWay}"
                                  Background="Transparent"
                                  BorderThickness="0"

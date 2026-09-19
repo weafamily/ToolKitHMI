@@ -37,8 +37,9 @@ namespace Allinone.ViewModels
         private readonly ILogService _log;
         private readonly IHwaCodeGenService _codeGenService;
         private readonly IHwaCanIdConfigProvider _canIdConfigProvider;
-        /// <summary>当前生效的 CAN ID 配置——经 Provider 三优先级加载或 Apply 后更新</summary>
-        private HwaCanIdConfig _currentCanIdConfig = HwaCanIdConfig.Default;
+        /// <summary>配置链基址配置（不含帧级修正）——经 Provider 三优先级加载或运行时写入后更新；
+        /// 生效配置 = 本基址 + <see cref="_manualFrameIds"/>，见 <see cref="CurrentCanIdConfig"/></summary>
+        private HwaCanIdConfig _canIdBaseConfig = HwaCanIdConfig.Default;
         /// <summary>配置链加载的默认配置（外部 JSON > 内嵌资源 > 硬编码）——「清空头文件」恢复目标</summary>
         private HwaCanIdConfig _defaultCanIdConfig = HwaCanIdConfig.Default;
         /// <summary>配置来源展示——用于面板与 StatusText 提示</summary>
@@ -51,17 +52,16 @@ namespace Allinone.ViewModels
         private HwaCanIdConfigSource _defaultCanIdConfigSource = HwaCanIdConfigSource.FallbackHardcode;
 
         // ──────────── 右侧 CAN ID 配置面板（GridSplitter 常驻展开）专属字段 ────────────
-        private string _canIdErrorText = string.Empty;
         private int _canIdInputFrames = 1;
         private int _canIdOutputFrames = 1;
         private int _canIdAdcFrames = 1;
         private int _canIdRxFrames = 1;
         private bool _isCanIdPanelReady;             // 面板属性初始化完成标志
         /// <summary>帧映射手动修正存储（key = HwaCanIdConfig.BuildFrameOverrideKey，value = 修正后 CAN ID）。
-        /// 会话内持久：帧数变化时保留（修正值为绝对 ID）；Reset/配置加载时重建。</summary>
+        /// 与 <see cref="_canIdBaseConfig"/> 共同构成生效配置（见 <see cref="CurrentCanIdConfig"/>）——
+        /// 单元格编辑即时写入，无独立「应用」步骤；会话内持久（帧数变化时保留），
+        /// 基址配置切换（加载/重置/清空）时重建。</summary>
         private readonly Dictionary<string, int> _manualFrameIds = new();
-        /// <summary>空帧修正表：预览计算配置须剥离已生效的帧级修正（见 RefreshCanIdPreview）</summary>
-        private static readonly IReadOnlyDictionary<string, int> NoFrameOverrides = new Dictionary<string, int>();
         /// <summary>勾选变化 → 自动重新生成防抖定时器（UI 线程构造，Tick 回调走 Dispatcher 队列）</summary>
         private readonly DispatcherTimer _regenDebounce;
         /// <summary>防抖间隔（毫秒）：勾选静置该时长后才重新生成（AGENTS 9.2：定时器周期 ≥100ms）</summary>
@@ -159,10 +159,6 @@ namespace Allinone.ViewModels
             ClearFilesCommand = new DelegateCommand(ExecuteClearFiles, () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);
-            // 右侧 CanId 面板操作按钮
-            ValidateFrameIdsCommand = new DelegateCommand(ExecuteValidateFrameIds);
-            ApplyCanIdOnlyCommand = new DelegateCommand(ExecuteApplyCanIdOnly, CanExecuteCanIdApply)
-                .ObservesProperty(() => CanIdErrorText);
 
             CanIdPreviewRows = new ObservableCollection<CanIdPreviewRow>();
             _isCanIdPanelReady = true;
@@ -240,32 +236,28 @@ namespace Allinone.ViewModels
         public bool IsInputEnabled => !IsBusy;
 
         /// <summary>
-        /// 当前生效的 CAN ID 配置——只读获取；修改通过 <see cref="ApplyCanIdConfig"/> 方法生效。
+        /// 当前生效的 CAN ID 配置 = 配置链基址 + 面板当前帧修正（唯一装配点）。
+        /// 只读投影、无缓存状态：帧单元格编辑即时并入修正表，生效配置随即变化，
+        /// 故无独立「应用 / 仅本次生效」步骤。基址变更经 <see cref="ApplyCanIdConfig"/>。
         /// </summary>
-        public HwaCanIdConfig CurrentCanIdConfig => _currentCanIdConfig;
+        public HwaCanIdConfig CurrentCanIdConfig => _canIdBaseConfig.WithFrameIdOverrides(_manualFrameIds);
 
         /// <summary>CAN ID 配置来源描述（供面板与状态提示显示）</summary>
         public string CanIdConfigSourceDisplay => _canIdConfigSourceDisplay;
 
         // ═══════════════════ 右侧 CAN ID 配置面板（GridSplitter）绑定属性 ═══════════════════
 
-        public string CanIdErrorText
-        {
-            get => _canIdErrorText;
-            private set => SetProperty(ref _canIdErrorText, value);
-        }
-
         private string _canIdValidationText = string.Empty;
         private bool _isCanIdValidationPassed;
 
-        /// <summary>帧 ID 校验问题清单（每条问题一行，面板结果区 ListBox 数据源；
-        /// 追加显示并保留历次校验历史：每次校验经 CanIdValidationText 非空赋值追加，
-        /// 带时间戳行头标识，每条携带所属校验结果状态以独立着色；空值赋值时整表清空
-        /// （帧区域还原默认等重置场景）。</summary>
+        /// <summary>帧 ID 校验问题清单（每条问题一行，面板结果区 ListBox 数据源）：
+        /// 每次校验结果按当前状态整体重建（时间戳行头 + 报告行），每条携带所属结果状态以独立着色；
+        /// 校验结果为空（清空头文件等重置场景）时整表清空。</summary>
         public ObservableCollection<CanIdValidationEntry> CanIdValidationIssues { get; } = new();
 
-        /// <summary>帧 ID 校验结果文本（空 = 尚未校验或已被编辑清除；非空 = 新一次校验结果，
-        /// 按行追加到问题清单并附时间戳行头，每条记录所属结果状态）。</summary>
+        /// <summary>帧 ID 校验结果文本（空 = 尚未校验；非空 = 最近一次校验结果）。
+        /// setter 按 <c>\n</c> 拆分重建 <see cref="CanIdValidationIssues"/>——
+        /// 帧 ID 校验由单元格编辑即时触发（每次按键一次），故结果区只呈现当前状态、不做历史追加。</summary>
         public string CanIdValidationText
         {
             get => _canIdValidationText;
@@ -273,13 +265,8 @@ namespace Allinone.ViewModels
             {
                 if (SetProperty(ref _canIdValidationText, value))
                 {
-                    // 追加显示：非空 = 新一次校验结果，追加时间戳行头 + 报告行（保留历次历史），
-                    // 每条携带 IsCanIdValidationPassed 以按各自结果着色；空值 = 重置场景，清空清单
-                    if (string.IsNullOrEmpty(value))
-                    {
-                        CanIdValidationIssues.Clear();
-                    }
-                    else
+                    CanIdValidationIssues.Clear();
+                    if (!string.IsNullOrEmpty(value))
                     {
                         CanIdValidationIssues.Add(new CanIdValidationEntry($"[{DateTime.Now:HH:mm:ss}]", IsCanIdValidationPassed));
                         foreach (var line in value.Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -296,7 +283,8 @@ namespace Allinone.ViewModels
         public bool HasCanIdValidationResult => !string.IsNullOrEmpty(_canIdValidationText);
 
         /// <summary>帧 ID 校验是否失败（已执行校验且存在问题）。仅"校验过且失败"时为 true，
-        /// 未校验或校验通过均为 false——用于门控「保存源文件」，未点过校验不拦截保存。</summary>
+        /// 未校验或校验通过均为 false——用于门控「保存源文件」；未产生过校验结果的初始状态不拦截保存，
+        /// 且 <see cref="ExecuteSave"/> 保存前仍会兜底校验一次。</summary>
         public bool CanIdValidationFailed => HasCanIdValidationResult && !IsCanIdValidationPassed;
 
         /// <summary>最近一次帧 ID 校验是否通过（通过 = 绿色文本，存在问题 = 红色文本）。</summary>
@@ -316,53 +304,51 @@ namespace Allinone.ViewModels
 
         // ────────────────────── 命令（公共属性，供 XAML Command 绑定） ──────────────────────
 
-        public DelegateCommand ValidateFrameIdsCommand { get; }
-        public DelegateCommand ApplyCanIdOnlyCommand { get; }
-
         /// <summary>
-        /// 仅本次生效地应用 CAN ID 配置——写入内存但不持久化到外部 JSON。
-        /// 校验失败返回错误文本；成功返回 null。
+        /// 写入运行时生效的 CAN ID 基址配置（不含帧级修正，修正表由面板单元格编辑独立维护，
+        /// 本方法不触碰）。校验失败返回错误文本；成功返回 null。
         /// </summary>
         public string? ApplyCanIdConfig(HwaCanIdConfig config)
         {
             if (config == null) return "配置不能为空";
             string? error = config.Validate();
             if (error != null) return error;
-            _currentCanIdConfig = config;
-            _canIdConfigSource = HwaCanIdConfigSource.FallbackHardcode; // 仅本次生效视作运行时覆盖
-            _canIdConfigSourceDisplay = "本次生效（未保存）";
+            _canIdBaseConfig = config;
+            _canIdConfigSource = HwaCanIdConfigSource.FallbackHardcode; // 运行时写入视作非配置链来源
+            _canIdConfigSourceDisplay = "运行时指定（未持久化）";
             RaisePropertyChanged(nameof(CurrentCanIdConfig));
             RaisePropertyChanged(nameof(CanIdConfigSourceDisplay));
-            SyncCanIdPanelFromCurrent();
+            RefreshCanIdPreview();
             return null;
         }
 
         /// <summary>恢复为内置默认（不删除外部 JSON——仅运行时回退到内嵌默认配置）</summary>
         public void ResetCanIdConfigToDefault()
         {
-            _currentCanIdConfig = HwaCanIdConfig.Default;
+            _canIdBaseConfig = HwaCanIdConfig.Default;
             _canIdConfigSource = HwaCanIdConfigSource.EmbeddedResource;
             _canIdConfigSourceDisplay = "已重置为内嵌默认（已保存的外部 JSON 未删除）";
             RaisePropertyChanged(nameof(CurrentCanIdConfig));
             RaisePropertyChanged(nameof(CanIdConfigSourceDisplay));
-            SyncCanIdPanelFromCurrent();
+            ResetCanIdPanelOverrides();
         }
 
-        // ══════════════════════ 右侧 CAN ID 配置面板：命令实现与辅助 ══════════════════════
+        // ══════════════════════ 右侧 CAN ID 配置面板：校验与辅助 ══════════════════════
 
-        /// <summary>CanId Apply 按钮可执行条件：无错误文本时允许应用。</summary>
-        private bool CanExecuteCanIdApply() => string.IsNullOrEmpty(CanIdErrorText);
-
-        /// <summary>帧ID校验按钮：校验帧映射手动修正区域全部帧 ID，结果写入 CanIdValidationText 并显示于面板。
-        /// （原「恢复默认」按钮已移除；ResetCanIdConfigToDefault 保留为编程/测试入口）</summary>
-        private void ExecuteValidateFrameIds()
+        /// <summary>
+        /// 执行帧 ID 校验：结果写入 <see cref="IsCanIdValidationPassed"/> / <see cref="CanIdValidationText"/>
+        /// 与重复帧橙色高亮，并由 <see cref="CanIdValidationFailed"/> 联动保存门控。
+        /// 触发点：① 帧单元格编辑（即时，替代原「帧ID校验」按钮）；
+        /// ② 预览行结构变化后按当前行重算；③ <see cref="ExecuteSave"/> 保存前兜底。
+        /// 不写 StatusText——状态栏由生成/解析链路掌管，校验结果以面板结果区呈现。
+        /// </summary>
+        private void RunFrameIdValidation()
         {
             try
             {
                 var (passed, report) = BuildFrameIdValidationReport();
                 IsCanIdValidationPassed = passed;
                 CanIdValidationText = report;
-                StatusText = passed ? "帧 ID 校验通过" : "帧 ID 校验发现问题（详见 CANID 配置面板）";
                 if (passed) LogInfo($"帧 ID 校验通过：{report}");
                 else LogWarn($"帧 ID 校验发现问题：{report}");
             }
@@ -442,62 +428,14 @@ namespace Allinone.ViewModels
             return (false, string.Join("；\n", issues));
         }
 
-        /// <summary>仅本次生效：联动帧ID校验（格式/范围 + 跨函数重复分配）→ 校验通过后合并帧修正应用 → 按新配置自动重新生成一次代码。
-        /// 基址输入已移除：基址/帧方向仅经配置链（外部 JSON > 内嵌资源 > 默认值）确定，面板唯一编辑入口为帧单元格。</summary>
-        private void ExecuteApplyCanIdOnly()
-        {
-            // 帧单元格存在非法文本（如编辑中）时禁止应用——CanExecute 已由 CanIdErrorText 拦截，此处兜底
-            if (!TryValidateFrameCells(out string? cellError))
-            {
-                CanIdErrorText = cellError ?? string.Empty;
-                return;
-            }
-
-            // 联动帧ID校验（与「帧ID校验」按钮同口径）：格式/范围 + 跨函数重复分配，
-            // 任一问题阻止应用，结果同步写面板校验结果区（IsCanIdValidationPassed / CanIdValidationText）
-            var (passed, report) = BuildFrameIdValidationReport();
-            IsCanIdValidationPassed = passed;
-            CanIdValidationText = report;
-            if (!passed)
-            {
-                StatusText = "帧 ID 校验未通过，无法生成代码";
-                LogWarn($"帧 ID 校验未通过，阻止应用：{report}");
-                return;
-            }
-
-            try
-            {
-                var cfg = _currentCanIdConfig.WithFrameIdOverrides(_manualFrameIds);
-                string? applyErr = ApplyCanIdConfig(cfg);
-                if (applyErr != null)
-                {
-                    CanIdErrorText = applyErr;
-                    return;
-                }
-                CanIdErrorText = string.Empty;
-                StatusText = $"CAN ID 配置已更新：{_canIdConfigSourceDisplay}";
-                LogInfo($"CAN ID 配置（仅本次生效）：Input=0x{cfg.InputMonitorBaseId:X3}, " +
-                        $"Output=0x{cfg.OutputMonitorBaseId:X3}, Adc=0x{cfg.AdcMonitorBaseId:X3}, " +
-                        $"RxCallout=0x{cfg.RxCalloutBaseId:X3}, 方向={cfg.FrameOrder}, " +
-                        $"帧修正={cfg.FrameIdOverrides.Count} 处");
-
-                // 校验通过且应用成功 → 按新配置立即重新生成一次代码（统一请求入口，即时路径）
-                RequestRegeneration(debounce: false);
-            }
-            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
-            {
-                LogError(ex, "应用 CAN ID 配置异常");
-                CanIdErrorText = $"应用失败：{ex.Message}";
-            }
-        }
-
-        /// <summary>把当前生效的 _currentCanIdConfig 的帧级覆盖同步到面板修正存储 → 刷新预览。
-        /// 帧级覆盖存储随配置重建：Apply 后保持（内容一致）、Reset/加载新配置后按新配置重建。</summary>
-        private void SyncCanIdPanelFromCurrent()
+        /// <summary>
+        /// 基址配置切换（配置链加载 / 重置默认 / 清空头文件）后：丢弃上一个基址下的帧修正 + 刷新预览。
+        /// 生效配置 = 基址 + 修正表，基址变更后旧修正失去参照意义，故一并清空。
+        /// </summary>
+        private void ResetCanIdPanelOverrides()
         {
             _manualFrameIds.Clear();
-            foreach (var kv in _currentCanIdConfig.FrameIdOverrides)
-                _manualFrameIds[kv.Key] = kv.Value;
+            RaisePropertyChanged(nameof(CurrentCanIdConfig));
             if (_isCanIdPanelReady) RefreshCanIdPreview();
         }
 
@@ -538,22 +476,23 @@ namespace Allinone.ViewModels
             _canIdRxFrames = rxFrames;
         }
 
-        /// <summary>重新计算帧映射手动修正行 + 错误文本。
-        /// 计算配置须剥离已生效的帧级修正（WithFrameIdOverrides(NoFrameOverrides)）：
-        /// 单元格 computed 必须是纯基址计算值，修正态由 _manualFrameIds 单独叠加显示；
-        /// 若含修正会使 CreateFrameCell 误判冗余（stored == computed）并清除修正存储。</summary>
+        /// <summary>按基址配置重建帧映射预览行（含手动修正单元格）。
+        /// 单元格 computed 必须取纯基址计算值（故此处传 <see cref="_canIdBaseConfig"/>，不含帧修正），
+        /// 修正态由 <see cref="_manualFrameIds"/> 单独叠加显示；若 computed 含修正会使
+        /// CreateFrameCell 误判冗余（stored == computed）并清除修正存储。
+        /// 行结构（帧数/基址）变化后，已有校验结果按新行重算，避免旧结果滞留导致保存门控失效。</summary>
         internal void RefreshCanIdPreview()
         {
             if (!_isCanIdPanelReady) return;
-            var cfg = _currentCanIdConfig.WithFrameIdOverrides(NoFrameOverrides);
-            CanIdErrorText = string.Empty;
 
             // 全量帧显示（无截断）——帧数口径与生成器一致，见 RefreshCanIdFrameCounts
             CanIdPreviewRows.Clear();
-            CanIdPreviewRows.Add(BuildCanIdPreviewRow("InputMonitor", cfg, _canIdInputFrames));
-            CanIdPreviewRows.Add(BuildCanIdPreviewRow("OutputMonitor", cfg, _canIdOutputFrames));
-            CanIdPreviewRows.Add(BuildCanIdPreviewRow("AdcMonitor", cfg, _canIdAdcFrames));
-            CanIdPreviewRows.Add(BuildCanIdRxPreviewRow(cfg, _canIdRxFrames));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("InputMonitor", _canIdBaseConfig, _canIdInputFrames));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("OutputMonitor", _canIdBaseConfig, _canIdOutputFrames));
+            CanIdPreviewRows.Add(BuildCanIdPreviewRow("AdcMonitor", _canIdBaseConfig, _canIdAdcFrames));
+            CanIdPreviewRows.Add(BuildCanIdRxPreviewRow(_canIdBaseConfig, _canIdRxFrames));
+
+            if (HasCanIdValidationResult) RunFrameIdValidation();
         }
 
         /// <summary>
@@ -592,7 +531,12 @@ namespace Allinone.ViewModels
             return new CanIdFrameCell(frameIndex, computed, manual, cell => OnFrameCellEdited(funcName, cell));
         }
 
-        /// <summary>帧单元格编辑回调：合法修正写入覆盖存储（改回计算值则移除）→ 重算单元格错误状态。</summary>
+        /// <summary>
+        /// 帧单元格编辑回调（编辑即生效，替代原「帧ID校验 + 仅本次生效」两步操作）：
+        /// 合法修正写入修正表（改回计算值则移除）→ 生效配置随即变化（<see cref="CurrentCanIdConfig"/>
+        /// 为「基址 + 修正表」投影，无需额外应用）→ 立即全量校验（结果区 + 橙色高亮 + 保存门控）→
+        /// 防抖重新生成代码，使 GeneratedCode 按新帧 ID 输出。
+        /// </summary>
         private void OnFrameCellEdited(string funcName, CanIdFrameCell cell)
         {
             string key = HwaCanIdConfig.BuildFrameOverrideKey(funcName, cell.FrameIndex);
@@ -601,26 +545,10 @@ namespace Allinone.ViewModels
                 if (cell.IsManual) _manualFrameIds[key] = cell.ParsedValue!.Value;
                 else _manualFrameIds.Remove(key);
             }
-            // 基址经配置链加载（已预校验），故面板错误状态仅由单元格合法性决定
-            CanIdErrorText = TryValidateFrameCells(out string? cellError) ? string.Empty : cellError!;
-        }
+            RaisePropertyChanged(nameof(CurrentCanIdConfig));
 
-        /// <summary>校验当前修正行全部单元格文本；任一非法返回 false 并给出首处错误描述。</summary>
-        internal bool TryValidateFrameCells(out string? error)
-        {
-            foreach (var row in CanIdPreviewRows)
-            {
-                foreach (var cell in row.FrameCells)
-                {
-                    if (!cell.IsValid)
-                    {
-                        error = $"{row.FunctionName} 帧{cell.FrameIndex:D2} ID 格式无效（期望 0x000 – 0x7FF）";
-                        return false;
-                    }
-                }
-            }
-            error = null;
-            return true;
+            RunFrameIdValidation();
+            RequestRegeneration();
         }
 
         /// <summary>
@@ -971,8 +899,8 @@ namespace Allinone.ViewModels
             EnumMembers.ClearItemsBatch();
 
             // ── 同步 CanId 面板：恢复配置链默认（外部 JSON > 内嵌资源 > 硬编码），
-            //    清除 Apply 会话覆盖与手动修正，帧映射区域回落 JSON 嵌入式资源默认值 ──
-            _currentCanIdConfig = _defaultCanIdConfig;
+            //    清空帧映射手动修正，帧映射区域回落 JSON 嵌入式资源默认值 ──
+            _canIdBaseConfig = _defaultCanIdConfig;
             _canIdConfigSource = _defaultCanIdConfigSource;
             _canIdConfigSourceDisplay = _defaultCanIdConfigSourceDisplay;
             RaisePropertyChanged(nameof(CurrentCanIdConfig));
@@ -983,7 +911,7 @@ namespace Allinone.ViewModels
                 foreach (var cell in row.FrameCells)
                     cell.HasValidationIssue = false;
             RefreshCanIdFrameCounts();
-            SyncCanIdPanelFromCurrent();
+            ResetCanIdPanelOverrides();
 
             LogInfo("[HeaderParser] 清空已加载文件");
         }
@@ -1238,7 +1166,7 @@ namespace Allinone.ViewModels
             var doutConfig = _doutConfigByName;
             var bus = _bus;
             var fileName = LoadedFileName;
-            var canIdConfig = _currentCanIdConfig;
+            var canIdConfig = CurrentCanIdConfig;
             var ct = _parseCts?.Token ?? default;
 
             try
@@ -1288,8 +1216,8 @@ namespace Allinone.ViewModels
 
             // 保存前主动触发一次帧 ID 校验：任一帧非法即中止保存，避免导出非法配置；
             // 即使 CanExecute 已按 CanIdValidationFailed 禁用，此处仍兜底校验
-            // （覆盖"从未点过校验、但帧已被改成非法值"的场景）
-            ExecuteValidateFrameIds();
+            // （覆盖"校验结果尚未产生、仅发生过非法编辑"的场景）
+            RunFrameIdValidation();
             if (CanIdValidationFailed)
             {
                 StatusText = "帧ID校验未通过，已取消保存，请修正后重试";
@@ -1362,17 +1290,17 @@ namespace Allinone.ViewModels
                     if (!_activationScope.IsActive) return;
                     if (result.Config.Validate() == null)
                     {
-                        _currentCanIdConfig = result.Config;
+                        _canIdBaseConfig = result.Config;
                         _canIdConfigSource = result.Source;
                         _canIdConfigSourceDisplay = result.SourceDisplay;
-                        // 记录配置链默认：清空头文件时恢复该默认（而非 Apply 后的会话覆盖）
+                        // 记录配置链默认：清空头文件时恢复该默认（而非运行时写入的基址）
                         _defaultCanIdConfig = result.Config;
                         _defaultCanIdConfigSource = result.Source;
                         _defaultCanIdConfigSourceDisplay = result.SourceDisplay;
                         RaisePropertyChanged(nameof(CurrentCanIdConfig));
                         // 面板同步：外部 JSON 配置可能与构造期面板显示的默认值不同，
-                        // 不同步会导致面板文本与实际生效配置不一致（Apply 时误用面板旧值）
-                        SyncCanIdPanelFromCurrent();
+                        // 不同步会导致面板文本与实际生效配置不一致（面板残留旧基址计算值）
+                        ResetCanIdPanelOverrides();
                     }
                 }
                 catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
