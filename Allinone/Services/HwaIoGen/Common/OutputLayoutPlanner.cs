@@ -40,8 +40,9 @@ namespace Allinone.Services.HwaIoGen
             // 遍历顺序固定按 GlobalIndex 升序（与既有生成器一致）
             var ordered = outputMembers.OrderBy(m => m.GlobalIndex).ToList();
 
-            // ── 1) H 桥分组：grpName 含 "PWM" 的成员按 grpName 聚合，组内按 GlobalIndex 升序两两配对 ──
-            // 配对余量（奇数个）不构成组，退回 PWM 通道分支处理。
+            // ── 1) H 桥分组：grpName 含 "PWM" 的成员按 grpName 聚合，组内按 pinIndex 通道号配对 ──
+            // 配对规则：通道号必须构成相邻奇偶对 (1,2)(3,4)(5,6)(7,8)，即奇数通道 2k-1 与 2k 成组。
+            // 通道号缺失、或相邻通道号不成对的成员不构成 H 桥组，退回 PWM 通道分支处理。
             var pwmGroupMembers = new Dictionary<string, List<EnumMemberModel>>();
             foreach (var m in outputMembers)
             {
@@ -60,9 +61,23 @@ namespace Allinone.Services.HwaIoGen
             var pairedGroups = new List<(string GrpName, List<EnumMemberModel> Members)>();
             foreach (var pair in pwmGroupMembers)
             {
-                var sorted = pair.Value.OrderBy(m => m.GlobalIndex).ToList();
-                for (int i = 0; i + 1 < sorted.Count; i += 2)
-                    pairedGroups.Add((pair.Key, new List<EnumMemberModel> { sorted[i], sorted[i + 1] }));
+                // 先按通道号升序排列，再自左向右扫描相邻两项
+                var byPin = pair.Value
+                    .Select(m => (Member: m, Pin: doutConfigByName[m.MemberName].PinIndexNumber))
+                    .Where(x => x.Pin.HasValue)
+                    .OrderBy(x => x.Pin!.Value)
+                    .ToList();
+
+                for (int i = 0; i + 1 < byPin.Count; i++)
+                {
+                    int pin = byPin[i].Pin!.Value;
+                    // 仅以奇数通道为组首，且下一成员恰为其 +1 通道时成组
+                    if (pin % 2 == 0 || byPin[i + 1].Pin!.Value != pin + 1)
+                        continue;
+
+                    pairedGroups.Add((pair.Key, new List<EnumMemberModel> { byPin[i].Member, byPin[i + 1].Member }));
+                    i++; // 偶通道成员已被本组消费
+                }
             }
 
             // 组序按组首成员 GlobalIndex 升序（组首索引唯一，排序结果确定）

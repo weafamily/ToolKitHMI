@@ -30,6 +30,7 @@ namespace Allinone.Models.Hwa
         /// <summary>
         /// u8_pinIndex — 引脚索引 / 通道号（如 SA52106HHP_HB1 / TMM872x_CHANNEL1 / PwmConf_PwmChannel_xxx）。
         /// 注释：lsd will use as lsdIdx。对于 TLE9210x 等驱动芯片，最大通道号为 8。
+        /// 同 grpName 内两个成员若通道号构成相邻奇偶对（如 1 与 2），则视为一个 H 桥组。
         /// </summary>
         public string PinIndex { get; set; } = string.Empty;
 
@@ -51,5 +52,29 @@ namespace Allinone.Models.Hwa
         /// <summary>grpName 是否包含 "PWM"（不区分大小写）</summary>
         public bool IsPwmGroup => !string.IsNullOrEmpty(GrpName)
             && GrpName.Contains("PWM", System.StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// pinIndex 的通道号：取字符串尾部连续数字（如 SA52106HHP_HB1 → 1、TMM8512_HB12 → 12）。
+        /// 无法提取数字时返回 null——该成员不参与 H 桥配对，回落为普通 PWM 通道。
+        /// H 桥组要求同组内存在通道号相邻的奇偶对（1,2）(3,4)(5,6)(7,8)。
+        /// </summary>
+        public int? PinIndexNumber
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(PinIndex))
+                    return null;
+
+                int end = PinIndex.Length - 1;
+                while (end >= 0 && char.IsDigit(PinIndex[end]))
+                    end--;
+
+                int start = end + 1;
+                if (start == PinIndex.Length)
+                    return null;
+
+                return int.TryParse(PinIndex.Substring(start), out int value) ? value : null;
+            }
+        }
     }
 }

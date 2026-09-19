@@ -10,8 +10,9 @@ namespace Allinone.Tests.Services
 {
     /// <summary>
     /// OutputLayoutPlanner 测试。
-    /// 验证 HWA_vTestOutput 的布局单点规划：数字量位打包 / PWM 通道整字节强对齐 / H 桥两两配对占 2 bit，
-    /// 以及真实占用字节数（修正旧估算式在「数字量与 PWM 交替」场景下的欠分配）。
+    /// 验证 HWA_vTestOutput 的布局单点规划：数字量位打包 / PWM 通道整字节强对齐 /
+    /// H 桥按 pinIndex 相邻奇偶通道配对占 2 bit，以及真实占用字节数
+    /// （修正旧估算式在「数字量与 PWM 交替」场景下的欠分配）。
     /// </summary>
     public class OutputLayoutPlannerTests
     {
@@ -38,11 +39,15 @@ namespace Allinone.Tests.Services
             IsPwm = true,
         };
 
-        /// <summary>构造 PWM 分组配置（grpName 含 "PWM" → IsPwmGroup 为真）</summary>
-        private static DoutConfigModel PwmGroupConfig(string grpName) => new()
+        /// <summary>
+        /// 构造 PWM 分组配置（grpName 含 "PWM" → IsPwmGroup 为真）。
+        /// <paramref name="pinIndex"/> 为通道号（写入 SA52106HHP_HB{n} 形式）；传 null 表示无通道号。
+        /// </summary>
+        private static DoutConfigModel PwmGroupConfig(string grpName, int? pinIndex = null) => new()
         {
             OutputType = "PWM_OUT",
             GrpName = grpName,
+            PinIndex = pinIndex.HasValue ? $"SA52106HHP_HB{pinIndex.Value}" : string.Empty,
         };
 
         [Fact]
@@ -91,8 +96,8 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1"),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM1"),
+                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
+                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM1", 2),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -141,8 +146,8 @@ namespace Allinone.Tests.Services
 
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM2"),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM2"),
+                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM2", 1),
+                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM2", 2),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -213,27 +218,118 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void Plan_OddGroupMembers_LeftoverFallsBackToPwmChannel()
+        public void Plan_PwmGroupPins1And2_FormsHBridgeInPinOrder()
         {
-            // 同组 3 个成员：仅前两个配对成 H 桥，余量退回 PWM 通道分支
+            // 同组通道号 1、2 构成相邻奇偶对；组内顺序取通道号升序，与声明顺序无关
+            var members = new List<EnumMemberModel>
+            {
+                Pwm("SO_HB_B", 0),
+                Pwm("SO_HB_A", 1),
+            };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
+                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM1", 2),
+            };
+
+            var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
+
+            plan.HBridgeGroups.Should().HaveCount(1);
+            plan.HBridgeGroups[0].MemberNames.Should().Equal("SO_HB_A", "SO_HB_B");
+            plan.Find("SO_HB_B")!.BitIdx.Should().Be(1, "通道 2 为组内次成员，落在组首的相邻位");
+        }
+
+        [Fact]
+        public void Plan_PwmGroupPins1To4_FormsTwoHBridgeGroups()
+        {
+            var members = new List<EnumMemberModel>
+            {
+                Pwm("SO_HB1", 0),
+                Pwm("SO_HB2", 1),
+                Pwm("SO_HB3", 2),
+                Pwm("SO_HB4", 3),
+            };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_HB1"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
+                ["SO_HB2"] = PwmGroupConfig("SA52106HHP_PWM1", 2),
+                ["SO_HB3"] = PwmGroupConfig("SA52106HHP_PWM1", 3),
+                ["SO_HB4"] = PwmGroupConfig("SA52106HHP_PWM1", 4),
+            };
+
+            var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
+
+            plan.HBridgeGroups.Should().HaveCount(2);
+            plan.HBridgeGroups[0].MemberNames.Should().Equal("SO_HB1", "SO_HB2");
+            plan.HBridgeGroups[1].MemberNames.Should().Equal("SO_HB3", "SO_HB4");
+            plan.TotalBytes.Should().Be(1, "两组共 4 bit，恰好占满 1 字节");
+        }
+
+        [Fact]
+        public void Plan_PwmGroupPinsNotAdjacentPair_NoHBridgeGroup()
+        {
+            // 通道号 1 与 3 不构成相邻奇偶对（缺 2），两者均退回 PWM 通道分支
+            var members = new List<EnumMemberModel>
+            {
+                Pwm("SO_HB_A", 0),
+                Pwm("SO_HB_C", 1),
+            };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
+                ["SO_HB_C"] = PwmGroupConfig("SA52106HHP_PWM1", 3),
+            };
+
+            var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
+
+            plan.HBridgeGroups.Should().BeEmpty();
+            plan.Entries.Should().OnlyContain(e => e.Form == OutputLayoutForm.PwmChannel);
+            plan.TotalBytes.Should().Be(2);
+        }
+
+        [Fact]
+        public void Plan_PwmGroupWithoutPinIndex_NoHBridgeGroup()
+        {
+            // pinIndex 无法提取通道号 → 不参与 H 桥配对
             var members = new List<EnumMemberModel>
             {
                 Pwm("SO_HB_A", 0),
                 Pwm("SO_HB_B", 1),
-                Pwm("SO_HB_C", 2),
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM3"),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM3"),
-                ["SO_HB_C"] = PwmGroupConfig("SA52106HHP_PWM3"),
+                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1"),
+                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM1"),
+            };
+
+            var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
+
+            plan.HBridgeGroups.Should().BeEmpty();
+            plan.Entries.Should().OnlyContain(e => e.Form == OutputLayoutForm.PwmChannel);
+        }
+
+        [Fact]
+        public void Plan_PwmGroupLeftoverOddPin_FallsBackToPwmChannel()
+        {
+            // 同组通道号 1、2、5：仅 (1,2) 成组，通道 5 无 6 配对 → 退回 PWM 通道分支
+            var members = new List<EnumMemberModel>
+            {
+                Pwm("SO_HB_A", 0),
+                Pwm("SO_HB_B", 1),
+                Pwm("SO_HB_E", 2),
+            };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM3", 1),
+                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM3", 2),
+                ["SO_HB_E"] = PwmGroupConfig("SA52106HHP_PWM3", 5),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
 
             plan.HBridgeGroups.Should().HaveCount(1);
             plan.Find("SO_HB_A")!.Form.Should().Be(OutputLayoutForm.HBridge);
-            plan.Find("SO_HB_C")!.Form.Should().Be(OutputLayoutForm.PwmChannel);
+            plan.Find("SO_HB_E")!.Form.Should().Be(OutputLayoutForm.PwmChannel);
             plan.TotalBytes.Should().Be(2);
         }
 
