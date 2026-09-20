@@ -66,14 +66,21 @@ namespace Allinone.Services.Uds.Core
         private UdsConnectionConfig? _connectionConfig;
 
         // P1-12 ①：会话变更"锁内只记录、锁外发布"——
-        // _insideExecutionLock 标记当前线程是否在执行门内（async 延续可跨线程，
-        // SemaphoreSlim 无绑定持有者，故用进程级标志而非线程级判定）
-        private int _insideExecutionLock; // 0=门外, 1=门内（Interlocked 原子）
-        private int _sessionChangedDirty; // 0=无待发布, 1=有（Interlocked 原子）
-        private UdsSessionInfo _pendingSessionSnapshot = new();
+        // "门内"判定绑定持门句柄身份（gate.Token）并存于 AsyncLocal：标记随请求的执行流
+        // 传播，每个请求流有独立 ExecutionContext，A 的清空在语言层面不可能影响 B 的请求流
+        // （旧实现用进程级 int 标志：A 放门后清位会把已置位的 B 一起清掉，B 持门时同步发布
+        // SessionChanged → 订阅者重入自死锁/异常污染请求/慢订阅者延长持门）；
+        // 门外的其它执行流（S3 定时器、硬件回调）读到 null → 立即发布，会话回退即时性不变。
+        // 待发布快照与门内标记同为"执行流局部"（AsyncLocal）：记录者与发布者必是同一请求流，
+        // 门外的其它流不可能替它发布（旧实现用共享快照 + 进程级 dirty 标志：A 退出时的 flush
+        // 会把 B 在门内记录的待发布快照发出去 → 订阅者在 B 持门期间被调用）。
+        // 流内独占访问：同一执行流的续体不会并发执行，故无需 Interlocked。
+        private readonly AsyncLocal<long?> _executionGateToken = new();
+        private readonly AsyncLocal<UdsSessionInfo?> _pendingSessionSnapshot = new();
 
         // P1-12 ③ + 0x78 优化：0x78 等待策略（ISO 14229-2 标准语义）——
-        // ECU 连发 0x78 每次重启 P2* 窗口继续等待（不重发请求、不设次数上限），
+        // ECU 连发 0x78 每次重启 P2* 窗口继续等待（不重发请求）；
+        // 次数/总时长护栏由每请求独立的 ResponsePendingBudget 承担（策略保持不可变可共享），
         // 仅当 P2* 窗口内 ECU 无任何响应（含 0x78）→ 传输层窗口超时结束本次请求；
         // OpenAsync 时由 UdsConnectionConfig.P2StarTimeoutMs 构建窗口初值，
         // 收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 重建（ISO 14229-2 客户端义务）；
@@ -92,7 +99,7 @@ namespace Allinone.Services.Uds.Core
         /// </summary>
         private readonly AsyncExecutionGate _executionLock = new();
 
-        // P1-12 ③：NRC 0x78 重试护栏由 ResponsePendingRetryPolicy 封装（次数/总预算双护栏）
+        // P1-12 ③：NRC 0x78 重试护栏由 ResponsePendingRetryPolicy（配置）+ ResponsePendingBudget（每请求状态）承载
 
         // ============================================================
         //   属性
@@ -459,7 +466,6 @@ namespace Allinone.Services.Uds.Core
                     ElapsedMs = 0
                 };
             }
-            Interlocked.Exchange(ref _insideExecutionLock, 1);
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
             string serviceName = $"0x{sid:X2}";
@@ -471,6 +477,10 @@ namespace Allinone.Services.Uds.Core
 
             try
             {
+                // P1-12 ①：门内标记置于 try 内——与 finally 的清空严格成对，
+                // 任何路径（含异常）都不会把"持门"身份残留在调用方的执行流上
+                _executionGateToken.Value = gate.Token;
+
                 // -----------------------------------------------
                 // Phase 0: 构建上下文
                 // -----------------------------------------------
@@ -579,10 +589,15 @@ namespace Allinone.Services.Uds.Core
                 }
 
                 byte[] responseData;
-                IReadOnlyList<IsoTpFrameLog> allFrameLogs = Array.Empty<IsoTpFrameLog>();
+                // 帧日志单列表累积：每轮仅追加实测帧，避免旧实现"每轮 new List 全量复制"
+                // 在 0x78 长等待下的 O(n²) 复制与峰值内存放大；本列表为请求私有，
+                // 循环退出后不再改写，直接交由结果对象持有
+                var allFrameLogs = new List<IsoTpFrameLog>();
                 int currentTimeout = context.TimeoutMs;
                 bool isFirstResponse = true;
-                int pendingRetryCount = 0;
+                // 每请求独立的 0x78 等待预算（次数 + 总时长双护栏）：策略保持不可变配置，
+                // 消费状态不跨请求共享
+                var pendingBudget = _retryPolicy.Begin();
 
                 // 两阶段发布（阶段 1/2）：请求即将进入传输（含 0x78 长等待）——
                 // 先发布 Pending 行使请求列即时上屏，最终结果携带同一 PendingId 原行补全。
@@ -605,11 +620,7 @@ namespace Allinone.Services.Uds.Core
                             : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
 
                         if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
-                        {
-                            var logs = new List<IsoTpFrameLog>(allFrameLogs);
-                            logs.AddRange(txResult.FrameLogs);
-                            allFrameLogs = logs.AsReadOnly();
-                        }
+                            allFrameLogs.AddRange(txResult.FrameLogs);
 
                         responseData = txResult.ResponseData;
 
@@ -621,13 +632,28 @@ namespace Allinone.Services.Uds.Core
 
                         if (isResponsePending)
                         {
-                            // ISO 14229-2 标准语义（ResponsePendingRetryPolicy 管控）：
-                            // 每次收到 0x78（含 ECU 连发）重启 P2* 计时器继续等待、不重发请求、
-                            // 不设次数上限；仅当 P2* 窗口内 ECU 无任何响应（含 0x78）时
-                            // 由传输层窗口超时结束本次请求。全程可取消——循环顶 ct.ThrowIfCancellationRequested。
-                            pendingRetryCount++;
-                            currentTimeout = _retryPolicy.WindowTimeoutMs;
-                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending（第 {pendingRetryCount} 次），重启 P2*={currentTimeout}ms 继续等待");
+                            // ISO 14229-2 标准语义（策略 + 每请求预算）：
+                            // 每次收到 0x78（含 ECU 连发）重启 P2* 计时器继续等待、不重发请求；
+                            // 预算越界（次数或总时长，见 ResponsePendingBudget）→ 以明确原因的
+                            // 失败结果结束本次请求，不再等待（防异常 ECU 无限占用执行门）。
+                            // 窗口内无响应 → 传输层窗口超时；全程可取消——循环顶 ct.ThrowIfCancellationRequested。
+                            if (!pendingBudget.TryConsume(out int windowMs, out string? exhaustedReason))
+                            {
+                                _log?.Warn($"[UDS] SID=0x{sid:X2} NRC 0x78 等待超出护栏：{exhaustedReason}");
+                                result = new UdsServiceResult
+                                {
+                                    Success = false, Sid = sid,
+                                    RequestData = requestData,
+                                    TransportError = exhaustedReason,
+                                    ElapsedMs = sw.ElapsedMilliseconds,
+                                    FrameLogs = allFrameLogs
+                                };
+                                if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName, pendingId);
+                                return result;
+                            }
+
+                            currentTimeout = windowMs;
+                            _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending（第 {pendingBudget.ConsumedCount} 次），重启 P2*={currentTimeout}ms 继续等待");
                             isFirstResponse = false;
                             continue;
                         }
@@ -746,10 +772,12 @@ namespace Allinone.Services.Uds.Core
             }
             finally
             {
-                // P1-12 ①：先释放执行权（幂等），再发布锁内累积的会话变更——
-                // 订阅者永远在锁外被调用；订阅者异常由 PublishSessionChanged 隔离。
+                // P1-12 ①：先清空本执行流的门内标记（AsyncLocal，仅本请求流可见，
+                // 不影响其它排队请求流的标记），再释放执行权（幂等），最后发布本流在门内
+                // 累积的会话变更——发布发生在放门之后且只发本流的记录，订阅者不会被锁
+                // 阻塞、也不会在别的请求持门期间替它发事件；订阅者异常由 PublishSessionChanged 隔离。
+                _executionGateToken.Value = null;
                 gate.Dispose();
-                Interlocked.Exchange(ref _insideExecutionLock, 0);
                 FlushPendingSessionChanged();
             }
         }
@@ -801,7 +829,6 @@ namespace Allinone.Services.Uds.Core
                     ElapsedMs = 0
                 };
             }
-            Interlocked.Exchange(ref _insideExecutionLock, 1);
             var sw = Stopwatch.StartNew();
 
             // 两阶段发布关联 ID——提升到 try 之外：catch（超时/异常）补全 Pending 行时引用
@@ -809,11 +836,16 @@ namespace Allinone.Services.Uds.Core
 
             try
             {
+                // P1-12 ①：门内标记置于 try 内——与 finally 的清空严格成对
+                _executionGateToken.Value = gate.Token;
+
                 byte[] responseData;
-                IReadOnlyList<IsoTpFrameLog> allFrameLogs = Array.Empty<IsoTpFrameLog>();
+                // 帧日志单列表累积（与 ExecuteAsync 同构，避免每轮全量复制）
+                var allFrameLogs = new List<IsoTpFrameLog>();
                 int currentTimeout = UdsTiming.ExtendedP2Ms;
                 bool isFirstResponse = true;
-                int pendingRetryCount = 0;
+                // 每请求独立的 0x78 等待预算（次数 + 总时长双护栏，与 ExecuteAsync 同构）
+                var pendingBudget = _retryPolicy.Begin();
 
                 // 两阶段发布（阶段 1/2）：发送即上屏 Pending 行，最终结果携带同一 PendingId 补全
                 pendingId = PublishPendingRequest(expectedSid, requestData);
@@ -831,11 +863,7 @@ namespace Allinone.Services.Uds.Core
                         : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
 
                     if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
-                    {
-                        var logs = new List<IsoTpFrameLog>(allFrameLogs);
-                        logs.AddRange(txResult.FrameLogs);
-                        allFrameLogs = logs.AsReadOnly();
-                    }
+                        allFrameLogs.AddRange(txResult.FrameLogs);
 
                     responseData = txResult.ResponseData;
 
@@ -845,10 +873,25 @@ namespace Allinone.Services.Uds.Core
 
                     if (isResponsePending)
                     {
-                        pendingRetryCount++;
-                        currentTimeout = _retryPolicy.WindowTimeoutMs;
+                        // 预算越界（次数或总时长）→ 以明确原因的失败结果结束，不再等待
+                        if (!pendingBudget.TryConsume(out int windowMs, out string? exhaustedReason))
+                        {
+                            _log?.Warn($"[UDS] Raw SID=0x{expectedSid:X2} NRC 0x78 等待超出护栏：{exhaustedReason}");
+                            var budgetResult = new UdsServiceResult
+                            {
+                                Success = false, Sid = expectedSid,
+                                RequestData = requestData,
+                                TransportError = exhaustedReason,
+                                ElapsedMs = sw.ElapsedMilliseconds,
+                                FrameLogs = allFrameLogs
+                            };
+                            OnDiagnosticEvent(budgetResult, $"0x{expectedSid:X2}", pendingId);
+                            return budgetResult;
+                        }
+
+                        currentTimeout = windowMs;
                         _log?.Info($"[UDS] Raw SID=0x{expectedSid:X2} 收到 NRC 0x78 ResponsePending " +
-                                   $"（第 {pendingRetryCount} 次），重启 P2*={currentTimeout}ms 继续等待");
+                                   $"（第 {pendingBudget.ConsumedCount} 次），重启 P2*={currentTimeout}ms 继续等待");
                         isFirstResponse = false;
                         continue;
                     }
@@ -908,9 +951,10 @@ namespace Allinone.Services.Uds.Core
             }
             finally
             {
-                // P1-12 ①：先释放执行权（幂等），再发布锁内累积的会话变更
+                // P1-12 ①：先清空本执行流的门内标记（AsyncLocal，仅本请求流可见），
+                // 再释放执行权（幂等），最后发布本流在门内累积的会话变更
+                _executionGateToken.Value = null;
                 gate.Dispose();
-                Interlocked.Exchange(ref _insideExecutionLock, 0);
                 FlushPendingSessionChanged();
             }
         }
@@ -1028,15 +1072,16 @@ namespace Allinone.Services.Uds.Core
         /// 持执行锁时（请求在途）延迟到锁外统一发布，防止订阅者同步重入自死锁、
         /// 订阅者异常污染请求结果、以及订阅者慢操作拉长持锁时间；
         /// 锁外（S3 定时器回退等）立即发布，保持会话回退的即时性。
+        /// "是否门内"由当前执行流的 AsyncLocal 标记判定（<see cref="_executionGateToken"/>）：
+        /// 每个请求流各自持标记与待发布快照（<see cref="_pendingSessionSnapshot"/>），互不干扰。
         /// </summary>
         private void OnSessionStateChanged()
         {
             var snapshot = _sessionState.Snapshot; // 原子快照（状态机内部 lock 保护）
-            if (Volatile.Read(ref _insideExecutionLock) != 0)
+            if (_executionGateToken.Value.HasValue)
             {
-                // 请求在途（执行门内）：延迟到 finally 中锁外发布
-                _pendingSessionSnapshot = snapshot;
-                Interlocked.Exchange(ref _sessionChangedDirty, 1);
+                // 请求在途（执行门内）：记入本执行流，延迟到 finally 中锁外发布
+                _pendingSessionSnapshot.Value = snapshot;
             }
             else
             {
@@ -1061,15 +1106,19 @@ namespace Allinone.Services.Uds.Core
         }
 
         /// <summary>
-        /// P1-12 ①：发布锁内累积的延迟会话变更（必须在执行锁释放后调用）。
-        /// 幂等：无脏标记时不做任何事。
+        /// P1-12 ①：发布<b>本执行流</b>在执行门内累积的延迟会话变更（必须在执行门释放后调用）。
+        /// 只读取本流的待发布快照——其它在途/排队请求流的记录由它们各自退出时发布，
+        /// 因此不会在别的请求持门期间替它发事件；快照被取走后即清空，重复调用不做任何事。
         /// </summary>
         private void FlushPendingSessionChanged()
         {
-            if (Interlocked.Exchange(ref _sessionChangedDirty, 0) == 1)
-            {
-                PublishSessionChanged(_pendingSessionSnapshot);
-            }
+            var pending = _pendingSessionSnapshot.Value;
+            if (pending == null)
+                return;
+
+            // 先取走再发布：订阅者同步重入本栈时不会重复触发同一快照
+            _pendingSessionSnapshot.Value = null;
+            PublishSessionChanged(pending);
         }
 
         /// <summary>

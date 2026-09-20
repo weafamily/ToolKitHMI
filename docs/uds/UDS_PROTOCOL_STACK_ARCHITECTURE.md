@@ -57,7 +57,8 @@ Services/Uds/
 │   ├── UdsProtocolStack.cs               ← 协议栈主类（门面模式）
 │   ├── UdsTransportLayer.cs              ← 传输层（ISO 15765-2）
 │   ├── UdsSessionStateMachine.cs         ← 会话状态机（状态模式）
-│   ├── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略
+│   ├── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略（不可变配置）
+│   ├── ResponsePendingBudget.cs          ← NRC 0x78 单请求等待预算（次数/总时长双护栏）
 │   ├── IsoTpFrame.cs                     ← ISO-TP 帧模型
 │   ├── IsoTpFrameEncoder.cs / IsoTpFrameParser.cs ← 帧编码器 / 帧解析器
 │   ├── IsoTpStateMachine.cs              ← ISO-TP 多帧接收状态机

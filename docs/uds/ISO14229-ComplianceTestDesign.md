@@ -71,7 +71,7 @@
 | P2（默认响应超时） | 50ms | ISO 14229-2（服务器 25~5000ms 区间内） |
 | P2*（扩展） | 5000ms | Annex C，用于 0x11 复位等 |
 | P2_TP（0x3E） | 常量 2000ms；**D1 已修复（2026-08-19）**：0x3E 分支改读 `UdsTiming.TesterPresentP2Ms`（UdsProtocolStack.cs:465），实际生效 2000ms | 项目工程选择 |
-| 0x78 重试 | 每次收到 0x78（含 ECU 连发）重启 P2* 窗口继续等待（`ResponsePendingRetryPolicy.WindowTimeoutMs`），不重发请求、不设次数上限；仅当 P2* 窗口内 ECU 无任何响应（含后续 0x78）→ 传输层窗口超时失败；窗口初值取配置 `P2StarTimeoutMs`（默认 5000ms），0x50 正响应广播的 P2*ServerMax 动态覆盖 | ISO 14229-2 标准语义（0x27/0x31/0x34/0x36 长处理 ECU 合法连发不被截断） |
+| 0x78 重试 | 每次收到 0x78（含 ECU 连发）重启 P2* 窗口继续等待（`ResponsePendingRetryPolicy.WindowTimeoutMs`），不重发请求；每次等待消费一次单请求预算（`ResponsePendingBudget`，由策略 `Begin()` 生成），次数（`UdsTiming.MaxPendingRetryCount`=100）或总时长（`UdsTiming.PendingTotalBudgetMs`=120000ms）越界 → 以明确原因的失败结果结束，不再等待；P2* 窗口内 ECU 无任何响应（含后续 0x78）→ 传输层窗口超时失败；窗口初值取配置 `P2StarTimeoutMs`（默认 5000ms），0x50 正响应广播的 P2*ServerMax 动态覆盖 | ISO 14229-2 标准语义（0x27/0x31/0x34/0x36 长处理 ECU 合法连发不被截断）+ 客户端自保护栏（防异常 ECU 无限占用执行门） |
 | S3Client | 4000ms < min(P2*, S3Server) | ISO 14229-2 |
 | TesterPresent 间隔 | 3000ms，功能寻址 0x7DF + SPR | §8.3 项目规则 |
 | ISO-TP | N_As/N_Ar=25ms、N_Bs/N_Br/N_Cs/N_Cr=75ms、STmin=10ms、BS=0（不限） | ISO 15765-2 |
@@ -85,7 +85,7 @@
 | `UdsNrcComplianceTests` | NRC 0x78 标记、合规/不合规 NRC 集合、服务专属文案、每 Handler `GetSupportedNrcs` 与 ISO 对照 |
 | `UdsSessionRequirementsTests` | ExtendedSessionServices 精确集合 |
 | `UdsRequestPipelineTests` | 空 SID/非法子功能/安全与编程会话前置 |
-| `UdsSessionStateMachineTests` / `ResponsePendingRetryPolicyTests` | 会话状态机、0x78 预算护栏 |
+| `UdsSessionStateMachineTests` / `ResponsePendingRetryPolicyTests` / `ResponsePendingBudgetTests` | 会话状态机、0x78 窗口值与策略参数校验、单请求预算双护栏（次数/总时长越界、Begin 每请求独立） |
 | `IsoTpStateMachineTests` / `IsoTpFrameParserTests` | SF/FF/CF/FC、FD escape 帧解析 |
 | `ReadDtcInfoHandlerTests` | 0x19 各子功能响应解析（0x02/0x0A 掩码规则） |
 | `SecurityAlgorithmTests` | 各 OEM 算法密钥计算 |
@@ -182,6 +182,7 @@
 | ISO14229-TIM-078-01 | 0x78 单次挂起 | mock 先回 `7F xx 78`，再回正响应 | 最终 Success；等待切换 P2*；**不重发请求**（发送次数=1） |
 | ISO14229-TIM-078-02 | 窗口超时 | mock 连发 0x78 若干次后沉默 | 每次连发均重启 P2* 窗口继续等待（不重发、不截断）；窗口内 ECU 沉默 → Status=Timeout（不悬挂），断言等待超时序列逐次为 P2* |
 | ISO14229-TIM-078-03 | 0x78 期间取消 | 第 2 次挂起时 Cancel | 抛/转 OCE 语义统一（P2-18），不产生 Error 事件 |
+| ISO14229-TIM-078-04 | 预算护栏越界 | mock 持续回 `7F xx 78`（小 P2* 窗口 / 单窗口大于总预算两种配置） | 次数或总时长护栏越界 → Success=false、TransportError 含护栏原因、恰好消费完额度后停止接收（不重发、不悬挂）；单窗口大于总预算时首个窗口仍放行（不得 0 等待失败） |
 | ISO14229-TIM-SPR-01 | SPR 不等待 | 功能寻址 + 非 0x3E | `SendFramesWithoutWaitAsync` 被调，无超时等待，Success「已发送（抑制正响应）」 |
 | ISO14229-TIM-0x27-01 | 0x27 奇数等级 SPR 例外 | 功能寻址 + 0x27 奇数子功能 | 不抑制（Phase 0 例外规则），走正常等待路径（ReceiveAsync 被调） |
 | ISO14229-TIM-S3-01 | S3 客户端策略 | 参数校验 | S3Client(4000ms) < min(P2*=5000, S3Server)；TP 间隔 3000ms |

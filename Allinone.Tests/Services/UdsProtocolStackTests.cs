@@ -141,6 +141,32 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task SessionChanged_DelayedPublishIsFlowLocal_PerRequestExactlyOnceInOrder()
+        {
+            // P1-12 残留窄窗口回归：待发布快照与门内标记同为"执行流局部"——
+            // 每个请求各自发布本流在门内记录的会话变更（不吞并、不重复、不放走），
+            // 且任何流都不会替别的持门请求发布（旧共享快照 + 进程级 dirty 标志的缺陷）
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 }); // 0x10 03 → Extended
+            responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x01 }); // 0x10 01 → Default
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            var published = new List<SessionType?>();
+            stack.SessionChanged += (_, info) => published.Add(info.CurrentSession);
+
+            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)).Success.Should().BeTrue();
+            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Default)).Success.Should().BeTrue();
+
+            published.Should().Equal(new SessionType?[] { SessionType.Extended, SessionType.Default },
+                "每个请求只发布自己门内记录的那一次变更（快照取走即清空，不跨流、不重复）");
+            stack.Dispose();
+        }
+
+        [Fact]
         public async Task SessionChanged_SubscriberThrows_DoesNotPolluteRequestResult()
         {
             var stack = CreateStack();
@@ -333,8 +359,9 @@ namespace Allinone.Tests.Services
         [Fact]
         public async Task ExecuteAsync_Nrc78_EcuPendsRepeatedly_ThenSilent_TimesOut_WithoutHang()
         {
-            // ISO 14229-2：ECU 连发 0x78 每次重启 P2* 窗口继续等待（不设次数上限、不重发请求）；
-            // 仅当窗口内 ECU 沉默（不再回 0x78 也无最终响应）→ 传输层 P2* 窗口超时失败
+            // ISO 14229-2：ECU 连发 0x78 每次重启 P2* 窗口继续等待（累计 5 次远在次数/总时长
+            // 护栏内、不重发请求）；仅当窗口内 ECU 沉默（不再回 0x78 也无最终响应）
+            // → 传输层 P2* 窗口超时失败
             var stack = CreateStack();
             (await stack.OpenAsync(0, new UdsConnectionConfig
             {
@@ -350,7 +377,7 @@ namespace Allinone.Tests.Services
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
                 .Returns((uint _, int _, CancellationToken _) =>
-                    // ECU 连发 5 次 0x78（超出任何历史次数护栏），随后沉默
+                    // ECU 连发 5 次 0x78（护栏内，不触发 ResponsePendingBudget 上限），随后沉默
                     Interlocked.Increment(ref receiveCount) <= 5
                         ? Task.FromResult(pendingResponse)
                         : throw new TimeoutException("响应超时 (mock)"));
@@ -407,6 +434,81 @@ namespace Allinone.Tests.Services
             result.Success.Should().BeTrue("ECU 连发 0x78 后的最终正响应应被接受");
             receiveTimeouts.Should().Equal(new[] { 50, 100, 100, 100 },
                 "首次 P2=50ms，3 次连发 0x78 每次重启 P2*=100ms 窗口继续等待");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_Nrc78_ExceedsCountGuardrail_FailsWithoutFurtherWaiting()
+        {
+            // P0-1：ECU 无休止连发 0x78 → 次数护栏越界即以明确原因的失败结束，不再继续等待
+            //（旧实现只自增计数不设上限 → 单个请求无限占用执行门 + 累计帧日志无界增长）
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, new UdsConnectionConfig
+            {
+                RequestCanId = "0x7E0",
+                ResponseCanId = "0x7E8",
+                FunctionCanId = "0x7DF",
+                P2StarTimeoutMs = 1 // 极小窗口：总时长护栏远未耗尽，越界必由次数护栏触发
+            })).Should().BeTrue();
+
+            var pendingResponse = new byte[] { 0x03, 0x7F, 0x22, 0x78 };
+            int receiveCount = 0;
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns((uint _, int _, CancellationToken _) =>
+                {
+                    Interlocked.Increment(ref receiveCount);
+                    return Task.FromResult(pendingResponse); // 永远回 0x78
+                });
+            int sendCount = 0;
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback(() => Interlocked.Increment(ref sendCount));
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeFalse();
+            result.TransportError.Should().Contain("次数已达上限");
+            sendCount.Should().Be(1, "0x78 等待期间不得重发请求");
+            receiveCount.Should().Be(UdsTiming.MaxPendingRetryCount + 1,
+                "恰好消费完次数额度后，第 N+1 次 0x78 触发护栏退出");
+            sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "护栏越界应快速失败（不悬挂）");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_Nrc78_ExceedsTotalBudgetGuardrail_FailsWithoutFurtherWaiting()
+        {
+            // P0-1：ECU 声明的 P2* 窗口大于总时长预算（如擦写场景 200s > 120s）时——
+            // 首个窗口必须放行（不得 0 等待失败），第 2 次 0x78 才由总时长护栏拦截
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, new UdsConnectionConfig
+            {
+                RequestCanId = "0x7E0",
+                ResponseCanId = "0x7E8",
+                FunctionCanId = "0x7DF",
+                P2StarTimeoutMs = UdsTiming.PendingTotalBudgetMs * 2 // 单窗口 > 总预算
+            })).Should().BeTrue();
+
+            var pendingResponse = new byte[] { 0x03, 0x7F, 0x22, 0x78 };
+            int receiveCount = 0;
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns((uint _, int _, CancellationToken _) =>
+                {
+                    Interlocked.Increment(ref receiveCount);
+                    return Task.FromResult(pendingResponse);
+                });
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeFalse();
+            result.TransportError.Should().Contain("总时长已达上限");
+            receiveCount.Should().Be(2, "首轮已占满预算，第 2 次 0x78 即越界");
+            sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "护栏越界应快速失败（不悬挂）");
             stack.Dispose();
         }
 
