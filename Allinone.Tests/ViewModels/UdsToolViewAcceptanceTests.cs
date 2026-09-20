@@ -183,10 +183,10 @@ public class UdsToolViewAcceptanceTests
         await ((Task)method.Invoke(vm, null)!).WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    private static Task<bool> InvokeExportTemplateCoreAsync(UdsToolViewModel vm, string filePath)
+    private static Task<bool> InvokeExportConfigCoreAsync(UdsToolViewModel vm, string? presetResourceName, string filePath)
     {
-        var method = VmType.GetMethod("ExportTemplateCoreAsync", InstanceNonPublic)!;
-        return (Task<bool>)method.Invoke(vm, [filePath])!;
+        var method = VmType.GetMethod("ExportConfigCoreAsync", InstanceNonPublic)!;
+        return (Task<bool>)method.Invoke(vm, [presetResourceName, filePath])!;
     }
 
     private async Task SetupCmdPresetAsync(UdsToolViewModel vm, string presetRaw)
@@ -808,12 +808,12 @@ public class UdsToolViewAcceptanceTests
         byte? svcBefore = vm.SelectedService?.Sid;
         int logBefore = vm.DiagnosticLog.Count;
 
-        // 配置锁初始可用；通过生产方法 ExportTemplateCoreAsync（同锁 + finally 释放）验证释放契约
+        // 配置锁初始可用；通过生产方法 ExportConfigCoreAsync（同锁 + finally 释放）验证释放契约
         var configLock = (SemaphoreSlim)VmType.GetField("_configLock", InstanceNonPublic)!.GetValue(vm)!;
         configLock.CurrentCount.Should().Be(1);
 
-        _configServiceMock.Setup(c => c.ExportTemplateAsync(It.IsAny<string>())).ReturnsAsync(true);
-        (await InvokeExportTemplateCoreAsync(vm, @"C:\temp\t.json")).Should().BeTrue();
+        _configServiceMock.Setup(c => c.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>())).ReturnsAsync(true);
+        (await InvokeExportConfigCoreAsync(vm, null, @"C:\temp\t.json")).Should().BeTrue();
         configLock.CurrentCount.Should().Be(1, "配置锁在操作完成后必须释放（Load/Export 共享同一锁的 finally 语义）");
 
         // 失败加载不触碰 UI：所有状态保持基线

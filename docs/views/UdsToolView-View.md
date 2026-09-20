@@ -22,7 +22,7 @@
 | UC-04 | 执行 `$Cmd` 命令序列 | 选中 `$Cmd` 下拉项后点击「命令执行」 | `UdsToolViewModel.cs:1859` `ExecuteCmdCommandAsync` |
 | UC-05 | TesterPresent（诊断在线）开关 | 协议栈成功打开自动勾选；CAN 断开自动取消；用户手动勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:412` → `UdsToolViewModel.cs:869` setter → `:1831` `HandleTesterPresentChangeAsync`；栈打开自动勾选入口 `:390`（`TryOpenUdsStackAsync`），断开自动取消 `:314` |
 | UC-06 | 加载 JSON 配置恢复 UI 状态（含 CanId 门禁） | 点击「加载配置」→ 文件对话框 | `UdsToolViewModel.cs:2247` `LoadConfigurationAsync` → `UdsConfigService.cs:107` CanId 门禁 |
-| UC-07 | 导出标准配置模板 | 点击「模板导出」→ 保存对话框 | `UdsToolViewModel.cs:2484` `ExportTemplateAsync` → `:2509` `ExportTemplateCoreAsync` |
+| UC-07 | 导出配置（导出源随「寻址配置」选中项：选中预设的关联嵌入式配置可用则导出该出厂配置，否则标准模板） | 点击「导出配置」→ 保存对话框 | `UdsToolViewModel.cs:2543` `ExportConfigAsync` → `:2575` `ExportConfigCoreAsync` → `UdsConfigService.cs:202` `ExportConfigAsync` |
 | UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示右栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
 | UC-09 | 写 DID 后自动回读 | 勾选「$2E BackRead」，执行 0x2E 成功 | `UdsToolViewModel.cs:1846`（0x2E 成功后延时 100ms 补发 0x22） |
 | UC-10 | 清空诊断日志 | 点击「清空日志」 | `UdsToolViewModel.cs:129` `ClearLogCommand` |
@@ -42,7 +42,7 @@
 | 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
 | 选择项 | `$Cmd` 命令序列 | `xaml:688` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
 | 输入 | 请求前缀（只读）+ 净荷 | `xaml:711`/`:718` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:727`） |
-| 命令 | 加载配置 / 发送诊断 / 模板导出 / 批量执行(停止) / 清空日志 / 命令执行 | `xaml:600-646` | 6 个按钮，2×3 网格布局：列0=加载配置/模板导出/清空日志，列1=发送诊断/批量执行(停止)/命令执行。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
+| 命令 | 加载配置 / 发送诊断 / 导出配置 / 批量执行(停止) / 清空日志 / 命令执行 | `xaml:600-646` | 6 个按钮，2×3 网格布局：列0=加载配置/导出配置/清空日志，列1=发送诊断/批量执行(停止)/命令执行。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
 | 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:412`/`:421`/`:430` | 三个 CheckBox（TwoWay）；「诊断在线」随协议栈打开自动勾选、CAN 断开自动取消（见 UC-05） |
 | 进度 | 批量进度条 + 失败/成功/总数 | `xaml:504-538` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
 | 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:748-876` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:775`） |
@@ -103,7 +103,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 | `BatchSendDidsCommand` | `!IsSending && IsCanConnected && SelectedService.NeedsDataIdentifier && DidPresetOptions.Count > 0 && IsUdsStackOpen`（**不含 `!IsBatchSending`**，批量中仍可点击=停止） | 同上五项（`VM:142-149`） |
 | `ExecuteCmdCommand` | `!IsSending && !IsBatchSending && IsCanConnected && SelectedCmdCommand != null && IsUdsStackOpen` | IsSending / IsBatchSending / IsCanConnected / IsUdsStackOpen / SelectedCmdCommand（`VM:153-159`） |
 | `LoadConfigCommand` | `_configService != null` | —（`VM:127`） |
-| `ExportTemplateCommand` / `ClearLogCommand` / `CommitCustomDidCommand` | 恒为真 | —（`VM:128-130`） |
+| `ExportConfigCommand` / `ClearLogCommand` / `CommitCustomDidCommand` | 恒为真 | —（`VM:128-130`） |
 
 ### 2.3 依赖注入
 
@@ -152,10 +152,10 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 | DID 模块 | `VM:449-590`、`:1607-1637` | 预设填充、自定义 DID 提交与规范化 | `ResolveDidValue`（`:1453`）、`PopulateDidPresets` |
 | 发送模块 | `VM:1639-2039` | 单发、命令序列、TesterPresent 启停 | `_sendLock`/`_requestCts`/`ExecuteSingleUdsRequestAsync` |
 | 批量模块 | `VM:2041-2235` | DID 遍历、进度统计、取消 | `_batchCts`/`BuildBatchProgressText` |
-| 配置模块 | `VM:2101-2432` | 加载（外部文件/嵌入式资源）/恢复/同步 CanIdSet/导出模板 | `_configLock`/`RestoreUiFromCurrentConfig`（`:2183`）/`LoadPresetEmbeddedConfigAsync`（`:2144`）/`SyncSelectedCanIdSet`（上限 20） |
+| 配置模块 | `VM:2101-2432` | 加载（外部文件/嵌入式资源）/恢复/同步 CanIdSet/导出配置（预设出厂配置或标准模板） | `_configLock`/`RestoreUiFromCurrentConfig`（`:2183`）/`LoadPresetEmbeddedConfigAsync`（`:2144`）/`SyncSelectedCanIdSet`（上限 20） |
 | 日志详情模块 | `VM:885-1138` | 详情键值构建、ISO-TP 帧格式化、DTC/ASCII/Payload 解析 | `RefreshLogDetailItems`、`BuildResponsePayloadAscii` |
 | 协议栈 | `Services/Uds/Core/UdsProtocolStack.cs` | 六阶段执行、会话/安全/TP、事件发布 | `_executionLock`（`:85`）、`_retryPolicy`（`:78`） |
-| 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载（外部文件 `:91` / 嵌入式资源 `:125`，公共路径 `ApplyLoadedConfig` `:171` 含 CanId 门禁 `:183`）/保存/模板导出、预设回退、BOM 剥离（`:155`） | `_templateCache`（`:26`，Lazy）、`CurrentConfig` 深拷贝（`:39`）、`_embeddedResourceReader` 委托（`:82`，默认 `EmbeddedResourceHelper.ReadResourceAsString`，测试注入内存字典） |
+| 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载（外部文件 `:91` / 嵌入式资源 `:125`，公共路径 `ApplyLoadedConfig` `:171` 含 CanId 门禁 `:183`）/保存/导出配置（`ExportConfigAsync` `:202`，预设资源可用性探测 `IsPresetConfigAvailable` `:252`）、预设回退、BOM 剥离（`:155`） | `_templateCache`（`:26`，Lazy）、`CurrentConfig` 深拷贝（`:39`）、`_embeddedResourceReader` 委托（`:82`，默认 `EmbeddedResourceHelper.ReadResourceAsString`，测试注入内存字典） |
 | CanId 预设提供者 | `Services/Uds/AppConfigUdsCanIdConfigProvider.cs`（内嵌资源 `Files.Uds_BuiltinCanIdPresets.json`）| 内嵌 JSON 资源反序列化（JSON 字段：Name/RequestCanId/ResponseCanId/FunctionCanId/EmbeddedConfig；非法条目跳过、空/缺失/格式错误返回**空集合**——真实加载无硬编码兜底）、三元组数值匹配、`EmbeddedConfig` 字段携带（`CanIdSet.EmbeddedConfigResource`）| `GetBuiltInPresets()`/`IsMatch()`；接口 `IUdsCanIdConfigProvider` |
 | 标准服务目录提供者 | `Services/Uds/AppConfigUdsStandardServiceConfigProvider.cs`（内嵌资源 `Files.Uds_BuiltinStandardServices.json`）| 内嵌 JSON 资源反序列化（JSON 字段：Sid/DisplayName；非法条目跳过、空/缺失/格式错误返回**空集合**——真实加载无硬编码兜底）、`DisplayName` 统一拼接 `0x{SID} - {原始名}`、结果缓存；VM `ServiceDescriptors` 唯一数据源（JSON 配置与导出模板均不承载服务目录） | `GetStandardServices()`；接口 `IUdsStandardServiceConfigProvider` |
 
@@ -278,7 +278,7 @@ a) 触发源（两处，均 fire-and-forget、异常全覆盖）：
       防止"外部配置加载→预设联动→再加载"循环及外部加载结果被预设配置覆盖
 b) 执行流程：
    _destroyed != 0 → return（跨越 await 的续体守卫）                                      VM:2147
-   await _configLock.WaitAsync()（与外部配置加载/模板导出串行化）                          VM:2153
+   await _configLock.WaitAsync()（与外部配置加载/导出配置串行化）                          VM:2153
    LoadEmbeddedConfigAsync(resource) == false → Warn return                               VM:2156
       └─ 服务层：_embeddedResourceReader 委托读资源（默认 EmbeddedResourceHelper.
          ReadResourceAsString）→ DeserializeConfig（剥 BOM）→ ApplyLoadedConfig
@@ -298,13 +298,19 @@ c) RestoreUiFromCurrentConfig(sourceDescription)（外部文件/嵌入式资源�
    finally：_isBatchUpdatingCanIds=false → UpdateStackAddressesIfOpen()（一次性热更新）   VM:2237-2239
 ```
 
-**⑧ `ExportTemplateAsync()`**（`VM:2484` / 核心 `:2509`）
+**⑧ `ExportConfigAsync()`**（`VM:2543` / 核心 `:2575`）
 
 ```
-SaveFileDialog（默认文件名 "Uds_Config_Template.json"，初始目录同配置目录）；取消 → return  VM:2487-2498
-ExportTemplateCoreAsync(path)：持 _configLock → _configService.ExportTemplateAsync(path)     VM:2511-2514
-服务层：BuildTemplateConfig() 新实例 → 序列化 → UTF-8 写文件，**不触碰 _config**            UdsConfigService.cs:133-155
-成功 Info / 失败 Warn；finally 必释放锁                                                      VM:2515-2523
+导出源判定：SelectedCanIdSet.EmbeddedConfigResource 非空 且 IsPresetConfigAvailable(resource) 为真
+            → exportPreset = 选中项（标题「导出预设配置 — {预设名}」，默认文件名 Uds_Config_{预设名}.json）
+            否则 exportPreset = null（标题「导出 UDS 配置模板」，默认文件名 Uds_Config_Template.json）  VM:2545-2552
+SaveFileDialog（上述标题/默认文件名，初始目录 _lastConfigDirectory）；取消 → return                VM:2554-2563
+ExportConfigCoreAsync(presetResource, path)：持 _configLock
+            → _configService.ExportConfigAsync(presetResource, path)                              VM:2575-2580
+服务层：先解析导出源（纯内存）再落盘——预设资源可用 → 该配置（LastModified 刷新为导出时刻）
+        资源缺失/为空/非法 JSON/读取异常 → BuildTemplateConfig() 标准模板，并 Warn 说明回退       UdsConfigService.cs:202-244
+        序列化 → UTF-8 写文件，**不触碰 _config**；路径非法或写失败返回 false                     UdsConfigService.cs:231-243
+成功 Info / 失败 Warn；finally 必释放锁                                                          VM:2581-2594
 ```
 
 ### 3.3 模块依赖图（文本）
@@ -323,10 +329,11 @@ UdsToolViewModel
    │      ├── Start·StopTesterPresentAsync
    │      └── 事件 DiagnosticEvent / SessionChanged / StackError → VM:174/:180/:187
    ├── IUdsConfigService              （LoadConfigAsync 外部文件加载含 CanId 门禁 / LoadEmbeddedConfigAsync 嵌入式资源加载含门禁
-   │                                   / ExportTemplateAsync / GetPresetsForService / GetCmdPresets）
+   │                                   / ExportConfigAsync（预设资源可用则导出出厂配置，否则标准模板）
+   │                                   / IsPresetConfigAvailable / GetPresetsForService / GetCmdPresets）
    │      ├── IUdsCanIdConfigProvider （内嵌资源 Files.Uds_BuiltinCanIdPresets.json：CanIdSets 初始数据源 + 加载门禁匹配基准 + EmbeddedConfig 关联）
    │      ├── IUdsStandardServiceConfigProvider （内嵌资源 Files.Uds_BuiltinStandardServices.json：ServiceDescriptors 唯一数据源；
-   │      │                                     JSON 不承载服务目录与状态，导出模板亦不含 Services 段）
+   │      │                                     JSON 不承载服务目录与状态，标准模板亦不含 Services 段）
    │      └── EmbeddedResourceHelper  （嵌入式 JSON 资源读取，经 Func<string,string?> 委托注入——测试可替换）
    └── UdsErrorPresenterRegistry      （BuildErrorMessage → 详情面板「错误」项 VM:912）
                                       │
@@ -380,7 +387,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `IsSending` / `IsBatchSending` | `bool` ×2 | `VM:1180`/`:1197` |
 | `BatchProgressText` / `BatchProgressValue` / `BatchProgressMaximum` / `BatchFailedCount` / `BatchSucceededCount` / `BatchTotalCount` / `BatchSendButtonText` | `string`/`int`×5/`string{get;}` | 文本格式「失败 / 成功 / 总数」（`VM:2231`） |
 | `IsServicePanelExpanded` / `IsLogPanelExpanded` | `bool` ×2 | 面板折叠（`VM:1150`/`:1157`） |
-| 命令 | `SendUdsCommand` / `LoadConfigCommand` / `ExportTemplateCommand` / `ClearLogCommand` / `CommitCustomDidCommand` / `BatchSendDidsCommand` / `ExecuteCmdCommand`（均 `ICommand`） | `VM:1167-1176` |
+| 命令 | `SendUdsCommand` / `LoadConfigCommand` / `ExportConfigCommand` / `ClearLogCommand` / `CommitCustomDidCommand` / `BatchSendDidsCommand` / `ExecuteCmdCommand`（均 `ICommand`） | `VM:1167-1176` |
 | 生命周期 | `OnNavigatedTo` / `IsNavigationTarget` / `OnNavigatedFrom` / `KeepAlive` / `Destroy` | `VM:2531-2554` |
 | 观察者 | `ICanMessageObserver.ObserverId`（`"UdsToolViewModel"`）/ `OnMessageReceived`（空实现）/ `OnChannelStatusChanged` | `VM:394-405` |
 
@@ -402,7 +409,8 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | | 事件 `DiagnosticEvent` / `SessionChanged` / `StackError` | 订阅 `VM:169-171`，退订 `:2576-2578` | 日志/会话/错误 |
 | `IUdsConfigService` | `LoadConfigAsync(filePath)` | `VM:2132` | 加载外部 JSON（含 CanId 门禁） |
 | | `LoadEmbeddedConfigAsync(resourceName)` | `VM:2156`（经 `LoadPresetEmbeddedConfigAsync` `:2144`） | 加载嵌入式 JSON 配置（出厂默认/预设切换联动，含 CanId 门禁） |
-| | `ExportTemplateAsync(filePath)` | `VM:2514` | 导出模板（内存零影响） |
+| | `ExportConfigAsync(presetResourceName, filePath)` | `VM:2580` | 按导出源写文件（预设资源可用 → 出厂配置，否则标准模板；内存零影响） |
+| | `IsPresetConfigAvailable(presetResourceName)` | `VM:2550` | 导出前判定选中预设资源可用性，决定标题/默认文件名（避免名实不符） |
 | | `GetPresetsForService(sid)` | `VM:1610` | DID 预设（空则回落模板） |
 | | `GetCmdPresets()` | `VM:1987` | `$Cmd` 原始字符串列表 |
 | | `CurrentConfig`（深拷贝） | `VM:2278`、`:2254` | 恢复 UI（对话框起始目录为 VM 层 `_lastConfigDirectory`） |
@@ -464,7 +472,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `STminMs` / `BlockSize` | int | `10` / `0`（不限制） | 流控帧参数 |
 | `EnabledServices` | `List<string>?` | `null` | `IsServiceEnabled(sid)`：null 或空=全部启用（`UdsConfigModels.cs:101`） |
 
-**`Services` 段（已删除）**：旧版配置文件的 `Services` 段（`Sid`/`DisplayName`/`SubFunctionId`/`Did`/`DataPayload`）已整体删除——服务目录固定来自内嵌 JSON 资源 `Files.Uds_BuiltinStandardServices.json`，服务状态（子功能/DID/净荷）由服务默认链填充：加载配置后 `SelectedService` **重置为目录第一项（0x10）**，`PopulateSubFunctionOptions`/`PopulateDidPresets` 按该服务恢复默认子功能与默认 DID 预设（`VM:2255`）。旧 JSON 中的 `Services` 段作为未知属性被 `System.Text.Json` 静默忽略（向后兼容，不报错不生效）；导出模板亦不再生成该段（`UdsConfigService.cs:274`）。
+**`Services` 段（已删除）**：旧版配置文件的 `Services` 段（`Sid`/`DisplayName`/`SubFunctionId`/`Did`/`DataPayload`）已整体删除——服务目录固定来自内嵌 JSON 资源 `Files.Uds_BuiltinStandardServices.json`，服务状态（子功能/DID/净荷）由服务默认链填充：加载配置后 `SelectedService` **重置为目录第一项（0x10）**，`PopulateSubFunctionOptions`/`PopulateDidPresets` 按该服务恢复默认子功能与默认 DID 预设（`VM:2255`）。旧 JSON 中的 `Services` 段作为未知属性被 `System.Text.Json` 静默忽略（向后兼容，不报错不生效）；标准模板导出亦不生成该段（`UdsConfigService.cs:303` `BuildTemplateConfig`）。
 
 **`ParameterPreset`（`:130`）**：键为 `"0x22"`/`"0x2E"`/`"0x2F"`/`"0x31"`；`0x22` 为 `UdsParameterPresetJson`（`IsDefault` + `DataIdentifier{DataIdentifier, DidDescription}`），写类服务额外含 `DefaultValue`（`UdsWriteParameterPresetJson`，`:225`）。VM 侧 `PopulateDidPresets` 解析 DID 十六进制，失败则 `DataIdentifier = 0` 并 Warn（`VM:1623-1630`），并优先选中 `IsDefault` 项（`:1635`）。
 
@@ -500,10 +508,19 @@ $Cmd:{cmd1},{cmd2},...,{name}
 }
 ```
 
-### 5.2 模板导出
+### 5.2 导出配置
 
-- 默认文件名 `Uds_Config_Template.json`（`VM:2487`）；内容由 `BuildTemplateConfig()` 生成（`UdsConfigService.cs:277`），**不含 Services 段**（服务目录固定来自内嵌 JSON 资源），含 4 组 DID 预设、1 条 `$Cmd`；`LastModified` 为导出时刻。
-- **导出是只读操作**：不合并当前 UI 修改，也不改内存 `_config`（`UdsConfigService.cs:129-145`、`IUdsConfigService.cs:19`）。
+**导出源随「寻址配置」当前选中项变化**（`UdsConfigService.cs:202-244`）：
+
+| 条件 | 导出内容 | 对话框标题 / 默认文件名 |
+|---|---|---|
+| 选中预设声明了 `EmbeddedConfig` 且该内嵌资源可用（`IsPresetConfigAvailable` 为真） | 该预设的出厂配置（如 `Files.Uds_Config_B70KS_VIU.json`），`LastModified` 刷新为导出时刻 | 「导出预设配置 — {预设名}」/ `Uds_Config_{预设名}.json` |
+| 选中预设无关联资源（含运行期动态新增的 CanIdSet）、未选中任何预设、资源缺失/为空/非法 JSON/读取异常 | 标准模板 `BuildTemplateConfig()`，**不含 Services 段**（服务目录固定来自内嵌 JSON 资源），含 4 组 DID 预设、1 条 `$Cmd` | 「导出 UDS 配置模板」/ `Uds_Config_Template.json` |
+
+- 回退决策在**服务层内部**完成且与写文件同一次调用：先解析导出源（纯内存）再落盘，故写失败不会被误判为"资源不可用"而二次改写成模板（VM 侧不回退重试）。
+- 回退仅记 Warn 日志（`UdsConfigService.cs:223-224`），**无 UI 提示**（与既有"失败仅落日志"约定一致）。
+- **导出是只读操作**：不合并当前 UI 修改，也不改内存 `_config`（两种来源均如此，`UdsConfigService.cs:202-244`、`IUdsConfigService.cs:32-49`）。
+- 覆盖测试：服务层 `UdsConfigServiceTests`（资源可用导出预设内容 / `LastModified` 刷新 / 资源缺失·为空·非法 JSON·读取异常四类回退 / 可用性探测正反用例 / 只读性）；VM 层 `UdsToolViewModelTests`（资源名原样透传 · 无资源传 null · 失败不二次调用 · `_configLock` 串行化）、`UdsToolViewAcceptanceTests`（配置锁 finally 释放契约）。
 
 ### 5.3 编码与序列化
 
@@ -579,9 +596,9 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-41 | `IsOpen=false` | 设 `IsTesterPresentRunning=true` | `StartTesterPresentAsync` 不调用；`IsTesterPresentRunning` 回退为 `false`；Warn「协议栈未打开」 |
 | AC-42 | `IsOpen=true` | 设 `IsTesterPresentRunning=true` | `StartTesterPresentAsync(3s)` 调 1 次；再置 false → `StopTesterPresentAsync` 调 1 次 |
 | AC-43 | `IsOpen=true`，`StartTesterPresentAsync` 抛异常，`IsTesterPresentRunning`(stack)=false | 设 `IsTesterPresentRunning=true` | 记 Error；属性回退为 `false` |
-| AC-44 | `ExecuteTemplateAsync` mock 返回 true | 调 `ExportTemplateCoreAsync(@"C:\temp\t.json")` | 返回 `true`；服务收到完全相同路径；`CurrentConfig` 不变 |
-| AC-45 | 服务返回 false | 同上 | 返回 `false`；记 Warn |
-| AC-46 | 外部先 `_configLock.WaitAsync()` 持锁 | 调 `ExportTemplateCoreAsync` | 150ms 后 `Task.IsCompleted==false`；释放锁后 5s 内返回 `true` |
+| AC-44 | mock `ExportConfigAsync` 返回 true，分别以 `null` 与 `"Files.Uds_Config_B70KS_VIU.json"` 调用 | 调 `ExportConfigCoreAsync(presetResource, @"C:\temp\t.json")` | 返回 `true`；服务收到的资源名与调用方一致（`null` 保持 `null`）、路径完全相同；`CurrentConfig` 不变 |
+| AC-45 | 服务返回 false（含预设资源不可用的回退路径） | 同上 | 返回 `false`；记 Warn；服务**仅被调用 1 次**（VM 不做二次模板回退写入） |
+| AC-46 | 外部先 `_configLock.WaitAsync()` 持锁 | 调 `ExportConfigCoreAsync` | 150ms 后 `Task.IsCompleted==false`；释放锁后 5s 内返回 `true` |
 | AC-47 | 已连接且栈打开，请求挂起在门闩 | 调 `OnNavigatedFrom(ctx)` | 传入 `ExecuteAsync` 的 `CancellationToken.IsCancellationRequested==true`；**不得记录任何 Error** |
 | AC-48 | 同上，取消后再 `OnNavigatedTo` 并发新请求 | 连续两次发送 | 收集到 2 个令牌；`tokens[0]` 已取消、`tokens[1]` 未取消 |
 | AC-49 | VM 已创建 | 读 `KeepAlive` / `IsNavigationTarget(ctx)` | 均为 `true` |
@@ -652,7 +669,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `ILogService` | `MockBehavior.Loose` | 用 `Verify(l => l.Error(...), Times.Never)` 断言「取消不是故障」 |
 | `ICanServiceManager` | `MockBehavior.Strict` | `GetConnectionSnapshot`（驱动状态注入）、`GetConnectedChannel`、`AttachObserver`/`DetachObserver`、`IsAvailable` |
 | `IUdsProtocolStack` | `MockBehavior.Strict` | `IsOpen`、`OpenAsync`、`CloseAsync`、`SetS3Timeout`、`ExecuteAsync`、`ExecuteRawAsync`、`ChangeSessionAsync`、`RequestSecurityAccessAsync`、`Start/StopTesterPresentAsync`；事件用 `Mock.Raise` 触发 |
-| `IUdsConfigService` | `MockBehavior.Strict` | `CurrentConfig`、`GetPresetsForService`、`GetCmdPresets`、`ExportTemplateAsync`、`LoadConfigAsync`、`LoadEmbeddedConfigAsync`（嵌入式配置加载 Mock，配合 Info 日志断言 UI 恢复） |
+| `IUdsConfigService` | `MockBehavior.Strict` | `CurrentConfig`、`GetPresetsForService`、`GetCmdPresets`、`ExportConfigAsync`、`IsPresetConfigAvailable`、`LoadConfigAsync`、`LoadEmbeddedConfigAsync`（嵌入式配置加载 Mock，配合 Info 日志断言 UI 恢复） |
 | `UdsErrorPresenterRegistry` | 直接 `new()`（内置策略在无参构造注册） | 详情面板「错误」文案 |
 
 **测试基础设施**（`Allinone.Tests`，xUnit + Moq + FluentAssertions）
@@ -660,7 +677,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 - `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync(...)`：VM 构造与属性变更需 UI 线程（`UdsToolViewModelTests.cs:31`/`:276`）。
 - `WaitUntilAsync(condition, timeout, msg)`：等待 fire-and-forget 异步链（如 `IsUdsStackOpen`），避免断言窗口竞态（`Tests:980`）。
 - `SetupCanConnectedMock()`：一次性铺齐「CAN 已连接 + OpenAsync 成功 + SetS3Timeout」，Strict Mock 不报缺失（`Tests:965`）。
-- 私有方法通过反射调用：`SendUdsRequestAsync`（`Tests:747`）、`SendUdsRequestCoreAsync`（`:956`）、`BatchSendDidsAsync`（`:947`）、`ExecuteCmdCommandAsync`（`:1500`）、`PopulateDidPresets`/`PopulateCmdCommandOptions`（`:1030`/`:1513`）、`AddDiagnosticLog`（`:1626`）、`ExportTemplateCoreAsync`（`:1696`）；`_batchCts`/`_configLock` 通过 `GetField` 操作（`:1200`/`:1738`）。
+- 私有方法通过反射调用：`SendUdsRequestAsync`（`Tests:747`）、`SendUdsRequestCoreAsync`（`:956`）、`BatchSendDidsAsync`（`:947`）、`ExecuteCmdCommandAsync`（`:1500`）、`PopulateDidPresets`/`PopulateCmdCommandOptions`（`:1030`/`:1513`）、`AddDiagnosticLog`（`:1626`）、`ExportConfigCoreAsync`（`:1696`）；`_batchCts`/`_configLock` 通过 `GetField` 操作（`:1200`/`:1738`）。
 - 纯函数直测 `UdsMessageFormatter`（`HexDisplayToBytes`/`BytesToHex`/`BytesToAscii`/`ParseHexToUInt`/`IsValidUdsSid`/`GetResponseEchoLength`/`StripIsoTpPci`），无需 VM（`Tests:43-267`）。
 - **注意事项**：`DiagnosticLog` 跨线程添加为异步调度，断言前必须 `WaitUntilAsync(() => Count >= n)`（`Tests:1463`）；批量添加日志需放在**单个** Dispatcher operation 内，逐条 `InvokeAsync` 会触发嵌套消息泵导致栈溢出（`Tests:1639-1643`）。
 

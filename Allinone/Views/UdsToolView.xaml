@@ -237,7 +237,7 @@
         </Style>
 
         <!-- ========== 六操作按钮：Outlined 描边（参考 HwaCodeGenerationView 帧ID校验按钮），保留原配色：
-             加载配置 Blue 700 / 清空日志 Deep Purple 600 / 模板导出 Teal 600 /
+             加载配置 Blue 700 / 清空日志 Deep Purple 600 / 导出配置 Teal 600 /
              发送诊断 Indigo 600 / 批量执行 Light Blue 600 / 命令执行 Cyan 700——
              描边与文字用原色，悬停/按下浅色填充（50/100 色阶）由各派生样式 Style.Triggers 覆写 -->
         <Style x:Key="UdsLoadConfigButtonStyle" TargetType="Button" BasedOn="{StaticResource UdsSmallButtonStyle}">
@@ -651,8 +651,8 @@
                                     Style="{StaticResource UdsSendDiagnosticButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Margin="4,0,0,0" />
-                            <Button Grid.Row="1" Grid.Column="0" Content="模板导出"
-                                    Command="{Binding ExportTemplateCommand}"
+                            <Button Grid.Row="1" Grid.Column="0" Content="导出配置"
+                                    Command="{Binding ExportConfigCommand}"
                                     Style="{StaticResource UdsSaveConfigButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Margin="0,4,0,0" />
@@ -676,7 +676,7 @@
                                     </Style>
                                 </Button.Style>
                             </Button>
-                            <!-- 清空日志按钮（列0，对齐加载配置/模板导出） -->
+                            <!-- 清空日志按钮（列0，对齐加载配置/导出配置） -->
                             <Button Grid.Row="2" Grid.Column="0" Content="清空日志"
                                     Command="{Binding ClearLogCommand}"
                                     Style="{StaticResource UdsClearLogButtonStyle}"

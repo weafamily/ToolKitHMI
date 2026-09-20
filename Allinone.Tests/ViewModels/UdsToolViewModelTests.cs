@@ -2606,48 +2606,83 @@ public class UdsToolViewModelTests
 
     #endregion
 
-    #region P1-5：导出模板（语义更名 + 内存零影响 + Load/Export 串行化）
+    #region P1-5：导出配置（导出源随寻址预设 + 内存零影响 + Load/Export 串行化）
 
-    /// <summary>通过反射调用 ExportTemplateCoreAsync（返回 Task&lt;bool&gt;，调用方决定等待时机）</summary>
-    private static Task<bool> InvokeExportTemplateCoreAsync(UdsToolViewModel vm, string filePath)
+    /// <summary>通过反射调用 ExportConfigCoreAsync（返回 Task&lt;bool&gt;，调用方决定等待时机）</summary>
+    private static Task<bool> InvokeExportConfigCoreAsync(UdsToolViewModel vm, string? presetResourceName, string filePath)
     {
-        var method = VmType.GetMethod("ExportTemplateCoreAsync",
+        var method = VmType.GetMethod("ExportConfigCoreAsync",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        return (Task<bool>)method.Invoke(vm, [filePath])!;
+        return (Task<bool>)method.Invoke(vm, [presetResourceName, filePath])!;
     }
 
     [Fact]
-    public async Task ExportTemplateCore_DelegatesToService_WithGivenPath()
+    public async Task ExportConfigCore_NoPresetResource_PassesNullPresetToService()
     {
         var vm = await CreateViewModelAsync();
 
         string? capturedPath = null;
-        _configServiceMock.Setup(s => s.ExportTemplateAsync(It.IsAny<string>()))
-            .Returns((string p) => { capturedPath = p; return Task.FromResult(true); });
+        string? capturedPreset = "sentinel";
+        _configServiceMock.Setup(s => s.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>()))
+            .Returns((string? preset, string p) => { capturedPreset = preset; capturedPath = p; return Task.FromResult(true); });
 
-        var success = await InvokeExportTemplateCoreAsync(vm, @"C:\temp\Uds_Config_Template.json");
+        var success = await InvokeExportConfigCoreAsync(vm, null, @"C:\temp\Uds_Config_Template.json");
 
         success.Should().BeTrue();
+        capturedPreset.Should().BeNull("无寻址预设关联资源时导出标准模板，资源名以 null 透传服务层");
         capturedPath.Should().Be(@"C:\temp\Uds_Config_Template.json");
     }
 
     [Fact]
-    public async Task ExportTemplateCore_ServiceFailure_ReturnsFalse()
+    public async Task ExportConfigCore_WithPresetResource_PassesResourceToService()
     {
         var vm = await CreateViewModelAsync();
-        _configServiceMock.Setup(s => s.ExportTemplateAsync(It.IsAny<string>()))
+
+        string? capturedPreset = null;
+        _configServiceMock.Setup(s => s.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>()))
+            .Returns((string? preset, string p) => { capturedPreset = preset; return Task.FromResult(true); });
+
+        var success = await InvokeExportConfigCoreAsync(vm, "Files.Uds_Config_B70KS_VIU.json",
+            @"C:\temp\Uds_Config_B70KSVIU.json");
+
+        success.Should().BeTrue();
+        capturedPreset.Should().Be("Files.Uds_Config_B70KS_VIU.json",
+            "选中寻址预设的关联资源名必须原样透传服务层（由服务层判定可用性并在不可用时回退模板）");
+    }
+
+    [Fact]
+    public async Task ExportConfigCore_ServiceFailure_ReturnsFalse()
+    {
+        var vm = await CreateViewModelAsync();
+        _configServiceMock.Setup(s => s.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>()))
             .ReturnsAsync(false);
 
-        var success = await InvokeExportTemplateCoreAsync(vm, @"C:\temp\t.json");
+        var success = await InvokeExportConfigCoreAsync(vm, null, @"C:\temp\t.json");
 
         success.Should().BeFalse();
     }
 
     [Fact]
-    public async Task ExportTemplateCore_WaitsForConfigLock_SerializedWithLoad()
+    public async Task ExportConfigCore_ServiceFailure_DoesNotRetryWithTemplate()
+    {
+        // 回退标准模板的决策在服务层内部完成（同一路径只写一次）；
+        // VM 侧不得在失败后再以 null 资源名二次调用——否则会覆盖 IO 失败留下的半截文件
+        var vm = await CreateViewModelAsync();
+        _configServiceMock.Setup(s => s.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>()))
+            .ReturnsAsync(false);
+
+        var success = await InvokeExportConfigCoreAsync(vm, "Files.Uds_Config_B70KS_VIU.json", @"C:\temp\t.json");
+
+        success.Should().BeFalse();
+        _configServiceMock.Verify(s => s.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>()),
+            Times.Once, "导出失败后 VM 不得二次调用（回退由服务层单次写入内完成）");
+    }
+
+    [Fact]
+    public async Task ExportConfigCore_WaitsForConfigLock_SerializedWithLoad()
     {
         var vm = await CreateViewModelAsync();
-        _configServiceMock.Setup(s => s.ExportTemplateAsync(It.IsAny<string>()))
+        _configServiceMock.Setup(s => s.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>()))
             .ReturnsAsync(true);
 
         // 模拟 Load 正在持有 _configLock（配置文件操作互斥）
@@ -2656,7 +2691,7 @@ public class UdsToolViewModelTests
         var configLock = (SemaphoreSlim)lockField.GetValue(vm)!;
         await configLock.WaitAsync();
 
-        var exportTask = InvokeExportTemplateCoreAsync(vm, @"C:\temp\t.json");
+        var exportTask = InvokeExportConfigCoreAsync(vm, null, @"C:\temp\t.json");
         await Task.Delay(150);
         exportTask.IsCompleted.Should().BeFalse("持锁期间导出必须等待（Load 与 Export 串行化）");
 

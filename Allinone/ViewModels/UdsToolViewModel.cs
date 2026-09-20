@@ -151,7 +151,7 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedService);
             LoadConfigCommand = new DelegateCommand(async () => await LoadConfigurationAsync(), () => _configService != null);
-            ExportTemplateCommand = new DelegateCommand(async () => await ExportTemplateAsync());
+            ExportConfigCommand = new DelegateCommand(async () => await ExportConfigAsync());
             // 清空日志同步作废两阶段关联表——残留 Pending 行的补全事件将按新行追加
             ClearLogCommand = new DelegateCommand(() =>
             {
@@ -1142,8 +1142,10 @@ namespace Allinone.ViewModels
         public ICommand SendUdsCommand { get; private set; } = default!;
         public ICommand LoadConfigCommand { get; private set; } = default!;
 
-        /// <summary>P1-5：导出标准配置模板（原"保存配置"——语义更名，避免误导为保存当前配置）</summary>
-        public ICommand ExportTemplateCommand { get; private set; } = default!;
+        /// <summary>P1-5：导出配置（原"保存配置"→"模板导出"，避免误导为保存当前配置）。
+        /// 导出源随「寻址配置」当前选中项变化：选中项关联的嵌入式预设配置可用时导出该出厂配置，
+        /// 否则导出标准模板；无 CanExecute → 恒可执行</summary>
+        public ICommand ExportConfigCommand { get; private set; } = default!;
 
         public ICommand ClearLogCommand { get; private set; } = default!;
         public ICommand CommitCustomDidCommand { get; private set; } = default!;
@@ -1680,7 +1682,7 @@ namespace Allinone.ViewModels
         //（WaitAsync(0) 非阻塞尝试——被占用即放弃，避免死等）
         private readonly SemaphoreSlim _sendLock = new(1, 1);
 
-        // P1-5：配置文件操作互斥锁——Load 与模板导出串行化，防止交错写回/读取
+        // P1-5：配置文件操作互斥锁——Load 与导出配置串行化，防止交错写回/读取
         private readonly SemaphoreSlim _configLock = new(1, 1);
 
         // 配置对话框起始目录（UI 状态）：加载/导出成功后记录文件所在目录，
@@ -2334,7 +2336,7 @@ namespace Allinone.ViewModels
 
             var filePath = dlg.FileName;
 
-            // P1-5：配置文件操作串行化（与模板导出互斥，防止交错读写）
+            // P1-5：配置文件操作串行化（与导出配置互斥，防止交错读写）
             await _configLock.WaitAsync();
             try
             {
@@ -2373,7 +2375,7 @@ namespace Allinone.ViewModels
 
             try
             {
-                // P1-5：与外部配置加载/模板导出串行化，防止交错
+                // P1-5：与外部配置加载/导出配置串行化，防止交错
                 await _configLock.WaitAsync();
                 try
                 {
@@ -2528,55 +2530,62 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 弹出保存文件对话框，将当前配置保存到用户指定的 JSON 文件。
-        /// 无条件使用 ApplyDefaultTemplate 生成默认模板并保存，
-        /// 不合并当前 UI 的修改（用于导出标准模板，而非保存用户当前状态）。
-        /// 默认文件名格式：Uds_Config_Template.json
-        /// </summary>
-        /// <summary>
-        /// P1-5：导出标准配置模板（原"保存配置"——语义更名）。
-        /// 导出是只读操作：模板由服务层构建并写入用户选择的文件，<b>不影响当前内存配置</b>
+        /// P1-5：导出配置（原"保存配置"→"模板导出"）。
+        /// 导出源随「寻址配置」当前选中项变化：选中项声明了关联的嵌入式预设配置
+        /// （内嵌资源 udsCanIdPresets 的 embeddedConfig）且该资源当前可用时，导出该预设的
+        /// 出厂配置；否则导出标准模板。标题与默认文件名同源（预设可用时
+        /// <c>Uds_Config_{预设名}.json</c>，否则 <c>Uds_Config_Template.json</c>），
+        /// 避免出现"文件名带预设名而内容实为标准模板"。
+        /// 导出是只读操作：<b>不合并当前 UI 修改、不影响当前内存配置</b>
         /// （已加载/编辑的配置不会被覆盖）；与加载互斥（_configLock 串行化）。
+        /// 预设资源不可用而回退标准模板时仅记日志（服务层 Warn），不额外弹窗提示。
         /// </summary>
-        private async Task ExportTemplateAsync()
+        private async Task ExportConfigAsync()
         {
-            // 弹出导出对话框
-            const string defaultFileName = "Uds_Config_Template.json";
+            const string templateFileName = "Uds_Config_Template.json";
+
+            var preset = SelectedCanIdSet;
+            // 预设可用性由服务层判定（资源存在且可解析）；不可用或选中项无关联资源 → 导出标准模板
+            var exportPreset = !string.IsNullOrWhiteSpace(preset?.EmbeddedConfigResource) &&
+                               _configService.IsPresetConfigAvailable(preset.EmbeddedConfigResource)
+                ? preset
+                : null;
 
             var dlg = new SaveFileDialog
             {
                 Filter = "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
-                Title = "导出 UDS 配置模板",
-                FileName = defaultFileName,
+                Title = exportPreset != null ? $"导出预设配置 — {exportPreset.Name}" : "导出 UDS 配置模板",
+                FileName = exportPreset != null ? $"Uds_Config_{exportPreset.Name}.json" : templateFileName,
                 InitialDirectory = _lastConfigDirectory
             };
 
             if (dlg.ShowDialog() != true)
                 return;  // 用户取消
 
-            var filePath = dlg.FileName;
-            await ExportTemplateCoreAsync(filePath);
+            await ExportConfigCoreAsync(exportPreset?.EmbeddedConfigResource, dlg.FileName);
         }
 
         /// <summary>
-        /// P1-5：导出模板核心逻辑（无对话框，可单测）。
-        /// 持 _configLock 与加载互斥；调用服务层 ExportTemplateAsync（不触碰内存配置）。
+        /// P1-5：导出配置核心逻辑（无对话框，可单测）。
+        /// 持 _configLock 与加载互斥；调用服务层 ExportConfigAsync（不触碰内存配置）。
         /// </summary>
+        /// <param name="presetResourceName">预设嵌入式配置资源名；null/空白表示导出标准模板</param>
+        /// <param name="filePath">导出目标完整路径</param>
         /// <returns>导出成功返回 true；失败返回 false</returns>
-        private async Task<bool> ExportTemplateCoreAsync(string filePath)
+        private async Task<bool> ExportConfigCoreAsync(string? presetResourceName, string filePath)
         {
             await _configLock.WaitAsync();
             try
             {
-                var success = await _configService.ExportTemplateAsync(filePath);
+                var success = await _configService.ExportConfigAsync(presetResourceName, filePath);
                 if (success)
                 {
                     // 记录导出目录，作为后续配置对话框起始目录（UI 状态归 VM）
                     _lastConfigDirectory = System.IO.Path.GetDirectoryName(filePath) ?? string.Empty;
-                    LogInfo($"[UDS] 配置模板导出成功 — 文件={filePath}");
+                    LogInfo($"[UDS] 配置导出成功 — 文件={filePath}");
                 }
                 else
-                    LogWarn($"[UDS] 配置模板导出失败 — 文件={filePath}");
+                    LogWarn($"[UDS] 配置导出失败 — 文件={filePath}");
                 return success;
             }
             finally

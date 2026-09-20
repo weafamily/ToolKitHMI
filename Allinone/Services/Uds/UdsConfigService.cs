@@ -189,31 +189,87 @@ namespace Allinone.Services.Uds
         }
 
         /// <summary>
-        /// P1-5：导出标准模板到指定文件（只读操作）。
-        /// 构建默认模板 → 序列化 → 写文件；<b>不修改当前内存配置</b>（_config 保持不变），
-        /// 导出后已加载的用户配置不受影响。
+        /// 导出配置到指定文件（只读操作）。
+        /// 导出源由 <paramref name="presetResourceName"/> 决定：该嵌入式预设配置资源
+        /// （内嵌资源 udsCanIdPresets 的 embeddedConfig 关联对应的 EmbeddedResource）
+        /// 可用时导出该出厂配置，资源名为空/资源缺失/内容非法时回退标准模板
+        /// （<see cref="BuildTemplateConfig"/>）；两种来源均<b>不修改当前内存配置</b>
+        /// （_config 保持不变），导出后已加载的用户配置不受影响。
         /// </summary>
-        public async Task<bool> ExportTemplateAsync(string filePath)
+        /// <param name="presetResourceName">预设嵌入式配置资源名；null/空白表示直接导出标准模板</param>
+        /// <param name="filePath">导出目标完整路径</param>
+        /// <returns>成功返回 true；路径非法或写入失败返回 false</returns>
+        public async Task<bool> ExportConfigAsync(string? presetResourceName, string filePath)
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(filePath))
                     return false;
 
+                // 先解析导出源（纯内存，无 IO 副作用）再落盘：写入阶段的失败即真实 IO 失败，
+                // 不会被误判为"预设资源不可用"而静默改写成模板内容
+                var preset = TryResolvePresetConfig(presetResourceName);
+                UdsServiceRootConfig exportConfig;
+                if (preset != null)
+                {
+                    // 刷新为导出时刻（资源文件内的 LastModified 是出厂打包时间）
+                    preset.LastModified = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                    exportConfig = preset;
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(presetResourceName))
+                    {
+                        _log?.Warn($"[UDS Config] 预设嵌入式配置不可用（资源缺失/为空/解析失败），" +
+                                   $"改用标准模板导出 — 资源={presetResourceName}");
+                    }
+
+                    // 每次导出新建模板实例（LastModified 带当前时间戳），不触碰 _config
+                    exportConfig = BuildTemplateConfig();
+                }
+
                 var dir = Path.GetDirectoryName(filePath);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                     Directory.CreateDirectory(dir);
 
-                // 每次导出新建模板实例（LastModified 带当前时间戳），不触碰 _config
-                var template = BuildTemplateConfig();
-                var json = JsonSerializer.Serialize(template, _jsonOptions);
+                var json = JsonSerializer.Serialize(exportConfig, _jsonOptions);
                 await File.WriteAllTextAsync(filePath, json, Encoding.UTF8);
                 return true;
             }
             catch (Exception ex)
             {
-                _log?.Error(ex, $"[UDS Config] 导出配置模板失败: {filePath}");
+                _log?.Error(ex, $"[UDS Config] 导出配置失败: {filePath}");
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// 判断指定嵌入式预设配置资源当前是否可用（存在且可反序列化）。
+        /// 供调用方在导出前决定文件名/文案，避免"文件名带预设名而内容实为标准模板"。
+        /// </summary>
+        /// <param name="presetResourceName">预设嵌入式配置资源名</param>
+        /// <returns>可用返回 true；资源名为空/资源缺失/为空/解析失败返回 false</returns>
+        public bool IsPresetConfigAvailable(string? presetResourceName) =>
+            TryResolvePresetConfig(presetResourceName) != null;
+
+        /// <summary>
+        /// 解析嵌入式预设配置资源为配置对象（纯内存读取，无副作用、不修改 _config）。
+        /// </summary>
+        /// <param name="presetResourceName">预设嵌入式配置资源名</param>
+        /// <returns>可用时返回配置对象；资源名为空/资源缺失/为空/解析失败返回 null</returns>
+        private UdsServiceRootConfig? TryResolvePresetConfig(string? presetResourceName)
+        {
+            if (string.IsNullOrWhiteSpace(presetResourceName))
+                return null;
+
+            try
+            {
+                return DeserializeConfig(_embeddedResourceReader(presetResourceName));
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[UDS Config] 读取预设嵌入式配置资源失败 — 资源={presetResourceName} {ex.Message}");
+                return null;
             }
         }
 

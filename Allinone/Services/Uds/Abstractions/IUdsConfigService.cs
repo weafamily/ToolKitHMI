@@ -30,13 +30,23 @@ namespace Allinone.Services.Uds.Abstractions
         Task<bool> LoadEmbeddedConfigAsync(string resourceName);
 
         /// <summary>
-        /// 导出标准模板到指定文件（P1-5）。
-        /// 只读操作：构建默认模板 → 序列化 → 写文件，<b>不修改当前内存配置</b>
+        /// 导出配置到指定文件（只读操作）。
+        /// 导出源由嵌入式预设配置资源决定：资源可用时导出该出厂配置，
+        /// 资源名为空/资源缺失/内容非法时回退标准模板；两种来源均<b>不修改当前内存配置</b>
         /// （导出后 CurrentConfig 保持不变）。
         /// </summary>
+        /// <param name="presetResourceName">预设嵌入式配置资源名；null/空白表示直接导出标准模板</param>
         /// <param name="filePath">导出目标完整路径</param>
-        /// <returns>成功返回 true；写入失败返回 false</returns>
-        Task<bool> ExportTemplateAsync(string filePath);
+        /// <returns>成功返回 true；路径非法或写入失败返回 false</returns>
+        Task<bool> ExportConfigAsync(string? presetResourceName, string filePath);
+
+        /// <summary>
+        /// 判断指定嵌入式预设配置资源当前是否可用（存在且可反序列化）。
+        /// 供调用方在导出前决定文件名/文案，避免"文件名带预设名而内容实为标准模板"。
+        /// </summary>
+        /// <param name="presetResourceName">预设嵌入式配置资源名</param>
+        /// <returns>可用返回 true；资源名为空/资源缺失/为空/解析失败返回 false</returns>
+        bool IsPresetConfigAvailable(string? presetResourceName);
 
         List<UdsParameterPresetJson> GetPresetsForService(byte sid);
         List<string> GetCmdPresets();

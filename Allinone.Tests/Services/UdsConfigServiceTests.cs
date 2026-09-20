@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -12,13 +13,28 @@ using Allinone.Services.Uds.Common;
 namespace Allinone.Tests.Services
 {
     /// <summary>
-    /// UdsConfigService 导出模板测试（P1-5）。
-    /// 验证：导出内容是标准模板（不含 Services 段——服务目录固定来自 app.config）；
-    /// 旧格式 JSON（含 Services 段）向后兼容；导出为只读操作（不修改当前内存配置）；
-    /// 目录不存在自动创建；失败路径返回 false。
+    /// UdsConfigService 导出配置测试（P1-5 扩展：导出源随寻址预设）。
+    /// 验证：预设嵌入式配置资源可用时导出该出厂配置（LastModified 刷新为导出时刻）；
+    /// 资源缺失/为空/非法 JSON/读取异常时回退标准模板（不含 Services 段——服务目录
+    /// 固定来自内嵌资源）；导出为只读操作（不修改当前内存配置）；目录不存在自动创建；
+    /// 路径非法返回 false。
     /// </summary>
     public class UdsConfigServiceTests : IDisposable
     {
+        /// <summary>模拟的预设嵌入式配置内容（CanId 与标准模板不同，便于断言导出源）</summary>
+        private const string PresetConfigJson = """
+            {"Version":"1.0","LastModified":"2020-01-01 00:00:00","Description":"Uds preset",
+             "Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVDC"},
+             "CmdPresets":["$Cmd:1003"]}
+            """;
+
+        private const string PresetResourceName = "Files.Uds_Config_Test_Preset.json";
+
+        /// <summary>构造注入指定资源读取结果的配置服务（未登记资源名返回 null）</summary>
+        private static UdsConfigService CreateService(params (string Name, string? Json)[] resources) =>
+            new(log: null, canIdConfigProvider: null, embeddedResourceReader: name =>
+                Array.Find(resources, r => r.Name == name).Json);
+
         private readonly string _tempDir;
 
         public UdsConfigServiceTests()
@@ -33,12 +49,12 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task ExportTemplateAsync_WritesTemplateContent_WithoutServicesSection()
+        public async Task ExportConfigAsync_NullPresetResource_WritesTemplateContent_WithoutServicesSection()
         {
             var service = new UdsConfigService();
             var target = Path.Combine(_tempDir, "template.json");
 
-            var success = await service.ExportTemplateAsync(target);
+            var success = await service.ExportConfigAsync(null, target);
 
             success.Should().BeTrue();
             File.Exists(target).Should().BeTrue();
@@ -50,10 +66,134 @@ namespace Allinone.Tests.Services
             exported!.Connection.RequestCanId.Should().Be("0x725");
             exported.Connection.ResponseCanId.Should().Be("0x7A5");
             exported.Connection.SecurityAlgorithm.Should().Be("B70KSVIU");
-            // 模板不包含服务目录段——目录固定来自 app.config（单一数据源），
+            // 模板不包含服务目录段——目录固定来自内嵌资源（单一数据源），
             // 避免误导用户以为改 JSON 能改服务列表
             json.Should().NotContain("\"Services\"",
-                "模板不得包含 Services 段（服务目录仅由 app.config udsStandardServices 承载）");
+                "模板不得包含 Services 段（服务目录仅由内嵌资源 udsStandardServices 承载）");
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  导出源随寻址预设：预设配置可用时导出出厂配置，否则回退标准模板
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task ExportConfigAsync_PresetResourceAvailable_ExportsPresetContent()
+        {
+            var service = CreateService((PresetResourceName, PresetConfigJson));
+            var target = Path.Combine(_tempDir, "preset.json");
+
+            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+
+            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
+            exported.Connection.RequestCanId.Should().Be("0x7E4", "预设配置可用时必须导出该出厂配置而非标准模板");
+            exported.Connection.ResponseCanId.Should().Be("0x7EC");
+            exported.Connection.SecurityAlgorithm.Should().Be("B70KSVDC");
+            exported.CmdPresets.Should().Equal("$Cmd:1003");
+        }
+
+        [Fact]
+        public async Task ExportConfigAsync_PresetContent_RefreshesLastModifiedToExportTime()
+        {
+            var service = CreateService((PresetResourceName, PresetConfigJson));
+            var target = Path.Combine(_tempDir, "preset_time.json");
+
+            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+
+            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
+            var exportedTime = DateTime.ParseExact(exported.LastModified, "yyyy-MM-dd HH:mm:ss",
+                CultureInfo.InvariantCulture);
+            (DateTime.Now - exportedTime).TotalSeconds.Should().BeInRange(-5, 5,
+                "预设配置内的 LastModified 是出厂打包时间，导出时必须刷新为导出时刻");
+        }
+
+        [Fact]
+        public async Task ExportConfigAsync_PresetContent_DoesNotModifyCurrentConfig()
+        {
+            var service = CreateService((PresetResourceName, PresetConfigJson));
+
+            // 先加载一份"用户配置"（自定义 CAN ID）
+            var userConfigPath = Path.Combine(_tempDir, "user_for_preset.json");
+            await File.WriteAllTextAsync(userConfigPath,
+                """{"Version":"1.0","Connection":{"RequestCanId":"0x18DA10F1","ResponseCanId":"0x18DAF110","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVIU"},"ParameterPreset":null,"CmdPresets":[]}""");
+            (await service.LoadConfigAsync(userConfigPath)).Should().BeTrue();
+
+            var target = Path.Combine(_tempDir, "preset_export.json");
+            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+
+            service.CurrentConfig.Connection.RequestCanId.Should().Be("0x18DA10F1",
+                "导出预设配置不得修改当前内存配置（已加载配置不被覆盖）");
+        }
+
+        [Fact]
+        public async Task ExportConfigAsync_PresetResourceMissing_FallsBackToTemplate()
+        {
+            var service = CreateService((PresetResourceName, null));
+            var target = Path.Combine(_tempDir, "fallback.json");
+
+            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+
+            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
+            exported.Connection.RequestCanId.Should().Be("0x725", "资源缺失时必须回退标准模板");
+            exported.Description.Should().Be("UDS 诊断服务默认配置");
+        }
+
+        [Fact]
+        public async Task ExportConfigAsync_PresetResourceBlank_FallsBackToTemplate()
+        {
+            var service = CreateService((PresetResourceName, "   "));
+            var target = Path.Combine(_tempDir, "fallback_blank.json");
+
+            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+
+            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
+            exported.Connection.RequestCanId.Should().Be("0x725", "资源内容为空时必须回退标准模板");
+        }
+
+        [Fact]
+        public async Task ExportConfigAsync_PresetResourceInvalidJson_FallsBackToTemplate()
+        {
+            var service = CreateService((PresetResourceName, "{not-valid-json"));
+            var target = Path.Combine(_tempDir, "fallback_invalid.json");
+
+            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+
+            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
+            exported.Connection.RequestCanId.Should().Be("0x725", "预设资源 JSON 非法时必须回退标准模板");
+        }
+
+        [Fact]
+        public async Task ExportConfigAsync_PresetReaderThrows_FallsBackToTemplate()
+        {
+            // 资源读取通道自身故障（异常）→ 不得外抛，回退标准模板并返回成功
+            var service = new UdsConfigService(log: null, canIdConfigProvider: null,
+                embeddedResourceReader: _ => throw new IOException("模拟资源读取故障"));
+            var target = Path.Combine(_tempDir, "fallback_throw.json");
+
+            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+
+            var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
+            exported.Connection.RequestCanId.Should().Be("0x725", "资源读取异常时必须回退标准模板");
+        }
+
+        [Fact]
+        public async Task IsPresetConfigAvailable_ResourceAvailable_ReturnsTrue()
+        {
+            var service = CreateService((PresetResourceName, PresetConfigJson));
+
+            service.IsPresetConfigAvailable(PresetResourceName).Should().BeTrue();
+        }
+
+        [Fact]
+        public void IsPresetConfigAvailable_ResourceMissing_OrBlankName_OrInvalidJson_ReturnsFalse()
+        {
+            var service = CreateService((PresetResourceName, PresetConfigJson));
+
+            service.IsPresetConfigAvailable(null).Should().BeFalse();
+            service.IsPresetConfigAvailable("").Should().BeFalse();
+            service.IsPresetConfigAvailable("   ").Should().BeFalse();
+            service.IsPresetConfigAvailable("Files.Uds_Config_Not_Registered.json").Should().BeFalse();
+            CreateService((PresetResourceName, "{not-valid-json"))
+                .IsPresetConfigAvailable(PresetResourceName).Should().BeFalse("非法 JSON 视为资源不可用");
         }
 
         [Fact]
@@ -72,7 +212,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task ExportTemplateAsync_DoesNotModifyCurrentConfig()
+        public async Task ExportConfigAsync_DoesNotModifyCurrentConfig()
         {
             var service = new UdsConfigService();
 
@@ -85,7 +225,7 @@ namespace Allinone.Tests.Services
 
             // 导出模板 → 内存配置必须保持不变（只读操作）
             var target = Path.Combine(_tempDir, "exported_template.json");
-            (await service.ExportTemplateAsync(target)).Should().BeTrue();
+            (await service.ExportConfigAsync(null, target)).Should().BeTrue();
 
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "导出模板不得修改当前内存配置（已加载配置不被覆盖）");
@@ -93,25 +233,25 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task ExportTemplateAsync_CreatesMissingDirectory()
+        public async Task ExportConfigAsync_CreatesMissingDirectory()
         {
             var service = new UdsConfigService();
             var target = Path.Combine(_tempDir, "nested", "sub", "template.json");
 
-            var success = await service.ExportTemplateAsync(target);
+            var success = await service.ExportConfigAsync(null, target);
 
             success.Should().BeTrue();
             File.Exists(target).Should().BeTrue();
         }
 
         [Fact]
-        public async Task ExportTemplateAsync_NullOrEmptyPath_ReturnsFalse()
+        public async Task ExportConfigAsync_NullOrEmptyPath_ReturnsFalse()
         {
             var service = new UdsConfigService();
 
-            (await service.ExportTemplateAsync(null!)).Should().BeFalse();
-            (await service.ExportTemplateAsync("")).Should().BeFalse();
-            (await service.ExportTemplateAsync("   ")).Should().BeFalse();
+            (await service.ExportConfigAsync(null, null!)).Should().BeFalse();
+            (await service.ExportConfigAsync(null, "")).Should().BeFalse();
+            (await service.ExportConfigAsync(null, "   ")).Should().BeFalse();
         }
 
         // ═══════════════════════════════════════════════════════════
