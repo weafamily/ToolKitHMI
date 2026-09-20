@@ -39,6 +39,22 @@ namespace Allinone.Tests.Services
             return new UdsProtocolStack(_adapterMock.Object, log);
         }
 
+        /// <summary>
+        /// 带超时的轮询等待：异步时序验证不使用固定 Task.Delay 假设时序（测试规范）。
+        /// 超时后以断言失败暴露，便于定位未满足的条件。
+        /// </summary>
+        private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (sw.Elapsed < timeout)
+            {
+                if (condition()) return;
+                await Task.Delay(20);
+            }
+
+            condition().Should().BeTrue($"等待条件应在 {timeout.TotalMilliseconds}ms 内满足");
+        }
+
         [Fact]
         public async Task Dispose_WhileRequestInFlight_RequestReturnsResult_WithoutObjectDisposedException()
         {
@@ -141,10 +157,10 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task SessionChanged_DelayedPublishIsFlowLocal_PerRequestExactlyOnceInOrder()
+        public async Task SessionChanged_DelayedPublishIsRequestScoped_PerRequestExactlyOnceInOrder()
         {
-            // P1-12 残留窄窗口回归：待发布快照与门内标记同为"执行流局部"——
-            // 每个请求各自发布本流在门内记录的会话变更（不吞并、不重复、不放走），
+            // P1-12 残留窄窗口回归：待发布快照由请求作用域收集器承载（判定与执行流无关）——
+            // 每个请求各自发布自己在门内记录的会话变更（不吞并、不重复、不放走），
             // 且任何流都不会替别的持门请求发布（旧共享快照 + 进程级 dirty 标志的缺陷）
             var stack = CreateStack();
             (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
@@ -162,7 +178,50 @@ namespace Allinone.Tests.Services
             (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Default)).Success.Should().BeTrue();
 
             published.Should().Equal(new SessionType?[] { SessionType.Extended, SessionType.Default },
-                "每个请求只发布自己门内记录的那一次变更（快照取走即清空，不跨流、不重复）");
+                "每个请求只发布自己门内记录的那一次变更（快照取走即清空，不重复、不放走）");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task SessionChanged_RecordedByDerivedFlowInsideGate_IsDelayedNotLost()
+        {
+            // 回归（AsyncLocal 子流继承缺陷）：门内由派生执行流（S3 定时器回调）触发的会话变更
+            // 必须记入"当前在途请求"的作用域并在放门后发布。
+            // 旧实现按执行流局部标记判定"是否门内"：定时器流的标记为空 → 误判"门外"
+            // → 在请求持门期间立即发布（订阅者被持门调用）；若该流继承了已写入的标记，
+            // 则写入派生流自己的槽，而放门后的发布只读请求流的槽 → 事件静默丢失。
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 首次接收返回 0x10 正响应（进入 Extended），其后接收挂起到 _responseGate
+            _adapterMock.SetupSequence(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult(new byte[] { 0x02, 0x50, 0x03 }))
+                .Returns(_responseGate.Task);
+
+            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)).Success.Should().BeTrue();
+
+            // S3 超时压到远小于定时器周期（500ms）：回退将在在途请求期间由定时器线程触发
+            stack.SetS3Timeout(TimeSpan.FromMilliseconds(200));
+
+            var published = new List<SessionType?>();
+            stack.SessionChanged += (_, info) => published.Add(info.CurrentSession);
+
+            // 在途请求：持执行门并阻塞在接收
+            var inFlight = stack.ExecuteRawAsync(new byte[] { 0x22, 0xF1, 0x90 }, 0x22);
+
+            // 等定时器线程完成回退：会话状态已变更（SessionInfo 可观察），但事件必须仍在延迟中
+            await WaitUntilAsync(() => stack.SessionInfo.CurrentSession == SessionType.Default,
+                TimeSpan.FromSeconds(5));
+            published.Should().BeEmpty("门内由派生执行流触发的会话变更不得在持门期间发布");
+
+            // 放行响应：请求退出执行门后才允许发布
+            _responseGate.SetResult(new byte[] { 0x03, 0x62, 0xF1, 0x90 });
+            (await inFlight.WaitAsync(TimeSpan.FromSeconds(5))).Success.Should().BeTrue();
+
+            await WaitUntilAsync(() => published.Count > 0, TimeSpan.FromSeconds(3));
+            published.Should().Equal(new SessionType?[] { SessionType.Default },
+                "派生执行流记录的会话变更必须在放门后发布，不得丢失");
             stack.Dispose();
         }
 

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -86,24 +85,6 @@ namespace Allinone.Tests.Globals
             var gate = new AsyncExecutionGate();
             gate.Dispose();
             gate.Dispose();
-        }
-
-        [Fact]
-        public async Task Acquire_EachHandleHasUniqueToken()
-        {
-            // P0-2 修复：句柄身份 Token 供调用方把"持门状态"绑定到执行流（AsyncLocal），
-            // 每次获取必须唯一，否则请求流之间无法区分
-            using var gate = new AsyncExecutionGate();
-            var tokens = new List<long>();
-
-            for (int i = 0; i < 3; i++)
-            {
-                using var handle = await gate.AcquireAsync();
-                tokens.Add(handle.Token);
-            }
-
-            tokens.Should().OnlyHaveUniqueItems();
-            tokens.Should().OnlyContain(token => token > 0);
         }
 
         [Fact]

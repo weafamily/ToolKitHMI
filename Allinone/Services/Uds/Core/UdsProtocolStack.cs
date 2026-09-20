@@ -65,18 +65,16 @@ namespace Allinone.Services.Uds.Core
         private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
         private UdsConnectionConfig? _connectionConfig;
 
-        // P1-12 ①：会话变更"锁内只记录、锁外发布"——
-        // "门内"判定绑定持门句柄身份（gate.Token）并存于 AsyncLocal：标记随请求的执行流
-        // 传播，每个请求流有独立 ExecutionContext，A 的清空在语言层面不可能影响 B 的请求流
-        // （旧实现用进程级 int 标志：A 放门后清位会把已置位的 B 一起清掉，B 持门时同步发布
-        // SessionChanged → 订阅者重入自死锁/异常污染请求/慢订阅者延长持门）；
-        // 门外的其它执行流（S3 定时器、硬件回调）读到 null → 立即发布，会话回退即时性不变。
-        // 待发布快照与门内标记同为"执行流局部"（AsyncLocal）：记录者与发布者必是同一请求流，
-        // 门外的其它流不可能替它发布（旧实现用共享快照 + 进程级 dirty 标志：A 退出时的 flush
-        // 会把 B 在门内记录的待发布快照发出去 → 订阅者在 B 持门期间被调用）。
-        // 流内独占访问：同一执行流的续体不会并发执行，故无需 Interlocked。
-        private readonly AsyncLocal<long?> _executionGateToken = new();
-        private readonly AsyncLocal<UdsSessionInfo?> _pendingSessionSnapshot = new();
+        // P1-12 ①：会话变更"门内只记录、放门后发布"——
+        // "是否有请求在途"由本字段（当前请求的作用域收集器）判定，与执行流无关：
+        // 执行门内任何执行流（请求流自身、S3 定时器回退、硬件回调）触发的会话变更都记入该收集器，
+        // 请求退出时统一在放门后发布 → SessionChanged 订阅者绝不在持门期间被调用
+        // （防同步重入自死锁 + 异常污染请求结果 + 慢订阅者拉长持门）；无请求在途则立即发布。
+        // 旧实现用 AsyncLocal 执行流局部标记判定：门内派生执行流上的会话变更会写入派生流自己的槽
+        // 而永不发布（事件静默丢失），或继承到已清空的标记而误判"门外"在持门期间立即发布。
+        // 唯一在途性由执行门保证（同一时刻至多一个请求持有 _executionLock）；
+        // 字段读写跨执行流可见，故用 Volatile。
+        private SessionChangeCollector? _activeSessionChangeCollector;
 
         // P1-12 ③ + 0x78 优化：0x78 等待策略（ISO 14229-2 标准语义）——
         // ECU 连发 0x78 每次重启 P2* 窗口继续等待（不重发请求）；
@@ -475,11 +473,14 @@ namespace Allinone.Services.Uds.Core
             long pendingId = 0;
             byte[] requestData = Array.Empty<byte>();
 
+            // P1-12 ①：本次请求的作用域收集器——门内累积会话变更，放门后统一发布
+            var sessionChanges = new SessionChangeCollector(PublishSessionChanged);
+
             try
             {
-                // P1-12 ①：门内标记置于 try 内——与 finally 的清空严格成对，
-                // 任何路径（含异常）都不会把"持门"身份残留在调用方的执行流上
-                _executionGateToken.Value = gate.Token;
+                // P1-12 ①：登记为"在途请求"——此后任何执行流触发的会话变更都记入本收集器；
+                // 与 finally 的摘除严格成对，任何路径（含异常）都不会把"在途"身份残留给后续请求
+                Volatile.Write(ref _activeSessionChangeCollector, sessionChanges);
 
                 // -----------------------------------------------
                 // Phase 0: 构建上下文
@@ -772,13 +773,13 @@ namespace Allinone.Services.Uds.Core
             }
             finally
             {
-                // P1-12 ①：先清空本执行流的门内标记（AsyncLocal，仅本请求流可见，
-                // 不影响其它排队请求流的标记），再释放执行权（幂等），最后发布本流在门内
-                // 累积的会话变更——发布发生在放门之后且只发本流的记录，订阅者不会被锁
-                // 阻塞、也不会在别的请求持门期间替它发事件；订阅者异常由 PublishSessionChanged 隔离。
-                _executionGateToken.Value = null;
+                // P1-12 ①：先摘除在途登记（此后其它执行流触发的会话变更恢复为立即发布，
+                // 不会被记入已发布的收集器而丢失），再释放执行权（幂等；订阅者绝不在持门期间
+                // 被调用），最后发布本请求在门内累积的会话变更。
+                // 订阅者异常由 PublishSessionChanged 隔离，不影响本请求的结果与释放。
+                Volatile.Write(ref _activeSessionChangeCollector, null);
                 gate.Dispose();
-                FlushPendingSessionChanged();
+                sessionChanges.Flush();
             }
         }
 
@@ -834,10 +835,13 @@ namespace Allinone.Services.Uds.Core
             // 两阶段发布关联 ID——提升到 try 之外：catch（超时/异常）补全 Pending 行时引用
             long pendingId = 0;
 
+            // P1-12 ①：本次请求的作用域收集器——门内累积会话变更，放门后统一发布
+            var sessionChanges = new SessionChangeCollector(PublishSessionChanged);
+
             try
             {
-                // P1-12 ①：门内标记置于 try 内——与 finally 的清空严格成对
-                _executionGateToken.Value = gate.Token;
+                // P1-12 ①：登记为"在途请求"——与 finally 的摘除严格成对
+                Volatile.Write(ref _activeSessionChangeCollector, sessionChanges);
 
                 byte[] responseData;
                 // 帧日志单列表累积（与 ExecuteAsync 同构，避免每轮全量复制）
@@ -951,11 +955,12 @@ namespace Allinone.Services.Uds.Core
             }
             finally
             {
-                // P1-12 ①：先清空本执行流的门内标记（AsyncLocal，仅本请求流可见），
-                // 再释放执行权（幂等），最后发布本流在门内累积的会话变更
-                _executionGateToken.Value = null;
+                // P1-12 ①：先摘除在途登记（此后其它执行流触发的会话变更恢复为立即发布），
+                // 再释放执行权（幂等；订阅者绝不在持门期间被调用），
+                // 最后发布本请求在门内累积的会话变更
+                Volatile.Write(ref _activeSessionChangeCollector, null);
                 gate.Dispose();
-                FlushPendingSessionChanged();
+                sessionChanges.Flush();
             }
         }
 
@@ -1068,20 +1073,21 @@ namespace Allinone.Services.Uds.Core
         // ============================================================
 
         /// <summary>
-        /// P1-12 ①：状态机内部事件处理器——锁内只记录、锁外发布。
-        /// 持执行锁时（请求在途）延迟到锁外统一发布，防止订阅者同步重入自死锁、
-        /// 订阅者异常污染请求结果、以及订阅者慢操作拉长持锁时间；
-        /// 锁外（S3 定时器回退等）立即发布，保持会话回退的即时性。
-        /// "是否门内"由当前执行流的 AsyncLocal 标记判定（<see cref="_executionGateToken"/>）：
-        /// 每个请求流各自持标记与待发布快照（<see cref="_pendingSessionSnapshot"/>），互不干扰。
+        /// P1-12 ①：状态机内部事件处理器——门内只记录、放门后发布。
+        /// 有请求在途（执行门内）时记入该请求的作用域收集器，延迟到放门后统一发布，
+        /// 防止订阅者同步重入自死锁、订阅者异常污染请求结果、以及订阅者慢操作拉长持锁时间；
+        /// 无请求在途（S3 定时器回退、连接/断开等）时立即发布，保持会话回退的即时性。
+        /// "是否有请求在途"由 <see cref="_activeSessionChangeCollector"/> 判定，与执行流无关——
+        /// 门内派生执行流（S3 定时器、硬件回调）上的变更同样被延迟，既不丢失也不提前发布。
         /// </summary>
         private void OnSessionStateChanged()
         {
             var snapshot = _sessionState.Snapshot; // 原子快照（状态机内部 lock 保护）
-            if (_executionGateToken.Value.HasValue)
+            var collector = Volatile.Read(ref _activeSessionChangeCollector);
+            if (collector != null)
             {
-                // 请求在途（执行门内）：记入本执行流，延迟到 finally 中锁外发布
-                _pendingSessionSnapshot.Value = snapshot;
+                // 请求在途（执行门内）：记入该请求的作用域，放门后统一发布
+                collector.Record(snapshot);
             }
             else
             {
@@ -1103,22 +1109,6 @@ namespace Allinone.Services.Uds.Core
             {
                 _log?.Error(ex, "[UDS] SessionChanged 订阅者异常（已隔离，不影响协议栈）");
             }
-        }
-
-        /// <summary>
-        /// P1-12 ①：发布<b>本执行流</b>在执行门内累积的延迟会话变更（必须在执行门释放后调用）。
-        /// 只读取本流的待发布快照——其它在途/排队请求流的记录由它们各自退出时发布，
-        /// 因此不会在别的请求持门期间替它发事件；快照被取走后即清空，重复调用不做任何事。
-        /// </summary>
-        private void FlushPendingSessionChanged()
-        {
-            var pending = _pendingSessionSnapshot.Value;
-            if (pending == null)
-                return;
-
-            // 先取走再发布：订阅者同步重入本栈时不会重复触发同一快照
-            _pendingSessionSnapshot.Value = null;
-            PublishSessionChanged(pending);
         }
 
         /// <summary>

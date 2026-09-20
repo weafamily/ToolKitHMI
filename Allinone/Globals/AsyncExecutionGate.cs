@@ -13,9 +13,7 @@ namespace Allinone.Globals
     /// 2. <b>Release 幂等</b>：锁已关闭或重复释放时静默忽略——调用方的 finally/句柄释放永不抛异常，
     ///    根除"Dispose 与在途请求并发时 finally 抛 ObjectDisposedException"缺陷；
     /// 3. <b>Dispose 排空</b>：关闭后先等待在途持有者释放（带超时，尽力而为）再释放底层信号量；幂等；
-    /// 4. <b>关闭后拒绝新请求</b>：AcquireAsync 抛 <see cref="ObjectDisposedException"/>；
-    /// 5. <b>句柄身份</b>：句柄携带唯一 <see cref="GateHandle.Token"/>，调用方可据此把
-    ///    "持门状态"绑定到执行流（如 AsyncLocal），避免进程级共享标志被其它请求流误改。
+    /// 4. <b>关闭后拒绝新请求</b>：AcquireAsync 抛 <see cref="ObjectDisposedException"/>。
     /// </para>
     /// </summary>
     public sealed class AsyncExecutionGate : IDisposable
@@ -25,7 +23,6 @@ namespace Allinone.Globals
 
         private readonly SemaphoreSlim _semaphore = new(1, 1);
         private int _closed; // 0=打开, 1=已关闭（Interlocked 原子）
-        private long _generation; // 执行权获取序号：为每个句柄分配唯一身份 Token（Interlocked 原子）
 
         /// <summary>
         /// 获取执行权。调用方应通过 <c>using var gate = await AcquireAsync(ct)</c> 使用，
@@ -44,7 +41,7 @@ namespace Allinone.Globals
                 try { _semaphore.Release(); } catch { }
                 throw new ObjectDisposedException(nameof(AsyncExecutionGate));
             }
-            return new GateHandle(this, Interlocked.Increment(ref _generation));
+            return new GateHandle(this);
         }
 
         /// <summary>
@@ -90,24 +87,15 @@ namespace Allinone.Globals
 
         /// <summary>
         /// RAII 作用域句柄：持有期间表示占用执行权，Dispose 时释放（可安全重复调用）。
-        /// <see cref="Token"/> 标识本次执行权获取，供调用方把"持门状态"绑定到执行流身份。
         /// </summary>
         public readonly struct GateHandle : IDisposable
         {
             private readonly AsyncExecutionGate? _gate;
 
-            internal GateHandle(AsyncExecutionGate gate, long token)
+            internal GateHandle(AsyncExecutionGate gate)
             {
                 _gate = gate;
-                Token = token;
             }
-
-            /// <summary>
-            /// 本次执行权获取的唯一身份（单调递增）。
-            /// 调用方可在执行流内（如 AsyncLocal）记录本值以标记"当前执行流持有执行权"，
-            /// 避免使用进程级共享标志时被其它请求流的清理动作误改。
-            /// </summary>
-            public long Token { get; }
 
             public void Dispose()
             {

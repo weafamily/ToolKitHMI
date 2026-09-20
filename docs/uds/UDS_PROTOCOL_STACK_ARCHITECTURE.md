@@ -59,6 +59,7 @@ Services/Uds/
 │   ├── UdsSessionStateMachine.cs         ← 会话状态机（状态模式）
 │   ├── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略（不可变配置）
 │   ├── ResponsePendingBudget.cs          ← NRC 0x78 单请求等待预算（次数/总时长双护栏）
+│   ├── SessionChangeCollector.cs         ← 会话变更"门内记录、放门后发布"请求作用域收集器
 │   ├── IsoTpFrame.cs                     ← ISO-TP 帧模型
 │   ├── IsoTpFrameEncoder.cs / IsoTpFrameParser.cs ← 帧编码器 / 帧解析器
 │   ├── IsoTpStateMachine.cs              ← ISO-TP 多帧接收状态机
@@ -315,7 +316,7 @@ public IUdsServiceHandler Create(byte sid)
 定义三种事件类型，协议栈通过 `EventHandler<>` 委托发布（`UdsStackError` 定义于 `Interfaces/IUdsProtocolStack.cs`，`UdsLogEntry`/`UdsSessionInfo` 定义于 `Models/Uds/`），`UdsToolViewModel` 在构造时订阅：
 
 - **`DiagnosticEvent`** (`EventHandler<UdsLogEntry>`): 每次诊断请求完成时触发，覆盖正响应、负响应（NRC）、传输错误、0x78 等待响应
-- **`SessionChanged`** (`EventHandler<UdsSessionInfo>`): 会话状态机变更时触发
+- **`SessionChanged`** (`EventHandler<UdsSessionInfo>`): 会话状态机变更时触发。有请求在途（持执行门）时，变更记入该请求的 `SessionChangeCollector`，延迟到**执行权释放后**发布——保证订阅者绝不在持门期间被调用（防同步重入自死锁、异常污染请求结果、慢订阅者拉长持门）；无请求在途（S3 定时器回退、连接/断开）时立即发布
 - **`StackError`** (`EventHandler<UdsStackError>`): 协议栈错误时触发（超时、CAN 通信错误）
 
 ViewModel 通过 `Dispatcher.Invoke` 在 UI 线程更新 `DiagnosticLog` 和 `SessionInfo`。
