@@ -13,7 +13,7 @@ namespace Allinone.Tests.Services
     /// </summary>
     public class OutputTypeClassifierTests
     {
-        // ──────────── Classify：11 个已知宏 → 对应枚举 ────────────
+        // ──────────── Classify：15 个已知宏 → 对应枚举 ────────────
 
         [Theory]
         [InlineData("TMM8512_OUT", OutputTypeKind.TMM8512_OUT)]
@@ -27,6 +27,10 @@ namespace Allinone.Tests.Services
         [InlineData("L9305_MODE_OUT", OutputTypeKind.L9305_MODE_OUT)]
         [InlineData("SA521xxhhp_PWM_OUT", OutputTypeKind.SA521xxhhp_PWM_OUT)]
         [InlineData("L9305_POINT_OUT", OutputTypeKind.L9305_POINT_OUT)]
+        [InlineData("SA5290x_OUT", OutputTypeKind.SA5290x_OUT)]
+        [InlineData("TMM872x_OUT", OutputTypeKind.TMM872x_OUT)]
+        [InlineData("HSD_OUT", OutputTypeKind.HSD_OUT)]
+        [InlineData("YTM32_PWM_OUT", OutputTypeKind.YTM32_PWM_OUT)]
         public void Classify_KnownMacro_ReturnsExpectedKind(string macro, OutputTypeKind expected)
         {
             OutputTypeClassifier.Classify(macro).Should().Be(expected);
@@ -50,6 +54,7 @@ namespace Allinone.Tests.Services
         [Theory]
         [InlineData(OutputTypeKind.PWM_OUT)]
         [InlineData(OutputTypeKind.SA521xxhhp_PWM_OUT)]
+        [InlineData(OutputTypeKind.YTM32_PWM_OUT)]
         [InlineData(OutputTypeKind.L9305_POINT_OUT)]
         public void UsesNormalizedGetter_NormalizedKind_AlwaysTrue_RegardlessOfPwmFlag(OutputTypeKind kind)
         {
@@ -67,6 +72,9 @@ namespace Allinone.Tests.Services
         [InlineData(OutputTypeKind.SA521xxhhp_OUT)]
         [InlineData(OutputTypeKind.SILM9210x_OUT)]
         [InlineData(OutputTypeKind.L9305_MODE_OUT)]
+        [InlineData(OutputTypeKind.SA5290x_OUT)]
+        [InlineData(OutputTypeKind.TMM872x_OUT)]
+        [InlineData(OutputTypeKind.HSD_OUT)]
         public void UsesNormalizedGetter_OtherKnownKind_WithoutPwmFlag_ReturnsFalse(OutputTypeKind kind)
         {
             OutputTypeClassifier.UsesNormalizedGetter(kind, isPwmLike: false).Should().BeFalse();
@@ -83,6 +91,9 @@ namespace Allinone.Tests.Services
         [InlineData(OutputTypeKind.SA521xxhhp_OUT)]
         [InlineData(OutputTypeKind.SILM9210x_OUT)]
         [InlineData(OutputTypeKind.L9305_MODE_OUT)]
+        [InlineData(OutputTypeKind.SA5290x_OUT)]
+        [InlineData(OutputTypeKind.TMM872x_OUT)]
+        [InlineData(OutputTypeKind.HSD_OUT)]
         public void UsesNormalizedGetter_OtherKnownKind_WithPwmFlag_ReturnsTrue(OutputTypeKind kind)
         {
             OutputTypeClassifier.UsesNormalizedGetter(kind, isPwmLike: true).Should().BeTrue();

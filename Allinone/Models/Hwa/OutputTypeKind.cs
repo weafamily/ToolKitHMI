@@ -6,7 +6,8 @@ namespace Allinone.Models.Hwa
     /// （来源：.c 的 c_s_DOUT_CONFIG / .h 的 OUTPUTS_DEFINE(...) 第 2 个参数），
     /// 便于宏与枚举逐一对照。
     /// 用途：决定 OutputMonitor 中该成员的 getter 形态——PWM 类（<see cref="PWM_OUT"/>、
-    /// <see cref="SA521xxhhp_PWM_OUT"/>）与 <see cref="L9305_POINT_OUT"/> 归一化为三元
+    /// <see cref="SA521xxhhp_PWM_OUT"/>、<see cref="YTM32_PWM_OUT"/>）与
+    /// <see cref="L9305_POINT_OUT"/> 归一化为三元
     /// <c>((HWA_GetOutputStatus(M)&gt;0)?1:0)</c>，其余已知类型（数字/驱动开关量）与
     /// <see cref="Unknown"/> 回落裸调用 <c>HWA_GetOutputStatus(M)</c>
     /// （分派见 OutputTypeClassifier）。
@@ -49,5 +50,17 @@ namespace Allinone.Models.Hwa
 
         /// <summary>L9305 点输出</summary>
         L9305_POINT_OUT,
+
+        /// <summary>SA5290x 驱动输出</summary>
+        SA5290x_OUT,
+
+        /// <summary>TMM872x 驱动输出</summary>
+        TMM872x_OUT,
+
+        /// <summary>HSD 高边驱动输出</summary>
+        HSD_OUT,
+
+        /// <summary>YTM32 PWM 输出</summary>
+        YTM32_PWM_OUT,
     }
 }

@@ -42,9 +42,10 @@ namespace Allinone.Services.HwaIoGen
         /// <returns>true = 生成三元归一化 getter；false = 生成裸调用 getter</returns>
         public static bool UsesNormalizedGetter(OutputTypeKind kind, bool isPwmLike) => kind switch
         {
-            // PWM 类通道：两个 PWM 宏恒为归一化
+            // PWM 类通道：三个 PWM 宏恒为归一化
             OutputTypeKind.PWM_OUT => true,
             OutputTypeKind.SA521xxhhp_PWM_OUT => true,
+            OutputTypeKind.YTM32_PWM_OUT => true,
             // 非 PWM 但按要求归一化：L9305 点输出的状态同样以三元形态读取
             OutputTypeKind.L9305_POINT_OUT => true,
 
@@ -60,6 +61,9 @@ namespace Allinone.Services.HwaIoGen
             OutputTypeKind.SA521xxhhp_OUT => isPwmLike,
             OutputTypeKind.SILM9210x_OUT => isPwmLike,
             OutputTypeKind.L9305_MODE_OUT => isPwmLike,
+            OutputTypeKind.SA5290x_OUT => isPwmLike,
+            OutputTypeKind.TMM872x_OUT => isPwmLike,
+            OutputTypeKind.HSD_OUT => isPwmLike,
 
             // 未识别类型：同上按 PWM 启发式兜底
             OutputTypeKind.Unknown => isPwmLike,
