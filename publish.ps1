@@ -7,7 +7,9 @@
     (TOSUN/Kvaser) are compiled as embedded resources, no external files needed - truly standalone single EXE.
     Note: App.config was removed (its custom sections migrated to embedded JSON); no *.dll.config is emitted.
 .PARAMETER Version
-    Version number (default 1.0.0), injected into csproj Version/FileVersion/AssemblyVersion
+    Version number, injected into csproj Version/FileVersion/AssemblyVersion.
+    If omitted, the minor part of the current csproj version is incremented and the patch part is reset to 0
+    (e.g. 1.3.2 -> 1.4.0). Pass it explicitly to publish a specific version without auto-increment.
 .PARAMETER Configuration
     Build configuration (default Release)
 .PARAMETER RuntimeIdentifier
@@ -18,11 +20,15 @@
     Package as ZIP file (default true)
 .EXAMPLE
     .\publish.ps1
-    .\publish.ps1 -Version "1.0.1"
-    .\publish.ps1 -Version "1.0.1" -Zip $false
+    # auto-increment minor from csproj: 1.3.2 -> 1.4.0
+.EXAMPLE
+    .\publish.ps1 -Version "1.4.2"
+    # publish the given version as-is
+.EXAMPLE
+    .\publish.ps1 -Version "1.4.2" -Zip $false
 #>
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "",
     [string]$Configuration = "Release",
     [string]$RuntimeIdentifier = "win-x64",
     [string]$OutputDir = "",
@@ -37,18 +43,33 @@ $repoRoot = $PSScriptRoot
 $projectPath = Join-Path $repoRoot "Allinone\Allinone.csproj"
 $csprojPath = $projectPath
 
-if ([string]::IsNullOrEmpty($OutputDir)) {
-    $OutputDir = Join-Path $repoRoot "publish\v$Version"
-}
-
 if (-not (Test-Path $projectPath)) {
     Write-Host "Error: Project file not found - $projectPath" -ForegroundColor Red
     exit 1
 }
 
-Write-Host "Injecting version $Version into csproj..." -ForegroundColor Cyan
 [xml]$csprojXml = Get-Content $csprojPath -Raw -Encoding UTF8
 $pg = $csprojXml.SelectSingleNode("//PropertyGroup[1]")
+
+# No -Version given: derive it from the current csproj <Version> by incrementing the minor part
+# and resetting the patch part (AGENTS.md 17.1: minor = new features).
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [string]$currentVersion = if ($null -ne $pg.Version) { $pg.Version } else { "" }
+    if ($currentVersion -match '^(\d+)\.(\d+)\.(\d+)') {
+        $Version = "$([int]$Matches[1]).$([int]$Matches[2] + 1).0"
+        Write-Host "  Auto-incremented version (minor): $currentVersion -> $Version" -ForegroundColor Cyan
+    } else {
+        Write-Host "Error: cannot auto-increment version '$currentVersion' (expected Major.Minor.Patch)" -ForegroundColor Red
+        Write-Host "       Pass -Version explicitly, e.g. .\publish.ps1 -Version '1.4.0'" -ForegroundColor Red
+        exit 1
+    }
+}
+
+if ([string]::IsNullOrEmpty($OutputDir)) {
+    $OutputDir = Join-Path $repoRoot "publish\v$Version"
+}
+
+Write-Host "Injecting version $Version into csproj..." -ForegroundColor Cyan
 $pg.Version = $Version
 $pg.FileVersion = $Version
 $pg.AssemblyVersion = $Version
