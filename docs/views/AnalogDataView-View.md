@@ -34,12 +34,12 @@
 | F-02 | 建立 CanId→信号映射表 | `OnNavigatedTo` 时异步加载中 | `AnalogDataViewModel.cs:144-175` | `Dictionary<uint, List<AnalogParseInfo>>` |
 | F-03 | 生成表格行（卡片） | `OnNavigatedTo` 时异步加载中 | `AnalogDataViewModel.cs:177-186` | 加载前先 `Cards.Clear()` 重置（:113），再按 `FrameIndex`→`ByteIdx` 排序追加 |
 | F-04 | 注册 CAN 报文观察者 | 配置加载完成且会话有效 | `AnalogDataViewModel.cs:266-271` | `ObserverExtensions.CreateMessageObserver` + `AttachObserver` |
-| F-05 | 解析 Rx 报文为 AD 值 | 收到报文 | `AnalogDataViewModel.cs:330-373` | `AdValue = message.Data[ByteIdx]` |
+| F-05 | 解析 Rx 报文为 AD 值 | 收到报文 | `AnalogDataViewModel.cs:330-374` | `AdValue = message.Data[ByteIdx]` |
 | F-06 | 活跃指示（绿点/灰点） | 收到报文 / 离开 / 断开 | `AnalogDataCardModel.cs:89-91` | `IsRunning` → `StatusDotBrush` |
-| F-07 | 位变化圆环动画 | AD 值百/十/个位变化 | `AnalogDataViewModel.cs:434-508` | 30 帧 / 600 ms，颜色按变化位 |
-| F-08 | EnumId 模糊搜索 | 搜索框输入 | `AnalogDataViewModel.cs:79-90, 516-522` | `ICollectionView.Filter`，忽略大小写；水印「输入 EnumId 关键字…」固定右端显示（`AnalogDataView.xaml:51-59`，与 HwaCodeGenerationView 搜索框一致） |
+| F-07 | 位变化圆环动画 | AD 值百/十/个位变化 | `AnalogDataViewModel.cs:435-461, 470-515` | 30 帧 / 600 ms，颜色按变化位 |
+| F-08 | EnumId 模糊搜索 | 搜索框输入 | `AnalogDataViewModel.cs:79-90, 523-529` | `ICollectionView.Filter`，忽略大小写；水印「输入 EnumId 关键字…」固定右端显示（`AnalogDataView.xaml:51-59`，与 HwaCodeGenerationView 搜索框一致） |
 | F-09 | 记录总数显示 | 配置加载后 | `AnalogDataView.xaml:84-87` | 绑定 `Cards.Count`（**总数，非过滤后条数**） |
-| F-10 | 通道状态响应 | 通道连接/断开 | `AnalogDataViewModel.cs:376-398` | 断开时整表复位 |
+| F-10 | 通道状态响应 | 通道连接/断开 | `AnalogDataViewModel.cs:377-399` | 断开时整表复位 |
 | F-11 | 离开/销毁清理 | `OnNavigatedFrom` / `Destroy` | `AnalogDataViewModel.cs:291-319` | 双重清理（AGENTS 4.2） |
 
 ### 1.4 非功能需求
@@ -48,10 +48,10 @@
 |---|---|---|
 | 性能 | 表格开启行/列虚拟化 + Recycling，支撑百级至万级行 | `Styles/DataGridStyles.xaml:199-205` |
 | 性能 | 配置读文件不得阻塞 UI 线程 | 经 `IJsonConfigLoader` 统一加载（`await` 异步，外部优先 → 内嵌兜底）：`AnalogDataViewModel.cs:117` |
-| 并发 | 报文回调在派发线程解析、UI 更新经 Dispatcher 封送 | `AnalogDataViewModel.cs:338-355` |
+| 并发 | 报文回调在派发线程解析、UI 更新经 Dispatcher 封送 | `AnalogDataViewModel.cs:338-356` |
 | 并发 | 异步初始化期间导航离开不得注册观察者 | `ActivationScope` + `AnalogDataViewModel.cs:240, 246` |
 | 异常 | 配置读取/反序列化异常降级为空配置 + 分级日志，不抛出 | 经 `IJsonConfigLoader` 统一加载（外部优先 → 内嵌兜底）：`AnalogDataViewModel.cs:117`（调用）、`:210-229`（`LogConfigLoadResult` 分级记录：回退 Warn / 双源失败 Error） |
-| 异常 | 动画任务异常必须自吞，避免 `UnobservedTaskException` | `AnalogDataViewModel.cs:501-507` |
+| 异常 | 动画任务异常自行分级（致命异常上抛、其余记 Debug），避免 `UnobservedTaskException` | `AnalogDataViewModel.cs:503-514` |
 | 资源 | 观察者注册必须有对应注销（离开 + 销毁 + `App.OnExit`） | `AnalogDataViewModel.cs:297, 313`；`App.xaml.cs:104-139` |
 | 生命周期 | 非持久化页：离开即从 Region 移除 | `AnalogDataViewModel.cs:288` `KeepAlive => false` |
 | 日志 | Debug/Info/Warn 受 `ENABLE_LOG_ANALOGDATA` 条件编译控制；Error 始终输出 | `AnalogDataViewModel.cs:55-62`；`Allinone.csproj:8` |
@@ -129,11 +129,11 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 
 1. **ActivationScope（代际句柄状态机）**：`Enter()` 返回不可变句柄并自增代际，`Leave()` 再自增使所有在途句柄失效，`IsCurrent` 是唯一校验点（`Globals/ActivationScope.cs:26-58`）。解决"await 期间导航离开 → 观察者注册到已销毁 VM 且永不注销"的泄漏（回归测试 `Allinone.Tests/ViewModels/DataPageActivationTests.cs:168-193`）。
 2. **匿名观察者工厂**：`ObserverExtensions.CreateMessageObserver(id, onMessage, onStatus)` 用私有 `AnonymousObserver` 封装两个委托（`Observer/ObserverExtensions.cs:15-45`），ViewModel 无需为一次订阅定义类型；`id` 用 `$"AnalogDataViewModel_{Guid.NewGuid():N}"`（:267）保证唯一，避免 `CanMessageSubject` 按 `ObserverId` 覆盖注册（`CanMessageSubject.cs:90`）。
-3. **信号解析元信息值类型**：私有 `struct AnalogParseInfo { CardIndex, ByteIdx }`（:525-529）——热路径按索引直取，避免高频回调中构造对象（AGENTS 9.1）。
+3. **信号解析元信息值类型**：私有 `struct AnalogParseInfo { CardIndex, ByteIdx }`（:532-536）——热路径按索引直取，避免高频回调中构造对象（AGENTS 9.1）。
 4. **索引对齐的独立计数器**：`cardIndex` 与循环变量 `i` 分离（:153、:186），跳过 `FrameIndex` 未匹配的信号后仍保证 `映射表.CardIndex ≡ Cards 下标`。
 5. **动画状态下沉到行模型**：`RingColor/RingOpacity/RingDashOffset` 由行模型暴露，XAML 用 `StrokeDashArray="62.83 62.83"` + `StrokeDashOffset` 绑定实现"从空到满"绘制（`AnalogDataView.xaml:160-171`），周长常量与模型一致（`AnalogDataCardModel.cs:21-24`），避免在 `ItemTemplate` 中写 Storyboard 或复杂转换器（AGENTS 9.3）。
 6. **属性设值带 epsilon 去抖**：`RingOpacity` 阈值 0.001、`RingDashOffset` 阈值 0.01（`AnalogDataCardModel.cs:108, 122`），30 帧动画下减少无效 `PropertyChanged`。
-7. **视图过滤而非重建集合**：搜索用 `ICollectionView.Filter`（:195、:516-522），不重建 `ObservableCollection`，保留行对象与其动画状态。
+7. **视图过滤而非重建集合**：搜索用 `ICollectionView.Filter`（:195、:523-529），不重建 `ObservableCollection`，保留行对象与其动画状态。
 8. **配置加载抽象为可注入加载器**：三个数据页共用的 `IJsonConfigLoader`（`Globals/IJsonConfigLoader.cs:17-38`）统一"外部覆盖文件 → 内嵌资源"优先级、反序列化与编码告警，返回值 `ConfigLoadResult<T>` 携带全部诊断信息且自身不写日志（AGENTS 10.5 依赖注入优于内部获取）；VM 仅构造注入（`AnalogDataViewModel.cs:42, 92, 97`）并在 `LogConfigLoadResult`（:210-229）分级转记。测试可注入替身（`JsonConfigLoader(Func<string,string?> embeddedResourceReader, string baseDirectory)`，`Globals/JsonConfigLoader.cs:51`）替换配置来源，**无需依赖文件系统**。加载器捕获异常时按 `FatalExceptionClassifier.IsFatal` 分级，致命异常重新抛出，`OperationCanceledException` 原样传播（`JsonConfigLoader.cs:91-99`）。
 9. **加载前重置状态**：`LoadConfigurationAsync` 首部 `Cards.Clear()` + `_frameConfig = null` + `_signalMap = null`（:111-115）——因 `IsNavigationTarget` 恒真，同一实例可被重复导航复用，按追加语义写入会导致卡片翻倍且 `CardIndex` 与 `Cards` 下标错位。
 
@@ -178,23 +178,23 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 2. 本地快照 `var map = _signalMap`（:334）避免加载与回调交错的读撕裂；null 返回。
 3. `map.TryGetValue(message.Id, ...)` 未命中返回（:336）——**匹配裸 CAN ID，不含 FD 标志位**。
 4. 在派发线程构造定长数组 `(cardIndex, rawValue, adValue)[signals.Count]`（:339）：`DataLength > ByteIdx` → `raw = Data[ByteIdx]`；否则 `(-1, "--")`（:343-351）。
-5. `Application.Current?.Dispatcher.BeginInvoke(...)`（:355）在 UI 线程：`idx < Cards.Count` 守卫（:359）→ 写 `AdValue`、`IsRunning=true`（:362-363）→ `rawVal >= 0` 时 `TriggerRingAnimationIfNeeded`（:366-369）。
+5. `UiDispatcher.TryBeginInvoke(...)`（:356，优先级 `DispatcherPriority.Normal`）在 UI 线程：`idx < Cards.Count` 守卫（:360）→ 写 `AdValue`、`IsRunning=true`（:363-364）→ `rawVal >= 0` 时 `TriggerRingAnimationIfNeeded`（:367-370）。
 
-**C. `TriggerRingAnimationIfNeeded(card, newAdValue)`（:434-460）**
+**C. `TriggerRingAnimationIfNeeded(card, newAdValue)`（:435-461）**
 
-`IsRingAnimating` → 跳过（:436）；读 `PreviousAdValue` 后立即写入新值（:438-439）；`old < 0`（首帧）→ 不动画（:442）；相等 → 返回（:445）；拆分百/十/个位（:448-449）；优先级 百(红 #E53935) > 十(橙 #FB8C00) > 个(绿 #43A047)（:423-428, :452-454）；设 `RingColor` 后 fire-and-forget `AnimateRingAsync`（:458-459）。
+`IsRingAnimating` → 跳过（:437）；读 `PreviousAdValue` 后立即写入新值（:439-440）；`old < 0`（首帧）→ 不动画（:443）；相等 → 返回（:446）；拆分百/十/个位（:449-450）；优先级 百(红 #E53935) > 十(橙 #FB8C00) > 个(绿 #43A047)（:423-428, :453-455）；设 `RingColor` 后 fire-and-forget `AnimateRingAsync`（:459-460）。
 
-**D. `AnimateRingAsync(card)`（:468-508）**
+**D. `AnimateRingAsync(card)`（:470-515）**
 
-`IsRingAnimating=true` → `RingOpacity=1.0`、`RingDashOffset=周长`（空环）→ 30 步、每步 20 ms（600/30）：`RingDashOffset = 周长 × (1-progress)`，`progress > 0.5` 后 `RingOpacity = 1-(progress-0.5)×2` 线性淡出 → 结束 `RingOpacity=0`、`IsRingAnimating=false`；`catch OperationCanceledException / ObjectDisposedException / Exception` 全部静默，`finally` 再次复位 `IsRingAnimating`（:501-507）。因该方法由 UI 线程的 Dispatcher 回调启动，`await Task.Delay` 续体回到 UI 线程，属性变更满足 AGENTS 3.3。
+`IsRingAnimating=true` → `RingOpacity=1.0`、`RingDashOffset=周长`（空环）→ 30 步、每步 20 ms（600/30）：`RingDashOffset = 周长 × (1-progress)`，`progress > 0.5` 后 `RingOpacity = 1-(progress-0.5)×2` 线性淡出 → 结束 `RingOpacity=0`、`IsRingAnimating=false`（:474-501）；`catch OperationCanceledException / ObjectDisposedException` 容忍静默，`catch (Exception ex)` 经 `FatalExceptionClassifier.IsFatal` 分级（致命上抛）后记 Debug（:503-509），`finally` 复位 `IsRingAnimating`（:510-514，字段置位不抛异常故不再包 try-catch）。因该方法由 UI 线程的 Dispatcher 回调启动，`await Task.Delay` 续体回到 UI 线程，属性变更满足 AGENTS 3.3。
 
-**E. `HandleChannelStatusChanged(sender, status)`（:376-398）**
+**E. `HandleChannelStatusChanged(sender, status)`（:377-399）**
 
-`IsConnected == false` → Warn + Dispatcher 内整表复位（`AdValue="--"`、`IsRunning=false`、`PreviousAdValue=-1`、`RingOpacity=0`，:381-390，其中 `PreviousAdValue=-1` 确保重连后首帧不误触发动画）；已连接 → 查询 `GetConnectedChannel()` 记 Info（:394-396）。
+`IsConnected == false` → Warn + Dispatcher 内整表复位（`AdValue="--"`、`IsRunning=false`、`PreviousAdValue=-1`、`RingOpacity=0`，:382-391，其中 `PreviousAdValue=-1` 确保重连后首帧不误触发动画）；已连接 → 查询 `GetConnectedChannel()` 记 Info（:395-397）。
 
-**F. `DetachObserver()`（:402-415）**：`_canObserver == null` 返回（幂等）；`DetachObserver` + 置 null + Info；异常 → Error 日志不外抛。
+**F. `DetachObserver()`（:403-416）**：`_canObserver == null` 返回（幂等）；`DetachObserver` + 置 null + Info；异常 → Error 日志不外抛。
 
-**G. `FilterBySearchText(item)`（:516-522）**：`SearchText` 空/空白 → 全部通过；非 `AnalogDataCardModel` → false；`Title.Contains(SearchText, OrdinalIgnoreCase)`。
+**G. `FilterBySearchText(item)`（:523-529）**：`SearchText` 空/空白 → 全部通过；非 `AnalogDataCardModel` → false；`Title.Contains(SearchText, OrdinalIgnoreCase)`。
 
 ### 3.3 模块依赖图
 
@@ -222,8 +222,8 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | `IJsonConfigLoader.LoadAsync`（内部 `File.ReadAllTextAsync`） | IO 完成线程；续体回 UI（捕获 `DispatcherSynchronizationContext`） | `AnalogDataViewModel.cs:117`；`JsonConfigLoader.cs:74` |
 | JSON 反序列化 + `Cards.Clear/Add` | UI 线程（await 续体） | `AnalogDataViewModel.cs:122-202` |
 | `HandleMessageReceived` 前段 | `CanMessageSubject` 单消费者派发线程 | `CanMessageSubject.cs:150-179` |
-| 行属性写入 | UI 线程（`Dispatcher.BeginInvoke`） | :355 |
-| 圆环动画 30 帧 | UI 线程（`Task.Delay` 续体） | :483-495 |
+| 行属性写入 | UI 线程（`UiDispatcher.TryBeginInvoke`） | :356 |
+| 圆环动画 30 帧 | UI 线程（`Task.Delay` 续体） | :484-496 |
 | `OnNavigatedFrom` / `Destroy` | UI 线程 | Prism / `App.OnExit` |
 
 **无锁设计**：ViewModel 不使用任何锁；跨线程共享只有 `_signalMap`（加载后只读 + 本地快照读取）与行模型属性（写仅在 UI 线程）。背压由 `CanMessageSubject` 有界队列（4096，满则丢新帧 + Warn）承担（`CanMessageSubject.cs:60-64, 140-143`）。
@@ -253,8 +253,8 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 |---|---|---|---|
 | `ICanServiceManager.IsAvailable` | :252 | 注册前 | false → Warn + 不注册 |
 | `ICanServiceManager.AttachObserver` | :271 | 会话有效且映射非空 | 异常 → Error + `_canObserver=null` |
-| `ICanServiceManager.DetachObserver` | :407 | 离开 / 销毁 | 异常 → Error（不外抛） |
-| `ICanServiceManager.GetConnectedChannel` | :394 | 通道连接事件 | 仅日志 |
+| `ICanServiceManager.DetachObserver` | :408 | 离开 / 销毁 | 异常 → Error（不外抛） |
+| `ICanServiceManager.GetConnectedChannel` | :395 | 通道连接事件 | 仅日志 |
 | `IJsonConfigLoader.LoadAsync<T>` | :117 | `OnNavigatedTo` 异步加载 | 双源不可用 → `Success=false` + Error（不抛出）；外部被拒 → 回退内嵌 + Warn |
 | `ILogService.Debug/Info/Warn` | :55-60 | 全流程 | 受 `ENABLE_LOG_ANALOGDATA` 控制 |
 | `ILogService.Error(...)` | :61-62 | 异常路径 | 始终输出 |
@@ -387,15 +387,15 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | AC-AN-08 | 首帧已收（`AdValue="10"`） | 再注入同一行 `Data[i]=20`（十位变化） | 触发动画：`RingColor` 为橙 #FB8C00；`RingOpacity` 由 1 渐降；≤1 s 后 `RingOpacity==0` |
 | AC-AN-09 | 首帧已收（`AdValue="10"`） | 注入 `Data[i]=110`（百位变化） | `RingColor` 为红 #E53935 |
 | AC-AN-10 | 首帧已收（`AdValue="10"`） | 注入 `Data[i]=11`（个位变化） | `RingColor` 为绿 #43A047 |
-| AC-AN-11 | 尚未收到任何报文（`PreviousAdValue==-1`） | 注入第一帧 | 仅刷新 `AdValue`，**不触发动画**（`RingOpacity` 保持 0，:442） |
-| AC-AN-12 | 已收 `AdValue="55"` | 注入相同值 55 | 不触发动画（:445） |
-| AC-AN-13 | 某行动画进行中（`IsRingAnimating==true`） | 连续注入多次变化 | 不叠加新动画；`PreviousAdValue` 不被中途更新（:436） |
+| AC-AN-11 | 尚未收到任何报文（`PreviousAdValue==-1`） | 注入第一帧 | 仅刷新 `AdValue`，**不触发动画**（`RingOpacity` 保持 0，:443） |
+| AC-AN-12 | 已收 `AdValue="55"` | 注入相同值 55 | 不触发动画（:446） |
+| AC-AN-13 | 某行动画进行中（`IsRingAnimating==true`） | 连续注入多次变化 | 不叠加新动画；`PreviousAdValue` 不被中途更新（:437） |
 | AC-AN-14 | 正在监控，多行为绿 | 注入 `ChannelStatusInfo(ch, Disconnected)` 并泵 Dispatcher | 全部行 `AdValue=="--"`、`IsRunning==false`、`RingOpacity==0`；Warn 日志 |
 | AC-AN-15 | 断开后重连 | 注入 `Connected` 状态，再注入报文 | `GetConnectedChannel()` 被调用；重连首帧不触发动画（`PreviousAdValue` 已复位为 -1） |
 | AC-AN-16 | 已注册观察者 | 调用 `OnNavigatedFrom` | `DetachObserver` 调用 1 次；全部行 `IsRunning==false` |
-| AC-AN-17 | 已 `OnNavigatedFrom` | 再调用 `Destroy` | 不重复 `DetachObserver`（`_canObserver` 已置 null，:404）；无异常 |
+| AC-AN-17 | 已 `OnNavigatedFrom` | 再调用 `Destroy` | 不重复 `DetachObserver`（`_canObserver` 已置 null，:405）；无异常 |
 | AC-AN-18 | 加载完成 3 行（Title 含 `AN_MUX_1,MUX_CH0` 等） | 设置 `SearchText="mux_1"` | `CardsView` 过滤后仅含匹配行；`Cards.Count` 不变（记录数显示为总数） |
-| AC-AN-19 | 已过滤 | 设置 `SearchText=""` / 空白串 | 全部行恢复可见（:518） |
+| AC-AN-19 | 已过滤 | 设置 `SearchText=""` / 空白串 | 全部行恢复可见（:524） |
 | AC-AN-20 | `IsAvailable=false` | `OnNavigatedTo` 并等待加载完成 | `Cards` 正常生成；`AttachObserver` 调用 0 次；Warn 日志 |
 | AC-AN-21 | 外部配置缺失且内嵌资源可用 | `OnNavigatedTo` | 使用内嵌资源加载出 117 行（真实 analog.json 基线），Info 含「使用配置文件: 内嵌资源 Files.analog.json」 |
 | AC-AN-22 | 观察者已注册 | 检查 `observer.ObserverId` | 以 `AnalogDataViewModel_` 前缀 + 32 位十六进制 Guid；两个实例互不相同（:267） |
@@ -415,8 +415,8 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | EX-06 | 报文长度不足 | `Id=0x7FF`，`Data` 仅 3 字节 | `ByteIdx>=3` 的行显示 `--`（`rawValue=-1`，不触发动画）；`IsRunning` 仍置 true |
 | EX-07 | AD 值边界 | 注入 0 与 255 | `AdValue=="0"` / `"255"`；0→255 判定为百位变化（红环） |
 | EX-08 | 高频报文压力 | 以 1 kHz 注入 0x7FF | UI 不冻结；无异常；队列过载时 `CanMessageSubject` 输出"派发队列已满"Warn（`CanMessageSubject.cs:142`） |
-| EX-09 | 动画期间销毁 | 动画进行中调用 `Destroy` | 无 `UnobservedTaskException`；`IsRingAnimating` 最终为 false（:504-507） |
-| EX-10 | `Application.Current` 为 null | 无 WPF 应用上下文注入报文 | `?.` 短路，不抛 `NullReferenceException`（:355, :381） |
+| EX-09 | 动画期间销毁 | 动画进行中调用 `Destroy` | 无 `UnobservedTaskException`；`IsRingAnimating` 最终为 false（`finally` 复位，:510-514） |
+| EX-10 | 无 WPF 应用上下文 | Dispatcher 不可用（`Application.Current` 为 null / 已关闭）时注入报文 | `UiDispatcher.TryBeginInvoke` 返回 false 并静默丢弃，不抛 `NullReferenceException`（:356, :382） |
 | EX-11 | 构造参数为 null | `new AnalogDataViewModel(null, canMgr, loader)` / `(log, null, loader)` / `(log, canMgr, null)` | 抛 `ArgumentNullException`（:95-97） |
 | EX-12 | `AttachObserver` 抛异常 | Mock 设置抛出 | Error 日志；`_canObserver` 置 null；后续 `Destroy` 不再 `DetachObserver`（:278-281） |
 | EX-13 | 搜索非常规字符 | `SearchText=","`（MUX 名含逗号） | 匹配所有 `AN_MUX_*` 行，不抛异常 |

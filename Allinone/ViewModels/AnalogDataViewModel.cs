@@ -5,9 +5,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
 using Allinone.Globals;
@@ -352,7 +352,8 @@ namespace Allinone.ViewModels
             }
 
             // 切回 UI 线程更新卡片 + 检测位变化触发圆环动画
-            Application.Current?.Dispatcher.BeginInvoke(() =>
+            // 经 UiDispatcher 统一封送（AGENTS 3.3），优先级与原 Dispatcher.BeginInvoke 默认值一致（Normal）
+            UiDispatcher.TryBeginInvoke(() =>
             {
                 foreach (var (idx, rawVal, adVal) in adUpdates)
                 {
@@ -369,7 +370,7 @@ namespace Allinone.ViewModels
                         }
                     }
                 }
-            });
+            }, DispatcherPriority.Normal);
         }
 
         /// <summary>通道连接状态变化回调</summary>
@@ -378,7 +379,7 @@ namespace Allinone.ViewModels
             if (!status.IsConnected)
             {
                 LogWarn($"[{nameof(AnalogDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
-                Application.Current?.Dispatcher.BeginInvoke(() =>
+                UiDispatcher.TryBeginInvoke(() =>
                 {
                     foreach (var card in Cards)
                     {
@@ -387,7 +388,7 @@ namespace Allinone.ViewModels
                         card.PreviousAdValue = -1; // 重置，下次收到报文时不触发动画
                         card.RingOpacity = 0;
                     }
-                });
+                }, DispatcherPriority.Normal);
             }
             else
             {
@@ -462,10 +463,11 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 圆环动画：从空到满绘制一圈，同时淡出消失。
         /// 动画总时长 600ms，分 30 帧逐帧更新。
-        /// M-3 修复：添加 try-catch 防护，避免应用退出/页面失活时 Task.Delay 抛出
-        /// ObjectDisposedException 成为 UnobservedTaskException。
+        /// 调用方为 fire-and-forget（<c>_ = AnimateRingAsync(card)</c>），
+        /// 故方法内异常必须自行分级：致命异常向上抛出，其余记录 Debug 后自吞，
+        /// 避免应用退出/页面失活时成为 UnobservedTaskException。
         /// </summary>
-        private static async Task AnimateRingAsync(AnalogDataCardModel card)
+        private async Task AnimateRingAsync(AnalogDataCardModel card)
         {
             try
             {
@@ -500,10 +502,15 @@ namespace Allinone.ViewModels
             }
             catch (OperationCanceledException) { /* 应用退出或页面失活，正常退出 */ }
             catch (ObjectDisposedException) { /* card 已被清理，正常退出 */ }
-            catch (Exception) { /* 其他异常静默，避免 UnobservedTaskException */ }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞（AGENTS 5.2）
+                LogDebug($"[{nameof(AnalogDataViewModel)}] 圆环动画异常中断: {ex.Message}");
+            }
             finally
             {
-                try { card.IsRingAnimating = false; } catch { }
+                // 复位动画标志：IsRingAnimating 为字段，置位不会抛异常，无需再包 try-catch（AGENTS 5.2 禁止裸 catch）
+                card.IsRingAnimating = false;
             }
         }
 
