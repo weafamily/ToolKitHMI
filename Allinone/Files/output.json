@@ -1,5 +1,5 @@
 {
-  "GeneratedAt": "2026-08-02 15:44:53",
+  "GeneratedAt": "2026-09-21 14:05:58",
   "SourceFiles": [
     "Hwa_Io_Gen.c"
   ],
@@ -23,7 +23,7 @@
       "ArrayName": "s_au8_outputData0"
     }
   ],
-  "SignalCount": 151,
+  "SignalCount": 154,
   "Signals": [
     {
       "EnumId": "SO_HALL_PWR_OUT",
@@ -37,7 +37,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_L_Smart_Driving_Little_Blue_LIGHT_OUT",
+      "EnumId": "SO_HB_RES_1_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 3,
@@ -48,7 +48,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_R_Smart_Driving_Little_Blue_LIGHT_OUT",
+      "EnumId": "SO_HB_RES_2_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 3,
@@ -70,7 +70,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_HB_RES_6_OUT",
+      "EnumId": "SO_HB_RES_4_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 3,
@@ -81,7 +81,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_HB_RES_8_OUT",
+      "EnumId": "SO_HB_RES_5_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 3,
@@ -92,7 +92,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_HB_RES_4_OUT",
+      "EnumId": "SO_HB_RES_6_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 3,
@@ -103,7 +103,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_HB_RES_5_OUT",
+      "EnumId": "SO_L_Smart_Driving_Little_Blue_LIGHT_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 3,
@@ -114,7 +114,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_HB_RES_7_OUT",
+      "EnumId": "SO_R_Smart_Driving_Little_Blue_LIGHT_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 4,
@@ -1137,6 +1137,17 @@
       "Description": ""
     },
     {
+      "EnumId": "SO_RST_HSD_1_OUT",
+      "IsPwm": false,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 49,
+      "TestBitOffset": 1,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 17,
+      "MonitorBitOffset": 1,
+      "Description": ""
+    },
+    {
       "EnumId": "SO_U2A_RST_YUNTU_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
@@ -1192,7 +1203,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_LSD_RES1_OUT",
+      "EnumId": "SO_RL_SEAT_CUSHION_HEAT_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 49,
@@ -1203,7 +1214,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_LSD_RES3_OUT",
+      "EnumId": "SO_RM_SEAT_CUSHION_HEAT_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 50,
@@ -1214,7 +1225,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_LSD_RES2_OUT",
+      "EnumId": "SO_RR_SEAT_BACKREST_HEAT_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 50,
@@ -1225,7 +1236,18 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_H_B_RES2_OUT",
+      "EnumId": "SO_RR_SEAT_CUSHION_HEAT_OUT",
+      "IsPwm": false,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 50,
+      "TestBitOffset": 2,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 18,
+      "MonitorBitOffset": 2,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_LSD_RES1_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 50,
@@ -1236,7 +1258,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_H_B_RES1_OUT",
+      "EnumId": "SO_LSD_RES3_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 50,
@@ -1247,7 +1269,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_RL_SEAT_CUSHION_HEAT_OUT",
+      "EnumId": "SO_LSD_RES2_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 50,
@@ -1258,7 +1280,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_RM_SEAT_CUSHION_HEAT_OUT",
+      "EnumId": "SO_POWER_5V_EN_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 50,
@@ -1269,7 +1291,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_RR_SEAT_BACKREST_HEAT_OUT",
+      "EnumId": "SO_H_B_RES2_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 50,
@@ -1280,7 +1302,7 @@
       "Description": ""
     },
     {
-      "EnumId": "SO_RR_SEAT_CUSHION_HEAT_OUT",
+      "EnumId": "SO_H_B_RES1_OUT",
       "IsPwm": false,
       "TestFrameIndex": 0,
       "TestByteIdx": 51,
@@ -1629,6 +1651,17 @@
       "FrameIndex": 0,
       "MonitorByteIdx": 16,
       "MonitorBitOffset": 2,
+      "Description": ""
+    },
+    {
+      "EnumId": "SO_HSD_CLK_5V_OUT",
+      "IsPwm": true,
+      "TestFrameIndex": 0,
+      "TestByteIdx": 44,
+      "TestBitOffset": 0,
+      "FrameIndex": 0,
+      "MonitorByteIdx": 16,
+      "MonitorBitOffset": 3,
       "Description": ""
     },
     {
