@@ -142,16 +142,23 @@ namespace Allinone.ViewModels
 
         private void InitializeCommands()
         {
+            // H-2：所有异步命令体统一经 AsyncCommandGuard 收敛——Prism DelegateCommand 只接受
+            // Action（async lambda 实为 async void），命令体内任何未捕获异常（含信号量在
+            // Destroy 后 WaitAsync 抛出的 ObjectDisposedException）都会逃逸到 UI 线程同步上下文
+            // （表现为全局异常处理器的崩溃/告警弹窗）。守卫把该契约收敛到唯一入口（AGENTS §14.3）。
             SendUdsCommand = new DelegateCommand(
-                async () => await SendUdsRequestAsync(),
+                async () => await AsyncCommandGuard.RunAsync(SendUdsRequestAsync, OnCommandFailure),
                 () => !IsSending && !IsBatchSending && IsCanConnected && _selectedService != null && IsUdsStackOpen)
                 .ObservesProperty(() => IsSending)
                 .ObservesProperty(() => IsBatchSending)
                 .ObservesProperty(() => IsCanConnected)
                 .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedService);
-            LoadConfigCommand = new DelegateCommand(async () => await LoadConfigurationAsync(), () => _configService != null);
-            ExportConfigCommand = new DelegateCommand(async () => await ExportConfigAsync());
+            LoadConfigCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(LoadConfigurationAsync, OnCommandFailure),
+                () => _configService != null);
+            ExportConfigCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(ExportConfigAsync, OnCommandFailure));
             // 清空日志同步作废两阶段关联表——残留 Pending 行的补全事件将按新行追加
             ClearLogCommand = new DelegateCommand(() =>
             {
@@ -160,16 +167,18 @@ namespace Allinone.ViewModels
             });
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
             BatchSendDidsCommand = new DelegateCommand(
-                async () =>
-                {
-                    // 批量执行中再次点击 → 取消当前批量任务
-                    if (IsBatchSending)
+                async () => await AsyncCommandGuard.RunAsync(
+                    async () =>
                     {
-                        CancelBatchIfRunning();
-                        return;
-                    }
-                    await BatchSendDidsAsync();
-                },
+                        // 批量执行中再次点击 → 取消当前批量任务
+                        if (IsBatchSending)
+                        {
+                            CancelBatchIfRunning();
+                            return;
+                        }
+                        await BatchSendDidsAsync();
+                    },
+                    OnCommandFailure),
                 () => !IsSending && IsCanConnected && _selectedService != null
                       && _selectedService.NeedsDataIdentifier && DidPresetOptions.Count > 0
                       && IsUdsStackOpen) // P1-25：栈打开状态可观察
@@ -180,7 +189,7 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => SelectedService);
 
             ExecuteCmdCommand = new DelegateCommand(
-                async () => await ExecuteCmdCommandAsync(),
+                async () => await AsyncCommandGuard.RunAsync(ExecuteCmdCommandAsync, OnCommandFailure),
                 () => !IsSending && !IsBatchSending && IsCanConnected
                       && SelectedCmdCommand != null && IsUdsStackOpen) // P1-25：栈打开状态可观察
                 .ObservesProperty(() => IsSending)
@@ -188,6 +197,26 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsCanConnected)
                 .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedCmdCommand);
+        }
+
+        /// <summary>
+        /// H-2：异步命令体的统一兜底处理（由 <see cref="AsyncCommandGuard"/> 在命令体抛异常时回调）。
+        /// 这里只处理"逃出命令体自身 try-catch 的漏网异常"，命令体内部的业务错误仍由各自
+        /// 的 catch 分支细化处理（错误行/提示语义不受影响）。
+        /// </summary>
+        /// <param name="ex">逃逸的异常</param>
+        private void OnCommandFailure(Exception ex)
+        {
+            // 释放竞态：Destroy 已释放 _sendLock/_configLock，此时点击按钮的 WaitAsync 抛
+            // ObjectDisposedException——用户退出期间的点击不是业务故障，降级为 Debug
+            //（AGENTS §5.2.1-1 释放路径容忍），不弹窗、不写错误行
+            if (ex is ObjectDisposedException)
+            {
+                LogDebug($"[{nameof(UdsToolViewModel)}] 命令在页面销毁后触发，已忽略");
+                return;
+            }
+
+            LogError(ex, $"[{nameof(UdsToolViewModel)}] 命令执行异常（已由命令守卫兜底，未逃逸到 UI 线程）");
         }
 
         /// <summary>
@@ -322,7 +351,7 @@ namespace Allinone.ViewModels
                 else
                 {
                     // P1-2：CAN 断开即取消在途请求（重建令牌，重连后可继续使用）
-                    CancelAndResetRequestToken();
+                    _requestScope.Reset();
                     CancelBatchIfRunning(); // CAN 断开时取消批量任务
                     if (_udsStack.IsOpen)
                     {
@@ -991,7 +1020,7 @@ namespace Allinone.ViewModels
         }
 
         // P1-4：诊断日志有界化——BatchObservableCollection（批量通知 + 跨线程安全调度）
-        // + 上限裁剪（RemoveRangeBatch 批量移除头部，仅一次 Reset 通知，避免通知风暴）
+        // + 上限裁剪（RemoveRangeBatch 逐条移除头部，H-1：增量通知替代 Reset，避免 DataGrid 全量重建）
         public const int MaxDiagnosticLogEntries = 2000;
 
         public BatchObservableCollection<UdsLogEntry> DiagnosticLog { get; } = new();
@@ -1004,7 +1033,8 @@ namespace Allinone.ViewModels
         /// <summary>
         /// P1-4：诊断日志统一添加入口——逐行实时写入（用户要求逐行通知 UI）：
         /// 每条日志立即 Add 到 DiagnosticLog（单条 Add 通知，DataGrid 增量追加），
-        /// 超上限时批量裁剪最旧条目（内存有界）。
+        /// 超上限时裁剪最旧条目（内存有界；H-1：头部裁剪同样为增量 Remove 通知，
+        /// 不触发 Reset——饱和后每行都要裁剪，逐行 Reset 会导致 DataGrid 全量重建卡顿）。
         /// 两阶段发布：阶段一（Pending，发送即上屏）登记关联表；阶段二（最终结果）
         /// 按 PendingId 原行补全（保持行位置/滚动位置，仅刷新该行属性），
         /// Pending 行已被裁剪淘汰时回退为新行追加。
@@ -1649,7 +1679,13 @@ namespace Allinone.ViewModels
                 {
                     DidDescription = di.DidDescription,
                     IsDefault = p.IsDefault,
-                    DefaultValue = p is UdsWriteParameterPresetJson writePreset ? writePreset.DefaultValue : string.Empty
+                    // M-1 修正：配置侧 DefaultValue 允许按 UDS 报文惯例书写 "0x1F 0x2E"（合法预期输入），
+                    // 但净荷框只接受纯 hex 字符——带前缀会被 HexByteInputBehavior 逐字符过滤而字节错位
+                    // （0x1F → 01 F）。故在载入 UI 前统一归一化为「无前缀、大写两位、空格分隔」，
+                    // 使显示格式与用户手输一致；批量发送同源取值，因此同样受益。
+                    DefaultValue = p is UdsWriteParameterPresetJson writePreset
+                        ? HexPayload.Normalize(writePreset.DefaultValue)
+                        : string.Empty
                 };
 
                 if (ushort.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var didVal))
@@ -1695,38 +1731,16 @@ namespace Allinone.ViewModels
         // 服务切换取消批量任务后，由批量循环 finally 将进度显示归零（区别于直取消"停在中断处"）。
         private bool _resetProgressOnBatchCancel;
 
-        // P1-2 修复：页面级请求取消令牌——页面生命周期（导航/销毁/CAN 断开）即取消作用域，
+        // P1-2 修复：页面级请求取消作用域——页面生命周期（导航/销毁/CAN 断开）即取消作用域，
         // 所有 UDS 请求链路显式传递，使在途请求可被真正中断。
-        private CancellationTokenSource _requestCts = new();
+        // H-3 修复：以 PageRequestScope 取代可空 CTS 字段——原先销毁时置 null 会让
+        // RequestToken 取值抛 NullReferenceException（取消点在判断取消之前先解引用），
+        // 使"用户退出"被误报为命令执行异常。作用域作废后令牌恒为"已取消"，取消点无需判空。
+        private readonly PageRequestScope _requestScope = new();
 
         /// <summary>页面级请求取消令牌（取消点：导航离开 / 销毁 / CAN 断开）。</summary>
-        private CancellationToken RequestToken => _requestCts.Token;
+        private CancellationToken RequestToken => _requestScope.Token;
 
-        /// <summary>
-        /// 取消页面级在途请求并作废令牌（Destroy 专用——不重建）。
-        /// 与 CancelAndResetRequestToken 语义拆分（单一职责）：
-        ///   • OnNavigatedFrom → Cancel 并重建（KeepAlive=true，下次进入还要用）
-        ///   • Destroy         → Cancel 并永久作废（VM 生命周期结束）
-        /// </summary>
-        private void CancelAndDisposeRequestToken()
-        {
-            try { _requestCts.Cancel(); } catch { }
-            try { _requestCts.Dispose(); } catch { }
-            _requestCts = null!;
-        }
-
-        /// <summary>
-        /// P1-2：取消页面级在途请求并重建令牌（导航离开 / CAN 断开时调用）。
-        /// Destroy 路径不可调用本方法——应用 CancelAndDisposeRequestToken 替代，
-        /// 防止销毁阶段新建令牌后无人 Dispose 造成的资源泄漏。
-        /// </summary>
-        private void CancelAndResetRequestToken()
-        {
-            if (Volatile.Read(ref _destroyed) != 0) return;
-            try { _requestCts.Cancel(); } catch { }
-            try { _requestCts.Dispose(); } catch { }
-            _requestCts = new CancellationTokenSource();
-        }
         private async Task SendUdsRequestAsync()
         {
             if (!await _sendLock.WaitAsync(0)) { return; } // 非阻塞异步等待
@@ -1834,7 +1848,20 @@ namespace Allinone.ViewModels
             }
             else if (!string.IsNullOrWhiteSpace(DataPayload))
             {
-                payload = ParseDataPayloadToBytes(DataPayload);
+                // M-1：严格解析——非法 HEX token 不再静默置 0x00 后照发，改为阻断请求并在诊断日志显式提示。
+                // 注：配置侧 "0x1F" 形式属合法预期输入，已在 PopulateDidPresets 载入时经 HexPayload.Normalize
+                // 归一化为无前缀形式，不会走到本分支；此处只拦真正畸形的 token。
+                var parsedPayload = HexPayload.Parse(DataPayload);
+                if (!parsedPayload.IsValid)
+                {
+                    LogWarn($"[UDS] 净载荷含非法 HEX token，请求已阻断: {string.Join(", ", parsedPayload.InvalidTokens)}");
+                    AddDiagnosticLog(BuildErrorLogEntry(
+                        $"0x{sid:X2}",
+                        UdsResponseStatus.Validation,
+                        $"净载荷含非法 HEX：{string.Join("、", parsedPayload.InvalidTokens)}"));
+                    return;
+                }
+                payload = parsedPayload.Bytes.ToArray();
             }
             else if (SelectedSubFunction?.Payload != null)
             {
@@ -1853,33 +1880,6 @@ namespace Allinone.ViewModels
             }
 
             await ExecuteSingleUdsRequestAsync(svc!.Sid, subFunction, didBytes, payload, RequestToken);
-        }
-
-        /// <summary>
-        /// 将 DataPayload 十六进制字符串解析为字节数组。无效 token 记录 Warn 后置 0x00。
-        /// </summary>
-        private byte[] ParseDataPayloadToBytes(string payloadHex)
-        {
-            var hexParts = payloadHex.Split(new[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-            var result = new byte[hexParts.Length];
-            var invalidTokens = new System.Collections.Generic.List<string>();
-            for (int i = 0; i < hexParts.Length; i++)
-            {
-                if (byte.TryParse(hexParts[i], System.Globalization.NumberStyles.HexNumber, null, out var b))
-                {
-                    result[i] = b;
-                }
-                else
-                {
-                    result[i] = 0;
-                    invalidTokens.Add($"#{i}:'{hexParts[i]}'");
-                }
-            }
-            if (invalidTokens.Count > 0)
-            {
-                LogWarn($"[UDS] DataPayload 包含 {invalidTokens.Count} 个无效 HEX token（已置 0x00）: {string.Join(", ", invalidTokens)}");
-            }
-            return result;
         }
 
         /// <summary>
@@ -2118,6 +2118,22 @@ namespace Allinone.ViewModels
                 var sid = _selectedService.Sid;
                 byte? subFunction = SelectedSubFunction != null ? (byte)SelectedSubFunction.Value : null;
 
+                // M-1：批量预检——写入类服务的预设默认值必须全部为合法 HEX，否则整体阻断。
+                // 目的：既避免"非法 token 静默置 0x00 后写入 ECU"，也避免"部分 DID 已写入后才失败"的不一致中间态。
+                if (_selectedService.NeedsDataPayload && _selectedService.ShouldApplyDefaultValue(subFunction))
+                {
+                    foreach (var preset in DidPresetOptions)
+                    {
+                        if (string.IsNullOrEmpty(preset.DefaultValue)) continue;
+                        var check = HexPayload.Parse(preset.DefaultValue);
+                        if (check.IsValid) continue;
+
+                        LogWarn($"[UDS] 批量执行已阻断 — DID=0x{preset.DataIdentifier:X4} 预设默认值含非法 HEX: {string.Join(", ", check.InvalidTokens)}");
+
+                        return;
+                    }
+                }
+
                 _batchCts = new CancellationTokenSource();
                 var ct = _batchCts.Token;
                 IsBatchSending = true;
@@ -2176,7 +2192,8 @@ namespace Allinone.ViewModels
                                             && _selectedService.ShouldApplyDefaultValue(subFunction);
                     if (shouldAttachPayload && !string.IsNullOrEmpty(preset.DefaultValue))
                     {
-                        payload = ParseDataPayloadToBytes(preset.DefaultValue);
+                        // M-1：合法性已由循环前的批量预检保证（非法默认值整体阻断，不再静默置 0x00）
+                        payload = HexPayload.Parse(preset.DefaultValue).Bytes.ToArray();
                     }
 
                     // 临时更新 UI 选中项（通过字段直写避免触发副作用的 setter），
@@ -2288,7 +2305,11 @@ namespace Allinone.ViewModels
             if (_batchCts != null && !_batchCts.IsCancellationRequested)
             {
                 _resetProgressOnBatchCancel = resetProgress;
-                try { _batchCts.Cancel(); } catch { }
+                // CTS 触发点容忍（AGENTS §5.2.1-2）：CTS 可能已被并发释放（finally 与取消并发）；
+                // AggregateException 为已注册回调抛出的异常，已由回调方自身观察（§5.2.1-1）
+                try { _batchCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+                catch (AggregateException) { }
             }
         }
 
@@ -2632,7 +2653,7 @@ namespace Allinone.ViewModels
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
             // P1-2：导航离开即取消在途请求（并重建令牌，页面 KeepAlive 常驻，下次进入需可用令牌）
-            CancelAndResetRequestToken();
+            _requestScope.Reset();
             CancelBatchIfRunning();
 
             LogInfo($"[{nameof(UdsToolViewModel)}] 页面失活");
@@ -2657,9 +2678,10 @@ namespace Allinone.ViewModels
             LogWarn($"[{nameof(UdsToolViewModel)}] Destroy — ViewModel 被销毁");
 
             // 2. 取消 CTS：先批量再页面级，保证所有在途请求的 ct 触发；
-            //    CancelAndDisposeRequestToken（拆分后的销毁专用）一次性作废，不再新建令牌
+            //    H-3：_requestScope.Dispose 一次性作废请求作用域（不再新建令牌），
+            //    作废后 RequestToken 仍返回"已取消"令牌，在途续体的取消点不会因字段悬空抛异常
             CancelBatchIfRunning();
-            CancelAndDisposeRequestToken();
+            _requestScope.Dispose();
 
             // 3. 等待 _sendLock 在途持有者（SendUdsRequest / BatchSendDids / ExecuteCmd）退出，
             //    避免它们在后续 Dispose 锁后仍执行 Release() 导致 SFE/ODE；超时 2s 即放弃（硬容错）
@@ -2713,7 +2735,9 @@ namespace Allinone.ViewModels
                     }
                     catch (Exception ex)
                     {
-                        try { LogError(ex, "[UDS] Destroy 时停止 TesterPresent 失败"); } catch { /* 日志失败不影响关栈 */ }
+                        // 日志兜底（AGENTS §5.2.1-4）：故障源即日志通道自身，无日志可写；
+                        // 此处为销毁路径，日志失败不得阻断关栈
+                        try { LogError(ex, "[UDS] Destroy 时停止 TesterPresent 失败"); } catch (Exception) { }
                     }
 
                     try
@@ -2723,7 +2747,8 @@ namespace Allinone.ViewModels
                     }
                     catch (Exception ex)
                     {
-                        try { LogError(ex, "[UDS] Destroy 时关闭协议栈失败"); } catch { }
+                        // 日志兜底（AGENTS §5.2.1-4）：故障源即日志通道自身，无日志可写
+                        try { LogError(ex, "[UDS] Destroy 时关闭协议栈失败"); } catch (Exception) { }
                     }
                 });
             }
