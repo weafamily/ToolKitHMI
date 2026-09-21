@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Diagnostics;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using Prism.Mvvm;
@@ -25,8 +23,9 @@ namespace Allinone.ViewModels
     /// 每次导航到 InputDataView 时创建新实例（Transient），离开时销毁。
     ///
     /// 工作流程：
-    ///   1. 构造时从 input.json 加载信号配置，按 FrameIndex 建立 CanId → 信号解析映射表
-    ///   2. OnNavigatedTo 时通过 ObserverExtensions.CreateMessageObserver 创建匿名观察者，
+    ///   1. OnNavigatedTo 时经 IJsonConfigLoader 加载 input.json（外部 Files\input.json 优先，
+    ///      内嵌资源 Files.input.json 兜底），按 FrameIndex 建立 CanId → 信号解析映射表
+    ///   2. 配置加载完成后通过 ObserverExtensions.CreateMessageObserver 创建匿名观察者，
     ///      注册到 ICanServiceManager
     ///   3. 收到匹配 CanId 的 Rx 报文后，按 ByteIdx/BitOffset 解析各位状态
     ///   4. 位=1 点亮卡片状态图标，位=0 熄灭
@@ -37,11 +36,13 @@ namespace Allinone.ViewModels
     {
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
-        private static readonly JsonSerializerOptions _jsonOptions = new()
-        {
-            PropertyNameCaseInsensitive = true,
-            PropertyNamingPolicy = null,
-        };
+        private readonly IJsonConfigLoader _configLoader;
+
+        /// <summary>内嵌配置资源逻辑名（随产物分发的兜底配置）</summary>
+        private const string EmbeddedConfigResource = "Files.input.json";
+
+        /// <summary>外部覆盖配置文件名（运行目录 Files 子目录下，可手工替换）</summary>
+        private const string ExternalConfigFileName = "input.json";
 
         private InputFrameConfig? _frameConfig;
 
@@ -71,54 +72,41 @@ namespace Allinone.ViewModels
         /// <summary>P0-12：页面激活会话——防止异步初始化期间导航离开后注册观察者到已销毁 VM</summary>
         private readonly ActivationScope _activationScope = new();
 
-        public InputDataViewModel(ILogService log, ICanServiceManager canManager)
+        public InputDataViewModel(ILogService log, ICanServiceManager canManager, IJsonConfigLoader configLoader)
         {
             // P2-5：构造函数参数非空校验（AGENTS 2.4）
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
+            _configLoader = configLoader ?? throw new ArgumentNullException(nameof(configLoader));
             LogDebug($"[{nameof(InputDataViewModel)}] 构造函数");
             // 配置加载延迟到 OnNavigatedTo（异步读文件，避免阻塞 UI 线程）
         }
 
         // ── 配置加载 ──
 
-        /// <summary>从 input.json 异步加载信号配置，建立 CanId → 信号解析映射表</summary>
+        /// <summary>
+        /// 从 input.json 异步加载信号配置，建立 CanId → 信号解析映射表。
+        /// 来源优先级由 <see cref="IJsonConfigLoader"/> 统一处理：
+        /// 运行目录 Files\input.json → 内嵌资源 Files.input.json。
+        /// </summary>
         private async Task LoadConfigurationAsync()
         {
-            string? json = null;
+            // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
+            // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
+            Cards.Clear();
+            _frameConfig = null;
+            _signalMap = null;
+
+            var result = await _configLoader.LoadAsync<InputFrameConfig>(EmbeddedConfigResource, ExternalConfigFileName);
+            LogConfigLoadResult(result);
+
+            if (!result.Success || result.Value == null) return;
 
             try
             {
-                var configPath = FindConfigPath();
-                if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
-                {
-                    json = await File.ReadAllTextAsync(configPath, System.Text.Encoding.UTF8);
-                    LogConfigLoaded(configPath, json);
-                }
-                else
-                {
-                    json = EmbeddedResourceHelper.ReadResourceAsString("Files.input.json");
-                    LogConfigLoaded("内嵌资源 Files.input.json", json);
-                }
-            }
-            catch (Exception ex)
-            {
-                LogError(ex, $"[{nameof(InputDataViewModel)}] 读取配置文件失败");
-                return;
-            }
+                _frameConfig = result.Value;
 
-            if (string.IsNullOrEmpty(json))
-            {
-                LogError($"[{nameof(InputDataViewModel)}] 未找到 input.json 配置文件, " +
-                    $"已搜索: {Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "input.json")}");
-                return;
-            }
-
-            try
-            {
-                _frameConfig = JsonSerializer.Deserialize<InputFrameConfig>(json, _jsonOptions);
-
-                if (_frameConfig?.Signals == null || _frameConfig.Signals.Count == 0)
+                if (_frameConfig.Signals == null || _frameConfig.Signals.Count == 0)
                 {
                     LogWarn($"[{nameof(InputDataViewModel)}] input.json 中没有有效信号配置");
                     _frameConfig = null;
@@ -191,41 +179,6 @@ namespace Allinone.ViewModels
                 _frameConfig = null;
                 _signalMap = null;
             }
-        }
-
-        /// <summary>查找 input.json 配置文件路径</summary>
-        private static string? FindConfigPath()
-        {
-            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
-
-            var candidates = new[]
-            {
-                Path.Combine(baseDir, "Files", "input.json"),
-            };
-
-            foreach (var p in candidates)
-            {
-                if (File.Exists(p)) return p;
-            }
-
-            // 从 BaseDirectory 上溯查找（支持 bin/Debug/netX 结构）
-            try
-            {
-                var dir = new DirectoryInfo(baseDir);
-                for (int i = 0; i < 4; i++)
-                {
-                    var tryPath = Path.Combine(dir.FullName, "input.json");
-                    if (File.Exists(tryPath)) return tryPath;
-                    dir = dir.Parent;
-                    if (dir == null) break;
-                }
-            }
-            catch
-            {
-                // 忽略路径遍历异常
-            }
-
-            return null;
         }
 
         // ── INavigationAware ──
@@ -412,21 +365,28 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 记录配置来源，并对非 UTF-8 内容显式告警。
-        /// <para>input.json 要求为 UTF-8（无 BOM）：中文描述一旦以 GBK/ANSI 保存，
-        /// 按 UTF-8 解码会产生 U+FFFD 替换字符（界面显示为 □ 乱码）。
-        /// 此处检出后告警，避免乱码静默出现难以定位。</para>
+        /// 按加载结果分级记录日志：外部文件被拒走 Warn、整体失败走 Error、成功记录来源，
+        /// 非 UTF-8 内容额外 Warn 告警（避免中文乱码静默出现）。
         /// </summary>
-        /// <param name="source">配置来源描述（文件路径或内嵌资源名）</param>
-        /// <param name="json">已读取的配置文本</param>
-        private void LogConfigLoaded(string source, string? json)
+        /// <param name="result">配置加载结果</param>
+        private void LogConfigLoadResult(ConfigLoadResult<InputFrameConfig> result)
         {
-            LogInfo($"[{nameof(InputDataViewModel)}] 使用配置文件: {source}");
-
-            if (json != null && json.IndexOf('\uFFFD') >= 0)
+            if (result.Warning != null)
             {
-                LogWarn($"[{nameof(InputDataViewModel)}] 配置文件不是有效的 UTF-8 编码，中文将显示为乱码，" +
-                    $"请另存为 UTF-8（无 BOM）: {source}");
+                LogWarn($"[{nameof(InputDataViewModel)}] 外部配置文件不可用，已回退内嵌资源 —— {result.Warning}");
+            }
+
+            if (!result.Success)
+            {
+                LogError($"[{nameof(InputDataViewModel)}] 未找到可用的 input.json 配置 —— {result.Error}");
+                return;
+            }
+
+            LogInfo($"[{nameof(InputDataViewModel)}] 使用配置文件: {result.SourceDisplay}");
+
+            if (result.EncodingWarning != null)
+            {
+                LogWarn($"[{nameof(InputDataViewModel)}] {result.EncodingWarning}");
             }
         }
     }

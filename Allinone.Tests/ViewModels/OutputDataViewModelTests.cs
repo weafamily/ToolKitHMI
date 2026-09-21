@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
+using Allinone.Globals;
 using Allinone.Models;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
@@ -26,6 +27,7 @@ namespace Allinone.Tests.ViewModels
     {
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
         private readonly Mock<ICanServiceManager> _canManagerMock = new(MockBehavior.Loose);
+        private readonly IJsonConfigLoader _configLoader = new JsonConfigLoader();
 
         // ═══════════════════════════════════════════════════════════
         //  P2-5：构造函数参数非空校验（AGENTS 2.4）
@@ -34,15 +36,22 @@ namespace Allinone.Tests.ViewModels
         [Fact]
         public void Constructor_NullLog_ThrowsArgumentNullException()
         {
-            var act = () => new OutputDataViewModel(null!, _canManagerMock.Object);
+            var act = () => new OutputDataViewModel(null!, _canManagerMock.Object, _configLoader);
             act.Should().Throw<ArgumentNullException>().WithParameterName("log");
         }
 
         [Fact]
         public void Constructor_NullCanManager_ThrowsArgumentNullException()
         {
-            var act = () => new OutputDataViewModel(_logMock.Object, null!);
+            var act = () => new OutputDataViewModel(_logMock.Object, null!, _configLoader);
             act.Should().Throw<ArgumentNullException>().WithParameterName("canManager");
+        }
+
+        [Fact]
+        public void Constructor_NullConfigLoader_ThrowsArgumentNullException()
+        {
+            var act = () => new OutputDataViewModel(_logMock.Object, _canManagerMock.Object, null!);
+            act.Should().Throw<ArgumentNullException>().WithParameterName("configLoader");
         }
 
         private OutputDataViewModel CreateVm()
@@ -52,7 +61,7 @@ namespace Allinone.Tests.ViewModels
             _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
             _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
-            return new OutputDataViewModel(_logMock.Object, _canManagerMock.Object);
+            return new OutputDataViewModel(_logMock.Object, _canManagerMock.Object, _configLoader);
         }
 
         private static OutputDataCardModel CreateCard(

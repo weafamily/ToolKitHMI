@@ -318,6 +318,8 @@ namespace Allinone
         {
             // 通用服务
             containerRegistry.RegisterSingleton<ILogService, LogService>();
+            // JSON 配置加载器（外部 Files\{name}.json 优先 → 内嵌资源兜底，供三个数据页统一复用）
+            containerRegistry.RegisterSingleton<IJsonConfigLoader, JsonConfigLoader>();
 
             // Excel 读写服务（基于 ClosedXML 封装，对上层屏蔽底层类型）
             containerRegistry.RegisterSingleton<IExcelService, ClosedXmlExcelService>();

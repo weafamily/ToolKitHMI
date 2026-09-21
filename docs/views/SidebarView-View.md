@@ -114,7 +114,7 @@ View 通过 `Microsoft.Xaml.Behaviors` 的 `EventTrigger(MouseLeftButtonDown) + 
 
 | 维度 | SidebarView（本页） | AnalogDataView（对比） |
 |---|---|---|
-| `IRegionMemberLifetime.KeepAlive` | `true`（:285） | `false`（`AnalogDataViewModel.cs:307`） |
+| `IRegionMemberLifetime.KeepAlive` | `true`（:285） | `false`（`AnalogDataViewModel.cs:288`） |
 | 进入方式 | 模块初始化时 `RegisterViewWithRegion` 注入，非按需导航 | 每次 `RequestNavigate` 解析新实例 |
 | 实例数量 | 应用生命周期内 1 个 | 每次进入 1 个新实例，离开即弃 |
 | `OnNavigatedTo/From` | 仅记 Debug 日志（:270-280），不承担初始化/清理 | 承担配置加载、观察者注册/注销 |
@@ -266,9 +266,9 @@ SidebarView.xaml ──DataTemplate/Behaviors──> SidebarViewModel
 |---|---|---|---|---|---|
 | 通信工具 | CAN | `CanToolView` | :431 | `true`（`CanToolViewModel.cs:1576`） | true |
 | 通信工具 | UDS | `UdsToolView` | :432 | `true`（`UdsToolViewModel.cs:2539`） | true |
-| 输入采集输出控制 | INPUT | `InputDataView` | :427 | `false`（`InputDataViewModel.cs:285`） | false |
-| 输入采集输出控制 | OUTPUT | `OutputDataView` | :428 | `false`（`OutputDataViewModel.cs:644`） | false |
-| 输入采集输出控制 | ANALOG | `AnalogDataView` | :429 | `false`（`AnalogDataViewModel.cs:307`） | false |
+| 输入采集输出控制 | INPUT | `InputDataView` | :415 | `false`（`InputDataViewModel.cs:240`） | false |
+| 输入采集输出控制 | OUTPUT | `OutputDataView` | :416 | `false`（`OutputDataViewModel.cs:628`） | false |
+| 输入采集输出控制 | ANALOG | `AnalogDataView` | :417 | `false`（`AnalogDataViewModel.cs:288`） | false |
 | 工具箱 | HWA测试配置工具 | `HwaJsonGenerationView` | :433 | `false`（`HwaJsonGenerationViewModel.cs:517`） | false |
 | 工具箱 | ENUM代码生成工具 | `HwaCodeGenerationView` | :430 | `false`（`HwaCodeGenerationViewModel.cs:865`） | false |
 | 工具箱 | EPRM信号提取工具 | `Excel2NvmSignalView` | :434 | `false`（`Excel2NvmSignalViewModel.cs:809`） | false |

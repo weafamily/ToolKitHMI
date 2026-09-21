@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using Prism.Navigation.Regions;
+using Allinone.Globals;
 using Allinone.Models;
 using Allinone.Models.Analog;
 using Allinone.Models.Input;
@@ -88,7 +89,7 @@ namespace Allinone.Tests.ViewModels
 
         public void Dispose()
         {
-            // 配置文件保留在测试输出目录（FindConfigPath 候选路径），不清理避免并行测试竞态
+            // 配置文件保留在测试输出目录（JsonConfigLoader 查找的 {BaseDir}\Files 目录），不清理避免并行测试竞态
         }
     }
 
@@ -144,7 +145,8 @@ namespace Allinone.Tests.ViewModels
         public async Task InputDataViewModel_NavigateAwayDuringConfigLoad_ObserverNotRegistered()
         {
             var (canMock, attachCount) = CreateCanMock();
-            var vm = new InputDataViewModel(new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object);
+            var vm = new InputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
 
             var ctx = CreateContext();
             // 同一 Dispatcher 动作内：先 OnNavigatedTo（加载挂起）后 OnNavigatedFrom——
@@ -172,7 +174,8 @@ namespace Allinone.Tests.ViewModels
         public async Task AnalogDataViewModel_NavigateAwayDuringConfigLoad_ObserverNotRegistered()
         {
             var (canMock, attachCount) = CreateCanMock();
-            var vm = new AnalogDataViewModel(new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object);
+            var vm = new AnalogDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
 
             var ctx = CreateContext();
             await DispatcherHelper.InvokeAsync(() =>
@@ -207,7 +210,8 @@ namespace Allinone.Tests.ViewModels
             var attachCount = new Counter();
             canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
                 .Callback(() => attachCount.Increment());
-            var vm = new OutputDataViewModel(new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object);
+            var vm = new OutputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
 
             var ctx = CreateContext();
             await DispatcherHelper.InvokeAsync(() =>
@@ -252,7 +256,7 @@ namespace Allinone.Tests.ViewModels
                            System.Text.Encoding.Latin1.GetString(gbkBytes) + "\"}]}";
                 File.WriteAllBytes(configPath, System.Text.Encoding.Latin1.GetBytes(json));
 
-                var vm = new InputDataViewModel(logMock.Object, canMock.Object);
+                var vm = new InputDataViewModel(logMock.Object, canMock.Object, new JsonConfigLoader());
                 await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
                 await WaitUntilAsync(() => vm.Cards.Count >= 1, "非 UTF-8 配置未在超时内完成加载");
 
