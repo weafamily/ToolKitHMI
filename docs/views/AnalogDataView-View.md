@@ -421,6 +421,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | EX-12 | `AttachObserver` 抛异常 | Mock 设置抛出 | Error 日志；`_canObserver` 置 null；后续 `Destroy` 不再 `DetachObserver`（:278-281） |
 | EX-13 | 搜索非常规字符 | `SearchText=","`（MUX 名含逗号） | 匹配所有 `AN_MUX_*` 行，不抛异常 |
 | EX-14 | 万级信号配置 | 10 000 信号配置（参照测试夹具） | 加载完成后行数一致（`Cards.Clear()` + 批量 `Add`）；批量追加期间建议先将 `CardsView.Filter` 置 null，避免过滤视图逐项求值（`DataPageActivationTests.cs:184-189`） |
+| EX-15 | 动画期间非致命异常 | 动画首帧（`RingOpacity` 写入）时由 `PropertyChanged` 订阅方抛 `InvalidOperationException`（模拟 UI 绑定/渲染异常） | `catch (Exception ex)` 经 `FatalExceptionClassifier.IsFatal` 判定非致命 → 记 Debug「圆环动画异常中断」后自吞（不逃逸为 `UnobservedTaskException`）；`finally` 复位 `IsRingAnimating=false`，该卡片后续动画不被永久跳过（回归测试 `AnalogDataViewModelTests.cs`） |
 
 ### 6.3 可测性说明（mock 点）
 
@@ -434,6 +435,6 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | UI 线程 | `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` | `Tests/TestInfrastructure/DispatcherHelper.cs`、`WpfApplicationFixture.cs` |
 | 异步等待 | 条件轮询 + 超时 | `OnNavigatedTo` 是 `async void`，禁止用固定 `Task.Delay` 断言，须轮询 `Cards.Count` / 调用计数 |
 | 私有方法 | 反射工具 | `Tests/TestInfrastructure/PrivateMethodInvoker.cs` 可直连 `TriggerRingAnimationIfNeeded` / `FilterBySearchText` 做单元级验证 |
-| 内部状态 | `internal` 成员 | `PreviousAdValue` / `IsRingAnimating` 需测试程序集具备 `InternalsVisibleTo` 或经反射访问 |
+| 内部状态 | `internal` 成员 | `PreviousAdValue` / `IsRingAnimating` 生产程序集未开放 `InternalsVisibleTo`，测试经反射读取（`BindingFlags.Instance \| BindingFlags.NonPublic`，见 `AnalogDataViewModelTests.cs` 的 `IsRingAnimatingField`） |
 
 **不可测/需真机的部分**：真实硬件驱动路径（TOSUN/Kvaser）与 `CanMessageSubject` 背压丢帧仅在集成测试中验证；圆环视觉效果（`StrokeDashOffset` 渲染）建议以属性值序列断言替代像素比对。**配置来源不受此限**：加载器经 `IJsonConfigLoader` 注入，测试可替换替身（含自造 `embeddedResourceReader` / `baseDirectory`），无需真实文件系统或安装目录（`JsonConfigLoader.cs:51`）。
