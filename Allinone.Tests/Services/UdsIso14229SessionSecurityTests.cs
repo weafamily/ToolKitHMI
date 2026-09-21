@@ -50,6 +50,8 @@ namespace Allinone.Tests.Services
                     _sendCount++;
                     _sentFrames.Add((byte[])data.Clone());
                 });
+            // 桥接 BeginReceive → 各用例的 ReceiveAsync 桩（协议栈已改为发送前注册接收者）
+            _adapterMock.StubDeferredReceive();
             return new UdsProtocolStack(_adapterMock.Object, log: null);
         }
 

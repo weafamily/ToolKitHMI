@@ -39,12 +39,25 @@ namespace Allinone.Services.Uds.Abstractions
         /// <param name="ct">取消令牌</param>
         Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default);
 
-        /// <summary>异步等待接收一个 CAN 帧</summary>
+        /// <summary>异步等待接收一个 CAN 帧（等价于 BeginReceive + WaitAsync）</summary>
         /// <param name="canId">期望的 CAN ID</param>
         /// <param name="timeoutMs">超时时间（毫秒）</param>
         /// <param name="ct">取消令牌</param>
         /// <returns>接收到的 8 字节数据</returns>
         Task<byte[]> ReceiveAsync(uint canId, int timeoutMs, CancellationToken ct = default);
+
+        /// <summary>
+        /// 注册接收等待者（<b>不</b>启动超时计时），供发送请求前调用。
+        ///
+        /// 修复响应早到竞态：若在帧上总线之后才注册等待者，ECU 的亚毫秒级响应会落在
+        /// 「发送完成 → 等待者入队」窗口内，被当作无等待者的帧丢弃，导致必然超时并重发。
+        /// 调用方应在发送前 <c>BeginReceive</c>、发送完成后对句柄 <c>WaitAsync(timeoutMs)</c>，
+        /// 从而使注册严格早于发送、而超时仍自发送完成后起算。
+        /// </summary>
+        /// <param name="canId">期望的 CAN ID</param>
+        /// <param name="ct">取消令牌</param>
+        /// <returns>接收等待句柄；未消费即需释放，避免等待者残留</returns>
+        ICanReceiveHandle BeginReceive(uint canId, CancellationToken ct = default);
 
         /// <summary>获取当前发送 ID</summary>
         uint TxId { get; }

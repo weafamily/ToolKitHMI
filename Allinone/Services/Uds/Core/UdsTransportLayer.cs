@@ -94,7 +94,8 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 发送 UDS 请求并等待响应 — 包含重试循环。
-        /// 超时计时在请求发送完成后才开始，确保 ECU 有完整的响应时间。
+        /// 单帧请求在发送前预注册接收等待者（消除响应早到丢帧），超时计时统一在发送完成后才开始，
+        /// 确保 ECU 有完整的响应时间；多帧请求因 FC 与响应共用 RxId 而不预注册（依赖帧缓存兜底）。
         /// </summary>
         /// <param name="allowRetry">
         /// 是否允许传输层在 P2 超时后重发请求。
@@ -135,21 +136,27 @@ namespace Allinone.Services.Uds.Core
 
                     byte[] rawResponse;
 
-                    // 关键修复：超时计时在请求发送完成后才开始
-                    // 原实现在接收任务注册时就开始计时，导致发送延迟（N_AsMs=25ms）消耗了响应超时时间
-                    // 修复后：发送完成后才开始计时，ECU 有完整的 timeoutMs 时间响应
                     if (!isMultiFrame)
                     {
-                        // 单帧：先发送（包含 N_AsMs 延迟），然后等待响应
-                        // ECU 响应在发送后才会到达，所以在发送完成后再注册接收任务
-                        await sendStm.SendAsync(data, ct);
+                        // 响应早到竞态修复（单帧）：接收等待者必须在请求上总线<b>之前</b>注册。
+                        // 原实现为「先发送 → 再注册接收」，而发送内含 N_AsMs(25ms) 延时，
+                        // 窗口宽达数十毫秒——ECU 的亚毫秒级响应会落在此窗口内，被 OnMessageReceived
+                        // 当作无等待者的帧直接丢弃（也未进帧缓存兜底，因该 CAN ID 尚无队列条目），
+                        // 必然耗尽 P2 超时并重发一次。
+                        // 注册与计时解耦：BeginReceive 只入队等待者（不起算计时），
+                        // WaitAsync 在发送完成后才起算响应超时——ECU 仍获得完整 timeoutMs，
+                        // 不被发送耗时 N_AsMs 吃掉。
+                        using var rxHandle = _adapter.BeginReceive(_rxId, ct);
 
-                        // 发送完成后再开始计时响应超时
-                        rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                        await sendStm.SendAsync(data, ct);
+                        rawResponse = await rxHandle.WaitAsync(timeoutMs, ct);
                     }
                     else
                     {
-                        // 多帧：先发送，再等待响应
+                        // 多帧请求：ECU 的流控帧（FC）与响应帧共用 _rxId，发送阶段的 FC 等待
+                        // 必须独占接收队列首部（状态机内部 ReceiveAsync 注册的等待者需先收到 FC），
+                        // 故此处不得预注册响应等待者。此路径的响应早到由适配器帧缓存兜底——
+                        // FC 等待已建立该 CAN ID 的队列条目，早到帧会被缓存并由下方 ReceiveAsync 取回。
                         await sendStm.SendAsync(data, ct);
                         rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                     }

@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using Moq;
+using Allinone.Services.Uds.Abstractions;
+using Allinone.Services.Uds.Common;
+using Allinone.Services.Uds.Core;
+using Xunit;
+
+namespace Allinone.Tests.Services
+{
+    /// <summary>
+    /// UdsTransportLayer 响应早到竞态回归测试。
+    /// 场景：ECU 响应快于「发送完成 → 注册等待者」——传输层必须做到注册（BeginReceive）
+    /// 严格早于发送，而响应超时自发送完成后（WaitAsync）起算，且发送失败路径释放句柄。
+    /// </summary>
+    public class UdsTransportLayerTests
+    {
+        private const uint TxId = 0x7E0;
+        private const uint RxId = 0x7E8;
+
+        /// <summary>物理寻址单帧请求（0x22 F1 90）。</summary>
+        private static byte[] Request() => new byte[] { 0x22, 0xF1, 0x90 };
+
+        /// <summary>合法 ISO-TP 单帧响应（pci=0x03 + 3 字节净荷）。</summary>
+        private static byte[] SingleFrameResponse() => new byte[] { 0x03, 0x7F, 0x22, 0x31 };
+
+        /// <summary>构造可记录调用顺序的适配器桩与接收句柄桩。</summary>
+        private static (Mock<ICanControllerAdapter> Adapter, Mock<ICanReceiveHandle> Handle, List<string> Calls)
+            BuildAdapter(Func<Task>? send = null)
+        {
+            var calls = new List<string>();
+            var handle = new Mock<ICanReceiveHandle>(MockBehavior.Loose);
+            var adapter = new Mock<ICanControllerAdapter>(MockBehavior.Loose);
+
+            adapter.SetupGet(a => a.TxId).Returns(TxId);
+            adapter.SetupGet(a => a.RxId).Returns(RxId);
+            adapter.Setup(a => a.BeginReceive(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("BeginReceive"))
+                .Returns(handle.Object);
+            adapter.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("SendAsync"))
+                .Returns(() => send?.Invoke() ?? Task.CompletedTask);
+            handle.Setup(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("WaitAsync"))
+                .ReturnsAsync(SingleFrameResponse());
+
+            return (adapter, handle, calls);
+        }
+
+        private static UdsTransportLayer BuildTransport(ICanControllerAdapter adapter)
+        {
+            var transport = new UdsTransportLayer(adapter);
+            transport.Open(0, TxId, RxId, fdFrame: false, bitRateSwitch: false);
+            return transport;
+        }
+
+        [Fact]
+        public async Task SendAndWaitAsync_RegistersReceiverBeforeSend_ThenStartsTimeoutAfterSend()
+        {
+            var (adapter, _, calls) = BuildAdapter();
+            var transport = BuildTransport(adapter.Object);
+
+            var result = await transport.SendAndWaitAsync(Request(), 50);
+
+            calls.Should().Equal(new[] { "BeginReceive", "SendAsync", "WaitAsync" },
+                "接收等待者须先注册（消除早到窗口）→ 再发送 → 最后才起算响应超时");
+            result.ResponseData.Should().Equal(new byte[] { 0x7F, 0x22, 0x31 });
+        }
+
+        [Fact]
+        public async Task SendAndWaitAsync_MultiFrameRequest_DoesNotPreRegister_KeepsFcExchangeOrdering()
+        {
+            // 多帧请求：ECU 的 FC 帧与响应帧共用 _rxId——若预注册响应等待者，FC 帧会被它抢走
+            // 导致状态机的 FC 等待超时。故该路径保持「先发送（含 FF→FC→CF 交换）后注册」，
+            // 响应早到由适配器帧缓存兜底（FC 等待已建立该 CAN ID 的队列条目）。
+            var (adapter, handle, calls) = BuildAdapter();
+            var responses = new Queue<byte[]>(new[]
+            {
+                new byte[] { 0x30, 0x00, 0x00, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA }, // FC: CTS, BS=0, STmin=0
+                SingleFrameResponse()
+            });
+            adapter.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("ReceiveAsync"))
+                .ReturnsAsync(() => responses.Dequeue());
+            var transport = BuildTransport(adapter.Object);
+
+            // 经典 CAN 下 >7 字节 → 多帧请求（FF + 1 个 CF）
+            var result = await transport.SendAndWaitAsync(
+                new byte[] { 0x2E, 0xF1, 0x90, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 }, 50);
+
+            calls.Should().Equal(new[] { "SendAsync", "ReceiveAsync", "SendAsync", "ReceiveAsync" },
+                "多帧请求须先完成 FF→FC→CF 交换再等待响应");
+            handle.Verify(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never(),
+                "多帧请求不得预注册响应等待者（会抢走 ECU 的 FC 帧）");
+            result.ResponseData.Should().Equal(new byte[] { 0x7F, 0x22, 0x31 });
+        }
+
+        [Fact]
+        public async Task SendAndWaitAsync_SendFails_DisposesHandle_AndNeverWaits()
+        {
+            var (adapter, handle, _) = BuildAdapter(
+                send: () => Task.FromException(new InvalidOperationException("硬件发送失败")));
+            var transport = BuildTransport(adapter.Object);
+
+            var act = async () => await transport.SendAndWaitAsync(Request(), 50);
+
+            await act.Should().ThrowAsync<InvalidOperationException>();
+            handle.Verify(h => h.Dispose(), Times.AtLeastOnce(),
+                "发送失败路径必须释放接收句柄，避免残留等待者吞掉后续响应帧");
+            handle.Verify(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never(),
+                "发送失败不得进入响应等待");
+        }
+
+        [Fact]
+        public async Task SendAndWaitAsync_ResponseTimeout_ReRegistersPerRetry()
+        {
+            var (adapter, handle, calls) = BuildAdapter();
+            handle.Setup(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("接收超时"));
+            var transport = BuildTransport(adapter.Object);
+
+            var act = async () => await transport.SendAndWaitAsync(Request(), 50);
+
+            await act.Should().ThrowAsync<UdsTransportTimeoutException>();
+            calls.Count(c => c == "BeginReceive").Should().Be(UdsTiming.MaxRetries + 1,
+                "每轮重试都须重新注册等待者（上一轮的等待者已随重试被清理）");
+        }
+    }
+}

@@ -33,6 +33,8 @@ namespace Allinone.Tests.Services
             _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
+            // 桥接 BeginReceive → 本类的 ReceiveAsync 桩（协议栈已改为发送前注册接收者）
+            _adapterMock.StubDeferredReceive();
             _responseGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(_responseGate.Task);

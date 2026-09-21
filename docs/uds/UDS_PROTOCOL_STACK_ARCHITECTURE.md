@@ -35,6 +35,7 @@ Services/Uds/
 │   ├── IUdsServiceFactory.cs             ← 工厂接口
 │   ├── IUdsProtocolVariant.cs / IUdsProtocolVariantFactory.cs ← 抽象工厂接口
 │   ├── ICanControllerAdapter.cs          ← 适配器接口
+│   ├── ICanReceiveHandle.cs              ← 接收等待句柄（注册与超时计时解耦）
 │   ├── IUdsConfigService.cs              ← 配置服务接口
 │   ├── IUdsCanIdConfigProvider.cs        ← 内置寻址预设提供者接口
 │   ├── IUdsStandardServiceConfigProvider.cs ← 标准服务目录接口
@@ -195,7 +196,8 @@ Services/Uds/
 │  │Adapter (适配器)  │  │RetryPolicy       │  │                  │  │
 │  │                  │  │(NRC 0x78 等待)   │  │DiagnosticEvent   │  │
 │  │SendAsync()       │  │WindowTimeoutMs   │  │SessionChanged    │  │
-│  │ReceiveAsync()    │  │                  │  │StackError        │  │
+│  │BeginReceive()    │  │                  │  │StackError        │  │
+│  │ReceiveAsync()    │  │                  │  │                  │  │
 │  └────────┬─────────┘  └──────────────────┘  └──────────────────┘  │
 │           │                                                        │
 └───────────┼────────────────────────────────────────────────────────┘
@@ -910,3 +912,57 @@ Tester                    ECU
 | SPR=true 时仍调 SendAndWaitAsync | P0 | **已修复**：SPR 分支使用 SendFramesWithoutWaitAsync |
 | 0x27 RequestSeed 可能被误设 SPR | P1 | **已修复**：排除奇数子功能 |
 | 用户无法手动控制 SPR | P2 | 待实现：ViewModel 暴露 SPR 选项 |
+
+---
+
+## 十四、响应早到竞态修复（2026-09-21）
+
+### 14.1 症状与实证
+
+实机日志（TOSUN + CAN FD，P2=50ms）中每会话出现 **1 次**「首个请求被必然重发」：
+
+```
+[Adapter] TX CAN ID=0x725 …        ← 请求帧已上总线（ret=0）
+… 期间夹 20+ 条背景 RX 回调日志 …   ← 窗口被拉长
+[STM] Send 0x725
+[Adapter] ◉ RX ID=0x7A5            ← ECU 响应（亚毫秒级）
+[Adapter] ⚠ 收到目标 RxId=0x7A5 的帧，但没有等待中的请求！   ← 被丢弃
+[ISO-TP] retry=0 响应超时 (50ms)
+[ISO-TP] 响应超时后重试 retry=1/2，重新发送请求
+[ISO-TP] 收到原始帧 … 06 50 03 …   ← 重发后才拿到响应
+```
+
+### 14.2 根因：先发射、后注册（arm-after-fire）
+
+`UdsTransportLayer.SendAndWaitAsync` 原实现为「**先 `SendAsync`（帧上总线）→ 再 `ReceiveAsync`（等待者入队）**」。
+`CanControllerAdapter.OnMessageReceived` 在 `_pendingQueues` 中查不到该 CAN ID 的条目时
+**直接丢弃**该帧（且不进入 `_frameBuffer` 兜底缓存——缓存分支的前置条件正是「队列条目已存在」）。
+因此响应落在「帧上总线 → 等待者入队」窗口内时确定丢失，必然耗尽 P2 超时并重发一次。
+
+「每会话仅 1 次」的解释：`ClearPendingReceivers` 只清理队列内容、**保留 `_pendingQueues` 的字典条目**，
+故同一会话后续轮次的等待者条目已存在，早到帧改走 `_frameBuffer` 缓存路径被随后 `ReceiveAsync` 取回（自愈）。
+
+### 14.3 修复：注册与超时计时解耦
+
+| 层 | 变更 |
+|----|------|
+| `ICanReceiveHandle`（新增抽象） | `WaitAsync(timeoutMs)`：响应超时**自本调用起算**；`IDisposable` 释放未消费的等待者 |
+| `ICanControllerAdapter` | 新增 `BeginReceive(canId, ct)`：仅登记等待者（先查帧缓存、未命中则入队），**不起算计时**；`ReceiveAsync` 保留为 `BeginReceive + WaitAsync` 的等价封装 |
+| `CanControllerAdapter` | 等待者登记/入队从 `ReceiveAsync` 抽到 `BeginReceive`；句柄内部类 `PendingReceiveHandle` 承担超时/取消联动与释放（`Interlocked` 幂等；未消费即释放时标记取消，避免残留吞帧） |
+| `UdsTransportLayer.SendAndWaitAsync` | **单帧路径**改为 `BeginReceive → SendAsync → WaitAsync`（注册严格早于发送；超时仍自发送完成后起算，ECU 不被 N_AsMs 吃掉响应时间）；**多帧路径**保持原序 `SendAsync → ReceiveAsync`（见下） |
+
+**多帧路径的结构性约束（不得预注册）**：多帧请求时 ECU 的流控帧（FC）与最终响应帧**共用 `_rxId`**。
+`IsoTpStateMachine.SendMultiFrameAsync` 在发完 FF 后需以 `ReceiveAsync(_rxId, N_Bs)` 取回 FC 帧，
+若传输层先注册了响应等待者，该等待者会占据队列首部**抢走 FC 帧**，导致 FC 等待超时、整条多帧请求失败。
+故多帧路径不预注册响应等待者；此路径的响应早到由适配器帧缓存兜底——FC 等待已建立该 CAN ID 的队列条目，
+早到帧会被写入 `_frameBuffer` 并由随后的 `ReceiveAsync` 取回。
+回归守卫：`UdsTransportLayerTests.SendAndWaitAsync_MultiFrameRequest_DoesNotPreRegister_KeepsFcExchangeOrdering`。
+
+不变项：`ReceiveNextResponseAsync`（NRC 0x78 续等）与 `IsoTpStateMachine` 内部的 FC/CF 接收仍走
+`ReceiveAsync`（后者本就「先预注册 CF 接收器，再发送 FC」，且等待者条目已存在时可依赖帧缓存兜底）。
+
+### 14.4 验证
+
+- 构建：`dotnet build` 零错误零 CS 警告
+- 测试：全量 **1304** 通过 / 0 失败（新增 `UdsTransportLayerTests` 四例 + `CanControllerAdapterTests.BeginReceive_*` 三例）
+- 实机验证：需 ECU 高流量场景下观察 `⚠ 收到目标 RxId…但没有等待中的请求` 与 `retry=0 响应超时` 是否消失

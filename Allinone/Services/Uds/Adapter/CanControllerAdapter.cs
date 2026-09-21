@@ -18,6 +18,8 @@ namespace Allinone.Services.Uds.Adapter
     /// 使用 TaskCompletionSource 将其转换为 async/await 模型。
     /// 
     /// 修复 P0：ReceiveAsync 从占位实现改为基于观察者模式的实时 CAN 接收。
+    /// 接收注册与超时计时解耦由 <see cref="BeginReceive"/> + <see cref="ICanReceiveHandle.WaitAsync"/>
+    /// 提供（消除「帧已上总线但等待者尚未注册」导致的响应早到丢帧）。
     /// </summary>
     public class CanControllerAdapter : ICanControllerAdapter, ICanMessageObserver, IDisposable
     {
@@ -215,6 +217,17 @@ namespace Allinone.Services.Uds.Adapter
 
         public async Task<byte[]> ReceiveAsync(uint canId, int timeoutMs, CancellationToken ct = default)
         {
+            using var handle = BeginReceive(canId, ct);
+            return await handle.WaitAsync(timeoutMs, ct);
+        }
+
+        /// <summary>
+        /// 注册接收等待者（不启动超时计时）— 供发送请求前调用，消除响应早到竞态。
+        /// 语义与 <see cref="ReceiveAsync"/> 的前半段一致：先查帧缓存，未命中则把等待者入队；
+        /// 超时计时推迟到句柄的 WaitAsync 调用时起算。
+        /// </summary>
+        public ICanReceiveHandle BeginReceive(uint canId, CancellationToken ct = default)
+        {
             ThrowIfNotOpen();
 
             // ★ 先检查帧缓存：如果之前有未消费的帧（如 ECU 不等 FC 就发 CF），立即返回
@@ -226,7 +239,7 @@ namespace Allinone.Services.Uds.Adapter
                     int dumpLen = Math.Min(cached.data.Length, 20);
                     string hexDump = BitConverter.ToString(cached.data, 0, dumpLen).Replace("-", " ");
                     LogDebug($"[Adapter] RX(buffered) CAN ID=0x{canId:X} [{cached.data.Length}字节] [{hexDump}{(cached.data.Length > 20 ? "..." : "")}] age={ageMs}ms");
-                    return cached.data;
+                    return new PendingReceiveHandle(canId, cached.data, null, ct);
                 }
                 // 过期帧丢弃，继续正常接收
                 LogDebug($"[Adapter] 丢弃过期缓存帧 CAN ID=0x{canId:X} age={ageMs}ms");
@@ -240,33 +253,7 @@ namespace Allinone.Services.Uds.Adapter
             var queue = _pendingQueues.GetOrAdd(canId, _ => new ConcurrentQueue<PendingReceiver>());
             queue.Enqueue(receiver);
 
-            try
-            {
-                // 设置超时
-                using var timeoutCts = new CancellationTokenSource(timeoutMs);
-                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, timeoutCts.Token);
-
-                linkedCts.Token.Register(() =>
-                {
-                    // 标记为超时/取消，让 OnMessageReceived 跳过此 receiver
-                    receiver.IsCancelled = true;
-                    // U-6 修复：超时/取消时立即 Dispose CTS，避免 PendingReceiver 泄漏。
-                    // 原问题：若该 canId 再无报文到达，OnMessageReceived 不会触发清理，
-                    // 队列中的 cancelled receiver 及其 CTS 将永久残留，造成内存泄漏。
-                    // 此处主动释放 CTS，receiver 本身由 OnMessageReceived 后续遍历时清理，
-                    // 或由 _pendingQueues 的定期清理兜底（若仍残留则仅占轻量内存）。
-                    try { receiver.Cts.Dispose(); }
-                    catch { /* CTS 已 Dispose 时忽略 */ }
-                    tcs.TrySetException(new TimeoutException(
-                        $"接收超时: CAN ID=0x{canId:X} ({timeoutMs}ms)"));
-                }, useSynchronizationContext: false);
-
-                return await tcs.Task;
-            }
-            finally
-            {
-                cts.Dispose();
-            }
+            return new PendingReceiveHandle(canId, null, receiver, ct);
         }
 
         #region ICanMessageObserver 实现 — 观察者模式获取 CAN 响应
@@ -461,6 +448,76 @@ namespace Allinone.Services.Uds.Adapter
             {
                 Tcs = tcs;
                 Cts = cts;
+            }
+        }
+
+        /// <summary>
+        /// 接收等待句柄实现 — 注册阶段（构造）已完成「帧缓存查询 / 等待者入队」，
+        /// <see cref="WaitAsync"/> 阶段才起算响应超时，使请求可以在发送前就完成注册。
+        ///
+        /// 线程与生命周期说明：
+        ///   1. 已注册的等待者可能在本类 WaitAsync 之前就被 OnMessageReceived 投递并释放其 CTS，
+        ///      故本类捕获注册时的外部取消令牌（而非引用 receiver.Cts）用于联动取消；
+        ///   2. 释放未消费的句柄会把等待者标记为取消，OnMessageReceived 据此丢弃迟到帧，
+        ///      不会吞掉后续响应帧。
+        /// </summary>
+        private sealed class PendingReceiveHandle : ICanReceiveHandle
+        {
+            private readonly uint _canId;
+            private readonly CancellationToken _ct;
+            private readonly byte[]? _readyData;
+            private readonly PendingReceiver? _receiver;
+            private int _disposed; // 0=未释放, 1=已释放
+
+            /// <summary>构造句柄 — 帧缓存命中时传入就绪数据，否则传入已入队的等待者</summary>
+            public PendingReceiveHandle(uint canId, byte[]? readyData, PendingReceiver? receiver, CancellationToken ct)
+            {
+                _canId = canId;
+                _readyData = readyData;
+                _receiver = receiver;
+                _ct = ct;
+            }
+
+            public async Task<byte[]> WaitAsync(int timeoutMs, CancellationToken ct = default)
+            {
+                // 注册时帧缓存已命中：数据就绪，无需等待（也不涉及超时与取消联动）
+                if (_readyData != null) return _readyData;
+
+                var receiver = _receiver!;
+
+                using var timeoutCts = new CancellationTokenSource(timeoutMs);
+                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_ct, ct, timeoutCts.Token);
+
+                linkedCts.Token.Register(() =>
+                {
+                    // 标记为超时/取消，让 OnMessageReceived 跳过此 receiver
+                    receiver.IsCancelled = true;
+                    // U-6 修复：超时/取消时立即 Dispose CTS，避免 PendingReceiver 泄漏。
+                    // 原问题：若该 canId 再无报文到达，OnMessageReceived 不会触发清理，
+                    // 队列中的 cancelled receiver 及其 CTS 将永久残留，造成内存泄漏。
+                    // 此处主动释放 CTS，receiver 本身由 OnMessageReceived 后续遍历时清理，
+                    // 或由 _pendingQueues 的定期清理兜底（若仍残留则仅占轻量内存）。
+                    try { receiver.Cts.Dispose(); }
+                    catch (ObjectDisposedException) { /* CTS 已被并发释放（§5.2.1-2） */ }
+                    receiver.Tcs.TrySetException(new TimeoutException(
+                        $"接收超时: CAN ID=0x{_canId:X} ({timeoutMs}ms)"));
+                }, useSynchronizationContext: false);
+
+                return await receiver.Tcs.Task;
+            }
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+                var receiver = _receiver;
+                if (receiver == null) return;
+
+                // 未消费即释放（发送失败/请求取消）：标记取消，使 OnMessageReceived 丢弃本等待者，
+                // 并交由下一次 ClearPendingReceivers 清理——避免残留等待者吞掉后续响应帧
+                receiver.IsCancelled = true;
+                try { receiver.Cts.Dispose(); }
+                catch (ObjectDisposedException) { /* CTS 已被投递路径或超时回调释放（§5.2.1-1） */ }
             }
         }
     }

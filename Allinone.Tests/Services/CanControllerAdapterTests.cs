@@ -97,6 +97,92 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task BeginReceive_FrameArrivesBeforeWait_DeliveredInsteadOfDropped()
+        {
+            // 回归（响应早到竞态）：发送前注册的等待者必须能接收「注册后、WaitAsync 前」到达的帧。
+            // 旧实现在发送完成后才注册，早到帧因无等待者被直接丢弃（日志 ⚠ 且不进帧缓存）。
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                using var handle = adapter.BeginReceive(RxId, CancellationToken.None);
+
+                // 模拟 ECU 极快响应：帧在发送完成（即 WaitAsync 之前）就到达
+                var early = new byte[] { 0x06, 0x50, 0x03, 0x00, 0x32, 0x01, 0xF4, 0x00 };
+                ((ICanMessageObserver)adapter).OnMessageReceived(this, MakeMessage(RxId, early));
+
+                var data = await handle.WaitAsync(50, CancellationToken.None);
+                data.Should().Equal(early, "预注册的等待者应收到早到帧，而非被丢弃后耗尽超时");
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
+        [Fact]
+        public async Task BeginReceive_DoesNotStartTimeout_UntilWaitAsync()
+        {
+            // 回归：注册阶段不得起算响应超时——否则发送耗时（N_AsMs）会吃掉 ECU 的响应时间
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                using var handle = adapter.BeginReceive(RxId, CancellationToken.None);
+
+                // 注册后静置远超后续超时值：若注册即计时，等待者此时已被判超时并取消
+                await Task.Delay(120);
+
+                var fresh = new byte[] { 0x02, 0x62, 0xF1 };
+                ((ICanMessageObserver)adapter).OnMessageReceived(this, MakeMessage(RxId, fresh));
+
+                var data = await handle.WaitAsync(50, CancellationToken.None);
+                data.Should().Equal(fresh, "超时计时应自 WaitAsync 起算，注册阶段的等待不消耗响应超时");
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
+        [Fact]
+        public async Task BeginReceive_DisposedWithoutWait_DoesNotSwallowNextFrame()
+        {
+            // 反向用例：注册后未等待即释放（发送失败/取消）——等待者须被标记取消，
+            // 不得残留吞掉后续请求的响应帧，也不得把帧缓存给下一个请求
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                adapter.BeginReceive(RxId, CancellationToken.None).Dispose();
+
+                // 释放后到达的帧应被丢弃（等待者已取消），不得被缓存
+                var stale = new byte[] { 0x02, 0x62, 0xF1 };
+                ((ICanMessageObserver)adapter).OnMessageReceived(this, MakeMessage(RxId, stale));
+                await Task.Delay(100);
+
+                var task = adapter.ReceiveAsync(RxId, 300, CancellationToken.None);
+                var completed = await Task.WhenAny(task, Task.Delay(150));
+                completed.Should().NotBeSameAs(task, "被释放的等待者不得缓存帧供下一请求消费");
+
+                // 清理：投递真帧让等待完成
+                var fresh = new byte[] { 0x03, 0x62, 0xF1, 0x90 };
+                ((ICanMessageObserver)adapter).OnMessageReceived(this, MakeMessage(RxId, fresh));
+                (await task.WaitAsync(TimeSpan.FromSeconds(5))).Should().Equal(fresh);
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
+        [Fact]
         public void OnChannelStatusChanged_Disconnected_RaisesErrorOccurredWithChannelErrorKind()
         {
             // 回归：通道断开属总线生命周期事件——ErrorOccurred 须标注 ChannelError，
