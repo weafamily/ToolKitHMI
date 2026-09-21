@@ -225,5 +225,52 @@ namespace Allinone.Tests.ViewModels
             await Task.Delay(200);
             attachCount.Value.Should().Be(1);
         }
+
+        // ──────────── 配置编码告警（中文乱码回归守卫） ────────────
+
+        /// <summary>
+        /// 回归守卫：input.json 以 GBK/ANSI 保存时，中文描述按 UTF-8 解码会产生 U+FFFD（界面显示 □）。
+        /// 加载器必须显式 Warn 告警，不得静默乱码；乱码不阻断加载。
+        /// 临时替换共享配置文件（同集合串行），finally 还原。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_NonUtf8ConfigFile_LogsWarnAndKeepsLoading()
+        {
+            var configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "input.json");
+            var original = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
+            var logMock = new Mock<ILogService>(MockBehavior.Loose);
+            var (canMock, _) = CreateCanMock();
+
+            try
+            {
+                // GBK 字节序列 "没贴片"（0xC3BB 0xCCF9 0xC6AC）：按 UTF-8 解码得到 û + U+FFFD + Ƭ
+                var gbkBytes = new byte[] { 0x44, 0x31, 0x39, 0xC3, 0xBB, 0xCC, 0xF9, 0xC6, 0xAC };
+                // 以 Latin1 逐字节写回，保证落盘字节原样（不被 UTF-8 重编码）
+                var json = "{\"Frames\":[{\"FrameIndex\":0,\"CanId\":1535,\"DataLength\":8}]," +
+                           "\"Signals\":[{\"FrameIndex\":0,\"ByteIdx\":0,\"BitOffset\":0," +
+                           "\"EnumId\":\"SI_X_IN\",\"Description\":\"" +
+                           System.Text.Encoding.Latin1.GetString(gbkBytes) + "\"}]}";
+                File.WriteAllBytes(configPath, System.Text.Encoding.Latin1.GetBytes(json));
+
+                var vm = new InputDataViewModel(logMock.Object, canMock.Object);
+                await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+                await WaitUntilAsync(() => vm.Cards.Count >= 1, "非 UTF-8 配置未在超时内完成加载");
+
+                vm.Cards[0].Description.Should().Contain("\uFFFD", "GBK 中文按 UTF-8 解码必然产生替换字符");
+                logMock.Verify(
+                    l => l.Warn(
+                        It.Is<string>(s => s.IndexOf("不是有效的 UTF-8", StringComparison.Ordinal) >= 0),
+                        It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                    Times.Once,
+                    "非 UTF-8 配置必须伴随告警，不得静默乱码");
+            }
+            finally
+            {
+                if (original != null)
+                    File.WriteAllBytes(configPath, original);
+                else
+                    File.Delete(configPath);
+            }
+        }
     }
 }

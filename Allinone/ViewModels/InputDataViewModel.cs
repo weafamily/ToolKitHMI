@@ -93,12 +93,12 @@ namespace Allinone.ViewModels
                 if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
                 {
                     json = await File.ReadAllTextAsync(configPath, System.Text.Encoding.UTF8);
-                    LogInfo($"[{nameof(InputDataViewModel)}] 使用外部配置文件: {configPath}");
+                    LogConfigLoaded(configPath, json);
                 }
                 else
                 {
                     json = EmbeddedResourceHelper.ReadResourceAsString("Files.input.json");
-                    LogInfo($"[{nameof(InputDataViewModel)}] 使用嵌入式资源配置");
+                    LogConfigLoaded("内嵌资源 Files.input.json", json);
                 }
             }
             catch (Exception ex)
@@ -409,6 +409,25 @@ namespace Allinone.ViewModels
             public int CardIndex;
             public int ByteIdx;
             public int BitOffset;
+        }
+
+        /// <summary>
+        /// 记录配置来源，并对非 UTF-8 内容显式告警。
+        /// <para>input.json 要求为 UTF-8（无 BOM）：中文描述一旦以 GBK/ANSI 保存，
+        /// 按 UTF-8 解码会产生 U+FFFD 替换字符（界面显示为 □ 乱码）。
+        /// 此处检出后告警，避免乱码静默出现难以定位。</para>
+        /// </summary>
+        /// <param name="source">配置来源描述（文件路径或内嵌资源名）</param>
+        /// <param name="json">已读取的配置文本</param>
+        private void LogConfigLoaded(string source, string? json)
+        {
+            LogInfo($"[{nameof(InputDataViewModel)}] 使用配置文件: {source}");
+
+            if (json != null && json.IndexOf('\uFFFD') >= 0)
+            {
+                LogWarn($"[{nameof(InputDataViewModel)}] 配置文件不是有效的 UTF-8 编码，中文将显示为乱码，" +
+                    $"请另存为 UTF-8（无 BOM）: {source}");
+            }
         }
     }
 }
