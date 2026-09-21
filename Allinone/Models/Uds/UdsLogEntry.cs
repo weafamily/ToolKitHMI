@@ -98,7 +98,11 @@ namespace Allinone.Models.Uds
         }
 
         private bool _isPositive;
-        public bool IsPositive { get => _isPositive; set => SetProperty(ref _isPositive, value); }
+        public bool IsPositive
+        {
+            get => _isPositive;
+            set { if (SetProperty(ref _isPositive, value)) RaisePropertyChanged(nameof(StatusDisplay)); }
+        }
 
         private long _pendingId;
 
