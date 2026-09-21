@@ -97,7 +97,7 @@
       "ByteIdx": 1,
       "BitOffset": 3,
       "EnumId": "SI_S1_DI_RES_1_IN",
-      "Description": "D19û��Ƭ"
+      "Description": "D19没贴片"
     },
     {
       "FrameIndex": 0,
@@ -111,7 +111,7 @@
       "ByteIdx": 1,
       "BitOffset": 5,
       "EnumId": "SI_S1_DI_RES_4_IN",
-      "Description": "D25û��Ƭ"
+      "Description": "D25没贴片"
     },
     {
       "FrameIndex": 0,
