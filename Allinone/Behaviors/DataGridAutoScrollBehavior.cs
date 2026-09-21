@@ -72,9 +72,11 @@ namespace Allinone.Behaviors
 
         private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
-            // Add：单条/多条目日志（BatchObservableCollection.AddRange 提交为单次多条目 Add）；
-            // Reset：批量清空/裁剪（ClearItemsBatch/RemoveRangeBatch）——
+            // Add：单条/多条目日志（BatchObservableCollection.AddRange 提交为逐条 Add）；
+            // Reset：整体替换/清空（ReplaceAll/ClearItemsBatch）——
             // 统一走节流器合并滚动，避免高频强制布局。
+            // 头部裁剪（RemoveRangeBatch）已改为增量 Remove 通知（H-1），不触发滚动跟随：
+            // 每次裁剪前必有一条新日志 Add 触发跟随，无需为裁剪单独滚动。
             if (e.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Reset)
             {
                 _throttle?.Trigger();

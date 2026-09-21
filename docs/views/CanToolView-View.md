@@ -51,7 +51,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 
 | 类别 | 要求 | 代码依据 |
 |---|---|---|
-| 性能-UI 刷新 | 报文批量刷新周期 50ms，仅触发一次 Reset 通知 | `BatchIntervalMs=50`（`CanToolViewModel.cs:105`）；`BatchObservableCollection.AddRange`（`BatchObservableCollection.cs:111-124`） |
+| 性能-UI 刷新 | 报文批量刷新周期 50ms，提交为逐条增量 Add 通知（无 Reset 全量重建） | `BatchIntervalMs=50`（`CanToolViewModel.cs:105`）；`BatchObservableCollection.AddRange`（`BatchObservableCollection.cs:111-147`） |
 | 性能-速率统计 | 统计定时器 2000ms（降低 Dispatcher 封送频次） | `CanToolViewModel.cs:1228,1260` |
 | 性能-内存上限 | 待刷新队列 10000、UI 列表 10000、发送队列 1000 | `:82`、`:104`、`CanSendQueue.cs:24` |
 | 性能-硬件 IO | 通道枚举/波特率查询/TOSUN 映射刷新全部 `Task.Run` 后台化 | `CanToolViewModel.cs:571-572,782,1447` |
@@ -150,7 +150,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 ### 2.5 关键 OOP 决策
 
 1. **周期任务封装（`PeriodicLoopRunner`）**：`timer/cts/loopTask` 全部内聚私有，循环体只持有局部引用，`Start` 幂等（内部先停旧循环），`Stop` 非阻塞（取消+释放 CTS，火并遗忘续体观察任务完成，不再 `Task.Wait` 以避免 UI 线程死锁），单次 tick 异常经 `onTickFaulted` 回调后循环继续 —— 根除"Stop 置 null 后循环 NRE"与"未观察任务异常"（`PeriodicLoopRunner.cs:19-178`；VM 用法 `:1493-1498`）。
-2. **批量集合（`BatchObservableCollection`）**：`AddRange` / `RemoveRangeBatch` / `ClearItemsBatch` 用 `_suppressCount` 抑制中间通知，末尾仅发一次 `Reset`；非 UI 线程操作统一 `BeginInvoke(Background)` 异步封送（不用同步 `Invoke`，规避死锁）（`BatchObservableCollection.cs:72-97,111-124,153-165,174-186,230-242`）。
+2. **批量集合（`BatchObservableCollection`）**：`AddRange` / `RemoveRangeBatch` 对内静默完成、对外**逐条增量 Add/Remove 通知**（`RemoveRangeBatch` 原为单次 `Reset`，H-1 改为逐条 `Remove`——Reset 会让 DataGrid 丢弃行容器全量重建、重置滚动与选中态；报文饱和后每帧都要裁剪，逐帧 Reset 是卡顿主因）；`ReplaceAll` / `ClearItemsBatch` 保持单次 `Reset`；非 UI 线程操作统一 `BeginInvoke(Background)` 异步封送（不用同步 `Invoke`，规避死锁）（`BatchObservableCollection.cs:111-147,153-165,174-186,230-274`）。
 3. **空对象降级**：驱动构造失败时 Manager 以 `NullCanService.Instance` 替代 null，查询路径零判空返回安全默认值，连接路径由 `IsCurrentServiceAvailable` 给精确错误（`CanServiceManager.cs:42,230-233`；`NullCanService.cs:22-77`）。
 4. **观察者仅注册到 Manager 层**：硬件层消息经内部转发器 `ManagerForwarder` 汇总到 `MessageSubject`，避免双重通知（`CanServiceManager.cs:533-550`；VM 仅调 `AttachObserver` `:978`）。
 5. **线程归属明确化（P1-3）**：后台线程只做"只读合并决策"，`CanMessageModel` 属性写入与集合变更统一回 UI 线程执行，消除非 UI 线程 `PropertyChanged` 与 `DateTime` 撕裂读（`:1046-1134`）。
@@ -207,8 +207,8 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 2. UI 线程快速 `TryDequeue` 全量到 `batch`（μs 级）。
 3. `Task.Run` 后台：按 `MergeKey` 在 `lock (_mergeLock)` 内决策 —— 命中→加入 `updates`；未命中→`Count=1`、`LastUpdated=Now`、写入 `_mergeDict`、加入 `toAdd`。
 4. `UiDispatcher.TryBeginInvoke(Background)`：先对 `updates` 执行 `Count++` 与 `RawData/Timestamp/Length/FrameTypeDisplay/FrameType/BrsDisplay/LastUpdated` 写入（属性通知归 UI 线程）。
-5. `toAdd.Count > 0` → `Messages.AddRange(toAdd)`（一次 Reset）。
-6. 溢出处理：`overflow = Messages.Count - MaxMessages > 0` → 锁内移除前 `overflow` 项的 `MergeKey` → `Messages.RemoveRangeBatch(overflow)`（一次 Reset）。
+5. `toAdd.Count > 0` → `Messages.AddRange(toAdd)`（逐条 Add 通知）。
+6. 溢出处理：`overflow = Messages.Count - MaxMessages > 0` → 锁内移除前 `overflow` 项的 `MergeKey` → `Messages.RemoveRangeBatch(overflow)`（逐条增量 Remove 通知，H-1：不再 Reset）。
 7. 无筛选：统计栏展示 `MessageRateText`（速率）与 `BusLoadText`（负载率）——两者均为 VM 计算属性，-1 时显示 `--` 占位（统计未启动/不支持/未连接）。
 8. `finally` 复位 `_isFlushing = 0`。
 

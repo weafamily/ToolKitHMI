@@ -11,8 +11,10 @@ using Allinone.Services.Logging;
 namespace Allinone.Globals
 {
     /// <summary>
-    /// 支持批量操作的 ObservableCollection，在批量添加/清除时仅触发一次 CollectionChanged 通知，
-    /// 避免频繁更新 UI 导致的卡滞问题。
+    /// 支持批量操作的 ObservableCollection。
+    /// 通知策略：批量变形（添加/头部裁剪）对内静默完成、对外<b>逐条</b>发出增量
+    /// Add/Remove 通知（WPF ListCollectionView 不支持范围通知，而 Reset 会让 DataGrid
+    /// 丢弃全部行容器重建、重置滚动与选中态）；仅整体替换/清空使用单次 Reset。
     /// 线程安全：所有修改操作自动调度到 UI 线程，防止跨线程操作导致的异常。
     /// </summary>
     /// <typeparam name="T">集合元素类型</typeparam>
@@ -222,9 +224,16 @@ namespace Allinone.Globals
         }
 
         /// <summary>
-        /// 批量移除前 count 个元素，仅触发一次 Reset 通知。
-        /// 避免 RemoveAt(0) 循环逐条移除产生 N 次 CollectionChanged 通知风暴。
+        /// 批量移除前 count 个元素（日志/报文列表超上限时的头部裁剪）。
+        /// <para>
+        /// 通知语义（H-1 修复）：条目内部移除后<b>逐条触发 Remove 通知（索引恒为 0，携带被移除项）</b>，
+        /// 与 <see cref="AddRange"/> 的逐条 Add 通知对称。相比 Reset：DataGrid 不丢弃已实现行容器
+        /// 重建（Reset 会令虚拟化失效、滚动位置与选中态被重置）——日志饱和后每新增一行都要裁剪一次，
+        /// 逐行 Reset 是 UI 卡顿的主因；相比多条目范围 Remove：WPF ListCollectionView 不支持范围通知
+        /// （ValidateCollectionChangedEventArgs 抛 NotSupportedException）。逐条通知语义与
+        /// ObservableCollection.RemoveItem 一致（先改内部列表、再发 Remove 通知）。
         /// 自动调度到 UI 线程执行，确保线程安全（P1-22：异步调度，不阻塞调用线程）。
+        /// </para>
         /// </summary>
         /// <param name="count">要移除的元素数量（从头部开始）</param>
         public void RemoveRangeBatch(int count)
@@ -249,18 +258,21 @@ namespace Allinone.Globals
                 return;
             }
 
-            Interlocked.Increment(ref _suppressCount);
-            try
+            // H-1：逐条增量移除——Items.RemoveAt 直接作用于内部列表（不经过 RemoveItem 重写、
+            // 无自动通知），随后手工补发与 ObservableCollection.RemoveItem 等价的 Remove 通知
+            // （携被移除项、索引恒为 0：每次都移除当时的首项）。监听方（DataGrid）按增量移除
+            // 处理，不重建行容器，也无需 _suppressCount 抑制中间通知。
+            for (int i = 0; i < count; i++)
             {
-                for (int i = 0; i < count; i++)
-                    Items.RemoveAt(0);
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _suppressCount);
+                var removed = Items[0];
+                Items.RemoveAt(0);
+                OnCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Remove, removed, 0));
             }
 
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            // 与 ObservableCollection.RemoveItem 对齐的派生属性通知：批量结束后发一次即可
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Count"));
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Item[]"));
         }
 
         /// <summary>

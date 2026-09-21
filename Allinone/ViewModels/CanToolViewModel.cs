@@ -1107,8 +1107,9 @@ namespace Allinone.ViewModels
                         {
                             Messages.AddRange(toAdd);
 
-                            // C-11 修复：批量移除超限消息，仅触发一次 Reset 通知
-                            // 避免 RemoveAt(0) 循环逐条移除产生 N 次 CollectionChanged 通知风暴
+                            // C-11 修复：批量移除超限消息
+                            // H-1：RemoveRangeBatch 为逐条增量 Remove 通知（不再 Reset）——
+                            // 报文饱和后每帧都要裁剪，Reset 会令 DataGrid 丢弃行容器全量重建（卡顿）
                             int overflow = Messages.Count - MaxMessages;
                             if (overflow > 0)
                             {

@@ -107,6 +107,67 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task RemoveRangeBatch_RaisesPerItemRemoveEvents_AtHeadIndex_NoReset()
+        {
+            var collection = new BatchObservableCollection<int>();
+            await DispatcherHelper.InvokeAsync(() => collection.AddRange(new[] { 1, 2, 3, 4, 5 }));
+
+            int removeEvents = 0;
+            int resetEvents = 0;
+            var removedValues = new List<int>();
+            var removedIndexes = new List<int>();
+
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                collection.CollectionChanged += (_, e) =>
+                {
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Remove)
+                    {
+                        removeEvents++;
+                        removedValues.Add((int)e.OldItems![0]!);
+                        removedIndexes.Add(e.OldStartingIndex);
+                    }
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                        resetEvents++;
+                };
+
+                collection.RemoveRangeBatch(2);
+            });
+
+            removeEvents.Should().Be(2, "头部裁剪应逐条 Remove 通知（H-1：增量移除）");
+            removedValues.Should().Equal(new[] { 1, 2 }, "应移除头部元素");
+            removedIndexes.Should().Equal(new[] { 0, 0 }, "头部裁剪的移除索引恒为 0（每次移除当时的首项）");
+            resetEvents.Should().Be(0, "不得触发 Reset——否则 DataGrid 丢弃行容器全量重建，日志饱和后逐行卡顿");
+            collection.Should().Equal(new[] { 3, 4, 5 }, "剩余元素应为原尾部元素");
+        }
+
+        [Fact]
+        public async Task RemoveRangeBatch_CountNotLessThanCount_ClearsWithSingleReset()
+        {
+            var collection = new BatchObservableCollection<int>();
+            await DispatcherHelper.InvokeAsync(() => collection.AddRange(new[] { 1, 2, 3 }));
+
+            int resetEvents = 0;
+            int removeEvents = 0;
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                collection.CollectionChanged += (_, e) =>
+                {
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                        resetEvents++;
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Remove)
+                        removeEvents++;
+                };
+
+                collection.RemoveRangeBatch(3);
+            });
+
+            collection.Should().BeEmpty("count >= Count 时应整体清空");
+            resetEvents.Should().Be(1, "整体清空保持单次 Reset 语义（DataGrid 单次重建）");
+            removeEvents.Should().Be(0, "整体清空路径不产生逐条 Remove 通知");
+        }
+
+        [Fact]
         public async Task ReplaceAll_OnUiThread_ReplacesContentWithSingleReset()
         {
             var collection = new BatchObservableCollection<int>();
