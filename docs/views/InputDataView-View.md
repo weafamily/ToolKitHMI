@@ -43,7 +43,7 @@
 |---|---|---|
 | 渲染性能 | 大信号量下仅渲染可视区域 | `InputDataView.xaml:19-21,34-35` |
 | 派发吞吐 | 观察者派发有界队列 4096、批量 64 条/批，满则丢新帧 + Warn | `CanMessageSubject.cs:32,35,155-161` |
-| 线程模型 | 位运算在派发线程完成，UI 更新经 `Dispatcher.BeginInvoke` | `:292-317` |
+| 线程模型 | 位运算在派发线程完成，UI 更新经 `UiDispatcher.TryBeginInvoke` | `:292-317` |
 | 异常隔离 | 观察者回调异常由 Subject 逐条捕获，不影响其它观察者 | `CanMessageSubject.cs:179-194` |
 | 资源回收 | `KeepAlive=false` + `OnNavigatedFrom` + `Destroy` 双重注销 | `:240,249,266` |
 | 抗竞态 | 异步加载期间离开不得注册观察者 | `ActivationScope.cs:26-40`、`:191,197` |
@@ -115,7 +115,7 @@ InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMembe
 
 **③ 解析元信息值类型化**　`SignalParseInfo`（`:360-365`）为 `private struct`（三个 `int`），热路径按值读取、零堆分配。
 
-**④ 计算/呈现分离**　派发线程只做位运算并写入本地 `(int,bool)[]`（`:292-305`），UI 线程只做属性赋值（`:308-317`）——跨线程边界压缩为一次 `BeginInvoke`。
+**④ 计算/呈现分离**　派发线程只做位运算并写入本地 `(int,bool)[]`（`:292-305`），UI 线程只做属性赋值（`:308-317`）——跨线程边界压缩为一次 `UiDispatcher.TryBeginInvoke`。
 
 **⑤ 派生属性驱动样式**　卡片颜色由 `InputDataCardModel.IsRunning` setter 主动通知 `StatusDotBrush`/`CardBorderBrush`（`InputDataCardModel.cs:45-58,61-68`），XAML 直接绑定、无转换器（AGENTS 9.3）。
 
@@ -181,16 +181,16 @@ InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMembe
 4. 分配 (cardIndex, isHigh)[signals.Count]                  (:292)
 5. 逐信号：DataLength > ByteIdx → bit = (Data[ByteIdx] >> BitOffset) & 0x01,
    isHigh = (bit==1)；否则（帧长不足）→ isHigh = false       (:296-304)
-6. Application.Current?.Dispatcher.BeginInvoke → 逐项 idx < Cards.Count 守卫后
+6. UiDispatcher.TryBeginInvoke（优先级 Normal）→ 逐项 idx < Cards.Count 守卫后
    Cards[idx].IsRunning = high                              (:308-317)
 ```
 
 - 步骤 2 的本地快照使「加载期重建 `_signalMap`」与「派发线程读取」无撕裂风险（引用赋值原子）。
-- 步骤 6 的 `idx < Cards.Count` 是索引越界防线，覆盖「映射已更新但 Cards 尚未补齐」的瞬时窗口；`Application.Current?` 使无 Application 时（单测/关机期）静默跳过。
+- 步骤 6 的 `idx < Cards.Count` 是索引越界防线，覆盖「映射已更新但 Cards 尚未补齐」的瞬时窗口；`UiDispatcher.TryBeginInvoke` 在无 Dispatcher 时（单测/关机期）返回 false 并静默丢弃。
 
 #### 3.2.3 `HandleChannelStatusChanged()`（`:321-340`）与 `DetachObserver()`（`:344-357`）
 
-断开：LogWarn（含 `ChannelNumber`，`:325`）+ `BeginInvoke` 全部卡片 `IsRunning=false`（`:326-332`）。连接：`connected = _canManager.GetConnectedChannel()`（`:336`，**未包 try-catch**）+ LogInfo 记录活跃通道。
+断开：LogWarn（含 `ChannelNumber`，`:325`）+ `UiDispatcher.TryBeginInvoke` 全部卡片 `IsRunning=false`（`:326-332`）。连接：`connected = _canManager.GetConnectedChannel()`（`:336`，**未包 try-catch**）+ LogInfo 记录活跃通道。
 `DetachObserver`：`_canObserver==null` 直接返回（幂等）→ `DetachObserver` → 置 null → LogInfo；异常记 Error 但 **不重置 `_canObserver`**（`:353-356`）。
 
 > **事实提示**：`:336` 若在硬件切换/释放窗口抛 `ObjectDisposedException`/`InvalidOperationException`，异常在派发线程抛出，由 `CanMessageSubject.cs:188-193` 捕获记 Error——不会崩溃，但与 `OutputDataViewModel.cs:300-309` 的显式降级风格不一致，属可观测差异点（TC-IN-13）。
@@ -220,7 +220,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | `File.ReadAllTextAsync` | 线程池 IO | `JsonConfigLoader.cs:74`（`ConfigureAwait(false)`） |
 | `await` 续体（映射构建 + `Cards.Add`） | **UI 线程**（捕获 `DispatcherSynchronizationContext`） | `Cards.Clear()`(:96) 与 `Cards.Add`(:162) 均在 UI 线程；信号量极大时出现可观测 UI 停顿 |
 | `HandleMessageReceived` / `HandleChannelStatusChanged` | Subject 单消费者派发线程 | `CanMessageSubject.cs:67,167-208` |
-| 卡片属性写入 | UI 线程（`BeginInvoke`） | `:308,326` |
+| 卡片属性写入 | UI 线程（`TryBeginInvoke`） | `:308,326` |
 | `OnNavigatedFrom` / `Destroy` | UI 线程（Prism 导航 / Region 移除 / `App.OnExit`） | `:243,260` |
 
 同步原语：**本页不使用任何锁**。安全性来自三条约束：① `_signalMap` 构建完成后不再修改，热路径经本地快照读取；② 所有卡片属性写入串行化到 UI 线程；③ `ActivationScope` 的 `_generation/_active` 仅在 UI 线程读写（`Enter`/`Leave`/`IsCurrent` 全部由 UI 线程发起），故其非 `volatile` 字段（`ActivationScope.cs:16-17`）在本页使用模式下无可见性问题。
@@ -366,7 +366,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | TC-IN-06 | 已注册观察者，信号 `Byte0.0` | 以 `Rx, Id=0x5FF, Data[0]=0x01` 触发回调并泵送 Dispatcher；随后发 `Data[0]=0x00` | `Cards[0].IsRunning` 依次 `true`→`false`；`StatusDotBrush`/`CardBorderBrush` 在 `#00A86B` 与 `#9AA0A6`/`#E6E8EC` 间切换 |
 | TC-IN-07 | 已注册观察者 | 发 `Direction=Tx, Id=0x5FF, Data[0]=0x01`；再发未配置的 `Id=0x123` | 所有卡片 `IsRunning` 保持 false（`:285` 过滤 Tx；`:289` 未命中直接返回） |
 | TC-IN-08 | 信号 `ByteIdx=7`，收到 `DataLength=4` 的 Rx 帧 | 触发回调 | 该卡片 `IsRunning==false`（帧长不足视为熄灭，`:301-304`），不抛异常 |
-| TC-IN-09 | 多信号同帧（`Byte0.0` 与 `Byte0.1`），`Data[0]=0x02` | 触发一次回调 | `Byte0.0` 卡片 false、`Byte0.1` 卡片 true（同批一次 `BeginInvoke` 内完成） |
+| TC-IN-09 | 多信号同帧（`Byte0.0` 与 `Byte0.1`），`Data[0]=0x02` | 触发一次回调 | `Byte0.0` 卡片 false、`Byte0.1` 卡片 true（同批一次 `UiDispatcher.TryBeginInvoke` 内完成） |
 | TC-IN-10 | 卡片已点亮 | 触发 `OnChannelStatusChanged(state=Disconnected)` 并泵送 | 全部卡片 `IsRunning==false`；Warn 含「CAN 通道已断开」（`:325`） |
 | TC-IN-11 | `IsAvailable=false` | `OnNavigatedTo` | `Cards` 正常填充；`AttachObserver` 0 次；Warn 含「CAN 管理器不可用」（`:205`） |
 | TC-IN-12 | 配置 `Signals` 为空数组 | `OnNavigatedTo` | `Cards.Count==0`；`AttachObserver` 0 次（`:209-213` 映射空短路）；Warn 含「没有有效信号配置」 |
@@ -398,7 +398,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | **通道断开 / 恢复期竞态** | `state=Disconnected`；`GetConnectedChannel()` 抛异常 | 前者全部熄灭 + Warn；后者回调抛出 → Subject 隔离，无全局弹窗 | `:323-336` |
 | **导航竞态（进入→离开 / 离开→再进入）** | 大配置 + 同动作 To/From；连续 From/To | 前者不注册观察者（无泄漏）；后者新代际生效可正常注册 | `ActivationScope.cs:26-40,58` |
 | **重复进入同实例** | 连续两次 `OnNavigatedTo` | 观察者不重复注册；`Cards` 先清空再重建 → 数量稳定不累加、`CardIndex` 与索引始终对齐 | `:96,137,201` |
-| **无 `Application.Current`** | 纯单测无 WPF Application | `BeginInvoke` 被空条件跳过，卡片状态不更新，不抛异常 | `:308,326` |
+| **无 WPF Application / Dispatcher** | 纯单测无 WPF Application | `UiDispatcher.TryBeginInvoke` 返回 false 并静默丢弃，卡片状态不更新，不抛异常 | `:308,326` |
 | **派发队列饱和** | 高频报文压测（>4096 待派发） | 丢弃新帧 + Warn「派发队列已满」，UI 不冻结 | `CanMessageSubject.cs:32,155-161` |
 | **`AttachObserver` 抛异常 / Subject 已释放** | Mock 抛出；`Dispose` 后 `Attach` | `_canObserver` 置回 null（`:232`），页面可用但无数据；Error 日志 | `:229-233`、`CanMessageSubject.cs:88-92` |
 

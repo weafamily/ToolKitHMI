@@ -4,7 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Windows;
+using System.Windows.Threading;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
 using Allinone.Globals;
@@ -304,8 +304,8 @@ namespace Allinone.ViewModels
                 }
             }
 
-            // 切回 UI 线程更新卡片状态图标
-            Application.Current?.Dispatcher.BeginInvoke(() =>
+            // 切回 UI 线程更新卡片状态图标（经 UiDispatcher 统一封送，优先级与原默认一致：AGENTS 3.3）
+            UiDispatcher.TryBeginInvoke(() =>
             {
                 foreach (var (idx, high) in signalStates)
                 {
@@ -314,7 +314,7 @@ namespace Allinone.ViewModels
                         Cards[idx].IsRunning = high;
                     }
                 }
-            });
+            }, DispatcherPriority.Normal);
         }
 
         /// <summary>通道连接状态变化回调</summary>
@@ -323,13 +323,13 @@ namespace Allinone.ViewModels
             if (!status.IsConnected)
             {
                 LogWarn($"[{nameof(InputDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
-                Application.Current?.Dispatcher.BeginInvoke(() =>
+                UiDispatcher.TryBeginInvoke(() =>
                 {
                     foreach (var card in Cards)
                     {
                         card.IsRunning = false;
                     }
-                });
+                }, DispatcherPriority.Normal);
             }
             else
             {

@@ -222,7 +222,7 @@ A1. _ = SendTestFrameAsync(message, card, turnOn, generation)                   
 
 `SendTestFrameAsync`（`:402-425`）：`await SendAsync` → 成功 LogInfo（ID/Ch/PWM|DIG/Byte.Bit/ON|OFF/Signal/Data 十六进制串，`:407-413`）；返回 false → Warn + `RollbackIfCurrent`（`:414-418`）；异常 → Error + `RollbackIfCurrent`（`:420-424`）。
 `RollbackIfCurrent`（`:431-439`）：`_cardGeneration.TryGetValue(card, out current) && current != generation` → LogDebug 丢弃；否则 `RollbackCardState`。
-`RollbackCardState`（`:444-479`）：经 `Dispatcher.BeginInvoke` 在 UI 线程置 `IsSelected = !turnOn`（`:446`），并回滚 `cached` 中该字节/位；PWM 由 ON 回滚 → 置 0（`:457-461`），由 OFF 回滚 → **重新取随机占空比**（`:468-473`）。此处直接改 `cached` 引用内容而非 Clone，因回滚与点击同在 UI 线程串行，无数据竞争。
+`RollbackCardState`（`:444-479`）：经 `UiDispatcher.TryBeginInvoke` 在 UI 线程置 `IsSelected = !turnOn`（`:446`），并回滚 `cached` 中该字节/位；PWM 由 ON 回滚 → 置 0（`:457-461`），由 OFF 回滚 → **重新取随机占空比**（`:468-473`）。此处直接改 `cached` 引用内容而非 Clone，因回滚与点击同在 UI 线程串行，无数据竞争。
 
 #### 3.2.3 `ClearAllOutputs()` 语义（`:530-575`）与 `SendClearFramesAsync()`（`:578-623`）
 
@@ -248,7 +248,7 @@ SendClearFramesAsync:
 
 #### 3.2.4 `HandleMessageReceived()` / `HandleChannelStatusChanged()` / `DetachObserver()`（`:663-738`）
 
-解析与 Input 页同构：`Direction != Rx` 返回（`:665`）→ `_signalMap` 本地快照（`:667-671`）→ 派发线程内 `(Data[ByteIdx] >> BitOffset) & 1`（`:678`），帧长不足视为 false（`:680-686`）→ 单次 `Dispatcher.BeginInvoke` 内以 `idx < Cards.Count` 守卫写 `IsRunning`（`:690-699`）；**绝不触碰 `IsSelected`**。
+解析与 Input 页同构：`Direction != Rx` 返回（`:665`）→ `_signalMap` 本地快照（`:667-671`）→ 派发线程内 `(Data[ByteIdx] >> BitOffset) & 1`（`:678`），帧长不足视为 false（`:680-686`）→ 单次 `UiDispatcher.TryBeginInvoke` 内以 `idx < Cards.Count` 守卫写 `IsRunning`（`:690-699`）；**绝不触碰 `IsSelected`**。
 状态回调：断开 → Warn + 全部 `IsRunning=false`（`:704-713`）；连接 → `GetConnectedChannel()` **未包 try-catch**（`:715`）+ Info，异常将由 `CanMessageSubject.cs:189-194` 隔离——与点击/清空路径显式降级不一致，属可观测差异点（TC-OUT-28）。
 `DetachObserver`（`:725-738`）：`_canObserver==null` 直接返回（幂等）；异常记 Error 但**不复位** `_canObserver`。
 
@@ -279,7 +279,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | 配置加载 `IJsonConfigLoader.LoadAsync`（内部读外部文件 `File.ReadAllTextAsync`，`JsonConfigLoader.cs:74`） | 线程池 IO | `:127` |
 | `await` 续体（双映射 + `Cards.Add` + `ClearAllOutputs`） | **UI 线程** | `:134-238,497`；大配置时 UI 有可观测停顿 |
 | `SendTestFrameAsync` / `SendClearFramesAsync` | 线程池（`await` 续体） | `:402,578` |
-| `RollbackCardState` 主体 | UI（`BeginInvoke`） | `:444` |
+| `RollbackCardState` 主体 | UI（`TryBeginInvoke`） | `:444` |
 | `HandleMessageReceived` / `HandleChannelStatusChanged` | Subject 单消费者派发线程 | `CanMessageSubject.cs:168-197` |
 | `OnNavigatedFrom` / `Destroy` | UI | `:633,649` |
 
@@ -500,7 +500,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | `TestFrameIndex` 重复 / 悬空 | 重复键 / 引用不存在测试帧 | 后者覆盖前者不抛异常；悬空静默兜底 `TestCanId=0`（无告警）→ 向 ID 0 发送 | `:157,198-208` |
 | 监控帧长不足 / `MonitorByteIdx` 为负 | 8 字节帧 + `ByteIdx=63` / `ByteIdx=-1` | 前者视为熄灭；后者抛 `IndexOutOfRangeException` 被 Subject 隔离记 Error | `:678-686`、`CanMessageSubject.cs:189` |
 | 导航竞态（进入→离开）/ 重复进入同实例 | 大配置 + 同动作 To/From；连续两次 `OnNavigatedTo` | 前者不清空输出（`:492` 会话失效即返回，`:497` 未执行）、不注册观察者；后者观察者仍只注册 1 次、卡片**不累加**（加载开头重置 `:119-125`）、`CardIndex` 与 `Cards` 索引对齐（`:174`） | `:119-125,174,492,497,500` |
-| 无 `Application.Current` / 派发队列饱和 | 纯单测无 WPF Application；高频监控帧 >4096 待派发 | 前者 `BeginInvoke` 被跳过不抛异常；后者丢弃新帧 + Warn，UI 不冻结 | `:444,690`、`CanMessageSubject.cs:156-161` |
+| 无 `Application.Current` / 派发队列饱和 | 纯单测无 WPF Application；高频监控帧 >4096 待派发 | 前者 `TryBeginInvoke` 返回 false 并静默丢弃不抛异常；后者丢弃新帧 + Warn，UI 不冻结 | `:444,690`、`CanMessageSubject.cs:156-161` |
 | `AttachObserver` 抛异常 / Subject 已释放 | Mock 抛出 / `Dispose` 后 `Attach` | `_canObserver=null`，页面仍可点击发送 | `:516-520`、`CanMessageSubject.cs:88-92` |
 
 ### 6.3 可测性说明
@@ -509,7 +509,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 
 **卡片可直接构造（本页最强可测性优势）**：`OutputDataCardModel` 的测试帧字段均为公开 `set`（`OutputDataCardModel.cs:35-40`），点击逻辑**无需加载 `output.json`** 即可测试——`new OutputDataCardModel{…}` 后直接 `CardClickCommand.Execute(card)`（现有用例 `OutputDataViewModelTests.cs:67-80` 的 `CreateCard` 即此模式）。**报文断言方式**：在 `SendAsync` 的 `Callback<CanMessage, CancellationToken>` 中捕获报文，断言 `Id/Direction/IsCanFd/BitRateSwitch/Data` 具体字节。
 
-**测试基础设施**：`[Collection("WpfDispatcher")]` 提供 UI 线程与 Dispatcher 泵（`OutputDataViewModelTests.cs:25`）——回滚经 `BeginInvoke`，断言前必须泵送或轮询；连点竞态用 `TaskCompletionSource(RunContinuationsAsynchronously)` 挂起首次发送 + `Interlocked` 计数放行（`OutputDataViewModelTests.cs:129-141`）；异步完成用带超时轮询而非固定 `Delay`（`DataPageActivationTests.cs:120-129`）；配置驱动测试经 `new JsonConfigLoader()`（默认外部目录 `{AppDomain.BaseDirectory}\Files`）读取，需在该目录落盘 `input.json`/`analog.json`/`output.json`（`DataPageActivationTests.cs:32-98` 的 `DataPageConfigFixture`）；加载器亦可注入替身（`JsonConfigLoader(Func<string,string?>, string)`）隔离文件系统，并行测试仍靠 Collection 串行化避免共享配置文件互相污染。
+**测试基础设施**：`[Collection("WpfDispatcher")]` 提供 UI 线程与 Dispatcher 泵（`OutputDataViewModelTests.cs:25`）——回滚经 `UiDispatcher.TryBeginInvoke`，断言前必须泵送或轮询；连点竞态用 `TaskCompletionSource(RunContinuationsAsynchronously)` 挂起首次发送 + `Interlocked` 计数放行（`OutputDataViewModelTests.cs:129-141`）；异步完成用带超时轮询而非固定 `Delay`（`DataPageActivationTests.cs:120-129`）；配置驱动测试经 `new JsonConfigLoader()`（默认外部目录 `{AppDomain.BaseDirectory}\Files`）读取，需在该目录落盘 `input.json`/`analog.json`/`output.json`（`DataPageActivationTests.cs:32-98` 的 `DataPageConfigFixture`）；加载器亦可注入替身（`JsonConfigLoader(Func<string,string?>, string)`）隔离文件系统，并行测试仍靠 Collection 串行化避免共享配置文件互相污染。
 
 **限制与建议**
 1. `OnNavigatedTo` 为 `async void`，无法 `await`，只能以「`Cards.Count` / `AttachObserver` 计数 / `SendAsync` 计数」+ 超时轮询收敛；`ClearAllOutputs` 亦无返回值与完成事件（fire-and-forget，`:574`），验证须轮询 `SendAsync` 次数达到 `TestFrames` 数量。

@@ -5,7 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
+using System.Windows.Threading;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
@@ -439,11 +439,11 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 发送失败时回滚 UI 状态 + 缓存中的位状态，保持一致性。
+        /// 发送失败时回滚 UI 状态 + 缓存中的位状态，保持一致性（UI 更新经 UiDispatcher 封送，AGENTS 3.3）。
         /// </summary>
         private void RollbackCardState(OutputDataCardModel card, bool turnOn)
         {
-            Application.Current?.Dispatcher.BeginInvoke(() =>
+            UiDispatcher.TryBeginInvoke(() =>
             {
                 card.IsSelected = !turnOn;
 
@@ -475,7 +475,7 @@ namespace Allinone.ViewModels
                             cached[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset);
                     }
                 }
-            });
+            }, DispatcherPriority.Normal);
         }
 
         // ── INavigationAware ──
@@ -686,8 +686,8 @@ namespace Allinone.ViewModels
                 }
             }
 
-            // 切回 UI 线程更新卡片状态
-            Application.Current?.Dispatcher.BeginInvoke(() =>
+            // 切回 UI 线程更新卡片状态（经 UiDispatcher 统一封送，优先级与原默认一致：AGENTS 3.3）
+            UiDispatcher.TryBeginInvoke(() =>
             {
                 foreach (var (idx, high) in signalStates)
                 {
@@ -696,7 +696,7 @@ namespace Allinone.ViewModels
                         Cards[idx].IsRunning = high;
                     }
                 }
-            });
+            }, DispatcherPriority.Normal);
         }
 
         private void HandleChannelStatusChanged(object sender, ChannelStatusInfo status)
@@ -704,13 +704,13 @@ namespace Allinone.ViewModels
             if (!status.IsConnected)
             {
                 LogWarn($"[{nameof(OutputDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
-                Application.Current?.Dispatcher.BeginInvoke(() =>
+                UiDispatcher.TryBeginInvoke(() =>
                 {
                     foreach (var card in Cards)
                     {
                         card.IsRunning = false;
                     }
-                });
+                }, DispatcherPriority.Normal);
             }
             else
             {
