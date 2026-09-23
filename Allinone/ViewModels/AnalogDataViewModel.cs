@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -57,11 +56,8 @@ namespace Allinone.ViewModels
         /// <summary>CAN 驱动匿名观察者（标准模式）</summary>
         private ICanMessageObserver? _canObserver;
 
-        [Conditional("ENABLE_LOG_ANALOGDATA")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_ANALOGDATA")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_ANALOGDATA")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

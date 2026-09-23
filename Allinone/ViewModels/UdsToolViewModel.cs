@@ -52,11 +52,8 @@ namespace Allinone.ViewModels
         /// <summary>Destroy 里启动的 Task.Run 关栈任务引用持有，防止 GC 提前回收导致异步回调中断。</summary>
         private Task? _destroyCloseUdsStackTask;
 
-        [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

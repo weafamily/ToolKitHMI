@@ -29,8 +29,7 @@ namespace Allinone.Services.Logging
         {
             DefaultInstance = this;
 
-#if DEBUG
-            // 开发环境：启用 NLog 文件日志 + fallback 兜底
+            // 本类仅在 Debug 构建由组合根（App.xaml.cs）注册，专注 NLog 文件日志适配。
             // 每次启动生成独立会话日志文件（文件名含启动时间 + 进程号），便于按"每一次打开应用"
             // 单独保留日志、互不覆盖（需求：每打开一次应用单独一份 log，文件名含时间信息）。
             // 必须在加载 NLog.config 之前写入 GlobalDiagnosticContext，文件目标 fileName 引用该值。
@@ -71,12 +70,6 @@ namespace Allinone.Services.Logging
             }
 
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
-#else
-            // 发布环境：禁用所有日志输出，不生成 Logs/ 目录（AGENTS.md §6.4）
-            _useNLog = false;
-            _logger = null;
-            _fallbackLogPath = string.Empty;
-#endif
         }
 
         private void OnProcessExit(object? sender, EventArgs e)
@@ -180,10 +173,6 @@ namespace Allinone.Services.Logging
 
         private void WriteFallback(string level, string message, Exception? ex = null)
         {
-#if !DEBUG
-            // 发布环境：不写任何日志文件（AGENTS.md §6.4）
-            return;
-#else
             try
             {
                 var dir = Path.GetDirectoryName(_fallbackLogPath);
@@ -211,7 +200,6 @@ namespace Allinone.Services.Logging
                 }
             }
             catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
-#endif
         }
 
         public void Dispose()

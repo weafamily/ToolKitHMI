@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows.Input;
-using System.Diagnostics;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
@@ -23,11 +22,8 @@ namespace Allinone.ViewModels
         private MenuItemModel? _selectedItem;
         private bool _isSidebarExpanded = false;
 
-        [Conditional("ENABLE_LOG_SIDEBAR")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_SIDEBAR")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_SIDEBAR")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

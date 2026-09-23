@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Diagnostics;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -67,11 +66,8 @@ namespace Allinone.ViewModels
         /// <summary>防抖间隔（毫秒）：勾选静置该时长后才重新生成（AGENTS 9.2：定时器周期 ≥100ms）</summary>
         private const int RegenDebounceIntervalMs = 300;
 
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

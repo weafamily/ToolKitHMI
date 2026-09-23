@@ -11,7 +11,7 @@ namespace Allinone.Globals
     /// </para>
     /// <para>
     /// 设计约定：实现**不写日志**——返回值携带全部诊断信息（来源、告警、错误），
-    /// 由调用方按自身的条件编译日志符号（<c>ENABLE_LOG_XXX</c>）分级记录，保证本类可独立单测。
+    /// 由调用方按自身日志门面（<c>ILogService</c>）分级记录，保证本类可独立单测。
     /// </para>
     /// </summary>
     public interface IJsonConfigLoader

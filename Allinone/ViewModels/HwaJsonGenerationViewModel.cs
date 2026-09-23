@@ -10,7 +10,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Diagnostics;
 using Allinone.Globals;
 using Allinone.Models;
 using Allinone.Services;
@@ -41,12 +40,8 @@ namespace Allinone.ViewModels
         /// </summary>
         private readonly ActivationScope _activationScope = new();
 
-        // P2-16：日志符号独立（原复用 ENABLE_LOG_SETTINGS——JSON 页日志应可单独开关）
-        [Conditional("ENABLE_LOG_HWAJSON")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_HWAJSON")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_HWAJSON")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

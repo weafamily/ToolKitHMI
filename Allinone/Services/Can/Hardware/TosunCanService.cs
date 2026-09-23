@@ -76,9 +76,6 @@ namespace Allinone.Services.Can.Hardware
             return Volatile.Read(ref _tsCalProcessUs) + (hardwareTimestampUs - Volatile.Read(ref _tsCalHardware));
         }
 
-        // P2-6：Debug 日志经条件编译包装——发布构建（未定义 ENABLE_LOG_CANTOOL）时
-        // 调用点连同字符串插值参数一起被编译期消除（高频回调/每帧 TX 日志零分配）
-        [System.Diagnostics.Conditional("ENABLE_LOG_CANTOOL")]
         private void LogDebug(string message) => _log?.Debug(message);
 
         // ---- Callback 接收 ----

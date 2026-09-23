@@ -417,29 +417,25 @@ _log.Error(ex, "操作失败"); // 如果 _log 为 null 会 NullReferenceExcepti
 | **Error** | 当前操作失败，但程序可继续 | "通道连接失败"、"UDS 服务执行异常" |
 | **Warn** | 非预期但可恢复的情况 | "发送队列已满，丢弃最旧报文"、"切换硬件时旧服务为空" |
 | **Info** | 关键业务流程节点 | "硬件切换到 KVASER"、"UDS 会话切换到 Extended" |
-| **Debug** | 调试细节（条件编译控制） | "报文 ID=0x400 DLC=8 已入队" |
+| **Debug** | 调试细节（仅 Debug 构建输出） | "报文 ID=0x400 DLC=8 已入队" |
 
-### 6.2 条件编译日志 🔴
+### 6.2 日志环境隔离（组合根决策）🔴
 
-每个 ViewModel/Service 对应一个条件编译符号：
-
-```xml
-<!-- .csproj DefineConstants -->
-<DefineConstants>
-    ENABLE_LOG_ANALOGDATA;ENABLE_LOG_CANTOOL;ENABLE_LOG_EXCEL2NVMSIGNAL;
-    ENABLE_LOG_HWACODEGEN;ENABLE_LOG_HWAJSON;ENABLE_LOG_INPUTDATA;
-    ENABLE_LOG_OUTPUTDATA;ENABLE_LOG_SETTINGS;ENABLE_LOG_SIDEBAR;ENABLE_LOG_UDSTOOL
-</DefineConstants>
-```
+日志实现的唯一决策点在组合根 `App.xaml.cs.RegisterTypes`，按构建配置为同一 `ILogService` 契约注册不同实现：
 
 ```csharp
-[Conditional("ENABLE_LOG_CANTOOL")]
-private void LogDebug(string message) => _log.Debug(message);
+// App.xaml.cs.RegisterTypes（单一决策点）
+#if DEBUG
+containerRegistry.RegisterSingleton<ILogService, LogService>();       // NLog 文件日志
+#else
+containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对象：物理零输出
+#endif
 ```
 
-- 🔴 新增 ViewModel/Service 时，必须同步在 `.csproj` 的 `DefineConstants` 注册对应 `ENABLE_LOG_XXX` 符号
-- 🟢 `ENABLE_LOG_XXX` 在 `.csproj` 中**无条件常驻**（Release 亦定义）；`[Conditional]` 仅让调用点在未定义符号时不被 JIT 编译，**不会**剥离已定义符号的调用
-- 🟢 Release 静默来源：`LogService` 在 `#if !DEBUG` 分支将 `_useNLog=false`、`_logger=null`，所有写日志方法 no-op（零输出），**并非**「Error 恒输出」。故 Debug 可见的日志在 Release 下可能完全无痕，调试 Release 问题需结合其它证据
+- 🔴 Debug 构建：注册 `LogService`（NLog 文件通道 + fallback 兜底），日志写入 `Logs/` 目录
+- 🔴 Release 构建：注册 `NullLogService`（空对象模式），所有日志方法为空操作，**不初始化 NLog、不创建 `Logs/` 目录、不触碰文件系统**
+- 🔴 调用方一律依赖 `ILogService` 抽象，**禁止**在业务代码内用 `#if DEBUG` 判断构建配置，也禁止新增 `[Conditional]` 日志包装特性
+- 🟢 无 DI 通道的基础设施类经 `LogService.DefaultInstance` 静态兜底；Release 下该静态实例为 `null`，调用点 `?.` 天然 no-op
 
 ### 6.3 日志内容规范 🟡
 
@@ -456,9 +452,9 @@ private void LogDebug(string message) => _log.Debug(message);
 - 🔴 业务/服务代码**禁止**直接使用 `Console.WriteLine` / `Debug.WriteLine` / `Trace.WriteLine` 输出日志，统一经 `ILogService`（NLog 异步文件通道）：
   - `Debug.WriteLine` 带 `[Conditional("DEBUG")]`，Release 编译时被剔除，导致开发与生产行为不一致
   - `Trace.WriteLine` 在 Release 仍生效，绕过 NLog 级别控制与异步文件通道，发布产物仍会输出
-- 🔴 唯一例外：日志基础设施自身（`LogService`）在 NLog 初始化失败时的兜底输出（仅 DEBUG 模式）
-- 🔴 发布产物（Release 单文件 exe）**不产生任何日志输出**：`LogService` 在 `#if !DEBUG` 下跳过 NLog 初始化与 fallback 文件写入，不生成 `Logs/` 目录，所有日志方法变为空操作；禁止向 `NLog.config` 添加 Console / Debugger / OutputDebugString 等输出 target
-- 🔴 DI 尚未就绪（App 构造早期）或已销毁（OnExit 后）阶段的日志，走 `LogService` 的静态兜底能力（仅 DEBUG 模式生效），不得在调用点散落直接打印
+- 🔴 唯一例外：日志基础设施自身（`LogService`）在 NLog 初始化失败时的兜底输出（仅 Debug 构建存在）
+- 🔴 发布产物（Release 单文件 exe）**不产生任何日志输出**：组合根在 Release 构建注册 `NullLogService`（空对象），物理上无任何写入，不生成 `Logs/` 目录；禁止向 `NLog.config` 添加 Console / Debugger / OutputDebugString 等输出 target
+- 🔴 DI 尚未就绪（App 构造早期）或已销毁（OnExit 后）阶段的日志，走 `LogService.DefaultInstance` 静态兜底（Release 下为 null，天然静默），不得在调用点散落直接打印
 
 ---
 
@@ -881,7 +877,6 @@ private void LogDebug(string message) => _log.Debug(message);
 - [ ] 接口定义放 `Abstractions/`，方法数 ≤ 8 且带 XML 注释（2.2）
 - [ ] 实现类遵循 IDisposable 规范（4.1）、异常分层策略（5.1）
 - [ ] `App.xaml.cs.RegisterTypes` 完成 DI 注册（2.3）
-- [ ] `.csproj` 注册 `ENABLE_LOG_XXX` 条件编译符号（6.2）
 
 **ViewModel 层**：
 - [ ] 继承 `BindableBase`，实现 `INavigationAware` / `IDestructible` / `IRegionMemberLifetime`（2.4）
@@ -930,12 +925,9 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 {
     private readonly ILogService _log;
 
-    // 条件编译日志（6.2/6.4）：Debug/Info/Warn 受符号控制；Release 下 LogService 整体 no-op（6.2），Error 亦无输出，并非「恒启用」
-    [Conditional("ENABLE_LOG_XXX")]
+    // 日志包装方法（6.2）：调用方只依赖 ILogService，Debug/Release 差异由组合根注册的实现决定
     private void LogDebug(string message) => _log.Debug(message);
-    [Conditional("ENABLE_LOG_XXX")]
     private void LogInfo(string message) => _log.Info(message);
-    [Conditional("ENABLE_LOG_XXX")]
     private void LogWarn(string message) => _log.Warn(message);
     private void LogError(string message) => _log.Error(message);
     private void LogError(Exception ex, string message) => _log.Error(ex, message);
@@ -955,7 +947,6 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 ```
 
 - 🔴 `ILogService` 必经构造注入（10.5 依赖注入原则）；**禁止** `new LogService()`、`LogService.DefaultInstance`（仅限无 DI 通道的基础设施类）、`Debug/Trace/Console.WriteLine`（6.4）
-- 🔴 每页一个独立日志符号 `ENABLE_LOG_XXX`，同步登记 `.csproj` 的 `DefineConstants`（6.2）
 - 🔴 KeepAlive=false 页面异步解析/生成传 `CancellationToken`，`OnNavigatedFrom`/`Destroy` 取消（11.3）
 
 ### 19.4 注册与接入（缺一页面无法到达）🔴
@@ -966,14 +957,13 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
    ```
    注册后 Prism 构造 VM 时自动注入 `ILogService` 等构造依赖
 2. **侧边栏菜单**：`SidebarViewModel` 菜单集合添加 `MenuItemModel { TargetView = nameof(XxxView), ... }`——导航经 `_regionManager.RequestNavigate(RegionNames.ContentRegion, ...)` 到达
-3. **日志符号**：`.csproj` `<DefineConstants>` 追加 `ENABLE_LOG_XXX`
-4. **页面文档**：创建 `docs/views/XxxView-View.md`（十六章）
+3. **页面文档**：创建 `docs/views/XxxView-View.md`（十六章）
 
 ### 19.5 完成自检 🔴
 
 - [ ] View/VM 命名满足配对约定，`AutoWireViewModel` 已设置
-- [ ] VM 构造注入 `ILogService` 且非空校验；日志走条件编译包装方法
-- [ ] `RegisterForNavigation` + 侧边栏菜单 + `DefineConstants` 三处登记齐全
+- [ ] VM 构造注入 `ILogService` 且非空校验；日志经 `ILogService` 门面包装方法记录
+- [ ] `RegisterForNavigation` + 侧边栏菜单两处登记齐全
 - [ ] KeepAlive 已按 2.5 判定；`KeepAlive=false` 页面有 11.3 代际守卫
 - [ ] `docs/views/XxxView-View.md` 已创建
 - [ ] 编译零警告，应用启动后页面可导航、`Logs/` 有该页日志输出

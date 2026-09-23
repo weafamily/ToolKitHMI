@@ -340,8 +340,13 @@ namespace Allinone
 
         protected override void RegisterTypes(IContainerRegistry containerRegistry)
         {
-            // 通用服务
+            // 通用服务：日志实现按构建配置在组合根一次性选择（单一决策点，AGENTS §6.2）
+            // Debug：NLog 文件日志；Release：NullLogService 空对象（物理上无任何输出、不建 Logs/ 目录）
+#if DEBUG
             containerRegistry.RegisterSingleton<ILogService, LogService>();
+#else
+            containerRegistry.RegisterSingleton<ILogService, NullLogService>();
+#endif
             // JSON 配置加载器（外部 Files\{name}.json 优先 → 内嵌资源兜底，供三个数据页统一复用）
             containerRegistry.RegisterSingleton<IJsonConfigLoader, JsonConfigLoader>();
 

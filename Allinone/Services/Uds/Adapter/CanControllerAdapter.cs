@@ -65,9 +65,6 @@ namespace Allinone.Services.Uds.Adapter
             _log = log;
         }
 
-        // P2-6：Debug 日志经条件编译包装——发布构建（未定义 ENABLE_LOG_UDSTOOL）时
-        // 调用点连同字符串插值参数一起被编译期消除（高频 RX 回调零分配）
-        [System.Diagnostics.Conditional("ENABLE_LOG_UDSTOOL")]
         private void LogDebug(string message) => _log?.Debug(message);
 
         public void Open(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false)

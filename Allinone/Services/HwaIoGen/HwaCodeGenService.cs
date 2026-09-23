@@ -33,12 +33,8 @@ namespace Allinone.Services.HwaIoGen
         /// </summary>
         private readonly List<IFunctionGenerator> _generators;
 
-        // ── 条件编译日志（6.2/6.4）：Debug/Info/Warn 受符号控制，Error 恒启用 ──
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_HWACODEGEN")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

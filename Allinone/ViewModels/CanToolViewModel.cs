@@ -31,11 +31,8 @@ namespace Allinone.ViewModels
         private readonly ICanServiceManager _canManager;
         private readonly IHardwareDeviceMonitor? _deviceMonitor;
 
-        [Conditional("ENABLE_LOG_CANTOOL")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_CANTOOL")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_CANTOOL")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

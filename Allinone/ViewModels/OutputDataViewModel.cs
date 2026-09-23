@@ -57,11 +57,8 @@ namespace Allinone.ViewModels
         /// <summary>CAN 驱动匿名观察者</summary>
         private ICanMessageObserver? _canObserver;
 
-        [Conditional("ENABLE_LOG_OUTPUTDATA")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_OUTPUTDATA")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_OUTPUTDATA")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);

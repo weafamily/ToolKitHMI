@@ -4,7 +4,6 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Windows.Data;
-using System.Diagnostics;
 using Microsoft.Win32;
 using Prism.Commands;
 using Prism.Mvvm;
@@ -41,11 +40,8 @@ namespace Allinone.ViewModels
         /// <summary>管道解析的取消令牌源（导航离开时 Cancel，中断进行中的解析）。</summary>
         private CancellationTokenSource? _parseCts;
 
-        [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogDebug(string message) => _log.Debug(message);
-        [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogInfo(string message) => _log.Info(message);
-        [Conditional("ENABLE_LOG_EXCEL2NVMSIGNAL")]
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
