@@ -368,3 +368,6 @@ FodyWeavers.xsd
 
 # WorkBuddy agent 记忆目录（本地工作辅助产物，不入库——其中文件为 AI 会话笔记）
 .workbuddy/
+
+# TraeCode AI 工作目录（本地计划稿/会话产物，不入库——非项目产物）
+.trae/
