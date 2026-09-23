@@ -173,7 +173,9 @@ namespace Allinone.Globals
             catch (ObjectDisposedException) { /* 正常停止（Stop 已释放取消源） */ }
             finally
             {
-                try { timer.Dispose(); } catch { }
+                // 释放路径（AGENTS §5.2.1-1）：PeriodicTimer 可能已被并发释放，忽略即可
+                try { timer.Dispose(); }
+                catch (ObjectDisposedException) { }
             }
         }
 
@@ -190,8 +192,10 @@ namespace Allinone.Globals
         {
             if (cts != null)
             {
-                try { cts.Cancel(); } catch { }
-                try { cts.Dispose(); } catch { }
+                // CTS 触发点（AGENTS §5.2.1-2）：CancellationTokenSource 可能已被并发释放
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+                // 释放路径（AGENTS §5.2.1-1）：CancellationTokenSource 可能已被并发释放
+                try { cts.Dispose(); } catch (ObjectDisposedException) { }
             }
 
             // 不再同步 Task.Wait：火并遗忘式续体观察任务完成，避免未观察任务异常

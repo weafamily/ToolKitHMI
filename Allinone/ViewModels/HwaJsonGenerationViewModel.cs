@@ -239,8 +239,8 @@ namespace Allinone.ViewModels
             // P2-16：替换 CTS 前取消并释放旧实例（原仅 Cancel——WaitHandle 惰性分配泄漏极轻微但应显式释放）
             var previousCts = _cts;
             _cts = new CancellationTokenSource();
-            try { previousCts?.Cancel(); } catch { }
-            try { previousCts?.Dispose(); } catch { }
+            try { previousCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+            try { previousCts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-1）
             var ct = _cts.Token;
             // 规则 11.3：进入本次操作代际——await 续体写 VM 状态前经 IsCurrent 校验
             var session = _activationScope.Enter();
@@ -298,8 +298,8 @@ namespace Allinone.ViewModels
             // P2-16：替换 CTS 前取消并释放旧实例（同 ExecuteParseAsync）
             var previousCts = _cts;
             _cts = new CancellationTokenSource();
-            try { previousCts?.Cancel(); } catch { }
-            try { previousCts?.Dispose(); } catch { }
+            try { previousCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+            try { previousCts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-1）
             var ct = _cts.Token;
             // 规则 11.3：进入本次操作代际——await 续体写 VM 状态前经 IsCurrent 校验
             var session = _activationScope.Enter();
@@ -560,7 +560,15 @@ namespace Allinone.ViewModels
             CancelInFlightWork();
             _activationScope.Leave();
             _lastResult = null;
-            try { Warnings.Clear(); } catch { }
+
+            // Warnings 为 ObservableCollection，Clear 会触发 CollectionChanged 通知（订阅者异常会向上传播），
+            // 无法归入容忍语境，按非容忍处理——致命异常不吞，其余记录后继续（AGENTS §5.2）
+            try { Warnings.Clear(); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
+                LogWarn($"[{nameof(HwaJsonGenerationViewModel)}] Destroy 清空告警列表异常：{ex.Message}");
+            }
         }
 
         /// <summary>

@@ -4,7 +4,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Interop;
+using Allinone.Globals;
 using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Logging;
 
 namespace Allinone.Services.Can.Hardware
 {
@@ -74,8 +76,11 @@ namespace Allinone.Services.Can.Hardware
                 Marshal.StructureToPtr(filter, pFilter, false);
                 _notifyHandle = RegisterDeviceNotification(_source.Handle, pFilter, 0);
             }
-            catch
+            catch (Exception ex)
             {
+                // 注册失败不阻断监控：致命异常仍向上传播（AGENTS §5.2），其余记日志并把句柄降级为无效
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                LogService.DefaultInstance?.Warn($"[DeviceMonitor] 注册设备通知失败，本次监控降级为无热插拔感知: {ex.Message}");
                 _notifyHandle = IntPtr.Zero;
             }
             finally
@@ -93,7 +98,13 @@ namespace Allinone.Services.Can.Hardware
 
             if (_notifyHandle != IntPtr.Zero)
             {
-                try { UnregisterDeviceNotification(_notifyHandle); } catch { }
+                try { UnregisterDeviceNotification(_notifyHandle); }
+                catch (Exception ex)
+                {
+                    // 解注册失败不阻断 Detach：致命异常仍向上传播（AGENTS §5.2），其余记日志（§5.2.1-1 释放路径）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    LogService.DefaultInstance?.Debug($"[DeviceMonitor] 注销设备通知失败: {ex.Message}");
+                }
                 _notifyHandle = IntPtr.Zero;
             }
 
@@ -130,9 +141,10 @@ namespace Allinone.Services.Can.Hardware
                         }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // 观察者异常隔离（AGENTS.md 7.3）：单个订阅者异常不影响窗口过程
+                    // 观察者异常隔离（AGENTS §7.3 / §5.2.1-5）：单个订阅者异常不影响窗口过程，必须记录后继续
+                    LogService.DefaultInstance?.Debug($"[DeviceMonitor] 设备变更订阅者异常已隔离: {ex.Message}");
                 }
             }
 

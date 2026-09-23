@@ -84,7 +84,7 @@ namespace Allinone.Services.Can.Manager
         {
             while (_channel.Reader.TryRead(out var entry))
             {
-                try { entry.Tcs.TrySetCanceled(); } catch { }
+                try { entry.Tcs.TrySetCanceled(); } catch (InvalidOperationException) { /* TCS 已被并发完成，竞态容忍 */ }
             }
         }
 

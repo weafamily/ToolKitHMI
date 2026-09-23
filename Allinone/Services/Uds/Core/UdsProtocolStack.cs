@@ -1403,7 +1403,7 @@ namespace Allinone.Services.Uds.Core
             // Dispose 可能在 UI 线程触发，故经 Task.Run 封入线程池 + 超时有界等待，
             // 避免 .GetAwaiter().GetResult() 在 UI 线程造成死锁（AGENTS.md §3.4/§4.1）。
             try { Task.Run(async () => await StopTesterPresentAsync()).Wait(TimeSpan.FromSeconds(3)); }
-            catch { }
+            catch (AggregateException) { } // 停止任务内部异常已由任务侧观察，释放路径不外抛（AGENTS §5.2.1-1）
 
             // 释放传输层
             _transport.Dispose();

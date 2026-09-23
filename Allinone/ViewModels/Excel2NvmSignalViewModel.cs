@@ -813,14 +813,14 @@ namespace Allinone.ViewModels
         {
             // P2-15：导航离开即取消进行中的解析（§4.2 三重清理——不等待 Destroy 兜底；
             // 页面 KeepAlive=false，离开即销毁，Cancel 后由 Destroy 完成 Dispose）
-            try { _parseCts?.Cancel(); } catch { }
+            try { _parseCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
             LogInfo($"[{nameof(Excel2NvmSignalViewModel)}] OnNavigatedFrom");
         }
 
         public void Destroy()
         {
             // 取消进行中的解析（防止 ViewModel 卸载后管道仍在后台运行）
-            try { _parseCts?.Cancel(); _parseCts?.Dispose(); } catch { }
+            try { _parseCts?.Cancel(); _parseCts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
             _parseCts = null;
             SignalRecords.CollectionChanged -= OnSignalRecordsCollectionChanged;
             LogWarn($"[{nameof(Excel2NvmSignalViewModel)}] Destroy");

@@ -210,8 +210,12 @@ namespace Allinone.Services.Can.Hardware
             {
                 return ProbeAvailableChannels();
             }
-            catch
+            catch (Exception ex)
             {
+                // 硬件枚举失败降级为空列表，不阻断调用方：致命异常仍向上传播（AGENTS §5.2）
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                try { Log?.Warn($"[{GetType().Name}] 枚举可用通道失败，返回空列表: {ex.Message}"); }
+                catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
                 return Array.Empty<CanChannelInfo>();
             }
         }
@@ -342,12 +346,12 @@ namespace Allinone.Services.Can.Hardware
             {
                 // 规则 6.4：Dispose 异常不向外传播（4.1），统一走 ILogService 记录
                 try { Log?.Error(ex, $"[{GetType().Name}] DisposeCore 异常"); }
-                catch { }
+                catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
             }
 
             // 排空在途 Connect/Disconnect（带超时尽力而为），再释放连接锁，避免持有者 Release 抛异常
-            try { _connectLock.Wait(TimeSpan.FromSeconds(2)); } catch { }
-            try { _connectLock.Release(); } catch { }
+            try { _connectLock.Wait(TimeSpan.FromSeconds(2)); } catch (ObjectDisposedException) { } // 锁已释放（AGENTS §5.2.1-1）
+            try { _connectLock.Release(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { } // AGENTS §5.2.1-3
             _connectLock.Dispose();
             // 原生串行锁：_nativeGuard.Dispose 已保证在途原生调用（含等待锁者）全部归零后才走到这里
             _nativeCallLock.Dispose();

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Concurrent;
 using Prism.Ioc;
+using Allinone.Globals;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
+using Allinone.Services.Logging;
 
 namespace Allinone.Services.Can.Factory
 {
@@ -111,7 +113,13 @@ namespace Allinone.Services.Can.Factory
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             foreach (var service in _cache.Values)
             {
-                try { service.Dispose(); } catch { }
+                try { service.Dispose(); }
+                catch (Exception ex)
+                {
+                    // 释放路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记日志（§5.2.1-1）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    LogService.DefaultInstance?.Debug($"[CAN Factory] 释放缓存服务失败: {ex.Message}");
+                }
             }
             _cache.Clear();
             _registrations.Clear();
@@ -122,7 +130,13 @@ namespace Allinone.Services.Can.Factory
         {
             if (_cache.TryRemove(hardwareType, out var oldService))
             {
-                try { oldService.Dispose(); } catch { }
+                try { oldService.Dispose(); }
+                catch (Exception ex)
+                {
+                    // 释放路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记日志（§5.2.1-1）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    LogService.DefaultInstance?.Debug($"[CAN Factory] 失效缓存释放服务失败: {ex.Message}");
+                }
             }
         }
 

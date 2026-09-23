@@ -38,7 +38,10 @@ namespace Allinone.Globals
             // 等待期间可能被并发关闭：若已关闭则释放刚获得的执行权并拒绝（避免在已关闭锁上持有）
             if (Volatile.Read(ref _closed) != 0)
             {
-                try { _semaphore.Release(); } catch { }
+                // 信号量 Release（AGENTS §5.2.1-3）：已关闭（ODE）/重复释放（SemaphoreFullException）均幂等忽略
+                try { _semaphore.Release(); }
+                catch (ObjectDisposedException) { }
+                catch (SemaphoreFullException) { }
                 throw new ObjectDisposedException(nameof(AsyncExecutionGate));
             }
             return new GateHandle(this);
@@ -69,11 +72,15 @@ namespace Allinone.Globals
                 // 等待在途持有者释放执行权（在途请求的 await 点不依赖调用方线程，同步等待安全）
                 _semaphore.Wait(DrainTimeout);
                 // 若等待成功（无在途持有者），补偿一次 Release 归零计数
-                try { _semaphore.Release(); } catch { }
+                // 信号量 Release（AGENTS §5.2.1-3）：已关闭（ODE）/重复释放（SemaphoreFullException）均幂等忽略
+                try { _semaphore.Release(); }
+                catch (ObjectDisposedException) { }
+                catch (SemaphoreFullException) { }
             }
-            catch
+            catch (ObjectDisposedException)
             {
-                // 超时/中断：尽力而为，仍有在途持有者时由其自身的 Release（幂等）兜底
+                // 释放路径（AGENTS §5.2.1-1）：信号量已被并发释放时尽力而为（超时经返回值判定，不抛异常），
+                // 仍有在途持有者时由其自身的 Release（幂等）兜底
             }
 
             _semaphore.Dispose();

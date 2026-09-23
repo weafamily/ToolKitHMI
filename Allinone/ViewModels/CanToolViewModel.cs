@@ -1730,8 +1730,8 @@ namespace Allinone.ViewModels
                 catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止超时清理定时器异常"); }
 
                 // 0. 取消并释放硬件切换 CTS
-                try { _switchHardwareCts?.Cancel(); } catch { }
-                try { _switchHardwareCts?.Dispose(); } catch { }
+                try { _switchHardwareCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+                try { _switchHardwareCts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-1）
                 _switchHardwareCts = null;
 
                 // 1. 停止周期发送
@@ -1768,7 +1768,13 @@ namespace Allinone.ViewModels
                 catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止速率统计异常"); }
 
                 // 5. 清空合并字典，释放引用
-                try { _mergeDict.Clear(); } catch { }
+                // ConcurrentDictionary.Clear 无特定异常类型，不属容忍语境，按非容忍处理（AGENTS §5.2）
+                try { _mergeDict.Clear(); }
+                catch (Exception ex)
+                {
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
+                    LogWarn($"[CAN] Destroy 清空合并字典异常: {ex.Message}");
+                }
             }
             catch (Exception ex)
             {

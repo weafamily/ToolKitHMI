@@ -116,20 +116,21 @@ namespace Allinone.Services.HwaIoGen
             {
                 return JsonSerializer.Deserialize<HwaCanIdConfig>(json, ReadOptions);
             }
-            catch
+            catch (JsonException)
             {
+                // JSON 格式非法/字段类型不符 → 返回 null，由调用方回退到下一优先级配置源并记录 Warn
                 return null;
             }
         }
 
         private void LogInfo(string message)
         {
-            try { _log?.Info(message); } catch { /* 日志失败不影响主流程（AGENTS 5.4） */ }
+            try { _log?.Info(message); } catch (Exception) { /* 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4） */ }
         }
 
         private void LogWarn(string message)
         {
-            try { _log?.Warn(message); } catch { }
+            try { _log?.Warn(message); } catch (Exception) { /* 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4） */ }
         }
     }
 }

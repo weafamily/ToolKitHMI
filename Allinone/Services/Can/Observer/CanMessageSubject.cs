@@ -80,7 +80,7 @@ namespace Allinone.Services.Can.Observer
             if (_log != null)
             {
                 try { _log.Error(ex, $"Observer '{observerId}' {operation} 异常"); }
-                catch { }
+                catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
             }
         }
 
@@ -213,13 +213,13 @@ namespace Allinone.Services.Can.Observer
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Clear();
             // 停止派发循环：取消 → 完成写入端 → 带超时等待消费任务退出
-            try { _dispatchCts.Cancel(); } catch { }
+            try { _dispatchCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
             _dispatchChannel.Writer.TryComplete();
             try
             {
                 _dispatchTask.Wait(TimeSpan.FromSeconds(3));
             }
-            catch { /* 超时放弃等待，进程结束时自然终止 */ }
+            catch (AggregateException) { /* 派发任务异常已由任务侧观察，释放路径不外抛（AGENTS §5.2.1-1）*/ }
         }
     }
 }

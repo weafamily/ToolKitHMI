@@ -217,9 +217,9 @@ namespace Allinone.Services.Uds.Core
             if (_disposed) return;
             _disposed = true;
 
-            // 先停止新回调触发，再 Dispose 释放定时器
-            try { _s3Timer?.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
-            try { _s3Timer?.Dispose(); } catch { }
+            // 先停止新回调触发，再 Dispose 释放定时器；定时器已被并发释放则忽略（AGENTS §5.2.1-1 释放路径）
+            try { _s3Timer?.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) { }
+            try { _s3Timer?.Dispose(); } catch (ObjectDisposedException) { }
         }
     }
 }

@@ -7,12 +7,14 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Models;
+using Allinone.Globals;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Strategy;
 using TSMaster;
 using OfficialTsMasterApi = TSMaster.TsMasterApi;
 using Allinone.Services.Logging.Abstractions;
+using Allinone.Services.Logging;
 using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Hardware
@@ -192,9 +194,11 @@ namespace Allinone.Services.Can.Hardware
                     if (!string.IsNullOrWhiteSpace(s)) return s.Trim();
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // 库未初始化时会抛 NRE → 走下面的回退
+                // 致命异常不吞（AGENTS §5.2）；库未初始化时会抛 NRE 等 → 记 Debug 后走下方内置回退表
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                LogDebug($"[TOSUN] 获取错误码 {code} 官方描述失败，回退内置描述表: {ex.Message}");
             }
 
             // 2) 常见错误码回退（节选自 TSMaster C++ 头文件）
@@ -253,7 +257,13 @@ namespace Allinone.Services.Can.Hardware
             // 4) 注销回调（如果已注册）
             if (_callbackRegistered)
             {
-                try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); } catch { }
+                try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); }
+                catch (Exception ex)
+                {
+                    // 原生解注册路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记 Debug
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    _log?.Debug($"[TOSUN] 注销 CAN FD 回调失败: {ex.Message}");
+                }
                 _rxCallback = null;
                 _callbackRegistered = false;
             }
@@ -261,15 +271,26 @@ namespace Allinone.Services.Can.Hardware
             // 4b) 注销 USB 拔出回调（如果已注册）——库即将卸载重载，原生回调指针必须先失效
             if (_usbRemovalEventRegistered)
             {
-                try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); } catch { }
+                try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); }
+                catch (Exception ex)
+                {
+                    // 原生解注册路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记 Debug
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    _log?.Debug($"[TOSUN] 注销 USB 拔出事件失败: {ex.Message}");
+                }
                 _usbRemovalCallback = null;
                 _usbRemovalEventRegistered = false;
                 _connectedDeviceSerial = null;
                 _connectedDeviceName = null;
             }
             
-            // 5) 尝试断开硬件（可能失败，但必须尝试）
-            try { OfficialTsMasterApi.tsapp_disconnect(); } catch { }
+            // 5) 尝试断开硬件（可能失败，但必须尝试）；致命异常仍向上传播（AGENTS §5.2）
+            try { OfficialTsMasterApi.tsapp_disconnect(); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Debug($"[TOSUN] 致命异常恢复时断开硬件失败: {ex.Message}");
+            }
             
             // 6) 卸载并重新加载库（尝试恢复）
             try
@@ -519,9 +540,11 @@ namespace Allinone.Services.Can.Hardware
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // 注册表访问失败（权限/64-32 重定向），继续尝试
+                // 注册表访问失败（权限 / 64-32 重定向）不致命：记 Debug 后继续按标准路径探测（AGENTS §5.2）
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                LogService.DefaultInstance?.Debug($"[TOSUN] 注册表查询安装目录失败，继续按标准路径探测: {ex.Message}");
             }
 
             // 2) 标准安装路径（按位宽优先选匹配目录）
@@ -571,8 +594,11 @@ namespace Allinone.Services.Can.Hardware
                 if (e_lfanew <= 0 || e_lfanew + 6 > read) { return 0; }
                 return System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(e_lfanew + 4, 2));
             }
-            catch
+            catch (Exception ex)
             {
+                // 读取/解析 PE 头失败按位宽未知（0）降级：致命异常仍向上传播（AGENTS §5.2）
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                LogService.DefaultInstance?.Debug($"[TOSUN] 读取 PE 位宽失败（按未知 0 处理）: {ex.Message}");
                 return 0;
             }
         }
@@ -734,7 +760,12 @@ namespace Allinone.Services.Can.Hardware
                 {
                     RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount));
                 }
-                catch { /* 枚举失败时退回到只校验 FHWDeviceName */ }
+                catch (Exception ex)
+                {
+                    // 枚举失败时退回到只校验 FHWDeviceName（业务降级）；致命异常不吞（AGENTS §5.2）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    LogDebug($"[TOSUN] 枚举物理硬件失败，退回到仅校验 FHWDeviceName: {ex.Message}");
+                }
 
                 // ★【性能优化】S/N 反查缓存：一次性遍历所有硬件设备，按"设备名 → S/N"构建字典。
                 // 避免在 for 循环内每个 channel 都重新调 enumerate + get_hw_info。
@@ -755,7 +786,12 @@ namespace Allinone.Services.Can.Hardware
                         }
                     }
                 }
-                catch { /* 拿不到 S/N 不影响映射 */ }
+                catch (Exception ex)
+                {
+                    // 拿不到 S/N 不影响映射（业务降级）；致命异常不吞（AGENTS §5.2）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    LogDebug($"[TOSUN] 读取硬件 S/N 失败，跳过 S/N 反查缓存: {ex.Message}");
+                }
 
                 // 【重要】显示用的通道映射始终用空应用名查询（全局/默认映射）。
                 // 原因：
@@ -1058,7 +1094,7 @@ namespace Allinone.Services.Can.Hardware
             int end = 0;
             while (end < len && buffer[end] != 0) end++;
             try { return System.Text.Encoding.ASCII.GetString(buffer, 0, end).Trim(); }
-            catch { return string.Empty; }
+            catch (ArgumentException) { return string.Empty; } // 参数越界等解码异常（正常不可达）按业务降级返回空串
         }
 
         /// <summary>
@@ -1328,7 +1364,13 @@ namespace Allinone.Services.Can.Hardware
                             }
 
                             int hwCount = 0;
-                            try { RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount)); } catch { }
+                            try { RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount)); }
+                            catch (Exception ex)
+                            {
+                                // 枚举失败仅使错误描述中的 hwCount 保持 0（业务降级）；致命异常不吞（AGENTS §5.2）
+                                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                                LogDebug($"[TOSUN] 连接失败时枚举硬件数量失败: {ex.Message}");
+                            }
                             var desc = GetTsMasterErrorDescription(ret);
 
                             string bitnessHint = ret == 81
@@ -1488,7 +1530,7 @@ namespace Allinone.Services.Can.Hardware
                     // P1-26 释放契约：无论成功/异常，通道上下文 CTS 必释放（防异常路径泄漏）
                     if (ctx != null)
                     {
-                        try { ctx.Cts?.Dispose(); } catch { }
+                        try { ctx.Cts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已被并发释放（AGENTS §5.2.1-1）
                     }
                 }
             }, ct);
@@ -1695,7 +1737,7 @@ namespace Allinone.Services.Can.Hardware
                             break;
                         }
                         LogDebug($"[TOSUN] FIFO CH{channel} 接收异常 (连续{consecutiveErrors}): {ex.Message}");
-                        try { await Task.Delay(100, cts.Token); } catch { break; }
+                        try { await Task.Delay(100, cts.Token); } catch (OperationCanceledException) { break; } // cts 取消（正常停止），退出接收循环
                     }
                 }
                 cts.Dispose();
@@ -2026,14 +2068,29 @@ namespace Allinone.Services.Can.Hardware
                 _callbackRegistered = false;
             }
 
-            // ── 原生调用：锁外执行（P0-5 已保证无在途原生调用）──
-            try { OfficialTsMasterApi.tsapp_disconnect(); } catch { }
+            // ── 原生调用：锁外执行（P0-5 已保证无在途原生调用）；致命异常仍向上传播（AGENTS §5.2）──
+            try { OfficialTsMasterApi.tsapp_disconnect(); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Debug($"[TOSUN] Dispose 时断开硬件失败: {ex.Message}");
+            }
 
             // 注销回调后允许 GC 回收（状态字段已在锁内清理）
-            try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); } catch { }
+            try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Debug($"[TOSUN] Dispose 时注销 CAN FD 回调失败: {ex.Message}");
+            }
 
             // 注销 USB 拔出事件（方案 C）：库即将卸载，原生回调指针必须先失效再允许 GC 回收
-            try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); } catch { }
+            try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Debug($"[TOSUN] Dispose 时注销 USB 拔出事件失败: {ex.Message}");
+            }
             _usbRemovalCallback = null;
             _usbRemovalEventRegistered = false;
             _connectedDeviceSerial = null;

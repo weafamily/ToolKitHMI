@@ -68,8 +68,9 @@ namespace Allinone.Globals
                 Volatile.Write(ref _closed, 1);
             }
 
+            // 释放路径（AGENTS §5.2.1-1）：等待事件已被并发释放时尽力而为，不影响关闭语义
             try { _idleEvent.Wait(DrainTimeout); }
-            catch { /* 等待过程异常不影响关闭语义 */ }
+            catch (ObjectDisposedException) { }
             _idleEvent.Dispose();
         }
     }

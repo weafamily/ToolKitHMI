@@ -366,7 +366,7 @@ namespace Allinone.Services.Can.Hardware
                     _log?.Debug($"[Kvaser] 通道 {channel} canClose 调度失败: {ex.Message}");
                 }
 
-                try { rt.Cts?.Dispose(); } catch { /* 已释放则忽略 */ }
+                try { rt.Cts?.Dispose(); } catch (ObjectDisposedException) { /* CTS 已被并发释放（AGENTS §5.2.1-1 释放路径）*/ }
             }
         }
 

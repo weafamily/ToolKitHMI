@@ -63,7 +63,7 @@ namespace Allinone.Services.Logging
                 _logger = LogManager.GetLogger(LoggerName);
                 _useNLog = _logger != null;
             }
-            catch
+            catch (Exception) // 日志兜底：故障源即日志通道自身（NLog 初始化失败），无日志可写（AGENTS §5.2.1-4）
             {
                 _useNLog = false;
                 _logger = null;
@@ -89,7 +89,7 @@ namespace Allinone.Services.Logging
                     LogManager.Shutdown();
                 }
             }
-            catch { }
+            catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
         }
 
         public void Debug(string message, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -120,7 +120,7 @@ namespace Allinone.Services.Logging
                 if (_useNLog)
                     LogManager.Flush(TimeSpan.FromSeconds(2));
             }
-            catch { }
+            catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
         }
 
         private void Log(LogLevel level, string message, Exception? ex, string caller, string file, int line)
@@ -141,7 +141,7 @@ namespace Allinone.Services.Logging
                     else
                         _logger.Log(level, formatted);
                 }
-                catch
+                catch (Exception) // 日志兜底：NLog 写入失败（磁盘满/杀软锁等），降级写 fallback 文件（AGENTS §5.2.1-4）
                 {
                     WriteFallback(level.Name, formatted, ex);
                 }
@@ -172,7 +172,7 @@ namespace Allinone.Services.Logging
             {
                 return string.IsNullOrEmpty(file) ? "?" : Path.GetFileName(file);
             }
-            catch
+            catch (Exception) // 日志兜底：路径格式化失败（异常类型不可预知），降级原始串（AGENTS §5.2.1-4）
             {
                 return file ?? "?";
             }
@@ -210,7 +210,7 @@ namespace Allinone.Services.Logging
                     File.AppendAllText(_fallbackLogPath, sb.ToString(), new UTF8Encoding(false));
                 }
             }
-            catch { }
+            catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
 #endif
         }
 
@@ -227,7 +227,7 @@ namespace Allinone.Services.Logging
                     LogManager.Shutdown();
                 }
             }
-            catch { }
+            catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
         }
     }
 }

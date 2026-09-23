@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
+using Allinone.Globals;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Uds.Abstractions;
@@ -118,7 +119,13 @@ namespace Allinone.Services.Uds.Adapter
             // 注销观察者
             if (_observerRegistered)
             {
-                try { _canManager.DetachObserver(this); } catch { }
+                try { _canManager.DetachObserver(this); }
+                catch (Exception ex)
+                {
+                    // 释放路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记日志（§5.2.1-1）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    _log?.Debug($"[Adapter] 注销观察者失败（Close 释放路径）: {ex.Message}");
+                }
                 _observerRegistered = false;
             }
         }
@@ -148,7 +155,8 @@ namespace Allinone.Services.Uds.Adapter
             {
                 if (r.IsCancelled)
                 {
-                    try { r.Cts.Dispose(); } catch { /* 已释放则忽略 */ }
+                    // CTS 已被并发释放则忽略（AGENTS §5.2.1-1 释放路径）
+                    try { r.Cts.Dispose(); } catch (ObjectDisposedException) { }
                 }
                 else
                 {
@@ -370,7 +378,7 @@ namespace Allinone.Services.Uds.Adapter
                 foreach (var r in valid)
                     queue.Enqueue(r);
             }
-            catch { /* 并发修改时忽略 */ }
+            catch (ObjectDisposedException) { /* 并发下 CTS 已被释放，忽略（AGENTS §5.2.1-1 释放路径）*/ }
         }
 
         void ICanMessageObserver.OnChannelStatusChanged(object sender, ChannelStatusInfo status)

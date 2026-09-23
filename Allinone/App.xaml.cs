@@ -81,8 +81,12 @@ namespace Allinone
                 stream.CopyTo(ms);
                 return Assembly.Load(ms.ToArray());
             }
-            catch
+            catch (Exception ex)
             {
+                // 事件订阅者异常隔离（AGENTS §5.2.1-5）：AssemblyResolve 处理器抛异常不得影响程序集解析流程，
+                // 记录后返回 null 交由运行时处理（静态兜底日志，容忍日志自身失败 §5.2.1-4）
+                try { LogService.DefaultInstance?.Error(ex, "[启动] 内嵌程序集加载失败"); }
+                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
                 return null;
             }
         }
@@ -122,8 +126,10 @@ namespace Allinone
                                 try { destructible.Destroy(); }
                                 catch (Exception ex)
                                 {
+                                    // 兜底清理循环：非致命异常记录后继续其它页面；致命异常不吞（AGENTS §5.2）重新抛出
+                                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
                                     try { log?.Error(ex, $"[OnExit] Destroy 失败 ({vm.GetType().Name})"); }
-                                    catch { }
+                                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
                                 }
                             }
                         }
@@ -132,8 +138,10 @@ namespace Allinone
             }
             catch (Exception ex)
             {
+                // 清理异常不得中断退出流程；致命异常不吞（AGENTS §5.2）重新抛出
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
                 try { log?.Error(ex, "[OnExit] 清理 ViewModel 异常"); }
-                catch { }
+                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
             }
 
             base.OnExit(e);
@@ -151,7 +159,15 @@ namespace Allinone
                     ? Container.Resolve<IRegionManager>()
                     : null;
             }
-            catch { return null; }
+            catch (Exception ex)
+            {
+                // 非容忍语境（AGENTS §5.2）：容器未注册/已处置导致解析失败，降级返回 null；
+                // 致命异常重新抛出，其余记日志（日志调用自身容忍失败，§5.4）
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                try { ResolveLog()?.Error(ex, "[OnExit] 解析 IRegionManager 失败"); }
+                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
+                return null;
+            }
         }
 
         /// <summary>
@@ -176,7 +192,7 @@ namespace Allinone
                     {
                         ResolveLog()?.Fatal(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException（致命）");
                     }
-                    catch { }
+                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
 
                     // F-5 修复：致命异常不吞并，让进程崩溃（避免应用进入不一致状态继续运行）
                     e.Handled = false;
@@ -187,7 +203,7 @@ namespace Allinone
                 {
                     ResolveLog()?.Error(e.Exception, "[全局异常] UI 线程 DispatcherUnhandledException");
                 }
-                catch { }
+                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
 
                 // 普通异常：吞掉但弹窗通知用户（避免静默失败导致用户无感知）
                 e.Handled = true;
@@ -206,7 +222,7 @@ namespace Allinone
                     {
                         ResolveLog()?.Fatal(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException（致命，进程终止）");
                     }
-                    catch { }
+                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
 
                     e.SetObserved();  // 先标记已观察，防止 FailFast 前二次触发
                     Environment.FailFast("[全局异常] 检测到未观察的致命异常", e.Exception);
@@ -218,7 +234,7 @@ namespace Allinone
                 {
                     ResolveLog()?.Error(e.Exception, "[全局异常] TaskScheduler UnobservedTaskException");
                 }
-                catch { }
+                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
 
                 e.SetObserved();
             };
@@ -233,7 +249,7 @@ namespace Allinone
                     else
                         ResolveLog()?.Fatal($"[全局异常] AppDomain UnhandledException: {e.ExceptionObject}");
                 }
-                catch { }
+                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
                 // 此事件无法阻止进程终止，仅记录日志
             };
         }
@@ -251,8 +267,9 @@ namespace Allinone
                     return null;
                 return Container.Resolve<ILogService>();
             }
-            catch
+            catch (Exception)
             {
+                // 日志兜底（AGENTS §5.2.1-4）：日志基础设施自身不可用时无日志可写，降级返回 null
                 return null;
             }
         }
@@ -300,7 +317,14 @@ namespace Allinone
                         MessageBox.Show(message, "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                 }
-                catch { /* 弹窗本身失败时静默忽略 */ }
+                catch (Exception ex)
+                {
+                    // 弹窗本身失败（如 Dispatcher 关闭中）：非容忍语境（AGENTS §5.2），
+                    // 致命异常重新抛出，其余记录后静默忽略；本方法为静态，经静态兜底日志（§5.4 容忍日志失败）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    try { LogService.DefaultInstance?.Error(ex, "[全局异常] 错误弹窗显示失败"); }
+                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
+                }
                 finally
                 {
                     // 弹窗关闭后复位互斥标志，允许后续异常再次提示

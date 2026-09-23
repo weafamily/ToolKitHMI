@@ -972,8 +972,8 @@ namespace Allinone.ViewModels
             // 进入本次操作代际——await 续体写 VM 状态前经 IsCurrent 校验。
             var previousCts = _parseCts;
             _parseCts = new CancellationTokenSource();
-            try { previousCts?.Cancel(); } catch { }
-            try { previousCts?.Dispose(); } catch { }
+            try { previousCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+            try { previousCts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-1）
             var ct = _parseCts.Token;
             var session = _activationScope.Enter();
 
@@ -1326,7 +1326,13 @@ namespace Allinone.ViewModels
         public void Destroy()
         {
             // 规则 11.3：销毁兜底——取消在途解析 + 停防抖 + 失效代际（OnNavigatedFrom 未触发时）
-            try { _regenDebounce.Stop(); } catch { }
+            // DispatcherTimer.Stop 无特定异常类型，不属容忍语境，按非容忍处理（AGENTS §5.2）
+            try { _regenDebounce.Stop(); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
+                LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] Destroy 停止防抖定时器异常: {ex.Message}");
+            }
             CancelInFlightParse();
             _activationScope.Leave();
 
@@ -1342,13 +1348,39 @@ namespace Allinone.ViewModels
 
             foreach (var m in memberSnapshot)
             {
+                // 事件退订无特定异常类型，不属容忍语境，按非容忍处理（AGENTS §5.2）
                 try { m.PropertyChanged -= Member_PropertyChanged; }
-                catch { }
+                catch (Exception ex)
+                {
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
+                    LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] Destroy 退订成员事件异常: {ex.Message}");
+                }
             }
 
-            try { EnumMembers.ClearItemsBatch(); } catch { }
-            try { _loadedFiles.Clear(); } catch { }
-            try { _loadedCFiles.Clear(); } catch { }
+            // ClearItemsBatch 经 BeginInvoke 调度且内部已隔离异常，Clear 通知订阅者异常可向上传播——
+            // 无特定异常类型，不属容忍语境，按非容忍处理（AGENTS §5.2）
+            try { EnumMembers.ClearItemsBatch(); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
+                LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] Destroy 批量清空枚举成员异常: {ex.Message}");
+            }
+
+            // List<string>.Clear 无特定异常类型，不属容忍语境，按非容忍处理（AGENTS §5.2）
+            try { _loadedFiles.Clear(); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
+                LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] Destroy 清空已加载头文件列表异常: {ex.Message}");
+            }
+
+            // List<string>.Clear 无特定异常类型，不属容忍语境，按非容忍处理（AGENTS §5.2）
+            try { _loadedCFiles.Clear(); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
+                LogDebug($"[{nameof(HwaCodeGenerationViewModel)}] Destroy 清空已加载源文件列表异常: {ex.Message}");
+            }
             LogWarn($"[{nameof(HwaCodeGenerationViewModel)}] Destroy");
         }
     }

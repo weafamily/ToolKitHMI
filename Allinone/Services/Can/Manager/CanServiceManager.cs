@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Allinone.Globals;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
@@ -157,7 +158,13 @@ namespace Allinone.Services.Can.Manager
             // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 为空对象）
             if (!ReferenceEquals(oldService, Hardware.NullCanService.Instance))
             {
-                try { oldService.DetachObserver(_internalForwarder!); } catch { }
+                try { oldService.DetachObserver(_internalForwarder!); }
+                catch (Exception ex)
+                {
+                    // 切换清理路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记日志（§5.2.1-1）
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    _log?.Debug($"[CAN] 切换硬件时注销旧服务转发观察者失败: {ex.Message}");
+                }
                 // 断开旧服务所有通道
                 await DisconnectAllAsync(oldService, ct);
             }
@@ -360,8 +367,11 @@ namespace Allinone.Services.Can.Manager
                 }
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
+                // 查询失败按“视为已加载映射”降级（避免误提示用户刷新）：致命异常仍向上传播（AGENTS §5.2）
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Debug($"[CAN] 查询 TOSUN 通道映射状态失败，降级视为已加载: {ex.Message}");
                 return true;
             }
         }
@@ -623,7 +633,7 @@ namespace Allinone.Services.Can.Manager
             catch (Exception ex)
             {
                 try { entry.Tcs.TrySetException(ex); }
-                catch { /* TCS 可能已完成 */ }
+                catch (InvalidOperationException) { /* TCS 已被并发完成，竞态容忍 */ }
                 _log?.Error(ex, $"[CAN Manager] 发送失败 ID=0x{entry.Message.Id:X}");
             }
             finally
@@ -648,7 +658,7 @@ namespace Allinone.Services.Can.Manager
             // 正确顺序：先 Cancel 触发 Consumer 退出，再关闭队列，再带超时等待。
 
             // 1) 先取消 Consumer 循环
-            try { _sendLoopCts.Cancel(); } catch { }
+            try { _sendLoopCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
 
             // 2) 带超时等待 Consumer 退出（避免永久阻塞）
             try

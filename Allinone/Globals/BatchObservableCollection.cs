@@ -38,7 +38,15 @@ namespace Allinone.Globals
                 {
                     _dispatcher = Application.Current?.Dispatcher;
                 }
-                catch { _dispatcher = null; }
+                catch (Exception ex)
+                {
+                    // 非容忍语境（AGENTS §5.2）：无 UI 上下文/应用关闭期访问 Application.Dispatcher 失败时
+                    // 降级为无 Dispatcher（操作直接执行）；致命异常重新抛出，其余经静态兜底日志记录
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    try { LogService.DefaultInstance?.Error(ex, "[BatchObservableCollection] 获取 Dispatcher 失败"); }
+                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
+                    _dispatcher = null;
+                }
                 return _dispatcher;
             }
         }
@@ -59,7 +67,7 @@ namespace Allinone.Globals
                     LogService.DefaultInstance?.Debug(
                         "[BatchObservableCollection] 无 Application/Dispatcher 上下文——操作直接执行（跨线程修改需自行保证线程安全）");
                 }
-                catch { }
+                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
                 return true;
             }
             return disp.CheckAccess();
@@ -82,7 +90,7 @@ namespace Allinone.Globals
                 {
                     // 规则 6.4：统一走 ILogService（静态兜底），Error 含完整堆栈（6.3）
                     try { LogService.DefaultInstance?.Error(ex, "[BatchObservableCollection] 无上下文直接执行异常"); }
-                    catch { }
+                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
                 }
                 return;
             }
@@ -93,7 +101,7 @@ namespace Allinone.Globals
                 catch (Exception ex)
                 {
                     try { LogService.DefaultInstance?.Error(ex, "[BatchObservableCollection] UI 线程操作异常"); }
-                    catch { }
+                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
                 }
             }), DispatcherPriority.Background);
         }
