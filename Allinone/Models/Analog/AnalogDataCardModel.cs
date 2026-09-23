@@ -70,7 +70,11 @@ namespace Allinone.Models.Analog
             set { if (_adValue != value) { _adValue = value; OnPropertyChanged(); } }
         }
 
-        /// <summary>信号是否活跃（收到 Rx 报文时置 true）</summary>
+        /// <summary>
+        /// 信号是否活跃（收到 Rx 报文时置 true）。
+        /// 中心状态点颜色映射由 <c>Views/AnalogDataView.xaml</c> 的 DataTrigger + 冻结画刷资源完成
+        /// ——外观不下沉到 Model（AGENTS §13.5.2）。
+        /// </summary>
         public bool IsRunning
         {
             get => _isRunning;
@@ -80,15 +84,9 @@ namespace Allinone.Models.Analog
                 {
                     _isRunning = value;
                     OnPropertyChanged();
-                    OnPropertyChanged(nameof(StatusDotBrush));
                 }
             }
         }
-
-        /// <summary>中心状态点颜色（活跃=绿色 / 空闲=灰色）</summary>
-        public Brush StatusDotBrush => IsRunning
-            ? new SolidColorBrush(Color.FromRgb(0x00, 0xA8, 0x6B))
-            : new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6));
 
         // ── 圆环动画 ──
 

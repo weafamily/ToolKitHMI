@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace Allinone.Models.Output
 {
@@ -60,7 +59,11 @@ namespace Allinone.Models.Output
             set { if (_description != value) { _description = value; OnPropertyChanged(); } }
         }
 
-        /// <summary>信号是否活跃（来自监控帧 Rx 反馈，控制卡片边框）</summary>
+        /// <summary>
+        /// 信号是否活跃（来自监控帧 Rx 反馈）。
+        /// 卡片边框颜色映射由 <c>Styles/OutputDataCardStyles.xaml</c> 的 DataTrigger + 冻结画刷资源完成
+        /// ——外观不下沉到 Model（AGENTS §13.5.2）。
+        /// </summary>
         public bool IsRunning
         {
             get => _isRunning;
@@ -70,12 +73,14 @@ namespace Allinone.Models.Output
                 {
                     _isRunning = value;
                     OnPropertyChanged();
-                    OnPropertyChanged(nameof(CardBorderBrush));
                 }
             }
         }
 
-        /// <summary>用户点击切换状态（已下发测试帧=ON，控制右上角小圆点）</summary>
+        /// <summary>
+        /// 用户点击切换状态（已下发测试帧=ON）。
+        /// 右上角状态点颜色映射同上，由 XAML DataTrigger 完成（AGENTS §13.5.2）。
+        /// </summary>
         public bool IsSelected
         {
             get => _isSelected;
@@ -85,7 +90,6 @@ namespace Allinone.Models.Output
                 {
                     _isSelected = value;
                     OnPropertyChanged();
-                    OnPropertyChanged(nameof(StatusDotBrush));
                 }
             }
         }
@@ -110,16 +114,6 @@ namespace Allinone.Models.Output
 
         /// <summary>PWM 占空比显示文本（如 "50%"、"0%"）</summary>
         public string PwmDutyText => $"{_pwmDutyCycle}%";
-
-        /// <summary>右上角状态点颜色：已发送 ON=绿色 / 未发送或 OFF=灰色</summary>
-        public Brush StatusDotBrush => IsSelected
-            ? new SolidColorBrush(Color.FromRgb(0x00, 0xC8, 0x6B))
-            : new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6));
-
-        /// <summary>卡片边框颜色：ECU 监控反馈 ON=绿色 / 未反馈=浅灰</summary>
-        public Brush CardBorderBrush => IsRunning
-            ? new SolidColorBrush(Color.FromRgb(0x00, 0xA8, 0x6B))
-            : new SolidColorBrush(Color.FromRgb(0xE6, 0xE8, 0xEC));
 
         public event PropertyChangedEventHandler? PropertyChanged;
         private void OnPropertyChanged([CallerMemberName] string? name = null)

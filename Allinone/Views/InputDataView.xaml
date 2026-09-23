@@ -13,18 +13,21 @@
           放入模板内部，VWP 的 VerifyItemsControl() 才能识别宿主并启用虚拟化滚动
         ── ScrollViewer.CanContentScroll="True" 按项滚动（虚拟化强制要求）
         ── VirtualizingPanel.VirtualizationMode="Recycling" 容器复用，减少 GC 压力
+        ── VirtualizingPanel.CacheLength 预留一屏缓冲（Page 单位），滚动时容器不反复创建销毁
     -->
     <ItemsControl ItemsSource="{Binding Cards}"
                   ItemTemplate="{StaticResource DataCardTemplate}"
                   ScrollViewer.CanContentScroll="True"
                   VirtualizingPanel.IsVirtualizing="True"
-                  VirtualizingPanel.VirtualizationMode="Recycling">
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  VirtualizingPanel.CacheLength="1,1"
+                  VirtualizingPanel.CacheLengthUnit="Page">
         <ItemsControl.Template>
             <ControlTemplate TargetType="ItemsControl">
                 <ScrollViewer CanContentScroll="True"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
-                              Padding="10">
+                              Padding="{StaticResource CardPagePadding}">
                     <ItemsPresenter />
                 </ScrollViewer>
             </ControlTemplate>

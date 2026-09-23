@@ -3,13 +3,33 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:prism="http://prismlibrary.com/"
              xmlns:converters="clr-namespace:Allinone.Converters"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
              prism:ViewModelLocator.AutoWireViewModel="True"
+             mc:Ignorable="po"
              Background="Transparent">
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/Styles/DataGridStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!--
+                中心状态点外观（页面专属，无跨页复用价值，故内联，AGENTS §13.2）
+                ── 配色冻结共享单例；由 IsRunning 经 DataTrigger 切换（外观不下沉到 Model，AGENTS §13.5.2）
+            -->
+            <SolidColorBrush x:Key="AnalogStatusDotIdleBrush" Color="#9AA0A6" po:Freeze="True" />
+            <SolidColorBrush x:Key="AnalogStatusDotActiveBrush" Color="#00A86B" po:Freeze="True" />
+            <Style x:Key="AnalogStatusDotStyle" TargetType="Ellipse">
+                <Setter Property="Width" Value="10" />
+                <Setter Property="Height" Value="10" />
+                <Setter Property="Fill" Value="{StaticResource AnalogStatusDotIdleBrush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                        <Setter Property="Fill" Value="{StaticResource AnalogStatusDotActiveBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -184,9 +204,8 @@
                                         <RotateTransform Angle="-90" />
                                     </Ellipse.RenderTransform>
                                 </Ellipse>
-                                <!-- 中心状态点 -->
-                                <Ellipse Width="10" Height="10"
-                                         Fill="{Binding StatusDotBrush}" />
+                                <!-- 中心状态点（颜色由 IsRunning 经 DataTrigger 切换） -->
+                                <Ellipse Style="{StaticResource AnalogStatusDotStyle}" />
                             </Grid>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>

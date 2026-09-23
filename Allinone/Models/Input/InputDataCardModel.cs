@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Windows.Media;
 
 namespace Allinone.Models.Input
 {
@@ -10,8 +9,7 @@ namespace Allinone.Models.Input
     ///   EnumId      — 枚举成员名（如 SI_DOWN_TRUNK_RESET_1_IN）
     ///   CanInfo     — CAN信息（CAN ID + 位位置，如 "0x5FF Byte0.0"）
     ///   Description — 中文描述（如 "下行李箱复位1"）
-    ///   IsRunning   — 是否运行中（控制卡片边框颜色）
-    ///   AccentBrush — 状态信号图标主色（绿/灰/红 等，区分通道状态）
+    ///   IsRunning   — 是否运行中（驱动卡片边框与状态点外观，样式见 Styles/InputDataCardStyles.xaml）
     /// </summary>
     public class InputDataCardModel : INotifyPropertyChanged
     {
@@ -19,7 +17,6 @@ namespace Allinone.Models.Input
         private string _canInfo = string.Empty;
         private string _description = "--";
         private bool _isRunning;
-        private Brush? _accentBrush;
 
         /// <summary>枚举成员名（如 SI_DOWN_TRUNK_RESET_1_IN）</summary>
         public string EnumId
@@ -42,6 +39,11 @@ namespace Allinone.Models.Input
             set { if (_description != value) { _description = value; OnPropertyChanged(); } }
         }
 
+        /// <summary>
+        /// 信号位状态：true 表示该位当前为 1（卡片点亮）。
+        /// 边框与状态点的颜色映射由 <c>Styles/InputDataCardStyles.xaml</c> 的
+        /// DataTrigger + 冻结画刷资源完成——外观不下沉到 Model（AGENTS §13.5.2）。
+        /// </summary>
         public bool IsRunning
         {
             get => _isRunning;
@@ -51,27 +53,8 @@ namespace Allinone.Models.Input
                 {
                     _isRunning = value;
                     OnPropertyChanged();
-                    OnPropertyChanged(nameof(StatusDotBrush));
-                    OnPropertyChanged(nameof(CardBorderBrush));
                 }
             }
-        }
-
-        /// <summary>右上角状态点：运行中绿色 / 停止灰色。由 IsRunning 自动派生。</summary>
-        public Brush StatusDotBrush => IsRunning
-            ? new SolidColorBrush(Color.FromRgb(0x00, 0xA8, 0x6B))
-            : new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6));
-
-        /// <summary>卡片边框颜色：运行中绿色高亮 / 停止浅灰。由 IsRunning 自动派生。</summary>
-        public Brush CardBorderBrush => IsRunning
-            ? new SolidColorBrush(Color.FromRgb(0x00, 0xA8, 0x6B))
-            : new SolidColorBrush(Color.FromRgb(0xE6, 0xE8, 0xEC));
-
-        /// <summary>卡片顶部高亮色（保留扩展位，当前未使用，预留按需启用）。</summary>
-        public Brush? AccentBrush
-        {
-            get => _accentBrush;
-            set { if (_accentBrush != value) { _accentBrush = value; OnPropertyChanged(); } }
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
