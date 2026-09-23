@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +15,7 @@ using Allinone.Models.Input;
 using Allinone.Models.Output;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
 using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
@@ -26,6 +28,10 @@ namespace Allinone.Tests.ViewModels
     /// 场景：OnNavigatedTo 的配置加载（await 续体总是异步投递到 Dispatcher）期间导航离开——
     /// 旧实现加载完成后无条件注册观察者到已销毁 VM（常驻泄漏）；
     /// 新实现（ActivationScope 激活会话）在途会话失效，不注册。
+    /// P1-2 回归：三个数据页（Input/Output/Analog）的配置加载均受取消令牌约束（离开即取消），
+    /// 确定性用例见 <see cref="InputDataViewModel_NavigateAway_CancelsInFlightConfigLoad"/>、
+    /// <see cref="AnalogDataViewModel_NavigateAway_CancelsInFlightConfigLoad"/>、
+    /// <see cref="OutputDataViewModel_NavigateAway_CancelsInFlightConfigLoad"/>。
     /// </summary>
 
     /// <summary>共享夹具：在测试输出目录生成配置文件（拉长加载窗口），仅生成一次。</summary>
@@ -150,19 +156,20 @@ namespace Allinone.Tests.ViewModels
 
             var ctx = CreateContext();
             // 同一 Dispatcher 动作内：先 OnNavigatedTo（加载挂起）后 OnNavigatedFrom——
-            // await 续体总是异步投递，离开必然先执行（确定性竞态）
+            // 离开既使激活会话失效（P0-12），也取消在途加载（P1-2），续体随即以取消结束，
+            // 因此该断言不依赖"加载是否已完成"（消除取消生效时机的竞态）
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm.OnNavigatedTo(ctx);
                 vm.OnNavigatedFrom(ctx);
             });
 
-            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "第一次配置加载未在超时内完成");
-            await Task.Delay(200); // 留出续体收尾时间
-            attachCount.Value.Should().Be(0, "导航离开后加载完成的续体不得注册观察者（P0-12）");
+            await Task.Delay(200); // 留出取消传播 + 续体收尾时间
+            attachCount.Value.Should().Be(0, "导航离开后加载续体不得注册观察者（P0-12）");
 
-            // 再次进入：新激活会话正常注册
+            // 再次进入：新激活会话 + 新取消源，加载完成并正常注册
             await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "再次进入后配置未在超时内加载完成");
             await WaitUntilAsync(() => attachCount.Value >= 1, "再次进入后观察者未在超时内注册");
             await Task.Delay(200);
             attachCount.Value.Should().Be(1);
@@ -178,17 +185,20 @@ namespace Allinone.Tests.ViewModels
                 new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
 
             var ctx = CreateContext();
+            // 同一 Dispatcher 动作内：先 OnNavigatedTo（加载挂起）后 OnNavigatedFrom——
+            // 离开既使激活会话失效（P0-12），也取消在途加载（P1-2），续体随即以取消结束，
+            // 因此该断言不依赖"加载是否已完成"（消除取消生效时机的竞态）
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm.OnNavigatedTo(ctx);
                 vm.OnNavigatedFrom(ctx);
             });
 
-            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "第一次配置加载未在超时内完成");
-            await Task.Delay(200);
+            await Task.Delay(200); // 留出取消传播 + 续体收尾时间
             attachCount.Value.Should().Be(0, "导航离开后加载完成的续体不得注册观察者（P0-12）");
 
-            // 第二次加载前移除搜索过滤器：避免 CollectionView 过滤导致 Cards.Add 二次方级慢
+            // 再次进入：新激活会话 + 新取消源，加载完成并正常注册
+            // 加载前移除搜索过滤器：避免 CollectionView 过滤导致 Cards.Add 二次方级慢
             await DispatcherHelper.InvokeAsync(() =>
             {
                 if (vm.CardsView != null) vm.CardsView.Filter = null;
@@ -214,16 +224,19 @@ namespace Allinone.Tests.ViewModels
                 new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
 
             var ctx = CreateContext();
+            // 同一 Dispatcher 动作内：先 OnNavigatedTo（加载挂起）后 OnNavigatedFrom——
+            // 离开既使激活会话失效（P0-12），也取消在途加载（P1-2），续体随即以取消结束，
+            // 因此该断言不依赖"加载是否已完成"（消除取消生效时机的竞态）
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm.OnNavigatedTo(ctx);
                 vm.OnNavigatedFrom(ctx);
             });
 
-            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "第一次配置加载未在超时内完成");
-            await Task.Delay(200);
+            await Task.Delay(200); // 留出取消传播 + 续体收尾时间
             attachCount.Value.Should().Be(0, "导航离开后加载完成的续体不得注册观察者（P0-12）");
 
+            // 再次进入：新激活会话 + 新取消源，加载完成并正常注册
             await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
             await WaitUntilAsync(() => attachCount.Value >= 1, "再次进入后观察者未在超时内注册");
             await Task.Delay(200);
@@ -275,6 +288,247 @@ namespace Allinone.Tests.ViewModels
                 else
                     File.Delete(configPath);
             }
+        }
+
+        // ──────────── 报文位解析 + 合并刷新（批量刷新回归守卫） ────────────
+
+        /// <summary>构造一帧 Rx 报文（fixture 帧：CanId=0x5FF、DataLength=64）。</summary>
+        private static CanMessage NewRxFrame(byte[] data) =>
+            new(0, 0, 0x5FF, data, CanDirectionType.Rx, CanFrameType.STD);
+
+        /// <summary>构造 64 字节、全部填充为指定值的帧数据。</summary>
+        private static byte[] FillFrameData(byte value)
+        {
+            var data = new byte[64];
+            for (int i = 0; i < data.Length; i++) data[i] = value;
+            return data;
+        }
+
+        /// <summary>进入页面并等待观察者注册，返回被测 VM 与捕获到的观察者。</summary>
+        private static async Task<(InputDataViewModel Vm, ICanMessageObserver Observer)> SetupInputVmWithObserverAsync()
+        {
+            ICanMessageObserver? observer = null;
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
+                .Callback<ICanMessageObserver>(o => observer = o);
+
+            var vm = new InputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "配置加载未在超时内完成");
+            await WaitUntilAsync(() => observer != null, "观察者未在超时内注册");
+            return (vm, observer!);
+        }
+
+        /// <summary>
+        /// 位解析经预分配缓冲 + 合并刷新落到卡片：全 1 帧点亮全部卡片，全 0 帧全部熄灭。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_RxFrameBits_AppliedToAllCards()
+        {
+            var (vm, observer) = await SetupInputVmWithObserverAsync();
+
+            await DispatcherHelper.InvokeAsync(() =>
+                observer.OnMessageReceived(this, NewRxFrame(FillFrameData(0xFF))));
+            await WaitUntilAsync(() => vm.Cards.All(c => c.IsRunning), "全 1 帧未在超时内点亮全部卡片");
+
+            await DispatcherHelper.InvokeAsync(() =>
+                observer.OnMessageReceived(this, NewRxFrame(FillFrameData(0x00))));
+            await WaitUntilAsync(() => vm.Cards.All(c => !c.IsRunning), "全 0 帧未在超时内熄灭全部卡片");
+        }
+
+        /// <summary>
+        /// 同一 Dispatcher 周期内连投多帧：刷新被合并，且以最后一帧的位模式为准（不丢更新）。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_BurstFrames_CoalescedFlushKeepsLastState()
+        {
+            var (vm, observer) = await SetupInputVmWithObserverAsync();
+
+            var on = FillFrameData(0xFF);
+            var off = FillFrameData(0x00);
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                observer.OnMessageReceived(this, NewRxFrame(on));
+                observer.OnMessageReceived(this, NewRxFrame(off));
+                observer.OnMessageReceived(this, NewRxFrame(on));
+            });
+
+            await WaitUntilAsync(() => vm.Cards.All(c => c.IsRunning), "合并刷新未以最后一帧状态收敛");
+        }
+
+        /// <summary>
+        /// 回归守卫：报文已请求刷新但刷新回调尚未执行时导航离开——
+        /// 在途刷新必须失效（映射表已置空），不得把已熄灭的卡片重新点亮。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_NavigateAwayWithPendingFlush_CardsStayOff()
+        {
+            var (vm, observer) = await SetupInputVmWithObserverAsync();
+
+            var ctx = CreateContext();
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                observer.OnMessageReceived(this, NewRxFrame(FillFrameData(0xFF))); // 刷新仍在 Dispatcher 队列中
+                vm.OnNavigatedFrom(ctx);                                          // 熄灭卡片 + 置空映射表
+            });
+
+            vm.Cards.Should().OnlyContain(c => !c.IsRunning, "离开时卡片应全部熄灭");
+
+            // 留出在途刷新回调的执行时间，确认其确实已失效
+            await Task.Delay(200);
+            vm.Cards.Should().OnlyContain(c => !c.IsRunning, "在途刷新回调必须失效，不得重新点亮卡片");
+        }
+
+        // ──────────── 在途配置加载取消（P1-2 回归守卫） ────────────
+
+        /// <summary>
+        /// P1-2 回归：导航离开必须把 VM 的取消令牌传给配置加载并取消之——
+        /// 续体以取消结束，既不写入卡片状态（AGENTS §11.3），也不注册观察者（P0-12）。
+        /// 用可挂起的加载替身确定性地证明"令牌确实传到了加载器"，不依赖文件读取耗时。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_NavigateAway_CancelsInFlightConfigLoad()
+        {
+            ICanMessageObserver? observer = null;
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
+                .Callback<ICanMessageObserver>(o => observer = o);
+
+            // 挂起的加载：令牌取消时该任务以取消结束，模拟"读文件被取消"
+            var loadGate = new TaskCompletionSource<ConfigLoadResult<InputFrameConfig>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            bool loaderCalled = false;
+            var tokenSeen = CancellationToken.None;
+            var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
+            loaderMock
+                .Setup(l => l.LoadAsync<InputFrameConfig>(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns<string, string, CancellationToken>((_, _, ct) =>
+                {
+                    loaderCalled = true;
+                    tokenSeen = ct;
+                    ct.Register(() => loadGate.TrySetCanceled(ct));
+                    return loadGate.Task;
+                });
+
+            var vm = new InputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, loaderMock.Object);
+            var ctx = CreateContext();
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+            loaderCalled.Should().BeTrue("OnNavigatedTo 必须同步进入配置加载");
+            tokenSeen.CanBeCanceled.Should().BeTrue("加载必须收到可取消令牌（P1-2）");
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(ctx));
+            tokenSeen.IsCancellationRequested.Should().BeTrue("导航离开必须取消在途配置加载（P1-2 / §11.3）");
+
+            // 排空 Dispatcher 队列：取消续体（async void 边界内的 catch）先于本次空操作执行完毕
+            await DispatcherHelper.InvokeAsync(() => { });
+
+            vm.Cards.Should().BeEmpty("已取消的加载不得写入卡片状态（AGENTS §11.3）");
+            observer.Should().BeNull("已取消的加载不得注册观察者（P0-12）");
+        }
+
+        /// <summary>
+        /// P1-2 回归（Analog）：导航离开必须把 VM 的取消令牌传给配置加载并取消之——
+        /// 续体以取消结束，既不写入卡片状态（AGENTS §11.3），也不注册观察者（P0-12）。
+        /// 结构与 <see cref="InputDataViewModel_NavigateAway_CancelsInFlightConfigLoad"/> 同构。
+        /// </summary>
+        [Fact]
+        public async Task AnalogDataViewModel_NavigateAway_CancelsInFlightConfigLoad()
+        {
+            ICanMessageObserver? observer = null;
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
+                .Callback<ICanMessageObserver>(o => observer = o);
+
+            // 挂起的加载：令牌取消时该任务以取消结束，模拟"读文件被取消"
+            var loadGate = new TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            bool loaderCalled = false;
+            var tokenSeen = CancellationToken.None;
+            var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
+            loaderMock
+                .Setup(l => l.LoadAsync<AnalogFrameConfig>(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns<string, string, CancellationToken>((_, _, ct) =>
+                {
+                    loaderCalled = true;
+                    tokenSeen = ct;
+                    ct.Register(() => loadGate.TrySetCanceled(ct));
+                    return loadGate.Task;
+                });
+
+            var vm = new AnalogDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, loaderMock.Object);
+            var ctx = CreateContext();
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+            loaderCalled.Should().BeTrue("OnNavigatedTo 必须同步进入配置加载");
+            tokenSeen.CanBeCanceled.Should().BeTrue("加载必须收到可取消令牌（P1-2）");
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(ctx));
+            tokenSeen.IsCancellationRequested.Should().BeTrue("导航离开必须取消在途配置加载（P1-2 / §11.3）");
+
+            // 排空 Dispatcher 队列：取消续体（async void 边界内的 catch）先于本次空操作执行完毕
+            await DispatcherHelper.InvokeAsync(() => { });
+
+            vm.Cards.Should().BeEmpty("已取消的加载不得写入卡片状态（AGENTS §11.3）");
+            observer.Should().BeNull("已取消的加载不得注册观察者（P0-12）");
+        }
+
+        /// <summary>
+        /// P1-2 回归（Output）：导航离开必须把 VM 的取消令牌传给配置加载并取消之——
+        /// 续体以取消结束，既不写入卡片/测试帧状态（AGENTS §11.3），也不注册观察者（P0-12）。
+        /// 结构与 <see cref="InputDataViewModel_NavigateAway_CancelsInFlightConfigLoad"/> 同构。
+        /// </summary>
+        [Fact]
+        public async Task OutputDataViewModel_NavigateAway_CancelsInFlightConfigLoad()
+        {
+            ICanMessageObserver? observer = null;
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
+                .Callback<ICanMessageObserver>(o => observer = o);
+
+            // 挂起的加载：令牌取消时该任务以取消结束，模拟"读文件被取消"
+            var loadGate = new TaskCompletionSource<ConfigLoadResult<OutputFrameConfig>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            bool loaderCalled = false;
+            var tokenSeen = CancellationToken.None;
+            var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
+            loaderMock
+                .Setup(l => l.LoadAsync<OutputFrameConfig>(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns<string, string, CancellationToken>((_, _, ct) =>
+                {
+                    loaderCalled = true;
+                    tokenSeen = ct;
+                    ct.Register(() => loadGate.TrySetCanceled(ct));
+                    return loadGate.Task;
+                });
+
+            var vm = new OutputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, loaderMock.Object);
+            var ctx = CreateContext();
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+            loaderCalled.Should().BeTrue("OnNavigatedTo 必须同步进入配置加载");
+            tokenSeen.CanBeCanceled.Should().BeTrue("加载必须收到可取消令牌（P1-2）");
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(ctx));
+            tokenSeen.IsCancellationRequested.Should().BeTrue("导航离开必须取消在途配置加载（P1-2 / §11.3）");
+
+            // 排空 Dispatcher 队列：取消续体（async void 边界内的 catch）先于本次空操作执行完毕
+            await DispatcherHelper.InvokeAsync(() => { });
+
+            vm.Cards.Should().BeEmpty("已取消的加载不得写入卡片状态（AGENTS §11.3）");
+            observer.Should().BeNull("已取消的加载不得注册观察者（P0-12）");
         }
     }
 }

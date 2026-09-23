@@ -33,8 +33,12 @@ namespace Allinone.ViewModels
     ///   4. 位=1 点亮卡片状态图标，位=0 熄灭
     ///   5. 用户点击卡片 → 切换 IsSelected → 构造测试帧 Tx 报文发送
     ///      DIG: 按位 置1/置0；PWM: 按字节 0xFF/0x00
-    ///   6. OnNavigatedFrom 时取消注册观察者 + 熄灭所有信号卡片
+    ///   6. OnNavigatedFrom 时取消在途配置加载 + 取消注册观察者 + 熄灭所有信号卡片
     ///   7. Destroy 时释放资源（兜底）
+    ///
+    /// 异步守卫（AGENTS §3.4 / §11.3）：配置加载受 <see cref="_loadCts"/> 与
+    /// <see cref="_activationScope"/> 双重约束——导航离开/销毁即取消在途加载，
+    /// 加载续体随即以取消结束，不写已失活页面状态（含卡片/测试帧映射表）、不注册观察者。
     /// </summary>
     public class OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
@@ -96,6 +100,13 @@ namespace Allinone.ViewModels
         /// <summary>卡片点击命令（切换 ON/OFF 并发送测试帧）</summary>
         public DelegateCommand<OutputDataCardModel> CardClickCommand { get; }
 
+        /// <summary>
+        /// 在途配置加载的取消源（P1-2）。
+        /// 每次导航进入重建；导航离开/销毁时经 <see cref="CancelPendingLoad"/> 取消并释放，
+        /// 使读文件与加载续体立即终止，不写已失活页面的状态（AGENTS §3.4 / §11.3）。
+        /// </summary>
+        private CancellationTokenSource? _loadCts;
+
         public OutputDataViewModel(ILogService log, ICanServiceManager canManager, IJsonConfigLoader configLoader)
         {
             // P2-5：构造函数参数非空校验（AGENTS 2.4）
@@ -114,7 +125,10 @@ namespace Allinone.ViewModels
         /// 来源优先级由 <see cref="IJsonConfigLoader"/> 统一处理：
         /// 运行目录 Files\output.json → 内嵌资源 Files.output.json。
         /// </summary>
-        private async Task LoadConfigurationAsync()
+        /// <param name="cancellationToken">取消令牌；导航离开/销毁时取消（AGENTS §11.3）</param>
+        /// <exception cref="OperationCanceledException">调用方已取消加载——向上传播，
+        /// 由 <see cref="OnNavigatedTo"/> 的 async void 边界统一处理（AGENTS §3.4）</exception>
+        private async Task LoadConfigurationAsync(CancellationToken cancellationToken)
         {
             // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
@@ -124,13 +138,20 @@ namespace Allinone.ViewModels
             _testFrameMap = null;
             _testFrameDataMap.Clear();
 
-            var result = await _configLoader.LoadAsync<OutputFrameConfig>(EmbeddedConfigResource, ExternalConfigFileName);
-            LogConfigLoadResult(result);
-
-            if (!result.Success || result.Value == null) return;
-
             try
             {
+                // P1-1：读文件与解析整条链路纳入 try——非致命异常在此收敛为"加载失败"，
+                // 不使其逃出 async void OnNavigatedTo 落到全局异常处理器
+                var result = await _configLoader.LoadAsync<OutputFrameConfig>(
+                    EmbeddedConfigResource, ExternalConfigFileName, cancellationToken);
+                LogConfigLoadResult(result);
+
+                if (!result.Success || result.Value == null) return;
+
+                // P1-2（AGENTS §11.3）：读文件可能在取消生效前已完成，此处再校验一次，
+                // 确保已失活页面不写入任何卡片/测试帧状态
+                cancellationToken.ThrowIfCancellationRequested();
+
                 _frameConfig = result.Value;
 
                 if (_frameConfig.Signals == null || _frameConfig.Signals.Count == 0)
@@ -237,8 +258,13 @@ namespace Allinone.ViewModels
                     $"监听 {_signalMap.Count} 个 CAN ID: {canIds}，" +
                     $"测试帧 {_testFrameMap.Count} 个");
             }
+            catch (OperationCanceledException)
+            {
+                throw; // 取消必须向上传播，不得降级为加载失败（AGENTS §3.4）
+            }
             catch (Exception ex)
             {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
                 LogError(ex, $"[{nameof(OutputDataViewModel)}] 加载 output.json 失败");
                 _frameConfig = null;
                 _signalMap = null;
@@ -480,13 +506,46 @@ namespace Allinone.ViewModels
 
         // ── INavigationAware ──
 
+        /// <summary>
+        /// 导航到此页面时：异步加载配置，清空输出状态并注册观察者。
+        /// 加载期间导航离开/销毁即经 <see cref="_loadCts"/> 取消，续体不写状态（AGENTS §11.3）。
+        /// </summary>
         public async void OnNavigatedTo(NavigationContext navigationContext)
         {
             // P0-12：进入激活会话——await 期间导航离开会使本会话失效
             var session = _activationScope.Enter();
 
-            // 先异步加载配置（读文件不阻塞 UI 线程），加载完成后再清空输出并注册观察者
-            await LoadConfigurationAsync();
+            // P1-2：本次导航的加载取消源（本地持有，供 finally 精确终结）；
+            // 同一实例可被重复导航复用，故每次进入换新源，旧源一并取消释放
+            var loadCts = new CancellationTokenSource();
+            var previousCts = Interlocked.Exchange(ref _loadCts, loadCts);
+            if (previousCts != null)
+            {
+                try { previousCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+                previousCts.Dispose();
+            }
+
+            try
+            {
+                // 先异步加载配置（读文件不阻塞 UI 线程），加载完成后再清空输出并注册观察者
+                await LoadConfigurationAsync(loadCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // 导航离开/销毁已取消在途加载：取消是生命周期行为而非故障，
+                // 静默退出，不让其落到全局异常处理器（AGENTS §3.4 / §11.3）
+                LogInfo($"[{nameof(OutputDataViewModel)}] 配置加载已取消（页面已失活）");
+                return;
+            }
+            finally
+            {
+                // 仅当本次取消源仍是当前源时才终结它——若已被离开/销毁路径取消并释放则跳过；
+                // 若已被后续导航取代，则由取代方负责（AGENTS §4.2）
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _loadCts, null, loadCts), loadCts))
+                {
+                    loadCts.Dispose();
+                }
+            }
 
             // P0-12：会话失效（已导航离开/销毁）→ 静默退出，不注册观察者
             if (!session.IsCurrent) return;
@@ -630,10 +689,14 @@ namespace Allinone.ViewModels
         /// <summary>P0-12：页面激活会话——防止异步初始化期间导航离开后注册观察者到已销毁 VM</summary>
         private readonly ActivationScope _activationScope = new();
 
+        /// <summary>导航离开时取消在途配置加载、取消注册观察者，熄灭所有信号卡片</summary>
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
             // P0-12：离开激活会话，使在途初始化会话失效
             _activationScope.Leave();
+
+            // P1-2：取消在途配置加载，使读文件与加载续体立即终止（AGENTS §3.4 / §11.3）
+            CancelPendingLoad();
 
             LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
             DetachObserver();
@@ -650,6 +713,9 @@ namespace Allinone.ViewModels
         {
             // P0-12：销毁同样使在途初始化会话失效
             _activationScope.Leave();
+
+            // P1-2：销毁兜底——OnNavigatedFrom 未触发时同样取消在途加载（AGENTS §11.3）
+            CancelPendingLoad();
 
             LogWarn($"[{nameof(OutputDataViewModel)}] Destroy — ViewModel 被销毁");
             DetachObserver();
@@ -721,6 +787,19 @@ namespace Allinone.ViewModels
         }
 
         // ── 私有辅助 ──
+
+        /// <summary>
+        /// 取消并释放在途配置加载（导航离开/销毁时调用，幂等）。
+        /// 先换出 <see cref="_loadCts"/> 再取消，避免与加载续体的 finally 重复释放。
+        /// </summary>
+        private void CancelPendingLoad()
+        {
+            var cts = Interlocked.Exchange(ref _loadCts, null);
+            if (cts == null) return;
+
+            try { cts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已被并发释放（AGENTS §5.2.1-2）
+            cts.Dispose();
+        }
 
         private void DetachObserver()
         {

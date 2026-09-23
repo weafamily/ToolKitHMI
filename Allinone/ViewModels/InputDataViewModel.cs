@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using Prism.Mvvm;
@@ -29,8 +30,12 @@ namespace Allinone.ViewModels
     ///      注册到 ICanServiceManager
     ///   3. 收到匹配 CanId 的 Rx 报文后，按 ByteIdx/BitOffset 解析各位状态
     ///   4. 位=1 点亮卡片状态图标，位=0 熄灭
-    ///   5. OnNavigatedFrom 时取消注册观察者 + 熄灭所有信号卡片
+    ///   5. OnNavigatedFrom 时取消在途配置加载 + 取消注册观察者 + 熄灭所有信号卡片
     ///   6. Destroy 时释放资源（兜底）
+    ///
+    /// 异步守卫（AGENTS §3.4 / §11.3）：配置加载受 <see cref="_loadCts"/> 与
+    /// <see cref="_activationScope"/> 双重约束——导航离开/销毁即取消在途加载，
+    /// 加载续体随即以取消结束，不写已失活页面状态、不注册观察者。
     /// </summary>
     public class InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
@@ -61,10 +66,17 @@ namespace Allinone.ViewModels
         private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
         /// <summary>
-        /// CanId → 信号解析映射表。
-        /// Key = CAN ID (uint)，Value = 该帧中各信号的 (卡片索引, 字节偏移, 位偏移) 列表。
+        /// CanId → 该帧的解析状态（信号元信息 + 预分配位状态缓冲）。
+        /// 随每次配置加载整体重建：重新导航后旧缓冲不再被引用，在途的陈旧刷新读不到旧数据而自然丢弃。
         /// </summary>
-        private Dictionary<uint, List<SignalParseInfo>>? _signalMap;
+        private Dictionary<uint, FrameParseState>? _signalMap;
+
+        /// <summary>
+        /// UI 刷新是否已在 Dispatcher 队列中等待（0=无，1=有）。
+        /// 接收线程经 <see cref="RequestFlush"/> 抢占置位，UI 线程在 <see cref="FlushPendingStates"/> 起始复位，
+        /// 使同一 Dispatcher 周期内到达的多帧合并为一次刷新（AGENTS §3.3）。
+        /// </summary>
+        private int _flushScheduled;
 
         /// <summary>瀑布流卡片集合（DataTemplate 中 WrapPanel 自适应列数）</summary>
         public ObservableCollection<InputDataCardModel> Cards { get; } = new();
@@ -72,9 +84,16 @@ namespace Allinone.ViewModels
         /// <summary>P0-12：页面激活会话——防止异步初始化期间导航离开后注册观察者到已销毁 VM</summary>
         private readonly ActivationScope _activationScope = new();
 
+        /// <summary>
+        /// 在途配置加载的取消源（P1-2）。
+        /// 每次导航进入重建；导航离开/销毁时经 <see cref="CancelPendingLoad"/> 取消并释放，
+        /// 使读文件与加载续体立即终止，不写已失活页面的状态（AGENTS §3.4 / §11.3）。
+        /// </summary>
+        private CancellationTokenSource? _loadCts;
+
         public InputDataViewModel(ILogService log, ICanServiceManager canManager, IJsonConfigLoader configLoader)
         {
-            // P2-5：构造函数参数非空校验（AGENTS 2.4）
+            // 构造函数参数非空校验（AGENTS 2.4）
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _configLoader = configLoader ?? throw new ArgumentNullException(nameof(configLoader));
@@ -89,7 +108,10 @@ namespace Allinone.ViewModels
         /// 来源优先级由 <see cref="IJsonConfigLoader"/> 统一处理：
         /// 运行目录 Files\input.json → 内嵌资源 Files.input.json。
         /// </summary>
-        private async Task LoadConfigurationAsync()
+        /// <param name="cancellationToken">取消令牌；导航离开/销毁时取消（AGENTS §11.3）</param>
+        /// <exception cref="OperationCanceledException">调用方已取消加载——向上传播，
+        /// 由 <see cref="OnNavigatedTo"/> 的 async void 边界统一处理（AGENTS §3.4）</exception>
+        private async Task LoadConfigurationAsync(CancellationToken cancellationToken)
         {
             // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
@@ -97,13 +119,20 @@ namespace Allinone.ViewModels
             _frameConfig = null;
             _signalMap = null;
 
-            var result = await _configLoader.LoadAsync<InputFrameConfig>(EmbeddedConfigResource, ExternalConfigFileName);
-            LogConfigLoadResult(result);
-
-            if (!result.Success || result.Value == null) return;
-
             try
             {
+                // P1-1：读文件与解析整条链路纳入 try——非致命异常在此收敛为"加载失败"，
+                // 不使其逃出 async void OnNavigatedTo 落到全局异常处理器
+                var result = await _configLoader.LoadAsync<InputFrameConfig>(
+                    EmbeddedConfigResource, ExternalConfigFileName, cancellationToken);
+                LogConfigLoadResult(result);
+
+                if (!result.Success || result.Value == null) return;
+
+                // P1-2（AGENTS §11.3）：读文件可能在取消生效前已完成，此处再校验一次，
+                // 确保已失活页面不写入任何卡片状态
+                cancellationToken.ThrowIfCancellationRequested();
+
                 _frameConfig = result.Value;
 
                 if (_frameConfig.Signals == null || _frameConfig.Signals.Count == 0)
@@ -123,8 +152,8 @@ namespace Allinone.ViewModels
                 // 建立 FrameIndex → InputFrameInfo 快速查找
                 var frameByIndex = _frameConfig.Frames.ToDictionary(f => f.FrameIndex);
 
-                // 构建 CanId → 信号解析映射表
-                _signalMap = new Dictionary<uint, List<SignalParseInfo>>();
+                // 按 CanId 收集信号解析元信息（先用 List 累积，遍历结束后落成定长数组 + 位状态缓冲）
+                var signalsByCanId = new Dictionary<uint, List<SignalParseInfo>>();
 
                 // 按 FrameIndex → ByteIdx → BitOffset 排序，确保多帧场景下卡片按帧分组
                 var sorted = _frameConfig.Signals
@@ -147,12 +176,13 @@ namespace Allinone.ViewModels
                     }
 
                     var canId = (uint)frame.CanId;
-                    if (!_signalMap.ContainsKey(canId))
+                    if (!signalsByCanId.TryGetValue(canId, out var frameSignals))
                     {
-                        _signalMap[canId] = new List<SignalParseInfo>();
+                        frameSignals = new List<SignalParseInfo>();
+                        signalsByCanId[canId] = frameSignals;
                     }
 
-                    _signalMap[canId].Add(new SignalParseInfo
+                    frameSignals.Add(new SignalParseInfo
                     {
                         CardIndex = cardIndex,
                         ByteIdx = sig.ByteIdx,
@@ -169,12 +199,29 @@ namespace Allinone.ViewModels
                     cardIndex++;
                 }
 
-                var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
+                // 落成定长数组 + 预分配位状态缓冲，使报文回调路径全程零分配（AGENTS §9.1）
+                var signalMap = new Dictionary<uint, FrameParseState>(signalsByCanId.Count);
+                foreach (var pair in signalsByCanId)
+                {
+                    signalMap[pair.Key] = new FrameParseState
+                    {
+                        Signals = pair.Value.ToArray(),
+                        PendingHigh = new bool[pair.Value.Count],
+                    };
+                }
+                _signalMap = signalMap;
+
+                var canIds = string.Join(", ", signalMap.Keys.Select(id => $"0x{id:X}"));
                 LogInfo($"[{nameof(InputDataViewModel)}] 成功加载 {Cards.Count} 张信号卡片，" +
-                    $"监听 {_signalMap.Count} 个 CAN ID: {canIds}");
+                    $"监听 {signalMap.Count} 个 CAN ID: {canIds}");
+            }
+            catch (OperationCanceledException)
+            {
+                throw; // 取消必须向上传播，不得降级为加载失败（AGENTS §3.4）
             }
             catch (Exception ex)
             {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
                 LogError(ex, $"[{nameof(InputDataViewModel)}] 加载 input.json 失败");
                 _frameConfig = null;
                 _signalMap = null;
@@ -183,15 +230,47 @@ namespace Allinone.ViewModels
 
         // ── INavigationAware ──
 
-        /// <summary>导航到此页面时：异步加载配置，再创建匿名观察者并注册到 CAN 管理器</summary>
+        /// <summary>
+        /// 导航到此页面时：异步加载配置，再创建匿名观察者并注册到 CAN 管理器。
+        /// 加载期间导航离开/销毁即经 <see cref="_loadCts"/> 取消，续体不写状态（AGENTS §11.3）。
+        /// </summary>
         public async void OnNavigatedTo(NavigationContext navigationContext)
         {
             // P0-12：进入激活会话——await 期间导航离开会使本会话失效，
             // 加载完成后的续体经 IsCurrent 校验，杜绝注册到已销毁 VM
             var session = _activationScope.Enter();
 
-            // 先异步加载配置（读文件不阻塞 UI 线程），加载完成后再注册观察者
-            await LoadConfigurationAsync();
+            // P1-2：本次导航的加载取消源（本地持有，供 finally 精确终结）；
+            // 同一实例可被重复导航复用，故每次进入换新源，旧源一并取消释放
+            var loadCts = new CancellationTokenSource();
+            var previousCts = Interlocked.Exchange(ref _loadCts, loadCts);
+            if (previousCts != null)
+            {
+                try { previousCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+                previousCts.Dispose();
+            }
+
+            try
+            {
+                // 先异步加载配置（读文件不阻塞 UI 线程），加载完成后再注册观察者
+                await LoadConfigurationAsync(loadCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // 导航离开/销毁已取消在途加载：取消是生命周期行为而非故障，
+                // 静默退出，不让其落到全局异常处理器（AGENTS §3.4 / §11.3）
+                LogInfo($"[{nameof(InputDataViewModel)}] 配置加载已取消（页面已失活）");
+                return;
+            }
+            finally
+            {
+                // 仅当本次取消源仍是当前源时才终结它——若已被离开/销毁路径取消并释放则跳过；
+                // 若已被后续导航取代，则由取代方负责（AGENTS §4.2）
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _loadCts, null, loadCts), loadCts))
+                {
+                    loadCts.Dispose();
+                }
+            }
 
             // P0-12：会话失效（已导航离开/销毁）→ 静默退出，不注册观察者
             if (!session.IsCurrent) return;
@@ -239,14 +318,20 @@ namespace Allinone.ViewModels
         /// <summary>IRegionMemberLifetime：页面是否持久化缓存</summary>
         public bool KeepAlive => false;
 
-        /// <summary>导航离开时取消注册观察者，熄灭所有信号卡片</summary>
+        /// <summary>导航离开时取消在途配置加载、取消注册观察者，熄灭所有信号卡片</summary>
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
             // P0-12：离开激活会话，使在途初始化会话失效
             _activationScope.Leave();
 
+            // P1-2：取消在途配置加载，使读文件与加载续体立即终止（AGENTS §3.4 / §11.3）
+            CancelPendingLoad();
+
             LogInfo($"[{nameof(InputDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
             DetachObserver();
+
+            // 置空映射表：使已入队但尚未执行的刷新回调失效，避免其在熄灭卡片后重新点亮
+            _signalMap = null;
 
             foreach (var card in Cards)
             {
@@ -262,8 +347,14 @@ namespace Allinone.ViewModels
             // P0-12：销毁同样使在途初始化会话失效
             _activationScope.Leave();
 
+            // P1-2：销毁兜底——OnNavigatedFrom 未触发时同样取消在途加载（AGENTS §11.3）
+            CancelPendingLoad();
+
             LogWarn($"[{nameof(InputDataViewModel)}] Destroy — ViewModel 被销毁");
             DetachObserver();
+
+            // 置空映射表：同 OnNavigatedFrom，阻断在途刷新回调写已熄灭的卡片
+            _signalMap = null;
 
             foreach (var card in Cards)
             {
@@ -276,9 +367,10 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 收到 CAN 报文回调。
         /// 1. 过滤非 Rx 报文
-        /// 2. 按 CanId 查找信号映射表
-        /// 3. 按 ByteIdx/BitOffset 解析各位状态
-        /// 4. 位=1 → IsRunning=true（点亮图标），位=0 → IsRunning=false（熄灭图标）
+        /// 2. 按 CanId 查找所属帧的解析状态
+        /// 3. 在接收线程完成位运算，写入该帧预分配的位状态缓冲（零堆分配）
+        /// 4. 位状态确有变化时请求一次合并的 UI 刷新；
+        ///    位=1 → IsRunning=true（点亮），位=0 → IsRunning=false（熄灭）
         /// </summary>
         private void HandleMessageReceived(object sender, CanMessage message)
         {
@@ -286,35 +378,77 @@ namespace Allinone.ViewModels
 
             var map = _signalMap;
             if (map == null) return;
-            if (!map.TryGetValue(message.Id, out var signals)) return;
+            if (!map.TryGetValue(message.Id, out var frameState)) return;
 
-            // 在接收线程上完成位运算，只收集 IsRunning 状态
-            var signalStates = new (int cardIndex, bool isHigh)[signals.Count];
-            for (int i = 0; i < signals.Count; i++)
+            var signals = frameState.Signals;
+            var pending = frameState.PendingHigh;
+            bool changed = false;
+            for (int i = 0; i < signals.Length; i++)
             {
                 var info = signals[i];
-                if (message.DataLength > info.ByteIdx)
+                bool high = message.DataLength > info.ByteIdx
+                    && ((message.Data[info.ByteIdx] >> info.BitOffset) & 0x01) == 1;
+
+                if (pending[i] != high)
                 {
-                    int bit = (message.Data[info.ByteIdx] >> info.BitOffset) & 0x01;
-                    signalStates[i] = (info.CardIndex, bit == 1);
-                }
-                else
-                {
-                    signalStates[i] = (info.CardIndex, false);
+                    pending[i] = high;
+                    changed = true;
                 }
             }
 
-            // 切回 UI 线程更新卡片状态图标（经 UiDispatcher 统一封送，优先级与原默认一致：AGENTS 3.3）
-            UiDispatcher.TryBeginInvoke(() =>
+            // 位状态未变化（周期性上报的稳定帧）不产生任何 UI 工作
+            if (!changed) return;
+
+            frameState.HasPending = true;
+            RequestFlush();
+        }
+
+        /// <summary>
+        /// 请求一次 UI 刷新。已有待处理刷新时直接返回——把同一 Dispatcher 周期内到达的多帧
+        /// 合并为一次刷新，避免每报文一次投递导致 UI 队列积压（AGENTS §3.3 / §9.2）。
+        /// </summary>
+        private void RequestFlush()
+        {
+            // 抢占置位：仅第一个报文真正入队，其余合并到同一次刷新
+            if (Interlocked.Exchange(ref _flushScheduled, 1) != 0) return;
+
+            // 调度失败（应用已关闭/Dispatcher 已停止）时复位标志，避免后续刷新被永久抑制
+            if (!UiDispatcher.TryBeginInvoke(FlushPendingStates, DispatcherPriority.Normal))
             {
-                foreach (var (idx, high) in signalStates)
+                Interlocked.Exchange(ref _flushScheduled, 0);
+            }
+        }
+
+        /// <summary>
+        /// UI 线程刷新：把各帧位状态缓冲中的值应用到对应卡片。
+        /// 只遍历有待处理变化的帧（O(变化信号数)）；缓冲随 <see cref="_signalMap"/> 整体重建，
+        /// 因此导航离开后被置空的映射表会让在途的陈旧刷新自然失效，不会写错卡片。
+        /// </summary>
+        private void FlushPendingStates()
+        {
+            // 先复位标志再处理：处理期间新到的报文会重新入队，刷新不会被丢失
+            Interlocked.Exchange(ref _flushScheduled, 0);
+
+            var map = _signalMap;
+            if (map == null) return;
+
+            var cards = Cards;
+            foreach (var frameState in map.Values)
+            {
+                if (!frameState.HasPending) continue;
+                frameState.HasPending = false;
+
+                var signals = frameState.Signals;
+                var pending = frameState.PendingHigh;
+                for (int i = 0; i < signals.Length; i++)
                 {
-                    if (idx < Cards.Count)
+                    int cardIndex = signals[i].CardIndex;
+                    if (cardIndex < cards.Count)
                     {
-                        Cards[idx].IsRunning = high;
+                        cards[cardIndex].IsRunning = pending[i];
                     }
                 }
-            }, DispatcherPriority.Normal);
+            }
         }
 
         /// <summary>通道连接状态变化回调</summary>
@@ -341,6 +475,19 @@ namespace Allinone.ViewModels
 
         // ── 私有辅助 ──
 
+        /// <summary>
+        /// 取消并释放在途配置加载（导航离开/销毁时调用，幂等）。
+        /// 先换出 <see cref="_loadCts"/> 再取消，避免与加载续体的 finally 重复释放。
+        /// </summary>
+        private void CancelPendingLoad()
+        {
+            var cts = Interlocked.Exchange(ref _loadCts, null);
+            if (cts == null) return;
+
+            try { cts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已被并发释放（AGENTS §5.2.1-2）
+            cts.Dispose();
+        }
+
         private void DetachObserver()
         {
             if (_canObserver == null) return;
@@ -362,6 +509,25 @@ namespace Allinone.ViewModels
             public int CardIndex;
             public int ByteIdx;
             public int BitOffset;
+        }
+
+        /// <summary>
+        /// 单帧的解析状态：只读信号元信息 + 可复用的位状态缓冲。
+        /// 缓冲随映射表整体重建，故报文回调路径写入时零堆分配（AGENTS §9.1）。
+        /// </summary>
+        private sealed class FrameParseState
+        {
+            /// <summary>该帧内各信号的解析元信息（加载期构建，之后只读）</summary>
+            public SignalParseInfo[] Signals { get; init; } = Array.Empty<SignalParseInfo>();
+
+            /// <summary>
+            /// 预分配的位状态缓冲，与 <see cref="Signals"/> 同索引对齐。
+            /// 接收线程写入、UI 线程读取：元素为单字节 bool，读写原子，无需加锁。
+            /// </summary>
+            public bool[] PendingHigh { get; init; } = Array.Empty<bool>();
+
+            /// <summary>是否存在尚未刷到 UI 的位状态变化（接收线程置位，UI 线程清除）</summary>
+            public bool HasPending { get; set; }
         }
 
         /// <summary>
