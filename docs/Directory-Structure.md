@@ -71,6 +71,7 @@ Allinone.sln
 │   ├── ViewModels/                  #   VM 测试
 │   ├── Globals/                     #   通用设施测试
 │   ├── Behaviors/                   #   行为测试
+│   ├── Styles/                      #   样式资源字典（XAML）测试
 │   ├── TestInfrastructure/          #   测试基建（DispatcherHelper 等）
 │   └── Allinone.Tests.csproj
 │
@@ -119,6 +120,7 @@ Allinone.sln
 | `ViewModels/` | VM 层测试 |
 | `Globals/` | 通用设施测试 |
 | `Behaviors/` | 行为类测试 |
+| `Styles/` | 样式资源字典（`.xaml`）内容测试（如 `DataCardStyleResourceTests.cs`） |
 | `TestInfrastructure/` | 测试基建（`DispatcherHelper`、`WpfApplicationFixture` 等，非测试类） |
 
 ### 3.3 文档（docs/）
@@ -142,6 +144,7 @@ Allinone.sln
 | 页面视图 | `Views/` | `XxxView.xaml(.cs)` |
 | 页面 VM | `ViewModels/` | `XxxViewModel.cs` |
 | 页面/域专属模型 | `Models/{域}/`（无对应域目录时 `Models/` 平铺，见 §5.2） | `XxxModel.cs` |
+| 跨 VM/模块 Pub/Sub 事件类（`IEventAggregator` 载体） | 有对应域时 `Models/{域}/`；无则 `Models/` 平铺；事件类达 3 个及以上时可建 `Models/Events/`（§5.3） | `XxxEvent.cs` |
 | 服务接口（新域） | `Services/{域}/Abstractions/` | `IXxxService.cs` |
 | 服务接口（新文件加入既有域） | 该域 `Abstractions/`（全部域统一） | `IXxx.cs` |
 | 服务实现 | `Services/{域}/{职责子目录}/` | `XxxService.cs` |

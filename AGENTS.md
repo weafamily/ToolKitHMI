@@ -96,7 +96,7 @@ dotnet publish Allinone/Allinone.csproj -c Release
   - 运行时通过 `RuntimeHostConfigurationOption` 配置 `System.Text.Encoding.Default = true`，使未显式指定编码的兜底场景也使用 UTF-8（避免中文 Windows 上 GBK 默认导致乱码）
   - **例外**：与硬件协议交互的字节流解码（如 TOSUN CAN 报文 ASCII 文本）可使用 `Encoding.ASCII`，需在调用处注释说明原因
 - 大括号：Allman 风格（`{` 独占一行）
-- 空行：逻辑块之间 1 空行，方法之间 2 空行
+- 空行：逻辑块之间 1 空行，成员（方法/属性）之间 1 空行
 - 行宽：建议不超过 120 字符
 - 注释：XML 文档注释用于公共 API，`//` 用于行内说明
 
@@ -223,7 +223,8 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
 
 ### 3.3 UI 线程规则 🔴
 
-- 所有 UI 属性变更 (`PropertyChanged`) 必须在 UI 线程执行
+- 🔴 集合变更（`INotifyCollectionChanged`，如 `ObservableCollection`）**必须**在 UI 线程执行：绑定引擎不会为集合变更封送线程，跨线程会直接抛 `NotSupportedException`
+- 标量属性变更（`PropertyChanged`）同样统一走 UI 线程——框架虽会内部封送到 Dispatcher，但不得依赖该隐式行为（调试期易掩盖时序问题）
 - 后台线程更新 UI：`Application.Current.Dispatcher.InvokeAsync(...)`
 - 🟡 跨线程 UI 更新统一走 `UiDispatcher.TryBeginInvoke` / `TryInvoke`，禁止直接 `Application.Current?.Dispatcher.BeginInvoke`（后者对 `Application.Current == null` 不稳健）
 - **禁止** 在 ViewModel 构造函数中启动长耗时后台任务
@@ -546,7 +547,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 - CAN 报文消息队列上限 10000 条（ViewModel 层）
 - 发送队列上限 1000 条（Manager 层）
 - Excel 解析文件上限 10 MB
-- 大对象（>100KB）使用后必须释放引用
+- 大对象（≥ 85,000 字节即 .NET LOH 阈值）使用后必须释放引用；需长期反复持有同类大缓冲时应改用 `ArrayPool<T>` 等池化方案，避免 LOH 碎片与 Gen2 压力
 - **禁止** 在高频回调中创建新对象（使用对象池或预分配）
 
 ### 9.2 CPU 使用 🔴
@@ -607,8 +608,8 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 - [ ] **影响范围分析**：使用 Grep/Glob 等搜索工具，确认修改涉及的文件列表、方法签名变更、属性变更
 - [ ] **调用方全链路扫描**：搜索所有调用被修改方法的代码位置，评估兼容性影响
 - [ ] **并发场景评估**：评估修改是否影响多线程安全（锁竞争、竞态条件、死锁风险）
-- [ ] **接口变更兼容性**：若修改接口签名，必须提供向后兼容的重载或适配层
-- [ ] **数据库/配置迁移**：涉及配置文件结构变更时，提供迁移脚本和回滚方案
+- [ ] **接口变更影响面**：本仓为单一应用、无外部消费者（不对外发布 API），内部接口签名可直接修改——但必须完成全链路调用方修补并复核无遗漏（见第 2 项）；仅当变更触及**外部契约**（嵌入资源 `LogicalName`、导出/生成物格式、配置文件结构）时才需要兼容层或迁移说明
+- [ ] **对外格式迁移**：配置文件结构或生成物格式变更时，提供迁移说明与回滚方式（本仓无数据库）
 
 #### 修复中检查（代码编写时必须执行）
 
@@ -624,7 +625,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 - [ ] **引用链完整性**：再次检查被修改方法的所有调用方，确保无遗漏的适配代码
 - [ ] **回归测试覆盖**：执行现有测试套件，确保修复未引入新的回归 Bug
 - [ ] **手工验证场景**：覆盖正常流程、异常流程、边界条件三类场景
-- [ ] **Code Review 记录**：在 Pull Request 中附上全链路分析摘要和验证结论
+- [ ] **审查记录**：在提交信息中附全链路分析摘要与验证结论（本仓单分支直接推 `main`，无 PR 流程，见 §20.4）
 
 ### 10.5 修复方案设计原则（OOP 优先）🔴
 
@@ -663,7 +664,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 
 ### 11.5 重复代码治理 🟡
 
-- 🟡 相同业务逻辑出现 2 处以上必须抽取到 `Common/` 共享工具；抽取前确认语义差异（如 OR vs XOR）需保留
+- 🟡 同一业务逻辑在**第三处**出现时抽取到 `Common/` 共享工具（Rule of Three：仅两处先各自保留，过早抽象的成本常高于重复）；抽取前确认语义差异（如 OR vs XOR）需保留
 - 🟡 路径校验逻辑必须统一（含长路径 `\\?\` 前缀行为），禁止同一类文件在不同服务中可处理路径长度不一致
 
 ---
@@ -672,7 +673,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 
 ### 12.1 命名与结构 🔴
 
-- 测试类命名 `{被测类名}Tests`，放在 `Allinone.Tests` 下与源码命名空间镜像的目录（如 `Services/CanMessageSubjectTests.cs` ↔ `Allinone/Services/Can/Observer/CanMessageSubject.cs`）
+- 测试类命名 `{被测类名}Tests`，放 `Allinone.Tests` 下**按层平铺**（`Services/`、`ViewModels/`、`Globals/`、`Behaviors/`、`Styles/`），不镜像源码子目录——如 `Allinone/Services/Can/Observer/CanMessageSubject.cs` → `Allinone.Tests/Services/CanMessageSubjectTests.cs`；目录清单以 `docs/Directory-Structure.md` §2 / §3.2 为准
 - 测试方法三段式命名：`{方法}_{场景}_{预期结果}`，如 `Attach_NullObserver_ThrowsArgumentNullException`、`SendAsync_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang`
 - 方法体按 AAA 分段：Arrange（构造）/ Act（执行）/ Assert（断言）
 - 断言统一使用 FluentAssertions；依赖替身使用 Moq
@@ -684,7 +685,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 - 异步通知类验证使用带超时的轮询等待辅助方法（参考 `WaitForAsyncCall` 模式），**禁止**固定 `Task.Delay` 假设时序
 - 观察者/回调类测试必须覆盖异常隔离场景（单个观察者抛异常不影响其他观察者）
 
-### 12.3 构建集成 🟡
+### 12.3 构建集成 🔴
 
 - **构建与测试严格分离**：`dotnet build` 只做编译，不触发测试；测试由 `dotnet test` 显式执行（CI 中作为独立门禁阶段）
 - 🔴 **禁止在 MSBuild 目标内嵌 `dotnet test`**：嵌套调用会与外层构建**并发**触碰同一 WPF 项目，导致 `MarkupCompilePass` 临时工程（`*_wpftmp.csproj`）竞争覆盖，表现为 `.xaml.cs` 找不到 `InitializeComponent`；同时 `Exec` 的 `IgnoreExitCode` 会让测试失败被静默吞掉，形成"构建绿灯 ≠ 测试通过"的假安全网
@@ -719,7 +720,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 ### 13.3 转换器 🟡
 
 - 转换器集中在 `Converters/` 目录，实现必须无状态
-- 同一转换逻辑出现 2 处以上才抽 `IValueConverter`；单处使用优先在 VM 暴露计算属性
+- 同一转换逻辑在**第三处**复用时才抽 `IValueConverter`（Rule of Three）；1–2 处优先在 VM 暴露计算属性
 - 转换器抛异常必须返回 `Binding.DoNothing` / `DependencyProperty.UnsetValue`，不得向上传播
 
 ### 13.4 code-behind 约束 🔴
@@ -800,8 +801,8 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 #### 13.5.5 违规判定 Checklist（Code Review 必查） 🔴
 
 提交前逐项复核，任一命中即视为违规：
-- [ ] `*.xaml.cs` 中出现除 `InitializeComponent()` / `Dispose()` / AttachedProperty
-  注册外的非空方法
+- [ ] `*.xaml.cs` 中出现 §13.5.1 许可范围（`InitializeComponent()` / `Dispose()` /
+  AttachedProperty 与 Behavior 注册 / 无任何业务分支的 `Loaded` 一次性焦点设置）之外的非空方法
 - [ ] `*.xaml` 中出现 `Click="` / `Checked="` / `TextChanged="` / `SelectionChanged="`
   等事件挂接
 - [ ] `*.xaml.cs` 中用 `x:Name` 读写控件属性作为逻辑输入/输出（`.Text` / `.ItemsSource`
@@ -827,14 +828,14 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 
 ### 14.2 EventAggregator 🔴
 
-- 跨 VM/模块的松耦合通信用 `IEventAggregator`（Pub/Sub 事件类放 `Models/Events`）
+- 跨 VM/模块的松耦合通信用 `IEventAggregator`；Pub/Sub 事件类按域归位——有对应域时进 `Models/{域}/`，无则平铺 `Models/`（`XxxEvent.cs`），**事件类达 3 个及以上**时才建 `Models/Events/`（受 `Directory-Structure.md` §5.3 单文件目录禁令约束）。禁止散放在 `ViewModels/`。本仓当前尚未接入事件类，首个事件类出现时按 `docs/Directory-Structure.md` §4 映射表归位
 - 🔴 订阅与退订必须配对：`OnNavigatedFrom` / `Destroy` 中退订，防止内存泄漏
 - 事件载体为不可变 record/class；订阅回调内异常自行捕获，不中断发布方
 
 ### 14.3 命令 🔴
 
 - 命令属性只读，`DelegateCommand` / `DelegateCommand<T>` + `CanExecute` 控制可用性
-- 异步命令用 `DelegateCommand.FromAsyncHandler` 或 async lambda，内部 try-catch 全覆盖，**禁止**异常逃逸到 UI 线程
+- 🔴 异步命令体必须经 `AsyncCommandGuard.RunAsync`（`Globals/AsyncCommandGuard.cs`）包裹（等价的手写 try-catch 全覆盖亦可），**禁止**异常逃逸到 UI 线程。依据：Prism 9 的 `DelegateCommand` 仅有 `(Action)` / `(Action, Func<bool>)` 两个构造，**无 `Func<Task>` 重载**（Prism 8 的 `FromAsyncHandler` 已移除），故 `async () => await ...` 实为 async void，未捕获异常直接抛到 UI 同步上下文；守卫把该契约收敛为唯一入口，`OperationCanceledException` 与非取消异常分别落 `onCanceled` / `onFailure`
 - `CanExecute` 依赖的状态变化后调用 `RaiseCanExecuteChanged`（或使用 `ObservesProperty`）
 
 ---
@@ -875,7 +876,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 - 🔴 页面交互、绑定属性、命令发生变更时，必须同步更新对应 View.md（联动 11.1）
 - 🟡 架构级变更（协议栈、服务分层、DI 生命周期）更新对应架构文档（如 UDS 协议栈架构文档）
 - 🟡 文档与实现不一致时，以实现为准并**立即修正文档**，不留"文档待更新"状态跨提交
-- 🟢 `docs/` 下文档与代码同样遵守 UTF-8 编码规则（1.2）
+- 🔴 `docs/` 下文档同样适用 §1.2 编码规则（UTF-8 无 BOM，全仓强制，此处不降级）
 
 ---
 
@@ -958,7 +959,8 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 {
     private readonly ILogService _log;
 
-    // 日志包装方法（6.2）：调用方只依赖 ILogService，Debug/Release 差异由组合根注册的实现决定
+    // 日志包装方法（6.2，可选便利写法，非强制）：仅转发到 _log，也可直接调用 _log.Xxx(...)；
+    // Debug/Release 输出差异由组合根注册的实现决定
     private void LogDebug(string message) => _log.Debug(message);
     private void LogInfo(string message) => _log.Info(message);
     private void LogWarn(string message) => _log.Warn(message);
@@ -995,7 +997,7 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 ### 19.5 完成自检 🔴
 
 - [ ] View/VM 命名满足配对约定，`AutoWireViewModel` 已设置
-- [ ] VM 构造注入 `ILogService` 且非空校验；日志经 `ILogService` 门面包装方法记录
+- [ ] VM 构造注入 `ILogService` 且非空校验；日志一律经 `_log` 记录（`LogXxx` 包装方法为可选便利写法，非强制）
 - [ ] `RegisterForNavigation` + 侧边栏菜单两处登记齐全
 - [ ] KeepAlive 已按 2.5 判定；`KeepAlive=false` 页面有 11.3 代际守卫
 - [ ] `docs/views/XxxView-View.md` 已创建
