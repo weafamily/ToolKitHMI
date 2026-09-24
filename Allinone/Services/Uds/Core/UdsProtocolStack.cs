@@ -28,7 +28,7 @@ namespace Allinone.Services.Uds.Core
     /// ┌─────────────────────────────────────────────────────────┐
     /// │  UdsProtocolStack (本类) — 单例/门面                    │
     /// │  ├── UdsRequestPipeline         (责任链模式)            │
-    /// │  ├── UdsSessionStateMachine     (状态模式)              │
+    /// │  ├── UdsSessionStateMachine     (状态机/枚举驱动)        │
     /// │  ├── IUdsServiceFactory         (工厂模式)              │
     /// │  ├── ICanControllerAdapter      (适配器模式)            │
     /// │  └── DiagnosticEvent / SessionChanged / StackError      │

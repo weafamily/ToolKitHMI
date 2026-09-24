@@ -8,7 +8,8 @@ namespace Allinone.Services.Uds.Abstractions
     /// 
     /// 扩展点:
     ///   - 可通过注册表动态添加新的 SID 映射，无需修改工厂代码
-    ///   - 支持装饰器模式包装（参见 <see cref="Decorator"/> 命名空间）
+    ///   - Handler 由本工厂直接返回，**无装饰包装层**（Decorator/ 已于 2026-08 死代码治理
+    ///     中删除，详见 docs/uds/UDS_PROTOCOL_STACK_ARCHITECTURE.md §12.1.2）
     /// </summary>
     public interface IUdsServiceFactory
     {

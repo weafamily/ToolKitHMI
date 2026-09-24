@@ -2,14 +2,14 @@
 
 ## 一、设计概述
 
-本 UDS 协议栈基于 **9 种 GoF 设计模式** 构建，遵循 ISO 14229-1 / ISO 15765-2 标准，目标是实现高度可扩展、可测试、可维护的诊断通信框架。
+本 UDS 协议栈基于 **9 种设计模式** 构建（其中会话安全由枚举驱动的会话状态机集中管理，非 GoF State——见 §4.5），遵循 ISO 14229-1 / ISO 15765-2 标准，目标是实现高度可扩展、可测试、可维护的诊断通信框架。
 
 ### 核心技术栈
 
 - **语言框架**: C# / .NET 6+ / WPF (.NET Framework 4.8 兼容)
 - **DI 容器**: Prism (UnityContainer)
 - **通信协议**: UDS on CAN (ISO 14229-1 / ISO 15765-2)
-- **设计模式**: 门面 | 策略 | 工厂 | 抽象工厂 | 责任链 | 观察者 | 状态 | 适配器 | 模板方法
+- **设计模式**: 门面 | 策略 | 工厂 | 抽象工厂 | 责任链 | 观察者 | 状态机(枚举驱动) | 适配器 | 模板方法
 
 ### 架构设计评价
 
@@ -29,7 +29,7 @@ Services/Uds/
 ├── UdsCmdPreset.cs                       ← 请求预设 UI 模型
 ├── UdsServiceDescriptor.cs               ← 诊断服务 UI 绑定模型
 │
-├── Interfaces/                           ← 接口层（抽象定义 + 配套值对象）
+├── Abstractions/                         ← 接口层（抽象定义 + 配套值对象）
 │   ├── IUdsProtocolStack.cs              ← 协议栈顶层接口
 │   ├── IUdsServiceHandler.cs             ← 策略接口
 │   ├── IUdsServiceFactory.cs             ← 工厂接口
@@ -57,7 +57,7 @@ Services/Uds/
 ├── Core/                                 ← 核心层（协议栈主控 + ISO-TP 传输）
 │   ├── UdsProtocolStack.cs               ← 协议栈主类（门面模式）
 │   ├── UdsTransportLayer.cs              ← 传输层（ISO 15765-2）
-│   ├── UdsSessionStateMachine.cs         ← 会话状态机（状态模式）
+│   ├── UdsSessionStateMachine.cs         ← 会话状态机（枚举驱动）
 │   ├── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略（不可变配置）
 │   ├── ResponsePendingBudget.cs          ← NRC 0x78 单请求等待预算（次数/总时长双护栏）
 │   ├── SessionChangeCollector.cs         ← 会话变更"门内记录、放门后发布"请求作用域收集器
@@ -129,7 +129,7 @@ Services/Uds/
 |------|----------|------|---------------|
 | `UdsProtocolStack` | `Core/UdsProtocolStack.cs` | 协议栈总调度，整合所有组件，提供统一 API | 门面(Facade) |
 | `UdsTransportLayer` | `Core/UdsTransportLayer.cs` | ISO 15765-2 传输层，处理单帧/多帧发送接收 | — |
-| `UdsSessionStateMachine` | `Core/UdsSessionStateMachine.cs` | 管理诊断会话状态和安全访问状态 | 状态(State) |
+| `UdsSessionStateMachine` | `Core/UdsSessionStateMachine.cs` | 管理诊断会话状态和安全访问状态 | 状态机(枚举驱动) |
 | `UdsServiceHandlerBase` | `Services/UdsServiceHandlerBase.cs` | 服务处理器基类，定义构建/解析骨架 | 模板方法(Template) |
 | `UdsServiceFactory` | `Factory/UdsServiceFactory.cs` | 根据 SID 动态创建服务处理器实例 | 工厂(Factory) |
 | `UdsProtocolVariantFactory` | `Factory/UdsProtocolVariantFactory.cs` | 管理协议变体族，切换整套服务实现 | 抽象工厂(Abstract) |
@@ -174,7 +174,7 @@ Services/Uds/
 │                                                                     │
 │  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐  │
 │  │UdsRequestPipeline│  │UdsSessionState   │  │IUdsServiceFactory│  │
-│  │(责任链)          │  │Machine (状态)    │  │(工厂)            │  │
+│  │(责任链)          │  │Machine (状态机)  │  │(工厂)            │  │
 │  │                  │  │                  │  │                  │  │
 │  │ParameterValid    │  │CurrentSession    │  │Create(sid)       │  │
 │  │  → TimingCheck   │  │IsAuthenticated   │  │IsSupported(sid)  │  │
@@ -307,15 +307,15 @@ public IUdsServiceHandler Create(byte sid)
 
 ### 4.4 责任链模式 (Chain of Responsibility) — `Pipeline/UdsRequestPipeline.cs`
 
-4 个处理器按序组装：参数校验 → 定时检查 → 会话校验 → 安全验证。任一环节失败立即短路返回。
+3 个处理器按序组装：参数校验 → 定时检查 → 会话校验。任一环节失败立即短路返回。
 
-### 4.5 状态模式 (State) — `Core/UdsSessionStateMachine.cs`
+### 4.5 会话状态机 (State Machine，枚举驱动) — `Core/UdsSessionStateMachine.cs`
 
-管理三种会话状态（Default/Programming/Extended），线程安全的状态管理，支持 S3 超时回退。
+管理三种会话状态（Default/Programming/Extended），线程安全的状态管理，支持 S3 超时回退。实现为 `SessionType` 枚举 + `lock` 集中驱动，**非 GoF State**（无状态对象多态，不存在独立的状态类层级）。
 
 ### 4.6 观察者模式 (Observer) — `UdsProtocolStack`
 
-定义三种事件类型，协议栈通过 `EventHandler<>` 委托发布（`UdsStackError` 定义于 `Interfaces/IUdsProtocolStack.cs`，`UdsLogEntry`/`UdsSessionInfo` 定义于 `Models/Uds/`），`UdsToolViewModel` 在构造时订阅：
+定义三种事件类型，协议栈通过 `EventHandler<>` 委托发布（`UdsStackError` 定义于 `Abstractions/IUdsProtocolStack.cs`，`UdsLogEntry`/`UdsSessionInfo` 定义于 `Models/Uds/`），`UdsToolViewModel` 在构造时订阅：
 
 - **`DiagnosticEvent`** (`EventHandler<UdsLogEntry>`): 每次诊断请求完成时触发，覆盖正响应、负响应（NRC）、传输错误、0x78 等待响应
 - **`SessionChanged`** (`EventHandler<UdsSessionInfo>`): 会话状态机变更时触发。有请求在途（持执行门）时，变更记入该请求的 `SessionChangeCollector`，延迟到**执行权释放后**发布——保证订阅者绝不在持门期间被调用（防同步重入自死锁、异常污染请求结果、慢订阅者拉长持门）；无请求在途（S3 定时器回退、连接/断开）时立即发布
@@ -556,7 +556,7 @@ ParseResponse(byte[] response, UdsServiceContext context)
 | **维护性** | 责任链各步骤独立，策略按 SID 分离，修改互不影响 |
 | **可观测性** | 观察者模式统一事件流，`DiagnosticEvent`/`SessionChanged`/`StackError` 三类事件覆盖全部响应场景 |
 | **协议变体** | 抽象工厂支持一键切换整套服务实现 |
-| **会话安全** | 状态模式集中管理，行为随状态变化 |
+| **会话安全** | 会话状态机集中管理（`SessionType` 枚举 + `lock` 驱动），行为随状态变化 |
 | **耦合度** | 适配器模式隔离 CAN 驱动，传输层与协议层解耦 |
 | **UI 完整性** | `UdsToolViewModel` 完整支持 CAN 通道管理、事件订阅、DID/数据负载传递、TesterPresent 控制 |
 

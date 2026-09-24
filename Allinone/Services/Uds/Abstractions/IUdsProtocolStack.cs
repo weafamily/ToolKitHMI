@@ -12,17 +12,20 @@ namespace Allinone.Services.Uds.Abstractions
     /// <summary>
     /// <b>单例模式 (Singleton Pattern)</b> — UDS 诊断协议栈核心接口。
     /// 
-    /// 作为所有设计模式的编排入口（门面模式 Facade），整合以下设计模式:
+    /// 作为协议栈的编排入口（门面模式 Facade），整合以下**经代码核实为真**的设计模式:
     ///   - 策略模式 (Strategy)       : 根据 SID 动态切换服务处理器
     ///   - 工厂模式 (Factory)        : 通过 IUdsServiceFactory 创建 Handler
-    ///   - 命令模式 (Command)        : 封装请求为命令对象，支持撤销/重做
-    ///   - 责任链模式 (Chain of Resp) : 预处理管道（参数→定时→会话→安全）
-    ///   - 状态模式 (State)          : 会话状态机管理
+    ///   - 责任链模式 (Chain of Resp) : 预处理管道（参数 → 定时 → 会话，共 3 个处理器）
+    ///   - 会话状态机 (State Machine) : 会话/安全状态集中管理（enum SessionType + lock 驱动，
+    ///                                 非 GoF State——无状态对象多态）
     ///   - 观察者模式 (Observer)     : DiagnosticEvent / SessionChanged / StackError 事件回调
-    ///   - 建造者模式 (Builder)      : ISO-TP 帧构造器
     ///   - 适配器模式 (Adapter)      : ICanControllerAdapter 适配 CAN 驱动
     ///   - 模板方法模式 (Template)   : UdsServiceHandlerBase 定义处理骨架
-    ///   - 装饰器模式 (Decorator)    : 日志/性能监控/DTC 捕获透明扩展
+    ///
+    /// 已移除的设计模式（2026-08 死代码治理，详见 docs/uds/UDS_PROTOCOL_STACK_ARCHITECTURE.md §12.1）:
+    /// 命令模式（Command/ 目录，无撤销/重做）、建造者模式（Builder/IsoTpFrameBuilder，
+    /// 组帧已由 UdsTransportLayer 统一负责）、装饰器模式（Decorator/，Handler 无包装层）。
+    /// 新增模式宣称前必须已有接入调用链的代码，禁止"声明但未接入"（AGENTS §11.2）。
     ///
     /// 生命周期: 通过 Prism 容器注册为 Singleton，全应用唯一实例。
     /// </summary>
