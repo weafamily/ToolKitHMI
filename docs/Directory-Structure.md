@@ -145,6 +145,7 @@ Allinone.sln
 | 服务接口（新域） | `Services/{域}/Abstractions/` | `IXxxService.cs` |
 | 服务接口（新文件加入既有域） | 该域 `Abstractions/`（全部域统一） | `IXxx.cs` |
 | 服务实现 | `Services/{域}/{职责子目录}/` | `XxxService.cs` |
+| 实现层内部值对象/结构体（DTO，未被接口签名引用） | `Services/{域}/{职责子目录}/`（与使用它的实现同目录，见注 3） | `XxxEntry.cs` / `XxxItem.cs` |
 | 跨模块通用设施 | `Globals/` | 名词 PascalCase |
 | 全局常量 | `Constants/` | `XxxNames.cs` / `XxxConstants.cs` |
 | XAML 行为/附加属性 | `Behaviors/` | 行为类 `XxxBehavior.cs`；附加属性类 `XxxHelper.cs`（WPF 惯例，如 `WatermarkHelper`） |
