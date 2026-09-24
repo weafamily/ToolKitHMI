@@ -1005,20 +1005,20 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 
 ## 二十、版本控制与提交规范
 
+> 🔴 **前置条件（适用范围）**：本章全部条款仅当项目目录处于 Git 仓库内（项目根目录存在 `.git/`）时生效。执行任何 `git commit` / `git push` 前先确认：`Test-Path .git` 为 `True`（或 `git rev-parse --is-inside-work-tree` 返回 `true`）。若不存在 `.git/`（如解压得到的源码副本、发布产物目录、被剔除版本库的交付目录），禁止执行任何提交/推送操作，应停止并提示用户确认当前工作目录。
+
 ### 20.1 提交粒度 🔴
 
-- 🔴 **单主题单提交**：一次提交只承载一个 Bug 修复 / 一个功能 / 一类重构；禁止在同一提交中混合语义无关的改动
+- 🔴 **单主题单提交**：一次提交只承载一个 Bug 修复 / 一个功能 / 一类重构；禁止在同一提交中混合语义无关的改动（依据：可独立回滚、可 `git bisect` 二分定位、可 cherry-pick）
 - 🔴 修复与"顺手重构"分离提交；同一变更语义的测试适配（如因默认值变更导致的断言更新）随主提交一起提交，不留独立尾巴
-- 🟡 提交前运行 `git status` / `git diff --stat` 复核暂存内容，确认无无关文件混入（禁止 `git add .` / `git add -A` 一把梭）
+- 🟡 提交前运行 `git status` / `git diff --stat` 复核暂存内容，确认无无关文件混入；暂存使用显式路径（`git add <path>`），避免 `git add .` / `git add -A` 误收无关文件与生成物
 
-### 20.2 Commit Message 规范 🔴
+### 20.2 Commit Message 规范
 
-- 🔴 语言：中文
-- 🔴 三段式结构：
-  1. **主题行**：一句话概括变更类型与对象（可含"模块 + 动作"），如 `UDS 0x78 等待策略重构为 ISO 14229-2 标准语义 + 诊断日志两阶段发布`
-  2. **正文**：按逻辑域分节（`小标题：`）列要点，说明**为什么改**与**关键设计**，而非代码流水账
-  3. **验证结论**：结尾固定一行，注明构建与测试结果（如 `验证：dotnet build 零警告；全量 1099 测试通过`）
-- 🔴 多行消息提交方式（PowerShell 环境禁止 bash heredoc 语法）：
+- 🔴 **主题行（必填，本节唯一强制项）**：一句话概括"模块 + 动作"，中文，如 `UDS 0x78 等待策略重构为 ISO 14229-2 标准语义`；建议 ≤50 字符、**硬上限 72 字符**（`git log --oneline` 与 GitHub 提交列表均按此长度截断），超出的理由与细节一律移入正文；不加句末句号
+- 🟡 **正文（可选；存在"为什么"需要交代时建议补全）**：说明**为什么改**与**关键设计取舍**，而非代码流水账；可按逻辑域分节（`小标题：`）；单行宽度建议 ≤72 字符
+- 🟡 **验证结论（可选，推荐）**：结尾单独一行记录**实际执行过**的检查结果（如 `验证：dotnet build 0 警告 0 错误；全量测试通过`）；未执行的检查禁止写入；避免写死会随迭代漂移的统计数字（如测试总数），必要时以"全量测试通过"表述
+- 🟡 多行消息提交方式（PowerShell 环境禁止 bash heredoc 语法）：
   ```powershell
   # 消息写入临时文件 → git commit -F → 用后删除
   git commit -F .git/COMMIT_MSG_TMP
@@ -1029,6 +1029,7 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 
 执行 `git commit` 前必须逐项确认：
 
+- [ ] 处于 Git 仓库内（项目根存在 `.git/`，见本章前置条件；不存在时禁止提交）
 - [ ] `dotnet build Allinone/Allinone.csproj` 零警告零错误
 - [ ] `dotnet test Allinone.Tests/Allinone.Tests.csproj` 全量通过（联动 §10.4 / §12.3）
 - [ ] 文档已同步（架构 MD / `docs/views/*.md`，联动 §11.1 / §16）
