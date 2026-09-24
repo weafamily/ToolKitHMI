@@ -18,7 +18,7 @@ namespace Allinone.Services.Uds.Abstractions
     ///   - 命令模式 (Command)        : 封装请求为命令对象，支持撤销/重做
     ///   - 责任链模式 (Chain of Resp) : 预处理管道（参数→定时→会话→安全）
     ///   - 状态模式 (State)          : 会话状态机管理
-    ///   - 观察者模式 (Observer)     : Prism EventAggregator 发布事件
+    ///   - 观察者模式 (Observer)     : DiagnosticEvent / SessionChanged / StackError 事件回调
     ///   - 建造者模式 (Builder)      : ISO-TP 帧构造器
     ///   - 适配器模式 (Adapter)      : ICanControllerAdapter 适配 CAN 驱动
     ///   - 模板方法模式 (Template)   : UdsServiceHandlerBase 定义处理骨架

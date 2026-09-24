@@ -31,7 +31,8 @@ namespace Allinone.Services.Uds.Core
     /// │  ├── UdsSessionStateMachine     (状态模式)              │
     /// │  ├── IUdsServiceFactory         (工厂模式)              │
     /// │  ├── ICanControllerAdapter      (适配器模式)            │
-    /// │  └── EventAggregator              (观察者模式)            │
+    /// │  └── DiagnosticEvent / SessionChanged / StackError      │
+    /// │      (EventHandler 委托回调 = 观察者模式，未用 Prism EA) │
     /// └──────────────────────────────┬──────────────────────────┘
     ///                                ↓
     /// ┌─────────────────────────────────────────────────────────┐
