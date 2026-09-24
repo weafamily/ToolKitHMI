@@ -27,7 +27,7 @@
 | UC-02 | 侧边栏导航 | 点击菜单项 → 右侧 `ContentRegion` 切换为目标视图 | SidebarViewModel.cs:255 `RequestNavigate(ContentRegion, TargetView, callback)` |
 | UC-03 | 导航失败可观测 | 目标视图未注册或构造抛异常 | 导航回调记 Error 日志（SidebarViewModel.cs:255-263），窗口不崩溃 |
 | UC-04 | 普通异常提示 | 任意页面在 UI 线程抛非致命异常 | 吞掉异常 + 以 `MainWindow` 为 owner 弹「错误」对话框（App.xaml.cs:162-187、311-350） |
-| UC-05 | 致命异常终止 | OOM/StackOverflow/AV/SEH/ThreadAbort/纯 `TypeInitializationException` | Fatal 日志后**不吞**（`e.Handled=false`）；后台任务路径直接 `Environment.FailFast`（App.xaml.cs:165-176、195-206） |
+| UC-05 | 致命异常终止 | OOM/StackOverflow/AV/SEH/纯 `TypeInitializationException` | Fatal 日志后**不吞**（`e.Handled=false`）；后台任务路径直接 `Environment.FailFast`（App.xaml.cs:165-176、195-206） |
 | UC-06 | 关闭应用 | 关闭窗口 → 遍历所有 Region 的所有 View 调 `IDestructible.Destroy` | App.xaml.cs:101-133 |
 
 ### 1.3 功能清单
@@ -181,7 +181,7 @@ App (PrismApplication)
 
 **Region 契约**：`SideBarRegion`（列 0 `ContentControl`，`RegisterViewWithRegion` 装载 `SidebarView`，`KeepAlive=true`）；`ContentRegion`（列 1 圆角 `Border` 内 `ContentControl`，`RequestNavigate` 装载 8 个已注册页面之一，启动时为空）。
 
-**致命异常集合**（App.xaml.cs:258-272）：`StackOverflowException`、`OutOfMemoryException`、`SEHException`、`ThreadAbortException`、`AccessViolationException`、展开后仍为 `TypeInitializationException`。
+**致命异常集合**（App.xaml.cs:258-272）：`StackOverflowException`、`OutOfMemoryException`、`SEHException`、`AccessViolationException`、展开后仍为 `TypeInitializationException`。
 
 ---
 
@@ -212,7 +212,7 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 | TC-MW-009 | mock `IRegionManager`，回调返回 `Success=true` | 触发 `SidebarViewModel` 导航（非分组项） | 调用参数为 `("ContentRegion", item.TargetView, callback)`；无 Error 日志 |
 | TC-MW-010 | 同上，回调返回 `Success=false` + Exception | 触发导航 | `ILogService.Error` 调用一次，消息含 `导航失败` 与目标视图名 |
 | TC-MW-011 | 同上 | 对 `IsGroup=true` 或 `TargetView` 为空的项触发导航 | `RequestNavigate` **零调用** |
-| TC-MW-012 | 直调 `FatalExceptionClassifier.IsFatal`（P0 提取后为公共 API，无需反射） | 依次传 `OutOfMemoryException` / `StackOverflowException` / `AccessViolationException` / `SEHException` / `ThreadAbortException` | 每例返回 `true` |
+| TC-MW-012 | 直调 `FatalExceptionClassifier.IsFatal`（P0 提取后为公共 API，无需反射） | 依次传 `OutOfMemoryException` / `StackOverflowException` / `AccessViolationException` / `SEHException` | 每例返回 `true` |
 | TC-MW-013 | 同上 | 传 `AggregateException(OOM)`、`TargetInvocationException(AV)`、`TypeInitializationException("T", null)` | 每例返回 `true`（递归展开 + 纯包装判致命） |
 | TC-MW-014 | 同上 | 传 `new InvalidOperationException()` | 返回 `false` |
 | TC-MW-015 | 直调 `FatalExceptionClassifier.IsFatal` | 传空 `AggregateException`（`InnerExceptions.Count==0`）与 `InnerException` 指向自身的异常 | 均原样返回同一引用且不死循环 |

@@ -34,11 +34,10 @@ namespace Allinone.Globals
             if (ex is TypeInitializationException)
                 return true;
 
-            return ex is StackOverflowException          // 栈溢出，状态不可恢复
-                || ex is OutOfMemoryException             // 内存耗尽，无法继续
+            return ex is StackOverflowException              // 栈溢出：.NET 8 下进程直接终止（防御性判定）
+                || ex is OutOfMemoryException                // 内存耗尽，无法安全继续
                 || ex is System.Runtime.InteropServices.SEHException  // 本机代码严重错误
-                || ex is ThreadAbortException            // 线程被强制终止
-                || ex is AccessViolationException;       // 内存访问违规
+                || ex is AccessViolationException;           // 内存访问违规：损坏状态异常（防御性判定）
         }
 
         /// <summary>

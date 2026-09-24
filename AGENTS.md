@@ -350,12 +350,12 @@ public sealed class MyService : IDisposable
 - ✅ UDS 服务异常必须转换为 `UdsServiceResult`（Success=false + 错误信息）
 - ✅ CAN 操作异常返回 `false` + 日志（不抛出）
 - ✅ 硬件初始化异常被捕获后，服务降级为 `NullCanService` 空对象并记录 Error 日志（`IsAvailable=false`）
-- 🔴 Service 层 `catch (Exception)` 处必须调用 `IsFatalException` 分级，致命异常（OOM/SEH/StackOverflow/AccessViolation）重新抛出
+- 🔴 Service 层 `catch (Exception)` 处必须调用 `FatalExceptionClassifier.IsFatal` 分级，判为致命（OOM/SEH 等，见 §5.3）时重新抛出；`StackOverflowException`/`AccessViolationException` 在 .NET 8 下通常不可捕获（真实发生时进程直接终止），此分支为防御性兜底
 
 ### 5.2.1 容忍性 catch 合法语境 🔴
 
 > 判定要件（三者缺一不可）：**指定具体异常类型** + **空体或注释** + **语境属于下列清单之一**。
-> 语境外的 `catch (Exception)` 必须记录日志并按红线走 `IsFatalException` 分级。
+> 语境外的 `catch (Exception)` 必须记录日志并按红线走 `FatalExceptionClassifier.IsFatal` 分级。
 
 | # | 语境 | 典型异常类型 | 说明 |
 |---|------|-------------|------|
@@ -381,11 +381,13 @@ try { _log.Error(ex, "失败"); } catch (Exception) { }     // 日志兜底（§
 ### 5.3 全局异常分级处理 🔴
 
 **致命异常**（不吞掉，让进程崩溃）：
-- `StackOverflowException`
-- `OutOfMemoryException`
-- `AccessViolationException`
-- `ThreadAbortException`
+
+> **.NET 8 语义说明**：`StackOverflowException` 与 `AccessViolationException` 在 .NET 8 下通常**无法被托管代码捕获**——真实栈溢出/损坏状态异常会令进程直接终止；分级器（`FatalExceptionClassifier`）将其列入致命集合是**防御性判定**（若在兜底处被显式构造或观察到，一律判为致命），不等同于"可被 catch 后重新抛出"。
+
+- `OutOfMemoryException`（可捕获，但基本无法安全恢复，应终止进程）
 - `SEHException`（本机代码严重错误）
+- `StackOverflowException`（栈溢出，进程直接终止）
+- `AccessViolationException`（内存访问违规，损坏状态异常）
 
 **普通异常**（吞掉 + 弹窗通知）：
 - 业务逻辑异常
