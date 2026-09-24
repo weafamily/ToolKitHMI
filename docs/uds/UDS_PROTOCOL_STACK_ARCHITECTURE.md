@@ -2,14 +2,14 @@
 
 ## 一、设计概述
 
-本 UDS 协议栈基于 **9 种设计模式** 构建（其中会话安全由枚举驱动的会话状态机集中管理，非 GoF State——见 §4.5），遵循 ISO 14229-1 / ISO 15765-2 标准，目标是实现高度可扩展、可测试、可维护的诊断通信框架。
+本 UDS 协议栈基于 **8 种设计模式** 构建（其中会话安全由枚举驱动的会话状态机集中管理，非 GoF State——见 §4.4），遵循 ISO 14229-1 / ISO 15765-2 标准，目标是实现高度可扩展、可测试、可维护的诊断通信框架。
 
 ### 核心技术栈
 
 - **语言框架**: C# / .NET 6+ / WPF (.NET Framework 4.8 兼容)
 - **DI 容器**: Prism (UnityContainer)
 - **通信协议**: UDS on CAN (ISO 14229-1 / ISO 15765-2)
-- **设计模式**: 门面 | 策略 | 工厂 | 抽象工厂 | 责任链 | 观察者 | 状态机(枚举驱动) | 适配器 | 模板方法
+- **设计模式**: 门面 | 策略 | 工厂 | 责任链 | 观察者 | 状态机(枚举驱动) | 适配器 | 模板方法
 
 ### 架构设计评价
 
@@ -33,7 +33,6 @@ Services/Uds/
 │   ├── IUdsProtocolStack.cs              ← 协议栈顶层接口
 │   ├── IUdsServiceHandler.cs             ← 策略接口
 │   ├── IUdsServiceFactory.cs             ← 工厂接口
-│   ├── IUdsProtocolVariant.cs / IUdsProtocolVariantFactory.cs ← 抽象工厂接口
 │   ├── ICanControllerAdapter.cs          ← 适配器接口
 │   ├── ICanReceiveHandle.cs              ← 接收等待句柄（注册与超时计时解耦）
 │   ├── IUdsConfigService.cs              ← 配置服务接口
@@ -85,9 +84,7 @@ Services/Uds/
 │   └── ReadMemoryAddressHandler.cs       ← SID 0x23 按地址读内存
 │
 ├── Factory/                             ← 工厂层
-│   ├── UdsServiceFactory.cs             ← 服务工厂（工厂模式）
-│   ├── UdsProtocolVariantFactory.cs     ← 抽象工厂（协议变体管理）
-│   └── UdsProtocolVariant.cs            ← 协议变体实现
+│   └── UdsServiceFactory.cs             ← 服务工厂（工厂模式）
 │
 ├── Pipeline/                             ← 责任链层（请求预处理验证链）
 │   ├── UdsRequestPipeline.cs            ← 管道编排
@@ -132,7 +129,6 @@ Services/Uds/
 | `UdsSessionStateMachine` | `Core/UdsSessionStateMachine.cs` | 管理诊断会话状态和安全访问状态 | 状态机(枚举驱动) |
 | `UdsServiceHandlerBase` | `Services/UdsServiceHandlerBase.cs` | 服务处理器基类，定义构建/解析骨架 | 模板方法(Template) |
 | `UdsServiceFactory` | `Factory/UdsServiceFactory.cs` | 根据 SID 动态创建服务处理器实例 | 工厂(Factory) |
-| `UdsProtocolVariantFactory` | `Factory/UdsProtocolVariantFactory.cs` | 管理协议变体族，切换整套服务实现 | 抽象工厂(Abstract) |
 | `UdsRequestPipeline` | `Pipeline/UdsRequestPipeline.cs` | 编排 3 个校验处理器（参数→时序→会话），统一请求预处理 | 责任链(Chain) |
 | `CanControllerAdapter` | `Adapter/CanControllerAdapter.cs` | 将 CAN 驱动适配为统一接口 | 适配器(Adapter) |
 | `SecurityAlgorithmManager` | `Security/SecurityAlgorithmManager.cs` | 管理 Seed/Key 安全算法注册与密钥计算 | 工厂(Factory) |
@@ -301,19 +297,15 @@ public IUdsServiceHandler Create(byte sid)
 }
 ```
 
-### 4.3 抽象工厂 (Abstract Factory) — `Factory/UdsProtocolVariantFactory.cs`
-
-管理三个预定义协议变体：`ISO14229-Base`(5个SID)、`ISO14229-Enhanced`(10个SID)、`ISO14229-Full`(13个SID)。
-
-### 4.4 责任链模式 (Chain of Responsibility) — `Pipeline/UdsRequestPipeline.cs`
+### 4.3 责任链模式 (Chain of Responsibility) — `Pipeline/UdsRequestPipeline.cs`
 
 3 个处理器按序组装：参数校验 → 定时检查 → 会话校验。任一环节失败立即短路返回。
 
-### 4.5 会话状态机 (State Machine，枚举驱动) — `Core/UdsSessionStateMachine.cs`
+### 4.4 会话状态机 (State Machine，枚举驱动) — `Core/UdsSessionStateMachine.cs`
 
 管理三种会话状态（Default/Programming/Extended），线程安全的状态管理，支持 S3 超时回退。实现为 `SessionType` 枚举 + `lock` 集中驱动，**非 GoF State**（无状态对象多态，不存在独立的状态类层级）。
 
-### 4.6 观察者模式 (Observer) — `UdsProtocolStack`
+### 4.5 观察者模式 (Observer) — `UdsProtocolStack`
 
 定义三种事件类型，协议栈通过 `EventHandler<>` 委托发布（`UdsStackError` 定义于 `Abstractions/IUdsProtocolStack.cs`，`UdsLogEntry`/`UdsSessionInfo` 定义于 `Models/Uds/`），`UdsToolViewModel` 在构造时订阅：
 
@@ -323,13 +315,13 @@ public IUdsServiceHandler Create(byte sid)
 
 ViewModel 通过 `Dispatcher.Invoke` 在 UI 线程更新 `DiagnosticLog` 和 `SessionInfo`。
 
-### 4.7 适配器模式 (Adapter) — `Adapter/CanControllerAdapter.cs`
+### 4.6 适配器模式 (Adapter) — `Adapter/CanControllerAdapter.cs`
 
 将 `ICanServiceManager` 适配为 `ICanControllerAdapter` 标准接口，隔离底层 CAN 驱动变化。
 
 **已修复**：实现 `ICanMessageObserver` 接口，通过观察者模式接收 CAN 报文。使用 `ConcurrentDictionary<uint, PendingReceiver>` 按 CAN ID 管理待接收任务，通过 `TaskCompletionSource<byte[]>` 将异步回调转换为 `async/await` 模型。实现 `IDisposable` 接口正确释放资源。
 
-### 4.8 模板方法模式 (Template Method) — `Services/UdsServiceHandlerBase.cs`
+### 4.7 模板方法模式 (Template Method) — `Services/UdsServiceHandlerBase.cs`
 
 ```
 ParseResponse(byte[] response, UdsServiceContext context)
@@ -555,7 +547,6 @@ ParseResponse(byte[] response, UdsServiceContext context)
 | **可测试性** | 接口隔离完善，每个组件可独立 Mock 测试 |
 | **维护性** | 责任链各步骤独立，策略按 SID 分离，修改互不影响 |
 | **可观测性** | 观察者模式统一事件流，`DiagnosticEvent`/`SessionChanged`/`StackError` 三类事件覆盖全部响应场景 |
-| **协议变体** | 抽象工厂支持一键切换整套服务实现 |
 | **会话安全** | 会话状态机集中管理（`SessionType` 枚举 + `lock` 驱动），行为随状态变化 |
 | **耦合度** | 适配器模式隔离 CAN 驱动，传输层与协议层解耦 |
 | **UI 完整性** | `UdsToolViewModel` 完整支持 CAN 通道管理、事件订阅、DID/数据负载传递、TesterPresent 控制 |
@@ -608,6 +599,16 @@ ParseResponse(byte[] response, UdsServiceContext context)
 **建议**：若短期不实现撤销功能，应删除 `Command/` 目录避免误导；若要实现，需在 `ExecuteAsync` 成功后 `_commandHistory.Push(command)`，并在 ViewModel 暴露 `UndoCommand`。
 
 **处置（已执行）**：已删除 `Command/` 目录（`UdsRequestCommand`/`UdsCommandHistory`）及 `Interfaces/IUdsCommand.cs`，撤销/重做功能实现前不再保留。
+
+#### 12.1.4 [中] 抽象工厂 `IUdsProtocolVariant` / `UdsProtocolVariantFactory` 零调用方
+
+**现象**：`IUdsProtocolVariant` / `IUdsProtocolVariantFactory`（`Abstractions/`）与 `UdsProtocolVariantFactory` / `UdsProtocolVariant`（`Factory/`）四个类型互为实现，但全仓无任何调用方——`UdsProtocolStack` 未持有、`App.xaml.cs` 未注册 DI、测试项目零引用。
+
+**影响**：抽象工厂宣称（§一 模式清单、§3.1 表、§十一 优势表）与实际不符，属 AGENTS §11.2 禁止的"声明但未接入"。
+
+**建议**：变体族若确有 OEM 扩展需求，应先在调用链接入（由协议栈持有工厂、变体决定 SID 支持集）后再宣称；否则删除。
+
+**处置（已执行）**：采用删除——4 个类型与 §四 中"抽象工厂"小节及四处宣称已一并移除。变体能力如未来需要，应在 §4.2 工厂模式之上重建并接入调用链。
 
 ### 12.2 DI 配置层面的问题
 
@@ -697,7 +698,7 @@ _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityA
 | `Command/UdsRequestCommand.cs` + `UdsCommandHistory.cs` | **已删除**（2026-08 死代码治理） | — |
 | `UdsProtocolStack._frameBuilder` 字段 | **已删除**（2026-08 死代码治理） | — |
 | `UdsProtocolStack._commandHistory` 字段 | **已删除**（2026-08 死代码治理） | — |
-| `IUdsProtocolVariant` / `UdsProtocolVariantFactory` | 未见调用 | 评估是否预留 |
+| `IUdsProtocolVariant` / `UdsProtocolVariantFactory` | **已删除**（零调用方，死代码治理） | — |
 
 ### 12.5 优化建议汇总（二轮）
 
@@ -711,7 +712,7 @@ _securityManager = securityManager ?? new SecurityAlgorithmManager(new SecurityA
 | 中 | ExecuteAsync 隐含多往返无提示 | Core/UdsProtocolStack.cs | 补充 FramesSent 计数 |
 | 中 | ReceiveAsync 严格按 CAN ID 匹配 | Adapter/CanControllerAdapter.cs | 文档明确功能寻址限制 |
 | 低 | ProtocolStack 内部 new 组件绕过 DI | Core/UdsProtocolStack.cs | 评估是否注入 |
-| 低 | IUdsProtocolVariant 预留接口 | Factory/ | 标注预留或删除 |
+| 低 | IUdsProtocolVariant 预留接口 | Factory/ | **已完成**：接口与实现已删除（零调用方） |
 
 ---
 
