@@ -102,12 +102,14 @@ dotnet publish Allinone/Allinone.csproj -c Release
 
 ### 1.3 文件组织 🔴
 
-- 🔴 **同一源文件不允许定义多个类或接口**：禁止同文件定义多个类、多个接口、或类与接口混合（`record` 视同类）；"一族相关小类"（如责任链的多个处理器、同一模式的一组实现）同样必须一类型一文件
+- 🔴 **默认一类型一文件**：每个顶层类、接口、结构体、枚举、record（`record` 视同类）各占一个源文件；"一族相关小类"（如责任链的多个处理器、同一模式的一组实现）同样必须一类型一文件
 - 🔴 文件名与类型名一致：`CanServiceManager.cs` → `CanServiceManager`、`ICanService.cs` → `ICanService`
-- 🔴 例外：**嵌套类型**（私有/内部的结构体、枚举、record、嵌套类）可随宿主类型同文件（如 `CanServiceManager.SendEntry` 结构体放在主文件内）；嵌套类型一旦被宿主外部引用，必须提升为独立文件的顶层类型
-- 🟡 仅与单一宿主类强绑定的枚举/结构体（如 `ChannelStatusInfo` + `ChannelConnectionState`）可暂随宿主文件；一旦被第二个类型引用，必须拆分为独立文件
+- 🔴 **唯一例外——宿主私有实现细节**：与宿主强耦合、且**不构成对外 API** 的辅助类型可随宿主同文件，仅限以下两种语义等价的声明形式（可见性均收敛在宿主/文件内）：
+  - **私有或内部可见的嵌套类型**（`private` / `internal` 的类、结构体、枚举、record）—— 首选写法，如 `CanMessageSubject.DispatchItem`（`private readonly record struct`）
+  - **`file` 文件级类型**（C# 11+，宿主所在文件内可用）—— 仅当嵌套写法不便时使用
+- 🔴 **提升判定线——对外可见即提升**：该类型一旦需要宿主之外的类型引用、或需要放宽为 `public`/跨程序集可见（即成为 API 面的一部分），必须立即提升为独立文件的顶层类型。依据 CA1034：嵌套类型只应用于封装宿主的**私有实现细节**，"若无意对外可见则降低可访问性，否则应移出父类型"；禁止用嵌套做逻辑归类或规避重名（后者用命名空间解决）
+- 🔴 **不适用该例外的类型**：接口、`Manager`、对外暴露的值对象/结果/上下文类型永不与他类型同文件（如 `SecurityAlgorithmManager` 不得与工厂接口同文件、`IsoTpFrame` 不得与解析器/编码器 6 个类型同文件）
 - 默认命名空间：`Allinone.{子目录名}`
-- 🟡 **接口/结果/上下文类型的拆分边界**：`Manager`、接口、值对象、结果类型不得混入同一文件（如 `SecurityAlgorithmManager` 不应与工厂接口同文件、`IsoTpFrame` 不应与解析器/编码器 6 个类型同文件）；仅结构体可随主类嵌套
 
 ### 1.4 注释规范 🔴
 
@@ -170,10 +172,12 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
 
 ### 2.4 ViewModel 规范 🔴
 
-- 必须继承 `BindableBase`
-- 必须实现 `INavigationAware`（导航事件）
-- 必须实现 `IDestructible`（资源清理兜底）
-- 必须实现 `IRegionMemberLifetime`（持久化控制）
+- 🔴 **四件套是导航页面 VM 的统一契约，缺一视为未完成**——统一不是为了仪式感，而是让 Prism 导航与应用退出（`App.OnExit` 遍历 Region 逐个调 `Destroy`，见 §4.2）能**无差别地**驱动每个页面：
+  - 继承 `BindableBase`：属性变更通知基类（`SetProperty`）
+  - 实现 `INavigationAware`：`OnNavigatedTo` 读入参刷新状态；`OnNavigatedFrom` 取消订阅、停定时器、清数据
+  - 实现 `IDestructible`：`Destroy()` 兜底释放 CTS/Timer/Task（§4.2 三重清理）
+  - 实现 `IRegionMemberLifetime`：`KeepAlive` 按 §2.5 判定
+- 🟡 契约统一 ≠ 每个方法都要"写出内容"：本页确无对应职责时允许空实现，但方法必须保留在类型上（生命周期钩子才能被统一调用），并用注释写明为何为空（如 `OnNavigatedTo` 无导航入参可刷）；**禁止**为凑接口引入无意义字段、假状态或空转逻辑
 - ViewModel 构造函数参数必须非空检查：
   ```csharp
   public CanToolViewModel(ILogService log, ICanServiceManager canManager)
@@ -236,7 +240,7 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
 - `OperationCanceledException` 必须向上传播，不能吞没
 - 异步方法命名以 `Async` 结尾，调用方使用 `await`
 - 🔴 Dispose/同步方法中**禁止无界（unbounded）阻塞**：`.GetAwaiter().GetResult()` / `.Result` / 无超时的 `.Wait()` 在 UI 线程会导致死锁，一律禁止
-- 🟢 允许**有界（bounded）等待**：需等待异步退出时用 `Task.Run(() => AsyncStop()).Wait(TimeSpan.FromSeconds(3))` 或 `Task.WhenAny(task, Task.Delay(timeout))` 带超时等待；或改用 `await DisposeAsync()` 真正的异步释放模式（见 §4.1）
+- 🟡 需等待异步退出时，优先级为 **①不等待 > ②`DisposeAsync()` 异步等待 > ③同步有界等待**（选择依据与死锁条件见 §4.1）；`Task.Run(() => AsyncStop()).Wait(timeout)` **不是通用解**——它只把同步阻塞搬到线程池，既不保证异步收尾真正完成，也不消除死锁面（收尾路径若经 UI `Dispatcher` 仍会与阻塞方互等），仅在"必须同步等待、且异步收尾不依赖 UI 线程"时才可用
 
 ### 3.5 具体场景防护清单 🔴
 
@@ -258,7 +262,7 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
 
 ## 四、资源管理规则
 
-### 4.1 IDisposable 实现规范 🔴
+### 4.1 IDisposable / IAsyncDisposable 实现规范 🔴
 
 ```csharp
 public sealed class MyService : IDisposable
@@ -272,30 +276,37 @@ public sealed class MyService : IDisposable
         // 释放顺序：先取消/停止后台任务，再关闭通道，最后释放 IDisposable 字段
         try { _backgroundCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已被并发释放（§5.2.1 容忍语境）
         _channelWriter?.TryComplete();
-        // 带超时等待
-        try { _backgroundTask?.Wait(TimeSpan.FromSeconds(3)); }
-        catch (AggregateException) { } // 后台任务内部异常：任务侧已观察，释放路径不得外抛（§5.2.1 容忍语境）
+
+        // 等待策略①：后台任务只持托管对象、取消后必自行退出 → 不阻塞等待，仅兜底观察任务异常
+        if (_backgroundTask != null)
+            _ = _backgroundTask.ContinueWith(_ => { }, TaskScheduler.Default);
+
         _cts?.Dispose();
         _semaphore?.Dispose();
     }
 
     private void ThrowIfDisposed()
     {
-        if (Volatile.Read(ref _disposed) != 0)
-            throw new ObjectDisposedException(nameof(MyService));
+        // .NET 7+ 内置守卫：异常消息由运行时按实例类型统一生成
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
     }
 }
 ```
 
 **规则要点**：
-- 🔴 `_disposed` 使用 `Interlocked.Exchange` 保证原子性
-- 🔴 释放操作顺序：先取消 CTS → 关闭通道/写入器 → 等待后台线程退出 → 逐个 Dispose 子资源
-- 🔴 每个公共方法入口必须调用 `ThrowIfDisposed()`
+- 🔴 `_disposed` 使用 `Interlocked.Exchange` 保证原子性与幂等
+- 🔴 释放操作顺序：先取消 CTS → 关闭通道/写入器 → 处理后台任务退出 → 逐个 Dispose 子资源
+- 🔴 每个公共方法入口必须调用 `ThrowIfDisposed()`——新增代码用内置 `ObjectDisposedException.ThrowIf(condition, this)`；存量手写 `if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(...)` 语义等价，可渐进收敛，不强制一次性重构
 - 🔴 Dispose 方法必须幂等（多次调用安全）
 - 🔴 Dispose 中的异常不能向外传播
+- 🔴 **等待策略（按优先级三选一，选择依据＝后台任务是否持有"必须先于释放的非托管资源"）**：
+  1. **不等待（首选）**：后台任务只持有托管对象、取消后必于有限时间内自行退出 → 取消后立即返回，禁止阻塞；其故障必须由独立观察点兜底（启动侧 `ContinueWith(OnlyOnFaulted)` 上报，或 `_ = task.ContinueWith(_ => { }, TaskScheduler.Default)` 观察），不得留下未观察任务异常
+  2. **`DisposeAsync()` 异步等待**：释放返回前**必须**确保后台任务已结束（如任务持有原生句柄/非托管内存，须待其退出后才能释放）→ 实现 `IAsyncDisposable`，在 `DisposeAsync()` 中 `await`（可配 `Task.WhenAny(task, Task.Delay(timeout))` 超时兜底），并保留 `Dispose()` 委托给策略 3；
+  3. **同步有界等待（兜底）**：调用方只能同步释放（WPF / DI 容器只调 `Dispose`）→ 有界 `Wait(TimeSpan)` 或 `Task.WhenAny(task, Task.Delay(timeout))`；超时未退出的结果不得静默丢弃（🟡 记录 Warn 或以其它可观测方式暴露）。本仓范例：`UdsProtocolStack.Dispose`——TesterPresent 循环必须先于传输层关闭，且 `Dispose` 可能来自 UI 线程，故经 `Task.Run` 封入池线程后 3s 有界等待
+- 🔴 同步 `Dispose()` 中**禁止无界（unbounded）阻塞**（与 §3.4 一致）：禁止 `.GetAwaiter().GetResult()` / `.Result` / 无超时 `.Wait()`
+- 🔴 **同步阻塞的死锁警戒**：从 UI 线程同步等待后台任务，会与"任务内经 `Dispatcher` 回到 UI 线程"的回调互等而死锁（本仓 `PeriodicLoopRunner` 旧实现即因此在 `SendPeriod` setter 中冻结界面）。选策略 3 前必须满足其一：①调用线程不是 UI 线程；②收尾路径不经 Dispatcher；③把异步收尾封入线程池（`Task.Run(...).Wait(timeout)`）使其脱离调用线程的同步上下文
 - 🔴 持有 `SemaphoreSlim`/`AsyncExecutionGate` 的类，`Destroy`/`Dispose` 必须先取消并等待在途持有者释放，再 Dispose 信号量
 - 🔴 `Release()`（指信号量的 `SemaphoreSlim.Release()`）处需容忍 `ObjectDisposedException` / `SemaphoreFullException`，避免 finally 抛异常
-- 🔴 同步 `Dispose()` 中**禁止无界阻塞异步**（与 §3.4 一致）：需等待异步退出时改用 `Task.Run(() => AsyncStop()).Wait(TimeSpan.FromSeconds(3))` 有界超时等待，禁止 `.GetAwaiter().GetResult()`
 
 ### 4.2 ViewModel 资源清理规则 🔴
 
@@ -361,7 +372,7 @@ public sealed class MyService : IDisposable
 
 | # | 语境 | 典型异常类型 | 说明 |
 |---|------|-------------|------|
-| 1 | Dispose / Close / 释放路径 | `ObjectDisposedException`、`AggregateException` | 释放竞态下对象已被并发释放/后台任务异常已由任务侧观察（§4.1 模板即此写法） |
+| 1 | Dispose / Close / 释放路径 | `ObjectDisposedException`、`AggregateException` | 释放竞态下对象已被并发释放/后台任务异常已由任务侧观察（§4.1 释放路径即此写法：`Cancel`/`Dispose` 容忍 `ObjectDisposedException`，策略 3 的有界等待容忍 `AggregateException`） |
 | 2 | CTS 触发点（`Cancel()`） | `ObjectDisposedException` | CTS 已被并发释放 |
 | 3 | 信号量 `Release()` | `ObjectDisposedException`、`SemaphoreFullException` | §4.1 已有条款，避免 finally 抛异常 |
 | 4 | 日志兜底（日志基础设施自身故障） | `Exception`（类型不可预知） | 故障源即日志通道自身，无日志可写（§5.4 示例即此写法）；**唯一**允许 `catch (Exception)` 空体的语境 |
@@ -736,17 +747,22 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
   `Loaded` 一次性焦点设置；若出现 `if` / `switch` / 循环 / 字符串拼接 / 算法计算，
   一律视为业务逻辑，必须下沉到 ViewModel
 
-#### 13.5.2 禁止 `x:Name` 字段暴露 🔴
+#### 13.5.2 禁止 `x:Name` 充当状态/逻辑通道 🔴
+
+> 判定原则：给控件起名（`x:Name`）本身不是问题，**用名字取到控件再读写它的状态**才是问题——
+> 那等于在 View 内私自开一条绕过 VM 的隐式状态通道：不可单测，且绑定失效时无人察觉。
 
 - 🔴 **禁止在 ViewModel/Service 中访问任何 `x:Name` 控件字段**（包括通过 FindName、
   名称强转、View 接口暴露控件）—— 破坏 MVVM 分层
-- 🔴 code-behind 内部也**禁止通过 `x:Name` 直接读写控件属性**（`TextBox.Text` /
-  `TextBlock.Foreground` / `ItemsControl.ItemsSource` 等）；等价写法：
+- 🔴 code-behind 内部也**禁止用 `x:Name` 读写控件属性作为逻辑的输入或输出**（`TextBox.Text` /
+  `TextBlock.Foreground` / `ItemsControl.ItemsSource` 等）；等价绑定写法：
   - 文本/数值：`{Binding XxxProperty, Mode=TwoWay}`
   - ItemsSource：`{Binding XxxCollection}`
   - 外观（颜色、可见性、样式切换）：`Style.Triggers` / `DataTrigger` / `IValueConverter`
-- 🟡 唯一例外：View 层 Behavior/AttachedProperty 内部可访问关联控件对象，但不得把
-  控件引用向上传递到 VM
+- 🟡 允许的纯 UI 用途（不承载业务状态，仅作 WPF 基础设施的引用目标）：`Style`/`ControlTemplate`
+  内的 `Setter TargetName`、`ElementName` 绑定、模板部件命名（如 `PART_ContentHost`）、
+  `Loaded` 一次性焦点目标、以及 Behavior/AttachedProperty 内部对关联控件对象的访问——但
+  **不得**把控件引用向上传递给 VM，也不得借此读写业务状态
 
 #### 13.5.3 弹窗/对话框的打开与回调 🔴
 
@@ -787,8 +803,8 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
   注册外的非空方法
 - [ ] `*.xaml` 中出现 `Click="` / `Checked="` / `TextChanged="` / `SelectionChanged="`
   等事件挂接
-- [ ] `*.xaml.cs` 中通过 `x:Name` 读取或写入任何控件属性（`.Text` / `.ItemsSource`
-  / `.Foreground` / `.IsEnabled` 等）
+- [ ] `*.xaml.cs` 中用 `x:Name` 读写控件属性作为逻辑输入/输出（`.Text` / `.ItemsSource`
+  / `.Foreground` / `.IsEnabled` 等；纯 UI 引用目标见 13.5.2 🟡 许可清单）
 - [ ] 同一常量（色值、间距、帧计数、超时毫秒）在 2 处以上硬编码而未抽资源/常量
 - [ ] `ComboBoxItem Content="中文选项"`、`<TextBlock Text="固定提示">` 等固定文本未经
   VM 属性或资源输出（纯 UI 装饰图标 / 静态 Label 可豁免，但业务含义文本必须绑定）
