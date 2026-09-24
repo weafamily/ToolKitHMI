@@ -50,9 +50,11 @@ Allinone.sln
 # 构建主应用
 dotnet build Allinone/Allinone.csproj
 
-# 构建测试项目（注意：RunTestsOnBuild 默认 true，build 即自动执行全部测试；
-# 仅做编译验证时用 -p:RunTestsOnBuild=false 跳过）
-dotnet build Allinone.Tests/Allinone.Tests.csproj -p:RunTestsOnBuild=false
+# 构建测试项目（build 与 test 分离：build 只编译，不执行测试）
+dotnet build Allinone.Tests/Allinone.Tests.csproj
+
+# 运行全量测试
+dotnet test Allinone.Tests/Allinone.Tests.csproj
 
 # 运行指定测试
 dotnet test Allinone.Tests/Allinone.Tests.csproj --filter "FullyQualifiedName~CanMessageSubject"
@@ -539,7 +541,6 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 - 使用 `VirtualizingWrapPanel` 处理大量数据
 - `ObservableCollection` 批量更新使用 `BatchObservableCollection`
 - 避免在 `ItemTemplate` 中使用复杂转换器
-- 使用 `OneWay` 绑定替代 `TwoWay`（默认双向绑定开销更大）
 
 ---
 
@@ -665,7 +666,8 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 
 ### 12.3 构建集成 🟡
 
-- 测试项目 `RunTestsOnBuild` 默认 `true`：`dotnet build` 测试项目即自动执行全部测试；仅做编译验证时加 `-p:RunTestsOnBuild=false`
+- **构建与测试严格分离**：`dotnet build` 只做编译，不触发测试；测试由 `dotnet test` 显式执行（CI 中作为独立门禁阶段）
+- 🔴 **禁止在 MSBuild 目标内嵌 `dotnet test`**：嵌套调用会与外层构建**并发**触碰同一 WPF 项目，导致 `MarkupCompilePass` 临时工程（`*_wpftmp.csproj`）竞争覆盖，表现为 `.xaml.cs` 找不到 `InitializeComponent`；同时 `Exec` 的 `IgnoreExitCode` 会让测试失败被静默吞掉，形成"构建绿灯 ≠ 测试通过"的假安全网
 - 提交前运行全量测试：`dotnet test Allinone.Tests/Allinone.Tests.csproj`
 
 ### 12.4 覆盖要求 🔴
@@ -680,7 +682,11 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 
 ### 13.1 数据绑定 🔴
 
-- 绑定模式优先级：`OneWay` > `OneTime`（源不变时）> `TwoWay`（仅输入类控件）
+- 绑定模式优先级：`OneTime`（源不变）> `OneWay`（只读展示）> `TwoWay`（仅用户可编辑控件）；模式由**可编辑语义**决定，性能仅作次要权衡（高频刷新场景避免 `TwoWay`，防止 setter 递归与校验抖动）
+- **省略 `Mode` 时不存在全局默认值**——实际模式由目标依赖属性的元数据决定：
+  - 默认 `TwoWay`：仅「用户可编辑值」类属性，如 `TextBox.Text`、`ToggleButton.IsChecked`、`Selector.SelectedItem`/`SelectedValue`、`Slider.Value`、`DatePicker.SelectedDate`
+  - 默认 `OneWay`：其余绝大多数属性，如 `TextBlock.Text`、`ItemsSource`、`IsEnabled`、`Visibility`、`Content`、`DataTrigger.Binding`
+  - 只读展示场景**必须显式写出** `Mode=OneWay`，避免读者误判实际模式
 - 只绑定 ViewModel 公共属性；**禁止**绑定 code-behind 字段/方法
 - `FallbackValue`/`TargetNullValue` 用于占位显示，避免 UI 出现空白/绑定错误输出
 
