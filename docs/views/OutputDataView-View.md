@@ -1,6 +1,8 @@
 # OutputDataView 规格文档（输出控制页）
 
-> 版本 1.2　基线：`Views/OutputDataView.xaml`(46 行)、`ViewModels/OutputDataViewModel.cs`(827 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `OutputDataViewModel.cs` 行号。
+> 版本 1.3　基线：`Views/OutputDataView.xaml`(46 行)、`ViewModels/OutputDataViewModel.cs`(827 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `OutputDataViewModel.cs` 行号。
+
+> 版本 1.3 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（共享夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests`；本页回归用例路径随之更新（无行为变更）。
 
 > 版本 1.2 变更（外观归位）：`OutputDataCardModel` 删除 `StatusDotBrush` / `CardBorderBrush`（每次 get 均新建 `SolidColorBrush`，且外观不应下沉到 Model），改由 `OutputDataCardStyles.xaml` 的 `DataTrigger` + `po:Freeze` 冻结画刷资源映射——边框 `IsRunning`、状态点 `IsSelected`；回归测试见 `Allinone.Tests/Styles/DataCardStyleResourceTests.cs`。
 
@@ -203,7 +205,7 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 
 不变式：`Cards[i]` 与所有 `SignalParseInfo.CardIndex == i` 一一对应；`_signalMap` 构建完成后为只读。
 
-> **事实提示（可测边界）**：加载**开头即重置**（`Cards.Clear(); _frameConfig=null; _signalMap=null; _testFrameMap=null; _testFrameDataMap.Clear()`，`:135-139`），`cardIndex` 每次从 0 起（`:195`）。`IsNavigationTarget` 恒为 `true`，同实例重复 `OnNavigatedTo` 会复用同一 VM，但卡片**不会累加**（每次加载先清空），`CardIndex` 始终与 `Cards` 索引对齐、测试帧缓存也无残留。生产路径因 `KeepAlive=false` 通常每次新建实例；测试复用实例二次进入后应断言 `Cards.Count` 等于有效信号数（不累积，`DataPageActivationTests.cs:215-243`）。
+> **事实提示（可测边界）**：加载**开头即重置**（`Cards.Clear(); _frameConfig=null; _signalMap=null; _testFrameMap=null; _testFrameDataMap.Clear()`，`:135-139`），`cardIndex` 每次从 0 起（`:195`）。`IsNavigationTarget` 恒为 `true`，同实例重复 `OnNavigatedTo` 会复用同一 VM，但卡片**不会累加**（每次加载先清空），`CardIndex` 始终与 `Cards` 索引对齐、测试帧缓存也无残留。生产路径因 `KeepAlive=false` 通常每次新建实例；测试复用实例二次进入后应断言 `Cards.Count` 等于有效信号数（不累积，`OutputDataViewModelTests.cs:231-256`）。
 
 #### 3.2.2 `ExecuteCardClick(card)` 全流程（`:313-426`，UI 线程）
 
@@ -496,11 +498,11 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | TC-OUT-27 | 已注册观察者、`IsSelected=true` | `OnNavigatedFrom`，随后 `Destroy()` | `DetachObserver` 累计 1 次（幂等，`:806`）；`IsRunning` 全灭；`IsSelected` 与缓存**保持**；**不发送清空帧**（`:693-708`） |
 | TC-OUT-28 | 卡片 `IsRunning=true,IsSelected=true`；`GetConnectedChannel()` 抛异常 | 触发 `OnChannelStatusChanged(Disconnected)` 后再 `(Connected)` | 断开：全部 `IsRunning==false`、`IsSelected` **保持 true**（`:770-780`）；连接：异常从回调抛出（`:783`），经 Subject 隔离记 Error，进程不崩溃 |
 | TC-OUT-29 | `DetachObserver` 抛异常 | `OnNavigatedFrom` | 不外抛；Error「注销 CAN 观察者失败」；`_canObserver` 未置空 → `Destroy` 会再次尝试（`:813-816`） |
-| TC-OUT-30 | 大配置（10000 信号）、`GetConnectedChannel()=-1` | 同一 Dispatcher 动作内先 `OnNavigatedTo` 再 `OnNavigatedFrom`，再留出取消传播/收尾时间；随后再次 `OnNavigatedTo` | 第一次 `AttachObserver` 0 次且 `ClearAllOutputs` 未执行（离开既使会话失效 `:551`、又取消在途加载 `:699`，续体以取消结束）——该断言**不依赖"加载是否已完成"**；再次进入 `AttachObserver` 恰好 1 次、`Cards.Count` **保持等于有效信号数（不累积）**且 `CardIndex` 与 `Cards` 索引对齐（加载开头重置 `:135-139`）——现有用例 `DataPageActivationTests.cs:215-243` |
+| TC-OUT-30 | 大配置（10000 信号）、`GetConnectedChannel()=-1` | 同一 Dispatcher 动作内先 `OnNavigatedTo` 再 `OnNavigatedFrom`，再留出取消传播/收尾时间；随后再次 `OnNavigatedTo` | 第一次 `AttachObserver` 0 次且 `ClearAllOutputs` 未执行（离开既使会话失效 `:551`、又取消在途加载 `:699`，续体以取消结束）——该断言**不依赖"加载是否已完成"**；再次进入 `AttachObserver` 恰好 1 次、`Cards.Count` **保持等于有效信号数（不累积）**且 `CardIndex` 与 `Cards` 索引对齐（加载开头重置 `:135-139`）——现有用例 `OutputDataViewModelTests.cs:231-256` |
 | TC-OUT-31 | 生命周期契约 | 读 `KeepAlive`、`IsNavigationTarget(ctx)` | `false`（`:687`）与 `true`（`:684`） |
 | TC-OUT-32 | 报文元数据 | 连续两次点击；CAN FD 配置 `IsCanFd=true` | `TimestampUs` 单调递增且为微秒量级（`:75-76`）；报文 `IsCanFd==true` 且 `BitRateSwitch==true`（`:405-406`、`CanMessage.cs:54`） |
 | TC-OUT-33 | UI 冒烟 | 加载 `OutputDataView` 并鼠标左键点击卡片；分别绑定 `IsPwm=true/false` | 命令被调用且 `CommandParameter` 为该卡片模型（`OutputDataCardStyles.xaml:54-59`）；`Cursor` 为 Hand；占空比 `TextBlock` 分别 `Visible`/`Collapsed`（`OutputDataCardStyles.xaml:109-111`） |
-| TC-OUT-34 | 注入挂起式 `IJsonConfigLoader` 替身（`TaskCompletionSource<ConfigLoadResult<OutputFrameConfig>>` + `ct.Register(() => gate.TrySetCanceled(ct))`）；`IsAvailable=true` | 同一 Dispatcher 动作内 `OnNavigatedTo` → `OnNavigatedFrom` → 泵空队列 | 加载器收到的令牌 `CanBeCanceled==true`；离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次（确定性证明"令牌确实传到加载器"，不依赖读文件耗时；`DataPageActivationTests.cs:490-532`） |
+| TC-OUT-34 | 注入挂起式 `IJsonConfigLoader` 替身（`TaskCompletionSource<ConfigLoadResult<OutputFrameConfig>>` + `ct.Register(() => gate.TrySetCanceled(ct))`）；`IsAvailable=true` | 同一 Dispatcher 动作内 `OnNavigatedTo` → `OnNavigatedFrom` → 泵空队列 | 加载器收到的令牌 `CanBeCanceled==true`；离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次（确定性证明"令牌确实传到加载器"，不依赖读文件耗时；`OutputDataViewModelTests.cs:264-305`） |
 
 ### 6.2 边界与异常场景
 
@@ -518,17 +520,17 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | `TestFrameIndex` 重复 / 悬空 | 重复键 / 引用不存在测试帧 | 后者覆盖前者不抛异常；悬空静默兜底 `TestCanId=0`（无告警）→ 向 ID 0 发送 | `:180,221-229` |
 | 监控帧长不足 / `MonitorByteIdx` 为负 | 8 字节帧 + `ByteIdx=63` / `ByteIdx=-1` | 前者视为熄灭；后者抛 `IndexOutOfRangeException` 被 Subject 隔离记 Error | `:744-752`、`CanMessageSubject.cs:189` |
 | 导航竞态（进入→离开）/ 重复进入同实例 | 大配置 + 同动作 To/From；连续两次 `OnNavigatedTo` | 前者离开既使会话失效（`:551` 即返回）又取消在途加载（`:699`），`ClearAllOutputs`（`:556`）不执行、不注册观察者，断言不依赖加载是否完成；后者观察者仍只注册 1 次、卡片**不累加**（加载开头重置 `:135-139`）、`CardIndex` 与 `Cards` 索引对齐（`:195`） | `:135-139,195,551,556,559` |
-| 在途加载被取消（P1-2） | 挂起式 `IJsonConfigLoader` 替身 + `ct.Register(TrySetCanceled)` | 令牌 `CanBeCanceled==true`、离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次 | `:520-526,699,795-802`；`DataPageActivationTests.cs:490-532` |
+| 在途加载被取消（P1-2） | 挂起式 `IJsonConfigLoader` 替身 + `ct.Register(TrySetCanceled)` | 令牌 `CanBeCanceled==true`、离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次 | `:520-526,699,795-802`；`OutputDataViewModelTests.cs:264-305` |
 | 无 `Application.Current` / 派发队列饱和 | 纯单测无 WPF Application；高频监控帧 >4096 待派发 | 前者 `TryBeginInvoke` 返回 false 并静默丢弃不抛异常；后者丢弃新帧 + Warn，UI 不冻结 | `:472,756`、`CanMessageSubject.cs:156-161` |
 | `AttachObserver` 抛异常 / Subject 已释放 | Mock 抛出 / `Dispose` 后 `Attach` | `_canObserver=null`，页面仍可点击发送 | `:575-579`、`CanMessageSubject.cs:88-92` |
 
 ### 6.3 可测性说明
 
-**Mock 注入点**：`ILogService`（`MockBehavior.Loose`，`Verify` Warn/Error 文案定位守卫分支）；`ICanServiceManager` —— `SetupGet(IsAvailable)`、`Setup(GetConnectedChannel())`（可 `Throws` 模拟竞态）、`Setup(SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))` 返回 true/false/挂起 `TaskCompletionSource`/抛异常、`Setup(AttachObserver(...)).Callback(...)` 捕获观察者以驱动解析路径（参照 `OutputDataViewModelTests.cs:57-65`、`DataPageActivationTests.cs:138-146`）；`IJsonConfigLoader` 用 `new JsonConfigLoader()`（默认外部目录 + 内嵌资源），或注入替身 `new JsonConfigLoader(内嵌读取委托, 外部目录)` 精确构造「外部命中 / 外部 JSON 非法回退内嵌 + Warn / 双源不可用 → Error / 非 UTF-8 乱码 → Warn」四类场景（DI 注册 `App.xaml.cs:322`）；**验证取消语义时用"挂起式替身"**——返回 `TaskCompletionSource<ConfigLoadResult<OutputFrameConfig>>.Task` 并在 `ct.Register` 中 `TrySetCanceled`，从而确定性地断言"令牌已传入且离开即取消"，不依赖读文件耗时（参照 `DataPageActivationTests.cs:490-532`）。
+**Mock 注入点**：`ILogService`（`MockBehavior.Loose`，`Verify` Warn/Error 文案定位守卫分支）；`ICanServiceManager` —— `SetupGet(IsAvailable)`、`Setup(GetConnectedChannel())`（可 `Throws` 模拟竞态）、`Setup(SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))` 返回 true/false/挂起 `TaskCompletionSource`/抛异常、`Setup(AttachObserver(...)).Callback(...)` 捕获观察者以驱动解析路径（参照 `OutputDataViewModelTests.cs:96-104` 的 `CreateVm`、`:60-69` 的 `CreateCanMock`）；`IJsonConfigLoader` 用 `new JsonConfigLoader()`（默认外部目录 + 内嵌资源），或注入替身 `new JsonConfigLoader(内嵌读取委托, 外部目录)` 精确构造「外部命中 / 外部 JSON 非法回退内嵌 + Warn / 双源不可用 → Error / 非 UTF-8 乱码 → Warn」四类场景（DI 注册 `App.xaml.cs:322`）；**验证取消语义时用"挂起式替身"**——返回 `TaskCompletionSource<ConfigLoadResult<OutputFrameConfig>>.Task` 并在 `ct.Register` 中 `TrySetCanceled`，从而确定性地断言"令牌已传入且离开即取消"，不依赖读文件耗时（参照 `OutputDataViewModelTests.cs:264-305`）。
 
-**卡片可直接构造（本页最强可测性优势）**：`OutputDataCardModel` 的测试帧字段均为公开 `set`（`OutputDataCardModel.cs:34-39`），点击逻辑**无需加载 `output.json`** 即可测试——`new OutputDataCardModel{…}` 后直接 `CardClickCommand.Execute(card)`（现有用例 `OutputDataViewModelTests.cs:67-80` 的 `CreateCard` 即此模式）。**报文断言方式**：在 `SendAsync` 的 `Callback<CanMessage, CancellationToken>` 中捕获报文，断言 `Id/Direction/IsCanFd/BitRateSwitch/Data` 具体字节。
+**卡片可直接构造（本页最强可测性优势）**：`OutputDataCardModel` 的测试帧字段均为公开 `set`（`OutputDataCardModel.cs:34-39`），点击逻辑**无需加载 `output.json`** 即可测试——`new OutputDataCardModel{…}` 后直接 `CardClickCommand.Execute(card)`（现有用例 `OutputDataViewModelTests.cs:106-119` 的 `CreateCard` 即此模式）。**报文断言方式**：在 `SendAsync` 的 `Callback<CanMessage, CancellationToken>` 中捕获报文，断言 `Id/Direction/IsCanFd/BitRateSwitch/Data` 具体字节。
 
-**测试基础设施**：`[Collection("WpfDispatcher")]` 提供 UI 线程与 Dispatcher 泵（`OutputDataViewModelTests.cs:25`）——回滚经 `UiDispatcher.TryBeginInvoke`，断言前必须泵送或轮询；连点竞态用 `TaskCompletionSource(RunContinuationsAsynchronously)` 挂起首次发送 + `Interlocked` 计数放行（`OutputDataViewModelTests.cs:129-141`）；异步完成用带超时轮询而非固定 `Delay`（`DataPageActivationTests.cs:125-135`）；配置驱动测试经 `new JsonConfigLoader()`（默认外部目录 `{AppDomain.BaseDirectory}\Files`）读取，需在该目录落盘 `input.json`/`analog.json`/`output.json`（`DataPageActivationTests.cs:38-100` 的 `DataPageConfigFixture`）；加载器亦可注入替身（`JsonConfigLoader(Func<string,string?>, string)` 或 `Mock<IJsonConfigLoader>`）隔离文件系统，并行测试仍靠 Collection 串行化避免共享配置文件互相污染。
+**测试基础设施**：`[Collection("WpfDispatcher")]` 提供 UI 线程与 Dispatcher 泵（`OutputDataViewModelTests.cs:28`）——回滚经 `UiDispatcher.TryBeginInvoke`，断言前必须泵送或轮询；连点竞态用 `TaskCompletionSource(RunContinuationsAsynchronously)` 挂起首次发送 + `Interlocked` 计数放行（`OutputDataViewModelTests.cs:166-204`）；异步完成用带超时轮询而非固定 `Delay`（`OutputDataViewModelTests.cs:48-58`）；配置驱动测试经 `new JsonConfigLoader()`（默认外部目录 `{AppDomain.BaseDirectory}\Files`）读取，需在该目录落盘 `input.json`/`analog.json`/`output.json`（`TestInfrastructure/DataPageConfigFixture.cs:17-84` 的 `DataPageConfigFixture`）；加载器亦可注入替身（`JsonConfigLoader(Func<string,string?>, string)` 或 `Mock<IJsonConfigLoader>`）隔离文件系统，并行测试仍靠 Collection 串行化避免共享配置文件互相污染。
 
 **限制与建议**
 1. `OnNavigatedTo` 为 `async void`，无法 `await`，只能以「`Cards.Count` / `AttachObserver` 计数 / `SendAsync` 计数」+ 超时轮询收敛；`ClearAllOutputs` 亦无返回值与完成事件（fire-and-forget，`:633`），验证须轮询 `SendAsync` 次数达到 `TestFrames` 数量。

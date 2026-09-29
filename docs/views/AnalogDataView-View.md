@@ -1,7 +1,9 @@
 # AnalogDataView 规格文档（模拟量监控页）
 
-> 版本 1.2　基线：`Allinone/Views/AnalogDataView.xaml`（217 行）+ `AnalogDataView.xaml.cs`（12 行，仅 `InitializeComponent`）、`Allinone/ViewModels/AnalogDataViewModel.cs`（617 行）、`Allinone/Files/analog.json`（963 行，嵌入资源 `Files.analog.json`）。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据；除注明文件外，`:N` 均指 `AnalogDataViewModel.cs` 行号。
+> 版本 1.3　基线：`Allinone/Views/AnalogDataView.xaml`（217 行）+ `AnalogDataView.xaml.cs`（12 行，仅 `InitializeComponent`）、`Allinone/ViewModels/AnalogDataViewModel.cs`（617 行）、`Allinone/Files/analog.json`（963 行，嵌入资源 `Files.analog.json`）。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据；除注明文件外，`:N` 均指 `AnalogDataViewModel.cs` 行号。
 > 导航注册：`App.xaml.cs:417` → `RegisterForNavigation<AnalogDataView, AnalogDataViewModel>()`，宿主区域 `ContentRegion`
+
+> 版本 1.3 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（共享夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests`；本页回归用例路径随之更新（无行为变更）。
 
 > 版本 1.2 变更（外观归位）：`AnalogDataCardModel` 删除 `StatusDotBrush`（每次 get 均新建 `SolidColorBrush`，且外观不应下沉到 Model），改由 `AnalogDataView.xaml` 内联的冻结画刷 + `DataTrigger`（`IsRunning`）映射；圆环动画三属性（`RingColor`/`RingOpacity`/`RingDashOffset`）为逐帧动画数据，仍由模型暴露。
 
@@ -137,7 +139,7 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 
 ### 2.5 关键 OOP 决策
 
-1. **ActivationScope（代际句柄状态机）**：`Enter()` 返回不可变句柄并自增代际，`Leave()` 再自增使所有在途句柄失效，`IsCurrent` 是唯一校验点（`Globals/ActivationScope.cs:26-58`）。解决"await 期间导航离开 → 观察者注册到已销毁 VM 且永不注销"的泄漏（回归测试 `Allinone.Tests/ViewModels/DataPageActivationTests.cs:180-210`）。
+1. **ActivationScope（代际句柄状态机）**：`Enter()` 返回不可变句柄并自增代际，`Leave()` 再自增使所有在途句柄失效，`IsCurrent` 是唯一校验点（`Globals/ActivationScope.cs:26-58`）。解决"await 期间导航离开 → 观察者注册到已销毁 VM 且永不注销"的泄漏（回归测试 `Allinone.Tests/ViewModels/AnalogDataViewModelTests.cs:167-196`）。
 2. **匿名观察者工厂**：`ObserverExtensions.CreateMessageObserver(id, onMessage, onStatus)` 用私有 `AnonymousObserver` 封装两个委托（`Observer/ObserverExtensions.cs:15-45`），ViewModel 无需为一次订阅定义类型；`id` 用 `$"AnalogDataViewModel_{Guid.NewGuid():N}"`（:327）保证唯一，避免 `CanMessageSubject` 按 `ObserverId` 覆盖注册（`CanMessageSubject.cs:93`）。
 3. **信号解析元信息值类型**：私有 `struct AnalogParseInfo { CardIndex, ByteIdx }`（:611-615）——热路径按索引直取，避免高频回调中构造对象（AGENTS 9.1）。
 4. **索引对齐的独立计数器**：`cardIndex` 与循环变量 `i` 分离（:175、:208），跳过 `FrameIndex` 未匹配的信号后仍保证 `映射表.CardIndex ≡ Cards 下标`。
@@ -419,13 +421,13 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | AC-AN-22 | 观察者已注册 | 检查 `observer.ObserverId` | 以 `AnalogDataViewModel_` 前缀 + 32 位十六进制 Guid；两个实例互不相同（:327） |
 | AC-AN-23 | 页面属性 | 读取 `KeepAlive` / `IsNavigationTarget(ctx)` | `false` / `true`（:348, :345） |
 | AC-AN-24 | View 已加载 | 检查 `DataGrid` | 6 列（EnumId/AdcType/数据来源/AD 值/备注/状态）；`IsReadOnly==true`、行虚拟化开启（`DataGridStyles.xaml:205-209`） |
-| AC-AN-25 | 注入挂起式 `IJsonConfigLoader` 替身（`TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>` + `ct.Register(() => gate.TrySetCanceled(ct))`）；`IsAvailable=true` | 同一 Dispatcher 动作内 `OnNavigatedTo` → `OnNavigatedFrom` → 泵空队列 | 加载器收到的令牌 `CanBeCanceled==true`；离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次（确定性证明"令牌确实传到加载器"，不依赖读文件耗时；`DataPageActivationTests.cs:441-483`） |
+| AC-AN-25 | 注入挂起式 `IJsonConfigLoader` 替身（`TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>` + `ct.Register(() => gate.TrySetCanceled(ct))`）；`IsAvailable=true` | 同一 Dispatcher 动作内 `OnNavigatedTo` → `OnNavigatedFrom` → 泵空队列 | 加载器收到的令牌 `CanBeCanceled==true`；离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次（确定性证明"令牌确实传到加载器"，不依赖读文件耗时；`AnalogDataViewModelTests.cs:204-245`） |
 
 ### 6.2 边界与异常场景
 
 | 编号 | 场景 | 构造方式 | 期望 |
 |---|---|---|---|
-| EX-01 | 异步加载期间导航离开 | 同一 Dispatcher 动作内先 `OnNavigatedTo` 再 `OnNavigatedFrom`（离开既使激活会话失效、又取消在途加载，续体随即以取消结束），再留出传播/收尾时间 | `AttachObserver` 调用 0 次——该断言**不依赖"加载是否已完成"**（`ActivationScope` + `_loadCts` 双重约束，消除取消生效时机的竞态）；再次 `OnNavigatedTo` 后恰好 1 次并正常注册（`DataPageActivationTests.cs:180-210`） |
+| EX-01 | 异步加载期间导航离开 | 同一 Dispatcher 动作内先 `OnNavigatedTo` 再 `OnNavigatedFrom`（离开既使激活会话失效、又取消在途加载，续体随即以取消结束），再留出传播/收尾时间 | `AttachObserver` 调用 0 次——该断言**不依赖"加载是否已完成"**（`ActivationScope` + `_loadCts` 双重约束，消除取消生效时机的竞态）；再次 `OnNavigatedTo` 后恰好 1 次并正常注册（`AnalogDataViewModelTests.cs:167-196`） |
 | EX-02 | 外部文件 JSON 语法错误 | 在 `Files\analog.json` 写入 `{ "Frames": [`（内嵌资源可用） | 记 `Warning` 并**回退内嵌资源**（`JsonConfigLoader.cs:89, 118`）→ Warn「外部配置文件不可用，已回退内嵌资源 —— …」；`Cards` 按内嵌配置正常生成；不抛出到调用方 |
 | EX-02b | 外部与内嵌均不可用 | 外部写入非法 JSON + 注入返回 null 的内嵌读取替身 | `Success=false` → Error「未找到可用的 analog.json 配置 —— …」（`LogConfigLoadResult`，:244-248）；`Cards` 为空；不抛出 |
 | EX-03 | `Frames` / `Signals` 为空数组 | 两种配置各一份 | Warn 日志；`Cards` 为空；不注册观察者（`:148-160` 放弃加载、`:312-322` 注册前守卫） |
@@ -439,9 +441,9 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | EX-11 | 构造参数为 null | `new AnalogDataViewModel(null, canMgr, loader)` / `(log, null, loader)` / `(log, canMgr, null)` | 抛 `ArgumentNullException`（:107-109） |
 | EX-12 | `AttachObserver` 抛异常 | Mock 设置抛出 | Error 日志；`_canObserver` 置 null；后续 `Destroy` 不再 `DetachObserver`（:337-341） |
 | EX-13 | 搜索非常规字符 | `SearchText=","`（MUX 名含逗号） | 匹配所有 `AN_MUX_*` 行，不抛异常 |
-| EX-14 | 万级信号配置 | 10 000 信号配置（参照测试夹具） | 加载完成后行数一致（`Cards.Clear()` + 批量 `Add`）；批量追加期间建议先将 `CardsView.Filter` 置 null，避免过滤视图逐项求值（`DataPageActivationTests.cs:201-206`） |
+| EX-14 | 万级信号配置 | 10 000 信号配置（参照测试夹具） | 加载完成后行数一致（`Cards.Clear()` + 批量 `Add`）；批量追加期间建议先将 `CardsView.Filter` 置 null，避免过滤视图逐项求值（`AnalogDataViewModelTests.cs:187-192`） |
 | EX-15 | 动画期间非致命异常 | 动画首帧（`RingOpacity` 写入）时由 `PropertyChanged` 订阅方抛 `InvalidOperationException`（模拟 UI 绑定/渲染异常） | `catch (Exception ex)` 经 `FatalExceptionClassifier.IsFatal` 判定非致命 → 记 Debug「圆环动画异常中断」后自吞（不逃逸为 `UnobservedTaskException`）；`finally` 复位 `IsRingAnimating=false`，该卡片后续动画不被永久跳过（回归测试 `AnalogDataViewModelTests.cs`） |
-| EX-16 | 在途加载被取消（P1-2） | 注入挂起式 `IJsonConfigLoader` 替身（`TaskCompletionSource` + `ct.Register(() => gate.TrySetCanceled(ct))`），同一 Dispatcher 动作内 `OnNavigatedTo` → `OnNavigatedFrom` → 泵空队列 | 加载器收到的令牌 `CanBeCanceled==true`、离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次（AGENTS §11.3；`DataPageActivationTests.cs:441-483`） |
+| EX-16 | 在途加载被取消（P1-2） | 注入挂起式 `IJsonConfigLoader` 替身（`TaskCompletionSource` + `ct.Register(() => gate.TrySetCanceled(ct))`），同一 Dispatcher 动作内 `OnNavigatedTo` → `OnNavigatedFrom` → 泵空队列 | 加载器收到的令牌 `CanBeCanceled==true`、离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次（AGENTS §11.3；`AnalogDataViewModelTests.cs:204-245`） |
 
 ### 6.3 可测性说明（mock 点）
 
@@ -451,7 +453,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | `ICanServiceManager` | 接口（`Services/Can/Abstractions/ICanServiceManager.cs`） | `SetupGet(IsAvailable)`；`Setup(AttachObserver).Callback(...)` **捕获 observer 实例作为报文注入入口** |
 | 报文注入 | `ICanMessageObserver.OnMessageReceived(sender, CanMessage)` | 直接在测试线程调用，无需真实硬件；`CanMessage` 为公共可构造不可变类型 |
 | 状态注入 | `ICanMessageObserver.OnChannelStatusChanged(sender, ChannelStatusInfo)` | `new ChannelStatusInfo(ch, ChannelConnectionState.Disconnected)` |
-| 配置注入 | 可注入接口替身（首选）或真实加载器 + 临时目录 | 首选注入 `Mock<IJsonConfigLoader>`（返回自造 `ConfigLoadResult<AnalogFrameConfig>`）；**验证取消语义时改为"挂起式替身"**——返回 `TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>.Task` 并在 `ct.Register` 中 `TrySetCanceled`，从而确定性地断言"令牌已传入且离开即取消"，不依赖读文件耗时（参照 `DataPageActivationTests.cs:441-483`）；或构造 `JsonConfigLoader(embeddedResourceReader, baseDirectory)`（`Globals/JsonConfigLoader.cs:51`）——基准目录指向临时目录、内嵌读取委托指向内存字典，**无需污染 `AppDomain.BaseDirectory`** |
+| 配置注入 | 可注入接口替身（首选）或真实加载器 + 临时目录 | 首选注入 `Mock<IJsonConfigLoader>`（返回自造 `ConfigLoadResult<AnalogFrameConfig>`）；**验证取消语义时改为"挂起式替身"**——返回 `TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>.Task` 并在 `ct.Register` 中 `TrySetCanceled`，从而确定性地断言"令牌已传入且离开即取消"，不依赖读文件耗时（参照 `AnalogDataViewModelTests.cs:204-245`）；或构造 `JsonConfigLoader(embeddedResourceReader, baseDirectory)`（`Globals/JsonConfigLoader.cs:51`）——基准目录指向临时目录、内嵌读取委托指向内存字典，**无需污染 `AppDomain.BaseDirectory`** |
 | UI 线程 | `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` | `Tests/TestInfrastructure/DispatcherHelper.cs`、`WpfApplicationFixture.cs` |
 | 异步等待 | 条件轮询 + 超时 | `OnNavigatedTo` 是 `async void`，禁止用固定 `Task.Delay` 断言，须轮询 `Cards.Count` / 调用计数 |
 | 私有方法 | 反射工具 | `Tests/TestInfrastructure/PrivateMethodInvoker.cs` 可直连 `TriggerRingAnimationIfNeeded` / `FilterBySearchText` 做单元级验证 |

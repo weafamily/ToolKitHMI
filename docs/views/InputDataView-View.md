@@ -1,6 +1,8 @@
 # InputDataView 规格文档（输入信号监控页）
 
-> 版本 1.4　基线：`Views/InputDataView.xaml`(42 行)、`ViewModels/InputDataViewModel.cs`(551 行)、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+> 版本 1.5　基线：`Views/InputDataView.xaml`(42 行)、`ViewModels/InputDataViewModel.cs`(551 行)、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+
+> 版本 1.5 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`，独立文件）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests` 三个按被测类命名的文件；本页回归用例路径随之更新（无行为变更）。
 
 > 版本 1.4 变更（合规整改）：① §13.1——`InputDataView.xaml` 的 `ItemsSource` 显式声明 `Mode=OneWay`；② §11.2——反序列化结果由 `_frameConfig` 字段降为 `LoadConfigurationAsync` 局部变量 `frameConfig`（函数返回即失去引用，大配置不再于页面存续期常驻）；③ §11.1——删除已不存在的构建期日志开关描述（原文声称 `ENABLE_LOG_INPUTDATA` 条件编译；实际日志一律经 `ILogService`，Debug/Release 输出差异由组合根注册的实现决定，见 AGENTS §6.2），并校正 `RegisterForNavigation` 与文件行数基线。
 
@@ -231,7 +233,6 @@ FlushPendingStates（UI 线程）(:427-452)
 - 步骤 5 的 `changed` 判定使**稳定周期帧不产生任何 UI 工作**；合并刷新把同一 Dispatcher 周期内到达的多帧收敛为一次遍历（回归用例 `InputDataViewModel_BurstFrames_CoalescedFlushKeepsLastState`、`InputDataViewModel_RxFrameBits_AppliedToAllCards`）。
 
 #### 3.2.3 `HandleChannelStatusChanged()`（`:455-474`）与 `DetachObserver()`（`:491-504`）
-
 断开：LogWarn（含 `ChannelNumber`，`:459`）+ `UiDispatcher.TryBeginInvoke` 全部卡片 `IsRunning=false`（`:460-466`）。连接：`connected = _canManager.GetConnectedChannel()`（`:470`，**未包 try-catch**）+ LogInfo 记录活跃通道。
 `DetachObserver`：`_canObserver==null` 直接返回（幂等，`:493`）→ `DetachObserver` → 置 null → LogInfo；异常记 Error 但 **不重置 `_canObserver`**（`:500-503`）。
 
@@ -434,16 +435,16 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | TC-IN-16 | 外部与内嵌资源同时不可用（外部文件非法 + 加载器内嵌读取委托返回 null） | `OnNavigatedTo` | `Cards.Count==0`；Error 含「未找到可用的 input.json 配置」（`:547`）；不抛到调用方 |
 | TC-IN-17 | 已注册观察者 | `OnNavigatedFrom(ctx)`，随后 `Destroy()` | `DetachObserver` 累计 1 次（幂等，`:493`）；全部卡片 `IsRunning==false`（`:336-339,359-362`）；不抛异常 |
 | TC-IN-18 | 已注册观察者，未离开 | 直接 `Destroy()` | `DetachObserver` 1 次；卡片全灭 |
-| TC-IN-19 | 大配置（10000 信号）拉长加载窗口 | 同一 Dispatcher 动作内先 `OnNavigatedTo` 再 `OnNavigatedFrom` | 观察者 0 次且卡片不写入——离开既使激活会话失效（`:276`）又取消在途加载（`:328→482-489`），故**不依赖「加载是否已完成」**，断言可确定性成立——现有用例 `DataPageActivationTests.cs:148-174` |
-| TC-IN-20 | 承接 TC-IN-19 | 再次 `OnNavigatedTo` 并等待 | 新取消源 + 新激活会话生效：`Cards.Count` 达配置信号数，`AttachObserver` 恰好 1 次——现有用例 `DataPageActivationTests.cs:168-173` |
+| TC-IN-19 | 大配置（10000 信号）拉长加载窗口 | 同一 Dispatcher 动作内先 `OnNavigatedTo` 再 `OnNavigatedFrom` | 观察者 0 次且卡片不写入——离开既使激活会话失效（`:276`）又取消在途加载（`:328→482-489`），故**不依赖「加载是否已完成」**，断言可确定性成立——现有用例 `InputDataViewModelTests.cs:82-106` |
+| TC-IN-20 | 承接 TC-IN-19 | 再次 `OnNavigatedTo` 并等待 | 新取消源 + 新激活会话生效：`Cards.Count` 达配置信号数，`AttachObserver` 恰好 1 次——现有用例 `InputDataViewModelTests.cs:102-106` |
 | TC-IN-21 | 已注册观察者（`_canObserver != null`），已有 N 张卡片 | 再次 `OnNavigatedTo` 并等待加载完成 | `AttachObserver` 不再增加（`:280` 幂等短路）；`Cards.Count` **仍为 N**（`:118` 先 `Clear()` 再重建，不再累加）——**须按此实际行为断言** |
 | TC-IN-22 | 生命周期契约 | 读 `KeepAlive`、`IsNavigationTarget(ctx)` | 分别为 `false`（`:319`）与 `true`（`:316`） |
 | TC-IN-23 | `DetachObserver` 设为抛异常 | `OnNavigatedFrom` | 不向外抛；Error 含「注销 CAN 观察者失败」；`_canObserver` 未置空（后续 `Destroy` 会再次尝试，`:500-503`） |
 | TC-IN-24 | 视图渲染（UI 冒烟） | 加载 `InputDataView` 并绑定含 N 卡片的 VM | 内容宿主为 `VirtualizingWrapPanel`；可视区外容器未实例化（虚拟化生效，`InputDataView.xaml:21-24,37-38`） |
-| TC-IN-25 | `Files/input.json` 以 GBK/ANSI 写入（如含中文描述的字节 `C3 BB CC F9 C6 AC`） | `OnNavigatedTo` | `Cards` 仍按解析结果生成（乱码内容不阻断加载）；Warn 含「配置文件不是有效的 UTF-8 编码」（`:553-556`）；`Cards[].Description` 含 U+FFFD——**回归守卫：乱码必须伴随告警，不得静默**（现有用例 `DataPageActivationTests.cs:245-283`） |
-| TC-IN-26 | 已注册观察者，同一 Dispatcher 动作内连投 3 帧（`0xFF`→`0x00`→`0xFF`） | 触发回调后泵送 Dispatcher | 卡片 `IsRunning` 以**最后一帧**（全 1）收敛；仅产生一次 `FlushPendingStates`（合并刷新）——现有用例 `DataPageActivationTests.cs:337-352` |
-| TC-IN-27 | 已注册观察者，报文已请求刷新但刷新回调尚未执行 | 同一 Dispatcher 动作内先投全 1 帧再 `OnNavigatedFrom(ctx)`，随后等待 | 卡片保持全灭；在途刷新回调因 `_signalMap` 置空而失效，**不得重新点亮**——现有用例 `DataPageActivationTests.cs:358-375` |
-| TC-IN-28 | 配置加载替身返回**可挂起**的 Task（未完成），加载器收到的令牌被记录 | ① `OnNavigatedTo` 后断言「加载器已被调用且收到的令牌可取消」→ ② `OnNavigatedFrom` 后断言「该令牌已进入取消态」→ ③ 排空 Dispatcher 队列 | ① 令牌 `CanBeCanceled==true`（P1-2：令牌确实传至加载器，`:256`）；② 离开即取消（`:328→482-489`）；③ `Cards` 为空且未注册观察者（已取消的加载不写状态、不注册，`:134,276`）——现有用例 `DataPageActivationTests.cs:384-426` |
+| TC-IN-25 | `Files/input.json` 以 GBK/ANSI 写入（如含中文描述的字节 `C3 BB CC F9 C6 AC`） | `OnNavigatedTo` | `Cards` 仍按解析结果生成（乱码内容不阻断加载）；Warn 含「配置文件不是有效的 UTF-8 编码」（`:553-556`）；`Cards[].Description` 含 U+FFFD——**回归守卫：乱码必须伴随告警，不得静默**（现有用例 `InputDataViewModelTests.cs:117-153`） |
+| TC-IN-26 | 已注册观察者，同一 Dispatcher 动作内连投 3 帧（`0xFF`→`0x00`→`0xFF`） | 触发回调后泵送 Dispatcher | 卡片 `IsRunning` 以**最后一帧**（全 1）收敛；仅产生一次 `FlushPendingStates`（合并刷新）——现有用例 `InputDataViewModelTests.cs:209-226` |
+| TC-IN-27 | 已注册观察者，报文已请求刷新但刷新回调尚未执行 | 同一 Dispatcher 动作内先投全 1 帧再 `OnNavigatedFrom(ctx)`，随后等待 | 卡片保持全灭；在途刷新回调因 `_signalMap` 置空而失效，**不得重新点亮**——现有用例 `InputDataViewModelTests.cs:230-250` |
+| TC-IN-28 | 配置加载替身返回**可挂起**的 Task（未完成），加载器收到的令牌被记录 | ① `OnNavigatedTo` 后断言「加载器已被调用且收到的令牌可取消」→ ② `OnNavigatedFrom` 后断言「该令牌已进入取消态」→ ③ 排空 Dispatcher 队列 | ① 令牌 `CanBeCanceled==true`（P1-2：令牌确实传至加载器，`:256`）；② 离开即取消（`:328→482-489`）；③ `Cards` 为空且未注册观察者（已取消的加载不写状态、不注册，`:134,276`）——现有用例 `InputDataViewModelTests.cs:284-320` |
 | TC-IN-29 | 承接 TC-IN-28，加载替身挂起中 | 同一 Dispatcher 动作内连续两次 `OnNavigatedTo`（不插入离开） | 第一次的取消源被第二次换出并取消（`:246-251`），第一次续体静默退出；第二次以新令牌重新加载，最终状态由第二次决定（旧续体不得覆盖） |
 
 ### 6.2 边界与异常场景
@@ -471,11 +472,11 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 
 ### 6.3 可测性说明
 
-**Mock 注入点**：`ILogService`（`MockBehavior.Loose`，可 `Verify` Warn/Error 文案定位分支）；`ICanServiceManager` —— `SetupGet(m => m.IsAvailable)`、`Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>())).Callback(...)` 捕获观察者实例后直接调用其 `OnMessageReceived`/`OnChannelStatusChanged`，**无需真实硬件即可驱动全部解析逻辑**（参照 `DataPageActivationTests.cs:136-144`）；`IJsonConfigLoader` 可注入替身直接控制加载结果，**无需操作真实文件**——既可立即返回结果，也可返回**可挂起**的 `TaskCompletionSource.Task` 并在 `ct.Register` 中把任务转为取消，从而**确定性地**证明「令牌已传入且离开即取消」（`DataPageActivationTests.cs:384-426`）。
+**Mock 注入点**：`ILogService`（`MockBehavior.Loose`，可 `Verify` Warn/Error 文案定位分支）；`ICanServiceManager` —— `SetupGet(m => m.IsAvailable)`、`Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>())).Callback(...)` 捕获观察者实例后直接调用其 `OnMessageReceived`/`OnChannelStatusChanged`，**无需真实硬件即可驱动全部解析逻辑**（参照 `InputDataViewModelTests.cs:64-73`）；`IJsonConfigLoader` 可注入替身直接控制加载结果，**无需操作真实文件**——既可立即返回结果，也可返回**可挂起**的 `TaskCompletionSource.Task` 并在 `ct.Register` 中把任务转为取消，从而**确定性地**证明「令牌已传入且离开即取消」（`InputDataViewModelTests.cs:284-320`）。
 
-**测试基础设施（现有基线）**：`[Collection("WpfDispatcher")]` 提供 UI 线程与 Dispatcher 泵（`DataPageActivationTests.cs:106`）；`DispatcherHelper.InvokeAsync(...)` 在 UI 线程执行 `OnNavigatedTo/From` 与观察者回调（`…:159-163`）；`DataPageConfigFixture` 在 `{BaseDir}/Files/` 生成 10000 信号的大 `input.json` 拉长加载窗口、命中加载器首选候选（`…:36-98`）——即**配置注入默认靠真实文件**（也可换用 `IJsonConfigLoader` 替身）；异步完成断言用带超时轮询 `WaitUntilAsync` 而非固定 `Task.Delay`（`…:124-133`）。
+**测试基础设施（现有基线）**：`[Collection("WpfDispatcher")]` 提供 UI 线程与 Dispatcher 泵（`InputDataViewModelTests.cs:35`）；`DispatcherHelper.InvokeAsync(...)` 在 UI 线程执行 `OnNavigatedTo/From` 与观察者回调（`…:86-90`）；`DataPageConfigFixture` 在 `{BaseDir}/Files/` 生成 10000 信号的大 `input.json` 拉长加载窗口、命中加载器首选候选（`TestInfrastructure/DataPageConfigFixture.cs:17-84`）——即**配置注入默认靠真实文件**（也可换用 `IJsonConfigLoader` 替身）；异步完成断言用带超时轮询 `WaitUntilAsync` 而非固定 `Task.Delay`（`…:52-62`）。
 
-报文驱动的辅助设施（`DataPageActivationTests.cs:287-315`）：`NewRxFrame(byte[])` 构造 `CanId=0x5FF` 的 Rx 帧、`FillFrameData(byte)` 生成 64 字节全填充数据、`SetupInputVmWithObserverAsync()` 进入页面并捕获已注册的观察者——**回调直接在 UI 线程内调用**，因此同一动作内连投多帧可确定性地命中合并刷新路径。
+报文驱动的辅助设施（`InputDataViewModelTests.cs:159-181`）：`NewRxFrame(byte[])` 构造 `CanId=0x5FF` 的 Rx 帧、`FillFrameData(byte)` 生成 64 字节全填充数据、`SetupInputVmWithObserverAsync()` 进入页面并捕获已注册的观察者——**回调直接在 UI 线程内调用**，因此同一动作内连投多帧可确定性地命中合并刷新路径。
 
 **限制与建议**
 1. `OnNavigatedTo` 为 `async void`，测试无法 `await`，必须以「可观察副作用 + 超时轮询」收敛（`Cards.Count` 或 `AttachObserver` 计数）。

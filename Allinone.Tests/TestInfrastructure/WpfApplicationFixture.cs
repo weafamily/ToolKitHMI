@@ -91,4 +91,4 @@ public sealed class WpfApplicationFixture : IDisposable
 /// </summary>
 [CollectionDefinition("WpfDispatcher")]
 public sealed class WpfDispatcherCollection : ICollectionFixture<WpfApplicationFixture>,
-    ICollectionFixture<Allinone.Tests.ViewModels.DataPageConfigFixture> { }
+    ICollectionFixture<DataPageConfigFixture> { }

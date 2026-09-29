@@ -118,7 +118,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 
 ### 6.3 数据驱动测试约定
 
-- **配置注入可选两种方式**：① 注入 `IJsonConfigLoader` 替身直接控制加载结果（完全隔离，推荐）；② 走真实文件——三个数据页由 `JsonConfigLoader` 固定查找 `{BaseDir}/Files/{name}.json`，配置驱动用例须先在该目录落盘（参照 `DataPageActivationTests.cs` 的 `DataPageConfigFixture` 生成 10000 信号大体量 `input.json`），并行写文件用例须靠 Collection 串行化避免互相污染。
+- **配置注入可选两种方式**：① 注入 `IJsonConfigLoader` 替身直接控制加载结果（完全隔离，推荐）；② 走真实文件——三个数据页由 `JsonConfigLoader` 固定查找 `{BaseDir}/Files/{name}.json`，配置驱动用例须先在该目录落盘（参照 `TestInfrastructure/DataPageConfigFixture.cs` 生成 10000 信号大体量 `input.json`），并行写文件用例须靠 Collection 串行化避免互相污染。
 - **编码**：所有样例文件 UTF-8 无 BOM；Excel 样例可用 ClosedXml 在测试内生成，也可手工维护样例文件。
 - **断言风格**：卡片颜色比较 `SolidColorBrush.Color` 值而非引用；PWM 随机占空比只能断言区间 `[1,100]`；异步收敛用 `WaitUntilAsync` 轮询而非固定 `Task.Delay`；`async void OnNavigatedTo` 无法 await，以 `Cards.Count`/`AttachObserver` 次数/`SendAsync` 次数轮询收敛。
 - **验收点映射**：各视图文档 §6.1 的 AC/TC 编号表（共约 270 条）逐条对应一个可执行用例；§6.2 边界异常场景补充非法输入样例；§6.3 已标注 mock 点与当前覆盖缺口（如 FD/BRS 联动、JSON 页 `ExecuteParseAsync` 状态机、发送路径等），作为后续用例补齐清单。
