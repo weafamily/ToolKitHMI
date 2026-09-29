@@ -443,12 +443,30 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>通道连接状态变化回调</summary>
+        /// <summary>
+        /// 通道连接状态变化回调。
+        /// 断开时除熄灭卡片外，还必须同步重置各帧的解析基线（见下方注释）——
+        /// 该回调与报文回调同处派发线程，故复位写操作不与报文解析交错。
+        /// </summary>
         private void HandleChannelStatusChanged(object sender, ChannelStatusInfo status)
         {
             if (!status.IsConnected)
             {
                 LogWarn($"[{nameof(InputDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
+
+                // 断开即重置解析基线：若只熄灭卡片而保留位基线，重连后 ECU 仍上报"断链前为 1"的位时，
+                // HandleMessageReceived 会因位未变化走 changed=false 短路，卡片将保持熄灭，
+                // 直到该位再次发生 0→1 翻转——视觉状态与真实信号长期不一致
+                var map = _signalMap;
+                if (map != null)
+                {
+                    foreach (var frameState in map.Values)
+                    {
+                        Array.Clear(frameState.PendingHigh, 0, frameState.PendingHigh.Length);
+                        frameState.HasPending = false;
+                    }
+                }
+
                 UiDispatcher.TryBeginInvoke(() =>
                 {
                     foreach (var card in Cards)

@@ -1,6 +1,8 @@
 # InputDataView 规格文档（输入信号监控页）
 
-> 版本 1.5　基线：`Views/InputDataView.xaml`(42 行)、`ViewModels/InputDataViewModel.cs`(551 行)、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+> 版本 1.6　基线：`Views/InputDataView.xaml`(42 行)、`ViewModels/InputDataViewModel.cs`(569 行)、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+
+> 版本 1.6 变更（断链基线缺陷修复）：`HandleChannelStatusChanged` 断开分支除熄灭卡片外**同步重置解析基线**（`PendingHigh` 清零 + `HasPending` 复位）；旧实现只熄灭卡片，重连后 ECU 上报「断链前为 1」的同一位会被 `HandleMessageReceived` 的 `changed=false` 短路吞掉，卡片锁死熄灭直到该位再次 0→1 翻转（视觉状态与真实信号长期不一致）。新增回归用例 `InputDataViewModelTests.cs:248-274`，对应 TC-IN-30。
 
 > 版本 1.5 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`，独立文件）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests` 三个按被测类命名的文件；本页回归用例路径随之更新（无行为变更）。
 
@@ -25,7 +27,7 @@
 | UC-IN-01 | 打开输入监控页 | 应用已启动 | 侧边栏「输入采集输出控制 → INPUT」（`SidebarViewModel.cs:155-163`）→ 导航到 `InputDataView` | 渲染出全部信号卡片，默认灰点 + 浅灰边框 |
 | UC-IN-02 | 观察 DI 信号翻转/复位 | 页面激活、通道已连接 | ECU 周期上报 `0x5FF` 帧，某位 0→1，随后 1→0 | 对应卡片状态点与边框绿↔灰（位有变化才刷新，无变化帧零 UI 开销） |
 | UC-IN-03 | CAN 不可用时进入 | 驱动不可用 | 导航进入 | 卡片正常渲染但全灭；Warn「CAN 管理器不可用，跳过观察者注册」（`:284`） |
-| UC-IN-04 | 通道断链 | 页面激活中 | 通道 Connected → Disconnected | 所有卡片强制熄灭（`:460-466`） |
+| UC-IN-04 | 通道断链 | 页面激活中 | 通道 Connected → Disconnected | 所有卡片强制熄灭，并**重置解析基线**（`:457-468,470-476`）——保证重连后同位模式仍能重新点亮 |
 | UC-IN-05 | 离开页面 | 页面激活中 | 导航到其它视图 | 在途配置加载被取消 + 观察者注销 + 映射表置空 + 全部卡片熄灭（`:328,331,334,336-339`） |
 | UC-IN-06 | 配置缺失/损坏 | 外部与嵌入资源均无有效 `input.json` | 导航进入 | 卡片 0 张，Error/Warn，页面不崩溃（`:130,138-150,222-228`） |
 | UC-IN-07 | 异步加载期间快速离开 | 大配置（加载耗时明显） | `OnNavigatedTo` 未完成即 `OnNavigatedFrom` | 在途加载被取消（`:482-489`），续体既不写卡片状态也不注册观察者（`:276`） |
@@ -40,7 +42,7 @@
 | F-03 | 卡片展示 + UI 虚拟化 | 数据绑定 / 滚动 | `InputDataView.xaml:18-41` | `ItemsSource={Binding Cards}`，模板 `DataCardTemplate`；`VirtualizingWrapPanel` + `Recycling` + `CanContentScroll=True` + `CacheLength=1,1(Page)` |
 | F-04 | 观察者注册 | `OnNavigatedTo` 末段 | `:294-312` | `ObserverExtensions.CreateMessageObserver` + `AttachObserver` |
 | F-05 | 报文位解析 → 点亮/熄灭 | CAN Rx 报文 | `:375-404,427-452` | 仅 `Direction==Rx`；位运算写入预分配缓冲，位有变化才请求合并刷新 |
-| F-06 | 通道状态联动 | 通道状态变更 | `:455-474` | 断开→全灭；连接→记录活跃通道 |
+| F-06 | 通道状态联动 | 通道状态变更 | `:445-484` | 断开→全灭 **+ 重置解析基线**（`:457-468`）；连接→记录活跃通道 |
 | F-07 | 观察者注销 | `OnNavigatedFrom` / `Destroy` | `:491-504` | 幂等（`_canObserver==null` 直接返回） |
 | F-08 | 在途加载取消 | `OnNavigatedFrom` / `Destroy` | `:482-489` | `CancelPendingLoad` 换出 `_loadCts` 后 `Cancel` + `Dispose`（幂等，P1-2） |
 | F-09 | 分级日志 | 全流程 | `:56-60` | 经 `ILogService` 转发（Debug/Info/Warn/Error）；**无构建期条件编译**，是否落盘由组合根注册的实现决定（Debug 全量、Release 静默，AGENTS §6.2） |
@@ -232,11 +234,13 @@ FlushPendingStates（UI 线程）(:427-452)
 - 步骤 12 的 `CardIndex < Cards.Count` 是索引越界防线，覆盖「映射已更新但 Cards 尚未补齐」的瞬时窗口；`UiDispatcher.TryBeginInvoke` 在无 Dispatcher 时（单测/关机期）返回 false，`RequestFlush` 复位标志并静默丢弃。
 - 步骤 5 的 `changed` 判定使**稳定周期帧不产生任何 UI 工作**；合并刷新把同一 Dispatcher 周期内到达的多帧收敛为一次遍历（回归用例 `InputDataViewModel_BurstFrames_CoalescedFlushKeepsLastState`、`InputDataViewModel_RxFrameBits_AppliedToAllCards`）。
 
-#### 3.2.3 `HandleChannelStatusChanged()`（`:455-474`）与 `DetachObserver()`（`:491-504`）
-断开：LogWarn（含 `ChannelNumber`，`:459`）+ `UiDispatcher.TryBeginInvoke` 全部卡片 `IsRunning=false`（`:460-466`）。连接：`connected = _canManager.GetConnectedChannel()`（`:470`，**未包 try-catch**）+ LogInfo 记录活跃通道。
-`DetachObserver`：`_canObserver==null` 直接返回（幂等，`:493`）→ `DetachObserver` → 置 null → LogInfo；异常记 Error 但 **不重置 `_canObserver`**（`:500-503`）。
+#### 3.2.3 `HandleChannelStatusChanged()`（`:445-484`）与 `DetachObserver()`（`:501-514`）
+断开：LogWarn（含 `ChannelNumber`，`:454`）+ **重置各帧解析基线**（`PendingHigh` 清零 + `HasPending` 复位，`:457-468`）+ `UiDispatcher.TryBeginInvoke` 全部卡片 `IsRunning=false`（`:470-476`）。连接：`connected = _canManager.GetConnectedChannel()`（`:480`，**未包 try-catch**）+ LogInfo 记录活跃通道。
+`DetachObserver`：`_canObserver==null` 直接返回（幂等，`:503`）→ `DetachObserver` → 置 null → LogInfo；异常记 Error 但 **不重置 `_canObserver`**（`:510-513`）。
 
-> **事实提示**：`:470` 若在硬件切换/释放窗口抛 `ObjectDisposedException`/`InvalidOperationException`，异常在派发线程抛出，由 `CanMessageSubject.cs:188-193` 捕获记 Error——不会崩溃，但与 `OutputDataViewModel.cs:300-309` 的显式降级风格不一致，属可观测差异点（TC-IN-13）。
+> **为什么必须重置基线**：位解析以 `PendingHigh` 为“上一帧状态”基线，只有位发生变化才请求刷新（`:390-391` 短路）。若断开仅熄灭卡片而保留基线，重连后 ECU 上报与断链前相同的位模式时 `changed` 恒为 false → 不请求刷新 → 卡片保持熄灭，直到该位再次 0→1 翻转（视觉状态与真实信号长期不一致）。`HandleChannelStatusChanged` 与 `HandleMessageReceived` 同处派发线程，故复位写操作不与报文解析交错。
+
+> **事实提示**：`:480` 若在硬件切换/释放窗口抛 `ObjectDisposedException`/`InvalidOperationException`，异常在派发线程抛出，由 `CanMessageSubject.cs:188-193` 捕获记 Error——不会崩溃，但与 `OutputDataViewModel.cs:300-309` 的显式降级风格不一致，属可观测差异点（TC-IN-13）。
 
 #### 3.2.4 `CancelPendingLoad()` 取消令牌链（`:482-489`，P1-2）
 
@@ -426,10 +430,10 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | TC-IN-07 | 已注册观察者 | 发 `Direction=Tx, Id=0x5FF, Data[0]=0x01`；再发未配置的 `Id=0x123` | 所有卡片 `IsRunning` 保持 false（`:377` 过滤 Tx；`:381` 未命中直接返回） |
 | TC-IN-08 | 信号 `ByteIdx=7`，收到 `DataLength=4` 的 Rx 帧 | 触发回调 | 该卡片 `IsRunning==false`（帧长不足视为熄灭，`:389-390`），不抛异常 |
 | TC-IN-09 | 多信号同帧（`Byte0.0` 与 `Byte0.1`），`Data[0]=0x02` | 触发一次回调 | `Byte0.0` 卡片 false、`Byte0.1` 卡片 true（单次 `FlushPendingStates` 内按帧缓冲逐项落值） |
-| TC-IN-10 | 卡片已点亮 | 触发 `OnChannelStatusChanged(state=Disconnected)` 并泵送 | 全部卡片 `IsRunning==false`；Warn 含「CAN 通道已断开」（`:459`） |
+| TC-IN-10 | 卡片已点亮 | 触发 `OnChannelStatusChanged(state=Disconnected)` 并泵送 | 全部卡片 `IsRunning==false`；Warn 含「CAN 通道已断开」（`:454`）；**各帧解析基线被清零**（`:457-468`，与 TC-IN-30 联动） |
 | TC-IN-11 | `IsAvailable=false` | `OnNavigatedTo` | `Cards` 正常填充；`AttachObserver` 0 次；Warn 含「CAN 管理器不可用」（`:284`） |
 | TC-IN-12 | 配置 `Signals` 为空数组 | `OnNavigatedTo` | `Cards.Count==0`；`AttachObserver` 0 次（`:288-292` 映射空短路）；Warn 含「没有有效信号配置」 |
-| TC-IN-13 | `GetConnectedChannel()` 设为抛 `InvalidOperationException` | 触发 `OnChannelStatusChanged(state=Connected)` | 异常从回调抛出（`:470` 无 try-catch），经 `CanMessageSubject.cs:188-193` 隔离并记 Error，进程不崩溃 |
+| TC-IN-13 | `GetConnectedChannel()` 设为抛 `InvalidOperationException` | 触发 `OnChannelStatusChanged(state=Connected)` | 异常从回调抛出（`:480` 无 try-catch），经 `CanMessageSubject.cs:188-193` 隔离并记 Error，进程不崩溃 |
 | TC-IN-14 | 无外部文件、嵌入资源存在 | 删除 `{BaseDir}/Files/input.json` 后 `OnNavigatedTo` | 走嵌入资源分支，`SourceDisplay` 为「内嵌资源 Files.input.json」，Info 含「使用配置文件: 内嵌资源 Files.input.json」（`:551`），`Cards.Count==63` |
 | TC-IN-15 | 外部文件内容为 `"{ 非法 JSON"`，内嵌资源存在 | `OnNavigatedTo` | **回退内嵌资源继续加载**：Warn 含「外部配置文件不可用，已回退内嵌资源」（`:542`）；Info 含「使用配置文件: 内嵌资源 Files.input.json」（`:551`）；`Cards.Count==63`；无 Error |
 | TC-IN-16 | 外部与内嵌资源同时不可用（外部文件非法 + 加载器内嵌读取委托返回 null） | `OnNavigatedTo` | `Cards.Count==0`；Error 含「未找到可用的 input.json 配置」（`:547`）；不抛到调用方 |
@@ -446,6 +450,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | TC-IN-27 | 已注册观察者，报文已请求刷新但刷新回调尚未执行 | 同一 Dispatcher 动作内先投全 1 帧再 `OnNavigatedFrom(ctx)`，随后等待 | 卡片保持全灭；在途刷新回调因 `_signalMap` 置空而失效，**不得重新点亮**——现有用例 `InputDataViewModelTests.cs:230-250` |
 | TC-IN-28 | 配置加载替身返回**可挂起**的 Task（未完成），加载器收到的令牌被记录 | ① `OnNavigatedTo` 后断言「加载器已被调用且收到的令牌可取消」→ ② `OnNavigatedFrom` 后断言「该令牌已进入取消态」→ ③ 排空 Dispatcher 队列 | ① 令牌 `CanBeCanceled==true`（P1-2：令牌确实传至加载器，`:256`）；② 离开即取消（`:328→482-489`）；③ `Cards` 为空且未注册观察者（已取消的加载不写状态、不注册，`:134,276`）——现有用例 `InputDataViewModelTests.cs:284-320` |
 | TC-IN-29 | 承接 TC-IN-28，加载替身挂起中 | 同一 Dispatcher 动作内连续两次 `OnNavigatedTo`（不插入离开） | 第一次的取消源被第二次换出并取消（`:246-251`），第一次续体静默退出；第二次以新令牌重新加载，最终状态由第二次决定（旧续体不得覆盖） |
+| TC-IN-30 | 已注册观察者；全 1 帧点亮全部卡片后 `OnChannelStatusChanged(state=Disconnected)`，再投一帧**位模式相同**的全 1 帧 | ① 投全 1 帧 → ② 断链 → ③ 重连后投同位模式帧 | ① 卡片全亮；② 断链熄灭全部卡片**并重置解析基线**（`PendingHigh` 清零，`:457-468`）；③ 同位模式帧不得被 `changed=false` 短路（`:390-391`），卡片必须重新全亮——**回归守卫：断链不重置基线会导致重连后卡片锁死熄灭**（现有用例 `InputDataViewModelTests.cs:248-274`） |
 
 ### 6.2 边界与异常场景
 
@@ -460,7 +465,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | **配置文件非 UTF-8** | `Files/input.json` 以 GBK/ANSI 保存 | 中文描述解码为 U+FFFD（界面 `□`）但加载继续；Warn 提示另存为 UTF-8 | `JsonConfigLoader.cs:193-199`、`:553-556` |
 | **加载中导航离开（P1-2）** | 大配置 + 同动作 To/From | 在途读文件被取消（加载器抛 `OperationCanceledException`，`:218-221`）→ `async void` 边界记 Info 静默退出（`:258-264`）→ 不注册、不写卡片 | `:241-276,482-489` |
 | **取消后重新进入** | 承接上一条，再次 To | 旧取消源被换出取消、新源重新加载，最终由新会话决定状态 | `:245-251` |
-| **通道断开 / 恢复期竞态** | `state=Disconnected`；`GetConnectedChannel()` 抛异常 | 前者全部熄灭 + Warn；后者回调抛出 → Subject 隔离，无全局弹窗 | `:457-470` |
+| **通道断开 / 恢复期竞态** | `state=Disconnected`；`GetConnectedChannel()` 抛异常 | 前者全部熄灭 + Warn + **同步重置解析基线**（`PendingHigh` 清零、`HasPending` 复位，`:457-468`）——否则重连后 ECU 上报同位模式会被 `changed=false` 短路，卡片锁死熄灭；后者回调抛出 → Subject 隔离，无全局弹窗 | `:445-484` |
 | **导航竞态（进入→离开 / 离开→再进入）** | 大配置 + 同动作 To/From；连续 From/To | 前者不注册观察者（无泄漏）；后者新代际生效可正常注册 | `ActivationScope.cs:26-40,58` |
 | **在途刷新 + 导航离开**（P0 结构性消除） | 报文已 `RequestFlush`，同动作内 `OnNavigatedFrom` | `_signalMap` 置空 → `FlushPendingStates` 起始 `map == null` 直接返回，卡片保持熄灭（不再需要代际校验兜底） | `:334,432-433` |
 | **稳定周期帧（位无变化）** | 连续上报相同位模式 | `changed=false` 提前返回：不置脏、不入队，零 UI 工作 | `:386-400` |

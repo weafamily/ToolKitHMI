@@ -245,6 +245,34 @@ namespace Allinone.Tests.ViewModels
             vm.Cards.Should().OnlyContain(c => !c.IsRunning, "在途刷新回调必须失效，不得重新点亮卡片");
         }
 
+        /// <summary>
+        /// 回归守卫：通道断开必须同时重置解析基线。仅熄灭卡片而不重置位基线时，
+        /// 重连后 ECU 仍上报"断链前为 1"的同一位会走 changed=false 短路，
+        /// 卡片将保持熄灭直到该位再次发生 0→1 翻转——视觉状态与真实信号长期不一致。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_ReconnectWithUnchangedBits_CardsRelight()
+        {
+            var (vm, observer) = await SetupInputVmWithObserverAsync();
+
+            // 点亮全部卡片（位基线全为 true）
+            await DispatcherHelper.InvokeAsync(() =>
+                observer.OnMessageReceived(this, NewRxFrame(FillFrameData(0xFF))));
+            await WaitUntilAsync(() => vm.Cards.All(c => c.IsRunning), "全 1 帧未在超时内点亮全部卡片");
+
+            // 断链：熄灭全部卡片（修复点还包括同步重置位基线）
+            await DispatcherHelper.InvokeAsync(() =>
+                observer.OnChannelStatusChanged(this,
+                    new ChannelStatusInfo(0, ChannelConnectionState.Disconnected)));
+            await WaitUntilAsync(() => vm.Cards.All(c => !c.IsRunning), "断链后卡片未在超时内全部熄灭");
+
+            // 重连后 ECU 上报同一位模式（位值未变化）——必须重新点亮，不得被"未变化"短路
+            await DispatcherHelper.InvokeAsync(() =>
+                observer.OnMessageReceived(this, NewRxFrame(FillFrameData(0xFF))));
+            await WaitUntilAsync(() => vm.Cards.All(c => c.IsRunning),
+                "重连后同一位模式未重新点亮——断链未重置解析基线");
+        }
+
         // ──────────── 在途配置加载取消（P1-2 回归守卫） ────────────
 
         /// <summary>
