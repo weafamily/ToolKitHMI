@@ -48,8 +48,6 @@ namespace Allinone.ViewModels
         /// <summary>外部覆盖配置文件名（运行目录 Files 子目录下，可手工替换）</summary>
         private const string ExternalConfigFileName = "input.json";
 
-        private InputFrameConfig? _frameConfig;
-
         /// <summary>
         /// CAN 驱动匿名观察者（标准模式，参照 CAN_ARCHITECTURE_ANALYSIS.md §10.2）。
         /// </summary>
@@ -112,7 +110,6 @@ namespace Allinone.ViewModels
             // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
             Cards.Clear();
-            _frameConfig = null;
             _signalMap = null;
 
             try
@@ -129,30 +126,30 @@ namespace Allinone.ViewModels
                 // 确保已失活页面不写入任何卡片状态
                 cancellationToken.ThrowIfCancellationRequested();
 
-                _frameConfig = result.Value;
+                // 仅本次加载使用：反序列化结果作为局部变量，函数返回后即失去引用，
+                // 不在页面存续期持有整份配置（大配置内存不常驻）
+                var frameConfig = result.Value;
 
-                if (_frameConfig.Signals == null || _frameConfig.Signals.Count == 0)
+                if (frameConfig.Signals == null || frameConfig.Signals.Count == 0)
                 {
                     LogWarn($"[{nameof(InputDataViewModel)}] input.json 中没有有效信号配置");
-                    _frameConfig = null;
                     return;
                 }
 
-                if (_frameConfig?.Frames == null || _frameConfig.Frames.Count == 0)
+                if (frameConfig.Frames == null || frameConfig.Frames.Count == 0)
                 {
                     LogWarn($"[{nameof(InputDataViewModel)}] input.json 中没有有效的帧配置");
-                    _frameConfig = null;
                     return;
                 }
 
                 // 建立 FrameIndex → InputFrameInfo 快速查找
-                var frameByIndex = _frameConfig.Frames.ToDictionary(f => f.FrameIndex);
+                var frameByIndex = frameConfig.Frames.ToDictionary(f => f.FrameIndex);
 
                 // 按 CanId 收集信号解析元信息（先用 List 累积，遍历结束后落成定长数组 + 位状态缓冲）
                 var signalsByCanId = new Dictionary<uint, List<SignalParseInfo>>();
 
                 // 按 FrameIndex → ByteIdx → BitOffset 排序，确保多帧场景下卡片按帧分组
-                var sorted = _frameConfig.Signals
+                var sorted = frameConfig.Signals
                     .OrderBy(s => s.FrameIndex)
                     .ThenBy(s => s.ByteIdx)
                     .ThenBy(s => s.BitOffset)
@@ -219,7 +216,6 @@ namespace Allinone.ViewModels
             {
                 if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
                 LogError(ex, $"[{nameof(InputDataViewModel)}] 加载 input.json 失败");
-                _frameConfig = null;
                 _signalMap = null;
             }
         }

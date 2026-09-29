@@ -1,6 +1,8 @@
 # InputDataView 规格文档（输入信号监控页）
 
-> 版本 1.3　基线：`Views/InputDataView.xaml`(42 行)、`ViewModels/InputDataViewModel.cs`(559 行)、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+> 版本 1.4　基线：`Views/InputDataView.xaml`(42 行)、`ViewModels/InputDataViewModel.cs`(551 行)、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+
+> 版本 1.4 变更（合规整改）：① §13.1——`InputDataView.xaml` 的 `ItemsSource` 显式声明 `Mode=OneWay`；② §11.2——反序列化结果由 `_frameConfig` 字段降为 `LoadConfigurationAsync` 局部变量 `frameConfig`（函数返回即失去引用，大配置不再于页面存续期常驻）；③ §11.1——删除已不存在的构建期日志开关描述（原文声称 `ENABLE_LOG_INPUTDATA` 条件编译；实际日志一律经 `ILogService`，Debug/Release 输出差异由组合根注册的实现决定，见 AGENTS §6.2），并校正 `RegisterForNavigation` 与文件行数基线。
 
 > 版本 1.3 变更（资源类型契约修复）：`InputDataCardStyles.xaml` 的 `CardBorderThickness` 由 `sys:Double` 改回 `Thickness`——`StaticResource` 不做类型转换，`double` 值赋给 `BorderThickness`（`Thickness` 类型）会在卡片首次渲染时抛 `InvalidOperationException`（「"2" 不是属性"BorderThickness"的有效值」）并被全局异常处理器弹框；新增回归测试 `Allinone.Tests/Styles/DataCardStyleResourceTests.cs` 覆盖资源键类型契约与 `DataTrigger` 画刷切换。
 
@@ -39,7 +41,7 @@
 | F-06 | 通道状态联动 | 通道状态变更 | `:455-474` | 断开→全灭；连接→记录活跃通道 |
 | F-07 | 观察者注销 | `OnNavigatedFrom` / `Destroy` | `:491-504` | 幂等（`_canObserver==null` 直接返回） |
 | F-08 | 在途加载取消 | `OnNavigatedFrom` / `Destroy` | `:482-489` | `CancelPendingLoad` 换出 `_loadCts` 后 `Cancel` + `Dispose`（幂等，P1-2） |
-| F-09 | 条件编译日志 | 全流程 | `:59-66` | `ENABLE_LOG_INPUTDATA`（`Allinone.csproj:8` 已开启）；Error 级无条件输出 |
+| F-09 | 分级日志 | 全流程 | `:56-60` | 经 `ILogService` 转发（Debug/Info/Warn/Error）；**无构建期条件编译**，是否落盘由组合根注册的实现决定（Debug 全量、Release 静默，AGENTS §6.2） |
 
 > 本页 **无任何用户可写交互**：无命令、无输入框、卡片不可点击（`InputDataCardStyles.xaml:58-72` 无 `Cursor`/交互触发器）——这是与 OutputDataView 的核心差别。
 
@@ -80,7 +82,7 @@ InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMembe
   └─ CancellationTokenSource? _loadCts (:92, P1-2)
 ```
 
-- `RegisterForNavigation<InputDataView, InputDataViewModel>()`（`App.xaml.cs:415`）完成 View↔VM 绑定；模板资源 `DataCardTemplate` 由 `App.xaml:15` 全局合并，**仅本页使用**——`OutputDataView` 局部合并 `Styles/OutputDataCardStyles.xaml` 并使用其独立的 `OutputDataCardTemplate`（`OutputDataCardStyles.xaml:51`），`AnalogDataView` 走 `DataGrid`（`AnalogDataView.xaml:107`），二者均不经本模板。
+- `RegisterForNavigation<InputDataView, InputDataViewModel>()`（`App.xaml.cs:444`）完成 View↔VM 绑定；模板资源 `DataCardTemplate` 由 `App.xaml:15` 全局合并，**仅本页使用**——`OutputDataView` 局部合并 `Styles/OutputDataCardStyles.xaml` 并使用其独立的 `OutputDataCardTemplate`（`OutputDataCardStyles.xaml:51`），`AnalogDataView` 走 `DataGrid`（`AnalogDataView.xaml:107`），二者均不经本模板。
 - 代码隐藏仅 `InitializeComponent()`（`InputDataView.xaml.cs:7-10`），符合 AGENTS 2.1「View 不得直连 Service」。
 
 ### 2.2 状态管理
@@ -88,14 +90,15 @@ InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMembe
 | 类型 | 名称 | 语义 |
 |---|---|---|
 | 集合属性 | `Cards : ObservableCollection<InputDataCardModel>`（`:82`，public get-only） | 唯一对外可观察状态 |
-| 私有 | `_frameConfig : InputFrameConfig?`（`:52`） / `_signalMap : Dictionary<uint,FrameParseState>?`（`:72`） | 反序列化结果（仅加载期用）/ 报文解析索引（构建后**只读**，含预分配位缓冲） |
+| 私有 | `_signalMap : Dictionary<uint,FrameParseState>?` | 报文解析索引（构建后**只读**，含预分配位缓冲） |
+| 局部 | `frameConfig`（`:131`，`LoadConfigurationAsync` 内） | 反序列化结果；**仅本次加载使用**，函数返回即失去引用，不在页面存续期常驻（AGENTS §11.2） |
 | 私有 | `_flushScheduled : int`（`:79`，`Interlocked` 读写） | UI 刷新是否已在 Dispatcher 队列（0/1），实现多帧合并为一次刷新 |
 | 私有 | `_canObserver`（`:57`） / `_activationScope`（`:85`） | 订阅句柄（非空即已注册）/ 激活代际守卫 |
 | 私有 | `_loadCts : CancellationTokenSource?`（`:92`） | 在途配置加载的取消源（P1-2）：每次导航进入换新，离开/销毁换出并取消释放 |
-| 常量 | `EmbeddedConfigResource = "Files.input.json"`（`:47`） / `ExternalConfigFileName = "input.json"`（`:50`） | 内嵌兜底资源逻辑名 / 运行目录外部覆盖文件名（`Files\` 子目录由加载器拼装） |
+| 常量 | `EmbeddedConfigResource = "Files.input.json"`（`:46`） / `ExternalConfigFileName = "input.json"`（`:49`） | 内嵌兜底资源逻辑名 / 运行目录外部覆盖文件名（`Files\` 子目录由加载器拼装） |
 | 卡片状态 | `IsRunning`（`InputDataCardModel.cs:47-58`） | 单一通知属性；边框/状态点颜色由 XAML `DataTrigger` 映射（外观不下沉到 Model） |
 
-**加载即替换**：`LoadConfigurationAsync` 入口先 `Cards.Clear()` 并把 `_frameConfig`/`_signalMap` 置 null（`:118-120`）——因 `IsNavigationTarget` 恒为 `true`，同一实例可被重复导航复用，此举保证加载语义为「替换」而非「追加」。
+**加载即替换**：`LoadConfigurationAsync` 入口先 `Cards.Clear()` 并把 `_signalMap` 置 null（`:112-113`；反序列化结果 `frameConfig` 为局部变量，无需重置）——因 `IsNavigationTarget` 恒为 `true`，同一实例可被重复导航复用，此举保证加载语义为「替换」而非「追加」。
 
 **取消源换新（P1-2）**：`OnNavigatedTo` 每次进入以 `Interlocked.Exchange` 换入新 `_loadCts`，旧源就地 `Cancel` + `Dispose`（`:245-251`）；本次源在 `finally` 中以 CAS（`CompareExchange` 后 `ReferenceEquals`）判定是否由自己 `Dispose`，避免与 `CancelPendingLoad` 重复释放（`:265-273`）。
 
@@ -162,7 +165,7 @@ InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMembe
 #### 3.2.1 `LoadConfigurationAsync(CancellationToken)` → 信号映射构建（`:114-229`）
 
 ```
-0. 状态重置：Cards.Clear() / _frameConfig=null / _signalMap=null                      (:118-120)
+0. 状态重置：Cards.Clear() / _signalMap=null（frameConfig 为局部变量，无需重置）                      (:112-113)
    —— IsNavigationTarget 恒 true 时同一实例可被重复导航复用，按追加语义写入
       会使卡片翻倍、CardIndex 与 Cards 索引错位
 1. try 入口（P1-1）：整条加载链路纳入 try，非致命异常在此收敛为"加载失败"            (:122)
@@ -172,13 +175,13 @@ InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMembe
 3. LogConfigLoadResult(result)（:128 → :538-557）：外部文件被拒并回退 → Warn（:540-543）；
    整体失败 → Error 并 return（:545-549）；成功 → Info「使用配置文件: {SourceDisplay}」（:551）；
    非 UTF-8 内容 → 额外 Warn（:553-556）
-4. !result.Success || result.Value == null → return（Cards 保持空，_frameConfig 保持 null）(:130)
+4. !result.Success || result.Value == null → return（Cards 保持空，不构建映射）(:123)
 5. cancellationToken.ThrowIfCancellationRequested()（P1-2，AGENTS §11.3）                 (:134)
    —— 读文件可能在取消生效前已完成；此处再校验，确保已失活页面不写入任何卡片状态
-6. Signals 空 → Warn「没有有效信号配置」+ _frameConfig=null + return                    (:138-143)
-   Frames  空 → Warn「没有有效的帧配置」+ _frameConfig=null + return                    (:145-150)
+6. Signals 空 → Warn「没有有效信号配置」+ return                    (:133-137)
+   Frames  空 → Warn「没有有效的帧配置」+ return                    (:139-143)
 7. frameByIndex = Frames.ToDictionary(f => f.FrameIndex)                               (:153)
-   ※ FrameIndex 重复将抛 ArgumentException，被 :222 兜底捕获 → 映射整体置 null
+   ※ FrameIndex 重复将抛 ArgumentException，被 :215 兜底捕获 → 映射整体置 null
 8. sorted = Signals.OrderBy(FrameIndex).ThenBy(ByteIdx).ThenBy(BitOffset)              (:159-163)
 9. 遍历 sorted，cardIndex 独立自增（跳过无效信号仍与 Cards 对齐）                        (:167-200)
    9.1 FrameIndex 未在 Frames 中 → Warn + continue（不占 cardIndex）                     (:171-176)
@@ -191,7 +194,7 @@ InputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMembe
 11. LogInfo 汇总：卡片数、CAN ID 个数与列表                                             (:214-216)
 12. catch (OperationCanceledException) → throw（取消向上传播，不降级为加载失败）          (:218-221)
 13. catch (Exception ex)：FatalExceptionClassifier.IsFatal → throw（交全局防线）；
-    其余 LogError + _frameConfig=null + _signalMap=null                                 (:222-228)
+    其余 LogError + _signalMap=null                                 (:215-220)
 ```
 
 关键不变式：`Cards[i]` 与所有 `SignalParseInfo.CardIndex == i` 一一对应（每次加载先 `Cards.Clear()`，故重复导航后依然成立）；`_signalMap` 构建完成后为**只读**（热路径仅 `TryGetValue`，不再写字典）；每帧 `Signals` 与 `PendingHigh` 同索引对齐且长度一致。
@@ -304,7 +307,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | `ICanServiceManager.AttachObserver(ICanMessageObserver)` | `:302` | 注册成功 | try-catch → Error + `_canObserver=null`（`:308-312`）；Subject 已释放时抛 `ObjectDisposedException`（`CanMessageSubject.cs:88-92`） |
 | `ICanServiceManager.DetachObserver(ICanMessageObserver)` | `:496` | 注销成功 | try-catch → Error（`:500-503`），`_canObserver` 不复位 |
 | `ICanServiceManager.GetConnectedChannel()` | `:470` | 返回活跃通道号，`<0` 表示无 | **未捕获**（依赖 Subject 异常隔离） |
-| `ILogService.Debug/Info/Warn` / `Error(...)` | `:60,62,64` / `:65-66` | —— | 前者受 `ENABLE_LOG_INPUTDATA` 条件编译（`Allinone.csproj:8`）；后者始终输出 |
+| `ILogService.Debug/Info/Warn` / `Error(...)` | `:56-59` / `:60` | —— | 全部经 `ILogService` 转发，**无构建期条件编译**；是否落盘由组合根注册的实现决定（AGENTS §6.2） |
 | `ObserverExtensions.CreateMessageObserver(id, onMessageReceived, onChannelStatus)` | `:297-300` | 返回 `ICanMessageObserver` | `id` 空或回调 null 抛 `ArgumentNullException`（`ObserverExtensions.cs:20-21`） |
 
 ### 4.3 消息契约

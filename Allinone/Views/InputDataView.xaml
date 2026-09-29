@@ -15,7 +15,7 @@
         ── VirtualizingPanel.VirtualizationMode="Recycling" 容器复用，减少 GC 压力
         ── VirtualizingPanel.CacheLength 预留一屏缓冲（Page 单位），滚动时容器不反复创建销毁
     -->
-    <ItemsControl ItemsSource="{Binding Cards}"
+    <ItemsControl ItemsSource="{Binding Cards, Mode=OneWay}"
                   ItemTemplate="{StaticResource DataCardTemplate}"
                   ScrollViewer.CanContentScroll="True"
                   VirtualizingPanel.IsVirtualizing="True"
