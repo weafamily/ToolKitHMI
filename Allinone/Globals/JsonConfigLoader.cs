@@ -10,8 +10,8 @@ namespace Allinone.Globals
     /// <summary>
     /// <see cref="IJsonConfigLoader"/> 默认实现。
     /// <para>
-    /// 外部覆盖文件固定查找 <c>{BaseDirectory}\Files\{overrideFileName}</c>——与 HWA JSON 生成器
-    /// （<c>HwaJsonGenerationViewModel</c>）的输出目录一致，保证"生成 → 页面读取"闭环；
+    /// <see cref="LoadAsync{T}"/> 仅读取程序集内嵌资源（页面默认来源，无外部文件回退）；
+    /// <see cref="LoadFromFileAsync{T}"/> 读取页面右键菜单选定的外部文件，读取/解析失败则回退内嵌资源。
     /// 内嵌资源经 <see cref="EmbeddedResourceHelper.ReadResourceAsString"/> 读取。
     /// </para>
     /// <para>
@@ -20,9 +20,6 @@ namespace Allinone.Globals
     /// </summary>
     public sealed class JsonConfigLoader : IJsonConfigLoader
     {
-        /// <summary>外部覆盖文件相对运行目录的子目录名</summary>
-        private const string ExternalSubDirectory = "Files";
-
         /// <summary>UTF-8 解码器遇到非法字节序列时产出的替换字符（U+FFFD），用于乱码检出</summary>
         private const char ReplacementChar = '\uFFFD';
 
@@ -33,45 +30,54 @@ namespace Allinone.Globals
         };
 
         private readonly Func<string, string?> _embeddedResourceReader;
-        private readonly string _baseDirectory;
-
-        /// <summary>构造默认加载器：外部文件基准目录取应用运行目录。</summary>
-        public JsonConfigLoader()
-            : this(null, null)
-        {
-        }
 
         /// <summary>
-        /// 构造加载器（供测试注入替身）。
+        /// 构造加载器。
         /// </summary>
         /// <param name="embeddedResourceReader">内嵌资源读取委托；null 时使用
         /// <see cref="EmbeddedResourceHelper.ReadResourceAsString"/>（测试可注入内存字典模拟）</param>
-        /// <param name="baseDirectory">外部文件搜索基准目录；null/空白时使用
-        /// <see cref="AppDomain.BaseDirectory"/>（测试可注入临时目录，避免污染测试输出目录）</param>
-        public JsonConfigLoader(Func<string, string?>? embeddedResourceReader, string? baseDirectory)
+        public JsonConfigLoader(Func<string, string?>? embeddedResourceReader = null)
         {
             _embeddedResourceReader = embeddedResourceReader ?? EmbeddedResourceHelper.ReadResourceAsString;
-            _baseDirectory = string.IsNullOrWhiteSpace(baseDirectory)
-                ? AppDomain.CurrentDomain.BaseDirectory
-                : baseDirectory;
         }
 
         /// <inheritdoc/>
-        public async Task<ConfigLoadResult<T>> LoadAsync<T>(
+        public Task<ConfigLoadResult<T>> LoadAsync<T>(
             string embeddedResourceName,
-            string overrideFileName,
+            CancellationToken cancellationToken = default)
+            where T : class
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 内嵌资源读取（清单流）与反序列化均为同步操作，交线程池执行：
+            // ① 维持"配置加载不阻塞 UI 线程"的既有契约（大配置反序列化可达数十毫秒）；
+            // ② 维持本方法"总是异步完成"——调用方的 await 续体仍异步投递回 UI 线程，
+            //    这是 OnNavigatedTo 导航竞态守卫（ActivationScope / 取消令牌）成立的前提。
+            return Task.Run(
+                () => LoadEmbedded<T>(embeddedResourceName, externalFailure: null),
+                cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public async Task<ConfigLoadResult<T>> LoadFromFileAsync<T>(
+            string filePath,
+            string embeddedResourceName,
             CancellationToken cancellationToken = default)
             where T : class
         {
             string? externalFailure = null;
 
-            // ── 优先级 1：运行目录 Files\{overrideFileName} ──
-            var externalPath = ResolveExternalPath(overrideFileName);
-            if (externalPath != null)
+            if (string.IsNullOrWhiteSpace(filePath))
             {
+                externalFailure = "未指定外部配置文件路径";
+            }
+            else
+            {
+                // ── 优先级 1：调用方指定的外部文件 ──
+                // 不做 File.Exists 预检：文件缺失由下方 catch 收敛为 externalFailure → 回退内嵌资源
                 try
                 {
-                    var externalJson = await File.ReadAllTextAsync(externalPath, Encoding.UTF8, cancellationToken)
+                    var externalJson = await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken)
                         .ConfigureAwait(false);
 
                     var externalValue = TryDeserialize<T>(externalJson, out var parseError);
@@ -81,12 +87,12 @@ namespace Allinone.Globals
                         {
                             Success = true,
                             Value = externalValue,
-                            SourceDisplay = externalPath,
-                            EncodingWarning = BuildEncodingWarning(externalJson, externalPath),
+                            SourceDisplay = filePath,
+                            EncodingWarning = BuildEncodingWarning(externalJson, filePath),
                         };
                     }
 
-                    externalFailure = $"{externalPath}：解析失败（{parseError ?? "内容为空或 null"}）";
+                    externalFailure = $"{filePath}：解析失败（{parseError ?? "内容为空或 null"}）";
                 }
                 catch (OperationCanceledException)
                 {
@@ -95,11 +101,27 @@ namespace Allinone.Globals
                 catch (Exception ex)
                 {
                     if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞（AGENTS 5.2）
-                    externalFailure = $"{externalPath}：读取失败（{ex.Message}）";
+                    externalFailure = $"{filePath}：读取失败（{ex.Message}）";
                 }
             }
 
-            // ── 优先级 2：内嵌资源（外部文件缺失或不可用时兜底） ──
+            // ── 优先级 2：内嵌资源（外部文件不可用时兜底） ──
+            return LoadEmbedded<T>(embeddedResourceName, externalFailure);
+        }
+
+        /// <summary>
+        /// 读取并反序列化内嵌资源。
+        /// <paramref name="externalFailure"/> 为外部来源的失败原因（无外部来源或外部命中时为 null）：
+        /// 内嵌命中时作为 <see cref="ConfigLoadResult{T}.Warning"/> 透出（软失败提示），
+        /// 内嵌同样失败时与内嵌原因汇总为 <see cref="ConfigLoadResult{T}.Error"/>（硬失败）。
+        /// </summary>
+        /// <typeparam name="T">配置模型类型</typeparam>
+        /// <param name="embeddedResourceName">内嵌资源逻辑名</param>
+        /// <param name="externalFailure">外部来源失败原因（可为 null）</param>
+        /// <returns>内嵌来源的加载结果</returns>
+        private ConfigLoadResult<T> LoadEmbedded<T>(string embeddedResourceName, string? externalFailure)
+            where T : class
+        {
             string? embeddedFailure = null;
             try
             {
@@ -140,20 +162,6 @@ namespace Allinone.Globals
                     ? embeddedFailure
                     : $"{externalFailure}；{embeddedFailure}",
             };
-        }
-
-        /// <summary>
-        /// 解析外部覆盖文件的绝对路径。
-        /// 仅查找运行目录下 <c>Files</c> 子目录（与 HWA JSON 生成器写出位置一致），
-        /// 未命中返回 null，由内嵌资源兜底。
-        /// </summary>
-        /// <param name="overrideFileName">外部覆盖文件名（如 input.json）</param>
-        private string? ResolveExternalPath(string overrideFileName)
-        {
-            if (string.IsNullOrWhiteSpace(overrideFileName)) return null;
-
-            var path = Path.Combine(_baseDirectory, ExternalSubDirectory, overrideFileName);
-            return File.Exists(path) ? path : null;
         }
 
         /// <summary>

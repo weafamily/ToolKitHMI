@@ -315,6 +315,8 @@ HwaJsonGenerationView.xaml
 
 固定输出到 `<AppDomain.CurrentDomain.BaseDirectory>\Files\`（不弹保存对话框），目录不存在时自动创建（VM `289`-`290`）：`input.json`、`output.json`、`analog.json`（VM `302`、`306`、`310`）；写入过程产生同名 `.tmp` 中间文件（VM `488`）。
 
+**消费侧（闭环已改为手动）**：生成的 3 个 JSON **默认不再被三个数据页（Input/Output/Analog）自动读取**（原先「运行目录 `Files\` 固定路径外部文件优先」的自动加载已删除）；如需让数据页使用本次产物，须在对应数据页空白区右键菜单「加载外部 JSON 配置文件」手动选定该目录下的文件加载（失败回退内嵌资源）。
+
 ### 5.3 `input.json` 字段表与示例
 
 | 字段 | 类型 | 来源 | 位置 |

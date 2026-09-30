@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -79,14 +80,22 @@ namespace Allinone.Tests.ViewModels
             return (canMock, attachCount);
         }
 
+        /// <summary>共享夹具生成的 analog 配置路径（含 10,000 信号，由 DataPageConfigFixture 生成）。</summary>
+        private static string FixtureConfigPath =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "analog.json");
+
         /// <summary>
-        /// 隔离配置来源：基准目录指向全新临时目录（无 Files\analog.json），
-        /// 由内嵌读取替身返回内存中的最小配置——不污染测试输出目录、不受共享夹具影响。
+        /// 以内嵌读取替身注入共享夹具配置：取消固定路径自动加载后，大配置（10,000 信号，
+        /// 用于拉长加载窗口）改由替身供给，保持既有导航竞态断言不变。
+        /// </summary>
+        private static IJsonConfigLoader CreateFixtureLoader() =>
+            new JsonConfigLoader(_ => File.ReadAllText(FixtureConfigPath));
+
+        /// <summary>
+        /// 隔离配置来源：由内嵌读取替身返回内存中的最小配置——不污染测试输出目录、不受共享夹具影响。
         /// </summary>
         private static IJsonConfigLoader CreateIsolatedLoader() =>
-            new JsonConfigLoader(
-                _ => AnalogJson,
-                Path.Combine(Path.GetTempPath(), $"AnalogAnimTest_{Guid.NewGuid():N}"));
+            new JsonConfigLoader(_ => AnalogJson);
 
         /// <summary>注入 Rx 报文并等待 UiDispatcher 投递的 UI 更新回调执行完毕（同优先级 FIFO）。</summary>
         private static async Task InjectRxAsync(ICanMessageObserver observer, byte adValue)
@@ -122,7 +131,9 @@ namespace Allinone.Tests.ViewModels
 
             var vm = new AnalogDataViewModel(logMock.Object, canMock.Object, CreateIsolatedLoader());
             await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
-            await WaitUntilAsync(() => vm.Cards.Count == 1, "配置未在超时内加载完成");
+            // 等观察者注册而非只等卡片数：卡片填充与注册在同一续体内，仅看 Count 会在注册前提前返回
+            await WaitUntilAsync(() => observer != null, "配置加载完成后未在超时内注册 CAN 观察者");
+            vm.Cards.Should().HaveCount(1, "配置未在超时内加载完成");
             observer.Should().NotBeNull("加载完成后应注册 CAN 观察者");
 
             var card = vm.Cards[0];
@@ -168,7 +179,7 @@ namespace Allinone.Tests.ViewModels
         {
             var (canMock, attachCount) = CreateCanMock();
             var vm = new AnalogDataViewModel(
-                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, CreateFixtureLoader());
 
             var ctx = CreateContext();
             // 同一 Dispatcher 动作内：先 OnNavigatedTo（加载挂起）后 OnNavigatedFrom——
@@ -217,8 +228,8 @@ namespace Allinone.Tests.ViewModels
             var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
             loaderMock
                 .Setup(l => l.LoadAsync<AnalogFrameConfig>(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns<string, string, CancellationToken>((_, _, ct) =>
+                    It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns<string, CancellationToken>((_, ct) =>
                 {
                     loaderCalled = true;
                     tokenSeen = ct;
@@ -242,6 +253,97 @@ namespace Allinone.Tests.ViewModels
 
             vm.Cards.Should().BeEmpty("已取消的加载不得写入卡片状态（AGENTS §11.3）");
             observer.Should().BeNull("已取消的加载不得注册观察者（P0-12）");
+        }
+
+        // ──────────── 右键菜单重载外部配置 ────────────
+
+        /// <summary>外部配置替身：同帧（0x7FF）下两信号，用于验证重载后卡片按文件重建。</summary>
+        private const string ExternalAnalogJson =
+            "{\"Frames\":[{\"FrameIndex\":0,\"CanId\":2047,\"CanIdHex\":\"0x7FF\",\"DataLength\":8}]," +
+            "\"Signals\":[{\"EnumId\":\"AIN_ALPHA\",\"AdcType\":\"MCU\",\"FrameIndex\":0,\"ByteIdx\":0,\"BitOffset\":0}," +
+            "{\"EnumId\":\"AIN_BETA\",\"AdcType\":\"MCU\",\"FrameIndex\":0,\"ByteIdx\":1,\"BitOffset\":0}]}";
+
+        /// <summary>
+        /// 右键选定合法文件后重载：卡片按外部文件重建（旧卡片清空）、观察者不重复注册，
+        /// 且页特异性收尾保证「重载后搜索过滤仍生效」（核心重建过滤视图）。
+        /// </summary>
+        [Fact]
+        public async Task AnalogDataViewModel_ReloadFromValidFile_RebuildsCardsAndKeepsSearchFilter()
+        {
+            var (canMock, attachCount) = CreateCanMock();
+            var vm = new AnalogDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, CreateIsolatedLoader());
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count == 1, "默认（内嵌）配置未在超时内加载完成");
+
+            var tempPath = Path.Combine(Path.GetTempPath(), $"AnalogReload_{Guid.NewGuid():N}.json");
+            try
+            {
+                File.WriteAllText(tempPath, ExternalAnalogJson, new System.Text.UTF8Encoding(false));
+
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                await reload;
+
+                vm.Cards.Should().HaveCount(2, "重载须按外部文件重建卡片（旧卡片已清空）");
+                vm.Cards.Select(c => c.Title).Should().BeEquivalentTo(new[] { "AIN_ALPHA", "AIN_BETA" });
+                attachCount.Value.Should().Be(1, "重载不得重复注册 CAN 观察者");
+
+                // 搜索过滤在重载后仍须生效（过滤视图由共享核心重建）
+                var filtered = await DispatcherHelper.InvokeAsync(() =>
+                {
+                    vm.SearchText = "ALPHA";
+                    return vm.CardsView.Cast<AnalogDataCardModel>().Select(c => c.Title).ToList();
+                });
+                filtered.Should().ContainSingle("重载后搜索过滤仍须生效").Which.Should().Be("AIN_ALPHA");
+            }
+            finally
+            {
+                File.Delete(tempPath);
+            }
+        }
+
+        /// <summary>
+        /// 右键选定文件不存在时沿用回退语义：记 Warn 后回退内嵌资源，页面不得被清空。
+        /// </summary>
+        [Fact]
+        public async Task AnalogDataViewModel_ReloadFromMissingFile_FallsBackToEmbedded()
+        {
+            var logMock = new Mock<ILogService>(MockBehavior.Loose);
+            var (canMock, _) = CreateCanMock();
+            var vm = new AnalogDataViewModel(logMock.Object, canMock.Object, CreateIsolatedLoader());
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count == 1, "默认（内嵌）配置未在超时内加载完成");
+
+            var missingPath = Path.Combine(Path.GetTempPath(), $"AnalogMissing_{Guid.NewGuid():N}.json");
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(missingPath));
+            await reload;
+
+            vm.Cards.Should().ContainSingle("外部文件不可用时必须回退内嵌资源，不得清空页面");
+            vm.Cards[0].Title.Should().Be("AIN_TEST", "回退命中的是内嵌替身配置");
+            logMock.Verify(
+                l => l.Warn(
+                    It.Is<string>(s => s.IndexOf("外部配置文件不可用", StringComparison.Ordinal) >= 0
+                        && s.IndexOf(missingPath, StringComparison.Ordinal) >= 0),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Once,
+                "外部文件不可用必须 Warn 并回退内嵌资源");
+        }
+
+        /// <summary>空白路径属于编程错误：必须抛 <see cref="ArgumentNullException"/>，不得静默走内嵌加载。</summary>
+        [Fact]
+        public async Task AnalogDataViewModel_ReloadWithBlankPath_ThrowsArgumentNullException()
+        {
+            var vm = new AnalogDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object,
+                new Mock<ICanServiceManager>(MockBehavior.Loose).Object,
+                CreateIsolatedLoader());
+
+            Func<Task> act = () => vm.ReloadConfigurationAsync("   ");
+
+            var exception = await act.Should().ThrowAsync<ArgumentNullException>();
+            exception.Which.ParamName.Should().Be("filePath");
         }
     }
 }

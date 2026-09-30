@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -67,6 +70,21 @@ namespace Allinone.Tests.ViewModels
                 .Callback(() => attachCount.Increment());
             return (canMock, attachCount);
         }
+
+        /// <summary>共享夹具生成的 output 配置路径（含 10,000 信号，由 DataPageConfigFixture 生成）。</summary>
+        private static string FixtureConfigPath =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "output.json");
+
+        /// <summary>
+        /// 以内嵌读取替身注入共享夹具配置：取消固定路径自动加载后，大配置（10,000 信号，
+        /// 用于拉长加载窗口）改由替身供给，保持既有导航竞态断言不变。
+        /// </summary>
+        private static IJsonConfigLoader CreateFixtureLoader() =>
+            new JsonConfigLoader(_ => File.ReadAllText(FixtureConfigPath));
+
+        /// <summary>以内嵌读取替身构造隔离加载器（外部文件仍按真实路径读取）。</summary>
+        private static IJsonConfigLoader CreateLoader(string embeddedJson) =>
+            new JsonConfigLoader(_ => embeddedJson);
 
         // ═══════════════════════════════════════════════════════════
         //  P2-5：构造函数参数非空校验（AGENTS 2.4）
@@ -233,7 +251,7 @@ namespace Allinone.Tests.ViewModels
             var (canMock, attachCount) = CreateCanMock();
             canMock.Setup(m => m.GetConnectedChannel()).Returns(-1); // 清空输出路径跳过发送
             var vm = new OutputDataViewModel(
-                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, CreateFixtureLoader());
 
             var ctx = CreateContext();
             // 同一 Dispatcher 动作内：先 OnNavigatedTo（加载挂起）后 OnNavigatedFrom——
@@ -277,8 +295,8 @@ namespace Allinone.Tests.ViewModels
             var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
             loaderMock
                 .Setup(l => l.LoadAsync<OutputFrameConfig>(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns<string, string, CancellationToken>((_, _, ct) =>
+                    It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns<string, CancellationToken>((_, ct) =>
                 {
                     loaderCalled = true;
                     tokenSeen = ct;
@@ -302,6 +320,116 @@ namespace Allinone.Tests.ViewModels
 
             vm.Cards.Should().BeEmpty("已取消的加载不得写入卡片状态（AGENTS §11.3）");
             observer.Should().BeNull("已取消的加载不得注册观察者（P0-12）");
+        }
+
+        // ──────────── 右键菜单重载外部配置 ────────────
+
+        /// <summary>内嵌来源替身：单测试帧（0x5F0）+ 单信号。</summary>
+        private const string EmbeddedOutputJson =
+            "{\"TestFrames\":[{\"TestFrameIndex\":0,\"CanId\":1520,\"CanIdHex\":\"0x5F0\",\"DataLength\":8}]," +
+            "\"Frames\":[{\"FrameIndex\":0,\"CanId\":1534,\"CanIdHex\":\"0x5FE\",\"DataLength\":8}]," +
+            "\"Signals\":[{\"EnumId\":\"SO_EMB\",\"TestFrameIndex\":0,\"TestByteIdx\":0,\"TestBitOffset\":0," +
+            "\"FrameIndex\":0,\"MonitorByteIdx\":0,\"MonitorBitOffset\":0}]}";
+
+        /// <summary>外部来源替身：测试帧改为 0x5F1 + 两信号（用于区分重载后以新映射发出的清空帧）。</summary>
+        private const string ExternalOutputJson =
+            "{\"TestFrames\":[{\"TestFrameIndex\":0,\"CanId\":1521,\"CanIdHex\":\"0x5F1\",\"DataLength\":8}]," +
+            "\"Frames\":[{\"FrameIndex\":0,\"CanId\":1534,\"CanIdHex\":\"0x5FE\",\"DataLength\":8}]," +
+            "\"Signals\":[{\"EnumId\":\"SO_EXT_0\",\"TestFrameIndex\":0,\"TestByteIdx\":0,\"TestBitOffset\":0," +
+            "\"FrameIndex\":0,\"MonitorByteIdx\":0,\"MonitorBitOffset\":0}," +
+            "{\"EnumId\":\"SO_EXT_1\",\"TestFrameIndex\":0,\"TestByteIdx\":1,\"TestBitOffset\":0," +
+            "\"FrameIndex\":0,\"MonitorByteIdx\":1,\"MonitorBitOffset\":0}]}";
+
+        /// <summary>判断已发出报文中是否存在指定 ID、且数据（非）全 0 的一帧（发送回调跨线程，须加锁）。</summary>
+        private static bool HasSent(List<CanMessage> sent, uint id, bool nonZero)
+        {
+            lock (sent)
+            {
+                var matches = sent.Where(m => m.Id == id).ToList();
+                return nonZero
+                    ? matches.Any(m => m.Data.Any(b => b != 0))
+                    : matches.Any(m => m.Data.All(b => b == 0));
+            }
+        }
+
+        /// <summary>
+        /// 右键选定合法文件后重载：卡片按外部文件重建、旧输出选中态被清空，
+        /// 且以**新**测试帧映射发出全 0 清空帧（避免上一份配置期间已下发的 ECU 输出残留）。
+        /// </summary>
+        [Fact]
+        public async Task OutputDataViewModel_ReloadFromValidFile_ClearsOutputsAndSendsZeroClearFrame()
+        {
+            var sent = new List<CanMessage>();
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.GetConnectedChannel()).Returns(0);
+            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CancellationToken>((msg, _) => { lock (sent) sent.Add(msg); })
+                .ReturnsAsync(true);
+
+            var vm = new OutputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object,
+                CreateLoader(EmbeddedOutputJson));
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count == 1, "默认（内嵌）配置未在超时内加载完成");
+
+            // 点击卡片使输出 ON——以旧测试帧（0x5F0）发出非 0 报文
+            await DispatcherHelper.InvokeAsync(() => vm.CardClickCommand.Execute(vm.Cards[0]));
+            await WaitUntilAsync(() => HasSent(sent, 0x5F0, nonZero: true), "点击后未在超时内发出非 0 输出帧");
+
+            var tempPath = Path.Combine(Path.GetTempPath(), $"OutputReload_{Guid.NewGuid():N}.json");
+            try
+            {
+                File.WriteAllText(tempPath, ExternalOutputJson, new System.Text.UTF8Encoding(false));
+
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                await reload;
+
+                vm.Cards.Should().HaveCount(2, "重载须按外部文件重建卡片（旧卡片已清空）");
+                vm.Cards.Should().OnlyContain(c => !c.IsSelected, "重载后旧输出选中态必须被清空");
+
+                await WaitUntilAsync(
+                    () => HasSent(sent, 0x5F1, nonZero: false),
+                    "重载后未在超时内以新测试帧（0x5F1）发出全 0 清空帧");
+            }
+            finally
+            {
+                File.Delete(tempPath);
+            }
+        }
+
+        /// <summary>
+        /// 右键选定文件不存在时沿用回退语义：记 Warn 后回退内嵌资源，页面不得被清空。
+        /// </summary>
+        [Fact]
+        public async Task OutputDataViewModel_ReloadFromMissingFile_FallsBackToEmbedded()
+        {
+            var logMock = new Mock<ILogService>(MockBehavior.Loose);
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.GetConnectedChannel()).Returns(-1); // 清空输出路径跳过发送
+            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            var vm = new OutputDataViewModel(logMock.Object, canMock.Object, CreateLoader(EmbeddedOutputJson));
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count == 1, "默认（内嵌）配置未在超时内加载完成");
+
+            var missingPath = Path.Combine(Path.GetTempPath(), $"OutputMissing_{Guid.NewGuid():N}.json");
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(missingPath));
+            await reload;
+
+            vm.Cards.Should().ContainSingle("外部文件不可用时必须回退内嵌资源，不得清空页面");
+            vm.Cards[0].EnumId.Should().Be("SO_EMB", "回退命中的是内嵌替身配置");
+            logMock.Verify(
+                l => l.Warn(
+                    It.Is<string>(s => s.IndexOf("外部配置文件不可用", StringComparison.Ordinal) >= 0
+                        && s.IndexOf(missingPath, StringComparison.Ordinal) >= 0),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Once,
+                "外部文件不可用必须 Warn 并回退内嵌资源");
         }
     }
 }

@@ -5,6 +5,15 @@
              xmlns:wp="clr-namespace:WpfToolkit.Controls;assembly=VirtualizingWrapPanel"
              prism:ViewModelLocator.AutoWireViewModel="True"
              Background="Transparent">
+
+    <!-- 右键菜单：手动加载外部 JSON 配置文件（ContextMenu 独立于可视树，须经 PlacementTarget 取 DataContext） -->
+    <UserControl.ContextMenu>
+        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="加载外部 JSON 配置文件"
+                      Command="{Binding LoadExternalConfigCommand}" />
+        </ContextMenu>
+    </UserControl.ContextMenu>
+
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>

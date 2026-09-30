@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,9 +26,10 @@ namespace Allinone.ViewModels
     /// 非持久化页面：切换视图时销毁，重新进入时重新加载配置。
     ///
     /// 工作流程：
-    ///   1. OnNavigatedTo 时经 IJsonConfigLoader 加载 output.json（外部 Files\output.json 优先，
-    ///      内嵌资源 Files.output.json 兜底），按 FrameIndex 建立 CanId → 信号解析映射表
-    ///      （使用监控帧 Frames + 信号的 MonitorByteIdx/MonitorBitOffset）
+    ///   1. OnNavigatedTo 时经 IJsonConfigLoader 加载内嵌资源 Files.output.json（默认来源），
+    ///      按 FrameIndex 建立 CanId → 信号解析映射表
+    ///      （使用监控帧 Frames + 信号的 MonitorByteIdx/MonitorBitOffset）；
+    ///      页面右键菜单可手动选择外部 JSON 文件重载
     ///   2. 配置加载完成后注册 CAN 观察者，监听监控帧 CanId
     ///   3. 收到匹配 CanId 的 Rx 报文后，按 MonitorByteIdx/MonitorBitOffset 解析各位状态
     ///   4. 位=1 点亮卡片状态图标，位=0 熄灭
@@ -46,11 +48,8 @@ namespace Allinone.ViewModels
         private readonly ICanServiceManager _canManager;
         private readonly IJsonConfigLoader _configLoader;
 
-        /// <summary>内嵌配置资源逻辑名（随产物分发的兜底配置）</summary>
+        /// <summary>内嵌配置资源逻辑名（随产物分发的默认配置）</summary>
         private const string EmbeddedConfigResource = "Files.output.json";
-
-        /// <summary>外部覆盖配置文件名（运行目录 Files 子目录下，可手工替换）</summary>
-        private const string ExternalConfigFileName = "output.json";
 
         private OutputFrameConfig? _frameConfig;
 
@@ -97,6 +96,9 @@ namespace Allinone.ViewModels
         /// <summary>卡片点击命令（切换 ON/OFF 并发送测试帧）</summary>
         public DelegateCommand<OutputDataCardModel> CardClickCommand { get; }
 
+        /// <summary>右键菜单命令：选择外部 JSON 配置文件并重载（默认来源仍为内嵌资源）</summary>
+        public DelegateCommand LoadExternalConfigCommand { get; }
+
         /// <summary>
         /// 在途配置加载的取消源（P1-2）。
         /// 每次导航进入重建；导航离开/销毁时经 <see cref="CancelPendingLoad"/> 取消并释放，
@@ -112,20 +114,26 @@ namespace Allinone.ViewModels
             _configLoader = configLoader ?? throw new ArgumentNullException(nameof(configLoader));
             LogDebug($"[{nameof(OutputDataViewModel)}] 构造函数");
             CardClickCommand = new DelegateCommand<OutputDataCardModel>(ExecuteCardClick);
+            LoadExternalConfigCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(LoadExternalConfigAsync, OnCommandFailure));
             // 配置加载延迟到 OnNavigatedTo（异步读文件，避免阻塞 UI 线程）
         }
 
         // ── 配置加载 ──
 
         /// <summary>
-        /// 从 output.json 异步加载信号配置，建立监控帧 CanId → 信号解析映射表与测试帧查找表。
-        /// 来源优先级由 <see cref="IJsonConfigLoader"/> 统一处理：
-        /// 运行目录 Files\output.json → 内嵌资源 Files.output.json。
+        /// 配置加载/重载共享核心：重置卡片、配置与两张映射表，按来源加载并重建
+        /// 监控帧 CanId → 信号解析映射表与测试帧查找表。
+        /// <para>来源由 <paramref name="filePath"/> 决定：null 走内嵌资源（页面默认来源），
+        /// 非 null 走右键菜单选定的外部文件（不可用时由加载器回退内嵌资源）。</para>
+        /// 页特异性收尾（清空旧输出并以新测试帧映射发送全 0 清空帧）在本核心内完成，
+        /// 保证两条入口行为一致。
         /// </summary>
-        /// <param name="cancellationToken">取消令牌；导航离开/销毁时取消（AGENTS §11.3）</param>
+        /// <param name="cancellationToken">取消令牌；导航离开/销毁或重载被取代时取消（AGENTS §11.3）</param>
+        /// <param name="filePath">外部配置文件路径；null 表示使用内嵌资源</param>
         /// <exception cref="OperationCanceledException">调用方已取消加载——向上传播，
-        /// 由 <see cref="OnNavigatedTo"/> 的 async void 边界统一处理（AGENTS §3.4）</exception>
-        private async Task LoadConfigurationAsync(CancellationToken cancellationToken)
+        /// 由调用方的异步边界统一处理（AGENTS §3.4）</exception>
+        private async Task ReloadCoreAsync(CancellationToken cancellationToken, string? filePath)
         {
             // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
@@ -139,8 +147,10 @@ namespace Allinone.ViewModels
             {
                 // P1-1：读文件与解析整条链路纳入 try——非致命异常在此收敛为"加载失败"，
                 // 不使其逃出 async void OnNavigatedTo 落到全局异常处理器
-                var result = await _configLoader.LoadAsync<OutputFrameConfig>(
-                    EmbeddedConfigResource, ExternalConfigFileName, cancellationToken);
+                var result = filePath == null
+                    ? await _configLoader.LoadAsync<OutputFrameConfig>(EmbeddedConfigResource, cancellationToken)
+                    : await _configLoader.LoadFromFileAsync<OutputFrameConfig>(
+                        filePath, EmbeddedConfigResource, cancellationToken);
                 LogConfigLoadResult(result);
 
                 if (!result.Success || result.Value == null) return;
@@ -266,7 +276,86 @@ namespace Allinone.ViewModels
                 _frameConfig = null;
                 _signalMap = null;
             }
+
+            // 页特异性收尾：清空旧输出（重置卡片选中态 + 数据缓存，并以**刚重建**的 _testFrameMap
+            // 发送全 0 清空帧），避免上一份配置期间已下发的 ECU 输出残留。
+            // 置于 try/catch 之后：① 必须晚于 _testFrameMap 重建；② 取消路径已在 catch 中上抛，
+            // 页面已失活，不再发送任何报文。
+            ClearAllOutputs();
         }
+
+        /// <summary>
+        /// 以外部配置文件重载输出配置（右键菜单选定文件后的入口，公开以便测试直接驱动）。
+        /// <para>
+        /// 守卫壳与 <see cref="OnNavigatedTo"/> 同构：进入激活会话 → 换新取消源（旧源取消释放）
+        /// → 经 <see cref="ReloadCoreAsync"/> 加载 → CAS 收尾；重载期间导航离开/销毁即取消在途加载，
+        /// 续体不写已失活页面的状态（含卡片与两张映射表）（AGENTS §3.4 / §11.3）。
+        /// </para>
+        /// 文件不可用时由加载器回退内嵌资源；重载后旧输出被清空并以新测试帧映射发出全 0 清空帧。
+        /// </summary>
+        /// <param name="filePath">外部配置文件路径（由文件对话框选定）</param>
+        /// <exception cref="ArgumentNullException"><paramref name="filePath"/> 为 null 或空白</exception>
+        public async Task ReloadConfigurationAsync(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentNullException(nameof(filePath));
+
+            // P0-12：进入激活会话——重载期间导航离开会使本会话失效
+            var session = _activationScope.Enter();
+
+            // P1-2：本次重载的取消源（本地持有，供 finally 精确终结）；
+            // 与 NavigationAware 的两条路径共用 _loadCts，故换新源时旧源一并取消释放
+            var loadCts = new CancellationTokenSource();
+            var previousCts = Interlocked.Exchange(ref _loadCts, loadCts);
+            if (previousCts != null)
+            {
+                try { previousCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+                previousCts.Dispose();
+            }
+
+            try
+            {
+                await ReloadCoreAsync(loadCts.Token, filePath);
+            }
+            finally
+            {
+                // 仅当本次取消源仍是当前源时才终结它——若已被离开/销毁路径取消并释放则跳过；
+                // 若已被后续导航/重载取代，则由取代方负责（AGENTS §4.2）
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _loadCts, null, loadCts), loadCts))
+                {
+                    loadCts.Dispose();
+                }
+            }
+
+            // P0-12：会话失效（重载期间已导航离开/销毁）→ 静默退出，不产生任何后续副作用
+            if (!session.IsCurrent) return;
+
+            LogInfo($"[{nameof(OutputDataViewModel)}] 已按外部配置文件重载配置，共 {Cards.Count} 张卡片");
+        }
+
+        /// <summary>
+        /// 右键菜单命令体：弹出"选择 JSON 配置文件"对话框，选定后以该文件重载配置。
+        /// 用户取消选择则不做任何操作（静默返回，不改变当前卡片）。
+        /// </summary>
+        private async Task LoadExternalConfigAsync()
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Filter = "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+                Title = "选择输出数据配置文件",
+                Multiselect = false,
+                CheckFileExists = true,
+                InitialDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files"),
+            };
+
+            if (dialog.ShowDialog() != true) return; // 用户取消
+
+            await ReloadConfigurationAsync(dialog.FileName);
+        }
+
+        /// <summary>命令体异常兜底（<see cref="AsyncCommandGuard"/>）：仅记日志，不弹窗（AGENTS §14.3）</summary>
+        private void OnCommandFailure(Exception ex) =>
+            LogError(ex, $"[{nameof(OutputDataViewModel)}] 加载外部配置文件命令执行失败");
 
         /// <summary>
         /// 按加载结果分级记录日志：外部文件被拒走 Warn、整体失败走 Error、成功记录来源，
@@ -524,8 +613,8 @@ namespace Allinone.ViewModels
 
             try
             {
-                // 先异步加载配置（读文件不阻塞 UI 线程），加载完成后再清空输出并注册观察者
-                await LoadConfigurationAsync(loadCts.Token);
+                // 先异步加载内嵌配置（不阻塞 UI 线程），加载完成后再注册观察者
+                await ReloadCoreAsync(loadCts.Token, null);
             }
             catch (OperationCanceledException)
             {
@@ -549,8 +638,7 @@ namespace Allinone.ViewModels
 
             LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
 
-            // 每次导航到时清空所有输出状态（UI + 缓存 + 发送清空报文）
-            ClearAllOutputs();
+            // 注：清空输出已由 ReloadCoreAsync 的页特异性收尾完成（以新测试帧映射发送全 0 清空帧）
 
             // 注册观察者（仅首次，避免重复注册）
             if (_canObserver == null && _canManager.IsAvailable &&
@@ -581,7 +669,8 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 清空所有卡片输出状态：重置 UI + 清空数据缓存 + 发送全 0 测试帧。
-        /// 导航到页面时调用，确保默认不输出。
+        /// 由配置加载/重载的收尾统一调用（导航进入与右键重载共用），
+        /// 确保页面默认不输出、且重载后不残留上一份配置期间已下发的输出。
         /// </summary>
         private void ClearAllOutputs()
         {

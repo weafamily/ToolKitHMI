@@ -38,6 +38,17 @@ namespace Allinone.Tests.ViewModels
         private const int SignalCount = 10_000;
         private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(20);
 
+        /// <summary>共享夹具生成的 input 配置路径（含 10,000 信号，由 DataPageConfigFixture 生成）。</summary>
+        private static string FixtureConfigPath =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "input.json");
+
+        /// <summary>
+        /// 以内嵌读取替身注入共享夹具配置：取消固定路径自动加载后，大配置（10,000 信号，
+        /// 用于拉长加载窗口）改由替身供给，保持既有导航竞态断言不变。
+        /// </summary>
+        private static IJsonConfigLoader CreateFixtureLoader() =>
+            new JsonConfigLoader(_ => File.ReadAllText(FixtureConfigPath));
+
         /// <summary>线程安全计数器（Interlocked 实现，供 Moq Callback 跨线程自增）。</summary>
         private sealed class Counter
         {
@@ -83,7 +94,7 @@ namespace Allinone.Tests.ViewModels
         {
             var (canMock, attachCount) = CreateCanMock();
             var vm = new InputDataViewModel(
-                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, CreateFixtureLoader());
 
             var ctx = CreateContext();
             // 同一 Dispatcher 动作内：先 OnNavigatedTo（加载挂起）后 OnNavigatedFrom——
@@ -109,34 +120,40 @@ namespace Allinone.Tests.ViewModels
         // ──────────── 配置编码告警（中文乱码回归守卫） ────────────
 
         /// <summary>
-        /// 回归守卫：input.json 以 GBK/ANSI 保存时，中文描述按 UTF-8 解码会产生 U+FFFD（界面显示 □）。
-        /// 加载器必须显式 Warn 告警，不得静默乱码；乱码不阻断加载。
-        /// 临时替换共享配置文件（同集合串行），finally 还原。
+        /// 回归守卫：右键选定的外部配置以 GBK/ANSI 保存时，中文描述按 UTF-8 解码会产生 U+FFFD（界面显示 □）。
+        /// 加载器必须显式 Warn 告警，不得静默乱码；乱码不阻断加载（重载语义 = 外部命中）。
+        /// 临时文件独立于共享夹具，finally 清理。
         /// </summary>
         [Fact]
-        public async Task InputDataViewModel_NonUtf8ConfigFile_LogsWarnAndKeepsLoading()
+        public async Task InputDataViewModel_ReloadFromNonUtf8File_LogsWarnAndKeepsLoading()
         {
-            var configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files", "input.json");
-            var original = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
             var logMock = new Mock<ILogService>(MockBehavior.Loose);
-            var (canMock, _) = CreateCanMock();
+            var (canMock, attachCount) = CreateCanMock();
+            var vm = new InputDataViewModel(logMock.Object, canMock.Object, CreateFixtureLoader());
+
+            // 先按默认来源加载，确认页面已就绪
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "默认配置未在超时内加载完成");
+
+            // GBK 字节序列 "没贴片"（0xC3BB 0xCCF9 0xC6AC）：按 UTF-8 解码得到 û + U+FFFD + Ƭ
+            var gbkBytes = new byte[] { 0x44, 0x31, 0x39, 0xC3, 0xBB, 0xCC, 0xF9, 0xC6, 0xAC };
+            // 以 Latin1 逐字节落盘，保证字节原样（不被 UTF-8 重编码）
+            var json = "{\"Frames\":[{\"FrameIndex\":0,\"CanId\":1535,\"DataLength\":8}]," +
+                       "\"Signals\":[{\"FrameIndex\":0,\"ByteIdx\":0,\"BitOffset\":0," +
+                       "\"EnumId\":\"SI_X_IN\",\"Description\":\"" +
+                       System.Text.Encoding.Latin1.GetString(gbkBytes) + "\"}]}";
+            var tempPath = Path.Combine(Path.GetTempPath(), $"InputGbk_{Guid.NewGuid():N}.json");
 
             try
             {
-                // GBK 字节序列 "没贴片"（0xC3BB 0xCCF9 0xC6AC）：按 UTF-8 解码得到 û + U+FFFD + Ƭ
-                var gbkBytes = new byte[] { 0x44, 0x31, 0x39, 0xC3, 0xBB, 0xCC, 0xF9, 0xC6, 0xAC };
-                // 以 Latin1 逐字节写回，保证落盘字节原样（不被 UTF-8 重编码）
-                var json = "{\"Frames\":[{\"FrameIndex\":0,\"CanId\":1535,\"DataLength\":8}]," +
-                           "\"Signals\":[{\"FrameIndex\":0,\"ByteIdx\":0,\"BitOffset\":0," +
-                           "\"EnumId\":\"SI_X_IN\",\"Description\":\"" +
-                           System.Text.Encoding.Latin1.GetString(gbkBytes) + "\"}]}";
-                File.WriteAllBytes(configPath, System.Text.Encoding.Latin1.GetBytes(json));
+                File.WriteAllBytes(tempPath, System.Text.Encoding.Latin1.GetBytes(json));
 
-                var vm = new InputDataViewModel(logMock.Object, canMock.Object, new JsonConfigLoader());
-                await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
-                await WaitUntilAsync(() => vm.Cards.Count >= 1, "非 UTF-8 配置未在超时内完成加载");
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                await reload;
 
+                vm.Cards.Should().HaveCount(1, "重载须按外部文件重建卡片（旧卡片的 10,000 张已清空）");
                 vm.Cards[0].Description.Should().Contain("\uFFFD", "GBK 中文按 UTF-8 解码必然产生替换字符");
+                attachCount.Value.Should().Be(1, "重载不得重复注册 CAN 观察者");
                 logMock.Verify(
                     l => l.Warn(
                         It.Is<string>(s => s.IndexOf("不是有效的 UTF-8", StringComparison.Ordinal) >= 0),
@@ -146,10 +163,7 @@ namespace Allinone.Tests.ViewModels
             }
             finally
             {
-                if (original != null)
-                    File.WriteAllBytes(configPath, original);
-                else
-                    File.Delete(configPath);
+                File.Delete(tempPath);
             }
         }
 
@@ -177,7 +191,7 @@ namespace Allinone.Tests.ViewModels
                 .Callback<ICanMessageObserver>(o => observer = o);
 
             var vm = new InputDataViewModel(
-                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, new JsonConfigLoader());
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object, CreateFixtureLoader());
 
             await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
             await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "配置加载未在超时内完成");
@@ -296,9 +310,8 @@ namespace Allinone.Tests.ViewModels
             var tokenSeen = CancellationToken.None;
             var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
             loaderMock
-                .Setup(l => l.LoadAsync<InputFrameConfig>(
-                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns<string, string, CancellationToken>((_, _, ct) =>
+                .Setup(l => l.LoadAsync<InputFrameConfig>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns<string, CancellationToken>((_, ct) =>
                 {
                     loaderCalled = true;
                     tokenSeen = ct;
@@ -322,6 +335,116 @@ namespace Allinone.Tests.ViewModels
 
             vm.Cards.Should().BeEmpty("已取消的加载不得写入卡片状态（AGENTS §11.3）");
             observer.Should().BeNull("已取消的加载不得注册观察者（P0-12）");
+        }
+
+        // ──────────── 右键菜单重载外部配置（AGENTS 12.4：新公开方法正/反用例） ────────────
+
+        /// <summary>
+        /// 正向：以有效的共享夹具配置重载——按外部文件来源重建全部卡片，且不重复注册观察者。
+        /// 断言以"来源日志含外部文件路径"区分外部命中与内嵌回退（两者信号数相同）。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_ReloadFromValidFile_RebuildsCardsFromFile()
+        {
+            var logMock = new Mock<ILogService>(MockBehavior.Loose);
+            var (canMock, attachCount) = CreateCanMock();
+            var vm = new InputDataViewModel(logMock.Object, canMock.Object, CreateFixtureLoader());
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "默认配置未在超时内加载完成");
+            await WaitUntilAsync(() => attachCount.Value >= 1, "观察者未在超时内注册");
+
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(FixtureConfigPath));
+            await reload;
+
+            vm.Cards.Should().HaveCount(SignalCount, "重载须按外部文件重建全部卡片");
+            attachCount.Value.Should().Be(1, "重载不得重复注册 CAN 观察者");
+            logMock.Verify(
+                l => l.Info(
+                    It.Is<string>(s => s.IndexOf(FixtureConfigPath, StringComparison.Ordinal) >= 0),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Once,
+                "重载的来源必须是被选定的外部文件");
+        }
+
+        /// <summary>
+        /// 反向：选定的文件不存在——加载器回退内嵌资源，卡片仍按内嵌配置重建（回退语义沿用）。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_ReloadFromMissingFile_FallsBackToEmbedded()
+        {
+            var logMock = new Mock<ILogService>(MockBehavior.Loose);
+            var (canMock, _) = CreateCanMock();
+            var vm = new InputDataViewModel(logMock.Object, canMock.Object, CreateFixtureLoader());
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "默认配置未在超时内加载完成");
+
+            var missingPath = Path.Combine(Path.GetTempPath(), $"InputMissing_{Guid.NewGuid():N}.json");
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(missingPath));
+            await reload;
+
+            vm.Cards.Should().HaveCount(SignalCount, "文件不可用须回退内嵌源并按内嵌配置重建卡片");
+            logMock.Verify(
+                l => l.Warn(
+                    It.Is<string>(s => s.IndexOf("外部配置文件不可用", StringComparison.Ordinal) >= 0
+                        && s.IndexOf(missingPath, StringComparison.Ordinal) >= 0),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Once,
+                "回退须伴随可追溯的告警（含被拒文件路径）");
+        }
+
+        /// <summary>反向：路径为空白——公开方法须显式拒绝（AGENTS 2.4）。</summary>
+        [Fact]
+        public async Task InputDataViewModel_ReloadWithBlankPath_ThrowsArgumentNullException()
+        {
+            var vm = new InputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object,
+                new Mock<ICanServiceManager>(MockBehavior.Loose).Object,
+                CreateFixtureLoader());
+
+            var act = async () => await vm.ReloadConfigurationAsync("   ");
+
+            await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("filePath");
+        }
+
+        /// <summary>
+        /// 回归守卫：重载在途时导航离开——在途重载被取消，续体不写卡片状态（AGENTS §3.4 / §11.3）。
+        /// 用可挂起的加载替身确定性地证明"令牌确实传到了文件加载路径"。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_NavigateAwayDuringReload_CancelsReloadAndWritesNothing()
+        {
+            var loadGate = new TaskCompletionSource<ConfigLoadResult<InputFrameConfig>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var tokenSeen = CancellationToken.None;
+            var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
+            loaderMock
+                .Setup(l => l.LoadFromFileAsync<InputFrameConfig>(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns<string, string, CancellationToken>((_, _, ct) =>
+                {
+                    tokenSeen = ct;
+                    ct.Register(() => loadGate.TrySetCanceled(ct));
+                    return loadGate.Task;
+                });
+
+            var vm = new InputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object,
+                new Mock<ICanServiceManager>(MockBehavior.Loose).Object, loaderMock.Object);
+            var ctx = CreateContext();
+
+            Task? reload = null;
+            await DispatcherHelper.InvokeAsync(() => { reload = vm.ReloadConfigurationAsync("C:\\cfg.json"); });
+            tokenSeen.CanBeCanceled.Should().BeTrue("重载必须收到可取消令牌（P1-2）");
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(ctx));
+            tokenSeen.IsCancellationRequested.Should().BeTrue("导航离开必须取消在途重载（P1-2 / §11.3）");
+
+            var act = async () => await reload!;
+            await act.Should().ThrowAsync<OperationCanceledException>("取消必须向上传播，不得降级为加载失败");
+
+            vm.Cards.Should().BeEmpty("已取消的重载不得写入卡片状态（AGENTS §11.3）");
         }
     }
 }
