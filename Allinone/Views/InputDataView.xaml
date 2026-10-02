@@ -23,28 +23,78 @@
         ── VirtualizingPanel.VirtualizationMode="Recycling" 容器复用，减少 GC 压力
         ── VirtualizingPanel.CacheLength 预留一屏缓冲（Page 单位），滚动时容器不反复创建销毁
     -->
-    <ItemsControl ItemsSource="{Binding Cards, Mode=OneWay}"
-                  ItemTemplate="{StaticResource DataCardTemplate}"
-                  ScrollViewer.CanContentScroll="True"
-                  VirtualizingPanel.IsVirtualizing="True"
-                  VirtualizingPanel.VirtualizationMode="Recycling"
-                  VirtualizingPanel.CacheLength="1,1"
-                  VirtualizingPanel.CacheLengthUnit="Page">
-        <ItemsControl.Template>
-            <ControlTemplate TargetType="ItemsControl">
-                <ScrollViewer CanContentScroll="True"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Padding="{StaticResource CardPagePadding}">
-                    <ItemsPresenter />
-                </ScrollViewer>
-            </ControlTemplate>
-        </ItemsControl.Template>
-        <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate>
-                <wp:VirtualizingWrapPanel Orientation="Horizontal"
-                                          HorizontalAlignment="Left" />
-            </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-    </ItemsControl>
+    <!--
+        外层 Grid 只为承载悬浮层：统计徽标必须位于 ItemsControl（及其模板内 ScrollViewer）之外，
+        否则会随内容滚动、甚至被虚拟化裁掉
+    -->
+    <Grid>
+        <ItemsControl ItemsSource="{Binding Cards, Mode=OneWay}"
+                      ItemTemplate="{StaticResource DataCardTemplate}"
+                      ScrollViewer.CanContentScroll="True"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.CacheLength="1,1"
+                      VirtualizingPanel.CacheLengthUnit="Page">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer CanContentScroll="True"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="{StaticResource CardPagePadding}">
+                        <ItemsPresenter />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <wp:VirtualizingWrapPanel Orientation="Horizontal"
+                                              HorizontalAlignment="Left" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
+
+        <!--
+            悬浮统计徽标（右下角）：卡片总数 / 当前点亮数
+            ── 位置：右下角悬浮——不干扰左上起读动线，也不占用顶部（后续加搜索框/工具条不冲突）
+            ── 尺寸：直径 68（卡片宽 170 的 40%），再大就会盖住右下角整张卡片的信息
+            ── 边距：右/下等值 24——右值须先容下 ItemsControl 内 ~17px 的纵向滚动条
+              （VerticalScrollBarVisibility=Auto），余 7px 才不至于看着贴边；底部同值保持对称
+            ── IsHitTestVisible="False"：纯展示层，避免吞掉鼠标事件（根 UserControl 的右键菜单
+              依赖命中测试把右键事件冒泡到根元素，徽标区域同样要能弹出菜单）
+            ── 配置加载失败时卡片为空，此时隐藏徽标，避免"0 / 共 0 张"噪声
+        -->
+        <Border Width="68"
+                Height="68"
+                CornerRadius="34"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="0,0,24,24"
+                Background="#F2FFFFFF"
+                BorderBrush="{StaticResource CardBorderIdleBrush}"
+                BorderThickness="1"
+                IsHitTestVisible="False">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding TotalCardCount}" Value="0">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="{Binding LitCardCount}"
+                           HorizontalAlignment="Center"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource CardActiveBrush}" />
+                <TextBlock Text="{Binding TotalCardCount, StringFormat='共 {0} 张'}"
+                           HorizontalAlignment="Center"
+                           Margin="0,1,0,0"
+                           FontSize="10"
+                           Foreground="{StaticResource CardSubTextBrush}" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </UserControl>

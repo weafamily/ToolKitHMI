@@ -287,6 +287,74 @@ namespace Allinone.Tests.ViewModels
                 "重连后同一位模式未重新点亮——断链未重置解析基线");
         }
 
+        // ──────────── 悬浮统计徽标：点亮计数 ────────────
+
+        /// <summary>隔离配置：单帧（0x5FF）+ 3 个信号（Byte0.0 / Byte0.1 / Byte1.0），便于精确断言计数。</summary>
+        private const string CountBadgeJson =
+            "{\"Frames\":[{\"FrameIndex\":0,\"CanId\":1535,\"CanIdHex\":\"0x5FF\",\"DataLength\":64}]," +
+            "\"Signals\":[{\"EnumId\":\"SI_A\",\"FrameIndex\":0,\"ByteIdx\":0,\"BitOffset\":0}," +
+            "{\"EnumId\":\"SI_B\",\"FrameIndex\":0,\"ByteIdx\":0,\"BitOffset\":1}," +
+            "{\"EnumId\":\"SI_C\",\"FrameIndex\":0,\"ByteIdx\":1,\"BitOffset\":0}]}";
+
+        /// <summary>
+        /// 点亮计数与卡片状态严格同步：位变化才增减（重复上报同一状态不重复计数，防计数漂移）、
+        /// 全 0 帧归零、断链归零、导航离开归零；总数随配置加载回填。
+        /// </summary>
+        [Fact]
+        public async Task InputDataViewModel_LitCount_TracksBitChangesAndResets()
+        {
+            ICanMessageObserver? observer = null;
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
+                .Callback<ICanMessageObserver>(o => observer = o);
+
+            var vm = new InputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object,
+                new JsonConfigLoader(_ => CountBadgeJson));
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => observer != null, "观察者未在超时内注册");
+
+            vm.TotalCardCount.Should().Be(3, "总数须随配置加载回填");
+            vm.LitCardCount.Should().Be(0, "刚加载完成时尚无点亮的卡片");
+
+            // Byte0=0x01 → 仅 SI_A 点亮
+            var one = new byte[64];
+            one[0] = 0x01;
+            await DispatcherHelper.InvokeAsync(() => observer!.OnMessageReceived(this, NewRxFrame(one)));
+            await WaitUntilAsync(() => vm.LitCardCount == 1, "1 位点亮后计数未在超时内变为 1");
+            vm.Cards.Count(c => c.IsRunning).Should().Be(1, "计数必须与卡片实际状态一致");
+
+            // Byte0=0x03 → 再点亮 SI_B
+            var two = new byte[64];
+            two[0] = 0x03;
+            await DispatcherHelper.InvokeAsync(() => observer!.OnMessageReceived(this, NewRxFrame(two)));
+            await WaitUntilAsync(() => vm.LitCardCount == 2, "2 位点亮后计数未在超时内变为 2");
+
+            // 同一状态重复上报 → 计数幂等
+            await DispatcherHelper.InvokeAsync(() => observer!.OnMessageReceived(this, NewRxFrame(two)));
+            await Task.Delay(200);
+            vm.LitCardCount.Should().Be(2, "同一状态重复上报不得重复计数");
+
+            // 全 0 帧 → 全部熄灭
+            await DispatcherHelper.InvokeAsync(() => observer!.OnMessageReceived(this, NewRxFrame(new byte[64])));
+            await WaitUntilAsync(() => vm.LitCardCount == 0, "全 0 帧后计数未在超时内归零");
+
+            // 断链 → 计数归零
+            await DispatcherHelper.InvokeAsync(() => observer!.OnMessageReceived(this, NewRxFrame(two)));
+            await WaitUntilAsync(() => vm.LitCardCount == 2, "断链前重新点亮失败");
+            await DispatcherHelper.InvokeAsync(() => observer!.OnChannelStatusChanged(
+                this, new ChannelStatusInfo(0, ChannelConnectionState.Disconnected)));
+            await WaitUntilAsync(() => vm.LitCardCount == 0, "断链后计数未在超时内归零");
+
+            // 导航离开 → 计数归零
+            await DispatcherHelper.InvokeAsync(() => observer!.OnMessageReceived(this, NewRxFrame(two)));
+            await WaitUntilAsync(() => vm.LitCardCount == 2, "导航离开前重新点亮失败");
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(CreateContext()));
+            vm.LitCardCount.Should().Be(0, "导航离开须把点亮计数归零");
+        }
+
         // ──────────── 在途配置加载取消（P1-2 回归守卫） ────────────
 
         /// <summary>

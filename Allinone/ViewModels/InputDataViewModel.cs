@@ -74,6 +74,27 @@ namespace Allinone.ViewModels
         /// <summary>瀑布流卡片集合（DataTemplate 中 WrapPanel 自适应列数）</summary>
         public ObservableCollection<InputDataCardModel> Cards { get; } = new();
 
+        private int _totalCardCount;
+        private int _litCardCount;
+
+        /// <summary>卡片总数（配置加载/重载后回填；供视图右下角悬浮统计徽标显示）</summary>
+        public int TotalCardCount
+        {
+            get => _totalCardCount;
+            private set => SetProperty(ref _totalCardCount, value);
+        }
+
+        /// <summary>
+        /// 当前点亮的卡片数（位=1 的卡片；供视图右下角悬浮统计徽标显示）。
+        /// 由 <see cref="SetCardRunning"/> 与 <see cref="ClearAllRunning"/> 增量维护，
+        /// 不在刷新时为统计而全量扫描卡片集合（AGENTS §9.1）。
+        /// </summary>
+        public int LitCardCount
+        {
+            get => _litCardCount;
+            private set => SetProperty(ref _litCardCount, value);
+        }
+
         /// <summary>右键菜单命令：选择外部 JSON 配置文件并重载（默认来源仍为内嵌资源）</summary>
         public DelegateCommand LoadExternalConfigCommand { get; }
 
@@ -118,6 +139,10 @@ namespace Allinone.ViewModels
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
             Cards.Clear();
             _signalMap = null;
+
+            // 统计随卡片集合重置：总数在重建完成后回填，点亮数必然归零
+            TotalCardCount = 0;
+            LitCardCount = 0;
 
             try
             {
@@ -212,6 +237,7 @@ namespace Allinone.ViewModels
                     };
                 }
                 _signalMap = signalMap;
+                TotalCardCount = Cards.Count;
 
                 var canIds = string.Join(", ", signalMap.Keys.Select(id => $"0x{id:X}"));
                 LogInfo($"[{nameof(InputDataViewModel)}] 成功加载 {Cards.Count} 张信号卡片，" +
@@ -407,10 +433,7 @@ namespace Allinone.ViewModels
             // 置空映射表：使已入队但尚未执行的刷新回调失效，避免其在熄灭卡片后重新点亮
             _signalMap = null;
 
-            foreach (var card in Cards)
-            {
-                card.IsRunning = false;
-            }
+            ClearAllRunning();
         }
 
         // ── IDestructible ──
@@ -430,10 +453,37 @@ namespace Allinone.ViewModels
             // 置空映射表：同 OnNavigatedFrom，阻断在途刷新回调写已熄灭的卡片
             _signalMap = null;
 
+            ClearAllRunning();
+        }
+
+        // ── 卡片点亮统计（视图右下角悬浮统计徽标的数据源） ──
+
+        /// <summary>
+        /// IsRunning 的唯一变更入口（新建卡片的初始赋值除外）：仅状态真变化时写卡片并同步点亮计数。
+        /// 集中写入口有两个目的：① 计数正确性——同一帧重复上报同一状态不会重复计数；
+        /// ② 性能——<see cref="FlushPendingStates"/> 保持 O(变化信号数)，无需为统计全量扫描卡片集合。
+        /// </summary>
+        private void SetCardRunning(InputDataCardModel card, bool value)
+        {
+            if (card.IsRunning == value) return;
+
+            card.IsRunning = value;
+            LitCardCount += value ? 1 : -1;
+        }
+
+        /// <summary>
+        /// 熄灭全部卡片（导航离开/销毁/通道断开）：计数器一次性归零。
+        /// 此处不复用 <see cref="SetCardRunning"/>——批量清空的增量总和恒为 -LitCardCount，
+        /// 逐张计算只是让 O(n) 的遍历再多做一遍无效通知。
+        /// </summary>
+        private void ClearAllRunning()
+        {
             foreach (var card in Cards)
             {
                 card.IsRunning = false;
             }
+
+            LitCardCount = 0;
         }
 
         // ── CAN 消息处理（标准模式回调） ──
@@ -519,7 +569,7 @@ namespace Allinone.ViewModels
                     int cardIndex = signals[i].CardIndex;
                     if (cardIndex < cards.Count)
                     {
-                        cards[cardIndex].IsRunning = pending[i];
+                        SetCardRunning(cards[cardIndex], pending[i]);
                     }
                 }
             }
@@ -549,13 +599,7 @@ namespace Allinone.ViewModels
                     }
                 }
 
-                UiDispatcher.TryBeginInvoke(() =>
-                {
-                    foreach (var card in Cards)
-                    {
-                        card.IsRunning = false;
-                    }
-                }, DispatcherPriority.Normal);
+                UiDispatcher.TryBeginInvoke(ClearAllRunning, DispatcherPriority.Normal);
             }
             else
             {
