@@ -74,6 +74,8 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 
 **View 层事实**：两个按钮**未绑定 `IsEnabled`**（`xaml:120`-`121`），使能完全由命令谓词 + `ObservesProperty` 驱动（VM `84`-`89`），与 Excel2Nvm 页的 `IsEnabled` 绑定风格相反——自动化测试应直接断言 `ParseCommand.CanExecute()` / `GenerateCommand.CanExecute()`。
 
+**View 层事实：`Run.Text` 的绑定须显式 `Mode=OneWay`**——统计卡片内的 `<Run Text="{Binding InputFrameCount, Mode=OneWay}" />`（`xaml:178`、`:190`、`:192`、`:204`）。依据：`Run.Text` 的依赖属性元数据 `BindsTwoWayByDefault=True`（`TextBlock.Text` 为 `False`），省略 Mode 时默认按 TwoWay 建立绑定；绑到只读属性会在 XAML 加载阶段抛 `InvalidOperationException`（输入数据页悬浮徽标即因此报错），绑到可写属性虽不报错但语义错误——`Run` 不可编辑，不存在写回。故按 AGENTS 绑定模式优先级（`OneTime` > `OneWay` > `TwoWay`）显式声明 `OneWay`。此处不用 `OneTime`：统计值在重新解析/生成后会变化，需持续同步。
+
 ### 2.2 状态管理
 
 | 类型 | 成员 | 初值 | 位置 |

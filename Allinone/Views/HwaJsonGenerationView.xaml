@@ -175,7 +175,7 @@
                     <TextBlock Text="{Binding InputSignalCount}" FontSize="28" FontWeight="Bold" Foreground="#1565C0" Margin="0,4,0,4" />
                     <TextBlock FontSize="10" Foreground="#757575">
                         <Run Text="监控帧: " />
-                        <Run Text="{Binding InputFrameCount}" />
+                        <Run Text="{Binding InputFrameCount, Mode=OneWay}" />
                     </TextBlock>
                 </StackPanel>
             </Border>
@@ -187,9 +187,9 @@
                     <TextBlock Text="{Binding OutputSignalCount}" FontSize="28" FontWeight="Bold" Foreground="#7B1FA2" Margin="0,4,0,4" />
                     <TextBlock FontSize="10" Foreground="#757575">
                         <Run Text="监控帧: " />
-                        <Run Text="{Binding OutputFrameCount}" />
+                        <Run Text="{Binding OutputFrameCount, Mode=OneWay}" />
                         <Run Text=" / 测试帧: " />
-                        <Run Text="{Binding OutputTestFrameCount}" />
+                        <Run Text="{Binding OutputTestFrameCount, Mode=OneWay}" />
                     </TextBlock>
                 </StackPanel>
             </Border>
@@ -201,7 +201,7 @@
                     <TextBlock Text="{Binding AdcSignalCount}" FontSize="28" FontWeight="Bold" Foreground="#EF6C00" Margin="0,4,0,4" />
                     <TextBlock FontSize="10" Foreground="#757575">
                         <Run Text="监控帧: " />
-                        <Run Text="{Binding AdcFrameCount}" />
+                        <Run Text="{Binding AdcFrameCount, Mode=OneWay}" />
                     </TextBlock>
                 </StackPanel>
             </Border>
