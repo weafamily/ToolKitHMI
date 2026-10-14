@@ -70,8 +70,8 @@ namespace Allinone.Tests.Services
             var members = new List<EnumMemberModel> { Pwm("SO_HB_A", 0), Pwm("SO_HB_B", 1) };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = new() { OutputType = "PWM_OUT", GrpName = "SA52106HHP_PWM1", PinIndex = "SA52106HHP_HB1" },
-                ["SO_HB_B"] = new() { OutputType = "PWM_OUT", GrpName = "SA52106HHP_PWM1", PinIndex = "SA52106HHP_HB2" },
+                ["SO_HB_A"] = new() { OutputType = "DRV780X_PWM_OUT", PortName = "DR780X_SEL_1", PinIndex = "DR780X_CHANNEL_1" },
+                ["SO_HB_B"] = new() { OutputType = "DRV780X_PWM_OUT", PortName = "DR780X_SEL_1", PinIndex = "DR780X_CHANNEL_2" },
             };
 
             var code = new HwaTestOutputGenerator().Generate(BuildContext(members, configs));
@@ -130,8 +130,8 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = new() { OutputType = "PWM_OUT", GrpName = "SA52106HHP_PWM1", PinIndex = "SA52106HHP_HB1" },
-                ["SO_HB_B"] = new() { OutputType = "PWM_OUT", GrpName = "SA52106HHP_PWM1", PinIndex = "SA52106HHP_HB2" },
+                ["SO_HB_A"] = new() { OutputType = "DRV780X_PWM_OUT", PortName = "DR780X_SEL_1", PinIndex = "DR780X_CHANNEL_1" },
+                ["SO_HB_B"] = new() { OutputType = "DRV780X_PWM_OUT", PortName = "DR780X_SEL_1", PinIndex = "DR780X_CHANNEL_2" },
             };
 
             var ctx = BuildContext(members, configs);

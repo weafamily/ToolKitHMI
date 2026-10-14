@@ -15,6 +15,7 @@ namespace Allinone.Services.HwaIoGen
     ///                        （含三元归一化变体 ((HWA_GetOutputStatus(ENUM)>0)?1:0)，为已知 outputType 类型的通用形态，
     ///                          不代表 PWM；PWM 判定改由 HWA_vTestOutput 形态给出）
     ///   3. HWA_vTestOutput — HWA_SetOutput(ENUM, g_u8_hwa_test_msg{N}[byte]);  (PWM) / (g_u8_hwa_test_msg{N}[byte]&0xMASK)>>bit;  (DIG)
+    ///                        / H 桥三态组（if / else if / else + TLE9210X_LOW/HIGH/HIGHZ，组内成员各占 1 bit，IsPwm=false）
     ///   4. AdcMonitor      — s_au8_AdcData{N}[byte] = HWA_GetAnalogMcuData(ENUM);  / HWA_GetAnalogMuxData(ENUM, MUX_CHx);
     ///
     /// CanId 来源：s_pduInfo.id = 0xXXX | CANIF_FD_FLAG;
@@ -52,6 +53,30 @@ namespace Allinone.Services.HwaIoGen
         //   HWA_SetOutput(SO_LF_POS_LAMP_EN_OUT, (g_u8_hwa_test_msg0[30]&0x01)>>0);
         private static readonly Regex _testOutputDigRe = new(
             @"HWA_SetOutput\(\s*(?<enum>\w+)\s*,\s*\(\s*g_u8_hwa_test_msg(?<frame>\d+)\[(?<byte>\d+)\]\s*&\s*0x(?<mask>[0-9A-Fa-f]+)\s*\)\s*>>\s*(?<bit>\d+)\s*\)",
+            RegexOptions.Compiled);
+
+        // ── 模式3c：HWA_vTestOutput - H 桥三态组（if / else if / else + TLE9210X_LOW/HIGH/HIGHZ）──
+        //   if((g_u8_hwa_test_msg0[16]&0x01)>>0)
+        //   {
+        //       HWA_SetOutput(SO_LR_STIFFNESS_VALVE_OUT, TLE9210X_LOW);
+        //       HWA_SetOutput(SO_RR_STIFFNESS_VALVE_OUT, TLE9210X_HIGH);
+        //   }
+        //   else if((g_u8_hwa_test_msg0[16]&0x02)>>1) { ... }
+        //   else { ... TLE9210X_HIGHZ ... }
+        //   位置推导：if 条件取 frame/byte/bit0，else if 条件取 bit1；
+        //   if 分支体内 TLE9210X_LOW → bit0、TLE9210X_HIGH → bit1（与生成器 di 顺序一致）。
+        //   组内成员在测试帧中各占 1 bit（与 DIG 同构），故 IsPwm=false。
+        private static readonly Regex _testOutputHBridgeRe = new(
+            @"if\s*\(\s*\(\s*g_u8_hwa_test_msg(?<frame>\d+)\[(?<byte>\d+)\]\s*&\s*0x[0-9A-Fa-f]+\s*\)\s*>>\s*(?<bit0>\d+)\s*\)" +
+            @"\s*\{\s*(?<body0>[^}]*)\}" +
+            @"\s*else\s+if\s*\(\s*\(\s*g_u8_hwa_test_msg\d+\[\d+\]\s*&\s*0x[0-9A-Fa-f]+\s*\)\s*>>\s*(?<bit1>\d+)\s*\)" +
+            @"\s*\{\s*[^}]*\}" +
+            @"\s*else\s*\{\s*[^}]*\}",
+            RegexOptions.Compiled);
+
+        // ── H 桥分支体内单条成员语句（提取成员名与电平）──
+        private static readonly Regex _hBridgeMemberRe = new(
+            @"HWA_SetOutput\(\s*(?<enum>\w+)\s*,\s*TLE9210X_(?<level>LOW|HIGH)\s*\)",
             RegexOptions.Compiled);
 
         // ── 模式4a：AdcMonitor - MCU ADC ──
@@ -479,6 +504,34 @@ namespace Allinone.Services.HwaIoGen
                 if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(DIG)", out int byteIdx)) continue;
                 if (!TryParseField(m, "bit", isHex: false, result, "HWA_vTestOutput(DIG)", out int bit)) continue;
                 testMap[enumId] = (byteIdx, bit, false, frameIdx);
+            }
+
+            // 最后匹配 H 桥三态组（if / else if / else + TLE9210X_LOW/HIGH/HIGHZ）
+            foreach (Match m in _testOutputHBridgeRe.Matches(body))
+            {
+                if (!TryParseField(m, "frame", isHex: false, result, "HWA_vTestOutput(H桥)", out int frameIdx)) continue;
+                if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(H桥)", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit0", isHex: false, result, "HWA_vTestOutput(H桥)", out int bit0)) continue;
+                if (!TryParseField(m, "bit1", isHex: false, result, "HWA_vTestOutput(H桥)", out int bit1)) continue;
+
+                // if 分支体按序含成员语句：TLE9210X_LOW → bit0、TLE9210X_HIGH → bit1
+                var members = _hBridgeMemberRe.Matches(m.Groups["body0"].Value);
+                if (members.Count == 0)
+                {
+                    result.Warnings.Add("HWA_vTestOutput(H桥): 组内成员全部缺失，已跳过该 H 桥组");
+                    continue;
+                }
+                if (members.Count == 1)
+                {
+                    result.Warnings.Add("HWA_vTestOutput(H桥): 组成员不足 2 个（可能有成员未勾选）");
+                }
+
+                foreach (Match mm in members)
+                {
+                    string enumId = mm.Groups["enum"].Value;
+                    int bit = mm.Groups["level"].Value == "LOW" ? bit0 : bit1;
+                    testMap[enumId] = (byteIdx, bit, false, frameIdx);
+                }
             }
 
             // 存储到 OutputTestSignals 临时字段（供 MergeOutputSignals 合并）

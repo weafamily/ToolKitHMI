@@ -142,5 +142,93 @@ void AdcMonitor(void) {
             result.AdcSignals.Should().Contain(s => s.AdcType == "MUX" && s.EnumId == "AN_MUX_1,MUX_CH0");
             result.AdcFrames.Should().ContainSingle(f => f.ArrayName == "s_au8_AdcData0");
         }
+
+        // ──────────── 模式 3c：H 桥三态组解析（if / else if / else + TLE9210X_LOW/HIGH/HIGHZ）────────────
+
+        [Fact]
+        public void Parse_HBridgeGroup_MapsTwoMembers_ByBit0Bit1_AndNotPwm()
+        {
+            // 真实生成形态：if 条件 bit0、else if 条件 bit1；if 分支体 LOW→bit0、HIGH→bit1
+            var source = @"
+void OutputMonitor(void) {
+    UINT8 s_au8_outputData0[64]={0};
+    s_pduInfo.sdu = s_au8_outputData0;
+    s_pduInfo.id = 0x5FF | CANIF_FD_FLAG;
+    s_au8_outputData0[10] |= ((HWA_GetOutputStatus(SO_LR_STIFFNESS_VALVE_OUT)>0)?1:0) << 0;
+    s_au8_outputData0[10] |= ((HWA_GetOutputStatus(SO_RR_STIFFNESS_VALVE_OUT)>0)?1:0) << 1;
+}
+void HWA_vTestOutput(void) {
+    UINT8 g_u8_hwa_test_msg0[64]={0};
+    /* PWM H-bridge group */
+    if((g_u8_hwa_test_msg0[16]&0x01)>>0)
+    {
+        HWA_SetOutput(SO_LR_STIFFNESS_VALVE_OUT, TLE9210X_LOW);
+        HWA_SetOutput(SO_RR_STIFFNESS_VALVE_OUT, TLE9210X_HIGH);
+    }
+    else if((g_u8_hwa_test_msg0[16]&0x02)>>1)
+    {
+        HWA_SetOutput(SO_RR_STIFFNESS_VALVE_OUT, TLE9210X_LOW);
+        HWA_SetOutput(SO_LR_STIFFNESS_VALVE_OUT, TLE9210X_HIGH);
+    }
+    else
+    {
+        HWA_SetOutput(SO_LR_STIFFNESS_VALVE_OUT, TLE9210X_HIGHZ);
+        HWA_SetOutput(SO_RR_STIFFNESS_VALVE_OUT, TLE9210X_HIGHZ);
+    }
+}
+";
+            var result = _parser.Parse(source);
+
+            // 组内 2 个成员均被保留（不再被 MergeOutputSignals 移除）
+            result.OutputSignals.Should().HaveCount(2);
+            result.Warnings.Should().NotContain(w => w.Contains("已移除"));
+
+            // TLE9210X_LOW → bit0、TLE9210X_HIGH → bit1；各占 1 bit → IsPwm=false
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_LR_STIFFNESS_VALVE_OUT"
+                && !s.IsPwm && s.TestFrameIndex == 0 && s.TestByteIdx == 16 && s.TestBitOffset == 0
+                && s.MonitorByteIdx == 10 && s.MonitorBitOffset == 0);
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_RR_STIFFNESS_VALVE_OUT"
+                && !s.IsPwm && s.TestFrameIndex == 0 && s.TestByteIdx == 16 && s.TestBitOffset == 1
+                && s.MonitorByteIdx == 10 && s.MonitorBitOffset == 1);
+
+            // HIGHZ 的 else 分支不参与位置推导（仅 2 个成员，未被解析为信号）
+            result.OutputSignals.Should().OnlyContain(s =>
+                s.EnumId == "SO_LR_STIFFNESS_VALVE_OUT" || s.EnumId == "SO_RR_STIFFNESS_VALVE_OUT");
+        }
+
+        [Fact]
+        public void Parse_HBridgeGroup_SingleMember_DegradesByLevel_AndWarns()
+        {
+            // if 分支体仅剩 1 个成员（另一成员行被注释）→ 按其电平落位（LOW 落 bit0）并告警
+            var source = @"
+void OutputMonitor(void) {
+    UINT8 s_au8_outputData0[64]={0};
+    s_pduInfo.sdu = s_au8_outputData0;
+    s_pduInfo.id = 0x5FF | CANIF_FD_FLAG;
+    s_au8_outputData0[10] |= ((HWA_GetOutputStatus(SO_LR_STIFFNESS_VALVE_OUT)>0)?1:0) << 0;
+}
+void HWA_vTestOutput(void) {
+    UINT8 g_u8_hwa_test_msg0[64]={0};
+    if((g_u8_hwa_test_msg0[16]&0x01)>>0)
+    {
+        HWA_SetOutput(SO_LR_STIFFNESS_VALVE_OUT, TLE9210X_LOW);
+//        HWA_SetOutput(SO_RR_STIFFNESS_VALVE_OUT, TLE9210X_HIGH);
+    }
+    else if((g_u8_hwa_test_msg0[16]&0x02)>>1)
+    {
+        HWA_SetOutput(SO_LR_STIFFNESS_VALVE_OUT, TLE9210X_HIGH);
+    }
+    else
+    {
+        HWA_SetOutput(SO_LR_STIFFNESS_VALVE_OUT, TLE9210X_HIGHZ);
+    }
+}
+";
+            var result = _parser.Parse(source);
+
+            result.Warnings.Should().Contain(w => w.Contains("H桥") && w.Contains("不足 2 个"));
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_LR_STIFFNESS_VALVE_OUT"
+                && !s.IsPwm && s.TestByteIdx == 16 && s.TestBitOffset == 0 && s.MonitorByteIdx == 10);
+        }
     }
 }

@@ -186,6 +186,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 | OutputMonitor（三元归一化） | `s_au8_outputData{N}[b] \|= ((HWA_GetOutputStatus(ENUM)>0)?1:0) << bit;` | 同上——三元是「PWM 类 + `L9305_POINT_OUT`」的 getter 形态，**不代表 PWM**；`IsPwm` 由 `HWA_vTestOutput` 形态给出 |
 | HWA_vTestOutput（PWM） | `HWA_SetOutput(ENUM, g_u8_hwa_test_msg{N}[b]);` | `OutputSignals`（Test 位置，`TestBitOffset=0`）；整字节传值 → `IsPwm=true` |
 | HWA_vTestOutput（DIG） | `HWA_SetOutput(ENUM, (g_u8_hwa_test_msg{N}[b]&0xMM)>>bit);` | 同上（含位偏移）；掩码位解包 → `IsPwm=false` |
+| HWA_vTestOutput（H 桥三态组） | `if((msg{N}[b]&0xMM)>>bit0){HWA_SetOutput(E0,TLE9210X_LOW);HWA_SetOutput(E1,TLE9210X_HIGH);} else if(...>>bit1){...} else {...TLE9210X_HIGHZ...}` | `OutputSignals`（Test 位置）：`if` 条件取 `frame/byte/bit0`、`else if` 条件取 `bit1`；`if` 分支体按电平落位（`TLE9210X_LOW→bit0`、`TLE9210X_HIGH→bit1`）；组内成员各占 1 bit → `IsPwm=false`；`TLE9210X_HIGHZ` 的 `else` 分支不参与位置推导（`IoSourceParser.cs:57`-`79`、`508`-`534`） |
 | AdcMonitor（MCU） | `s_au8_AdcData{N}[b] = HWA_GetAnalogMcuData(ENUM);` | `AdcSignals`，`AdcType="MCU"` |
 | AdcMonitor（MUX） | `s_au8_AdcData{N}[b] = HWA_GetAnalogMuxData(AN_MUX_x, MUX_CHy);` | `AdcSignals`，`EnumId="AN_MUX_x,MUX_CHy"`，`AdcType="MUX"` |
 
@@ -355,6 +356,8 @@ HwaJsonGenerationView.xaml
 | `Signals[].FrameIndex/MonitorByteIdx/MonitorBitOffset` | int | 监控帧位置；负值钳制为 0 | VM `432`-`434` |
 | `Signals[].Description` | string | 恒 `""` | VM `435` |
 
+> **H 桥成员约定**：H 桥三态组（如 `SO_LR_STIFFNESS_VALVE_OUT` / `SO_RR_STIFFNESS_VALVE_OUT`）的成员在测试帧中各占 1 bit（`TestBitOffset` 为 0/1），与普通数字量同构，故其 `IsPwm` 写为 `false`——保证消费端按位写不会覆盖同组另一 bit。JSON 字段集不区分 H 桥与普通数字量，`TestByteIdx` 相同而 `TestBitOffset` 相邻（0/1）是唯一线索。
+
 ```json
 {
   "GeneratedAt": "2025-01-20 14:32:05",
@@ -472,6 +475,7 @@ HwaJsonGenerationView.xaml
 | EX-16 | 解析后未换文件重复生成 | 连续两次生成 | 第二次的新 CTS 取消第一次；文件最终一致，无异常（VM `277`-`282`） |
 | EX-17 | 拖入多个 `.c` | 传入两个 `.c` 路径 | 只加载第一个（`break`，VM `194`） |
 | EX-18 | 注释中含匹配模式 | 把 `HWA_GetInput(...)` 行整行注释 | 该信号不被解析（注释先剥离，`IoSourceParser.cs:114`） |
+| EX-19 | H 桥组内成员被注释（未勾选） | 组内仅剩 1 个 `HWA_SetOutput(E, TLE9210X_LOW/HIGH)` 行 | 按电平落位（`LOW→bit0`/`HIGH→bit1`），并告警 `"HWA_vTestOutput(H桥): 组成员不足 2 个"`；组内成员全部缺失则整块跳过并告警（`IoSourceParser.cs:518`-`526`；测试 `IoSourceParserTests.cs:200`） |
 
 ### 6.3 可测性说明
 
@@ -483,5 +487,5 @@ HwaJsonGenerationView.xaml
 | 私有方法入口 | `ExecuteParseAsync` / `ExecuteGenerateAsync` / `LoadFile` / `WriteJsonAsync` / `ValidateFileSize` 均为私有，需反射调用（可复用 `Allinone.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` 为 `async void` 路径，不可直接 await |
 | 输出路径隔离 | 输出目录固定为 `AppDomain.CurrentDomain.BaseDirectory\Files`，测试进程即测试宿主目录；用例需在断言后清理 `input.json` / `output.json` / `analog.json` 及 `.tmp` |
 | 不可直接自动化的部分 | `ExecuteBrowseFile` 内含 `OpenFileDialog`（VM `172`），需 UI 自动化或抽出对话框接口；`DropFilesCommand` 路径可完全单测（不依赖真实拖拽） |
-| 既有测试基线 | `Allinone.Tests/ViewModels/HwaCommandGuardTests.cs`（构造非空校验、Browse/Drop 忙态禁用共 3 个用例覆盖本页）；解析器侧 `Allinone.Tests/Services/IoSourceParserTests.cs`（6 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析） |
+| 既有测试基线 | `Allinone.Tests/ViewModels/HwaCommandGuardTests.cs`（构造非空校验、Browse/Drop 忙态禁用共 3 个用例覆盖本页）；解析器侧 `Allinone.Tests/Services/IoSourceParserTests.cs`（8 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析、H 桥三态组正常 2 成员、H 桥单成员降级） |
 | 覆盖缺口提示 | 当前无用例覆盖 `ExecuteParseAsync` 状态机、`UpdateStatistics` 映射、3 个 `Build*Config` 映射与 `WriteJsonAsync` 原子写；本章 AC-08~AC-17、EX-13~EX-16 为建议新增的优先用例 |

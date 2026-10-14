@@ -112,7 +112,7 @@ SLAVE1_DIGITAL_INPUT_TABLE  →  SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, SI_S1_HORN
 |---|---|---|
 | 数字量 | 其余 Output 成员 | 1 bit 位打包 |
 | PWM 通道 | `IsPwm`（`outputType` 或 `grpName` 含 "PWM"，且未构成 H 桥组） | 独占 1 字节（先强对齐到字节边界，丢弃当前半字节） |
-| H 桥 | `grpName` 含 "PWM"，且同 `grpName` 内两成员的 `pinIndex` 通道号构成相邻奇偶对（1,2）(3,4)(5,6)(7,8) | 2 bit，不跨字节（剩余 1 bit 时整组跳下一字节）；`pinIndex` 无法提取通道号、或相邻通道号不成对的成员退回 PWM 通道 |
+| H 桥 | `outputType` 为 `DRV780X_PWM_OUT` 或 `SILM9210x_PWM_OUT`，且同 `portName`（芯片选择器）内两成员的 `pinIndex` 通道号构成相邻奇偶对（1,2）(3,4)(5,6)(7,8) | 2 bit，不跨字节（剩余 1 bit 时整组跳下一字节）；`pinIndex` 无法提取通道号、或相邻通道号不成对的成员退回 PWM 通道 |
 
 段1 全局缓冲声明、段5 生成器、段6 接收回调帧数与 VM 预览帧数**共用同一规划结果**，避免四处各自用 `IsPwm` 启发式重推导致口径分叉（旧估算式 `PWM 数 + ⌈非PWM/8⌉` 漏计 PWM 强对齐丢弃的半字节，数字量与 PWM 交替时会欠分配数组）。
 

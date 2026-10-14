@@ -40,26 +40,30 @@ namespace Allinone.Services.HwaIoGen
             // 遍历顺序固定按 GlobalIndex 升序（与既有生成器一致）
             var ordered = outputMembers.OrderBy(m => m.GlobalIndex).ToList();
 
-            // ── 1) H 桥分组：grpName 含 "PWM" 的成员按 grpName 聚合，组内按 pinIndex 通道号配对 ──
-            // 配对规则：通道号必须构成相邻奇偶对 (1,2)(3,4)(5,6)(7,8)，即奇数通道 2k-1 与 2k 成组。
+            // ── 1) H 桥分组：仅 DRV780X_PWM_OUT / SILM9210x_PWM_OUT 两种半桥驱动输出参与 ──
+            // 这两种驱动芯片以「portName（芯片选择器）+ 相邻奇偶通道对」定义 H 桥：同一芯片的奇数通道
+            // 2k-1 与其 +1 通道 2k（如 DR780X_CHANNEL_3 / _4）成组。其余输出类型（含 grpName 含 "PWM"
+            // 的 SA521xxhhp 单通道 PWM）不构成 H 桥组，按「PWM 通道 / 数字量」分支处理。
+            // 配对规则：通道号必须构成相邻奇偶对 (1,2)(3,4)(5,6)(7,8)。
             // 通道号缺失、或相邻通道号不成对的成员不构成 H 桥组，退回 PWM 通道分支处理。
-            var pwmGroupMembers = new Dictionary<string, List<EnumMemberModel>>();
+            var hBridgeCandidates = new Dictionary<string, List<EnumMemberModel>>();
             foreach (var m in outputMembers)
             {
-                if (doutConfigByName.TryGetValue(m.MemberName, out var cfg) && cfg.IsPwmGroup)
-                {
-                    if (!pwmGroupMembers.TryGetValue(cfg.GrpName, out var list))
-                    {
-                        list = new List<EnumMemberModel>();
-                        pwmGroupMembers[cfg.GrpName] = list;
-                    }
+                if (!doutConfigByName.TryGetValue(m.MemberName, out var cfg)
+                    || !IsHBridgeOutputType(OutputTypeClassifier.Classify(cfg.OutputType)))
+                    continue;
 
-                    list.Add(m);
+                if (!hBridgeCandidates.TryGetValue(cfg.PortName, out var list))
+                {
+                    list = new List<EnumMemberModel>();
+                    hBridgeCandidates[cfg.PortName] = list;
                 }
+
+                list.Add(m);
             }
 
-            var pairedGroups = new List<(string GrpName, List<EnumMemberModel> Members)>();
-            foreach (var pair in pwmGroupMembers)
+            var pairedGroups = new List<(string GroupKey, List<EnumMemberModel> Members)>();
+            foreach (var pair in hBridgeCandidates)
             {
                 // 先按通道号升序排列，再自左向右扫描相邻两项
                 var byPin = pair.Value
@@ -112,7 +116,7 @@ namespace Allinone.Services.HwaIoGen
 
                         groupPlans[groupIndex] = new HBridgeGroupPlan
                         {
-                            GrpName = pairedGroups[groupIndex].GrpName,
+                            GroupKey = pairedGroups[groupIndex].GroupKey,
                             MemberNames = pairedGroups[groupIndex].Members.Select(x => x.MemberName).ToList(),
                             ByteIdx = byteIdx,
                             BitIdx = bitIdx,
@@ -194,5 +198,13 @@ namespace Allinone.Services.HwaIoGen
                 FrameCount = frameCount,
             };
         }
+
+        /// <summary>
+        /// 是否为参与 H 桥 PWM 控制代码生成的输出类型——仅 <see cref="OutputTypeKind.DRV780X_PWM_OUT"/> /
+        /// <see cref="OutputTypeKind.SILM9210x_PWM_OUT"/> 两种半桥驱动输出。其余类型（含
+        /// <see cref="OutputTypeKind.SA521xxhhp_PWM_OUT"/> 等单通道 PWM）不构成 H 桥组。
+        /// </summary>
+        private static bool IsHBridgeOutputType(OutputTypeKind kind)
+            => kind is OutputTypeKind.DRV780X_PWM_OUT or OutputTypeKind.SILM9210x_PWM_OUT;
     }
 }

@@ -11,8 +11,8 @@ namespace Allinone.Tests.Services
     /// <summary>
     /// OutputLayoutPlanner 测试。
     /// 验证 HWA_vTestOutput 的布局单点规划：数字量位打包 / PWM 通道整字节强对齐 /
-    /// H 桥按 pinIndex 相邻奇偶通道配对占 2 bit，以及真实占用字节数
-    /// （修正旧估算式在「数字量与 PWM 交替」场景下的欠分配）。
+    /// H 桥（仅 DRV780X_PWM_OUT / SILM9210x_PWM_OUT，同芯片按 pinIndex 相邻奇偶通道配对）占 2 bit，
+    /// 以及真实占用字节数（修正旧估算式在「数字量与 PWM 交替」场景下的欠分配）。
     /// </summary>
     public class OutputLayoutPlannerTests
     {
@@ -30,7 +30,7 @@ namespace Allinone.Tests.Services
             IsPwm = false,
         };
 
-        /// <summary>构造 PWM 通道 Output 成员（不在 PWM 分组内，故走 PWM 通道分支）</summary>
+        /// <summary>构造 PWM 通道 Output 成员（非 H 桥驱动类型，故走 PWM 通道分支）</summary>
         private static EnumMemberModel Pwm(string name, int globalIndex) => new()
         {
             MemberName = name,
@@ -40,14 +40,15 @@ namespace Allinone.Tests.Services
         };
 
         /// <summary>
-        /// 构造 PWM 分组配置（grpName 含 "PWM" → IsPwmGroup 为真）。
-        /// <paramref name="pinIndex"/> 为通道号（写入 SA52106HHP_HB{n} 形式）；传 null 表示无通道号。
+        /// 构造 H 桥候选配置（outputType = DRV780X_PWM_OUT，仅该类型与 SILM9210x_PWM_OUT 参与 H 桥分组）。
+        /// <paramref name="portName"/> 为芯片选择器（分组键）；<paramref name="pinIndex"/> 为通道号
+        /// （写入 DR780X_CHANNEL{n} 形式）；传 null 表示无通道号。
         /// </summary>
-        private static DoutConfigModel PwmGroupConfig(string grpName, int? pinIndex = null) => new()
+        private static DoutConfigModel HBridgeConfig(string portName, int? pinIndex = null) => new()
         {
-            OutputType = "PWM_OUT",
-            GrpName = grpName,
-            PinIndex = pinIndex.HasValue ? $"SA52106HHP_HB{pinIndex.Value}" : string.Empty,
+            OutputType = "DRV780X_PWM_OUT",
+            PortName = portName,
+            PinIndex = pinIndex.HasValue ? $"DR780X_CHANNEL_{pinIndex.Value}" : string.Empty,
         };
 
         [Fact]
@@ -96,14 +97,14 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM1", 2),
+                ["SO_HB_A"] = HBridgeConfig("DR780X_SEL_1", 1),
+                ["SO_HB_B"] = HBridgeConfig("DR780X_SEL_1", 2),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
 
             plan.HBridgeGroups.Should().HaveCount(1);
-            plan.HBridgeGroups[0].GrpName.Should().Be("SA52106HHP_PWM1");
+            plan.HBridgeGroups[0].GroupKey.Should().Be("DR780X_SEL_1");
             plan.HBridgeGroups[0].MemberNames.Should().Equal("SO_HB_A", "SO_HB_B");
             plan.HBridgeGroups[0].ByteIdx.Should().Be(0);
             plan.HBridgeGroups[0].BitIdx.Should().Be(0);
@@ -146,8 +147,8 @@ namespace Allinone.Tests.Services
 
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM2", 1),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM2", 2),
+                ["SO_HB_A"] = HBridgeConfig("DR780X_SEL_1", 1),
+                ["SO_HB_B"] = HBridgeConfig("DR780X_SEL_1", 2),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -218,9 +219,9 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void Plan_PwmGroupPins1And2_FormsHBridgeInPinOrder()
+        public void Plan_HBridgeChipPins1And2_FormsHBridgeInPinOrder()
         {
-            // 同组通道号 1、2 构成相邻奇偶对；组内顺序取通道号升序，与声明顺序无关
+            // 同芯片通道号 1、2 构成相邻奇偶对；组内顺序取通道号升序，与声明顺序无关
             var members = new List<EnumMemberModel>
             {
                 Pwm("SO_HB_B", 0),
@@ -228,8 +229,8 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM1", 2),
+                ["SO_HB_A"] = HBridgeConfig("DR780X_SEL_1", 1),
+                ["SO_HB_B"] = HBridgeConfig("DR780X_SEL_1", 2),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -240,7 +241,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void Plan_PwmGroupPins1To4_FormsTwoHBridgeGroups()
+        public void Plan_HBridgeChipPins1To4_FormsTwoHBridgeGroups()
         {
             var members = new List<EnumMemberModel>
             {
@@ -251,10 +252,10 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB1"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
-                ["SO_HB2"] = PwmGroupConfig("SA52106HHP_PWM1", 2),
-                ["SO_HB3"] = PwmGroupConfig("SA52106HHP_PWM1", 3),
-                ["SO_HB4"] = PwmGroupConfig("SA52106HHP_PWM1", 4),
+                ["SO_HB1"] = HBridgeConfig("DR780X_SEL_1", 1),
+                ["SO_HB2"] = HBridgeConfig("DR780X_SEL_1", 2),
+                ["SO_HB3"] = HBridgeConfig("DR780X_SEL_1", 3),
+                ["SO_HB4"] = HBridgeConfig("DR780X_SEL_1", 4),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -266,7 +267,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void Plan_PwmGroupPinsNotAdjacentPair_NoHBridgeGroup()
+        public void Plan_HBridgeChipPinsNotAdjacentPair_NoHBridgeGroup()
         {
             // 通道号 1 与 3 不构成相邻奇偶对（缺 2），两者均退回 PWM 通道分支
             var members = new List<EnumMemberModel>
@@ -276,8 +277,8 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1", 1),
-                ["SO_HB_C"] = PwmGroupConfig("SA52106HHP_PWM1", 3),
+                ["SO_HB_A"] = HBridgeConfig("DR780X_SEL_1", 1),
+                ["SO_HB_C"] = HBridgeConfig("DR780X_SEL_1", 3),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -288,7 +289,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void Plan_PwmGroupWithoutPinIndex_NoHBridgeGroup()
+        public void Plan_HBridgeChipWithoutPinIndex_NoHBridgeGroup()
         {
             // pinIndex 无法提取通道号 → 不参与 H 桥配对
             var members = new List<EnumMemberModel>
@@ -298,8 +299,8 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM1"),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM1"),
+                ["SO_HB_A"] = HBridgeConfig("DR780X_SEL_1"),
+                ["SO_HB_B"] = HBridgeConfig("DR780X_SEL_1"),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -309,9 +310,9 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void Plan_PwmGroupLeftoverOddPin_FallsBackToPwmChannel()
+        public void Plan_HBridgeChipLeftoverOddPin_FallsBackToPwmChannel()
         {
-            // 同组通道号 1、2、5：仅 (1,2) 成组，通道 5 无 6 配对 → 退回 PWM 通道分支
+            // 同芯片通道号 1、2、5：仅 (1,2) 成组，通道 5 无 6 配对 → 退回 PWM 通道分支
             var members = new List<EnumMemberModel>
             {
                 Pwm("SO_HB_A", 0),
@@ -320,9 +321,9 @@ namespace Allinone.Tests.Services
             };
             var configs = new Dictionary<string, DoutConfigModel>
             {
-                ["SO_HB_A"] = PwmGroupConfig("SA52106HHP_PWM3", 1),
-                ["SO_HB_B"] = PwmGroupConfig("SA52106HHP_PWM3", 2),
-                ["SO_HB_E"] = PwmGroupConfig("SA52106HHP_PWM3", 5),
+                ["SO_HB_A"] = HBridgeConfig("DR780X_SEL_1", 1),
+                ["SO_HB_B"] = HBridgeConfig("DR780X_SEL_1", 2),
+                ["SO_HB_E"] = HBridgeConfig("DR780X_SEL_1", 5),
             };
 
             var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
@@ -331,6 +332,27 @@ namespace Allinone.Tests.Services
             plan.Find("SO_HB_A")!.Form.Should().Be(OutputLayoutForm.HBridge);
             plan.Find("SO_HB_E")!.Form.Should().Be(OutputLayoutForm.PwmChannel);
             plan.TotalBytes.Should().Be(2);
+        }
+
+        [Fact]
+        public void Plan_NonHBridgeOutputType_SameChipAdjacentPins_NoHBridgeGroup()
+        {
+            // 非 H 桥输出类型（如 SA521xxhhp_PWM_OUT）即使同芯片相邻通道号也不成组，退回 PWM 通道分支
+            var members = new List<EnumMemberModel>
+            {
+                Pwm("SO_P_A", 0),
+                Pwm("SO_P_B", 1),
+            };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_P_A"] = new() { OutputType = "SA521xxhhp_PWM_OUT", GrpName = "SA52106HHP_PWM1", PortName = "SA52106HHP_SEL_5", PinIndex = "SA52106HHP_HB1" },
+                ["SO_P_B"] = new() { OutputType = "SA521xxhhp_PWM_OUT", GrpName = "SA52106HHP_PWM4", PortName = "SA52106HHP_SEL_5", PinIndex = "SA52106HHP_HB2" },
+            };
+
+            var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
+
+            plan.HBridgeGroups.Should().BeEmpty();
+            plan.Entries.Should().OnlyContain(e => e.Form == OutputLayoutForm.PwmChannel);
         }
 
         [Fact]
