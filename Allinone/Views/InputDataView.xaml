@@ -56,19 +56,21 @@
         <!--
             悬浮统计徽标（右下角）：卡片总数 / 当前点亮数
             ── 位置：右下角悬浮——不干扰左上起读动线，也不占用顶部（后续加搜索框/工具条不冲突）
-            ── 尺寸：直径 68（卡片宽 170 的 40%），再大就会盖住右下角整张卡片的信息
-            ── 边距：右/下等值 24——右值须先容下 ItemsControl 内 ~17px 的纵向滚动条
-              （VerticalScrollBarVisibility=Auto），余 7px 才不至于看着贴边；底部同值保持对称
+            ── 尺寸：直径 56（卡片宽 170 的 33%），再大就会盖住右下角整张卡片的信息
+            ── 内容：单行「点亮数 / 总数」（12 / 67）——分子 18 绿色加粗、分母 12 灰色
+            ── 边距：底部 16；右侧 33 = 16 + 滚动条宽度——右邻是 ItemsControl 内
+              VerticalScrollBarVisibility=Auto 的垂直滚动条（SystemParameters.VerticalScrollBarWidth
+              ≈ 17.33），右侧须先让出滚动条宽度，徽标到滚动条的视觉间距才与到底边的相等
             ── IsHitTestVisible="False"：纯展示层，避免吞掉鼠标事件（根 UserControl 的右键菜单
               依赖命中测试把右键事件冒泡到根元素，徽标区域同样要能弹出菜单）
             ── 配置加载失败时卡片为空，此时隐藏徽标，避免"0 / 共 0 张"噪声
         -->
-        <Border Width="68"
-                Height="68"
-                CornerRadius="34"
+        <Border Width="56"
+                Height="56"
+                CornerRadius="28"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Bottom"
-                Margin="0,0,24,24"
+                Margin="0,0,33,16"
                 Background="#F2FFFFFF"
                 BorderBrush="{StaticResource CardBorderIdleBrush}"
                 BorderThickness="1"
@@ -83,18 +85,21 @@
                     </Style.Triggers>
                 </Style>
             </Border.Style>
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="{Binding LitCardCount}"
-                           HorizontalAlignment="Center"
-                           FontSize="20"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource CardActiveBrush}" />
-                <TextBlock Text="{Binding TotalCardCount, StringFormat='共 {0} 张'}"
-                           HorizontalAlignment="Center"
-                           Margin="0,1,0,0"
-                           FontSize="10"
-                           Foreground="{StaticResource CardSubTextBrush}" />
-            </StackPanel>
+            <!--
+                单行「点亮数 / 总数」：两个 Run 同处一个 TextBlock，自动共享基线，
+                两种字号无需手工对齐（并排 StackPanel 反而要手调 VerticalAlignment）。
+                注意 1：Run 之间的换行与缩进会被当作空白字符渲染，故两个 Run 紧邻写在同一行。
+                注意 2：Run.Text 的绑定默认模式是 TwoWay（不同于 TextBlock.Text），
+                       而 LitCardCount/TotalCardCount 是只读属性，故必须显式声明 Mode=OneWay，
+                       否则 XAML 加载即抛 InvalidOperationException。
+            -->
+            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Run Text="{Binding LitCardCount, Mode=OneWay}"
+                     FontSize="18" FontWeight="SemiBold"
+                     Foreground="{StaticResource CardActiveBrush}" /><Run Text="{Binding TotalCardCount, Mode=OneWay, StringFormat=' / {0}'}"
+                     FontSize="12"
+                     Foreground="{StaticResource CardSubTextBrush}" />
+            </TextBlock>
         </Border>
     </Grid>
 </UserControl>
