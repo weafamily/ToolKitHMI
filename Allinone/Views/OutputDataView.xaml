@@ -30,26 +30,83 @@
         ── ScrollViewer.CanContentScroll="True" 按项滚动（虚拟化强制要求）
         ── VirtualizingPanel.VirtualizationMode="Recycling" 容器复用，减少 GC 压力
     -->
-    <ItemsControl ItemsSource="{Binding Cards}"
-                  ItemTemplate="{StaticResource OutputDataCardTemplate}"
-                  ScrollViewer.CanContentScroll="True"
-                  VirtualizingPanel.IsVirtualizing="True"
-                  VirtualizingPanel.VirtualizationMode="Recycling">
-        <ItemsControl.Template>
-            <ControlTemplate TargetType="ItemsControl">
-                <ScrollViewer CanContentScroll="True"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Padding="10">
-                    <ItemsPresenter />
-                </ScrollViewer>
-            </ControlTemplate>
-        </ItemsControl.Template>
-        <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate>
-                <wp:VirtualizingWrapPanel Orientation="Horizontal"
-                                          HorizontalAlignment="Left" />
-            </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-    </ItemsControl>
+    <!--
+        外层 Grid 只为承载悬浮层：统计徽标必须位于 ItemsControl（及其模板内 ScrollViewer）之外，
+        否则会随内容滚动、甚至被虚拟化裁掉
+    -->
+    <Grid>
+        <ItemsControl ItemsSource="{Binding Cards}"
+                      ItemTemplate="{StaticResource OutputDataCardTemplate}"
+                      ScrollViewer.CanContentScroll="True"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer CanContentScroll="True"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="10">
+                        <ItemsPresenter />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <wp:VirtualizingWrapPanel Orientation="Horizontal"
+                                              HorizontalAlignment="Left" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
+
+        <!--
+            悬浮统计徽标（右下角）：「运行中数 / 总数」
+            ── 位置：右下角悬浮——不干扰左上起读动线，也不占用顶部（后续加搜索框/工具条不冲突）
+            ── 尺寸：直径 56（卡片宽 170 的 33%），再大就会盖住右下角整张卡片的信息
+            ── 内容：单行「运行中数 / 总数」——分子 18 绿色加粗、分母 12 灰色
+              （分子统计 IsRunning，即监控帧 Rx 反馈的"ECU 输出中"绿色卡片；
+                与输入页"点亮数 / 总数"同源，均统计绿色活跃态）
+            ── 边距：底部 16；右侧 33 = 16 + 滚动条宽度——右邻是 ItemsControl 内
+              VerticalScrollBarVisibility=Auto 的垂直滚动条（SystemParameters.VerticalScrollBarWidth
+              ≈ 17.33），右侧须先让出滚动条宽度，徽标到滚动条的视觉间距才与到底边的相等
+            ── IsHitTestVisible="False"：纯展示层，避免吞掉鼠标事件（根 UserControl 的右键菜单
+              依赖命中测试把右键事件冒泡到根元素，徽标区域同样要能弹出菜单）
+            ── 配置加载失败时卡片为空，此时隐藏徽标，避免"0 / 共 0 张"噪声
+        -->
+        <Border Width="56"
+                Height="56"
+                CornerRadius="28"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="0,0,33,16"
+                Background="#F2FFFFFF"
+                BorderBrush="{StaticResource OutputCardBorderIdleBrush}"
+                BorderThickness="1"
+                IsHitTestVisible="False">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding TotalCardCount}" Value="0">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <!--
+                单行「运行中数 / 总数」：两个 Run 同处一个 TextBlock，自动共享基线，
+                两种字号无需手工对齐（并排 StackPanel 反而要手调 VerticalAlignment）。
+                注意 1：Run 之间的换行与缩进会被当作空白字符渲染，故两个 Run 紧邻写在同一行。
+                注意 2：Run.Text 的绑定默认模式是 TwoWay（不同于 TextBlock.Text），
+                       而 RunningCardCount/TotalCardCount 是只读属性，故必须显式声明 Mode=OneWay，
+                       否则 XAML 加载即抛 InvalidOperationException。
+            -->
+            <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Run Text="{Binding RunningCardCount, Mode=OneWay}"
+                     FontSize="18" FontWeight="SemiBold"
+                     Foreground="{StaticResource OutputCardActiveBrush}" /><Run Text="{Binding TotalCardCount, Mode=OneWay, StringFormat=' / {0}'}"
+                     FontSize="12"
+                     Foreground="{StaticResource OutputCardSubTextBrush}" />
+            </TextBlock>
+        </Border>
+    </Grid>
 </UserControl>

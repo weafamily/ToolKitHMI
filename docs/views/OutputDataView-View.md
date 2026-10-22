@@ -1,6 +1,8 @@
 # OutputDataView 规格文档（输出控制页）
 
-> 版本 1.4　基线：`Views/OutputDataView.xaml`(46 行)、`ViewModels/OutputDataViewModel.cs`(827 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `OutputDataViewModel.cs` 行号。
+> 版本 1.5　基线：`Views/OutputDataView.xaml`(112 行)、`ViewModels/OutputDataViewModel.cs`(977 行)、`Allinone.Tests/ViewModels/OutputDataViewModelTests.cs`(560 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `OutputDataViewModel.cs` 行号。
+
+> 版本 1.5 变更（卡片统计徽标 + 计数契约）：① 视图右下角新增悬浮统计徽标「运行中 / 总数」（`TotalCardCount=0` 时 Collapsed，`IsHitTestVisible=False` 保留根右键菜单，`Run.Text` 显式 `Mode=OneWay`）；② VM 新增只读绑定属性 `TotalCardCount` / `RunningCardCount`——总数在加载/重载完成后回填，运行中数由 `SetCardRunning` O(1) 增量维护（同一状态重复帧不重复计数），`ClearAllRunning` 批量熄灭并一次性归零；③ 加载开头、加载失败回滚路径同步归零统计（`Cards.Clear()` 后 `TotalCardCount=0` / `RunningCardCount=0`，避免残留部分卡片与徽标不一致）；④ 断连回调先置 `_channelDisconnected` 再排队清空，迟到帧回调据此放弃写入，保证「断连即全灭」不被旧帧破坏；⑤ `OutputDataCardSubTitleStyle` 改用 `OutputCardSubTextBrush` 资源（消除 `#6B707B` 重复常量）；⑥ 新增 5 条回归用例（加载回填 / 重复帧幂等 / 离开归零 / 重载回填 / 断连迟到帧）。
 
 > 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\output.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.output.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「加载外部 JSON 配置文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`LoadAsync<T>(embeddedResourceName, ct)` 仅内嵌 / `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`ClearAllOutputs()` 调用从 `OnNavigatedTo` 移入 `ReloadCoreAsync` 末尾（try/catch 之后、重建 `_testFrameMap` 之后），故导航进入与右键重载外部配置都会复位卡片并以新测试帧映射发全 0 清空帧。
 
@@ -33,6 +35,7 @@
 | UC-OUT-09 | 加载期离开 / 配置缺失损坏 | 大配置；或无有效 `output.json` | 未完成加载即 `OnNavigatedFrom`；或直接进入 | 前者在途加载被取消（`:699→795-802`），续体以取消结束、**不清空输出**、不注册观察者（`:533-539, :551`）；后者卡片 0 张 + Error/Warn，不崩溃（`:265-271, :286-290`） |
 | UC-OUT-10 | 取消后重新进入 | 承接 UC-OUT-09 | 再次导航进入本页 | 新取消源生效（`:520-526`），配置正常加载、清空输出并注册观察者（`:531, :569`，清空在 `ReloadCoreAsync` 末尾） |
 | UC-OUT-11 | 右键加载外部配置 | 页面激活 | 页面空白区右键 → 「加载外部 JSON 配置文件」→ 选定合法 `output.json`（取消选择则不生效） | 卡片按所选文件重建，并 `ClearAllOutputs()` 复位全部卡片、**以新测试帧映射向各 `TestCanId` 发全 0 帧**；Info 记来源为文件绝对路径 |
+| UC-OUT-12 | 查看卡片运行统计 | 页面激活 | 观察右下角悬浮徽标 | 显示「运行中数 / 总数」；总数在加载/重载后回填，运行中数随监控帧增减；离开/断连/重载后归零；总数为 0 时徽标隐藏（`:107-127`、`OutputDataView.xaml:75-110`） |
 
 ### 1.3 功能清单
 
@@ -52,6 +55,7 @@
 | F-12 | 条件编译日志 | 全流程 | `:60-67` | `ENABLE_LOG_OUTPUTDATA`（`Allinone.csproj:8` 已开启）；Error 级无条件输出 |
 | F-13 | 在途加载取消 | `OnNavigatedFrom` / `Destroy` | `:699, :718` → `CancelPendingLoad`（`:795-802`） | 换出 `_loadCts` 后 `Cancel` + `Dispose`（幂等，P1-2） |
 | F-14 | 右键加载外部配置 | 根 `UserControl` 右键菜单「加载外部 JSON 配置文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 重建卡片；取消静默返回；读取/解析失败 Warn 后回退内嵌资源；**重载后 `ClearAllOutputs()` 复位全部卡片（`IsSelected=false`/`PwmDutyCycle=0`）并以新测试帧映射向各 `TestCanId` 发全 0 帧** |
+| F-15 | 卡片统计徽标 | 加载 / 监控帧 / 离开 / 断连 / 重载 | `:107-127`、`:164-171`、`:296`、`:916-935`、`OutputDataView.xaml:75-110` | `TotalCardCount` 加载成功后回填、重载与失败路径归零；`RunningCardCount` 仅经 `SetCardRunning` 增减、`ClearAllRunning` 归零；断连后迟到帧不写入（`_channelDisconnected`） |
 
 ### 1.4 非功能需求
 
@@ -63,6 +67,7 @@
 | 渲染性能 / 派发吞吐 | 虚拟化仅渲染可视区域；观察者派发有界队列 4096 + 批量 64/批，满则丢新帧 + Warn | `OutputDataView.xaml:26-28,41-42`、`CanMessageSubject.cs:32,35,156-161` |
 | 资源回收 / 抗导航竞态 | `KeepAlive=false` + `OnNavigatedFrom` + `Destroy` 双重注销；加载期离开不得清空输出与注册观察者：`ActivationScope` 代际守卫（`:551` 会话失效即返回，不执行 `ClearAllOutputs`）+ `_loadCts` 取消令牌双重约束 | `:687,696,715`（Leave）、`:699,718`（CancelPendingLoad）、`:702,721`（DetachObserver）、`:551` |
 | 迭代安全 / 编码 | 清空帧发送前对 `_testFrameMap` 做快照；配置读取由加载器统一以 UTF-8 读取（`JsonConfigLoader.cs:74`），编码异常经结果对象上报 | `:640-649`、`:145-146` |
+| 统计一致性 | 总数与 `Cards` 同源（加载/重载后回填）；运行中数仅经 `SetCardRunning` 增减，同状态重复帧不重复计数；离开/断连/重载/加载失败一律归零；断连后迟到帧不得重亮 | `:164-171,296,307-318,916-935`；`OutputDataViewModelTests.cs:435-558` |
 
 ---
 
@@ -73,20 +78,25 @@
 ```
 OutputDataView.xaml (UserControl, prism:AutoWireViewModel=True)
   ├─ UserControl.Resources → MergedDictionaries: /Styles/OutputDataCardStyles.xaml (:10-12)
-  └─ ItemsControl ItemsSource={Binding Cards}                                      (:24)
-       ├─ ControlTemplate: ScrollViewer(CanContentScroll=True) + ItemsPresenter     (:29-38)
-       ├─ ItemsPanel:      wp:VirtualizingWrapPanel(Horizontal)                      (:39-44)
-       └─ ItemTemplate:    OutputDataCardTemplate (OutputDataCardStyles.xaml:75)
-             ├─ b:EventTrigger MouseLeftButtonUp → InvokeCommandAction
-             │    Command={Binding DataContext.CardClickCommand,
-             │      RelativeSource={RelativeSource AncestorType=ItemsControl}}
-             │    CommandParameter={Binding}                        (…:78-83)
-             ├─ Border{BorderBrush}      ← IsRunning（ECU 反馈）经 DataTrigger 切换冻结画刷
-             ├─ Ellipse{Fill}            ← IsSelected（下发意图）经 DataTrigger 切换冻结画刷
-             └─ TextBlock{PwmDutyText}   ← 仅 IsPwm=true 可见（DataTrigger …:133-135）
+  ├─ Grid（仅为承载悬浮层，:34-40）
+  │    ├─ ItemsControl ItemsSource={Binding Cards}                                  (:42)
+  │    │    ├─ ControlTemplate: ScrollViewer(CanContentScroll=True) + ItemsPresenter (:47-56)
+  │    │    ├─ ItemsPanel:      wp:VirtualizingWrapPanel(Horizontal)                (:57-62)
+  │    │    └─ ItemTemplate:    OutputDataCardTemplate (OutputDataCardStyles.xaml:75)
+  │    │          ├─ b:EventTrigger MouseLeftButtonUp → InvokeCommandAction
+  │    │          │    Command={Binding DataContext.CardClickCommand,
+  │    │          │      RelativeSource={RelativeSource AncestorType=ItemsControl}}
+  │    │          │    CommandParameter={Binding}                        (…:78-83)
+  │    │          ├─ Border{BorderBrush}      ← IsRunning（ECU 反馈）经 DataTrigger 切换冻结画刷
+  │    │          ├─ Ellipse{Fill}            ← IsSelected（下发意图）经 DataTrigger 切换冻结画刷
+  │    │          └─ TextBlock{PwmDutyText}   ← 仅 IsPwm=true 可见（DataTrigger …:133-135）
+  │    └─ Border 右下角悬浮统计徽标：RunningCardCount / TotalCardCount (:75-110，
+  │         Run.Text 显式 Mode=OneWay；TotalCardCount=0 时 Collapsed；IsHitTestVisible=False)
 OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime (:43)
   ├── ActivationScope _activationScope —— 激活代际守卫，异步初始化竞态防护（:690）
-  └── CancellationTokenSource? _loadCts —— 在途配置加载取消源（P1-2，:108）
+  ├── CancellationTokenSource? _loadCts —— 在途配置加载取消源（P1-2，:108）
+  ├── int TotalCardCount / int RunningCardCount —— 统计徽标数据源（:96-127）
+  └── bool _channelDisconnected —— 断连标志，阻断迟到帧写入（:59-64）
 ```
 
 - `RegisterForNavigation<OutputDataView, OutputDataViewModel>()`（`App.xaml.cs:416`）完成 View↔VM 绑定；构造依赖 `ILogService`(`App.xaml.cs:320`)、`ICanServiceManager`(`:369`)、`IJsonConfigLoader`(`:322`) 均由容器注入。
@@ -97,9 +107,11 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 
 | 类型 | 名称 | 语义 | 行号 |
 |---|---|---|---|
-| 集合属性 | `Cards : ObservableCollection<OutputDataCardModel>` | 唯一对外可观察集合；**加载前先 `Cards.Clear()` 重置**（`IsNavigationTarget` 恒真，同实例重复导航复用不得累积） | `:98`（重置 `:135`） |
-| 命令 | `CardClickCommand : DelegateCommand<OutputDataCardModel>` | 卡片点击入口，参数为被点击卡片 | `:101` |
-| 命令 | `LoadExternalConfigCommand : DelegateCommand` | 右键菜单入口：`AsyncCommandGuard.RunAsync(LoadExternalConfigAsync, OnCommandFailure)` | `:101` |
+| 集合属性 | `Cards : ObservableCollection<OutputDataCardModel>` | 唯一对外可观察集合；**加载前先 `Cards.Clear()` 重置**（`IsNavigationTarget` 恒真，同实例重复导航复用不得累积） | `:101`（重置 `:168`） |
+| 属性 | `TotalCardCount : int`（只读） | 卡片总数，加载成功后在建卡循环结束时回填；加载开始/失败回滚/重载后归零；徽标据此 `Collapsed` | `:107`（重置 `:171`/失败 `:314`/回填 `:296`） |
+| 属性 | `RunningCardCount : int`（只读） | 运行中卡片数（`IsRunning=true`）；仅由 `SetCardRunning` 增量维护、`ClearAllRunning` 一次性归零 | `:118`、`:916-935` |
+| 命令 | `CardClickCommand : DelegateCommand<OutputDataCardModel>` | 卡片点击入口，参数为被点击卡片 | `:125` |
+| 命令 | `LoadExternalConfigCommand : DelegateCommand` | 右键菜单入口：`AsyncCommandGuard.RunAsync(LoadExternalConfigAsync, OnCommandFailure)` | `:128` |
 | 依赖 / 常量 | `_configLoader : IJsonConfigLoader` / `EmbeddedConfigResource`=`"Files.output.json"` | 统一配置加载器；默认内嵌资源逻辑名（已删除常量 `ExternalConfigFileName`，外部文件改由右键菜单手动选定） | `:47` / `:50` |
 | 私有 | `_frameConfig` / `_signalMap` | 反序列化结果 / 监控解析索引（构建后只读；**加载前重置为 null**） | `:55,79`（重置 `:136-137`） |
 | 私有 | `_testFrameMap : Dictionary<int,(uint,bool,int)>` / `_testFrameDataMap : Dictionary<uint,byte[]>` | 测试帧元数据 / **每个 TestCanId 的整帧数据缓存**（跨卡片共享）；**加载前重置**（`_testFrameMap=null`、`_testFrameDataMap.Clear()`） | `:82,89`（重置 `:138-139`） |
@@ -126,8 +138,8 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 | 创建 | 构造函数（`:110-119`） | 赋值 + `CardClickCommand` 初始化 |
 | 激活 | `OnNavigatedTo`（`:513-581`，`async void`） | ① `Enter()`（:516）→ ② 换入新 `_loadCts`（旧源 `Cancel`+`Dispose`，:520-526）→ ③ `await ReloadCoreAsync(loadCts.Token, null)`（:531；取消则记 Info 静默返回，:533-539；**成功后在方法末尾调用 `ClearAllOutputs()`**）→ ④ `finally` CAS 判定后终结本次源（:540-548）→ ⑤ `session.IsCurrent` 校验（失效即静默返回，:551）→ ⑥ 注册观察者（`_canObserver==null && IsAvailable && _signalMap 非空`，:559-580） |
 | 复用 / 持久化 | `IsNavigationTarget`（`:684`）/ `KeepAlive`（`:687`） | 恒 `true` / **false**（离开即移除并触发 `Destroy`） |
-| 失活 | `OnNavigatedFrom`（`:693-708`） | `Leave()`（:696）→ `CancelPendingLoad()`（:699）→ `DetachObserver()`（:702）→ 全部 `IsRunning=false`（:704-707）（`IsSelected` 与缓存不动） |
-| 销毁 | `Destroy`（`:712-727`，`IDestructible`） | 与失活同构（兜底，`CancelPendingLoad` 为销毁兜底）；`App.xaml.cs:104-139` 在 `OnExit` 遍历 Region 主动调用 |
+| 失活 | `OnNavigatedFrom`（`:819-831`） | `Leave()`（:822）→ `CancelPendingLoad()`（:825）→ `DetachObserver()`（:828）→ `ClearAllRunning()`（:830：全部 `IsRunning=false` 且 `RunningCardCount=0`）（`IsSelected` 与缓存不动） |
+| 销毁 | `Destroy`（`:835-847`，`IDestructible`） | 与失活同构（兜底，`CancelPendingLoad` 为销毁兜底）；`ClearAllRunning()` 归零统计；`App.xaml.cs:104-139` 在 `OnExit` 遍历 Region 主动调用 |
 
 > **设计意图（清空语义在进入侧而非离开侧）**：`ClearAllOutputs` 只在加载成功后（`ReloadCoreAsync` 末尾，`OnNavigatedTo` 不再单独调用）执行。离开时 VM 即被销毁、异步 `SendAsync` 可能无法完成，因此把「保证 ECU 不残留输出」的责任放到**下一次进入**：进入即广播全 0 帧，使 UI 初态与 ECU 实际输出一致（`:585-588` 注释「确保默认不输出」）。副作用：离开本页后 ECU 输出会保持到下次进入本页为止。
 
@@ -176,8 +188,9 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 #### 3.2.1 `ReloadCoreAsync(CancellationToken, string? filePath)` → 双映射构建（`:131-272`）
 
 ```
-1. 重置旧状态：Cards.Clear(); _frameConfig=null; _signalMap=null;
-   _testFrameMap=null; _testFrameDataMap.Clear()                               (:135-139)
+1. 重置旧状态：Cards.Clear(); TotalCardCount=0; RunningCardCount=0;
+   _frameConfig=null; _signalMap=null;
+   _testFrameMap=null; _testFrameDataMap.Clear()                               (:168-172)
 2. result = filePath == null
               ? await _configLoader.LoadAsync<OutputFrameConfig>(
                     "Files.output.json"(内嵌逻辑名), cancellationToken)              (:145-146)
@@ -205,15 +218,17 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
    8.4 CanInfo = IsPwm ? "0x{TestCanId:X} Byte{TestByteIdx}"
                        : "0x{TestCanId:X} Byte{TestByteIdx}.{TestBitOffset}"    (:235-237)
    8.5 Cards.Add(OutputDataCardModel{ …见 4.3 卡片字段表 })                      (:239-252)
-9. LogInfo 汇总：卡片数 / 监控 CAN ID 列表 / 测试帧数                            (:256-259)
-10. catch (OperationCanceledException) → throw（取消向上传播，不降级为加载失败）(:261-264)
-    catch (Exception ex) → IsFatal 则 throw；否则 LogError + _frameConfig=null + _signalMap=null
-    （_testFrameMap 不置 null）                                                (:265-271)
+9. TotalCardCount = Cards.Count（统计徽标总数回填）                            (:296)
+10. LogInfo 汇总：卡片数 / 监控 CAN ID 列表 / 测试帧数                           (:299-302)
+11. catch (OperationCanceledException) → throw（取消向上传播，不降级为加载失败）(:307-309)
+    catch (Exception ex) → IsFatal 则 throw；否则 LogError + Cards.Clear() +
+    TotalCardCount=0 + RunningCardCount=0 + _frameConfig/_signalMap=null
+    （_testFrameMap 不置 null，仍用于清空帧）                                  (:307-318)
 ```
 
 不变式：`Cards[i]` 与所有 `SignalParseInfo.CardIndex == i` 一一对应；`_signalMap` 构建完成后为只读。
 
-> **事实提示（可测边界）**：加载**开头即重置**（`Cards.Clear(); _frameConfig=null; _signalMap=null; _testFrameMap=null; _testFrameDataMap.Clear()`，`:135-139`），`cardIndex` 每次从 0 起（`:195`）。`IsNavigationTarget` 恒为 `true`，同实例重复 `OnNavigatedTo` 会复用同一 VM，但卡片**不会累加**（每次加载先清空），`CardIndex` 始终与 `Cards` 索引对齐、测试帧缓存也无残留。生产路径因 `KeepAlive=false` 通常每次新建实例；测试复用实例二次进入后应断言 `Cards.Count` 等于有效信号数（不累积，`OutputDataViewModelTests.cs:231-256`）。
+> **事实提示（可测边界）**：加载**开头即重置**（`Cards.Clear(); TotalCardCount=0; RunningCardCount=0; _frameConfig=null; _signalMap=null; _testFrameMap=null; _testFrameDataMap.Clear()`，`:168-172`），`cardIndex` 每次从 0 起（`:233`）。`IsNavigationTarget` 恒为 `true`，同实例重复 `OnNavigatedTo` 会复用同一 VM，但卡片**不会累加**（每次加载先清空），`CardIndex` 始终与 `Cards` 索引对齐、测试帧缓存也无残留。生产路径因 `KeepAlive=false` 通常每次新建实例；测试复用实例二次进入后应断言 `Cards.Count` 等于有效信号数（不累积，`OutputDataViewModelTests.cs:231-256`）。
 
 #### 3.2.2 `ExecuteCardClick(card)` 全流程（`:313-426`，UI 线程）
 
@@ -270,12 +285,12 @@ SendClearFramesAsync:
 
 要点：清空**不经过** `_testFrameDataMap`（发的是新建全 0 数组），即使缓存已清仍能覆盖 ECU 上次状态；清空**不涉及** `IsRunning`（由监控帧回读自然转灭）；发送为单循环内逐帧 `await`（`:653-681`），不并发压队列。**调用点**：`ReloadCoreAsync` 末尾（try/catch 之后、重建 `_testFrameMap` 之后），故导航进入与右键重载外部配置都会触发清空；`OnNavigatedTo` 中原独立调用已删除。
 
-#### 3.2.4 `HandleMessageReceived()` / `HandleChannelStatusChanged()` / `CancelPendingLoad()` / `DetachObserver()`（`:731-817`）
+#### 3.2.4 `HandleMessageReceived()` / `HandleChannelStatusChanged()` / `CancelPendingLoad()` / `DetachObserver()`（`:851-938`）
 
-解析与 Input 页同构：`Direction != Rx` 返回（`:733`）→ `_signalMap` 本地快照（`:735-737`）→ 派发线程内 `(Data[ByteIdx] >> BitOffset) & 1`（`:746`），帧长不足视为 false（`:744-752`）→ 单次 `UiDispatcher.TryBeginInvoke` 内以 `idx < Cards.Count` 守卫写 `IsRunning`（`:756-765`）；**绝不触碰 `IsSelected`**。
-状态回调：断开 → Warn + 全部 `IsRunning=false`（`:770-780`）；连接 → `GetConnectedChannel()` **未包 try-catch**（`:783`）+ Info，异常将由 `CanMessageSubject.cs:189-194` 隔离——与点击/清空路径显式降级不一致，属可观测差异点（TC-OUT-28）。
-`CancelPendingLoad`（`:795-802`，P1-2）：`cts = Interlocked.Exchange(ref _loadCts, null)`（:797）先换出再取消 → `cts == null` 直接返回（幂等，:798）→ `try { cts.Cancel(); } catch (ObjectDisposedException) { }`（容忍 CTS 已被并发释放，AGENTS §5.2.1-2，:800）→ `cts.Dispose()`（:801）。调用点：`OnNavigatedFrom`（:699）与 `Destroy`（:718）。
-`DetachObserver`（`:804-817`）：`_canObserver==null` 直接返回（幂等）；异常记 Error 但**不复位** `_canObserver`。
+解析与 Input 页同构：`Direction != Rx` 返回（`:853`）→ `_signalMap` 本地快照（`:855-857`）→ 派发线程内 `(Data[ByteIdx] >> BitOffset) & 1`（`:866`），帧长不足视为 false（`:864-872`）→ 单次 `UiDispatcher.TryBeginInvoke` 内先判 `_channelDisconnected`（断连后迟到帧直接放弃，`:879-880`），再以 `idx < Cards.Count` 守卫经 `SetCardRunning` 写 `IsRunning` 并同步 `RunningCardCount`（`:881-890`）；**绝不触碰 `IsSelected`**。
+状态回调：断开 → **先置 `_channelDisconnected=true`**（后台线程写、UI 续体读，`volatile`）+ Warn + 排队 `ClearAllRunning`（全部 `IsRunning=false` 且 `RunningCardCount=0`，`:894-900`）；连接 → `_channelDisconnected=false` + `GetConnectedChannel()` **未包 try-catch**（`:903-906`）+ Info，异常将由 `CanMessageSubject.cs:189-194` 隔离——与点击/清空路径显式降级不一致，属可观测差异点（TC-OUT-28）。
+`CancelPendingLoad`（`:945-952`，P1-2）：`cts = Interlocked.Exchange(ref _loadCts, null)`（:947）先换出再取消 → `cts == null` 直接返回（幂等，:948）→ `try { cts.Cancel(); } catch (ObjectDisposedException) { }`（容忍 CTS 已被并发释放，AGENTS §5.2.1-2，:950）→ `cts.Dispose()`（:951）。调用点：`OnNavigatedFrom`（:825）与 `Destroy`（:841）。
+`DetachObserver`（`:954-967`）：`_canObserver==null` 直接返回（幂等）；异常记 Error 但**不复位** `_canObserver`。
 
 ### 3.3 模块依赖图
 
@@ -313,7 +328,9 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 
 | 共享状态 | 写方 / 读方 | 依据 |
 |---|---|---|
-| `_signalMap` | 加载续体（UI）/ 派发线程 | 构建后只读；热路径经本地快照取引用（`:735`），引用赋值原子 |
+| `_signalMap` | 加载续体（UI）/ 派发线程 | 构建后只读；热路径经本地快照取引用（`:855`），引用赋值原子 |
+| `_channelDisconnected`（`volatile bool`） | 断开/连接回调线程写（`:897,903`）/ 帧回调 UI 续体读（`:879`） | 先置位再排队：清空前后执行的迟到帧都放弃写入；连接回调复位 |
+| `TotalCardCount` / `RunningCardCount` | 仅 UI 线程写（加载续体 `:296,314`、`SetCardRunning` `:921`、`ClearAllRunning` `:936`）/ WPF 绑定读 | 计数与 `Cards` 同源；`PropertyChanged` 均在 UI 线程触发 |
 | `_testFrameDataMap`（普通 `Dictionary`） | 点击 / 清空 / 回滚，均在 UI | **全部访问点在 UI 线程**，串行化天然安全 |
 | `_cardGeneration`（`ConcurrentDictionary`）/ `_nextGeneration` | UI 写（`++`，`:421`；Clear）/ 后台读（回滚判定 `:459`） | 并发容器 + 「相等才回滚」语义；`_nextGeneration` 无跨线程读（值随参数传递） |
 | `_testFrameMap` | 加载续体（UI）/ `SendClearFramesAsync`（后台） | 后台侧先 `ToList()` 快照并 try-catch（`:640-649`） |
@@ -328,16 +345,18 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 
 | 成员 | 签名 | 语义 | 行号 |
 |---|---|---|---|
-| `Cards` | `ObservableCollection<OutputDataCardModel> { get; }` | 卡片集合 | `:98` |
-| `CardClickCommand` | `DelegateCommand<OutputDataCardModel> { get; }` | 卡片点击入口；`null` 参数安全（`:315`） | `:101` |
-| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 右键菜单「加载外部 JSON 配置文件」入口（`AsyncCommandGuard` 包裹 `LoadExternalConfigAsync`） | `:101` |
+| `Cards` | `ObservableCollection<OutputDataCardModel> { get; }` | 卡片集合 | `:101` |
+| `TotalCardCount` | `int { get; private set; }` | 卡片总数，加载/重载成功后回填；=0 时统计徽标 `Collapsed` | `:107` |
+| `RunningCardCount` | `int { get; private set; }` | 运行中卡片数（`IsRunning=true`），增量维护；离开/断连/重载归零 | `:118` |
+| `CardClickCommand` | `DelegateCommand<OutputDataCardModel> { get; }` | 卡片点击入口；`null` 参数安全（`:315`） | `:125` |
+| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 右键菜单「加载外部 JSON 配置文件」入口（`AsyncCommandGuard` 包裹 `LoadExternalConfigAsync`） | `:128` |
 | `ReloadConfigurationAsync` | `Task ReloadConfigurationAsync(string filePath)` | 公开可测入口：按指定文件重建卡片并清空输出；`null`/空白抛 `ArgumentNullException(nameof(filePath))` | —— |
 | `IsNavigationTarget` / `KeepAlive` | `bool` → `true` / `bool => false` | 恒可作为导航目标 / 非持久化 | `:684,687` |
 | `OnNavigatedTo` | `async void OnNavigatedTo(NavigationContext)` | 加载 + 清空输出 + 注册观察者（可取消） | `:513` |
-| `OnNavigatedFrom` / `Destroy` | `void` | 取消在途加载 + 注销 + `IsRunning` 全灭 | `:693,712` |
+| `OnNavigatedFrom` / `Destroy` | `void` | 取消在途加载 + 注销 + `IsRunning` 全灭且统计归零 | `:819,835` |
 | 构造函数 | `OutputDataViewModel(ILogService, ICanServiceManager, IJsonConfigLoader)` | 依赖注入（三依赖非空校验 `:113-115`） | `:110` |
 
-私有实现（仅可行为间接验证）：`ReloadCoreAsync`、`LoadExternalConfigAsync`、`OnCommandFailure`、`LogConfigLoadResult`、`ExecuteCardClick`、`SendTestFrameAsync`、`RollbackIfCurrent`、`RollbackCardState`、`ClearAllOutputs`、`SendClearFramesAsync`、`HandleMessageReceived`、`HandleChannelStatusChanged`、`CancelPendingLoad`、`DetachObserver`、`NowTimestampUs`、`SignalParseInfo`。
+私有实现（仅可行为间接验证）：`ReloadCoreAsync`、`LoadExternalConfigAsync`、`OnCommandFailure`、`LogConfigLoadResult`、`ExecuteCardClick`、`SendTestFrameAsync`、`RollbackIfCurrent`、`RollbackCardState`、`ClearAllOutputs`、`SendClearFramesAsync`、`HandleMessageReceived`、`HandleChannelStatusChanged`、`SetCardRunning`、`ClearAllRunning`、`CancelPendingLoad`、`DetachObserver`、`NowTimestampUs`、`SignalParseInfo`。
 
 ### 4.2 依赖服务调用表
 
@@ -516,6 +535,11 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | TC-OUT-35 | 内嵌替身已加载；已有卡片 `IsSelected=true,PwmDutyCycle=50`；`IsAvailable=true`、`channel=0` | 调用 `ReloadConfigurationAsync(合法文件路径)`（用例 `OutputDataViewModel_ReloadFromValidFile_ClearsOutputsAndSendsZeroClearFrame`） | 卡片按文件内容重建；`ClearAllOutputs()` 复位全部卡片并**以新测试帧映射向各 `TestCanId` 发全 0 帧**；Info 记来源为文件绝对路径 |
 | TC-OUT-36 | 同上 | `ReloadConfigurationAsync(不存在的文件路径)`（用例 `OutputDataViewModel_ReloadFromMissingFile_FallsBackToEmbedded`） | Warn「外部配置文件不可用，已回退内嵌资源」，卡片按内嵌资源生成 |
 | TC-OUT-37 | 同上 | `ReloadConfigurationAsync(null/空白)` | 抛 `ArgumentNullException(nameof(filePath))` |
+| TC-OUT-38 | 内嵌替身配置加载完成 | 读取统计属性 | `TotalCardCount == Cards.Count == 1`；`RunningCardCount == 0`（`OutputDataViewModelTests.cs:466-475`） |
+| TC-OUT-39 | 已注册观察者；监控帧 `Data[0]=0x01` 连续上报两次，再上报 `0x00` | 触发帧回调并泵送 | 两次 high 后 `RunningCardCount == 1`（同状态不重复计数），`IsRunning==true`；low 后归 0（`OutputDataViewModelTests.cs:477-495`） |
+| TC-OUT-40 | `RunningCardCount == 1` | `OnNavigatedFrom` | `RunningCardCount == 0`，全部卡片 `IsRunning==false`（`OutputDataViewModelTests.cs:497-511`） |
+| TC-OUT-41 | `RunningCardCount == 1`；外部配置含 2 信号 | `ReloadConfigurationAsync(合法路径)` | `TotalCardCount == 2`、`RunningCardCount == 0`（`OutputDataViewModelTests.cs:513-538`） |
+| TC-OUT-42 | `RunningCardCount == 1` | 先 `OnChannelStatusChanged(Disconnected)`，紧随其后投递 high 帧，再泵送 | 断连先置 `_channelDisconnected`，迟到帧放弃写入：`RunningCardCount == 0` 且全部 `IsRunning==false`（`OutputDataViewModelTests.cs:540-558`） |
 
 ### 6.2 边界与异常场景
 
@@ -532,10 +556,11 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | `FrameIndex` 重复（监控帧） | 两项同 `FrameIndex` | 加载整体失败（Error），0 张卡片 | `:172,265-271` |
 | `TestFrameIndex` 重复 / 悬空 | 重复键 / 引用不存在测试帧 | 后者覆盖前者不抛异常；悬空静默兜底 `TestCanId=0`（无告警）→ 向 ID 0 发送 | `:180,221-229` |
 | 监控帧长不足 / `MonitorByteIdx` 为负 | 8 字节帧 + `ByteIdx=63` / `ByteIdx=-1` | 前者视为熄灭；后者抛 `IndexOutOfRangeException` 被 Subject 隔离记 Error | `:744-752`、`CanMessageSubject.cs:189` |
-| 导航竞态（进入→离开）/ 重复进入同实例 | 大配置 + 同动作 To/From；连续两次 `OnNavigatedTo` | 前者离开既使会话失效（`:551` 即返回）又取消在途加载（`:699`），`ClearAllOutputs`（`ReloadCoreAsync` 末尾）不执行、不注册观察者，断言不依赖加载是否完成；后者观察者仍只注册 1 次、卡片**不累加**（加载开头重置 `:135-139`）、`CardIndex` 与 `Cards` 索引对齐（`:195`） | `:135-139,195,551,559` |
+| 导航竞态（进入→离开）/ 重复进入同实例 | 大配置 + 同动作 To/From；连续两次 `OnNavigatedTo` | 前者离开既使会话失效（`:551` 即返回）又取消在途加载（`:825`），`ClearAllOutputs`（`ReloadCoreAsync` 末尾）不执行、不注册观察者，断言不依赖加载是否完成；后者观察者仍只注册 1 次、卡片**不累加**（加载开头重置 `:168-172`）、`CardIndex` 与 `Cards` 索引对齐（`:233`） | `:168-172,233,551,559` |
 | 在途加载被取消（P1-2） | 挂起式 `IJsonConfigLoader` 替身 + `ct.Register(TrySetCanceled)` | 令牌 `CanBeCanceled==true`、离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次 | `:520-526,699,795-802`；`OutputDataViewModelTests.cs:264-305` |
 | 无 `Application.Current` / 派发队列饱和 | 纯单测无 WPF Application；高频监控帧 >4096 待派发 | 前者 `TryBeginInvoke` 返回 false 并静默丢弃不抛异常；后者丢弃新帧 + Warn，UI 不冻结 | `:472,756`、`CanMessageSubject.cs:156-161` |
 | `AttachObserver` 抛异常 / Subject 已释放 | Mock 抛出 / `Dispose` 后 `Attach` | `_canObserver=null`，页面仍可点击发送 | `:575-579`、`CanMessageSubject.cs:88-92` |
+| 断连与迟到帧 | 断开回调排队清空后，紧接投递一条 high 监控帧 | `_channelDisconnected` 在断开回调内同步置位，迟到帧回调直接放弃：计数保持 0、卡片不重亮（不再依赖"下一帧自愈"） | `:59-64,879-880,894-900`；`OutputDataViewModelTests.cs:540-558` |
 
 ### 6.3 可测性说明
 

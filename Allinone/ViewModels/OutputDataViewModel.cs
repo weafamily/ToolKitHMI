@@ -56,6 +56,13 @@ namespace Allinone.ViewModels
         /// <summary>CAN 驱动匿名观察者</summary>
         private ICanMessageObserver? _canObserver;
 
+        /// <summary>
+        /// 通道已断开标志：通道断开回调在后台线程先置位再排队清空卡片；
+        /// 与清空同为 Normal 优先级、但排在清空之后执行的迟到帧回调据此放弃写入，
+        /// 避免断连后运行中计数被旧帧重新点亮（断连后不再有新帧自愈）。
+        /// </summary>
+        private volatile bool _channelDisconnected;
+
         private void LogDebug(string message) => _log.Debug(message);
         private void LogInfo(string message) => _log.Info(message);
         private void LogWarn(string message) => _log.Warn(message);
@@ -92,6 +99,27 @@ namespace Allinone.ViewModels
 
         /// <summary>瀑布流卡片集合</summary>
         public ObservableCollection<OutputDataCardModel> Cards { get; } = new();
+
+        private int _totalCardCount;
+        private int _runningCardCount;
+
+        /// <summary>卡片总数（配置加载/重载后回填；供视图右下角悬浮统计徽标显示）</summary>
+        public int TotalCardCount
+        {
+            get => _totalCardCount;
+            private set => SetProperty(ref _totalCardCount, value);
+        }
+
+        /// <summary>
+        /// 当前运行中的卡片数（IsRunning=true，即监控帧 Rx 反馈"ECU 输出中"；供视图右下角悬浮统计徽标显示）。
+        /// 由 <see cref="SetCardRunning"/> 与 <see cref="ClearAllRunning"/> 增量维护，
+        /// 不在刷新时为统计而全量扫描卡片集合（AGENTS §9.1）。
+        /// </summary>
+        public int RunningCardCount
+        {
+            get => _runningCardCount;
+            private set => SetProperty(ref _runningCardCount, value);
+        }
 
         /// <summary>卡片点击命令（切换 ON/OFF 并发送测试帧）</summary>
         public DelegateCommand<OutputDataCardModel> CardClickCommand { get; }
@@ -138,6 +166,11 @@ namespace Allinone.ViewModels
             // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
             Cards.Clear();
+
+            // 统计随卡片集合重置：总数在重建完成后回填，运行中数必然归零
+            TotalCardCount = 0;
+            RunningCardCount = 0;
+
             _frameConfig = null;
             _signalMap = null;
             _testFrameMap = null;
@@ -260,6 +293,8 @@ namespace Allinone.ViewModels
                     cardIndex++;
                 }
 
+                TotalCardCount = Cards.Count;
+
                 var canIds = string.Join(", ", _signalMap.Keys.Select(id => $"0x{id:X}"));
                 LogInfo($"[{nameof(OutputDataViewModel)}] 成功加载 {Cards.Count} 张输出信号卡片，" +
                     $"监听 {_signalMap.Count} 个 CAN ID: {canIds}，" +
@@ -273,6 +308,11 @@ namespace Allinone.ViewModels
             {
                 if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
                 LogError(ex, $"[{nameof(OutputDataViewModel)}] 加载 output.json 失败");
+                // 建卡循环中途失败会残留部分卡片：一并回滚并归零统计，
+                // 避免"界面有卡片、徽标却按 0 张隐藏"的不一致
+                Cards.Clear();
+                TotalCardCount = 0;
+                RunningCardCount = 0;
                 _frameConfig = null;
                 _signalMap = null;
             }
@@ -787,10 +827,7 @@ namespace Allinone.ViewModels
             LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedFrom — 页面失活, 取消 CAN 订阅");
             DetachObserver();
 
-            foreach (var card in Cards)
-            {
-                card.IsRunning = false;
-            }
+            ClearAllRunning();
         }
 
         // ── IDestructible ──
@@ -806,10 +843,7 @@ namespace Allinone.ViewModels
             LogWarn($"[{nameof(OutputDataViewModel)}] Destroy — ViewModel 被销毁");
             DetachObserver();
 
-            foreach (var card in Cards)
-            {
-                card.IsRunning = false;
-            }
+            ClearAllRunning();
         }
 
         // ── CAN 消息处理 ──
@@ -841,11 +875,14 @@ namespace Allinone.ViewModels
             // 切回 UI 线程更新卡片状态（经 UiDispatcher 统一封送，优先级与原默认一致：AGENTS 3.3）
             UiDispatcher.TryBeginInvoke(() =>
             {
+                // 断连已发生：本次回调是清空前排队的旧帧，写入会破坏「断连即全灭」的不变量
+                if (_channelDisconnected) return;
+
                 foreach (var (idx, high) in signalStates)
                 {
                     if (idx < Cards.Count)
                     {
-                        Cards[idx].IsRunning = high;
+                        SetCardRunning(Cards[idx], high);
                     }
                 }
             }, DispatcherPriority.Normal);
@@ -855,21 +892,48 @@ namespace Allinone.ViewModels
         {
             if (!status.IsConnected)
             {
+                // 先置标志再排队：清空之前/之后执行的迟到帧回调都不得再写运行态
+                _channelDisconnected = true;
                 LogWarn($"[{nameof(OutputDataViewModel)}] CAN 通道已断开, 通道 {status.ChannelNumber}, 熄灭所有信号");
-                UiDispatcher.TryBeginInvoke(() =>
-                {
-                    foreach (var card in Cards)
-                    {
-                        card.IsRunning = false;
-                    }
-                }, DispatcherPriority.Normal);
+                UiDispatcher.TryBeginInvoke(ClearAllRunning, DispatcherPriority.Normal);
             }
             else
             {
+                _channelDisconnected = false;
                 var connected = _canManager.GetConnectedChannel();
                 LogInfo($"[{nameof(OutputDataViewModel)}] CAN 通道 {status.ChannelNumber} 已连接, " +
                     $"当前活跃通道: {connected}");
             }
+        }
+
+        // ── 卡片运行统计（视图右下角悬浮统计徽标的数据源） ──
+
+        /// <summary>
+        /// IsRunning 的唯一变更入口（新建卡片的初始赋值除外）：仅状态真变化时写卡片并同步运行中计数。
+        /// 集中写入口有两个目的：① 计数正确性——同一监控帧重复上报同一状态不会重复计数；
+        /// ② 性能——计数 O(1) 增量维护，无需为统计全量扫描卡片集合（AGENTS §9.1）。
+        /// </summary>
+        private void SetCardRunning(OutputDataCardModel card, bool value)
+        {
+            if (card.IsRunning == value) return;
+
+            card.IsRunning = value;
+            RunningCardCount += value ? 1 : -1;
+        }
+
+        /// <summary>
+        /// 熄灭全部卡片（导航离开/销毁/通道断开）：计数器一次性归零。
+        /// 此处不复用 <see cref="SetCardRunning"/>——批量清空的增量总和恒为 -RunningCardCount，
+        /// 逐张计算只是让 O(n) 的遍历再多做一遍无效通知。
+        /// </summary>
+        private void ClearAllRunning()
+        {
+            foreach (var card in Cards)
+            {
+                card.IsRunning = false;
+            }
+
+            RunningCardCount = 0;
         }
 
         // ── 私有辅助 ──

@@ -431,5 +431,130 @@ namespace Allinone.Tests.ViewModels
                 Times.Once,
                 "外部文件不可用必须 Warn 并回退内嵌资源");
         }
+
+        // ──────────── 卡片统计徽标计数契约（TotalCardCount / RunningCardCount） ────────────
+
+        /// <summary>构造 Rx 监控帧（内嵌替身配置的监控帧 0x5FE，Byte0.Bit0 对应唯一卡片）。</summary>
+        private static CanMessage CreateRxMessage(bool high) =>
+            new(0L, 0, 0x5FE,
+                high ? new byte[] { 0x01 } : new byte[] { 0x00 },
+                CanDirectionType.Rx);
+
+        /// <summary>加载内嵌替身配置并捕获观察者句柄，供直接驱动帧/通道状态回调。</summary>
+        private async Task<(OutputDataViewModel Vm, ICanMessageObserver Observer)> CreateLoadedVmAsync()
+        {
+            ICanMessageObserver? observer = null;
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.SetupGet(m => m.IsAvailable).Returns(true);
+            canMock.Setup(m => m.GetConnectedChannel()).Returns(0);
+            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
+                .Callback<ICanMessageObserver>(o => observer = o);
+
+            var vm = new OutputDataViewModel(
+                new Mock<ILogService>(MockBehavior.Loose).Object, canMock.Object,
+                CreateLoader(EmbeddedOutputJson));
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(CreateContext()));
+            await WaitUntilAsync(() => vm.Cards.Count == 1, "内嵌替身配置未在超时内加载完成");
+
+            observer.Should().NotBeNull("配置加载完成后必须注册观察者，测试依赖该句柄驱动回调");
+            return (vm, observer!);
+        }
+
+        /// <summary>加载成功即回填总数；运行中数初态为 0。</summary>
+        [Fact]
+        public async Task OutputDataViewModel_LoadCompleted_TotalCardCountMatchesCards()
+        {
+            var (vm, _) = await CreateLoadedVmAsync();
+
+            vm.TotalCardCount.Should().Be(vm.Cards.Count, "总数必须与重建后的卡片集合一致");
+            vm.TotalCardCount.Should().Be(1);
+            vm.RunningCardCount.Should().Be(0, "新加载的卡片不得处于运行中");
+        }
+
+        /// <summary>同一状态重复上报不得重复计数；high→low 精确减一。</summary>
+        [Fact]
+        public async Task OutputDataViewModel_MonitorFrames_TrackRunningCountWithoutDoubleCounting()
+        {
+            var (vm, observer) = await CreateLoadedVmAsync();
+
+            observer.OnMessageReceived(this, CreateRxMessage(high: true));
+            observer.OnMessageReceived(this, CreateRxMessage(high: true)); // 同状态重复帧
+            await DispatcherHelper.InvokeAsync(() => { });
+
+            vm.Cards[0].IsRunning.Should().BeTrue("位=1 必须点亮卡片");
+            vm.RunningCardCount.Should().Be(1, "同一状态的重复上报不得重复计数");
+
+            observer.OnMessageReceived(this, CreateRxMessage(high: false));
+            await DispatcherHelper.InvokeAsync(() => { });
+
+            vm.Cards[0].IsRunning.Should().BeFalse();
+            vm.RunningCardCount.Should().Be(0, "位=0 必须精确减一");
+        }
+
+        /// <summary>导航离开：全部卡片熄灭且运行中计数归零。</summary>
+        [Fact]
+        public async Task OutputDataViewModel_NavigateAway_ResetsRunningCountAndCards()
+        {
+            var (vm, observer) = await CreateLoadedVmAsync();
+
+            observer.OnMessageReceived(this, CreateRxMessage(high: true));
+            await DispatcherHelper.InvokeAsync(() => { });
+            vm.RunningCardCount.Should().Be(1);
+
+            await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(CreateContext()));
+
+            vm.RunningCardCount.Should().Be(0, "失活页面的统计徽标必须归零");
+            vm.Cards.Should().OnlyContain(c => !c.IsRunning);
+        }
+
+        /// <summary>重载外部配置：总数按新卡片集合回填，运行中数归零（不残留上一份配置的计数）。</summary>
+        [Fact]
+        public async Task OutputDataViewModel_Reload_RecomputesTotalAndClearsRunning()
+        {
+            var (vm, observer) = await CreateLoadedVmAsync();
+
+            observer.OnMessageReceived(this, CreateRxMessage(high: true));
+            await DispatcherHelper.InvokeAsync(() => { });
+            vm.RunningCardCount.Should().Be(1);
+
+            var tempPath = Path.Combine(Path.GetTempPath(), $"OutputReloadCount_{Guid.NewGuid():N}.json");
+            try
+            {
+                File.WriteAllText(tempPath, ExternalOutputJson, new System.Text.UTF8Encoding(false));
+
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                await reload;
+
+                vm.TotalCardCount.Should().Be(2, "总数必须随新配置的卡片集合回填");
+                vm.RunningCardCount.Should().Be(0, "重载后旧运行态不得残留");
+            }
+            finally
+            {
+                File.Delete(tempPath);
+            }
+        }
+
+        /// <summary>断连后迟到的监控帧（排在清空之后执行）不得把运行中计数重新点亮。</summary>
+        [Fact]
+        public async Task OutputDataViewModel_LateFrameAfterDisconnect_DoesNotReviveRunningCount()
+        {
+            var (vm, observer) = await CreateLoadedVmAsync();
+
+            observer.OnMessageReceived(this, CreateRxMessage(high: true));
+            await DispatcherHelper.InvokeAsync(() => { });
+            vm.RunningCardCount.Should().Be(1);
+
+            // 断连回调同步置标志后排队清空；紧随其后的迟到帧回调虽排在清空之后，也必须放弃写入
+            observer.OnChannelStatusChanged(this,
+                new ChannelStatusInfo(0, ChannelConnectionState.Disconnected));
+            observer.OnMessageReceived(this, CreateRxMessage(high: true));
+            await DispatcherHelper.InvokeAsync(() => { });
+
+            vm.RunningCardCount.Should().Be(0, "断连后迟到帧不得重亮运行中计数");
+            vm.Cards.Should().OnlyContain(c => !c.IsRunning);
+        }
     }
 }

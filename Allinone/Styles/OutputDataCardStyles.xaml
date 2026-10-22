@@ -17,6 +17,7 @@
     <SolidColorBrush x:Key="OutputCardActiveBrush" Color="#00A86B" po:Freeze="True" />
     <SolidColorBrush x:Key="OutputStatusDotIdleBrush" Color="#9AA0A6" po:Freeze="True" />
     <SolidColorBrush x:Key="OutputStatusDotActiveBrush" Color="#00C86B" po:Freeze="True" />
+    <SolidColorBrush x:Key="OutputCardSubTextBrush" Color="#6B707B" po:Freeze="True" />
 
     <!--  卡片基样式 (白底圆角 + 浅灰边框 + 间距)；监控反馈 ON → 边框转绿  -->
     <Style x:Key="OutputDataCardBorderStyle" TargetType="Border">
@@ -38,7 +39,7 @@
 
     <!--  中部灰色小字  -->
     <Style x:Key="OutputDataCardSubTitleStyle" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="#6B707B" />
+        <Setter Property="Foreground" Value="{StaticResource OutputCardSubTextBrush}" />
         <Setter Property="FontSize" Value="11" />
         <Setter Property="FontFamily" Value="Consolas" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
