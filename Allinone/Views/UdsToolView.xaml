@@ -19,15 +19,16 @@
         <SolidColorBrush x:Key="UdsPageBg" Color="#F5F7FA" />
         <SolidColorBrush x:Key="UdsPanelBg" Color="#FEFEFF" />
         <SolidColorBrush x:Key="UdsSectionBg" Color="#EBEDF3" />
-        <!--  磨砂玻璃渐变（与 CanToolView 顶部工具区同款）：半透明白 + 顶部亮白高光，
-              用于诊断日志 DataGrid 列头与面板/区段标题背景，观感更透澈  -->
+        <!--  磨砂玻璃渐变（与 CanToolView 顶部工具区同款）：顶部亮白高光 → 浅灰收底，
+              用于诊断日志 DataGrid 列头与面板/区段标题背景；刻意比顶部工具栏更浅、更偏中性灰，
+              以便与「UDS 诊断工具」栏形成清晰的层次对比  -->
         <LinearGradientBrush
             x:Key="UdsGlassSectionBg"
             StartPoint="0,0"
             EndPoint="0,1">
-            <GradientStop Color="#ECFFFFFF" Offset="0" />
-            <GradientStop Color="#D2FFFFFF" Offset="0.5" />
-            <GradientStop Color="#B8F2F8FC" Offset="1" />
+            <GradientStop Color="#FCFDFF" Offset="0" />
+            <GradientStop Color="#EDF1F7" Offset="0.5" />
+            <GradientStop Color="#E0E6EE" Offset="1" />
         </LinearGradientBrush>
         <SolidColorBrush x:Key="UdsBorder" Color="#DDE0E8" />
         <SolidColorBrush x:Key="UdsAccent" Color="#1976D2" />
@@ -69,14 +70,15 @@
         </Style>
 
         <!-- ========== 工具栏标题栏（与面板标题栏等高） ========== -->
-        <!--  顶部工具栏「UDS 诊断工具」标题背景：磨砂玻璃渐变（顶亮白 → 浅灰蓝）  -->
+        <!--  顶部工具栏「UDS 诊断工具」标题背景：磨砂玻璃渐变（顶亮白 → 蓝灰），
+              比下方区段标题更深、更偏蓝，形成明显的上下层次对比  -->
         <LinearGradientBrush
             x:Key="UdsToolbarBg"
             StartPoint="0,0"
             EndPoint="0,1">
-            <GradientStop Color="#FCFDFF" Offset="0" />
-            <GradientStop Color="#EEF2F7" Offset="0.5" />
-            <GradientStop Color="#E3EAF3" Offset="1" />
+            <GradientStop Color="#F7FAFF" Offset="0" />
+            <GradientStop Color="#D3E1F2" Offset="0.5" />
+            <GradientStop Color="#B4C8E3" Offset="1" />
         </LinearGradientBrush>
 
         <Style x:Key="UdsToolbarHeaderStyle" TargetType="Border">
