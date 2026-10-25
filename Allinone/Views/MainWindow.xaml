@@ -25,8 +25,8 @@
         <!--  右侧 PRISM 内容区域  -->
         <Border Grid.Column="1"
                 Background="#FEFEFF"
-                Margin="12,8,8,8"
-                CornerRadius="10"
+                Margin="0"
+                CornerRadius="0"
                 BorderBrush="#DDE0E8"
                 BorderThickness="1">
             <ContentControl prism:RegionManager.RegionName="{x:Static inf:RegionNames.ContentRegion}" />
