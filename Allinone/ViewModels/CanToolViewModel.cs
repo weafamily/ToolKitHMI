@@ -99,9 +99,16 @@ namespace Allinone.ViewModels
         private long _lastOpenGuiClickMs;
         private DispatcherTimer? _batchTimer;
         private const int MaxMessages = 10000;
-        private const int BatchIntervalMs = 50;
+        /// <summary>UI 批量刷新定时器周期（ms）。下限对齐 AGENTS §9.2「定时器周期不低于 100ms」。</summary>
+        private const int BatchIntervalMs = 100;
         /// <summary>过期报文判定时效：超过该时长（15 分钟 = 900000 ms）未更新的报文将被清理</summary>
         private const int StaleTimeoutMs = 900000;
+        /// <summary>热插拔重扫描延迟（ms）：等待 TSMaster 处理完 WM_DEVICECHANGE 并刷新硬件视图后再枚举，避免读到旧列表</summary>
+        private const int HotplugRescanDelayMs = 500;
+        /// <summary>打开 TSMaster GUI 按钮消抖窗口（ms）：窗口内连续点击只响应第一次</summary>
+        private const int OpenGuiDebounceMs = 1000;
+        /// <summary>周期发送最小间隔（ms）。下限对齐 AGENTS §9.2「定时器周期不低于 100ms」。</summary>
+        private const int MinPeriodicIntervalMs = 100;
         private DispatcherTimer? _staleCleanupTimer;
 
         #endregion
@@ -119,8 +126,9 @@ namespace Allinone.ViewModels
             if (_deviceMonitor != null)
                 _deviceMonitor.DeviceChanged += OnHardwareDeviceChanged;
 
-            // 初始化命令
-            ToggleBusCommand = new DelegateCommand(async () => await ToggleBusAsync(),
+            // 初始化命令。异步命令体一律经 AsyncCommandGuard.RunAsync 包裹（AGENTS §14.3）：
+            // Prism 9 DelegateCommand 无 Func<Task> 重载，async lambda 实为 async void，未守卫异常会逃逸到 UI 线程。
+            ToggleBusCommand = new DelegateCommand(async () => await AsyncCommandGuard.RunAsync(ToggleBusAsync, OnCommandFailure),
                 () => !string.IsNullOrWhiteSpace(SelectedDriverType)
                     && SelectedCanChannel != null
                     && SelectedCanBaudrate != null
@@ -136,14 +144,15 @@ namespace Allinone.ViewModels
             //     回写为 null 并触发默认波特率与发送通道复位 → UI 显示与实际连接脱钩
             //     （连接态热插拔路径正是为此显式跳过重扫，见 RescanChannelsOnDeviceChangeAsync）。
             OpenTMasterCommand = new DelegateCommand(
-                async () => await OpenTMasterAsync(),
+                async () => await AsyncCommandGuard.RunAsync(OpenTMasterAsync, OnCommandFailure),
                 () => IsTosunSelected && IsNotBusOn)
                 // 修复：Command 的 CanExecute 依赖 IsTosunSelected / IsBusOn，但 Prism DelegateCommand
                 // 不会自动监听属性变化，必须显式订阅 PropertyChanged 以触发 RaiseCanExecuteChanged。
                 .ObservesProperty(() => IsTosunSelected)
                 .ObservesProperty(() => IsBusOn);
             RefreshTosunMappingsCommand = new DelegateCommand(
-                async () => await RefreshTosunMappingsAsync(), // P1-15：硬件 IO 后台化，不冻结 UI
+                // 注意：方法组不支持省略可选 ct 参数，改用 lambda 显式以 default 调用
+                async () => await AsyncCommandGuard.RunAsync(() => RefreshTosunMappingsAsync(), OnCommandFailure), // P1-15：硬件 IO 后台化，不冻结 UI
                 () => IsTosunSelected && IsNotBusOn)
                 .ObservesProperty(() => IsTosunSelected)
                 .ObservesProperty(() => IsBusOn);
@@ -564,9 +573,9 @@ namespace Allinone.ViewModels
                 ct.ThrowIfCancellationRequested();
 
                 // P1-15：通道枚举与波特率查询（同步硬件 IO）统一后台化，不冻结 UI
-                await RefreshChannelsAsync();
+                await RefreshChannelsAsync(ct);
                 var (stdBaudrates, fdBaudrates) = await Task.Run(() =>
-                    (std: _canManager.GetBaudrates(false), fd: _canManager.GetBaudrates(true)));
+                    (std: _canManager.GetBaudrates(false), fd: _canManager.GetBaudrates(true)), ct);
 
                 CanBaudrates.Clear();
                 foreach (var rate in stdBaudrates)
@@ -673,6 +682,13 @@ namespace Allinone.ViewModels
                     IsBusOn = false;
                     LogInfo("[CAN] 总线已关闭");
                 }
+                catch (Exception ex)
+                {
+                    // 断开分支兜底（§14.3 try-catch 全覆盖）：DisconnectBusAsync 体内自吞异常，
+                    // 但其 finally（DetachMessageObserver/StopRateCounter）抛出的异常仍会外逸，
+                    // 此处记录以保命令体全覆盖；AsyncCommandGuard 为最终兜底
+                    LogError(ex, "[CAN] 关闭总线失败");
+                }
                 finally
                 {
                     IsConnecting = false;
@@ -772,11 +788,11 @@ namespace Allinone.ViewModels
         /// P1-15：硬件枚举（GetAvailableChannels 为同步硬件 IO）移入后台线程——
         /// TSMaster server 无响应时不再冻结 UI；await 续体回 UI 线程更新集合。
         /// </summary>
-        private async Task RefreshChannelsAsync()
+        private async Task RefreshChannelsAsync(CancellationToken ct = default)
         {
             try
             {
-                var channels = await Task.Run(() => _canManager.GetAvailableChannels());
+                var channels = await Task.Run(() => _canManager.GetAvailableChannels(), ct);
 
                 // 通道即将被清空时，先重置发送通道为 null，
                 // 避免 ComboBox 的 SelectedValue 不在 ItemsSource 中触发验证红色边框
@@ -836,7 +852,7 @@ namespace Allinone.ViewModels
             _ = RescanChannelsOnDeviceChangeAsync();
         }
 
-        private async Task RescanChannelsOnDeviceChangeAsync(bool force = false)
+        private async Task RescanChannelsOnDeviceChangeAsync(bool force = false, CancellationToken ct = default)
         {
             // Interlocked 去重：一次重扫描在途时，后续插拔事件直接跳过。
             // force=true（Faulted 断开后的收尾重扫）跳过去重，且不操作去重标志——
@@ -871,13 +887,18 @@ namespace Allinone.ViewModels
                 // 返回当前真实在线设备，设备名驱动的在位校验才能准确剔除已移除通道。
                 // 仅设备变更路径延迟；force 收尾重扫（断开后）TSMaster 视图已稳定，无需等待。
                 if (!force)
-                    await Task.Delay(500);
+                    await Task.Delay(HotplugRescanDelayMs, ct);
 
                 // RefreshAvailableChannels 内部强制驱动重初始化/重枚举（Kvaser 重建 CANlib
                 // 通道表、TOSUN 重读 server 映射），区别于 GetAvailableChannels 的缓存读取
-                var channels = await Task.Run(() => _canManager.RefreshAvailableChannels());
+                var channels = await Task.Run(() => _canManager.RefreshAvailableChannels(), ct);
 
                 ApplyScannedChannels(channels);
+            }
+            catch (OperationCanceledException)
+            {
+                // 重扫描被取消属正常停止而非故障，不落 Warn（OCE 处理语义对齐 SafeSwitchHardwareAsync）
+                LogInfo("[CAN] 热插拔通道重扫描已取消");
             }
             catch (Exception ex)
             {
@@ -1056,6 +1077,9 @@ namespace Allinone.ViewModels
             // 2. 合并去重在后台线程执行，UI 线程不阻塞
             // P1-3 修复：后台线程只做"只读合并决策"，模型属性写入归属 UI 线程——
             // 消除非 UI 线程 PropertyChanged 与 DateTime 撕裂读（与 CleanupStaleMessages 并发）
+            // 取消令牌：随 DetachMessageObserver 取消 _receiveCts，在途批次若尚未启动即不再执行，
+            // 避免 Detach 后继续调度 UI 写入（§3.4 Task.Run 必须提供取消令牌）
+            var flushCt = _receiveCts?.Token ?? CancellationToken.None;
             Task.Run(() =>
             {
                 try
@@ -1124,11 +1148,17 @@ namespace Allinone.ViewModels
                     }
                 }, DispatcherPriority.Background);
                 }
+                catch (Exception ex)
+                {
+                    // §4.1 策略①：fire-and-forget 后台批任务必须自带异常观察点，未观察异常会在
+                    // GC 终结时上抛 TaskScheduler.UnobservedTaskException——此处捕获记录，任务正常完成
+                    LogError(ex, "[CAN] 批量刷新合并去重后台任务异常");
+                }
                 finally
                 {
                     Interlocked.Exchange(ref _isFlushing, 0);
                 }
-            });
+            }, flushCt);
         }
 
         private void OnChannelStatusChanged(object sender, ChannelStatusInfo status)
@@ -1149,7 +1179,8 @@ namespace Allinone.ViewModels
 
                     // C-12 修复：Faulted 时主动断开硬件通道，停止底层接收循环，
                     // 避免错误帧持续涌入内部队列导致无法恢复。
-                    // fire-and-forget：避免在 Dispatcher 线程同步等待硬件断开导致死锁
+                    // fire-and-forget：避免在 Dispatcher 线程同步等待硬件断开导致死锁；
+                    // 短生命周期收尾任务、无外部取消源，显式传 None（§3.4）
                     _ = Task.Run(async () =>
                     {
                         try { await _canManager.DisconnectChannelAsync(status.ChannelNumber); }
@@ -1161,7 +1192,7 @@ namespace Allinone.ViewModels
                         // 保证 Faulted 断开后列表必然刷新（即使此刻正有一次热插拔重扫在途）。
                         try { await RescanChannelsOnDeviceChangeAsync(force: true); }
                         catch (Exception ex) { LogWarn($"[CAN] Faulted 后通道重扫异常: {ex.Message}"); }
-                    });
+                    }, CancellationToken.None);
                 }
                 else if (status.State == ChannelConnectionState.Disconnected)
                 {
@@ -1295,6 +1326,16 @@ namespace Allinone.ViewModels
 
         #region 命令实现
 
+        /// <summary>
+        /// 命令体兜底异常处理（AsyncCommandGuard 的 onFailure 回调）：
+        /// 记录命令体内未被自身 try-catch 覆盖的异常，保证异常不逃逸到 UI 线程（AGENTS §14.3）。
+        /// </summary>
+        /// <param name="ex">逃逸到守卫的异常</param>
+        private void OnCommandFailure(Exception ex)
+        {
+            LogError(ex, "[CAN] 命令执行未捕获异常（已由 AsyncCommandGuard 兜底）");
+        }
+
         private async Task SendMessageAsync()
         {
             if (!IsBusOn)
@@ -1378,10 +1419,10 @@ namespace Allinone.ViewModels
                 return;
             }
 
-            // 消抖：1秒内连续点击只响应第一次
+            // 消抖：OpenGuiDebounceMs 窗口内连续点击只响应第一次
             long nowMs = Environment.TickCount64;
             long lastMs = Interlocked.Read(ref _lastOpenGuiClickMs);
-            if (nowMs - lastMs < 1000)
+            if (nowMs - lastMs < OpenGuiDebounceMs)
             {
                 LogInfo($"[TOSUN] 按钮消抖：距上次点击 {nowMs - lastMs}ms，忽略");
                 return;
@@ -1423,7 +1464,7 @@ namespace Allinone.ViewModels
         /// P1-15：RefreshTosunMappings 为同步硬件 IO（TSMaster server 通信），移入后台线程——
         /// server 无响应时不再冻结 UI；await 续体回 UI 线程处理结果。
         /// </summary>
-        private async Task RefreshTosunMappingsAsync()
+        private async Task RefreshTosunMappingsAsync(CancellationToken ct = default)
         {
             if (!IsTosunSelected)
             {
@@ -1442,12 +1483,12 @@ namespace Allinone.ViewModels
 
             try
             {
-                var result = await Task.Run(() => _canManager.RefreshTosunMappings());
+                var result = await Task.Run(() => _canManager.RefreshTosunMappings(), ct);
                 switch (result.Status)
                 {
                     case RefreshTosunMappingsStatus.Success:
                         LogInfo($"[TOSUN] 刷新成功，共 {result.ChannelCount} 条映射");
-                        await RefreshChannelsAsync();
+                        await RefreshChannelsAsync(ct);
                         break;
                     case RefreshTosunMappingsStatus.NotTosunDriver:
                         LogWarn($"[TOSUN] {result.ErrorMessage}");
@@ -1477,11 +1518,11 @@ namespace Allinone.ViewModels
 
             // P2-7：周期下限 100ms（AGENTS 9.2 定时器周期不低于 100ms——
             // 原实现仅拒绝 <1ms，1/10/20ms 均被允许，高频周期发送无意义且徒增总线负载）
-            if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < 100)
+            if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < MinPeriodicIntervalMs)
             {
-                LogWarn("[CAN] 周期过短（<100ms），已重置为 100ms");
-                periodMs = 100;
-                SendPeriod = "100";
+                LogWarn($"[CAN] 周期过短（<{MinPeriodicIntervalMs}ms），已重置为 {MinPeriodicIntervalMs}ms");
+                periodMs = MinPeriodicIntervalMs;
+                SendPeriod = MinPeriodicIntervalMs.ToString();
             }
 
             // P0-2 修复：周期状态与生命周期全部委托给 PeriodicLoopRunner 封装类。
@@ -1746,11 +1787,12 @@ namespace Allinone.ViewModels
 
                     if (ch >= 0)
                     {
+                        // 收尾任务无外部取消源，显式传 None（§3.4 Task.Run 必须提供取消令牌）
                         _ = Task.Run(async () =>
                         {
                             try { await _canManager.DisconnectChannelAsync(ch); }
                             catch (Exception ex) { LogWarn($"[CAN] Destroy 异步断开连接异常: {ex.Message}"); }
-                        });
+                        }, CancellationToken.None);
                     }
                     // 本地状态同步清理（不等待硬件断开完成，避免阻塞 UI 线程）
                     IsBusOn = false;

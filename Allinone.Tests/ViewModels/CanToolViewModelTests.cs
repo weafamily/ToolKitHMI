@@ -613,20 +613,20 @@ public class CanToolViewModelTests
 
     #region P1-15：硬件 IO 后台化（不冻结 UI）
 
-    /// <summary>通过反射调用私有 RefreshChannelsAsync（返回 Task）。</summary>
+    /// <summary>通过反射调用私有 RefreshChannelsAsync（CancellationToken 默认值；返回 Task）。</summary>
     private static Task InvokeRefreshChannelsAsync(CanToolViewModel vm)
     {
         var method = typeof(CanToolViewModel).GetMethod("RefreshChannelsAsync",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        return (Task)method.Invoke(vm, null)!;
+        return (Task)method.Invoke(vm, new object[] { default(System.Threading.CancellationToken) })!;
     }
 
-    /// <summary>通过反射调用私有 RefreshTosunMappingsAsync（返回 Task）。</summary>
+    /// <summary>通过反射调用私有 RefreshTosunMappingsAsync（CancellationToken 默认值；返回 Task）。</summary>
     private static Task InvokeRefreshTosunMappingsAsync(CanToolViewModel vm)
     {
         var method = typeof(CanToolViewModel).GetMethod("RefreshTosunMappingsAsync",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        return (Task)method.Invoke(vm, null)!;
+        return (Task)method.Invoke(vm, new object[] { default(System.Threading.CancellationToken) })!;
     }
 
     [Fact]
