@@ -14,11 +14,9 @@
               ToolbarLabel  #616161 已随共享 ToolbarLabelStyle 提升至 Styles/ComboBoxStyles.xaml；
               此处保留 CanToolView 专属的前景色：
               PanelLabel    #555555 —— 白底对比度 7.0:1，与输入值 #333 保持层级差
-              StatValue     #7B1FA2 —— 统计数值强调，与运行态发送按钮 #9B5BB0 同紫系  -->
+              StatValue     #7B1FA2 —— 统计数值强调紫  -->
         <SolidColorBrush x:Key="PanelLabelForegroundBrush" Color="#555555" />
         <SolidColorBrush x:Key="StatValueForegroundBrush" Color="#7B1FA2" />
-        <!--  与 PanelLabelForegroundBrush 同值但语义独立：+ / − 按钮字形色，标签改色时不应牵连按钮  -->
-        <SolidColorBrush x:Key="PanelGlyphForegroundBrush" Color="#555555" />
         <!--  顶部工具区/统计区段背景 — 磨砂玻璃质感（更透）：半透明白 + 顶部亮白高光，
               透明 Alpha 让底层页面色透出，观感更清澈（WPF 无 AllowsTransparency，仅以半透明拟玻璃）  -->
         <LinearGradientBrush x:Key="CanToolSectionBg" StartPoint="0,0" EndPoint="0,1">
@@ -26,16 +24,15 @@
             <GradientStop Color="#D2FFFFFF" Offset="0.5" />
             <GradientStop Color="#B8F2F8FC" Offset="1" />
         </LinearGradientBrush>
-        <!--  列标题 / 报文发送面板标题共用背景 — 湖绿 #56ACAC 同色系渐变（顶亮 → 底暗）。
-              借用 UdsToolView「UDS 诊断工具」标题栏渐变的分层手法（3 段 0 / 0.5 / 1），
-              但色相锁定湖绿（H=180）只升降明度：L 55.5% → 50.6% → 39.8%，不引入异色。
-              白色文字对比度：最亮端约 2.3:1、中点约 2.7:1（= 原 #56ACAC 实色）、最暗端约 3.9:1；
-              顶部较原实色略低（原实色本身即约 2.7:1，非高对比配色），换取渐变立体感  -->
+        <!--  列标题 / 报文发送面板标题共用背景 — 磨砂玻璃渐变，与 UdsToolView「UDS 诊断服务」
+              标题栏同款（顶部亮白高光 → 浅灰收底），前景改用深色文字以保持对比  -->
         <LinearGradientBrush x:Key="CanToolHeaderBg" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#63B8B8" Offset="0" />
-            <GradientStop Color="#56ACAC" Offset="0.5" />
-            <GradientStop Color="#3F8C8C" Offset="1" />
+            <GradientStop Color="#FCFDFF" Offset="0" />
+            <GradientStop Color="#EDF1F7" Offset="0.5" />
+            <GradientStop Color="#E0E6EE" Offset="1" />
         </LinearGradientBrush>
+        <!--  标题前景深色，与 UDS 诊断服务标题文字一致  -->
+        <SolidColorBrush x:Key="CanToolHeaderForeground" Color="#333333" />
 
         <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
               统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
@@ -261,26 +258,26 @@
             </Setter>
         </Style>
 
-        <!--  右侧折叠面板 Header 样式 — 湖绿同色系渐变 CanToolHeaderBg（顶亮 → 底暗）+ 白字，
+        <!--  右侧折叠面板 Header 样式 — 磨砂玻璃渐变 CanToolHeaderBg + 深色文字，
               11.5 / SemiBold；与 DataGrid 列标题（CanToolColumnHeaderStyle，同款渐变背景）视觉完全一致；
-              渐变仅升降湖绿明度、不改底色基调，白字观感与实色 #56ACAC 时一致；内部箭头 Stroke 同步白字  -->
+              内部箭头 Stroke 同步文字色  -->
         <Style x:Key="PanelHeaderStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource CanToolHeaderBg}" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="TextElement.Foreground" Value="White" />
+            <Setter Property="TextElement.Foreground" Value="{StaticResource CanToolHeaderForeground}" />
             <Setter Property="TextElement.FontSize" Value="11.5" />
             <Setter Property="TextElement.FontWeight" Value="SemiBold" />
         </Style>
 
-        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：背景湖绿同色系渐变 CanToolHeaderBg + 白字，
+        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：磨砂玻璃渐变 CanToolHeaderBg + 深色文字，
               与右侧面板标题栏（PanelHeaderStyle，同款渐变背景）视觉完全一致  -->
         <Style x:Key="CanToolColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="{StaticResource CanToolHeaderBg}" />
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolHeaderForeground}" />
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
@@ -447,87 +444,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-
-        <!--  面板小按钮样式（+ / -）  -->
-        <Style x:Key="PanelSmallButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#EBEDF3" />
-            <!--  原无任何字体设置，+ / − 字形靠继承；显式设为面板区字号 12 与 ComboFontFamily  -->
-            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{StaticResource PanelGlyphForegroundBrush}" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border
-                            x:Name="BtnBorder"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="3"
-                            SnapsToDevicePixels="True">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#DDE0E8" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#C8CCD4" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!--  面板按钮基样式 — 统一模板 + 悬停/按下透明度反馈  -->
-        <Style x:Key="PanelButtonBaseStyle" TargetType="Button">
-            <Setter Property="Height" Value="34" />
-            <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border
-                            x:Name="BtnBorder"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="4"
-                            SnapsToDevicePixels="True">
-                            <ContentPresenter
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.88" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.75" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!--  面板主按钮样式（绿色实心）  -->
-        <Style x:Key="PanelPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource PanelButtonBaseStyle}">
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="Background" Value="#00A86B" />
-        </Style>
-
-        <!--  面板次要按钮样式（浅绿色描边风格）  -->
-        <Style x:Key="PanelSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource PanelButtonBaseStyle}">
-            <Setter Property="Foreground" Value="#00A86B" />
-            <Setter Property="Background" Value="#B8E6D5" />
-        </Style>
-
 
         <!--  ==================== Bus 按钮样式 ====================  -->
         <Style x:Key="CanBusButtonStyle" TargetType="Button">
@@ -880,6 +796,75 @@
                     VirtualizingPanel.IsVirtualizing="True"
                     VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                     VirtualizingPanel.VirtualizationMode="Recycling">
+                    <!--  新报文到达自动滚到底部（DataGridAutoScrollBehavior：100ms 节流 + 智能贴底——
+                          仅当用户处于（或接近，48px 内）底部时跟随；上翻查看历史不打断其位置）  -->
+                    <b:Interaction.Behaviors>
+                        <behaviors:DataGridAutoScrollBehavior />
+                    </b:Interaction.Behaviors>
+                    <!--  滚动条改为与右侧报文发送「DLC」下拉同款的细滑悬浮式样式（8px 圆角，
+                          无上下箭头、无轨道底色；悬停高亮 MaterialComboBoxAccentBrush）  -->
+                    <DataGrid.Resources>
+                        <!--  覆盖 DataGrid 滚动条：与 ComboBox 同款细滑悬浮式（8px 圆角，垂直版直接继承 MaterialComboScrollBarStyle）。
+                              MaterialComboScrollBarStyle 为竖向下拉浮层专用：Width=8 + Track IsDirectionReversed=True + Thumb Width=8
+                              均为垂直语义硬编码，模板内局部值无法被外部样式覆盖——隐式套用会把水平滚动条压成 8px 宽迷你块且拖动方向颠倒。
+                              故 Horizontal 分支整模板替换为水平专用版（透明轨道 + 8px 圆角 thumb，配色与垂直版一致）。  -->
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource MaterialComboScrollBarStyle}">
+                            <Style.Triggers>
+                                <Trigger Property="Orientation" Value="Horizontal">
+                                    <Setter Property="Width" Value="Auto" />
+                                    <Setter Property="MinWidth" Value="0" />
+                                    <Setter Property="Height" Value="8" />
+                                    <Setter Property="MinHeight" Value="8" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ScrollBar">
+                                                <Grid Background="Transparent">
+                                                    <Track x:Name="PART_Track" IsDirectionReversed="False">
+                                                        <Track.DecreaseRepeatButton>
+                                                            <RepeatButton Command="ScrollBar.PageLeftCommand" Focusable="False" IsTabStop="False">
+                                                                <RepeatButton.Template>
+                                                                    <ControlTemplate TargetType="RepeatButton">
+                                                                        <Grid Background="Transparent" />
+                                                                    </ControlTemplate>
+                                                                </RepeatButton.Template>
+                                                            </RepeatButton>
+                                                        </Track.DecreaseRepeatButton>
+                                                        <Track.IncreaseRepeatButton>
+                                                            <RepeatButton Command="ScrollBar.PageRightCommand" Focusable="False" IsTabStop="False">
+                                                                <RepeatButton.Template>
+                                                                    <ControlTemplate TargetType="RepeatButton">
+                                                                        <Grid Background="Transparent" />
+                                                                    </ControlTemplate>
+                                                                </RepeatButton.Template>
+                                                            </RepeatButton>
+                                                        </Track.IncreaseRepeatButton>
+                                                        <Track.Thumb>
+                                                            <Thumb MinHeight="8">
+                                                                <Thumb.Template>
+                                                                    <ControlTemplate TargetType="Thumb">
+                                                                        <Border
+                                                                            x:Name="ThumbBorder"
+                                                                            Background="#A0A3B0"
+                                                                            CornerRadius="4"
+                                                                            SnapsToDevicePixels="True" />
+                                                                        <ControlTemplate.Triggers>
+                                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                                <Setter TargetName="ThumbBorder" Property="Background" Value="#7A7D8A" />
+                                                                            </Trigger>
+                                                                        </ControlTemplate.Triggers>
+                                                                    </ControlTemplate>
+                                                                </Thumb.Template>
+                                                            </Thumb>
+                                                        </Track.Thumb>
+                                                    </Track>
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.Resources>
                     <DataGrid.Columns>
                         <DataGridTextColumn
                             Width="130"
@@ -914,19 +899,20 @@
                             Binding="{Binding BrsDisplay}"
                             Header="BRS" />
                         <DataGridTemplateColumn
-                            Width="*"
+                            Width="Auto"
                             Header="原始数据"
                             SortMemberPath="RawData">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <!--  保留 Consolas 等宽（HEX 数据需按字节对齐），字号 11.5 → 与表体
-                                          （DataGrid FontSize=11.5 覆盖，比默认 12.5 小一号）一致，消除同数据行内两种字号  -->
+                                          （DataGrid FontSize=11.5 覆盖，比默认 12.5 小一号）一致，消除同数据行内两种字号。
+                                          Width=Auto 内容驱动列宽 + 超宽省略号：长帧撑宽触发水平滚动，短帧不占余白  -->
                                     <TextBlock
                                         VerticalAlignment="Center"
                                         FontFamily="Consolas"
                                         FontSize="11.5"
                                         Text="{Binding RawData}"
-                                        TextWrapping="Wrap" />
+                                        TextTrimming="CharacterEllipsis" />
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
@@ -968,7 +954,7 @@
                                             VerticalAlignment="Center"
                                             Data="M2,5 L7,10 L12,5"
                                             Stretch="Uniform"
-                                            Stroke="White"
+                                            Stroke="{StaticResource CanToolHeaderForeground}"
                                             StrokeThickness="2"
                                             StrokeEndLineCap="Round"
                                             StrokeStartLineCap="Round"
