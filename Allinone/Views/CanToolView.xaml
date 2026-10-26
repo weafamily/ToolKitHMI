@@ -188,17 +188,22 @@
                                 VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
+                            <!--  禁用态与工具行 ComboBox 对齐：保持正常外观（蓝字/原背景），
+                                  不做灰化——Bus On 后禁用仅逻辑生效，避免与同排 ComboBox
+                                  （禁用无视觉变化）观感不一致。
+                                  悬停高亮限定启用态：WPF 禁用控件 IsMouseOver 仍会置 True，
+                                  若不限定的禁用按钮悬停仍变色，会误导可点击（ComboBox 禁用无悬停效果）  -->
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
                                 <Setter TargetName="BtnBorder" Property="Background" Value="#EEEEEE" />
                                 <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
-                            </Trigger>
+                            </MultiTrigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="BtnBorder" Property="Background" Value="#E8F0FE" />
                                 <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#FAFAFA" />
-                                <Setter Property="Foreground" Value="#B0BEC5" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -240,17 +245,22 @@
                                 VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
+                            <!--  禁用态与工具行 ComboBox 对齐：保持正常外观（蓝字/原背景），
+                                  不做灰化——Bus On 后禁用仅逻辑生效，避免与同排 ComboBox
+                                  （禁用无视觉变化）观感不一致。
+                                  悬停高亮限定启用态：WPF 禁用控件 IsMouseOver 仍会置 True，
+                                  若不限定的禁用按钮悬停仍变色，会误导可点击（ComboBox 禁用无悬停效果）  -->
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
                                 <Setter TargetName="BtnBorder" Property="Background" Value="#EEEEEE" />
                                 <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
-                            </Trigger>
+                            </MultiTrigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="BtnBorder" Property="Background" Value="#E8F0FE" />
                                 <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#FAFAFA" />
-                                <Setter Property="Foreground" Value="#B0BEC5" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -747,6 +757,12 @@
                         Foreground="{StaticResource StatValueForegroundBrush}"
                         Text="{Binding BusLoadText, Mode=OneWay}" />
                     <Run Text=" %" />
+                    <Run Text="   |   RX ACK ErrorCount: " />
+                    <!--  自本次连接起累计 RX 错误帧事件数（TSMaster 错误帧回调，对端无应答时 ACK 错误为主，同 TOSUN 工具 ACK_error 计数行）；>0 红色告警  -->
+                    <Run
+                        FontWeight="SemiBold"
+                        Foreground="{Binding ErrorFrameBrush, Mode=OneWay}"
+                        Text="{Binding ErrorFrameText, Mode=OneWay}" />
                 </TextBlock>
             </Grid>
             </Grid>
@@ -1085,18 +1101,52 @@
                                         <TextBlock
                                             Style="{StaticResource PanelFieldLabelStyle}"
                                             Text="Data" />
-                                        <TextBox
-                                            Height="Auto"
-                                            Margin="0,0,0,12"
-                                            AcceptsReturn="True"
-                                            Style="{StaticResource PanelTextBoxStyle}"
-                                            Text="{Binding SendData, UpdateSourceTrigger=PropertyChanged}"
-                                            TextWrapping="Wrap"
-                                            VerticalScrollBarVisibility="Auto">
-                                            <b:Interaction.Behaviors>
-                                                <behaviors:CanDataHexInputBehavior MaxBytes="{Binding SendDataMaxBytes}" />
-                                            </b:Interaction.Behaviors>
-                                        </TextBox>
+
+                                        <!--  8x8 字节矩阵编辑器：按 DLC 实际长度动态启停格子（STD≤8B，FD 至多 64B）  -->
+                                        <ItemsControl
+                                            Margin="0,0,0,8"
+                                            ItemsSource="{Binding SendDataRows}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,3">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="60" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock
+                                                            Margin="0,0,4,0"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="10"
+                                                            Foreground="#8A93A6"
+                                                            Text="{Binding Header}" />
+                                                        <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate>
+                                                                    <UniformGrid Columns="8" />
+                                                                </ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <TextBox
+                                                                        Margin="0,0,3,0"
+                                                                        MaxLength="2"
+                                                                        HorizontalContentAlignment="Center"
+                                                                        Padding="0,3"
+                                                                        FontSize="12"
+                                                                        IsEnabled="{Binding IsActive}"
+                                                                        Style="{StaticResource PanelTextBoxStyle}"
+                                                                        Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}">
+                                                                        <b:Interaction.Behaviors>
+                                                                            <behaviors:HexByteInputBehavior MaxBytes="1" />
+                                                                        </b:Interaction.Behaviors>
+                                                                    </TextBox>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
 
                                     </StackPanel>
                                 </Border>

@@ -236,6 +236,15 @@ namespace Allinone.Services.Can.Hardware
             return Task.FromResult(-1.0);
         }
 
+        /// <summary>
+        /// 获取指定通道自本次连接起累计收到的总线错误帧数。默认返回 -1（不支持）。
+        /// </summary>
+        public virtual Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(-1L);
+        }
+
         // ---- 子类需实现的硬件操作 ----
         protected abstract Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct);
         protected abstract Task DisconnectHardwareAsync(int channel, CancellationToken ct);

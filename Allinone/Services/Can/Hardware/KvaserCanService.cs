@@ -60,8 +60,61 @@ namespace Allinone.Services.Can.Hardware
 
         private readonly Dictionary<int, ChannelRuntime> _channels = new();
 
+        /// <summary>
+        /// 每通道监控计数（仅统计与 UI 提示，不做自动恢复）。
+        /// 错误帧计数：canBusStatistics.errFrame 差分累加（硬件统计，覆盖自身发送未获
+        /// ACK 产生的错误帧——canRead 路径无此事件，见 GetErrorFrameCountAsync）。
+        /// </summary>
+        private sealed class CanChannelCounters
+        {
+            public long ErrorFrames;    // 自本次连接起累计错误帧数（errFrame 差分累加）
+            public long LastErrFrameRaw; // 最近一次总线统计快照的 errFrame 原始值（差分基线）
+        }
+        private readonly Dictionary<int, CanChannelCounters> _channelCounters = new();
+
+        /// <summary>
+        /// 每通道总线统计采样状态（去重复用缓存）。
+        /// canRequestBusStatistics 连续调用会互相切薄统计窗口（canlib.h：统计值 busOn 起
+        /// 累计、每次 request 生成一份快照），同一轮询周期内总线负载与错误帧计数必须
+        /// 共享同一次快照，否则后到者只能读到近空窗口。
+        /// </summary>
+        private sealed class BusStatsSampler
+        {
+            public readonly object Sync = new();
+            public long LastSampleTicks;                    // 上次成功采样时刻（Stopwatch 时钟）
+            public Canlib.canBusStatistics? Last;           // 上次成功采样快照（锁内读写）
+            public bool TxErrLatched;                       // 上次 canReadStatus 的 canSTAT_TXERR 位（上升沿计数用）
+        }
+        private readonly Dictionary<int, BusStatsSampler> _busStatsSamplers = new();
+
+        /// <summary>统计采样最小间隔（ms）：UI 轮询周期 2s，1s 内直接复用上次快照</summary>
+        private const int MinStatsSampleIntervalMs = 1000;
+
         private static int _libraryInitRefCount;
         private static readonly object _libraryInitLock = new();
+
+        // ── 原生 canIoCtl 直通（P/Invoke）：绕过包装层缺陷 ──
+        // 包装层 canIoCtl 第三参声明为 out int（单向传出），.NET marshaler 传给驱动的
+        // 是零值缓冲——所有"写参数"型 ioctl（开启 TXACK / 开启错误帧上报等）都无法
+        // 经包装层生效。原生签名第三参为 void*，ref byte 双向传递，值可真正到达驱动。
+        [DllImport("canlib32.dll", EntryPoint = "canIoCtl")]
+        private static extern int canIoCtlNative(int handle, uint func, ref byte arg);
+
+        // ── 原生 canReadErrorCounters 直通（P/Invoke）：规避包装层封送疑点 ──
+        // 14:54 复测：总线出现 16 个错误帧但 TEC 全程读 0——若 16 帧全部源于自身
+        // 发送未获 ACK 的重传，TEC 应达 128 且按 10fps 衰减（首心跳应见 ~119）。
+        // 该矛盾指向两种可能：错误帧来自其它节点，或包装层 canReadErrorCounters
+        // 内部封送存在与 canIoCtl 同类缺陷导致恒读 0。原生直通消除后一变量，
+        // 使 TEC 成为可采信的"自身发送错误"判据。
+        [DllImport("canlib32.dll", EntryPoint = "canReadErrorCounters")]
+        private static extern int canReadErrorCountersNative(int handle, out int txErr, out int rxErr, out int overErr);
+
+        // canIOCTL_SET_ERROR_FRAMES_REPORTING（canlib.h L2984，包装层未封装此成员）：
+        // 仅控制"接收到的错误帧"是否进入 canRead 队列（canMSG_ERROR_FRAME），且官方
+        // 默认已开启。注意：自身发送未获 ACK 不产生 canRead 错误帧事件（canMSGERR_*
+        // 无 ACK 子类型）——错误帧计数信号源是 canBusStatistics.errFrame，见
+        // GetErrorFrameCountAsync。此处显式设置仅排除设备/驱动版本差异。
+        private const uint CANIOCTL_SET_ERROR_FRAMES_REPORTING = 33;
 
         // ── 统一时间戳基准：进程相对微秒（与 CanToolViewModel 发送侧 / TOSUN 接收侧同一基准）──
         private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
@@ -264,11 +317,23 @@ namespace Allinone.Services.Can.Hardware
                     // 驱动回送的 TXACK 帧是冗余回执；且 Kvaser 内部 TXACK 缓冲会延迟派发
                     // 数秒~数十秒，快速启停周期发送时历史 echo 以"孤儿行"污染报文列表。
                     // 失败仅告警不阻断连接（接收循环对 TXACK 帧的过滤是本 ioctl 的兜底）。
-                    // 注：arg 为 blittable int 的 out 参数，运行时传指针，初值 0 对驱动可见（禁用语义）。
+                    // 实测补充（2026-10-26）：包装层 canIoCtl 第三参为 out int（单向传出），
+                    // 预赋值 1 无法到达驱动——TXACK 实际无法经此开启，arg=0 禁用语义不受影响。
                     int txackArg = 0;
                     var txackStatus = RunNative(() => Canlib.canIoCtl(handle, Canlib.canIOCTL_SET_TXACK, out txackArg));
                     if (txackStatus != Canlib.canStatus.canOK)
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 关闭 TXACK 回送失败: {txackStatus}（由接收层过滤兜底）");
+
+                    // 显式开启驱动层错误帧上报（canIOCTL_SET_ERROR_FRAMES_REPORTING，arg=1）：
+                    // 仅影响"接收到的错误帧"进入 canRead 队列（用于接收侧异常告警日志），
+                    // 官方默认即开启，此处经原生 P/Invoke 显式设置以排除设备/驱动版本差异。
+                    // 注意：RX ACK Error 计数的信号源是 canBusStatistics.errFrame 差分
+                    // （自身发送未获 ACK 无 canRead 事件），见 GetErrorFrameCountAsync。
+                    // 失败仅告警不阻断连接（不影响收发主流程）。
+                    byte errFramesArg = 1;
+                    var errFramesResult = canIoCtlNative(handle, CANIOCTL_SET_ERROR_FRAMES_REPORTING, ref errFramesArg);
+                    if (errFramesResult != (int)Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启错误帧上报失败: {errFramesResult}（RX ACK Error 计数将不可用）");
 
                     // 启动总线
                     status = RunNative(() => Canlib.canBusOn(handle));
@@ -284,7 +349,13 @@ namespace Allinone.Services.Can.Hardware
                         Handle = handle,
                         Cts = new CancellationTokenSource()
                     };
-                    lock (_channels) { _channels[config.ChannelNumber] = rt; }
+                    int ch = config.ChannelNumber;
+                    lock (_channels)
+                    {
+                        _channels[ch] = rt;
+                        _channelCounters[ch] = new CanChannelCounters();
+                        _busStatsSamplers[ch] = new BusStatsSampler();
+                    }
 
                     return true;
                 }
@@ -306,6 +377,8 @@ namespace Allinone.Services.Can.Hardware
                 if (!_channels.TryGetValue(channel, out rt))
                     return;
                 _channels.Remove(channel);
+                _channelCounters.Remove(channel);
+                _busStatsSamplers.Remove(channel);
             }
 
             // 1. 取消接收任务
@@ -342,7 +415,7 @@ namespace Allinone.Services.Can.Hardware
                         var timeout = Task.Delay(DisconnectTimeoutMs);
                         var completed = await Task.WhenAny(rt.ReceiveTask, timeout);
                         if (completed == timeout)
-                            _log?.Debug($"[Kvaser] 通道 {channel} 接收任务等待超时");
+                            _log?.Warn($"[Kvaser] 通道 {channel} 接收任务等待超时（驱动原生调用挂起超 {DisconnectTimeoutMs}ms，可能为热插拔/驱动卡死）");
                     }
                     catch (Exception ex)
                     {
@@ -441,6 +514,9 @@ namespace Allinone.Services.Can.Hardware
                                 //  • canMSGERR_MASK：硬件/软件溢出、stuff/form/crc/bit 等各类错误子类型（含 OVERRUN）
                                 if (isErrorFrame || isNerr || isErrorMask)
                                 {
+                                    // 仅告警不再计数：errFrame 差分累加（GetErrorFrameCountAsync）
+                                    // 已覆盖全部错误帧（含 canRead 可推送的接收侧错误帧），
+                                    // 此处再累加会重复计数
                                     _log?.Warn($"[Kvaser] 通道 {channel} 收到异常/状态帧 (flags=0x{flags:X})，丢弃");
                                     continue;
                                 }
@@ -846,29 +922,13 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
 
-            ChannelRuntime? rt;
-            lock (_channels)
-            {
-                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
-                    return -1.0;
-            }
-
             try
             {
                 return await Task.Run(() =>
                 {
-                    // Step 1: 请求硬件上报总线统计（P0-5：原生调用经 RunNative 租约门卫）
-                    var status = RunNative(() => Canlib.canRequestBusStatistics(rt!.Handle));
-                    if (status != Canlib.canStatus.canOK)
-                        return -1.0;
-
-                    // Step 2: 读取总线统计（含 busLoad 字段，0~10000 表示 0.00%~100.00%）
-                    Canlib.canBusStatistics busStats = null!;
-                    status = RunNative(() => Canlib.canGetBusStatistics(rt.Handle, out busStats));
-                    if (status != Canlib.canStatus.canOK)
-                        return -1.0;
-
-                    return busStats.busLoad / 100.0;
+                    // 经共享采样器获取快照（与错误帧计数复用同一次 request，避免互相切薄统计窗口）
+                    var stats = SampleBusStatistics(channel);
+                    return stats == null ? -1.0 : stats.busLoad / 100.0;
                 }, cancellationToken);
             }
             catch (OperationCanceledException) { throw; }
@@ -876,6 +936,166 @@ namespace Allinone.Services.Can.Hardware
             {
                 _log?.Debug($"[Kvaser] 读取总线负载率失败 (Ch{channel}): {ex.Message}");
                 return -1.0;
+            }
+        }
+
+        /// <summary>
+        /// 总线统计共享采样（canRequestBusStatistics + canGetBusStatistics，P0-5：原生调用
+        /// 经 RunNative 租约门卫）。
+        /// canlib.h：统计值自 busOn 起累计、每次 request 生成一份快照——连续两次 request
+        /// 会互相切薄窗口，故 <see cref="MinStatsSampleIntervalMs"/> 内直接复用上次快照，
+        /// 保证同轮询周期内总线负载与错误帧计数读到同一份数据。
+        /// 每次新鲜快照同时完成 errFrame 差分累加。
+        /// </summary>
+        /// <returns>最新统计快照；通道未连接/采样失败返回 null（或周期内的缓存快照）</returns>
+        private Canlib.canBusStatistics? SampleBusStatistics(int channel)
+        {
+            ChannelRuntime? rt;
+            BusStatsSampler? sampler;
+            CanChannelCounters? counters;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
+                    return null;
+                _busStatsSamplers.TryGetValue(channel, out sampler);
+                _channelCounters.TryGetValue(channel, out counters);
+            }
+            if (sampler == null)
+                return null;
+
+            lock (sampler.Sync)
+            {
+                // 周期内复用：距上次成功采样不足最小间隔时直接返回缓存快照
+                if (sampler.Last != null &&
+                    (Stopwatch.GetTimestamp() - sampler.LastSampleTicks) * 1000.0 / Stopwatch.Frequency
+                        < MinStatsSampleIntervalMs)
+                    return sampler.Last;
+
+                try
+                {
+                    // Step 1: 请求硬件上报总线统计
+                    var status = RunNative(() => Canlib.canRequestBusStatistics(rt!.Handle));
+                    if (status != Canlib.canStatus.canOK)
+                    {
+                        _log?.Debug($"[Kvaser] 通道 {channel} canRequestBusStatistics 失败: {status}");
+                        return sampler.Last;
+                    }
+
+                    // Step 2: 读取总线统计（busLoad 0~10000 = 0.00%~100.00%；errFrame 为
+                    // busOn 起累计的错误帧数）
+                    Canlib.canBusStatistics stats = null!;
+                    status = RunNative(() => Canlib.canGetBusStatistics(rt.Handle, out stats));
+                    if (status != Canlib.canStatus.canOK || stats == null)
+                    {
+                        _log?.Debug($"[Kvaser] 通道 {channel} canGetBusStatistics 失败: {status}");
+                        return sampler.Last;
+                    }
+
+                    // Step 3: errFrame 差分累加——相邻快照之差即本周期新增错误帧（接收侧
+                    // 错误帧）。注意：实测（2026-10-26 Hybrid，休眠唤醒场景）errFrame 不计入
+                    // 自身发送未获 ACK 的错误帧，需 Step 3b 补充。
+                    // 增量为负（计数被重置，如异常总线重启）时仅重置基线，不回退累计值。
+                    long raw = 0;
+                    long frameDelta = 0; // 本周期 errFrame 差分增量（Step 3b 判断是否重复用）
+                    if (counters != null)
+                    {
+                        raw = Convert.ToInt64(stats.errFrame);
+                        long delta = raw - counters.LastErrFrameRaw;
+                        if (delta > 0)
+                        {
+                            frameDelta = delta;
+                            Interlocked.Add(ref counters.ErrorFrames, delta);
+                            _log?.Warn($"[Kvaser] 通道 {channel} 新增错误帧 {delta}（errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.ErrorFrames)}）");
+                        }
+                        counters.LastErrFrameRaw = raw;
+                    }
+
+                    // Step 3b: canReadStatus 检测发送错误——canSTAT_TXERR"自上次读取以来
+                    // 至少发生过一次 TX 错误"是 Kvaser 原生的"发送未获 ACK"信号（官方 Bus
+                    // Errors 指南）。canRead 错误帧与 errFrame 统计均不覆盖自身发送 ACK 错误
+                    // （实测均为 0），此为休眠唤醒场景计数的主信号源。
+                    // 上升沿计数：无论锁存位是"读取清除"还是"粘滞"语义均不会重复计数。
+                    try
+                    {
+                        // 13:22 日志复盘：canRequestChipStatus 已生效且采样心跳正常，DUT
+                        // 沉睡期两帧未获 ACK，但 request 后立即 read 仍读不到 TXERR——官方
+                        // candemo 示例中 'S'（请求上报）与 's'（读取）是分离操作，上报是
+                        // 异步的。改为本周期先读上一周期 request 的报告、再发起新 request
+                        // 供下周期消费；同时每次心跳附带 TEC/REC 错误计数器（发送错误的
+                        // 独立物理证据，不依赖 TXERR 锁存位语义）。
+                        long statFlags = 0;
+                        var st = RunNative(() => Canlib.canReadStatus(rt.Handle, out statFlags));
+                        var reqSt = RunNative(() => Canlib.canRequestChipStatus(rt!.Handle));
+                        int tec = 0, rec = 0, ovr = 0;
+                        try { RunNative(() => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr)); }
+                        catch { /* 错误计数器读取失败仅损失心跳附加字段 */ }
+                        if (st == Canlib.canStatus.canOK)
+                        {
+                            // 采样心跳：证明采样器在运行；statFlags 的 TXERR(0x80) 位与
+                            // TEC/REC 共同构成发送错误证据
+                            _log?.Debug($"[Kvaser] 通道 {channel} 总线统计采样: busLoad={stats.busLoad / 100.0:F2}% errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec}");
+                            if (counters != null)
+                            {
+                                bool txErr = (statFlags & Canlib.canSTAT_TXERR) != 0;
+                                // 互斥去重：当本轮 errFrame 差分已累加（frameDelta>0）时，说明该发
+                                // 送错误产生的错误帧已计入 errFrame（总线错误帧统计/其它节点错误帧），
+                                // TXERR 位仅是同一错误的标志，再次+1会造成重复计数。
+                                // 仅当 errFrame 差分本轮为 0 而 TXERR 仍触发（错误帧未进入 errFrame
+                                // 统计，即本节点自身发送未获 ACK 的边沿信号）时，才补 1。
+                                if (txErr && !sampler.TxErrLatched && frameDelta <= 0)
+                                {
+                                    Interlocked.Increment(ref counters.ErrorFrames);
+                                    _log?.Warn($"[Kvaser] 通道 {channel} 检测到发送错误 canSTAT_TXERR（TEC={tec} REC={rec}，errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.ErrorFrames)}）");
+                                }
+                                sampler.TxErrLatched = txErr;
+                            }
+                        }
+                        else
+                        {
+                            _log?.Debug($"[Kvaser] 通道 {channel} canReadStatus={st} canRequestChipStatus={reqSt}");
+                        }
+                    }
+                    catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canReadStatus 异常: {ex.Message}"); }
+
+                    sampler.Last = stats;
+                    sampler.LastSampleTicks = Stopwatch.GetTimestamp();
+                    return stats;
+                }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[Kvaser] 通道 {channel} 总线统计采样异常: {ex.Message}");
+                    return sampler.Last;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 获取自本次连接起累计的总线错误帧数。
+        /// 根因修复（2026-10-26 休眠唤醒场景）：Kvaser CANlib 不会为"自身发送未获 ACK"
+        /// 推送 canRead 错误帧事件（canMSGERR_* 无 ACK 子类型，canIOCTL_SET_ERROR_
+        /// FRAMES_REPORTING 仅影响接收侧错误帧且默认开启）——DUT 休眠停止应答时原
+        /// canRead 计数路径恒为 0。改为 canBusStatistics.errFrame（硬件统计，busOn 起
+        /// 累计）差分累加，与 TOSUN ACK_error（rawId=0xFFFFFFFF 幽灵帧计数）语义对齐。
+        /// </summary>
+        public override async Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            CanChannelCounters? ack;
+            lock (_channels) { _channelCounters.TryGetValue(channel, out ack); }
+            if (ack == null)
+                return -1;
+
+            try
+            {
+                // 触发一次统计采样（与总线负载共享快照），errFrame 差分已并入 ErrorFrames
+                await Task.Run(() => SampleBusStatistics(channel), cancellationToken);
+                return Volatile.Read(ref ack.ErrorFrames);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[Kvaser] 读取错误帧计数失败 (Ch{channel}): {ex.Message}");
+                return Volatile.Read(ref ack.ErrorFrames);
             }
         }
 

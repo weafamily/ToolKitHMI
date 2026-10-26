@@ -73,5 +73,9 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>总线负载不可用。</summary>
         public Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1.0);
+
+        /// <summary>错误帧计数不可用。</summary>
+        public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+            => Task.FromResult(-1L);
     }
 }

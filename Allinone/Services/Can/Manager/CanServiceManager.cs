@@ -494,6 +494,15 @@ namespace Allinone.Services.Can.Manager
             return GetCurrentService(out _).GetBusLoadAsync(channel, ct);
         }
 
+        /// <summary>
+        /// 获取指定通道自本次连接起累计收到的总线错误帧数（硬件级错误事件计数，UI 提示用）。
+        /// </summary>
+        public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            return GetCurrentService(out _).GetErrorFrameCountAsync(channel, ct);
+        }
+
         #endregion
 
         #region 观察者管理

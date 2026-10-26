@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -8,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
@@ -50,6 +52,7 @@ namespace Allinone.ViewModels
         private bool _isBusOn;
         private double _messageRate = -1;
         private double _busLoad = -1;
+        private long _errorFrameCount = -1;
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
 
@@ -64,7 +67,14 @@ namespace Allinone.ViewModels
         private string _sendPeriod = "100";
         private bool _isPeriodicSendChecked;
         private CanFrameType _sendFrameType = CanFrameType.STD;
-        private string _sendData = "00 40 3F 00 00 00 00 00";
+        // 发送数据唯一预设源（默认模板）：_sendData 初始值与其一致，
+        // DLC 扩长补位时新增字节按此模板对应位置填充，超出（8 字节）用 0x00 补足。
+        private static readonly byte[] PresetDefaultData = { 0x00, 0x40, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        private string _sendData = string.Join(" ", PresetDefaultData.Select(b => b.ToString("X2")));
+
+        // 栅格编辑器防重入标志：格子→SendData 的增量回写期间置位，
+        // 避免 SendData setter 触发全量 RefreshDataGrid 造成焦点丢失/偶数环。
+        private bool _isSyncingData;
 
         // 服务运行时
         private ICanMessageObserver? _observer;
@@ -156,6 +166,9 @@ namespace Allinone.ViewModels
                 () => IsTosunSelected && IsNotBusOn)
                 .ObservesProperty(() => IsTosunSelected)
                 .ObservesProperty(() => IsBusOn);
+
+            // 首次构建 Data 字节矩阵栅格（SendData 默认值 = DLC 8 → 首行激活）
+            RefreshDataGrid();
         }
 
         #region 工具栏属性
@@ -381,6 +394,40 @@ namespace Allinone.ViewModels
         /// </summary>
         public string BusLoadText => BusLoad < 0 ? "--" : $"{BusLoad:F1}";
 
+        /// <summary>
+        /// 自本次连接起累计收到的总线错误帧数（硬件级 ACK/位填充/CRC 等错误事件，
+        /// 与 TOSUN 官方工具的 ACK_error 计数行同语义）。-1 表示未连接/不支持。
+        /// 与速率统计同周期 2s 轮询刷新；>0 时红色告警显示。
+        /// </summary>
+        public long ErrorFrameCount
+        {
+            get => _errorFrameCount;
+            private set
+            {
+                if (SetProperty(ref _errorFrameCount, value))
+                {
+                    RaisePropertyChanged(nameof(ErrorFrameText));
+                    RaisePropertyChanged(nameof(ErrorFrameBrush));
+                }
+            }
+        }
+
+        /// <summary>错误帧计数显示文本：-1 显示 "--"，否则为累计数值。</summary>
+        public string ErrorFrameText => ErrorFrameCount < 0 ? "--" : ErrorFrameCount.ToString();
+
+        /// <summary>错误帧计数前景色：>0 告警红，否则正常蓝。</summary>
+        public SolidColorBrush ErrorFrameBrush => ErrorFrameCount > 0 ? StatAlertBrush : StatNormalBrush;
+
+        private static readonly SolidColorBrush StatNormalBrush = CreateFrozenBrush(0x19, 0x76, 0xD2);
+        private static readonly SolidColorBrush StatAlertBrush = CreateFrozenBrush(0xE5, 0x39, 0x35);
+
+        private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
         #endregion
 
         #region 右侧面板
@@ -522,7 +569,86 @@ namespace Allinone.ViewModels
         public string SendData
         {
             get => _sendData;
-            set => SetProperty(ref _sendData, value);
+            set
+            {
+                // 增量回写（格子编辑/DLC 重建）期间跳过全量重建，避免焦点丢失与重复删除单元格
+                if (SetProperty(ref _sendData, value) && !_isSyncingData)
+                    RefreshDataGrid();
+            }
+        }
+
+        /// <summary>发送数据 8x8 字节矩阵（SendData 的栅格可视化，随 DLC 动态启停格子）。</summary>
+        public ObservableCollection<CanDataRow> SendDataRows { get; } = new();
+
+        /// <summary>
+        /// 根据当前 SendData 与 DLC 重建 8x8 字节栅格：
+        /// 8 行 x 8 列 = 64 字节，序号 r*8+c 即 byte[] 下标；下标 &lt; SendDataMaxBytes 的格子活跃可编辑，其余置灰。
+        /// </summary>
+        private void RefreshDataGrid()
+        {
+            var bytes = string.IsNullOrWhiteSpace(SendData)
+                ? Array.Empty<byte>()
+                : ParseHexData(SendData);
+            var maxBytes = SendDataMaxBytes;
+
+            // 置重入标志：重建期间逐一给格子赋初始值，避免每个格子回写 SendData 造成反复重建
+            _isSyncingData = true;
+            try
+            {
+                SendDataRows.Clear();
+                for (var row = 0; row < 8; row++)
+                {
+                    var start = row * 8;
+                    var cells = new ObservableCollection<CanDataCell>();
+                    for (var col = 0; col < 8; col++)
+                    {
+                        var index = start + col;
+                        var active = index < maxBytes;
+                        var value = active && index < bytes.Length ? bytes[index] : (byte)0;
+                        cells.Add(new CanDataCell(index, OnDataCellChanged)
+                        {
+                            IsActive = active,
+                            Value = active ? value.ToString("X2") : string.Empty
+                        });
+                    }
+                    SendDataRows.Add(new CanDataRow($"Byte {start:D2}-{start + 7:D2}", cells));
+                }
+            }
+            finally
+            {
+                _isSyncingData = false;
+            }
+        }
+
+        /// <summary>
+        /// 单个字节格子变更 → 增量回写 SendData（byte[index]=新值），
+        /// 发送链路仍然读取 SendData 字符串，业务模型零改动。
+        /// </summary>
+        private void OnDataCellChanged(int index, string value)
+        {
+            if (_isSyncingData)
+                return;
+
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+
+            if (!byte.TryParse(value.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+                return;
+
+            var bytes = ParseHexData(SendData);
+            if (index < 0 || index >= bytes.Length)
+                return;
+
+            bytes[index] = b;
+            _isSyncingData = true;
+            try
+            {
+                SendData = string.Join(" ", bytes.Select(x => x.ToString("X2")));
+            }
+            finally
+            {
+                _isSyncingData = false;
+            }
         }
 
         /// <summary>帧类型选项（来自 CanFrameType 枚举）</summary>
@@ -1077,11 +1203,17 @@ namespace Allinone.ViewModels
             // 2. 合并去重在后台线程执行，UI 线程不阻塞
             // P1-3 修复：后台线程只做"只读合并决策"，模型属性写入归属 UI 线程——
             // 消除非 UI 线程 PropertyChanged 与 DateTime 撕裂读（与 CleanupStaleMessages 并发）
-            // 取消令牌：随 DetachMessageObserver 取消 _receiveCts，在途批次若尚未启动即不再执行，
-            // 避免 Detach 后继续调度 UI 写入（§3.4 Task.Run 必须提供取消令牌）
+            // 取消令牌：随 DetachMessageObserver 取消 _receiveCts。修复 _isFlushing 卡死——
+            // 原先将 flushCt 作为 Task.Run 的调度令牌：若它在调度前已被取消，Task.Run 不会执行
+            // 操作体，其 finally（复位 _isFlushing）也不运行，标志永久卡 1，后续批量刷新全被跳过。
+            // 改为传 CancellationToken.None 保证操作体必然执行，把取消判断下沉到操作体内：
+            // 批次已取消立即返回（不调度 UI 写入），finally 必然触发以复位 _isFlushing。
             var flushCt = _receiveCts?.Token ?? CancellationToken.None;
             Task.Run(() =>
             {
+                // 在途批次若已被取消，跳过（不调度 UI 写入）；flag 仍由 finally 复位
+                if (flushCt.IsCancellationRequested)
+                    return;
                 try
                 {
                     var toAdd = new List<CanMessageModel>();
@@ -1158,7 +1290,7 @@ namespace Allinone.ViewModels
                 {
                     Interlocked.Exchange(ref _isFlushing, 0);
                 }
-            }, flushCt);
+            });
         }
 
         private void OnChannelStatusChanged(object sender, ChannelStatusInfo status)
@@ -1281,10 +1413,16 @@ namespace Allinone.ViewModels
                 {
                     // fire-and-forget：查询在线程池执行，结果经 QueryBusLoadAsync 内部封送 UI（§3.4 长任务异常观察）
                     _ = QueryBusLoadAsync(channel);
+                    // 同周期轮询错误帧计数（硬件级错误事件，>0 红色告警）
+                    _ = QueryErrorFrameCountAsync(channel);
                 }
                 else
                 {
-                    UiDispatcher.TryBeginInvoke(() => BusLoad = -1, DispatcherPriority.Background);
+                    UiDispatcher.TryBeginInvoke(() =>
+                    {
+                        BusLoad = -1;
+                        ErrorFrameCount = -1;
+                    }, DispatcherPriority.Background);
                 }
             }, null, 0, 2000);
         }
@@ -1308,6 +1446,24 @@ namespace Allinone.ViewModels
             }
         }
 
+        /// <summary>
+        /// 查询当前通道累计错误帧数并封送 UI 更新（与总线负载率同周期轮询）。
+        /// </summary>
+        /// <param name="channel">当前连接的通道编号</param>
+        private async Task QueryErrorFrameCountAsync(int channel)
+        {
+            try
+            {
+                var count = await _canManager.GetErrorFrameCountAsync(channel);
+                UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = count, DispatcherPriority.Background);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogWarn($"[CAN] 查询错误帧计数失败 (Ch{channel}): {ex.Message}");
+                UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = -1, DispatcherPriority.Background);
+            }
+        }
+
         private void StopRateCounter()
         {
             _rateTimer?.Dispose();
@@ -1315,6 +1471,7 @@ namespace Allinone.ViewModels
             // 速率/负载率随统计停止复位为占位态（两个 Text 属性显示 "--"）
             MessageRate = -1;
             BusLoad = -1;
+            ErrorFrameCount = -1;
         }
 
         private void NotifyCommandState() =>
@@ -1652,8 +1809,9 @@ namespace Allinone.ViewModels
         private static int DlcToByteLength(int dlc) => CanMessageFormatter.DlcToByteLength(dlc);
 
         /// <summary>
-        /// 根据当前 DLC 值自动生成默认数据（空格分隔的 "00"），
-        /// DLC 变更时调用，保证数据长度与 DLC 一致。
+        /// 根据当前 DLC 值自动生成/调整数据，DLC 变更时调用，保证数据长度与 DLC 一致。
+        /// <para>截短：仅保留前 N 字节；扩长：保留已有字节，新增字节按 <see cref="PresetDefaultData"/> 预设模板填充，
+        /// 超出模板长度（8 字节）则用 0x00 补足。</para>
         /// 对 CAN FD 编码值（9-15）使用映射后的实际字节数。
         /// </summary>
         private void RefreshDefaultData()
@@ -1665,16 +1823,21 @@ namespace Allinone.ViewModels
                 ? Array.Empty<byte>()
                 : ParseHexData(SendData);
 
-            // 已有数据 → 补齐/截断；无数据 → 全部用 00 填充
-            if (currentData.Length > 0)
+            var targetLength = DlcToByteLength(dlc);
+            if (targetLength <= 0)
             {
-                var normalized = NormalizeDataLength(currentData, dlc);
-                SendData = string.Join(" ", normalized.Select(b => b.ToString("X2")));
+                SendData = string.Empty;
+                return;
             }
-            else
-            {
-                SendData = CanMessageFormatter.GenerateDefaultData(dlc);
-            }
+
+            // 统一处理：保留已有字节（截短则只留前 targetLength），其余按预设模板补位
+            var result = new byte[targetLength];
+            var copyLen = Math.Min(currentData.Length, targetLength);
+            Array.Copy(currentData, result, copyLen);
+            for (var i = copyLen; i < targetLength; i++)
+                result[i] = i < PresetDefaultData.Length ? PresetDefaultData[i] : (byte)0;
+
+            SendData = string.Join(" ", result.Select(b => b.ToString("X2")));
         }
 
         /// <summary>

@@ -158,6 +158,10 @@ namespace Allinone.Services.Can.Hardware
         private readonly Dictionary<int, ChannelCtx> _channels = new();
         private readonly object _chLock = new();
 
+        // ── RX 错误帧事件计数（TSMaster 官方机制：错误帧以 rawId=0xFFFFFFFF 回调推送，
+        //    ACK 错误 / 位填充 / CRC 等总线错误事件，仅在 UI 提示，不入业务流）──
+        private long _rxErrorFrameCount;
+
         public TosunCanService() : this(null) { }
         public TosunCanService(ILogService? log) : base(log)
         {
@@ -1406,6 +1410,8 @@ namespace Allinone.Services.Can.Hardware
                             IsOpen = true
                         };
                     }
+                    // RX 错误帧计数基线清零（重连后重新累计）
+                    Interlocked.Exchange(ref _rxErrorFrameCount, 0);
                     _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000.0f}k" +
                                (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000.0f}k BRS={config.EnableBitRateSwitch}" : "") +
                                $" device={deviceName}({deviceSubType})");
@@ -1588,7 +1594,10 @@ namespace Allinone.Services.Can.Hardware
 
                     try
                     {
-                        if (isTx) return; // 跳过 echo 帧
+                        if (isTx)
+                        {
+                            return; // 跳过 echo 帧
+                        }
 
                         ChannelCtx? targetCtx;
                         lock (_chLock)
@@ -1614,9 +1623,12 @@ namespace Allinone.Services.Can.Hardware
                         if (rawId != canId)
                             _log?.Warn($"[TOSUN] CH{ch} FIdentifier 高位含非 CAN ID 位 raw=0x{rawId:X8} masked=0x{canId:X}");
 
-                        // 拒收 0x1FFFFFFF（全 29 位置 1 = 幽灵帧/总线错误标志）
+                        // 拒收 0x1FFFFFFF（全 29 位置 1 = 幽灵帧/总线错误标志），
+                        // 计数后丢弃：与 TOSUN 官方工具的 ACK_error 计数行同源同语义
+                        // （对端无应答时 ACK 错误为主，实测 2026-10-26 唤醒场景 246 条）
                         if (canId >= 0x1FFFFFFF)
                         {
+                            Interlocked.Increment(ref _rxErrorFrameCount);
                             _log?.Warn($"[TOSUN] CB◂ CH{ch} 幽灵帧/总线错误 canId=0x{canId:X} DLC={fm.FDLC} 已丢弃");
                             return;
                         }
@@ -1909,6 +1921,19 @@ namespace Allinone.Services.Can.Hardware
             }
 
             return Task.FromResult(-1.0);
+        }
+
+        /// <summary>
+        /// 获取自本次连接起累计收到的 RX 错误帧事件数——TSMaster 官方机制：
+        /// 总线错误（ACK 错误 / 位填充 / CRC 等）以 rawId=0xFFFFFFFF 的错误帧事件
+        /// 经回调推送（对端无应答时 ACK 错误为主），回调内累加，不入业务流。
+        /// </summary>
+        public override Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            if (!_isGloballyConnected)
+                return Task.FromResult(-1L);
+            return Task.FromResult(Volatile.Read(ref _rxErrorFrameCount));
         }
 
         /// <summary>

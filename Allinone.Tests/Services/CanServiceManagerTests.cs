@@ -224,6 +224,8 @@ namespace Allinone.Tests.Services
             manager.GetAvailableChannels().Should().BeEmpty();
             manager.GetConnectedChannel().Should().Be(-1);
             (await manager.GetBusLoadAsync(0)).Should().Be(-1.0);
+            (await manager.GetErrorFrameCountAsync(0)).Should().Be(-1L,
+                "驱动不可用时错误帧计数以 -1 表示不支持");
             manager.GetConnectionSnapshot().IsAvailable.Should().BeFalse();
         }
 

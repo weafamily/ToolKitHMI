@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media;
 using FluentAssertions;
 using Moq;
 using Prism.Navigation.Regions;
@@ -65,6 +66,8 @@ public class CanToolViewModelTests
             _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
             _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(0.0);
+            _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(-1L);
 
             return new CanToolViewModel(_logMock.Object, _canManagerMock.Object);
         });
@@ -277,13 +280,13 @@ public class CanToolViewModelTests
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
-            // 清空已有数据 → RefreshDefaultData 走 GenerateDefaultData 全 0 填充路径；
+            // 清空已有数据 → RefreshDefaultData 走预设模板补位路径；
             // 初始 SendDlc 已为 "8"（SetProperty 相同值不触发），故先变更为 "7" 再设回 "8"
             vm.SendData = string.Empty;
             vm.SendDlc = "7";
             vm.SendDlc = "8";
         });
-        vm.SendData.Should().Be("00 00 00 00 00 00 00 00");
+        vm.SendData.Should().Be("00 40 3F 00 00 00 00 00", "扩长补位使用 PresetDefaultData 预设模板而非全 0");
     }
 
     [Fact]
@@ -297,6 +300,161 @@ public class CanToolViewModelTests
         });
         var parts = vm.SendData.Split(' ');
         parts.Should().HaveCount(64);
+    }
+
+    #endregion
+
+    #region 数据输入栅格（AC-66~AC-69）
+
+    [Fact]
+    public async Task SendDataRows_DefaultState_Is8x8WithIndexAndActiveFlags()
+    {
+        var vm = await CreateViewModelAsync();
+
+        vm.SendDataRows.Should().HaveCount(8, "栅格固定 8 行（每行 8 字节）");
+        vm.SendDataRows.Should().AllSatisfy(row => row.Cells.Should().HaveCount(8));
+
+        for (var row = 0; row < vm.SendDataRows.Count; row++)
+        {
+            for (var col = 0; col < 8; col++)
+            {
+                var cell = vm.SendDataRows[row].Cells[col];
+                cell.Index.Should().Be(row * 8 + col, "格子下标必须等于 row*8+col（发送链路字节序）");
+                cell.IsActive.Should().Be(row == 0, "DLC 8 时仅首行（Byte 00-07）可编辑");
+            }
+        }
+
+        var firstRowValues = vm.SendDataRows[0].Cells.Select(c => c.Value).ToArray();
+        firstRowValues.Should().Equal(
+            new[] { "00", "40", "3F", "00", "00", "00", "00", "00" },
+            "默认模板应与 PresetDefaultData 一致");
+        vm.SendDataRows[0].Header.Should().Be("Byte 00-07");
+        vm.SendDataRows[7].Header.Should().Be("Byte 56-63");
+    }
+
+    [Fact]
+    public async Task DataCell_Edit_IncrementallyWritesBackSendData()
+    {
+        var vm = await CreateViewModelAsync();
+        var rowCountBefore = vm.SendDataRows.Count;
+
+        await DispatcherHelper.InvokeAsync(() => vm.SendDataRows[0].Cells[2].Value = "AA");
+
+        vm.SendData.Should().Be("00 40 AA 00 00 00 00 00", "单格编辑应增量回写 SendData 对应字节");
+        vm.SendDataRows.Should().HaveCount(rowCountBefore, "增量回写不得触发栅格全量重建");
+        vm.SendDataRows[0].Cells[2].Value.Should().Be("AA");
+    }
+
+    [Fact]
+    public async Task SendDlc_ExpandToFd15_PreservesExistingAndFillsTemplate()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendFrameType = CanFrameType.FD;
+            vm.SendData = "11 22 33 44 55 66 77 88";
+            vm.SendDlc = "15";   // FD 编码 → 64 字节
+        });
+
+        var bytes = vm.SendData.Split(' ');
+        bytes.Should().HaveCount(64, "FD DLC 15 映射为 64 字节");
+        bytes.Take(8).Should().Equal(
+            new[] { "11", "22", "33", "44", "55", "66", "77", "88" },
+            "扩长必须保留已有字节");
+        bytes.Skip(8).Should().OnlyContain(b => b == "00", "超出模板长度的新增字节补 0x00");
+        vm.SendDataRows.Should().AllSatisfy(row => row.Cells.Should().AllSatisfy(c => c.IsActive.Should().BeTrue()));
+    }
+
+    [Fact]
+    public async Task SendDlc_ShrinkBackTo8_TruncatesToFirstBytes()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendFrameType = CanFrameType.FD;
+            vm.SendData = "11 22 33 44 55 66 77 88";
+            vm.SendDlc = "15";
+            vm.SendDlc = "8";
+        });
+
+        vm.SendData.Should().Be("11 22 33 44 55 66 77 88", "截短仅保留前 N 字节");
+        vm.SendDataRows[1].Cells.Should().AllSatisfy(c => c.IsActive.Should().BeFalse());
+    }
+
+    #endregion
+
+    #region 错误帧计数（AC-70~AC-72）
+
+    [Fact]
+    public async Task QueryErrorFrameCount_Success_UpdatesTextAndAlertBrush()
+    {
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(5L);
+
+        Task? queryTask = null;
+        await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
+        await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => vm.ErrorFrameCount == 5, TimeSpan.FromSeconds(5));
+
+        vm.ErrorFrameText.Should().Be("5");
+        ((SolidColorBrush)vm.ErrorFrameBrush).Color.Should().Be(Color.FromRgb(0xE5, 0x39, 0x35),
+            "错误帧数 >0 时转为告警红");
+        _canManagerMock.Verify(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()),
+            Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task QueryErrorFrameCount_Throws_DegradesToPlaceholder()
+    {
+        var vm = await CreateViewModelAsync();
+
+        // 先成功查询一次（ErrorFrameCount 从 -1 变为 5），确保后续降级是真实状态回退而非初始值
+        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(5L);
+        Task? queryTask = null;
+        await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
+        await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => vm.ErrorFrameCount == 5, TimeSpan.FromSeconds(5));
+
+        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("驱动句柄异常"));
+        await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
+        await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => vm.ErrorFrameCount == -1, TimeSpan.FromSeconds(5));
+
+        vm.ErrorFrameText.Should().Be("--", "查询失败按不支持处理，显示占位符");
+    }
+
+    [Fact]
+    public async Task StopRateCounter_ResetsErrorFrameCount()
+    {
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(3L);
+        await DispatcherHelper.InvokeAsync(async () => await InvokeQueryErrorFrameCountAsync(vm, 0));
+        await WaitForAsync(() => vm.ErrorFrameCount == 3, TimeSpan.FromSeconds(5));
+
+        await DispatcherHelper.InvokeAsync(() => InvokeStopRateCounter(vm));
+
+        vm.ErrorFrameCount.Should().Be(-1, "统计停止后错误帧计数须复位为占位态");
+        vm.ErrorFrameText.Should().Be("--");
+    }
+
+    /// <summary>通过反射调用私有 QueryErrorFrameCountAsync（返回 Task）。</summary>
+    private static Task InvokeQueryErrorFrameCountAsync(CanToolViewModel vm, int channel)
+    {
+        var method = typeof(CanToolViewModel).GetMethod("QueryErrorFrameCountAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        return (Task)method.Invoke(vm, new object[] { channel })!;
+    }
+
+    /// <summary>通过反射调用私有 StopRateCounter。</summary>
+    private static void InvokeStopRateCounter(CanToolViewModel vm)
+    {
+        var method = typeof(CanToolViewModel).GetMethod("StopRateCounter",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        method.Invoke(vm, null);
     }
 
     #endregion
@@ -755,6 +913,8 @@ public class CanToolViewModelTests
         _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
         _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(0.0);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(-1L);
 
         CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
             () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));
@@ -788,6 +948,8 @@ public class CanToolViewModelTests
         _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
         _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(0.0);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(-1L);
 
         CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
             () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));

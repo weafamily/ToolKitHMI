@@ -119,5 +119,13 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>总线负载率（0.0 ~ 100.0），-1 表示不支持或无法获取</returns>
         Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 获取指定通道自本次连接起累计收到的总线错误帧数（硬件级错误事件计数，UI 提示用）。
+        /// </summary>
+        /// <param name="channel">通道编号</param>
+        /// <param name="cancellationToken">取消令牌</param>
+        /// <returns>累计错误帧数；未连接 / 不支持返回 -1</returns>
+        Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default);
     }
 }
