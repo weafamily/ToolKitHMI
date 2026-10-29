@@ -36,14 +36,14 @@ namespace Allinone.Services.Uds.Core
                 if (fdFrame)
                 {
                     // CAN FD 模式：填充到至少 8 字节（ISO 15765-2:2016 要求 CAN FD 帧最小 8 字节）
-                    //   有效 DLC 最小为 8，不足部分用 0xAA 填充
+                    //   有效 DLC 最小为 8，不足部分用 UdsTiming.CanFdPaddingByte 填充
                     const int minCanFdFrameSize = 8;
                     var frame = new byte[minCanFdFrameSize];
                     frame[0] = (byte)(data.Length & 0x0F);
                     Array.Copy(data, 0, frame, 1, data.Length);
-                    // 填充剩余字节为 0xAA（ISO 15765-2 推荐的填充值）
+                    // 填充剩余字节（ISO 15765-2 推荐的填充值）
                     for (int i = data.Length + 1; i < minCanFdFrameSize; i++)
-                        frame[i] = 0xAA;
+                        frame[i] = UdsTiming.CanFdPaddingByte;
                     return (frame, true);
                 }
                 else
@@ -62,10 +62,16 @@ namespace Allinone.Services.Uds.Core
             if (!fdFrame)
                 throw new InvalidOperationException("经典 CAN 不支持超过 7 字节的单帧，数据长度: " + data.Length);
 
-            var fdFrameData = new byte[data.Length + 2];
+            // 帧长必须落在合法 CAN FD 数据长度上（如 34B 密钥 → 36 字节非法 → 补到 48），
+            // 否则控制器会截断/拒发；补齐值见 UdsTiming.CanFdPaddingByte，ECU 依 SF_DL 取数、忽略填充。
+            // 在编码层补齐使帧日志 / 显示与实际总线帧长度一致（标准数据流同为 0x30）。
+            int frameSize = UdsTiming.GetValidCanFdLength(data.Length + 2);
+            var fdFrameData = new byte[frameSize];
             fdFrameData[0] = 0x00;
             fdFrameData[1] = (byte)(data.Length & 0xFF);
             Array.Copy(data, 0, fdFrameData, 2, data.Length);
+            for (int i = data.Length + 2; i < frameSize; i++)
+                fdFrameData[i] = UdsTiming.CanFdPaddingByte;
             return (fdFrameData, true);
         }
 

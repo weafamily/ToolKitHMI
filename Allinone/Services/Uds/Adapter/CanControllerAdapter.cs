@@ -187,16 +187,17 @@ namespace Allinone.Services.Uds.Adapter
             //   有效 DLC: 0-8, 12, 16, 20, 24, 32, 48, 64
             //   未填充到有效 DLC 的帧（如 36 字节）会被 CAN 控制器截断或拒绝，
             //   导致 ECU 收不到完整数据从而不响应（典型场景: 0x27 02 SendKey 34B → 36B escape 帧）。
-            //   填充字节使用 0xAA（与 ISO 15765-2 推荐及 ECU 标准数据流一致）。
+            //   ISO-TP 编码器已按合法长度补齐，此处为兜底（覆盖非编码器来源的帧），
+            //   填充字节取 UdsTiming.CanFdPaddingByte。
             if (effectiveCanFd && data.Length > 8)
             {
-                int validDlc = GetValidCanFdDlc(data.Length);
+                int validDlc = UdsTiming.GetValidCanFdLength(data.Length);
                 if (validDlc != data.Length)
                 {
                     var padded = new byte[validDlc];
                     Array.Copy(data, 0, padded, 0, data.Length);
                     for (int i = data.Length; i < validDlc; i++)
-                        padded[i] = 0xAA;
+                        padded[i] = UdsTiming.CanFdPaddingByte;
                     data = padded;
                 }
             }
@@ -426,18 +427,6 @@ namespace Allinone.Services.Uds.Adapter
         private void ThrowIfDisposed()
         {
             if (_disposed) throw new ObjectDisposedException(nameof(CanControllerAdapter));
-        }
-
-        /// <summary>
-        /// 返回 ≥ length 的最小有效 CAN FD DLC。
-        /// CAN FD 有效 DLC: 0-8, 12, 16, 20, 24, 32, 48, 64 (ISO 11898-1)
-        /// </summary>
-        private static int GetValidCanFdDlc(int length)
-        {
-            int[] validDlcs = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64 };
-            foreach (int dlc in validDlcs)
-                if (dlc >= length) return dlc;
-            return 64;
         }
 
         #endregion

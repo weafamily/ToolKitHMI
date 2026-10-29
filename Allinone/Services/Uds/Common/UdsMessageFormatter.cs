@@ -381,10 +381,10 @@ namespace Allinone.Services.Uds.Common
 
         /// <summary>
         /// 统一 CAN 帧格式化引擎：先构建完整字节序列，再按每行 8 字节切分输出。
-        /// 请求帧用 0xAA 填充，响应帧用 0xCC 填充。
+        /// 请求/响应帧的填充字节统一取 UdsTiming.CanFdPaddingByte。
         /// </summary>
         /// <param name="data">原始 UDS 净荷数据</param>
-        /// <param name="padByte">填充字节（请求=0xAA，响应=0xCC）</param>
+        /// <param name="padByte">填充字节（取 UdsTiming.CanFdPaddingByte）</param>
         /// <param name="includePci">是否包含 ISO-TP PCI 头</param>
         /// <param name="useCanFd">是否使用 CAN FD 格式</param>
         public static string FormatIsoTpFrames(byte[]? data, byte padByte, bool includePci, bool useCanFd)
@@ -401,16 +401,22 @@ namespace Allinone.Services.Uds.Common
             {
                 if (useCanFd && data.Length > UdsTiming.SingleFrameMaxData)
                 {
+                    // SF escape：补齐到合法 CAN FD 数据长度（如 34B 净荷 → 36B 帧 → 48B），
+                    // 与编码器/实测帧长度规则保持一致，避免兜底显示 0x28 这类非法 DLC
                     bytes.Add(0x00);
                     bytes.Add((byte)data.Length);
+                    bytes.AddRange(data);
+                    int frameSize = UdsTiming.GetValidCanFdLength(bytes.Count);
+                    while (bytes.Count < frameSize)
+                        bytes.Add(padByte);
                 }
                 else
                 {
                     bytes.Add((byte)data.Length);
+                    bytes.AddRange(data);
+                    while (bytes.Count % LINE_SIZE != 0)
+                        bytes.Add(padByte);
                 }
-                bytes.AddRange(data);
-                while (bytes.Count % LINE_SIZE != 0)
-                    bytes.Add(padByte);
             }
             else
             {

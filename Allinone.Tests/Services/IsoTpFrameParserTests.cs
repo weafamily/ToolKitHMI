@@ -283,11 +283,11 @@ namespace Allinone.Tests.Services
             isCanFd.Should().BeTrue();
             frame.Length.Should().Be(8); // CAN FD 最小 8 字节
             frame[0].Should().Be(0x03);
-            // 填充字节应为 0xAA
-            frame[4].Should().Be(0xAA);
-            frame[5].Should().Be(0xAA);
-            frame[6].Should().Be(0xAA);
-            frame[7].Should().Be(0xAA);
+            // 填充字节应为 UdsTiming.CanFdPaddingByte
+            frame[4].Should().Be(UdsTiming.CanFdPaddingByte);
+            frame[5].Should().Be(UdsTiming.CanFdPaddingByte);
+            frame[6].Should().Be(UdsTiming.CanFdPaddingByte);
+            frame[7].Should().Be(UdsTiming.CanFdPaddingByte);
         }
 
         [Fact]
@@ -301,6 +301,39 @@ namespace Allinone.Tests.Services
             frame[0].Should().Be(0x00); // SF escape 标志
             frame[1].Should().Be(0x0A); // 数据长度
             frame.Length.Should().Be(12); // 2 + 10
+        }
+
+        [Fact]
+        public void EncodeSingleFrame_CanFd_SecurityKey34Bytes_PadsToValidDlc48()
+        {
+            // 0x27 02 密钥请求：27 02 + 32 字节密钥 = 34 字节净荷 → 36 字节帧（非法 DLC）→ 补到 48
+            var data = new byte[34];
+            data[0] = 0x27;
+            data[1] = 0x02;
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, fdFrame: true);
+
+            isCanFd.Should().BeTrue();
+            frame.Length.Should().Be(48); // 合法 CAN FD 数据长度 0x30
+            frame[0].Should().Be(0x00);
+            frame[1].Should().Be(0x22); // SF_DL = 34
+            frame[36].Should().Be(UdsTiming.CanFdPaddingByte); // 尾部填充（净荷结束于 index 35）
+            frame[47].Should().Be(UdsTiming.CanFdPaddingByte);
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(8, 8)]
+        [InlineData(9, 12)]
+        [InlineData(12, 12)]
+        [InlineData(33, 48)]
+        [InlineData(34, 48)]
+        [InlineData(36, 48)]
+        [InlineData(48, 48)]
+        [InlineData(49, 64)]
+        [InlineData(65, 64)]
+        public void GetValidCanFdLength_ReturnsNextLegalLength(int length, int expected)
+        {
+            UdsTiming.GetValidCanFdLength(length).Should().Be(expected);
         }
 
         [Fact]

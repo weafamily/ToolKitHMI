@@ -98,6 +98,27 @@ namespace Allinone.Services.Uds.Common
         /// <summary>CAN FD 连续帧最大数据长度 (1 字节 PCI 后可用)</summary>
         public const int CanFdConsecutiveFrameMaxData = 63;
 
+        /// <summary>CAN FD 合法数据长度集合（ISO 11898-1，36/44 等长度非法）</summary>
+        private static readonly int[] CanFdValidLengths = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64 };
+
+        /// <summary>
+        /// CAN FD 帧物理填充字节（补齐到合法数据长度 / 最小 8 字节时使用）。
+        /// ECU 依 SF_DL 或帧长取数、忽略填充值，仅影响显示与总线字节。
+        /// 如需改为 OEM 要求的填充值（如 0x00），只改此处。
+        /// </summary>
+        public const byte CanFdPaddingByte = 0xCC;
+
+        /// <summary>
+        /// 返回 ≥ length 的最小合法 CAN FD 数据长度（ISO 11898-1: 0-8, 12, 16, 20, 24, 32, 48, 64）。
+        /// 非法长度（如 0x27 02 + 34B 密钥的 36 字节帧）会被 CAN 控制器截断或拒发，必须先补齐。
+        /// </summary>
+        public static int GetValidCanFdLength(int length)
+        {
+            foreach (int valid in CanFdValidLengths)
+                if (valid >= length) return valid;
+            return CanFdFrameSize;
+        }
+
         /// <summary>ISO-TP 最大传输单元 (4095 字节)</summary>
         public const int MaxPduSize = 4095;
 

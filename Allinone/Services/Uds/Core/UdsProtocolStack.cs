@@ -1227,7 +1227,7 @@ namespace Allinone.Services.Uds.Core
         /// 真实发送到总线的字节数（CAN FD 单帧含物理层填充到 8 字节、多帧含全部帧）。
         /// 无帧日志（如 TesterPresent 无等待发送路径）时按编码规则推测：
         ///   净荷 ≤ 7B:   经典 SF, DLC = 1 + 净荷；CAN FD 模式帧填充到 8（ISO 15765-2 最小帧长），DLC = 8
-        ///   净荷 8-62B:  CAN FD SF escape, DLC = 2 + 净荷
+        ///   净荷 8-62B:  CAN FD SF escape, DLC = 2 + 净荷，并补齐到合法 CAN FD 数据长度（如 34B → 48）
         ///   净荷 > 上限:  多帧, DLC = 首帧帧长（8/64）
         /// </summary>
         private int CalculateRequestDlc(byte[] requestData, IReadOnlyList<IsoTpFrameLog>? frameLogs)
@@ -1267,7 +1267,9 @@ namespace Allinone.Services.Uds.Core
 
             int sfMax = useCanFd ? UdsTiming.CanFdSingleFrameMaxData : UdsTiming.SingleFrameMaxData;
             if (payloadLength <= sfMax)
-                return payloadLength + 2;
+                return useCanFd
+                    ? UdsTiming.GetValidCanFdLength(payloadLength + 2)
+                    : payloadLength + 1;
 
             return useCanFd ? UdsTiming.CanFdFrameSize : 8;
         }
@@ -1338,10 +1340,10 @@ namespace Allinone.Services.Uds.Core
         /// 与请求列、详情面板 ISO-TP Frames 条目、DLC 实测同源（Single Source of Truth）。
         ///
         /// 2026-08-26 统一数据来源：原实现做三处显示层加工导致与详情面板/请求列不一致——
-        /// ① 截断尾部 0x00 填充（ECU 实际发送的填充字节被丢弃）② 补 0xCC 合成填充
+        /// ① 截断尾部 0x00 填充（ECU 实际发送的填充字节被丢弃）② 补 CanFdPaddingByte 合成填充
         /// （覆盖 ECU 真实填充，总线数据被显示层篡改）③ 强制 8 字节分行（与请求列格式不对称）。
         /// 统一后显示 ECU 实际发送的完整字节序列，所见即总线所传。
-        /// 无帧日志时按编码规则推测兜底（0xCC 填充、8 字节分行仅保留于此兜底路径）。
+        /// 无帧日志时按编码规则推测兜底（CanFdPaddingByte 填充、8 字节分行仅保留于此兜底路径）。
         /// </summary>
         private static string FormatResponseDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
@@ -1352,7 +1354,7 @@ namespace Allinone.Services.Uds.Core
             if (measured.Length > 0)
                 return measured;
 
-            return UdsMessageFormatter.FormatIsoTpFrames(data, 0xCC, true, true);
+            return UdsMessageFormatter.FormatIsoTpFrames(data, UdsTiming.CanFdPaddingByte, true, true);
         }
 
         private void OnStackError(string message, Exception? ex = null,

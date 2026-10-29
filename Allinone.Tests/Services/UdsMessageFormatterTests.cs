@@ -55,6 +55,26 @@ namespace Allinone.Tests.Services
             result.Should().Be("06 50 03 00 32 01 F4 CC");
         }
 
+        [Fact]
+        public void FormatIsoTpFrames_Response_CanFdEscape34Bytes_PadsToValidDlc48()
+        {
+            // 兜底路径：34B 净荷 → 36B SF escape 帧（非法 DLC）→ 补齐到 48B
+            var payload = new byte[34];
+            payload[0] = 0x62;
+            payload[1] = 0xF1;
+            payload[2] = 0x90;
+
+            var result = UdsMessageFormatter.FormatIsoTpFrames(
+                payload, UdsTiming.CanFdPaddingByte, true, true);
+            var bytes = result.Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+            bytes.Length.Should().Be(48);
+            bytes[0].Should().Be("00");
+            bytes[1].Should().Be("22"); // SF_DL = 34
+            bytes[36].Should().Be(UdsTiming.CanFdPaddingByte.ToString("X2"));
+            bytes[47].Should().Be(UdsTiming.CanFdPaddingByte.ToString("X2"));
+        }
+
         // ── CalculateIsoTpFrameEffectiveLength 单帧有效长度边界测试 ──
 
         [Fact]
