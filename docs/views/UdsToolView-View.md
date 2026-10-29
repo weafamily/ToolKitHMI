@@ -1,6 +1,6 @@
 # UdsToolView 规格文档（UDS 诊断工具页）
 
-> 代码基线：`Allinone/Views/UdsToolView.xaml`（1049 行）、`Allinone/ViewModels/UdsToolViewModel.cs`（2633 行）、`Allinone/Services/Uds/**`
+> 代码基线：`Allinone/Views/UdsToolView.xaml`（1089 行）、`Allinone/ViewModels/UdsToolViewModel.cs`（2761 行）、`Allinone/Services/Uds/**`
 > 既有测试：`Allinone.Tests/ViewModels/UdsToolViewModelTests.cs`（1754 行）
 > 文档编码：UTF-8 无 BOM；引用格式 `文件:行号`
 
@@ -45,8 +45,9 @@
 | 命令 | 加载配置 / 发送诊断 / 导出配置 / 批量执行(停止) / 清空日志 / 命令执行 | `xaml:600-646` | 6 个按钮，2×3 网格布局：列0=加载配置/导出配置/清空日志，列1=发送诊断/批量执行(停止)/命令执行。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
 | 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:412`/`:421`/`:430` | 三个 CheckBox（TwoWay）；「诊断在线」随协议栈打开自动勾选、CAN 断开自动取消（见 UC-05） |
 | 进度 | 批量进度条 + 失败/成功/总数 | `xaml:504-538` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
-| 日志 | DataGrid（时间/方向/服务/请求/响应/状态） | `xaml:748-876` | 行虚拟化 + `DataGridAutoScrollBehavior`（`xaml:775`） |
-| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 右栏 ListBox（`xaml:904`） |
+| 日志 | ListBox 卡片行（标题行=时间/服务描述/状态徽章；请求行=CAN ID/长度/字节；响应行=CAN ID/长度/字节） | `xaml:808-960` | 行虚拟化 + Recycling + `ListBoxAutoScrollBehavior`（`xaml:828`）；每行高度随内容自适应（Auto），长报文完整展开不截断 |
+| 服务描述 | 标题行服务名 + 子功能 | `UdsLogEntry.ServiceDescription` ← `UdsServiceRegistry` | 形如 `< Diagnostic Session Control ---> 扩展会话 >`；未登记 SID 回退 `0x{SID:X2}`（见 4.3 字段表） |
+| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 右栏 ListBox（`xaml:989`） |
 
 ### 1.4 非功能需求
 
@@ -70,7 +71,7 @@
 ```
 UdsToolView.xaml (纯声明式，code-behind 仅 InitializeComponent — UdsToolView.xaml.cs:9)
   prism:ViewModelLocator.AutoWireViewModel="True"  (xaml:11)
-        │  绑定/命令/行为（HexByteInputBehavior、TextBoxCaretBindingBehavior、DataGridAutoScrollBehavior、GridSplitterResetBehavior）
+        │  绑定/命令/行为（HexByteInputBehavior、TextBoxCaretBindingBehavior、ListBoxAutoScrollBehavior、GridSplitterResetBehavior）
         ▼
 UdsToolViewModel : BindableBase, INavigationAware, IDestructible,
                    ICanMessageObserver, IRegionMemberLifetime      (VM:35)
@@ -135,7 +136,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 3. **代际身份 / 快照隔离**：批量执行前 `DidPresetOptions.ToList()` 快照（`VM:2078`），执行期间用户切换服务不影响正在跑的列表；`_batchCts` 每次新建、finally 释放并置 null（`VM:2068`/`:2204`）。
 4. **副作用抑制标志**：`_isBatchUpdatingCanIds`（`VM:55`）避免 CAN ID 中间态热更新（tx 新 / rx 旧）；`_isServiceChanging`（`VM:59`）把服务切换期间的 3 次 `DataPayload` 清空收敛为末尾统一 1 次；`_isDidInternalUpdate`（`VM:521`）阻断 `SelectedDidPreset ↔ CustomDid` 互相通知递归。
 5. **订阅者异常隔离**（协议栈侧）：`PublishSessionChanged`（`UdsProtocolStack.cs:1050`）、`PublishPendingRequest`（`:1080`）、`OnDiagnosticEvent`（`:1110`）、`OnStackError`（`:1315`）均 try/catch 记 Error 后继续；会话变更「锁内只记录、锁外发布」，防订阅者同步重入自死锁。
-6. **DiagnosticLog 有界化**：`BatchObservableCollection` + `RemoveRangeBatch`（`VM:852`/`:865`），超限裁剪最旧条目；**头部裁剪为逐条增量 `Remove` 通知（H-1）**，不再发 `Reset`（Reset 会让 DataGrid 丢弃行容器全量重建、重置滚动与选中态——日志饱和后每新增一行都要裁剪一次，逐行 Reset 是 UI 卡顿主因）。
+6. **DiagnosticLog 有界化**：`BatchObservableCollection` + `RemoveRangeBatch`（`VM:852`/`:865`），超限裁剪最旧条目；**头部裁剪为逐条增量 `Remove` 通知（H-1）**，不再发 `Reset`（Reset 会让 ListBox 丢弃行容器全量重建、重置滚动与选中态——日志饱和后每新增一行都要裁剪一次，逐行 Reset 是 UI 卡顿主因）。
 7. **横切契约收敛为类型**（H-2/H-3）：① 命令体异常经 `AsyncCommandGuard`（`Globals/AsyncCommandGuard.cs`）单一入口兜底，命令 lambda 只做一行转调，新增命令不再取决于作者是否记得包 try-catch（取消 → 走取消路径、其余 → `OnCommandFailure`）；② 页面级取消令牌由 `PageRequestScope`（`Globals/PageRequestScope.cs`）封装，`Reset()`（导航离开/断开，重建令牌）与 `Dispose()`（销毁，永久作废）语义分离，作废后 `Token` 恒返回「已取消」令牌——取代原可空 CTS 字段 + 手动 Cancel/Dispose（销毁置 null 会让取消点先抛 `NullReferenceException`，把用户退出误报为命令异常）。
 8. **净载荷严格解析，不静默补偿**（M-1）：`HexPayload`（`Models/Uds/HexPayload.cs`）+ `HexParseError`（`Models/Uds/HexParseError.cs`）以值对象承载「HEX 文本 → 字节序列」的解析结果，`IsValid`/`InvalidTokens` 显式暴露非法状态。取代原 `ParseDataPayloadToBytes` 的「非法 token 置 `0x00` + Warn 后照常发送」——后者在 Release 下 `LogService` 整体 no-op（AGENTS §6.2），用户对「输入被悄悄改写为 0x00 并已写入 ECU」零感知。落地：① 发送前阻断（`SendUdsRequestCoreAsync`，非法即 `Validation` 诊断日志 + 中止，用户可在日志列表看到原因）；② 批量预检（`BatchSendDidsAsync` 循环前整体阻断写入类服务——既避免静默置 0，也避免「部分 DID 已写入后才失败」的不一致中间态）。
 9. **配置侧 HEX 归一化**（M-1 修正）：配置 JSON 的 `DefaultValue` 允许按 UDS 报文惯例书写 `0x1F`，这是**合法预期输入**，不应被判非法。但净荷框只接受纯 hex 字符（`HexByteInputBehavior`），若原样载入会被逐字符过滤而**字节错位**（`0x1F` → `01 F`，1 字节变 2 字节）。故 `PopulateDidPresets`（`VM:1691`）在载入 UI 前统一经 `HexPayload.Normalize` 归一化为「去 `0x` 前缀、大写两位、空格分隔」（`0x1F 0x2E` → `1F 2E`，`f` → `0F`）。该处是 UI 与批量发送的**唯一取值源**，故两条链路同时受益；无法解析的 token 原样保留，仍会被判定为非法（不掩盖配置错误）。与既有 DID 字段的 `0x` 剥离（`VM:1699`）保持同一思路。
@@ -433,11 +434,11 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | 字段 | 类型 | 取值 |
 |---|---|---|
 | `PendingId` | `long` | 两阶段关联 ID（阶段一/阶段二配对）；0=单阶段事件（发送前失败/SPR） |
-| `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 按 `.` 截断（`UdsLogEntry.cs:20`） |
-| `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`）；Pending 行为 `{txId:X}(dlc={reqDlc})→{rxId:X}`（响应 DLC 待补全） |
-| `Service` | `string` | `0x{Sid:X2}` |
-| `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔，无填充不分行，随列宽自然换行）；Pending 行同样按 ISO-TP 编码渲染（含 PCI 头，与完成行同构——`FormatRequestDisplay(requestData, null)` 推测兜底） |
-| `ResponseData` | `string` | 基于帧日志渲染，填充 `0xCC`；跳过流控帧（`:1059`）；Pending 行为空（等待补全） |
+| `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 原样返回完整串（含毫秒，`UdsLogEntry.cs:20`） |
+| `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`）；`RequestCanId`/`ResponseCanId` 按 `→` 切分并剔除 `(dlc=…)` 后物化（错误行 `>>>` 等无箭头输入回退空串）；Pending 行为 `{txId:X}(dlc={reqDlc})→{rxId:X}`（响应 DLC 待补全） |
+| `Service` | `string` | `0x{Sid:X2}`；`ServiceDescription` 由 `UdsServiceRegistry.Find(sid)` 生成——命中子功能（RequestData 中 SID 后首字节）→ `< 服务名 --->子功能名 >`，命中服务无子功能 → `< 服务名 >`，未登记 SID → `0x{SID:X2}`；0x27 按奇偶子功能状态机描述「安全访问{等级}请求种子/验证密钥」 |
+| `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔）；显示经 `RequestDataLines` 每 8 字节换行、`RequestDataLength` 给出有效字节数；Pending 行同样按 ISO-TP 编码渲染（含 PCI 头，与完成行同构——`FormatRequestDisplay(requestData, null)` 推测兜底） |
+| `ResponseData` | `string` | 基于帧日志渲染，填充 `UdsTiming.CanFdPaddingByte`（0xCC）；跳过流控帧（`:1059`）；显示经 `ResponseDataLines` 每 8 字节换行、`ResponseDataLength` 给出有效字节数；Pending 行为空（等待补全） |
 | `ResponsePayload` | `string` | 原始响应字节 HEX（详情面板 Payload/ASCII/DTC 解析源） |
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected/**Pending**（两阶段瞬态等待态，`UdsResponseStatus.cs:13`） |
 | `NrcCode` | `byte?` | 仅 `Negative` 有效 |
@@ -642,6 +643,13 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-79 | 栈打开，服务 0x2E + 合法 DID，`DataPayload="01 ZZ 03"` | 调 `SendUdsRequestCoreAsync` | 不调 `ExecuteAsync`（发送被阻断）；`DiagnosticLog` 追加 `Status=Validation` 行——**不再有**「置 0x00 后照发」（`HexPayloadTests.Parse_...` 覆盖解析契约） |
 | AC-80 | 栈打开，写入类服务（如 0x2E）批量，某预设 `DefaultValue` 为畸形 token（如 `"10 0xZZ"`） | 调 `BatchSendDidsAsync` | 循环前即整体阻断：不调 `ExecuteAsync`（0 次）、`IsBatchSending` 保持 false、`DiagnosticLog` 追加 `Status=Validation` 行、`_sendLock` 正常释放 |
 | AC-81 | 配置预设 `DefaultValue="0x1F 0x2E"`（合法预期写法） | 调 `PopulateDidPresets`（经服务切换） | `SelectedDidPreset.DefaultValue=="1F 2E"`；`DataPayload=="1F 2E"`（载入即归一化，不被 `HexByteInputBehavior` 过滤成 `01 F 0x 2E`）；发送净荷为 2 字节 `1F 2E`（`HexPayloadTests.Normalize_...`） |
+| AC-82 | `UdsLogEntry.Timestamp="12:34:56.789"` | 读 `TimeDisplay` | 原样返回 `"12:34:56.789"`（含毫秒，不再按 `.` 截断）；空时间返回空串（`UdsLogEntryTests`） |
+| AC-83 | `Direction="7E4(dlc=8)→7EC(dlc=8)"` | 读 `RequestCanId`/`ResponseCanId` | 分别为 `"7E4"`/`"7EC"`；`Direction=">>>"`（无箭头）或空串 → 两者均为空串（`UdsLogEntryTests`） |
+| AC-84 | `RequestData="10 03 01 02 03 04 05 06 07 08 09"`、`ResponseData="50 03"` | 读 `RequestDataLines`/`RequestDataLength` | 请求按 8 字节换行（首行 `10 03 01 02 03 04 05 06`、次行 `07 08 09`），长度 11；响应单行，长度 2；非法 token 不计入长度（`UdsLogEntryTests`） |
+| AC-85 | `Service="0x10"`、`RequestData="10 03"`；`Service="0x11"`；`Service="0xAA"`（未登记） | 读 `ServiceDescription` | 依次 `"< Diagnostic Session Control ---> 扩展会话 >"`、`"< ECU Reset >"`、`"0xAA"`；`Service` 为短串/空时返回空串（`UdsLogEntryTests`） |
+| AC-86 | `Service="0x27"`，`RequestData` 子功能 01/02/03/04 | 读 `ServiceDescription` | 依次 `"< Security Access ---> 安全访问1请求种子 >"`/`安全访问1验证密钥`/`安全访问2请求种子`/`安全访问2验证密钥`（等级 `(sub+1)/2`，奇=请求种子、偶=验证密钥，`UdsLogEntryTests`） |
+| AC-87 | `UdsTiming.GetValidCanFdLength(length)`，length 取 0/8/9/12/33/34/36/48/49/65 | 调用静态方法 | 依次返回 0/8/12/12/48/48/48/48/64/64（≥length 的最小合法 CAN FD 长度；>64 截到 64，`IsoTpFrameParserTests`） |
+| AC-88 | FD 模式编码 34B 净荷（0x27 02 + 32B 密钥） | `IsoTpFrameEncoder.EncodeSingleFrame(data, fdFrame:true)` | 帧长 48（SF escape：`00 22 …`），尾部以 `UdsTiming.CanFdPaddingByte` 填充；`FormatIsoTpFrames` 兜底渲染同样输出 48 字节（`IsoTpFrameParserTests`/`UdsMessageFormatterTests`） |
 
 ### 6.2 边界与异常场景
 
@@ -658,11 +666,11 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | TesterPresent 竞态（快速连点） | 连续 true/false/true | 协议栈 `Start` 内部先 `Stop` 等旧循环退出，不出现双循环；UI 状态与 `_udsStack.IsTesterPresentRunning` 一致 | `UdsProtocolStack.cs:759`、`VM:2032` |
 | TP 与诊断请求隔离 | TP 运行中发单条诊断 | TP 走功能寻址 `0x7DF` + `SuppressPositiveResponse`，不注册接收器，不占用 `_rxId` 响应队列 | `UdsProtocolStack.cs:809-814`、`:533-543` |
 | CAN 断开时 TP 在跑 | 断开连接 | `CloseAsync` 内先 `StopTesterPresentAsync`；`IsTesterPresentRunning=false` | `UdsProtocolStack.cs:224`、`VM:299` |
-| CAN 通道连接→关闭 | 适配器 `OnChannelStatusChanged` 收到 Disconnected/Faulted | `ErrorOccurred(ChannelError)` → `StackError(Kind=ChannelError)`：仅记 Error 文件日志，**诊断日志 DataGrid 不新增错误行**（总线生命周期事件非诊断结果） | `CanControllerAdapter.cs:397-408`、`UdsProtocolStack.cs:137-140`、`VM:205-207` |
+| CAN 通道连接→关闭 | 适配器 `OnChannelStatusChanged` 收到 Disconnected/Faulted | `ErrorOccurred(ChannelError)` → `StackError(Kind=ChannelError)`：仅记 Error 文件日志，**诊断日志列表不新增错误行**（总线生命周期事件非诊断结果） | `CanControllerAdapter.cs:397-408`、`UdsProtocolStack.cs:137-140`、`VM:205-207` |
 | 配置字段拼错 | `SecurityAlgorithm="XXX"` / DID `"F1G0"` | 算法：`TryParse` 失败保持当前值；DID：`DataIdentifier=0` + Warn，批量执行时跳过并计入 skipped | `VM:2296`、`:1623`、`:2097` |
 | 净荷含非法 token | `"12 ZZ 34"` | `HexPayload.Parse` 判非法 → 记 Warn + `Validation` 诊断日志，**请求被阻断不发送**（M-1）；配置侧 `"0x1F"` 属合法预期输入，已由 `HexPayload.Normalize` 归一化，不进入该分支 | `Models/Uds/HexPayload.cs`、`VM:1848-1864` |
 | `$Cmd` 奇数长度 HEX | `"$Cmd:100,name"` | 该条命令被丢弃；若无有效命令则整条预设不入下拉 | `UdsConfigModels.cs:295`、`:290` |
-| 日志裁剪 | 超 2000 条 | `RemoveRangeBatch(overflow)` 移除头部，**逐条增量 `Remove` 通知（索引恒为 0，携被移除项），零 `Reset`**（H-1：避免日志饱和后每行一次 DataGrid 全量重建）；`count >= Count` 时退化为单次 `Reset` 整体清空 | `Globals/BatchObservableCollection.cs`、`VM:1069-1074` |
+| 日志裁剪 | 超 2000 条 | `RemoveRangeBatch(overflow)` 移除头部，**逐条增量 `Remove` 通知（索引恒为 0，携被移除项），零 `Reset`**（H-1：避免日志饱和后每行一次 ListBox 行容器全量重建）；`count >= Count` 时退化为单次 `Reset` 整体清空 | `Globals/BatchObservableCollection.cs`、`VM:1069-1074` |
 | 服务未启用 | `EnabledServices` 不含该 SID | 协议栈返回 `ValidationError`「服务 0xXX 未在配置中启用」→ 日志 `Status=Validation` | `UdsProtocolStack.cs:441-450` |
 | 批量执行中栈被关闭 | 循环中途 `IsOpen=false` | 立即 break + Warn「批量执行中止 — 协议栈已关闭」，已完成进度保留 | `VM:2090-2094` |
 | 批量停止打断在途请求（取消竞态） | 请求传输等待中点「停止」 | 协议栈 OCE 分支：返回 `TransportError="请求执行被取消"`、记 **Info**（不触发 StackError，详情面板无误报）；已上屏的 Pending 行补全 `Status=Timeout` 终态（防悬挂「等待响应」）；VM 该条不计入 failed（已成功条目正常计数） | `UdsProtocolStack.cs:650-665`、`VM:1974-1978` |
@@ -710,7 +718,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `BatchObservableCollection.RemoveRangeBatch` 语义（H-1） | 单次 `Reset`（日志饱和后每新增一行都要裁剪一次 → 逐行全量重建，DataGrid 卡顿）→ **逐条增量 `Remove` 通知（索引恒为 0，携被移除项）**，语义与 `ObservableCollection.RemoveItem` 一致（先改内部列表、再发通知）；`count >= Count` 仍走单次 `Reset` 整体清空 | `Globals/BatchObservableCollection.cs` |
 | DataGrid 请求/响应列 3 行定高换行 | `RowHeight=48`（3 行定高，2026-08-26）+ `TextWrapping=Wrap` + 各列垂直居中；**请求列显示净荷 hex 流**（取消 8 字节分行 + 0xAA 填充，数据随列宽自然换行），响应列保持实际帧日志格式（8 字节/行 + 0xCC 填充，帧级证据）；两列经 `MaxLinesTextBlock`（`Controls/MaxLinesTextBlock.cs`，FullText/MaxLines 依赖属性 + FormattedText 测量 + 二分截断）实现"≤3 行完整显示 + 超出第 3 行末尾省略号"（WPF TextBlock 无 MaxLines、MeasureOverride 密封，原生高度截断不产生省略号），单元格 `ClipToBounds` 仅作 DPI 边缘纵深防御；完整内容经详情面板查看。定高而非自动增高：变高行迫使 VSP 走"估高-纠偏"（滚动抖动/翻历史测量风暴），统一定高恢复 O(1) 精确滚动偏移——批量执行实时追加 + 自动滚动零卡滞。状态列保持单行省略号 | `Views/UdsToolView.xaml` |
 
-**日志行为（用户定稿）**：**逐行实时通知**——每条诊断日志立即写入 `DiagnosticLog`（单条 Add 通知，DataGrid 增量追加，无任何聚合/缓冲/定频冲刷）；性能靠上述"渲染成本治理"而非"通知节流"保证。
+**日志行为（用户定稿）**：**逐行实时通知**——每条诊断日志立即写入 `DiagnosticLog`（单条 Add 通知，日志列表增量追加，无任何聚合/缓冲/定频冲刷）；性能靠上述"渲染成本治理"而非"通知节流"保证。
 
 **迭代轨迹（备查）**：① 全量聚合（批量结束才见→数据迟滞）→ ② 定频冲刷 500ms（每次冲刷大量报文→Reset 全量重建跳转）→ ③ 逐条 Add 替代 Reset（ListCollectionView 崩溃→改逐行）→ ④ **最终：逐行直写 + 渲染治理**（`BatchCollectionBuffer` 组件已删除，不留死代码）。
 
@@ -754,3 +762,28 @@ $Cmd:{cmd1},{cmd2},...,{name}
 **空配置的连带行为**（单一数据源原则的自然推论）：`IsMatch` 遍历空预设恒 false → CanId 门禁拒绝一切外部/嵌入式配置加载（运维需修正 app.config 后重启恢复）；CAN ID 文本属性保持模板默认值，手动输入仍可用。
 
 **测试**：`AppConfigUdsCanIdConfigProviderTests`（资源缺失/空/读取异常/解析异常/全部非法 → 空集合；`IsMatch_EmptyPresets_ReturnsFalse`）；`UdsToolViewModelTests`（`Constructor_EmptyProviderPresets_SelectedCanIdSetStaysNull_NoAlgorithmLinkage`：构造不抛异常 + 算法保持默认 + 不加载嵌入式配置）；全量回归 1015/1017（2 例剪贴板测试因本机环境 `CLIPBRD_E_CANT_OPEN` 失败，与本次改动无关）。
+
+---
+
+## 10. 更新记录（2026-10-26 · 诊断日志卡片化 + CAN FD 合法帧长补齐）
+
+**需求**：诊断日志由固定列宽 DataGrid 改为**卡片式 ListBox 行**——标题行展示时间/服务名/子功能/状态徽章，请求与响应各占一行（CAN ID + 报文长度 + 按 8 字节换行的字节流），长报文随内容完整展开（行高 Auto），选中行不施加高亮底色；同时修正 CAN FD 帧长非法（34B 密钥 → 36B 帧）导致的发送失败。
+
+**修改点**：
+
+| 组件 | 修改 | 文件 |
+|---|---|---|
+| 日志列表视图 | DataGrid（6 列 + 3 行定高 + `MaxLinesTextBlock` 截断 + `DataGridAutoScrollBehavior`）→ **ListBox 卡片行**（`UdsLogListItemStyle`，Auto 高度、虚拟化 Recycling、`ListBoxAutoScrollBehavior`、选中不染色）；标题行 `DockPanel` 右侧状态徽章 | `Views/UdsToolView.xaml:335-420,808-960` |
+| 日志模型 | 新增派生显示成员：`RequestCanId`/`ResponseCanId`（Direction 写入时物化）、`RequestDataLines`/`ResponseDataLines`（每 8 字节换行）、`RequestDataLength`/`ResponseDataLength`（有效 hex 字节计数，非法 token 不计）、`ServiceDescription`（SID + 子功能描述）；`TimeDisplay` 改为原样输出含毫秒的完整时间；相关 setter 补齐属性变更通知 | `Models/Uds/UdsLogEntry.cs` |
+| 服务描述登记表 | 新增 `UdsServiceRegistry`（SID → 英文服务名 + 子功能中文文案；未登记 SID 回退 `0x{SID:X2}`；0x27 按奇偶子功能映射「安全访问{等级}请求种子/验证密钥」） | `Models/Uds/UdsServiceRegistry.cs` |
+| CAN FD 合法帧长 | `UdsTiming.GetValidCanFdLength`（0-8, 12, 16, 20, 24, 32, 48, 64）+ 统一填充常量 `CanFdPaddingByte=0xCC`；SF escape 帧在编码层即补齐到合法长度（34B 净荷 → 48B），不再依赖控制器兜底（其填充原为 0xAA） | `Services/Uds/Common/UdsTiming.cs`、`Core/IsoTpFrameEncoder.cs`、`Adapter/CanControllerAdapter.cs` |
+| 帧格式化兜底 | `FormatIsoTpFrames` 的 CAN FD escape 分支同步补齐合法长度（避免显示 0x28 等非法 DLC）；请求/响应填充统一取 `UdsTiming.CanFdPaddingByte` | `Services/Uds/Common/UdsMessageFormatter.cs` |
+| DLC 推测 | `CalculateRequestDlc` 的 CAN FD 单帧分支改为返回合法帧长（`GetValidCanFdLength(payload+2)`），与日志/DLC 实测一致 | `Services/Uds/Core/UdsProtocolStack.cs:1267-1275` |
+
+**设计要点**：
+- **卡片行替代固定行高**：原方案用 3 行定高 + `MaxLinesTextBlock` 截断换取 O(1) 滚动偏移；卡片化改为按内容 Auto 增高，长报文（0x27 种子/密钥、0x19 DTC 批量）完整可见，代价是变高行的估值-纠偏，滚动精度略有损失但虚拟化仍生效（Recycling）。
+- **单一填充常量**：请求帧与响应帧、编码器与适配器兜底、格式化显示全部引用 `UdsTiming.CanFdPaddingByte`；如需 OEM 规定的其它填充值（如 0x00），只改常量一处。
+- **帧长必须合法**：ISO 11898-1 仅允许 0-8/12/16/20/24/32/48/64，36B 这类长度会被控制器截断或拒发（典型场景 0x27 02 SendKey 34B → 36B escape 帧）。
+- **显示成员物化**：CAN ID 解析与分行格式在 `Direction`/`RequestData`/`ResponseData` 写入时求值，卡片行回收重建时零重复计算。
+
+**测试**：`UdsLogEntryTests`（TimeDisplay 含毫秒、Request/ResponseCanId 解析与无箭头回退、8 字节分行与有效字节计数、ServiceDescription 服务/子功能/未登记/0x27 状态机）、`IsoTpFrameParserTests`（CAN FD 最小 8 字节填充改用 `CanFdPaddingByte`、34B 密钥 → 48B 合法帧、`GetValidCanFdLength` 边界）、`UdsMessageFormatterTests`（escape 34B → 48B 兜底渲染与填充字节）。对应验收点 AC-82~AC-88。

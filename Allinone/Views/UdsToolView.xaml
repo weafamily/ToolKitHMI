@@ -326,103 +326,41 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 诊断日志 DataGrid 列头：磨砂玻璃渐变背景 -->
-        <Style x:Key="UdsDataGridHeaderStyle" TargetType="DataGridColumnHeader">
-            <Setter Property="Background" Value="{StaticResource UdsGlassSectionBg}" />
-            <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Padding" Value="6,6" />
-            <Setter Property="BorderBrush" Value="{StaticResource UdsBorder}" />
-            <Setter Property="BorderThickness" Value="0,0,0,1" />
-            <Setter Property="Height" Value="36" />
+        <!-- ========== 诊断日志卡片行样式（ListBox 容器）========== -->
+        <!-- 2026-10-28：取消固定行高模板，改为每行按内容自适应高度（Auto）。
+             长报文（如 0x27 种子/密钥）经 Wrap 换行后可完整展开、不再被裁剪。
+             代价：VirtualizingStackPanel 对变高行需走"估高-纠偏"，滚动精度略有损失，
+             但仍保持虚拟化（Recycling），仅按可见窗口渲染。
+             选中态不施加任何高亮（无整行底色、无边框），仅保留 SelectedLogEntry 联动右侧详情。 -->
+        <Style x:Key="UdsLogListItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="DataGridColumnHeader">
+                    <ControlTemplate TargetType="ListBoxItem">
                         <Border Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                Padding="{TemplateBinding Padding}"
+                                ClipToBounds="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
                         </Border>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-        </Style>
-
-        <!-- ========== 诊断日志 DataGrid 行头样式（隐藏行头选择指示器，消除最左侧竖直小方格）========== -->
-        <Style x:Key="UdsLogRowHeaderStyle" TargetType="DataGridRowHeader">
-            <Setter Property="Visibility" Value="Collapsed" />
-            <Setter Property="Width" Value="0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="DataGridRowHeader">
-                        <Grid Width="0" Background="Transparent" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ========== 诊断日志 DataGrid 行样式（浅蓝色系选中，与主界面 #1976D2 协调）========== -->
-        <!-- 2026-08-26：请求/响应列多行显示数据流（用户需求）。行高统一定为 3 行（48px，
-             DataGrid.RowHeight）而非自动增高——变高行会迫使 VirtualizingStackPanel 走
-             "估高-纠偏"路径（滚动抖动/翻历史测量风暴/自动滚动补偿测量），统一定高恢复
-             O(1) 精确滚动偏移。≤3 行的报文完整换行显示；超长报文经 MaxLinesTextBlock
-             截断并在第 3 行末尾显示省略号（WPF TextBlock 无 MaxLines、高度截断原生不
-             产生省略号），完整内容经右侧详情面板查看。 -->
-        <Style x:Key="UdsLogRowStyle" TargetType="DataGridRow">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="MinHeight" Value="26" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
             <Style.Triggers>
                 <!-- 鼠标悬停：极浅蓝灰 -->
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#EFF3FB" />
                 </Trigger>
-                <!-- 选中态：无整行底色，仅底部 2px 主色高亮边框 -->
-                <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="Transparent" />
-                    <Setter Property="BorderBrush" Value="#1976D2" />
-                    <Setter Property="BorderThickness" Value="0,0,0,2" />
-                </Trigger>
-                <!-- 失焦选中：取消高亮，回退默认（无底边框、无底色） -->
-                <MultiTrigger>
-                    <MultiTrigger.Conditions>
-                        <Condition Property="IsSelected" Value="True" />
-                        <Condition Property="IsKeyboardFocusWithin" Value="False" />
-                    </MultiTrigger.Conditions>
-                    <Setter Property="BorderBrush" Value="Transparent" />
-                    <Setter Property="BorderThickness" Value="0" />
-                </MultiTrigger>
             </Style.Triggers>
-        </Style>
-
-        <!-- ========== 诊断日志 DataGrid 单元格样式（去除选中时蓝色高亮底色）========== -->
-        <Style x:Key="UdsLogCellStyle" TargetType="DataGridCell">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="DataGridCell">
-                        <!-- ClipToBounds：纵深防御——MaxLinesTextBlock 已将文本截断至
-                             ≤3 行，正常不溢出；若字体/DPI 边缘致超出 1-2 DIP，几何
-                             裁剪兜底防止溢绘到相邻行 -->
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                ClipToBounds="True">
-                            <ContentPresenter VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
     </UserControl.Resources>
@@ -860,120 +798,42 @@
                     BorderBrush="{StaticResource UdsBorder}"
                     BorderThickness="1" CornerRadius="6">
                 <!--  圆角裁剪：Border 默认只裁自身背景，不裁子元素；
-                      用 ActualWidth/ActualHeight 绑定圆角矩形几何，使 DataGrid 内容一并被裁成圆角  -->
+                      用 ActualWidth/ActualHeight 绑定圆角矩形几何，使 ListBox 内容一并被裁成圆角  -->
                 <Border.Clip>
                     <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
                         <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
                         <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
                     </MultiBinding>
                 </Border.Clip>
-                <DataGrid x:Name="DiagnosticLogDataGrid"
+                <ListBox x:Name="DiagnosticLogList"
                               ItemsSource="{Binding DiagnosticLog}"
                               SelectedItem="{Binding SelectedLogEntry}"
-                              AutoGenerateColumns="False"
-                              CanUserAddRows="False"
-                              CanUserDeleteRows="False"
-                              CanUserResizeColumns="False"
-                              CanUserReorderColumns="False"
-                              CanUserSortColumns="False"
-                              IsReadOnly="True"
-                              EnableRowVirtualization="True"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              Padding="0"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              VirtualizingPanel.IsVirtualizing="True"
                               VirtualizingPanel.VirtualizationMode="Recycling"
-                              RowHeight="48"
-                              GridLinesVisibility="Horizontal"
-                              HorizontalGridLinesBrush="{StaticResource UdsGridLine}"
-                              Background="{StaticResource UdsRowBg}"
-                              RowBackground="{StaticResource UdsRowBg}"
-                              AlternatingRowBackground="{StaticResource UdsRowAltBg}"
-                              HeadersVisibility="Column"
-                              RowHeaderWidth="0"
-                              RowHeaderStyle="{StaticResource UdsLogRowHeaderStyle}"
-                              HorizontalScrollBarVisibility="Disabled"
-                              ColumnHeaderStyle="{StaticResource UdsDataGridHeaderStyle}"
-                              RowStyle="{StaticResource UdsLogRowStyle}"
-                              CellStyle="{StaticResource UdsLogCellStyle}"
-                              BorderThickness="0">
-                        <!--  DataGrid 内部（列头、ScrollViewer）不受祖先 Border.Clip 裁剪，
-                              这里对 DataGrid 自身直接施加圆角裁剪，与左右两栏视觉统一  -->
-                        <DataGrid.Clip>
+                              ItemContainerStyle="{StaticResource UdsLogListItemStyle}">
+                        <!--  ListBox 内部 ScrollViewer 不受祖先 Border.Clip 裁剪，
+                              这里对 ListBox 自身直接施加圆角裁剪，与左右两栏视觉统一  -->
+                        <ListBox.Clip>
                             <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
                                 <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
                                 <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
                             </MultiBinding>
-                        </DataGrid.Clip>
+                        </ListBox.Clip>
                         <b:Interaction.Behaviors>
-                            <behaviors:DataGridAutoScrollBehavior />
+                            <behaviors:ListBoxAutoScrollBehavior />
                         </b:Interaction.Behaviors>
-                        <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="时间" Width="85" CanUserSort="False">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding TimeDisplay}"
-                                                   Foreground="{StaticResource UdsTextMuted}"
-                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
-                                                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-
-                            <DataGridTemplateColumn Header="方向" Width="60" CanUserSort="False">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding CanIdDisplay}"
-                                                   Foreground="{StaticResource UdsTextPrimary}"
-                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontWeight="SemiBold"
-                                                   FontSize="11" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-
-                            <DataGridTemplateColumn Header="服务" Width="55" MinWidth="50" CanUserSort="False">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Service}"
-                                                   Foreground="{StaticResource UdsTextPrimary}"
-                                                   FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
-                                                   FontWeight="Bold"
-                                                   HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,6" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-
-                            <!-- 请求/响应列：MaxLinesTextBlock 实现"≤3 行完整换行 + 超出第 3 行末尾
-                                 省略号"（WPF TextBlock 无 MaxLines、高度截断不产生省略号），
-                                 FullText 绑定完整数据，显示文本由控件按列宽测量截断。 -->
-                            <DataGridTemplateColumn Header="请求" Width="2*" MinWidth="185" CanUserSort="False">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <controls:MaxLinesTextBlock FullText="{Binding RequestData}" MaxLines="3"
-                                                                    Foreground="{StaticResource UdsAccent}"
-                                                                    FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
-                                                                    Margin="6,3,6,3" TextWrapping="Wrap"
-                                                                    VerticalAlignment="Center"
-                                                                    HorizontalAlignment="Left" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-
-                            <DataGridTemplateColumn Header="响应" Width="3*" MinWidth="185" CanUserSort="False">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <controls:MaxLinesTextBlock FullText="{Binding ResponseData}" MaxLines="3"
-                                                                    Foreground="{StaticResource UdsSecurity}"
-                                                                    FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
-                                                                    Margin="6,3,6,3" TextWrapping="Wrap"
-                                                                    VerticalAlignment="Center"
-                                                                    HorizontalAlignment="Left" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-
-                            <DataGridTemplateColumn Header="状态" Width="70" CanUserSort="False">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Border CornerRadius="3" Padding="6,2"
-                                                Margin="6,3"
-                                                HorizontalAlignment="Left">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="10,4">
+                                    <!-- 标题行：时间 / 方向 / 服务 + 右侧状态徽章 -->
+                                    <DockPanel LastChildFill="True">
+                                        <Border DockPanel.Dock="Right" CornerRadius="3" Padding="6,1"
+                                                Margin="8,0,0,0" HorizontalAlignment="Right">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="#FDE8E8" />
@@ -1005,11 +865,93 @@
                                                 </TextBlock.Style>
                                             </TextBlock>
                                         </Border>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                        </DataGrid.Columns>
-                    </DataGrid>
+
+                                        <TextBox Text="{Binding TimeDisplay, Mode=OneWay}"
+                                                 Foreground="#795548"
+                                                 FontFamily="Consolas" FontSize="11"
+                                                 VerticalAlignment="Center"
+                                                 IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                 BorderThickness="0" Background="Transparent" Padding="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+                                        <TextBox Text="{Binding ServiceDescription, Mode=OneWay}"
+                                                 Foreground="#4E342E"
+                                                 FontFamily="Consolas" FontSize="11"
+                                                 FontWeight="SemiBold" Margin="10,0,0,0"
+                                                 VerticalAlignment="Center" TextWrapping="NoWrap"
+                                                 IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                 BorderThickness="0" Background="Transparent" Padding="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+                                    </DockPanel>
+
+                                    <!-- 请求行：CAN ID + 报文长度 + 报文（DockPanel，末项填充剩余宽度以支持换行） -->
+                                    <DockPanel Margin="0,2,0,0">
+                                        <TextBox DockPanel.Dock="Left"
+                                                 Text="{Binding RequestCanId, Mode=OneWay}"
+                                                 Foreground="{StaticResource UdsTextPrimary}"
+                                                 FontFamily="Consolas" FontWeight="SemiBold" FontSize="11"
+                                                 VerticalAlignment="Top"
+                                                 IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                 BorderThickness="0" Background="Transparent" Padding="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+                                        <TextBox DockPanel.Dock="Left"
+                                                 Text="{Binding RequestDataLength, Mode=OneWay, StringFormat={}{0:X2}}"
+                                                 Foreground="#E65100"
+                                                 FontFamily="Consolas" FontWeight="SemiBold" FontSize="11"
+                                                 Margin="8,0,8,0" VerticalAlignment="Top"
+                                                 IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                 BorderThickness="0" Background="Transparent" Padding="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+                                        <TextBox
+                                                   Text="{Binding RequestDataLines, Mode=OneWay}"
+                                                   Foreground="#6D4C41"
+                                                   FontFamily="Consolas, Courier New" FontSize="11"
+                                                   TextWrapping="NoWrap" AcceptsReturn="True"
+                                                   VerticalAlignment="Top"
+                                                   IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                   BorderThickness="0" Background="Transparent" Padding="0"
+                                                   ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                                    </DockPanel>
+
+                                    <!-- 响应行 -->
+                                    <DockPanel Margin="0,2,0,0">
+                                        <TextBox DockPanel.Dock="Left"
+                                                 Text="{Binding ResponseCanId, Mode=OneWay}"
+                                                 Foreground="{StaticResource UdsTextPrimary}"
+                                                 FontFamily="Consolas" FontWeight="SemiBold" FontSize="11"
+                                                 VerticalAlignment="Top"
+                                                 IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                 BorderThickness="0" Background="Transparent" Padding="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+                                        <TextBox DockPanel.Dock="Left"
+                                                 Text="{Binding ResponseDataLength, Mode=OneWay, StringFormat={}{0:X2}}"
+                                                 Foreground="#E65100"
+                                                 FontFamily="Consolas" FontWeight="SemiBold" FontSize="11"
+                                                 Margin="8,0,8,0" VerticalAlignment="Top"
+                                                 IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                 BorderThickness="0" Background="Transparent" Padding="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+                                        <TextBox
+                                                   Text="{Binding ResponseDataLines, Mode=OneWay}"
+                                                   Foreground="#00897B"
+                                                   FontFamily="Consolas, Courier New" FontSize="11"
+                                                   TextWrapping="NoWrap" AcceptsReturn="True"
+                                                   VerticalAlignment="Top"
+                                                   IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                                   BorderThickness="0" Background="Transparent" Padding="0"
+                                                   ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
             </Border>
 
             <GridSplitter Grid.Column="3" Width="3" Margin="2,0"
@@ -1090,7 +1032,7 @@
                                                  Background="Transparent"
                                                  Padding="0"
                                                  Foreground="{StaticResource UdsTextPrimary}"
-                                                 FontFamily="{StaticResource LogMonoFontFamily}" FontSize="11"
+                                                 FontFamily="Consolas" FontSize="11"
                                                  TextWrapping="Wrap" Cursor="IBeam"
                                                  VerticalAlignment="Top"
                                                  ScrollViewer.VerticalScrollBarVisibility="Disabled"

@@ -75,5 +75,139 @@ namespace Allinone.Tests.Services
             raised.Should().Contain(nameof(UdsLogEntry.StatusDisplay), "IsPositive 变更应通知 StatusDisplay 重算");
             entry.StatusDisplay.Should().Be("Positive");
         }
+
+        // ──────────────── 卡片行显示成员（2026-10-26） ────────────────
+
+        [Fact]
+        public void TimeDisplay_ReturnsFullTimestampWithMilliseconds()
+        {
+            var entry = new UdsLogEntry { Timestamp = "12:34:56.789" };
+
+            entry.TimeDisplay.Should().Be("12:34:56.789", "卡片标题行展示含毫秒的完整时间");
+        }
+
+        [Fact]
+        public void TimeDisplay_EmptyTimestamp_ReturnsEmpty()
+        {
+            var entry = new UdsLogEntry { Timestamp = string.Empty };
+
+            entry.TimeDisplay.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Direction_WithArrow_ParsesRequestAndResponseCanIds()
+        {
+            var entry = new UdsLogEntry { Direction = "7E4(dlc=8)→7EC(dlc=8)" };
+
+            entry.RequestCanId.Should().Be("7E4");
+            entry.ResponseCanId.Should().Be("7EC");
+        }
+
+        [Fact]
+        public void Direction_WithoutArrow_CanIdsAreEmpty()
+        {
+            var entry = new UdsLogEntry { Direction = ">>>" };
+
+            entry.RequestCanId.Should().BeEmpty();
+            entry.ResponseCanId.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void DirectionChange_RaisesCanIdPropertyChanged()
+        {
+            var entry = new UdsLogEntry();
+            var raised = new System.Collections.Generic.List<string?>();
+            entry.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+            entry.Direction = "7E4(dlc=8)→7EC(dlc=8)";
+
+            raised.Should().Contain(nameof(UdsLogEntry.RequestCanId));
+            raised.Should().Contain(nameof(UdsLogEntry.ResponseCanId));
+        }
+
+        [Fact]
+        public void RequestDataLines_WrapsEvery8Bytes()
+        {
+            var entry = new UdsLogEntry { RequestData = "10 03 01 02 03 04 05 06 07 08 09" };
+
+            entry.RequestDataLines.Should().Be("10 03 01 02 03 04 05 06\n07 08 09");
+            entry.RequestDataLength.Should().Be(11);
+        }
+
+        [Fact]
+        public void ResponseDataLines_SingleLineAndLength()
+        {
+            var entry = new UdsLogEntry { ResponseData = "50 03" };
+
+            entry.ResponseDataLines.Should().Be("50 03");
+            entry.ResponseDataLength.Should().Be(2);
+        }
+
+        [Fact]
+        public void DataLength_IgnoresInvalidTokens()
+        {
+            var entry = new UdsLogEntry { RequestData = "10 03 ZZ 0x1F" };
+
+            entry.RequestDataLength.Should().Be(2, "仅统计 2 字符且可解析为字节的片段");
+        }
+
+        [Fact]
+        public void RequestDataChange_RaisesDerivedProperties()
+        {
+            var entry = new UdsLogEntry();
+            var raised = new System.Collections.Generic.List<string?>();
+            entry.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+            entry.RequestData = "10 03";
+
+            raised.Should().Contain(nameof(UdsLogEntry.RequestDataLines));
+            raised.Should().Contain(nameof(UdsLogEntry.RequestDataLength));
+            raised.Should().Contain(nameof(UdsLogEntry.ServiceDescription));
+        }
+
+        [Fact]
+        public void ServiceDescription_KnownServiceWithSubFunction()
+        {
+            var entry = new UdsLogEntry { Service = "0x10", RequestData = "10 03" };
+
+            entry.ServiceDescription.Should().Be("< Diagnostic Session Control ---> 扩展会话 >");
+        }
+
+        [Fact]
+        public void ServiceDescription_KnownServiceWithoutSubFunction()
+        {
+            var entry = new UdsLogEntry { Service = "0x11", RequestData = "11 01" };
+
+            entry.ServiceDescription.Should().Be("< ECU Reset >",
+                "0x11 未登记子功能，仅展示服务名");
+        }
+
+        [Fact]
+        public void ServiceDescription_UnknownSid_FallsBackToHex()
+        {
+            var entry = new UdsLogEntry { Service = "0xAA" };
+
+            entry.ServiceDescription.Should().Be("0xAA");
+        }
+
+        [Fact]
+        public void ServiceDescription_InvalidServiceText_ReturnsEmpty()
+        {
+            var entry = new UdsLogEntry { Service = "10" };
+
+            entry.ServiceDescription.Should().BeEmpty("长度不足/不可解析的 SID 不展示描述");
+        }
+
+        [Theory]
+        [InlineData("01", "< Security Access ---> 安全访问1请求种子 >")]
+        [InlineData("02", "< Security Access ---> 安全访问1验证密钥 >")]
+        [InlineData("03", "< Security Access ---> 安全访问2请求种子 >")]
+        [InlineData("04", "< Security Access ---> 安全访问2验证密钥 >")]
+        public void ServiceDescription_SecurityAccess_DescribesLevelAndAction(string sub, string expected)
+        {
+            var entry = new UdsLogEntry { Service = "0x27", RequestData = $"27 {sub}" };
+
+            entry.ServiceDescription.Should().Be(expected);
+        }
     }
 }
