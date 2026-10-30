@@ -78,6 +78,49 @@ namespace Allinone.Tests.Services
             }
 
             /// <summary>
+            /// 回归保护：种子不足 16 字节必须报错，禁止静默截断后算出一个必被 ECU 拒绝的密钥。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_SeedShorterThan16Bytes_ThrowsArgumentException()
+            {
+                // Arrange：15 字节，模拟响应解析少一字节
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
+                };
+
+                // Act
+                var act = () => _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+
+                // Assert
+                act.Should().Throw<ArgumentException>()
+                    .WithMessage("*16*15*", "错误信息须给出期望长度 16 与实际长度 15");
+            }
+
+            /// <summary>
+            /// 回归保护：种子超过 16 字节同样必须报错（ECU 端 in_len 固定 16，多出的字节
+            /// 说明响应格式异常，截断会掩盖问题）。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_SeedLongerThan16Bytes_ThrowsArgumentException()
+            {
+                // Arrange：17 字节，模拟正响应携带了额外数据
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11
+                };
+
+                // Act
+                var act = () => _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+
+                // Assert
+                act.Should().Throw<ArgumentException>()
+                    .WithMessage("*16*17*", "错误信息须给出期望长度 16 与实际长度 17");
+            }
+
+            /// <summary>
             /// 非标准种子应走实际 AES-CMAC 计算,返回 32 字节。
             /// 前 16 字节是 Df(固定),后 16 字节是计算结果。
             /// </summary>
@@ -142,6 +185,127 @@ namespace Allinone.Tests.Services
                 var key2 = _alg.CalculateKey(seed2, SecurityAccessLevelType.RequestSeedLevel1);
                 key2.Should().NotEqual(key1, "不同种子应产生不同密钥");
             }
+
+            /// <summary>
+            /// 0x11 安全等级：映射 ECU 侧 SecurityAccess_Unlocked_Level_FBL 的 K_FBL
+            /// （VDC CDD_DCM.c seedToKey_FBL：33 15 2B 28 … 74 A7），
+            /// 密钥须为 Key = CMAC(CMAC(K_FBL, Df), Seed)，且前 16 字节为 Df。
+            /// 期望值由独立的 RFC 4493 CMAC 实现计算（该实现已用下方 Level 1 抓包向量自检通过）。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_Level11_MatchesEcuDoubleCmac()
+            {
+                // Arrange
+                var seed = new byte[]
+                {
+                    0x52, 0x20, 0xC7, 0xB4, 0x61, 0xBD, 0x57, 0x30,
+                    0x5A, 0xC0, 0x66, 0xD6, 0x71, 0xFB, 0x9C, 0xA4
+                };
+                var expectedKey = new byte[]
+                {
+                    0x86, 0xBA, 0x70, 0x84, 0xB5, 0x07, 0xDC, 0xC2,
+                    0x44, 0xC3, 0x25, 0x7B, 0x35, 0x72, 0x9B, 0x0D
+                };
+
+                // Act
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel17);
+
+                // Assert
+                key.Length.Should().Be(32, "B70KSVDC 密钥 = Df(16) || Key(16) = 32 字节");
+                var dfActual = new byte[16];
+                Array.Copy(key, 0, dfActual, 0, 16);
+                dfActual.Should().Equal(Df, "密钥前 16 字节应为 Diversifier Df");
+
+                var actual = new byte[16];
+                Array.Copy(key, 16, actual, 0, 16);
+                actual.Should().Equal(expectedKey,
+                    "后 16 字节须等于 CMAC(CMAC(K_FBL, Df), Seed)，即 ECU CompareKey 期望值");
+            }
+
+            /// <summary>
+            /// 0x61 安全等级：映射 ECU 侧 SecurityAccess_ATECH_Level61 的 K_LV61
+            /// （VDC CDD_DCM.c seedToKey_LV61：01 02 03 … 16），
+            /// 密钥须为 Key = CMAC(CMAC(K_LV61, Df), Seed)，且前 16 字节为 Df。
+            /// 期望值由独立的 RFC 4493 CMAC 实现计算（该实现已用下方 Level 1 抓包向量自检通过）。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_Level61_MatchesEcuDoubleCmac()
+            {
+                // Arrange
+                var seed = new byte[]
+                {
+                    0x52, 0x20, 0xC7, 0xB4, 0x61, 0xBD, 0x57, 0x30,
+                    0x5A, 0xC0, 0x66, 0xD6, 0x71, 0xFB, 0x9C, 0xA4
+                };
+                var expectedKey = new byte[]
+                {
+                    0xB8, 0x3C, 0x59, 0xCF, 0xF0, 0x52, 0x06, 0x1E,
+                    0xCF, 0x0E, 0x99, 0xF5, 0x28, 0x76, 0x6D, 0x7E
+                };
+
+                // Act
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
+
+                // Assert
+                key.Length.Should().Be(32, "B70KSVDC 密钥 = Df(16) || Key(16) = 32 字节");
+                var dfActual = new byte[16];
+                Array.Copy(key, 0, dfActual, 0, 16);
+                dfActual.Should().Equal(Df, "密钥前 16 字节应为 Diversifier Df");
+
+                var actual = new byte[16];
+                Array.Copy(key, 16, actual, 0, 16);
+                actual.Should().Equal(expectedKey,
+                    "后 16 字节须等于 CMAC(CMAC(K_LV61, Df), Seed)，即 ECU CompareKey 期望值");
+            }
+
+            /// <summary>
+            /// 回归保护：0x11 必须使用 K_FBL，结果不得退化为 Level 1（K_LV1）算法。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_Level11_DiffersFromLevel1()
+            {
+                // Arrange
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+                };
+
+                // Act
+                var k1 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var k11 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel17);
+
+                // Assert
+                k11.Should().NotEqual(k1, "0x11 应使用 K_FBL，结果须不同于 0x01 的 K_LV1");
+            }
+
+            /// <summary>
+            /// 回归保护：0x61 必须使用 K_LV61，结果不得退化为 Level 1（K_LV1）算法。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_Level61_DiffersFromLevel1()
+            {
+                // Arrange
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+                };
+
+                // Act
+                var k1 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+                var k61 = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
+
+                // Assert
+                k61.Should().NotEqual(k1, "0x61 应使用 K_LV61，结果须不同于 0x01 的 K_LV1");
+            }
+
+            /// <summary>工具侧 Df（与算法实现一致，ECU 从 Key 请求前 16 字节回读）。</summary>
+            private static readonly byte[] Df =
+            {
+                0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
+                0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F
+            };
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -184,6 +348,97 @@ namespace Allinone.Tests.Services
                 act.Should().Throw<ArgumentException>();
             }
 
+            [Fact]
+            public void CalculateKey_EmptySeed_Throws()
+            {
+                var act = () => _alg.CalculateKey(Array.Empty<byte>(), SecurityAccessLevelType.RequestSeedLevel1);
+                act.Should().Throw<ArgumentException>();
+            }
+
+            /// <summary>
+            /// 0x01 安全等级已知答案测试：期望值由独立的 RFC 4493 CMAC 实现计算
+            /// （该实现已用 VDC 抓包向量 D9 0E 6E 84 … 自检通过），
+            /// 用于锁定 VIU 的 K_LV1 常量与双 CMAC 派生流程：
+            /// 密钥 = Df(16) || CMAC(CMAC(K_LV1, Df), Seed)。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_Level1_MatchesKnownAnswer()
+            {
+                // Arrange：独立实现的已知答案向量
+                var seed = new byte[]
+                {
+                    0x52, 0x20, 0xC7, 0xB4, 0x61, 0xBD, 0x57, 0x30,
+                    0x5A, 0xC0, 0x66, 0xD6, 0x71, 0xFB, 0x9C, 0xA4
+                };
+                var expectedDf = new byte[]
+                {
+                    0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
+                    0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F
+                };
+                var expectedKey = new byte[]
+                {
+                    0xC2, 0xFF, 0x2C, 0xE9, 0xF4, 0x45, 0x0F, 0xDA,
+                    0x5F, 0x55, 0xA7, 0x9D, 0x3F, 0xFC, 0x3E, 0xB4
+                };
+
+                // Act
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+
+                // Assert
+                key.Length.Should().Be(32, "B70KSVIU 密钥 = Df(16) || Key(16) = 32 字节");
+                var dfActual = new byte[16];
+                Array.Copy(key, 0, dfActual, 0, 16);
+                dfActual.Should().Equal(expectedDf, "密钥前 16 字节应为 Diversifier Df");
+
+                var actual = new byte[16];
+                Array.Copy(key, 16, actual, 0, 16);
+                actual.Should().Equal(expectedKey,
+                    "后 16 字节须等于 CMAC(CMAC(K_LV1, Df), Seed)，即 ECU CompareKey 期望值");
+            }
+
+            /// <summary>
+            /// 回归保护：种子不足 16 字节必须报错，禁止静默截断后算出一个必被 ECU 拒绝的密钥。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_SeedShorterThan16Bytes_ThrowsArgumentException()
+            {
+                // Arrange：15 字节，模拟响应解析少一字节
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
+                };
+
+                // Act
+                var act = () => _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+
+                // Assert
+                act.Should().Throw<ArgumentException>()
+                    .WithMessage("*16*15*", "错误信息须给出期望长度 16 与实际长度 15");
+            }
+
+            /// <summary>
+            /// 回归保护：种子超过 16 字节同样必须报错（ECU 端 in_len 固定 16，多出的字节
+            /// 说明响应格式异常，截断会掩盖问题）。
+            /// </summary>
+            [Fact]
+            public void CalculateKey_SeedLongerThan16Bytes_ThrowsArgumentException()
+            {
+                // Arrange：17 字节，模拟正响应携带了额外数据
+                var seed = new byte[]
+                {
+                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11
+                };
+
+                // Act
+                var act = () => _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel1);
+
+                // Assert
+                act.Should().Throw<ArgumentException>()
+                    .WithMessage("*16*17*", "错误信息须给出期望长度 16 与实际长度 17");
+            }
+
             /// <summary>
             /// B70KSVIU 和 B70KSVDC 使用不同主密钥(K_LV1),
             /// 相同种子应产生不同密钥。
@@ -209,52 +464,44 @@ namespace Allinone.Tests.Services
                 iuCalc.Should().NotEqual(dcCalc, "不同主密钥应产生不同密钥");
             }
 
-            private static byte[] InvokeAesCmacPrf128(B70KSVIUSecurityAlgorithm alg, byte[] key, byte[] input)
-            {
-                var method = typeof(B70KSVIUSecurityAlgorithm).GetMethod(
-                    "AesCmacPrf128",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-                return (byte[])method!.Invoke(null, new object[] { key, input })!;
-            }
-
             /// <summary>
-            /// 0x61 安全等级：密钥须为 ECU 侧 seedToKey_CMAC 的精确结果
-            /// Key = CMAC(CMAC(K_LV61, Df), Seed)，且前 16 字节为 Df（ECU 回读 wku8_key[0]）。
-            /// 通过反射调用算法内部 AesCmacPrf128 完成 ECU 侧 CompareKey 的等价复算。
+            /// 0x61 安全等级已知答案测试：期望值由独立的 RFC 4493 CMAC 实现计算
+            /// （该实现已用 VDC 抓包向量 D9 0E 6E 84 … 自检通过），
+            /// 用于锁定 K_LV61 常量与双 CMAC 派生流程：
+            /// 密钥 = Df(16) || CMAC(CMAC(K_LV61, Df), Seed)。
             /// </summary>
             [Fact]
-            public void CalculateKey_Level61_MatchesEcuDoubleCmac()
+            public void CalculateKey_Level61_MatchesKnownAnswer()
             {
+                // Arrange：独立实现的已知答案向量
                 var seed = new byte[]
                 {
                     0x52, 0x20, 0xC7, 0xB4, 0x61, 0xBD, 0x57, 0x30,
                     0x5A, 0xC0, 0x66, 0xD6, 0x71, 0xFB, 0x9C, 0xA4
                 };
-
-                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
-                key.Length.Should().Be(32);
-
-                var kLv61 = new byte[]
-                {
-                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-                    0x09, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16
-                };
-                var df = new byte[]
+                var expectedDf = new byte[]
                 {
                     0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
                     0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F
                 };
+                var expectedKey = new byte[]
+                {
+                    0xB8, 0x3C, 0x59, 0xCF, 0xF0, 0x52, 0x06, 0x1E,
+                    0xCF, 0x0E, 0x99, 0xF5, 0x28, 0x76, 0x6D, 0x7E
+                };
 
+                // Act
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel97);
+
+                // Assert
+                key.Length.Should().Be(32, "B70KSVIU 密钥 = Df(16) || Key(16) = 32 字节");
                 var dfActual = new byte[16];
                 Array.Copy(key, 0, dfActual, 0, 16);
-                dfActual.Should().Equal(df, "密钥前 16 字节应为 Diversifier Df");
-
-                var sessionKey = InvokeAesCmacPrf128(_alg, kLv61, df);
-                var expected = InvokeAesCmacPrf128(_alg, sessionKey, seed);
+                dfActual.Should().Equal(expectedDf, "密钥前 16 字节应为 Diversifier Df");
 
                 var actual = new byte[16];
                 Array.Copy(key, 16, actual, 0, 16);
-                actual.Should().Equal(expected,
+                actual.Should().Equal(expectedKey,
                     "后 16 字节须等于 CMAC(CMAC(K_LV61, Df), Seed)，即 ECU CompareKey 期望值");
             }
 
@@ -285,43 +532,43 @@ namespace Allinone.Tests.Services
             }
 
             /// <summary>
-            /// 0x11 安全等级：映射 ECU 侧 SecurityAccess_Unlocked_Level_FBL 的 K_FBL，
-            /// 密钥须为 ECU 侧 seedToKey_CMAC 的精确结果 Key = CMAC(CMAC(K_FBL, Df), Seed)，
-            /// 且前 16 字节为 Df（ECU 回读 wku8_key[0]）。
+            /// 0x11 安全等级已知答案测试：期望值由独立的 RFC 4493 CMAC 实现计算
+            /// （该实现已用 VDC 抓包向量 D9 0E 6E 84 … 自检通过），
+            /// 用于锁定 K_FBL 常量与双 CMAC 派生流程：
+            /// 密钥 = Df(16) || CMAC(CMAC(K_FBL, Df), Seed)。
             /// </summary>
             [Fact]
-            public void CalculateKey_Level11_MatchesEcuDoubleCmac()
+            public void CalculateKey_Level11_MatchesKnownAnswer()
             {
+                // Arrange：独立实现的已知答案向量
                 var seed = new byte[]
                 {
                     0x52, 0x20, 0xC7, 0xB4, 0x61, 0xBD, 0x57, 0x30,
                     0x5A, 0xC0, 0x66, 0xD6, 0x71, 0xFB, 0x9C, 0xA4
                 };
-
-                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel17);
-                key.Length.Should().Be(32);
-
-                var kFbl = new byte[]
-                {
-                    0xF4, 0xDF, 0xFC, 0x99, 0xFA, 0xCE, 0x13, 0x6F,
-                    0xFA, 0x91, 0x89, 0xD8, 0xB4, 0xA5, 0x96, 0xF9
-                };
-                var df = new byte[]
+                var expectedDf = new byte[]
                 {
                     0x07, 0x05, 0x0A, 0x0E, 0x0A, 0x10, 0x03, 0x10,
                     0x00, 0x01, 0x0A, 0x0A, 0x08, 0x0E, 0x10, 0x0F
                 };
+                var expectedKey = new byte[]
+                {
+                    0x2A, 0xA0, 0xBE, 0xD9, 0xD8, 0x64, 0x66, 0x5F,
+                    0xF4, 0xFD, 0x4F, 0x86, 0xC3, 0x2B, 0x19, 0x8A
+                };
 
+                // Act
+                var key = _alg.CalculateKey(seed, SecurityAccessLevelType.RequestSeedLevel17);
+
+                // Assert
+                key.Length.Should().Be(32, "B70KSVIU 密钥 = Df(16) || Key(16) = 32 字节");
                 var dfActual = new byte[16];
                 Array.Copy(key, 0, dfActual, 0, 16);
-                dfActual.Should().Equal(df, "密钥前 16 字节应为 Diversifier Df");
-
-                var sessionKey = InvokeAesCmacPrf128(_alg, kFbl, df);
-                var expected = InvokeAesCmacPrf128(_alg, sessionKey, seed);
+                dfActual.Should().Equal(expectedDf, "密钥前 16 字节应为 Diversifier Df");
 
                 var actual = new byte[16];
                 Array.Copy(key, 16, actual, 0, 16);
-                actual.Should().Equal(expected,
+                actual.Should().Equal(expectedKey,
                     "后 16 字节须等于 CMAC(CMAC(K_FBL, Df), Seed)，即 ECU CompareKey 期望值");
             }
 
