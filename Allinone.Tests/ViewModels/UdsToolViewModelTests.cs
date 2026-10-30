@@ -42,8 +42,6 @@ public class UdsToolViewModelTests
     private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Loose);
     private readonly Mock<IUdsStandardServiceConfigProvider> _standardServiceConfigProviderMock = new(MockBehavior.Loose);
 
-    private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
-
     /// <summary>与 app.config udsStandardServices 一致的标准服务目录（保证既有断言如 ServiceDescriptors.Count==12 不受影响）</summary>
     private static readonly List<UdsServiceDescriptor> DefaultStandardServices = new()
     {
@@ -350,8 +348,7 @@ public class UdsToolViewModelTests
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
-                DefaultErrorPresenterRegistry);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         });
 
     #region 构造函数
@@ -361,8 +358,7 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(null!, _canManagerMock.Object,
             _udsStackMock.Object, _configServiceMock.Object,
-            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
-            DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("log");
     }
@@ -372,8 +368,7 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, null!,
             _udsStackMock.Object, _configServiceMock.Object,
-            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
-            DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("canManager");
     }
@@ -383,8 +378,7 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
             null!, _configServiceMock.Object,
-            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
-            DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("udsStack");
     }
@@ -394,8 +388,7 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
             _udsStackMock.Object, null!,
-            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
-            DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("configService");
     }
@@ -405,8 +398,7 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
             _udsStackMock.Object, _configServiceMock.Object,
-            null!, _standardServiceConfigProviderMock.Object,
-            DefaultErrorPresenterRegistry);
+            null!, _standardServiceConfigProviderMock.Object);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("canIdConfigProvider");
     }
@@ -416,8 +408,7 @@ public class UdsToolViewModelTests
     {
         var act = () => new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
             _udsStackMock.Object, _configServiceMock.Object,
-            _canIdConfigProviderMock.Object, null!,
-            DefaultErrorPresenterRegistry);
+            _canIdConfigProviderMock.Object, null!);
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("standardServiceConfigProvider");
     }
@@ -500,8 +491,7 @@ public class UdsToolViewModelTests
 
             vm = new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
-                DefaultErrorPresenterRegistry);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         });
 
         // OnNavigatedTo 触发 RefreshCanStatus 不抛异常（P0-1 核心断言）
@@ -1622,7 +1612,7 @@ public class UdsToolViewModelTests
         // OnStackError 内部使用 Dispatcher.BeginInvoke 异步添加日志,等待 UI 线程处理
         await Task.Delay(200);
 
-        // Service 用当前选中服务 SID（非 "Stack Error"），具体原因经 StatusDetail 在详情面板定位
+        // Service 用当前选中服务 SID（非 "Stack Error"），具体原因记录于 StatusDetail
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
             e.Status == UdsResponseStatus.Error && e.StatusDetail == "测试错误").Which;
         entry.Service.Should().Be("0x22");

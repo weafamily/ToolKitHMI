@@ -409,14 +409,9 @@ namespace Allinone
             containerRegistry.RegisterSingleton<SecurityAlgorithmManager>();
             containerRegistry.RegisterSingleton<IUdsProtocolStack, UdsProtocolStack>();
 
-            // UDS 日志状态错误信息呈现注册表（状态列收敛为二态，错误详情下沉详情面板）
+            // UDS 日志状态错误信息呈现注册表（状态列收敛为二态，错误文案写入 StatusDetail）
             // 内置策略在 UdsErrorPresenterRegistry 无参构造中注册，避免 Unity 集合注入失效
             containerRegistry.RegisterSingleton<UdsErrorPresenterRegistry>();
-
-            // 日志详情条目组合器（OOP 策略链，2026-08-20 重构）：
-            // 显式注册到容器，避免 UdsToolViewModel 可选构造参数依赖 Unity 的默认值解析行为
-            containerRegistry.RegisterSingleton<UdsLogDetailComposer>(sp =>
-                UdsLogDetailComposer.CreateDefault(sp.Resolve<UdsErrorPresenterRegistry>()));
 
             // 内置诊断 CanId 预设提供者（内嵌资源 Files.Uds_BuiltinCanIdPresets.json）：
             // ① 寻址配置 ComboBox 初始数据源；② 外部 JSON 配置加载门禁的匹配基准

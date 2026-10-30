@@ -257,18 +257,18 @@ namespace Allinone.Services.Uds.Common
         /// 不截断尾部填充、不合成填充字节、不分行（换行由 UI 按列宽自然处理）。
         ///
         /// 这是诊断日志请求/响应列的统一数据入口（Single Source of Truth）：
-        /// 帧日志（状态机 LogFrame 记录）与详情面板 ISO-TP Frames 条目同源。
+        /// 帧日志（状态机 LogFrame 记录）即帧级证据的唯一来源（FrameLogs）。
         /// CAN FD 短帧含编码器 0xAA 物理填充、经典 CAN 发送帧为编码器有效字节、
         /// 接收帧为 ECU 实际发送字节（含其真实填充）——所见即总线所传。
         ///
         /// 方向差异（2026-09-04 0x78 显示缺陷修复）：
         /// - 发送方向：超时重试会累计多次相同发送帧，仅取<b>首次传输尝试</b>的帧
         ///   （SF/FF 起始一次尝试，再次出现 SF/FF 即下一轮重发，截止）——
-        ///   重发次数由传输层错误信息注明，帧级证据（全部重发帧）保留在 ISO-TP Frames 详情面板。
+        ///   重发次数由传输层错误信息注明，帧级证据（全部重发帧）保留在 FrameLogs。
         /// - 接收方向：新 SF/FF 开启<b>新一段响应</b>（0x78 中间响应、首负后正等合法多响应序列），
         ///   <b>重置累加器只保留最后一段</b> = 最终有效响应——与 result.ResponseData、状态列
         ///   语义一致；与 UdsProtocolStack.SumFrameLengths 接收方向的"最后一段"逻辑同构（DLC 对齐）。
-        ///   中间响应的帧级证据保留在 ISO-TP Frames 详情面板。
+        ///   中间响应的帧级证据保留在 FrameLogs。
         /// </summary>
         /// <param name="frameLogs">本次请求的帧日志（收发双向）</param>
         /// <param name="direction">提取方向（Send=请求列，Receive=响应列）</param>
@@ -326,7 +326,7 @@ namespace Allinone.Services.Uds.Common
         /// 例: [10 03](2B) → "02 10 03"（02 为 SF PCI 长度声明）。
         ///
         /// 仅作无帧日志时的兜底推测路径（如 VM 校验失败条目、TesterPresent）；
-        /// 有帧日志时必须用 <see cref="BuildFrameStreamHex"/> 实测路径，保证与详情面板一致。
+        /// 有帧日志时必须用 <see cref="BuildFrameStreamHex"/> 实测路径，保证与响应列一致。
         /// </summary>
         /// <param name="data">UDS 净荷（不含 PCI）</param>
         /// <param name="useCanFd">CAN FD 帧格式（true=62B 单帧上限/64B 多帧，false=经典 8 字节帧）</param>

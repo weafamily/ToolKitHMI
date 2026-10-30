@@ -339,7 +339,7 @@ namespace Allinone.Tests.Services
         {
             // 超时重发去重：传输层累计 3 次相同发送帧（1 次首发 + 2 次重发），
             // 请求列仅提取首次传输尝试的字节流——重发次数由错误信息注明，
-            // 全部重发帧保留在 ISO-TP Frames 详情面板（帧级证据）
+            // 全部重发帧保留在 FrameLogs（帧级证据）
             var logs = new List<IsoTpFrameLog>
             {
                 new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,
@@ -404,7 +404,7 @@ namespace Allinone.Tests.Services
         public void BuildFrameStreamHex_ReceiveNrc78ThenFinal_ShowsFinalResponseOnly()
         {
             // 0x78 场景：SF(7F 22 78) + SF(最终响应)——响应列只显示最终有效响应，
-            // 0x78 中间响应不出现在列中（帧级证据保留在 ISO-TP Frames 详情面板）
+            // 0x78 中间响应不出现在列中（帧级证据保留在 FrameLogs）
             var logs = new List<IsoTpFrameLog>
             {
                 new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ClassicSingleFrame,

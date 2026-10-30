@@ -442,9 +442,9 @@
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="16,4" />
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="详细信息" Foreground="{StaticResource UdsTextSecondary}"
+                        <TextBlock Text="UDS 诊断配置" Foreground="{StaticResource UdsTextSecondary}"
                                    FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <CheckBox IsChecked="{Binding IsDetailPanelVisible}"
+                        <CheckBox IsChecked="{Binding IsUdsConfigPanelVisible}"
                                   Style="{StaticResource UdsCheckBoxStyle}" />
                     </StackPanel>
                 </StackPanel>
@@ -452,7 +452,7 @@
         </Border>
 
         <Grid Grid.Row="1"
-              behaviors:GridSplitterResetBehavior.ResetTrigger="{Binding IsDetailPanelVisible}"
+              behaviors:GridSplitterResetBehavior.ResetTrigger="{Binding IsUdsConfigPanelVisible}"
               behaviors:GridSplitterResetBehavior.LeftColumnIndex="0"
               behaviors:GridSplitterResetBehavior.MiddleColumnIndex="2"
               behaviors:GridSplitterResetBehavior.RightColumnIndex="4"
@@ -460,13 +460,13 @@
               behaviors:GridSplitterResetBehavior.MiddleColumnHiddenStarWidth="40"
               behaviors:GridSplitterResetBehavior.RightColumnHiddenStarWidth="60">
             <Grid.ColumnDefinitions>
-                <!--  左栏：详细信息（默认隐藏，勾选「详细信息」后按 20* 显示）  -->
+                <!--  左栏：UDS 诊断配置（寻址配置 / 安全算法；默认展开占 20*，取消勾选工具栏「UDS 诊断配置」后按 0* 收起）  -->
                 <ColumnDefinition>
                     <ColumnDefinition.Style>
                         <Style TargetType="ColumnDefinition">
                             <Setter Property="Width" Value="0" />
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                <DataTrigger Binding="{Binding IsUdsConfigPanelVisible}" Value="True">
                                     <Setter Property="Width" Value="20*" />
                                 </DataTrigger>
                             </Style.Triggers>
@@ -474,13 +474,13 @@
                     </ColumnDefinition.Style>
                 </ColumnDefinition>
                 <ColumnDefinition Width="Auto" />
-                <!--  中栏：UDS 诊断配置（最窄 240；隐藏详细信息时与日志 4:6，展开时占 3/10）  -->
+                <!--  中栏：UDS 诊断服务配置（最窄 240；左栏隐藏时与日志 4:6，左栏展开时占 3/10）  -->
                 <ColumnDefinition MinWidth="240">
                     <ColumnDefinition.Style>
                         <Style TargetType="ColumnDefinition">
                             <Setter Property="Width" Value="40*" />
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                <DataTrigger Binding="{Binding IsUdsConfigPanelVisible}" Value="True">
                                     <Setter Property="Width" Value="30*" />
                                 </DataTrigger>
                             </Style.Triggers>
@@ -488,13 +488,13 @@
                     </ColumnDefinition.Style>
                 </ColumnDefinition>
                 <ColumnDefinition Width="Auto" />
-                <!--  右栏：诊断日志列表（隐藏详细信息时占 6/10，展开时占 5/10）  -->
+                <!--  右栏：诊断日志列表（左栏隐藏时占 6/10，左栏展开时占 5/10）  -->
                 <ColumnDefinition>
                     <ColumnDefinition.Style>
                         <Style TargetType="ColumnDefinition">
                             <Setter Property="Width" Value="60*" />
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                <DataTrigger Binding="{Binding IsUdsConfigPanelVisible}" Value="True">
                                     <Setter Property="Width" Value="50*" />
                                 </DataTrigger>
                             </Style.Triggers>
@@ -640,35 +640,6 @@
                         <StackPanel Margin="0,0,0,8">
                             <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
-                                    <MultiBinding StringFormat="寻址配置 ({0})">
-                                        <Binding Path="CanIdSets.Count" />
-                                    </MultiBinding>
-                                </TextBlock.Text>
-                            </TextBlock>
-                            <ComboBox ItemsSource="{Binding CanIdSets}"
-                                      SelectedItem="{Binding SelectedCanIdSet, Mode=TwoWay}"
-                                      DisplayMemberPath="DisplayName"
-                                      Style="{StaticResource MaterialComboBoxStyle}"
-                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
-                        </StackPanel>
-
-                        <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
-                                <TextBlock.Text>
-                                    <MultiBinding StringFormat="安全算法 ({0})">
-                                        <Binding Path="SecurityAlgorithmOptions.Count" />
-                                    </MultiBinding>
-                                </TextBlock.Text>
-                            </TextBlock>
-                            <ComboBox ItemsSource="{Binding SecurityAlgorithmOptions}"
-                                      SelectedItem="{Binding SelectedSecurityAlgorithm}"
-                                      Style="{StaticResource MaterialComboBoxStyle}"
-                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
-                        </StackPanel>
-
-                        <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
-                                <TextBlock.Text>
                                     <MultiBinding StringFormat="诊断服务 ({0})">
                                         <Binding Path="ServiceDescriptors.Count" />
                                     </MultiBinding>
@@ -789,13 +760,13 @@
                 </DockPanel>
             </Border>
 
-            <!-- ===== 详细信息 / 诊断配置 分隔线（仅详细信息展开时可见） ===== -->
+            <!-- ===== 左栏「UDS 诊断配置」/ 中栏「UDS 诊断服务」分隔线（仅左栏展开时可见） ===== -->
             <GridSplitter Grid.Column="1" Width="3" Margin="2,0"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch"
                           Background="{StaticResource UdsBorder}"
                           ResizeBehavior="PreviousAndNext"
-                          Visibility="{Binding IsDetailPanelVisible, Converter={StaticResource BoolToVisibility}}" />
+                          Visibility="{Binding IsUdsConfigPanelVisible, Converter={StaticResource BoolToVisibility}}" />
 
             <!-- ===== 右栏：诊断日志列表 ===== -->
             <Border Grid.Column="4"
@@ -966,9 +937,9 @@
                           Background="{StaticResource UdsBorder}"
                           ResizeBehavior="PreviousAndNext" />
 
-            <!-- ===== 左栏：详细信息 ===== -->
+            <!-- ===== 左栏：UDS 诊断配置（内容区预留） ===== -->
             <Border Grid.Column="0"
-                    Visibility="{Binding IsDetailPanelVisible, Converter={StaticResource BoolToVisibility}}"
+                    Visibility="{Binding IsUdsConfigPanelVisible, Converter={StaticResource BoolToVisibility}}"
                     Background="{StaticResource UdsPanelBg}"
                     BorderBrush="{StaticResource UdsBorder}"
                     BorderThickness="1" CornerRadius="6">
@@ -985,109 +956,48 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#x25A0;" Foreground="{StaticResource UdsAccent}"
                                        FontSize="9" VerticalAlignment="Center" />
-                            <TextBlock Text="详细信息"
+                            <TextBlock Text="UDS 诊断配置"
                                        Foreground="{StaticResource UdsTextPrimary}"
                                        FontWeight="SemiBold" FontSize="13"
                                        Margin="8,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
 
-                    <ListBox ItemsSource="{Binding LogDetailItems}"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Padding="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto">
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem">
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0" />
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="BorderBrush" Value="{StaticResource UdsGridLine}" />
-                                <Setter Property="BorderThickness" Value="0,0,0,1" />
-                            </Style>
-                        </ListBox.ItemContainerStyle>
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="12,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="72" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock x:Name="LabelTextBlock"
-                                               Grid.Column="0" Grid.Row="0"
-                                               Text="{Binding Label}"
-                                               Foreground="{StaticResource UdsTextMuted}"
-                                               FontSize="11" VerticalAlignment="Top" />
-                                    <ScrollViewer x:Name="ValueContainer" Grid.Column="1" Grid.Row="0"
-                                              VerticalScrollBarVisibility="Disabled"
-                                              HorizontalScrollBarVisibility="Disabled">
-                                        <!-- 只读 TextBox（非 TextBlock）：WPF TextBlock 不支持文本选择/复制，
-                                             只读 TextBox 原生提供拖动选区 + Ctrl+C + 右键复制菜单，
-                                             外观以零边框/透明背景/零内边距还原为纯文本 -->
-                                        <TextBox x:Name="ValueTextBox"
-                                                 Text="{Binding Value, Mode=OneWay}"
-                                                 IsReadOnly="True"
-                                                 IsReadOnlyCaretVisible="False"
-                                                 IsTabStop="False"
-                                                 BorderThickness="0"
-                                                 Background="Transparent"
-                                                 Padding="0"
-                                                 Foreground="{StaticResource UdsTextPrimary}"
-                                                 FontFamily="Consolas" FontSize="11"
-                                                 TextWrapping="Wrap" Cursor="IBeam"
-                                                 VerticalAlignment="Top"
-                                                 ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
-                                    </ScrollViewer>
-                                </Grid>
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding Label}" Value="ISO-TP Frames">
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
-                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
-                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding Label}" Value="Payload">
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
-                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
-                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding Label}" Value="ASCII">
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding Label}" Value="DTC">
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="LabelTextBlock" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="LabelTextBlock" Property="Margin" Value="0,0,0,4" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Column" Value="0" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.ColumnSpan" Value="2" />
-                                        <Setter TargetName="ValueContainer" Property="Grid.Row" Value="1" />
-                                        <Setter TargetName="ValueContainer" Property="MaxHeight" Value="180" />
-                                        <Setter TargetName="ValueContainer" Property="VerticalScrollBarVisibility" Value="Auto" />
-                                    </DataTrigger>
-                                </DataTemplate.Triggers>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
+                    <!--  内容区：寻址配置 / 安全算法两个下拉（自中栏「UDS 诊断服务」移入）；
+                          窄栏放置，纵向滚动避免窗口高度不足时截断  -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="14,12,14,12">
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Style="{StaticResource UdsComboLabelStyle}">
+                                    <TextBlock.Text>
+                                        <MultiBinding StringFormat="寻址配置 ({0})">
+                                            <Binding Path="CanIdSets.Count" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                                <ComboBox ItemsSource="{Binding CanIdSets}"
+                                          SelectedItem="{Binding SelectedCanIdSet, Mode=TwoWay}"
+                                          DisplayMemberPath="DisplayName"
+                                          Style="{StaticResource MaterialComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Style="{StaticResource UdsComboLabelStyle}">
+                                    <TextBlock.Text>
+                                        <MultiBinding StringFormat="安全算法 ({0})">
+                                            <Binding Path="SecurityAlgorithmOptions.Count" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                                <ComboBox ItemsSource="{Binding SecurityAlgorithmOptions}"
+                                          SelectedItem="{Binding SelectedSecurityAlgorithm}"
+                                          Style="{StaticResource MaterialComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
                 </DockPanel>
             </Border>
         </Grid>

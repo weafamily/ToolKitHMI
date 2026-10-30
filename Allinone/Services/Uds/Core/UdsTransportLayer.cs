@@ -192,7 +192,7 @@ namespace Allinone.Services.Uds.Core
                 catch (Exception ex) { _log?.Error(ex, "[ISO-TP] 未预期的异常"); lastException = ex; }
             }
             // 超时路径：错误信息注明重发次数（诊断日志 StatusDetail 呈现）；
-            // 帧级证据（全部重发帧）经 FrameLogs 携带，保留在 ISO-TP Frames 详情面板
+            // 帧级证据（全部重发帧）经 FrameLogs 携带（不合成进响应列）
             throw lastException switch
             {
                 UdsTransportTimeoutException timeoutEx => new UdsTransportTimeoutException(

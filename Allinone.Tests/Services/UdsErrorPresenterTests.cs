@@ -13,7 +13,7 @@ namespace Allinone.Tests.Services
     ///   1. 8 个 <see cref="IUdsErrorPresenter"/> 策略各自的错误信息生成逻辑
     ///   2. <see cref="UdsErrorPresenterRegistry"/> 按状态分发、全集覆盖、未命中兜底
     ///
-    /// 设计依据: 状态列收敛为 Positive/Negative 二态后，错误详情下沉到详情面板，
+    /// 设计依据: 状态列收敛为 Positive/Negative 二态后，错误详情下沉到 StatusDetail，
     /// 由策略体系生成。本测试确保每个状态都有对应策略且文案正确，防止新增枚举值后漏注册。
     /// </summary>
     public class UdsErrorPresenterTests

@@ -46,8 +46,6 @@ public class UdsToolViewAcceptanceTests
     private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsStandardServiceConfigProvider> _standardServiceConfigProviderMock = new(MockBehavior.Strict);
 
-    private static readonly UdsErrorPresenterRegistry DefaultErrorPresenterRegistry = new();
-
     /// <summary>标准服务目录（与 app.config udsStandardServices 一致），供 VM 构造时填充 ServiceDescriptors</summary>
     private static readonly List<UdsServiceDescriptor> DefaultStandardServices = new()
     {
@@ -109,8 +107,7 @@ public class UdsToolViewAcceptanceTests
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
-                DefaultErrorPresenterRegistry);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         });
 
     /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 OpenAsync/SetS3Timeout 抛出 Strict 异常。</summary>
@@ -608,76 +605,6 @@ public class UdsToolViewAcceptanceTests
         _logMock.Verify(l => l.Error(It.IsAny<Exception>(),
             It.Is<string>(s => s.Contains("TesterPresent 启动失败")),
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Once);
-    }
-
-    #endregion
-
-    #region AC-55 ~ AC-56：诊断日志详情面板
-
-    [Fact(DisplayName = "AC-55 选中含 FrameLogs+ResponsePayload 的 0x22 正响应条目时详情项完整")]
-    public async Task AC55_SelectPositive0x22Entry_BuildsDetailItems()
-    {
-        var vm = await CreateViewModelAsync();
-
-        var entry = new UdsLogEntry
-        {
-            Direction = "0x7E4→0x7EC",
-            RequestData = "03 22 F1 90 AA AA AA AA",
-            ResponsePayload = "62 F1 90 48 65 6C 6C 6F",
-            Status = UdsResponseStatus.Positive,
-            FrameLogs = new List<IsoTpFrameLog>
-            {
-                new IsoTpFrameLog
-                {
-                    Direction = IsoTpFrameDirection.Send,
-                    CanId = 0x7E4,
-                    Kind = IsoTpFrameKind.ClassicSingleFrame,
-                    Pci = 0x03,
-                    RawData = new byte[] { 0x03, 0x22, 0xF1, 0x90, 0xAA, 0xAA, 0xAA, 0xAA }
-                }
-            }
-        };
-
-        await DispatcherHelper.InvokeAsync(() => vm.SelectedLogEntry = entry);
-
-        vm.LogDetailItems.Should().NotContain(i => i.Label == "服务");
-        vm.LogDetailItems.Should().NotContain(i => i.Label == "状态");
-        vm.LogDetailItems.Should().Contain(i => i.Label == "ISO-TP Frames");
-        vm.LogDetailItems.Should().Contain(i => i.Label == "ASCII");
-
-        var payload = vm.LogDetailItems.Should().Contain(i => i.Label == "Payload").Which;
-        payload.Value.Should().StartWith("Length:5 Byte");
-    }
-
-    [Fact(DisplayName = "AC-56 选中 0x19 非 0x0A 子功能条目含 StatusMask，0x0A 时无该项")]
-    public async Task AC56_Select0x19Entry_BuildsStatusMask_OrNotFor0x0A()
-    {
-        var vm = await CreateViewModelAsync();
-
-        // 子功能 0x02 + StatusMask 0x08 → 应含 StatusMask 项（Bit3: ConfirmedDTC）
-        await DispatcherHelper.InvokeAsync(() =>
-            vm.SelectedLogEntry = new UdsLogEntry
-            {
-                Direction = "TX",
-                Service = "0x19",
-                RequestData = "03 19 02 08 AA AA AA AA"
-            });
-
-        var statusMask = vm.LogDetailItems.Should().Contain(i => i.Label == "StatusMask").Which;
-        statusMask.Value.Should().Contain("0x08");
-        statusMask.Value.Should().Contain("Bit3");
-        statusMask.Value.Should().Contain("ConfirmedDTC");
-
-        // 子功能 0x0A（ReportSupportedDtc）→ 无 StatusMask 项
-        await DispatcherHelper.InvokeAsync(() =>
-            vm.SelectedLogEntry = new UdsLogEntry
-            {
-                Direction = "TX",
-                Service = "0x19",
-                RequestData = "02 19 0A AA AA AA AA AA"
-            });
-
-        vm.LogDetailItems.Should().NotContain(i => i.Label == "StatusMask");
     }
 
     #endregion

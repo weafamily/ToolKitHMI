@@ -4,7 +4,7 @@ namespace Allinone.Services.Uds.Presentation
 {
     /// <summary>
     /// UDS 日志状态错误信息呈现策略。
-    /// 每个 <see cref="UdsResponseStatus"/> 对应一个实现，负责生成详情面板"错误信息"行文本。
+    /// 每个 <see cref="UdsResponseStatus"/> 对应一个实现，负责生成错误文案（写入日志行 StatusDetail）。
     /// </summary>
     public interface IUdsErrorPresenter
     {

@@ -106,14 +106,11 @@ Services/Uds/
 │   ├── AVATRSecurityAlgorithm.cs        ← AVATR 算法
 │   └── SupplierSecurityAlgorithm.cs     ← 供应商算法
 │
-└── Presentation/                        ← 日志呈现层（状态呈现器 + 详情构建器）
-    ├── IUdsErrorPresenter.cs / IUdsLogDetailBuilder.cs ← 呈现器/构建器接口
-    ├── UdsErrorPresenterRegistry.cs     ← 错误呈现器注册表
-    ├── UdsLogDetailComposer.cs          ← 诊断日志详情组装器
-    ├── （8 个状态呈现器）Positive / Negative / Error / Fail / Timeout /
-    │   Validation / Exception / CanNotConnected
-    └── （详情构建器）Payload / Dtc / Ascii / Error / IsoTpFrames / StatusMask
-        + UdsResponsePayloadInfo / UdsResponsePayloadExtractor
+└── Presentation/                        ← 日志呈现层（状态呈现器）
+    ├── IUdsErrorPresenter.cs            ← 状态呈现器接口
+    ├── UdsErrorPresenterRegistry.cs     ← 状态呈现器注册表
+    └── （8 个状态呈现器）Positive / Negative / Error / Fail / Timeout /
+        Validation / Exception / CanNotConnected
 ```
 
 ---

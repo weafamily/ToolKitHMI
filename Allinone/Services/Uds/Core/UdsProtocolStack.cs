@@ -1159,7 +1159,7 @@ namespace Allinone.Services.Uds.Core
                 var rxId = _transport.RxId;
                 var sid = $"0x{result.Sid:X2}";
 
-                // 请求/响应列: 实测帧日志的实际帧字节流（与详情面板 ISO-TP Frames 同源）
+                // 请求/响应列: 实测帧日志的实际帧字节流（与 FrameLogs 同源）
                 var reqHex = FormatRequestDisplay(result.RequestData, result.FrameLogs);
 
                 var respHex = FormatResponseDisplay(result.ResponseData, result.FrameLogs);
@@ -1304,7 +1304,7 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 格式化请求列显示：实测优先——直接取帧日志中发送方向（跳过流控帧）的实际帧字节流，
-        /// 与详情面板 ISO-TP Frames 条目、DLC 实测同源（Single Source of Truth），
+        /// 与 FrameLogs 帧级证据、DLC 实测同源（Single Source of Truth），
         /// CAN FD 短帧的 0xAA 物理填充、多帧全部帧序均如实显示。
         /// 无帧日志时（理论不发生于常规路径）按编码规则推测兜底。
         /// </summary>
@@ -1337,9 +1337,9 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 格式化响应列显示：实测优先——直接取帧日志中接收方向（跳过流控帧）的实际帧字节流，
-        /// 与请求列、详情面板 ISO-TP Frames 条目、DLC 实测同源（Single Source of Truth）。
+        /// 与请求列、FrameLogs 帧级证据、DLC 实测同源（Single Source of Truth）。
         ///
-        /// 2026-08-26 统一数据来源：原实现做三处显示层加工导致与详情面板/请求列不一致——
+        /// 2026-08-26 统一数据来源：原实现做三处显示层加工导致与 FrameLogs/请求列不一致——
         /// ① 截断尾部 0x00 填充（ECU 实际发送的填充字节被丢弃）② 补 CanFdPaddingByte 合成填充
         /// （覆盖 ECU 真实填充，总线数据被显示层篡改）③ 强制 8 字节分行（与请求列格式不对称）。
         /// 统一后显示 ECU 实际发送的完整字节序列，所见即总线所传。

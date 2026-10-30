@@ -41,8 +41,6 @@ namespace Allinone.ViewModels
         private readonly IUdsCanIdConfigProvider _canIdConfigProvider;
         private readonly IUdsStandardServiceConfigProvider _standardServiceConfigProvider;
         private readonly IUdsProtocolStack _udsStack;
-        private readonly UdsErrorPresenterRegistry _errorPresenterRegistry;
-        private readonly UdsLogDetailComposer _detailComposer;
 
         /// <summary>销毁标志（0=存活, 1=已销毁），Destroy 经 Interlocked 置位。
         /// 连接联动（OnCanConnectionChangedAsync → TryOpenUdsStackAsync）为 fire-and-forget，
@@ -78,9 +76,7 @@ namespace Allinone.ViewModels
         public UdsToolViewModel(ILogService log, ICanServiceManager canManager,
             IUdsProtocolStack udsStack, IUdsConfigService configService,
             IUdsCanIdConfigProvider canIdConfigProvider,
-            IUdsStandardServiceConfigProvider standardServiceConfigProvider,
-            UdsErrorPresenterRegistry errorPresenterRegistry,
-            UdsLogDetailComposer? detailComposer = null)
+            IUdsStandardServiceConfigProvider standardServiceConfigProvider)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
@@ -89,8 +85,6 @@ namespace Allinone.ViewModels
             _canIdConfigProvider = canIdConfigProvider ?? throw new ArgumentNullException(nameof(canIdConfigProvider));
             _standardServiceConfigProvider = standardServiceConfigProvider
                 ?? throw new ArgumentNullException(nameof(standardServiceConfigProvider));
-            _errorPresenterRegistry = errorPresenterRegistry ?? throw new ArgumentNullException(nameof(errorPresenterRegistry));
-            _detailComposer = detailComposer ?? UdsLogDetailComposer.CreateDefault(_errorPresenterRegistry);
 
             // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
             _canManager.AttachObserver(this);
@@ -1051,9 +1045,6 @@ namespace Allinone.ViewModels
                 {
                     _pendingEntries.Remove(entry.PendingId);
                     CompletePendingEntry(pending, entry);
-                    // 用户正查看该行详情时同步刷新（原地补全不触发 SelectionChanged）
-                    if (ReferenceEquals(_selectedLogEntry, pending))
-                        RefreshLogDetailItems();
                     return;
                 }
                 // Pending 行已被裁剪淘汰/日志已清空——移除悬挂关联后按新行追加
@@ -1091,12 +1082,12 @@ namespace Allinone.ViewModels
             pending.FrameLogs = completion.FrameLogs;
         }
 
-        /// <summary>左侧详细信息面板是否可见（默认隐藏，工具栏复选框切换）</summary>
-        private bool _isDetailPanelVisible;
-        public bool IsDetailPanelVisible
+        /// <summary>左侧 UDS 诊断配置面板是否可见（默认展开，工具栏复选框切换显隐）</summary>
+        private bool _isUdsConfigPanelVisible = true;
+        public bool IsUdsConfigPanelVisible
         {
-            get => _isDetailPanelVisible;
-            set => SetProperty(ref _isDetailPanelVisible, value);
+            get => _isUdsConfigPanelVisible;
+            set => SetProperty(ref _isUdsConfigPanelVisible, value);
         }
 
         /// <summary>是否启用诊断回读（0x2E写DID成功后自动执行0x22读DID）</summary>
@@ -1107,31 +1098,12 @@ namespace Allinone.ViewModels
             set => SetProperty(ref _isAutoReadbackEnabled, value);
         }
 
-        /// <summary>当前选中的诊断日志条目（绑定到 DataGrid.SelectedItem）</summary>
+        /// <summary>当前选中的诊断日志条目（绑定到 ListBox.SelectedItem；仅用于选中态，无详情联动）</summary>
         private UdsLogEntry? _selectedLogEntry;
         public UdsLogEntry? SelectedLogEntry
         {
             get => _selectedLogEntry;
-            set
-            {
-                if (SetProperty(ref _selectedLogEntry, value))
-                    RefreshLogDetailItems();
-            }
-        }
-
-        /// <summary>左侧详细信息 ListBox 数据源（键值对列表）</summary>
-        public ObservableCollection<LogDetailItem> LogDetailItems { get; } = new();
-
-        /// <summary>
-        /// 根据 SelectedLogEntry 刷新详细信息列表。
-        /// </summary>
-        private void RefreshLogDetailItems()
-        {
-            LogDetailItems.Clear();
-            if (_selectedLogEntry == null) return;
-
-            foreach (var item in _detailComposer.Build(_selectedLogEntry))
-                LogDetailItems.Add(item);
+            set => SetProperty(ref _selectedLogEntry, value);
         }
 
         /// <summary>

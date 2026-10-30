@@ -1,7 +1,7 @@
 # UdsToolView 规格文档（UDS 诊断工具页）
 
-> 代码基线：`Allinone/Views/UdsToolView.xaml`（1089 行）、`Allinone/ViewModels/UdsToolViewModel.cs`（2761 行）、`Allinone/Services/Uds/**`
-> 既有测试：`Allinone.Tests/ViewModels/UdsToolViewModelTests.cs`（1754 行）
+> 代码基线：`Allinone/Views/UdsToolView.xaml`（1005 行）、`Allinone/ViewModels/UdsToolViewModel.cs`（2733 行）、`Allinone/Services/Uds/**`
+> 既有测试：`Allinone.Tests/ViewModels/UdsToolViewModelTests.cs`（2772 行）
 > 文档编码：UTF-8 无 BOM；引用格式 `文件:行号`
 
 ---
@@ -20,10 +20,10 @@
 | UC-02 | 手动发送单条诊断服务 | 点击「发送诊断」 | `UdsToolViewModel.cs:1670` `SendUdsRequestAsync` → `:1716` `SendUdsRequestCoreAsync` |
 | UC-03 | 批量遍历 DID 预设执行 | 点击「批量执行」，执行中再次点击即停止 | `UdsToolViewModel.cs:131`（命令）→ `:2049` `BatchSendDidsAsync` |
 | UC-04 | 执行 `$Cmd` 命令序列 | 选中 `$Cmd` 下拉项后点击「命令执行」 | `UdsToolViewModel.cs:1859` `ExecuteCmdCommandAsync` |
-| UC-05 | TesterPresent（诊断在线）开关 | 协议栈成功打开自动勾选；CAN 断开自动取消；用户手动勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:412` → `UdsToolViewModel.cs:869` setter → `:1831` `HandleTesterPresentChangeAsync`；栈打开自动勾选入口 `:390`（`TryOpenUdsStackAsync`），断开自动取消 `:314` |
+| UC-05 | TesterPresent（诊断在线）开关 | 协议栈成功打开自动勾选；CAN 断开自动取消；用户手动勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:429` → `UdsToolViewModel.cs:869` setter → `:1831` `HandleTesterPresentChangeAsync`；栈打开自动勾选入口 `:390`（`TryOpenUdsStackAsync`），断开自动取消 `:314` |
 | UC-06 | 加载 JSON 配置恢复 UI 状态（含 CanId 门禁） | 点击「加载配置」→ 文件对话框 | `UdsToolViewModel.cs:2247` `LoadConfigurationAsync` → `UdsConfigService.cs:107` CanId 门禁 |
 | UC-07 | 导出配置（导出源随「寻址配置」选中项：选中预设的关联嵌入式配置可用则导出该出厂配置，否则标准模板） | 点击「导出配置」→ 保存对话框 | `UdsToolViewModel.cs:2543` `ExportConfigAsync` → `:2575` `ExportConfigCoreAsync` → `UdsConfigService.cs:202` `ExportConfigAsync` |
-| UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示左栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
+| UC-08 | 诊断日志查看（只读卡片列表；行详情已移除） | 选中日志行仅更新选中态，无详情联动 | `UdsToolViewModel.cs:1103` `SelectedLogEntry` |
 | UC-09 | 写 DID 后自动回读 | 勾选「$2E BackRead」，执行 0x2E 成功 | `UdsToolViewModel.cs:1846`（0x2E 成功后延时 100ms 补发 0x22） |
 | UC-10 | 清空诊断日志 | 点击「清空日志」 | `UdsToolViewModel.cs:129` `ClearLogCommand` |
 | UC-11 | 切换寻址配置热更新协议栈地址 + 单向联动安全算法 | 「寻址配置」下拉切换 | `UdsToolViewModel.cs:680` setter（`:698` LinkedOemType 联动算法、`:731` 嵌入式配置联动加载）→ `:724` `UpdateStackAddressesIfOpen` |
@@ -33,21 +33,20 @@
 
 | 分类 | 功能 | 绑定/实现 | 说明 |
 |---|---|---|---|
-| 状态展示 | 本地会话 / 安全等级 | `UdsToolView.xaml:391`/`:397` ← `SessionInfo` | 由 `SessionChanged` 事件整体替换快照 |
-| 状态展示 | CAN 驱动状态 | `xaml:403` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
-| 选择项 | 寻址配置（TX/RX/FN） | `xaml:617` ← `CanIdSets`/`SelectedCanIdSet` | 初始项来自内嵌 JSON 资源 `Files.Uds_BuiltinCanIdPresets.json`（`VM:98`，经 `IUdsCanIdConfigProvider` 读取，每项 `{"name":"...","requestCanId":...,"responseCanId":...,"functionCanId":...,"embeddedConfig":"..."}`）；name 约定为 OemType 同名字符串，切换预设时单向联动选中同名安全算法（`VM:698`，非 OemType 名字不联动）；`embeddedConfig` 关联嵌入式 JSON 资源（csproj `EmbeddedResource` 的 `LogicalName`），切换预设时联动加载对应整套配置（见 UC-12），留空表示无关联；配置节缺失/空/全部非法时返回**空集合**（真实加载，无硬编码兜底，`VM:126` 构造期空预设不赋值）：`SelectedCanIdSet` 保持 null——不执行算法联动、不加载嵌入式出厂配置，CanId 门禁同样拒绝外部配置加载（运维需修正内嵌资源后重新发布恢复） |
-| 选择项 | 安全算法 | `xaml:631` ← `SecurityAlgorithmOptions` | 选项集合由 `Enum.GetValues<OemType>()` 直接驱动（按枚举声明顺序，新增枚举成员自动出现，需同步在 SecurityAlgorithmFactory 注册算法实现）：AVATR/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:874`；切换寻址预设时经 LinkedOemType 联动覆盖，见 UC-11） |
-| 选择项 | 诊断服务（SID） | `xaml:644` ← `ServiceDescriptors` | 目录来自内嵌 JSON 资源 `Files.Uds_BuiltinStandardServices.json`（`VM:106-114`，经 `IUdsStandardServiceConfigProvider` 读取，每项 `{"sid":"0x10","displayName":"诊断会话控制"}`，显示层统一拼接为 `0x{SID} - {名称}`）；0x3E 诊断在线为独立开关，不在目录；默认选中第一项 0x10 诊断会话控制（`VM:130`）；**JSON 配置不承载服务配置**（`Services` 段已删除，旧文件中的该段被反序列化忽略——服务目录与状态仅由内嵌资源/服务默认链提供）；配置节缺失/空/全部非法时返回**空集合**（真实加载，无硬编码兜底）：服务下拉无可选项、`SelectedService` 保持 null（发送命令 CanExecute 已有 null 防护，运维需修正内嵌资源后重新发布恢复） |
-| 选择项 | 子功能 | `xaml:658` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
-| 选择项 | DID 标识符（含自定义输入） | `xaml:672` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
-| 选择项 | `$Cmd` 命令序列 | `xaml:688` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
-| 输入 | 请求前缀（只读）+ 净荷 | `xaml:711`/`:718` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:727`） |
-| 命令 | 加载配置 / 发送诊断 / 导出配置 / 批量执行(停止) / 清空日志 / 命令执行 | `xaml:600-646` | 6 个按钮，2×3 网格布局：列0=加载配置/导出配置/清空日志，列1=发送诊断/批量执行(停止)/命令执行。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
-| 开关 | 诊断在线 / $2E BackRead / 详细信息 | `xaml:412`/`:421`/`:430` | 三个 CheckBox（TwoWay）；「诊断在线」随协议栈打开自动勾选、CAN 断开自动取消（见 UC-05） |
-| 进度 | 批量进度条 + 失败/成功/总数 | `xaml:504-538` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
-| 日志 | ListBox 卡片行（标题行=时间/服务描述/状态徽章；请求行=CAN ID/长度/字节；响应行=CAN ID/长度/字节） | `xaml:808-960` | 行虚拟化 + Recycling + `ListBoxAutoScrollBehavior`（`xaml:828`）；每行高度随内容自适应（Auto），长报文完整展开不截断 |
+| 状态展示 | 本地会话 / 安全等级 | `UdsToolView.xaml:408`/`:414` ← `SessionInfo` | 由 `SessionChanged` 事件整体替换快照 |
+| 状态展示 | CAN 驱动状态 | `xaml:420` ← `CanStatusDisplay` | 未连接显示「未连接」，连接显示 `驱动-通道` |
+| 选择项 | 寻址配置（TX/RX/FN，左栏「UDS 诊断配置」面板） | `xaml:979` ← `CanIdSets`/`SelectedCanIdSet` | 初始项来自内嵌 JSON 资源 `Files.Uds_BuiltinCanIdPresets.json`（`VM:98`，经 `IUdsCanIdConfigProvider` 读取，每项 `{"name":"...","requestCanId":...,"responseCanId":...,"functionCanId":...,"embeddedConfig":"..."}`）；name 约定为 OemType 同名字符串，切换预设时单向联动选中同名安全算法（`VM:698`，非 OemType 名字不联动）；`embeddedConfig` 关联嵌入式 JSON 资源（csproj `EmbeddedResource` 的 `LogicalName`），切换预设时联动加载对应整套配置（见 UC-12），留空表示无关联；配置节缺失/空/全部非法时返回**空集合**（真实加载，无硬编码兜底，`VM:126` 构造期空预设不赋值）：`SelectedCanIdSet` 保持 null——不执行算法联动、不加载嵌入式出厂配置，CanId 门禁同样拒绝外部配置加载（运维需修正内嵌资源后重新发布恢复） |
+| 选择项 | 安全算法（左栏「UDS 诊断配置」面板） | `xaml:994` ← `SecurityAlgorithmOptions` | 选项集合由 `Enum.GetValues<OemType>()` 直接驱动（按枚举声明顺序，新增枚举成员自动出现，需同步在 SecurityAlgorithmFactory 注册算法实现）：AVATR/Supplier/B70KSVDC/B70KSVIU，默认 B70KSVIU（`VM:874`；切换寻址预设时经 LinkedOemType 联动覆盖，见 UC-11） |
+| 选择项 | 诊断服务（SID） | `xaml:648` ← `ServiceDescriptors` | 目录来自内嵌 JSON 资源 `Files.Uds_BuiltinStandardServices.json`（`VM:106-114`，经 `IUdsStandardServiceConfigProvider` 读取，每项 `{"sid":"0x10","displayName":"诊断会话控制"}`，显示层统一拼接为 `0x{SID} - {名称}`）；0x3E 诊断在线为独立开关，不在目录；默认选中第一项 0x10 诊断会话控制（`VM:130`）；**JSON 配置不承载服务配置**（`Services` 段已删除，旧文件中的该段被反序列化忽略——服务目录与状态仅由内嵌资源/服务默认链提供）；配置节缺失/空/全部非法时返回**空集合**（真实加载，无硬编码兜底）：服务下拉无可选项、`SelectedService` 保持 null（发送命令 CanExecute 已有 null 防护，运维需修正内嵌资源后重新发布恢复） |
+| 选择项 | 子功能 | `xaml:663` ← `SubFunctionOptions` | 按 SID 动态填充（`VM:1475`），0x27 仅暴露 RequestSeed 奇数等级（`VM:1499`） |
+| 选择项 | DID 标识符（含自定义输入） | `xaml:678` ← `DidPresetOptions`/`CustomDid` | 回车提交自定义 DID（`VM:1587` `CommitCustomDid`） |
+| 选择项 | `$Cmd` 命令序列 | `xaml:695` ← `CmdCommandOptions` | 来自配置 `CmdPresets`（`VM:1982`） |
+| 输入 | 请求前缀（只读）+ 净荷 | `xaml:737`/`:744` | 前缀由 `BuildUdsRequestPrefix`（`VM:1380`）生成；净荷受 `HexByteInputBehavior MaxBytes=256` 约束（`xaml:754`） |
+| 命令 | 加载配置 / 发送诊断 / 导出配置 / 批量执行(停止) / 清空日志 / 命令执行 | `xaml:575-635` | 6 个按钮，2×3 网格布局：列0=加载配置/导出配置/清空日志，列1=发送诊断/批量执行(停止)/命令执行。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Deep Purple 600/Teal 600/Indigo 600/Light Blue 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。批量执行中变停止态：红色系描边（Red 600 描边/文字 + Red 50 `#FFEBEE` 浅红底）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
+| 开关 | 诊断在线 / $2E BackRead / UDS 诊断配置 | `xaml:429`/`:438`/`:447` | 三个 CheckBox（TwoWay）；「诊断在线」随协议栈打开自动勾选、CAN 断开自动取消（见 UC-05）；「UDS 诊断配置」控制左栏配置面板显隐（默认勾选/展开） |
+| 进度 | 批量进度条 + 失败/成功/总数 | `xaml:533-573` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
+| 日志 | ListBox 卡片行（标题行=时间/服务描述/状态徽章；请求行=CAN ID/长度/字节；响应行=CAN ID/长度/字节） | `xaml:784-930`（`ItemTemplate` `:806-928`） | 行虚拟化 + Recycling + `ListBoxAutoScrollBehavior`（`xaml:804`）；每行高度随内容自适应（Auto），长报文完整展开不截断 |
 | 服务描述 | 标题行服务名 + 子功能 | `UdsLogEntry.ServiceDescription` ← `UdsServiceRegistry` | 形如 `< Diagnostic Session Control ---> 扩展会话 >`；未登记 SID 回退 `0x{SID:X2}`（见 4.3 字段表） |
-| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 左栏 ListBox（`xaml:995`） |
 
 ### 1.4 非功能需求
 
@@ -149,7 +148,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 
 | 模块 | 位置 | 职责 | 关键字段/成员 |
 |---|---|---|---|
-| 视图层 | `Views/UdsToolView.xaml` | 三栏布局（详情/配置/日志）+ 顶部工具栏；列宽随 `IsDetailPanelVisible` 触发（`xaml:454-503`） | `GridSplitterResetBehavior`（`xaml:455-461`） |
+| 视图层 | `Views/UdsToolView.xaml` | 三栏布局（左：UDS 诊断配置（寻址配置/安全算法）/ 中：UDS 诊断服务配置 / 右：诊断日志）+ 顶部工具栏；列宽随 `IsUdsConfigPanelVisible` 触发（`xaml:454-504`） | `GridSplitterResetBehavior`（`xaml:455-461`） |
 | CAN 状态模块 | `VM:209-390` | 快照读取、连接联动、栈自动开关 | `CanDriverType`/`ConnectedChannelName`/`IsCanConnected`/`IsUdsStackOpen` |
 | 观察者实现 | `VM:392-407` | `ICanMessageObserver`：只处理通道状态变化，报文回调空实现 | `ObserverId = "UdsToolViewModel"` |
 | 服务选择模块 | `VM:409-447`、`:1266-1580` | SID/子功能/DID 联动、请求前缀构建 | `OnServiceChanged`/`OnSubFunctionChanged`/`BuildUdsRequestPrefix` |
@@ -157,7 +156,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 | 发送模块 | `VM:1665-2065` | 单发、命令序列、TesterPresent 启停 | `_sendLock`/`_requestScope`/`ExecuteSingleUdsRequestAsync` |
 | 批量模块 | `VM:2041-2235` | DID 遍历、进度统计、取消 | `_batchCts`/`BuildBatchProgressText` |
 | 配置模块 | `VM:2101-2432` | 加载（外部文件/嵌入式资源）/恢复/同步 CanIdSet/导出配置（预设出厂配置或标准模板） | `_configLock`/`RestoreUiFromCurrentConfig`（`:2183`）/`LoadPresetEmbeddedConfigAsync`（`:2144`）/`SyncSelectedCanIdSet`（上限 20） |
-| 日志详情模块 | `VM:885-1138` | 详情键值构建、ISO-TP 帧格式化、DTC/ASCII/Payload 解析 | `RefreshLogDetailItems`、`BuildResponsePayloadAscii` |
+| 日志模块 | `VM:1015-1103` | 日志追加/两阶段 Pending 补全/上限裁剪/清空 | `AddDiagnosticLog`、`CompletePendingEntry`、`ClearLogCommand` |
 | 协议栈 | `Services/Uds/Core/UdsProtocolStack.cs` | 六阶段执行、会话/安全/TP、事件发布 | `_executionLock`（`:85`）、`_retryPolicy`（`:78`） |
 | 配置服务 | `Services/Uds/UdsConfigService.cs` | JSON 加载（外部文件 `:91` / 嵌入式资源 `:125`，公共路径 `ApplyLoadedConfig` `:171` 含 CanId 门禁 `:183`）/保存/导出配置（`ExportConfigAsync` `:202`，预设资源可用性探测 `IsPresetConfigAvailable` `:252`）、预设回退、BOM 剥离（`:155`） | `_templateCache`（`:26`，Lazy）、`CurrentConfig` 深拷贝（`:39`）、`_embeddedResourceReader` 委托（`:82`，默认 `EmbeddedResourceHelper.ReadResourceAsString`，测试注入内存字典） |
 | CanId 预设提供者 | `Services/Uds/AppConfigUdsCanIdConfigProvider.cs`（内嵌资源 `Files.Uds_BuiltinCanIdPresets.json`）| 内嵌 JSON 资源反序列化（JSON 字段：Name/RequestCanId/ResponseCanId/FunctionCanId/EmbeddedConfig；非法条目跳过、空/缺失/格式错误返回**空集合**——真实加载无硬编码兜底）、三元组数值匹配、`EmbeddedConfig` 字段携带（`CanIdSet.EmbeddedConfigResource`）| `GetBuiltInPresets()`/`IsMatch()`；接口 `IUdsCanIdConfigProvider` |
@@ -342,7 +341,7 @@ UdsToolViewModel
    │      ├── IUdsStandardServiceConfigProvider （内嵌资源 Files.Uds_BuiltinStandardServices.json：ServiceDescriptors 唯一数据源；
    │      │                                     JSON 不承载服务目录与状态，标准模板亦不含 Services 段）
    │      └── EmbeddedResourceHelper  （嵌入式 JSON 资源读取，经 Func<string,string?> 委托注入——测试可替换）
-   └── UdsErrorPresenterRegistry      （BuildErrorMessage → 详情面板「错误」项 VM:912）
+   └── UdsErrorPresenterRegistry      （BuildErrorMessage → 错误文案生成；日志详情移除后暂无 UI 消费）
                                       │
 UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFactory
    └── UdsTransportLayer ─ ICanControllerAdapter ─ CanServiceManager ─ 硬件 P/Invoke
@@ -385,12 +384,12 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `RequestCanId` / `ResponseCanId` / `FunctionCanId` | `string` ×3 | 初始空/空/`0x7DF`（`VM:765`/`:772`/`:779`；TX/RX 无硬编码兜底——构造期由首个预设覆盖，空预设时为空字符串待手填；0x7DF 为 ISO 14229 标准功能寻址广播地址） |
 | `DataPayload` / `UdsRequestPrefix` | `string` / `string{get; private set;}` | 前缀只读（`VM:741`/`:755`） |
 | `CaretIndex` / `CaretBytePosition` / `CaretIndicatorText` | `int` / `string{get;}` / `string{get;}` | 字节位 = 光标前空格数；`CaretIndicatorText` = 空负载时 `string.Empty`，否则 `"@" + CaretBytePosition`（含 `@` 前缀并入可单测逻辑，空负载不显示裸 `@`）。三者随 `DataPayload`/`CaretIndex` 变化联动通知 |
-| `SelectedSecurityAlgorithm` / `SecurityAlgorithmOptions` | `OemType` / `IReadOnlyList<OemType>`（`Enum.GetValues` 驱动） | `VM:868`/`:874` |
-| `IsTesterPresentRunning` | `bool { get; set; }` | TwoWay CheckBox（`VM:838`） |
-| `IsAutoReadbackEnabled` / `IsDetailPanelVisible` | `bool` ×2 | `VM:879`/`:871` |
-| `DiagnosticLog` / `MaxDiagnosticLogEntries` | `BatchObservableCollection<UdsLogEntry>` / `const int = 2000` | `VM:852`/`:850` |
-| `SelectedLogEntry` / `LogDetailItems` | `UdsLogEntry?` / `ObservableCollection<LogDetailItem>` | `VM:887`/`:898` |
-| `SessionInfo` | `UdsSessionInfo` | `VM:1141` |
+| `SelectedSecurityAlgorithm` / `SecurityAlgorithmOptions` | `OemType` / `IReadOnlyList<OemType>`（`Enum.GetValues` 驱动） | `VM:952`/`:961` |
+| `IsTesterPresentRunning` | `bool { get; set; }` | TwoWay CheckBox（`VM:1003`） |
+| `IsAutoReadbackEnabled` / `IsUdsConfigPanelVisible` | `bool` ×2 | `VM:1095`/`:1087`；后者默认 `true`（左栏展开） |
+| `DiagnosticLog` / `MaxDiagnosticLogEntries` | `BatchObservableCollection<UdsLogEntry>` / `const int = 2000` | `VM:1017`/`:1015` |
+| `SelectedLogEntry` | `UdsLogEntry?` | `VM:1103`；ListBox `SelectedItem` 绑定，仅保留选中态 |
+| `SessionInfo` | `UdsSessionInfo` | `VM:1115` |
 | `IsSending` / `IsBatchSending` | `bool` ×2 | `VM:1180`/`:1197` |
 | `BatchProgressText` / `BatchProgressValue` / `BatchProgressMaximum` / `BatchFailedCount` / `BatchSucceededCount` / `BatchTotalCount` / `BatchSendButtonText` | `string`/`int`×5/`string{get;}` | 文本格式「失败 / 成功 / 总数」（`VM:2231`） |
 | `IsServicePanelExpanded` / `IsLogPanelExpanded` | `bool` ×2 | 面板折叠（`VM:1150`/`:1157`） |
@@ -439,16 +438,16 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `Service` | `string` | `0x{Sid:X2}`；`ServiceDescription` 由 `UdsServiceRegistry.Find(sid)` 生成——命中子功能（RequestData 中 SID 后首字节）→ `< 服务名 --->子功能名 >`，命中服务无子功能 → `< 服务名 >`，未登记 SID → `0x{SID:X2}`；0x27 按奇偶子功能状态机描述「安全访问{等级}请求种子/验证密钥」 |
 | `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔）；显示经 `RequestDataLines` 每 8 字节换行、`RequestDataLength` 给出有效字节数；Pending 行同样按 ISO-TP 编码渲染（含 PCI 头，与完成行同构——`FormatRequestDisplay(requestData, null)` 推测兜底） |
 | `ResponseData` | `string` | 基于帧日志渲染，填充 `UdsTiming.CanFdPaddingByte`（0xCC）；跳过流控帧（`:1059`）；显示经 `ResponseDataLines` 每 8 字节换行、`ResponseDataLength` 给出有效字节数；Pending 行为空（等待补全） |
-| `ResponsePayload` | `string` | 原始响应字节 HEX（详情面板 Payload/ASCII/DTC 解析源） |
+| `ResponsePayload` | `string` | 原始响应字节 HEX（日志响应列展示） |
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected/**Pending**（两阶段瞬态等待态，`UdsResponseStatus.cs:13`） |
 | `NrcCode` | `byte?` | 仅 `Negative` 有效 |
 | `StatusDetail` | `string` | 校验错误/中止原因等；传输超时含「响应超时 (Nms)，已重发 N 次仍无响应」 |
-| `IsPositive` | `bool` | 状态列染色依据：正响应绿/其余红/等待响应蓝（`xaml:852`-`:872`）；同时是状态列文本 `StatusDisplay`（`UdsLogEntry.cs:118`）的输入之一，故 setter 变更须一并通知 `StatusDisplay`——两阶段合并先置 `Status` 再置 `IsPositive`，漏通知会使肯定响应文本停留在 "Negative"（仅配色变绿） |
-| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 详情面板「ISO-TP Frames」来源（`VM:919`）；超时重发场景**保留全部重发帧**（帧级证据，与请求列去重互补）；Pending 行为空 |
+| `IsPositive` | `bool` | 状态列染色依据：正响应绿/其余红/等待响应蓝（`xaml:813-826`）；同时是状态列文本 `StatusDisplay`（`UdsLogEntry.cs:118`）的输入之一，故 setter 变更须一并通知 `StatusDisplay`——两阶段合并先置 `Status` 再置 `IsPositive`，漏通知会使肯定响应文本停留在 "Negative"（仅配色变绿） |
+| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 日志响应列帧级证据来源；超时重发场景**保留全部重发帧**（与请求列去重互补）；Pending 行为空 |
 
 **`SessionChanged : EventHandler<UdsSessionInfo>`**（载荷 `UdsSessionInfo.cs:26`）：`EcuAddress`、`CurrentSession`（`SessionType?`，null=未激活）、`SecurityLevel`（`Locked/Level1/Level3/Level5`）、`TesterPresentStatus`、`LastActivity`；派生 `CurrentSessionDisplay`（`:41`）、`SecurityLevelDisplay`（`:45`）直接绑定工具栏。VM 侧记 Info 后整体替换 `SessionInfo`（`VM:180-185`）。
 
-**`StackError : EventHandler<UdsStackError>`**（载荷 `UdsStackError.cs`）：`Message`、`Exception?`、`Timestamp`、`Kind`（`UdsErrorKind`，默认 `DiagnosticError`）。VM 侧按 Kind 路由（`VM:198-223`）：`DiagnosticError` 记 Error 并追加日志条目（`Direction=BuildErrorDirection()` 请求→响应 CAN ID 对、`Service=当前选中服务 SID`、`Status=Error`、`IsPositive=false`，具体原因经 StatusDetail 在详情面板定位）；`ChannelError`（通道断开/BUS-OFF，由适配器在产生处标注）仅记 Error 文件日志、**不写入诊断日志 DataGrid**。错误类别沿 `CanControllerAdapter.ErrorOccurred(msg, ex, kind)` → `UdsProtocolStack.OnStackError(msg, ex, kind)` → `StackError` 链路传递。
+**`StackError : EventHandler<UdsStackError>`**（载荷 `UdsStackError.cs`）：`Message`、`Exception?`、`Timestamp`、`Kind`（`UdsErrorKind`，默认 `DiagnosticError`）。VM 侧按 Kind 路由（`VM:198-223`）：`DiagnosticError` 记 Error 并追加日志条目（`Direction=BuildErrorDirection()` 请求→响应 CAN ID 对、`Service=当前选中服务 SID`、`Status=Error`、`IsPositive=false`，具体原因记录于 `StatusDetail`）；`ChannelError`（通道断开/BUS-OFF，由适配器在产生处标注）仅记 Error 文件日志、**不写入诊断日志 DataGrid**。错误类别沿 `CanControllerAdapter.ErrorOccurred(msg, ex, kind)` → `UdsProtocolStack.OnStackError(msg, ex, kind)` → `StackError` 链路传递。
 
 **VM 本地构造的日志条目**（不来自协议栈）：`Status=CanNotConnected`（栈未打开，`VM:1732`）、`Status=Validation`（DID 未指定/0x0000，`VM:1757`/`:1774`）、`Status=Exception`（发送异常 `VM:1701`、命令序列失败 `VM:1936`/异常 `VM:1968`）。
 
@@ -548,7 +547,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 自定义 DID | 3 位补齐为 4 位，统一 `0x` + 大写 | 无效格式回退到预设值 | `VM:1599`、`:1455` |
 | 净荷 HEX（用户输入） | 空白分隔 token 必须各自可解析为字节（`HexPayload.Parse`） | 非法 token **不静默置 0x00**：手动发送 → `Validation` 诊断日志 + 中止请求；批量 → 循环前整体阻断 | `VM:1848-1863`、`:2130-2147` |
 | 净荷 HEX（配置 `DefaultValue`） | 允许 `0x` 前缀（UDS 报文惯例，合法预期输入） | 载入 UI 前经 `HexPayload.Normalize` 归一化为「无前缀、大写两位、空格分隔」；无法解析的 token 原样保留 → 后续按上行规则判非法 | `VM:1705-1711`、`HexPayload.cs` |
-| 净荷长度 | ≤ 256 字节 | 由 `HexByteInputBehavior MaxBytes="256"` 在输入层限制 | `xaml:727` |
+| 净荷长度 | ≤ 256 字节 | 由 `HexByteInputBehavior MaxBytes="256"` 在输入层限制 | `xaml:754` |
 | 服务使能 | `EnabledServices` 未包含该 SID | 协议栈 Phase 0 返回 `ValidationError`「服务 0xXX 未在配置中启用」 | `UdsProtocolStack.cs:441-450` |
 | CanIdSets 预设 | 上限 20 组 | 达上限不新增，仅 Warn，当前 CAN ID 仍有效 | `VM:2440`、`:2456` |
 | 命令序列 | `$Cmd:` 前缀 + ≥2 字段 + 偶数长度 HEX | `TryParse` 返回 null，该条不进入下拉 | `UdsConfigModels.cs:263-305` |
@@ -615,8 +614,6 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-52 | VM 已创建 | 连续 `AddDiagnosticLog` 2100 条 | `DiagnosticLog.Count == 2000`；`DiagnosticLog[0].StatusDetail == "entry-100"` |
 | AC-53 | VM 已创建 | 连续添加 100 条 | `Count == 100`（不裁剪） |
 | AC-54 | 日志中有 2 条 | 执行 `ClearLogCommand` | `DiagnosticLog` 为空 |
-| AC-55 | 选中一条含 `FrameLogs` + `ResponsePayload` 的 0x22 正响应条目 | 设 `SelectedLogEntry` | `LogDetailItems` 含「方向/服务/状态」，且含 `ISO-TP Frames`、`Payload`（首行 `Length:N Byte`）、`ASCII` 项 |
-| AC-56 | 选中 0x19（子功能非 0x0A）请求条目 | 设 `SelectedLogEntry` | 含 `StatusMask` 项，文本形如 `0x08 (Bit3: ConfirmedDTC…)`；子功能 0x0A 时无该项 |
 | AC-57 | 配置 JSON 中 `RequestCanId="7E4"`（非法）、其余合法 | 执行加载 | `RequestCanId` 保留原值 + Warn；`ResponseCanId`/`FunctionCanId` 被更新；`UpdateStackAddressesIfOpen` 仅触发 1 次 |
 | AC-58 | 配置 `SessionTimeoutSeconds=0` | 加载后触发连接 | `SetS3Timeout(TimeSpan.FromSeconds(5))` |
 | AC-59 | 执行配置加载（JSON 不含服务状态段） | 执行加载 | `SelectedService.Sid==0x10`（重置为目录第一项）；`SelectedSubFunction.Value==0x03`（Extended 默认）；`CustomDid`/`DataPayload` 按该服务默认链（无则保持空） |
@@ -661,7 +658,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 命令序列失败中止 | 任一条 `Success=false` 或返回 null | 立刻 break，后续命令不执行；**不追加** VM 合成错误日志行（失败由协议栈 DiagnosticEvent 呈现，Warn 记序列中止上下文）；见 AC-71 | `VM:1925-1941` |
 | 命令序列取消 | 执行中 `OnNavigatedFrom` | 抛 OCE 被捕获，记 **Info**（非 Error）；`IsSending` 复位；锁释放 | `VM:1892`、`:1953-1957` |
 | NRC 0x78 重试 | 协议栈连续返回 `7F xx 78` | ISO 14229-2 语义：每次收到 0x78（含 ECU 连发）重启 P2* 窗口继续等待、不重发请求、不设次数上限；仅当 P2* 窗口内 ECU 无任何响应（含后续 0x78）→ 传输层窗口超时 → `TimeoutException` → `Status=Timeout`；P2* 窗口初值取连接配置 `P2StarTimeoutMs`，收到 0x50 正响应后按 ECU 广播的 P2*ServerMax（字节 4-5，单位 10ms）覆盖。等待期间诊断行以 **Pending** 态先行上屏（请求列即时可见），最终结果原行补全 | `UdsProtocolStack.cs:605-616`（策略构建 `:190-193`）、`:663-668`（时序采纳 `:727-747`） |
-| 两阶段发布（UI 时效性） | 单条/批量/命令序列请求进入传输（含 0x78 长等待） | 阶段一 Pending 行发送即上屏（`StatusDisplay=Pending`、蓝色中性徽标、响应列空）；阶段二最终结果携带同一 `PendingId` 原行补全（不追加新行，行位置/滚动位置不变；正选中该行时详情面板同步刷新）；Pending 行被上限裁剪淘汰或日志已清空 → 完成事件回退为新行追加；取消路径对已上屏 Pending 行补全 `Timeout` 终态（防悬挂） | `UdsProtocolStack.cs:1073-1101`（阶段一）、`VM:991-1022`（原行补全）、`VM:1028-1041`（字段拷贝） |
+| 两阶段发布（UI 时效性） | 单条/批量/命令序列请求进入传输（含 0x78 长等待） | 阶段一 Pending 行发送即上屏（`StatusDisplay=Pending`、蓝色中性徽标、响应列空）；阶段二最终结果携带同一 `PendingId` 原行补全（不追加新行，行位置/滚动位置不变）；Pending 行被上限裁剪淘汰或日志已清空 → 完成事件回退为新行追加；取消路径对已上屏 Pending 行补全 `Timeout` 终态（防悬挂） | `UdsProtocolStack.cs:1073-1101`（阶段一）、`VM:991-1022`（原行补全）、`VM:1028-1041`（字段拷贝） |
 | 0x78 期间批量耗时 | 单条 DID 耗时远大于 P2(50ms) | 每条记 Info「耗时=Nms」，用于识别重发/等待 | `VM:2172-2173` |
 | TesterPresent 竞态（快速连点） | 连续 true/false/true | 协议栈 `Start` 内部先 `Stop` 等旧循环退出，不出现双循环；UI 状态与 `_udsStack.IsTesterPresentRunning` 一致 | `UdsProtocolStack.cs:759`、`VM:2032` |
 | TP 与诊断请求隔离 | TP 运行中发单条诊断 | TP 走功能寻址 `0x7DF` + `SuppressPositiveResponse`，不注册接收器，不占用 `_rxId` 响应队列 | `UdsProtocolStack.cs:809-814`、`:533-543` |
@@ -673,7 +670,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 日志裁剪 | 超 2000 条 | `RemoveRangeBatch(overflow)` 移除头部，**逐条增量 `Remove` 通知（索引恒为 0，携被移除项），零 `Reset`**（H-1：避免日志饱和后每行一次 ListBox 行容器全量重建）；`count >= Count` 时退化为单次 `Reset` 整体清空 | `Globals/BatchObservableCollection.cs`、`VM:1069-1074` |
 | 服务未启用 | `EnabledServices` 不含该 SID | 协议栈返回 `ValidationError`「服务 0xXX 未在配置中启用」→ 日志 `Status=Validation` | `UdsProtocolStack.cs:441-450` |
 | 批量执行中栈被关闭 | 循环中途 `IsOpen=false` | 立即 break + Warn「批量执行中止 — 协议栈已关闭」，已完成进度保留 | `VM:2090-2094` |
-| 批量停止打断在途请求（取消竞态） | 请求传输等待中点「停止」 | 协议栈 OCE 分支：返回 `TransportError="请求执行被取消"`、记 **Info**（不触发 StackError，详情面板无误报）；已上屏的 Pending 行补全 `Status=Timeout` 终态（防悬挂「等待响应」）；VM 该条不计入 failed（已成功条目正常计数） | `UdsProtocolStack.cs:650-665`、`VM:1974-1978` |
+| 批量停止打断在途请求（取消竞态） | 请求传输等待中点「停止」 | 协议栈 OCE 分支：返回 `TransportError="请求执行被取消"`、记 **Info**（不触发 StackError，不追加错误日志行）；已上屏的 Pending 行补全 `Status=Timeout` 终态（防悬挂「等待响应」）；VM 该条不计入 failed（已成功条目正常计数） | `UdsProtocolStack.cs:650-665`、`VM:1974-1978` |
 | 单条 DID 抛非取消异常 | Mock 第 2 条 throw | 记 Error 后 `ok=false` 继续下一条（不中断整批） | `VM:2154-2159` |
 | `Destroy` 时 TP 在跑且栈打开 | 直接 `Destroy()` | 后台 `Task.Run` 内先 `StopTesterPresentAsync` 再 `CloseAsync`；UI 线程不阻塞 | `VM:2596-2617` |
 | 重复 `Destroy` | 连调 2 次 | 不抛异常（`_sendLock`/`_configLock` Dispose 包裹在 try/catch） | `VM:2564-2565` |
@@ -688,7 +685,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `ICanServiceManager` | `MockBehavior.Strict` | `GetConnectionSnapshot`（驱动状态注入）、`GetConnectedChannel`、`AttachObserver`/`DetachObserver`、`IsAvailable` |
 | `IUdsProtocolStack` | `MockBehavior.Strict` | `IsOpen`、`OpenAsync`、`CloseAsync`、`SetS3Timeout`、`ExecuteAsync`、`ExecuteRawAsync`、`ChangeSessionAsync`、`RequestSecurityAccessAsync`、`Start/StopTesterPresentAsync`；事件用 `Mock.Raise` 触发 |
 | `IUdsConfigService` | `MockBehavior.Strict` | `CurrentConfig`、`GetPresetsForService`、`GetCmdPresets`、`ExportConfigAsync`、`IsPresetConfigAvailable`、`LoadConfigAsync`、`LoadEmbeddedConfigAsync`（嵌入式配置加载 Mock，配合 Info 日志断言 UI 恢复） |
-| `UdsErrorPresenterRegistry` | 直接 `new()`（内置策略在无参构造注册） | 详情面板「错误」文案 |
+| `UdsErrorPresenterRegistry` | 直接 `new()`（内置策略在无参构造注册） | 错误文案生成（日志详情链移除后暂无 UI 消费） |
 
 **测试基础设施**（`Allinone.Tests`，xUnit + Moq + FluentAssertions）
 
@@ -699,7 +696,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 - 纯函数直测 `UdsMessageFormatter`（`HexDisplayToBytes`/`BytesToHex`/`BytesToAscii`/`ParseHexToUInt`/`IsValidUdsSid`/`GetResponseEchoLength`/`StripIsoTpPci`），无需 VM（`Tests:43-267`）。
 - **注意事项**：`DiagnosticLog` 跨线程添加为异步调度，断言前必须 `WaitUntilAsync(() => Count >= n)`（`Tests:1463`）；批量添加日志需放在**单个** Dispatcher operation 内，逐条 `InvokeAsync` 会触发嵌套消息泵导致栈溢出（`Tests:1639-1643`）。
 
-**尚未被既有测试覆盖、建议新增的用例**：AC-19（热更新仅 1 次）、AC-26/27（`$2E BackRead` 回读）、AC-41~43（TesterPresent 三态回退）、AC-55/56（详情面板项构建）、AC-57~62（`LoadConfigurationAsync` 恢复顺序与非法字段容错，需将 `OpenFileDialog` 抽出或直接测 `RestoreServiceStateFromConfig`）、AC-63~66（`BuildUdsRequestPrefix` 各 SID 分支）、AC-68（`_sendLock` 互斥）。
+**尚未被既有测试覆盖、建议新增的用例**：AC-19（热更新仅 1 次）、AC-26/27（`$2E BackRead` 回读）、AC-41~43（TesterPresent 三态回退）、AC-57~62（`LoadConfigurationAsync` 恢复顺序与非法字段容错，需将 `OpenFileDialog` 抽出或直接测 `RestoreServiceStateFromConfig`）、AC-63~66（`BuildUdsRequestPrefix` 各 SID 分支）、AC-68（`_sendLock` 互斥）。
 
 ---
 
@@ -716,7 +713,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | `DataGridAutoScrollBehavior` 改造 | 逐条 BeginInvoke 滚动 → `DispatcherThrottle` 合并滚动；智能滚动——仅当用户已处于（或接近）底部时才自动滚动，上翻查看历史不打断 | `Behaviors/DataGridAutoScrollBehavior.cs` |
 | `BatchObservableCollection.AddRange` 语义 | Reset（DataGrid 全量重建旧行→跳转/闪烁）→ **逐条 Add 通知（带索引）**；多条目范围 Add 被 WPF `ListCollectionView` 拒绝（NotSupportedException），逐条 Add 两者兼顾 | `Globals/BatchObservableCollection.cs` |
 | `BatchObservableCollection.RemoveRangeBatch` 语义（H-1） | 单次 `Reset`（日志饱和后每新增一行都要裁剪一次 → 逐行全量重建，DataGrid 卡顿）→ **逐条增量 `Remove` 通知（索引恒为 0，携被移除项）**，语义与 `ObservableCollection.RemoveItem` 一致（先改内部列表、再发通知）；`count >= Count` 仍走单次 `Reset` 整体清空 | `Globals/BatchObservableCollection.cs` |
-| DataGrid 请求/响应列 3 行定高换行 | `RowHeight=48`（3 行定高，2026-08-26）+ `TextWrapping=Wrap` + 各列垂直居中；**请求列显示净荷 hex 流**（取消 8 字节分行 + 0xAA 填充，数据随列宽自然换行），响应列保持实际帧日志格式（8 字节/行 + 0xCC 填充，帧级证据）；两列经 `MaxLinesTextBlock`（`Controls/MaxLinesTextBlock.cs`，FullText/MaxLines 依赖属性 + FormattedText 测量 + 二分截断）实现"≤3 行完整显示 + 超出第 3 行末尾省略号"（WPF TextBlock 无 MaxLines、MeasureOverride 密封，原生高度截断不产生省略号），单元格 `ClipToBounds` 仅作 DPI 边缘纵深防御；完整内容经详情面板查看。定高而非自动增高：变高行迫使 VSP 走"估高-纠偏"（滚动抖动/翻历史测量风暴），统一定高恢复 O(1) 精确滚动偏移——批量执行实时追加 + 自动滚动零卡滞。状态列保持单行省略号 | `Views/UdsToolView.xaml` |
+| DataGrid 请求/响应列 3 行定高换行 | `RowHeight=48`（3 行定高，2026-08-26）+ `TextWrapping=Wrap` + 各列垂直居中；**请求列显示净荷 hex 流**（取消 8 字节分行 + 0xAA 填充，数据随列宽自然换行），响应列保持实际帧日志格式（8 字节/行 + 0xCC 填充，帧级证据）；两列经 `MaxLinesTextBlock`（`Controls/MaxLinesTextBlock.cs`，FullText/MaxLines 依赖属性 + FormattedText 测量 + 二分截断）实现"≤3 行完整显示 + 超出第 3 行末尾省略号"（WPF TextBlock 无 MaxLines、MeasureOverride 密封，原生高度截断不产生省略号），单元格 `ClipToBounds` 仅作 DPI 边缘纵深防御。定高而非自动增高：变高行迫使 VSP 走"估高-纠偏"（滚动抖动/翻历史测量风暴），统一定高恢复 O(1) 精确滚动偏移——批量执行实时追加 + 自动滚动零卡滞。状态列保持单行省略号 | `Views/UdsToolView.xaml` |
 
 **日志行为（用户定稿）**：**逐行实时通知**——每条诊断日志立即写入 `DiagnosticLog`（单条 Add 通知，日志列表增量追加，无任何聚合/缓冲/定频冲刷）；性能靠上述"渲染成本治理"而非"通知节流"保证。
 
@@ -773,7 +770,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 
 | 组件 | 修改 | 文件 |
 |---|---|---|
-| 日志列表视图 | DataGrid（6 列 + 3 行定高 + `MaxLinesTextBlock` 截断 + `DataGridAutoScrollBehavior`）→ **ListBox 卡片行**（`UdsLogListItemStyle`，Auto 高度、虚拟化 Recycling、`ListBoxAutoScrollBehavior`、选中不染色）；标题行 `DockPanel` 右侧状态徽章 | `Views/UdsToolView.xaml:335-420,808-960` |
+| 日志列表视图 | DataGrid（6 列 + 3 行定高 + `MaxLinesTextBlock` 截断 + `DataGridAutoScrollBehavior`）→ **ListBox 卡片行**（`UdsLogListItemStyle`，Auto 高度、虚拟化 Recycling、`ListBoxAutoScrollBehavior`、选中不染色）；标题行 `DockPanel` 右侧状态徽章 | `Views/UdsToolView.xaml:784-930` |
 | 日志模型 | 新增派生显示成员：`RequestCanId`/`ResponseCanId`（Direction 写入时物化）、`RequestDataLines`/`ResponseDataLines`（每 8 字节换行）、`RequestDataLength`/`ResponseDataLength`（有效 hex 字节计数，非法 token 不计）、`ServiceDescription`（SID + 子功能描述）；`TimeDisplay` 改为原样输出含毫秒的完整时间；相关 setter 补齐属性变更通知 | `Models/Uds/UdsLogEntry.cs` |
 | 服务描述登记表 | 新增 `UdsServiceRegistry`（SID → 英文服务名 + 子功能中文文案；未登记 SID 回退 `0x{SID:X2}`；0x27 按奇偶子功能映射「安全访问{等级}请求种子/验证密钥」） | `Models/Uds/UdsServiceRegistry.cs` |
 | CAN FD 合法帧长 | `UdsTiming.GetValidCanFdLength`（0-8, 12, 16, 20, 24, 32, 48, 64）+ 统一填充常量 `CanFdPaddingByte=0xCC`；SF escape 帧在编码层即补齐到合法长度（34B 净荷 → 48B），不再依赖控制器兜底（其填充原为 0xAA） | `Services/Uds/Common/UdsTiming.cs`、`Core/IsoTpFrameEncoder.cs`、`Adapter/CanControllerAdapter.cs` |
