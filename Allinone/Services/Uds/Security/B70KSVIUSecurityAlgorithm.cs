@@ -11,6 +11,9 @@ namespace Allinone.Services.Uds.Security
         public string Name => "B70KSVIU";
         public OemType Oem => OemType.B70KSVIU;
 
+        /// <summary>种子长度：VIU Dcm 配置中三个等级 SeedResLength 均为 16（Dcm_Lcfg.c）。</summary>
+        private const int SeedLength = 16;
+
         private static readonly byte[] K_LV1 =
         {
             0xC1, 0xCC, 0x86, 0x31, 0x45, 0x34, 0xC6, 0x56,
@@ -39,8 +42,18 @@ namespace Allinone.Services.Uds.Security
 
         public byte[] CalculateKey(byte[] seed, SecurityAccessLevelType accessLevel)
         {
-            if (seed == null || seed.Length == 0)
-                throw new ArgumentException("种子不能为空", nameof(seed));
+            if (seed == null)
+                throw new ArgumentNullException(nameof(seed), "种子不能为空");
+
+            // ECU 端 seedToKey_CMAC 的 in_len 硬编码为 16（仅取 Seed[0..15]），
+            // 长度不符时若继续截断会算出与 ECU 不一致的密钥（NRC 0x35 invalidKey），
+            // 且会掩盖响应格式异常，故此处严格校验，不做任何静默截断。
+            if (seed.Length != SeedLength)
+                throw new ArgumentException(
+                    $"种子长度必须为 {SeedLength} 字节，实际为 {seed.Length} 字节。" +
+                    "请确认 ECU 正响应为 67 <level> + 16 字节种子；" +
+                    "长度不符说明响应/解析异常，继续计算只会得到 ECU 拒绝的密钥",
+                    nameof(seed));
 
             // 主密钥按安全等级选择：
             //   0x11 → K_FBL（与 ECU 侧 CDD_DCM.c SecurityAccess_Unlocked_Level_FBL 一致）
@@ -58,8 +71,8 @@ namespace Allinone.Services.Uds.Security
 
             byte[] sessionKey = AesCmacPrf128(masterKey, Df);
 
-            byte[] seedInput = seed.Length == 16 ? seed : seed.AsSpan(0, Math.Min(16, seed.Length)).ToArray();
-            byte[] key = AesCmacPrf128(sessionKey, seedInput);
+            // 与 ECU seedToKey_CMAC 的 in_len=16 严格对齐（长度已在上方校验，不做截断）
+            byte[] key = AesCmacPrf128(sessionKey, seed);
 
             byte[] result = new byte[32];
             Buffer.BlockCopy(Df, 0, result, 0, 16);
