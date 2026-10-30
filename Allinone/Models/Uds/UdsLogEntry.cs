@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.RegularExpressions;
 using Prism.Mvvm;
 using Allinone.Services.Uds;
+using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
 
 namespace Allinone.Models.Uds
@@ -25,6 +26,12 @@ namespace Allinone.Models.Uds
                 return _timestamp;
             }
         }
+
+        /// <summary>
+        /// 日志卡片序号（从 1 开始，按上屏顺序递增；清空日志后重新从 1 计数）。
+        /// 由 ViewModel 在入列前赋值，列表裁剪/回收不影响已分配序号。
+        /// </summary>
+        public int Sequence { get; set; }
 
         /// <summary>
         /// 剥离 CAN ID 显示中的 "(dlc=…)" 后缀（ISO-TP 帧日志格式）。
@@ -101,7 +108,14 @@ namespace Allinone.Models.Uds
         public string Service
         {
             get => _service;
-            set { if (SetProperty(ref _service, value)) RaisePropertyChanged(nameof(ServiceDescription)); }
+            set
+            {
+                if (SetProperty(ref _service, value))
+                {
+                    RaisePropertyChanged(nameof(ServiceDescription));
+                    RaiseResponseDetailChanged();
+                }
+            }
         }
 
         private string _requestData = string.Empty;
@@ -114,7 +128,7 @@ namespace Allinone.Models.Uds
                 {
                     RaisePropertyChanged(nameof(ServiceDescription));
                     RaisePropertyChanged(nameof(RequestDataLength));
-                    RaisePropertyChanged(nameof(RequestDataLines));
+                    RefreshRequestDataLines();
                 }
             }
         }
@@ -123,14 +137,87 @@ namespace Allinone.Models.Uds
         public string ResponseData
         {
             get => _responseData;
-            set { if (SetProperty(ref _responseData, value)) { RaisePropertyChanged(nameof(ResponseDataLength)); RaisePropertyChanged(nameof(ResponseDataLines)); } }
+            set
+            {
+                if (SetProperty(ref _responseData, value))
+                {
+                    RaisePropertyChanged(nameof(ResponseDataLength));
+                    RefreshResponseDataLines();
+                }
+            }
         }
 
-        /// <summary>请求报文按每 8 字节一行换行后的等宽对齐文本。</summary>
-        public string RequestDataLines => FormatHexLines(RequestData);
+        private string _requestDataLines = string.Empty;
 
-        /// <summary>响应报文按每 8 字节一行换行后的等宽对齐文本。</summary>
-        public string ResponseDataLines => FormatHexLines(ResponseData);
+        /// <summary>
+        /// 请求报文显示行（物化缓存）。有帧日志时按“请求流”逐帧生成：
+        /// 每帧首行带自身 CAN ID 与帧长，与响应列行格式一致（TX/RX 两列数据列自然对齐）；
+        /// 无帧日志时回退为 RequestData 的 8 字节换行。
+        /// </summary>
+        public string RequestDataLines => _requestDataLines;
+
+        private void RefreshRequestDataLines()
+        {
+            _requestDataLines = BuildFrameDisplayLines(
+                UdsMessageFormatter.SelectRequestFrames(FrameLogs), RequestData);
+            RaisePropertyChanged(nameof(RequestDataLines));
+        }
+
+        private string _responseDataLines = string.Empty;
+
+        /// <summary>
+        /// 响应报文显示行（物化缓存：容器回收重建时零计算成本）。
+        /// 有帧日志时按“响应交换流”逐帧生成：每帧首行带自身 CAN ID 与帧长（帧长按字节数 HEX），
+        /// 与标准总线数据流逐帧一致（首帧/连续帧/流控帧均自带 ID 与长度）；
+        /// 超过 8 字节的帧按 8 字节续行并对齐到数据列。无帧日志时回退为 ResponseData 的 8 字节换行。
+        /// </summary>
+        public string ResponseDataLines => _responseDataLines;
+
+        private void RefreshResponseDataLines()
+        {
+            _responseDataLines = BuildFrameDisplayLines(
+                UdsMessageFormatter.SelectExchangeFrames(FrameLogs), ResponseData);
+            RaisePropertyChanged(nameof(ResponseDataLines));
+        }
+
+        /// <summary>
+        /// 逐帧显示行生成：每帧首行 "{CANID} {帧长} {数据}"，超过 8 字节按 8 字节续行
+        /// 并缩进对齐到数据列；无帧时回退到给定 hex 串的 8 字节换行。
+        /// </summary>
+        private static string BuildFrameDisplayLines(IReadOnlyList<IsoTpFrameLog> frames, string fallbackHex)
+        {
+            if (frames.Count == 0)
+                return FormatHexLines(fallbackHex);
+
+            var sb = new System.Text.StringBuilder();
+            foreach (IsoTpFrameLog frame in frames)
+            {
+                byte[] raw = frame.RawData ?? Array.Empty<byte>();
+                string canId = frame.CanId.ToString("X");
+                string frameLen = raw.Length.ToString("X2");
+                int prefixLength = canId.Length + 1 + frameLen.Length + 1;
+
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    if (i == 0)
+                    {
+                        if (sb.Length > 0) sb.Append('\n');
+                        sb.Append(canId).Append(' ').Append(frameLen).Append(' ');
+                    }
+                    else if (i % 8 == 0)
+                    {
+                        // 续行对齐到帧数据列（与首行 CAN ID/帧长占位等宽）
+                        sb.Append('\n').Append(' ', prefixLength);
+                    }
+                    else
+                    {
+                        sb.Append(' ');
+                    }
+                    sb.Append(raw[i].ToString("X2"));
+                }
+            }
+            return sb.ToString();
+        }
 
         /// <summary>将十六进制字节串按每 8 字节一行拆行（以换行符连接），保持等宽字体下对齐。</summary>
         private static string FormatHexLines(string? hex)
@@ -169,13 +256,28 @@ namespace Allinone.Models.Uds
         }
 
         private string _responsePayload = string.Empty;
-        public string ResponsePayload { get => _responsePayload; set => SetProperty(ref _responsePayload, value); }
+        public string ResponsePayload
+        {
+            get => _responsePayload;
+            set
+            {
+                if (SetProperty(ref _responsePayload, value))
+                    RaiseResponseDetailChanged();
+            }
+        }
 
         private UdsResponseStatus _status;
         public UdsResponseStatus Status
         {
             get => _status;
-            set { if (SetProperty(ref _status, value)) RaisePropertyChanged(nameof(StatusDisplay)); }
+            set
+            {
+                if (SetProperty(ref _status, value))
+                {
+                    RaisePropertyChanged(nameof(StatusDisplay));
+                    RaiseResponseDetailChanged();
+                }
+            }
         }
 
         /// <summary>NRC 码 (仅 Status=Negative 时有效)</summary>
@@ -183,7 +285,14 @@ namespace Allinone.Models.Uds
         public byte? NrcCode
         {
             get => _nrcCode;
-            set { if (SetProperty(ref _nrcCode, value)) RaisePropertyChanged(nameof(StatusDisplay)); }
+            set
+            {
+                if (SetProperty(ref _nrcCode, value))
+                {
+                    RaisePropertyChanged(nameof(StatusDisplay));
+                    RaiseResponseDetailChanged();
+                }
+            }
         }
 
         /// <summary>状态附加详情 (校验错误消息等)</summary>
@@ -198,7 +307,14 @@ namespace Allinone.Models.Uds
         public bool IsPositive
         {
             get => _isPositive;
-            set { if (SetProperty(ref _isPositive, value)) RaisePropertyChanged(nameof(StatusDisplay)); }
+            set
+            {
+                if (SetProperty(ref _isPositive, value))
+                {
+                    RaisePropertyChanged(nameof(StatusDisplay));
+                    RaiseResponseDetailChanged();
+                }
+            }
         }
 
         private long _pendingId;
@@ -213,7 +329,14 @@ namespace Allinone.Models.Uds
         public IReadOnlyList<IsoTpFrameLog> FrameLogs
         {
             get => _frameLogs;
-            set => SetProperty(ref _frameLogs, value);
+            set
+            {
+                if (SetProperty(ref _frameLogs, value))
+                {
+                    RefreshRequestDataLines();
+                    RefreshResponseDataLines();
+                }
+            }
         }
 
         /// <summary>状态列显示文本（三态：等待响应 Pending、正响应 Positive、其余 Negative）。</summary>
@@ -223,19 +346,14 @@ namespace Allinone.Models.Uds
 
         /// <summary>
         /// 服务展示描述（标题行时间之后显示）。按 SID 查询 <see cref="UdsServiceRegistry"/>：
-        /// 命中子功能 → "&lt; Service &gt;-->SubFunction"，命中服务无子功能 → "&lt; Service &gt;"，
+        /// 命中子功能 → "[ Service --->SubFunction ]"，命中服务无子功能 → "[ Service ]"，
         /// 未登记 SID → "0x{SID:X2}"。
         /// </summary>
         public string ServiceDescription
         {
             get
             {
-                byte sid;
-                string service = Service ?? string.Empty;
-                if (service.Length < 3 || !byte.TryParse(
-                        service.AsSpan(service.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? 2 : 0),
-                        System.Globalization.NumberStyles.HexNumber,
-                        null, out sid))
+                if (!TryParseSid(Service, out var sid))
                     return string.Empty;
 
                 var info = UdsServiceRegistry.Find(sid);
@@ -244,20 +362,102 @@ namespace Allinone.Models.Uds
 
                 var sub = ExtractSubFunctionByte(RequestData, sid);
 
-                // 0x27 安全访问：状态机感知描述——奇数子功能=请求种子、偶数=验证密钥；
-                // 安全等级 = (子功能+1)/2。与下拉框/执行逻辑（RequestSeed/SendKey 成对）一致。
+                // 0x27 安全访问：状态机感知描述——奇数子功能=请求种子、偶数=验证密钥。
+                // 直接展示报文中的子功能字节（如 0x61/0x62），不做等级换算，
+                // 避免 (子功能+1)/2 的推导值与实际发送值混淆。
                 if (sid == 0x27 && sub.HasValue)
                 {
-                    int level = (sub.Value + 1) / 2;
-                    string action = sub.Value % 2 == 1 ? "请求种子" : "验证密钥";
-                    return $"< {info.Value.Name} ---> 安全访问{level}{action} >";
+                    string action = sub.Value % 2 == 1 ? "请求种子" : "密钥验证";
+                    return $"[ {info.Value.Name} ---> 安全访问0x{sub.Value:X2}{action} ]";
                 }
 
                 if (sub.HasValue && info.Value.SubFunctions.TryGetValue(sub.Value, out var subName))
-                    return $"< {info.Value.Name} ---> {subName} >";
+                    return $"[ {info.Value.Name} ---> {subName} ]";
 
-                return $"< {info.Value.Name} >";
+                return $"[ {info.Value.Name} ]";
             }
+        }
+
+        /// <summary>
+        /// 右侧解析面板内容：
+        /// 否定响应 → NRC 码与描述；0x22 读数据肯定响应 → 长度 + 每 8 字节一行（十六进制 + ASCII）；
+        /// 其余情况返回空串。
+        /// </summary>
+        public string ResponseDetailLines
+        {
+            get
+            {
+                if (Status == UdsResponseStatus.Negative && NrcCode.HasValue)
+                {
+                    byte nrc = NrcCode.Value;
+                    return $"-->NRC:0x{nrc:X2}\n-->{UdsResponse.GetNrcDescriptionStatic(nrc)}";
+                }
+
+                if (!IsPositive || !TryParseSid(Service, out var sid) || sid != 0x22)
+                    return string.Empty;
+
+                var payload = ParseHexBytes(ResponsePayload);
+                if (payload.Length <= 3)
+                    return string.Empty;
+
+                int length = payload.Length - 3; // 去掉 SID 0x62 + DID(2B)
+                var sb = new System.Text.StringBuilder(64 + length * 6);
+                sb.Append("-->Length:").Append(length).Append(" Byte");
+                for (int i = 0; i < length; i += 8)
+                {
+                    int count = Math.Min(8, length - i);
+                    sb.Append('\n').Append("-->").Append(i.ToString().PadLeft(3)).Append(": ");
+
+                    var hex = new System.Text.StringBuilder(24);
+                    for (int j = 0; j < count; j++)
+                    {
+                        if (j > 0) hex.Append(' ');
+                        hex.Append(payload[3 + i + j].ToString("X2"));
+                    }
+                    sb.Append(hex.ToString().PadRight(23)).Append(" | ");
+
+                    for (int j = 0; j < count; j++)
+                    {
+                        byte b = payload[3 + i + j];
+                        sb.Append(b >= 0x20 && b <= 0x7E ? (char)b : '.');
+                    }
+                }
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>是否存在右侧解析面板内容（供 XAML 显隐绑定）。</summary>
+        public bool HasResponseDetail => !string.IsNullOrEmpty(ResponseDetailLines);
+
+        private void RaiseResponseDetailChanged()
+        {
+            RaisePropertyChanged(nameof(ResponseDetailLines));
+            RaisePropertyChanged(nameof(HasResponseDetail));
+        }
+
+        /// <summary>解析 SID 文本（"0x22" / "22"），失败返回 false。</summary>
+        private static bool TryParseSid(string? service, out byte sid)
+        {
+            sid = 0;
+            if (string.IsNullOrEmpty(service) || service.Length < 3) return false;
+            return byte.TryParse(
+                service.AsSpan(service.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? 2 : 0),
+                System.Globalization.NumberStyles.HexNumber,
+                null, out sid);
+        }
+
+        /// <summary>把空白分隔的十六进制串解析为字节数组；非法片段跳过。</summary>
+        private static byte[] ParseHexBytes(string? hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return Array.Empty<byte>();
+            var parts = hex.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var list = new System.Collections.Generic.List<byte>(parts.Length);
+            foreach (var part in parts)
+            {
+                if (byte.TryParse(part.AsSpan(), System.Globalization.NumberStyles.HexNumber, null, out var b))
+                    list.Add(b);
+            }
+            return list.ToArray();
         }
 
         /// <summary>

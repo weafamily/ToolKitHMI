@@ -324,7 +324,11 @@ namespace Allinone.Tests.Services
             entries[0].ResponseData.Should().BeNullOrEmpty("Pending 行响应列应留空等待补全");
             entries[1].Status.Should().Be(UdsResponseStatus.Positive);
             entries[1].PendingId.Should().Be(entries[0].PendingId, "最终结果与 Pending 行同 ID 配对（原行补全）");
-            entries[1].ResponseData.Should().NotBeNullOrEmpty();
+            entries[1].ResponseData.Should().Be("04 62 F1 90 01",
+                "响应列帧级视图：单帧响应无流控帧，即 RX 帧原始字节（含 SF PCI）");
+            entries[1].ResponseDataLength.Should().Be(5, "响应长度按显示帧字节计数");
+            entries[1].RequestDataLines.Should().Be("7E0 04 03 22 F1 90",
+                "请求列逐帧展示：与响应列同一行格式（CAN ID + 帧长 + 帧数据）");
             stack.Dispose();
         }
 
@@ -919,6 +923,60 @@ namespace Allinone.Tests.Services
             entry!.Direction.Should().Be("7E0(dlc=4)→7E8(dlc=5)");
             // 请求列含 SF PCI 长度声明（02/03 恢复长度信息）
             entry.RequestData.Should().Be("03 22 F1 90");
+            // 响应列帧级视图：单帧响应无流控帧，为 RX 帧原始字节（含 SF PCI 04）
+            entry.ResponseData.Should().Be("04 62 F1 90 01");
+            entry.ResponseDataLength.Should().Be(5);
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task OnDiagnosticEvent_ResponseColumn_IncludesTxFlowControlInChronologicalOrder()
+        {
+            // 多帧响应：ECU 发 FF → 测试端发流控帧（TX 30 xx）→ ECU 发 CF。
+            // 响应列须按真实时间顺序串联 RX 帧与 TX 流控帧，与标准总线数据流逐帧一致。
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var received = new Queue<byte[]>();
+            // FF：总长 10B，首帧携带 6B 净荷（62 F1 90 01 02 03，0x22 正响应）
+            received.Enqueue(new byte[] { 0x10, 0x0A, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 });
+            // CF：补足剩余 4B（04 05 06 07）
+            received.Enqueue(new byte[] { 0x21, 0x04, 0x05, 0x06, 0x07, 0x00, 0x00, 0x00 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => received.Dequeue());
+
+            var sentFrames = new List<byte[]>();
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sentFrames.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            result.Success.Should().BeTrue();
+
+            entries.Should().HaveCount(2);
+            var entry = entries[1];
+
+            // 请求 SF 4B；响应 DLC 仅计 ECU 接收帧（FF 8B + CF 8B = 16B），不含 TX 流控
+            entry.Direction.Should().Be("7E0(dlc=4)→7E8(dlc=16)");
+            // 响应列 = FF(8B) + 流控 30 00 0A(8B) + CF(8B)，共 24B
+            entry.ResponseData.Should().Be(
+                "10 0A 62 F1 90 01 02 03 30 00 0A 00 00 00 00 00 21 04 05 06 07 00 00 00",
+                "响应列须按 FF → TX 流控(30 xx) → CF 的真实顺序串联");
+            entry.ResponseDataLength.Should().Be(24, "响应长度按显示帧字节计数（含流控帧）");
+            entry.ResponsePayload.Should().Be("62 F1 90 01 02 03 04 05 06 07",
+                "净荷字段保留重组后的 UDS 字节（不含 PCI/填充/流控）");
+            entry.ResponseDataLines.Should().Be(
+                "7E8 08 10 0A 62 F1 90 01 02 03\n" +
+                "7E0 08 30 00 0A 00 00 00 00 00\n" +
+                "7E8 08 21 04 05 06 07 00 00 00",
+                "响应列逐帧展示：首帧/流控帧/连续帧均自带 CAN ID 与帧长");
+            sentFrames.Should().Contain(f => f.Length == 8 && f[0] == 0x30,
+                "接收多帧响应时测试端须发送流控帧（30）");
             stack.Dispose();
         }
 

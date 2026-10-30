@@ -155,6 +155,7 @@ namespace Allinone.ViewModels
             {
                 DiagnosticLog.Clear();
                 _pendingEntries.Clear();
+                _diagnosticLogSequence = 0;
             });
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
             BatchSendDidsCommand = new DelegateCommand(
@@ -1016,6 +1017,9 @@ namespace Allinone.ViewModels
 
         public BatchObservableCollection<UdsLogEntry> DiagnosticLog { get; } = new();
 
+        /// <summary>日志卡片序号计数器（从 1 开始递增，清空日志时归零）</summary>
+        private int _diagnosticLogSequence;
+
         // 两阶段发布关联表：PendingId → 已上屏的 Pending 行（等待最终结果补全）。
         // 仅 UI 线程访问（AddDiagnosticLog 由 UiDispatcher 调度），无需加锁；
         // Pending 行被上限裁剪淘汰时由完成路径兜底移除，不泄漏。
@@ -1054,6 +1058,9 @@ namespace Allinone.ViewModels
             {
                 _pendingEntries[entry.PendingId] = entry;
             }
+
+            // 入列前分配卡片序号（从 1 开始）；清空日志后重新计数
+            entry.Sequence = ++_diagnosticLogSequence;
 
             DiagnosticLog.Add(entry);
             int overflow = DiagnosticLog.Count - MaxDiagnosticLogEntries;

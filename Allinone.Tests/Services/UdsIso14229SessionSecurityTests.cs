@@ -162,6 +162,38 @@ namespace Allinone.Tests.Services
             stack.Dispose();
         }
 
+        [Fact]
+        public async Task ISO14229_SES_05_SameSessionSessionControl_ResetsSecurityMirror()
+        {
+            var stack = await OpenStackAsync();
+            var responses = new Queue<byte[]>();
+            responses.Enqueue(Sf(0x50, 0x03));                          // 10 03 → Extended
+            responses.Enqueue(Sf(0x67, 0x01, 0x12, 0x34, 0x56, 0x78));  // 27 01 → seed
+            responses.Enqueue(Sf(0x67, 0x02));                          // 27 02 → Level1 解锁
+            responses.Enqueue(Sf(0x50, 0x03));                          // 已在 Extended 再发 10 03
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responses.Dequeue());
+
+            (await stack.ChangeSessionAsync(SessionType.Extended)).Success.Should().BeTrue();
+            (await stack.RequestSecurityAccessAsync(
+                    SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR))
+                .Success.Should().BeTrue();
+            stack.SessionInfo.SecurityLevel.Should().Be(1);
+
+            UdsSessionInfo? lastSnapshot = null;
+            stack.SessionChanged += (_, info) => lastSnapshot = info;
+
+            // 同会话再发 10 03：ECU 仍会重置安全访问（现场表现为后续 22 报 7F 22 33）
+            (await stack.ChangeSessionAsync(SessionType.Extended)).Success.Should().BeTrue();
+
+            stack.SessionInfo.CurrentSession.Should().Be(SessionType.Extended, "同会话 10 03 不改变会话类型");
+            stack.SessionInfo.SecurityLevel.Should().Be(0, "ECU 对任何 10 正响应都会重置安全访问，测试端镜像必须同步");
+            stack.SessionInfo.SecurityLevelDisplay.Should().Be("未解锁");
+            lastSnapshot.Should().NotBeNull("同会话刷新安全状态也必须发布会话快照事件");
+            lastSnapshot!.SecurityLevel.Should().Be(0);
+            stack.Dispose();
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  SEC：安全访问序列
         // ═══════════════════════════════════════════════════════════

@@ -701,7 +701,15 @@ namespace Allinone.Services.Uds.Core
                 // -----------------------------------------------
                 if (result.Success && sid == 0x10 && subFunction.HasValue)
                 {
-                    _sessionState.TransitionTo((SessionType)subFunction.Value);
+                    var targetSession = (SessionType)subFunction.Value;
+                    // ISO 14229-1：ECU 对每个 0x10 正响应都会重置安全访问，即使目标会话与当前相同。
+                    // 同会话时 TransitionTo 会提前返回（不发事件、不清安全状态），因此需显式锁定，
+                    // 否则界面「安全等级」镜像会残留上一次的解锁等级（ECU 实际已锁定）。
+                    if (_sessionState.CurrentSession == targetSession)
+                        _sessionState.LockSecurity();
+                    else
+                        _sessionState.TransitionTo(targetSession);
+
                     // 0x78 优化（策略1）：采用 ECU 在 0x50 正响应中广播的 P2*ServerMax（ISO 14229-2）
                     ApplyAdvertisedTimingFromSessionControl(responseData);
                 }
@@ -1159,15 +1167,18 @@ namespace Allinone.Services.Uds.Core
                 var rxId = _transport.RxId;
                 var sid = $"0x{result.Sid:X2}";
 
-                // 请求/响应列: 实测帧日志的实际帧字节流（与 FrameLogs 同源）
+                // 请求列: 实测帧日志的实际帧字节流（与 FrameLogs 同源，含 PCI/填充）
                 var reqHex = FormatRequestDisplay(result.RequestData, result.FrameLogs);
 
+                // 响应列: 帧级完整交换流——最终有效响应段的 RX 帧 + 测试端流控帧（TX 30 xx）
+                // 按真实时间顺序串联（含各帧 PCI/物理填充），与标准总线数据流逐帧一致；
+                // 长度按显示字节计数（含流控帧），净荷本身另由 ResponsePayload 承载
                 var respHex = FormatResponseDisplay(result.ResponseData, result.FrameLogs);
 
                 // DLC 计算 — 实际总线传输字节数（实测帧日志优先，无帧日志按编码规则推测）：
                 //   请求方向: 发送帧（SF/FF/CF，不含流控）长度求和（含超时重发）
-                //   响应方向: 仅计最后一段帧序（最终有效响应）——0x78 等多响应场景 DLC
-                //             与响应列显示同源对齐；ECU 可用 CAN FD 响应经典 CAN 请求，故按实测帧判定
+                //   响应方向: 仅计最后一段帧序（最终有效响应）的接收帧——流控帧为 TX 方向，不计入；
+                //             ECU 可用 CAN FD 响应经典 CAN 请求，故按实测帧判定
                 int reqDlc = CalculateRequestDlc(result.RequestData, result.FrameLogs);
                 int respDlc = CalculateResponseDlc(result.ResponseData, result.FrameLogs);
                 
@@ -1244,8 +1255,9 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 计算响应方向的 DLC：实测 Receive 方向<b>最后一段帧序</b>（最终有效响应）的帧长求和，
-        /// 与响应列显示（BuildFrameStreamHex Receive）同源对齐——0x78 等多响应场景
-        /// 中间响应字节不计入；无帧日志时按编码规则推测兜底。
+        /// 反映 ECU 侧实际传输的帧字节数——0x78 等多响应场景中间响应字节不计入；
+        /// 测试端流控帧（TX 30 xx）属发送方向，不计入响应 DLC（但会出现在响应列交换流中）。
+        /// 无帧日志时按编码规则推测兜底。
         /// </summary>
         private int CalculateResponseDlc(byte[] responseData, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
@@ -1318,6 +1330,23 @@ namespace Allinone.Services.Uds.Core
         }
 
         /// <summary>
+        /// 格式化响应列显示：帧级完整交换流——最终有效响应段的接收帧 + 测试端流控帧
+        /// （TX 30 xx），按帧日志真实时间顺序串联（含 PCI/物理填充），与标准总线数据流逐帧一致。
+        /// 无帧日志时按 ISO-TP 编码规则推测兜底。
+        /// </summary>
+        private static string FormatResponseDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
+        {
+            if (data == null || data.Length == 0)
+                return string.Empty;
+
+            string measured = UdsMessageFormatter.BuildExchangeStreamHex(frameLogs);
+            if (measured.Length > 0)
+                return measured;
+
+            return UdsMessageFormatter.FormatIsoTpFrames(data, UdsTiming.CanFdPaddingByte, true, true);
+        }
+
+        /// <summary>
         /// 责任链拦截（如安全校验失败）时，尝试构建请求净荷用于诊断日志显示。
         /// 构建失败不影响拦截结果（返回空数组，请求列显示为空）。
         /// </summary>
@@ -1333,28 +1362,6 @@ namespace Allinone.Services.Uds.Core
                 _log?.Debug($"[UDS] 责任链拦截时构建请求净荷失败，SID=0x{sid:X2}，异常: {ex.Message}");
             }
             return Array.Empty<byte>();
-        }
-
-        /// <summary>
-        /// 格式化响应列显示：实测优先——直接取帧日志中接收方向（跳过流控帧）的实际帧字节流，
-        /// 与请求列、FrameLogs 帧级证据、DLC 实测同源（Single Source of Truth）。
-        ///
-        /// 2026-08-26 统一数据来源：原实现做三处显示层加工导致与 FrameLogs/请求列不一致——
-        /// ① 截断尾部 0x00 填充（ECU 实际发送的填充字节被丢弃）② 补 CanFdPaddingByte 合成填充
-        /// （覆盖 ECU 真实填充，总线数据被显示层篡改）③ 强制 8 字节分行（与请求列格式不对称）。
-        /// 统一后显示 ECU 实际发送的完整字节序列，所见即总线所传。
-        /// 无帧日志时按编码规则推测兜底（CanFdPaddingByte 填充、8 字节分行仅保留于此兜底路径）。
-        /// </summary>
-        private static string FormatResponseDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
-        {
-            if (data == null || data.Length == 0)
-                return string.Empty;
-
-            string measured = UdsMessageFormatter.BuildFrameStreamHex(frameLogs, IsoTpFrameDirection.Receive);
-            if (measured.Length > 0)
-                return measured;
-
-            return UdsMessageFormatter.FormatIsoTpFrames(data, UdsTiming.CanFdPaddingByte, true, true);
         }
 
         private void OnStackError(string message, Exception? ex = null,

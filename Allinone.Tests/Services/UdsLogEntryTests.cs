@@ -170,7 +170,7 @@ namespace Allinone.Tests.Services
         {
             var entry = new UdsLogEntry { Service = "0x10", RequestData = "10 03" };
 
-            entry.ServiceDescription.Should().Be("< Diagnostic Session Control ---> 扩展会话 >");
+            entry.ServiceDescription.Should().Be("[ Diagnostic Session Control ---> 扩展会话 ]");
         }
 
         [Fact]
@@ -178,7 +178,7 @@ namespace Allinone.Tests.Services
         {
             var entry = new UdsLogEntry { Service = "0x11", RequestData = "11 01" };
 
-            entry.ServiceDescription.Should().Be("< ECU Reset >",
+            entry.ServiceDescription.Should().Be("[ ECU Reset ]",
                 "0x11 未登记子功能，仅展示服务名");
         }
 
@@ -199,15 +199,78 @@ namespace Allinone.Tests.Services
         }
 
         [Theory]
-        [InlineData("01", "< Security Access ---> 安全访问1请求种子 >")]
-        [InlineData("02", "< Security Access ---> 安全访问1验证密钥 >")]
-        [InlineData("03", "< Security Access ---> 安全访问2请求种子 >")]
-        [InlineData("04", "< Security Access ---> 安全访问2验证密钥 >")]
-        public void ServiceDescription_SecurityAccess_DescribesLevelAndAction(string sub, string expected)
+        [InlineData("01", "[ Security Access ---> 安全访问0x01请求种子 ]")]
+        [InlineData("02", "[ Security Access ---> 安全访问0x02密钥验证 ]")]
+        [InlineData("03", "[ Security Access ---> 安全访问0x03请求种子 ]")]
+        [InlineData("04", "[ Security Access ---> 安全访问0x04密钥验证 ]")]
+        [InlineData("61", "[ Security Access ---> 安全访问0x61请求种子 ]")]
+        [InlineData("62", "[ Security Access ---> 安全访问0x62密钥验证 ]")]
+        public void ServiceDescription_SecurityAccess_ShowsSubFunctionAndAction(string sub, string expected)
         {
             var entry = new UdsLogEntry { Service = "0x27", RequestData = $"27 {sub}" };
 
             entry.ServiceDescription.Should().Be(expected);
+        }
+
+        // ──────────────── 0x22 正响应右侧解析面板（2026-10-30） ────────────────
+
+        [Fact]
+        public void ResponseDetailLines_ReadDataByIdentifierPositive_ShowsLengthHexAndAscii()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x22",
+                IsPositive = true,
+                ResponsePayload = "62 F1 95 53 31 30 30 2E 30 30 36 00",
+            };
+
+            entry.ResponseDetailLines.Should().Be(
+                "-->Length:9 Byte\n" +
+                "-->  0: 53 31 30 30 2E 30 30 36 | S100.006\n" +
+                "-->  8: 00                      | .");
+            entry.HasResponseDetail.Should().BeTrue();
+        }
+
+        [Fact]
+        public void ResponseDetailLines_NegativeResponse_ShowsNrcCodeAndDescription()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x22",
+                Status = UdsResponseStatus.Negative,
+                NrcCode = 0x31,
+                ResponsePayload = "7F 22 31",
+            };
+
+            entry.ResponseDetailLines.Should().Be("-->NRC:0x31\n-->请求超出范围");
+            entry.HasResponseDetail.Should().BeTrue();
+        }
+
+        [Fact]
+        public void ResponseDetailLines_NegativeWithoutNrcCode_ReturnsEmpty()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x22",
+                Status = UdsResponseStatus.Negative,
+                NrcCode = null,
+            };
+
+            entry.ResponseDetailLines.Should().BeEmpty("缺少 NRC 码时无解析内容");
+            entry.HasResponseDetail.Should().BeFalse();
+        }
+
+        [Fact]
+        public void ResponseDetailLines_OtherServicePositive_ReturnsEmpty()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x10",
+                IsPositive = true,
+                ResponsePayload = "50 03 00 32 01 F4",
+            };
+
+            entry.ResponseDetailLines.Should().BeEmpty("仅 0x22 读数据服务呈现解析面板");
         }
     }
 }
