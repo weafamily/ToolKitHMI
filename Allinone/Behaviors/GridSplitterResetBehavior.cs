@@ -29,6 +29,11 @@ namespace Allinone.Behaviors
             DependencyProperty.RegisterAttached("MiddleColumnHiddenStarWidth", typeof(double), typeof(GridSplitterResetBehavior),
                 new PropertyMetadata(75.0));
 
+        /// <summary>右列隐藏时的星号宽度（默认 0，即隐藏时右列收起）。</summary>
+        public static readonly DependencyProperty RightColumnHiddenStarWidthProperty =
+            DependencyProperty.RegisterAttached("RightColumnHiddenStarWidth", typeof(double), typeof(GridSplitterResetBehavior),
+                new PropertyMetadata(0.0));
+
         public static bool GetResetTrigger(DependencyObject obj)
         {
             return (bool)obj.GetValue(ResetTriggerProperty);
@@ -89,6 +94,16 @@ namespace Allinone.Behaviors
             obj.SetValue(MiddleColumnHiddenStarWidthProperty, value);
         }
 
+        public static double GetRightColumnHiddenStarWidth(DependencyObject obj)
+        {
+            return (double)obj.GetValue(RightColumnHiddenStarWidthProperty);
+        }
+
+        public static void SetRightColumnHiddenStarWidth(DependencyObject obj, double value)
+        {
+            obj.SetValue(RightColumnHiddenStarWidthProperty, value);
+        }
+
         private static void OnResetTriggerChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (!(d is Grid grid)) return;
@@ -99,6 +114,7 @@ namespace Allinone.Behaviors
             int rightColumnIndex = GetRightColumnIndex(grid);
             double leftHiddenStarWidth = GetLeftColumnHiddenStarWidth(grid);
             double middleHiddenStarWidth = GetMiddleColumnHiddenStarWidth(grid);
+            double rightHiddenStarWidth = GetRightColumnHiddenStarWidth(grid);
 
             if (!newValue)
             {
@@ -114,7 +130,7 @@ namespace Allinone.Behaviors
 
                 if (rightColumnIndex >= 0 && rightColumnIndex < grid.ColumnDefinitions.Count)
                 {
-                    grid.ColumnDefinitions[rightColumnIndex].Width = new GridLength(0);
+                    grid.ColumnDefinitions[rightColumnIndex].Width = new GridLength(rightHiddenStarWidth, GridUnitType.Star);
                 }
             }
             else

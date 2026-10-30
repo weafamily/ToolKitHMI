@@ -1091,7 +1091,7 @@ namespace Allinone.ViewModels
             pending.FrameLogs = completion.FrameLogs;
         }
 
-        /// <summary>右侧详细信息面板是否可见（默认隐藏，右键菜单切换）</summary>
+        /// <summary>左侧详细信息面板是否可见（默认隐藏，工具栏复选框切换）</summary>
         private bool _isDetailPanelVisible;
         public bool IsDetailPanelVisible
         {
@@ -1119,7 +1119,7 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>右侧详细信息 ListBox 数据源（键值对列表）</summary>
+        /// <summary>左侧详细信息 ListBox 数据源（键值对列表）</summary>
         public ObservableCollection<LogDetailItem> LogDetailItems { get; } = new();
 
         /// <summary>

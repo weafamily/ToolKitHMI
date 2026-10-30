@@ -23,7 +23,7 @@
 | UC-05 | TesterPresent（诊断在线）开关 | 协议栈成功打开自动勾选；CAN 断开自动取消；用户手动勾选/取消「诊断在线」CheckBox | `UdsToolView.xaml:412` → `UdsToolViewModel.cs:869` setter → `:1831` `HandleTesterPresentChangeAsync`；栈打开自动勾选入口 `:390`（`TryOpenUdsStackAsync`），断开自动取消 `:314` |
 | UC-06 | 加载 JSON 配置恢复 UI 状态（含 CanId 门禁） | 点击「加载配置」→ 文件对话框 | `UdsToolViewModel.cs:2247` `LoadConfigurationAsync` → `UdsConfigService.cs:107` CanId 门禁 |
 | UC-07 | 导出配置（导出源随「寻址配置」选中项：选中预设的关联嵌入式配置可用则导出该出厂配置，否则标准模板） | 点击「导出配置」→ 保存对话框 | `UdsToolViewModel.cs:2543` `ExportConfigAsync` → `:2575` `ExportConfigCoreAsync` → `UdsConfigService.cs:202` `ExportConfigAsync` |
-| UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示右栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
+| UC-08 | 诊断日志查看/详情展开 | 选中日志行；勾选「详细信息」显示左栏 | `UdsToolViewModel.cs:887` `SelectedLogEntry` → `:903` `RefreshLogDetailItems` |
 | UC-09 | 写 DID 后自动回读 | 勾选「$2E BackRead」，执行 0x2E 成功 | `UdsToolViewModel.cs:1846`（0x2E 成功后延时 100ms 补发 0x22） |
 | UC-10 | 清空诊断日志 | 点击「清空日志」 | `UdsToolViewModel.cs:129` `ClearLogCommand` |
 | UC-11 | 切换寻址配置热更新协议栈地址 + 单向联动安全算法 | 「寻址配置」下拉切换 | `UdsToolViewModel.cs:680` setter（`:698` LinkedOemType 联动算法、`:731` 嵌入式配置联动加载）→ `:724` `UpdateStackAddressesIfOpen` |
@@ -47,7 +47,7 @@
 | 进度 | 批量进度条 + 失败/成功/总数 | `xaml:504-538` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount` |
 | 日志 | ListBox 卡片行（标题行=时间/服务描述/状态徽章；请求行=CAN ID/长度/字节；响应行=CAN ID/长度/字节） | `xaml:808-960` | 行虚拟化 + Recycling + `ListBoxAutoScrollBehavior`（`xaml:828`）；每行高度随内容自适应（Auto），长报文完整展开不截断 |
 | 服务描述 | 标题行服务名 + 子功能 | `UdsLogEntry.ServiceDescription` ← `UdsServiceRegistry` | 形如 `< Diagnostic Session Control ---> 扩展会话 >`；未登记 SID 回退 `0x{SID:X2}`（见 4.3 字段表） |
-| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 右栏 ListBox（`xaml:989`） |
+| 详情 | 方向/服务/状态/错误/StatusMask/ISO-TP Frames/Payload/DTC/ASCII（**ASCII 仅 0x22 服务**；StatusMask/DTC 仅 0x19） | OOP 策略链 `Services/Uds/Presentation/UdsLogDetail*` | 左栏 ListBox（`xaml:995`） |
 
 ### 1.4 非功能需求
 
@@ -149,7 +149,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 
 | 模块 | 位置 | 职责 | 关键字段/成员 |
 |---|---|---|---|
-| 视图层 | `Views/UdsToolView.xaml` | 三栏布局（配置/日志/详情）+ 顶部工具栏；列宽随 `IsDetailPanelVisible` 触发（`xaml:444-483`） | `GridSplitterResetBehavior`（`xaml:438`） |
+| 视图层 | `Views/UdsToolView.xaml` | 三栏布局（详情/配置/日志）+ 顶部工具栏；列宽随 `IsDetailPanelVisible` 触发（`xaml:454-503`） | `GridSplitterResetBehavior`（`xaml:455-461`） |
 | CAN 状态模块 | `VM:209-390` | 快照读取、连接联动、栈自动开关 | `CanDriverType`/`ConnectedChannelName`/`IsCanConnected`/`IsUdsStackOpen` |
 | 观察者实现 | `VM:392-407` | `ICanMessageObserver`：只处理通道状态变化，报文回调空实现 | `ObserverId = "UdsToolViewModel"` |
 | 服务选择模块 | `VM:409-447`、`:1266-1580` | SID/子功能/DID 联动、请求前缀构建 | `OnServiceChanged`/`OnSubFunctionChanged`/`BuildUdsRequestPrefix` |

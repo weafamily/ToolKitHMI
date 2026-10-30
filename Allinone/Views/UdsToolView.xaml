@@ -456,35 +456,11 @@
               behaviors:GridSplitterResetBehavior.LeftColumnIndex="0"
               behaviors:GridSplitterResetBehavior.MiddleColumnIndex="2"
               behaviors:GridSplitterResetBehavior.RightColumnIndex="4"
-              behaviors:GridSplitterResetBehavior.LeftColumnHiddenStarWidth="30"
-              behaviors:GridSplitterResetBehavior.MiddleColumnHiddenStarWidth="70">
+              behaviors:GridSplitterResetBehavior.LeftColumnHiddenStarWidth="0"
+              behaviors:GridSplitterResetBehavior.MiddleColumnHiddenStarWidth="40"
+              behaviors:GridSplitterResetBehavior.RightColumnHiddenStarWidth="60">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition MinWidth="240">
-                    <ColumnDefinition.Style>
-                        <Style TargetType="ColumnDefinition">
-                            <Setter Property="Width" Value="30*" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
-                                    <Setter Property="Width" Value="20*" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </ColumnDefinition.Style>
-                </ColumnDefinition>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition>
-                    <ColumnDefinition.Style>
-                        <Style TargetType="ColumnDefinition">
-                            <Setter Property="Width" Value="70*" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
-                                    <Setter Property="Width" Value="60*" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </ColumnDefinition.Style>
-                </ColumnDefinition>
-                <ColumnDefinition Width="Auto" />
+                <!--  左栏：详细信息（默认隐藏，勾选「详细信息」后按 20* 显示）  -->
                 <ColumnDefinition>
                     <ColumnDefinition.Style>
                         <Style TargetType="ColumnDefinition">
@@ -497,10 +473,38 @@
                         </Style>
                     </ColumnDefinition.Style>
                 </ColumnDefinition>
+                <ColumnDefinition Width="Auto" />
+                <!--  中栏：UDS 诊断配置（最窄 240；隐藏详细信息时与日志 4:6，展开时占 3/10）  -->
+                <ColumnDefinition MinWidth="240">
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="40*" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                    <Setter Property="Width" Value="30*" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
+                <ColumnDefinition Width="Auto" />
+                <!--  右栏：诊断日志列表（隐藏详细信息时占 6/10，展开时占 5/10）  -->
+                <ColumnDefinition>
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="60*" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDetailPanelVisible}" Value="True">
+                                    <Setter Property="Width" Value="50*" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
             </Grid.ColumnDefinitions>
 
-            <!-- ===== 左栏：配置面板 ===== -->
-            <Border Grid.Column="0" Margin="0,0,0,0"
+            <!-- ===== 中栏：UDS 诊断配置面板 ===== -->
+            <Border Grid.Column="2" Margin="0,0,0,0"
                     Background="{StaticResource UdsPanelBg}"
                     BorderBrush="{StaticResource UdsBorder}"
                     BorderThickness="1" CornerRadius="6">
@@ -785,15 +789,16 @@
                 </DockPanel>
             </Border>
 
-            <!-- ===== 左分隔线 ===== -->
+            <!-- ===== 详细信息 / 诊断配置 分隔线（仅详细信息展开时可见） ===== -->
             <GridSplitter Grid.Column="1" Width="3" Margin="2,0"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch"
                           Background="{StaticResource UdsBorder}"
-                          ResizeBehavior="PreviousAndNext" />
+                          ResizeBehavior="PreviousAndNext"
+                          Visibility="{Binding IsDetailPanelVisible, Converter={StaticResource BoolToVisibility}}" />
 
-            <!-- ===== 中栏：日志列表 ===== -->
-            <Border Grid.Column="2"
+            <!-- ===== 右栏：诊断日志列表 ===== -->
+            <Border Grid.Column="4"
                     Background="{StaticResource UdsPanelBg}"
                     BorderBrush="{StaticResource UdsBorder}"
                     BorderThickness="1" CornerRadius="6">
@@ -954,14 +959,15 @@
                     </ListBox>
             </Border>
 
+            <!-- ===== 诊断配置 / 日志列表 分隔线（常显） ===== -->
             <GridSplitter Grid.Column="3" Width="3" Margin="2,0"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch"
                           Background="{StaticResource UdsBorder}"
-                          ResizeBehavior="PreviousAndNext"
-                          Visibility="{Binding IsDetailPanelVisible, Converter={StaticResource BoolToVisibility}}" />
+                          ResizeBehavior="PreviousAndNext" />
 
-            <Border Grid.Column="4"
+            <!-- ===== 左栏：详细信息 ===== -->
+            <Border Grid.Column="0"
                     Visibility="{Binding IsDetailPanelVisible, Converter={StaticResource BoolToVisibility}}"
                     Background="{StaticResource UdsPanelBg}"
                     BorderBrush="{StaticResource UdsBorder}"
