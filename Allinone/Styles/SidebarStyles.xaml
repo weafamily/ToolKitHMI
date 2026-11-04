@@ -45,6 +45,7 @@
     <sys:Double x:Key="SidebarErrorFontSize">11</sys:Double>
     <sys:Double x:Key="SidebarSelectionIndicatorSize">6</sys:Double>
     <sys:Double x:Key="SidebarSelectionBarWidth">3</sys:Double>
+    <sys:Double x:Key="SidebarGroupActiveBarWidth">2</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowWidth">8</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowHeight">6</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowStrokeThickness">1.5</sys:Double>
@@ -53,7 +54,7 @@
 
     <Thickness x:Key="SidebarItemPadding">16,10,10,10</Thickness>
     <Thickness x:Key="SidebarCollapsedItemPadding">14,12</Thickness>
-    <Thickness x:Key="SidebarGroupHeaderPadding">16,12,14,8</Thickness>
+    <Thickness x:Key="SidebarGroupHeaderPadding">16,8,14,8</Thickness>
     <Thickness x:Key="SidebarHeaderPadding">12,14,12,10</Thickness>
     <Thickness x:Key="SidebarLogoMargin">8,0,0,0</Thickness>
     <Thickness x:Key="SidebarDividerMargin">14,0</Thickness>
@@ -168,9 +169,10 @@
         <Setter Property="Padding" Value="{StaticResource SidebarCollapsedItemPadding}" />
     </Style>
 
-    <!--  分组标题按钮（无左边框，仅悬停底色反馈）  -->
+    <!--  分组标题（章节标签：无整行悬停，仅文字/箭头变色；组内选中时左侧亮起强调条）  -->
     <Style x:Key="SidebarGroupHeaderButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="{StaticResource SidebarTransparent}" />
+        <Setter Property="Foreground" Value="{StaticResource SidebarGroupFg}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="{StaticResource SidebarGroupHeaderPadding}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -181,25 +183,54 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border Background="{TemplateBinding Background}"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}"
-                                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="Center" />
-                    </Border>
+                    <Grid Background="{TemplateBinding Background}">
+                        <Border Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <!--
+                            组内任一子项选中时显示父组强调条。
+                            用 Grid 面板重叠所有子项，仅 IsSelected=True 的项可见，避免额外的模型状态。
+                        -->
+                        <ItemsControl ItemsSource="{Binding Children}"
+                                      Width="{StaticResource SidebarGroupActiveBarWidth}"
+                                      HorizontalAlignment="Left"
+                                      VerticalAlignment="Stretch"
+                                      IsHitTestVisible="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Grid />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border x:Name="ActiveBar"
+                                            Background="{StaticResource SidebarAccent}"
+                                            Visibility="Collapsed" />
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                            <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{StaticResource SidebarItemHover}" />
+                <Setter Property="Foreground" Value="{StaticResource SidebarItemFg}" />
             </Trigger>
         </Style.Triggers>
     </Style>
 
     <Style x:Key="SidebarGroupTitleStyle" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="{StaticResource SidebarGroupFg}" />
+        <Setter Property="Foreground"
+                Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
         <Setter Property="FontSize" Value="{StaticResource SidebarGroupTitleFontSize}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="VerticalAlignment" Value="Center" />

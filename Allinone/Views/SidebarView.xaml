@@ -32,10 +32,10 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding Title}"
                                Style="{StaticResource SidebarGroupTitleStyle}" />
-                    <!--  折叠箭头：角度由 SidebarGroupArrowStyle 依 IsExpanded 切换  -->
+                    <!--  折叠箭头：颜色随分组标题悬停态变化，角度由 IsExpanded 切换  -->
                     <Path Grid.Column="1"
                           Data="M 0 1 L 4 5 L 8 1"
-                          Stroke="{StaticResource SidebarGroupFg}"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                           StrokeThickness="{StaticResource SidebarGroupArrowStrokeThickness}"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
@@ -99,15 +99,25 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!--  展开态分组整体  -->
+        <!--  展开态分组整体（非首组显示细分隔线，首组由顶部 Logo 分隔线承担）  -->
         <DataTemplate x:Key="GroupTemplate" DataType="{x:Type models:MenuItemModel}">
             <StackPanel>
+                <Border x:Name="GroupDivider"
+                        Height="{StaticResource SidebarDividerHeight}"
+                        Background="{StaticResource SidebarDivider}"
+                        Margin="{StaticResource SidebarDividerMargin}" />
                 <ContentPresenter Content="{Binding}"
                                   ContentTemplate="{StaticResource GroupHeaderTemplate}" />
                 <ItemsControl ItemsSource="{Binding Children}"
                               ItemTemplate="{StaticResource MenuItemTemplate}"
                               Visibility="{Binding IsExpanded, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}" />
             </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType={x:Type ContentPresenter}}}"
+                             Value="0">
+                    <Setter TargetName="GroupDivider" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
         <!-- ========== 折叠态模板 ========== -->
@@ -182,6 +192,7 @@
                 <!--  菜单列表：展开/折叠切换模板  -->
                 <ItemsControl x:Name="MenuList"
                               ItemsSource="{Binding MenuItems}"
+                              AlternationCount="{Binding MenuItems.Count}"
                               Margin="{StaticResource SidebarMenuMargin}">
                     <ItemsControl.Style>
                         <Style TargetType="ItemsControl">

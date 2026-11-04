@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -56,6 +58,7 @@ namespace Allinone.Tests.Styles
             "SidebarErrorFontSize",
             "SidebarSelectionIndicatorSize",
             "SidebarSelectionBarWidth",
+            "SidebarGroupActiveBarWidth",
             "SidebarGroupArrowWidth",
             "SidebarGroupArrowHeight",
             "SidebarGroupArrowStrokeThickness",
@@ -177,6 +180,42 @@ namespace Allinone.Tests.Styles
         }
 
         [Fact]
+        public async Task GroupHeaderStyle_ShowsActiveBarOnlyWhenChildSelected()
+        {
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                var styles = Load();
+                var style = (Style)styles["SidebarGroupHeaderButtonStyle"];
+                var accent = (SolidColorBrush)styles["SidebarAccent"];
+                var group = new MenuItemModel { Title = "通信工具", IsGroup = true };
+                var can = new MenuItemModel { Title = "CAN", IsSelected = false };
+                var uds = new MenuItemModel { Title = "UDS", IsSelected = false };
+                group.Children.Add(can);
+                group.Children.Add(uds);
+
+                var button = new Button { DataContext = group, Style = style };
+                button.Measure(new Size(220, 40));
+                button.Arrange(new Rect(0, 0, 220, 40));
+                button.ApplyTemplate();
+
+                var activeBars = FindVisualChildren<Border>(button)
+                    .Where(border => ReferenceEquals(border.Background, accent))
+                    .ToList();
+
+                activeBars.Should().HaveCount(2, "每个子项各有一个潜在强调条，仅选中项显示");
+                activeBars.Should().OnlyContain(border => border.Visibility == Visibility.Collapsed);
+
+                can.IsSelected = true;
+                button.UpdateLayout();
+                activeBars.Count(border => border.Visibility == Visibility.Visible).Should().Be(1);
+
+                can.IsSelected = false;
+                button.UpdateLayout();
+                activeBars.Should().OnlyContain(border => border.Visibility == Visibility.Collapsed);
+            });
+        }
+
+        [Fact]
         public async Task IconForegroundStyle_SwitchesForegroundByIsSelected()
         {
             await DispatcherHelper.InvokeAsync(() =>
@@ -200,6 +239,21 @@ namespace Allinone.Tests.Styles
         /// <summary>同步加载资源字典；调用方须处于 UI 线程。</summary>
         private static ResourceDictionary Load() =>
             new() { Source = new Uri(StylesUri, UriKind.Absolute) };
+
+        /// <summary>深度优先遍历可视树，收集指定类型的子元素。</summary>
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root)
+            where T : DependencyObject
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is T match)
+                    yield return match;
+
+                foreach (var descendant in FindVisualChildren<T>(child))
+                    yield return descendant;
+            }
+        }
 
         /// <summary>在 UI 线程加载资源字典。</summary>
         private static Task<ResourceDictionary> LoadAsync() =>
