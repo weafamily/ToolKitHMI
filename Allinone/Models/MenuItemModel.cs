@@ -42,14 +42,5 @@ namespace Allinone.Models
 
         /// <summary>子菜单集合</summary>
         public ObservableCollection<MenuItemModel> Children { get; set; } = new();
-
-        /// <summary>
-        /// 是否为持久化页面（设计意图标记，当前实现未启用）。
-        /// 设计意图：true 切换视图时不销毁；false 切换视图时销毁。
-        /// 实际行为：当前所有 ViewModel 的 IsNavigationTarget 均返回 true，
-        /// 即所有页面均被 Region 缓存复用，此字段暂不控制生命周期。
-        /// 如需启用，需在对应 ViewModel 上实现 IRegionMemberLifetime 并按此字段设置 KeepAlive。
-        /// </summary>
-        public bool IsPersistent { get; set; }
     }
 }

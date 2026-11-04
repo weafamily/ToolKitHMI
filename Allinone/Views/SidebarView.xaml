@@ -16,7 +16,10 @@
         <SolidColorBrush x:Key="SidebarBg" Color="#F0F1F5" />
         <SolidColorBrush x:Key="SidebarItemHover" Color="#E4E6ED" />
         <SolidColorBrush x:Key="SidebarItemSelected" Color="#DADDE8" />
+        <!--  选中项悬停色（比选中底色略深，用于键盘/鼠标反馈）  -->
+        <SolidColorBrush x:Key="SidebarItemSelectedHover" Color="#D3D6E2" />
         <SolidColorBrush x:Key="SidebarAccent" Color="#6C63FF" />
+        <SolidColorBrush x:Key="SidebarErrorFg" Color="#C0392B" />
         <SolidColorBrush x:Key="SidebarGroupFg" Color="#7A7D8C" />
         <SolidColorBrush x:Key="SidebarItemFg" Color="#4A4D5C" />
         <SolidColorBrush x:Key="SidebarItemFgSelected" Color="#1A1C2E" />
@@ -31,6 +34,9 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Foreground" Value="#4A4D5C" />
             <Setter Property="Cursor" Value="Hand" />
+            <!--  不参与键盘焦点：仅响应鼠标点击  -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -45,6 +51,87 @@
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#E4E6ED" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!--  菜单子项按钮：恒定 3px 左边框，选中只换颜色，避免内容横向跳动  -->
+        <Style x:Key="SidebarItemButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="3,0,0,0" />
+            <Setter Property="Padding" Value="13,10,10,10" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <!--  不参与键盘焦点：仅响应鼠标点击  -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <!--  同层 Trigger 以「后声明」优先：选中态覆盖悬停态  -->
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{StaticResource SidebarItemHover}" />
+                </Trigger>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource SidebarItemSelected}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource SidebarAccent}" />
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsSelected}" Value="True" />
+                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="{StaticResource SidebarItemSelectedHover}" />
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!--  折叠态菜单项：仅图标，内边距按恒定边框同步收窄  -->
+        <Style x:Key="CollapsedItemButtonStyle" TargetType="Button"
+               BasedOn="{StaticResource SidebarItemButtonStyle}">
+            <Setter Property="Padding" Value="11,12" />
+        </Style>
+
+        <!--  分组标题按钮（无左边框，仅悬停底色反馈）  -->
+        <Style x:Key="SidebarGroupHeaderButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="16,12,14,8" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <!--  不参与键盘焦点：仅响应鼠标点击  -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{StaticResource SidebarItemHover}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -124,16 +211,13 @@
 
         <!-- ========== 展开态模板 ========== -->
 
-        <!--  分组标题  -->
+        <!--  分组标题（Button 承载点击，仅鼠标交互与 UI 自动化）  -->
         <DataTemplate x:Key="GroupHeaderTemplate" DataType="{x:Type models:MenuItemModel}">
-            <Border Padding="16,12,14,8" Cursor="Hand"
-                    Background="Transparent">
-                    <b:Interaction.Triggers>
-                        <b:EventTrigger EventName="MouseLeftButtonDown">
-                            <b:InvokeCommandAction Command="{Binding DataContext.ToggleGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}" />
-                        </b:EventTrigger>
-                    </b:Interaction.Triggers>
+            <Button Style="{StaticResource SidebarGroupHeaderButtonStyle}"
+                    Command="{Binding DataContext.ToggleGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    CommandParameter="{Binding}"
+                    AutomationProperties.Name="{Binding Title}"
+                    AutomationProperties.HelpText="展开或折叠分组">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -162,23 +246,17 @@
                         </Path.RenderTransform>
                     </Path>
                 </Grid>
-            </Border>
+            </Button>
         </DataTemplate>
 
         <!--  展开态子菜单项  -->
         <DataTemplate x:Key="MenuItemTemplate" DataType="{x:Type models:MenuItemModel}">
-            <Border x:Name="ItemBorder"
-                    Padding="16,10,10,10"
-                    Cursor="Hand"
-                    Background="Transparent"
-                    BorderBrush="Transparent"
-                    BorderThickness="0,0,0,0">
-                    <b:Interaction.Triggers>
-                        <b:EventTrigger EventName="MouseLeftButtonDown">
-                            <b:InvokeCommandAction Command="{Binding DataContext.SelectItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}" />
-                        </b:EventTrigger>
-                    </b:Interaction.Triggers>
+            <Button x:Name="ItemButton"
+                    Style="{StaticResource SidebarItemButtonStyle}"
+                    Command="{Binding DataContext.SelectItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    CommandParameter="{Binding}"
+                    AutomationProperties.Name="{Binding Title}"
+                    AutomationProperties.AutomationId="{Binding TargetView}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="20" />
@@ -239,6 +317,7 @@
                                FontSize="13"
                                VerticalAlignment="Center"
                                Margin="8,0,0,0"
+                               TextTrimming="CharacterEllipsis"
                                TextOptions.TextFormattingMode="Ideal">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -262,16 +341,11 @@
                                VerticalAlignment="Center"
                                Opacity="0" />
                 </Grid>
-            </Border>
+            </Button>
 
             <DataTemplate.Triggers>
-                <Trigger SourceName="ItemBorder" Property="IsMouseOver" Value="True">
-                    <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SidebarItemHover}" />
-                </Trigger>
+                <!--  背景/边框/悬停由 SidebarItemButtonStyle 统一处理，此处只联动右侧指示方块  -->
                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                    <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SidebarItemSelected}" />
-                    <Setter TargetName="ItemBorder" Property="BorderBrush" Value="{StaticResource SidebarAccent}" />
-                    <Setter TargetName="ItemBorder" Property="BorderThickness" Value="3,0,0,0" />
                     <Setter TargetName="SelectionIndicator" Property="Opacity" Value="1" />
                 </DataTrigger>
             </DataTemplate.Triggers>
@@ -292,18 +366,12 @@
 
         <!--  折叠态菜单项（仅图标，尺寸放大）  -->
         <DataTemplate x:Key="CollapsedItemTemplate" DataType="{x:Type models:MenuItemModel}">
-            <Border x:Name="CollapsedItem"
-                    Padding="14,12"
-                    Cursor="Hand"
-                    Background="Transparent"
-                    BorderBrush="Transparent"
-                    BorderThickness="0,0,0,0">
-                    <b:Interaction.Triggers>
-                        <b:EventTrigger EventName="MouseLeftButtonDown">
-                            <b:InvokeCommandAction Command="{Binding DataContext.SelectItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}" />
-                        </b:EventTrigger>
-                    </b:Interaction.Triggers>
+            <Button x:Name="CollapsedItem"
+                    Style="{StaticResource CollapsedItemButtonStyle}"
+                    Command="{Binding DataContext.SelectItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    CommandParameter="{Binding}"
+                    AutomationProperties.Name="{Binding Title}"
+                    AutomationProperties.AutomationId="{Binding TargetView}">
                 <ContentControl Width="24" Height="24"
                                 VerticalAlignment="Center"
                                 HorizontalAlignment="Center"
@@ -346,18 +414,7 @@
                         </Style>
                     </ContentControl.Style>
                 </ContentControl>
-            </Border>
-
-            <DataTemplate.Triggers>
-                <Trigger SourceName="CollapsedItem" Property="IsMouseOver" Value="True">
-                    <Setter TargetName="CollapsedItem" Property="Background" Value="{StaticResource SidebarItemHover}" />
-                </Trigger>
-                <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                    <Setter TargetName="CollapsedItem" Property="Background" Value="{StaticResource SidebarItemSelected}" />
-                    <Setter TargetName="CollapsedItem" Property="BorderBrush" Value="{StaticResource SidebarAccent}" />
-                    <Setter TargetName="CollapsedItem" Property="BorderThickness" Value="3,0,0,0" />
-                </DataTrigger>
-            </DataTemplate.Triggers>
+            </Button>
         </DataTemplate>
 
         <!--  折叠态分组（跳过标题，直接展示子项图标）  -->
@@ -370,6 +427,12 @@
     <!--  主布局：宽度绑定展开/折叠状态  -->
     <Border Background="{StaticResource SidebarBg}"
             Width="{Binding IsSidebarExpanded, Converter={x:Static converters:ExpandToWidthConverter.Instance}}">
+        <!--  视图加载后再执行首次导航，避免在 ViewModel 构造函数内依赖 Region 时序  -->
+        <b:Interaction.Triggers>
+            <b:EventTrigger EventName="Loaded">
+                <b:InvokeCommandAction Command="{Binding InitializeCommand}" />
+            </b:EventTrigger>
+        </b:Interaction.Triggers>
         <ScrollViewer VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       Style="{StaticResource OverlayScrollViewerStyle}">
@@ -384,7 +447,8 @@
 
                         <Button Command="{Binding ToggleSidebarCommand}"
                                 Style="{StaticResource IconButtonStyle}"
-                                Width="32" Height="32">
+                                Width="32" Height="32"
+                                AutomationProperties.Name="展开或折叠侧边栏">
                             <TextBlock Text="&#xE700;"
                                        FontFamily="{StaticResource IconFont}"
                                        FontSize="16" />
@@ -423,6 +487,29 @@
                         </Style>
                     </ItemsControl.Style>
                 </ItemsControl>
+
+                <!--  导航失败提示（折叠态隐藏；成功导航后自动清空）  -->
+                <TextBlock Text="{Binding NavigationError}"
+                           Margin="14,8,14,12"
+                           Foreground="{StaticResource SidebarErrorFg}"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           TextOptions.TextFormattingMode="Ideal">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasNavigationError}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <!--  后声明优先：折叠态下即使有错误也不显示  -->
+                                <DataTrigger Binding="{Binding IsSidebarExpanded}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
         </ScrollViewer>
     </Border>

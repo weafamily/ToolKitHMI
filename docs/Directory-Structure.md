@@ -71,6 +71,7 @@ Allinone.sln
 │   ├── ViewModels/                  #   VM 测试
 │   ├── Globals/                     #   通用设施测试
 │   ├── Behaviors/                   #   行为测试
+│   ├── Converters/                  #   值转换器测试
 │   ├── Styles/                      #   样式资源字典（XAML）测试
 │   ├── TestInfrastructure/          #   测试基建（DispatcherHelper 等）
 │   └── Allinone.Tests.csproj
@@ -120,6 +121,7 @@ Allinone.sln
 | `ViewModels/` | VM 层测试 |
 | `Globals/` | 通用设施测试 |
 | `Behaviors/` | 行为类测试 |
+| `Converters/` | 值转换器测试（`{被测类}Tests.cs`） |
 | `Styles/` | 样式资源字典（`.xaml`）内容测试（如 `DataCardStyleResourceTests.cs`） |
 | `TestInfrastructure/` | 测试基建（`DispatcherHelper`、`WpfApplicationFixture` 等，非测试类） |
 

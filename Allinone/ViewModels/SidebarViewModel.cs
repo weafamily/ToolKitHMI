@@ -6,7 +6,6 @@ using Prism.Mvvm;
 using Prism.Navigation.Regions;
 using Allinone.Constants;
 using Allinone.Models;
-using Allinone.Services;
 using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
@@ -14,6 +13,10 @@ namespace Allinone.ViewModels
     /// <summary>
     /// 侧边栏导航 ViewModel
     /// 负责菜单数据初始化、导航命令处理、侧边栏展开/折叠控制。
+    /// <para>
+    /// 首次导航不在构造函数内执行：视图加载后由 <see cref="InitializeCommand"/> 触发，
+    /// 避免依赖 Region 创建时序，并允许纯单测直接驱动。
+    /// </para>
     /// </summary>
     public class SidebarViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
@@ -21,16 +24,18 @@ namespace Allinone.ViewModels
         private readonly ILogService _log;
         private MenuItemModel? _selectedItem;
         private bool _isSidebarExpanded = false;
+        private bool _isInitialized;
+        private string _navigationError = string.Empty;
 
         private void LogDebug(string message) => _log.Debug(message);
         private void LogInfo(string message) => _log.Info(message);
         private void LogWarn(string message) => _log.Warn(message);
         private void LogError(string message) => _log.Error(message);
-        private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
+        /// <summary>构造侧边栏 ViewModel：仅构建菜单，不发起导航</summary>
         public SidebarViewModel(IRegionManager regionManager, ILogService log)
         {
-            // P2-5：构造函数参数非空校验（AGENTS 2.4）
+            // 构造函数参数非空校验
             _regionManager = regionManager ?? throw new ArgumentNullException(nameof(regionManager));
             _log = log ?? throw new ArgumentNullException(nameof(log));
 
@@ -38,6 +43,7 @@ namespace Allinone.ViewModels
             ToggleSidebarCommand = new DelegateCommand(ToggleSidebar);
             ToggleGroupCommand = new DelegateCommand<MenuItemModel?>(ToggleGroup);
             SelectItemCommand = new DelegateCommand<MenuItemModel?>(SelectItem);
+            InitializeCommand = new DelegateCommand(Initialize);
 
             LogInfo($"[{nameof(SidebarViewModel)}] 初始化侧边栏导航");
             InitializeMenu();
@@ -46,18 +52,29 @@ namespace Allinone.ViewModels
         /// <summary>菜单树（扁平分组 + 子项）</summary>
         public ObservableCollection<MenuItemModel> MenuItems { get; } = new();
 
-        /// <summary>当前选中项</summary>
+        /// <summary>
+        /// 当前选中项（外部只读）。
+        /// 变更由 <see cref="SelectItemCommand"/> 驱动，setter 不再触发导航。
+        /// </summary>
         public MenuItemModel? SelectedItem
         {
             get => _selectedItem;
-            set
+            private set => SetProperty(ref _selectedItem, value);
+        }
+
+        /// <summary>导航失败提示文本（空串表示无错误）</summary>
+        public string NavigationError
+        {
+            get => _navigationError;
+            private set
             {
-                if (SetProperty(ref _selectedItem, value) && value != null && !value.IsGroup)
-                {
-                    OnNavigate(value);
-                }
+                if (SetProperty(ref _navigationError, value))
+                    RaisePropertyChanged(nameof(HasNavigationError));
             }
         }
+
+        /// <summary>是否存在导航失败提示</summary>
+        public bool HasNavigationError => !string.IsNullOrEmpty(NavigationError);
 
         /// <summary>侧边栏是否展开</summary>
         public bool IsSidebarExpanded
@@ -74,6 +91,9 @@ namespace Allinone.ViewModels
 
         /// <summary>选中菜单项（由行为绑定触发）</summary>
         public ICommand SelectItemCommand { get; }
+
+        /// <summary>视图加载后执行首次导航（幂等：重复触发只生效一次）</summary>
+        public ICommand InitializeCommand { get; }
 
         #region 命令处理
 
@@ -95,7 +115,26 @@ namespace Allinone.ViewModels
         private void SelectItem(MenuItemModel? item)
         {
             if (item != null && !item.IsGroup)
-                SelectedItem = item;
+                SelectAndNavigate(item);
+        }
+
+        /// <summary>首次导航：默认选中第一个子项（仅执行一次）</summary>
+        private void Initialize()
+        {
+            if (_isInitialized)
+                return;
+
+            _isInitialized = true;
+
+            var firstItem = MenuItems.SelectMany(group => group.Children).FirstOrDefault();
+            if (firstItem == null)
+            {
+                LogWarn("菜单为空，跳过默认导航");
+                return;
+            }
+
+            LogInfo($"默认选中: {firstItem.Title} ({firstItem.TargetView})");
+            SelectAndNavigate(firstItem);
         }
 
         #endregion
@@ -104,14 +143,12 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 初始化菜单树结构。
-        /// 注：IsPersistent 字段当前为设计意图标记，实际生命周期由各 ViewModel 的
-        /// IsNavigationTarget 返回值决定（当前均返回 true，即所有页面均被 Region 缓存复用）。
+        /// 页面生命周期由各目标 ViewModel 的 <see cref="IRegionMemberLifetime.KeepAlive"/> 决定，
+        /// 侧边栏仅承载导航入口，不参与页面缓存/销毁策略。
         /// </summary>
         private void InitializeMenu()
         {
-            
-
-            // ========== 诊断工具分组 ==========
+            // ========== 通信工具分组 ==========
             MenuItems.Add(new MenuItemModel
             {
                 Title = "通信工具",
@@ -119,28 +156,26 @@ namespace Allinone.ViewModels
                 IsExpanded = true,
                 Children =
                 {
-                    // CAN 工具 — 持久化
+                    // CAN 页面 KeepAlive=true（常驻）
                     new MenuItemModel
                     {
                         Title = "CAN",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/canoe.png",
-                        TargetView = "CanToolView",
-                        IsPersistent = true
+                        TargetView = "CanToolView"
                     },
-                    // UDS 工具 — 持久化
+                    // UDS 页面 KeepAlive=true（常驻）
                     new MenuItemModel
                     {
                         Title = "UDS",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/iso.png",
-                        TargetView = "UdsToolView",
-                        IsPersistent = true
+                        TargetView = "UdsToolView"
                     }
                 }
             });
 
-            // ========== 数据监控分组 ==========
+            // ========== 输入采集输出控制分组 ==========
             MenuItems.Add(new MenuItemModel
             {
                 Title = "输入采集输出控制",
@@ -148,37 +183,34 @@ namespace Allinone.ViewModels
                 IsExpanded = true,
                 Children =
                 {
-                    // INPUT采集驱动 — 非持久化
+                    // INPUT 页面 KeepAlive=false（离开即销毁）
                     new MenuItemModel
                     {
                         Title = "INPUT",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/input.png",
-                        TargetView = "InputDataView",
-                        IsPersistent = false
+                        TargetView = "InputDataView"
                     },
-                    // OUTPUT输出驱动 — 非持久化
+                    // OUTPUT 页面 KeepAlive=false（离开即销毁）
                     new MenuItemModel
                     {
                         Title = "OUTPUT",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/output.png",
-                        TargetView = "OutputDataView",
-                        IsPersistent = false
-                    } ,
-                    // ANALOG模拟采集 — 非持久化
+                        TargetView = "OutputDataView"
+                    },
+                    // ANALOG 页面 KeepAlive=false（离开即销毁）
                     new MenuItemModel
                     {
                         Title = "ANALOG",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/analog.png",
-                        TargetView = "AnalogDataView",
-                        IsPersistent = false
+                        TargetView = "AnalogDataView"
                     }
                 }
             });
 
-            // ========== 系统配置分组 ==========
+            // ========== 开发工具箱分组 ==========
             MenuItems.Add(new MenuItemModel
             {
                 Title = "开发工具箱",
@@ -186,53 +218,40 @@ namespace Allinone.ViewModels
                 IsExpanded = true,
                 Children =
                 {
-                    // 参数设置 — 非持久化
+                    // 解析源代码导出 JSON 配置 — KeepAlive=false
                     new MenuItemModel
                     {
                         Title = "解析源代码导出JSON配置",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/json.png",
-                        TargetView = "HwaJsonGenerationView",
-                        IsPersistent = false
+                        TargetView = "HwaJsonGenerationView"
                     },
-                    // HWA测试代码生成器 — 非持久化
+                    // 解析枚举成员生成测试代码 — KeepAlive=false
                     new MenuItemModel
                     {
                         Title = "解析枚举成员生成测试代码",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/enum.png",
-                        TargetView = "HwaCodeGenerationView",
-                        IsPersistent = false
+                        TargetView = "HwaCodeGenerationView"
                     },
-                    // Excel→Nvm信号提取 — 非持久化
+                    // EPRM 信号提取工具 — KeepAlive=false
                     new MenuItemModel
                     {
                         Title = "EPRM信号提取工具",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/xlsx.png",
-                        TargetView = "Excel2NvmSignalView",
-                        IsPersistent = false
+                        TargetView = "Excel2NvmSignalView"
                     },
-                    // CDD模块信号拆分 + 源文件映射 — 非持久化
+                    // CDD 模块信号拆分 + 源文件映射 — KeepAlive=false
                     new MenuItemModel
                     {
                         Title = "CDD信号映射检查",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/check.png",
-                        TargetView = "CddSignalMappingView",
-                        IsPersistent = false
+                        TargetView = "CddSignalMappingView"
                     }
                 }
             });
-
-            // 默认选中第一项并导航
-            var firstItem = MenuItems.SelectMany(g => g.Children).FirstOrDefault();
-            if (firstItem != null)
-            {
-                firstItem.IsSelected = true;
-                SelectedItem = firstItem;
-                LogInfo($"默认选中: {firstItem.Title} (持久化={firstItem.IsPersistent})");
-            }
         }
 
         #endregion
@@ -240,32 +259,44 @@ namespace Allinone.ViewModels
         #region 导航逻辑
 
         /// <summary>
-        /// 执行 PRISM 导航到目标视图。
-        /// 当前所有页面通过 IsNavigationTarget=true 被 Region 缓存复用，
-        /// 切换页面不会销毁 ViewModel 实例。
+        /// 选中并导航到目标视图。
+        /// 先更新高亮再发起导航；失败时回滚到上一选中项并写入 <see cref="NavigationError"/>。
         /// </summary>
-        private void OnNavigate(MenuItemModel? item)
+        /// <param name="item">目标子项（非分组且 TargetView 非空）</param>
+        private void SelectAndNavigate(MenuItemModel item)
         {
-            if (item == null || item.IsGroup || string.IsNullOrEmpty(item.TargetView))
+            if (ReferenceEquals(_selectedItem, item))
                 return;
 
-            LogInfo($"导航到: {item.Title} ({item.TargetView}) [持久化={item.IsPersistent}]");
+            var targetView = item.TargetView!;
 
-            // 更新所有菜单项的选中高亮状态
-            foreach (var menuItem in MenuItems.SelectMany(g => g.Children))
-            {
-                menuItem.IsSelected = menuItem == item;
-            }
+            var previousItem = _selectedItem;
+            if (previousItem != null)
+                previousItem.IsSelected = false;
 
-            // 使用 PRISM 导航到目标视图，通过回调捕获导航失败并记录日志
-            _regionManager.RequestNavigate(RegionNames.ContentRegion, item.TargetView, result =>
+            item.IsSelected = true;
+            SelectedItem = item;
+            NavigationError = string.Empty;
+
+            LogInfo($"导航到: {item.Title} ({targetView})");
+
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, targetView, result =>
             {
-                // Prism 9.0: INavigationResult 属性为 Success / Exception（非 Result / Error）
-                if (result == null || !result.Success)
-                {
-                    var error = result?.Exception?.Message ?? "未知原因";
-                    LogError($"导航失败: {item.TargetView} — {error}");
-                }
+                if (result is { Success: true })
+                    return;
+
+                var error = result?.Exception?.Message ?? "未知原因";
+                LogError($"导航失败: {targetView} — {error}");
+
+                // 用户已在回调前切换到其他页时不回滚，避免旧回调覆盖新选中状态
+                if (!ReferenceEquals(_selectedItem, item))
+                    return;
+
+                item.IsSelected = false;
+                if (previousItem != null)
+                    previousItem.IsSelected = true;
+                SelectedItem = previousItem;
+                NavigationError = $"无法打开「{item.Title}」：{error}";
             });
         }
 
