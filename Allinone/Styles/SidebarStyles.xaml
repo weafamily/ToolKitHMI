@@ -44,15 +44,15 @@
     <sys:Double x:Key="SidebarItemTitleFontSize">13</sys:Double>
     <sys:Double x:Key="SidebarErrorFontSize">11</sys:Double>
     <sys:Double x:Key="SidebarSelectionIndicatorSize">6</sys:Double>
+    <sys:Double x:Key="SidebarSelectionBarWidth">3</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowWidth">8</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowHeight">6</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowStrokeThickness">1.5</sys:Double>
     <sys:Double x:Key="SidebarDividerHeight">1</sys:Double>
     <sys:Double x:Key="SidebarScrollBarWidth">8</sys:Double>
 
-    <Thickness x:Key="SidebarItemBorderThickness">3,0,0,0</Thickness>
-    <Thickness x:Key="SidebarItemPadding">13,10,10,10</Thickness>
-    <Thickness x:Key="SidebarCollapsedItemPadding">11,12</Thickness>
+    <Thickness x:Key="SidebarItemPadding">16,10,10,10</Thickness>
+    <Thickness x:Key="SidebarCollapsedItemPadding">14,12</Thickness>
     <Thickness x:Key="SidebarGroupHeaderPadding">16,12,14,8</Thickness>
     <Thickness x:Key="SidebarHeaderPadding">12,14,12,10</Thickness>
     <Thickness x:Key="SidebarLogoMargin">8,0,0,0</Thickness>
@@ -107,11 +107,10 @@
         <Setter Property="FontSize" Value="{StaticResource SidebarHamburgerIconFontSize}" />
     </Style>
 
-    <!-- ========== 菜单子项（恒定 3px 左边框，选中只换颜色，避免内容横向跳动） ========== -->
+    <!-- ========== 菜单子项（背景满宽，左侧 3px 选中条为覆盖层，避免内容横移） ========== -->
     <Style x:Key="SidebarItemButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="{StaticResource SidebarTransparent}" />
-        <Setter Property="BorderBrush" Value="{StaticResource SidebarTransparent}" />
-        <Setter Property="BorderThickness" Value="{StaticResource SidebarItemBorderThickness}" />
+        <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="{StaticResource SidebarItemPadding}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Cursor" Value="Hand" />
@@ -121,15 +120,27 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}"
-                                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="Center" />
-                    </Border>
+                    <!--  背景铺满整行：左右均无内缩  -->
+                    <Grid Background="{TemplateBinding Background}">
+                        <!--  内容左侧留 16px（含 3px 强调条 + 13px 原内容边距）  -->
+                        <Border Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <!--  选中强调条：覆盖层，不参与布局，切换选中不产生内容横移  -->
+                        <Border x:Name="SelectionBar"
+                                Width="{StaticResource SidebarSelectionBarWidth}"
+                                HorizontalAlignment="Left"
+                                Background="{StaticResource SidebarAccent}"
+                                Visibility="Collapsed" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                            <Setter TargetName="SelectionBar" Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -140,7 +151,6 @@
             </Trigger>
             <DataTrigger Binding="{Binding IsSelected}" Value="True">
                 <Setter Property="Background" Value="{StaticResource SidebarItemSelected}" />
-                <Setter Property="BorderBrush" Value="{StaticResource SidebarAccent}" />
             </DataTrigger>
             <MultiDataTrigger>
                 <MultiDataTrigger.Conditions>
@@ -152,7 +162,7 @@
         </Style.Triggers>
     </Style>
 
-    <!--  折叠态菜单项：仅图标，内边距按恒定边框同步收窄  -->
+    <!--  折叠态菜单项：仅图标，内边距按展开态左侧预留同步收窄  -->
     <Style x:Key="CollapsedItemButtonStyle" TargetType="Button"
            BasedOn="{StaticResource SidebarItemButtonStyle}">
         <Setter Property="Padding" Value="{StaticResource SidebarCollapsedItemPadding}" />

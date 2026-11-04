@@ -28,7 +28,6 @@ namespace Allinone.Tests.Styles
 
         public static TheoryData<string> ThicknessKeys => new()
         {
-            "SidebarItemBorderThickness",
             "SidebarItemPadding",
             "SidebarCollapsedItemPadding",
             "SidebarGroupHeaderPadding",
@@ -56,6 +55,7 @@ namespace Allinone.Tests.Styles
             "SidebarItemTitleFontSize",
             "SidebarErrorFontSize",
             "SidebarSelectionIndicatorSize",
+            "SidebarSelectionBarWidth",
             "SidebarGroupArrowWidth",
             "SidebarGroupArrowHeight",
             "SidebarGroupArrowStrokeThickness",
@@ -146,7 +146,7 @@ namespace Allinone.Tests.Styles
         }
 
         [Fact]
-        public async Task ItemButtonStyle_AppliesConstantBorderAndSelectedBrushes()
+        public async Task ItemButtonStyle_UsesFullWidthBackgroundAndOverlaySelectionBar()
         {
             await DispatcherHelper.InvokeAsync(() =>
             {
@@ -154,18 +154,25 @@ namespace Allinone.Tests.Styles
                 var style = (Style)styles["SidebarItemButtonStyle"];
                 var idleBackground = (SolidColorBrush)styles["SidebarTransparent"];
                 var selectedBackground = (SolidColorBrush)styles["SidebarItemSelected"];
-                var accent = (SolidColorBrush)styles["SidebarAccent"];
+                var selectionBarWidth = (double)styles["SidebarSelectionBarWidth"];
                 var item = new MenuItemModel { Title = "CAN", IsSelected = false };
 
                 var button = new Button { DataContext = item, Style = style };
+                button.Measure(new Size(220, 40));
+                button.Arrange(new Rect(0, 0, 220, 40));
+                button.ApplyTemplate();
 
-                button.BorderThickness.Should().Be(new Thickness(3, 0, 0, 0));
+                button.BorderThickness.Should().Be(new Thickness(0), "背景需左右满宽，不能再靠边框预留");
                 button.Background.Should().BeSameAs(idleBackground);
+
+                var selectionBar = (FrameworkElement)button.Template!.FindName("SelectionBar", button);
+                selectionBar.Width.Should().Be(selectionBarWidth);
+                selectionBar.Visibility.Should().Be(Visibility.Collapsed);
 
                 item.IsSelected = true;
 
                 button.Background.Should().BeSameAs(selectedBackground);
-                button.BorderBrush.Should().BeSameAs(accent);
+                selectionBar.Visibility.Should().Be(Visibility.Visible);
             });
         }
 

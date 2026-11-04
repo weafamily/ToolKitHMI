@@ -1,7 +1,7 @@
 # SidebarView 规格文档（侧边栏导航页）
 
 > 视图：`Allinone/Views/SidebarView.xaml`（204 行）+ `SidebarView.xaml.cs`（12 行，仅 `InitializeComponent`）
-> 样式：`Allinone/Styles/SidebarStyles.xaml`（388 行：颜色/尺寸/按钮/滚动条/图标模板，`App.xaml:17` 合并）
+> 样式：`Allinone/Styles/SidebarStyles.xaml`（398 行：颜色/尺寸/按钮/滚动条/图标模板，`App.xaml:17` 合并）
 > ViewModel：`Allinone/ViewModels/SidebarViewModel.cs`（332 行）
 > 模块注册：`Modules/SidebarModule.cs:21` → `RegisterViewWithRegion(RegionNames.SideBarRegion, typeof(SidebarView))`
 > 宿主：`Views/MainWindow.xaml` 左列 `ContentControl`（`SideBarRegion`），导航目标落到右列 `ContentRegion`
@@ -33,16 +33,16 @@
 |---|---|---|---|---|
 | F-01 | 构建菜单树（3 分组 / 9 子项） | 构造函数 | `SidebarViewModel.cs:36, 149-257` | 硬编码，不读配置文件 |
 | F-02 | 默认选中并导航首项 | 视图 `Loaded` → `InitializeCommand` | `SidebarViewModel.cs:96, 122-139`；`SidebarView.xaml:143-147` | 首项 = 「CAN」→ `CanToolView`；幂等，重复触发只导航一次 |
-| F-03 | 侧边栏展开/折叠 | 汉堡按钮 | `SidebarViewModel.cs:101-105`；`SidebarView.xaml:160` | `IsSidebarExpanded` 默认 `false`（`:80-84`）；宽度切换由 `SidebarStyles.xaml:233-241` 的 `SidebarRootBorderStyle` 驱动 |
+| F-03 | 侧边栏展开/折叠 | 汉堡按钮 | `SidebarViewModel.cs:101-105`；`SidebarView.xaml:160` | `IsSidebarExpanded` 默认 `false`（`:80-84`）；宽度切换由 `SidebarStyles.xaml:243-251` 的 `SidebarRootBorderStyle` 驱动 |
 | F-04 | 分组展开/折叠 | 分组标题按钮 | `SidebarViewModel.cs:108-112`；`SidebarView.xaml:22-51` | 仅 `IsGroup==true` 生效；标题带悬停反馈 |
 | F-05 | 选中子项 | 子项按钮（展开态/折叠态两套模板） | `SidebarViewModel.cs:115-119`；`SidebarView.xaml:54, 116` | 分组项、空 TargetView 被拒绝 |
 | F-06 | Prism 导航 | `SelectItemCommand` / `InitializeCommand` | `SidebarViewModel.cs:266-301` | `RequestNavigate(ContentRegion, TargetView, callback)` |
 | F-07 | 唯一高亮维护 | 导航前 | `SidebarViewModel.cs:273-279` | 仅取消上一项 + 选中新项，不再全量遍历 |
 | F-08 | 导航失败回滚 | 导航回调 | `SidebarViewModel.cs:284-301` | 回滚高亮 + 写入 `NavigationError`；用户已切页时忽略旧回调 |
-| F-09 | 三态图标渲染 | 数据绑定 | `SidebarStyles.xaml:280-315` | `IconKind`：FontIcon（默认）/ Geometry / Image；展开/折叠态共用同一套模板，仅外层尺寸不同（`SidebarView.xaml:69, 123`） |
+| F-09 | 三态图标渲染 | 数据绑定 | `SidebarStyles.xaml:290-325` | `IconKind`：FontIcon（默认）/ Geometry / Image；展开/折叠态共用同一套模板，仅外层尺寸不同（`SidebarView.xaml:69, 123`） |
 | F-10 | 可见性转换 | 数据绑定 | `Converters/BoolToVisibilityConverter.cs` | 单向（`ConvertBack` 抛 `NotSupportedException`）；宽度/角度/图标色已改由 `SidebarStyles.xaml` 的资源与 DataTrigger 承担 |
-| F-11 | 覆盖式滚动条 | 模板 | `SidebarStyles.xaml:317-386` | 折叠态窄宽下避免滚动条挤压图标 |
-| F-12 | 导航错误提示 | 导航失败 | `SidebarViewModel.cs:66-77`；`SidebarView.xaml:199-200`；`SidebarStyles.xaml:243-259` | 折叠态隐藏；成功导航时清空 |
+| F-11 | 覆盖式滚动条 | 模板 | `SidebarStyles.xaml:327-396` | 折叠态窄宽下避免滚动条挤压图标 |
+| F-12 | 导航错误提示 | 导航失败 | `SidebarViewModel.cs:66-77`；`SidebarView.xaml:199-200`；`SidebarStyles.xaml:253-269` | 折叠态隐藏；成功导航时清空 |
 | F-13 | 生命周期契约 | Prism | `SidebarViewModel.cs:307-331` | `KeepAlive=true`；`Destroy` 空实现（无资源） |
 
 ### 1.4 非功能需求
@@ -92,7 +92,7 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 | `IsSidebarExpanded` | `bool`（`:80-84`） | `false`（启动即折叠） | `ToggleSidebar` | 根 `Border.Width`、标题/分隔线可见性、`ItemTemplate` 切换 |
 | `NavigationError` | `string`（`:66-75`） | `""` | 导航开始清空 / 失败写入 | 底部错误提示文本 |
 | `HasNavigationError` | `bool`（`:77`） | `false` | 随 `NavigationError` 通知 | 底部提示 `Visibility` |
-| `MenuItemModel.IsSelected` | `bool`（`MenuItemModel.cs:30-34`） | false | `SelectAndNavigate` / 失败回滚 | `Button` 背景、左侧 3px 强调边、字重、图标颜色、右侧指示方块 |
+| `MenuItemModel.IsSelected` | `bool`（`MenuItemModel.cs:30-34`） | false | `SelectAndNavigate` / 失败回滚 | `Button` 满宽背景、3px 覆盖式选中条、字重、图标颜色、右侧指示方块 |
 | `MenuItemModel.IsExpanded` | `bool`（`MenuItemModel.cs:37-41`） | `true` | `ToggleGroup` | 展开态子项 `ItemsControl` 可见性 + 箭头角度 |
 
 **命令集**（均在构造函数初始化，`SidebarViewModel.cs:43-46`）：
@@ -134,11 +134,11 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 
 1. **菜单分组折叠的组合结构**：`MenuItemModel` 自身既是分组也是子项（`IsGroup` + `Children`，`MenuItemModel.cs:15, 44`），组合模式的轻量实现——只有两级、无递归模板，因此展开态用 `GroupTemplate`（标题 + 子项 `ItemsControl`，`SidebarView.xaml:103-111`）静态嵌套即可，避免 `HierarchicalDataTemplate` 的开销。
 2. **展开/折叠双模板切换**：顶层 `ItemsControl` 用 `Style.Triggers` 依 `IsSidebarExpanded` 在 `GroupTemplate` 与 `CollapsedGroupTemplate` 间切换。折叠态模板**直接铺开 `Children` 且不渲染分组标题**（`SidebarView.xaml:134-137`），因此折叠态下 `IsExpanded` 不影响可见性、`ToggleGroupCommand` 也无入口——这是刻意的信息密度取舍。
-3. **图标渲染策略（共享模板 + `DataTrigger`）**：`SidebarIconTemplate`（`SidebarStyles.xaml:298-315`）按 `IconKind` 在三个叶子模板间切换：FontIcon（默认，`Segoe MDL2 Assets`，`App.xaml:20`）/ Geometry（`Path`）/ Image（`Image`）。展开态与折叠态复用同一套叶子模板，仅外层 `ContentControl` 的尺寸与字号不同（17/14 与 24/20），消除了原来的 6 处重复分支。当前所有子项均为 `Image`（pack 相对路径 `/Allinone;component/Assets/*.png`），汉堡按钮用字体图标 `&#xE700;`。
+3. **图标渲染策略（共享模板 + `DataTrigger`）**：`SidebarIconTemplate`（`SidebarStyles.xaml:308-325`）按 `IconKind` 在三个叶子模板间切换：FontIcon（默认，`Segoe MDL2 Assets`，`App.xaml:20`）/ Geometry（`Path`）/ Image（`Image`）。展开态与折叠态复用同一套叶子模板，仅外层 `ContentControl` 的尺寸与字号不同（17/14 与 24/20），消除了原来的 6 处重复分支。当前所有子项均为 `Image`（pack 相对路径 `/Allinone;component/Assets/*.png`），汉堡按钮用字体图标 `&#xE700;`。
 4. **导航单出口 + 引用去重**：唯一导航发生在 `SelectAndNavigate`（`:266`），`SelectItem` 与 `Initialize` 均汇聚到它；`ReferenceEquals(_selectedItem, item)` 判断保证**重复点击同一项不重复导航**（`:268`）。`SelectedItem` setter 不再有副作用，避免绑定赋值误触发导航。
 5. **导航结果回调而非返回值**：`RequestNavigate` 第三参回调判定 `result is { Success: true }`，失败时记录 `result?.Exception?.Message`，并回滚到上一选中项（`:285-300`）。
 6. **失败回滚防串台**：回调执行前校验 `ReferenceEquals(_selectedItem, item)`，若用户已切到别的页则直接返回，避免旧导航的失败回调覆盖最新选择。
-7. **交互元素统一 Button**：子项、分组标题、汉堡按钮均为 `Button`，仅响应鼠标点击（`Focusable="False"` / `IsTabStop="False"`，不参与 Tab 焦点与 Enter/Space 激活），同时保留 UI 自动化属性（全页不显示 ToolTip，语义由 `AutomationProperties.Name` 承载）；边框厚度固定为 3px（未选中用透明画刷），避免选中时布局抖动。
+7. **交互元素统一 Button**：子项、分组标题、汉堡按钮均为 `Button`，仅响应鼠标点击（`Focusable="False"` / `IsTabStop="False"`，不参与 Tab 焦点与 Enter/Space 激活），同时保留 UI 自动化属性（全页不显示 ToolTip，语义由 `AutomationProperties.Name` 承载）；子项背景左右满宽，选中强调条为 3px 覆盖层（`SelectionBar`，不参与布局），切换选中只改变其 `Visibility`，既无内容横移也无悬停边距差异。
 8. **零冗余转换器**：宽度 220/56、箭头 0°/-90°、图标选中/常态色原先由 3 个转换器硬编码，现全部收敛到 `SidebarStyles.xaml` 的资源与样式 DataTrigger；转换器仅保留通用的 `BoolToVisibilityConverter`（`ConvertBack` 抛 `NotSupportedException`）。
 
 ---
@@ -150,7 +150,7 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 | 模块 | 文件 | 职责 | 关键成员 |
 |---|---|---|---|
 | 视图模板 | `Views/SidebarView.xaml` | 5 个 DataTemplate、主布局、`Loaded` 触发器（无内联颜色/尺寸） | `GroupHeaderTemplate:22` / `MenuItemTemplate:54` / `GroupTemplate:103` / `CollapsedItemTemplate:116` / `CollapsedGroupTemplate:134` |
-| 样式资源 | `Styles/SidebarStyles.xaml` | 颜色/尺寸/间距/字体资源、按钮与滚动条样式、共享图标模板 | `SidebarBg:18` / 尺寸:34-51 / `SidebarItemButtonStyle:111` / `CollapsedItemButtonStyle:156` / `SidebarRootBorderStyle:233` / `SidebarIconTemplate:298` / `OverlayScrollViewerStyle:357` |
+| 样式资源 | `Styles/SidebarStyles.xaml` | 颜色/尺寸/间距/字体资源、按钮与滚动条样式、共享图标模板 | `SidebarBg:18` / 尺寸:34-52 / `SidebarItemButtonStyle:111` / `CollapsedItemButtonStyle:166` / `SidebarRootBorderStyle:243` / `SidebarIconTemplate:308` / `OverlayScrollViewerStyle:367` |
 | 视图代码 | `Views/SidebarView.xaml.cs` | 仅 `InitializeComponent`（无事件处理、无逻辑） | `:7-10` |
 | ViewModel | `ViewModels/SidebarViewModel.cs` | 菜单构建、命令、导航、高亮、错误提示 | 见 3.2 |
 | 菜单模型 | `Models/MenuItemModel.cs` | `Title/IconKind/Icon/TargetView/IsGroup/IsSelected/IsExpanded/Children` | `:15-44` |
@@ -171,9 +171,9 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 
 **B. `Initialize()`（`:122-139`）**：`_isInitialized` 幂等守卫 → `MenuItems.SelectMany(g => g.Children).FirstOrDefault()` → 空则 Warn 日志并返回 → 调用 `SelectAndNavigate(firstItem)` + Info 日志。
 
-**C. `ToggleSidebar()`（`:101-105`）**：取反 `IsSidebarExpanded` → `SetProperty` 触发 `PropertyChanged` → `SidebarRootBorderStyle` 将根 `Border.Width` 切到 220/56（`SidebarStyles.xaml:233-241`）、`Allinone` 标题与分隔线可见性、顶层 `ItemTemplate` 切换 → Info 日志"侧边栏 展开/折叠"。
+**C. `ToggleSidebar()`（`:101-105`）**：取反 `IsSidebarExpanded` → `SetProperty` 触发 `PropertyChanged` → `SidebarRootBorderStyle` 将根 `Border.Width` 切到 220/56（`SidebarStyles.xaml:243-251`）、`Allinone` 标题与分隔线可见性、顶层 `ItemTemplate` 切换 → Info 日志"侧边栏 展开/折叠"。
 
-**D. `ToggleGroup(group)`（`:108-112`）**：`group != null && group.IsGroup` → 取反 `IsExpanded`；否则静默忽略。UI 侧联动：子项 `ItemsControl.Visibility` 与箭头 `SidebarGroupArrowStyle` 在 0°/-90° 间切换（`SidebarStyles.xaml:73-76, 199-204`）。
+**D. `ToggleGroup(group)`（`:108-112`）**：`group != null && group.IsGroup` → 取反 `IsExpanded`；否则静默忽略。UI 侧联动：子项 `ItemsControl.Visibility` 与箭头 `SidebarGroupArrowStyle` 在 0°/-90° 间切换（`SidebarStyles.xaml:73-76, 209-216`）。
 
 **E. `SelectItem(item)`（`:115-119`）→ `SelectAndNavigate(item)`（`:266-301`）**
 
@@ -311,13 +311,13 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | 项 | 值 | 依据 |
 |---|---|---|
 | 源文件编码 | UTF-8 无 BOM（`.editorconfig` `charset=utf-8`；本规格文档同样为 UTF-8 无 BOM） | AGENTS 1.2 |
-| 展开宽度 / 折叠宽度 | 220.0 / 56.0（double） | `SidebarStyles.xaml:34-35`、`SidebarRootBorderStyle:233-241` |
-| 箭头角度 | 0° / -90°（`RotateTransform` 资源，Center 4,3） | `SidebarStyles.xaml:73-76`、`SidebarGroupArrowStyle:199-204` |
-| 选中图标色 / 常态图标色 | `#1A1C2E` / `#7A7D8C` | `SidebarStyles.xaml:32`（`SidebarIconFg`）、`:26`（`SidebarItemFgSelected`）与图标样式 `:262-278` |
+| 展开宽度 / 折叠宽度 | 220.0 / 56.0（double） | `SidebarStyles.xaml:34-35`、`SidebarRootBorderStyle:243-251` |
+| 箭头角度 | 0° / -90°（`RotateTransform` 资源，Center 4,3） | `SidebarStyles.xaml:73-76`、`SidebarGroupArrowStyle:209-216` |
+| 选中图标色 / 常态图标色 | `#1A1C2E` / `#7A7D8C` | `SidebarStyles.xaml:32`（`SidebarIconFg`）、`:26`（`SidebarItemFgSelected`）与图标样式 `:272-288` |
 | 背景 / 悬停 / 选中底色 / 选中悬停 | `#F0F1F5` / `#E4E6ED` / `#DADDE8` / `#D3D6E2` | `SidebarStyles.xaml:18-21` |
-| 强调色（左侧 3px 边、指示方块、滚动条悬停） | `#6C63FF` | `SidebarStyles.xaml:22` |
+| 强调色（3px 覆盖式选中条、指示方块、滚动条悬停） | `#6C63FF` | `SidebarStyles.xaml:22` |
 | 错误提示色 | `#C0392B` | `SidebarStyles.xaml:23` |
-| 子项边框厚度 | 恒 `3,0,0,0`（未选中 `BorderBrush=Transparent`），展开态 `Padding=13,10,10,10`、折叠态 `Padding=11,12` | `SidebarStyles.xaml:53-55`、`SidebarItemButtonStyle:111-154` |
+| 选中条宽度 / 子项内边距 | 3px 覆盖层（不参与布局）；展开态 `Padding=16,10,10,10`、折叠态 `Padding=14,12` | `SidebarStyles.xaml:47, 54-55`、`SidebarItemButtonStyle:111-163` |
 | 展开态图标尺寸 / 折叠态图标尺寸 | 17×17（字体 14）/ 24×24（字体 20） | `SidebarStyles.xaml:36-39`；`SidebarView.xaml:69-75, 123-129` |
 
 ### 5.5 校验规则（静态一致性，可脚本化断言）
@@ -367,8 +367,8 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | AC-SB-22 | 构造参数 | `new SidebarViewModel(null, log)` / `(rm, null)` | 抛 `ArgumentNullException` |
 | AC-SB-23 | 生命周期属性 | 读 `KeepAlive` / `IsNavigationTarget(ctx)` | `true` / `true` |
 | AC-SB-24 | 构造完成 | 调用 `OnNavigatedTo` / `OnNavigatedFrom` / `Destroy` | 均不改变 `MenuItems`/`SelectedItem`/`IsSidebarExpanded`；`Destroy` 可重复调用 |
-| AC-SB-25 | 样式资源 | 加载 `SidebarStyles.xaml`，检查全部 Thickness 键 | `SidebarItemBorderThickness` 等 11 个键均为 `Thickness` |
-| AC-SB-26 | 样式资源 | 检查全部尺寸/字体键 | 18 个键均为 `double`（含宽度、图标尺寸、字号、滚动条宽度） |
+| AC-SB-25 | 样式资源 | 加载 `SidebarStyles.xaml`，检查全部 Thickness 键 | `SidebarItemPadding` / `SidebarCollapsedItemPadding` 等 10 个键均为 `Thickness` |
+| AC-SB-26 | 样式资源 | 检查全部尺寸/字体键 | 19 个键均为 `double`（含宽度、图标尺寸、字号、选中条宽度、滚动条宽度） |
 | AC-SB-27 | 转换器 | `BoolToVisibilityConverter.Instance.Convert(true/false/null, ...)` | `Visible` / `Collapsed` / `Collapsed` |
 | AC-SB-28 | 转换器 | `BoolToVisibilityConverter.Instance.ConvertBack(...)` | 抛 `NotSupportedException`（只读绑定契约） |
 | AC-SB-29 | 样式资源 | 检查预设画刷键 | 均为 `SolidColorBrush` 且 `IsFrozen==true`（`po:Freeze="True"`） |
@@ -376,7 +376,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | AC-SB-31 | UI 集成 | 折叠态检查子项可见性 | 即使某分组 `IsExpanded==false`，其子项图标在折叠态**仍可见**（`CollapsedGroupTemplate` 无可见性绑定） |
 | AC-SB-32 | 静态一致性 | 遍历所有子项 `TargetView` | 每个名称都能在 `App.xaml.cs` `RegisterForNavigation` 清单中找到（见 5.2） |
 | AC-SB-33 | 样式行为 | `SidebarRootBorderStyle` 应用于 `Border`，切换 `IsSidebarExpanded` | `Width` 56 → 220；`Background` 为 `SidebarBg` 画刷 |
-| AC-SB-34 | 样式行为 | `SidebarItemButtonStyle` 应用于 `Button`，切换 `Items.IsSelected` | `BorderThickness==3,0,0,0`；选中时背景/边框为选中底色与强调色 |
+| AC-SB-34 | 样式行为 | `SidebarItemButtonStyle` 应用于 `Button`，切换 `Items.IsSelected` | `BorderThickness==0`（背景左右满宽）；未选中背景为透明、`SelectionBar` 宽 3px 且 `Collapsed`；选中后背景切到选中底色、`SelectionBar` 变 `Visible` |
 | AC-SB-35 | 样式行为 | `SidebarIconForegroundStyle` 应用于 `TextBlock` | 未选中 `SidebarItemFg`、选中 `SidebarItemFgSelected` |
 | AC-SB-36 | 共享图标模板 | 检查 `SidebarIconTemplate` / Font / Geometry / Image 四个键 | 均为 `DataTemplate`（展开/折叠态共用） |
 
@@ -416,7 +416,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 
 | 优先级 | 事项 | 说明 |
 |---|---|---|
-| P2 | ✅ 图标模板去重（已完成 2026-11-04） | 收敛为 3 个共享叶子模板 + `SidebarIconTemplate` 分发（`SidebarStyles.xaml:280-315`），展开/折叠态不再各复制三分支 |
+| P2 | ✅ 图标模板去重（已完成 2026-11-04） | 收敛为 3 个共享叶子模板 + `SidebarIconTemplate` 分发（`SidebarStyles.xaml:290-325`），展开/折叠态不再各复制三分支 |
 | P2 | ✅ 颜色/尺寸集中管理（已完成 2026-11-04） | 颜色/尺寸/间距/字体收敛到 `Styles/SidebarStyles.xaml`；宽度 220/56、箭头 0°/-90°、图标色改由样式 DataTrigger 驱动，删除 `ExpandToWidthConverter`、`ExpandToAngleConverter`、`BoolToIconColorConverter` 三个死转换器 |
 | P2 | 菜单单一来源 | 菜单硬编码 + `TargetView` 裸字符串；建议改用 `nameof(...)`，再演进为 `Files/menu.json` + `IMenuRegistry`（复用 `IJsonConfigLoader`） |
 | P2 | 折叠态可辨识性 | 已移除全部 ToolTip，工具页在折叠态仅剩图标；可考虑自绘悬浮标签或折叠态分组分隔线 |
