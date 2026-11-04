@@ -11,204 +11,11 @@
              mc:Ignorable="d"
              d:DesignHeight="800" d:DesignWidth="220">
 
+    <!--
+        颜色 / 尺寸 / 按钮样式 / 滚动条样式 / 图标模板统一收敛在 Styles/SidebarStyles.xaml（App.xaml 合并）
+        本文件只保留侧边栏专属的 5 个 DataTemplate 与主布局（AGENTS §13.2）
+    -->
     <UserControl.Resources>
-        <!--  颜色常量  -->
-        <SolidColorBrush x:Key="SidebarBg" Color="#F0F1F5" />
-        <SolidColorBrush x:Key="SidebarItemHover" Color="#E4E6ED" />
-        <SolidColorBrush x:Key="SidebarItemSelected" Color="#DADDE8" />
-        <!--  选中项悬停色（比选中底色略深，用于键盘/鼠标反馈）  -->
-        <SolidColorBrush x:Key="SidebarItemSelectedHover" Color="#D3D6E2" />
-        <SolidColorBrush x:Key="SidebarAccent" Color="#6C63FF" />
-        <SolidColorBrush x:Key="SidebarErrorFg" Color="#C0392B" />
-        <SolidColorBrush x:Key="SidebarGroupFg" Color="#7A7D8C" />
-        <SolidColorBrush x:Key="SidebarItemFg" Color="#4A4D5C" />
-        <SolidColorBrush x:Key="SidebarItemFgSelected" Color="#1A1C2E" />
-        <SolidColorBrush x:Key="SidebarIndicator" Color="#6C63FF" />
-        <SolidColorBrush x:Key="SidebarDivider" Color="#DDE0E8" />
-
-        <!--  字体图标资源（已提升到 App.xaml 全局，此处省略避免重复 key）  -->
-
-        <!--  图标按钮样式（无边框，圆形悬停）  -->
-        <Style x:Key="IconButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Foreground" Value="#4A4D5C" />
-            <Setter Property="Cursor" Value="Hand" />
-            <!--  不参与键盘焦点：仅响应鼠标点击  -->
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="IsTabStop" Value="False" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="4">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#E4E6ED" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!--  菜单子项按钮：恒定 3px 左边框，选中只换颜色，避免内容横向跳动  -->
-        <Style x:Key="SidebarItemButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="3,0,0,0" />
-            <Setter Property="Padding" Value="13,10,10,10" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
-            <!--  不参与键盘焦点：仅响应鼠标点击  -->
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="IsTabStop" Value="False" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <!--  同层 Trigger 以「后声明」优先：选中态覆盖悬停态  -->
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{StaticResource SidebarItemHover}" />
-                </Trigger>
-                <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                    <Setter Property="Background" Value="{StaticResource SidebarItemSelected}" />
-                    <Setter Property="BorderBrush" Value="{StaticResource SidebarAccent}" />
-                </DataTrigger>
-                <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                        <Condition Binding="{Binding IsSelected}" Value="True" />
-                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="{StaticResource SidebarItemSelectedHover}" />
-                </MultiDataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <!--  折叠态菜单项：仅图标，内边距按恒定边框同步收窄  -->
-        <Style x:Key="CollapsedItemButtonStyle" TargetType="Button"
-               BasedOn="{StaticResource SidebarItemButtonStyle}">
-            <Setter Property="Padding" Value="11,12" />
-        </Style>
-
-        <!--  分组标题按钮（无左边框，仅悬停底色反馈）  -->
-        <Style x:Key="SidebarGroupHeaderButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="16,12,14,8" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
-            <!--  不参与键盘焦点：仅响应鼠标点击  -->
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="IsTabStop" Value="False" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{StaticResource SidebarItemHover}" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!--  覆盖式滚动条（折叠态窄宽度下避免垂直滚动条挤压图标）  -->
-        <Style x:Key="OverlayScrollBarStyle" TargetType="ScrollBar">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Width" Value="8" />
-            <Setter Property="MinWidth" Value="8" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollBar">
-                        <Border Background="Transparent">
-                            <Track x:Name="PART_Track" IsDirectionReversed="True">
-                                <Track.Thumb>
-                                    <Thumb>
-                                        <Thumb.Style>
-                                            <Style TargetType="Thumb">
-                                                <Setter Property="Background" Value="#A0A3B0" />
-                                                <Setter Property="Template">
-                                                    <Setter.Value>
-                                                        <ControlTemplate TargetType="Thumb">
-                                                            <Border Background="{TemplateBinding Background}"
-                                                                    CornerRadius="4"
-                                                                    Margin="0,2" />
-                                                        </ControlTemplate>
-                                                    </Setter.Value>
-                                                </Setter>
-                                                <Style.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter Property="Background" Value="{StaticResource SidebarAccent}" />
-                                                    </Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Thumb.Style>
-                                    </Thumb>
-                                </Track.Thumb>
-                            </Track>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="OverlayScrollViewerStyle" TargetType="ScrollViewer">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollViewer">
-                        <Grid>
-                            <ScrollContentPresenter Content="{TemplateBinding Content}"
-                                                    ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                    CanContentScroll="{TemplateBinding CanContentScroll}" />
-                            <ScrollBar x:Name="PART_VerticalScrollBar"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Stretch"
-                                       Style="{StaticResource OverlayScrollBarStyle}"
-                                       Minimum="0"
-                                       Maximum="{TemplateBinding ScrollableHeight}"
-                                       ViewportSize="{TemplateBinding ViewportHeight}"
-                                       Value="{TemplateBinding VerticalOffset}"
-                                       Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
-                            <ScrollBar x:Name="PART_HorizontalScrollBar"
-                                       VerticalAlignment="Bottom"
-                                       HorizontalAlignment="Stretch"
-                                       Orientation="Horizontal"
-                                       Minimum="0"
-                                       Maximum="{TemplateBinding ScrollableWidth}"
-                                       ViewportSize="{TemplateBinding ViewportWidth}"
-                                       Value="{TemplateBinding HorizontalOffset}"
-                                       Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <!-- ========== 展开态模板 ========== -->
 
         <!--  分组标题（Button 承载点击，仅鼠标交互与 UI 自动化）  -->
@@ -224,27 +31,21 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding Title}"
-                               Foreground="{StaticResource SidebarGroupFg}"
-                               FontSize="11" FontWeight="SemiBold"
-                               VerticalAlignment="Center"
-                               TextOptions.TextFormattingMode="Ideal" />
-                    <!--  折叠箭头  -->
+                               Style="{StaticResource SidebarGroupTitleStyle}" />
+                    <!--  折叠箭头：角度由 SidebarGroupArrowStyle 依 IsExpanded 切换  -->
                     <Path Grid.Column="1"
                           Data="M 0 1 L 4 5 L 8 1"
                           Stroke="{StaticResource SidebarGroupFg}"
-                          StrokeThickness="1.5"
+                          StrokeThickness="{StaticResource SidebarGroupArrowStrokeThickness}"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
                           StrokeLineJoin="Round"
-                          Fill="Transparent"
-                          Width="8" Height="6"
+                          Fill="{StaticResource SidebarTransparent}"
+                          Width="{StaticResource SidebarGroupArrowWidth}"
+                          Height="{StaticResource SidebarGroupArrowHeight}"
                           VerticalAlignment="Center"
-                          HorizontalAlignment="Center">
-                        <Path.RenderTransform>
-                            <RotateTransform Angle="{Binding IsExpanded, Converter={x:Static converters:ExpandToAngleConverter.Instance}}"
-                                             CenterX="4" CenterY="3" />
-                        </Path.RenderTransform>
-                    </Path>
+                          HorizontalAlignment="Center"
+                          Style="{StaticResource SidebarGroupArrowStyle}" />
                 </Grid>
             </Button>
         </DataTemplate>
@@ -259,87 +60,34 @@
                     AutomationProperties.AutomationId="{Binding TargetView}">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="20" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!--  图标 — 根据 IconKind 切换渲染方式  -->
-                    <ContentControl Width="17" Height="17"
-                                    VerticalAlignment="Center"
-                                    HorizontalAlignment="Center"
-                                    Content="{Binding}">
-                        <ContentControl.Style>
-                            <Style TargetType="ContentControl">
-                                <!--  默认：字体图标  -->
-                                <Setter Property="ContentTemplate">
-                                    <Setter.Value>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding Icon}"
-                                                       FontFamily="{StaticResource IconFont}"
-                                                       FontSize="14"
-                                                       TextAlignment="Center"
-                                                       Foreground="{Binding IsSelected, Converter={x:Static converters:BoolToIconColorConverter.Instance}}" />
-                                        </DataTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                                <Style.Triggers>
-                                    <!--  Geometry 路径图标  -->
-                                    <DataTrigger Binding="{Binding IconKind}" Value="Geometry">
-                                        <Setter Property="ContentTemplate">
-                                            <Setter.Value>
-                                                <DataTemplate>
-                                                    <Path Data="{Binding Icon}"
-                                                          Stretch="Uniform"
-                                                          Fill="{Binding IsSelected, Converter={x:Static converters:BoolToIconColorConverter.Instance}}" />
-                                                </DataTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </DataTrigger>
-                                    <!--  图片图标  -->
-                                    <DataTrigger Binding="{Binding IconKind}" Value="Image">
-                                        <Setter Property="ContentTemplate">
-                                            <Setter.Value>
-                                                <DataTemplate>
-                                                    <Image Source="{Binding Icon}" Stretch="Uniform" />
-                                                </DataTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </ContentControl.Style>
-                    </ContentControl>
+                    <!--  图标 — IconKind 分发收敛在 SidebarIconTemplate，展开/折叠共用  -->
+                    <ContentControl Width="{StaticResource SidebarExpandedIconSize}"
+                                    Height="{StaticResource SidebarExpandedIconSize}"
+                                    HorizontalContentAlignment="Center"
+                                    VerticalContentAlignment="Center"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource SidebarIconTemplate}"
+                                    TextElement.FontSize="{StaticResource SidebarExpandedIconFontSize}" />
 
                     <!--  菜单标题  -->
                     <TextBlock Grid.Column="1"
                                Text="{Binding Title}"
-                               FontSize="13"
-                               VerticalAlignment="Center"
-                               Margin="8,0,0,0"
-                               TextTrimming="CharacterEllipsis"
-                               TextOptions.TextFormattingMode="Ideal">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="{StaticResource SidebarItemFg}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource SidebarItemFgSelected}" />
-                                        <Setter Property="FontWeight" Value="SemiBold" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
+                               Style="{StaticResource SidebarItemTitleStyle}" />
 
                     <!--  右侧选中指示方块  -->
-                    <Rectangle Grid.Column="2"
-                               x:Name="SelectionIndicator"
-                               Width="6" Height="6"
-                               RadiusX="1" RadiusY="1"
-                               Fill="{StaticResource SidebarIndicator}"
-                               VerticalAlignment="Center"
-                               Opacity="0" />
+                    <Border x:Name="SelectionIndicator"
+                            Grid.Column="2"
+                            Width="{StaticResource SidebarSelectionIndicatorSize}"
+                            Height="{StaticResource SidebarSelectionIndicatorSize}"
+                            CornerRadius="{StaticResource SidebarSelectionIndicatorCornerRadius}"
+                            Background="{StaticResource SidebarIndicator}"
+                            VerticalAlignment="Center"
+                            Opacity="0" />
                 </Grid>
             </Button>
 
@@ -372,48 +120,13 @@
                     CommandParameter="{Binding}"
                     AutomationProperties.Name="{Binding Title}"
                     AutomationProperties.AutomationId="{Binding TargetView}">
-                <ContentControl Width="24" Height="24"
-                                VerticalAlignment="Center"
-                                HorizontalAlignment="Center"
-                                Content="{Binding}">
-                    <ContentControl.Style>
-                        <Style TargetType="ContentControl">
-                            <Setter Property="ContentTemplate">
-                                <Setter.Value>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Icon}"
-                                                   FontFamily="{StaticResource IconFont}"
-                                                   FontSize="20"
-                                                   TextAlignment="Center"
-                                                   Foreground="{Binding IsSelected, Converter={x:Static converters:BoolToIconColorConverter.Instance}}" />
-                                    </DataTemplate>
-                                </Setter.Value>
-                            </Setter>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IconKind}" Value="Geometry">
-                                    <Setter Property="ContentTemplate">
-                                        <Setter.Value>
-                                            <DataTemplate>
-                                                <Path Data="{Binding Icon}"
-                                                      Stretch="Uniform"
-                                                      Fill="{Binding IsSelected, Converter={x:Static converters:BoolToIconColorConverter.Instance}}" />
-                                            </DataTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding IconKind}" Value="Image">
-                                    <Setter Property="ContentTemplate">
-                                        <Setter.Value>
-                                            <DataTemplate>
-                                                <Image Source="{Binding Icon}" Stretch="Uniform" />
-                                            </DataTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </ContentControl.Style>
-                </ContentControl>
+                <ContentControl Width="{StaticResource SidebarCollapsedIconSize}"
+                                Height="{StaticResource SidebarCollapsedIconSize}"
+                                HorizontalContentAlignment="Center"
+                                VerticalContentAlignment="Center"
+                                Content="{Binding}"
+                                ContentTemplate="{StaticResource SidebarIconTemplate}"
+                                TextElement.FontSize="{StaticResource SidebarCollapsedIconFontSize}" />
             </Button>
         </DataTemplate>
 
@@ -424,9 +137,8 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <!--  主布局：宽度绑定展开/折叠状态  -->
-    <Border Background="{StaticResource SidebarBg}"
-            Width="{Binding IsSidebarExpanded, Converter={x:Static converters:ExpandToWidthConverter.Instance}}">
+    <!--  主布局：宽度由 SidebarRootBorderStyle 依 IsSidebarExpanded 在 220 / 56 间切换  -->
+    <Border Style="{StaticResource SidebarRootBorderStyle}">
         <!--  视图加载后再执行首次导航，避免在 ViewModel 构造函数内依赖 Region 时序  -->
         <b:Interaction.Triggers>
             <b:EventTrigger EventName="Loaded">
@@ -438,7 +150,7 @@
                       Style="{StaticResource OverlayScrollViewerStyle}">
             <StackPanel>
                 <!--  顶部区域：汉堡按钮 + Logo  -->
-                <Border Padding="12,14,12,10">
+                <Border Padding="{StaticResource SidebarHeaderPadding}">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -447,35 +159,30 @@
 
                         <Button Command="{Binding ToggleSidebarCommand}"
                                 Style="{StaticResource IconButtonStyle}"
-                                Width="32" Height="32"
+                                Width="{StaticResource SidebarHamburgerButtonSize}"
+                                Height="{StaticResource SidebarHamburgerButtonSize}"
                                 AutomationProperties.Name="展开或折叠侧边栏">
                             <TextBlock Text="&#xE700;"
-                                       FontFamily="{StaticResource IconFont}"
-                                       FontSize="16" />
+                                       Style="{StaticResource SidebarHamburgerIconStyle}" />
                         </Button>
 
                         <TextBlock Grid.Column="1"
                                    Text="Allinone"
-                                   Foreground="#1A1C2E"
-                                   FontSize="17"
-                                   FontWeight="Bold"
-                                   VerticalAlignment="Center"
-                                   Margin="8,0,0,0"
-                                   TextOptions.TextFormattingMode="Ideal"
+                                   Style="{StaticResource SidebarLogoStyle}"
                                    Visibility="{Binding IsSidebarExpanded, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}" />
                     </Grid>
                 </Border>
 
                 <!--  分隔线（折叠时隐藏）  -->
-                <Rectangle Height="1"
+                <Rectangle Height="{StaticResource SidebarDividerHeight}"
                            Fill="{StaticResource SidebarDivider}"
-                           Margin="14,0"
+                           Margin="{StaticResource SidebarDividerMargin}"
                            Visibility="{Binding IsSidebarExpanded, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}" />
 
                 <!--  菜单列表：展开/折叠切换模板  -->
                 <ItemsControl x:Name="MenuList"
                               ItemsSource="{Binding MenuItems}"
-                              Margin="0,8,0,0">
+                              Margin="{StaticResource SidebarMenuMargin}">
                     <ItemsControl.Style>
                         <Style TargetType="ItemsControl">
                             <Setter Property="ItemTemplate" Value="{StaticResource GroupTemplate}" />
@@ -490,26 +197,7 @@
 
                 <!--  导航失败提示（折叠态隐藏；成功导航后自动清空）  -->
                 <TextBlock Text="{Binding NavigationError}"
-                           Margin="14,8,14,12"
-                           Foreground="{StaticResource SidebarErrorFg}"
-                           FontSize="11"
-                           TextWrapping="Wrap"
-                           TextOptions.TextFormattingMode="Ideal">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding HasNavigationError}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                                <!--  后声明优先：折叠态下即使有错误也不显示  -->
-                                <DataTrigger Binding="{Binding IsSidebarExpanded}" Value="False">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
+                           Style="{StaticResource SidebarErrorTextStyle}" />
             </StackPanel>
         </ScrollViewer>
     </Border>

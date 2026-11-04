@@ -14,6 +14,7 @@
                 <ResourceDictionary Source="Styles/CheckBoxStyles.xaml" />
                 <ResourceDictionary Source="Styles/InputDataCardStyles.xaml" />
                 <ResourceDictionary Source="Styles/ProgressBarStyles.xaml" />
+                <ResourceDictionary Source="Styles/SidebarStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <!--  字体图标资源（应用级共享：SidebarView、CanToolView 等都引用此 key）  -->
             <FontFamily x:Key="IconFont">Segoe MDL2 Assets</FontFamily>
