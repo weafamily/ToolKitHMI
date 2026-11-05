@@ -796,8 +796,8 @@ finally {
 |--------|----------|----------|
 | 0x01 | `ParseNumberOfDtc` | DTC 数量 + DTC 格式(ISO14229/ISO14230/J1939) + 可用掩码 |
 | 0x02 | `ParseDtcList(true)` | DTC 列表(3B DTC码 + 1B 状态) + 可用掩码 |
-| 0x0A | `ParseDtcList(false)` | DTC 列表(无可用掩码) |
-| 0x03 | `ParseSnapshotIdentification` | DTC 码 + 快照记录数 + 记录编号列表 |
+| 0x0A | `ParseDtcList(true)` | DTC 列表(3B DTC码 + 1B 状态) + 可用掩码（P2-10 修正：与 0x02 同结构） |
+| 0x03 | `ParseSnapshotIdentification` | DTC(3B) + 快照记录号(1B) × N；记录数 = (len-2)/4（无单独数量字节） |
 | 0x04 | `ParseSnapshotRecord` | DTC 码 + 状态 + 快照数据长度 |
 | 0x06 | `ParseExtendedDataRecord` | DTC 码 + 状态 + 扩展数据长度 |
 

@@ -298,15 +298,23 @@ namespace Allinone.Tests.Services
         public void ParseResponse_SubFn03_SnapshotId_ParsesDtcAndRecords()
         {
             var ctx = new UdsServiceContext { Sid = 0x19, SubFunctionId = 0x03 };
-            // 59 03 [DTC: AA BB CC] [numRecords=2] [recordNums: 01 02]
-            var response = new byte[] { 0x59, 0x03, 0xAA, 0xBB, 0xCC, 0x02, 0x01, 0x02 };
+            // ISO 14229-1: 59 03 后为 [DTC 3B + SnapshotRecordNumber 1B] × N，没有单独的数量字节
+            // 记录1: AA BB CC / 01，记录2: DD EE FF / 02
+            var response = new byte[]
+            {
+                0x59, 0x03,
+                0xAA, 0xBB, 0xCC, 0x01,
+                0xDD, 0xEE, 0xFF, 0x02
+            };
 
             var result = _handler.ParseResponse(response, ctx);
 
             result.Success.Should().BeTrue();
+            result.Message.Should().Contain("2 个记录");
             result.Message.Should().Contain("AABBCC");
-            result.Message.Should().Contain("2");
-            result.Message.Should().Contain("1, 2");
+            result.Message.Should().Contain("记录号: 1");
+            result.Message.Should().Contain("DDEEFF");
+            result.Message.Should().Contain("记录号: 2");
         }
 
         [Fact]

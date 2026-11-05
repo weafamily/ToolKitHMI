@@ -148,6 +148,7 @@ namespace Allinone.Models.Uds
         }
 
         private string _requestDataLines = string.Empty;
+        private IReadOnlyList<UdsLogFrameRow> _requestFrameRows = Array.Empty<UdsLogFrameRow>();
 
         /// <summary>
         /// 请求报文显示行（物化缓存）。有帧日志时按“请求流”逐帧生成：
@@ -156,11 +157,32 @@ namespace Allinone.Models.Uds
         /// </summary>
         public string RequestDataLines => _requestDataLines;
 
+        /// <summary>
+        /// 请求报文逐行显示模型：与 <see cref="ResponseFrameRows"/> 同一行格式与同一套渲染控件，
+        /// 保证 TX/RX 两列（含流控帧行）起点与列宽完全一致。
+        /// </summary>
+        public IReadOnlyList<UdsLogFrameRow> RequestFrameRows => _requestFrameRows;
+
         private void RefreshRequestDataLines()
         {
-            _requestDataLines = BuildFrameDisplayLines(
+            IReadOnlyList<UdsLogFrameRow> rows = BuildFrameRows(
                 UdsMessageFormatter.SelectRequestFrames(FrameLogs), RequestData);
+            _requestFrameRows = rows;
+            _requestDataLines = JoinRowText(rows);
+
+            RaisePropertyChanged(nameof(RequestFrameRows));
             RaisePropertyChanged(nameof(RequestDataLines));
+        }
+
+        private static string JoinRowText(IReadOnlyList<UdsLogFrameRow> rows)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (UdsLogFrameRow row in rows)
+            {
+                if (sb.Length > 0) sb.Append('\n');
+                sb.Append(row.Text);
+            }
+            return sb.ToString();
         }
 
         private string _responseDataLines = string.Empty;
@@ -173,50 +195,75 @@ namespace Allinone.Models.Uds
         /// </summary>
         public string ResponseDataLines => _responseDataLines;
 
+        private IReadOnlyList<UdsLogFrameRow> _responseFrameRows = Array.Empty<UdsLogFrameRow>();
+
+        /// <summary>
+        /// 响应报文逐行显示模型（含方向标记）：XAML 逐行渲染以按帧着色——
+        /// 接收帧使用响应状态色（肯定绿/否定橙），发送方向流控帧（TX 30 xx）使用请求侧颜色，
+        /// 与请求行（TX 帧）一致；`ResponseDataLines` 为同源的纯文本拼接。
+        /// </summary>
+        public IReadOnlyList<UdsLogFrameRow> ResponseFrameRows => _responseFrameRows;
+
         private void RefreshResponseDataLines()
         {
-            _responseDataLines = BuildFrameDisplayLines(
+            IReadOnlyList<UdsLogFrameRow> rows = BuildFrameRows(
                 UdsMessageFormatter.SelectExchangeFrames(FrameLogs), ResponseData);
+            _responseFrameRows = rows;
+            _responseDataLines = JoinRowText(rows);
+
+            RaisePropertyChanged(nameof(ResponseFrameRows));
             RaisePropertyChanged(nameof(ResponseDataLines));
         }
 
         /// <summary>
-        /// 逐帧显示行生成：每帧首行 "{CANID} {帧长} {数据}"，超过 8 字节按 8 字节续行
-        /// 并缩进对齐到数据列；无帧时回退到给定 hex 串的 8 字节换行。
+        /// 逐帧显示行生成：每帧首行 "{CANID} {帧长} {数据}"（帧长按帧字节数 HEX，无省略、无前导缩进），
+        /// 超过 8 字节按 8 字节续行并缩进对齐到数据列；无帧时回退到给定 hex 串的 8 字节换行（单行模型）。
         /// </summary>
-        private static string BuildFrameDisplayLines(IReadOnlyList<IsoTpFrameLog> frames, string fallbackHex)
+        private static IReadOnlyList<UdsLogFrameRow> BuildFrameRows(
+            IReadOnlyList<IsoTpFrameLog> frames, string fallbackHex)
         {
             if (frames.Count == 0)
-                return FormatHexLines(fallbackHex);
+            {
+                return new[]
+                {
+                    new UdsLogFrameRow { Text = FormatHexLines(fallbackHex), IsTx = false }
+                };
+            }
 
-            var sb = new System.Text.StringBuilder();
+            var rows = new List<UdsLogFrameRow>();
             foreach (IsoTpFrameLog frame in frames)
             {
                 byte[] raw = frame.RawData ?? Array.Empty<byte>();
+                if (raw.Length == 0)
+                    continue;
+
                 string canId = frame.CanId.ToString("X");
                 string frameLen = raw.Length.ToString("X2");
                 int prefixLength = canId.Length + 1 + frameLen.Length + 1;
+                bool isTx = frame.Direction == IsoTpFrameDirection.Send;
 
+                var current = new System.Text.StringBuilder();
                 for (int i = 0; i < raw.Length; i++)
                 {
                     if (i == 0)
                     {
-                        if (sb.Length > 0) sb.Append('\n');
-                        sb.Append(canId).Append(' ').Append(frameLen).Append(' ');
+                        current.Append(canId).Append(' ').Append(frameLen).Append(' ');
                     }
                     else if (i % 8 == 0)
                     {
                         // 续行对齐到帧数据列（与首行 CAN ID/帧长占位等宽）
-                        sb.Append('\n').Append(' ', prefixLength);
+                        rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx });
+                        current.Clear().Append(' ', prefixLength);
                     }
                     else
                     {
-                        sb.Append(' ');
+                        current.Append(' ');
                     }
-                    sb.Append(raw[i].ToString("X2"));
+                    current.Append(raw[i].ToString("X2"));
                 }
+                rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx });
             }
-            return sb.ToString();
+            return rows;
         }
 
         /// <summary>将十六进制字节串按每 8 字节一行拆行（以换行符连接），保持等宽字体下对齐。</summary>
@@ -380,7 +427,9 @@ namespace Allinone.Models.Uds
 
         /// <summary>
         /// 右侧解析面板内容：
-        /// 否定响应 → NRC 码与描述；0x22 读数据肯定响应 → 长度 + 每 8 字节一行（十六进制 + ASCII）；
+        /// 否定响应 → NRC 码与描述；
+        /// 0x19 读 DTC 肯定响应 → DTC 总数 + 逐条 DTC（3 字节故障码 + 状态字节 + 描述）；
+        /// 0x22 读数据肯定响应 → 长度 + 每 8 字节一行（十六进制 + ASCII）；
         /// 其余情况返回空串。
         /// </summary>
         public string ResponseDetailLines
@@ -393,7 +442,13 @@ namespace Allinone.Models.Uds
                     return $"-->NRC:0x{nrc:X2}\n-->{UdsResponse.GetNrcDescriptionStatic(nrc)}";
                 }
 
-                if (!IsPositive || !TryParseSid(Service, out var sid) || sid != 0x22)
+                if (!IsPositive || !TryParseSid(Service, out var sid))
+                    return string.Empty;
+
+                if (sid == 0x19)
+                    return BuildDtcDetailLines();
+
+                if (sid != 0x22)
                     return string.Empty;
 
                 var payload = ParseHexBytes(ResponsePayload);
@@ -424,6 +479,47 @@ namespace Allinone.Models.Uds
                 }
                 return sb.ToString();
             }
+        }
+
+        /// <summary>
+        /// 0x19 读 DTC 肯定响应解析：响应净荷为
+        /// <c>59 &lt;子功能&gt; &lt;statusAvailabilityMask&gt; &lt;DTCAndStatusRecord 4B × N&gt;</c>。
+        /// 只有 0x02 (reportDTCByStatusMask) / 0x0A (reportSupportedDTCs) 的响应是
+        /// DTCAndStatusRecord 列表；0x04 / 0x06 返回的是快照/扩展数据记录
+        /// （<c>59 04/06 &lt;DTC 3B&gt; &lt;status&gt; &lt;记录号/数据…&gt;</c>），
+        /// 不是每 4 字节一条的 DTC 列表，按 <c>(len-3)/4</c> 统计会把记录数据当成成百上千条 DTC——
+        /// 这是 DTC 数量统计错误的来源，故这里只对 0x02 / 0x0A 生成逐条列表。
+        /// 每条格式：<c>$XXXXXX SS ### 描述 ###</c>（DTC 3 字节 + 状态 1 字节）。
+        /// 当前无 DTC 描述库，未收录的故障码统一标记为「未定义的故障码」。
+        /// </summary>
+        private string BuildDtcDetailLines()
+        {
+            var payload = ParseHexBytes(ResponsePayload);
+
+            // 59 + 子功能 + statusAvailabilityMask，其后每 4 字节一条 DTC 记录
+            if (payload.Length < 3)
+                return string.Empty;
+
+            // 子功能可能携带 SPR 位（0x80），统计前先剥离
+            byte subFunction = (byte)(payload[1] & 0x7F);
+            if (subFunction != 0x02 && subFunction != 0x0A)
+                return string.Empty;
+
+            int count = (payload.Length - 3) / 4;
+            var sb = new System.Text.StringBuilder(64 + count * 48);
+            sb.Append("-->DTC Number:").Append(count);
+
+            for (int i = 0; i < count; i++)
+            {
+                int offset = 3 + i * 4;
+                sb.Append('\n').Append('$')
+                  .Append(payload[offset].ToString("X2"))
+                  .Append(payload[offset + 1].ToString("X2"))
+                  .Append(payload[offset + 2].ToString("X2"))
+                  .Append(' ').Append(payload[offset + 3].ToString("X2"))
+                  .Append(" ### 未定义的故障码 ###");
+            }
+            return sb.ToString();
         }
 
         /// <summary>是否存在右侧解析面板内容（供 XAML 显隐绑定）。</summary>
@@ -481,5 +577,15 @@ namespace Allinone.Models.Uds
             }
             return null;
         }
+    }
+
+    /// <summary>
+    /// 响应报文逐行显示模型：<see cref="Text"/> 为该行等宽文本，
+    /// <see cref="IsTx"/> 标识该行所属帧为发送方向（流控帧），XAML 据此使用请求侧前景色。
+    /// </summary>
+    public sealed class UdsLogFrameRow
+    {
+        public string Text { get; set; } = string.Empty;
+        public bool IsTx { get; set; }
     }
 }

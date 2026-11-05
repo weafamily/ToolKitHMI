@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using FluentAssertions;
 using Allinone.Models.Uds;
+using Allinone.Services.Uds.Core;
 using Xunit;
 
 namespace Allinone.Tests.Services
@@ -271,6 +273,123 @@ namespace Allinone.Tests.Services
             };
 
             entry.ResponseDetailLines.Should().BeEmpty("仅 0x22 读数据服务呈现解析面板");
+        }
+
+        // ──────────────── 0x19 读 DTC 解析（2026-11-05） ────────────────
+
+        [Fact]
+        public void ResponseDetailLines_19_0A_Positive_ListsAllDtcsInRequiredFormat()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                IsPositive = true,
+                ResponsePayload = "59 0A AD 91 1A 11 00 91 1B 11 00 91 1B 12 00",
+            };
+
+            entry.ResponseDetailLines.Should().Be(
+                "-->DTC Analyze\n" +
+                "-->DTC Number:3\n" +
+                "$911A11 00 ### 未定义的故障码 ###\n" +
+                "$911B11 00 ### 未定义的故障码 ###\n" +
+                "$911B12 00 ### 未定义的故障码 ###");
+        }
+
+        [Fact]
+        public void ResponseDetailLines_19_01_NumberOfDtcByStatusMask_IsNotDtcRecordList()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                IsPositive = true,
+                ResponsePayload = "59 01 02 03 04 05 06",
+            };
+
+            entry.ResponseDetailLines.Should().BeEmpty("0x19 01 返回的是计数记录，不是 DTCAndStatusRecord");
+        }
+
+        [Fact]
+        public void ResponseDetailLines_19_PositiveWithoutRecords_ReturnsZeroCount()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                IsPositive = true,
+                ResponsePayload = "59 0A AD",
+            };
+
+            entry.ResponseDetailLines.Should().Be("-->DTC Analyze\n-->DTC Number:0");
+        }
+
+        [Fact]
+        public void ResponseDetailLines_19_06_ExtendedDataRecord_IsNotDtcRecordList()
+        {
+            // 0x06 返回扩展数据记录（59 06 DTC status 记录号 数据…），
+            // 不是 4 字节 DTCAndStatusRecord 列表；按 (len-3)/4 统计会把记录数据误判为 DTC
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                IsPositive = true,
+                ResponsePayload =
+                    "59 06 91 1A 11 00 01 10 20 30 40 50 60 70 80 90 A0 B0 C0 D0",
+            };
+
+            entry.ResponseDetailLines.Should().BeEmpty("0x19 06 不是 DTCAndStatusRecord 列表");
+        }
+
+        [Fact]
+        public void ResponseDetailLines_19_0A_WithSprBit_StillListsDtcs()
+        {
+            // 子功能 0x8A = 0x0A | 0x80（SPR 位），统计前应剥离 0x80
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                IsPositive = true,
+                ResponsePayload = "59 8A AD 91 1A 11 00",
+            };
+
+            entry.ResponseDetailLines.Should().Be(
+                "-->DTC Analyze\n" +
+                "-->DTC Number:1\n" +
+                "$911A11 00 ### 未定义的故障码 ###");
+        }
+
+        [Fact]
+        public void ResponseFrameRows_FdMultiFrame_EachFrameStartsWithCanIdAndLength_FlowControlNotIndented()
+        {
+            byte[] ff = new byte[64];
+            ff[0] = 0x15; ff[1] = 0x57;
+            byte[] fc = { 0x30, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            byte[] cf = new byte[64];
+            cf[0] = 0x21;
+
+            var entry = new UdsLogEntry
+            {
+                FrameLogs = new List<IsoTpFrameLog>
+                {
+                    new() { Direction = IsoTpFrameDirection.Receive, CanId = 0x7A5, Kind = IsoTpFrameKind.FirstFrame, RawData = ff },
+                    new() { Direction = IsoTpFrameDirection.Send, CanId = 0x725, Kind = IsoTpFrameKind.FlowControl, RawData = fc },
+                    new() { Direction = IsoTpFrameDirection.Receive, CanId = 0x7A5, Kind = IsoTpFrameKind.ConsecutiveFrame, RawData = cf },
+                }
+            };
+
+            var rows = entry.ResponseFrameRows;
+
+            // 64B 帧 = 8 行；首帧 8 行 + 流控 1 行 + 连续帧 8 行
+            rows.Should().HaveCount(17);
+
+            // 首帧首行必须自带 CAN ID 与帧长，且从行首开始（无前导缩进）
+            rows[0].Text.Should().Be("7A5 40 15 57 00 00 00 00 00 00");
+            rows[0].Text.Should().StartWith("7A5 40");
+            rows[0].IsTx.Should().BeFalse();
+
+            // 流控帧独立成行：自带 TX CAN ID 与帧长，且与首帧行左对齐（无前导空格）
+            rows[8].Text.Should().Be("725 08 30 00 0A 00 00 00 00 00");
+            rows[8].IsTx.Should().BeTrue();
+
+            // 连续帧首行同样自带 CAN ID 与帧长
+            rows[9].Text.Should().StartWith("7A5 40 21 ");
+            rows[9].IsTx.Should().BeFalse();
         }
     }
 }

@@ -899,19 +899,7 @@
                                     <Style TargetType="TextBox">
                                         <Setter Property="ContextMenu" Value="{x:Null}" />
                                     </Style>
-                                    <!-- 响应侧报文样式：肯定响应绿色；否定响应沿用报文长度的橙色 -->
-                                    <Style x:Key="UdsResponseStatusTextStyle" TargetType="TextBox">
-                                        <Setter Property="ContextMenu" Value="{x:Null}" />
-                                        <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPositive}" Value="True">
-                                                <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Status}" Value="Negative">
-                                                <Setter Property="Foreground" Value="#E65100" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
+                                    <!-- 响应侧报文样式已由 ItemsControl 逐行着色承接（见下方 ItemTemplate） -->
                                 </DataTemplate.Resources>
                                 <Grid Margin="10,4">
                                     <Grid.ColumnDefinitions>
@@ -958,34 +946,61 @@
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              ScrollViewer.VerticalScrollBarVisibility="Disabled" />
 
-                                    <!-- 第 2 行：左列请求 / 响应报文 -->
-                                <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,2,0,0">
+                                    <!-- 第 2 行：左列请求 / 响应报文（随内容自然展开，不设内部滚动条） -->
+                                    <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,2,0,0">
 
                                     <!-- 请求行：逐帧报文（每行自带 CAN ID + 帧长 + 帧数据，左对齐；
-                                         与响应行使用同一等宽格式，TX/RX 两列数据列天然对齐） -->
-                                    <TextBox Margin="0"
-                                             Text="{Binding RequestDataLines, Mode=OneWay}"
-                                             Foreground="#6D4C41"
-                                             FontFamily="Consolas, Courier New" FontSize="11"
-                                             TextWrapping="NoWrap" AcceptsReturn="True"
-                                             VerticalAlignment="Top" HorizontalAlignment="Left"
-                                             IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
-                                             BorderThickness="0" Background="Transparent" Padding="0"
-                                             ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                                         与响应行使用同一逐行渲染控件/同一行格式，TX/RX 两列（含流控帧行）严格对齐） -->
+                                    <ItemsControl ItemsSource="{Binding RequestFrameRows, Mode=OneWay}"
+                                                  Margin="0" Padding="0" HorizontalAlignment="Left"
+                                                  Foreground="#6D4C41" IsTabStop="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Text}"
+                                                           FontFamily="Consolas, Courier New" FontSize="11"
+                                                           TextWrapping="NoWrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
 
                                     <!-- 响应行：逐帧报文（每行自带 CAN ID + 帧长 + 帧数据，左对齐；
-                                         接收首帧/连续帧/流控帧均独立成行，与标准总线数据流一致） -->
-                                    <TextBox Margin="0,2,0,0"
-                                             Text="{Binding ResponseDataLines, Mode=OneWay}"
-                                             Style="{StaticResource UdsResponseStatusTextStyle}"
-                                             FontFamily="Consolas, Courier New" FontSize="11"
-                                             TextWrapping="NoWrap" AcceptsReturn="True"
-                                             VerticalAlignment="Top" HorizontalAlignment="Left"
-                                             IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
-                                             BorderThickness="0" Background="Transparent" Padding="0"
-                                             ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                                         接收首帧/连续帧/流控帧均独立成行；逐行渲染以按帧着色——
+                                         接收帧用响应状态色，发送方向流控帧（TX 30 xx）用请求侧颜色） -->
+                                    <ItemsControl ItemsSource="{Binding ResponseFrameRows, Mode=OneWay}"
+                                                  Margin="0,2,0,0" HorizontalAlignment="Left"
+                                                  IsTabStop="False">
+                                        <ItemsControl.Style>
+                                            <Style TargetType="ItemsControl">
+                                                <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPositive}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="Negative">
+                                                        <Setter Property="Foreground" Value="#E65100" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ItemsControl.Style>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Text}"
+                                                           FontFamily="Consolas, Courier New" FontSize="11"
+                                                           TextWrapping="NoWrap">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Style.Triggers>
+                                                                <!-- 发送方向帧（流控帧）与请求行同色 -->
+                                                                <DataTrigger Binding="{Binding IsTx}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#6D4C41" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </StackPanel>
 
                                     <!-- 右列：0x22 肯定响应的解析内容（长度 + 每 8 字节 hex/ASCII），与左侧 TX 报文行对齐 -->

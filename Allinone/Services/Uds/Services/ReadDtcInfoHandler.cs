@@ -140,27 +140,28 @@ namespace Allinone.Services.Uds.Services
 
         /// <summary>
         /// 0x03 reportDTCSnapshotIdentification
-        /// 响应: 59 03 [DTC_H DTC_M DTC_L] [numOfRecords] [recordNum1] [recordNum2]...
+        /// 响应: 59 03 [DTC_H DTC_M DTC_L SnapshotRecordNumber]×N
+        ///   ISO 14229-1 该子功能**没有单独的记录数量字节**：响应由若干 4 字节记录组成，
+        ///   记录数 = (data.Length - 2) / 4。此前把首条记录的第 4 字节（快照记录号）当作
+        ///   "记录数量"，并据此读取后续编号，导致记录数量统计错误。
         /// </summary>
         private static string ParseSnapshotIdentification(byte[] data)
         {
-            if (data.Length < 5)
+            if (data.Length < 6)
                 return "快照标识响应数据不完整";
 
-            string dtcCode = $"{data[2]:X2}{data[3]:X2}{data[4]:X2}";
-            int numRecords = data.Length > 5 ? data[5] : 0;
-
+            int recordCount = (data.Length - 2) / 4;
             var sb = new StringBuilder();
-            sb.Append($"DTC {dtcCode} 快照标识: {numRecords} 个记录");
-            if (numRecords > 0 && data.Length > 6)
+            sb.Append($"DTC 快照标识: {recordCount} 个记录");
+            for (int i = 0; i < recordCount; i++)
             {
-                var recordNums = new int[Math.Min(numRecords, data.Length - 6)];
-                for (int i = 0; i < recordNums.Length; i++)
-                    recordNums[i] = data[6 + i];
-                sb.Append(" (编号: ");
-                sb.Append(string.Join(", ", recordNums));
-                sb.Append(')');
+                int offset = 2 + i * 4;
+                string dtcCode = $"{data[offset]:X2}{data[offset + 1]:X2}{data[offset + 2]:X2}";
+                byte recordNumber = data[offset + 3];
+                sb.Append(i == 0 ? " (DTC: " : ", DTC: ").Append(dtcCode)
+                  .Append(" 记录号: ").Append(recordNumber);
             }
+            sb.Append(')');
             return sb.ToString();
         }
 

@@ -329,6 +329,8 @@ namespace Allinone.Tests.Services
             entries[1].ResponseDataLength.Should().Be(5, "响应长度按显示帧字节计数");
             entries[1].RequestDataLines.Should().Be("7E0 04 03 22 F1 90",
                 "请求列逐帧展示：与响应列同一行格式（CAN ID + 帧长 + 帧数据）");
+            entries[1].RequestFrameRows.Should().HaveCount(1);
+            entries[1].RequestFrameRows[0].IsTx.Should().BeTrue();
             stack.Dispose();
         }
 
@@ -975,6 +977,10 @@ namespace Allinone.Tests.Services
                 "7E0 08 30 00 0A 00 00 00 00 00\n" +
                 "7E8 08 21 04 05 06 07 00 00 00",
                 "响应列逐帧展示：首帧/流控帧/连续帧均自带 CAN ID 与帧长");
+            entry.ResponseFrameRows.Should().HaveCount(3);
+            entry.ResponseFrameRows[0].IsTx.Should().BeFalse("接收首帧按响应状态色显示");
+            entry.ResponseFrameRows[1].IsTx.Should().BeTrue("TX 流控帧按请求侧颜色显示（与 19 0A 请求单帧同色）");
+            entry.ResponseFrameRows[2].IsTx.Should().BeFalse("接收连续帧按响应状态色显示");
             sentFrames.Should().Contain(f => f.Length == 8 && f[0] == 0x30,
                 "接收多帧响应时测试端须发送流控帧（30）");
             stack.Dispose();
