@@ -159,7 +159,7 @@ namespace Allinone.ViewModels
                     // CAN 页面 KeepAlive=true（常驻）
                     new MenuItemModel
                     {
-                        Title = "CAN",
+                        Title = "CAN调试",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/canoe.png",
                         TargetView = "CanToolView"
@@ -167,7 +167,7 @@ namespace Allinone.ViewModels
                     // UDS 页面 KeepAlive=true（常驻）
                     new MenuItemModel
                     {
-                        Title = "UDS",
+                        Title = "UDS诊断",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/iso.png",
                         TargetView = "UdsToolView"
@@ -221,7 +221,7 @@ namespace Allinone.ViewModels
                     // 解析源代码导出 JSON 配置 — KeepAlive=false
                     new MenuItemModel
                     {
-                        Title = "解析源代码导出JSON配置",
+                        Title = "解析源代码导出JSON文件",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/json.png",
                         TargetView = "HwaJsonGenerationView"
@@ -229,23 +229,23 @@ namespace Allinone.ViewModels
                     // 解析枚举成员生成测试代码 — KeepAlive=false
                     new MenuItemModel
                     {
-                        Title = "解析枚举成员生成测试代码",
+                        Title = "生成IO测试代码",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/enum.png",
                         TargetView = "HwaCodeGenerationView"
                     },
-                    // EPRM 信号提取工具 — KeepAlive=false
+                    // EPRM 信号Mapping工具 — KeepAlive=false
                     new MenuItemModel
                     {
-                        Title = "EPRM信号提取工具",
+                        Title = "NVM接口自动Mapping",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/xlsx.png",
                         TargetView = "Excel2NvmSignalView"
                     },
-                    // CDD 模块信号拆分 + 源文件映射 — KeepAlive=false
+                    // 模块信号拆分 + 源文件映射 — KeepAlive=false
                     new MenuItemModel
                     {
-                        Title = "CDD信号映射检查",
+                        Title = "RTE接口映射检查",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/check.png",
                         TargetView = "CddSignalMappingView"

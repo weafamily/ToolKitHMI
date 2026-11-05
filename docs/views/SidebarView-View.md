@@ -19,7 +19,7 @@
 
 | UC | 场景 | 前置 | 主流程 | 结果 |
 |---|---|---|---|---|
-| UC-SB-01 | 应用启动默认落地 | 应用启动、Sidebar 视图 `Loaded` | `InitializeCommand` 选中第一个子项 | 「CAN」高亮，`ContentRegion` 显示 `CanToolView` |
+| UC-SB-01 | 应用启动默认落地 | 应用启动、Sidebar 视图 `Loaded` | `InitializeCommand` 选中第一个子项 | 「CAN调试」高亮，`ContentRegion` 显示 `CanToolView` |
 | UC-SB-02 | 切换功能页 | 侧边栏可见 | 点击任一子项（如 ANALOG） | 该项高亮（其余取消），导航到对应 View |
 | UC-SB-03 | 折叠侧边栏取得更大内容区 | 侧边栏展开（默认折叠） | 点击顶部汉堡按钮 | 宽度 220 ↔ 56 切换，标题/分组标题隐藏，仅留放大图标 |
 | UC-SB-04 | 折叠某个分组 | 侧边栏展开 | 点击分组标题 | 该分组子项隐藏，箭头由 0° 转 -90° |
@@ -32,7 +32,7 @@
 | # | 功能 | 触发 | 实现位置 | 说明 |
 |---|---|---|---|---|
 | F-01 | 构建菜单树（3 分组 / 9 子项） | 构造函数 | `SidebarViewModel.cs:36, 149-257` | 硬编码，不读配置文件 |
-| F-02 | 默认选中并导航首项 | 视图 `Loaded` → `InitializeCommand` | `SidebarViewModel.cs:96, 122-139`；`SidebarView.xaml:157-161` | 首项 = 「CAN」→ `CanToolView`；幂等，重复触发只导航一次 |
+| F-02 | 默认选中并导航首项 | 视图 `Loaded` → `InitializeCommand` | `SidebarViewModel.cs:96, 122-139`；`SidebarView.xaml:157-161` | 首项 = 「CAN调试」→ `CanToolView`；幂等，重复触发只导航一次 |
 | F-03 | 侧边栏展开/折叠 | 汉堡按钮 | `SidebarViewModel.cs:101-105`；`SidebarView.xaml:173` | `IsSidebarExpanded` 默认 `false`（`:80-84`）；宽度切换由 `SidebarStyles.xaml:275-283` 的 `SidebarRootBorderStyle` 驱动 |
 | F-04 | 分组展开/折叠 | 分组标题按钮 | `SidebarViewModel.cs:108-112`；`SidebarView.xaml:22-51` | 仅 `IsGroup==true` 生效；章节标签无整行悬停，仅标题/箭头变色；组内选中时左侧显示 2px 父组强调条 |
 | F-05 | 选中子项 | 子项按钮（展开态/折叠态两套模板） | `SidebarViewModel.cs:115-119`；`SidebarView.xaml:54, 129` | 分组项、空 TargetView 被拒绝 |
@@ -163,9 +163,9 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 
 **A. `InitializeMenu()`（`:149-257`，构造函数中调用）**
 
-1. 追加分组「通信工具」（`:152-177`）：`CAN` → `CanToolView`、`UDS` → `UdsToolView`。
+1. 追加分组「通信工具」（`:152-177`）：`CAN调试` → `CanToolView`、`UDS诊断` → `UdsToolView`。
 2. 追加分组「输入采集输出控制」（`:179-213`）：`INPUT` → `InputDataView`、`OUTPUT` → `OutputDataView`、`ANALOG` → `AnalogDataView`。
-3. 追加分组「开发工具箱」（`:214-257`）：`解析源代码导出JSON配置` → `HwaJsonGenerationView`、`解析枚举成员生成测试代码` → `HwaCodeGenerationView`、`EPRM信号提取工具` → `Excel2NvmSignalView`、`CDD信号映射检查` → `CddSignalMappingView`。
+3. 追加分组「开发工具箱」（`:214-257`）：`解析源代码导出JSON文件` → `HwaJsonGenerationView`、`生成IO测试代码` → `HwaCodeGenerationView`、`NVM接口自动Mapping` → `Excel2NvmSignalView`、`RTE接口映射检查` → `CddSignalMappingView`。
 4. 三个分组均 `IsGroup=true`、`IsExpanded=true`；子项 `IconKind=Image` 且 `Icon` 为 pack 相对路径。
 5. 构造函数**不再导航**；首次选中/导航由 `InitializeCommand`（视图 `Loaded`）触发。
 
@@ -277,15 +277,15 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 
 | 分组 | 菜单标题 | `TargetView` | `App.xaml.cs` 注册 | ViewModel `KeepAlive` |
 |---|---|---|---|---|
-| 通信工具 | CAN | `CanToolView` | :443 | `true`（`CanToolViewModel.cs:1889`） |
-| 通信工具 | UDS | `UdsToolView` | :444 | `true`（`UdsToolViewModel.cs:2627`） |
+| 通信工具 | CAN调试 | `CanToolView` | :443 | `true`（`CanToolViewModel.cs:1889`） |
+| 通信工具 | UDS诊断 | `UdsToolView` | :444 | `true`（`UdsToolViewModel.cs:2627`） |
 | 输入采集输出控制 | INPUT | `InputDataView` | :439 | `false`（`InputDataViewModel.cs:419`） |
 | 输入采集输出控制 | OUTPUT | `OutputDataView` | :440 | `false`（`OutputDataViewModel.cs:813`） |
 | 输入采集输出控制 | ANALOG | `AnalogDataView` | :441 | `false`（`AnalogDataViewModel.cs:425`） |
-| 开发工具箱 | 解析源代码导出JSON配置 | `HwaJsonGenerationView` | :445 | `false`（`HwaJsonGenerationViewModel.cs:541`） |
-| 开发工具箱 | 解析枚举成员生成测试代码 | `HwaCodeGenerationView` | :442 | `false`（`HwaCodeGenerationViewModel.cs:1311`） |
-| 开发工具箱 | EPRM信号提取工具 | `Excel2NvmSignalView` | :446 | `false`（`Excel2NvmSignalViewModel.cs:806`） |
-| 开发工具箱 | CDD信号映射检查 | `CddSignalMappingView` | :447 | `false`（`CddSignalMappingViewModel.cs:911`） |
+| 开发工具箱 | 解析源代码导出JSON文件 | `HwaJsonGenerationView` | :445 | `false`（`HwaJsonGenerationViewModel.cs:541`） |
+| 开发工具箱 | 生成IO测试代码 | `HwaCodeGenerationView` | :442 | `false`（`HwaCodeGenerationViewModel.cs:1311`） |
+| 开发工具箱 | NVM接口自动Mapping | `Excel2NvmSignalView` | :446 | `false`（`Excel2NvmSignalViewModel.cs:806`） |
+| 开发工具箱 | RTE接口映射检查 | `CddSignalMappingView` | :447 | `false`（`CddSignalMappingViewModel.cs:911`） |
 
 区域名常量（`Constants/RegionNames.cs`）：
 
@@ -346,14 +346,14 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | 编号 | 前置条件 | 操作 | 期望结果 |
 |---|---|---|---|
 | AC-SB-01 | Mock `IRegionManager`、`ILogService` | `new SidebarViewModel(rm, log)` | `MenuItems.Count == 3`；标题依次为「通信工具」「输入采集输出控制」「开发工具箱」 |
-| AC-SB-02 | 同上 | 统计所有 `Children` | 共 9 个子项；顺序为 CAN, UDS, INPUT, OUTPUT, ANALOG, 解析源代码导出JSON配置, 解析枚举成员生成测试代码, EPRM信号提取工具, CDD信号映射检查 |
+| AC-SB-02 | 同上 | 统计所有 `Children` | 共 9 个子项；顺序为 CAN调试, UDS诊断, INPUT, OUTPUT, ANALOG, 解析源代码导出JSON文件, 生成IO测试代码, NVM接口自动Mapping, RTE接口映射检查 |
 | AC-SB-03 | 同上 | 检查每个分组 | `IsGroup==true`、`IsExpanded==true`、`TargetView==null` |
 | AC-SB-04 | 同上 | 检查每个子项 | `IsGroup==false`、`IconKind==MenuIconType.Image`、`Icon` 以 `/Allinone;component/Assets/` 开头、`TargetView` 非空 |
 | AC-SB-05 | 构造完成、未执行 Initialize | 检查 `SelectedItem` 与导航 | `SelectedItem==null`；`RequestNavigate` 未被调用 |
-| AC-SB-06 | 同上 | 执行 `InitializeCommand` | 选中 CAN；`RequestNavigate("ContentRegion", "CanToolView", callback)` 调用 1 次 |
+| AC-SB-06 | 同上 | 执行 `InitializeCommand` | 选中 CAN调试；`RequestNavigate("ContentRegion", "CanToolView", callback)` 调用 1 次 |
 | AC-SB-07 | 已执行 Initialize | 再次执行 `InitializeCommand` | 不新增导航（幂等） |
 | AC-SB-08 | 已执行 Initialize | 执行 `SelectItemCommand`（ANALOG 项） | `RequestNavigate` 以 `("ContentRegion","AnalogDataView",...)` 调用；`SelectedItem` 为 ANALOG |
-| AC-SB-09 | 同 AC-SB-08 | 检查高亮 | ANALOG `IsSelected==true`；CAN 及其余全部 `false`（唯一性） |
+| AC-SB-09 | 同 AC-SB-08 | 检查高亮 | ANALOG `IsSelected==true`；CAN调试 及其余全部 `false`（唯一性） |
 | AC-SB-10 | 已选中 ANALOG | 再次执行 `SelectItemCommand`（同一 ANALOG 实例） | `RequestNavigate` **不再新增调用**（引用相等去重，`:268`） |
 | AC-SB-11 | 构造完成 | 执行 `SelectItemCommand(null)` / 分组项 | 无导航、无异常、`SelectedItem` 不变 |
 | AC-SB-12 | 构造完成 | `SelectedItem` 赋值 | 编译期不可赋值（private set）；导航仅由命令触发 |
@@ -362,7 +362,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | AC-SB-15 | 分组「开发工具箱」`IsExpanded==true` | 执行 `ToggleGroupCommand(该分组)` | `IsExpanded==false`，`PropertyChanged` 触发 |
 | AC-SB-16 | 同上 | 执行 `ToggleGroupCommand(子项)` | 无变化（`IsGroup==false` 被拒） |
 | AC-SB-17 | 同上 | 执行 `ToggleGroupCommand(null)` | 无异常、无变化 |
-| AC-SB-18 | 回调返回 `Success=false` + `Exception("Region 不存在")` | 先选中 CAN，再选中 ANALOG 并触发回调 | `ILogService.Error` 被调用；`SelectedItem` 回滚为 CAN；ANALOG `IsSelected==false`；`NavigationError` 含标题与异常文本 |
+| AC-SB-18 | 回调返回 `Success=false` + `Exception("Region 不存在")` | 先选中 CAN调试，再选中 ANALOG 并触发回调 | `ILogService.Error` 被调用；`SelectedItem` 回滚为 CAN调试；ANALOG `IsSelected==false`；`NavigationError` 含标题与异常文本 |
 | AC-SB-19 | 回调传入 `Success=false` 且 `Exception==null` | 同上 | 提示含 `未知原因`，不抛 `NullReferenceException` |
 | AC-SB-20 | 旧导航回调延迟返回失败 | 已选中 ANALOG 后点击 INPUT，再触发 ANALOG 的失败回调 | 仍选中 INPUT，不回滚，不写 `NavigationError`（防串台） |
 | AC-SB-21 | 导航成功后 | 先制造错误，再点击 OUTPUT | `NavigationError` 在导航开始时清空；`HasNavigationError==false` |

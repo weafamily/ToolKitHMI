@@ -73,8 +73,8 @@ namespace Allinone.Tests.ViewModels
             var children = vm.MenuItems.SelectMany(group => group.Children).ToList();
             children.Should().HaveCount(9);
             children.Select(item => item.Title).Should().Equal(
-                "CAN", "UDS", "INPUT", "OUTPUT", "ANALOG",
-                "解析源代码导出JSON配置", "解析枚举成员生成测试代码", "EPRM信号提取工具", "CDD信号映射检查");
+                "CAN调试", "UDS诊断", "INPUT", "OUTPUT", "ANALOG",
+                "解析源代码导出JSON文件", "生成IO测试代码", "NVM接口自动Mapping", "RTE接口映射检查");
             children.Select(item => item.TargetView).Should().Equal(
                 "CanToolView", "UdsToolView", "InputDataView", "OutputDataView", "AnalogDataView",
                 "HwaJsonGenerationView", "HwaCodeGenerationView", "Excel2NvmSignalView", "CddSignalMappingView");
@@ -99,7 +99,7 @@ namespace Allinone.Tests.ViewModels
             calls[0].Target.OriginalString.Should().Be("CanToolView");
 
             vm.SelectedItem.Should().NotBeNull();
-            vm.SelectedItem!.Title.Should().Be("CAN");
+            vm.SelectedItem!.Title.Should().Be("CAN调试");
             vm.SelectedItem.IsSelected.Should().BeTrue();
         }
 
@@ -118,7 +118,7 @@ namespace Allinone.Tests.ViewModels
             vm.MenuItems.SelectMany(group => group.Children)
                 .Count(item => item.IsSelected).Should().Be(1);
             analog.IsSelected.Should().BeTrue();
-            FindItem(vm, "CAN").IsSelected.Should().BeFalse();
+            FindItem(vm, "CAN调试").IsSelected.Should().BeFalse();
         }
 
         [Fact]
@@ -160,8 +160,8 @@ namespace Allinone.Tests.ViewModels
 
             calls[^1].Callback(CreateResult(false, new InvalidOperationException("Region 不存在")));
 
-            vm.SelectedItem.Should().Be(FindItem(vm, "CAN"), "失败应回滚到上一选中项");
-            FindItem(vm, "CAN").IsSelected.Should().BeTrue();
+            vm.SelectedItem.Should().Be(FindItem(vm, "CAN调试"), "失败应回滚到上一选中项");
+            FindItem(vm, "CAN调试").IsSelected.Should().BeTrue();
             analog.IsSelected.Should().BeFalse();
             vm.HasNavigationError.Should().BeTrue();
             vm.NavigationError.Should().Contain("ANALOG").And.Contain("Region 不存在");
