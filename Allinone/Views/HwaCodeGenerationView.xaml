@@ -34,32 +34,27 @@
         <!-- 校验反馈色：单元格非法文本红（Error）/ 帧ID校验通过绿（Success） -->
         <SolidColorBrush x:Key="CanIdError" Color="#E53935" />
         <SolidColorBrush x:Key="CanIdSuccess" Color="#2E7D32" />
-        <!--  DataGrid 列标题背景 — 湖绿 #56ACAC 同色系渐变（顶亮 → 底暗）。
-              与 CanToolView 的 CanToolHeaderBg 色值一致（按约定两页各自持有一份，改色需两侧同步）；
-              借用 UdsToolView「UDS 诊断工具」标题栏渐变的分层手法（3 段 0 / 0.5 / 1），
-              色相锁定湖绿（H=180）只升降明度：L 55.5% → 50.6% → 39.8%  -->
+        <!--  DataGrid 列标题背景 — 对齐 UdsToolView「UDS 诊断工具」标题栏渐变（UdsToolbarBg）：
+              顶亮白 → 蓝灰，3 段 0 / 0.5 / 1 同款分层（#F7FAFF → #D3E1F2 → #B4C8E3）  -->
         <LinearGradientBrush x:Key="HwaHeaderBg" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#63B8B8" Offset="0" />
-            <GradientStop Color="#56ACAC" Offset="0.5" />
-            <GradientStop Color="#3F8C8C" Offset="1" />
+            <GradientStop Color="#F7FAFF" Offset="0" />
+            <GradientStop Color="#D3E1F2" Offset="0.5" />
+            <GradientStop Color="#B4C8E3" Offset="1" />
         </LinearGradientBrush>
-        <!--  拖拽区配色 — 与 DataGrid 列标题渐变（HwaHeaderBg）同族：底 / 描边 / 图标 / 主提示
-              同取湖绿 H=180、S≈34%，仅按明度分层（底 L 93% → 图标 L 45.5% → 主提示 L 27%；
-              图标明度落在列头渐变区间内，界于中点 50.6% 与底端 39.8% 之间）；
-              次提示降饱和至 S≈10%（湖绿灰，L 42%）作弱化层级。
-              描边为横向渐变（0,0→1,0，L 65% → 52.5% → 40%，左亮右暗）：色阶落在上/下两条约 760px 长边上；
-              竖直渐变时仅左右两条 110px 短边承载且 ΔL 仅 10 档、肉眼近乎不可辨，故改为长边承载并加倍幅度，左端维持加深后的 #87C4C4。
-              原为黄绿系（#F0F7E6 底 + #C8E6B4 描边 + #5CB85C 图标 + #3C763D 文字），与湖绿列头冷暖相冲；
-              新配色亦贴近右列 CanId 面板的 Teal 系（保存 .c 按钮 #00796B），三者同属青绿家族  -->
-        <SolidColorBrush x:Key="DropZoneBg" Color="#E7F3F3" />
+        <!--  拖拽区配色 — 与 DataGrid 列标题（HwaHeaderBg：UDS 标题栏蓝灰渐变）同色系：
+              统一取蓝灰 H≈213，仅按明度分层（底 L 95% → 图标 L 51% → 主提示 L 25%）；
+              次提示降饱和至 S≈15%（蓝灰，L 51%）作弱化层级。
+              描边为横向渐变（0,0→1,0，L 76% → 68% → 56%，左亮右暗）：色阶落在上/下两条约 760px 长边上；
+              竖直渐变时仅左右两条 110px 短边承载且 ΔL 仅 10 档、肉眼近乎不可辨，故改为长边承载并加倍幅度  -->
+        <SolidColorBrush x:Key="DropZoneBg" Color="#EDF3FA" />
         <LinearGradientBrush x:Key="DropZoneBorder" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#87C4C4" Offset="0" />
-            <GradientStop Color="#5DAFAF" Offset="0.5" />
-            <GradientStop Color="#438989" Offset="1" />
+            <GradientStop Color="#9BB8D8" Offset="0" />
+            <GradientStop Color="#7D9FC7" Offset="0.5" />
+            <GradientStop Color="#6285AC" Offset="1" />
         </LinearGradientBrush>
-        <SolidColorBrush x:Key="DropZoneIcon" Color="#4C9C9C" />
-        <SolidColorBrush x:Key="DropZoneText" Color="#2D5C5C" />
-        <SolidColorBrush x:Key="DropZoneHint" Color="#617575" />
+        <SolidColorBrush x:Key="DropZoneIcon" Color="#5C7FA8" />
+        <SolidColorBrush x:Key="DropZoneText" Color="#2A3F57" />
+        <SolidColorBrush x:Key="DropZoneHint" Color="#6E8297" />
         <!-- 帧ID校验结果 Log 列表上限高度：超出后在 ListBox 内部滚动并显示垂直滚动条，
              避免竖向 StackPanel 给予无限高度导致撑满全部条目（外层 ScrollViewer 才滚动） -->
         <sys:Double x:Key="CanIdLogMaxHeight">280</sys:Double>
@@ -130,6 +125,8 @@
             <Setter Property="BorderBrush" Value="#B0BEC5" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Padding" Value="12,6" />
+            <!-- 固定高度 32（原随内容约 29）：略微加高，扩大点击热区 -->
+            <Setter Property="Height" Value="32" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -214,14 +211,15 @@
                 </Setter.Value>
             </Setter>
         </Style>
-    <!--  HwaCodeGenerationView 列标题样式 — 局部覆盖共享样式（与 CanToolView 列头同款湖绿渐变）：
-              背景 HwaHeaderBg 湖绿同色系渐变 + 白字，BasedOn 共享 MaterialDataGridColumnHeaderStyle；
-              与拖拽区（DropZone* 湖绿系）、右列 CanId 面板 Teal 系（保存 .c 按钮 #00796B）同属青绿家族  -->
+    <!--  HwaCodeGenerationView 列标题样式 — 局部覆盖共享样式：
+              背景 HwaHeaderBg 对齐 UdsToolView「UDS 诊断工具」标题栏蓝灰渐变，
+              浅底改用深色文字（同 UdsToolView 标题文字 UdsTextPrimary #333333），
+              BasedOn 共享 MaterialDataGridColumnHeaderStyle  -->
         <Style x:Key="HwaColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="{StaticResource HwaHeaderBg}" />
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Foreground" Value="#333333" />
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
@@ -262,7 +260,7 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <TextBlock Text="解析枚举生成IO测试代码" FontSize="18" FontWeight="Bold" Foreground="#212121" />
+                    <TextBlock Text="生成IO测试代码" FontSize="18" FontWeight="Bold" Foreground="#212121" />
                     <TextBlock Text=".h 头文件 → .c 源文件代码生成工具" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
                 </StackPanel>
 
@@ -315,11 +313,13 @@
                 </StackPanel>
             </Border>
 
-            <!-- ━━━━━━━━━━ Row 3：已勾选统计 + 功能开关 + 类别筛选（同一排） ━━━━━━━━━━ -->
+            <!-- ━━━━━━━━━━ Row 3：已勾选统计 + 功能开关 + 类别筛选（同一排） ━━━━━━━━━━
+                 下内边距 15：与右侧按钮（高 32、下边距 7、中心距底 23）保持同一水平中轴线——
+                 checkbox 行高约 15，中心距底 15 + 7.5 ≈ 22.5 -->
             <Border Grid.Row="3"
                     Background="#FFFFFF"
                     BorderThickness="0"
-                    Padding="0,6"
+                    Padding="0,6,0,15"
                     Margin="0,8,0,0">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -613,13 +613,13 @@
             <DockPanel LastChildFill="True">
 
                 <!-- ── 底部操作按钮（上方无分隔线：与滚动区连为一体，仅白底过渡） ──
-                     纵向内边距上 10 / 下 6：下值与左列 Row3 类别筛选区的 Padding 下值 6 一致，
-                     两侧内容底边同在根 Grid 内容底（12px）之上 6px，保证按钮与左侧
-                     Input/Output/Adc checkbox 底边齐平；上值保持 10 维持与滚动区的留白 -->
+                     纵向内边距上 10 / 下 7：按钮高 32，中心距底 7 + 16 = 23；
+                     左列 Row3 下内边距取 15，checkbox 行中心（15 + 行高/2 ≈ 22.5）与之对齐，
+                     使按钮与 checkbox 在同一水平中轴线上；上值保持 10 维持与滚动区的留白 -->
                 <Border DockPanel.Dock="Bottom"
                         Background="#FFFFFF"
                         BorderThickness="0"
-                        Padding="6,10,6,6">
+                        Padding="6,10,6,7">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -653,7 +653,7 @@
                                    Margin="0,0,0,6"
                                    FontSize="11"
                                    FontWeight="SemiBold">
-                            <Run Text="帧映射手动修正" />
+                            <Run Text="测试帧映射修正" />
                         </TextBlock>
                         <TextBlock Text="默认帧ID分配按JSON配置基址自动计算；直接编辑帧 ID（蓝色 = 手动修正，橙色 = 校验发现重复，红色 = 非法输入）即刻生效并按修正值生成代码，同时自动校验全部帧 ID，校验不通过时保存会被拒绝并提示原因"
                                    FontSize="10"
