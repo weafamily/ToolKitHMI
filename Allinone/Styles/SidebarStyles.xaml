@@ -43,7 +43,7 @@
     <sys:Double x:Key="SidebarGroupTitleFontSize">11</sys:Double>
     <sys:Double x:Key="SidebarItemTitleFontSize">13</sys:Double>
     <sys:Double x:Key="SidebarErrorFontSize">11</sys:Double>
-    <sys:Double x:Key="SidebarSelectionIndicatorSize">6</sys:Double>
+    <sys:Double x:Key="SidebarIconBadgeSize">5</sys:Double>
     <sys:Double x:Key="SidebarSelectionBarWidth">3</sys:Double>
     <sys:Double x:Key="SidebarGroupActiveBarWidth">2</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowWidth">8</sys:Double>
@@ -60,11 +60,12 @@
     <Thickness x:Key="SidebarDividerMargin">14,0</Thickness>
     <Thickness x:Key="SidebarMenuMargin">0,8,0,0</Thickness>
     <Thickness x:Key="SidebarItemTitleMargin">8,0,0,0</Thickness>
+    <Thickness x:Key="SidebarIconBadgeMargin">0,-2,-2,0</Thickness>
     <Thickness x:Key="SidebarErrorMargin">14,8,14,12</Thickness>
     <Thickness x:Key="SidebarScrollThumbMargin">0,2</Thickness>
 
     <CornerRadius x:Key="SidebarIconButtonCornerRadius">4</CornerRadius>
-    <CornerRadius x:Key="SidebarSelectionIndicatorCornerRadius">1</CornerRadius>
+    <CornerRadius x:Key="SidebarIconBadgeCornerRadius">2.5</CornerRadius>
     <CornerRadius x:Key="SidebarScrollThumbCornerRadius">4</CornerRadius>
 
     <!--

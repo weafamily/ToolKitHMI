@@ -38,6 +38,7 @@ namespace Allinone.Tests.Styles
             "SidebarDividerMargin",
             "SidebarMenuMargin",
             "SidebarItemTitleMargin",
+            "SidebarIconBadgeMargin",
             "SidebarErrorMargin",
             "SidebarScrollThumbMargin",
         };
@@ -56,9 +57,9 @@ namespace Allinone.Tests.Styles
             "SidebarGroupTitleFontSize",
             "SidebarItemTitleFontSize",
             "SidebarErrorFontSize",
-            "SidebarSelectionIndicatorSize",
             "SidebarSelectionBarWidth",
             "SidebarGroupActiveBarWidth",
+            "SidebarIconBadgeSize",
             "SidebarGroupArrowWidth",
             "SidebarGroupArrowHeight",
             "SidebarGroupArrowStrokeThickness",

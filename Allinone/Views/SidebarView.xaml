@@ -62,39 +62,42 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!--  图标 — IconKind 分发收敛在 SidebarIconTemplate，展开/折叠共用  -->
-                    <ContentControl Width="{StaticResource SidebarExpandedIconSize}"
-                                    Height="{StaticResource SidebarExpandedIconSize}"
-                                    HorizontalContentAlignment="Center"
-                                    VerticalContentAlignment="Center"
-                                    Content="{Binding}"
-                                    ContentTemplate="{StaticResource SidebarIconTemplate}"
-                                    TextElement.FontSize="{StaticResource SidebarExpandedIconFontSize}" />
+                    <!--  图标与选中角标 — IconKind 分发收敛在 SidebarIconTemplate，展开/折叠共用  -->
+                    <Grid Grid.Column="0"
+                          Width="{StaticResource SidebarExpandedIconSize}"
+                          Height="{StaticResource SidebarExpandedIconSize}">
+                        <ContentControl HorizontalContentAlignment="Center"
+                                        VerticalContentAlignment="Center"
+                                        Content="{Binding}"
+                                        ContentTemplate="{StaticResource SidebarIconTemplate}"
+                                        TextElement.FontSize="{StaticResource SidebarExpandedIconFontSize}" />
+
+                        <!--  选中角标：锚定图标右上角，不占标题行宽度  -->
+                        <Border x:Name="SelectionBadge"
+                                Width="{StaticResource SidebarIconBadgeSize}"
+                                Height="{StaticResource SidebarIconBadgeSize}"
+                                Margin="{StaticResource SidebarIconBadgeMargin}"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                CornerRadius="{StaticResource SidebarIconBadgeCornerRadius}"
+                                Background="{StaticResource SidebarIndicator}"
+                                Opacity="0"
+                                IsHitTestVisible="False" />
+                    </Grid>
 
                     <!--  菜单标题  -->
                     <TextBlock Grid.Column="1"
                                Text="{Binding Title}"
                                Style="{StaticResource SidebarItemTitleStyle}" />
-
-                    <!--  右侧选中指示方块  -->
-                    <Border x:Name="SelectionIndicator"
-                            Grid.Column="2"
-                            Width="{StaticResource SidebarSelectionIndicatorSize}"
-                            Height="{StaticResource SidebarSelectionIndicatorSize}"
-                            CornerRadius="{StaticResource SidebarSelectionIndicatorCornerRadius}"
-                            Background="{StaticResource SidebarIndicator}"
-                            VerticalAlignment="Center"
-                            Opacity="0" />
                 </Grid>
             </Button>
 
             <DataTemplate.Triggers>
-                <!--  背景/边框/悬停由 SidebarItemButtonStyle 统一处理，此处只联动右侧指示方块  -->
+                <!--  背景/选中条由 SidebarItemButtonStyle 统一处理，此处只联动图标角标  -->
                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                    <Setter TargetName="SelectionIndicator" Property="Opacity" Value="1" />
+                    <Setter TargetName="SelectionBadge" Property="Opacity" Value="1" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
