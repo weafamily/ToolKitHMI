@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using Allinone.Services.Uds.Abstractions;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Services.Uds.Services
 {
@@ -132,7 +133,7 @@ namespace Allinone.Services.Uds.Services
                 string dtcCode = $"{data[offset]:X2}{data[offset + 1]:X2}{data[offset + 2]:X2}";
                 byte status = data[offset + 3];
                 string statusDesc = FormatDtcStatus(status);
-                sb.AppendLine($"  [{i + 1}] DTC: {dtcCode} | 状态: 0x{status:X2} ({statusDesc})");
+                sb.AppendLine($"  [{i + 1}] DTC: {dtcCode} | {DtcDescribe(data[offset], data[offset + 1], data[offset + 2])} | 状态: 0x{status:X2} ({statusDesc})");
             }
 
             return sb.ToString().TrimEnd();
@@ -178,7 +179,7 @@ namespace Allinone.Services.Uds.Services
             byte status = data[5];
             int dataLen = data.Length - 6;
 
-            return $"DTC {dtcCode} 快照记录 | 状态: 0x{status:X2} ({FormatDtcStatus(status)}) | 数据: {dataLen} 字节";
+            return $"DTC {dtcCode} 快照记录 | {DtcDescribe(data[2], data[3], data[4])} | 状态: 0x{status:X2} ({FormatDtcStatus(status)}) | 数据: {dataLen} 字节";
         }
 
         /// <summary>
@@ -194,7 +195,18 @@ namespace Allinone.Services.Uds.Services
             byte status = data[5];
             int dataLen = data.Length - 6;
 
-            return $"DTC {dtcCode} 扩展数据 | 状态: 0x{status:X2} ({FormatDtcStatus(status)}) | 数据: {dataLen} 字节";
+            return $"DTC {dtcCode} 扩展数据 | {DtcDescribe(data[2], data[3], data[4])} | 状态: 0x{status:X2} ({FormatDtcStatus(status)}) | 数据: {dataLen} 字节";
+        }
+
+        /// <summary>
+        /// 按 DTC 3 字节码查描述库，未收录时统一显示「未定义的故障码」。
+        /// 描述库随 UDS 配置加载（DtcDescriptions 节），未收录时回退「未定义的故障码」。
+        /// </summary>
+        private static string DtcDescribe(byte high, byte mid, byte low)
+        {
+            uint code = (uint)((high << 16) | (mid << 8) | low);
+            string description = DtcDescriptionCatalog.Describe(code);
+            return string.IsNullOrEmpty(description) ? "未定义的故障码" : description;
         }
 
         /// <summary>

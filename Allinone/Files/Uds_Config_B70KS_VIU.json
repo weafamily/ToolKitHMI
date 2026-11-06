@@ -118,35 +118,35 @@
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF305",
-          "DidDescription": "Function Safely"
+          "DidDescription": "Functional Safety"
         }
       },
       {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0x0FE2",
-          "DidDescription": "Read Installation Status"
+          "DidDescription": "Read installation status"
         }
       },
       {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0x0FE3",
-          "DidDescription": "Read Current Partition"
+          "DidDescription": "Read current partition"
         }
       },
       {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF199",
-          "DidDescription": "ECUHardwareversionnumber"
+          "DidDescription": "ECUHardwareversionnumber(替代F191)"
         }
       },
       {
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF185",
-          "DidDescription": "PartNumber"
+          "DidDescription": "PartNumber(替代F187)"
         }
       }
     ],
@@ -187,7 +187,7 @@
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF305",
-          "DidDescription": "Function Safely"
+          "DidDescription": "Functional Safety"
         },
         "DefaultValue": "AA AA AA"
       },
@@ -195,7 +195,7 @@
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF199",
-          "DidDescription": "ECUHardwareversionnumber"
+          "DidDescription": "ECUHardwareversionnumber(替代F191)"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00"
       },
@@ -203,9 +203,25 @@
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xF185",
-          "DidDescription": "PartNumber"
+          "DidDescription": "PartNumber(替代F187)"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF184",
+          "DidDescription": "ApplicationSoftwareFingerprint"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x1CFE",
+          "DidDescription": "DTC test frame"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       }
     ],
     "0x2F": [
@@ -869,7 +885,7 @@
         "IsDefault": false,
         "DataIdentifier": {
           "DataIdentifier": "0xFDA0",
-          "DidDescription": "HardwardOutputPortStatus"
+          "DidDescription": "HardwareOutputPortStatus"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       }
@@ -937,14 +953,667 @@
           "DataIdentifier": "0x0FE1",
           "DidDescription": "Tailgate Learning"
         },
-        "DefaultValue": "00"
+        "DefaultValue": "01"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xFDFF",
+          "DidDescription": "AtechCmd"
+        },
+        "DefaultValue": "31 00 01 00"
       }
     ]
   },
   "CmdPresets": [
-    "$Cmd:1003,2701,解锁安全等级$1",
+    "$Cmd:1003,2701,解锁安全认证等级$1",
+    "$Cmd:1003,2761,解锁ATECH安全认证等级$61",
     "$Cmd:1003,31010203,1002,一键进入BOOT",
-    "$Cmd:1003,2761,3101FDF1000000000000000000000000000000,QuickSleep"
+    "$Cmd:1003,2701,3101FDF1,QuickSleep"
+  ],
+  "DtcDescriptions": [
+    {
+      "Code": "910023",
+      "NameEn": "Left rear turn signal fault feedback",
+      "Name": "左后转向灯故障反馈",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "910123",
+      "NameEn": "Right rear turn signal fault feedback",
+      "Name": "右后转向灯故障反馈",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "910723",
+      "NameEn": "Tailgate outer switch",
+      "Name": "天门外开关",
+      "FaultType": "粘连"
+    },
+    {
+      "Code": "910823",
+      "NameEn": "Tailgate inner switch",
+      "Name": "天门内开关",
+      "FaultType": "粘连"
+    },
+    {
+      "Code": "911323",
+      "NameEn": "Rear seat folding switch",
+      "Name": "后排座椅折叠开关",
+      "FaultType": "粘连"
+    },
+    {
+      "Code": "911723",
+      "NameEn": "Electric charge cover microswitch",
+      "Name": "电动充电盖微动开关",
+      "FaultType": "粘连"
+    },
+    {
+      "Code": "911911",
+      "NameEn": "Right rear turn signal drive",
+      "Name": "右后转向灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911A11",
+      "NameEn": "License plate lamp drive",
+      "Name": "牌照灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911811",
+      "NameEn": "Rear Right Seat Cushion Heating Drive",
+      "Name": "后排右侧座椅坐垫加热驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911711",
+      "NameEn": "Rear Left Seat Backrest Heating Drive",
+      "Name": "后排左侧座椅靠背加热驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911611",
+      "NameEn": "Rear Right Seat Backrest Heating Drive",
+      "Name": "后排右侧座椅靠背加热驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911511",
+      "NameEn": "Rear Left Seat Cushion Heating Drive",
+      "Name": "后排左侧座椅坐垫加热驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911411",
+      "NameEn": "Left Rear Turn Signal Lamp Drive",
+      "Name": "左后转向灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911311",
+      "NameEn": "Left Reverse Lamp Drive",
+      "Name": "左倒车灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911211",
+      "NameEn": "Right Reverse Lamp Drive (Newly Added)",
+      "Name": "右倒车灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "914211",
+      "NameEn": "Left Rear ADAS Indicator Blue Lamp",
+      "Name": "左后智驾小蓝灯",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "914311",
+      "NameEn": "Right Rear ADAS Indicator Blue Lamp",
+      "Name": "右后智驾小蓝灯",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911B11",
+      "NameEn": "Trunk lamp drive",
+      "Name": "行李箱灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911C11",
+      "NameEn": "Trailer reverse lamp drive",
+      "Name": "拖车倒车灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911D11",
+      "NameEn": "Trailer left turn signal drive",
+      "Name": "拖车左转向灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911E11",
+      "NameEn": "Trailer left position lamp drive",
+      "Name": "拖车左侧位置灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911F11",
+      "NameEn": "Trailer brake lamp drive",
+      "Name": "拖车制动灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "912011",
+      "NameEn": "Trailer right turn signal drive",
+      "Name": "拖车右转向灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "912111",
+      "NameEn": "Trailer right position lamp drive",
+      "Name": "拖车右侧位置灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "912211",
+      "NameEn": "Trailer rear fog lamp drive",
+      "Name": "拖车后雾灯驱动",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "912311",
+      "NameEn": "Left electric side step welcome lamp",
+      "Name": "左侧电动侧踏板光毯灯",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "912411",
+      "NameEn": "Right electric side step welcome lamp",
+      "Name": "右侧电动侧踏板光毯灯",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "915113",
+      "NameEn": "Left Liftgate Strut Motor Open Circuit Fault",
+      "Name": "天门左侧撑杆电机开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "915213",
+      "NameEn": "Right Liftgate Strut Motor Open Circuit Fault",
+      "Name": "天门右侧撑杆电机开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "915313",
+      "NameEn": "Lower Tailgate Drive Motor Open Circuit Fault",
+      "Name": "地门驱动电机开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "915413",
+      "NameEn": "Left Side Step Motor Open Circuit Fault",
+      "Name": "左侧踏板电机开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "915513",
+      "NameEn": "Right Side Step Motor Open Circuit Fault",
+      "Name": "右侧踏板电机开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "914013",
+      "NameEn": "Left Rear Window Motor Open Circuit Fault",
+      "Name": "左后车窗电机开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "914113",
+      "NameEn": "Right Rear Window Motor Open Circuit Fault",
+      "Name": "右后车窗电机开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912813",
+      "NameEn": "Trailer reverse lamp drive",
+      "Name": "拖车倒车灯驱动",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912913",
+      "NameEn": "Trailer left turn signal drive",
+      "Name": "拖车左转向灯驱动",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912A13",
+      "NameEn": "Trailer left position lamp drive",
+      "Name": "拖车左侧位置灯驱动",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912B13",
+      "NameEn": "Trailer brake lamp drive",
+      "Name": "拖车制动灯驱动",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912C13",
+      "NameEn": "Trailer right turn signal drive",
+      "Name": "拖车右转向灯驱动",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912D13",
+      "NameEn": "Trailer right position lamp drive",
+      "Name": "拖车右侧位置灯驱动",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912E13",
+      "NameEn": "Trailer rear fog lamp drive",
+      "Name": "拖车后雾灯驱动",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "912F13",
+      "NameEn": "Left electric side step welcome lamp",
+      "Name": "左侧电动侧踏板光毯灯",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "913013",
+      "NameEn": "Right electric side step welcome lamp",
+      "Name": "右侧电动侧踏板光毯灯",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "914411",
+      "NameEn": "Left Rear Door Lock Short Circuit",
+      "Name": "左后门锁短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "914511",
+      "NameEn": "Right Rear Door Lock Short Circuit",
+      "Name": "右后门锁短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "914611",
+      "NameEn": "Liftgate Lock Short Circuit",
+      "Name": "天门锁短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "914711",
+      "NameEn": "Left Lower Tailgate Lock Short Circuit",
+      "Name": "左侧地门锁短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "914811",
+      "NameEn": "Right Lower Tailgate Lock Short Circuit",
+      "Name": "右侧地门锁短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "914911",
+      "NameEn": "Wiper Drive Short Circuit",
+      "Name": "雨刮驱动短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "914A11",
+      "NameEn": "Fuel Filler Cap Short Circuit",
+      "Name": "加油口盖短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "914B11",
+      "NameEn": "Charging Port Cover Short Circuit",
+      "Name": "充电口盖短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "913111",
+      "NameEn": "Left rear window drive short circuit",
+      "Name": "左后车窗驱动短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "913211",
+      "NameEn": "Right rear window drive short circuit",
+      "Name": "右后车窗驱动短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "913311",
+      "NameEn": "Tailgate left strut drive short circuit",
+      "Name": "天门左侧撑杆驱动短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "913411",
+      "NameEn": "Tailgate right strut drive short circuit",
+      "Name": "天门右侧撑杆驱动短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "913511",
+      "NameEn": "Trunk drive short circuit",
+      "Name": "地门驱动短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "913611",
+      "NameEn": "Trailer hitch motor short circuit",
+      "Name": "拖车钩电机短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "908017",
+      "NameEn": "Battery voltage is too high",
+      "Name": "电池电压过高",
+      "FaultType": "电压故障"
+    },
+    {
+      "Code": "908016",
+      "NameEn": "Battery voltage is too low",
+      "Name": "电池电压过低",
+      "FaultType": "电压故障"
+    },
+    {
+      "Code": "D00388",
+      "NameEn": "VDC BUS CANFD Busoff",
+      "Name": "VDC BUS总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D00A87",
+      "NameEn": "VIU_R VIU_LIN1 Busoff",
+      "Name": "VIU_R VIU_LIN1 网络上无通信",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C11187",
+      "NameEn": "Communication Error With BMS",
+      "Name": "与BMS通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C111F1",
+      "NameEn": "E2E Error With BMS",
+      "Name": "与BMS E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C12987",
+      "NameEn": "Communication Error With PBM",
+      "Name": "与PBM通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D21187",
+      "NameEn": "Communication Error With CIM",
+      "Name": "与CIM通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C19887",
+      "NameEn": "Communication Error With T_BOX",
+      "Name": "与T_BOX通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D20687",
+      "NameEn": "Communication Error With VDC",
+      "Name": "与VDC通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D206F1",
+      "NameEn": "E2E Error With VDC",
+      "Name": "与VDC E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "915611",
+      "NameEn": "Left electric side step motor: No abnormality",
+      "Name": "左侧电动侧踏板电机霍尔异常",
+      "FaultType": "信号无效"
+    },
+    {
+      "Code": "915711",
+      "NameEn": "Right electric side step motor: No abnormality",
+      "Name": "右侧电动侧踏板电机霍尔异常",
+      "FaultType": "信号无效"
+    },
+    {
+      "Code": "915812",
+      "NameEn": "Left Running Board Short Circuit",
+      "Name": "左侧踏短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "915912",
+      "NameEn": "Right Running Board Short Circuit",
+      "Name": "右侧踏短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "915A12",
+      "NameEn": "Rear Right Seat Backrest Short Circuit",
+      "Name": "后排右侧座椅靠背短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "915B12",
+      "NameEn": "Rear Left Seat Backrest Short Circuit",
+      "Name": "后排左侧座椅靠背短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "915C12",
+      "NameEn": "Rear Left Seat Cushion Short Circuit",
+      "Name": "后排左侧座椅坐垫短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "915D12",
+      "NameEn": "Rear Right Seat Cushion Short Circuit",
+      "Name": "后排右侧座椅坐垫短路",
+      "FaultType": "短路"
+    },
+    {
+      "Code": "915A13",
+      "NameEn": "Rear Right Seat Backrest Open Circuit",
+      "Name": "后排右侧座椅靠背开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "915B13",
+      "NameEn": "Rear Left Seat Backrest Open Circuit",
+      "Name": "后排左侧座椅靠背开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "915C13",
+      "NameEn": "Rear Left Seat Cushion Open Circuit",
+      "Name": "后排左侧座椅坐垫开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "915D13",
+      "NameEn": "Rear Right Seat Cushion Open Circuit",
+      "Name": "后排右侧座椅坐垫开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916013",
+      "NameEn": "Rear Right Seat Cushion Heating Driver Open Circuit",
+      "Name": "后排右侧座椅坐垫加热驱动开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916113",
+      "NameEn": "Rear Left Seat Backrest Heating Driver Open Circuit",
+      "Name": "后排左侧座椅靠背加热驱动开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916213",
+      "NameEn": "Rear Right Seat Backrest Heating Driver Open Circuit",
+      "Name": "后排右侧座椅靠背加热驱动开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916313",
+      "NameEn": "Rear Left Seat Cushion Heating Driver Open Circuit",
+      "Name": "后排左侧座椅坐垫加热驱动开路",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916413",
+      "NameEn": "Left Rear Fog Lamp Open Circuit Fault",
+      "Name": "左后雾灯开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916513",
+      "NameEn": "Right Rear Fog Lamp Open Circuit Fault",
+      "Name": "右后雾灯开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916613",
+      "NameEn": "Left Stop Lamp Open Circuit Fault",
+      "Name": "左制动灯开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916713",
+      "NameEn": "Right Stop Lamp Open Circuit Fault",
+      "Name": "右制动灯开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916813",
+      "NameEn": "High-Mounted Stop Lamp Open Circuit Fault",
+      "Name": "高位制动灯开路故障",
+      "FaultType": "开路"
+    },
+    {
+      "Code": "916417",
+      "NameEn": "Left Rear Fog Lamp Driver",
+      "Name": "左后雾灯驱动过流",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "916517",
+      "NameEn": "Right Rear Fog Lamp Driver",
+      "Name": "右后雾灯驱动过流",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "916617",
+      "NameEn": "Left Rear Stop Lamp Driver",
+      "Name": "左后制动灯驱动过流",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "916717",
+      "NameEn": "Right Rear Stop Lamp Driver",
+      "Name": "右后制动灯驱动过流",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "916817",
+      "NameEn": "High-Mounted Stop Lamp Driver",
+      "Name": "高位制动灯驱动过流",
+      "FaultType": "过流"
+    },
+    {
+      "Code": "911111",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "911B12",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "912513",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "912613",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "912713",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "C129F1",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "C198F1",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "C24587",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "C245F1",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "D211F1",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "D211F2",
+      "NameEn": "",
+      "Name": "未定义的故障码",
+      "FaultType": ""
+    },
+    {
+      "Code": "916912",
+      "NameEn": "Crash sensor short to ground or open",
+      "Name": "碰撞硬线输入信号对地短路",
+      "FaultType": "碰撞故障"
+    },
+    {
+      "Code": "916913",
+      "NameEn": "Crash sensor short to battery",
+      "Name": "碰撞硬线输入信号对电源短路或开路",
+      "FaultType": "碰撞故障"
+    }
   ],
   "Version": "1.0",
   "LastModified": "2026-07-30 11:09:49",

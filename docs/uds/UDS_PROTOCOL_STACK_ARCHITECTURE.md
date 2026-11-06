@@ -51,6 +51,7 @@ Services/Uds/
 │   │   UdsSessionRequirements / UdsTiming / UdsDataIdentifierJson /
 │   │   UdsParameterPresetConfig / UdsParameterPresetJson / UdsWriteParameterPresetJson
 │   ├── UdsResponse.cs                    ← NRC 错误码描述工具类
+│   ├── DtcDescriptionCatalog.cs          ← DTC 描述查表器（配置 DtcDescriptions 节，随 ECU 预设切换）
 │   └── UdsMessageFormatter.cs           ← UDS/ISO-TP 报文文本格式化
 │
 ├── Core/                                 ← 核心层（协议栈主控 + ISO-TP 传输）
@@ -812,6 +813,8 @@ Bit3: Confirmed               Bit7: WarningRequested
 
 同时修复 `BuildRequest`：0x0A (reportSupportedDTCs) 无需状态掩码，请求格式为 `19 0A`。
 
+**DTC 描述库（2026-11 增补）**：解析结果不再统一显示「未定义的故障码」——`ReadDtcInfoHandler` 的 DTC 列表/快照/扩展数据行与 `UdsLogEntry` 的 0x19 逐条列表均经 `DtcDescriptionCatalog.Describe(code)` 查表，命中输出「中文名（故障属性）」，未命中回退「未定义的故障码」。数据源为 UDS 配置根的 `DtcDescriptions` 数组（`DtcDescriptionEntry`：`Code`/`Name`/`NameEn`/`Level`/`FaultType`/`Effect`/`Causes`/`Repair`/`Note`），`UdsConfigService` 在 CanId 门禁通过后调用 `Update` 整体替换只读快照，因此描述库随 ECU 预设（VIU/VDC）切换；未配置时为空库。快照/扩展数据仍只展示记录字节数，不按 DTC 列表计数。
+
 ### 13.5 P2 修复：0x2F InputOutputControlHandler 响应解析增强
 
 **文件**：`Services/InputOutputControlHandler.cs`
@@ -964,3 +967,37 @@ Tester                    ECU
 - 构建：`dotnet build` 零错误零 CS 警告
 - 测试：全量 **1304** 通过 / 0 失败（新增 `UdsTransportLayerTests` 四例 + `CanControllerAdapterTests.BeginReceive_*` 三例）
 - 实机验证：需 ECU 高流量场景下观察 `⚠ 收到目标 RxId…但没有等待中的请求` 与 `retry=0 响应超时` 是否消失
+
+---
+
+## 十五、传输健壮性修复（2026-11）
+
+### 15.1 接收注册竞态：`_rxSync` 临界区
+
+**文件**：`Adapter/CanControllerAdapter.cs`
+
+**问题**：`BeginReceive` 的「查帧缓存 → 入队等待者」与 `OnMessageReceived` 的「取等待者 → 写帧缓存」是两组独立原子操作。帧若落在两者之间到达（典型：FF 发出后 ECU 在同一毫秒回 FC），收帧路径判定"无人等待"而写入缓存，而等待者随后入队且不再回查缓存 → FC 无人唤醒 → N_Bs 超时 → 重发 FF；`Close`/`CleanupCancelledReceivers` 与入队路径并发访问同一 `ConcurrentQueue`/CTS，还会出现 `ObjectDisposedException`。
+
+**修复**：
+- 新增 `_rxSync` 锁对象，统一保护 `_pendingQueues` 的入队/出队/清理、`_frameBuffer` 的读写决策。
+- `BeginReceive`：入队后**二次查缓存**，命中则撤销刚入队的等待者并直接返回缓存帧（`RemoveReceiver` 保持其余等待者顺序）。
+- `OnMessageReceived`：投递/缓存决策整体在锁内完成；日志输出移到锁外，避免日志落盘阻塞接收回调线程。
+- `Close`：锁内先 `TrySetException(OperationCanceledException)` 主动完成在途接收（等待者立即返回而非空等自身 P2/N_Bs 超时），再取消/释放 CTS；重复释放异常忽略。
+
+### 15.2 ISO-TP 连续帧末帧长度裁剪
+
+**文件**：`Core/IsoTpFrameEncoder.cs`
+
+`EncodeConsecutiveFrame` 原实现对 CAN FD 一律按 64 字节整帧构造，末帧有效负载远小于 64 时仍填充整帧。部分 ECU 会因尾帧长度与声明不符丢弃请求。修复：FD 路径按 `UdsTiming.GetValidCanFdLength(len + 1)` 取最小合法 FD 长度（如 8 字节负载 → 12 字节帧），仅末帧按实际剩余数据裁剪；经典 CAN 路径保持原逻辑。
+
+### 15.3 Kvaser 接收长度二次换算修正
+
+**文件**：`Hardware/KvaserCanService.cs`
+
+原代码对 FD 帧把 `dlc`（`canReadWait` 返回的**实际字节数**）再次按 DLC 编码映射（9~15 → 12/16/20/24/32/48/64），导致 12 字节帧被放大为 24 字节，把复用接收缓冲区中上一帧的残留数据当作帧内容（典型表现：末帧 CF 显示 `0x18` 并夹带上一帧字节）。修复：删除二次换算，仅对经典 CAN 做 `dlc > 8 → 8` 的越界裁剪。
+
+### 15.4 周期帧发送超时不重试
+
+**文件**：`Common/CanMessage.cs`、`Hardware/KvaserCanService.cs`、`ViewModels/CanToolViewModel.cs`
+
+`CanMessage` 新增 `AllowTimeoutRetry`（默认 true）。Kvaser `canERR_TIMEOUT` 时，周期帧（`AllowTimeoutRetry=false`）直接返回失败而不重试——超时可能只是"帧已入硬件队列、等待确认超时"，重试会在同一周期发出两帧；下一拍自然重发。单帧/手动路径保持原重试一次语义。

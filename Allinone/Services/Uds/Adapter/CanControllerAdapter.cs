@@ -44,6 +44,11 @@ namespace Allinone.Services.Uds.Adapter
         private const int MaxBufferedFramesPerId = 16;
         private const long FrameBufferTtlTicks = 2_000; // 2 秒（ms）
 
+        // ★ 接收注册与收帧投递的临界区：使「查缓存 + 等待者入队」与「取等待者 / 写缓存」成为原子决策，
+        //    消除帧在注册窗口内到达时被缓存却无人唤醒的竞态（典型场景：FF 发出后 ECU 在同一毫秒回 FC，
+        //    等待者尚未入队 → FC 被缓存 → N_Bs 超时 → 重发 FF）。
+        private readonly object _rxSync = new object();
+
         public bool IsOpen => _isOpen && !_disposed;
         public uint TxId => _txId;
         public uint RxId => _rxId;
@@ -103,15 +108,32 @@ namespace Allinone.Services.Uds.Adapter
             _channel = -1;
 
             // 取消所有待接收任务
-            foreach (var kvp in _pendingQueues)
+            // ★ 与 BeginReceive / OnMessageReceived 的队列操作使用同一临界区：
+            //    Close 会与「入队后二次查缓存失败需撤销等待者」等路径并发访问同一等待队列，
+            //    不加锁会出现「一方已 Dispose CTS、另一方仍 Cancel」的 ObjectDisposedException。
+            lock (_rxSync)
             {
-                while (kvp.Value.TryDequeue(out var pr))
+                foreach (var kvp in _pendingQueues)
                 {
-                    pr.Cts?.Cancel();
-                    pr.Cts?.Dispose();
+                    while (kvp.Value.TryDequeue(out var pr))
+                    {
+                        // ★ 主动完成在途接收：让等待该 receiver 的 WaitAsync 立即返回，
+                        //    而不是继续等到自身的 P2/N_Bs 超时（否则关闭后请求要空等一轮超时）。
+                        //    已完成（已投递/已超时）的 TCS 会返回 false，忽略即可。
+                        pr.Tcs.TrySetException(new OperationCanceledException(
+                            $"接收已中止：连接已关闭 CAN ID=0x{_rxId:X}"));
+
+                        // 释放路径：CTS 可能已被超时回调 / 投递路径并发释放，忽略重复释放异常
+                        try
+                        {
+                            pr.Cts?.Cancel();
+                            pr.Cts?.Dispose();
+                        }
+                        catch (ObjectDisposedException) { }
+                    }
                 }
+                _pendingQueues.Clear();
             }
-            _pendingQueues.Clear();
 
             // 注销观察者
             if (_observerRegistered)
@@ -147,21 +169,25 @@ namespace Allinone.Services.Uds.Adapter
             if (!_pendingQueues.TryGetValue(canId, out var queue))
                 return;
 
-            var valid = new List<PendingReceiver>();
-            while (queue.TryDequeue(out var r))
+            // 与 BeginReceive / OnMessageReceived 的队列操作互斥，避免清理时刚好有等待者入队被丢弃
+            lock (_rxSync)
             {
-                if (r.IsCancelled)
+                var valid = new List<PendingReceiver>();
+                while (queue.TryDequeue(out var r))
                 {
-                    // CTS 已被并发释放则忽略（AGENTS §5.2.1-1 释放路径）
-                    try { r.Cts.Dispose(); } catch (ObjectDisposedException) { }
+                    if (r.IsCancelled)
+                    {
+                        // CTS 已被并发释放则忽略（AGENTS §5.2.1-1 释放路径）
+                        try { r.Cts.Dispose(); } catch (ObjectDisposedException) { }
+                    }
+                    else
+                    {
+                        valid.Add(r);
+                    }
                 }
-                else
-                {
-                    valid.Add(r);
-                }
+                foreach (var r in valid)
+                    queue.Enqueue(r);
             }
-            foreach (var r in valid)
-                queue.Enqueue(r);
         }
 
         public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
@@ -236,30 +262,109 @@ namespace Allinone.Services.Uds.Adapter
         {
             ThrowIfNotOpen();
 
-            // ★ 先检查帧缓存：如果之前有未消费的帧（如 ECU 不等 FC 就发 CF），立即返回
-            if (_frameBuffer.TryGetValue(canId, out var buffer) && buffer.TryDequeue(out var cached))
+            // 先建队列，保证随后的收帧投递路径（OnMessageReceived）能看到该 CAN ID 的等待队列
+            var queue = _pendingQueues.GetOrAdd(canId, _ => new ConcurrentQueue<PendingReceiver>());
+
+            // ★ 与 OnMessageReceived 的「投递 / 缓存」决策互斥，避免竞态：
+            //    帧若在「查缓存」与「入队」之间到达，会被收帧路径判定为无人等待而写入缓存；
+            //    入队后二次检查缓存即可把它取回，无需等到 N_Bs 超时重发。
+            byte[]? buffered = null;
+            long bufferedAge = 0;
+            int expiredDropped = 0;
+            PendingReceiver? receiver = null;
+
+            lock (_rxSync)
             {
-                long ageMs = Environment.TickCount64 - cached.timestamp;
-                if (ageMs < FrameBufferTtlTicks)
+                // 1) 先检查帧缓存：如果之前有未消费的帧（如 ECU 不等 FC 就发 CF），立即返回
+                if (!TryTakeBufferedFrame(canId, out var cached, out var age, out expiredDropped))
                 {
-                    int dumpLen = Math.Min(cached.data.Length, 20);
-                    string hexDump = BitConverter.ToString(cached.data, 0, dumpLen).Replace("-", " ");
-                    LogDebug($"[Adapter] RX(buffered) CAN ID=0x{canId:X} [{cached.data.Length}字节] [{hexDump}{(cached.data.Length > 20 ? "..." : "")}] age={ageMs}ms");
-                    return new PendingReceiveHandle(canId, cached.data, null, ct);
+                    var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    receiver = new PendingReceiver(tcs, cts);
+
+                    // 2) 入队到对应 CAN ID 的等待队列（支持同 ID 并发接收）
+                    queue.Enqueue(receiver);
+
+                    // 3) 入队后二次检查：帧可能恰好落在步骤 1) 与 2) 之间并被缓存，
+                    //    此时撤销刚入队的等待者，直接返回缓存帧
+                    if (TryTakeBufferedFrame(canId, out cached, out age, out var expired))
+
+                    {
+                        RemoveReceiver(queue, receiver);
+                        receiver.Cts.Dispose();
+                        buffered = cached;
+                        bufferedAge = age;
+                        receiver = null;
+                        expiredDropped += expired;
+                    }
+                    else
+                    {
+                        expiredDropped += expired;
+                    }
                 }
-                // 过期帧丢弃，继续正常接收
-                LogDebug($"[Adapter] 丢弃过期缓存帧 CAN ID=0x{canId:X} age={ageMs}ms");
+                else
+                {
+                    buffered = cached;
+                    bufferedAge = age;
+                }
             }
 
-            var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var receiver = new PendingReceiver(tcs, cts);
+            // ★ 日志在临界区外输出，避免日志落盘时阻塞等待同一把锁的 CAN 接收回调线程
+            if (expiredDropped > 0)
+                LogDebug($"[Adapter] 丢弃过期缓存帧 CAN ID=0x{canId:X} count={expiredDropped}");
 
-            // 入队到对应 CAN ID 的等待队列（支持同 ID 并发接收）
-            var queue = _pendingQueues.GetOrAdd(canId, _ => new ConcurrentQueue<PendingReceiver>());
-            queue.Enqueue(receiver);
+            if (buffered != null)
+            {
+                int dumpLen = Math.Min(buffered.Length, 20);
+                string hexDump = BitConverter.ToString(buffered, 0, dumpLen).Replace("-", " ");
+                LogDebug($"[Adapter] RX(buffered) CAN ID=0x{canId:X} [{buffered.Length}字节] [{hexDump}{(buffered.Length > 20 ? "..." : "")}] age={bufferedAge}ms");
+                return new PendingReceiveHandle(canId, buffered, null, ct);
+            }
 
-            return new PendingReceiveHandle(canId, null, receiver, ct);
+            return new PendingReceiveHandle(canId, null, receiver!, ct);
+        }
+
+        /// <summary>
+        /// 从帧缓存取出指定 CAN ID 的有效帧（TTL 内）。调用方必须持有 <see cref="_rxSync"/>。
+        /// 该方法只做数据结构操作、不输出日志，避免持锁期间执行日志 IO。
+        /// </summary>
+        private bool TryTakeBufferedFrame(uint canId, out byte[] data, out long ageMs, out int expiredDropped)
+        {
+            data = Array.Empty<byte>();
+            ageMs = 0;
+            expiredDropped = 0;
+            if (!_frameBuffer.TryGetValue(canId, out var buffer))
+                return false;
+
+            while (buffer.TryDequeue(out var cached))
+            {
+                long age = Environment.TickCount64 - cached.timestamp;
+                if (age >= FrameBufferTtlTicks)
+                {
+                    // 过期帧丢弃，继续尝试下一帧
+                    expiredDropped++;
+                    continue;
+                }
+
+                data = cached.data;
+                ageMs = age;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 从等待队列中移除指定等待者（保持其余等待者的相对顺序）。调用方必须持有 <see cref="_rxSync"/>。
+        /// </summary>
+        private static void RemoveReceiver(ConcurrentQueue<PendingReceiver> queue, PendingReceiver target)
+        {
+            var keep = new List<PendingReceiver>();
+            while (queue.TryDequeue(out var r))
+            {
+                if (r != target) keep.Add(r);
+            }
+            foreach (var r in keep)
+                queue.Enqueue(r);
         }
 
         #region ICanMessageObserver 实现 — 观察者模式获取 CAN 响应
@@ -299,57 +404,80 @@ namespace Allinone.Services.Uds.Adapter
             // P1-11 ①：帧只投递给"到达时排队最前且仍有效"的等待者——
             // 前端已过期（超时/取消）说明本帧是上一请求的迟到帧，必须丢弃，
             // 不得级联投递给队列中下一个 receiver（防止跨请求响应污染）。
-            bool cleanedExpired = false;
-            while (queue.TryPeek(out var front) && (front.IsCancelled || front.Tcs.Task.IsCompleted))
+            // ★ 与 BeginReceive 的「查缓存 + 入队」使用同一临界区，保证投递/缓存决策
+            //    不会落在注册窗口内（否则帧会被缓存却无人唤醒，导致 FC 等满 N_Bs 后重发 FF）。
+            PendingReceiver? receiver = null;
+            bool droppedAsLate = false;
+            int bufferedCount = 0;
+
+            lock (_rxSync)
             {
-                queue.TryDequeue(out _);
-                front.Cts.Dispose();
-                cleanedExpired = true;
+                bool cleanedExpired = false;
+                while (queue.TryPeek(out var front) && (front.IsCancelled || front.Tcs.Task.IsCompleted))
+                {
+                    queue.TryDequeue(out _);
+                    front.Cts.Dispose();
+                    cleanedExpired = true;
+                }
+
+                if (cleanedExpired)
+                {
+                    CleanupCancelledReceivers(queue);
+                    droppedAsLate = true;
+                }
+                else if (queue.TryDequeue(out var pending))
+                {
+                    receiver = pending;
+                    if (pending.IsCancelled || pending.Tcs.Task.IsCompleted || !pending.Tcs.TrySetResult(data))
+                    {
+                        // 投递瞬间过期：本帧为迟到帧，丢弃
+                        pending.Cts.Dispose();
+                        CleanupCancelledReceivers(queue);
+                        droppedAsLate = true;
+                        receiver = null;
+                    }
+                    else
+                    {
+                        pending.Cts.Dispose();
+                        // M-24 修复：清理队列中残留的已取消 receiver，防止无界增长
+                        CleanupCancelledReceivers(queue);
+                    }
+                }
+                else
+                {
+                    // M-24 修复：若队列中没有有效 receiver，也清理一次已取消的
+                    CleanupCancelledReceivers(queue);
+
+                    // ★ 没有等待中的 receiver — 缓存帧，防止 ECU 不等 FC 就发 CF 时丢帧
+                    //    不检查 canId == _rxId，因为 _rxId 可能在某些场景下未正确设置。
+                    //    只要 _pendingQueues 中有此 canId 的条目（说明有人调过 ReceiveAsync），就缓存。
+                    var buf = _frameBuffer.GetOrAdd(canId, _ => new ConcurrentQueue<(byte[], long)>());
+                    while (buf.Count >= MaxBufferedFramesPerId)
+                        buf.TryDequeue(out _);
+                    buf.Enqueue((data, Environment.TickCount64));
+                    bufferedCount = buf.Count;
+                }
             }
 
-            if (cleanedExpired)
+            if (droppedAsLate)
             {
-                CleanupCancelledReceivers(queue);
                 _log?.Warn($"[Adapter] 丢弃迟到帧 CAN ID=0x{canId:X}（前端等待者已超时/取消，防跨请求污染）");
                 return;
             }
 
-            // 前端有效 → 投递给第一个等待者（UDS 栈单请求串行，实际只有一个活跃 receiver）
-            if (queue.TryDequeue(out var receiver))
+            if (receiver == null)
             {
-                if (receiver.IsCancelled || receiver.Tcs.Task.IsCompleted || !receiver.Tcs.TrySetResult(data))
-                {
-                    // 投递瞬间过期：本帧为迟到帧，丢弃
-                    receiver.Cts.Dispose();
-                    CleanupCancelledReceivers(queue);
-                    _log?.Warn($"[Adapter] 丢弃迟到帧 CAN ID=0x{canId:X}（投递时等待者已过期）");
-                    return;
-                }
+                int dumpLen = Math.Min(data.Length, 20);
+                string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
+                LogDebug($"[Adapter] RX(buffered-no-rx) CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}] queued={bufferedCount} rxId=0x{_rxId:X}");
+                return;
+            }
 
-                receiver.Cts.Dispose();
-                // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式
+            // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式
+            {
                 int dumpLen = Math.Min(data.Length, 20);
                 string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
                 LogDebug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
-
-                // M-24 修复：清理队列中残留的已取消 receiver，防止无界增长
-                CleanupCancelledReceivers(queue);
-                return;
-            }
-			// M-24 修复：若队列中没有有效 receiver，也清理一次已取消的
-            CleanupCancelledReceivers(queue);
-
-            // ★ 没有等待中的 receiver — 缓存帧，防止 ECU 不等 FC 就发 CF 时丢帧
-            //    不检查 canId == _rxId，因为 _rxId 可能在某些场景下未正确设置。
-            //    只要 _pendingQueues 中有此 canId 的条目（说明有人调过 ReceiveAsync），就缓存。
-            {
-                var buf = _frameBuffer.GetOrAdd(canId, _ => new ConcurrentQueue<(byte[], long)>());
-                while (buf.Count >= MaxBufferedFramesPerId)
-                    buf.TryDequeue(out _);
-                buf.Enqueue((data, Environment.TickCount64));
-                int dumpLen = Math.Min(data.Length, 20);
-                string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
-                LogDebug($"[Adapter] RX(buffered-no-rx) CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}] queued={buf.Count} rxId=0x{_rxId:X}");
             }
         }
 		

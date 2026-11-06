@@ -114,7 +114,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 | Excel2NvmSignalView | `SignalList.xlsx`（EPRM Sheet）、`Rte_Type.h`、上次导出 Excel（LastExport Sheet） | 浏览/拖拽选择；单文件 ≤10 MB | `Excel2NvmSignalView-View.md` §5 |
 | HwaCodeGenerationView | 样例 `.h`/`.c`（enum 定义、`OUTPUTS_DEFINE`/`OUTPUTS_TABLE` 宏、`c_s_DOUT_CONFIG`） | 拖拽/浏览；10 MB 上限 | `HwaCodeGenerationView-View.md` §5 |
 | HwaJsonGenerationView | IO 源 `.h` | 拖拽/浏览；10 MB 上限（加载阶段校验） | `HwaJsonGenerationView-View.md` §5 |
-| UdsToolView | `UdsConfig.json`（连接参数/服务使能/参数预设/`$Cmd:` 命令序列） | 配置服务目录加载 | `UdsToolView-View.md` §5 |
+| UdsToolView | `UdsConfig.json`（连接参数/参数预设/`$Cmd:` 命令序列/DTC 描述库） | 配置服务目录加载 | `UdsToolView-View.md` §5 |
 
 ### 6.3 数据驱动测试约定
 

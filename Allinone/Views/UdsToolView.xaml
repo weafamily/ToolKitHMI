@@ -958,7 +958,34 @@
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding Text}"
                                                            FontFamily="Consolas, Courier New" FontSize="11"
-                                                           TextWrapping="NoWrap" />
+                                                           TextWrapping="NoWrap">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#6D4C41" />
+                                                            <Style.Triggers>
+                                                                <!-- ECU 对多帧请求回应的流控帧（RX 30 xx）使用接收侧颜色，
+                                                                     与响应列同色：肯定响应绿、否定响应橙 -->
+                                                                <DataTrigger Binding="{Binding IsFlowControl}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
+                                                                </DataTrigger>
+                                                                <MultiDataTrigger>
+                                                                    <MultiDataTrigger.Conditions>
+                                                                        <Condition Binding="{Binding IsFlowControl}" Value="True" />
+                                                                        <Condition Binding="{Binding DataContext.IsPositive, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True" />
+                                                                    </MultiDataTrigger.Conditions>
+                                                                    <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
+                                                                </MultiDataTrigger>
+                                                                <MultiDataTrigger>
+                                                                    <MultiDataTrigger.Conditions>
+                                                                        <Condition Binding="{Binding IsFlowControl}" Value="True" />
+                                                                        <Condition Binding="{Binding DataContext.Status, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="Negative" />
+                                                                    </MultiDataTrigger.Conditions>
+                                                                    <Setter Property="Foreground" Value="#E65100" />
+                                                                </MultiDataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

@@ -347,6 +347,7 @@ namespace Allinone.Services.Uds.Common
 
         /// <summary>
         /// 从帧日志中筛选“请求流”的帧：发送方向的请求帧（SF/FF/CF），
+        /// 以及接收方向的流控帧（ECU 对多帧请求回应的 30 xx，按时间顺序夹在请求帧之间展示）；
         /// 不含发送方向流控帧（接收多帧响应时测试端发出的 30 xx，已在响应列展示）。
         /// 供请求列逐帧显示使用，与响应列保持同一行格式（CAN ID + 帧长 + 帧数据）。
         /// </summary>
@@ -358,8 +359,13 @@ namespace Allinone.Services.Uds.Common
             var frames = new List<IsoTpFrameLog>();
             foreach (IsoTpFrameLog frame in frameLogs)
             {
-                if (frame.Direction == IsoTpFrameDirection.Send
-                    && frame.Kind != IsoTpFrameKind.FlowControl)
+                bool isSendRequest = frame.Direction == IsoTpFrameDirection.Send
+                    && frame.Kind != IsoTpFrameKind.FlowControl;
+                // 多帧请求时 ECU 回应的流控帧（RX 30 xx），按总线真实顺序显示在请求帧之间
+                bool isEcuFlowControl = frame.Direction == IsoTpFrameDirection.Receive
+                    && frame.Kind == IsoTpFrameKind.FlowControl;
+
+                if (isSendRequest || isEcuFlowControl)
                     frames.Add(frame);
             }
             return frames;

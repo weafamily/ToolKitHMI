@@ -1031,7 +1031,7 @@
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="CanId" />
-                                                <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsSendIdEditable}">
+                                                <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsSendConfigEditable}">
                                                     <b:Interaction.Behaviors>
                                                         <behaviors:CanIdInputBehavior />
                                                     </b:Interaction.Behaviors>
@@ -1044,6 +1044,7 @@
                                                 <ComboBox
                                                     ItemsSource="{Binding DlcOptions}"
                                                     SelectedItem="{Binding SendDlc}"
+                                                    IsEnabled="{Binding IsSendConfigEditable}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
                                         </Grid>
@@ -1071,6 +1072,7 @@
                                                 <ComboBox
                                                     ItemsSource="{Binding FrameTypes}"
                                                     SelectedItem="{Binding SendFrameType}"
+                                                    IsEnabled="{Binding IsSendConfigEditable}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
                                         </Grid>

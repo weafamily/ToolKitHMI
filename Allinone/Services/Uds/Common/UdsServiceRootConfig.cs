@@ -24,6 +24,13 @@ namespace Allinone.Services.Uds.Common
         [JsonPropertyName("CmdPresets")]
         public List<string> CmdPresets { get; set; } = new();
 
+        /// <summary>
+        /// DTC 描述库：DTC 3 字节码 → 具体故障信息，供 0x19 读 DTC 结果解析显示。
+        /// 随配置（ECU 预设）一起加载，未配置时全部按「未定义的故障码」显示。
+        /// </summary>
+        [JsonPropertyName("DtcDescriptions")]
+        public List<DtcDescriptionEntry> DtcDescriptions { get; set; } = new();
+
         [JsonPropertyName("Version")]
         public string Version { get; set; } = "1.0";
 

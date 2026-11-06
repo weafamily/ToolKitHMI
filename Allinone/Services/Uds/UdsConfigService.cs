@@ -167,6 +167,7 @@ namespace Allinone.Services.Uds
             config.Connection ??= new UdsConnectionConfig();
             config.ParameterPreset ??= new UdsParameterPresetConfig();
             config.CmdPresets ??= new List<string>();
+            config.DtcDescriptions ??= new List<DtcDescriptionEntry>();
 
             // 加载门禁：配置的诊断 CanId 三元组必须匹配内置预设（内嵌资源
             // udsCanIdPresets）之一，均不匹配则拒绝加载——防止错误 ECU 的配置把
@@ -181,6 +182,8 @@ namespace Allinone.Services.Uds
             }
 
             _config = config;
+            // DTC 描述库随配置一起生效（门禁失败已在上方 return，不会把被拒绝配置的 DTC 带进来）
+            DtcDescriptionCatalog.Update(config.DtcDescriptions);
             // M-10 修复：安全触发事件，锁内获取委托引用后锁外 Invoke
             EventHandler? handlers;
             lock (_eventLock) handlers = _configChangedHandlers;

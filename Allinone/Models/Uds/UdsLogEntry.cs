@@ -241,6 +241,7 @@ namespace Allinone.Models.Uds
                 string frameLen = raw.Length.ToString("X2");
                 int prefixLength = canId.Length + 1 + frameLen.Length + 1;
                 bool isTx = frame.Direction == IsoTpFrameDirection.Send;
+                bool isFlowControl = frame.Kind == IsoTpFrameKind.FlowControl;
 
                 var current = new System.Text.StringBuilder();
                 for (int i = 0; i < raw.Length; i++)
@@ -252,7 +253,7 @@ namespace Allinone.Models.Uds
                     else if (i % 8 == 0)
                     {
                         // 续行对齐到帧数据列（与首行 CAN ID/帧长占位等宽）
-                        rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx });
+                        rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx, IsFlowControl = isFlowControl });
                         current.Clear().Append(' ', prefixLength);
                     }
                     else
@@ -261,7 +262,7 @@ namespace Allinone.Models.Uds
                     }
                     current.Append(raw[i].ToString("X2"));
                 }
-                rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx });
+                rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx, IsFlowControl = isFlowControl });
             }
             return rows;
         }
@@ -490,7 +491,8 @@ namespace Allinone.Models.Uds
         /// 不是每 4 字节一条的 DTC 列表，按 <c>(len-3)/4</c> 统计会把记录数据当成成百上千条 DTC——
         /// 这是 DTC 数量统计错误的来源，故这里只对 0x02 / 0x0A 生成逐条列表。
         /// 每条格式：<c>$XXXXXX SS ### 描述 ###</c>（DTC 3 字节 + 状态 1 字节）。
-        /// 当前无 DTC 描述库，未收录的故障码统一标记为「未定义的故障码」。
+        /// 描述取自 <see cref="DtcDescriptionCatalog"/>（数据源为 UDS 配置的 DtcDescriptions 节），
+        /// 未收录的故障码仍标记为「未定义的故障码」。
         /// </summary>
         private string BuildDtcDetailLines()
         {
@@ -512,12 +514,15 @@ namespace Allinone.Models.Uds
             for (int i = 0; i < count; i++)
             {
                 int offset = 3 + i * 4;
+                uint dtcCode = (uint)((payload[offset] << 16) | (payload[offset + 1] << 8) | payload[offset + 2]);
+                string description = DtcDescriptionCatalog.Describe(dtcCode);
+
                 sb.Append('\n').Append('$')
                   .Append(payload[offset].ToString("X2"))
                   .Append(payload[offset + 1].ToString("X2"))
                   .Append(payload[offset + 2].ToString("X2"))
                   .Append(' ').Append(payload[offset + 3].ToString("X2"))
-                  .Append(" ### 未定义的故障码 ###");
+                  .Append(" ### ").Append(string.IsNullOrEmpty(description) ? "未定义的故障码" : description).Append(" ###");
             }
             return sb.ToString();
         }
@@ -587,5 +592,6 @@ namespace Allinone.Models.Uds
     {
         public string Text { get; set; } = string.Empty;
         public bool IsTx { get; set; }
+        public bool IsFlowControl { get; set; }
     }
 }

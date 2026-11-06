@@ -42,8 +42,8 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-07 | 报文列表展示（9 列） | `Messages`（`BatchObservableCollection`） | 行/列虚拟化 + Recycling（`CanToolView.xaml:783-798`）；新报文自动滚底（`DataGridAutoScrollBehavior` `CanToolView.xaml:799-803`：100ms 节流 + 智能贴底——用户处于/接近底部（48px 内）时跟随滚动，上翻查看历史不打断） |
 | F-08 | 报文合并去重 | `MergeKey = 通道|ID|方向` | `CanToolViewModel.cs:1033,1390`；合并累加 `Count`（`:1087-1108`） |
 | F-09 | 统计展示 | `MessageRateText` / `BusLoadText` / `ErrorFrameText` / `ErrorFrameBrush` | 速率为 VM 自算（-1 统计未启动 → `--`）；负载率与 RX 错误帧数为硬件侧查询值（-1 → `--`）；2 秒周期同步刷新；错误帧数 >0 时红色告警（`ErrorFrameBrush`，`CanToolViewModel.cs:402-424`） |
-| F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 100ms，低于则重置；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
-| F-12 | DLC 感知的数据输入（8×8 字节矩阵） | `SendDataRows`（`CanDataRow`/`CanDataCell`）+ `SendData` + `HexByteInputBehavior MaxBytes="1"` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`）；8 行×8 列共 64 格，`byte index = row*8 + col`，下标 ≥ `SendDataMaxBytes` 的格子置灰不可编辑；单格编辑增量回写 `SendData`，DLC 扩长保留已有字节并按默认模板 `00 40 3F 00 00 00 00 00` 补位、超 8 字节补 `0x00`，截短仅保留前 N 字节（`CanToolViewModel.cs:581-651,1817-1842`） |
+| F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 **10ms**（0x320 等实车周期帧为 10/20ms；非法或更低输入重置为 10ms）；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；**失败熔断**：连续失败 ≥5 次且持续 ≥200ms 自动停止并取消勾选（避免 10ms 节拍下短暂抖动误停）、同一轮只报一次 Error；**积压保护**：发送队列积压 >200 帧跳过本拍，持续积压 ≥5s 判定发送停滞并自动停止；成功日志首拍 + 每 100 拍一条汇总；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
+| F-12 | DLC 感知的数据输入（8×8 字节矩阵） | `SendDataRows`（`CanDataRow`/`CanDataCell`）+ `SendData` + `HexByteInputBehavior MaxBytes="1"` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`）；8 行×8 列共 64 格，`byte index = row*8 + col`，下标 ≥ `SendDataMaxBytes` 的格子置灰不可编辑；单格编辑增量回写 `SendData`，DLC 扩长保留已有字节并按默认模板 `00 40 3F 00 00 00 00 00` 补位、超 8 字节补 `0x00`，截短仅保留前 N 字节（`CanToolViewModel.cs:581-651,1817-1842`）；发送前 `NormalizeDataLength` 再次兜底，数据超出 DLC 对应长度时按「源长度>目标长度」签名只告警一次（不按 10ms 拍频刷屏，恢复后重置签名，`CanToolViewModel.cs:2002-2070`） |
 | F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 15 分钟（`StaleTimeoutMs = 900000` ms）未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:105,1607-1634`） |
 | F-15 | TOSUN GUI / 映射刷新 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 仅 TOSUN 可见/可用（`CanToolView.xaml:605-609`、`CanToolViewModel.cs:146-158`）；**总线运行中禁用**（与其余工具栏配置控件一致）：映射窗口会改变 server 端映射使在跑连接与映射失配，刷新映射会无条件覆盖通道缓存并经 `RefreshChannelsAsync` 重建列表（`ItemsSource` 清空会把 `SelectedCanChannel` 回写 null → 默认波特率/发送通道复位），两条路径均会使 UI 显示与实际连接脱钩；命令体内另有 `IsBusOn` 兜底守卫 |
 
@@ -195,16 +195,14 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 3. `finally`：`DetachMessageObserver()`（停 `_batchTimer`、Detach、取消并释放 `_receiveCts`；**不停超时清除定时器**——其属页面生命周期，断开后仍清理残留报文）+ `StopRateCounter()`（`MessageRate=-1`、`BusLoad=-1`，统计栏显示 `--`）。
 4. `IsBusOn = false`（setter 内置 `IsPeriodicSendChecked = false`：TwoWay 回写 → setter 调 `StopPeriodic` 停循环 + UI 自动取消勾选；已为未勾选时 `SetProperty` 短路不重复停，`:307-308`）；`finally` 恢复 `IsConnecting=false`。
 
-**C. 单帧发送 `SendMessageAsync`（`:1339-1404`）**
-1. `!IsBusOn` → Warn 返回。
-2. 解析：`channel = SendChannel ?? 0`、`ParseHexId(SendId)`、`ParseHexData(SendData)`。
-3. `NormalizeDataLength(data, dlc)`：不足补 `0x00`，超出截断（FD 编码值映射实际字节数）。
-4. `isCanFd = data.Length > 8 || SendFrameType == FD`。
-5. `data.Length == 0` → Warn 返回（解析非法时 `ParseHexData` 返回空数组）。
-6. `!CanfdSupported && (FD 帧)` → Warn 返回（防驱动层异常）。
-7. 构造 `CanMessage(CurrentTimestampUs(), channel, id, data, Tx, frameType, isCanFd, isCanFd && BrsEnabled)`。
-8. `await _canManager.SendAsync(message)`：`true` → Info + 将 TX 报文 `MapToViewModel` + `MergeKey` + `EnqueueMessage`（列表显示 TX）；`false` → Warn。
-9. `CanServiceException` / `Exception` → Error（不抛出）。
+**C. 单帧发送 `SendMessageAsync(bool allowTimeoutRetry = true)`（`:1575-1668`）**
+1. `!IsBusOn` → Warn 返回 `false`。
+2. 组帧缓存：以 `TxFrameKey`（通道/CanId/DLC/Data/帧类型/BRS/FD 支持）为键缓存 `PreparedTxFrame`（已解析 ID、已按 DLC 归一化的数据、帧类型/FD/BRS），配置未变时直接复用（避免 10ms 周期每拍重复 Hex 解析与数组分配）；键或重试设置变化才重建，非法配置缓存为 null 并由 `BuildTxFrame` 输出一次告警（不按拍频重复）。
+3. `BuildTxFrame`：`ParseHexId` / `ParseHexData` → `NormalizeDataLength(data, dlc, out truncatedBytes)`（不足补 `0x00`、超出截断并记录截断字节数）；`data.Length == 0` → Warn 返回 null；`!CanfdSupported && (FD 帧)` → Warn 返回 null；`isCanFd = data.Length > 8 || FrameType == FD`。
+4. `WarnTruncationOnce`：截断提示按「源长度>目标长度」签名只记一次，配置恢复正常后清空签名（避免周期发送刷屏）。
+5. 构造 `CanMessage(CurrentTimestampUs(), frame.Channel, frame.Id, frame.Data, Tx, frame.FrameType, frame.IsCanFd, frame.BitRateSwitch, allowTimeoutRetry)`。
+6. `await _canManager.SendAsync(message)`：`true` → 将 TX 报文 `MapToViewModel` + `MergeKey` + `EnqueueMessage`（列表显示 TX）并返回 true，**不逐拍打 Info**（10ms 周期会刷屏，周期侧由 `RunPeriodicTickAsync` 汇总日志提供可见性）；`false` → Warn 并返回 false。
+7. `CanServiceException` / `Exception` → Error（不抛出），返回 false。
 
 **D. 批量刷新与合并去重 `FlushMessages`（`:1064-1162`，UI 线程 100ms 触发）**
 1. 队列空或 `Interlocked.Exchange(ref _isFlushing, 1) != 0` → 跳过本轮（防重入）。
@@ -216,19 +214,27 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 7. 无筛选：统计栏展示 `MessageRateText`（速率）与 `BusLoadText`（负载率）——两者均为 VM 计算属性，-1 时显示 `--` 占位（统计未启动/不支持/未连接）。
 8. `finally` 复位 `_isFlushing = 0`。
 
-**E. 周期发送（`IsPeriodicSendChecked` setter → `StartPeriodicAsync`/`StopPeriodic`，`:479-501,1507-1573`）**
+**E. 周期发送（`IsPeriodicSendChecked` setter → `StartPeriodicAsync`/`StopPeriodic`，`:479-501,1867-1940`）**
 > **入口**：用户勾/取消"Periodic Send"复选框（TwoWay）→ 进 `IsPeriodicSendChecked` setter（UI→VM）；VM 程序化置值（如 `IsBusOn` 断开置 false、启动失败回滚置 false）也进 setter，但 WPF TwoWay 绑定下 VM 改值仅推送 UI、**不回触发本 setter**，故无事件回环（Checked/Unchecked 命令已移除）。
 
-`StartPeriodicAsync`（`:1507-1542`）：
+`StartPeriodicAsync`（`:1867-1912`）：
 1. `!IsBusOn` → Warn 返回 `Task.CompletedTask`（启动失败，setter 回滚置 `IsPeriodicSendChecked=false`）。
 2. `IsPeriodicRunning` → 幂等短路返回 `Task.CompletedTask`（已在运行，防重复启动）。
-3. `int.TryParse(SendPeriod)` 失败或 `< MinPeriodicIntervalMs`（100ms）→ Warn，重置为 100ms 且回写 `SendPeriod`。
-4. 新建 `PeriodicLoopRunner(tick: SendMessageAsync, interval: periodMs, onTickFaulted: Warn, onLoopFaulted: Error)` 并 `Start()`。
-5. `RaisePropertyChanged(nameof(IsPeriodicRunning))` → 派生态刷新（UI 入口为 "Periodic Send" 复选框，`CanToolView.xaml:1076-1079`；当前 XAML 无按钮文案切换，`IsPeriodicRunning` 无绑定）。
+3. `int.TryParse(SendPeriod)` 失败或 `< MinPeriodicIntervalMs`（10ms）→ Warn，重置为 10ms 且回写 `SendPeriod`（10/20ms 预设直接生效，不再改写为 100ms）。
+4. 清零本轮统计（失败计数/首失败时刻/熔断标记/积压跳过计数与起点/成功计数），并 `Interlocked.Increment(ref _periodicRunId)` 生成本轮 `runId`（tick 与熔断回调均携带，供轮次校验，避免停止/重启过渡期误发或误停新一轮）。
+5. 新建 `PeriodicLoopRunner(tick: _ => RunPeriodicTickAsync(runId), interval: periodMs, onTickFaulted: Warn, onLoopFaulted: Error)` 并 `Start()`。
+6. `RaisePropertyChanged(nameof(IsPeriodicRunning))` + `IsSendConfigEditable` → 派生态刷新（UI 入口为 "Periodic Send" 复选框，`CanToolView.xaml:1076-1079`；当前 XAML 无按钮文案切换，`IsPeriodicRunning` 无绑定）。
 
-`StopPeriodic`（`:1562-1573`）：
+`RunPeriodicTickAsync(runId)`（`:1683-1840`，后台循环线程）：
+1. 轮次守卫：`_periodicRunId != runId` → 直接返回（丢弃上一轮遗留 tick）。
+2. 积压保护：`_canManager.PendingSendCount > 200` → 跳过本拍（不发送、不计失败）；首次跳过记录起点，持续积压 ≥5000ms 判定发送停滞 → Error + `StopPeriodicOnUiThread`（避免"UI 显示运行中、实际一帧未发"）；跳出积压时清零起点与跳过计数。跳过提示仅在首次与每 100 次输出 Warn。
+3. `await SendMessageAsync(allowTimeoutRetry: false)`：周期帧超时不重试（超时可能"帧已入硬件队列、仅等待确认超时"，重试会在同一周期发出两帧；下一拍自然重发）。
+4. 成功：连续失败计数清零（从失败恢复时补 Info「周期发送已恢复」），成功计数自增，仅在首拍与每 100 拍输出一条汇总 Info（避免 10ms 拍频刷屏）。
+5. 失败：连续失败计数自增；连续失败 ≥5 次**且**持续 ≥200ms 才熔断（`_periodicBreakerTripped` 保证同一轮只报一次 Error、只投递一次停止请求），`StopPeriodicOnUiThread(runId)` 切回 UI 线程置 `IsPeriodicSendChecked=false`（走 setter → `StopPeriodic`，勾选与实际运行状态一致）；应用关闭/无 Dispatcher 时就地 `runner.Stop()`，不触碰绑定属性。
+
+`StopPeriodic`（`:1922-1940`）：
 1. `_periodicRunner == null` → 幂等短路返回。
-2. `_periodicRunner?.Stop()`（**非阻塞**：取消+释放 CTS，火并遗忘续体观察任务完成，不再 `Task.Wait`，避免 UI 线程死锁）→ 置 null → `RaisePropertyChanged(nameof(IsPeriodicRunning))` → Info。
+2. `_periodicRunner?.Stop()`（**非阻塞**：取消+释放 CTS，火并遗忘续体观察任务完成，不再 `Task.Wait`，避免 UI 线程死锁）→ 置 null → `Interlocked.Increment(ref _periodicRunId)` 使在途 tick 立即失效 → `RaisePropertyChanged(nameof(IsPeriodicRunning))` + `IsSendConfigEditable` → Info。
 
 **F. 硬件切换 `SelectedDriverType` → `SafeSwitchHardwareAsync` → `SwitchHardwareAsync`（`:167-182,559-599,605-626`）**
 1. setter 变更成功 → `ParseHardwareType` → 非空即 `_ = SafeSwitchHardwareAsync(...)`（fire-and-forget）→ `NotifyCommandState()` → Raise `IsTosunSelected`。
@@ -284,7 +290,7 @@ LogService                        CanServiceManager
 | 观察者回调 `OnMessageReceived` | `CanMessageSubject` 派发消费者线程 | VM 内 try/catch 隔离；仅入队，不触碰 UI（`:1026-1045`） |
 | 观察者回调 `OnChannelStatusChanged` | 同上 → 立即 `TryBeginInvoke` 转 UI | `:1164-1206` |
 | 硬件枚举/波特率/映射刷新 | 线程池（`Task.Run`） | `:578,795,1486` |
-| 周期发送 tick | `PeriodicLoopRunner` 内部循环任务 | 调 `SendMessageAsync`（`:1532-1537`） |
+| 周期发送 tick | `PeriodicLoopRunner` 内部循环任务 | 调 `RunPeriodicTickAsync(runId)` → `SendMessageAsync`（`:1683-1840,1867-1912`）；熔断停止经 `Application.Current.Dispatcher.BeginInvoke` 回 UI 线程改绑定属性 |
 | Manager 实际发送 | Manager 后台消费循环（并发上限 10） | `CanServiceManager.cs:572-600,36` |
 | `Destroy` 中的硬件断开 | 线程池（fire-and-forget） | 避免 UI 线程同步等待死锁（`:1788-1796`） |
 
@@ -301,7 +307,7 @@ LogService                        CanServiceManager
 | `SelectedDriverType` | `string { get; set; }` | 设值触发硬件切换（异步、不阻塞 setter） |
 | `CanChannels` | `ObservableCollection<CanChannelInfo> { get; }` | 显示 `ChannelName` |
 | `SendChannelOptions` | `ObservableCollection<int> { get; }` | 发送通道共用 |
-| `PeriodOptions` | `ObservableCollection<string> { get; }` | `1/10/20/100/1000`（值保持纯数字，`SendPeriod` 不含单位；下拉项与选中区经 `ItemStringFormat` 显示 `N ms`）（注意：<100 会被 `StartPeriodicAsync` 纠正为 100） |
+| `PeriodOptions` | `ObservableCollection<string> { get; }` | `10/20/100/1000`（值保持纯数字，`SendPeriod` 不含单位；下拉项与选中区经 `ItemStringFormat` 显示 `N ms`）；原 `1` 已移除（低于下限 10ms 无总线意义）；更小/非法输入由 `StartPeriodicAsync` 纠正为 10 |
 | `SelectedCanChannel` | `CanChannelInfo? { get; set; }` | 设值触发默认波特率 |
 | `CanBaudrates` / `CanfdBaudrates` | `ObservableCollection<CanBaudrateInfo> { get; }` | 显示 `DisplayName` |
 | `SelectedCanBaudrate` / `SelectedCanfdBaudrate` | `CanBaudrateInfo? { get; set; }` | FD 项与 `CanfdSupported` 联动 |
@@ -323,7 +329,7 @@ LogService                        CanServiceManager
 | `FrameTypes` / `DirectionOptions` | 枚举集合 | 下拉源 |
 | `DlcOptions` | `ObservableCollection<string> { get; private set; }` | STD 9 项 / FD 16 项 |
 | `IsPeriodicRunning` | `bool { get; }` | 派生自 `_periodicRunner?.IsRunning`；无 XAML 绑定，用于 Start/Stop 幂等判定与状态通知（`:542`） |
-| `IsSendIdEditable` | `bool { get; }` | `!IsPeriodicRunning`（`:545`）；"SendId" 输入框 `IsEnabled` 绑定（`CanToolView.xaml:1014`）——周期发送运行中锁定 ID，停止后方可修改 |
+| `IsSendConfigEditable` | `bool { get; }` | `!IsPeriodicRunning`（`:828`）；发送配置（CanId/DLC/帧类型）`IsEnabled` 绑定（`CanToolView.xaml:1031,1044,1072`）——周期发送运行中锁定配置，停止后方可修改；发送数据（`SendData`）保持可编辑（运行中实时改数据是合理用法） |
 | `ToggleBusCommand` / `ToggleSendPanelCommand` / `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | `ICommand { get; }` | 见 2.2（周期启停已无独立命令，由 `IsPeriodicSendChecked` setter 驱动） |
 | `OnNavigatedTo` / `IsNavigationTarget` / `OnNavigatedFrom` | `INavigationAware` | 见 2.4 |
 | `KeepAlive` | `bool { get; }` → `true` | `IRegionMemberLifetime` |
@@ -343,7 +349,8 @@ LogService                        CanServiceManager
 | `ConnectChannelDetailedAsync(config)` | `:730` | 连接 + 启动接收（结构化结果） |
 | `GetConnectedChannel()` | `:768`（断开）、`:1785`（Destroy） | 取当前通道号 |
 | `DisconnectChannelAsync(ch)` | `:770`、`:1186`（Faulted 后）、`:1793`（Destroy） | 断开通道 |
-| `SendAsync(message)` | `:1382` | 入队发送（返回 true 仅表示入队/队列完成信号，非硬件确认） |
+| `SendAsync(message)` | `:1626` | 入队发送（返回 true 仅表示入队/队列完成信号，非硬件确认）；周期发送传 `AllowTimeoutRetry=false` |
+| `PendingSendCount` | `RunPeriodicTickAsync`（`:1694`） | 发送队列积压帧数（>200 时跳过本拍周期发送，持续 ≥5s 判停滞并停止） |
 | `AttachObserver(observer)` | `:996` | 注册报文/状态观察者（仅 Manager 层） |
 | `DetachObserver(observer)` | `:1018` | 注销观察者 |
 | `IsTosunMappingLoaded()` | `:720` | TOSUN 连接前校验 |
@@ -499,8 +506,11 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | 报文队列超软上限 | 入队 >10000 条后再入队 | 丢弃最旧（`TryDequeue`）并累加 `_droppedCount`，不抛异常 | `:1055-1058` |
 | UI 列表超上限 | `Messages.Count > 10000` | 批量移除溢出量（一次 Reset），同步清理 `_mergeDict` 键 | `:1134-1146` |
 | Flush 重入 | 上轮后台合并未完成时定时器再触发 | `_isFlushing` 门控跳过本轮，不重复处理 | `:1066-1067` |
-| 周期过短 | `SendPeriod = "1"/"0"/"abc"` | 统一纠正为 100ms 并回写属性，记 Warn | `:1521-1526` |
-| 周期发送单次失败 | mock `SendAsync` 抛异常 | `onTickFaulted` 记 Warn，循环继续，`IsPeriodicRunning` 仍为 true | `:1535`；`PeriodicLoopRunner.cs:165-169` |
+| 周期过短 | `SendPeriod = "1"/"0"/"abc"` | 统一纠正为 10ms 并回写属性，记 Warn | `:1885-1890` |
+| 周期发送单次失败 | mock `SendAsync` 抛异常 / 返回 false | 连续失败计数自增；未达熔断条件时循环继续，`IsPeriodicRunning` 仍为 true | `:1815-1840`；`PeriodicLoopRunner.cs:165-169` |
+| 周期发送持续失败 | 连续失败 ≥5 次且持续 ≥200ms（如设备拔出） | 熔断：Error 一次 + 回 UI 线程取消「Periodic Send」勾选 → setter 停循环；同一轮不重复报错 | `:1810-1840`、`StopPeriodicOnUiThread` `:1842-1866` |
+| 发送队列持续积压 | `PendingSendCount > 200` 且持续 ≥5s（驱动卡死） | 判定发送停滞：Error + 自动停止；短时积压仅跳过本拍（首次及每 100 次 Warn），不计失败 | `:1690-1730` |
+| 熔断时应用正在关闭 | `Application.Current == null` 或 Dispatcher 已关闭 | 就地 `runner.Stop()`，不修改绑定属性（避免关闭阶段跨线程异常） | `:1842-1866` |
 | 周期循环故障退出 | tick 内不可恢复故障 | `onLoopFaulted` 记 Error（无未观察任务异常） | `:1536`；`PeriodicLoopRunner.cs:96-101` |
 | 通道 Faulted | 观察者回调 `Faulted` | Error + `IsBusOn=false` + Detach + `StopRateCounter` + 后台断开硬件通道 | `:1170-1196` |
 | 发送队列满（Manager 层） | 高频 `SendAsync` 超 1000 条 | 丢弃最旧并完成其信号（Warn），调用方不挂起 | `CanSendQueue.cs:24,100-116` |

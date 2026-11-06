@@ -24,6 +24,12 @@ namespace Allinone.Services.Can.Abstractions
         bool IsAvailable { get; }
 
         /// <summary>
+        /// 发送队列当前积压数量（监控用）。
+        /// 周期发送可据此在高频周期下跳过本拍，避免积压把 UDS 等实时请求挤出队列（队列满时淘汰最旧条目）。
+        /// </summary>
+        int PendingSendCount { get; }
+
+        /// <summary>
         /// 运行时切换 CAN 硬件类型。
         /// 会先断开旧服务的所有连接，再激活新服务。
         /// 修复 P1：内部使用 SemaphoreSlim 串行化，避免与 ConnectChannelAsync 之间的竞态。

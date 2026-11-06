@@ -78,20 +78,29 @@ namespace Allinone.Services.Can.Common
 
         /// <summary>
         /// 将数据调整为指定 DLC 对应的实际字节长度:不足补 0x00,超出则截取。
+        /// 并通过 <paramref name="truncatedBytes"/> 返回被截掉的字节数（0 表示未截断），
+        /// 供调用方对"数据超出 DLC 对应长度"给出显式提示，避免静默丢数据。
         /// </summary>
-        public static byte[] NormalizeDataLength(byte[] data, int dlc)
+        public static byte[] NormalizeDataLength(byte[] data, int dlc, out int truncatedBytes)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
 
             var targetLength = DlcToByteLength(dlc);
-            if (data.Length == targetLength) return data;
+            if (data.Length == targetLength)
+            {
+                truncatedBytes = 0;
+                return data;
+            }
+
             if (data.Length > targetLength)
             {
+                truncatedBytes = data.Length - targetLength;
                 var truncated = new byte[targetLength];
                 Array.Copy(data, truncated, targetLength);
                 return truncated;
             }
 
+            truncatedBytes = 0;
             var padded = new byte[targetLength];
             Array.Copy(data, padded, data.Length);
             return padded;

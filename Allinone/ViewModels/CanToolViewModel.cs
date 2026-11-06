@@ -82,6 +82,77 @@ namespace Allinone.ViewModels
         // P0-2 修复：周期发送状态内聚到 PeriodicLoopRunner（timer/cts/task 生命周期由其封装），
         // 根除"Stop 置 null 后循环 NRE"与"任务未观察异常"两类缺陷。
         private PeriodicLoopRunner? _periodicRunner;
+        /// <summary>周期发送连续失败熔断阈值（次）：达到后自动停止并取消勾选，避免失败刷屏与"假运行"。</summary>
+        private const int PeriodicFailBreaker = 5;
+        /// <summary>
+        /// 熔断的最短持续时间（ms）：必须同时满足"连续失败次数"和"持续时间"才停止。
+        /// 否则 10ms 周期下 5 次失败只有 50ms，一次短暂的 USB/驱动抖动就会误停周期发送。
+        /// </summary>
+        private const int PeriodicFailBreakerWindowMs = 200;
+        /// <summary>周期发送连续失败计数：tick 在后台线程，统一用 Interlocked 访问；成功即清零。</summary>
+        private int _periodicFailStreak;
+        /// <summary>本轮连续失败中第一次失败的时刻（Environment.TickCount64），用于熔断时间窗判定。</summary>
+        private long _periodicFirstFailMs;
+        /// <summary>本轮运行是否已触发熔断（0/1）：确保同一轮只输出一次熔断 Error 与一次停止请求。</summary>
+        private int _periodicBreakerTripped;
+        /// <summary>
+        /// 周期发送允许的最大发送队列积压（帧）。超过则跳过本拍，避免高频周期帧把 UDS 等实时请求
+        /// 挤出有界队列（队列满时淘汰最旧条目）；阈值远小于队列容量，留足余量给实时请求。
+        /// </summary>
+        private const int PeriodicMaxQueueBacklog = 200;
+        /// <summary>因队列积压跳过周期发送的累计次数（用于降频提示，启动时清零）。</summary>
+        private int _periodicBacklogSkips;
+        /// <summary>
+        /// 发送队列持续积压达到此时长（ms）即判定发送停滞并自动停止周期发送。
+        /// 积压跳过本身不计失败，若驱动彻底卡死（条目既不完成也不失败），仅凭失败计数无法熔断，
+        /// 会出现"UI 显示运行中、实际一帧未发"的假运行。
+        /// 取 5000ms：批量入队（如清空全部 TestCanId）造成的短时积压通常在数百毫秒内消化，
+        /// 不宜误判为停滞；真实卡死情况下 5s 内也能及时停止。
+        /// </summary>
+        private const int PeriodicBacklogStallMs = 5000;
+        /// <summary>本轮"连续积压跳过"的起始时刻（TickCount64）：0 表示当前未处于积压跳过状态。</summary>
+        private long _periodicBacklogSinceMs;
+        /// <summary>
+        /// 周期运行轮次标识：每次启动/停止自增。tick 与熔断回调均携带该标识，
+        /// 避免上一轮的 tick 或已投递的停止请求误伤刚启动的新一轮。
+        /// </summary>
+        private int _periodicRunId;
+        /// <summary>周期发送累计成功计数（用于把"每拍一条 Info"降频为汇总日志）：成功一次自增，启动时清零。</summary>
+        private int _periodicSuccessCount;
+        /// <summary>周期发送成功日志的汇总间隔（拍）：首拍必记，之后每 N 拍记一条，避免日志刷屏。</summary>
+        private const int PeriodicSuccessLogEvery = 100;
+        /// <summary>上次"数据超出 DLC 长度被截断"提示的签名（源长度&gt;目标长度）：相同则不再重复告警。</summary>
+        private string? _lastTruncateWarning;
+
+        /// <summary>
+        /// 组帧缓存的键：任一发送配置变化都会使缓存失效（值类型，无堆分配；字符串按内容比较）。
+        /// </summary>
+        private readonly record struct TxFrameKey(
+            int Channel,
+            string? SendId,
+            string? SendDlc,
+            string? SendData,
+            CanFrameType FrameType,
+            bool BrsEnabled,
+            bool CanfdSupported);
+
+        /// <summary>已解析、已按 DLC 归一化的发送帧（不含时间戳，时间戳每拍重建以保证 TX 时间准确）。</summary>
+        private sealed record PreparedTxFrame(
+            int Channel,
+            uint Id,
+            byte[] Data,
+            CanFrameType FrameType,
+            bool IsCanFd,
+            bool BitRateSwitch);
+
+        /// <summary>组帧缓存快照：键 + 重试设置 + 解析结果（null 表示配置非法，已输出告警）。</summary>
+        private sealed record TxFrameCache(TxFrameKey Key, bool AllowTimeoutRetry, PreparedTxFrame? Frame);
+
+        /// <summary>
+        /// 当前组帧缓存。周期发送每拍都需组帧，缓存可避免重复 Hex 解析与字节数组分配；
+        /// 整体是不可变快照，跨线程读到的要么是完整旧快照、要么是完整新快照，不会读到半更新状态。
+        /// </summary>
+        private TxFrameCache? _txFrameCache;
         // 硬件切换取消令牌：快速切换时取消上一次未完成的操作，避免竞态
         private CancellationTokenSource? _switchHardwareCts;
         private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
@@ -117,8 +188,12 @@ namespace Allinone.ViewModels
         private const int HotplugRescanDelayMs = 500;
         /// <summary>打开 TSMaster GUI 按钮消抖窗口（ms）：窗口内连续点击只响应第一次</summary>
         private const int OpenGuiDebounceMs = 1000;
-        /// <summary>周期发送最小间隔（ms）。下限对齐 AGENTS §9.2「定时器周期不低于 100ms」。</summary>
-        private const int MinPeriodicIntervalMs = 100;
+        /// <summary>
+        /// 周期发送最小间隔（ms）。0x320 等周期帧在实车为 10/20ms，故下限取 10ms。
+        /// 该值仅用于总线发送节拍，由后台 PeriodicLoopRunner（PeriodicTimer）驱动，不占用 UI 线程，
+        /// 不适用 AGENTS §9.2 的 UI 定时器 100ms 约束（UI 批量刷新仍为 <see cref="BatchIntervalMs"/> = 100ms）。
+        /// </summary>
+        private const int MinPeriodicIntervalMs = 10;
         private DispatcherTimer? _staleCleanupTimer;
 
         #endregion
@@ -199,8 +274,8 @@ namespace Allinone.ViewModels
         /// <summary>发送通道选项列表，从驱动通道映射填充（与 CanChannels 的 ChannelValue 同步）</summary>
         public ObservableCollection<int> SendChannelOptions { get; } = new();
 
-        /// <summary>发送周期预设选项（ms）</summary>
-        public ObservableCollection<string> PeriodOptions { get; } = new() { "1", "10", "20", "100", "1000" };
+        /// <summary>发送周期预设选项（ms）。"1" 已移除：低于下限 10ms 无实际总线意义，且会被强制改写。</summary>
+        public ObservableCollection<string> PeriodOptions { get; } = new() { "10", "20", "100", "1000" };
 
         /// <summary>当前选中的 CAN 通道</summary>
         public CanChannelInfo? SelectedCanChannel
@@ -667,8 +742,12 @@ namespace Allinone.ViewModels
         /// <summary>是否正在周期发送（由 PeriodicLoopRunner 运行状态派生）</summary>
         public bool IsPeriodicRunning => _periodicRunner?.IsRunning ?? false;
 
-        /// <summary>SendId 输入框是否可编辑：周期发送运行中锁定，需停止后方可修改（避免运行期误改出非法 ID）</summary>
-        public bool IsSendIdEditable => !IsPeriodicRunning;
+        /// <summary>
+        /// 发送配置（CanId / DLC / 帧类型）是否可编辑：周期发送运行中锁定，需停止后方可修改。
+        /// 避免运行期改配置导致某拍发出"改了 ID 但数据仍是旧长度"之类的中间状态帧；
+        /// 发送数据（SendData）保持可编辑，运行中实时改数据是合理用法。
+        /// </summary>
+        public bool IsSendConfigEditable => !IsPeriodicRunning;
 
         /// <summary>切换报文发送面板展开/折叠</summary>
         public ICommand ToggleSendPanelCommand { get; }
@@ -1493,71 +1572,187 @@ namespace Allinone.ViewModels
             LogError(ex, "[CAN] 命令执行未捕获异常（已由 AsyncCommandGuard 兜底）");
         }
 
-        private async Task SendMessageAsync()
+        /// <summary>
+        /// 发送一帧（周期 tick 与手动触发共用）。返回值表示本帧是否真的发出：
+        /// false 会累计到周期发送的连续失败计数（见 <see cref="RunPeriodicTickAsync"/>）。
+        /// </summary>
+        /// <param name="allowTimeoutRetry">
+        /// 驱动层发送超时时是否允许重试一次。周期发送传 false，避免同一周期发出重复帧。
+        /// </param>
+        private async Task<bool> SendMessageAsync(bool allowTimeoutRetry = true)
         {
             if (!IsBusOn)
             {
                 LogWarn("[CAN] 总线未开启，无法发送");
-                return;
+                return false;
             }
 
             try
             {
-                var channel = SendChannel ?? 0;
-                var id = ParseHexId(SendId);
-                var data = ParseHexData(SendData);
-                // 根据 DLC 调整数据长度：不足补 0x00，超出则截取
-                if (int.TryParse(SendDlc, out int dlc) && dlc >= 0)
-                    data = NormalizeDataLength(data, dlc);
-                var isCanFd = data.Length > 8 || SendFrameType == CanFrameType.FD;
-                // 直接使用用户选择的帧类型（STD / FD）
-                var frameType = SendFrameType;
+                var key = new TxFrameKey(
+                    SendChannel ?? 0, SendId, SendDlc, SendData, SendFrameType, BrsEnabled, CanfdSupported);
 
-                if (data.Length == 0)
-                {
-                    LogWarn("[CAN] 发送数据为空，已忽略");
-                    return;
-                }
+                // 组帧缓存：配置未变时复用已解析/已归一化的数据，避免每拍重复 Hex 解析与数组分配；
+                // 时间戳不缓存，每拍用当前时间构造 CanMessage，保证 TX 显示时间准确。
+                var cache = _txFrameCache;
+                if (cache == null || cache.AllowTimeoutRetry != allowTimeoutRetry || cache.Key != key)
+                    _txFrameCache = cache = new TxFrameCache(key, allowTimeoutRetry, BuildTxFrame(key));
 
-                // 通道未开启 FD 时，阻止发送 FD 帧，避免驱动层异常
-                if (!CanfdSupported && (frameType == CanFrameType.FD || isCanFd))
-                {
-                    LogWarn("[CAN] 当前通道不支持 CAN FD，无法发送 FD 帧");
-                    return;
-                }
+                if (cache.Frame == null)
+                    return false;
+                var frame = cache.Frame;
 
                 var message = new CanMessage(
                     timestampUs: CurrentTimestampUs(),
-                    channel: channel,
-                    id: id,
-                    data: data,
+                    channel: frame.Channel,
+                    id: frame.Id,
+                    data: frame.Data,
                     direction: CanDirectionType.Tx,
-                    frameType: frameType,
-                    isCanFd: isCanFd,
-                    bitRateSwitch: isCanFd && BrsEnabled);
+                    frameType: frame.FrameType,
+                    isCanFd: frame.IsCanFd,
+                    bitRateSwitch: frame.BitRateSwitch,
+                    allowTimeoutRetry: allowTimeoutRetry);
 
                 var success = await _canManager.SendAsync(message);
 
                 if (success)
                 {
-                    LogInfo($"[CAN] 发送成功 | ID=0x{message.Id:X} DataLength={message.DataLength}");
+                    // 不逐拍打日志：NLog 规则为 minlevel="Trace"，Info/Debug 都会落盘，
+                    // 10ms 周期会产生 ~100 行/秒。周期侧的可见性由 RunPeriodicTickAsync 的汇总 Info 提供，
+                    // 单帧内容由 TX 回显行呈现。
 
                     // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
                     var txModel = MapToViewModel(message);
                     txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
                     EnqueueMessage(txModel);
+                    return true;
                 }
-                else
-                    LogWarn("[CAN] 发送失败");
+
+                LogWarn("[CAN] 发送失败");
+                return false;
             }
             catch (CanServiceException ex)
             {
                 LogError($"[CAN] 发送异常: {ex.Message} (错误码={ex.ErrorCode})");
+                return false;
             }
             catch (Exception ex)
             {
                 LogError($"[CAN] 发送异常: {ex.Message}");
+                return false;
             }
+        }
+
+        /// <summary>
+        /// 周期发送的单拍执行：按 <see cref="SendMessageAsync"/> 的返回值累计连续失败，
+        /// 达到 <see cref="PeriodicFailBreaker"/> 次自动停止周期发送（设备拔出/通道失效时不再刷屏）。
+        /// 成功一次即清零，并只在"从失败恢复"时补一条 Info。
+        /// </summary>
+        private async Task RunPeriodicTickAsync(int runId)
+        {
+            // 轮次守卫：上一轮循环遗留的 tick（停止/重启过渡期）直接丢弃，避免误发帧或误触熔断。
+            if (Volatile.Read(ref _periodicRunId) != runId)
+                return;
+
+            // 队列保护：积压超过阈值时跳过本拍。周期发送与 UDS 共用有界发送队列（满时淘汰最旧条目），
+            // 10ms 周期即 100 帧/秒，驱动变慢时会加速 UDS 请求被淘汰；跳过不计入失败、不影响失败熔断。
+            var backlog = _canManager.PendingSendCount;
+            if (backlog > PeriodicMaxQueueBacklog)
+            {
+                var skipped = Interlocked.Increment(ref _periodicBacklogSkips);
+                if (skipped == 1)
+                    Interlocked.Exchange(ref _periodicBacklogSinceMs, Environment.TickCount64);
+
+                // 停滞熔断：持续积压说明发送链路卡住（条目既不完成也不失败），此时只跳过会让周期发送
+                // "看似运行、实则一帧未发"，因此超过阈值时长直接停止。
+                long since = Interlocked.Read(ref _periodicBacklogSinceMs);
+                if (Volatile.Read(ref _periodicBreakerTripped) == 0
+                    && since > 0
+                    && Environment.TickCount64 - since >= PeriodicBacklogStallMs)
+                {
+                    Interlocked.Exchange(ref _periodicBreakerTripped, 1);
+                    LogError($"[CAN] 发送队列持续积压 {backlog} 帧超过 {PeriodicBacklogStallMs}ms，判定发送停滞，自动停止 | ID={SendId}");
+                    StopPeriodicOnUiThread(runId);
+                    return;
+                }
+
+                if (skipped == 1 || skipped % PeriodicSuccessLogEvery == 0)
+                    LogWarn($"[CAN] 发送队列积压 {backlog} 帧，跳过本拍周期发送（累计跳过 {skipped} 次）");
+                return;
+            }
+
+            // 走出积压状态：清零"积压起点"与跳过计数，便于下次积压重新计时/重新提示
+            if (Interlocked.Exchange(ref _periodicBacklogSinceMs, 0) != 0)
+                Interlocked.Exchange(ref _periodicBacklogSkips, 0);
+
+            bool ok;
+            try
+            {
+                ok = await SendMessageAsync(allowTimeoutRetry: false);
+            }
+            catch (Exception ex)
+            {
+                // SendMessageAsync 已自吞常规异常，这里仅兜底周期性调用链不因异常中断
+                LogDebug($"[CAN] 周期发送异常: {ex.Message}");
+                ok = false;
+            }
+
+            if (ok)
+            {
+                if (Interlocked.Exchange(ref _periodicFailStreak, 0) != 0)
+                    LogInfo("[CAN] 周期发送已恢复");
+
+                // 成功日志降频：首拍 + 每 N 拍一条汇总，避免"每拍一条 Info"导致日志膨胀
+                var successCount = Interlocked.Increment(ref _periodicSuccessCount);
+                if (successCount == 1 || successCount % PeriodicSuccessLogEvery == 0)
+                    LogInfo($"[CAN] 周期发送中 | ID={SendId} 周期={SendPeriod}ms 累计成功 {successCount} 次");
+                return;
+            }
+
+            var streak = Interlocked.Increment(ref _periodicFailStreak);
+            if (streak == 1)
+                Interlocked.Exchange(ref _periodicFirstFailMs, Environment.TickCount64);
+
+            // 熔断需同时满足"连续失败次数"与"持续时间"，避免 10ms 周期下 50ms 抖动就误停；
+            // tripped 标记保证同一轮只输出一次 Error、只投递一次停止请求（避免停止生效前的重复报错）。
+            if (Volatile.Read(ref _periodicBreakerTripped) == 0
+                && streak >= PeriodicFailBreaker
+                && Environment.TickCount64 - Interlocked.Read(ref _periodicFirstFailMs) >= PeriodicFailBreakerWindowMs)
+            {
+                Interlocked.Exchange(ref _periodicBreakerTripped, 1);
+                LogError($"[CAN] 周期发送连续失败 {streak} 次且持续 ≥{PeriodicFailBreakerWindowMs}ms，自动停止 | ID={SendId}");
+                StopPeriodicOnUiThread(runId);
+            }
+        }
+
+        /// <summary>
+        /// 把"取消周期勾选"切回 UI 线程执行：tick 运行在后台线程，
+        /// 直接改 <see cref="IsPeriodicSendChecked"/>（绑定属性）会触发跨线程访问异常。
+        /// 赋值走 setter → StopPeriodic，UI 勾选与实际运行状态保持一致。
+        /// </summary>
+        private void StopPeriodicOnUiThread(int runId)
+        {
+            var app = Application.Current;
+            if (app == null || app.Dispatcher.HasShutdownStarted)
+            {
+                // 应用正在关闭/无 UI 线程可用：无法回 UI 线程改绑定属性，
+                // 就地停止循环（PeriodicLoopRunner.Stop 内部加锁且幂等，可跨线程调用），
+                // 避免周期发送在退出阶段继续跑到进程结束；此处不触碰任何绑定属性。
+                var runner = _periodicRunner;
+                if (runner != null)
+                {
+                    runner.Stop();
+                    LogInfo("[CAN] 应用关闭中，周期发送已就地停止");
+                }
+                return;
+            }
+
+            app.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // 轮次校验：若期间用户已手动停止并重新启动（runId 已变），不得把新一轮停掉。
+                if (Volatile.Read(ref _periodicRunId) == runId && IsPeriodicSendChecked)
+                    IsPeriodicSendChecked = false;
+            }));
         }
 
 
@@ -1673,11 +1868,11 @@ namespace Allinone.ViewModels
             if (IsPeriodicRunning)
                 return Task.CompletedTask;
 
-            // P2-7：周期下限 100ms（AGENTS 9.2 定时器周期不低于 100ms——
-            // 原实现仅拒绝 <1ms，1/10/20ms 均被允许，高频周期发送无意义且徒增总线负载）
+            // 周期下限 10ms：仅拦截非法输入与过快节拍（1ms 无实际总线意义）。
+            // 10/20ms 预设直接生效，不再被静默改写为 100ms——0x320 等周期帧在实车即为 10/20ms。
             if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < MinPeriodicIntervalMs)
             {
-                LogWarn($"[CAN] 周期过短（<{MinPeriodicIntervalMs}ms），已重置为 {MinPeriodicIntervalMs}ms");
+                LogWarn($"[CAN] 周期无效或过短（<{MinPeriodicIntervalMs}ms），已重置为 {MinPeriodicIntervalMs}ms");
                 periodMs = MinPeriodicIntervalMs;
                 SendPeriod = MinPeriodicIntervalMs.ToString();
             }
@@ -1686,14 +1881,22 @@ namespace Allinone.ViewModels
             // - 循环体持有自身的局部引用，Stop 不再影响运行中的循环（无 NRE 竞态）；
             // - Start/Stop 内部成对管理任务观察与等待（无未观察异常）；
             // - 单帧发送失败经 onTickFaulted 记 Warn 后循环继续（与原行为一致）。
+            Interlocked.Exchange(ref _periodicFailStreak, 0);
+            Interlocked.Exchange(ref _periodicSuccessCount, 0);
+            Interlocked.Exchange(ref _periodicFirstFailMs, 0);
+            Interlocked.Exchange(ref _periodicBreakerTripped, 0);
+            Interlocked.Exchange(ref _periodicBacklogSkips, 0);
+            Interlocked.Exchange(ref _periodicBacklogSinceMs, 0);
+            // 新一轮标识：tick 与熔断回调均带上它，供轮次校验（避免误伤/误停下一轮）
+            var runId = Interlocked.Increment(ref _periodicRunId);
             _periodicRunner = new PeriodicLoopRunner(
-                tickAction: _ => SendMessageAsync(),
+                tickAction: _ => RunPeriodicTickAsync(runId),
                 interval: TimeSpan.FromMilliseconds(periodMs),
                 onTickFaulted: ex => LogWarn($"[CAN] 周期发送单次失败: {ex.Message}"),
                 onLoopFaulted: ex => LogError(ex, "[CAN] 周期发送循环异常退出"));
             _periodicRunner.Start();
             RaisePropertyChanged(nameof(IsPeriodicRunning));
-            RaisePropertyChanged(nameof(IsSendIdEditable));
+            RaisePropertyChanged(nameof(IsSendConfigEditable));
             LogInfo($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
             return Task.CompletedTask;
         }
@@ -1724,8 +1927,10 @@ namespace Allinone.ViewModels
 
             _periodicRunner.Stop();
             _periodicRunner = null;
+            // 让在途 tick 立即失效（轮次校验不通过直接返回），避免停止后仍多发一帧
+            Interlocked.Increment(ref _periodicRunId);
             RaisePropertyChanged(nameof(IsPeriodicRunning));
-            RaisePropertyChanged(nameof(IsSendIdEditable));
+            RaisePropertyChanged(nameof(IsSendConfigEditable));
             LogInfo("[CAN] 停止周期触发");
         }
 
@@ -1797,10 +2002,69 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 将数据调整为指定 DLC 对应的实际字节长度：不足补 0x00，超出则截取。
-        /// 对 CAN FD 编码值（9-15）自动映射为实际字节数。
+        /// 对 CAN FD 编码值（9-15）自动映射为实际字节数；<paramref name="truncatedBytes"/> 返回被截掉的字节数。
         /// </summary>
-        private static byte[] NormalizeDataLength(byte[] data, int dlc) =>
-            CanMessageFormatter.NormalizeDataLength(data, dlc);
+        private static byte[] NormalizeDataLength(byte[] data, int dlc, out int truncatedBytes) =>
+            CanMessageFormatter.NormalizeDataLength(data, dlc, out truncatedBytes);
+
+        /// <summary>
+        /// 解析发送配置并校验，产出可复用的帧数据；配置非法时返回 null（已输出告警）。
+        /// 仅在组帧缓存失效（首次发送或配置变化）时调用，因此相关告警不会按拍频重复。
+        /// </summary>
+        private PreparedTxFrame? BuildTxFrame(TxFrameKey key)
+        {
+            var id = ParseHexId(key.SendId);
+            var data = ParseHexData(key.SendData);
+            var sourceLength = data.Length;
+
+            // 根据 DLC 调整数据长度：不足补 0x00，超出则截取（截断时给出一次显式提示，不再静默丢数据）
+            if (int.TryParse(key.SendDlc, out int dlc) && dlc >= 0)
+            {
+                data = NormalizeDataLength(data, dlc, out var truncatedBytes);
+                WarnTruncationOnce(truncatedBytes, sourceLength, DlcToByteLength(dlc));
+            }
+
+            if (data.Length == 0)
+            {
+                LogWarn("[CAN] 发送数据为空，已忽略");
+                return null;
+            }
+
+            var isCanFd = data.Length > 8 || key.FrameType == CanFrameType.FD;
+            // 通道未开启 FD 时，阻止发送 FD 帧，避免驱动层异常
+            if (!key.CanfdSupported && (key.FrameType == CanFrameType.FD || isCanFd))
+            {
+                LogWarn("[CAN] 当前通道不支持 CAN FD，无法发送 FD 帧");
+                return null;
+            }
+
+            return new PreparedTxFrame(
+                Channel: key.Channel,
+                Id: id,
+                Data: data,
+                FrameType: key.FrameType,
+                IsCanFd: isCanFd,
+                BitRateSwitch: isCanFd && key.BrsEnabled);
+        }
+
+        /// <summary>
+        /// 数据超出 DLC 对应长度时的提示：仅在"截断情况发生变化"时输出一次，
+        /// 避免周期发送（10ms）每拍重复告警；恢复正常长度后重置提示状态。
+        /// </summary>
+        private void WarnTruncationOnce(int truncatedBytes, int sourceLength, int targetLength)
+        {
+            if (truncatedBytes > 0)
+            {
+                var signature = $"{sourceLength}>{targetLength}";
+                if (!string.Equals(_lastTruncateWarning, signature, StringComparison.Ordinal))
+                {
+                    _lastTruncateWarning = signature;
+                    LogWarn($"[CAN] 发送数据 {sourceLength} 字节超出 DLC 对应长度 {targetLength} 字节，已截断 {truncatedBytes} 字节后发送");
+                }
+            }
+            else
+                _lastTruncateWarning = null;
+        }
 
         /// <summary>
         /// 将 CAN FD DLC 编码值映射为实际字节数。

@@ -426,6 +426,22 @@ private static byte[] ParseHexData(string? text)
 
 ---
 
+## 六之一、周期发送（10/20ms 高频节拍）
+
+周期发送由 `PeriodicLoopRunner`（后台 `PeriodicTimer`）驱动，不占 UI 线程，因此下限取 **10ms**（0x320 等实车周期帧为 10/20ms；UI 批量刷新仍为 100ms）。要点：
+
+| 机制 | 行为 | 常量 |
+|---|---|---|
+| 组帧缓存 | 发送配置（通道/CanId/DLC/Data/帧类型/BRS/FD）不变时复用已解析帧，避免每拍重复 Hex 解析与数组分配 | `TxFrameKey` / `PreparedTxFrame` |
+| 超时不重试 | 周期帧传 `AllowTimeoutRetry=false`：驱动 `canERR_TIMEOUT` 直接计失败，避免同一周期发两帧 | `CanMessage.AllowTimeoutRetry` |
+| 失败熔断 | 连续失败 ≥5 次**且**持续 ≥200ms 才自动停止并取消勾选（10ms 节拍下短暂抖动不误停）；同一轮只报一次 Error | `PeriodicFailBreaker=5`、`PeriodicFailBreakerWindowMs=200` |
+| 积压保护 | 发送队列积压 >200 帧跳过本拍；持续积压 ≥5s 判定发送停滞并停止（防"假运行"） | `PeriodicMaxQueueBacklog=200`、`PeriodicBacklogStallMs=5000` |
+| 日志降频 | 成功日志首拍 + 每 100 拍一条汇总；截断/DLC 告警按签名只记一次 | `PeriodicSuccessLogEvery=100` |
+| 轮次守卫 | `_periodicRunId` 随启停自增，在途 tick 与熔断回调校验轮次，避免停止/重启过渡期误发或误停新一轮 | `runId` |
+| 运行中编辑 | 仅锁定发送配置（CanId/DLC/帧类型，`IsSendConfigEditable`）；数据（`SendData`）仍可实时修改 | — |
+
+---
+
 ## 七、页面生命周期（资源清理）
 
 > **重要**：`Destroy` 由 Prism 在 UI 线程同步调用。`DisconnectChannelAsync` 是异步方法，

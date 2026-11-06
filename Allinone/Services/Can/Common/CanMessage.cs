@@ -26,6 +26,12 @@ namespace Allinone.Services.Can.Common
         public bool IsCanFd { get; }
         /// <summary>是否使用了比特率切换</summary>
         public bool BitRateSwitch { get; }
+        /// <summary>
+        /// 驱动层发送超时（canERR_TIMEOUT）时是否允许重试一次。
+        /// 周期帧应置 false：超时可能是"帧已入硬件队列、仅等待确认超时"，
+        /// 重试会在同一周期内发出两帧；下一拍本来就会自然重发。
+        /// </summary>
+        public bool AllowTimeoutRetry { get; }
 
         public CanMessage(
             long timestampUs,
@@ -35,7 +41,8 @@ namespace Allinone.Services.Can.Common
             CanDirectionType direction,
             CanFrameType frameType = CanFrameType.STD,
             bool isCanFd = false,
-            bool bitRateSwitch = false)
+            bool bitRateSwitch = false,
+            bool allowTimeoutRetry = true)
         {
             if (channel < 0 || channel > 31)
                 throw new ArgumentOutOfRangeException(nameof(channel));
@@ -52,6 +59,7 @@ namespace Allinone.Services.Can.Common
             FrameType = frameType;
             IsCanFd = isCanFd;
             BitRateSwitch = isCanFd && bitRateSwitch;
+            AllowTimeoutRetry = allowTimeoutRetry;
         }
 
         /// <summary>获取数据拷贝（防御性复制）</summary>

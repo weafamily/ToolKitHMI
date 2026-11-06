@@ -45,7 +45,7 @@
 | 命令 | 加载配置 / 导出配置（左栏「UDS 诊断配置」面板底部）；开始诊断 / 批量执行(停止) / 命令执行（中栏「UDS 诊断服务」面板底部单行 3 列，自左至右为 命令执行 / 批量执行 / 开始诊断）；清空日志（右栏日志列表右键菜单） | `xaml:978-998`（加载/导出）、`xaml:533-575`（发送/批量/命令执行）、`xaml:767-773`（日志右键菜单） | 加载/导出配置停靠左栏底部并排（2 列，`Margin="14,0,14,10"`，按钮 `Height="34"` + `Padding="16,0"` 与中栏圆形按钮等高；两按钮间距 8px——导出配置 `Margin="8,0,0,0"`，与中栏按钮/圆形按钮间距一致）；中栏单行 3 列（`Margin="14,0,14,10"`，与左栏按钮及右栏进度条统一左右 14 / 底 10 内边距，三栏底边对齐）：列0=命令执行、列2=开始诊断（等宽描边按钮，`Height="34"` 与圆形按钮等高、`Padding="16,0"`，均贴底），列1=`Auto` 宽度的批量执行按钮——正圆形（34×34，`UdsBatchCircularButtonStyle`，`Margin="8,0,8,0"`，同样贴底、行高与其一致）：默认浅蓝 600 填充 + 白色 ▶，执行中红底 + ■（无悬停文本提示），悬停/按下用半透明黑叠层加深；「清空日志」改为日志 ListBox 右键菜单项（`ContextMenu` 经 `PlacementTarget.DataContext` 绑定 `ClearLogCommand`），同菜单另有「保存日志」预留项（禁用 + `ToolTipService.ShowOnDisabled` 提示「功能开发中」，后续接入导出逻辑）；菜单样式 `UdsLogContextMenuStyle`（白底圆角 6px + 1px 边框 + 投影浮层）、项模板 `UdsLogContextMenuItemTemplate`（图标取自 `Tag` 的 Segoe MDL2 字形）配 `UdsLogContextMenuItemStyle`（清空：悬停 `#FFEBEE` 红底红字）/ `UdsLogContextMenuSaveItemStyle`（保存：悬停 `#E3F2FD` 蓝底蓝字），禁用均为灰字——`xaml:315-405`。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Teal 600/Indigo 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
 | 开关 | 诊断在线 / $2E BackRead / UDS 诊断配置 | `xaml:429`/`:438`/`:447` | 三个 CheckBox（TwoWay）；「诊断在线」随协议栈打开自动勾选、CAN 断开自动取消（见 UC-05）；「UDS 诊断配置」控制左栏配置面板显隐（默认勾选/展开） |
 | 进度 | 批量进度条（进度条居中；Failed/Success/进度计数在其下方居中并底部贴齐）（右栏日志列表底部） | `xaml:801-826` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount`；无背景、无分隔线、无圆角（与中栏底部按钮同底色），停靠底部 `Margin="14,0,14,4"`：进度条在上、提示文字在下（间距 5px，提示行固定 `Height="13"`、水平居中），进度条中线恒为距底 27（= 按钮 34/2 + 底 10），与按钮高度中线对齐；左右 14 与左/中栏按钮对齐；计数文案为英文 Failed（红）/Success（绿），进度灰；进度条 10px 胶囊，轨道 `#BBDEFB` 描边 + `#42A5F5→#1976D2` 渐变填充（`Styles/ProgressBarStyles.xaml`） |
-| 日志 | ListBox 卡片行（首行左侧=时间、右侧=卡片序号 `#n`（从 1 递增，清空日志后重新计数）；服务描述行；请求行=逐帧报文（每帧独立一行、左对齐，自带 CAN ID + 帧长 + 帧数据）；响应行=逐帧报文（每帧独立一行、左对齐，自带自身 CAN ID + 帧长 + 帧数据；接收首帧/连续帧/流控帧均带 ID 与长度，按真实时间顺序）；右列=响应解析/NRC 描述（0x19 肯定响应逐条列出全部 DTC：`-->DTC Analyze`、`-->DTC Number:n`、每条 `$XXXXXX SS ### 未定义的故障码 ###`，仅 0x02/0x0A（DTCAndStatusRecord 列表）统计；0x04/0x06 为快照/扩展数据记录，不按 DTC 列表计数；右列随内容自然展开，无内部滚动条） | `xaml:856-1053`（`ItemTemplate` `:893-1052`） | 行虚拟化 + Recycling + `VirtualizingPanel.ScrollUnit="Pixel"`（注意：这些附加属性须写在 ListBox 上——面板从宿主 ItemsControl 读取，写进 ItemsPanel 反而无效） + `ListBoxAutoScrollBehavior`（`xaml:891-893`）：**只在新增日志/卡片长高时跟随**——触发信号：集合 `Add/Reset`、`ScrollViewer` 的 extent 增长（Pending→终态原地补全长高，不产生集合变更）；`LayoutUpdated` 仅在存在待跟随内容时补触发，**不再按“距底 >1px”无条件滚动**（否则手动拖条时虚拟化估高替换、滚动条视觉状态刷新等布局噪声会把用户拉回底部）；手动滚动（滚轮/键盘导航/拖条）记录时间戳，其后 600ms 内的 extent 变化视为估高噪声、不标记跟随，故拖动松手不会弹回底部；新日志不受该抑制（停在中上位置时新日志到达仍会拉到底部）；落点用 `ScrollToEnd()` 并循环“布局→滚动”（最多 8 轮、距底 ≤1px 即停）收敛到真实末尾，替代 `ScrollIntoView` 的“顶对齐”语义与估高偏差；100ms 尾沿节流合并批量通知，日志风暴下至多每窗口一次滚动；序号由 `UdsLogEntry.Sequence`（`AddDiagnosticLog` 入列前赋值）驱动，列表裁剪/容器回收不影响序号；每行高度随内容自适应（Auto），长报文完整展开不截断；响应报文逐帧着色（`ResponseFrameRows` + ItemsControl）：接收帧按响应状态着色（肯定 `UdsGreen`、否定 `#E65100`），发送方向流控帧（TX `30 xx`）使用请求侧棕色 `#6D4C41`，与请求行一致；右列描述肯定响应 `#333333`、否定响应同报文长度的橙色 `#E65100` |
+| 日志 | ListBox 卡片行（首行左侧=时间、右侧=卡片序号 `#n`（从 1 递增，清空日志后重新计数）；服务描述行；请求行=逐帧报文（每帧独立一行、左对齐，自带 CAN ID + 帧长 + 帧数据；多帧请求时 ECU 回应的 RX 流控帧 `30 xx` 按总线真实顺序夹在请求帧之间，按接收侧配色（肯定响应绿/否定响应橙），测试端发送的 TX 流控帧仍在响应列）；响应行=逐帧报文（每帧独立一行、左对齐，自带自身 CAN ID + 帧长 + 帧数据；接收首帧/连续帧/流控帧均带 ID 与长度，按真实时间顺序）；右列=响应解析/NRC 描述（0x19 肯定响应逐条列出全部 DTC：`-->DTC Analyze`、`-->DTC Number:n`、每条 `$XXXXXX SS ### 描述 ###`——描述查 `DtcDescriptionCatalog`（配置 `DtcDescriptions` 节），未收录回退「未定义的故障码」，仅 0x02/0x0A（DTCAndStatusRecord 列表）统计；0x04/0x06 为快照/扩展数据记录，不按 DTC 列表计数；右列随内容自然展开，无内部滚动条） | `xaml:856-1053`（`ItemTemplate` `:893-1052`） | 行虚拟化 + Recycling + `VirtualizingPanel.ScrollUnit="Pixel"`（注意：这些附加属性须写在 ListBox 上——面板从宿主 ItemsControl 读取，写进 ItemsPanel 反而无效） + `ListBoxAutoScrollBehavior`（`xaml:891-893`）：**只在新增日志/卡片长高时跟随**——触发信号：集合 `Add/Reset`、`ScrollViewer` 的 extent 增长（Pending→终态原地补全长高，不产生集合变更）；`LayoutUpdated` 仅在存在待跟随内容时补触发，**不再按“距底 >1px”无条件滚动**（否则手动拖条时虚拟化估高替换、滚动条视觉状态刷新等布局噪声会把用户拉回底部）；手动滚动（滚轮/键盘导航/拖条）记录时间戳，其后 600ms 内的 extent 变化视为估高噪声、不标记跟随，故拖动松手不会弹回底部；新日志不受该抑制（停在中上位置时新日志到达仍会拉到底部）；落点用 `ScrollToEnd()` 并循环“布局→滚动”（最多 8 轮、距底 ≤1px 即停）收敛到真实末尾，替代 `ScrollIntoView` 的“顶对齐”语义与估高偏差；100ms 尾沿节流合并批量通知，日志风暴下至多每窗口一次滚动；序号由 `UdsLogEntry.Sequence`（`AddDiagnosticLog` 入列前赋值）驱动，列表裁剪/容器回收不影响序号；每行高度随内容自适应（Auto），长报文完整展开不截断；响应报文逐帧着色（`ResponseFrameRows` + ItemsControl）：接收帧按响应状态着色（肯定 `UdsGreen`、否定 `#E65100`），发送方向流控帧（TX `30 xx`）使用请求侧棕色 `#6D4C41`，与请求行一致；右列描述肯定响应 `#333333`、否定响应同报文长度的橙色 `#E65100` |
 | 服务描述 | 标题行服务名 + 子功能 | `UdsLogEntry.ServiceDescription` ← `UdsServiceRegistry` | 形如 `< Diagnostic Session Control ---> 扩展会话 >`；未登记 SID 回退 `0x{SID:X2}`（见 4.3 字段表） |
 
 ### 1.4 非功能需求
@@ -436,7 +436,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 | `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 原样返回完整串（含毫秒，`UdsLogEntry.cs:20`） |
 | `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`）；`RequestCanId`/`ResponseCanId` 按 `→` 切分并剔除 `(dlc=…)` 后物化（错误行 `>>>` 等无箭头输入回退空串）；Pending 行为 `{txId:X}(dlc={reqDlc})→{rxId:X}`（响应 DLC 待补全） |
 | `Service` | `string` | `0x{Sid:X2}`；`ServiceDescription` 由 `UdsServiceRegistry.Find(sid)` 生成——命中子功能（RequestData 中 SID 后首字节）→ `< 服务名 --->子功能名 >`，命中服务无子功能 → `< 服务名 >`，未登记 SID → `0x{SID:X2}`；0x27 按奇偶子功能状态机描述「安全访问0x{子功能:X2}请求种子/验证密钥」（直接展示报文子功能字节，不做等级换算） |
-| `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔）；显示经 `RequestDataLines` 每 8 字节换行、`RequestDataLength` 给出有效字节数；Pending 行同样按 ISO-TP 编码渲染（含 PCI 头，与完成行同构——`FormatRequestDisplay(requestData, null)` 推测兜底） |
+| `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔）；显示经 `RequestDataLines` 逐帧行渲染（`SelectRequestFrames`：发送方向请求帧 SF/FF/CF + **接收方向 ECU 回应的流控帧 `30 xx`**，按总线真实顺序夹在请求帧之间），`RequestDataLength` 给出有效字节数；Pending 行同样按 ISO-TP 编码渲染（含 PCI 头，与完成行同构——`FormatRequestDisplay(requestData, null)` 推测兜底） |
 | `ResponseData` | `string` | **帧级完整交换流**——最终有效响应段的 RX 帧 + 测试端流控帧（TX `30 xx`），按帧日志真实时间顺序串联（含各帧 ISO-TP PCI/物理填充），与标准总线数据流逐帧一致；`ResponseDataLength` 按显示字节计数（含流控帧）；Pending 行为空（等待补全） |
 | `ResponsePayload` | `string` | 重组后的 UDS 净荷 HEX（不含 PCI/填充/流控），供 `ResponseDetailLines` 解析响应数据 |
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected/**Pending**（两阶段瞬态等待态，`UdsResponseStatus.cs:13`） |
@@ -459,7 +459,7 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 
 - 加载：用户通过 `OpenFileDialog` 选择任意 `*.json`（对话框起始目录为 VM 层 `_lastConfigDirectory`——上次加载/导出成功所在的目录，初始为空时回退系统记住的上次位置）；服务不持有路径状态（`UdsConfigService` 构造无路径参数，文件路径每次显式传入）
 - 嵌入式出厂配置：内嵌资源 `Files.Uds_BuiltinCanIdPresets.json` 预设的 `EmbeddedConfig` 字段关联嵌入式 JSON 资源（csproj `EmbeddedResource`，`LogicalName` 如 `Files.Uds_Config_B70KS_VIU.json`），格式与外部配置文件完全一致；启动/切换预设时加载（`UdsConfigService.cs:108`）
-- 根对象 `UdsServiceRootConfig`（`UdsConfigModels.cs:8`）：`Connection` / `ParameterPreset` / `CmdPresets` / `Version` / `LastModified` / `Description`（**不含服务目录段**——目录固定来自内嵌资源 `Files.Uds_BuiltinStandardServices.json`，旧文件中的 `Services` 段被反序列化忽略）
+- 根对象 `UdsServiceRootConfig`（`UdsConfigModels.cs:8`）：`Connection` / `ParameterPreset` / `CmdPresets` / `DtcDescriptions` / `Version` / `LastModified` / `Description`（**不含服务目录段**——目录固定来自内嵌资源 `Files.Uds_BuiltinStandardServices.json`，旧文件中的 `Services` 段被反序列化忽略）
 
 **`Connection`（`UdsConnectionConfig`，`UdsConfigModels.cs:38`）字段表**
 
@@ -492,6 +492,19 @@ $Cmd:{cmd1},{cmd2},...,{name}
 - 至少 1 条命令 + 1 个名称，否则 `TryParse` 返回 `null`（`:279`）；解析失败的单条命令被丢弃，全部失败则整条返回 `null`（`:290`）
 - 模板默认值：`"$Cmd:1003,2701,解锁安全等级Level1"`（`UdsConfigService.cs:280`）
 
+**`DtcDescriptions`（`UdsServiceRootConfig.cs:24`）— DTC 描述库**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `Code` | string | DTC 3 字节十六进制码（6 字符，运行时查表键；非法/空条目加载时跳过，同码保留首条） |
+| `Name` / `NameEn` | string | 中文 / 英文名称（`Describe` 优先中文，缺失回退英文） |
+| `FaultType` | string | 故障属性（开路/短路/过流/粘连/电压故障/网络故障…），显示为「名称（属性）」 |
+| `Level` / `Effect` / `Causes` / `Repair` / `Note` | string | 故障等级 / 影响 / 可能原因 / 维修建议 / 备注（当前仅随配置承载，日志解析只用 `Name`+`FaultType`） |
+
+- 生效时机：`UdsConfigService.LoadConfigAsync` 通过门禁后整体替换 `DtcDescriptionCatalog.Update(DtcDescriptions)`（`UdsConfigService.cs:186`），查表随 ECU 预设（VIU/VDC）切换；配置未加载或条目缺失时返回空，调用方回退「未定义的故障码」。
+- 消费点：`UdsLogEntry.BuildDtcDetailLines`（0x19 0x02/0x0A 逐条 DTC 列表）与 `ReadDtcInfoHandler`（DTC 列表/快照/扩展数据）；快照类（0x04/0x06）不按 DTC 列表计数。
+- 未配置该节时按空库处理（默认值 `new List<DtcDescriptionEntry>()`），旧配置文件可直接加载。
+
 **配置示例**
 
 ```json
@@ -508,6 +521,9 @@ $Cmd:{cmd1},{cmd2},...,{name}
     "0x2E": [ { "IsDefault": true, "DataIdentifier": { "DataIdentifier": "0xF190", "DidDescription": "VIN" }, "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" } ]
   },
   "CmdPresets": ["$Cmd:1003,2701,解锁安全等级Level1"],
+  "DtcDescriptions": [
+    { "Code": "910023", "NameEn": "Left rear turn signal fault feedback", "Name": "左后转向灯故障反馈", "FaultType": "开路" }
+  ],
   "Version": "1.0",
   "LastModified": "2025-01-01 00:00:00",
   "Description": "UDS 诊断服务配置"

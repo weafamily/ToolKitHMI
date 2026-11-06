@@ -538,11 +538,11 @@ namespace Allinone.Services.Can.Hardware
                                     continue;
                                 }
 
-                                // DLC 兜底解码：canReadWait 正常返回实际字节数；若驱动在边缘情况下
-                                // 返回 CAN FD 编码 DLC（9~15），按 ISO 11898-1 映射为实际长度
-                                // （12/16/20/24/32/48/64），否则只取 9~15 字节导致长帧被截断
-                                if (isCanFd && dlc > 8 && dlc < 16)
-                                    dlc = CanMessageFormatter.DlcToByteLength(dlc);
+                                // dlc 已是实际数据字节数（canReadWait 按字节数返回，不返回 DLC 编码），
+                                // 此处只做合法性裁剪，不再按 DLC 编码二次换算：
+                                // CAN FD 合法字节数中只有 12 落在 9~15 区间，若再做编码换算会被放大成
+                                // 24 字节，把复用接收缓冲区中上一帧的残留数据当作帧内容（典型表现：
+                                // 末帧 CF 显示为 0x18，且有效数据后夹带上一帧的字节）。
                                 // 经典 CAN 帧 DLC 上限 8（9~15 为非法保留值，截断防止拷贝越界垃圾数据）
                                 if (!isCanFd && dlc > 8)
                                     dlc = 8;
@@ -679,6 +679,12 @@ namespace Allinone.Services.Can.Hardware
 
             if (result == Canlib.canStatus.canERR_TIMEOUT)
             {
+                // 周期帧不重试：超时可能是"帧已入硬件发送队列、仅是等待确认超时"，
+                // 重试会在同一周期内发出两帧（0x320 类周期帧会产生重复帧）；
+                // 周期发送下一拍本来就会自然重发，单次失败由调用侧累计熔断。
+                if (!message.AllowTimeoutRetry)
+                    return TransmitResult.Fail($"发送超时（周期帧不重试）, 错误码={result}");
+
                 // 重试一次
                 result = await Task.Run(() => RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags)), ct);
                 if (result == Canlib.canStatus.canOK)
