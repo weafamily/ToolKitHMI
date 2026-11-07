@@ -23,7 +23,7 @@ namespace Allinone.ViewModels
 {
     /// <summary>
     /// 参数设置页面 ViewModel — IO 配置生成工具。
-    /// 功能：拖拽加载 hwa_Io_test.c → 异步解析信号映射 → 生成 input/output/analog.json
+    /// 功能：拖拽加载 hwa_Io_test.c → 异步解析信号映射 → 保存 input/output/analog.json（目录由用户弹窗选择）
     /// 非持久化页面：切换视图时销毁，下次进入重新加载。
     /// </summary>
     public class HwaJsonGenerationViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
@@ -32,6 +32,9 @@ namespace Allinone.ViewModels
         private readonly IIoSourceParser _ioSourceParser;
         private CancellationTokenSource? _cts;
         private ParsedIoResult? _lastResult;
+
+        /// <summary>上次选择的 JSON 保存目录，作为下次目录选择框的默认位置</summary>
+        private string? _lastOutputDirectory;
 
         /// <summary>
         /// 页面激活代际（规则 11.3）：KeepAlive=false 页面解析/生成跨越 await 的续体，
@@ -89,7 +92,7 @@ namespace Allinone.ViewModels
             ParseCommand = new DelegateCommand(async () => await ExecuteParseAsync(), () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);
-            GenerateCommand = new DelegateCommand(async () => await ExecuteGenerateAsync(), () => HasResult && !IsBusy)
+            SaveCommand = new DelegateCommand(async () => await ExecuteSaveAsync(), () => HasResult && !IsBusy)
                 .ObservesProperty(() => HasResult)
                 .ObservesProperty(() => IsBusy);
 
@@ -160,7 +163,7 @@ namespace Allinone.ViewModels
         public DelegateCommand BrowseFileCommand { get; }
         public DelegateCommand<string[]> DropFilesCommand { get; }
         public DelegateCommand ParseCommand { get; }
-        public DelegateCommand GenerateCommand { get; }
+        public DelegateCommand SaveCommand { get; }
 
         // ───────────────────────────────────────────────────── 命令实现
 
@@ -279,9 +282,13 @@ namespace Allinone.ViewModels
             }
         }
 
-        private async Task ExecuteGenerateAsync()
+        private async Task ExecuteSaveAsync()
         {
             if (_lastResult == null) return;
+
+            // 先弹出目录选择框；用户取消则不做任何写盘，也不进入 Busy 状态
+            string? outputDir = PickOutputDirectory();
+            if (string.IsNullOrEmpty(outputDir)) return;
 
             // P2-16：替换 CTS 前取消并释放旧实例（同 ExecuteParseAsync）
             var previousCts = _cts;
@@ -293,11 +300,10 @@ namespace Allinone.ViewModels
             var session = _activationScope.Enter();
 
             IsBusy = true;
-            StatusText = "生成 JSON 中…";
+            StatusText = "保存 JSON 中…";
 
             try
             {
-                string outputDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files");
                 Directory.CreateDirectory(outputDir);
 
                 string sourceFileName = LoadedFileName;
@@ -324,25 +330,50 @@ namespace Allinone.ViewModels
                 // 规则 11.3：代际校验——导航离开/销毁或新操作取代后，不再写 VM 状态
                 if (!session.IsCurrent) return;
 
-                StatusText = $"已生成 3 个 JSON 至 {outputDir}";
-                LogInfo($"[SettingsViewModel] JSON 生成完毕：{outputDir}");
+                StatusText = $"已保存 3 个 JSON 至 {outputDir}";
+                LogInfo($"[SettingsViewModel] JSON 保存完毕：{outputDir}");
             }
             catch (OperationCanceledException)
             {
                 // 已取消（新操作/导航离开/销毁）：不写状态，避免覆盖新操作状态或 zombie 写（规则 11.3）
-                LogInfo("[SettingsViewModel] 生成已取消");
+                LogInfo("[SettingsViewModel] 保存已取消");
             }
             catch (Exception ex)
             {
                 if (session.IsCurrent)
-                    StatusText = $"生成失败：{ex.Message}";
-                LogError($"[SettingsViewModel] 生成异常：{ex}");
+                    StatusText = $"保存失败：{ex.Message}";
+                LogError($"[SettingsViewModel] 保存异常：{ex}");
             }
             finally
             {
                 // 仅当前代际管理 IsBusy——过期会话不清除新操作的状态
                 if (session.IsCurrent) IsBusy = false;
             }
+        }
+
+        /// <summary>
+        /// 弹出目录选择框返回 JSON 保存目录；用户取消返回 null。
+        /// 默认定位到上次选择目录，其次程序 Files 目录，最后「我的文档」。
+        /// </summary>
+        private string? PickOutputDirectory()
+        {
+            string initial = _lastOutputDirectory is not null && Directory.Exists(_lastOutputDirectory)
+                ? _lastOutputDirectory
+                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Files");
+
+            if (!Directory.Exists(initial))
+                initial = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+
+            var dlg = new OpenFolderDialog
+            {
+                Title = "选择 JSON 保存目录",
+                InitialDirectory = initial,
+            };
+
+            if (dlg.ShowDialog() != true) return null;
+
+            _lastOutputDirectory = dlg.FolderName;
+            return dlg.FolderName;
         }
 
         // ───────────────────────────────────────────────────── 统计更新

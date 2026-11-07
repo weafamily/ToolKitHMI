@@ -149,7 +149,7 @@
                 </MenuItem.Icon>
             </MenuItem>
             <Separator Style="{StaticResource HwaContextMenuSeparator}" />
-            <MenuItem Header="生成 JSON" Command="{Binding GenerateCommand}"
+            <MenuItem Header="保存 JSON" Command="{Binding SaveCommand}"
                       Style="{StaticResource HwaContextMenuItem}">
                 <MenuItem.Icon>
                     <!-- 向下导出箭头 -->
@@ -215,7 +215,7 @@
                            Foreground="#1565C0"
                            TextAlignment="Center"
                            HorizontalAlignment="Center" />
-                <TextBlock Text="支持拖拽 .c 源文件  |  点击浏览选择  |  右键菜单：解析 / 生成 JSON"
+                <TextBlock Text="支持拖拽 .c 源文件  |  点击浏览选择  |  右键菜单：解析 / 保存 JSON"
                            FontSize="11"
                            Foreground="#90A4AE"
                            TextAlignment="Center"
