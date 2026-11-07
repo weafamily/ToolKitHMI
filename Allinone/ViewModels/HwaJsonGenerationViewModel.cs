@@ -3,12 +3,14 @@ using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using Allinone.Globals;
 using Allinone.Models;
 using Allinone.Services;
@@ -57,6 +59,9 @@ namespace Allinone.ViewModels
             PropertyNamingPolicy = null,
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
+
+        /// <summary>保存到目标目录的 3 个 JSON 文件名（覆盖确认也按此清单检查）</summary>
+        private static readonly string[] JsonFileNames = { "input.json", "output.json", "analog.json" };
 
         // ── 属性字段 ──
         private string _dropHintText = "将 .c 源文件拖拽到此区域";
@@ -213,6 +218,8 @@ namespace Allinone.ViewModels
                 LoadedFileName = Path.GetFileName(path);
                 HasFile = true;
                 HasResult = false;
+                // 换文件即清空旧统计，避免卡片残留上一个文件的数值
+                ResetStatistics();
                 DropHintText = $"已加载：{LoadedFileName}";
                 StatusText = "文件已加载 — 右键选择「解析 .c 文件」开始解析";
                 LogInfo($"[SettingsViewModel] 加载文件：{path}");
@@ -272,6 +279,8 @@ namespace Allinone.ViewModels
                 {
                     StatusText = $"解析失败：{ex.Message}";
                     HasResult = false;
+                    // 解析失败时结果不可用，卡片同步清零
+                    ResetStatistics();
                 }
                 LogError($"[SettingsViewModel] 解析异常：{ex}");
             }
@@ -289,6 +298,9 @@ namespace Allinone.ViewModels
             // 先弹出目录选择框；用户取消则不做任何写盘，也不进入 Busy 状态
             string? outputDir = PickOutputDirectory();
             if (string.IsNullOrEmpty(outputDir)) return;
+
+            // 目标目录已有同名 JSON 时先确认，避免误覆盖用户既有配置
+            if (!ConfirmOverwriteExisting(outputDir)) return;
 
             // P2-16：替换 CTS 前取消并释放旧实例（同 ExecuteParseAsync）
             var previousCts = _cts;
@@ -376,7 +388,49 @@ namespace Allinone.ViewModels
             return dlg.FolderName;
         }
 
+        /// <summary>
+        /// 目标目录已存在同名 JSON 时弹确认框；返回 false 表示用户放弃覆盖。
+        /// 无冲突时直接返回 true，不额外打扰用户。
+        /// </summary>
+        private bool ConfirmOverwriteExisting(string dir)
+        {
+            var existing = new List<string>();
+            foreach (string name in JsonFileNames)
+            {
+                if (File.Exists(Path.Combine(dir, name)))
+                    existing.Add(name);
+            }
+
+            if (existing.Count == 0) return true;
+
+            string message = $"目标目录已存在 {string.Join("、", existing)}，继续保存将覆盖。是否覆盖？";
+            var owner = Application.Current?.MainWindow;
+            MessageBoxResult answer = owner != null
+                ? MessageBox.Show(owner, message, "确认覆盖", MessageBoxButton.YesNo,
+                                  MessageBoxImage.Warning, MessageBoxResult.No)
+                : MessageBox.Show(message, "确认覆盖", MessageBoxButton.YesNo,
+                                  MessageBoxImage.Warning, MessageBoxResult.No);
+
+            if (answer != MessageBoxResult.Yes)
+            {
+                LogInfo("[SettingsViewModel] 用户放弃覆盖已有 JSON");
+                return false;
+            }
+            return true;
+        }
+
         // ───────────────────────────────────────────────────── 统计更新
+
+        private void ResetStatistics()
+        {
+            InputFrameCount = 0;
+            InputSignalCount = 0;
+            OutputFrameCount = 0;
+            OutputTestFrameCount = 0;
+            OutputSignalCount = 0;
+            AdcFrameCount = 0;
+            AdcSignalCount = 0;
+        }
 
         private void UpdateStatistics(ParsedIoResult r)
         {

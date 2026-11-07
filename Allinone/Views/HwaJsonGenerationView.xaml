@@ -171,16 +171,18 @@
         <!-- ━━━━━━━━━━ Row 0：标题栏 ━━━━━━━━━━ -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <TextBlock Text="测试JSON文件生成" FontSize="18" FontWeight="Bold" Foreground="#212121" />
+                <TextBlock Text="生成IO测试JSON配置文件" FontSize="18" FontWeight="Bold" Foreground="#212121" />
                 <TextBlock Text=".c 源文件 → input/output/analog.json" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
             </StackPanel>
 
+            <!-- 状态文字放在 * 列内，宽度受限后 TextTrimming 才会生效；ToolTip 保留完整路径 -->
             <TextBlock Grid.Column="1" Text="{Binding StatusText}"
+                       ToolTip="{Binding StatusText}"
                        FontSize="11" Foreground="#616161" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" TextAlignment="Right" Margin="16,0,0,0" />
         </Grid>
