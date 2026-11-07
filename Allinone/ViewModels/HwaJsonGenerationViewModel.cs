@@ -3,7 +3,6 @@ using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
 using System;
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -72,7 +71,6 @@ namespace Allinone.ViewModels
         private int _outputSignalCount;
         private int _adcFrameCount;
         private int _adcSignalCount;
-        private int _warningCount;
 
         // ───────────────────────────────────────────────────── 构造
 
@@ -156,10 +154,6 @@ namespace Allinone.ViewModels
         public int OutputSignalCount { get => _outputSignalCount; set => SetProperty(ref _outputSignalCount, value); }
         public int AdcFrameCount { get => _adcFrameCount; set => SetProperty(ref _adcFrameCount, value); }
         public int AdcSignalCount { get => _adcSignalCount; set => SetProperty(ref _adcSignalCount, value); }
-        public int WarningCount { get => _warningCount; set => SetProperty(ref _warningCount, value); }
-
-        /// <summary>解析告警明细</summary>
-        public ObservableCollection<string> Warnings { get; } = new();
 
         // ───────────────────────────────────────────────────── 命令
 
@@ -242,7 +236,6 @@ namespace Allinone.ViewModels
 
             IsBusy = true;
             StatusText = "解析中…";
-            Warnings.Clear();
 
             try
             {
@@ -263,7 +256,7 @@ namespace Allinone.ViewModels
                 UpdateStatistics(result);
                 HasResult = true;
                 StatusText = $"解析完成 — Input {result.InputSignals.Count} 项 / Output {result.OutputSignals.Count} 项 / ADC {result.AdcSignals.Count} 项";
-                LogInfo($"[SettingsViewModel] 解析完成 — Input:{result.InputSignals.Count} Output:{result.OutputSignals.Count} ADC:{result.AdcSignals.Count} 告警:{result.Warnings.Count}");
+                LogInfo($"[SettingsViewModel] 解析完成 — Input:{result.InputSignals.Count} Output:{result.OutputSignals.Count} ADC:{result.AdcSignals.Count}");
             }
             catch (OperationCanceledException)
             {
@@ -363,11 +356,6 @@ namespace Allinone.ViewModels
             OutputSignalCount = r.OutputSignals.Count;
             AdcFrameCount = r.AdcFrames.Count;
             AdcSignalCount = r.AdcSignals.Count;
-            WarningCount = r.Warnings.Count;
-
-            Warnings.Clear();
-            foreach (var w in r.Warnings)
-                Warnings.Add(w);
         }
 
         // ───────────────────────────────────────────────────── JSON 构建
@@ -555,15 +543,6 @@ namespace Allinone.ViewModels
             CancelInFlightWork();
             _activationScope.Leave();
             _lastResult = null;
-
-            // Warnings 为 ObservableCollection，Clear 会触发 CollectionChanged 通知（订阅者异常会向上传播），
-            // 无法归入容忍语境，按非容忍处理——致命异常不吞，其余记录后继续（AGENTS §5.2）
-            try { Warnings.Clear(); }
-            catch (Exception ex)
-            {
-                if (FatalExceptionClassifier.IsFatal(ex)) throw; // 致命异常不吞，交全局防线（AGENTS §5.2）
-                LogWarn($"[{nameof(HwaJsonGenerationViewModel)}] Destroy 清空告警列表异常：{ex.Message}");
-            }
         }
 
         /// <summary>

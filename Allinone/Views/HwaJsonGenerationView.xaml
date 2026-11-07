@@ -4,7 +4,6 @@
              xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
              xmlns:behaviors="clr-namespace:Allinone.Behaviors"
              xmlns:prism="http://prismlibrary.com/"
-             xmlns:converters="clr-namespace:Allinone.Converters"
              prism:ViewModelLocator.AutoWireViewModel="True"
              Background="Transparent"
              AllowDrop="True">
@@ -101,7 +100,6 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- ━━━━━━━━━━ Row 0：标题栏 + 操作按钮 ━━━━━━━━━━ -->
@@ -167,7 +165,7 @@
         </Border>
 
         <!-- ━━━━━━━━━━ Row 2：统计卡片 ━━━━━━━━━━ -->
-        <UniformGrid Grid.Row="2" Columns="4" Margin="0,0,0,12">
+        <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,12">
             <!-- Input 卡片 -->
             <Border Style="{StaticResource CardBorder}" Margin="0,0,8,0">
                 <StackPanel>
@@ -205,48 +203,6 @@
                     </TextBlock>
                 </StackPanel>
             </Border>
-
-            <!-- 告警卡片 -->
-            <Border Style="{StaticResource CardBorder}">
-                <StackPanel>
-                    <TextBlock Text="解析告警" FontSize="11" Foreground="#BF360C" FontWeight="Medium" />
-                    <TextBlock Text="{Binding WarningCount}" FontSize="28" FontWeight="Bold" Foreground="#D84315" Margin="0,4,0,4" />
-                    <TextBlock Text="详见下方列表" FontSize="10" Foreground="#757575" />
-                </StackPanel>
-            </Border>
         </UniformGrid>
-
-        <!-- ━━━━━━━━━━ Row 3：告警列表 ━━━━━━━━━━ -->
-        <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="0">
-            <Border.Clip>
-                <MultiBinding Converter="{x:Static converters:RectGeometryClipConverter.Instance}">
-                    <Binding RelativeSource="{RelativeSource Self}" Path="ActualWidth" />
-                    <Binding RelativeSource="{RelativeSource Self}" Path="ActualHeight" />
-                </MultiBinding>
-            </Border.Clip>
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <Border Grid.Row="0" Background="#263238" CornerRadius="10,10,0,0" Padding="12,8">
-                    <TextBlock Text="警告明细" FontSize="12" FontWeight="Medium" Foreground="White" />
-                </Border>
-
-                <ListBox Grid.Row="1" ItemsSource="{Binding Warnings}"
-                         Background="#F8F9FB"
-                         FontFamily="Consolas"
-                         FontSize="11"
-                         BorderThickness="0"
-                         Padding="6">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="#CF360C" />
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </Grid>
-        </Border>
     </Grid>
 </UserControl>
