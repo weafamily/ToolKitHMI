@@ -260,7 +260,7 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <TextBlock Text="生成IO测试代码" FontSize="18" FontWeight="Bold" Foreground="#212121" />
+                    <TextBlock Text="生成IO测试源代码" FontSize="18" FontWeight="Bold" Foreground="#212121" />
                     <TextBlock Text=".h 头文件 → .c 源文件代码生成工具" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
                 </StackPanel>
 
