@@ -13,7 +13,7 @@
         <Style x:Key="CardBorder" TargetType="Border">
             <Setter Property="Background" Value="#FFFFFF" />
             <Setter Property="BorderBrush" Value="#DDE0E8" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderThickness" Value="2" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="16" />
         </Style>
@@ -226,10 +226,18 @@
             </StackPanel>
         </Border>
 
-        <!-- ━━━━━━━━━━ Row 2：统计卡片 ━━━━━━━━━━ -->
-        <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,12">
+        <!-- ━━━━━━━━━━ Row 2：统计卡片（3 等宽列 + 8px 固定间隔，左右边缘与拖拽区对齐） ━━━━━━━━━━ -->
+        <Grid Grid.Row="2" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
             <!-- Input 卡片 -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,8,0">
+            <Border Grid.Column="0" Style="{StaticResource CardBorder}">
                 <StackPanel>
                     <TextBlock Text="输入信号" FontSize="11" Foreground="#0D47A1" FontWeight="Medium" />
                     <TextBlock Text="{Binding InputSignalCount}" FontSize="28" FontWeight="Bold" Foreground="#1565C0" Margin="0,4,0,4" />
@@ -241,7 +249,7 @@
             </Border>
 
             <!-- Output 卡片 -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,8,0">
+            <Border Grid.Column="2" Style="{StaticResource CardBorder}">
                 <StackPanel>
                     <TextBlock Text="输出信号" FontSize="11" Foreground="#4A148C" FontWeight="Medium" />
                     <TextBlock Text="{Binding OutputSignalCount}" FontSize="28" FontWeight="Bold" Foreground="#7B1FA2" Margin="0,4,0,4" />
@@ -255,7 +263,7 @@
             </Border>
 
             <!-- ADC 卡片 -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,8,0">
+            <Border Grid.Column="4" Style="{StaticResource CardBorder}">
                 <StackPanel>
                     <TextBlock Text="模拟量信号" FontSize="11" Foreground="#E65100" FontWeight="Medium" />
                     <TextBlock Text="{Binding AdcSignalCount}" FontSize="28" FontWeight="Bold" Foreground="#EF6C00" Margin="0,4,0,4" />
@@ -265,6 +273,6 @@
                     </TextBlock>
                 </StackPanel>
             </Border>
-        </UniformGrid>
+        </Grid>
     </Grid>
 </UserControl>
