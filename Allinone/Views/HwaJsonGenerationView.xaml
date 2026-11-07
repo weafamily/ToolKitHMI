@@ -18,49 +18,6 @@
             <Setter Property="Padding" Value="16" />
         </Style>
 
-        <!-- 主按钮样式 -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#1976D2" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="16,8" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#1565C0" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Background" Value="#BDBDBD" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 成功按钮样式 -->
-        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#388E3C" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#2E7D32" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#BDBDBD" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
         <!-- 次按钮样式 -->
         <Style x:Key="SecondaryButton" TargetType="Button">
             <Setter Property="Background" Value="#E3F2FD" />
@@ -95,6 +52,14 @@
         </Style>
     </UserControl.Resources>
 
+    <!-- 右键菜单：替代原「解析 .c 文件 / 生成 JSON」按钮；挂在 UserControl 上以覆盖含空白区域在内的整个控件 -->
+    <UserControl.ContextMenu>
+        <ContextMenu>
+            <MenuItem Header="解析 .c 文件" Command="{Binding ParseCommand}" />
+            <MenuItem Header="生成 JSON" Command="{Binding GenerateCommand}" />
+        </ContextMenu>
+    </UserControl.ContextMenu>
+
     <Grid Margin="16,16,16,12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -102,12 +67,11 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ━━━━━━━━━━ Row 0：标题栏 + 操作按钮 ━━━━━━━━━━ -->
+        <!-- ━━━━━━━━━━ Row 0：标题栏 ━━━━━━━━━━ -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" VerticalAlignment="Center">
@@ -115,12 +79,7 @@
                 <TextBlock Text=".c 源文件 → input/output/analog.json" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
             </StackPanel>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Button Content="解析 .c 文件" Command="{Binding ParseCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" />
-                <Button Content="生成 JSON" Command="{Binding GenerateCommand}" Style="{StaticResource SuccessButton}" />
-            </StackPanel>
-
-            <TextBlock Grid.Column="2" Text="{Binding StatusText}"
+            <TextBlock Grid.Column="1" Text="{Binding StatusText}"
                        FontSize="11" Foreground="#616161" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" TextAlignment="Right" Margin="16,0,0,0" />
         </Grid>
@@ -155,7 +114,7 @@
                            Foreground="#1565C0"
                            TextAlignment="Center"
                            HorizontalAlignment="Center" />
-                <TextBlock Text="支持拖拽 .c 源文件  |  或点击此处浏览选择"
+                <TextBlock Text="支持拖拽 .c 源文件  |  点击浏览选择  |  右键菜单：解析 / 生成 JSON"
                            FontSize="11"
                            Foreground="#90A4AE"
                            TextAlignment="Center"

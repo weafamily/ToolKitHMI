@@ -211,7 +211,7 @@ namespace Allinone.ViewModels
                 HasFile = true;
                 HasResult = false;
                 DropHintText = $"已加载：{LoadedFileName}";
-                StatusText = "文件已加载 — 点击「解析 .c 文件」开始解析";
+                StatusText = "文件已加载 — 右键选择「解析 .c 文件」开始解析";
                 LogInfo($"[SettingsViewModel] 加载文件：{path}");
             }
             catch (Exception ex)
