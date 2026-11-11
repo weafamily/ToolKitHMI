@@ -1,0 +1,488 @@
+{
+  "GeneratedAt": "2026-09-21 14:05:58",
+  "SourceFiles": [
+    "Hwa_Io_Gen.c"
+  ],
+  "Frames": [
+    {
+      "FrameIndex": 0,
+      "CanId": 1535,
+      "CanIdHex": "0x5FF",
+      "IsCanFd": true,
+      "DataLength": 64,
+      "ArrayName": "s_au8_inputData0"
+    }
+  ],
+  "SignalCount": 67,
+  "Signals": [
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 0,
+      "EnumId": "SI_DOWN_TRUNK_RESET_1_IN",
+      "Description": "J4-5"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 1,
+      "EnumId": "SI_DOWN_TRUNK_PAWL_1_IN",
+      "Description": "J4-27"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 2,
+      "EnumId": "SI_UP_TRUNK_LATCH_IN",
+      "Description": "J4-2"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 3,
+      "EnumId": "SI_UP_TRUNK_PAWL_IN",
+      "Description": "J4-26"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 4,
+      "EnumId": "SI_UP_TRUNK_RESET_IN",
+      "Description": "J4-28"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 5,
+      "EnumId": "SI_DOWN_TRUNK_OPEN_2_R_IN",
+      "Description": "J4-1"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 6,
+      "EnumId": "SI_DOWN_TRUNK_RESET_2_IN",
+      "Description": "J4-31"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 7,
+      "EnumId": "SI_DOWN_TRUNK_PAWL_2_IN",
+      "Description": "J4-6"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 0,
+      "EnumId": "SI_DOWN_TRUNK_OPEN_1_L_IN",
+      "Description": "J4-4"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 1,
+      "EnumId": "SI_IGN_FB_IN",
+      "Description": "J4-53"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 2,
+      "EnumId": "SI_R_WIPER_PARK_IN",
+      "Description": "J4-37"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 3,
+      "EnumId": "SI_S1_DI_RES_1_IN",
+      "Description": "D19没贴片"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 4,
+      "EnumId": "SI_S1_DI_RES_2_IN",
+      "Description": "J4-10"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 5,
+      "EnumId": "SI_S1_DI_RES_4_IN",
+      "Description": "D25没贴片"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 6,
+      "EnumId": "SI_S1_DOWN_TRUNK_PAWL_1_IN",
+      "Description": "J4-27"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 7,
+      "EnumId": "SI_S1_UP_TRUNK_PAWL_IN",
+      "Description": "J4-26"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 0,
+      "EnumId": "SI_S1_UP_TRUNK_LATCH_IN",
+      "Description": "J4-2"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 1,
+      "EnumId": "SI_S1_DOWN_TRUNK_OPEN_2_R_IN",
+      "Description": "J4-1"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 2,
+      "EnumId": "SI_S1_R_SEAT_FOLD_SW_IN",
+      "Description": "J4-56"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 3,
+      "EnumId": "SI_S1_LR_TURN_LIGHT_FB_IN",
+      "Description": "J4-55"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 4,
+      "EnumId": "SI_S1_CHARGING_FLAP_HOOD_LOCK_IN",
+      "Description": "J4-54"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 5,
+      "EnumId": "SI_S1_HOOD_LOCK_ON_IN",
+      "Description": "J4-32"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 6,
+      "EnumId": "SI_S1_RR_TURN_LIGHT_FB_IN",
+      "Description": "J4-57"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 7,
+      "EnumId": "SI_S1_HOOD_LOCK_NC_IN",
+      "Description": "J4-58"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 0,
+      "EnumId": "SI_S1_R_CHILD_LOCK_STA_FB_IN",
+      "Description": "J4-61"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 1,
+      "EnumId": "SI_S1_CHARGING_FLAP_FB_IN",
+      "Description": "J4-33"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 2,
+      "EnumId": "SI_S1_L_CHILD_LOCK_STA_FB_IN",
+      "Description": "J4-34"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 3,
+      "EnumId": "SI_S1_DI_RES_3_IN",
+      "Description": "J4-9"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 4,
+      "EnumId": "SI_S1_LR_DOOR_FB_IN",
+      "Description": "J4-8"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 5,
+      "EnumId": "SI_S1_DOWN_TRUNK_RESET_2_IN",
+      "Description": "J4-31"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 6,
+      "EnumId": "SI_S1_DOWN_TRUNK_RESET_1_IN",
+      "Description": "J4-5"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 7,
+      "EnumId": "SI_S1_DOWN_TRUNK_OPEN_1_L_IN",
+      "Description": "J4-4"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 0,
+      "EnumId": "SI_S1_UP_TRUNK_RESET_IN",
+      "Description": "J4-28"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 1,
+      "EnumId": "SI_S1_IGN_FB_IN",
+      "Description": "J4-53"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 2,
+      "EnumId": "SI_S1_DOWN_TRUNK_PAWL_2_IN",
+      "Description": "J4-6"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 3,
+      "EnumId": "SI_S1_RR_DOOR_FB_IN",
+      "Description": "J4-7"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 4,
+      "EnumId": "SI_S1_DOWN_TRUNK_IN_SW_IN",
+      "Description": "J4-30"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 5,
+      "EnumId": "SI_S1_UP_TRUNK_OUT_SW_IN",
+      "Description": "J4-29"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 6,
+      "EnumId": "SI_S1_UP_TRUNK_IN_SW_IN",
+      "Description": "J4-3"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 7,
+      "EnumId": "SI_S1_NULL34_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 0,
+      "EnumId": "SI_S1_NULL35_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 1,
+      "EnumId": "SI_S1_NULL36_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 2,
+      "EnumId": "SI_S1_NULL37_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 3,
+      "EnumId": "SI_FUEL_CAP_STA_ON_5V_IN",
+      "Description": "J4-46"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 4,
+      "EnumId": "SI_FUEL_CAP_STA_OFF_5V_IN",
+      "Description": "J4-50"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 5,
+      "EnumId": "SI_LR_WIN_SW_MANUAL_UP_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 6,
+      "EnumId": "SI_LR_WIN_SW_MANUAL_DOWN_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 7,
+      "EnumId": "SI_LR_WIN_SW_AUTOUP_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 0,
+      "EnumId": "SI_LR_WIN_SW_AUTODOWN_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 1,
+      "EnumId": "SI_RR_WIN_SW_MANUAL_UP_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 2,
+      "EnumId": "SI_RR_WIN_SW_MANUAL_DOWN_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 3,
+      "EnumId": "SI_RR_WIN_SW_AUTOUP_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 4,
+      "EnumId": "SI_RR_WIN_SW_AUTODOWN_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 5,
+      "EnumId": "SI_RL_SEAT_BACKREST_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 6,
+      "EnumId": "SI_RL_SEAT_BACKREST_ADJUST_SW_FORWARD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 7,
+      "EnumId": "SI_RR_SEAT_BACKREST_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 0,
+      "EnumId": "SI_RR_SEAT_BACKREST_ADJUST_SW_FORWARD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 1,
+      "EnumId": "SI_RL_SEAT_CUSHION_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 2,
+      "EnumId": "SI_RL_SEAT_CUSHION_ADJUST_SW_FORWARD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 3,
+      "EnumId": "SI_RR_SEAT_CUSHION_ADJUST_SW_BACKWORD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 4,
+      "EnumId": "SI_RR_SEAT_CUSHION_ADJUST_SW_FORWARD_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 5,
+      "EnumId": "SI_THIRD_L_SEAT_BELT_SW_IN",
+      "Description": "J4-16"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 6,
+      "EnumId": "SI_THIRD_R_SEAT_BELT_SW_IN",
+      "Description": "J4-12"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 7,
+      "EnumId": "SI_THIRD_R_SEAT_SW_OCCUPIED_IN",
+      "Description": "J4-15"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 0,
+      "EnumId": "SI_THIRD_L_SEAT_SW_OCCUPIED_IN",
+      "Description": "J4-15"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 1,
+      "EnumId": "SI_SUSPENSION_UP_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 2,
+      "EnumId": "SI_SUSPENSION_DOWN_IN",
+      "Description": ""
+    }
+  ]
+}
