@@ -40,8 +40,8 @@ namespace Allinone.Services.HwaIoGen
             // 遍历顺序固定按 GlobalIndex 升序（与既有生成器一致）
             var ordered = outputMembers.OrderBy(m => m.GlobalIndex).ToList();
 
-            // ── 1) H 桥分组：仅 DRV780X_PWM_OUT / SILM9210x_PWM_OUT 两种半桥驱动输出参与 ──
-            // 这两种驱动芯片以「portName（芯片选择器）+ 相邻奇偶通道对」定义 H 桥：同一芯片的奇数通道
+            // ── 1) H 桥分组：仅 DRV780X_PWM_OUT / SILM9210x_PWM_OUT / SA5290x_INTPWM_OUT 三种半桥驱动输出参与 ──
+            // 这三种驱动芯片以「portName（芯片选择器）+ 相邻奇偶通道对」定义 H 桥：同一芯片的奇数通道
             // 2k-1 与其 +1 通道 2k（如 DR780X_CHANNEL_3 / _4）成组。其余输出类型（含 grpName 含 "PWM"
             // 的 SA521xxhhp 单通道 PWM）不构成 H 桥组，按「PWM 通道 / 数字量」分支处理。
             // 配对规则：通道号必须构成相邻奇偶对 (1,2)(3,4)(5,6)(7,8)。
@@ -94,7 +94,7 @@ namespace Allinone.Services.HwaIoGen
                     groupIndexByMember[m] = g;
             }
 
-            // ── 2) 光标推进：H 桥 2 bit（不跨字节）/ PWM 1 字节（先强对齐）/ 数字量 1 bit ──
+            // ── 2) 光标推进：H 桥 2 bit（SA5290x 另加 1 字节共用占空比）/ PWM 1 字节（先强对齐）/ 数字量 1 bit ──
             var entries = new List<OutputLayoutEntry>(ordered.Count);
             var groupPlans = new HBridgeGroupPlan?[pairedGroups.Count];
 
@@ -114,20 +114,43 @@ namespace Allinone.Services.HwaIoGen
                             bitIdx = 0;
                         }
 
-                        groupPlans[groupIndex] = new HBridgeGroupPlan
-                        {
-                            GroupKey = pairedGroups[groupIndex].GroupKey,
-                            MemberNames = pairedGroups[groupIndex].Members.Select(x => x.MemberName).ToList(),
-                            ByteIdx = byteIdx,
-                            BitIdx = bitIdx,
-                        };
-
+                        int dirByteIdx = byteIdx;
+                        int dirBitIdx = bitIdx;
                         bitIdx += 2;
                         if (bitIdx >= 8)
                         {
                             byteIdx++;
                             bitIdx = 0;
                         }
+
+                        // SA5290x 内部 PWM：2 bit 方向位之外再占 1 字节正/反转共用占空比
+                        bool isDutyControlled =
+                            doutConfigByName.TryGetValue(pairedGroups[groupIndex].Members[0].MemberName, out var groupCfg)
+                            && OutputTypeClassifier.Classify(groupCfg.OutputType) == OutputTypeKind.SA5290x_INTPWM_OUT;
+
+                        int dutyByteIdx = -1;
+                        if (isDutyControlled)
+                        {
+                            // 占空比按整字节下发，先强对齐丢弃当前字节剩余位
+                            if (bitIdx > 0)
+                            {
+                                byteIdx++;
+                                bitIdx = 0;
+                            }
+
+                            dutyByteIdx = byteIdx;
+                            byteIdx++;
+                            bitIdx = 0;
+                        }
+
+                        groupPlans[groupIndex] = new HBridgeGroupPlan
+                        {
+                            GroupKey = pairedGroups[groupIndex].GroupKey,
+                            MemberNames = pairedGroups[groupIndex].Members.Select(x => x.MemberName).ToList(),
+                            ByteIdx = dirByteIdx,
+                            BitIdx = dirBitIdx,
+                            DutyByteIdx = dutyByteIdx,
+                        };
                     }
 
                     var plan = groupPlans[groupIndex]!;
@@ -137,7 +160,7 @@ namespace Allinone.Services.HwaIoGen
                     {
                         MemberName = m.MemberName,
                         GlobalIndex = m.GlobalIndex,
-                        Form = OutputLayoutForm.HBridge,
+                        Form = plan.IsDutyControlled ? OutputLayoutForm.HBridgeInternalDuty : OutputLayoutForm.HBridge,
                         ByteIdx = plan.ByteIdx,
                         BitIdx = plan.BitIdx + ordinal,
                         GroupIndex = groupIndex,
@@ -200,11 +223,14 @@ namespace Allinone.Services.HwaIoGen
         }
 
         /// <summary>
-        /// 是否为参与 H 桥 PWM 控制代码生成的输出类型——仅 <see cref="OutputTypeKind.DRV780X_PWM_OUT"/> /
-        /// <see cref="OutputTypeKind.SILM9210x_PWM_OUT"/> 两种半桥驱动输出。其余类型（含
+        /// 是否为参与 H 桥 PWM 控制代码生成的输出类型——<see cref="OutputTypeKind.DRV780X_PWM_OUT"/> /
+        /// <see cref="OutputTypeKind.SILM9210x_PWM_OUT"/> / <see cref="OutputTypeKind.SA5290x_INTPWM_OUT"/>
+        /// 三种半桥驱动输出。其余类型（含
         /// <see cref="OutputTypeKind.SA521xxhhp_PWM_OUT"/> 等单通道 PWM）不构成 H 桥组。
         /// </summary>
         private static bool IsHBridgeOutputType(OutputTypeKind kind)
-            => kind is OutputTypeKind.DRV780X_PWM_OUT or OutputTypeKind.SILM9210x_PWM_OUT;
+            => kind is OutputTypeKind.DRV780X_PWM_OUT
+                or OutputTypeKind.SILM9210x_PWM_OUT
+                or OutputTypeKind.SA5290x_INTPWM_OUT;
     }
 }

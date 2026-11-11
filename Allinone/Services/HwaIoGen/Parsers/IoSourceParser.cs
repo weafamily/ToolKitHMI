@@ -43,6 +43,13 @@ namespace Allinone.Services.HwaIoGen
             @"s_au8_outputData(?<frame>\d+)\[(?<byte>\d+)\]\s*\|=\s*\(\s*\(\s*HWA_GetOutputStatus\(\s*(?<enum>\w+)\s*\)\s*>\s*0\s*\)\s*\?\s*1\s*:\s*0\s*\)\s*<<\s*(?<bit>\d+)",
             RegexOptions.Compiled);
 
+        // ── 模式2c：OutputMonitor 位打包 - H 桥 getter（>0 且 != TLE9210X_HIGHZ）──
+        //   s_au8_outputData0[9] |=  ((HWA_GetOutputStatus(SO_HB_RES5_N_OUT)>0 && (HWA_GetOutputStatus(SO_HB_RES5_N_OUT)!=TLE9210X_HIGHZ))?1:0) << 3;
+        //   与 2b 的 >0 三元形态互斥：HIGHZ 需判 0，故生成器对 H 桥成员改用该形态
+        private static readonly Regex _outputHBridgeBitPackRe = new(
+            @"s_au8_outputData(?<frame>\d+)\[(?<byte>\d+)\]\s*\|=\s*\(\s*\(\s*HWA_GetOutputStatus\(\s*(?<enum>\w+)\s*\)\s*>\s*0\s*&&\s*\(\s*HWA_GetOutputStatus\(\s*\k<enum>\s*\)\s*!=\s*TLE9210X_HIGHZ\s*\)\s*\)\s*\?\s*1\s*:\s*0\s*\)\s*<<\s*(?<bit>\d+)",
+            RegexOptions.Compiled);
+
         // ── 模式3a：HWA_vTestOutput - PWM 输出（每通道1字节）──
         //   HWA_SetOutput(SO_LF_ROOF_LIGHT_PWM_OUT, g_u8_hwa_test_msg0[0]);
         private static readonly Regex _testOutputPwmRe = new(
@@ -77,6 +84,30 @@ namespace Allinone.Services.HwaIoGen
         // ── H 桥分支体内单条成员语句（提取成员名与电平）──
         private static readonly Regex _hBridgeMemberRe = new(
             @"HWA_SetOutput\(\s*(?<enum>\w+)\s*,\s*TLE9210X_(?<level>LOW|HIGH)\s*\)",
+            RegexOptions.Compiled);
+
+        // ── 模式3c-2：HWA_vTestOutput - SA5290x 内部 PWM H 桥（方向 2 bit + 共用占空比 1 字节）──
+        //   if((g_u8_hwa_test_msg0[12]&0x08)>>3)            // bit0：驱动 N 侧
+        //   {
+        //       HWA_SetOutput(SO_HB_RES5_P_OUT, TLE9210X_LOW);
+        //       HWA_SetOutput(SO_HB_RES5_N_OUT, g_u8_hwa_test_msg0[13]);
+        //   }
+        //   else if(...) { ... }                            // bit1：驱动 P 侧（N 拉低、P 给占空比）
+        //   else { ... TLE9210X_HIGHZ ... }
+        //   方向位归属：body0 中整字节传值（占空比）成员 → 方向 bit0，
+        //   body0 中被拉低（TLE9210X_LOW）的成员 → 方向 bit1；
+        //   两者共用同一占空比字节（TestDutyByteIdx）。
+        private static readonly Regex _testOutputSa5290xRe = new(
+            @"if\s*\(\s*\(\s*g_u8_hwa_test_msg(?<frame>\d+)\[(?<byte>\d+)\]\s*&\s*0x[0-9A-Fa-f]+\s*\)\s*>>\s*(?<bit0>\d+)\s*\)" +
+            @"\s*\{\s*(?<body0>[^}]*)\}" +
+            @"\s*else\s+if\s*\(\s*\(\s*g_u8_hwa_test_msg\d+\[\d+\]\s*&\s*0x[0-9A-Fa-f]+\s*\)\s*>>\s*(?<bit1>\d+)\s*\)" +
+            @"\s*\{\s*(?<body1>[^}]*)\}" +
+            @"\s*else\s*\{\s*[^}]*\}",
+            RegexOptions.Compiled);
+
+        // ── SA5290x H 桥分支体内单条成员语句（LOW/HIGHZ 或整字节占空比）──
+        private static readonly Regex _hBridgeDutyMemberRe = new(
+            @"HWA_SetOutput\(\s*(?<enum>\w+)\s*,\s*(?:TLE9210X_(?<level>LOW|HIGHZ)|g_u8_hwa_test_msg(?<dframe>\d+)\[(?<dbyte>\d+)\])",
             RegexOptions.Compiled);
 
         // ── 模式4a：AdcMonitor - MCU ADC ──
@@ -420,6 +451,15 @@ namespace Allinone.Services.HwaIoGen
                 monitorMap[enumId] = (byteIdx, bit);
             }
 
+            // 再匹配 H 桥归一化格式（>0 且 != TLE9210X_HIGHZ；与 2b 互斥）
+            foreach (Match m in _outputHBridgeBitPackRe.Matches(body))
+            {
+                string enumId = m.Groups["enum"].Value;
+                if (!TryParseField(m, "byte", isHex: false, result, "OutputMonitor(H桥)", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit", isHex: false, result, "OutputMonitor(H桥)", out int bit)) continue;
+                monitorMap[enumId] = (byteIdx, bit);
+            }
+
             // 存储到临时字段（供 MergeOutputSignals 使用）
             // 直接构造 ParsedOutputSignal 的 Monitor 部分，Test 部分留空
             int frameIdx0 = 0;
@@ -484,31 +524,76 @@ namespace Allinone.Services.HwaIoGen
             Dictionary<string, (int CanId, bool IsCanFd, int DataLength)> testFrameMap,
             ParsedIoResult result)
         {
-            // 临时列表：Test 位置（EnumId → (byte, bit, isPwm, frameIdx)）
-            var testMap = new Dictionary<string, (int Byte, int Bit, bool IsPwm, int FrameIdx)>(StringComparer.Ordinal);
+            // 临时列表：Test 位置（EnumId → (byte, bit, isPwm, frameIdx, dutyByte)）
+            var testMap = new Dictionary<string, (int Byte, int Bit, bool IsPwm, int FrameIdx, int DutyByte)>(StringComparer.Ordinal);
 
-            // 先匹配 PWM 输出（每通道1字节，bit=0）
+            // 先匹配 SA5290x 内部 PWM H 桥（2 bit 方向 + 共用占空比字节），其占空比行也会命中 PWM 正则
+            foreach (Match m in _testOutputSa5290xRe.Matches(body))
+            {
+                string body0 = m.Groups["body0"].Value;
+                if (!body0.Contains("g_u8_hwa_test_msg", StringComparison.Ordinal))
+                    continue; // 通用 H 桥（TLE9210X_HIGH），交给下面 3c 分支
+
+                if (!TryParseField(m, "frame", isHex: false, result, "HWA_vTestOutput(SA5290x)", out int frameIdx)) continue;
+                if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(SA5290x)", out int byteIdx)) continue;
+                if (!TryParseField(m, "bit0", isHex: false, result, "HWA_vTestOutput(SA5290x)", out int bit0)) continue;
+                if (!TryParseField(m, "bit1", isHex: false, result, "HWA_vTestOutput(SA5290x)", out int bit1)) continue;
+
+                var members = _hBridgeDutyMemberRe.Matches(body0);
+                int dutyByte = -1;
+                foreach (Match mm in members)
+                {
+                    if (mm.Groups["dbyte"].Success)
+                    {
+                        int.TryParse(mm.Groups["dbyte"].Value, out dutyByte);
+                        break;
+                    }
+                }
+
+                if (members.Count < 2 || dutyByte < 0)
+                {
+                    result.Warnings.Add("HWA_vTestOutput(SA5290x): 占空比 H 桥组成员/占空比字节不完整，已跳过该组");
+                    continue;
+                }
+
+                // 方向位标识「被驱动给占空比」的成员：body0 中整字节传值成员 → bit0（本分支驱动它），
+                // 同分支内被拉低的成员 → bit1（它在 else if 分支里才是被驱动端）
+                for (int i = 0; i < members.Count; i++)
+                {
+                    Match mm = members[i];
+                    string enumId = mm.Groups["enum"].Value;
+                    int bit = mm.Groups["dbyte"].Success ? bit0 : bit1;
+                    testMap[enumId] = (byteIdx, bit, false, frameIdx, dutyByte);
+                }
+            }
+
+            // 再匹配 PWM 输出（每通道1字节，bit=0）
             foreach (Match m in _testOutputPwmRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
+                if (testMap.ContainsKey(enumId)) continue; // 已由 SA5290x 占空比 H 桥解析
                 if (!TryParseField(m, "frame", isHex: false, result, "HWA_vTestOutput(PWM)", out int frameIdx)) continue;
                 if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(PWM)", out int byteIdx)) continue;
-                testMap[enumId] = (byteIdx, 0, true, frameIdx);
+                testMap[enumId] = (byteIdx, 0, true, frameIdx, -1);
             }
 
             // 再匹配数字输出（位解包）
             foreach (Match m in _testOutputDigRe.Matches(body))
             {
                 string enumId = m.Groups["enum"].Value;
+                if (testMap.ContainsKey(enumId)) continue;
                 if (!TryParseField(m, "frame", isHex: false, result, "HWA_vTestOutput(DIG)", out int frameIdx)) continue;
                 if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(DIG)", out int byteIdx)) continue;
                 if (!TryParseField(m, "bit", isHex: false, result, "HWA_vTestOutput(DIG)", out int bit)) continue;
-                testMap[enumId] = (byteIdx, bit, false, frameIdx);
+                testMap[enumId] = (byteIdx, bit, false, frameIdx, -1);
             }
 
             // 最后匹配 H 桥三态组（if / else if / else + TLE9210X_LOW/HIGH/HIGHZ）
             foreach (Match m in _testOutputHBridgeRe.Matches(body))
             {
+                if (m.Groups["body0"].Value.Contains("g_u8_hwa_test_msg", StringComparison.Ordinal))
+                    continue; // SA5290x 占空比模板，已在上方解析
+
                 if (!TryParseField(m, "frame", isHex: false, result, "HWA_vTestOutput(H桥)", out int frameIdx)) continue;
                 if (!TryParseField(m, "byte", isHex: false, result, "HWA_vTestOutput(H桥)", out int byteIdx)) continue;
                 if (!TryParseField(m, "bit0", isHex: false, result, "HWA_vTestOutput(H桥)", out int bit0)) continue;
@@ -530,7 +615,7 @@ namespace Allinone.Services.HwaIoGen
                 {
                     string enumId = mm.Groups["enum"].Value;
                     int bit = mm.Groups["level"].Value == "LOW" ? bit0 : bit1;
-                    testMap[enumId] = (byteIdx, bit, false, frameIdx);
+                    testMap[enumId] = (byteIdx, bit, false, frameIdx, -1);
                 }
             }
 
@@ -545,6 +630,7 @@ namespace Allinone.Services.HwaIoGen
                     existing.TestFrameIndex = kv.Value.FrameIdx;
                     existing.TestByteIdx = kv.Value.Byte;
                     existing.TestBitOffset = kv.Value.Bit;
+                    existing.TestDutyByteIdx = kv.Value.DutyByte;
                     // PWM 标记以 HWA_vTestOutput 形态为准（整字节传值 = PWM 通道，掩码位解包 = 数字输出），
                     // OutputMonitor 侧不产出该标记（三元归一化形态与 PWM 无关）
                     if (kv.Value.IsPwm) existing.IsPwm = true;
@@ -560,6 +646,7 @@ namespace Allinone.Services.HwaIoGen
                         TestFrameIndex = kv.Value.FrameIdx,
                         TestByteIdx = kv.Value.Byte,
                         TestBitOffset = kv.Value.Bit,
+                        TestDutyByteIdx = kv.Value.DutyByte,
                         MonitorByteIdx = -1,
                         MonitorBitOffset = -1,
                     });

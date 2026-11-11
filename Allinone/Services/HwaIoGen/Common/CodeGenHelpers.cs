@@ -56,6 +56,23 @@ namespace Allinone.Services.HwaIoGen
             => normalized ? $"(({getter}({memberName})>0)?1:0)" : $"{getter}({memberName})";
 
         /// <summary>
+        /// 构建 H 桥成员的 getter 表达式：<c>(状态&gt;0 &amp;&amp; 状态!=TLE9210X_HIGHZ)?1:0</c>。
+        /// 状态取值 TLE9210X_LOW(0) / HIGH(1) / CTRLZ(3) / HIGHZ(255)：LOW=0、HIGHZ=255 → 0，
+        /// HIGH=1 与 CTRLZ=3 → 1（生成代码只下发 LOW/HIGH/HIGHZ，CTRLZ 不会出现）。
+        /// 不能只用 <c>&gt;0</c>——HIGHZ(255) 会被误判为有输出。
+        /// </summary>
+        public static string GetHBridgeGetterExpr(string memberName, string getter)
+            => $"(({getter}({memberName})>0 && ({getter}({memberName})!=TLE9210X_HIGHZ))?1:0)";
+
+        /// <summary>
+        /// 按成员属性构建 getter 表达式：H 桥成员 → &gt;0 且非 HIGHZ 记为 1；其余按 outputType 归一化。
+        /// </summary>
+        public static string GetGetterExpr(EnumMemberModel member, string getter)
+            => member.IsHBridgeMember
+                ? GetHBridgeGetterExpr(member.MemberName, getter)
+                : GetGetterExpr(member.MemberName, getter, ShouldNormalizeGetter(member));
+
+        /// <summary>
         /// 成员 → 是否使用归一化 getter 形态。
         /// 依据 DOUT 配置的 outputType 归类（<see cref="OutputTypeClassifier"/>）；
         /// Input 成员 OutputTypeKind 恒为 Unknown 且 IsPwm=false，故恒为 false（保持裸调用）。
@@ -74,6 +91,16 @@ namespace Allinone.Services.HwaIoGen
         {
             string getterExpr = GetGetterExpr(memberName, getter, normalized);
             string padded = getterExpr.PadRight(alignWidth);
+            return $"    {dataArray}[{byteIdx}] |=  {padded} << {bitIdx};";
+        }
+
+        /// <summary>
+        /// 按成员生成位打包行（H 桥成员 &gt;0 且非 HIGHZ 记为 1，其余按 outputType 归一化）。
+        /// </summary>
+        public static string BuildBitPackLine(EnumMemberModel member, int byteIdx, int bitIdx,
+            string dataArray, string getter, int alignWidth)
+        {
+            string padded = GetGetterExpr(member, getter).PadRight(alignWidth);
             return $"    {dataArray}[{byteIdx}] |=  {padded} << {bitIdx};";
         }
 
@@ -104,13 +131,13 @@ namespace Allinone.Services.HwaIoGen
                     .ToList();
 
                 int alignWidth = byteMembers.Count > 0
-                    ? byteMembers.Max(m => GetGetterExpr(m.MemberName, getter, ShouldNormalizeGetter(m)).Length)
+                    ? byteMembers.Max(m => GetGetterExpr(m, getter).Length)
                     : 0;
 
                 foreach (var m in byteMembers)
                 {
                     int bitIdx = m.GlobalIndex % 8;
-                    string line = BuildBitPackLine(m.MemberName, localByte, bitIdx, dataArray, getter, alignWidth, ShouldNormalizeGetter(m));
+                    string line = BuildBitPackLine(m, localByte, bitIdx, dataArray, getter, alignWidth);
                     sb.AppendLine(m.IsSelected ? line : "//" + line);
                 }
             }

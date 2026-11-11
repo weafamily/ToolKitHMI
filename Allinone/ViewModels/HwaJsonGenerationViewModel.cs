@@ -526,6 +526,7 @@ namespace Allinone.ViewModels
                     TestFrameIndex = s.TestFrameIndex,
                     TestByteIdx = s.TestByteIdx < 0 ? 0 : s.TestByteIdx,
                     TestBitOffset = s.TestBitOffset < 0 ? 0 : s.TestBitOffset,
+                    TestDutyByteIdx = s.TestDutyByteIdx,
                     FrameIndex = s.FrameIndex,
                     MonitorByteIdx = s.MonitorByteIdx < 0 ? 0 : s.MonitorByteIdx,
                     MonitorBitOffset = s.MonitorBitOffset < 0 ? 0 : s.MonitorBitOffset,

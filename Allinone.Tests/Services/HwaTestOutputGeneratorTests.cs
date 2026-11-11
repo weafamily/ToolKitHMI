@@ -87,6 +87,31 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void Generate_Sa5290xHBridge_UsesSharedDutyTemplate()
+        {
+            // SA5290x 内部 PWM：方向 2 bit + 正/反转共用 1 字节占空比，独立于通用 H 桥模板
+            var members = new List<EnumMemberModel> { Pwm("SO_HB_A", 0), Pwm("SO_HB_B", 1) };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_HB_A"] = new() { OutputType = "SA5290x_INTPWM_OUT", PortName = "SA5290x_SEL_5", PinIndex = "SA5290x_CHANNEL7" },
+                ["SO_HB_B"] = new() { OutputType = "SA5290x_INTPWM_OUT", PortName = "SA5290x_SEL_5", PinIndex = "SA5290x_CHANNEL8" },
+            };
+
+            var code = new HwaTestOutputGenerator().Generate(BuildContext(members, configs));
+
+            code.Should().Contain("/* SA5290x internal-PWM H-bridge group (shared duty) */");
+            code.Should().Contain("if((g_u8_hwa_test_msg0[0]&0x01)>>0)");
+            code.Should().Contain("else if((g_u8_hwa_test_msg0[0]&0x02)>>1)");
+            // bit0：P 侧拉低、N 侧给共用占空比
+            code.Should().MatchRegex(@"if\(\(g_u8_hwa_test_msg0\[0\]&0x01\)>>0\)\s*\{\s*HWA_SetOutput\(SO_HB_A, TLE9210X_LOW\);\s*HWA_SetOutput\(SO_HB_B, g_u8_hwa_test_msg0\[1\]\);");
+            // bit1：N 侧拉低、P 侧给同一占空比字节
+            code.Should().MatchRegex(@"else if\(\(g_u8_hwa_test_msg0\[0\]&0x02\)>>1\)\s*\{\s*HWA_SetOutput\(SO_HB_B, TLE9210X_LOW\);\s*HWA_SetOutput\(SO_HB_A, g_u8_hwa_test_msg0\[1\]\);");
+            code.Should().Contain("HWA_SetOutput(SO_HB_A, TLE9210X_HIGHZ);");
+            code.Should().NotContain("TLE9210X_HIGH);");
+            Regex.Matches(code, "SA5290x internal-PWM H-bridge group").Count.Should().Be(1);
+        }
+
+        [Fact]
         public void Generate_UnselectedMember_LineIsCommentedOutButKeepsSlot()
         {
             var members = new List<EnumMemberModel> { Digital("SO_D0", 0), Digital("SO_D1", 1) };

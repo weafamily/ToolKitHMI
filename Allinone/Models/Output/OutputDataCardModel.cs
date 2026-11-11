@@ -38,6 +38,13 @@ namespace Allinone.Models.Output
         public int TestDataLen { get; set; } = 64;
         public bool IsCanFdFrame { get; set; }
 
+        /// <summary>
+        /// SA5290x 内部 PWM H 桥：正/反转共用占空比字节；-1 表示不适用。
+        /// 适用时 <see cref="OutputDataCardModel.TestByteIdx"/>/<see cref="OutputDataCardModel.TestBitOffset"/>
+        /// 表示方向位，点击时同时写入该占空比字节。
+        /// </summary>
+        public int TestDutyByteIdx { get; set; } = -1;
+
         /// <summary>枚举成员名（如 PWM_01）</summary>
         public string EnumId
         {

@@ -222,6 +222,42 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
+        public async Task ExecuteCardClick_DutyHBridge_OffClearsDirectionBitAndSharedDutyByte()
+        {
+            // SA5290x 内部 PWM H 桥（2 bit 方向 + 1 字节正/反转共用占空比）：
+            // ON 置方向位并写占空比；OFF 必须同时清方向位与共用占空比字节
+            var sent = new List<CanMessage>();
+            _canManagerMock.Setup(m => m.IsAvailable).Returns(true);
+            _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
+            _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CancellationToken>((msg, _) => { lock (sent) sent.Add(msg); })
+                .ReturnsAsync(true);
+
+            var vm = new OutputDataViewModel(_logMock.Object, _canManagerMock.Object, _configLoader);
+            var card = CreateCard(byteIdx: 12, bitOffset: 3);
+            card.TestDutyByteIdx = 13;
+
+            // 点击 1：OFF → ON
+            await DispatcherHelper.InvokeAsync(() => vm.CardClickCommand.Execute(card));
+            await WaitUntilAsync(() => { lock (sent) { return sent.Count >= 1; } }, "ON 未在超时内发出测试帧");
+
+            CanMessage onMsg;
+            lock (sent) { onMsg = sent[0]; }
+            (onMsg.Data[12] & (1 << 3)).Should().NotBe(0, "ON 必须置方向位");
+            onMsg.Data[13].Should().BeInRange((byte)1, (byte)100, "ON 必须写入共用占空比");
+
+            // 点击 2：ON → OFF
+            await DispatcherHelper.InvokeAsync(() => vm.CardClickCommand.Execute(card));
+            await WaitUntilAsync(() => { lock (sent) { return sent.Count >= 2; } }, "OFF 未在超时内发出测试帧");
+
+            CanMessage offMsg;
+            lock (sent) { offMsg = sent[1]; }
+            (offMsg.Data[12] & (1 << 3)).Should().Be(0, "OFF 必须清方向位");
+            offMsg.Data[13].Should().Be(0, "OFF 必须清零正/反转共用的占空比字节");
+            card.PwmDutyCycle.Should().Be(0);
+        }
+
+        [Fact]
         public void ExecuteCardClick_GetConnectedChannelThrows_DegradesToWarn_NoEscaping()
         {
             var vm = CreateVm();

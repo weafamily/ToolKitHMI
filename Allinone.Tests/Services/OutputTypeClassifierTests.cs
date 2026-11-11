@@ -13,7 +13,7 @@ namespace Allinone.Tests.Services
     /// </summary>
     public class OutputTypeClassifierTests
     {
-        // ──────────── Classify：21 个已知宏 → 对应枚举 ────────────
+        // ──────────── Classify：22 个已知宏 → 对应枚举 ────────────
 
         [Theory]
         [InlineData("TMM8512_OUT", OutputTypeKind.TMM8512_OUT)]
@@ -34,6 +34,7 @@ namespace Allinone.Tests.Services
         [InlineData("L9305_POINT_OUT", OutputTypeKind.L9305_POINT_OUT)]
         [InlineData("LSD75008_OUT", OutputTypeKind.LSD75008_OUT)]
         [InlineData("SA5290x_OUT", OutputTypeKind.SA5290x_OUT)]
+        [InlineData("SA5290x_INTPWM_OUT", OutputTypeKind.SA5290x_INTPWM_OUT)]
         [InlineData("TMM872x_OUT", OutputTypeKind.TMM872x_OUT)]
         [InlineData("HSD_OUT", OutputTypeKind.HSD_OUT)]
         [InlineData("YTM32_PWM_OUT", OutputTypeKind.YTM32_PWM_OUT)]
@@ -65,6 +66,7 @@ namespace Allinone.Tests.Services
         [InlineData(OutputTypeKind.NSD83xx_PWM_OUT)]
         [InlineData(OutputTypeKind.DRV780X_PWM_OUT)]
         [InlineData(OutputTypeKind.SILM9210x_PWM_OUT)]
+        [InlineData(OutputTypeKind.SA5290x_INTPWM_OUT)]
         [InlineData(OutputTypeKind.L9305_POINT_OUT)]
         public void UsesNormalizedGetter_NormalizedKind_AlwaysTrue_RegardlessOfPwmFlag(OutputTypeKind kind)
         {

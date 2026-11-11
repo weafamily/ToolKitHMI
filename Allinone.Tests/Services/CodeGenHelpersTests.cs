@@ -67,6 +67,36 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void GetGetterExpr_HBridgeMember_ExcludesHighZ()
+        {
+            // H 桥成员：>0 且 != HIGHZ 记为 1；LOW(0)=0、HIGHZ(255)=0、HIGH(1)=1
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_HB_P",
+                Category = MemberCategory.Output,
+                IsHBridgeMember = true,
+            };
+
+            CodeGenHelpers.GetGetterExpr(member, "HWA_GetOutputStatus").Should()
+                .Be("((HWA_GetOutputStatus(SO_HB_P)>0 && (HWA_GetOutputStatus(SO_HB_P)!=TLE9210X_HIGHZ))?1:0)");
+        }
+
+        [Fact]
+        public void GetGetterExpr_NonHBridgeMember_KeepsNormalizedForm()
+        {
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_PWM_CH1",
+                Category = MemberCategory.Output,
+                IsPwm = true,
+                OutputTypeKind = OutputTypeKind.SA521xxhhp_PWM_OUT,
+            };
+
+            CodeGenHelpers.GetGetterExpr(member, "HWA_GetOutputStatus")
+                .Should().Be("((HWA_GetOutputStatus(SO_PWM_CH1)>0)?1:0)");
+        }
+
+        [Fact]
         public void ShouldNormalizeGetter_KnownNonPwmOutput_ReturnsTrue()
         {
             // 需求指定场景：非 PWM 但 outputType 为 L9305_POINT_OUT → 仍归一化为三元

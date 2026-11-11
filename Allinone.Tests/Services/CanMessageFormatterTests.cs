@@ -172,31 +172,34 @@ public class CanMessageFormatterTests
     public void NormalizeDataLength_SameLength_ReturnsOriginal()
     {
         var data = new byte[] { 0x01, 0x02, 0x03 };
-        var result = CanMessageFormatter.NormalizeDataLength(data, 3);
+        var result = CanMessageFormatter.NormalizeDataLength(data, 3, out var truncatedBytes);
         result.Should().BeEquivalentTo(data);
+        truncatedBytes.Should().Be(0);
     }
 
     [Fact]
     public void NormalizeDataLength_DataShorter_PadsWithZero()
     {
         var data = new byte[] { 0x01, 0x02 };
-        var result = CanMessageFormatter.NormalizeDataLength(data, 4);
+        var result = CanMessageFormatter.NormalizeDataLength(data, 4, out var truncatedBytes);
         result.Should().Equal(new byte[] { 0x01, 0x02, 0x00, 0x00 });
+        truncatedBytes.Should().Be(0);
     }
 
     [Fact]
     public void NormalizeDataLength_DataLonger_Truncates()
     {
         var data = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05 };
-        var result = CanMessageFormatter.NormalizeDataLength(data, 3);
+        var result = CanMessageFormatter.NormalizeDataLength(data, 3, out var truncatedBytes);
         result.Should().Equal(new byte[] { 0x01, 0x02, 0x03 });
+        truncatedBytes.Should().Be(2);
     }
 
     [Fact]
     public void NormalizeDataLength_CanFdDlc9_Returns12Bytes()
     {
         var data = new byte[] { 0x01, 0x02 };
-        var result = CanMessageFormatter.NormalizeDataLength(data, 9);
+        var result = CanMessageFormatter.NormalizeDataLength(data, 9, out _);
         result.Should().HaveCount(12);
         result[0].Should().Be(0x01);
         result[1].Should().Be(0x02);
@@ -206,7 +209,7 @@ public class CanMessageFormatterTests
     [Fact]
     public void NormalizeDataLength_NullData_ThrowsArgumentNullException()
     {
-        var act = () => CanMessageFormatter.NormalizeDataLength(null!, 8);
+        var act = () => CanMessageFormatter.NormalizeDataLength(null!, 8, out _);
         act.Should().Throw<ArgumentNullException>();
     }
 

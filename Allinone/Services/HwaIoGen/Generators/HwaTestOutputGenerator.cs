@@ -40,6 +40,12 @@ namespace Allinone.Services.HwaIoGen
             sb.AppendLine("void HWA_vTestOutput(void)");
             sb.AppendLine("{");
 
+            void AppendSelectedOutputLine(EnumMemberModel member, string value)
+            {
+                string line = $"        HWA_SetOutput({member.MemberName}, {value});";
+                sb.AppendLine(member.IsSelected ? line : "//" + line);
+            }
+
             bool firstSection = true;
             var generatedGroups = new HashSet<int>();
 
@@ -96,6 +102,48 @@ namespace Allinone.Services.HwaIoGen
                             string line = $"        HWA_SetOutput({d.MemberName}, TLE9210X_HIGHZ);";
                             sb.AppendLine(d.IsSelected ? line : "//" + line);
                         }
+                        sb.AppendLine("    }");
+                        break;
+
+                    case OutputLayoutForm.HBridgeInternalDuty:
+                        // SA5290x 内部 PWM H 桥：方向 2 bit + 正/反转共用 1 字节占空比，
+                        // 独立模板（不能复用 TLE9210X_HIGH —— 数值 1 在该模式下只有 1% 占空比）
+                        if (!generatedGroups.Add(entry.GroupIndex)) continue;
+
+                        var dutyGroup = plan.HBridgeGroups[entry.GroupIndex];
+                        var dutyMembers = dutyGroup.MemberNames
+                            .Select(name => memberByName[name])
+                            .ToList();
+
+                        if (!firstSection) sb.AppendLine();
+                        firstSection = false;
+
+                        sb.AppendLine("    /* SA5290x internal-PWM H-bridge group (shared duty) */");
+
+                        string dirByteExpr = Msg(dutyGroup.ByteIdx);
+                        string dirMask0 = $"0x{1 << dutyGroup.BitIdx:X2}";
+                        string dirMask1 = $"0x{1 << (dutyGroup.BitIdx + 1):X2}";
+                        string dutyExpr = Msg(dutyGroup.DutyByteIdx);
+
+                        var dutyFirst = dutyMembers[0];   // 通道号较小者（P 侧）
+                        var dutySecond = dutyMembers[1];  // 通道号较大者（N 侧）
+
+                        // bit0：驱动 N 侧（P 侧拉低、N 侧给共用占空比）
+                        sb.AppendLine($"    if(({dirByteExpr}&{dirMask0})>>{dutyGroup.BitIdx})");
+                        sb.AppendLine("    {");
+                        AppendSelectedOutputLine(dutyFirst, "TLE9210X_LOW");
+                        AppendSelectedOutputLine(dutySecond, dutyExpr);
+                        sb.AppendLine("    }");
+                        // bit1：驱动 P 侧（N 侧拉低、P 侧给同一占空比）
+                        sb.AppendLine($"    else if(({dirByteExpr}&{dirMask1})>>{dutyGroup.BitIdx + 1})");
+                        sb.AppendLine("    {");
+                        AppendSelectedOutputLine(dutySecond, "TLE9210X_LOW");
+                        AppendSelectedOutputLine(dutyFirst, dutyExpr);
+                        sb.AppendLine("    }");
+                        sb.AppendLine("    else");
+                        sb.AppendLine("    {");
+                        AppendSelectedOutputLine(dutyFirst, "TLE9210X_HIGHZ");
+                        AppendSelectedOutputLine(dutySecond, "TLE9210X_HIGHZ");
                         sb.AppendLine("    }");
                         break;
 

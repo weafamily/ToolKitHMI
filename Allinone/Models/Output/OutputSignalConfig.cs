@@ -24,6 +24,13 @@ namespace Allinone.Models.Output
         [JsonPropertyName("TestBitOffset")]
         public int TestBitOffset { get; set; }
 
+        /// <summary>
+        /// SA5290x 内部 PWM H 桥：正/反转共用的占空比字节；-1 表示不适用。
+        /// 方向仍由 TestByteIdx/TestBitOffset 的 2 bit 表示。
+        /// </summary>
+        [JsonPropertyName("TestDutyByteIdx")]
+        public int TestDutyByteIdx { get; set; } = -1;
+
         [JsonPropertyName("FrameIndex")]
         public int FrameIndex { get; set; }
 

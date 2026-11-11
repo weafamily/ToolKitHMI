@@ -1,5 +1,6 @@
 using System.Linq;
 using FluentAssertions;
+using Allinone.Models.Hwa;
 using Allinone.Services.HwaIoGen;
 using Xunit;
 
@@ -194,6 +195,147 @@ void HWA_vTestOutput(void) {
             // HIGHZ 的 else 分支不参与位置推导（仅 2 个成员，未被解析为信号）
             result.OutputSignals.Should().OnlyContain(s =>
                 s.EnumId == "SO_LR_STIFFNESS_VALVE_OUT" || s.EnumId == "SO_RR_STIFFNESS_VALVE_OUT");
+        }
+
+        [Fact]
+        public void Parse_GeneratedHBridgeMonitorLine_RoundTripsPosition()
+        {
+            // 用生成器同一套 CodeGenHelpers 产出 Monitor 行，再回灌解析：
+            // 覆盖 H 桥 getter 形态（>0 且 != TLE9210X_HIGHZ）与 SA5290x 模板的语句顺序
+            var member = new EnumMemberModel
+            {
+                MemberName = "SO_HB_RES5_N_OUT",
+                Category = MemberCategory.Output,
+                GlobalIndex = 0,
+                IsPwm = false,
+                IsHBridgeMember = true,
+                IsSelected = true,
+            };
+            string monitorLine = CodeGenHelpers.BuildBitPackLine(
+                member, 9, 3, "s_au8_outputData0", "HWA_GetOutputStatus", 0);
+
+            var source = $@"void OutputMonitor(void) {{
+    UINT8 s_au8_outputData0[64]={{0}};
+    s_pduInfo.sdu = s_au8_outputData0;
+    s_pduInfo.id = 0x5FF | CANIF_FD_FLAG;
+{monitorLine}
+}}
+void HWA_vTestOutput(void) {{
+    /* SA5290x internal-PWM H-bridge group (shared duty) */
+    if((g_u8_hwa_test_msg0[12]&0x08)>>3)
+    {{
+        HWA_SetOutput(SO_HB_RES5_P_OUT, TLE9210X_LOW);
+        HWA_SetOutput(SO_HB_RES5_N_OUT, g_u8_hwa_test_msg0[13]);
+    }}
+    else if((g_u8_hwa_test_msg0[12]&0x10)>>4)
+    {{
+        HWA_SetOutput(SO_HB_RES5_N_OUT, TLE9210X_LOW);
+        HWA_SetOutput(SO_HB_RES5_P_OUT, g_u8_hwa_test_msg0[13]);
+    }}
+    else
+    {{
+        HWA_SetOutput(SO_HB_RES5_N_OUT, TLE9210X_HIGHZ);
+        HWA_SetOutput(SO_HB_RES5_P_OUT, TLE9210X_HIGHZ);
+    }}
+}}";
+            var result = _parser.Parse(source);
+
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_HB_RES5_N_OUT"
+                && !s.IsPwm
+                && s.MonitorByteIdx == 9 && s.MonitorBitOffset == 3
+                && s.TestByteIdx == 12 && s.TestBitOffset == 3 && s.TestDutyByteIdx == 13);
+        }
+
+        [Fact]
+        public void Parse_HBridgeGroup_NonZeroBaseBit_UsesShiftValuesFromConditions()
+        {
+            // 通用 H 桥组起始方向位不在 bit0（掩码 0x02/0x04、移位 1/2），
+            // 位置必须取条件里的移位值，而不是按掩码或 0/1 推断
+            var source = @"
+void OutputMonitor(void) {
+    UINT8 s_au8_outputData0[64]={0};
+    s_pduInfo.sdu = s_au8_outputData0;
+    s_pduInfo.id = 0x5FF | CANIF_FD_FLAG;
+    s_au8_outputData0[5] |= ((HWA_GetOutputStatus(SO_RF_STIFFNESS_VALVE_OUT)>0)?1:0) << 0;
+    s_au8_outputData0[5] |= ((HWA_GetOutputStatus(SO_LF_STIFFNESS_VALVE_OUT)>0)?1:0) << 1;
+}
+void HWA_vTestOutput(void) {
+    /* PWM H-bridge group */
+    if((g_u8_hwa_test_msg0[15]&0x02)>>1)
+    {
+        HWA_SetOutput(SO_RF_STIFFNESS_VALVE_OUT, TLE9210X_LOW);
+        HWA_SetOutput(SO_LF_STIFFNESS_VALVE_OUT, TLE9210X_HIGH);
+    }
+    else if((g_u8_hwa_test_msg0[15]&0x04)>>2)
+    {
+        HWA_SetOutput(SO_LF_STIFFNESS_VALVE_OUT, TLE9210X_LOW);
+        HWA_SetOutput(SO_RF_STIFFNESS_VALVE_OUT, TLE9210X_HIGH);
+    }
+    else
+    {
+        HWA_SetOutput(SO_RF_STIFFNESS_VALVE_OUT, TLE9210X_HIGHZ);
+        HWA_SetOutput(SO_LF_STIFFNESS_VALVE_OUT, TLE9210X_HIGHZ);
+    }
+}
+";
+            var result = _parser.Parse(source);
+
+            result.OutputSignals.Should().HaveCount(2);
+            result.Warnings.Should().NotContain(w => w.Contains("不足 2 个"));
+
+            // if 分支体：LOW 成员 → 条件移位 1，HIGH 成员 → else if 条件移位 2；均非 PWM
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_RF_STIFFNESS_VALVE_OUT"
+                && !s.IsPwm && s.TestFrameIndex == 0 && s.TestByteIdx == 15 && s.TestBitOffset == 1
+                && s.TestDutyByteIdx == -1 && s.MonitorByteIdx == 5 && s.MonitorBitOffset == 0);
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_LF_STIFFNESS_VALVE_OUT"
+                && !s.IsPwm && s.TestFrameIndex == 0 && s.TestByteIdx == 15 && s.TestBitOffset == 2
+                && s.TestDutyByteIdx == -1 && s.MonitorByteIdx == 5 && s.MonitorBitOffset == 1);
+        }
+
+        [Fact]
+        public void Parse_Sa5290xHBridge_MapsDirectionBits_AndSharedDutyByte()
+        {
+            // SA5290x 内部 PWM：方向 2 bit + 正/反转共用 1 字节占空比
+            var source = @"
+void OutputMonitor(void) {
+    UINT8 s_au8_outputData0[64]={0};
+    s_pduInfo.sdu = s_au8_outputData0;
+    s_pduInfo.id = 0x5FF | CANIF_FD_FLAG;
+    s_au8_outputData0[10] |=  ((HWA_GetOutputStatus(SO_HB_B)>0 && (HWA_GetOutputStatus(SO_HB_B)!=TLE9210X_HIGHZ))?1:0) << 0;
+    s_au8_outputData0[10] |=  ((HWA_GetOutputStatus(SO_HB_A)>0 && (HWA_GetOutputStatus(SO_HB_A)!=TLE9210X_HIGHZ))?1:0) << 1;
+}
+void HWA_vTestOutput(void) {
+    /* SA5290x internal-PWM H-bridge group (shared duty) */
+    if((g_u8_hwa_test_msg0[16]&0x01)>>0)
+    {
+        HWA_SetOutput(SO_HB_A, TLE9210X_LOW);
+        HWA_SetOutput(SO_HB_B, g_u8_hwa_test_msg0[17]);
+    }
+    else if((g_u8_hwa_test_msg0[16]&0x02)>>1)
+    {
+        HWA_SetOutput(SO_HB_B, TLE9210X_LOW);
+        HWA_SetOutput(SO_HB_A, g_u8_hwa_test_msg0[17]);
+    }
+    else
+    {
+        HWA_SetOutput(SO_HB_A, TLE9210X_HIGHZ);
+        HWA_SetOutput(SO_HB_B, TLE9210X_HIGHZ);
+    }
+}
+";
+            var result = _parser.Parse(source);
+
+            result.OutputSignals.Should().HaveCount(2);
+            result.Warnings.Should().NotContain(w => w.Contains("不足 2 个"));
+
+            // 两个成员都挂在方向位，共享 TestDutyByteIdx=17；占空比成员（B）落 bit0、被拉低成员（A）落 bit1
+            // Monitor 侧为 H 桥 getter 形态（>0 且 != TLE9210X_HIGHZ），位置需正确解析
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_HB_B"
+                && !s.IsPwm && s.TestByteIdx == 16 && s.TestBitOffset == 0 && s.TestDutyByteIdx == 17
+                && s.MonitorByteIdx == 10 && s.MonitorBitOffset == 0);
+            result.OutputSignals.Should().ContainSingle(s => s.EnumId == "SO_HB_A"
+                && !s.IsPwm && s.TestByteIdx == 16 && s.TestBitOffset == 1 && s.TestDutyByteIdx == 17
+                && s.MonitorByteIdx == 10 && s.MonitorBitOffset == 1);
         }
 
         [Fact]

@@ -99,20 +99,21 @@ SLAVE1_DIGITAL_INPUT_TABLE  →  SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN, SI_S1_HORN
 |---|---|---|
 | 段2 | `InputMonitor()` | 输入|= 位打包 + 每帧发送 |
 | 段3 | `HWA_vTestInput()` | 输入 ^= 位打包 + 拷贝到全局 |
-| 段4 | `OutputMonitor()` | 输出读取（PWM 类与 `L9305_POINT_OUT` → `((x>0)?1:0)` 归一化，其余已知类型与未识别类型 → 裸调用 `x`）。PWM 类含 `PWM_OUT` / `SA521xxhhp_PWM_OUT` / `YTM32_PWM_OUT` |
+| 段4 | `OutputMonitor()` | 输出读取（PWM 类与 `L9305_POINT_OUT` → `((x>0)?1:0)` 归一化，其余已知类型与未识别类型 → 裸调用 `x`）。PWM 类含 `PWM_OUT` / `SA521xxhhp_PWM_OUT` / `YTM32_PWM_OUT` / `SA5290x_INTPWM_OUT`。**H 桥组成员例外**：状态值为 `TLE9210X_LOW/HIGH/CTRLZ/HIGHZ`，按 `>0 && !=HIGHZ` 记为 1（`LOW(0)`、`HIGHZ(255)` → 0），避免 HIGHZ 被 `>0` 误判 |
 | 段5 | `HWA_vTestOutput()` | H 桥 / PWM / 数字量解包（布局由 `OutputLayoutPlanner` 单点规划） |
 | 段6 | `HWA_IO_Test_Message_Received_Callout()` | `#ifdef IO_TEST` + `memcpy` |
 | 段7 | `AdcMonitor()` | ADC-MCU 每成员 1 字节槽 / ADC-MUX 每成员 8 通道 |
 
 文件头注释自动标注来源文件与生成时间。生成数组长度按帧长：CAN=8 字节，CAN FD=64 字节。
 
-**Output 消息缓冲布局由 `OutputLayoutPlanner` 单点规划**（`Services/HwaIoGen/Common/`）：输入「Output 成员表 + `c_s_DOUT_CONFIG` + 帧长」，输出每个成员的 `(形态, 绝对字节, 位偏移)`、H 桥分组与真实占用字节数 / 帧数。三分支形态：
+**Output 消息缓冲布局由 `OutputLayoutPlanner` 单点规划**（`Services/HwaIoGen/Common/`）：输入「Output 成员表 + `c_s_DOUT_CONFIG` + 帧长」，输出每个成员的 `(形态, 绝对字节, 位偏移)`、H 桥分组与真实占用字节数 / 帧数。四种形态：
 
 | 形态 | 触发 | 占用 |
 |---|---|---|
 | 数字量 | 其余 Output 成员 | 1 bit 位打包 |
 | PWM 通道 | `IsPwm`（`outputType` 或 `grpName` 含 "PWM"，且未构成 H 桥组） | 独占 1 字节（先强对齐到字节边界，丢弃当前半字节） |
-| H 桥 | `outputType` 为 `DRV780X_PWM_OUT` 或 `SILM9210x_PWM_OUT`，且同 `portName`（芯片选择器）内两成员的 `pinIndex` 通道号构成相邻奇偶对（1,2）(3,4)(5,6)(7,8) | 2 bit，不跨字节（剩余 1 bit 时整组跳下一字节）；`pinIndex` 无法提取通道号、或相邻通道号不成对的成员退回 PWM 通道 |
+| H 桥 | `outputType` 为 `DRV780X_PWM_OUT` / `SILM9210x_PWM_OUT`，且同 `portName`（芯片选择器）内两成员的 `pinIndex` 通道号构成相邻奇偶对（1,2）(3,4)(5,6)(7,8) | 2 bit，不跨字节（剩余 1 bit 时整组跳下一字节）；`pinIndex` 无法提取通道号、或相邻通道号不成对的成员退回 PWM 通道 |
+| H 桥 + 共用占空比 | 同上，但组内成员 `outputType` 为 `SA5290x_INTPWM_OUT`（内部 PWM 模式） | 2 bit 方向位 + **1 字节正/反转共用占空比**（`HBridgeGroupPlan.DutyByteIdx`，强对齐到字节边界）；`HWA_SetOutput` 参数即 0-100 占空比，故不能复用 `TLE9210X_HIGH`（仅 1% 占空比） |
 
 段1 全局缓冲声明、段5 生成器、段6 接收回调帧数与 VM 预览帧数**共用同一规划结果**，避免四处各自用 `IsPwm` 启发式重推导致口径分叉（旧估算式 `PWM 数 + ⌈非PWM/8⌉` 漏计 PWM 强对齐丢弃的半字节，数字量与 PWM 交替时会欠分配数组）。
 

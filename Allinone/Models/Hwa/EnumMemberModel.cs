@@ -39,9 +39,17 @@ namespace Allinone.Models.Hwa
         /// 决定 OutputMonitor 中该成员的 getter 形态——PWM 类（PWM_OUT / SA521xxhhp_PWM_OUT）与
         /// L9305_POINT_OUT 归一化为 ((HWA_GetOutputStatus(MEMBER)>0)?1:0)，
         /// 其余已知类型与 Unknown 回落裸调用 HWA_GetOutputStatus(MEMBER)。
+        /// 例外：<see cref="IsHBridgeMember"/> 为 true 时改用 &gt;0 且非 HIGHZ 判定（LOW/HIGHZ → 0）。
         /// 不影响 HWA_vTestOutput / 缓冲估算（那两处仍用 <see cref="IsPwm"/>）。
         /// </summary>
         public OutputTypeKind OutputTypeKind { get; set; }
+
+        /// <summary>
+        /// 仅 Output 类别：该成员是否属于 H 桥组（由 <see cref="OutputLayoutPlanner"/> 规划结果标记）。
+        /// H 桥成员的通道状态为 TLE9210X_LOW / HIGH / CTRLZ / HIGHZ 枚举码，OutputMonitor 按
+        /// <c>&gt;0 &amp;&amp; !=HIGHZ</c> 记为 1（LOW=0、HIGHZ=255 → 0），避免 HIGHZ 被 <c>&gt;0</c> 误判为有输出。
+        /// </summary>
+        public bool IsHBridgeMember { get; set; }
 
         /// <summary>UI 显示用序号（从 1 开始，与 GlobalIndex 0-based 对应）</summary>
         public int DisplayIndex => GlobalIndex + 1;

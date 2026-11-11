@@ -14,5 +14,11 @@ namespace Allinone.Services.HwaIoGen
 
         /// <summary>H 桥：同 grpName 成员两两配对，每组占 2 bit（不跨字节）</summary>
         HBridge,
+
+        /// <summary>
+        /// SA5290x 内部 PWM H 桥：方向仍由 2 bit 表示，另加 1 字节正/反转共用内部占空比
+        /// （0-100，255=高阻），使用独立代码模板。
+        /// </summary>
+        HBridgeInternalDuty,
     }
 }

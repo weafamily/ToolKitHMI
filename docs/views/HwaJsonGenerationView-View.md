@@ -212,9 +212,11 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 | InputMonitor | `s_au8_inputData{N}[b] \|= HWA_GetInput(ENUM) << bit;` | `InputSignals` + `InputFrames`（正则 `29`-`31`） |
 | OutputMonitor（普通） | `s_au8_outputData{N}[b] \|= HWA_GetOutputStatus(ENUM) << bit;` | `OutputSignals`（Monitor 位置）；`IsPwm` 不由该形态决定（正则 `35`-`37`） |
 | OutputMonitor（三元归一化） | `s_au8_outputData{N}[b] \|= ((HWA_GetOutputStatus(ENUM)>0)?1:0) << bit;` | 同上——三元是「PWM 类 + `L9305_POINT_OUT`」的 getter 形态，**不代表 PWM**；`IsPwm` 由 `HWA_vTestOutput` 形态给出（正则 `42`-`44`） |
+| OutputMonitor（H 桥归一化） | `s_au8_outputData{N}[b] \|= ((HWA_GetOutputStatus(ENUM)>0 && (HWA_GetOutputStatus(ENUM)!=TLE9210X_HIGHZ))?1:0) << bit;` | H 桥成员专用：输出高阻（`TLE9210X_HIGHZ=255`）时上报 0，避免误判为有输出；与三元形态互斥，同样**不代表 PWM**（正则 `46`-`51`） |
 | HWA_vTestOutput（PWM） | `HWA_SetOutput(ENUM, g_u8_hwa_test_msg{N}[b]);` | `OutputSignals`（Test 位置，`TestBitOffset=0`）；整字节传值 → `IsPwm=true`（正则 `48`-`50`） |
 | HWA_vTestOutput（DIG） | `HWA_SetOutput(ENUM, (g_u8_hwa_test_msg{N}[b]&0xMM)>>bit);` | 同上（含位偏移）；掩码位解包 → `IsPwm=false`（正则 `54`-`56`） |
 | HWA_vTestOutput（H 桥三态组） | `if((msg{N}[b]&0xMM)>>bit0){HWA_SetOutput(E0,TLE9210X_LOW);HWA_SetOutput(E1,TLE9210X_HIGH);} else if(...>>bit1){...} else {...TLE9210X_HIGHZ...}` | `OutputSignals`（Test 位置）：`if` 条件取 `frame/byte/bit0`、`else if` 条件取 `bit1`；`if` 分支体按电平落位（`TLE9210X_LOW→bit0`、`TLE9210X_HIGH→bit1`）；组内成员各占 1 bit → `IsPwm=false`；`TLE9210X_HIGHZ` 的 `else` 分支不参与位置推导（正则 `69`-`80`、成员正则 `78`-`80`，处理逻辑见 `ParseHwaTestOutput` `483`-`587`） |
+| HWA_vTestOutput（SA5290x 共用占空比组） | `if((msg{N}[b]&0xMM)>>bit0){HWA_SetOutput(E0,TLE9210X_LOW);HWA_SetOutput(E1,msg{N}[d]);} else if(...>>bit1){...} else {...TLE9210X_HIGHZ...}` | 先由 `_testOutputSa5290xRe`（`82`-`98`）识别：`if` 分支体含整字节传值（`body0` 命中 `g_u8_hwa_test_msg`）即判为 SA5290x；两成员仍映射方向位（`bit0`/`bit1`、`IsPwm=false`），并由 `_hBridgeDutyMemberRe` 取共用占空比字节写入 `TestDutyByteIdx`（另一成员同值）；通用 H 桥正则随后跳过该块，避免重复解析 |
 | AdcMonitor（MCU） | `s_au8_AdcData{N}[b] = HWA_GetAnalogMcuData(ENUM);` | `AdcSignals`，`AdcType="MCU"`（正则 `84`-`86`） |
 | AdcMonitor（MUX） | `s_au8_AdcData{N}[b] = HWA_GetAnalogMuxData(AN_MUX_x, MUX_CHy);` | `AdcSignals`，`EnumId="AN_MUX_x,MUX_CHy"`，`AdcType="MUX"`（正则 `90`-`92`） |
 
@@ -417,10 +419,15 @@ HwaJsonGenerationView.xaml
 | `Signals[].EnumId` | string | 枚举名 | VM `524` |
 | `Signals[].IsPwm` | bool | PWM 通道标记 | VM `525` |
 | `Signals[].TestFrameIndex/TestByteIdx/TestBitOffset` | int | 测试帧位置；负值钳制为 0 | VM `526`-`528` |
+| `Signals[].TestDutyByteIdx` | int | SA5290x 内部 PWM H 桥的**正/反转共用占空比字节**；-1 表示不适用（普通数字量 / 通用 H 桥 / PWM 通道） | `IoSourceParser.ParseHwaTestOutput`；VM `BuildOutputConfig` |
 | `Signals[].FrameIndex/MonitorByteIdx/MonitorBitOffset` | int | 监控帧位置；负值钳制为 0 | VM `529`-`531` |
 | `Signals[].Description` | string | 恒 `""` | VM `532` |
 
 > **H 桥成员约定**：H 桥三态组（如 `SO_LR_STIFFNESS_VALVE_OUT` / `SO_RR_STIFFNESS_VALVE_OUT`）的成员在测试帧中各占 1 bit（`TestBitOffset` 为 0/1），与普通数字量同构，故其 `IsPwm` 写为 `false`——保证消费端按位写不会覆盖同组另一 bit。JSON 字段集不区分 H 桥与普通数字量，`TestByteIdx` 相同而 `TestBitOffset` 相邻（0/1）是唯一线索。
+>
+> **SA5290x 内部 PWM H 桥扩展**：该形态在方向 2 bit 之外另有 1 字节共用占空比，故 `Signals[]` 增加 `TestDutyByteIdx`（组内两成员同值）。消费端点击时需「置本方向位 + 清同组另一方向位 + 写该字节 0-100 占空比」，不能只写位（会导致占空比 0 无输出）或只写字节（方向未置）——见 `OutputDataViewModel` 的 `isDutyHBridge` 分支。未识别该字段的旧消费端仍按位写，行为退化为通用 H 桥（可接受）。
+>
+> **`EnumId` 的取值规则**：`EnumId` 直接取自代码中 `HWA_SetOutput(<枚举名>, ...)` 的**第一个实参**，解析器不做 P/N 推断。SA5290x 组内 `TestBitOffset` 按「谁是本方向被驱动的一端」归属：`if`（bit0）分支中**整字节传值（占空比）**的成员 → bit0，同分支里被 `TLE9210X_LOW` 拉低的成员 → bit1（它在 `else if` 分支中才是被驱动端）。因此模板 bit0 分支写 `P=LOW / N=占空比` 时，JSON 得到 `SO_HB_RES5_N_OUT` 的 `TestBitOffset=3`、`SO_HB_RES5_P_OUT` 的 `TestBitOffset=4`。若手工改写生成代码，`EnumId` 会随代码里的实际枚举名变化。
 
 ```json
 {
@@ -432,13 +439,25 @@ HwaJsonGenerationView.xaml
   "Frames": [
     { "FrameIndex": 0, "CanId": 1534, "CanIdHex": "0x5FE", "IsCanFd": true, "DataLength": 64, "ArrayName": "s_au8_outputData0" }
   ],
-  "SignalCount": 1,
+  "SignalCount": 3,
   "Signals": [
     {
       "EnumId": "SO_LF_POS_LAMP_EN_OUT", "IsPwm": false,
-      "TestFrameIndex": 0, "TestByteIdx": 30, "TestBitOffset": 0,
+      "TestFrameIndex": 0, "TestByteIdx": 30, "TestBitOffset": 0, "TestDutyByteIdx": -1,
       "FrameIndex": 0, "MonitorByteIdx": 0, "MonitorBitOffset": 0,
       "Description": ""
+    },
+    {
+      "EnumId": "SO_HB_RES5_P_OUT", "IsPwm": false,
+      "TestFrameIndex": 0, "TestByteIdx": 12, "TestBitOffset": 4, "TestDutyByteIdx": 13,
+      "FrameIndex": 0, "MonitorByteIdx": 6, "MonitorBitOffset": 0,
+      "Description": "J6-10"
+    },
+    {
+      "EnumId": "SO_HB_RES5_N_OUT", "IsPwm": false,
+      "TestFrameIndex": 0, "TestByteIdx": 12, "TestBitOffset": 3, "TestDutyByteIdx": 13,
+      "FrameIndex": 0, "MonitorByteIdx": 6, "MonitorBitOffset": 1,
+      "Description": "J6-9"
     }
   ]
 }
@@ -547,6 +566,7 @@ HwaJsonGenerationView.xaml
 | EX-17 | 拖入多个 `.c` | 传入两个 `.c` 路径 | 只加载第一个（`break`，VM `202`-`203`） |
 | EX-18 | 注释中含匹配模式 | 把 `HWA_GetInput(...)` 行整行注释 | 该信号不被解析（注释先剥离，`IoSourceParser.cs:687`-`700`） |
 | EX-19 | H 桥组内成员被注释（未勾选） | 组内仅剩 1 个 `HWA_SetOutput(E, TLE9210X_LOW/HIGH)` 行 | 按电平落位（`LOW→bit0`/`HIGH→bit1`），并告警 `"HWA_vTestOutput(H桥): 组成员不足 2 个"`；组内成员全部缺失则整块跳过并告警（`IoSourceParser.cs:521`、`526`；测试 `IoSourceParserTests.cs:200`） |
+| EX-19a | SA5290x 内部 PWM H 桥模板（方向 2 bit + 共用占空比） | `if` 分支体为 `TLE9210X_LOW` + `g_u8_hwa_test_msg0[17]` 的整字节传值 | 两成员映射方向位（`TestBitOffset` 0/1、`IsPwm=false`），并携带同一 `TestDutyByteIdx=17`；不误判为 PWM 通道、不告警「不足 2 个」（测试 `Parse_Sa5290xHBridge_MapsDirectionBits_AndSharedDutyByte`） |
 | EX-20 | 目录选择框取消 | 解析成功后执行保存，在 `OpenFolderDialog` 点取消 | 无任何 `.json`/`.tmp` 写入；不弹出覆盖确认；`IsBusy==false`；`StatusText` 与保存前一致（VM `299`-`300`、`385`） |
 | EX-21 | `#if 0` 排除块中的映射 | 将 `HWA_GetInput(...)` 行置于 `#if 0 ... #endif` 内 | 该信号不被解析（`IoSourceParser.cs:702`-`748`） |
 | EX-22 | 目标目录已有 3 个同名 JSON | 保存，在覆盖确认框选「否」 | 三个文件内容均不变；不产生 `.tmp`；`IsBusy==false`；`StatusText` 不变；日志含 `"用户放弃覆盖已有 JSON"`（VM `303`、`414`-`418`） |
@@ -565,5 +585,5 @@ HwaJsonGenerationView.xaml
 | 统计清零可直接断言 | `ResetStatistics()` 为私有但效果全在公共属性上；`LoadFile` 成功路径可用 `DropFilesCommand.Execute(...)` 触发，直接断言 7 个计数归零（AC-32）；解析异常清零需 mock `Parse` 抛异常（AC-09） |
 | 输出路径隔离 | 保存目录由用户选择，不再固定为 `BaseDirectory\Files`；若要验证 `WriteJsonAsync`，可反射传入自建临时目录并清理 `input.json` / `output.json` / `analog.json` 及 `.tmp` |
 | 不可直接自动化的部分 | `ExecuteBrowseFile` 内含 `OpenFileDialog`（VM `181`-`187`），同样需 UI 自动化或抽出对话框接口；`DropFilesCommand` 路径可完全单测（不依赖真实拖拽） |
-| 既有测试基线 | `Allinone.Tests/ViewModels/HwaCommandGuardTests.cs`（本页 3 个用例：构造非空校验 `60`-`64`、Browse 忙态禁用 `86`-`95`、Drop 忙态禁用 `98`-`107`）；解析器侧 `Allinone.Tests/Services/IoSourceParserTests.cs`（8 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析、H 桥三态组正常 2 成员、H 桥单成员降级） |
+| 既有测试基线 | `Allinone.Tests/ViewModels/HwaCommandGuardTests.cs`（本页 3 个用例：构造非空校验 `60`-`64`、Browse 忙态禁用 `86`-`95`、Drop 忙态禁用 `98`-`107`）；解析器侧 `Allinone.Tests/Services/IoSourceParserTests.cs`（9 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析、H 桥三态组正常 2 成员、H 桥单成员降级、SA5290x 共用占空比组） |
 | 覆盖缺口提示 | 当前无用例覆盖 `ExecuteParseAsync` 状态机、`UpdateStatistics` 映射、`ResetStatistics` 清零、`ConfirmOverwriteExisting` 无冲突分支、3 个 `Build*Config` 映射与 `WriteJsonAsync` 原子写；本章 AC-08~AC-17、AC-29~AC-32、EX-13~EX-16、EX-22~EX-24 为建议新增的优先用例 |

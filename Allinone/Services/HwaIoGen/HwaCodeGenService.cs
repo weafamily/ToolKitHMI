@@ -220,6 +220,26 @@ namespace Allinone.Services.HwaIoGen
             if (allMembers.Count > 0)
                 LogInfo($"[HeaderParser] 解析完成，共 {allMembers.Count} 个枚举成员");
 
+            // Output 成员：标记 H 桥组成员（OutputMonitor 的 getter 改为 >0 且 !=TLE9210X_HIGHZ，
+            // 不能沿用 >0——HWA_SetOutput(..., TLE9210X_HIGHZ) 后状态值 255 > 0 会被误判为有输出）。
+            // 帧长只影响 FrameCount，不影响分组与形态，此处传 CAN 帧长即可。
+            var outputMembers = allMembers.Where(m => m.Category == MemberCategory.Output).ToList();
+            if (outputMembers.Count > 0)
+            {
+                var outputLayout = OutputLayoutPlanner.Plan(outputMembers, doutConfigByName, new CanStrategy().BytesPerFrame);
+                var outputByName = new Dictionary<string, EnumMemberModel>(StringComparer.Ordinal);
+                foreach (var m in outputMembers)
+                    outputByName[m.MemberName] = m;
+                foreach (var group in outputLayout.HBridgeGroups)
+                {
+                    foreach (var name in group.MemberNames)
+                    {
+                        if (outputByName.TryGetValue(name, out var member))
+                            member.IsHBridgeMember = true;
+                    }
+                }
+            }
+
             return new HwaParseResult
             {
                 Members = allMembers,
@@ -322,7 +342,7 @@ namespace Allinone.Services.HwaIoGen
                 {
                     var blockMembers = byteBlock.OrderBy(m => m.GlobalIndex).ToList();
                     int alignWidth = blockMembers.Count > 0
-                        ? blockMembers.Max(m => CodeGenHelpers.GetGetterExpr(m.MemberName, getter, CodeGenHelpers.ShouldNormalizeGetter(m)).Length)
+                        ? blockMembers.Max(m => CodeGenHelpers.GetGetterExpr(m, getter).Length)
                         : 0;
 
                     foreach (var m in blockMembers)
@@ -335,7 +355,7 @@ namespace Allinone.Services.HwaIoGen
                         string dataArray = $"{arrayBase}{frameIdx}";
                         int dispByte = absByte % bytesPerFrame;
 
-                        m.CodePreview = CodeGenHelpers.BuildBitPackLine(m.MemberName, dispByte, bitIdx, dataArray, getter, alignWidth, CodeGenHelpers.ShouldNormalizeGetter(m));
+                        m.CodePreview = CodeGenHelpers.BuildBitPackLine(m, dispByte, bitIdx, dataArray, getter, alignWidth);
                     }
                 }
             }

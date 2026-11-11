@@ -11,7 +11,7 @@ namespace Allinone.Tests.Services
     /// <summary>
     /// OutputLayoutPlanner 测试。
     /// 验证 HWA_vTestOutput 的布局单点规划：数字量位打包 / PWM 通道整字节强对齐 /
-    /// H 桥（仅 DRV780X_PWM_OUT / SILM9210x_PWM_OUT，同芯片按 pinIndex 相邻奇偶通道配对）占 2 bit，
+    /// H 桥（仅 DRV780X_PWM_OUT / SILM9210x_PWM_OUT / SA5290x_INTPWM_OUT，同芯片按 pinIndex 相邻奇偶通道配对）占 2 bit，
     /// 以及真实占用字节数（修正旧估算式在「数字量与 PWM 交替」场景下的欠分配）。
     /// </summary>
     public class OutputLayoutPlannerTests
@@ -40,13 +40,15 @@ namespace Allinone.Tests.Services
         };
 
         /// <summary>
-        /// 构造 H 桥候选配置（outputType = DRV780X_PWM_OUT，仅该类型与 SILM9210x_PWM_OUT 参与 H 桥分组）。
+        /// 构造 H 桥候选配置（默认 outputType = DRV780X_PWM_OUT；该类型与 SILM9210x_PWM_OUT、
+        /// SA5290x_INTPWM_OUT 参与 H 桥分组）。
         /// <paramref name="portName"/> 为芯片选择器（分组键）；<paramref name="pinIndex"/> 为通道号
         /// （写入 DR780X_CHANNEL{n} 形式）；传 null 表示无通道号。
         /// </summary>
-        private static DoutConfigModel HBridgeConfig(string portName, int? pinIndex = null) => new()
+        private static DoutConfigModel HBridgeConfig(string portName, int? pinIndex = null,
+            string outputType = "DRV780X_PWM_OUT") => new()
         {
-            OutputType = "DRV780X_PWM_OUT",
+            OutputType = outputType,
             PortName = portName,
             PinIndex = pinIndex.HasValue ? $"DR780X_CHANNEL_{pinIndex.Value}" : string.Empty,
         };
@@ -238,6 +240,59 @@ namespace Allinone.Tests.Services
             plan.HBridgeGroups.Should().HaveCount(1);
             plan.HBridgeGroups[0].MemberNames.Should().Equal("SO_HB_A", "SO_HB_B");
             plan.Find("SO_HB_B")!.BitIdx.Should().Be(1, "通道 2 为组内次成员，落在组首的相邻位");
+        }
+
+        [Fact]
+        public void Plan_Sa5290xIntPwmPins7And8_AddsSharedDutyByte()
+        {
+            // SA5290x 内部 PWM：方向仍占 2 bit，另加 1 字节正/反转共用占空比（强对齐）
+            var members = new List<EnumMemberModel>
+            {
+                Pwm("SO_HB_RES5_P_OUT", 0),
+                Pwm("SO_HB_RES5_N_OUT", 1),
+            };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_HB_RES5_P_OUT"] = HBridgeConfig("SA5290x_SEL_5", 7, "SA5290x_INTPWM_OUT"),
+                ["SO_HB_RES5_N_OUT"] = HBridgeConfig("SA5290x_SEL_5", 8, "SA5290x_INTPWM_OUT"),
+            };
+
+            var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
+
+            plan.HBridgeGroups.Should().HaveCount(1);
+            plan.HBridgeGroups[0].MemberNames.Should().Equal("SO_HB_RES5_P_OUT", "SO_HB_RES5_N_OUT");
+            plan.HBridgeGroups[0].IsDutyControlled.Should().BeTrue();
+            plan.HBridgeGroups[0].DutyByteIdx.Should().Be(1);
+            plan.Find("SO_HB_RES5_P_OUT")!.Form.Should().Be(OutputLayoutForm.HBridgeInternalDuty);
+            plan.Find("SO_HB_RES5_P_OUT")!.ByteIdx.Should().Be(0);
+            plan.Find("SO_HB_RES5_P_OUT")!.BitIdx.Should().Be(0);
+            plan.Find("SO_HB_RES5_N_OUT")!.BitIdx.Should().Be(1);
+            plan.TotalBytes.Should().Be(2);
+        }
+
+        [Fact]
+        public void Plan_Sa5290xDutyByte_AlignsAfterDirectionBits()
+        {
+            // 方向位占 2 bit 后，占空比字节强对齐；前面不足一字节的位被丢弃
+            var members = new List<EnumMemberModel>
+            {
+                Digital("SO_DI_CH1", 0),
+                Pwm("SO_HB_RES5_P_OUT", 1),
+                Pwm("SO_HB_RES5_N_OUT", 2),
+            };
+            var configs = new Dictionary<string, DoutConfigModel>
+            {
+                ["SO_HB_RES5_P_OUT"] = HBridgeConfig("SA5290x_SEL_5", 7, "SA5290x_INTPWM_OUT"),
+                ["SO_HB_RES5_N_OUT"] = HBridgeConfig("SA5290x_SEL_5", 8, "SA5290x_INTPWM_OUT"),
+            };
+
+            var plan = OutputLayoutPlanner.Plan(members, configs, CanBytesPerFrame);
+
+            plan.Find("SO_DI_CH1")!.ByteIdx.Should().Be(0);
+            plan.Find("SO_HB_RES5_P_OUT")!.ByteIdx.Should().Be(0);
+            plan.Find("SO_HB_RES5_P_OUT")!.BitIdx.Should().Be(1);
+            plan.HBridgeGroups[0].DutyByteIdx.Should().Be(1);
+            plan.TotalBytes.Should().Be(2);
         }
 
         [Fact]

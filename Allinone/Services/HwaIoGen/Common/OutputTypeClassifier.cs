@@ -50,6 +50,7 @@ namespace Allinone.Services.HwaIoGen
             OutputTypeKind.NSD83xx_PWM_OUT => true,
             OutputTypeKind.DRV780X_PWM_OUT => true,
             OutputTypeKind.SILM9210x_PWM_OUT => true,
+            OutputTypeKind.SA5290x_INTPWM_OUT => true,
             // 非 PWM 但按要求归一化：L9305 点输出的状态同样以三元形态读取
             OutputTypeKind.L9305_POINT_OUT => true,
 

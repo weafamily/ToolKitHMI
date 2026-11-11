@@ -287,6 +287,7 @@ namespace Allinone.ViewModels
                         TestByteIdx = sig.TestByteIdx,
                         TestBitOffset = sig.TestBitOffset,
                         IsPwm = sig.IsPwm,
+                        TestDutyByteIdx = sig.TestDutyByteIdx,
                         TestDataLen = testDataLen,
                         IsCanFdFrame = testIsFd,
                     });
@@ -478,6 +479,13 @@ namespace Allinone.ViewModels
                 LogWarn($"[{nameof(OutputDataViewModel)}] TestBitOffset={card.TestBitOffset} 非法（DIG 仅支持 0..7），忽略点击 | Signal={card.EnumId}");
                 return;
             }
+            // SA5290x 内部 PWM H 桥：共用占空比字节也必须在帧内
+            bool isDutyHBridge = !card.IsPwm && card.TestDutyByteIdx >= 0;
+            if (isDutyHBridge && card.TestDutyByteIdx >= dataLen)
+            {
+                LogWarn($"[{nameof(OutputDataViewModel)}] TestDutyByteIdx={card.TestDutyByteIdx} 越界（dataLen={dataLen}），忽略点击 | Signal={card.EnumId}");
+                return;
+            }
 
             // 获取/初始化该 CanId 的数据缓存（保留同 CanId 其它卡片已设置的位状态）
             if (!_testFrameDataMap.TryGetValue(card.TestCanId, out var cached) || cached.Length != dataLen)
@@ -499,6 +507,14 @@ namespace Allinone.ViewModels
                         pwmDuty = (byte)Random.Shared.Next(1, 101);   // PWM: 随机占空比 (0,100]
                         data[card.TestByteIdx] = pwmDuty;
                     }
+                    else if (isDutyHBridge)
+                    {
+                        // SA5290x 内部 PWM H 桥：置本方向位、清同组另一方向位，并写入共用占空比
+                        data[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset);
+                        data[card.TestByteIdx] &= (byte)~(1 << (card.TestBitOffset ^ 1));
+                        pwmDuty = (byte)Random.Shared.Next(1, 101);
+                        data[card.TestDutyByteIdx] = pwmDuty;
+                    }
                     else
                     {
                         data[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset); // DIG: 按位置 1
@@ -509,6 +525,12 @@ namespace Allinone.ViewModels
                     if (card.IsPwm)
                     {
                         data[card.TestByteIdx] = 0x00;               // PWM: 关闭输出
+                    }
+                    else if (isDutyHBridge)
+                    {
+                        // SA5290x 内部 PWM H 桥：清方向位，同时清零正/反转共用的占空比字节
+                        data[card.TestByteIdx] &= (byte)~(1 << card.TestBitOffset);
+                        data[card.TestDutyByteIdx] = 0x00;
                     }
                     else
                     {
@@ -539,8 +561,8 @@ namespace Allinone.ViewModels
 
             // 统一提交状态（P1-6 ②：翻转 UI + 更新缓存 + PWM 显示 单点提交）
             card.IsSelected = turnOn;
-            if (card.IsPwm)
-                card.PwmDutyCycle = pwmDuty;
+            if (card.IsPwm || isDutyHBridge)
+                card.PwmDutyCycle = turnOn ? pwmDuty : 0;
             _testFrameDataMap[card.TestCanId] = data;
 
             // P1-6 ③：操作代际——连点时仅最新操作允许回滚
@@ -606,10 +628,15 @@ namespace Allinone.ViewModels
                     if (turnOn)
                     {
                         // 之前尝试 ON，回滚为 OFF
-                        if (card.IsPwm)
+                        if (card.IsPwm || card.TestDutyByteIdx >= 0)
                         {
-                            cached[card.TestByteIdx] = 0x00;
                             card.PwmDutyCycle = 0;
+                            if (card.TestDutyByteIdx >= 0 && card.TestDutyByteIdx < cached.Length)
+                                cached[card.TestDutyByteIdx] = 0x00;
+                            if (card.IsPwm)
+                                cached[card.TestByteIdx] = 0x00;
+                            else
+                                cached[card.TestByteIdx] &= (byte)~(1 << card.TestBitOffset);
                         }
                         else
                             cached[card.TestByteIdx] &= (byte)~(1 << card.TestBitOffset);
@@ -617,11 +644,16 @@ namespace Allinone.ViewModels
                     else
                     {
                         // 之前尝试 OFF，回滚为 ON
-                        if (card.IsPwm)
+                        if (card.IsPwm || card.TestDutyByteIdx >= 0)
                         {
                             byte duty = (byte)Random.Shared.Next(1, 101);
-                            cached[card.TestByteIdx] = duty;
                             card.PwmDutyCycle = duty;
+                            if (card.TestDutyByteIdx >= 0 && card.TestDutyByteIdx < cached.Length)
+                                cached[card.TestDutyByteIdx] = duty;
+                            if (card.IsPwm)
+                                cached[card.TestByteIdx] = duty;
+                            else
+                                cached[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset);
                         }
                         else
                             cached[card.TestByteIdx] |= (byte)(1 << card.TestBitOffset);
