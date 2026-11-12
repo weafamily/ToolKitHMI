@@ -40,6 +40,9 @@ namespace Allinone.ViewModels
         /// <summary>管道解析的取消令牌源（导航离开时 Cancel，中断进行中的解析）。</summary>
         private CancellationTokenSource? _parseCts;
 
+        /// <summary>上次成功解析时 Rte_Type.h 的写入时间（导出前校验头文件是否已变更）。</summary>
+        private DateTime? _rteTypeParsedWriteTimeUtc;
+
         private void LogDebug(string message) => _log.Debug(message);
         private void LogInfo(string message) => _log.Info(message);
         private void LogWarn(string message) => _log.Warn(message);
@@ -95,6 +98,7 @@ namespace Allinone.ViewModels
                 {
                     // 管道结果失效，需重新解析 SignalList 后才能导出
                     _pipelineResult = null;
+                    _rteTypeParsedWriteTimeUtc = null;
                     RaisePropertyChanged(nameof(RteTypeDropHintText));
                     RaisePropertyChanged(nameof(IsExportEnabled));
                 }
@@ -161,7 +165,7 @@ namespace Allinone.ViewModels
         /// <summary>CDD_E2 Excel 拖拽区提示文本。</summary>
         public string CddE2ExcelHintText
         {
-            get => string.IsNullOrWhiteSpace(CddE2ExcelPath) ? "Drag .xlsx / .xls here or click to select" : Path.GetFileName(CddE2ExcelPath);
+            get => string.IsNullOrWhiteSpace(CddE2ExcelPath) ? "Drag .xlsx here or click to select" : Path.GetFileName(CddE2ExcelPath);
         }
 
         /// <summary>代码生成状态文本。</summary>
@@ -186,7 +190,8 @@ namespace Allinone.ViewModels
         public ICollectionView SignalRecordsView { get; }
 
         public bool IsParseEnabled => !IsBusy && !string.IsNullOrWhiteSpace(FilePath);
-        public bool IsExportEnabled => !IsBusy && _pipelineResult != null && SignalRecords.Count > 0;
+        public bool IsExportEnabled => !IsBusy && _pipelineResult != null
+            && (SignalRecords.Count > 0 || _pipelineResult.E2PortRows.Count > 0);
 
         public DelegateCommand SelectFileCommand { get; }
         public DelegateCommand<string[]> DropFilesCommand { get; }
@@ -254,7 +259,7 @@ namespace Allinone.ViewModels
         {
             var openFileDialog = new OpenFileDialog
             {
-                Filter = "Excel Files (*.xlsx;*.xls)|*.xlsx;*.xls|All Files (*.*)|*.*",
+                Filter = "Excel Files (*.xlsx)|*.xlsx|All Files (*.*)|*.*",
                 Title = "Select Excel File",
                 Multiselect = false
             };
@@ -270,8 +275,7 @@ namespace Allinone.ViewModels
             if (files == null || files.Length == 0) return;
 
             var excelFile = files.FirstOrDefault(f =>
-                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
-                f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase));
+                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase));
 
             if (!string.IsNullOrEmpty(excelFile))
             {
@@ -283,7 +287,7 @@ namespace Allinone.ViewModels
         {
             var openFileDialog = new OpenFileDialog
             {
-                Filter = "Excel Files (*.xlsx;*.xls)|*.xlsx;*.xls|All Files (*.*)|*.*",
+                Filter = "Excel Files (*.xlsx)|*.xlsx|All Files (*.*)|*.*",
                 Title = "Select Previous Exported Excel File",
                 Multiselect = false
             };
@@ -299,8 +303,7 @@ namespace Allinone.ViewModels
             if (files == null || files.Length == 0) return;
 
             var excelFile = files.FirstOrDefault(f =>
-                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
-                f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase));
+                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase));
 
             if (!string.IsNullOrEmpty(excelFile))
             {
@@ -344,7 +347,7 @@ namespace Allinone.ViewModels
         {
             var openFileDialog = new OpenFileDialog
             {
-                Filter = "Excel Files (*.xlsx;*.xls)|*.xlsx;*.xls|All Files (*.*)|*.*",
+                Filter = "Excel Files (*.xlsx)|*.xlsx|All Files (*.*)|*.*",
                 Title = "Select CDD_E2_Cfg_Generated Excel File",
                 Multiselect = false
             };
@@ -360,8 +363,7 @@ namespace Allinone.ViewModels
             if (files == null || files.Length == 0) return;
 
             var excelFile = files.FirstOrDefault(f =>
-                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
-                f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase));
+                f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase));
 
             if (!string.IsNullOrEmpty(excelFile))
             {
@@ -536,6 +538,11 @@ namespace Allinone.ViewModels
                     return;
                 }
 
+                // 记录本次解析时 Rte_Type.h 的时间戳，导出前用于检测头文件是否已变更
+                _rteTypeParsedWriteTimeUtc = !string.IsNullOrWhiteSpace(rteTypePath) && File.Exists(rteTypePath)
+                    ? File.GetLastWriteTimeUtc(rteTypePath)
+                    : null;
+
                 // P2-15：批量填充（单次通知 → RecordCountText 单次重算，消除 O(n²)）
                 SignalRecords.Clear();
                 SignalRecords.AddRange(_pipelineResult.SignalRecords);
@@ -546,16 +553,16 @@ namespace Allinone.ViewModels
                 if (r.PrevExportRows != null && r.PrevExportRows.Count > 0)
                 {
                     StatusText = r.MatchedGroupCount > 0
-                        ? $"Parse complete, {r.MatchedGroupCount} group(s): {r.ExistingCount} existing + {r.NewCount} new, {r.PlaceholderCount} placeholder(s) retained ({r.TotalRecordCount} records, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)"
-                        : $"Parse complete, no group, {r.PlaceholderCount} placeholder(s) retained ({r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)";
-                    LogInfo($"Parse complete: {r.TotalRecordCount} records, {r.MatchedGroupCount} groups ({r.ExistingCount} existing, {r.NewCount} new), {r.PlaceholderCount} placeholders, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw");
+                        ? $"Parse complete, {r.MatchedGroupCount} group(s): {r.ExistingCount} existing + {r.NewCount} new, {r.PlaceholderCount} placeholder(s) retained ({r.TotalRecordCount} records)"
+                        : $"Parse complete, no group, {r.PlaceholderCount} placeholder(s) retained";
+                    LogInfo($"Parse complete: {r.TotalRecordCount} records, {r.MatchedGroupCount} groups ({r.ExistingCount} existing, {r.NewCount} new), {r.PlaceholderCount} placeholders");
                 }
                 else
                 {
                     StatusText = r.MatchedGroupCount > 0
-                        ? $"Parse complete, {r.MatchedGroupCount} signal matching group(s) generated ({r.TotalRecordCount} records, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)"
-                        : $"Parse complete, no signal matching group generated ({r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw)";
-                    LogInfo($"Parse complete: {r.TotalRecordCount} records, {r.MatchedGroupCount} matched groups, {r.CfgCount} cfg, {r.IoInputCount} io_in, {r.IoOutputCount} io_out, {r.BswCount} bsw");
+                        ? $"Parse complete, {r.MatchedGroupCount} signal matching group(s) generated ({r.TotalRecordCount} records)"
+                        : "Parse complete, no signal matching group generated";
+                    LogInfo($"Parse complete: {r.TotalRecordCount} records, {r.MatchedGroupCount} matched groups");
                 }
             }
             catch (OperationCanceledException)
@@ -606,15 +613,29 @@ namespace Allinone.ViewModels
 
         private async Task OnExportAsyncCore()
         {
-            if (SignalRecords.Count == 0)
+            // 仅剩占位行（SignalRecords 为空但 E2PortRows 非空）时仍需允许导出带删除线的 EPRM 表
+            if (SignalRecords.Count == 0 && (_pipelineResult?.E2PortRows.Count ?? 0) == 0)
             {
                 LogWarn("Export aborted: no records to export");
                 return;
             }
 
+            // Rte_Type.h 在上次解析后被修改时，解析结果已过期（会沿用上次导出的旧派生列），拒绝导出并提示重新解析
+            if (!string.IsNullOrWhiteSpace(RteTypeFilePath) && File.Exists(RteTypeFilePath))
+            {
+                var rteWriteTime = File.GetLastWriteTimeUtc(RteTypeFilePath);
+                if (_rteTypeParsedWriteTimeUtc.HasValue && rteWriteTime > _rteTypeParsedWriteTimeUtc.Value)
+                {
+                    LogWarn("Export aborted: Rte_Type.h changed since last parse, please re-parse");
+                    StatusText = "Export aborted: Rte_Type.h changed since last parse, please re-parse";
+                    return;
+                }
+            }
+
             var saveFileDialog = new SaveFileDialog
             {
-                Filter = "Excel Files (*.xlsx)|*.xlsx|Excel 97-2003 (*.xls)|*.xls|CSV Files (*.csv)|*.csv",
+                // 导出始终写出 OpenXML 工作簿，因此只提供 .xlsx（避免 .xls/.csv 扩展名与实际格式不符）
+                Filter = "Excel Files (*.xlsx)|*.xlsx",
                 Title = "Export Excel File",
                 DefaultExt = ".xlsx",
                 FileName = $"CDD_E2_Cfg_{DateTime.Now:yyyyMMddHHmmss}.xlsx"
@@ -625,6 +646,9 @@ namespace Allinone.ViewModels
                 LogInfo("Export canceled by user");
                 return;
             }
+
+            // 用户在文件名框手输其它扩展名时也强制落到 .xlsx，保证扩展名与文件格式一致
+            string exportPath = Path.ChangeExtension(saveFileDialog.FileName, ".xlsx");
 
             try
             {
@@ -657,115 +681,12 @@ namespace Allinone.ViewModels
                     new("Remark", x => x.Remark) { Width = 30 }
                 };
 
-                await _excelService.ExportListToExcelAsync(rows, saveFileDialog.FileName, columns, "EPRM");
-
-                // === CFG Sheet：只读配置信号（CddE2 && IsPaired == false），同名信号去重 ===
-                var cfgRecords = SignalRecords
-                    .Where(r => !r.IsPaired && r.Category == SignalCategory.CddE2)
-                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.First())
-                    .ToList();
-
-                int cfgSeq = 0;
-                var cfgRows = cfgRecords.Select(r => new CfgRow
-                {
-                    No = ++cfgSeq,
-                    SignalType = r.SignalType.ToString(),
-                    InterfaceName = r.InterfaceName,
-                    DataType = r.DataType,
-                    Description = r.Description,
-                    DetailDescription = r.DetailDescription,
-                    SpecialProcessing = r.SpecialProcessing
-                }).ToList();
-
-                var cfgColumns = new List<ExcelColumnMapping<CfgRow>>
-                {
-                    new("No", x => x.No) { Width = 6 },
-                    new("信号类型", x => x.SignalType) { Width = 10 },
-                    new("接口名称", x => x.InterfaceName) { Width = 45 },
-                    new("数据类型", x => x.DataType) { Width = 30 },
-                    new("信号说明", x => x.Description) { Width = 40 },
-                    new("详细说明", x => x.DetailDescription) { Width = 50 },
-                    new("特殊处理", x => x.SpecialProcessing) { Width = 40 }
-                };
-
-                await _excelService.AppendListToExcelAsync(cfgRows, saveFileDialog.FileName, cfgColumns, "CFG");
-
-                // === CDD_IO_INPUT Sheet：CDD_IO 标记的 Input 信号，同名去重 ===
-                var cddIoInRecords = SignalRecords
-                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Input)
-                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.First())
-                    .ToList();
-
-                int ioInSeq = 0;
-                var cddIoInRows = cddIoInRecords.Select(r => new CfgRow
-                {
-                    No = ++ioInSeq,
-                    SignalType = r.SignalType.ToString(),
-                    InterfaceName = r.InterfaceName,
-                    DataType = r.DataType,
-                    Description = r.Description,
-                    DetailDescription = r.DetailDescription,
-                    SpecialProcessing = r.SpecialProcessing
-                }).ToList();
-
-                await _excelService.AppendListToExcelAsync(cddIoInRows, saveFileDialog.FileName, cfgColumns, "CDD_IO_INPUT");
-
-                // === CDD_IO_OUTPUT Sheet：CDD_IO 标记的 Output 信号，同名去重 ===
-                var cddIoOutRecords = SignalRecords
-                    .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Output)
-                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.First())
-                    .ToList();
-
-                int ioOutSeq = 0;
-                var cddIoOutRows = cddIoOutRecords.Select(r => new CfgRow
-                {
-                    No = ++ioOutSeq,
-                    SignalType = r.SignalType.ToString(),
-                    InterfaceName = r.InterfaceName,
-                    DataType = r.DataType,
-                    Description = r.Description,
-                    DetailDescription = r.DetailDescription,
-                    SpecialProcessing = r.SpecialProcessing
-                }).ToList();
-
-                await _excelService.AppendListToExcelAsync(cddIoOutRows, saveFileDialog.FileName, cfgColumns, "CDD_IO_OUTPUT");
-
-                // === CDD_BSW Sheet：CDD_BSW 标记的信号（Input + Output 合并），同名去重 ===
-                var cddBswRecords = SignalRecords
-                    .Where(r => r.Category == SignalCategory.CddBsw)
-                    .OrderBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .GroupBy(r => r.InterfaceName, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.First())
-                    .ToList();
-
-                int bswSeq = 0;
-                var cddBswRows = cddBswRecords.Select(r => new CfgRow
-                {
-                    No = ++bswSeq,
-                    SignalType = r.SignalType.ToString(),
-                    InterfaceName = r.InterfaceName,
-                    DataType = r.DataType,
-                    Description = r.Description,
-                    DetailDescription = r.DetailDescription,
-                    SpecialProcessing = r.SpecialProcessing
-                }).ToList();
-
-                await _excelService.AppendListToExcelAsync(cddBswRows, saveFileDialog.FileName, cfgColumns, "CDD_BSW");
+                await _excelService.ExportListToExcelAsync(rows, exportPath, columns, "EPRM");
 
                 StatusText = pr.PrevExportRows != null && pr.PrevExportRows.Count > 0
-                    ? $"Saved to {saveFileDialog.FileName} ({rows.Count} EPRM: {pr.NewCount} new + {pr.PlaceholderCount} placeholder, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)"
-                    : $"Saved to {saveFileDialog.FileName} ({rows.Count} EPRM + {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)";
-                LogInfo($"Export successful: {saveFileDialog.FileName} ({rows.Count} EPRM, {pr.PlaceholderCount} placeholders, {pr.NewCount} new, {cfgRows.Count} cfg, {cddIoInRows.Count} io_in, {cddIoOutRows.Count} io_out, {cddBswRows.Count} bsw)");
+                    ? $"Saved to {exportPath} ({rows.Count} EPRM: {pr.NewCount} new + {pr.PlaceholderCount} placeholder)"
+                    : $"Saved to {exportPath} ({rows.Count} EPRM)";
+                LogInfo($"Export successful: {exportPath} ({rows.Count} EPRM, {pr.PlaceholderCount} placeholders, {pr.NewCount} new)");
             }
             catch (Exception ex)
             {

@@ -11,18 +11,18 @@
 
 ### 1.1 视图职责（一句话）
 
-把 `Model_SignalList` Excel 中带 `#CDD_E2# / #CDD_IO# / #CDD_BSW#` 标记的读写信号提取、按上次导出表顺序重排并导出为多 Sheet 的 `CDD_E2_Cfg_Generated.xlsx`，再由该 Excel 生成 `CDD_E2_Cfg.c` 源码。
+把 `Model_SignalList` Excel 中带 `#CDD_E2# / #CDD_IO# / #CDD_BSW#` 标记的读写信号提取、按上次导出表顺序重排并导出为仅有 `EPRM` 单 Sheet 的 `CDD_E2_Cfg_Generated.xlsx`，再由该 Excel 生成 `CDD_E2_Cfg.c` 源码。
 
 ### 1.2 用户场景（Use Case）
 
 | 编号 | 场景 | 交互入口 | 代码位置 |
 |---|---|---|---|
-| UC-01 | 拖拽 `.xlsx/.xls` 输入表（Model_SignalList）到左侧蓝色拖拽区 | `DropFilesCommand` | `Excel2NvmSignalView.xaml:124`、`Excel2NvmSignalViewModel.cs:271` |
+| UC-01 | 拖拽 `.xlsx` 输入表（Model_SignalList）到左侧蓝色拖拽区 | `DropFilesCommand` | `Excel2NvmSignalView.xaml:124`、`Excel2NvmSignalViewModel.cs:271` |
 | UC-02 | 点击左侧拖拽区，用文件对话框选择输入表 | `SelectFileCommand` | `Excel2NvmSignalView.xaml:126`、`Excel2NvmSignalViewModel.cs:256` |
 | UC-03 | 拖拽/点击选择“上次导出表”（可选，排序与占位基准） | `DropExportedFilesCommand` / `SelectExportedFileCommand` | `Excel2NvmSignalView.xaml:163`、`165`；VM `300`、`285` |
 | UC-04 | 拖拽/点击选择 `Rte_Type.h`（可选，结构体定义来源） | `DropRteTypeFilesCommand` / `SelectRteTypeFileCommand` | `Excel2NvmSignalView.xaml:202`、`204`；VM `329`、`314` |
 | UC-05 | 点击「解析 Excel」执行五阶段管道并刷新状态文本 | `ParseCommand` | `Excel2NvmSignalView.xaml:239`、VM `474`/`486` |
-| UC-06 | 点击「导出 Excel」，另存为 `CDD_E2_Cfg_yyyyMMddHHmmss.xlsx`（5 个 Sheet） | `ExportCommand` | `Excel2NvmSignalView.xaml:245`、VM `598`/`610` |
+| UC-06 | 点击「导出 Excel」，另存为 `CDD_E2_Cfg_yyyyMMddHHmmss.xlsx`（仅 EPRM 单 Sheet） | `ExportCommand` | `Excel2NvmSignalView.xaml:245`、VM `598`/`610` |
 | UC-07 | 拖拽/点击选择 `CDD_E2_Cfg_Generated.xlsx` 作为代码生成输入 | `DropCddE2ExcelCommand` / `SelectCddE2ExcelCommand` | `Excel2NvmSignalView.xaml:277`、`279`；VM `361`、`346` |
 | UC-08 | 点击「生成 .c 代码」在内存中生成 UTF-8 无 BOM 字节 | `GenerateCCodeCommand` | `Excel2NvmSignalView.xaml:313`、VM `376`/`388` |
 | UC-09 | 点击「保存 .c 文件」写出 `CDD_E2_Cfg_yyyyMMddHHmmss.c` | `SaveCCodeCommand` | `Excel2NvmSignalView.xaml:319`、VM `438` |
@@ -32,11 +32,11 @@
 
 | # | 功能 | 触发 | 前置条件 | 结果（可观测） | 代码位置 |
 |---|---|---|---|---|---|
-| F-01 | 输入表选择 | 拖拽/点击 | 文件扩展名 `.xlsx`/`.xls` | `FilePath` 更新；`DropHintText` 显示文件名；旧管道结果失效 | VM `52`-`67`、`275`-`282` |
+| F-01 | 输入表选择 | 拖拽/点击 | 文件扩展名 `.xlsx` | `FilePath` 更新；`DropHintText` 显示文件名；旧管道结果失效 | VM `52`-`67`、`275`-`282` |
 | F-02 | 上次导出表选择 | 拖拽/点击 | 可选 | `ExportedFilePath` 更新；`_pipelineResult=null` | VM `73`-`86` |
 | F-03 | Rte_Type.h 选择 | 拖拽/点击 | 可选，仅 `.h` | `RteTypeFilePath` 更新；`_pipelineResult=null` | VM `92`-`105`、`333` |
 | F-04 | 解析管道 | 「解析 Excel」 | `FilePath` 非空且文件存在 | `SignalRecords` 批量填充；`StatusText` 输出分组/占位/分类统计 | VM `486`-`595` |
-| F-05 | 多 Sheet 导出 | 「导出 Excel」 | `SignalRecords.Count>0` 且 `_pipelineResult != null` | 生成含 EPRM / CFG / CDD_IO_INPUT / CDD_IO_OUTPUT / CDD_BSW 五个 Sheet 的工作簿 | VM `610`-`782` |
+| F-05 | 单 Sheet 导出 | 「导出 Excel」 | `_pipelineResult != null` 且（`SignalRecords.Count>0` 或 `E2PortRows` 非空，仅剩占位行也可导出） | 生成仅含 `EPRM` Sheet 的工作簿 | VM `610`-`689` |
 | F-06 | C 代码生成 | 「生成 .c 代码」 | `CddE2ExcelPath` 非空且文件存在 | `_generatedCCodeBytes` 非空；`GenerateStatusText` 报告行数/占位/字节数 | VM `388`-`436` |
 | F-07 | C 代码保存 | 「保存 .c 文件」 | `_generatedCCodeBytes.Length>0` | 目标路径写出字节；状态显示路径与字节数 | VM `438`-`471` |
 | F-08 | 结果失效联动 | 三个输入路径任一变更 | — | `IsExportEnabled` 变为 false，必须重新解析 | VM `61`、`81`、`100` |
@@ -88,7 +88,7 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 | 输入路径 | `CddE2ExcelPath` | `CddE2ExcelHintText`、`IsGenerateEnabled`、`IsSaveCCodeEnabled`；清空生成字节 | VM `148`-`162` |
 | 忙标志 | `IsBusy` | 一次性刷新四个使能属性 | VM `107`-`120` |
 | 派生使能 | `IsParseEnabled = !IsBusy && FilePath 非空` | — | VM `191` |
-| 派生使能 | `IsExportEnabled = !IsBusy && _pipelineResult != null && SignalRecords.Count>0` | 集合变更时也刷新 | VM `192`、`250`-`254` |
+| 派生使能 | `IsExportEnabled = !IsBusy && _pipelineResult != null && (SignalRecords.Count>0 || E2PortRows.Count>0)` | 集合变更时也刷新 | VM `189`-`190`、`250`-`254` |
 | 派生使能 | `IsGenerateEnabled = !IsBusy && CddE2ExcelPath 非空` | — | VM `178` |
 | 派生使能 | `IsSaveCCodeEnabled = !IsBusy && _generatedCCodeBytes.Length>0` | 生成成功/失败后显式 `RaisePropertyChanged` | VM `181`、`415`、`422`、`430` |
 | 状态文本 | `StatusText` / `GenerateStatusText` | 直接 `SetProperty` | VM `122`、`171` |
@@ -149,7 +149,7 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 | 上次导出读取 | `Services/Excel/E2PreviousExportReader.cs` | 读 EPRM Sheet 全行，列名别名匹配；缺 `SWC_E2_WRITE_PORT` 列则返回空表 | `32`-`90` |
 | 头文件解析 | `Services/Excel/RteTypeParserService.cs` | `Rte_Type.h` → `Dictionary<string, RteStructInfo>` | 由管道调用（`E2SignalPipelineService.cs:71`） |
 | 排序器 | `Services/Excel/E2SignalSorter.cs` | 匹配组按上次 WRITE_PORT 顺序、新增组字母序追加、只读配置置尾 | `12`-`62` |
-| 行构建器 | `Services/Excel/E2PortRowBuilder.cs` | 与上次导出表合并：已有组刷新、缺失组转占位、新增组追加、统一重编号 | `31`-`96`、`122`-`149` |
+| 行构建器 | `Services/Excel/E2PortRowBuilder.cs` | 与上次导出表合并：已有组按最新输入刷新（Rte 未命中时沿用旧派生列）、缺失组转占位、新增组追加、统一重编号 | `11`-`77`、`147`-`179` |
 | Excel 读写 | `Services/Excel/ClosedXmlExcelService.cs` | `ExportListToExcelAsync` / `AppendListToExcelAsync` 等 | 接口见 `Abstractions/IExcelService.cs` |
 | C 生成 | `Services/Excel/CddE2CodeGeneratorService.cs` | 读 EPRM Sheet（B/C/D/F/G/H/I 列）→ 四段 C 源码字节 | `103`-`144`、`178`-`330` |
 | 守卫 | `Services/Excel/Common/ExcelFileGuard.cs` | 10 MB 上限与存在性前置校验 | `27`-`41` |
@@ -175,23 +175,20 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 3. 阶段 3 若 `Rte_Type.h` 存在则解析结构体字典（`68`-`72`）；
 4. 阶段 4 `_sorter.Reorder(records, prevWritePorts)`（`75`）；
 5. 阶段 5 `_rowBuilder.BuildWithPreviousExport(...)` 输出 `placeholderCount` / `newCount`（`78`-`79`）；
-6. 统计：`MatchedGroupCount`（配对组按组名去重）、`CfgCount`、`IoInputCount`、`IoOutputCount`、`BswCount`（均按接口名去重）、`ExistingCount`（当前 WRITE_PORT ∩ 上次 WRITE_PORT）（`82`-`120`）。
+6. 统计：`MatchedGroupCount`（配对组按组名去重）、`ExistingCount`（当前 WRITE_PORT ∩ 上次 WRITE_PORT）（`68`-`97`）。
 
 解析细则（`EPRMSignalParserService.cs`）：文件校验与 10 MB 守卫（`231`-`236`）→ 遍历全部 Sheet（`249`-`257`）→ 前 20 行内定位列头（`405`）→ 白名单精确匹配列（`416`-`429`）→ 至少一个信号列且至少一个 Remark 列否则跳过（`436`-`448`）→ 逐行取 Input/Output 两侧，类别优先级 `CDD_E2 > CDD_IO > CDD_BSW`（`487`-`489`、`530`-`532`，判定见 `833`/`851`/`869`，兼容 `=` 公式前缀与丢失下划线写法）→ Remark 单元格带删除线则丢弃（`493`、`536`）→ 分组名提取（正则 → 下划线第 3 段 → 原名，`355`-`373`）→ 配对判定：仅 `CDD_E2` 且同组恰好 2 条才 `IsPaired=true` 并校验数据类型一致性；`CDD_IO`/`CDD_BSW` 恒 `IsPaired=false`（`300`-`342`）。
 
-#### 3.2.2 `OnExportAsyncCore()` —— 五 Sheet 导出（VM `610`-`782`）
+#### 3.2.2 `OnExportAsyncCore()` —— 单 Sheet 导出（VM `610`-`689`）
 
-1. `SignalRecords.Count == 0` → Warn 后直接返回（`612`-`616`）；
-2. `SaveFileDialog`：过滤 `.xlsx/.xls/.csv`，默认名 `CDD_E2_Cfg_yyyyMMddHHmmss.xlsx`；取消即返回（`618`-`630`）；
-3. `IsBusy=true`；**显式校验 `_pipelineResult != null`**，失效则 “Export aborted: input changed, please re-parse”（`634`-`645`）；
-4. Sheet ①`EPRM`：`pr.E2PortRows` + 11 列映射（含 `IsStrikethroughRow = x => x.IsPlaceholder` 对占位行加删除线），`ExportListToExcelAsync`（`646`-`663`）；
-5. Sheet ②`CFG`：`!IsPaired && Category==CddE2`，按 `GroupName`→`InterfaceName` 排序后按接口名去重，7 列映射，`AppendListToExcelAsync`（`665`-`697`）；
-6. Sheet ③`CDD_IO_INPUT`：`Category==CddIo && SignalType==Input`，同去重与列映射（`699`-`720`）；
-7. Sheet ④`CDD_IO_OUTPUT`：`Category==CddIo && SignalType==Output`（`722`-`743`）；
-8. Sheet ⑤`CDD_BSW`：`Category==CddBsw`（Input+Output 合并）（`745`-`766`）；
-9. `StatusText` 汇总各 Sheet 行数（有上次导出表时额外报告 new/placeholder）；异常 → “Export failed: {msg}”；`finally` 复位 `IsBusy`（`768`-`781`）。
+1. `SignalRecords.Count == 0` 且 `E2PortRows` 为空 → Warn 后直接返回（仅剩占位行时仍继续导出，`607`-`612`）；
+2. **Rte_Type.h 时效校验**：已选头文件且文件存在时，若其 `LastWriteTimeUtc` 晚于上次解析记录的时间戳（`_rteTypeParsedWriteTimeUtc`），说明解析结果已过期（会沿用上次导出的旧派生列）→ Warn 并置 `StatusText="Export aborted: Rte_Type.h changed since last parse, please re-parse"` 后返回（`614`-`633`）；
+3. `SaveFileDialog`：仅过滤 `.xlsx`（导出始终写 OpenXML，避免 `.xls/.csv` 扩展名与实际格式不符），默认名 `CDD_E2_Cfg_yyyyMMddHHmmss.xlsx`；选中后统一 `Path.ChangeExtension(..., ".xlsx")`；取消即返回（`635`-`651`）；
+4. `IsBusy=true`；**显式校验 `_pipelineResult != null`**，失效则 “Export aborted: input changed, please re-parse”（`655`-`666`）；
+5. 仅导出 `EPRM` Sheet：`pr.E2PortRows` + 11 列映射（含 `IsStrikethroughRow = x => x.IsPlaceholder` 对占位行加删除线），`ExportListToExcelAsync`（`667`-`684`）；
+6. `StatusText` 报告 EPRM 行数（有上次导出表时额外报告 new/placeholder）；异常 → “Export failed: {msg}”；`finally` 复位 `IsBusy`（`686`-`702`）。
 
-> 说明：需求侧常表述为“双 Sheet 导出”，**代码事实为 5 个 Sheet**（EPRM + CFG + CDD_IO_INPUT + CDD_IO_OUTPUT + CDD_BSW），测试须以 5 个 Sheet 为准。
+> 说明：导出工作簿**只包含 `EPRM` 一个 Sheet**；CFG / CDD_IO_INPUT / CDD_IO_OUTPUT / CDD_BSW 已随需求下线（`AppendListToExcelAsync` 不再被本页调用，`CfgRow` 模型已删除）。
 
 #### 3.2.3 `OnGenerateCCodeAsyncCore()`（VM `388`-`436`）
 
@@ -216,7 +213,7 @@ Excel2NvmSignalView.xaml
                               │                             ├─→ IRteTypeParserService
                               │                             ├─→ IE2SignalSorter
                               │                             └─→ IE2PortRowBuilder
-                              ├─→ IExcelService (Export/Append 5 Sheets)
+                              ├─→ IExcelService (Export EPRM)
                               ├─→ ICddE2CodeGeneratorService ─→ ClosedXML + ExcelFileGuard
                               └─→ ILogService
 ```
@@ -266,8 +263,7 @@ Excel2NvmSignalView.xaml
 | 服务 | 方法 | 入参 | 返回/异常 | 调用点 |
 |---|---|---|---|---|
 | `IE2SignalPipelineService` | `ProcessAsync(signalListPath, prevExportPath, rteTypePath, token)` | 主表必填，其余可 null | `Task<E2PipelineResult>`；可抛 `OperationCanceledException`、`FileNotFoundException`、`InvalidOperationException`（超 10 MB） | VM `511` |
-| `IExcelService` | `ExportListToExcelAsync<E2PortRow>(rows, path, columns, "EPRM")` | 11 列映射 | 新建工作簿 | VM `663` |
-| `IExcelService` | `AppendListToExcelAsync<CfgRow>(rows, path, cfgColumns, sheetName)` ×4 | `CFG` / `CDD_IO_INPUT` / `CDD_IO_OUTPUT` / `CDD_BSW` | 追加 Sheet（文件不存在则新建） | VM `697`、`720`、`743`、`766` |
+| `IExcelService` | `ExportListToExcelAsync<E2PortRow>(rows, path, columns, "EPRM")` | 11 列映射 | 新建工作簿（唯一 Sheet） | VM `684` |
 | `ICddE2CodeGeneratorService` | `GenerateBytesAsync(excelFilePath)` | EPRM Sheet Excel | `CddE2CodeGenBytes`（失败以 `Success=false` + `ErrorMessage` 返回，不抛） | VM `408`；`CddE2CodeGeneratorService.cs:69` |
 | `ILogService` | `Debug/Info/Warn/Error` | — | Debug/Info/Warn 受 `ENABLE_LOG_EXCEL2NVMSIGNAL` 条件编译 | VM `43`-`50` |
 
@@ -287,12 +283,12 @@ Excel2NvmSignalView.xaml
 | `Description` / `DetailDescription` | `string` | 说明 / 详细说明 | `43`、`46` |
 | `Category` | `SignalCategory{CddE2,CddIo,CddBsw}` | Remark 标记类别，默认 `CddE2` | `52`；枚举 `8`-`18` |
 
-**`E2PipelineResult`**（`Common/E2PipelineResult.cs`）：`SignalRecords`(13)、`E2PortRows`(16)、`PrevExportRows`(19)、`MatchedGroupCount`(22)、`ExistingCount`(25)、`NewCount`(28)、`PlaceholderCount`(31)、`CfgCount`(34)、`IoInputCount`(37)、`IoOutputCount`(40)、`BswCount`(43)、`TotalRecordCount`(46)。
+**`E2PipelineResult`**（`Common/E2PipelineResult.cs`）：`SignalRecords`(13)、`E2PortRows`(16)、`PrevExportRows`(19)、`MatchedGroupCount`(22)、`ExistingCount`(25)、`NewCount`(28)、`PlaceholderCount`(31)、`TotalRecordCount`(34)。
 
 **`E2PortRow`**（`Common/E2PortRow.cs:8`-`27`）：`No`、`SwcE2PortDataType`、`SwcE2ValueMember`、`SwcE2ValueMemberDataType`、`Block`、`NvDataTypeClass`、`SwcE2WritePort`、`SwcE2ReadPort`、`NvDataPort`、`SwcE2InitValue`、`Remark`、`IsPlaceholder`（不导出为列，仅用于删除线样式）。
-`Rte_Type.h` 命中时按结构体类别填充：`BaseType` → ValueMember=首字段名、`NvDataTypeClass="BaseType"`、`NvDataPort="None"`、`Block="Block1"`、初值 `0`；`StructType` → ValueMember/DataType="None"、`NvDataPort="NV_SWC_{GroupName}"`、`Block="None"`（`E2PortRowBuilder.cs:127`-`148`）。
+`Rte_Type.h` 命中时按结构体类别填充：`BaseType` → ValueMember=首字段名、`NvDataTypeClass="BaseType"`、`NvDataPort="None"`、`Block="Block1"`、初值 `0`；`StructType` → 单数据成员时 ValueMember/DataType 填该成员名与声明类型、多成员填 `"None"`，`NvDataPort="NV_SWC_{GroupName}"`、`Block="None"`、初值 `0`（`E2PortRowBuilder.cs:127`-`148`）。
 
-**`CfgRow`**（`Common/CfgRow.cs:8`-`17`）：`No`、`SignalType`、`InterfaceName`、`DataType`、`Description`、`DetailDescription`、`SpecialProcessing`。
+**`CfgRow`**：已删除（随 CFG / CDD_IO / CDD_BSW Sheet 下线）。
 
 **`PreviousE2Row`**（`Common/PreviousE2Row.cs:8`-`20`）：与 `E2PortRow` 同列但无 `No`。
 
@@ -340,6 +336,12 @@ Excel2NvmSignalView.xaml
 
 由 `IRteTypeParserService` 解析为 `Dictionary<string, RteStructInfo>`，键为数据类型名；命中后按 `RteStructCategory.BaseType/StructType` 填充导出列（`E2PortRowBuilder.cs:122`-`148`）。未提供或未命中时上述列留空。
 
+结构体分类规则（`RteTypeParserService.cs:196`-`241`）：必须含 `UInt8 Cnt`；去掉 `Cnt` 后数据字段数为 1 且字段类型能沿 typedef 链解析到基础类型 → `BaseType`；字段数 ≥ 2，或字段类型无法解析（元素仍为结构体）→ `StructType`；无 `Cnt` → `None`（派生列留空）。
+
+数组形式 typedef **不登记**（`RteTypeParserService.cs:161`-`183`）：`typedef UInt8 rt_Array_UInt8_10[10];` 无法解析为标量基础类型，因此 `Cnt + rt_Array_UInt8_10 MovHistSrcArray` 这类结构体判定为 `StructType`；但单数据成员结构体仍按头文件填写 `SWC_E2_VALUE_MEMBER` / `SWC_E2_VALUE_MEMBER_DATA_TYPE`（`MovHistSrcArray` / `rt_Array_UInt8_10`），存储相关列保持 `BLOCK="None"`、`NV_DATA_TYPE_CALSS="StructType"`、`NV_DATA_PORT="NV_SWC_{GroupName}"`、初值 `0`（`E2PortRowBuilder.cs:121`-`132`）。原因：数组/结构体成员不能作为 `NVM_Block1` 的标量字段，必须走整结构体 NVM 存储；而成员名/类型仅作说明用途（C 代码生成不读取 StructType 行的 C/D 列）。
+
+查表所用的数据类型取值优先级为「组内输出信号的 `ENUM/STRUCT`（第 12 列）→ 输入信号的 `数据类型`（第 4 列）」，取**首个非空白**值（`E2PortRowBuilder.cs:89`-`93`）。注意：不能用 `??` 回退——`SignalRecord.DataType` 空值是 `""` 而非 `null`，否则输出列留空时会跳过查表，`SWC_E2_VALUE_MEMBER_DATA_TYPE` 等派生列将落空并回退为上次导出的旧值。
+
 ### 5.4 输入 4：`CDD_E2_Cfg_Generated.xlsx`（代码生成输入）
 
 按 1-based 列号硬编码读取 `EPRM` Sheet（找不到该 Sheet 时回退第 1 个 Sheet），从第 2 行开始：B=`StructName`、C=`ValueMember`、D=`ValueMemberDt`、F=`NvClass`、G=`WritePort`、H=`ReadPort`、I=`NvDataPort`（`CddE2CodeGeneratorService.cs:111`-`127`）。
@@ -349,13 +351,18 @@ Excel2NvmSignalView.xaml
 
 | Sheet | 数据源 | 列（顺序即导出顺序） | 位置 |
 |---|---|---|---|
-| `EPRM` | `E2PipelineResult.E2PortRows` | No(6) / SWC_E2_PORT_DATA_TYPE(35) / SWC_E2_VALUE_MEMBER(30) / SWC_E2_VALUE_MEMBER_DATA_TYPE(45) / BLOCK(20) / NV_DATA_TYPE_CALSS(25) / SWC_E2_WRITE_PORT(45) / SWC_E2_READ_PORT(45) / NV_DATA_PORT(25) / SWC_E2_INIT_VALUE(25) / Remark(30)；占位行整行删除线 | VM `648`-`661` |
-| `CFG` | `!IsPaired && Category==CddE2`，按接口名去重 | No / 信号类型 / 接口名称 / 数据类型 / 信号说明 / 详细说明 / 特殊处理 | VM `666`-`695` |
-| `CDD_IO_INPUT` | `Category==CddIo && SignalType==Input`，去重 | 同 CFG 列 | VM `700`-`720` |
-| `CDD_IO_OUTPUT` | `Category==CddIo && SignalType==Output`，去重 | 同 CFG 列 | VM `723`-`743` |
-| `CDD_BSW` | `Category==CddBsw`（Input+Output），去重 | 同 CFG 列 | VM `746`-`766` |
+| `EPRM` | `E2PipelineResult.E2PortRows` | No(6) / SWC_E2_PORT_DATA_TYPE(35) / SWC_E2_VALUE_MEMBER(30) / SWC_E2_VALUE_MEMBER_DATA_TYPE(45) / BLOCK(20) / NV_DATA_TYPE_CALSS(25) / SWC_E2_WRITE_PORT(45) / SWC_E2_READ_PORT(45) / NV_DATA_PORT(25) / SWC_E2_INIT_VALUE(25) / Remark(30)；占位行整行删除线 | VM `648`-`684` |
+
+工作簿只有该一个 Sheet，不再追加 CFG / CDD_IO_INPUT / CDD_IO_OUTPUT / CDD_BSW。
 
 行序规则：上次导出表存在时，先按上次每行顺序输出（当前仍存在 → 正常行；当前已删除 → 占位行并计入 `PlaceholderCount`），随后追加新增组（组名字母序），最后统一重编号 `No=1..n`（`E2PortRowBuilder.cs:58`-`93`）。
+
+已有组刷新规则（`BuildRefreshedRow`，`E2PortRowBuilder.cs:152`-`179`）：
+
+- 端口名、数据类型、Remark 以**最新输入**为准，输入为空时才回退上次导出值；
+- Rte 查表命中时，`SWC_E2_VALUE_MEMBER` / `SWC_E2_VALUE_MEMBER_DATA_TYPE` / `BLOCK` / `NV_DATA_TYPE_CALSS` / `NV_DATA_PORT` / `SWC_E2_INIT_VALUE` **一律取头文件派生值**，不再沿用上次导出；
+- 仅当 `SWC_E2_PORT_DATA_TYPE` 为空或 Rte 未提供/未命中（派生列为空），且类型名未变化时，才逐列沿用上次导出值；
+- `SWC_E2_PORT_DATA_TYPE` 变化（`typeChanged`）时不再沿用旧派生列——旧 `VALUE_MEMBER` 对应的是旧类型。
 
 ### 5.6 输出 2：`CDD_E2_Cfg_yyyyMMddHHmmss.c`
 
@@ -374,8 +381,9 @@ Excel2NvmSignalView.xaml
 | 文本编码 | 生成 `.c` 为 UTF-8 无 BOM | `CddE2CodeGeneratorService.cs:329` |
 | Excel 大小上限 | 10 MB，超限抛 `InvalidOperationException`（消息含 MB 数与上限） | `ExcelFileGuard.cs:15`、`35`-`40` |
 | 文件存在性 | 解析前 `File.Exists`（VM）+ 服务内 `FileNotFoundException` | VM `792`；`EPRMSignalParserService.cs:233`；`ExcelFileGuard.cs:33` |
-| 扩展名过滤 | 拖拽层 `.xlsx;.xls`（三个 Excel 区）与 `.h`；VM 内再次按后缀筛选 | `xaml:125`、`164`、`203`、`278`；VM `275`、`304`、`333`、`365` |
+| 扩展名过滤 | 拖拽层 `.xlsx`（三个 Excel 区）与 `.h`；VM 内再次按后缀筛选 | `xaml:125`、`164`、`203`、`278`；VM `275`、`304`、`333`、`365` |
 | 输出目录 | `GenerateAsync` 写文件前自动建目录；`SaveCCodeCommand` 走 `SaveFileDialog`（目录必然存在） | `CddE2CodeGeneratorService.cs:52`-`54`；VM `446`-`462` |
+| 解析结果时效 | 解析成功时记录 `Rte_Type.h` 的 `LastWriteTimeUtc`；导出前比对，文件更新则拒绝导出并提示重新解析（`RteTypeFilePath` 变更时清空该时间戳） | VM `43`-`44`、`101`、`541`-`544`、`623`-`633` |
 
 ---
 
@@ -402,8 +410,8 @@ Excel2NvmSignalView.xaml
 | AC-15 | 管道 mock 返回 `MatchedGroupCount==0`、无 `PrevExportRows` | 解析 | `StatusText` 含 `"no signal matching group generated"`（VM `560`） |
 | AC-16 | `SignalRecords` 为空 | `ExportCommand.Execute()` | 不弹保存对话框、无异常，仅 Warn 日志（VM `612`-`616`） |
 | AC-17 | 解析成功后把 `FilePath` 改掉（结果失效），集合仍有数据 | 执行导出并在对话框中确认 | `StatusText == "Export aborted: input changed, please re-parse"`，不调用 `IExcelService`（VM `639`-`645`） |
-| AC-18 | 解析成功 | 导出并确认路径 | `ExportListToExcelAsync` 被调用 1 次（Sheet `EPRM`）、`AppendListToExcelAsync` 被调用 4 次（`CFG`/`CDD_IO_INPUT`/`CDD_IO_OUTPUT`/`CDD_BSW`）（VM `663`、`697`、`720`、`743`、`766`） |
-| AC-19 | 记录中含同名 `InterfaceName` 的多条 CFG 信号 | 导出 | `CFG` Sheet 按接口名去重，`No` 从 1 连续编号（VM `666`-`684`） |
+| AC-18 | 解析成功 | 导出并确认路径 | `ExportListToExcelAsync` 被调用 1 次（Sheet `EPRM`），`AppendListToExcelAsync` 不再被调用，工作簿只有 1 个 Sheet（VM `684`） |
+| AC-19 | 记录中含未配对的 CddE2 信号 | 导出 | 该信号不进入 `EPRM`（EPRM 只含已配对组与占位行），工作簿仍只有 `EPRM` 一个 Sheet |
 | AC-20 | `E2PortRows` 中含 `IsPlaceholder=true` 行 | 导出 | 该行应用删除线（列映射 `IsStrikethroughRow`，VM `650`） |
 | AC-21 | `CddE2ExcelPath` 为空 | `GenerateCCodeCommand.CanExecute()` | `false`（VM `178`、`231`） |
 | AC-22 | `CddE2ExcelPath` 指向不存在文件 | 执行生成 | `GenerateStatusText == "Excel file does not exist"`，不调用生成服务（VM `396`-`401`） |
@@ -415,6 +423,9 @@ Excel2NvmSignalView.xaml
 | AC-28 | 任一构造参数传 `null` | `new Excel2NvmSignalViewModel(...)` | 抛 `ArgumentNullException`，`ParamName` 对应参数名（VM `215`-`218`） |
 | AC-29 | 解析成功且存在 paired 与非 paired 记录 | 检查 `SignalRecordsView` | 仅保留 `IsPaired==true`，按 `GroupName` 分组、`SignalType` 升序（VM `241`-`245`） |
 | AC-30 | 页面导航离开后再进入 | 观察实例 | `KeepAlive==false`，新实例状态为初始值（VM `809`） |
+| AC-31 | 解析成功后修改 `Rte_Type.h`（`LastWriteTimeUtc` 更新），不重新解析 | 执行导出 | `StatusText == "Export aborted: Rte_Type.h changed since last parse, please re-parse"`，不弹出保存对话框、不调用 `IExcelService`（VM `623`-`633`） |
+| AC-32 | 组内输出 `ENUM/STRUCT` 为空、输入 `数据类型` = 头文件中的结构体名，且 `Rte_Type.h` 已提供 | 解析并导出 | 该组 `SWC_E2_PORT_DATA_TYPE` = 输入类型名，`SWC_E2_VALUE_MEMBER_DATA_TYPE` = 头文件声明的成员类型（如 `LEARNSTS_E`），不沿用上次导出旧值（`E2PortRowBuilder.cs:89`-`93`、`152`-`179`） |
+| AC-33 | `Rte_Type.h` 含 `typedef UInt8 rt_Array_UInt8_10[10];` 与 `{ rt_Array_UInt8_10 MovHistSrcArray; UInt8 Cnt; } SRLU_MOVHISTSRC_STRUCT;` | 解析并导出 | 该组判为 `StructType`：`SWC_E2_VALUE_MEMBER="MovHistSrcArray"`、`SWC_E2_VALUE_MEMBER_DATA_TYPE="rt_Array_UInt8_10"`、`BLOCK="None"`、`NV_DATA_TYPE_CALSS="StructType"`、`NV_DATA_PORT="NV_SWC_{GroupName}"`（`RteTypeParserService.cs:161`-`183`、`E2PortRowBuilder.cs:121`-`132`） |
 
 ### 6.2 边界与异常场景
 
@@ -437,7 +448,7 @@ Excel2NvmSignalView.xaml
 | EX-15 | 拖拽多个 `.h` 文件到 Rte_Type 区 | 传入多个路径 | 只取第一个 `.h`（VM `333`-`339`） |
 | EX-16 | 占位行与新增组同时存在 | 上次导出表 3 行、当前删 1 组增 1 组 | EPRM 行序为“上次 3 行（其中 1 行删除线占位）+ 新增 1 行”，`No` 重编号 1..4（`E2PortRowBuilder.cs:58`-`93`） |
 | EX-17 | 同组信号数据类型不一致 | 同组 Input/Output 类型不同 | `IsPaired=true` 但 `DataTypeConsistent=No`（`EPRMSignalParserService.cs:330`-`340`） |
-| EX-18 | 同组 CDD_E2 记录数 ≠ 2 | 单侧信号 | `IsPaired=false`，进入 CFG Sheet（`EPRMSignalParserService.cs:320`-`327`） |
+| EX-18 | 同组 CDD_E2 记录数 ≠ 2 | 单侧信号 | `IsPaired=false`，不生成 EPRM 行（`EPRMSignalParserService.cs:320`-`327`） |
 
 ### 6.3 可测性说明
 

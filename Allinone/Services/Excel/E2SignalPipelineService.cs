@@ -70,27 +70,6 @@ namespace Allinone.Services.Excel
                 .Select(r => r.GroupName)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Count();
-            int cfgCount = records
-                .Where(r => !r.IsPaired && r.Category == SignalCategory.CddE2)
-                .Select(r => r.InterfaceName)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-            int ioInputCount = records
-                .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Input)
-                .Select(r => r.InterfaceName)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-            int ioOutputCount = records
-                .Where(r => r.Category == SignalCategory.CddIo && r.SignalType == SignalType.Output)
-                .Select(r => r.InterfaceName)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-            int bswCount = records
-                .Where(r => r.Category == SignalCategory.CddBsw)
-                .Select(r => r.InterfaceName)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-
             int existingCount = 0;
             if (prevExportRows != null && prevExportRows.Count > 0)
             {
@@ -114,10 +93,6 @@ namespace Allinone.Services.Excel
                 ExistingCount = existingCount,
                 NewCount = newCount,
                 PlaceholderCount = placeholderCount,
-                CfgCount = cfgCount,
-                IoInputCount = ioInputCount,
-                IoOutputCount = ioOutputCount,
-                BswCount = bswCount,
                 TotalRecordCount = records.Count
             };
         }

@@ -163,8 +163,8 @@ namespace Allinone.Services.Excel
                     if (aliasMatch.Success
                         && !line.TrimStart().StartsWith("typedef struct", StringComparison.Ordinal))
                     {
-                        // 数组形式（typedef TYPE ALIAS[N];）不加入字典
-                        // 让其后续递归查找失败 → StructType
+                        // 数组形式（typedef TYPE ALIAS[N];）不加入字典：
+                        // 数组成员无法作为标量 NVM 字段处理，让其递归查找失败 → StructType
                         // 例：typedef UInt8 rt_Array_UInt8_10[10];
                         bool isArray = line.Contains('[', StringComparison.Ordinal);
 

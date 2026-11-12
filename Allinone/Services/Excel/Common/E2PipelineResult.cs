@@ -30,18 +30,6 @@ namespace Allinone.Services.Excel.Common
         /// <summary>占位行数（上次有、当前已删除）。</summary>
         public int PlaceholderCount { get; set; }
 
-        /// <summary>CFG（只读配置）记录数（按 InterfaceName 去重）。</summary>
-        public int CfgCount { get; set; }
-
-        /// <summary>CDD_IO Input 信号数（去重）。</summary>
-        public int IoInputCount { get; set; }
-
-        /// <summary>CDD_IO Output 信号数（去重）。</summary>
-        public int IoOutputCount { get; set; }
-
-        /// <summary>CDD_BSW 信号数（去重）。</summary>
-        public int BswCount { get; set; }
-
         /// <summary>全部信号记录数。</summary>
         public int TotalRecordCount { get; set; }
     }
