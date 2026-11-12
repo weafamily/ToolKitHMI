@@ -509,7 +509,8 @@ namespace Allinone.Models.Uds
 
             int count = (payload.Length - 3) / 4;
             var sb = new System.Text.StringBuilder(64 + count * 48);
-            sb.Append("-->DTC Number:").Append(count);
+            sb.Append("-->DTC Analyze");
+            sb.Append('\n').Append("-->DTC Number:").Append(count);
 
             for (int i = 0; i < count; i++)
             {
