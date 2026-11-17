@@ -29,9 +29,15 @@ namespace Allinone.ViewModels
         private bool _isBusy;
         private string _statusText = "Please select excel files for parsing";
 
+        /// <summary>是否已有操作写入过状态（决定底部提示展示合并默认文案还是最近一次状态）。</summary>
+        private bool _statusTouched;
+
+        /// <summary>最近一次写入状态是否来自代码生成（false = Excel 生成）。</summary>
+        private bool _latestStatusFromGenerate;
+
         // === CDD_E2_Cfg.c 代码生成相关 ===
         private string _cddE2ExcelPath = string.Empty;
-        private string _generateStatusText = "Please drag CDD_E2_Cfg_Generated.xlsx to generate";
+        private string _generateStatusText = "Please drag CDD_E2_Generated.xlsx to generate";
         private byte[] _generatedCCodeBytes = Array.Empty<byte>();
 
         /// <summary>管道处理结果（解析完成时产生；文件路径变更时置 null，联动禁用导出按钮）。</summary>
@@ -59,7 +65,7 @@ namespace Allinone.ViewModels
                     // P1-8：输入文件变更 → 旧管道结果失效（导出/生成必须基于当前文件重新解析，
                     // 否则会导出旧文件的数据）；IsExportEnabled 联动禁用
                     _pipelineResult = null;
-                    RaisePropertyChanged(nameof(IsParseEnabled));
+                    RaisePropertyChanged(nameof(IsFilterEprmSignalsEnabled));
                     RaisePropertyChanged(nameof(DropHintText));
                     RaisePropertyChanged(nameof(IsExportEnabled));
                 }
@@ -112,7 +118,7 @@ namespace Allinone.ViewModels
             {
                 if (SetProperty(ref _isBusy, value))
                 {
-                    RaisePropertyChanged(nameof(IsParseEnabled));
+                    RaisePropertyChanged(nameof(IsFilterEprmSignalsEnabled));
                     RaisePropertyChanged(nameof(IsExportEnabled));
                     RaisePropertyChanged(nameof(IsGenerateEnabled));
                     RaisePropertyChanged(nameof(IsSaveCCodeEnabled));
@@ -123,8 +129,25 @@ namespace Allinone.ViewModels
         public string StatusText
         {
             get => _statusText;
-            set => SetProperty(ref _statusText, value);
+            set
+            {
+                if (SetProperty(ref _statusText, value))
+                {
+                    _statusTouched = true;
+                    _latestStatusFromGenerate = false;
+                    RaisePropertyChanged(nameof(FooterStatusText));
+                }
+            }
         }
+
+        /// <summary>
+        /// 页面右下角合并提示：Excel 生成与 .c 代码生成不会同时操作，共用同一处展示，
+        /// 未操作时展示两条默认提示的合并文案，操作后只展示最近一次的状态。
+        /// </summary>
+        public string FooterStatusText =>
+            _statusTouched
+                ? (_latestStatusFromGenerate ? GenerateStatusText : StatusText)
+                : $"{StatusText}  ｜  {GenerateStatusText}";
 
         public string DropHintText
         {
@@ -172,7 +195,15 @@ namespace Allinone.ViewModels
         public string GenerateStatusText
         {
             get => _generateStatusText;
-            set => SetProperty(ref _generateStatusText, value);
+            set
+            {
+                if (SetProperty(ref _generateStatusText, value))
+                {
+                    _statusTouched = true;
+                    _latestStatusFromGenerate = true;
+                    RaisePropertyChanged(nameof(FooterStatusText));
+                }
+            }
         }
 
         /// <summary>生成按钮可用性（模板文件可选，仅需选择 Excel）。</summary>
@@ -189,7 +220,7 @@ namespace Allinone.ViewModels
 
         public ICollectionView SignalRecordsView { get; }
 
-        public bool IsParseEnabled => !IsBusy && !string.IsNullOrWhiteSpace(FilePath);
+        public bool IsFilterEprmSignalsEnabled => !IsBusy && !string.IsNullOrWhiteSpace(FilePath);
         public bool IsExportEnabled => !IsBusy && _pipelineResult != null
             && (SignalRecords.Count > 0 || _pipelineResult.E2PortRows.Count > 0);
 
@@ -199,7 +230,7 @@ namespace Allinone.ViewModels
         public DelegateCommand<string[]> DropExportedFilesCommand { get; }
         public DelegateCommand SelectRteTypeFileCommand { get; }
         public DelegateCommand<string[]> DropRteTypeFilesCommand { get; }
-        public DelegateCommand ParseCommand { get; }
+        public DelegateCommand FilterEprmSignalsCommand { get; }
         public DelegateCommand ExportCommand { get; }
 
         // === CDD_E2_Cfg.c 代码生成命令 ===
@@ -225,7 +256,7 @@ namespace Allinone.ViewModels
             DropExportedFilesCommand = new DelegateCommand<string[]>(OnDropExportedFiles);
             SelectRteTypeFileCommand = new DelegateCommand(OnSelectRteTypeFile);
             DropRteTypeFilesCommand = new DelegateCommand<string[]>(OnDropRteTypeFiles);
-            ParseCommand = new DelegateCommand(OnParseAsync);
+            FilterEprmSignalsCommand = new DelegateCommand(OnFilterEprmSignalsAsync);
             ExportCommand = new DelegateCommand(OnExportAsync);
 
             SelectCddE2ExcelCommand = new DelegateCommand(OnSelectCddE2Excel);
@@ -348,7 +379,7 @@ namespace Allinone.ViewModels
             var openFileDialog = new OpenFileDialog
             {
                 Filter = "Excel Files (*.xlsx)|*.xlsx|All Files (*.*)|*.*",
-                Title = "Select CDD_E2_Cfg_Generated Excel File",
+                Title = "Select CDD_E2 Excel File",
                 Multiselect = false
             };
 
@@ -389,7 +420,7 @@ namespace Allinone.ViewModels
             if (string.IsNullOrWhiteSpace(CddE2ExcelPath))
             {
                 LogWarn("Generate aborted: no CDD_E2 Excel file selected");
-                GenerateStatusText = "Please select CDD_E2_Cfg_Generated.xlsx first";
+                GenerateStatusText = "Please select CDD_E2_Generated.xlsx first";
                 return;
             }
             if (!File.Exists(CddE2ExcelPath))
@@ -445,9 +476,9 @@ namespace Allinone.ViewModels
             var saveFileDialog = new SaveFileDialog
             {
                 Filter = "C Source Files (*.c)|*.c|All Files (*.*)|*.*",
-                Title = "Save CDD_E2_Cfg.c File",
+                Title = "Save CDD_E2.c File",
                 DefaultExt = ".c",
-                FileName = $"CDD_E2_Cfg_{DateTime.Now:yyyyMMddHHmmss}.c"
+                FileName = $"CDD_E2_{DateTime.Now:yyyyMMddHHmmss}.c"
             };
 
             if (saveFileDialog.ShowDialog() != true)
@@ -460,7 +491,7 @@ namespace Allinone.ViewModels
             {
                 File.WriteAllBytes(saveFileDialog.FileName, _generatedCCodeBytes);
                 GenerateStatusText = $"Saved to: {saveFileDialog.FileName} ({_generatedCCodeBytes.Length} bytes)";
-                LogInfo($"CDD_E2_Cfg.c 保存成功: {saveFileDialog.FileName} ({_generatedCCodeBytes.Length} bytes)");
+                LogInfo($"CDD_E2.c 保存成功: {saveFileDialog.FileName} ({_generatedCCodeBytes.Length} bytes)");
             }
             catch (Exception ex)
             {
@@ -470,19 +501,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
-        private async void OnParseAsync()
+        private async void OnFilterEprmSignalsAsync()
         {
             try
             {
-                await OnParseAsyncCore();
+                await OnFilterEprmSignalsAsyncCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnParseAsync 未捕获异常");
+                LogError(ex, "OnFilterEprmSignalsAsync 未捕获异常");
             }
         }
 
-        private async Task OnParseAsyncCore()
+        private async Task OnFilterEprmSignalsAsyncCore()
         {
             if (!ValidateFilePath()) return;
 
@@ -638,7 +669,7 @@ namespace Allinone.ViewModels
                 Filter = "Excel Files (*.xlsx)|*.xlsx",
                 Title = "Export Excel File",
                 DefaultExt = ".xlsx",
-                FileName = $"CDD_E2_Cfg_{DateTime.Now:yyyyMMddHHmmss}.xlsx"
+                FileName = $"CDD_E2_{DateTime.Now:yyyyMMddHHmmss}.xlsx"
             };
 
             if (saveFileDialog.ShowDialog() != true)

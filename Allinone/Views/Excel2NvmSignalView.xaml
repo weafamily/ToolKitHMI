@@ -8,57 +8,52 @@
              Background="Transparent"
              AllowDrop="True">
 
+    <!-- 右键菜单：挂在视图根节点，空白区域右键同样可弹出 -->
+    <UserControl.ContextMenu>
+        <ContextMenu>
+            <MenuItem Header="筛选 EPRM 读写信号"
+                      Command="{Binding PlacementTarget.DataContext.FilterEprmSignalsCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                      IsEnabled="{Binding PlacementTarget.DataContext.IsFilterEprmSignalsEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                <MenuItem.Icon>
+                    <Path Data="M4.25 5.61C6.27 8.2 10 13 10 13v6c0 .55.45 1 1 1h2c.55 0 1-.45 1-1v-6s3.72-4.8 5.74-7.39A.998.998 0 0 0 18.95 4H5.04c-.83 0-1.3.95-.79 1.61z"
+                          Fill="#1976D2" Width="13" Height="13" Stretch="Uniform" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="导出 Cdd__E2.xlsx 文件"
+                      Command="{Binding PlacementTarget.DataContext.ExportCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                      IsEnabled="{Binding PlacementTarget.DataContext.IsExportEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                <MenuItem.Icon>
+                    <Path Data="M19 12v7H5v-7H3v7c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-7h-2zm-6 .67l2.59-2.58L17 11.5l-5 5-5-5 1.41-1.41L11 12.67V3h2v9.67z"
+                          Fill="#388E3C" Width="13" Height="13" Stretch="Uniform" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <Separator />
+            <MenuItem Header="生成 .c 代码"
+                      Command="{Binding PlacementTarget.DataContext.GenerateCCodeCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                      IsEnabled="{Binding PlacementTarget.DataContext.IsGenerateEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                <MenuItem.Icon>
+                    <Path Data="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"
+                          Fill="#F57C00" Width="13" Height="13" Stretch="Uniform" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="保存 .c 文件"
+                      Command="{Binding PlacementTarget.DataContext.SaveCCodeCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                      IsEnabled="{Binding PlacementTarget.DataContext.IsSaveCCodeEnabled, RelativeSource={RelativeSource AncestorType=ContextMenu}}">
+                <MenuItem.Icon>
+                    <Path Data="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"
+                          Fill="#7B1FA2" Width="13" Height="13" Stretch="Uniform" />
+                </MenuItem.Icon>
+            </MenuItem>
+        </ContextMenu>
+    </UserControl.ContextMenu>
+
     <UserControl.Resources>
-        <!-- 卡片面板样式 -->
+        <!-- 卡片面板样式（无边框；左右内边距为 0，与 CanToolView 内容贴边 8px 的观感一致） -->
         <Style x:Key="CardBorder" TargetType="Border">
             <Setter Property="Background" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="#E0E0E0" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Padding" Value="16" />
-        </Style>
-
-        <!-- 主按钮样式 -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#1976D2" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="16,8" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#1565C0" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Background" Value="#BDBDBD" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 成功按钮样式 -->
-        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-            <Setter Property="Background" Value="#388E3C" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#2E7D32" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#BDBDBD" />
-                </Trigger>
-            </Style.Triggers>
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="0,12" />
         </Style>
 
         <!-- 功能块标题样式 -->
@@ -66,7 +61,7 @@
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="Foreground" Value="#424242" />
-            <Setter Property="Margin" Value="0,0,0,10" />
+            <Setter Property="Margin" Value="0" />
         </Style>
 
         <DataTemplate x:Key="GroupHeaderTemplate">
@@ -82,27 +77,33 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Margin="16">
+    <!-- Background=Transparent 让空白区域参与命中测试；Margin=8 与 CanToolView 等页面左右边距一致 -->
+    <Grid Margin="8" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />   <!-- 页面标题 -->
             <RowDefinition Height="Auto" />   <!-- 功能块 1：信号筛选 -->
             <RowDefinition Height="Auto" />   <!-- 功能块 2：CDD_E2.c 代码生成 -->
+            <RowDefinition Height="*" />      <!-- 合并状态提示（右下角） -->
         </Grid.RowDefinitions>
 
         <!-- ━━━━━━━━━━ Row 0：页面标题 ━━━━━━━━━━ -->
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
             <TextBlock Text="EPRM 读写信号自动Mapping" FontSize="18" FontWeight="Bold" Foreground="#212121" />
-            <TextBlock Text="Model SignalList → E2 读写信号筛选 + CDD_E2.c 源码生成" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
+            <TextBlock Text="Model SignalList → 筛选EPRM读写信号生成xlsx → RTE接口自动Mapping源代码生成" FontSize="11" Foreground="#757575" Margin="0,2,0,0" />
         </StackPanel>
 
 
         <!-- ━━━━━━━━━━ Row 1：功能块 1 — 信号筛选 ━━━━━━━━━━ -->
         <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,12">
             <StackPanel>
-                <TextBlock Text="CDD_E2_Cfg.xlsx 文件生成" Style="{StaticResource SectionTitle}" />
+                <!-- 分区标题栏：浅色填充 + 左侧主色边，横贯内容宽度 -->
+                <Border Background="#F4F7FC" BorderBrush="#1976D2" BorderThickness="4,0,0,0"
+                        CornerRadius="4" Padding="12,6" Margin="0,0,0,10">
+                    <TextBlock Text="筛选EPRM读写信号生成xlsx文件" Style="{StaticResource SectionTitle}" />
+                </Border>
 
                 <!-- 拖拽区：输入表 + 上次导出表 + Rte_Type.h -->
-                <Grid Margin="0,0,0,12">
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="12" />
@@ -228,41 +229,17 @@
                         </StackPanel>
                     </Border>
                 </Grid>
-
-                <!-- 操作按钮 + 状态文本 -->
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal">
-                        <Button Content="解析 Excel"
-                                Command="{Binding ParseCommand}"
-                                Style="{StaticResource PrimaryButton}"
-                                IsEnabled="{Binding IsParseEnabled}"
-                                Width="110"
-                                Margin="0,0,8,0" />
-                        <Button Content="导出 Excel"
-                                Command="{Binding ExportCommand}"
-                                Style="{StaticResource SuccessButton}"
-                                IsEnabled="{Binding IsExportEnabled}"
-                                Width="110" />
-                    </StackPanel>
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding StatusText}"
-                           FontSize="11" Foreground="#616161"
-                               VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                               TextAlignment="Right"
-                               Margin="16,0,0,0" />
-                </Grid>
             </StackPanel>
         </Border>
 
         <!-- ━━━━━━━━━━ Row 2：功能块 2 — CDD_E2.c 代码生成 ━━━━━━━━━━ -->
         <Border Grid.Row="2" Style="{StaticResource CardBorder}">
             <StackPanel>
-                <TextBlock Text="CDD_E2_Cfg.c 代码生成" Style="{StaticResource SectionTitle}" />
+                <!-- 分区标题栏：浅色填充 + 左侧主色边，横贯内容宽度 -->
+                <Border Background="#F8F4FA" BorderBrush="#7B1FA2" BorderThickness="4,0,0,0"
+                        CornerRadius="4" Padding="12,6" Margin="0,0,0,10">
+                    <TextBlock Text="EPRM读写信号RTE接口自动Mapping源代码生成" Style="{StaticResource SectionTitle}" />
+                </Border>
 
                 <!-- CDD_E2_Cfg Excel 拖拽区 -->
                 <Border Height="100"
@@ -271,8 +248,7 @@
                         BorderBrush="#CE93D8"
                         Background="#F3E5F5"
                         Cursor="Hand"
-                        AllowDrop="True"
-                        Margin="0,0,0,12">
+                        AllowDrop="True">
                     <b:Interaction.Behaviors>
                         <behaviors:DropZoneFileDropBehavior Command="{Binding DropCddE2ExcelCommand}"
                                                             AllowedExtensions=".xlsx" />
@@ -286,7 +262,7 @@
                               Stretch="Uniform"
                               HorizontalAlignment="Center"
                               Margin="0,0,0,4" />
-                        <TextBlock Text="将.xlsx文件拖拽到此区域"
+                        <TextBlock Text="拖拽EPRM读写信号xlsx文件到此区域"
                                    FontSize="12" FontWeight="Bold"
                                    Foreground="#6A1B9A"
                                    TextAlignment="Center"
@@ -302,35 +278,17 @@
                                    Margin="0,2,0,0" />
                     </StackPanel>
                 </Border>
-
-                <!-- 操作按钮 + 生成状态文本 -->
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal">
-                        <Button Content="生成 .c 代码"
-                                Command="{Binding GenerateCCodeCommand}"
-                                Style="{StaticResource PrimaryButton}"
-                                IsEnabled="{Binding IsGenerateEnabled}"
-                                Width="110"
-                                Margin="0,0,8,0" />
-                        <Button Content="保存 .c 文件"
-                                Command="{Binding SaveCCodeCommand}"
-                                Style="{StaticResource SuccessButton}"
-                                IsEnabled="{Binding IsSaveCCodeEnabled}"
-                                Width="110" />
-                    </StackPanel>
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding GenerateStatusText}"
-                           FontSize="11" Foreground="#616161"
-                    VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                               TextAlignment="Right"
-                               Margin="16,0,0,0" />
-        </Grid>
             </StackPanel>
         </Border>
+
+        <!-- ━━━━━━━━━━ Row 3：合并状态提示（右下角；Excel 生成与代码生成不会同时操作，共用一处） ━━━━━━━━━━ -->
+        <TextBlock Grid.Row="3"
+                   Text="{Binding FooterStatusText}"
+                   FontSize="11" Foreground="#616161"
+                   TextTrimming="CharacterEllipsis"
+                   TextAlignment="Right"
+                   HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                   MaxWidth="720"
+                   Margin="0,12,0,0" />
     </Grid>
 </UserControl>

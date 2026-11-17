@@ -50,10 +50,10 @@ namespace Allinone.Tests.ViewModels
         private Excel2NvmSignalViewModel CreateViewModel() =>
             new(_pipelineMock.Object, _excelServiceMock.Object, _cddMock.Object, _logMock.Object);
 
-        /// <summary>反射启动私有 OnParseAsyncCore 并返回其 Task（不等待完成）。</summary>
+        /// <summary>反射启动私有 OnFilterEprmSignalsAsyncCore 并返回其 Task（不等待完成）。</summary>
         private static Task InvokeParseCoreAsync(Excel2NvmSignalViewModel vm)
         {
-            var method = typeof(Excel2NvmSignalViewModel).GetMethod("OnParseAsyncCore",
+            var method = typeof(Excel2NvmSignalViewModel).GetMethod("OnFilterEprmSignalsAsyncCore",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             return (Task)method.Invoke(vm, null)!;
         }

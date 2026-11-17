@@ -1,6 +1,6 @@
 # Excel2NvmSignalView 规格文档（EPRM 读写信号提取 / Excel→NVM 信号转换页）
 
-> 视图：`Allinone/Views/Excel2NvmSignalView.xaml`（336 行）
+> 视图：`Allinone/Views/Excel2NvmSignalView.xaml`（295 行）
 > ViewModel：`Allinone/ViewModels/Excel2NvmSignalViewModel.cs`（828 行）
 > 导航注册：`App.xaml.cs:434` `containerRegistry.RegisterForNavigation<Excel2NvmSignalView, Excel2NvmSignalViewModel>()`
 > 本文档把该 View + ViewModel 视为一个独立应用，作为全功能自动化测试的规格依据；所有结论均标注代码出处（`文件:行号`）。
@@ -11,21 +11,21 @@
 
 ### 1.1 视图职责（一句话）
 
-把 `Model_SignalList` Excel 中带 `#CDD_E2# / #CDD_IO# / #CDD_BSW#` 标记的读写信号提取、按上次导出表顺序重排并导出为仅有 `EPRM` 单 Sheet 的 `CDD_E2_Cfg_Generated.xlsx`，再由该 Excel 生成 `CDD_E2_Cfg.c` 源码。
+把 `Model_SignalList` Excel 中带 `#CDD_E2# / #CDD_IO# / #CDD_BSW#` 标记的读写信号提取、按上次导出表顺序重排并导出为仅有 `EPRM` 单 Sheet 的 `CDD_E2_yyyyMMddHHmmss.xlsx`，再由该 Excel 生成 `CDD_E2_yyyyMMddHHmmss.c` 源码。
 
 ### 1.2 用户场景（Use Case）
 
 | 编号 | 场景 | 交互入口 | 代码位置 |
 |---|---|---|---|
-| UC-01 | 拖拽 `.xlsx` 输入表（Model_SignalList）到左侧蓝色拖拽区 | `DropFilesCommand` | `Excel2NvmSignalView.xaml:124`、`Excel2NvmSignalViewModel.cs:271` |
-| UC-02 | 点击左侧拖拽区，用文件对话框选择输入表 | `SelectFileCommand` | `Excel2NvmSignalView.xaml:126`、`Excel2NvmSignalViewModel.cs:256` |
-| UC-03 | 拖拽/点击选择“上次导出表”（可选，排序与占位基准） | `DropExportedFilesCommand` / `SelectExportedFileCommand` | `Excel2NvmSignalView.xaml:163`、`165`；VM `300`、`285` |
-| UC-04 | 拖拽/点击选择 `Rte_Type.h`（可选，结构体定义来源） | `DropRteTypeFilesCommand` / `SelectRteTypeFileCommand` | `Excel2NvmSignalView.xaml:202`、`204`；VM `329`、`314` |
-| UC-05 | 点击「解析 Excel」执行五阶段管道并刷新状态文本 | `ParseCommand` | `Excel2NvmSignalView.xaml:239`、VM `474`/`486` |
-| UC-06 | 点击「导出 Excel」，另存为 `CDD_E2_Cfg_yyyyMMddHHmmss.xlsx`（仅 EPRM 单 Sheet） | `ExportCommand` | `Excel2NvmSignalView.xaml:245`、VM `598`/`610` |
-| UC-07 | 拖拽/点击选择 `CDD_E2_Cfg_Generated.xlsx` 作为代码生成输入 | `DropCddE2ExcelCommand` / `SelectCddE2ExcelCommand` | `Excel2NvmSignalView.xaml:277`、`279`；VM `361`、`346` |
-| UC-08 | 点击「生成 .c 代码」在内存中生成 UTF-8 无 BOM 字节 | `GenerateCCodeCommand` | `Excel2NvmSignalView.xaml:313`、VM `376`/`388` |
-| UC-09 | 点击「保存 .c 文件」写出 `CDD_E2_Cfg_yyyyMMddHHmmss.c` | `SaveCCodeCommand` | `Excel2NvmSignalView.xaml:319`、VM `438` |
+| UC-01 | 拖拽 `.xlsx` 输入表（Model_SignalList）到左侧蓝色拖拽区 | `DropFilesCommand` | `Excel2NvmSignalView.xaml:125`、`Excel2NvmSignalViewModel.cs:271` |
+| UC-02 | 点击左侧拖拽区，用文件对话框选择输入表 | `SelectFileCommand` | `Excel2NvmSignalView.xaml:127`、`Excel2NvmSignalViewModel.cs:256` |
+| UC-03 | 拖拽/点击选择“上次导出表”（可选，排序与占位基准） | `DropExportedFilesCommand` / `SelectExportedFileCommand` | `Excel2NvmSignalView.xaml:164`、`166`；VM `300`、`285` |
+| UC-04 | 拖拽/点击选择 `Rte_Type.h`（可选，结构体定义来源） | `DropRteTypeFilesCommand` / `SelectRteTypeFileCommand` | `Excel2NvmSignalView.xaml:203`、`205`；VM `329`、`314` |
+| UC-05 | 页面任意位置（含空白区）右键 → 菜单「筛选 EPRM 读写信号」执行五阶段管道并刷新右下角状态 | `FilterEprmSignalsCommand` | `Excel2NvmSignalView.xaml:14`、VM `474`/`486` |
+| UC-06 | 右键 → 菜单「导出 Cdd_E2.xlsx 文件」，另存为 `CDD_E2_yyyyMMddHHmmss.xlsx`（仅 EPRM 单 Sheet） | `ExportCommand` | `Excel2NvmSignalView.xaml:22`、VM `598`/`610` |
+| UC-07 | 拖拽/点击选择 `CDD_E2_Generated.xlsx` 作为代码生成输入 | `DropCddE2ExcelCommand` / `SelectCddE2ExcelCommand` | `Excel2NvmSignalView.xaml:253`、`255`；VM `361`、`346` |
+| UC-08 | 右键 → 菜单「生成 .c 代码」在内存中生成 UTF-8 无 BOM 字节 | `GenerateCCodeCommand` | `Excel2NvmSignalView.xaml:31`、VM `376`/`388` |
+| UC-09 | 右键 → 菜单「保存 .c 文件」写出 `CDD_E2_yyyyMMddHHmmss.c` | `SaveCCodeCommand` | `Excel2NvmSignalView.xaml:39`、VM `438` |
 | UC-10 | 解析进行中导航离开页面，解析被取消且不再写状态 | `OnNavigatedFrom` / `Destroy` | VM `811`、`819` |
 
 ### 1.3 功能清单
@@ -35,12 +35,12 @@
 | F-01 | 输入表选择 | 拖拽/点击 | 文件扩展名 `.xlsx` | `FilePath` 更新；`DropHintText` 显示文件名；旧管道结果失效 | VM `52`-`67`、`275`-`282` |
 | F-02 | 上次导出表选择 | 拖拽/点击 | 可选 | `ExportedFilePath` 更新；`_pipelineResult=null` | VM `73`-`86` |
 | F-03 | Rte_Type.h 选择 | 拖拽/点击 | 可选，仅 `.h` | `RteTypeFilePath` 更新；`_pipelineResult=null` | VM `92`-`105`、`333` |
-| F-04 | 解析管道 | 「解析 Excel」 | `FilePath` 非空且文件存在 | `SignalRecords` 批量填充；`StatusText` 输出分组/占位/分类统计 | VM `486`-`595` |
-| F-05 | 单 Sheet 导出 | 「导出 Excel」 | `_pipelineResult != null` 且（`SignalRecords.Count>0` 或 `E2PortRows` 非空，仅剩占位行也可导出） | 生成仅含 `EPRM` Sheet 的工作簿 | VM `610`-`689` |
+| F-04 | 解析管道 | 「筛选 EPRM 读写信号」 | `FilePath` 非空且文件存在 | `SignalRecords` 批量填充；`StatusText` 输出分组/占位/分类统计 | VM `486`-`595` |
+| F-05 | 单 Sheet 导出 | 「导出 Cdd_E2.xlsx 文件」 | `_pipelineResult != null` 且（`SignalRecords.Count>0` 或 `E2PortRows` 非空，仅剩占位行也可导出） | 生成仅含 `EPRM` Sheet 的工作簿 | VM `610`-`689` |
 | F-06 | C 代码生成 | 「生成 .c 代码」 | `CddE2ExcelPath` 非空且文件存在 | `_generatedCCodeBytes` 非空；`GenerateStatusText` 报告行数/占位/字节数 | VM `388`-`436` |
 | F-07 | C 代码保存 | 「保存 .c 文件」 | `_generatedCCodeBytes.Length>0` | 目标路径写出字节；状态显示路径与字节数 | VM `438`-`471` |
 | F-08 | 结果失效联动 | 三个输入路径任一变更 | — | `IsExportEnabled` 变为 false，必须重新解析 | VM `61`、`81`、`100` |
-| F-09 | 数据源变更失效 | `CddE2ExcelPath` 变更 | — | `_generatedCCodeBytes` 清空，保存按钮禁用 | VM `158` |
+| F-09 | 数据源变更失效 | `CddE2ExcelPath` 变更 | — | `_generatedCCodeBytes` 清空，保存菜单项禁用 | VM `158` |
 | F-10 | 忙状态联动 | `IsBusy` 变更 | — | 四个使能属性同时刷新通知 | VM `107`-`120` |
 
 ### 1.4 非功能需求
@@ -65,38 +65,40 @@
 
 ```
 Excel2NvmSignalView.xaml  (纯声明式；AutoWireViewModel=True，xaml:7)
+    │  右键菜单：UserControl.ContextMenu（xaml:12），解析/导出/生成/保存四项，均带图标，
+    │            使能绑定 IsFilterEprmSignalsEnabled / IsExportEnabled / IsGenerateEnabled / IsSaveCCodeEnabled
     │  Behaviors：DropZoneFileDropBehavior（拖拽→命令）/ MouseLeftButtonDownCommandBehavior（点击→命令）
     │  绑定：DropHintText / ExportedDropHintText / RteTypeDropHintText / CddE2ExcelHintText
-    │        StatusText / GenerateStatusText / IsParseEnabled / IsExportEnabled / IsGenerateEnabled / IsSaveCCodeEnabled
+    │        StatusText / GenerateStatusText（合并为 FooterStatusText 在右下角展示）/ IsFilterEprmSignalsEnabled / IsExportEnabled / IsGenerateEnabled / IsSaveCCodeEnabled
     ▼
 Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime — VM:19)
     ├── IE2SignalPipelineService   解析→读基准→读 Rte_Type→重排→构行（五阶段）
-    ├── IExcelService              多 Sheet 导出（Export + Append）
+    ├── IExcelService              单 Sheet 导出（EPRM）
     ├── ICddE2CodeGeneratorService Excel → C 源码字节
     └── ILogService                分级日志
 ```
 
-**View 层事实**：XAML 中不存在任何数据网格；`SignalRecordsView`（VM `189`、`240`-`246`）与 `RecordCountText`（VM `183`）当前**未被任何绑定消费**，`GroupHeaderTemplate`（xaml:72-82）资源已声明但未引用。自动化测试只能通过 ViewModel 属性验证解析结果，不能通过 UI 列表断言。
+**View 层事实**：XAML 中不存在任何数据网格；`SignalRecordsView`（VM `189`、`240`-`246`）与 `RecordCountText`（VM `183`）当前**未被任何绑定消费**，`GroupHeaderTemplate`（xaml:67-77）资源已声明但未引用。自动化测试只能通过 ViewModel 属性验证解析结果，不能通过 UI 列表断言。
 
 ### 2.2 状态管理
 
 | 类型 | 成员 | 通知联动 | 位置 |
 |---|---|---|---|
-| 输入路径 | `FilePath` | `IsParseEnabled`、`DropHintText`、`IsExportEnabled`；置 `_pipelineResult=null` | VM `52`-`67` |
+| 输入路径 | `FilePath` | `IsFilterEprmSignalsEnabled`、`DropHintText`、`IsExportEnabled`；置 `_pipelineResult=null` | VM `52`-`67` |
 | 输入路径 | `ExportedFilePath` | `ExportedDropHintText`、`IsExportEnabled`；置 `_pipelineResult=null` | VM `73`-`86` |
 | 输入路径 | `RteTypeFilePath` | `RteTypeDropHintText`、`IsExportEnabled`；置 `_pipelineResult=null` | VM `92`-`105` |
 | 输入路径 | `CddE2ExcelPath` | `CddE2ExcelHintText`、`IsGenerateEnabled`、`IsSaveCCodeEnabled`；清空生成字节 | VM `148`-`162` |
 | 忙标志 | `IsBusy` | 一次性刷新四个使能属性 | VM `107`-`120` |
-| 派生使能 | `IsParseEnabled = !IsBusy && FilePath 非空` | — | VM `191` |
+| 派生使能 | `IsFilterEprmSignalsEnabled = !IsBusy && FilePath 非空` | — | VM `191` |
 | 派生使能 | `IsExportEnabled = !IsBusy && _pipelineResult != null && (SignalRecords.Count>0 || E2PortRows.Count>0)` | 集合变更时也刷新 | VM `189`-`190`、`250`-`254` |
 | 派生使能 | `IsGenerateEnabled = !IsBusy && CddE2ExcelPath 非空` | — | VM `178` |
 | 派生使能 | `IsSaveCCodeEnabled = !IsBusy && _generatedCCodeBytes.Length>0` | 生成成功/失败后显式 `RaisePropertyChanged` | VM `181`、`415`、`422`、`430` |
-| 状态文本 | `StatusText` / `GenerateStatusText` | 直接 `SetProperty` | VM `122`、`171` |
+| 状态文本 | `StatusText` / `GenerateStatusText` 合并展示为 `FooterStatusText`（页面右下角，取最近一次操作的状态） | 两者 setter 内 `RaisePropertyChanged(FooterStatusText)` | VM `128`、`188`、`142` |
 
 **命令 CanExecute 策略（两种，测试须区分）**：
 
 - `GenerateCCodeCommand` / `SaveCCodeCommand` 使用 `DelegateCommand(..., 谓词).ObservesProperty(...)`，`CanExecute()` 真实反映使能（VM `231`-`238`）。
-- `ParseCommand` / `ExportCommand` / 四组选择与拖拽命令均为**无谓词** `DelegateCommand`（VM `220`-`227`），使能仅由 XAML `IsEnabled` 绑定实现（`xaml:242`、`248`）。因此在自动化测试里直接 `ParseCommand.Execute()` **不会被忙状态拦截**，并发解析由代际身份校验兜底（见 2.5）。
+- `FilterEprmSignalsCommand` / `ExportCommand` / 四组选择与拖拽命令均为**无谓词** `DelegateCommand`（VM `220`-`227`），使能仅由 XAML `IsEnabled` 绑定实现（`xaml:16`、`24`、`33`、`41` 四个右键菜单项）。因此在自动化测试里直接 `FilterEprmSignalsCommand.Execute()` **不会被忙状态拦截**，并发解析由代际身份校验兜底（见 2.5）。
 
 ### 2.3 依赖注入
 
@@ -142,7 +144,7 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 
 | 模块 | 文件 | 职责 | 关键成员 |
 |---|---|---|---|
-| 视图 | `Views/Excel2NvmSignalView.xaml` | 两张卡片：信号筛选（3 个拖拽区 + 解析/导出）、代码生成（1 个拖拽区 + 生成/保存） | `xaml:100`、`263` |
+| 视图 | `Views/Excel2NvmSignalView.xaml` | 两张无边框卡片：信号筛选（3 个拖拽区）、代码生成（1 个拖拽区），每块顶部为分区标题栏（浅色填充 + 左侧 4px 主色边）；4 个操作挂在页面级右键菜单；状态文本合并为一条，置于页面右下角 | `xaml:97`、`236`、`286` |
 | ViewModel | `ViewModels/Excel2NvmSignalViewModel.cs` | 状态机、命令编排、导出列映射、状态文本 | `486`、`610`、`388` |
 | 管道门面 | `Services/Excel/E2SignalPipelineService.cs` | 五阶段串联为一次调用并计算统计 | `48`-`137` |
 | 信号解析 | `Services/Excel/EPRMSignalParserService.cs` | 遍历全部 Sheet、列头识别、类别判定、删除线过滤、分组与配对 | `229`、`382`、`300` |
@@ -156,7 +158,7 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 
 ### 3.2 关键方法流程
 
-#### 3.2.1 `OnParseAsyncCore()` —— 六阶段（VM `486`-`595`）
+#### 3.2.1 `OnFilterEprmSignalsAsyncCore()` —— 六阶段（VM `486`-`595`）
 
 | 阶段 | 步骤 | 代码 |
 |---|---|---|
@@ -183,7 +185,7 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 
 1. `SignalRecords.Count == 0` 且 `E2PortRows` 为空 → Warn 后直接返回（仅剩占位行时仍继续导出，`607`-`612`）；
 2. **Rte_Type.h 时效校验**：已选头文件且文件存在时，若其 `LastWriteTimeUtc` 晚于上次解析记录的时间戳（`_rteTypeParsedWriteTimeUtc`），说明解析结果已过期（会沿用上次导出的旧派生列）→ Warn 并置 `StatusText="Export aborted: Rte_Type.h changed since last parse, please re-parse"` 后返回（`614`-`633`）；
-3. `SaveFileDialog`：仅过滤 `.xlsx`（导出始终写 OpenXML，避免 `.xls/.csv` 扩展名与实际格式不符），默认名 `CDD_E2_Cfg_yyyyMMddHHmmss.xlsx`；选中后统一 `Path.ChangeExtension(..., ".xlsx")`；取消即返回（`635`-`651`）；
+3. `SaveFileDialog`：仅过滤 `.xlsx`（导出始终写 OpenXML，避免 `.xls/.csv` 扩展名与实际格式不符），默认名 `CDD_E2_yyyyMMddHHmmss.xlsx`；选中后统一 `Path.ChangeExtension(..., ".xlsx")`；取消即返回（`635`-`651`）；
 4. `IsBusy=true`；**显式校验 `_pipelineResult != null`**，失效则 “Export aborted: input changed, please re-parse”（`655`-`666`）；
 5. 仅导出 `EPRM` Sheet：`pr.E2PortRows` + 11 列映射（含 `IsStrikethroughRow = x => x.IsPlaceholder` 对占位行加删除线），`ExportListToExcelAsync`（`667`-`684`）；
 6. `StatusText` 报告 EPRM 行数（有上次导出表时额外报告 new/placeholder）；异常 → “Export failed: {msg}”；`finally` 复位 `IsBusy`（`686`-`702`）。
@@ -192,7 +194,7 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 
 #### 3.2.3 `OnGenerateCCodeAsyncCore()`（VM `388`-`436`）
 
-1. `CddE2ExcelPath` 空 → “Please select CDD_E2_Cfg_Generated.xlsx first”（`390`-`395`）；
+1. `CddE2ExcelPath` 空 → “Please select CDD_E2_Generated.xlsx first”（`390`-`395`）；
 2. 文件不存在 → “Excel file does not exist”（`396`-`401`）；
 3. `IsBusy=true`；`GenerateStatusText="Generating C code..."`；
 4. `await _cddE2CodeGeneratorService.GenerateBytesAsync(path)`（`408`）——服务内 10 MB 守卫（`CddE2CodeGeneratorService.cs:106`）、`Task.Run` 读 Excel 与生成（`74`、`80`）；
@@ -201,7 +203,7 @@ Excel2NvmSignalViewModel  (BindableBase, INavigationAware, IDestructible, IRegio
 
 #### 3.2.4 `OnSaveCCode()`（VM `438`-`471`）
 
-字节为空 → Warn 返回；`SaveFileDialog` 默认名 `CDD_E2_Cfg_yyyyMMddHHmmss.c`；用户取消 → Info 日志返回；`File.WriteAllBytes` 成功 → 状态含路径与字节数；异常 → “Save failed: {msg}”。
+字节为空 → Warn 返回；`SaveFileDialog` 默认名 `CDD_E2_yyyyMMddHHmmss.c`；用户取消 → Info 日志返回；`File.WriteAllBytes` 成功 → 状态含路径与字节数；异常 → “Save failed: {msg}”。
 
 ### 3.3 模块依赖图
 
@@ -244,16 +246,17 @@ Excel2NvmSignalView.xaml
 | `RteTypeFilePath` | `string`（读写） | `Rte_Type.h` 路径（可选） | VM `92` |
 | `CddE2ExcelPath` | `string`（读写） | 代码生成输入 Excel | VM `148` |
 | `IsBusy` | `bool`（读写） | 忙标志，联动 4 个使能属性 | VM `107` |
-| `StatusText` | `string`（读写） | 解析/导出状态 | VM `122` |
-| `GenerateStatusText` | `string`（读写） | 生成/保存状态 | VM `171` |
+| `StatusText` | `string`（读写） | 解析/导出状态 | VM `128` |
+| `GenerateStatusText` | `string`（读写） | 生成/保存状态 | VM `188` |
+| `FooterStatusText` | `string`（只读派生） | 页面右下角合并提示：未操作时为两条默认提示合并文案，操作后为最近一次状态 | VM `142` |
 | `DropHintText` / `ExportedDropHintText` / `RteTypeDropHintText` / `CddE2ExcelHintText` | `string`（只读派生） | 未选择时提示语，已选择时文件名 | VM `128`、`134`、`140`、`165` |
-| `IsParseEnabled` / `IsExportEnabled` / `IsGenerateEnabled` / `IsSaveCCodeEnabled` | `bool`（只读派生） | 四个按钮使能 | VM `191`、`192`、`178`、`181` |
+| `IsFilterEprmSignalsEnabled` / `IsExportEnabled` / `IsGenerateEnabled` / `IsSaveCCodeEnabled` | `bool`（只读派生） | 四个右键菜单项使能 | VM `191`、`192`、`178`、`181` |
 | `RecordCountText` | `string`（只读派生） | `n paired / n cfg / n io / n bsw`（当前未被 XAML 消费） | VM `183` |
 | `SignalRecords` | `BatchObservableCollection<SignalRecord>` | 解析结果集合 | VM `187` |
 | `SignalRecordsView` | `ICollectionView` | 过滤 `IsPaired`、按 `GroupName` 分组、按 `SignalType` 升序 | VM `189`、`240`-`245` |
 | `SelectFileCommand` / `SelectExportedFileCommand` / `SelectRteTypeFileCommand` / `SelectCddE2ExcelCommand` | `DelegateCommand` | 打开文件对话框 | VM `194`、`196`、`198`、`204` |
 | `DropFilesCommand` / `DropExportedFilesCommand` / `DropRteTypeFilesCommand` / `DropCddE2ExcelCommand` | `DelegateCommand<string[]>` | 拖拽入参为路径数组 | VM `195`、`197`、`199`、`205` |
-| `ParseCommand` / `ExportCommand` | `DelegateCommand`（无谓词） | 解析 / 导出 | VM `200`、`201` |
+| `FilterEprmSignalsCommand` / `ExportCommand` | `DelegateCommand`（无谓词） | 筛选 / 导出 | VM `200`、`201` |
 | `GenerateCCodeCommand` / `SaveCCodeCommand` | `DelegateCommand`（含谓词 + `ObservesProperty`） | 生成 / 保存 C 代码 | VM `206`、`207`、`231`-`238` |
 | `KeepAlive` | `bool` → `false` | 非持久化页面 | VM `809` |
 | `OnNavigatedTo` / `OnNavigatedFrom` / `IsNavigationTarget` / `Destroy` | Prism 生命周期 | 见 2.4 | VM `801`-`826` |
@@ -327,7 +330,7 @@ Excel2NvmSignalView.xaml
 - Remark 支持 `=CDD_E2...` 公式写法与 `CDDE2` 无下划线写法（`833`-`842`）；
 - Remark 单元格字体删除线 → 该信号视为废弃并丢弃（`493`、`536`）。
 
-### 5.2 输入 2：上次导出表（上一轮生成的 `CDD_E2_Cfg_Generated.xlsx`）
+### 5.2 输入 2：上次导出表（上一轮生成的 `CDD_E2_Generated.xlsx`）
 
 读取 `EPRM` Sheet，按列名别名匹配 10 列：`SWC_E2_PORT_DATA_TYPE`、`SWC_E2_VALUE_MEMBER`、`SWC_E2_VALUE_MEMBER_DATA_TYPE`、`BLOCK`、`NV_DATA_TYPE_CALSS`、`SWC_E2_WRITE_PORT`、`SWC_E2_READ_PORT`、`NV_DATA_PORT`、`SWC_E2_INIT_VALUE`、`Remark`（别名 `接口初始值备注`）（`E2PreviousExportReader.cs:54`-`63`）。
 缺 `SWC_E2_WRITE_PORT` 列 → 记 Warn 并返回空列表（等同于“无排序基准”）（`65`-`69`）。
@@ -342,12 +345,12 @@ Excel2NvmSignalView.xaml
 
 查表所用的数据类型取值优先级为「组内输出信号的 `ENUM/STRUCT`（第 12 列）→ 输入信号的 `数据类型`（第 4 列）」，取**首个非空白**值（`E2PortRowBuilder.cs:89`-`93`）。注意：不能用 `??` 回退——`SignalRecord.DataType` 空值是 `""` 而非 `null`，否则输出列留空时会跳过查表，`SWC_E2_VALUE_MEMBER_DATA_TYPE` 等派生列将落空并回退为上次导出的旧值。
 
-### 5.4 输入 4：`CDD_E2_Cfg_Generated.xlsx`（代码生成输入）
+### 5.4 输入 4：`CDD_E2_Generated.xlsx`（代码生成输入）
 
 按 1-based 列号硬编码读取 `EPRM` Sheet（找不到该 Sheet 时回退第 1 个 Sheet），从第 2 行开始：B=`StructName`、C=`ValueMember`、D=`ValueMemberDt`、F=`NvClass`、G=`WritePort`、H=`ReadPort`、I=`NvDataPort`（`CddE2CodeGeneratorService.cs:111`-`127`）。
 规则：`WritePort` 为空的行跳过（`129`）；G 列字体删除线 → `IsPlaceholder=true`（`133`）；仅 `NvClass=="BaseType"` 或 `"StructType"` 的行有效（`348`-`350`）。
 
-### 5.5 输出 1：`CDD_E2_Cfg_yyyyMMddHHmmss.xlsx`
+### 5.5 输出 1：`CDD_E2_yyyyMMddHHmmss.xlsx`
 
 | Sheet | 数据源 | 列（顺序即导出顺序） | 位置 |
 |---|---|---|---|
@@ -364,7 +367,7 @@ Excel2NvmSignalView.xaml
 - 仅当 `SWC_E2_PORT_DATA_TYPE` 为空或 Rte 未提供/未命中（派生列为空），且类型名未变化时，才逐列沿用上次导出值；
 - `SWC_E2_PORT_DATA_TYPE` 变化（`typeChanged`）时不再沿用旧派生列——旧 `VALUE_MEMBER` 对应的是旧类型。
 
-### 5.6 输出 2：`CDD_E2_Cfg_yyyyMMddHHmmss.c`
+### 5.6 输出 2：`CDD_E2_yyyyMMddHHmmss.c`
 
 - 编码：**UTF-8 无 BOM**（`CddE2CodeGeneratorService.cs:329`）；
 - 四段结构：`Struct Defined` → `Function Declaration` → `ReadNvm` → `Call Function`（`193`、`215`、`301`、`305`）；
@@ -381,7 +384,7 @@ Excel2NvmSignalView.xaml
 | 文本编码 | 生成 `.c` 为 UTF-8 无 BOM | `CddE2CodeGeneratorService.cs:329` |
 | Excel 大小上限 | 10 MB，超限抛 `InvalidOperationException`（消息含 MB 数与上限） | `ExcelFileGuard.cs:15`、`35`-`40` |
 | 文件存在性 | 解析前 `File.Exists`（VM）+ 服务内 `FileNotFoundException` | VM `792`；`EPRMSignalParserService.cs:233`；`ExcelFileGuard.cs:33` |
-| 扩展名过滤 | 拖拽层 `.xlsx`（三个 Excel 区）与 `.h`；VM 内再次按后缀筛选 | `xaml:125`、`164`、`203`、`278`；VM `275`、`304`、`333`、`365` |
+| 扩展名过滤 | 拖拽层 `.xlsx`（三个 Excel 区）与 `.h`；VM 内再次按后缀筛选 | `xaml:126`、`165`、`204`、`254`；VM `275`、`304`、`333`、`365` |
 | 输出目录 | `GenerateAsync` 写文件前自动建目录；`SaveCCodeCommand` 走 `SaveFileDialog`（目录必然存在） | `CddE2CodeGeneratorService.cs:52`-`54`；VM `446`-`462` |
 | 解析结果时效 | 解析成功时记录 `Rte_Type.h` 的 `LastWriteTimeUtc`；导出前比对，文件更新则拒绝导出并提示重新解析（`RteTypeFilePath` 变更时清空该时间戳） | VM `43`-`44`、`101`、`541`-`544`、`623`-`633` |
 
@@ -393,11 +396,11 @@ Excel2NvmSignalView.xaml
 
 | 编号 | 前置条件 | 操作 | 期望结果 |
 |---|---|---|---|
-| AC-01 | 新建 VM（UI 线程），`FilePath` 为空 | 读 `DropHintText`、`IsParseEnabled`、`IsExportEnabled` | 提示 `"Select The Model SignalList Excel File"`；两个使能均为 `false`；`StatusText == "Please select excel files for parsing"`（VM `30`、`130`） |
+| AC-01 | 新建 VM（UI 线程），`FilePath` 为空 | 读 `DropHintText`、`IsFilterEprmSignalsEnabled`、`IsExportEnabled` | 提示 `"Select The Model SignalList Excel File"`；两个使能均为 `false`；`StatusText == "Please select excel files for parsing"`（VM `30`、`130`） |
 | AC-02 | 同上 | `DropFilesCommand.Execute(new[]{"a.txt","b.xlsx"})` | `FilePath == "b.xlsx"`（只取首个 Excel 后缀项，VM `275`-`282`） |
 | AC-03 | 同上 | `DropFilesCommand.Execute(new[]{"a.txt"})` 或 `Execute(null)` | `FilePath` 不变，无异常（VM `273`、`279`） |
-| AC-04 | `FilePath` 指向存在文件 | 读 `IsParseEnabled` | `true`（VM `191`） |
-| AC-05 | mock 管道返回 1 条记录 | UI 线程调用 `OnParseAsyncCore` 并等待 | `SignalRecords.Count==1`；`IsExportEnabled==true`；`StatusText` 含 `"Parse complete"`；`IsBusy==false`（既有测试 `Excel2NvmSignalViewModelTests.cs:144`-`173`） |
+| AC-04 | `FilePath` 指向存在文件 | 读 `IsFilterEprmSignalsEnabled` | `true`（VM `191`） |
+| AC-05 | mock 管道返回 1 条记录 | UI 线程调用 `OnFilterEprmSignalsAsyncCore` 并等待 | `SignalRecords.Count==1`；`IsExportEnabled==true`；`StatusText` 含 `"Parse complete"`；`IsBusy==false`（既有测试 `Excel2NvmSignalViewModelTests.cs:144`-`173`） |
 | AC-06 | 解析已成功 | 将 `FilePath` 改为另一存在文件 | `IsExportEnabled==false`（管道结果失效，测试 `:170`-`172`） |
 | AC-07 | AC-06 之后 | 再次解析 | `IsExportEnabled==true`，集合含新结果（测试 `:204`-`207`） |
 | AC-08 | 解析已成功 | 修改 `ExportedFilePath` 或 `RteTypeFilePath` | `IsExportEnabled==false`（VM `81`、`100`） |
@@ -436,7 +439,7 @@ Excel2NvmSignalView.xaml
 | EX-03 | 解析中换文件 | 管道门闩挂起时修改 `FilePath` 再放行 | `StatusText == "Parse discarded: Input file changed during processing, please re-parse"`，`_pipelineResult=null`（VM `520`-`526`） |
 | EX-04 | 解析中换上次导出表 | 同上，改 `ExportedFilePath` | `"Parse discarded: Previous export file changed during processing, please re-parse"`（VM `527`-`533`） |
 | EX-05 | 解析中换 `Rte_Type.h` | 同上，改 `RteTypeFilePath` | `"Parse discarded: Rte_Type.h changed during processing, please re-parse"`（VM `534`-`540`） |
-| EX-06 | 快速重触发解析 | 连续两次 `OnParseAsyncCore` | 旧代静默退出（不写状态、不清集合、不复位 `IsBusy`），仅新代生效（VM `516`、`568`、`577`、`589`） |
+| EX-06 | 快速重触发解析 | 连续两次 `OnFilterEprmSignalsAsyncCore` | 旧代静默退出（不写状态、不清集合、不复位 `IsBusy`），仅新代生效（VM `516`、`568`、`577`、`589`） |
 | EX-07 | 导出结果失效 | 解析成功后改任一路径再导出 | 拒绝导出并提示重新解析（AC-17） |
 | EX-08 | 上次导出表缺 `SWC_E2_WRITE_PORT` 列 | 构造缺列 xlsx | `E2PreviousExportReader` 返回空表并记 Warn；解析仍成功，排序退化为组名字母序（`E2PreviousExportReader.cs:65`-`69`；`E2SignalSorter.cs:51`） |
 | EX-09 | 输入表所有 Remark 无 CDD 关键字 | 构造无标记 xlsx | 解析成功但记录为 0；`StatusText` 含 `"no signal matching group"`；服务侧写出诊断 Warn（`EPRMSignalParserService.cs:566`-`570`） |
@@ -456,7 +459,7 @@ Excel2NvmSignalView.xaml
 |---|---|
 | Mock 点 | 四个构造参数全部为接口：`IE2SignalPipelineService`（`MockBehavior.Strict` 可用）、`IExcelService`、`ICddE2CodeGeneratorService`、`ILogService`（`Excel2NvmSignalViewModelTests.cs:28`-`31`） |
 | UI 线程 | 必须在 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` 中创建 VM 与启动解析，因 `CollectionViewSource.GetDefaultView` 具线程亲和性（测试 `:25`、`:71`-`87`） |
-| 私有方法入口 | 用反射调用 `OnParseAsyncCore`（返回 `Task`，可等待）与 `OnGenerateCCodeAsync`（`async void` 包装器），避免依赖文件对话框（测试 `:52`-`58`、`:231`-`233`） |
+| 私有方法入口 | 用反射调用 `OnFilterEprmSignalsAsyncCore`（返回 `Task`，可等待）与 `OnGenerateCCodeAsync`（`async void` 包装器），避免依赖文件对话框（测试 `:52`-`58`、`:231`-`233`） |
 | 竞态构造 | 用 `TaskCompletionSource<E2PipelineResult>(RunContinuationsAsynchronously)` 作门闩精确控制解析完成时机（测试 `:64`-`69`） |
 | 不可直接自动化的部分 | `OnSelectFile` / `OnSelectExportedFile` / `OnSelectRteTypeFile` / `OnSelectCddE2Excel` / `OnSaveCCode` / `OnExportAsyncCore` 内含 `OpenFileDialog`/`SaveFileDialog`（VM `258`、`446`、`618`），需 UI 自动化或抽出对话框接口后才能纯单测；当前可测到“对话框前的守卫分支”（空集合、空路径、结果失效） |
 | 既有测试基线 | `Allinone.Tests/ViewModels/Excel2NvmSignalViewModelTests.cs`（5 个用例：竞态丢弃、Destroy 取消、失效/恢复导出、保存命令使能、批量填充计数）；服务侧另有 `EPRMSignalParserServiceTests`、`E2SignalSorterTests`、`ClosedXmlExcelServiceTests`、`ExcelFileGuardTests`、`RteTypeParserServiceTests` |
