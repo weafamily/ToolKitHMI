@@ -151,8 +151,21 @@ namespace Allinone.Services.Uds.Core
             _sessionState.StateChanged += _onStateChanged;
 
             // 修复 P1-13：订阅 CAN 适配器错误事件，将通道断开/BUS-OFF 传递到上层 StackError；
-            // kind 沿链路传递（ChannelError=总线生命周期 / DiagnosticError=诊断执行相关）
-            _onAdapterError = (msg, ex, kind) => OnStackError(msg, ex, kind);
+            // kind 沿链路传递（ChannelError=总线生命周期 / DiagnosticError=诊断执行相关）。
+            // 传输层发送失败（DiagnosticError）只记文件日志、不发布 StackError：
+            // 发起方（ExecuteAsync/TesterPresent tick）已各自产出结果——前者由 catch 发布带
+            // 真实 SID 与实测帧的 DiagnosticEvent（唯一诊断行），后者仅需文件日志；
+            // 若此处再发布 StackError，呈现层会按"当前选中服务"追加一条无请求数据的空错误行。
+            _onAdapterError = (msg, ex, kind) =>
+            {
+                if (kind == UdsErrorKind.DiagnosticError)
+                {
+                    if (ex != null) _log?.Error(ex, msg);
+                    else _log?.Error(msg);
+                    return;
+                }
+                OnStackError(msg, ex, kind);
+            };
             _canAdapter.ErrorOccurred += _onAdapterError;
 
             _log?.Info("[UDS Stack] 协议栈已初始化");
@@ -736,7 +749,16 @@ namespace Allinone.Services.Uds.Core
                     int resetDelayMs = subFunction.HasValue && subFunction.Value == 0x03
                         ? UdsTiming.SoftResetDelayMs
                         : UdsTiming.HardResetDelayMs;
-                    await Task.Delay(resetDelayMs, ct);
+                    try
+                    {
+                        await Task.Delay(resetDelayMs, ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // 终态行已发布：取消只终止 P3 等待，不得再进入外层取消分支补发
+                        // "请求执行被取消"——否则同一请求出现"正响应 + 取消"两条矛盾行。
+                        _log?.Info($"[UDS] SID=0x11 复位等待期间被取消，已发布的正响应结果保持不变");
+                    }
                 }
 
                 return result;
@@ -770,7 +792,9 @@ namespace Allinone.Services.Uds.Core
             }
             catch (Exception ex)
             {
-                OnStackError($"服务执行异常 SID=0x{sid:X2}", ex);
+                // 异常只记文件日志：诊断日志行由下方 OnDiagnosticEvent 统一发布
+                //（带真实 SID/请求帧），此处再走 OnStackError 会产生一条重复的空错误行。
+                _log?.Error(ex, $"[UDS] 服务执行异常 SID=0x{sid:X2}");
                 result = new UdsServiceResult
                 {
                     Success = false, Sid = sid,
@@ -928,6 +952,23 @@ namespace Allinone.Services.Uds.Core
                 _sessionState.Touch();
                 OnDiagnosticEvent(result, $"0x{expectedSid:X2}", pendingId);
                 return result;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 与 ExecuteAsync 同构：取消是预期控制流（不触发 StackError），
+                // 但已上屏的 Pending 行必须给出终态，否则用户停止批量/断开后
+                // 该行永远停留在"等待响应"。
+                _log?.Info($"[UDS] Raw SID=0x{expectedSid:X2} 执行被取消（耗时 {sw.ElapsedMilliseconds}ms）");
+                var cancelled = new UdsServiceResult
+                {
+                    Success = false, Sid = expectedSid,
+                    RequestData = requestData,
+                    TransportError = "请求执行被取消",
+                    ElapsedMs = sw.ElapsedMilliseconds
+                };
+                if (pendingId != 0)
+                    OnDiagnosticEvent(cancelled, $"0x{expectedSid:X2}", pendingId);
+                return cancelled;
             }
             catch (TimeoutException ex)
             {
@@ -1373,8 +1414,8 @@ namespace Allinone.Services.Uds.Core
                 _log?.Error($"[UDS Stack] {message}");
 
             // P1-23：订阅者异常隔离（观察者契约，与 PublishSessionChanged 同模式）——
-            // OnStackError 常在 ExecuteAsync 的 catch 内被调用，订阅者异常逃逸会
-            // 替换原始异常、破坏请求失败语义；隔离后记录日志继续。
+            // OnStackError 常在协议栈异常处理路径（打开失败/适配器通道错误）内被调用，
+            // 订阅者异常逃逸会替换原始异常、破坏错误语义；隔离后记录日志继续。
             try
             {
                 StackError?.Invoke(this, new UdsStackError

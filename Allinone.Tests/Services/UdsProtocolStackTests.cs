@@ -252,25 +252,23 @@ namespace Allinone.Tests.Services
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public async Task ExecuteAsync_StackErrorSubscriberThrows_ReturnsFailureResult_WithoutEscaping()
+        public async Task OpenAsync_StackErrorSubscriberThrows_ReturnsFalse_WithoutEscaping()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
-            // 触发错误路径：传输层发送异常（重试耗尽后抛出 → ExecuteAsync catch → OnStackError）
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new InvalidOperationException("模拟硬件发送失败"));
+            // 触发 StackError：适配器打开失败（OpenAsync catch → OnStackError）
+            _adapterMock.Setup(a => a.Open(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                    It.IsAny<bool>(), It.IsAny<bool>()))
+                .Throws(new InvalidOperationException("模拟打开失败"));
 
-            // StackError 订阅者抛异常：必须被隔离，不得替换原始错误、不得逃逸请求方法
+            // StackError 订阅者抛异常：必须被隔离，不得替换原始错误、不得逃逸
             stack.StackError += (_, _) => throw new InvalidOperationException("订阅者故障");
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+            var opened = await stack.OpenAsync(0, 0x7E0, 0x7E8)
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
-            result.Should().NotBeNull();
-            result.Success.Should().BeFalse("请求应返回失败结果而非抛出订阅者异常");
-            result.TransportError.Should().NotBeNullOrWhiteSpace();
+            opened.Should().BeFalse("打开失败应返回 false，而非抛出订阅者异常");
+            stack.IsOpen.Should().BeFalse();
             stack.Dispose();
         }
 
@@ -614,6 +612,43 @@ namespace Allinone.Tests.Services
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
+        public async Task RequestSecurityAccess_CancellationDuringTransport_CompletesPendingRow()
+        {
+            // 回归：0x27 种子/密钥等待期间取消——已上屏的 Pending 行必须补全终态，
+            // 不得永久停在"等待响应"（与 ExecuteAsync 的取消语义对齐）
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            // 确定性取消：Pending 行发布后在发送瞬间取消 token，
+            // 接收等待随即抛 OperationCanceledException
+            using var cts = new CancellationTokenSource();
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback(() => cts.Cancel())
+                .Returns(Task.CompletedTask);
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns<uint, int, CancellationToken>((_, _, t) =>
+                    Task.FromException<byte[]>(new OperationCanceledException(t)));
+
+            var result = await stack.RequestSecurityAccessAsync(
+                    SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR, cts.Token)
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeFalse();
+            result.TransportError.Should().Contain("取消");
+
+            var pending = entries.Single(e => e.Status == UdsResponseStatus.Pending);
+            var terminal = entries.Where(e => e.Status != UdsResponseStatus.Pending).ToList();
+            terminal.Should().HaveCount(1, "取消后必须且只能补全一次终态");
+            terminal[0].PendingId.Should().Be(pending.PendingId, "终态事件必须关联同一 Pending 行");
+            terminal[0].Status.Should().Be(UdsResponseStatus.Timeout, "取消终态以传输失败（Timeout）呈现");
+            stack.Dispose();
+        }
+
+        [Fact]
         public async Task RequestSecurityAccess_ShortNonZeroSeed_ReturnsFailure_AndLocksSecurity()
         {
             var stack = CreateStack();
@@ -903,6 +938,33 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task ExecuteAsync_ResetP3WaitCancelled_KeepsSinglePositiveTerminalRow()
+        {
+            // 回归：0x11 正响应已发布并补全行后，P3 复位等待被取消——
+            // 取消只能终止等待，不得再补发"请求执行被取消"造成同一请求两条矛盾终态行
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 0x11 03 软复位正响应：SF [0x02, 0x51, 0x03]
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new byte[] { 0x02, 0x51, 0x03 });
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            // P3 软复位等待 500ms，150ms 时取消
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+            var result = await stack.ExecuteAsync(0x11, subFunction: 0x03, ct: cts.Token)
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.Success.Should().BeTrue("P3 等待取消不影响已收到的正响应结果");
+            var terminal = entries.Where(e => e.Status != UdsResponseStatus.Pending).ToList();
+            terminal.Should().HaveCount(1, "复位等待取消不得追加第二条终态行");
+            terminal[0].Status.Should().Be(UdsResponseStatus.Positive);
+            stack.Dispose();
+        }
+
+        [Fact]
         public async Task OnDiagnosticEvent_DirectionDlc_MeasuredFromFrameLogs()
         {
             // DLC 实测回归：请求/响应 DLC 取自帧日志中实际收发帧的长度求和，
@@ -1060,6 +1122,49 @@ namespace Allinone.Tests.Services
             receiveTimeouts.Skip(2).Should().HaveCount(3, "1 个 0x78 后窗口 + 传输层 2 次内部重试");
             receiveTimeouts.Skip(2).Should().OnlyContain(t => t == 150,
                 "截断响应未携带时序参数，0x78 等待窗口保持配置 P2StarTimeoutMs=150ms");
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        //  适配器错误路由：传输层发送失败不发布 StackError
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task AdapterError_DiagnosticError_DoesNotRaiseStackError()
+        {
+            // 回归：适配器发送失败（DiagnosticError）只记文件日志，不发布 StackError——
+            // 诊断日志行由 ExecuteAsync 的 DiagnosticEvent 统一产出，
+            // 否则呈现层会按"当前选中服务"追加一条无请求数据的空错误行。
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            int stackErrorCount = 0;
+            stack.StackError += (_, _) => stackErrorCount++;
+
+            _adapterMock.Raise(a => a.ErrorOccurred += null,
+                "UDS 发送失败：模拟队列淘汰", new InvalidOperationException("模拟发送失败"),
+                UdsErrorKind.DiagnosticError);
+
+            stackErrorCount.Should().Be(0, "传输层发送失败不得发布 StackError");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task AdapterError_ChannelError_StillRaisesStackError()
+        {
+            // 通道生命周期错误仍须传递到上层（呈现层据 Kind 仅记文件日志）
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            UdsStackError? raised = null;
+            stack.StackError += (_, e) => raised = e;
+
+            _adapterMock.Raise(a => a.ErrorOccurred += null,
+                "CAN 通道断开: Ch=0", new InvalidOperationException("模拟通道异常"),
+                UdsErrorKind.ChannelError);
+
+            raised.Should().NotBeNull("通道错误必须发布 StackError");
+            raised!.Kind.Should().Be(UdsErrorKind.ChannelError);
             stack.Dispose();
         }
     }

@@ -155,6 +155,7 @@ namespace Allinone.ViewModels
             {
                 DiagnosticLog.Clear();
                 _pendingEntries.Clear();
+                _completedPendingIds.Clear();
                 _diagnosticLogSequence = 0;
             });
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
@@ -249,10 +250,11 @@ namespace Allinone.ViewModels
 
             UiDispatcher.TryBeginInvoke(() =>
                 AddDiagnosticLog(BuildErrorLogEntry(
-                    $"0x{_selectedService?.Sid ?? 0:X2}",
+                    "Stack",          // 协议栈级错误与任何服务无关，不再借用当前选中服务的 SID
                     UdsResponseStatus.Error,
                     error.Message,
-                    timestamp: error.Timestamp)));
+                    timestamp: error.Timestamp,
+                    direction: "—")));
         }
 
         #endregion
@@ -708,9 +710,11 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 构造错误/失败类诊断日志条目——VM 内 7 处手工构造的统一入口（11.5 重复代码治理）。
-        /// 公共部分固定填充：Timestamp（默认当前时刻）、Direction（<see cref="BuildErrorDirection"/>）、
+        /// 公共部分固定填充：Timestamp（默认当前时刻）、Direction（默认 <see cref="BuildErrorDirection"/>，
+        /// 可用 direction 参数覆盖；与总线无关的协议栈级错误传 "—"）、
         /// IsPositive=false（错误/失败行一律显示 Negative）；差异部分经参数注入：
-        ///   • Service：错误上下文的服务标识（选中服务 SID / 失败命令首字节 SID / "CmdSequence"）
+        ///   • Service：错误上下文的服务标识（选中服务 SID / 失败命令首字节 SID / "CmdSequence" /
+        ///     协议栈级错误的 "Stack"）
         ///   • Status：错误状态（Exception/Validation/CanNotConnected/Error）
         ///   • StatusDetail / RequestData：按调用场景可选
         /// </summary>
@@ -719,10 +723,11 @@ namespace Allinone.ViewModels
             UdsResponseStatus status,
             string statusDetail = "",
             string requestData = "",
-            DateTime? timestamp = null) => new()
+            DateTime? timestamp = null,
+            string? direction = null) => new()
         {
             Timestamp = (timestamp ?? DateTime.Now).ToString("HH:mm:ss.fff"),
-            Direction = BuildErrorDirection(),
+            Direction = direction ?? BuildErrorDirection(),
             Service = service,
             RequestData = requestData,
             StatusDetail = statusDetail,
@@ -1025,6 +1030,12 @@ namespace Allinone.ViewModels
         // Pending 行被上限裁剪淘汰时由完成路径兜底移除，不泄漏。
         private readonly Dictionary<long, UdsLogEntry> _pendingEntries = new();
 
+        // 已完结 PendingId 的历史窗口（仅 UI 线程访问）：完成事件幂等防护。
+        // 同一 PendingId 的第二次完成事件（取消竞态/重复回调）会因原 Pending 行已移除
+        // 而走"按新行追加"分支，导致同一请求出现两条终态行——命中窗口直接丢弃。
+        private readonly Queue<long> _completedPendingIds = new();
+        private const int CompletedPendingIdHistory = 256;
+
         /// <summary>
         /// P1-4：诊断日志统一添加入口——逐行实时写入（用户要求逐行通知 UI）：
         /// 每条日志立即 Add 到 DiagnosticLog（单条 Add 通知，DataGrid 增量追加），
@@ -1048,11 +1059,16 @@ namespace Allinone.ViewModels
                     && DiagnosticLog.Contains(pending))
                 {
                     _pendingEntries.Remove(entry.PendingId);
+                    RememberCompletedPendingId(entry.PendingId);
                     CompletePendingEntry(pending, entry);
                     return;
                 }
-                // Pending 行已被裁剪淘汰/日志已清空——移除悬挂关联后按新行追加
+                // Pending 行已被裁剪淘汰/日志已清空——移除悬挂关联后按新行追加；
+                // 但若该 PendingId 已完成过，则属于重复完成事件，直接丢弃（幂等）
                 _pendingEntries.Remove(entry.PendingId);
+                if (_completedPendingIds.Contains(entry.PendingId))
+                    return;
+                RememberCompletedPendingId(entry.PendingId);
             }
             else if (entry.PendingId != 0)
             {
@@ -1068,6 +1084,17 @@ namespace Allinone.ViewModels
             {
                 DiagnosticLog.RemoveRangeBatch(overflow);
             }
+        }
+
+        /// <summary>
+        /// 记录已完结的 PendingId（有界窗口，超出容量淘汰最旧）。
+        /// 仅 UI 线程访问；用于识别并丢弃同一 PendingId 的重复完成事件。
+        /// </summary>
+        private void RememberCompletedPendingId(long pendingId)
+        {
+            _completedPendingIds.Enqueue(pendingId);
+            while (_completedPendingIds.Count > CompletedPendingIdHistory)
+                _completedPendingIds.Dequeue();
         }
 
         /// <summary>

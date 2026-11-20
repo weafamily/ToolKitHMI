@@ -626,7 +626,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-48 | 同上，取消后再 `OnNavigatedTo` 并发新请求 | 连续两次发送 | 收集到 2 个令牌；`tokens[0]` 已取消、`tokens[1]` 未取消 |
 | AC-49 | VM 已创建 | 读 `KeepAlive` / `IsNavigationTarget(ctx)` | 均为 `true` |
 | AC-50 | VM 已创建 | 调 `Destroy()` | 不抛异常；`DetachObserver(vm)` 1 次；`StackError -=` 至少 1 次；连续调 2 次仍不抛 |
-| AC-51 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="测试错误"})` | ≤200ms 内 `DiagnosticLog` 含该 StatusDetail 的条目；`Service==当前选中服务 SID`（默认 Kind=DiagnosticError） |
+| AC-51 | VM 已创建 | `Mock.Raise(StackError, new UdsStackError{Message="测试错误"})` | ≤200ms 内 `DiagnosticLog` 含该 StatusDetail 的条目；`Service=="Stack"`（协议栈级错误不借用选中服务 SID）、`Direction=="—"`、标题显示 `[ Protocol Stack ]`（默认 Kind=DiagnosticError） |
 | AC-52 | VM 已创建 | 连续 `AddDiagnosticLog` 2100 条 | `DiagnosticLog.Count == 2000`；`DiagnosticLog[0].StatusDetail == "entry-100"` |
 | AC-53 | VM 已创建 | 连续添加 100 条 | `Count == 100`（不裁剪） |
 | AC-54 | 日志中有 2 条 | 执行 `ClearLogCommand` | `DiagnosticLog` 为空 |
@@ -680,6 +680,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | TP 与诊断请求隔离 | TP 运行中发单条诊断 | TP 走功能寻址 `0x7DF` + `SuppressPositiveResponse`，不注册接收器，不占用 `_rxId` 响应队列 | `UdsProtocolStack.cs:809-814`、`:533-543` |
 | CAN 断开时 TP 在跑 | 断开连接 | `CloseAsync` 内先 `StopTesterPresentAsync`；`IsTesterPresentRunning=false` | `UdsProtocolStack.cs:224`、`VM:299` |
 | CAN 通道连接→关闭 | 适配器 `OnChannelStatusChanged` 收到 Disconnected/Faulted | `ErrorOccurred(ChannelError)` → `StackError(Kind=ChannelError)`：仅记 Error 文件日志，**诊断日志列表不新增错误行**（总线生命周期事件非诊断结果） | `CanControllerAdapter.cs:397-408`、`UdsProtocolStack.cs:137-140`、`VM:205-207` |
+| 传输层发送失败（单发/批量/序列/TP 心跳） | 总线满载、队列淘汰或硬件发送失败 | 适配器 `ErrorOccurred(DiagnosticError)` **只记文件日志、不发布 `StackError`**：单发/批量/序列由 `ExecuteAsync` catch 的 `DiagnosticEvent` 产出唯一真实行（真实 SID/实测帧），不再额外出现"当前选中服务"的空错误行；TesterPresent 心跳仅文件日志，不按 3s 周期刷诊断行；`Kind=ChannelError` 路由不受影响 | `UdsProtocolStack.cs:153-169`、`:784-789` |
 | 配置字段拼错 | `SecurityAlgorithm="XXX"` / DID `"F1G0"` | 算法：`TryParse` 失败保持当前值；DID：`DataIdentifier=0` + Warn，批量执行时跳过并计入 skipped | `VM:2296`、`:1623`、`:2097` |
 | 净荷含非法 token | `"12 ZZ 34"` | `HexPayload.Parse` 判非法 → 记 Warn + `Validation` 诊断日志，**请求被阻断不发送**（M-1）；配置侧 `"0x1F"` 属合法预期输入，已由 `HexPayload.Normalize` 归一化，不进入该分支 | `Models/Uds/HexPayload.cs`、`VM:1848-1864` |
 | `$Cmd` 奇数长度 HEX | `"$Cmd:100,name"` | 该条命令被丢弃；若无有效命令则整条预设不入下拉 | `UdsConfigModels.cs:295`、`:290` |
@@ -687,6 +688,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 服务未启用 | `EnabledServices` 不含该 SID | 协议栈返回 `ValidationError`「服务 0xXX 未在配置中启用」→ 日志 `Status=Validation` | `UdsProtocolStack.cs:441-450` |
 | 批量执行中栈被关闭 | 循环中途 `IsOpen=false` | 立即 break + Warn「批量执行中止 — 协议栈已关闭」，已完成进度保留 | `VM:2090-2094` |
 | 批量停止打断在途请求（取消竞态） | 请求传输等待中点「停止」 | 协议栈 OCE 分支：返回 `TransportError="请求执行被取消"`、记 **Info**（不触发 StackError，不追加错误日志行）；已上屏的 Pending 行补全 `Status=Timeout` 终态（防悬挂「等待响应」）；VM 该条不计入 failed（已成功条目正常计数） | `UdsProtocolStack.cs:650-665`、`VM:1974-1978` |
+| 0x27 / 0x11 请求取消 | 种子/密钥等待中停止批量；0x11 P3 复位等待中停止 | **0x27**：新增 OCE 分支，Pending 行补全 `Status=Timeout` + `TransportError="请求执行被取消"`，不再永久悬挂（与 ExecuteAsync 同构）；**0x11**：P3 等待取消只终止等待，已发布的正响应行保持不变，不追加第二条终态行；VM 对同一 `PendingId` 的重复完成事件幂等丢弃 | `UdsProtocolStack.cs:748-761`、`:957-974`、`VM:1062-1096` |
 | 单条 DID 抛非取消异常 | Mock 第 2 条 throw | 记 Error 后 `ok=false` 继续下一条（不中断整批） | `VM:2154-2159` |
 | `Destroy` 时 TP 在跑且栈打开 | 直接 `Destroy()` | 后台 `Task.Run` 内先 `StopTesterPresentAsync` 再 `CloseAsync`；UI 线程不阻塞 | `VM:2596-2617` |
 | 重复 `Destroy` | 连调 2 次 | 不抛异常（`_sendLock`/`_configLock` Dispose 包裹在 try/catch） | `VM:2564-2565` |

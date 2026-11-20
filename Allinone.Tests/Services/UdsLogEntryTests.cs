@@ -201,6 +201,15 @@ namespace Allinone.Tests.Services
         }
 
         [Theory]
+        [InlineData("Stack", "[ Protocol Stack ]")]
+        [InlineData("CmdSequence", "[ Command Sequence ]")]
+        public void ServiceDescription_ContextToken_ShowsFixedTitle(string service, string expected)
+        {
+            // VM 错误行的非 SID 上下文标识（协议栈级错误 / 命令序列）不得渲染为空白标题
+            new UdsLogEntry { Service = service }.ServiceDescription.Should().Be(expected);
+        }
+
+        [Theory]
         [InlineData("01", "[ Security Access ---> 安全访问0x01请求种子 ]")]
         [InlineData("02", "[ Security Access ---> 安全访问0x02密钥验证 ]")]
         [InlineData("03", "[ Security Access ---> 安全访问0x03请求种子 ]")]

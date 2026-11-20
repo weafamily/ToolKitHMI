@@ -395,12 +395,18 @@ namespace Allinone.Models.Uds
         /// <summary>
         /// 服务展示描述（标题行时间之后显示）。按 SID 查询 <see cref="UdsServiceRegistry"/>：
         /// 命中子功能 → "[ Service --->SubFunction ]"，命中服务无子功能 → "[ Service ]"，
-        /// 未登记 SID → "0x{SID:X2}"。
+        /// 未登记 SID → "0x{SID:X2}"；非 SID 的上下文标识（VM 错误行）→ 固定文案，
+        /// 其余不可解析文本 → 空串。
         /// </summary>
         public string ServiceDescription
         {
             get
             {
+                if (string.Equals(Service, "CmdSequence", StringComparison.Ordinal))
+                    return "[ Command Sequence ]";
+                if (string.Equals(Service, "Stack", StringComparison.Ordinal))
+                    return "[ Protocol Stack ]";
+
                 if (!TryParseSid(Service, out var sid))
                     return string.Empty;
 

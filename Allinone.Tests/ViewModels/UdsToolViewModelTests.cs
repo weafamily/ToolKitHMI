@@ -1598,7 +1598,7 @@ public class UdsToolViewModelTests
     #region 事件回调
 
     [Fact]
-    public async Task OnStackError_WhenRaised_AddsErrorLogEntry()
+    public async Task OnStackError_WhenRaised_TagsStackContextNotSelectedService()
     {
         // 通过 Mock.Raise 触发 StackError 事件(VM 在构造时已订阅),而非反射调用 private 方法
         var vm = await CreateViewModelAsync();
@@ -1612,11 +1612,13 @@ public class UdsToolViewModelTests
         // OnStackError 内部使用 Dispatcher.BeginInvoke 异步添加日志,等待 UI 线程处理
         await Task.Delay(200);
 
-        // Service 用当前选中服务 SID（非 "Stack Error"），具体原因记录于 StatusDetail
+        // 协议栈级错误与任何服务无关：Service 固定 "Stack"（不借用选中服务的 0x22），
+        // 方向列无意义故为 "—"，具体原因记录于 StatusDetail
         var entry = vm.DiagnosticLog.Should().ContainSingle(e =>
             e.Status == UdsResponseStatus.Error && e.StatusDetail == "测试错误").Which;
-        entry.Service.Should().Be("0x22");
-        entry.Direction.Should().NotBeNullOrEmpty("方向列应填充请求→响应 CAN ID 对");
+        entry.Service.Should().Be("Stack");
+        entry.Direction.Should().Be("—");
+        entry.ServiceDescription.Should().Be("[ Protocol Stack ]");
         entry.IsPositive.Should().BeFalse();
     }
 
@@ -1639,6 +1641,27 @@ public class UdsToolViewModelTests
         _logMock.Verify(l => l.Error(It.Is<string>(s => s.Contains("CAN 通道断开")),
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Once,
             "通道断开仍应记录文件日志（Error 通道保留排障能力）");
+    }
+
+    [Fact]
+    public async Task OnStackError_DiagnosticError_TagsStackContextInsteadOfSelectedService()
+    {
+        // 回归：协议栈级错误与任何服务无关——不得借用当前选中服务 SID，
+        // 否则诊断日志会出现"空 22 服务请求"式的误导行
+        var vm = await CreateViewModelAsync();
+        var countBefore = vm.DiagnosticLog.Count;
+
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.StackError += null,
+                this, new UdsStackError { Message = "协议栈打开失败" }));
+
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count == countBefore + 1, TimeSpan.FromSeconds(2),
+            "DiagnosticError 应写入一条诊断日志");
+
+        var entry = vm.DiagnosticLog[^1];
+        entry.Service.Should().Be("Stack", "协议栈级错误不得借用选中服务 SID");
+        entry.Direction.Should().Be("—", "协议栈级错误与总线方向无关");
+        entry.ServiceDescription.Should().Be("[ Protocol Stack ]");
     }
 
     #endregion
@@ -2730,6 +2753,44 @@ public class UdsToolViewModelTests
         vm.DiagnosticLog[0].Should().BeSameAs(pending, "原地更新同一 UdsLogEntry 实例（行位置不变）");
         vm.DiagnosticLog[0].ResponseData.Should().Be("62 F1 90 01");
         vm.DiagnosticLog[0].StatusDisplay.Should().Be("Positive");
+    }
+
+    [Fact]
+    public async Task DiagnosticEvent_DuplicateCompletion_SamePendingId_AppendsSingleRow()
+    {
+        // 回归：同一 PendingId 的重复完成事件（取消竞态/重复回调）——
+        // 原 Pending 行已完成并移除，第二次完成必须被幂等丢弃，不得追加矛盾终态行
+        var vm = await CreateViewModelAsync();
+
+        var pending = new UdsLogEntry
+        {
+            PendingId = 42, Service = "0x11", Status = UdsResponseStatus.Pending
+        };
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null, this, pending));
+        await WaitUntilAsync(() => vm.DiagnosticLog.Count == 1, TimeSpan.FromSeconds(2),
+            "Pending 行应已上屏");
+
+        var completion = new UdsLogEntry
+        {
+            PendingId = 42, Service = "0x11", Status = UdsResponseStatus.Positive, IsPositive = true
+        };
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null, this, completion));
+        await WaitUntilAsync(
+            () => vm.DiagnosticLog.Count == 1 && vm.DiagnosticLog[0].Status == UdsResponseStatus.Positive,
+            TimeSpan.FromSeconds(2), "首个完成事件应原行补全");
+
+        var duplicate = new UdsLogEntry
+        {
+            PendingId = 42, Service = "0x11", Status = UdsResponseStatus.Timeout
+        };
+        await DispatcherHelper.InvokeAsync(() =>
+            _udsStackMock.Raise(s => s.DiagnosticEvent += null, this, duplicate));
+        await Task.Delay(150);
+
+        vm.DiagnosticLog.Count.Should().Be(1, "重复完成事件不得追加第二条终态行");
+        vm.DiagnosticLog[0].Status.Should().Be(UdsResponseStatus.Positive, "已发布的终态不得被覆盖");
     }
 
     [Fact]
