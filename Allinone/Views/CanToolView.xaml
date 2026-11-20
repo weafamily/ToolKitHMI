@@ -469,27 +469,12 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <ContentPresenter
-                                x:Name="ContentPresenter"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center" />
-                            <Border
-                                x:Name="AccentLine"
-                                Height="2"
-                                HorizontalAlignment="Stretch"
-                                VerticalAlignment="Bottom"
-                                Background="Transparent" />
-                        </Grid>
+                        <ContentPresenter
+                            x:Name="ContentPresenter"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center" />
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="AccentLine" Property="Background" Value="#616161" />
-                                <Setter Property="Foreground" Value="#424242" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="AccentLine" Property="Background" Value="#212121" />
-                                <Setter Property="Foreground" Value="#212121" />
-                            </Trigger>
+                            <!--  悬停反馈由内容模板的文字/图标颜色绑定（IsMouseOver 加深一档）承担，不再绘制底部强调线  -->
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="ContentPresenter" Property="Opacity" Value="0.5" />
                             </Trigger>
@@ -719,19 +704,50 @@
                                 VerticalAlignment="Center"
                                 DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Button}}"
                                 Orientation="Horizontal">
-                                <Image
+                                <!--  图标：PNG 本身无法改色，悬停时用「同形状不透明度遮罩 + 状态色填充」重着色  -->
+                                <Grid
                                     Width="32"
                                     Height="32"
-                                    Margin="0,0,4,0"
-                                    Source="{Binding CanBusRunStopIcon}" />
+                                    Margin="0,0,4,0">
+                                    <Image Source="{Binding CanBusRunStopIcon}" />
+                                    <Rectangle>
+                                        <Rectangle.Fill>
+                                            <MultiBinding Converter="{x:Static converters:BoolToBusForegroundConverter.Instance}">
+                                                <Binding Path="IsBusOn" />
+                                                <Binding Path="IsMouseOver" RelativeSource="{RelativeSource AncestorType=Button}" />
+                                            </MultiBinding>
+                                        </Rectangle.Fill>
+                                        <Rectangle.OpacityMask>
+                                            <ImageBrush ImageSource="{Binding CanBusRunStopIcon}" />
+                                        </Rectangle.OpacityMask>
+                                        <Rectangle.Style>
+                                            <Style TargetType="Rectangle">
+                                                <Setter Property="Opacity" Value="0" />
+                                                <Style.Triggers>
+                                                    <DataTrigger
+                                                        Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                        Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Rectangle.Style>
+                                    </Rectangle>
+                                </Grid>
                                 <TextBlock
                                     VerticalAlignment="Center"
                                     FontFamily="Consolas"
                                     FontSize="16"
                                     FontWeight="Bold"
                                     Margin="0 0 8 0"
-                                    Foreground="{Binding IsBusOn, Converter={x:Static converters:BoolToBusForegroundConverter.Instance}}"
-                                    Text="{Binding IsBusOn, Converter={x:Static converters:BoolToBusTextConverter.Instance}}" />
+                                    Text="{Binding IsBusOn, Converter={x:Static converters:BoolToBusTextConverter.Instance}}">
+                                    <TextBlock.Foreground>
+                                        <MultiBinding Converter="{x:Static converters:BoolToBusForegroundConverter.Instance}">
+                                            <Binding Path="IsBusOn" />
+                                            <Binding Path="IsMouseOver" RelativeSource="{RelativeSource AncestorType=Button}" />
+                                        </MultiBinding>
+                                    </TextBlock.Foreground>
+                                </TextBlock>
                             </StackPanel>
                         </DataTemplate>
                     </Button.ContentTemplate>
