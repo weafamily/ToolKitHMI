@@ -1031,6 +1031,22 @@ namespace Allinone.Services.Uds.Core
                 _testerPresentExternalCtReg = externalReg;
             }
 
+            // 首帧立即发送，避免勾选「诊断在线」后需等待一个完整周期（默认 3s）才刷出第一帧：
+            // PeriodicTimer 的首拍在间隔之后，故在启动循环前手动补一次 tick。
+            // 单帧失败按 onTickFaulted 同策略隔离（不影响周期循环启动）；外部取消则交由调用方处理。
+            try
+            {
+                await TesterPresentTickAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log?.Error(ex, "[UDS] TesterPresent 异常");
+            }
+
             runner.Start(); // Start 内部幂等停旧 + 循环体持有局部引用，返回后即可安全 Stop
         }
 

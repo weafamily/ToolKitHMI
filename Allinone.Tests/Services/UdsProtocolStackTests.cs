@@ -829,6 +829,27 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task TesterPresent_Start_SendsFirstFrameImmediately()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            int tickCount = 0;
+            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback(() => Interlocked.Increment(ref tickCount));
+
+            // 周期 5s：若仍沿用 PeriodicTimer「首拍在间隔之后」语义，200ms 内不应有任何帧
+            await stack.StartTesterPresentAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(200);
+
+            tickCount.Should().BeGreaterOrEqualTo(1, "启动后应立即发送首帧 0x3E 80，不等待一个周期");
+            await stack.StopTesterPresentAsync();
+            stack.Dispose();
+        }
+
+        [Fact]
         public async Task TesterPresent_RapidStartStop_NoResidualLoop()
         {
             var stack = CreateStack();
