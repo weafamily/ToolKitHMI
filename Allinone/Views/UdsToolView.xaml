@@ -34,7 +34,6 @@
         <SolidColorBrush x:Key="UdsAccent" Color="#1976D2" />
         <SolidColorBrush x:Key="UdsAccentHover" Color="#1565C0" />
         <SolidColorBrush x:Key="UdsTextPrimary" Color="#333333" />
-        <SolidColorBrush x:Key="UdsTextSecondary" Color="#666666" />
         <SolidColorBrush x:Key="UdsTextMuted" Color="#888888" />
         <SolidColorBrush x:Key="UdsGreen" Color="#00A86B" />
         <SolidColorBrush x:Key="UdsSession" Color="#5C6BC0" />
@@ -512,20 +511,37 @@
                 <!-- 状态指示 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal"
                             VerticalAlignment="Center" Margin="4,0,0,0">
+                    <!--  标签文字效果对齐 CanToolView 工具栏（ToolbarLabelStyle：12.5 / SemiBold / ComboFontFamily），
+                          数值 Run 保留各自的状态色与 SemiBold 强调  -->
                     <TextBlock VerticalAlignment="Center">
-                        <Run Text="会话镜像: " Foreground="{StaticResource UdsTextSecondary}" />
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource ToolbarLabelStyle}">
+                                <Setter Property="Margin" Value="0" />
+                            </Style>
+                        </TextBlock.Style>
+                        <Run Text="会话镜像: " />
                         <Run Text="{Binding SessionInfo.CurrentSessionDisplay, Mode=OneWay, FallbackValue='未激活'}"
                              Foreground="{StaticResource UdsSession}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
                     <TextBlock VerticalAlignment="Center">
-                        <Run Text="安全等级: " Foreground="{StaticResource UdsTextSecondary}" />
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource ToolbarLabelStyle}">
+                                <Setter Property="Margin" Value="0" />
+                            </Style>
+                        </TextBlock.Style>
+                        <Run Text="安全等级: " />
                         <Run Text="{Binding SessionInfo.SecurityLevelDisplay, Mode=OneWay, FallbackValue='未解锁'}"
                              Foreground="{StaticResource UdsSecurity}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="12,4" />
                     <TextBlock VerticalAlignment="Center">
-                        <Run Text="CAN 驱动: " Foreground="{StaticResource UdsTextSecondary}" />
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource ToolbarLabelStyle}">
+                                <Setter Property="Margin" Value="0" />
+                            </Style>
+                        </TextBlock.Style>
+                        <Run Text="CAN 驱动: " />
                         <Run Text="{Binding CanStatusDisplay, Mode=OneWay, FallbackValue='未连接'}"
                              Foreground="{StaticResource UdsGreen}" FontWeight="SemiBold" />
                     </TextBlock>
@@ -533,8 +549,9 @@
 
                 <StackPanel Grid.Column="3" Orientation="Horizontal">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="诊断在线" Foreground="{StaticResource UdsTextSecondary}"
-                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <!--  文字效果对齐 CanToolView 工具栏复选框标签（ToolbarLabelStyle：12.5 / SemiBold / ComboFontFamily）  -->
+                        <TextBlock Text="诊断在线" Style="{StaticResource ToolbarLabelStyle}"
+                                   Margin="0,0,6,0" />
                         <CheckBox IsChecked="{Binding IsTesterPresentRunning}"
                                   Style="{StaticResource UdsCheckBoxStyle}" />
                     </StackPanel>
@@ -542,8 +559,8 @@
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="16,4" />
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="$2E BackRead" Foreground="{StaticResource UdsTextSecondary}"
-                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="$2E BackRead" Style="{StaticResource ToolbarLabelStyle}"
+                                   Margin="0,0,6,0" />
                         <CheckBox IsChecked="{Binding IsAutoReadbackEnabled}"
                                   Style="{StaticResource UdsCheckBoxStyle}" />
                     </StackPanel>
@@ -551,8 +568,8 @@
                     <Rectangle Width="1" Fill="{StaticResource UdsBorder}" Margin="16,4" />
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="UDS 诊断配置" Foreground="{StaticResource UdsTextSecondary}"
-                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="UDS 诊断配置" Style="{StaticResource ToolbarLabelStyle}"
+                                   Margin="0,0,6,0" />
                         <CheckBox IsChecked="{Binding IsUdsConfigPanelVisible}"
                                   Style="{StaticResource UdsCheckBoxStyle}" />
                     </StackPanel>

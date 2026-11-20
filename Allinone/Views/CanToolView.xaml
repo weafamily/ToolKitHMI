@@ -773,7 +773,7 @@
                         Foreground="{StaticResource StatValueForegroundBrush}"
                         Text="{Binding BusLoadText, Mode=OneWay}" />
                     <Run Text=" %" />
-                    <Run Text="   |   RX ACK ErrorCount: " />
+                    <Run Text="   |   RX ACK Error Count: " />
                     <!--  自本次连接起累计 RX 错误帧事件数（TSMaster 错误帧回调，对端无应答时 ACK 错误为主，同 TOSUN 工具 ACK_error 计数行）；>0 红色告警  -->
                     <Run
                         FontWeight="SemiBold"
