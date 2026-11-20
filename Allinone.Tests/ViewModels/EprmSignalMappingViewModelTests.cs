@@ -17,14 +17,14 @@ using Allinone.Services.Logging.Abstractions;
 namespace Allinone.Tests.ViewModels
 {
     /// <summary>
-    /// Excel2NvmSignalViewModel 解析竞态回归测试（P0-8 修复）。
+    /// EprmSignalMappingViewModel 解析竞态回归测试（P0-8 修复）。
     /// 核心场景：快速重触发解析（旧解析被新解析取代）时——
     /// 1. 旧解析的迟到结果必须被代际身份校验丢弃（不得覆盖新解析）；
     /// 2. 旧解析的取消不得污染新解析的 StatusText；
     /// 3. 新解析结果正确应用且 IsBusy 正确复位。
     /// </summary>
     [Collection("WpfDispatcher")]
-    public class Excel2NvmSignalViewModelTests : IDisposable
+    public class EprmSignalMappingViewModelTests : IDisposable
     {
         private readonly Mock<IE2SignalPipelineService> _pipelineMock = new(MockBehavior.Strict);
         private readonly Mock<IExcelService> _excelServiceMock = new(MockBehavior.Loose);
@@ -33,7 +33,7 @@ namespace Allinone.Tests.ViewModels
         private readonly string _tempFile;
         private readonly string _tempFile2;
 
-        public Excel2NvmSignalViewModelTests()
+        public EprmSignalMappingViewModelTests()
         {
             _tempFile = Path.Combine(Path.GetTempPath(), $"tkhmi_parse_{Guid.NewGuid():N}.xlsx");
             File.WriteAllBytes(_tempFile, new byte[16]);
@@ -47,13 +47,13 @@ namespace Allinone.Tests.ViewModels
             try { File.Delete(_tempFile2); } catch { }
         }
 
-        private Excel2NvmSignalViewModel CreateViewModel() =>
+        private EprmSignalMappingViewModel CreateViewModel() =>
             new(_pipelineMock.Object, _excelServiceMock.Object, _cddMock.Object, _logMock.Object);
 
         /// <summary>反射启动私有 OnFilterEprmSignalsAsyncCore 并返回其 Task（不等待完成）。</summary>
-        private static Task InvokeParseCoreAsync(Excel2NvmSignalViewModel vm)
+        private static Task InvokeParseCoreAsync(EprmSignalMappingViewModel vm)
         {
-            var method = typeof(Excel2NvmSignalViewModel).GetMethod("OnFilterEprmSignalsAsyncCore",
+            var method = typeof(EprmSignalMappingViewModel).GetMethod("OnFilterEprmSignalsAsyncCore",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             return (Task)method.Invoke(vm, null)!;
         }
@@ -70,7 +70,7 @@ namespace Allinone.Tests.ViewModels
                 .Returns(() => ++callCount == 1 ? gateA.Task : gateB.Task);
 
             // 在 UI 线程创建 VM（CollectionViewSource.GetDefaultView 绑定 UI 线程）+ 设置文件路径
-            Excel2NvmSignalViewModel? vm = null;
+            EprmSignalMappingViewModel? vm = null;
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm = CreateViewModel();
@@ -121,7 +121,7 @@ namespace Allinone.Tests.ViewModels
                 .Returns(gate.Task);
 
             // 在 UI 线程创建 VM + 设置文件路径
-            Excel2NvmSignalViewModel? vm = null;
+            EprmSignalMappingViewModel? vm = null;
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm = CreateViewModel();
@@ -153,7 +153,7 @@ namespace Allinone.Tests.ViewModels
                     TotalRecordCount = 1
                 });
 
-            Excel2NvmSignalViewModel? vm = null;
+            EprmSignalMappingViewModel? vm = null;
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm = CreateViewModel();
@@ -184,7 +184,7 @@ namespace Allinone.Tests.ViewModels
                     TotalRecordCount = 1
                 });
 
-            Excel2NvmSignalViewModel? vm = null;
+            EprmSignalMappingViewModel? vm = null;
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm = CreateViewModel();
@@ -219,7 +219,7 @@ namespace Allinone.Tests.ViewModels
             _cddMock.Setup(c => c.GenerateBytesAsync(It.IsAny<string>()))
                 .ReturnsAsync(new CddE2CodeGenBytes { Success = true, Content = new byte[] { 0x01, 0x02 } });
 
-            Excel2NvmSignalViewModel? vm = null;
+            EprmSignalMappingViewModel? vm = null;
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm = CreateViewModel();
@@ -229,7 +229,7 @@ namespace Allinone.Tests.ViewModels
             vm!.SaveCCodeCommand.CanExecute().Should().BeFalse("未生成代码时不可保存");
 
             // 触发生成（反射调 OnGenerateCCodeAsync 包装器）
-            var genMethod = typeof(Excel2NvmSignalViewModel).GetMethod("OnGenerateCCodeAsync",
+            var genMethod = typeof(EprmSignalMappingViewModel).GetMethod("OnGenerateCCodeAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             await DispatcherHelper.InvokeAsync(() => genMethod.Invoke(vm, null));
 
@@ -254,7 +254,7 @@ namespace Allinone.Tests.ViewModels
                     TotalRecordCount = 3
                 });
 
-            Excel2NvmSignalViewModel? vm = null;
+            EprmSignalMappingViewModel? vm = null;
             await DispatcherHelper.InvokeAsync(() =>
             {
                 vm = CreateViewModel();

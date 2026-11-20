@@ -237,10 +237,10 @@ namespace Allinone.ViewModels
                     // EPRM 信号Mapping工具 — KeepAlive=false
                     new MenuItemModel
                     {
-                        Title = "NVM接口自动Mapping",
+                        Title = "EPRM接口自动Mapping",
                         IconKind = MenuIconType.Image,
                         Icon = "/Allinone;component/Assets/xlsx.png",
-                        TargetView = "Excel2NvmSignalView"
+                        TargetView = "EprmSignalMappingView"
                     },
                     // 模块信号拆分 + 源文件映射 — KeepAlive=false
                     new MenuItemModel

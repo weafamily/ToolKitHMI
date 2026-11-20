@@ -77,7 +77,7 @@ namespace Allinone.Tests.ViewModels
                 "解析源代码导出JSON文件", "生成IO测试代码", "NVM接口自动Mapping", "RTE接口映射检查");
             children.Select(item => item.TargetView).Should().Equal(
                 "CanToolView", "UdsToolView", "InputDataView", "OutputDataView", "AnalogDataView",
-                "HwaJsonGenerationView", "HwaCodeGenerationView", "Excel2NvmSignalView", "CddSignalMappingView");
+                "HwaJsonGenerationView", "HwaCodeGenerationView", "EprmSignalMappingView", "CddSignalMappingView");
 
             vm.MenuItems.Should().OnlyContain(group => group.IsGroup && group.IsExpanded && group.TargetView == null);
             children.Should().OnlyContain(item => !item.IsGroup && item.TargetView != null);

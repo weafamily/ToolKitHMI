@@ -443,7 +443,7 @@ namespace Allinone
             containerRegistry.RegisterForNavigation<CanToolView, CanToolViewModel>();
             containerRegistry.RegisterForNavigation<UdsToolView, UdsToolViewModel>();
             containerRegistry.RegisterForNavigation<HwaJsonGenerationView, HwaJsonGenerationViewModel>();
-            containerRegistry.RegisterForNavigation<Excel2NvmSignalView, Excel2NvmSignalViewModel>();
+            containerRegistry.RegisterForNavigation<EprmSignalMappingView, EprmSignalMappingViewModel>();
             containerRegistry.RegisterForNavigation<CddSignalMappingView, CddSignalMappingViewModel>();
         }
 

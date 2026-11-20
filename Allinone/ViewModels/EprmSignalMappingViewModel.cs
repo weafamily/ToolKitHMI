@@ -16,7 +16,7 @@ using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.ViewModels
 {
-    public class Excel2NvmSignalViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
+    public class EprmSignalMappingViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly IE2SignalPipelineService _pipelineService;
         private readonly IExcelService _excelService;
@@ -239,7 +239,7 @@ namespace Allinone.ViewModels
         public DelegateCommand GenerateCCodeCommand { get; }
         public DelegateCommand SaveCCodeCommand { get; }
 
-        public Excel2NvmSignalViewModel(
+        public EprmSignalMappingViewModel(
             IE2SignalPipelineService pipelineService,
             IExcelService excelService,
             ICddE2CodeGeneratorService cddE2CodeGeneratorService,
@@ -749,7 +749,7 @@ namespace Allinone.ViewModels
 
         public void OnNavigatedTo(NavigationContext navigationContext)
         {
-            LogInfo($"[{nameof(Excel2NvmSignalViewModel)}] OnNavigatedTo");
+            LogInfo($"[{nameof(EprmSignalMappingViewModel)}] OnNavigatedTo");
         }
 
         public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -762,7 +762,7 @@ namespace Allinone.ViewModels
             // P2-15：导航离开即取消进行中的解析（§4.2 三重清理——不等待 Destroy 兜底；
             // 页面 KeepAlive=false，离开即销毁，Cancel 后由 Destroy 完成 Dispose）
             try { _parseCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
-            LogInfo($"[{nameof(Excel2NvmSignalViewModel)}] OnNavigatedFrom");
+            LogInfo($"[{nameof(EprmSignalMappingViewModel)}] OnNavigatedFrom");
         }
 
         public void Destroy()
@@ -771,7 +771,7 @@ namespace Allinone.ViewModels
             try { _parseCts?.Cancel(); _parseCts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
             _parseCts = null;
             SignalRecords.CollectionChanged -= OnSignalRecordsCollectionChanged;
-            LogWarn($"[{nameof(Excel2NvmSignalViewModel)}] Destroy");
+            LogWarn($"[{nameof(EprmSignalMappingViewModel)}] Destroy");
         }
     }
 }

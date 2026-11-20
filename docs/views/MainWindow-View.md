@@ -136,7 +136,7 @@ App (PrismApplication)
  ├─ CreateShell ──► MainWindow ──► MainWindowViewModel（构造注入，无下游依赖）
  │        ├─ SideBarRegion ◄── SidebarView / SidebarViewModel ──► IRegionManager.RequestNavigate
  │        └─ ContentRegion ◄── InputData / OutputData / AnalogData / HwaCodeGeneration /
- │                             CanTool / UdsTool / HwaJsonGeneration / Excel2NvmSignal
+ │                             CanTool / UdsTool / HwaJsonGeneration / EprmSignalMapping
  ├─ 全局异常三件套 ──► ResolveLog() ⇢ ILogService（惰性、可缺失）
  └─ OnExit ──► IRegionManager.Regions ⇢ IDestructible.Destroy()
 
@@ -221,7 +221,7 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 | TC-MW-018 | 假 `IRegionManager`：1 Region、1 View（`DataContext` 实现 `IDestructible`） | 调 `OnExit` | 该 VM 的 `Destroy()` 被调用恰好 1 次 |
 | TC-MW-019 | 同一 VM 实例出现在 2 个 Region 的 View 上 | 调 `OnExit` | `Destroy()` 仍只调用 1 次（`HashSet` 去重） |
 | TC-MW-020 | 一个 VM 的 `Destroy()` 抛异常，另一个正常 | 调 `OnExit` | 两个 `Destroy` 都被调用；`OnExit` 不抛出 |
-| TC-MW-021 | 完整容器 | 校验 8 个导航键（`InputDataView`/`OutputDataView`/`AnalogDataView`/`HwaCodeGenerationView`/`CanToolView`/`UdsToolView`/`HwaJsonGenerationView`/`Excel2NvmSignalView`） | 全部可 `Resolve` 成功 |
+| TC-MW-021 | 完整容器 | 校验 8 个导航键（`InputDataView`/`OutputDataView`/`AnalogDataView`/`HwaCodeGenerationView`/`CanToolView`/`UdsToolView`/`HwaJsonGenerationView`/`EprmSignalMappingView`） | 全部可 `Resolve` 成功 |
 | TC-MW-022 | 反射 `App.LoadEmbeddedAssembly` | 传不存在的程序集名 | 返回 `null`，不抛异常 |
 | TC-MW-023 | 集成（可选，需 UI 会话） | 启动后依次点击每个菜单项 | 左栏 `SidebarView` 已渲染；每次 `ContentRegion.ActiveViews` 含且仅含目标视图类型；无 Error 日志 |
 

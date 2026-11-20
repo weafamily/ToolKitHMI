@@ -35,7 +35,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 | 5 | InputDataView | InputDataViewModel | 输入信号监控（input.json 驱动） | [InputDataView-View.md](InputDataView-View.md) |
 | 6 | OutputDataView | OutputDataViewModel | 输出控制（测试帧发送/卡片点击） | [OutputDataView-View.md](OutputDataView-View.md) |
 | 7 | AnalogDataView | AnalogDataViewModel | 模拟量监控（analog.json 驱动） | [AnalogDataView-View.md](AnalogDataView-View.md) |
-| 8 | Excel2NvmSignalView | Excel2NvmSignalViewModel | Excel → NVM 信号转换（解析/导出/生成 C） | [Excel2NvmSignalView-View.md](Excel2NvmSignalView-View.md) |
+| 8 | EprmSignalMappingView | EprmSignalMappingViewModel | Excel → NVM 信号转换（解析/导出/生成 C） | [EprmSignalMappingView-View.md](EprmSignalMappingView-View.md) |
 | 9 | HwaCodeGenerationView | HwaCodeGenerationViewModel | HWA 代码生成（头文件解析/枚举/生成 C） | [HwaCodeGenerationView-View.md](HwaCodeGenerationView-View.md) |
 | 10 | HwaJsonGenerationView | HwaJsonGenerationViewModel | IO 源解析 → 3 个 JSON 配置生成 | [HwaJsonGenerationView-View.md](HwaJsonGenerationView-View.md) |
 
@@ -52,9 +52,9 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 | `IUdsProtocolStack` | Services/Uds/Interfaces | UDS 协议栈门面（ExecuteAsync/ChangeSession/TP/事件） | UDS 页 |
 | `ICanControllerAdapter` | Services/Uds/Interfaces | UDS 层 CAN 适配（Send/Receive/帧缓存） | UdsProtocolStack |
 | `IUdsConfigService` | Services/Uds/Abstractions  | UDS 配置仓储（Load/Save/Export 模板） | UDS 页 |
-| `IE2SignalPipelineService` | Services/Excel/Abstractions | E2 信号解析管道 | Excel2Nvm 页 |
-| `IExcelService` | Services/Excel/Abstractions | Excel 读写 | Excel2Nvm 页 |
-| `ICddE2CodeGeneratorService` | Services/Excel/Abstractions | CDD_E2_Cfg.c 生成 | Excel2Nvm 页 |
+| `IE2SignalPipelineService` | Services/Excel/Abstractions | E2 信号解析管道 | EprmSignalMapping 页 |
+| `IExcelService` | Services/Excel/Abstractions | Excel 读写 | EprmSignalMapping 页 |
+| `ICddE2CodeGeneratorService` | Services/Excel/Abstractions | CDD_E2_Cfg.c 生成 | EprmSignalMapping 页 |
 | `IHeaderParser` / `IDoutConfigParser` | Services/HwaIoGen | C 头文件/输出配置解析 | HWA 代码页 |
 | `IIoSourceParser` | Services/HwaIoGen | IO 源解析 | HWA JSON 页 |
 
@@ -111,7 +111,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 | InputDataView | `input.json` | 默认嵌入资源 `Files.input.json`；页面右键菜单可手动选择外部 JSON（失败回退内嵌） | `InputDataView-View.md` §5 |
 | OutputDataView | `output.json` | 同上（`Files.output.json`） | `OutputDataView-View.md` §5 |
 | AnalogDataView | `analog.json` | 同上（`Files.analog.json`） | `AnalogDataView-View.md` §5 |
-| Excel2NvmSignalView | `SignalList.xlsx`（EPRM Sheet）、`Rte_Type.h`、上次导出 Excel（LastExport Sheet） | 浏览/拖拽选择；单文件 ≤10 MB | `Excel2NvmSignalView-View.md` §5 |
+| EprmSignalMappingView | `SignalList.xlsx`（EPRM Sheet）、`Rte_Type.h`、上次导出 Excel（LastExport Sheet） | 浏览/拖拽选择；单文件 ≤10 MB | `EprmSignalMappingView-View.md` §5 |
 | HwaCodeGenerationView | 样例 `.h`/`.c`（enum 定义、`OUTPUTS_DEFINE`/`OUTPUTS_TABLE` 宏、`c_s_DOUT_CONFIG`） | 拖拽/浏览；10 MB 上限 | `HwaCodeGenerationView-View.md` §5 |
 | HwaJsonGenerationView | IO 源 `.h` | 拖拽/浏览；10 MB 上限（加载阶段校验） | `HwaJsonGenerationView-View.md` §5 |
 | UdsToolView | `UdsConfig.json`（连接参数/参数预设/`$Cmd:` 命令序列/DTC 描述库） | 配置服务目录加载 | `UdsToolView-View.md` §5 |

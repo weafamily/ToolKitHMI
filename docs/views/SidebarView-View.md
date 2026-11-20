@@ -165,7 +165,7 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 
 1. 追加分组「通信工具」（`:152-177`）：`CAN调试` → `CanToolView`、`UDS诊断` → `UdsToolView`。
 2. 追加分组「输入采集输出控制」（`:179-213`）：`INPUT` → `InputDataView`、`OUTPUT` → `OutputDataView`、`ANALOG` → `AnalogDataView`。
-3. 追加分组「开发工具箱」（`:214-257`）：`解析源代码导出JSON文件` → `HwaJsonGenerationView`、`生成IO测试代码` → `HwaCodeGenerationView`、`NVM接口自动Mapping` → `Excel2NvmSignalView`、`RTE接口映射检查` → `CddSignalMappingView`。
+3. 追加分组「开发工具箱」（`:214-257`）：`解析源代码导出JSON文件` → `HwaJsonGenerationView`、`生成IO测试代码` → `HwaCodeGenerationView`、`NVM接口自动Mapping` → `EprmSignalMappingView`、`RTE接口映射检查` → `CddSignalMappingView`。
 4. 三个分组均 `IsGroup=true`、`IsExpanded=true`；子项 `IconKind=Image` 且 `Icon` 为 pack 相对路径。
 5. 构造函数**不再导航**；首次选中/导航由 `InitializeCommand`（视图 `Loaded`）触发。
 
@@ -200,7 +200,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
        │                                        │                          CanToolView / UdsToolView /
        │                                        │                          InputDataView / OutputDataView /
        │                                        │                          AnalogDataView / HwaJsonGenerationView /
-       │                                        │                          HwaCodeGenerationView / Excel2NvmSignalView /
+       │                                        │                          HwaCodeGenerationView / EprmSignalMappingView /
        │                                        │                          CddSignalMappingView
        │                                        ├──> ILogService
        │                                        └──> MenuItemModel（MenuItems → Children）
@@ -284,7 +284,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | 输入采集输出控制 | ANALOG | `AnalogDataView` | :441 | `false`（`AnalogDataViewModel.cs:425`） |
 | 开发工具箱 | 解析源代码导出JSON文件 | `HwaJsonGenerationView` | :445 | `false`（`HwaJsonGenerationViewModel.cs:541`） |
 | 开发工具箱 | 生成IO测试代码 | `HwaCodeGenerationView` | :442 | `false`（`HwaCodeGenerationViewModel.cs:1311`） |
-| 开发工具箱 | NVM接口自动Mapping | `Excel2NvmSignalView` | :446 | `false`（`Excel2NvmSignalViewModel.cs:806`） |
+| 开发工具箱 | NVM接口自动Mapping | `EprmSignalMappingView` | :446 | `false`（`EprmSignalMappingViewModel.cs:806`） |
 | 开发工具箱 | RTE接口映射检查 | `CddSignalMappingView` | :447 | `false`（`CddSignalMappingViewModel.cs:911`） |
 
 区域名常量（`Constants/RegionNames.cs`）：

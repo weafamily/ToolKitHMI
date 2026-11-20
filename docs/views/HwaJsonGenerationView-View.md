@@ -82,7 +82,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
     └── System.Windows.MessageBox         覆盖确认（模态，YesNo + Warning）
 ```
 
-**View 层事实**：标题栏中原有的两个按钮已删除，两个动作全部由挂在 `UserControl` 上的右键菜单提供，因此页面任意位置（含空白区域）右键都会弹出菜单。两个 `MenuItem` **未绑定 `IsEnabled`**（`xaml:142`、`152`），使能完全由命令谓词 + `ObservesProperty` 驱动（VM `93`-`102`），与 Excel2Nvm 页的 `IsEnabled` 绑定风格相反——自动化测试应直接断言 `ParseCommand.CanExecute()` / `SaveCommand.CanExecute()`。
+**View 层事实**：标题栏中原有的两个按钮已删除，两个动作全部由挂在 `UserControl` 上的右键菜单提供，因此页面任意位置（含空白区域）右键都会弹出菜单。两个 `MenuItem` **未绑定 `IsEnabled`**（`xaml:142`、`152`），使能完全由命令谓词 + `ObservesProperty` 驱动（VM `93`-`102`），与 EprmSignalMapping 页的 `IsEnabled` 绑定风格相反——自动化测试应直接断言 `ParseCommand.CanExecute()` / `SaveCommand.CanExecute()`。
 
 **View 层事实：Row0 列布局与状态文字截断**——标题栏 `Grid`（`xaml:172`-`188`）的列定义由原 `* / Auto` 改为 `Auto / *`（`xaml:173`-`176`）：标题 `StackPanel` 落在 `Auto` 列（`xaml:178`-`181`），按内容自适应宽度；`StatusText` 落在剩余 `*` 列（`xaml:184`-`187`），宽度受限后 `TextTrimming="CharacterEllipsis"` 才会真正生效。`StatusText` 同时绑定 `ToolTip="{Binding StatusText}"`（`xaml:185`），被截断后仍可悬停查看完整保存路径（如 `"已保存 3 个 JSON 至 ..."`）。
 
@@ -137,7 +137,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 | `Destroy` | Warn 日志 → `CancelInFlightWork()` → `_activationScope.Leave()` → `_lastResult=null`（**不再清空告警集合**） | VM `624`-`631` |
 | 代际校验 | `_activationScope.Enter()` 后在写状态前检查 `session.IsCurrent`；`Leave()` 使旧续体失效 | VM `245`、`261`、`278`、`288`、`290`、`312`、`343`、`355`、`362`、`620`、`629` |
 
-> 差异说明：本页在 `OnNavigatedFrom` 与 `Destroy` 两处都会取消在途任务（`CancelInFlightWork`，VM `637`-`646`），并配合 `ActivationScope` 失效旧代际，杜绝 zombie 续体写已销毁 VM（规则 11.3）。Excel2Nvm 页同样在 `OnNavigatedFrom` 取消（见该文件 `OnNavigatedFrom`），不再以固定行号引用。测试应同时覆盖 `OnNavigatedFrom` 与 `Destroy` 两条取消触发路径。
+> 差异说明：本页在 `OnNavigatedFrom` 与 `Destroy` 两处都会取消在途任务（`CancelInFlightWork`，VM `637`-`646`），并配合 `ActivationScope` 失效旧代际，杜绝 zombie 续体写已销毁 VM（规则 11.3）。EprmSignalMapping 页同样在 `OnNavigatedFrom` 取消（见该文件 `OnNavigatedFrom`），不再以固定行号引用。测试应同时覆盖 `OnNavigatedFrom` 与 `Destroy` 两条取消触发路径。
 
 ### 2.5 关键 OOP 设计决策
 
@@ -577,7 +577,7 @@ HwaJsonGenerationView.xaml
 
 | 项 | 说明 |
 |---|---|
-| Mock 点 | 构造函数仅两个接口依赖：`Mock<ILogService>`、`Mock<IIoSourceParser>`（`HwaCommandGuardTests.cs:21`、`24`），无需 UI 线程即可实例化（无 `CollectionViewSource`，与 Excel2Nvm 页不同） |
+| Mock 点 | 构造函数仅两个接口依赖：`Mock<ILogService>`、`Mock<IIoSourceParser>`（`HwaCommandGuardTests.cs:21`、`24`），无需 UI 线程即可实例化（无 `CollectionViewSource`，与 EprmSignalMapping 页不同） |
 | 命令使能可直接断言 | 4 个命令均带谓词 + `ObservesProperty`，`CanExecute()` 即规格；`IsBusy`/`HasFile`/`HasResult` 均为公共可写属性，便于构造状态（VM `138`-`156`） |
 | 解析结果注入 | `Mock<IIoSourceParser>.Setup(p => p.Parse(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(构造的 ParsedIoResult)`，集合属性为只读 `List<T>`，可用集合初始化器填充（`ParsedIoResult.cs:12`-`33`） |
 | 私有方法入口 | `ExecuteParseAsync` / `ExecuteSaveAsync` / `LoadFile` / `WriteJsonAsync` / `ValidateFileSize` / `PickOutputDirectory` / `ConfirmOverwriteExisting` / `ResetStatistics` / `UpdateStatistics` 均为私有，需反射调用（可复用 `Allinone.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` / `SaveCommand.Execute()` 为 `async void` 路径，不可直接 await |
