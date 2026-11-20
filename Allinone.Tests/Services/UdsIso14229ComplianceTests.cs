@@ -218,7 +218,7 @@ namespace Allinone.Tests.Services
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public async Task ISO14229_TIM_P2_01_P2Timeout_ResendsTwice_ThenTimeout()
+        public async Task ISO14229_TIM_P2_01_P2Timeout_SendsOnce_ThenTimeout()
         {
             var stack = await OpenStackAsync();
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -229,17 +229,17 @@ namespace Allinone.Tests.Services
 
             result.Success.Should().BeFalse();
             result.TransportError.Should().Contain("响应超时");
-            _sendCount.Should().Be(3, "SendAndWaitAsync 应重发 2 次共 3 次发送");
-            _receiveTimeouts.Should().Equal(new[] { 50, 50, 50 }, "Phase 0 应为 0x22 选 P2=50ms");
+            _sendCount.Should().Be(1, "响应超时不重发，请求仅发送一次");
+            _receiveTimeouts.Should().Equal(new[] { 50 }, "Phase 0 应为 0x22 选 P2=50ms");
             stack.Dispose();
         }
 
         [Fact]
-        public async Task ISO14229_TIM_P2_02_TimeoutResult_CarriesMeasuredFrameLogsWithAllRetries()
+        public async Task ISO14229_TIM_P2_02_TimeoutResult_CarriesMeasuredFrameLogs()
         {
-            // 回归：超时结果的 FrameLogs 必须携带实测上总线的请求帧（含全部 3 次重发）——
+            // 回归：超时结果的 FrameLogs 必须携带实测上总线的请求帧（响应超时不重发，仅 1 帧）——
             // 此前超时路径丢弃传输层帧日志，显示层回退合成帧（按编码规则推测，与实测帧
-            // 格式不一致）；修复后诊断日志请求列以实测帧为单一来源（含重发）
+            // 格式不一致）；修复后诊断日志请求列以实测帧为单一来源
             var stack = await OpenStackAsync();
             _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new TimeoutException("响应超时 (mock)"));
@@ -247,11 +247,10 @@ namespace Allinone.Tests.Services
             var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeFalse();
-            result.TransportError.Should().Contain("已重发 2 次",
-                "超时错误信息应注明重发次数（请求列已去重只显示首次发送帧）");
+            result.TransportError.Should().Contain("响应超时");
             result.FrameLogs.Should().NotBeEmpty("超时结果应携带传输层实测帧日志");
             result.FrameLogs.Count(f => f.Direction == IsoTpFrameDirection.Send)
-                .Should().Be(3, "超时异常应携带全部 3 次重发的请求帧（帧级证据保留在 ISO-TP Frames 详情）");
+                .Should().Be(1, "响应超时不重发，帧级证据只应有首次发送帧");
             stack.Dispose();
         }
 

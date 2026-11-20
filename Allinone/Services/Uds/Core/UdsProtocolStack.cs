@@ -319,7 +319,7 @@ namespace Allinone.Services.Uds.Core
             // 安全状态机、可能触发防篡改锁定。一次失败即放弃，不再重试同一个 RequestSeed。
             var seedResult = await ExecuteAsync(0x27, subFunction: (byte)requestSeedLevel,
                 dataIdentifier: null, dataPayload: null, ct: ct,
-                suppressDiagnosticEvent: false, allowRetry: false);
+                suppressDiagnosticEvent: false);
             if (!seedResult.Success)
             {
                 // 失败一次即放弃，并恢复 ECU 安全状态机：重新发送 0x10 会话控制
@@ -405,7 +405,7 @@ namespace Allinone.Services.Uds.Core
                 var current = _sessionState.CurrentSession;
                 var restore = await ExecuteAsync(0x10, subFunction: (byte)current,
                     dataIdentifier: null, dataPayload: null, ct: ct,
-                    suppressDiagnosticEvent: true, allowRetry: false);
+                    suppressDiagnosticEvent: true);
                 if (restore.Success)
                     _log?.Info($"[UDS] 安全访问失败后已恢复 ECU 会话状态 0x{(byte)current:X2}");
                 else
@@ -436,22 +436,11 @@ namespace Allinone.Services.Uds.Core
         ///   false（默认）— 正常记录请求/响应到诊断日志；
         ///   true — 不记录（用于内部自动操作）。
         /// </param>
-        /// <param name="allowRetry">
-        /// 是否允许传输层在 P2 超时后重发请求（仅影响首次发送，0x78 等待逻辑不变）。
-        ///   true（默认）— 超时后按 <see cref="UdsTiming.MaxRetries"/> 重发（标准服务适用）；
-        ///   false — 仅发送一次，超时即放弃（安全访问 RequestSeed 等不可重发的握手步骤）。
-        /// </param>
-        /// <summary>执行一条 UDS 诊断服务（完整参数形式，默认允许传输层重发）。</summary>
-        public Task<UdsServiceResult> ExecuteAsync(
+        /// <summary>执行一条 UDS 诊断服务（完整参数形式；响应超时不重发请求）。</summary>
+        public async Task<UdsServiceResult> ExecuteAsync(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
             byte[]? dataPayload = null, CancellationToken ct = default,
             bool suppressDiagnosticEvent = false)
-            => ExecuteAsync(sid, subFunction, dataIdentifier, dataPayload, ct, suppressDiagnosticEvent, allowRetry: true);
-
-        /// <summary>执行一条 UDS 诊断服务（允许控制传输层是否重发）。</summary>
-        public async Task<UdsServiceResult> ExecuteAsync(
-            byte sid, byte? subFunction, byte[]? dataIdentifier, byte[]? dataPayload,
-            CancellationToken ct, bool suppressDiagnosticEvent, bool allowRetry)
         {
             ThrowIfDisposed();
             ThrowIfNotOpen();
@@ -631,7 +620,7 @@ namespace Allinone.Services.Uds.Core
                         _sessionState.Touch();
 
                         IsoTpTransactionResult txResult = isFirstResponse
-                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct, allowRetry)
+                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct, allowRetry: false)
                             : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
 
                         if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
@@ -896,7 +885,7 @@ namespace Allinone.Services.Uds.Core
                     _sessionState.Touch();
 
                     IsoTpTransactionResult txResult = isFirstResponse
-                        ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct)
+                        ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct, allowRetry: false)
                         : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
 
                     if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)

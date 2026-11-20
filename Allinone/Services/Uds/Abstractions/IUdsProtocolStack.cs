@@ -74,16 +74,6 @@ namespace Allinone.Services.Uds.Abstractions
             byte[]? dataPayload = null, CancellationToken ct = default,
             bool suppressDiagnosticEvent = false);
 
-        /// <summary>
-        /// 执行一条 UDS 诊断服务（允许控制传输层是否重发）。
-        /// 用于安全访问 RequestSeed 等不可重发的握手步骤：<paramref name="allowRetry"/> = false
-        /// 时传输层仅发送一次、超时即放弃，避免重复请求干扰 ECU 安全状态机。
-        /// 其余语义同 <see cref="ExecuteAsync(byte, byte?, byte[]?, byte[]?, CancellationToken, bool)"/>。
-        /// </summary>
-        Task<UdsServiceResult> ExecuteAsync(
-            byte sid, byte? subFunction, byte[]? dataIdentifier, byte[]? dataPayload,
-            CancellationToken ct, bool suppressDiagnosticEvent, bool allowRetry);
-
         /// <summary>执行原始 UDS 请求（跳过验证，用于底层调试）</summary>
         Task<UdsServiceResult> ExecuteRawAsync(byte[] requestData, byte expectedSid, CancellationToken ct = default);
 
