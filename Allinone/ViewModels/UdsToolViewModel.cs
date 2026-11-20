@@ -351,6 +351,8 @@ namespace Allinone.ViewModels
                     {
                         await _udsStack.CloseAsync();
                         IsTesterPresentRunning = false;
+                        // 口径 B：断链后清空待补勾标志，重连时按最新页面激活状态重新决策
+                        _pendingAutoTesterPresent = false;
                         LogInfo("[UDS] CAN 断开，协议栈已自动关闭");
                     }
                     // P1-25：断开后栈状态同步（命令使能随 IsUdsStackOpen 通知刷新）
@@ -425,8 +427,18 @@ namespace Allinone.ViewModels
 
                 // 栈成功打开 → 自动勾选「诊断在线」：走属性 setter 复用启停/回退/销毁守卫
                 // 机制（单一入口），启动 TesterPresent 维持总线会话；
-                // 断开连接时 OnCanConnectionChangedAsync 自动取消勾选（成对生命周期）
-                IsTesterPresentRunning = true;
+                // 断开连接时 OnCanConnectionChangedAsync 自动取消勾选（成对生命周期）。
+                // 仅当页面处于激活态时立即勾选；页面失活（用户在其它视图）时暂缓到
+                // OnNavigatedTo，避免在用户看不见的页面后台悄悄开启 0x3E 周期发送。
+                if (_isUdsViewActive)
+                {
+                    IsTesterPresentRunning = true;
+                }
+                else
+                {
+                    _pendingAutoTesterPresent = true;
+                    LogInfo("[UDS] 协议栈已自动打开（页面未激活），诊断在线将在进入诊断页后自动勾选");
+                }
             }
             return opened;
         }
@@ -990,7 +1002,8 @@ namespace Allinone.ViewModels
         //              → Cancel CTS → 循环捕获 OCE 退出
         //
         //   覆盖场景：
-        //     [S0] 栈成功打开 — TryOpenUdsStackAsync 自动置 true（自动勾选启动）
+        //     [S0] 栈成功打开 — 页面激活时自动置 true（自动勾选启动）；
+        //          页面失活时置 _pendingAutoTesterPresent，进入页面后补勾
         //     [S1] 用户手动启停 — CheckBox TwoWay 自动同步 + 失败回退
         //     [S2] CAN 断开 — CloseAsync 内部停止 TP + VM 复位 CheckBox（自动取消勾选）
         //     [S3] 协议栈未打开时启动 — Warn + Rollback 回退；停止方向静默回退
@@ -1002,6 +1015,16 @@ namespace Allinone.ViewModels
         // ════════════════════════════════════════════════════════════════
 
         private bool _isTesterPresentRunning;
+
+        /// <summary>当前 UDS 页面是否为激活视图（由 INavigationAware 维护）。</summary>
+        private bool _isUdsViewActive;
+
+        /// <summary>
+        /// 页面未激活期间协议栈被自动打开 → 暂缓自动勾选「诊断在线」，
+        /// 待再次进入页面（OnNavigatedTo）时补勾并启动 TesterPresent。
+        /// </summary>
+        private bool _pendingAutoTesterPresent;
+
         /// <summary>
         /// TwoWay 绑定到 CheckBox.IsChecked。用户点击 CheckBox 时 WPF 自动写入此属性，
         /// setter 触发异步启停 TesterPresent 循环；操作失败时自动回退状态。
@@ -2629,6 +2652,18 @@ namespace Allinone.ViewModels
         {
             LogInfo($"[{nameof(UdsToolViewModel)}] 页面激活");
 
+            // 先置激活标志：其后由 RefreshCanStatus 触发的栈打开会立即勾选「诊断在线」
+            _isUdsViewActive = true;
+
+            // 口径 B：页面失活期间栈已被自动打开 → 进入页面时补勾「诊断在线」
+            // （放在 RefreshCanStatus 之前，避免快照刷新后栈刚打开、pending 已被清空）
+            if (_pendingAutoTesterPresent)
+            {
+                _pendingAutoTesterPresent = false;
+                if (_udsStack?.IsOpen == true && !_isTesterPresentRunning)
+                    IsTesterPresentRunning = true;
+            }
+
             // 每次导航进入刷新 CAN 状态（快照 → 展示属性 → IsCanConnected setter 联动协议栈打开）：
             // - 首次进入：此处是协议栈自动打开的触发点（原在构造函数，构造期 UI 未就绪且续体无守卫）
             // - 再次进入：兜底纠正离开期间可能漏通知的陈旧状态（观察者回调之外的第二道防线）
@@ -2655,6 +2690,9 @@ namespace Allinone.ViewModels
 
         public void OnNavigatedFrom(NavigationContext navigationContext)
         {
+            // 口径 B 只延迟「自动勾选」的时机：离开页面不停止已开启的 TesterPresent
+            _isUdsViewActive = false;
+
             // P1-2：导航离开即取消在途请求（并重建令牌，页面 KeepAlive 常驻，下次进入需可用令牌）
             _requestScope.Reset();
             CancelBatchIfRunning();
@@ -2726,6 +2764,8 @@ namespace Allinone.ViewModels
                 var needClose = stack.IsOpen;
                 // 字段直写：不触发 setter（防止 setter 内逻辑与关栈竞态）
                 _isTesterPresentRunning = false;
+                _isUdsViewActive = false;
+                _pendingAutoTesterPresent = false;
                 // 允许事件回调的 TP 启动续体立即看到标志位变化
                 RaisePropertyChanged(nameof(IsTesterPresentRunning));
 

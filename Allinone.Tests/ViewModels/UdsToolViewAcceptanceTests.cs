@@ -341,8 +341,8 @@ public class UdsToolViewAcceptanceTests
             })
             .Returns(Task.CompletedTask);
 
-        // 连接 → 协议栈自动打开 → 自动勾选「诊断在线」并按 3s 周期启动 TesterPresent
-        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        // 页面激活 + 连接 → 协议栈自动打开 → 自动勾选「诊断在线」并按 3s 周期启动 TesterPresent
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(null!));
         await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
             "连接流程应在 2s 内打开协议栈");
 
@@ -357,6 +357,40 @@ public class UdsToolViewAcceptanceTests
             "断开后 IsUdsStackOpen 应变为 false");
 
         vm.IsTesterPresentRunning.Should().BeFalse("断开连接后应自动取消勾选诊断在线");
+    }
+
+    [Fact(DisplayName = "AC-70 页面失活时自动开栈不勾选诊断在线，进入页面后补勾")]
+    public async Task AC70_InactivePage_DefersTesterPresentUntilNavigatedTo()
+    {
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        SetupTesterPresentMock();
+
+        bool stackOpen = false;
+        _udsStackMock.SetupGet(s => s.IsOpen).Returns(() => stackOpen);
+        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+            .Callback(() => stackOpen = true)
+            .ReturnsAsync(true);
+
+        bool startCalled = false;
+        _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback(() => startCalled = true)
+            .Returns(Task.CompletedTask);
+
+        // 页面未激活（用户停留在其它视图）→ CAN 连接自动打开协议栈
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "页面失活时协议栈仍应自动打开");
+
+        startCalled.Should().BeFalse("页面未激活时不得在后台启动 TesterPresent");
+        vm.IsTesterPresentRunning.Should().BeFalse("页面未激活时诊断在线不得自动勾选");
+
+        // 进入 UDS 页面 → 补勾「诊断在线」并启动 TesterPresent
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(null!));
+        await WaitUntilAsync(() => startCalled, TimeSpan.FromSeconds(2),
+            "进入页面后应补勾诊断在线并启动 TesterPresent");
+        vm.IsTesterPresentRunning.Should().BeTrue("进入页面后应补勾诊断在线");
     }
 
     #endregion
