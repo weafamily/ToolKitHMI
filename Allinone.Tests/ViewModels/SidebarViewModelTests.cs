@@ -74,7 +74,7 @@ namespace Allinone.Tests.ViewModels
             children.Should().HaveCount(9);
             children.Select(item => item.Title).Should().Equal(
                 "CAN调试", "UDS诊断", "INPUT", "OUTPUT", "ANALOG",
-                "解析源代码导出JSON文件", "生成IO测试代码", "NVM接口自动Mapping", "RTE接口映射检查");
+                "解析源代码导出JSON文件", "生成IO测试代码", "EPRM接口自动Mapping", "RTE接口映射检查");
             children.Select(item => item.TargetView).Should().Equal(
                 "CanToolView", "UdsToolView", "InputDataView", "OutputDataView", "AnalogDataView",
                 "HwaJsonGenerationView", "HwaCodeGenerationView", "EprmSignalMappingView", "CddSignalMappingView");
