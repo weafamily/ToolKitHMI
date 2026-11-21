@@ -45,7 +45,7 @@
 | 命令 | 加载配置 / 导出配置（左栏「UDS 诊断配置」面板底部）；开始诊断 / 批量执行(停止) / 命令执行（中栏「UDS 诊断服务」面板底部单行 3 列，自左至右为 命令执行 / 批量执行 / 开始诊断）；清空日志（右栏日志列表右键菜单） | `xaml:978-998`（加载/导出）、`xaml:533-575`（发送/批量/命令执行）、`xaml:767-773`（日志右键菜单） | 加载/导出配置停靠左栏底部并排（2 列，`Margin="14,0,14,10"`，按钮 `Height="34"` + `Padding="16,0"` 与中栏圆形按钮等高；两按钮间距 8px——导出配置 `Margin="8,0,0,0"`，与中栏按钮/圆形按钮间距一致）；中栏单行 3 列（`Margin="14,0,14,10"`，与左栏按钮及右栏进度条统一左右 14 / 底 10 内边距，三栏底边对齐）：列0=命令执行、列2=开始诊断（等宽描边按钮，`Height="34"` 与圆形按钮等高、`Padding="16,0"`，均贴底），列1=`Auto` 宽度的批量执行按钮——正圆形（34×34，`UdsBatchCircularButtonStyle`，`Margin="8,0,8,0"`，同样贴底、行高与其一致）：默认浅蓝 600 填充 + 白色 ▶，执行中红底 + ■（无悬停文本提示），悬停/按下用半透明黑叠层加深；「清空日志」改为日志 ListBox 右键菜单项（`ContextMenu` 经 `PlacementTarget.DataContext` 绑定 `ClearLogCommand`），同菜单另有「保存日志」预留项（禁用 + `ToolTipService.ShowOnDisabled` 提示「功能开发中」，后续接入导出逻辑）；菜单样式 `UdsLogContextMenuStyle`（白底圆角 6px + 1px 边框 + 投影浮层）、项模板 `UdsLogContextMenuItemTemplate`（图标取自 `Tag` 的 Segoe MDL2 字形）配 `UdsLogContextMenuItemStyle`（清空：悬停 `#FFEBEE` 红底红字）/ `UdsLogContextMenuSaveItemStyle`（保存：悬停 `#E3F2FD` 蓝底蓝字），禁用均为灰字——`xaml:315-405`。Outlined 描边样式（参考 HwaCodeGenerationView 帧ID校验按钮：透明底 + 1px 描边 + 圆角，悬停/按下浅色填充经派生样式 Style.Triggers 覆写），保留原配色——描边/文字用原色（Blue 700/Teal 600/Indigo 600/Cyan 700）+ 对应 50/100 色阶悬停/按下填充；禁用淡入淡出统一由 `UdsSmallButtonStyle` 基模板（`IsEnabled=False` 触发器 Enter/Exit Storyboard，Setter 兜底初始禁用视觉 + `RemoveStoryboard` 防快速开关动画叠加，`xaml:173-200`）。三执行按钮互斥禁用采用 180ms 淡入淡出过渡 |
 | 开关 | 诊断在线 / $2E BackRead / UDS 诊断配置 | `xaml:429`/`:438`/`:447` | 三个 CheckBox（TwoWay）；「诊断在线」在页面激活时随协议栈打开自动勾选（勾选后立即发送首帧 0x3E 80，随后按 3s 周期）、页面失活期间暂缓到进入页面后补勾、CAN 断开自动取消（见 UC-05）；「UDS 诊断配置」控制左栏配置面板显隐（默认勾选/展开） |
 | 进度 | 批量进度条（进度条居中；Failed/Success/进度计数在其下方居中并底部贴齐）（右栏日志列表底部） | `xaml:801-826` | 绑定 `BatchProgressValue`/`Maximum`/`BatchFailedCount`/`BatchSucceededCount`/`BatchTotalCount`；无背景、无分隔线、无圆角（与中栏底部按钮同底色），停靠底部 `Margin="14,0,14,4"`：进度条在上、提示文字在下（间距 5px，提示行固定 `Height="13"`、水平居中），进度条中线恒为距底 27（= 按钮 34/2 + 底 10），与按钮高度中线对齐；左右 14 与左/中栏按钮对齐；计数文案为英文 Failed（红）/Success（绿），进度灰；进度条 10px 胶囊，轨道 `#BBDEFB` 描边 + `#42A5F5→#1976D2` 渐变填充（`Styles/ProgressBarStyles.xaml`） |
-| 日志 | ListBox 卡片行（首行左侧=时间、右侧=卡片序号 `#n`（从 1 递增，清空日志后重新计数）；服务描述行；请求行=逐帧报文（每帧独立一行、左对齐，自带 CAN ID + 帧长 + 帧数据；多帧请求时 ECU 回应的 RX 流控帧 `30 xx` 按总线真实顺序夹在请求帧之间，按接收侧配色（肯定响应绿/否定响应橙），测试端发送的 TX 流控帧仍在响应列）；响应行=逐帧报文（每帧独立一行、左对齐，自带自身 CAN ID + 帧长 + 帧数据；接收首帧/连续帧/流控帧均带 ID 与长度，按真实时间顺序）；右列=响应解析/NRC 描述（0x19 肯定响应逐条列出全部 DTC：`-->DTC Analyze`、`-->DTC Number:n`、每条 `$XXXXXX SS ### 描述 ###`——描述查 `DtcDescriptionCatalog`（配置 `DtcDescriptions` 节），未收录回退「未定义的故障码」，仅 0x02/0x0A（DTCAndStatusRecord 列表）统计；0x04/0x06 为快照/扩展数据记录，不按 DTC 列表计数；右列随内容自然展开，无内部滚动条） | `xaml:856-1053`（`ItemTemplate` `:893-1052`） | 行虚拟化 + Recycling + `VirtualizingPanel.ScrollUnit="Pixel"`（注意：这些附加属性须写在 ListBox 上——面板从宿主 ItemsControl 读取，写进 ItemsPanel 反而无效） + `ListBoxAutoScrollBehavior`（`xaml:891-893`）：**只在新增日志/卡片长高时跟随**——触发信号：集合 `Add/Reset`、`ScrollViewer` 的 extent 增长（Pending→终态原地补全长高，不产生集合变更）；`LayoutUpdated` 仅在存在待跟随内容时补触发，**不再按“距底 >1px”无条件滚动**（否则手动拖条时虚拟化估高替换、滚动条视觉状态刷新等布局噪声会把用户拉回底部）；手动滚动（滚轮/键盘导航/拖条）记录时间戳，其后 600ms 内的 extent 变化视为估高噪声、不标记跟随，故拖动松手不会弹回底部；新日志不受该抑制（停在中上位置时新日志到达仍会拉到底部）；落点用 `ScrollToEnd()` 并循环“布局→滚动”（最多 8 轮、距底 ≤1px 即停）收敛到真实末尾，替代 `ScrollIntoView` 的“顶对齐”语义与估高偏差；100ms 尾沿节流合并批量通知，日志风暴下至多每窗口一次滚动；序号由 `UdsLogEntry.Sequence`（`AddDiagnosticLog` 入列前赋值）驱动，列表裁剪/容器回收不影响序号；每行高度随内容自适应（Auto），长报文完整展开不截断；响应报文逐帧着色（`ResponseFrameRows` + ItemsControl）：接收帧按响应状态着色（肯定 `UdsGreen`、否定 `#E65100`），发送方向流控帧（TX `30 xx`）使用请求侧棕色 `#6D4C41`，与请求行一致；右列描述肯定响应 `#333333`、否定响应同报文长度的橙色 `#E65100` |
+| 日志 | ListBox 卡片行（首行左侧=时间、右侧=卡片序号 `#n`（从 1 递增，清空日志后重新计数）；服务描述行；请求行=逐帧报文（每帧独立一行、左对齐，自带 CAN ID + 帧长 + 帧数据；多帧请求时 ECU 回应的 RX 流控帧 `30 xx` 按总线真实顺序夹在请求帧之间，按接收侧配色（肯定响应绿/否定响应橙），测试端发送的 TX 流控帧仍在响应列）；响应行=逐帧报文（每帧独立一行、左对齐，自带自身 CAN ID + 帧长 + 帧数据；含 0x78 中间响应段与最终响应段，接收首帧/连续帧/流控帧均带 ID 与长度，按真实时间顺序）；右列=响应解析/NRC 描述（0x19 肯定响应逐条列出全部 DTC：`-->DTC Analyze`、`-->DTC Number:n`、每条 `$XXXXXX SS ### 描述 ###`——描述查 `DtcDescriptionCatalog`（配置 `DtcDescriptions` 节），未收录回退「未定义的故障码」，仅 0x02/0x0A（DTCAndStatusRecord 列表）统计；0x04/0x06 为快照/扩展数据记录，不按 DTC 列表计数；右列随内容自然展开，无内部滚动条） | `xaml:856-1053`（`ItemTemplate` `:893-1052`） | 行虚拟化 + Recycling + `VirtualizingPanel.ScrollUnit="Pixel"`（注意：这些附加属性须写在 ListBox 上——面板从宿主 ItemsControl 读取，写进 ItemsPanel 反而无效） + `ListBoxAutoScrollBehavior`（`xaml:891-893`）：**只在新增日志/卡片长高时跟随**——触发信号：集合 `Add/Reset`、`ScrollViewer` 的 extent 增长（Pending→终态原地补全长高，不产生集合变更）；`LayoutUpdated` 仅在存在待跟随内容时补触发，**不再按“距底 >1px”无条件滚动**（否则手动拖条时虚拟化估高替换、滚动条视觉状态刷新等布局噪声会把用户拉回底部）；手动滚动（滚轮/键盘导航/拖条）记录时间戳，其后 600ms 内的 extent 变化视为估高噪声、不标记跟随，故拖动松手不会弹回底部；新日志不受该抑制（停在中上位置时新日志到达仍会拉到底部）；落点用 `ScrollToEnd()` 并循环“布局→滚动”（最多 8 轮、距底 ≤1px 即停）收敛到真实末尾，替代 `ScrollIntoView` 的“顶对齐”语义与估高偏差；100ms 尾沿节流合并批量通知，日志风暴下至多每窗口一次滚动；序号由 `UdsLogEntry.Sequence`（`AddDiagnosticLog` 入列前赋值）驱动，列表裁剪/容器回收不影响序号；每行高度随内容自适应（Auto），长报文完整展开不截断；响应报文逐帧着色（`ResponseFrameRows` + ItemsControl）：接收帧按响应状态着色（肯定 `UdsGreen`、否定 `#E65100`），0x78 中间响应段（`IsResponsePending`）使用中性蓝灰 `#546E7A`，发送方向流控帧（TX `30 xx`）使用请求侧棕色 `#6D4C41`，与请求行一致；右列描述肯定响应 `#333333`、否定响应同报文长度的橙色 `#E65100` |
 | 服务描述 | 标题行服务名 + 子功能 | `UdsLogEntry.ServiceDescription` ← `UdsServiceRegistry` | 形如 `< Diagnostic Session Control ---> 扩展会话 >`；未登记 SID 回退 `0x{SID:X2}`（见 4.3 字段表） |
 
 ### 1.4 非功能需求
@@ -429,22 +429,22 @@ UdsProtocolStack ─ UdsRequestPipeline / UdsSessionStateMachine / IUdsServiceFa
 
 ### 4.3 事件契约
 
-**`DiagnosticEvent : EventHandler<UdsLogEntry>`**——**两阶段发布**（长耗时 0x78 等待期间 UI 即时可见请求）：阶段一（`PublishPendingRequest`，`UdsProtocolStack.cs:1073`）在请求发送前发布 `Status=Pending` 行（请求列/DLC 已就绪、响应列留空）；阶段二（`OnDiagnosticEvent`，`UdsProtocolStack.cs:1103`）在最终响应/超时/取消/异常时发布携带同一 `PendingId` 的完整行。VM 按 `PendingId` 原行补全（`VM:991-1022`），行位置与滚动位置不变；SPR 分支、发送前失败（校验/未启用/构建失败）为单阶段事件（`PendingId=0`，直接整行追加）。字段表：
+**`DiagnosticEvent : EventHandler<UdsLogEntry>`**——**三阶段发布**（长耗时 0x78 等待期间 UI 即时可见请求与中间响应）：阶段一（`PublishPendingRequest`，`UdsProtocolStack.cs:1073`）在请求发送前发布 `Status=Pending` 行（请求列/DLC 已就绪、响应列留空）；阶段 1.5（`PublishPendingProgress`，`UdsProtocolStack.cs:1212`）在每次收到 NRC 0x78 时按同一 `PendingId` 原位刷新进度行（响应列已含本次 0x78 帧、状态仍为 Pending）；阶段二（`OnDiagnosticEvent`，`UdsProtocolStack.cs:1103`）在最终响应/超时/取消/异常时发布携带同一 `PendingId` 的完整行。VM 按 `PendingId` 原行合并（`VM:1075-1118`），行位置与滚动位置不变；SPR 分支、发送前失败（校验/未启用/构建失败）为单阶段事件（`PendingId=0`，直接整行追加）。字段表：
 
 | 字段 | 类型 | 取值 |
 |---|---|---|
-| `PendingId` | `long` | 两阶段关联 ID（阶段一/阶段二配对）；0=单阶段事件（发送前失败/SPR） |
+| `PendingId` | `long` | 阶段关联 ID（阶段一/阶段 1.5/阶段二配对）；0=单阶段事件（发送前失败/SPR） |
 | `Timestamp` | `string` | `HH:mm:ss.fff`；`TimeDisplay` 原样返回完整串（含毫秒，`UdsLogEntry.cs:20`） |
 | `Direction` | `string` | `{txId:X}(dlc={reqDlc})→{rxId:X}(dlc={respDlc})`；dlc 为该方向实际总线传输总字节数（实测帧日志收发帧长度求和，无帧日志时按编码规则推测；`UdsProtocolStack.cs:986`）；`CanIdDisplay` 用正则剔除 `(dlc=…)`（`UdsLogEntry.cs:33`）；`RequestCanId`/`ResponseCanId` 按 `→` 切分并剔除 `(dlc=…)` 后物化（错误行 `>>>` 等无箭头输入回退空串）；Pending 行为 `{txId:X}(dlc={reqDlc})→{rxId:X}`（响应 DLC 待补全） |
 | `Service` | `string` | `0x{Sid:X2}`；`ServiceDescription` 由 `UdsServiceRegistry.Find(sid)` 生成——命中子功能（RequestData 中 SID 后首字节）→ `< 服务名 --->子功能名 >`，命中服务无子功能 → `< 服务名 >`，未登记 SID → `0x{SID:X2}`；0x27 按奇偶子功能状态机描述「安全访问0x{子功能:X2}请求种子/验证密钥」（直接展示报文子功能字节，不做等级换算） |
 | `RequestData` | `string` | 请求 ISO-TP 有效字节流（实测帧优先：`BuildFrameStreamHex` 取**首次传输尝试**的帧字节流——超时重发场景 3 次重发去重只显示 1 次，重发次数由超时错误信息「已重发 N 次」注明；无帧日志时回退 `BuildIsoTpMessageHex` 推测，SF PCI 携带净荷长度声明如 `02 10 03`；各帧 PCI 头 + 净荷，空格分隔）；显示经 `RequestDataLines` 逐帧行渲染（`SelectRequestFrames`：发送方向请求帧 SF/FF/CF + **接收方向 ECU 回应的流控帧 `30 xx`**，按总线真实顺序夹在请求帧之间），`RequestDataLength` 给出有效字节数；Pending 行同样按 ISO-TP 编码渲染（含 PCI 头，与完成行同构——`FormatRequestDisplay(requestData, null)` 推测兜底） |
-| `ResponseData` | `string` | **帧级完整交换流**——最终有效响应段的 RX 帧 + 测试端流控帧（TX `30 xx`），按帧日志真实时间顺序串联（含各帧 ISO-TP PCI/物理填充），与标准总线数据流逐帧一致；`ResponseDataLength` 按显示字节计数（含流控帧）；Pending 行为空（等待补全） |
+| `ResponseData` | `string` | **帧级完整交换流**——全部接收帧（含 0x78 中间响应段与最终响应段）+ 测试端流控帧（TX `30 xx`），按帧日志真实时间顺序串联（含各帧 ISO-TP PCI/物理填充），与标准总线数据流逐帧一致；`ResponseDataLength` 按显示字节计数（含流控帧）；阶段一 Pending 行为空，阶段 1.5 起填充已收帧交换流 |
 | `ResponsePayload` | `string` | 重组后的 UDS 净荷 HEX（不含 PCI/填充/流控），供 `ResponseDetailLines` 解析响应数据 |
 | `Status` | `UdsResponseStatus` | Positive/Negative/Timeout/Validation/Fail/Error/Exception/CanNotConnected/**Pending**（两阶段瞬态等待态，`UdsResponseStatus.cs:13`） |
 | `NrcCode` | `byte?` | 仅 `Negative` 有效 |
 | `StatusDetail` | `string` | 校验错误/中止原因等；传输超时含「响应超时 (Nms)，已重发 N 次仍无响应」 |
 | `IsPositive` | `bool` | 状态列染色依据：正响应绿/其余红/等待响应蓝（`xaml:813-826`）；同时是状态列文本 `StatusDisplay`（`UdsLogEntry.cs:118`）的输入之一，故 setter 变更须一并通知 `StatusDisplay`——两阶段合并先置 `Status` 再置 `IsPositive`，漏通知会使肯定响应文本停留在 "Negative"（仅配色变绿） |
-| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 收发帧级证据：响应列交换流（RX 帧 + TX 流控帧）与请求列帧流的唯一数据来源，亦供 DLC 实测；超时重发场景**保留全部重发帧**（与请求列去重互补）；Pending 行为空 |
+| `FrameLogs` | `IReadOnlyList<IsoTpFrameLog>` | 收发帧级证据：响应列交换流（全部 RX 帧 + TX 流控帧）与请求列帧流的唯一数据来源，亦供 DLC 实测；超时重发场景**保留全部重发帧**（与请求列去重互补）；阶段一 Pending 行为空，阶段 1.5/阶段二携带 |
 
 **`SessionChanged : EventHandler<UdsSessionInfo>`**（载荷 `UdsSessionInfo.cs:26`）：`EcuAddress`、`CurrentSession`（`SessionType?`，null=未激活）、`SecurityLevel`（`Locked/Level1/Level3/Level5`）、`TesterPresentStatus`、`LastActivity`；派生 `CurrentSessionDisplay`（`:41`）、`SecurityLevelDisplay`（`:45`）直接绑定工具栏。VM 侧记 Info 后整体替换 `SessionInfo`（`VM:180-185`）。
 
@@ -664,6 +664,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | AC-86 | `Service="0x27"`，`RequestData` 子功能 01/02/03/04 | 读 `ServiceDescription` | 依次 `"< Security Access ---> 安全访问0x01请求种子 >"`/`安全访问0x02验证密钥`/`安全访问0x03请求种子`/`安全访问0x04验证密钥`；`27 61` → `安全访问0x61请求种子`（直接展示报文中子功能字节的十六进制值，不再换算安全等级，`UdsLogEntryTests`） |
 | AC-87 | `UdsTiming.GetValidCanFdLength(length)`，length 取 0/8/9/12/33/34/36/48/49/65 | 调用静态方法 | 依次返回 0/8/12/12/48/48/48/48/64/64（≥length 的最小合法 CAN FD 长度；>64 截到 64，`IsoTpFrameParserTests`） |
 | AC-88 | FD 模式编码 34B 净荷（0x27 02 + 32B 密钥） | `IsoTpFrameEncoder.EncodeSingleFrame(data, fdFrame:true)` | 帧长 48（SF escape：`00 22 …`），尾部以 `UdsTiming.CanFdPaddingByte` 填充；`FormatIsoTpFrames` 兜底渲染同样输出 48 字节（`IsoTpFrameParserTests`/`UdsMessageFormatterTests`） |
+| AC-89 | 栈打开，适配器连续返回 `7F 22 78` ×3 后返回 `62 F1 90 01` | 订阅 `DiagnosticEvent` 收集条目，比较 `PendingId` 与 `ResponseData` | 首条 Pending（PendingId=X）之后每次 0x78 追加一条 `Status=Pending` 且 `PendingId=X` 的进度事件，响应列已含此前全部 RX 帧；最终 `Status=Positive` 事件 `PendingId=X`，响应列包含 3 段 0x78 + 最终正响应；VM 侧同 ID 只保留一行（`UdsProtocolStackTests.ExecuteAsync_Nrc78_PublishesProgressPerPendingWithSamePendingId` / `UdsLogEntryTests.ResponseFrameRows_ResponsePendingSegment_FlaggedAndKept`） |
 
 ### 6.2 边界与异常场景
 
@@ -674,8 +675,8 @@ $Cmd:{cmd1},{cmd2},...,{name}
 | 通道号 `-1` | `GetConnectedChannel()=-1` | 不调 `OpenAsync`；Warn「无法获取已连接的 CAN 通道」 | `VM:337` |
 | 命令序列失败中止 | 任一条 `Success=false` 或返回 null | 立刻 break，后续命令不执行；**不追加** VM 合成错误日志行（失败由协议栈 DiagnosticEvent 呈现，Warn 记序列中止上下文）；见 AC-71 | `VM:1925-1941` |
 | 命令序列取消 | 执行中 `OnNavigatedFrom` | 抛 OCE 被捕获，记 **Info**（非 Error）；`IsSending` 复位；锁释放 | `VM:1892`、`:1953-1957` |
-| NRC 0x78 重试 | 协议栈连续返回 `7F xx 78` | ISO 14229-2 语义：每次收到 0x78（含 ECU 连发）重启 P2* 窗口继续等待、不重发请求、不设次数上限；仅当 P2* 窗口内 ECU 无任何响应（含后续 0x78）→ 传输层窗口超时 → `TimeoutException` → `Status=Timeout`；P2* 窗口初值取连接配置 `P2StarTimeoutMs`，收到 0x50 正响应后按 ECU 广播的 P2*ServerMax（字节 4-5，单位 10ms）覆盖。等待期间诊断行以 **Pending** 态先行上屏（请求列即时可见），最终结果原行补全 | `UdsProtocolStack.cs:605-616`（策略构建 `:190-193`）、`:663-668`（时序采纳 `:727-747`） |
-| 两阶段发布（UI 时效性） | 单条/批量/命令序列请求进入传输（含 0x78 长等待） | 阶段一 Pending 行发送即上屏（`StatusDisplay=Pending`、蓝色中性徽标、响应列空）；阶段二最终结果携带同一 `PendingId` 原行补全（不追加新行，行位置/滚动位置不变）；Pending 行被上限裁剪淘汰或日志已清空 → 完成事件回退为新行追加；取消路径对已上屏 Pending 行补全 `Timeout` 终态（防悬挂） | `UdsProtocolStack.cs:1073-1101`（阶段一）、`VM:991-1022`（原行补全）、`VM:1028-1041`（字段拷贝） |
+| NRC 0x78 重试 | 协议栈连续返回 `7F xx 78` | ISO 14229-2 语义：每次收到 0x78（含 ECU 连发）重启 P2* 窗口继续等待、不重发请求、不设次数上限；每次 0x78 按同一 `PendingId` 即时刷新 Pending 行（阶段 1.5，响应列同步追加本次 0x78 帧）；仅当 P2* 窗口内 ECU 无任何响应（含后续 0x78）→ 传输层窗口超时 → `TimeoutException` → `Status=Timeout`；P2* 窗口初值取连接配置 `P2StarTimeoutMs`，收到 0x50 正响应后按 ECU 广播的 P2*ServerMax（字节 4-5，单位 10ms）覆盖 | `UdsProtocolStack.cs:605-616`（策略构建 `:190-193`）、`:663-668`（时序采纳 `:727-747`）、`:1212-1245`（阶段 1.5） |
+| 三阶段发布（UI 时效性） | 单条/批量/命令序列请求进入传输（含 0x78 长等待） | 阶段一 Pending 行发送即上屏（`StatusDisplay=Pending`、蓝色中性徽标、响应列空）；阶段 1.5 每次 0x78 按同一 `PendingId` 原位刷新帧日志（状态保持 Pending，不新增行）；阶段二最终结果携带同一 `PendingId` 原行合并（不追加新行，行位置/滚动位置不变）；Pending 行被上限裁剪淘汰或日志已清空 → 完成事件回退为新行追加；取消路径对已上屏 Pending 行补全 `Timeout` 终态（防悬挂） | `UdsProtocolStack.cs:1073-1101`（阶段一）、`:1212-1245`（阶段 1.5）、`VM:1075-1118`（阶段 1.5/二原行合并） |
 | 0x78 期间批量耗时 | 单条 DID 耗时远大于 P2(50ms) | 每条记 Info「耗时=Nms」，用于识别重发/等待 | `VM:2172-2173` |
 | TesterPresent 竞态（快速连点） | 连续 true/false/true | 协议栈 `Start` 内部先 `Stop` 等旧循环退出，不出现双循环；UI 状态与 `_udsStack.IsTesterPresentRunning` 一致 | `UdsProtocolStack.cs:759`、`VM:2032` |
 | TP 与诊断请求隔离 | TP 运行中发单条诊断 | TP 走功能寻址 `0x7DF` + `SuppressPositiveResponse`，不注册接收器，不占用 `_rxId` 响应队列 | `UdsProtocolStack.cs:809-814`、`:533-543` |
@@ -803,3 +804,18 @@ $Cmd:{cmd1},{cmd2},...,{name}
 - **显示成员物化**：CAN ID 解析与分行格式在 `Direction`/`RequestData`/`ResponseData` 写入时求值，卡片行回收重建时零重复计算。
 
 **测试**：`UdsLogEntryTests`（TimeDisplay 含毫秒、Request/ResponseCanId 解析与无箭头回退、8 字节分行与有效字节计数、ServiceDescription 服务/子功能/未登记/0x27 状态机）、`IsoTpFrameParserTests`（CAN FD 最小 8 字节填充改用 `CanFdPaddingByte`、34B 密钥 → 48B 合法帧、`GetValidCanFdLength` 边界）、`UdsMessageFormatterTests`（escape 34B → 48B 兜底渲染与填充字节）。对应验收点 AC-82~AC-88。
+
+---
+
+## 11. 更新记录（2026-11-21 · 0x78 中间响应即时上屏 + 响应列完整交换流）
+
+**问题**：0x78 长等待期间只有阶段一 Pending 行（响应列为空），ECU 已回传的 `7F xx 78` 帧要等最终响应到达才一次性出现；响应列此前只取“最终有效响应段”，中间帧被丢弃，无法与总线数据流逐帧核对。
+
+**方案**：
+- 新增阶段 1.5：`PublishPendingProgress` 在每次识别到 NRC 0x78 后，按同一 `PendingId` 发布 `Status=Pending` 进度行，`ResponseData` 取当前全部帧日志交换流；订阅者异常隔离，不影响协议栈主流程（`Core/UdsProtocolStack.cs`）。
+- `UdsMessageFormatter.SelectExchangeFrames` 由“最后一段接收帧”改为**全部接收帧（含全部 0x78 中间响应段）+ 发送方向流控帧**；响应列与 `BuildExchangeStreamHex` 共用该口径。
+- `UdsLogEntry.BuildFrameRows` 跟踪响应段的 0x78 状态并标记 `IsResponsePending`；XAML 以中性蓝灰 `#546E7A` 渲染中间段，与最终肯定绿/否定橙区分（`Models/Uds/UdsLogEntry.cs`、`Views/UdsToolView.xaml`）。
+- `UdsToolViewModel.CompletePendingEntry` 泛化为 `MergePendingEntry`，阶段 1.5 与阶段二共用；命中既有 Pending 行时原位合并、不新增行（`ViewModels/UdsToolViewModel.cs`）。
+- DLC 口径不变：`CalculateResponseDlc` 仍只计最终有效响应段，0x78 帧不计入 DLC。
+
+**测试**：`UdsProtocolStackTests.ExecuteAsync_Nrc78_PublishesProgressPerPendingWithSamePendingId`（两次 0x78 → 4 条事件、同 `PendingId`、响应列逐次累积、最终行保留全部 0x78 段）、`UdsLogEntryTests.ResponseFrameRows_ResponsePendingSegment_FlaggedAndKept`（0x78 段标记、最终段不标记）。对应验收点 AC-89；全量 1504 项通过。

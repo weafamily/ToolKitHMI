@@ -1038,6 +1038,11 @@
                                                                 <DataTrigger Binding="{Binding IsTx}" Value="True">
                                                                     <Setter Property="Foreground" Value="#6D4C41" />
                                                                 </DataTrigger>
+                                                                <!-- NRC 0x78 中间响应段（非最终响应）：中性蓝灰，
+                                                                     与最终响应的肯定绿/否定橙区分 -->
+                                                                <DataTrigger Binding="{Binding IsResponsePending}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#546E7A" />
+                                                                </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </TextBlock.Style>

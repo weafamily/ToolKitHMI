@@ -658,6 +658,9 @@ namespace Allinone.Services.Uds.Core
 
                             currentTimeout = windowMs;
                             _log?.Info($"[UDS] SID=0x{sid:X2} 收到 NRC 0x78 ResponsePending（第 {pendingBudget.ConsumedCount} 次），重启 P2*={currentTimeout}ms 继续等待");
+                            // 阶段 1.5：0x78 即时上屏——按同一 PendingId 原位刷新，
+                            // 无须等到最终响应才一次性显示全部中间帧
+                            PublishPendingProgress(sid, requestData, allFrameLogs.ToArray(), pendingId);
                             isFirstResponse = false;
                             continue;
                         }
@@ -918,6 +921,8 @@ namespace Allinone.Services.Uds.Core
                         currentTimeout = windowMs;
                         _log?.Info($"[UDS] Raw SID=0x{expectedSid:X2} 收到 NRC 0x78 ResponsePending " +
                                    $"（第 {pendingBudget.ConsumedCount} 次），重启 P2*={currentTimeout}ms 继续等待");
+                        // 阶段 1.5：0x78 即时上屏（与 ExecuteAsync 同构）
+                        PublishPendingProgress(expectedSid, requestData, allFrameLogs.ToArray(), pendingId);
                         isFirstResponse = false;
                         continue;
                     }
@@ -1204,6 +1209,42 @@ namespace Allinone.Services.Uds.Core
             return pendingId;
         }
 
+        /// <summary>
+        /// 两阶段发布（阶段 1.5）：收到 NRC 0x78 中间响应后，以同一 PendingId 原位刷新请求行，
+        /// 使每个 0x78 帧即时上屏——避免长等待期间页面无任何响应帧、最终响应到达才一次性显示。
+        /// 仅刷新展示属性，状态保持 Pending；终态仍由携带同一 PendingId 的最终结果补全。
+        /// </summary>
+        private void PublishPendingProgress(byte sid, byte[] requestData, IReadOnlyList<IsoTpFrameLog> frameLogs, long pendingId)
+        {
+            if (pendingId == 0) return;
+
+            try
+            {
+                int reqDlc = CalculateRequestDlc(requestData, frameLogs);
+                int measuredRespDlc = SumFrameLengths(frameLogs, IsoTpFrameDirection.Receive);
+                int respDlc = measuredRespDlc >= 0 ? measuredRespDlc : 0;
+
+                DiagnosticEvent?.Invoke(this, new UdsLogEntry
+                {
+                    PendingId = pendingId,
+                    Timestamp = DateTime.Now.ToString("HH:mm:ss.fff"),
+                    Direction = $"{_transport.TxId:X}(dlc={reqDlc})→{_transport.RxId:X}(dlc={respDlc})",
+                    Service = $"0x{sid:X2}",
+                    RequestData = FormatRequestDisplay(requestData, frameLogs),
+                    // 中间响应尚无最终净荷：响应列直接取帧日志交换流（含本次 0x78 帧）
+                    ResponseData = UdsMessageFormatter.BuildExchangeStreamHex(frameLogs),
+                    ResponsePayload = string.Empty,
+                    Status = UdsResponseStatus.Pending,
+                    IsPositive = false,
+                    FrameLogs = frameLogs
+                });
+            }
+            catch (Exception ex)
+            {
+                _log?.Error(ex, "[UDS] Pending 进度事件订阅者异常（已隔离，不影响协议栈）");
+            }
+        }
+
         private void OnDiagnosticEvent(UdsServiceResult result, string serviceName, long pendingId = 0)
         {
             try
@@ -1301,7 +1342,8 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 计算响应方向的 DLC：实测 Receive 方向<b>最后一段帧序</b>（最终有效响应）的帧长求和，
-        /// 反映 ECU 侧实际传输的帧字节数——0x78 等多响应场景中间响应字节不计入；
+        /// 反映 ECU 侧实际传输的帧字节数——0x78 等多响应场景中间响应字节不计入
+        /// （响应列已完整展示 0x78 中间响应段，DLC 仍按最终有效响应计量）；
         /// 测试端流控帧（TX 30 xx）属发送方向，不计入响应 DLC（但会出现在响应列交换流中）。
         /// 无帧日志时按编码规则推测兜底。
         /// </summary>
@@ -1376,9 +1418,9 @@ namespace Allinone.Services.Uds.Core
         }
 
         /// <summary>
-        /// 格式化响应列显示：帧级完整交换流——最终有效响应段的接收帧 + 测试端流控帧
-        /// （TX 30 xx），按帧日志真实时间顺序串联（含 PCI/物理填充），与标准总线数据流逐帧一致。
-        /// 无帧日志时按 ISO-TP 编码规则推测兜底。
+        /// 格式化响应列显示：帧级完整交换流——全部接收帧（含 0x78 中间响应段）
+        /// + 测试端流控帧（TX 30 xx），按帧日志真实时间顺序串联（含 PCI/物理填充），
+        /// 与标准总线数据流逐帧一致。无帧日志时按 ISO-TP 编码规则推测兜底。
         /// </summary>
         private static string FormatResponseDisplay(byte[] data, IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {

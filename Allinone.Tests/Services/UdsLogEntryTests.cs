@@ -400,5 +400,28 @@ namespace Allinone.Tests.Services
             rows[9].Text.Should().StartWith("7A5 40 21 ");
             rows[9].IsTx.Should().BeFalse();
         }
+
+        [Fact]
+        public void ResponseFrameRows_ResponsePendingSegment_FlaggedAndKept()
+        {
+            byte[] pending = { 0x03, 0x7F, 0x22, 0x78, 0x00, 0x00, 0x00, 0x00 };
+            byte[] positive = { 0x04, 0x62, 0xF1, 0x90, 0x01, 0x00, 0x00, 0x00 };
+            var entry = new UdsLogEntry
+            {
+                ResponseData = "03 7F 22 78 04 62 F1 90 01",
+                FrameLogs = new List<IsoTpFrameLog>
+                {
+                    new() { Direction = IsoTpFrameDirection.Receive, CanId = 0x7E8, Kind = IsoTpFrameKind.ClassicSingleFrame, RawData = pending },
+                    new() { Direction = IsoTpFrameDirection.Receive, CanId = 0x7E8, Kind = IsoTpFrameKind.ClassicSingleFrame, RawData = positive },
+                }
+            };
+
+            var rows = entry.ResponseFrameRows;
+
+            rows.Should().HaveCount(2);
+            rows[0].Text.Should().Contain("7F 22 78");
+            rows[0].IsResponsePending.Should().BeTrue("0x78 中间响应段以中性色单独标记");
+            rows[1].IsResponsePending.Should().BeFalse("最终正响应不标记为中间响应");
+        }
     }
 }

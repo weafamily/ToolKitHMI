@@ -307,7 +307,7 @@ public IUdsServiceHandler Create(byte sid)
 
 定义三种事件类型，协议栈通过 `EventHandler<>` 委托发布（`UdsStackError` 定义于 `Abstractions/IUdsProtocolStack.cs`，`UdsLogEntry`/`UdsSessionInfo` 定义于 `Models/Uds/`），`UdsToolViewModel` 在构造时订阅：
 
-- **`DiagnosticEvent`** (`EventHandler<UdsLogEntry>`): 每次诊断请求完成时触发，覆盖正响应、负响应（NRC）、传输错误、0x78 等待响应
+- **`DiagnosticEvent`** (`EventHandler<UdsLogEntry>`): 每次诊断请求完成时触发，覆盖正响应、负响应（NRC）、传输错误、0x78 等待响应；另在收到 NRC 0x78 中间响应时按同一 `PendingId` **增量发布**进度行（阶段 1.5），使中间帧即时上屏，最终结果仍由同一 `PendingId` 补全
 - **`SessionChanged`** (`EventHandler<UdsSessionInfo>`): 会话状态机变更时触发。有请求在途（持执行门）时，变更记入该请求的 `SessionChangeCollector`，延迟到**执行权释放后**发布——保证订阅者绝不在持门期间被调用（防同步重入自死锁、异常污染请求结果、慢订阅者拉长持门）；无请求在途（S3 定时器回退、连接/断开）时立即发布
 - **`StackError`** (`EventHandler<UdsStackError>`): 协议栈错误时触发（超时、CAN 通信错误）
 
@@ -1001,3 +1001,18 @@ Tester                    ECU
 **文件**：`Common/CanMessage.cs`、`Hardware/KvaserCanService.cs`、`ViewModels/CanToolViewModel.cs`
 
 `CanMessage` 新增 `AllowTimeoutRetry`（默认 true）。Kvaser `canERR_TIMEOUT` 时，周期帧（`AllowTimeoutRetry=false`）直接返回失败而不重试——超时可能只是"帧已入硬件队列、等待确认超时"，重试会在同一周期发出两帧；下一拍自然重发。单帧/手动路径保持原重试一次语义。
+
+### 15.5 NRC 0x78 中间响应即时上屏 + 响应列完整交换流
+
+**文件**：`Core/UdsProtocolStack.cs`、`Common/UdsMessageFormatter.cs`、`Models/Uds/UdsLogEntry.cs`、`ViewModels/UdsToolViewModel.cs`、`Views/UdsToolView.xaml`
+
+**问题**：阶段一 Pending 行在请求发出后上屏，但响应列要等最终结果才填充；ECU 长处理期间已回传的 `7F xx 78` 帧在 UI 上不可见，且响应列此前只保留“最终有效响应段”，中间帧被丢弃。
+
+**方案**：
+- `PublishPendingProgress`（阶段 1.5）：`ExecuteAsync` / `ExecuteRawAsync` 每次识别到 NRC 0x78 后，按同一 `PendingId` 发布 `Status=Pending` 进度行（`ResponseData` 取当前帧日志交换流，`ResponsePayload` 留空）；订阅者异常隔离，不影响协议栈主流程。
+- `UdsMessageFormatter.SelectExchangeFrames`：由“最后一段 SF/FF 起的接收帧”改为**全部接收帧**（含 0x78 中间响应段）+ 发送方向流控帧，`BuildExchangeStreamHex` 与逐帧显示共用该口径。
+- `UdsLogEntry.BuildFrameRows`：跟踪响应段的 0x78 状态（新 SF/FF 开启新段，`7F xx 78` 段及其 CF 标记 `IsResponsePending`），XAML 以中性蓝灰 `#546E7A` 与最终响应的肯定绿/否定橙区分。
+- `UdsToolViewModel`：`CompletePendingEntry` 泛化为 `MergePendingEntry`，阶段 1.5 与阶段二共用；阶段 1.5 命中既有 Pending 行时原位合并、不新增行。
+- DLC 口径不变：`CalculateResponseDlc` 仍只计最终有效响应段的接收帧，0x78 中间帧不计入 DLC，但完整出现在响应列交换流中。
+
+**测试**：`UdsProtocolStackTests.ExecuteAsync_Nrc78_PublishesProgressPerPendingWithSamePendingId`（两次 0x78 → 阶段一 + 2 条进度 + 阶段二，同 `PendingId`，响应列逐次累积）、`UdsLogEntryTests.ResponseFrameRows_ResponsePendingSegment_FlaggedAndKept`（0x78 段 `IsResponsePending=true`，最终段为 false）。

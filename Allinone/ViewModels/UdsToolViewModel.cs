@@ -1064,7 +1064,8 @@ namespace Allinone.ViewModels
         /// 每条日志立即 Add 到 DiagnosticLog（单条 Add 通知，DataGrid 增量追加），
         /// 超上限时裁剪最旧条目（内存有界；H-1：头部裁剪同样为增量 Remove 通知，
         /// 不触发 Reset——饱和后每行都要裁剪，逐行 Reset 会导致 DataGrid 全量重建卡顿）。
-        /// 两阶段发布：阶段一（Pending，发送即上屏）登记关联表；阶段二（最终结果）
+        /// 两阶段发布：阶段一（Pending，发送即上屏）登记关联表；阶段 1.5（收到 0x78）
+        /// 按同一 PendingId 原位刷新帧日志，使中间响应即时可见；阶段二（最终结果）
         /// 按 PendingId 原行补全（保持行位置/滚动位置，仅刷新该行属性），
         /// Pending 行已被裁剪淘汰时回退为新行追加。
         /// UI 响应优化依赖：滚动节流 + 智能滚动（DataGridAutoScrollBehavior）、
@@ -1083,7 +1084,7 @@ namespace Allinone.ViewModels
                 {
                     _pendingEntries.Remove(entry.PendingId);
                     RememberCompletedPendingId(entry.PendingId);
-                    CompletePendingEntry(pending, entry);
+                    MergePendingEntry(pending, entry);
                     return;
                 }
                 // Pending 行已被裁剪淘汰/日志已清空——移除悬挂关联后按新行追加；
@@ -1095,6 +1096,13 @@ namespace Allinone.ViewModels
             }
             else if (entry.PendingId != 0)
             {
+                // 阶段 1.5（NRC 0x78 中间响应进度）：原行原地刷新，保持行位置，不新增重复行
+                if (_pendingEntries.TryGetValue(entry.PendingId, out var pending)
+                    && DiagnosticLog.Contains(pending))
+                {
+                    MergePendingEntry(pending, entry);
+                    return;
+                }
                 _pendingEntries[entry.PendingId] = entry;
             }
 
@@ -1121,22 +1129,24 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 将最终结果补全到既有 Pending 行（原地更新全部展示属性，行位置不变）。
+        /// 将事件属性就地合并到既有 Pending 行（行位置不变，仅刷新该行）。
+        /// 两处复用：阶段 1.5（0x78 中间响应进度，状态仍为 Pending）
+        /// 与阶段 2（最终结果补全，状态切换为终态）。
         /// UdsLogEntry 为 BindableBase，属性逐个触发 PropertyChanged，DataGrid 仅刷新该行。
         /// </summary>
-        private static void CompletePendingEntry(UdsLogEntry pending, UdsLogEntry completion)
+        private static void MergePendingEntry(UdsLogEntry pending, UdsLogEntry update)
         {
-            pending.Timestamp = completion.Timestamp;
-            pending.Direction = completion.Direction; // 同步刷新 CanIdDisplay 物化缓存
-            pending.Service = completion.Service;
-            pending.RequestData = completion.RequestData; // 补实测帧渲染（含超时重发帧）
-            pending.ResponseData = completion.ResponseData;
-            pending.ResponsePayload = completion.ResponsePayload;
-            pending.Status = completion.Status; // 触发 StatusDisplay 重算（Pending → 终态）
-            pending.NrcCode = completion.NrcCode;
-            pending.StatusDetail = completion.StatusDetail;
-            pending.IsPositive = completion.IsPositive;
-            pending.FrameLogs = completion.FrameLogs;
+            pending.Timestamp = update.Timestamp;
+            pending.Direction = update.Direction; // 同步刷新 CanIdDisplay 物化缓存
+            pending.Service = update.Service;
+            pending.RequestData = update.RequestData; // 补实测帧渲染（含超时重发帧）
+            pending.ResponseData = update.ResponseData;
+            pending.ResponsePayload = update.ResponsePayload;
+            pending.Status = update.Status; // 触发 StatusDisplay 重算（Pending 进度 / Pending → 终态）
+            pending.NrcCode = update.NrcCode;
+            pending.StatusDetail = update.StatusDetail;
+            pending.IsPositive = update.IsPositive;
+            pending.FrameLogs = update.FrameLogs;
         }
 
         /// <summary>左侧 UDS 诊断配置面板是否可见（默认展开，工具栏复选框切换显隐）</summary>

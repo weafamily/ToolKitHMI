@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -329,6 +330,37 @@ namespace Allinone.Tests.Services
                 "请求列逐帧展示：与响应列同一行格式（CAN ID + 帧长 + 帧数据）");
             entries[1].RequestFrameRows.Should().HaveCount(1);
             entries[1].RequestFrameRows[0].IsTx.Should().BeTrue();
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_Nrc78_PublishesProgressPerPendingWithSamePendingId()
+        {
+            var stack = CreateStack();
+            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 });
+            responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 });
+            responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => responseQueue.Dequeue());
+
+            var entries = new List<UdsLogEntry>();
+            stack.DiagnosticEvent += (_, e) => entries.Add(e);
+
+            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+
+            result.Success.Should().BeTrue();
+            entries.Should().HaveCount(4, "阶段一 Pending + 两次 0x78 进度 + 阶段二最终结果");
+            entries.Take(3).Should().OnlyContain(e => e.Status == UdsResponseStatus.Pending
+                && e.PendingId == entries[0].PendingId, "0x78 进度行保持 Pending 且与首行同 ID");
+            entries[1].ResponseData.Should().Be("03 7F 22 78", "首个 0x78 帧即时进入响应列");
+            entries[2].ResponseData.Should().Be("03 7F 22 78 03 7F 22 78", "进度行累积全部中间响应帧");
+            entries[3].Status.Should().Be(UdsResponseStatus.Positive);
+            entries[3].PendingId.Should().Be(entries[0].PendingId);
+            entries[3].ResponseData.Should().Be("03 7F 22 78 03 7F 22 78 04 62 F1 90 01",
+                "最终行响应列完整保留 0x78 段与最终响应段");
             stack.Dispose();
         }
 

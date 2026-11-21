@@ -189,7 +189,8 @@ namespace Allinone.Models.Uds
 
         /// <summary>
         /// 响应报文显示行（物化缓存：容器回收重建时零计算成本）。
-        /// 有帧日志时按“响应交换流”逐帧生成：每帧首行带自身 CAN ID 与帧长（帧长按字节数 HEX），
+        /// 有帧日志时按“响应交换流”逐帧生成：包含全部接收帧（含 0x78 中间响应段）
+        /// 与测试端流控帧，每帧首行带自身 CAN ID 与帧长（帧长按字节数 HEX），
         /// 与标准总线数据流逐帧一致（首帧/连续帧/流控帧均自带 ID 与长度）；
         /// 超过 8 字节的帧按 8 字节续行并对齐到数据列。无帧日志时回退为 ResponseData 的 8 字节换行。
         /// </summary>
@@ -231,6 +232,9 @@ namespace Allinone.Models.Uds
             }
 
             var rows = new List<UdsLogFrameRow>();
+            // 中间响应段跟踪：接收方向每出现新的 SF/FF 即开启新段，
+            // 净荷为 7F xx 78 的段标记为 ResponsePending（同段后续 CF 一并标记）
+            bool pendingSegment = false;
             foreach (IsoTpFrameLog frame in frames)
             {
                 byte[] raw = frame.RawData ?? Array.Empty<byte>();
@@ -243,6 +247,14 @@ namespace Allinone.Models.Uds
                 bool isTx = frame.Direction == IsoTpFrameDirection.Send;
                 bool isFlowControl = frame.Kind == IsoTpFrameKind.FlowControl;
 
+                bool isResponsePending = false;
+                if (!isTx && !isFlowControl)
+                {
+                    if (frame.Kind != IsoTpFrameKind.ConsecutiveFrame)
+                        pendingSegment = IsResponsePendingFrame(raw);
+                    isResponsePending = pendingSegment;
+                }
+
                 var current = new System.Text.StringBuilder();
                 for (int i = 0; i < raw.Length; i++)
                 {
@@ -253,7 +265,7 @@ namespace Allinone.Models.Uds
                     else if (i % 8 == 0)
                     {
                         // 续行对齐到帧数据列（与首行 CAN ID/帧长占位等宽）
-                        rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx, IsFlowControl = isFlowControl });
+                        rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx, IsFlowControl = isFlowControl, IsResponsePending = isResponsePending });
                         current.Clear().Append(' ', prefixLength);
                     }
                     else
@@ -262,9 +274,16 @@ namespace Allinone.Models.Uds
                     }
                     current.Append(raw[i].ToString("X2"));
                 }
-                rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx, IsFlowControl = isFlowControl });
+                rows.Add(new UdsLogFrameRow { Text = current.ToString(), IsTx = isTx, IsFlowControl = isFlowControl, IsResponsePending = isResponsePending });
             }
             return rows;
+        }
+
+        /// <summary>判定接收帧是否为 NRC 0x78 (ResponsePending) 中间响应段（按剥离 PCI 后的净荷）。</summary>
+        private static bool IsResponsePendingFrame(byte[] raw)
+        {
+            byte[] payload = UdsMessageFormatter.StripIsoTpPci(raw);
+            return payload.Length >= 3 && payload[0] == 0x7F && payload[2] == 0x78;
         }
 
         /// <summary>将十六进制字节串按每 8 字节一行拆行（以换行符连接），保持等宽字体下对齐。</summary>
@@ -593,12 +612,15 @@ namespace Allinone.Models.Uds
 
     /// <summary>
     /// 响应报文逐行显示模型：<see cref="Text"/> 为该行等宽文本，
-    /// <see cref="IsTx"/> 标识该行所属帧为发送方向（流控帧），XAML 据此使用请求侧前景色。
+    /// <see cref="IsTx"/> 标识该行所属帧为发送方向（流控帧），XAML 据此使用请求侧前景色；
+    /// <see cref="IsResponsePending"/> 标识该行属于 NRC 0x78 中间响应段（非最终响应），
+    /// XAML 据此使用独立的中间响应色，与最终响应状态色区分。
     /// </summary>
     public sealed class UdsLogFrameRow
     {
         public string Text { get; set; } = string.Empty;
         public bool IsTx { get; set; }
         public bool IsFlowControl { get; set; }
+        public bool IsResponsePending { get; set; }
     }
 }

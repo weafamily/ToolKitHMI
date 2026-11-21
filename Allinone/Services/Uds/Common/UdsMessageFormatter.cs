@@ -315,16 +315,15 @@ namespace Allinone.Services.Uds.Common
         }
 
         /// <summary>
-        /// 构建响应列的“完整交换流” hex 显示：最终有效响应段的接收帧 + 测试端流控帧，
+        /// 构建响应列的“完整交换流” hex 显示：全部接收帧 + 测试端流控帧，
         /// 按帧日志的真实时间顺序串联（含各帧 PCI 与物理填充），与标准总线数据流逐帧一致。
         ///
-        /// 段起点 = 最后一次接收方向非 CF/非 FC 帧（即最终有效响应的 SF/FF）；
-        /// 该段之后的接收帧（FF/CF）与发送方向流控帧（TX 30 xx）全部按序输出，
-        /// 0x78 等中间响应段及其流控帧不计入（与 result.ResponseData 的最终响应语义一致）。
+        /// 接收方向的全部帧（含 0x78 等中间响应段与最终有效响应段）与发送方向流控帧
+        /// （TX 30 xx）全部按序输出，完整还原本次请求的响应交换过程；
         /// 发送方向的请求帧（SF/FF/CF）不属于响应交换流，不输出（请求列已单独展示）。
         /// </summary>
         /// <param name="frameLogs">本次请求的帧日志（收发双向）</param>
-        /// <returns>最终响应段的“RX 帧 + TX 流控帧”连续 hex 流；无接收帧时返回空串（调用方走推测兜底）</returns>
+        /// <returns>“RX 帧 + TX 流控帧”连续 hex 流；无接收帧时返回空串（调用方走推测兜底）</returns>
         public static string BuildExchangeStreamHex(IReadOnlyList<IsoTpFrameLog>? frameLogs)
         {
             IReadOnlyList<IsoTpFrameLog> frames = SelectExchangeFrames(frameLogs);
@@ -372,8 +371,8 @@ namespace Allinone.Services.Uds.Common
         }
 
         /// <summary>
-        /// 从帧日志中筛选“响应交换流”的帧：最终有效响应段（最后一次接收方向的 SF/FF 起）
-        /// 之后的接收帧 + 发送方向流控帧（TX 30 xx），按真实时间顺序返回。
+        /// 从帧日志中筛选“响应交换流”的帧：全部接收帧（含 0x78 中间响应段）
+        /// + 发送方向流控帧（TX 30 xx），按真实时间顺序返回。
         /// 供响应列 hex 串与逐帧显示行共用同一选取口径。
         /// </summary>
         public static IReadOnlyList<IsoTpFrameLog> SelectExchangeFrames(IReadOnlyList<IsoTpFrameLog>? frameLogs)
@@ -381,25 +380,11 @@ namespace Allinone.Services.Uds.Common
             if (frameLogs == null || frameLogs.Count == 0)
                 return Array.Empty<IsoTpFrameLog>();
 
-            // 定位最终有效响应段的起点：最后一次接收方向的 SF/FF
-            int segmentStart = -1;
-            for (int i = 0; i < frameLogs.Count; i++)
-            {
-                IsoTpFrameLog frame = frameLogs[i];
-                if (frame.Direction == IsoTpFrameDirection.Receive
-                    && frame.Kind != IsoTpFrameKind.ConsecutiveFrame
-                    && frame.Kind != IsoTpFrameKind.FlowControl)
-                    segmentStart = i;
-            }
-
-            if (segmentStart < 0)
-                return Array.Empty<IsoTpFrameLog>();
-
             var frames = new List<IsoTpFrameLog>();
-            for (int i = segmentStart; i < frameLogs.Count; i++)
+            foreach (IsoTpFrameLog frame in frameLogs)
             {
-                IsoTpFrameLog frame = frameLogs[i];
-                // 保留接收帧（响应对端）与发送方向流控帧（测试端 30 xx），其余发送帧不输出
+                // 保留接收帧（含 0x78 等中间响应）与发送方向流控帧（测试端 30 xx），
+                // 发送方向的请求帧（SF/FF/CF）不输出
                 bool isResponseFrame = frame.Direction == IsoTpFrameDirection.Receive;
                 bool isFlowControl = frame.Kind == IsoTpFrameKind.FlowControl;
                 if (isResponseFrame || isFlowControl)
