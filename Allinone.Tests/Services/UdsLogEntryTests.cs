@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using FluentAssertions;
 using Allinone.Models.Uds;
+using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
 using Xunit;
 
@@ -221,6 +222,66 @@ namespace Allinone.Tests.Services
             var entry = new UdsLogEntry { Service = "0x27", RequestData = $"27 {sub}" };
 
             entry.ServiceDescription.Should().Be(expected);
+        }
+
+        [Fact]
+        public void ServiceDescription_ReadDid_ShowsDidAndName()
+        {
+            DidNameCatalog.Update(new UdsParameterPresetConfig
+            {
+                Service0x22 = new List<UdsParameterPresetJson>
+                {
+                    new UdsParameterPresetJson
+                    {
+                        DataIdentifier = new UdsDataIdentifierJson
+                        {
+                            DataIdentifier = "0xF195",
+                            DidDescription = "ECUSoftwareVersionNumber"
+                        }
+                    }
+                }
+            });
+
+            var entry = new UdsLogEntry { Service = "0x22", RequestData = "22 F1 95" };
+
+            entry.ServiceDescription.Should().Be(
+                "[ Read Data By Identifier ---> 0xF195 ECUSoftwareVersionNumber ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_ReadDid_WithoutCatalog_FallsBackToHex()
+        {
+            DidNameCatalog.Update(null);
+
+            var entry = new UdsLogEntry { Service = "0x22", RequestData = "22 F1 95" };
+
+            entry.ServiceDescription.Should().Be("[ Read Data By Identifier ---> 0xF195 ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_ReadDid_IgnoresPaddingBytes()
+        {
+            DidNameCatalog.Update(null);
+
+            // 实测帧流带 PCI（03）与 CC 填充，填充字节不应被当作 DID
+            var entry = new UdsLogEntry { Service = "0x22", RequestData = "03 22 F1 95 CC CC CC CC" };
+
+            entry.ServiceDescription.Should().Be("[ Read Data By Identifier ---> 0xF195 ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_WriteDid_MultiFrame_ExtractsFirstDid()
+        {
+            DidNameCatalog.Update(null);
+
+            // 多帧请求：首帧 10 00 0C，净荷 2E F1 84 + 9 字节数据
+            var entry = new UdsLogEntry
+            {
+                Service = "0x2E",
+                RequestData = "10 00 0C 2E F1 84 26 11 21 00 00 00 00 00 00"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Write Data By Identifier ---> 0xF184 ]");
         }
 
         // ──────────────── 0x22 正响应右侧解析面板（2026-10-30） ────────────────

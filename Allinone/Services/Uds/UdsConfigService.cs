@@ -184,6 +184,8 @@ namespace Allinone.Services.Uds
             _config = config;
             // DTC 描述库随配置一起生效（门禁失败已在上方 return，不会把被拒绝配置的 DTC 带进来）
             DtcDescriptionCatalog.Update(config.DtcDescriptions);
+            // DID 名称库随配置切换（诊断日志卡片第二列显示 DID 名称）
+            DidNameCatalog.Update(config.ParameterPreset);
             // M-10 修复：安全触发事件，锁内获取委托引用后锁外 Invoke
             EventHandler? handlers;
             lock (_eventLock) handlers = _configChangedHandlers;

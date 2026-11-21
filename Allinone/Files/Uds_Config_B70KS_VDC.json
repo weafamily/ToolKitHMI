@@ -870,7 +870,7 @@
           "DataIdentifier": "0xF184",
           "DidDescription": "ApplicationSoftwareFingerPrint"
         },
-        "DefaultValue": "26 11 21 00 00 00 00 00 00"
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
       },
       {
         "IsDefault": false,
