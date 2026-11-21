@@ -520,11 +520,11 @@ namespace Allinone.Models.Uds
 
                 int length = payload.Length - 3; // 去掉 SID 0x62 + DID(2B)
                 var sb = new System.Text.StringBuilder(64 + length * 6);
-                sb.Append("-->Length:").Append(length).Append(" Byte");
+                sb.Append("--->Length: ").Append(length).Append(" Byte");
                 for (int i = 0; i < length; i += 8)
                 {
                     int count = Math.Min(8, length - i);
-                    sb.Append('\n').Append("-->").Append(i.ToString().PadLeft(3)).Append(": ");
+                    sb.Append('\n').Append("--->").Append(i.ToString()).Append(": ");
 
                     var hex = new System.Text.StringBuilder(24);
                     for (int j = 0; j < count; j++)

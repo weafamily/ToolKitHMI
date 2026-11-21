@@ -976,7 +976,7 @@
                                              ScrollViewer.VerticalScrollBarVisibility="Disabled" />
 
                                     <!-- 第 2 行：左列请求 / 响应报文（随内容自然展开，不设内部滚动条） -->
-                                    <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,2,0,0">
+                                    <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Margin="0,2,0,0">
 
                                     <!-- 请求行：逐帧报文（每行自带 CAN ID + 帧长 + 帧数据，左对齐；
                                          与响应行使用同一逐行渲染控件/同一行格式，TX/RX 两列（含流控帧行）严格对齐） -->
@@ -1019,11 +1019,20 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
+                                    <!-- 响应阶段：左列逐帧报文 + 右列 0x22 解析内容放在同一行，
+                                         使 Length 行与首帧、字节行与连续帧上下对齐 -->
+                                    <Grid Margin="0,2,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="300" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
                                     <!-- 响应行：逐帧报文（每行自带 CAN ID + 帧长 + 帧数据，左对齐；
                                          接收首帧/连续帧/流控帧均独立成行；逐行渲染以按帧着色——
                                          接收帧用响应状态色，发送方向流控帧（TX 30 xx）用请求侧颜色） -->
-                                    <ItemsControl ItemsSource="{Binding ResponseFrameRows, Mode=OneWay}"
-                                                  Margin="0,2,0,0" HorizontalAlignment="Left"
+                                    <ItemsControl Grid.Column="0"
+                                                  ItemsSource="{Binding ResponseFrameRows, Mode=OneWay}"
+                                                  Margin="0" HorizontalAlignment="Left"
                                                   IsTabStop="False">
                                         <ItemsControl.Style>
                                             <Style TargetType="ItemsControl">
@@ -1062,14 +1071,13 @@
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                </StackPanel>
 
-                                    <!-- 右列：0x22 肯定响应的解析内容（长度 + 每 8 字节 hex/ASCII），与左侧 TX 报文行对齐 -->
-                                    <TextBox Grid.Row="2" Grid.Column="1"
+                                    <!-- 右列：0x22 肯定响应的解析内容（长度 + 每 8 字节 hex/ASCII），与左侧首帧/连续帧逐行对齐 -->
+                                    <TextBox Grid.Column="1"
                                              Text="{Binding ResponseDetailLines, Mode=OneWay}"
                                              FontFamily="Consolas, Courier New" FontSize="11"
                                              TextWrapping="NoWrap" AcceptsReturn="True"
-                                             VerticalAlignment="Top" Margin="24,2,0,0"
+                                             VerticalAlignment="Top" Margin="24,0,0,0"
                                              HorizontalAlignment="Left"
                                              IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
                                              BorderThickness="0" Background="Transparent" Padding="0"
@@ -1091,6 +1099,8 @@
                                             </Style>
                                         </TextBox.Style>
                                     </TextBox>
+                                    </Grid>
+                                </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

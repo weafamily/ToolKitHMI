@@ -236,9 +236,9 @@ namespace Allinone.Tests.Services
             };
 
             entry.ResponseDetailLines.Should().Be(
-                "-->Length:9 Byte\n" +
-                "-->  0: 53 31 30 30 2E 30 30 36 | S100.006\n" +
-                "-->  8: 00                      | .");
+                "--->Length: 9 Byte\n" +
+                "--->0: 53 31 30 30 2E 30 30 36 | S100.006\n" +
+                "--->8: 00                      | .");
             entry.HasResponseDetail.Should().BeTrue();
         }
 
