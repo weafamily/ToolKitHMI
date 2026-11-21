@@ -9,10 +9,10 @@
     "FdBrs": true,
     "P2TimeoutMs": 50,
     "P2StarTimeoutMs": 5000,
-    "N_BsTimeoutMs": 75,
-    "N_CrTimeoutMs": 75,
-    "STminMs": 10,
-    "BlockSize": 0
+    "N_BsTimeoutMs": 150,
+    "N_CrTimeoutMs": 150,
+    "STminMs": 20,
+    "BlockSize": 8
   },
   "ParameterPreset": {
     "0x22": [
@@ -743,6 +743,20 @@
           "DataIdentifier": "0x2007",
           "DidDescription": "Leveling Task Halt"
         }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF185",
+          "DidDescription": "Supplier PartNumber"
+        }
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF192",
+          "DidDescription": "Supplier Hardwareversionnumber"
+        }
       }
     ],
     "0x2E": [
@@ -785,6 +799,94 @@
           "DidDescription": "ECUSerialNumberDataIdentifier"
         },
         "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0401",
+          "DidDescription": "GWAntiModeSts"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x0C13",
+          "DidDescription": "Channel Mirror to ICC ETH"
+        },
+        "DefaultValue": "00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x20F5",
+          "DidDescription": "TPMS Sensor ID"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F01",
+          "DidDescription": "VehicleHVProgrammingMode"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F02",
+          "DidDescription": "VehicleNearHVProgrammingModeRequest"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F03",
+          "DidDescription": "VehicleLVProgrammingMode"
+        },
+        "DefaultValue": "00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F05",
+          "DidDescription": "learn mode"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2F08",
+          "DidDescription": "write SC"
+        },
+        "DefaultValue": "00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF184",
+          "DidDescription": "ApplicationSoftwareFingerPrint"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF185",
+          "DidDescription": "Supplier PartNumber"
+        },
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0xF192",
+          "DidDescription": "Supplier Hardwareversionnumber"
+        },
+        "DefaultValue": "00 00 00 00"
       }
     ],
     "0x2F": [
@@ -1323,6 +1425,22 @@
           "DidDescription": "Steering Column Rearward Adjustment"
         },
         "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2083",
+          "DidDescription": "Air Spring dual valve control"
+        },
+        "DefaultValue": "00"
+      },
+      {
+        "IsDefault": false,
+        "DataIdentifier": {
+          "DataIdentifier": "0x2084",
+          "DidDescription": "Damper Set Current"
+        },
+        "DefaultValue": "00 00 00 00"
       }
     ],
     "0x31": [
@@ -1553,9 +1671,2516 @@
     ]
   },
   "CmdPresets": [
-    "$Cmd:1003,2701,解锁安全等级$1"
+    "$Cmd:1003,2701,解锁安全等级$1",
+    "$Cmd:1003,2761,解锁ATECH安全认证等级$61",
+    "$Cmd:1003,31010203,1002,一键进入BOOT",
+    "$Cmd:1003,2701,3101FDF1,QuickSleep"
   ],
-  "Version": "1.1",
-  "LastModified": "2026-08-29 08:47:49",
-  "Description": "UDS 诊断服务配置（B70KS VDC，基于 V2.0-20260731 诊断调查问卷全量补充 ParameterPreset）"
+  "DtcDescriptions": [
+    {
+      "Code": "940119",
+      "NameEn": "Steering Wheel Heating Overcurrent",
+      "Name": "方向盘加热过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "940319",
+      "NameEn": "Exterior Mirror Heating Overcurrent",
+      "Name": "外后视镜加热过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "940419",
+      "NameEn": "Washer Nozzle Heating Overcurrent",
+      "Name": "洗涤喷嘴加热过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "940819",
+      "NameEn": "Right Low Beam Lamp Drive Overcurrent",
+      "Name": "右近光灯驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "940919",
+      "NameEn": "Right Front Position Lamp High Brightness (A2) Drive Overcurrent",
+      "Name": "右前位置灯高亮（A2 位置灯）驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "940A19",
+      "NameEn": "Right Front Position Lamp Drive Overcurrent",
+      "Name": "右前位置灯驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "940D19",
+      "NameEn": "Right Front Turn Signal Lamp (Incl. Mirror) Drive Overcurrent",
+      "Name": "右前转向灯（含外后视镜）驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "940F19",
+      "NameEn": "Right High Beam Lamp Drive Overcurrent",
+      "Name": "右远光灯驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "941619",
+      "NameEn": "Left Low Beam Lamp Drive Overcurrent (Duplicate)",
+      "Name": "左近光灯驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "941719",
+      "NameEn": "Left Front Position Lamp High Brightness (A2) Drive Overcurrent (Duplicate)",
+      "Name": "左前位置灯高亮（A2 位置灯）驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "941819",
+      "NameEn": "Left Front Position Lamp Drive Overcurrent",
+      "Name": "左前位置灯驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "941B19",
+      "NameEn": "Left Front Turn Signal Lamp (Incl. Mirror) Drive Overcurrent",
+      "Name": "左前转向灯（含外后视镜）驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "941D19",
+      "NameEn": "Left High Beam Lamp Drive Overcurrent",
+      "Name": "左远光灯驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "941E19",
+      "NameEn": "Wash Pump Overcurrent",
+      "Name": "洗涤泵过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942019",
+      "NameEn": "Sunshade Overcurrent",
+      "Name": "天幕遮阳帘过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942119",
+      "NameEn": "Driver Door Lock Motor Drive Overcurrent",
+      "Name": "主驾门锁电机驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942219",
+      "NameEn": "Passenger Door Lock Motor Drive Overcurrent",
+      "Name": "副驾门锁电机驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942319",
+      "NameEn": "Driver Window Motor Drive Overcurrent",
+      "Name": "主驾车窗电机驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942419",
+      "NameEn": "Passenger Window Motor Drive Overcurrent",
+      "Name": "副驾车窗电机驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942519",
+      "NameEn": "Steering Column Motor Up/Down Drive Overcurrent",
+      "Name": "管柱电机上下驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942619",
+      "NameEn": "Steering Column Motor Forward/Rearward Drive Overcurrent",
+      "Name": "管柱电机前后驱动过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942719",
+      "NameEn": "Left Mirror Fold/Unfold Motor Overcurrent",
+      "Name": "左后视镜折叠展开电机过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942819",
+      "NameEn": "Right Mirror Fold/Unfold Motor Overcurrent",
+      "Name": "右后视镜折叠展开电机过流",
+      "FaultType": "过流故障"
+    },
+    {
+      "Code": "942F71",
+      "NameEn": "Hazard Warning Light Switch Stuck",
+      "Name": "危险报警灯开关粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943071",
+      "NameEn": "Central Lock Switch Stuck",
+      "Name": "中控锁开关粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943171",
+      "NameEn": "Sunshade Switch Stuck",
+      "Name": "遮阳帘开关粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943271",
+      "NameEn": "Driver Window Switch (Driver) Stuck",
+      "Name": "主驾车窗升降开关-主驾粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943371",
+      "NameEn": "Driver Window Switch (Passenger) Stuck",
+      "Name": "主驾车窗升降开关-副驾粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943471",
+      "NameEn": "Driver Window Switch (Left Rear) Stuck",
+      "Name": "主驾车窗升降开关-左后粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943571",
+      "NameEn": "Driver Window Switch (Right Rear) Stuck",
+      "Name": "主驾车窗升降开关-右后粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943671",
+      "NameEn": "Right Front Window Local Switch Stuck",
+      "Name": "右前车窗升降本地开关粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943771",
+      "NameEn": "Front Dome Light Master Switch Stuck",
+      "Name": "前顶灯总开关粘连",
+      "FaultType": "粘连故障"
+    },
+    {
+      "Code": "943E13",
+      "NameEn": "Steering Wheel Heating Open",
+      "Name": "方向盘加热开路",
+      "FaultType": "开路故障"
+    },
+    {
+      "Code": "944113",
+      "NameEn": "Wash Nozzle Heating Open",
+      "Name": "洗涤喷嘴加热开路",
+      "FaultType": "开路故障"
+    },
+    {
+      "Code": "944613",
+      "NameEn": "Outer Mirror Heating Open",
+      "Name": "外后视镜加热开路",
+      "FaultType": "开路故障"
+    },
+    {
+      "Code": "944713",
+      "NameEn": "Left Front Turn Signal Lamp Open",
+      "Name": "左前转向灯开路",
+      "FaultType": "开路故障"
+    },
+    {
+      "Code": "944813",
+      "NameEn": "Right Front Turn Signal Lamp Open",
+      "Name": "右前转向灯开路",
+      "FaultType": "开路故障"
+    },
+    {
+      "Code": "908017",
+      "NameEn": "Battery voltage is too high",
+      "Name": "电池电压过高",
+      "FaultType": "电压故障"
+    },
+    {
+      "Code": "908016",
+      "NameEn": "Battery voltage is too low",
+      "Name": "电池电压过低",
+      "FaultType": "电压故障"
+    },
+    {
+      "Code": "C07388",
+      "NameEn": "IBUS CANFD Busoff",
+      "Name": "IBUS总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C07488",
+      "NameEn": "ADAS BUS CANFD Busoff",
+      "Name": "ADAS BUS总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C07688",
+      "NameEn": "CBUS CANFD Busoff",
+      "Name": "CBUS总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C07788",
+      "NameEn": "BrakeBUS CANFD Busoff",
+      "Name": "BrakeBUS总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C07888",
+      "NameEn": "EVBUS CANFD Busoff",
+      "Name": "EVBUS总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C07988",
+      "NameEn": "PTBUS1 CANFD Busoff",
+      "Name": "PTBUS1总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D00088",
+      "NameEn": "PTBUS2 CANFD Busoff",
+      "Name": "PTBUS2总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D00188",
+      "NameEn": "VDC BUS1 CAN Busoff",
+      "Name": "VDC BUS1总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D00288",
+      "NameEn": "VDC BUS2 CANFD Busoff",
+      "Name": "VDC BUS2总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D00388",
+      "NameEn": "VDC BUS CANFD Busoff",
+      "Name": "VDC BUS总线关闭",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D10461",
+      "NameEn": "Gateway TLS access identification failure",
+      "Name": "网关TLS接入认证故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D1001F",
+      "NameEn": "Ethernet Phy ERROR",
+      "Name": "PHY芯片失效故障",
+      "FaultType": "No Sub Type Information\n无子类型故障"
+    },
+    {
+      "Code": "D1011F",
+      "NameEn": "Ethernet Switch Error",
+      "Name": "Eth交换机芯片失效故障",
+      "FaultType": "Component Failure\n部件故障"
+    },
+    {
+      "Code": "D1021F",
+      "NameEn": "Ethernet Switch RESET",
+      "Name": "Eth交换机芯片复位",
+      "FaultType": "Component Failure\n部件故障"
+    },
+    {
+      "Code": "D1031F",
+      "NameEn": "Insufficient SQI of the port of to ADC",
+      "Name": "SQI不充足",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D1041F",
+      "NameEn": "Insufficient SQI of the port of to TBOX",
+      "Name": "SQI不充足",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D1051F",
+      "NameEn": "Insufficient SQI of the port of  to ICC",
+      "Name": "SQI不充足",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D1061F",
+      "NameEn": "Ethernet unexpected Link Loss of  ADC",
+      "Name": "非预期连接丢失",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D1071F",
+      "NameEn": "Ethernet unexpected Link Loss of  TBOX",
+      "Name": "非预期连接丢失",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D1081F",
+      "NameEn": "Ethernet unexpected Link Loss of  ICC",
+      "Name": "非预期连接丢失",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C13187",
+      "NameEn": "Communication Error With EPS",
+      "Name": "与EPS通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C131F1",
+      "NameEn": "E2E Error With EPS",
+      "Name": "与EPS E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C12987",
+      "NameEn": "Communication Error With PBM",
+      "Name": "与PBM通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C129F1",
+      "NameEn": "E2E Error With PBM",
+      "Name": "与PBM E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D20087",
+      "NameEn": "Communication Error With ADC",
+      "Name": "与ADC通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D200F1",
+      "NameEn": "E2E Error With ADC",
+      "Name": "与ADC E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C10087",
+      "NameEn": "Communication Error With EMS",
+      "Name": "与EMS通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C100F1",
+      "NameEn": "E2E Error With EMS",
+      "Name": "与EMS E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C110F1",
+      "NameEn": "E2E Error With MCU_F",
+      "Name": "与MCU_F E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C14187",
+      "NameEn": "Communication Error With VIU_R",
+      "Name": "与VIU_R通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C141F1",
+      "NameEn": "E2E Error With VIU_R",
+      "Name": "与VIU_R E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C20887",
+      "NameEn": "Communication Error With DSMC",
+      "Name": "与DSMC通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C208F1",
+      "NameEn": "E2E Error With DSMC",
+      "Name": "与DSMC E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C25887",
+      "NameEn": "Communication Error With RFA",
+      "Name": "与RFA通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C16B87",
+      "NameEn": "Communication Error With EAS",
+      "Name": "与EAS通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C15187",
+      "NameEn": "Communication Error With SDM",
+      "Name": "与SDM通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C151F1",
+      "NameEn": "E2E Error With SDM",
+      "Name": "与SDM E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C19887",
+      "NameEn": "Communication Error With T_BOX",
+      "Name": "与T_BOX通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C24587",
+      "NameEn": "Communication Error With ICC",
+      "Name": "与ICC通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C245F1",
+      "NameEn": "E2E Error With ICC",
+      "Name": "与ICC E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D21487",
+      "NameEn": "Communication Error With PWC1",
+      "Name": "与PWC1通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "950015",
+      "NameEn": "",
+      "Name": "室外温度传感器开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950011",
+      "NameEn": "",
+      "Name": "室外温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950115",
+      "NameEn": "",
+      "Name": "空调管路HPT温度传感器开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950111",
+      "NameEn": "",
+      "Name": "空调管路HPT温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950215",
+      "NameEn": "",
+      "Name": "空调管路LPT-H温度传感器开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950211",
+      "NameEn": "",
+      "Name": "空调管路LPT-H温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950315",
+      "NameEn": "",
+      "Name": "冷却液管路水温传感器1开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950311",
+      "NameEn": "",
+      "Name": "冷却液管路水温传感器1对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950415",
+      "NameEn": "",
+      "Name": "集成模块LPT-B温度传感器开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950411",
+      "NameEn": "",
+      "Name": "集成模块LPT-B温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950515",
+      "NameEn": "",
+      "Name": "集成模块水温传感器T-p开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950511",
+      "NameEn": "",
+      "Name": "集成模块水温传感器T-p对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950615",
+      "NameEn": "",
+      "Name": "集成模块水温传感器T-c开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950611",
+      "NameEn": "",
+      "Name": "集成模块水温传感器T-c对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950715",
+      "NameEn": "",
+      "Name": "集成模块水温传感器T-b开路或对蓄电池短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950711",
+      "NameEn": "",
+      "Name": "集成模块水温传感器T-b对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950815",
+      "NameEn": "",
+      "Name": "前左吹面温度传感器开路或对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950811",
+      "NameEn": "",
+      "Name": "前左吹面温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950915",
+      "NameEn": "",
+      "Name": "前右吹面温度传感器开路或对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950911",
+      "NameEn": "",
+      "Name": "前右吹面温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950A15",
+      "NameEn": "",
+      "Name": "前左吹脚温度传感器开路或对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950A11",
+      "NameEn": "",
+      "Name": "前左吹脚温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950B15",
+      "NameEn": "",
+      "Name": "前右吹脚温度传感器开路或对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950B11",
+      "NameEn": "",
+      "Name": "前右吹脚温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950C15",
+      "NameEn": "",
+      "Name": "蒸发器温度传感器开路或对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950C11",
+      "NameEn": "",
+      "Name": "蒸发器温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950D15",
+      "NameEn": "",
+      "Name": "车内温度传感器开路或对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950D11",
+      "NameEn": "",
+      "Name": "车内温度传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950E14",
+      "NameEn": "",
+      "Name": "空调管路HPT压力传感器开路或对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950E12",
+      "NameEn": "",
+      "Name": "空调管路HPT压力传感器对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950F14",
+      "NameEn": "",
+      "Name": "空调管路LPT-H压力传感器开路或对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "950F12",
+      "NameEn": "",
+      "Name": "空调管路LPT-H压力传感器对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "951014",
+      "NameEn": "",
+      "Name": "集成模块LPT-B压力传感器开路或对地短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "951012",
+      "NameEn": "",
+      "Name": "集成模块LPT-B压力传感器对电源短路",
+      "FaultType": "热管理系统-传感器类故障"
+    },
+    {
+      "Code": "951111",
+      "NameEn": "",
+      "Name": "内外循环执行反馈开路或对地短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951112",
+      "NameEn": "",
+      "Name": "内外循环执行反馈对电源短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951171",
+      "NameEn": "",
+      "Name": "内外循环执行器堵转",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951211",
+      "NameEn": "",
+      "Name": "前模式执行反馈开路或对地短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951212",
+      "NameEn": "",
+      "Name": "前模式执行反馈对电源短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951271",
+      "NameEn": "",
+      "Name": "前模式执行器堵转",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951311",
+      "NameEn": "",
+      "Name": "后模式执行器反馈开路或对地短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951312",
+      "NameEn": "",
+      "Name": "后模式执行器反馈对电源短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951371",
+      "NameEn": "",
+      "Name": "后模式执行器堵转",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951411",
+      "NameEn": "",
+      "Name": "左温度风门执行器反馈开路或对地短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951412",
+      "NameEn": "",
+      "Name": "左温度风门执行器反馈对电源短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951471",
+      "NameEn": "",
+      "Name": "左温度风门执行器堵转",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951511",
+      "NameEn": "",
+      "Name": "右温度风门执行器反馈开路或对地短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951512",
+      "NameEn": "",
+      "Name": "右温度风门执行器反馈对电源短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951571",
+      "NameEn": "",
+      "Name": "右温度风门执行器堵转",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951611",
+      "NameEn": "",
+      "Name": "水水换热器三通水阀CVM-E电机反馈开路或对地短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951612",
+      "NameEn": "",
+      "Name": "水水换热器三通水阀CVM-E电机反馈对电源短路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951671",
+      "NameEn": "",
+      "Name": "水水换热器三通水阀CVM-E电机堵转",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951704",
+      "NameEn": "",
+      "Name": "冷却风扇硬件故障",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951798",
+      "NameEn": "",
+      "Name": "冷却风扇过温保护",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951771",
+      "NameEn": "",
+      "Name": "冷却风扇堵转",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "95171C",
+      "NameEn": "",
+      "Name": "冷却风扇电压超范围",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951701",
+      "NameEn": "",
+      "Name": "冷却风扇高温下功率限制",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951813",
+      "NameEn": "",
+      "Name": "集成模块-SOV-WCC开路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "95181D",
+      "NameEn": "",
+      "Name": "集成模块-SOV-WCC过流",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951913",
+      "NameEn": "",
+      "Name": "空调管路-SOV-COND开路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "95191D",
+      "NameEn": "",
+      "Name": "空调管路-SOV-COND过流",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951A13",
+      "NameEn": "",
+      "Name": "集成模块-Chiller-EXV-B开路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951A1D",
+      "NameEn": "",
+      "Name": "集成模块-Chiller-EXV-B过流",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951B13",
+      "NameEn": "",
+      "Name": "集成模块-EXV-H开路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951B1D",
+      "NameEn": "",
+      "Name": "集成模块-EXV-H过流",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951C13",
+      "NameEn": "",
+      "Name": "集成模块-热气旁通ERV开路",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "951C1D",
+      "NameEn": "",
+      "Name": "集成模块-热气旁通ERV过流",
+      "FaultType": "热管理系统-执行器类故障"
+    },
+    {
+      "Code": "D21187",
+      "NameEn": "Communication with CIM lost",
+      "Name": "与CIM通讯丢失",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D211F1",
+      "NameEn": "E2E  Error with EGSM",
+      "Name": "与EGSM E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C11187",
+      "NameEn": "Communication with BMS lost",
+      "Name": "与BMS通讯丢失",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C111F1",
+      "NameEn": "E2E  Error with BMS",
+      "Name": "与BMS E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "C19B87",
+      "NameEn": "Communication with IPU lost",
+      "Name": "与IPU通讯丢失",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D20387",
+      "NameEn": "Communication with LBMS lost",
+      "Name": "与LBMS通讯丢失",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "D01088",
+      "NameEn": "TBus Bus  Off fault",
+      "Name": "TBus 总线Busoff 错误",
+      "FaultType": "Bus off故障"
+    },
+    {
+      "Code": "06B842",
+      "NameEn": "EEPROM read fault",
+      "Name": "EEPROM读故障",
+      "FaultType": "控制器故障"
+    },
+    {
+      "Code": "06B843",
+      "NameEn": "EEPROM write fault",
+      "Name": "EEPROM写故障",
+      "FaultType": "控制器故障"
+    },
+    {
+      "Code": "15FE13",
+      "NameEn": "Stack overflow",
+      "Name": "控制器堆栈溢出",
+      "FaultType": "控制器故障"
+    },
+    {
+      "Code": "15FE14",
+      "NameEn": "MCU unexpected interrupt",
+      "Name": "控制器异常中断",
+      "FaultType": "控制器故障"
+    },
+    {
+      "Code": "012112",
+      "NameEn": "Accelerator pedal 1 power supply voltage high",
+      "Name": "加速踏板1路供电电压过高",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "012114",
+      "NameEn": "Accelerator pedal 1 power supply voltage low",
+      "Name": "加速踏板1路供电电压过低",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "022112",
+      "NameEn": "Accelerator pedal 2 power supply voltage high",
+      "Name": "加速踏板2路供电电压过高",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "022114",
+      "NameEn": "Accelerator pedal 2 power supply voltage low",
+      "Name": "加速踏板2路供电电压过低",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "012012",
+      "NameEn": "Accelerator pedal 1 voltage high",
+      "Name": "加速踏板1路电压过高",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "012014",
+      "NameEn": "Accelerator pedal 1 voltage low",
+      "Name": "加速踏板1路电压过低",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "022012",
+      "NameEn": "Accelerator pedal 2 voltage high",
+      "Name": "加速踏板2路电压过高",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "022014",
+      "NameEn": "Accelerator pedal 2 voltage low",
+      "Name": "加速踏板2路电压过低",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "213529",
+      "NameEn": "Accelerator pedal synchronize fault",
+      "Name": "加速踏板两路开度同步度故障",
+      "FaultType": "踏板故障"
+    },
+    {
+      "Code": "050429",
+      "NameEn": "Brake pedal switch fault",
+      "Name": "制动开关故障",
+      "FaultType": "开关故障"
+    },
+    {
+      "Code": "141615",
+      "NameEn": "Crash sensor short to battery",
+      "Name": "碰撞硬线输入信号对电源短路或开路",
+      "FaultType": "碰撞故障"
+    },
+    {
+      "Code": "141611",
+      "NameEn": "Crash sensor short to ground or open",
+      "Name": "碰撞硬线输入信号对地短路",
+      "FaultType": "碰撞故障"
+    },
+    {
+      "Code": "215A60",
+      "NameEn": "Vehicle speed unbelivable",
+      "Name": "车速信号不可信",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "140E00",
+      "NameEn": "High voltage battery main relay unexpected disconnect",
+      "Name": "动力电池主继电器意外断开",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "140E01",
+      "NameEn": "High voltage unexpected disconnect by BMS",
+      "Name": "通过BMS反馈监测意外断开",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "140E02",
+      "NameEn": "High voltage unexpected disconnect by DCDC",
+      "Name": "通过DCDC反馈监测意外断开",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "0AB960",
+      "NameEn": "BMS unexpected power limit",
+      "Name": "BMS意外限功率",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "0A9093",
+      "NameEn": "MCUF unexpected torque limit",
+      "Name": "MCUF意外限扭矩",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "0AB961",
+      "NameEn": "High voltage battery main relay cannot connect",
+      "Name": "动力电池主继电器无法闭合",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "0A9493",
+      "NameEn": "MCU active discharge timeout",
+      "Name": "MCU主动放电超时",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "0A9460",
+      "NameEn": "DCDC charge fault",
+      "Name": "DCDC低压充电故障",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "0820F3",
+      "NameEn": "EGSM fault",
+      "Name": "换挡拨杆故障",
+      "FaultType": "EGSM故障"
+    },
+    {
+      "Code": "082070",
+      "NameEn": "EGSM stick fault",
+      "Name": "换挡拨杆卡滞故障",
+      "FaultType": "EGSM故障"
+    },
+    {
+      "Code": "14E060",
+      "NameEn": "EPB lock timeout",
+      "Name": "EPB锁止超时",
+      "FaultType": "EGSM故障"
+    },
+    {
+      "Code": "146DF2",
+      "NameEn": "MCUF level2 fault",
+      "Name": "MCUF系统2级故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "146DF3",
+      "NameEn": "MCUF level3 fault",
+      "Name": "MCUF系统3级故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "146DF4",
+      "NameEn": "MCUF level4 fault",
+      "Name": "MCUF系统4级故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "146DF5",
+      "NameEn": "MCUF level5 fault",
+      "Name": "MCUF系统5级故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "146EF2",
+      "NameEn": "BMS discharge power derating fault",
+      "Name": "BMS放电功率限制故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "146EF3",
+      "NameEn": "BMS charge power derating fault",
+      "Name": "BMS充电功率限制故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "146EF4",
+      "NameEn": "BMS inhibite high voltage power on fault",
+      "Name": "BMS禁止上高压故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "146EF5",
+      "NameEn": "BMS shutdown with speed fault",
+      "Name": "BMS随车速下高压故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "146EF6",
+      "NameEn": "BMS shutdown with long time delay fault",
+      "Name": "BMS长周期延时下高压故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "146EF7",
+      "NameEn": "BMS shutdown with short time delay fault",
+      "Name": "BMS短周期延时下高压故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "146EF8",
+      "NameEn": "BMS shutdown immediately fault",
+      "Name": "BMS立即下高压故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "146EF9",
+      "NameEn": "BMS charge fault",
+      "Name": "BMS充电故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "0A94F2",
+      "NameEn": "DCDC recoverable fault",
+      "Name": "DCDC可恢复故障",
+      "FaultType": "DCDC故障"
+    },
+    {
+      "Code": "0A94F3",
+      "NameEn": "DCDC unrecoverable fault",
+      "Name": "DCDC不可恢复故障",
+      "FaultType": "DCDC故障"
+    },
+    {
+      "Code": "141600",
+      "NameEn": "Crash",
+      "Name": "发生碰撞",
+      "FaultType": "碰撞"
+    },
+    {
+      "Code": "0C1985",
+      "NameEn": "MCUF actual torque over level1",
+      "Name": "前电机扭矩响应过大1级故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "0C1986",
+      "NameEn": "MCUF actual torque over level2",
+      "Name": "前电机扭矩响应过大2级故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "0C1984",
+      "NameEn": "MCUF actual torque below",
+      "Name": "前电机扭矩响应过小故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "0A0AF1",
+      "NameEn": "BMS high voltage in loop fault",
+      "Name": "BMS高压互锁故障",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "0A0AF3",
+      "NameEn": "MCUF high voltage in loop fault",
+      "Name": "MCUF高压互锁故障",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "0A0AF5",
+      "NameEn": "IPU high voltage in loop fault",
+      "Name": "IPU高压互锁故障",
+      "FaultType": "IPU故障"
+    },
+    {
+      "Code": "146F94",
+      "NameEn": "EAS high voltage in loop fault",
+      "Name": "EAS高压互锁故障",
+      "FaultType": "EAS故障"
+    },
+    {
+      "Code": "0A9492",
+      "NameEn": "DCDC work mode timeout",
+      "Name": "DCDC工作模式响应超时",
+      "FaultType": "DCDC故障"
+    },
+    {
+      "Code": "0A9092",
+      "NameEn": "MCUF work mode timeout",
+      "Name": "前电机工作模式响应超时",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "147AF3",
+      "NameEn": "EMS level3 fault",
+      "Name": "发动机3级故障",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "147AF4",
+      "NameEn": "EMS leve4 fault",
+      "Name": "发动机4级故障",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "147AF5",
+      "NameEn": "EMS leve5 fault",
+      "Name": "发动机5级故障",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "146807",
+      "NameEn": "Engine start fail",
+      "Name": "发动机启动失败",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "148907",
+      "NameEn": "Engine stop timeout",
+      "Name": "发动机停机超时",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "140F00",
+      "NameEn": "Engine unexpected stop",
+      "Name": "发动机异常停机",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "032F00",
+      "NameEn": "EMS actual torque below",
+      "Name": "发动机扭矩响应过小",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "14F0F2",
+      "NameEn": "GCU level2 fault",
+      "Name": "GCU系统2级故障",
+      "FaultType": "GCU故障"
+    },
+    {
+      "Code": "14F0F3",
+      "NameEn": "GCU level3 fault",
+      "Name": "GCU系统3级故障",
+      "FaultType": "GCU故障"
+    },
+    {
+      "Code": "14F0F4",
+      "NameEn": "GCU level4 fault",
+      "Name": "GCU系统4级故障",
+      "FaultType": "GCU故障"
+    },
+    {
+      "Code": "14F0F5",
+      "NameEn": "GCU level5 fault",
+      "Name": "GCU系统5级故障",
+      "FaultType": "GCU故障"
+    },
+    {
+      "Code": "26C800",
+      "NameEn": "PBM MiL Request",
+      "Name": "PBM MiL请求",
+      "FaultType": "PBM故障"
+    },
+    {
+      "Code": "0A7B00",
+      "NameEn": "BMS MiL Request",
+      "Name": "BMS MiL请求",
+      "FaultType": "BMS故障"
+    },
+    {
+      "Code": "0650F1",
+      "NameEn": "IPU MiL Request",
+      "Name": "IPU MiL请求",
+      "FaultType": "IPU故障"
+    },
+    {
+      "Code": "0CA1F1",
+      "NameEn": "MCUF MiL Request",
+      "Name": "MCUF MiL请求",
+      "FaultType": "MCUF故障"
+    },
+    {
+      "Code": "0AC4F1",
+      "NameEn": "EMS MiL Request",
+      "Name": "EMS MiL请求",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "930154",
+      "NameEn": "TPMS Sensor IDs not programmed",
+      "Name": "轮胎ID未烧写",
+      "FaultType": "系统故障"
+    },
+    {
+      "Code": "930231",
+      "NameEn": "Lost sensor of front Left",
+      "Name": "左前传感器信号丢失",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930331",
+      "NameEn": "Lost sensor of front Right",
+      "Name": "右前传感器信号丢失",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930431",
+      "NameEn": "Lost sensor of rear Left",
+      "Name": "左后传感器信号丢失",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930531",
+      "NameEn": "Lost sensor of rear Right",
+      "Name": "右后传感器信号丢失",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930616",
+      "NameEn": "Front Left Sensor Low Battery",
+      "Name": "左前传感器电池电量低",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930716",
+      "NameEn": "Front Right Sensor Low Battery",
+      "Name": "右前传感器电池电量低",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930816",
+      "NameEn": "Rear Left  Sensor Low Battery",
+      "Name": "左后传感器电池电量低",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930916",
+      "NameEn": "Rear Right  Sensor Low Battery",
+      "Name": "右后传感器电池电量低",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930A09",
+      "NameEn": "Front Left Sensor failure",
+      "Name": "左前传感器故障",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930B09",
+      "NameEn": "Front Right Sensor  failure",
+      "Name": "右前传感器故障",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930C09",
+      "NameEn": "Rear Left  Sensor  failure",
+      "Name": "左后传感器故障",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "930D09",
+      "NameEn": "Rear Right  Sensor  failure",
+      "Name": "右后传感器故障",
+      "FaultType": "胎压故障"
+    },
+    {
+      "Code": "0ABA61",
+      "NameEn": "HV Active Poweroff Timeout",
+      "Name": "高压主动下电超时",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "046010",
+      "NameEn": "Fuel Level Sensor Circuit Short to Battery or Open",
+      "Name": "燃油液位传感器对电源短路或开路",
+      "FaultType": "油箱故障"
+    },
+    {
+      "Code": "046011",
+      "NameEn": "Fuel Level Sensor Circuit Short to Ground",
+      "Name": "燃油液位传感器对地短路",
+      "FaultType": "油箱故障"
+    },
+    {
+      "Code": "DC8087",
+      "NameEn": "Communication Error With MCU_F PTBUS2",
+      "Name": "与MCU_F PTBUS2通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC8187",
+      "NameEn": "Communication Error With MCU_F PTBUS1",
+      "Name": "与MCU_F PTBUS1通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "14F1F0",
+      "NameEn": "LBMS fault",
+      "Name": "低压电池故障",
+      "FaultType": "LBMS故障"
+    },
+    {
+      "Code": "0A9170",
+      "NameEn": "MCUR Unexpected Power Limit",
+      "Name": "RMCU意外限扭矩",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "156EF2",
+      "NameEn": "MCUR_LEVEL2_FAULT",
+      "Name": "MCUR系统2级故障",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "156EF3",
+      "NameEn": "MCUR_LEVEL3_FAULT",
+      "Name": "MCUR系统3级故障",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "156EF4",
+      "NameEn": "RMCU_LEVEL4_FAULT",
+      "Name": "RMCU系统4级故障",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "156EF5",
+      "NameEn": "RMCU_LEVEL5_FAULT",
+      "Name": "RMCU系统5级故障",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "0C1A85",
+      "NameEn": "MCUR actual torque over level1",
+      "Name": "后电机扭矩响应过大1级故障",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "0C1A86",
+      "NameEn": "MCUR actual torque over level2",
+      "Name": "后电机扭矩响应过大2级故障",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "0C1A84",
+      "NameEn": "L1_RMOTOR_TQ_Rsp_Below",
+      "Name": "后电机扭矩响应过小",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "0A0AF6",
+      "NameEn": "MCUR_HVIL_FAULT",
+      "Name": "MCUR高压互锁故障",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "0CA1F2",
+      "NameEn": "MCUR MiL Request",
+      "Name": "MCUR MiL请求",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "DC8287",
+      "NameEn": "Communication Error With MCU_R PTBUS2",
+      "Name": "与MCU_R PTBUS2通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC8387",
+      "NameEn": "Communication Error With MCU_R PTBUS1",
+      "Name": "与MCU_R PTBUS1通信故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "951D00",
+      "NameEn": "",
+      "Name": "EWP_P水泵LIN响应错误",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D01",
+      "NameEn": "",
+      "Name": "EWP_P过温警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D02",
+      "NameEn": "",
+      "Name": "EWP_P过流警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D03",
+      "NameEn": "",
+      "Name": "EWP_P干转警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D04",
+      "NameEn": "",
+      "Name": "EWP_P电压警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D05",
+      "NameEn": "",
+      "Name": "EWP_P堵转警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D06",
+      "NameEn": "",
+      "Name": "EWP_B水泵LIN响应错误",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D07",
+      "NameEn": "",
+      "Name": "EWP_B过温警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D08",
+      "NameEn": "",
+      "Name": "EWP_B过流警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D09",
+      "NameEn": "",
+      "Name": "EWP_B干转警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D0A",
+      "NameEn": "",
+      "Name": "EWP_B电压警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D0B",
+      "NameEn": "",
+      "Name": "EWP_B堵转警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D0C",
+      "NameEn": "",
+      "Name": "EWP_H水泵LIN响应错误",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D0D",
+      "NameEn": "",
+      "Name": "EWP_H过温警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D0E",
+      "NameEn": "",
+      "Name": "EWP_H过流警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D0F",
+      "NameEn": "",
+      "Name": "EWP_H干转警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D10",
+      "NameEn": "",
+      "Name": "EWP_H电压警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D11",
+      "NameEn": "",
+      "Name": "EWP_H堵转警告",
+      "FaultType": "热管理系统-水泵类故障"
+    },
+    {
+      "Code": "951D14",
+      "NameEn": "",
+      "Name": "SVW1阀内核错误(SWV1 Valve Core Error)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D15",
+      "NameEn": "",
+      "Name": "SWV1阀过压(SWV1 Valve Overvoltage)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D16",
+      "NameEn": "",
+      "Name": "SWV1阀严重过电压 (SWV1 Valve CriticalOverVoltage)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D17",
+      "NameEn": "",
+      "Name": "SWV1阀欠压( SWV1 Valve under votlage)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D18",
+      "NameEn": "",
+      "Name": "SWV1阀位置状态( SWV1 Valve Position_status)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D19",
+      "NameEn": "",
+      "Name": "SWV1阀通信错误( SWV1 Valve commutation ERROR)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D1A",
+      "NameEn": "",
+      "Name": "SWV1阀过温( SWV1 Valve overtemperature)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D1B",
+      "NameEn": "",
+      "Name": "SWV1阀严重过温( SWV1 Valve Critical Over Temperature)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D1C",
+      "NameEn": "",
+      "Name": "SWV1阀无法达到目标位置( SWV1 Valve Antistick mode)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D1D",
+      "NameEn": "",
+      "Name": "SWV1阀堵转( SWV1 Valve Block error)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D1E",
+      "NameEn": "",
+      "Name": "SWV1阀COM错误(COM_ERROR)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D1F",
+      "NameEn": "",
+      "Name": "SWV2阀温度（SWV1 Valve Temperature)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D20",
+      "NameEn": "",
+      "Name": "SWV2阀电压(SWV1 Valve Voltage)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D21",
+      "NameEn": "",
+      "Name": "SVW2阀内核错误(SWV1 Valve Core Error)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D22",
+      "NameEn": "",
+      "Name": "SWV2阀过压(SWV1 Valve Overvoltage)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D23",
+      "NameEn": "",
+      "Name": "SWV2阀严重过电压 (SWV1 Valve CriticalOverVoltage)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D24",
+      "NameEn": "",
+      "Name": "SWV2阀欠压( SWV1 Valve under votlage)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D25",
+      "NameEn": "",
+      "Name": "SWV2阀位置状态( SWV1 Valve Position_status)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D26",
+      "NameEn": "",
+      "Name": "SWV2阀通信错误( SWV1 Valve commutation ERROR)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D27",
+      "NameEn": "",
+      "Name": "SWV2阀过温( SWV1 Valve overtemperature)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D28",
+      "NameEn": "",
+      "Name": "SWV2阀严重过温( SWV1 Valve Critical Over Temperature)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D29",
+      "NameEn": "",
+      "Name": "SWV2阀无法达到目标位置( SWV1 Valve Antistick mode)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D2A",
+      "NameEn": "",
+      "Name": "SWV2阀堵转( SWV1 Valve Block error)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "951D2B",
+      "NameEn": "",
+      "Name": "SWV2阀COM错误(COM_ERROR)",
+      "FaultType": "热管理系统-执行器类故障\nThermal management system - actuator Fault"
+    },
+    {
+      "Code": "560012",
+      "NameEn": "Solenoid Power Output Short to Ground",
+      "Name": "刚度阀电源输出短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560112",
+      "NameEn": "Left Front Airspring Internal Solenoid General Electrical Failures Circuit short to battery",
+      "Name": "左前空簧内部刚度阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560213",
+      "NameEn": "Left Front Airspring Internal Solenoid General Electrical Failures Circuit open",
+      "Name": "左前空簧内部阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560312",
+      "NameEn": "Right Front Airspring Internal Solenoid General Electrical Failures Circuit short to battery",
+      "Name": "右前空簧内部刚度阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560413",
+      "NameEn": "Right Front Airspring Internal Solenoid General Electrical Failures Circuit open",
+      "Name": "右前空簧内部刚度阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560512",
+      "NameEn": "Left Rear Airspring Internal Solenoid General Electrical Failures Circuit short to battery",
+      "Name": "左后空簧内部刚度阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560613",
+      "NameEn": "Left Rear Airspring Internal Solenoid General Electrical Failures Circuit open",
+      "Name": "左后空簧内部刚度阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560712",
+      "NameEn": "Right Rear Airspring Internal Solenoid General Electrical Failures Circuit short to battery",
+      "Name": "右后空簧内部刚度阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560813",
+      "NameEn": "Right Rear Airspring Internal Solenoid General Electrical Failures Circuit open",
+      "Name": "右后空簧内部刚度阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "560913",
+      "NameEn": "Left Front Height Sensor Circuit open",
+      "Name": "左前高度传感器开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561012",
+      "NameEn": "Left Front Height Sensor Circuit Short to Ground",
+      "Name": "左前高度传感器对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561121",
+      "NameEn": "Left Front Height Sensor Signal Invalid",
+      "Name": "左前高度传感器信号有效性故障",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561213",
+      "NameEn": "Right Front Height Sensor Circuit open",
+      "Name": "右前高度传感器开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561312",
+      "NameEn": "Right Front Height Sensor Circuit Short to Ground",
+      "Name": "右前高度传感器对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561421",
+      "NameEn": "Right Front Height Sensor Signal Invalid",
+      "Name": "右前高度传感器信号有效性故障",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561513",
+      "NameEn": "Left Rear Height Sensor Circuit open",
+      "Name": "左后高度传感器开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561611",
+      "NameEn": "Left Rear Height Sensor Circuit Short to Ground",
+      "Name": "左后高度传感器对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561721",
+      "NameEn": "Left Rear Height Sensor Signal Invalid",
+      "Name": "左后高度传感器信号有效性故障",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561813",
+      "NameEn": "Right Rear Height Sensor Circuit open",
+      "Name": "右后高度传感器开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "561911",
+      "NameEn": "Right Rear Height Sensor Circuit Short to Ground",
+      "Name": "右后高度传感器对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562021",
+      "NameEn": "Right Rear Height Sensor Signal Invalid",
+      "Name": "右后高度传感器信号有效性故障",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562154",
+      "NameEn": "Height Sensor(s) System Programming Failures Missing calibration",
+      "Name": "高度未标定/高度标定丢失",
+      "FaultType": "传感器未标定"
+    },
+    {
+      "Code": "562222",
+      "NameEn": "Damper Control IC VBAT Undervoltage",
+      "Name": "减震器控制芯片VBAT欠压",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562323",
+      "NameEn": "Damper Control IC VDD Undervoltage",
+      "Name": "减震器控制芯片VDD欠压",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562441",
+      "NameEn": "Damper Control IC SPI Communication Timeout",
+      "Name": "减震器控制芯片SPI通信超时",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562511",
+      "NameEn": "Damper POWER Valve Circuit Short to Ground",
+      "Name": "减震器阀电源对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562613",
+      "NameEn": "Left Front Damper Valve Circuit open",
+      "Name": "左前减振器阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562711",
+      "NameEn": "Left Front Damper Valve Circuit Short to Ground",
+      "Name": "左前减振器阀对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562812",
+      "NameEn": "Left Front Damper Valve Circuit Short to Power",
+      "Name": "左前减振器阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "562913",
+      "NameEn": "Right Front Damper Valve Circuit open",
+      "Name": "右前减振器阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563011",
+      "NameEn": "Right Front Damper Valve Circuit Short to Ground",
+      "Name": "右前减振器阀对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563112",
+      "NameEn": "Right Front Damper Valve Circuit Short to Power",
+      "Name": "右前减振器阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563213",
+      "NameEn": "Left Rear Damper Valve Circuit open",
+      "Name": "左后减振器阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563311",
+      "NameEn": "Left Rear Damper Valve Circuit Short to Ground",
+      "Name": "左后减振器阀对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563412",
+      "NameEn": "Left Rear Damper Valve Circuit Short to Power",
+      "Name": "左后减振器阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563513",
+      "NameEn": "Right Rear Damper Valve Circuit open",
+      "Name": "右后减振器阀开路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563611",
+      "NameEn": "Right Rear Damper Valve Circuit Short to Ground",
+      "Name": "右后减振器阀对地短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563712",
+      "NameEn": "Right Rear Damper Valve Circuit Short to Power",
+      "Name": "右后减振器阀对电源短路",
+      "FaultType": "电气故障"
+    },
+    {
+      "Code": "563821",
+      "NameEn": "Rear Leveling Switch Component Failures Stuck On",
+      "Name": "后轴硬开关卡滞",
+      "FaultType": "系统故障"
+    },
+    {
+      "Code": "563942",
+      "NameEn": "Levelling Control Component Failures Component or system operation obstructed or blocked",
+      "Name": "系统失效",
+      "FaultType": "系统故障"
+    },
+    {
+      "Code": "564021",
+      "NameEn": "No Temperature Increase When Compressor Requested General Failure Information General electrical failure",
+      "Name": "工作过程中温度异常不上升",
+      "FaultType": "系统故障"
+    },
+    {
+      "Code": "943871",
+      "NameEn": "IMMO Antenna Fault",
+      "Name": "IMMO低频天线故障",
+      "FaultType": "短地或者开路"
+    },
+    {
+      "Code": "943971",
+      "NameEn": "Left‑front Antenna Fault",
+      "Name": "左前天线故障",
+      "FaultType": "短地或者开路"
+    },
+    {
+      "Code": "944071",
+      "NameEn": "Rear‑seat Antenna Fault",
+      "Name": "后排天线故障",
+      "FaultType": "短地或者开路"
+    },
+    {
+      "Code": "944171",
+      "NameEn": "Rear‑bumper Antenna Fault",
+      "Name": "后保天线故障",
+      "FaultType": "短地或者开路"
+    },
+    {
+      "Code": "1C0168",
+      "NameEn": "CA Statorage   Error",
+      "Name": "数字证书存储故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC84F1",
+      "NameEn": "DFC_ADC_0x137_0_ChkFlt",
+      "Name": "ADC_Chks0_0x137校验错误",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC85F1",
+      "NameEn": "EPS_Chks1_0x114  ChkFlt",
+      "Name": "EPS_Chks1_0x114 校验错误",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC86F1",
+      "NameEn": "PBM_Chks3_0x185 ChkFlt",
+      "Name": "PBM_Chks3_0x185 校验错误",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC87F1",
+      "NameEn": "PBM_Chks0_0x1A6\nChkFlt",
+      "Name": "PBM_Chks0_0x1A6 校验错误",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC88F1",
+      "NameEn": "PBM_Chks1_0x1A6\nChkFlt",
+      "Name": "PBM_Chks1_0x1A6 校验错误",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "DC89F1",
+      "NameEn": "ASU_Chks0_0x2E6\nChkFlt",
+      "Name": "ASU_Chks0_0x2E6\n校验错误",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC90",
+      "NameEn": "E2E Error with ADC_0x137_0",
+      "Name": "与ADC_Chks0_0x137 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC91",
+      "NameEn": "E2E Error with EPB_0x201_0",
+      "Name": "与EPB_Chks0_0x201 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC92",
+      "NameEn": "E2E Error with EPS_0x19E_1",
+      "Name": "与EPS_Chks1_0x19E E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC93",
+      "NameEn": "E2E Error with PBM_0x184_0",
+      "Name": "与PBM_Chks0_0x184 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC94",
+      "NameEn": "E2E Error with PBM_0x184_1",
+      "Name": "与PBM_Chks1_0x184 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC95",
+      "NameEn": "E2E Error with PBM_0x184_3",
+      "Name": "与PBM_Chks3_0x184 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC96",
+      "NameEn": "E2E Error with PBM_0x184_6",
+      "Name": "与PBM_Chks6_0x184 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC97",
+      "NameEn": "E2E Error with ADC_0x136_0",
+      "Name": "与ADC_Chks0_0x136 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC98",
+      "NameEn": "E2E Error with ADC_0x136_2",
+      "Name": "与ADC_Chks2_0x136 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC99",
+      "NameEn": "E2E Error with ADC_0x135_0",
+      "Name": "与ADC_Chks0_0x135 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC9A",
+      "NameEn": "E2E Error with EPB_0x200_0",
+      "Name": "与EPB_Chks0_0x200 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC9B",
+      "NameEn": "E2E Error with EPS_0x114_1",
+      "Name": "与EPS_Chks1_0x114 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC9C",
+      "NameEn": "E2E Error with PBM_0x125_0",
+      "Name": "与PBM_Chks0_0x125 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC9D",
+      "NameEn": "E2E Error with PBM_0x125_1",
+      "Name": "与PBM_Chks1_0x125 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC9E",
+      "NameEn": "E2E Error with PBM_0x125_2",
+      "Name": "与PBM_Chks2_0x125 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DC9F",
+      "NameEn": "E2E Error with PBM_0x125_3",
+      "Name": "与PBM_Chks3_0x125 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA0",
+      "NameEn": "E2E Error with PBM_0x125_4",
+      "Name": "与PBM_Chks4_0x125 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA1",
+      "NameEn": "E2E Error with PBM_0x125_7",
+      "Name": "与PBM_Chks7_0x125 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA2",
+      "NameEn": "E2E Error with PBM_0x185_0",
+      "Name": "与PBM_Chks0_0x185 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA3",
+      "NameEn": "E2E Error with PBM_0x185_1",
+      "Name": "与PBM_Chks1_0x185 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA4",
+      "NameEn": "E2E Error with PBM_0x185_3",
+      "Name": "与PBM_Chks3_0x185 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA5",
+      "NameEn": "E2E Error with PBM_0x185_6",
+      "Name": "与PBM_Chks6_0x185 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA6",
+      "NameEn": "E2E Error with PBM_0x1A6_0",
+      "Name": "与PBM_Chks0_0x1A6 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA7",
+      "NameEn": "E2E Error with PBM_0x1A6_4",
+      "Name": "与PBM_Chks4_0x1A6 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA8",
+      "NameEn": "E2E Error with PBM_0x1A6_5",
+      "Name": "与PBM_Chks5_0x1A6 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCA9",
+      "NameEn": "E2E Error with PBM_0x230_0",
+      "Name": "与PBM_Chks0_0x230 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCAA",
+      "NameEn": "E2E Error with PBM_0x230_1",
+      "Name": "与PBM_Chks1_0x230 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCAB",
+      "NameEn": "E2E Error with PBM_0x230_2",
+      "Name": "与PBM_Chks2_0x230 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCAC",
+      "NameEn": "E2E Error with PBM_0x230_4",
+      "Name": "与PBM_Chks4_0x230 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCAD",
+      "NameEn": "E2E Error with PBM_0x230_5",
+      "Name": "与PBM_Chks5_0x230 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCAE",
+      "NameEn": "E2E Error with SDM_0x310_0",
+      "Name": "与SDM_Chks0_0x310 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCAF",
+      "NameEn": "E2E Error with YRS_0x19A_0",
+      "Name": "与YRS_Chks0_0x19A E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB0",
+      "NameEn": "E2E Error with YRS_0x19A_1",
+      "Name": "与YRS_Chks1_0x19A E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB1",
+      "NameEn": "E2E Error with YRS_0x19A_2",
+      "Name": "与YRS_Chks2_0x19A E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB2",
+      "NameEn": "E2E Error with BMS_0x115_2",
+      "Name": "与BMS_Chks2_0x115 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB3",
+      "NameEn": "E2E Error with BMS_0x20A_0",
+      "Name": "与BMS_Chks0_0x20A E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB4",
+      "NameEn": "E2E Error with BMS_0x351_0",
+      "Name": "与BMS_Chks0_0x351 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB5",
+      "NameEn": "E2E Error with OBC_0x208_0",
+      "Name": "与OBC_Chks0_0x208 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB6",
+      "NameEn": "E2E Error with EGSM_0x119_0",
+      "Name": "与EGSM_Chks0_0x119 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB7",
+      "NameEn": "E2E Error with MCU_F_0x117_0",
+      "Name": "与MCU_F_Chks0_0x117 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB8",
+      "NameEn": "E2E Error with MCU_F_0x117_1",
+      "Name": "与MCU_F_Chks1_0x117 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCB9",
+      "NameEn": "E2E Error with MCU_F_0x117_7",
+      "Name": "与MCU_F_Chks7_0x117 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCBA",
+      "NameEn": "E2E Error with MCU_F_0x352_1",
+      "Name": "与MCU_F_Chks1_0x352 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCBB",
+      "NameEn": "E2E Error with MCU_F_0x11A_0",
+      "Name": "与MCU_F_Chks0_0x11A E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCBC",
+      "NameEn": "E2E Error with MCU_F_0x11A_1",
+      "Name": "与MCU_F_Chks1_0x11A E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCBD",
+      "NameEn": "E2E Error with MCU_R_0x11C_0",
+      "Name": "与MCU_R_Chks0_0x11C E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCBE",
+      "NameEn": "E2E Error with MCU_R_0x11C_1",
+      "Name": "与MCU_R_Chks1_0x11C E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00DCBF",
+      "NameEn": "E2E Error with MCU_R_0x11C_2",
+      "Name": "与MCU_R_Chks2_0x11C E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E400",
+      "NameEn": "E2E Error with MCU_R_0x354_1",
+      "Name": "与MCU_R_Chks1_0x354 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E401",
+      "NameEn": "E2E Error with MCU_R2_0x11E_0",
+      "Name": "与MCU_R2_Chks0_0x11E E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E402",
+      "NameEn": "E2E Error with MCU_R2_0x11E_1",
+      "Name": "与MCU_R2_Chks1_0x11E E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E403",
+      "NameEn": "E2E Error with MCU_R2_0x11E_2",
+      "Name": "与MCU_R2_Chks2_0x11E E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E404",
+      "NameEn": "E2E Error with MCU_R2_0x381_1",
+      "Name": "与MCU_R2_Chks1_0x381 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E405",
+      "NameEn": "E2E Error with MCU_F_0xF0_0",
+      "Name": "与MCU_F_Chks0_0xF0 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E406",
+      "NameEn": "E2E Error with MCU_F_0xF0_1",
+      "Name": "与MCU_F_Chks1_0xF0 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E407",
+      "NameEn": "E2E Error with MCU_R_0xF1_0",
+      "Name": "与MCU_R_Chks0_0xF1 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E408",
+      "NameEn": "E2E Error with MCU_R_0xF1_1",
+      "Name": "与MCU_R_Chks1_0xF1 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E409",
+      "NameEn": "E2E Error with MCU_R2_0xF2_0",
+      "Name": "与MCU_R2_Chks0_0xF2 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "00E40A",
+      "NameEn": "E2E Error with MCU_R2_0xF2_1",
+      "Name": "与MCU_R2_Chks1_0xF2 E2E故障",
+      "FaultType": "网络故障"
+    },
+    {
+      "Code": "943A17",
+      "NameEn": "VCCM_PwrSply1_Hi",
+      "Name": "供电电源1电压过高",
+      "FaultType": "控制器故障"
+    },
+    {
+      "Code": "943A16",
+      "NameEn": "VCCM_PwrSply1_Low",
+      "Name": "供电电源1电压过低",
+      "FaultType": "控制器故障"
+    },
+    {
+      "Code": "14F200",
+      "NameEn": "Constant pressure mode load shedding timeout",
+      "Name": "恒压模式卸负载超时",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "14F300",
+      "NameEn": "Constant pressure mode relay disconnection timeout",
+      "Name": "恒压模式继电器断开超时",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "14F400",
+      "NameEn": "Timeout for high pressure buildup in constant pressure mode",
+      "Name": "恒压模式高压建立超时",
+      "FaultType": "合理性诊断故障"
+    },
+    {
+      "Code": "14F500",
+      "NameEn": "Engine abnormal drag fault",
+      "Name": "发动机异常拖拽故障",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "06DE00",
+      "NameEn": "Engine oil pressure alarm fault",
+      "Name": "机油压力报警故障",
+      "FaultType": "EMS故障"
+    },
+    {
+      "Code": "0A9094",
+      "NameEn": "Rear motor mode response timeout",
+      "Name": "后电机模式响应超时",
+      "FaultType": "MCUR故障"
+    },
+    {
+      "Code": "14F600",
+      "NameEn": "Invalid detection range for collision duty cycle",
+      "Name": "碰撞占空比检测范围无效",
+      "FaultType": "碰撞"
+    },
+    {
+      "Code": "14F700",
+      "NameEn": "Break status invalid",
+      "Name": "制动状态无效故障",
+      "FaultType": "PBM故障"
+    },
+    {
+      "Code": "14F800",
+      "NameEn": "Fuel level detection invalid fault",
+      "Name": "燃油液位无效故障",
+      "FaultType": "油箱故障"
+    }
+  ],
+  "Version": "1.2",
+  "LastModified": "2026-11-20 19:59:22",
+  "Description": "UDS 诊断服务配置（B70KS VDC，基于 V2.7-20261029 诊断调查问卷全量补全 ParameterPreset 与 DtcDescriptions）"
 }
