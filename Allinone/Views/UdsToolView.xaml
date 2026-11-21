@@ -951,12 +951,24 @@
                                                HorizontalAlignment="Right"
                                                VerticalAlignment="Center" />
 
-                                    <!-- 第 1 行：服务描述单独一行 -->
+                                    <!-- 第 1 行：服务名（箭头左侧，占第一列） -->
                                     <TextBox Grid.Row="1" Grid.Column="0"
-                                             Text="{Binding ServiceDescription, Mode=OneWay}"
+                                             Text="{Binding ServiceNameDisplay, Mode=OneWay}"
                                              Foreground="#4E342E"
                                              FontFamily="Consolas" FontSize="11"
                                              FontWeight="SemiBold" Margin="0,2,0,0"
+                                             VerticalAlignment="Top" TextWrapping="NoWrap"
+                                             IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                                             BorderThickness="0" Background="Transparent" Padding="0"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+
+                                    <!-- 第 1 行右侧：箭头 + 子功能/动作（箭头右侧，占第二列） -->
+                                    <TextBox Grid.Row="1" Grid.Column="1"
+                                             Text="{Binding SubFunctionDisplay, Mode=OneWay}"
+                                             Foreground="#4E342E"
+                                             FontFamily="Consolas" FontSize="11"
+                                             FontWeight="SemiBold" Margin="24,2,0,0"
                                              VerticalAlignment="Top" TextWrapping="NoWrap"
                                              IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
                                              BorderThickness="0" Background="Transparent" Padding="0"

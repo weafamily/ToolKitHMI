@@ -113,6 +113,8 @@ namespace Allinone.Models.Uds
                 if (SetProperty(ref _service, value))
                 {
                     RaisePropertyChanged(nameof(ServiceDescription));
+                    RaisePropertyChanged(nameof(ServiceNameDisplay));
+                    RaisePropertyChanged(nameof(SubFunctionDisplay));
                     RaiseResponseDetailChanged();
                 }
             }
@@ -127,6 +129,8 @@ namespace Allinone.Models.Uds
                 if (SetProperty(ref _requestData, value))
                 {
                     RaisePropertyChanged(nameof(ServiceDescription));
+                    RaisePropertyChanged(nameof(ServiceNameDisplay));
+                    RaisePropertyChanged(nameof(SubFunctionDisplay));
                     RaisePropertyChanged(nameof(RequestDataLength));
                     RefreshRequestDataLines();
                 }
@@ -450,6 +454,39 @@ namespace Allinone.Models.Uds
                 return $"[ {info.Value.Name} ]";
             }
         }
+
+        /// <summary>
+        /// 标题行第一列：<see cref="ServiceDescription"/> 中箭头左侧的服务名（保留方括号），
+        /// 无子功能时即完整描述（如 "[ ECU Reset ]"、"[ Command Sequence ]"、未登记 SID 的 "0xAA"）。
+        /// </summary>
+        public string ServiceNameDisplay
+        {
+            get
+            {
+                string description = ServiceDescription;
+                int idx = description.IndexOf(SubFunctionSeparator, StringComparison.Ordinal);
+                return idx < 0 ? description : description.Substring(0, idx) + " ]";
+            }
+        }
+
+        /// <summary>
+        /// 标题行第二列：<see cref="ServiceDescription"/> 中箭头右侧的子功能/动作文本，
+        /// 前面补齐箭头（如 "---> 扩展会话"、"---> 安全访问0x01请求种子"），无子功能时为空串。
+        /// </summary>
+        public string SubFunctionDisplay
+        {
+            get
+            {
+                string description = ServiceDescription;
+                int idx = description.IndexOf(SubFunctionSeparator, StringComparison.Ordinal);
+                return idx < 0
+                    ? string.Empty
+                    : "---> " + description.Substring(idx + SubFunctionSeparator.Length,
+                                                      description.Length - idx - SubFunctionSeparator.Length - 2);
+            }
+        }
+
+        private const string SubFunctionSeparator = " ---> ";
 
         /// <summary>
         /// 右侧解析面板内容：

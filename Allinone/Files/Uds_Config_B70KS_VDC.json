@@ -870,7 +870,7 @@
           "DataIdentifier": "0xF184",
           "DidDescription": "ApplicationSoftwareFingerPrint"
         },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00"
+        "DefaultValue": "26 11 21 00 00 00 00 00 00"
       },
       {
         "IsDefault": false,
@@ -886,7 +886,7 @@
           "DataIdentifier": "0xF192",
           "DidDescription": "Supplier Hardwareversionnumber"
         },
-        "DefaultValue": "00 00 00 00"
+        "DefaultValue": "00 00 00 00 00 00 00 00 00"
       }
     ],
     "0x2F": [
