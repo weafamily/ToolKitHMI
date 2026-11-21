@@ -245,7 +245,7 @@ namespace Allinone.Tests.Services
             var entry = new UdsLogEntry { Service = "0x22", RequestData = "22 F1 95" };
 
             entry.ServiceDescription.Should().Be(
-                "[ Read Data By Identifier ---> 0xF195 ECUSoftwareVersionNumber ]");
+                "[ Read Data By Identifier ---> 0xF195 - ECUSoftwareVersionNumber ]");
         }
 
         [Fact]
@@ -267,6 +267,21 @@ namespace Allinone.Tests.Services
             var entry = new UdsLogEntry { Service = "0x22", RequestData = "03 22 F1 95 CC CC CC CC" };
 
             entry.ServiceDescription.Should().Be("[ Read Data By Identifier ---> 0xF195 ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_WriteDid_CanFdSingleFrameEscape_ExtractsDid()
+        {
+            DidNameCatalog.Update(null);
+
+            // CAN FD 单帧逃逸：00 14 = 净荷 20 字节（2E + DID + 17 字节数据），尾部 AA 为物理填充
+            var entry = new UdsLogEntry
+            {
+                Service = "0x2E",
+                RequestData = "00 14 2E F1 90 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 AA AA AA AA"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Write Data By Identifier ---> 0xF190 ]");
         }
 
         [Fact]

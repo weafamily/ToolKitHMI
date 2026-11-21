@@ -657,8 +657,9 @@ namespace Allinone.Models.Uds
 
         /// <summary>
         /// 从请求报文十六进制串提取 SID 之后的 DID（每 2 字节一个），格式化为
-        /// 「0xF195 ECUSoftwareVersionNumber」；名称取自 <see cref="DidNameCatalog"/>，
-        /// 未收录时仅显示十六进制。<paramref name="maxCount"/> 限制提取个数（0x22 可读多个 DID）。
+        /// 「0xF195 - ECUSoftwareVersionNumber」（与 DID 下拉框的 DisplayWithDid 一致）；
+        /// 名称取自 <see cref="DidNameCatalog"/>，未收录时仅显示十六进制。
+        /// <paramref name="maxCount"/> 限制提取个数（0x22 可读多个 DID）。
         /// </summary>
         private static System.Collections.Generic.List<string> ExtractDidList(
             string requestData, byte sid, int maxCount)
@@ -676,13 +677,14 @@ namespace Allinone.Models.Uds
             {
                 ushort did = (ushort)((payload[i] << 8) | payload[i + 1]);
                 string name = DidNameCatalog.Describe(did);
-                result.Add(name.Length == 0 ? $"0x{did:X4}" : $"0x{did:X4} {name}");
+                result.Add(name.Length == 0 ? $"0x{did:X4}" : $"0x{did:X4} - {name}");
             }
             return result;
         }
 
         /// <summary>
-        /// 取请求帧流的净荷前缀：单帧按 PCI 低 4 位的长度截断（去掉 CC/AA 填充），
+        /// 取请求帧流的净荷前缀：经典单帧按 PCI 低 4 位的长度截断（去掉 CC/AA 填充），
+        /// CAN FD 单帧逃逸（<c>00 &lt;len&gt;</c>，净荷 8~62 字节）按第二字节长度截断，
         /// 首帧取分帧头之后的 6 字节（SID + DID 必在其中）；非 ISO-TP 帧流原样返回。
         /// </summary>
         private static byte[] ExtractRequestPayloadPrefix(byte[] frameStream)
@@ -690,10 +692,17 @@ namespace Allinone.Models.Uds
             if (frameStream.Length == 0) return frameStream;
 
             int frameType = frameStream[0] >> 4;
-            if (frameType == 0x0) // 单帧：PCI 低 4 位为净荷长度
+            if (frameType == 0x0)
             {
-                int end = Math.Min(1 + (frameStream[0] & 0x0F), frameStream.Length);
-                return frameStream[1..end];
+                // CAN FD 单帧逃逸：首字节 0x00，第二字节为净荷长度（如 00 14 = 20 字节）
+                if (frameStream[0] == 0x00 && frameStream.Length >= 2)
+                {
+                    int end = Math.Min(2 + frameStream[1], frameStream.Length);
+                    return frameStream[2..end];
+                }
+                // 经典单帧：PCI 低 4 位为净荷长度
+                int sfEnd = Math.Min(1 + (frameStream[0] & 0x0F), frameStream.Length);
+                return frameStream[1..sfEnd];
             }
             if (frameType == 0x1) // 首帧：净荷前 6 字节（SID 与 DID 一定包含在内）
             {
