@@ -1,0 +1,621 @@
+{
+  "GeneratedAt": "2026-11-21 20:40:45",
+  "SourceFiles": [
+    "Hwa_Io_Gen.c"
+  ],
+  "Frames": [
+    {
+      "FrameIndex": 0,
+      "CanId": 1535,
+      "CanIdHex": "0x5FF",
+      "IsCanFd": true,
+      "DataLength": 64,
+      "ArrayName": "s_au8_inputData0"
+    }
+  ],
+  "SignalCount": 86,
+  "Signals": [
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 0,
+      "EnumId": "SI_BRAKE_PEDAL_SIG1_IN",
+      "Description": "J5-15"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 1,
+      "EnumId": "SI_BRAKE_PEDAL_SIG2_IN",
+      "Description": "J5-16"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 2,
+      "EnumId": "SI_F_WIPER_PARK_IN",
+      "Description": "J5-59"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 3,
+      "EnumId": "SI_IGN_FB_IN",
+      "Description": "J6-34"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 4,
+      "EnumId": "SI_L9663_INT_2_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 5,
+      "EnumId": "SI_L9663_INT_1_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 6,
+      "EnumId": "SI_S1_F_WIPER_LOW_SPEED_OUT_DIAG_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 7,
+      "EnumId": "SI_S1_HORN_CONTROL_OUT_DIAG_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 0,
+      "EnumId": "SI_S1_DRIVER_DOOR_CEN_LOCK_STAT_IN",
+      "Description": "J6-37"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 1,
+      "EnumId": "SI_S1_F_WIPER_HIGHT_SPEED_OUT_DIAG_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 2,
+      "EnumId": "SI_S1_F_ROOF_LIGHT_MASTER_SW_IN",
+      "Description": "J6-22"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 3,
+      "EnumId": "SI_S1_FAULT_STEP_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 4,
+      "EnumId": "SI_S1_F_HOOD_STAT_IN",
+      "Description": "J5-75"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 5,
+      "EnumId": "SI_S1_RF_ROOF_LIGHT_TOUCH_BUT_IN",
+      "Description": "J6-61"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 6,
+      "EnumId": "SI_S1_CEN_LOCK_OPEN_SW_IN",
+      "Description": "J6-55"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 7,
+      "EnumId": "SI_S1_LR_CHILD_LOCK_LIGHT_SW_IN",
+      "Description": "J6-58"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 0,
+      "EnumId": "SI_S1_R_ROOF_LIGHT_R_FEEDBACK_SW_IN",
+      "Description": "J6-59"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 1,
+      "EnumId": "SI_S1_HAZARD_WARN_LIGHT_SW_IN",
+      "Description": "J6-35"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 2,
+      "EnumId": "SI_S1_F_FOG_LIGHT_SW_IN",
+      "Description": "J8-3"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 3,
+      "EnumId": "SI_S1_DI_RES_1_IN",
+      "Description": "J8-42"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 4,
+      "EnumId": "SI_S1_R_TURN_LIGHT_SW_IN",
+      "Description": "J8-48"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 5,
+      "EnumId": "SI_S1_HORN_SW_IN",
+      "Description": "J7-17"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 6,
+      "EnumId": "SI_S1_PASSENGER_DOOR_STAT_IN",
+      "Description": "J7-15"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 7,
+      "EnumId": "SI_S1_DRIVER_DOOR_STAT_IN",
+      "Description": "J7-16"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 0,
+      "EnumId": "SI_S1_L_TURN_LIGHT_SW_IN",
+      "Description": "J8-47"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 1,
+      "EnumId": "SI_S1_FLASH_LIGHT_SW_IN",
+      "Description": "J8-41"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 2,
+      "EnumId": "SI_S1_BRAKE_PEDAL_SIG1_IN",
+      "Description": "J5-15"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 3,
+      "EnumId": "SI_S1_BRAKE_PEDAL_SIG2_IN",
+      "Description": "J5-16"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 4,
+      "EnumId": "SI_S1_IGN_FB_IN",
+      "Description": "J6-34"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 5,
+      "EnumId": "SI_S1_JOKER_IRQ_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 6,
+      "EnumId": "SI_S2_R_FOG_LIGHT_SW_IN",
+      "Description": "J8-30"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 7,
+      "EnumId": "SI_S2_OBC_CONNECT_WK_UP_LINE__IN",
+      "Description": "J6-19"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 0,
+      "EnumId": "SI_S2_F_WIPER_INTERMITTENET_ADJUST_IN",
+      "Description": "J8-45"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 1,
+      "EnumId": "SI_S2_DI_RES_3_IN",
+      "Description": "J8-33"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 2,
+      "EnumId": "SI_S2_DI_RES_2_IN",
+      "Description": "J8-32"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 3,
+      "EnumId": "SI_S2_AUTO_BIG_LIGHT_SW_IN",
+      "Description": "J8-14"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 4,
+      "EnumId": "SI_S2_F_WIPER_DOT_SW_IN",
+      "Description": "J8-1"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 5,
+      "EnumId": "SI_S2_F_WIPER_OFF_SW_IN",
+      "Description": "J8-2"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 6,
+      "EnumId": "SI_S2_R_ROOF_LIGHT_L_FEEDBACK_SW_IN",
+      "Description": "J6-60"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 7,
+      "EnumId": "SI_S2_REVERSE_SIG_IN",
+      "Description": "J8-15"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 0,
+      "EnumId": "SI_S2_HIGH_BEAM_SW_IN",
+      "Description": "J8-4"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 1,
+      "EnumId": "SI_S2_LOW_BEAM_SW_IN",
+      "Description": "J8-5"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 2,
+      "EnumId": "SI_S2_POS_LAMP_SW_IN",
+      "Description": "J8-17"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 3,
+      "EnumId": "SI_S2_F_WIPER_LOW_SPEED_SW_IN",
+      "Description": "J8-44"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 4,
+      "EnumId": "SI_S2_F_WIPER_HIGHT_SPEED_SW_IN",
+      "Description": "J8-29"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 5,
+      "EnumId": "SI_S2_R_WIPER_OFF_SW_IN",
+      "Description": "J8-28"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 6,
+      "EnumId": "SI_S2_R_WIPER_DOT_SW_IN",
+      "Description": "J8-27"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 7,
+      "EnumId": "SI_S2_RR_CHILD_LOCK_SW_IN",
+      "Description": "J8-40"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 0,
+      "EnumId": "SI_S2_LR_CHILD_LOCK_SW_IN",
+      "Description": "J8-18"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 1,
+      "EnumId": "SI_S2_MICRO_ON_LINE_SW_IN",
+      "Description": "J6-23"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 2,
+      "EnumId": "SI_S2_LF_ROOF_LIGHT_TOUCH_BUT_IN",
+      "Description": "J6-18"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 3,
+      "EnumId": "SI_S2_IGN_RELAY_CONTROL_OUT_DIAG_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 4,
+      "EnumId": "SI_S2_GM_PWR_RELAY_CONTROL_OUT_DIAG_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 5,
+      "EnumId": "SI_S2_WASH_LIQUID_DET_IN",
+      "Description": "J5-63"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 6,
+      "EnumId": "SI_S2_R_RVIEW_FOLD_SW_DET_IN",
+      "Description": "J8-31"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 7,
+      "EnumId": "SI_S2_LF_TURN_LIGHT_FAULT_FB_IN",
+      "Description": "J5-62"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 0,
+      "EnumId": "SI_S2_RF_TURN_LIGHT_FAULT_FB_IN",
+      "Description": "J5-60"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 1,
+      "EnumId": "SI_S2_F_WIPER_INTERMITTENET_SW_IN",
+      "Description": "J8-16"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 2,
+      "EnumId": "SI_S2_NULL34_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 3,
+      "EnumId": "SI_S2_NULL35_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 4,
+      "EnumId": "SI_S2_NULL36_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 5,
+      "EnumId": "SI_S2_NULL37_IN",
+      "Description": "Reserved"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 6,
+      "EnumId": "SI_DrvPrst_IN",
+      "Description": "J6-11"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 7,
+      "EnumId": "SI_FL_WIN_Manual_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 0,
+      "EnumId": "SI_FL_WIN_Manual_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 1,
+      "EnumId": "SI_FL_WIN_Auto_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 2,
+      "EnumId": "SI_FL_WIN_Auto_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 3,
+      "EnumId": "SI_FR_WIN_Manual_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 4,
+      "EnumId": "SI_FR_WIN_Manual_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 5,
+      "EnumId": "SI_FR_WIN_Auto_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 6,
+      "EnumId": "SI_FR_WIN_Auto_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 7,
+      "EnumId": "SI_RL_WIN_Manual_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 0,
+      "EnumId": "SI_RL_WIN_Manual_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 1,
+      "EnumId": "SI_RL_WIN_Auto_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 2,
+      "EnumId": "SI_RL_WIN_Auto_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 3,
+      "EnumId": "SI_RR_WIN_Manual_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 4,
+      "EnumId": "SI_RR_WIN_Manual_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 5,
+      "EnumId": "SI_RR_WIN_Auto_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 6,
+      "EnumId": "SI_RR_WIN_Auto_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 7,
+      "EnumId": "SI_ELE_LOCK_POS_FB_IN",
+      "Description": "J6-13"
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 10,
+      "BitOffset": 0,
+      "EnumId": "SI_SUNSHADE_OFF_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 10,
+      "BitOffset": 1,
+      "EnumId": "SI_SUNSHADE_ON_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 10,
+      "BitOffset": 2,
+      "EnumId": "SI_FR_WIN_Local_Manual_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 10,
+      "BitOffset": 3,
+      "EnumId": "SI_FR_WIN_Local_Manual_Down_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 10,
+      "BitOffset": 4,
+      "EnumId": "SI_FR_WIN_Local_Auto_Up_IN",
+      "Description": ""
+    },
+    {
+      "FrameIndex": 0,
+      "ByteIdx": 10,
+      "BitOffset": 5,
+      "EnumId": "SI_FR_WIN_Local_Auto_Down_IN",
+      "Description": ""
+    }
+  ]
+}

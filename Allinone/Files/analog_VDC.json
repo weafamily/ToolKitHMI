@@ -1,0 +1,1371 @@
+{
+  "GeneratedAt": "2026-11-21 20:40:45",
+  "SourceFiles": [
+    "Hwa_Io_Gen.c"
+  ],
+  "Frames": [
+    {
+      "FrameIndex": 0,
+      "CanId": 2047,
+      "CanIdHex": "0x7FF",
+      "IsCanFd": true,
+      "DataLength": 64,
+      "ArrayName": "s_au8_AdcData0"
+    },
+    {
+      "FrameIndex": 1,
+      "CanId": 2046,
+      "CanIdHex": "0x7FE",
+      "IsCanFd": true,
+      "DataLength": 64,
+      "ArrayName": "s_au8_AdcData1"
+    },
+    {
+      "FrameIndex": 2,
+      "CanId": 2045,
+      "CanIdHex": "0x7FD",
+      "IsCanFd": true,
+      "DataLength": 64,
+      "ArrayName": "s_au8_AdcData2"
+    }
+  ],
+  "SignalCount": 167,
+  "Signals": [
+    {
+      "EnumId": "AIN_VBAT_B_EN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 0,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_VBAT_VSP2_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 1,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_DRV8243_nFAULT_7",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 2,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_VBAT_VSP1_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 3,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_R_RVIEW_UNFOLD_MOTOR_OUT_DIAG",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 4,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_COOL_FAN_PWN_OUT_DIAG_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 5,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_L_Lamp_Adjustment_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 6,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_R_Lamp_Adjustment_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 7,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_ACCELERATOR_PEDAL1_5V_OUT_DIAG",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 8,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_FUEL_L_SENSOR_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 9,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_ACCELERATOR_PEDAL1_SIG1_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 10,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_ACCELERATOR_PEDAL2_5V_OUT_DIAG",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 11,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_FAULT_L9305",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 12,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_VCC_WU_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 13,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_FUEL_SENSOR_POWER_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 14,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_VBAT_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 15,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_ACCELERATOR_PEDAL2_SIG1_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 16,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_CANOPY_SUNSHADE_N_OUT_DIAG_AN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 17,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_INT_PHY",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 18,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_FUEL_SENSOR_SIGNAL_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 19,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_FUEL_H_SENSOR_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 20,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_BRAKE_PEDAL_SIG1_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 21,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AIN_BRAKE_PEDAL_SIG2_IN",
+      "AdcType": "MCU",
+      "FrameIndex": 0,
+      "ByteIdx": 22,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 23,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 24,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 25,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 26,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 27,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 28,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 29,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 30,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 31,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 32,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 33,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 34,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 35,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 36,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 37,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 38,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 39,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 40,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 41,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 42,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 43,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 44,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 45,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_C_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 46,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 47,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 48,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 49,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 50,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 51,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 52,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 53,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_D_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 54,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 55,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 56,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 57,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 58,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 59,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 60,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 61,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_E_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 62,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 0,
+      "ByteIdx": 63,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 0,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 1,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 2,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 3,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 4,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 5,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_F_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 6,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 7,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 8,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 9,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 10,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 11,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 12,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 13,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_G_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 14,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 15,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 16,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 17,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 18,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 19,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 20,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 21,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_H_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 22,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 23,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 24,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 25,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 26,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 27,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 28,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 29,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_I_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 30,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 31,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 32,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 33,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 34,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 35,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 36,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 37,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_J_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 38,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 39,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 40,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 41,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 42,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 43,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 44,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 45,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_K_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 46,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 47,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 48,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 49,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 50,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 51,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 52,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 53,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_L_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 54,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 55,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 56,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 57,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 58,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 59,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 60,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 61,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_M_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 62,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 1,
+      "ByteIdx": 63,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 0,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 1,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 2,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 3,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 4,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 5,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_N_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 6,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 7,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 8,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 9,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 10,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 11,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 12,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 13,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_O_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 14,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 15,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 16,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 17,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 18,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 19,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 20,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 21,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_P_1,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 22,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 23,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 24,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 25,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 26,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 27,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 28,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 29,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_A_2,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 30,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH0",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 31,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH1",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 32,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH2",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 33,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH3",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 34,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH4",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 35,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH5",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 36,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH6",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 37,
+      "BitOffset": 0,
+      "Description": ""
+    },
+    {
+      "EnumId": "AN_MUX_B_2,MUX_CH7",
+      "AdcType": "MUX",
+      "FrameIndex": 2,
+      "ByteIdx": 38,
+      "BitOffset": 0,
+      "Description": ""
+    }
+  ]
+}
