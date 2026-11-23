@@ -334,6 +334,7 @@ public class UdsToolViewModelTests
                 .Returns(Task.CompletedTask);
             _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
             _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(() => _currentConfig);
+            _configServiceMock.SetupGet(c => c.ParameterNames).Returns(ParameterNameCatalog.Empty);
             _configServiceMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())
@@ -478,6 +479,7 @@ public class UdsToolViewModelTests
             _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             _udsStackMock.Setup(s => s.StopTesterPresentAsync()).Returns(Task.CompletedTask);
             _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
+            _configServiceMock.SetupGet(c => c.ParameterNames).Returns(ParameterNameCatalog.Empty);
             _configServiceMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())

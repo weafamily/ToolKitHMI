@@ -896,7 +896,7 @@
           "DataIdentifier": "0xFDA0",
           "DidDescription": "HardwardOutputPortStatus"
         },
-        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+        "DefaultValue": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
       },
       {
         "IsDefault": false,
@@ -1458,7 +1458,7 @@
           "DataIdentifier": "0x0203",
           "DidDescription": "checkProgrammingPreconditions"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -1490,7 +1490,7 @@
           "DataIdentifier": "0x0FD0",
           "DidDescription": "EOLJumpConditionCheck"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -1506,7 +1506,7 @@
           "DataIdentifier": "0x8049",
           "DidDescription": "windows learning"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -1530,7 +1530,7 @@
           "DataIdentifier": "0x80F1",
           "DidDescription": "Learn Key"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -1538,7 +1538,7 @@
           "DataIdentifier": "0x80F2",
           "DidDescription": "Erase Key"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -1546,7 +1546,7 @@
           "DataIdentifier": "0x80F3",
           "DidDescription": "Steering Column Learning"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -1586,7 +1586,7 @@
           "DataIdentifier": "0x0FB1",
           "DidDescription": "ReadCertificateData"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,
@@ -1602,7 +1602,7 @@
           "DataIdentifier": "0x0FB3",
           "DidDescription": "ReadUpdateCertificateData"
         },
-        "DefaultValue": "00"
+        "DefaultValue": ""
       },
       {
         "IsDefault": false,

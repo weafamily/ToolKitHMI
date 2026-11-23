@@ -12,8 +12,9 @@ namespace Allinone.Services.Uds.Core
     /// <item>ECU 连发 0x78（0x27/0x31/0x34/0x36 长处理的合法行为）→
     ///     每次重启 P2* 计时器继续等待；</item>
     /// <item>双护栏（<see cref="UdsTiming.MaxPendingRetryCount"/> 次数 +
-    ///     <see cref="UdsTiming.PendingTotalBudgetMs"/> 总时长）由 <see cref="Begin"/>
-    ///     生成的<b>单请求预算</b> <see cref="ResponsePendingBudget"/> 承载——
+    ///     <see cref="UdsTiming.PendingTotalBudgetMs"/> 总时长）为<b>可选</b>的自保机制，
+    ///     默认均为 0（不限制）——遵循 ISO 14229-2，客户端只以 P2* 窗口内无响应作为自动终止条件；
+    ///     由 <see cref="Begin"/> 生成的<b>单请求预算</b> <see cref="ResponsePendingBudget"/> 承载——
     ///     策略本身不持有消费状态，可安全共享与重建；</item>
     /// <item>窗口内未收到任何响应（含后续 0x78）→ 传输层窗口超时，
     ///     本次请求以超时失败结束；护栏越界 → 以明确原因的失败结束；</item>
@@ -45,8 +46,8 @@ namespace Allinone.Services.Uds.Core
         /// 由 P2* 等待窗口时长与自定义护栏创建策略实例（供单测注入小护栏）。
         /// </summary>
         /// <param name="windowTimeoutMs">P2* 等待窗口时长 ms（必须 &gt; 0）</param>
-        /// <param name="maxRetryCount">0x78 等待次数上限（必须 &gt; 0）</param>
-        /// <param name="totalBudgetMs">0x78 等待总时长预算 ms（必须 &gt; 0）</param>
+        /// <param name="maxRetryCount">0x78 等待次数上限（&gt; 0 生效；0 = 不限制）</param>
+        /// <param name="totalBudgetMs">0x78 等待总时长预算 ms（&gt; 0 生效；0 = 不限制，按实际经过时间计）</param>
         public static ResponsePendingRetryPolicy Create(int windowTimeoutMs, int maxRetryCount, int totalBudgetMs)
             => new(windowTimeoutMs, maxRetryCount, totalBudgetMs);
 
@@ -63,10 +64,10 @@ namespace Allinone.Services.Uds.Core
         {
             if (windowTimeoutMs <= 0)
                 throw new System.ArgumentOutOfRangeException(nameof(windowTimeoutMs), "P2* 等待窗口时长必须大于 0");
-            if (maxRetryCount <= 0)
-                throw new System.ArgumentOutOfRangeException(nameof(maxRetryCount), "0x78 等待次数上限必须大于 0");
-            if (totalBudgetMs <= 0)
-                throw new System.ArgumentOutOfRangeException(nameof(totalBudgetMs), "0x78 等待总时长预算必须大于 0");
+            if (maxRetryCount < 0)
+                throw new System.ArgumentOutOfRangeException(nameof(maxRetryCount), "0x78 等待次数上限不能为负数（0 = 不限制）");
+            if (totalBudgetMs < 0)
+                throw new System.ArgumentOutOfRangeException(nameof(totalBudgetMs), "0x78 等待总时长预算不能为负数（0 = 不限制）");
 
             WindowTimeoutMs = windowTimeoutMs;
             _maxRetryCount = maxRetryCount;

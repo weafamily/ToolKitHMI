@@ -14,6 +14,12 @@ namespace Allinone.Services.Uds.Abstractions
         UdsServiceRootConfig CurrentConfig { get; }
 
         /// <summary>
+        /// 当前配置对应的参数标识符名称目录（不可变快照，配置加载成功后整体替换）。
+        /// 供诊断日志等展示层注入使用，避免依赖静态全局状态。
+        /// </summary>
+        ParameterNameCatalog ParameterNames { get; }
+
+        /// <summary>
         /// 从指定路径的 JSON 文件异步加载配置。
         /// </summary>
         /// <param name="filePath">JSON 配置文件完整路径</param>

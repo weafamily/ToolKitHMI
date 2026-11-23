@@ -92,12 +92,19 @@ namespace Allinone.Services.Uds.Core
         public static (byte[] frame, bool isCanFd) EncodeConsecutiveFrame(byte[] data, int offset, int len,
             byte seqNum, bool fdFrame)
         {
-            // 末帧按实际剩余数据裁剪到最小合法 CAN FD 长度（如 8 字节负载 → 12 字节帧），
-            // 避免整帧 64 字节填充导致部分 ECU 丢弃请求
-            int frameSize = fdFrame ? UdsTiming.GetValidCanFdLength(len + 1) : GetFrameSize(fdFrame);
+            // 末帧按实际剩余数据裁剪到最小合法 CAN FD 长度，避免整帧 64 字节填充导致部分 ECU 丢弃请求；
+            // 但 CAN FD 帧最小 8 字节（ISO 15765-2:2016，与单帧补齐口径一致）——若剩余 6 字节时裁成
+            // 7 字节 FD 帧，ECU 会丢弃该 CF，多帧请求因此不完整、ECU 始终不响应。
+            int needed = len + 1;
+            int frameSize = fdFrame ? Math.Max(8, UdsTiming.GetValidCanFdLength(needed)) : GetFrameSize(fdFrame);
             var frame = new byte[frameSize];
             frame[0] = (byte)(((byte)IsoTpPciType.ConsecutiveFrame << 4) | (seqNum & 0x0F));
             Array.Copy(data, offset, frame, 1, len);
+            if (fdFrame)
+            {
+                for (int i = needed; i < frameSize; i++)
+                    frame[i] = UdsTiming.CanFdPaddingByte;
+            }
             return (frame, fdFrame);
         }
 

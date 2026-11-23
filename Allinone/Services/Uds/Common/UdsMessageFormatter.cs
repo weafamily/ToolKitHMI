@@ -371,8 +371,11 @@ namespace Allinone.Services.Uds.Common
         }
 
         /// <summary>
-        /// 从帧日志中筛选“响应交换流”的帧：全部接收帧（含 0x78 中间响应段）
+        /// 从帧日志中筛选“响应交换流”的帧：接收方向的数据帧（含 0x78 中间响应段）
         /// + 发送方向流控帧（TX 30 xx），按真实时间顺序返回。
+        /// 接收方向的流控帧（ECU 对多帧请求回应的 30 xx）不在此列——它属于请求交换，
+        /// 已由 <see cref="SelectRequestFrames"/> 在请求列按 FF→30→CF 顺序展示；
+        /// 两列同时选取会让同一条帧在界面上出现两次。
         /// 供响应列 hex 串与逐帧显示行共用同一选取口径。
         /// </summary>
         public static IReadOnlyList<IsoTpFrameLog> SelectExchangeFrames(IReadOnlyList<IsoTpFrameLog>? frameLogs)
@@ -383,11 +386,14 @@ namespace Allinone.Services.Uds.Common
             var frames = new List<IsoTpFrameLog>();
             foreach (IsoTpFrameLog frame in frameLogs)
             {
-                // 保留接收帧（含 0x78 等中间响应）与发送方向流控帧（测试端 30 xx），
-                // 发送方向的请求帧（SF/FF/CF）不输出
-                bool isResponseFrame = frame.Direction == IsoTpFrameDirection.Receive;
-                bool isFlowControl = frame.Kind == IsoTpFrameKind.FlowControl;
-                if (isResponseFrame || isFlowControl)
+                // 接收方向的数据帧（含 0x78 等中间响应）保留；
+                // 发送方向流控帧（测试端 30 xx，接收多帧响应时发出）保留；
+                // 发送方向的请求帧（SF/FF/CF）与接收方向流控帧（ECU 对请求的 30 xx）不输出
+                bool isResponseFrame = frame.Direction == IsoTpFrameDirection.Receive
+                    && frame.Kind != IsoTpFrameKind.FlowControl;
+                bool isTesterFlowControl = frame.Direction == IsoTpFrameDirection.Send
+                    && frame.Kind == IsoTpFrameKind.FlowControl;
+                if (isResponseFrame || isTesterFlowControl)
                     frames.Add(frame);
             }
             return frames;

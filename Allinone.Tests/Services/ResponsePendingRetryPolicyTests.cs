@@ -36,12 +36,22 @@ namespace Allinone.Tests.Services
         }
 
         [Theory]
-        [InlineData(1000, 0, 1000)]
-        [InlineData(1000, 10, 0)]
-        public void Create_CustomGuardrailsNonPositive_Throws(int windowMs, int maxRetryCount, int totalBudgetMs)
+        [InlineData(1000, -1, 1000)]
+        [InlineData(1000, 10, -1)]
+        public void Create_CustomGuardrailsNegative_Throws(int windowMs, int maxRetryCount, int totalBudgetMs)
         {
             var act = () => ResponsePendingRetryPolicy.Create(windowMs, maxRetryCount, totalBudgetMs);
             act.Should().Throw<ArgumentOutOfRangeException>();
+        }
+
+        [Fact]
+        public void Create_ZeroGuardrails_MeansUnlimited()
+        {
+            // 0 = 不限制（ISO 14229-2 语义）：策略可正常创建，Begin() 生成的预算不设上限
+            var budget = ResponsePendingRetryPolicy.Create(5000, 0, 0).Begin();
+
+            for (int i = 0; i < 100; i++)
+                budget.TryConsume(out _, out _).Should().BeTrue();
         }
     }
 }

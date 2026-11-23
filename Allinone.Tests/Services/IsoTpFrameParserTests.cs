@@ -383,6 +383,55 @@ namespace Allinone.Tests.Services
             frame.Should().StartWith(new byte[] { 0x21, 0x01, 0x02, 0x03 });
         }
 
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(5)]
+        [InlineData(6)]
+        [InlineData(7)]
+        [InlineData(8)]
+        public void EncodeConsecutiveFrame_CanFd_NeverShorterThan8Bytes(int len)
+        {
+            // 回归：68 字节请求（31 01 02 02 + 64B 参数）末帧剩余 6 字节时，
+            // 曾被裁成 7 字节 FD 帧 → ECU 丢弃该 CF → 多帧请求不完整、ECU 始终不响应。
+            var data = new byte[16];
+            for (int i = 0; i < data.Length; i++)
+                data[i] = (byte)(0xA0 + i);
+
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeConsecutiveFrame(
+                data, offset: 0, len: len, seqNum: 1, fdFrame: true);
+
+            isCanFd.Should().BeTrue();
+            frame.Length.Should().BeGreaterThanOrEqualTo(8, "CAN FD 帧最小 8 字节（ISO 15765-2:2016）");
+            frame.Length.Should().Be(Math.Max(8, UdsTiming.GetValidCanFdLength(len + 1)));
+            frame[0].Should().Be(0x21);
+            for (int i = 0; i < len; i++)
+                frame[i + 1].Should().Be(data[i]);
+            for (int i = len + 1; i < frame.Length; i++)
+                frame[i].Should().Be(UdsTiming.CanFdPaddingByte);
+        }
+
+        [Fact]
+        public void EncodeConsecutiveFrame_CanFd_68ByteRequestLastCf_Is8Bytes()
+        {
+            // 复现真实报文：31 01 02 02 + 64 字节参数 = 68 字节 → FF 62B + 末帧 6B
+            var total = new byte[68];
+            total[0] = 0x31;
+            total[1] = 0x01;
+            total[2] = 0x02;
+            total[3] = 0x02;
+
+            var (frame, _) = IsoTpFrameEncoder.EncodeConsecutiveFrame(
+                total, offset: 62, len: 6, seqNum: 1, fdFrame: true);
+
+            frame.Should().Equal(new byte[]
+            {
+                0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, UdsTiming.CanFdPaddingByte
+            }, "末帧须补到 8 字节 FD 帧，否则 ECU 丢弃 CF 导致请求永远不完整");
+        }
+
         // ── EncodeFlowControl ──
 
         [Fact]

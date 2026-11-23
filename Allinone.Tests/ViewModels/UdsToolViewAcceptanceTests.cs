@@ -13,13 +13,13 @@ using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Uds;
+using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
 using Allinone.Services.Uds.Abstractions;
 using Allinone.Services.Uds.Presentation;
 using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
-using Allinone.Services.Uds.Common;
 using Allinone.Services.Logging.Abstractions;
 
 namespace Allinone.Tests.ViewModels;
@@ -96,6 +96,7 @@ public class UdsToolViewAcceptanceTests
                 .Returns(Task.CompletedTask);
             _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
             _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
+            _configServiceMock.SetupGet(c => c.ParameterNames).Returns(ParameterNameCatalog.Empty);
             _configServiceMock.Setup(c => c.GetPresetsForService(It.IsAny<byte>()))
                 .Returns(new List<UdsParameterPresetJson>());
             _configServiceMock.Setup(c => c.GetCmdPresets())
@@ -697,6 +698,7 @@ public class UdsToolViewAcceptanceTests
 
         var config = new UdsServiceRootConfig();
         _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(config);
+        _configServiceMock.SetupGet(c => c.ParameterNames).Returns(ParameterNameCatalog.Empty);
 
         await InvokeVoidPrivateAsync(vm, "RestoreServiceStateFromConfig");
 

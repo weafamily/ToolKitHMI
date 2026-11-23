@@ -27,5 +27,17 @@ namespace Allinone.Services.Uds.Common
             0x31 => Service0x31?.ToList<UdsParameterPresetJson>() ?? new(),
             _ => new()
         };
+
+        /// <summary>
+        /// 按 SID 枚举所有已配置服务的预设。名称目录据此建索引，
+        /// 无需在查表器里硬编码各服务分支；新增预设服务时在此登记一行即可。
+        /// </summary>
+        public IEnumerable<(byte Sid, IReadOnlyList<UdsParameterPresetJson> Presets)> EnumerateAll()
+        {
+            if (Service0x22 != null) yield return (0x22, Service0x22);
+            if (Service0x2E != null) yield return (0x2E, Service0x2E);
+            if (Service0x2F != null) yield return (0x2F, Service0x2F);
+            if (Service0x31 != null) yield return (0x31, Service0x31);
+        }
     }
 }

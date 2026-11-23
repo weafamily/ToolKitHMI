@@ -112,11 +112,34 @@ namespace Allinone.Models.Uds
             {
                 if (SetProperty(ref _service, value))
                 {
+                    _serviceDescription = null;
                     RaisePropertyChanged(nameof(ServiceDescription));
                     RaisePropertyChanged(nameof(ServiceNameDisplay));
                     RaisePropertyChanged(nameof(SubFunctionDisplay));
                     RaiseResponseDetailChanged();
                 }
+            }
+        }
+
+        private ParameterNameCatalog _nameCatalog = ParameterNameCatalog.Empty;
+
+        /// <summary>
+        /// 参数名称目录（由 ViewModel 在日志入列前按当前配置注入）。
+        /// 未注入时退化为仅显示十六进制；注入后使已冻结的描述快照失效并重算。
+        /// </summary>
+        public ParameterNameCatalog NameCatalog
+        {
+            get => _nameCatalog;
+            set
+            {
+                var catalog = value ?? ParameterNameCatalog.Empty;
+                if (ReferenceEquals(_nameCatalog, catalog)) return;
+
+                _nameCatalog = catalog;
+                _serviceDescription = null;
+                RaisePropertyChanged(nameof(ServiceDescription));
+                RaisePropertyChanged(nameof(ServiceNameDisplay));
+                RaisePropertyChanged(nameof(SubFunctionDisplay));
             }
         }
 
@@ -128,6 +151,7 @@ namespace Allinone.Models.Uds
             {
                 if (SetProperty(ref _requestData, value))
                 {
+                    _serviceDescription = null;
                     RaisePropertyChanged(nameof(ServiceDescription));
                     RaisePropertyChanged(nameof(ServiceNameDisplay));
                     RaisePropertyChanged(nameof(SubFunctionDisplay));
@@ -420,48 +444,68 @@ namespace Allinone.Models.Uds
         /// 命中子功能 → "[ Service --->SubFunction ]"，命中服务无子功能 → "[ Service ]"，
         /// 未登记 SID → "0x{SID:X2}"；非 SID 的上下文标识（VM 错误行）→ 固定文案，
         /// 其余不可解析文本 → 空串。
+        /// 首次读取后冻结为快照：之后重载配置（预设/DID/RID 名称变化）不得改写历史日志行。
         /// </summary>
-        public string ServiceDescription
+        public string ServiceDescription => _serviceDescription ??= BuildServiceDescription();
+
+        /// <summary>描述快照缓存；Service / RequestData 变更时置空，下次读取按新报文重算并重新冻结。</summary>
+        private string? _serviceDescription;
+
+        private string BuildServiceDescription()
         {
-            get
+            if (string.Equals(Service, "CmdSequence", StringComparison.Ordinal))
+                return "[ Command Sequence ]";
+            if (string.Equals(Service, "Stack", StringComparison.Ordinal))
+                return "[ Protocol Stack ]";
+
+            if (!TryParseSid(Service, out var sid))
+                return string.Empty;
+
+            var info = UdsServiceRegistry.Find(sid);
+            if (info == null)
+                return $"0x{sid:X2}";
+
+            var sub = ExtractSubFunctionByte(RequestData, sid);
+
+            // 0x27 安全访问：状态机感知描述——奇数子功能=请求种子、偶数=验证密钥。
+            // 直接展示报文中的子功能字节（如 0x61/0x62），不做等级换算，
+            // 避免 (子功能+1)/2 的推导值与实际发送值混淆。
+            if (sid == 0x27 && sub.HasValue)
             {
-                if (string.Equals(Service, "CmdSequence", StringComparison.Ordinal))
-                    return "[ Command Sequence ]";
-                if (string.Equals(Service, "Stack", StringComparison.Ordinal))
-                    return "[ Protocol Stack ]";
-
-                if (!TryParseSid(Service, out var sid))
-                    return string.Empty;
-
-                var info = UdsServiceRegistry.Find(sid);
-                if (info == null)
-                    return $"0x{sid:X2}";
-
-                var sub = ExtractSubFunctionByte(RequestData, sid);
-
-                // 0x27 安全访问：状态机感知描述——奇数子功能=请求种子、偶数=验证密钥。
-                // 直接展示报文中的子功能字节（如 0x61/0x62），不做等级换算，
-                // 避免 (子功能+1)/2 的推导值与实际发送值混淆。
-                if (sid == 0x27 && sub.HasValue)
-                {
-                    string action = sub.Value % 2 == 1 ? "请求种子" : "密钥验证";
-                    return $"[ {info.Value.Name} ---> 安全访问0x{sub.Value:X2}{action} ]";
-                }
-
-                if (sub.HasValue && info.Value.SubFunctions.TryGetValue(sub.Value, out var subName))
-                    return $"[ {info.Value.Name} ---> {subName} ]";
-
-                // 0x22/0x2E/0x2F：第二列展示报文中的 DID（0x22 可携带多个 DID），
-                // 名称取自当前加载配置（DidNameCatalog），未收录时仅显示十六进制。
-                if (sid is 0x22 or 0x2E or 0x2F)
-                {
-                    var dids = ExtractDidList(RequestData, sid, sid == 0x22 ? int.MaxValue : 1);
-                    if (dids.Count > 0)
-                        return $"[ {info.Value.Name} ---> {string.Join(", ", dids)} ]";
-                }
-
-                return $"[ {info.Value.Name} ]";
+                string action = sub.Value % 2 == 1 ? "请求种子" : "密钥验证";
+                return $"[ {info.Value.Name} ---> 安全访问0x{sub.Value:X2}{action} ]";
             }
+
+            // 0x31 例程控制：第二列展示「子功能 + 例程标识符(RID)」，
+            // 与 0x22/0x2E/0x2F 展示 DID 同口径（标识符文案与左侧下拉框 DisplayWithDid 一致）。
+            if (sid == 0x31)
+            {
+                ushort? rid = ExtractRoutineId(RequestData, sid);
+                if (rid.HasValue)
+                {
+                    string identifier = FormatParameterIdentifier(sid, rid.Value);
+                    string routineAction = sub.HasValue && info.Value.SubFunctions.TryGetValue(sub.Value, out var routineName)
+                        ? routineName
+                        : sub.HasValue ? $"0x{sub.Value:X2}" : string.Empty;
+                    return routineAction.Length == 0
+                        ? $"[ {info.Value.Name} ---> {identifier} ]"
+                        : $"[ {info.Value.Name} ---> {routineAction} {identifier} ]";
+                }
+            }
+
+            if (sub.HasValue && info.Value.SubFunctions.TryGetValue(sub.Value, out var subName))
+                return $"[ {info.Value.Name} ---> {subName} ]";
+
+            // 0x22/0x2E/0x2F：第二列展示报文中的 DID（0x22 可携带多个 DID），
+            // 名称取自注入的 ParameterNameCatalog，未收录时仅显示十六进制。
+            if (sid is 0x22 or 0x2E or 0x2F)
+            {
+                var dids = ExtractDidList(RequestData, sid, sid == 0x22 ? int.MaxValue : 1);
+                if (dids.Count > 0)
+                    return $"[ {info.Value.Name} ---> {string.Join(", ", dids)} ]";
+            }
+
+            return $"[ {info.Value.Name} ]";
         }
 
         /// <summary>
@@ -656,12 +700,35 @@ namespace Allinone.Models.Uds
         }
 
         /// <summary>
+        /// 从请求报文提取 0x31 的例程标识符 RID（子功能之后的 2 字节）；
+        /// 长度不足时返回 null，由调用方回退为仅展示子功能。
+        /// </summary>
+        private static ushort? ExtractRoutineId(string requestData, byte sid)
+        {
+            if (string.IsNullOrEmpty(requestData)) return null;
+
+            // 与 DID 提取同口径：先剥离 ISO-TP 分帧头，避免 CC/AA 填充被当作 RID
+            var payload = ExtractRequestPayloadPrefix(ParseHexBytes(requestData));
+            int sidIndex = System.Array.IndexOf(payload, sid);
+            if (sidIndex < 0 || sidIndex + 3 >= payload.Length) return null;
+
+            return (ushort)((payload[sidIndex + 2] << 8) | payload[sidIndex + 3]);
+        }
+
+        /// <summary>
+        /// 参数标识符展示文本：与左侧参数下拉框的 DisplayWithDid 完全一致
+        /// （「0x0202 - 名称」，未收录名称时仅「0x0202」）。
+        /// </summary>
+        private string FormatParameterIdentifier(byte sid, ushort identifier) =>
+            ParameterIdentifier.Format(identifier, _nameCatalog.Describe(sid, identifier));
+
+        /// <summary>
         /// 从请求报文十六进制串提取 SID 之后的 DID（每 2 字节一个），格式化为
         /// 「0xF195 - ECUSoftwareVersionNumber」（与 DID 下拉框的 DisplayWithDid 一致）；
-        /// 名称取自 <see cref="DidNameCatalog"/>，未收录时仅显示十六进制。
+        /// 名称取自注入的 <see cref="ParameterNameCatalog"/>，未收录时仅显示十六进制。
         /// <paramref name="maxCount"/> 限制提取个数（0x22 可读多个 DID）。
         /// </summary>
-        private static System.Collections.Generic.List<string> ExtractDidList(
+        private System.Collections.Generic.List<string> ExtractDidList(
             string requestData, byte sid, int maxCount)
         {
             var result = new System.Collections.Generic.List<string>();
@@ -676,8 +743,7 @@ namespace Allinone.Models.Uds
             for (int i = sidIndex + 1; i + 1 < payload.Length && result.Count < maxCount; i += 2)
             {
                 ushort did = (ushort)((payload[i] << 8) | payload[i + 1]);
-                string name = DidNameCatalog.Describe(did);
-                result.Add(name.Length == 0 ? $"0x{did:X4}" : $"0x{did:X4} - {name}");
+                result.Add(FormatParameterIdentifier(sid, did));
             }
             return result;
         }

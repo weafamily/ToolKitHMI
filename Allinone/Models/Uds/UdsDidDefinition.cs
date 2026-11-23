@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Models.Uds
 {
@@ -25,8 +26,10 @@ namespace Allinone.Models.Uds
 
         public string DidHex => $"0x{DataIdentifier:X4}";
 
-        /// <summary>ComboBox 显示文本：DID 标识符 - 描述</summary>
-        public string DisplayWithDid =>
-            string.IsNullOrEmpty(DidDescription) ? DidHex : $"{DidHex} - {DidDescription}";
+        /// <summary>
+        /// ComboBox 显示文本：与诊断日志第二列共用 <see cref="ParameterIdentifier.Format"/>，
+        /// 保证「0x0202 - 名称」两处永不漂移。
+        /// </summary>
+        public string DisplayWithDid => ParameterIdentifier.Format(DataIdentifier, DidDescription);
     }
 }

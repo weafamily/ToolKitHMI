@@ -1076,6 +1076,10 @@ namespace Allinone.ViewModels
         {
             if (entry == null) return;
 
+            // 名称目录按当前配置注入：日志行读取描述时冻结快照，
+            // 之后重载配置不会改写已显示的历史记录
+            entry.NameCatalog = _configService.ParameterNames;
+
             // 两阶段发布：阶段二（最终结果）按 PendingId 原行补全
             if (entry.PendingId != 0 && entry.Status != UdsResponseStatus.Pending)
             {

@@ -481,5 +481,82 @@ namespace Allinone.Tests.Services
             UdsMessageFormatter.BuildFrameStreamHex(logs, IsoTpFrameDirection.Receive)
                 .Should().Be("04 62 F1 90 01");
         }
+
+        // ── 请求列 / 响应列 选取口径：多帧流控帧的归属 ──
+
+        private static List<IsoTpFrameLog> BuildMultiFrameRequestLogs()
+        {
+            return new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.FirstFrame,
+                        RawData = new byte[] { 0x10, 0x44, 0x31, 0x01, 0x02, 0x02, 0x00, 0x00 } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.FlowControl,
+                        RawData = new byte[] { 0x30, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.ConsecutiveFrame,
+                        RawData = new byte[] { 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCC } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.CanFdSingleFrame,
+                        RawData = new byte[] { 0x03, 0x7F, 0x31, 0x31, 0xCC, 0xCC, 0xCC, 0xCC } }
+            };
+        }
+
+        /// <summary>多帧请求：ECU 的流控帧属于请求交换，须在请求列按 FF→30→CF 顺序展示。</summary>
+        [Fact]
+        public void SelectRequestFrames_MultiFrameRequest_IncludesEcuFlowControlBetweenFfAndCf()
+        {
+            var request = UdsMessageFormatter.SelectRequestFrames(BuildMultiFrameRequestLogs());
+
+            request.Should().HaveCount(3);
+            request[0].Kind.Should().Be(IsoTpFrameKind.FirstFrame);
+            request[1].Kind.Should().Be(IsoTpFrameKind.FlowControl);
+            request[1].Direction.Should().Be(IsoTpFrameDirection.Receive);
+            request[2].Kind.Should().Be(IsoTpFrameKind.ConsecutiveFrame);
+        }
+
+        /// <summary>
+        /// 回归：ECU 对多帧请求的 FC 已在请求列展示，响应列不得再选一次，
+        /// 否则同一条帧会在界面出现两次（表现为“收到两次 30 流控帧”）。
+        /// </summary>
+        [Fact]
+        public void SelectExchangeFrames_MultiFrameRequest_ExcludesEcuFlowControl()
+        {
+            var logs = BuildMultiFrameRequestLogs();
+
+            var exchange = UdsMessageFormatter.SelectExchangeFrames(logs);
+
+            exchange.Should().ContainSingle("响应列只剩真正的响应帧");
+            exchange[0].Kind.Should().Be(IsoTpFrameKind.CanFdSingleFrame);
+
+            int fcAcrossColumns = 0;
+            foreach (IsoTpFrameLog frame in UdsMessageFormatter.SelectRequestFrames(logs))
+            {
+                if (frame.Kind == IsoTpFrameKind.FlowControl) fcAcrossColumns++;
+            }
+            foreach (IsoTpFrameLog frame in exchange)
+            {
+                if (frame.Kind == IsoTpFrameKind.FlowControl) fcAcrossColumns++;
+            }
+            fcAcrossColumns.Should().Be(1, "同一 ECU 流控帧不得在请求列与响应列各显示一次");
+        }
+
+        /// <summary>接收多帧响应时，测试端发出的 TX 流控帧属于响应交换，仍须保留在响应列。</summary>
+        [Fact]
+        public void SelectExchangeFrames_MultiFrameResponse_KeepsTesterFlowControl()
+        {
+            var logs = new List<IsoTpFrameLog>
+            {
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.FirstFrame,
+                        RawData = new byte[] { 0x10, 0x0E, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 } },
+                new() { Direction = IsoTpFrameDirection.Send, Kind = IsoTpFrameKind.FlowControl,
+                        RawData = new byte[] { 0x30, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+                new() { Direction = IsoTpFrameDirection.Receive, Kind = IsoTpFrameKind.ConsecutiveFrame,
+                        RawData = new byte[] { 0x21, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A } }
+            };
+
+            var exchange = UdsMessageFormatter.SelectExchangeFrames(logs);
+
+            exchange.Should().HaveCount(3, "测试端 TX 流控帧属于响应交换");
+            exchange[1].Kind.Should().Be(IsoTpFrameKind.FlowControl);
+            exchange[1].Direction.Should().Be(IsoTpFrameDirection.Send);
+        }
     }
 }

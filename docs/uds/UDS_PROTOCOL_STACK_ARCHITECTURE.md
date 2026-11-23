@@ -59,7 +59,7 @@ Services/Uds/
 │   ├── UdsTransportLayer.cs              ← 传输层（ISO 15765-2）
 │   ├── UdsSessionStateMachine.cs         ← 会话状态机（枚举驱动）
 │   ├── ResponsePendingRetryPolicy.cs     ← NRC 0x78 P2* 等待窗口策略（不可变配置）
-│   ├── ResponsePendingBudget.cs          ← NRC 0x78 单请求等待预算（次数/总时长双护栏）
+│   ├── ResponsePendingBudget.cs          ← NRC 0x78 单请求等待预算（可选护栏，默认 0 = 不限制）
 │   ├── SessionChangeCollector.cs         ← 会话变更"门内记录、放门后发布"请求作用域收集器
 │   ├── IsoTpFrame.cs                     ← ISO-TP 帧模型
 │   ├── IsoTpFrameEncoder.cs / IsoTpFrameParser.cs ← 帧编码器 / 帧解析器
@@ -1016,3 +1016,24 @@ Tester                    ECU
 - DLC 口径不变：`CalculateResponseDlc` 仍只计最终有效响应段的接收帧，0x78 中间帧不计入 DLC，但完整出现在响应列交换流中。
 
 **测试**：`UdsProtocolStackTests.ExecuteAsync_Nrc78_PublishesProgressPerPendingWithSamePendingId`（两次 0x78 → 阶段一 + 2 条进度 + 阶段二，同 `PendingId`，响应列逐次累积）、`UdsLogEntryTests.ResponseFrameRows_ResponsePendingSegment_FlaggedAndKept`（0x78 段 `IsResponsePending=true`，最终段为 false）。
+
+### 15.6 NRC 0x78 等待语义按 ISO 14229-2 修正（2026-11-23）
+
+**文件**：`Common/UdsTiming.cs`、`Core/ResponsePendingBudget.cs`、`Core/ResponsePendingRetryPolicy.cs`、`Core/UdsProtocolStack.cs`、`Common/UdsConnectionConfig.cs`
+
+**问题**：ECU 对 `31 01 80 73 00 00` 每 ≈2.01s 回一次 `7F 31 78`，参考流程共 47 次（≈90s）后给出最终 `7F 31 22`；Allinone 却在第 24 次（真实 ≈48.3s）报「等待总时长已达上限（120000ms）」并放弃，永远收不到 ECU 的真实否定响应。
+
+**根因**：`ResponsePendingBudget.TryConsume` 按**名义窗口**累计预算（每次 0x78 固定 `+WindowTimeoutMs` = 5s），而 ECU 实际 2.01s 一次——记账速度是真实时间的 2.5 倍，24 次即耗尽 120s 名义预算；且 ISO 14229-2 对 0x78 次数/总时长**不设上限**，只要求客户端在每个 P2* 窗口内等待 ECU 响应。
+
+**方案（ISO 语义）**：
+- **唯一自动终止条件**：P2 / P2* 窗口内 ECU 未给出任何响应（含后续 0x78）→ 传输层超时；以及用户取消（批量再次点击、CAN 断开、`CancellationToken`）。
+- `UdsTiming.MaxPendingRetryCount = 0`、`UdsTiming.PendingTotalBudgetMs = 0`（**0 = 不限制**）；护栏保留为可选机制，非 0 时次数按次累计、总时长按**实际经过时间**累计（`Environment.TickCount64` 单调时钟，可注入），首个窗口无条件放行（ECU 声明的 P2*ServerMax 可大于预算）。
+- 护栏**不通过配置文件暴露**：`UdsConnectionConfig` 无相关字段，`UdsProtocolStack` 在 `OpenAsync` 与 ECU 广播时序重建处统一使用 `ResponsePendingRetryPolicy.Create(p2StarMs)`，环境间行为一致。
+
+**行为变化**：修复前真实 ≈48s 自行失败；修复后跟随 ECU 直到最终响应（本例 `7F 31 22`），日志如实呈现 ECU 语义。ECU 停止回 0x78 仍按 P2* 窗口超时结束，不会悬挂。
+
+**风险**：异常 ECU 无限回 0x78 时，该请求会长期占用串行执行门，后续请求排队；现有缓解为批量再次点击取消、CAN 断开自动取消，单条请求暂无独立「停止」入口；高频 0x78 会使帧日志增长（正常 2s 一次约 1800 行/小时，可忽略）。
+
+**测试**：`ResponsePendingBudgetTests`（47 次/实际 94s 不截断、0 = 不限制、首窗口 > 总预算仍放行、按实际耗时越界、策略 `Begin()` 独立预算）、`ResponsePendingRetryPolicyTests`（负值校验、0 = 不限制）；全量 1529 通过。
+
+**关联文档**：[docs/history/Uds-Nrc78-ISO-Wait-Fix.md](../history/Uds-Nrc78-ISO-Wait-Fix.md)

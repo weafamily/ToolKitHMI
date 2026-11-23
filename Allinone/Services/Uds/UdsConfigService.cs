@@ -54,6 +54,12 @@ namespace Allinone.Services.Uds
             remove { lock (_eventLock) _configChangedHandlers -= value; }
         }
 
+        /// <summary>
+        /// 参数标识符名称目录（不可变实例）：配置加载成功后整体替换，
+        /// 由展示层在日志入列前注入，替代旧的静态全局查表器。
+        /// </summary>
+        public ParameterNameCatalog ParameterNames { get; private set; } = ParameterNameCatalog.Empty;
+
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             WriteIndented = true,
@@ -184,8 +190,9 @@ namespace Allinone.Services.Uds
             _config = config;
             // DTC 描述库随配置一起生效（门禁失败已在上方 return，不会把被拒绝配置的 DTC 带进来）
             DtcDescriptionCatalog.Update(config.DtcDescriptions);
-            // DID 名称库随配置切换（诊断日志卡片第二列显示 DID 名称）
-            DidNameCatalog.Update(config.ParameterPreset);
+            // 参数名称库随配置整体替换（诊断日志卡片第二列显示 DID/RID 名称）；
+            // 不可变实例注入，历史日志行的描述快照不受后续重载影响
+            ParameterNames = new ParameterNameCatalog(config.ParameterPreset);
             // M-10 修复：安全触发事件，锁内获取委托引用后锁外 Invoke
             EventHandler? handlers;
             lock (_eventLock) handlers = _configChangedHandlers;

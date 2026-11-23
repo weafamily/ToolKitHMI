@@ -43,7 +43,12 @@ namespace Allinone.Models.Uds
             {
                 [0x03] = "短期调整",
             }),
-            [0x31] = new("Routine Control", new Dictionary<byte, string>()),
+            [0x31] = new("Routine Control", new Dictionary<byte, string>
+            {
+                [0x01] = "启动例程",
+                [0x02] = "停止例程",
+                [0x03] = "请求例程结果",
+            }),
             [0x85] = new("Control DTC Setting", new Dictionary<byte, string>()),
         };
     }

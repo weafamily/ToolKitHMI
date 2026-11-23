@@ -53,25 +53,22 @@ namespace Allinone.Services.Uds.Common
         /// <summary>重试间隔 (ms)</summary>
         public const int RetryDelayMs = 50;
 
-        // ===== NRC 0x78 (ResponsePending) 等待护栏（客户端自保，非 ISO 14229-2 要求）=====
+        // ===== NRC 0x78 (ResponsePending) 等待护栏（可选客户端自保，非 ISO 14229-2 要求）=====
 
         /// <summary>
-        /// 单次请求内 NRC 0x78 的最大等待次数。
-        /// ISO 14229-2 未规定次数上限，但 ECU 异常连发 0x78 会让单个请求无限占用执行门
-        /// （后续诊断请求饥饿，每轮累计帧日志持续增长），故设客户端护栏。
-        /// 取 100 次：默认 5s 窗口下总时长预算（120s）仅允许 24 次，次数护栏不干扰正常语义；
-        /// 仅在 ECU 广播极小 P2* 窗口导致紧凑循环时兜底拦截。
+        /// 单次请求内 NRC 0x78 的最大等待次数；<b>0 = 不限制（默认，ISO 14229-2 语义）</b>。
+        /// ISO 14229-2 只要求客户端在 P2* 窗口内等待 ECU 的响应（含连续的 0x78），
+        /// 不规定次数/总时长上限；ECU 的合法长处理（例程、擦写等）可持续数十次 0x78。
+        /// 设为正数时作为防异常 ECU 无限拖延的兜底护栏（如 100 次），需要时按 ECU 规范调整。
         /// </summary>
-        public const int MaxPendingRetryCount = 100;
+        public const int MaxPendingRetryCount = 0;
 
         /// <summary>
-        /// 单次请求内 NRC 0x78 等待的总时长预算 (ms)。
-        /// 取 120000ms（2 分钟）：覆盖 0x31/0x34/0x36 擦写与例程长处理等合法长耗时，
-        /// 同时避免异常 ECU 以 0x78 无限拖延请求——超预算后以明确原因失败，不再等待。
-        /// 说明：单次请求的<b>首个</b> 0x78 窗口无条件放行（ECU 广播的 P2*ServerMax 可能大于本预算），
-        /// 本预算约束的是反复等待的累计。
+        /// 单次请求内 NRC 0x78 等待的总时长预算 (ms)；<b>0 = 不限制（默认，ISO 14229-2 语义）</b>。
+        /// 非 0 时按<b>实际经过时间</b>累计（非"名义窗口 × 次数"），
+        /// 超预算后以明确原因失败，不再等待；单次请求的<b>首个</b> 0x78 窗口始终无条件放行。
         /// </summary>
-        public const int PendingTotalBudgetMs = 120000;
+        public const int PendingTotalBudgetMs = 0;
 
         // ===== 多帧寻址 =====
 

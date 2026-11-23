@@ -227,7 +227,7 @@ namespace Allinone.Tests.Services
         [Fact]
         public void ServiceDescription_ReadDid_ShowsDidAndName()
         {
-            DidNameCatalog.Update(new UdsParameterPresetConfig
+            var catalog = new ParameterNameCatalog(new UdsParameterPresetConfig
             {
                 Service0x22 = new List<UdsParameterPresetJson>
                 {
@@ -242,7 +242,12 @@ namespace Allinone.Tests.Services
                 }
             });
 
-            var entry = new UdsLogEntry { Service = "0x22", RequestData = "22 F1 95" };
+            var entry = new UdsLogEntry
+            {
+                Service = "0x22",
+                RequestData = "22 F1 95",
+                NameCatalog = catalog
+            };
 
             entry.ServiceDescription.Should().Be(
                 "[ Read Data By Identifier ---> 0xF195 - ECUSoftwareVersionNumber ]");
@@ -251,8 +256,6 @@ namespace Allinone.Tests.Services
         [Fact]
         public void ServiceDescription_ReadDid_WithoutCatalog_FallsBackToHex()
         {
-            DidNameCatalog.Update(null);
-
             var entry = new UdsLogEntry { Service = "0x22", RequestData = "22 F1 95" };
 
             entry.ServiceDescription.Should().Be("[ Read Data By Identifier ---> 0xF195 ]");
@@ -261,8 +264,6 @@ namespace Allinone.Tests.Services
         [Fact]
         public void ServiceDescription_ReadDid_IgnoresPaddingBytes()
         {
-            DidNameCatalog.Update(null);
-
             // 实测帧流带 PCI（03）与 CC 填充，填充字节不应被当作 DID
             var entry = new UdsLogEntry { Service = "0x22", RequestData = "03 22 F1 95 CC CC CC CC" };
 
@@ -272,8 +273,6 @@ namespace Allinone.Tests.Services
         [Fact]
         public void ServiceDescription_WriteDid_CanFdSingleFrameEscape_ExtractsDid()
         {
-            DidNameCatalog.Update(null);
-
             // CAN FD 单帧逃逸：00 14 = 净荷 20 字节（2E + DID + 17 字节数据），尾部 AA 为物理填充
             var entry = new UdsLogEntry
             {
@@ -287,8 +286,6 @@ namespace Allinone.Tests.Services
         [Fact]
         public void ServiceDescription_WriteDid_MultiFrame_ExtractsFirstDid()
         {
-            DidNameCatalog.Update(null);
-
             // 多帧请求：首帧 10 00 0C，净荷 2E F1 84 + 9 字节数据
             var entry = new UdsLogEntry
             {
@@ -297,6 +294,174 @@ namespace Allinone.Tests.Services
             };
 
             entry.ServiceDescription.Should().Be("[ Write Data By Identifier ---> 0xF184 ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_RoutineControl_ShowsSubFunctionAndRoutineId()
+        {
+            // 实测多帧请求：首帧 10 44（总长 68），净荷 31 01 02 02 + 64 字节参数
+            var entry = new UdsLogEntry
+            {
+                Service = "0x31",
+                RequestData = "10 44 31 01 02 02 00 00 00 00 00 00 00 00"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 启动例程 0x0202",
+                "第二列须给出子功能与例程标识符，与 0x22/0x2E 展示 DID 的口径一致");
+        }
+
+        [Fact]
+        public void ServiceDescription_RoutineControl_WithPreset_MatchesComboDisplayText()
+        {
+            // 0x31 预设与左侧下拉框同源：DataIdentifier + DidDescription
+            var catalog = new ParameterNameCatalog(new UdsParameterPresetConfig
+            {
+                Service0x31 = new List<UdsWriteParameterPresetJson>
+                {
+                    new UdsWriteParameterPresetJson
+                    {
+                        DataIdentifier = new UdsDataIdentifierJson
+                        {
+                            DataIdentifier = "0x0202",
+                            DidDescription = "电池包自检"
+                        }
+                    }
+                }
+            });
+
+            var entry = new UdsLogEntry
+            {
+                Service = "0x31",
+                RequestData = "05 31 01 02 02 CC CC CC",
+                NameCatalog = catalog
+            };
+
+            // 与 ComboBox 的 DisplayWithDid（「0x0202 - 电池包自检」）完全一致
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 电池包自检 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 启动例程 0x0202 - 电池包自检");
+        }
+
+        [Fact]
+        public void ServiceDescription_SameIdentifier_DifferentServices_UsesOwnName()
+        {
+            // 同一标识符 0x0202 同时作为 DID 与 RID，两服务名称互不覆盖
+            var catalog = new ParameterNameCatalog(new UdsParameterPresetConfig
+            {
+                Service0x22 = new List<UdsParameterPresetJson>
+                {
+                    new UdsParameterPresetJson
+                    {
+                        DataIdentifier = new UdsDataIdentifierJson
+                        {
+                            DataIdentifier = "0202",
+                            DidDescription = "DID名称"
+                        }
+                    }
+                },
+                Service0x31 = new List<UdsWriteParameterPresetJson>
+                {
+                    new UdsWriteParameterPresetJson
+                    {
+                        DataIdentifier = new UdsDataIdentifierJson
+                        {
+                            DataIdentifier = "0202",
+                            DidDescription = "例程名称"
+                        }
+                    }
+                }
+            });
+
+            var readDid = new UdsLogEntry
+            {
+                Service = "0x22",
+                RequestData = "22 02 02",
+                NameCatalog = catalog
+            };
+            var routine = new UdsLogEntry
+            {
+                Service = "0x31",
+                RequestData = "05 31 01 02 02 CC CC CC",
+                NameCatalog = catalog
+            };
+
+            readDid.ServiceDescription.Should().Be("[ Read Data By Identifier ---> 0x0202 - DID名称 ]");
+            routine.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 例程名称 ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_FreezesAfterFirstRead_IgnoresLaterCatalogReload()
+        {
+            var catalog = new ParameterNameCatalog(new UdsParameterPresetConfig
+            {
+                Service0x31 = new List<UdsWriteParameterPresetJson>
+                {
+                    new UdsWriteParameterPresetJson
+                    {
+                        DataIdentifier = new UdsDataIdentifierJson { DataIdentifier = "0202", DidDescription = "旧名称" }
+                    }
+                }
+            });
+
+            var entry = new UdsLogEntry
+            {
+                Service = "0x31",
+                RequestData = "05 31 01 02 02 CC CC CC",
+                NameCatalog = catalog
+            };
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 旧名称 ]");
+
+            // 模拟运行中重载配置：新目录对后续日志生效，但历史行必须保持发送时刻的描述
+            var reloaded = new ParameterNameCatalog(new UdsParameterPresetConfig
+            {
+                Service0x31 = new List<UdsWriteParameterPresetJson>
+                {
+                    new UdsWriteParameterPresetJson
+                    {
+                        DataIdentifier = new UdsDataIdentifierJson { DataIdentifier = "0202", DidDescription = "新名称" }
+                    }
+                }
+            });
+            reloaded.Describe(0x31, 0x0202).Should().Be("新名称", "确认新配置已生效，仅历史行保持旧描述");
+
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 旧名称 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 启动例程 0x0202 - 旧名称");
+        }
+
+        [Fact]
+        public void ServiceDescription_Recomputes_WhenRequestDataChanges()
+        {
+            var entry = new UdsLogEntry { Service = "0x31" };
+            entry.ServiceDescription.Should().Be("[ Routine Control ]", "先发生一次读取并冻结");
+
+            entry.RequestData = "05 31 01 02 02 CC CC CC";
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 ]",
+                "报文更新须使快照失效，避免显示旧内容");
+        }
+
+        [Fact]
+        public void ServiceDescription_RoutineControl_StopRoutine_ClassicSingleFrame()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x31",
+                RequestData = "05 31 02 02 02 CC CC CC"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 停止例程 0x0202 ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_RoutineControl_WithoutRoutineId_FallsBackToSubFunction()
+        {
+            // 仅 SID + 子功能（RID 缺字节），不应把 CC 填充误当例程标识符
+            var entry = new UdsLogEntry
+            {
+                Service = "0x31",
+                RequestData = "01 31 03 CC CC CC CC CC"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 请求例程结果 ]");
         }
 
         // ──────────────── 0x22 正响应右侧解析面板（2026-10-30） ────────────────
