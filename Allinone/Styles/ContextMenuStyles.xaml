@@ -1,0 +1,133 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+    mc:Ignorable="po">
+
+    <!--
+        ============================================================
+        数据页（Input / Output / Analog）右键菜单样式
+        ── ContextMenu 由 Popup 承载，默认模板无圆角/投影，故模板整体重写
+        ── 视觉：白底 + 10px 圆角 + 1px 浅灰描边 + 柔和投影（与卡片同色系）
+        ── 菜单项：左侧 26px 浅蓝图标底片 + 右侧文案；悬停整行浅蓝底，
+                  图标底片同步加深，禁用态文字转灰、图标降透明
+        ── 颜色/尺寸统一收敛为资源键（AGENTS §13.5.4），页面不再内联硬编码
+        ============================================================
+    -->
+
+    <!--  配色（冻结共享单例，AGENTS §9.1）  -->
+    <SolidColorBrush x:Key="ContextMenuSurfaceBrush" Color="#FFFFFF" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuBorderBrush" Color="#E4E7EE" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuHoverSurfaceBrush" Color="#EEF5FF" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuTextBrush" Color="#1F2430" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuMutedTextBrush" Color="#9AA0A6" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuIconSurfaceBrush" Color="#E8F2FE" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuIconHoverSurfaceBrush" Color="#D8E9FD" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuAccentBrush" Color="#1565C0" po:Freeze="True" />
+    <SolidColorBrush x:Key="ContextMenuDividerBrush" Color="#EDEFF4" po:Freeze="True" />
+
+    <!--  右键菜单容器：白底圆角浮层（投影需绘制在模板内，故不启用系统阴影）  -->
+    <Style x:Key="DataContextMenuStyle" TargetType="ContextMenu">
+        <Setter Property="Background" Value="{StaticResource ContextMenuSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource ContextMenuBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="6" />
+        <Setter Property="MinWidth" Value="216" />
+        <Setter Property="HasDropShadow" Value="False" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContextMenu">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="10"
+                            Padding="{TemplateBinding Padding}">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="18"
+                                              ShadowDepth="4"
+                                              Direction="270"
+                                              Opacity="0.14"
+                                              Color="#1A2A3A" />
+                        </Border.Effect>
+                        <StackPanel IsItemsHost="True"
+                                    KeyboardNavigation.DirectionalNavigation="Cycle" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--
+        右键菜单项：图标底片 + 文案
+        ── RecognizesAccessKey=False：Header 含下划线（如「输入_json」），
+          不能把下划线当访问键吞掉，故按纯文本渲染
+    -->
+    <Style x:Key="DataContextMenuItemStyle" TargetType="MenuItem">
+        <Setter Property="Foreground" Value="{StaticResource ContextMenuTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <Border x:Name="Bd"
+                            Background="Transparent"
+                            CornerRadius="8"
+                            Padding="{TemplateBinding Padding}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="IconChip"
+                                    Grid.Column="0"
+                                    Width="26"
+                                    Height="26"
+                                    CornerRadius="7"
+                                    Background="{StaticResource ContextMenuIconSurfaceBrush}"
+                                    Margin="0,0,10,0">
+                                <ContentPresenter ContentSource="Icon"
+                                                  Width="15"
+                                                  Height="15"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                            </Border>
+                            <ContentPresenter Grid.Column="1"
+                                              ContentSource="Header"
+                                              RecognizesAccessKey="False"
+                                              VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource ContextMenuHoverSurfaceBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource ContextMenuAccentBrush}" />
+                            <Setter TargetName="IconChip" Property="Background" Value="{StaticResource ContextMenuIconHoverSurfaceBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{StaticResource ContextMenuMutedTextBrush}" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                            <Setter TargetName="IconChip" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--  右键菜单分隔线  -->
+    <Style x:Key="DataContextMenuSeparatorStyle" TargetType="Separator">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Separator">
+                    <Border Height="1"
+                            Margin="8,4"
+                            Background="{StaticResource ContextMenuDividerBrush}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

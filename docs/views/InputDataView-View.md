@@ -1,10 +1,12 @@
 # InputDataView 规格文档（输入信号监控页）
 
-> 版本 1.8　基线：`Views/InputDataView.xaml`、`ViewModels/InputDataViewModel.cs`、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+> 版本 1.9　基线：`Views/InputDataView.xaml`(118 行)、`ViewModels/InputDataViewModel.cs`、`Styles/InputDataCardStyles.xaml`(144 行)、`Models/Input/InputDataCardModel.cs`(64 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `InputDataViewModel.cs` 行号。
+
+> 版本 1.9 变更（右键菜单样式统一）：根右键菜单改用 App 级共享样式 `Styles/ContextMenuStyles.xaml`（`DataContextMenuStyle` / `DataContextMenuItemStyle`——白底 10px 圆角 + 柔和投影、26px 浅蓝图标底片、悬停整行浅蓝底蓝字、禁用态文字转灰且图标降透明），菜单项文案改为「外部加载input_json文件」并新增文档导入图标；`RecognizesAccessKey=False` 保证下划线原样显示。
 
 > 版本 1.8 变更（新增右下角悬浮统计徽标与点亮计数属性）：`InputDataViewModel` 新增只读绑定属性 `TotalCardCount`（卡片总数，重载时先置 0、卡片重建完成后回填）与 `LitCardCount`（当前点亮数，即位=1 的卡片数），并新增私有方法 `SetCardRunning`（`IsRunning` 的唯一变更入口，幂等且增量维护点亮计数）与 `ClearAllRunning`（熄灭全部卡片并一次性归零计数）；`InputDataView.xaml` 顶层由单个 `ItemsControl` 改为「`Grid`[`ItemsControl`, 悬浮 `Border` 徽标]」，徽标位于 `ItemsControl`（及其模板内 `ScrollViewer`）之外、不可命中（`IsHitTestVisible=False`），配置为空（`TotalCardCount==0`）时自动隐藏；新增回归用例 `InputDataViewModel_LitCount_TracksBitChangesAndResets`（对应 TC-IN-36）。
 
-> 版本 1.7 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\input.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.input.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「加载外部 JSON 配置文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约由单方法改为两方法——`LoadAsync<T>(embeddedResourceName, ct)`（仅读内嵌）与 `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)`（读指定外部文件、失败回退内嵌）；加载器删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。
+> 版本 1.7 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\input.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.input.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「外部加载input_json文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约由单方法改为两方法——`LoadAsync<T>(embeddedResourceName, ct)`（仅读内嵌）与 `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)`（读指定外部文件、失败回退内嵌）；加载器删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。
 
 > 版本 1.6 变更（断链基线缺陷修复）：`HandleChannelStatusChanged` 断开分支除熄灭卡片外**同步重置解析基线**（`PendingHigh` 清零 + `HasPending` 复位）；旧实现只熄灭卡片，重连后 ECU 上报「断链前为 1」的同一位会被 `HandleMessageReceived` 的 `changed=false` 短路吞掉，卡片锁死熄灭直到该位再次 0→1 翻转（视觉状态与真实信号长期不一致）。新增回归用例 `InputDataViewModelTests.cs:248-274`，对应 TC-IN-30。
 
@@ -36,7 +38,7 @@
 | UC-IN-06 | 配置缺失/损坏 | 内嵌资源 `Files.input.json` 不可用（或右键选定外部文件损坏且内嵌亦不可用） | 导航进入 / 右键选定文件 | 卡片 0 张，Error/Warn，页面不崩溃（`:130,138-150,222-228`） |
 | UC-IN-07 | 异步加载期间快速离开 | 大配置（加载耗时明显） | `OnNavigatedTo` 未完成即 `OnNavigatedFrom` | 在途加载被取消（`:482-489`），续体既不写卡片状态也不注册观察者（`:276`） |
 | UC-IN-08 | 加载中取消后重新进入 | 承接 UC-IN-07 | 再次导航进入 | 新取消源生效，配置正常加载并注册观察者（`:245-251`） |
-| UC-IN-09 | 右键加载外部配置 | 页面激活 | 在页面空白区右键 → 「加载外部 JSON 配置文件」→ 选定合法 `input.json`（取消选择则不生效） | 卡片立即按所选文件重建，Info 记来源为文件绝对路径 |
+| UC-IN-09 | 右键加载外部配置 | 页面激活 | 在页面空白区右键 → 「外部加载input_json文件」→ 选定合法 `input.json`（取消选择则不生效） | 卡片立即按所选文件重建，Info 记来源为文件绝对路径 |
 | UC-IN-10 | 观察点亮统计 | 页面激活、配置加载成功 | 查看右下角悬浮统计徽标 | 徽标大字显示当前点亮数、小字显示「共 N 张」（N=卡片总数），随信号翻转实时更新；配置为空时徽标隐藏（`TotalCardCount==0`） |
 
 ### 1.3 功能清单
@@ -52,10 +54,10 @@
 | F-07 | 观察者注销 | `OnNavigatedFrom` / `Destroy` | `:491-504` | 幂等（`_canObserver==null` 直接返回） |
 | F-08 | 在途加载取消 | `OnNavigatedFrom` / `Destroy` | `:482-489` | `CancelPendingLoad` 换出 `_loadCts` 后 `Cancel` + `Dispose`（幂等，P1-2） |
 | F-09 | 分级日志 | 全流程 | `:56-60` | 经 `ILogService` 转发（Debug/Info/Warn/Error）；**无构建期条件编译**，是否落盘由组合根注册的实现决定（Debug 全量、Release 静默，AGENTS §6.2） |
-| F-10 | 右键加载外部配置 | 根 `UserControl` 右键菜单「加载外部 JSON 配置文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 立即重建卡片；用户取消静默返回；读取/解析失败 Warn 后回退内嵌资源 |
+| F-10 | 右键加载外部配置 | 根 `UserControl` 右键菜单「外部加载input_json文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 立即重建卡片；用户取消静默返回；读取/解析失败 Warn 后回退内嵌资源 |
 | F-11 | 悬浮统计徽标（点亮计数） | 数据绑定 / 卡片状态变化 | `InputDataView.xaml`（`Grid` 第二层悬浮 `Border`） | 右下角悬浮徽标显示当前点亮数与卡片总数：大字 `{Binding LitCardCount}`、小字 `{Binding TotalCardCount, StringFormat='共 {0} 张'}`；计数由 `SetCardRunning`/`ClearAllRunning` 增量维护（不为统计全量扫描卡片）；纯展示层（`IsHitTestVisible=False`），`TotalCardCount==0` 时隐藏 |
 
-> 本页唯一的用户交互是根 `UserControl` 上的右键菜单「加载外部 JSON 配置文件」（`LoadExternalConfigCommand`，见 F-10）；无输入框、卡片不可点击（`InputDataCardStyles.xaml:58-72` 无 `Cursor`/交互触发器）——卡片不可点击仍是与 OutputDataView 的核心差别。右下角悬浮统计徽标（F-11）为**纯展示层**，不承载任何交互。
+> 本页唯一的用户交互是根 `UserControl` 上的右键菜单「外部加载input_json文件」（`LoadExternalConfigCommand`，见 F-10）；无输入框、卡片不可点击（`InputDataCardStyles.xaml:58-72` 无 `Cursor`/交互触发器）——卡片不可点击仍是与 OutputDataView 的核心差别。右下角悬浮统计徽标（F-11）为**纯展示层**，不承载任何交互。
 
 ### 1.4 非功能需求
 
@@ -372,7 +374,7 @@ Styles/InputDataCardStyles.xaml            ├── ICanServiceManager         
 | 项 | 内容 |
 |---|---|
 | 文件 | `input.json`（**只读**，本页从不写文件） |
-| 加载顺序 | ① **默认来源**：内嵌资源 `Files.input.json`（`LoadAsync`，**不读任何外部文件、无回退**）；② 用户经根 `UserControl` 右键菜单「加载外部 JSON 配置文件」选定文件后，经 `LoadFromFileAsync(filePath, "Files.input.json", ct)` 读取该绝对路径文件并立即生效。**不再自动读取 `{BaseDirectory}\Files\input.json`**（加载器已删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath`） |
+| 加载顺序 | ① **默认来源**：内嵌资源 `Files.input.json`（`LoadAsync`，**不读任何外部文件、无回退**）；② 用户经根 `UserControl` 右键菜单「外部加载input_json文件」选定文件后，经 `LoadFromFileAsync(filePath, "Files.input.json", ct)` 读取该绝对路径文件并立即生效。**不再自动读取 `{BaseDirectory}\Files\input.json`**（加载器已删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath`） |
 | 外部文件容错 | 选定的外部文件读取失败或 JSON 非法 → **不阻断加载**，记录原因（`ConfigLoadResult.Warning`，文案「外部配置文件不可用，已回退内嵌资源」由 VM 拼）后回退内嵌资源；两来源均失败 → `Success=false`、`Error="{外部原因}；{内嵌原因}"` |
 | 兜底 | 内嵌资源，逻辑名 `Files.input.json`（`Allinone.csproj:48-49`）；查 `Allinone.Files.input.json` 后回退无前缀名（`EmbeddedResourceHelper.cs:15-28`）；外部文件命中时 `SourceDisplay` 为文件绝对路径 |
 | 编码 | **强制 UTF-8（无 BOM）**：外部文件 `File.ReadAllTextAsync(path, Encoding.UTF8, ct)`（`JsonConfigLoader.cs:74`），嵌入资源 `StreamReader(stream, Encoding.UTF8)`（`EmbeddedResourceHelper.cs:19`）。加载器检出 U+FFFD 后经 `EncodingWarning` 上报（`JsonConfigLoader.cs:193-199`），VM 转记 Warn（`:553-556`）——GBK/ANSI 保存的 `input.json` 中文描述会解码为 `□`，此告警使乱码不再静默 |

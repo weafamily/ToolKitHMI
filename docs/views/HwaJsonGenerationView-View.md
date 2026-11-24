@@ -382,7 +382,7 @@ HwaJsonGenerationView.xaml
 
 保存目录由用户在 `OpenFolderDialog` 中选择（不写固定目录），默认定位优先级：上次选择目录 `_lastOutputDirectory` → `<AppDomain.CurrentDomain.BaseDirectory>\Files` → 「我的文档」（VM `372`-`377`）。用户取消对话框则直接返回、不写盘（VM `299`-`300`、`385`）。**目录选定后、写盘前还有一次覆盖确认**：`ConfirmOverwriteExisting` 按 `JsonFileNames`（`input.json` / `output.json` / `analog.json`，VM `64`）检查目标目录，存在任一同名文件即弹「确认覆盖」（VM `391`-`420`）；无冲突不弹框，有冲突且用户选「否」则不写盘、不进入忙态（VM `303`）。确认后在该目录下写出 `input.json`、`output.json`、`analog.json`（VM `331`、`335`、`339`）；写入过程产生同名 `.tmp` 中间文件（VM `585`）。
 
-**消费侧（闭环已改为手动）**：生成的 3 个 JSON **默认不再被三个数据页（Input/Output/Analog）自动读取**（原先「运行目录 `Files\` 固定路径外部文件优先」的自动加载已删除）；如需让数据页使用本次产物，须在对应数据页空白区右键菜单「加载外部 JSON 配置文件」手动选定该目录下的文件加载（失败回退内嵌资源）。
+**消费侧（闭环已改为手动）**：生成的 3 个 JSON **默认不再被三个数据页（Input/Output/Analog）自动读取**（原先「运行目录 `Files\` 固定路径外部文件优先」的自动加载已删除）；如需让数据页使用本次产物，须在对应数据页空白区右键菜单「外部加载input/output/analog_json文件」手动选定该目录下的文件加载（失败回退内嵌资源）。
 
 ### 5.3 `input.json` 字段表与示例
 

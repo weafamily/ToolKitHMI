@@ -1,9 +1,11 @@
 # AnalogDataView 规格文档（模拟量监控页）
 
-> 版本 1.4　基线：`Allinone/Views/AnalogDataView.xaml`（217 行）+ `AnalogDataView.xaml.cs`（12 行，仅 `InitializeComponent`）、`Allinone/ViewModels/AnalogDataViewModel.cs`（617 行）、`Allinone/Files/analog.json`（963 行，内嵌资源 `Files.analog.json`）。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据；除注明文件外，`:N` 均指 `AnalogDataViewModel.cs` 行号。
+> 版本 1.5　基线：`Allinone/Views/AnalogDataView.xaml`（231 行）+ `AnalogDataView.xaml.cs`（12 行，仅 `InitializeComponent`）、`Allinone/ViewModels/AnalogDataViewModel.cs`（617 行）、`Allinone/Files/analog.json`（963 行，内嵌资源 `Files.analog.json`）。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据；除注明文件外，`:N` 均指 `AnalogDataViewModel.cs` 行号。
 > 导航注册：`App.xaml.cs:417` → `RegisterForNavigation<AnalogDataView, AnalogDataViewModel>()`，宿主区域 `ContentRegion`
 
-> 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\analog.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.analog.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「加载外部 JSON 配置文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`LoadAsync<T>(embeddedResourceName, ct)` 仅内嵌 / `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`ReloadCoreAsync` 卡片填充后重建 `_cardsView = CollectionViewSource.GetDefaultView(Cards)` 并重设 `Filter = FilterBySearchText`，**保证重载后搜索过滤仍生效**。
+> 版本 1.5 变更（右键菜单样式统一）：根右键菜单改用 App 级共享样式 `Styles/ContextMenuStyles.xaml`（`DataContextMenuStyle` / `DataContextMenuItemStyle`），菜单项文案改为「外部加载analog_json文件」并新增文档导入图标。
+
+> 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\analog.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.analog.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「外部加载analog_json文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`LoadAsync<T>(embeddedResourceName, ct)` 仅内嵌 / `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`ReloadCoreAsync` 卡片填充后重建 `_cardsView = CollectionViewSource.GetDefaultView(Cards)` 并重设 `Filter = FilterBySearchText`，**保证重载后搜索过滤仍生效**。
 
 > 版本 1.3 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（共享夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests`；本页回归用例路径随之更新（无行为变更）。
 
@@ -32,7 +34,7 @@
 | UC-AN-07 | 无硬件/无配置降级 | CAN 不可用或配置缺失 | 进入本页 | 表格为空或全 `--`，仅记录 Warn 日志，不弹窗、不崩溃 |
 | UC-AN-08 | 异步加载期间快速离开 | 大配置（加载耗时明显） | `OnNavigatedTo` 未完成即 `OnNavigatedFrom` | 在途加载被取消（`:357→473-480`），续体既不写卡片状态也不注册观察者（`:292, 306`） |
 | UC-AN-09 | 取消后重新进入 | 承接 UC-AN-08 | 再次导航进入本页 | 新取消源生效（`:275-281`），配置正常加载并注册观察者（`:286, 326-331`） |
-| UC-AN-10 | 右键加载外部配置 | 页面激活 | 在页面空白区右键 → 「加载外部 JSON 配置文件」→ 选定合法 `analog.json`（取消选择则不生效） | 表格立即按所选文件重建，且**搜索过滤仍生效**；Info 记来源为文件绝对路径 |
+| UC-AN-10 | 右键加载外部配置 | 页面激活 | 在页面空白区右键 → 「外部加载analog_json文件」→ 选定合法 `analog.json`（取消选择则不生效） | 表格立即按所选文件重建，且**搜索过滤仍生效**；Info 记来源为文件绝对路径 |
 
 ### 1.3 功能清单
 
@@ -50,7 +52,7 @@
 | F-10 | 通道状态响应 | 通道连接/断开 | `AnalogDataViewModel.cs:443-465` | 断开时整表复位 |
 | F-11 | 离开/销毁清理 | `OnNavigatedFrom` / `Destroy` | `AnalogDataViewModel.cs:351-385` | 双重清理（AGENTS 4.2） |
 | F-12 | 在途加载取消 | `OnNavigatedFrom` / `Destroy` | `AnalogDataViewModel.cs:357, 376` → `CancelPendingLoad`（`:473-480`） | 换出 `_loadCts` 后 `Cancel` + `Dispose`（幂等，P1-2） |
-| F-13 | 右键加载外部配置 | 根 `UserControl` 右键菜单「加载外部 JSON 配置文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 立即重建表格；取消静默返回；读取/解析失败 Warn 后回退内嵌资源；重载后搜索过滤仍生效 |
+| F-13 | 右键加载外部配置 | 根 `UserControl` 右键菜单「外部加载analog_json文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 立即重建表格；取消静默返回；读取/解析失败 Warn 后回退内嵌资源；重载后搜索过滤仍生效 |
 
 ### 1.4 非功能需求
 
@@ -268,7 +270,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | `OnNavigatedFrom` | `void (NavigationContext)` | 输入 | 注销 + 熄灭 |
 | `KeepAlive` | `bool => false` | 输出 | 非持久化 |
 | `Destroy` | `void ()` | 输入 | 兜底清理，幂等 |
-| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 输入 | 根 `UserControl` 右键菜单「加载外部 JSON 配置文件」入口（`AsyncCommandGuard` 包裹 `LoadExternalConfigAsync`） |
+| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 输入 | 根 `UserControl` 右键菜单「外部加载analog_json文件」入口（`AsyncCommandGuard` 包裹 `LoadExternalConfigAsync`） |
 | `ReloadConfigurationAsync` | `Task ReloadConfigurationAsync(string filePath)` | 输入 | 公开可测入口：按指定文件重建表格；`null`/空白抛 `ArgumentNullException(nameof(filePath))` |
 
 `AnalogDataCardModel` 公共成员：`Title` / `AdcType` / `CanInfo` / `Description` / `AdValue` / `IsRunning` / `RingColor` / `RingOpacity` / `RingDashOffset`；常量 `RingRadius=10.0`、`RingCircumference≈62.83`；`internal PreviousAdValue`、`internal IsRingAnimating`。状态点颜色**不在模型内**（无 `StatusDotBrush`），由 `Views/AnalogDataView.xaml:21-32` 的 `DataTrigger` + 冻结画刷映射（AGENTS §13.5.2）。
@@ -310,7 +312,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | 顺序 | 位置 | 依据 |
 |---|---|---|
 | 1（默认） | 内嵌资源 `Files.analog.json`（`Allinone.Files.analog.json` 或裸逻辑名），`OnNavigatedTo` 自动加载 | `JsonConfigLoader.cs`；`csproj:44-46`；`EmbeddedResourceHelper.cs:15-27` |
-| 2（按需） | 页面右键菜单「加载外部 JSON 配置文件」选定的任意 `.json` 文件（`OpenFileDialog` 初始目录 `{BaseDirectory}\Files`），读取/解析失败回退内嵌 | `AnalogDataViewModel.LoadExternalConfigAsync`；`JsonConfigLoader.LoadFromFileAsync` |
+| 2（按需） | 页面右键菜单「外部加载analog_json文件」选定的任意 `.json` 文件（`OpenFileDialog` 初始目录 `{BaseDirectory}\Files`），读取/解析失败回退内嵌 | `AnalogDataViewModel.LoadExternalConfigAsync`；`JsonConfigLoader.LoadFromFileAsync` |
 
 来源解析：**默认只加载内嵌资源，不再自动读取运行目录固定路径**（原先"运行目录 `Files\analog.json` 优先 → 从 `BaseDirectory` 上溯最多 4 级查找裸文件名"的逻辑**已删除**）。外部文件仅在右键菜单选定后经 `LoadFromFileAsync` 读取，存在但读取失败或 JSON 非法时，记入 `ConfigLoadResult.Warning` 并**回退内嵌资源**（不回退即失败）；仅当两种来源都不可用时 `Success=false`，`Error` 汇总两处失败原因。内容含 U+FFFD（非 UTF-8，如 GBK 中文）时产出 `EncodingWarning`（文案含「不是有效的 UTF-8 编码」），加载**继续**。外部命中时 `SourceDisplay` 为文件绝对路径，回退内嵌时为「内嵌资源 Files.analog.json」。
 

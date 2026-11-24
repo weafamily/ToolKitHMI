@@ -1,10 +1,12 @@
 # OutputDataView 规格文档（输出控制页）
 
-> 版本 1.5　基线：`Views/OutputDataView.xaml`(112 行)、`ViewModels/OutputDataViewModel.cs`(977 行)、`Allinone.Tests/ViewModels/OutputDataViewModelTests.cs`(560 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `OutputDataViewModel.cs` 行号。
+> 版本 1.6　基线：`Views/OutputDataView.xaml`(124 行)、`ViewModels/OutputDataViewModel.cs`(977 行)、`Allinone.Tests/ViewModels/OutputDataViewModelTests.cs`(560 行)。把 **View + ViewModel 视为独立应用**，作为全功能自动化测试规格依据。除注明文件外，`:N` 均指 `OutputDataViewModel.cs` 行号。
+
+> 版本 1.6 变更（右键菜单样式统一）：根右键菜单改用 App 级共享样式 `Styles/ContextMenuStyles.xaml`（`DataContextMenuStyle` / `DataContextMenuItemStyle`），菜单项文案改为「外部加载output_json文件」并新增文档导入图标。
 
 > 版本 1.5 变更（卡片统计徽标 + 计数契约）：① 视图右下角新增悬浮统计徽标「运行中 / 总数」（`TotalCardCount=0` 时 Collapsed，`IsHitTestVisible=False` 保留根右键菜单，`Run.Text` 显式 `Mode=OneWay`）；② VM 新增只读绑定属性 `TotalCardCount` / `RunningCardCount`——总数在加载/重载完成后回填，运行中数由 `SetCardRunning` O(1) 增量维护（同一状态重复帧不重复计数），`ClearAllRunning` 批量熄灭并一次性归零；③ 加载开头、加载失败回滚路径同步归零统计（`Cards.Clear()` 后 `TotalCardCount=0` / `RunningCardCount=0`，避免残留部分卡片与徽标不一致）；④ 断连回调先置 `_channelDisconnected` 再排队清空，迟到帧回调据此放弃写入，保证「断连即全灭」不被旧帧破坏；⑤ `OutputDataCardSubTitleStyle` 改用 `OutputCardSubTextBrush` 资源（消除 `#6B707B` 重复常量）；⑥ 新增 5 条回归用例（加载回填 / 重复帧幂等 / 离开归零 / 重载回填 / 断连迟到帧）。
 
-> 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\output.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.output.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「加载外部 JSON 配置文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`LoadAsync<T>(embeddedResourceName, ct)` 仅内嵌 / `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`ClearAllOutputs()` 调用从 `OnNavigatedTo` 移入 `ReloadCoreAsync` 末尾（try/catch 之后、重建 `_testFrameMap` 之后），故导航进入与右键重载外部配置都会复位卡片并以新测试帧映射发全 0 清空帧。
+> 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\output.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.output.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「外部加载output_json文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`LoadAsync<T>(embeddedResourceName, ct)` 仅内嵌 / `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`ClearAllOutputs()` 调用从 `OnNavigatedTo` 移入 `ReloadCoreAsync` 末尾（try/catch 之后、重建 `_testFrameMap` 之后），故导航进入与右键重载外部配置都会复位卡片并以新测试帧映射发全 0 清空帧。
 
 > 版本 1.3 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（共享夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests`；本页回归用例路径随之更新（无行为变更）。
 
@@ -34,7 +36,7 @@
 | UC-OUT-08 | 连点同一卡片 | 发送拥塞 | 快速连点两次 | 最终 UI 与最后一次操作一致；旧在途失败的回滚被代际守卫丢弃（`:457-465`） |
 | UC-OUT-09 | 加载期离开 / 配置缺失损坏 | 大配置；或无有效 `output.json` | 未完成加载即 `OnNavigatedFrom`；或直接进入 | 前者在途加载被取消（`:699→795-802`），续体以取消结束、**不清空输出**、不注册观察者（`:533-539, :551`）；后者卡片 0 张 + Error/Warn，不崩溃（`:265-271, :286-290`） |
 | UC-OUT-10 | 取消后重新进入 | 承接 UC-OUT-09 | 再次导航进入本页 | 新取消源生效（`:520-526`），配置正常加载、清空输出并注册观察者（`:531, :569`，清空在 `ReloadCoreAsync` 末尾） |
-| UC-OUT-11 | 右键加载外部配置 | 页面激活 | 页面空白区右键 → 「加载外部 JSON 配置文件」→ 选定合法 `output.json`（取消选择则不生效） | 卡片按所选文件重建，并 `ClearAllOutputs()` 复位全部卡片、**以新测试帧映射向各 `TestCanId` 发全 0 帧**；Info 记来源为文件绝对路径 |
+| UC-OUT-11 | 右键加载外部配置 | 页面激活 | 页面空白区右键 → 「外部加载output_json文件」→ 选定合法 `output.json`（取消选择则不生效） | 卡片按所选文件重建，并 `ClearAllOutputs()` 复位全部卡片、**以新测试帧映射向各 `TestCanId` 发全 0 帧**；Info 记来源为文件绝对路径 |
 | UC-OUT-12 | 查看卡片运行统计 | 页面激活 | 观察右下角悬浮徽标 | 显示「运行中数 / 总数」；总数在加载/重载后回填，运行中数随监控帧增减；离开/断连/重载后归零；总数为 0 时徽标隐藏（`:107-127`、`OutputDataView.xaml:75-110`） |
 
 ### 1.3 功能清单
@@ -54,7 +56,7 @@
 | F-11 | UI 虚拟化瀑布流 | 滚动 | `OutputDataView.xaml:26-28,39-44` | `VirtualizingWrapPanel` + `Recycling` + `CanContentScroll=True` |
 | F-12 | 条件编译日志 | 全流程 | `:60-67` | `ENABLE_LOG_OUTPUTDATA`（`Allinone.csproj:8` 已开启）；Error 级无条件输出 |
 | F-13 | 在途加载取消 | `OnNavigatedFrom` / `Destroy` | `:699, :718` → `CancelPendingLoad`（`:795-802`） | 换出 `_loadCts` 后 `Cancel` + `Dispose`（幂等，P1-2） |
-| F-14 | 右键加载外部配置 | 根 `UserControl` 右键菜单「加载外部 JSON 配置文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 重建卡片；取消静默返回；读取/解析失败 Warn 后回退内嵌资源；**重载后 `ClearAllOutputs()` 复位全部卡片（`IsSelected=false`/`PwmDutyCycle=0`）并以新测试帧映射向各 `TestCanId` 发全 0 帧** |
+| F-14 | 右键加载外部配置 | 根 `UserControl` 右键菜单「外部加载output_json文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 重建卡片；取消静默返回；读取/解析失败 Warn 后回退内嵌资源；**重载后 `ClearAllOutputs()` 复位全部卡片（`IsSelected=false`/`PwmDutyCycle=0`）并以新测试帧映射向各 `TestCanId` 发全 0 帧** |
 | F-15 | 卡片统计徽标 | 加载 / 监控帧 / 离开 / 断连 / 重载 | `:107-127`、`:164-171`、`:296`、`:916-935`、`OutputDataView.xaml:75-110` | `TotalCardCount` 加载成功后回填、重载与失败路径归零；`RunningCardCount` 仅经 `SetCardRunning` 增减、`ClearAllRunning` 归零；断连后迟到帧不写入（`_channelDisconnected`） |
 
 ### 1.4 非功能需求
@@ -349,7 +351,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 | `TotalCardCount` | `int { get; private set; }` | 卡片总数，加载/重载成功后回填；=0 时统计徽标 `Collapsed` | `:107` |
 | `RunningCardCount` | `int { get; private set; }` | 运行中卡片数（`IsRunning=true`），增量维护；离开/断连/重载归零 | `:118` |
 | `CardClickCommand` | `DelegateCommand<OutputDataCardModel> { get; }` | 卡片点击入口；`null` 参数安全（`:315`） | `:125` |
-| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 右键菜单「加载外部 JSON 配置文件」入口（`AsyncCommandGuard` 包裹 `LoadExternalConfigAsync`） | `:128` |
+| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 右键菜单「外部加载output_json文件」入口（`AsyncCommandGuard` 包裹 `LoadExternalConfigAsync`） | `:128` |
 | `ReloadConfigurationAsync` | `Task ReloadConfigurationAsync(string filePath)` | 公开可测入口：按指定文件重建卡片并清空输出；`null`/空白抛 `ArgumentNullException(nameof(filePath))` | —— |
 | `IsNavigationTarget` / `KeepAlive` | `bool` → `true` / `bool => false` | 恒可作为导航目标 / 非持久化 | `:684,687` |
 | `OnNavigatedTo` | `async void OnNavigatedTo(NavigationContext)` | 加载 + 清空输出 + 注册观察者（可取消） | `:513` |
@@ -409,7 +411,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── SendAsync（队列 + �
 |---|---|
 | 文件 | `output.json`（**只读**，本页从不写文件） |
 | 默认来源 | 内嵌资源，逻辑名 `Files.output.json`（`Allinone.csproj:51-52`；VM 侧常量 `:50`），`OnNavigatedTo` 自动加载；加载器经 `EmbeddedResourceHelper.ReadResourceAsString` 读取，查 `Allinone.Files.output.json` 后回退无前缀名（`EmbeddedResourceHelper.cs:15-28`） |
-| 外部来源（按需） | 右键菜单「加载外部 JSON 配置文件」选定的任意 `.json` 文件（`OpenFileDialog` 初始目录 `{BaseDirectory}\Files`，与 HWA JSON 生成器写出目录一致）；需**手动选定**加载，读取/解析失败回退内嵌；原先「`{BaseDirectory}\Files\output.json` 自动优先 + 上溯 ≤4 级查找裸文件名」的候选**已删除**（不再自动读取，「生成 → 页面读取」闭环改为手动） |
+| 外部来源（按需） | 右键菜单「外部加载output_json文件」选定的任意 `.json` 文件（`OpenFileDialog` 初始目录 `{BaseDirectory}\Files`，与 HWA JSON 生成器写出目录一致）；需**手动选定**加载，读取/解析失败回退内嵌；原先「`{BaseDirectory}\Files\output.json` 自动优先 + 上溯 ≤4 级查找裸文件名」的候选**已删除**（不再自动读取，「生成 → 页面读取」闭环改为手动） |
 | 编码 | **UTF-8（无 BOM）**：外部文件由加载器显式 `Encoding.UTF8` 读取，内嵌资源 `StreamReader(stream, Encoding.UTF8)`（`EmbeddedResourceHelper.cs:19`）；检出 U+FFFD → `EncodingWarning`（VM 转记 Warn，**不阻断加载**） |
 | 反序列化 / 大小上限 | 加载器内 `System.Text.Json`，大小写不敏感（`JsonConfigLoader.cs:29-33`），仍以 `[JsonPropertyName]` 声明名为准；无显式大小限制（全文一次性读入内存） |
 

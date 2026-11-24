@@ -9,11 +9,27 @@
              mc:Ignorable="po"
              Background="Transparent">
 
-    <!-- 右键菜单：手动加载外部 JSON 配置文件（ContextMenu 独立于可视树，须经 PlacementTarget 取 DataContext） -->
+    <!--
+        右键菜单：手动加载外部模拟量 JSON 配置（ContextMenu 独立于可视树，须经 PlacementTarget 取 DataContext）
+        ── 外观取自 Styles/ContextMenuStyles.xaml（App 级合并，三个数据页共用）
+    -->
     <UserControl.ContextMenu>
-        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-            <MenuItem Header="加载外部 JSON 配置文件"
-                      Command="{Binding LoadExternalConfigCommand}" />
+        <ContextMenu Style="{StaticResource DataContextMenuStyle}"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="外部加载analog_json文件"
+                      Command="{Binding LoadExternalConfigCommand}"
+                      Style="{StaticResource DataContextMenuItemStyle}">
+                <MenuItem.Icon>
+                    <!-- 文档 + 向下导入箭头 -->
+                    <Path Width="15" Height="15"
+                          Stretch="Uniform"
+                          Stroke="{StaticResource ContextMenuAccentBrush}"
+                          StrokeThickness="1.2"
+                          StrokeLineJoin="Round"
+                          Fill="Transparent"
+                          Data="M5,1.5 H9.8 L13,4.7 V14.5 H5 Z M9.8,1.5 V4.7 H13 M9,8.2 V11.4 M7.4,9.9 L9,11.5 L10.6,9.9" />
+                </MenuItem.Icon>
+            </MenuItem>
         </ContextMenu>
     </UserControl.ContextMenu>
 
