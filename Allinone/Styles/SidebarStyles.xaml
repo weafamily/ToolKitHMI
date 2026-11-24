@@ -25,12 +25,16 @@
     <SolidColorBrush x:Key="SidebarItemFg" Color="#4A4D5C" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarItemFgSelected" Color="#1A1C2E" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarIndicator" Color="#6C63FF" po:Freeze="True" />
+    <!--  选中强调条：墨绿，与橙色次数角标暖冷互补  -->
+    <SolidColorBrush x:Key="SidebarSelectionBar" Color="#2E7D32" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarDivider" Color="#DDE0E8" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarScrollThumb" Color="#A0A3B0" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarLogoFg" Color="#1A1C2E" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarTransparent" Color="Transparent" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarIconFg" Color="#7A7D8C" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarOpenCountFg" Color="#FFFFFF" po:Freeze="True" />
+    <!--  次数角标：橙色，与墨绿选中条暖冷互补，且区别于紫色选中角标  -->
+    <SolidColorBrush x:Key="SidebarOpenCountBadge" Color="#FF7A00" po:Freeze="True" />
     <!-- ========== 尺寸 / 间距 / 字体（AGENTS §13.5.4：魔法值收敛为资源键） ========== -->
     <sys:Double x:Key="SidebarExpandedWidth">220</sys:Double>
     <sys:Double x:Key="SidebarCollapsedWidth">56</sys:Double>
@@ -129,8 +133,8 @@
         <Setter Property="HorizontalAlignment" Value="Left" />
         <Setter Property="VerticalAlignment" Value="Top" />
         <Setter Property="CornerRadius" Value="{StaticResource SidebarOpenCountBadgeCornerRadius}" />
-        <Setter Property="Background" Value="{StaticResource SidebarAccent}" />
-        <Setter Property="BorderBrush" Value="{StaticResource SidebarBg}" />
+        <Setter Property="Background" Value="{StaticResource SidebarOpenCountBadge}" />
+        <Setter Property="BorderBrush" Value="#FFFFFF" />
         <Setter Property="BorderThickness" Value="1.5" />
         <Setter Property="IsHitTestVisible" Value="False" />
         <Setter Property="Visibility" Value="Visible" />
@@ -177,7 +181,7 @@
                         <Border x:Name="SelectionBar"
                                 Width="{StaticResource SidebarSelectionBarWidth}"
                                 HorizontalAlignment="Left"
-                                Background="{StaticResource SidebarAccent}"
+                                Background="{StaticResource SidebarSelectionBar}"
                                 Visibility="Collapsed" />
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -250,7 +254,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border x:Name="ActiveBar"
-                                            Background="{StaticResource SidebarAccent}"
+                                            Background="{StaticResource SidebarSelectionBar}"
                                             Visibility="Collapsed" />
                                     <DataTemplate.Triggers>
                                         <DataTrigger Binding="{Binding IsSelected}" Value="True">

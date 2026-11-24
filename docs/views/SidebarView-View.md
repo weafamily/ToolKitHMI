@@ -26,7 +26,7 @@
 | UC-SB-05 | 折叠态直接切页 | 侧边栏折叠 | 点击图标 | 正常导航（折叠态直接铺开所有子项图标，不显示分组标题） |
 | UC-SB-06 | 导航失败可诊断 | 目标 View 未注册或 Region 未就绪 | 点击子项 | 高亮回滚到上一项，侧边栏底部显示「无法打开...」，Error 日志记录 `导航失败: {TargetView} — {原因}`，不弹窗、不崩溃 |
 | UC-SB-07 | 长期驻留 | 任意导航往复 | 反复切换页面 | Sidebar 实例常驻（`KeepAlive=true`），菜单状态（展开/折叠/选中）保持 |
-| UC-SB-08 | 查看页面打开次数 | 任意页面导航成功 | 观察菜单图标左上角 | 该页 `OpenCount` +1，紫色圆形角标显示次数（0 次不显示） |
+| UC-SB-08 | 查看页面打开次数 | 任意页面导航成功 | 观察菜单图标左上角 | 该页 `OpenCount` +1，橙色圆形角标显示次数（0 次不显示） |
 
 ### 1.3 功能清单
 
@@ -45,7 +45,7 @@
 | F-11 | 覆盖式滚动条 | 模板 | `SidebarStyles.xaml:359-429` | 折叠态窄宽下避免滚动条挤压图标 |
 | F-12 | 导航错误提示 | 导航失败 | `SidebarViewModel.cs:66-77`；`SidebarView.xaml:213-214`；`SidebarStyles.xaml:285-301` | 折叠态隐藏；成功导航时清空 |
 | F-13 | 生命周期契约 | Prism | `SidebarViewModel.cs:307-331` | `KeepAlive=true`；`Destroy` 空实现（无资源） |
-| F-14 | 页面打开次数角标 | 导航回调成功 | `SidebarViewModel.cs:285-290`；`MenuItemModel.cs:44-49`；`SidebarView.xaml:89-92, 149-152`；`SidebarStyles.xaml:119-152` | 仅 `NavigationResult.Success=true` 时 `OpenCount++`（失败回滚不计数）；图标左上角紫色圆形角标显示次数，`OpenCount==0` 时折叠；展开/折叠两套模板共用 `SidebarOpenCountBadgeStyle`，纯展示不拦截点击 |
+| F-14 | 页面打开次数角标 | 导航回调成功 | `SidebarViewModel.cs:285-290`；`MenuItemModel.cs:44-49`；`SidebarView.xaml:89-92, 149-152`；`SidebarStyles.xaml:119-152` | 仅 `NavigationResult.Success=true` 时 `OpenCount++`（失败回滚不计数）；图标左上角橙色圆形角标显示次数（`SidebarOpenCountBadge` `#FF7A00`），`OpenCount==0` 时折叠；选中强调条为墨绿 `SidebarSelectionBar`（`#2E7D32`），两者色系互换；展开/折叠两套模板共用 `SidebarOpenCountBadgeStyle`，纯展示不拦截点击 |
 
 ### 1.4 非功能需求
 
