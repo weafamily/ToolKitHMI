@@ -283,7 +283,11 @@ namespace Allinone.ViewModels
             _regionManager.RequestNavigate(RegionNames.ContentRegion, targetView, result =>
             {
                 if (result is { Success: true })
+                {
+                    // 仅成功打开才累计次数：失败回滚不计入角标
+                    item.OpenCount++;
                     return;
+                }
 
                 var error = result?.Exception?.Message ?? "未知原因";
                 LogError($"导航失败: {targetView} — {error}");

@@ -10,6 +10,7 @@ namespace Allinone.Models
     {
         private bool _isSelected;
         private bool _isExpanded = true;
+        private int _openCount;
 
         /// <summary>菜单标题</summary>
         public string Title { get; set; } = string.Empty;
@@ -38,6 +39,13 @@ namespace Allinone.Models
         {
             get => _isExpanded;
             set => SetProperty(ref _isExpanded, value);
+        }
+
+        /// <summary>页面被成功打开的次数（图标左上角角标数据源，0 时角标隐藏）</summary>
+        public int OpenCount
+        {
+            get => _openCount;
+            set => SetProperty(ref _openCount, value);
         }
 
         /// <summary>子菜单集合</summary>

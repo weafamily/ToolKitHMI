@@ -1,8 +1,8 @@
 # SidebarView 规格文档（侧边栏导航页）
 
-> 视图：`Allinone/Views/SidebarView.xaml`（218 行）+ `SidebarView.xaml.cs`（12 行，仅 `InitializeComponent`）
-> 样式：`Allinone/Styles/SidebarStyles.xaml`（430 行：颜色/尺寸/按钮/滚动条/图标模板，`App.xaml:17` 合并）
-> ViewModel：`Allinone/ViewModels/SidebarViewModel.cs`（332 行）
+> 视图：`Allinone/Views/SidebarView.xaml`（229 行）+ `SidebarView.xaml.cs`（12 行，仅 `InitializeComponent`）
+> 样式：`Allinone/Styles/SidebarStyles.xaml`（472 行：颜色/尺寸/按钮/滚动条/图标模板/角标，`App.xaml:17` 合并）
+> ViewModel：`Allinone/ViewModels/SidebarViewModel.cs`（336 行）
 > 模块注册：`Modules/SidebarModule.cs:21` → `RegisterViewWithRegion(RegionNames.SideBarRegion, typeof(SidebarView))`
 > 宿主：`Views/MainWindow.xaml` 左列 `ContentControl`（`SideBarRegion`），导航目标落到右列 `ContentRegion`
 > 本文档把 View + ViewModel 视为一个独立应用，作为全功能自动化测试的规格依据。
@@ -26,6 +26,7 @@
 | UC-SB-05 | 折叠态直接切页 | 侧边栏折叠 | 点击图标 | 正常导航（折叠态直接铺开所有子项图标，不显示分组标题） |
 | UC-SB-06 | 导航失败可诊断 | 目标 View 未注册或 Region 未就绪 | 点击子项 | 高亮回滚到上一项，侧边栏底部显示「无法打开...」，Error 日志记录 `导航失败: {TargetView} — {原因}`，不弹窗、不崩溃 |
 | UC-SB-07 | 长期驻留 | 任意导航往复 | 反复切换页面 | Sidebar 实例常驻（`KeepAlive=true`），菜单状态（展开/折叠/选中）保持 |
+| UC-SB-08 | 查看页面打开次数 | 任意页面导航成功 | 观察菜单图标左上角 | 该页 `OpenCount` +1，紫色圆形角标显示次数（0 次不显示） |
 
 ### 1.3 功能清单
 
@@ -44,6 +45,7 @@
 | F-11 | 覆盖式滚动条 | 模板 | `SidebarStyles.xaml:359-429` | 折叠态窄宽下避免滚动条挤压图标 |
 | F-12 | 导航错误提示 | 导航失败 | `SidebarViewModel.cs:66-77`；`SidebarView.xaml:213-214`；`SidebarStyles.xaml:285-301` | 折叠态隐藏；成功导航时清空 |
 | F-13 | 生命周期契约 | Prism | `SidebarViewModel.cs:307-331` | `KeepAlive=true`；`Destroy` 空实现（无资源） |
+| F-14 | 页面打开次数角标 | 导航回调成功 | `SidebarViewModel.cs:285-290`；`MenuItemModel.cs:44-49`；`SidebarView.xaml:89-92, 149-152`；`SidebarStyles.xaml:119-152` | 仅 `NavigationResult.Success=true` 时 `OpenCount++`（失败回滚不计数）；图标左上角紫色圆形角标显示次数，`OpenCount==0` 时折叠；展开/折叠两套模板共用 `SidebarOpenCountBadgeStyle`，纯展示不拦截点击 |
 
 ### 1.4 非功能需求
 
@@ -92,8 +94,9 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 | `IsSidebarExpanded` | `bool`（`:80-84`） | `false`（启动即折叠） | `ToggleSidebar` | 根 `Border.Width`、标题/分隔线可见性、`ItemTemplate` 切换 |
 | `NavigationError` | `string`（`:66-75`） | `""` | 导航开始清空 / 失败写入 | 底部错误提示文本 |
 | `HasNavigationError` | `bool`（`:77`） | `false` | 随 `NavigationError` 通知 | 底部提示 `Visibility` |
-| `MenuItemModel.IsSelected` | `bool`（`MenuItemModel.cs:30-34`） | false | `SelectAndNavigate` / 失败回滚 | `Button` 满宽背景、3px 覆盖式选中条、字重、图标颜色、图标右上角选中角标 |
-| `MenuItemModel.IsExpanded` | `bool`（`MenuItemModel.cs:37-41`） | `true` | `ToggleGroup` | 展开态子项 `ItemsControl` 可见性 + 箭头角度 |
+| `MenuItemModel.IsSelected` | `bool`（`MenuItemModel.cs:31-35`） | false | `SelectAndNavigate` / 失败回滚 | `Button` 满宽背景、3px 覆盖式选中条、字重、图标颜色、图标右上角选中角标 |
+| `MenuItemModel.IsExpanded` | `bool`（`MenuItemModel.cs:38-42`） | `true` | `ToggleGroup` | 展开态子项 `ItemsControl` 可见性 + 箭头角度 |
+| `MenuItemModel.OpenCount` | `int`（`MenuItemModel.cs:44-49`） | 0 | 导航回调成功 `OpenCount++` | 图标左上角次数角标文本与可见性（0 隐藏） |
 
 **命令集**（均在构造函数初始化，`SidebarViewModel.cs:43-46`）：
 
@@ -153,7 +156,7 @@ Root `Border` 仅保留一个行为触发器：`Loaded` → `InitializeCommand`�
 | 样式资源 | `Styles/SidebarStyles.xaml` | 颜色/尺寸/间距/字体资源、按钮与滚动条样式、共享图标模板 | `SidebarBg:18` / 尺寸:34-53 / `SidebarItemButtonStyle:113` / `CollapsedItemButtonStyle:168` / `SidebarRootBorderStyle:275` / `SidebarIconTemplate:340` / `OverlayScrollViewerStyle:399` |
 | 视图代码 | `Views/SidebarView.xaml.cs` | 仅 `InitializeComponent`（无事件处理、无逻辑） | `:7-10` |
 | ViewModel | `ViewModels/SidebarViewModel.cs` | 菜单构建、命令、导航、高亮、错误提示 | 见 3.2 |
-| 菜单模型 | `Models/MenuItemModel.cs` | `Title/IconKind/Icon/TargetView/IsGroup/IsSelected/IsExpanded/Children` | `:15-44` |
+| 菜单模型 | `Models/MenuItemModel.cs` | `Title/IconKind/Icon/TargetView/IsGroup/IsSelected/IsExpanded/OpenCount/Children` | `:15-52` |
 | 图标枚举 | `Models/MenuIconType.cs` | `MenuIconType`：Geometry / Image / FontIcon | 默认 `FontIcon` |
 | 模块 | `Modules/SidebarModule.cs` | 把视图注册到 `SideBarRegion` | `:21` |
 | 区域常量 | `Constants/RegionNames.cs` | `SideBarRegion` / `ContentRegion` | `:7, :10` |
@@ -244,7 +247,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | `KeepAlive` | `bool => true` | 输出 | 常驻 |
 | `Destroy` | `void ()` | 输入 | 空实现，幂等 |
 
-`MenuItemModel` 契约（`Models/MenuItemModel.cs`）：`Title: string`、`IconKind: MenuIconType`、`Icon: string?`、`TargetView: string?`、`IsGroup: bool`、`IsSelected: bool`（可观察）、`IsExpanded: bool`（可观察，默认 true）、`Children: ObservableCollection<MenuItemModel>`。
+`MenuItemModel` 契约（`Models/MenuItemModel.cs`）：`Title: string`、`IconKind: MenuIconType`、`Icon: string?`、`TargetView: string?`、`IsGroup: bool`、`IsSelected: bool`（可观察）、`IsExpanded: bool`（可观察，默认 true）、`OpenCount: int`（可观察，默认 0，成功导航时累加）、`Children: ObservableCollection<MenuItemModel>`。
 
 ### 4.2 依赖服务调用
 
@@ -261,7 +264,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | 契约 | 载荷 | 生产者 | 消费者 |
 |---|---|---|---|
 | `PropertyChanged`（`BindableBase`） | `IsSidebarExpanded` / `SelectedItem` / `NavigationError` / `HasNavigationError` | ViewModel | XAML 绑定（宽度、模板、可见性、错误文本） |
-| `PropertyChanged`（`MenuItemModel`） | `IsSelected` / `IsExpanded` | `SelectAndNavigate` / 回滚 / `ToggleGroup` | `DataTemplate.Triggers`、`Visibility` 绑定、图标前景/填充样式 DataTrigger |
+| `PropertyChanged`（`MenuItemModel`） | `IsSelected` / `IsExpanded` / `OpenCount` | `SelectAndNavigate` / 回滚 / `ToggleGroup` / 导航成功计数 | `DataTemplate.Triggers`、`Visibility` 绑定、图标前景/填充样式 DataTrigger、次数角标 |
 | `NavigationResult`（Prism 9） | `Success: bool`、`Exception: Exception?` | `IRegionManager` 回调 | `SelectAndNavigate` 回调（`:285-300`） |
 | 命令参数 | `MenuItemModel`（由 `CommandParameter="{Binding}"` 传入模板数据项） | XAML `Button` | `ToggleGroup` / `SelectItem` |
 

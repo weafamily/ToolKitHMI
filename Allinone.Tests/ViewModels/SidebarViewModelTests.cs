@@ -149,6 +149,37 @@ namespace Allinone.Tests.ViewModels
         // ──────────────────────────────────────────────────────────────── 导航失败处理
 
         [Fact]
+        public void NavigationSuccess_IncrementsOpenCount_OnlyAfterSuccess()
+        {
+            var (vm, _, calls) = CreateViewModel();
+            vm.InitializeCommand.Execute(null);
+
+            var can = FindItem(vm, "CAN调试");
+            can.OpenCount.Should().Be(0, "导航回调返回前不累计，避免失败也计数");
+
+            calls[^1].Callback(CreateResult(true));
+            can.OpenCount.Should().Be(1);
+
+            // 失败回滚不计入
+            var analog = FindItem(vm, "ANALOG");
+            vm.SelectItemCommand.Execute(analog);
+            calls[^1].Callback(CreateResult(false, new InvalidOperationException("失败")));
+            analog.OpenCount.Should().Be(0);
+
+            // 同一页面再次成功打开继续累加
+            vm.SelectItemCommand.Execute(analog);
+            calls[^1].Callback(CreateResult(true));
+            analog.OpenCount.Should().Be(1);
+
+            vm.SelectItemCommand.Execute(FindItem(vm, "INPUT"));
+            calls[^1].Callback(CreateResult(true));
+
+            vm.SelectItemCommand.Execute(analog);
+            calls[^1].Callback(CreateResult(true));
+            analog.OpenCount.Should().Be(2);
+        }
+
+        [Fact]
         public void NavigationFailure_RollsBackSelectionAndExposesError()
         {
             var (vm, _, calls) = CreateViewModel();

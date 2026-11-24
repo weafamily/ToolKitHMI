@@ -85,6 +85,11 @@
                                 Background="{StaticResource SidebarIndicator}"
                                 Opacity="0"
                                 IsHitTestVisible="False" />
+
+                        <!--  打开次数角标：锚定图标左上角，OpenCount==0 时自动隐藏  -->
+                        <Border Style="{StaticResource SidebarOpenCountBadgeStyle}">
+                            <TextBlock Style="{StaticResource SidebarOpenCountTextStyle}" />
+                        </Border>
                     </Grid>
 
                     <!--  菜单标题  -->
@@ -133,13 +138,19 @@
                     CommandParameter="{Binding}"
                     AutomationProperties.Name="{Binding Title}"
                     AutomationProperties.AutomationId="{Binding TargetView}">
-                <ContentControl Width="{StaticResource SidebarCollapsedIconSize}"
-                                Height="{StaticResource SidebarCollapsedIconSize}"
-                                HorizontalContentAlignment="Center"
-                                VerticalContentAlignment="Center"
-                                Content="{Binding}"
-                                ContentTemplate="{StaticResource SidebarIconTemplate}"
-                                TextElement.FontSize="{StaticResource SidebarCollapsedIconFontSize}" />
+                <Grid Width="{StaticResource SidebarCollapsedIconSize}"
+                      Height="{StaticResource SidebarCollapsedIconSize}">
+                    <ContentControl HorizontalContentAlignment="Center"
+                                    VerticalContentAlignment="Center"
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource SidebarIconTemplate}"
+                                    TextElement.FontSize="{StaticResource SidebarCollapsedIconFontSize}" />
+
+                    <!--  打开次数角标：锚定图标左上角，OpenCount==0 时自动隐藏  -->
+                    <Border Style="{StaticResource SidebarOpenCountBadgeStyle}">
+                        <TextBlock Style="{StaticResource SidebarOpenCountTextStyle}" />
+                    </Border>
+                </Grid>
             </Button>
         </DataTemplate>
 

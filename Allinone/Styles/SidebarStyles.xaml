@@ -30,6 +30,7 @@
     <SolidColorBrush x:Key="SidebarLogoFg" Color="#1A1C2E" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarTransparent" Color="Transparent" po:Freeze="True" />
     <SolidColorBrush x:Key="SidebarIconFg" Color="#7A7D8C" po:Freeze="True" />
+    <SolidColorBrush x:Key="SidebarOpenCountFg" Color="#FFFFFF" po:Freeze="True" />
     <!-- ========== 尺寸 / 间距 / 字体（AGENTS §13.5.4：魔法值收敛为资源键） ========== -->
     <sys:Double x:Key="SidebarExpandedWidth">220</sys:Double>
     <sys:Double x:Key="SidebarCollapsedWidth">56</sys:Double>
@@ -44,6 +45,9 @@
     <sys:Double x:Key="SidebarItemTitleFontSize">13</sys:Double>
     <sys:Double x:Key="SidebarErrorFontSize">11</sys:Double>
     <sys:Double x:Key="SidebarIconBadgeSize">5</sys:Double>
+    <sys:Double x:Key="SidebarOpenCountBadgeHeight">14</sys:Double>
+    <sys:Double x:Key="SidebarOpenCountBadgeMinWidth">14</sys:Double>
+    <sys:Double x:Key="SidebarOpenCountFontSize">9</sys:Double>
     <sys:Double x:Key="SidebarSelectionBarWidth">3</sys:Double>
     <sys:Double x:Key="SidebarGroupActiveBarWidth">2</sys:Double>
     <sys:Double x:Key="SidebarGroupArrowWidth">8</sys:Double>
@@ -61,11 +65,14 @@
     <Thickness x:Key="SidebarMenuMargin">0,8,0,0</Thickness>
     <Thickness x:Key="SidebarItemTitleMargin">8,0,0,0</Thickness>
     <Thickness x:Key="SidebarIconBadgeMargin">0,-2,-2,0</Thickness>
+    <Thickness x:Key="SidebarOpenCountBadgeMargin">-4,-5,0,0</Thickness>
+    <Thickness x:Key="SidebarOpenCountBadgePadding">3,0</Thickness>
     <Thickness x:Key="SidebarErrorMargin">14,8,14,12</Thickness>
     <Thickness x:Key="SidebarScrollThumbMargin">0,2</Thickness>
 
     <CornerRadius x:Key="SidebarIconButtonCornerRadius">4</CornerRadius>
     <CornerRadius x:Key="SidebarIconBadgeCornerRadius">2.5</CornerRadius>
+    <CornerRadius x:Key="SidebarOpenCountBadgeCornerRadius">7</CornerRadius>
     <CornerRadius x:Key="SidebarScrollThumbCornerRadius">4</CornerRadius>
 
     <!--
@@ -107,6 +114,41 @@
     <Style x:Key="SidebarHamburgerIconStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource IconFont}" />
         <Setter Property="FontSize" Value="{StaticResource SidebarHamburgerIconFontSize}" />
+    </Style>
+
+    <!--
+        打开次数角标：锚定菜单图标左上角（展开/折叠两套模板共用）
+        ── 默认可见，OpenCount==0 时折叠；数字文本由 SidebarOpenCountTextStyle 提供
+        ── IsHitTestVisible=False：纯展示层，不吞掉按钮点击
+    -->
+    <Style x:Key="SidebarOpenCountBadgeStyle" TargetType="Border">
+        <Setter Property="MinWidth" Value="{StaticResource SidebarOpenCountBadgeMinWidth}" />
+        <Setter Property="Height" Value="{StaticResource SidebarOpenCountBadgeHeight}" />
+        <Setter Property="Margin" Value="{StaticResource SidebarOpenCountBadgeMargin}" />
+        <Setter Property="Padding" Value="{StaticResource SidebarOpenCountBadgePadding}" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="CornerRadius" Value="{StaticResource SidebarOpenCountBadgeCornerRadius}" />
+        <Setter Property="Background" Value="{StaticResource SidebarAccent}" />
+        <Setter Property="BorderBrush" Value="{StaticResource SidebarBg}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Visibility" Value="Visible" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding OpenCount}" Value="0">
+                <Setter Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="SidebarOpenCountTextStyle" TargetType="TextBlock">
+        <Setter Property="Text" Value="{Binding OpenCount}" />
+        <Setter Property="FontSize" Value="{StaticResource SidebarOpenCountFontSize}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Foreground" Value="{StaticResource SidebarOpenCountFg}" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextAlignment" Value="Center" />
     </Style>
 
     <!-- ========== 菜单子项（背景满宽，左侧 3px 选中条为覆盖层，避免内容横移） ========== -->
