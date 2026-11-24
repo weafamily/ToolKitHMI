@@ -476,20 +476,25 @@ namespace Allinone.Models.Uds
                 return $"[ {info.Value.Name} ---> 安全访问0x{sub.Value:X2}{action} ]";
             }
 
-            // 0x31 例程控制：第二列展示「子功能 + 例程标识符(RID)」，
+            // 0x31 例程控制：第二列仅展示例程标识符(RID)，不带子功能提示语，
             // 与 0x22/0x2E/0x2F 展示 DID 同口径（标识符文案与左侧下拉框 DisplayWithDid 一致）。
             if (sid == 0x31)
             {
                 ushort? rid = ExtractRoutineId(RequestData, sid);
                 if (rid.HasValue)
+                    return $"[ {info.Value.Name} ---> {FormatParameterIdentifier(sid, rid.Value)} ]";
+            }
+
+            // 0x14 清除诊断信息：第二列展示 3 字节 groupOfDTC（0xFFFFFF 标注「全组」）
+            if (sid == 0x14)
+            {
+                uint? group = ExtractGroupOfDtc(RequestData, sid);
+                if (group.HasValue)
                 {
-                    string identifier = FormatParameterIdentifier(sid, rid.Value);
-                    string routineAction = sub.HasValue && info.Value.SubFunctions.TryGetValue(sub.Value, out var routineName)
-                        ? routineName
-                        : sub.HasValue ? $"0x{sub.Value:X2}" : string.Empty;
-                    return routineAction.Length == 0
-                        ? $"[ {info.Value.Name} ---> {identifier} ]"
-                        : $"[ {info.Value.Name} ---> {routineAction} {identifier} ]";
+                    string groupText = group.Value == 0xFFFFFF
+                        ? "0xFFFFFF - 清除全组DTC"
+                        : $"0x{group.Value:X6}";
+                    return $"[ {info.Value.Name} ---> {groupText} ]";
                 }
             }
 
@@ -604,7 +609,8 @@ namespace Allinone.Models.Uds
         /// DTCAndStatusRecord 列表；0x04 / 0x06 返回的是快照/扩展数据记录
         /// （<c>59 04/06 &lt;DTC 3B&gt; &lt;status&gt; &lt;记录号/数据…&gt;</c>），
         /// 不是每 4 字节一条的 DTC 列表，按 <c>(len-3)/4</c> 统计会把记录数据当成成百上千条 DTC——
-        /// 这是 DTC 数量统计错误的来源，故这里只对 0x02 / 0x0A 生成逐条列表。
+        /// 这是 DTC 数量统计错误的来源，故这里只对 0x02 / 0x0A 生成逐条列表；
+        /// 0x01 只解析可用状态掩码与 DTC 数量。
         /// 每条格式：<c>$XXXXXX SS ### 描述 ###</c>（DTC 3 字节 + 状态 1 字节）。
         /// 描述取自 <see cref="DtcDescriptionCatalog"/>（数据源为 UDS 配置的 DtcDescriptions 节），
         /// 未收录的故障码仍标记为「未定义的故障码」。
@@ -619,13 +625,48 @@ namespace Allinone.Models.Uds
 
             // 子功能可能携带 SPR 位（0x80），统计前先剥离
             byte subFunction = (byte)(payload[1] & 0x7F);
+
+            // 0x01 reportNumberOfDTCByStatusMask：59 01 <availabilityMask> <formatId> <DTCNumber 2B>
+            // 响应不含逐条 DTC 记录，只解析状态掩码（请求掩码 + 可用掩码）、格式标识与 DTC 数量
+            if (subFunction == 0x01)
+            {
+                if (payload.Length < 6)
+                    return string.Empty;
+
+                byte availabilityMask = payload[2];
+                byte formatId = payload[3];
+                int dtcNumber = (payload[4] << 8) | payload[5];
+
+                byte? requestMask = ExtractRequestStatusMask(RequestData, 0x19);
+                string requestMaskText = requestMask.HasValue
+                    ? "0x" + requestMask.Value.ToString("X2")
+                    : "N/A";
+                // 可用掩码按 bit 语义展示为 8 位二进制，便于直接对照 DTCStatusMask 各位
+                string availabilityMaskText =
+                    "0b" + System.Convert.ToString(availabilityMask, 2).PadLeft(8, '0');
+                string formatName = formatId switch
+                {
+                    0x00 => "ISO 14229 (UDS)",
+                    0x01 => "ISO 14230 (KWP-2000)",
+                    0x02 => "SAE J1939",
+                    _ => "未定义"
+                };
+
+                return new System.Text.StringBuilder(128)
+                    .Append("--->Status Mask: Request=").Append(requestMaskText)
+                    .Append(" | Availability=").Append(availabilityMaskText)
+                    .Append('\n').Append("--->DTC Format:").Append(formatName)
+                    .Append(" (0x").Append(formatId.ToString("X2")).Append(')')
+                    .Append('\n').Append("--->DTC Number:").Append(dtcNumber)
+                    .ToString();
+            }
+
             if (subFunction != 0x02 && subFunction != 0x0A)
                 return string.Empty;
 
             int count = (payload.Length - 3) / 4;
             var sb = new System.Text.StringBuilder(64 + count * 48);
-            sb.Append("-->DTC Analyze");
-            sb.Append('\n').Append("-->DTC Number:").Append(count);
+            sb.Append("--->DTC Number:").Append(count);
 
             for (int i = 0; i < count; i++)
             {
@@ -700,6 +741,22 @@ namespace Allinone.Models.Uds
         }
 
         /// <summary>
+        /// 从请求报文提取 0x19 的状态掩码（子功能之后的 1 字节）；
+        /// 长度不足时返回 null，显示为 N/A。
+        /// </summary>
+        private static byte? ExtractRequestStatusMask(string requestData, byte sid)
+        {
+            if (string.IsNullOrEmpty(requestData)) return null;
+
+            // 与 DID/RID 提取同口径：先剥离 ISO-TP 分帧头，避免填充字节被当成掩码
+            var payload = ExtractRequestPayloadPrefix(ParseHexBytes(requestData));
+            int sidIndex = System.Array.IndexOf(payload, sid);
+            if (sidIndex < 0 || sidIndex + 2 >= payload.Length) return null;
+
+            return payload[sidIndex + 2];
+        }
+
+        /// <summary>
         /// 从请求报文提取 0x31 的例程标识符 RID（子功能之后的 2 字节）；
         /// 长度不足时返回 null，由调用方回退为仅展示子功能。
         /// </summary>
@@ -713,6 +770,24 @@ namespace Allinone.Models.Uds
             if (sidIndex < 0 || sidIndex + 3 >= payload.Length) return null;
 
             return (ushort)((payload[sidIndex + 2] << 8) | payload[sidIndex + 3]);
+        }
+
+        /// <summary>
+        /// 从请求报文提取 0x14 的 groupOfDTC（SID 之后的 3 字节）；
+        /// 长度不足时返回 null，由调用方回退为仅展示服务名。
+        /// </summary>
+        private static uint? ExtractGroupOfDtc(string requestData, byte sid)
+        {
+            if (string.IsNullOrEmpty(requestData)) return null;
+
+            // 与 DID/RID 提取同口径：先剥离 ISO-TP 分帧头，避免填充字节被当作组标识
+            var payload = ExtractRequestPayloadPrefix(ParseHexBytes(requestData));
+            int sidIndex = System.Array.IndexOf(payload, sid);
+            if (sidIndex < 0 || sidIndex + 3 >= payload.Length) return null;
+
+            return ((uint)payload[sidIndex + 1] << 16)
+                   | ((uint)payload[sidIndex + 2] << 8)
+                   | payload[sidIndex + 3];
         }
 
         /// <summary>

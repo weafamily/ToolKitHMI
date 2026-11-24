@@ -180,13 +180,6 @@
       {
         "IsDefault": false,
         "DataIdentifier": {
-          "DataIdentifier": "0x2F08",
-          "DidDescription": "write SC"
-        }
-      },
-      {
-        "IsDefault": false,
-        "DataIdentifier": {
           "DataIdentifier": "0x2F09",
           "DidDescription": "replacement status"
         }

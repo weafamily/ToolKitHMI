@@ -297,7 +297,21 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void ServiceDescription_RoutineControl_ShowsSubFunctionAndRoutineId()
+        public void ServiceDescription_ReadDtcInformation_MatchesComboSubFunctionText()
+        {
+            // 0x19 子功能文案与左侧下拉框同源（UdsServiceRegistry），第二列须逐字一致
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                RequestData = "02 19 0A CC CC CC CC CC"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Read DTC Information ---> 报告支持的DTC ]");
+            entry.SubFunctionDisplay.Should().Be("---> 报告支持的DTC");
+        }
+
+        [Fact]
+        public void ServiceDescription_RoutineControl_ShowsRoutineIdOnly()
         {
             // 实测多帧请求：首帧 10 44（总长 68），净荷 31 01 02 02 + 64 字节参数
             var entry = new UdsLogEntry
@@ -306,9 +320,50 @@ namespace Allinone.Tests.Services
                 RequestData = "10 44 31 01 02 02 00 00 00 00 00 00 00 00"
             };
 
-            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 ]");
-            entry.SubFunctionDisplay.Should().Be("---> 启动例程 0x0202",
-                "第二列须给出子功能与例程标识符，与 0x22/0x2E 展示 DID 的口径一致");
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 0x0202 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 0x0202",
+                "第二列只展示例程标识符，不带「启动例程」等子功能提示语");
+        }
+
+        [Fact]
+        public void ServiceDescription_ClearDiagnosticInformation_ShowsGroupOfDtc()
+        {
+            // 单帧 04 14 FF FF FF：groupOfDTC = 0xFFFFFF（所有 DTC 组）
+            var entry = new UdsLogEntry
+            {
+                Service = "0x14",
+                RequestData = "04 14 FF FF FF CC CC CC"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Clear Diagnostic Information ---> 0xFFFFFF - 清除全组DTC ]");
+            entry.SubFunctionDisplay.Should().Be("---> 0xFFFFFF - 清除全组DTC");
+        }
+
+        [Fact]
+        public void ServiceDescription_ClearDiagnosticInformation_CustomGroupShowsHexOnly()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x14",
+                RequestData = "04 14 12 34 56 CC CC CC"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Clear Diagnostic Information ---> 0x123456 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 0x123456");
+        }
+
+        [Fact]
+        public void ServiceDescription_ClearDiagnosticInformation_WithoutGroup_FallsBackToServiceName()
+        {
+            // 只有 SID（异常/截断报文）时无法展示组标识，回退为仅服务名
+            var entry = new UdsLogEntry
+            {
+                Service = "0x14",
+                RequestData = "01 14 CC CC CC CC CC CC"
+            };
+
+            entry.ServiceDescription.Should().Be("[ Clear Diagnostic Information ]");
+            entry.SubFunctionDisplay.Should().BeEmpty();
         }
 
         [Fact]
@@ -338,8 +393,8 @@ namespace Allinone.Tests.Services
             };
 
             // 与 ComboBox 的 DisplayWithDid（「0x0202 - 电池包自检」）完全一致
-            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 电池包自检 ]");
-            entry.SubFunctionDisplay.Should().Be("---> 启动例程 0x0202 - 电池包自检");
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 0x0202 - 电池包自检 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 0x0202 - 电池包自检");
         }
 
         [Fact]
@@ -386,7 +441,7 @@ namespace Allinone.Tests.Services
             };
 
             readDid.ServiceDescription.Should().Be("[ Read Data By Identifier ---> 0x0202 - DID名称 ]");
-            routine.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 例程名称 ]");
+            routine.ServiceDescription.Should().Be("[ Routine Control ---> 0x0202 - 例程名称 ]");
         }
 
         [Fact]
@@ -409,7 +464,7 @@ namespace Allinone.Tests.Services
                 RequestData = "05 31 01 02 02 CC CC CC",
                 NameCatalog = catalog
             };
-            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 旧名称 ]");
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 0x0202 - 旧名称 ]");
 
             // 模拟运行中重载配置：新目录对后续日志生效，但历史行必须保持发送时刻的描述
             var reloaded = new ParameterNameCatalog(new UdsParameterPresetConfig
@@ -424,8 +479,8 @@ namespace Allinone.Tests.Services
             });
             reloaded.Describe(0x31, 0x0202).Should().Be("新名称", "确认新配置已生效，仅历史行保持旧描述");
 
-            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 - 旧名称 ]");
-            entry.SubFunctionDisplay.Should().Be("---> 启动例程 0x0202 - 旧名称");
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 0x0202 - 旧名称 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 0x0202 - 旧名称");
         }
 
         [Fact]
@@ -435,7 +490,7 @@ namespace Allinone.Tests.Services
             entry.ServiceDescription.Should().Be("[ Routine Control ]", "先发生一次读取并冻结");
 
             entry.RequestData = "05 31 01 02 02 CC CC CC";
-            entry.ServiceDescription.Should().Be("[ Routine Control ---> 启动例程 0x0202 ]",
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 0x0202 ]",
                 "报文更新须使快照失效，避免显示旧内容");
         }
 
@@ -448,7 +503,7 @@ namespace Allinone.Tests.Services
                 RequestData = "05 31 02 02 02 CC CC CC"
             };
 
-            entry.ServiceDescription.Should().Be("[ Routine Control ---> 停止例程 0x0202 ]");
+            entry.ServiceDescription.Should().Be("[ Routine Control ---> 0x0202 ]");
         }
 
         [Fact]
@@ -538,24 +593,44 @@ namespace Allinone.Tests.Services
             };
 
             entry.ResponseDetailLines.Should().Be(
-                "-->DTC Analyze\n" +
-                "-->DTC Number:3\n" +
+                "--->DTC Number:3\n" +
                 "$911A11 00 ### 未定义的故障码 ###\n" +
                 "$911B11 00 ### 未定义的故障码 ###\n" +
                 "$911B12 00 ### 未定义的故障码 ###");
         }
 
         [Fact]
-        public void ResponseDetailLines_19_01_NumberOfDtcByStatusMask_IsNotDtcRecordList()
+        public void ResponseDetailLines_19_01_NumberOfDtcByStatusMask_ParsesMasksFormatAndCount()
+        {
+            // 请求 19 01 <statusMask>；响应 59 01 <availabilityMask> <formatId> <DTCNumber 2B>
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                RequestData = "03 19 01 FF CC CC CC CC",
+                IsPositive = true,
+                ResponsePayload = "59 01 AD 00 00 03",
+            };
+
+            entry.ResponseDetailLines.Should().Be(
+                "--->Status Mask: Request=0xFF | Availability=0b10101101\n" +
+                "--->DTC Format:ISO 14229 (UDS) (0x00)\n" +
+                "--->DTC Number:3");
+        }
+
+        [Fact]
+        public void ResponseDetailLines_19_01_WithoutRequest_ShowsNaRequestMask()
         {
             var entry = new UdsLogEntry
             {
                 Service = "0x19",
                 IsPositive = true,
-                ResponsePayload = "59 01 02 03 04 05 06",
+                ResponsePayload = "59 01 AD 02 00 00",
             };
 
-            entry.ResponseDetailLines.Should().BeEmpty("0x19 01 返回的是计数记录，不是 DTCAndStatusRecord");
+            entry.ResponseDetailLines.Should().Be(
+                "--->Status Mask: Request=N/A | Availability=0b10101101\n" +
+                "--->DTC Format:SAE J1939 (0x02)\n" +
+                "--->DTC Number:0");
         }
 
         [Fact]
@@ -568,7 +643,7 @@ namespace Allinone.Tests.Services
                 ResponsePayload = "59 0A AD",
             };
 
-            entry.ResponseDetailLines.Should().Be("-->DTC Analyze\n-->DTC Number:0");
+            entry.ResponseDetailLines.Should().Be("--->DTC Number:0");
         }
 
         [Fact]
@@ -599,9 +674,42 @@ namespace Allinone.Tests.Services
             };
 
             entry.ResponseDetailLines.Should().Be(
-                "-->DTC Analyze\n" +
-                "-->DTC Number:1\n" +
+                "--->DTC Number:1\n" +
                 "$911A11 00 ### 未定义的故障码 ###");
+        }
+
+        [Fact]
+        public void ResponseDetailLines_DtcDescriptionWithNewline_IsFlattenedToSingleLine()
+        {
+            // 配置中 FaultType 常见「英文\n中文」两行写法；日志解析区每条 DTC 必须单行
+            DtcDescriptionCatalog.Update(new[]
+            {
+                new DtcDescriptionEntry
+                {
+                    Code = "911A11",
+                    Name = "部件故障",
+                    FaultType = "Component Failure\n部件故障"
+                }
+            });
+
+            try
+            {
+                var entry = new UdsLogEntry
+                {
+                    Service = "0x19",
+                    IsPositive = true,
+                    ResponsePayload = "59 0A AD 91 1A 11 00",
+                };
+
+                entry.ResponseDetailLines.Should().Be(
+                    "--->DTC Number:1\n" +
+                    "$911A11 00 ### 部件故障（Component Failure 部件故障） ###");
+            }
+            finally
+            {
+                // 复位静态查表，避免影响其他用例
+                DtcDescriptionCatalog.Update(Array.Empty<DtcDescriptionEntry>());
+            }
         }
 
         [Fact]

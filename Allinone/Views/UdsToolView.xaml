@@ -936,7 +936,7 @@
                                     <TextBox Grid.Row="0" Grid.Column="0"
                                              Text="{Binding TimeDisplay, Mode=OneWay}"
                                              Foreground="#795548"
-                                             FontFamily="Consolas" FontSize="11"
+                                             FontFamily="Consolas" FontSize="11" FontWeight="Bold"
                                              VerticalAlignment="Center"
                                              IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
                                              BorderThickness="0" Background="Transparent" Padding="0"
@@ -947,7 +947,7 @@
                                     <TextBlock Grid.Row="0" Grid.Column="1"
                                                Text="{Binding Sequence, StringFormat=#{0}, Mode=OneWay}"
                                                Foreground="#90A4AE"
-                                               FontFamily="Consolas" FontSize="11"
+                                               FontFamily="Consolas" FontSize="11" FontWeight="Bold"
                                                HorizontalAlignment="Right"
                                                VerticalAlignment="Center" />
 
@@ -956,7 +956,7 @@
                                              Text="{Binding ServiceNameDisplay, Mode=OneWay}"
                                              Foreground="#4E342E"
                                              FontFamily="Consolas" FontSize="11"
-                                             FontWeight="SemiBold" Margin="0,2,0,0"
+                                             FontWeight="Bold" Margin="0,2,0,0"
                                              VerticalAlignment="Top" TextWrapping="NoWrap"
                                              IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
                                              BorderThickness="0" Background="Transparent" Padding="0"
@@ -968,7 +968,7 @@
                                              Text="{Binding SubFunctionDisplay, Mode=OneWay}"
                                              Foreground="#4E342E"
                                              FontFamily="Consolas" FontSize="11"
-                                             FontWeight="SemiBold" Margin="24,2,0,0"
+                                             FontWeight="Bold" Margin="24,2,0,0"
                                              VerticalAlignment="Top" TextWrapping="NoWrap"
                                              IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
                                              BorderThickness="0" Background="Transparent" Padding="0"
@@ -987,30 +987,17 @@
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding Text}"
                                                            FontFamily="Consolas, Courier New" FontSize="11"
+                                                           FontWeight="Bold"
                                                            TextWrapping="NoWrap">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
                                                             <Setter Property="Foreground" Value="#6D4C41" />
                                                             <Style.Triggers>
-                                                                <!-- ECU 对多帧请求回应的流控帧（RX 30 xx）使用接收侧颜色，
-                                                                     与响应列同色：肯定响应绿、否定响应橙 -->
+                                                                <!-- ECU 回给多帧请求的流控帧（RX 30 xx）属于响应侧，
+                                                                     统一使用响应侧绿色（不区分肯定/否定） -->
                                                                 <DataTrigger Binding="{Binding IsFlowControl}" Value="True">
-                                                                    <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
-                                                                </DataTrigger>
-                                                                <MultiDataTrigger>
-                                                                    <MultiDataTrigger.Conditions>
-                                                                        <Condition Binding="{Binding IsFlowControl}" Value="True" />
-                                                                        <Condition Binding="{Binding DataContext.IsPositive, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True" />
-                                                                    </MultiDataTrigger.Conditions>
                                                                     <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
-                                                                </MultiDataTrigger>
-                                                                <MultiDataTrigger>
-                                                                    <MultiDataTrigger.Conditions>
-                                                                        <Condition Binding="{Binding IsFlowControl}" Value="True" />
-                                                                        <Condition Binding="{Binding DataContext.Status, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="Negative" />
-                                                                    </MultiDataTrigger.Conditions>
-                                                                    <Setter Property="Foreground" Value="#E65100" />
-                                                                </MultiDataTrigger>
+                                                                </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </TextBlock.Style>
@@ -1029,28 +1016,22 @@
 
                                     <!-- 响应行：逐帧报文（每行自带 CAN ID + 帧长 + 帧数据，左对齐；
                                          接收首帧/连续帧/流控帧均独立成行；逐行渲染以按帧着色——
-                                         接收帧用响应状态色，发送方向流控帧（TX 30 xx）用请求侧颜色） -->
+                                         响应帧统一响应侧绿色（不区分肯定/否定），TX 流控帧用请求侧棕色，
+                                         0x78 中间段用处理中橙色） -->
                                     <ItemsControl Grid.Column="0"
                                                   ItemsSource="{Binding ResponseFrameRows, Mode=OneWay}"
                                                   Margin="0" HorizontalAlignment="Left"
                                                   IsTabStop="False">
                                         <ItemsControl.Style>
                                             <Style TargetType="ItemsControl">
-                                                <Setter Property="Foreground" Value="{StaticResource UdsTextPrimary}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsPositive}" Value="True">
-                                                        <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding Status}" Value="Negative">
-                                                        <Setter Property="Foreground" Value="#E65100" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
+                                                <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
                                             </Style>
                                         </ItemsControl.Style>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding Text}"
                                                            FontFamily="Consolas, Courier New" FontSize="11"
+                                                           FontWeight="Bold"
                                                            TextWrapping="NoWrap">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
@@ -1059,10 +1040,9 @@
                                                                 <DataTrigger Binding="{Binding IsTx}" Value="True">
                                                                     <Setter Property="Foreground" Value="#6D4C41" />
                                                                 </DataTrigger>
-                                                                <!-- NRC 0x78 中间响应段（非最终响应）：中性蓝灰，
-                                                                     与最终响应的肯定绿/否定橙区分 -->
+                                                                <!-- NRC 0x78 中间响应段（非最终响应）：橙色系 -->
                                                                 <DataTrigger Binding="{Binding IsResponsePending}" Value="True">
-                                                                    <Setter Property="Foreground" Value="#546E7A" />
+                                                                    <Setter Property="Foreground" Value="#E65100" />
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
@@ -1075,7 +1055,7 @@
                                     <!-- 右列：0x22 肯定响应的解析内容（长度 + 每 8 字节 hex/ASCII），与左侧首帧/连续帧逐行对齐 -->
                                     <TextBox Grid.Column="1"
                                              Text="{Binding ResponseDetailLines, Mode=OneWay}"
-                                             FontFamily="Consolas, Courier New" FontSize="11"
+                                             FontFamily="Consolas, Courier New" FontSize="11" FontWeight="Bold"
                                              TextWrapping="NoWrap" AcceptsReturn="True"
                                              VerticalAlignment="Top" Margin="24,0,0,0"
                                              HorizontalAlignment="Left"
@@ -1086,14 +1066,14 @@
                                         <TextBox.Style>
                                             <Style TargetType="TextBox">
                                                 <Setter Property="Visibility" Value="Collapsed" />
-                                                <Setter Property="Foreground" Value="#333333" />
+                                                <!-- 解析内容按响应结果着色：肯定响应绿色，否定响应红色 -->
+                                                <Setter Property="Foreground" Value="{StaticResource UdsGreen}" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding HasResponseDetail}" Value="True">
                                                         <Setter Property="Visibility" Value="Visible" />
                                                     </DataTrigger>
-                                                    <!-- 否定响应（NRC 描述）：沿用报文长度的橙色 -->
                                                     <DataTrigger Binding="{Binding Status}" Value="Negative">
-                                                        <Setter Property="Foreground" Value="#E65100" />
+                                                        <Setter Property="Foreground" Value="#E53935" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>

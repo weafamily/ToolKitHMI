@@ -82,6 +82,8 @@ namespace Allinone.Services.Uds.Common
         /// <summary>
         /// 查 DTC 描述文本（中文名+故障属性，如「左后转向灯驱动（过流）」）；
         /// 未收录返回空串，由调用方决定回退文案。
+        /// 配置中的 Name/FaultType 可能含换行（英文与中文分两行书写），
+        /// 日志解析区为单行一条 DTC，故统一折叠为单个空格，避免出现意外换行。
         /// </summary>
         public static string Describe(uint code)
         {
@@ -89,13 +91,19 @@ namespace Allinone.Services.Uds.Common
             if (entry == null)
                 return string.Empty;
 
-            string name = string.IsNullOrWhiteSpace(entry.Name) ? entry.NameEn : entry.Name;
-            if (string.IsNullOrWhiteSpace(name))
+            string name = Flatten(string.IsNullOrWhiteSpace(entry.Name) ? entry.NameEn : entry.Name);
+            if (name.Length == 0)
                 return string.Empty;
 
-            return string.IsNullOrWhiteSpace(entry.FaultType)
-                ? name.Trim()
-                : $"{name.Trim()}（{entry.FaultType.Trim()}）";
+            string faultType = Flatten(entry.FaultType);
+            return faultType.Length == 0 ? name : $"{name}（{faultType}）";
+        }
+
+        /// <summary>把任意空白（含 \r\n、制表符）折叠为单个空格，并去除首尾空白。</summary>
+        private static string Flatten(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            return string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         }
     }
 }

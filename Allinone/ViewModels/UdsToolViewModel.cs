@@ -1611,16 +1611,17 @@ namespace Allinone.ViewModels
             _ => t.ToString()
         };
 
-        private static string DtcReportTypeName(DtcReportType t) => t switch
+        /// <summary>
+        /// 0x19 子功能展示名：直接取自 <see cref="UdsServiceRegistry"/>，
+        /// 与诊断日志第二列使用同一份文案，避免两处文案漂移。
+        /// </summary>
+        private static string DtcReportTypeName(DtcReportType t)
         {
-            DtcReportType.ReportNumberOfDtcByStatusMask => "通过状态掩码报告DTC数量",
-            DtcReportType.ReportDtcByStatusMask => "通过状态掩码报告DTC",
-            DtcReportType.ReportDtcSnapshotIdentification => "获取DTC快照标志",
-            DtcReportType.ReportDtcSnapshotRecordByDtcNumber => "通过DTC报告Snapshot记录",
-            DtcReportType.ReportDtcExtendedDataRecordByDtcNumber => "通过DTC报告扩展数据记录",
-            DtcReportType.ReportSupportedDtc => "报告支持的DTC",
-            _ => t.ToString()
-        };
+            if (UdsServiceRegistry.Find(0x19) is { } info
+                && info.SubFunctions.TryGetValue((byte)t, out var name))
+                return name;
+            return t.ToString();
+        }
 
         private static string CommunicationControlTypeName(CommunicationControlType t) => t switch
         {
@@ -1657,11 +1658,6 @@ namespace Allinone.ViewModels
 
         private static string DtcGroupClearTypeName(DtcGroupClearType t) => t switch
         {
-            DtcGroupClearType.EmissionsRelatedSystems => "排放相关系统",
-            DtcGroupClearType.PowertrainGroup => "动力组",
-            DtcGroupClearType.ChassisGroup => "底盘组",
-            DtcGroupClearType.BodyGroup => "车身组",
-            DtcGroupClearType.NetworkCommunicationGroup => "网络通信组",
             DtcGroupClearType.AllDTCs => "所有DTC组",
             _ => t.ToString()
         };

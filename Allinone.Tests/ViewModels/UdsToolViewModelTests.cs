@@ -557,7 +557,7 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
 
-        vm.SubFunctionOptions.Should().NotBeEmpty();
+        vm.SubFunctionOptions.Should().ContainSingle("0x14 下拉只保留「所有DTC组」(0xFFFFFF)");
         vm.SelectedSubFunction.Should().NotBeNull();
         vm.SelectedSubFunction!.Payload.Should().Equal(new byte[] { 0xFF, 0xFF, 0xFF });
         // 选中下拉不应把 DTC 组写入 DataPayload 框
@@ -567,20 +567,22 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task SelectedService_SwitchTo0x14_DropdownChange_DoesNotLoadPayloadAndDrivesPrefix()
+    public async Task SelectedService_SwitchTo0x14_OnlyAllDtcGroupOptionIsOffered()
     {
-        // 0x14 切换 DTC 组下拉：DataPayload 框保持空，前缀随选中组变化
+        // 0x14 下拉只保留「所有DTC组」(0xFFFFFF)，且选中后驱动前缀
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
 
-        await DispatcherHelper.InvokeAsync(() =>
-            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Payload!.SequenceEqual(new byte[] { 0x10, 0x00, 0x00 })));
+        var option = vm.SubFunctionOptions.Should().ContainSingle().Subject;
+        option.DisplayName.Should().Be("0xFFFFFF - 所有DTC组");
+        option.Payload.Should().Equal(new byte[] { 0xFF, 0xFF, 0xFF });
 
-        // 切换下拉后 DataPayload 框仍为空
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedSubFunction = option);
+
+        // 切换下拉后 DataPayload 框仍为空，前缀固定为 14 FF FF FF
         vm.DataPayload.Should().BeEmpty();
-        // 前缀跟随选中的 DTC 组（动力组 0x100000）
-        vm.UdsRequestPrefix.Should().Be("14 10 00 00");
+        vm.UdsRequestPrefix.Should().Be("14 FF FF FF");
     }
 
     [Fact]
@@ -2332,10 +2334,7 @@ public class UdsToolViewModelTests
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
 
-        // 切换下拉到"动力组"(0x100000 → 10 00 00)
-        await DispatcherHelper.InvokeAsync(() =>
-            vm.SelectedSubFunction = vm.SubFunctionOptions
-                .First(o => o.Payload != null && o.Payload.SequenceEqual(new byte[] { 0x10, 0x00, 0x00 })));
+        // 0x14 下拉仅「所有DTC组」(0xFFFFFF)，保持默认选中即可
 
         // 即便 DataPayload 框被设置额外数据，0x14 也应忽略，仅发送 DTC 组
         await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "DE AD BE EF");
@@ -2347,14 +2346,14 @@ public class UdsToolViewModelTests
 
         await InvokeSendUdsRequestCoreAsync(vm);
 
-        // 实际发送 = 仅下拉 DTC 组 (10 00 00)，长度 3，无追加
+        // 实际发送 = 仅下拉 DTC 组 (FF FF FF)，长度 3，无追加
         _udsStackMock.Verify(
             s => s.ExecuteAsync(
                 0x14,
                 null,
                 null,
                 It.Is<byte[]?>(p => p != null && p.Length == 3
-                    && p[0] == 0x10 && p[1] == 0x00 && p[2] == 0x00),
+                    && p[0] == 0xFF && p[1] == 0xFF && p[2] == 0xFF),
                 It.IsAny<CancellationToken>(),
                 It.IsAny<bool>()),
             Times.Once());

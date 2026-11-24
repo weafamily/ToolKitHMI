@@ -1011,7 +1011,7 @@ Tester                    ECU
 **方案**：
 - `PublishPendingProgress`（阶段 1.5）：`ExecuteAsync` / `ExecuteRawAsync` 每次识别到 NRC 0x78 后，按同一 `PendingId` 发布 `Status=Pending` 进度行（`ResponseData` 取当前帧日志交换流，`ResponsePayload` 留空）；订阅者异常隔离，不影响协议栈主流程。
 - `UdsMessageFormatter.SelectExchangeFrames`：由“最后一段 SF/FF 起的接收帧”改为**全部接收帧**（含 0x78 中间响应段）+ 发送方向流控帧，`BuildExchangeStreamHex` 与逐帧显示共用该口径。
-- `UdsLogEntry.BuildFrameRows`：跟踪响应段的 0x78 状态（新 SF/FF 开启新段，`7F xx 78` 段及其 CF 标记 `IsResponsePending`），XAML 以中性蓝灰 `#546E7A` 与最终响应的肯定绿/否定橙区分。
+- `UdsLogEntry.BuildFrameRows`：跟踪响应段的 0x78 状态（新 SF/FF 开启新段，`7F xx 78` 段及其 CF 标记 `IsResponsePending`）。日志着色采用三色系（文字统一加粗）：**棕色系 = 请求侧**（时间/服务名/请求帧/响应列中的 TX 流控帧）、**绿色系 = 响应侧**（RX 首帧/连续帧、请求列中的 RX 流控帧，不区分肯定/否定响应；第二列解析内容为肯定绿/否定红）、**橙色系 = 处理中**（`0x78` 中间响应段，`#E65100`）。
 - `UdsToolViewModel`：`CompletePendingEntry` 泛化为 `MergePendingEntry`，阶段 1.5 与阶段二共用；阶段 1.5 命中既有 Pending 行时原位合并、不新增行。
 - DLC 口径不变：`CalculateResponseDlc` 仍只计最终有效响应段的接收帧，0x78 中间帧不计入 DLC，但完整出现在响应列交换流中。
 
@@ -1037,3 +1037,20 @@ Tester                    ECU
 **测试**：`ResponsePendingBudgetTests`（47 次/实际 94s 不截断、0 = 不限制、首窗口 > 总预算仍放行、按实际耗时越界、策略 `Begin()` 独立预算）、`ResponsePendingRetryPolicyTests`（负值校验、0 = 不限制）；全量 1529 通过。
 
 **关联文档**：[docs/history/Uds-Nrc78-ISO-Wait-Fix.md](../history/Uds-Nrc78-ISO-Wait-Fix.md)
+
+### 15.7 诊断日志第二列描述口径统一（2026-11-24）
+
+**文件**：`Models/Uds/UdsLogEntry.cs`、`Services/Uds/Common/ParameterNameCatalog.cs`、`Services/Uds/Common/ParameterIdentifier.cs`
+
+**背景**：日志卡片第一列为「时间 + 服务名段（`ServiceNameDisplay`）」，第二列展示子功能/标识符（`SubFunctionDisplay`），二者同源于 `ServiceDescription`（`BuildServiceDescription`，首次读取即冻结为快照）。第二列文案必须与左侧 Combobox 的 `DisplayWithDid` 完全一致。
+
+**口径**：
+- 0x27 安全访问：按子功能奇偶展示「请求种子 / 密钥验证」，并带实际子功能字节；
+- **0x31 例程控制：仅展示例程标识符（RID），不再拼接「启动例程/停止例程/请求例程结果」等子功能提示语**，形如 `[ Routine Control ---> 0x0202 - 电池包自检 ]`；报文缺少 RID 时回退为子功能名；
+- **0x14 清除诊断信息：展示 3 字节 groupOfDTC**，形如 `[ Clear Diagnostic Information ---> 0xFFFFFF - 清除全组DTC ]`，非 0xFFFFFF 时只显示 `0xNNNNNN`；报文缺少组标识时回退为仅服务名；**左侧 DTC 组下拉仅保留「所有DTC组」(0xFFFFFF)**，其余分组不再提供；
+- 0x22/0x2E/0x2F：展示 DID（0x22 支持多 DID，0x2E/0x2F 仅首个），名称由注入的 `ParameterNameCatalog` 提供，未命中时只显示 `0xNNNN`；
+- 名称格式统一由 `ParameterIdentifier.Format`（`0xNNNN - 名称`）产出，避免与 Combobox 漂移；描述在首次读取后冻结，运行中重载配置只影响后续日志行。
+- **DTC 描述折叠为单行**：配置 `DtcDescriptions` 中 `Name/FaultType` 常见「英文\\n中文」写法，`DtcDescriptionCatalog.Describe` 统一把任意空白折叠为单个空格，保证每条 `$XXXXXX SS ### 描述 ###` 只占一行。
+- **0x19 解析前缀统一为 `--->`**：0x02/0x0A 输出 `--->DTC Number:n` + 逐条 DTC；**0x01 输出状态掩码行（请求掩码与可用掩码同行）、DTC 格式标识与数量**：`--->Status Mask: Request=0xFF | Availability=0b10101101`、`--->DTC Format:ISO 14229 (UDS) (0x00)`、`--->DTC Number:n`（`59 01 <mask> <formatId> <count 2B>`；请求掩码缺失时显示 `N/A`）。
+
+**测试**：`UdsLogEntryTests.ServiceDescription_RoutineControl_*`（RID-only、预设名称、快照冻结、RequestData 变更重算、无 RID 回退）、`ServiceDescription_ClearDiagnosticInformation_*`（0xFFFFFF 全组、自定义组、缺组标识回退）、`ServiceDescription_ReadDtcInformation_*`（0x19 子功能文案与下拉同源）、`ResponseDetailLines_DtcDescriptionWithNewline_*`（描述含换行时折叠为单行）、`ResponseDetailLines_19_01_*`（请求/可用掩码同行、格式标识、缺请求时 N/A）；全量 1535 通过。

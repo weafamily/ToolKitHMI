@@ -32,7 +32,13 @@ namespace Allinone.Models.Uds
             [0x14] = new("Clear Diagnostic Information", new Dictionary<byte, string>()),
             [0x19] = new("Read DTC Information", new Dictionary<byte, string>
             {
-                [0x0A] = "报告支持的 DTC",
+                // 与左侧下拉框 DtcReportTypeName 的文案逐字一致，保证日志第二列与 Combobox 同步
+                [0x01] = "通过状态掩码报告DTC数量",
+                [0x02] = "通过状态掩码报告DTC",
+                [0x03] = "获取DTC快照标志",
+                [0x04] = "通过DTC报告Snapshot记录",
+                [0x06] = "通过DTC报告扩展数据记录",
+                [0x0A] = "报告支持的DTC",
             }),
             [0x22] = new("Read Data By Identifier", new Dictionary<byte, string>()),
             [0x23] = new("Read Memory By Address", new Dictionary<byte, string>()),
