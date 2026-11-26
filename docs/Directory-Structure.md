@@ -164,8 +164,8 @@ Allinone.sln
 | 硬件 interop DLL | `Libraries/` | 原厂文件名 |
 | 单元测试 | `Allinone.Tests/{层}/` | `{被测类名}Tests.cs` |
 | 页面规格文档 | `docs/views/` | `XxxView-View.md` |
-| 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | PascalCase-短横线 |
-| 样式说明文档 | `docs/styles/` | `XxxStyles-Doc.md` |
+| 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | 域架构总览 `XXX_ARCHITECTURE.md`（UPPER_SNAKE）；其他设计/合规/记录 `Xxx-Yyy.md` |
+| 样式说明文档 | `docs/styles/` | `XxxStyles_README.md` |
 | 使用指南 | `docs/guides/` | `UsageGuide-Xxx.md` |
 | 实施计划 / 计划模板 | `docs/` 根 | `Xxx-Plan.md` / `Plan-Template.md` |
 | 外部参考文件（DBC/PDF 等） | `TestResources/{用途}/` | 按来源分子目录 |
