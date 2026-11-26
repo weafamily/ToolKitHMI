@@ -167,6 +167,7 @@ Allinone.sln
 | 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | PascalCase-短横线 |
 | 样式说明文档 | `docs/styles/` | `XxxStyles-Doc.md` |
 | 使用指南 | `docs/guides/` | `UsageGuide-Xxx.md` |
+| 实施计划 / 计划模板 | `docs/` 根 | `Xxx-Plan.md` / `Plan-Template.md` |
 | 外部参考文件（DBC/PDF 等） | `TestResources/{用途}/` | 按来源分子目录 |
 
 **注**：
