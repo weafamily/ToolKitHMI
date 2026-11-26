@@ -230,7 +230,7 @@ public class UdsToolViewModelTests
     [InlineData(0x85, 1)]    // ControlDTCSetting - subFunction
     [InlineData(0x14, 0)]    // ClearDiagnosticInformation - 无回显
     [InlineData(0x3E, 0)]    // TesterPresent - 无回显
-    [InlineData(0x23, 1)]    // ReadMemoryByAddress - addressAndLengthFormatIdentifier
+    [InlineData(0x23, 0)]    // ReadMemoryByAddress - 无回显（0x63 后直接为内存数据）
     [InlineData(0xAA, 1)]    // 未知 SID,默认 1
     public void GetResponseEchoLength_VariousSids_ReturnsExpectedLength(byte sid, int expected)
     {
@@ -599,11 +599,10 @@ public class UdsToolViewModelTests
     }
 
     [Fact]
-    public async Task SelectedSubFunction_0x19_SubFn01_ShowsStatusMaskWatermarkEmptyPayload()
+    public async Task SelectedSubFunction_0x19_SubFn01_ShowsStatusMaskSelectorAndFillsDefaultMask()
     {
-        // 方案 A：0x19 子功能 0x01(reportNumberOfDTCByStatusMask) 不再预填占位，
-        // DataPayload 框留空、由水印"状态掩码 1 字节"引导用户输入；
-        // 前缀只展示结构(SID+子功能)
+        // 0x19 子功能 0x01(reportNumberOfDTCByStatusMask)：状态掩码改由多选下拉生成，
+        // 默认全选 = 0xFF 写入 DataPayload（唯一发送来源），手输框禁用；前缀只展示结构
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
@@ -611,29 +610,59 @@ public class UdsToolViewModelTests
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01);
         });
 
-        vm.DataPayload.Should().Be(string.Empty, "方案A: 0x19 不再预填占位，框留空由水印引导");
-        vm.DataPayloadWatermark.Should().Be("$19 状态掩码 1 字节");
-        vm.UdsRequestPrefix.Should().Be("19 01", "前缀只含 SID+子功能，状态掩码由 Payload 框承载");
+        vm.IsStatusMaskSelectorVisible.Should().BeTrue();
+        vm.StatusMaskOptions.Should().HaveCount(8);
+        vm.StatusMaskOptions.Should().OnlyContain(o => !o.IsChecked);
+        vm.DataPayload.Should().Be("00", "默认一个也不勾选，掩码为 0x00");
+        vm.StatusMaskDisplay.Should().Be("0x00 (0/8)");
+        vm.IsDataPayloadEnabled.Should().BeFalse("掩码由下拉生成，禁止手输造成双源");
+        vm.DataPayloadWatermark.Should().Be("$19 状态掩码由上方多选下拉生成");
+        vm.UdsRequestPrefix.Should().Be("19 01", "前缀只含 SID+子功能，状态掩码在 Payload 中");
     }
 
     [Fact]
-    public async Task SelectedSubFunction_0x19_SubFn02_PrefixOmitsStatusMask()
+    public async Task SelectedSubFunction_0x19_SubFn02_TogglingBitsRecomputesStatusMask()
     {
-        // 0x19 子功能 0x02(reportDTCByStatusMask)：状态掩码由 DataPayload 框承载，
-        // 不论框内填何值，前缀始终只展示 SID+子功能（19 02），不随掩码变化
+        // 0x19 子功能 0x02(reportDTCByStatusMask)：勾选变化实时合成 1 字节掩码
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02);
         });
-        vm.DataPayload.Should().Be(string.Empty, "方案A: 0x19 框留空由水印引导");
-        vm.DataPayloadWatermark.Should().Be("$19 状态掩码 1 字节");
         vm.UdsRequestPrefix.Should().Be("19 02");
+        vm.DataPayload.Should().Be("00", "默认不勾选任何状态位");
 
-        await DispatcherHelper.InvokeAsync(() => vm.DataPayload = "08");
-        vm.UdsRequestPrefix.Should().Be("19 02", "前缀不含状态掩码，掩码仅在 Payload 框中");
-        vm.DataPayload.Should().Be("08", "状态掩码由 Payload 框驱动实际请求");
+        // 仅保留「已确认DTC」(0x08)
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            foreach (var option in vm.StatusMaskOptions)
+                option.IsChecked = option.Value == 0x08;
+        });
+
+        vm.StatusMaskByte.Should().Be(0x08);
+        vm.StatusMaskDisplay.Should().Be("0x08 (1/8)");
+        vm.DataPayload.Should().Be("08", "勾选结果直接写入实际发送字节");
+        vm.UdsRequestPrefix.Should().Be("19 02", "前缀不含状态掩码，掩码仅在 Payload 中");
+    }
+
+    [Fact]
+    public async Task StatusMaskSelector_HiddenForOtherSubFunctions_PayloadCleared()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x19);
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02);
+        });
+        vm.IsStatusMaskSelectorVisible.Should().BeTrue();
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x03));
+
+        vm.IsStatusMaskSelectorVisible.Should().BeFalse("0x03 不携带状态掩码");
+        vm.DataPayload.Should().BeEmpty("切走后不再写入掩码，需手输 DTC");
+        vm.IsDataPayloadEnabled.Should().BeTrue("0x03 需要手输 DTC 3 字节");
     }
 
     [Fact]
@@ -694,7 +723,7 @@ public class UdsToolViewModelTests
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
-        vm.DataPayloadWatermark.Should().Be("$19 状态掩码 1 字节");
+        vm.DataPayloadWatermark.Should().Be("$19 状态掩码由上方多选下拉生成");
     }
 
     [Fact]
@@ -792,7 +821,7 @@ public class UdsToolViewModelTests
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x01));
-        vm.IsDataPayloadEnabled.Should().BeTrue("0x19 0x01 需要状态掩码");
+        vm.IsDataPayloadEnabled.Should().BeFalse("0x19 0x01 状态掩码由多选下拉生成，手输框禁用");
 
         await DispatcherHelper.InvokeAsync(() =>
         {

@@ -551,6 +551,7 @@ namespace Allinone.Models.Uds
         /// 否定响应 → NRC 码与描述；
         /// 0x19 读 DTC 肯定响应 → DTC 总数 + 逐条 DTC（3 字节故障码 + 状态字节 + 描述）；
         /// 0x22 读数据肯定响应 → 长度 + 每 8 字节一行（十六进制 + ASCII）；
+        /// 0x23 读内存肯定响应 → 起始地址 + 长度 + 每 8 字节一行（十六进制 + ASCII）；
         /// 其余情况返回空串。
         /// </summary>
         public string ResponseDetailLines
@@ -568,6 +569,9 @@ namespace Allinone.Models.Uds
 
                 if (sid == 0x19)
                     return BuildDtcDetailLines();
+
+                if (sid == 0x23)
+                    return BuildMemoryReadDetailLines();
 
                 if (sid != 0x22)
                     return string.Empty;
@@ -637,13 +641,6 @@ namespace Allinone.Models.Uds
                 byte formatId = payload[3];
                 int dtcNumber = (payload[4] << 8) | payload[5];
 
-                byte? requestMask = ExtractRequestStatusMask(RequestData, 0x19);
-                string requestMaskText = requestMask.HasValue
-                    ? "0x" + requestMask.Value.ToString("X2")
-                    : "N/A";
-                // 可用掩码按 bit 语义展示为 8 位二进制，便于直接对照 DTCStatusMask 各位
-                string availabilityMaskText =
-                    "0b" + System.Convert.ToString(availabilityMask, 2).PadLeft(8, '0');
                 string formatName = formatId switch
                 {
                     0x00 => "ISO 14229 (UDS)",
@@ -653,8 +650,7 @@ namespace Allinone.Models.Uds
                 };
 
                 return new System.Text.StringBuilder(128)
-                    .Append("--->Status Mask: Request=").Append(requestMaskText)
-                    .Append(" | Availability=").Append(availabilityMaskText)
+                    .Append(BuildStatusMaskLine(availabilityMask))
                     .Append('\n').Append("--->DTC Format:").Append(formatName)
                     .Append(" (0x").Append(formatId.ToString("X2")).Append(')')
                     .Append('\n').Append("--->DTC Number:").Append(dtcNumber)
@@ -664,9 +660,11 @@ namespace Allinone.Models.Uds
             if (subFunction != 0x02 && subFunction != 0x0A)
                 return string.Empty;
 
+            // 0x02/0x0A：59 <子功能> <availabilityMask> <DTCAndStatusRecord 4B × N>
             int count = (payload.Length - 3) / 4;
-            var sb = new System.Text.StringBuilder(64 + count * 48);
-            sb.Append("--->DTC Number:").Append(count);
+            var sb = new System.Text.StringBuilder(96 + count * 48);
+            sb.Append(BuildStatusMaskLine(payload[2]))
+              .Append('\n').Append("--->DTC Number:").Append(count);
 
             for (int i = 0; i < count; i++)
             {
@@ -684,9 +682,66 @@ namespace Allinone.Models.Uds
             return sb.ToString();
         }
 
+        /// <summary>
+        /// 0x23 读内存肯定响应解析：附起始地址 + 长度 + 每 8 字节 HEX/ASCII，
+        /// 便于与内存映射/标定数据逐字节比对。
+        /// 响应净荷为 <c>63 &lt;memory data…&gt;</c>（ISO 14229-1：无 ALFID/地址回显）。
+        /// </summary>
+        private string BuildMemoryReadDetailLines()
+        {
+            var response = ParseHexBytes(ResponsePayload);
+            if (response.Length < 2 || response[0] != 0x63)
+                return string.Empty;
+
+            int dataLength = response.Length - 1;
+            var sb = new System.Text.StringBuilder(96 + dataLength * 6);
+            sb.Append("--->Address: ").Append(ExtractMemoryReadAddress()).Append('\n');
+            sb.Append("--->Length: ").Append(dataLength).Append(" Byte");
+
+            for (int i = 0; i < dataLength; i += 8)
+            {
+                int count = Math.Min(8, dataLength - i);
+                sb.Append('\n').Append("--->").Append(i.ToString()).Append(": ");
+
+                var hex = new System.Text.StringBuilder(24);
+                for (int j = 0; j < count; j++)
+                {
+                    if (j > 0) hex.Append(' ');
+                    hex.Append(response[1 + i + j].ToString("X2"));
+                }
+                sb.Append(hex.ToString().PadRight(23)).Append(" | ");
+
+                for (int j = 0; j < count; j++)
+                {
+                    byte b = response[1 + i + j];
+                    sb.Append(b >= 0x20 && b <= 0x7E ? (char)b : '.');
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>从 0x23 请求帧流中解析 MemoryAddress（ALFID 低半字节决定地址字节数）。</summary>
+        private string ExtractMemoryReadAddress()
+        {
+            var payload = ExtractRequestPayloadPrefix(ParseHexBytes(RequestData));
+            int sidIndex = System.Array.IndexOf(payload, (byte)0x23);
+            if (sidIndex < 0 || sidIndex + 2 >= payload.Length)
+                return "N/A";
+
+            byte alfid = payload[sidIndex + 1];
+            int addressLength = alfid & 0x0F;
+            if (addressLength is < 1 or > 4 || sidIndex + 2 + addressLength > payload.Length)
+                return "N/A";
+
+            uint address = 0;
+            for (int i = 0; i < addressLength; i++)
+                address = (address << 8) | payload[sidIndex + 2 + i];
+
+            return $"0x{address:X8}";
+        }
+
         /// <summary>是否存在右侧解析面板内容（供 XAML 显隐绑定）。</summary>
         public bool HasResponseDetail => !string.IsNullOrEmpty(ResponseDetailLines);
-
         private void RaiseResponseDetailChanged()
         {
             RaisePropertyChanged(nameof(ResponseDetailLines));
@@ -738,6 +793,22 @@ namespace Allinone.Models.Uds
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// 0x19 状态掩码行：同一行展示请求掩码（十六进制）与响应中的可用掩码（8 位二进制），
+        /// 便于直接对照 DTCStatusMask 各位；请求报文缺失时请求掩码显示 N/A。
+        /// </summary>
+        private string BuildStatusMaskLine(byte availabilityMask)
+        {
+            byte? requestMask = ExtractRequestStatusMask(RequestData, 0x19);
+            string requestMaskText = requestMask.HasValue
+                ? "0x" + requestMask.Value.ToString("X2")
+                : "N/A";
+            string availabilityMaskText =
+                "0b" + System.Convert.ToString(availabilityMask, 2).PadLeft(8, '0');
+            return "--->Status Mask: Request=" + requestMaskText
+                 + " | Availability=" + availabilityMaskText;
         }
 
         /// <summary>

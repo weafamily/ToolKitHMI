@@ -22,7 +22,7 @@ namespace Allinone.Tests.Services
 
         private static CanMessage MakeMessage(uint id, byte[] data) =>
             new(timestampUs: 0, channel: 0, id: id, data: data,
-                direction: CanDirectionType.Rx, frameType: CanFrameType.STD);
+                direction: CanDirectionType.Rx, frameFormat: CanFrameFormat.CAN);
 
         [Fact]
         public async Task LateFrame_FromTimedOutRequest_NotDeliveredToNextReceiver()
@@ -115,6 +115,37 @@ namespace Allinone.Tests.Services
 
                 var data = await handle.WaitAsync(50, CancellationToken.None);
                 data.Should().Equal(early, "预注册的等待者应收到早到帧，而非被丢弃后耗尽超时");
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
+        [Theory]
+        [InlineData(0x18DA10F1u, true)]   // 29 位扩展帧
+        [InlineData(0x7E0u, false)]       // 11 位标准帧
+        [InlineData(0x100u, true)]        // 低 ID 扩展帧：显式标志优先,与 ID 数值无关
+        public async Task SendAsync_PropagatesExtendedFlagToCanMessage(uint canId, bool isExtended)
+        {
+            // 回归：驱动层已改为按 CanMessage.IsExtended 选帧格式，
+            // 适配器若漏传该标志，29 位 ID 帧会被当标准帧下发。
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            CanMessage? captured = null;
+            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CancellationToken>((msg, _) => captured = msg)
+                .ReturnsAsync(true);
+
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                await adapter.SendAsync(canId, new byte[] { 0x02, 0x10, 0x03 }, isExtended);
+
+                captured.Should().NotBeNull();
+                captured!.Id.Should().Be(canId);
+                captured.IsExtended.Should().Be(isExtended);
             }
             finally
             {

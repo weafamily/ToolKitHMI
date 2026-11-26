@@ -187,7 +187,8 @@ namespace Allinone.Tests.Styles
             {
                 var styles = Load();
                 var style = (Style)styles["SidebarGroupHeaderButtonStyle"];
-                var accent = (SolidColorBrush)styles["SidebarAccent"];
+                // 组强调条与子项选中条共用 SidebarSelectionBar（墨绿），非 SidebarAccent（紫）
+                var selectionBarBrush = (SolidColorBrush)styles["SidebarSelectionBar"];
                 var group = new MenuItemModel { Title = "通信工具", IsGroup = true };
                 var can = new MenuItemModel { Title = "CAN", IsSelected = false };
                 var uds = new MenuItemModel { Title = "UDS", IsSelected = false };
@@ -200,7 +201,7 @@ namespace Allinone.Tests.Styles
                 button.ApplyTemplate();
 
                 var activeBars = FindVisualChildren<Border>(button)
-                    .Where(border => ReferenceEquals(border.Background, accent))
+                    .Where(border => ReferenceEquals(border.Background, selectionBarBrush))
                     .ToList();
 
                 activeBars.Should().HaveCount(2, "每个子项各有一个潜在强调条，仅选中项显示");

@@ -181,6 +181,23 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
+        public void ExecuteCardClick_SendsStandardFrame_DoesNotInferExtendedFromCanId()
+        {
+            // 本页面无扩展帧开关：一律按标准帧下发，不因 CanId 超过 0x7FF 而自动改成扩展帧
+            var vm = CreateVm();
+            CanMessage? sent = null;
+            _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CancellationToken>((msg, _) => sent = msg)
+                .ReturnsAsync(true);
+            var card = CreateCard(canId: 0x18DA10F1);
+
+            vm.CardClickCommand.Execute(card);
+
+            sent.Should().NotBeNull();
+            sent!.IsExtended.Should().BeFalse("默认按标准帧下发，不做 ID 数值推断");
+        }
+
+        [Fact]
         public async Task ExecuteCardClick_RapidClicks_OldFailureRollbackDroppedByGenerationGuard()
         {
             // 连点竞态（P1-6 ③）：第一次发送挂起 → 第二次点击成功 → 第一次失败的回滚

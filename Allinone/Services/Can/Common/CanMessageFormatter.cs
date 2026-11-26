@@ -41,19 +41,23 @@ namespace Allinone.Services.Can.Common
         public static string FormatTimestamp(DateTime dt) => dt.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
 
         /// <summary>
-        /// 根据 CAN ID 范围判断显示格式:
-        /// - ID &gt; 0x7FF(扩展帧) → "0x" + 8 位十六进制
-        /// - ID &lt;= 0x7FF(标准帧) → "0x" + 3 位十六进制
+        /// 按显式扩展标志格式化 CAN ID，支持"低 ID 扩展帧"（ID ≤ 0x7FF 但使用 29 位格式）。
         /// </summary>
-        public static string FormatIdentifier(uint id) =>
-            id > 0x7FF ? $"0x{id:X8}" : $"0x{id:X3}";
+        public static string FormatIdentifier(uint id, bool isExtended) =>
+            isExtended ? $"0x{id:X8}" : $"0x{id:X3}";
 
         /// <summary>
-        /// 判断帧类型显示字符串。
-        /// 优先级:FD &gt; EXT(ID &gt; 0x7FF)&gt; STD。
+        /// 协议格式显示：CAN FD → <c>CANFD</c>，经典 CAN → <c>CAN</c>。
+        /// 标准/扩展 ID 格式由 <see cref="FormatIdFormatDisplay"/> 单独表达。
         /// </summary>
-        public static string FormatFrameTypeDisplay(bool isCanFd, uint id) =>
-            isCanFd ? "FD" : (id > 0x7FF ? "EXT" : "STD");
+        public static string FormatFrameFormatDisplay(bool isCanFd) =>
+            isCanFd ? "CANFD" : "CAN";
+
+        /// <summary>
+        /// ID 格式显示：29 位扩展帧 → <c>EXT</c>，11 位标准帧 → <c>STD</c>。
+        /// </summary>
+        public static string FormatIdFormatDisplay(bool isExtended) =>
+            isExtended ? "EXT" : "STD";
 
         /// <summary>
         /// 将 CAN FD DLC 编码值映射为实际字节数。

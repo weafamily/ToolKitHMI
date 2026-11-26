@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using FluentAssertions;
 using Moq;
 using Allinone.Services;
 using Allinone.Services.Can.Hardware;
+using Allinone.Tests.TestInfrastructure;
 using Kvaser.CanLib;
 using Xunit;
 using Allinone.Services.Logging.Abstractions;
@@ -165,6 +167,93 @@ namespace Allinone.Tests.Services
             var virtualParsed = InvokeTryGetChannelCapability(virtualCap);
             virtualParsed.ok.Should().BeTrue();
             virtualParsed.value.Should().Be(virtualCap, "位图值需完整保留，供调用方做位判定");
+        }
+
+        // ─────────────────────────────────────────────────────────────
+        // 波特率契约（RealValue 规范单位 = bps；canlib 负值哨兵只在原生调用边界翻译）
+        // ─────────────────────────────────────────────────────────────
+
+        private static int InvokeToCanlibBitrate(int bps) =>
+            PrivateMethodInvoker.InvokeStatic<int>(typeof(KvaserCanService), "ToCanlibBitrate", bps);
+
+        private static int InvokeToCanlibFdBaudrate(int bps) =>
+            PrivateMethodInvoker.InvokeStatic<int>(typeof(KvaserCanService), "ToCanlibFdBaudrate", bps);
+
+        [Fact]
+        public void GetBaudrateInfos_Standard_ReturnsCanonicalBps()
+        {
+            var service = new KvaserCanService(_logMock.Object);
+
+            var rates = service.GetBaudrateInfos(false);
+
+            rates.Select(r => (r.RealValue, r.DisplayName)).Should().Equal(
+                (100_000, "100K"), (125_000, "125K"), (250_000, "250K"), (500_000, "500K"));
+            rates.Should().OnlyContain(r => r.RealValue > 0,
+                "RealValue 必须是正数 bps——负值哨兵曾让统计栏显示 -2bit/s");
+        }
+
+        [Fact]
+        public void GetBaudrateInfos_Fd_ReturnsCanonicalBps()
+        {
+            var service = new KvaserCanService(_logMock.Object);
+
+            var rates = service.GetBaudrateInfos(true);
+
+            rates.Select(r => (r.RealValue, r.DisplayName)).Should().Equal(
+                (1_000_000, "1M"), (2_000_000, "2M"), (4_000_000, "4M"));
+            rates.Should().OnlyContain(r => r.RealValue > 0,
+                "FD 数据域同样必须以正数 bps 对外暴露");
+        }
+
+        [Fact]
+        public void ToCanlibBitrate_AllStandardDropdownRates_MapToCanlibPredefinedConstants()
+        {
+            var service = new KvaserCanService(_logMock.Object);
+
+            foreach (var rate in service.GetBaudrateInfos(false))
+            {
+                InvokeToCanlibBitrate(rate.RealValue).Should().BeLessThan(0,
+                    $"{rate.DisplayName} 必须映射为 canlib 预置常量（绑定推荐时序），不得传裸 bps");
+            }
+
+            InvokeToCanlibBitrate(100_000).Should().Be(Canlib.canBITRATE_100K);
+            InvokeToCanlibBitrate(125_000).Should().Be(Canlib.canBITRATE_125K);
+            InvokeToCanlibBitrate(250_000).Should().Be(Canlib.canBITRATE_250K);
+            InvokeToCanlibBitrate(500_000).Should().Be(Canlib.canBITRATE_500K);
+        }
+
+        [Fact]
+        public void ToCanlibFdBaudrate_AllFdDropdownRates_MapToCanlibPredefinedConstants()
+        {
+            var service = new KvaserCanService(_logMock.Object);
+
+            foreach (var rate in service.GetBaudrateInfos(true))
+            {
+                InvokeToCanlibFdBaudrate(rate.RealValue).Should().BeLessThan(0,
+                    $"{rate.DisplayName} 必须映射为 canFD_BITRATE_*_80P，保留 80% 采样点");
+            }
+
+            InvokeToCanlibFdBaudrate(1_000_000).Should().Be(Canlib.canFD_BITRATE_1M_80P);
+            InvokeToCanlibFdBaudrate(2_000_000).Should().Be(Canlib.canFD_BITRATE_2M_80P);
+            InvokeToCanlibFdBaudrate(4_000_000).Should().Be(Canlib.canFD_BITRATE_4M_80P);
+        }
+
+        [Theory]
+        [InlineData(800_000)]
+        [InlineData(83_333)]
+        public void ToCanlibBitrate_UnknownRate_FallsBackToRawBps(int bps)
+        {
+            InvokeToCanlibBitrate(bps).Should().Be(bps,
+                "未命中预置项时回退裸 bps（canSetBusParams 同样接受 bit/s）");
+        }
+
+        [Theory]
+        [InlineData(500_000)]
+        [InlineData(8_000_000)]
+        public void ToCanlibFdBaudrate_UnknownRate_FallsBackToRawBps(int bps)
+        {
+            InvokeToCanlibFdBaudrate(bps).Should().Be(bps,
+                "未命中预置项时回退裸 bps（canSetBusParamsFd 同样接受 bit/s）");
         }
     }
 }

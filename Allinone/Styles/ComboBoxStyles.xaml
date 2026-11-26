@@ -33,6 +33,11 @@
     <SolidColorBrush x:Key="MaterialComboBoxSecondaryBrush" Color="#757575" />
     <SolidColorBrush x:Key="MaterialComboBoxItemHoverBrush" Color="#E3F2FD" />
     <SolidColorBrush x:Key="MaterialComboBoxItemSelectedBrush" Color="#BBDEFB" />
+    <!--  禁用态使用纯中性灰，不再沿用主蓝，
+          避免禁用控件被误读为仍可操作  -->
+    <SolidColorBrush x:Key="MaterialComboBoxDisabledAccentBrush" Color="#8E8E8E" />
+    <SolidColorBrush x:Key="MaterialComboBoxDisabledBorderBrush" Color="#D9D9D9" />
+    <SolidColorBrush x:Key="MaterialComboBoxDisabledSurfaceBrush" Color="#F7F7F7" />
 
     <!--
         ============================================================
@@ -269,7 +274,8 @@
                                                     Grid.Column="0"
                                                     VerticalAlignment="Center"
                                                     Content="{TemplateBinding Content}" />
-                                                <!--  下拉箭头图标  -->
+                                                <!--  下拉箭头图标：颜色跟随 ComboBox.Foreground，
+                                                      启用态与文字同为主蓝，禁用态随文字一起淡化  -->
                                                 <Border
                                                     Grid.Column="1"
                                                     Padding="6,4"
@@ -280,7 +286,7 @@
                                                         Height="5"
                                                         VerticalAlignment="Center"
                                                         Data="M0,0 L5,5 L10,0 Z"
-                                                        Fill="{StaticResource MaterialComboBoxSecondaryBrush}"
+                                                        Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
                                                         SnapsToDevicePixels="True"
                                                         Stretch="Fill" />
                                                 </Border>
@@ -301,6 +307,15 @@
                                             <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxFocusedBrush}" />
                                             <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
                                         </Trigger>
+                                        <!--  禁用态：下划线 / 箭头 / 底色切换为同一主色系的浅蓝。
+                                              文字颜色由 ToolbarComboBoxStyle 的禁用触发器控制。
+                                              这里绑定祖先 ComboBox.IsEnabled，而不是 ToggleButton.IsEnabled
+                                              （后者绑定 HasItems，空列表时也会为 False，不能代表整体禁用）。  -->
+                                        <DataTrigger Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}" Value="False">
+                                            <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxDisabledSurfaceBrush}" />
+                                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxDisabledBorderBrush}" />
+                                            <Setter TargetName="Arrow" Property="Fill" Value="{StaticResource MaterialComboBoxDisabledAccentBrush}" />
+                                        </DataTrigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </ToggleButton.Template>
@@ -387,6 +402,12 @@
         <Setter Property="Foreground" Value="#1976D2" />
         <!--  下拉项字号与选中项统一为 12.5  -->
         <Setter Property="ItemContainerStyle" Value="{StaticResource ToolbarComboBoxItemStyle}" />
+        <!--  禁用态使用中性灰，与同排按钮/复选框一致  -->
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxDisabledAccentBrush}" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <!--
@@ -561,6 +582,69 @@
                             <Setter TargetName="Watermark" Property="Visibility" Value="Visible" />
                             <Setter Property="Foreground" Value="{StaticResource MaterialComboBoxTextBrush}" />
                         </MultiDataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!--
+        ============================================================
+        多选下拉触发按钮（ToggleButton）
+        与 MaterialComboBoxStyle 的主按钮视觉完全一致：同底色/底部 2px 强调线/
+        同圆角/同箭头/同悬停与展开态，供「ToggleButton + Popup + CheckBox」多选下拉复用
+        （WPF ComboBox 原生不支持多选，故拆成两部分组合）
+        ============================================================
+    -->
+    <Style x:Key="MaterialMultiSelectComboBoxToggleStyle" TargetType="ToggleButton">
+        <Setter Property="Height" Value="32" />
+        <Setter Property="MinWidth" Value="150" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="Foreground" Value="#1565C0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Border"
+                            Background="{StaticResource MaterialComboBoxSurfaceBrush}"
+                            BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
+                            BorderThickness="0,0,0,2"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True"
+                            UseLayoutRounding="True">
+                        <Grid Margin="{TemplateBinding Padding}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter Grid.Column="0"
+                                              VerticalAlignment="Center"
+                                              Content="{TemplateBinding Content}"
+                                              TextElement.FontWeight="SemiBold"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                            <Border Grid.Column="1" Padding="6,4" Background="Transparent">
+                                <Path Width="10"
+                                      Height="5"
+                                      VerticalAlignment="Center"
+                                      Data="M0,0 L5,5 L10,0 Z"
+                                      Fill="{StaticResource MaterialComboBoxSecondaryBrush}"
+                                      SnapsToDevicePixels="True"
+                                      Stretch="Fill" />
+                            </Border>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxHoverBrush}" />
+                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Border" Property="Background" Value="{StaticResource MaterialComboBoxFocusedBrush}" />
+                            <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource MaterialComboBoxAccentBrush}" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

@@ -16,7 +16,7 @@ namespace Allinone.Tests.Services
     {
         private static CanMessage MakeMessage(int id) =>
             new(timestampUs: 0, channel: 0, id: (uint)id, data: new byte[] { 0x01 },
-                direction: CanDirectionType.Tx, frameType: CanFrameType.STD);
+                direction: CanDirectionType.Tx, frameFormat: CanFrameFormat.CAN);
 
         [Fact]
         public async Task Enqueue_WhenFull_DropsOldest_AndCompletesItsTaskAsFalse()

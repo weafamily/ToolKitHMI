@@ -549,7 +549,7 @@ namespace Allinone.ViewModels
                     id: card.TestCanId,
                     data: data,
                     direction: CanDirectionType.Tx,
-                    frameType: CanFrameType.STD,
+                    frameFormat: card.IsCanFdFrame ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                     isCanFd: card.IsCanFdFrame,
                     bitRateSwitch: card.IsCanFdFrame);
             }
@@ -822,7 +822,7 @@ namespace Allinone.ViewModels
                         id: canId,
                         data: data,
                         direction: CanDirectionType.Tx,
-                        frameType: CanFrameType.STD,
+                        frameFormat: isCanFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                         isCanFd: isCanFd,
                         bitRateSwitch: isCanFd);
 

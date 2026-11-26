@@ -806,7 +806,7 @@ public class UdsToolViewAcceptanceTests
         vm.UdsRequestPrefix.Should().Be("14 FF FF FF");
     }
 
-    [Fact(DisplayName = "AC-64 服务 0x19 前缀只含 SID+子功能，状态掩码由 Payload 框承载")]
+    [Fact(DisplayName = "AC-64 服务 0x19 前缀只含 SID+子功能，状态掩码由多选下拉生成")]
     public async Task AC64_0x19SubFunction_PrefixWithStatusMask()
     {
         var vm = await CreateViewModelAsync();
@@ -815,11 +815,15 @@ public class UdsToolViewAcceptanceTests
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x02));
-        vm.UdsRequestPrefix.Should().Be("19 02", "状态掩码已移至 Payload 框，前缀不显示");
+        vm.UdsRequestPrefix.Should().Be("19 02", "状态掩码经多选下拉写入 Payload，前缀不显示");
+        vm.IsStatusMaskSelectorVisible.Should().BeTrue();
+        vm.DataPayload.Should().Be("00", "默认不勾选任何状态位 = 0x00");
+        vm.IsDataPayloadEnabled.Should().BeFalse("掩码由下拉生成，手输框禁用");
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedSubFunction = vm.SubFunctionOptions.First(o => o.Value == 0x0A));
         vm.UdsRequestPrefix.Should().Be("19 0A");
+        vm.IsStatusMaskSelectorVisible.Should().BeFalse("0x0A 不携带状态掩码");
     }
 
     [Fact(DisplayName = "AC-65 服务 0x2F DID=0xFDA0 子功能 0x03 时前缀为 2F FD A0 03（DID 在前）")]

@@ -378,10 +378,9 @@ private async void SendMessage()
         var channel = int.TryParse(SendChannel, out var ch) ? ch : 0;
         var id = ParseHexId(SendId);
         var data = ParseHexData(SendData);
-        var isCanFd = data.Length > 8;
-        var frameType = SendFrameType == "Extended"
-            ? CanFrameType.Extended
-            : CanFrameType.Standard;
+        // 协议格式来自发送面板（CanFrameFormat.CAN / CANFD）；标准/扩展 ID 由 SendIsExtended 单独表达
+        var isCanFd = SendFrameFormat == CanFrameFormat.CANFD || data.Length > 8;
+        var frameFormat = SendFrameFormat;
 
         var message = new CanMessage(
             timestampUs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000,
@@ -389,7 +388,7 @@ private async void SendMessage()
             id: (uint)id,
             data: data,
             direction: CanDirection.Tx,
-            frameType: frameType,
+            frameFormat: frameFormat,
             isCanFd: isCanFd,
             bitRateSwitch: isCanFd && BrsEnabled);
 

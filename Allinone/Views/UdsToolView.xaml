@@ -711,7 +711,38 @@
                                       ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
+                        <!--  0x23 按地址读内存：地址/长度输入 + ALFID/报文预览（仅 Sid==0x23 可见）  -->
+                        <StackPanel Margin="0,0,0,8"
+                                    Visibility="{Binding IsMemoryReadService, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}" Text="内存地址 (HEX，4 字节)" />
+                            <TextBox Style="{StaticResource MaterialCanIdTextBoxStyle}"
+                                     Text="{Binding MemoryAddressText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     toolkit:WatermarkHelper.Watermark="" />
+                            <TextBlock Margin="0,8,0,0"
+                                       Style="{StaticResource UdsComboLabelStyle}"
+                                       Text="读取长度 (DEC 或 0xHEX，1~2048)" />
+                            <TextBox Style="{StaticResource MaterialCanIdTextBoxStyle}"
+                                     Text="{Binding MemorySizeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     toolkit:WatermarkHelper.Watermark="" />
+                            <TextBox Margin="0,8,0,0"
+                                     Style="{StaticResource MaterialCanIdTextBoxStyle}"
+                                     IsReadOnly="True"
+                                     FontWeight="SemiBold"
+                                     Foreground="#6A6A6A"
+                                     Text="{Binding MemoryRequestPreview, Mode=OneWay}"
+                                     toolkit:WatermarkHelper.Watermark="UDS 0x23 Request Preview" />
+                        </StackPanel>
+
                         <StackPanel Margin="0,0,0,8">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMemoryReadService}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
                             <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="子功能 ({0})">
@@ -727,6 +758,15 @@
                         </StackPanel>
 
                         <StackPanel Margin="0,0,0,8">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMemoryReadService}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
                             <TextBlock Style="{StaticResource UdsComboLabelStyle}">
                                 <TextBlock.Text>
                                     <MultiBinding StringFormat="DID 标识符 ({0})">
@@ -743,19 +783,53 @@
                                       ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
                         </StackPanel>
 
-                        <StackPanel Margin="0,0,0,8">
-                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
-                                <TextBlock.Text>
-                                    <MultiBinding StringFormat="$Cmd ({0})">
-                                        <Binding Path="CmdCommandOptions.Count" />
-                                    </MultiBinding>
-                                </TextBlock.Text>
-                            </TextBlock>
-                            <ComboBox ItemsSource="{Binding CmdCommandOptions}"
-                                      SelectedItem="{Binding SelectedCmdCommand}"
-                                      DisplayMemberPath="DisplayName"
-                                      Style="{StaticResource MaterialComboBoxStyle}"
-                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
+                        <!--  0x19 01/02 状态掩码：多选下拉（视觉与上方 ComboBox 一致），
+                              8 个状态位勾选结果合成 1 字节请求掩码，写入 DataPayload 作为唯一发送来源  -->
+                        <StackPanel Margin="0,0,0,8"
+                                    Visibility="{Binding IsStatusMaskSelectorVisible, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}" Text="状态掩码（多选）" />
+                            <Grid>
+                                <!--  展开/收起由 TogglePopupBehavior 统一裁决（StaysOpen=True）：
+                                      点按钮→取反；点浮层内→保持；点其它区域→收起  -->
+                                <ToggleButton x:Name="StatusMaskToggle"
+                                              Style="{StaticResource MaterialMultiSelectComboBoxToggleStyle}"
+                                              Content="{Binding StatusMaskDisplay}">
+                                    <b:Interaction.Behaviors>
+                                        <behaviors:TogglePopupBehavior Popup="{Binding ElementName=StatusMaskPopup}" />
+                                    </b:Interaction.Behaviors>
+                                </ToggleButton>
+                                <Popup x:Name="StatusMaskPopup"
+                                       PlacementTarget="{Binding ElementName=StatusMaskToggle}"
+                                       Placement="Bottom"
+                                       StaysOpen="True"
+                                       AllowsTransparency="True">
+                                    <Border Background="White"
+                                            BorderBrush="{StaticResource MaterialComboBoxInactiveBrush}"
+                                            BorderThickness="0,0,0,2"
+                                            CornerRadius="4"
+                                            Margin="0,2,0,0"
+                                            Padding="8,6"
+                                            Width="{Binding ActualWidth, ElementName=StatusMaskToggle}">
+                                        <Border.Effect>
+                                            <DropShadowEffect BlurRadius="8"
+                                                              ShadowDepth="2"
+                                                              Opacity="0.12"
+                                                              Color="#000000" />
+                                        </Border.Effect>
+                                        <ItemsControl ItemsSource="{Binding StatusMaskOptions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox Content="{Binding DisplayName}"
+                                                              IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                                              Margin="2,3"
+                                                              FontSize="12"
+                                                              FontFamily="{StaticResource ComboFontFamily}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Border>
+                                </Popup>
+                            </Grid>
                         </StackPanel>
 
                         <Grid Margin="0,0,0,12">
@@ -815,6 +889,22 @@
                                 </b:Interaction.Behaviors>
                             </TextBox>
                         </Grid>
+
+                        <!--  $Cmd 预设：位于「实时数据」两个文本框（请求前缀 + 负载）之后  -->
+                        <StackPanel Margin="0,8,0,8">
+                            <TextBlock Style="{StaticResource UdsComboLabelStyle}">
+                                <TextBlock.Text>
+                                    <MultiBinding StringFormat="$Cmd ({0})">
+                                        <Binding Path="CmdCommandOptions.Count" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                            <ComboBox ItemsSource="{Binding CmdCommandOptions}"
+                                      SelectedItem="{Binding SelectedCmdCommand}"
+                                      DisplayMemberPath="DisplayName"
+                                      Style="{StaticResource MaterialComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource UdsComboBoxItemNoAutoScrollStyle}" />
+                        </StackPanel>
                     </StackPanel>
                 </DockPanel>
             </Border>

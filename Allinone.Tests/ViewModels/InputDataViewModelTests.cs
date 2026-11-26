@@ -171,7 +171,7 @@ namespace Allinone.Tests.ViewModels
 
         /// <summary>构造一帧 Rx 报文（fixture 帧：CanId=0x5FF、DataLength=64）。</summary>
         private static CanMessage NewRxFrame(byte[] data) =>
-            new(0, 0, 0x5FF, data, CanDirectionType.Rx, CanFrameType.STD);
+            new(0, 0, 0x5FF, data, CanDirectionType.Rx, CanFrameFormat.CAN);
 
         /// <summary>构造 64 字节、全部填充为指定值的帧数据。</summary>
         private static byte[] FillFrameData(byte value)

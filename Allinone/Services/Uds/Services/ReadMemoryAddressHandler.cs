@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Allinone.Services.Uds.Abstractions;
+using Allinone.Services.Uds.Common;
 
 namespace Allinone.Services.Uds.Services
 {
@@ -57,12 +58,29 @@ namespace Allinone.Services.Uds.Services
 
         protected override UdsServiceResult ParsePositiveResponse(byte[] data, UdsServiceContext context)
         {
+            // 正响应格式: 63 <memory data...>（ISO 14229-1：0x23 不回显 ALFID/地址/长度）
+            uint requested = 0;
+            if (context.DataPayload != null)
+            {
+                foreach (byte b in context.DataPayload)
+                    requested = (requested << 8) | b;
+            }
+
+            int actual = data.Length - 1;
+            if (requested > 0 && actual != requested)
+            {
+                return UdsServiceResult.CreateValidationError(
+                    $"0x23 响应长度不符：期望 {requested} 字节（0x63 后直接为内存数据，无 ALFID 回显），实际 {actual} 字节",
+                    SupportedSid);
+            }
+
             string addrHex = context.DataIdentifier != null
                 ? BitConverter.ToString(context.DataIdentifier).Replace("-", "")
                 : "??";
+            string ascii = UdsMessageFormatter.BytesToAscii(data[1..]);
 
             return UdsServiceResult.SuccessResult(SupportedSid,
-                $"内存 0x{addrHex} 读取成功: {HexDump(data)}",
+                $"内存 0x{addrHex} 读取成功（{actual} 字节）: {HexDump(data)} | ASCII: {ascii}",
                 HexDump(data));
         }
     }

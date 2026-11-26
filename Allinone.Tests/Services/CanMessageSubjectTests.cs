@@ -270,7 +270,7 @@ public class CanMessageSubjectTests
     }
 
     private static CanMessage CreateCanMessage(uint id) =>
-        new(0, 0, id, new byte[] { 0x01, 0x02 }, CanDirectionType.Rx, CanFrameType.STD, false, false);
+        new(0, 0, id, new byte[] { 0x01, 0x02 }, CanDirectionType.Rx, CanFrameFormat.CAN, false, false);
 
     /// <summary>
     /// 等待异步调用完成,带超时。

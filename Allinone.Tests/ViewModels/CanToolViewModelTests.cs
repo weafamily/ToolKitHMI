@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Media;
 using FluentAssertions;
 using Moq;
 using Prism.Navigation.Regions;
@@ -239,37 +238,37 @@ public class CanToolViewModelTests
     #region 帧类型切换与 DLC
 
     [Fact]
-    public async Task SendFrameType_SetToFD_RegeneratesDlcOptionsWith15()
+    public async Task SendFrameFormat_SetToFD_RegeneratesDlcOptionsWith15()
     {
         var vm = await CreateViewModelAsync();
-        await DispatcherHelper.InvokeAsync(() => vm.SendFrameType = CanFrameType.FD);
+        await DispatcherHelper.InvokeAsync(() => vm.SendFrameFormat = CanFrameFormat.CANFD);
         vm.DlcOptions.Should().HaveCount(16);  // 0-15
         vm.DlcOptions.Last().Should().Be("15");
     }
 
     [Fact]
-    public async Task SendFrameType_SetToSTD_RegeneratesDlcOptionsWith8()
+    public async Task SendFrameFormat_SetToSTD_RegeneratesDlcOptionsWith8()
     {
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
             // 先切到 FD,再切回 STD
-            vm.SendFrameType = CanFrameType.FD;
-            vm.SendFrameType = CanFrameType.STD;
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
+            vm.SendFrameFormat = CanFrameFormat.CAN;
         });
         vm.DlcOptions.Should().HaveCount(9);  // 0-8
         vm.DlcOptions.Last().Should().Be("8");
     }
 
     [Fact]
-    public async Task SendFrameType_SetToSTD_WhenDlcGreaterThan8_ResetsTo8()
+    public async Task SendFrameFormat_SetToSTD_WhenDlcGreaterThan8_ResetsTo8()
     {
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
-            vm.SendFrameType = CanFrameType.FD;
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
             vm.SendDlc = "15";
-            vm.SendFrameType = CanFrameType.STD;
+            vm.SendFrameFormat = CanFrameFormat.CAN;
         });
         vm.SendDlc.Should().Be("8");
     }
@@ -295,11 +294,112 @@ public class CanToolViewModelTests
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
-            vm.SendFrameType = CanFrameType.FD;
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
             vm.SendDlc = "15";
         });
         var parts = vm.SendData.Split(' ');
         parts.Should().HaveCount(64);
+    }
+
+    #endregion
+
+    #region 扩展帧（Ext ID 显式标志）
+
+    [Fact]
+    public async Task SendIsExtended_Default_IsFalse()
+    {
+        var vm = await CreateViewModelAsync();
+        vm.SendIsExtended.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SendId_SetBeyondStandardRange_AutoSwitchesToExtended()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SendId = "0x800");
+        vm.SendIsExtended.Should().BeTrue("ID 超出 0x7FF 时自动切到扩展帧");
+    }
+
+    [Fact]
+    public async Task SendIsExtended_UncheckWhenIdBeyondStandardRange_IsRejected()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendId = "0x800";   // 自动切扩展
+            vm.SendIsExtended = false;
+        });
+        vm.SendIsExtended.Should().BeTrue("标准帧不允许 ID > 0x7FF，取消勾选应被拒绝");
+    }
+
+    [Fact]
+    public async Task SendIsExtended_LowIdExtendedFrame_IsAllowed()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SendIsExtended = true);
+        vm.SendIsExtended.Should().BeTrue("低 ID 也可使用 29 位扩展帧");
+        vm.SendId.Should().Be("0x400");
+    }
+
+    [Fact]
+    public async Task BusConfigText_ReflectsSendIsExtended()
+    {
+        var vm = await CreateViewModelAsync();
+        vm.BusConfigText.Should().Contain("Standard Frame");
+
+        await DispatcherHelper.InvokeAsync(() => vm.SendIsExtended = true);
+        vm.BusConfigText.Should().Contain("Extended Frame");
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendId = "0x123";
+            vm.SendIsExtended = false;
+        });
+        vm.BusConfigText.Should().Contain("Standard Frame");
+    }
+
+    [Fact]
+    public async Task IsExtFrameEditable_LocksWhileBusOn()
+    {
+        var vm = await CreateViewModelAsync();
+        vm.IsExtFrameEditable.Should().BeTrue("总线未运行时允许切换扩展帧标志");
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = true);
+        vm.IsExtFrameEditable.Should().BeFalse(
+            "Bus On 后 IsExtFrame 必须禁用（与 Canfd/Brs 等工具栏配置一致）");
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = false);
+        vm.IsExtFrameEditable.Should().BeTrue("Bus Off 后恢复可编辑");
+    }
+
+    [Fact]
+    public async Task SendMessage_UsesCheckedFrameSettings()
+    {
+        var vm = await CreateViewModelAsync();
+        CanMessage? sent = null;
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+            .Callback<CanMessage, CancellationToken>((msg, _) => sent = msg)
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(async () =>
+        {
+            vm.CanfdSupported = true;              // 自动选中 2M 并开启 BRS
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
+            vm.SendIsExtended = true;              // 低 ID 也允许扩展帧
+            vm.IsBusOn = true;
+
+            // 周期 tick 与手动发送共用 SendMessageAsync：按当前勾选状态组帧
+            var sendTask = (Task<bool>)typeof(CanToolViewModel)
+                .GetMethod("SendMessageAsync",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(vm, new object[] { false })!;
+            await sendTask;
+        });
+
+        sent.Should().NotBeNull("勾选 Canfd/IsExtFrame 后应实际调用驱动发送");
+        sent!.IsCanFd.Should().BeTrue("Canfd 勾选 + FD 帧类型 → 按 CAN FD 报文发送");
+        sent.IsExtended.Should().BeTrue("IsExtFrame 勾选 → 发送 29 位扩展帧");
+        sent.BitRateSwitch.Should().BeTrue("Brs 勾选 → 携带比特率切换标志");
     }
 
     #endregion
@@ -351,7 +451,7 @@ public class CanToolViewModelTests
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
-            vm.SendFrameType = CanFrameType.FD;
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
             vm.SendData = "11 22 33 44 55 66 77 88";
             vm.SendDlc = "15";   // FD 编码 → 64 字节
         });
@@ -371,7 +471,7 @@ public class CanToolViewModelTests
         var vm = await CreateViewModelAsync();
         await DispatcherHelper.InvokeAsync(() =>
         {
-            vm.SendFrameType = CanFrameType.FD;
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
             vm.SendData = "11 22 33 44 55 66 77 88";
             vm.SendDlc = "15";
             vm.SendDlc = "8";
@@ -386,7 +486,7 @@ public class CanToolViewModelTests
     #region 错误帧计数（AC-70~AC-72）
 
     [Fact]
-    public async Task QueryErrorFrameCount_Success_UpdatesTextAndAlertBrush()
+    public async Task QueryErrorFrameCount_Success_UpdatesText()
     {
         var vm = await CreateViewModelAsync();
         _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
@@ -398,8 +498,6 @@ public class CanToolViewModelTests
         await WaitForAsync(() => vm.ErrorFrameCount == 5, TimeSpan.FromSeconds(5));
 
         vm.ErrorFrameText.Should().Be("5");
-        ((SolidColorBrush)vm.ErrorFrameBrush).Color.Should().Be(Color.FromRgb(0xE5, 0x39, 0x35),
-            "错误帧数 >0 时转为告警红");
         _canManagerMock.Verify(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()),
             Times.AtLeastOnce);
     }
@@ -427,7 +525,7 @@ public class CanToolViewModelTests
     }
 
     [Fact]
-    public async Task StopRateCounter_ResetsErrorFrameCount()
+    public async Task StopStatisticsTimer_ResetsErrorFrameCount()
     {
         var vm = await CreateViewModelAsync();
         _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
@@ -435,7 +533,7 @@ public class CanToolViewModelTests
         await DispatcherHelper.InvokeAsync(async () => await InvokeQueryErrorFrameCountAsync(vm, 0));
         await WaitForAsync(() => vm.ErrorFrameCount == 3, TimeSpan.FromSeconds(5));
 
-        await DispatcherHelper.InvokeAsync(() => InvokeStopRateCounter(vm));
+        await DispatcherHelper.InvokeAsync(() => InvokeStopStatisticsTimer(vm));
 
         vm.ErrorFrameCount.Should().Be(-1, "统计停止后错误帧计数须复位为占位态");
         vm.ErrorFrameText.Should().Be("--");
@@ -449,10 +547,10 @@ public class CanToolViewModelTests
         return (Task)method.Invoke(vm, new object[] { channel })!;
     }
 
-    /// <summary>通过反射调用私有 StopRateCounter。</summary>
-    private static void InvokeStopRateCounter(CanToolViewModel vm)
+    /// <summary>通过反射调用私有 StopStatisticsTimer。</summary>
+    private static void InvokeStopStatisticsTimer(CanToolViewModel vm)
     {
-        var method = typeof(CanToolViewModel).GetMethod("StopRateCounter",
+        var method = typeof(CanToolViewModel).GetMethod("StopStatisticsTimer",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         method.Invoke(vm, null);
     }
@@ -596,7 +694,8 @@ public class CanToolViewModelTests
         Count = 0,
         RawData = "01 02",
         Timestamp = "00:00:00.000",
-        FrameTypeDisplay = "STD",
+        FrameFormatDisplay = "CAN",
+        IdFormatDisplay = "STD",
         BrsDisplay = "",
     };
 
@@ -605,21 +704,21 @@ public class CanToolViewModelTests
     #region 通道故障（P1-1 回归）
 
     [Fact]
-    public async Task ChannelFaulted_StopsRateCounterTimer()
+    public async Task ChannelFaulted_StopsStatisticsTimer()
     {
         var vm = await CreateViewModelAsync();
 
-        // 反射启动速率计时器 + 注册内部观察者（模拟总线开启后的状态）
-        var startMethod = typeof(CanToolViewModel).GetMethod("StartRateCounter",
+        // 反射启动总线统计计时器 + 注册内部观察者（模拟总线开启后的状态）
+        var startMethod = typeof(CanToolViewModel).GetMethod("StartStatisticsTimer",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         startMethod.Invoke(vm, null);
         var attachMethod = typeof(CanToolViewModel).GetMethod("AttachMessageObserver",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         attachMethod.Invoke(vm, null);
 
-        var timerField = typeof(CanToolViewModel).GetField("_rateTimer",
+        var timerField = typeof(CanToolViewModel).GetField("_statisticsTimer",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        timerField.GetValue(vm).Should().NotBeNull("总线开启后速率计时器应运行");
+        timerField.GetValue(vm).Should().NotBeNull("总线开启后统计计时器应运行");
 
         // 取内部匿名观察者并触发 Faulted 通道状态回调（经 Dispatcher 封送）
         var observerField = typeof(CanToolViewModel).GetField("_observer",
@@ -630,10 +729,8 @@ public class CanToolViewModelTests
                 new ChannelStatusInfo(0, ChannelConnectionState.Faulted, "模拟总线故障")));
         await Task.Delay(100);
 
-        // P1-1：Faulted 分支必须停止速率计时器（与正常断开路径对称，防泄漏）
-        timerField.GetValue(vm).Should().BeNull("通道故障后速率计时器必须停止（P1-1）");
-        vm.MessageRate.Should().Be(-1, "统计停止后速率应复位为占位态");
-        vm.MessageRateText.Should().Be("--");
+        // P1-1：Faulted 分支必须停止统计计时器（与正常断开路径对称，防泄漏）
+        timerField.GetValue(vm).Should().BeNull("通道故障后统计计时器必须停止（P1-1）");
     }
 
     #endregion
@@ -641,21 +738,11 @@ public class CanToolViewModelTests
     #region 总线负载率
 
     [Fact]
-    public async Task RateAndBusLoad_InitialValue_ShowPlaceholder()
+    public async Task BusLoad_InitialValue_ShowsPlaceholder()
     {
         var vm = await CreateViewModelAsync();
-        vm.MessageRate.Should().Be(-1, "统计未启动时速率应处于占位态");
-        vm.MessageRateText.Should().Be("--");
         vm.BusLoad.Should().Be(-1, "未连接时负载率应处于不支持态");
         vm.BusLoadText.Should().Be("--");
-    }
-
-    [Fact]
-    public async Task MessageRate_SetValidValue_MessageRateTextFormatsOneDecimal()
-    {
-        var vm = await CreateViewModelAsync();
-        await DispatcherHelper.InvokeAsync(() => vm.MessageRate = 123.44);
-        vm.MessageRateText.Should().Be("123.4", "有效速率应格式化为一位小数");
     }
 
     [Fact]

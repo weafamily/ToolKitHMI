@@ -1049,8 +1049,9 @@ Tester                    ECU
 - **0x31 例程控制：仅展示例程标识符（RID），不再拼接「启动例程/停止例程/请求例程结果」等子功能提示语**，形如 `[ Routine Control ---> 0x0202 - 电池包自检 ]`；报文缺少 RID 时回退为子功能名；
 - **0x14 清除诊断信息：展示 3 字节 groupOfDTC**，形如 `[ Clear Diagnostic Information ---> 0xFFFFFF - 清除全组DTC ]`，非 0xFFFFFF 时只显示 `0xNNNNNN`；报文缺少组标识时回退为仅服务名；**左侧 DTC 组下拉仅保留「所有DTC组」(0xFFFFFF)**，其余分组不再提供；
 - 0x22/0x2E/0x2F：展示 DID（0x22 支持多 DID，0x2E/0x2F 仅首个），名称由注入的 `ParameterNameCatalog` 提供，未命中时只显示 `0xNNNN`；
+- **0x11 ECU 复位：展示子功能名（硬复位/开关键复位/软复位）**，登记在 `UdsServiceRegistry`，左侧下拉框同样取自该表，保证两处文案一致；
 - 名称格式统一由 `ParameterIdentifier.Format`（`0xNNNN - 名称`）产出，避免与 Combobox 漂移；描述在首次读取后冻结，运行中重载配置只影响后续日志行。
 - **DTC 描述折叠为单行**：配置 `DtcDescriptions` 中 `Name/FaultType` 常见「英文\\n中文」写法，`DtcDescriptionCatalog.Describe` 统一把任意空白折叠为单个空格，保证每条 `$XXXXXX SS ### 描述 ###` 只占一行。
-- **0x19 解析前缀统一为 `--->`**：0x02/0x0A 输出 `--->DTC Number:n` + 逐条 DTC；**0x01 输出状态掩码行（请求掩码与可用掩码同行）、DTC 格式标识与数量**：`--->Status Mask: Request=0xFF | Availability=0b10101101`、`--->DTC Format:ISO 14229 (UDS) (0x00)`、`--->DTC Number:n`（`59 01 <mask> <formatId> <count 2B>`；请求掩码缺失时显示 `N/A`）。
+- **0x19 解析前缀统一为 `--->`**：**0x01/0x02/0x0A 首行统一输出状态掩码行**（请求掩码十六进制 + 可用掩码 8 位二进制同行，请求缺失显示 `N/A`）：`--->Status Mask: Request=0xFF | Availability=0b10101101`；0x01 追加 `--->DTC Format:ISO 14229 (UDS) (0x00)`（响应无 formatId 的 0x02/0x0A 不输出该行）；随后统一 `--->DTC Number:n`，0x02/0x0A 再逐条输出 `$XXXXXX SS ### 描述 ###`（`59 01 <mask> <formatId> <count 2B>` / `59 <子功能> <mask> <DTCAndStatusRecord 4B × N>`）。
 
 **测试**：`UdsLogEntryTests.ServiceDescription_RoutineControl_*`（RID-only、预设名称、快照冻结、RequestData 变更重算、无 RID 回退）、`ServiceDescription_ClearDiagnosticInformation_*`（0xFFFFFF 全组、自定义组、缺组标识回退）、`ServiceDescription_ReadDtcInformation_*`（0x19 子功能文案与下拉同源）、`ResponseDetailLines_DtcDescriptionWithNewline_*`（描述含换行时折叠为单行）、`ResponseDetailLines_19_01_*`（请求/可用掩码同行、格式标识、缺请求时 N/A）；全量 1535 通过。

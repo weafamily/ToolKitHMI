@@ -20,10 +20,12 @@ namespace Allinone.Services.Can.Common
         public int DataLength => Data.Length;
         /// <summary>方向</summary>
         public CanDirectionType Direction { get; }
-        /// <summary>帧类型</summary>
-        public CanFrameType FrameType { get; }
+        /// <summary>协议格式（CAN / CANFD）</summary>
+        public CanFrameFormat FrameFormat { get; }
         /// <summary>是否为 CAN FD 报文</summary>
         public bool IsCanFd { get; }
+        /// <summary>是否为 29 位扩展标识符帧（false = 11 位标准帧）</summary>
+        public bool IsExtended { get; }
         /// <summary>是否使用了比特率切换</summary>
         public bool BitRateSwitch { get; }
         /// <summary>
@@ -39,10 +41,11 @@ namespace Allinone.Services.Can.Common
             uint id,
             byte[] data,
             CanDirectionType direction,
-            CanFrameType frameType = CanFrameType.STD,
+            CanFrameFormat frameFormat = CanFrameFormat.CAN,
             bool isCanFd = false,
             bool bitRateSwitch = false,
-            bool allowTimeoutRetry = true)
+            bool allowTimeoutRetry = true,
+            bool isExtended = false)
         {
             if (channel < 0 || channel > 31)
                 throw new ArgumentOutOfRangeException(nameof(channel));
@@ -56,8 +59,9 @@ namespace Allinone.Services.Can.Common
             Id = id;
             Data = (byte[])data.Clone();
             Direction = direction;
-            FrameType = frameType;
+            FrameFormat = frameFormat;
             IsCanFd = isCanFd;
+            IsExtended = isExtended;
             BitRateSwitch = isCanFd && bitRateSwitch;
             AllowTimeoutRetry = allowTimeoutRetry;
         }
@@ -68,6 +72,7 @@ namespace Allinone.Services.Can.Common
         public override string ToString() =>
             $"[{Channel}] {(Direction == CanDirectionType.Rx ? "RX" : "TX")} " +
             $"{Id:X8} [{DataLength}] {BitConverter.ToString(Data)}" +
+            (IsExtended ? " EXT" : "") +
             (IsCanFd ? " FD" : "");
     }
 }

@@ -28,7 +28,13 @@ namespace Allinone.Models.Uds
                 [0x04] = "安全系统会话",
                 [0x60] = "整车厂特定会话",
             }),
-            [0x11] = new("ECU Reset", new Dictionary<byte, string>()),
+            [0x11] = new("ECU Reset", new Dictionary<byte, string>
+            {
+                // 与左侧下拉框 EcuResetType 的文案逐字一致，保证日志第二列与 Combobox 同步
+                [0x01] = "硬复位",
+                [0x02] = "开关键复位",
+                [0x03] = "软复位",
+            }),
             [0x14] = new("Clear Diagnostic Information", new Dictionary<byte, string>()),
             [0x19] = new("Read DTC Information", new Dictionary<byte, string>
             {

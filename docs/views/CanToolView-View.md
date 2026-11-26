@@ -25,7 +25,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | UC-10 | 发送面板折叠 | 面板 Header 点击 `CanToolView.xaml:942-947,949-995` | `ToggleSendPanelCommand` `CanToolViewModel.cs:137` |
 | UC-11 | CAN FD / BRS 联动配置 | Canfd、Brs 复选框 `CanToolView.xaml:661-682` | `CanfdSupported` / `SelectedCanfdBaudrate` / `IsBrsEnabled` `CanToolViewModel.cs:248-290` |
 
-> **UC-07 负载率/错误帧接入说明**：统计区同时展示 VM 自算的消息速率（msg/s）、硬件侧总线负载率（%）与自本次连接起累计的 RX 错误帧数（`RX ACK ErrorCount`）——负载率经 `ICanServiceManager.GetBusLoadAsync` 查询（Kvaser `canBusStatistics` / TOSUN `tsapp_get_bus_statistics` 的 `cbsBusLoad`，统计引擎在 `tsapp_connect` 成功后由 `ConnectHardwareAsync` 经 `tsapp_enable_bus_statistics(true)` 启用），错误帧经 `GetErrorFrameCountAsync` 查询（Kvaser `canBusStatistics.errFrame` 差分累加 + `canSTAT_TXERR` 上升沿补计；TOSUN `rawId=0x1FFFFFFF` 幽灵帧/错误帧回调计数），二者与负载率同在 `_rateTimer`（2 秒周期）回调内经 `QueryBusLoadAsync` / `QueryErrorFrameCountAsync` 异步获取并封送 UI；`-1`（不支持/未连接/查询失败）经 `BusLoadText` / `ErrorFrameText` 显示为 `--`，`ErrorFrameCount > 0` 时 `ErrorFrameBrush` 转告警红 `#E53935`。
+> **UC-07 负载率/错误帧接入说明**：统计区同时展示 VM 自算的消息速率（msg/s）、硬件侧总线负载率（%）与自本次连接起累计的 RX 错误帧数（`RX ACK ErrorCount`）——负载率经 `ICanServiceManager.GetBusLoadAsync` 查询（Kvaser `canBusStatistics` / TOSUN `tsapp_get_bus_statistics` 的 `cbsBusLoad`，统计引擎在 `tsapp_connect` 成功后由 `ConnectHardwareAsync` 经 `tsapp_enable_bus_statistics(true)` 启用），错误帧经 `GetErrorFrameCountAsync` 查询（Kvaser `canBusStatistics.errFrame` 差分累加 + `canSTAT_TXERR` 上升沿补计；TOSUN `rawId=0x1FFFFFFF` 幽灵帧/错误帧回调计数），二者与负载率同在 `_rateTimer`（2 秒周期）回调内经 `QueryBusLoadAsync` / `QueryErrorFrameCountAsync` 异步获取并封送 UI；`-1`（不支持/未连接/查询失败）经 `BusLoadText` / `ErrorFrameText` 显示为 `--`。
 
 ### 1.3 功能清单
 
@@ -41,7 +41,7 @@ CanToolView 是 CAN/CAN FD 总线在线工具页：在同一页面完成**驱动
 | F-06 | 总线开关 | `ToggleBusCommand` | CanExecute：驱动+通道+波特率齐备、FD 开启时需 FD 波特率、非 `IsConnecting`（`CanToolViewModel.cs:132-136`） |
 | F-07 | 报文列表展示（9 列） | `Messages`（`BatchObservableCollection`） | 行/列虚拟化 + Recycling（`CanToolView.xaml:783-798`）；新报文自动滚底（`DataGridAutoScrollBehavior` `CanToolView.xaml:799-803`：100ms 节流 + 智能贴底——用户处于/接近底部（48px 内）时跟随滚动，上翻查看历史不打断） |
 | F-08 | 报文合并去重 | `MergeKey = 通道|ID|方向` | `CanToolViewModel.cs:1033,1390`；合并累加 `Count`（`:1087-1108`） |
-| F-09 | 统计展示 | `MessageRateText` / `BusLoadText` / `ErrorFrameText` / `ErrorFrameBrush` | 速率为 VM 自算（-1 统计未启动 → `--`）；负载率与 RX 错误帧数为硬件侧查询值（-1 → `--`）；2 秒周期同步刷新；错误帧数 >0 时红色告警（`ErrorFrameBrush`，`CanToolViewModel.cs:402-424`） |
+| F-09 | 统计展示 | `MessageRateText` / `BusLoadText` / `ErrorFrameText` | 速率为 VM 自算（-1 统计未启动 → `--`）；负载率与 RX 错误帧数为硬件侧查询值（-1 → `--`）；2 秒周期同步刷新；整行文本同色（SemiBold 强调数值，无告警红） |
 | F-11 | 周期发送 | "Periodic Send"复选框 `IsChecked` **TwoWay** 绑 `IsPeriodicSendChecked`（可写 setter 内启停：勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；**不再用 Checked/Unchecked 命令事件**） | 周期下限 **10ms**（0x320 等实车周期帧为 10/20ms；非法或更低输入重置为 10ms）；**运行中修改 Period 即时重启循环**（新间隔生效，无需取消重勾，`SendPeriod` setter→`RestartPeriodic`）；**失败熔断**：连续失败 ≥5 次且持续 ≥200ms 自动停止并取消勾选（避免 10ms 节拍下短暂抖动误停）、同一轮只报一次 Error；**积压保护**：发送队列积压 >200 帧跳过本拍，持续积压 ≥5s 判定发送停滞并自动停止；成功日志首拍 + 每 100 拍一条汇总；总线断开时 `IsBusOn` setter 置 `IsPeriodicSendChecked=false`→setter 停循环并自动取消勾选 |
 | F-12 | DLC 感知的数据输入（8×8 字节矩阵） | `SendDataRows`（`CanDataRow`/`CanDataCell`）+ `SendData` + `HexByteInputBehavior MaxBytes="1"` | STD 0-8；FD 9-15→12/16/20/24/32/48/64 字节（`CanMessageFormatter.cs:63-77`）；8 行×8 列共 64 格，`byte index = row*8 + col`，下标 ≥ `SendDataMaxBytes` 的格子置灰不可编辑；单格编辑增量回写 `SendData`，DLC 扩长保留已有字节并按默认模板 `00 40 3F 00 00 00 00 00` 补位、超 8 字节补 `0x00`，截短仅保留前 N 字节（`CanToolViewModel.cs:581-651,1817-1842`）；发送前 `NormalizeDataLength` 再次兜底，数据超出 DLC 对应长度时按「源长度>目标长度」签名只告警一次（不按 10ms 拍频刷屏，恢复后重置签名，`CanToolViewModel.cs:2002-2070`） |
 | F-14 | 超时清除 | 内部 `DispatcherTimer`（10s 扫描） | 移除 15 分钟（`StaleTimeoutMs = 900000` ms）未更新报文；**定时器与页面生命周期绑定**（`OnNavigatedTo` 启动 / `Destroy` 停止），总线断开或热插拔 Faulted 后仍持续清理残留报文（`CanToolViewModel.cs:105,1607-1634`） |
@@ -77,7 +77,7 @@ CanToolView.xaml (UserControl, AutoWireViewModel=True :9)
    └─ 主内容 Grid
         ├─ DataGrid（Messages，9 列，虚拟化）                                  (:783-920)
         └─ 右侧 ScrollViewer
-             └─ 报文发送面板（CanId/DLC/Channel/Frame Type/Period/Periodic Send/Data；**无单帧发送按钮**，发送唯一入口为 Periodic Send 复选框）；Data 为 8×8 字节矩阵编辑器（`SendDataRows`），按 DLC 启停格子      (:923-1163)
+             └─ 报文发送面板（CanId/DLC/Channel/Frame Format/Period/Periodic Send/Data；**无单帧发送按钮**，发送唯一入口为 Periodic Send 复选框）；Data 为 8×8 字节矩阵编辑器（`SendDataRows`），按 DLC 启停格子      (:923-1163)
 ```
 
 ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime`（`CanToolViewModel.cs:28`）。View 无 code-behind 业务逻辑，输入约束由 Behavior 承担：`CanIdInputBehavior`（`CanToolView.xaml:1015-1017`，上限 `0x1FFFFFFF`）、矩阵单格 `HexByteInputBehavior MaxBytes="1"`（`CanToolView.xaml:1101-1145`）。
@@ -108,13 +108,13 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 | `Messages` | `BatchObservableCollection<CanMessageModel>` | DataGrid 数据源 | :334 |
 | `MessageRate` / `MessageRateText` | `double`（可写）/ `string { get; }` | 统计栏速率原始值（-1 统计未启动）与显示文本（`--` / `xx.x`） | :340,357 |
 | `BusLoad` / `BusLoadText` | `double` / `string` | 统计栏负载率原始值与显示文本（-1 → `--`，单位 % 固定在视图层） | :365,382 |
-| `ErrorFrameCount` / `ErrorFrameText` / `ErrorFrameBrush` | `long`（私有 setter）/ `string` / `SolidColorBrush` | RX 错误帧累计数（-1 → `--`）；>0 显示告警红 `#E53935`；与负载率同周期刷新 | :402-424 |
+| `ErrorFrameCount` / `ErrorFrameText` | `long`（私有 setter）/ `string` | RX 错误帧累计数（-1 → `--`）；与负载率同周期刷新 | :402-424 |
 | `IsSendPanelExpanded` | `bool` | 发送面板折叠态 | :396 |
 | `SendId` / `SendDlc` / `SendDataMaxBytes` | `string` / `string` / `int` | 默认 `0x400` / `8` / 由 DLC 派生 | :407-441 |
 | `SendChannel` / `SendPeriod` | `int?` / `string` | 默认 `0` / `"100"` | :444-466 |
-| `IsPeriodicSendChecked` / `SendFrameType` / `SendData` / `CanSendEnabled` | `bool`(可写,TwoWay) / 枚举 / `string` / `bool` | "Periodic Send"（周期发送）复选框 **TwoWay** 绑定（setter 启停周期，不再派生自 `IsPeriodicRunning`）；STD 时 DLC>8 重置为 8；`SendData` setter 在非栅格同步期间触发 `RefreshDataGrid` | :479-526,1324 |
+| `IsPeriodicSendChecked` / `SendFrameFormat` / `SendData` / `CanSendEnabled` | `bool`(可写,TwoWay) / 枚举 / `string` / `bool` | "Periodic Send"（周期发送）复选框 **TwoWay** 绑定（setter 启停周期，不再派生自 `IsPeriodicRunning`）；CAN 时 DLC>8 重置为 8；`SendData` setter 在非栅格同步期间触发 `RefreshDataGrid` | :479-526,1324 |
 | `SendDataRows` | `ObservableCollection<CanDataRow> { get; }` | Data 8×8 字节矩阵源（8 行 × 8 格 = 64 字节），随 `SendData`/DLC 重建 | :581-640 |
-| `FrameTypes` / `DlcOptions` / `PeriodOptions` | 集合 | 选项源；`DlcOptions` 随帧类型整体替换（原 `TriggerModes` 已随触发方式下拉移除） | :529-532 |
+| `FrameFormats` / `DlcOptions` / `PeriodOptions` | 集合 | 选项源；`DlcOptions` 随帧格式整体替换（原 `TriggerModes` 已随触发方式下拉移除） | :529-532 |
 | `IsPeriodicRunning` | `bool`（派生） | `_periodicRunner?.IsRunning ?? false` | :542 |
 
 **命令与 CanExecute**
@@ -197,10 +197,10 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 
 **C. 单帧发送 `SendMessageAsync(bool allowTimeoutRetry = true)`（`:1575-1668`）**
 1. `!IsBusOn` → Warn 返回 `false`。
-2. 组帧缓存：以 `TxFrameKey`（通道/CanId/DLC/Data/帧类型/BRS/FD 支持）为键缓存 `PreparedTxFrame`（已解析 ID、已按 DLC 归一化的数据、帧类型/FD/BRS），配置未变时直接复用（避免 10ms 周期每拍重复 Hex 解析与数组分配）；键或重试设置变化才重建，非法配置缓存为 null 并由 `BuildTxFrame` 输出一次告警（不按拍频重复）。
-3. `BuildTxFrame`：`ParseHexId` / `ParseHexData` → `NormalizeDataLength(data, dlc, out truncatedBytes)`（不足补 `0x00`、超出截断并记录截断字节数）；`data.Length == 0` → Warn 返回 null；`!CanfdSupported && (FD 帧)` → Warn 返回 null；`isCanFd = data.Length > 8 || FrameType == FD`。
+2. 组帧缓存：以 `TxFrameKey`（通道/CanId/DLC/Data/帧格式/BRS/FD 支持）为键缓存 `PreparedTxFrame`（已解析 ID、已按 DLC 归一化的数据、帧格式/FD/BRS），配置未变时直接复用（避免 10ms 周期每拍重复 Hex 解析与数组分配）；键或重试设置变化才重建，非法配置缓存为 null 并由 `BuildTxFrame` 输出一次告警（不按拍频重复）。
+3. `BuildTxFrame`：`ParseHexId` / `ParseHexData` → `NormalizeDataLength(data, dlc, out truncatedBytes)`（不足补 `0x00`、超出截断并记录截断字节数）；`data.Length == 0` → Warn 返回 null；`!CanfdSupported && (CANFD 帧)` → Warn 返回 null；`isCanFd = data.Length > 8 || FrameFormat == CANFD`。
 4. `WarnTruncationOnce`：截断提示按「源长度>目标长度」签名只记一次，配置恢复正常后清空签名（避免周期发送刷屏）。
-5. 构造 `CanMessage(CurrentTimestampUs(), frame.Channel, frame.Id, frame.Data, Tx, frame.FrameType, frame.IsCanFd, frame.BitRateSwitch, allowTimeoutRetry)`。
+5. 构造 `CanMessage(CurrentTimestampUs(), frame.Channel, frame.Id, frame.Data, Tx, frame.FrameFormat, frame.IsCanFd, frame.BitRateSwitch, allowTimeoutRetry)`。
 6. `await _canManager.SendAsync(message)`：`true` → 将 TX 报文 `MapToViewModel` + `MergeKey` + `EnqueueMessage`（列表显示 TX）并返回 true，**不逐拍打 Info**（10ms 周期会刷屏，周期侧由 `RunPeriodicTickAsync` 汇总日志提供可见性）；`false` → Warn 并返回 false。
 7. `CanServiceException` / `Exception` → Error（不抛出），返回 false。
 
@@ -208,7 +208,7 @@ ViewModel 继承与契约：`BindableBase, INavigationAware, IDestructible, IReg
 1. 队列空或 `Interlocked.Exchange(ref _isFlushing, 1) != 0` → 跳过本轮（防重入）。
 2. UI 线程快速 `TryDequeue` 全量到 `batch`（μs 级）。
 3. `Task.Run` 后台：按 `MergeKey` 在 `lock (_mergeLock)` 内决策 —— 命中→加入 `updates`；未命中→`Count=1`、`LastUpdated=Now`、写入 `_mergeDict`、加入 `toAdd`。**取消语义**：`Task.Run` 不传令牌，保证操作体必然执行；操作体入口检查 `_receiveCts` 是否已取消（已取消直接返回、不调度 UI 写入），`finally` 必然复位 `_isFlushing`（修复原先把令牌交给 `Task.Run`、令牌在调度前已取消导致 `finally` 不执行、`_isFlushing` 永久卡 1 的问题）；任务自带 catch 观察点（无未观察任务异常，§4.1）。
-4. `UiDispatcher.TryBeginInvoke(Background)`：先对 `updates` 执行 `Count++` 与 `RawData/Timestamp/Length/FrameTypeDisplay/FrameType/BrsDisplay/LastUpdated` 写入（属性通知归 UI 线程）。
+4. `UiDispatcher.TryBeginInvoke(Background)`：先对 `updates` 执行 `Count++` 与 `RawData/Timestamp/Length/FrameFormatDisplay/IdFormatDisplay/BrsDisplay/LastUpdated` 写入（属性通知归 UI 线程）。
 5. `toAdd.Count > 0` → `Messages.AddRange(toAdd)`（逐条 Add 通知）。
 6. 溢出处理：`overflow = Messages.Count - MaxMessages > 0` → 锁内移除前 `overflow` 项的 `MergeKey` → `Messages.RemoveRangeBatch(overflow)`（逐条增量 Remove 通知，H-1：不再 Reset）。
 7. 无筛选：统计栏展示 `MessageRateText`（速率）与 `BusLoadText`（负载率）——两者均为 VM 计算属性，-1 时显示 `--` 占位（统计未启动/不支持/未连接）。
@@ -318,15 +318,15 @@ LogService                        CanServiceManager
 | `Messages` | `BatchObservableCollection<CanMessageModel> { get; }` | DataGrid 源 |
 | `MessageRate` / `MessageRateText` | `double`（可写）/ `string { get; }` | 统计栏速率：原始值（-1 统计未启动）与显示文本（`--` / `xx.x`） |
 | `BusLoad` / `BusLoadText` | `double`（可写）/ `string { get; }` | 统计栏负载率：原始值 0.0~100.0（-1 不支持/未连接）与显示文本（`--` / `xx.x`，单位 % 固定在视图层）；由 `_rateTimer` 2 秒周期经 `QueryBusLoadAsync` 刷新 |
-| `ErrorFrameCount` / `ErrorFrameText` / `ErrorFrameBrush` | `long`（私有 setter）/ `string { get; }` / `SolidColorBrush { get; }` | RX 错误帧累计数：-1 未连接/不支持 → `--`；>0 红色告警（冻结画刷），否则正常蓝；由 `_rateTimer` 2 秒周期经 `QueryErrorFrameCountAsync` 刷新 |
+| `ErrorFrameCount` / `ErrorFrameText` | `long`（私有 setter）/ `string { get; }` | RX 错误帧累计数：-1 未连接/不支持 → `--`；由 `_rateTimer` 2 秒周期经 `QueryErrorFrameCountAsync` 刷新 |
 | `SendDataRows` | `ObservableCollection<CanDataRow> { get; }` | Data 8×8 字节矩阵（每行 8 个 `CanDataCell`，`IsActive` 由 DLC 决定） |
 | `IsSendPanelExpanded` | `bool` | 折叠态 |
 | `SendId` / `SendDlc` / `SendData` / `SendPeriod` | `string` | 默认 `0x400` / `8` / `00 40 3F 00 00 00 00 00` / `100` |
 | `SendChannel` | `int?` | 默认 `0`；无通道时置 null |
 | `SendDataMaxBytes` | `int { get; }` | 由 DLC 派生，绑定 8×8 栅格的格子启用范围 |
 | `IsPeriodicSendChecked` | `bool`（可写,TwoWay） | "Periodic Send"（周期发送）复选框绑定；setter 内启停周期（勾选→`StartPeriodicAsync`，取消→`StopPeriodic`；启动失败回滚未勾选） |
-| `SendFrameType` / `CanSendEnabled` | `CanFrameType`/`bool` | `STD|FD`、发送可用条件 |
-| `FrameTypes` / `DirectionOptions` | 枚举集合 | 下拉源 |
+| `SendFrameFormat` / `CanSendEnabled` | `CanFrameFormat`/`bool` | `CAN\|CANFD`、发送可用条件 |
+| `FrameFormats` / `DirectionOptions` | 枚举集合 | 下拉源 |
 | `DlcOptions` | `ObservableCollection<string> { get; private set; }` | STD 9 项 / FD 16 项 |
 | `IsPeriodicRunning` | `bool { get; }` | 派生自 `_periodicRunner?.IsRunning`；无 XAML 绑定，用于 Start/Stop 幂等判定与状态通知（`:542`） |
 | `IsSendConfigEditable` | `bool { get; }` | `!IsPeriodicRunning`（`:828`）；发送配置（CanId/DLC/帧类型）`IsEnabled` 绑定（`CanToolView.xaml:1031,1044,1072`）——周期发送运行中锁定配置，停止后方可修改；发送数据（`SendData`）保持可编辑（运行中实时改数据是合理用法） |
@@ -381,11 +381,12 @@ LogService                        CanServiceManager
 | `Identifier` | 标识符 | `>0x7FF` → `0xXXXXXXXX`，否则 `0xXXX` |
 | `Channel` | 通道 | `message.Channel` |
 | `Direction` | 方向 | `Rx` 原样，其余映射 `Tx`（防御性） |
-| `FrameTypeDisplay` | 帧类型 | `FD` > `EXT`(>0x7FF) > `STD` |
+| `FrameFormatDisplay` | 帧格式 | `CANFD` / `CAN` |
+| `IdFormatDisplay` | ID 格式 | `EXT`（29 位）/ `STD`（11 位） |
 | `Length` | DLC | `message.DataLength`（实际字节数） |
 | `BrsDisplay` | BRS | `BitRateSwitch ? "1" : "—"` |
 | `RawData` | 原始数据 | 每 16 字节换行的 `XX XX` 串 |
-| `MergeKey` / `LastUpdated` / `FrameType` / `Countdown` | 不显示 | 合并键 `Ch|ID:X3|(int)Direction`；超时清除依据 |
+| `MergeKey` / `LastUpdated` / `Countdown` | 不显示 | 合并键 `Ch|ID:X3|(int)Direction`；超时清除依据 |
 
 > **行着色（方向区分）**：`Messages` DataGrid 使用派生样式 `CanToolMessageRowStyle`（`BasedOn MaterialDataGridRowStyle`，`CanToolView.xaml` `UserControl.Resources`），依据 `Direction` 列着色 —— `Rx` **默认**柔蓝灰 `#F5F5F5`、**悬停**柔蓝灰 `#E4EAF0`（默认/悬停已互换，悬停高亮更直观）、`Tx` **默认**浅绿 `#E8F5E9`、**悬停**更深一档绿 `#D7EFDA`（与 Rx 对称，保持发送绿身份，避免悬停被全局灰 `#F5F5F5` 覆盖）；`Rx`/`Tx` 悬停均用「方向 + IsMouseOver + IsSelected=False」的 `MultiDataTrigger`（声明顺序最后、不抢占选中态）覆盖全局 `IsMouseOver`（`#F5F5F5`，仅作用于无色行）；**选中行效果参考 UdsToolView**（`UdsLogRowStyle`）但**去除整行连续浅蓝背景**：`IsSelected` → **无整行背景填充**（保留方向底色 Rx `#F5F5F5` / Tx `#E8F5E9`），仅底部 3px `#90CAF9` 主色边；`IsSelected && !IsKeyboardFocusWithin` → 同样**无背景填充**，仅底部 2px `#BBDEFB`（失焦覆盖，声明晚于聚焦态），均直接在 `CanToolMessageRowStyle` 实现。`DataGrid` 同时开启 `GridLinesVisibility="Horizontal"` + `HorizontalGridLinesBrush="{StaticResource MaterialDividerBrush}"`（`#E0E0E0`），与 UdsToolView 一致；并设 `SelectionUnit="FullRow"` 保证点击整行选中。注意：之前单元格级方案曾误将 `BorderThickness="0,0,3,0"` 当成底部（实为右侧）导致列间竖线，已纠正为行级 `0,0,0,3`。单元格使用原始 `MaterialDataGridCellStyle`（透明背景，无 IsSelected 底色）。
 
@@ -428,7 +429,7 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | AC-02 | 无 | `new CanToolViewModel(log, null!)` | 抛 `ArgumentNullException`，`ParamName == "canManager"`（`:82-87`） |
 | AC-03 | 构造成功 | 读 `Messages` | 非 null 且为空（`:90-95`） |
 | AC-04 | 构造成功 | 读 `DriverTypes` | 恰含 `["KVASER","TOSUN"]` 两项 |
-| AC-05 | 构造成功 | 读默认值 | `SendId=="0x400"`、`SendDlc=="8"`、`SendPeriod=="100"`、`SendChannel==0`、`IsPeriodicRunning==false`（默认未运行）、`SendFrameType==STD` |
+| AC-05 | 构造成功 | 读默认值 | `SendId=="0x400"`、`SendDlc=="8"`、`SendPeriod=="100"`、`SendChannel==0`、`IsPeriodicRunning==false`（默认未运行）、`SendFrameFormat==CAN` |
 | AC-06 | 构造成功 | `SelectedDriverType = "TOSUN"` | `IsTosunSelected == true`（`:102-107`） |
 | AC-07 | 构造成功 | `SelectedDriverType = "KVASER"` | `IsTosunSelected == false`（`:110-115`） |
 | AC-08 | mock `SwitchHardwareAsync` | `SelectedDriverType = "TOSUN"` 后等待 | `SwitchHardwareAsync(TOSUN, default)` 至少调用一次（`:118-127`） |
@@ -441,16 +442,16 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | AC-15 | `CanfdBaudrates` 含 `2M` | `CanfdSupported = true` | `SelectedCanfdBaudrate.DisplayName=="2M"` 且 `BrsEnabled==true` |
 | AC-16 | 承 AC-15 | `CanfdSupported = false` | `SelectedCanfdBaudrate == null` 且 `BrsEnabled == false` |
 | AC-17 | `CanfdSupported=false` | 读 `IsBrsEnabled` | `false`；置 `CanfdSupported=true` 且 `IsBusOn=false` 后为 `true` |
-| AC-18 | 构造成功 | `SendFrameType = FD` | `DlcOptions.Count == 16`，末项 `"15"`（`:238-244`） |
-| AC-19 | 承 AC-18 | `SendFrameType = STD` | `DlcOptions.Count == 9`，末项 `"8"`（`:247-258`） |
-| AC-20 | `SendFrameType=FD, SendDlc="15"` | `SendFrameType = STD` | `SendDlc == "8"`（`:261-271`） |
+| AC-18 | 构造成功 | `SendFrameFormat = CANFD` | `DlcOptions.Count == 16`，末项 `"15"`（`:238-244`） |
+| AC-19 | 承 AC-18 | `SendFrameFormat = CAN` | `DlcOptions.Count == 9`，末项 `"8"`（`:247-258`） |
+| AC-20 | `SendFrameFormat=CANFD, SendDlc="15"` | `SendFrameFormat = CAN` | `SendDlc == "8"`（`:261-271`） |
 | AC-21 | 构造成功 | 读默认 `SendData` / `SendDataRows` | `SendData == "00 40 3F 00 00 00 00 00"`（默认模板）；`SendDataRows.Count == 8`，每行 8 格，前 8 格 `IsActive == true`、其余置灰 |
-| AC-22 | `SendFrameType=FD` | `SendDlc = "15"` | `SendData` 分割后 64 段（`:289-299`）；`SendDataMaxBytes == 64`；`SendDataRows` 全部 64 格 `IsActive == true` |
-| AC-23 | `SendDlc="9"`，`SendFrameType=FD` | 读 `SendDataMaxBytes` | `12`（DLC 编码映射） |
+| AC-22 | `SendFrameFormat=CANFD` | `SendDlc = "15"` | `SendData` 分割后 64 段（`:289-299`）；`SendDataMaxBytes == 64`；`SendDataRows` 全部 64 格 `IsActive == true` |
+| AC-23 | `SendDlc="9"`，`SendFrameFormat=CANFD` | 读 `SendDataMaxBytes` | `12`（DLC 编码映射） |
 | AC-24 | `IsBusOn=false` | 读 `CanSendEnabled` | `false` |
 | AC-25 | `IsBusOn=true`、`SendChannel=0`、`SendDlc="8"` | 读 `CanExecute` | `true`；置 `SendDlc="0"` 后为 `false` |
 | AC-27 | `IsBusOn=false` | 执行 `SendMessageAsync()` | 不调用 `SendAsync`，记录 Warn |
-| AC-28 | `IsBusOn=true`、`CanfdSupported=false`、`SendFrameType=FD` | `SendMessageAsync()` | 不调用 `SendAsync`（拒发 FD 帧），记录 Warn |
+| AC-28 | `IsBusOn=true`、`CanfdSupported=false`、`SendFrameFormat=CANFD` | `SendMessageAsync()` | 不调用 `SendAsync`（拒发 FD 帧），记录 Warn |
 | AC-29 | `IsBusOn=true`、`SendData="ZZ"`（非法） | `SendMessageAsync()` | `ParseHexData` 返回空 → 不调用 `SendAsync` |
 | AC-30 | `IsBusOn=true`、`SendDlc="8"`、`SendData="11 22"` | `SendMessageAsync()` | 发送数据被补齐为 8 字节（后 6 字节 `0x00`） |
 | AC-31 | `IsBusOn=true`、`SendPeriod="1"` | 勾选"Periodic Send"复选框（`IsPeriodicSendChecked` setter→`StartPeriodicAsync()`） | `SendPeriod == "100"` 且 `IsPeriodicRunning == true`（`:479-501,1507-1542`） |
@@ -486,9 +487,9 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 | AC-65 | KVASER 已选 | 读两个 TOSUN 工具命令 `CanExecute(null)` | 均为 `false`（命令可用性与按钮组可见性同步收敛，`:221-231`） |
 | AC-66 | 构造成功（默认 `SendData = "00 40 3F 00 00 00 00 00"`） | 读 `SendDataRows` | 8 行 × 8 格；第 0 行格子值依序 `00 40 3F 00 00 00 00 00`；`Index` 为 `row*8+col` |
 | AC-67 | 构造成功 | 修改第 2 格 `Value = "AA"` | `SendData == "00 40 AA 00 00 00 00 00"`；栅格行数不变（增量回写不走全量重建） |
-| AC-68 | `SendFrameType=FD`、`SendDlc="8"`、`SendData="11 22 33 44 55 66 77 88"` | `SendDlc = "15"` | 前 8 字节保留 `11 22 ... 88`，第 9~16 字节按模板补 `00 00 00 00 00 00 00 00`，其余补 `00`；总长 64 |
+| AC-68 | `SendFrameFormat=CANFD`、`SendDlc="8"`、`SendData="11 22 33 44 55 66 77 88"` | `SendDlc = "15"` | 前 8 字节保留 `11 22 ... 88`，第 9~16 字节按模板补 `00 00 00 00 00 00 00 00`，其余补 `00`；总长 64 |
 | AC-69 | 承 AC-68 | `SendDlc = "8"`（或 STD） | `SendData` 仅保留前 8 字节 `11 22 33 44 55 66 77 88` |
-| AC-70 | 构造成功；mock `GetErrorFrameCountAsync(0)` → `5` | 反射触发 `QueryErrorFrameCountAsync(0)` | `ErrorFrameCount == 5`、`ErrorFrameText == "5"`、`ErrorFrameBrush` 为告警红 `#E53935` |
+| AC-70 | 构造成功；mock `GetErrorFrameCountAsync(0)` → `5` | 反射触发 `QueryErrorFrameCountAsync(0)` | `ErrorFrameCount == 5`、`ErrorFrameText == "5"` |
 | AC-71 | mock `GetErrorFrameCountAsync` 抛异常 | 触发 `QueryErrorFrameCountAsync` | `ErrorFrameCount == -1`、`ErrorFrameText == "--"`，记录 Warn，不抛异常 |
 | AC-72 | 承 AC-70 | `StopRateCounter()` | `ErrorFrameCount == -1`（统计栏回归 `--`） |
 
@@ -537,7 +538,7 @@ CanToolView / CanToolViewModel **不读写任何配置或数据文件**：驱动
 `EnqueueMessage`、`FlushMessages`、`StartRateCounter`、`QueryErrorFrameCountAsync`、`RefreshDataGrid`、`AttachMessageObserver`、`StartPeriodicAsync`、`StopPeriodic`、`RefreshChannelsAsync`、`RefreshTosunMappingsAsync`，字段 `_rateTimer`、`_observer`（`CanToolViewModelTests.cs:410-413,453-466,595-629`）。注意：`RefreshChannelsAsync`/`RefreshTosunMappingsAsync` 现含可选 `CancellationToken` 参数，反射 `Invoke` 需显式传 `default(CancellationToken)`。新增用例可复用同一模式访问 `_periodicRunner`、`_messageQueue`、`_mergeDict` 等做白盒断言。
 
 **纯函数直测（无需 mock）**
-`CanMessageFormatter` 的 `FormatRawData`/`FormatTimestamp`/`FormatIdentifier`/`FormatFrameTypeDisplay`/`DlcToByteLength`/`NormalizeDataLength`/`ParseHexId`/`ParseHexData`/`GenerateDefaultData` 全部静态无副作用，可直接覆盖 AC-21~AC-23、AC-29、AC-30 的等价类（`CanMessageFormatter.cs:12-155`）。
+`CanMessageFormatter` 的 `FormatRawData`/`FormatTimestamp`/`FormatIdentifier`/`FormatFrameFormatDisplay`/`FormatIdFormatDisplay`/`DlcToByteLength`/`NormalizeDataLength`/`ParseHexId`/`ParseHexData`/`GenerateDefaultData` 全部静态无副作用，可直接覆盖 AC-21~AC-23、AC-29、AC-30 的等价类（`CanMessageFormatter.cs:12-155`）。
 Kvaser 侧的 `KvaserCanService.TryGetChannelCapability`（私有静态，装箱值→能力位图）同为纯函数，经反射覆盖 int/uint/未知类型与虚拟标志位判定组合（`KvaserCanServiceTests.cs:102-167`）——这是 `ProbeAvailableChannels` 虚拟通道过滤唯一可自动化的环节（原生 `canGetChannelData` 无法 mock）。
 
 **既有测试文件**

@@ -179,10 +179,10 @@ namespace Allinone.Tests.Services
         [Fact]
         public void ServiceDescription_KnownServiceWithoutSubFunction()
         {
-            var entry = new UdsLogEntry { Service = "0x11", RequestData = "11 01" };
+            var entry = new UdsLogEntry { Service = "0x85", RequestData = "85 01" };
 
-            entry.ServiceDescription.Should().Be("[ ECU Reset ]",
-                "0x11 未登记子功能，仅展示服务名");
+            entry.ServiceDescription.Should().Be("[ Control DTC Setting ]",
+                "0x85 未登记子功能，仅展示服务名");
         }
 
         [Fact]
@@ -294,6 +294,19 @@ namespace Allinone.Tests.Services
             };
 
             entry.ServiceDescription.Should().Be("[ Write Data By Identifier ---> 0xF184 ]");
+        }
+
+        [Fact]
+        public void ServiceDescription_EcuReset_UsesSubFunctionName()
+        {
+            var entry = new UdsLogEntry
+            {
+                Service = "0x11",
+                RequestData = "02 11 01 CC CC CC CC CC"
+            };
+
+            entry.ServiceDescription.Should().Be("[ ECU Reset ---> 硬复位 ]");
+            entry.SubFunctionDisplay.Should().Be("---> 硬复位");
         }
 
         [Fact]
@@ -593,10 +606,29 @@ namespace Allinone.Tests.Services
             };
 
             entry.ResponseDetailLines.Should().Be(
+                "--->Status Mask: Request=N/A | Availability=0b10101101\n" +
                 "--->DTC Number:3\n" +
                 "$911A11 00 ### 未定义的故障码 ###\n" +
                 "$911B11 00 ### 未定义的故障码 ###\n" +
                 "$911B12 00 ### 未定义的故障码 ###");
+        }
+
+        [Fact]
+        public void ResponseDetailLines_19_02_ListsDtcsWithStatusMaskLine()
+        {
+            // 59 02 <availabilityMask> <DTC 3B + status 1B>...
+            var entry = new UdsLogEntry
+            {
+                Service = "0x19",
+                RequestData = "03 19 02 08 CC CC CC CC",
+                IsPositive = true,
+                ResponsePayload = "59 02 AD 91 1A 11 08",
+            };
+
+            entry.ResponseDetailLines.Should().Be(
+                "--->Status Mask: Request=0x08 | Availability=0b10101101\n" +
+                "--->DTC Number:1\n" +
+                "$911A11 08 ### 未定义的故障码 ###");
         }
 
         [Fact]
@@ -643,7 +675,9 @@ namespace Allinone.Tests.Services
                 ResponsePayload = "59 0A AD",
             };
 
-            entry.ResponseDetailLines.Should().Be("--->DTC Number:0");
+            entry.ResponseDetailLines.Should().Be(
+                "--->Status Mask: Request=N/A | Availability=0b10101101\n" +
+                "--->DTC Number:0");
         }
 
         [Fact]
@@ -674,6 +708,7 @@ namespace Allinone.Tests.Services
             };
 
             entry.ResponseDetailLines.Should().Be(
+                "--->Status Mask: Request=N/A | Availability=0b10101101\n" +
                 "--->DTC Number:1\n" +
                 "$911A11 00 ### 未定义的故障码 ###");
         }
@@ -702,6 +737,7 @@ namespace Allinone.Tests.Services
                 };
 
                 entry.ResponseDetailLines.Should().Be(
+                    "--->Status Mask: Request=N/A | Availability=0b10101101\n" +
                     "--->DTC Number:1\n" +
                     "$911A11 00 ### 部件故障（Component Failure 部件故障） ###");
             }

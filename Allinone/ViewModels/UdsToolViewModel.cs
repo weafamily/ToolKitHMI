@@ -107,6 +107,7 @@ namespace Allinone.ViewModels
 
             InitializeCommands();
             SubscribeToEvents();
+            InitializeStatusMaskOptions();
 
             // 默认选中第一个 CAN ID 配置（批量保护：构造期不触发预设嵌入式配置联动加载，
             // 出厂默认配置由 OnNavigatedTo 首次进入时统一加载）。
@@ -507,6 +508,12 @@ namespace Allinone.ViewModels
         public ObservableCollection<UdsServiceDescriptor> ServiceDescriptors { get; }
 
         /// <summary>
+        /// 当前是否选中 0x23（按地址读内存）。控制内存地址/长度输入区的可见性，
+        /// 并用于隐藏 0x23 不适用的子功能、DID 下拉框。
+        /// </summary>
+        public bool IsMemoryReadService => _selectedService?.Sid == 0x23;
+
+        /// <summary>
         /// DataPayload 输入框水印：按当前服务/子功能提示需要输入的可变信息（方案 A——
         /// 0x19 等"结构占位"不再预填到框内，框留空由本水印引导用户输入）。
         /// 框非空时由 <see cref="MaterialMultiLineHexStyle"/> 模板自动隐藏。
@@ -521,7 +528,7 @@ namespace Allinone.ViewModels
             0x14 => "$14 清除诊断：DTC 组通过下拉选择，无需输入数据",
             0x19 => SelectedSubFunction?.Value switch
             {
-                0x01 or 0x02 => "$19 状态掩码 1 字节",
+                0x01 or 0x02 => "$19 状态掩码由上方多选下拉生成",
                 0x03 => "$19 DTC 3 字节",
                 0x04 or 0x06 => "$19 DTC 3 字节 + 记录号 1 字节",
                 0x0A => "$19 0A子功能无需参数",
@@ -546,7 +553,7 @@ namespace Allinone.ViewModels
             // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
             // 默认预填 "01"(普通通信报文)，框内值即实际发送字节，network 节点号由用户按需追加（可变输入）。
             0x28 => "$28 network 1 字节(1=Normal, 2=Network, 3=Both)",
-            0x23 => "$23 MemoryAddress + MemorySize — 当前不可用",
+            0x23 => "$23 请使用上方“内存地址/长度”输入区，无需在此输入",
             _ => string.Empty
         };
 
@@ -558,8 +565,8 @@ namespace Allinone.ViewModels
         /// </summary>
         public bool IsDataPayloadEnabled => _selectedService?.Sid switch
         {
-            0x10 or 0x11 or 0x22 or 0x27 or 0x85 or 0x14 => false,
-            0x19 => SelectedSubFunction?.Value != (byte)DtcReportType.ReportSupportedDtc,
+            0x10 or 0x11 or 0x22 or 0x27 or 0x85 or 0x14 or 0x23 => false,
+            0x19 => SelectedSubFunction?.Value is not (0x01 or 0x02 or 0x0A),
             0x2F => SelectedSubFunction?.Value != (byte)InputOutputControlType.ReturnControlToEcu,
             0x31 => true, // 0x31 所有子功能均允许（0x02 停止/0x03 请求结果为可选参数，保留输入）
             _ => true, // 0x2E 写入数据 / 0x28 通讯类型 / 0x23 地址大小 均允许
@@ -711,6 +718,97 @@ namespace Allinone.ViewModels
 
         /// <summary>将十六进制字符串解析为 uint（用于 CAN ID 解析）</summary>
         private static uint ParseHexToUInt(string? hex) => UdsMessageFormatter.ParseHexToUInt(hex);
+
+        /// <summary>
+        /// 0x23：解析并校验 UI 输入的地址/长度，生成 Handler 契约所需的两组字节数组。
+        /// 契约（见 <see cref="Allinone.Services.Uds.Services.ReadMemoryAddressHandler.BuildRequest"/>）：
+        ///   DataIdentifier = MemoryAddress 字节数组；DataPayload = MemorySize 字节数组。
+        /// 地址固定 4 字节（本工程可读区间 0xFB000000~0xFEFFFFFF），长度按值自动取 1/2 字节：
+        ///   长度 ≤ 0xFF → 1 字节（ALFID 0x14）；否则 2 字节（ALFID 0x24）。
+        /// </summary>
+        private bool TryBuildMemoryReadParameters(out byte[] addressBytes, out byte[] sizeBytes, out string error)
+        {
+            addressBytes = Array.Empty<byte>();
+            sizeBytes = Array.Empty<byte>();
+            error = string.Empty;
+
+            if (!TryParseMemoryAddress(_memoryAddressText, out uint address))
+            {
+                error = "地址格式无效（HEX，1~8 位）";
+                return false;
+            }
+
+            if (!TryParseMemorySize(_memorySizeText, out uint size))
+            {
+                error = "长度格式无效（DEC 或 0xHEX）";
+                return false;
+            }
+
+            if (size == 0)
+            {
+                error = "长度必须大于 0";
+                return false;
+            }
+
+            // ECU 侧 Dcm_ReadMemory 回调单次上限 2048 字节，超出会以 NRC 0x10 失败
+            if (size > 2048)
+            {
+                error = "单次读取长度不能超过 2048 字节";
+                return false;
+            }
+
+            // 结束地址 = Address + Length - 1，必须落在 32 位地址空间内（无回绕）
+            if ((ulong)address + size - 1u > uint.MaxValue)
+            {
+                error = "地址 + 长度超出 32 位地址空间";
+                return false;
+            }
+
+            addressBytes = new[]
+            {
+                (byte)(address >> 24),
+                (byte)(address >> 16),
+                (byte)(address >> 8),
+                (byte)address
+            };
+            sizeBytes = size <= 0xFF
+                ? new[] { (byte)size }
+                : new[] { (byte)(size >> 8), (byte)size };
+
+            return true;
+        }
+
+        /// <summary>解析内存地址：允许 "0x" 前缀与空格，1~8 位 HEX，0 视为格式合法。</summary>
+        private static bool TryParseMemoryAddress(string? text, out uint address)
+        {
+            address = 0;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            var clean = text.Replace("0x", string.Empty).Replace("0X", string.Empty)
+                            .Replace(" ", string.Empty).Trim();
+            if (clean.Length == 0 || clean.Length > 8)
+                return false;
+
+            return uint.TryParse(clean, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out address);
+        }
+
+        /// <summary>解析内存长度：默认十进制，支持 "0x" 前缀表示十六进制。</summary>
+        private static bool TryParseMemorySize(string? text, out uint size)
+        {
+            size = 0;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            var trimmed = text.Trim();
+            if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                return uint.TryParse(trimmed.Substring(2), NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture, out size);
+            }
+
+            return uint.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out size);
+        }
 
         /// <summary>
         /// 构造错误日志行的方向文本：请求→响应 CAN ID 对（如 "7E4→7EC"）。
@@ -917,7 +1015,141 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>UDS 请求固定前缀预览（SID + 子功能 + DID，由 ComboBox 选择决定，只读不可编辑）。</summary>
+        #region 0x19 状态掩码多选（8 位，勾选合成 1 字节）
+
+        /// <summary>默认状态掩码：0x00，即下拉复选框默认一个也不选中，由用户按需勾选。</summary>
+        private const byte DefaultStatusMask = 0x00;
+
+        /// <summary>0x19 状态掩码各 bit 的可选项（8 项，默认全选）。</summary>
+        public ObservableCollection<DtcStatusBitOption> StatusMaskOptions { get; } = new();
+
+        /// <summary>仅 0x19 且子功能为 0x01/0x02（ByStatusMask）时显示状态掩码多选下拉。</summary>
+        public bool IsStatusMaskSelectorVisible =>
+            _selectedService?.Sid == 0x19 && SelectedSubFunction?.Value is 0x01 or 0x02;
+
+        /// <summary>当前勾选位合成的 1 字节状态掩码。</summary>
+        public byte StatusMaskByte
+        {
+            get
+            {
+                byte mask = 0;
+                foreach (var option in StatusMaskOptions)
+                {
+                    if (option.IsChecked)
+                        mask |= option.Value;
+                }
+                return mask;
+            }
+        }
+
+        /// <summary>下拉按钮显示文本：十六进制掩码 + 已选位数。</summary>
+        public string StatusMaskDisplay =>
+            $"0x{StatusMaskByte:X2} ({StatusMaskOptions.Count(o => o.IsChecked)}/8)";
+
+        private void InitializeStatusMaskOptions()
+        {
+            (DtcStatusBit Bit, string Name)[] bits =
+            {
+                (DtcStatusBit.TestFailed, "0x01 - 当前测试失败 (testFailed)"),
+                (DtcStatusBit.TestFailedThisOperationCycle, "0x02 - 本循环测试失败 (testFailedThisOperationCycle)"),
+                (DtcStatusBit.PendingDtc, "0x04 - 待定DTC (pendingDTC)"),
+                (DtcStatusBit.ConfirmedDtc, "0x08 - 已确认DTC (confirmedDTC)"),
+                (DtcStatusBit.TestNotCompletedSinceLastClear, "0x10 - 清码后未完成测试 (testNotCompletedSinceLastClear)"),
+                (DtcStatusBit.TestFailedSinceLastClear, "0x20 - 清码后测试失败 (testFailedSinceLastClear)"),
+                (DtcStatusBit.TestNotCompletedThisOperationCycle, "0x40 - 本循环未完成测试 (testNotCompletedThisOperationCycle)"),
+                (DtcStatusBit.WarningIndicatorRequested, "0x80 - 请求点亮故障灯 (warningIndicatorRequested)"),
+            };
+
+            bool allChecked = DefaultStatusMask == 0xFF;
+            foreach (var (bit, name) in bits)
+            {
+                var option = new DtcStatusBitOption((byte)bit, name, allChecked);
+                option.PropertyChanged += OnStatusMaskOptionChanged;
+                StatusMaskOptions.Add(option);
+            }
+        }
+
+        private void OnStatusMaskOptionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName != nameof(DtcStatusBitOption.IsChecked)) return;
+
+            RaisePropertyChanged(nameof(StatusMaskByte));
+            RaisePropertyChanged(nameof(StatusMaskDisplay));
+
+            // 0x19 01/02 的实际发送字节来自下拉：单一数据源，避免与手输框双源漂移
+            if (IsStatusMaskSelectorVisible)
+                DataPayload = StatusMaskByte.ToString("X2");
+        }
+
+        /// <summary>把当前勾选结果写入 DataPayload（进入 0x19 01/02 时调用）。</summary>
+        private void SyncStatusMaskToPayload()
+        {
+            if (IsStatusMaskSelectorVisible)
+                DataPayload = StatusMaskByte.ToString("X2");
+        }
+
+        #endregion
+
+        private string _memoryAddressText = "FB000000";
+
+        /// <summary>
+        /// 0x23 读取内存的起始地址（HEX，最多 8 位）。修改后立即刷新 ALFID/报文预览。
+        /// </summary>
+        public string MemoryAddressText
+        {
+            get => _memoryAddressText;
+            set
+            {
+                if (SetProperty(ref _memoryAddressText, value))
+                {
+                    RaisePropertyChanged(nameof(MemoryRequestPreview));
+                    UpdateRequestPreview();
+                }
+            }
+        }
+
+        private string _memorySizeText = "16";
+        /// <summary>
+        /// 0x23 读取长度（DEC 或 0xHEX，1~2048）。修改后立即刷新 ALFID/报文预览。
+        /// </summary>
+        public string MemorySizeText
+        {
+            get => _memorySizeText;
+            set
+            {
+                if (SetProperty(ref _memorySizeText, value))
+                {
+                    RaisePropertyChanged(nameof(MemoryRequestPreview));
+                    UpdateRequestPreview();
+                }
+            }
+        }
+
+        /// <summary>
+        /// 0x23 专用预览：自动推导的 ALFID 与完整请求报文（如 "ALFID=0x14  23 14 FB 00 00 00 10"）。
+        /// 参数非法时返回具体校验原因，便于 UI 直接提示。
+        /// </summary>
+        public string MemoryRequestPreview
+        {
+            get
+            {
+                if (!TryBuildMemoryReadParameters(out byte[] addressBytes, out byte[] sizeBytes, out string error))
+                    return $"参数无效：{error}";
+
+                byte alfid = (byte)((sizeBytes.Length << 4) | addressBytes.Length);
+                var request = new byte[2 + addressBytes.Length + sizeBytes.Length];
+                request[0] = 0x23;
+                request[1] = alfid;
+                Array.Copy(addressBytes, 0, request, 2, addressBytes.Length);
+                Array.Copy(sizeBytes, 0, request, 2 + addressBytes.Length, sizeBytes.Length);
+
+                return $"ALFID=0x{alfid:X2}  {UdsMessageFormatter.BytesToHex(request)}";
+            }
+        }
+
+        /// <summary>
+        /// UDS 请求固定前缀预览（SID + 子功能 + DID，由 ComboBox 选择决定，只读不可编辑）。
+        /// </summary>
         private string _udsRequestPrefix = string.Empty;
         public string UdsRequestPrefix
         {
@@ -1375,10 +1607,23 @@ namespace Allinone.ViewModels
                 DataPayload = "01";
             }
 
+            // 0x19 01/02：状态掩码由多选下拉合成后写入 payload（单一数据源）
+            SyncStatusMaskToPayload();
+
+            // 0x23 ReadMemoryByAddress：切换到该服务时确保地址/长度具有可用默认值
+            if (_selectedService?.Sid == 0x23)
+            {
+                if (string.IsNullOrWhiteSpace(MemoryAddressText)) MemoryAddressText = "FB000000";
+                if (string.IsNullOrWhiteSpace(MemorySizeText)) MemorySizeText = "16";
+            }
+
             UpdateRequestPreview();
 
             RaisePropertyChanged(nameof(DataPayloadWatermark));
             RaisePropertyChanged(nameof(IsDataPayloadEnabled));
+            RaisePropertyChanged(nameof(IsMemoryReadService));
+            RaisePropertyChanged(nameof(MemoryRequestPreview));
+            RaisePropertyChanged(nameof(IsStatusMaskSelectorVisible));
 
             // 服务切换后重置批量进度显示为空闲状态（0 / 当前 DID 预设总数）
             ResetBatchProgressDisplay();
@@ -1421,8 +1666,12 @@ namespace Allinone.ViewModels
                     DataPayload = "01";
                 }
             }
+
+            // 0x19 01/02：子功能切换后按当前勾选位重新合成掩码（含服务切换路径）
+            SyncStatusMaskToPayload();
             RaisePropertyChanged(nameof(DataPayloadWatermark));
             RaisePropertyChanged(nameof(IsDataPayloadEnabled));
+            RaisePropertyChanged(nameof(IsStatusMaskSelectorVisible));
             UpdateRequestPreview();
         }
 
@@ -1434,7 +1683,7 @@ namespace Allinone.ViewModels
         ///   - 1 个 SubFunc+DID 顺序服务(0x31)
         ///   - 1 个 DID+SubFunc 逆序服务(0x2F 特殊分支)
         ///   - 0x14: SID + GroupOfDTC（默认 FFFFFF 清除所有 DTC 组，GroupOfDTC 恒取自下拉选中的 DTC 组，忽略 DataPayload 框）
-        ///   - 0x23: 仅 SID，其余数据由用户在 payload 输入
+        ///   - 0x23: SID + ALFID + MemoryAddress + MemorySize（地址/长度来自 0x23 专用输入区）
         /// </summary>
         private string BuildUdsRequestPrefix()
         {
@@ -1443,20 +1692,35 @@ namespace Allinone.ViewModels
             var parts = new List<string> { _selectedService.Sid.ToString("X2") };
 
             // 0x14: SID + GroupOfDTC（默认 FFFFFF 清除所有 DTC 组）
-            // 0x23: 仅 SID，其余数据由用户在 payload 输入
-            if (_selectedService.Sid == 0x14 || _selectedService.Sid == 0x23)
+            if (_selectedService.Sid == 0x14)
             {
-                if (_selectedService.Sid == 0x14)
+                // 0x14 的 GroupOfDTC 恒取自下拉选中的 DTC 组（SelectedSubFunction.Payload），
+                // DataPayload 框完全无效（追加到 DTC 组之后会导致 ECU 否定响应 NRC），故忽略该框。
+                var group = _selectedSubFunction?.Payload ?? new byte[] { 0xFF, 0xFF, 0xFF };
+                if (group.Length == 3)
                 {
-                    // 0x14 的 GroupOfDTC 恒取自下拉选中的 DTC 组（SelectedSubFunction.Payload），
-                    // DataPayload 框完全无效（追加到 DTC 组之后会导致 ECU 否定响应 NRC），故忽略该框。
-                    var group = _selectedSubFunction?.Payload ?? new byte[] { 0xFF, 0xFF, 0xFF };
-                    if (group.Length == 3)
-                    {
-                        parts.Add(group[0].ToString("X2"));
-                        parts.Add(group[1].ToString("X2"));
-                        parts.Add(group[2].ToString("X2"));
-                    }
+                    parts.Add(group[0].ToString("X2"));
+                    parts.Add(group[1].ToString("X2"));
+                    parts.Add(group[2].ToString("X2"));
+                }
+                return string.Join(" ", parts);
+            }
+
+            // 0x23: SID + ALFID + MemoryAddress + MemorySize（地址/长度来自专用输入区）
+            if (_selectedService.Sid == 0x23)
+            {
+                if (TryBuildMemoryReadParameters(out byte[] addressBytes, out byte[] sizeBytes, out _))
+                {
+                    byte alfid = (byte)((sizeBytes.Length << 4) | addressBytes.Length);
+                    parts.Add(alfid.ToString("X2"));
+                    foreach (byte b in addressBytes)
+                        parts.Add(b.ToString("X2"));
+                    foreach (byte b in sizeBytes)
+                        parts.Add(b.ToString("X2"));
+                }
+                else
+                {
+                    parts.Add("参数无效");
                 }
                 return string.Join(" ", parts);
             }
@@ -1603,13 +1867,17 @@ namespace Allinone.ViewModels
             _ => t.ToString()
         };
 
-        private static string EcuResetTypeName(EcuResetType t) => t switch
+        /// <summary>
+        /// 0x11 子功能展示名：直接取自 <see cref="UdsServiceRegistry"/>，
+        /// 与诊断日志第二列使用同一份文案，避免两处文案漂移。
+        /// </summary>
+        private static string EcuResetTypeName(EcuResetType t)
         {
-            EcuResetType.HardReset => "硬复位",
-            EcuResetType.KeyOffOnReset => "开关键复位",
-            EcuResetType.SoftReset => "软复位",
-            _ => t.ToString()
-        };
+            if (UdsServiceRegistry.Find(0x11) is { } info
+                && info.SubFunctions.TryGetValue((byte)t, out var name))
+                return name;
+            return t.ToString();
+        }
 
         /// <summary>
         /// 0x19 子功能展示名：直接取自 <see cref="UdsServiceRegistry"/>，
@@ -1875,7 +2143,23 @@ namespace Allinone.ViewModels
 
             // 构建数据负载
             byte[]? payload = null;
-            if (sid == 0x14)
+            if (sid == 0x23)
+            {
+                // 0x23 ReadMemoryByAddress：参数来自专用输入区，
+                // 按 Handler 契约装配 —— DataIdentifier = MemoryAddress，DataPayload = MemorySize。
+                if (!TryBuildMemoryReadParameters(out byte[] addressBytes, out byte[] sizeBytes, out string memoryError))
+                {
+                    LogWarn($"[UDS] 0x23 参数无效，请求已阻断: {memoryError}");
+                    AddDiagnosticLog(BuildErrorLogEntry(
+                        $"0x{sid:X2}",
+                        UdsResponseStatus.Validation,
+                        memoryError));
+                    return;
+                }
+                didBytes = addressBytes;
+                payload = sizeBytes;
+            }
+            else if (sid == 0x14)
             {
                 // 0x14 ClearDiagnosticInformation：GroupOfDTC 恒取自下拉选中的 DTC 组（SelectedSubFunction.Payload）。
                 // DTC 组已通过下拉选择，DataPayload 框对 0x14 无效（已禁用且忽略），仅发送 DTC 组，

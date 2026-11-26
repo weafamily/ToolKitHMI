@@ -9,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media;
 using Prism.Commands;
 using Prism.Mvvm;
 using Prism.Navigation.Regions;
@@ -50,7 +49,6 @@ namespace Allinone.ViewModels
         private bool _canfdSupported;
         private bool _brsEnabled;
         private bool _isBusOn;
-        private double _messageRate = -1;
         private double _busLoad = -1;
         private long _errorFrameCount = -1;
         private bool _isConnecting;
@@ -62,11 +60,12 @@ namespace Allinone.ViewModels
 
         // 报文发送属性
         private string _sendId = "0x400";
+        private bool _sendIsExtended;
         private string _sendDlc = "8";
         private int? _sendChannel = 0;
         private string _sendPeriod = "100";
         private bool _isPeriodicSendChecked;
-        private CanFrameType _sendFrameType = CanFrameType.STD;
+        private CanFrameFormat _sendFrameFormat = CanFrameFormat.CAN;
         // 发送数据唯一预设源（默认模板）：_sendData 初始值与其一致，
         // DLC 扩长补位时新增字节按此模板对应位置填充，超出（8 字节）用 0x00 补足。
         private static readonly byte[] PresetDefaultData = { 0x00, 0x40, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00 };
@@ -132,18 +131,20 @@ namespace Allinone.ViewModels
             string? SendId,
             string? SendDlc,
             string? SendData,
-            CanFrameType FrameType,
+            CanFrameFormat FrameFormat,
             bool BrsEnabled,
-            bool CanfdSupported);
+            bool CanfdSupported,
+            bool IsExtended);
 
         /// <summary>已解析、已按 DLC 归一化的发送帧（不含时间戳，时间戳每拍重建以保证 TX 时间准确）。</summary>
         private sealed record PreparedTxFrame(
             int Channel,
             uint Id,
             byte[] Data,
-            CanFrameType FrameType,
+            CanFrameFormat FrameFormat,
             bool IsCanFd,
-            bool BitRateSwitch);
+            bool BitRateSwitch,
+            bool IsExtended);
 
         /// <summary>组帧缓存快照：键 + 重试设置 + 解析结果（null 表示配置非法，已输出告警）。</summary>
         private sealed record TxFrameCache(TxFrameKey Key, bool AllowTimeoutRetry, PreparedTxFrame? Frame);
@@ -171,10 +172,7 @@ namespace Allinone.ViewModels
         private static long CurrentTimestampUs() =>
             (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
         private readonly object _mergeLock = new();
-        private long _totalMessageCount;
-        private Timer? _rateTimer;
-        private long _lastTickCount;
-        private long _lastMessageCount;  // Fix: 改为 long，避免高频场景 int 溢出
+        private Timer? _statisticsTimer;
         private int _isFlushing;
         /// <summary>OpenTMaster 按钮消抖：上次点击时间戳（ms）</summary>
         private long _lastOpenGuiClickMs;
@@ -298,7 +296,14 @@ namespace Allinone.ViewModels
         public CanBaudrateInfo? SelectedCanBaudrate
         {
             get => _selectedCanBaudrate;
-            set { if (SetProperty(ref _selectedCanBaudrate, value)) NotifyCommandState(); }
+            set
+            {
+                if (SetProperty(ref _selectedCanBaudrate, value))
+                {
+                    NotifyCommandState();
+                    RaisePropertyChanged(nameof(BusConfigText));
+                }
+            }
         }
 
         /// <summary>CAN FD 波特率选项列表</summary>
@@ -363,6 +368,7 @@ namespace Allinone.ViewModels
 
                     NotifyCommandState();
                     RaisePropertyChanged(nameof(IsBrsEnabled));
+                    RaisePropertyChanged(nameof(BusConfigText));
                 }
             }
         }
@@ -399,6 +405,7 @@ namespace Allinone.ViewModels
                     RaisePropertyChanged(nameof(CanSendEnabled));
                     RaisePropertyChanged(nameof(IsNotBusOn));
                     RaisePropertyChanged(nameof(IsBrsEnabled));
+                    RaisePropertyChanged(nameof(IsExtFrameEditable));
                 }
             }
         }
@@ -422,33 +429,27 @@ namespace Allinone.ViewModels
         public BatchObservableCollection<CanMessageModel> Messages { get; } = new();
 
         /// <summary>
-        /// 消息速率（条/秒，VM 自算）。
-        /// -1 表示统计未启动（未连接/BusOff/断开后复位），与 <see cref="BusLoad"/> 的降级语义一致。
+        /// 统计栏总线配置摘要：当前 CAN 波特率 + CAN/CAN FD 模式 + 发送 ID 格式（标准/扩展）。
+        /// 配置变更时由相关 setter 主动通知。
         /// </summary>
-        public double MessageRate
+        public string BusConfigText
         {
-            get => _messageRate;
-            set
+            get
             {
-                if (SetProperty(ref _messageRate, value))
-                {
-                    // 派生文本属性联动通知（MessageRateText 由 MessageRate 计算得出）
-                    RaisePropertyChanged(nameof(MessageRateText));
-                }
+                var baudText = SelectedCanBaudrate != null
+                    ? $"{SelectedCanBaudrate.RealValue}bit/s"
+                    : "--bit/s";
+                var modeText = CanfdSupported ? "CanFd ISO" : "CAN";
+                var frameText = SendIsExtended ? "Extended Frame" : "Standard Frame";
+                return $"{baudText} {modeText} {frameText}";
             }
         }
 
         /// <summary>
-        /// 消息速率显示文本：有效值格式化为 "xx.x"，-1（统计未启动）显示 "--"。
-        /// 与 <see cref="BusLoadText"/> 同模式的消息文本计算属性（AGENTS §13.5.4）。
-        /// </summary>
-        public string MessageRateText => MessageRate < 0 ? "--" : $"{MessageRate:F1}";
-
-        /// <summary>
         /// 当前通道 CAN 总线负载率（0.0~100.0，百分数值不带 % 号）。
         /// -1 表示不支持或未连接（NullCanService 恒为 -1；硬件查询失败亦降级为 -1）。
-        /// 由速率统计定时器（2 秒周期）经 <see cref="QueryBusLoadAsync"/> 异步刷新；
-        /// setter 公开以支持单元测试直接赋值（与 <see cref="MessageRate"/> 同模式）。
+        /// 由总线统计定时器（2 秒周期）经 <see cref="QueryBusLoadAsync"/> 异步刷新；
+        /// setter 公开以支持单元测试直接赋值。
         /// </summary>
         public double BusLoad
         {
@@ -472,7 +473,7 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 自本次连接起累计收到的总线错误帧数（硬件级 ACK/位填充/CRC 等错误事件，
         /// 与 TOSUN 官方工具的 ACK_error 计数行同语义）。-1 表示未连接/不支持。
-        /// 与速率统计同周期 2s 轮询刷新；>0 时红色告警显示。
+        /// 与总线统计同周期 2s 轮询刷新。
         /// </summary>
         public long ErrorFrameCount
         {
@@ -482,26 +483,12 @@ namespace Allinone.ViewModels
                 if (SetProperty(ref _errorFrameCount, value))
                 {
                     RaisePropertyChanged(nameof(ErrorFrameText));
-                    RaisePropertyChanged(nameof(ErrorFrameBrush));
                 }
             }
         }
 
         /// <summary>错误帧计数显示文本：-1 显示 "--"，否则为累计数值。</summary>
         public string ErrorFrameText => ErrorFrameCount < 0 ? "--" : ErrorFrameCount.ToString();
-
-        /// <summary>错误帧计数前景色：>0 告警红，否则正常蓝。</summary>
-        public SolidColorBrush ErrorFrameBrush => ErrorFrameCount > 0 ? StatAlertBrush : StatNormalBrush;
-
-        private static readonly SolidColorBrush StatNormalBrush = CreateFrozenBrush(0x19, 0x76, 0xD2);
-        private static readonly SolidColorBrush StatAlertBrush = CreateFrozenBrush(0xE5, 0x39, 0x35);
-
-        private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
-        {
-            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-            brush.Freeze();
-            return brush;
-        }
 
         #endregion
 
@@ -529,7 +516,43 @@ namespace Allinone.ViewModels
         public string SendId
         {
             get => _sendId;
-            set => SetProperty(ref _sendId, value);
+            set
+            {
+                if (SetProperty(ref _sendId, value)
+                    && !SendIsExtended
+                    && ParseHexId(value) > 0x7FF)
+                {
+                    // ID 超过 11 位范围时自动切到扩展帧，避免"输入合法但标准帧无法发送"
+                    SetProperty(ref _sendIsExtended, true, nameof(SendIsExtended));
+                    RaisePropertyChanged(nameof(BusConfigText));
+                }
+            }
+        }
+
+        /// <summary>
+        /// 发送帧是否使用 29 位扩展标识符（false = 11 位标准帧）。
+        /// 直接传递给驱动层（Kvaser canMSG_EXT / TOSUN FIsExt），不再按 ID 数值推断，
+        /// 因此支持低 ID 扩展帧（例如 0x100 的 29 位帧）。
+        /// </summary>
+        public bool SendIsExtended
+        {
+            get => _sendIsExtended;
+            set
+            {
+                if (value == _sendIsExtended)
+                    return;
+
+                // 标准帧不允许超过 0x7FF；拒绝切换并通知 UI 回弹勾选状态
+                if (!value && ParseHexId(SendId) > 0x7FF)
+                {
+                    LogWarn("[CAN] 当前 CanId 超过 0x7FF，不能切换为标准帧");
+                    RaisePropertyChanged(nameof(SendIsExtended));
+                    return;
+                }
+
+                if (SetProperty(ref _sendIsExtended, value))
+                    RaisePropertyChanged(nameof(BusConfigText));
+            }
         }
 
         /// <summary>发送报文 DLC</summary>
@@ -622,17 +645,17 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>帧类型</summary>
-        public CanFrameType SendFrameType
+        /// <summary>帧格式：经典 CAN / CAN FD（标准帧与扩展帧由 IsExtFrame / SendIsExtended 单独表达）</summary>
+        public CanFrameFormat SendFrameFormat
         {
-            get => _sendFrameType;
+            get => _sendFrameFormat;
             set
             {
-                if (SetProperty(ref _sendFrameType, value))
+                if (SetProperty(ref _sendFrameFormat, value))
                 {
                     // 先修正越界的 DLC 值，再替换选项集合，避免 ComboBox 选中项丢失
-                    // 切换到 STD 时，若当前 DLC > 8 则重置为 8
-                    if (value == CanFrameType.STD && int.TryParse(_sendDlc, out int dlc) && dlc > 8)
+                    // 切换到 CAN 时，若当前 DLC > 8 则重置为 8
+                    if (value == CanFrameFormat.CAN && int.TryParse(_sendDlc, out int dlc) && dlc > 8)
                         SendDlc = "8";
                     RaisePropertyChanged(nameof(SendDataMaxBytes));
                     RegenerateDlcOptions();
@@ -726,10 +749,10 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>帧类型选项（来自 CanFrameType 枚举）</summary>
-        public ObservableCollection<CanFrameType> FrameTypes { get; } = new(Enum.GetValues<CanFrameType>());
+        /// <summary>帧格式选项（来自 CanFrameFormat 枚举）</summary>
+        public ObservableCollection<CanFrameFormat> FrameFormats { get; } = new(Enum.GetValues<CanFrameFormat>());
 
-        /// <summary>DLC 选项（根据帧类型动态生成）</summary>
+        /// <summary>DLC 选项（根据帧格式动态生成）</summary>
         public ObservableCollection<string> DlcOptions { get; private set; } = new() { "0", "1", "2", "3", "4", "5", "6", "7", "8" };
 
         #endregion
@@ -748,6 +771,13 @@ namespace Allinone.ViewModels
         /// 发送数据（SendData）保持可编辑，运行中实时改数据是合理用法。
         /// </summary>
         public bool IsSendConfigEditable => !IsPeriodicRunning;
+
+        /// <summary>
+        /// 工具栏 IsExtFrame 复选框是否可用：总线运行中与周期发送期间均锁定。
+        /// 该开关决定驱动层发送帧格式（标准/扩展），与相邻的 Canfd/Brs 工具栏配置保持一致，
+        /// Bus On 后禁止切换，避免运行期发送语义漂移。
+        /// </summary>
+        public bool IsExtFrameEditable => !IsBusOn && !IsPeriodicRunning;
 
         /// <summary>切换报文发送面板展开/折叠</summary>
         public ICommand ToggleSendPanelCommand { get; }
@@ -871,7 +901,7 @@ namespace Allinone.ViewModels
         /// <para>3. IsTosunMappingLoaded() — TOSUN 专用：检查通道映射是否已从 TSMaster 加载</para>
         /// <para>4. AttachMessageObserver() — 注册报文观察者 + 启动批量刷新/超时清除定时器</para>
         /// <para>5. ConnectChannelDetailedAsync() → 驱动 ConnectHardwareAsync() — 打开通道/设置波特率/启动总线</para>
-        /// <para>6. StartRateCounter() — 启动 2 秒周期速率统计 + 总线负载率轮询</para>
+        /// <para>6. StartStatisticsTimer() — 启动 2 秒周期总线统计轮询（负载率/错误帧）</para>
         /// <para>调用链验证（2026-08）：CanChannelConfig 全字段原样传递至 KvaserCanService / TosunCanService，无截断。</para>
         /// <para>按钮禁用：通过 DelegateCommand.CanExecute 中 !IsConnecting 控制，Bus 按钮在连接/断开过程中自动灰化。</para>
         /// </summary>
@@ -890,7 +920,7 @@ namespace Allinone.ViewModels
                 catch (Exception ex)
                 {
                     // 断开分支兜底（§14.3 try-catch 全覆盖）：DisconnectBusAsync 体内自吞异常，
-                    // 但其 finally（DetachMessageObserver/StopRateCounter）抛出的异常仍会外逸，
+                    // 但其 finally（DetachMessageObserver/StopStatisticsTimer）抛出的异常仍会外逸，
                     // 此处记录以保命令体全覆盖；AsyncCommandGuard 为最终兜底
                     LogError(ex, "[CAN] 关闭总线失败");
                 }
@@ -945,7 +975,7 @@ namespace Allinone.ViewModels
                     }
 
                     IsBusOn = true;
-                    StartRateCounter();
+                    StartStatisticsTimer();
                     LogInfo($"[CAN] 总线已开启 | {config}");
                 }
                 catch (CanServiceException ex)
@@ -981,7 +1011,7 @@ namespace Allinone.ViewModels
             finally
             {
                 DetachMessageObserver();
-                StopRateCounter();
+                StopStatisticsTimer();
             }
         }
 
@@ -1155,8 +1185,8 @@ namespace Allinone.ViewModels
         /// <list type="table">
         /// <listheader><term>Config 字段</term><description>来源 UI 绑定</description></listheader>
         /// <item><term>ChannelNumber</term><description> SelectedCanChannel.ChannelValue → Kvaser:canOpenChannel / TOSUN:tsapp_set_mapping</description></item>
-        /// <item><term>Baudrate</term><description> SelectedCanBaudrate.RealValue →（bps，如 500000）→ Kvaser:canSetBusParams（直接 bps） / TOSUN:tsapp_configure_baudrate_can（调用点 Baudrate / 1000.0f 转 kbps）</description></item>
-        /// <item><term>FdBaudrate</term><description> SelectedCanfdBaudrate.RealValue →（bps，如 2000000）→ Kvaser:canSetBusParamsFd（直接 bps） / TOSUN:tsapp_configure_baudrate_canfd（调用点 FdBaudrate / 1000.0f 转 kbps）</description></item>
+        /// <item><term>Baudrate</term><description> SelectedCanBaudrate.RealValue →（bps，如 500000）→ Kvaser:canSetBusParams（bps → canlib 预置常量） / TOSUN:tsapp_configure_baudrate_can（调用点 Baudrate / 1000.0f 转 kbps）</description></item>
+        /// <item><term>FdBaudrate</term><description> SelectedCanfdBaudrate.RealValue →（bps，如 2000000）→ Kvaser:canSetBusParamsFd（bps → canlib 预置 FD 常量） / TOSUN:tsapp_configure_baudrate_canfd（调用点 FdBaudrate / 1000.0f 转 kbps）</description></item>
         /// <item><term>IsCanFdEnabled</term><description> CanfdSupported ToggleButton → Kvaser:canOPEN_CAN_FD flag / TOSUN:FD 波特率条件调用</description></item>
         /// <item><term>EnableBitRateSwitch</term><description> CanfdSupported &amp;&amp; BrsEnabled → 不传给连接 API，BRS 是逐帧标志位（发送时 canFDMSG_BRS / FIsBRS）</description></item>
         /// <item><term>TosunHardwareIndex/Channel/DeviceSubType</term><description> SelectedCanChannel 对应字段 → TOSUN 映射 API 兜底值</description></item>
@@ -1262,7 +1292,6 @@ namespace Allinone.ViewModels
                 Interlocked.Increment(ref _droppedCount);
             }
             _messageQueue.Enqueue(model);
-            Interlocked.Increment(ref _totalMessageCount);
         }
 
         /// <summary>批量刷新消息到 UI（由 DispatcherTimer 在 UI 线程调用）</summary>
@@ -1328,8 +1357,8 @@ namespace Allinone.ViewModels
                             existing.RawData = src.RawData;
                             existing.Timestamp = src.Timestamp;
                             existing.Length = src.Length;
-                            existing.FrameTypeDisplay = src.FrameTypeDisplay;
-                            existing.FrameType = src.FrameType;
+                            existing.FrameFormatDisplay = src.FrameFormatDisplay;
+                            existing.IdFormatDisplay = src.IdFormatDisplay;
                             existing.BrsDisplay = src.BrsDisplay;
                             existing.LastUpdated = DateTime.Now;
                         }
@@ -1384,9 +1413,9 @@ namespace Allinone.ViewModels
                     IsBusOn = false;
                     DetachMessageObserver();
                     // P1-1 修复：Faulted 分支补齐速率计时器清理（与正常断开路径对称——
-                    // 总线关闭清理三件套：IsBusOn=false + DetachObserver + StopRateCounter），
-                    // 否则 _rateTimer 持续运行泄漏（KeepAlive 页面常驻）。
-                    StopRateCounter();
+                    // 总线关闭清理三件套：IsBusOn=false + DetachObserver + StopStatisticsTimer），
+                    // 否则 _statisticsTimer 持续运行泄漏（KeepAlive 页面常驻）。
+                    StopStatisticsTimer();
 
                     // C-12 修复：Faulted 时主动断开硬件通道，停止底层接收循环，
                     // 避免错误帧持续涌入内部队列导致无法恢复。
@@ -1431,9 +1460,10 @@ namespace Allinone.ViewModels
             // 接收侧经首帧校准后保留硬件 μs 级相对精度，发送侧为发送时刻的进程相对微秒
             var ts = FormatTimestamp(s_epochWall.AddMicroseconds(message.TimestampUs));
             var dataHex = FormatRawData(message.GetDataCopy());
-            // 通过 ID 范围判断是否为扩展帧(11 位 vs 29 位 ID)
-            var idStr = CanMessageFormatter.FormatIdentifier(message.Id);
-            var frameTypeDisplay = CanMessageFormatter.FormatFrameTypeDisplay(message.IsCanFd, message.Id);
+            // 使用驱动提供的显式扩展标志，支持低 ID 扩展帧
+            var idStr = CanMessageFormatter.FormatIdentifier(message.Id, message.IsExtended);
+            var frameFormatDisplay = CanMessageFormatter.FormatFrameFormatDisplay(message.IsCanFd);
+            var idFormatDisplay = CanMessageFormatter.FormatIdFormatDisplay(message.IsExtended);
 
             return new CanMessageModel
             {
@@ -1446,7 +1476,8 @@ namespace Allinone.ViewModels
                     CanDirectionType.Rx => CanDirectionType.Rx,
                     _ => CanDirectionType.Tx // 默认映射为 Tx（防御性处理）
                 },
-                FrameTypeDisplay = frameTypeDisplay,
+                FrameFormatDisplay = frameFormatDisplay,
+                IdFormatDisplay = idFormatDisplay,
                 Length = message.DataLength,
                 RawData = dataHex,
                 Countdown = "",
@@ -1456,35 +1487,17 @@ namespace Allinone.ViewModels
 
         #endregion
 
-        #region 速率统计
+        #region 总线统计
 
-        private void StartRateCounter()
+        private void StartStatisticsTimer()
         {
-            _lastMessageCount = 0;
-            _lastTickCount = Environment.TickCount64;
-
-            // 性能优化§七:速率统计周期从 1000ms 调整为 2000ms,
-            // 降低 Dispatcher 调度频率(每秒少一次 UI 线程封送),用户感知精度仍足够。
-            _rateTimer = new Timer(_ =>
+            // 2 秒周期轮询总线负载率与 RX 错误帧数；
+            // 统一在后台线程发起、结果经 Query*Async 内部封送 UI，降低 Dispatcher 调度频率。
+            _statisticsTimer = new Timer(_ =>
             {
                 // 应用关闭时跳过此轮（Dispatcher 已不可用）
                 if (!UiDispatcher.CheckAccess() && UiDispatcher.GetSafeDispatcher() == null)
                     return;
-
-                var now = Environment.TickCount64;
-                var elapsed = (now - Interlocked.Read(ref _lastTickCount)) / 1000.0;
-                if (elapsed < 0.5) return;
-
-                var currentCount = Interlocked.Read(ref _totalMessageCount);
-                // Fix: _lastMessageCount 改为 long，避免强转 int 导致溢出
-                var delta = currentCount - Interlocked.Exchange(ref _lastMessageCount, currentCount);
-                Interlocked.Exchange(ref _lastTickCount, now);
-
-                var rate = delta / elapsed;
-                UiDispatcher.TryBeginInvoke(() =>
-                {
-                    MessageRate = Math.Round(rate, 1);
-                }, DispatcherPriority.Background);
 
                 // 同周期轮询总线负载率（Kvaser canBusStatistics / TOSUN 系统变量，均支持）
                 var channel = _canManager.GetConnectedChannel();
@@ -1508,7 +1521,7 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 查询当前通道总线负载率并封送 UI 更新。
-        /// 查询失败（如驱动异常）按不支持处理置 -1，不中断速率统计循环（§5.1 分层：异常在此降级不外抛）。
+        /// 查询失败（如驱动异常）按不支持处理置 -1，不中断总线统计循环（§5.1 分层：异常在此降级不外抛）。
         /// </summary>
         /// <param name="channel">当前连接的通道编号</param>
         private async Task QueryBusLoadAsync(int channel)
@@ -1543,12 +1556,11 @@ namespace Allinone.ViewModels
             }
         }
 
-        private void StopRateCounter()
+        private void StopStatisticsTimer()
         {
-            _rateTimer?.Dispose();
-            _rateTimer = null;
-            // 速率/负载率随统计停止复位为占位态（两个 Text 属性显示 "--"）
-            MessageRate = -1;
+            _statisticsTimer?.Dispose();
+            _statisticsTimer = null;
+            // 统计停止后负载率/错误帧数复位为占位态（Text 属性显示 "--"）
             BusLoad = -1;
             ErrorFrameCount = -1;
         }
@@ -1590,7 +1602,7 @@ namespace Allinone.ViewModels
             try
             {
                 var key = new TxFrameKey(
-                    SendChannel ?? 0, SendId, SendDlc, SendData, SendFrameType, BrsEnabled, CanfdSupported);
+                    SendChannel ?? 0, SendId, SendDlc, SendData, SendFrameFormat, BrsEnabled, CanfdSupported, SendIsExtended);
 
                 // 组帧缓存：配置未变时复用已解析/已归一化的数据，避免每拍重复 Hex 解析与数组分配；
                 // 时间戳不缓存，每拍用当前时间构造 CanMessage，保证 TX 显示时间准确。
@@ -1608,10 +1620,11 @@ namespace Allinone.ViewModels
                     id: frame.Id,
                     data: frame.Data,
                     direction: CanDirectionType.Tx,
-                    frameType: frame.FrameType,
+                    frameFormat: frame.FrameFormat,
                     isCanFd: frame.IsCanFd,
                     bitRateSwitch: frame.BitRateSwitch,
-                    allowTimeoutRetry: allowTimeoutRetry);
+                    allowTimeoutRetry: allowTimeoutRetry,
+                    isExtended: frame.IsExtended);
 
                 var success = await _canManager.SendAsync(message);
 
@@ -1623,7 +1636,7 @@ namespace Allinone.ViewModels
 
                     // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
                     var txModel = MapToViewModel(message);
-                    txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
+                    txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
                     EnqueueMessage(txModel);
                     return true;
                 }
@@ -1897,6 +1910,7 @@ namespace Allinone.ViewModels
             _periodicRunner.Start();
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
+            RaisePropertyChanged(nameof(IsExtFrameEditable));
             LogInfo($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
             return Task.CompletedTask;
         }
@@ -1931,6 +1945,7 @@ namespace Allinone.ViewModels
             Interlocked.Increment(ref _periodicRunId);
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
+            RaisePropertyChanged(nameof(IsExtFrameEditable));
             LogInfo("[CAN] 停止周期触发");
         }
 
@@ -2014,6 +2029,16 @@ namespace Allinone.ViewModels
         private PreparedTxFrame? BuildTxFrame(TxFrameKey key)
         {
             var id = ParseHexId(key.SendId);
+            if (id > 0x1FFFFFFF)
+            {
+                LogWarn("[CAN] CanId 超出 29 位范围（最大 0x1FFFFFFF）");
+                return null;
+            }
+            if (!key.IsExtended && id > 0x7FF)
+            {
+                LogWarn("[CAN] 标准帧 CanId 不能超过 0x7FF，请勾选 Ext ID 或修改 CanId");
+                return null;
+            }
             var data = ParseHexData(key.SendData);
             var sourceLength = data.Length;
 
@@ -2030,9 +2055,9 @@ namespace Allinone.ViewModels
                 return null;
             }
 
-            var isCanFd = data.Length > 8 || key.FrameType == CanFrameType.FD;
+            var isCanFd = data.Length > 8 || key.FrameFormat == CanFrameFormat.CANFD;
             // 通道未开启 FD 时，阻止发送 FD 帧，避免驱动层异常
-            if (!key.CanfdSupported && (key.FrameType == CanFrameType.FD || isCanFd))
+            if (!key.CanfdSupported && (key.FrameFormat == CanFrameFormat.CANFD || isCanFd))
             {
                 LogWarn("[CAN] 当前通道不支持 CAN FD，无法发送 FD 帧");
                 return null;
@@ -2042,9 +2067,10 @@ namespace Allinone.ViewModels
                 Channel: key.Channel,
                 Id: id,
                 Data: data,
-                FrameType: key.FrameType,
+                FrameFormat: key.FrameFormat,
                 IsCanFd: isCanFd,
-                BitRateSwitch: isCanFd && key.BrsEnabled);
+                BitRateSwitch: isCanFd && key.BrsEnabled,
+                IsExtended: key.IsExtended);
         }
 
         /// <summary>
@@ -2110,7 +2136,7 @@ namespace Allinone.ViewModels
         /// </summary>
         private void RegenerateDlcOptions()
         {
-            var newOptions = _sendFrameType == CanFrameType.FD
+            var newOptions = _sendFrameFormat == CanFrameFormat.CANFD
                 ? new[] { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15" }
                 : new[] { "0", "1", "2", "3", "4", "5", "6", "7", "8" };
 
@@ -2229,9 +2255,9 @@ namespace Allinone.ViewModels
                 try { DetachMessageObserver(); }
                 catch (Exception ex) { LogError(ex, "[CAN] Destroy 注销观察者异常"); }
 
-                // 4. 停止速率统计
-                try { StopRateCounter(); }
-                catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止速率统计异常"); }
+                // 4. 停止总线统计
+                try { StopStatisticsTimer(); }
+                catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止总线统计异常"); }
 
                 // 5. 清空合并字典，释放引用
                 // ConcurrentDictionary.Clear 无特定异常类型，不属容忍语境，按非容忍处理（AGENTS §5.2）

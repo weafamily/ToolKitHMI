@@ -96,37 +96,41 @@ public class CanMessageFormatterTests
     #region FormatIdentifier
 
     [Theory]
-    [InlineData(0x000, "0x000")]      // 标准帧最小
-    [InlineData(0x7FF, "0x7FF")]      // 标准帧最大
-    [InlineData(0x400, "0x400")]
-    public void FormatIdentifier_StandardFrame_Returns3Digits(uint id, string expected)
+    [InlineData(0x000, false, "0x000")]     // 标准帧最小
+    [InlineData(0x7FF, false, "0x7FF")]     // 标准帧最大
+    [InlineData(0x400, false, "0x400")]
+    [InlineData(0x800, true, "0x00000800")] // 扩展帧起点
+    [InlineData(0x1FFFFFFF, true, "0x1FFFFFFF")] // 扩展帧最大(29 位)
+    [InlineData(0x18ABCDEF, true, "0x18ABCDEF")]
+    [InlineData(0x100, true, "0x00000100")] // 低 ID 扩展帧：格式由显式标志决定,与数值无关
+    [InlineData(0x800, false, "0x800")]     // 高 ID 标准帧：显式标志优先于数值推断
+    public void FormatIdentifier_UsesExplicitFlag(uint id, bool isExtended, string expected)
     {
-        CanMessageFormatter.FormatIdentifier(id).Should().Be(expected);
-    }
-
-    [Theory]
-    [InlineData(0x800, "0x00000800")]   // 扩展帧起点
-    [InlineData(0x1FFFFFFF, "0x1FFFFFFF")]  // 扩展帧最大(29 位)
-    [InlineData(0x18ABCDEF, "0x18ABCDEF")]
-    public void FormatIdentifier_ExtendedFrame_Returns8Digits(uint id, string expected)
-    {
-        CanMessageFormatter.FormatIdentifier(id).Should().Be(expected);
+        CanMessageFormatter.FormatIdentifier(id, isExtended).Should().Be(expected);
     }
 
     #endregion
 
-    #region FormatFrameTypeDisplay
+    #region FormatFrameFormatDisplay
 
     [Theory]
-    [InlineData(true, 0x100, "FD")]    // FD 优先级最高
-    [InlineData(true, 0x800, "FD")]    // 即使是扩展帧 ID,FD 优先
-    [InlineData(false, 0x800, "EXT")]  // 非 FD + 扩展帧 ID
-    [InlineData(false, 0x1FFFFFFF, "EXT")]
-    [InlineData(false, 0x7FF, "STD")]  // 非 FD + 标准帧 ID
-    [InlineData(false, 0x000, "STD")]
-    public void FormatFrameTypeDisplay_ReturnsCorrectType(bool isCanFd, uint id, string expected)
+    [InlineData(true, "CANFD")]
+    [InlineData(false, "CAN")]
+    public void FormatFrameFormatDisplay_MapsProtocol(bool isCanFd, string expected)
     {
-        CanMessageFormatter.FormatFrameTypeDisplay(isCanFd, id).Should().Be(expected);
+        CanMessageFormatter.FormatFrameFormatDisplay(isCanFd).Should().Be(expected);
+    }
+
+    #endregion
+
+    #region FormatIdFormatDisplay
+
+    [Theory]
+    [InlineData(true, "EXT")]
+    [InlineData(false, "STD")]
+    public void FormatIdFormatDisplay_UsesExplicitFlag(bool isExtended, string expected)
+    {
+        CanMessageFormatter.FormatIdFormatDisplay(isExtended).Should().Be(expected);
     }
 
     #endregion

@@ -4,19 +4,46 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:b="http://schemas.microsoft.com/xaml/behaviors"
     xmlns:behaviors="clr-namespace:Allinone.Behaviors"
+    xmlns:controls="clr-namespace:Allinone.Controls"
     xmlns:converters="clr-namespace:Allinone.Converters"
     xmlns:prism="http://prismlibrary.com/"
     prism:ViewModelLocator.AutoWireViewModel="True"
     Background="Transparent">
 
     <UserControl.Resources>
-        <!--  提示文本前景色（AGENTS §13.5.4 零硬编码）。
-              ToolbarLabel  #616161 已随共享 ToolbarLabelStyle 提升至 Styles/ComboBoxStyles.xaml；
-              此处保留 CanToolView 专属的前景色：
-              PanelLabel    #555555 —— 白底对比度 7.0:1，与输入值 #333 保持层级差
-              StatValue     #7B1FA2 —— 统计数值强调紫  -->
-        <SolidColorBrush x:Key="PanelLabelForegroundBrush" Color="#555555" />
-        <SolidColorBrush x:Key="StatValueForegroundBrush" Color="#7B1FA2" />
+        <!--  CanToolView 语义色板（AGENTS §13.5.4 零硬编码）。
+              主色与共享 MaterialPrimaryBrush / ToolbarComboBoxStyle 同源 #1976D2，
+              统计数值改用主色强调，不再使用独立紫色相。  -->
+        <!--  中性色阶：主文字 / 次文字 / 辅助图形（图标与滚动条，不用于正文）  -->
+        <SolidColorBrush x:Key="CanToolTextPrimaryBrush" Color="#212121" />
+        <SolidColorBrush x:Key="CanToolTextSecondaryBrush" Color="#555555" />
+        <SolidColorBrush x:Key="CanToolAuxiliaryBrush" Color="#7A7D8A" />
+        <!--  结构性线条与浮层 / 滚动条，避免散落十六进制值  -->
+        <SolidColorBrush x:Key="CanToolAccentLineBrush" Color="#BDBDBD" />
+        <SolidColorBrush x:Key="CanToolSeparatorBrush" Color="#E0E0E0" />
+        <SolidColorBrush x:Key="CanToolPopupBorderBrush" Color="#90CAF9" />
+        <SolidColorBrush x:Key="CanToolScrollThumbBrush" Color="#A0A3B0" />
+        <SolidColorBrush x:Key="CanToolActiveSurfaceBrush" Color="#E8F0FE" />
+        <SolidColorBrush x:Key="CanToolItemSelectedBrush" Color="#D0E4FF" />
+        <SolidColorBrush x:Key="CanToolIconDisabledSurfaceBrush" Color="#F5F7FA" />
+        <SolidColorBrush x:Key="CanToolPrimaryBrush" Color="#1976D2" />
+        <SolidColorBrush x:Key="CanToolPrimaryHoverBrush" Color="#1565C0" />
+        <SolidColorBrush x:Key="CanToolPrimaryPressedBrush" Color="#0D47A1" />
+        <SolidColorBrush x:Key="CanToolPrimaryTintBrush" Color="#F0F6FF" />
+        <SolidColorBrush x:Key="CanToolPrimaryTintHoverBrush" Color="#E0EFFE" />
+        <SolidColorBrush x:Key="CanToolDisabledBrush" Color="#B0BEC5" />
+        <!--  禁用态使用纯中性灰，与启用态主蓝彻底分开，
+              避免“浅蓝 = 仍可操作”的误读  -->
+        <SolidColorBrush x:Key="CanToolDisabledAccentBrush" Color="#8E8E8E" />
+        <SolidColorBrush x:Key="CanToolDisabledAccentSoftBrush" Color="#D9D9D9" />
+        <SolidColorBrush x:Key="CanToolDisabledAccentFaintBrush" Color="#E5E5E5" />
+        <SolidColorBrush x:Key="CanToolDisabledSurfaceBrush" Color="#F7F7F7" />
+        <SolidColorBrush x:Key="CanToolDividerBrush" Color="#DDE0E8" />
+        <SolidColorBrush x:Key="CanToolSurfaceBrush" Color="#FEFEFF" />
+        <SolidColorBrush x:Key="CanToolRxRowBrush" Color="#F5F5F5" />
+        <SolidColorBrush x:Key="CanToolTxRowBrush" Color="#E8F5E9" />
+        <SolidColorBrush x:Key="CanToolRxHoverBrush" Color="#E4EAF0" />
+        <SolidColorBrush x:Key="CanToolTxHoverBrush" Color="#D7EFDA" />
         <!--  顶部工具区/统计区段背景 — 磨砂玻璃质感（更透）：半透明白 + 顶部亮白高光，
               透明 Alpha 让底层页面色透出，观感更清澈（WPF 无 AllowsTransparency，仅以半透明拟玻璃）  -->
         <LinearGradientBrush x:Key="CanToolSectionBg" StartPoint="0,0" EndPoint="0,1">
@@ -31,43 +58,42 @@
             <GradientStop Color="#EDF1F7" Offset="0.5" />
             <GradientStop Color="#E0E6EE" Offset="1" />
         </LinearGradientBrush>
-        <!--  标题前景深色，与 UDS 诊断服务标题文字一致  -->
-        <SolidColorBrush x:Key="CanToolHeaderForeground" Color="#333333" />
+        <!--  标题前景使用主文字色，与 UDS 诊断服务标题文字一致  -->
+        <SolidColorBrush x:Key="CanToolHeaderForeground" Color="#212121" />
 
-        <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily）。
-              统一 10 处字段标签与 1 处区间分隔符：原为内联 11 / #555，比其标注的控件小一号、浅一档  -->
+        <!--  面板字段提示文本样式 — 字体对齐 ToolbarLabelStyle（12.5 / SemiBold / ComboFontFamily），
+              统一 10 处字段标签与 1 处区间分隔符的字号与颜色  -->
         <Style x:Key="PanelFieldLabelStyle" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{StaticResource PanelLabelForegroundBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolTextSecondaryBrush}" />
             <Setter Property="Margin" Value="0,0,0,3" />
         </Style>
 
-        <!--  工具条统计读数样式 — 字号 12 与面板控件区一致，前景并入 PanelLabelForegroundBrush（原 #666 与 #555 差异无信息价值）；
-              行内 Run 用 SemiBold + StatValueForegroundBrush 强调数值  -->
+        <!--  工具条统计读数样式 — 字号 12 与面板控件区一致，前景统一用次文字色；
+              行内 Run 仅用 SemiBold 强调数值，颜色与同行文字保持一致  -->
         <Style x:Key="ToolbarStatLabelStyle" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{StaticResource PanelLabelForegroundBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolTextSecondaryBrush}" />
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
 
-
         <!--  工具栏 CheckBox 样式已抽取至共享 Styles/CheckBoxStyles.xaml（HWA 页复用）  -->
 
         <!--  工具栏操作按钮样式 — 主色蓝（OpenTMaster / RefreshTosunMappings 共用）
-              风格与 ToolbarCheckBoxStyle 选中色 (#0078D4) 协调，按交互状态分级：
-              Normal   = #0078D4（实色，醒目但与界面冷色调一致）
-              Hover    = #006CBD（更深一档，提升感）
-              Pressed  = #005A9E（最深一档，下沉感）
-              Disabled = #B0BEC5（冷灰，不影响整体调性）
+              与 ToolbarComboBoxStyle（32 高 / #1976D2）对齐，按交互状态分级：
+              Normal   = CanToolPrimaryBrush
+              Hover    = CanToolPrimaryHoverBrush
+              Pressed  = CanToolPrimaryPressedBrush
+              Disabled = CanToolDisabledBrush
               圆角 4 与下拉框/CheckBox 视觉风格统一。  -->
         <Style x:Key="ToolbarActionButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="28" />
-            <Setter Property="MinHeight" Value="28" />
-            <Setter Property="Background" Value="#0078D4" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
             <Setter Property="Foreground" Value="White" />
             <!--  字号 11 → 12.5，与同排 ToolbarButtonGroupLeftStyle / ComboBox 显示区一致；补字体族  -->
             <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
@@ -91,15 +117,15 @@
                         <ControlTemplate.Triggers>
                             <!--  悬停：颜色加深  -->
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#006CBD" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryHoverBrush}" />
                             </Trigger>
                             <!--  按下：颜色最深  -->
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#005A9E" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryPressedBrush}" />
                             </Trigger>
                             <!--  禁用：冷灰  -->
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#B0BEC5" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolDisabledBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -107,15 +133,15 @@
             </Setter>
         </Style>
 
-        <!--  工具栏图标按钮样式 — 同蓝主副色（Refresh 用，与 Open 按钮共享 #0078D4 色相，靠实色 vs 描边区分）  -->
+        <!--  工具栏图标按钮样式 — 与操作按钮同源主色，实色 vs 描边区分  -->
         <Style x:Key="ToolbarIconButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="28" />
+            <Setter Property="Height" Value="32" />
             <Setter Property="Width" Value="32" />
-            <Setter Property="Background" Value="#F0F6FF" />
-            <Setter Property="Foreground" Value="#0078D4" />
+            <Setter Property="Background" Value="{StaticResource CanToolPrimaryTintBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolPrimaryBrush}" />
             <Setter Property="FontSize" Value="14" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="BorderBrush" Value="#0078D4" />
+            <Setter Property="BorderBrush" Value="{StaticResource CanToolPrimaryBrush}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="Template">
@@ -135,21 +161,21 @@
                         <ControlTemplate.Triggers>
                             <!--  悬停：浅蓝填充 + 主蓝边框  -->
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#E0EFFE" />
-                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#006CBD" />
-                                <Setter Property="Foreground" Value="#006CBD" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryTintHoverBrush}" />
+                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="{StaticResource CanToolPrimaryHoverBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource CanToolPrimaryHoverBrush}" />
                             </Trigger>
                             <!--  按下：主蓝实色 + 白字  -->
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#47B0F0" />
-                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#47B0F0" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
+                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="{StaticResource CanToolPrimaryBrush}" />
                                 <Setter Property="Foreground" Value="White" />
                             </Trigger>
                             <!--  禁用：灰  -->
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#F5F7FA" />
-                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#DDE0E8" />
-                                <Setter Property="Foreground" Value="#B0BEC5" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolIconDisabledSurfaceBrush}" />
+                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="{StaticResource CanToolDividerBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource CanToolDisabledBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -159,13 +185,20 @@
 
         <!--  按钮组左按钮样式（TSMaster 用，Material 填充风格，与 ComboBox 视觉统一）  -->
         <Style x:Key="ToolbarButtonGroupLeftStyle" TargetType="Button" BasedOn="{StaticResource ToolbarActionButtonStyle}">
+            <!--  禁用态：同色系淡化，保留按钮轮廓与蓝色身份  -->
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{StaticResource CanToolDisabledAccentBrush}" />
+                    <Setter Property="Background" Value="{StaticResource CanToolDisabledSurfaceBrush}" />
+                </Trigger>
+            </Style.Triggers>
             <Setter Property="Height" Value="32" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="Padding" Value="16,0" />
             <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="Background" Value="#F5F5F5" />
-            <Setter Property="Foreground" Value="#1976D2" />
+            <Setter Property="Background" Value="{StaticResource CanToolPrimaryTintBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolPrimaryBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -181,29 +214,31 @@
                                 Height="2"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Bottom"
-                                Background="#BDBDBD"
+                                Background="{StaticResource CanToolAccentLineBrush}"
                                 CornerRadius="0,0,0,1" />
                             <ContentPresenter
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <!--  禁用态与工具行 ComboBox 对齐：保持正常外观（蓝字/原背景），
-                                  不做灰化——Bus On 后禁用仅逻辑生效，避免与同排 ComboBox
-                                  （禁用无视觉变化）观感不一致。
-                                  悬停高亮限定启用态：WPF 禁用控件 IsMouseOver 仍会置 True，
-                                  若不限定的禁用按钮悬停仍变色，会误导可点击（ComboBox 禁用无悬停效果）  -->
+                            <!--  悬停高亮限定启用态：WPF 禁用控件 IsMouseOver 仍会置 True，
+                                  若不限定的禁用按钮悬停仍变色，会误导可点击。
+                                  禁用态沿用主色系淡化：文字、底色、强调线一起转浅蓝，不再整体透明。  -->
                             <MultiTrigger>
                                 <MultiTrigger.Conditions>
                                     <Condition Property="IsMouseOver" Value="True" />
                                     <Condition Property="IsEnabled" Value="True" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#EEEEEE" />
-                                <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryTintHoverBrush}" />
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
                             </MultiTrigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#E8F0FE" />
-                                <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolActiveSurfaceBrush}" />
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
+                            </Trigger>
+                            <!--  禁用态：强调线同色系淡化，与下拉禁用下划线一致  -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolDisabledAccentSoftBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -213,10 +248,17 @@
 
         <!--  按钮组右按钮样式（刷新用，Material 填充风格，无边框，与左按钮视觉统一）  -->
         <Style x:Key="ToolbarButtonGroupRightStyle" TargetType="Button" BasedOn="{StaticResource ToolbarIconButtonStyle}">
+            <!--  禁用态：同色系淡化，保留按钮轮廓与蓝色身份  -->
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{StaticResource CanToolDisabledAccentBrush}" />
+                    <Setter Property="Background" Value="{StaticResource CanToolDisabledSurfaceBrush}" />
+                </Trigger>
+            </Style.Triggers>
             <Setter Property="Height" Value="32" />
             <Setter Property="Width" Value="40" />
-            <Setter Property="Background" Value="#F5F5F5" />
-            <Setter Property="Foreground" Value="#1976D2" />
+            <Setter Property="Background" Value="{StaticResource CanToolPrimaryTintBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolPrimaryBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -232,35 +274,38 @@
                                 Height="2"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Bottom"
-                                Background="#BDBDBD"
+                                Background="{StaticResource CanToolAccentLineBrush}"
                                 CornerRadius="0,0,1,0" />
                             <Border
                                 x:Name="Separator"
                                 Width="1"
                                 Margin="0,6,0,6"
                                 HorizontalAlignment="Left"
-                                Background="#E0E0E0" />
+                                Background="{StaticResource CanToolSeparatorBrush}" />
                             <ContentPresenter
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <!--  禁用态与工具行 ComboBox 对齐：保持正常外观（蓝字/原背景），
-                                  不做灰化——Bus On 后禁用仅逻辑生效，避免与同排 ComboBox
-                                  （禁用无视觉变化）观感不一致。
-                                  悬停高亮限定启用态：WPF 禁用控件 IsMouseOver 仍会置 True，
-                                  若不限定的禁用按钮悬停仍变色，会误导可点击（ComboBox 禁用无悬停效果）  -->
+                            <!--  悬停高亮限定启用态：WPF 禁用控件 IsMouseOver 仍会置 True，
+                                  若不限定的禁用按钮悬停仍变色，会误导可点击。
+                                  禁用态沿用主色系淡化：文字、底色、强调线一起转浅蓝，不再整体透明。  -->
                             <MultiTrigger>
                                 <MultiTrigger.Conditions>
                                     <Condition Property="IsMouseOver" Value="True" />
                                     <Condition Property="IsEnabled" Value="True" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#EEEEEE" />
-                                <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryTintHoverBrush}" />
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
                             </MultiTrigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#E8F0FE" />
-                                <Setter TargetName="AccentLine" Property="Background" Value="#1976D2" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolActiveSurfaceBrush}" />
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
+                            </Trigger>
+                            <!--  禁用态：强调线与分隔线同色系淡化，与下拉禁用下划线一致  -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolDisabledAccentSoftBrush}" />
+                                <Setter TargetName="Separator" Property="Background" Value="{StaticResource CanToolDisabledAccentFaintBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -269,7 +314,7 @@
         </Style>
 
         <!--  右侧折叠面板 Header 样式 — 磨砂玻璃渐变 CanToolHeaderBg + 深色文字，
-              11.5 / SemiBold；与 DataGrid 列标题（CanToolColumnHeaderStyle，同款渐变背景）视觉完全一致；
+              12 / SemiBold；与 DataGrid 列标题（CanToolColumnHeaderStyle，同款渐变背景）视觉完全一致；
               内部箭头 Stroke 同步文字色  -->
         <Style x:Key="PanelHeaderStyle" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource CanToolHeaderBg}" />
@@ -277,19 +322,30 @@
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="TextElement.Foreground" Value="{StaticResource CanToolHeaderForeground}" />
-            <Setter Property="TextElement.FontSize" Value="11.5" />
+            <Setter Property="TextElement.FontSize" Value="12" />
             <Setter Property="TextElement.FontWeight" Value="SemiBold" />
         </Style>
 
-        <!--  CanToolView 列标题样式 — 局部覆盖共享样式：磨砂玻璃渐变 CanToolHeaderBg + 深色文字，
-              与右侧面板标题栏（PanelHeaderStyle，同款渐变背景）视觉完全一致  -->
+        <!--  CanToolView 列标题样式 — 背景覆盖共享样式：磨砂玻璃渐变 CanToolHeaderBg；
+              文本效果复刻右侧面板标题（报文发送）：窗口默认字体 / 12 / SemiBold / 深色文字。
+              显式指定窗口默认字体，避免继承 DataGrid 的 ComboFontFamily 产生字形差异  -->
         <Style x:Key="CanToolColumnHeaderStyle"
                BasedOn="{StaticResource MaterialDataGridColumnHeaderStyle}"
                TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="{StaticResource CanToolHeaderBg}" />
-            <Setter Property="Foreground" Value="{StaticResource CanToolHeaderForeground}" />
-            <Setter Property="FontSize" Value="11.5" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock
+                            FontFamily="{x:Static SystemFonts.MessageFontFamily}"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource CanToolHeaderForeground}"
+                            Text="{Binding}"
+                            VerticalAlignment="Center" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <!--  面板 ComboBox 样式 — 底部线条风格  -->
@@ -298,9 +354,9 @@
             <Setter Property="FontFamily" Value="{StaticResource ComboFontFamily}" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Padding" Value="4,2" />
-            <Setter Property="Foreground" Value="#333" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolTextPrimaryBrush}" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="#DDE0E8" />
+            <Setter Property="BorderBrush" Value="{StaticResource CanToolDividerBrush}" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="Cursor" Value="Hand" />
             <!--  滚动条显隐显式声明（与 MaterialComboBoxStyle 对齐）：垂直需要时出现；
@@ -348,7 +404,7 @@
                                                     Margin="0,0,4,0"
                                                     VerticalAlignment="Center"
                                                     Data="M0,0 L4,4 L8,0 Z"
-                                                    Fill="#999" />
+                                                    Fill="{StaticResource CanToolAuxiliaryBrush}" />
                                             </Grid>
                                         </Border>
                                         <ControlTemplate.Triggers>
@@ -356,23 +412,23 @@
                                                   无 TargetName 时设置的是 ToggleButton 的 BorderBrush，
                                                   被 ComboBox 模板赋的 {TemplateBinding}（本地值层）压制而失效  -->
                                             <!--  悬停高亮仅限未展开态（IsChecked=False）：展开+悬停时若依赖两个 Trigger
-                                                  的声明顺序竞争，顶边会短暂呈现悬停蓝 #0078D4 而与浮层三边 #BBDEFB 不一致，
+                                                  的声明顺序竞争，顶边会短暂呈现悬停主色 #1976D2 而与浮层三边 #90CAF9 不一致，
                                                   故用 MultiTrigger 显式排除展开态，消除对顺序优先级的依赖  -->
                                             <MultiTrigger>
                                                 <MultiTrigger.Conditions>
                                                     <Condition Property="IsMouseOver" Value="True" />
                                                     <Condition Property="IsChecked" Value="False" />
                                                 </MultiTrigger.Conditions>
-                                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#0078D4" />
-                                                <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
+                                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="{StaticResource CanToolPrimaryBrush}" />
+                                                <Setter TargetName="Arrow" Property="Fill" Value="{StaticResource CanToolPrimaryBrush}" />
                                             </MultiTrigger>
                                             <!--  展开态（无论悬停与否）下划线置为透明：下拉浮层顶边已自画 1px #90CAF9
                                                   （见 Popup 内 Border），隐藏下划线避免与其叠成 2px 粗边；四边边框全部由
                                                   浮层同一 Border 绘制，粗细/颜色/渲染层完全一致，消除 Popup 独立窗口在
-                                                  非整数 DPI 缩放下的拼接对齐偏差；箭头保留 #0078D4 高亮作为展开指示  -->
+                                                  非整数 DPI 缩放下的拼接对齐偏差；箭头保留主色高亮作为展开指示  -->
                                             <Trigger Property="IsChecked" Value="True">
                                                 <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="Transparent" />
-                                                <Setter TargetName="Arrow" Property="Fill" Value="#0078D4" />
+                                                <Setter TargetName="Arrow" Property="Fill" Value="{StaticResource CanToolPrimaryBrush}" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -402,7 +458,7 @@
                                     MinWidth="{Binding ActualWidth, ElementName=MainToggleButton}"
                                     MaxHeight="150"
                                     Background="White"
-                                    BorderBrush="#90CAF9"
+                                    BorderBrush="{StaticResource CanToolPopupBorderBrush}"
                                     BorderThickness="1"
                                     CornerRadius="0"
                                     Cursor="Arrow"
@@ -441,10 +497,10 @@
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="ItemBorder" Property="Background" Value="#E8F0FE" />
+                                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource CanToolActiveSurfaceBrush}" />
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="ItemBorder" Property="Background" Value="#D0E4FF" />
+                                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource CanToolItemSelectedBrush}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -453,6 +509,25 @@
                     </Style>
                 </Setter.Value>
             </Setter>
+            <!--  禁用态沿用主色系淡化（周期发送运行中锁定 DLC / 帧类型）  -->
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{StaticResource CanToolDisabledAccentBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource CanToolDisabledAccentSoftBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!--  面板输入框样式 — 复用共享 PanelTextBoxStyle，仅补充本页同色系禁用态
+              （周期发送运行中锁定 CanId；数据矩阵中超出 DLC 的格子）  -->
+        <Style x:Key="CanToolPanelTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource PanelTextBoxStyle}">
+            <Setter Property="Foreground" Value="{StaticResource CanToolTextPrimaryBrush}" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{StaticResource CanToolDisabledAccentBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource CanToolDisabledAccentSoftBrush}" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <!--  ==================== Bus 按钮样式 ====================  -->
@@ -464,7 +539,7 @@
             <Setter Property="FontSize" Value="16" />
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="FontFamily" Value="Consolas" />
-            <Setter Property="Foreground" Value="#212121" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolTextPrimaryBrush}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -476,7 +551,7 @@
                         <ControlTemplate.Triggers>
                             <!--  悬停反馈由内容模板的文字/图标颜色绑定（IsMouseOver 加深一档）承担，不再绘制底部强调线  -->
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ContentPresenter" Property="Opacity" Value="0.5" />
+                                <Setter TargetName="ContentPresenter" Property="Opacity" Value="0.55" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -489,28 +564,28 @@
             <Style.Triggers>
                 <!--  方向着色：Rx 默认 = 柔蓝灰悬停灰(#F5F5F5)，Tx = 浅绿（发送）  -->
                 <DataTrigger Binding="{Binding Direction}" Value="Rx">
-                    <Setter Property="Background" Value="#F5F5F5" />
+                    <Setter Property="Background" Value="{StaticResource CanToolRxRowBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Direction}" Value="Tx">
-                    <Setter Property="Background" Value="#E8F5E9" />
+                    <Setter Property="Background" Value="{StaticResource CanToolTxRowBrush}" />
                 </DataTrigger>
                 <!--  交互状态：悬停 / 选中 覆盖方向底色（声明顺序晚于方向 DataTrigger，保证优先级）  -->
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{StaticResource MaterialRowHoverBrush}" />
                 </Trigger>
-                <!--  选中：仅底部 2px 主色高亮边（无整行背景填充）  -->
+                <!--  选中：底部 2px 主色高亮边（无整行背景填充）  -->
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="BorderBrush" Value="#1976D2" />
+                    <Setter Property="BorderBrush" Value="{StaticResource CanToolPrimaryBrush}" />
                     <Setter Property="BorderThickness" Value="0,0,0,2" />
                 </Trigger>
-                <!--  失焦选中：取消高亮，回退默认（无底边框、保留方向底色）  -->
+                <!--  失焦选中：保留 2px 浅主色底边，焦点移到右侧面板后仍能辨认当前行  -->
                 <MultiTrigger>
                     <MultiTrigger.Conditions>
                         <Condition Property="IsSelected" Value="True" />
                         <Condition Property="IsKeyboardFocusWithin" Value="False" />
                     </MultiTrigger.Conditions>
-                    <Setter Property="BorderBrush" Value="Transparent" />
-                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="BorderBrush" Value="{StaticResource MaterialPrimaryLightBrush}" />
+                    <Setter Property="BorderThickness" Value="0,0,0,2" />
                 </MultiTrigger>
                 <!--  Rx 悬停：与默认互换 —— 默认灰(#F5F5F5)，悬停柔蓝灰(#E4EAF0)；仅未选中时生效，不抢占选中态  -->
                 <MultiDataTrigger>
@@ -519,7 +594,7 @@
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="False" />
                     </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="#E4EAF0" />
+                    <Setter Property="Background" Value="{StaticResource CanToolRxHoverBrush}" />
                 </MultiDataTrigger>
                 <!--  Tx 悬停：对称 Rx —— 默认浅绿(#E8F5E9)，悬停更深一档绿(#D7EFDA)，保持发送绿身份；仅未选中时生效  -->
                 <MultiDataTrigger>
@@ -528,7 +603,7 @@
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="False" />
                     </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="#D7EFDA" />
+                    <Setter Property="Background" Value="{StaticResource CanToolTxHoverBrush}" />
                 </MultiDataTrigger>
             </Style.Triggers>
         </Style>
@@ -548,7 +623,7 @@
             Margin="0,0,0,8"
             Padding="14,0"
             Background="{StaticResource CanToolSectionBg}"
-            BorderBrush="#DDE0E8"
+            BorderBrush="{StaticResource CanToolDividerBrush}"
             BorderThickness="1"
             CornerRadius="6"
             UseLayoutRounding="True">
@@ -581,6 +656,9 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <!--  BRS 使能  -->
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <!--  扩展帧（29 位 ID）  -->
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -653,32 +731,39 @@
                     Tag="FD Baudrate" />
 
                 <!--  CAN FD 支持  -->
-                <TextBlock
+                <controls:LabeledCheckBox
                     Grid.Column="9"
-                    Margin="20,0,6,0"
-                    Style="{StaticResource ToolbarLabelStyle}"
-                    Text="Canfd" />
-                <CheckBox
-                    Grid.Column="10"
+                    Margin="20,0,0,0"
+                    BoxPosition="Right"
+                    Content="Canfd"
                     IsChecked="{Binding CanfdSupported}"
                     IsEnabled="{Binding IsNotBusOn}"
-                    Style="{StaticResource ToolbarCheckBoxStyle}" />
+                    Style="{StaticResource LabeledCheckBoxStyle}" />
 
                 <!--  BRS 使能  -->
-                <TextBlock
+                <controls:LabeledCheckBox
                     Grid.Column="11"
-                    Margin="16,0,6,0"
-                    Style="{StaticResource ToolbarLabelStyle}"
-                    Text="Brs" />
-                <CheckBox
-                    Grid.Column="12"
+                    Margin="16,0,0,0"
+                    BoxPosition="Right"
+                    Content="Brs"
                     IsChecked="{Binding BrsEnabled}"
                     IsEnabled="{Binding IsBrsEnabled}"
-                    Style="{StaticResource ToolbarCheckBoxStyle}" />
+                    Style="{StaticResource LabeledCheckBoxStyle}" />
+
+                <!--  发送帧扩展标志（29 位 ID）：直接传给驱动层，不按 ID 数值推断；
+                      Bus On 后与周期发送期间锁定（与 Canfd/Brs 等工具栏配置一致）  -->
+                <controls:LabeledCheckBox
+                    Grid.Column="13"
+                    Margin="16,0,0,0"
+                    BoxPosition="Right"
+                    Content="IsExtFrame"
+                    IsChecked="{Binding SendIsExtended}"
+                    IsEnabled="{Binding IsExtFrameEditable}"
+                    Style="{StaticResource LabeledCheckBoxStyle}" />
             </Grid>
 
                 <!--  工具行与统计行之间的 1px 细分隔线  -->
-                <Border Grid.Row="1" Height="1" Background="#DDE0E8" />
+                <Border Grid.Row="1" Height="1" Background="{StaticResource CanToolDividerBrush}" />
 
                 <Grid Grid.Row="2">
                 <Grid.ColumnDefinitions>
@@ -753,31 +838,26 @@
                     </Button.ContentTemplate>
                 </Button>
 
-                <!--  右侧统计信息（速率 + 总线负载率）  -->
+                <!--  右侧统计信息（总线配置 + 负载率 + 错误帧）  -->
                 <TextBlock
                     Grid.Column="2"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Style="{StaticResource ToolbarStatLabelStyle}">
-                    <Run Text="消息速率: " />
-                    <!--  速率文本由 VM 计算属性输出（占位符表示统计未启动）  -->
+                    <!--  总线配置摘要：波特率 + CAN/CAN FD 模式 + 帧类型（与同行文字同色，不做蓝色强调）  -->
                     <Run
                         FontWeight="SemiBold"
-                        Foreground="{StaticResource StatValueForegroundBrush}"
-                        Text="{Binding MessageRateText, Mode=OneWay}" />
-                    <Run Text=" msg/s" />
-                    <Run Text="   |   总线负载率: " />
+                        Text="{Binding BusConfigText, Mode=OneWay}" />
+                    <Run FontWeight="SemiBold" Text="   |   Bus Load: " />
                     <!--  负载率文本由 VM 计算属性输出（"占位符"表示不支持/未连接），单位 % 固定在视图  -->
                     <Run
                         FontWeight="SemiBold"
-                        Foreground="{StaticResource StatValueForegroundBrush}"
                         Text="{Binding BusLoadText, Mode=OneWay}" />
                     <Run Text=" %" />
-                    <Run Text="   |   RX ACK Error Count: " />
-                    <!--  自本次连接起累计 RX 错误帧事件数（TSMaster 错误帧回调，对端无应答时 ACK 错误为主，同 TOSUN 工具 ACK_error 计数行）；>0 红色告警  -->
+                    <Run FontWeight="SemiBold" Text="   |   Rx Ack Error Count: " />
+                    <!--  自本次连接起累计 RX 错误帧事件数（TSMaster 错误帧回调，对端无应答时 ACK 错误为主，同 TOSUN 工具 ACK_error 计数行）；颜色与同行文字一致  -->
                     <Run
                         FontWeight="SemiBold"
-                        Foreground="{Binding ErrorFrameBrush, Mode=OneWay}"
                         Text="{Binding ErrorFrameText, Mode=OneWay}" />
                 </TextBlock>
             </Grid>
@@ -800,7 +880,7 @@
             <Border
                 Grid.Column="0"
                 Margin="0,0,0,0"
-                Background="#FEFEFF"
+                Background="{StaticResource CanToolSurfaceBrush}"
                 CornerRadius="6,0,0,6">
                 <!--  圆角裁剪：WPF Border 默认只裁自身背景，不裁子元素；
                       用 ActualWidth/ActualHeight 绑定圆角矩形几何，使 DataGrid 内容一并被裁成圆角。
@@ -821,7 +901,7 @@
                     ColumnHeaderStyle="{StaticResource CanToolColumnHeaderStyle}"
                     EnableColumnVirtualization="True"
                     EnableRowVirtualization="True"
-                    FontSize="11.5"
+                    FontSize="12"
                     GridLinesVisibility="Horizontal"
                     HorizontalGridLinesBrush="{StaticResource MaterialDividerBrush}"
                     ItemsSource="{Binding Messages}"
@@ -880,12 +960,12 @@
                                                                     <ControlTemplate TargetType="Thumb">
                                                                         <Border
                                                                             x:Name="ThumbBorder"
-                                                                            Background="#A0A3B0"
+                                                                            Background="{StaticResource CanToolScrollThumbBrush}"
                                                                             CornerRadius="4"
                                                                             SnapsToDevicePixels="True" />
                                                                         <ControlTemplate.Triggers>
                                                                             <Trigger Property="IsMouseOver" Value="True">
-                                                                                <Setter TargetName="ThumbBorder" Property="Background" Value="#7A7D8A" />
+                                                                                <Setter TargetName="ThumbBorder" Property="Background" Value="{StaticResource CanToolAuxiliaryBrush}" />
                                                                             </Trigger>
                                                                         </ControlTemplate.Triggers>
                                                                     </ControlTemplate>
@@ -924,8 +1004,12 @@
                             Header="方向" />
                         <DataGridTextColumn
                             Width="70"
-                            Binding="{Binding FrameTypeDisplay}"
-                            Header="帧类型" />
+                            Binding="{Binding FrameFormatDisplay}"
+                            Header="帧格式" />
+                        <DataGridTextColumn
+                            Width="64"
+                            Binding="{Binding IdFormatDisplay}"
+                            Header="ID 格式" />
                         <DataGridTextColumn
                             Width="50"
                             Binding="{Binding Length}"
@@ -940,13 +1024,13 @@
                             SortMemberPath="RawData">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <!--  保留 Consolas 等宽（HEX 数据需按字节对齐），字号 11.5 → 与表体
-                                          （DataGrid FontSize=11.5 覆盖，比默认 12.5 小一号）一致，消除同数据行内两种字号。
+                                    <!--  保留 Consolas 等宽（HEX 数据需按字节对齐），字号 12 → 与表体
+                                          （DataGrid FontSize=12 覆盖，比默认 12.5 小一号）一致，消除同数据行内两种字号。
                                           Width=Auto 内容驱动列宽 + 超宽省略号：长帧撑宽触发水平滚动，短帧不占余白  -->
                                     <TextBlock
                                         VerticalAlignment="Center"
                                         FontFamily="Consolas"
-                                        FontSize="11.5"
+                                        FontSize="12"
                                         Text="{Binding RawData}"
                                         TextTrimming="CharacterEllipsis" />
                                 </DataTemplate>
@@ -960,8 +1044,8 @@
             <Border
                 Grid.Column="1"
                 Margin="-1,0,0,0"
-                Background="#FEFEFF"
-                BorderBrush="#DDE0E8"
+                Background="{StaticResource CanToolSurfaceBrush}"
+                BorderBrush="{StaticResource CanToolDividerBrush}"
                 BorderThickness="0"
                 CornerRadius="0,6,6,0">
                 <Border.Clip>
@@ -1047,7 +1131,7 @@
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="CanId" />
-                                                <TextBox Style="{StaticResource PanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsSendConfigEditable}">
+                                                <TextBox Style="{StaticResource CanToolPanelTextBoxStyle}" Text="{Binding SendId, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsSendConfigEditable}">
                                                     <b:Interaction.Behaviors>
                                                         <behaviors:CanIdInputBehavior />
                                                     </b:Interaction.Behaviors>
@@ -1084,17 +1168,17 @@
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0">
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="Frame Type" />
+                                                    Text="Frame Format" />
                                                 <ComboBox
-                                                    ItemsSource="{Binding FrameTypes}"
-                                                    SelectedItem="{Binding SendFrameType}"
+                                                    ItemsSource="{Binding FrameFormats}"
+                                                    SelectedItem="{Binding SendFrameFormat}"
                                                     IsEnabled="{Binding IsSendConfigEditable}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
                                         </Grid>
 
                                         <!--  第三行：周期(ms) / 周期发送  -->
-                                        <Grid Margin="0,0,0,8">
+                                        <Grid Margin="0,0,0,8" UseLayoutRounding="True">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
@@ -1110,12 +1194,13 @@
                                                     Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Bottom">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
-                                                    <CheckBox IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
-                                                              IsEnabled="{Binding CanSendEnabled}"
-                                                              Style="{StaticResource ToolbarCheckBoxStyle}" />
-                                                    <TextBlock Text="Periodic Send" Style="{StaticResource PanelFieldLabelStyle}" Margin="6,0,0,0" VerticalAlignment="Center" />
-                                                </StackPanel>
+                                                <controls:LabeledCheckBox
+                                                    Margin="0,0,16,0"
+                                                    BoxPosition="Left"
+                                                    Content="Periodic Send"
+                                                    IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
+                                                    IsEnabled="{Binding CanSendEnabled}"
+                                                    Style="{StaticResource LabeledCheckBoxStyle}" />
                                             </StackPanel>
                                         </Grid>
 
@@ -1138,8 +1223,8 @@
                                                         <TextBlock
                                                             Margin="0,0,4,0"
                                                             VerticalAlignment="Center"
-                                                            FontSize="10"
-                                                            Foreground="#8A93A6"
+                                                            FontSize="11"
+                                                            Foreground="{StaticResource CanToolTextSecondaryBrush}"
                                                             Text="{Binding Header}" />
                                                         <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
                                                             <ItemsControl.ItemsPanel>
@@ -1156,7 +1241,7 @@
                                                                         Padding="0,3"
                                                                         FontSize="12"
                                                                         IsEnabled="{Binding IsActive}"
-                                                                        Style="{StaticResource PanelTextBoxStyle}"
+                                                                        Style="{StaticResource CanToolPanelTextBoxStyle}"
                                                                         Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}">
                                                                         <b:Interaction.Behaviors>
                                                                             <behaviors:HexByteInputBehavior MaxBytes="1" />

@@ -127,7 +127,7 @@ namespace Allinone.Services.Uds.Common
                 0x31 => 3,             // subFunction (1B) + routineId (2B)
                 0x27 or 0x10 or 0x11 or 0x19 or 0x28 or 0x85 => 1, // subFunction
                 0x14 or 0x3E => 0,     // 无回显
-                0x23 => 1,             // addressAndLengthFormatIdentifier
+                0x23 => 0,             // 无回显（0x63 后直接为内存数据）
                 _ => 1                 // 默认: subFunction
             };
         }

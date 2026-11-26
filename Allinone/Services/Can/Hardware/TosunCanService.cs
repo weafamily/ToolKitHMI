@@ -1644,9 +1644,10 @@ namespace Allinone.Services.Can.Hardware
                         FireMessageReceived(new CanMessage(
                             CalibrateTimestamp((long)fm.FTimeUS), ch, canId, data,
                             CanDirectionType.Rx,
-                            isFd ? CanFrameType.FD : CanFrameType.STD,
+                            isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                             isCanFd: isFd,
-                            bitRateSwitch: isFd && fm.FIsBRS));
+                            bitRateSwitch: isFd && fm.FIsBRS,
+                            isExtended: fm.FIsExt));
                     }
                     catch (Exception ex)
                     {
@@ -1728,9 +1729,10 @@ namespace Allinone.Services.Can.Hardware
                             FireMessageReceived(new CanMessage(
                                 CalibrateTimestamp((long)fm.FTimeUS), ctxChannel, canId, data,
                                 CanDirectionType.Rx,
-                                isFd ? CanFrameType.FD : CanFrameType.STD,
+                                isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                                 isCanFd: isFd,
-                                bitRateSwitch: isFd && fm.FIsBRS));
+                                bitRateSwitch: isFd && fm.FIsBRS,
+                                isExtended: fm.FIsExt));
                         }
 
                         if (rxCount == 0)
@@ -1834,6 +1836,7 @@ namespace Allinone.Services.Can.Hardware
                         FIsTx = true,
                         FIsFD = isFd,
                         FIsBRS = isBrs,
+                        FIsExt = msg.IsExtended,
                         FData = paddedData
                     };
 

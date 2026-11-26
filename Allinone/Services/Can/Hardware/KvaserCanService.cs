@@ -290,8 +290,9 @@ namespace Allinone.Services.Can.Hardware
                 try
                 {
                     // 设置仲裁域波特率
-                    // config.Baudrate 规范单位为 bps，与 Kvaser canSetBusParams 所需单位一致，无需转换
-                    var status = RunNative(() => Canlib.canSetBusParams(handle, config.Baudrate, 0, 0, 0, 0));
+                    // config.Baudrate 为规范 bps；在原生调用边界翻译为 canlib 预置常量，
+                    // 以保留常量绑定的推荐时序参数（采样点等），避免退回驱动默认时序
+                    var status = RunNative(() => Canlib.canSetBusParams(handle, ToCanlibBitrate(config.Baudrate), 0, 0, 0, 0));
                     if (status != Canlib.canStatus.canOK)
                         throw new CanServiceException($"SetBusParams failed: {status}",
                             hardwareType: "Kvaser");
@@ -299,8 +300,8 @@ namespace Allinone.Services.Can.Hardware
                     // CAN FD 设置数据域波特率
                     if (config.IsCanFdEnabled)
                     {
-                        // config.FdBaudrate 规范单位为 bps，与 Kvaser canSetBusParamsFd 所需单位一致，无需转换
-                        status = RunNative(() => Canlib.canSetBusParamsFd(handle, config.FdBaudrate, 0, 0, 0));
+                        // config.FdBaudrate 为规范 bps；同样在原生调用边界翻译为 canlib 预置常量
+                        status = RunNative(() => Canlib.canSetBusParamsFd(handle, ToCanlibFdBaudrate(config.FdBaudrate), 0, 0, 0));
                         if (status != Canlib.canStatus.canOK)
                             throw new CanServiceException($"SetBusParamsFd failed: {status}",
                                 hardwareType: "Kvaser");
@@ -550,9 +551,8 @@ namespace Allinone.Services.Can.Hardware
                                 var data = new byte[dlc];
                                 Array.Copy(buffer, 0, data, 0, dlc);
                                 // 根据硬件标志设置帧类型：CAN FD 帧映射为 FD，标准/扩展 CAN 2.0 帧映射为 STD。
-                                // CanFrameType 枚举仅区分 STD/FD（CAN 2.0 vs CAN FD），
-                                // isExt（29 位扩展 ID）的区分在 UI 层通过 Id > 0x7FF 判断（与发送侧
-                                // KvaserCanService L330 的 ID 范围判定一致），此处保留 isExt 读取以备扩展。
+                                // isExt（29 位扩展 ID）现在显式写入模型，支持低 ID 扩展帧；
+                                // 不再由 UI 层按 Id > 0x7FF 推断。
                                 // 时间戳经首帧校准统一为"进程相对微秒"，UI 据此还原硬件级精度的墙钟时间。
                                 // 方向恒为 Rx：TXACK echo 帧已在上方过滤，TX 行由发送侧乐观插入承担。
                                 var model = new CanMessage(
@@ -561,9 +561,10 @@ namespace Allinone.Services.Can.Hardware
                                     id: (uint)id,
                                     data: data,
                                     direction: CanDirectionType.Rx,
-                                    frameType: isCanFd ? CanFrameType.FD : CanFrameType.STD,
+                                    frameFormat: isCanFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                                     isCanFd: isCanFd,
-                                    bitRateSwitch: brs);
+                                    bitRateSwitch: brs,
+                                    isExtended: isExt);
 
                                 FireMessageReceived(model);
                             }
@@ -656,8 +657,8 @@ namespace Allinone.Services.Can.Hardware
             }
 
 
-            // 标准帧与扩展帧互斥，通过 ID 范围选择（11 位 vs 29 位 ID）
-            int flags = message.Id > 0x7FF ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
+            // 标准帧与扩展帧互斥，由显式扩展标志决定，不再按 ID 范围推断（支持低 ID 扩展帧）
+            int flags = message.IsExtended ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
             if (message.IsCanFd)
             {
                 flags |= Canlib.canFDMSG_FDF; // 启用 FD 格式
@@ -897,22 +898,52 @@ namespace Allinone.Services.Can.Hardware
                 return Array.Empty<CanChannelInfo>();
             }
         }
+        /// <summary>
+        /// 规范 bps → Kvaser CANlib 预置仲裁域波特率常量。
+        /// canlib 的 canBITRATE_* 常量（如 canBITRATE_500K = -2）是"波特率 + 推荐时序参数"的组合，
+        /// 不是 bps 的另一种写法；直接传裸 bps 会让驱动退回默认时序，可能改变采样点。
+        /// 未命中预置项时回退裸 bps（canSetBusParams 同样接受 bit/s）。
+        /// </summary>
+        private static int ToCanlibBitrate(int bps) => bps switch
+        {
+            100_000 => Canlib.canBITRATE_100K,
+            125_000 => Canlib.canBITRATE_125K,
+            250_000 => Canlib.canBITRATE_250K,
+            500_000 => Canlib.canBITRATE_500K,
+            _ => bps
+        };
+
+        /// <summary>
+        /// 规范 bps → Kvaser CANlib 预置 CAN FD 数据域波特率常量。
+        /// canFD_BITRATE_*_80P 常量同时绑定 80% 采样点，直接传裸 bps 会丢失该时序配置；
+        /// 未命中预置项时回退裸 bps（canSetBusParamsFd 同样接受 bit/s）。
+        /// </summary>
+        private static int ToCanlibFdBaudrate(int bps) => bps switch
+        {
+            1_000_000 => Canlib.canFD_BITRATE_1M_80P,
+            2_000_000 => Canlib.canFD_BITRATE_2M_80P,
+            4_000_000 => Canlib.canFD_BITRATE_4M_80P,
+            _ => bps
+        };
+
         public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
         {
+            // RealValue 规范单位为 bps（与 TosunCanService / CanChannelConfig / UI 显示契约一致）。
+            // 不得直接使用 canlib 预置常量：它们是负值哨兵（canBITRATE_500K = -2），
+            // 曾导致统计栏显示 "-2bit/s"；原生调用由 ToCanlibBitrate/ToCanlibFdBaudrate 翻译。
             var list = new List<CanBaudrateInfo>();
             if (!isCanFd)
             {
-                // RealValue 规范单位为 bps，与 Kvaser CANlib 常量一致，canSetBusParams 直接使用
-                list.Add(new(Canlib.canBITRATE_100K, "100K"));
-                list.Add(new(Canlib.canBITRATE_125K, "125K"));
-                list.Add(new(Canlib.canBITRATE_250K, "250K"));
-                list.Add(new(Canlib.canBITRATE_500K, "500K"));
+                list.Add(new(100_000, "100K"));
+                list.Add(new(125_000, "125K"));
+                list.Add(new(250_000, "250K"));
+                list.Add(new(500_000, "500K"));
             }
             else
             {
-                list.Add(new(Canlib.canFD_BITRATE_1M_80P, "1M"));
-                list.Add(new(Canlib.canFD_BITRATE_2M_80P, "2M"));
-                list.Add(new(Canlib.canFD_BITRATE_4M_80P, "4M"));
+                list.Add(new(1_000_000, "1M"));
+                list.Add(new(2_000_000, "2M"));
+                list.Add(new(4_000_000, "4M"));
             }
             return list;
         }
