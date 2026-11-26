@@ -30,7 +30,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 |---|---|---|---|---|
 | 1 | MainWindow | MainWindowViewModel | 主窗口壳（Region 宿主/导航） | [MainWindow-View.md](MainWindow-View.md) |
 | 2 | SidebarView | SidebarViewModel | 侧边栏导航（菜单树/分组折叠） | [SidebarView-View.md](SidebarView-View.md) |
-| 3 | CanToolView | CanToolViewModel | CAN 工具（收发/周期/滤波/驱动切换） | [CanToolView-View.md](CanToolView-View.md) |
+| 3 | CanToolView | CanToolViewModel | CAN 工具（收发/周期发送/驱动切换/总线统计） | [CanToolView-View.md](CanToolView-View.md) |
 | 4 | UdsToolView | UdsToolViewModel | UDS 诊断（服务请求/命令序列/TP/配置） | [UdsToolView-View.md](UdsToolView-View.md) |
 | 5 | InputDataView | InputDataViewModel | 输入信号监控（input.json 驱动） | [InputDataView-View.md](InputDataView-View.md) |
 | 6 | OutputDataView | OutputDataViewModel | 输出控制（测试帧发送/卡片点击） | [OutputDataView-View.md](OutputDataView-View.md) |
