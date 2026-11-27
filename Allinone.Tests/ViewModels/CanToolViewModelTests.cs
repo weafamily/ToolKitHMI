@@ -710,7 +710,7 @@ public class CanToolViewModelTests
         RawData = "01 02",
         Timestamp = "00:00:00.000",
         FrameFormatDisplay = "CAN",
-        IdFormatDisplay = "STD",
+        IdFormat = Allinone.Services.Can.Common.CanIdFormat.Standard,
         BrsDisplay = "",
     };
 

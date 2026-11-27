@@ -123,14 +123,16 @@ public class CanMessageFormatterTests
 
     #endregion
 
-    #region FormatIdFormatDisplay
+    #region CanIdFormat
 
     [Theory]
-    [InlineData(true, "EXT")]
-    [InlineData(false, "STD")]
-    public void FormatIdFormatDisplay_UsesExplicitFlag(bool isExtended, string expected)
+    [InlineData(CanIdFormat.Extended, "EXT")]
+    [InlineData(CanIdFormat.Standard, "STD")]
+    public void CanIdFormat_DescriptionMatchesDisplay(CanIdFormat value, string expected)
     {
-        CanMessageFormatter.FormatIdFormatDisplay(isExtended).Should().Be(expected);
+        Allinone.Converters.EnumDescriptionConverter.Instance
+            .Convert(value, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Be(expected);
     }
 
     #endregion

@@ -17,7 +17,7 @@ namespace Allinone.Models.Can
         private string _countdown = string.Empty;
         private string _mergeKey = string.Empty;
         private string _frameFormatDisplay = string.Empty;
-        private string _idFormatDisplay = string.Empty;
+        private CanIdFormat _idFormat;
         private string _brsDisplay = "";
         private DateTime _lastUpdated = DateTime.Now;
 
@@ -30,8 +30,8 @@ namespace Allinone.Models.Can
         /// <summary>协议格式显示：CAN / CANFD</summary>
         public string FrameFormatDisplay { get => _frameFormatDisplay; set => SetProperty(ref _frameFormatDisplay, value); }
 
-        /// <summary>ID 格式显示：STD（11 位）/ EXT（29 位）</summary>
-        public string IdFormatDisplay { get => _idFormatDisplay; set => SetProperty(ref _idFormatDisplay, value); }
+        /// <summary>标识符位宽：标准（11 位）/ 扩展（29 位），显示文本由 EnumDescriptionConverter 输出</summary>
+        public CanIdFormat IdFormat { get => _idFormat; set => SetProperty(ref _idFormat, value); }
 
         public int Length { get => _length; set => SetProperty(ref _length, value); }
         public string RawData { get => _rawData; set => SetProperty(ref _rawData, value); }

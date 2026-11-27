@@ -48,16 +48,10 @@ namespace Allinone.Services.Can.Common
 
         /// <summary>
         /// 协议格式显示：CAN FD → <c>CANFD</c>，经典 CAN → <c>CAN</c>。
-        /// 标准/扩展 ID 格式由 <see cref="FormatIdFormatDisplay"/> 单独表达。
+        /// 标识符位宽（11 位 / 29 位）由 <see cref="CanIdFormat"/> 枚举表达。
         /// </summary>
         public static string FormatFrameFormatDisplay(bool isCanFd) =>
             isCanFd ? "CANFD" : "CAN";
-
-        /// <summary>
-        /// ID 格式显示：29 位扩展帧 → <c>EXT</c>，11 位标准帧 → <c>STD</c>。
-        /// </summary>
-        public static string FormatIdFormatDisplay(bool isExtended) =>
-            isExtended ? "EXT" : "STD";
 
         /// <summary>
         /// 将 CAN FD DLC 编码值映射为实际字节数。

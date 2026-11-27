@@ -11,6 +11,9 @@
     Background="Transparent">
 
     <UserControl.Resources>
+        <!--  枚举 → 显示文本（读取 DescriptionAttribute），用于标识符位宽列  -->
+        <converters:EnumDescriptionConverter x:Key="EnumDescriptionConverter" />
+
         <!--  CanToolView 语义色板（AGENTS §13.5.4 零硬编码）。
               主色与共享 MaterialPrimaryBrush / ToolbarComboBoxStyle 同源 #1976D2，
               统计数值改用主色强调，不再使用独立紫色相。  -->
@@ -1032,9 +1035,9 @@
                             Binding="{Binding FrameFormatDisplay}"
                             Header="帧格式" />
                         <DataGridTextColumn
-                            Width="64"
-                            Binding="{Binding IdFormatDisplay}"
-                            Header="ID 格式" />
+                            Width="90"
+                            Binding="{Binding IdFormat, Converter={StaticResource EnumDescriptionConverter}}"
+                            Header="标识符位宽" />
                         <DataGridTextColumn
                             Width="50"
                             Binding="{Binding Length}"

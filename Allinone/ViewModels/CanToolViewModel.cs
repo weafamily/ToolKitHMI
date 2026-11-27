@@ -1426,7 +1426,7 @@ namespace Allinone.ViewModels
                             existing.Timestamp = src.Timestamp;
                             existing.Length = src.Length;
                             existing.FrameFormatDisplay = src.FrameFormatDisplay;
-                            existing.IdFormatDisplay = src.IdFormatDisplay;
+                            existing.IdFormat = src.IdFormat;
                             existing.BrsDisplay = src.BrsDisplay;
                             existing.LastUpdated = DateTime.Now;
                         }
@@ -1557,7 +1557,6 @@ namespace Allinone.ViewModels
             // 使用驱动提供的显式扩展标志，支持低 ID 扩展帧
             var idStr = CanMessageFormatter.FormatIdentifier(message.Id, message.IsExtended);
             var frameFormatDisplay = CanMessageFormatter.FormatFrameFormatDisplay(message.IsCanFd);
-            var idFormatDisplay = CanMessageFormatter.FormatIdFormatDisplay(message.IsExtended);
 
             return new CanMessageModel
             {
@@ -1571,7 +1570,7 @@ namespace Allinone.ViewModels
                     _ => CanDirectionType.Tx // 默认映射为 Tx（防御性处理）
                 },
                 FrameFormatDisplay = frameFormatDisplay,
-                IdFormatDisplay = idFormatDisplay,
+                IdFormat = message.IsExtended ? CanIdFormat.Extended : CanIdFormat.Standard,
                 Length = message.DataLength,
                 RawData = dataHex,
                 Countdown = "",

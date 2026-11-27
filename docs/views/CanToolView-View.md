@@ -332,7 +332,7 @@ sequenceDiagram
 | `CanBusRunStopIcon` | Image.Source、ImageBrush.ImageSource | Bus 行 |
 | `BusConfigText` / `BusLoadText` / `ErrorFrameText` | Run.Text（OneWay） | Bus 行 |
 | `Messages` | DataGrid.ItemsSource | 报文表格 |
-| `Timestamp`、`Count`、`Identifier`、`Channel`、`Direction`、`FrameFormatDisplay`、`IdFormatDisplay`、`Length`、`BrsDisplay` | 各 DataGridTextColumn.Binding | 报文表格 |
+| `Timestamp`、`Count`、`Identifier`、`Channel`、`Direction`、`FrameFormatDisplay`、`IdFormat`、`Length`、`BrsDisplay` | 各 DataGridTextColumn.Binding | 报文表格 |
 | `RawData` | 模板列 TextBlock.Text + SortMemberPath | 报文表格 |
 | `Direction` | 行样式 DataTrigger（Rx / Tx 着色） | 报文表格 |
 | `IsSendPanelExpanded` | Header 箭头 DataTrigger（动画）+ 内容 Border.Visibility | 发送面板 |
