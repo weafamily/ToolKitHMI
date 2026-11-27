@@ -82,7 +82,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task Transmit_DoesNotEchoBackToSenderObserver()
+        public async Task Transmit_EchoesTxFrameBackToSenderObserver()
         {
             var session = NewSession();
             using var sender = new VirtualCanService(session);
@@ -94,13 +94,17 @@ namespace Allinone.Tests.Services
             receiver.AttachObserver(receiverObserver);
             (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
             (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
+            await sender.StartReceiveAsync(0);
             await receiver.StartReceiveAsync(0);
 
             (await sender.TransmitAsync(Msg(0, 0x200, 0x01))).Should().BeTrue();
-            (await receiverObserver.NextMessageAsync(TimeoutMs)).Id.Should().Be(0x200);
+            (await receiverObserver.NextMessageAsync(TimeoutMs)).Direction.Should()
+                .Be(CanDirectionType.Rx, "对端仍以 Rx 方向接收");
 
-            // 对端已收到 ⇒ 广播路径已完成；发送方观察者不应收到自己的帧（与硬件 TXACK 过滤语义一致）
-            senderObserver.TryReadMessage(out _).Should().BeFalse();
+            // 发送方收到自己的回显：方向为 Tx，携带真实发送时刻（UI 不再乐观插入）
+            var tx = await senderObserver.NextMessageAsync(TimeoutMs);
+            tx.Id.Should().Be(0x200);
+            tx.Direction.Should().Be(CanDirectionType.Tx);
         }
 
         [Fact]

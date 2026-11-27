@@ -126,7 +126,7 @@ namespace Allinone.Tests.Services
                 new ScriptedFrame(0x1D, 8, (int)(Canlib.canMSG_NERR | Canlib.canMSG_STD), new byte[8]),    // NERR → 丢弃
                 new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSG_ERROR_FRAME, new byte[8]),                  // 错误帧 → 丢弃
                 new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSGERR_OVERRUN, new byte[8]),                   // 错误掩码 → 丢弃
-                new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSG_TXACK, new byte[8]),                        // TXACK → 丢弃
+                new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSG_TXACK, new byte[8]),                        // TXACK → 以 Tx 方向投递
                 new ScriptedFrame(0x7E8, 64, (int)(Canlib.canFDMSG_FDF | Canlib.canMSG_STD), new byte[64]), // 正常 FD → 通过
                 new ScriptedFrame(0x18DAF100, 8, (int)Canlib.canMSG_EXT, new byte[8]),                     // 正常 EXT → 通过
             };
@@ -135,14 +135,14 @@ namespace Allinone.Tests.Services
             var (_, rt, rtCts) = InjectChannel(service);
             InjectFrameReader(service, script, this);
 
-            var received = new ConcurrentBag<(uint Id, bool IsCanFd)>();
+            var received = new ConcurrentBag<(uint Id, bool IsCanFd, CanDirectionType Direction)>();
             var completion = new TaskCompletionSource<bool>();
-            const int expected = 3;
+            const int expected = 4;
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "mixed-test",
                 (_, msg) =>
                 {
-                    received.Add((msg.Id, msg.IsCanFd));
+                    received.Add((msg.Id, msg.IsCanFd, msg.Direction));
                     if (received.Count >= expected) completion.TrySetResult(true);
                 }));
 
@@ -153,11 +153,15 @@ namespace Allinone.Tests.Services
             // 等待异步派发投递完 3 帧正常报文
             await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            received.Should().HaveCount(expected, "仅 3 帧正常报文（STD/FD/EXT）应进入业务链路");
+            received.Should().HaveCount(expected, "3 帧正常报文 + 1 帧 TXACK 回显应进入业务链路");
             received.Select(i => i.Id).Should().NotContain(0x1Du, "NERR 状态帧（0x1D）必须被丢弃");
             received.Should().Contain(i => i.Id == 0x7E8u && i.IsCanFd == false, "经典 CAN STD 帧应保留");
             received.Should().Contain(i => i.Id == 0x7E8u && i.IsCanFd == true, "CAN FD 帧应保留");
             received.Should().Contain(i => i.Id == 0x18DAF100u, "扩展帧应保留");
+            received.Should().Contain(i => i.Id == 0x7FFu && i.Direction == CanDirectionType.Tx,
+                "TXACK 回显帧必须以 Tx 方向投递，供 UI 显示真实发送时刻");
+            received.Count(i => i.Direction == CanDirectionType.Rx).Should()
+                .Be(3, "正常接收帧方向必须仍为 Rx");
         }
     }
 }

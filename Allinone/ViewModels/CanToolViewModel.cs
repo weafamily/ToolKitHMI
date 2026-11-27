@@ -377,6 +377,13 @@ namespace Allinone.ViewModels
         /// <summary>仅在驱动支持且总线未运行时允许切换只听模式。</summary>
         public bool CanEditListenOnly => CanUseListenOnly && !IsBusOn;
 
+        /// <summary>
+        /// 当前驱动是否声明发送回显（TXACK / Tx echo）。
+        /// 支持时 TX 行由驱动回显产生（真实发送时刻），不再发送成功后乐观插入。
+        /// </summary>
+        private bool SupportsTxEcho =>
+            _canManager.Capabilities.Supports(CanCapabilities.TxEcho);
+
         /// <summary>总线是否已开启</summary>
         public bool IsBusOn
         {
@@ -1324,10 +1331,11 @@ namespace Allinone.ViewModels
             try
             {
                 var model = MapToViewModel(message);
-                model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}";
+                // TX/RX 分开合并；同 ID 的标准帧与扩展帧也分开，与发送侧乐观插入的键格式一致
+                model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
 
-                // TXACK echo 防御已在硬件层根治（KvaserCanService 连接时 canIOCTL_SET_TXACK 关闭回送 +
-                // 接收循环对 TXACK 帧过滤，与 TOSUN 对齐），TX 方向帧只来自发送侧乐观插入，无需应用层标记
+                // TX 方向帧来自驱动回显（Kvaser TXACK / TOSUN FIsTx / Virtual 本地回送），
+                // 携带真实总线时间戳；驱动未声明 TxEcho 时 TX 行仍由发送侧乐观插入。
 
                 EnqueueMessage(model);
             }
@@ -1766,10 +1774,16 @@ namespace Allinone.ViewModels
                     // 不逐拍打日志：NLog 规则为 minlevel="Trace"，Info/Debug 都会落盘。
                     // 周期发送已下沉驱动层，这里只处理手动发送的 TX 显示。
 
-                    // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
-                    var txModel = MapToViewModel(message);
-                    txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
-                    EnqueueMessage(txModel);
+                    // 驱动声明 TxEcho 时由回显产生 TX 行（真实发送时刻），避免重复；
+                    // 未声明时沿用乐观插入。
+                    if (!SupportsTxEcho)
+                    {
+                        // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
+                        var txModel = MapToViewModel(message);
+                        txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
+                        EnqueueMessage(txModel);
+                    }
+
                     return true;
                 }
 
@@ -1955,11 +1969,14 @@ namespace Allinone.ViewModels
 
             _isPeriodicRunning = true;
 
-            // 周期帧由驱动层发送，界面保留一条 TX 记录表示任务已启动；
-            // 后续如需逐帧回显，由 TXACK/Echo（后续阶段）提供。
-            var txModel = MapToViewModel(message);
-            txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
-            EnqueueMessage(txModel);
+            // 周期帧由驱动层发送：驱动声明 TxEcho 时逐帧回显，界面无需启动记录；
+            // 未声明时保留一条 TX 记录表示任务已启动。
+            if (!SupportsTxEcho)
+            {
+                var txModel = MapToViewModel(message);
+                txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
+                EnqueueMessage(txModel);
+            }
 
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));

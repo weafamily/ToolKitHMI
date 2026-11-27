@@ -21,7 +21,7 @@ namespace Allinone.Tests.Services
     /// 1. 所有驱动实现都实现 <see cref="ICanCapabilityProvider"/>；
     /// 2. 必须声明 ClassicCan / ExtendedId；
     /// 3. 声明 CanFd 时必须同时声明 BitRateSwitch；
-    /// 4. 适配层尚未实现的能力不得提前声明（远程帧、过滤、发送回显），防止 UI 出现不可用开关；
+    /// 4. 适配层尚未实现的能力不得提前声明（远程帧、过滤），防止 UI 出现不可用开关；
     /// 5. Manager 对未实现能力接口的服务（含空对象）返回 None，不影响主路径；
     /// 6. 「声明即可用」（阶段 2D）：声明 BusState / ErrorCounters 后查询路径必须可调用
     ///    （不抛异常、返回值在定义域内），且 Manager 只在声明后转发查询。
@@ -33,8 +33,7 @@ namespace Allinone.Tests.Services
         private const CanCapabilities NotYetImplemented =
             CanCapabilities.RemoteFrame
             | CanCapabilities.MaskFilter
-            | CanCapabilities.RangeFilter
-            | CanCapabilities.TxEcho;
+            | CanCapabilities.RangeFilter;
 
         public static IEnumerable<object[]> DriverTypes()
         {
@@ -131,6 +130,14 @@ namespace Allinone.Tests.Services
                 "Virtual 已实现驱动层周期调度，能力位必须声明");
             service.Should().BeAssignableTo<ICyclicTx>(
                 "声明 PeriodicTx 后必须提供 ICyclicTx 实现");
+        }
+
+        [Fact]
+        public void VirtualBackend_DeclaresTxEchoCapability()
+        {
+            using var service = new VirtualCanService("tx-echo-contract");
+            service.Capabilities.Supports(CanCapabilities.TxEcho).Should().BeTrue(
+                "Virtual 已实现发送回显（本地回送 Tx 帧），能力位必须声明");
         }
 
         [Fact]

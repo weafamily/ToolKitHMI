@@ -54,7 +54,8 @@ namespace Allinone.Services.Can.Hardware
                     | CanCapabilities.BusUsage
                     | CanCapabilities.ErrorFrameCount
                     | CanCapabilities.ListenOnly
-                    | CanCapabilities.PeriodicTx;
+                    | CanCapabilities.PeriodicTx
+                    | CanCapabilities.TxEcho;
 
                 if (_busStateDiscovered)
                     capabilities |= CanCapabilities.BusState;
@@ -1693,11 +1694,6 @@ namespace Allinone.Services.Can.Hardware
 
                     try
                     {
-                        if (isTx)
-                        {
-                            return; // 跳过 echo 帧
-                        }
-
                         ChannelCtx? targetCtx;
                         lock (_chLock)
                         {
@@ -1755,7 +1751,7 @@ namespace Allinone.Services.Can.Hardware
 
                         FireMessageReceived(CanMessage.CreateWithOwnedData(
                             CalibrateTimestamp((long)fm.FTimeUS), ch, canId, data,
-                            CanDirectionType.Rx,
+                            isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
                             isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                             isCanFd: isFd,
                             bitRateSwitch: isFd && fm.FIsBRS,
@@ -1827,7 +1823,6 @@ namespace Allinone.Services.Can.Hardware
                         {
                             cts.Token.ThrowIfCancellationRequested();
                             var fm = receiveBuffer[i];
-                            if (fm.FIsTx) continue; // 跳过 echo 帧
                             if (!ctx.IsOpen || !ctx.IsReceiving) return;
 
                             int actualLen = DlcToActualLength(fm.FDLC);
@@ -1843,7 +1838,7 @@ namespace Allinone.Services.Can.Hardware
                             bool isFd = fm.FIsFD;
                             FireMessageReceived(CanMessage.CreateWithOwnedData(
                                 CalibrateTimestamp((long)fm.FTimeUS), ctxChannel, canId, data,
-                                CanDirectionType.Rx,
+                                fm.FIsTx ? CanDirectionType.Tx : CanDirectionType.Rx,
                                 isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                                 isCanFd: isFd,
                                 bitRateSwitch: isFd && fm.FIsBRS,

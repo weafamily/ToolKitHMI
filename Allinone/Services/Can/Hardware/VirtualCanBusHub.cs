@@ -9,7 +9,8 @@ namespace Allinone.Services.Can.Hardware
     /// 虚拟 CAN 总线会话枢纽（Phase 0 测试基建）。
     /// <para>
     /// 同一 <c>sessionId</c> 下的多个 <see cref="VirtualCanService"/> 视为挂在同一条虚拟总线上：
-    /// 发送方的帧会投递给其它成员（<b>不回送发送方</b>，与真实硬件接收循环过滤 TXACK echo 的语义一致）。
+    /// 发送方的帧会投递给其它成员；发送方自身的 Tx 回显由 <see cref="VirtualCanService"/>
+    /// 在发送成功后本地投递（与真实驱动的 TXACK 回显对应）。
     /// </para>
     /// <para>
     /// 线程安全：成员增删与静态会话表受 <c>s_hubGate</c> 保护；广播时先在实例锁内快照成员，

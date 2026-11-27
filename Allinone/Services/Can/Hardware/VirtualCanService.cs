@@ -22,7 +22,8 @@ namespace Allinone.Services.Can.Hardware
     /// </para>
     /// <para>
     /// 设计边界（与真实硬件的差异，均有意为之）：
-    /// 1. 不做 TX ACK 回送（发送方观察者收不到自己的帧），与 Kvaser/TOSUN 接收层过滤语义一致；
+    /// 1. 发送方会收到自己发出的帧，方向标记为 <see cref="CanDirectionType.Tx"/>（模拟 TXACK 回显），
+    ///    与 Kvaser/TOSUN 的 TxEcho 语义一致；
     /// 2. 单节点发送也返回成功（不模拟"总线上无其它节点导致 ACK 错误"）；
     /// 3. 总线负载/错误帧为可注入的测试值，不随流量变化；
     /// 4. 是否注册/出现在驱动下拉框由开发开关 <see cref="Allinone.Globals.DevFeatureFlags"/> 控制，
@@ -103,7 +104,7 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 虚拟后端已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，后两者可注入）/
-        /// 软件接收过滤 / 监听模式 / 驱动层周期发送。
+        /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显。
         /// </summary>
         public override CanCapabilities Capabilities =>
             CanCapabilities.ClassicCan
@@ -115,7 +116,8 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.BusState
             | CanCapabilities.ErrorCounters
             | CanCapabilities.ListenOnly
-            | CanCapabilities.PeriodicTx;
+            | CanCapabilities.PeriodicTx
+            | CanCapabilities.TxEcho;
 
         // ──────────────────────────── 硬件操作实现（全部为进程内操作） ────────────────────────────
 
@@ -163,6 +165,25 @@ namespace Allinone.Services.Can.Hardware
                     $"虚拟通道 {channel} 未连接", CanSendStatus.NotConnected));
 
             _hub.Broadcast(this, message);
+
+            // TXACK 回显：真实硬件会把已发送帧以 Tx 方向回送到接收链路，
+            // 虚拟总线对齐该语义，UI 统一依赖回显显示 TX 行（不再乐观插入）。
+            // 仅在已启动接收的通道回送，与真实驱动"接收循环运行时才有回显"一致。
+            if (_receiving.ContainsKey(channel) && !IsDisposed)
+            {
+                FireMessageReceived(new CanMessage(
+                    timestampUs: message.TimestampUs,
+                    channel: channel,
+                    id: message.Id,
+                    data: message.Data,
+                    direction: CanDirectionType.Tx,
+                    frameFormat: message.FrameFormat,
+                    isCanFd: message.IsCanFd,
+                    bitRateSwitch: message.BitRateSwitch,
+                    isExtended: message.IsExtended,
+                    systemTimestampUs: CanTime.NowUnixMicroseconds()));
+            }
+
             return Task.FromResult(TransmitResult.Ok());
         }
 

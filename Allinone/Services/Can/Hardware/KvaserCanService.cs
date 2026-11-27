@@ -28,7 +28,7 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
-        /// 软件接收过滤 / 监听模式 / 驱动层周期发送。
+        /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显（TXACK）。
         /// </summary>
         public override CanCapabilities Capabilities =>
             CanCapabilities.ClassicCan
@@ -40,7 +40,8 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.BusState
             | CanCapabilities.ErrorCounters
             | CanCapabilities.ListenOnly
-            | CanCapabilities.PeriodicTx;
+            | CanCapabilities.PeriodicTx
+            | CanCapabilities.TxEcho;
 
         // ── 接收循环配置（P2-4：魔法数字提取为常量） ──
         private const int ReceiveBufferSize = 64;       // CAN FD 最大单帧字节数
@@ -147,6 +148,11 @@ namespace Allinone.Services.Can.Hardware
         // 无 ACK 子类型）——错误帧计数信号源是 canBusStatistics.errFrame，见
         // GetErrorFrameCountAsync。此处显式设置仅排除设备/驱动版本差异。
         private const uint CANIOCTL_SET_ERROR_FRAMES_REPORTING = 33;
+
+        // canIOCTL_SET_TXACK（canlib.h L2977）：开启后已发送帧会带 canMSG_TXACK 标志回送到
+        // canRead 队列，用于获取真实发送时刻；包装层 canIoCtl 第三参为 out int 无法写入 1，
+        // 必须经原生 P/Invoke 直通。
+        private const uint CANIOCTL_SET_TXACK = 4;
 
         // ── 统一时间戳基准：进程相对微秒（与 CanToolViewModel 发送侧 / TOSUN 接收侧同一基准）──
         private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
@@ -345,17 +351,15 @@ namespace Allinone.Services.Can.Hardware
                     if (filterStatus != Canlib.canStatus.canOK)
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} canSetAcceptanceFilter 失败: {filterStatus}（继续连接）");
 
-                    // 关闭驱动层 TXACK 回送（canIOCTL_SET_TXACK，arg=0 禁用）：
-                    // 应用层在发送成功后已乐观插入 TX 行（CanToolViewModel.SendMessageAsync），
-                    // 驱动回送的 TXACK 帧是冗余回执；且 Kvaser 内部 TXACK 缓冲会延迟派发
-                    // 数秒~数十秒，快速启停周期发送时历史 echo 以"孤儿行"污染报文列表。
-                    // 失败仅告警不阻断连接（接收循环对 TXACK 帧的过滤是本 ioctl 的兜底）。
-                    // 实测补充（2026-10-26）：包装层 canIoCtl 第三参为 out int（单向传出），
-                    // 预赋值 1 无法到达驱动——TXACK 实际无法经此开启，arg=0 禁用语义不受影响。
-                    int txackArg = 0;
-                    var txackStatus = RunNative(() => Canlib.canIoCtl(handle, Canlib.canIOCTL_SET_TXACK, out txackArg));
-                    if (txackStatus != Canlib.canStatus.canOK)
-                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 关闭 TXACK 回送失败: {txackStatus}（由接收层过滤兜底）");
+                    // 开启驱动层 TXACK 回送（canIOCTL_SET_TXACK，arg=1，经原生 P/Invoke 直通）：
+                    // 回显帧带 canMSG_TXACK 标志，接收循环以 Tx 方向投递，UI 据此显示真实发送时刻；
+                    // 失败仅告警不阻断连接（此时 UI 回退到发送成功后乐观插入）。
+                    // 注意：Kvaser 内部 TXACK 缓冲可能延迟派发，回显帧的时间戳为硬件发送时刻，
+                    // 与到达顺序不一致属驱动行为，UI 以时间戳为准。
+                    byte txackArg = 1;
+                    var txackResult = canIoCtlNative(handle, CANIOCTL_SET_TXACK, ref txackArg);
+                    if (txackResult != (int)Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启 TXACK 回显失败: {txackResult}（TX 行回退为乐观插入）");
 
                     // 显式开启驱动层错误帧上报（canIOCTL_SET_ERROR_FRAMES_REPORTING，arg=1）：
                     // 仅影响"接收到的错误帧"进入 canRead 队列（用于接收侧异常告警日志），
@@ -585,14 +589,10 @@ namespace Allinone.Services.Can.Hardware
                                     continue;
                                 }
 
-                                // TXACK echo 帧不进入业务链路（与 TOSUN 回调 if (isTx) return 对齐）：
-                                // 应用层发送成功后已乐观插入 TX 行，驱动回送的 TXACK 是冗余回执；
-                                // 其内部缓冲延迟派发会以历史帧的"孤儿行"污染 UI。
-                                // 注：canIOCTL_SET_TXACK 已在连接时尝试关闭回送，此处过滤是驱动不支持该 ioctl 时的兜底。
-                                if (isTx)
-                                {
-                                    continue;
-                                }
+                                // TXACK echo 帧以 Tx 方向投递（不再丢弃）：
+                                // 应用层仅在驱动未声明 TxEcho 时才乐观插入 TX 行，回显帧与乐观行不会重复；
+                                // 时间戳为硬件发送时刻，驱动延迟派发不会影响时间语义。
+                                // 注：错误帧/状态帧已在上面优先过滤，回显帧不参与该分支。
 
                                 // 防御性校验：dlc 必须在合理范围内
                                 if (dlc < 0 || dlc > ReceiveBufferSize)
@@ -617,14 +617,14 @@ namespace Allinone.Services.Can.Hardware
                                 // isExt（29 位扩展 ID）现在显式写入模型，支持低 ID 扩展帧；
                                 // 不再由 UI 层按 Id > 0x7FF 推断。
                                 // 时间戳经首帧校准统一为"进程相对微秒"，UI 据此还原硬件级精度的墙钟时间。
-                                // 方向恒为 Rx：TXACK echo 帧已在上方过滤，TX 行由发送侧乐观插入承担。
+                                // 方向按 TXACK 标志区分：回显帧为 Tx，其余为 Rx。
                                 // 使用 OwnedData 接管刚分配的数组，避免构造期二次克隆。
                                 var model = CanMessage.CreateWithOwnedData(
                                     timestampUs: CalibrateTimestamp(rt, timestamp),
                                     channel: channel,
                                     id: (uint)id,
                                     data: data,
-                                    direction: CanDirectionType.Rx,
+                                    direction: isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
                                     frameFormat: isCanFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                                     isCanFd: isCanFd,
                                     bitRateSwitch: brs,

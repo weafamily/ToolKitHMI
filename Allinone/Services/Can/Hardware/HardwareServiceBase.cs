@@ -391,7 +391,8 @@ namespace Allinone.Services.Can.Hardware
         protected void FireMessageReceived(CanMessage message)
         {
             if (message == null) return;
-            if (!PassesReceiveFilter(message)) return;
+            // 软件接收过滤只作用于接收方向；TXACK/回显帧属于发送侧回执，不能被接收过滤屏蔽
+            if (message.Direction == CanDirectionType.Rx && !PassesReceiveFilter(message)) return;
 
             MessageSubject.NotifyMessageReceived(this, message);
         }

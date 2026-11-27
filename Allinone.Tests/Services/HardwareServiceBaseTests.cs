@@ -127,13 +127,14 @@ namespace Allinone.Tests.Services
             public void OnChannelStatusChanged(object sender, ChannelStatusInfo status) { }
         }
 
-        private static CanMessage Frame(uint id, bool extended, int channel = 0) =>
+        private static CanMessage Frame(
+            uint id, bool extended, int channel = 0, CanDirectionType direction = CanDirectionType.Rx) =>
             new CanMessage(
                 timestampUs: 0,
                 channel: channel,
                 id: id,
                 data: new byte[] { 0x01 },
-                direction: CanDirectionType.Rx,
+                direction: direction,
                 frameFormat: CanFrameFormat.CAN,
                 isCanFd: false,
                 bitRateSwitch: false,
@@ -158,6 +159,23 @@ namespace Allinone.Tests.Services
 
             await Task.Delay(100);
             observer.Count.Should().Be(1, "扩展帧应被接收过滤丢弃");
+        }
+
+        [Fact]
+        public async Task ReceiveFilter_DoesNotDropTxEcho()
+        {
+            using var svc = new FakeHardwareService();
+            var observer = new CapturingObserver();
+            svc.AttachObserver(observer);
+
+            await svc.ConnectAsync(new CanChannelConfig(
+                0, 500000, receiveFilters: new[] { CanFilter.Extended() }));
+
+            svc.Emit(Frame(0x123, extended: false, direction: CanDirectionType.Tx));
+
+            var tx = await observer.FirstAsync.WaitAsync(TimeSpan.FromSeconds(2));
+            tx.Direction.Should().Be(CanDirectionType.Tx, "TX 回显属于发送侧回执，不受接收过滤影响");
+            tx.Id.Should().Be(0x123u);
         }
 
         [Fact]
