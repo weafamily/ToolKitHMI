@@ -136,12 +136,10 @@ namespace Allinone.ViewModels
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
         // 时间戳统一基准：全进程共享 Stopwatch 纪元（static）——接收侧（Kvaser/TOSUN 首帧校准）
         // 与发送侧（CurrentTimestampUs）的 CanMessage.TimestampUs 均为"进程相对微秒"，同一基准。
-        // s_epochWall 与 s_epochTicks 按声明顺序相邻取样（间隔 ns~μs 级），
-        // 用于 MapToViewModel 把相对微秒还原为硬件级精度的墙钟时间。
+        // 显示时再减去本次总线会话首帧的时间原点，得到 T+ 形式的总线相对时间。
         // Stopwatch.Frequency 是 1 秒内的 tick 数，转微秒公式 = (elapsedTicks * 1_000_000) / Frequency。
         private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
         private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
-        private static readonly DateTime s_epochWall = DateTime.Now;
         private static long CurrentTimestampUs() =>
             (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
         private readonly object _mergeLock = new();
@@ -392,6 +390,9 @@ namespace Allinone.ViewModels
             {
                 if (SetProperty(ref _isBusOn, value))
                 {
+                    // 总线状态切换即重置相对时间原点：新会话从 T+0 重新计时
+                    Interlocked.Exchange(ref _busTimeBaseUs, 0);
+
                     // 切换图标
                     CanBusRunStopIcon = value
                         ? new Uri("pack://application:,,,/Assets/pause.png", UriKind.Absolute)
@@ -1512,20 +1513,46 @@ namespace Allinone.ViewModels
             });
         }
 
-        /// <summary>格式化时间戳为 HH:mm:ss.fff</summary>
-        private static string FormatTimestamp(DateTime dt) =>
-            CanMessageFormatter.FormatTimestamp(dt);
+        /// <summary>
+        /// 总线会话时间原点：本次 Bus On 后首帧的进程相对微秒（0 = 尚未建立）。
+        /// 接收侧硬时间戳经首帧校准后与发送侧同基准，故此处直接做减法。
+        /// </summary>
+        private long _busTimeBaseUs;
+
+        /// <summary>
+        /// 计算相对总线时间原点的微秒偏移。首帧到达时建立原点；
+        /// 位于原点之前的在途帧钳到 0，避免显示负时间。
+        /// </summary>
+        private long ResolveBusTimeUs(long timestampUs)
+        {
+            long baseUs = Interlocked.Read(ref _busTimeBaseUs);
+            if (baseUs == 0)
+            {
+                Interlocked.CompareExchange(ref _busTimeBaseUs, timestampUs, 0);
+                baseUs = Interlocked.Read(ref _busTimeBaseUs);
+            }
+            long rel = timestampUs - baseUs;
+            return rel < 0 ? 0 : rel;
+        }
+
+        /// <summary>格式化总线相对时间为 T+秒.微秒（6 位小数，硬件微秒级精度）</summary>
+        private static string FormatBusTime(long relUs)
+        {
+            long sec = relUs / 1_000_000;
+            long rem = relUs % 1_000_000;
+            return $"T+{sec}.{rem:000000}";
+        }
 
         /// <summary>格式化原始数据,超过 16 字节时每 16 字节一组换行显示</summary>
         private static string FormatRawData(byte[] data) =>
             CanMessageFormatter.FormatRawData(data);
 
-        private static CanMessageModel MapToViewModel(CanMessage message)
+        private CanMessageModel MapToViewModel(CanMessage message)
         {
-            // 时间戳修复：用硬件时间戳（进程相对微秒 → 墙钟）而非回调时刻的 DateTime.Now，
-            // 消除"驱动排队 + Subject 批量派发（批量 64）"引入的显示延迟（高负载下可达数十毫秒）；
-            // 接收侧经首帧校准后保留硬件 μs 级相对精度，发送侧为发送时刻的进程相对微秒
-            var ts = FormatTimestamp(s_epochWall.AddMicroseconds(message.TimestampUs));
+            // 时间列显示"总线相对时间"：以本次总线会话首帧的硬件时间戳为原点（T+0），
+            // 后续帧显示相对该原点的硬件时间偏移（微秒级精度），Bus Off/切换硬件后重置。
+            // 相比墙钟时间，它能直接体现帧间真实间隔，且不受系统时钟调整影响。
+            var ts = FormatBusTime(ResolveBusTimeUs(message.TimestampUs));
             var dataHex = FormatRawData(message.GetDataCopy());
             // 使用驱动提供的显式扩展标志，支持低 ID 扩展帧
             var idStr = CanMessageFormatter.FormatIdentifier(message.Id, message.IsExtended);

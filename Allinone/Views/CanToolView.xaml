@@ -1010,7 +1010,7 @@
                         <DataGridTextColumn
                             Width="130"
                             Binding="{Binding Timestamp}"
-                            Header="时间" />
+                            Header="总线时间" />
                         <DataGridTextColumn
                             Width="80"
                             Binding="{Binding Count}"
