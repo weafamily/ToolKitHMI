@@ -144,6 +144,43 @@ namespace Allinone
                 catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
             }
 
+            // CAN Manager 单例释放：发送循环/队列/驱动句柄不在 VM.Destroy 范围内，
+            // 不释放会留下未关闭的驱动句柄（TOSUN 等需显式关设备）。
+            // 释放放到线程池执行并做有界等待（2s），避免 UI 线程同步等待触发死锁。
+            try
+            {
+                if (Container.IsRegistered<ICanServiceManager>())
+                {
+                    var canManager = Container.Resolve<ICanServiceManager>();
+                    var disposeTask = Task.Run(async () =>
+                    {
+                        try { await canManager.DisposeAsync(); }
+                        catch (Exception ex)
+                        {
+                            if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                            try { log?.Warn($"[OnExit] 释放 CAN Manager 异常: {ex.Message}"); }
+                            catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
+                        }
+                    }, CancellationToken.None);
+
+                    if (!disposeTask.Wait(TimeSpan.FromSeconds(2)))
+                    {
+                        try { log?.Warn("[OnExit] CAN Manager 释放超时（2s），继续退出"); }
+                        catch (Exception) { }
+                    }
+                }
+            }
+            catch (AggregateException ex) when (ex.InnerException is { } inner
+                && FatalExceptionClassifier.IsFatal(inner))
+            {
+                throw; // 致命异常不吞（AGENTS §5.2）
+            }
+            catch (Exception ex)
+            {
+                try { log?.Warn($"[OnExit] 等待 CAN Manager 释放失败: {ex.Message}"); }
+                catch (Exception) { }
+            }
+
             base.OnExit(e);
         }
 

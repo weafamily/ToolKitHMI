@@ -27,8 +27,8 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
-        /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）。
-        /// 过滤、监听模式、周期发送等尚未开放，暂不声明。
+        /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
+        /// 软件接收过滤 / 监听模式 / 驱动层周期发送。
         /// </summary>
         public override CanCapabilities Capabilities =>
             CanCapabilities.ClassicCan
