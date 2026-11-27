@@ -84,6 +84,9 @@ namespace Allinone.Services.Can.Observer
 
         public int ObserverCount => _observers.Count;
 
+        /// <summary>当前待派发条目数（背压观测用）。</summary>
+        public int PendingCount => _dispatchChannel.Reader.Count;
+
         /// <summary>无参构造（向后兼容单测 / 老调用方，无日志能力，观察者异常静默）</summary>
         public CanMessageSubject() : this(null) { }
 

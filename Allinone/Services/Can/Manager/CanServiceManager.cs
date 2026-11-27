@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -39,6 +40,22 @@ namespace Allinone.Services.Can.Manager
         private readonly SemaphoreSlim _sendRateLimit = new(10, 10);
         private readonly CancellationTokenSource _sendLoopCts = new();
         private readonly Task _sendLoopTask;
+
+        // ── P1-0 指标（Interlocked，热路径无锁） ──
+        private long _queueEnqueued;
+        private long _queueDequeued;
+        private long _queueSucceeded;
+        private long _queueFailed;
+        private long _queueRejected;
+        private long _queueCanceled;
+        private long _queueWaitTicks;
+        private long _dispatchForwarded;
+
+        // ── P1-1 诊断缓存：TTL + 单飞，避免 UI 轮询阻塞/重复打驱动 ──
+        private readonly TimeSpan _diagnosticsCacheTtl;
+        private readonly ConcurrentDictionary<int, SnapshotCache<CanBusState>> _busStateCaches = new();
+        private readonly ConcurrentDictionary<int, SnapshotCache<CanErrorCounters?>> _errorCountersCaches = new();
+        private readonly ConcurrentDictionary<int, SnapshotCache<double>> _busLoadCaches = new();
 
         // P1-26 修复：构造失败不再置 null——以 NullCanService 空对象替代（查询路径零判空，
         // 降级策略归属空对象类型；连接路径由显式可用性检查给出精确错误信息）
@@ -90,7 +107,11 @@ namespace Allinone.Services.Can.Manager
                 && service is ICanCapabilityProvider provider
                 && provider.Capabilities.Supports(CanCapabilities.BusState))
             {
-                return diagnostics.GetBusStateAsync(channel, cancellationToken);
+                var cache = _busStateCaches.GetOrAdd(
+                    channel, _ => new SnapshotCache<CanBusState>(_diagnosticsCacheTtl));
+                return cache.GetAsync(
+                    ct => diagnostics.GetBusStateAsync(channel, ct),
+                    cancellationToken);
             }
             return Task.FromResult(CanBusState.Unknown);
         }
@@ -110,7 +131,11 @@ namespace Allinone.Services.Can.Manager
                 && service is ICanCapabilityProvider provider
                 && provider.Capabilities.Supports(CanCapabilities.ErrorCounters))
             {
-                return diagnostics.GetErrorCountersAsync(channel, cancellationToken);
+                var cache = _errorCountersCaches.GetOrAdd(
+                    channel, _ => new SnapshotCache<CanErrorCounters?>(_diagnosticsCacheTtl));
+                return cache.GetAsync(
+                    ct => diagnostics.GetErrorCountersAsync(channel, ct),
+                    cancellationToken);
             }
             return Task.FromResult<CanErrorCounters?>(null);
         }
@@ -308,14 +333,66 @@ namespace Allinone.Services.Can.Manager
         /// <summary>发送队列当前积压数量（监控用）</summary>
         public int PendingSendCount => _sendQueue.Count;
 
+        /// <summary>
+        /// 获取 CAN 指标快照（P1-0）：驱动通道计数 + 发送队列 + 派发层。
+        /// 纯内存读取，不触发原生调用，可在 UI 线程低频轮询。
+        /// </summary>
+        public CanMetricsSnapshot GetMetricsSnapshot()
+        {
+            CanMetricsSnapshot serviceSnapshot;
+            try
+            {
+                serviceSnapshot = GetCurrentService(out _).GetMetricsSnapshot();
+            }
+            catch
+            {
+                serviceSnapshot = CanMetricsSnapshot.Empty;
+            }
+
+            long dequeued = Interlocked.Read(ref _queueDequeued);
+            double avgWaitMs = dequeued == 0
+                ? 0
+                : Interlocked.Read(ref _queueWaitTicks) * 1000.0
+                  / Stopwatch.Frequency / dequeued;
+
+            return new CanMetricsSnapshot(
+                DateTimeOffset.Now,
+                serviceSnapshot.Channels,
+                new CanQueueMetrics(
+                    _sendQueue.Count,
+                    CanSendQueue.MaxCapacity,
+                    Interlocked.Read(ref _queueEnqueued),
+                    dequeued,
+                    Interlocked.Read(ref _queueSucceeded),
+                    Interlocked.Read(ref _queueFailed),
+                    _sendQueue.EvictedCount,
+                    Interlocked.Read(ref _queueRejected),
+                    Interlocked.Read(ref _queueCanceled),
+                    avgWaitMs),
+                new CanDispatchMetrics(
+                    Interlocked.Read(ref _dispatchForwarded),
+                    MessageSubject.DroppedCount,
+                    MessageSubject.PendingCount,
+                    MessageSubject.ObserverCount));
+        }
+
         public CanServiceManager(ICanServiceFactory factory) : this(factory, null) { }
 
         /// <summary>支持注入日志服务（P2-5 修复）
         /// 同时把 log 注入到内部 CanMessageSubject，让硬件层观察者异常走统一日志（修复 P2-7 增强）</summary>
         public CanServiceManager(ICanServiceFactory factory, ILogService? log)
+            : this(factory, log, null)
+        {
+        }
+
+        /// <summary>支持注入日志服务与诊断缓存 TTL（P1-1；TTL 默认取 <see cref="CanDiagnosticsOptions.SampleIntervalMs"/>）。</summary>
+        public CanServiceManager(
+            ICanServiceFactory factory, ILogService? log, TimeSpan? diagnosticsCacheTtl)
         {
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
             _log = log;
+            _diagnosticsCacheTtl = diagnosticsCacheTtl
+                ?? TimeSpan.FromMilliseconds(CanDiagnosticsOptions.SampleIntervalMs);
             _sendQueue = new CanSendQueue(log);
             // P2-7 增强：内部 Subject 也注入日志，硬件层 / 转发层异常统一归集
             MessageSubject = new Observer.CanMessageSubject(log);
@@ -384,6 +461,9 @@ namespace Allinone.Services.Can.Manager
                     _currentType = newType;
                 }
                 finally { _serviceLock.ExitWriteLock(); }
+
+                // 切换驱动后旧快照立即失效，避免短暂返回上一驱动的诊断值
+                InvalidateAllDiagnostics();
 
                 // 让路信号随服务切换重挂，并同步当前占用数
                 AttachTxFlowSignal(newService);
@@ -476,6 +556,7 @@ namespace Allinone.Services.Can.Manager
                     return CanOperationResult.Fail($"启动接收失败: {ex.Message}", ex);
                 }
 
+                InvalidateDiagnostics(config.ChannelNumber);
                 return CanOperationResult.Success;
             }
             catch (OperationCanceledException)
@@ -508,6 +589,7 @@ namespace Allinone.Services.Can.Manager
             if (!IsCurrentServiceAvailable)
                 return;  // 服务不可用时静默返回，断开操作无需报错
             await svc.DisconnectAsync(channel, ct);
+            InvalidateDiagnostics(channel);
         }
 
         /// <summary>
@@ -561,6 +643,7 @@ namespace Allinone.Services.Can.Manager
 
             if (_sendQueue.TryEnqueue(message, options, out var completion))
             {
+                Interlocked.Increment(ref _queueEnqueued);
                 // 让路信号：入队即视为高优先级发送占用（排队+在途），
                 // 条目无论成功、淘汰、取消还是排空，完成信号都会触发一次，在此归还。
                 Interlocked.Increment(ref _highPriorityTxPending);
@@ -578,6 +661,7 @@ namespace Allinone.Services.Can.Manager
             }
 
             _log?.Warn($"[CAN] 发送队列不可用（已关闭或拒绝策略），拒绝入队 ID=0x{message.Id:X} Ch={message.Channel}");
+            Interlocked.Increment(ref _queueRejected);
             // 队列已立即完成（QueueClosed / QueueFull），直接返回原因
             return await completion;
         }
@@ -768,7 +852,12 @@ namespace Allinone.Services.Can.Manager
         public Task<double> GetBusLoadAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
-            return GetCurrentService(out _).GetBusLoadAsync(channel, ct);
+            var service = GetCurrentService(out _);
+            var cache = _busLoadCaches.GetOrAdd(
+                channel, _ => new SnapshotCache<double>(_diagnosticsCacheTtl));
+            return cache.GetAsync(
+                innerCt => service.GetBusLoadAsync(channel, innerCt),
+                ct);
         }
 
         /// <summary>
@@ -777,6 +866,8 @@ namespace Allinone.Services.Can.Manager
         public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
+            // 错误帧计数是轻量累计值（Kvaser 读采样缓存、TOSUN 读 Volatile 计数），
+            // 不做 TTL 缓存，避免上层按差值计算时出现平台期。
             return GetCurrentService(out _).GetErrorFrameCountAsync(channel, ct);
         }
 
@@ -838,6 +929,7 @@ namespace Allinone.Services.Can.Manager
                 (_, msg) =>
                 {
                     var cnt = Interlocked.Increment(ref fwdCount);
+                    Interlocked.Increment(ref _dispatchForwarded);
                     // 每 100 帧输出一次转发心跳（INFO 级），便于验证转发链路存活
                     if (cnt % 100 == 1)
                         _log?.Info($"[Mgr] FWD▸ 已转发 {cnt} 帧 (最新 ID=0x{msg.Id:X} Ch={msg.Channel}" +
@@ -876,6 +968,7 @@ namespace Allinone.Services.Can.Manager
             {
                 await foreach (var entry in _sendQueue.ReadAllAsync(_sendLoopCts.Token))
                 {
+                    RecordDequeue(entry);
                     try
                     {
                         // 并发限流：最多 10 个发送同时进行
@@ -884,7 +977,7 @@ namespace Allinone.Services.Can.Manager
                     catch (OperationCanceledException)
                     {
                         // P0-3：已出队但尚未开始发送的条目不得遗弃——取消时完成其 TCS 后退出
-                        entry.Tcs.TrySetCanceled();
+                        CancelEntry(entry);
                         throw;
                     }
 
@@ -914,7 +1007,7 @@ namespace Allinone.Services.Can.Manager
                     bool isNull = svc.IsNullObject;
                     var ex = new InvalidOperationException(
                         isNull ? "CAN 服务不可用（驱动未加载）" : "CAN 服务已释放，请重新初始化");
-                    entry.Tcs.TrySetResult(CanSendResult.Fail(
+                    CompleteEntry(entry, CanSendResult.Fail(
                         CanSendStatus.NotConnected,
                         ex.Message,
                         elapsedMicroseconds: ElapsedUs(),
@@ -929,15 +1022,15 @@ namespace Allinone.Services.Can.Manager
                 var detailed = entry.Options.WaitForAck
                     ? await svc.TransmitDetailedAsync(entry.Message, entry.Options, _sendLoopCts.Token)
                     : await svc.TransmitDetailedAsync(entry.Message, _sendLoopCts.Token);
-                entry.Tcs.TrySetResult(detailed.ToSendResult(ElapsedUs()));
+                CompleteEntry(entry, detailed.ToSendResult(ElapsedUs()));
             }
             catch (OperationCanceledException)
             {
-                entry.Tcs.TrySetCanceled();
+                CancelEntry(entry);
             }
             catch (Exception ex)
             {
-                try { entry.Tcs.TrySetResult(CanDriverErrorMapper.Classify(ex, ElapsedUs())); }
+                try { CompleteEntry(entry, CanDriverErrorMapper.Classify(ex, ElapsedUs())); }
                 catch (InvalidOperationException) { /* TCS 已被并发完成，竞态容忍 */ }
                 _log?.Error(ex, $"[CAN Manager] 发送失败 ID=0x{entry.Message.Id:X}");
             }
@@ -946,6 +1039,42 @@ namespace Allinone.Services.Can.Manager
                 try { _sendRateLimit.Release(); }
                 catch (ObjectDisposedException) { /* 释放时正常 */ }
             }
+        }
+
+        private void InvalidateDiagnostics(int channel)
+        {
+            _busStateCaches.TryRemove(channel, out _);
+            _errorCountersCaches.TryRemove(channel, out _);
+            _busLoadCaches.TryRemove(channel, out _);
+        }
+
+        private void InvalidateAllDiagnostics()
+        {
+            _busStateCaches.Clear();
+            _errorCountersCaches.Clear();
+            _busLoadCaches.Clear();
+        }
+
+        private void RecordDequeue(SendEntry entry)
+        {
+            Interlocked.Increment(ref _queueDequeued);
+            Interlocked.Add(ref _queueWaitTicks,
+                Stopwatch.GetTimestamp() - entry.EnqueuedTimestamp);
+        }
+
+        private void CompleteEntry(SendEntry entry, CanSendResult result)
+        {
+            if (!entry.Tcs.TrySetResult(result)) return;
+            if (result.IsSuccess)
+                Interlocked.Increment(ref _queueSucceeded);
+            else
+                Interlocked.Increment(ref _queueFailed);
+        }
+
+        private void CancelEntry(SendEntry entry)
+        {
+            if (entry.Tcs.TrySetCanceled())
+                Interlocked.Increment(ref _queueCanceled);
         }
 
         /// <summary>发送队列条目（定义见 CanSendQueue.cs，TCS 生命周期由队列管理）</summary>

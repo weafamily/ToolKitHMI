@@ -20,6 +20,7 @@ namespace Allinone.Services.Can.Abstractions
         ICanDeviceCatalog,
         ICanDiagnostics,
         ICanCapabilityProvider,
+        ICanMetricsProvider,
         IDisposable
     {
     }

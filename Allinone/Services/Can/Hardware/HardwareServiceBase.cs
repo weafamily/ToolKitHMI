@@ -36,6 +36,7 @@ namespace Allinone.Services.Can.Hardware
         /// 空集合表示全部接收；规则之间为“或”关系。
         /// </summary>
         private readonly ConcurrentDictionary<int, IReadOnlyList<CanFilter>> _receiveFilters = new();
+        private readonly CanChannelMetricsCollector _channelMetrics = new();
 
         /// <summary>每通道是否为只听模式（阶段 4）。只听模式下发送入口直接拒绝。</summary>
         private readonly ConcurrentDictionary<int, bool> _listenOnlyChannels = new();
@@ -103,6 +104,33 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>真实硬件服务不是空对象。</summary>
         public bool IsNullObject => false;
 
+        /// <summary>
+        /// 获取通道指标快照（P1-0）。纯内存读取，无原生调用、无锁等待。
+        /// 队列/派发指标由 Manager 层补充，驱动层返回空值。
+        /// </summary>
+        public CanMetricsSnapshot GetMetricsSnapshot()
+        {
+            var channels = _channelMetrics.Snapshot();
+            // 已连接但尚无流量的通道也纳入快照，便于 UI 显示零值而不是"通道缺失"
+            if (_connectedChannels.Count > 0)
+            {
+                var merged = new Dictionary<int, CanChannelMetrics>(channels);
+                foreach (var channel in _connectedChannels.Keys)
+                {
+                    if (!merged.ContainsKey(channel))
+                        merged[channel] = new CanChannelMetrics(
+                            channel, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                }
+                channels = merged;
+            }
+
+            return new CanMetricsSnapshot(
+                DateTimeOffset.Now,
+                channels,
+                CanQueueMetrics.Empty,
+                CanDispatchMetrics.Empty);
+        }
+
         /// <summary>无参构造（向后兼容单测/老调用方）</summary>
         protected HardwareServiceBase() : this(null) { }
 
@@ -130,16 +158,41 @@ namespace Allinone.Services.Can.Hardware
         Task<TransmitResult> ICanTransmitter.TransmitAsync(int channel, CanMessage message, CancellationToken ct)
             => ((ICanTransmitter)this).TransmitAsync(channel, message, CanSendOptions.Default, ct);
 
-        Task<TransmitResult> ICanTransmitter.TransmitAsync(
+        async Task<TransmitResult> ICanTransmitter.TransmitAsync(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
         {
-            if (!_connectedChannels.ContainsKey(channel))
-                return Task.FromResult(TransmitResult.Fail(
-                    $"通道 {channel} 未连接", CanSendStatus.NotConnected));
-            if (IsListenOnlyChannel(channel))
-                return Task.FromResult(TransmitResult.Fail(
-                    "只听模式(ListenOnly)下禁止发送", CanSendStatus.NotSupported));
-            return OnTransmitAsync(channel, message, options, ct);
+            _channelMetrics.OnTxAttempt(channel);
+
+            TransmitResult result;
+            try
+            {
+                if (!_connectedChannels.ContainsKey(channel))
+                {
+                    result = TransmitResult.Fail(
+                        $"通道 {channel} 未连接", CanSendStatus.NotConnected);
+                }
+                else if (IsListenOnlyChannel(channel))
+                {
+                    result = TransmitResult.Fail(
+                        "只听模式(ListenOnly)下禁止发送", CanSendStatus.NotSupported);
+                }
+                else
+                {
+                    result = await OnTransmitAsync(channel, message, options, ct);
+                }
+            }
+            catch
+            {
+                _channelMetrics.OnTxFailed(channel);
+                throw;
+            }
+
+            if (result.Success)
+                _channelMetrics.OnTxSucceeded(channel, result.Delivery == CanTxDelivery.BusAck);
+            else
+                _channelMetrics.OnTxFailed(channel);
+
+            return result;
         }
 
         /// <summary>
@@ -431,6 +484,7 @@ namespace Allinone.Services.Can.Hardware
                           (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
             }
 
+            _channelMetrics.OnBusError(error.Channel);
             BusError?.Invoke(this, error);
         }
 
@@ -444,7 +498,20 @@ namespace Allinone.Services.Can.Hardware
         {
             if (message == null) return;
             // 软件接收过滤只作用于接收方向；TXACK/回显帧属于发送侧回执，不能被接收过滤屏蔽
-            if (message.Direction == CanDirectionType.Rx && !PassesReceiveFilter(message)) return;
+            if (message.Direction == CanDirectionType.Rx)
+            {
+                _channelMetrics.OnRxFrame(message.Channel);
+                if (!PassesReceiveFilter(message))
+                {
+                    _channelMetrics.OnRxFilteredOut(message.Channel);
+                    return;
+                }
+                _channelMetrics.OnRxDelivered(message.Channel);
+            }
+            else
+            {
+                _channelMetrics.OnTxEcho(message.Channel);
+            }
 
             MessageSubject.NotifyMessageReceived(this, message);
         }

@@ -80,6 +80,12 @@ namespace Allinone.Services.Can.Abstractions
         int PendingSendCount { get; }
 
         /// <summary>
+        /// 获取 CAN 指标快照（P1-0）：驱动通道计数 + 发送队列 + 派发层。
+        /// 纯内存读取，不触发原生调用，可在 UI 线程低频轮询。
+        /// </summary>
+        CanMetricsSnapshot GetMetricsSnapshot();
+
+        /// <summary>
         /// 运行时切换 CAN 硬件类型。
         /// 会先断开旧服务的所有连接，再激活新服务。
         /// 修复 P1：内部使用 SemaphoreSlim 串行化，避免与 ConnectChannelAsync 之间的竞态。

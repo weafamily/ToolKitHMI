@@ -41,6 +41,9 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>空对象标记：Manager 据此走降级分支。</summary>
         public bool IsNullObject => true;
 
+        /// <summary>空对象无指标。</summary>
+        public CanMetricsSnapshot GetMetricsSnapshot() => CanMetricsSnapshot.Empty;
+
         /// <summary>连接失败（驱动未初始化）。</summary>
         public Task<bool> ConnectAsync(CanChannelConfig config, CancellationToken cancellationToken = default)
             => Task.FromResult(false);

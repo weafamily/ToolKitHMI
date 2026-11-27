@@ -27,9 +27,13 @@ namespace Allinone.Services.Can.Manager
         private readonly SendQueueEvictionPolicy _policy;
         private readonly ILogService? _log;
         private int _disposed; // 0=未释放, 1=已释放（Interlocked 原子）
+        private long _evictedCount;
 
         /// <summary>当前积压数量（监控用）</summary>
         public int Count => _channel.Reader.Count;
+
+        /// <summary>因队列满被淘汰的条目累计数（DropOldest）。</summary>
+        public long EvictedCount => Interlocked.Read(ref _evictedCount);
 
         /// <summary>创建有界发送队列。</summary>
         /// <param name="log">日志服务（可为 null）</param>
@@ -120,6 +124,7 @@ namespace Allinone.Services.Can.Manager
                     oldest.Tcs.TrySetResult(CanSendResult.Fail(
                         CanSendStatus.QueueEvicted,
                         $"发送队列已满({MaxCapacity})，本条在排队期间被淘汰"));
+                    Interlocked.Increment(ref _evictedCount);
                     _log?.Warn($"[CAN] 发送队列已满({MaxCapacity})，丢弃最旧报文 ID=0x{oldest.Message.Id:X} Ch={oldest.Message.Channel}");
                 }
                 else

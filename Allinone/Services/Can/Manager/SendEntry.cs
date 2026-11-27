@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Allinone.Services.Can.Common;
 
@@ -22,6 +23,9 @@ namespace Allinone.Services.Can.Manager
         /// </summary>
         public TaskCompletionSource<CanSendResult> Tcs { get; }
 
+        /// <summary>入队时刻（Stopwatch 时间戳），用于统计排队等待时间。</summary>
+        public long EnqueuedTimestamp { get; }
+
         /// <summary>创建发送队列条目（默认发送选项）。</summary>
         public SendEntry(CanMessage message, TaskCompletionSource<CanSendResult> tcs)
             : this(message, CanSendOptions.Default, tcs)
@@ -34,6 +38,7 @@ namespace Allinone.Services.Can.Manager
             Message = message;
             Options = options;
             Tcs = tcs;
+            EnqueuedTimestamp = Stopwatch.GetTimestamp();
         }
     }
 }

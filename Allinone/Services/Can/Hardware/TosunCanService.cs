@@ -2026,21 +2026,25 @@ namespace Allinone.Services.Can.Hardware
             if (!_libraryAvailable || !_isGloballyConnected)
                 return Task.FromResult(-1.0);
 
-            try
+            // P1-1：原生统计读取放到后台线程，避免 UI/发送线程同步阻塞
+            return Task.Run(() =>
             {
-                double busLoad = 0;
-                int ret = RunNative(() => OfficialTsMasterApi.tsapp_get_bus_statistics(
-                    TLIBApplicationChannelType.APP_CAN, channel, TLIBCANBusStatistics.cbsBusLoad, ref busLoad));
-                if (ret == 0)
-                    return Task.FromResult(Math.Min(100.0, Math.Max(0.0, busLoad)));
-                LogDebug($"[TOSUN] 读取总线负载率失败 (Ch{channel}): ret={ret}");
-            }
-            catch (Exception ex)
-            {
-                LogDebug($"[TOSUN] 读取总线负载率异常 (Ch{channel}): {ex.Message}");
-            }
+                try
+                {
+                    double busLoad = 0;
+                    int ret = RunNative(() => OfficialTsMasterApi.tsapp_get_bus_statistics(
+                        TLIBApplicationChannelType.APP_CAN, channel, TLIBCANBusStatistics.cbsBusLoad, ref busLoad));
+                    if (ret == 0)
+                        return Math.Min(100.0, Math.Max(0.0, busLoad));
+                    LogDebug($"[TOSUN] 读取总线负载率失败 (Ch{channel}): ret={ret}");
+                }
+                catch (Exception ex)
+                {
+                    LogDebug($"[TOSUN] 读取总线负载率异常 (Ch{channel}): {ex.Message}");
+                }
 
-            return Task.FromResult(-1.0);
+                return -1.0;
+            }, cancellationToken);
         }
 
         /// <summary>
@@ -2079,37 +2083,41 @@ namespace Allinone.Services.Can.Hardware
                 _log?.Info($"[TOSUN] CH{channel} 首次查询控制器状态: var={map.ControllerStatusName} type={map.ControllerStatusType}");
             }
 
-            try
+            // P1-1：系统变量读取可能触发 SDK 内部等待，放到后台线程
+            return Task.Run(() =>
             {
-                if (!TryReadTosunSystemVariable(map.ControllerStatusName, map.ControllerStatusType, out double raw))
-                    return Task.FromResult(CanBusState.Unknown);
-
-                var state = MapTosunControllerStatus(raw);
-
-                // 标定辅助：原值发生变化时以 Info 记录一次，便于对照 TSMaster GUI 校准映射，
-                // 避免每个轮询周期刷 Debug 日志。
-                bool isInitialZero;
-                lock (_diagMapLock)
+                try
                 {
-                    if (double.IsNaN(map.LastRawStatus) || map.LastRawStatus != raw)
+                    if (!TryReadTosunSystemVariable(map.ControllerStatusName, map.ControllerStatusType, out double raw))
+                        return CanBusState.Unknown;
+
+                    var state = MapTosunControllerStatus(raw);
+
+                    // 标定辅助：原值发生变化时以 Info 记录一次，便于对照 TSMaster GUI 校准映射，
+                    // 避免每个轮询周期刷 Debug 日志。
+                    bool isInitialZero;
+                    lock (_diagMapLock)
                     {
-                        map.LastRawStatus = raw;
-                        _log?.Info($"[TOSUN] CH{channel} 控制器状态原值 {raw} → {state}");
+                        if (double.IsNaN(map.LastRawStatus) || map.LastRawStatus != raw)
+                        {
+                            map.LastRawStatus = raw;
+                            _log?.Info($"[TOSUN] CH{channel} 控制器状态原值 {raw} → {state}");
+                        }
+
+                        // 连接初期总线尚未 On 时 TSMaster 报 0，避免 UI 闪现 BusOff
+                        isInitialZero = raw == 0 && !map.HasSeenNonZeroStatus;
+                        if (raw != 0)
+                            map.HasSeenNonZeroStatus = true;
                     }
 
-                    // 连接初期总线尚未 On 时 TSMaster 报 0，避免 UI 闪现 BusOff
-                    isInitialZero = raw == 0 && !map.HasSeenNonZeroStatus;
-                    if (raw != 0)
-                        map.HasSeenNonZeroStatus = true;
+                    return isInitialZero ? CanBusState.Unknown : state;
                 }
-
-                return Task.FromResult(isInitialZero ? CanBusState.Unknown : state);
-            }
-            catch (Exception ex)
-            {
-                _log?.Debug($"[TOSUN] 读取控制器状态异常 (Ch{channel}): {ex.Message}");
-                return Task.FromResult(CanBusState.Unknown);
-            }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[TOSUN] 读取控制器状态异常 (Ch{channel}): {ex.Message}");
+                    return CanBusState.Unknown;
+                }
+            }, cancellationToken);
         }
 
         /// <summary>
@@ -2126,28 +2134,32 @@ namespace Allinone.Services.Can.Hardware
             if (map == null || !map.HasErrorCounters)
                 return Task.FromResult<CanErrorCounters?>(null);
 
-            try
+            // P1-1：TEC/REC 系统变量读取放到后台线程
+            return Task.Run<CanErrorCounters?>(() =>
             {
-                int? tec = null, rec = null;
+                try
+                {
+                    int? tec = null, rec = null;
 
-                if (map.TransmitErrorName != null
-                    && TryReadTosunSystemVariable(map.TransmitErrorName, map.TransmitErrorType, out double tecValue))
-                    tec = (int)Math.Round(tecValue);
+                    if (map.TransmitErrorName != null
+                        && TryReadTosunSystemVariable(map.TransmitErrorName, map.TransmitErrorType, out double tecValue))
+                        tec = (int)Math.Round(tecValue);
 
-                if (map.ReceiveErrorName != null
-                    && TryReadTosunSystemVariable(map.ReceiveErrorName, map.ReceiveErrorType, out double recValue))
-                    rec = (int)Math.Round(recValue);
+                    if (map.ReceiveErrorName != null
+                        && TryReadTosunSystemVariable(map.ReceiveErrorName, map.ReceiveErrorType, out double recValue))
+                        rec = (int)Math.Round(recValue);
 
-                if (tec == null && rec == null)
-                    return Task.FromResult<CanErrorCounters?>(null);
+                    if (tec == null && rec == null)
+                        return null;
 
-                return Task.FromResult<CanErrorCounters?>(new CanErrorCounters(tec, rec, 0));
-            }
-            catch (Exception ex)
-            {
-                _log?.Debug($"[TOSUN] 读取错误计数器异常 (Ch{channel}): {ex.Message}");
-                return Task.FromResult<CanErrorCounters?>(null);
-            }
+                    return new CanErrorCounters(tec, rec, 0);
+                }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[TOSUN] 读取错误计数器异常 (Ch{channel}): {ex.Message}");
+                    return null;
+                }
+            }, cancellationToken);
         }
 
         /// <summary>
