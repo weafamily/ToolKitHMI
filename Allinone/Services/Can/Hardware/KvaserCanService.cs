@@ -55,6 +55,7 @@ namespace Allinone.Services.Can.Hardware
         private const int NoMsgBackoffMs = 1;           // 无消息回退延时
         private const int ErrorBackoffMs = 10;          // 错误回退延时
         private const int RetryBackoffMs = 50;          // 异常回退延时
+        private const int EventWaitTimeoutMs = 500;     // 事件等待安全超时（防通知丢失睡死）
         private const int DisconnectTimeoutMs = 3000;   // 断开时等待接收任务退出的超时
         private const int MaxChannelCount = 64;         // 通道数上限（防御性）
 
@@ -67,6 +68,17 @@ namespace Allinone.Services.Can.Hardware
             int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp);
         private FrameReaderDelegate? _frameReader = null;
 
+        /// <summary>CANlib 事件回调（P1-3）：仅做唤醒，不做业务处理。</summary>
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate void CanNotifyDelegate(int handle, int eventCode, int obj);
+
+        /// <summary>canSetNotify 事件位：有帧可读。</summary>
+        private const int CanNotifyRx = 0x0001;
+
+        [DllImport("canlib32.dll", EntryPoint = "canSetNotify")]
+        private static extern int canSetNotifyNative(
+            int handle, CanNotifyDelegate? callback, int notifyFlags);
+
         // 通道运行时信息
         private class ChannelRuntime
         {
@@ -74,6 +86,11 @@ namespace Allinone.Services.Can.Hardware
             public CancellationTokenSource? Cts { get; set; }
             public Task? ReceiveTask { get; set; }
             public bool IsOpen => Handle >= 0 && (Cts?.IsCancellationRequested ?? true) == false;
+
+            // ── P1-3：事件驱动接收（注册成功才启用；失败回退轮询）──
+            public SemaphoreSlim? RxSignal { get; set; }
+            public CanNotifyDelegate? NotifyCallback { get; set; }
+            public bool EventDriven { get; set; }
 
             // ── 时间戳首帧校准基准（接收任务单线程访问，无需同步）──
             /// <summary>首帧的 Kvaser 硬件时间戳（-1 = 尚未校准）</summary>
@@ -486,6 +503,17 @@ namespace Allinone.Services.Can.Hardware
         {
             try
             {
+                // 1. 先注销 RX 事件，阻止关闭过程中继续投递唤醒
+                try
+                {
+                    RunNative(channel, () => canSetNotifyNative(rt.Handle, null, 0));
+                }
+                catch (Exception ex)
+                {
+                    _log?.Debug($"[Kvaser] 通道 {channel} canSetNotify(注销) 失败: {ex.Message}");
+                }
+                rt.NotifyCallback = null;
+
                 // 2. 停止总线（不取消：清理必经路径）
                 await Task.Run(() =>
                 {
@@ -527,6 +555,11 @@ namespace Allinone.Services.Can.Hardware
                 }
 
                 try { rt.Cts?.Dispose(); } catch (ObjectDisposedException) { /* CTS 已被并发释放（AGENTS §5.2.1-1 释放路径）*/ }
+
+                // 5. 释放事件唤醒信号（接收任务已退出；在途回调由 ODE 兜底）
+                try { rt.RxSignal?.Dispose(); } catch (ObjectDisposedException) { }
+                rt.RxSignal = null;
+                rt.EventDriven = false;
             }
         }
 
@@ -559,6 +592,48 @@ namespace Allinone.Services.Can.Hardware
             return status;
         }
 
+        /// <summary>
+        /// P1-3：注册 CANlib RX 事件。成功返回 true；失败/单测注入时返回 false 并回退轮询。
+        /// 回调只释放信号量，不做任何原生调用或业务处理。
+        /// </summary>
+        private bool TryEnableRxNotify(int channel, ChannelRuntime rt)
+        {
+            if (_frameReader != null)
+                return false; // 单测脚本帧源没有真实事件，保持轮询路径
+
+            var signal = new SemaphoreSlim(0, 1);
+            CanNotifyDelegate callback = (_, __, ___) =>
+            {
+                try { signal.Release(); }
+                catch (SemaphoreFullException) { /* 已有未消费唤醒，合并即可 */ }
+                catch (ObjectDisposedException) { /* 通道关闭与回调竞态 */ }
+            };
+
+            try
+            {
+                int status = RunNative(channel, () => canSetNotifyNative(rt.Handle, callback, CanNotifyRx));
+                if (status == 0)
+                {
+                    rt.RxSignal = signal;
+                    rt.NotifyCallback = callback;
+                    return true;
+                }
+
+                _log?.Warn($"[Kvaser] 通道 {channel} canSetNotify 失败({status})，回退 1ms 轮询");
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _log?.Warn($"[Kvaser] canSetNotify 不可用，通道 {channel} 回退 1ms 轮询");
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[Kvaser] 通道 {channel} 注册 RX 事件异常: {ex.Message}");
+            }
+
+            signal.Dispose();
+            return false;
+        }
+
         protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
         {
             ChannelRuntime? rt;
@@ -567,6 +642,9 @@ namespace Allinone.Services.Can.Hardware
                 if (!_channels.TryGetValue(channel, out rt))
                     return Task.CompletedTask;
             }
+
+            // P1-3：优先启用 CANlib RX 事件；失败/单测注入时回退轮询
+            rt.EventDriven = TryEnableRxNotify(channel, rt);
 
             // 启动后台接收任务（与 Samples StartReceiveLoop 逻辑一致）
             rt.ReceiveTask = Task.Run(async () =>
@@ -690,8 +768,17 @@ namespace Allinone.Services.Can.Hardware
                             }
                             else if (status == Canlib.canStatus.canERR_NOMSG)
                             {
-                                // 无消息，正常等待
-                                await Task.Delay(NoMsgBackoffMs, ct);
+                                // 无消息：事件模式等待驱动唤醒；否则沿用 1ms 轮询。
+                                // 事件等待带安全超时，防止驱动事件丢失后永久睡死。
+                                if (rt.EventDriven && rt.RxSignal != null)
+                                {
+                                    try { await rt.RxSignal.WaitAsync(EventWaitTimeoutMs, ct); }
+                                    catch (OperationCanceledException) { break; }
+                                }
+                                else
+                                {
+                                    await Task.Delay(NoMsgBackoffMs, ct);
+                                }
                             }
                             else if (IsDeviceFatalError(status))
                             {
