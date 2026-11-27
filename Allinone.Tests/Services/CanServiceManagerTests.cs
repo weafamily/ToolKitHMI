@@ -411,6 +411,68 @@ namespace Allinone.Tests.Services
                 "旧 bool 接口语义保持不变，内部走详细结果模型");
         }
 
+        // ──────────────────── 阶段 2：能力接口多态分派 ────────────────────
+
+        [Fact]
+        public void RefreshTosunMappings_NonVendorService_WithMappingCapability_DispatchesByInterface()
+        {
+            // Moq 要求 As<T>() 必须在访问 Object 之前完成（追加接口需在代理生成前）
+            var mapping = _serviceMock.As<ICanChannelMapping>();
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+
+            // 任意驱动只要实现能力接口，就应被 Manager 识别，不依赖具体厂商类型
+            mapping.SetupGet(m => m.IsMappingLoaded).Returns(true);
+            mapping.Setup(m => m.RefreshMappings()).Returns(CanMappingRefreshResult.Success(2));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = manager.RefreshTosunMappings();
+
+            result.Status.Should().Be(CanMappingRefreshStatus.Success);
+            result.ChannelCount.Should().Be(2);
+            manager.IsTosunMappingLoaded().Should().BeTrue();
+        }
+
+        [Fact]
+        public void RefreshTosunMappings_WithoutMappingCapability_ReturnsNotSupported()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            manager.RefreshTosunMappings().Status.Should().Be(CanMappingRefreshStatus.NotSupported);
+            // 降级语义必须保留：不提供映射能力的驱动视为"已加载"，避免误提示用户刷新
+            manager.IsTosunMappingLoaded().Should().BeTrue();
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task OpenTosunGuiAsync_WithoutVendorGuiCapability_ReturnsFalse()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            (await manager.OpenTosunGuiAsync()).Should().BeFalse();
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task OpenTosunGuiAsync_DispatchesByVendorGuiInterface()
+        {
+            var gui = _serviceMock.As<ICanVendorGui>();
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+
+            gui.Setup(g => g.OpenMappingGuiAsync(It.IsAny<System.Threading.CancellationToken>()))
+                .ReturnsAsync(true);
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            (await manager.OpenTosunGuiAsync()).Should().BeTrue();
+        }
+
         private static CanMessage MakeMessage(int id) =>
             new(timestampUs: 0, channel: 0, id: (uint)id, data: new byte[] { 0x01 },
                 direction: CanDirectionType.Tx, frameFormat: CanFrameFormat.CAN);

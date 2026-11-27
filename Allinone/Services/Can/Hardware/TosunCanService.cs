@@ -19,7 +19,8 @@ using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Hardware
 {
-    public sealed class TosunCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics
+    public sealed class TosunCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics,
+        ICanChannelMapping, ICanVendorGui
     {
         public override CanHardwareType HardwareType => CanHardwareType.TOSUN;
 
@@ -168,6 +169,13 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>是否已加载真实通道映射（用户已点击刷新映射或打开 TSMaster GUI）。
         /// 用于连接前校验：若未加载映射，提示用户先刷新。</summary>
         public bool IsMappingLoaded => _realMappingLoaded;
+
+        /// <summary>ICanChannelMapping：从 TSCAN server 重新读取真实通道映射。</summary>
+        public CanMappingRefreshResult RefreshMappings() => RefreshChannelMappingsFromServer();
+
+        /// <summary>ICanVendorGui：打开 TSMaster 通道映射/硬件配置窗口。</summary>
+        public Task<bool> OpenMappingGuiAsync(CancellationToken cancellationToken = default)
+            => OpenChannelMappingAsync();
 
         // ---- USB 拔出事件（方案 C：TSMaster 原生设备事件，连接态热插拔精确检测）----
         /// <summary>
@@ -1002,10 +1010,10 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 从 TSCAN server 读取真实通道映射并覆盖本地缓存。
-        /// 修复 P1：返回值改为 RefreshTosunMappingsResult 区分成功/失败/0 条，
+        /// 修复 P1：返回值改为 CanMappingRefreshResult 区分成功/失败/0 条，
         /// VM 端可观察具体状态，UI 不再静默显示过期数据。
         /// </summary>
-        public RefreshTosunMappingsResult RefreshChannelMappingsFromServer()
+        public CanMappingRefreshResult RefreshChannelMappingsFromServer()
         {
             ThrowIfDisposed();
             try
@@ -1019,12 +1027,12 @@ namespace Allinone.Services.Can.Hardware
                 { _log?.Info($"[TOSUN] 已用 TSCAN server 真实映射刷新 CanChannels，共 {realMappings.Count} 条"); }
                 else
                 { _log?.Info("[TOSUN] TSCAN server 暂未配置映射（用户首次使用或已在 Channel Mapping 窗口取消），CanChannels 已清空"); }
-                return RefreshTosunMappingsResult.Success(realMappings.Count);
+                return CanMappingRefreshResult.Success(realMappings.Count);
             }
             catch (Exception ex)
             {
                 _log?.Warn($"[TOSUN] 刷新真实通道映射失败: {ex.Message}");
-                return RefreshTosunMappingsResult.Failed(ex.Message);
+                return CanMappingRefreshResult.Failed(ex.Message);
             }
         }
 
@@ -2019,7 +2027,7 @@ namespace Allinone.Services.Can.Hardware
         /// 未识别值返回 <see cref="CanBusState.Unknown"/> 并记录原始值，便于实机标定后调整映射。
         /// </para>
         /// </summary>
-        public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             if (!_isGloballyConnected)
@@ -2072,7 +2080,7 @@ namespace Allinone.Services.Can.Hardware
         /// 方案 A：读取错误计数器（来自 TSMaster 内部统计系统变量）。
         /// 只有 TEC 没有 REC 时，<see cref="CanErrorCounters.Rec"/> 为 <c>null</c>（未知），不会伪造成 0。
         /// </summary>
-        public Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             if (!_isGloballyConnected)

@@ -1941,7 +1941,7 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 手动从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。
         /// 用法：用户在 TSMaster 的 Channel Mapping 窗口里改完并保存后，点此按钮即可刷新。
-        /// 修复 P1：使用 RefreshTosunMappingsResult 结构化结果区分成功/失败/不支持，
+        /// 修复 P1：使用 CanMappingRefreshResult 结构化结果区分成功/失败/不支持，
         /// 失败时记录警告日志，不静默忽略。
         /// P1-15：RefreshTosunMappings 为同步硬件 IO（TSMaster server 通信），移入后台线程——
         /// server 无响应时不再冻结 UI；await 续体回 UI 线程处理结果。
@@ -1968,14 +1968,14 @@ namespace Allinone.ViewModels
                 var result = await Task.Run(() => _canManager.RefreshTosunMappings(), ct);
                 switch (result.Status)
                 {
-                    case RefreshTosunMappingsStatus.Success:
+                    case CanMappingRefreshStatus.Success:
                         LogInfo($"[TOSUN] 刷新成功，共 {result.ChannelCount} 条映射");
                         await RefreshChannelsAsync(ct);
                         break;
-                    case RefreshTosunMappingsStatus.NotTosunDriver:
+                    case CanMappingRefreshStatus.NotSupported:
                         LogWarn($"[TOSUN] {result.ErrorMessage}");
                         break;
-                    case RefreshTosunMappingsStatus.Failed:
+                    case CanMappingRefreshStatus.Failed:
                         LogError($"[TOSUN] 刷新真实映射失败: {result.ErrorMessage}");
                         break;
                 }

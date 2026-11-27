@@ -1018,7 +1018,7 @@ namespace Allinone.Services.Can.Hardware
         /// 数据来自与总线负载共享的采样快照（受 <see cref="MinStatsSampleIntervalMs"/> 约束，非实时）；
         /// 优先使用 canReadStatus 状态位，状态位不可用时按 TEC/REC 阈值推算。
         /// </summary>
-        public async Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 
@@ -1061,7 +1061,7 @@ namespace Allinone.Services.Can.Hardware
         /// 获取通道错误计数器快照（阶段 2B）。
         /// 未成功读取过（通道未连接/驱动不支持）时返回 null；数据为缓存快照，非实时。
         /// </summary>
-        public async Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 

@@ -3,21 +3,21 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Models;
-using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Models.Can;
 
-namespace Allinone.Services.Can.Hardware
+namespace Allinone.Services.Can.Abstractions
 {
     /// <summary>
-    /// 空 CAN 服务（Null Object 模式，P1-26 修复）。
+    /// 空 CAN 服务（Null Object 模式）。
     /// <para>
     /// 驱动未初始化（构造失败/加载失败）时，Manager 以本实例替代 null 引用：
-    /// - 查询类操作返回安全默认值（-1 / 空集合 / 空列表 / -1.0）——调用方零判空，降级策略归属本类型；
+    /// - 查询类操作返回安全默认值（-1 / 空集合 / 空列表 / -1.0）——调用方零判空；
     /// - 连接/发送类操作返回失败（false）或空操作；
     /// - <see cref="IsDisposed"/> 返回 false——"未初始化" ≠ "已释放"。
     /// </para>
-    /// 职责切分：查询路径经空对象提供默认值；连接路径由 Manager 显式检查可用性以给出精确错误信息。
+    /// 阶段 2：从 Hardware 命名空间移入 Abstractions，Manager 不再反向依赖具体硬件目录，
+    /// 可用 <see cref="IsNullObject"/> 统一识别，不再散落 ReferenceEquals 判断。
     /// </summary>
     internal sealed class NullCanService : ICanService, ICanCapabilityProvider
     {
@@ -26,7 +26,7 @@ namespace Allinone.Services.Can.Hardware
 
         private NullCanService() { }
 
-        /// <summary>空对象不声明任何能力（阶段 1 能力模型：未初始化 = 全部不支持）。</summary>
+        /// <summary>空对象不声明任何能力（能力模型：未初始化 = 全部不支持）。</summary>
         public CanCapabilities Capabilities => CanCapabilities.None;
 
         /// <summary>无状态空对象，无需释放（幂等空实现）。</summary>
@@ -37,6 +37,9 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>未初始化 ≠ 已释放。</summary>
         public bool IsDisposed => false;
+
+        /// <summary>空对象标记：Manager 据此走降级分支。</summary>
+        public bool IsNullObject => true;
 
         /// <summary>连接失败（驱动未初始化）。</summary>
         public Task<bool> ConnectAsync(CanChannelConfig config, CancellationToken cancellationToken = default)
@@ -86,5 +89,13 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>错误帧计数不可用。</summary>
         public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1L);
+
+        /// <summary>控制器状态不可用。</summary>
+        public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+            => Task.FromResult(CanBusState.Unknown);
+
+        /// <summary>错误计数器不可用。</summary>
+        public Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+            => Task.FromResult<CanErrorCounters?>(null);
     }
 }

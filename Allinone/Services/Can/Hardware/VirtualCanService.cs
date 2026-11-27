@@ -218,13 +218,13 @@ namespace Allinone.Services.Can.Hardware
             lock (_diagnosticsSync) { _errorCounters = counters; }
         }
 
-        public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             lock (_diagnosticsSync) { return Task.FromResult(_busState); }
         }
 
-        public Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             lock (_diagnosticsSync) { return Task.FromResult<CanErrorCounters?>(_errorCounters); }

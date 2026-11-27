@@ -55,6 +55,9 @@ namespace Allinone.Services.Can.Hardware
 
         public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
+        /// <summary>真实硬件服务不是空对象。</summary>
+        public bool IsNullObject => false;
+
         /// <summary>无参构造（向后兼容单测/老调用方）</summary>
         protected HardwareServiceBase() : this(null) { }
 
@@ -262,6 +265,23 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
             return Task.FromResult(-1L);
+        }
+
+        /// <summary>
+        /// 获取通道控制器状态。默认返回 Unknown（不支持）。
+        /// 阶段 2：诊断能力纳入基础接口后提供默认实现，避免未实现诊断的驱动/测试替身被迫补齐。
+        /// </summary>
+        public virtual Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(CanBusState.Unknown);
+        }
+
+        /// <summary>获取通道错误计数器。默认返回 null（不支持）。</summary>
+        public virtual Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult<CanErrorCounters?>(null);
         }
 
         // ---- 子类需实现的硬件操作 ----

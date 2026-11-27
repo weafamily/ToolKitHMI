@@ -42,7 +42,7 @@ namespace Allinone.Services.Can.Manager
 
         // P1-26 修复：构造失败不再置 null——以 NullCanService 空对象替代（查询路径零判空，
         // 降级策略归属空对象类型；连接路径由显式可用性检查给出精确错误信息）
-        private ICanService _currentService = Hardware.NullCanService.Instance;
+        private ICanService _currentService = NullCanService.Instance;
         private CanHardwareType _currentType;
         private int _disposed; // 修复 P2-2：0=未释放, 1=已释放，使用 Interlocked 保证可见性
 
@@ -120,7 +120,7 @@ namespace Allinone.Services.Can.Manager
                 _serviceLock.EnterReadLock();
                 try
                 {
-                    return !ReferenceEquals(_currentService, Hardware.NullCanService.Instance)
+                    return !_currentService.IsNullObject
                         && !_currentService.IsDisposed;
                 }
                 finally { _serviceLock.ExitReadLock(); }
@@ -138,7 +138,7 @@ namespace Allinone.Services.Can.Manager
                 _serviceLock.EnterReadLock();
                 try
                 {
-                    return !ReferenceEquals(_currentService, Hardware.NullCanService.Instance)
+                    return !_currentService.IsNullObject
                         && !_currentService.IsDisposed;
                 }
                 finally { _serviceLock.ExitReadLock(); }
@@ -189,7 +189,7 @@ namespace Allinone.Services.Can.Manager
             catch (Exception ex)
             {
                 _log?.Error($"[CAN] Manager 构造期获取初始服务失败 (type={_currentType}): {ex.Message}");
-                _currentService = Hardware.NullCanService.Instance;
+                _currentService = NullCanService.Instance;
             }
 
             RegisterForwarding();
@@ -217,7 +217,7 @@ namespace Allinone.Services.Can.Manager
             var oldService = GetCurrentService(out _);
 
             // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 为空对象）
-            if (!ReferenceEquals(oldService, Hardware.NullCanService.Instance))
+            if (!oldService.IsNullObject)
             {
                 try { oldService.DetachObserver(_internalForwarder!); }
                 catch (Exception ex)
@@ -411,39 +411,38 @@ namespace Allinone.Services.Can.Manager
 
         /// <summary>枚举当前硬件驱动可用的通道编号</summary>
         /// <summary>
-        /// 把 TSCAN server 当前生效的"应用逻辑通道 → 物理硬件"映射读回来，
-        /// 覆盖 ProbeAvailableChannels 的"理论值"，保证 CanChannels 与 server 一致。
-        /// 修复 P1：返回值改为结构化 RefreshTosunMappingsResult，VM 端可区分成功/失败/驱动不支持。
+        /// 从厂商 server 重新读取"应用逻辑通道 → 物理硬件"映射。
+        /// 阶段 2：只依赖 <see cref="ICanChannelMapping"/> 能力接口，不再判断具体驱动类型。
         /// </summary>
-        public RefreshTosunMappingsResult RefreshTosunMappings()
+        public CanMappingRefreshResult RefreshTosunMappings()
         {
             try
             {
                 var svc = GetCurrentService(out _);
-                if (svc is Hardware.TosunCanService tosun)
+                if (svc is ICanChannelMapping mapping)
                 {
-                    // 日志由 TosunCanService 内部输出
-                    return tosun.RefreshChannelMappingsFromServer();
+                    // 日志由驱动实现内部输出
+                    return mapping.RefreshMappings();
                 }
-                return RefreshTosunMappingsResult.NotSupported();
+                return CanMappingRefreshResult.NotSupported();
             }
             catch (Exception ex)
             {
-                return RefreshTosunMappingsResult.Failed(ex.Message);
+                return CanMappingRefreshResult.Failed(ex.Message);
             }
         }
 
-        /// <summary>检查当前驱动是否已加载通道映射（仅 TOSUN 驱动有效）。
-        /// 用于连接前校验：若未加载映射，提示用户先刷新。</summary>
-        /// <returns>true=已加载映射，false=未加载映射或非 TOSUN 驱动</returns>
+        /// <summary>检查当前驱动是否已加载通道映射。
+        /// 阶段 2：按 <see cref="ICanChannelMapping"/> 能力接口判断；不支持的驱动视为已加载。</summary>
+        /// <returns>true=已加载映射，false=未加载映射或驱动不提供该能力</returns>
         public bool IsTosunMappingLoaded()
         {
             try
             {
                 var svc = GetCurrentService(out _);
-                if (svc is Hardware.TosunCanService tosun)
+                if (svc is ICanChannelMapping mapping)
                 {
-                    return tosun.IsMappingLoaded;
+                    return mapping.IsMappingLoaded;
                 }
                 return true;
             }
@@ -451,23 +450,22 @@ namespace Allinone.Services.Can.Manager
             {
                 // 查询失败按“视为已加载映射”降级（避免误提示用户刷新）：致命异常仍向上传播（AGENTS §5.2）
                 if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                _log?.Debug($"[CAN] 查询 TOSUN 通道映射状态失败，降级视为已加载: {ex.Message}");
+                _log?.Debug($"[CAN] 查询通道映射状态失败，降级视为已加载: {ex.Message}");
                 return true;
             }
         }
 
         /// <summary>
-        /// 弹出 TSMaster 主窗口 + 硬件配置 + 通道映射三窗口，
-        /// 并把 TSCAN server 里真实生效的"应用逻辑通道 → 物理硬件"映射读回来，
-        /// 覆盖 ProbeAvailableChannels 的"理论值"，保证 CanChannels 与 server 一致。
-        /// 仅负责打开 GUI，不执行刷新操作。刷新由调用方按需触发。
+        /// 弹出厂商主窗口 + 硬件配置 + 通道映射窗口，并把 server 里真实生效的映射读回来。
+        /// 阶段 2：只依赖 <see cref="ICanVendorGui"/> 能力接口，不判断具体驱动类型。
+        /// 仅负责打开 GUI，不执行刷新操作；刷新由调用方按需触发。
         /// </summary>
         public async Task<bool> OpenTosunGuiAsync(CancellationToken ct = default)
         {
             var svc = GetCurrentService(out _);
-            if (svc is Hardware.TosunCanService tosun)
+            if (svc is ICanVendorGui gui)
             {
-                return await tosun.OpenChannelMappingAsync();
+                return await gui.OpenMappingGuiAsync(ct);
             }
             return false;
         }
@@ -503,8 +501,8 @@ namespace Allinone.Services.Can.Manager
 
         /// <summary>
         /// 处理 OS 层设备到达/移除事件，按物理在位精准裁剪通道（热插拔修复）。
-        /// 多态分派——当前驱动实现 <see cref="Hardware.TosunCanService"/> 的处理逻辑时路由给它；
-        /// 不支持的驱动降级为返回当前可用通道（不裁剪）。
+        /// 物理在位裁剪已下沉到各驱动的通道枚举（基于 OS 层 USB 在线查询），
+        /// 此处统一走重扫描，保留接口以兼容调用方。
         /// </summary>
         /// <param name="e">设备变更事件（含 Kind / Vid / Serial）。</param>
         /// <returns>裁剪后的当前通道列表。</returns>
@@ -543,7 +541,7 @@ namespace Allinone.Services.Can.Manager
 
             // P1-26：空对象/已释放/构造失败降级 → 安全默认值（快照标记不可用）
             if (Volatile.Read(ref _disposed) != 0
-                || ReferenceEquals(svc, Hardware.NullCanService.Instance)
+                || svc.IsNullObject
                 || svc.IsDisposed)
                 return CanConnectionSnapshot.Unavailable(type);
 
@@ -645,7 +643,7 @@ namespace Allinone.Services.Can.Manager
                 },
                 (_, status) => MessageSubject.NotifyChannelStatus(this, status));
             _currentService.AttachObserver(_internalForwarder);
-            _log?.Info($"[Mgr] 内部转发器已注册到硬件层 MessageSubject (registered={!ReferenceEquals(_currentService, Hardware.NullCanService.Instance)})");
+            _log?.Info($"[Mgr] 内部转发器已注册到硬件层 MessageSubject (registered={!_currentService.IsNullObject})");
         }
 
         /// <summary>断开指定服务的所有已连接通道</summary>
@@ -707,9 +705,9 @@ namespace Allinone.Services.Can.Manager
             {
                 var svc = GetCurrentService(out _);
                 // P1-26：空对象/已释放 → 以明确结果完成条目（不悬挂）
-                if (ReferenceEquals(svc, Hardware.NullCanService.Instance) || svc.IsDisposed)
+                if (svc.IsNullObject || svc.IsDisposed)
                 {
-                    bool isNull = ReferenceEquals(svc, Hardware.NullCanService.Instance);
+                    bool isNull = svc.IsNullObject;
                     var ex = new InvalidOperationException(
                         isNull ? "CAN 服务不可用（驱动未加载）" : "CAN 服务已释放，请重新初始化");
                     entry.Tcs.TrySetResult(CanSendResult.Fail(

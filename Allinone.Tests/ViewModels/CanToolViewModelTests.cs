@@ -925,7 +925,7 @@ public class CanToolViewModelTests
             .Returns(() =>
             {
                 mappingCallThreadId = Thread.CurrentThread.ManagedThreadId;
-                return RefreshTosunMappingsResult.Success(2);
+                return CanMappingRefreshResult.Success(2);
             });
         _canManagerMock.Setup(m => m.GetAvailableChannels())
             .Returns(() =>
@@ -954,7 +954,7 @@ public class CanToolViewModelTests
         // IsTosunSelected 依赖 SelectedDriverType
         await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
         _canManagerMock.Setup(m => m.RefreshTosunMappings())
-            .Returns(() => RefreshTosunMappingsResult.Failed("server 无响应"));
+            .Returns(() => CanMappingRefreshResult.Failed("server 无响应"));
         _canManagerMock.Setup(m => m.GetAvailableChannels())
             .Returns(() =>
             {

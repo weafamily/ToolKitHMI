@@ -90,7 +90,7 @@ namespace Allinone.Services.Can.Abstractions
         /// 仅 TOSUN 驱动下生效；其他驱动直接返回 false。
         /// 修复 P1：失败时通过此方法返回值通知 UI，CanChannels 保留过期数据的"静默失败"问题。
         /// </summary>
-        RefreshTosunMappingsResult RefreshTosunMappings();
+        CanMappingRefreshResult RefreshTosunMappings();
 
         /// <summary>检查当前驱动是否已加载通道映射（仅 TOSUN 驱动有效）。
         /// 用于连接前校验：若未加载映射，提示用户先刷新。</summary>

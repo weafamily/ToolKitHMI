@@ -92,7 +92,7 @@ graph TD
 |---|---|---|
 | View | 仅绑定 VM | `prism:ViewModelLocator.AutoWireViewModel="True"` |
 | VM | `ILogService`、`ICanServiceManager`、`IHardwareDeviceMonitor` | 构造函数注入 |
-| Manager | Abstractions、Observer、Common、Manager | 另**直接引用** `Hardware.NullCanService` 与 `Hardware.TosunCanService`（真实反向依赖，非虚构设计） |
+| Manager | Abstractions、Observer、Common、Manager | 只依赖能力接口；厂商映射/GUI 经 `ICanChannelMapping` / `ICanVendorGui` 多态分派，空对象经 `ICanService.IsNullObject` 识别 |
 | Factory | Abstractions + Common | 只通过 `IContainerProvider` 解析实例 |
 | Hardware | Abstractions、Common、Observer、Strategy、Logging | 发送能力经 `ICanTransmitter` 注入 |
 | Strategy | Abstractions + Common | 不依赖 Hardware |
@@ -202,7 +202,7 @@ graph TD
 | `HardwareServiceBase` | Hardware | 模板方法基类：同步、观察者管理、生命周期、原生调用保护 |
 | `KvaserCanService` | Hardware | CANlib 实现，含总线统计采样与错误帧差分 |
 | `TosunCanService` | Hardware | TSMaster 实现，含通道映射反查与 GUI 拉起 |
-| `NullCanService` | Hardware | 空对象降级，internal 单例 |
+| `NullCanService` | Abstractions | 空对象降级，internal 单例（阶段 2 从 Hardware 下移，供 Manager 零反向依赖使用） |
 | `WpfDeviceChangeMonitor` | Hardware | `WM_DEVICECHANGE` 监听 |
 | `CanServiceManager` | Manager | 门面实现：切硬件、事件转发、队列消费循环 |
 | `CanSendQueue` | Manager | 有界队列（1000），`DropOldest` / `RejectNew` |
@@ -354,7 +354,7 @@ sequenceDiagram
 | `ToggleBusCommand` | Bus 开关按钮 | 依赖驱动、通道、波特率、CAN FD 配置与连接状态 | 异步开/关总线，带失败回调 |
 | `ToggleSendPanelCommand` | 面板 Header（`MouseLeftButtonDown` 触发器） | 无显式条件 | 同步切换 `IsSendPanelExpanded` |
 | `OpenTMasterCommand` | TOSUN 组左按钮 | TOSUN 驱动且总线未运行 | 异步拉起 TSMaster 界面 |
-| `RefreshTosunMappingsCommand` | TOSUN 组右按钮 | TOSUN 驱动且总线未运行 | 异步刷新真实通道映射，返回 `RefreshTosunMappingsResult` |
+| `RefreshTosunMappingsCommand` | TOSUN 组右按钮 | TOSUN 驱动且总线未运行 | 异步刷新真实通道映射，返回 `CanMappingRefreshResult` |
 
 全页面命令均无 `CommandParameter`。
 
@@ -380,7 +380,7 @@ sequenceDiagram
 | `CanConnectionSnapshot` | `DriverType`、`IsAvailable`、`Channel`、`ChannelName`；`Unavailable()` |
 | `CanOperationResult` | `IsSuccess`、`ErrorMessage`、`Exception`、`ErrorCode`，可隐式转 bool |
 | `ChannelStatusInfo` | `ChannelNumber`、`State`（`ChannelConnectionState`）、`IsConnected` |
-| `RefreshTosunMappingsResult` | `Status`（`Success=0` / `NotTosunDriver=1` / `Failed=2`）、`ChannelCount` |
+| `CanMappingRefreshResult` | `Status`（`Success=0` / `NotSupported=1` / `Failed=2`）、`ChannelCount` |
 
 ---
 

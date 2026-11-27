@@ -1,0 +1,19 @@
+using System.Threading;
+using System.Threading.Tasks;
+using Allinone.Services.Can.Common;
+
+namespace Allinone.Services.Can.Abstractions
+{
+    /// <summary>
+    /// 发送能力（接口隔离：批量发送、重试策略只依赖此接口）。
+    /// </summary>
+    public interface ICanTransmitChannel
+    {
+        /// <summary>发送一条 CAN 报文；成功返回 true。</summary>
+        Task<bool> TransmitAsync(CanMessage message, CancellationToken cancellationToken = default);
+
+        /// <summary>发送一条 CAN 报文并返回带失败分类的详细结果。</summary>
+        Task<TransmitResult> TransmitDetailedAsync(
+            CanMessage message, CancellationToken cancellationToken = default);
+    }
+}

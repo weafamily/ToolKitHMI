@@ -26,5 +26,17 @@ namespace Allinone.Services.Can.Abstractions
         /// 不支持时返回 <c>null</c>；可能为缓存快照（非实时）。
         /// </summary>
         Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 获取指定通道的 CAN 总线负载率。
+        /// </summary>
+        /// <returns>总线负载率（0.0 ~ 100.0），-1 表示不支持或无法获取。</returns>
+        Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 获取指定通道自本次连接起累计收到的总线错误帧数。
+        /// </summary>
+        /// <returns>累计错误帧数；未连接 / 不支持返回 -1。</returns>
+        Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default);
     }
 }
