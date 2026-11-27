@@ -48,6 +48,12 @@ namespace Allinone.Services.Can.Observer
         private readonly Task _dispatchTask;
         private int _disposed;
 
+        /// <summary>派发队列满时累计丢弃的条目数（消息 + 状态），用于观测背压与数据丢失。</summary>
+        private long _droppedCount;
+
+        /// <summary>累计丢弃条目数（阶段 1：丢弃可观测）。</summary>
+        public long DroppedCount => Interlocked.Read(ref _droppedCount);
+
         /// <summary>派发条目（不可变值类型：发送者 + 观察者 + 事件载荷）。</summary>
         private readonly record struct DispatchItem(
             object Sender, ICanMessageObserver Observer,
@@ -152,12 +158,15 @@ namespace Allinone.Services.Can.Observer
             }
         }
 
-        /// <summary>入队派发条目；队列满（消费者过慢）时丢弃新帧并告警。</summary>
+        /// <summary>入队派发条目；队列满（消费者过慢）时丢弃新帧并限频告警。</summary>
         private void Enqueue(DispatchItem item)
         {
             if (!_dispatchChannel.Writer.TryWrite(item))
             {
-                _log?.Warn("[CanMessageSubject] 派发队列已满，丢弃新帧（观察者消费过慢）");
+                long total = Interlocked.Increment(ref _droppedCount);
+                // 限频：满载时逐帧 Warn 会放大日志 I/O，只保留首次与每 1000 条一次
+                if (total == 1 || total % 1000 == 0)
+                    _log?.Warn($"[CanMessageSubject] 派发队列已满，丢弃新帧（累计 {total}，观察者消费过慢）");
             }
         }
 

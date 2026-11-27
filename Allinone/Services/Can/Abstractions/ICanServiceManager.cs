@@ -76,6 +76,16 @@ namespace Allinone.Services.Can.Abstractions
         Task<bool> SendAsync(CanMessage message, CancellationToken ct = default);
 
         /// <summary>
+        /// 发送单帧并返回带失败分类的详细结果（阶段 1：结果模型）。
+        /// <para>
+        /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径；失败时通过
+        /// <see cref="CanSendStatus"/> 区分入队拒绝、满队淘汰、驱动超时、未连接等原因，
+        /// 供批量发送、重试策略与统计使用。取消/释放语义与 <see cref="SendAsync"/> 一致。
+        /// </para>
+        /// </summary>
+        Task<CanSendResult> SendFrameAsync(CanMessage message, CancellationToken ct = default);
+
+        /// <summary>
         /// 从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。
         /// 仅 TOSUN 驱动下生效；其他驱动直接返回 false。
         /// 修复 P1：失败时通过此方法返回值通知 UI，CanChannels 保留过期数据的"静默失败"问题。

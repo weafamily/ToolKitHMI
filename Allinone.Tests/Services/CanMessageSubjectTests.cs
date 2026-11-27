@@ -256,6 +256,33 @@ public class CanMessageSubjectTests
 
     #endregion
 
+    #region 背压与丢弃计数
+
+    [Fact]
+    public void DispatchQueueFull_IncrementsDroppedCount()
+    {
+        using var subject = new CanMessageSubject();
+        using var release = new ManualResetEventSlim(false);
+
+        // 慢观察者：消费线程取到首条后阻塞，派发队列很快被填满
+        var slowObserver = new Mock<ICanMessageObserver>();
+        slowObserver.SetupGet(o => o.ObserverId).Returns("slow");
+        slowObserver.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+            .Callback(() => release.Wait(TimeSpan.FromSeconds(10)));
+        subject.Attach(slowObserver.Object);
+
+        var msg = CreateCanMessage(0x500);
+        for (int i = 0; i < 20000; i++)
+            subject.NotifyMessageReceived(this, msg);
+
+        subject.DroppedCount.Should().BeGreaterThan(0,
+            "派发队列（4096）满后必须显式计数，不能只打一条无法量化的告警");
+
+        release.Set();
+    }
+
+    #endregion
+
     #region 辅助方法
 
     private static Mock<ICanMessageObserver> CreateObserverMock(string id, bool setupStatus = false)

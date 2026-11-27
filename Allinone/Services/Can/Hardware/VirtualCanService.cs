@@ -154,10 +154,11 @@ namespace Allinone.Services.Can.Hardware
         protected override Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
         {
             if (ct.IsCancellationRequested)
-                return Task.FromResult(TransmitResult.Fail("发送已取消"));
+                return Task.FromResult(TransmitResult.Fail("发送已取消", CanSendStatus.Canceled));
 
             if (!_connected.ContainsKey(channel))
-                return Task.FromResult(TransmitResult.Fail($"虚拟通道 {channel} 未连接"));
+                return Task.FromResult(TransmitResult.Fail(
+                    $"虚拟通道 {channel} 未连接", CanSendStatus.NotConnected));
 
             _hub.Broadcast(this, message);
             return Task.FromResult(TransmitResult.Ok());

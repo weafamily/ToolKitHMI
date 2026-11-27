@@ -46,20 +46,21 @@ namespace Allinone.Services.Can.Manager
 
         /// <summary>
         /// 入队报文并返回本条目完成信号。
-        /// 满时按淘汰策略处理：DropOldest → 弹出最旧条目并完成其 TCS(false) + Warn（记录被丢弃的旧报文）；
-        /// RejectNew → 本条目立即完成(false) 并返回 false。
+        /// 满时按淘汰策略处理：DropOldest → 弹出最旧条目并完成其 TCS(QueueEvicted) + Warn；
+        /// RejectNew → 本条目立即完成(QueueFull) 并返回 false。
         /// 返回 true 表示报文已进入队列（不等同于硬件发送成功）。
         /// </summary>
-        public bool TryEnqueue(CanMessage message, out Task<bool> completion)
+        public bool TryEnqueue(CanMessage message, out Task<CanSendResult> completion)
         {
             var entry = new SendEntry(message,
-                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+                new TaskCompletionSource<CanSendResult>(TaskCreationOptions.RunContinuationsAsynchronously));
             completion = entry.Tcs.Task;
 
             if (Volatile.Read(ref _disposed) != 0)
             {
                 // 队列已释放：立即完成，保证调用方不悬挂
-                entry.Tcs.TrySetResult(false);
+                entry.Tcs.TrySetResult(CanSendResult.Fail(
+                    CanSendStatus.QueueClosed, "发送队列已关闭"));
                 return false;
             }
 
@@ -69,8 +70,10 @@ namespace Allinone.Services.Can.Manager
             if (_channel.Writer.TryWrite(entry))
                 return true;
 
-            // 写入失败兜底（通道已关闭等）：立即完成，保证不悬挂
-            entry.Tcs.TrySetResult(false);
+            // 写入失败兜底（通道已关闭或 RejectNew 满队列）：立即完成，保证不悬挂
+            entry.Tcs.TrySetResult(CanSendResult.Fail(
+                Volatile.Read(ref _disposed) != 0 ? CanSendStatus.QueueClosed : CanSendStatus.QueueFull,
+                "发送队列不可用（已关闭或已满）"));
             return false;
         }
 
@@ -105,7 +108,9 @@ namespace Allinone.Services.Can.Manager
             {
                 if (_channel.Reader.TryRead(out var oldest))
                 {
-                    oldest.Tcs.TrySetResult(false);
+                    oldest.Tcs.TrySetResult(CanSendResult.Fail(
+                        CanSendStatus.QueueEvicted,
+                        $"发送队列已满({MaxCapacity})，本条在排队期间被淘汰"));
                     _log?.Warn($"[CAN] 发送队列已满({MaxCapacity})，丢弃最旧报文 ID=0x{oldest.Message.Id:X} Ch={oldest.Message.Channel}");
                 }
                 else

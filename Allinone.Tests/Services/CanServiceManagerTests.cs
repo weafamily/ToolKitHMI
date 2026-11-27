@@ -111,7 +111,7 @@ namespace Allinone.Tests.Services
             var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
             _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
-            _serviceMock.Setup(s => s.TransmitAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
                 .Returns((CanMessage _, CancellationToken ct) => CreateGateTask(gate, ct));
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
@@ -164,7 +164,7 @@ namespace Allinone.Tests.Services
             var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
             _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
-            _serviceMock.Setup(s => s.TransmitAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
                 .Returns((CanMessage _, CancellationToken ct) => CreateGateTask(gate, ct));
 
             var manager = new CanServiceManager(_factoryMock.Object, null);
@@ -188,12 +188,13 @@ namespace Allinone.Tests.Services
         }
 
         /// <summary>构造"等待门闩或取消令牌"的发送任务（模拟感知取消的真实硬件服务）。</summary>
-        private static Task<bool> CreateGateTask(
+        private static Task<TransmitResult> CreateGateTask(
             TaskCompletionSource<bool> gate, CancellationToken ct)
         {
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs = new TaskCompletionSource<TransmitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             ct.Register(() => tcs.TrySetCanceled());
-            gate.Task.ContinueWith(t => tcs.TrySetResult(true), TaskContinuationOptions.ExecuteSynchronously);
+            gate.Task.ContinueWith(t => tcs.TrySetResult(TransmitResult.Ok()),
+                TaskContinuationOptions.ExecuteSynchronously);
             return tcs.Task;
         }
 
@@ -342,6 +343,72 @@ namespace Allinone.Tests.Services
             kvaserScanner.Verify(s => s.RescanChannels(), Times.Once,
                 "切换到某驱动时必须在激活点强制该驱动重枚举设备，覆盖跨类型热插拔");
             manager.RefreshAvailableChannels().Should().ContainSingle(c => c.ChannelName == "Kvaser CH0");
+        }
+
+        // ──────────────────── 阶段 1：发送结果分类 ────────────────────
+
+        [Fact]
+        public async Task SendFrameAsync_DriverTimeoutResult_ReturnsRetryableTimeout()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(TransmitResult.Fail("发送超时", CanSendStatus.Timeout, errorCode: -7));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(MakeMessage(0x123));
+
+            result.Status.Should().Be(CanSendStatus.Timeout);
+            result.ErrorCode.Should().Be(-7);
+            result.IsRetryable.Should().BeTrue("超时属于瞬时失败，阶段 3 的退避重试需要据此判断");
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_DriverThrowsTimeoutException_MapsToTimeout()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new CanServiceException("发送超时, 错误码=-7", -7, "Kvaser"));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(MakeMessage(0x124));
+
+            result.Status.Should().Be(CanSendStatus.Timeout,
+                "异常路径也必须归类，否则批量重试只能拿到笼统失败");
+            result.ErrorCode.Should().Be(-7);
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_NotConnectedException_MapsToNotConnectedAndNotRetryable()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new CanServiceException("通道 0 未连接"));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(MakeMessage(0x125));
+
+            result.Status.Should().Be(CanSendStatus.NotConnected);
+            result.IsRetryable.Should().BeFalse("未连接不应盲目重试，需先恢复连接");
+        }
+
+        [Fact]
+        public async Task SendAsync_RemainsBoolCompatible_WithDetailedPath()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(TransmitResult.Ok());
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            (await manager.SendAsync(MakeMessage(0x126))).Should().BeTrue(
+                "旧 bool 接口语义保持不变，内部走详细结果模型");
         }
 
         private static CanMessage MakeMessage(int id) =>

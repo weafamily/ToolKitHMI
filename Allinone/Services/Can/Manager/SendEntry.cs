@@ -12,11 +12,14 @@ namespace Allinone.Services.Can.Manager
         /// <summary>待发送报文</summary>
         public CanMessage Message { get; }
 
-        /// <summary>发送完成信号（true=硬件发送成功；false=淘汰/写入失败；Canceled=排空）</summary>
-        public TaskCompletionSource<bool> Tcs { get; }
+        /// <summary>
+        /// 发送完成信号：Ok=硬件发送成功；QueueEvicted/QueueFull/QueueClosed 等=未发送原因；
+        /// Canceled=排空/取消（TaskCanceledException）。
+        /// </summary>
+        public TaskCompletionSource<CanSendResult> Tcs { get; }
 
         /// <summary>创建发送队列条目。</summary>
-        public SendEntry(CanMessage message, TaskCompletionSource<bool> tcs)
+        public SendEntry(CanMessage message, TaskCompletionSource<CanSendResult> tcs)
         {
             Message = message;
             Tcs = tcs;

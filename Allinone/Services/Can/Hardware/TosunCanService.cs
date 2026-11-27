@@ -228,6 +228,10 @@ namespace Allinone.Services.Can.Hardware
         //    ACK 错误 / 位填充 / CRC 等总线错误事件，仅在 UI 提示，不入业务流）──
         private long _rxErrorFrameCount;
 
+        // ── 热路径日志采样计数（逐帧日志会淹没日志并产生插值分配，按 1/256 采样）──
+        private long _txLogCounter;
+        private long _rxCallbackLogCounter;
+
         public TosunCanService() : this(null) { }
         public TosunCanService(ILogService? log) : base(log)
         {
@@ -1655,12 +1659,14 @@ namespace Allinone.Services.Can.Hardware
                     try { EnterNative(); }
                     catch (ObjectDisposedException) { return; }
 
-                    // ---- 入口全量日志（DEBUG 级），不漏任何信号 ----
+                    // ---- 入口日志（采样 1/256）：逐帧插值会在高频总线上产生可观的分配与落盘开销，
+                    //      异常分支仍逐条记录，正常帧由 UI 的 RX 行承担可见性 ----
                     int ch = fm.FIdxChn;
                     uint rawId = (uint)fm.FIdentifier;
                     bool isTx = fm.FIsTx;
                     bool isFd = fm.FIsFD;
-                    LogDebug($"[TOSUN] CB▸ CH{ch} rawId=0x{rawId:X8} isTx={isTx} isFd={isFd} DLC={fm.FDLC}");
+                    if ((Interlocked.Increment(ref _rxCallbackLogCounter) & 0xFF) == 1)
+                        LogDebug($"[TOSUN] CB▸ CH{ch} rawId=0x{rawId:X8} isTx={isTx} isFd={isFd} DLC={fm.FDLC}");
 
                     try
                     {
@@ -1685,7 +1691,10 @@ namespace Allinone.Services.Can.Hardware
                         }
 
                         int actualLen = DlcToActualLength(fm.FDLC);
-                        var data = fm.FData.Take(actualLen).ToArray();
+                        // 直接按实际长度拷贝，避免 LINQ Take().ToArray() 的枚举与中间分配
+                        var data = new byte[actualLen];
+                        if (actualLen > 0)
+                            Array.Copy(fm.FData, data, actualLen);
 
                         // TSMaster 某些帧的 FIdentifier 高位可能携带内部标志位，
                         // 需要 mask 到 29 位范围后再传给 CanMessage。
@@ -1713,9 +1722,7 @@ namespace Allinone.Services.Can.Hardware
                             return;
                         }
 
-                        LogDebug($"[TOSUN] CB✓ CH{ch} canId=0x{canId:X} len={data.Length} fd={isFd} → FireMessageReceived");
-
-                        FireMessageReceived(new CanMessage(
+                        FireMessageReceived(CanMessage.CreateWithOwnedData(
                             CalibrateTimestamp((long)fm.FTimeUS), ch, canId, data,
                             CanDirectionType.Rx,
                             isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
@@ -1793,7 +1800,9 @@ namespace Allinone.Services.Can.Hardware
                             if (!ctx.IsOpen || !ctx.IsReceiving) return;
 
                             int actualLen = DlcToActualLength(fm.FDLC);
-                            var data = fm.FData.Take(actualLen).ToArray();
+                            var data = new byte[actualLen];
+                            if (actualLen > 0)
+                                Array.Copy(fm.FData, data, actualLen);
                             if (data.Length == 0) continue;
 
                             uint rawId = (uint)fm.FIdentifier;
@@ -1801,7 +1810,7 @@ namespace Allinone.Services.Can.Hardware
                             if (canId >= 0x1FFFFFFF) continue;
 
                             bool isFd = fm.FIsFD;
-                            FireMessageReceived(new CanMessage(
+                            FireMessageReceived(CanMessage.CreateWithOwnedData(
                                 CalibrateTimestamp((long)fm.FTimeUS), ctxChannel, canId, data,
                                 CanDirectionType.Rx,
                                 isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
@@ -1833,21 +1842,9 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 将 CAN/CAN FD DLC 编码值映射为实际字节数。
-        /// DLC 0~8 直接对应 0~8 字节；DLC 9~15 为 CAN FD 编码（12,16,20,24,32,48,64 字节）。
+        /// 将 CAN/CAN FD DLC 编码值映射为实际字节数（复用 <see cref="CanDlc"/>，避免两套换算表）。
         /// </summary>
-        private static int DlcToActualLength(byte dlc) => dlc switch
-        {
-            <= 8 => dlc,
-            9    => 12,
-            10   => 16,
-            11   => 20,
-            12   => 24,
-            13   => 32,
-            14   => 48,
-            15   => 64,
-            _    => dlc
-        };
+        private static int DlcToActualLength(byte dlc) => CanDlc.DlcToLength(dlc);
 
         /// <summary>
         /// 停止指定通道的接收，但不关闭通道（通道仍可发送）。
@@ -1884,7 +1881,7 @@ namespace Allinone.Services.Can.Hardware
             lock (_chLock)
             {
                 if (!_channels.TryGetValue(channel, out ctx) || !ctx.IsOpen)
-                    return TransmitResult.Fail("CH not open");
+                    return TransmitResult.Fail("CH not open", CanSendStatus.NotConnected);
             }
 
             return await Task.Run(() =>
@@ -1916,14 +1913,26 @@ namespace Allinone.Services.Can.Hardware
                     };
 
                     int ret = RunNative(() => OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd));
-                    string frameLabel = isFd ? "FD" : "STD";
-                    string brsLabel = isFd ? $" BRS={isBrs}" : "";
-                    string dataHex = BitConverter.ToString(data).Replace("-", " ");
-                    string diagLabel = $" chn={canfd.FIdxChn} ext={canfd.FIsExt} fd={canfd.FIsFD} brs={canfd.FIsBRS}";
-                    _log?.Info($"[TOSUN] CH{channel} TX {frameLabel} ID=0x{msg.Id:X} DLC={dlc} len={data.Length}{brsLabel} ret={ret} [{dataHex}]{diagLabel}");
-                    if (ret != 0)
-                        _log?.Warn($"[TOSUN] CH{channel} TX FAIL ID=0x{msg.Id:X} ret={ret} len={data.Length}");
-                    return ret == 0 ? TransmitResult.Ok() : TransmitResult.Fail($"TX fail ret={ret}");
+
+                    // 热路径日志治理：逐帧 Info 在 100~1000 帧/秒下会淹没日志并拖慢发送，
+                    // 改为 1/256 采样 Debug；失败始终 Warn（可见性由 UI 的 TX 行承担）。
+                    if (ret != 0
+                        || (Interlocked.Increment(ref _txLogCounter) & 0xFF) == 1)
+                    {
+                        string frameLabel = isFd ? "FD" : "STD";
+                        string brsLabel = isFd ? $" BRS={isBrs}" : "";
+                        string dataHex = BitConverter.ToString(data).Replace("-", " ");
+                        string diagLabel = $" chn={canfd.FIdxChn} ext={canfd.FIsExt} fd={canfd.FIsFD} brs={canfd.FIsBRS}";
+                        string line = $"[TOSUN] CH{channel} TX {frameLabel} ID=0x{msg.Id:X} DLC={dlc} len={data.Length}{brsLabel} ret={ret} [{dataHex}]{diagLabel}";
+                        if (ret != 0)
+                            _log?.Warn(line);
+                        else
+                            LogDebug(line);
+                    }
+
+                    return ret == 0
+                        ? TransmitResult.Ok()
+                        : TransmitResult.Fail($"TX fail ret={ret}", CanSendStatus.DriverError, ret);
                 }
                 finally
                 {
@@ -1934,20 +1943,9 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 将实际字节数反向映射为 CAN FD DLC 编码值。
-        /// 对于无法精确映射的长度，向上取最近合法值。
+        /// 将实际字节数反向映射为 CAN FD DLC 编码值（复用 <see cref="CanDlc"/>，向上取最近合法值）。
         /// </summary>
-        private static byte ActualLengthToDlc(int byteLen)
-        {
-            if (byteLen <= 8) return (byte)byteLen;
-            if (byteLen <= 12) return 9;
-            if (byteLen <= 16) return 10;
-            if (byteLen <= 20) return 11;
-            if (byteLen <= 24) return 12;
-            if (byteLen <= 32) return 13;
-            if (byteLen <= 48) return 14;
-            return 15; // 64 bytes
-        }
+        private static byte ActualLengthToDlc(int byteLen) => (byte)CanDlc.LengthToDlc(byteLen, isCanFd: true);
 
         public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isFd)
         {

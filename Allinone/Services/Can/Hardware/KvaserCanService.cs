@@ -87,6 +87,9 @@ namespace Allinone.Services.Can.Hardware
         }
         private readonly Dictionary<int, CanChannelCounters> _channelCounters = new();
 
+        /// <summary>异常/状态帧日志采样计数：故障总线上逐帧 Warn 会放大日志 I/O。</summary>
+        private long _errorFrameLogCounter;
+
         /// <summary>
         /// 每通道总线统计采样状态（去重复用缓存）。
         /// canRequestBusStatistics 连续调用会互相切薄统计窗口（canlib.h：统计值 busOn 起
@@ -544,8 +547,10 @@ namespace Allinone.Services.Can.Hardware
                                 {
                                     // 仅告警不再计数：errFrame 差分累加（GetErrorFrameCountAsync）
                                     // 已覆盖全部错误帧（含 canRead 可推送的接收侧错误帧），
-                                    // 此处再累加会重复计数
-                                    _log?.Warn($"[Kvaser] 通道 {channel} 收到异常/状态帧 (flags=0x{flags:X})，丢弃");
+                                    // 此处再累加会重复计数。日志按 1/512 采样，避免故障总线刷屏。
+                                    long total = Interlocked.Increment(ref _errorFrameLogCounter);
+                                    if (total == 1 || total % 512 == 0)
+                                        _log?.Warn($"[Kvaser] 通道 {channel} 收到异常/状态帧 (flags=0x{flags:X})，丢弃（累计 {total}）");
                                     continue;
                                 }
 
@@ -582,7 +587,8 @@ namespace Allinone.Services.Can.Hardware
                                 // 不再由 UI 层按 Id > 0x7FF 推断。
                                 // 时间戳经首帧校准统一为"进程相对微秒"，UI 据此还原硬件级精度的墙钟时间。
                                 // 方向恒为 Rx：TXACK echo 帧已在上方过滤，TX 行由发送侧乐观插入承担。
-                                var model = new CanMessage(
+                                // 使用 OwnedData 接管刚分配的数组，避免构造期二次克隆。
+                                var model = CanMessage.CreateWithOwnedData(
                                     timestampUs: CalibrateTimestamp(rt, timestamp),
                                     channel: channel,
                                     id: (uint)id,
@@ -681,7 +687,7 @@ namespace Allinone.Services.Can.Hardware
             lock (_channels)
             {
                 if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
-                    return TransmitResult.Fail("通道未连接");
+                    return TransmitResult.Fail("通道未连接", CanSendStatus.NotConnected);
             }
 
 
@@ -712,7 +718,8 @@ namespace Allinone.Services.Can.Hardware
                 // 重试会在同一周期内发出两帧（0x320 类周期帧会产生重复帧）；
                 // 周期发送下一拍本来就会自然重发，单次失败由调用侧累计熔断。
                 if (!message.AllowTimeoutRetry)
-                    return TransmitResult.Fail($"发送超时（周期帧不重试）, 错误码={result}");
+                    return TransmitResult.Fail($"发送超时（周期帧不重试）, 错误码={result}",
+                        CanSendStatus.Timeout, (int)result);
 
                 // 重试一次
                 result = await Task.Run(() => RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags)), ct);
@@ -720,10 +727,12 @@ namespace Allinone.Services.Can.Hardware
                 {
                     return TransmitResult.Ok();
                 }
-                return TransmitResult.Fail($"发送超时, 错误码={result}");
+                return TransmitResult.Fail($"发送超时, 错误码={result}",
+                    CanSendStatus.Timeout, (int)result);
             }
 
-            return TransmitResult.Fail($"发送失败, 错误码={result}");
+            return TransmitResult.Fail($"发送失败, 错误码={result}",
+                CanSendStatus.DriverError, (int)result);
         }
 
         /// <summary>

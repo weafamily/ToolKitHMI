@@ -53,6 +53,19 @@ namespace Allinone.Services.Can.Abstractions
         Task<bool> TransmitAsync(CanMessage message, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// 发送一条 CAN 报文并返回带失败分类的详细结果（阶段 1：结果模型）。
+        /// <para>
+        /// 与 <see cref="TransmitAsync"/> 的区别仅在于失败可归因：
+        /// 驱动在边界处把超时、仲裁丢失、未连接等映射为 <see cref="CanSendStatus"/>，
+        /// 供批量发送、重试策略与统计使用。默认实现由硬件基类复用同一发送路径。
+        /// </para>
+        /// </summary>
+        /// <param name="message">报文内容</param>
+        /// <param name="cancellationToken">取消令牌</param>
+        /// <returns>详细发送结果</returns>
+        Task<TransmitResult> TransmitDetailedAsync(CanMessage message, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// 启动指定通道的报文接收监听。
         /// 监听启动后通过 ICanMessageObserver 接收消息通知。
         /// </summary>

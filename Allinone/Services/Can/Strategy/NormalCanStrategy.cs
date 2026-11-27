@@ -26,7 +26,8 @@ namespace Allinone.Services.Can.Strategy
         public Task<TransmitResult> TransmitAsync(int channel, CanMessage message, CancellationToken ct = default)
         {
             if (message.DataLength > 8)
-                return Task.FromResult(TransmitResult.Fail("标准 CAN 帧数据长度不能超过 8 字节"));
+                return Task.FromResult(TransmitResult.Fail(
+                    "标准 CAN 帧数据长度不能超过 8 字节", CanSendStatus.InvalidFrame));
 
             return _transmitter.TransmitAsync(channel, message, ct);
         }

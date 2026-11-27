@@ -56,6 +56,30 @@ namespace Allinone.Services.Can.Common
             bool isExtended = false,
             bool isRemoteFrame = false,
             long systemTimestampUs = 0)
+            : this(timestampUs, channel, id, data, direction, frameFormat, isCanFd, bitRateSwitch,
+                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: false)
+        {
+        }
+
+        /// <summary>
+        /// 私有构造：<paramref name="ownsData"/> 为 true 时直接接管调用方数组（不克隆），
+        /// 仅由 <see cref="CreateWithOwnedData"/> 在驱动接收边界使用——调用方必须保证
+        /// 该数组之后不再复用或修改。
+        /// </summary>
+        private CanMessage(
+            long timestampUs,
+            int channel,
+            uint id,
+            byte[] data,
+            CanDirectionType direction,
+            CanFrameFormat frameFormat,
+            bool isCanFd,
+            bool bitRateSwitch,
+            bool allowTimeoutRetry,
+            bool isExtended,
+            bool isRemoteFrame,
+            long systemTimestampUs,
+            bool ownsData)
         {
             if (channel < 0 || channel > 31)
                 throw new ArgumentOutOfRangeException(nameof(channel));
@@ -74,7 +98,7 @@ namespace Allinone.Services.Can.Common
             {
                 if (data == null || data.Length == 0 || data.Length > 64)
                     throw new ArgumentException("数据长度须在 1~64 字节之间", nameof(data));
-                Data = (byte[])data.Clone();
+                Data = ownsData ? data : (byte[])data.Clone();
             }
 
             TimestampUs = timestampUs;
@@ -89,6 +113,26 @@ namespace Allinone.Services.Can.Common
             IsRemoteFrame = isRemoteFrame;
             SystemTimestampUs = systemTimestampUs;
         }
+
+        /// <summary>
+        /// 接收边界专用：接管 <paramref name="data"/> 的所有权（不克隆），
+        /// 避免"驱动拷贝一次 + 构造再克隆一次"的双拷贝。调用方不得再使用该数组。
+        /// </summary>
+        internal static CanMessage CreateWithOwnedData(
+            long timestampUs,
+            int channel,
+            uint id,
+            byte[] data,
+            CanDirectionType direction,
+            CanFrameFormat frameFormat = CanFrameFormat.CAN,
+            bool isCanFd = false,
+            bool bitRateSwitch = false,
+            bool allowTimeoutRetry = true,
+            bool isExtended = false,
+            bool isRemoteFrame = false,
+            long systemTimestampUs = 0)
+            => new(timestampUs, channel, id, data, direction, frameFormat, isCanFd, bitRateSwitch,
+                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: true);
 
         /// <summary>获取数据拷贝（防御性复制）</summary>
         public byte[] GetDataCopy() => (byte[])Data.Clone();

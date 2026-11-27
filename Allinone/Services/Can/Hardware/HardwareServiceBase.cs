@@ -82,7 +82,8 @@ namespace Allinone.Services.Can.Hardware
         Task<TransmitResult> ICanTransmitter.TransmitAsync(int channel, CanMessage message, CancellationToken ct)
         {
             if (!_connectedChannels.ContainsKey(channel))
-                return Task.FromResult(TransmitResult.Fail($"通道 {channel} 未连接"));
+                return Task.FromResult(TransmitResult.Fail(
+                    $"通道 {channel} 未连接", CanSendStatus.NotConnected));
             return OnTransmitAsync(channel, message, ct);
         }
 
@@ -144,6 +145,14 @@ namespace Allinone.Services.Can.Hardware
         }
 
         public async Task<bool> TransmitAsync(CanMessage message, CancellationToken ct = default)
+            => (await TransmitDetailedAsync(message, ct)).Success;
+
+        /// <summary>
+        /// 发送并返回带分类的详细结果（阶段 1：结果模型）。
+        /// 校验、远程帧能力检查与策略选择都在此处完成，驱动只需在
+        /// <see cref="OnTransmitAsync"/> 中标注具体失败原因。
+        /// </summary>
+        public async Task<TransmitResult> TransmitDetailedAsync(CanMessage message, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             if (message == null) throw new ArgumentNullException(nameof(message));
@@ -159,8 +168,7 @@ namespace Allinone.Services.Can.Hardware
             if (strategy == null)
                 throw new CanServiceException($"找不到适合当前报文({message})的发送策略");
 
-            var result = await strategy.TransmitAsync(message.Channel, message, ct);
-            return result.Success;
+            return await strategy.TransmitAsync(message.Channel, message, ct);
         }
 
         public async Task StartReceiveAsync(int channel, CancellationToken ct = default)

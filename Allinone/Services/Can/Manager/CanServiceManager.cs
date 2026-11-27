@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Globals;
@@ -368,13 +370,32 @@ namespace Allinone.Services.Can.Manager
         /// </summary>
         public async Task<bool> SendAsync(CanMessage message, CancellationToken ct = default)
         {
+            var result = await SendFrameAsync(message, ct);
+            // 保持旧契约：硬件发送异常向上传播；入队拒绝/淘汰/驱动返回失败仍返回 false
+            if (!result.IsSuccess && result.Exception is { } ex)
+                ExceptionDispatchInfo.Capture(ex).Throw();
+
+            return result.IsSuccess;
+        }
+
+        /// <summary>
+        /// 异步发送单帧并返回带失败分类的详细结果（阶段 1：结果模型）。
+        /// <para>
+        /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径，区别仅在返回值：
+        /// 入队拒绝/满队淘汰/驱动超时/未连接等失败原因通过 <see cref="CanSendStatus"/> 区分，
+        /// 供批量发送、重试策略与统计归因。取消与释放语义保持不变。
+        /// </para>
+        /// </summary>
+        public async Task<CanSendResult> SendFrameAsync(CanMessage message, CancellationToken ct = default)
+        {
             ThrowIfDisposed();
 
             if (_sendQueue.TryEnqueue(message, out var completion))
                 return await completion;
 
             _log?.Warn($"[CAN] 发送队列不可用（已关闭或拒绝策略），拒绝入队 ID=0x{message.Id:X} Ch={message.Channel}");
-            return false;
+            // 队列已立即完成（QueueClosed / QueueFull），直接返回原因
+            return await completion;
         }
 
         #endregion
@@ -679,20 +700,30 @@ namespace Allinone.Services.Can.Manager
 
         private async Task ProcessSendEntryAsync(SendEntry entry)
         {
+            long startedTicks = Stopwatch.GetTimestamp();
+            long ElapsedUs() => (long)((Stopwatch.GetTimestamp() - startedTicks)
+                                       * 1_000_000.0 / Stopwatch.Frequency);
             try
             {
                 var svc = GetCurrentService(out _);
-                // P1-26：空对象/已释放 → 以明确异常完成条目（不悬挂）
+                // P1-26：空对象/已释放 → 以明确结果完成条目（不悬挂）
                 if (ReferenceEquals(svc, Hardware.NullCanService.Instance) || svc.IsDisposed)
                 {
-                    entry.Tcs.TrySetException(new InvalidOperationException(
-                        ReferenceEquals(svc, Hardware.NullCanService.Instance)
-                            ? "CAN 服务不可用（驱动未加载）"
-                            : "CAN 服务已释放，请重新初始化"));
+                    bool isNull = ReferenceEquals(svc, Hardware.NullCanService.Instance);
+                    var ex = new InvalidOperationException(
+                        isNull ? "CAN 服务不可用（驱动未加载）" : "CAN 服务已释放，请重新初始化");
+                    entry.Tcs.TrySetResult(CanSendResult.Fail(
+                        CanSendStatus.NotConnected,
+                        ex.Message,
+                        elapsedMicroseconds: ElapsedUs(),
+                        exception: ex));
                     return;
                 }
-                var result = await svc.TransmitAsync(entry.Message, _sendLoopCts.Token);
-                entry.Tcs.TrySetResult(result);
+
+                // 阶段 1：优先使用详细发送结果，让驱动在边界处标注超时/仲裁丢失/未连接；
+                // 兼容仅实现 ICanService.TransmitAsync 的旧实现。
+                var detailed = await svc.TransmitDetailedAsync(entry.Message, _sendLoopCts.Token);
+                entry.Tcs.TrySetResult(detailed.ToSendResult(ElapsedUs()));
             }
             catch (OperationCanceledException)
             {
@@ -700,7 +731,7 @@ namespace Allinone.Services.Can.Manager
             }
             catch (Exception ex)
             {
-                try { entry.Tcs.TrySetException(ex); }
+                try { entry.Tcs.TrySetResult(ClassifySendException(ex, ElapsedUs())); }
                 catch (InvalidOperationException) { /* TCS 已被并发完成，竞态容忍 */ }
                 _log?.Error(ex, $"[CAN Manager] 发送失败 ID=0x{entry.Message.Id:X}");
             }
@@ -709,6 +740,51 @@ namespace Allinone.Services.Can.Manager
                 try { _sendRateLimit.Release(); }
                 catch (ObjectDisposedException) { /* 释放时正常 */ }
             }
+        }
+
+        /// <summary>
+        /// 将发送路径异常映射为结果分类（阶段 1）。
+        /// <para>
+        /// 驱动错误码是厂商原始值，无法跨厂商统一；此处按异常文本做保守归类，
+        /// 未识别的异常一律归为 <see cref="CanSendStatus.DriverError"/>。
+        /// 待各驱动补齐结构化错误码后，可改为直接读 <see cref="CanServiceException.ErrorCode"/>。
+        /// </para>
+        /// </summary>
+        private static CanSendResult ClassifySendException(Exception ex, long elapsedUs)
+        {
+            static CanSendResult Fail(CanSendStatus status, string detail, int code, long elapsed, Exception source) =>
+                CanSendResult.Fail(status, detail, code, elapsed, source);
+
+            if (ex is CanServiceException cse)
+            {
+                string msg = cse.Message ?? string.Empty;
+                if (ContainsAny(msg, "超时", "timeout", "TIMEOUT"))
+                    return Fail(CanSendStatus.Timeout, msg, cse.ErrorCode, elapsedUs, ex);
+                if (ContainsAny(msg, "仲裁", "arbitration", "ARBITRATION"))
+                    return Fail(CanSendStatus.ArbitrationLost, msg, cse.ErrorCode, elapsedUs, ex);
+                if (ContainsAny(msg, "BusOff", "总线关闭", "bus off", "BUS OFF"))
+                    return Fail(CanSendStatus.BusOff, msg, cse.ErrorCode, elapsedUs, ex);
+                if (ContainsAny(msg, "未连接", "not connected", "not open", "不可用", "未开放"))
+                    return Fail(CanSendStatus.NotConnected, msg, cse.ErrorCode, elapsedUs, ex);
+                if (ContainsAny(msg, "远程帧", "RTR", "长度", "DLC", "策略"))
+                    return Fail(CanSendStatus.InvalidFrame, msg, cse.ErrorCode, elapsedUs, ex);
+                return Fail(CanSendStatus.DriverError, msg, cse.ErrorCode, elapsedUs, ex);
+            }
+
+            if (ex is ObjectDisposedException || ex is InvalidOperationException)
+                return Fail(CanSendStatus.NotConnected, ex.Message, 0, elapsedUs, ex);
+
+            return Fail(CanSendStatus.DriverError, ex.Message, 0, elapsedUs, ex);
+        }
+
+        private static bool ContainsAny(string value, params string[] keywords)
+        {
+            foreach (var keyword in keywords)
+            {
+                if (value.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>发送队列条目（定义见 CanSendQueue.cs，TCS 生命周期由队列管理）</summary>

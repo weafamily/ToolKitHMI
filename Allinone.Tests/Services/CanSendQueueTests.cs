@@ -19,16 +19,17 @@ namespace Allinone.Tests.Services
                 direction: CanDirectionType.Tx, frameFormat: CanFrameFormat.CAN);
 
         [Fact]
-        public async Task Enqueue_WhenFull_DropsOldest_AndCompletesItsTaskAsFalse()
+        public async Task Enqueue_WhenFull_DropsOldest_AndCompletesItsTaskAsQueueEvicted()
         {
             using var queue = new CanSendQueue();
 
-            var completions = new Task<bool>[CanSendQueue.MaxCapacity + 1];
+            var completions = new Task<CanSendResult>[CanSendQueue.MaxCapacity + 1];
             for (int i = 0; i <= CanSendQueue.MaxCapacity; i++)
                 queue.TryEnqueue(MakeMessage(i), out completions[i]).Should().BeTrue();
 
-            // 第 1001 次入队触发显式淘汰：最旧条目（第一条）被完成且结果为 false——不悬挂
-            (await completions[0].WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
+            // 第 1001 次入队触发显式淘汰：最旧条目（第一条）被完成且原因为 QueueEvicted——不悬挂
+            (await completions[0].WaitAsync(TimeSpan.FromSeconds(5)))
+                .Status.Should().Be(CanSendStatus.QueueEvicted);
 
             // 容量不超限；新条目仍在队列等待消费
             queue.Count.Should().Be(CanSendQueue.MaxCapacity);
@@ -52,7 +53,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task TryEnqueue_AfterDispose_CompletesImmediately_WithFalse()
+        public async Task TryEnqueue_AfterDispose_CompletesImmediately_WithQueueClosed()
         {
             var queue = new CanSendQueue();
             queue.Dispose();
@@ -60,7 +61,8 @@ namespace Allinone.Tests.Services
             var ok = queue.TryEnqueue(MakeMessage(1), out var completion);
 
             ok.Should().BeFalse();
-            (await completion.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
+            (await completion.WaitAsync(TimeSpan.FromSeconds(5)))
+                .Status.Should().Be(CanSendStatus.QueueClosed);
         }
 
         [Fact]
@@ -80,11 +82,12 @@ namespace Allinone.Tests.Services
             for (int i = 0; i < CanSendQueue.MaxCapacity; i++)
                 queue.TryEnqueue(MakeMessage(i), out _);
 
-            // 满队列 + RejectNew：新条目立即完成 false，已有条目不被淘汰
+            // 满队列 + RejectNew：新条目立即完成 QueueFull，已有条目不被淘汰
             var ok = queue.TryEnqueue(MakeMessage(999), out var rejected);
 
             ok.Should().BeFalse();
-            (await rejected.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
+            (await rejected.WaitAsync(TimeSpan.FromSeconds(5)))
+                .Status.Should().Be(CanSendStatus.QueueFull);
             queue.Count.Should().Be(CanSendQueue.MaxCapacity);
         }
     }

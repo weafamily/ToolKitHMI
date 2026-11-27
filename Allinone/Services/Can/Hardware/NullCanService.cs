@@ -50,6 +50,12 @@ namespace Allinone.Services.Can.Hardware
         public Task<bool> TransmitAsync(CanMessage message, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
 
+        /// <summary>发送失败（驱动未初始化），分类为 NotSupported。</summary>
+        public Task<TransmitResult> TransmitDetailedAsync(
+            CanMessage message, CancellationToken cancellationToken = default)
+            => Task.FromResult(TransmitResult.Fail(
+                "CAN 服务不可用（驱动未加载）", CanSendStatus.NotSupported));
+
         /// <summary>启动接收为空操作。</summary>
         public Task StartReceiveAsync(int channel, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
