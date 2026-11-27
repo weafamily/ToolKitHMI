@@ -1328,7 +1328,8 @@ namespace Allinone.Services.Can.Hardware
                                     "并点击\"刷新映射\"后重试");
                         throw new CanServiceException(
                             $"通道 {config.ChannelNumber} 的 TOSUN 映射未加载或已失效，请刷新通道映射后重试",
-                            hardwareType: "TOSUN");
+                            hardwareType: "TOSUN",
+                            domain: CanErrorDomain.Tosun);
                     }
 
                     int hwIdx = targetMapping.HardwareIndex;
@@ -1354,7 +1355,7 @@ namespace Allinone.Services.Can.Hardware
                     if (ret != 0)
                         throw new CanServiceException(
                             $"set_can_channel_count fail (count={totalLogicalChannels}, code={ret}): {GetTsMasterErrorDescription(ret)}",
-                            ret, "TOSUN");
+                            ret, "TOSUN", domain: CanErrorDomain.Tosun);
                     _log?.Info($"[TOSUN] set_can_channel_count 成功: {totalLogicalChannels}");
 
                     // ========== Step 3: 设置通道映射 ==========
@@ -1369,7 +1370,7 @@ namespace Allinone.Services.Can.Hardware
                     {
                         throw new CanServiceException(
                             $"set_mapping fail (device={deviceName}, hwIdx={hwIdx}, hwCh={hwChannel}, code={ret}): {GetTsMasterErrorDescription(ret)}",
-                            ret, "TOSUN");
+                            ret, "TOSUN", domain: CanErrorDomain.Tosun);
                     }
                     _log?.Info($"[TOSUN] set_mapping_verbose 成功: ch={config.ChannelNumber}, device={deviceName}, hwIdx={hwIdx}, hwCh={hwChannel}");
 
@@ -1477,7 +1478,7 @@ namespace Allinone.Services.Can.Hardware
 
                             throw new CanServiceException(
                                 $"connect fail (code={ret}, hwCount={hwCount}, totalLogical={totalLogicalChannels}): {desc}{bitnessHint}",
-                                ret, "TOSUN");
+                                ret, "TOSUN", domain: CanErrorDomain.Tosun);
                         }
                         _isGloballyConnected = true;
                         _log?.Info("[TOSUN] 全局连接已建立");
@@ -1972,7 +1973,10 @@ namespace Allinone.Services.Can.Hardware
 
                     return ret == 0
                         ? TransmitResult.Ok()
-                        : TransmitResult.Fail($"TX fail ret={ret}", CanSendStatus.DriverError, ret);
+                        : TransmitResult.Fail(
+                            $"TX fail ret={ret}: {GetTsMasterErrorDescription(ret)}",
+                            CanDriverErrorMapper.MapTosun(ret),
+                            ret);
                 }
                 finally
                 {

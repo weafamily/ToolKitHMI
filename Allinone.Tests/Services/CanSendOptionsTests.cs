@@ -53,6 +53,14 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void SendResult_QueueFull_IsRetryable()
+        {
+            var result = CanSendResult.Fail(CanSendStatus.QueueFull, "tx buffer overflow");
+
+            result.IsRetryable.Should().BeTrue("发送缓冲溢出属于瞬时背压，可稍后重试");
+        }
+
+        [Fact]
         public void TransmitResult_BusAck_ToSendResult_IsAcknowledged()
         {
             var result = TransmitResult.Ok(CanTxDelivery.BusAck).ToSendResult(5);

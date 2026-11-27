@@ -321,7 +321,8 @@ namespace Allinone.Services.Can.Hardware
             {
                 throw new CanServiceException(
                     "Kvaser CANlib 原生库 (canlib32.dll) 未加载。请安装 Kvaser CAN 驱动程序。",
-                    hardwareType: "Kvaser");
+                    hardwareType: "Kvaser",
+                    domain: CanErrorDomain.Kvaser);
             }
 
             return await Task.Run(() =>
@@ -347,7 +348,9 @@ namespace Allinone.Services.Can.Hardware
                     var status = RunNative(() => Canlib.canSetBusParams(handle, ToCanlibBitrate(config.Baudrate), 0, 0, 0, 0));
                     if (status != Canlib.canStatus.canOK)
                         throw new CanServiceException($"SetBusParams failed: {status}",
-                            hardwareType: "Kvaser");
+                            errorCode: (int)status,
+                            hardwareType: "Kvaser",
+                            domain: CanErrorDomain.Kvaser);
 
                     // CAN FD 设置数据域波特率
                     if (config.IsCanFdEnabled)
@@ -356,7 +359,9 @@ namespace Allinone.Services.Can.Hardware
                         status = RunNative(() => Canlib.canSetBusParamsFd(handle, ToCanlibFdBaudrate(config.FdBaudrate), 0, 0, 0));
                         if (status != Canlib.canStatus.canOK)
                             throw new CanServiceException($"SetBusParamsFd failed: {status}",
-                                hardwareType: "Kvaser");
+                                errorCode: (int)status,
+                                hardwareType: "Kvaser",
+                                domain: CanErrorDomain.Kvaser);
                     }
 
                     // 设置硬件过滤器（接收所有报文）
@@ -404,7 +409,9 @@ namespace Allinone.Services.Can.Hardware
                         if (config.IsListenOnly)
                             throw new CanServiceException(
                                 $"canSetBusOutputControl(SILENT) failed: {outputStatus}",
-                                hardwareType: "Kvaser");
+                                errorCode: (int)outputStatus,
+                                hardwareType: "Kvaser",
+                                domain: CanErrorDomain.Kvaser);
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 设置输出模式失败: {outputStatus}（继续连接）");
                     }
 
@@ -413,7 +420,9 @@ namespace Allinone.Services.Can.Hardware
                     if (status != Canlib.canStatus.canOK)
                     {
                         throw new CanServiceException($"canBusOn failed: {status}",
-                            hardwareType: "Kvaser");
+                            errorCode: (int)status,
+                            hardwareType: "Kvaser",
+                            domain: CanErrorDomain.Kvaser);
                     }
 
                     // 保存通道运行时信息
@@ -798,9 +807,7 @@ namespace Allinone.Services.Can.Hardware
 
             return TransmitResult.Fail(
                 $"等待总线 ACK 失败: {GetKvaserErrorDesc((int)status)}",
-                status == Canlib.canStatus.canERR_TIMEOUT
-                    ? CanSendStatus.Timeout
-                    : CanSendStatus.DriverError,
+                CanDriverErrorMapper.MapKvaser((int)status),
                 (int)status);
         }
 
@@ -851,7 +858,7 @@ namespace Allinone.Services.Can.Hardware
                 // 周期发送下一拍本来就会自然重发，单次失败由调用侧累计熔断。
                 if (!message.AllowTimeoutRetry)
                     return TransmitResult.Fail($"发送超时（周期帧不重试）, 错误码={result}",
-                        CanSendStatus.Timeout, (int)result);
+                        CanDriverErrorMapper.MapKvaser((int)result), (int)result);
 
                 // 重试一次
                 result = await Task.Run(() => RunNative(() => Canlib.canWrite(
@@ -861,11 +868,13 @@ namespace Allinone.Services.Can.Hardware
                     return TransmitResult.Ok();
                 }
                 return TransmitResult.Fail($"发送超时, 错误码={result}",
-                    CanSendStatus.Timeout, (int)result);
+                    CanDriverErrorMapper.MapKvaser((int)result), (int)result);
             }
 
-            return TransmitResult.Fail($"发送失败, 错误码={result}",
-                CanSendStatus.DriverError, (int)result);
+            return TransmitResult.Fail(
+                $"发送失败: {GetKvaserErrorDesc((int)result)}",
+                CanDriverErrorMapper.MapKvaser((int)result),
+                (int)result);
         }
 
         /// <summary>

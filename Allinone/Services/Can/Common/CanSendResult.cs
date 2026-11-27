@@ -11,7 +11,7 @@ namespace Allinone.Services.Can.Common
     /// </summary>
     public enum CanSendStatus
     {
-        /// <summary>硬件发送成功。</summary>
+        /// <summary>发送被驱动接受/成功；是否得到总线 ACK 由 <see cref="Delivery"/> 表示。</summary>
         Ok = 0,
 
         /// <summary>通道未连接或服务不可用。</summary>
@@ -52,7 +52,8 @@ namespace Allinone.Services.Can.Common
     /// 单帧发送结果（阶段 1：结果模型）。
     /// <para>
     /// 只读值类型：携带失败分类、驱动原始错误码、耗时与诊断文本。
-    /// <see cref="CanSendStatus.Ok"/> 以外的状态均表示本帧未被确认发送。
+    /// <see cref="CanSendStatus.Ok"/> 表示驱动已接受；是否确认总线 ACK 见 <see cref="Delivery"/>。
+    /// 其它状态均表示本帧未被驱动接受。
     /// </para>
     /// </summary>
     public readonly record struct CanSendResult(
@@ -91,6 +92,7 @@ namespace Allinone.Services.Can.Common
             CanSendStatus.Timeout => true,
             CanSendStatus.ArbitrationLost => true,
             CanSendStatus.QueueEvicted => true,
+            CanSendStatus.QueueFull => true,
             _ => false,
         };
 
