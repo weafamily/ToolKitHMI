@@ -378,6 +378,40 @@ namespace Allinone.Tests.Services
         // ──────────────────── 阶段 1：发送结果分类 ────────────────────
 
         [Fact]
+        public async Task SendFrameAsync_PushesHighPrioritySignal_UntilEntryCompletes()
+        {
+            var gate = new TaskCompletionSource<TransmitResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var positive = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var zeroed = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var flowMock = _serviceMock.As<ICanTxFlowSignal>();
+            flowMock.Setup(s => s.SetHighPriorityPendingCount(It.IsAny<int>()))
+                .Callback<int>(count =>
+                {
+                    if (count > 0) positive.TrySetResult(true);
+                    else if (positive.Task.IsCompleted) zeroed.TrySetResult(true);
+                });
+
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns(gate.Task);
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            var sendTask = manager.SendFrameAsync(MakeMessage(0x126));
+
+            await positive.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            zeroed.Task.IsCompleted.Should().BeFalse("条目未完成前不得归还让路信号");
+
+            gate.SetResult(TransmitResult.Ok());
+            await sendTask;
+            await zeroed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        [Fact]
         public async Task SendFrameAsync_DriverTimeoutResult_ReturnsRetryableTimeout()
         {
             _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);

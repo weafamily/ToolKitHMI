@@ -250,6 +250,30 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task CyclicTx_SkipsTick_WhileHighPriorityPending()
+        {
+            using var svc = new FakeHardwareService();
+            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            await svc.StartCyclicAsync(Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
+
+            // 置位后先等一拍，让在途发送收敛，再取基线
+            svc.SetHighPriorityPendingCount(1);
+            await Task.Delay(30);
+            var baseline = Volatile.Read(ref svc.TransmitCalls);
+
+            await Task.Delay(100);
+            Volatile.Read(ref svc.TransmitCalls).Should().Be(baseline,
+                "高优先级发送排队/在途时，周期任务应跳过当拍而不补发");
+
+            svc.SetHighPriorityPendingCount(0);
+            await Task.Delay(100);
+            Volatile.Read(ref svc.TransmitCalls).Should().BeGreaterThan(baseline,
+                "占用归零后周期发送应按原周期恢复");
+
+            await svc.StopCyclicAsync(0);
+        }
+
+        [Fact]
         public async Task CyclicTx_StartOnDisconnectedChannel_Throws()
         {
             using var svc = new FakeHardwareService();

@@ -26,7 +26,7 @@ namespace Allinone.Services.Can.Hardware
     /// 修复 P2-7 增强：注入 ILogService 并转发给内部 CanMessageSubject，让硬件层观察者异常走统一日志。
     /// </summary>
     public abstract class HardwareServiceBase : ICanService, ICanTransmitter, ICanCapabilityProvider,
-        ICanFilterControl, ICyclicTx, ICanBusErrorSource
+        ICanFilterControl, ICyclicTx, ICanBusErrorSource, ICanTxFlowSignal
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
         private readonly ConcurrentDictionary<int, bool> _connectedChannels = new();
@@ -42,6 +42,12 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>每通道的驱动层周期发送任务（阶段 4）。</summary>
         private readonly ConcurrentDictionary<int, CyclicTxState> _cyclicTasks = new();
+
+        /// <summary>
+        /// 高优先级（手动/诊断）发送的排队+在途数量，由 Manager 通过 <see cref="ICanTxFlowSignal"/> 推送。
+        /// 大于 0 时周期发送任务跳过当拍，避免与诊断请求争抢总线。
+        /// </summary>
+        private int _highPriorityTxPending;
 
         /// <summary>周期发送任务状态（每通道一个）。</summary>
         private sealed class CyclicTxState
@@ -59,6 +65,7 @@ namespace Allinone.Services.Can.Hardware
             public CancellationTokenSource Cts { get; } = new();
             public Task? Loop { get; set; }
             public long SentCount;
+            public long SkippedCount;
             public int ConsecutiveFailures;
 
             public void DisposeCts()
@@ -496,6 +503,10 @@ namespace Allinone.Services.Can.Hardware
         /// <inheritdoc />
         public bool IsCyclicActive(int channel) => _cyclicTasks.ContainsKey(channel);
 
+        /// <inheritdoc />
+        public void SetHighPriorityPendingCount(int count)
+            => Volatile.Write(ref _highPriorityTxPending, count < 0 ? 0 : count);
+
         /// <summary>周期发送循环：按周期调用发送策略，连续失败达到上限后自动停止。</summary>
         private async Task RunCyclicAsync(int channel, CyclicTxState state)
         {
@@ -506,6 +517,14 @@ namespace Allinone.Services.Can.Hardware
                 using var timer = new PeriodicTimer(state.Period);
                 while (await timer.WaitForNextTickAsync(state.Cts.Token).ConfigureAwait(false))
                 {
+                    // 发送让路：高优先级（手动/诊断）报文排队或在途时跳过当拍，
+                    // 不补发、不计入连续失败；下一拍按原周期继续。
+                    if (Volatile.Read(ref _highPriorityTxPending) > 0)
+                    {
+                        Interlocked.Increment(ref state.SkippedCount);
+                        continue;
+                    }
+
                     try
                     {
                         var result = await TransmitDetailedAsync(state.Frame, state.Cts.Token)

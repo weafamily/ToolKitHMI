@@ -46,6 +46,10 @@ namespace Allinone.Services.Can.Manager
         private CanHardwareType _currentType;
         private int _disposed; // 修复 P2-2：0=未释放, 1=已释放，使用 Interlocked 保证可见性
 
+        // ── 发送让路：高优先级（手动/诊断）发送的排队+在途数量，推送当前驱动供周期任务让路 ──
+        private int _highPriorityTxPending;
+        private volatile ICanTxFlowSignal? _txFlowSignal;
+
         /// <summary>当前硬件类型</summary>
         public CanHardwareType CurrentHardwareType
         {
@@ -330,6 +334,7 @@ namespace Allinone.Services.Can.Manager
                 _currentService = NullCanService.Instance;
             }
 
+            AttachTxFlowSignal(_currentService);
             RegisterForwarding();
 
             // 启动后台发送消费者
@@ -379,6 +384,9 @@ namespace Allinone.Services.Can.Manager
                     _currentType = newType;
                 }
                 finally { _serviceLock.ExitWriteLock(); }
+
+                // 让路信号随服务切换重挂，并同步当前占用数
+                AttachTxFlowSignal(newService);
 
                 // 新服务注册事件转发
                 RegisterForwarding();
@@ -530,12 +538,42 @@ namespace Allinone.Services.Can.Manager
             ThrowIfDisposed();
 
             if (_sendQueue.TryEnqueue(message, out var completion))
+            {
+                // 让路信号：入队即视为高优先级发送占用（排队+在途），
+                // 条目无论成功、淘汰、取消还是排空，完成信号都会触发一次，在此归还。
+                Interlocked.Increment(ref _highPriorityTxPending);
+                NotifyTxFlowSignal();
+                _ = completion.ContinueWith(
+                    _ =>
+                    {
+                        Interlocked.Decrement(ref _highPriorityTxPending);
+                        NotifyTxFlowSignal();
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
                 return await completion;
+            }
 
             _log?.Warn($"[CAN] 发送队列不可用（已关闭或拒绝策略），拒绝入队 ID=0x{message.Id:X} Ch={message.Channel}");
             // 队列已立即完成（QueueClosed / QueueFull），直接返回原因
             return await completion;
         }
+
+        /// <summary>
+        /// 重挂让路信号目标并同步当前占用数。服务不支持该能力（如 NullCanService）时静默跳过。
+        /// </summary>
+        private void AttachTxFlowSignal(ICanService service)
+        {
+            // 旧服务可能仍保留切换前的高占用计数，归零避免切回后周期任务永久让路
+            _txFlowSignal?.SetHighPriorityPendingCount(0);
+            _txFlowSignal = service as ICanTxFlowSignal;
+            NotifyTxFlowSignal();
+        }
+
+        /// <summary>把当前高优先级发送占用数推送给驱动层；非阻塞、可并发调用。</summary>
+        private void NotifyTxFlowSignal()
+            => _txFlowSignal?.SetHighPriorityPendingCount(Volatile.Read(ref _highPriorityTxPending));
 
         #endregion
 
