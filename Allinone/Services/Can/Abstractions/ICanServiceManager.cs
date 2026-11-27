@@ -14,8 +14,13 @@ namespace Allinone.Services.Can.Abstractions
     /// 支持单元测试 Mock。
     /// 修复 P1：原接口暴露 Observer.CanMessageSubject 导致抽象层反向依赖 Observer 实现层。
     /// 改用包装方法 AttachObserver/DetachObserver（已存在），移除 Subject 直接访问。
+    /// <para>
+    /// 生命周期：同时支持 <see cref="IDisposable"/> 与 <see cref="IAsyncDisposable"/>；
+    /// 在 UI 线程关闭/切驱动时应优先使用 <see cref="IAsyncDisposable.DisposeAsync"/>，
+    /// 避免同步等待发送循环/派发循环退出造成界面卡顿。
+    /// </para>
     /// </summary>
-    public interface ICanServiceManager : IDisposable
+    public interface ICanServiceManager : IDisposable, IAsyncDisposable
     {
         /// <summary>当前硬件类型</summary>
         CanHardwareType CurrentHardwareType { get; }
@@ -26,6 +31,31 @@ namespace Allinone.Services.Can.Abstractions
         /// 空对象或未实现该接口的驱动返回 <see cref="CanCapabilities.None"/>。
         /// </summary>
         CanCapabilities Capabilities { get; }
+
+        /// <summary>
+        /// 设置指定通道的接收过滤规则（阶段 4）。
+        /// 空集合表示全部接收；多条规则为“或”关系。
+        /// </summary>
+        /// <returns>当前驱动支持接收过滤返回 true；不支持返回 false。</returns>
+        bool SetReceiveFilters(int channel, IReadOnlyList<CanFilter> filters);
+
+        /// <summary>读取指定通道当前生效的接收过滤规则；不支持时返回空集合。</summary>
+        IReadOnlyList<CanFilter> GetReceiveFilters(int channel);
+
+        /// <summary>
+        /// 启动/替换驱动层周期发送（阶段 4）。同一通道只保留一个周期任务。
+        /// </summary>
+        /// <returns>当前驱动支持周期发送并成功启动返回 true。</returns>
+        Task<bool> StartCyclicAsync(CanMessage frame, TimeSpan period);
+
+        /// <summary>停止指定通道的驱动层周期发送。</summary>
+        Task<bool> StopCyclicAsync(int channel);
+
+        /// <summary>停止所有通道的驱动层周期发送。</summary>
+        void StopAllCyclic();
+
+        /// <summary>指定通道是否存在活动的驱动层周期任务。</summary>
+        bool IsCyclicActive(int channel);
 
         /// <summary>
         /// 获取当前驱动通道的 CAN 控制器状态。
@@ -163,5 +193,11 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>累计错误帧数；未连接 / 不支持返回 -1</returns>
         Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default);
+
+        /// <summary>指定通道是否处于只听模式（未连接/普通模式返回 false）。</summary>
+        bool IsListenOnly(int channel);
+
+        /// <summary>结构化总线错误事件（阶段 4）：驱动丢弃错误帧时转发给上层。</summary>
+        event EventHandler<CanBusError>? BusError;
     }
 }

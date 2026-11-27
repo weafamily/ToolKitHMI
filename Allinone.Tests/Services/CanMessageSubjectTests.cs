@@ -281,6 +281,58 @@ public class CanMessageSubjectTests
         release.Set();
     }
 
+    [Fact]
+    public async Task DispatchQueueFull_TracksDroppedCountPerObserver()
+    {
+        var subject = new CanMessageSubject();
+        using var release = new ManualResetEventSlim(false);
+
+        // 两个慢观察者共享同一阻塞点：消费线程阻塞后派发队列迅速填满
+        var slowA = new Mock<ICanMessageObserver>();
+        slowA.SetupGet(o => o.ObserverId).Returns("slow-a");
+        slowA.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+            .Callback(() => release.Wait(TimeSpan.FromSeconds(10)));
+
+        var slowB = new Mock<ICanMessageObserver>();
+        slowB.SetupGet(o => o.ObserverId).Returns("slow-b");
+        slowB.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+            .Callback(() => release.Wait(TimeSpan.FromSeconds(10)));
+
+        subject.Attach(slowA.Object);
+        subject.Attach(slowB.Object);
+
+        var msg = CreateCanMessage(0x510);
+        for (int i = 0; i < 20000; i++)
+            subject.NotifyMessageReceived(this, msg);
+
+        subject.GetDroppedCount("slow-a").Should().BeGreaterThan(0,
+            "丢弃必须按观察者归类，才能定位是哪个消费者拖慢派发");
+        subject.GetDroppedCount("slow-b").Should().BeGreaterThan(0);
+
+        var counters = subject.GetDroppedCounters();
+        counters.Should().ContainKeys("slow-a", "slow-b");
+        counters.Values.Sum().Should().Be(subject.DroppedCount,
+            "各观察者丢弃计数之和必须等于全局丢弃数（同一次入队失败两处都累加）");
+
+        release.Set();
+        await subject.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DisposeAsync_StopsDispatchAndIsIdempotent()
+    {
+        var subject = new CanMessageSubject();
+        var observer = CreateObserverMock("async-dispose");
+        subject.Attach(observer.Object);
+        subject.NotifyMessageReceived(this, CreateCanMessage(0x520));
+
+        await subject.DisposeAsync();
+
+        subject.ObserverCount.Should().Be(0, "异步释放后观察者应被清空");
+        var act = async () => await subject.DisposeAsync();
+        await act.Should().NotThrowAsync("DisposeAsync 必须幂等");
+    }
+
     #endregion
 
     #region 辅助方法

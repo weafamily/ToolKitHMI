@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Allinone.Services.Can.Common
 {
@@ -54,6 +56,21 @@ namespace Allinone.Services.Can.Common
             (TosunDeviceSubType != TosunDeviceSubType.TS_UNKNOWN_DEVICE &&
              TosunDeviceSubType != TosunDeviceSubType.TC1013);
 
+        /// <summary>
+        /// 接收过滤规则（阶段 4）。空集合表示全部接收；多条规则为“或”关系。
+        /// 仅作用于接收方向，发送侧仍使用 <c>SendIsExtended</c> 等独立设置。
+        /// </summary>
+        public IReadOnlyList<CanFilter> ReceiveFilters { get; }
+
+        /// <summary>是否配置了接收过滤。</summary>
+        public bool HasReceiveFilter => ReceiveFilters.Count > 0;
+
+        /// <summary>通道工作模式（阶段 4：Normal / ListenOnly）。</summary>
+        public CanChannelMode Mode { get; }
+
+        /// <summary>是否为只听模式。</summary>
+        public bool IsListenOnly => Mode == CanChannelMode.ListenOnly;
+
         /// <summary>构造完整的通道配置</summary>
         public CanChannelConfig(
             int channelNumber,
@@ -63,7 +80,9 @@ namespace Allinone.Services.Can.Common
             bool enableBitRateSwitch = false,
             TosunDeviceSubType tosunDeviceSubType = TosunDeviceSubType.TC1013,
             int tosunHardwareIndex = 0,
-            int tosunHardwareChannel = 0)
+            int tosunHardwareChannel = 0,
+            IReadOnlyList<CanFilter>? receiveFilters = null,
+            CanChannelMode mode = CanChannelMode.Normal)
         {
             if (channelNumber < 0 || channelNumber > 31)
                 throw new ArgumentOutOfRangeException(nameof(channelNumber), "通道编号须在 0~31 之间");
@@ -76,30 +95,45 @@ namespace Allinone.Services.Can.Common
             TosunDeviceSubType = tosunDeviceSubType;
             TosunHardwareIndex = tosunHardwareIndex;
             TosunHardwareChannel = tosunHardwareChannel;
+            // 复制一份，避免调用方后续修改列表影响不可变配置
+            ReceiveFilters = receiveFilters?.ToArray() ?? Array.Empty<CanFilter>();
+            Mode = mode;
         }
 
         /// <summary>原型模式：深拷贝当前配置</summary>
         public object Clone() => new CanChannelConfig(
             ChannelNumber, Baudrate, FdBaudrate,
             IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
-            TosunHardwareIndex, TosunHardwareChannel);
+            TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode);
 
         /// <summary>基于当前配置修改通道号后返回新实例</summary>
         public CanChannelConfig WithChannel(int channel) =>
             new(channel, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch,
-                TosunDeviceSubType, TosunHardwareIndex, TosunHardwareChannel);
+                TosunDeviceSubType, TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode);
 
         /// <summary>基于当前配置修改波特率后返回新实例</summary>
         public CanChannelConfig WithBaudrate(int baudrate) =>
             new(ChannelNumber, baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
-                TosunHardwareIndex, TosunHardwareChannel);
+                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode);
+
+        /// <summary>基于当前配置替换接收过滤规则后返回新实例</summary>
+        public CanChannelConfig WithReceiveFilters(IReadOnlyList<CanFilter>? filters) =>
+            new(ChannelNumber, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
+                TosunHardwareIndex, TosunHardwareChannel, filters, Mode);
+
+        /// <summary>基于当前配置替换工作模式后返回新实例</summary>
+        public CanChannelConfig WithMode(CanChannelMode mode) =>
+            new(ChannelNumber, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
+                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, mode);
 
         public override string ToString() =>
             $"Ch{ChannelNumber} | {Baudrate} bps" +
             (IsCanFdEnabled ? $" / FD:{FdBaudrate} bps BRS={EnableBitRateSwitch}" : "") +
             (TosunHardwareIndex != 0 || TosunHardwareChannel != 0
                 ? $" [HW={TosunHardwareIndex},CH={TosunHardwareChannel}]"
-                : "");
+                : "") +
+            (HasReceiveFilter ? $" [RX filters={ReceiveFilters.Count}]" : "") +
+            (IsListenOnly ? " [ListenOnly]" : "");
 
         public override bool Equals(object? obj) =>
             obj is CanChannelConfig other &&
@@ -110,11 +144,25 @@ namespace Allinone.Services.Can.Common
             EnableBitRateSwitch == other.EnableBitRateSwitch &&
             TosunDeviceSubType == other.TosunDeviceSubType &&
             TosunHardwareIndex == other.TosunHardwareIndex &&
-            TosunHardwareChannel == other.TosunHardwareChannel;
+            TosunHardwareChannel == other.TosunHardwareChannel &&
+            Mode == other.Mode &&
+            ReceiveFilters.SequenceEqual(other.ReceiveFilters);
 
-        public override int GetHashCode() =>
-            HashCode.Combine(ChannelNumber, Baudrate, FdBaudrate, IsCanFdEnabled,
-                             EnableBitRateSwitch, TosunDeviceSubType,
-                             TosunHardwareIndex, TosunHardwareChannel);
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(ChannelNumber);
+            hash.Add(Baudrate);
+            hash.Add(FdBaudrate);
+            hash.Add(IsCanFdEnabled);
+            hash.Add(EnableBitRateSwitch);
+            hash.Add(TosunDeviceSubType);
+            hash.Add(TosunHardwareIndex);
+            hash.Add(TosunHardwareChannel);
+            hash.Add(Mode);
+            foreach (var filter in ReceiveFilters)
+                hash.Add(filter);
+            return hash.ToHashCode();
+        }
     }
 }

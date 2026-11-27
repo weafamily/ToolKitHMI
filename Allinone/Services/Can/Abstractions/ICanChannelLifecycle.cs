@@ -37,5 +37,11 @@ namespace Allinone.Services.Can.Abstractions
 
         /// <summary>检查当前已连接的有效通道编号；无连接返回 -1。</summary>
         int GetConnectedChannel();
+
+        /// <summary>
+        /// 指定通道是否处于只听模式（ListenOnly）。
+        /// 未连接或普通模式返回 false；用于 UDS 等主动发送方做入口拦截。
+        /// </summary>
+        bool IsListenOnly(int channel);
     }
 }

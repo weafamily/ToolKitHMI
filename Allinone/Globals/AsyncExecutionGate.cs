@@ -16,7 +16,7 @@ namespace Allinone.Globals
     /// 4. <b>关闭后拒绝新请求</b>：AcquireAsync 抛 <see cref="ObjectDisposedException"/>。
     /// </para>
     /// </summary>
-    public sealed class AsyncExecutionGate : IDisposable
+    public sealed class AsyncExecutionGate : IDisposable, IAsyncDisposable
     {
         /// <summary>关闭时等待在途持有者排空的最大超时</summary>
         private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(2);
@@ -81,6 +81,31 @@ namespace Allinone.Globals
             {
                 // 释放路径（AGENTS §5.2.1-1）：信号量已被并发释放时尽力而为（超时经返回值判定，不抛异常），
                 // 仍有在途持有者时由其自身的 Release（幂等）兜底
+            }
+
+            _semaphore.Dispose();
+        }
+
+        /// <summary>
+        /// 异步关闭：与 <see cref="Dispose"/> 语义一致（拒绝新请求 → 等待在途持有者排空 → 释放信号量），
+        /// 但排空等待不阻塞调用线程；幂等。
+        /// </summary>
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _closed, 1) != 0)
+                return;
+
+            try
+            {
+                await _semaphore.WaitAsync(DrainTimeout).ConfigureAwait(false);
+                // 与同步 Dispose 一致：等待成功后补偿一次 Release 归零计数
+                try { _semaphore.Release(); }
+                catch (ObjectDisposedException) { }
+                catch (SemaphoreFullException) { }
+            }
+            catch (ObjectDisposedException)
+            {
+                // 信号量已被并发释放时尽力而为，语义同同步 Dispose
             }
 
             _semaphore.Dispose();

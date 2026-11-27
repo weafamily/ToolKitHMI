@@ -25,10 +25,48 @@ namespace Allinone.Services.Can.Hardware
     ///   3) _connectedChannels 改为 ConcurrentDictionary<int, bool>，O(1) 查找和删除。
     /// 修复 P2-7 增强：注入 ILogService 并转发给内部 CanMessageSubject，让硬件层观察者异常走统一日志。
     /// </summary>
-    public abstract class HardwareServiceBase : ICanService, ICanTransmitter, ICanCapabilityProvider
+    public abstract class HardwareServiceBase : ICanService, ICanTransmitter, ICanCapabilityProvider,
+        ICanFilterControl, ICyclicTx, ICanBusErrorSource
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
         private readonly ConcurrentDictionary<int, bool> _connectedChannels = new();
+
+        /// <summary>
+        /// 每通道接收过滤规则（阶段 4：软件过滤，驱动无关）。
+        /// 空集合表示全部接收；规则之间为“或”关系。
+        /// </summary>
+        private readonly ConcurrentDictionary<int, IReadOnlyList<CanFilter>> _receiveFilters = new();
+
+        /// <summary>每通道是否为只听模式（阶段 4）。只听模式下发送入口直接拒绝。</summary>
+        private readonly ConcurrentDictionary<int, bool> _listenOnlyChannels = new();
+
+        /// <summary>每通道的驱动层周期发送任务（阶段 4）。</summary>
+        private readonly ConcurrentDictionary<int, CyclicTxState> _cyclicTasks = new();
+
+        /// <summary>周期发送任务状态（每通道一个）。</summary>
+        private sealed class CyclicTxState
+        {
+            private int _ctsDisposed;
+
+            public CyclicTxState(CanMessage frame, TimeSpan period)
+            {
+                Frame = frame;
+                Period = period;
+            }
+
+            public CanMessage Frame { get; }
+            public TimeSpan Period { get; }
+            public CancellationTokenSource Cts { get; } = new();
+            public Task? Loop { get; set; }
+            public long SentCount;
+            public int ConsecutiveFailures;
+
+            public void DisposeCts()
+            {
+                if (Interlocked.Exchange(ref _ctsDisposed, 1) == 0)
+                    Cts.Dispose();
+            }
+        }
         // P0-5 修复：原生调用活跃期租约——"卸载原生库前必须无在途 P/Invoke"由本组件统一保证
         private readonly NativeCallGuard _nativeGuard = new();
         // S1 修复：原生调用串行化锁——TSMaster（Delphi DLL）/ Kvaser canlib 原生 API 均非线程安全，
@@ -87,6 +125,9 @@ namespace Allinone.Services.Can.Hardware
             if (!_connectedChannels.ContainsKey(channel))
                 return Task.FromResult(TransmitResult.Fail(
                     $"通道 {channel} 未连接", CanSendStatus.NotConnected));
+            if (IsListenOnlyChannel(channel))
+                return Task.FromResult(TransmitResult.Fail(
+                    "只听模式(ListenOnly)下禁止发送", CanSendStatus.NotSupported));
             return OnTransmitAsync(channel, message, ct);
         }
 
@@ -94,6 +135,12 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
             if (config == null) throw new ArgumentNullException(nameof(config));
+
+            // 能力契约：未声明 ListenOnly 的驱动不得接受只听模式连接，
+            // 避免"软件层禁发但硬件仍发 ACK"的伪只听状态。
+            if (config.IsListenOnly && !Capabilities.Supports(CanCapabilities.ListenOnly))
+                throw new CanServiceException(
+                    $"当前驱动 {HardwareType} 不支持只听模式(ListenOnly)", hardwareType: HardwareType.ToString());
 
             await _connectLock.WaitAsync(ct);
             try
@@ -109,6 +156,9 @@ namespace Allinone.Services.Can.Hardware
                 if (result)
                 {
                     _connectedChannels.TryAdd(config.ChannelNumber, true);
+                    // 连接时下发该通道的接收过滤（空集合等价于全部接收）
+                    _receiveFilters[config.ChannelNumber] = config.ReceiveFilters;
+                    _listenOnlyChannels[config.ChannelNumber] = config.IsListenOnly;
                     MessageSubject.NotifyChannelStatus(this,
                         new ChannelStatusInfo(config.ChannelNumber, ChannelConnectionState.Connected));
                 }
@@ -130,6 +180,7 @@ namespace Allinone.Services.Can.Hardware
             try
             {
                 await DisconnectHardwareAsync(channel, ct);
+                await StopCyclicAsync(channel).ConfigureAwait(false);
                 TryRemoveChannel(channel);
                 MessageSubject.NotifyChannelStatus(this,
                     new ChannelStatusInfo(channel, ChannelConnectionState.Disconnected));
@@ -161,6 +212,11 @@ namespace Allinone.Services.Can.Hardware
             if (message == null) throw new ArgumentNullException(nameof(message));
             if (!_connectedChannels.ContainsKey(message.Channel))
                 throw new CanServiceException($"通道 {message.Channel} 未连接");
+
+            // 只听模式：不进入发送策略，直接返回不可发送（不抛异常，保持结果模型语义）
+            if (IsListenOnlyChannel(message.Channel))
+                return TransmitResult.Fail(
+                    "只听模式(ListenOnly)下禁止发送", CanSendStatus.NotSupported);
 
             // 远程帧(RTR)发送按能力位放行：当前驱动均未开放，等阶段 4 落地后再声明
             if (message.IsRemoteFrame && !Capabilities.Supports(CanCapabilities.RemoteFrame))
@@ -201,6 +257,8 @@ namespace Allinone.Services.Can.Hardware
         private void TryRemoveChannel(int channel)
         {
             _connectedChannels.TryRemove(channel, out _);
+            _receiveFilters.TryRemove(channel, out _);
+            _listenOnlyChannels.TryRemove(channel, out _);
         }
 
         /// <summary>
@@ -300,8 +358,199 @@ namespace Allinone.Services.Can.Hardware
             return Strategies.FirstOrDefault(s => !s.SupportsCanFd);
         }
 
-        protected void FireMessageReceived(CanMessage message) =>
+        /// <summary>当前通道是否处于只听模式。</summary>
+        private bool IsListenOnlyChannel(int channel)
+            => _listenOnlyChannels.TryGetValue(channel, out var listenOnly) && listenOnly;
+
+        /// <inheritdoc />
+        public bool IsListenOnly(int channel) => IsListenOnlyChannel(channel);
+
+        /// <summary>结构化总线错误事件（驱动在丢弃错误帧/状态帧时发布）。</summary>
+        public event EventHandler<CanBusError>? BusError;
+
+        /// <summary>发布一条结构化总线错误；无订阅者时开销可忽略。</summary>
+        protected void FireBusError(CanBusError error)
+        {
+            if (error == null) return;
+            BusError?.Invoke(this, error);
+        }
+
+        /// <summary>派发接收帧到观察者。阶段 4：在此统一执行软件接收过滤。
+        /// <para>
+        /// 过滤只看帧自身属性（ID / IsExtended），与发送侧的 SendIsExtended 无关。
+        /// 过滤发生在观察者分发之前，因此 UI、日志、统计看到的都是过滤后的流量。
+        /// </para>
+        /// </summary>
+        protected void FireMessageReceived(CanMessage message)
+        {
+            if (message == null) return;
+            if (!PassesReceiveFilter(message)) return;
+
             MessageSubject.NotifyMessageReceived(this, message);
+        }
+
+        /// <summary>接收过滤判定：规则集合为空表示全部接收，多条规则为“或”关系。</summary>
+        private bool PassesReceiveFilter(CanMessage message)
+        {
+            if (!_receiveFilters.TryGetValue(message.Channel, out var filters) || filters.Count == 0)
+                return true;
+
+            for (var i = 0; i < filters.Count; i++)
+            {
+                if (filters[i].Matches(message)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>设置指定通道的接收过滤规则（空集合表示全部接收）。</summary>
+        public void SetReceiveFilters(int channel, IReadOnlyList<CanFilter> filters)
+        {
+            ThrowIfDisposed();
+            if (filters == null) throw new ArgumentNullException(nameof(filters));
+            if (!_connectedChannels.ContainsKey(channel))
+                throw new InvalidOperationException($"通道 {channel} 未连接，无法设置接收过滤");
+
+            _receiveFilters[channel] = filters.ToArray();
+        }
+
+        /// <summary>读取指定通道当前生效的接收过滤规则（返回副本）。</summary>
+        public IReadOnlyList<CanFilter> GetReceiveFilters(int channel)
+        {
+            ThrowIfDisposed();
+            return _receiveFilters.TryGetValue(channel, out var filters)
+                ? filters.ToArray()
+                : Array.Empty<CanFilter>();
+        }
+
+        // ──────────────────────────── 阶段 4：驱动层周期发送 ────────────────────────────
+
+        /// <inheritdoc />
+        public async Task StartCyclicAsync(CanMessage frame, TimeSpan period, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            if (frame == null) throw new ArgumentNullException(nameof(frame));
+            if (period < TimeSpan.FromMilliseconds(1))
+                throw new ArgumentOutOfRangeException(nameof(period), "周期发送间隔不得小于 1ms");
+            if (!_connectedChannels.ContainsKey(frame.Channel))
+                throw new CanServiceException($"通道 {frame.Channel} 未连接，无法启动周期发送");
+
+            // 同一通道只保留一个周期任务：先停旧的，再启动新的
+            await StopCyclicAsync(frame.Channel).ConfigureAwait(false);
+
+            var state = new CyclicTxState(frame, period);
+            if (!_cyclicTasks.TryAdd(frame.Channel, state))
+            {
+                state.DisposeCts();
+                throw new CanServiceException($"通道 {frame.Channel} 周期发送任务冲突");
+            }
+
+            state.Loop = Task.Run(() => RunCyclicAsync(frame.Channel, state), CancellationToken.None);
+        }
+
+        /// <inheritdoc />
+        public async Task StopCyclicAsync(int channel)
+        {
+            if (!_cyclicTasks.TryRemove(channel, out var state)) return;
+
+            state.Cts.Cancel();
+            if (state.Loop != null)
+            {
+                try
+                {
+                    await state.Loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                }
+                catch (TimeoutException) { }          // 驱动阻塞时尽力而为，不阻塞调用方
+                catch (OperationCanceledException) { } // 取消是正常停止路径
+            }
+            state.DisposeCts();
+        }
+
+        /// <inheritdoc />
+        public void StopAllCyclic() => StopAllCyclic(TimeSpan.FromSeconds(2));
+
+        private void StopAllCyclic(TimeSpan timeout)
+        {
+            var states = _cyclicTasks.ToArray();
+            if (states.Length == 0) return;
+
+            foreach (var kv in states)
+            {
+                _cyclicTasks.TryRemove(kv.Key, out _);
+                kv.Value.Cts.Cancel();
+            }
+
+            var loops = states.Select(kv => kv.Value.Loop)
+                .Where(t => t != null)
+                .Cast<Task>()
+                .ToArray();
+            if (loops.Length > 0)
+            {
+                try { Task.WaitAll(loops, timeout); }
+                catch (AggregateException) { } // 取消/超时不向上传播（Dispose 路径）
+            }
+
+            foreach (var kv in states)
+                kv.Value.DisposeCts();
+        }
+
+        /// <inheritdoc />
+        public bool IsCyclicActive(int channel) => _cyclicTasks.ContainsKey(channel);
+
+        /// <summary>周期发送循环：按周期调用发送策略，连续失败达到上限后自动停止。</summary>
+        private async Task RunCyclicAsync(int channel, CyclicTxState state)
+        {
+            const int MaxConsecutiveFailures = 10;
+
+            try
+            {
+                using var timer = new PeriodicTimer(state.Period);
+                while (await timer.WaitForNextTickAsync(state.Cts.Token).ConfigureAwait(false))
+                {
+                    try
+                    {
+                        var result = await TransmitDetailedAsync(state.Frame, state.Cts.Token)
+                            .ConfigureAwait(false);
+                        if (result.Success)
+                        {
+                            Interlocked.Increment(ref state.SentCount);
+                            state.ConsecutiveFailures = 0;
+                        }
+                        else if (++state.ConsecutiveFailures >= MaxConsecutiveFailures)
+                        {
+                            Log?.Warn($"[{GetType().Name}] 通道 {channel} 周期发送连续失败 " +
+                                      $"{MaxConsecutiveFailures} 次，已自动停止（最后状态: {result.Status}）");
+                            break;
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                        if (++state.ConsecutiveFailures >= MaxConsecutiveFailures)
+                        {
+                            Log?.Warn($"[{GetType().Name}] 通道 {channel} 周期发送异常，已自动停止: {ex.Message}");
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { } // 正常停止
+            catch (Exception ex)
+            {
+                if (!FatalExceptionClassifier.IsFatal(ex))
+                    Log?.Warn($"[{GetType().Name}] 通道 {channel} 周期发送循环异常退出: {ex.Message}");
+                else
+                    throw;
+            }
+            finally
+            {
+                if (_cyclicTasks.TryGetValue(channel, out var current) && ReferenceEquals(current, state))
+                    _cyclicTasks.TryRemove(channel, out _);
+            }
+        }
 
         protected void ThrowIfDisposed()
         {
@@ -386,6 +635,9 @@ namespace Allinone.Services.Can.Hardware
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
+            // 先停止周期发送，避免其继续调用原生 API 与后续卸载竞争
+            StopAllCyclic(TimeSpan.FromMilliseconds(500));
+
             // 关闭租约（拒绝新原生调用）+ 等待在途调用归零 —— 之后 DisposeCore 才能安全卸载库
             _nativeGuard.Dispose();
 
@@ -405,6 +657,10 @@ namespace Allinone.Services.Can.Hardware
             _nativeCallLock.Dispose();
             MessageSubject.Dispose();
             _connectedChannels.Clear();
+            _receiveFilters.Clear();
+            _listenOnlyChannels.Clear();
+            _cyclicTasks.Clear();
+            BusError = null;
         }
 
         /// <summary>

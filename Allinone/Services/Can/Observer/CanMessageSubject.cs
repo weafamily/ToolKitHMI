@@ -21,12 +21,14 @@ namespace Allinone.Services.Can.Observer
     /// 2. <b>单消费者批量派发</b>：有界 Channel（4096）+ 专用消费循环（批量 64 条/批）——
     ///    消除"每帧每观察者一个 QueueUserWorkItem"的线程池洪泛/无界排队/乱序问题；
     /// 3. <b>背压显式化</b>：队列满时丢弃新帧 + Warn（消费者过慢不再无限积压）；
-    /// 4. 观察者异常隔离保留（消费循环内逐条 try-catch）。
+    ///    同时按观察者累计丢弃条目数（<see cref="GetDroppedCount"/>），便于定位是哪个消费者拖慢；
+    /// 4. 观察者异常隔离保留（消费循环内逐条 try-catch）；
+    /// 5. 释放支持 <see cref="DisposeAsync"/>（有界异步等待），避免关闭路径阻塞 UI 线程。
     /// </para>
     /// 修复 P2-1：_disposed 改为 int + Interlocked 模式；Attach 在 Dispose 后调用抛出 ObjectDisposedException；
     /// Notify 方法在 Dispose 后不再入队（返回），不再接受新观察者。
     /// </summary>
-    public sealed class CanMessageSubject : IDisposable
+    public sealed class CanMessageSubject : IDisposable, IAsyncDisposable
     {
         /// <summary>派发队列容量上限（背压阈值）</summary>
         private const int MaxDispatchQueue = 4096;
@@ -51,8 +53,29 @@ namespace Allinone.Services.Can.Observer
         /// <summary>派发队列满时累计丢弃的条目数（消息 + 状态），用于观测背压与数据丢失。</summary>
         private long _droppedCount;
 
+        /// <summary>
+        /// 按观察者累计丢弃条目数（键 = ObserverId）。队列满时同一条目会先计入全局
+        /// <see cref="_droppedCount"/> 再计入对应观察者，便于识别是哪个消费者拖慢派发。
+        /// </summary>
+        private readonly ConcurrentDictionary<string, long> _observerDrops = new();
+
         /// <summary>累计丢弃条目数（阶段 1：丢弃可观测）。</summary>
         public long DroppedCount => Interlocked.Read(ref _droppedCount);
+
+        /// <summary>读取指定观察者累计被丢弃的派发条目数；未注册或无丢弃返回 0。</summary>
+        public long GetDroppedCount(string observerId)
+            => !string.IsNullOrEmpty(observerId) && _observerDrops.TryGetValue(observerId, out var count)
+                ? count
+                : 0;
+
+        /// <summary>当前各观察者累计丢弃条目的快照（排障用；避免外部持有内部字典）。</summary>
+        public IReadOnlyDictionary<string, long> GetDroppedCounters()
+        {
+            var snapshot = new Dictionary<string, long>(_observerDrops.Count, StringComparer.Ordinal);
+            foreach (var pair in _observerDrops)
+                snapshot[pair.Key] = pair.Value;
+            return snapshot;
+        }
 
         /// <summary>派发条目（不可变值类型：发送者 + 观察者 + 事件载荷）。</summary>
         private readonly record struct DispatchItem(
@@ -105,7 +128,10 @@ namespace Allinone.Services.Can.Observer
         {
             if (observer == null) return;
             if (_observers.TryRemove(observer.ObserverId, out _))
+            {
+                _observerDrops.TryRemove(observer.ObserverId, out _);
                 RebuildSnapshot();
+            }
         }
 
         /// <summary>根据 ObserverId 注销观察者。</summary>
@@ -113,13 +139,17 @@ namespace Allinone.Services.Can.Observer
         {
             if (string.IsNullOrEmpty(observerId)) return;
             if (_observers.TryRemove(observerId, out _))
+            {
+                _observerDrops.TryRemove(observerId, out _);
                 RebuildSnapshot();
+            }
         }
 
         /// <summary>清空所有观察者。</summary>
         public void Clear()
         {
             _observers.Clear();
+            _observerDrops.Clear();
             RebuildSnapshot();
         }
 
@@ -164,9 +194,11 @@ namespace Allinone.Services.Can.Observer
             if (!_dispatchChannel.Writer.TryWrite(item))
             {
                 long total = Interlocked.Increment(ref _droppedCount);
+                long observerTotal = _observerDrops.AddOrUpdate(
+                    item.Observer.ObserverId, 1, static (_, current) => current + 1);
                 // 限频：满载时逐帧 Warn 会放大日志 I/O，只保留首次与每 1000 条一次
                 if (total == 1 || total % 1000 == 0)
-                    _log?.Warn($"[CanMessageSubject] 派发队列已满，丢弃新帧（累计 {total}，观察者消费过慢）");
+                    _log?.Warn($"[CanMessageSubject] 派发队列已满，丢弃新帧（累计 {total}，观察者 '{item.Observer.ObserverId}' 累计 {observerTotal}）");
             }
         }
 
@@ -221,14 +253,48 @@ namespace Allinone.Services.Can.Observer
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Clear();
+            StopDispatchLoop();
             // 停止派发循环：取消 → 完成写入端 → 带超时等待消费任务退出
-            try { _dispatchCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
-            _dispatchChannel.Writer.TryComplete();
             try
             {
                 _dispatchTask.Wait(TimeSpan.FromSeconds(3));
             }
             catch (AggregateException) { /* 派发任务异常已由任务侧观察，释放路径不外抛（AGENTS §5.2.1-1）*/ }
+            catch (ObjectDisposedException) { }
+        }
+
+        /// <summary>
+        /// 异步释放：与 <see cref="Dispose"/> 语义一致，但用 <see cref="Task.WaitAsync(TimeSpan)"/>
+        /// 等待派发循环退出，不阻塞调用线程（适用于 UI 线程关闭/切驱动等场景）。
+        /// 超时后放弃等待，由进程结束回收；幂等。
+        /// </summary>
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            Clear();
+            StopDispatchLoop();
+            try
+            {
+                await _dispatchTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                _log?.Warn("[CanMessageSubject] 异步释放等待派发循环超时（3s），已放弃等待");
+            }
+            catch (OperationCanceledException) { /* 取消属正常停止 */ }
+            catch (Exception ex)
+            {
+                // 释放路径不外抛（AGENTS §5.2.1-1）；日志自身失败也不影响关闭
+                try { _log?.Error(ex, "[CanMessageSubject] 异步释放异常"); }
+                catch (Exception) { }
+            }
+        }
+
+        /// <summary>停止派发循环：取消消费任务并关闭写入端。</summary>
+        private void StopDispatchLoop()
+        {
+            try { _dispatchCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
+            _dispatchChannel.Writer.TryComplete();
         }
     }
 }

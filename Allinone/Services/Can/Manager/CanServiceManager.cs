@@ -145,9 +145,147 @@ namespace Allinone.Services.Can.Manager
             }
         }
 
-        /// <summary>当前服务已连接的通道编号列表。</summary>
-        public IReadOnlyList<int> ConnectedChannels
+        /// <summary>
+        /// 设置指定通道的接收过滤规则（阶段 4）。
+        /// 软件过滤由硬件服务基类统一实现，因此所有硬件驱动均支持。
+        /// </summary>
+        public bool SetReceiveFilters(int channel, IReadOnlyList<CanFilter> filters)
         {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is ICanFilterControl control)
+                {
+                    control.SetReceiveFilters(channel, filters);
+                    return true;
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Warn($"[CAN] 设置通道 {channel} 接收过滤失败: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>读取指定通道当前生效的接收过滤规则；不支持时返回空集合。</summary>
+        public IReadOnlyList<CanFilter> GetReceiveFilters(int channel)
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is ICanFilterControl control)
+                {
+                    return control.GetReceiveFilters(channel);
+                }
+                return Array.Empty<CanFilter>();
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Debug($"[CAN] 读取通道 {channel} 接收过滤失败: {ex.Message}");
+                return Array.Empty<CanFilter>();
+            }
+        }
+
+        /// <summary>指定通道是否处于只听模式（未连接/普通模式返回 false）。</summary>
+        public bool IsListenOnly(int channel)
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                return !svc.IsNullObject && !svc.IsDisposed && svc.IsListenOnly(channel);
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Debug($"[CAN] 查询通道 {channel} 只听模式失败: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 启动/替换驱动层周期发送（阶段 4）。
+        /// 调度器位于服务层，不依赖 UI 线程；关闭页面不会隐式停止。
+        /// </summary>
+        public async Task<bool> StartCyclicAsync(CanMessage frame, TimeSpan period)
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is ICyclicTx cyclic)
+                {
+                    await cyclic.StartCyclicAsync(frame, period);
+                    return true;
+                }
+                return false;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Warn($"[CAN] 启动通道 {frame?.Channel} 周期发送失败: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>停止指定通道的驱动层周期发送。</summary>
+        public async Task<bool> StopCyclicAsync(int channel)
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is ICyclicTx cyclic)
+                {
+                    await cyclic.StopCyclicAsync(channel);
+                    return true;
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Warn($"[CAN] 停止通道 {channel} 周期发送失败: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>停止所有通道的驱动层周期发送。</summary>
+        public void StopAllCyclic()
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is ICyclicTx cyclic)
+                {
+                    cyclic.StopAllCyclic();
+                }
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Warn($"[CAN] 停止全部周期发送失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>指定通道是否存在活动的驱动层周期任务。</summary>
+        public bool IsCyclicActive(int channel)
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                return svc is ICyclicTx cyclic && cyclic.IsCyclicActive(channel);
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                return false;
+            }
+        }
+
+        /// <summary>当前服务已连接的通道编号列表。</summary>
+        public IReadOnlyList<int> ConnectedChannels        {
             get
             {
                 _serviceLock.EnterReadLock();
@@ -226,6 +364,7 @@ namespace Allinone.Services.Can.Manager
                     if (FatalExceptionClassifier.IsFatal(ex)) throw;
                     _log?.Debug($"[CAN] 切换硬件时注销旧服务转发观察者失败: {ex.Message}");
                 }
+                UnsubscribeBusErrorSource(oldService);
                 // 断开旧服务所有通道
                 await DisconnectAllAsync(oldService, ct);
             }
@@ -610,6 +749,10 @@ namespace Allinone.Services.Can.Manager
         #region 内部方法
 
         private ICanMessageObserver? _internalForwarder;
+        private ICanBusErrorSource? _busErrorSource;
+
+        /// <inheritdoc />
+        public event EventHandler<CanBusError>? BusError;
 
         private ICanService GetCurrentService(out CanHardwareType type)
         {
@@ -643,6 +786,7 @@ namespace Allinone.Services.Can.Manager
                 },
                 (_, status) => MessageSubject.NotifyChannelStatus(this, status));
             _currentService.AttachObserver(_internalForwarder);
+            SubscribeBusErrorSource(_currentService);
             _log?.Info($"[Mgr] 内部转发器已注册到硬件层 MessageSubject (registered={!_currentService.IsNullObject})");
         }
 
@@ -813,19 +957,114 @@ namespace Allinone.Services.Can.Manager
             catch (Exception) { /* AggregateException 内部包含 OCE，吞掉 */ }
 
             // 3) P0-3 修复：关闭队列写入端并排空未决条目（完成其 TCS=取消），调用方不悬挂
-            _sendQueue.Dispose();
+            ReleaseOwnedResources();
+        }
 
-            _sendLoopCts.Dispose();
+        /// <summary>
+        /// 异步释放：与 <see cref="Dispose"/> 语义一致，但等待发送循环/派发循环/切换门闩
+        /// 退出时全部使用异步等待，不阻塞调用线程。适用于 UI 线程上的关闭/切换场景。
+        /// 幂等；释放路径不外抛。
+        /// </summary>
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-            // 释放流控信号量
-            _sendRateLimit.Dispose();
+            try { _sendLoopCts.Cancel(); } catch (ObjectDisposedException) { }
 
+            if (_sendLoopTask != null)
+            {
+                try
+                {
+                    await _sendLoopTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                }
+                catch (TimeoutException) { /* 超时放弃等待，由进程结束回收 */ }
+                catch (OperationCanceledException) { /* 取消属正常停止 */ }
+                catch (Exception ex) { LogDisposeError(ex); }
+            }
+
+            await ReleaseOwnedResourcesAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// 同步释放拥有的资源（队列、CTS、信号量、锁、事件订阅、消息主题）。
+        /// </summary>
+        private void ReleaseOwnedResources()
+        {
+            ReleaseQueueResources();
             _switchLock.Dispose();
             _serviceLock.Dispose();
+            DetachBusErrorSource();
             MessageSubject.Dispose();
             // 注意：不释放 _factory。Factory 是 Singleton，由 DI 容器统一管理生命周期；
             // Manager 不拥有 Factory，不应主动 Dispose 它。
         }
+
+        /// <summary>异步释放拥有的资源；切换门闩与消息主题走异步关闭，避免阻塞调用线程。</summary>
+        private async ValueTask ReleaseOwnedResourcesAsync()
+        {
+            try
+            {
+                ReleaseQueueResources();
+                await _switchLock.DisposeAsync().ConfigureAwait(false);
+                _serviceLock.Dispose();
+                DetachBusErrorSource();
+            }
+            catch (Exception ex)
+            {
+                LogDisposeError(ex);
+            }
+
+            try
+            {
+                await MessageSubject.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogDisposeError(ex);
+            }
+        }
+
+        /// <summary>释放发送队列与流控资源（同步/异步路径复用）。</summary>
+        private void ReleaseQueueResources()
+        {
+            // P0-3 修复：关闭队列写入端并排空未决条目（完成其 TCS=取消），调用方不悬挂
+            _sendQueue.Dispose();
+            _sendLoopCts.Dispose();
+            _sendRateLimit.Dispose();
+        }
+
+        /// <summary>释放路径日志兜底：日志通道自身失败不得中断关闭（AGENTS §5.2.1-4）。</summary>
+        private void LogDisposeError(Exception ex)
+        {
+            try { _log?.Error(ex, "[CAN] Manager 异步释放异常"); }
+            catch (Exception) { }
+        }
+
+        private void SubscribeBusErrorSource(ICanService service)
+        {
+            DetachBusErrorSource();
+            if (service is ICanBusErrorSource source)
+            {
+                _busErrorSource = source;
+                source.BusError += OnServiceBusError;
+            }
+        }
+
+        private void UnsubscribeBusErrorSource(ICanService service)
+        {
+            if (ReferenceEquals(_busErrorSource, service))
+                DetachBusErrorSource();
+        }
+
+        private void DetachBusErrorSource()
+        {
+            if (_busErrorSource == null) return;
+            _busErrorSource.BusError -= OnServiceBusError;
+            _busErrorSource = null;
+        }
+
+        private void OnServiceBusError(object? sender, CanBusError error)
+            => BusError?.Invoke(this, error);
 
         private void ThrowIfDisposed()
         {

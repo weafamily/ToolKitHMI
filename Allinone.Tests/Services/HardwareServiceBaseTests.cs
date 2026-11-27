@@ -22,10 +22,11 @@ namespace Allinone.Tests.Services
     public class HardwareServiceBaseTests
     {
         /// <summary>可测子类：暴露 RunNative 门卫与 DisposeCore 时机断言。</summary>
-        private sealed class FakeHardwareService : HardwareServiceBase
+        private class FakeHardwareService : HardwareServiceBase
         {
             public int DisposeCoreCalls;
             public int NativeCalls;
+            public int TransmitCalls;
             public int RunNativeRejectedInDisposeCore; // 1=在 DisposeCore 中 RunNative 被拒绝（期望）
             public readonly ManualResetEventSlim NativeEntered = new(false);
             public readonly ManualResetEventSlim ReleaseNative = new(false);
@@ -49,7 +50,10 @@ namespace Allinone.Tests.Services
                 => Task.CompletedTask;
             protected override Task<TransmitResult> OnTransmitAsync(
                 int channel, CanMessage message, CancellationToken ct)
-                => Task.FromResult(TransmitResult.Ok());
+            {
+                Interlocked.Increment(ref TransmitCalls);
+                return Task.FromResult(TransmitResult.Ok());
+            }
 
             /// <summary>模拟短原生调用。</summary>
             public void DoNativeCall()
@@ -74,6 +78,12 @@ namespace Allinone.Tests.Services
                 });
             }
 
+            /// <summary>测试用：模拟驱动层收到一帧。</summary>
+            public void Emit(CanMessage message) => FireMessageReceived(message);
+
+            /// <summary>测试用：模拟驱动层发布总线错误。</summary>
+            public void EmitBusError(CanBusError error) => FireBusError(error);
+
             protected override void DisposeCore()
             {
                 Interlocked.Increment(ref DisposeCoreCalls);
@@ -88,6 +98,196 @@ namespace Allinone.Tests.Services
                     Interlocked.Exchange(ref RunNativeRejectedInDisposeCore, 1);
                 }
             }
+        }
+
+        /// <summary>声明 ListenOnly 能力的测试替身。</summary>
+        private sealed class ListenOnlyFakeHardwareService : FakeHardwareService
+        {
+            public override CanCapabilities Capabilities =>
+                CanCapabilities.ClassicCan | CanCapabilities.ListenOnly;
+        }
+
+        /// <summary>接收过滤测试用观察者：记录收到的帧，并提供首帧异步等待。</summary>
+        private sealed class CapturingObserver : ICanMessageObserver
+        {
+            private readonly System.Collections.Concurrent.ConcurrentQueue<CanMessage> _messages = new();
+            private readonly TaskCompletionSource<CanMessage> _first =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public string ObserverId => "test-capture";
+            public int Count => _messages.Count;
+            public Task<CanMessage> FirstAsync => _first.Task;
+
+            public void OnMessageReceived(object sender, CanMessage message)
+            {
+                _messages.Enqueue(message);
+                _first.TrySetResult(message);
+            }
+
+            public void OnChannelStatusChanged(object sender, ChannelStatusInfo status) { }
+        }
+
+        private static CanMessage Frame(uint id, bool extended, int channel = 0) =>
+            new CanMessage(
+                timestampUs: 0,
+                channel: channel,
+                id: id,
+                data: new byte[] { 0x01 },
+                direction: CanDirectionType.Rx,
+                frameFormat: CanFrameFormat.CAN,
+                isCanFd: false,
+                bitRateSwitch: false,
+                allowTimeoutRetry: true,
+                isExtended: extended);
+
+        [Fact]
+        public async Task Connect_WithStandardFilter_DropsExtendedFrames()
+        {
+            using var svc = new FakeHardwareService();
+            var observer = new CapturingObserver();
+            svc.AttachObserver(observer);
+
+            await svc.ConnectAsync(new CanChannelConfig(
+                0, 500000, receiveFilters: new[] { CanFilter.Standard() }));
+
+            svc.Emit(Frame(0x123, extended: false));
+            svc.Emit(Frame(0x18FF50E5, extended: true));
+
+            var first = await observer.FirstAsync.WaitAsync(TimeSpan.FromSeconds(2));
+            first.Id.Should().Be(0x123u);
+
+            await Task.Delay(100);
+            observer.Count.Should().Be(1, "扩展帧应被接收过滤丢弃");
+        }
+
+        [Fact]
+        public async Task SetReceiveFilters_RuntimeChange_TakesEffectWithoutReconnect()
+        {
+            using var svc = new FakeHardwareService();
+            var observer = new CapturingObserver();
+            svc.AttachObserver(observer);
+
+            await svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            svc.GetReceiveFilters(0).Should().BeEmpty();
+
+            svc.SetReceiveFilters(0, new[] { CanFilter.Extended() });
+            svc.GetReceiveFilters(0).Should().HaveCount(1);
+
+            svc.Emit(Frame(0x123, extended: false));
+            svc.Emit(Frame(0x18FF50E5, extended: true));
+
+            var first = await observer.FirstAsync.WaitAsync(TimeSpan.FromSeconds(2));
+            first.IsExtended.Should().BeTrue();
+
+            await Task.Delay(100);
+            observer.Count.Should().Be(1, "标准帧应被运行期过滤规则丢弃");
+        }
+
+        [Fact]
+        public async Task EmptyFilter_AcceptsAllFrames()
+        {
+            using var svc = new FakeHardwareService();
+            var observer = new CapturingObserver();
+            svc.AttachObserver(observer);
+
+            await svc.ConnectAsync(new CanChannelConfig(0, 500000));
+
+            svc.Emit(Frame(0x123, extended: false));
+            svc.Emit(Frame(0x18FF50E5, extended: true));
+
+            await Task.Delay(150);
+            observer.Count.Should().Be(2);
+        }
+
+        [Fact]
+        public async Task ListenOnly_UnsupportedDriver_ThrowsOnConnect()
+        {
+            using var svc = new FakeHardwareService();
+
+            var act = async () => await svc.ConnectAsync(
+                new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly));
+
+            await act.Should().ThrowAsync<CanServiceException>()
+                .WithMessage("*ListenOnly*");
+        }
+
+        [Fact]
+        public async Task ListenOnly_SupportedDriver_RejectsTransmit()
+        {
+            using var svc = new ListenOnlyFakeHardwareService();
+
+            (await svc.ConnectAsync(
+                new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly)))
+                .Should().BeTrue();
+
+            (await svc.TransmitAsync(Frame(0x123, extended: false))).Should().BeFalse();
+
+            var detail = await svc.TransmitDetailedAsync(Frame(0x123, extended: false));
+            detail.Status.Should().Be(CanSendStatus.NotSupported);
+        }
+
+        [Fact]
+        public async Task CyclicTx_SendsUntilStopped()
+        {
+            using var svc = new FakeHardwareService();
+            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            svc.IsCyclicActive(0).Should().BeFalse();
+
+            await svc.StartCyclicAsync(Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
+            svc.IsCyclicActive(0).Should().BeTrue();
+
+            await Task.Delay(120);
+            var sent = Volatile.Read(ref svc.TransmitCalls);
+            sent.Should().BeGreaterThanOrEqualTo(3, "10ms 周期在 120ms 内应至少发送 3 帧");
+
+            await svc.StopCyclicAsync(0);
+            svc.IsCyclicActive(0).Should().BeFalse();
+
+            var afterStop = Volatile.Read(ref svc.TransmitCalls);
+            await Task.Delay(60);
+            Volatile.Read(ref svc.TransmitCalls).Should().Be(afterStop,
+                "停止后不得再产生发送");
+        }
+
+        [Fact]
+        public async Task CyclicTx_StartOnDisconnectedChannel_Throws()
+        {
+            using var svc = new FakeHardwareService();
+
+            var act = async () => await svc.StartCyclicAsync(
+                Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
+
+            await act.Should().ThrowAsync<CanServiceException>();
+        }
+
+        [Fact]
+        public void BusError_IsForwardedToSubscribers()
+        {
+            using var svc = new FakeHardwareService();
+            CanBusError? received = null;
+            svc.BusError += (_, error) => received = error;
+
+            var expected = new CanBusError(0, 123456, CanBusErrorKind.ErrorFrame, 0x20, "test");
+            svc.EmitBusError(expected);
+
+            received.Should().Be(expected);
+        }
+
+        [Fact]
+        public async Task ListenOnly_FlagReflectsChannelMode()
+        {
+            using var svc = new ListenOnlyFakeHardwareService();
+
+            (await svc.ConnectAsync(
+                new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly)))
+                .Should().BeTrue();
+            svc.IsListenOnly(0).Should().BeTrue();
+
+            await svc.DisconnectAsync(0);
+            svc.IsListenOnly(0).Should().BeFalse("断开后不应残留只听标记");
+
+            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            svc.IsListenOnly(0).Should().BeFalse();
         }
 
         [Fact]

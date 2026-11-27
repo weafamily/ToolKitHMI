@@ -25,8 +25,12 @@ namespace Allinone.Services.Can.Hardware
         public override CanHardwareType HardwareType => CanHardwareType.TOSUN;
 
         /// <summary>
-        /// TOSUN 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数。
+        /// TOSUN 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 / 只听模式。
         /// <para>
+        /// 只听模式由 TSMaster 硬件控制器原生支持：经典 CAN 走
+        /// <c>tsapp_configure_baudrate_can</c> 的 <c>AListenOnly</c> 参数，
+        /// CAN FD 走 <c>TLIBCANFDControllerMode.lfdmACKOff</c>（不发送 ACK）。
+        /// </para>
         /// 探测结论（TSMaster 2024.8 与 2026.9 两版实测）：公开 API（<c>TLIBCANBusStatistics</c>、
         /// <c>tscan_get_bus_status</c>）只提供负载率与帧计数（含 <c>cbsAllErrorFrame</c>），
         /// 不导出 TEC / REC；但 2026 版内部系统变量中新增了 <c>ControllerState</c>，
@@ -48,7 +52,9 @@ namespace Allinone.Services.Can.Hardware
                     | CanCapabilities.BitRateSwitch
                     | CanCapabilities.ExtendedId
                     | CanCapabilities.BusUsage
-                    | CanCapabilities.ErrorFrameCount;
+                    | CanCapabilities.ErrorFrameCount
+                    | CanCapabilities.ListenOnly
+                    | CanCapabilities.PeriodicTx;
 
                 if (_busStateDiscovered)
                     capabilities |= CanCapabilities.BusState;
@@ -1393,17 +1399,22 @@ namespace Allinone.Services.Can.Hardware
                     // ========== Step 4.5: 配置波特率 / FD（必须在 tsapp_connect 之前） ==========
                     // 【P0-TOSUN 根因修复】TSMaster 的 tsapp_connect() 会按"当前已生效的波特率/FD 模式"
                     // 立即让控制器上线。若先 connect（控制器以经典 CAN 上线）再调用
-                    // tsapp_configure_baudrate_can(..., true) 把通道从经典 CAN 运行时切换到 CAN FD 模式，
+                    // tsapp_configure_baudrate_canfd 把通道从经典 CAN 运行时切换到 CAN FD 模式，
                     // TC1013 控制器会卡在错误/总线关闭态：表现为回调持续刷 0x1FFFFFFF 幽灵帧、
                     // TX ret=0 但无任何有效 RX（即"Bus On 后通信失败"，Kvaser 因显式 canBusOn 且走经典 CAN 不受影响）。
                     // 正确顺序：set_channel_count → set_mapping → 【配置波特率/FD】→ tsapp_connect。
-                    // 第 4 参数 = 是否 CAN FD 模式，必须按用户真实选择（config.IsCanFdEnabled）传，
-                    // 不能硬编码 true（原代码对所有通道强制 FD 模式，经典 CAN 总线会被迫进 FD 而报错）。
+                    // FD 模式由下方 tsapp_configure_baudrate_canfd 决定（经典 CAN 配置不切 FD）。
+                    // 第 3 参数 = 只听模式（AListenOnly），按用户勾选传；
+                    // 第 4 参数 = 板载 120Ω 终端电阻（AInstallTermResistor120Ohm）：
+                    // 本工具不提供终端电阻开关，固定传 false，避免在已装外部终端的总线上
+                    // 误并出 60Ω 负载；需要时请在硬件侧配置。
                     // TSMaster 的 tsapp_configure_baudrate_can / _canfd 第 2/3 参数需要 kbps，
                     // config.Baudrate / FdBaudrate 规范单位为 bps，此处按 /1000.0f 转换为 kbps，
                     // 仅作用于 TSMaster 边界，Kvaser 侧代码（直接使用 bps）完全不受影响。
                     int baudRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(
-                        config.ChannelNumber, config.Baudrate / 1000.0f, false, config.IsCanFdEnabled));
+                        config.ChannelNumber, config.Baudrate / 1000.0f,
+                        config.IsListenOnly,
+                        false));
                     if (baudRet != 0)
                         _log?.Warn($"[TOSUN] 仲裁域波特率配置失败 ret={baudRet}（通道 {config.ChannelNumber}）");
 
@@ -1413,8 +1424,12 @@ namespace Allinone.Services.Can.Hardware
                         int fdRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
                             config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
                             TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD
-                            TLIBCANFDControllerMode.lfdmNormal,  // Normal mode
-                            true));
+                            // 只听模式 → ACK Off（不向总线发送 ACK）；否则 Normal
+                            config.IsListenOnly
+                                ? TLIBCANFDControllerMode.lfdmACKOff
+                                : TLIBCANFDControllerMode.lfdmNormal,
+                            // 第 6 参数 = 板载 120Ω 终端电阻，同经典 CAN：固定不启用
+                            false));
                         if (fdRet != 0)
                             _log?.Warn($"[TOSUN] FD 波特率配置失败 ret={fdRet}，将降级为标准 CAN");
                     }
@@ -1721,6 +1736,14 @@ namespace Allinone.Services.Can.Hardware
                         {
                             long total = Interlocked.Increment(ref _rxErrorFrameCount);
                             LogDebug($"[TOSUN] CB◂ CH{ch} 错误帧(0x{canId:X}) DLC={fm.FDLC} 已计数并丢弃，累计 {total}");
+
+                            // 阶段 4：结构化错误事件（TOSUN 不提供细分错误类别，保留原始 ID/标志）
+                            FireBusError(new CanBusError(
+                                ch,
+                                CalibrateTimestamp((long)fm.FTimeUS),
+                                CanBusErrorKind.ErrorFrame,
+                                rawId,
+                                $"FDLC={fm.FDLC}"));
                             return;
                         }
 

@@ -75,6 +75,14 @@ public class CanToolViewModelTests
             _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(-1L);
 
+            // 阶段 4：周期发送已下沉驱动层
+            _canManagerMock.Setup(m => m.StartCyclicAsync(It.IsAny<CanMessage>(), It.IsAny<TimeSpan>()))
+                .ReturnsAsync(true);
+            _canManagerMock.Setup(m => m.StopCyclicAsync(It.IsAny<int>()))
+                .ReturnsAsync(true);
+            _canManagerMock.Setup(m => m.IsCyclicActive(It.IsAny<int>()))
+                .Returns(true);
+
             return new CanToolViewModel(_logMock.Object, _canManagerMock.Object);
         });
 

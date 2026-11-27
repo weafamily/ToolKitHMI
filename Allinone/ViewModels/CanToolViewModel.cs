@@ -48,6 +48,7 @@ namespace Allinone.ViewModels
         private CanBaudrateInfo? _selectedCanfdBaudrate;
         private bool _canfdSupported;
         private bool _brsEnabled;
+        private bool _isListenOnly;
         private bool _isBusOn;
         private double _busLoad = -1;
         private long _errorFrameCount = -1;
@@ -80,48 +81,18 @@ namespace Allinone.ViewModels
         // 服务运行时
         private ICanMessageObserver? _observer;
         private CancellationTokenSource? _receiveCts;
-        // P0-2 修复：周期发送状态内聚到 PeriodicLoopRunner（timer/cts/task 生命周期由其封装），
-        // 根除"Stop 置 null 后循环 NRE"与"任务未观察异常"两类缺陷。
-        private PeriodicLoopRunner? _periodicRunner;
-        /// <summary>周期发送连续失败熔断阈值（次）：达到后自动停止并取消勾选，避免失败刷屏与"假运行"。</summary>
-        private const int PeriodicFailBreaker = 5;
+
         /// <summary>
-        /// 熔断的最短持续时间（ms）：必须同时满足"连续失败次数"和"持续时间"才停止。
-        /// 否则 10ms 周期下 5 次失败只有 50ms，一次短暂的 USB/驱动抖动就会误停周期发送。
+        /// 周期发送是否运行（阶段 4：调度已下沉到驱动层，VM 只保留状态镜像供 UI 绑定）。
         /// </summary>
-        private const int PeriodicFailBreakerWindowMs = 200;
-        /// <summary>周期发送连续失败计数：tick 在后台线程，统一用 Interlocked 访问；成功即清零。</summary>
-        private int _periodicFailStreak;
-        /// <summary>本轮连续失败中第一次失败的时刻（Environment.TickCount64），用于熔断时间窗判定。</summary>
-        private long _periodicFirstFailMs;
-        /// <summary>本轮运行是否已触发熔断（0/1）：确保同一轮只输出一次熔断 Error 与一次停止请求。</summary>
-        private int _periodicBreakerTripped;
+        private bool _isPeriodicRunning;
+
         /// <summary>
-        /// 周期发送允许的最大发送队列积压（帧）。超过则跳过本拍，避免高频周期帧把 UDS 等实时请求
-        /// 挤出有界队列（队列满时淘汰最旧条目）；阈值远小于队列容量，留足余量给实时请求。
+        /// 周期启动/停止代际：异步启动完成前若用户已停止/重启，旧启动结果必须丢弃，
+        /// 避免"停止后又被在途启动置回运行中"的竞态。
         /// </summary>
-        private const int PeriodicMaxQueueBacklog = 200;
-        /// <summary>因队列积压跳过周期发送的累计次数（用于降频提示，启动时清零）。</summary>
-        private int _periodicBacklogSkips;
-        /// <summary>
-        /// 发送队列持续积压达到此时长（ms）即判定发送停滞并自动停止周期发送。
-        /// 积压跳过本身不计失败，若驱动彻底卡死（条目既不完成也不失败），仅凭失败计数无法熔断，
-        /// 会出现"UI 显示运行中、实际一帧未发"的假运行。
-        /// 取 5000ms：批量入队（如清空全部 TestCanId）造成的短时积压通常在数百毫秒内消化，
-        /// 不宜误判为停滞；真实卡死情况下 5s 内也能及时停止。
-        /// </summary>
-        private const int PeriodicBacklogStallMs = 5000;
-        /// <summary>本轮"连续积压跳过"的起始时刻（TickCount64）：0 表示当前未处于积压跳过状态。</summary>
-        private long _periodicBacklogSinceMs;
-        /// <summary>
-        /// 周期运行轮次标识：每次启动/停止自增。tick 与熔断回调均携带该标识，
-        /// 避免上一轮的 tick 或已投递的停止请求误伤刚启动的新一轮。
-        /// </summary>
-        private int _periodicRunId;
-        /// <summary>周期发送累计成功计数（用于把"每拍一条 Info"降频为汇总日志）：成功一次自增，启动时清零。</summary>
-        private int _periodicSuccessCount;
-        /// <summary>周期发送成功日志的汇总间隔（拍）：首拍必记，之后每 N 拍记一条，避免日志刷屏。</summary>
-        private const int PeriodicSuccessLogEvery = 100;
+        private int _periodicGeneration;
+
         /// <summary>上次"数据超出 DLC 长度被截断"提示的签名（源长度&gt;目标长度）：相同则不再重复告警。</summary>
         private string? _lastTruncateWarning;
 
@@ -190,7 +161,7 @@ namespace Allinone.ViewModels
         private const int OpenGuiDebounceMs = 1000;
         /// <summary>
         /// 周期发送最小间隔（ms）。0x320 等周期帧在实车为 10/20ms，故下限取 10ms。
-        /// 该值仅用于总线发送节拍，由后台 PeriodicLoopRunner（PeriodicTimer）驱动，不占用 UI 线程，
+        /// 该值仅用于总线发送节拍，由驱动层 ICyclicTx（PeriodicTimer）调度，不占用 UI 线程，
         /// 不适用 AGENTS §9.2 的 UI 定时器 100ms 约束（UI 批量刷新仍为 <see cref="BatchIntervalMs"/> = 100ms）。
         /// </summary>
         private const int MinPeriodicIntervalMs = 10;
@@ -385,6 +356,27 @@ namespace Allinone.ViewModels
         /// <summary>BRS 可用条件：CAN FD 已开启 且 总线未运行</summary>
         public bool IsBrsEnabled => CanfdSupported && !IsBusOn;
 
+        /// <summary>
+        /// 是否以只听模式连接（阶段 4）。
+        /// 关闭时走 Normal；开启后需重新连接生效，且禁止发送。
+        /// </summary>
+        public bool IsListenOnly
+        {
+            get => _isListenOnly;
+            set
+            {
+                if (value && !CanUseListenOnly) return;
+                SetProperty(ref _isListenOnly, value);
+            }
+        }
+
+        /// <summary>当前驱动是否声明了 ListenOnly 能力（UI 据此启用复选框）。</summary>
+        public bool CanUseListenOnly =>
+            _canManager.Capabilities.Supports(CanCapabilities.ListenOnly);
+
+        /// <summary>仅在驱动支持且总线未运行时允许切换只听模式。</summary>
+        public bool CanEditListenOnly => CanUseListenOnly && !IsBusOn;
+
         /// <summary>总线是否已开启</summary>
         public bool IsBusOn
         {
@@ -408,6 +400,7 @@ namespace Allinone.ViewModels
                     RaisePropertyChanged(nameof(IsNotBusOn));
                     RaisePropertyChanged(nameof(IsBrsEnabled));
                     RaisePropertyChanged(nameof(IsExtFrameEditable));
+                    RaisePropertyChanged(nameof(CanEditListenOnly));
                 }
             }
         }
@@ -651,7 +644,7 @@ namespace Allinone.ViewModels
                     return;
                 // 运行中改周期：停掉旧循环、用当前值重启，使新间隔即时生效
                 if (IsPeriodicRunning)
-                    RestartPeriodic();
+                    _ = RestartPeriodicAsync();
             }
         }
 
@@ -678,10 +671,8 @@ namespace Allinone.ViewModels
                 // VM 改值后 WPF 仅推送 UI、不回调本 setter，故无事件回环（Checked/Unchecked 命令已移除）。
                 if (value)
                 {
+                    // 启动是异步的（驱动层调度），失败/总线未开时由 StartPeriodicAsync 回滚勾选态
                     _ = StartPeriodicAsync();
-                    // 启动未生效（总线未开/已在运行被幂等短路）则回滚未勾选，保持 UI 与真实状态一致
-                    if (!IsPeriodicRunning)
-                        SetProperty(ref _isPeriodicSendChecked, false);
                 }
                 else
                 {
@@ -807,8 +798,8 @@ namespace Allinone.ViewModels
         /// <summary>切换总线状态（开启/关闭）</summary>
         public ICommand ToggleBusCommand { get; }
 
-        /// <summary>是否正在周期发送（由 PeriodicLoopRunner 运行状态派生）</summary>
-        public bool IsPeriodicRunning => _periodicRunner?.IsRunning ?? false;
+        /// <summary>是否正在周期发送（驱动层周期任务的状态镜像）</summary>
+        public bool IsPeriodicRunning => _isPeriodicRunning;
 
         /// <summary>
         /// 发送配置（CanId / DLC / 帧类型）是否可编辑：周期发送运行中锁定，需停止后方可修改。
@@ -870,6 +861,15 @@ namespace Allinone.ViewModels
                 TrySelectDefaultBaudrates();
 
                 LogInfo($"[CAN] 硬件切换成功: {hardwareType} | 通道数={CanChannels.Count}");
+
+                // 阶段 4：ListenOnly 能力随驱动变化，切换后刷新可用性并清掉不支持的值
+                if (!CanUseListenOnly && _isListenOnly)
+                {
+                    _isListenOnly = false;
+                    RaisePropertyChanged(nameof(IsListenOnly));
+                }
+                RaisePropertyChanged(nameof(CanUseListenOnly));
+                RaisePropertyChanged(nameof(CanEditListenOnly));
             }
             catch (OperationCanceledException) { throw; } // 取消异常向上传播，交由调用方处理
             catch (Exception ex)
@@ -1267,7 +1267,8 @@ namespace Allinone.ViewModels
                 enableBitRateSwitch: CanfdSupported && BrsEnabled,
                 tosunDeviceSubType: (TosunDeviceSubType)devSubType,
                 tosunHardwareIndex: hwIdx,
-                tosunHardwareChannel: hwCh);
+                tosunHardwareChannel: hwCh,
+                mode: IsListenOnly ? CanChannelMode.ListenOnly : CanChannelMode.Normal);
         }
 
 
@@ -1563,6 +1564,21 @@ namespace Allinone.ViewModels
                 var channel = _canManager.GetConnectedChannel();
                 if (channel >= 0)
                 {
+                    // 驱动层周期任务可能因连续失败/通道失效自动停止：轮询镜像状态并回滚 UI 勾选，
+                    // 避免出现"界面显示运行中、实际已停止"的假运行。
+                    if (_isPeriodicRunning && !_canManager.IsCyclicActive(channel))
+                    {
+                        UiDispatcher.TryBeginInvoke(() =>
+                        {
+                            if (!_isPeriodicRunning) return;
+                            _isPeriodicRunning = false;
+                            IsPeriodicSendChecked = false;
+                            RaisePropertyChanged(nameof(IsPeriodicRunning));
+                            RaisePropertyChanged(nameof(IsSendConfigEditable));
+                            RaisePropertyChanged(nameof(IsExtFrameEditable));
+                            LogWarn("[CAN] 驱动层周期发送已停止（可能连续失败），已取消勾选");
+                        }, DispatcherPriority.Background);
+                    }
                     var capabilities = _canManager.Capabilities;
 
                     if (capabilities.Supports(CanCapabilities.BusUsage))
@@ -1686,7 +1702,7 @@ namespace Allinone.ViewModels
             ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
 
         /// <summary>发送类控件是否可用：总线已开启、DLC 非 0、有可用通道</summary>
-        public bool CanSendEnabled => IsBusOn && SendDlc != "0" && SendChannel.HasValue;
+        public bool CanSendEnabled => IsBusOn && !IsListenOnly && SendDlc != "0" && SendChannel.HasValue;
         #endregion
 
         #region 命令实现
@@ -1702,11 +1718,11 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 发送一帧（周期 tick 与手动触发共用）。返回值表示本帧是否真的发出：
-        /// false 会累计到周期发送的连续失败计数（见 <see cref="RunPeriodicTickAsync"/>）。
+        /// 手动发送一帧（周期发送已下沉驱动层，不再经过此方法）。
+        /// 返回值表示本帧是否真的发出。
         /// </summary>
         /// <param name="allowTimeoutRetry">
-        /// 驱动层发送超时时是否允许重试一次。周期发送传 false，避免同一周期发出重复帧。
+        /// 驱动层发送超时时是否允许重试一次。
         /// </param>
         private async Task<bool> SendMessageAsync(bool allowTimeoutRetry = true)
         {
@@ -1747,9 +1763,8 @@ namespace Allinone.ViewModels
 
                 if (success)
                 {
-                    // 不逐拍打日志：NLog 规则为 minlevel="Trace"，Info/Debug 都会落盘，
-                    // 10ms 周期会产生 ~100 行/秒。周期侧的可见性由 RunPeriodicTickAsync 的汇总 Info 提供，
-                    // 单帧内容由 TX 回显行呈现。
+                    // 不逐拍打日志：NLog 规则为 minlevel="Trace"，Info/Debug 都会落盘。
+                    // 周期发送已下沉驱动层，这里只处理手动发送的 TX 显示。
 
                     // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
                     var txModel = MapToViewModel(message);
@@ -1771,118 +1786,6 @@ namespace Allinone.ViewModels
                 LogError($"[CAN] 发送异常: {ex.Message}");
                 return false;
             }
-        }
-
-        /// <summary>
-        /// 周期发送的单拍执行：按 <see cref="SendMessageAsync"/> 的返回值累计连续失败，
-        /// 达到 <see cref="PeriodicFailBreaker"/> 次自动停止周期发送（设备拔出/通道失效时不再刷屏）。
-        /// 成功一次即清零，并只在"从失败恢复"时补一条 Info。
-        /// </summary>
-        private async Task RunPeriodicTickAsync(int runId)
-        {
-            // 轮次守卫：上一轮循环遗留的 tick（停止/重启过渡期）直接丢弃，避免误发帧或误触熔断。
-            if (Volatile.Read(ref _periodicRunId) != runId)
-                return;
-
-            // 队列保护：积压超过阈值时跳过本拍。周期发送与 UDS 共用有界发送队列（满时淘汰最旧条目），
-            // 10ms 周期即 100 帧/秒，驱动变慢时会加速 UDS 请求被淘汰；跳过不计入失败、不影响失败熔断。
-            var backlog = _canManager.PendingSendCount;
-            if (backlog > PeriodicMaxQueueBacklog)
-            {
-                var skipped = Interlocked.Increment(ref _periodicBacklogSkips);
-                if (skipped == 1)
-                    Interlocked.Exchange(ref _periodicBacklogSinceMs, Environment.TickCount64);
-
-                // 停滞熔断：持续积压说明发送链路卡住（条目既不完成也不失败），此时只跳过会让周期发送
-                // "看似运行、实则一帧未发"，因此超过阈值时长直接停止。
-                long since = Interlocked.Read(ref _periodicBacklogSinceMs);
-                if (Volatile.Read(ref _periodicBreakerTripped) == 0
-                    && since > 0
-                    && Environment.TickCount64 - since >= PeriodicBacklogStallMs)
-                {
-                    Interlocked.Exchange(ref _periodicBreakerTripped, 1);
-                    LogError($"[CAN] 发送队列持续积压 {backlog} 帧超过 {PeriodicBacklogStallMs}ms，判定发送停滞，自动停止 | ID={SendId}");
-                    StopPeriodicOnUiThread(runId);
-                    return;
-                }
-
-                if (skipped == 1 || skipped % PeriodicSuccessLogEvery == 0)
-                    LogWarn($"[CAN] 发送队列积压 {backlog} 帧，跳过本拍周期发送（累计跳过 {skipped} 次）");
-                return;
-            }
-
-            // 走出积压状态：清零"积压起点"与跳过计数，便于下次积压重新计时/重新提示
-            if (Interlocked.Exchange(ref _periodicBacklogSinceMs, 0) != 0)
-                Interlocked.Exchange(ref _periodicBacklogSkips, 0);
-
-            bool ok;
-            try
-            {
-                ok = await SendMessageAsync(allowTimeoutRetry: false);
-            }
-            catch (Exception ex)
-            {
-                // SendMessageAsync 已自吞常规异常，这里仅兜底周期性调用链不因异常中断
-                LogDebug($"[CAN] 周期发送异常: {ex.Message}");
-                ok = false;
-            }
-
-            if (ok)
-            {
-                if (Interlocked.Exchange(ref _periodicFailStreak, 0) != 0)
-                    LogInfo("[CAN] 周期发送已恢复");
-
-                // 成功日志降频：首拍 + 每 N 拍一条汇总，避免"每拍一条 Info"导致日志膨胀
-                var successCount = Interlocked.Increment(ref _periodicSuccessCount);
-                if (successCount == 1 || successCount % PeriodicSuccessLogEvery == 0)
-                    LogInfo($"[CAN] 周期发送中 | ID={SendId} 周期={SendPeriod}ms 累计成功 {successCount} 次");
-                return;
-            }
-
-            var streak = Interlocked.Increment(ref _periodicFailStreak);
-            if (streak == 1)
-                Interlocked.Exchange(ref _periodicFirstFailMs, Environment.TickCount64);
-
-            // 熔断需同时满足"连续失败次数"与"持续时间"，避免 10ms 周期下 50ms 抖动就误停；
-            // tripped 标记保证同一轮只输出一次 Error、只投递一次停止请求（避免停止生效前的重复报错）。
-            if (Volatile.Read(ref _periodicBreakerTripped) == 0
-                && streak >= PeriodicFailBreaker
-                && Environment.TickCount64 - Interlocked.Read(ref _periodicFirstFailMs) >= PeriodicFailBreakerWindowMs)
-            {
-                Interlocked.Exchange(ref _periodicBreakerTripped, 1);
-                LogError($"[CAN] 周期发送连续失败 {streak} 次且持续 ≥{PeriodicFailBreakerWindowMs}ms，自动停止 | ID={SendId}");
-                StopPeriodicOnUiThread(runId);
-            }
-        }
-
-        /// <summary>
-        /// 把"取消周期勾选"切回 UI 线程执行：tick 运行在后台线程，
-        /// 直接改 <see cref="IsPeriodicSendChecked"/>（绑定属性）会触发跨线程访问异常。
-        /// 赋值走 setter → StopPeriodic，UI 勾选与实际运行状态保持一致。
-        /// </summary>
-        private void StopPeriodicOnUiThread(int runId)
-        {
-            var app = Application.Current;
-            if (app == null || app.Dispatcher.HasShutdownStarted)
-            {
-                // 应用正在关闭/无 UI 线程可用：无法回 UI 线程改绑定属性，
-                // 就地停止循环（PeriodicLoopRunner.Stop 内部加锁且幂等，可跨线程调用），
-                // 避免周期发送在退出阶段继续跑到进程结束；此处不触碰任何绑定属性。
-                var runner = _periodicRunner;
-                if (runner != null)
-                {
-                    runner.Stop();
-                    LogInfo("[CAN] 应用关闭中，周期发送已就地停止");
-                }
-                return;
-            }
-
-            app.Dispatcher.BeginInvoke(new Action(() =>
-            {
-                // 轮次校验：若期间用户已手动停止并重新启动（runId 已变），不得把新一轮停掉。
-                if (Volatile.Read(ref _periodicRunId) == runId && IsPeriodicSendChecked)
-                    IsPeriodicSendChecked = false;
-            }));
         }
 
 
@@ -1986,17 +1889,20 @@ namespace Allinone.ViewModels
             }
         }
 
-        private Task StartPeriodicAsync()
+        private async Task StartPeriodicAsync()
         {
             if (!IsBusOn)
             {
                 LogWarn("[CAN] 总线未开启，无法启动周期发送");
-                return Task.CompletedTask;
+                SetProperty(ref _isPeriodicSendChecked, false);
+                return;
             }
 
-            // 幂等守卫：已在运行时直接返回，不再 stop+start（防止 RestartPeriodic/setter 重入下重复重建循环）。
+            // 幂等守卫：已在运行时直接返回，避免重复启动。
             if (IsPeriodicRunning)
-                return Task.CompletedTask;
+                return;
+
+            var generation = Interlocked.Increment(ref _periodicGeneration);
 
             // 周期下限 10ms：仅拦截非法输入与过快节拍（1ms 无实际总线意义）。
             // 10/20ms 预设直接生效，不再被静默改写为 100ms——0x320 等周期帧在实车即为 10/20ms。
@@ -2007,39 +1913,73 @@ namespace Allinone.ViewModels
                 SendPeriod = MinPeriodicIntervalMs.ToString();
             }
 
-            // P0-2 修复：周期状态与生命周期全部委托给 PeriodicLoopRunner 封装类。
-            // - 循环体持有自身的局部引用，Stop 不再影响运行中的循环（无 NRE 竞态）；
-            // - Start/Stop 内部成对管理任务观察与等待（无未观察异常）；
-            // - 单帧发送失败经 onTickFaulted 记 Warn 后循环继续（与原行为一致）。
-            Interlocked.Exchange(ref _periodicFailStreak, 0);
-            Interlocked.Exchange(ref _periodicSuccessCount, 0);
-            Interlocked.Exchange(ref _periodicFirstFailMs, 0);
-            Interlocked.Exchange(ref _periodicBreakerTripped, 0);
-            Interlocked.Exchange(ref _periodicBacklogSkips, 0);
-            Interlocked.Exchange(ref _periodicBacklogSinceMs, 0);
-            // 新一轮标识：tick 与熔断回调均带上它，供轮次校验（避免误伤/误停下一轮）
-            var runId = Interlocked.Increment(ref _periodicRunId);
-            _periodicRunner = new PeriodicLoopRunner(
-                tickAction: _ => RunPeriodicTickAsync(runId),
-                interval: TimeSpan.FromMilliseconds(periodMs),
-                onTickFaulted: ex => LogWarn($"[CAN] 周期发送单次失败: {ex.Message}"),
-                onLoopFaulted: ex => LogError(ex, "[CAN] 周期发送循环异常退出"));
-            _periodicRunner.Start();
+            // 组帧一次，交给驱动层按周期调度；周期运行期间发送配置被锁定，帧快照不会漂移。
+            var key = new TxFrameKey(
+                SendChannel ?? 0, SendId, SendDlc, SendData, SendFrameFormat, BrsEnabled, CanfdSupported, SendIsExtended);
+            var cache = _txFrameCache;
+            if (cache == null || cache.AllowTimeoutRetry || cache.Key != key)
+                _txFrameCache = cache = new TxFrameCache(key, AllowTimeoutRetry: false, BuildTxFrame(key));
+
+            if (cache.Frame == null)
+                return;
+            var frame = cache.Frame;
+
+            var message = new CanMessage(
+                timestampUs: CurrentTimestampUs(),
+                channel: frame.Channel,
+                id: frame.Id,
+                data: frame.Data,
+                direction: CanDirectionType.Tx,
+                frameFormat: frame.FrameFormat,
+                isCanFd: frame.IsCanFd,
+                bitRateSwitch: frame.BitRateSwitch,
+                allowTimeoutRetry: false,
+                isExtended: frame.IsExtended);
+
+            var started = await _canManager.StartCyclicAsync(message, TimeSpan.FromMilliseconds(periodMs));
+
+            // 启动期间用户已停止/重启：丢弃本次结果，并把刚启动的任务停掉
+            if (generation != Volatile.Read(ref _periodicGeneration))
+            {
+                if (started)
+                    _ = StopDriverCyclicAsync(message.Channel);
+                return;
+            }
+
+            if (!started)
+            {
+                LogError("[CAN] 驱动层周期发送启动失败（驱动不支持或通道未连接）");
+                SetProperty(ref _isPeriodicSendChecked, false);
+                return;
+            }
+
+            _isPeriodicRunning = true;
+
+            // 周期帧由驱动层发送，界面保留一条 TX 记录表示任务已启动；
+            // 后续如需逐帧回显，由 TXACK/Echo（后续阶段）提供。
+            var txModel = MapToViewModel(message);
+            txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
+            EnqueueMessage(txModel);
+
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
             RaisePropertyChanged(nameof(IsExtFrameEditable));
-            LogInfo($"[CAN] 开始周期触发 | ID={SendId} 周期={periodMs}ms");
-            return Task.CompletedTask;
+            LogInfo($"[CAN] 开始周期触发（驱动层调度） | ID={SendId} 周期={periodMs}ms");
         }
 
         /// <summary>
-        /// 运行中重启周期循环：先停后起，使新的周期(间隔)即时生效。
+        /// 运行中重启周期任务：先等待驱动层停止完成，再用新周期启动，避免停止请求晚到把新任务停掉。
         /// 由 <see cref="SendPeriod"/> setter 在运行态修改周期时调用。
         /// </summary>
-        private void RestartPeriodic()
+        private async Task RestartPeriodicAsync()
         {
-            StopPeriodic();
-            _ = StartPeriodicAsync();
+            if (_isPeriodicRunning)
+            {
+                _isPeriodicRunning = false;
+                await StopDriverCyclicAsync(SendChannel ?? 0);
+                RaisePropertyChanged(nameof(IsPeriodicRunning));
+            }
+            await StartPeriodicAsync();
         }
 
         /// <summary>
@@ -2052,18 +1992,35 @@ namespace Allinone.ViewModels
         /// </summary>
         private void StopPeriodic()
         {
+            // 先让在途的异步启动失效（即使当前尚未置为 running）
+            Interlocked.Increment(ref _periodicGeneration);
+
             // 幂等守卫：已停止则跳过（不重复日志/通知）
-            if (_periodicRunner == null)
+            if (!_isPeriodicRunning)
                 return;
 
-            _periodicRunner.Stop();
-            _periodicRunner = null;
-            // 让在途 tick 立即失效（轮次校验不通过直接返回），避免停止后仍多发一帧
-            Interlocked.Increment(ref _periodicRunId);
+            _isPeriodicRunning = false;
+
+            var channel = SendChannel ?? 0;
+            _ = StopDriverCyclicAsync(channel);
+
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
             RaisePropertyChanged(nameof(IsExtFrameEditable));
-            LogInfo("[CAN] 停止周期触发");
+            LogInfo("[CAN] 停止周期触发（驱动层调度）");
+        }
+
+        /// <summary>异步停止驱动层周期任务；异常只记日志，不影响 UI 状态切换。</summary>
+        private async Task StopDriverCyclicAsync(int channel)
+        {
+            try
+            {
+                await _canManager.StopCyclicAsync(channel);
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"[CAN] 停止驱动层周期发送失败: {ex.Message}");
+            }
         }
 
         /// <summary>

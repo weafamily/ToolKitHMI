@@ -113,7 +113,9 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.BusUsage
             | CanCapabilities.ErrorFrameCount
             | CanCapabilities.BusState
-            | CanCapabilities.ErrorCounters;
+            | CanCapabilities.ErrorCounters
+            | CanCapabilities.ListenOnly
+            | CanCapabilities.PeriodicTx;
 
         // ──────────────────────────── 硬件操作实现（全部为进程内操作） ────────────────────────────
 

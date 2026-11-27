@@ -38,7 +38,9 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.BusUsage
             | CanCapabilities.ErrorFrameCount
             | CanCapabilities.BusState
-            | CanCapabilities.ErrorCounters;
+            | CanCapabilities.ErrorCounters
+            | CanCapabilities.ListenOnly
+            | CanCapabilities.PeriodicTx;
 
         // ── 接收循环配置（P2-4：魔法数字提取为常量） ──
         private const int ReceiveBufferSize = 64;       // CAN FD 最大单帧字节数
@@ -50,7 +52,7 @@ namespace Allinone.Services.Can.Hardware
         private const int MaxChannelCount = 64;         // 通道数上限（防御性）
 
         /// <summary>
-        /// 接收循环读取一帧的委托类型（封装原生 canReadWait + RunNative 租约门卫）。
+        /// 接收循环读取一帧的委托类型（封装原生 canRead + RunNative 租约门卫）。
         /// 仅作为单测注入点：生产路径恒为 null，走下方原生实现；单测通过反射赋值以注入脚本帧源，
         /// 无需真实 Kvaser 硬件即可覆盖接收过滤逻辑（NERR / 错误帧 / 错误掩码 / TXACK 丢弃等）。
         /// </summary>
@@ -366,6 +368,21 @@ namespace Allinone.Services.Can.Hardware
                     if (errFramesResult != (int)Canlib.canStatus.canOK)
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启错误帧上报失败: {errFramesResult}（RX ACK Error 计数将不可用）");
 
+                    // 阶段 4：只听模式——在 canBusOn 之前把输出驱动器切到 SILENT（不发送 ACK）。
+                    // 普通模式显式切回 NORMAL，避免复用句柄时残留静默状态。
+                    int driverMode = config.IsListenOnly
+                        ? (int)Canlib.canDRIVER_SILENT
+                        : (int)Canlib.canDRIVER_NORMAL;
+                    var outputStatus = RunNative(() => Canlib.canSetBusOutputControl(handle, driverMode));
+                    if (outputStatus != Canlib.canStatus.canOK)
+                    {
+                        if (config.IsListenOnly)
+                            throw new CanServiceException(
+                                $"canSetBusOutputControl(SILENT) failed: {outputStatus}",
+                                hardwareType: "Kvaser");
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 设置输出模式失败: {outputStatus}（继续连接）");
+                    }
+
                     // 启动总线
                     status = RunNative(() => Canlib.canBusOn(handle));
                     if (status != Canlib.canStatus.canOK)
@@ -481,7 +498,12 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 从硬件读取一帧：优先走注入的 <see cref="_frameReader"/>（单测），否则走原生 canReadWait + RunNative 租约门卫。
+        /// 从硬件读取一帧：优先走注入的 <see cref="_frameReader"/>（单测），否则走原生 canRead + RunNative 租约门卫。
+        /// <para>
+        /// 使用非阻塞 <c>canRead</c> 而非 <c>canReadWait(..., 10)</c>：后者在全局原生串行锁内最长等待 10ms，
+        /// 会连同其它通道的接收、发送、状态采样一起排队。改为立即返回 <c>canERR_NOMSG</c>，
+        /// 空轮询的等待交回接收循环在锁外 <c>Task.Delay</c>，锁持有时间降至微秒级。
+        /// </para>
         /// </summary>
         private Canlib.canStatus ReadFrame(
             int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp)
@@ -492,8 +514,8 @@ namespace Allinone.Services.Can.Hardware
             // 局部变量承接 out 参数：避免 lambda 捕获方法 out 参数（CS1628）
             int localId = 0, localDlc = 0, localFlags = 0;
             long localTs = 0;
-            var status = RunNative(() => Canlib.canReadWait(
-                handle, out localId, buffer, out localDlc, out localFlags, out localTs, 10));
+            var status = RunNative(() => Canlib.canRead(
+                handle, out localId, buffer, out localDlc, out localFlags, out localTs));
             id = localId; dlc = localDlc; flags = localFlags; timestamp = localTs;
             return status;
         }
@@ -519,7 +541,7 @@ namespace Allinone.Services.Can.Hardware
                     {
                         try
                         {
-                            // P0-5：canReadWait 为原生调用，经 RunNative 租约门卫（短时调用，单次 10ms 超时）
+                            // P0-5：canRead 为原生调用，经 RunNative 租约门卫（非阻塞，一次调用只占锁微秒级）
                             // 注意：out 变量必须在 lambda 外声明并预初始化（闭包赋值无法通过确定性分析）
                             int id = 0; int dlc = 0; int flags = 0; long timestamp = 0;
                             var status = ReadFrame(rt.Handle, buffer, out id, out dlc, out flags, out timestamp);
@@ -551,6 +573,15 @@ namespace Allinone.Services.Can.Hardware
                                     long total = Interlocked.Increment(ref _errorFrameLogCounter);
                                     if (total == 1 || total % 512 == 0)
                                         _log?.Warn($"[Kvaser] 通道 {channel} 收到异常/状态帧 (flags=0x{flags:X})，丢弃（累计 {total}）");
+
+                                    // 阶段 4：结构化错误事件（保留厂商原始 flags，供上层诊断）
+                                    FireBusError(new CanBusError(
+                                        channel,
+                                        timestamp * 1000,
+                                        isNerr ? CanBusErrorKind.ControllerStatus
+                                               : isErrorFrame ? CanBusErrorKind.ErrorFrame
+                                                              : CanBusErrorKind.Overflow,
+                                        unchecked((uint)flags)));
                                     continue;
                                 }
 
@@ -571,7 +602,7 @@ namespace Allinone.Services.Can.Hardware
                                     continue;
                                 }
 
-                                // dlc 已是实际数据字节数（canReadWait 按字节数返回，不返回 DLC 编码），
+                                // dlc 已是实际数据字节数（canRead 按字节数返回，不返回 DLC 编码），
                                 // 此处只做合法性裁剪，不再按 DLC 编码二次换算：
                                 // CAN FD 合法字节数中只有 12 落在 9~15 区间，若再做编码换算会被放大成
                                 // 24 字节，把复用接收缓冲区中上一帧的残留数据当作帧内容（典型表现：
@@ -669,7 +700,7 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 判定 canReadWait 返回值是否为设备级致命错误（通道不可恢复，需标记 Faulted）。
+        /// 判定 canRead 返回值是否为设备级致命错误（通道不可恢复，需标记 Faulted）。
         /// 典型场景：Bus On 状态下热插拔拔出设备——canlib 句柄随设备消失而失效，
         /// 返回 INVHANDLE / NOTFOUND / DRIVER / NOTINITIALIZED / NOCHANNELS 之一。
         /// 与总线级瞬时错误（超时、缓冲溢出等）区分：后者可重试，前者必须上报断开。

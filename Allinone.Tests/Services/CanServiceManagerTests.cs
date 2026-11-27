@@ -187,6 +187,36 @@ namespace Allinone.Tests.Services
             gate.SetResult(true); // 释放门闩，避免后台任务滞留
         }
 
+        [Fact]
+        public async Task DisposeAsync_WithPendingEntries_CompletesThemAsCanceled()
+        {
+            // 与同步 Dispose 同语义：在飞/排队条目必须全部完成，且异步等待不阻塞调用线程
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns((CanMessage _, CancellationToken ct) => CreateGateTask(gate, ct));
+
+            var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var sendTasks = new Task<bool>[12];
+            for (int i = 0; i < sendTasks.Length; i++)
+                sendTasks[i] = manager.SendAsync(MakeMessage(i));
+
+            await Task.Delay(200);
+
+            await manager.DisposeAsync();
+            await Task.Delay(100);
+
+            foreach (var task in sendTasks)
+                task.IsCompleted.Should().BeTrue("DisposeAsync 后所有未决发送必须完成，调用方不得永久挂起");
+
+            gate.SetResult(true); // 释放门闩，避免后台任务滞留
+
+            var act = async () => await manager.DisposeAsync();
+            await act.Should().NotThrowAsync("DisposeAsync 必须幂等");
+        }
+
         /// <summary>构造"等待门闩或取消令牌"的发送任务（模拟感知取消的真实硬件服务）。</summary>
         private static Task<TransmitResult> CreateGateTask(
             TaskCompletionSource<bool> gate, CancellationToken ct)

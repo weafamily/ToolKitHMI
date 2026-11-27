@@ -21,8 +21,7 @@ namespace Allinone.Tests.Services
     /// 1. 所有驱动实现都实现 <see cref="ICanCapabilityProvider"/>；
     /// 2. 必须声明 ClassicCan / ExtendedId；
     /// 3. 声明 CanFd 时必须同时声明 BitRateSwitch；
-    /// 4. 适配层尚未实现的能力不得提前声明（远程帧、过滤、错误计数器、总线状态、
-    ///    驱动层周期发送、监听模式、发送回显），防止 UI 出现不可用开关；
+    /// 4. 适配层尚未实现的能力不得提前声明（远程帧、过滤、发送回显），防止 UI 出现不可用开关；
     /// 5. Manager 对未实现能力接口的服务（含空对象）返回 None，不影响主路径；
     /// 6. 「声明即可用」（阶段 2D）：声明 BusState / ErrorCounters 后查询路径必须可调用
     ///    （不抛异常、返回值在定义域内），且 Manager 只在声明后转发查询。
@@ -35,8 +34,6 @@ namespace Allinone.Tests.Services
             CanCapabilities.RemoteFrame
             | CanCapabilities.MaskFilter
             | CanCapabilities.RangeFilter
-            | CanCapabilities.PeriodicTx
-            | CanCapabilities.ListenOnly
             | CanCapabilities.TxEcho;
 
         public static IEnumerable<object[]> DriverTypes()
@@ -124,6 +121,36 @@ namespace Allinone.Tests.Services
             using var service = new VirtualCanService("capability-contract");
             service.Capabilities.Supports(CanCapabilities.BusUsage).Should().BeTrue();
             service.Capabilities.Supports(CanCapabilities.ErrorFrameCount).Should().BeTrue();
+        }
+
+        [Fact]
+        public void VirtualBackend_DeclaresPeriodicTxCapability()
+        {
+            using var service = new VirtualCanService("periodic-contract");
+            service.Capabilities.Supports(CanCapabilities.PeriodicTx).Should().BeTrue(
+                "Virtual 已实现驱动层周期调度，能力位必须声明");
+            service.Should().BeAssignableTo<ICyclicTx>(
+                "声明 PeriodicTx 后必须提供 ICyclicTx 实现");
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task VirtualBackend_ListenOnly_DeclaresCapabilityAndRejectsTransmit()
+        {
+            using var service = new VirtualCanService("listen-only-contract");
+            service.Capabilities.Supports(CanCapabilities.ListenOnly).Should().BeTrue(
+                "Virtual 已实现 ListenOnly，能力位必须声明");
+
+            var connected = await service.ConnectAsync(
+                new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly));
+            connected.Should().BeTrue();
+
+            var frame = new CanMessage(
+                0, 0, 0x123, new byte[] { 0x01 }, CanDirectionType.Tx, CanFrameFormat.CAN);
+
+            (await service.TransmitAsync(frame)).Should().BeFalse(
+                "只听模式下发送入口必须拒绝");
+            (await service.TransmitDetailedAsync(frame)).Status.Should()
+                .Be(CanSendStatus.NotSupported);
         }
 
         [Theory]

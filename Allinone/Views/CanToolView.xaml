@@ -756,7 +756,7 @@
                     Grid.Column="13"
                     Margin="16,0,0,0"
                     BoxPosition="Right"
-                    Content="IsExtFrame"
+                    Content="ExtFrame"
                     IsChecked="{Binding SendIsExtended}"
                     IsEnabled="{Binding IsExtFrameEditable}"
                     Style="{StaticResource LabeledCheckBoxStyle}" />
@@ -837,6 +837,17 @@
                         </DataTemplate>
                     </Button.ContentTemplate>
                 </Button>
+
+                <!--  阶段 4：只听模式（不发送 ACK、禁止发送；仅支持该能力的驱动可切换）  -->
+                <controls:LabeledCheckBox
+                    Grid.Column="1"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    BoxPosition="Right"
+                    Content="ListenOnly"
+                    IsChecked="{Binding IsListenOnly}"
+                    IsEnabled="{Binding CanEditListenOnly}"
+                    Style="{StaticResource LabeledCheckBoxStyle}" />
 
                 <!--  右侧统计信息（总线配置 + 负载率 + 错误帧）  -->
                 <TextBlock
