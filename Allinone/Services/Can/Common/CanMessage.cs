@@ -85,6 +85,9 @@ namespace Allinone.Services.Can.Common
                 throw new ArgumentOutOfRangeException(nameof(channel));
             if (id > 0x1FFFFFFF)
                 throw new ArgumentException("CAN ID 超出 29 位范围", nameof(id));
+            // 标准帧 ID 上限 0x7FF；扩展帧由调用方显式置位（支持低 ID 扩展帧，不按 ID 范围推断）
+            if (!isExtended && id > 0x7FF)
+                throw new ArgumentException("标准帧 ID 不得超过 0x7FF", nameof(id));
             if (isRemoteFrame && isCanFd)
                 throw new ArgumentException("远程帧(RTR)仅适用于经典 CAN，不能与 CAN FD 同时设置", nameof(isRemoteFrame));
 
@@ -96,8 +99,12 @@ namespace Allinone.Services.Can.Common
             }
             else
             {
-                if (data == null || data.Length == 0 || data.Length > 64)
-                    throw new ArgumentException("数据长度须在 1~64 字节之间", nameof(data));
+                // DLC=0 是合法帧（经典 CAN 与 CAN FD 均允许空数据段）
+                if (data == null || data.Length > 64)
+                    throw new ArgumentException("数据长度须在 0~64 字节之间", nameof(data));
+                // 经典 CAN 单帧上限 8 字节；FD 帧不受此限制（0~64）
+                if (!isCanFd && data.Length > CanDlc.MaxClassicLength)
+                    throw new ArgumentException("经典 CAN 数据长度不得超过 8 字节", nameof(data));
                 Data = ownsData ? data : (byte[])data.Clone();
             }
 

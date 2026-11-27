@@ -108,6 +108,25 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task Transmit_ZeroLengthFrame_EchoedWithEmptyData()
+        {
+            var session = NewSession();
+            using var sender = new VirtualCanService(session);
+            var observer = new CapturingObserver();
+
+            sender.AttachObserver(observer);
+            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            await sender.StartReceiveAsync(0);
+
+            var message = new CanMessage(0, 0, 0x300, Array.Empty<byte>(), CanDirectionType.Tx);
+            (await sender.TransmitAsync(message)).Should().BeTrue();
+
+            var tx = await observer.NextMessageAsync(TimeoutMs);
+            tx.Id.Should().Be(0x300);
+            tx.DataLength.Should().Be(0, "DLC=0 空帧必须原样回显");
+        }
+
+        [Fact]
         public async Task Transmit_WhenChannelNotConnected_ThrowsCanServiceException()
         {
             using var service = new VirtualCanService(NewSession());

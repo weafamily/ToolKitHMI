@@ -12,11 +12,50 @@ namespace Allinone.Tests.Services
     public class CanMessageTests
     {
         [Fact]
-        public void NonRemoteFrame_WithEmptyData_StillThrows()
+        public void NonRemoteFrame_WithEmptyData_IsAllowed_DataLengthZero()
         {
-            var act = () => new CanMessage(0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Tx);
+            var message = new CanMessage(0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Tx);
 
-            act.Should().Throw<ArgumentException>("非远程帧必须携带 1~64 字节数据");
+            message.Data.Should().BeEmpty("DLC=0 是合法的空数据帧");
+            message.DataLength.Should().Be(0);
+            message.IsRemoteFrame.Should().BeFalse();
+        }
+
+        [Fact]
+        public void StandardIdAbove0x7FF_WithoutExtendedFlag_Throws()
+        {
+            var act = () => new CanMessage(0, 0, 0x800, new byte[] { 0x01 }, CanDirectionType.Tx);
+
+            act.Should().Throw<ArgumentException>()
+                .WithParameterName("id", "标准帧 ID 上限为 0x7FF");
+        }
+
+        [Fact]
+        public void ExtendedIdAbove0x7FF_WithExtendedFlag_IsAllowed()
+        {
+            var message = new CanMessage(0, 0, 0x1FFFFFFF, new byte[] { 0x01 }, CanDirectionType.Tx,
+                isExtended: true);
+
+            message.Id.Should().Be(0x1FFFFFFF);
+            message.IsExtended.Should().BeTrue();
+        }
+
+        [Fact]
+        public void ClassicFrameOver8Bytes_Throws()
+        {
+            var act = () => new CanMessage(0, 0, 0x123, new byte[9], CanDirectionType.Tx);
+
+            act.Should().Throw<ArgumentException>()
+                .WithParameterName("data", "经典 CAN 单帧最多 8 字节");
+        }
+
+        [Fact]
+        public void FdFrame64Bytes_IsAllowed()
+        {
+            var message = new CanMessage(0, 0, 0x123, new byte[64], CanDirectionType.Tx,
+                frameFormat: CanFrameFormat.CANFD, isCanFd: true);
+
+            message.DataLength.Should().Be(64);
         }
 
         [Fact]

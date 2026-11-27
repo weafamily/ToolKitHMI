@@ -1710,6 +1710,10 @@ namespace Allinone.Services.Can.Hardware
                         }
 
                         int actualLen = DlcToActualLength(fm.FDLC);
+                        // 经典 CAN 帧 DLC 上限 8（FDLC 9~15 为 FD 编码/非法保留值）。
+                        // 与 Kvaser 接收路径一致先钳制，避免模型层因长度非法丢弃整帧。
+                        if (!isFd && actualLen > CanDlc.MaxClassicLength)
+                            actualLen = CanDlc.MaxClassicLength;
                         // 直接按实际长度拷贝，避免 LINQ Take().ToArray() 的枚举与中间分配
                         var data = new byte[actualLen];
                         if (actualLen > 0)
@@ -1743,11 +1747,7 @@ namespace Allinone.Services.Can.Hardware
                             return;
                         }
 
-                        if (data.Length == 0)
-                        {
-                            LogDebug($"[TOSUN] CB◂ CH{ch} canId=0x{canId:X} 零数据帧，丢弃");
-                            return;
-                        }
+                        // DLC=0 是合法帧（空数据段），不再丢弃
 
                         FireMessageReceived(CanMessage.CreateWithOwnedData(
                             CalibrateTimestamp((long)fm.FTimeUS), ch, canId, data,
@@ -1826,10 +1826,12 @@ namespace Allinone.Services.Can.Hardware
                             if (!ctx.IsOpen || !ctx.IsReceiving) return;
 
                             int actualLen = DlcToActualLength(fm.FDLC);
+                            // 经典 CAN 帧上限 8 字节（与回调接收路径一致）
+                            if (!fm.FIsFD && actualLen > CanDlc.MaxClassicLength)
+                                actualLen = CanDlc.MaxClassicLength;
                             var data = new byte[actualLen];
                             if (actualLen > 0)
                                 Array.Copy(fm.FData, data, actualLen);
-                            if (data.Length == 0) continue;
 
                             uint rawId = (uint)fm.FIdentifier;
                             uint canId = rawId & 0x1FFFFFFF;

@@ -181,6 +181,7 @@ namespace Allinone.Services.Can.Hardware
                     isCanFd: message.IsCanFd,
                     bitRateSwitch: message.BitRateSwitch,
                     isExtended: message.IsExtended,
+                    isRemoteFrame: message.IsRemoteFrame,
                     systemTimestampUs: CanTime.NowUnixMicroseconds()));
             }
 

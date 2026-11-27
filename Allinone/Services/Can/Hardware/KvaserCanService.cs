@@ -601,6 +601,18 @@ namespace Allinone.Services.Can.Hardware
                                 // 时间戳为硬件发送时刻，驱动延迟派发不会影响时间语义。
                                 // 注：错误帧/状态帧已在上面优先过滤，回显帧不参与该分支。
 
+                                // RTR 仅适用于经典 CAN：FD 帧携带 RTR 标志视为驱动/固件异常，丢弃并上报
+                                if (isRtr && isCanFd)
+                                {
+                                    FireBusError(new CanBusError(
+                                        channel,
+                                        timestamp * 1000,
+                                        CanBusErrorKind.ErrorFrame,
+                                        unchecked((uint)flags),
+                                        "RTR 标志与 CAN FD 并存，已丢弃"));
+                                    continue;
+                                }
+
                                 // 防御性校验：dlc 必须在合理范围内
                                 if (dlc < 0 || dlc > ReceiveBufferSize)
                                 {
@@ -615,11 +627,20 @@ namespace Allinone.Services.Can.Hardware
                                 // 24 字节，把复用接收缓冲区中上一帧的残留数据当作帧内容（典型表现：
                                 // 末帧 CF 显示为 0x18，且有效数据后夹带上一帧的字节）。
                                 // 经典 CAN 帧 DLC 上限 8（9~15 为非法保留值，截断防止拷贝越界垃圾数据）
-                                if (!isCanFd && dlc > 8)
-                                    dlc = 8;
+                                // 远程帧不携带数据段：硬件返回的 dlc 是请求长度，不能从缓冲区拷贝
+                                byte[] data;
+                                if (isRtr)
+                                {
+                                    data = Array.Empty<byte>();
+                                }
+                                else
+                                {
+                                    if (!isCanFd && dlc > 8)
+                                        dlc = 8;
 
-                                var data = new byte[dlc];
-                                Array.Copy(buffer, 0, data, 0, dlc);
+                                    data = new byte[dlc];
+                                    Array.Copy(buffer, 0, data, 0, dlc);
+                                }
                                 // 根据硬件标志设置帧类型：CAN FD 帧映射为 FD，标准/扩展 CAN 2.0 帧映射为 STD。
                                 // isExt（29 位扩展 ID）现在显式写入模型，支持低 ID 扩展帧；
                                 // 不再由 UI 层按 Id > 0x7FF 推断。
@@ -636,6 +657,7 @@ namespace Allinone.Services.Can.Hardware
                                     isCanFd: isCanFd,
                                     bitRateSwitch: brs,
                                     isExtended: isExt,
+                                    isRemoteFrame: isRtr,
                                     systemTimestampUs: CanTime.NowUnixMicroseconds());
 
                                 FireMessageReceived(model);

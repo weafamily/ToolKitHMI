@@ -163,5 +163,136 @@ namespace Allinone.Tests.Services
             received.Count(i => i.Direction == CanDirectionType.Rx).Should()
                 .Be(3, "正常接收帧方向必须仍为 Rx");
         }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_ZeroDlcFrame_Delivered_WithEmptyData()
+        {
+            var script = new[]
+            {
+                new ScriptedFrame(0x321, 0, (int)Canlib.canMSG_STD, Array.Empty<byte>()),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var completion = new TaskCompletionSource<CanMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "zero-dlc-test", (_, msg) => completion.TrySetResult(msg)));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var received = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            received.Id.Should().Be(0x321u);
+            received.DataLength.Should().Be(0, "DLC=0 是合法空数据帧，必须投递");
+            received.IsRemoteFrame.Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_RtrFrame_DeliveredAsRemoteWithEmptyData()
+        {
+            var script = new[]
+            {
+                // RTR 帧：硬件返回的 dlc 是请求长度，数据段不存在（缓冲区内容不可信）
+                new ScriptedFrame(0x456, 8, (int)(Canlib.canMSG_RTR | Canlib.canMSG_STD), Array.Empty<byte>()),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var completion = new TaskCompletionSource<CanMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "rtr-test", (_, msg) => completion.TrySetResult(msg)));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var received = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            received.Id.Should().Be(0x456u);
+            received.IsRemoteFrame.Should().BeTrue("RTR 标志必须映射为远程帧");
+            received.DataLength.Should().Be(0, "远程帧不携带数据段");
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_RtrFdFrame_Dropped_AndBusErrorRaised()
+        {
+            var script = new[]
+            {
+                new ScriptedFrame(0x456, 8,
+                    (int)(Canlib.canMSG_RTR | Canlib.canFDMSG_FDF | Canlib.canMSG_STD), Array.Empty<byte>()),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var received = new ConcurrentBag<uint>();
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "rtr-fd-test", (_, msg) => received.Add(msg.Id)));
+
+            var busError = new TaskCompletionSource<CanBusError>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.BusError += (_, e) => busError.TrySetResult(e);
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var error = await busError.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            error.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
+            error.Detail.Should().Contain("RTR");
+            received.Should().BeEmpty("RTR + FD 非法组合不得进入业务链路");
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_ClassicDlc12_ClampedTo8()
+        {
+            var script = new[]
+            {
+                new ScriptedFrame(0x654, 12, (int)Canlib.canMSG_STD, new byte[12]),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var completion = new TaskCompletionSource<CanMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "classic-clamp-test", (_, msg) => completion.TrySetResult(msg)));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var received = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            received.DataLength.Should().Be(8, "经典 CAN DLC 9~15 为非法保留值，必须钳制到 8");
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_StandardIdAbove0x7FF_Dropped()
+        {
+            var script = new[]
+            {
+                new ScriptedFrame(0x800, 8, (int)Canlib.canMSG_STD, new byte[8]),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var received = new ConcurrentBag<uint>();
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "std-id-test", (_, msg) => received.Add(msg.Id)));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            received.Should().BeEmpty("标准帧 ID 超过 0x7FF 属非法帧，应在模型边界被拒绝");
+        }
     }
 }

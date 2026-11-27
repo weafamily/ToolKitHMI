@@ -132,7 +132,7 @@ namespace Allinone.Tests.ViewModels
                 TestBitOffset = bitOffset,
                 IsPwm = isPwm,
                 TestDataLen = 64,
-                IsCanFdFrame = false
+                IsCanFdFrame = true
             };
         }
 
@@ -181,9 +181,10 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
-        public void ExecuteCardClick_SendsStandardFrame_DoesNotInferExtendedFromCanId()
+        public void ExecuteCardClick_StandardFrameWithIdAbove0x7FF_IsRejected_NotInferredAsExtended()
         {
-            // 本页面无扩展帧开关：一律按标准帧下发，不因 CanId 超过 0x7FF 而自动改成扩展帧
+            // 本页面无扩展帧开关：一律按标准帧下发，不因 CanId 超过 0x7FF 而自动改成扩展帧。
+            // 严格帧模型下，"标准帧 + 非法 ID" 必须在构造边界被拒绝（此前会下发无效标准帧）。
             var vm = CreateVm();
             CanMessage? sent = null;
             _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
@@ -193,8 +194,11 @@ namespace Allinone.Tests.ViewModels
 
             vm.CardClickCommand.Execute(card);
 
-            sent.Should().NotBeNull();
-            sent!.IsExtended.Should().BeFalse("默认按标准帧下发，不做 ID 数值推断");
+            sent.Should().BeNull("标准帧 ID 超过 0x7FF 不得下发");
+            card.IsSelected.Should().BeFalse("构造失败不得产生状态变更");
+            _canManagerMock.Verify(
+                m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()),
+                Times.Never);
         }
 
         [Fact]
