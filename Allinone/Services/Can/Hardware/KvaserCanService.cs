@@ -56,6 +56,7 @@ namespace Allinone.Services.Can.Hardware
         private const int ErrorBackoffMs = 10;          // 错误回退延时
         private const int RetryBackoffMs = 50;          // 异常回退延时
         private const int EventWaitTimeoutMs = 500;     // 事件等待安全超时（防通知丢失睡死）
+        private const int ReceiveBatchSize = 64;        // P1-4：单次持锁批量读取上限
         private const int DisconnectTimeoutMs = 3000;   // 断开时等待接收任务退出的超时
         private const int MaxChannelCount = 64;         // 通道数上限（防御性）
 
@@ -577,8 +578,16 @@ namespace Allinone.Services.Can.Hardware
         /// 空轮询的等待交回接收循环在锁外 <c>Task.Delay</c>，锁持有时间降至微秒级。
         /// </para>
         /// </summary>
-        private Canlib.canStatus ReadFrame(
-            int channel, int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp)
+        /// <summary>P1-4：一次持锁读取的原始帧（数据已复制，脱离复用缓冲区）。</summary>
+        private readonly record struct RawFrame(
+            int Id, int Dlc, int Flags, long Timestamp, byte[] Data);
+
+        /// <summary>P1-4：批量读取结果。</summary>
+        private readonly record struct BatchReadResult(
+            int Count, Canlib.canStatus Status);
+
+        private Canlib.canStatus ReadFrameCore(
+            int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp)
         {
             if (_frameReader != null)
                 return _frameReader(handle, buffer, out id, out dlc, out flags, out timestamp);
@@ -586,10 +595,73 @@ namespace Allinone.Services.Can.Hardware
             // 局部变量承接 out 参数：避免 lambda 捕获方法 out 参数（CS1628）
             int localId = 0, localDlc = 0, localFlags = 0;
             long localTs = 0;
-            var status = RunNative(channel, () => Canlib.canRead(
-                handle, out localId, buffer, out localDlc, out localFlags, out localTs));
+            var status = Canlib.canRead(
+                handle, out localId, buffer, out localDlc, out localFlags, out localTs);
             id = localId; dlc = localDlc; flags = localFlags; timestamp = localTs;
             return status;
+        }
+
+        /// <summary>
+        /// P1-4：一次持锁批量读取最多 <paramref name="maxCount"/> 帧，数据当场复制并脱离复用缓冲区。
+        /// 遇到 NOMSG/错误即返回已读帧，避免每帧一次原生锁。
+        /// </summary>
+        private BatchReadResult ReadFrameBatch(
+            int channel, int handle, byte[] buffer, List<RawFrame> frames, int maxCount)
+        {
+            return RunNative(channel, () =>
+            {
+                Canlib.canStatus status = Canlib.canStatus.canERR_NOMSG;
+                int count = 0;
+
+                while (count < maxCount)
+                {
+                    int id = 0, dlc = 0, flags = 0;
+                    long timestamp = 0;
+                    try
+                    {
+                        status = ReadFrameCore(
+                            handle, buffer, out id, out dlc, out flags, out timestamp);
+                    }
+                    catch (OperationCanceledException) when (count > 0)
+                    {
+                        // 单测脚本帧源耗尽/中止：先返还已读帧，下一轮再退出
+                        status = Canlib.canStatus.canERR_NOMSG;
+                        break;
+                    }
+
+                    if (status != Canlib.canStatus.canOK)
+                        break;
+
+                    bool isError = (flags & (int)Canlib.canMSG_ERROR_FRAME) != 0
+                        || (flags & (int)Canlib.canMSG_NERR) != 0
+                        || (flags & (int)Canlib.canMSGERR_MASK) != 0;
+                    bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
+                    bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
+
+                    int effectiveDlc = dlc;
+                    byte[] data;
+
+                    if (isError || isRtr || dlc < 0 || dlc > buffer.Length)
+                    {
+                        data = Array.Empty<byte>();
+                        if (isRtr)
+                            effectiveDlc = 0;
+                    }
+                    else
+                    {
+                        if (!isCanFd && effectiveDlc > 8)
+                            effectiveDlc = 8;
+                        data = effectiveDlc == 0 ? Array.Empty<byte>() : new byte[effectiveDlc];
+                        if (effectiveDlc > 0)
+                            Buffer.BlockCopy(buffer, 0, data, 0, effectiveDlc);
+                    }
+
+                    frames.Add(new RawFrame(id, effectiveDlc, flags, timestamp, data));
+                    count++;
+                }
+
+                return new BatchReadResult(count, status);
+            });
         }
 
         /// <summary>
@@ -650,6 +722,8 @@ namespace Allinone.Services.Can.Hardware
             rt.ReceiveTask = Task.Run(async () =>
             {
                 var buffer = new byte[ReceiveBufferSize];
+                var pendingFrames = new Queue<RawFrame>(ReceiveBatchSize);
+                var rawBatch = new List<RawFrame>(ReceiveBatchSize);
                 int errorCount = 0;
 
                 try
@@ -658,10 +732,32 @@ namespace Allinone.Services.Can.Hardware
                     {
                         try
                         {
-                            // P0-5：canRead 为原生调用，经 RunNative 租约门卫（非阻塞，一次调用只占锁微秒级）
-                            // 注意：out 变量必须在 lambda 外声明并预初始化（闭包赋值无法通过确定性分析）
+                            // P1-4：一次持锁取一批，逐帧处理时不重复抢原生锁
+                            Canlib.canStatus status;
+                            if (pendingFrames.Count == 0)
+                            {
+                                rawBatch.Clear();
+                                var batch = ReadFrameBatch(
+                                    channel, rt.Handle, buffer, rawBatch, ReceiveBatchSize);
+                                status = batch.Status;
+                                foreach (var frame in rawBatch)
+                                    pendingFrames.Enqueue(frame);
+                                if (pendingFrames.Count > 0)
+                                    status = Canlib.canStatus.canOK;
+                            }
+                            else
+                            {
+                                status = Canlib.canStatus.canOK;
+                            }
+
                             int id = 0; int dlc = 0; int flags = 0; long timestamp = 0;
-                            var status = ReadFrame(channel, rt.Handle, buffer, out id, out dlc, out flags, out timestamp);
+                            byte[] receivedData = Array.Empty<byte>();
+                            if (status == Canlib.canStatus.canOK)
+                            {
+                                var raw = pendingFrames.Dequeue();
+                                id = raw.Id; dlc = raw.Dlc; flags = raw.Flags; timestamp = raw.Timestamp;
+                                receivedData = raw.Data;
+                            }
 
                             if (status == Canlib.canStatus.canOK)
                             {
@@ -725,26 +821,8 @@ namespace Allinone.Services.Can.Hardware
                                     continue;
                                 }
 
-                                // dlc 已是实际数据字节数（canRead 按字节数返回，不返回 DLC 编码），
-                                // 此处只做合法性裁剪，不再按 DLC 编码二次换算：
-                                // CAN FD 合法字节数中只有 12 落在 9~15 区间，若再做编码换算会被放大成
-                                // 24 字节，把复用接收缓冲区中上一帧的残留数据当作帧内容（典型表现：
-                                // 末帧 CF 显示为 0x18，且有效数据后夹带上一帧的字节）。
-                                // 经典 CAN 帧 DLC 上限 8（9~15 为非法保留值，截断防止拷贝越界垃圾数据）
-                                // 远程帧不携带数据段：硬件返回的 dlc 是请求长度，不能从缓冲区拷贝
-                                byte[] data;
-                                if (isRtr)
-                                {
-                                    data = Array.Empty<byte>();
-                                }
-                                else
-                                {
-                                    if (!isCanFd && dlc > 8)
-                                        dlc = 8;
-
-                                    data = new byte[dlc];
-                                    Array.Copy(buffer, 0, data, 0, dlc);
-                                }
+                                // P1-4：数据已在批量读取时复制并钳制，直接接管，避免二次拷贝
+                                byte[] data = receivedData;
                                 // 根据硬件标志设置帧类型：CAN FD 帧映射为 FD，标准/扩展 CAN 2.0 帧映射为 STD。
                                 // isExt（29 位扩展 ID）现在显式写入模型，支持低 ID 扩展帧；
                                 // 不再由 UI 层按 Id > 0x7FF 推断。

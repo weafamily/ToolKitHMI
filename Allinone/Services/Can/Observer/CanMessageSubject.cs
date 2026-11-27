@@ -33,8 +33,8 @@ namespace Allinone.Services.Can.Observer
         /// <summary>派发队列容量上限（背压阈值）</summary>
         private const int MaxDispatchQueue = 4096;
 
-        /// <summary>单批派发条数（批量消费，减少循环开销）</summary>
-        private const int DispatchBatchSize = 64;
+        /// <summary>单批派发条数（P1-4：64→256，降低高负载下的批循环与唤醒开销）</summary>
+        private const int DispatchBatchSize = 256;
 
         private readonly ConcurrentDictionary<string, ICanMessageObserver> _observers = new();
 
