@@ -434,7 +434,8 @@ namespace Allinone.Tests.Services
             _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
             _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
             _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new CanServiceException("发送超时, 错误码=-7", -7, "Kvaser"));
+                .ThrowsAsync(new CanServiceException(
+                    "发送超时, 错误码=-7", -7, "Kvaser", domain: CanErrorDomain.Kvaser));
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
@@ -451,7 +452,10 @@ namespace Allinone.Tests.Services
             _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
             _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
             _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new CanServiceException("通道 0 未连接"));
+                .ThrowsAsync(new CanServiceException(
+                    "通道 0 未连接",
+                    domain: CanErrorDomain.Manager,
+                    sendStatus: CanSendStatus.NotConnected));
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
@@ -459,6 +463,40 @@ namespace Allinone.Tests.Services
 
             result.Status.Should().Be(CanSendStatus.NotConnected);
             result.IsRetryable.Should().BeFalse("未连接不应盲目重试，需先恢复连接");
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_TextOnlyException_MapsToDriverError()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new CanServiceException("发送超时，请检查总线"));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(MakeMessage(0x127));
+
+            result.Status.Should().Be(CanSendStatus.DriverError,
+                "P0-3 起不再按文本关键词猜错因");
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_ExplicitSendStatus_OverridesDomainCode()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new CanServiceException(
+                    "控制器已进入 BusOff", -7, "Kvaser",
+                    domain: CanErrorDomain.Kvaser,
+                    sendStatus: CanSendStatus.BusOff));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(MakeMessage(0x128));
+
+            result.Status.Should().Be(CanSendStatus.BusOff, "调用点显式状态优先于错误码映射");
         }
 
         [Fact]

@@ -160,7 +160,9 @@ namespace Allinone.Services.Can.Hardware
             // 避免"软件层禁发但硬件仍发 ACK"的伪只听状态。
             if (config.IsListenOnly && !Capabilities.Supports(CanCapabilities.ListenOnly))
                 throw new CanServiceException(
-                    $"当前驱动 {HardwareType} 不支持只听模式(ListenOnly)", hardwareType: HardwareType.ToString());
+                    $"当前驱动 {HardwareType} 不支持只听模式(ListenOnly)",
+                    hardwareType: HardwareType.ToString(),
+                    domain: CanErrorDomain.Manager);
 
             await _connectLock.WaitAsync(ct);
             try
@@ -188,7 +190,8 @@ namespace Allinone.Services.Can.Hardware
             catch (Exception ex)
             {
                 throw new CanServiceException($"通道 {config.ChannelNumber} 连接失败", ex,
-                    hardwareType: HardwareType.ToString());
+                    hardwareType: HardwareType.ToString(),
+                    domain: CanErrorDomain.Manager);
             }
             finally { _connectLock.Release(); }
         }
@@ -213,7 +216,8 @@ namespace Allinone.Services.Can.Hardware
             catch (Exception ex)
             {
                 throw new CanServiceException($"通道 {channel} 断开失败", ex,
-                    hardwareType: HardwareType.ToString());
+                    hardwareType: HardwareType.ToString(),
+                    domain: CanErrorDomain.Manager);
             }
             finally { _connectLock.Release(); }
         }
@@ -239,7 +243,10 @@ namespace Allinone.Services.Can.Hardware
             ThrowIfDisposed();
             if (message == null) throw new ArgumentNullException(nameof(message));
             if (!_connectedChannels.ContainsKey(message.Channel))
-                throw new CanServiceException($"通道 {message.Channel} 未连接");
+                throw new CanServiceException(
+                    $"通道 {message.Channel} 未连接",
+                    domain: CanErrorDomain.Manager,
+                    sendStatus: CanSendStatus.NotConnected);
 
             // 只听模式：不进入发送策略，直接返回不可发送（不抛异常，保持结果模型语义）
             if (IsListenOnlyChannel(message.Channel))
@@ -248,12 +255,18 @@ namespace Allinone.Services.Can.Hardware
 
             // 远程帧(RTR)发送按能力位放行：当前驱动均未开放，等阶段 4 落地后再声明
             if (message.IsRemoteFrame && !Capabilities.Supports(CanCapabilities.RemoteFrame))
-                throw new CanServiceException("当前驱动未开放远程帧(RTR)发送");
+                throw new CanServiceException(
+                    "当前驱动未开放远程帧(RTR)发送",
+                    domain: CanErrorDomain.Manager,
+                    sendStatus: CanSendStatus.NotSupported);
 
             // 策略选择：根据消息类型自动匹配合适的发送策略
             var strategy = SelectStrategy(message);
             if (strategy == null)
-                throw new CanServiceException($"找不到适合当前报文({message})的发送策略");
+                throw new CanServiceException(
+                    $"找不到适合当前报文({message})的发送策略",
+                    domain: CanErrorDomain.Manager,
+                    sendStatus: CanSendStatus.InvalidFrame);
 
             return await strategy.TransmitAsync(message.Channel, message, options, ct);
         }
@@ -479,7 +492,10 @@ namespace Allinone.Services.Can.Hardware
             if (period < TimeSpan.FromMilliseconds(1))
                 throw new ArgumentOutOfRangeException(nameof(period), "周期发送间隔不得小于 1ms");
             if (!_connectedChannels.ContainsKey(frame.Channel))
-                throw new CanServiceException($"通道 {frame.Channel} 未连接，无法启动周期发送");
+                throw new CanServiceException(
+                    $"通道 {frame.Channel} 未连接，无法启动周期发送",
+                    domain: CanErrorDomain.Manager,
+                    sendStatus: CanSendStatus.NotConnected);
 
             // 同一通道只保留一个周期任务：先停旧的，再启动新的
             await StopCyclicAsync(frame.Channel).ConfigureAwait(false);
@@ -488,7 +504,9 @@ namespace Allinone.Services.Can.Hardware
             if (!_cyclicTasks.TryAdd(frame.Channel, state))
             {
                 state.DisposeCts();
-                throw new CanServiceException($"通道 {frame.Channel} 周期发送任务冲突");
+                throw new CanServiceException(
+                    $"通道 {frame.Channel} 周期发送任务冲突",
+                    domain: CanErrorDomain.Manager);
             }
 
             state.Loop = Task.Run(() => RunCyclicAsync(frame.Channel, state), CancellationToken.None);

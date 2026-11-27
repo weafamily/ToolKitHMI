@@ -263,6 +263,33 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task TransmitDetailed_WhenChannelNotConnected_ExceptionCarriesNotConnected()
+        {
+            using var svc = new FakeHardwareService();
+
+            var act = async () => await svc.TransmitDetailedAsync(Frame(0x123, extended: false));
+
+            var ex = (await act.Should().ThrowAsync<CanServiceException>()).Which;
+            ex.Domain.Should().Be(CanErrorDomain.Manager);
+            ex.SendStatus.Should().Be(CanSendStatus.NotConnected);
+        }
+
+        [Fact]
+        public async Task TransmitDetailed_RemoteFrameUnsupported_ExceptionCarriesNotSupported()
+        {
+            using var svc = new FakeHardwareService();
+            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            var remote = new CanMessage(
+                0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Tx,
+                CanFrameFormat.CAN, isRemoteFrame: true);
+
+            var act = async () => await svc.TransmitDetailedAsync(remote);
+
+            var ex = (await act.Should().ThrowAsync<CanServiceException>()).Which;
+            ex.SendStatus.Should().Be(CanSendStatus.NotSupported);
+        }
+
+        [Fact]
         public async Task CyclicTx_SendsUntilStopped()
         {
             using var svc = new FakeHardwareService();

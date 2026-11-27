@@ -444,7 +444,10 @@ namespace Allinone.Services.Can.Manager
                 // P1-26：连接路径显式可用性检查（空对象/已释放 → 精确错误信息）
                 if (!IsCurrentServiceAvailable)
                 {
-                    var ex = new CanServiceException("当前硬件服务不可用（驱动加载失败），请切换硬件类型后重试");
+                    var ex = new CanServiceException(
+                        "当前硬件服务不可用（驱动加载失败），请切换硬件类型后重试",
+                        domain: CanErrorDomain.Manager,
+                        sendStatus: CanSendStatus.NotConnected);
                     _log?.Error(ex.Message);
                     return CanOperationResult.Fail(ex.Message, ex);
                 }
@@ -934,7 +937,7 @@ namespace Allinone.Services.Can.Manager
             }
             catch (Exception ex)
             {
-                try { entry.Tcs.TrySetResult(ClassifySendException(ex, ElapsedUs())); }
+                try { entry.Tcs.TrySetResult(CanDriverErrorMapper.Classify(ex, ElapsedUs())); }
                 catch (InvalidOperationException) { /* TCS 已被并发完成，竞态容忍 */ }
                 _log?.Error(ex, $"[CAN Manager] 发送失败 ID=0x{entry.Message.Id:X}");
             }
@@ -943,51 +946,6 @@ namespace Allinone.Services.Can.Manager
                 try { _sendRateLimit.Release(); }
                 catch (ObjectDisposedException) { /* 释放时正常 */ }
             }
-        }
-
-        /// <summary>
-        /// 将发送路径异常映射为结果分类（阶段 1）。
-        /// <para>
-        /// 驱动错误码是厂商原始值，无法跨厂商统一；此处按异常文本做保守归类，
-        /// 未识别的异常一律归为 <see cref="CanSendStatus.DriverError"/>。
-        /// 待各驱动补齐结构化错误码后，可改为直接读 <see cref="CanServiceException.ErrorCode"/>。
-        /// </para>
-        /// </summary>
-        private static CanSendResult ClassifySendException(Exception ex, long elapsedUs)
-        {
-            static CanSendResult Fail(CanSendStatus status, string detail, int code, long elapsed, Exception source) =>
-                CanSendResult.Fail(status, detail, code, elapsed, source);
-
-            if (ex is CanServiceException cse)
-            {
-                string msg = cse.Message ?? string.Empty;
-                if (ContainsAny(msg, "超时", "timeout", "TIMEOUT"))
-                    return Fail(CanSendStatus.Timeout, msg, cse.ErrorCode, elapsedUs, ex);
-                if (ContainsAny(msg, "仲裁", "arbitration", "ARBITRATION"))
-                    return Fail(CanSendStatus.ArbitrationLost, msg, cse.ErrorCode, elapsedUs, ex);
-                if (ContainsAny(msg, "BusOff", "总线关闭", "bus off", "BUS OFF"))
-                    return Fail(CanSendStatus.BusOff, msg, cse.ErrorCode, elapsedUs, ex);
-                if (ContainsAny(msg, "未连接", "not connected", "not open", "不可用", "未开放"))
-                    return Fail(CanSendStatus.NotConnected, msg, cse.ErrorCode, elapsedUs, ex);
-                if (ContainsAny(msg, "远程帧", "RTR", "长度", "DLC", "策略"))
-                    return Fail(CanSendStatus.InvalidFrame, msg, cse.ErrorCode, elapsedUs, ex);
-                return Fail(CanSendStatus.DriverError, msg, cse.ErrorCode, elapsedUs, ex);
-            }
-
-            if (ex is ObjectDisposedException || ex is InvalidOperationException)
-                return Fail(CanSendStatus.NotConnected, ex.Message, 0, elapsedUs, ex);
-
-            return Fail(CanSendStatus.DriverError, ex.Message, 0, elapsedUs, ex);
-        }
-
-        private static bool ContainsAny(string value, params string[] keywords)
-        {
-            foreach (var keyword in keywords)
-            {
-                if (value.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
-                    return true;
-            }
-            return false;
         }
 
         /// <summary>发送队列条目（定义见 CanSendQueue.cs，TCS 生命周期由队列管理）</summary>
