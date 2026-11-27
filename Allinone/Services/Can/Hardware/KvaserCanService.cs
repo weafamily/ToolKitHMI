@@ -26,6 +26,11 @@ namespace Allinone.Services.Can.Hardware
         public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
         /// <summary>
+        /// CANlib 以句柄为并发单位，不同通道可并行；P1-2 按通道拆分原生锁。
+        /// </summary>
+        protected override bool SupportsConcurrentChannelNativeCalls => true;
+
+        /// <summary>
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
         /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）。
@@ -540,7 +545,7 @@ namespace Allinone.Services.Can.Hardware
         /// </para>
         /// </summary>
         private Canlib.canStatus ReadFrame(
-            int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp)
+            int channel, int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp)
         {
             if (_frameReader != null)
                 return _frameReader(handle, buffer, out id, out dlc, out flags, out timestamp);
@@ -548,7 +553,7 @@ namespace Allinone.Services.Can.Hardware
             // 局部变量承接 out 参数：避免 lambda 捕获方法 out 参数（CS1628）
             int localId = 0, localDlc = 0, localFlags = 0;
             long localTs = 0;
-            var status = RunNative(() => Canlib.canRead(
+            var status = RunNative(channel, () => Canlib.canRead(
                 handle, out localId, buffer, out localDlc, out localFlags, out localTs));
             id = localId; dlc = localDlc; flags = localFlags; timestamp = localTs;
             return status;
@@ -578,7 +583,7 @@ namespace Allinone.Services.Can.Hardware
                             // P0-5：canRead 为原生调用，经 RunNative 租约门卫（非阻塞，一次调用只占锁微秒级）
                             // 注意：out 变量必须在 lambda 外声明并预初始化（闭包赋值无法通过确定性分析）
                             int id = 0; int dlc = 0; int flags = 0; long timestamp = 0;
-                            var status = ReadFrame(rt.Handle, buffer, out id, out dlc, out flags, out timestamp);
+                            var status = ReadFrame(channel, rt.Handle, buffer, out id, out dlc, out flags, out timestamp);
 
                             if (status == Canlib.canStatus.canOK)
                             {
@@ -791,7 +796,7 @@ namespace Allinone.Services.Can.Hardware
             Canlib.canStatus status;
             try
             {
-                status = await Task.Run(() => RunNative(() => (Canlib.canStatus)canWriteWaitNative(
+                status = await Task.Run(() => RunNative(channel, () => (Canlib.canStatus)canWriteWaitNative(
                     rt.Handle, (int)message.Id, GetTxPayload(message),
                     (uint)message.DataLength, (uint)flags, timeoutMs)), ct);
             }
@@ -842,7 +847,7 @@ namespace Allinone.Services.Can.Hardware
             {
                 ct.ThrowIfCancellationRequested();
                 // P0-5：canWrite 为原生调用，经 RunNative 租约门卫
-                return RunNative(() => Canlib.canWrite(
+                return RunNative(channel, () => Canlib.canWrite(
                     rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags));
             }, ct);
 
@@ -861,7 +866,7 @@ namespace Allinone.Services.Can.Hardware
                         CanDriverErrorMapper.MapKvaser((int)result), (int)result);
 
                 // 重试一次
-                result = await Task.Run(() => RunNative(() => Canlib.canWrite(
+                result = await Task.Run(() => RunNative(channel, () => Canlib.canWrite(
                     rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags)), ct);
                 if (result == Canlib.canStatus.canOK)
                 {
@@ -1294,7 +1299,7 @@ namespace Allinone.Services.Can.Hardware
                 try
                 {
                     // Step 1: 请求硬件上报总线统计
-                    var status = RunNative(() => Canlib.canRequestBusStatistics(rt!.Handle));
+                    var status = RunNative(channel, () => Canlib.canRequestBusStatistics(rt!.Handle));
                     if (status != Canlib.canStatus.canOK)
                     {
                         _log?.Debug($"[Kvaser] 通道 {channel} canRequestBusStatistics 失败: {status}");
@@ -1304,7 +1309,7 @@ namespace Allinone.Services.Can.Hardware
                     // Step 2: 读取总线统计（busLoad 0~10000 = 0.00%~100.00%；errFrame 为
                     // busOn 起累计的错误帧数）
                     Canlib.canBusStatistics stats = null!;
-                    status = RunNative(() => Canlib.canGetBusStatistics(rt.Handle, out stats));
+                    status = RunNative(channel, () => Canlib.canGetBusStatistics(rt.Handle, out stats));
                     if (status != Canlib.canStatus.canOK || stats == null)
                     {
                         _log?.Debug($"[Kvaser] 通道 {channel} canGetBusStatistics 失败: {status}");
@@ -1344,12 +1349,12 @@ namespace Allinone.Services.Can.Hardware
                         // 供下周期消费；同时每次心跳附带 TEC/REC 错误计数器（发送错误的
                         // 独立物理证据，不依赖 TXERR 锁存位语义）。
                         long statFlags = 0;
-                        var st = RunNative(() => Canlib.canReadStatus(rt.Handle, out statFlags));
-                        var reqSt = RunNative(() => Canlib.canRequestChipStatus(rt!.Handle));
+                        var st = RunNative(channel, () => Canlib.canReadStatus(rt.Handle, out statFlags));
+                        var reqSt = RunNative(channel, () => Canlib.canRequestChipStatus(rt!.Handle));
                         int tec = 0, rec = 0, ovr = 0;
                         try
                         {
-                            RunNative(() => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr));
+                            RunNative(channel, () => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr));
                             // 阶段 2B：缓存到采样器，供 GetBusStateAsync / GetErrorCountersAsync 读取
                             sampler.LastTec = tec;
                             sampler.LastRec = rec;

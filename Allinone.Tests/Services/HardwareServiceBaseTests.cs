@@ -70,6 +70,12 @@ namespace Allinone.Tests.Services
                 RunNative(body);
             }
 
+            /// <summary>P1-2 测试用：按通道执行原生调用体（观测跨通道并发）。</summary>
+            public void DoNativeCall(int channel, Action body)
+            {
+                RunNative(channel, body);
+            }
+
             /// <summary>模拟阻塞原生调用（等待 ReleaseNative 信号后才返回）。</summary>
             public void DoBlockingNativeCall()
             {
@@ -108,6 +114,12 @@ namespace Allinone.Tests.Services
         {
             public override CanCapabilities Capabilities =>
                 CanCapabilities.ClassicCan | CanCapabilities.ListenOnly;
+        }
+
+        /// <summary>P1-2：允许跨通道并行的测试替身。</summary>
+        private sealed class ParallelNativeFakeService : FakeHardwareService
+        {
+            protected override bool SupportsConcurrentChannelNativeCalls => true;
         }
 
         /// <summary>接收过滤测试用观察者：记录收到的帧，并提供首帧异步等待。</summary>
@@ -455,6 +467,82 @@ namespace Allinone.Tests.Services
 
             // Assert：任何时刻原生层内至多 1 个线程
             maxInFlight.Should().Be(1, "原生 API 非线程安全，RunNative 必须串行化（S1）");
+            svc.Dispose();
+        }
+
+        [Fact]
+        public async Task RunNative_DifferentChannels_WhenSupported_RunConcurrently()
+        {
+            var svc = new ParallelNativeFakeService();
+            var bothEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int entered = 0;
+
+            Action body = () =>
+            {
+                if (Interlocked.Increment(ref entered) == 2)
+                    bothEntered.TrySetResult(true);
+                release.Task.Wait(TimeSpan.FromSeconds(5));
+            };
+
+            var ch0 = Task.Run(() => svc.DoNativeCall(0, body));
+            var ch1 = Task.Run(() => svc.DoNativeCall(1, body));
+
+            await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            release.SetResult(true);
+            await Task.WhenAll(ch0, ch1).WaitAsync(TimeSpan.FromSeconds(5));
+            svc.Dispose();
+        }
+
+        [Fact]
+        public async Task RunNative_SameChannel_IsStillSerialized()
+        {
+            var svc = new ParallelNativeFakeService();
+            var firstEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var first = Task.Run(() => svc.DoNativeCall(1, () =>
+            {
+                firstEntered.TrySetResult(true);
+                releaseFirst.Task.Wait(TimeSpan.FromSeconds(5));
+            }));
+
+            await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var second = Task.Run(() => svc.DoNativeCall(1, () => secondEntered.TrySetResult(true)));
+
+            await Task.Delay(100);
+            secondEntered.Task.IsCompleted.Should().BeFalse("同一通道的原生调用必须保序");
+
+            releaseFirst.SetResult(true);
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            secondEntered.Task.IsCompleted.Should().BeTrue();
+            svc.Dispose();
+        }
+
+        [Fact]
+        public async Task RunNative_DifferentChannels_WithoutSupport_RemainSerialized()
+        {
+            var svc = new FakeHardwareService();
+            var firstEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var first = Task.Run(() => svc.DoNativeCall(0, () =>
+            {
+                firstEntered.TrySetResult(true);
+                releaseFirst.Task.Wait(TimeSpan.FromSeconds(5));
+            }));
+
+            await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var second = Task.Run(() => svc.DoNativeCall(1, () => secondEntered.TrySetResult(true)));
+
+            await Task.Delay(100);
+            secondEntered.Task.IsCompleted.Should().BeFalse("未声明并发能力的驱动必须保持全局串行");
+
+            releaseFirst.SetResult(true);
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
             svc.Dispose();
         }
 

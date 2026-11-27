@@ -83,6 +83,13 @@ namespace Allinone.Services.Can.Hardware
         // 注意：原生回调路径（EnterNative/ExitNative）不持有本锁——回调由原生线程发起，
         // 阻塞回调线程可能与原生内部锁形成死锁，且回调内不调用原生 API（无需互斥）。
         private readonly SemaphoreSlim _nativeCallLock = new(1, 1);
+        private readonly ConcurrentDictionary<int, SemaphoreSlim> _channelNativeLocks = new();
+
+        /// <summary>
+        /// 是否允许不同通道并行进入原生层（P1-2）。
+        /// 默认 false（保守串行）；仅在确认厂商 API 支持多句柄并发后由驱动覆盖。
+        /// </summary>
+        protected virtual bool SupportsConcurrentChannelNativeCalls => false;
         protected readonly CanMessageSubject MessageSubject;
         protected readonly List<ITransmissionStrategy> Strategies = new();
 
@@ -707,23 +714,19 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 安全执行原生调用（无返回值）：进入租约计数，调用结束后释放。
         /// 子类所有 P/Invoke 必须经此执行，确保 Dispose 卸载原生库时无在途调用。
-        /// S1：进入原生层前先取 <see cref="_nativeCallLock"/> 串行化——原生 API 非线程安全。
+        /// S1：进入原生层前先取串行锁——原生 API 非线程安全。
         /// 锁获取顺序：租约（Enter）→ 串行锁（Wait）；等待串行锁期间持有租约，
         /// Dispose 会等待其完成，不会在在途调用存在时卸载原生库。
+        /// P1-2：支持并发的驱动可传入 <paramref name="channel"/>，按通道串行、跨通道并行。
         /// </summary>
         /// <param name="nativeCall">原生调用委托</param>
         /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
         protected void RunNative(Action nativeCall)
-        {
-            _nativeGuard.Enter();
-            try
-            {
-                _nativeCallLock.Wait();
-                try { nativeCall(); }
-                finally { ReleaseNativeCallLock(); }
-            }
-            finally { _nativeGuard.Exit(); }
-        }
+            => RunNativeCore(nativeCall, null);
+
+        /// <summary>按通道串行的原生调用（P1-2；仅对支持并发的驱动生效）。</summary>
+        protected void RunNative(int channel, Action nativeCall)
+            => RunNativeCore(nativeCall, channel);
 
         /// <summary>
         /// 安全执行原生调用（有返回值）：进入租约计数 + 串行化（同 <see cref="RunNative(Action)"/>），
@@ -733,24 +736,52 @@ namespace Allinone.Services.Can.Hardware
         /// <param name="nativeCall">原生调用委托</param>
         /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
         protected T RunNative<T>(Func<T> nativeCall)
+            => RunNativeCore(nativeCall, null);
+
+        /// <summary>按通道串行的原生调用（P1-2；仅对支持并发的驱动生效）。</summary>
+        protected T RunNative<T>(int channel, Func<T> nativeCall)
+            => RunNativeCore(nativeCall, channel);
+
+        private void RunNativeCore(Action nativeCall, int? channel)
         {
             _nativeGuard.Enter();
+            var gate = GetNativeGate(channel);
             try
             {
-                _nativeCallLock.Wait();
-                try { return nativeCall(); }
-                finally { ReleaseNativeCallLock(); }
+                gate.Wait();
+                try { nativeCall(); }
+                finally { ReleaseNativeCallLock(gate); }
             }
             finally { _nativeGuard.Exit(); }
+        }
+
+        private T RunNativeCore<T>(Func<T> nativeCall, int? channel)
+        {
+            _nativeGuard.Enter();
+            var gate = GetNativeGate(channel);
+            try
+            {
+                gate.Wait();
+                try { return nativeCall(); }
+                finally { ReleaseNativeCallLock(gate); }
+            }
+            finally { _nativeGuard.Exit(); }
+        }
+
+        private SemaphoreSlim GetNativeGate(int? channel)
+        {
+            if (channel is int ch && SupportsConcurrentChannelNativeCalls)
+                return _channelNativeLocks.GetOrAdd(ch, static _ => new SemaphoreSlim(1, 1));
+            return _nativeCallLock;
         }
 
         /// <summary>
         /// 释放原生调用串行锁。按 AGENTS 4.1 容忍 ObjectDisposedException / SemaphoreFullException，
         /// 避免 finally 中抛异常掩盖原生调用的真实结果。
         /// </summary>
-        private void ReleaseNativeCallLock()
+        private static void ReleaseNativeCallLock(SemaphoreSlim gate)
         {
-            try { _nativeCallLock.Release(); }
+            try { gate.Release(); }
             catch (ObjectDisposedException) { }
             catch (SemaphoreFullException) { }
         }
@@ -799,6 +830,11 @@ namespace Allinone.Services.Can.Hardware
             _connectLock.Dispose();
             // 原生串行锁：_nativeGuard.Dispose 已保证在途原生调用（含等待锁者）全部归零后才走到这里
             _nativeCallLock.Dispose();
+            foreach (var gate in _channelNativeLocks.Values)
+            {
+                try { gate.Dispose(); } catch (ObjectDisposedException) { }
+            }
+            _channelNativeLocks.Clear();
             MessageSubject.Dispose();
             _connectedChannels.Clear();
             _receiveFilters.Clear();
