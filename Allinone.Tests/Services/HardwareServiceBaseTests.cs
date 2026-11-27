@@ -8,6 +8,7 @@ using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Hardware;
 using Allinone.Services.Can.Strategy;
+using Allinone.Services.Logging.Abstractions;
 using Xunit;
 
 namespace Allinone.Tests.Services
@@ -32,6 +33,8 @@ namespace Allinone.Tests.Services
             public readonly ManualResetEventSlim ReleaseNative = new(false);
 
             public FakeHardwareService() : base(null) { }
+
+            public FakeHardwareService(ILogService? log) : base(log) { }
 
             public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
@@ -159,6 +162,21 @@ namespace Allinone.Tests.Services
 
             await Task.Delay(100);
             observer.Count.Should().Be(1, "扩展帧应被接收过滤丢弃");
+        }
+
+        [Fact]
+        public void BusError_LogsFirstOccurrenceOnlyUntilSamplingInterval()
+        {
+            var logMock = new Mock<ILogService>();
+            using var svc = new FakeHardwareService(logMock.Object);
+
+            svc.EmitBusError(new CanBusError(0, 100, CanBusErrorKind.ErrorFrame, 0x1));
+            svc.EmitBusError(new CanBusError(0, 200, CanBusErrorKind.ErrorFrame, 0x2));
+
+            logMock.Verify(
+                l => l.Warn(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Once,
+                "首次错误必须记 Warn，采样间隔内后续错误不重复刷屏");
         }
 
         [Fact]

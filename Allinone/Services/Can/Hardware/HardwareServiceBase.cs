@@ -375,10 +375,28 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>结构化总线错误事件（驱动在丢弃错误帧/状态帧时发布）。</summary>
         public event EventHandler<CanBusError>? BusError;
 
+        /// <summary>总线错误 Warn 日志采样间隔：首次必记，此后每 N 次记一条。</summary>
+        private const int BusErrorLogInterval = 256;
+        private long _busErrorLogCount;
+
         /// <summary>发布一条结构化总线错误；无订阅者时开销可忽略。</summary>
+        /// <remarks>
+        /// 日志采样：首次出现与每 <see cref="BusErrorLogInterval"/> 次各写一条 Warn，
+        /// 即使 UI 未展示错误帧，也能从日志追溯类型/通道/时间/原始错误码。
+        /// </remarks>
         protected void FireBusError(CanBusError error)
         {
             if (error == null) return;
+
+            long total = Interlocked.Increment(ref _busErrorLogCount);
+            if (total == 1 || total % BusErrorLogInterval == 0)
+            {
+                Log?.Warn($"[{GetType().Name}] 总线错误累计 {total} 次 | 类型={error.Kind} " +
+                          $"通道={error.Channel} 时间戳={error.TimestampUs}us " +
+                          $"原始码=0x{error.RawCode:X}" +
+                          (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
+            }
+
             BusError?.Invoke(this, error);
         }
 

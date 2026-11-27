@@ -90,9 +90,6 @@ namespace Allinone.Services.Can.Hardware
         }
         private readonly Dictionary<int, CanChannelCounters> _channelCounters = new();
 
-        /// <summary>异常/状态帧日志采样计数：故障总线上逐帧 Warn 会放大日志 I/O。</summary>
-        private long _errorFrameLogCounter;
-
         /// <summary>
         /// 每通道总线统计采样状态（去重复用缓存）。
         /// canRequestBusStatistics 连续调用会互相切薄统计窗口（canlib.h：统计值 busOn 起
@@ -573,10 +570,8 @@ namespace Allinone.Services.Can.Hardware
                                 {
                                     // 仅告警不再计数：errFrame 差分累加（GetErrorFrameCountAsync）
                                     // 已覆盖全部错误帧（含 canRead 可推送的接收侧错误帧），
-                                    // 此处再累加会重复计数。日志按 1/512 采样，避免故障总线刷屏。
-                                    long total = Interlocked.Increment(ref _errorFrameLogCounter);
-                                    if (total == 1 || total % 512 == 0)
-                                        _log?.Warn($"[Kvaser] 通道 {channel} 收到异常/状态帧 (flags=0x{flags:X})，丢弃（累计 {total}）");
+                                    // 此处再累加会重复计数。日志由基类 FireBusError 统一采样
+                                    //（首次 + 每 256 次一条 Warn），避免故障总线刷屏。
 
                                     // 阶段 4：结构化错误事件（保留厂商原始 flags，供上层诊断）
                                     FireBusError(new CanBusError(
@@ -721,8 +716,7 @@ namespace Allinone.Services.Can.Hardware
                     return TransmitResult.Fail("通道未连接", CanSendStatus.NotConnected);
             }
 
-
-            // 标准帧与扩展帧互斥，由显式扩展标志决定，不再按 ID 范围推断（支持低 ID 扩展帧）
+// 标准帧与扩展帧互斥，由显式扩展标志决定，不再按 ID 范围推断（支持低 ID 扩展帧）
             int flags = message.IsExtended ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
             if (message.IsCanFd)
             {
