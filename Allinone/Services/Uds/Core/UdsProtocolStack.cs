@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Allinone.Globals;
 using Allinone.Models.Uds;
 using Allinone.Services;
+using Allinone.Services.Can.Common;
 using Allinone.Services.Uds;
 using Allinone.Services.Uds.Adapter;
 using Allinone.Services.Uds.Common;
@@ -1024,7 +1025,13 @@ namespace Allinone.Services.Uds.Core
             var runner = new PeriodicLoopRunner(
                 tickAction: token => TesterPresentTickAsync(token),
                 interval: interval,
-                onTickFaulted: ex => _log?.Error(ex, "[UDS] TesterPresent 异常"));
+                onTickFaulted: ex =>
+                {
+                    _log?.Error(ex, "[UDS] TesterPresent 异常");
+                    // 只听模式属于策略性禁发：立即停止周期任务，避免每 3 秒刷一次错误日志
+                    if (ex is CanWriteSuppressedException)
+                        _ = StopTesterPresentAfterFaultAsync();
+                });
 
             // 外部 ct 联动停止（保持原 linkedCts 语义）；Stop 时注销
             var externalReg = ct.CanBeCanceled
@@ -1048,6 +1055,18 @@ namespace Allinone.Services.Uds.Core
             {
                 throw;
             }
+            catch (CanWriteSuppressedException ex)
+            {
+                // 首帧即被策略性禁发（只听模式）：不启动循环，直接回退
+                _log?.Warn($"[UDS] {ex.Message}，TesterPresent 未启动");
+                lock (_testerPresentLock)
+                {
+                    _testerPresentRunner = null;
+                    _testerPresentExternalCtReg = default;
+                }
+                externalReg.Dispose();
+                return;
+            }
             catch (Exception ex)
             {
                 _log?.Error(ex, "[UDS] TesterPresent 异常");
@@ -1058,8 +1077,8 @@ namespace Allinone.Services.Uds.Core
 
         public async Task StopTesterPresentAsync()
         {
-            PeriodicLoopRunner? runner;
-            CancellationTokenRegistration externalReg;
+            PeriodicLoopRunner? runner;            
+			CancellationTokenRegistration externalReg;
 
             lock (_testerPresentLock)
             {
@@ -1084,6 +1103,19 @@ namespace Allinone.Services.Uds.Core
         /// ISO 14229-1: 0x3E 的 SuppressPositiveResponse 位 (bit 7) 置 1 时 ECU 不回复。
         /// 单次异常由 PeriodicLoopRunner 的 onTickFaulted 隔离（循环继续），取消由 runner 处理。
         /// </summary>
+        /// <summary>周期任务内部故障后异步停止：避免在 tick 回调里同步等待自身。</summary>
+        private async Task StopTesterPresentAfterFaultAsync()
+        {
+            try
+            {
+                await StopTesterPresentAsync();
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[UDS] 故障后停止 TesterPresent 失败: {ex.Message}");
+            }
+        }
+
         private async Task TesterPresentTickAsync(CancellationToken ct)
         {
             var requestData = new byte[] { 0x3E, 0x80 };

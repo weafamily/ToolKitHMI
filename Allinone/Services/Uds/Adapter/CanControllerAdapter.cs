@@ -241,6 +241,11 @@ namespace Allinone.Services.Uds.Adapter
             var sent = await _canManager.SendAsync(msg, ct);
             if (!sent)
             {
+                // 只听模式：不是硬件/队列故障，而是策略性禁发——抛出专用异常让上层立即停止重试
+                if (_canManager.IsListenOnly((int)_channel))
+                    throw new CanWriteSuppressedException(
+                        $"只听模式(ListenOnly)下禁止发送 UDS 报文 (ID=0x{canId:X})");
+
                 // false 三种来源：入队被拒绝（队列关闭）/ 条目被淘汰（队列满 DropOldest）/ 硬件发送失败
                 var errorMsg = $"UDS 发送失败：CAN 报文未能成功发送（队列不可用/被淘汰/硬件发送失败）(ID=0x{canId:X})";
                 _log?.Error($"[Adapter] {errorMsg}");

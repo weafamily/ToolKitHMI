@@ -318,6 +318,7 @@ public class UdsToolViewModelTests
             _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.TOSUN);
             _canManagerMock.SetupGet(m => m.IsAvailable).Returns(true);
             _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
+            _canManagerMock.Setup(m => m.IsListenOnly(It.IsAny<int>())).Returns(false);
             _canManagerMock.Setup(m => m.GetAvailableChannels())
                 .Returns(new List<CanChannelInfo>());
             _canManagerMock.Setup(m => m.GetConnectionSnapshot())
@@ -1216,6 +1217,25 @@ public class UdsToolViewModelTests
             "进入页面应经 IsCanConnected setter 联动自动打开协议栈");
         _udsStackMock.Verify(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
             It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OnNavigatedTo_ListenOnly_DoesNotOpenStack()
+    {
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        _canManagerMock.Setup(m => m.IsListenOnly(0)).Returns(true);
+
+        var ctx = new NavigationContext(new Mock<IRegionNavigationService>().Object,
+            new Uri("test", UriKind.Relative));
+        await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedTo(ctx));
+        await Task.Delay(150);
+
+        vm.IsUdsStackOpen.Should().BeFalse("只听模式不支持主动诊断，协议栈不应打开");
+        vm.IsTesterPresentRunning.Should().BeFalse("只听模式不得启动 0x3E");
+        _udsStackMock.Verify(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+            It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact]

@@ -398,6 +398,14 @@ namespace Allinone.ViewModels
                 return false;
             }
 
+            // 阶段 4：只听模式禁止主动诊断（0x3E/所有请求都无法发送），不打开协议栈。
+            if (_canManager.IsListenOnly(channel))
+            {
+                LogWarn("[UDS] 当前通道为只听模式(ListenOnly)，无法进行主动诊断；请断开后以普通模式重连");
+                IsTesterPresentRunning = false;
+                return false;
+            }
+
             var opened = await _udsStack.OpenAsync(channel, txId, rxId,
                 useCanFd: _configuredFdFrame, bitRateSwitch: _configuredFdBrs, functionCanId: funcId);
             // P1-25：打开结果同步到可观察属性（OpenAsync 成功是 CanExecute 缺失的刷新时点）
@@ -2385,6 +2393,15 @@ namespace Allinone.ViewModels
 
                 if (shouldRun)
                 {
+                    // 阶段 4：纵深防御——即使栈已打开，只听模式也不得启动 0x3E 周期发送。
+                    var channel = _canManager.GetConnectedChannel();
+                    if (channel >= 0 && _canManager.IsListenOnly(channel))
+                    {
+                        LogWarn("[UDS] 当前通道为只听模式(ListenOnly)，无法发送 TesterPresent");
+                        RollbackTesterPresentState();
+                        return;
+                    }
+
                     await _udsStack.StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval);
                     LogInfo("[UDS] Tester Present 已启动（周期 3s）");
                 }

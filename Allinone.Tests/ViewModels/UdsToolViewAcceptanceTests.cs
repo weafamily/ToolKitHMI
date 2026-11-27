@@ -80,6 +80,7 @@ public class UdsToolViewAcceptanceTests
             _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.TOSUN);
             _canManagerMock.SetupGet(m => m.IsAvailable).Returns(true);
             _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
+            _canManagerMock.Setup(m => m.IsListenOnly(It.IsAny<int>())).Returns(false);
             _canManagerMock.Setup(m => m.GetAvailableChannels())
                 .Returns(new List<CanChannelInfo>());
             _canManagerMock.Setup(m => m.GetConnectionSnapshot())
