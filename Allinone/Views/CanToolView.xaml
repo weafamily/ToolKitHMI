@@ -438,7 +438,8 @@
                                     VerticalAlignment="Center"
                                     Content="{TemplateBinding SelectionBoxItem}"
                                     ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                    ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" />
+                                    ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                    TextElement.Foreground="{TemplateBinding Foreground}" />
                             </ToggleButton>
                             <Popup
                                 x:Name="Popup"
@@ -661,6 +662,8 @@
                     <!--  扩展帧（29 位 ID）  -->
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <!--  只听模式（ExtFrame 右侧）  -->
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <!--  驱动类型（水印提示替代 TextBlock 标签）  -->
@@ -760,6 +763,16 @@
                     IsChecked="{Binding SendIsExtended}"
                     IsEnabled="{Binding IsExtFrameEditable}"
                     Style="{StaticResource LabeledCheckBoxStyle}" />
+
+                <!--  阶段 4：只听模式（不发送 ACK、禁止发送；仅支持该能力的驱动可切换）  -->
+                <controls:LabeledCheckBox
+                    Grid.Column="15"
+                    Margin="16,0,0,0"
+                    BoxPosition="Right"
+                    Content="ListenOnly"
+                    IsChecked="{Binding IsListenOnly}"
+                    IsEnabled="{Binding CanEditListenOnly}"
+                    Style="{StaticResource LabeledCheckBoxStyle}" />
             </Grid>
 
                 <!--  工具行与统计行之间的 1px 细分隔线  -->
@@ -838,16 +851,7 @@
                     </Button.ContentTemplate>
                 </Button>
 
-                <!--  阶段 4：只听模式（不发送 ACK、禁止发送；仅支持该能力的驱动可切换）  -->
-                <controls:LabeledCheckBox
-                    Grid.Column="1"
-                    Margin="8,0,0,0"
-                    VerticalAlignment="Center"
-                    BoxPosition="Right"
-                    Content="ListenOnly"
-                    IsChecked="{Binding IsListenOnly}"
-                    IsEnabled="{Binding CanEditListenOnly}"
-                    Style="{StaticResource LabeledCheckBoxStyle}" />
+                <!--  阶段 4：只听模式已移至工具行 ExtFrame 右侧  -->
 
                 <!--  右侧统计信息（总线配置 + 负载率 + 错误帧）  -->
                 <TextBlock
