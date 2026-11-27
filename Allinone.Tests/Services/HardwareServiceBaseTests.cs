@@ -32,6 +32,9 @@ namespace Allinone.Tests.Services
             public readonly ManualResetEventSlim NativeEntered = new(false);
             public readonly ManualResetEventSlim ReleaseNative = new(false);
 
+            /// <summary>P1-6：记录驱动收到过滤规则变更回调。</summary>
+            public readonly List<(int Channel, IReadOnlyList<CanFilter> Filters)> FilterChanges = new();
+
             public FakeHardwareService() : base(null) { }
 
             public FakeHardwareService(ILogService? log) : base(log) { }
@@ -92,6 +95,11 @@ namespace Allinone.Tests.Services
 
             /// <summary>测试用：模拟驱动层发布总线错误。</summary>
             public void EmitBusError(CanBusError error) => FireBusError(error);
+
+            protected override void OnReceiveFiltersChanged(int channel, IReadOnlyList<CanFilter> filters)
+            {
+                lock (FilterChanges) FilterChanges.Add((channel, filters));
+            }
 
             protected override void DisposeCore()
             {
@@ -245,6 +253,29 @@ namespace Allinone.Tests.Services
 
             await Task.Delay(150);
             observer.Count.Should().Be(2);
+        }
+
+        /// <summary>
+        /// P1-6：过滤规则变更必须通知驱动钩子——连接时下发配置规则，运行期 SetReceiveFilters 再次通知，
+        /// 驱动据此把规则下沉到硬件验收过滤器。
+        /// </summary>
+        [Fact]
+        public async Task ReceiveFiltersChanged_NotifiesDriverHook_OnConnectAndRuntimeChange()
+        {
+            using var svc = new FakeHardwareService();
+
+            await svc.ConnectAsync(new CanChannelConfig(
+                0, 500000, receiveFilters: new[] { CanFilter.Standard() }));
+
+            svc.FilterChanges.Should().ContainSingle("连接时应把配置的过滤规则通知驱动");
+            svc.FilterChanges[0].Channel.Should().Be(0);
+            svc.FilterChanges[0].Filters.Should().ContainSingle()
+                .Which.Mode.Should().Be(CanFilterMode.Standard);
+
+            svc.SetReceiveFilters(0, new[] { CanFilter.IdMask(0x7E8, 0x7FF, isExtended: false) });
+
+            svc.FilterChanges.Should().HaveCount(2, "运行期变更规则也必须通知驱动");
+            svc.FilterChanges[1].Filters[0].Id.Should().Be(0x7E8u);
         }
 
         [Fact]

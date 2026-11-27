@@ -240,6 +240,7 @@ namespace Allinone.Services.Can.Hardware
                     _connectedChannels.TryAdd(config.ChannelNumber, true);
                     // 连接时下发该通道的接收过滤（空集合等价于全部接收）
                     _receiveFilters[config.ChannelNumber] = config.ReceiveFilters;
+                    OnReceiveFiltersChanged(config.ChannelNumber, config.ReceiveFilters);
                     _listenOnlyChannels[config.ChannelNumber] = config.IsListenOnly;
                     MessageSubject.NotifyChannelStatus(this,
                         new ChannelStatusInfo(config.ChannelNumber, ChannelConnectionState.Connected));
@@ -544,8 +545,20 @@ namespace Allinone.Services.Can.Hardware
             if (!_connectedChannels.ContainsKey(channel))
                 throw new InvalidOperationException($"通道 {channel} 未连接，无法设置接收过滤");
 
-            _receiveFilters[channel] = filters.ToArray();
+            var snapshot = filters.ToArray();
+            _receiveFilters[channel] = snapshot;
+            OnReceiveFiltersChanged(channel, snapshot);
         }
+
+        /// <summary>
+        /// 接收过滤规则变更回调（P1-6）：默认无操作——软件过滤已由 <see cref="PassesReceiveFilter"/> 保证正确性。
+        /// <para>
+        /// 驱动可覆盖此方法把规则下沉到硬件验收过滤器，减少无效帧进入接收循环。
+        /// 实现约束：硬件过滤必须是软件过滤的<b>超集</b>（宁可多收，不可漏收）；
+        /// 无法无损表达时保持"全部接收"，由软件过滤精确裁剪。
+        /// </para>
+        /// </summary>
+        protected virtual void OnReceiveFiltersChanged(int channel, IReadOnlyList<CanFilter> filters) { }
 
         /// <summary>读取指定通道当前生效的接收过滤规则（返回副本）。</summary>
         public IReadOnlyList<CanFilter> GetReceiveFilters(int channel)

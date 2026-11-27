@@ -33,7 +33,8 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
-        /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）。
+        /// 软件接收过滤 / 硬件掩码过滤（P1-6，单条 IdMask 规则无损下沉 canSetAcceptanceFilter）/
+        /// 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）。
         /// </summary>
         public override CanCapabilities Capabilities =>
             CanCapabilities.ClassicCan
@@ -44,6 +45,7 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.ErrorFrameCount
             | CanCapabilities.BusState
             | CanCapabilities.ErrorCounters
+            | CanCapabilities.MaskFilter
             | CanCapabilities.ListenOnly
             | CanCapabilities.PeriodicTx
             // 仅在某个通道成功开启 TXACK 后声明：开启失败时 UI 回退乐观插入，避免 TX 行缺失
@@ -472,6 +474,63 @@ namespace Allinone.Services.Can.Hardware
                     throw;
                 }
             }, ct);
+        }
+
+        /// <summary>
+        /// P1-6：把接收过滤规则尽力下沉到 Kvaser 硬件验收过滤器（canSetAcceptanceFilter）。
+        /// <para>
+        /// Kvaser 每个帧类型（标准/扩展）只支持一个验收过滤器，因此只有"单条 IdMask 规则"
+        /// 能无损表达；无规则、多条规则、仅类型规则等一律回退为"全部接收"，
+        /// 由基类软件过滤精确裁剪——硬件过滤只减少无效帧进入接收循环，不承担正确性
+        /// （超集语义：宁可多收，不可漏收）。
+        /// </para>
+        /// </summary>
+        protected override void OnReceiveFiltersChanged(int channel, IReadOnlyList<CanFilter> filters)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt))
+                    return;
+            }
+
+            var mapped = BuildAcceptanceFilters(filters);
+            ApplyAcceptanceFilter(rt!.Handle, channel, ext: 0, mapped[0]);
+            ApplyAcceptanceFilter(rt.Handle, channel, ext: 1, mapped[1]);
+        }
+
+        /// <summary>
+        /// 将过滤规则映射为 [标准帧, 扩展帧] 两个 (code, mask)；（0,0）表示该帧类型全部接收。
+        /// 单条 IdMask 规则可无损映射，其余情况返回全收，由软件过滤兜底。
+        /// </summary>
+        private static (int Code, int Mask)[] BuildAcceptanceFilters(IReadOnlyList<CanFilter> filters)
+        {
+            var result = new (int Code, int Mask)[2];
+            if (filters.Count != 1 || filters[0].Mode != CanFilterMode.IdMask)
+                return result;
+
+            var filter = filters[0];
+            const uint stdIdLimit = 0x7FF;      // 11 位标准 ID
+            const uint extIdLimit = 0x1FFFFFFF; // 29 位扩展 ID
+
+            // 标准帧：显式限定扩展帧时跳过；掩码高位参与匹配而标准帧高位恒 0，
+            // 说明该规则不可能命中标准帧，同样跳过
+            if (filter.IsExtended != true && (filter.Id & filter.Mask & ~stdIdLimit) == 0)
+                result[0] = ((int)(filter.Id & stdIdLimit), (int)(filter.Mask & stdIdLimit));
+
+            // 扩展帧：显式限定标准帧时跳过
+            if (filter.IsExtended != false)
+                result[1] = ((int)(filter.Id & extIdLimit), (int)(filter.Mask & extIdLimit));
+
+            return result;
+        }
+
+        /// <summary>按帧类型下发单个硬件验收过滤器；(0,0) 等价于该类型全部接收。</summary>
+        private void ApplyAcceptanceFilter(int handle, int channel, int ext, (int Code, int Mask) filter)
+        {
+            var status = RunNative(() => Canlib.canSetAcceptanceFilter(handle, filter.Code, filter.Mask, ext));
+            if (status != Canlib.canStatus.canOK)
+                _log?.Warn($"[Kvaser] 通道 {channel} 设置硬件接收过滤失败: {status}（回退软件过滤）");
         }
 
         protected override async Task DisconnectHardwareAsync(int channel, CancellationToken ct)

@@ -294,5 +294,93 @@ namespace Allinone.Tests.Services
             await Task.Delay(TimeSpan.FromMilliseconds(200));
             received.Should().BeEmpty("标准帧 ID 超过 0x7FF 属非法帧，应在模型边界被拒绝");
         }
+
+        // ──────────── P1-6：接收过滤规则 → 硬件验收过滤器映射 ────────────
+
+        /// <summary>通过反射调用私有静态映射方法，返回 [标准帧, 扩展帧] 两个 (code, mask)。</summary>
+        private static ((int Code, int Mask) Std, (int Code, int Mask) Ext) MapFilters(params CanFilter[] filters)
+        {
+            var method = typeof(KvaserCanService).GetMethod("BuildAcceptanceFilters",
+                BindingFlags.Static | BindingFlags.NonPublic)!;
+            var mapped = ((int Code, int Mask)[])method.Invoke(null, new object[] { filters })!;
+            return (mapped[0], mapped[1]);
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_NoRules_AcceptsAllForBothFrameTypes()
+        {
+            var (std, ext) = MapFilters();
+            std.Should().Be((0, 0), "无规则时标准帧硬件全收");
+            ext.Should().Be((0, 0), "无规则时扩展帧硬件全收");
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_MultipleRules_FallsBackToAcceptAll()
+        {
+            // Kvaser 每帧类型仅支持一个验收过滤器，多条 OR 规则无法无损表达 →
+            // 回退全收，由软件过滤精确裁剪（超集语义，不会漏帧）
+            var (std, ext) = MapFilters(
+                CanFilter.IdMask(0x7E8, 0x7FF, isExtended: false),
+                CanFilter.IdMask(0x7E9, 0x7FF, isExtended: false));
+
+            std.Should().Be((0, 0));
+            ext.Should().Be((0, 0));
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_SingleStandardRule_MapsStandardOnly()
+        {
+            var (std, ext) = MapFilters(CanFilter.IdMask(0x7E8, 0x7FF, isExtended: false));
+
+            std.Should().Be(((int)0x7E8, 0x7FF), "标准帧规则可无损下沉");
+            ext.Should().Be((0, 0), "扩展帧保持全收，由软件过滤拒绝");
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_SingleExtendedRule_MapsExtendedOnly()
+        {
+            var (std, ext) = MapFilters(CanFilter.IdMask(0x18DAF100, 0x1FFFFFFF, isExtended: true));
+
+            std.Should().Be((0, 0), "标准帧保持全收，由软件过滤拒绝");
+            ext.Should().Be((unchecked((int)0x18DAF100), 0x1FFFFFFF), "扩展帧规则可无损下沉");
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_UnsignedFrameTypeRule_AppliesToBothWhenRepresentable()
+        {
+            var (std, ext) = MapFilters(CanFilter.IdMask(0x7E8, 0x7FF));
+
+            std.Should().Be(((int)0x7E8, 0x7FF));
+            ext.Should().Be(((int)0x7E8, 0x7FF), "不限帧类型的低 ID 规则可同时下发两种帧类型");
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_UnsignedHighIdRule_DoesNotConstrainStandard()
+        {
+            // ID 高位参与匹配而标准帧高位恒 0 → 该规则不可能命中标准帧，
+            // 不得把高位下发到标准帧验收器（否则驱动可能返回参数错误）
+            var (std, ext) = MapFilters(CanFilter.IdMask(0x18DAF100, 0x1FFFFFFF));
+
+            std.Should().Be((0, 0));
+            ext.Should().Be((unchecked((int)0x18DAF100), 0x1FFFFFFF));
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_TypeOnlyRule_FallsBackToAcceptAll()
+        {
+            // 仅类型规则无法在硬件上“拒绝另一类型”（CANlib 无 reject-all 语义），回退全收
+            var (std, ext) = MapFilters(CanFilter.Standard());
+
+            std.Should().Be((0, 0));
+            ext.Should().Be((0, 0));
+        }
+
+        [Fact]
+        public void KvaserCanService_DeclaresHardwareMaskFilterCapability()
+        {
+            using var service = new KvaserCanService(_logMock.Object);
+            service.Capabilities.Supports(CanCapabilities.MaskFilter).Should().BeTrue(
+                "P1-6 已把单条 IdMask 规则下沉到 canSetAcceptanceFilter，能力位必须声明");
+        }
     }
 }
