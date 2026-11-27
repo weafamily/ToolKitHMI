@@ -128,6 +128,10 @@ namespace Allinone.Services.Can.Hardware
         // ICanTransmitter 实现：直接转发到子类实现的 OnTransmitAsync。
         // 增加 P1 修复：二次校验通道仍处于连接状态（TOCTOU 防护）。
         Task<TransmitResult> ICanTransmitter.TransmitAsync(int channel, CanMessage message, CancellationToken ct)
+            => ((ICanTransmitter)this).TransmitAsync(channel, message, CanSendOptions.Default, ct);
+
+        Task<TransmitResult> ICanTransmitter.TransmitAsync(
+            int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
         {
             if (!_connectedChannels.ContainsKey(channel))
                 return Task.FromResult(TransmitResult.Fail(
@@ -135,8 +139,17 @@ namespace Allinone.Services.Can.Hardware
             if (IsListenOnlyChannel(channel))
                 return Task.FromResult(TransmitResult.Fail(
                     "只听模式(ListenOnly)下禁止发送", CanSendStatus.NotSupported));
-            return OnTransmitAsync(channel, message, ct);
+            return OnTransmitAsync(channel, message, options, ct);
         }
+
+        /// <summary>
+        /// 带发送选项的驱动实现扩展点。默认忽略选项，转发到既有
+        /// <see cref="OnTransmitAsync(int, CanMessage, CancellationToken)"/>；
+        /// 支持 ACK 等待的驱动可覆盖此方法。
+        /// </summary>
+        protected virtual Task<TransmitResult> OnTransmitAsync(
+            int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
+            => OnTransmitAsync(channel, message, ct);
 
         public async Task<bool> ConnectAsync(CanChannelConfig config, CancellationToken ct = default)
         {
@@ -213,7 +226,15 @@ namespace Allinone.Services.Can.Hardware
         /// 校验、远程帧能力检查与策略选择都在此处完成，驱动只需在
         /// <see cref="OnTransmitAsync"/> 中标注具体失败原因。
         /// </summary>
-        public async Task<TransmitResult> TransmitDetailedAsync(CanMessage message, CancellationToken ct = default)
+        public Task<TransmitResult> TransmitDetailedAsync(CanMessage message, CancellationToken ct = default)
+            => TransmitDetailedAsync(message, CanSendOptions.Default, ct);
+
+        /// <summary>
+        /// 发送并返回带分类与投递语义的详细结果。
+        /// <paramref name="options"/> 可请求等待总线 ACK；默认保持“已入队”语义。
+        /// </summary>
+        public async Task<TransmitResult> TransmitDetailedAsync(
+            CanMessage message, CanSendOptions options, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             if (message == null) throw new ArgumentNullException(nameof(message));
@@ -234,7 +255,7 @@ namespace Allinone.Services.Can.Hardware
             if (strategy == null)
                 throw new CanServiceException($"找不到适合当前报文({message})的发送策略");
 
-            return await strategy.TransmitAsync(message.Channel, message, ct);
+            return await strategy.TransmitAsync(message.Channel, message, options, ct);
         }
 
         public async Task StartReceiveAsync(int channel, CancellationToken ct = default)

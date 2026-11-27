@@ -245,6 +245,7 @@ namespace Allinone.Services.Can.Hardware
 
         // ── 热路径日志采样计数（逐帧日志会淹没日志并产生插值分配，按 1/256 采样）──
         private long _txLogCounter;
+        private int _ackDegradationLogged;
         private long _rxCallbackLogCounter;
 
         public TosunCanService() : this(null) { }
@@ -1903,6 +1904,17 @@ namespace Allinone.Services.Can.Hardware
         /// FDLC 按经典 CAN 规则（0-8），避免 <c>tsapp_transmit_can_async</c> 在 FD 通道上行为不一致。
         /// FData 固定 64 字节（TLIBCANFD.FData 声明 SizeConst=64），不足补零。
         /// </summary>
+        protected override Task<TransmitResult> OnTransmitAsync(
+            int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
+        {
+            // TSMaster 的 tsapp_transmit_canfd_async 只保证“已提交”，无总线 ACK 等待语义；
+            // 显式请求 WaitForAck 时降级为 Queued，并只告警一次，避免误导调用方。
+            if (options.WaitForAck && Interlocked.Exchange(ref _ackDegradationLogged, 1) == 0)
+                _log?.Warn("[TOSUN] 驱动不支持 ACK 等待，WaitForAck 请求降级为 Queued");
+
+            return base.OnTransmitAsync(channel, message, options, ct);
+        }
+
         protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage msg, CancellationToken ct)
         {
             ChannelCtx? ctx;

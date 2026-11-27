@@ -24,6 +24,11 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>发送结果</returns>
         Task<TransmitResult> TransmitAsync(int channel, CanMessage message, CancellationToken cancellationToken = default);
+
+        /// <summary>执行报文发送（携带 ACK 等待等发送选项）。</summary>
+        Task<TransmitResult> TransmitAsync(
+            int channel, CanMessage message, CanSendOptions options,
+            CancellationToken cancellationToken = default);
     }
 
     /// <summary>
@@ -45,19 +50,25 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>驱动原始错误码（0 表示驱动未提供）。</summary>
         public int ErrorCode { get; }
 
+        /// <summary>投递语义；失败时为 <see cref="CanTxDelivery.None"/>。</summary>
+        public CanTxDelivery Delivery { get; }
+
         public TransmitResult(
             bool success,
             string errorMessage = "",
             CanSendStatus status = CanSendStatus.Ok,
-            int errorCode = 0)
+            int errorCode = 0,
+            CanTxDelivery delivery = CanTxDelivery.Queued)
         {
             Success = success;
             ErrorMessage = errorMessage ?? string.Empty;
             Status = status;
             ErrorCode = errorCode;
+            Delivery = success ? delivery : CanTxDelivery.None;
         }
 
-        public static TransmitResult Ok() => new(true, "", CanSendStatus.Ok);
+        public static TransmitResult Ok(CanTxDelivery delivery = CanTxDelivery.Queued)
+            => new(true, "", CanSendStatus.Ok, 0, delivery);
 
         public static TransmitResult Fail(
             string error,
@@ -68,7 +79,7 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>转换为 Manager/调用方使用的结果模型。</summary>
         public CanSendResult ToSendResult(long elapsedMicroseconds = 0) =>
             Success
-                ? CanSendResult.Ok(elapsedMicroseconds)
+                ? CanSendResult.Ok(elapsedMicroseconds, Delivery)
                 : CanSendResult.Fail(
                     Status == CanSendStatus.Ok ? CanSendStatus.DriverError : Status,
                     ErrorMessage,

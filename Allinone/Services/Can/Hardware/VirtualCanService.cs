@@ -188,6 +188,14 @@ namespace Allinone.Services.Can.Hardware
             return Task.FromResult(TransmitResult.Ok());
         }
 
+        protected override async Task<TransmitResult> OnTransmitAsync(
+            int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
+        {
+            var result = await OnTransmitAsync(channel, message, ct);
+            // 虚拟总线无真实 ACK 竞争，成功即视为已送达总线
+            return result.Success ? TransmitResult.Ok(CanTxDelivery.BusAck) : result;
+        }
+
         protected override IReadOnlyList<CanChannelInfo> ProbeAvailableChannels()
             => Enumerable.Range(0, _channelCount)
                 .Select(i => new CanChannelInfo

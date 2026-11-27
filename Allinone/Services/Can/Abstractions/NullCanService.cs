@@ -56,6 +56,11 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>发送失败（驱动未初始化），分类为 NotSupported。</summary>
         public Task<TransmitResult> TransmitDetailedAsync(
             CanMessage message, CancellationToken cancellationToken = default)
+            => TransmitDetailedAsync(message, CanSendOptions.Default, cancellationToken);
+
+        /// <summary>发送失败（驱动未初始化），分类为 NotSupported。</summary>
+        public Task<TransmitResult> TransmitDetailedAsync(
+            CanMessage message, CanSendOptions options, CancellationToken cancellationToken = default)
             => Task.FromResult(TransmitResult.Fail(
                 "CAN 服务不可用（驱动未加载）", CanSendStatus.NotSupported));
 

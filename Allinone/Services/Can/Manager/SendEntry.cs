@@ -12,16 +12,27 @@ namespace Allinone.Services.Can.Manager
         /// <summary>待发送报文</summary>
         public CanMessage Message { get; }
 
+        /// <summary>发送选项（ACK 等待等）；默认不等待 ACK。</summary>
+        public CanSendOptions Options { get; }
+
         /// <summary>
-        /// 发送完成信号：Ok=硬件发送成功；QueueEvicted/QueueFull/QueueClosed 等=未发送原因；
+        /// 发送完成信号：Ok=驱动已接受（Queued）或已确认总线 ACK（BusAck）；
+        /// QueueEvicted/QueueFull/QueueClosed 等=未发送原因；
         /// Canceled=排空/取消（TaskCanceledException）。
         /// </summary>
         public TaskCompletionSource<CanSendResult> Tcs { get; }
 
-        /// <summary>创建发送队列条目。</summary>
+        /// <summary>创建发送队列条目（默认发送选项）。</summary>
         public SendEntry(CanMessage message, TaskCompletionSource<CanSendResult> tcs)
+            : this(message, CanSendOptions.Default, tcs)
+        {
+        }
+
+        /// <summary>创建发送队列条目（携带发送选项）。</summary>
+        public SendEntry(CanMessage message, CanSendOptions options, TaskCompletionSource<CanSendResult> tcs)
         {
             Message = message;
+            Options = options;
             Tcs = tcs;
         }
     }

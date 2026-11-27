@@ -24,12 +24,16 @@ namespace Allinone.Services.Can.Strategy
         }
 
         public Task<TransmitResult> TransmitAsync(int channel, CanMessage message, CancellationToken ct = default)
+            => TransmitAsync(channel, message, CanSendOptions.Default, ct);
+
+        public Task<TransmitResult> TransmitAsync(
+            int channel, CanMessage message, CanSendOptions options, CancellationToken ct = default)
         {
             if (message.DataLength > 64)
                 return Task.FromResult(TransmitResult.Fail(
                     "CAN FD 帧数据长度不能超过 64 字节", CanSendStatus.InvalidFrame));
 
-            return _transmitter.TransmitAsync(channel, message, ct);
+            return _transmitter.TransmitAsync(channel, message, options, ct);
         }
     }
 }

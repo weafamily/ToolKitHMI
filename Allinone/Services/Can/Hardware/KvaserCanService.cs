@@ -140,6 +140,18 @@ namespace Allinone.Services.Can.Hardware
         [DllImport("canlib32.dll", EntryPoint = "canReadErrorCounters")]
         private static extern int canReadErrorCountersNative(int handle, out int txErr, out int rxErr, out int overErr);
 
+        // ── 原生 canWriteWait 直通（P/Invoke）：等待总线 ACK 的发送 ──
+        // 包装层未封装该入口；timeout 单位毫秒。等待期间占用原生调用租约，
+        // 多通道并发时可能排队，调用方应使用较短超时。
+        [DllImport("canlib32.dll", EntryPoint = "canWriteWait")]
+        private static extern int canWriteWaitNative(
+            int handle, int id, byte[] msg, uint dlc, uint flags, uint timeoutMs);
+
+        /// <summary>DLC=0 时用于原生封送的非空缓冲（避免空数组指针语义差异）。</summary>
+        private static readonly byte[] s_emptyTxBuffer = new byte[1];
+
+        private int _ackFallbackLogged;
+
         // canIOCTL_SET_ERROR_FRAMES_REPORTING（canlib.h L2984，包装层未封装此成员）：
         // 仅控制"接收到的错误帧"是否进入 canRead 队列（canMSG_ERROR_FRAME），且官方
         // 默认已开启。注意：自身发送未获 ACK 不产生 canRead 错误帧事件（canMSGERR_*
@@ -741,6 +753,73 @@ namespace Allinone.Services.Can.Hardware
             || status == Canlib.canStatus.canERR_NOTINITIALIZED
             || status == Canlib.canStatus.canERR_NOCHANNELS;
 
+        protected override async Task<TransmitResult> OnTransmitAsync(
+            int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
+        {
+            if (!options.WaitForAck)
+                return await base.OnTransmitAsync(channel, message, options, ct);
+
+            return await TransmitWaitAckAsync(channel, message, options, ct);
+        }
+
+        /// <summary>
+        /// 等待总线 ACK 的发送路径（canWriteWait）。
+        /// 驱动/旧版 CANlib 不提供该入口时降级为 canWrite + Queued，不阻断发送。
+        /// </summary>
+        private async Task<TransmitResult> TransmitWaitAckAsync(
+            int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
+        {
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
+                    return TransmitResult.Fail("通道未连接", CanSendStatus.NotConnected);
+            }
+
+            int flags = BuildTxFlags(message);
+            uint timeoutMs = (uint)Math.Clamp(options.AckTimeoutMs, 1, 60_000);
+
+            Canlib.canStatus status;
+            try
+            {
+                status = await Task.Run(() => RunNative(() => (Canlib.canStatus)canWriteWaitNative(
+                    rt.Handle, (int)message.Id, GetTxPayload(message),
+                    (uint)message.DataLength, (uint)flags, timeoutMs)), ct);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                if (Interlocked.Exchange(ref _ackFallbackLogged, 1) == 0)
+                    _log?.Warn("[Kvaser] canWriteWait 不可用，WaitForAck 降级为 canWrite（Queued）");
+                return await base.OnTransmitAsync(channel, message, options, ct);
+            }
+
+            if (status == Canlib.canStatus.canOK)
+                return TransmitResult.Ok(CanTxDelivery.BusAck);
+
+            return TransmitResult.Fail(
+                $"等待总线 ACK 失败: {GetKvaserErrorDesc((int)status)}",
+                status == Canlib.canStatus.canERR_TIMEOUT
+                    ? CanSendStatus.Timeout
+                    : CanSendStatus.DriverError,
+                (int)status);
+        }
+
+        private static int BuildTxFlags(CanMessage message)
+        {
+            // 标准帧与扩展帧互斥，由显式扩展标志决定，不再按 ID 范围推断（支持低 ID 扩展帧）
+            int flags = message.IsExtended ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
+            if (message.IsCanFd)
+            {
+                flags |= Canlib.canFDMSG_FDF; // 启用 FD 格式
+                if (message.BitRateSwitch)
+                    flags |= Canlib.canFDMSG_BRS; // 数据段切换到更高比特率
+            }
+            return flags;
+        }
+
+        private static byte[] GetTxPayload(CanMessage message)
+            => message.DataLength == 0 ? s_emptyTxBuffer : message.Data;
+
         protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
         {
             ChannelRuntime? rt;
@@ -750,20 +829,14 @@ namespace Allinone.Services.Can.Hardware
                     return TransmitResult.Fail("通道未连接", CanSendStatus.NotConnected);
             }
 
-// 标准帧与扩展帧互斥，由显式扩展标志决定，不再按 ID 范围推断（支持低 ID 扩展帧）
-            int flags = message.IsExtended ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
-            if (message.IsCanFd)
-            {
-                flags |= Canlib.canFDMSG_FDF; // 启用 FD 格式
-                if (message.BitRateSwitch)
-                    flags |= Canlib.canFDMSG_BRS; // 启用比特率切换，表示该帧在数据段切换到更高的比特率
-            }
+            int flags = BuildTxFlags(message);
 
             var result = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
                 // P0-5：canWrite 为原生调用，经 RunNative 租约门卫
-                return RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags));
+                return RunNative(() => Canlib.canWrite(
+                    rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags));
             }, ct);
 
             if (result == Canlib.canStatus.canOK)
@@ -781,7 +854,8 @@ namespace Allinone.Services.Can.Hardware
                         CanSendStatus.Timeout, (int)result);
 
                 // 重试一次
-                result = await Task.Run(() => RunNative(() => Canlib.canWrite(rt.Handle, (int)message.Id, message.Data, message.DataLength, flags)), ct);
+                result = await Task.Run(() => RunNative(() => Canlib.canWrite(
+                    rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags)), ct);
                 if (result == Canlib.canStatus.canOK)
                 {
                     return TransmitResult.Ok();

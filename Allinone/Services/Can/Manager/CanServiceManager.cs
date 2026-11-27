@@ -533,11 +533,30 @@ namespace Allinone.Services.Can.Manager
         /// 供批量发送、重试策略与统计归因。取消与释放语义保持不变。
         /// </para>
         /// </summary>
-        public async Task<CanSendResult> SendFrameAsync(CanMessage message, CancellationToken ct = default)
+        public Task<CanSendResult> SendFrameAsync(CanMessage message, CancellationToken ct = default)
+            => SendFrameAsync(message, CanSendOptions.Default, ct);
+
+        /// <summary>
+        /// 异步发送单帧并返回带失败分类与投递语义的详细结果。
+        /// <para>
+        /// <paramref name="options"/> 可请求等待总线 ACK；默认选项保持“已入队”语义。
+        /// 等待 ACK 的超时会被限制在 1~60000 ms。
+        /// </para>
+        /// </summary>
+        public async Task<CanSendResult> SendFrameAsync(
+            CanMessage message, CanSendOptions options, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
-            if (_sendQueue.TryEnqueue(message, out var completion))
+            if (options.WaitForAck)
+            {
+                if (options.AckTimeoutMs <= 0)
+                    options = options with { AckTimeoutMs = 1000 };
+                else if (options.AckTimeoutMs > 60_000)
+                    options = options with { AckTimeoutMs = 60_000 };
+            }
+
+            if (_sendQueue.TryEnqueue(message, options, out var completion))
             {
                 // 让路信号：入队即视为高优先级发送占用（排队+在途），
                 // 条目无论成功、淘汰、取消还是排空，完成信号都会触发一次，在此归还。
@@ -902,7 +921,11 @@ namespace Allinone.Services.Can.Manager
 
                 // 阶段 1：优先使用详细发送结果，让驱动在边界处标注超时/仲裁丢失/未连接；
                 // 兼容仅实现 ICanService.TransmitAsync 的旧实现。
-                var detailed = await svc.TransmitDetailedAsync(entry.Message, _sendLoopCts.Token);
+                // 默认路径沿用旧接口（保持既有 mock/第三方实现兼容）；
+                // 仅显式请求 ACK 时才走带选项的新接口。
+                var detailed = entry.Options.WaitForAck
+                    ? await svc.TransmitDetailedAsync(entry.Message, entry.Options, _sendLoopCts.Token)
+                    : await svc.TransmitDetailedAsync(entry.Message, _sendLoopCts.Token);
                 entry.Tcs.TrySetResult(detailed.ToSendResult(ElapsedUs()));
             }
             catch (OperationCanceledException)

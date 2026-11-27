@@ -70,8 +70,17 @@ namespace Allinone.Services.Can.Common
         /// </summary>
         public Exception? Exception { get; init; }
 
+        /// <summary>
+        /// 投递语义：成功时为 <see cref="CanTxDelivery.Queued"/> 或 <see cref="CanTxDelivery.BusAck"/>，
+        /// 失败时为 <see cref="CanTxDelivery.None"/>。
+        /// </summary>
+        public CanTxDelivery Delivery { get; init; }
+
         /// <summary>是否发送成功。</summary>
         public bool IsSuccess => Status == CanSendStatus.Ok;
+
+        /// <summary>是否已得到总线 ACK（仅当驱动支持并请求了 ACK 等待）。</summary>
+        public bool IsAcknowledged => IsSuccess && Delivery == CanTxDelivery.BusAck;
 
         /// <summary>
         /// 是否值得重试（阶段 3 的 TxRetryPolicy 使用）：
@@ -86,8 +95,9 @@ namespace Allinone.Services.Can.Common
         };
 
         /// <summary>构造成功结果。</summary>
-        public static CanSendResult Ok(long elapsedMicroseconds = 0) =>
-            new(CanSendStatus.Ok, 0, elapsedMicroseconds);
+        public static CanSendResult Ok(
+            long elapsedMicroseconds = 0, CanTxDelivery delivery = CanTxDelivery.Queued) =>
+            new(CanSendStatus.Ok, 0, elapsedMicroseconds) { Delivery = delivery };
 
         /// <summary>构造失败结果。</summary>
         public static CanSendResult Fail(
@@ -103,6 +113,7 @@ namespace Allinone.Services.Can.Common
             return new CanSendResult(status, errorCode, elapsedMicroseconds, detail)
             {
                 Exception = exception,
+                Delivery = CanTxDelivery.None,
             };
         }
 

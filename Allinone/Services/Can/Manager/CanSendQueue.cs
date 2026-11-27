@@ -51,8 +51,17 @@ namespace Allinone.Services.Can.Manager
         /// 返回 true 表示报文已进入队列（不等同于硬件发送成功）。
         /// </summary>
         public bool TryEnqueue(CanMessage message, out Task<CanSendResult> completion)
+            => TryEnqueue(message, CanSendOptions.Default, out completion);
+
+        /// <summary>
+        /// 入队报文（携带发送选项）并返回本条目完成信号。
+        /// 满时按淘汰策略处理：DropOldest → 弹出最旧条目并完成其 TCS(QueueEvicted) + Warn；
+        /// RejectNew → 本条目立即完成(QueueFull) 并返回 false。
+        /// 返回 true 表示报文已进入队列（不等同于硬件发送成功）。
+        /// </summary>
+        public bool TryEnqueue(CanMessage message, CanSendOptions options, out Task<CanSendResult> completion)
         {
-            var entry = new SendEntry(message,
+            var entry = new SendEntry(message, options,
                 new TaskCompletionSource<CanSendResult>(TaskCreationOptions.RunContinuationsAsynchronously));
             completion = entry.Tcs.Task;
 

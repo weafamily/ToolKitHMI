@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Allinone.Services.Can.Common;
@@ -34,6 +35,20 @@ namespace Allinone.Tests.Services
             // 容量不超限；新条目仍在队列等待消费
             queue.Count.Should().Be(CanSendQueue.MaxCapacity);
             completions[CanSendQueue.MaxCapacity].IsCompleted.Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task TryEnqueue_WithAckOptions_EntryCarriesOptions()
+        {
+            using var queue = new CanSendQueue();
+            var options = CanSendOptions.RequireAck(250);
+
+            queue.TryEnqueue(MakeMessage(1), options, out _).Should().BeTrue();
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await using var enumerator = queue.ReadAllAsync(cts.Token).GetAsyncEnumerator();
+            (await enumerator.MoveNextAsync()).Should().BeTrue();
+            enumerator.Current.Options.Should().Be(options, "发送选项必须随条目进入消费循环");
         }
 
         [Fact]

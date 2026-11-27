@@ -475,6 +475,87 @@ namespace Allinone.Tests.Services
                 "旧 bool 接口语义保持不变，内部走详细结果模型");
         }
 
+        // ──────────────────────────── P0-2：发送语义 / ACK ────────────────────────────
+
+        [Fact]
+        public async Task SendFrameAsync_WithAckOptions_DelegatesOptionsAndReturnsBusAck()
+        {
+            CanSendOptions captured = default;
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(
+                    It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CanSendOptions, CancellationToken>((_, o, _) => captured = o)
+                .ReturnsAsync(TransmitResult.Ok(CanTxDelivery.BusAck));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(
+                MakeMessage(0x130), CanSendOptions.RequireAck(200));
+
+            captured.WaitForAck.Should().BeTrue("ACK 选项必须透传到驱动层");
+            captured.AckTimeoutMs.Should().Be(200);
+            result.IsSuccess.Should().BeTrue();
+            result.Delivery.Should().Be(CanTxDelivery.BusAck);
+            result.IsAcknowledged.Should().BeTrue();
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_AckTimeoutOutOfRange_IsClamped()
+        {
+            CanSendOptions captured = default;
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(
+                    It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CanSendOptions, CancellationToken>((_, o, _) => captured = o)
+                .ReturnsAsync(TransmitResult.Ok(CanTxDelivery.BusAck));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            await manager.SendFrameAsync(MakeMessage(0x131), CanSendOptions.RequireAck(0));
+            captured.AckTimeoutMs.Should().Be(1000, "非正超时统一回落到 1000ms");
+
+            await manager.SendFrameAsync(MakeMessage(0x132), CanSendOptions.RequireAck(999_999));
+            captured.AckTimeoutMs.Should().Be(60_000, "超时上限为 60000ms");
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_DriverReturnsQueued_SucceedsButNotAcknowledged()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(
+                    It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(TransmitResult.Ok());
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(MakeMessage(0x133), CanSendOptions.RequireAck(100));
+
+            result.IsSuccess.Should().BeTrue("已入队仍算发送成功");
+            result.Delivery.Should().Be(CanTxDelivery.Queued);
+            result.IsAcknowledged.Should().BeFalse("未收到总线 ACK 时不得误报已确认");
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_WaitAckTimeoutResult_ReturnsTimeout()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(
+                    It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(TransmitResult.Fail("等待总线 ACK 失败", CanSendStatus.Timeout, -7));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+
+            var result = await manager.SendFrameAsync(MakeMessage(0x134), CanSendOptions.RequireAck(100));
+
+            result.Status.Should().Be(CanSendStatus.Timeout);
+            result.ErrorCode.Should().Be(-7);
+            result.IsAcknowledged.Should().BeFalse();
+        }
+
         // ──────────────────── 阶段 2：能力接口多态分派 ────────────────────
 
         [Fact]

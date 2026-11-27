@@ -108,6 +108,21 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task TransmitDetailed_WithAckRequest_ReturnsBusAck()
+        {
+            var session = NewSession();
+            using var service = new VirtualCanService(session);
+
+            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+
+            var message = new CanMessage(0, 0, 0x301, new byte[] { 0x01 }, CanDirectionType.Tx);
+            var result = await service.TransmitDetailedAsync(message, CanSendOptions.RequireAck(100));
+
+            result.Success.Should().BeTrue();
+            result.Delivery.Should().Be(CanTxDelivery.BusAck, "虚拟总线无真实 ACK 竞争，成功即视为已送达");
+        }
+
+        [Fact]
         public async Task Transmit_ZeroLengthFrame_EchoedWithEmptyData()
         {
             var session = NewSession();
