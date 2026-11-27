@@ -50,6 +50,65 @@ namespace Allinone.Services.Can.Manager
             get { _serviceLock.EnterReadLock(); try { return _currentType; } finally { _serviceLock.ExitReadLock(); } }
         }
 
+        /// <summary>
+        /// 当前驱动的能力声明：仅识别实现了 <see cref="ICanCapabilityProvider"/> 的服务，
+        /// 其余（含空对象）按 None 处理，调用方据此降级，不影响收发主路径。
+        /// </summary>
+        public CanCapabilities Capabilities
+        {
+            get
+            {
+                _serviceLock.EnterReadLock();
+                try
+                {
+                    return _currentService is ICanCapabilityProvider provider
+                        ? provider.Capabilities
+                        : CanCapabilities.None;
+                }
+                finally { _serviceLock.ExitReadLock(); }
+            }
+        }
+
+        /// <summary>
+        /// 转发当前驱动的控制器状态查询；驱动未实现 <see cref="ICanDiagnostics"/>
+        /// 或能力位不含 <see cref="CanCapabilities.BusState"/> 时返回 Unknown。
+        /// </summary>
+        public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ICanService service;
+            _serviceLock.EnterReadLock();
+            try { service = _currentService; }
+            finally { _serviceLock.ExitReadLock(); }
+
+            if (service is ICanDiagnostics diagnostics
+                && service is ICanCapabilityProvider provider
+                && provider.Capabilities.Supports(CanCapabilities.BusState))
+            {
+                return diagnostics.GetBusStateAsync(channel, cancellationToken);
+            }
+            return Task.FromResult(CanBusState.Unknown);
+        }
+
+        /// <summary>
+        /// 转发当前驱动的错误计数器查询；驱动未实现 <see cref="ICanDiagnostics"/>
+        /// 或能力位不含 <see cref="CanCapabilities.ErrorCounters"/> 时返回 null。
+        /// </summary>
+        public Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ICanService service;
+            _serviceLock.EnterReadLock();
+            try { service = _currentService; }
+            finally { _serviceLock.ExitReadLock(); }
+
+            if (service is ICanDiagnostics diagnostics
+                && service is ICanCapabilityProvider provider
+                && provider.Capabilities.Supports(CanCapabilities.ErrorCounters))
+            {
+                return diagnostics.GetErrorCountersAsync(channel, cancellationToken);
+            }
+            return Task.FromResult<CanErrorCounters?>(null);
+        }
+
         /// <summary>当前服务是否可用（空对象 / 已释放视为不可用）</summary>
         public bool IsAvailable
         {

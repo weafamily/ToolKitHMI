@@ -1,0 +1,30 @@
+using System.Threading;
+using System.Threading.Tasks;
+using Allinone.Services.Can.Common;
+
+namespace Allinone.Services.Can.Abstractions
+{
+    /// <summary>
+    /// 驱动诊断能力（可选接口）。
+    /// <para>
+    /// 实现该接口表示驱动**具备**获取诊断信息的通道，但某能力是否可用仍以
+    /// <see cref="CanCapabilities.BusState"/> / <see cref="CanCapabilities.ErrorCounters"/> 为准：
+    /// 未声明能力位时调用方不应发起查询（与阶段 1 的能力模型保持一致）。
+    /// 未实现该接口的驱动由 Manager 统一返回 <see cref="CanBusState.Unknown"/> / <c>null</c>。
+    /// </para>
+    /// </summary>
+    public interface ICanDiagnostics
+    {
+        /// <summary>
+        /// 获取通道当前 CAN 控制器状态。
+        /// 不支持时返回 <see cref="CanBusState.Unknown"/>；可能为缓存快照（非实时）。
+        /// </summary>
+        Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 获取通道错误计数器快照。
+        /// 不支持时返回 <c>null</c>；可能为缓存快照（非实时）。
+        /// </summary>
+        Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default);
+    }
+}

@@ -385,12 +385,26 @@ namespace Allinone
             containerRegistry.RegisterSingleton<TosunCanService>();
             containerRegistry.RegisterSingleton<KvaserCanService>();
 
+            // 开发入口：虚拟 CAN 驱动（dev-options.json 或环境变量 ALLINONE_ENABLE_VIRTUAL_CAN 开启）。
+            // 未开启时不注册、驱动下拉框也不显示，运行时行为与引入前完全一致。
+            if (DevFeatureFlags.VirtualCanEnabled)
+            {
+                containerRegistry.RegisterSingleton<VirtualCanService>(sp =>
+                    new VirtualCanService(
+                        "virtual-default",
+                        VirtualCanService.DefaultChannelCount,
+                        sp.Resolve<ILogService>(),
+                        enableDemoTraffic: DevFeatureFlags.VirtualCanDemoTraffic));
+            }
+
             // 注册 CAN 服务工厂（通过接口注册，避免依赖具体类）
             containerRegistry.RegisterSingleton<ICanServiceFactory>(sp =>
             {
                 var factory = new CanServiceFactory(sp);
                 factory.Register<TosunCanService>(CanHardwareType.TOSUN);
                 factory.Register<KvaserCanService>(CanHardwareType.KVASER);
+                if (DevFeatureFlags.VirtualCanEnabled)
+                    factory.Register<VirtualCanService>(CanHardwareType.VIRTUAL);
                 return factory;
             });
 

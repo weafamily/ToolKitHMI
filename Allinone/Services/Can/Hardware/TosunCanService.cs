@@ -19,9 +19,68 @@ using Allinone.Models.Can;
 
 namespace Allinone.Services.Can.Hardware
 {
-    public sealed class TosunCanService : HardwareServiceBase, ICanDeviceScanner
+    public sealed class TosunCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics
     {
         public override CanHardwareType HardwareType => CanHardwareType.TOSUN;
+
+        /// <summary>
+        /// TOSUN 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数。
+        /// <para>
+        /// 阶段 2B 探测结论：Interop.TSMasterAPI(2026.3.16) 的 <c>TLIBCANBusStatistics</c> 仅提供
+        /// 负载率与帧计数（含 <c>cbsAllErrorFrame</c>），没有 BusState / TEC / REC 导出，
+        /// 也无通道状态类 API；故不声明 <see cref="CanCapabilities.BusState"/> /
+        /// <see cref="CanCapabilities.ErrorCounters"/>，也不实现 <see cref="ICanDiagnostics"/>，
+        /// UI 按能力位显示占位 "--"。
+        /// </para>
+        /// <para>
+        /// 方案 A（内部系统变量桥接）：连接成功后枚举 <c>StatisticsCAN&lt;n&gt;.*</c> 内部变量，
+        /// 若成功发现控制器状态 / 错误计数变量，动态追加 <see cref="CanCapabilities.BusState"/>
+        /// 与 <see cref="CanCapabilities.ErrorCounters"/>；探测失败则保持不声明。
+        /// </para>
+        /// </summary>
+        public override CanCapabilities Capabilities
+        {
+            get
+            {
+                var capabilities = CanCapabilities.ClassicCan
+                    | CanCapabilities.CanFd
+                    | CanCapabilities.BitRateSwitch
+                    | CanCapabilities.ExtendedId
+                    | CanCapabilities.BusUsage
+                    | CanCapabilities.ErrorFrameCount;
+
+                if (_diagnosticsDiscovered)
+                    capabilities |= CanCapabilities.BusState | CanCapabilities.ErrorCounters;
+
+                return capabilities;
+            }
+        }
+
+        // ── 方案 A：内部系统变量桥接（控制器状态 / TEC / REC）────────────────────
+        private readonly object _diagMapLock = new();
+        private readonly Dictionary<int, TosunDiagnosticMap> _diagnosticMaps = new();
+        private volatile bool _diagnosticsDiscovered;
+
+        /// <summary>
+        /// 每通道探测到的诊断系统变量名（TSMaster 内部变量，单字段上限 32 字节）。
+        /// </summary>
+        private sealed class TosunDiagnosticMap
+        {
+            public string? ControllerStatusName;
+            public TLIBSystemVarType ControllerStatusType;
+            public string? TransmitErrorName;
+            public TLIBSystemVarType TransmitErrorType;
+            public string? ReceiveErrorName;
+            public TLIBSystemVarType ReceiveErrorType;
+
+            /// <summary>上次记录的控制器状态原值（仅用于标定日志，NaN = 尚未记录）。</summary>
+            public double LastRawStatus = double.NaN;
+
+            public bool HasAny =>
+                ControllerStatusName != null || TransmitErrorName != null || ReceiveErrorName != null;
+
+            public bool HasErrorCounters => TransmitErrorName != null || ReceiveErrorName != null;
+        }
 
         #region 常量
         /// <summary>tsapp_get_mapping 循环上限（TSMaster 最大逻辑通道数）</summary>
@@ -1416,6 +1475,10 @@ namespace Allinone.Services.Can.Hardware
                                (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000.0f}k BRS={config.EnableBitRateSwitch}" : "") +
                                $" device={deviceName}({deviceSubType})");
 
+                    // 方案 A：探测 TSMaster 内部统计系统变量（控制器状态 / TEC / REC）。
+                    // 失败仅记日志并降级为 "--"，不影响连接与收发。
+                    ProbeDiagnosticSystemVariables(config.ChannelNumber);
+
                     // 连接成功：快照设备标识 + 注册 TSMaster 原生 USB 拔出事件（方案 C 热插拔精确检测）。
                     // Serial 唯一来源 = server 映射缓存（GetCurrentChannelMappings 经 TLIBHWInfo.FSerialString 填充），
                     // 与拔出事件回调的 ASerial 参数精确比对，确保只对本设备被拔出做出反应。
@@ -1647,7 +1710,8 @@ namespace Allinone.Services.Can.Hardware
                             isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                             isCanFd: isFd,
                             bitRateSwitch: isFd && fm.FIsBRS,
-                            isExtended: fm.FIsExt));
+                            isExtended: fm.FIsExt,
+                            systemTimestampUs: CanTime.NowUnixMicroseconds()));
                     }
                     catch (Exception ex)
                     {
@@ -1937,6 +2001,272 @@ namespace Allinone.Services.Can.Hardware
             if (!_isGloballyConnected)
                 return Task.FromResult(-1L);
             return Task.FromResult(Volatile.Read(ref _rxErrorFrameCount));
+        }
+
+        /// <summary>
+        /// 方案 A：读取控制器状态（来自 TSMaster 内部统计系统变量）。
+        /// <para>
+        /// 状态值按 TSMaster 常见约定映射：0=ErrorActive、1=ErrorWarning、2=ErrorPassive、3=BusOff；
+        /// 未识别值返回 <see cref="CanBusState.Unknown"/> 并记录原始值，便于实机标定后调整映射。
+        /// </para>
+        /// </summary>
+        public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            if (!_isGloballyConnected)
+                return Task.FromResult(CanBusState.Unknown);
+
+            var map = GetDiagnosticMap(channel);
+            if (map?.ControllerStatusName == null)
+                return Task.FromResult(CanBusState.Unknown);
+
+            try
+            {
+                if (!TryReadTosunSystemVariable(map.ControllerStatusName, map.ControllerStatusType, out double raw))
+                    return Task.FromResult(CanBusState.Unknown);
+
+                var state = MapTosunControllerStatus(raw);
+
+                // 标定辅助：原值发生变化时以 Info 记录一次，便于对照 TSMaster GUI 校准映射，
+                // 避免每个轮询周期刷 Debug 日志。
+                lock (_diagMapLock)
+                {
+                    if (double.IsNaN(map.LastRawStatus) || map.LastRawStatus != raw)
+                    {
+                        map.LastRawStatus = raw;
+                        _log?.Info($"[TOSUN] CH{channel} 控制器状态原值 {raw} → {state}");
+                    }
+                }
+
+                return Task.FromResult(state);
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[TOSUN] 读取控制器状态异常 (Ch{channel}): {ex.Message}");
+                return Task.FromResult(CanBusState.Unknown);
+            }
+        }
+
+        /// <summary>
+        /// 方案 A：读取错误计数器（来自 TSMaster 内部统计系统变量）。
+        /// 只有 TEC 没有 REC 时，<see cref="CanErrorCounters.Rec"/> 为 <c>null</c>（未知），不会伪造成 0。
+        /// </summary>
+        public Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            if (!_isGloballyConnected)
+                return Task.FromResult<CanErrorCounters?>(null);
+
+            var map = GetDiagnosticMap(channel);
+            if (map == null || !map.HasErrorCounters)
+                return Task.FromResult<CanErrorCounters?>(null);
+
+            try
+            {
+                int? tec = null, rec = null;
+
+                if (map.TransmitErrorName != null
+                    && TryReadTosunSystemVariable(map.TransmitErrorName, map.TransmitErrorType, out double tecValue))
+                    tec = (int)Math.Round(tecValue);
+
+                if (map.ReceiveErrorName != null
+                    && TryReadTosunSystemVariable(map.ReceiveErrorName, map.ReceiveErrorType, out double recValue))
+                    rec = (int)Math.Round(recValue);
+
+                if (tec == null && rec == null)
+                    return Task.FromResult<CanErrorCounters?>(null);
+
+                return Task.FromResult<CanErrorCounters?>(new CanErrorCounters(tec, rec, 0));
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[TOSUN] 读取错误计数器异常 (Ch{channel}): {ex.Message}");
+                return Task.FromResult<CanErrorCounters?>(null);
+            }
+        }
+
+        /// <summary>
+        /// 方案 A：探测 TSMaster 内部统计系统变量（<c>StatisticsCAN&lt;n&gt;.*</c>）。
+        /// 成功发现后动态追加 BusState / ErrorCounters 能力位；失败仅记日志。
+        /// 变量由 <c>tsapp_enable_bus_statistics</c> 创建，可能存在短暂延迟，首次未发现时延迟重试一次。
+        /// </summary>
+        private void ProbeDiagnosticSystemVariables(int channel, int attempt = 0)
+        {
+            if (!CanDiagnosticsOptions.TosunSystemVariablesEnabled)
+                return;
+
+            try
+            {
+                int internalCount = 0, userCount = 0;
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_count(ref internalCount, ref userCount));
+                if (ret != 0 || internalCount <= 0)
+                {
+                    _log?.Debug($"[TOSUN] 诊断变量探测：count ret={ret}, internal={internalCount}");
+                    return;
+                }
+
+                string prefix = $"StatisticsCAN{channel + 1}.";
+                var map = new TosunDiagnosticMap();
+                var discoveredNames = new List<string>();
+
+                for (int i = 0; i < internalCount; i++)
+                {
+                    var def = new TLIBSystemVarDef
+                    {
+                        FName = new byte[32],
+                        FCategory = new byte[32],
+                        FComment = new byte[32],
+                        FUnit = new byte[32],
+                    };
+
+                    int r = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_def_by_index(false, i, ref def));
+                    if (r != 0) continue;
+
+                    string name = DecodeFixedString(def.FName);
+                    if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    discoveredNames.Add(name);
+
+                    string suffix = name.Substring(prefix.Length);
+
+                    if (map.ControllerStatusName == null
+                        && ContainsAny(suffix, "ControllerStatus", "ControllerState", "BusState", "Status"))
+                    {
+                        map.ControllerStatusName = name;
+                        map.ControllerStatusType = def.FDataType;
+                    }
+                    else if (map.TransmitErrorName == null
+                        && ContainsAny(suffix, "TransmitError", "TxError", "TxErr", "TEC"))
+                    {
+                        map.TransmitErrorName = name;
+                        map.TransmitErrorType = def.FDataType;
+                    }
+                    else if (map.ReceiveErrorName == null
+                        && ContainsAny(suffix, "ReceiveError", "RxError", "RxErr", "REC"))
+                    {
+                        map.ReceiveErrorName = name;
+                        map.ReceiveErrorType = def.FDataType;
+                    }
+                }
+
+                lock (_diagMapLock) { _diagnosticMaps[channel] = map; }
+                if (map.HasAny) _diagnosticsDiscovered = true;
+
+                if (discoveredNames.Count > 0)
+                    _log?.Info($"[TOSUN] CH{channel} 统计变量: {string.Join(", ", discoveredNames)}");
+
+                if (map.HasAny)
+                {
+                    _log?.Info($"[TOSUN] CH{channel} 诊断变量已就绪: status={map.ControllerStatusName ?? "-"}, " +
+                               $"TEC={map.TransmitErrorName ?? "-"}, REC={map.ReceiveErrorName ?? "-"}");
+                }
+                else if (attempt == 0)
+                {
+                    _log?.Info($"[TOSUN] CH{channel} 暂未发现诊断变量（prefix={prefix}），1.2s 后重试一次");
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await Task.Delay(1200).ConfigureAwait(false);
+                            if (_isGloballyConnected)
+                                ProbeDiagnosticSystemVariables(channel, attempt + 1);
+                        }
+                        catch (Exception ex)
+                        {
+                            _log?.Debug($"[TOSUN] 诊断变量延迟探测异常: {ex.Message}");
+                        }
+                    });
+                }
+                else
+                {
+                    _log?.Info($"[TOSUN] CH{channel} 未发现诊断变量，BusState/TEC/REC 保持不可用（UI 显示 --）");
+                }
+            }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[TOSUN] 诊断变量探测异常: {ex.Message}");
+            }
+        }
+
+        /// <summary>按定义类型读取 TSMaster 内部系统变量；类型不支持或调用失败返回 false。</summary>
+        private bool TryReadTosunSystemVariable(string name, TLIBSystemVarType type, out double value)
+        {
+            value = 0;
+            switch (type)
+            {
+                case TLIBSystemVarType.lsvtInt32:
+                {
+                    int v = 0;
+                    int r = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_int32(name, ref v));
+                    value = v;
+                    return r == 0;
+                }
+                case TLIBSystemVarType.lsvtUInt32:
+                {
+                    uint v = 0;
+                    int r = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_uint32(name, ref v));
+                    value = v;
+                    return r == 0;
+                }
+                case TLIBSystemVarType.lsvtInt64:
+                {
+                    long v = 0;
+                    int r = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_int64(name, ref v));
+                    value = v;
+                    return r == 0;
+                }
+                case TLIBSystemVarType.lsvtUInt64:
+                {
+                    ulong v = 0;
+                    int r = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_uint64(name, ref v));
+                    value = v;
+                    return r == 0;
+                }
+                case TLIBSystemVarType.lsvtDouble:
+                {
+                    double v = 0;
+                    int r = RunNative(() => OfficialTsMasterApi.tsapp_get_system_var_double(name, ref v));
+                    value = v;
+                    return r == 0;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        private TosunDiagnosticMap? GetDiagnosticMap(int channel)
+        {
+            lock (_diagMapLock)
+                return _diagnosticMaps.TryGetValue(channel, out var map) ? map : null;
+        }
+
+        /// <summary>
+        /// 控制器状态值映射（需实机标定）：0=Active、1=Warning、2=Passive、3=BusOff，其余 Unknown。
+        /// </summary>
+        private static CanBusState MapTosunControllerStatus(double raw) => raw switch
+        {
+            0 => CanBusState.ErrorActive,
+            1 => CanBusState.ErrorWarning,
+            2 => CanBusState.ErrorPassive,
+            3 => CanBusState.BusOff,
+            _ => CanBusState.Unknown,
+        };
+
+        /// <summary>解码定长字节数组中的 C 字符串（最多 32 字节，NUL 截断）。</summary>
+        private static string DecodeFixedString(byte[] buffer)
+        {
+            int length = Array.IndexOf(buffer, (byte)0);
+            if (length < 0) length = buffer.Length;
+            return System.Text.Encoding.UTF8.GetString(buffer, 0, length).Trim();
+        }
+
+        private static bool ContainsAny(string value, params string[] keywords)
+        {
+            foreach (string keyword in keywords)
+            {
+                if (value.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>

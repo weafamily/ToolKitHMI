@@ -13,11 +13,19 @@ namespace Allinone.Services.Can.Common
         public string? ErrorMessage { get; }
         public DateTime Timestamp { get; }
 
-        public ChannelStatusInfo(int channelNumber, ChannelConnectionState state, string? errorMessage = null)
+        /// <summary>
+        /// CAN 控制器错误状态（与 <see cref="State"/> 连接状态正交）。
+        /// 默认 <see cref="CanBusState.Unknown"/>，仅在驱动支持并上报时填充。
+        /// </summary>
+        public CanBusState BusState { get; }
+
+        public ChannelStatusInfo(int channelNumber, ChannelConnectionState state, string? errorMessage = null,
+            CanBusState busState = CanBusState.Unknown)
         {
             ChannelNumber = channelNumber;
             State = state;
             ErrorMessage = errorMessage;
+            BusState = busState;
             Timestamp = DateTime.UtcNow;
         }
 
@@ -29,13 +37,14 @@ namespace Allinone.Services.Can.Common
             if (ReferenceEquals(this, other)) return true;
             return ChannelNumber == other.ChannelNumber
                 && State == other.State
+                && BusState == other.BusState
                 && ErrorMessage == other.ErrorMessage;
         }
 
         public override bool Equals(object? obj) => Equals(obj as ChannelStatusInfo);
 
         public override int GetHashCode() =>
-            HashCode.Combine(ChannelNumber, State, ErrorMessage);
+            HashCode.Combine(ChannelNumber, State, BusState, ErrorMessage);
 
         public static bool operator ==(ChannelStatusInfo? left, ChannelStatusInfo? right) =>
             Equals(left, right);
@@ -44,6 +53,8 @@ namespace Allinone.Services.Can.Common
             !Equals(left, right);
 
         public override string ToString() =>
-            $"Ch{ChannelNumber}: {State}" + (ErrorMessage != null ? $" ({ErrorMessage})" : "");
+            $"Ch{ChannelNumber}: {State}" +
+            (BusState != CanBusState.Unknown ? $" [{BusState}]" : "") +
+            (ErrorMessage != null ? $" ({ErrorMessage})" : "");
     }
 }

@@ -41,6 +41,13 @@ public class CanToolViewModelTests
         DispatcherHelper.InvokeAsync(() =>
         {
             _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.TOSUN);
+            _canManagerMock.SetupGet(m => m.Capabilities).Returns(
+                CanCapabilities.ClassicCan
+                | CanCapabilities.CanFd
+                | CanCapabilities.BitRateSwitch
+                | CanCapabilities.ExtendedId
+                | CanCapabilities.BusUsage
+                | CanCapabilities.ErrorFrameCount);
             _canManagerMock.Setup(m => m.GetAvailableChannels())
                 .Returns(new List<CanChannelInfo>
                 {

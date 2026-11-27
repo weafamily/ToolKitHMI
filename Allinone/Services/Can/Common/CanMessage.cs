@@ -35,6 +35,14 @@ namespace Allinone.Services.Can.Common
         /// </summary>
         public bool AllowTimeoutRetry { get; }
 
+        /// <summary>是否为远程帧（RTR）。远程帧不携带数据段，<see cref="Data"/> 为空数组。</summary>
+        public bool IsRemoteFrame { get; }
+        /// <summary>
+        /// 接收落地时的系统墙钟时间（Unix 纪元微秒，0 表示驱动未提供）。
+        /// 与 <see cref="TimestampUs"/>（驱动提供的进程相对时间，UI 时间列使用）语义不同，互不替代。
+        /// </summary>
+        public long SystemTimestampUs { get; }
+
         public CanMessage(
             long timestampUs,
             int channel,
@@ -45,25 +53,41 @@ namespace Allinone.Services.Can.Common
             bool isCanFd = false,
             bool bitRateSwitch = false,
             bool allowTimeoutRetry = true,
-            bool isExtended = false)
+            bool isExtended = false,
+            bool isRemoteFrame = false,
+            long systemTimestampUs = 0)
         {
             if (channel < 0 || channel > 31)
                 throw new ArgumentOutOfRangeException(nameof(channel));
-            if (data == null || data.Length == 0 || data.Length > 64)
-                throw new ArgumentException("数据长度须在 1~64 字节之间", nameof(data));
             if (id > 0x1FFFFFFF)
                 throw new ArgumentException("CAN ID 超出 29 位范围", nameof(id));
+            if (isRemoteFrame && isCanFd)
+                throw new ArgumentException("远程帧(RTR)仅适用于经典 CAN，不能与 CAN FD 同时设置", nameof(isRemoteFrame));
+
+            if (isRemoteFrame)
+            {
+                if (data is { Length: > 0 })
+                    throw new ArgumentException("远程帧不携带数据，data 必须为空", nameof(data));
+                Data = Array.Empty<byte>();
+            }
+            else
+            {
+                if (data == null || data.Length == 0 || data.Length > 64)
+                    throw new ArgumentException("数据长度须在 1~64 字节之间", nameof(data));
+                Data = (byte[])data.Clone();
+            }
 
             TimestampUs = timestampUs;
             Channel = channel;
             Id = id;
-            Data = (byte[])data.Clone();
             Direction = direction;
             FrameFormat = frameFormat;
             IsCanFd = isCanFd;
             IsExtended = isExtended;
             BitRateSwitch = isCanFd && bitRateSwitch;
             AllowTimeoutRetry = allowTimeoutRetry;
+            IsRemoteFrame = isRemoteFrame;
+            SystemTimestampUs = systemTimestampUs;
         }
 
         /// <summary>获取数据拷贝（防御性复制）</summary>
@@ -73,6 +97,7 @@ namespace Allinone.Services.Can.Common
             $"[{Channel}] {(Direction == CanDirectionType.Rx ? "RX" : "TX")} " +
             $"{Id:X8} [{DataLength}] {BitConverter.ToString(Data)}" +
             (IsExtended ? " EXT" : "") +
-            (IsCanFd ? " FD" : "");
+            (IsCanFd ? " FD" : "") +
+            (IsRemoteFrame ? " RTR" : "");
     }
 }

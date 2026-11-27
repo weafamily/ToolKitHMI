@@ -21,9 +21,24 @@ namespace Allinone.Services.Can.Hardware
     /// Kvaser CAN 硬件服务实现。
     /// 调用 Kvaser CANlib API 完成底层通信。
     /// </summary>
-    public sealed class KvaserCanService : HardwareServiceBase, ICanDeviceScanner
+    public sealed class KvaserCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics
     {
         public override CanHardwareType HardwareType => CanHardwareType.KVASER;
+
+        /// <summary>
+        /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
+        /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）。
+        /// 过滤、监听模式、周期发送等尚未开放，暂不声明。
+        /// </summary>
+        public override CanCapabilities Capabilities =>
+            CanCapabilities.ClassicCan
+            | CanCapabilities.CanFd
+            | CanCapabilities.BitRateSwitch
+            | CanCapabilities.ExtendedId
+            | CanCapabilities.BusUsage
+            | CanCapabilities.ErrorFrameCount
+            | CanCapabilities.BusState
+            | CanCapabilities.ErrorCounters;
 
         // ── 接收循环配置（P2-4：魔法数字提取为常量） ──
         private const int ReceiveBufferSize = 64;       // CAN FD 最大单帧字节数
@@ -84,11 +99,23 @@ namespace Allinone.Services.Can.Hardware
             public long LastSampleTicks;                    // 上次成功采样时刻（Stopwatch 时钟）
             public Canlib.canBusStatistics? Last;           // 上次成功采样快照（锁内读写）
             public bool TxErrLatched;                       // 上次 canReadStatus 的 canSTAT_TXERR 位（上升沿计数用）
+            public long LastStatusFlags = -1;                // 最近一次 canReadStatus 的状态位（-1 = 尚未成功读取）
+            public int LastTec;                              // 最近一次 canReadErrorCounters 的 TEC
+            public int LastRec;                              // 最近一次 canReadErrorCounters 的 REC
+            public int LastOverrun;                          // 最近一次 canReadErrorCounters 的溢出计数
+            public bool HasErrorCounters;                    // 是否已成功读取过错误计数器
         }
         private readonly Dictionary<int, BusStatsSampler> _busStatsSamplers = new();
 
         /// <summary>统计采样最小间隔（ms）：UI 轮询周期 2s，1s 内直接复用上次快照</summary>
         private const int MinStatsSampleIntervalMs = 1000;
+
+        // Kvaser canlib.h 中 canSTAT_* 状态位（当前包装层仅暴露 canSTAT_TXERR，
+        // 其余状态位在此按官方头文件定义，用于 BusState 映射）。
+        private const long CanStatErrorPassive = 0x00000001;
+        private const long CanStatBusOff = 0x00000002;
+        private const long CanStatErrorWarning = 0x00000004;
+        private const long CanStatErrorActive = 0x00000008;
 
         private static int _libraryInitRefCount;
         private static readonly object _libraryInitLock = new();
@@ -564,7 +591,8 @@ namespace Allinone.Services.Can.Hardware
                                     frameFormat: isCanFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                                     isCanFd: isCanFd,
                                     bitRateSwitch: brs,
-                                    isExtended: isExt);
+                                    isExtended: isExt,
+                                    systemTimestampUs: CanTime.NowUnixMicroseconds());
 
                                 FireMessageReceived(model);
                             }
@@ -977,6 +1005,110 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
+        /// 获取通道 CAN 控制器状态（阶段 2B）。
+        /// 数据来自与总线负载共享的采样快照（受 <see cref="MinStatsSampleIntervalMs"/> 约束，非实时）；
+        /// 优先使用 canReadStatus 状态位，状态位不可用时按 TEC/REC 阈值推算。
+        /// </summary>
+        public async Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            try
+            {
+                return await Task.Run(() =>
+                {
+                    // 复用共享采样：确保状态位/计数器来自同一份快照
+                    if (SampleBusStatistics(channel) == null)
+                        return CanBusState.Unknown;
+
+                    var sampler = FindSampler(channel);
+                    if (sampler == null)
+                        return CanBusState.Unknown;
+
+                    lock (sampler.Sync)
+                    {
+                        long flags = sampler.LastStatusFlags;
+                        if (flags >= 0)
+                        {
+                            if ((flags & CanStatBusOff) != 0) return CanBusState.BusOff;
+                            if ((flags & CanStatErrorPassive) != 0) return CanBusState.ErrorPassive;
+                            if ((flags & CanStatErrorWarning) != 0) return CanBusState.ErrorWarning;
+                            if ((flags & CanStatErrorActive) != 0) return CanBusState.ErrorActive;
+                        }
+
+                        return DeriveBusState(sampler);
+                    }
+                }, cancellationToken);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[Kvaser] 读取控制器状态失败 (Ch{channel}): {ex.Message}");
+                return CanBusState.Unknown;
+            }
+        }
+
+        /// <summary>
+        /// 获取通道错误计数器快照（阶段 2B）。
+        /// 未成功读取过（通道未连接/驱动不支持）时返回 null；数据为缓存快照，非实时。
+        /// </summary>
+        public async Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+
+            try
+            {
+                return await Task.Run(() =>
+                {
+                    if (SampleBusStatistics(channel) == null)
+                        return (CanErrorCounters?)null;
+
+                    var sampler = FindSampler(channel);
+                    if (sampler == null)
+                        return null;
+
+                    lock (sampler.Sync)
+                    {
+                        return sampler.HasErrorCounters
+                            ? new CanErrorCounters(sampler.LastTec, sampler.LastRec, sampler.LastOverrun)
+                            : null;
+                    }
+                }, cancellationToken);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[Kvaser] 读取错误计数器失败 (Ch{channel}): {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>按 TEC/REC 阈值推算状态（状态位不可用时的兜底）：96 警告、128 被动、255 视为总线关闭。</summary>
+        private static CanBusState DeriveBusState(BusStatsSampler sampler)
+        {
+            if (!sampler.HasErrorCounters)
+                return CanBusState.Unknown;
+
+            int tec = sampler.LastTec;
+            int rec = sampler.LastRec;
+            if (tec >= 255) return CanBusState.BusOff;
+            if (tec >= 128 || rec >= 128) return CanBusState.ErrorPassive;
+            if (tec >= 96 || rec >= 96) return CanBusState.ErrorWarning;
+            return CanBusState.ErrorActive;
+        }
+
+        /// <summary>读取通道对应的统计采样器（持 _channels 锁，通道未连接返回 null）。</summary>
+        private BusStatsSampler? FindSampler(int channel)
+        {
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out var rt) || !rt.IsOpen)
+                    return null;
+                return _busStatsSamplers.TryGetValue(channel, out var sampler) ? sampler : null;
+            }
+        }
+
+        /// <summary>
         /// 总线统计共享采样（canRequestBusStatistics + canGetBusStatistics，P0-5：原生调用
         /// 经 RunNative 租约门卫）。
         /// canlib.h：统计值自 busOn 起累计、每次 request 生成一份快照——连续两次 request
@@ -1064,10 +1196,20 @@ namespace Allinone.Services.Can.Hardware
                         var st = RunNative(() => Canlib.canReadStatus(rt.Handle, out statFlags));
                         var reqSt = RunNative(() => Canlib.canRequestChipStatus(rt!.Handle));
                         int tec = 0, rec = 0, ovr = 0;
-                        try { RunNative(() => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr)); }
+                        try
+                        {
+                            RunNative(() => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr));
+                            // 阶段 2B：缓存到采样器，供 GetBusStateAsync / GetErrorCountersAsync 读取
+                            sampler.LastTec = tec;
+                            sampler.LastRec = rec;
+                            sampler.LastOverrun = ovr;
+                            sampler.HasErrorCounters = true;
+                        }
                         catch { /* 错误计数器读取失败仅损失心跳附加字段 */ }
                         if (st == Canlib.canStatus.canOK)
                         {
+                            // 阶段 2B：缓存状态位，BusState 映射用
+                            sampler.LastStatusFlags = statFlags;
                             // 采样心跳：证明采样器在运行；statFlags 的 TXERR(0x80) 位与
                             // TEC/REC 共同构成发送错误证据
                             _log?.Debug($"[Kvaser] 通道 {channel} 总线统计采样: busLoad={stats.busLoad / 100.0:F2}% errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec}");

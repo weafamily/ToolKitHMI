@@ -64,21 +64,7 @@ namespace Allinone.Services.Can.Common
         /// DLC 0-8 直接对应 0-8 字节;DLC 9-15 对应 CAN FD 编码(12,16,20,24,32,48,64 字节)。
         /// 超出标准范围的值按原值返回(防御性处理,与原 CanToolViewModel 行为一致)。
         /// </summary>
-        public static int DlcToByteLength(int dlc)
-        {
-            if (dlc <= 8) return dlc;
-            return dlc switch
-            {
-                9 => 12,
-                10 => 16,
-                11 => 20,
-                12 => 24,
-                13 => 32,
-                14 => 48,
-                15 => 64,
-                _ => dlc
-            };
-        }
+        public static int DlcToByteLength(int dlc) => CanDlc.DlcToLength(dlc);
 
         /// <summary>
         /// 将数据调整为指定 DLC 对应的实际字节长度:不足补 0x00,超出则截取。

@@ -20,6 +20,26 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>当前硬件类型</summary>
         CanHardwareType CurrentHardwareType { get; }
 
+        /// <summary>
+        /// 当前驱动的能力声明。
+        /// 由实现 <see cref="ICanCapabilityProvider"/> 的服务提供；
+        /// 空对象或未实现该接口的驱动返回 <see cref="CanCapabilities.None"/>。
+        /// </summary>
+        CanCapabilities Capabilities { get; }
+
+        /// <summary>
+        /// 获取当前驱动通道的 CAN 控制器状态。
+        /// 驱动未实现 <see cref="ICanDiagnostics"/> 或未声明 <see cref="CanCapabilities.BusState"/> 时返回
+        /// <see cref="CanBusState.Unknown"/>。
+        /// </summary>
+        Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 获取当前驱动通道的错误计数器快照。
+        /// 驱动未实现 <see cref="ICanDiagnostics"/> 或未声明 <see cref="CanCapabilities.ErrorCounters"/> 时返回 <c>null</c>。
+        /// </summary>
+        Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default);
+
         /// <summary>当前服务是否可用</summary>
         bool IsAvailable { get; }
 

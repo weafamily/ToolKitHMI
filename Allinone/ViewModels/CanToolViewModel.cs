@@ -246,8 +246,8 @@ namespace Allinone.ViewModels
 
         #region 工具栏属性
 
-        /// <summary>驱动类型选项列表</summary>
-        public ObservableCollection<string> DriverTypes { get; } = new(Enum.GetNames<CanHardwareType>());
+        /// <summary>驱动类型选项列表（VIRTUAL 仅在开发开关开启时出现，见 DevFeatureFlags）</summary>
+        public ObservableCollection<string> DriverTypes { get; } = new(BuildDriverTypeNames());
 
         /// <summary>当前选中的驱动类型</summary>
         public string SelectedDriverType
@@ -437,8 +437,8 @@ namespace Allinone.ViewModels
             get
             {
                 var baudText = SelectedCanBaudrate != null
-                    ? $"{SelectedCanBaudrate.RealValue}bit/s"
-                    : "--bit/s";
+                    ? $"{SelectedCanBaudrate.RealValue} bit/s"
+                    : "-- bit/s";
                 var modeText = CanfdSupported ? "CanFd ISO" : "CAN";
                 var frameText = SendIsExtended ? "Extended Frame" : "Standard Frame";
                 return $"{baudText} {modeText} {frameText}";
@@ -860,12 +860,25 @@ namespace Allinone.ViewModels
             }
         }
 
+        /// <summary>
+        /// 构建驱动下拉项：默认与枚举一致；VIRTUAL 属开发入口，
+        /// 仅在 <see cref="DevFeatureFlags.VirtualCanEnabled"/> 开启时暴露，避免生产界面出现未注册驱动。
+        /// </summary>
+        private static IEnumerable<string> BuildDriverTypeNames()
+        {
+            var names = Enum.GetNames<CanHardwareType>();
+            return DevFeatureFlags.VirtualCanEnabled
+                ? names
+                : names.Where(name => name != nameof(CanHardwareType.VIRTUAL));
+        }
+
         private static CanHardwareType? ParseHardwareType(string? typeName)
         {
             return typeName?.ToUpperInvariant() switch
             {
                 "KVASER" => CanHardwareType.KVASER,
                 "TOSUN" => CanHardwareType.TOSUN,
+                "VIRTUAL" => CanHardwareType.VIRTUAL,
                 _ => null
             };
         }
@@ -1499,14 +1512,23 @@ namespace Allinone.ViewModels
                 if (!UiDispatcher.CheckAccess() && UiDispatcher.GetSafeDispatcher() == null)
                     return;
 
-                // 同周期轮询总线负载率（Kvaser canBusStatistics / TOSUN 系统变量，均支持）
+                // 同周期轮询总线负载率与错误帧计数：
+                // 是否发起查询由驱动能力声明决定（CanCapabilities），不再依赖返回 -1 的隐式约定；
+                // 能力位不含对应项时直接置占位态（Text 显示 "--"），避免无意义的跨层调用。
                 var channel = _canManager.GetConnectedChannel();
                 if (channel >= 0)
                 {
-                    // fire-and-forget：查询在线程池执行，结果经 QueryBusLoadAsync 内部封送 UI（§3.4 长任务异常观察）
-                    _ = QueryBusLoadAsync(channel);
-                    // 同周期轮询错误帧计数（硬件级错误事件，>0 红色告警）
-                    _ = QueryErrorFrameCountAsync(channel);
+                    var capabilities = _canManager.Capabilities;
+
+                    if (capabilities.Supports(CanCapabilities.BusUsage))
+                        _ = QueryBusLoadAsync(channel);
+                    else
+                        UiDispatcher.TryBeginInvoke(() => BusLoad = -1, DispatcherPriority.Background);
+
+                    if (capabilities.Supports(CanCapabilities.ErrorFrameCount))
+                        _ = QueryErrorFrameCountAsync(channel);
+                    else
+                        UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = -1, DispatcherPriority.Background);
                 }
                 else
                 {
@@ -2096,7 +2118,7 @@ namespace Allinone.ViewModels
         /// 将 CAN FD DLC 编码值映射为实际字节数。
         /// DLC 0-8 直接对应 0-8 字节；DLC 9-15 对应 CAN FD 编码（12,16,20,24,32,48,64 字节）。
         /// </summary>
-        private static int DlcToByteLength(int dlc) => CanMessageFormatter.DlcToByteLength(dlc);
+        private static int DlcToByteLength(int dlc) => CanDlc.DlcToLength(dlc);
 
         /// <summary>
         /// 根据当前 DLC 值自动生成/调整数据，DLC 变更时调用，保证数据长度与 DLC 一致。

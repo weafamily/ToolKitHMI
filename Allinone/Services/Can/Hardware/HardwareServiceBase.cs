@@ -25,7 +25,7 @@ namespace Allinone.Services.Can.Hardware
     ///   3) _connectedChannels 改为 ConcurrentDictionary<int, bool>，O(1) 查找和删除。
     /// 修复 P2-7 增强：注入 ILogService 并转发给内部 CanMessageSubject，让硬件层观察者异常走统一日志。
     /// </summary>
-    public abstract class HardwareServiceBase : ICanService, ICanTransmitter
+    public abstract class HardwareServiceBase : ICanService, ICanTransmitter, ICanCapabilityProvider
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
         private readonly ConcurrentDictionary<int, bool> _connectedChannels = new();
@@ -46,6 +46,13 @@ namespace Allinone.Services.Can.Hardware
         private int _disposed;
 
         public abstract CanHardwareType HardwareType { get; }
+
+        /// <summary>
+        /// 驱动层能力声明：基类默认不声明任何能力，由具体驱动按"已实现功能"覆盖。
+        /// 只声明已实现能力，硬件支持但适配层未开放的功能不得置位。
+        /// </summary>
+        public virtual CanCapabilities Capabilities => CanCapabilities.None;
+
         public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
         /// <summary>无参构造（向后兼容单测/老调用方）</summary>
@@ -142,6 +149,10 @@ namespace Allinone.Services.Can.Hardware
             if (message == null) throw new ArgumentNullException(nameof(message));
             if (!_connectedChannels.ContainsKey(message.Channel))
                 throw new CanServiceException($"通道 {message.Channel} 未连接");
+
+            // 远程帧(RTR)发送按能力位放行：当前驱动均未开放，等阶段 4 落地后再声明
+            if (message.IsRemoteFrame && !Capabilities.Supports(CanCapabilities.RemoteFrame))
+                throw new CanServiceException("当前驱动未开放远程帧(RTR)发送");
 
             // 策略选择：根据消息类型自动匹配合适的发送策略
             var strategy = SelectStrategy(message);

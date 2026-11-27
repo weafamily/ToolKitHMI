@@ -95,6 +95,11 @@
     <Folder Include="Libraries\" />
     <Folder Include="Files\" />
   </ItemGroup>
+  <!-- 开发选项（仅 Debug 构建随输出复制）：dev-options.json 控制虚拟 CAN 驱动等开发入口；
+       Release 发布不包含该文件，开关默认关闭，行为与引入前一致。 -->
+  <ItemGroup Condition="'$(Configuration)'=='Debug'">
+    <None Update="dev-options.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <!-- 运行时默认编码配置：让 System.Text.Encoding.Default 返回 UTF-8
        在中文 Windows 上默认为 GBK，统一为 UTF-8 避免未显式指定编码的文件 IO 出现乱码。
        .NET 8+ 支持的 runtimeconfig.json 静态开关。 -->

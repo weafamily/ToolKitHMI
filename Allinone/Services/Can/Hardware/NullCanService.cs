@@ -19,12 +19,15 @@ namespace Allinone.Services.Can.Hardware
     /// </para>
     /// 职责切分：查询路径经空对象提供默认值；连接路径由 Manager 显式检查可用性以给出精确错误信息。
     /// </summary>
-    internal sealed class NullCanService : ICanService
+    internal sealed class NullCanService : ICanService, ICanCapabilityProvider
     {
         /// <summary>共享空对象实例（无状态，线程安全）。</summary>
         public static readonly NullCanService Instance = new();
 
         private NullCanService() { }
+
+        /// <summary>空对象不声明任何能力（阶段 1 能力模型：未初始化 = 全部不支持）。</summary>
+        public CanCapabilities Capabilities => CanCapabilities.None;
 
         /// <summary>无状态空对象，无需释放（幂等空实现）。</summary>
         public void Dispose() { }
