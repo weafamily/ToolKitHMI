@@ -28,7 +28,7 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
-        /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显（TXACK）。
+        /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）。
         /// </summary>
         public override CanCapabilities Capabilities =>
             CanCapabilities.ClassicCan
@@ -41,7 +41,8 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.ErrorCounters
             | CanCapabilities.ListenOnly
             | CanCapabilities.PeriodicTx
-            | CanCapabilities.TxEcho;
+            // 仅在某个通道成功开启 TXACK 后声明：开启失败时 UI 回退乐观插入，避免 TX 行缺失
+            | (_txEchoEnabled ? CanCapabilities.TxEcho : CanCapabilities.None);
 
         // ── 接收循环配置（P2-4：魔法数字提取为常量） ──
         private const int ReceiveBufferSize = 64;       // CAN FD 最大单帧字节数
@@ -123,12 +124,12 @@ namespace Allinone.Services.Can.Hardware
         private static int _libraryInitRefCount;
         private static readonly object _libraryInitLock = new();
 
-        // ── 原生 canIoCtl 直通（P/Invoke）：绕过包装层缺陷 ──
-        // 包装层 canIoCtl 第三参声明为 out int（单向传出），.NET marshaler 传给驱动的
-        // 是零值缓冲——所有"写参数"型 ioctl（开启 TXACK / 开启错误帧上报等）都无法
-        // 经包装层生效。原生签名第三参为 void*，ref byte 双向传递，值可真正到达驱动。
+        // ── 原生 canIoCtl 直通（P/Invoke）──
+        // 包装层 canIoCtl 的 ref int 重载内部封送存在疑点，这里直接调用原生 4 参签名：
+        // canStatus canIoCtl(int handle, unsigned int func, void *buf, unsigned int buflen)，
+        // 由调用方显式给出 buflen，保证"写参数"型 ioctl（TXACK / 错误帧上报）真正到达驱动。
         [DllImport("canlib32.dll", EntryPoint = "canIoCtl")]
-        private static extern int canIoCtlNative(int handle, uint func, ref byte arg);
+        private static extern int canIoCtlNative(int handle, uint func, ref int arg, uint buflen);
 
         // ── 原生 canReadErrorCounters 直通（P/Invoke）：规避包装层封送疑点 ──
         // 14:54 复测：总线出现 16 个错误帧但 TEC 全程读 0——若 16 帧全部源于自身
@@ -144,12 +145,13 @@ namespace Allinone.Services.Can.Hardware
         // 默认已开启。注意：自身发送未获 ACK 不产生 canRead 错误帧事件（canMSGERR_*
         // 无 ACK 子类型）——错误帧计数信号源是 canBusStatistics.errFrame，见
         // GetErrorFrameCountAsync。此处显式设置仅排除设备/驱动版本差异。
-        private const uint CANIOCTL_SET_ERROR_FRAMES_REPORTING = 33;
+        private static readonly uint CANIOCTL_SET_ERROR_FRAMES_REPORTING =
+            (uint)Canlib.canIOCTL_SET_ERROR_FRAMES_REPORTING;
 
-        // canIOCTL_SET_TXACK（canlib.h L2977）：开启后已发送帧会带 canMSG_TXACK 标志回送到
-        // canRead 队列，用于获取真实发送时刻；包装层 canIoCtl 第三参为 out int 无法写入 1，
-        // 必须经原生 P/Invoke 直通。
-        private const uint CANIOCTL_SET_TXACK = 4;
+        // canIOCTL_SET_TXACK：开启后已发送帧会带 canMSG_TXACK 标志回送到 canRead 队列，
+        // 用于获取真实发送时刻。常量必须取自包装层：历史硬编码 4 是早期头文件编号，
+        // 当前 canlib 为 7，错误编号会被驱动以 canERR_PARAM(-1) 拒绝。
+        private static readonly uint CANIOCTL_SET_TXACK = (uint)Canlib.canIOCTL_SET_TXACK;
 
         // ── 统一时间戳基准：进程相对微秒（与 CanToolViewModel 发送侧 / TOSUN 接收侧同一基准）──
         private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
@@ -176,6 +178,9 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>标记原生 CANlib 库是否已成功加载。</summary>
         private static volatile bool _libraryLoaded;
+
+        /// <summary>至少一个通道成功开启 TXACK 回显；Capabilities 据此动态声明 TxEcho。</summary>
+        private volatile bool _txEchoEnabled;
 
         public KvaserCanService() : this(null) { }
 
@@ -350,13 +355,19 @@ namespace Allinone.Services.Can.Hardware
 
                     // 开启驱动层 TXACK 回送（canIOCTL_SET_TXACK，arg=1，经原生 P/Invoke 直通）：
                     // 回显帧带 canMSG_TXACK 标志，接收循环以 Tx 方向投递，UI 据此显示真实发送时刻；
-                    // 失败仅告警不阻断连接（此时 UI 回退到发送成功后乐观插入）。
+                    // 开启失败则能力位不声明 TxEcho，UI 自动回退到发送成功后乐观插入，避免 TX 行缺失。
                     // 注意：Kvaser 内部 TXACK 缓冲可能延迟派发，回显帧的时间戳为硬件发送时刻，
                     // 与到达顺序不一致属驱动行为，UI 以时间戳为准。
-                    byte txackArg = 1;
-                    var txackResult = canIoCtlNative(handle, CANIOCTL_SET_TXACK, ref txackArg);
-                    if (txackResult != (int)Canlib.canStatus.canOK)
+                    int txackArg = 1;
+                    var txackResult = canIoCtlNative(handle, CANIOCTL_SET_TXACK, ref txackArg, sizeof(int));
+                    if (txackResult == (int)Canlib.canStatus.canOK)
+                    {
+                        _txEchoEnabled = true;
+                    }
+                    else
+                    {
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启 TXACK 回显失败: {txackResult}（TX 行回退为乐观插入）");
+                    }
 
                     // 显式开启驱动层错误帧上报（canIOCTL_SET_ERROR_FRAMES_REPORTING，arg=1）：
                     // 仅影响"接收到的错误帧"进入 canRead 队列（用于接收侧异常告警日志），
@@ -364,8 +375,9 @@ namespace Allinone.Services.Can.Hardware
                     // 注意：RX ACK Error 计数的信号源是 canBusStatistics.errFrame 差分
                     // （自身发送未获 ACK 无 canRead 事件），见 GetErrorFrameCountAsync。
                     // 失败仅告警不阻断连接（不影响收发主流程）。
-                    byte errFramesArg = 1;
-                    var errFramesResult = canIoCtlNative(handle, CANIOCTL_SET_ERROR_FRAMES_REPORTING, ref errFramesArg);
+                    int errFramesArg = 1;
+                    var errFramesResult = canIoCtlNative(
+                        handle, CANIOCTL_SET_ERROR_FRAMES_REPORTING, ref errFramesArg, sizeof(int));
                     if (errFramesResult != (int)Canlib.canStatus.canOK)
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启错误帧上报失败: {errFramesResult}（RX ACK Error 计数将不可用）");
 
