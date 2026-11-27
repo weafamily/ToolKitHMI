@@ -1793,7 +1793,8 @@ namespace Allinone.ViewModels
                     allowTimeoutRetry: allowTimeoutRetry,
                     isExtended: frame.IsExtended);
 
-                var success = await _canManager.SendAsync(message);
+                // P1-5：手动发送单帧走高优先级，避免被周期帧洪峰按 DropOldest 淘汰
+                var success = await _canManager.SendAsync(message, CanSendOptions.HighPriority);
 
                 if (success)
                 {

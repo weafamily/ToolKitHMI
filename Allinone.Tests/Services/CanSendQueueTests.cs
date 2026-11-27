@@ -90,6 +90,59 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task HighPriority_WhenMainQueueFull_IsStillEnqueued_AndConsumedFirst()
+        {
+            using var queue = new CanSendQueue();
+
+            for (int i = 0; i < CanSendQueue.MaxCapacity; i++)
+                queue.TryEnqueue(MakeMessage(i), out _);
+
+            var ok = queue.TryEnqueue(
+                MakeMessage(0x7A0), CanSendOptions.HighPriority, out var highCompletion);
+
+            ok.Should().BeTrue("高优先级走独立保留通道，不受主通道满影响");
+            queue.Count.Should().Be(CanSendQueue.MaxCapacity + 1);
+            highCompletion.IsCompleted.Should().BeFalse();
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await using var enumerator = queue.ReadAllAsync(cts.Token).GetAsyncEnumerator();
+            (await enumerator.MoveNextAsync()).Should().BeTrue();
+            enumerator.Current.Message.Id.Should().Be(0x7A0u, "高优先级必须先于主通道积压被消费");
+            enumerator.Current.Options.Priority.Should().Be(CanSendPriority.High);
+        }
+
+        [Fact]
+        public async Task NormalFlood_DoesNotEvictHighPriorityEntry()
+        {
+            using var queue = new CanSendQueue();
+
+            queue.TryEnqueue(MakeMessage(0x7A1), CanSendOptions.HighPriority, out var high)
+                .Should().BeTrue();
+
+            for (int i = 0; i <= CanSendQueue.MaxCapacity; i++)
+                queue.TryEnqueue(MakeMessage(i), out _);
+
+            high.IsCompleted.Should().BeFalse("主通道淘汰不得影响高优先级保留通道");
+            queue.Count.Should().Be(CanSendQueue.MaxCapacity + 1);
+        }
+
+        [Fact]
+        public async Task HighPriority_WhenReservedLaneFull_IsRejectedWithoutEvicting()
+        {
+            using var queue = new CanSendQueue();
+
+            for (int i = 0; i < CanSendQueue.HighPriorityCapacity; i++)
+                queue.TryEnqueue(MakeMessage(i), CanSendOptions.HighPriority, out _).Should().BeTrue();
+
+            var ok = queue.TryEnqueue(MakeMessage(0x7A2), CanSendOptions.HighPriority, out var rejected);
+
+            ok.Should().BeFalse();
+            (await rejected.WaitAsync(TimeSpan.FromSeconds(5)))
+                .Status.Should().Be(CanSendStatus.QueueFull);
+            queue.Count.Should().Be(CanSendQueue.HighPriorityCapacity);
+        }
+
+        [Fact]
         public async Task Enqueue_RejectNewPolicy_WhenFull_RejectsNewEntry_WithoutDroppingOldest()
         {
             using var queue = new CanSendQueue(null, SendQueueEvictionPolicy.RejectNew);

@@ -238,7 +238,8 @@ namespace Allinone.Services.Uds.Adapter
                         (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
                         (isExtended ? " EXT" : "") +
                         $" {BitConverter.ToString(data).Replace("-", " ")}");
-            var sent = await _canManager.SendAsync(msg, ct);
+            // P1-5：UDS 请求走高优先级保留通道，避免被周期帧洪峰按 DropOldest 淘汰
+            var sent = await _canManager.SendAsync(msg, CanSendOptions.HighPriority, ct);
             if (!sent)
             {
                 // 只听模式：不是硬件/队列故障，而是策略性禁发——抛出专用异常让上层立即停止重试

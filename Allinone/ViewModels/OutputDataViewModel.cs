@@ -577,7 +577,8 @@ namespace Allinone.ViewModels
         {
             try
             {
-                bool success = await _canManager.SendAsync(message);
+                // P1-5：手动测试帧走高优先级，保证点击响应不被周期帧洪峰淘汰
+                bool success = await _canManager.SendAsync(message, CanSendOptions.HighPriority);
                 if (success)
                 {
                     LogInfo($"[{nameof(OutputDataViewModel)}] 测试帧发送成功 | ID=0x{message.Id:X} " +
@@ -826,7 +827,8 @@ namespace Allinone.ViewModels
                         isCanFd: isCanFd,
                         bitRateSwitch: isCanFd);
 
-                    bool success = await _canManager.SendAsync(message);
+                    // P1-5：清空输出属于用户显式命令，走高优先级避免被周期帧淘汰
+                    bool success = await _canManager.SendAsync(message, CanSendOptions.HighPriority);
                     if (success)
                         LogInfo($"[{nameof(OutputDataViewModel)}] 清空输出帧发送成功 | ID=0x{canId:X}");
                     else

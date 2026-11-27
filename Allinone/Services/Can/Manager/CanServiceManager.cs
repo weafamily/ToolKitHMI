@@ -611,6 +611,20 @@ namespace Allinone.Services.Can.Manager
         }
 
         /// <summary>
+        /// 异步发送 CAN 报文（指定优先级/投递语义，P1-5）。
+        /// High 优先级进入独立保留通道，不会被主通道周期帧洪峰淘汰；
+        /// 保留通道满时返回 false（QueueFull，可重试），硬件异常仍向上传播。
+        /// </summary>
+        public async Task<bool> SendAsync(CanMessage message, CanSendOptions options, CancellationToken ct = default)
+        {
+            var result = await SendFrameAsync(message, options, ct);
+            if (!result.IsSuccess && result.Exception is { } ex)
+                ExceptionDispatchInfo.Capture(ex).Throw();
+
+            return result.IsSuccess;
+        }
+
+        /// <summary>
         /// 异步发送单帧并返回带失败分类的详细结果（阶段 1：结果模型）。
         /// <para>
         /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径，区别仅在返回值：

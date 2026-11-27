@@ -132,8 +132,13 @@ namespace Allinone.Tests.Services
             // 适配器若漏传该标志，29 位 ID 帧会被当标准帧下发。
             var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
             CanMessage? captured = null;
-            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
-                .Callback<CanMessage, CancellationToken>((msg, _) => captured = msg)
+            CanSendOptions capturedOptions = default;
+            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, options, _) =>
+                {
+                    captured = msg;
+                    capturedOptions = options;
+                })
                 .ReturnsAsync(true);
 
             var adapter = new CanControllerAdapter(canMock.Object);
@@ -146,6 +151,8 @@ namespace Allinone.Tests.Services
                 captured.Should().NotBeNull();
                 captured!.Id.Should().Be(canId);
                 captured.IsExtended.Should().Be(isExtended);
+                // P1-5：UDS 请求必须走高优先级保留通道，避免被周期帧洪峰淘汰
+                capturedOptions.Priority.Should().Be(CanSendPriority.High);
             }
             finally
             {

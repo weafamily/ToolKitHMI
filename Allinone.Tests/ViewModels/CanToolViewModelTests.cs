@@ -392,8 +392,8 @@ public class CanToolViewModelTests
     {
         var vm = await CreateViewModelAsync();
         CanMessage? sent = null;
-        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
-            .Callback<CanMessage, CancellationToken>((msg, _) => sent = msg)
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, _, _) => sent = msg)
             .ReturnsAsync(true);
 
         await DispatcherHelper.InvokeAsync(async () =>
@@ -787,8 +787,8 @@ public class CanToolViewModelTests
         var vm = await CreateViewModelAsync();
         // 慢速发送 mock 放大竞态窗口：SendMessageAsync 进行中触发 StopPeriodic →
         // 旧实现（循环读字段 _periodicTimer!）会 NRE，新实现（PeriodicLoopRunner 局部引用）必须安全。
-        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
-            .Returns((CanMessage _, CancellationToken _) =>
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((CanMessage _, CanSendOptions _, CancellationToken _) =>
                 Task.Run(async () => { await Task.Delay(30); return true; }));
 
         await DispatcherHelper.InvokeAsync(async () =>
@@ -813,7 +813,7 @@ public class CanToolViewModelTests
         // 周期下限 10ms（e1d7851 起）：0x320 等周期帧在实车为 10/20ms，
         // 仅拦截 1ms 这类无实际总线意义的节拍；10/20ms 预设直接生效。
         var vm = await CreateViewModelAsync();
-        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         await DispatcherHelper.InvokeAsync(async () =>
@@ -834,7 +834,7 @@ public class CanToolViewModelTests
     public async Task PeriodicSend_StartTwice_RestartsCleanly()
     {
         var vm = await CreateViewModelAsync();
-        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         await DispatcherHelper.InvokeAsync(async () =>

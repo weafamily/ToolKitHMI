@@ -112,6 +112,16 @@ namespace Allinone.Services.Can.Abstractions
         Task<bool> SendAsync(CanMessage message, CancellationToken ct = default);
 
         /// <summary>
+        /// 发送 CAN 报文（可指定优先级与投递语义，P1-5）。
+        /// <para>
+        /// <see cref="CanSendOptions.Priority"/> 为 <see cref="CanSendPriority.High"/> 时进入独立保留通道：
+        /// 不会被周期帧洪峰按 DropOldest 淘汰；保留通道满时返回 false（<see cref="CanSendStatus.QueueFull"/>，可重试），
+        /// 不静默丢弃。默认 Normal 行为与 <see cref="SendAsync(CanMessage, CancellationToken)"/> 完全一致。
+        /// </para>
+        /// </summary>
+        Task<bool> SendAsync(CanMessage message, CanSendOptions options, CancellationToken ct = default);
+
+        /// <summary>
         /// 发送单帧并返回带失败分类的详细结果（阶段 1：结果模型）。
         /// <para>
         /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径；失败时通过
