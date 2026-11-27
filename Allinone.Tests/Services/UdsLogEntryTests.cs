@@ -10,9 +10,20 @@ using Xunit;
 namespace Allinone.Tests.Services
 {
     /// <summary>
+    /// 共享静态 <c>DtcDescriptionCatalog</c> 的测试集合：同集合内的测试类串行执行，
+    /// 避免「加载真实配置 → 刷新 DTC 查表」与「断言未定义故障码」跨类并行互相污染。
+    /// </summary>
+    [CollectionDefinition("DtcDescriptionCatalog")]
+    public sealed class DtcDescriptionCatalogCollection
+    {
+        public const string Name = "DtcDescriptionCatalog";
+    }
+
+    /// <summary>
     /// UdsLogEntry 显示属性物化测试（组件 3）：
     /// CanIdDisplay 由 Direction 写入时预计算缓存，渲染期不再执行正则替换。
     /// </summary>
+    [Collection(DtcDescriptionCatalogCollection.Name)]
     public class UdsLogEntryTests
     {
         [Fact]

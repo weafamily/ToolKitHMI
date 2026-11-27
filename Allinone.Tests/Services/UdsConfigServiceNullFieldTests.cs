@@ -10,6 +10,7 @@ namespace Allinone.Tests.Services
     /// UdsConfigService null 字段防御测试。
     /// 验证 JSON 中显式 null 字段不会导致 NullReferenceException。
     /// </summary>
+    [Collection(DtcDescriptionCatalogCollection.Name)]
     public class UdsConfigServiceNullFieldTests : IDisposable
     {
         private readonly string _tempDir;

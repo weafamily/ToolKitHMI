@@ -19,6 +19,7 @@ namespace Allinone.Tests.Services
     /// 固定来自内嵌资源）；导出为只读操作（不修改当前内存配置）；目录不存在自动创建；
     /// 路径非法返回 false。
     /// </summary>
+    [Collection(DtcDescriptionCatalogCollection.Name)]
     public class UdsConfigServiceTests : IDisposable
     {
         /// <summary>模拟的预设嵌入式配置内容（CanId 与标准模板不同，便于断言导出源）</summary>
