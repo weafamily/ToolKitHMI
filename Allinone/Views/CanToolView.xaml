@@ -859,6 +859,16 @@
                     <Run
                         FontWeight="SemiBold"
                         Text="{Binding ErrorFrameText, Mode=OneWay}" />
+                    <!--  控制器状态（Active/Warning/Passive/BusOff），能力位不支持时显示占位符  -->
+                    <Run FontWeight="SemiBold" Text="   |   State: " />
+                    <Run
+                        FontWeight="SemiBold"
+                        Text="{Binding BusStateText, Mode=OneWay}" />
+                    <!--  TEC/REC 错误计数器，未知项显示占位符  -->
+                    <Run FontWeight="SemiBold" Text="   |   TEC/REC: " />
+                    <Run
+                        FontWeight="SemiBold"
+                        Text="{Binding ErrorCountersText, Mode=OneWay}" />
                 </TextBlock>
             </Grid>
             </Grid>

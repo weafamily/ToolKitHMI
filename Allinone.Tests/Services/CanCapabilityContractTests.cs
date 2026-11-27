@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Hardware;
@@ -21,7 +23,9 @@ namespace Allinone.Tests.Services
     /// 3. 声明 CanFd 时必须同时声明 BitRateSwitch；
     /// 4. 适配层尚未实现的能力不得提前声明（远程帧、过滤、错误计数器、总线状态、
     ///    驱动层周期发送、监听模式、发送回显），防止 UI 出现不可用开关；
-    /// 5. Manager 对未实现能力接口的服务（含空对象）返回 None，不影响主路径。
+    /// 5. Manager 对未实现能力接口的服务（含空对象）返回 None，不影响主路径；
+    /// 6. 「声明即可用」（阶段 2D）：声明 BusState / ErrorCounters 后查询路径必须可调用
+    ///    （不抛异常、返回值在定义域内），且 Manager 只在声明后转发查询。
     /// </para>
     /// </summary>
     public class CanCapabilityContractTests
@@ -48,6 +52,8 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void AllDrivers_ImplementCapabilityProvider(Type driverType)
         {
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -64,6 +70,8 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void AllDrivers_DeclareBaselineCapabilities(Type driverType)
         {
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
             // 空对象（NullCanService）按设计不声明任何能力，不参与基线能力断言
             if (driverType.Name.Contains("Null", StringComparison.OrdinalIgnoreCase))
                 return;
@@ -94,6 +102,8 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void AllDrivers_DoNotOverClaimUnimplementedCapabilities(Type driverType)
         {
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -120,6 +130,8 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void DriversDeclaringDiagnostics_ImplementDiagnosticsInterface(Type driverType)
         {
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -136,8 +148,176 @@ namespace Allinone.Tests.Services
             }
         }
 
+        /// <summary>
+        /// 「声明即可用」：能力位置位后，状态查询必须真实可调用。
+        /// 未连接/尚未采样时允许返回 <see cref="CanBusState.Unknown"/>（<see cref="ICanDiagnostics"/>
+        /// 约定的降级值），但不得抛异常或返回未定义的枚举值——否则 UI 拿到非法数据会渲染异常。
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(DriverTypes))]
+        public async Task DeclaredBusState_QueryMustBeCallable(Type driverType)
+        {
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
+            var (service, ownsInstance) = CreateDriver(driverType);
+            try
+            {
+                var capabilities = ((ICanCapabilityProvider)service).Capabilities;
+                if (!capabilities.Supports(CanCapabilities.BusState))
+                    return;
+
+                var state = await ((ICanDiagnostics)service).GetBusStateAsync(0);
+
+                Enum.IsDefined(typeof(CanBusState), state).Should().BeTrue(
+                    $"{driverType.Name} 声明了 BusState，查询必须返回定义的枚举值，实际为 {(int)state}");
+            }
+            finally
+            {
+                if (ownsInstance) service.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// 「声明即可用」：声明 <see cref="CanCapabilities.ErrorCounters"/> 后查询不得抛异常，
+        /// 返回的快照（可为 null）中各计数不得为负；TEC/REC 允许为 null 表示该方向未知。
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(DriverTypes))]
+        public async Task DeclaredErrorCounters_QueryMustBeCallable(Type driverType)
+        {
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
+            var (service, ownsInstance) = CreateDriver(driverType);
+            try
+            {
+                var capabilities = ((ICanCapabilityProvider)service).Capabilities;
+                if (!capabilities.Supports(CanCapabilities.ErrorCounters))
+                    return;
+
+                var counters = await ((ICanDiagnostics)service).GetErrorCountersAsync(0);
+                if (counters is not { } snapshot)
+                    return;
+
+                (snapshot.Tec ?? 0).Should().BeGreaterThanOrEqualTo(0,
+                    $"{driverType.Name} 的 TEC 不得为负");
+                (snapshot.Rec ?? 0).Should().BeGreaterThanOrEqualTo(0,
+                    $"{driverType.Name} 的 REC 不得为负");
+                snapshot.Overrun.Should().BeGreaterThanOrEqualTo(0,
+                    $"{driverType.Name} 的溢出计数不得为负");
+            }
+            finally
+            {
+                if (ownsInstance) service.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// 「声明即可用」的正例：虚拟后端声明了诊断能力，注入的状态/计数器必须原样查出，
+        /// 证明能力声明背后存在真实可用的查询实现，而不是为了点亮 UI 的空声明。
+        /// </summary>
         [Fact]
-        public void Manager_DiagnosticsFollowDeclaredCapabilities()
+        public async Task VirtualBackend_DeclaredDiagnostics_ReturnInjectedValues()
+        {
+            using var service = new VirtualCanService("capability-declared-usable");
+            service.SetBusState(CanBusState.BusOff);
+            service.SetErrorCounters(new CanErrorCounters(255, 0, 7));
+
+            var capabilities = service.Capabilities;
+            capabilities.Supports(CanCapabilities.BusState | CanCapabilities.ErrorCounters)
+                .Should().BeTrue("虚拟后端声明了诊断能力");
+
+            (await service.GetBusStateAsync(0)).Should().Be(CanBusState.BusOff);
+            (await service.GetErrorCountersAsync(0)).Should().Be(new CanErrorCounters(255, 0, 7));
+        }
+
+        /// <summary>
+        /// 「声明即可用」的正例：虚拟后端声明的统计能力（总线负载 / 错误帧计数）必须返回具体值，
+        /// 而不是 <c>-1</c> 哨兵（该哨兵是阶段 2B 之前"不支持"的隐式约定）。
+        /// </summary>
+        [Fact]
+        public async Task VirtualBackend_DeclaredStatistics_ReturnConcreteValues()
+        {
+            using var service = new VirtualCanService("capability-stats-usable");
+            service.SetBusLoad(12.5);
+            service.InjectErrorFrames(3);
+
+            service.Capabilities.Supports(CanCapabilities.BusUsage | CanCapabilities.ErrorFrameCount)
+                .Should().BeTrue("虚拟后端声明了统计能力");
+
+            (await service.GetBusLoadAsync(0)).Should().Be(12.5);
+            (await service.GetErrorFrameCountAsync(0)).Should().Be(3);
+        }
+
+        /// <summary>
+        /// Manager 只在驱动声明能力后转发查询，且返回值原样透传（不做二次映射/兜底）。
+        /// </summary>
+        [Fact]
+        public async Task Manager_DeclaredDiagnostics_AreForwardedVerbatim()
+        {
+            var service = new Mock<ICanService>(MockBehavior.Loose);
+            service.As<ICanCapabilityProvider>().SetupGet(p => p.Capabilities)
+                .Returns(CanCapabilities.ClassicCan
+                    | CanCapabilities.ExtendedId
+                    | CanCapabilities.BusState
+                    | CanCapabilities.ErrorCounters);
+            service.As<ICanDiagnostics>()
+                .Setup(d => d.GetBusStateAsync(3, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CanBusState.ErrorWarning);
+            service.As<ICanDiagnostics>()
+                .Setup(d => d.GetErrorCountersAsync(3, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CanErrorCounters(96, 12, 1));
+
+            var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
+            factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service.Object);
+            using var manager = new CanServiceManager(factory.Object, null);
+
+            (await manager.GetBusStateAsync(3)).Should().Be(CanBusState.ErrorWarning);
+            (await manager.GetErrorCountersAsync(3)).Should().Be(new CanErrorCounters(96, 12, 1));
+
+            service.As<ICanDiagnostics>()
+                .Verify(d => d.GetBusStateAsync(3, It.IsAny<CancellationToken>()), Times.Once,
+                    "声明 BusState 后 Manager 必须转发查询");
+            service.As<ICanDiagnostics>()
+                .Verify(d => d.GetErrorCountersAsync(3, It.IsAny<CancellationToken>()), Times.Once,
+                    "声明 ErrorCounters 后 Manager 必须转发查询");
+        }
+
+        /// <summary>
+        /// 未声明诊断能力时，Manager 不得调用查询（声明是唯一开关），直接返回降级值。
+        /// 防止"能力位关闭但仍有查询流量"导致驱动在未就绪时被访问。
+        /// </summary>
+        [Fact]
+        public async Task Manager_UndeclaredDiagnostics_AreNotQueried()
+        {
+            var service = new Mock<ICanService>(MockBehavior.Loose);
+            service.As<ICanCapabilityProvider>().SetupGet(p => p.Capabilities)
+                .Returns(CanCapabilities.ClassicCan | CanCapabilities.ExtendedId);
+            service.As<ICanDiagnostics>()
+                .Setup(d => d.GetBusStateAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CanBusState.ErrorPassive);
+            service.As<ICanDiagnostics>()
+                .Setup(d => d.GetErrorCountersAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CanErrorCounters(130, 4, 1));
+
+            var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
+            factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service.Object);
+            using var manager = new CanServiceManager(factory.Object, null);
+
+            (await manager.GetBusStateAsync(0))
+                .Should().Be(CanBusState.Unknown, "未声明 BusState 时按 Unknown 降级");
+            (await manager.GetErrorCountersAsync(0))
+                .Should().BeNull("未声明 ErrorCounters 时返回 null");
+
+            service.As<ICanDiagnostics>().Verify(
+                d => d.GetBusStateAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
+                "未声明能力位时不得发起状态查询");
+            service.As<ICanDiagnostics>().Verify(
+                d => d.GetErrorCountersAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
+                "未声明能力位时不得发起计数器查询");
+        }
+
+        [Fact]
+        public async Task Manager_DiagnosticsFollowDeclaredCapabilities()
         {
             using var service = new VirtualCanService("capability-diagnostics");
             service.SetBusState(CanBusState.ErrorPassive);
@@ -147,22 +327,21 @@ namespace Allinone.Tests.Services
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service);
             using var manager = new CanServiceManager(factory.Object, null);
 
-            manager.GetBusStateAsync(0).GetAwaiter().GetResult().Should().Be(CanBusState.ErrorPassive);
-            manager.GetErrorCountersAsync(0).GetAwaiter().GetResult()
-                .Should().Be(new CanErrorCounters(130, 4, 1));
+            (await manager.GetBusStateAsync(0)).Should().Be(CanBusState.ErrorPassive);
+            (await manager.GetErrorCountersAsync(0)).Should().Be(new CanErrorCounters(130, 4, 1));
         }
 
         [Fact]
-        public void Manager_WhenServiceLacksDiagnostics_ReturnsUnknownAndNull()
+        public async Task Manager_WhenServiceLacksDiagnostics_ReturnsUnknownAndNull()
         {
             var service = new Mock<ICanService>(MockBehavior.Loose);
             var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service.Object);
             using var manager = new CanServiceManager(factory.Object, null);
 
-            manager.GetBusStateAsync(0).GetAwaiter().GetResult()
+            (await manager.GetBusStateAsync(0))
                 .Should().Be(CanBusState.Unknown, "未实现 ICanDiagnostics 时按 Unknown 降级");
-            manager.GetErrorCountersAsync(0).GetAwaiter().GetResult()
+            (await manager.GetErrorCountersAsync(0))
                 .Should().BeNull("未实现 ICanDiagnostics 时返回 null，调用方不展示计数");
         }
 

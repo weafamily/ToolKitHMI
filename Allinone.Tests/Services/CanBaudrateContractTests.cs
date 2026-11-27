@@ -45,6 +45,9 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void GetBaudrateInfos_AllDrivers_ExposeCanonicalBps(Type driverType)
         {
+            // 原生驱动会初始化厂商运行时，并行测试下可能崩溃宿主；默认跳过，见 NativeCanTestGate
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {

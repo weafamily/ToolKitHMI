@@ -14,6 +14,8 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Unconnected_DoesNotDeclareDiagnosticsCapabilities()
         {
+            if (NativeCanTestGate.SkipNativeServices) return;
+
             using var service = new TosunCanService();
 
             service.Capabilities.Supports(CanCapabilities.BusState).Should().BeFalse(
@@ -25,6 +27,8 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Unconnected_StillDeclaresBaselineCapabilities()
         {
+            if (NativeCanTestGate.SkipNativeServices) return;
+
             using var service = new TosunCanService();
 
             service.Capabilities.Supports(CanCapabilities.ClassicCan).Should().BeTrue();
@@ -35,6 +39,8 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Unconnected_QueriesReturnUnknownAndNull()
         {
+            if (NativeCanTestGate.SkipNativeServices) return;
+
             using var service = new TosunCanService();
 
             service.GetBusStateAsync(0).GetAwaiter().GetResult().Should().Be(CanBusState.Unknown);

@@ -51,6 +51,8 @@ namespace Allinone.ViewModels
         private bool _isBusOn;
         private double _busLoad = -1;
         private long _errorFrameCount = -1;
+        private CanBusState _busState = CanBusState.Unknown;
+        private CanErrorCounters? _errorCounters;
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
 
@@ -489,6 +491,49 @@ namespace Allinone.ViewModels
 
         /// <summary>错误帧计数显示文本：-1 显示 "--"，否则为累计数值。</summary>
         public string ErrorFrameText => ErrorFrameCount < 0 ? "--" : ErrorFrameCount.ToString();
+
+        /// <summary>
+        /// 当前通道控制器状态（来自 <see cref="CanCapabilities.BusState"/> 能力位）。
+        /// 不支持/未连接时为 <see cref="CanBusState.Unknown"/>。
+        /// </summary>
+        public CanBusState BusState
+        {
+            get => _busState;
+            private set
+            {
+                if (SetProperty(ref _busState, value))
+                    RaisePropertyChanged(nameof(BusStateText));
+            }
+        }
+
+        /// <summary>控制器状态显示文本：Unknown 显示 "--"，其余为 Active/Warning/Passive/BusOff。</summary>
+        public string BusStateText => _busState switch
+        {
+            CanBusState.ErrorActive => "Active",
+            CanBusState.ErrorWarning => "Warning",
+            CanBusState.ErrorPassive => "Passive",
+            CanBusState.BusOff => "BusOff",
+            _ => "--",
+        };
+
+        /// <summary>
+        /// 错误计数器快照（TEC/REC），来自 <see cref="CanCapabilities.ErrorCounters"/> 能力位。
+        /// 不支持/未连接为 <c>null</c>。
+        /// </summary>
+        public CanErrorCounters? ErrorCounters
+        {
+            get => _errorCounters;
+            private set
+            {
+                if (SetProperty(ref _errorCounters, value))
+                    RaisePropertyChanged(nameof(ErrorCountersText));
+            }
+        }
+
+        /// <summary>错误计数器显示文本："TEC/REC"，未知项显示 "--"；整体不可用时显示 "--"。</summary>
+        public string ErrorCountersText => _errorCounters is { } c
+            ? $"{(c.Tec?.ToString() ?? "--")}/{(c.Rec?.ToString() ?? "--")}"
+            : "--";
 
         #endregion
 
@@ -1529,6 +1574,16 @@ namespace Allinone.ViewModels
                         _ = QueryErrorFrameCountAsync(channel);
                     else
                         UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = -1, DispatcherPriority.Background);
+
+                    if (capabilities.Supports(CanCapabilities.BusState))
+                        _ = QueryBusStateAsync(channel);
+                    else
+                        UiDispatcher.TryBeginInvoke(() => BusState = CanBusState.Unknown, DispatcherPriority.Background);
+
+                    if (capabilities.Supports(CanCapabilities.ErrorCounters))
+                        _ = QueryErrorCountersAsync(channel);
+                    else
+                        UiDispatcher.TryBeginInvoke(() => ErrorCounters = null, DispatcherPriority.Background);
                 }
                 else
                 {
@@ -1536,6 +1591,8 @@ namespace Allinone.ViewModels
                     {
                         BusLoad = -1;
                         ErrorFrameCount = -1;
+                        BusState = CanBusState.Unknown;
+                        ErrorCounters = null;
                     }, DispatcherPriority.Background);
                 }
             }, null, 0, 2000);
@@ -1578,13 +1635,51 @@ namespace Allinone.ViewModels
             }
         }
 
+        /// <summary>
+        /// 查询当前通道控制器状态并封送 UI 更新（能力位含 <see cref="CanCapabilities.BusState"/> 时）。
+        /// </summary>
+        /// <param name="channel">当前连接的通道编号</param>
+        private async Task QueryBusStateAsync(int channel)
+        {
+            try
+            {
+                var state = await _canManager.GetBusStateAsync(channel);
+                UiDispatcher.TryBeginInvoke(() => BusState = state, DispatcherPriority.Background);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogWarn($"[CAN] 查询总线状态失败 (Ch{channel}): {ex.Message}");
+                UiDispatcher.TryBeginInvoke(() => BusState = CanBusState.Unknown, DispatcherPriority.Background);
+            }
+        }
+
+        /// <summary>
+        /// 查询当前通道 TEC/REC 并封送 UI 更新（能力位含 <see cref="CanCapabilities.ErrorCounters"/> 时）。
+        /// </summary>
+        /// <param name="channel">当前连接的通道编号</param>
+        private async Task QueryErrorCountersAsync(int channel)
+        {
+            try
+            {
+                var counters = await _canManager.GetErrorCountersAsync(channel);
+                UiDispatcher.TryBeginInvoke(() => ErrorCounters = counters, DispatcherPriority.Background);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogWarn($"[CAN] 查询错误计数器失败 (Ch{channel}): {ex.Message}");
+                UiDispatcher.TryBeginInvoke(() => ErrorCounters = null, DispatcherPriority.Background);
+            }
+        }
+
         private void StopStatisticsTimer()
         {
             _statisticsTimer?.Dispose();
             _statisticsTimer = null;
-            // 统计停止后负载率/错误帧数复位为占位态（Text 属性显示 "--"）
+            // 统计停止后负载率/错误帧/总线状态/错误计数器复位为占位态（Text 属性显示 "--"）
             BusLoad = -1;
             ErrorFrameCount = -1;
+            BusState = CanBusState.Unknown;
+            ErrorCounters = null;
         }
 
         private void NotifyCommandState() =>
