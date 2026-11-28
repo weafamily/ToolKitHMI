@@ -30,7 +30,8 @@ namespace Allinone.Services.Can.Common
         long TxSucceeded,
         long TxAcked,
         long TxFailed,
-        long BusErrors);
+        long BusErrors,
+        IReadOnlyDictionary<CanErrorFrameKind, long>? BusErrorsByKind = null);
 
     /// <summary>发送队列指标。</summary>
     public sealed record CanQueueMetrics(

@@ -21,7 +21,7 @@ namespace Allinone.Services.Can.Hardware
     /// Kvaser CAN 硬件服务实现。
     /// 调用 Kvaser CANlib API 完成底层通信。
     /// </summary>
-    public sealed class KvaserCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics
+    public sealed class KvaserCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics, ICanBusRecovery
     {
         public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
@@ -485,8 +485,41 @@ namespace Allinone.Services.Can.Hardware
         /// （超集语义：宁可多收，不可漏收）。
         /// </para>
         /// </summary>
-        protected override void OnReceiveFiltersChanged(int channel, IReadOnlyList<CanFilter> filters)
+        /// <summary>
+        /// P2-2：BusOff 原地重启。CANlib 语义为“bus off 后再次 canBusOn 即可重启控制器”；
+        /// 通道已关闭/未连接时返回 false，由 Manager 回退为断开重连。
+        /// </summary>
+        public Task<bool> TryRestartBusAsync(int channel, CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
+
+            ChannelRuntime? rt;
+            lock (_channels)
+            {
+                if (!_channels.TryGetValue(channel, out rt) || !rt.IsOpen)
+                    return Task.FromResult(false);
+            }
+
+            try
+            {
+                var status = RunNative(() => Canlib.canBusOn(rt.Handle));
+                if (status != Canlib.canStatus.canOK)
+                {
+                    _log?.Warn($"[Kvaser] BusOff 原地重启失败 (Ch={channel}): {status}");
+                    return Task.FromResult(false);
+                }
+
+                _log?.Info($"[Kvaser] BusOff 原地重启成功 (Ch={channel})");
+                return Task.FromResult(true);
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[Kvaser] BusOff 原地重启异常 (Ch={channel}): {ex.Message}");
+                return Task.FromResult(false);
+            }
+        }
+
+        protected override void OnReceiveFiltersChanged(int channel, IReadOnlyList<CanFilter> filters)        {
             ChannelRuntime? rt;
             lock (_channels)
             {
@@ -844,14 +877,15 @@ namespace Allinone.Services.Can.Hardware
                                     // 此处再累加会重复计数。日志由基类 FireBusError 统一采样
                                     //（首次 + 每 256 次一条 Warn），避免故障总线刷屏。
 
-                                    // 阶段 4：结构化错误事件（保留厂商原始 flags，供上层诊断）
+                                    // 阶段 4 / P2-1：结构化错误事件（保留厂商原始 flags，并解码子类型与方向）
+                                    var classified = ClassifyErrorFlags(flags);
                                     FireBusError(new CanBusError(
                                         channel,
                                         timestamp * 1000,
-                                        isNerr ? CanBusErrorKind.ControllerStatus
-                                               : isErrorFrame ? CanBusErrorKind.ErrorFrame
-                                                              : CanBusErrorKind.Overflow,
-                                        unchecked((uint)flags)));
+                                        classified.Kind,
+                                        unchecked((uint)flags),
+                                        ErrorFrameKind: classified.Subtype,
+                                        IsTransmitError: classified.IsTransmit));
                                     continue;
                                 }
 
@@ -1038,6 +1072,38 @@ namespace Allinone.Services.Can.Hardware
                 $"等待总线 ACK 失败: {GetKvaserErrorDesc((int)status)}",
                 CanDriverErrorMapper.MapKvaser((int)status),
                 (int)status);
+        }
+
+        /// <summary>
+        /// P2-1：把 CANlib 错误帧标志解码为粗粒度类别 + 错误子类型 + 发送方向。
+        /// <para>
+        /// canMSG_NERR 优先（控制器状态信号，其 ID/DLC 未定义）；其余按 canMSGERR_* 位解码。
+        /// 注意包装层中 <c>canMSGERR_BUSERR</c> 是 STUFF|FORM|CRC|BIT0|BIT1 的组合掩码（0xF800），
+        /// 不表示方向；发送侧错误只能由 <c>canMSG_TXNACK</c>（发送失败）判定。
+        /// </para>
+        /// </summary>
+        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit)
+            ClassifyErrorFlags(int flags)
+        {
+            if ((flags & (int)Canlib.canMSG_NERR) != 0)
+                return (CanBusErrorKind.ControllerStatus, CanErrorFrameKind.None, false);
+
+            var subtype = CanErrorFrameKind.None;
+            if ((flags & (int)Canlib.canMSGERR_STUFF) != 0) subtype |= CanErrorFrameKind.Stuff;
+            if ((flags & (int)Canlib.canMSGERR_FORM) != 0) subtype |= CanErrorFrameKind.Form;
+            if ((flags & (int)Canlib.canMSGERR_CRC) != 0) subtype |= CanErrorFrameKind.Crc;
+            if ((flags & (int)Canlib.canMSGERR_BIT) != 0) subtype |= CanErrorFrameKind.Bit;
+            if ((flags & (int)Canlib.canMSGERR_OVERRUN) != 0) subtype |= CanErrorFrameKind.Overrun;
+
+            // 置了错误掩码但无已知子类型：保留 Other，避免丢失事件
+            if (subtype == CanErrorFrameKind.None)
+                subtype = CanErrorFrameKind.Other;
+
+            bool isTransmit = (flags & (int)Canlib.canMSG_TXNACK) != 0;
+
+            // 只有溢出、没有总线错误子类型 → Overflow；否则是总线错误帧
+            bool onlyOverrun = (subtype & ~CanErrorFrameKind.Overrun) == CanErrorFrameKind.None;
+            return (onlyOverrun ? CanBusErrorKind.Overflow : CanBusErrorKind.ErrorFrame, subtype, isTransmit);
         }
 
         private static int BuildTxFlags(CanMessage message)

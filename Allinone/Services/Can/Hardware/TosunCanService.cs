@@ -1739,13 +1739,15 @@ namespace Allinone.Services.Can.Hardware
                             long total = Interlocked.Increment(ref _rxErrorFrameCount);
                             LogDebug($"[TOSUN] CB◂ CH{ch} 错误帧(0x{canId:X}) DLC={fm.FDLC} 已计数并丢弃，累计 {total}");
 
-                            // 阶段 4：结构化错误事件（TOSUN 不提供细分错误类别，保留原始 ID/标志）
+                            // 阶段 4 / P2-1：结构化错误事件。TOSUN 只给出“错误帧”标志（0x1FFFFFFF），
+                            // 不提供具体子类型；按官方工具同源语义（ACK 错误为主）归入 Ack，并标注驱动限制。
                             FireBusError(new CanBusError(
                                 ch,
                                 CalibrateTimestamp((long)fm.FTimeUS),
                                 CanBusErrorKind.ErrorFrame,
                                 rawId,
-                                $"FDLC={fm.FDLC}"));
+                                $"FDLC={fm.FDLC}（驱动未提供错误子类型，按 ACK/总线错误归类）",
+                                ErrorFrameKind: CanErrorFrameKind.Ack));
                             return;
                         }
 

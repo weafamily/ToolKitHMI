@@ -487,12 +487,16 @@ namespace Allinone.Services.Can.Hardware
             if (total == 1 || total % BusErrorLogInterval == 0)
             {
                 Log?.Warn($"[{GetType().Name}] 总线错误累计 {total} 次 | 类型={error.Kind} " +
+                          (error.ErrorFrameKind == CanErrorFrameKind.None ? string.Empty
+                              : $"子类型={error.ErrorFrameKindText} ") +
+                          (error.IsTransmitError ? "方向=TX " : string.Empty) +
                           $"通道={error.Channel} 时间戳={error.TimestampUs}us " +
                           $"原始码=0x{error.RawCode:X}" +
                           (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
             }
 
-            _channelMetrics.OnBusError(error.Channel);
+            // P2-1：同时按子类型累计，便于指标快照区分 ACK/CRC/位错误等
+            _channelMetrics.OnBusError(error.Channel, error.ErrorFrameKind);
             BusError?.Invoke(this, error);
         }
 

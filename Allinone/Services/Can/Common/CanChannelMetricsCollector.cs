@@ -35,8 +35,17 @@ namespace Allinone.Services.Can.Common
         public void OnTxFailed(int channel)
             => Interlocked.Increment(ref Get(channel).TxFailed);
 
-        public void OnBusError(int channel)
-            => Interlocked.Increment(ref Get(channel).BusErrors);
+        public void OnBusError(int channel, CanErrorFrameKind kind = CanErrorFrameKind.None)
+        {
+            var counters = Get(channel);
+            Interlocked.Increment(ref counters.BusErrors);
+            // P2-1：按错误子类型分别累计（位标志可能同时命中多种错误）
+            for (int i = 0; i < counters.BusErrorsByKind.Length; i++)
+            {
+                if (((int)kind & (1 << i)) != 0)
+                    Interlocked.Increment(ref counters.BusErrorsByKind[i]);
+            }
+        }
 
         public IReadOnlyDictionary<int, CanChannelMetrics> Snapshot()
         {
@@ -61,20 +70,35 @@ namespace Allinone.Services.Can.Common
             internal long TxAcked;
             internal long TxFailed;
             internal long BusErrors;
+            /// <summary>P2-1：按 CanErrorFrameKind 位序累计（索引 i 对应 (1 &lt;&lt; i)）。</summary>
+            internal readonly long[] BusErrorsByKind = new long[7];
 
             internal ChannelCounters(int channel) => Channel = channel;
 
-            internal CanChannelMetrics ToSnapshot() => new(
-                Channel,
-                Interlocked.Read(ref RxFrames),
-                Interlocked.Read(ref RxFilteredOut),
-                Interlocked.Read(ref RxDelivered),
-                Interlocked.Read(ref TxEchoFrames),
-                Interlocked.Read(ref TxAttempts),
-                Interlocked.Read(ref TxSucceeded),
-                Interlocked.Read(ref TxAcked),
-                Interlocked.Read(ref TxFailed),
-                Interlocked.Read(ref BusErrors));
+            internal CanChannelMetrics ToSnapshot()
+            {
+                Dictionary<CanErrorFrameKind, long>? byKind = null;
+                for (int i = 0; i < BusErrorsByKind.Length; i++)
+                {
+                    long value = Interlocked.Read(ref BusErrorsByKind[i]);
+                    if (value == 0) continue;
+                    byKind ??= new Dictionary<CanErrorFrameKind, long>(4);
+                    byKind[(CanErrorFrameKind)(1 << i)] = value;
+                }
+
+                return new(
+                    Channel,
+                    Interlocked.Read(ref RxFrames),
+                    Interlocked.Read(ref RxFilteredOut),
+                    Interlocked.Read(ref RxDelivered),
+                    Interlocked.Read(ref TxEchoFrames),
+                    Interlocked.Read(ref TxAttempts),
+                    Interlocked.Read(ref TxSucceeded),
+                    Interlocked.Read(ref TxAcked),
+                    Interlocked.Read(ref TxFailed),
+                    Interlocked.Read(ref BusErrors),
+                    byKind);
+            }
         }
     }
 }

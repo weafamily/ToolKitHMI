@@ -1,0 +1,105 @@
+using System;
+using System.Threading.Tasks;
+using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
+using Allinone.Services.Can.Hardware;
+using Allinone.Services.Can.Manager;
+using Allinone.Services.Logging.Abstractions;
+using FluentAssertions;
+using Moq;
+using Xunit;
+
+namespace Allinone.Tests.Services
+{
+    /// <summary>
+    /// P2-2：BusOff 自动恢复（策略默认值、驱动原地重启成功、重试耗尽上报 Faulted）。
+    /// </summary>
+    public class CanBusRecoveryTests
+    {
+        private static (VirtualCanService Service, CanServiceManager Manager) CreateManager(
+            out Mock<ICanServiceFactory> factoryMock)
+        {
+            var virtualService = new VirtualCanService("busoff-recovery");
+            factoryMock = new Mock<ICanServiceFactory>(MockBehavior.Loose);
+            factoryMock.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(virtualService);
+
+            var log = new Mock<ILogService>(MockBehavior.Loose);
+            var manager = new CanServiceManager(factoryMock.Object, log.Object,
+                TimeSpan.FromMilliseconds(5)); // 诊断缓存 TTL 调小，避免测试等待 1s
+            manager.BusRecoveryOptions = new CanBusRecoveryOptions(
+                MaxAttempts: 2,
+                InitialDelayMs: 10,
+                MaxDelayMs: 20,
+                PollIntervalMs: 10);
+            return (virtualService, manager);
+        }
+
+        [Fact]
+        public void Options_Default_EnablesFiveAttempts()
+        {
+            var options = CanBusRecoveryOptions.Default;
+
+            options.MaxAttempts.Should().Be(5);
+            options.InitialDelayMs.Should().Be(200);
+            options.MaxDelayMs.Should().Be(5000);
+        }
+
+        [Fact]
+        public async Task BusOff_Recovers_WhenDriverSupportsInPlaceRestart()
+        {
+            var (service, manager) = CreateManager(out _);
+            using (manager)
+            {
+                (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000)))
+                    .Should().BeTrue();
+
+                var recovered = new TaskCompletionSource<CanBusRecoveryEvent>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                manager.BusRecoveryStateChanged += (_, e) =>
+                {
+                    if (e.Status == CanBusRecoveryStatus.Recovered) recovered.TrySetResult(e);
+                };
+
+                service.SetBusState(CanBusState.BusOff);
+
+                var completed = await Task.WhenAny(recovered.Task, Task.Delay(5000));
+                completed.Should().BeSameAs(recovered.Task, "BusOff 应在有限重试内恢复");
+
+                var info = await recovered.Task;
+                info.Channel.Should().Be(0);
+                info.Attempt.Should().Be(1, "首发成功即恢复");
+
+                (await service.GetBusStateAsync(0)).Should().NotBe(CanBusState.BusOff,
+                    "原地重启后控制器应回到 ErrorActive");
+            }
+        }
+
+        [Fact]
+        public async Task BusOff_WhenRestartKeepsFailing_ExhaustsAndReportsFaulted()
+        {
+            var (service, manager) = CreateManager(out _);
+            using (manager)
+            {
+                (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000)))
+                    .Should().BeTrue();
+
+                var exhausted = new TaskCompletionSource<CanBusRecoveryEvent>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                manager.BusRecoveryStateChanged += (_, e) =>
+                {
+                    if (e.Status == CanBusRecoveryStatus.Exhausted) exhausted.TrySetResult(e);
+                };
+
+                service.FailBusRecovery = true;
+                service.SetBusState(CanBusState.BusOff);
+
+                var completed = await Task.WhenAny(exhausted.Task, Task.Delay(5000));
+                completed.Should().BeSameAs(exhausted.Task, "连续恢复失败应上报 Exhausted");
+
+                var info = await exhausted.Task;
+                info.Attempt.Should().Be(2, "MaxAttempts=2 时用尽两次后停止");
+                info.Detail.Should().Contain("停止自动恢复");
+            }
+        }
+    }
+}

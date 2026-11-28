@@ -32,7 +32,7 @@ namespace Allinone.Services.Can.Hardware
     ///    每 100 ms 注入 3 帧 Rx 演示报文，用于无硬件时驱动整页 UI；默认关闭。
     /// </para>
     /// </summary>
-    public sealed class VirtualCanService : HardwareServiceBase, ICanDiagnostics
+    public sealed class VirtualCanService : HardwareServiceBase, ICanDiagnostics, ICanBusRecovery
     {
         /// <summary>默认通道数。</summary>
         public const int DefaultChannelCount = 2;
@@ -248,6 +248,23 @@ namespace Allinone.Services.Can.Hardware
         public void SetErrorCounters(CanErrorCounters counters)
         {
             lock (_diagnosticsSync) { _errorCounters = counters; }
+        }
+
+        /// <summary>
+        /// 测试钩子：为 true 时模拟 BusOff 原地重启失败，
+        /// 用于覆盖 Manager 的重试耗尽与 Faulted 上报路径。
+        /// </summary>
+        public bool FailBusRecovery { get; set; }
+
+        /// <summary>P2-2：模拟 BusOff 原地重启成功（把注入状态置回 ErrorActive）。</summary>
+        public Task<bool> TryRestartBusAsync(int channel, CancellationToken ct = default)
+        {
+            if (ct.IsCancellationRequested || FailBusRecovery) return Task.FromResult(false);
+            lock (_diagnosticsSync)
+            {
+                if (_busState == CanBusState.BusOff) _busState = CanBusState.ErrorActive;
+            }
+            return Task.FromResult(true);
         }
 
         public override Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)

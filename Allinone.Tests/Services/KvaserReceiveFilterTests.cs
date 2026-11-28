@@ -382,5 +382,79 @@ namespace Allinone.Tests.Services
             service.Capabilities.Supports(CanCapabilities.MaskFilter).Should().BeTrue(
                 "P1-6 已把单条 IdMask 规则下沉到 canSetAcceptanceFilter，能力位必须声明");
         }
+
+        // ──────────── P2-1：错误帧子类型解码 ────────────
+
+        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit)
+            ClassifyErrorFlags(int flags)
+        {
+            var method = typeof(KvaserCanService).GetMethod("ClassifyErrorFlags",
+                BindingFlags.Static | BindingFlags.NonPublic)!;
+            return ((CanBusErrorKind, CanErrorFrameKind, bool))method.Invoke(null, new object[] { flags })!;
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_Nerr_IsControllerStatus()
+        {
+            var result = ClassifyErrorFlags((int)Canlib.canMSG_NERR);
+            result.Kind.Should().Be(CanBusErrorKind.ControllerStatus);
+            result.Subtype.Should().Be(CanErrorFrameKind.None);
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_StuffAndCrc_AreDecodedAsFlags()
+        {
+            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_STUFF | (int)Canlib.canMSGERR_CRC);
+
+            result.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
+            result.Subtype.Should().Be(CanErrorFrameKind.Stuff | CanErrorFrameKind.Crc);
+            result.IsTransmit.Should().BeFalse();
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_Bit0OrBit1_IsBitError()
+        {
+            ClassifyErrorFlags((int)Canlib.canMSGERR_BIT0).Subtype.Should().Be(CanErrorFrameKind.Bit);
+            ClassifyErrorFlags((int)Canlib.canMSGERR_BIT1).Subtype.Should().Be(CanErrorFrameKind.Bit);
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_OnlyOverrun_IsOverflowKind()
+        {
+            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_HW_OVERRUN | (int)Canlib.canMSGERR_SW_OVERRUN);
+
+            result.Kind.Should().Be(CanBusErrorKind.Overflow);
+            result.Subtype.Should().Be(CanErrorFrameKind.Overrun);
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_TxNack_MarksTransmitError()
+        {
+            var result = ClassifyErrorFlags((int)Canlib.canMSG_TXNACK | (int)Canlib.canMSGERR_CRC);
+
+            result.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
+            result.Subtype.Should().Be(CanErrorFrameKind.Crc);
+            result.IsTransmit.Should().BeTrue("canMSG_TXNACK 表示发送失败");
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_BusErrMask_ExpandsToAllBusErrorSubtypes()
+        {
+            // 包装层 canMSGERR_BUSERR = STUFF|FORM|CRC|BIT0|BIT1 的组合掩码（0xF800），不是方向标志
+            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_BUSERR);
+
+            result.Subtype.Should().Be(
+                CanErrorFrameKind.Stuff | CanErrorFrameKind.Form | CanErrorFrameKind.Crc | CanErrorFrameKind.Bit);
+            result.IsTransmit.Should().BeFalse();
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_TxNackWithForm_KeepsBoth()
+        {
+            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_FORM | (int)Canlib.canMSG_TXNACK);
+
+            result.Subtype.Should().Be(CanErrorFrameKind.Form);
+            result.IsTransmit.Should().BeTrue();
+        }
     }
 }

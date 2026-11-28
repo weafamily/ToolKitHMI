@@ -887,6 +887,11 @@
                     <Run
                         FontWeight="SemiBold"
                         Text="{Binding ErrorCountersText, Mode=OneWay}" />
+                    <!--  P2-3：最近一次结构化总线错误（子类型 + 可选 TX 方向 + 本次连接累计次数）  -->
+                    <Run FontWeight="SemiBold" Text="   |   Last Bus Err: " />
+                    <Run
+                        FontWeight="SemiBold"
+                        Text="{Binding LastBusErrorText, Mode=OneWay}" />
                 </TextBlock>
             </Grid>
             </Grid>

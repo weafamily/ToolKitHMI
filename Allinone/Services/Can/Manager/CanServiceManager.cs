@@ -376,6 +376,22 @@ namespace Allinone.Services.Can.Manager
                     MessageSubject.ObserverCount));
         }
 
+        // ── P2-2：BusOff 自动恢复 ──
+        private readonly CancellationTokenSource _recoveryCts = new();
+        private Task? _recoveryTask;
+        /// <summary>最近一次成功连接的配置（恢复重连用）；断开/切换时清空。</summary>
+        private volatile CanChannelConfig? _lastConnectedConfig;
+        /// <summary>恢复进行中标志（1=暂停发送出队，避免把必然失败的报文打成 TxFailed）。</summary>
+        private int _busRecovering;
+
+        /// <summary>
+        /// BusOff 自动恢复策略（P2-2）。始终启用有限重试，仅可调整次数/退避/采样周期。
+        /// </summary>
+        public CanBusRecoveryOptions BusRecoveryOptions { get; set; } = CanBusRecoveryOptions.Default;
+
+        /// <summary>BusOff 恢复进展事件（Recovering/Recovered/Exhausted）。</summary>
+        public event EventHandler<CanBusRecoveryEvent>? BusRecoveryStateChanged;
+
         public CanServiceManager(ICanServiceFactory factory) : this(factory, null) { }
 
         /// <summary>支持注入日志服务（P2-5 修复）
@@ -416,6 +432,9 @@ namespace Allinone.Services.Can.Manager
 
             // 启动后台发送消费者
             _sendLoopTask = Task.Run(RunSendLoopAsync);
+
+            // 启动 BusOff 恢复监控（P2-2；仅在已连接时采样，始终启用有限重试）
+            _recoveryTask = Task.Run(() => RunBusRecoveryLoopAsync(_recoveryCts.Token));
         }
 
         #region 硬件切换
@@ -449,6 +468,8 @@ namespace Allinone.Services.Can.Manager
                 UnsubscribeBusErrorSource(oldService);
                 // 断开旧服务所有通道
                 await DisconnectAllAsync(oldService, ct);
+                // P2-2：切换驱动后旧连接配置失效
+                _lastConnectedConfig = null;
             }
 
                 // 切换到新服务
@@ -557,6 +578,8 @@ namespace Allinone.Services.Can.Manager
                 }
 
                 InvalidateDiagnostics(config.ChannelNumber);
+                // P2-2：记录“当前连接配置”，供 BusOff 恢复重连使用
+                _lastConnectedConfig = config;
                 return CanOperationResult.Success;
             }
             catch (OperationCanceledException)
@@ -589,6 +612,8 @@ namespace Allinone.Services.Can.Manager
             if (!IsCurrentServiceAvailable)
                 return;  // 服务不可用时静默返回，断开操作无需报错
             await svc.DisconnectAsync(channel, ct);
+            // P2-2：主动断开后不再做 BusOff 自动恢复
+            _lastConnectedConfig = null;
             InvalidateDiagnostics(channel);
         }
 
@@ -983,6 +1008,18 @@ namespace Allinone.Services.Can.Manager
                 await foreach (var entry in _sendQueue.ReadAllAsync(_sendLoopCts.Token))
                 {
                     RecordDequeue(entry);
+
+                    // P2-2：BusOff 恢复期间不驱动发送——条目保留待恢复后继续，不判定失败
+                    while (Volatile.Read(ref _busRecovering) != 0 && !_sendLoopCts.IsCancellationRequested)
+                    {
+                        try { await Task.Delay(20, _sendLoopCts.Token); }
+                        catch (OperationCanceledException)
+                        {
+                            CancelEntry(entry);
+                            throw;
+                        }
+                    }
+
                     try
                     {
                         // 并发限流：最多 10 个发送同时进行
@@ -1095,6 +1132,176 @@ namespace Allinone.Services.Can.Manager
 
         #endregion
 
+        #region BusOff 自动恢复（P2-2）
+
+        /// <summary>
+        /// BusOff 恢复监控循环：每 <see cref="CanBusRecoveryOptions.PollIntervalMs"/> 采样一次总线状态
+        /// （复用驱动诊断缓存，不额外增加原生调用），连续两次确认 BusOff 才触发恢复。
+        /// <para>
+        /// 退避按 2 倍递增至 <see cref="CanBusRecoveryOptions.MaxDelayMs"/>；
+        /// 任一次采样发现已脱离 BusOff 即复位尝试计数；尝试耗尽后上报 Faulted 并停止。
+        /// </para>
+        /// </summary>
+        private async Task RunBusRecoveryLoopAsync(CancellationToken ct)
+        {
+            int consecutiveBusOff = 0;
+            int attempt = 0;
+
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    var options = BusRecoveryOptions ?? CanBusRecoveryOptions.Default;
+                    int pollMs = Math.Clamp(options.PollIntervalMs, 10, 60_000);
+                    await Task.Delay(pollMs, ct).ConfigureAwait(false);
+
+                    if (Volatile.Read(ref _disposed) != 0) break;
+
+                    var config = _lastConnectedConfig;
+                    if (config == null)
+                    {
+                        consecutiveBusOff = 0;
+                        attempt = 0;
+                        continue;
+                    }
+
+                    int channel = config.ChannelNumber;
+                    CanBusState state;
+                    try
+                    {
+                        state = await GetBusStateAsync(channel, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (Exception ex)
+                    {
+                        _log?.Debug($"[CAN] BusOff 恢复采样失败 (Ch={channel}): {ex.Message}");
+                        continue;
+                    }
+
+                    if (state != CanBusState.BusOff)
+                    {
+                        // 已脱离 BusOff（恢复成功或本身未进入）→ 复位重试计数
+                        consecutiveBusOff = 0;
+                        attempt = 0;
+                        continue;
+                    }
+
+                    // 两次连续确认，避免单次采样抖动误触发重启
+                    if (++consecutiveBusOff < 2) continue;
+
+                    int maxAttempts = Math.Max(0, options.MaxAttempts);
+                    if (attempt >= maxAttempts)
+                    {
+                        string detail = $"BusOff 连续 {attempt} 次恢复未成功，已停止自动恢复";
+                        _log?.Error($"[CAN] {detail} (Ch={channel})");
+                        RaiseBusRecoveryEvent(new CanBusRecoveryEvent(
+                            channel, CanBusRecoveryStatus.Exhausted, attempt, detail));
+
+                        // 停止重试，直到用户重新连接
+                        _lastConnectedConfig = null;
+                        try
+                        {
+                            MessageSubject.NotifyChannelStatus(this, new ChannelStatusInfo(
+                                channel, ChannelConnectionState.Faulted, detail, CanBusState.BusOff));
+                        }
+                        catch (Exception ex)
+                        {
+                            _log?.Warn($"[CAN] BusOff 恢复失败上报 Faulted 异常: {ex.Message}");
+                        }
+
+                        consecutiveBusOff = 0;
+                        attempt = 0;
+                        continue;
+                    }
+
+                    attempt++;
+                    int initial = Math.Max(10, options.InitialDelayMs);
+                    int cap = Math.Max(initial, options.MaxDelayMs);
+                    int delayMs = (int)Math.Min((long)initial << (attempt - 1), cap);
+
+                    _log?.Warn($"[CAN] 检测到 BusOff，第 {attempt}/{maxAttempts} 次恢复（{delayMs}ms 后重启）(Ch={channel})");
+                    RaiseBusRecoveryEvent(new CanBusRecoveryEvent(
+                        channel, CanBusRecoveryStatus.Recovering, attempt, $"退避 {delayMs}ms"));
+
+                    try { await Task.Delay(delayMs, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
+
+                    // 恢复期间暂停发送出队（已在发送中的条目不受影响，队列条目不判失败）
+                    Volatile.Write(ref _busRecovering, 1);
+                    bool ok;
+                    try { ok = await TryRecoverBusOffAsync(config, ct).ConfigureAwait(false); }
+                    finally { Volatile.Write(ref _busRecovering, 0); }
+
+                    if (ok)
+                    {
+                        _log?.Info($"[CAN] BusOff 恢复成功 (Ch={channel}, 第 {attempt} 次)");
+                        RaiseBusRecoveryEvent(new CanBusRecoveryEvent(
+                            channel, CanBusRecoveryStatus.Recovered, attempt));
+                    }
+                }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex)
+                {
+                    // 循环必须具备自愈能力：单轮异常不得终止监控
+                    _log?.Warn($"[CAN] BusOff 恢复循环异常: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// 执行一次 BusOff 恢复：优先原地重启（<see cref="ICanBusRecovery"/>），
+        /// 否则回退为“断开 + 按原配置重连”。与连接/断开/切换共用 <c>_switchLock</c> 串行化。
+        /// </summary>
+        private async Task<bool> TryRecoverBusOffAsync(CanChannelConfig config, CancellationToken ct)
+        {
+            using var gate = await _switchLock.AcquireAsync(ct).ConfigureAwait(false);
+            if (Volatile.Read(ref _disposed) != 0) return false;
+
+            var svc = GetCurrentService(out _);
+            if (!IsCurrentServiceAvailable) return false;
+
+            int channel = config.ChannelNumber;
+
+            if (svc is ICanBusRecovery recovery)
+            {
+                try
+                {
+                    if (await recovery.TryRestartBusAsync(channel, ct).ConfigureAwait(false))
+                    {
+                        InvalidateDiagnostics(channel);
+                        return true;
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    _log?.Warn($"[CAN] BusOff 原地重启异常 (Ch={channel}): {ex.Message}");
+                }
+            }
+
+            // 回退路径：TOSUN 等未提供原地重启的驱动 → 断开后按原配置重连
+            _log?.Warn($"[CAN] BusOff 原地重启不可用，回退为断开重连 (Ch={channel})");
+            try { await svc.DisconnectAsync(channel, CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[CAN] BusOff 恢复断开失败 (Ch={channel}): {ex.Message}");
+            }
+
+            var result = await ConnectChannelCoreAsync(config, CancellationToken.None).ConfigureAwait(false);
+            return result.IsSuccess;
+        }
+
+        private void RaiseBusRecoveryEvent(CanBusRecoveryEvent e)
+        {
+            try { BusRecoveryStateChanged?.Invoke(this, e); }
+            catch (Exception ex)
+            {
+                _log?.Warn($"[CAN] BusOff 恢复事件订阅者异常: {ex.Message}");
+            }
+        }
+
+        #endregion
+
         #region 生命周期
 
         public void Dispose()
@@ -1117,6 +1324,14 @@ namespace Allinone.Services.Can.Manager
                 }
             }
             catch (Exception) { /* AggregateException 内部包含 OCE，吞掉 */ }
+
+            // 2b) P2-2：停止 BusOff 恢复监控（其使用 _switchLock，必须在释放锁前退出）
+            try { _recoveryCts.Cancel(); } catch (ObjectDisposedException) { }
+            try
+            {
+                _recoveryTask?.Wait(TimeSpan.FromSeconds(3));
+            }
+            catch (Exception) { /* 超时/取消属正常停止 */ }
 
             // 3) P0-3 修复：关闭队列写入端并排空未决条目（完成其 TCS=取消），调用方不悬挂
             ReleaseOwnedResources();
@@ -1144,6 +1359,16 @@ namespace Allinone.Services.Can.Manager
                 catch (Exception ex) { LogDisposeError(ex); }
             }
 
+            // P2-2：停止 BusOff 恢复监控（异步等待，不阻塞 UI 线程）
+            try { _recoveryCts.Cancel(); } catch (ObjectDisposedException) { }
+            if (_recoveryTask != null)
+            {
+                try { await _recoveryTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
+                catch (TimeoutException) { /* 超时放弃等待 */ }
+                catch (OperationCanceledException) { /* 正常停止 */ }
+                catch (Exception ex) { LogDisposeError(ex); }
+            }
+
             await ReleaseOwnedResourcesAsync().ConfigureAwait(false);
         }
 
@@ -1153,6 +1378,8 @@ namespace Allinone.Services.Can.Manager
         private void ReleaseOwnedResources()
         {
             ReleaseQueueResources();
+            // P2-2：恢复监控已退出，CTS 可安全释放
+            try { _recoveryCts.Dispose(); } catch (ObjectDisposedException) { }
             _switchLock.Dispose();
             _serviceLock.Dispose();
             DetachBusErrorSource();
@@ -1167,6 +1394,8 @@ namespace Allinone.Services.Can.Manager
             try
             {
                 ReleaseQueueResources();
+                // P2-2：恢复监控已退出，CTS 可安全释放
+                try { _recoveryCts.Dispose(); } catch (ObjectDisposedException) { }
                 await _switchLock.DisposeAsync().ConfigureAwait(false);
                 _serviceLock.Dispose();
                 DetachBusErrorSource();

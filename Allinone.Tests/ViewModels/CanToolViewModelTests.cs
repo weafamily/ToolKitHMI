@@ -417,6 +417,34 @@ public class CanToolViewModelTests
         sent.BitRateSwitch.Should().BeTrue("Brs 勾选 → 携带比特率切换标志");
     }
 
+    /// <summary>
+    /// P2-3：结构化总线错误应更新状态栏文本（子类型，发送侧错误追加 /TX），
+    /// 且状态栏更新经 Background 优先级封送（不阻塞接收回调）。
+    /// </summary>
+    [Fact]
+    public async Task BusError_UpdatesLastBusErrorText()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+            _canManagerMock.Raise(m => m.BusError += null, vm,
+                new CanBusError(0, 1, CanBusErrorKind.ErrorFrame, 0x1,
+                    ErrorFrameKind: CanErrorFrameKind.Crc)));
+
+        await Task.Delay(100); // 等待 Background 优先级的 UI 更新落地
+
+        vm.LastBusErrorText.Should().Be("CRC错误");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            _canManagerMock.Raise(m => m.BusError += null, vm,
+                new CanBusError(0, 2, CanBusErrorKind.ErrorFrame, 0x2,
+                    ErrorFrameKind: CanErrorFrameKind.Ack, IsTransmitError: true)));
+
+        await Task.Delay(300); // 越过 200ms UI 限频窗口
+
+        vm.LastBusErrorText.Should().Be("应答错误/TX (2)");
+    }
+
     #endregion
 
     #region 数据输入栅格（AC-66~AC-69）

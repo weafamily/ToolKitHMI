@@ -403,6 +403,29 @@ namespace Allinone.Tests.Services
             received.Should().Be(expected);
         }
 
+        /// <summary>
+        /// P2-1：总线错误计数按子类型拆分——一帧可同时命中多种子类型，各自累计，
+        /// 总数与分类计数并存，指标快照可区分 ACK/CRC/位错误等。
+        /// </summary>
+        [Fact]
+        public void BusError_MetricsSplitByErrorFrameKind()
+        {
+            using var svc = new FakeHardwareService();
+
+            svc.EmitBusError(new CanBusError(0, 1, CanBusErrorKind.ErrorFrame, 0x1,
+                ErrorFrameKind: CanErrorFrameKind.Stuff | CanErrorFrameKind.Crc));
+            svc.EmitBusError(new CanBusError(0, 2, CanBusErrorKind.ErrorFrame, 0x2,
+                ErrorFrameKind: CanErrorFrameKind.Ack));
+
+            var metrics = svc.GetMetricsSnapshot().Channels[0];
+            metrics.BusErrors.Should().Be(2);
+            metrics.BusErrorsByKind.Should().NotBeNull();
+            metrics.BusErrorsByKind![CanErrorFrameKind.Stuff].Should().Be(1);
+            metrics.BusErrorsByKind[CanErrorFrameKind.Crc].Should().Be(1);
+            metrics.BusErrorsByKind[CanErrorFrameKind.Ack].Should().Be(1);
+            metrics.BusErrorsByKind.Should().NotContainKey(CanErrorFrameKind.Bit);
+        }
+
         [Fact]
         public async Task ListenOnly_FlagReflectsChannelMode()
         {

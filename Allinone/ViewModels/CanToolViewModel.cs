@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Collections.Concurrent;
@@ -54,6 +55,16 @@ namespace Allinone.ViewModels
         private long _errorFrameCount = -1;
         private CanBusState _busState = CanBusState.Unknown;
         private CanErrorCounters? _errorCounters;
+
+        // ── P2-3：结构化总线错误（状态栏展示 + 限频日志） ──
+        private long _busErrorTotal;
+        private string _lastBusErrorText = "--";
+        /// <summary>最近一次错误事件（供 UI 合并更新读取最新值）。</summary>
+        private CanBusError? _lastBusError;
+        /// <summary>UI 合并更新标记：0=无待处理更新，1=已排队；错误风暴下只保留一个待更新。</summary>
+        private int _busErrorUiScheduled;
+        private readonly HashSet<string> _loggedBusErrorKinds = new();
+        private readonly object _busErrorLogLock = new();
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
 
@@ -173,6 +184,9 @@ namespace Allinone.ViewModels
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _deviceMonitor = deviceMonitor;
+
+            // P2-3：订阅结构化总线错误（驱动仅在已连接时发布；Destroy 退订）
+            _canManager.BusError += OnBusError;
 
             LogDebug($"[{nameof(CanToolViewModel)}] 构造函数");
 
@@ -535,6 +549,16 @@ namespace Allinone.ViewModels
         public string ErrorCountersText => _errorCounters is { } c
             ? $"{(c.Tec?.ToString() ?? "--")}/{(c.Rec?.ToString() ?? "--")}"
             : "--";
+
+        /// <summary>
+        /// 最近一次结构化总线错误的显示文本（P2-3）：子类型（ACK/CRC/位错误…）+ 可选 TX 方向，
+        /// 首次出现后附带本次连接累计次数；无错误或未连接时显示 "--"。
+        /// </summary>
+        public string LastBusErrorText
+        {
+            get => _lastBusErrorText;
+            private set => SetProperty(ref _lastBusErrorText, value);
+        }
 
         #endregion
 
@@ -1585,6 +1609,13 @@ namespace Allinone.ViewModels
 
         private void StartStatisticsTimer()
         {
+            // P2-3：新会话从零开始统计总线错误（文本复位 + 首现日志去重表清空）
+            Interlocked.Exchange(ref _busErrorTotal, 0);
+            _lastBusError = null;
+            Interlocked.Exchange(ref _busErrorUiScheduled, 0);
+            lock (_busErrorLogLock) _loggedBusErrorKinds.Clear();
+            LastBusErrorText = "--";
+
             // 2 秒周期轮询总线负载率与 RX 错误帧数；
             // 统一在后台线程发起、结果经 Query*Async 内部封送 UI，降低 Dispatcher 调度频率。
             _statisticsTimer = new Timer(_ =>
@@ -1720,6 +1751,66 @@ namespace Allinone.ViewModels
                 LogWarn($"[CAN] 查询错误计数器失败 (Ch{channel}): {ex.Message}");
                 UiDispatcher.TryBeginInvoke(() => ErrorCounters = null, DispatcherPriority.Background);
             }
+        }
+
+        /// <summary>
+        /// P2-3：结构化总线错误回调（驱动接收线程）。
+        /// <para>
+        /// 1. 日志聚合：每种“通道+子类型+方向”每次连接只记一条 Warn；
+        ///    持续错误由驱动层 1/256 采样日志承载，避免故障总线刷屏。
+        /// 2. UI 合并更新：任意时刻最多一个待执行的 Background 更新，
+        ///    执行时读取最新错误与计数——错误风暴不会堆积 Dispatcher 队列，也不会显示过期类型。
+        /// </para>
+        /// </summary>
+        private void OnBusError(object? sender, CanBusError error)
+        {
+            if (error == null) return;
+
+            long total = Interlocked.Increment(ref _busErrorTotal);
+            _lastBusError = error;
+            string kindText = FormatBusError(error);
+
+            string logKey = $"{error.Channel}|{(int)error.ErrorFrameKind}|{error.IsTransmitError}";
+            bool firstOccurrence;
+            lock (_busErrorLogLock)
+                firstOccurrence = _loggedBusErrorKinds.Add(logKey);
+            if (firstOccurrence)
+            {
+                LogWarn($"[CAN] 总线错误类型首次出现: {kindText} | Ch={error.Channel} " +
+                        $"原始码=0x{error.RawCode:X} 本次连接累计={total}" +
+                        (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
+            }
+
+            // 合并更新：已有待执行更新时直接返回，由它读取最新值
+            if (Interlocked.Exchange(ref _busErrorUiScheduled, 1) != 0) return;
+            UiDispatcher.TryBeginInvoke(() =>
+            {
+                Interlocked.Exchange(ref _busErrorUiScheduled, 0);
+                var latest = _lastBusError;
+                if (latest == null) return;
+
+                long currentTotal = Interlocked.Read(ref _busErrorTotal);
+                string text = FormatBusError(latest);
+                if (currentTotal > 1) text += $" ({currentTotal})";
+                LastBusErrorText = text;
+            }, DispatcherPriority.Background);
+        }
+
+        /// <summary>错误事件显示文本：优先子类型，其次粗粒度类别；发送侧错误追加 "/TX"。</summary>
+        private static string FormatBusError(CanBusError error)
+        {
+            string kindText = error.ErrorFrameKind != CanErrorFrameKind.None
+                ? error.ErrorFrameKindText
+                : error.Kind switch
+                {
+                    CanBusErrorKind.ControllerStatus => "控制器状态",
+                    CanBusErrorKind.BusOff => "BusOff",
+                    CanBusErrorKind.Overflow => "溢出",
+                    CanBusErrorKind.ErrorFrame => "错误帧",
+                    _ => "未知错误",
+                };
+
+            return error.IsTransmitError ? kindText + "/TX" : kindText;
         }
 
         private void StopStatisticsTimer()
@@ -2373,6 +2464,10 @@ namespace Allinone.ViewModels
                 // 3. 注销观察者
                 try { DetachMessageObserver(); }
                 catch (Exception ex) { LogError(ex, "[CAN] Destroy 注销观察者异常"); }
+
+                // 3b. P2-3：退订总线错误事件
+                try { _canManager.BusError -= OnBusError; }
+                catch (Exception ex) { LogWarn($"[CAN] Destroy 注销总线错误订阅异常: {ex.Message}"); }
 
                 // 4. 停止总线统计
                 try { StopStatisticsTimer(); }
