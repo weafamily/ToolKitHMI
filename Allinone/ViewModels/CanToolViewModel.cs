@@ -1553,7 +1553,8 @@ namespace Allinone.ViewModels
             // 后续帧显示相对该原点的硬件时间偏移（微秒级精度），Bus Off/切换硬件后重置。
             // 相比墙钟时间，它能直接体现帧间真实间隔，且不受系统时钟调整影响。
             var ts = FormatBusTime(ResolveBusTimeUs(message.TimestampUs));
-            var dataHex = FormatRawData(message.GetDataCopy());
+            // P1-7：格式化只读数据，直接传内部数组，去掉每帧一次整帧克隆
+            var dataHex = FormatRawData(message.Data);
             // 使用驱动提供的显式扩展标志，支持低 ID 扩展帧
             var idStr = CanMessageFormatter.FormatIdentifier(message.Id, message.IsExtended);
             var frameFormatDisplay = CanMessageFormatter.FormatFrameFormatDisplay(message.IsCanFd);

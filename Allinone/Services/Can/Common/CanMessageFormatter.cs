@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Text;
 
 namespace Allinone.Services.Can.Common
 {
@@ -20,19 +19,39 @@ namespace Allinone.Services.Can.Common
         {
             if (data == null || data.Length == 0) return string.Empty;
 
-            var sb = new StringBuilder(data.Length * 3);
-            for (int i = 0; i < data.Length; i += 16)
-            {
-                if (i > 0) sb.AppendLine();
+            // P1-7：单次分配生成结果——原实现用 StringBuilder + 每字节 ToString("X2")，
+            // 一帧 64 字节会产生 60+ 个临时字符串；改为按精确长度一次性 string.Create，
+            // 热路径（每帧格式化）零中间对象。
+            const int bytesPerLine = 16;
+            int newLineLength = Environment.NewLine.Length;
+            int lines = (data.Length + bytesPerLine - 1) / bytesPerLine;
+            // 每字节 2 个十六进制字符；分隔符：行内空格 1 字符，行间换行 newLineLength 字符
+            int length = data.Length * 2 + (data.Length - lines) + (lines - 1) * newLineLength;
 
-                var chunkEnd = Math.Min(i + 16, data.Length);
-                for (int j = i; j < chunkEnd; j++)
+            return string.Create(length, data, static (span, bytes) =>
+            {
+                const string hexDigits = "0123456789ABCDEF";
+                int pos = 0;
+                for (int i = 0; i < bytes.Length; i++)
                 {
-                    if (j > i) sb.Append(' ');
-                    sb.Append(data[j].ToString("X2", CultureInfo.InvariantCulture));
+                    if (i > 0)
+                    {
+                        if (i % bytesPerLine == 0)
+                        {
+                            Environment.NewLine.AsSpan().CopyTo(span.Slice(pos));
+                            pos += Environment.NewLine.Length;
+                        }
+                        else
+                        {
+                            span[pos++] = ' ';
+                        }
+                    }
+
+                    byte value = bytes[i];
+                    span[pos++] = hexDigits[value >> 4];
+                    span[pos++] = hexDigits[value & 0x0F];
                 }
-            }
-            return sb.ToString();
+            });
         }
 
         /// <summary>
