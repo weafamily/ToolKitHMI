@@ -866,105 +866,30 @@
 
                 <!--  阶段 4：只听模式已移至工具行 ExtFrame 右侧  -->
 
-                <!--  P0：DBC 加载 + Trace 录制（与总线开关同排，运行中可随时录制）  -->
+                <!--  DBC / Trace / 回放操作已迁移至报文表格右键菜单（降低工具行拥挤），此处仅保留状态文本  -->
                 <StackPanel
                     Grid.Column="1"
                     Margin="12,0,0,0"
                     VerticalAlignment="Center"
                     Orientation="Horizontal">
-                    <Button
-                        Command="{Binding LoadDbcCommand}"
-                        Style="{StaticResource ToolbarButtonGroupLeftStyle}"
-                        ToolTip="加载 DBC 文件，按帧定义解码信号">
-                        <TextBlock
-                            Margin="6,0,6,0"
-                            VerticalAlignment="Center"
-                            Text="Load DBC" />
-                    </Button>
-                    <Button
-                        Command="{Binding ClearDbcCommand}"
-                        Style="{StaticResource ToolbarButtonGroupRightStyle}"
-                        ToolTip="清除已加载的 DBC">
-                        <TextBlock
-                            FontFamily="{StaticResource IconFont}"
-                            FontSize="14"
-                            Text="&#xE74D;" />
-                    </Button>
                     <TextBlock
-                        MaxWidth="180"
-                        Margin="8,0,12,0"
+                        MaxWidth="150"
+                        Margin="0,0,10,0"
                         VerticalAlignment="Center"
                         Style="{StaticResource ToolbarStatLabelStyle}"
                         Text="{Binding DbcStatusText, Mode=OneWay}"
                         TextTrimming="CharacterEllipsis"
                         ToolTip="{Binding DbcStatusText}" />
-
-                    <Button
-                        Command="{Binding ToggleRecordingCommand}"
-                        Style="{StaticResource ToolbarActionButtonStyle}"
-                        ToolTip="录制当前收发报文（CSV / candump）"
-                        Padding="12,0">
-                        <TextBlock
-                            VerticalAlignment="Center"
-                            Text="{Binding RecordButtonText}" />
-                    </Button>
                     <TextBlock
-                        MaxWidth="220"
-                        Margin="8,0,0,0"
+                        MaxWidth="180"
+                        Margin="0,0,10,0"
                         VerticalAlignment="Center"
                         Style="{StaticResource ToolbarStatLabelStyle}"
                         Text="{Binding TraceStatusText, Mode=OneWay}"
                         TextTrimming="CharacterEllipsis"
                         ToolTip="{Binding TraceStatusText}" />
-
-                    <!--  P0：Trace 回放（加载 ASC/BLF/CSV/candump → 按时间轴重发）  -->
-                    <Border
-                        Width="1"
-                        Height="20"
-                        Margin="12,0"
-                        VerticalAlignment="Center"
-                        Background="{StaticResource CanToolSeparatorBrush}" />
-                    <Button
-                        Command="{Binding LoadTraceCommand}"
-                        Style="{StaticResource ToolbarButtonGroupLeftStyle}"
-                        ToolTip="加载 Trace 文件（ASC/BLF/CSV/candump）">
-                        <TextBlock
-                            Margin="6,0,6,0"
-                            VerticalAlignment="Center"
-                            Text="Load Trace" />
-                    </Button>
-                    <Button
-                        Command="{Binding ToggleReplayCommand}"
-                        Style="{StaticResource ToolbarActionButtonStyle}"
-                        ToolTip="按原始时间轴回放 Trace（需总线已打开）"
-                        Padding="10,0">
-                        <TextBlock VerticalAlignment="Center" Text="{Binding ReplayButtonText}" />
-                    </Button>
-                    <Button
-                        Command="{Binding TogglePauseReplayCommand}"
-                        IsEnabled="{Binding CanPauseReplay}"
-                        Style="{StaticResource ToolbarButtonGroupLeftStyle}"
-                        ToolTip="暂停 / 继续回放"
-                        Padding="8,0">
-                        <TextBlock VerticalAlignment="Center" Text="{Binding PauseReplayButtonText}" />
-                    </Button>
-                    <ComboBox
-                        Width="66"
-                        Margin="8,0,0,0"
-                        VerticalAlignment="Center"
-                        ItemsSource="{Binding ReplaySpeedOptions}"
-                        SelectedItem="{Binding SelectedReplaySpeed}"
-                        Style="{StaticResource ToolbarComboBoxStyle}" />
-                    <controls:LabeledCheckBox
-                        Margin="10,0,0,0"
-                        VerticalAlignment="Center"
-                        BoxPosition="Right"
-                        Content="Loop"
-                        IsChecked="{Binding IsReplayLoop}"
-                        Style="{StaticResource LabeledCheckBoxStyle}" />
                     <TextBlock
-                        MaxWidth="200"
-                        Margin="8,0,0,0"
+                        MaxWidth="180"
                         VerticalAlignment="Center"
                         Style="{StaticResource ToolbarStatLabelStyle}"
                         Text="{Binding TraceReplayStatusText, Mode=OneWay}"
@@ -1127,6 +1052,68 @@
                     VirtualizingPanel.IsVirtualizing="True"
                     VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                     VirtualizingPanel.VirtualizationMode="Recycling">
+                    <!--  DBC / Trace / 回放操作：从工具栏迁移到报文表格右键菜单，减少工具行按钮占用  -->
+                    <DataGrid.ContextMenu>
+                        <!--  ContextMenu 不在可视树内，需显式把 PlacementTarget（DataGrid）的 DataContext 桥接过来  -->
+                        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                            <MenuItem
+                                Command="{Binding LoadDbcCommand}"
+                                Header="Load DBC…"
+                                ToolTip="加载 DBC 文件，按帧定义解码信号" />
+                            <MenuItem
+                                Command="{Binding ClearDbcCommand}"
+                                Header="Clear DBC"
+                                ToolTip="清除已加载的 DBC" />
+                            <Separator />
+                            <MenuItem
+                                Command="{Binding ToggleRecordingCommand}"
+                                Header="{Binding RecordButtonText, StringFormat='Trace: {0}'}"
+                                ToolTip="录制当前收发报文（CSV / ASC / BLF / candump）" />
+                            <MenuItem
+                                Command="{Binding LoadTraceCommand}"
+                                Header="Load Trace…"
+                                ToolTip="加载 Trace 文件（ASC/BLF/CSV/candump）" />
+                            <MenuItem
+                                Command="{Binding ToggleReplayCommand}"
+                                Header="{Binding ReplayButtonText}"
+                                ToolTip="按原始时间轴回放 Trace（需总线已打开）" />
+                            <MenuItem
+                                Command="{Binding TogglePauseReplayCommand}"
+                                Header="{Binding PauseReplayButtonText}"
+                                IsEnabled="{Binding CanPauseReplay}"
+                                ToolTip="暂停 / 继续回放" />
+                            <MenuItem
+                                Header="{Binding SelectedReplaySpeed, StringFormat='Replay Speed: {0}'}"
+                                StaysOpenOnClick="True">
+                                <MenuItem
+                                    Command="{Binding SelectReplaySpeedCommand}"
+                                    CommandParameter="0.5x"
+                                    Header="0.5x" />
+                                <MenuItem
+                                    Command="{Binding SelectReplaySpeedCommand}"
+                                    CommandParameter="1x"
+                                    Header="1x" />
+                                <MenuItem
+                                    Command="{Binding SelectReplaySpeedCommand}"
+                                    CommandParameter="2x"
+                                    Header="2x" />
+                                <MenuItem
+                                    Command="{Binding SelectReplaySpeedCommand}"
+                                    CommandParameter="5x"
+                                    Header="5x" />
+                            </MenuItem>
+                            <MenuItem
+                                Header="Loop Replay"
+                                IsCheckable="True"
+                                IsChecked="{Binding IsReplayLoop}"
+                                StaysOpenOnClick="True" />
+                            <Separator />
+                            <!--  只读状态行：与工具栏状态文本一致，便于在菜单内确认当前加载/录制/回放状态  -->
+                            <MenuItem Header="{Binding DbcStatusText}" IsEnabled="False" />
+                            <MenuItem Header="{Binding TraceStatusText}" IsEnabled="False" />
+                            <MenuItem Header="{Binding TraceReplayStatusText}" IsEnabled="False" />
+                        </ContextMenu>
+                    </DataGrid.ContextMenu>
                     <!--  新报文到达自动滚到底部（DataGridAutoScrollBehavior：100ms 节流 + 智能贴底——
                           仅当用户处于（或接近，48px 内）底部时跟随；上翻查看历史不打断其位置）  -->
                     <b:Interaction.Behaviors>

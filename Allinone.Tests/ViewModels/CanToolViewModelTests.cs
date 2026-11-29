@@ -691,6 +691,25 @@ public class CanToolViewModelTests
 
     #endregion
 
+    #region Trace 回放倍速
+
+    [Fact]
+    public async Task SelectReplaySpeedCommand_ValidSpeed_UpdatesSelection_InvalidIgnored()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SelectReplaySpeedCommand.Execute("2x");
+            vm.SelectedReplaySpeed.Should().Be("2x", "菜单子项传入合法倍速时应更新选择");
+
+            vm.SelectReplaySpeedCommand.Execute("bogus");
+            vm.SelectedReplaySpeed.Should().Be("2x", "不在选项集合内的倍速应被忽略");
+        });
+    }
+
+    #endregion
+
     #region J1939 TP 重组统计
 
     [Fact]

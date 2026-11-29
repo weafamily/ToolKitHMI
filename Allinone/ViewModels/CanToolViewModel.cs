@@ -280,6 +280,12 @@ namespace Allinone.ViewModels
             ToggleReplayCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(ToggleReplayAsync, OnCommandFailure));
             TogglePauseReplayCommand = new DelegateCommand(TogglePauseReplay);
+            SelectReplaySpeedCommand = new DelegateCommand<string>(speed =>
+            {
+                // 右键菜单子项以固定字符串参数传入；不在选项集合内的值直接忽略
+                if (!string.IsNullOrEmpty(speed) && ReplaySpeedOptions.Contains(speed))
+                    SelectedReplaySpeed = speed;
+            });
 
             // 首次构建 Data 字节矩阵栅格（SendData 默认值 = DLC 8 → 首行激活）
             RefreshDataGrid();
@@ -1485,6 +1491,9 @@ namespace Allinone.ViewModels
 
         /// <summary>暂停/继续 Trace 回放。</summary>
         public ICommand TogglePauseReplayCommand { get; }
+
+        /// <summary>选择回放倍速（右键菜单子项以 0.5x/1x/2x/5x 作为参数传入）。</summary>
+        public ICommand SelectReplaySpeedCommand { get; }
 
         #endregion
 
