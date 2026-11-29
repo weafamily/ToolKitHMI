@@ -209,7 +209,49 @@
       "expectedRequest": "",
       "expectedOutcome": "Validation",
       "expectedErrorContains": "需要提供 DID",
-      "note": "DID 缺省被拒绝（ReadDataByIdentifierHandler.BuildRequest :37-38）。设计文档的『DID=0x0000 保留值』与『长度≠2』校验生产未实现，故 0x22-N01 跳过"
+      "note": "DID 缺省被拒绝（ReadDataByIdentifierHandler.BuildRequest）"
+    },
+    {
+      "id": "ISO14229-ENC-0x22-N01",
+      "clause": "Table A.1 (0x22)",
+      "layer": "application",
+      "sid": "0x22",
+      "subFunction": null,
+      "dataIdentifier": "00 00",
+      "dataPayload": null,
+      "suppressPositiveResponse": false,
+      "expectedRequest": "",
+      "expectedOutcome": "Validation",
+      "expectedErrorContains": "DID=0x0000为保留值",
+      "note": "DID=0x0000 为 ISO 保留值；D3 已下沉到 Handler，与 VM AC-23 同规则（2026-11-29）"
+    },
+    {
+      "id": "ISO14229-ENC-0x22-N03",
+      "clause": "Table A.1 (0x22)",
+      "layer": "application",
+      "sid": "0x22",
+      "subFunction": null,
+      "dataIdentifier": "F1",
+      "dataPayload": null,
+      "suppressPositiveResponse": false,
+      "expectedRequest": "",
+      "expectedOutcome": "Validation",
+      "expectedErrorContains": "必须为 2 字节",
+      "note": "DID 长度≠2 由 Handler 拒绝，不产生发送（D3 补全）"
+    },
+    {
+      "id": "ISO14229-ENC-0x27-N02",
+      "clause": "§11 (0x27)",
+      "layer": "application",
+      "sid": "0x27",
+      "subFunction": "43",
+      "dataIdentifier": null,
+      "dataPayload": null,
+      "suppressPositiveResponse": false,
+      "expectedRequest": "",
+      "expectedOutcome": "Validation",
+      "expectedErrorContains": "非法",
+      "note": "0x43 超出 requestSeed 合法等级范围（0x01-0x41/0x61-0x7E 奇数），客户端拒绝（D8）"
     },
     {
       "id": "ISO14229-ENC-0x27-N01",
@@ -223,7 +265,7 @@
       "expectedRequest": "",
       "expectedOutcome": "Validation",
       "expectedErrorContains": "必须提供密钥数据",
-      "note": "设计文档『偶数等级禁止直接请求』生产未实现；生产仅校验 SendKey(偶数) 必须携带密钥（SecurityAccessHandler.BuildRequest :52-57）。本向量按真实校验断言"
+      "note": "SendKey(偶数) 必须携带密钥（SecurityAccessHandler.BuildRequest）；『偶数等级禁止』不成立（27 02+key 即合法 SendKey）"
     },
     {
       "id": "ISO14229-ENC-0x2E-N01",

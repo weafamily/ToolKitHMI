@@ -824,9 +824,20 @@ namespace Allinone.Tests.Services
             await Task.Delay(100);
             await stack.StopTesterPresentAsync();
 
-            int afterStop = tickCount;
+            // Stop 返回瞬间可能仍有一个已派发的 SendAsync 回调在并发执行（并行用例抢占 CPU 时更明显），
+            // 先等待计数稳定，再断言此后不再增长
+            int afterStop = Volatile.Read(ref tickCount);
+            var stabilizeDeadline = DateTime.UtcNow.AddSeconds(1);
+            while (DateTime.UtcNow < stabilizeDeadline)
+            {
+                await Task.Delay(50);
+                int current = Volatile.Read(ref tickCount);
+                if (current == afterStop) break;
+                afterStop = current;
+            }
+
             await Task.Delay(200);
-            tickCount.Should().Be(afterStop, "快速启停后不得有残留循环继续发送");
+            Volatile.Read(ref tickCount).Should().Be(afterStop, "快速启停后不得有残留循环继续发送");
             stack.Dispose();
         }
 

@@ -347,6 +347,21 @@ namespace Allinone.Tests.Services
             stack.Dispose();
         }
 
+        [Fact]
+        public void ISO14229_TIM_S3_01_S3ClientPolicy_BelowP2Star_AndTesterPresentInterval()
+        {
+            // ISO 14229-2：TesterPresent 间隔必须短于 S3Client（否则两次 0x3E 之间 ECU 已判
+            // 会话超时并回退 Default）；S3Client 必须短于 P2*_CAN，保证客户端等待窗口覆盖
+            // ECU 处理时长。此处锁定常量关系，防止后续调参破坏会话保持能力。
+            var s3ClientMs = (int)UdsTiming.S3ClientTimeout.TotalMilliseconds;
+            var tpIntervalMs = (int)UdsTiming.DefaultTesterPresentInterval.TotalMilliseconds;
+
+            s3ClientMs.Should().Be(4000, "S3Client 为 4000ms");
+            tpIntervalMs.Should().Be(3000, "TesterPresent 间隔为 3000ms");
+            tpIntervalMs.Should().BeLessThan(s3ClientMs, "发送间隔必须短于 S3Client");
+            s3ClientMs.Should().BeLessThan(UdsTiming.ExtendedP2Ms, "S3Client 必须短于 P2*_CAN（5000ms）");
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  D. Phase 0/1 集成
         //     空 SID / 子功能 0xFF 已由 UdsRequestPipelineTests.cs 精确覆盖，此处不重复。

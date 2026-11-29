@@ -42,19 +42,25 @@ namespace Allinone.Services.Uds.Services
             if (!context.SubFunctionId.HasValue)
                 throw new InvalidOperationException("安全访问需要指定安全等级子功能");
 
+            byte subFunction = context.SubFunctionId.Value;
+            if (!IsValidSecurityLevel(subFunction))
+                throw new InvalidOperationException(
+                    $"安全等级子功能 0x{subFunction:X2} 非法：请求种子须为 0x01-0x41/0x61-0x7E 的奇数，" +
+                    "发送密钥须为对应奇数+1 的偶数");
+
             byte subFn = context.SuppressPositiveResponse
-                ? (byte)(context.SubFunctionId.Value | 0x80)
-                : context.SubFunctionId.Value;
+                ? (byte)(subFunction | 0x80)
+                : subFunction;
 
             // SendKey 的 SubFunctionId 为偶数 (02/04/06)，RequestSeed 为奇数 (01/03/05)
-            bool isSendKey = context.SubFunctionId.Value % 2 == 0;
+            bool isSendKey = subFunction % 2 == 0;
 
             if (isSendKey)
             {
                 // SendKey 模式必须附加 Key 数据，否则 ECU 将拒绝
                 if (context.DataPayload == null || context.DataPayload.Length == 0)
                     throw new InvalidOperationException(
-                        $"SendKey (SubFunction=0x{context.SubFunctionId.Value:X2}) 必须提供密钥数据");
+                        $"SendKey (SubFunction=0x{subFunction:X2}) 必须提供密钥数据");
 
                 byte[] req = new byte[2 + context.DataPayload.Length];
                 req[0] = SupportedSid;
@@ -65,6 +71,19 @@ namespace Allinone.Services.Uds.Services
 
             // RequestSeed 模式：仅 SID + SubFunction
             return new byte[] { SupportedSid, subFn };
+        }
+
+        /// <summary>
+        /// ISO 14229-1 §10.6.2 安全等级范围：
+        /// requestSeed = 0x01-0x41 或 0x61-0x7E 的奇数；sendKey = 对应奇数+1 的偶数。
+        /// 越界等级（如 0x00、0x43、0x7F）在客户端即拒绝，不产生发送。
+        /// </summary>
+        private static bool IsValidSecurityLevel(byte subFunction)
+        {
+            bool isRequestSeed = (subFunction & 0x01) == 0x01;
+            return isRequestSeed
+                ? (subFunction <= 0x41 && subFunction >= 0x01) || (subFunction >= 0x61 && subFunction <= 0x7D)
+                : (subFunction <= 0x42 && subFunction >= 0x02) || (subFunction >= 0x62 && subFunction <= 0x7E);
         }
 
         protected override UdsServiceResult ParsePositiveResponse(byte[] data, UdsServiceContext context)

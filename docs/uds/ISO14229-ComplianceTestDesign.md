@@ -125,11 +125,13 @@
 | ISO14229-ENC-0x19-P02 | Table A.31 | 无 | subFunction=0x02 + statusMask=0x08 | 请求 `19 02 08` |
 | ISO14229-ENC-0x19-N01 | Table A.31 | 无 | subFunction=0x03（未定义） | 校验失败（**生产未实现，测试跳过**——0x03 实为合法子功能，见 §10 D4） |
 | ISO14229-ENC-0x22-P01 | Table A.1 0x22 | 无 | DID=F190 | 请求 `22 F1 90`；响应 `62 F1 90 ...` 解析 Success |
-| ISO14229-ENC-0x22-N01 | Table A.1 0x22 | 无 | DID=0x0000（保留） | 校验失败「DID=0x0000为保留值」（**协议栈 Handler 未实现，仅 VM 层校验 AC-23，测试跳过**，见 §10 D3） |
-| ISO14229-ENC-0x22-N02 | Table A.1 0x22 | 无 | DID 缺省/长度≠2 | 校验失败 |
+| ISO14229-ENC-0x22-N01 | Table A.1 0x22 | 无 | DID=0x0000（保留） | 校验失败「DID=0x0000为保留值」（D3 已下沉到 Handler，2026-11-29） |
+| ISO14229-ENC-0x22-N02 | Table A.1 0x22 | 无 | DID 缺省 | 校验失败「需要提供 DID」 |
+| ISO14229-ENC-0x22-N03 | Table A.1 0x22 | 无 | DID 长度≠2（如 `F1`） | 校验失败「DID 必须为 2 字节」（D3 补全） |
 | ISO14229-ENC-0x23-P01 | Annex A 0x23 | 无 | 合法地址长度组合 | 请求 = `23` + addrLenFmt + addr + size |
 | ISO14229-ENC-0x27-P01 | §11 0x27 | 无 | level=0x01 | 请求 `27 01`（仅奇数等级允许） |
-| ISO14229-ENC-0x27-N01 | §11 0x27 | 无 | level=0x02（偶数=发送密钥等级，禁止直接请求） | 校验失败 |
+| ISO14229-ENC-0x27-N01 | §11 0x27 | 无 | level=0x02 且无密钥 | 校验失败「必须提供密钥数据」 |
+| ISO14229-ENC-0x27-N02 | §11 0x27 | 无 | level=0x43（越界等级） | 校验失败「安全等级子功能 0x43 非法」（D8） |
 | ISO14229-ENC-0x2E-P01 | Table A.1 0x2E | 无 | DID=F190 + payload `AA BB CC` | 请求 `2E F1 90 AA BB CC` |
 | ISO14229-ENC-0x2E-N01 | Table A.1 0x2E | 无 | DID 缺省 | 校验失败 |
 | ISO14229-ENC-0x2F-P01 | Table A.1 0x2F | 无 | DID=FDA0 + subFunction=0x03 | 请求 `2F FD A0 03`（DID 在子功能之前，与 VM AC-65 一致） |
@@ -281,7 +283,7 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 ### 7.2 命名与追溯
 
 - 方法名：`ISO14229_<域>_<编号>_<简述>`，`[Fact(DisplayName = "...")]` + `[Trait("IsoClause", "Table A.1 0x22")]`；
-- 报告映射 `docs/uds/iso14229-clause-map.json`：`{"ISO14229-ENC-0x22-P01": ["..."]}`（编号 → 用例名子串）。
+- 报告映射 `docs/uds/iso14229-clause-map.json`：条款数组，每条含 `id`、`layer`、`requirement`、`tests`（对 TRX `testName` 的包含匹配片段）；未匹配到用例的条款报告为 `NOT RUN`。
 
 ### 7.4 验收标准（每阶段）
 
@@ -289,6 +291,7 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 |---|---|
 | 1 协议栈合规 | ENC/NRC/TIM 全部用例绿；全量回归（752+）无破坏；零真实 sleep 断言 |
 | 2 传输层 | TP 用例绿；STmin/BS/FC 状态覆盖表 100% |
+| 3 合规报告 | `run-uds-compliance.ps1` 一键执行；68 条款全部出现在 Excel；PASS/FAIL/NOT RUN 与 TRX 一致；Summary/Clauses/Test Results 三表可打开 |
 | 4 HIL（可选） | 向量表在虚拟通道回放通过；报告含真实硬件列 |
 
 ## 8. 实施步骤（每步评审后进入下一步）
@@ -296,7 +299,7 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 1. **本设计文档评审**（当前）→ 确认覆盖矩阵、用例清单、向量表格式；
 2. 阶段 1：`UdsIso14229ComplianceTests.cs`（5.1/5.2/5.3 全部向量）+ `iso14229-vectors.json`；
 3. 阶段 2：`UdsIso14229TransportTests.cs` + 会话/安全序列（5.4/5.5）；
-4. 阶段 3：运行器扩展 + `iso14229-clause-map.json` → 生成合规 Excel 报告；
+4. 阶段 3：运行器扩展 + `iso14229-clause-map.json` → 生成合规 Excel 报告（已完成，见 §11）；
 5. 阶段 4（可选）：HIL 向量回放。
 
 ## 9. 术语
@@ -331,18 +334,15 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 | 向量 | 原因 | 依据 |
 |---|---|---|
 | ENC-0x19-N01（子功能 0x03） | 0x03 实为 reportDTCSnapshotIdentification（合法），且 BuildRequest 不校验子功能 | ReadDtcInfoHandler.cs:13,23-38 |
-| ENC-0x22-N01（DID=0x0000 保留） | Handler 仅校验 null/空，不校验 0x0000 | ReadDataByIdentifierHandler.cs:35-44 |
-| ENC-0x22-N02 子项（DID 长度≠2） | 仅「DID 缺省」被拒，长度≠2 未校验 | 同上 |
-| ENC-0x27-N01 子项（偶数等级禁止） | 生产仅校验 SendKey 必须携带密钥 | SecurityAccessHandler.cs:52-57 |
+
+> ENC-0x22-N01/N03（D3）与 ENC-0x27-N02（D8）已于 2026-11-29 修复生产校验后启用，见 §11 修复记录。
 
 **剩余差异清单**：
 
-| 编号 | 差异 | 依据 | 建议 |
+| 编号 | 差异 | 依据 | 结论 |
 |---|---|---|---|
-| D3 | Handler 层不校验 DID=0x0000 保留值（仅 VM 层校验，AC-23） | ReadDataByIdentifierHandler.cs | 可选：下沉到 Handler 统一校验 |
+| D3 | Handler 层不校验 DID 长度与 0x0000 保留值（仅 VM 层校验，AC-23） | ReadDataByIdentifierHandler.cs | ✅ 已修复（2026-11-29）：Handler 校验 2 字节 + 非 0x0000 |
 | D4 | 0x19 子功能缺省 0x02（设计未标注）；0x19-N01 原设计「0x03 未定义」不成立（0x03 合法） | ReadDtcInfoHandler.cs:25 | 设计已按此修正 |
-
-> D3 是否修复生产代码属**独立决策**，遵循「确认方案 → 实施 → 验证 → 下一个」流程。
 
 ### 阶段 2 实施记录（2026-08-19）
 
@@ -358,4 +358,47 @@ VM 层 AC-01~68（已实现）覆盖指令入口行为；本设计仅新增交�
 | D5 | FC=WT 抛 UdsTransportException（设计预想"等待后继续"） | IsoTpStateMachine.cs:205 | 设计已修正；如产品需要 WT 等待语义另议 |
 | D6 | ParseStMin 100μs 档（0xF1-0xF9）向上取整为 1ms（0xF5→1 而非 0.5） | IsoTpStateMachine.cs:442-443 | 设计已修正；可接受（int 毫秒精度） |
 | D7 | 客户端无安全拦截：密钥被拒后仅 LockSecurity，受保护服务依赖 ECU NRC 拒绝 | UdsRequestPipeline.cs:144-159 | 设计已修正；是否增加客户端拦截属独立决策 |
-| D8 | 0x27 偶数等级仅校验"必须携带密钥"，不校验"偶数等级禁止" | SecurityAccessHandler.cs:52-57 | 与阶段 1 D4 类同，已互引记录 |
+| D8 | 0x27 子功能不校验安全等级范围（越界等级如 0x43/0x7F 也照发）；原设计"偶数等级禁止"不成立（`27 02+key` 为合法 SendKey） | SecurityAccessHandler.cs | ✅ 已修复（2026-11-29）：仅允许 0x01-0x41/0x61-0x7E 奇数（请求种子）与对应偶数（发送密钥），见 ENC-0x27-N02 |
+
+## 11. 阶段 3 实施记录（2026-11-29）
+
+**交付物**
+
+| 文件 | 职责 |
+|---|---|
+| `docs/uds/iso14229-clause-map.json` | 68 个条款（ENC 24、NRC 14、TIM 10、SES 5、SEC 4、TP 11）+ 条款描述 + 测试名匹配片段 |
+| `tools/UdsComplianceReport/` | 独立控制台工具：TRX 解析 → 条款归并 → Excel（Summary / Clauses / Test Results） |
+| `run-uds-compliance.ps1` | 一键运行合规相关测试（默认过滤：`UdsIso14229*` + 条款映射引用的 `UdsProtocolStackTests`/`ResponsePendingBudgetTests`）、输出 TRX、生成 `artifacts/uds-compliance/UDS-Compliance-Report.xlsx` |
+
+**归并规则**
+
+- 对每条条款，用 `tests` 片段对 TRX `testName` 做不区分大小写包含匹配；
+- 任一批配用例失败 → `FAIL`；至少一条通过且无失败 → `PASS`；无匹配或仅有 `NotExecuted/Inconclusive` → `NOT RUN`；
+- 报告保留匹配用例数、通过/失败/未执行数、耗时、首个失败信息与匹配片段，便于追溯。
+
+**实测**
+
+- 合规相关用例 124 条（`UdsIso14229*` 73：Compliance 51 + SessionSecurity 9 + Transport 13；`UdsProtocolStackTests` 38；`ResponsePendingBudgetTests` 13）；报告 68 条款 `PASS 68 / FAIL 0 / NOT RUN 0`；
+- 4 条曾为 NOT RUN 的条款已按「映射到既有用例」收口，不重复造测试：
+  - `TIM-078-02` → `ExecuteAsync_Nrc78_EcuPendsRepeatedly_ThenSilent_TimesOut_WithoutHang`（连发 0x78 后沉默 → P2* 窗口超时、不重发）
+  - `TIM-078-03` → `ExecuteAsync_Nrc78_Cancellation_ReturnsPromptly`（0x78 等待期间取消快速返回）
+  - `TIM-078-04` → `ResponsePendingBudgetTests` 的 `TryConsume_ExceedsCountLimit_ReturnsFalseWithReason` / `TryConsume_ExceedsTotalBudget_UsesActualElapsedTime` / `TryConsume_AfterExhausted_KeepsRejecting`
+  - `TIM-S3-01` → 新增 `ISO14229_TIM_S3_01_S3ClientPolicy_BelowP2Star_AndTesterPresentInterval`（锁定 S3Client=4000ms、TP 间隔 3000ms 及其与 P2* 的大小关系，此前无任何用例断言）
+- 未映射用例 52 条（`UdsProtocolStackTests` 的 Dispose/事件锁序等与 ISO 条款无关的行为用例，及 Phase 0/1/3 校验），保留在 `Test Results` 表，不影响条款结论。
+
+**D3/D8 生产校验修复（2026-11-29，用户确认后实施）**
+
+| 编号 | 修复 | 新增测试 |
+|---|---|---|
+| D3 | `ReadDataByIdentifierHandler.BuildRequest`：DID 必须 2 字节且不得为 0x0000，与 VM AC-23 规则一致 | `ENC-0x22-N01`（0x0000）、`ENC-0x22-N03`（长度≠2） |
+| D8 | `SecurityAccessHandler.BuildRequest`：仅接受 0x01-0x41/0x61-0x7E 奇数（请求种子）与 0x02-0x42/0x62-0x7E 偶数（发送密钥），越界等级不发送 | `ENC-0x27-N02`（level=0x43） |
+
+> D7（客户端安全拦截）经确认**不改**：需先有"服务→安全等级"配置表，客户端猜测会误拦合法请求，仍由 ECU NRC 兜底。
+
+**使用**
+
+```powershell
+.\run-uds-compliance.ps1
+# 指定输出/自定义构建目录：
+.\run-uds-compliance.ps1 -ResultsDirectory artifacts\uds -BuildOutputPath artifacts\uds\bin
+```
