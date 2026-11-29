@@ -1054,64 +1054,195 @@
                     VirtualizingPanel.VirtualizationMode="Recycling">
                     <!--  DBC / Trace / 回放操作：从工具栏迁移到报文表格右键菜单，减少工具行按钮占用  -->
                     <DataGrid.ContextMenu>
-                        <!--  ContextMenu 不在可视树内，需显式把 PlacementTarget（DataGrid）的 DataContext 桥接过来  -->
-                        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                        <!--  ContextMenu 不在可视树内，需显式把 PlacementTarget（DataGrid）的 DataContext 桥接过来；
+                              视觉复用 Styles/ContextMenuStyles.xaml 的白底圆角浮层 + 图标底片样式  -->
+                        <ContextMenu
+                            DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
+                            Style="{StaticResource DataContextMenuStyle}">
                             <MenuItem
                                 Command="{Binding LoadDbcCommand}"
                                 Header="Load DBC…"
-                                ToolTip="加载 DBC 文件，按帧定义解码信号" />
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="加载 DBC 文件，按帧定义解码信号">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE8E5;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem
                                 Command="{Binding ClearDbcCommand}"
                                 Header="Clear DBC"
-                                ToolTip="清除已加载的 DBC" />
-                            <Separator />
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="清除已加载的 DBC">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE74D;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <Separator Style="{StaticResource DataContextMenuSeparatorStyle}" />
                             <MenuItem
                                 Command="{Binding ToggleRecordingCommand}"
                                 Header="{Binding RecordButtonText, StringFormat='Trace: {0}'}"
-                                ToolTip="录制当前收发报文（CSV / ASC / BLF / candump）" />
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="录制当前收发报文（CSV / ASC / BLF / candump）">
+                                <MenuItem.Icon>
+                                    <!--  未录制显示圆形 Record，录制中切换为方形 Stop  -->
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="&#xE7C8;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRecording}" Value="True">
+                                                        <Setter Property="Text" Value="&#xE71A;" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem
                                 Command="{Binding LoadTraceCommand}"
                                 Header="Load Trace…"
-                                ToolTip="加载 Trace 文件（ASC/BLF/CSV/candump）" />
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="加载 Trace 文件（ASC/BLF/CSV/candump）">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE8E5;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem
                                 Command="{Binding ToggleReplayCommand}"
                                 Header="{Binding ReplayButtonText}"
-                                ToolTip="按原始时间轴回放 Trace（需总线已打开）" />
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="按原始时间轴回放 Trace（需总线已打开）">
+                                <MenuItem.Icon>
+                                    <!--  未回放显示播放三角，回放中切换为停止方块  -->
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="&#xE768;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsReplayPlaying}" Value="True">
+                                                        <Setter Property="Text" Value="&#xE71A;" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <MenuItem
                                 Command="{Binding TogglePauseReplayCommand}"
                                 Header="{Binding PauseReplayButtonText}"
                                 IsEnabled="{Binding CanPauseReplay}"
-                                ToolTip="暂停 / 继续回放" />
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="暂停 / 继续回放">
+                                <MenuItem.Icon>
+                                    <!--  暂停中显示播放三角（继续），否则显示暂停双竖线  -->
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="&#xE769;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsReplayPaused}" Value="True">
+                                                        <Setter Property="Text" Value="&#xE768;" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <Separator Style="{StaticResource DataContextMenuSeparatorStyle}" />
+                            <!--  倍速选择：顶层只读行显示当前倍速，下方固定四档可直接点选（避免子菜单破坏自绘模板）  -->
                             <MenuItem
                                 Header="{Binding SelectedReplaySpeed, StringFormat='Replay Speed: {0}'}"
-                                StaysOpenOnClick="True">
-                                <MenuItem
-                                    Command="{Binding SelectReplaySpeedCommand}"
-                                    CommandParameter="0.5x"
-                                    Header="0.5x" />
-                                <MenuItem
-                                    Command="{Binding SelectReplaySpeedCommand}"
-                                    CommandParameter="1x"
-                                    Header="1x" />
-                                <MenuItem
-                                    Command="{Binding SelectReplaySpeedCommand}"
-                                    CommandParameter="2x"
-                                    Header="2x" />
-                                <MenuItem
-                                    Command="{Binding SelectReplaySpeedCommand}"
-                                    CommandParameter="5x"
-                                    Header="5x" />
+                                IsEnabled="False"
+                                Style="{StaticResource DataContextMenuItemStyle}">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE916;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem
+                                Command="{Binding SelectReplaySpeedCommand}"
+                                CommandParameter="0.5x"
+                                Header="0.5x"
+                                Style="{StaticResource DataContextMenuItemStyle}">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE916;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem
+                                Command="{Binding SelectReplaySpeedCommand}"
+                                CommandParameter="1x"
+                                Header="1x"
+                                Style="{StaticResource DataContextMenuItemStyle}">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE916;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem
+                                Command="{Binding SelectReplaySpeedCommand}"
+                                CommandParameter="2x"
+                                Header="2x"
+                                Style="{StaticResource DataContextMenuItemStyle}">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE916;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem
+                                Command="{Binding SelectReplaySpeedCommand}"
+                                CommandParameter="5x"
+                                Header="5x"
+                                Style="{StaticResource DataContextMenuItemStyle}">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE916;" />
+                                </MenuItem.Icon>
                             </MenuItem>
                             <MenuItem
                                 Header="Loop Replay"
                                 IsCheckable="True"
                                 IsChecked="{Binding IsReplayLoop}"
-                                StaysOpenOnClick="True" />
-                            <Separator />
-                            <!--  只读状态行：与工具栏状态文本一致，便于在菜单内确认当前加载/录制/回放状态  -->
-                            <MenuItem Header="{Binding DbcStatusText}" IsEnabled="False" />
-                            <MenuItem Header="{Binding TraceStatusText}" IsEnabled="False" />
-                            <MenuItem Header="{Binding TraceReplayStatusText}" IsEnabled="False" />
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="按原时间轴循环回放">
+                                <MenuItem.Icon>
+                                    <!--  未循环显示 RepeatAll，已勾选显示 CheckMark 以弥补自绘模板无勾选框  -->
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="&#xE8EE;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsReplayLoop}" Value="True">
+                                                        <Setter Property="Text" Value="&#xE73E;" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </MenuItem.Icon>
+                            </MenuItem>
                         </ContextMenu>
                     </DataGrid.ContextMenu>
                     <!--  新报文到达自动滚到底部（DataGridAutoScrollBehavior：100ms 节流 + 智能贴底——

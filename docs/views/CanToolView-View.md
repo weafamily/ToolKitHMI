@@ -2,7 +2,7 @@
 
 > 本文以代码为唯一依据，只描述实际存在的类型、属性与调用关系。凡代码中未确认的行为，均显式标注"未确认"，不做设计推测。
 >
-> 核对基线：`Allinone/Views/CanToolView.xaml`（1477 行）、`Allinone/ViewModels/CanToolViewModel.cs`、`Allinone/Services/Can/**`（含 `Dbc/`、`Trace/`）、`Allinone/App.xaml.cs`。
+> 核对基线：`Allinone/Views/CanToolView.xaml`（1608 行）、`Allinone/ViewModels/CanToolViewModel.cs`、`Allinone/Services/Can/**`（含 `Dbc/`、`Trace/`）、`Allinone/App.xaml.cs`。
 > 最后核对日期：2026-11-29。
 
 ---
@@ -45,9 +45,9 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | F12 | 周期发送开关 | View L1200 附近 Periodic Send | `IsPeriodicSendChecked`，可用性受 `CanSendEnabled` 约束 |
 | F13 | 通道热插拔响应 | `IHardwareDeviceMonitor.DeviceChanged` | 触发重扫描，结果经 `UiDispatcher` 回 UI |
 | F14 | TOSUN 通道映射 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 两个命令都要求 TOSUN 驱动且总线未运行 |
-| F15 | DBC 加载 / 清除 / 解码 | 报文表格右键菜单 View L1056-L1116；`IDbcService` + `Dbc/` | 支持 `BO_`/`SG_`/`VAL_`/`SIG_VALTYPE_`，Intel/Motorola、有符号、多路复用、扩展帧 |
-| F16 | Trace 录制 | 报文表格右键菜单 View L1056-L1116；`ICanTraceRecorder` + `Trace/` | 录制收发报文到 CSV / candump / Vector ASC / Vector BLF；后台单写者，帧数/丢弃数可见 |
-| F17 | Trace 回放 | 报文表格右键菜单 View L1056-L1116；回放过滤行 View L942-L992；`ICanTraceReplayService` + `Trace/` | 加载 ASC/BLF/CSV/candump，按时间轴倍速/循环/暂停/停止回放；支持按记录通道与 CAN ID 过滤，进度条展示当前循环进度；发送委托桥接 `ICanServiceManager.SendAsync` |
+| F15 | DBC 加载 / 清除 / 解码 | 报文表格右键菜单 View L1056-L1247；`IDbcService` + `Dbc/` | 支持 `BO_`/`SG_`/`VAL_`/`SIG_VALTYPE_`，Intel/Motorola、有符号、多路复用、扩展帧 |
+| F16 | Trace 录制 | 报文表格右键菜单 View L1056-L1247；`ICanTraceRecorder` + `Trace/` | 录制收发报文到 CSV / candump / Vector ASC / Vector BLF；后台单写者，帧数/丢弃数可见 |
+| F17 | Trace 回放 | 报文表格右键菜单 View L1056-L1247；回放过滤行 View L942-L992；`ICanTraceReplayService` + `Trace/` | 加载 ASC/BLF/CSV/candump，按时间轴倍速/循环/暂停/停止回放；支持按记录通道与 CAN ID 过滤，进度条展示当前循环进度；发送委托桥接 `ICanServiceManager.SendAsync` |
 | F18 | J1939 多帧解析 | `IJ1939TransportReassembler` + `J1939/`；接收链路 | 被动观察 TP.CM/TP.DT，按 BAM 或 RTS/CTS 会话重组最长 1785 字节消息；完成后以 `PGN 0xXXXX` 行追加到报文表格；普通单帧在 `DecodedSignals` 追加 `J1939 PGN=… SA=… DA=…` |
 | F19 | J1939 重组状态 | View L994-L1003；`J1939StatusText` | 工具栏底部统计行展示完成 / 中止 / 进行中会话数；随批量刷新定时器（100 ms）从重组器读取，未注入重组器时显示「未启用」 |
 
@@ -338,7 +338,10 @@ sequenceDiagram
 DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMenu`：
 
 - ContextMenu 不在可视树内，经 `DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"` 桥接 VM。
-- 菜单项：Load/Clear DBC、`Trace: Record/Stop Record`、Load Trace、Replay/Stop Replay、Pause/Resume（`IsEnabled=CanPauseReplay`）、倍速子菜单（`SelectReplaySpeedCommand`，参数 `0.5x/1x/2x/5x`）、Loop 复选（`IsReplayLoop`），以及三项禁用状态行（DBC / Trace / Replay 状态文本）。
+- 视觉复用 `Styles/ContextMenuStyles.xaml`：`DataContextMenuStyle`（白底圆角浮层 + 投影）、`DataContextMenuItemStyle`（左侧 26px 图标底片 + 文案）、`DataContextMenuSeparatorStyle`。
+- 图标使用 Segoe MDL2 字形，随状态切换：录制中 Record→Stop、回放中 Play→Stop、暂停中 Pause→Play、Loop 勾选 Repeat→CheckMark。
+- 菜单项：Load/Clear DBC、`Trace: Record/Stop Record`、Load Trace、Replay/Stop Replay、Pause/Resume（`IsEnabled=CanPauseReplay`）、`Replay Speed: {当前倍速}` 只读行与其下四档 `0.5x/1x/2x/5x`（`SelectReplaySpeedCommand`）、Loop Replay 复选。
+- 倍速采用扁平四档而非子菜单：自绘菜单项模板不含 Popup，避免为单个子菜单引入未验证的模板逻辑。
 - 工具行仅保留三个状态 TextBlock；回放过滤（通道/ID）与进度条仍在独立回放行。
 
 ### 3.3 线程模型
@@ -428,20 +431,20 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | `Timestamp`、`Count`、`Identifier`、`Channel`、`Direction`、`FrameFormatDisplay`、`IdFormat`、`Length`、`BrsDisplay` | 各 DataGridTextColumn.Binding | 报文表格 |
 | `RawData` | 模板列 TextBlock.Text + SortMemberPath | 报文表格 |
 | `DecodedSignals` | DataGridTextColumn.Binding（Header「信号」） | 报文表格 |
-| `DbcStatusText` | TextBlock.Text（OneWay）；右键菜单禁用项 Header | Bus 行 / 报文表格右键菜单 |
+| `DbcStatusText` | TextBlock.Text（OneWay） | Bus 行 |
 | `RecordButtonText` | 右键菜单 MenuItem.Header（`Trace: {0}`） | 报文表格右键菜单 |
-| `TraceStatusText` | TextBlock.Text（OneWay）；右键菜单禁用项 Header | Bus 行 / 报文表格右键菜单 |
+| `TraceStatusText` | TextBlock.Text（OneWay） | Bus 行 |
 | `ReplayButtonText` | 右键菜单 MenuItem.Header | 报文表格右键菜单 |
 | `PauseReplayButtonText` / `CanPauseReplay` | 右键菜单 MenuItem.Header / IsEnabled | 报文表格右键菜单 |
-| `SelectedReplaySpeed` | 右键菜单倍速子项 Header（`Replay Speed: {0}`） | 报文表格右键菜单 |
-| `ReplaySpeedOptions` | VM 内校验倍速参数（菜单子项为固定 0.5x/1x/2x/5x） | 报文表格右键菜单 |
+| `SelectedReplaySpeed` | 右键菜单「Replay Speed: {0}」只读行 Header | 报文表格右键菜单 |
+| `ReplaySpeedOptions` | VM 内校验倍速参数（菜单固定四档 0.5x/1x/2x/5x） | 报文表格右键菜单 |
 | `ReplayChannelFilterOptions` / `SelectedReplayChannelFilter` | ComboBox.ItemsSource / SelectedItem | 回放过滤行 |
 | `ReplayIdFilterText` | TextBox.Text | 回放过滤行 |
 | `CanEditReplayFilter` | ComboBox/TextBox.IsEnabled | 回放过滤行 |
 | `ReplayProgress` | ProgressBar.Value | 回放过滤行 |
 | `ReplayProgressText` | TextBlock.Text（OneWay） | 回放过滤行 |
-| `IsReplayLoop` | 右键菜单 MenuItem.IsChecked | 报文表格右键菜单 |
-| `TraceReplayStatusText` | TextBlock.Text（OneWay）；右键菜单禁用项 Header | Bus 行 / 报文表格右键菜单 |
+| `IsReplayLoop` | 右键菜单 MenuItem.IsChecked（图标随勾选在 Repeat/CheckMark 间切换） | 报文表格右键菜单 |
+| `TraceReplayStatusText` | TextBlock.Text（OneWay） | Bus 行 |
 | `J1939StatusText` | TextBlock.Text（OneWay） | J1939 统计行 |
 | `Direction` | 行样式 DataTrigger（Rx / Tx 着色） | 报文表格 |
 | `IsSendPanelExpanded` | Header 箭头 DataTrigger（动画）+ 内容 Border.Visibility | 发送面板 |
@@ -542,7 +545,7 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | A17 | 回放过滤与进度 | 设置通道/ID 过滤后启动，`TotalFrames` 为过滤后数量且只发送匹配帧；进度条与文本随 `CurrentLoopPlayedFrames` 推进，循环时归零；过滤后无帧时提示且不启动 |
 | A15 | J1939 多帧重组正确 | BAM/RTS-CTS 多包消息完成后出现 `PGN 0xXXXX` 行，负载长度与声明一致；序号跳变或超时不产生该行；底部统计行「完成」递增、「中止」在异常时递增 |
 | A16 | J1939 重组状态刷新 | 总线开启后 `J1939StatusText` 显示「完成 0 \| 中止 0 \| 会话 0」；收到未完成 TP.CM 后「会话」递增；总线停止后统计归零；未注入重组器时显示「J1939 TP: 未启用」 |
-| A17 | DBC / Trace 右键菜单 | 报文表格右键出现 Load/Clear DBC、Trace 录制、Load Trace、Replay/Pause、倍速、Loop 与状态行；工具行不再显示这些按钮；倍速子项点击后 `SelectedReplaySpeed` 更新且菜单 Header 同步 |
+| A17 | DBC / Trace 右键菜单 | 报文表格右键出现白底圆角菜单：Load/Clear DBC、Trace 录制、Load Trace、Replay/Pause、倍速只读行与四档、Loop 均带图标；工具行不再显示这些按钮；点击倍速档位后 `SelectedReplaySpeed` 与只读行 Header 同步；录制/回放/暂停/Loop 图标随状态切换 |
 | A16 | J1939 单帧 PGN 标注 | 普通 29 位 J1939 报文在信号列显示 `J1939 PGN=… SA=… DA=…`；TP.CM/TP.DT 不追加该标注；非 J1939 帧不受影响 |
 
 ### 6.2 边界与异常场景
