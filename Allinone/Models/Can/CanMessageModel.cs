@@ -14,6 +14,7 @@ namespace Allinone.Models.Can
         private CanDirectionType _direction;
         private int _length;
         private string _rawData = string.Empty;
+        private string _decodedSignals = string.Empty;
         private string _countdown = string.Empty;
         private string _mergeKey = string.Empty;
         private string _frameFormatDisplay = string.Empty;
@@ -35,6 +36,10 @@ namespace Allinone.Models.Can
 
         public int Length { get => _length; set => SetProperty(ref _length, value); }
         public string RawData { get => _rawData; set => SetProperty(ref _rawData, value); }
+
+        /// <summary>DBC 解码后的信号文本（未加载 DBC 或该帧无定义时为空）。</summary>
+        public string DecodedSignals { get => _decodedSignals; set => SetProperty(ref _decodedSignals, value); }
+
         public string Countdown { get => _countdown; set => SetProperty(ref _countdown, value); }
         public string MergeKey { get => _mergeKey; set => SetProperty(ref _mergeKey, value); }
         public string BrsDisplay { get => _brsDisplay; set => SetProperty(ref _brsDisplay, value); }

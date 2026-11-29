@@ -639,6 +639,14 @@
                     <RowDefinition Height="1" />
                     <!--  Bus + 统计行  -->
                     <RowDefinition Height="44" />
+                    <!--  细分隔线  -->
+                    <RowDefinition Height="1" />
+                    <!--  回放过滤 + 进度行  -->
+                    <RowDefinition Height="36" />
+                    <!--  细分隔线  -->
+                    <RowDefinition Height="1" />
+                    <!--  J1939 TP 重组统计行  -->
+                    <RowDefinition Height="28" />
                 </Grid.RowDefinitions>
                 <Grid Grid.Row="0" VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
@@ -785,9 +793,11 @@
                 <Grid.ColumnDefinitions>
                     <!--  左侧：Bus开关  -->
                     <ColumnDefinition Width="Auto" />
+                    <!--  P0：DBC / Trace 工具组  -->
+                    <ColumnDefinition Width="Auto" />
                     <!--  弹性空间  -->
                     <ColumnDefinition Width="*" />
-                    <!--  右侧：统计信息 + 清空按钮  -->
+                    <!--  右侧：统计信息  -->
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -856,9 +866,115 @@
 
                 <!--  阶段 4：只听模式已移至工具行 ExtFrame 右侧  -->
 
+                <!--  P0：DBC 加载 + Trace 录制（与总线开关同排，运行中可随时录制）  -->
+                <StackPanel
+                    Grid.Column="1"
+                    Margin="12,0,0,0"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal">
+                    <Button
+                        Command="{Binding LoadDbcCommand}"
+                        Style="{StaticResource ToolbarButtonGroupLeftStyle}"
+                        ToolTip="加载 DBC 文件，按帧定义解码信号">
+                        <TextBlock
+                            Margin="6,0,6,0"
+                            VerticalAlignment="Center"
+                            Text="Load DBC" />
+                    </Button>
+                    <Button
+                        Command="{Binding ClearDbcCommand}"
+                        Style="{StaticResource ToolbarButtonGroupRightStyle}"
+                        ToolTip="清除已加载的 DBC">
+                        <TextBlock
+                            FontFamily="{StaticResource IconFont}"
+                            FontSize="14"
+                            Text="&#xE74D;" />
+                    </Button>
+                    <TextBlock
+                        MaxWidth="180"
+                        Margin="8,0,12,0"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource ToolbarStatLabelStyle}"
+                        Text="{Binding DbcStatusText, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTip="{Binding DbcStatusText}" />
+
+                    <Button
+                        Command="{Binding ToggleRecordingCommand}"
+                        Style="{StaticResource ToolbarActionButtonStyle}"
+                        ToolTip="录制当前收发报文（CSV / candump）"
+                        Padding="12,0">
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Text="{Binding RecordButtonText}" />
+                    </Button>
+                    <TextBlock
+                        MaxWidth="220"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource ToolbarStatLabelStyle}"
+                        Text="{Binding TraceStatusText, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTip="{Binding TraceStatusText}" />
+
+                    <!--  P0：Trace 回放（加载 ASC/BLF/CSV/candump → 按时间轴重发）  -->
+                    <Border
+                        Width="1"
+                        Height="20"
+                        Margin="12,0"
+                        VerticalAlignment="Center"
+                        Background="{StaticResource CanToolSeparatorBrush}" />
+                    <Button
+                        Command="{Binding LoadTraceCommand}"
+                        Style="{StaticResource ToolbarButtonGroupLeftStyle}"
+                        ToolTip="加载 Trace 文件（ASC/BLF/CSV/candump）">
+                        <TextBlock
+                            Margin="6,0,6,0"
+                            VerticalAlignment="Center"
+                            Text="Load Trace" />
+                    </Button>
+                    <Button
+                        Command="{Binding ToggleReplayCommand}"
+                        Style="{StaticResource ToolbarActionButtonStyle}"
+                        ToolTip="按原始时间轴回放 Trace（需总线已打开）"
+                        Padding="10,0">
+                        <TextBlock VerticalAlignment="Center" Text="{Binding ReplayButtonText}" />
+                    </Button>
+                    <Button
+                        Command="{Binding TogglePauseReplayCommand}"
+                        IsEnabled="{Binding CanPauseReplay}"
+                        Style="{StaticResource ToolbarButtonGroupLeftStyle}"
+                        ToolTip="暂停 / 继续回放"
+                        Padding="8,0">
+                        <TextBlock VerticalAlignment="Center" Text="{Binding PauseReplayButtonText}" />
+                    </Button>
+                    <ComboBox
+                        Width="66"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Center"
+                        ItemsSource="{Binding ReplaySpeedOptions}"
+                        SelectedItem="{Binding SelectedReplaySpeed}"
+                        Style="{StaticResource ToolbarComboBoxStyle}" />
+                    <controls:LabeledCheckBox
+                        Margin="10,0,0,0"
+                        VerticalAlignment="Center"
+                        BoxPosition="Right"
+                        Content="Loop"
+                        IsChecked="{Binding IsReplayLoop}"
+                        Style="{StaticResource LabeledCheckBoxStyle}" />
+                    <TextBlock
+                        MaxWidth="200"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource ToolbarStatLabelStyle}"
+                        Text="{Binding TraceReplayStatusText, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTip="{Binding TraceReplayStatusText}" />
+                </StackPanel>
+
                 <!--  右侧统计信息（总线配置 + 负载率 + 错误帧）  -->
                 <TextBlock
-                    Grid.Column="2"
+                    Grid.Column="3"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Style="{StaticResource ToolbarStatLabelStyle}">
@@ -894,6 +1010,72 @@
                         Text="{Binding LastBusErrorText, Mode=OneWay}" />
                 </TextBlock>
             </Grid>
+
+            <!--  回放过滤与进度行：启动回放时按记录通道/ID 过滤，并展示当前循环进度  -->
+            <Border Grid.Row="3" Height="1" Background="{StaticResource CanToolDividerBrush}" />
+
+            <Grid Grid.Row="4" Margin="0,6,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="Replay Filter:" />
+                <ComboBox
+                    Grid.Column="1"
+                    Width="68"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    IsEnabled="{Binding CanEditReplayFilter}"
+                    ItemsSource="{Binding ReplayChannelFilterOptions}"
+                    SelectedItem="{Binding SelectedReplayChannelFilter}"
+                    Style="{StaticResource ToolbarComboBoxStyle}"
+                    ToolTip="按记录通道过滤；全部 = 不过滤" />
+                <TextBox
+                    Grid.Column="2"
+                    Width="190"
+                    Height="26"
+                    Margin="8,0,0,0"
+                    VerticalContentAlignment="Center"
+                    IsEnabled="{Binding CanEditReplayFilter}"
+                    Style="{StaticResource CanToolPanelTextBoxStyle}"
+                    Text="{Binding ReplayIdFilterText, UpdateSourceTrigger=PropertyChanged}"
+                    ToolTip="按 CAN ID 过滤：十六进制，逗号/空格分隔，如 0x123 0x18FF50E5；留空 = 不过滤" />
+
+                <ProgressBar
+                    Grid.Column="3"
+                    Height="12"
+                    Margin="16,0,10,0"
+                    VerticalAlignment="Center"
+                    Background="{StaticResource CanToolIconDisabledSurfaceBrush}"
+                    BorderThickness="0"
+                    Foreground="{StaticResource CanToolPrimaryBrush}"
+                    Maximum="100"
+                    Minimum="0"
+                    Value="{Binding ReplayProgress, Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="4"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding ReplayProgressText, Mode=OneWay}" />
+            </Grid>
+
+            <!--  J1939 TP 多帧重组统计（完成 / 中止 / 进行中会话）  -->
+            <Border Grid.Row="5" Height="1" Background="{StaticResource CanToolDividerBrush}" />
+            <TextBlock
+                Grid.Row="6"
+                Margin="0,4,0,4"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                Style="{StaticResource ToolbarStatLabelStyle}"
+                Text="{Binding J1939StatusText, Mode=OneWay}"
+                ToolTip="J1939 传输协议（TP.CM/TP.DT）被动重组统计：完成 = 成功还原的多帧消息数；中止 = 序号错误 / 超时 / 显式中止丢弃数；会话 = 当前进行中的重组会话数。统计按总线会话重置。" />
             </Grid>
         </Border>
 
@@ -1069,6 +1251,13 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
+
+                        <!--  P0：DBC 解码信号（未加载 DBC 时为空）  -->
+                        <DataGridTextColumn
+                            Width="*"
+                            MinWidth="140"
+                            Binding="{Binding DecodedSignals}"
+                            Header="信号" />
                     </DataGrid.Columns>
                 </DataGrid>
             </Border>

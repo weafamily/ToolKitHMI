@@ -2,8 +2,8 @@
 
 > 本文以代码为唯一依据，只描述实际存在的类型、属性与调用关系。凡代码中未确认的行为，均显式标注"未确认"，不做设计推测。
 >
-> 核对基线：`Allinone/Views/CanToolView.xaml`（1268 行）、`Allinone/ViewModels/CanToolViewModel.cs`、`Allinone/Services/Can/**`（36 个 .cs）、`Allinone/App.xaml.cs` L382-L398。
-> 最后核对日期：2026-11-26。
+> 核对基线：`Allinone/Views/CanToolView.xaml`（1490 行）、`Allinone/ViewModels/CanToolViewModel.cs`、`Allinone/Services/Can/**`（含 `Dbc/`、`Trace/`）、`Allinone/App.xaml.cs`。
+> 最后核对日期：2026-11-29。
 
 ---
 
@@ -11,7 +11,7 @@
 
 ### 1.1 视图职责
 
-CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱动与通道 → 打开总线 → 观察收发报文 → 单次或周期发送 → 查看总线统计。页面本身不持久化任何数据，全部状态随页面生命周期存在。
+CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱动与通道 → 打开总线 → 观察收发报文 →（可选）加载 DBC 解码信号 / 录制或回放 Trace → 单次或周期发送 → 查看总线统计。页面本身不持久化总线配置，DBC、录制与回放状态随页面生命周期存在。
 
 ### 1.2 用户场景
 
@@ -22,6 +22,10 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | 周期发送 | 勾选 Periodic Send 并设定周期 | 按周期重复发送；期间 CanId、DLC、帧格式锁定，数据矩阵仍可编辑 |
 | 切换硬件 / 热插拔 | 总线关闭后改驱动类型；或直接插拔 USB-CAN 设备 | 旧服务断开并注销、新服务创建、通道强制重枚举；热插拔触发重扫描并回 UI 更新通道列表 |
 | TOSUN 映射维护 | 选中 TOSUN 且总线未运行时，点 Channel Mapping / 刷新按钮 | 打开 TSMaster 界面或刷新真实通道映射 |
+| 加载 DBC 解码 | Bus 行点 Load DBC → 选择 `.dbc` 文件 | 状态显示文件名与帧数；报文列表「信号」列显示匹配帧的解码值（值表文本优先） |
+| 录制 Trace | Bus 行点 Record → 选择 `.csv` / `.asc` / `.blf` / `.log`；再次点 Stop Record | 状态每 2 秒刷新录制帧数；停止后文件落盘，CSV 含解码列，`.log` 为 candump 兼容格式，`.asc` / `.blf` 为 Vector 兼容格式 |
+| 回放 Trace | Bus 行点 Load Trace → 选文件 → 设置通道/ID 过滤 → 点 Replay（可调倍速 / Loop / Pause） | 按原始时间轴经 `ICanServiceManager.SendAsync` 重发；过滤在启动时生效，进度条与文本显示当前循环进度，停止或完成后显示已发送/失败帧数 |
+| 观察 J1939 重组 | 总线运行后被动接收 TP.CM/TP.DT；工具栏底部统计行 | 实时显示 `J1939 TP: 完成 N \| 中止 N \| 会话 N`；完成的多帧消息以 `PGN 0xXXXX` 行追加到报文表格；每条总线会话开始/结束时统计归零 |
 
 ### 1.3 功能清单
 
@@ -31,9 +35,9 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | F2 | TOSUN 专属操作组 | View L678-L699 | 仅 `IsTosunSelected` 为真时可见 |
 | F3 | 通道 / 波特率 / FD 波特率选择 | View L702-L731 | 数据源来自 `CanChannels`、`CanBaudrates`、`CanfdBaudrates` |
 | F4 | CAN FD / BRS / 扩展帧开关 | View L734-L762 | 三个 `LabeledCheckBox`，可编辑性受 `IsBrsEnabled`、`IsExtFrameEditable` 控制 |
-| F5 | 总线开关 | View L779-L839 | `ToggleBusCommand`，按钮模板按 `IsBusOn` 切换图标、前景色与文字 |
-| F6 | 总线统计展示 | View L842-L862 | 单 TextBlock 五个 Run：`BusConfigText`、`BusLoadText`、`ErrorFrameText` |
-| F7 | 报文列表 | View L899-L1040 | `Messages` + 9 个文本列 + 1 个模板列 `RawData` |
+| F5 | 总线开关 | View L797-L857 | `ToggleBusCommand`，按钮模板按 `IsBusOn` 切换图标、前景色与文字 |
+| F6 | 总线统计展示 | View L913-L949 | 单 TextBlock 六个 Run：`BusConfigText`、`BusLoadText`、`ErrorFrameText`、`BusStateText`、`ErrorCountersText`、`LastBusErrorText` |
+| F7 | 报文列表 | View L986-L1134 | `Messages` + 9 个文本列 + 1 个模板列 `RawData` + 1 个 DBC `DecodedSignals` 列 |
 | F8 | 报文自动滚动 | `DataGridAutoScrollBehavior` | 100 ms 节流，距底部 48 px 内视为贴底 |
 | F9 | 发送面板折叠 | View L1060-L1122 | `IsSendPanelExpanded`，Header 点击经 `ToggleSendPanelCommand` 切换 |
 | F10 | 发送参数编辑 | View L1122-L1199 | CanId（`CanIdInputBehavior`）、DLC、通道、帧格式、周期 |
@@ -41,6 +45,11 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | F12 | 周期发送开关 | View L1200 附近 Periodic Send | `IsPeriodicSendChecked`，可用性受 `CanSendEnabled` 约束 |
 | F13 | 通道热插拔响应 | `IHardwareDeviceMonitor.DeviceChanged` | 触发重扫描，结果经 `UiDispatcher` 回 UI |
 | F14 | TOSUN 通道映射 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 两个命令都要求 TOSUN 驱动且总线未运行 |
+| F15 | DBC 加载 / 清除 / 解码 | View L861-L891；`IDbcService` + `Dbc/` | 支持 `BO_`/`SG_`/`VAL_`/`SIG_VALTYPE_`，Intel/Motorola、有符号、多路复用、扩展帧 |
+| F16 | Trace 录制 | View L861-L911；`ICanTraceRecorder` + `Trace/` | 录制收发报文到 CSV / candump / Vector ASC / Vector BLF；后台单写者，帧数/丢弃数可见 |
+| F17 | Trace 回放 | View L913-L964、L1006-L1055；`ICanTraceReplayService` + `Trace/` | 加载 ASC/BLF/CSV/candump，按时间轴倍速/循环/暂停/停止回放；支持按记录通道与 CAN ID 过滤，进度条展示当前循环进度；发送委托桥接 `ICanServiceManager.SendAsync` |
+| F18 | J1939 多帧解析 | `IJ1939TransportReassembler` + `J1939/`；接收链路 | 被动观察 TP.CM/TP.DT，按 BAM 或 RTS/CTS 会话重组最长 1785 字节消息；完成后以 `PGN 0xXXXX` 行追加到报文表格；普通单帧在 `DecodedSignals` 追加 `J1939 PGN=… SA=… DA=…` |
+| F19 | J1939 重组状态 | View L1069-L1078；`J1939StatusText` | 工具栏底部统计行展示完成 / 中止 / 进行中会话数；随批量刷新定时器（100 ms）从重组器读取，未注入重组器时显示「未启用」 |
 
 ### 1.4 非功能需求
 
@@ -50,7 +59,10 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | UI 响应 | 命令统一经 `AsyncCommandGuard.RunAsync(..., OnCommandFailure)` 执行，异常不逃逸到 UI 线程 |
 | 内存 | 同 ID 报文经 `ConcurrentDictionary` 合并计数；过期条目由 `CleanupStaleMessages` 清理 |
 | 降级 | `CanServiceManager` 构造失败时降级为 `NullCanService` 单例；统计查询失败、未连接或硬件不支持时 `BusLoad` / `ErrorFrameCount` 为 `-1`，界面统一显示 `--` |
-| 背压 | 发送队列有界 1000，观察者派发队列有界 4096，满时显式丢弃并记 Warn |
+| 背压 | 发送队列有界 1000，观察者派发队列有界 4096，录制队列有界 16384；满时显式丢弃并记 Warn/计数 |
+| DBC 解码 | 仅在已加载 DBC 且报文 ID 匹配时执行；数据长度不足的信号跳过，不抛异常中断接收 |
+| 录制落盘 | 后台单写者格式化 + 每 256 行刷盘；CSV 使用 UTF-8（无 BOM），candump 使用 `(秒.微秒) canN id#data`；ASC/BLF 时间戳相对录制开始时刻，通道号写为 1 基 |
+| 回放节流 | 按帧间时间差（相对首帧）`Task.Delay`，倍速缩放；暂停用 `ManualResetEventSlim` 阻塞后台循环；发送失败仅计数不中断 |
 
 ### 1.5 术语与前提
 
@@ -109,15 +121,22 @@ graph TD
 | 报文 | `Messages`、`ConcurrentQueue` 待刷缓冲、`ConcurrentDictionary` 合并表 | 展示集合与内部缓冲分离 |
 | 发送配置 | `SendId`、`SendDlc`、`SendChannel`、`SendFrameFormat`、`SendPeriod`、`IsPeriodicSendChecked`、`SendDataRows` | `SendDataRows` 为二维结构：行首 `Header`，单元格含 `Value` / `IsActive` |
 | 面板 | `IsSendPanelExpanded` | 折叠动画与内容可见性共用 |
+| DBC / Trace | `DbcStatusText`、`IsRecording`、`RecordButtonText`、`TraceStatusText` | 页面级瞬时状态；DBC 数据库由 `IDbcService` 持有，录制文件由 `ICanTraceRecorder` 持有 |
+| Trace 回放 | `IsReplayPlaying`、`IsReplayPaused`、`ReplayButtonText`、`PauseReplayButtonText`、`CanPauseReplay`、`SelectedReplaySpeed`、`IsReplayLoop`、`TraceReplayStatusText`、`ReplayChannelFilterOptions`、`SelectedReplayChannelFilter`、`ReplayIdFilterText`、`CanEditReplayFilter`、`ReplayProgress`、`ReplayProgressText` | 回放文件、过滤后帧数、进度与失败数由 `ICanTraceReplayService` 持有；倍速文本在 VM 内解析为 double，ID 过滤文本解析为 `HashSet<uint>` |
+| J1939 重组统计 | `J1939CompletedCount`、`J1939AbortedCount`、`J1939ActiveSessionCount`、`J1939StatusText` | 只读私设属性；每次批量刷新节拍从 `IJ1939TransportReassembler` 读取计数；总线会话开始（`AttachMessageObserver`）与结束（`DetachMessageObserver`）时 `Reset` 并刷新文本 |
 
 ### 2.3 依赖注入
 
-`App.xaml.cs` L382-L398 的实际注册顺序：
+`App.xaml.cs` 中 CAN 相关注册的实际顺序：
 
 1. `TosunCanService`、`KvaserCanService` 注册为具体实现（单例）
 2. `ICanServiceFactory` → `CanServiceFactory(containerProvider)`，随后 `Register<T>` 声明 `TOSUN` / `KVASER` 映射
 3. `ICanServiceManager` → `CanServiceManager`
 4. `IHardwareDeviceMonitor` → `WpfDeviceChangeMonitor`
+5. `IDbcService` → `DbcService`（瞬时，每个页面一份）
+6. `ICanTraceRecorder` → `CanTraceRecorder`（瞬时，每个页面一份）
+7. `ICanTraceReplayService` → 工厂注册：构造 `CanTraceReplayService`，发送委托桥接 `ICanServiceManager.SendAsync`（瞬时，每个页面一份）
+8. `IJ1939TransportReassembler` → `J1939TransportReassembler`（瞬时，每个页面一份；总线重新打开时 `Reset`）
 
 `CanServiceManager` 默认硬件类型为 `KVASER`；构造失败时降级为 `NullCanService`（`Instance` 单例），页面仍可打开但不能收发。这是构造期降级：运行期断开连接或设备消失不会替换服务实例，只体现为 `IsAvailable` 与连接状态变化。
 
@@ -133,8 +152,10 @@ graph TD
 4. 停止周期发送（`PeriodicLoopRunner`）
 5. 异步断开总线
 6. 注销消息观察者
-7. 停止统计定时器
-8. 清空合并字典与消息列表
+7. 停止 Trace 录制并刷盘（`ICanTraceRecorder.Dispose`）
+8. 退订回放状态事件并停止 Trace 回放（`ICanTraceReplayService.Dispose`）
+9. 停止统计定时器
+10. 清空合并字典与消息列表
 
 清理过程中多处 `try/catch` 记录日志；`ConcurrentDictionary.Clear` 的致命异常不吞掉，其余清理异常仅日志化。
 
@@ -147,6 +168,9 @@ graph TD
 | 观察者模式 | 硬件 → Manager 唯一转发器 `ManagerForwarder` → Manager 层 `CanMessageSubject` → 页面；切换硬件时先 Detach 旧服务再挂新服务，避免重复通知 |
 | 空对象模式 | `NullCanService.Instance`，查询返回安全默认值（`GetConnectedChannel` = -1），使无硬件环境可运行 |
 | 有界队列 + TCS | `CanSendQueue` 默认策略 `DropOldest`（构造参数可改 `RejectNew`），每条入队必被完成：发送成功、被淘汰、取消、队列已释放四条路径都回填结果，杜绝调用方永久挂起 |
+| DBC 容错解析 | 单行语法不合法仅跳过，不中断整个文件；只有「没有任何 BO_ 帧」才抛 `DbcFormatException` |
+| 录制单写者 | `Enqueue` 只做数据复制与入队，格式化/写盘全部在后台；有界 16384，满时丢弃并计数，避免拖慢接收线程 |
+| 回放发送委托注入 | `CanTraceReplayService` 不直接依赖 `ICanServiceManager`，构造函数接收发送委托，生产环境由 DI 桥接、测试可直接替换 |
 
 ---
 
@@ -159,12 +183,13 @@ graph TD
 | 区域 | x:Name | 关键控件 | 行号 |
 |---|---|---|---|
 | 资源与样式 | 无 | 27 个画刷、2 个渐变、12 个 Style | L13-L610 |
-| 顶部工具区 | 无 | 内层 3 行 Grid（44 / 1 / 44） | L621-L865 |
+| 顶部工具区 | 无 | 内层 5 行 Grid（44 / 1 / 44 / 1 / 36） | L621-L1065 |
 | ├ 工具行 | 无 | 14 列：驱动下拉、TOSUN 按钮组、通道、波特率、FD 波特率、3 个复选 | L639-L763 |
-| └ Bus 行 | 无 | Bus 开关按钮（含 32×32 图标模板）+ 统计 TextBlock | L768-L863 |
-| 主内容区 | 无 | 2 列（`*` / 280） | L871-L877 |
-| ├ 报文表格 | 无 | DataGrid，圆角裁剪 6,0,0,6 | L880-L1041 |
-| └ 右侧面板 | 无 | ScrollViewer + 发送面板，裁剪 0,6,6,0 | L1044-L1265 |
+| ├ Bus 行 | 无 | Bus 开关按钮（含 32×32 图标模板）+ DBC/Trace 录制/回放工具组 + 统计 TextBlock | L768-L1004 |
+| └ 回放过滤/进度行 | 无 | 通道过滤 ComboBox + ID 过滤 TextBox + 进度 ProgressBar + 进度文本 | L1006-L1063 |
+| 主内容区 | 无 | 2 列（`*` / 280） | L1012-L1018 |
+| ├ 报文表格 | 无 | DataGrid，圆角裁剪 6,0,0,6，含 DBC 信号列 | L1020-L1188 |
+| └ 右侧面板 | 无 | ScrollViewer + 发送面板，裁剪 0,6,6,0 | L1191-L1412 |
 
 整页无 `x:Name`；命名控件仅出现在 `ControlTemplate` 内部（`BtnBorder`、`AccentLine`、`MainToggleButton`、`Arrow`、`ThumbBorder` 等）。
 
@@ -177,6 +202,8 @@ graph TD
 | 发送 | `SendMessageAsync`、`StartPeriodicAsync`、`StopPeriodic`、`RestartPeriodic`、`RunPeriodicTickAsync`、`BuildTxFrame` |
 | 接收/显示 | `AttachMessageObserver`、`OnMessageReceived`、`EnqueueMessage`、`FlushMessages`、`MapToViewModel` |
 | 统计/清理 | `StartStatisticsTimer`、`QueryBusLoadAsync`、`QueryErrorFrameCountAsync`、`CleanupStaleMessages` |
+| DBC / Trace | `LoadDbcAsync`、`ClearDbc`、`ToggleRecordingAsync`、`DecodeSignals`、`UpdateTraceStatus` |
+| Trace 回放 | `LoadTraceAsync`、`ToggleReplayAsync`、`TogglePauseReplay`、`ParseReplaySpeed`、`OnReplayStopped` |
 | 生命周期 | `OnNavigatedTo`、`OnNavigatedFrom`、`Destroy` |
 
 #### 3.1.3 Services/Can 类型职责
@@ -189,6 +216,9 @@ graph TD
 | `ICanDeviceScanner` | Abstractions | 强制重枚举通道 |
 | `ICanMessageObserver` | Abstractions | 报文与通道状态回调 |
 | `IHardwareDeviceMonitor` | Abstractions | 系统设备变更监听 |
+| `IDbcService` | Abstractions | DBC 加载/清除/解码契约 |
+| `ICanTraceRecorder` | Abstractions | Trace 录制契约（Start/Enqueue/StopAsync） |
+| `ICanTraceReplayService` | Abstractions | Trace 回放契约（Load/Start/Pause/Resume/StopAsync） |
 | `ITransmissionStrategy` | Abstractions | 发送策略契约（`StrategyName`、`SupportsCanFd`、`TransmitAsync`） |
 | `ICanTransmitter` | Strategy | 向策略注入底层发送能力 |
 | `CanMessage` | Common | 不可变报文模型（Id、Data、IsCanFd、IsExtended） |
@@ -204,6 +234,19 @@ graph TD
 | `TosunCanService` | Hardware | TSMaster 实现，含通道映射反查与 GUI 拉起 |
 | `NullCanService` | Abstractions | 空对象降级，internal 单例（阶段 2 从 Hardware 下移，供 Manager 零反向依赖使用） |
 | `WpfDeviceChangeMonitor` | Hardware | `WM_DEVICECHANGE` 监听 |
+| `DbcParser` / `DbcDatabase` / `DbcFrame` / `DbcSignal` / `DecodedSignal` | Dbc | DBC 文本解析、帧查找与信号解码（纯内存、无 UI 依赖） |
+| `DbcService` | Dbc | `IDbcService` 默认实现：文件读取、数据库替换、单帧解码 |
+| `CanTraceRecorder` | Trace | 有界 Channel + 后台单写者，CSV/candump/ASC/BLF 格式化与刷盘 |
+| `CanTraceFrame` | Trace | 录制与回放共用的帧模型（Unix 微秒 + 通道/ID/方向/数据） |
+| `CanTraceFormatDetector` / `CanTraceStatistics` / `CanTraceReplayOptions` | Trace | 扩展名推断格式、录制统计快照、回放参数 |
+| `AscTraceWriter` / `AscTraceReader` | Trace | Vector ASC 文本写入与容错读取 |
+| `BlfTraceWriter` / `BlfTraceReader` | Trace | Vector BLF 二进制写入（zlib 容器）与读取 |
+| `CanTraceFileReader` | Trace | 统一 Trace 读取入口（按扩展名 + BLF 魔数分派） |
+| `CanTraceReplayService` | Trace | 按帧间时间差后台回放，支持倍速/循环/暂停/停止 |
+| `J1939Identifier` | J1939 | 29 位 ID → 优先级/PF/PS/SA、PGN、目标地址、TP.CM/TP.DT 识别 |
+| `J1939Message` | J1939 | 重组完成的多帧消息（PGN/SA/DA/BAM/完整负载） |
+| `J1939TransportReassembler` | J1939 | BAM 与 RTS/CTS 会话重组，序号连续性、2.5 秒超时与中止处理 |
+| `J1939TransportSession` | J1939 | 单个 TP 会话的接收状态（内部类型） |
 | `CanServiceManager` | Manager | 门面实现：切硬件、事件转发、队列消费循环 |
 | `CanSendQueue` | Manager | 有界队列（1000），`DropOldest` / `RejectNew` |
 | `CanMessageSubject` | Observer | 写时复制观察者快照，批量异步派发 |
@@ -235,7 +278,7 @@ graph TD
 
 **E. 接收与显示**
 
-硬件回调 → `ManagerForwarder` → `CanMessageSubject.NotifyMessageReceived`（有界 4096，每批 64 条）→ VM `OnMessageReceived` → `EnqueueMessage` 入 `ConcurrentQueue` 并按 ID 更新 `ConcurrentDictionary` 计数 → `DispatcherTimer` 触发 `FlushMessages` → `MapToViewModel` → 写入 `Messages`。DataGrid 的 `DataGridAutoScrollBehavior` 负责贴底。
+硬件回调 → `ManagerForwarder` → `CanMessageSubject.NotifyMessageReceived`（有界 4096，每批 64 条）→ VM `OnMessageReceived` → `DecodeSignals`（未加载 DBC 时零分配返回空串）→ `ICanTraceRecorder.Enqueue`（未录制时为空操作）→ `EnqueueMessage` 入 `ConcurrentQueue` 并按 ID 更新 `ConcurrentDictionary` 计数 → `DispatcherTimer` 触发 `FlushMessages` → `MapToViewModel` → 写入 `Messages`。DataGrid 的 `DataGridAutoScrollBehavior` 负责贴底。
 
 ```mermaid
 sequenceDiagram
@@ -263,6 +306,33 @@ sequenceDiagram
 
 `IHardwareDeviceMonitor.DeviceChanged` → `OnHardwareDeviceChanged` → `RescanChannelsOnDeviceChangeAsync` → `ICanDeviceScanner.RescanChannels` → `ApplyScannedChannels` 经 `UiDispatcher` 更新 `CanChannels`。TOSUN 侧另有原生 USB 移除回调，重扫时对已连接通道做活跃性校验并 `MarkChannelFaulted`。
 
+**H. DBC 加载与解码**
+
+`LoadDbcCommand` → `LoadDbcAsync`：`OpenFileDialog` 选文件 → `Task.Run(IDbcService.Load)`（严格 UTF-8 → GB18030 → Latin-1 回退）→ 成功后 `DbcStatusText = "DBC: 文件名 (N 帧)"`；格式错误抛 `DbcFormatException`，状态置「格式无效」，不影响其余功能。接收路径 `DecodeSignals` 仅当 `Database != null` 时执行 `DbcService.Decode`，把 `DecodedSignal.ToDisplayString()` 以 `; ` 拼接写入 `CanMessageModel.DecodedSignals`。
+
+**I. Trace 录制**
+
+`ToggleRecordingCommand` → `ToggleRecordingAsync`：未录制时弹出 `SaveFileDialog`，按扩展名 `CanTraceFormatDetector.FromPath` 选 CSV / ASC / BLF / candump → `ICanTraceRecorder.Start` → `IsRecording=true`；再次触发时 `StopAsync` 等待后台写者排空并刷盘，状态显示保存帧数/写入异常。`OnMessageReceived` 在合并进 UI 前调用 `Enqueue`（复制数据段，非阻塞）；队列满计入 `DroppedCount`。
+
+`Destroy` 调用 `ICanTraceRecorder.Dispose`，内部 `StopAsync().GetAwaiter().GetResult()` 尽力刷盘。
+
+**J. Trace 回放**
+
+`LoadTraceCommand` → `LoadTraceAsync`：`OpenFileDialog` 选 `.blf/.asc/.csv/.log` → `Task.Run(ICanTraceReplayService.Load)` → `CanTraceFileReader.Read`（BLF 魔数嗅探优先，其次扩展名；CSV/candump/ASC 文本解析）→ 状态显示文件名与帧数。
+
+`ToggleReplayCommand` → `ToggleReplayAsync`：未加载则先走加载流程；总线未打开时状态提示「请先打开总线」；已加载且总线运行则 `ICanTraceReplayService.Start(CanTraceReplayOptions)`，倍速取 `SelectedReplaySpeed`（`0.5x/1x/2x/5x` 解析为 double），循环取 `IsReplayLoop`，通道覆盖取 `GetConnectedChannel()`，通道过滤取 `SelectedReplayChannelFilter`（「全部」= null），ID 过滤取 `ReplayIdFilterText` 解析后的 `HashSet<uint>`（十六进制、逗号/空格分隔，空=不过滤）。过滤在 `Start` 时应用：`TotalFrames` 变为过滤后帧数，过滤后无帧则抛 `InvalidOperationException` 并提示不启动。后台循环按帧间时间差 `Task.Delay` 后经注入的发送委托（生产环境 `ICanServiceManager.SendAsync`）重发；再次触发时 `StopAsync` 取消并等待循环退出。`TogglePauseReplayCommand` 调 `Pause/Resume`。回放线程收尾触发 `PlaybackStopped`，VM 经 `UiDispatcher.TryBeginInvoke` 刷新 `IsReplayPlaying/IsReplayPaused/TraceReplayStatusText`。进度条与文本由 `ReplayProgress` / `ReplayProgressText` 展示，取 `CurrentLoopPlayedFrames / TotalFrames`，循环回放时每轮从 0 重新计数；回放期间 `CanEditReplayFilter` 为 false，避免修改与后台快照不一致。
+
+**K. J1939 多帧重组**
+
+`OnMessageReceived` 对每帧调用 `IJ1939TransportReassembler.TryProcess`（仅 29 位扩展帧、PF=0xEC/0xEB 进入锁内处理）：
+
+- TP.CM（0xEC）：控制字节 `0x20` BAM 或 `0x10` RTS 建立会话，记录声明长度、包数、被传输 PGN；`0x11/0x13` 刷新会话活跃时间；`0xFF` 中止。
+- TP.DT（0xEB）：按（通道、源地址、目标地址）找会话，校验序号连续后把最多 7 字节写入缓冲区；序号跳变直接丢弃整条消息。
+- 达到声明长度后生成 `J1939Message`（PGN/SA/DA/BAM 标志/完整负载）；会话 2.5 秒无新帧即超时丢弃。
+- VM 把完成消息映射为表格行：`Identifier = "PGN 0xXXXX"`、`FrameFormatDisplay = "J1939"`、`Length = 负载字节数`、`RawData = 完整十六进制`、`DecodedSignals = "SA=… DA=… BAM/RTS-CTS"`，`MergeKey` 按 PGN/SA/DA/方向合并。原始 TP 帧仍照常显示与录制。
+- 普通 J1939 单帧（非 TP.CM/TP.DT）经 `J1939FrameAnnotator.AppendAnnotation` 在 `DecodedSignals` 追加 `J1939 PGN=0xXXXX SA=0xXX DA=0xXX`；已有 DBC 解码文本时以 `" | "` 连接，该文本同时写入 Trace 的 Signals 列。
+- 重组统计（`CompletedCount` / `AbortedCount` / `ActiveSessionCount`）由批量刷新定时器每 100 ms 调用 `RefreshJ1939Statistics` 读取并格式化为 `J1939 TP: 完成 N | 中止 N | 会话 N`，队列为空时也刷新以反映会话超时；`AttachMessageObserver` 与 `DetachMessageObserver` 均调用 `Reset`，因此统计按总线会话独立。
+
 ### 3.3 线程模型
 
 | 线程/机制 | 用途 |
@@ -273,6 +343,9 @@ sequenceDiagram
 | 硬件接收线程 | Kvaser 每通道 `canReadWait` 轮询；TOSUN 默认原生回调（字段防 GC） |
 | `CanMessageSubject` 派发任务 | 单消费者有界 Channel（4096），逐条 try-catch 隔离观察者异常 |
 | `DispatcherTimer` | 报文批量刷新、过期清理、统计轮询 |
+| Trace 后台写者 | 单消费者有界 Channel（16384），线格式化 + 每 256 行刷盘 |
+| Trace 回放循环 | `Task.Run` 后台任务；帧间 `Task.Delay`，暂停用 `ManualResetEventSlim` 阻塞 |
+| J1939 重组 | 在报文派发线程内同步执行；仅 TP 帧进入字典锁，完成消息经 `_messageQueue` 由批量刷新写入 UI |
 | `PeriodicLoopRunner` | 周期发送的 timer/CTS/task 封装 |
 
 线程切换点（按代码实际顺序）：
@@ -280,7 +353,9 @@ sequenceDiagram
 1. 硬件回调线程：只把报文交给 `ManagerForwarder`，不碰 UI。
 2. 派发任务：`CanMessageSubject` 用单消费者有界 Channel 异步派发，回调（VM 的 `OnMessageReceived`）运行在派发任务线程，此处只写线程安全的 `ConcurrentQueue` 与 `ConcurrentDictionary`。
 3. UI 线程（`DispatcherTimer`）：`FlushMessages` 把缓冲批量写入 `Messages`，这是报文进入 DataGrid 的唯一 UI 线程写入点。
-4. UI 线程（`UiDispatcher.TryBeginInvoke`，`DispatcherPriority.Background`）：统计值（`BusLoad`、`ErrorFrameCount`）与热插拔后的通道列表（`ApplyScannedChannels`）通过它回写属性。
+4. UI 线程（`UiDispatcher.TryBeginInvoke`，`DispatcherPriority.Background`）：统计值（`BusLoad`、`ErrorFrameCount`）、Trace 录制帧数与热插拔后的通道列表（`ApplyScannedChannels`）通过它回写属性。
+5. Trace 后台写者：只消费 Channel 并写文件，不接触 UI；`StopAsync` 在调用线程（UI）等待其完成。
+6. Trace 回放循环：后台线程按时间轴发送；状态经 `PlaybackStopped` 事件 + `UiDispatcher` 回 UI，发送本身不占用 UI 线程。
 
 ### 3.4 错误处理与降级
 
@@ -292,6 +367,16 @@ sequenceDiagram
 | 无硬件 | Manager 降级 `NullCanService`，连接返回 false、`GetConnectedChannel` 返回 -1 |
 | 发送队列满 | `DropOldest` 弹出最旧条目并 `TrySetResult(false)` + Warn；`RejectNew` 直接拒绝 |
 | 派发队列满 | 丢弃新帧并 Warn（背压显式化） |
+| DBC 格式错误 | `DbcFormatException` 被 `LoadDbcAsync` 捕获，状态置「格式无效」，仅记日志，不清空已有数据库 |
+| DBC 单帧解码异常 | `DecodeSignals` 捕获并记 Warn，返回空串；不影响报文接收与录制 |
+| 录制队列满 | `CanTraceRecorder` 丢弃新帧并累加 `DroppedCount`；状态文本显示「（丢弃 N）」 |
+| 录制写入异常 | 后台写者记录 `_lastError`，`StopAsync` 返回 `HasError=true`，VM 显示「已停止（写入异常）」并记 Error |
+| Trace 加载失败 | `LoadTraceAsync` 捕获并记 Error，状态置「加载失败」；不改变已有录制/回放状态 |
+| 回放单帧发送失败 | `CanTraceReplayService` 累计 `FailedFrames` 并继续后续帧；状态完成后显示「（失败 N）」 |
+| 回放未开总线 | `ToggleReplayAsync` 直接提示「请先打开总线」，不启动回放 |
+| 回放加载进行中重播 | `ICanTraceReplayService.Load` 在回放中抛 `InvalidOperationException`，由命令守卫记录日志 |
+| J1939 序号跳变/超时 | 重组器丢弃整条消息并计入 `AbortedCount`，不写入 UI；后续新会话正常建立 |
+| J1939 非法声明 | 长度 ≤0、>1785 或 BAM 目标非 0xFF 时消费该帧但不建会话，避免异常内存分配 |
 | 硬件切换中断 | `SafeSwitchHardwareAsync` 用独立 CTS 取消，`Destroy` 时一并释放 |
 
 已知与约定不一致的实现（记录事实，不做修改建议）：`CanServiceManager.ApplyPhysicalDeviceRemoval` 已退化为调用 `RefreshAvailableChannels`，物理设备裁剪下沉到各驱动；接口保留仅为兼容。
@@ -334,6 +419,21 @@ sequenceDiagram
 | `Messages` | DataGrid.ItemsSource | 报文表格 |
 | `Timestamp`、`Count`、`Identifier`、`Channel`、`Direction`、`FrameFormatDisplay`、`IdFormat`、`Length`、`BrsDisplay` | 各 DataGridTextColumn.Binding | 报文表格 |
 | `RawData` | 模板列 TextBlock.Text + SortMemberPath | 报文表格 |
+| `DecodedSignals` | DataGridTextColumn.Binding（Header「信号」） | 报文表格 |
+| `DbcStatusText` | TextBlock.Text（OneWay） | Bus 行 |
+| `RecordButtonText` | Button 内 TextBlock.Text | Bus 行 |
+| `TraceStatusText` | TextBlock.Text（OneWay） | Bus 行 |
+| `ReplayButtonText` | Button 内 TextBlock.Text | Bus 行 |
+| `PauseReplayButtonText` / `CanPauseReplay` | Button 内 TextBlock.Text / IsEnabled | Bus 行 |
+| `ReplaySpeedOptions` / `SelectedReplaySpeed` | ComboBox.ItemsSource / SelectedItem | Bus 行 |
+| `ReplayChannelFilterOptions` / `SelectedReplayChannelFilter` | ComboBox.ItemsSource / SelectedItem | 回放过滤行 |
+| `ReplayIdFilterText` | TextBox.Text | 回放过滤行 |
+| `CanEditReplayFilter` | ComboBox/TextBox.IsEnabled | 回放过滤行 |
+| `ReplayProgress` | ProgressBar.Value | 回放过滤行 |
+| `ReplayProgressText` | TextBlock.Text（OneWay） | 回放过滤行 |
+| `IsReplayLoop` | LabeledCheckBox.IsChecked | Bus 行 |
+| `TraceReplayStatusText` | TextBlock.Text（OneWay） | Bus 行 |
+| `J1939StatusText` | TextBlock.Text（OneWay） | J1939 统计行 |
 | `Direction` | 行样式 DataTrigger（Rx / Tx 着色） | 报文表格 |
 | `IsSendPanelExpanded` | Header 箭头 DataTrigger（动画）+ 内容 Border.Visibility | 发送面板 |
 | `SendId` | TextBox.Text（PropertyChanged） | 发送面板 |
@@ -355,6 +455,12 @@ sequenceDiagram
 | `ToggleSendPanelCommand` | 面板 Header（`MouseLeftButtonDown` 触发器） | 无显式条件 | 同步切换 `IsSendPanelExpanded` |
 | `OpenTMasterCommand` | TOSUN 组左按钮 | TOSUN 驱动且总线未运行 | 异步拉起 TSMaster 界面 |
 | `RefreshTosunMappingsCommand` | TOSUN 组右按钮 | TOSUN 驱动且总线未运行 | 异步刷新真实通道映射，返回 `CanMappingRefreshResult` |
+| `LoadDbcCommand` | Bus 行 Load DBC | 始终可执行（服务未注册时记 Warn） | 异步选择并解析 DBC，更新 `DbcStatusText` |
+| `ClearDbcCommand` | Bus 行清除按钮 | 始终可执行 | 同步清除数据库，状态置「未加载」 |
+| `ToggleRecordingCommand` | Bus 行 Record / Stop Record | 始终可执行（服务未注册时记 Warn） | 未录制时选文件并启动；录制中停止并刷盘 |
+| `LoadTraceCommand` | Bus 行 Load Trace | 始终可执行（服务未注册时记 Warn） | 异步选择并加载 ASC/BLF/CSV/candump |
+| `ToggleReplayCommand` | Bus 行 Replay / Stop Replay | 始终可执行（服务未注册时记 Warn） | 未回放时校验总线、解析过滤条件并启动；回放中停止 |
+| `TogglePauseReplayCommand` | Bus 行 Pause / Resume | `CanPauseReplay`（回放中） | 同步暂停/继续回放 |
 
 全页面命令均无 `CommandParameter`。
 
@@ -386,7 +492,14 @@ sequenceDiagram
 
 ## 5. 文件交互格式
 
-- 页面自身不读写任何配置文件、日志文件或导出文件。
+- 页面自身不读写任何配置文件；运行期仅按用户显式操作读取 `.dbc`、写入/读取 Trace 文件（`.csv` / `.log` / `.asc` / `.blf`），路径由文件对话框决定，不做持久化。
+- Trace 录制格式：
+  - CSV：首行表头 `Timestamp,Channel,Id,Extended,Format,BRS,Direction,Dlc,Data,Signals`，时间戳 UTC `yyyy-MM-dd HH:mm:ss.ffffff`。
+  - candump：`(秒.微秒) canN id#data`；FD 为 `id##<flags><data>`（flags bit0=BRS）。
+  - ASC：Vector 文本头 + `时间 [CANFD] 通道 方向 ID [BRS] d/r DLC 数据`；通道 1 基，时间相对录制开始。
+  - BLF：144 字节 `LOGG` 文件头 + `LOG_CONTAINER`（zlib）对象；对象时间戳 10µs、相对文件头起始时刻。`CAN_FD_MESSAGE` 使用 Vector `sCanFdMessage` 84 字节布局（20 字节头含 5 字节填充 + 64 字节数据，数据区偏移 20，与 python-can `CAN_FD_MSG_STRUCT` 一致）；对象 `objectSize` 不含对齐填充，填充字节数 = `objectSize % 4`，与 python-can 写入器一致；读取时容忍对象间不固定的填充/尾部扩展，通过向后搜索 `LOBJ` 重新同步。
+- 互操作验证：读取端已用 4 个 TSMaster 自带 BLF（经典 `CAN_MESSAGE2` 与 FD）交叉核对帧数与 FD 数据；写入端已用 TSMaster 自带 Python + python-can 3.3.4 和 TSMaster TSLib `tslog_blf_read_*` 回读，5 帧样本（经典/扩展/FD 12B/FD 64B/远程）的通道、ID、方向、EDL/BRS、数据与 0/10/20/30/40ms 时间戳全部一致。
+- 回放读取：优先嗅探 BLF `LOGG` 魔数，其余按扩展名（`.asc` / `.csv` / `.log|.txt|.candump`）分派；读取后统一转为 `CanTraceFrame`。
 - 日志：所有输出经 `ILogService`，统一 `[CAN]` 前缀（如 `[CAN] 开始周期触发 | ID=... 周期=...ms`）；是否落盘由 §6.4 决定，Release 产物不产生日志输出。
 - 运行时外部状态来源：
   - Kvaser：CANlib 原生库与已连接硬件
@@ -412,6 +525,14 @@ sequenceDiagram
 | A8 | 切换驱动后无重复报文 | 同一帧只出现一次（转发观察者已切换） |
 | A9 | 关闭页面后无残留订阅 | `Destroy` 后设备事件与消息观察者均已注销 |
 | A10 | TOSUN 命令可见性 | 非 TOSUN 驱动时按钮组不可见；总线运行时两个命令不可用 |
+| A11 | 加载 DBC 后信号列有值 | `DbcStatusText` 含帧数；匹配 ID 的行 `DecodedSignals` 非空，且值表文本优先于数值 |
+| A12 | 录制停止后文件完整 | CSV 首行为表头、帧数等于 `RecordedCount`；candump 行匹配 `(秒.微秒) canN id#data`；ASC/BLF 可被 `CanTraceFileReader` 读回相同帧数与 ID |
+| A13 | DBC 格式错误可恢复 | 加载非法文件后状态为「格式无效」，总线收发与录制不受影响 |
+| A14 | Trace 回放按时间轴发送 | 加载文件后启动回放，`PlayedFrames` 递增至 `TotalFrames`，发送顺序与文件一致；发送失败仅累计 `FailedFrames` |
+| A17 | 回放过滤与进度 | 设置通道/ID 过滤后启动，`TotalFrames` 为过滤后数量且只发送匹配帧；进度条与文本随 `CurrentLoopPlayedFrames` 推进，循环时归零；过滤后无帧时提示且不启动 |
+| A15 | J1939 多帧重组正确 | BAM/RTS-CTS 多包消息完成后出现 `PGN 0xXXXX` 行，负载长度与声明一致；序号跳变或超时不产生该行；底部统计行「完成」递增、「中止」在异常时递增 |
+| A16 | J1939 重组状态刷新 | 总线开启后 `J1939StatusText` 显示「完成 0 \| 中止 0 \| 会话 0」；收到未完成 TP.CM 后「会话」递增；总线停止后统计归零；未注入重组器时显示「J1939 TP: 未启用」 |
+| A16 | J1939 单帧 PGN 标注 | 普通 29 位 J1939 报文在信号列显示 `J1939 PGN=… SA=… DA=…`；TP.CM/TP.DT 不追加该标注；非 J1939 帧不受影响 |
 
 ### 6.2 边界与异常场景
 

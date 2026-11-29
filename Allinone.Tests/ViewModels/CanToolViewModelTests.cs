@@ -10,6 +10,7 @@ using Allinone.Models;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
+using Allinone.Services.Can.J1939;
 using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
@@ -37,7 +38,7 @@ public class CanToolViewModelTests
     /// 创建被测 VM,预设 Mock 的默认行为。
     /// 经 <see cref="DispatcherHelper.InvokeAsync"/> 在 UI 线程构造(与后续 VM 状态写入同线程,避免跨线程状态竞态)。
     /// </summary>
-    private Task<CanToolViewModel> CreateViewModelAsync() =>
+    private Task<CanToolViewModel> CreateViewModelAsync(IJ1939TransportReassembler? j1939Reassembler = null) =>
         DispatcherHelper.InvokeAsync(() =>
         {
             _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.TOSUN);
@@ -83,7 +84,7 @@ public class CanToolViewModelTests
             _canManagerMock.Setup(m => m.IsCyclicActive(It.IsAny<int>()))
                 .Returns(true);
 
-            return new CanToolViewModel(_logMock.Object, _canManagerMock.Object);
+            return new CanToolViewModel(_logMock.Object, _canManagerMock.Object, j1939Reassembler: j1939Reassembler);
         });
 
     #region 构造函数
@@ -686,6 +687,97 @@ public class CanToolViewModelTests
         });
 
         vm.Messages.Should().BeEmpty();
+    }
+
+    #endregion
+
+    #region J1939 TP 重组统计
+
+    [Fact]
+    public async Task J1939Statistics_RefreshesFromReassembler()
+    {
+        var reassembler = new FakeJ1939Reassembler
+        {
+            CompletedCount = 3,
+            AbortedCount = 1,
+            ActiveSessionCount = 2
+        };
+        var vm = await CreateViewModelAsync(reassembler);
+        var refresh = typeof(CanToolViewModel).GetMethod("RefreshJ1939Statistics",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        await DispatcherHelper.InvokeAsync(() => refresh.Invoke(vm, null));
+
+        vm.J1939CompletedCount.Should().Be(3);
+        vm.J1939AbortedCount.Should().Be(1);
+        vm.J1939ActiveSessionCount.Should().Be(2);
+        vm.J1939StatusText.Should().Be("J1939 TP: 完成 3 | 中止 1 | 会话 2");
+    }
+
+    [Fact]
+    public async Task J1939Statistics_WithoutReassembler_ShowsDisabled()
+    {
+        var vm = await CreateViewModelAsync();
+        vm.J1939StatusText.Should().Be("J1939 TP: 未启用");
+
+        var refresh = typeof(CanToolViewModel).GetMethod("RefreshJ1939Statistics",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await DispatcherHelper.InvokeAsync(() => refresh.Invoke(vm, null));
+
+        vm.J1939StatusText.Should().Be("J1939 TP: 未启用");
+    }
+
+    [Fact]
+    public async Task J1939Statistics_SessionStartAndEnd_ResetsReassemblerAndText()
+    {
+        var reassembler = new FakeJ1939Reassembler
+        {
+            CompletedCount = 5,
+            AbortedCount = 2,
+            ActiveSessionCount = 1
+        };
+        var vm = await CreateViewModelAsync(reassembler);
+        var attach = typeof(CanToolViewModel).GetMethod("AttachMessageObserver",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var detach = typeof(CanToolViewModel).GetMethod("DetachMessageObserver",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        // 总线开启：清空上一次会话的重组状态并立即刷新文本
+        await DispatcherHelper.InvokeAsync(() => attach.Invoke(vm, null));
+        reassembler.ResetCalls.Should().Be(1);
+        vm.J1939StatusText.Should().Be("J1939 TP: 完成 0 | 中止 0 | 会话 0");
+
+        // 总线关闭：再次清空，避免残留进行中会话
+        reassembler.CompletedCount = 4;
+        await DispatcherHelper.InvokeAsync(() => detach.Invoke(vm, null));
+        reassembler.ResetCalls.Should().Be(2);
+        vm.J1939StatusText.Should().Be("J1939 TP: 完成 0 | 中止 0 | 会话 0");
+    }
+
+    /// <summary>测试用 J1939 重组器：计数可注入，Reset 记录调用次数并归零。</summary>
+    private sealed class FakeJ1939Reassembler : IJ1939TransportReassembler
+    {
+        public long CompletedCount { get; set; }
+
+        public long AbortedCount { get; set; }
+
+        public int ActiveSessionCount { get; set; }
+
+        public int ResetCalls { get; private set; }
+
+        public bool TryProcess(CanMessage message, out J1939Message? completed)
+        {
+            completed = null;
+            return false;
+        }
+
+        public void Reset()
+        {
+            ResetCalls++;
+            CompletedCount = 0;
+            AbortedCount = 0;
+            ActiveSessionCount = 0;
+        }
     }
 
     #endregion

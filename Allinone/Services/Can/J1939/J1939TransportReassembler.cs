@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
+
+namespace Allinone.Services.Can.J1939
+{
+    /// <summary>
+    /// <see cref="IJ1939TransportReassembler"/> 的默认实现（线程安全）。
+    /// <para>
+    /// 仅处理 29 位扩展帧中的 TP.CM（PF=0xEC）与 TP.DT（PF=0xEB）：
+    /// BAM（控制字节 0x20）按广播会话重组，RTS/CTS（0x10）按点对点会话重组；
+    /// CTS/EOMA 仅刷新会话活跃时间，Abort（0xFF）立即丢弃会话。
+    /// 会话超过 <see cref="SessionTimeoutUs"/> 无新帧即判定超时。
+    /// </para>
+    /// </summary>
+    public sealed class J1939TransportReassembler : IJ1939TransportReassembler
+    {
+        /// <summary>J1939-21 允许的最大传输长度（字节）。</summary>
+        public const int MaxMessageLength = 1785;
+
+        /// <summary>会话空闲超时（微秒），对应 J1939 T1/T2 量级。</summary>
+        private const long SessionTimeoutUs = 2_500_000;
+
+        private const byte ControlRts = 0x10;
+        private const byte ControlCts = 0x11;
+        private const byte ControlEoma = 0x13;
+        private const byte ControlBam = 0x20;
+        private const byte ControlAbort = 0xFF;
+
+        private const int TpPayloadSize = 7;
+
+        private readonly object _sync = new();
+        private readonly Dictionary<SessionKey, J1939TransportSession> _sessions = new();
+
+        private long _completedCount;
+        private long _abortedCount;
+
+        /// <inheritdoc />
+        public long CompletedCount => Interlocked.Read(ref _completedCount);
+
+        /// <inheritdoc />
+        public long AbortedCount => Interlocked.Read(ref _abortedCount);
+
+        /// <inheritdoc />
+        public int ActiveSessionCount
+        {
+            get
+            {
+                lock (_sync)
+                    return _sessions.Count;
+            }
+        }
+
+        /// <inheritdoc />
+        public bool TryProcess(CanMessage message, out J1939Message? completed)
+        {
+            completed = null;
+
+            if (!J1939Identifier.TryParse(message, out var identifier))
+                return false;
+
+            if (!identifier.IsTransportProtocolConnectionManagement && !identifier.IsTransportProtocolData)
+                return false;
+
+            long nowUs = ResolveTimestampUs(message);
+
+            lock (_sync)
+            {
+                PurgeExpired(nowUs);
+
+                return identifier.IsTransportProtocolConnectionManagement
+                    ? HandleConnectionManagement(message, identifier, nowUs, out completed)
+                    : HandleDataTransfer(message, identifier, nowUs, out completed);
+            }
+        }
+
+        /// <inheritdoc />
+        public void Reset()
+        {
+            lock (_sync)
+                _sessions.Clear();
+
+            Interlocked.Exchange(ref _completedCount, 0);
+            Interlocked.Exchange(ref _abortedCount, 0);
+        }
+
+        private bool HandleConnectionManagement(
+            CanMessage message,
+            in J1939Identifier identifier,
+            long nowUs,
+            out J1939Message? completed)
+        {
+            completed = null;
+
+            byte[] data = message.Data;
+            if (data.Length < 8)
+                return false;
+
+            byte control = data[0];
+            var key = new SessionKey(message.Channel, identifier.SourceAddress, identifier.DestinationAddress);
+
+            switch (control)
+            {
+                case ControlAbort:
+                    RemoveSession(key);
+                    return true;
+
+                case ControlCts:
+                case ControlEoma:
+                    // CTS/EOMA 由接收方发回发送方，方向与数据传输相反：两个方向都尝试刷新
+                    if (_sessions.TryGetValue(key, out J1939TransportSession? active))
+                        active.LastUpdatedUs = nowUs;
+                    else if (_sessions.TryGetValue(
+                                 new SessionKey(message.Channel, identifier.DestinationAddress, identifier.SourceAddress),
+                                 out J1939TransportSession? reverse))
+                    {
+                        reverse.LastUpdatedUs = nowUs;
+                    }
+
+                    return true;
+
+                case ControlBam:
+                case ControlRts:
+                    int totalSize = data[1] | (data[2] << 8);
+                    byte totalPackets = data[3];
+                    uint pgn = (uint)(data[5] | (data[6] << 8) | (data[7] << 16));
+
+                    // 非法声明或 BAM 非广播：消费该帧但不建会话
+                    if (totalSize <= 0 || totalSize > MaxMessageLength || totalPackets == 0)
+                        return true;
+                    if (control == ControlBam && identifier.DestinationAddress != 0xFF)
+                        return true;
+
+                    // 包数不足以承载声明长度时直接拒绝，避免会话永远无法完成
+                    int minimumPackets = (totalSize + TpPayloadSize - 1) / TpPayloadSize;
+                    if (totalPackets < minimumPackets)
+                        return true;
+
+                    // 同一路径上的新会话覆盖旧会话（旧会话视为未完成）
+                    AbortSession(key);
+                    _sessions[key] = new J1939TransportSession(
+                        pgn, totalSize, control == ControlBam, nowUs);
+                    return true;
+
+                default:
+                    return true;
+            }
+        }
+
+        private bool HandleDataTransfer(
+            CanMessage message,
+            in J1939Identifier identifier,
+            long nowUs,
+            out J1939Message? completed)
+        {
+            completed = null;
+
+            byte[] data = message.Data;
+            if (data.Length < 1)
+                return false;
+
+            var key = new SessionKey(message.Channel, identifier.SourceAddress, identifier.DestinationAddress);
+            if (!_sessions.TryGetValue(key, out J1939TransportSession? session))
+                return false;
+
+            session.LastUpdatedUs = nowUs;
+
+            byte sequence = data[0];
+            if (sequence == 0)
+            {
+                AbortSession(key);
+                return true;
+            }
+
+            if (sequence < session.ExpectedSequence)
+                return true; // 重复或迟到包：忽略，不影响会话
+
+            if (sequence > session.ExpectedSequence)
+            {
+                // J1939-21：序号跳变导致整条消息作废
+                AbortSession(key);
+                return true;
+            }
+
+            int remaining = session.TotalSize - session.ReceivedBytes;
+            int copyLength = Math.Min(Math.Min(data.Length - 1, TpPayloadSize), remaining);
+            if (copyLength > 0)
+            {
+                Array.Copy(data, 1, session.Buffer, session.ReceivedBytes, copyLength);
+                session.ReceivedBytes += copyLength;
+            }
+
+            session.ReceivedPackets++;
+            session.ExpectedSequence++;
+
+            if (session.ReceivedBytes < session.TotalSize)
+                return true;
+
+            _sessions.Remove(key);
+            Interlocked.Increment(ref _completedCount);
+
+            completed = new J1939Message(
+                message.Channel,
+                identifier.Priority,
+                session.Pgn,
+                identifier.SourceAddress,
+                identifier.DestinationAddress,
+                session.IsBroadcast,
+                message.Direction,
+                nowUs,
+                session.Buffer);
+
+            return true;
+        }
+
+        private void AbortSession(SessionKey key)
+        {
+            if (_sessions.Remove(key))
+                Interlocked.Increment(ref _abortedCount);
+        }
+
+        /// <summary>中止会话：先按当前方向查找，再尝试反向（对端发起的 Abort）。</summary>
+        private void RemoveSession(SessionKey key)
+        {
+            if (_sessions.Remove(key))
+            {
+                Interlocked.Increment(ref _abortedCount);
+                return;
+            }
+
+            var reverse = new SessionKey(key.Channel, key.DestinationAddress, key.SourceAddress);
+            if (_sessions.Remove(reverse))
+                Interlocked.Increment(ref _abortedCount);
+        }
+
+        private void PurgeExpired(long nowUs)
+        {
+            if (_sessions.Count == 0)
+                return;
+
+            List<SessionKey>? expired = null;
+            foreach (KeyValuePair<SessionKey, J1939TransportSession> pair in _sessions)
+            {
+                if (nowUs - pair.Value.LastUpdatedUs > SessionTimeoutUs)
+                    (expired ??= new List<SessionKey>()).Add(pair.Key);
+            }
+
+            if (expired == null)
+                return;
+
+            foreach (SessionKey key in expired)
+            {
+                _sessions.Remove(key);
+                Interlocked.Increment(ref _abortedCount);
+            }
+        }
+
+        private static long ResolveTimestampUs(CanMessage message)
+        {
+            if (message.TimestampUs > 0)
+                return message.TimestampUs;
+            if (message.SystemTimestampUs > 0)
+                return message.SystemTimestampUs;
+            return Environment.TickCount64 * 1000L;
+        }
+
+        /// <summary>会话键：同通道同源/目标地址上的 TP 会话。</summary>
+        private readonly record struct SessionKey(int Channel, byte SourceAddress, byte DestinationAddress);
+    }
+}

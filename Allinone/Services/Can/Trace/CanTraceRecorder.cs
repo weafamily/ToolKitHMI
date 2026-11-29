@@ -1,0 +1,392 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
+
+namespace Allinone.Services.Can.Trace
+{
+    /// <summary>
+    /// <see cref="ICanTraceRecorder"/> 的默认实现。
+    /// <para>
+    /// 单写者模型：<see cref="Enqueue"/> 只做数据复制与入队，格式化/写文件全部在后台任务完成；
+    /// 有界队列满时丢弃新帧并计数，避免把总线接收线程拖慢。
+    /// </para>
+    /// <para>
+    /// 支持 CSV / candump 文本、Vector ASC 文本与 Vector BLF 二进制四种落盘格式；
+    /// ASC/BLF 的通道号按 Vector 习惯写为 1 基，读取时再转回 0 基。
+    /// </para>
+    /// </summary>
+    public sealed class CanTraceRecorder : ICanTraceRecorder
+    {
+        /// <summary>录制队列容量（约 16K 帧，覆盖数秒的高负载突发）。</summary>
+        private const int QueueCapacity = 16 * 1024;
+
+        /// <summary>每写入多少行刷一次盘（降低 IO 次数，同时控制断电丢数据窗口）。</summary>
+        private const int FlushEveryLines = 256;
+
+        private const int StateIdle = 0;
+        private const int StateRecording = 1;
+        private const int StateStopping = 2;
+
+        private static readonly char[] CsvSpecialChars = { ',', '"', '\r', '\n' };
+
+        private readonly object _sync = new();
+        private Channel<CanTraceFrame>? _channel;
+        private Task? _writerTask;
+        private StreamWriter? _textWriter;
+        private AscTraceWriter? _ascWriter;
+        private BlfTraceWriter? _blfWriter;
+        private long _startUnixUs;
+        private string? _filePath;
+        private CanTraceFormat _format;
+        private int _state;
+        private long _recordedCount;
+        private long _droppedCount;
+        private Exception? _lastError;
+
+        /// <inheritdoc />
+        public bool IsRecording => Volatile.Read(ref _state) == StateRecording;
+
+        /// <inheritdoc />
+        public long RecordedCount => Interlocked.Read(ref _recordedCount);
+
+        /// <inheritdoc />
+        public long DroppedCount => Interlocked.Read(ref _droppedCount);
+
+        /// <inheritdoc />
+        public string? FilePath => Volatile.Read(ref _filePath);
+
+        /// <inheritdoc />
+        public CanTraceFormat Format => _format;
+
+        /// <inheritdoc />
+        public void Start(string filePath, CanTraceFormat format)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("录制文件路径不能为空", nameof(filePath));
+
+            lock (_sync)
+            {
+                if (Volatile.Read(ref _state) != StateIdle)
+                    throw new InvalidOperationException("Trace 录制已启动，请先停止后再开始新的录制。");
+
+                Volatile.Write(ref _state, StateRecording);
+                _filePath = filePath;
+                _format = format;
+                _lastError = null;
+                _startUnixUs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+                Interlocked.Exchange(ref _recordedCount, 0);
+                Interlocked.Exchange(ref _droppedCount, 0);
+
+                try
+                {
+                    string? directory = Path.GetDirectoryName(filePath);
+                    if (!string.IsNullOrEmpty(directory))
+                        Directory.CreateDirectory(directory);
+
+                    switch (format)
+                    {
+                        case CanTraceFormat.Blf:
+                            _blfWriter = new BlfTraceWriter(filePath, _startUnixUs);
+                            break;
+
+                        case CanTraceFormat.Asc:
+                            _ascWriter = new AscTraceWriter(filePath, _startUnixUs);
+                            break;
+
+                        default:
+                            _textWriter = new StreamWriter(
+                                new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024),
+                                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+                            {
+                                AutoFlush = false,
+                            };
+
+                            WriteHeader(_textWriter, format);
+                            break;
+                    }
+
+                    var channel = Channel.CreateBounded<CanTraceFrame>(
+                        new BoundedChannelOptions(QueueCapacity)
+                        {
+                            FullMode = BoundedChannelFullMode.Wait,
+                            SingleReader = true,
+                            SingleWriter = false,
+                        });
+
+                    _channel = channel;
+                    _writerTask = Task.Run(() => WriteLoopAsync(channel.Reader));
+                }
+                catch
+                {
+                    // 启动失败路径：保留原始异常，忽略释放异常
+                    DisposeWriters();
+                    _channel = null;
+                    _writerTask = null;
+
+                    Volatile.Write(ref _state, StateIdle);
+                    _filePath = null;
+                    throw;
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public void Enqueue(CanMessage message, string? decodedSignals = null)
+        {
+            if (message == null || Volatile.Read(ref _state) != StateRecording)
+                return;
+
+            var channel = _channel;
+            if (channel == null)
+                return;
+
+            long unixTimeUs = message.SystemTimestampUs > 0
+                ? message.SystemTimestampUs
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+
+            var frame = new CanTraceFrame(
+                unixTimeUs,
+                message.Channel,
+                message.Id,
+                message.IsExtended,
+                message.IsCanFd,
+                message.BitRateSwitch,
+                message.IsRemoteFrame,
+                message.Direction,
+                message.Data.ToArray(),
+                decodedSignals);
+
+            if (!channel.Writer.TryWrite(frame))
+                Interlocked.Increment(ref _droppedCount);
+        }
+
+        /// <inheritdoc />
+        public async Task<CanTraceStatistics> StopAsync()
+        {
+            Task? writerTask;
+            string? filePath;
+            CanTraceFormat format;
+
+            lock (_sync)
+            {
+                if (Volatile.Read(ref _state) != StateRecording)
+                    return Snapshot();
+
+                Volatile.Write(ref _state, StateStopping);
+                _channel?.Writer.TryComplete();
+                writerTask = _writerTask;
+                filePath = _filePath;
+                format = _format;
+            }
+
+            if (writerTask != null)
+            {
+                try
+                {
+                    await writerTask.ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _lastError = ex;
+                }
+            }
+
+            var stats = new CanTraceStatistics(
+                Interlocked.Read(ref _recordedCount),
+                Interlocked.Read(ref _droppedCount),
+                filePath,
+                format,
+                _lastError);
+
+            lock (_sync)
+            {
+                _channel = null;
+                _writerTask = null;
+                _filePath = null;
+                _lastError = null;
+                Volatile.Write(ref _state, StateIdle);
+            }
+
+            return stats;
+        }
+
+        /// <inheritdoc />
+        public void Dispose()
+        {
+            try
+            {
+                if (IsRecording)
+                    StopAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception)
+            {
+                // 释放路径容忍：刷盘失败无日志通道可用，文件尾部可能缺失（AGENTS §5.2.1）
+            }
+        }
+
+        private CanTraceStatistics Snapshot()
+        {
+            return new CanTraceStatistics(
+                Interlocked.Read(ref _recordedCount),
+                Interlocked.Read(ref _droppedCount),
+                _filePath,
+                _format,
+                _lastError);
+        }
+
+        private static void WriteHeader(StreamWriter writer, CanTraceFormat format)
+        {
+            if (format == CanTraceFormat.Csv)
+                writer.WriteLine("Timestamp,Channel,Id,Extended,Format,BRS,Direction,Dlc,Data,Signals");
+        }
+
+        private async Task WriteLoopAsync(ChannelReader<CanTraceFrame> reader)
+        {
+            int pendingFlush = 0;
+            try
+            {
+                while (await reader.WaitToReadAsync().ConfigureAwait(false))
+                {
+                    while (reader.TryRead(out var frame))
+                    {
+                        WriteFrame(frame);
+                        Interlocked.Increment(ref _recordedCount);
+
+                        if (++pendingFlush >= FlushEveryLines)
+                        {
+                            FlushWriters();
+                            pendingFlush = 0;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _lastError = ex;
+            }
+            finally
+            {
+                try { FlushWriters(); }
+                catch (Exception ex) { _lastError ??= ex; }
+
+                DisposeWriters();
+            }
+        }
+
+        private void WriteFrame(CanTraceFrame frame)
+        {
+            if (_blfWriter != null)
+                _blfWriter.Write(frame);
+            else if (_ascWriter != null)
+                _ascWriter.Write(frame);
+            else
+                _textWriter!.WriteLine(FormatEntry(frame, _format));
+        }
+
+        private void FlushWriters()
+        {
+            _blfWriter?.Flush();
+            _ascWriter?.Flush();
+            _textWriter?.Flush();
+        }
+
+        private void DisposeWriters()
+        {
+            try { _blfWriter?.Dispose(); }
+            catch (Exception ex) { _lastError ??= ex; }
+            finally { _blfWriter = null; }
+
+            try { _ascWriter?.Dispose(); }
+            catch (Exception ex) { _lastError ??= ex; }
+            finally { _ascWriter = null; }
+
+            try { _textWriter?.Dispose(); }
+            catch (Exception ex) { _lastError ??= ex; }
+            finally { _textWriter = null; }
+        }
+
+        private static string FormatEntry(CanTraceFrame frame, CanTraceFormat format)
+            => format == CanTraceFormat.Csv
+                ? FormatCsv(frame)
+                : FormatCandump(frame);
+
+        private static string FormatCsv(CanTraceFrame frame)
+        {
+            string timestamp = FormatTimestamp(frame.UnixTimeUs);
+            string id = frame.Id.ToString("X", CultureInfo.InvariantCulture);
+            string frameFormat = frame.IsCanFd ? "CANFD" : "CAN";
+            string brs = frame.BitRateSwitch ? "1" : "0";
+            string direction = frame.Direction == CanDirectionType.Rx ? "Rx" : "Tx";
+            string data = BitConverter.ToString(frame.Data).Replace('-', ' ');
+
+            return string.Join(',',
+                timestamp,
+                frame.Channel.ToString(CultureInfo.InvariantCulture),
+                id,
+                frame.IsExtended ? "1" : "0",
+                frameFormat,
+                brs,
+                direction,
+                frame.Data.Length.ToString(CultureInfo.InvariantCulture),
+                data,
+                CsvEscape(frame.DecodedSignals));
+        }
+
+        private static string FormatCandump(CanTraceFrame frame)
+        {
+            long seconds = frame.UnixTimeUs / 1_000_000;
+            long micros = frame.UnixTimeUs % 1_000_000;
+            if (micros < 0)
+            {
+                seconds -= 1;
+                micros += 1_000_000;
+            }
+
+            string idText = frame.IsExtended
+                ? frame.Id.ToString("X8", CultureInfo.InvariantCulture)
+                : frame.Id.ToString("X", CultureInfo.InvariantCulture);
+            string payload = Convert.ToHexString(frame.Data);
+
+            // candump -L：经典帧 id#data；FD 帧 id##<flags><data>，flags bit0=BRS
+            string frameText = frame.IsCanFd
+                ? $"{idText}##{(frame.BitRateSwitch ? 1 : 0):X1}{payload}"
+                : $"{idText}#{payload}";
+
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"({seconds}.{micros:D6}) can{frame.Channel} {frameText}");
+        }
+
+        private static string FormatTimestamp(long unixTimeUs)
+        {
+            long seconds = unixTimeUs / 1_000_000;
+            long micros = unixTimeUs % 1_000_000;
+            if (micros < 0)
+            {
+                seconds -= 1;
+                micros += 1_000_000;
+            }
+
+            return DateTimeOffset.FromUnixTimeSeconds(seconds)
+                .AddTicks(micros * 10)
+                .ToString("yyyy-MM-dd HH:mm:ss.ffffff", CultureInfo.InvariantCulture);
+        }
+
+        private static string CsvEscape(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return string.Empty;
+
+            if (value.IndexOfAny(CsvSpecialChars) < 0)
+                return value;
+
+            return "\"" + value.Replace("\"", "\"\"") + "\"";
+        }
+    }
+}

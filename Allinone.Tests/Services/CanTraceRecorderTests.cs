@@ -1,0 +1,117 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using Allinone.Services.Can.Common;
+using Allinone.Services.Can.Trace;
+using FluentAssertions;
+using Xunit;
+
+namespace Allinone.Tests.Services
+{
+    /// <summary>
+    /// P0：Trace 录制（CSV 表头/解码列、candump 兼容格式、统计与刷盘）。
+    /// </summary>
+    public class CanTraceRecorderTests
+    {
+        [Fact]
+        public async Task Csv_RecordsHeaderAndMessageWithDecodedSignals()
+        {
+            string path = CreateTempPath(".csv");
+
+            try
+            {
+                using var recorder = new CanTraceRecorder();
+                recorder.Start(path, CanTraceFormat.Csv);
+
+                var message = new CanMessage(0, 1, 0x123,
+                    new byte[] { 0x11, 0x22 },
+                    CanDirectionType.Rx,
+                    systemTimestampUs: 1_700_000_000_123_456);
+
+                recorder.Enqueue(message, "Speed=1 km/h");
+                var stats = await recorder.StopAsync();
+
+                stats.RecordedCount.Should().Be(1);
+                stats.DroppedCount.Should().Be(0);
+                stats.HasError.Should().BeFalse();
+
+                string[] lines = await File.ReadAllLinesAsync(path);
+                lines.Should().HaveCount(2);
+                lines[0].Should().Contain("Timestamp,Channel,Id");
+                lines[1].Should().Contain(",1,123,0,CAN,0,Rx,2,11 22,Speed=1 km/h");
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
+        public async Task Candump_ProducesCanplayerCompatibleLine()
+        {
+            string path = CreateTempPath(".log");
+
+            try
+            {
+                using var recorder = new CanTraceRecorder();
+                recorder.Start(path, CanTraceFormat.Candump);
+
+                var message = new CanMessage(0, 1, 0x123,
+                    new byte[] { 0x11, 0x22 },
+                    CanDirectionType.Tx,
+                    systemTimestampUs: 1_700_000_000_500_000);
+
+                recorder.Enqueue(message);
+                await recorder.StopAsync();
+
+                string line = await File.ReadAllTextAsync(path);
+                line.Trim().Should().Match("(1700000000.500000) can1 123#1122");
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
+        public async Task StopAsync_WhenNotRecording_ReturnsEmptyStatistics()
+        {
+            using var recorder = new CanTraceRecorder();
+
+            var stats = await recorder.StopAsync();
+
+            stats.RecordedCount.Should().Be(0);
+            stats.FilePath.Should().BeNull();
+        }
+
+        [Fact]
+        public void Start_WhenAlreadyRecording_Throws()
+        {
+            string path = CreateTempPath(".csv");
+
+            try
+            {
+                using var recorder = new CanTraceRecorder();
+                recorder.Start(path, CanTraceFormat.Csv);
+
+                var act = () => recorder.Start(path, CanTraceFormat.Csv);
+
+                act.Should().Throw<InvalidOperationException>();
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        private static string CreateTempPath(string extension)
+            => Path.Combine(Path.GetTempPath(), $"can_trace_test_{Guid.NewGuid():N}{extension}");
+
+        private static void TryDelete(string path)
+        {
+            try { File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}

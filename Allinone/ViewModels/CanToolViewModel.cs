@@ -2,7 +2,9 @@ using System;
 using System.Collections.ObjectModel;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using Microsoft.Win32;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Windows.Threading;
@@ -19,6 +21,9 @@ using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Manager;
 using Allinone.Services.Can.Observer;
+using Allinone.Services.Can.Dbc;
+using Allinone.Services.Can.J1939;
+using Allinone.Services.Can.Trace;
 
 
 using Allinone.Globals;
@@ -32,6 +37,10 @@ namespace Allinone.ViewModels
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
         private readonly IHardwareDeviceMonitor? _deviceMonitor;
+        private readonly IDbcService? _dbcService;
+        private readonly ICanTraceRecorder? _traceRecorder;
+        private readonly ICanTraceReplayService? _replayService;
+        private readonly IJ1939TransportReassembler? _j1939Reassembler;
 
         private void LogDebug(string message) => _log.Debug(message);
         private void LogInfo(string message) => _log.Info(message);
@@ -67,6 +76,30 @@ namespace Allinone.ViewModels
         private readonly object _busErrorLogLock = new();
         private bool _isConnecting;
         private bool _isSendPanelExpanded = true;
+
+        // ── P0：DBC 解码 / Trace 录制状态 ──
+        private string _dbcStatusText = "DBC: 未加载";
+        private bool _isRecording;
+        private string _traceStatusText = "Trace: 未录制";
+
+        // ── P0：Trace 回放状态 ──
+        private string _traceReplayStatusText = "Replay: 未加载";
+        private bool _isReplayPlaying;
+        private bool _isReplayPaused;
+        private bool _isReplayLoop;
+        private string _selectedReplaySpeed = "1x";
+        private string _selectedReplayChannelFilter = "全部";
+        private string _replayIdFilterText = string.Empty;
+        private double _replayProgress;
+        private string _replayProgressText = "0/0";
+        /// <summary>本次回放是否由用户点击停止（用于回调文案区分“已停止/完成”）。</summary>
+        private bool _replayStopRequested;
+
+        // ── J1939 TP 多帧重组统计（随批量刷新节拍从重组器读取） ──
+        private long _j1939CompletedCount;
+        private long _j1939AbortedCount;
+        private int _j1939ActiveSessionCount;
+        private string _j1939StatusText = "J1939 TP: 未启用";
 
         // 热插拔重扫描守卫：设备插拔事件可能在短时间内连发（ARRIVAL + 多次通知），
         // 0=空闲，1=重扫描在途；Interlocked 保证只跑一次，在途期间的后续事件跳过
@@ -179,11 +212,22 @@ namespace Allinone.ViewModels
         #endregion
 
         public CanToolViewModel(ILogService log, ICanServiceManager canManager,
-            IHardwareDeviceMonitor? deviceMonitor = null)
+            IHardwareDeviceMonitor? deviceMonitor = null,
+            IDbcService? dbcService = null,
+            ICanTraceRecorder? traceRecorder = null,
+            ICanTraceReplayService? replayService = null,
+            IJ1939TransportReassembler? j1939Reassembler = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _deviceMonitor = deviceMonitor;
+            _dbcService = dbcService;
+            _traceRecorder = traceRecorder;
+            _replayService = replayService;
+            _j1939Reassembler = j1939Reassembler;
+
+            if (_replayService != null)
+                _replayService.PlaybackStopped += OnReplayStopped;
 
             // P2-3：订阅结构化总线错误（驱动仅在已连接时发布；Destroy 退订）
             _canManager.BusError += OnBusError;
@@ -224,6 +268,18 @@ namespace Allinone.ViewModels
                 () => IsTosunSelected && IsNotBusOn)
                 .ObservesProperty(() => IsTosunSelected)
                 .ObservesProperty(() => IsBusOn);
+
+            // P0：DBC 解码与 Trace 录制（命令体统一经 AsyncCommandGuard 兜底）
+            LoadDbcCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(LoadDbcAsync, OnCommandFailure));
+            ClearDbcCommand = new DelegateCommand(() => ClearDbc());
+            ToggleRecordingCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure));
+            LoadTraceCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(LoadTraceAsync, OnCommandFailure));
+            ToggleReplayCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(ToggleReplayAsync, OnCommandFailure));
+            TogglePauseReplayCommand = new DelegateCommand(TogglePauseReplay);
 
             // 首次构建 Data 字节矩阵栅格（SendData 默认值 = DLC 8 → 首行激活）
             RefreshDataGrid();
@@ -436,6 +492,563 @@ namespace Allinone.ViewModels
         {
             get => _canBusRunStopIcon;
             set => SetProperty(ref _canBusRunStopIcon, value);
+        }
+
+        #endregion
+
+        #region DBC / Trace
+
+        /// <summary>DBC 加载状态文本（未加载/已加载帧数/失败原因）。</summary>
+        public string DbcStatusText
+        {
+            get => _dbcStatusText;
+            set => SetProperty(ref _dbcStatusText, value);
+        }
+
+        /// <summary>当前是否正在录制 Trace。</summary>
+        public bool IsRecording
+        {
+            get => _isRecording;
+            set
+            {
+                if (SetProperty(ref _isRecording, value))
+                    RaisePropertyChanged(nameof(RecordButtonText));
+            }
+        }
+
+        /// <summary>录制按钮文本（录制中显示 Stop Record）。</summary>
+        public string RecordButtonText => IsRecording ? "Stop Record" : "Record";
+
+        /// <summary>Trace 录制状态文本（录制中帧数/保存结果）。</summary>
+        public string TraceStatusText
+        {
+            get => _traceStatusText;
+            set => SetProperty(ref _traceStatusText, value);
+        }
+
+        /// <summary>可选的 Trace 回放倍速（UI 下拉框数据源）。</summary>
+        public ObservableCollection<string> ReplaySpeedOptions { get; } = new() { "0.5x", "1x", "2x", "5x" };
+
+        /// <summary>当前选择的回放倍速文本。</summary>
+        public string SelectedReplaySpeed
+        {
+            get => _selectedReplaySpeed;
+            set => SetProperty(ref _selectedReplaySpeed, value);
+        }
+
+        /// <summary>是否循环回放。</summary>
+        public bool IsReplayLoop
+        {
+            get => _isReplayLoop;
+            set => SetProperty(ref _isReplayLoop, value);
+        }
+
+        /// <summary>回放通道过滤选项（「全部」+ 0..31）。</summary>
+        public ObservableCollection<string> ReplayChannelFilterOptions { get; } =
+            new(Enumerable.Range(0, 32)
+                .Select(i => i.ToString(CultureInfo.InvariantCulture))
+                .Prepend("全部"));
+
+        /// <summary>按记录通道过滤；「全部」表示不过滤。</summary>
+        public string SelectedReplayChannelFilter
+        {
+            get => _selectedReplayChannelFilter;
+            set => SetProperty(ref _selectedReplayChannelFilter, value);
+        }
+
+        /// <summary>按 CAN ID 过滤文本（十六进制，逗号/空格分隔；留空表示不过滤）。</summary>
+        public string ReplayIdFilterText
+        {
+            get => _replayIdFilterText;
+            set => SetProperty(ref _replayIdFilterText, value);
+        }
+
+        /// <summary>当前回放进度（0-100，基于当前循环已发送帧数）。</summary>
+        public double ReplayProgress
+        {
+            get => _replayProgress;
+            set => SetProperty(ref _replayProgress, value);
+        }
+
+        /// <summary>回放进度文本（当前循环/总数 + 百分比）。</summary>
+        public string ReplayProgressText
+        {
+            get => _replayProgressText;
+            set => SetProperty(ref _replayProgressText, value);
+        }
+
+        /// <summary>回放进行中禁止修改过滤条件，避免与后台循环使用的快照不一致。</summary>
+        public bool CanEditReplayFilter => !IsReplayPlaying;
+
+        /// <summary>是否正在回放。</summary>
+        public bool IsReplayPlaying
+        {
+            get => _isReplayPlaying;
+            set
+            {
+                if (SetProperty(ref _isReplayPlaying, value))
+                {
+                    RaisePropertyChanged(nameof(ReplayButtonText));
+                    RaisePropertyChanged(nameof(CanPauseReplay));
+                    RaisePropertyChanged(nameof(CanEditReplayFilter));
+                }
+            }
+        }
+
+        /// <summary>回放是否处于暂停状态。</summary>
+        public bool IsReplayPaused
+        {
+            get => _isReplayPaused;
+            set
+            {
+                if (SetProperty(ref _isReplayPaused, value))
+                    RaisePropertyChanged(nameof(PauseReplayButtonText));
+            }
+        }
+
+        /// <summary>回放按钮文本（回放中显示 Stop Replay）。</summary>
+        public string ReplayButtonText => IsReplayPlaying ? "Stop Replay" : "Replay";
+
+        /// <summary>暂停/继续按钮文本。</summary>
+        public string PauseReplayButtonText => IsReplayPaused ? "Resume" : "Pause";
+
+        /// <summary>暂停按钮是否可用（仅回放中）。</summary>
+        public bool CanPauseReplay => IsReplayPlaying;
+
+        /// <summary>Trace 回放状态文本（加载帧数/回放进度/结果）。</summary>
+        public string TraceReplayStatusText
+        {
+            get => _traceReplayStatusText;
+            set => SetProperty(ref _traceReplayStatusText, value);
+        }
+
+        /// <summary>加载 Trace 文件（供回放使用）。</summary>
+        private async Task LoadTraceAsync()
+        {
+            if (_replayService == null)
+            {
+                TraceReplayStatusText = "Replay: 服务不可用";
+                LogWarn("[CAN] Trace 回放服务未注册，无法加载文件");
+                return;
+            }
+
+            if (_replayService.IsPlaying)
+            {
+                TraceReplayStatusText = "Replay: 回放中无法加载";
+                LogWarn("[CAN] 回放进行中，拒绝加载新的 Trace 文件");
+                return;
+            }
+
+            var dialog = new OpenFileDialog
+            {
+                Title = "选择 Trace 文件",
+                Filter = "CAN Trace (*.blf;*.asc;*.csv;*.log;*.txt)|*.blf;*.asc;*.csv;*.log;*.txt|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false,
+            };
+
+            if (dialog.ShowDialog() != true)
+                return;
+
+            try
+            {
+                int count = await Task.Run(() => _replayService.Load(dialog.FileName));
+                TraceReplayStatusText = $"Replay: {Path.GetFileName(dialog.FileName)} ({count} 帧)";
+                UpdateReplayProgress();
+                LogInfo($"[CAN] 已加载 Trace 用于回放: {dialog.FileName}，帧数={count}");
+            }
+            catch (Exception ex)
+            {
+                TraceReplayStatusText = "Replay: 加载失败";
+                LogError(ex, $"[CAN] Trace 加载失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>开始/停止 Trace 回放。</summary>
+        private async Task ToggleReplayAsync()
+        {
+            if (_replayService == null)
+            {
+                LogWarn("[CAN] Trace 回放服务未注册，无法回放");
+                return;
+            }
+
+            if (_replayService.IsPlaying)
+            {
+                _replayStopRequested = true;
+                await _replayService.StopAsync();
+                IsReplayPlaying = false;
+                IsReplayPaused = false;
+                UpdateReplayProgress();
+                TraceReplayStatusText =
+                    $"Replay: 已停止 {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}";
+                LogInfo($"[CAN] Trace 回放停止: {_replayService.PlayedFrames}/{_replayService.TotalFrames}");
+                return;
+            }
+
+            if (!_replayService.IsLoaded)
+            {
+                await LoadTraceAsync();
+                if (!_replayService.IsLoaded)
+                    return;
+            }
+
+            if (!IsBusOn)
+            {
+                TraceReplayStatusText = "Replay: 请先打开总线";
+                LogWarn("[CAN] Trace 回放需要总线处于打开状态");
+                return;
+            }
+
+            if (!TryBuildReplayIdFilter(out var idFilter, out string? filterError))
+            {
+                TraceReplayStatusText = $"Replay: {filterError}";
+                LogWarn($"[CAN] Trace 回放 ID 过滤无效: {filterError}");
+                return;
+            }
+
+            try
+            {
+                int channel = _canManager.GetConnectedChannel();
+                var options = new CanTraceReplayOptions(
+                    ParseReplaySpeed(_selectedReplaySpeed),
+                    _isReplayLoop,
+                    channel >= 0 ? channel : null,
+                    ParseReplayChannelFilter(),
+                    idFilter);
+
+                _replayService.Start(options);
+                _replayStopRequested = false;
+                IsReplayPlaying = true;
+                IsReplayPaused = false;
+                UpdateReplayProgress();
+
+                int skipped = _replayService.LoadedFrames - _replayService.TotalFrames;
+                string filterNote = skipped > 0 ? $"（过滤 {skipped} 帧）" : string.Empty;
+                TraceReplayStatusText =
+                    $"Replay: 回放中 0/{_replayService.TotalFrames}{filterNote}";
+                LogInfo(
+                    $"[CAN] Trace 回放开始: {_replayService.TotalFrames} 帧" +
+                    (skipped > 0 ? $"，过滤掉 {skipped} 帧" : string.Empty) +
+                    $"，倍速={options.SpeedFactor}，循环={options.Loop}");
+            }
+            catch (Exception ex)
+            {
+                IsReplayPlaying = false;
+                TraceReplayStatusText = ex is InvalidOperationException
+                    ? $"Replay: {ex.Message}"
+                    : "Replay: 启动失败";
+                LogError(ex, $"[CAN] Trace 回放启动失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>暂停/继续回放。</summary>
+        private void TogglePauseReplay()
+        {
+            if (_replayService is not { IsPlaying: true } replay)
+                return;
+
+            if (replay.IsPaused)
+            {
+                replay.Resume();
+                IsReplayPaused = false;
+                UpdateReplayProgress();
+                TraceReplayStatusText =
+                    $"Replay: 回放中 {replay.CurrentLoopPlayedFrames}/{replay.TotalFrames}";
+            }
+            else
+            {
+                replay.Pause();
+                IsReplayPaused = true;
+                UpdateReplayProgress();
+                TraceReplayStatusText =
+                    $"Replay: 已暂停 {replay.CurrentLoopPlayedFrames}/{replay.TotalFrames}";
+            }
+        }
+
+        /// <summary>解析通道过滤：null 表示「全部」。</summary>
+        private int? ParseReplayChannelFilter()
+        {
+            string? text = _selectedReplayChannelFilter;
+            if (string.IsNullOrWhiteSpace(text) || text == "全部")
+                return null;
+
+            return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int channel)
+                ? Math.Clamp(channel, 0, 31)
+                : null;
+        }
+
+        /// <summary>
+        /// 解析 CAN ID 过滤文本：十六进制、逗号/空格/分号分隔，可带 0x 前缀。
+        /// 空文本返回 null（不过滤）；存在非法 token 时返回 false。
+        /// </summary>
+        private bool TryBuildReplayIdFilter(out HashSet<uint>? idFilter, out string? error)
+        {
+            idFilter = null;
+            error = null;
+
+            string text = _replayIdFilterText?.Trim() ?? string.Empty;
+            if (text.Length == 0)
+                return true;
+
+            string[] tokens = text.Split(
+                new[] { ',', ';', ' ', '\t', '\r', '\n' },
+                StringSplitOptions.RemoveEmptyEntries);
+
+            var ids = new HashSet<uint>();
+            foreach (string token in tokens)
+            {
+                string hex = token.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                    ? token[2..]
+                    : token;
+
+                if (!uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint id)
+                    || id > 0x1FFFFFFF)
+                {
+                    error = $"ID 过滤值无效：{token}";
+                    return false;
+                }
+
+                ids.Add(id);
+            }
+
+            if (ids.Count > 0)
+                idFilter = ids;
+
+            return true;
+        }
+
+        /// <summary>刷新回放进度（基于当前循环已发送帧数）。</summary>
+        private void UpdateReplayProgress()
+        {
+            if (_replayService == null)
+            {
+                ReplayProgress = 0;
+                ReplayProgressText = "0/0";
+                return;
+            }
+
+            int total = _replayService.TotalFrames;
+            int current = total > 0
+                ? Math.Clamp(_replayService.CurrentLoopPlayedFrames, 0, total)
+                : 0;
+            double percent = total > 0 ? current * 100.0 / total : 0;
+
+            ReplayProgress = percent;
+            ReplayProgressText = $"{current}/{total} ({percent:0}%)";
+        }
+
+        private static double ParseReplaySpeed(string? text)
+        {
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                string value = text.Trim().TrimEnd('x', 'X');
+                if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double speed)
+                    && speed > 0
+                    && !double.IsInfinity(speed))
+                {
+                    return speed;
+                }
+            }
+
+            return 1.0;
+        }
+
+        /// <summary>回放线程收尾回调：切回 UI 线程刷新状态。</summary>
+        private void OnReplayStopped(object? sender, EventArgs e)
+        {
+            UiDispatcher.TryBeginInvoke(() =>
+            {
+                IsReplayPlaying = false;
+                IsReplayPaused = false;
+                UpdateReplayProgress();
+
+                if (_replayService == null)
+                    return;
+
+                string result = _replayStopRequested ? "已停止" : "完成";
+                TraceReplayStatusText =
+                    $"Replay: {result} {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}" +
+                    (_replayService.FailedFrames > 0 ? $"（失败 {_replayService.FailedFrames}）" : string.Empty);
+            }, DispatcherPriority.Background);
+        }
+
+        /// <summary>加载 DBC 文件（解析在后台线程执行，避免大文件卡 UI）。</summary>
+        private async Task LoadDbcAsync()
+        {
+            if (_dbcService == null)
+            {
+                DbcStatusText = "DBC: 服务不可用";
+                LogWarn("[CAN] DBC 解码服务未注册，无法加载 DBC");
+                return;
+            }
+
+            var dialog = new OpenFileDialog
+            {
+                Title = "选择 DBC 文件",
+                Filter = "DBC 文件 (*.dbc)|*.dbc|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false,
+            };
+
+            if (dialog.ShowDialog() != true)
+                return;
+
+            try
+            {
+                var database = await Task.Run(() => _dbcService.Load(dialog.FileName));
+                DbcStatusText = $"DBC: {Path.GetFileName(dialog.FileName)} ({database.FrameCount} 帧)";
+                LogInfo($"[CAN] 已加载 DBC: {dialog.FileName}，帧数={database.FrameCount}");
+            }
+            catch (DbcFormatException ex)
+            {
+                DbcStatusText = "DBC: 格式无效";
+                LogError($"[CAN] DBC 格式错误: {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                DbcStatusText = "DBC: 加载失败";
+                LogError(ex, $"[CAN] DBC 加载失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>清除已加载的 DBC（报文列表保留既有解码文本）。</summary>
+        private void ClearDbc()
+        {
+            _dbcService?.Clear();
+            DbcStatusText = "DBC: 未加载";
+            LogInfo("[CAN] DBC 已清除");
+        }
+
+        /// <summary>开始/停止 Trace 录制。</summary>
+        private async Task ToggleRecordingAsync()
+        {
+            if (_traceRecorder == null)
+            {
+                LogWarn("[CAN] Trace 录制服务未注册，无法录制");
+                return;
+            }
+
+            if (_traceRecorder.IsRecording)
+            {
+                var stats = await _traceRecorder.StopAsync();
+                IsRecording = false;
+
+                if (stats.HasError)
+                {
+                    TraceStatusText = "Trace: 已停止（写入异常）";
+                    LogError(stats.Error!, $"[CAN] Trace 录制写入异常: {stats.Error!.Message}");
+                }
+                else
+                {
+                    TraceStatusText = $"Trace: 已保存 {stats.RecordedCount} 帧 → {Path.GetFileName(stats.FilePath ?? string.Empty)}";
+                    LogInfo($"[CAN] Trace 录制停止: {stats.RecordedCount} 帧，丢弃 {stats.DroppedCount}，文件={stats.FilePath}");
+                }
+                return;
+            }
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "保存 CAN Trace",
+                Filter = "CSV 文件 (*.csv)|*.csv|Vector ASC (*.asc)|*.asc|Vector BLF (*.blf)|*.blf|Candump 日志 (*.log)|*.log",
+                FileName = $"can_trace_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
+                DefaultExt = ".csv",
+                AddExtension = true,
+                OverwritePrompt = true,
+            };
+
+            if (dialog.ShowDialog() != true)
+                return;
+
+            try
+            {
+                var format = CanTraceFormatDetector.FromPath(dialog.FileName);
+                _traceRecorder.Start(dialog.FileName, format);
+                IsRecording = true;
+                TraceStatusText = "Trace: 录制中 0 帧";
+                LogInfo($"[CAN] Trace 录制开始: {dialog.FileName} ({format})");
+            }
+            catch (Exception ex)
+            {
+                IsRecording = false;
+                TraceStatusText = "Trace: 启动失败";
+                LogError(ex, $"[CAN] Trace 录制启动失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>解码单帧；未加载 DBC 时返回空串（热路径零分配）。</summary>
+        private string DecodeSignals(CanMessage message)
+        {
+            if (_dbcService?.Database == null)
+                return string.Empty;
+
+            try
+            {
+                var signals = _dbcService.Decode(message);
+                if (signals.Count == 0)
+                    return string.Empty;
+
+                return string.Join("; ", signals.Select(s => s.ToDisplayString()));
+            }
+            catch (Exception ex)
+            {
+                // 单帧解码失败不影响报文接收主链路（DBC 为只读，重复失败概率极低）
+                LogWarn($"[CAN] DBC 解码失败 ID=0x{message.Id:X}: {ex.Message}");
+                return string.Empty;
+            }
+        }
+
+        /// <summary>刷新录制状态文本（由现有 2 秒统计定时器调用，避免额外定时器）。</summary>
+        private void UpdateTraceStatus()
+        {
+            if (_traceRecorder is { IsRecording: true } recorder)
+            {
+                string dropped = recorder.DroppedCount > 0 ? $"（丢弃 {recorder.DroppedCount}）" : string.Empty;
+                TraceStatusText = $"Trace: 录制中 {recorder.RecordedCount} 帧{dropped}";
+            }
+
+            if (_replayService is { IsLoaded: true })
+                UpdateReplayProgress();
+
+            if (_replayService is { IsPlaying: true } replay)
+            {
+                int total = replay.TotalFrames;
+                int current = total > 0 ? Math.Clamp(replay.CurrentLoopPlayedFrames, 0, total) : 0;
+                string paused = replay.IsPaused ? "（暂停）" : string.Empty;
+                TraceReplayStatusText = $"Replay: 回放中 {current}/{total}{paused}";
+            }
+        }
+
+        #endregion
+
+        #region J1939 TP 重组统计
+
+        /// <summary>本次总线会话内成功重组完成的多帧消息数。</summary>
+        public long J1939CompletedCount
+        {
+            get => _j1939CompletedCount;
+            private set => SetProperty(ref _j1939CompletedCount, value);
+        }
+
+        /// <summary>本次总线会话内因序号错误/超时/中止而丢弃的消息数。</summary>
+        public long J1939AbortedCount
+        {
+            get => _j1939AbortedCount;
+            private set => SetProperty(ref _j1939AbortedCount, value);
+        }
+
+        /// <summary>当前进行中的 J1939 TP 重组会话数。</summary>
+        public int J1939ActiveSessionCount
+        {
+            get => _j1939ActiveSessionCount;
+            private set => SetProperty(ref _j1939ActiveSessionCount, value);
+        }
+
+        /// <summary>J1939 重组状态文本（完成/中止/进行中会话），未注入重组器时显示"未启用"。</summary>
+        public string J1939StatusText
+        {
+            get => _j1939StatusText;
+            private set => SetProperty(ref _j1939StatusText, value);
         }
 
         #endregion
@@ -854,6 +1467,24 @@ namespace Allinone.ViewModels
         public ICommand OpenTMasterCommand { get; }
         /// <summary>从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。仅 TOSUN 驱动下可用。</summary>
         public ICommand RefreshTosunMappingsCommand { get; }
+
+        /// <summary>加载 DBC 文件。</summary>
+        public ICommand LoadDbcCommand { get; }
+
+        /// <summary>清除已加载的 DBC。</summary>
+        public ICommand ClearDbcCommand { get; }
+
+        /// <summary>开始/停止 Trace 录制。</summary>
+        public ICommand ToggleRecordingCommand { get; }
+
+        /// <summary>加载 Trace 文件用于回放。</summary>
+        public ICommand LoadTraceCommand { get; }
+
+        /// <summary>开始/停止 Trace 回放。</summary>
+        public ICommand ToggleReplayCommand { get; }
+
+        /// <summary>暂停/继续 Trace 回放。</summary>
+        public ICommand TogglePauseReplayCommand { get; }
 
         #endregion
 
@@ -1312,6 +1943,10 @@ namespace Allinone.ViewModels
         {
             if (_observer != null) return;
 
+            // 新总线会话从干净的 J1939 传输会话开始
+            _j1939Reassembler?.Reset();
+            RefreshJ1939Statistics();
+
             _receiveCts = new CancellationTokenSource();
 
             _observer = ObserverExtensions.CreateMessageObserver(
@@ -1326,7 +1961,12 @@ namespace Allinone.ViewModels
             {
                 Interval = TimeSpan.FromMilliseconds(BatchIntervalMs)
             };
-            _batchTimer.Tick += (_, _) => FlushMessages();
+            _batchTimer.Tick += (_, _) =>
+            {
+                // 重组统计独立于报文队列：队列为空时也要刷新（会话超时后活动会话数会变化）
+                RefreshJ1939Statistics();
+                FlushMessages();
+            };
             _batchTimer.Start();
         }
 
@@ -1344,6 +1984,10 @@ namespace Allinone.ViewModels
             _canManager.DetachObserver(_observer);
             _observer = null;
 
+            // 总线会话结束：清空 J1939 重组会话与统计，避免下次打开前展示残留的进行中会话
+            _j1939Reassembler?.Reset();
+            RefreshJ1939Statistics();
+
             _receiveCts?.Cancel();
             _receiveCts?.Dispose();
             _receiveCts = null;
@@ -1355,7 +1999,23 @@ namespace Allinone.ViewModels
             // P0 修复已将通知调度到 ThreadPool，单条消息处理失败不应导致观察者链中断。
             try
             {
-                var model = MapToViewModel(message);
+                string decodedSignals = DecodeSignals(message);
+
+                // J1939 单帧 PGN 标注（TP.CM/TP.DT 由多帧重组单独处理，不在此标注）
+                decodedSignals = J1939FrameAnnotator.AppendAnnotation(decodedSignals, message);
+
+                // J1939 TP.CM/TP.DT 被动重组：完成一条多帧消息时追加一行（原始 TP 帧仍正常显示/录制）
+                if (_j1939Reassembler != null
+                    && _j1939Reassembler.TryProcess(message, out var j1939Message)
+                    && j1939Message != null)
+                {
+                    EnqueueMessage(MapJ1939ToViewModel(j1939Message));
+                }
+
+                // Trace 先入队（异步落盘，不阻塞报文派发线程）；未录制时为空操作
+                _traceRecorder?.Enqueue(message, decodedSignals);
+
+                var model = MapToViewModel(message, decodedSignals);
                 // TX/RX 分开合并；同 ID 的标准帧与扩展帧也分开，与发送侧乐观插入的键格式一致
                 model.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
 
@@ -1384,6 +2044,25 @@ namespace Allinone.ViewModels
                 Interlocked.Increment(ref _droppedCount);
             }
             _messageQueue.Enqueue(model);
+        }
+
+        /// <summary>从 J1939 重组器读取统计并刷新 UI 文本（批量刷新定时器在 UI 线程调用）。</summary>
+        private void RefreshJ1939Statistics()
+        {
+            if (_j1939Reassembler == null)
+            {
+                J1939StatusText = "J1939 TP: 未启用";
+                return;
+            }
+
+            long completed = _j1939Reassembler.CompletedCount;
+            long aborted = _j1939Reassembler.AbortedCount;
+            int active = _j1939Reassembler.ActiveSessionCount;
+
+            J1939CompletedCount = completed;
+            J1939AbortedCount = aborted;
+            J1939ActiveSessionCount = active;
+            J1939StatusText = $"J1939 TP: 完成 {completed} | 中止 {aborted} | 会话 {active}";
         }
 
         /// <summary>批量刷新消息到 UI（由 DispatcherTimer 在 UI 线程调用）</summary>
@@ -1452,6 +2131,7 @@ namespace Allinone.ViewModels
                             existing.FrameFormatDisplay = src.FrameFormatDisplay;
                             existing.IdFormat = src.IdFormat;
                             existing.BrsDisplay = src.BrsDisplay;
+                            existing.DecodedSignals = src.DecodedSignals;
                             existing.LastUpdated = DateTime.Now;
                         }
 
@@ -1571,7 +2251,7 @@ namespace Allinone.ViewModels
         private static string FormatRawData(byte[] data) =>
             CanMessageFormatter.FormatRawData(data);
 
-        private CanMessageModel MapToViewModel(CanMessage message)
+        private CanMessageModel MapToViewModel(CanMessage message, string decodedSignals = "")
         {
             // 时间列显示"总线相对时间"：以本次总线会话首帧的硬件时间戳为原点（T+0），
             // 后续帧显示相对该原点的硬件时间偏移（微秒级精度），Bus Off/切换硬件后重置。
@@ -1598,12 +2278,41 @@ namespace Allinone.ViewModels
                 IdFormat = message.IsExtended ? CanIdFormat.Extended : CanIdFormat.Standard,
                 Length = message.DataLength,
                 RawData = dataHex,
+                DecodedSignals = decodedSignals,
                 Countdown = "",
                 BrsDisplay = message.BitRateSwitch ? "1" : "—"
             };
         }
 
         #endregion
+
+        /// <summary>
+        /// 把 J1939 多帧重组结果映射为表格行：标识符列显示 PGN，协议列显示 J1939，
+        /// 数据列显示完整负载（可超过 8 字节）；信号列显示源/目标地址与传输方式。
+        /// </summary>
+        private CanMessageModel MapJ1939ToViewModel(J1939Message message)
+        {
+            string transport = message.IsBroadcast ? "BAM" : "RTS/CTS";
+
+            var model = new CanMessageModel
+            {
+                Timestamp = FormatBusTime(ResolveBusTimeUs(message.TimestampUs)),
+                Count = 0,
+                Identifier = $"PGN 0x{message.Pgn:X4}",
+                Channel = message.Channel,
+                Direction = message.Direction,
+                FrameFormatDisplay = "J1939",
+                IdFormat = CanIdFormat.Extended,
+                Length = message.Length,
+                RawData = FormatRawData(message.Data),
+                DecodedSignals = $"SA=0x{message.SourceAddress:X2} DA=0x{message.DestinationAddress:X2} {transport}",
+                Countdown = "",
+                BrsDisplay = "—",
+                MergeKey = $"J1939|{message.Channel}|{message.Pgn:X4}|{message.SourceAddress:X2}|{message.DestinationAddress:X2}|{(int)message.Direction}",
+            };
+
+            return model;
+        }
 
         #region 总线统计
 
@@ -1623,6 +2332,9 @@ namespace Allinone.ViewModels
                 // 应用关闭时跳过此轮（Dispatcher 已不可用）
                 if (!UiDispatcher.CheckAccess() && UiDispatcher.GetSafeDispatcher() == null)
                     return;
+
+                // Trace 状态与总线统计同周期刷新（仅录制中生效，未录制时为空操作）
+                UiDispatcher.TryBeginInvoke(UpdateTraceStatus, DispatcherPriority.Background);
 
                 // 同周期轮询总线负载率与错误帧计数：
                 // 是否发起查询由驱动能力声明决定（CanCapabilities），不再依赖返回 -1 的隐式约定；
@@ -1898,7 +2610,7 @@ namespace Allinone.ViewModels
                     if (!SupportsTxEcho)
                     {
                         // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
-                        var txModel = MapToViewModel(message);
+                        var txModel = MapToViewModel(message, DecodeSignals(message));
                         txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
                         EnqueueMessage(txModel);
                     }
@@ -2468,6 +3180,25 @@ namespace Allinone.ViewModels
                 // 3b. P2-3：退订总线错误事件
                 try { _canManager.BusError -= OnBusError; }
                 catch (Exception ex) { LogWarn($"[CAN] Destroy 注销总线错误订阅异常: {ex.Message}"); }
+
+                // 3c. 停止 Trace 录制并刷盘（内部有界等待，避免文件尾部丢失）
+                try { _traceRecorder?.Dispose(); }
+                catch (Exception ex) { LogWarn($"[CAN] Destroy 停止 Trace 录制异常: {ex.Message}"); }
+
+                // 3d. 停止 Trace 回放并退订状态事件
+                try
+                {
+                    if (_replayService != null)
+                    {
+                        _replayService.PlaybackStopped -= OnReplayStopped;
+                        _replayService.Dispose();
+                    }
+                }
+                catch (Exception ex) { LogWarn($"[CAN] Destroy 停止 Trace 回放异常: {ex.Message}"); }
+
+                // 3e. 清空 J1939 传输会话
+                try { _j1939Reassembler?.Reset(); }
+                catch (Exception ex) { LogWarn($"[CAN] Destroy 清空 J1939 会话异常: {ex.Message}"); }
 
                 // 4. 停止总线统计
                 try { StopStatisticsTimer(); }
