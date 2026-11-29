@@ -85,6 +85,7 @@ namespace Allinone.Services.Can.Dbc
             var lines = BuildLogicalLines(content);
             var framesByRawId = new Dictionary<uint, FrameDraft>();
             FrameDraft? currentFrame = null;
+            int frameCandidateLines = 0;
 
             foreach (string rawLine in lines)
             {
@@ -94,6 +95,7 @@ namespace Allinone.Services.Can.Dbc
 
                 if (line.StartsWith("BO_", StringComparison.Ordinal))
                 {
+                    frameCandidateLines++;
                     var match = FrameRegex.Match(line);
                     if (!match.Success)
                         continue;
@@ -142,7 +144,13 @@ namespace Allinone.Services.Can.Dbc
             }
 
             if (framesByRawId.Count == 0)
-                throw new DbcFormatException("DBC 中未找到任何 BO_ 帧定义，文件可能不是有效的 DBC。");
+            {
+                // 区分“根本不是 DBC”与“有帧定义但解析失败”，便于定位文件损坏或解析器问题
+                throw frameCandidateLines == 0
+                    ? new DbcFormatException("DBC 中未找到任何 BO_ 帧定义，文件可能不是有效的 DBC。")
+                    : new DbcFormatException(
+                        $"DBC 中检测到 {frameCandidateLines} 行 BO_ 定义但均无法解析，文件格式可能损坏。");
+            }
 
             var frames = new Dictionary<(uint Id, bool IsExtended), DbcFrame>(framesByRawId.Count);
             foreach (var draft in framesByRawId.Values)
@@ -185,29 +193,63 @@ namespace Allinone.Services.Can.Dbc
 
         /// <summary>
         /// 把跨行的 VAL_/CM_ 等段落合并为逻辑行（以分号结束）。
+        /// <para>
+        /// NS_ 段是符号清单（每行一个名称、不含分号），必须整段原样通过：
+        /// 否则清单中的裸 <c>CM_</c> 会被误判为多行语句起点，吞掉后续全部 BO_/SG_ 定义。
+        /// </para>
         /// </summary>
         private static List<string> BuildLogicalLines(string content)
         {
             var rawLines = content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
             var result = new List<string>(rawLines.Length);
+            bool inNameSection = false;
 
             for (int i = 0; i < rawLines.Length; i++)
             {
                 string line = rawLines[i];
                 string trimmed = line.TrimStart();
 
-                if ((trimmed.StartsWith("VAL_", StringComparison.Ordinal)
-                     || trimmed.StartsWith("CM_", StringComparison.Ordinal))
-                    && !line.Contains(';'))
+                if (trimmed.Length == 0)
                 {
-                    var builder = new StringBuilder(line);
-                    while (++i < rawLines.Length)
+                    result.Add(line);
+                    continue;
+                }
+
+                // 进入 NS_ 名称清单：清单项不是语句，不能参与跨行合并
+                if (!inNameSection && IsKeyword(trimmed, "NS_"))
+                {
+                    inNameSection = true;
+                    result.Add(line);
+                    continue;
+                }
+
+                if (inNameSection)
+                {
+                    // 标准 DBC 以 BS_: 结束清单；兼容缺失 BS_ 的文件：遇到真正的语句即结束
+                    if (IsKeyword(trimmed, "BS_") || IsKeyword(trimmed, "BU_")
+                        || IsStatementStart(trimmed, "BO_") || IsStatementStart(trimmed, "SG_")
+                        || IsStatementStart(trimmed, "VAL_") || IsStatementStart(trimmed, "CM_"))
                     {
-                        builder.Append(' ').Append(rawLines[i]);
-                        if (rawLines[i].Contains(';'))
-                            break;
+                        inNameSection = false;
                     }
-                    result.Add(builder.ToString());
+                    else
+                    {
+                        result.Add(line);   // 清单项原样通过，不参与合并
+                        continue;
+                    }
+                }
+
+                if (IsStatementStart(trimmed, "CM_") || IsStatementStart(trimmed, "VAL_"))
+                {
+                    if (TryMergeStatement(rawLines, i, out string statement, out int lastLine))
+                    {
+                        result.Add(statement);
+                        i = lastLine;
+                    }
+                    else
+                    {
+                        result.Add(line);   // 未闭合或跨入新语句：放弃合并，避免吞行
+                    }
                     continue;
                 }
 
@@ -215,6 +257,96 @@ namespace Allinone.Services.Can.Dbc
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// 关键字判定：关键字后必须是空白或冒号，
+        /// 排除 NS_ 清单中 <c>NS_DESC_</c>、<c>BU_SG_REL_</c>、<c>SG_MUL_VAL_</c> 等前缀相同项。
+        /// </summary>
+        private static bool IsKeyword(string trimmed, string keyword)
+            => trimmed.StartsWith(keyword, StringComparison.Ordinal)
+               && trimmed.Length > keyword.Length
+               && (char.IsWhiteSpace(trimmed[keyword.Length]) || trimmed[keyword.Length] == ':');
+
+        /// <summary>语句起点：关键字后必须是空白（CM_ 后接目标、VAL_ 后接 ID）。</summary>
+        private static bool IsStatementStart(string trimmed, string keyword)
+            => trimmed.StartsWith(keyword, StringComparison.Ordinal)
+               && trimmed.Length > keyword.Length
+               && char.IsWhiteSpace(trimmed[keyword.Length]);
+
+        /// <summary>
+        /// 从 <paramref name="startLine"/> 起尝试合并一条以分号结束的语句。
+        /// 只在确认闭合后提交（<paramref name="lastLine"/> 为末行索引）；
+        /// 探测失败时调用方按单行处理，避免异常文件把后续 BO_/SG_ 定义整段吞掉。
+        /// </summary>
+        private static bool TryMergeStatement(
+            IReadOnlyList<string> rawLines, int startLine, out string statement, out int lastLine)
+        {
+            const int MaxContinuationLines = 512;
+
+            statement = rawLines[startLine];
+            lastLine = startLine;
+
+            bool inQuotes = false;
+            if (IndexOfUnquotedSemicolon(statement, ref inQuotes) >= 0)
+                return true;   // 单行语句，无需合并
+
+            var builder = new StringBuilder(statement);
+            int end = startLine;
+
+            for (int scanned = 0; scanned < MaxContinuationLines; scanned++)
+            {
+                int next = end + 1;
+                if (next >= rawLines.Count)
+                    return false;
+
+                string nextLine = rawLines[next];
+                string nextTrimmed = nextLine.TrimStart();
+
+                // 防御：未闭合语句不得跨入新的顶层定义
+                if (IsStatementStart(nextTrimmed, "BO_")
+                    || IsStatementStart(nextTrimmed, "SG_")
+                    || IsStatementStart(nextTrimmed, "BU_")
+                    || IsStatementStart(nextTrimmed, "VAL_")
+                    || IsStatementStart(nextTrimmed, "CM_")
+                    || IsKeyword(nextTrimmed, "BS_"))
+                {
+                    return false;
+                }
+
+                builder.Append(' ').Append(nextLine);
+                end = next;
+
+                if (IndexOfUnquotedSemicolon(nextLine, ref inQuotes) >= 0)
+                {
+                    statement = builder.ToString();
+                    lastLine = end;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 查找引号外的分号；<paramref name="inQuotes"/> 跨行保持状态，
+        /// 以便正确处理多行注释中跨行的引号文本（注释里的分号不代表语句结束）。
+        /// </summary>
+        private static int IndexOfUnquotedSemicolon(string line, ref bool inQuotes)
+        {
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (c == '"')
+                {
+                    inQuotes = !inQuotes;
+                }
+                else if (c == ';' && !inQuotes)
+                {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         private static SignalDraft? ParseSignal(string line)

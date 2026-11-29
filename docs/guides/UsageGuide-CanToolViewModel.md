@@ -441,6 +441,41 @@ private static byte[] ParseHexData(string? text)
 
 ---
 
+## 六之二、Trace 回放与离线预览（输出端分叉）
+
+在线回放（Replay to Bus）与离线预览（Preview Trace）是两个独立入口、独立状态，但共用同一调度内核
+`CanTraceReplayService`：时间轴、倍速、循环、暂停、通道/ID 过滤完全一致，只有"帧去哪"由
+`ICanTraceReplayOutput` 决定。
+
+```csharp
+// 在线回放：保持原语义，必须 Bus On，帧经 SendAsync 发总线
+replayService.Start(options);                       // 内部等价于 BusReplayOutput
+
+// 离线预览：不要求总线，帧只回调给 UI 渲染
+replayService.Start(options, new PreviewReplayOutput(frame => EnqueuePreviewFrame(frame)));
+```
+
+| 关注点 | 在线回放 | 离线预览 |
+|---|---|---|
+| 入口 | 右键 `Replay` / `Stop Replay` | 右键 `Preview Trace` / `Stop Preview` / `Exit Preview` |
+| 总线 | 必须 `IsBusOn`，否则提示「请先打开总线」 | 不校验总线，绝不调用 `SendAsync` |
+| 输出端 | `BusReplayOutput` → `CanTraceFrameMapper` → `ICanServiceManager.SendAsync` | `PreviewReplayOutput` → VM 回调 |
+| 表格数据源 | `Messages` | `PreviewMessages`（`DisplayedMessages` 切换） |
+| 副作用 | 发送总线；失败计 `FailedFrames` | 不发送、不写 Trace、不做 J1939 重组 |
+| 停止行为 | 显示已停止/完成与失败数 | 保留已渲染行；`Exit Preview` 才切回实时表格 |
+
+实现要点：
+
+- 帧→消息模型只在服务层由 `CanTraceFrameMapper` 完成（在线）；预览在 VM 内构造 `CanMessageModel`，
+  时间列使用相对本次预览首帧的 `T+` 时间，保留记录中的 Tx/Rx 方向，`Count` 恒为 1（不合并）。
+- 回放后台线程只把预览模型写入 `ConcurrentQueue`；`DispatcherTimer`（100ms）批量落入
+  `PreviewMessages`，超过 10000 行裁掉最旧行，避免高频预览阻塞 UI。
+- 在线/离线互斥：`IsPreviewMode` 为真时拒绝启动在线回放；在线回放进行中拒绝启动预览。
+- `Exit Preview` 只切换表格数据源，不清空实时 `Messages`；停止预览也不会删除已渲染的预览行。
+- 过滤条件（通道/ID）、倍速、循环在两种模式下共用同一组属性，切换模式不需要重复配置。
+
+---
+
 ## 七、页面生命周期（资源清理）
 
 > **重要**：`Destroy` 由 Prism 在 UI 线程同步调用。`DisconnectChannelAsync` 是异步方法，

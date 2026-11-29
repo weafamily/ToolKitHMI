@@ -47,10 +47,18 @@ namespace Allinone.Services.Can.Abstractions
         int Load(string filePath);
 
         /// <summary>
-        /// 开始回放（立即返回，循环在后台执行）。未加载文件、已在回放或过滤后无帧时抛
+        /// 开始在线回放：按原始时间轴把帧发送到总线（立即返回，循环在后台执行）。
+        /// 未加载文件、已在回放或过滤后无帧时抛
         /// <see cref="InvalidOperationException"/>；倍速非法时抛 <see cref="ArgumentOutOfRangeException"/>。
         /// </summary>
         void Start(CanTraceReplayOptions options);
+
+        /// <summary>
+        /// 以指定输出端开始回放（立即返回，循环在后台执行）。
+        /// 输出端决定帧的去向：总线发送（在线回放）或 UI 渲染（离线预览）。
+        /// 其余异常语义与 <see cref="Start(CanTraceReplayOptions)"/> 一致。
+        /// </summary>
+        void Start(CanTraceReplayOptions options, ICanTraceReplayOutput output);
 
         /// <summary>暂停回放（保留当前时间轴位置）。</summary>
         void Pause();

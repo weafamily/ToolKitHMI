@@ -892,9 +892,34 @@
                         MaxWidth="180"
                         VerticalAlignment="Center"
                         Style="{StaticResource ToolbarStatLabelStyle}"
-                        Text="{Binding TraceReplayStatusText, Mode=OneWay}"
+                        Text="{Binding PlaybackStatusText, Mode=OneWay}"
                         TextTrimming="CharacterEllipsis"
-                        ToolTip="{Binding TraceReplayStatusText}" />
+                        ToolTip="{Binding PlaybackStatusText}" />
+                    <!--  离线预览标识：仅在预览模式下显示，提示当前表格非实时总线数据  -->
+                    <Border
+                        Margin="0,0,10,0"
+                        Padding="6,2"
+                        VerticalAlignment="Center"
+                        Background="{StaticResource CanToolActiveSurfaceBrush}"
+                        BorderBrush="{StaticResource CanToolPopupBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="3">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPreviewMode}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource CanToolPrimaryBrush}"
+                            Text="离线预览" />
+                    </Border>
                 </StackPanel>
 
                 <!--  右侧统计信息（总线配置 + 负载率 + 错误帧）  -->
@@ -1044,7 +1069,7 @@
                     FontSize="12"
                     GridLinesVisibility="Horizontal"
                     HorizontalGridLinesBrush="{StaticResource MaterialDividerBrush}"
-                    ItemsSource="{Binding Messages}"
+                    ItemsSource="{Binding DisplayedMessages}"
                     RowHeight="NaN"
                     RowStyle="{StaticResource CanToolMessageRowStyle}"
                     SelectionUnit="FullRow"
@@ -1243,6 +1268,47 @@
                                     </TextBlock>
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <Separator Style="{StaticResource DataContextMenuSeparatorStyle}" />
+                            <!--  离线预览：与在线回放共享时间轴/倍速/循环/暂停/过滤，仅输出到表格、不发送总线  -->
+                            <MenuItem
+                                Command="{Binding TogglePreviewCommand}"
+                                Header="Preview Trace"
+                                IsEnabled="{Binding CanStartPreview}"
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="离线预览 Trace：无需打开总线，仅在表格中按时间轴回放（不发送任何报文）">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE890;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem
+                                Command="{Binding StopPreviewCommand}"
+                                Header="Stop Preview"
+                                IsEnabled="{Binding CanStopPreview}"
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="停止离线预览（保留已渲染的预览行）">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE71A;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem
+                                Command="{Binding ExitPreviewCommand}"
+                                Header="Exit Preview"
+                                IsEnabled="{Binding CanExitPreview}"
+                                Style="{StaticResource DataContextMenuItemStyle}"
+                                ToolTip="退出离线预览，恢复实时报文表格（实时数据不丢失）">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE711;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
                         </ContextMenu>
                     </DataGrid.ContextMenu>
                     <!--  新报文到达自动滚到底部（DataGridAutoScrollBehavior：100ms 节流 + 智能贴底——
@@ -1370,12 +1436,23 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <!--  P0：DBC 解码信号（未加载 DBC 时为空）  -->
-                        <DataGridTextColumn
+                        <!--  P0：DBC 解码信号（未加载 DBC 时为空）。
+                              星号列按视口伸缩，不产生横向溢出；长解码文本改用 Wrap 换行，
+                              由 RowHeight=NaN 自动撑高行，保证内容可完整阅读而不被裁切  -->
+                        <DataGridTemplateColumn
                             Width="*"
                             MinWidth="140"
-                            Binding="{Binding DecodedSignals}"
-                            Header="信号" />
+                            Header="DBC"
+                            SortMemberPath="DecodedSignals">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Text="{Binding DecodedSignals}"
+                                        TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
             </Border>

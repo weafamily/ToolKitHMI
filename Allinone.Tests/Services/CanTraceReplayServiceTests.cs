@@ -360,6 +360,90 @@ namespace Allinone.Tests.Services
             }
         }
 
+        [Fact]
+        public async Task Start_WithPreviewOutput_EmitsFramesWithoutSendingToBus()
+        {
+            string path = await CreateAscAsync();
+            var emitted = new List<CanTraceFrame>();
+            int sendCalls = 0;
+
+            try
+            {
+                var service = new CanTraceReplayService((_, _) =>
+                {
+                    Interlocked.Increment(ref sendCalls);
+                    return Task.FromResult(true);
+                });
+
+                int loaded = service.Load(path);
+                var stopped = WaitForStopAsync(service);
+                var output = new PreviewReplayOutput(frame =>
+                {
+                    lock (emitted)
+                        emitted.Add(frame);
+                });
+
+                service.Start(new CanTraceReplayOptions(SpeedFactor: 1000), output);
+                await stopped;
+
+                sendCalls.Should().Be(0, "离线预览不得向总线发送任何帧");
+                service.PlayedFrames.Should().Be(loaded);
+                service.FailedFrames.Should().Be(0);
+
+                lock (emitted)
+                    emitted.Select(f => f.Id).Should().Equal(0x100u, 0x101u, 0x102u);
+
+                await service.StopAsync();
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
+        public async Task Start_WithPreviewOutput_AppliesFilters()
+        {
+            string path = await CreateMixedChannelAscAsync();
+            var emitted = new List<CanTraceFrame>();
+
+            try
+            {
+                var service = new CanTraceReplayService((_, _) => Task.FromResult(true));
+                service.Load(path);
+
+                var stopped = WaitForStopAsync(service);
+                var output = new PreviewReplayOutput(frame =>
+                {
+                    lock (emitted)
+                        emitted.Add(frame);
+                });
+
+                service.Start(new CanTraceReplayOptions(SpeedFactor: 1000, ChannelFilter: 0), output);
+                await stopped;
+
+                service.TotalFrames.Should().Be(2);
+                lock (emitted)
+                    emitted.Select(f => f.Id).Should().Equal(0x100u, 0x200u);
+
+                await service.StopAsync();
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
+        public void Start_WithNullOutput_Throws()
+        {
+            var service = new CanTraceReplayService((_, _) => Task.FromResult(true));
+
+            var act = () => service.Start(new CanTraceReplayOptions(), null!);
+
+            act.Should().Throw<ArgumentNullException>();
+        }
+
         private static Task WaitForStopAsync(ICanTraceReplayService service)
         {
             var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);

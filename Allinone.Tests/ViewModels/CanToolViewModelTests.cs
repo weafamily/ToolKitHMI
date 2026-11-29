@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.J1939;
+using Allinone.Services.Can.Trace;
 using Allinone.Tests.TestInfrastructure;
 using Allinone.ViewModels;
 using Xunit;
@@ -38,7 +40,9 @@ public class CanToolViewModelTests
     /// 创建被测 VM,预设 Mock 的默认行为。
     /// 经 <see cref="DispatcherHelper.InvokeAsync"/> 在 UI 线程构造(与后续 VM 状态写入同线程,避免跨线程状态竞态)。
     /// </summary>
-    private Task<CanToolViewModel> CreateViewModelAsync(IJ1939TransportReassembler? j1939Reassembler = null) =>
+    private Task<CanToolViewModel> CreateViewModelAsync(
+        IJ1939TransportReassembler? j1939Reassembler = null,
+        ICanTraceReplayService? replayService = null) =>
         DispatcherHelper.InvokeAsync(() =>
         {
             _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.TOSUN);
@@ -84,7 +88,8 @@ public class CanToolViewModelTests
             _canManagerMock.Setup(m => m.IsCyclicActive(It.IsAny<int>()))
                 .Returns(true);
 
-            return new CanToolViewModel(_logMock.Object, _canManagerMock.Object, j1939Reassembler: j1939Reassembler);
+            return new CanToolViewModel(_logMock.Object, _canManagerMock.Object,
+                j1939Reassembler: j1939Reassembler, replayService: replayService);
         });
 
     #region 构造函数
@@ -841,6 +846,31 @@ public class CanToolViewModelTests
         vm.Messages.First(m => m.MergeKey == "2|0x200|Tx").Count.Should().Be(1);
     }
 
+    [Fact]
+    public async Task ClearDbc_ClearsCachedDecodedSignals_ButKeepsRows()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            var live = MakeModel("live|0x400|Tx");
+            live.DecodedSignals = "VIU_R_NodeId=15";
+            vm.Messages.Add(live);
+
+            var preview = MakeModel("preview|0x40F|Rx");
+            preview.DecodedSignals = "VIU_R_PNC16=Active";
+            vm.PreviewMessages.Add(preview);
+
+            vm.ClearDbcCommand.Execute(null);
+        });
+
+        vm.DbcStatusText.Should().Be("DBC: 未加载");
+        vm.Messages.Should().ContainSingle("清空 DBC 只清解码文本，不移除报文行");
+        vm.Messages[0].DecodedSignals.Should().BeEmpty("历史行不应继续显示旧解码结果");
+        vm.PreviewMessages.Should().ContainSingle();
+        vm.PreviewMessages[0].DecodedSignals.Should().BeEmpty();
+    }
+
     private static CanMessageModel MakeModel(string mergeKey) => new()
     {
         MergeKey = mergeKey,
@@ -1229,6 +1259,185 @@ public class CanToolViewModelTests
 
         rescanCount.Should().Be(0, "Destroy 后退订事件，设备变更不再触发重扫描");
     }
+
+    #region 离线预览（Preview Trace）
+
+    [Fact]
+    public async Task Preview_DoesNotSendToBus_AndRendersFramesToPreviewCollection()
+    {
+        string path = await CreatePreviewAscAsync((0x100, 0), (0x101, 10_000));
+        int sendCalls = 0;
+        using var service = new CanTraceReplayService((_, _) =>
+        {
+            Interlocked.Increment(ref sendCalls);
+            return Task.FromResult(true);
+        });
+        service.Load(path).Should().Be(2);
+
+        try
+        {
+            var vm = await CreateViewModelAsync(replayService: service);
+
+            await StartPreviewAndWaitAsync(vm, service);
+            await WaitForAsync(() => !vm.IsPreviewPlaying, TimeSpan.FromSeconds(5));
+            await DispatcherHelper.InvokeAsync(() => InvokePrivate(vm, "FlushPreviewMessages"));
+
+            sendCalls.Should().Be(0, "离线预览不得打开总线或发送报文");
+            vm.IsPreviewMode.Should().BeTrue();
+            vm.IsPreviewPlaying.Should().BeFalse("播放结束后应保留预览视图但不处于播放态");
+            vm.DisplayedMessages.Should().BeSameAs(vm.PreviewMessages);
+            vm.PreviewMessages.Should().HaveCount(2);
+            vm.PreviewMessages.Select(m => m.Identifier).Should().Equal("0x100", "0x101");
+            vm.PreviewMessages.All(m => m.Count == 1).Should().BeTrue("预览不做合并");
+            vm.Messages.Should().BeEmpty("预览帧不得混入实时集合");
+        }
+        finally
+        {
+            TryDelete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ExitPreview_RestoresLiveMessages_AndKeepsBothDataSets()
+    {
+        string path = await CreatePreviewAscAsync((0x200, 0), (0x201, 5_000));
+        using var service = new CanTraceReplayService((_, _) => Task.FromResult(true));
+        service.Load(path);
+
+        try
+        {
+            var vm = await CreateViewModelAsync(replayService: service);
+            // 实时集合预置一行，模拟预览期间总线仍在接收（退出后该行必须仍在）
+            await DispatcherHelper.InvokeAsync(() => vm.Messages.Add(MakeModel("live|0x300|Rx")));
+
+            await StartPreviewAndWaitAsync(vm, service);
+            await WaitForAsync(() => !vm.IsPreviewPlaying, TimeSpan.FromSeconds(5));
+            await DispatcherHelper.InvokeAsync(() => InvokePrivate(vm, "FlushPreviewMessages"));
+
+            vm.PreviewMessages.Should().HaveCount(2);
+            vm.DisplayedMessages.Should().BeSameAs(vm.PreviewMessages);
+
+            await DispatcherHelper.InvokeAsync(() => vm.ExitPreviewCommand.Execute(null));
+
+            vm.IsPreviewMode.Should().BeFalse();
+            vm.DisplayedMessages.Should().BeSameAs(vm.Messages);
+            vm.Messages.Should().ContainSingle("退出预览后恢复实时表格且实时数据不丢");
+            vm.PreviewMessages.Should().HaveCount(2, "退出预览保留已渲染的预览行");
+        }
+        finally
+        {
+            TryDelete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ReplayCommand_IsRejectedWhilePreviewModeActive()
+    {
+        string path = await CreatePreviewAscAsync((0x300, 0));
+        using var service = new CanTraceReplayService((_, _) => Task.FromResult(true));
+        service.Load(path);
+
+        try
+        {
+            var vm = await CreateViewModelAsync(replayService: service);
+
+            await StartPreviewAndWaitAsync(vm, service);
+            await WaitForAsync(() => !vm.IsPreviewPlaying, TimeSpan.FromSeconds(5));
+
+            await DispatcherHelper.InvokeAsync(() => vm.ToggleReplayCommand.Execute(null));
+
+            vm.TraceReplayStatusText.Should().Contain("请先退出离线预览");
+            service.IsPlaying.Should().BeFalse("预览模式下不得启动在线回放");
+        }
+        finally
+        {
+            TryDelete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Preview_TrimsOldestRowsBeyondMaxMessages()
+    {
+        var vm = await CreateViewModelAsync();
+        var enqueue = typeof(CanToolViewModel).GetMethod("EnqueuePreviewFrame",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var flush = typeof(CanToolViewModel).GetMethod("FlushPreviewMessages",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        var frame = new CanTraceFrame(
+            1_000_000, 0, 0x100, false, false, false, false,
+            CanDirectionType.Rx, new byte[] { 0x01 });
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            for (int i = 0; i < 10_050; i++)
+            {
+                enqueue.Invoke(vm, new object[] { frame });
+                if (i % 500 == 0)
+                    flush.Invoke(vm, null);
+            }
+            flush.Invoke(vm, null);
+        });
+
+        vm.PreviewMessages.Should().HaveCount(10_000, "预览集合超过上限应裁掉最旧行");
+    }
+
+    /// <summary>启动预览并等待回放自然结束（订阅服务事件，避免依赖固定延时）。</summary>
+    private static async Task StartPreviewAndWaitAsync(CanToolViewModel vm, ICanTraceReplayService service)
+    {
+        var stopped = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnStopped(object? sender, EventArgs e) => stopped.TrySetResult(null);
+
+        service.PlaybackStopped += OnStopped;
+        try
+        {
+            await DispatcherHelper.InvokeAsync(() => vm.TogglePreviewCommand.Execute(null));
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            service.PlaybackStopped -= OnStopped;
+        }
+    }
+
+    private static void InvokePrivate(CanToolViewModel vm, string methodName)
+    {
+        typeof(CanToolViewModel)
+            .GetMethod(methodName,
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(vm, null);
+    }
+
+    /// <summary>生成一个仅用于预览测试的 ASC 文件（帧间偏移由调用方指定）。</summary>
+    private static async Task<string> CreatePreviewAscAsync(params (uint Id, long OffsetUs)[] frames)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"can_preview_{Guid.NewGuid():N}.asc");
+        long nowUs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+
+        using var recorder = new CanTraceRecorder();
+        recorder.Start(path, CanTraceFormat.Asc);
+        foreach (var (id, offsetUs) in frames)
+        {
+            recorder.Enqueue(new CanMessage(
+                timestampUs: 0,
+                channel: 0,
+                id: id,
+                data: new byte[] { 0x01 },
+                direction: CanDirectionType.Rx,
+                systemTimestampUs: nowUs + offsetUs));
+        }
+        await recorder.StopAsync();
+        return path;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    #endregion
 
     /// <summary>轮询等待条件成立（带超时），避免固定 Task.Delay 假设时序（AGENTS.md 12.2）。</summary>
     private static async Task WaitForAsync(Func<bool> condition, TimeSpan timeout)

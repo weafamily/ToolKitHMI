@@ -125,8 +125,14 @@ namespace Allinone.Services.Can.Trace
 
         /// <inheritdoc />
         public void Start(CanTraceReplayOptions options)
+            => Start(options, new BusReplayOutput(_sendAsync));
+
+        /// <inheritdoc />
+        public void Start(CanTraceReplayOptions options, ICanTraceReplayOutput output)
         {
             options ??= new CanTraceReplayOptions();
+            if (output == null)
+                throw new ArgumentNullException(nameof(output));
 
             if (!(options.SpeedFactor > 0) || double.IsInfinity(options.SpeedFactor))
                 throw new ArgumentOutOfRangeException(nameof(options), "回放倍速必须为正的有限数值");
@@ -156,7 +162,7 @@ namespace Allinone.Services.Can.Trace
                 var gate = _resumeGate;
                 var cts = _cts;
                 _loopTask = Task.Run(
-                    () => PlayLoopAsync(playbackFrames, options, gate, cts),
+                    () => PlayLoopAsync(playbackFrames, options, output, gate, cts),
                     CancellationToken.None);
             }
         }
@@ -256,6 +262,7 @@ namespace Allinone.Services.Can.Trace
         private async Task PlayLoopAsync(
             IReadOnlyList<CanTraceFrame> frames,
             CanTraceReplayOptions options,
+            ICanTraceReplayOutput output,
             ManualResetEventSlim gate,
             CancellationTokenSource cts)
         {
@@ -291,8 +298,9 @@ namespace Allinone.Services.Can.Trace
 
                         try
                         {
-                            var message = CreateMessage(frame, options.ChannelOverride);
-                            bool sent = await _sendAsync(message, cancellationToken).ConfigureAwait(false);
+                            bool sent = await output
+                                .EmitAsync(frame, options.ChannelOverride, cancellationToken)
+                                .ConfigureAwait(false);
                             if (!sent)
                                 Interlocked.Increment(ref _failedFrames);
                         }
@@ -359,27 +367,6 @@ namespace Allinone.Services.Can.Trace
             }
 
             return filtered;
-        }
-
-        private static CanMessage CreateMessage(CanTraceFrame frame, int? channelOverride)
-        {
-            int channel = channelOverride.HasValue
-                ? Math.Clamp(channelOverride.Value, 0, 31)
-                : Math.Clamp(frame.Channel, 0, 31);
-
-            return new CanMessage(
-                timestampUs: 0,
-                channel: channel,
-                id: frame.Id,
-                data: frame.Data,
-                direction: frame.Direction,
-                frameFormat: frame.IsCanFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
-                isCanFd: frame.IsCanFd,
-                bitRateSwitch: frame.BitRateSwitch,
-                allowTimeoutRetry: false,
-                isExtended: frame.IsExtended,
-                isRemoteFrame: frame.IsRemoteFrame,
-                systemTimestampUs: frame.UnixTimeUs);
         }
     }
 }

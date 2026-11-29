@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Dbc;
 using FluentAssertions;
@@ -117,6 +118,114 @@ namespace Allinone.Tests.Services
             var act = () => new DbcParser().Parse("NS_ :\nBS_:\n", "empty.dbc");
 
             act.Should().Throw<DbcFormatException>();
+        }
+
+        /// <summary>
+        /// 回归：NS_ 符号清单里的裸 CM_/VAL_ 只是名称，不能被当作多行语句起点；
+        /// 否则会把后续 BO_/SG_ 定义整段合并吞掉，误报“未找到任何 BO_ 帧定义”。
+        /// </summary>
+        [Fact]
+        public void Parse_NameSectionWithBareCmToken_DoesNotSwallowFrames()
+        {
+            const string dbc = """
+                VERSION "V5.1.2"
+
+                NS_ :
+                	NS_DESC_
+                	CM_
+                	BA_DEF_
+                	BA_
+                	VAL_
+                	SG_MUL_VAL_
+
+                BS_:
+
+                BU_: VDC VIU_R
+
+                BO_ 277 BMS_0x115: 24 VDC
+                 SG_ BMS_Chks2_0x115 : 135|8@0+ (1,0) [0|255] "" VIU_R
+
+                BO_ 849 BMS_0x351: 48 VDC
+                 SG_ BMS_PwrBattTRFlt : 141|1@0+ (1,0) [0|1] "" VIU_R
+
+                CM_ "Revision:V2.1;";
+                """;
+
+            var database = new DbcParser().Parse(dbc, "baic.dbc");
+
+            database.FrameCount.Should().Be(2);
+            database.FindFrame(277, isExtended: false).Should().NotBeNull();
+            database.FindFrame(849, isExtended: false).Should().NotBeNull();
+        }
+
+        /// <summary>兼容未写 BS_: 的 DBC：NS_ 清单后直接出现帧定义时也能正确结束清单。</summary>
+        [Fact]
+        public void Parse_NameSectionWithoutBs_StillParsesFrames()
+        {
+            const string dbc = """
+                NS_ :
+                	CM_
+                	VAL_
+
+                BU_: ECU
+
+                BO_ 256 Engine: 8 ECU
+                 SG_ Speed : 0|8@1+ (1,0) [0|255] "" ECU
+                """;
+
+            new DbcParser().Parse(dbc, "no-bs.dbc").FrameCount.Should().Be(1);
+        }
+
+        /// <summary>异常文件防护：未闭合的 CM_ 不能把后续 BO_/SG_ 定义吞进同一条逻辑行。</summary>
+        [Fact]
+        public void Parse_UnterminatedComment_DoesNotSwallowFollowingFrames()
+        {
+            const string dbc = """
+                NS_ :
+                BS_:
+
+                CM_ "unterminated comment without terminator
+                BO_ 256 Engine: 8 ECU
+                 SG_ Speed : 0|8@1+ (1,0) [0|255] "" ECU
+                """;
+
+            new DbcParser().Parse(dbc, "broken-comment.dbc").FrameCount.Should().Be(1);
+        }
+
+        /// <summary>
+        /// 事故文件端到端回归：BAIC VDC 矩阵 DBC 含 47 个帧定义。
+        /// 资源缺失时直接返回（不同工作副本可能未携带 TestResources）。
+        /// </summary>
+        [Fact]
+        public void Parse_BaicVdcMatrixFromTestResources_LoadsAllFrames()
+        {
+            string? repoRoot = FindRepositoryRoot();
+            if (repoRoot == null)
+                return;
+
+            string path = Path.Combine(repoRoot, "TestResources",
+                "BAIC_B70KS(EP2)_VDC BUS_Matrix_CANFD_V5.1.2_20261018_VIU_R.dbc");
+            if (!File.Exists(path))
+                return;
+
+            var database = new DbcParser().Parse(DbcParser.ReadFileText(path), Path.GetFileName(path));
+
+            database.FrameCount.Should().Be(47);
+            database.FindFrame(0x115, isExtended: false).Should().NotBeNull();
+            database.FindFrame(0x351, isExtended: false).Should().NotBeNull();
+        }
+
+        /// <summary>从测试输出目录向上查找含 Allinone.sln 的仓库根目录。</summary>
+        private static string? FindRepositoryRoot()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "Allinone.sln")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+            return null;
         }
     }
 }

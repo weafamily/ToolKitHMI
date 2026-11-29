@@ -95,6 +95,20 @@ namespace Allinone.ViewModels
         /// <summary>本次回放是否由用户点击停止（用于回调文案区分“已停止/完成”）。</summary>
         private bool _replayStopRequested;
 
+        // ── 离线预览（与在线回放共享调度内核，仅输出端不同） ──
+        /// <summary>是否处于离线预览模式（表格显示预览集合而非实时集合）。</summary>
+        private bool _isPreviewMode;
+        /// <summary>离线预览是否正在播放。</summary>
+        private bool _isPreviewPlaying;
+        /// <summary>离线预览状态文本（与在线回放状态分开维护）。</summary>
+        private string _previewStatusText = "Preview: 未加载";
+        /// <summary>预览帧队列：回放后台线程入队，100ms 批量落到 UI 集合。</summary>
+        private readonly ConcurrentQueue<CanMessageModel> _previewQueue = new();
+        /// <summary>预览批量刷新定时器（仅在预览播放期间运行）。</summary>
+        private DispatcherTimer? _previewTimer;
+        /// <summary>预览时间轴原点：本次预览首个输出帧的 Unix 微秒（0 = 尚未建立）。</summary>
+        private long _previewBaseUnixUs;
+
         // ── J1939 TP 多帧重组统计（随批量刷新节拍从重组器读取） ──
         private long _j1939CompletedCount;
         private long _j1939AbortedCount;
@@ -286,6 +300,13 @@ namespace Allinone.ViewModels
                 if (!string.IsNullOrEmpty(speed) && ReplaySpeedOptions.Contains(speed))
                     SelectedReplaySpeed = speed;
             });
+            // 离线预览：与在线回放共享内核，仅输出端为 UI 渲染（不发送总线）
+            TogglePreviewCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(TogglePreviewAsync, OnCommandFailure));
+            StopPreviewCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(StopPreviewAsync, OnCommandFailure));
+            ExitPreviewCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(ExitPreviewAsync, OnCommandFailure));
 
             // 首次构建 Data 字节矩阵栅格（SendData 默认值 = DLC 8 → 首行激活）
             RefreshDataGrid();
@@ -595,7 +616,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>回放进行中禁止修改过滤条件，避免与后台循环使用的快照不一致。</summary>
-        public bool CanEditReplayFilter => !IsReplayPlaying;
+        public bool CanEditReplayFilter => !IsReplayPlaying && !IsPreviewPlaying;
 
         /// <summary>是否正在回放。</summary>
         public bool IsReplayPlaying
@@ -608,6 +629,7 @@ namespace Allinone.ViewModels
                     RaisePropertyChanged(nameof(ReplayButtonText));
                     RaisePropertyChanged(nameof(CanPauseReplay));
                     RaisePropertyChanged(nameof(CanEditReplayFilter));
+                    RaisePropertyChanged(nameof(CanStartPreview));
                 }
             }
         }
@@ -629,15 +651,91 @@ namespace Allinone.ViewModels
         /// <summary>暂停/继续按钮文本。</summary>
         public string PauseReplayButtonText => IsReplayPaused ? "Resume" : "Pause";
 
-        /// <summary>暂停按钮是否可用（仅回放中）。</summary>
-        public bool CanPauseReplay => IsReplayPlaying;
+        /// <summary>暂停按钮是否可用（在线回放或离线预览进行中）。</summary>
+        public bool CanPauseReplay => IsReplayPlaying || IsPreviewPlaying;
 
         /// <summary>Trace 回放状态文本（加载帧数/回放进度/结果）。</summary>
         public string TraceReplayStatusText
         {
             get => _traceReplayStatusText;
-            set => SetProperty(ref _traceReplayStatusText, value);
+            set
+            {
+                if (SetProperty(ref _traceReplayStatusText, value))
+                    RaisePropertyChanged(nameof(PlaybackStatusText));
+            }
         }
+
+        #region 离线预览
+
+        /// <summary>离线预览的报文集合（不参与实时合并、不写入 Trace、不发送总线）。</summary>
+        public BatchObservableCollection<CanMessageModel> PreviewMessages { get; } = new();
+
+        /// <summary>
+        /// 报文表格当前展示的集合：离线预览模式显示 <see cref="PreviewMessages"/>，
+        /// 否则显示实时 <see cref="Messages"/>。切换模式时实时数据不受影响。
+        /// </summary>
+        public ObservableCollection<CanMessageModel> DisplayedMessages =>
+            IsPreviewMode ? PreviewMessages : Messages;
+
+        /// <summary>是否处于离线预览模式（退出后恢复实时表格）。</summary>
+        public bool IsPreviewMode
+        {
+            get => _isPreviewMode;
+            private set
+            {
+                if (SetProperty(ref _isPreviewMode, value))
+                {
+                    RaisePropertyChanged(nameof(DisplayedMessages));
+                    RaisePropertyChanged(nameof(PlaybackStatusText));
+                    RaisePropertyChanged(nameof(CanExitPreview));
+                }
+            }
+        }
+
+        /// <summary>离线预览是否正在播放。</summary>
+        public bool IsPreviewPlaying
+        {
+            get => _isPreviewPlaying;
+            private set
+            {
+                if (SetProperty(ref _isPreviewPlaying, value))
+                {
+                    RaisePropertyChanged(nameof(PreviewButtonText));
+                    RaisePropertyChanged(nameof(CanPauseReplay));
+                    RaisePropertyChanged(nameof(CanEditReplayFilter));
+                    RaisePropertyChanged(nameof(CanStopPreview));
+                    RaisePropertyChanged(nameof(CanStartPreview));
+                }
+            }
+        }
+
+        /// <summary>离线预览状态文本（加载/播放/停止/退出）。</summary>
+        public string PreviewStatusText
+        {
+            get => _previewStatusText;
+            set
+            {
+                if (SetProperty(ref _previewStatusText, value))
+                    RaisePropertyChanged(nameof(PlaybackStatusText));
+            }
+        }
+
+        /// <summary>工具栏当前播放状态文本（按模式显示在线回放或离线预览状态）。</summary>
+        public string PlaybackStatusText => IsPreviewMode ? PreviewStatusText : TraceReplayStatusText;
+
+        /// <summary>预览按钮文本（播放中显示 Stop Preview）。</summary>
+        public string PreviewButtonText => IsPreviewPlaying ? "Stop Preview" : "Preview Trace";
+
+        /// <summary>是否可以开始预览（在线回放中或预览播放中不可开始）。</summary>
+        public bool CanStartPreview => !IsPreviewPlaying && !IsReplayPlaying;
+
+        /// <summary>是否可以停止预览（仅预览播放中可用）。</summary>
+        public bool CanStopPreview => IsPreviewPlaying;
+
+        /// <summary>是否可以退出预览模式（预览播放中会先停止再退出）。</summary>
+        public bool CanExitPreview => IsPreviewMode;
+
+        #endregion
 
         /// <summary>加载 Trace 文件（供回放使用）。</summary>
         private async Task LoadTraceAsync()
@@ -671,12 +769,14 @@ namespace Allinone.ViewModels
             {
                 int count = await Task.Run(() => _replayService.Load(dialog.FileName));
                 TraceReplayStatusText = $"Replay: {Path.GetFileName(dialog.FileName)} ({count} 帧)";
+                PreviewStatusText = $"Preview: {Path.GetFileName(dialog.FileName)} ({count} 帧)";
                 UpdateReplayProgress();
                 LogInfo($"[CAN] 已加载 Trace 用于回放: {dialog.FileName}，帧数={count}");
             }
             catch (Exception ex)
             {
                 TraceReplayStatusText = "Replay: 加载失败";
+                PreviewStatusText = "Preview: 加载失败";
                 LogError(ex, $"[CAN] Trace 加载失败: {ex.Message}");
             }
         }
@@ -687,6 +787,14 @@ namespace Allinone.ViewModels
             if (_replayService == null)
             {
                 LogWarn("[CAN] Trace 回放服务未注册，无法回放");
+                return;
+            }
+
+            // 在线/离线互斥：预览模式（含已停止但仍在预览视图）下不允许启动在线回放
+            if (IsPreviewMode)
+            {
+                TraceReplayStatusText = "Replay: 请先退出离线预览";
+                LogWarn("[CAN] 离线预览模式下拒绝启动在线回放");
                 return;
             }
 
@@ -759,28 +867,36 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>暂停/继续回放。</summary>
+        /// <summary>暂停/继续回放（在线回放与离线预览共用）。</summary>
         private void TogglePauseReplay()
         {
             if (_replayService is not { IsPlaying: true } replay)
                 return;
 
-            if (replay.IsPaused)
+            bool resuming = replay.IsPaused;
+            if (resuming)
             {
                 replay.Resume();
                 IsReplayPaused = false;
-                UpdateReplayProgress();
-                TraceReplayStatusText =
-                    $"Replay: 回放中 {replay.CurrentLoopPlayedFrames}/{replay.TotalFrames}";
             }
             else
             {
                 replay.Pause();
                 IsReplayPaused = true;
-                UpdateReplayProgress();
-                TraceReplayStatusText =
-                    $"Replay: 已暂停 {replay.CurrentLoopPlayedFrames}/{replay.TotalFrames}";
             }
+
+            UpdateReplayProgress();
+
+            string prefix = IsPreviewMode ? "Preview: " : "Replay: ";
+            string state = resuming
+                ? (IsPreviewMode ? "预览中" : "回放中")
+                : "已暂停";
+            string text = $"{prefix}{state} {replay.CurrentLoopPlayedFrames}/{replay.TotalFrames}";
+
+            if (IsPreviewMode)
+                PreviewStatusText = text;
+            else
+                TraceReplayStatusText = text;
         }
 
         /// <summary>解析通道过滤：null 表示「全部」。</summary>
@@ -876,7 +992,9 @@ namespace Allinone.ViewModels
         {
             UiDispatcher.TryBeginInvoke(() =>
             {
+                bool wasPreview = IsPreviewMode;
                 IsReplayPlaying = false;
+                IsPreviewPlaying = false;
                 IsReplayPaused = false;
                 UpdateReplayProgress();
 
@@ -884,11 +1002,245 @@ namespace Allinone.ViewModels
                     return;
 
                 string result = _replayStopRequested ? "已停止" : "完成";
-                TraceReplayStatusText =
-                    $"Replay: {result} {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}" +
-                    (_replayService.FailedFrames > 0 ? $"（失败 {_replayService.FailedFrames}）" : string.Empty);
+                string tail = _replayService.FailedFrames > 0
+                    ? $"（失败 {_replayService.FailedFrames}）"
+                    : string.Empty;
+
+                if (wasPreview)
+                {
+                    // 停止后保留已渲染行；最后一批在途帧落表后关闭批量定时器
+                    FlushPreviewMessages();
+                    StopPreviewTimer();
+                    PreviewStatusText =
+                        $"Preview: {result} {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}{tail}";
+                }
+                else
+                {
+                    TraceReplayStatusText =
+                        $"Replay: {result} {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}{tail}";
+                }
             }, DispatcherPriority.Background);
         }
+
+        #region 离线预览
+
+        /// <summary>开始/停止离线预览（不要求总线打开，绝不发送报文）。</summary>
+        private async Task TogglePreviewAsync()
+        {
+            if (_replayService == null)
+            {
+                PreviewStatusText = "Preview: 服务不可用";
+                LogWarn("[CAN] Trace 回放服务未注册，无法离线预览");
+                return;
+            }
+
+            if (IsPreviewPlaying)
+            {
+                await StopPreviewAsync();
+                return;
+            }
+
+            // 在线/离线互斥：在线回放进行中不允许启动预览
+            if (IsReplayPlaying)
+            {
+                PreviewStatusText = "Preview: 请先停止在线回放";
+                LogWarn("[CAN] 在线回放进行中，拒绝启动离线预览");
+                return;
+            }
+
+            // 未加载时先弹出文件选择；用户取消则保持原表格
+            if (!_replayService.IsLoaded)
+            {
+                await LoadTraceAsync();
+                if (!_replayService.IsLoaded)
+                    return;
+            }
+
+            if (!TryBuildReplayIdFilter(out var idFilter, out string? filterError))
+            {
+                PreviewStatusText = $"Preview: {filterError}";
+                LogWarn($"[CAN] 离线预览 ID 过滤无效: {filterError}");
+                return;
+            }
+
+            try
+            {
+                // 每次启动预览都从头渲染，避免与上一轮结果混杂
+                PreviewMessages.ClearItemsBatch();
+                Interlocked.Exchange(ref _previewBaseUnixUs, 0);
+
+                var options = new CanTraceReplayOptions(
+                    ParseReplaySpeed(_selectedReplaySpeed),
+                    _isReplayLoop,
+                    // 离线预览始终使用记录中的通道，不做通道覆盖
+                    ChannelOverride: null,
+                    ParseReplayChannelFilter(),
+                    idFilter);
+
+                var output = new PreviewReplayOutput(EnqueuePreviewFrame);
+
+                // 先进入预览模式再启动：极短文件可能在 Start 返回前就播放结束，
+                // 收尾回调需要凭 IsPreviewMode 判定走预览分支，避免误写在线回放状态。
+                _replayStopRequested = false;
+                IsPreviewMode = true;
+                IsPreviewPlaying = true;
+                IsReplayPaused = false;
+                StartPreviewTimer();
+
+                _replayService.Start(options, output);
+
+                UpdateReplayProgress();
+
+                int skipped = _replayService.LoadedFrames - _replayService.TotalFrames;
+                string filterNote = skipped > 0 ? $"（过滤 {skipped} 帧）" : string.Empty;
+                PreviewStatusText = $"Preview: 预览中 0/{_replayService.TotalFrames}{filterNote}";
+                LogInfo(
+                    $"[CAN] 离线预览开始: {_replayService.TotalFrames} 帧" +
+                    (skipped > 0 ? $"，过滤掉 {skipped} 帧" : string.Empty) +
+                    $"，倍速={options.SpeedFactor}，循环={options.Loop}");
+            }
+            catch (Exception ex)
+            {
+                IsPreviewPlaying = false;
+                IsPreviewMode = false;
+                StopPreviewTimer();
+                PreviewStatusText = ex is InvalidOperationException
+                    ? $"Preview: {ex.Message}"
+                    : "Preview: 启动失败";
+                LogError(ex, $"[CAN] 离线预览启动失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>停止离线预览（保留已渲染的预览行，停留在预览视图）。</summary>
+        private async Task StopPreviewAsync()
+        {
+            if (_replayService is not { IsPlaying: true })
+            {
+                IsPreviewPlaying = false;
+                return;
+            }
+
+            _replayStopRequested = true;
+            await _replayService.StopAsync();
+            IsPreviewPlaying = false;
+            IsReplayPaused = false;
+            FlushPreviewMessages();
+            StopPreviewTimer();
+            UpdateReplayProgress();
+            PreviewStatusText =
+                $"Preview: 已停止 {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}";
+            LogInfo($"[CAN] 离线预览停止: {_replayService.PlayedFrames}/{_replayService.TotalFrames}");
+        }
+
+        /// <summary>退出离线预览模式，恢复实时报文表格（实时数据不丢失）。</summary>
+        private async Task ExitPreviewAsync()
+        {
+            if (IsPreviewPlaying)
+                await StopPreviewAsync();
+
+            FlushPreviewMessages();
+            StopPreviewTimer();
+            IsPreviewMode = false;
+            PreviewStatusText = $"Preview: 已退出（保留 {PreviewMessages.Count} 帧）";
+            LogInfo("[CAN] 已退出离线预览，恢复实时报文表格");
+        }
+
+        /// <summary>
+        /// 预览帧回调（回放后台线程）：把帧转换为表格模型并入队，由 100ms 定时器批量落表。
+        /// 不做发送、不写 Trace、不做 J1939 重组，保留记录中的收发方向。
+        /// </summary>
+        private void EnqueuePreviewFrame(CanTraceFrame frame)
+        {
+            if (frame == null)
+                return;
+
+            // 时间轴原点取本次预览首个输出帧，显示为 T+ 相对时间
+            long baseUs = Interlocked.Read(ref _previewBaseUnixUs);
+            if (baseUs == 0)
+            {
+                Interlocked.CompareExchange(ref _previewBaseUnixUs, frame.UnixTimeUs, 0);
+                baseUs = Interlocked.Read(ref _previewBaseUnixUs);
+            }
+
+            long relUs = frame.UnixTimeUs - baseUs;
+            if (relUs < 0)
+                relUs = 0;
+
+            byte[] data = frame.Data ?? Array.Empty<byte>();
+            var model = new CanMessageModel
+            {
+                Timestamp = FormatBusTime(relUs),
+                // 预览不做合并：每帧独立一行，计数固定为 1
+                Count = 1,
+                Identifier = CanMessageFormatter.FormatIdentifier(frame.Id, frame.IsExtended),
+                Channel = frame.Channel,
+                Direction = frame.Direction,
+                FrameFormatDisplay = CanMessageFormatter.FormatFrameFormatDisplay(frame.IsCanFd),
+                IdFormat = frame.IsExtended ? CanIdFormat.Extended : CanIdFormat.Standard,
+                Length = data.Length,
+                RawData = FormatRawData(data),
+                DecodedSignals = frame.DecodedSignals ?? string.Empty,
+                Countdown = string.Empty,
+                BrsDisplay = frame.BitRateSwitch ? "1" : "—",
+                LastUpdated = DateTime.Now,
+            };
+
+            // 队列软上限：极端情况下（UI 线程长时间阻塞）丢弃最旧帧，避免内存无限增长
+            while (_previewQueue.Count >= MaxMessages && _previewQueue.TryDequeue(out _))
+            {
+            }
+
+            _previewQueue.Enqueue(model);
+        }
+
+        /// <summary>预览批量刷新（100ms 定时器在 UI 线程调用）：落表并按上限裁剪最旧行。</summary>
+        private void FlushPreviewMessages()
+        {
+            if (!_previewQueue.IsEmpty)
+            {
+                var batch = new List<CanMessageModel>(_previewQueue.Count);
+                while (_previewQueue.TryDequeue(out var model))
+                {
+                    batch.Add(model);
+                }
+
+                if (batch.Count > 0)
+                {
+                    PreviewMessages.AddRange(batch);
+
+                    int overflow = PreviewMessages.Count - MaxMessages;
+                    if (overflow > 0)
+                        PreviewMessages.RemoveRangeBatch(overflow);
+                }
+            }
+
+            if (IsPreviewPlaying)
+                UpdateReplayProgress();
+        }
+
+        private void StartPreviewTimer()
+        {
+            if (_previewTimer != null)
+                return;
+
+            _previewTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(BatchIntervalMs)
+            };
+            _previewTimer.Tick += (_, _) => FlushPreviewMessages();
+            _previewTimer.Start();
+        }
+
+        private void StopPreviewTimer()
+        {
+            if (_previewTimer == null)
+                return;
+
+            _previewTimer.Stop();
+            _previewTimer = null;
+        }
+
+        #endregion
 
         /// <summary>加载 DBC 文件（解析在后台线程执行，避免大文件卡 UI）。</summary>
         private async Task LoadDbcAsync()
@@ -934,7 +1286,20 @@ namespace Allinone.ViewModels
         {
             _dbcService?.Clear();
             DbcStatusText = "DBC: 未加载";
+
+            // DBC 解码文本在报文到达时已缓存进行模型；清空 DBC 需同步清理历史行，
+            // 否则已停止更新的 ID 会继续显示旧解码结果（J1939 协议标注同样位于该字段，一并清除）。
+            ClearDecodedSignals(Messages);
+            ClearDecodedSignals(PreviewMessages);
+
             LogInfo("[CAN] DBC 已清除");
+        }
+
+        /// <summary>清空指定报文集合中已缓存的解码文本（不发通知删除行，仅逐行置空）。</summary>
+        private static void ClearDecodedSignals(IEnumerable<CanMessageModel> messages)
+        {
+            foreach (var message in messages)
+                message.DecodedSignals = string.Empty;
         }
 
         /// <summary>开始/停止 Trace 录制。</summary>
@@ -1032,7 +1397,11 @@ namespace Allinone.ViewModels
                 int total = replay.TotalFrames;
                 int current = total > 0 ? Math.Clamp(replay.CurrentLoopPlayedFrames, 0, total) : 0;
                 string paused = replay.IsPaused ? "（暂停）" : string.Empty;
-                TraceReplayStatusText = $"Replay: 回放中 {current}/{total}{paused}";
+
+                if (IsPreviewMode)
+                    PreviewStatusText = $"Preview: 预览中 {current}/{total}{paused}";
+                else
+                    TraceReplayStatusText = $"Replay: 回放中 {current}/{total}{paused}";
             }
         }
 
@@ -1505,6 +1874,15 @@ namespace Allinone.ViewModels
 
         /// <summary>选择回放倍速（右键菜单子项以 0.5x/1x/2x/5x 作为参数传入）。</summary>
         public ICommand SelectReplaySpeedCommand { get; }
+
+        /// <summary>开始/停止离线预览（不发送总线，仅表格按时间轴渲染）。</summary>
+        public ICommand TogglePreviewCommand { get; }
+
+        /// <summary>停止离线预览（保留已渲染的预览行）。</summary>
+        public ICommand StopPreviewCommand { get; }
+
+        /// <summary>退出离线预览模式，恢复实时报文表格。</summary>
+        public ICommand ExitPreviewCommand { get; }
 
         #endregion
 
@@ -3137,6 +3515,10 @@ namespace Allinone.ViewModels
                     _messageQueue.Clear();
                     _mergeDict.Clear();
                     Messages.ClearItemsBatch();
+                    // 离线预览缓冲随页面失活一并释放（预览视图数据不落盘、无需保留）
+                    StopPreviewTimer();
+                    _previewQueue.Clear();
+                    PreviewMessages.ClearItemsBatch();
                     LogInfo($"[{nameof(CanToolViewModel)}] 未连接总线,已清空报文缓冲释放内存");
                 }
                 catch (Exception ex)
@@ -3243,6 +3625,15 @@ namespace Allinone.ViewModels
             // 销毁时批量清空报文列表
             try { Messages.ClearItemsBatch(); }
             catch (Exception ex) { LogError(ex, "[CAN] Destroy 清空报文列表异常"); }
+
+            // 销毁时停止预览批量定时器并释放预览缓冲
+            try
+            {
+                StopPreviewTimer();
+                _previewQueue.Clear();
+                PreviewMessages.ClearItemsBatch();
+            }
+            catch (Exception ex) { LogWarn($"[CAN] Destroy 清空预览缓冲异常: {ex.Message}"); }
         }
 
         #endregion
