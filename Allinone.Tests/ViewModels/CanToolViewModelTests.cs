@@ -1059,6 +1059,27 @@ public class CanToolViewModelTests
     }
 
     [Fact]
+    public async Task IsChannelConfigEditable_FollowsChannelPresenceAndBusState()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.CanChannels.Clear();
+            vm.IsChannelConfigEditable.Should().BeFalse("未检测到通道时通道/波特率下拉框应禁用，与 Bus On 复用同一禁用样式");
+
+            vm.CanChannels.Add(new CanChannelInfo { ChannelName = "CH0", ChannelValue = 0 });
+            vm.IsChannelConfigEditable.Should().BeTrue("有通道且总线未运行时允许配置");
+
+            vm.IsBusOn = true;
+            vm.IsChannelConfigEditable.Should().BeFalse("总线运行后通道配置锁定");
+
+            vm.IsBusOn = false;
+            vm.IsChannelConfigEditable.Should().BeTrue("总线关闭后恢复可配置");
+        });
+    }
+
+    [Fact]
     public async Task RefreshTosunMappingsAsync_Success_BackgroundThread_CascadesChannelRefresh()
     {
         int uiThreadId = DispatcherHelper.Dispatcher.Thread.ManagedThreadId;

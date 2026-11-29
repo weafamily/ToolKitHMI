@@ -482,6 +482,7 @@ namespace Allinone.ViewModels
                     // Fix: Bus 状态变化时同步刷新发送按钮的可用状态
                     RaisePropertyChanged(nameof(CanSendEnabled));
                     RaisePropertyChanged(nameof(IsNotBusOn));
+                    RaisePropertyChanged(nameof(IsChannelConfigEditable));
                     RaisePropertyChanged(nameof(IsBrsEnabled));
                     RaisePropertyChanged(nameof(IsExtFrameEditable));
                     RaisePropertyChanged(nameof(CanEditListenOnly));
@@ -491,6 +492,16 @@ namespace Allinone.ViewModels
 
         /// <summary>总线未运行时工具栏配置控件可用（驱动/通道/波特率/Canfd/BRS）</summary>
         public bool IsNotBusOn => !IsBusOn;
+
+        /// <summary>
+        /// 通道/波特率下拉框可编辑条件：总线未运行且已枚举到通道。
+        /// <para>
+        /// 未检测到 CAN 设备时 CanChannels 为空，此时禁用下拉框，
+        /// 使其与 Bus On 后复用同一套禁用模板（底色/描边/箭头/文字一致），
+        /// 避免出现"空列表水印灰"与"总线运行禁用灰"两种不同灰态。
+        /// </para>
+        /// </summary>
+        public bool IsChannelConfigEditable => IsNotBusOn && CanChannels.Count > 0;
 
         /// <summary>总线运行/停止图标（play.png / pause.png）</summary>
         private Uri _canBusRunStopIcon = new("pack://application:,,,/Assets/play.png", UriKind.Absolute);
@@ -1796,6 +1807,7 @@ namespace Allinone.ViewModels
 
                 // 发送通道变化后刷新发送按钮可用状态
                 RaisePropertyChanged(nameof(CanSendEnabled));
+                RaisePropertyChanged(nameof(IsChannelConfigEditable));
             }
             catch (Exception ex)
             {
@@ -1905,6 +1917,7 @@ namespace Allinone.ViewModels
 
                 LogInfo($"[CAN] 热插拔重扫描完成，可用通道数: {channels.Count}");
                 RaisePropertyChanged(nameof(CanSendEnabled));
+                RaisePropertyChanged(nameof(IsChannelConfigEditable));
             });
         }
 

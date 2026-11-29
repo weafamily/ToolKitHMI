@@ -33,7 +33,7 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 |---|---|---|---|
 | F1 | 驱动类型选择 | View 工具行 ComboBox → `DriverTypes` / `SelectedDriverType` | 取值 `CanHardwareType`：`KVASER`、`TOSUN` |
 | F2 | TOSUN 专属操作组 | View L678-L699 | 仅 `IsTosunSelected` 为真时可见 |
-| F3 | 通道 / 波特率 / FD 波特率选择 | View L702-L731 | 数据源来自 `CanChannels`、`CanBaudrates`、`CanfdBaudrates` |
+| F3 | 通道 / 波特率 / FD 波特率选择 | View L715-L745 | 数据源来自 `CanChannels`、`CanBaudrates`、`CanfdBaudrates`；`IsEnabled=IsChannelConfigEditable`（总线未运行且有通道），未检测到设备时与 Bus On 复用同一禁用样式 |
 | F4 | CAN FD / BRS / 扩展帧开关 | View L734-L762 | 三个 `LabeledCheckBox`，可编辑性受 `IsBrsEnabled`、`IsExtFrameEditable` 控制 |
 | F5 | 总线开关 | View L797-L857 | `ToggleBusCommand`，按钮模板按 `IsBusOn` 切换图标、前景色与文字 |
 | F6 | 总线统计展示 | View L913-L949 | 单 TextBlock 六个 Run：`BusConfigText`、`BusLoadText`、`ErrorFrameText`、`BusStateText`、`ErrorCountersText`、`LastBusErrorText` |
@@ -116,7 +116,7 @@ graph TD
 | 状态类别 | 承载 | 说明 |
 |---|---|---|
 | 总线配置 | `SelectedDriverType`、`SelectedCanChannel`、`SelectedCanBaudrate`、`SelectedCanfdBaudrate`、`CanfdSupported`、`BrsEnabled`、`SendIsExtended` | Bus On 后整体锁定 |
-| 运行态 | `IsBusOn`、`IsNotBusOn`、`IsBrsEnabled`、`IsExtFrameEditable`、`IsSendConfigEditable`、`CanSendEnabled` | 派生属性，驱动 XAML 的 `IsEnabled` / `Visibility` |
+| 运行态 | `IsBusOn`、`IsNotBusOn`、`IsChannelConfigEditable`、`IsBrsEnabled`、`IsExtFrameEditable`、`IsSendConfigEditable`、`CanSendEnabled` | 派生属性，驱动 XAML 的 `IsEnabled` / `Visibility`；`IsChannelConfigEditable = !IsBusOn && CanChannels.Count > 0` |
 | 统计 | `BusConfigText`、`BusLoadText`、`ErrorFrameText` | 只读；`-1` 统一显示 `--` |
 | 报文 | `Messages`、`ConcurrentQueue` 待刷缓冲、`ConcurrentDictionary` 合并表 | 展示集合与内部缓冲分离 |
 | 发送配置 | `SendId`、`SendDlc`、`SendChannel`、`SendFrameFormat`、`SendPeriod`、`IsPeriodicSendChecked`、`SendDataRows` | `SendDataRows` 为二维结构：行首 `Header`，单元格含 `Value` / `IsActive` |
@@ -416,7 +416,8 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | 属性 | 绑定目标 | 区域 |
 |---|---|---|
 | `DriverTypes` / `SelectedDriverType` | ComboBox.ItemsSource / SelectedItem | 工具行 |
-| `IsNotBusOn` | 驱动类型、通道、CAN 波特率、FD 波特率、Canfd 复选的 IsEnabled | 工具行 |
+| `IsNotBusOn` | 驱动类型、Canfd 复选的 IsEnabled | 工具行 |
+| `IsChannelConfigEditable` | 通道、CAN 波特率、FD 波特率的 IsEnabled（总线未运行且已枚举到通道） | 工具行 |
 | `IsTosunSelected` | TOSUN 按钮组 Visibility | 工具行 |
 | `CanChannels` / `SelectedCanChannel` | ComboBox.ItemsSource / SelectedItem | 工具行 |
 | `CanBaudrates` / `SelectedCanBaudrate` | ComboBox.ItemsSource / SelectedItem | 工具行 |
@@ -529,6 +530,7 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | 编号 | 验收点 | 判定 |
 |---|---|---|
 | A1 | 选驱动后通道列表随之刷新 | `CanChannels` 非空且与驱动匹配 |
+| A18 | 未检测到设备的下拉框样式 | `CanChannels` 为空时通道/波特率/FD 波特率下拉框 `IsEnabled=false`，呈现与 Bus On 后相同的灰底/灰边/灰箭头；插回设备重扫后恢复蓝色可编辑态 |
 | A2 | Bus On 后配置控件全部禁用 | 驱动/通道/波特率/FD 波特率/Canfd 复选 `IsEnabled=false` |
 | A3 | Bus On 且通道已连接后统计行显示配置文本 | `BusConfigText` 非空；负载与错误帧非 `--`。未连接、库不可用或查询失败时为 `--` |
 | A4 | 单次发送后列表出现 Tx 记录 | `Messages` 新增一条 `Direction=Tx` |

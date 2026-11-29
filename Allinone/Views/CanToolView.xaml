@@ -717,9 +717,9 @@
                     Grid.Column="3"
                     Margin="12,0,0,0"
                     DisplayMemberPath="ChannelName"
+                    IsEnabled="{Binding IsChannelConfigEditable}"
                     ItemsSource="{Binding CanChannels}"
                     SelectedItem="{Binding SelectedCanChannel}"
-                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource ToolbarComboBoxStyle}"
                     Tag="Channel" />
 
@@ -728,9 +728,9 @@
                     Grid.Column="5"
                     Margin="12,0,0,0"
                     DisplayMemberPath="DisplayName"
+                    IsEnabled="{Binding IsChannelConfigEditable}"
                     ItemsSource="{Binding CanBaudrates}"
                     SelectedItem="{Binding SelectedCanBaudrate}"
-                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource ToolbarComboBoxStyle}"
                     Tag="CAN Baudrate" />
 
@@ -738,9 +738,9 @@
                 <ComboBox
                     Grid.Column="7"
                     Margin="12,0,0,0"
+                    IsEnabled="{Binding IsChannelConfigEditable}"
                     ItemsSource="{Binding CanfdBaudrates}"
                     SelectedItem="{Binding SelectedCanfdBaudrate}"
-                    IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource ToolbarComboBoxStyle}"
                     Tag="FD Baudrate" />
 
