@@ -24,6 +24,7 @@ Allinone.sln
 ├── AGENTS.md                        # 项目指南（强制规则源）
 ├── .gitignore / .gitattributes      # 仓库配置
 ├── publish.ps1                      # 发布脚本
+├── run-uds-compliance.ps1           # UDS 合规测试 + Excel 报告生成脚本
 │
 ├── Allinone/                        # 主应用（WPF WinExe）
 │   ├── App.xaml(.cs)                # 应用入口：DI 注册 / 全局异常 / OnExit
@@ -43,7 +44,7 @@ Allinone.sln
 │   │   │   └── （域根实现：LogService，NLog 通道）
 │   │   ├── Can/                     #   CAN 域
 │   │   │   ├── Abstractions/        #     🔴 接口 + 接口配套值对象
-│   │   │   ├── Common/ Factory/ Hardware/ Manager/ Observer/ Strategy/
+│   │   │   ├── Common/ Dbc/ Factory/ Hardware/ J1939/ Manager/ Observer/ Strategy/ Trace/
 │   │   ├── Uds/                     #   UDS 域
 │   │   │   ├── Abstractions/       #     🔴 接口 + 接口配套值对象
 │   │   │   ├── Core/ Adapter/ Common/ Factory/ Pipeline/ Presentation/ Security/ Services/
@@ -84,6 +85,9 @@ Allinone.sln
 │   ├── history/                     #   历史迁移记录（Rename-To-Allinone.md）
 │   └── Directory-Structure.md       #   本规范
 │
+├── tools/                           # 独立工具（不参与主应用运行时）
+│   └── UdsComplianceReport/         #   UDS 合规报告生成器（TRX → Excel）
+│
 ├── TestResources/                   # 外部参考文件（gitignored，不入库）
 └── publish/                         # 发布产物（gitignored）
 ```
@@ -112,6 +116,7 @@ Allinone.sln
 | `Assets/` | 图标/图片 | 小写文件名图片，csproj 以 `<Resource>` 嵌入 | 文档 |
 | `Files/` | 嵌入配置 JSON | `*.json`（`EmbeddedResource`，LogicalName=`Files.xxx.json`） | 代码 |
 | `Libraries/` | 硬件 interop DLL | `*.dll`（`<Reference>`+`<EmbeddedResource>` 双登记） | 其他 |
+| `tools/{工具名}/` | 独立控制台工具/报告生成器 | `{工具名}.csproj` + 按职责拆分的 `.cs` | 主应用运行时逻辑、WPF 依赖 |
 
 ### 3.2 测试项目（Allinone.Tests/）
 
@@ -134,6 +139,12 @@ Allinone.sln
 | `docs/uds/` | UDS 域架构/合规文档 |
 | `docs/styles/` | 样式资源说明（`ComboBoxStyles_README.md`、`DataGridStyles_README.md`） |
 | `docs/guides/` | 使用指南（`UsageGuide-CanToolViewModel.md`） |
+
+### 3.4 独立工具（tools/）
+
+| 目录 | 职责 |
+|------|------|
+| `tools/UdsComplianceReport/` | UDS 合规报告生成器：读取 TRX + `docs/uds/iso14229-clause-map.json`，输出 Excel；由根目录 `run-uds-compliance.ps1` 调用 |
 
 ---
 
