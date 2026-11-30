@@ -718,64 +718,22 @@ public class CanToolViewModelTests
     #region J1939 TP 重组统计
 
     [Fact]
-    public async Task J1939Statistics_RefreshesFromReassembler()
+    public async Task J1939Reassembler_SessionStartAndEnd_ResetsSessions()
     {
-        var reassembler = new FakeJ1939Reassembler
-        {
-            CompletedCount = 3,
-            AbortedCount = 1,
-            ActiveSessionCount = 2
-        };
-        var vm = await CreateViewModelAsync(reassembler);
-        var refresh = typeof(CanToolViewModel).GetMethod("RefreshJ1939Statistics",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-
-        await DispatcherHelper.InvokeAsync(() => refresh.Invoke(vm, null));
-
-        vm.J1939CompletedCount.Should().Be(3);
-        vm.J1939AbortedCount.Should().Be(1);
-        vm.J1939ActiveSessionCount.Should().Be(2);
-        vm.J1939StatusText.Should().Be("J1939 TP: 完成 3 | 中止 1 | 会话 2");
-    }
-
-    [Fact]
-    public async Task J1939Statistics_WithoutReassembler_ShowsDisabled()
-    {
-        var vm = await CreateViewModelAsync();
-        vm.J1939StatusText.Should().Be("J1939 TP: 未启用");
-
-        var refresh = typeof(CanToolViewModel).GetMethod("RefreshJ1939Statistics",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        await DispatcherHelper.InvokeAsync(() => refresh.Invoke(vm, null));
-
-        vm.J1939StatusText.Should().Be("J1939 TP: 未启用");
-    }
-
-    [Fact]
-    public async Task J1939Statistics_SessionStartAndEnd_ResetsReassemblerAndText()
-    {
-        var reassembler = new FakeJ1939Reassembler
-        {
-            CompletedCount = 5,
-            AbortedCount = 2,
-            ActiveSessionCount = 1
-        };
+        var reassembler = new FakeJ1939Reassembler();
         var vm = await CreateViewModelAsync(reassembler);
         var attach = typeof(CanToolViewModel).GetMethod("AttachMessageObserver",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         var detach = typeof(CanToolViewModel).GetMethod("DetachMessageObserver",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
 
-        // 总线开启：清空上一次会话的重组状态并立即刷新文本
+        // 总线开启：清空上一次会话的重组状态
         await DispatcherHelper.InvokeAsync(() => attach.Invoke(vm, null));
         reassembler.ResetCalls.Should().Be(1);
-        vm.J1939StatusText.Should().Be("J1939 TP: 完成 0 | 中止 0 | 会话 0");
 
         // 总线关闭：再次清空，避免残留进行中会话
-        reassembler.CompletedCount = 4;
         await DispatcherHelper.InvokeAsync(() => detach.Invoke(vm, null));
         reassembler.ResetCalls.Should().Be(2);
-        vm.J1939StatusText.Should().Be("J1939 TP: 完成 0 | 中止 0 | 会话 0");
     }
 
     /// <summary>测试用 J1939 重组器：计数可注入，Reset 记录调用次数并归零。</summary>

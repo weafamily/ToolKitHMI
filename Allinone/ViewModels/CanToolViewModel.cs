@@ -116,12 +116,6 @@ namespace Allinone.ViewModels
         /// <summary>预览时间轴原点：本次预览首个输出帧的 Unix 微秒（0 = 尚未建立）。</summary>
         private long _previewBaseUnixUs;
 
-        // ── J1939 TP 多帧重组统计（随批量刷新节拍从重组器读取） ──
-        private long _j1939CompletedCount;
-        private long _j1939AbortedCount;
-        private int _j1939ActiveSessionCount;
-        private string _j1939StatusText = "J1939 TP: 未启用";
-
         // 热插拔重扫描守卫：设备插拔事件可能在短时间内连发（ARRIVAL + 多次通知），
         // 0=空闲，1=重扫描在途；Interlocked 保证只跑一次，在途期间的后续事件跳过
         private int _channelsRescanning;
@@ -393,7 +387,7 @@ namespace Allinone.ViewModels
                 if (SetProperty(ref _selectedCanBaudrate, value))
                 {
                     NotifyCommandState();
-                    RaisePropertyChanged(nameof(BusConfigText));
+                    RaiseBusConfigTextChanged();
                 }
             }
         }
@@ -460,7 +454,7 @@ namespace Allinone.ViewModels
 
                     NotifyCommandState();
                     RaisePropertyChanged(nameof(IsBrsEnabled));
-                    RaisePropertyChanged(nameof(BusConfigText));
+                    RaiseBusConfigTextChanged();
                 }
             }
         }
@@ -1478,59 +1472,35 @@ namespace Allinone.ViewModels
 
         #endregion
 
-        #region J1939 TP 重组统计
-
-        /// <summary>本次总线会话内成功重组完成的多帧消息数。</summary>
-        public long J1939CompletedCount
-        {
-            get => _j1939CompletedCount;
-            private set => SetProperty(ref _j1939CompletedCount, value);
-        }
-
-        /// <summary>本次总线会话内因序号错误/超时/中止而丢弃的消息数。</summary>
-        public long J1939AbortedCount
-        {
-            get => _j1939AbortedCount;
-            private set => SetProperty(ref _j1939AbortedCount, value);
-        }
-
-        /// <summary>当前进行中的 J1939 TP 重组会话数。</summary>
-        public int J1939ActiveSessionCount
-        {
-            get => _j1939ActiveSessionCount;
-            private set => SetProperty(ref _j1939ActiveSessionCount, value);
-        }
-
-        /// <summary>J1939 重组状态文本（完成/中止/进行中会话），未注入重组器时显示"未启用"。</summary>
-        public string J1939StatusText
-        {
-            get => _j1939StatusText;
-            private set => SetProperty(ref _j1939StatusText, value);
-        }
-
-        #endregion
-
         #region 报文监控
 
         /// <summary>CAN 报文列表（数据源），使用批量通知集合减少 UI 刷新频率</summary>
         public BatchObservableCollection<CanMessageModel> Messages { get; } = new();
 
         /// <summary>
-        /// 统计栏总线配置摘要：当前 CAN 波特率 + CAN/CAN FD 模式，并显式以 "TX:" 前缀标注发送 ID 格式
-        /// （标准/扩展），避免把"发送侧帧格式"误读为"总线连接配置"。
-        /// 配置变更时由相关 setter 主动通知。
+        /// 统计栏总线配置摘要：当前 CAN 波特率 + CAN/CAN FD 模式 + 发送帧格式。
+        /// 视图侧已拆分为固定宽度的独立列，避免数值变化导致整行抖动。
         /// </summary>
-        public string BusConfigText
+        public string BusConfigText => $"{BusBaudRateText} {BusModeText}   |   {BusFrameTypeText}";
+
+        /// <summary>统计栏波特率文本（未选择时显示占位符）。</summary>
+        public string BusBaudRateText => SelectedCanBaudrate != null
+            ? $"{SelectedCanBaudrate.RealValue} bit/s"
+            : $"{StatPlaceholder} bit/s";
+
+        /// <summary>统计栏总线模式（CAN / CAN FD）。</summary>
+        public string BusModeText => CanfdSupported ? "CanFd ISO" : "CAN";
+
+        /// <summary>统计栏发送帧格式（标准 / 扩展）。</summary>
+        public string BusFrameTypeText => SendIsExtended ? "Extended Frame" : "Standard Frame";
+
+        /// <summary>总线配置相关展示属性统一通知，保证拆分后的各列同步刷新。</summary>
+        private void RaiseBusConfigTextChanged()
         {
-            get
-            {
-                var baudText = SelectedCanBaudrate != null
-                    ? $"{SelectedCanBaudrate.RealValue} bit/s"
-                    : $"{StatPlaceholder} bit/s";
-                var modeText = CanfdSupported ? "CanFd ISO" : "CAN";
-                var frameText = SendIsExtended ? "Extended Frame" : "Standard Frame";
-                return $"{baudText} {modeText} | TX: {frameText}";
-            }
+            RaisePropertyChanged(nameof(BusConfigText));
+            RaisePropertyChanged(nameof(BusBaudRateText));
+            RaisePropertyChanged(nameof(BusModeText));
+            RaisePropertyChanged(nameof(BusFrameTypeText));
         }
 
         /// <summary>
@@ -1665,7 +1635,7 @@ namespace Allinone.ViewModels
                 {
                     // ID 超过 11 位范围时自动切到扩展帧，避免"输入合法但标准帧无法发送"
                     SetProperty(ref _sendIsExtended, true, nameof(SendIsExtended));
-                    RaisePropertyChanged(nameof(BusConfigText));
+                    RaiseBusConfigTextChanged();
                 }
             }
         }
@@ -1692,7 +1662,7 @@ namespace Allinone.ViewModels
                 }
 
                 if (SetProperty(ref _sendIsExtended, value))
-                    RaisePropertyChanged(nameof(BusConfigText));
+                    RaiseBusConfigTextChanged();
             }
         }
 
@@ -2526,7 +2496,6 @@ namespace Allinone.ViewModels
 
             // 新总线会话从干净的 J1939 传输会话开始
             _j1939Reassembler?.Reset();
-            RefreshJ1939Statistics();
 
             _receiveCts = new CancellationTokenSource();
 
@@ -2544,8 +2513,8 @@ namespace Allinone.ViewModels
             };
             _batchTimer.Tick += (_, _) =>
             {
-                // 重组统计独立于报文队列：队列为空时也要刷新（会话超时后活动会话数会变化）
-                RefreshJ1939Statistics();
+                // 无 TP 流量时也按墙钟清理超时会话（统计 UI 已移除，仅保留会话维护）
+                _j1939Reassembler?.Maintain(CanTime.NowUnixMicroseconds());
                 FlushMessages();
             };
             _batchTimer.Start();
@@ -2565,9 +2534,8 @@ namespace Allinone.ViewModels
             _canManager.DetachObserver(_observer);
             _observer = null;
 
-            // 总线会话结束：清空 J1939 重组会话与统计，避免下次打开前展示残留的进行中会话
+            // 总线会话结束：清空 J1939 重组会话，避免残留进行中的重组状态
             _j1939Reassembler?.Reset();
-            RefreshJ1939Statistics();
 
             _receiveCts?.Cancel();
             _receiveCts?.Dispose();
@@ -2625,28 +2593,6 @@ namespace Allinone.ViewModels
                 Interlocked.Increment(ref _droppedCount);
             }
             _messageQueue.Enqueue(model);
-        }
-
-        /// <summary>从 J1939 重组器读取统计并刷新 UI 文本（批量刷新定时器在 UI 线程调用）。</summary>
-        private void RefreshJ1939Statistics()
-        {
-            if (_j1939Reassembler == null)
-            {
-                J1939StatusText = "J1939 TP: 未启用";
-                return;
-            }
-
-            // 无 TP 流量时也按墙钟清理超时会话，避免"进行中会话数"长期停留在过期值
-            _j1939Reassembler.Maintain(CanTime.NowUnixMicroseconds());
-
-            long completed = _j1939Reassembler.CompletedCount;
-            long aborted = _j1939Reassembler.AbortedCount;
-            int active = _j1939Reassembler.ActiveSessionCount;
-
-            J1939CompletedCount = completed;
-            J1939AbortedCount = aborted;
-            J1939ActiveSessionCount = active;
-            J1939StatusText = $"J1939 TP: 完成 {completed} | 中止 {aborted} | 会话 {active}";
         }
 
         /// <summary>批量刷新消息到 UI（由 DispatcherTimer 在 UI 线程调用）</summary>

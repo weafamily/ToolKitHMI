@@ -646,7 +646,7 @@
                     <RowDefinition Height="36" />
                     <!--  细分隔线  -->
                     <RowDefinition Height="1" />
-                    <!--  J1939 TP 重组统计行  -->
+                    <!--  统计信息行  -->
                     <RowDefinition Height="28" />
                 </Grid.RowDefinitions>
                 <Grid Grid.Row="0" VerticalAlignment="Center">
@@ -789,7 +789,7 @@
                     <ColumnDefinition Width="Auto" />
                     <!--  弹性空间  -->
                     <ColumnDefinition Width="*" />
-                    <!--  右侧：统计信息  -->
+                    <!--  预留列（统计信息已移至底部统计行）  -->
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -914,56 +914,7 @@
                     </Border>
                 </StackPanel>
 
-                <!--  右侧统计信息（总线配置 + 负载率 + 错误帧）  -->
-                <TextBlock
-                    Grid.Column="3"
-                    Margin="0,0,8,0"
-                    VerticalAlignment="Center"
-                    Style="{StaticResource ToolbarStatLabelStyle}">
-                    <!--  总线配置摘要：波特率 + CAN/CAN FD 模式 + 帧类型（与同行文字同色，不做蓝色强调）  -->
-                    <Run
-                        FontWeight="SemiBold"
-                        Text="{Binding BusConfigText, Mode=OneWay}" />
-                    <Run FontWeight="SemiBold" Text="   |   Bus Load: " />
-                    <!--  负载率数值由 VM 输出；单位 % 固定在视图层，仅在数值有效时显示，避免占位符后遗留空单位  -->
-                    <Run
-                        FontWeight="SemiBold"
-                        Text="{Binding BusLoadText, Mode=OneWay}" />
-                    <Run>
-                        <Run.Style>
-                            <Style TargetType="Run">
-                                <Setter Property="Text" Value=" %" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding BusLoadText}" Value="--">
-                                        <Setter Property="Text" Value="" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Run.Style>
-                    </Run>
-                    <!--  错误帧标签与 VM 语义对齐：统计的是自本次连接起累计的 RX 错误帧事件（ACK/位填充/CRC 等），
-                          并非仅 ACK 错误，故使用通用的 "Error Frames" 而非 "Rx Ack Error Count"。  -->
-                    <Run FontWeight="SemiBold" Text="   |   Error Frames: " />
-                    <!--  自本次连接起累计 RX 错误帧事件数（TSMaster 错误帧回调，对端无应答时 ACK 错误为主，同 TOSUN 工具 ACK_error 计数行）；颜色与同行文字一致  -->
-                    <Run
-                        FontWeight="SemiBold"
-                        Text="{Binding ErrorFrameText, Mode=OneWay}" />
-                    <!--  控制器状态（Active/Warning/Passive/BusOff），能力位不支持时显示占位符  -->
-                    <Run FontWeight="SemiBold" Text="   |   State: " />
-                    <Run
-                        FontWeight="SemiBold"
-                        Text="{Binding BusStateText, Mode=OneWay}" />
-                    <!--  TEC/REC 错误计数器，未知项显示占位符  -->
-                    <Run FontWeight="SemiBold" Text="   |   TEC/REC: " />
-                    <Run
-                        FontWeight="SemiBold"
-                        Text="{Binding ErrorCountersText, Mode=OneWay}" />
-                    <!--  P2-3：最近一次结构化总线错误（子类型 + 可选 TX 方向 + 本次连接累计次数）  -->
-                    <Run FontWeight="SemiBold" Text="   |   Last Bus Err: " />
-                    <Run
-                        FontWeight="SemiBold"
-                        Text="{Binding LastBusErrorText, Mode=OneWay}" />
-                </TextBlock>
+
             </Grid>
 
             <!--  回放过滤与进度行：启动回放时按记录通道/ID 过滤，并展示当前循环进度  -->
@@ -1021,16 +972,158 @@
                     Text="{Binding ReplayProgressText, Mode=OneWay}" />
             </Grid>
 
-            <!--  J1939 TP 多帧重组统计（完成 / 中止 / 进行中会话）  -->
+            <!--  总线统计行：靠右显示；固定列宽避免数值变化推动分隔线  -->
             <Border Grid.Row="5" Height="1" Background="{StaticResource CanToolDividerBrush}" />
-            <TextBlock
+            <Grid
                 Grid.Row="6"
-                Margin="0,4,0,4"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Center"
-                Style="{StaticResource ToolbarStatLabelStyle}"
-                Text="{Binding J1939StatusText, Mode=OneWay}"
-                ToolTip="J1939 传输协议（TP.CM/TP.DT）被动重组统计：完成 = 成功还原的多帧消息数；中止 = 序号错误 / 超时 / 显式中止丢弃数；会话 = 当前进行中的重组会话数。统计按总线会话重置。" />
+                Margin="0,0,8,0"
+                VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <!--  左侧弹性空白：把统计块推到右侧  -->
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid
+                    Grid.Column="1"
+                    TextElement.FontWeight="SemiBold">
+                <Grid.Resources>
+                    <Style x:Key="CanToolStatSeparatorStyle" TargetType="Border">
+                        <Setter Property="Width" Value="1" />
+                        <Setter Property="Height" Value="14" />
+                        <Setter Property="Margin" Value="8,0" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Background" Value="{StaticResource CanToolDividerBrush}" />
+                    </Style>
+                </Grid.Resources>
+                <Grid.ColumnDefinitions>
+                    <!--  结构/标签列：内容自适应，保持自然间距  -->
+                    <ColumnDefinition Width="Auto" />  <!-- 波特率 -->
+                    <ColumnDefinition Width="Auto" />  <!-- 分隔线 -->
+                    <ColumnDefinition Width="Auto" />  <!-- 模式 -->
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- 帧格式 -->
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- Bus Load 标签 -->
+                    <ColumnDefinition Width="46" />    <!-- Bus Load 数值（定宽防抖） -->
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- State 标签 -->
+                    <ColumnDefinition Width="52" />    <!-- State 数值（定宽防抖） -->
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- TEC/REC 标签 -->
+                    <ColumnDefinition Width="56" />    <!-- TEC/REC 数值（定宽防抖） -->
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- Error Frames 标签 -->
+                    <ColumnDefinition Width="52" />    <!-- Error Frames 数值（定宽防抖） -->
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- Last Bus Err 标签 -->
+                    <ColumnDefinition Width="Auto" MinWidth="150" MaxWidth="180" />  <!-- Last Bus Err 数值（自适应，150~180） -->
+                </Grid.ColumnDefinitions>
+
+                <TextBlock
+                    Grid.Column="0"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding BusBaudRateText, Mode=OneWay}" />
+                <Border Grid.Column="1" Style="{StaticResource CanToolStatSeparatorStyle}" />
+                <TextBlock
+                    Grid.Column="2"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding BusModeText, Mode=OneWay}" />
+                <Border Grid.Column="3" Style="{StaticResource CanToolStatSeparatorStyle}" />
+                <TextBlock
+                    Grid.Column="4"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding BusFrameTypeText, Mode=OneWay}" />
+                <Border Grid.Column="5" Style="{StaticResource CanToolStatSeparatorStyle}" />
+
+                <TextBlock
+                    Grid.Column="6"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="Bus Load: " />
+                <!--  数值定宽右对齐；单位 % 仅在数值有效时显示，列宽固定不影响分隔线  -->
+                <TextBlock
+                    Grid.Column="7"
+                    HorizontalAlignment="Stretch"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    TextAlignment="Left">
+                    <Run Text="{Binding BusLoadText, Mode=OneWay}" />
+                    <Run>
+                        <Run.Style>
+                            <Style TargetType="Run">
+                                <Setter Property="Text" Value=" %" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding BusLoadText}" Value="--">
+                                        <Setter Property="Text" Value="" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Run.Style>
+                    </Run>
+                </TextBlock>
+                <Border Grid.Column="8" Style="{StaticResource CanToolStatSeparatorStyle}" />
+
+                <!--  控制器状态（Active/Warning/Passive/BusOff）  -->
+                <TextBlock
+                    Grid.Column="9"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="Bus State: " />
+                <TextBlock
+                    Grid.Column="10"
+                    HorizontalAlignment="Stretch"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding BusStateText, Mode=OneWay}"
+                    TextAlignment="Left" />
+                <Border Grid.Column="11" Style="{StaticResource CanToolStatSeparatorStyle}" />
+
+                <!--  TEC/REC 错误计数器，未知项显示占位符  -->
+                <TextBlock
+                    Grid.Column="12"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="TEC/REC: " />
+                <TextBlock
+                    Grid.Column="13"
+                    HorizontalAlignment="Stretch"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding ErrorCountersText, Mode=OneWay}"
+                    TextAlignment="Left" />
+                <Border Grid.Column="14" Style="{StaticResource CanToolStatSeparatorStyle}" />
+
+                <!--  自本次连接起累计 RX 错误帧事件数（ACK/位填充/CRC 等），并非仅 ACK 错误  -->
+                <TextBlock
+                    Grid.Column="15"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="Error Frames: " />
+                <TextBlock
+                    Grid.Column="16"
+                    HorizontalAlignment="Stretch"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding ErrorFrameText, Mode=OneWay}"
+                    TextAlignment="Left" />
+                <Border Grid.Column="17" Style="{StaticResource CanToolStatSeparatorStyle}" />
+
+                <!--  P2-3：最近一次结构化总线错误；宽度受限，超长时省略并用 ToolTip 展示全文  -->
+                <TextBlock
+                    Grid.Column="18"
+                    HorizontalAlignment="Left"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="Last Bus Err: " />
+                <TextBlock
+                    Grid.Column="19"
+                    Margin="0,0,2,0"
+                    HorizontalAlignment="Stretch"
+                    Style="{StaticResource ToolbarStatLabelStyle}"
+                    Text="{Binding LastBusErrorText, Mode=OneWay}"
+                    TextAlignment="Left"
+                    TextTrimming="CharacterEllipsis"
+                    ToolTip="{Binding LastBusErrorText}" />
+                </Grid>
+            </Grid>
             </Grid>
         </Border>
 
@@ -1572,98 +1665,137 @@
                                             </StackPanel>
                                         </Grid>
 
-                                        <!--  第二行：通道 / 帧类型  -->
+                                        <!--  第二行：通道 / 周期(ms)  -->
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock
-                                                    Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="Channel" />
-                                                <!--  周期发送运行中锁定发送通道：否则运行期改选通道会让停止流程停错通道、
-                                                      旧通道周期任务残留（Manager 同一时刻仅连接一个通道）。  -->
-                                                <ComboBox
-                                                    ItemsSource="{Binding SendChannelOptions}"
-                                                    IsEnabled="{Binding IsSendConfigEditable}"
-                                                    SelectedValue="{Binding SendChannel}"
-                                                    Style="{StaticResource PanelComboBoxStyle}" />
-                                            </StackPanel>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="26" />
+                                            </Grid.RowDefinitions>
 
-                                            <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                                                <TextBlock
-                                                    Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="Frame Format" />
-                                                <ComboBox
-                                                    ItemsSource="{Binding FrameFormats}"
-                                                    SelectedItem="{Binding SendFrameFormat}"
-                                                    IsEnabled="{Binding IsSendConfigEditable}"
-                                                    Style="{StaticResource PanelComboBoxStyle}" />
-                                            </StackPanel>
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="0"
+                                                Style="{StaticResource PanelFieldLabelStyle}"
+                                                Text="Channel" />
+                                            <!--  周期发送运行中锁定发送通道：否则运行期改选通道会让停止流程停错通道、
+                                                  旧通道周期任务残留（Manager 同一时刻仅连接一个通道）。  -->
+                                            <ComboBox
+                                                Grid.Row="1"
+                                                Grid.Column="0"
+                                                ItemsSource="{Binding SendChannelOptions}"
+                                                IsEnabled="{Binding IsSendConfigEditable}"
+                                                SelectedValue="{Binding SendChannel}"
+                                                Style="{StaticResource PanelComboBoxStyle}" />
+
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="1"
+                                                Margin="12,0,0,0"
+                                                Style="{StaticResource PanelFieldLabelStyle}"
+                                                Text="Period" />
+                                            <ComboBox
+                                                Grid.Row="1"
+                                                Grid.Column="1"
+                                                Margin="12,0,0,0"
+                                                ItemStringFormat="{}{0} ms"
+                                                ItemsSource="{Binding PeriodOptions}"
+                                                SelectedItem="{Binding SendPeriod}"
+                                                IsEnabled="{Binding IsPeriodicSendMode}"
+                                                Style="{StaticResource PanelComboBoxStyle}" />
                                         </Grid>
 
-                                        <!--  第三行：周期(ms) / 周期发送  -->
-                                        <Grid Margin="0,0,0,8" UseLayoutRounding="True">
+                                        <!--  第三行：帧格式 / ExtFrame  -->
+                                        <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock
-                                                    Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="Period" />
-                                                <ComboBox
-                                                    ItemStringFormat="{}{0} ms"
-                                                    ItemsSource="{Binding PeriodOptions}"
-                                                    SelectedItem="{Binding SendPeriod}"
-                                                    IsEnabled="{Binding IsPeriodicSendMode}"
-                                                    Style="{StaticResource PanelComboBoxStyle}" />
-                                                <controls:LabeledCheckBox
-                                                    Margin="0,6,0,0"
-                                                    BoxPosition="Left"
-                                                    Content="ExtFrame"
-                                                    IsChecked="{Binding SendIsExtended}"
-                                                    IsEnabled="{Binding IsExtFrameEditable}"
-                                                    Style="{StaticResource LabeledCheckBoxStyle}"
-                                                    ToolTip="发送扩展帧（29 位 ID）；Bus On 后锁定" />
-                                            </StackPanel>
-                                            <!--  发送模式：标准下拉框（单次发送 / 周期发送）。
-                                                  选中“单次发送”不自动发送，由浮层外无按钮设计改为下拉选择；
-                                                  周期运行中下拉框整体禁用，禁止切到单次（VM 侧 setter 兜底回弹）。  -->
-                                            <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                                                <TextBlock
-                                                    Style="{StaticResource PanelFieldLabelStyle}"
-                                                    Text="Send Mode" />
-                                                <ComboBox
-                                                    x:Name="SendModeComboBox"
-                                                    SelectedValue="{Binding SendMode, Mode=TwoWay}"
-                                                    SelectedValuePath="Content"
-                                                    Style="{StaticResource PanelComboBoxStyle}"
-                                                    ToolTip="周期运行中不可切换为 Single；请先取消“周期运行”">
-                                                    <ComboBoxItem
-                                                        Content="{x:Static vm:CanSendMode.Single}"
-                                                        IsEnabled="{Binding DataContext.CanSelectSingleMode, ElementName=SendModeComboBox}"
-                                                        ToolTip="点击立即发送一帧；周期运行中不可切换">
-                                                        <b:Interaction.Behaviors>
-                                                            <behaviors:ComboBoxItemPreviewCommandBehavior Command="{Binding DataContext.SendCommand, ElementName=SendModeComboBox}" />
-                                                        </b:Interaction.Behaviors>
-                                                    </ComboBoxItem>
-                                                    <ComboBoxItem Content="{x:Static vm:CanSendMode.Period}" />
-                                                </ComboBox>
-                                                <controls:LabeledCheckBox
-                                                    Margin="0,6,0,0"
-                                                    BoxPosition="Left"
-                                                    Content="周期运行"
-                                                    IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
-                                                    IsEnabled="{Binding IsPeriodicSendMode}"
-                                                    Style="{StaticResource LabeledCheckBoxStyle}"
-                                                    ToolTip="勾选启动周期发送，取消停止" />
-                                            </StackPanel>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="26" />
+                                            </Grid.RowDefinitions>
+
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="0"
+                                                Style="{StaticResource PanelFieldLabelStyle}"
+                                                Text="Frame Format" />
+                                            <ComboBox
+                                                Grid.Row="1"
+                                                Grid.Column="0"
+                                                ItemsSource="{Binding FrameFormats}"
+                                                SelectedItem="{Binding SendFrameFormat}"
+                                                IsEnabled="{Binding IsSendConfigEditable}"
+                                                Style="{StaticResource PanelComboBoxStyle}" />
+                                            <controls:LabeledCheckBox
+                                                Grid.Row="1"
+                                                Grid.Column="1"
+                                                Margin="12,0,0,0"
+                                                VerticalAlignment="Center"
+                                                BoxPosition="Left"
+                                                Content="ExtFrame"
+                                                IsChecked="{Binding SendIsExtended}"
+                                                IsEnabled="{Binding IsExtFrameEditable}"
+                                                Style="{StaticResource LabeledCheckBoxStyle}"
+                                                ToolTip="发送扩展帧（29 位 ID）；Bus On 后锁定" />
                                         </Grid>
 
-                                        <!--  Data 区域  -->
+                                        <!--  第四行：发送模式 / 周期运行
+                                              发送模式为标准下拉框（Single / Period）；周期运行仅周期模式下可用。  -->
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="26" />
+                                            </Grid.RowDefinitions>
+
+                                            <TextBlock
+                                                Grid.Row="0"
+                                                Grid.Column="0"
+                                                Style="{StaticResource PanelFieldLabelStyle}"
+                                                Text="Send Mode" />
+                                            <ComboBox
+                                                x:Name="SendModeComboBox"
+                                                Grid.Row="1"
+                                                Grid.Column="0"
+                                                SelectedValue="{Binding SendMode, Mode=TwoWay}"
+                                                SelectedValuePath="Content"
+                                                Style="{StaticResource PanelComboBoxStyle}"
+                                                ToolTip="周期运行中不可切换为 Single；请先取消“周期运行”">
+                                                <ComboBoxItem
+                                                    Content="{x:Static vm:CanSendMode.Single}"
+                                                    IsEnabled="{Binding DataContext.CanSelectSingleMode, ElementName=SendModeComboBox}"
+                                                    ToolTip="点击立即发送一帧；周期运行中不可切换">
+                                                    <b:Interaction.Behaviors>
+                                                        <behaviors:ComboBoxItemPreviewCommandBehavior Command="{Binding DataContext.SendCommand, ElementName=SendModeComboBox}" />
+                                                    </b:Interaction.Behaviors>
+                                                </ComboBoxItem>
+                                                <ComboBoxItem Content="{x:Static vm:CanSendMode.Period}" />
+                                            </ComboBox>
+                                            <controls:LabeledCheckBox
+                                                Grid.Row="1"
+                                                Grid.Column="1"
+                                                Margin="12,0,0,0"
+                                                VerticalAlignment="Center"
+                                                BoxPosition="Left"
+                                                Content="周期运行"
+                                                IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
+                                                IsEnabled="{Binding IsPeriodicSendMode}"
+                                                Style="{StaticResource LabeledCheckBoxStyle}"
+                                                ToolTip="勾选启动周期发送，取消停止" />
+                                        </Grid>
+
+                                        <!--  Data 区域：下方首行是 26px 高的输入行，11px 标题在其中垂直居中，
+                                              自身已带约 6px 行内留白；这里用 2px 底部边距补足，使 Data 上下的视觉间距一致  -->
                                         <TextBlock
+                                            Margin="0,0,0,2"
                                             Style="{StaticResource PanelFieldLabelStyle}"
                                             Text="Data" />
 
