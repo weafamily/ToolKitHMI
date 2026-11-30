@@ -864,6 +864,8 @@
                     Margin="12,0,0,0"
                     VerticalAlignment="Center"
                     Orientation="Horizontal">
+                    <TextBlock VerticalAlignment="Center" Style="{StaticResource ToolbarStatLabelStyle}"
+                               Text="{Binding DisconnectNotice}" />
                     <TextBlock
                         MaxWidth="150"
                         Margin="0,0,10,0"

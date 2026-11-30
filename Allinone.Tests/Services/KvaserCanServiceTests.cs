@@ -43,8 +43,114 @@ namespace Allinone.Tests.Services
             var rtCts = new CancellationTokenSource();
             rtType.GetProperty("Cts")!.SetValue(rt, rtCts);
             channels[0] = rt;
+            Func<int, Canlib.canStatus> ok = _ => Canlib.canStatus.canOK;
+            typeof(KvaserCanService).GetField("_busOff", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, ok);
+            typeof(KvaserCanService).GetField("_closeHandle", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, ok);
 
             return (service, rtCts, rtType, rt);
+        }
+
+        [Fact]
+        public async Task BlockedReadThenBlockedClose_DoNotReleaseRuntimeAtCallerTimeout()
+        {
+            var (service, cts, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            using var readGate = new ManualResetEventSlim();
+            using var closeGate = new ManualResetEventSlim();
+            var readEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int closes = 0;
+            Canlib.canStatus Read(int handle, byte[] buffer, out int id, out int dlc, out int flags, out long time)
+            {
+                id = dlc = flags = 0;
+                time = 0;
+                readEntered.TrySetResult();
+                if (!readGate.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException();
+                return Canlib.canStatus.canERR_NOMSG;
+            }
+            Func<int, Canlib.canStatus> close = _ =>
+            {
+                Interlocked.Increment(ref closes);
+                closeEntered.TrySetResult();
+                return closeGate.Wait(TimeSpan.FromSeconds(8)) ? Canlib.canStatus.canOK : Canlib.canStatus.canERR_TIMEOUT;
+            };
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var reader = typeof(KvaserCanService).GetField("_frameReader", fields)!;
+            var method = ((ReadDelegate)Read);
+            reader.SetValue(service, method.Method.CreateDelegate(reader.FieldType, method.Target));
+            typeof(KvaserCanService).GetField("_closeHandle", fields)!.SetValue(service, close);
+            try
+            {
+                await service.StartReceiveAsync(0);
+                await readEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                var cleanup = service.DisconnectAsync(0);
+                await Assert.ThrowsAsync<TimeoutException>(() => cleanup.WaitAsync(TimeSpan.FromMilliseconds(50)));
+                closes.Should().Be(0, "读取仍占用句柄");
+                readGate.Set();
+                await closeEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                await Assert.ThrowsAsync<TimeoutException>(() => cleanup.WaitAsync(TimeSpan.FromMilliseconds(50)));
+                service.GetConnectedChannels().Should().Equal(0);
+                cts.Token.IsCancellationRequested.Should().BeTrue();
+                closeGate.Set();
+                await cleanup.WaitAsync(TimeSpan.FromSeconds(3));
+                closes.Should().Be(1);
+                service.GetConnectedChannels().Should().BeEmpty();
+            }
+            finally { readGate.Set(); closeGate.Set(); }
+        }
+
+        private delegate Canlib.canStatus ReadDelegate(int handle, byte[] buffer, out int id, out int dlc,
+            out int flags, out long time);
+
+        [Fact]
+        public async Task OpenRollbackFailure_PreservesPrimaryAndCleanupErrorsAndHandle()
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var close = typeof(KvaserCanService).GetField("_closeHandle", flags)!;
+            var handles = new List<int>();
+            close.SetValue(service, (Func<int, Canlib.canStatus>)(h =>
+            {
+                handles.Add(h);
+                return handles.Count == 1 ? Canlib.canStatus.canERR_DRIVER : Canlib.canStatus.canOK;
+            }));
+            var primary = new CanServiceException("SetBusParams failed", -1, "Kvaser", CanErrorDomain.Kvaser);
+            var rollback = typeof(KvaserCanService).GetMethod("RollbackOpenChannel", flags)!;
+            var error = Assert.IsType<CanServiceException>(Assert.Throws<TargetInvocationException>(
+                () => rollback.Invoke(service, [1, 4321, primary])).InnerException);
+            error.ErrorCode.Should().Be(-1);
+            var causes = Assert.IsType<AggregateException>(error.InnerException).InnerExceptions;
+            causes[0].Should().BeSameAs(primary);
+            Assert.IsType<CanServiceException>(causes[1]).ErrorCode.Should().Be((int)Canlib.canStatus.canERR_DRIVER);
+            service.GetConnectedChannels().Should().Contain(1);
+            await service.DisconnectAsync(1);
+            handles.Should().Equal(4321, 4321);
+            service.GetConnectedChannels().Should().NotContain(1);
+        }
+
+        [Fact]
+        public async Task CloseNotConfirmed_RetainsOriginalHandleUntilRetry()
+        {
+            var (service, cts, _, _) = CreateServiceWithInjectedChannel();
+            using (service)
+            {
+                var handles = new List<int>();
+                Func<int, Canlib.canStatus> close = h =>
+                {
+                    handles.Add(h);
+                    return handles.Count == 1 ? Canlib.canStatus.canERR_DRIVER : Canlib.canStatus.canERR_INVHANDLE;
+                };
+                typeof(KvaserCanService).GetField("_closeHandle", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(service, close);
+                var failure = await Assert.ThrowsAsync<CanServiceException>(() => service.DisconnectAsync(0));
+                failure.ErrorCode.Should().Be((int)Canlib.canStatus.canERR_DRIVER);
+                service.GetConnectedChannels().Should().Equal(0);
+                cts.Token.IsCancellationRequested.Should().BeTrue();
+                await service.DisconnectAsync(0);
+                handles.Should().Equal(12345, 12345);
+                service.GetConnectedChannels().Should().BeEmpty();
+            }
         }
 
         [Fact]

@@ -43,14 +43,32 @@ namespace Allinone.Tests.Globals
         }
 
         [Fact]
-        public void Release_AfterDispose_DoesNotThrow()
+        public async Task Close_WithSlowHolder_RejectsWaitersWithoutReportingDrain()
         {
-            // 回归 P0-4 核心场景：锁已关闭后在途持有者释放执行权——必须幂等不抛
             var gate = new AsyncExecutionGate();
-            gate.Dispose();
+            using var holder = await gate.AcquireAsync();
+            var waiters = Enumerable.Range(0, 3).Select(_ => gate.AcquireAsync()).ToArray();
+            var close = gate.DisposeAsync().AsTask();
+            foreach (var waiting in waiters)
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(1)));
+            await Task.Run(gate.Dispose).WaitAsync(TimeSpan.FromSeconds(5));
+            close.IsCompleted.Should().BeFalse("同步等待超时只允许调用方返回");
+            holder.Dispose();
+            await close.WaitAsync(TimeSpan.FromSeconds(1));
+        }
 
-            gate.Release();
-            gate.Release();
+        [Fact]
+        public async Task DuplicateHandleRelease_DoesNotAdmitSecondHolder()
+        {
+            using var gate = new AsyncExecutionGate();
+            var old = await gate.AcquireAsync();
+            old.Dispose();
+            using var current = await gate.AcquireAsync();
+            old.Dispose();
+            var waiting = gate.AcquireAsync();
+            waiting.IsCompleted.Should().BeFalse();
+            current.Dispose();
+            using var next = await waiting.WaitAsync(TimeSpan.FromSeconds(1));
         }
 
         [Fact]

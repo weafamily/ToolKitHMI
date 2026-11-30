@@ -129,7 +129,8 @@ namespace Allinone.Services.Can.Hardware
 
         #endregion
 
-        private static int _libRefCount;
+        private static readonly LibraryLifetime Library = new();
+        // 只保护回调保活集合，不在此锁内调用厂商 API。
         private static readonly object _libLock = new();
         // 注销失败时原生侧仍可能持有函数指针；仅在最后一个库使用者完成卸载后解除保活。
         private static readonly List<TCANFDQueueEvent_Win32> RetiredRxCallbacks = new();
@@ -226,6 +227,32 @@ namespace Allinone.Services.Can.Hardware
         /// volatile 保证跨线程可见性（Dispose 可能在不同线程调用）。
         /// </summary>
         private volatile bool _isGloballyConnected;
+        // 库引用可共享，物理连接不可共享。令牌不引用服务实例；同一实例仍可打开多个逻辑通道。
+        private static object? _connectionOwner;
+        private readonly object _connectionToken = new();
+
+        private void ReserveConnection()
+        {
+            var owner = Interlocked.CompareExchange(ref _connectionOwner, _connectionToken, null);
+            if (owner != null && !ReferenceEquals(owner, _connectionToken))
+                throw new CanServiceException("TOSUN 全局连接正由另一实例使用或等待清理",
+                    hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+        }
+
+        private void ReleaseConnectionIfIdle()
+        {
+            if (!_isGloballyConnected && !_disconnectPending)
+                Interlocked.CompareExchange(ref _connectionOwner, null, _connectionToken);
+        }
+
+        private void DisconnectOwnedConnection(int channel, Func<int> disconnect)
+        {
+            if (!_isGloballyConnected && !_disconnectPending) return;
+            _disconnectPending = true;
+            EnsureNativeSuccess(disconnect(), channel, "断开硬件");
+            _isGloballyConnected = false;
+            _disconnectPending = false;
+        }
         // 最后一个通道的物理断开未确认；禁止再次配置/启动，直到同一上下文重试成功。
         private volatile bool _disconnectPending;
 
@@ -341,8 +368,7 @@ namespace Allinone.Services.Can.Hardware
             // 1) 标记库不可用，防止后续调用继续崩溃
             _libraryAvailable = false;
             
-            // 2) 重置全局连接状态
-            _isGloballyConnected = false;
+            // 连接状态保留至厂商确认断开。
             
             // 3) 清理通道状态
             lock (_chLock)
@@ -364,7 +390,7 @@ namespace Allinone.Services.Can.Hardware
             UnregisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
             
             // 5) 尝试断开硬件（可能失败，但必须尝试）；致命异常仍向上传播（AGENTS §5.2）
-            try { OfficialTsMasterApi.tsapp_disconnect(); }
+            try { DisconnectOwnedConnection(-1, OfficialTsMasterApi.tsapp_disconnect); }
             catch (Exception ex)
             {
                 if (FatalExceptionClassifier.IsFatal(ex)) throw;
@@ -701,6 +727,107 @@ namespace Allinone.Services.Can.Hardware
             public static extern IntPtr LoadLibrary(string lpFileName);
         }
 
+        /// <summary>管理进程级运行库的首开、末关；未提交的初始化不能被其他实例借用。</summary>
+        private sealed class LibraryLifetime
+        {
+            // 只保护引用计数及转换标志。厂商调用在锁外执行，不与回调集合锁嵌套。
+            private readonly object _state = new();
+            private int _references;
+            private bool _transition;
+            private bool _unconfirmed;
+
+            public void Acquire(Func<int> initialize, Func<int> add, Func<int> select, Action finalize)
+            {
+                lock (_state)
+                {
+                    while (_transition)
+                    {
+                        if (!Monitor.Wait(_state, TimeSpan.FromSeconds(3)))
+                            throw new TimeoutException("等待 TOSUN 运行库初始化或卸载超时");
+                    }
+                    if (_unconfirmed)
+                        throw new InvalidOperationException("TOSUN 运行库状态未确认，请重启应用");
+                    if (_references > 0)
+                    {
+                        _references++;
+                        return;
+                    }
+                    _transition = true;
+                }
+
+                bool initialized = false, committed = false, uncertain = true;
+                try
+                {
+                    int code = initialize();
+                    uncertain = false; // 初始化明确返回才可解释其结果；抛异常不能证明未取得库。
+                    Check(code, "initialize_lib_tsmaster");
+                    initialized = true;
+                    uncertain = true;
+                    Check(add(), "tsapp_add_application");
+                    Check(select(), "tsapp_set_current_application");
+                    committed = true;
+                    uncertain = false;
+                }
+                catch (Exception failure) when (!FatalExceptionClassifier.IsFatal(failure))
+                {
+                    if (initialized)
+                    {
+                        try
+                        {
+                            finalize();
+                            uncertain = false;
+                        }
+                        catch (Exception rollback) when (!FatalExceptionClassifier.IsFatal(rollback))
+                        {
+                            throw new AggregateException("TOSUN 初始化失败，回滚未确认，请重启应用", failure, rollback);
+                        }
+                    }
+                    throw;
+                }
+                finally
+                {
+                    lock (_state)
+                    {
+                        _references = committed ? 1 : 0;
+                        _unconfirmed = uncertain;
+                        _transition = false;
+                        Monitor.PulseAll(_state);
+                    }
+                }
+            }
+
+            private static void Check(int code, string operation)
+            {
+                if (code != 0)
+                    throw new CanServiceException($"[TOSUN] {operation} 失败 (code={code})",
+                        code, "TOSUN", CanErrorDomain.Tosun);
+            }
+
+            public void Release(Action finalize)
+            {
+                lock (_state)
+                {
+                    if (--_references != 0) return;
+                    _transition = true;
+                }
+                bool confirmed = false;
+                try
+                {
+                    finalize();
+                    confirmed = true;
+                }
+                finally
+                {
+                    lock (_state)
+                    {
+                        _unconfirmed = !confirmed;
+                        _transition = false;
+                        Monitor.PulseAll(_state);
+                    }
+                }
+            }
+        }
+
         private void InitLibrary()
         {
             try
@@ -713,21 +840,12 @@ namespace Allinone.Services.Can.Hardware
                     return;
                 }
 
-                lock (_libLock)
-                {
-                    if (_libRefCount == 0)
-                    {
-                        int ret = RunNative(() => OfficialTsMasterApi.initialize_lib_tsmaster(_appName));
-                        if (ret != 0) { throw new InvalidOperationException($"TSMaster init fail ret={ret}"); }
-                        ret = RunNative(() => OfficialTsMasterApi.tsapp_add_application(_appName));
-                        if (ret != 0) { throw new InvalidOperationException($"tsapp_add_application fail ret={ret}"); }
-                        ret = RunNative(() => OfficialTsMasterApi.tsapp_set_current_application(_appName));
-                        if (ret != 0) { throw new InvalidOperationException($"tsapp_set_current_application fail ret={ret}"); }
-                        _log?.Info($"[TOSUN] Library init OK ({(UseReceiveCallback ? "callback" : "FIFO")} mode)");
-                    }
-                    _libRefCount++;
-                    _ownsLibraryReference = true;
-                }
+                Library.Acquire(
+                    () => RunNative(() => OfficialTsMasterApi.initialize_lib_tsmaster(_appName)),
+                    () => RunNative(() => OfficialTsMasterApi.tsapp_add_application(_appName)),
+                    () => RunNative(() => OfficialTsMasterApi.tsapp_set_current_application(_appName)),
+                    () => RunNative(OfficialTsMasterApi.finalize_lib_tsmaster));
+                _ownsLibraryReference = true;
                 _libraryAvailable = true;
 
                 // FIFO 模式需启用接收 FIFO（Callback 模式不需要）
@@ -738,50 +856,34 @@ namespace Allinone.Services.Can.Hardware
                         RunNative(() => OfficialTsMasterApi.tsfifo_enable_receive_fifo());
                         _log?.Info("[TOSUN] FIFO 接收已启用");
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
                     {
                         _log?.Warn($"[TOSUN] tsfifo_enable_receive_fifo 失败: {ex.Message}");
                     }
                 }
             }
-            catch (AccessViolationException ex)
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
-                _log?.Error($"[TOSUN] 库初始化时发生内存访问异常 (AccessViolationException): {ex.Message}");
-                _log?.Error($"[TOSUN] 可能原因: TSMaster 驱动损坏、DLL 位宽不匹配或系统内存问题");
-                _libraryAvailable = false;
-            }
-            catch (SEHException ex)
-            {
-                _log?.Error($"[TOSUN] TSMaster 底层异常（驱动崩溃或设备未连接）: {ex.Message}");
-                _libraryAvailable = false;
-            }
-            catch (Exception ex)
-            {
-                _log?.Error($"[TOSUN] TSMaster 库加载失败: {ex.Message}");
+                _log?.Error(ex, "[TOSUN] 运行库加载失败");
                 _libraryAvailable = false;
             }
         }
 
         private void FiniLibrary()
         {
-            lock (_libLock)
+            if (!_ownsLibraryReference) return;
+            _ownsLibraryReference = false;
+            Library.Release(() =>
             {
-                if (!_ownsLibraryReference) return;
-                _ownsLibraryReference = false;
-                if (--_libRefCount == 0)
+                if (!UseReceiveCallback)
+                    OfficialTsMasterApi.tsfifo_disable_receive_fifo();
+                OfficialTsMasterApi.finalize_lib_tsmaster();
+                lock (_libLock)
                 {
-                    // FIFO 模式需禁用接收 FIFO（Callback 模式不需要）
-                    if (!UseReceiveCallback)
-                    {
-                        OfficialTsMasterApi.tsfifo_disable_receive_fifo();
-                        _log?.Info("[TOSUN] FIFO 接收已禁用");
-                    }
-                    OfficialTsMasterApi.finalize_lib_tsmaster();
                     RetiredRxCallbacks.Clear();
                     UsbCallbackRoots.Clear();
-                    _log?.Info("[TOSUN] Library unloaded");
                 }
-            }
+            });
         }
 
         /// <summary>
@@ -1290,6 +1392,7 @@ namespace Allinone.Services.Can.Hardware
             CheckLibrary();
             return await Task.Run(() =>
             {
+                ReserveConnection();
                 try
                 {
                     // ========== Step 1: 解析映射参数（唯一来源 = TSCAN server 真实缓存映射） ==========
@@ -1430,7 +1533,10 @@ namespace Allinone.Services.Can.Hardware
                     // 使用 _isGloballyConnected 标记避免重复调用导致已连接通道被重新连接。
                     if (!_isGloballyConnected)
                     {
+                        // 非零返回与抛异常不同：后者无法证明原生侧没有建立连接。
+                        _disconnectPending = true;
                         ret = RunNative(() => OfficialTsMasterApi.tsapp_connect());
+                        _disconnectPending = false;
                         if (ret != 0)
                         {
                             // 回滚映射：连接失败时清理已设置的映射，避免残留错误映射影响后续连接
@@ -1540,6 +1646,22 @@ namespace Allinone.Services.Can.Hardware
                     _log?.Error($"[TOSUN] StackTrace: {ex.StackTrace}");
                     return false;
                 }
+                finally
+                {
+                    // connect 抛异常或上线后尚未登记通道即失败：仍需让 Manager 找到断开重试入口。
+                    if (_disconnectPending || _isGloballyConnected)
+                    {
+                        lock (_chLock)
+                        {
+                            if (_channels.Count == 0)
+                            {
+                                _channels[config.ChannelNumber] = new ChannelCtx { Channel = config.ChannelNumber };
+                                _disconnectPending = true;
+                            }
+                        }
+                    }
+                    ReleaseConnectionIfIdle();
+                }
             }, ct);
         }
 
@@ -1564,17 +1686,14 @@ namespace Allinone.Services.Can.Hardware
                 last = _channels.Count == 1;
             }
             ctx.Cts?.Cancel();
-            if (last && _isGloballyConnected)
-            {
-                _disconnectPending = true;
-                EnsureNativeSuccess(disconnect(), channel, "断开硬件");
-                _isGloballyConnected = false;
-                _disconnectPending = false;
-            }
+            if (last) DisconnectOwnedConnection(channel, disconnect);
             lock (_chLock) _channels.Remove(channel);
             ctx.Cts?.Dispose();
             if (last)
+            {
                 UnregisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
+                ReleaseConnectionIfIdle();
+            }
             _log?.Info($"[TOSUN] CH{channel} 已断开");
         }
 
@@ -1583,6 +1702,12 @@ namespace Allinone.Services.Can.Hardware
             if (_disconnectPending)
                 throw new CanServiceException("上一次硬件断开未确认，请重试断开",
                     hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+        }
+
+        /// <inheritdoc />
+        public override IReadOnlyList<int> GetConnectedChannels()
+        {
+            lock (_chLock) return _channels.Keys.ToArray();
         }
 
         /// <summary>
@@ -2603,27 +2728,33 @@ namespace Allinone.Services.Can.Hardware
         /// "无在途原生调用"不变量，锁外执行不可能与其他硬件操作并发，安全。
         /// </summary>
         protected override void DisposeCore()
+            => DisposeHardwareResources(() => OfficialTsMasterApi.tsapp_disconnect(), FiniLibrary);
+
+        private void DisposeHardwareResources(Func<int> disconnect, Action releaseLibrary)
         {
+            // 探测失败或初始化已回滚的实例从未拥有库，不能断开另一个实例的连接。
+            if (!_ownsLibraryReference) return;
             lock (_chLock)
             {
                 foreach (var c in _channels.Values) { c.IsReceiving = false; c.Cts?.Cancel(); c.Cts?.Dispose(); }
                 _channels.Clear();
-                _isGloballyConnected = false;
             }
 
             // ── 原生调用：锁外执行（P0-5 已保证无在途原生调用）；致命异常仍向上传播（AGENTS §5.2）──
             UnregisterRxCallback();
-            try { OfficialTsMasterApi.tsapp_disconnect(); }
+            try { DisconnectOwnedConnection(-1, disconnect); }
             catch (Exception ex)
             {
                 if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                _log?.Debug($"[TOSUN] Dispose 时断开硬件失败: {ex.Message}");
+                _log?.Error(ex, "[TOSUN] 最终断开未确认，禁止其它实例接管，请重启应用");
             }
 
             // 注销 USB 拔出事件（方案 C）：库即将卸载，原生回调指针必须先失效再允许 GC 回收
             UnregisterUsbRemovalEvent(OfficialTsMasterApi.unregister_usb_removal_event);
 
-            FiniLibrary();
+            if (_disconnectPending) return; // 不卸载仍可能有活跃连接的原生库。
+            releaseLibrary();
+            ReleaseConnectionIfIdle();
         }
     }
 }

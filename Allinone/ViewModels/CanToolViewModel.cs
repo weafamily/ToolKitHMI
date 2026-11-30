@@ -82,6 +82,20 @@ namespace Allinone.ViewModels
         private readonly HashSet<string> _loggedBusErrorKinds = new();
         private readonly object _busErrorLogLock = new();
         private bool _isConnecting;
+        private Task? _disconnectTask;
+        private string _disconnectNotice = string.Empty;
+
+        /// <summary>通道关闭未确认时显示原因；不把调用方等待超时当成硬件关闭。</summary>
+        public string DisconnectNotice
+        {
+            get => _disconnectNotice;
+            private set
+            {
+                if (!SetProperty(ref _disconnectNotice, value)) return;
+                RaisePropertyChanged(nameof(CanSendEnabled));
+                NotifySendCommandState();
+            }
+        }
         private bool _isSendPanelExpanded = true;
 
         // ── P0：DBC 解码 / Trace 录制状态 ──
@@ -266,11 +280,10 @@ namespace Allinone.ViewModels
             // 初始化命令。异步命令体一律经 AsyncCommandGuard.RunAsync 包裹（AGENTS §14.3）：
             // Prism 9 DelegateCommand 无 Func<Task> 重载，async lambda 实为 async void，未守卫异常会逃逸到 UI 线程。
             ToggleBusCommand = new DelegateCommand(async () => await AsyncCommandGuard.RunAsync(ToggleBusAsync, OnCommandFailure),
-                () => !string.IsNullOrWhiteSpace(SelectedDriverType)
+                () => !IsConnecting && (IsBusOn || (!string.IsNullOrWhiteSpace(SelectedDriverType)
                     && SelectedCanChannel != null
                     && SelectedCanBaudrate != null
-                    && (!CanfdSupported || SelectedCanfdBaudrate != null)
-                    && !IsConnecting);
+                    && (!CanfdSupported || SelectedCanfdBaudrate != null))));
             // 单次发送：此前仅存在私有 SendMessageAsync 而无任何 UI 入口，导致"单次发送"功能不可达。
             // CanExecute 复用 CanSendEnabled（总线开启、非只听、DLC 非 0、已选发送通道）。
             SendCommand = new DelegateCommand(
@@ -2259,11 +2272,53 @@ namespace Allinone.ViewModels
 
         private async Task DisconnectBusAsync()
         {
-            var ch = _canManager.GetConnectedChannel();
-            if (ch >= 0)
-                await _canManager.DisconnectChannelAsync(ch);
-            DetachMessageObserver();
-            StopStatisticsTimer();
+            // 仅 UI 线程读写。重试观察同一次事务；只有真实失败后才允许重新提交。
+            if (_disconnectTask == null || _disconnectTask.IsCompleted)
+            {
+                _disconnectTask = DisconnectAndObserveAsync();
+                // 超时后调用方不再等待；任务仍记录晚到的驱动错误，且只注册一次观察。
+                _ = _disconnectTask.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            }
+            var close = _disconnectTask;
+            try
+            {
+                await close.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            catch (TimeoutException) when (!close.IsCompleted)
+            {
+                DisconnectNotice = "关闭未确认：驱动仍在收尾，可再次检查";
+                throw;
+            }
+            finally
+            {
+                if (close.IsCompleted && ReferenceEquals(_disconnectTask, close)) _disconnectTask = null;
+            }
+        }
+
+        private async Task DisconnectAndObserveAsync()
+        {
+            var observer = _observer;
+            try
+            {
+                DisconnectNotice = "正在关闭总线";
+                var ch = _canManager.GetConnectedChannel();
+                if (ch >= 0)
+                    await Task.Run(() => _canManager.DisconnectChannelAsync(ch), CancellationToken.None);
+                if (ReferenceEquals(observer, _observer) || _observer == null)
+                {
+                    IsBusOn = false;
+                    DetachMessageObserver();
+                    StopStatisticsTimer();
+                    DisconnectNotice = string.Empty;
+                }
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                DisconnectNotice = $"关闭未确认：{ex.Message}";
+                LogError(ex, "[CAN] 后台断开未确认");
+                throw;
+            }
         }
 
         /// <summary>
@@ -2583,112 +2638,55 @@ namespace Allinone.ViewModels
             _messageQueue.Enqueue(model);
         }
 
-        /// <summary>批量刷新消息到 UI（由 DispatcherTimer 在 UI 线程调用）</summary>
-        private void FlushMessages()
+        /// <summary>计时器在 UI 线程启动刷新；后台只处理本批数据，索引与行在同一 UI 续体提交。</summary>
+        private void FlushMessages() => _ = FlushMessagesAsync();
+
+        private async Task FlushMessagesAsync()
         {
-            // 后台线程正忙（上次任务未完成），跳过本轮
-            if (_messageQueue.IsEmpty || Interlocked.Exchange(ref _isFlushing, 1) != 0)
-                return;
-
-            // 1. 快速出队所有待处理消息（UI 线程，μs 级）
-            var batch = new List<CanMessageModel>(_messageQueue.Count);
-            while (_messageQueue.TryDequeue(out var model))
+            var ct = _receiveCts?.Token ?? CancellationToken.None;
+            if (_messageQueue.IsEmpty || Interlocked.Exchange(ref _isFlushing, 1) != 0) return;
+            try
             {
-                batch.Add(model);
+                var batch = new List<CanMessageModel>(_messageQueue.Count);
+                while (_messageQueue.TryDequeue(out var model)) batch.Add(model);
+                var groups = await Task.Run(() => batch.GroupBy(m => m.MergeKey)
+                    .Select(g => (Latest: g.Last(), Count: (uint)g.Count())).ToArray(), ct);
+                // 即使后台已经完成，排队期间断开的旧批次也不能污染新会话的合并索引。
+                if (ct.IsCancellationRequested) return;
+                var toAdd = new List<CanMessageModel>();
+                foreach (var (src, count) in groups)
+                {
+                    if (_mergeDict.TryGetValue(src.MergeKey, out var existing))
+                    {
+                        existing.Count += count;
+                        existing.RawData = src.RawData;
+                        existing.Timestamp = src.Timestamp;
+                        existing.Length = src.Length;
+                        existing.FrameFormatDisplay = src.FrameFormatDisplay;
+                        existing.IdFormat = src.IdFormat;
+                        existing.BrsDisplay = src.BrsDisplay;
+                        existing.DecodedSignals = src.DecodedSignals;
+                        existing.LastUpdated = DateTime.Now;
+                    }
+                    else
+                    {
+                        src.Count = count;
+                        src.LastUpdated = DateTime.Now;
+                        _mergeDict[src.MergeKey] = src;
+                        toAdd.Add(src);
+                    }
+                }
+                if (toAdd.Count == 0) return;
+                Messages.AddRange(toAdd);
+                int overflow = Messages.Count - MaxMessages;
+                if (overflow <= 0) return;
+                for (int i = 0; i < overflow; i++)
+                    _mergeDict.TryRemove(Messages[i].MergeKey, out _);
+                Messages.RemoveRangeBatch(overflow);
             }
-
-            // 2. 合并去重在后台线程执行，UI 线程不阻塞
-            // P1-3 修复：后台线程只做"只读合并决策"，模型属性写入归属 UI 线程——
-            // 消除非 UI 线程 PropertyChanged 与 DateTime 撕裂读（与 CleanupStaleMessages 并发）
-            // 取消令牌：随 DetachMessageObserver 取消 _receiveCts。修复 _isFlushing 卡死——
-            // 原先将 flushCt 作为 Task.Run 的调度令牌：若它在调度前已被取消，Task.Run 不会执行
-            // 操作体，其 finally（复位 _isFlushing）也不运行，标志永久卡 1，后续批量刷新全被跳过。
-            // 改为传 CancellationToken.None 保证操作体必然执行，把取消判断下沉到操作体内：
-            // 批次已取消立即返回（不调度 UI 写入），finally 必然触发以复位 _isFlushing。
-            var flushCt = _receiveCts?.Token ?? CancellationToken.None;
-            Task.Run(() =>
-            {
-                // 在途批次若已被取消，跳过（不调度 UI 写入）；flag 仍由 finally 复位
-                if (flushCt.IsCancellationRequested)
-                    return;
-                try
-                {
-                    var toAdd = new List<CanMessageModel>();
-                    var updates = new List<(CanMessageModel Existing, CanMessageModel Source)>();
-
-                    foreach (var model in batch)
-                    {
-                        lock (_mergeLock)
-                        {
-                            if (_mergeDict.TryGetValue(model.MergeKey, out var existing))
-                            {
-                                // 只收集"待更新"对（现有模型已在 UI 集合中，写入必须由 UI 线程执行）
-                                updates.Add((existing, model));
-                            }
-                            else
-                            {
-                                // 新模型尚未进入 UI 集合（未绑定），后台初始化安全
-                                model.Count = 1;
-                                model.LastUpdated = DateTime.Now;
-                                _mergeDict[model.MergeKey] = model;
-                                toAdd.Add(model);
-                            }
-                        }
-                    }
-
-                    // 3. 属性写入 + 集合变更统一调度到 UI 线程（低优先级）
-                    UiDispatcher.TryBeginInvoke(() =>
-                    {
-                        // P1-3：已展示模型的属性更新在 UI 线程执行（属性变更通知归属 UI 线程）
-                        foreach (var (existing, src) in updates)
-                        {
-                            existing.Count++;
-                            existing.RawData = src.RawData;
-                            existing.Timestamp = src.Timestamp;
-                            existing.Length = src.Length;
-                            existing.FrameFormatDisplay = src.FrameFormatDisplay;
-                            existing.IdFormat = src.IdFormat;
-                            existing.BrsDisplay = src.BrsDisplay;
-                            existing.DecodedSignals = src.DecodedSignals;
-                            existing.LastUpdated = DateTime.Now;
-                        }
-
-                        // 批量添加，仅触发一次 CollectionChanged 通知
-                        if (toAdd.Count > 0)
-                        {
-                            Messages.AddRange(toAdd);
-
-                            // C-11 修复：批量移除超限消息
-                            // H-1：RemoveRangeBatch 为逐条增量 Remove 通知（不再 Reset）——
-                            // 报文饱和后每帧都要裁剪，Reset 会令 DataGrid 丢弃行容器全量重建（卡顿）
-                            int overflow = Messages.Count - MaxMessages;
-                            if (overflow > 0)
-                            {
-                                // 先从合并字典移除待删项的 MergeKey
-                                lock (_mergeLock)
-                                {
-                                    for (int i = 0; i < overflow; i++)
-                                    {
-                                        if (Messages[i].MergeKey != null)
-                                            _mergeDict.TryRemove(Messages[i].MergeKey, out _);
-                                    }
-                                }
-                            Messages.RemoveRangeBatch(overflow);
-                        }
-                    }
-                }, DispatcherPriority.Background);
-                }
-                catch (Exception ex)
-                {
-                    // §4.1 策略①：fire-and-forget 后台批任务必须自带异常观察点，未观察异常会在
-                    // GC 终结时上抛 TaskScheduler.UnobservedTaskException——此处捕获记录，任务正常完成
-                    LogError(ex, "[CAN] 批量刷新合并去重后台任务异常");
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _isFlushing, 0);
-                }
-            });
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* 断开会话时丢弃未提交的批次 */ }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex)) { LogError(ex, "[CAN] 批量刷新失败"); }
+            finally { Interlocked.Exchange(ref _isFlushing, 0); }
         }
 
         private void OnChannelStatusChanged(object sender, ChannelStatusInfo status)
@@ -3086,7 +3084,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>发送类控件是否可用：总线已开启、DLC 非 0、有可用通道</summary>
-        public bool CanSendEnabled => IsBusOn && !IsListenOnly && SendDlc != "0" && SendChannel.HasValue;
+        public bool CanSendEnabled => IsBusOn && DisconnectNotice.Length == 0 && !IsListenOnly && SendDlc != "0" && SendChannel.HasValue;
         #endregion
 
         #region 命令实现
@@ -3793,27 +3791,8 @@ namespace Allinone.ViewModels
                 try { StopPeriodic(); }
                 catch (Exception ex) { LogError(ex, "[CAN] Destroy 停止周期发送异常"); }
 
-                // 2. 关闭总线：fire-and-forget 异步断开硬件，避免阻塞 UI 线程导致死锁。
-                //    DisconnectChannelAsync 内部可能触发 Dispatcher.Invoke，若在 UI 线程上
-                //    同步等待（GetAwaiter().GetResult()）会死锁，因此改为不等待的异步卸载。
-                if (IsBusOn)
-                {
-                    var ch = -1;
-                    try { ch = _canManager.GetConnectedChannel(); }
-                    catch (Exception ex) { LogWarn($"[CAN] Destroy 获取连接通道异常: {ex.Message}"); }
-
-                    if (ch >= 0)
-                    {
-                        // 收尾任务无外部取消源，显式传 None（§3.4 Task.Run 必须提供取消令牌）
-                        _ = Task.Run(async () =>
-                        {
-                            try { await _canManager.DisconnectChannelAsync(ch); }
-                            catch (Exception ex) { LogWarn($"[CAN] Destroy 异步断开连接异常: {ex.Message}"); }
-                        }, CancellationToken.None);
-                    }
-                    // 本地状态同步清理（不等待硬件断开完成，避免阻塞 UI 线程）
-                    IsBusOn = false;
-                }
+                // 物理通道由 Manager 在退出时统一排空和关闭；页面只清理显示状态。
+                IsBusOn = false;
 
                 // 3. 注销观察者
                 try { DetachMessageObserver(); }

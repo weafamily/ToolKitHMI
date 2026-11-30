@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -98,7 +99,78 @@ namespace Allinone
         {
             // P0-14：注册已提前到 App 构造函数，此处保留幂等兜底（Interlocked 保证只注册一次）
             RegisterGlobalExceptionHandlers();
-            return Container.Resolve<MainWindow>();
+            var shell = Container.Resolve<MainWindow>();
+            shell.Closing += OnShellClosing;
+            return shell;
+        }
+
+        private bool _closingShell;
+        private bool _canShutdownComplete;
+        private bool _viewsDestroyed;
+        private Task? _canShutdown;
+
+        // 在 Dispatcher 仍能泵送消息时排空；不要在 OnExit 阻塞需要 UI 续体的操作。
+        private async void OnShellClosing(object? sender, CancelEventArgs e)
+        {
+            if (_canShutdownComplete || sender is not Window shell || e.Cancel) return;
+            e.Cancel = true;
+            if (_closingShell) return;
+            _closingShell = true;
+            try
+            {
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                if (!_viewsDestroyed)
+                {
+                    // 确认之前不动页面、连接或后台任务；失败重试不能再声称可以恢复工作。
+                    if (MessageBox.Show(shell, "确定退出吗？确认后将停止后台任务并关闭 CAN 通道，不能恢复本次会话。",
+                        "确认退出", MessageBoxButton.OKCancel, MessageBoxImage.Question,
+                        MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+                    if (shell.Content is UIElement content) content.IsEnabled = false;
+                    DestroyViewsOnce();
+                }
+                shell.Title = "正在退出：等待 CAN 清理完成";
+                var shutdown = GetShutdownTask();
+                try
+                {
+                    await shutdown.WaitAsync(TimeSpan.FromSeconds(3));
+                }
+                catch (TimeoutException) when (!shutdown.IsCompleted)
+                {
+                    shell.Title = "关闭未确认：驱动仍在收尾，请稍后再次关闭窗口检查";
+                    ResolveLog()?.Warn("[退出] 等待 CAN 关闭超过 3 秒；未释放仍在使用的资源");
+                    return;
+                }
+                _canShutdownComplete = true;
+                shell.Close();
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                ResolveLog()?.Error(ex, "[退出] CAN 关闭未确认");
+                shell.Title = "退出未完成：再次关闭窗口可重试未完成的清理";
+                MessageBox.Show(shell, $"CAN 关闭未确认：{ex.GetBaseException().Message}\n请检查设备后再次关闭窗口重试。",
+                    "退出未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally { _closingShell = false; }
+        }
+
+        // 仅由 Dispatcher 线程调用。超时后沿用同一个任务，包括最后的工厂释放。
+        private Task GetShutdownTask()
+        {
+            if (_canShutdown == null || _canShutdown.IsFaulted || _canShutdown.IsCanceled)
+            {
+                _canShutdown = ShutdownCanAsync();
+                _ = _canShutdown.ContinueWith(t => ResolveLog()?.Error(t.Exception!, "[退出] 后台关闭失败"),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            }
+            return _canShutdown;
+        }
+
+        private async Task ShutdownCanAsync()
+        {
+            if (Container.IsRegistered<ICanServiceManager>())
+                await Container.Resolve<ICanServiceManager>().DisposeAsync().ConfigureAwait(false);
+            if (Container.IsRegistered<ICanServiceFactory>())
+                await Task.Run(Container.Resolve<ICanServiceFactory>().Dispose, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -106,10 +178,12 @@ namespace Allinone
         /// F-4 修复：Prism 的 IDestructible.Destroy 仅在 Region 移除视图时自动调用，
         /// 但应用退出时视图仍保留在 Region 中，不会触发 Destroy → CAN/UDS/Output 等
         /// 持久化页面的硬件资源、事件订阅、观察者注册无法释放。
-        /// 此处在 OnExit 主动遍历所有 Region 的所有 View，调用其 ViewModel 的 Destroy。
+        /// 正常关窗先解绑页面；绕过 Closing 的退出路径由 OnExit 兜底。
         /// </summary>
-        protected override void OnExit(ExitEventArgs e)
+        private void DestroyViewsOnce()
         {
+            if (_viewsDestroyed) return;
+            _viewsDestroyed = true;
             // 规则 6.4：退出阶段日志经容器解析 ILogService（此时容器仍可用；解析失败仅静默）
             var log = ResolveLog();
             try
@@ -147,24 +221,18 @@ namespace Allinone
                 catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
             }
 
-            // CAN Manager 单例释放：发送循环/队列/驱动句柄不在 VM.Destroy 范围内，
-            // 不释放会留下未关闭的驱动句柄（TOSUN 等需显式关设备）。
-            // 释放放到线程池执行并做有界等待（2s），避免 UI 线程同步等待触发死锁。
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            DestroyViewsOnce();
+            var log = ResolveLog();
+            // 强制 Shutdown/系统退出可能绕过可取消的 Closing；此时只作有界兜底。
             try
             {
-                if (Container.IsRegistered<ICanServiceManager>())
+                if (!_canShutdownComplete)
                 {
-                    var canManager = Container.Resolve<ICanServiceManager>();
-                    var disposeTask = Task.Run(async () =>
-                    {
-                        try { await canManager.DisposeAsync(); }
-                        catch (Exception ex)
-                        {
-                            if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                            try { log?.Warn($"[OnExit] 释放 CAN Manager 异常: {ex.Message}"); }
-                            catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
-                        }
-                    }, CancellationToken.None);
+                    var disposeTask = GetShutdownTask();
 
                     if (!disposeTask.Wait(TimeSpan.FromSeconds(2)))
                     {

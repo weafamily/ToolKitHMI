@@ -14,6 +14,105 @@ namespace Allinone.Tests.Services
     /// </summary>
     public class TosunDiagnosticsBridgeTests
     {
+        // 独立的进程生命周期替身，不修改实际驱动的静态引用计数，不加载原生 DLL。
+        private sealed class RuntimeFixture
+        {
+            private readonly object _lifetime = Activator.CreateInstance(typeof(TosunCanService)
+                .GetNestedType("LibraryLifetime", BindingFlags.NonPublic)!)!;
+            public readonly List<string> Calls = new();
+            public string? FailAt;
+            public bool FailRollback;
+
+            public void Acquire() => _lifetime.GetType().GetMethod("Acquire")!.Invoke(_lifetime,
+                [(Func<int>)(() => Step("init")), (Func<int>)(() => Step("add")),
+                 (Func<int>)(() => Step("select")), (Action)FinalizeRuntime]);
+            public void Release() => _lifetime.GetType().GetMethod("Release")!.Invoke(_lifetime, [(Action)FinalizeRuntime]);
+            private int Step(string name)
+            {
+                Calls.Add(name);
+                return name == FailAt ? 81 : 0;
+            }
+            private void FinalizeRuntime()
+            {
+                Calls.Add("finalize");
+                if (FailRollback) throw new InvalidOperationException("finalize failed");
+            }
+        }
+
+        [Theory]
+        [InlineData("init", "init")]
+        [InlineData("add", "init,add,finalize")]
+        [InlineData("select", "init,add,select,finalize")]
+        public void InitFailure_ReleasesOnlyAcquiredRuntime_ThenAllowsSharedRetry(string step, string expected)
+        {
+            var runtime = new RuntimeFixture { FailAt = step };
+            var ex = Assert.Throws<TargetInvocationException>(runtime.Acquire);
+            Assert.IsType<CanServiceException>(ex.InnerException).ErrorCode.Should().Be(81);
+            runtime.Calls.Should().Equal(expected.Split(','));
+
+            runtime.Calls.Clear();
+            runtime.FailAt = null;
+            runtime.Acquire();
+            runtime.Acquire();
+            runtime.Release();
+            runtime.Calls.Should().Equal("init", "add", "select");
+            runtime.Release();
+            runtime.Calls.Should().Equal("init", "add", "select", "finalize");
+        }
+
+        [Fact]
+        public void RollbackFailure_ReportsBothErrors_AndRejectsAnotherNativeInit()
+        {
+            var runtime = new RuntimeFixture { FailAt = "select", FailRollback = true };
+            var ex = Assert.Throws<TargetInvocationException>(runtime.Acquire);
+            var causes = Assert.IsType<AggregateException>(ex.InnerException).InnerExceptions;
+            Assert.IsType<CanServiceException>(causes[0]).ErrorCode.Should().Be(81);
+            causes[1].Message.Should().Be("finalize failed");
+            Assert.IsType<InvalidOperationException>(Assert.Throws<TargetInvocationException>(runtime.Acquire).InnerException);
+            runtime.Calls.Should().Equal("init", "add", "select", "finalize");
+        }
+
+        [Fact]
+        public void IdleLibraryUser_DisposeDoesNotDisconnectOwnerOrAllowPrematureTakeover()
+        {
+            var type = typeof(TosunCanService);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var channels = type.GetField("_channels", flags)!;
+            TosunCanService Create()
+            {
+                var service = (TosunCanService)RuntimeHelpers.GetUninitializedObject(type);
+                channels.SetValue(service, Activator.CreateInstance(channels.FieldType));
+                type.GetField("_chLock", flags)!.SetValue(service, new object());
+                type.GetField("_connectionToken", flags)!.SetValue(service, new object());
+                type.GetField("_ownsLibraryReference", flags)!.SetValue(service, true);
+                return service;
+            }
+
+            var owner = Create();
+            var idle = Create();
+            var next = Create();
+            int disconnects = 0, releases = 0;
+            var reserve = type.GetMethod("ReserveConnection", flags)!;
+            var dispose = type.GetMethod("DisposeHardwareResources", flags)!;
+            object[] cleanup = [(Func<int>)(() => { disconnects++; return 0; }), (Action)(() => releases++)];
+            reserve.Invoke(owner, null);
+            type.GetField("_isGloballyConnected", flags)!.SetValue(owner, true);
+            try
+            {
+                dispose.Invoke(idle, cleanup);
+                disconnects.Should().Be(0);
+                releases.Should().Be(1);
+                Assert.IsType<CanServiceException>(Assert.Throws<TargetInvocationException>(
+                    () => reserve.Invoke(next, null)).InnerException);
+            }
+            finally { dispose.Invoke(owner, cleanup); }
+            disconnects.Should().Be(1);
+            releases.Should().Be(2);
+            reserve.Invoke(next, null);
+            dispose.Invoke(next, cleanup);
+            disconnects.Should().Be(1);
+        }
+
         [Fact]
         public void Disconnect_NativeFailure_RetainsContextUntilConfirmedRetry()
         {

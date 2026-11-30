@@ -125,7 +125,7 @@ MainWindowViewModel : BindableBase（无服务依赖、无命令、无 Prism 生
 3. 回调检查 `result.Success`，失败记 Error 日志（`result.Exception?.Message` 或 `"未知原因"`）；
 4. 目标页 `IsNavigationTarget=true` 时复用实例；`KeepAlive=false` 的页面（如 HWA 代码生成页）离开时被移除并触发 `Destroy`。
 
-**退出**：`TryResolveRegionManager()`（`IsRegistered`+`Resolve`，异常/未注册返回 null，App.xaml.cs:139-148）→ `Regions.ToList()` / `Views.ToList()` 双层快照 → `(view as FrameworkElement)?.DataContext is IDestructible` 且首次出现（`HashSet` 去重）→ `Destroy()`；单个失败仅 `Debug.WriteLine`，整体失败被外层 catch 兜住 → `base.OnExit(e)`。
+**退出**：正常关窗先询问是否退出（默认取消）；取消不禁用页面、不停止任务、不改变连接。确认后进入不可逆清理：禁用页面，遍历 Region 快照并对持久化 VM 去重调用 `Destroy()`，再等待 CAN Manager 和工厂收尾。超时或失败时标题栏提示再次关闭窗口检查或重试，不再显示退出确认框。系统强制退出可能绕过确认，`OnExit` 仅作有界兜底。
 
 ### 3.3 模块依赖图
 

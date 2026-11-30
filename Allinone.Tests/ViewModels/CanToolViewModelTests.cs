@@ -95,6 +95,40 @@ public class CanToolViewModelTests
     #region 构造函数
 
     [Fact]
+    public async Task DisconnectTimeout_ReleasesButton_NotHandle_AndRetryJoinsSameOperation()
+    {
+        var vm = await CreateViewModelAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
+        _canManagerMock.Setup(m => m.DisconnectChannelAsync(0, It.IsAny<CancellationToken>())).Returns(release.Task);
+        var toggle = typeof(CanToolViewModel).GetMethod("ToggleBusAsync",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Task Toggle() => (Task)toggle.Invoke(vm, null)!;
+        try
+        {
+            await DispatcherHelper.InvokeAsync(() => { vm.IsBusOn = true; });
+            await (await DispatcherHelper.InvokeAsync<Task>(Toggle)).WaitAsync(TimeSpan.FromSeconds(8));
+            var retry = await DispatcherHelper.InvokeAsync<Task>(() =>
+            {
+                vm.IsBusOn.Should().BeTrue();
+                vm.ToggleBusCommand.CanExecute(null).Should().BeTrue();
+                vm.DisconnectNotice.Should().Contain("关闭未确认");
+                vm.CanSendEnabled.Should().BeFalse();
+                return Toggle();
+            });
+            release.SetResult();
+            await retry.WaitAsync(TimeSpan.FromSeconds(3));
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                vm.IsBusOn.Should().BeFalse();
+                vm.DisconnectNotice.Should().BeEmpty();
+            });
+            _canManagerMock.Verify(m => m.DisconnectChannelAsync(0, It.IsAny<CancellationToken>()), Times.Once);
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    [Fact]
     public void Constructor_NullLog_ThrowsArgumentNullException()
     {
         var act = () => new CanToolViewModel(null!, _canManagerMock.Object);
@@ -781,6 +815,40 @@ public class CanToolViewModelTests
     #endregion
 
     #region 消息合并线程归属（P1-3 回归）
+
+    [Fact]
+    public async Task FlushMessages_CanceledBatch_DoesNotBlockOrPolluteNextSession()
+    {
+        var vm = await CreateViewModelAsync();
+        const System.Reflection.BindingFlags flags =
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var enqueue = typeof(CanToolViewModel).GetMethod("EnqueueMessage", flags)!;
+        var flush = typeof(CanToolViewModel).GetMethod("FlushMessagesAsync", flags)!;
+        var session = typeof(CanToolViewModel).GetField("_receiveCts", flags)!;
+        using var old = new CancellationTokenSource();
+        using var current = new CancellationTokenSource();
+        old.Cancel();
+        Task Batch(string key)
+        {
+            enqueue.Invoke(vm, [MakeModel(key)]);
+            return (Task)flush.Invoke(vm, null)!;
+        }
+        await (await DispatcherHelper.InvokeAsync<Task>(() =>
+        {
+            session.SetValue(vm, old);
+            return Batch("previous");
+        })).WaitAsync(TimeSpan.FromSeconds(5));
+        await (await DispatcherHelper.InvokeAsync<Task>(() =>
+        {
+            session.SetValue(vm, current);
+            return Batch("current");
+        })).WaitAsync(TimeSpan.FromSeconds(5));
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.Messages.Should().ContainSingle().Which.MergeKey.Should().Be("current");
+            session.SetValue(vm, null);
+        });
+    }
 
     [Fact]
     public async Task FlushMessages_MergesDuplicates_AccumulatesCount_OnUiThread()

@@ -160,6 +160,89 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task Shutdown_DrainsSubmittedWriteAndRetriesOnlyUnconfirmedChannel()
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var write = new TaskCompletionSource<TransmitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var channels = new List<int> { 0, 1 };
+            var attempts = new List<int>();
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.GetConnectedChannels()).Returns(() => channels.ToArray());
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns(() => { entered.TrySetResult(); return write.Task; });
+            _serviceMock.Setup(s => s.DisconnectAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns<int, CancellationToken>((ch, _) =>
+                {
+                    attempts.Add(ch);
+                    if (attempts.Count == 1) return Task.FromException(new CanServiceException("close failed"));
+                    channels.Remove(ch);
+                    return Task.CompletedTask;
+                });
+            var manager = new CanServiceManager(_factoryMock.Object, null);
+            await ConnectForSendAsync(manager);
+            var sending = manager.SendAsync(MakeMessage(1));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var shutdown = manager.DisposeAsync().AsTask();
+            manager.DisposeAsync().AsTask().Should().BeSameAs(shutdown);
+            shutdown.IsCompleted.Should().BeFalse();
+            attempts.Should().BeEmpty();
+            write.SetResult(TransmitResult.Ok());
+            (await sending).Should().BeTrue();
+            await Assert.ThrowsAsync<AggregateException>(() => shutdown.WaitAsync(TimeSpan.FromSeconds(3)));
+            await manager.DisposeAsync();
+            attempts.Should().Equal(0, 1, 0);
+        }
+
+        [Fact]
+        public async Task Shutdown_RetryAfterCanceledDetach_DoesNotRepeatHardwareOperations()
+        {
+            var cyclic = _serviceMock.As<ICyclicTx>();
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.GetConnectedChannels()).Returns(new[] { 0, 1 });
+            _serviceMock.SetupSequence(s => s.DetachObserver(It.IsAny<ICanMessageObserver>()))
+                .Throws(new OperationCanceledException()).Pass();
+
+            var manager = new CanServiceManager(_factoryMock.Object, null);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.DisposeAsync().AsTask());
+            await manager.DisposeAsync();
+            foreach (int channel in new[] { 0, 1 })
+            {
+                cyclic.Verify(c => c.StopCyclicAsync(channel), Times.Once);
+                _serviceMock.Verify(s => s.DisconnectAsync(channel, It.IsAny<CancellationToken>()), Times.Once);
+            }
+            _serviceMock.Verify(s => s.DetachObserver(It.IsAny<ICanMessageObserver>()), Times.Exactly(2));
+        }
+
+        [Fact]
+        public async Task Shutdown_RetryLastLockDispose_DoesNotCancelDisposedTokenSources()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            var manager = new CanServiceManager(_factoryMock.Object, null);
+            var serviceLock = (ReaderWriterLockSlim)typeof(CanServiceManager).GetField("_serviceLock",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(manager)!;
+            using var release = new ManualResetEventSlim();
+            var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var writer = Task.Run(() =>
+            {
+                serviceLock.EnterWriteLock();
+                try { locked.SetResult(); release.Wait(TimeSpan.FromSeconds(10)); }
+                finally { serviceLock.ExitWriteLock(); }
+            }, CancellationToken.None);
+            await locked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var reader = Task.Run(() => manager.CurrentHardwareType, CancellationToken.None);
+            try
+            {
+                await WaitUntilAsync(() => serviceLock.WaitingReadCount > 0, TimeSpan.FromSeconds(5));
+                // 有等待者时 BCL 拒绝 Dispose；此时前序 CTS 均已真实释放。
+                await Assert.ThrowsAsync<SynchronizationLockException>(() =>
+                    manager.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            finally { release.Set(); await Task.WhenAll(writer, reader); }
+            await manager.DisposeAsync();
+            _serviceMock.Verify(s => s.GetConnectedChannels(), Times.Once);
+        }
+
+        [Fact]
         public async Task Dispose_WithPendingEntries_CompletesThemAsCanceled()
         {
             // 阻塞发送 mock（感知取消令牌）：在飞条目在 Dispose 取消时以 Canceled 完成

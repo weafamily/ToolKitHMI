@@ -243,6 +243,8 @@ namespace Allinone.Services.Can.Manager
         {
             try
             {
+                ThrowIfDisposed();
+                using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
                 var svc = GetCurrentService(out _);
                 if (svc is ICyclicTx cyclic)
                 {
@@ -265,6 +267,8 @@ namespace Allinone.Services.Can.Manager
         {
             try
             {
+                ThrowIfDisposed();
+                using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
                 var svc = GetCurrentService(out _);
                 if (svc is ICyclicTx cyclic)
                 {
@@ -1059,7 +1063,7 @@ namespace Allinone.Services.Can.Manager
                         throw;
                     }
 
-                    _ = ProcessSendEntryAsync(entry);
+                    _ = ProcessSendEntryAsync(entry, _workers.Acquire());
                 }
             }
             catch (OperationCanceledException) { }
@@ -1071,7 +1075,7 @@ namespace Allinone.Services.Can.Manager
             }
         }
 
-        private async Task ProcessSendEntryAsync(SendEntry entry)
+        private async Task ProcessSendEntryAsync(SendEntry entry, IDisposable worker)
         {
             long startedTicks = Stopwatch.GetTimestamp();
             long ElapsedUs() => (long)((Stopwatch.GetTimestamp() - startedTicks)
@@ -1123,8 +1127,8 @@ namespace Allinone.Services.Can.Manager
             }
             finally
             {
-                try { _sendRateLimit.Release(); }
-                catch (ObjectDisposedException) { /* 释放时正常 */ }
+                _sendRateLimit.Release();
+                worker.Dispose();
             }
         }
 
@@ -1329,124 +1333,111 @@ namespace Allinone.Services.Can.Manager
 
         #region 生命周期
 
+        private readonly NativeCallGuard _workers = new();
+        private readonly object _shutdownLock = new();
+        private Task? _shutdown;
+        // 仅一个 ShutdownCoreAsync 消费。保留队首直到该步骤成功，不回放已释放资源的步骤。
+        private Queue<Func<Task>>? _shutdownSteps;
+
+        /// <summary>同步最多等待两秒；未结束的关闭流程继续持有资源。</summary>
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-
-            // 修复 P0：原顺序 Writer.Complete() 后 _sendLoopCts.Cancel() 同步等待 GetResult()，
-            // 若 Consumer 阻塞（如 ReadAllAsync 在等 ReadAsync），可能永久阻塞 Dispose。
-            // 正确顺序：先 Cancel 触发 Consumer 退出，再关闭队列，再带超时等待。
-
-            // 1) 先取消 Consumer 循环
-            try { _sendLoopCts.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
-
-            // 2) 带超时等待 Consumer 退出（避免永久阻塞）
             try
             {
-                if (_sendLoopTask != null && !_sendLoopTask.Wait(TimeSpan.FromSeconds(3)))
+                if (!BeginShutdown().Wait(TimeSpan.FromSeconds(2)))
+                    _log?.Warn("[CAN] 关闭仍在进行，等待在途操作实际退出");
+            }
+            catch (AggregateException ex) when (!FatalExceptionClassifier.IsFatal(ex.GetBaseException()))
+            {
+                LogDisposeError(ex.GetBaseException());
+            }
+        }
+
+        /// <summary>并发调用共享实际收尾任务。通道断开失败会向调用方报告，再次调用可重试。</summary>
+        public ValueTask DisposeAsync() => new(BeginShutdown());
+
+        private Task BeginShutdown()
+        {
+            lock (_shutdownLock)
+            {
+                if (_shutdown != null && !_shutdown.IsFaulted && !_shutdown.IsCanceled) return _shutdown;
+                Volatile.Write(ref _disposed, 1);
+                return _shutdown = Task.Run(ShutdownCoreAsync, CancellationToken.None);
+            }
+        }
+
+        private async Task ShutdownCoreAsync()
+        {
+            _shutdownSteps ??= CreateShutdownSteps();
+            while (_shutdownSteps.TryPeek(out var step))
+            {
+                await step().ConfigureAwait(false);
+                _shutdownSteps.Dequeue();
+            }
+        }
+
+        private Queue<Func<Task>> CreateShutdownSteps()
+        {
+            var steps = new Queue<Func<Task>>();
+            void Add(Action action) => steps.Enqueue(() =>
+            {
+                action();
+                return Task.CompletedTask;
+            });
+            Add(_recoveryCts.Cancel);
+            Add(_sendLoopCts.Cancel);
+            Add(_sendQueue.Dispose);
+            steps.Enqueue(() => _switchLock.DisposeAsync().AsTask());
+
+            // 门闩排空前仍可能切换驱动，因此在执行快照步骤时才读取当前驱动和通道。
+            List<int> toStop = new(), toClose = new();
+            Add(() =>
+            {
+                toClose = _currentService.GetConnectedChannels().Distinct().ToList();
+                toStop = new(toClose);
+            });
+            steps.Enqueue(() => _currentService is ICyclicTx cyclic
+                ? RunPendingChannelsAsync(toStop, cyclic.StopCyclicAsync, "停止周期发送")
+                : Task.CompletedTask);
+            steps.Enqueue(() => Task.WhenAll(_sendLoopTask!, _recoveryTask!));
+            steps.Enqueue(_workers.CloseAsync);
+            steps.Enqueue(async () =>
+            {
+                _recoverySessions.Clear();
+                foreach (int channel in _sendSessions.Keys)
+                    await RetireSendSessionAsync(channel).ConfigureAwait(false);
+            });
+            steps.Enqueue(() => RunPendingChannelsAsync(toClose,
+                ch => _currentService.DisconnectAsync(ch, CancellationToken.None), "断开通道"));
+            Add(() =>
+            {
+                if (_internalForwarder != null) _currentService.DetachObserver(_internalForwarder);
+            });
+            Add(DetachBusErrorSource);
+            steps.Enqueue(() => MessageSubject.DisposeAsync().AsTask());
+            Add(_sendLoopCts.Dispose);
+            Add(_sendRateLimit.Dispose);
+            Add(_recoveryCts.Dispose);
+            Add(_serviceLock.Dispose);
+            return steps;
+        }
+
+        private async Task RunPendingChannelsAsync(List<int> pending, Func<int, Task> action, string operation)
+        {
+            List<Exception> failures = new();
+            foreach (int channel in pending.ToArray())
+            {
+                try { await action(channel).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is not OperationCanceledException && !FatalExceptionClassifier.IsFatal(ex))
                 {
-                    // 超时则放弃等待，Consumer 会被进程结束自然终止
+                    failures.Add(new InvalidOperationException($"{_currentType} Ch{channel} {operation}未确认：{ex.Message}", ex));
+                    continue;
                 }
+                pending.Remove(channel);
+                try { _log?.Info($"[CAN] {_currentType} Ch{channel} {operation}完成"); }
+                catch (Exception) { } // 日志兜底，不得改变已确认的关闭结果。
             }
-            catch (Exception) { /* AggregateException 内部包含 OCE，吞掉 */ }
-
-            // 2b) P2-2：停止 BusOff 恢复监控（其使用 _switchLock，必须在释放锁前退出）
-            try { _recoveryCts.Cancel(); } catch (ObjectDisposedException) { }
-            try
-            {
-                _recoveryTask?.Wait(TimeSpan.FromSeconds(3));
-            }
-            catch (Exception) { /* 超时/取消属正常停止 */ }
-
-            // 3) P0-3 修复：关闭队列写入端并排空未决条目（完成其 TCS=取消），调用方不悬挂
-            ReleaseOwnedResources();
-        }
-
-        /// <summary>
-        /// 异步释放：与 <see cref="Dispose"/> 语义一致，但等待发送循环/派发循环/切换门闩
-        /// 退出时全部使用异步等待，不阻塞调用线程。适用于 UI 线程上的关闭/切换场景。
-        /// 幂等；释放路径不外抛。
-        /// </summary>
-        public async ValueTask DisposeAsync()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-
-            try { _sendLoopCts.Cancel(); } catch (ObjectDisposedException) { }
-
-            if (_sendLoopTask != null)
-            {
-                try
-                {
-                    await _sendLoopTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                }
-                catch (TimeoutException) { /* 超时放弃等待，由进程结束回收 */ }
-                catch (OperationCanceledException) { /* 取消属正常停止 */ }
-                catch (Exception ex) { LogDisposeError(ex); }
-            }
-
-            // P2-2：停止 BusOff 恢复监控（异步等待，不阻塞 UI 线程）
-            try { _recoveryCts.Cancel(); } catch (ObjectDisposedException) { }
-            if (_recoveryTask != null)
-            {
-                try { await _recoveryTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
-                catch (TimeoutException) { /* 超时放弃等待 */ }
-                catch (OperationCanceledException) { /* 正常停止 */ }
-                catch (Exception ex) { LogDisposeError(ex); }
-            }
-
-            await ReleaseOwnedResourcesAsync().ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// 同步释放拥有的资源（队列、CTS、信号量、锁、事件订阅、消息主题）。
-        /// </summary>
-        private void ReleaseOwnedResources()
-        {
-            ReleaseQueueResources();
-            // P2-2：恢复监控已退出，CTS 可安全释放
-            try { _recoveryCts.Dispose(); } catch (ObjectDisposedException) { }
-            _switchLock.Dispose();
-            _serviceLock.Dispose();
-            DetachBusErrorSource();
-            MessageSubject.Dispose();
-            // 注意：不释放 _factory。Factory 是 Singleton，由 DI 容器统一管理生命周期；
-            // Manager 不拥有 Factory，不应主动 Dispose 它。
-        }
-
-        /// <summary>异步释放拥有的资源；切换门闩与消息主题走异步关闭，避免阻塞调用线程。</summary>
-        private async ValueTask ReleaseOwnedResourcesAsync()
-        {
-            try
-            {
-                ReleaseQueueResources();
-                // P2-2：恢复监控已退出，CTS 可安全释放
-                try { _recoveryCts.Dispose(); } catch (ObjectDisposedException) { }
-                await _switchLock.DisposeAsync().ConfigureAwait(false);
-                _serviceLock.Dispose();
-                DetachBusErrorSource();
-            }
-            catch (Exception ex)
-            {
-                LogDisposeError(ex);
-            }
-
-            try
-            {
-                await MessageSubject.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                LogDisposeError(ex);
-            }
-        }
-
-        /// <summary>释放发送队列与流控资源（同步/异步路径复用）。</summary>
-        private void ReleaseQueueResources()
-        {
-            // P0-3 修复：关闭队列写入端并排空未决条目（完成其 TCS=取消），调用方不悬挂
-            _sendQueue.Dispose();
-            _sendLoopCts.Dispose();
-            _sendRateLimit.Dispose();
+            if (failures.Count != 0) throw new AggregateException($"CAN {operation}未确认", failures);
         }
 
         /// <summary>释放路径日志兜底：日志通道自身失败不得中断关闭（AGENTS §5.2.1-4）。</summary>

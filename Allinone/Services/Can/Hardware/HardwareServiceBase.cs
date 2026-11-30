@@ -289,7 +289,10 @@ namespace Allinone.Services.Can.Hardware
             {
                 await StopCyclicAsync(channel).ConfigureAwait(false);
                 if (_connectedChannels.TryGetValue(channel, out var active))
+                {
+                    Interlocked.Exchange(ref active.Faulted, 1);
                     await active.Writes.CloseAsync().ConfigureAwait(false);
+                }
                 await DisconnectHardwareAsync(channel, ct);
                 TryRemoveChannel(channel);
                 MessageSubject.NotifyChannelStatus(this,
@@ -398,7 +401,7 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <inheritdoc />
-        public IReadOnlyList<int> GetConnectedChannels() => _connectedChannels.Keys.ToArray();
+        public virtual IReadOnlyList<int> GetConnectedChannels() => _connectedChannels.Keys.ToArray();
 
         /// <summary>从 ConcurrentDictionary 移除一个通道（O(1) 操作）。</summary>
         private void TryRemoveChannel(int channel)
