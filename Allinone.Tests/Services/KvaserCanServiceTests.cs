@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Moq;
 using Allinone.Services;
+using Allinone.Services.Can.Abstractions;
+using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Hardware;
 using Allinone.Tests.TestInfrastructure;
 using Kvaser.CanLib;
@@ -43,6 +45,38 @@ namespace Allinone.Tests.Services
             channels[0] = rt;
 
             return (service, rtCts, rtType, rt);
+        }
+
+        [Fact]
+        public async Task DisconnectHardwareAsync_WhileWriteInFlight_DrainsBeforeClosing()
+        {
+            var (service, cts, _, _) = CreateServiceWithInjectedChannel();
+            using var release = new ManualResetEventSlim();
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Func<int, int, byte[], int, int, Canlib.canStatus> write = (_, _, _, _, _) =>
+            {
+                entered.TrySetResult();
+                return release.Wait(TimeSpan.FromSeconds(8)) ? Canlib.canStatus.canOK : Canlib.canStatus.canERR_TIMEOUT;
+            };
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
+            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+                [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
+            var frame = new CanMessage(0, 0, 1, [1], CanDirectionType.Tx);
+            var pending = (Task<TransmitResult>)transmit.Invoke(service, [0, frame, CancellationToken.None])!;
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var close = service.DisconnectAsync(0);
+            try
+            {
+                cts.IsCancellationRequested.Should().BeTrue();
+                close.IsCompleted.Should().BeFalse();
+                var later = (Task<TransmitResult>)transmit.Invoke(service, [0, frame, CancellationToken.None])!;
+                (await later).Status.Should().Be(CanSendStatus.NotConnected);
+            }
+            finally { release.Set(); }
+            (await pending).Success.Should().BeTrue();
+            await close.WaitAsync(TimeSpan.FromSeconds(5));
+            service.Dispose();
         }
 
         [Fact]

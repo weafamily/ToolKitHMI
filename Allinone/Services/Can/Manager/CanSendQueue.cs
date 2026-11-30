@@ -81,7 +81,11 @@ namespace Allinone.Services.Can.Manager
             var entry = new SendEntry(message, options,
                 new TaskCompletionSource<CanSendResult>(TaskCreationOptions.RunContinuationsAsynchronously));
             completion = entry.Tcs.Task;
+            return TryEnqueue(entry);
+        }
 
+        internal bool TryEnqueue(SendEntry entry)
+        {
             if (Volatile.Read(ref _disposed) != 0)
             {
                 // 队列已释放：立即完成，保证调用方不悬挂
@@ -90,7 +94,7 @@ namespace Allinone.Services.Can.Manager
                 return false;
             }
 
-            bool isHigh = options.Priority == CanSendPriority.High;
+            bool isHigh = entry.Options.Priority == CanSendPriority.High;
 
             if (!isHigh && _policy == SendQueueEvictionPolicy.DropOldest)
                 EvictOldestIfFull();
@@ -141,11 +145,11 @@ namespace Allinone.Services.Can.Manager
 
         private bool TryDequeue(out SendEntry entry)
         {
-            if (_highChannel.Reader.TryRead(out entry))
+            if (_highChannel.Reader.TryRead(out entry!))
                 return true;
-            if (_mainChannel.Reader.TryRead(out entry))
+            if (_mainChannel.Reader.TryRead(out entry!))
                 return true;
-            entry = default;
+            entry = null!;
             return false;
         }
 

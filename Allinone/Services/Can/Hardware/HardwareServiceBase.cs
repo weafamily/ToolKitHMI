@@ -22,14 +22,14 @@ namespace Allinone.Services.Can.Hardware
     /// 修复 P1：
     ///   1) 实现 ICanTransmitter 接口并构造时注入到 Normal/FD Strategy，编译期保证；
     ///   2) _disposed 改 Volatile.Write / Interlocked.Exchange 内存可见性；
-    ///   3) _connectedChannels 改为 ConcurrentDictionary<int, bool>，O(1) 查找和删除。
+    ///   3) 按通道保存已应用的配置，用于校验重复连接。
     /// 修复 P2-7 增强：注入 ILogService 并转发给内部 CanMessageSubject，让硬件层观察者异常走统一日志。
     /// </summary>
     public abstract class HardwareServiceBase : ICanService, ICanTransmitter, ICanCapabilityProvider,
         ICanFilterControl, ICyclicTx, ICanBusErrorSource, ICanTxFlowSignal
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
-        private readonly ConcurrentDictionary<int, bool> _connectedChannels = new();
+        private readonly ConcurrentDictionary<int, CanChannelConfig> _connectedChannels = new();
 
         /// <summary>
         /// 每通道接收过滤规则（阶段 4：软件过滤，驱动无关）。
@@ -77,6 +77,8 @@ namespace Allinone.Services.Can.Hardware
         }
         // P0-5 修复：原生调用活跃期租约——"卸载原生库前必须无在途 P/Invoke"由本组件统一保证
         private readonly NativeCallGuard _nativeGuard = new();
+        // 生命周期事务可能跨越多个 P/Invoke，先让其完成（含失败回滚），再关闭原生入口。
+        private readonly NativeCallGuard _transactions = new();
         // S1 修复：原生调用串行化锁——TSMaster（Delphi DLL）/ Kvaser canlib 原生 API 均非线程安全，
         // 所有经 RunNative 的 P/Invoke 必须互斥进入；否则并发调用（如 connect 序列与热插拔重扫的
         // tsapp_get_mapping 循环）会损坏原生堆，表现为后续原生调用内 AccessViolationException。
@@ -224,20 +226,27 @@ namespace Allinone.Services.Can.Hardware
                     hardwareType: HardwareType.ToString(),
                     domain: CanErrorDomain.Manager);
 
+            using var transaction = _transactions.Acquire();
             await _connectLock.WaitAsync(ct);
             try
             {
-                if (_connectedChannels.ContainsKey(config.ChannelNumber))
+                ThrowIfDisposed();
+                if (_connectedChannels.TryGetValue(config.ChannelNumber, out var active))
                 {
                     if (await IsChannelConnected(config.ChannelNumber))
+                    {
+                        var effective = active.WithReceiveFilters(GetReceiveFilters(config.ChannelNumber));
+                        if (!effective.Equals(config))
+                            throw new CanChannelConfigurationConflictException(config.ChannelNumber);
                         return true;
+                    }
                     TryRemoveChannel(config.ChannelNumber);
                 }
 
                 var result = await ConnectHardwareAsync(config, ct);
                 if (result)
                 {
-                    _connectedChannels.TryAdd(config.ChannelNumber, true);
+                    _connectedChannels.TryAdd(config.ChannelNumber, config);
                     // 连接时下发该通道的接收过滤（空集合等价于全部接收）
                     _receiveFilters[config.ChannelNumber] = config.ReceiveFilters;
                     OnReceiveFiltersChanged(config.ChannelNumber, config.ReceiveFilters);
@@ -261,11 +270,12 @@ namespace Allinone.Services.Can.Hardware
         public async Task DisconnectAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
+            using var transaction = _transactions.Acquire();
             await _connectLock.WaitAsync(ct);
             try
             {
-                await DisconnectHardwareAsync(channel, ct);
                 await StopCyclicAsync(channel).ConfigureAwait(false);
+                await DisconnectHardwareAsync(channel, ct);
                 TryRemoveChannel(channel);
                 MessageSubject.NotifyChannelStatus(this,
                     new ChannelStatusInfo(channel, ChannelConnectionState.Disconnected));
@@ -275,6 +285,7 @@ namespace Allinone.Services.Can.Hardware
                 // P2-12：取消是正常流程——向上传播（AGENTS 3.4），不得包装成 CanServiceException
                 throw;
             }
+            catch (CanServiceException) { throw; }
             catch (Exception ex)
             {
                 throw new CanServiceException($"通道 {channel} 断开失败", ex,
@@ -336,7 +347,17 @@ namespace Allinone.Services.Can.Hardware
         public async Task StartReceiveAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
+            using var transaction = _transactions.Acquire();
             await StartReceiveHardwareAsync(channel, ct);
+        }
+
+        /// <summary>重扫与整个打开/关闭事务互斥；事务进行中仅执行不会重建运行库的枚举。</summary>
+        protected T ScanWithLifecycleGate<T>(Func<T> rescan, Func<T> enumerate)
+        {
+            using var transaction = _transactions.Acquire();
+            if (!_connectLock.Wait(0)) return enumerate();
+            try { return rescan(); }
+            finally { _connectLock.Release(); }
         }
 
         public Task StopReceiveAsync(int channel, CancellationToken ct = default)
@@ -831,8 +852,16 @@ namespace Allinone.Services.Can.Hardware
             // 先停止周期发送，避免其继续调用原生 API 与后续卸载竞争
             StopAllCyclic(TimeSpan.FromMilliseconds(500));
 
-            // 关闭租约（拒绝新原生调用）+ 等待在途调用归零 —— 之后 DisposeCore 才能安全卸载库
-            _nativeGuard.Dispose();
+            var cleanup = FinishDisposeAsync();
+            if (!cleanup.Wait(TimeSpan.FromSeconds(3)))
+                Log?.Warn($"[{GetType().Name}] 原生操作未退出，保留资源，排空后自动完成释放");
+        }
+
+        private async Task FinishDisposeAsync()
+        {
+            await _transactions.CloseAsync().ConfigureAwait(false);
+            await DrainHardwareOperationsAsync().ConfigureAwait(false);
+            await _nativeGuard.CloseAsync().ConfigureAwait(false);
 
             try { DisposeCore(); }
             catch (Exception ex)
@@ -842,9 +871,6 @@ namespace Allinone.Services.Can.Hardware
                 catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
             }
 
-            // 排空在途 Connect/Disconnect（带超时尽力而为），再释放连接锁，避免持有者 Release 抛异常
-            try { _connectLock.Wait(TimeSpan.FromSeconds(2)); } catch (ObjectDisposedException) { } // 锁已释放（AGENTS §5.2.1-1）
-            try { _connectLock.Release(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { } // AGENTS §5.2.1-3
             _connectLock.Dispose();
             // 原生串行锁：_nativeGuard.Dispose 已保证在途原生调用（含等待锁者）全部归零后才走到这里
             _nativeCallLock.Dispose();
@@ -869,5 +895,8 @@ namespace Allinone.Services.Can.Hardware
         protected virtual void DisposeCore()
         {
         }
+
+        /// <summary>停止按句柄接纳新操作，等待已接纳的跨调用事务结束，再关闭原生入口。</summary>
+        protected virtual Task DrainHardwareOperationsAsync() => Task.CompletedTask;
     }
 }

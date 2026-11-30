@@ -30,6 +30,10 @@
     <Reference Include="Kvaser.CanLib">
       <HintPath>..\Allinone\Libraries\Kvaser.CanLib.dll</HintPath>
     </Reference>
+    <!-- 仅引用托管回调签名；USB 注销测试不初始化厂商运行库。 -->
+    <Reference Include="Interop.TSMasterAPI">
+      <HintPath>..\Allinone\Libraries\Interop.TSMasterAPI.dll</HintPath>
+    </Reference>
   </ItemGroup>
 
   <!-- 运行时默认编码配置：与主项目保持一致，让 Encoding.Default 返回 UTF-8 -->
@@ -39,4 +43,3 @@
   </ItemGroup>
 
 </Project>
-

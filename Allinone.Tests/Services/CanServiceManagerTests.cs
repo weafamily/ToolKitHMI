@@ -116,6 +116,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             const int total = 12 + CanSendQueue.MaxCapacity;
             var sendTasks = new Task<bool>[total];
 
@@ -169,6 +170,7 @@ namespace Allinone.Tests.Services
 
             var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var sendTasks = new Task<bool>[20];
             for (int i = 0; i < sendTasks.Length; i++)
                 sendTasks[i] = manager.SendAsync(MakeMessage(i));
@@ -199,6 +201,7 @@ namespace Allinone.Tests.Services
 
             var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var sendTasks = new Task<bool>[12];
             for (int i = 0; i < sendTasks.Length; i++)
                 sendTasks[i] = manager.SendAsync(MakeMessage(i));
@@ -402,6 +405,7 @@ namespace Allinone.Tests.Services
                 .Returns(gate.Task);
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
+            await ConnectForSendAsync(manager);
             var sendTask = manager.SendFrameAsync(MakeMessage(0x126));
 
             await positive.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -422,6 +426,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(MakeMessage(0x123));
 
             result.Status.Should().Be(CanSendStatus.Timeout);
@@ -440,6 +445,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(MakeMessage(0x124));
 
             result.Status.Should().Be(CanSendStatus.Timeout,
@@ -460,6 +466,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(MakeMessage(0x125));
 
             result.Status.Should().Be(CanSendStatus.NotConnected);
@@ -476,6 +483,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(MakeMessage(0x127));
 
             result.Status.Should().Be(CanSendStatus.DriverError,
@@ -495,6 +503,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(MakeMessage(0x128));
 
             result.Status.Should().Be(CanSendStatus.BusOff, "调用点显式状态优先于错误码映射");
@@ -510,6 +519,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             (await manager.SendAsync(MakeMessage(0x126))).Should().BeTrue(
                 "旧 bool 接口语义保持不变，内部走详细结果模型");
         }
@@ -529,6 +539,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(
                 MakeMessage(0x130), CanSendOptions.RequireAck(200));
 
@@ -552,6 +563,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             await manager.SendFrameAsync(MakeMessage(0x131), CanSendOptions.RequireAck(0));
             captured.AckTimeoutMs.Should().Be(1000, "非正超时统一回落到 1000ms");
 
@@ -570,6 +582,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(MakeMessage(0x133), CanSendOptions.RequireAck(100));
 
             result.IsSuccess.Should().BeTrue("已入队仍算发送成功");
@@ -588,6 +601,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
+            await ConnectForSendAsync(manager);
             var result = await manager.SendFrameAsync(MakeMessage(0x134), CanSendOptions.RequireAck(100));
 
             result.Status.Should().Be(CanSendStatus.Timeout);
@@ -655,6 +669,71 @@ namespace Allinone.Tests.Services
             using var manager = new CanServiceManager(_factoryMock.Object, null);
 
             (await manager.OpenTosunGuiAsync()).Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task SendFrameAsync_CloseWithBacklog_DrainsWritesAndRejectsOldFrames(bool switchDriver)
+        {
+            var release = new TaskCompletionSource<TransmitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var saturated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var next = switchDriver ? new Mock<ICanService>() : _serviceMock;
+            int submitted = 0;
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.TOSUN)).Returns(next.Object);
+            next.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            _serviceMock.Setup(s => s.GetConnectedChannel()).Returns(-1);
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    if (Interlocked.Increment(ref submitted) == 10) saturated.TrySetResult();
+                    return release.Task;
+                });
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            await ConnectForSendAsync(manager);
+            using var inFlightCt = new CancellationTokenSource();
+            var writes = Enumerable.Range(0, 10)
+                .Select(i => manager.SendFrameAsync(MakeMessage(i), inFlightCt.Token)).ToArray();
+            await saturated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var queuedCt = new CancellationTokenSource();
+            var canceled = manager.SendFrameAsync(MakeMessage(100), queuedCt.Token);
+            var stale = manager.SendFrameAsync(MakeMessage(101));
+            queuedCt.Cancel();
+            inFlightCt.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled.WaitAsync(TimeSpan.FromSeconds(5)));
+            var close = switchDriver ? manager.SwitchHardwareAsync(CanHardwareType.TOSUN) : manager.DisconnectChannelAsync(0);
+            try
+            {
+                close.IsCompleted.Should().BeFalse("硬件关闭前必须等已提交的写入完成");
+                _serviceMock.Verify(s => s.DisconnectAsync(0, It.IsAny<CancellationToken>()), Times.Never);
+            }
+            finally { release.TrySetResult(TransmitResult.Ok()); }
+            await close.WaitAsync(TimeSpan.FromSeconds(5));
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await Task.WhenAll(writes)).Should().OnlyContain(r => r.IsSuccess);
+            (await stale.WaitAsync(TimeSpan.FromSeconds(5))).Status.Should().Be(CanSendStatus.NotConnected);
+            submitted.Should().Be(10);
+            if (switchDriver)
+                next.Verify(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_PreCanceled_DoesNotEnqueue()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            await ConnectForSendAsync(manager);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => manager.SendFrameAsync(MakeMessage(99), new CancellationToken(true)));
+            _serviceMock.Verify(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        private async Task ConnectForSendAsync(CanServiceManager manager)
+        {
+            _serviceMock.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
         }
 
         private static CanMessage MakeMessage(int id) =>

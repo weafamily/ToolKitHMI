@@ -108,6 +108,7 @@ namespace Allinone.Services.Can.Abstractions
         /// 发送 CAN 报文（带队列缓冲和流控）。
         /// 高频调用时自动排队，避免硬件缓冲区溢出。
         /// 等待条目完成信号：true=硬件发送成功；false=入队被拒绝/条目被淘汰/硬件发送失败。
+        /// 报文只属于入队时的连接。提交驱动前可取消；已提交后等待驱动结果，不承诺撤回。
         /// </summary>
         Task<bool> SendAsync(CanMessage message, CancellationToken ct = default);
 

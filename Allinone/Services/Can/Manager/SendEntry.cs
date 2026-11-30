@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Services.Can.Common;
 
@@ -8,8 +9,18 @@ namespace Allinone.Services.Can.Manager
     /// 发送队列条目：报文 + 完成信号。
     /// TCS 生命周期由 <see cref="CanSendQueue"/> 全权管理（入队即承诺完成），外部不可干预。
     /// </summary>
-    public readonly struct SendEntry
+    public sealed class SendEntry
     {
+        private int _claimed;
+        internal CanSendSession? Session { get; init; }
+
+        // 提交和排队取消只能有一个胜者；提交后仍等待真实驱动结果。
+        internal bool TrySubmit() => Interlocked.CompareExchange(ref _claimed, 1, 0) == 0;
+
+        internal void CancelPending(CancellationToken ct)
+        {
+            if (TrySubmit()) Tcs.TrySetCanceled(ct);
+        }
         /// <summary>待发送报文</summary>
         public CanMessage Message { get; }
 

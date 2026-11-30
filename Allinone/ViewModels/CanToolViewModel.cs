@@ -2178,9 +2178,7 @@ namespace Allinone.ViewModels
                 }
                 catch (Exception ex)
                 {
-                    // 断开分支兜底（§14.3 try-catch 全覆盖）：DisconnectBusAsync 体内自吞异常，
-                    // 但其 finally（DetachMessageObserver/StopStatisticsTimer）抛出的异常仍会外逸，
-                    // 此处记录以保命令体全覆盖；AsyncCommandGuard 为最终兜底
+                    // 不发布关闭态，保留手动重试入口。
                     LogError(ex, "[CAN] 关闭总线失败");
                 }
                 finally
@@ -2261,21 +2259,11 @@ namespace Allinone.ViewModels
 
         private async Task DisconnectBusAsync()
         {
-            try
-            {
-                var ch = _canManager.GetConnectedChannel();
-                if (ch >= 0)
-                    await _canManager.DisconnectChannelAsync(ch);
-            }
-            catch (Exception ex)
-            {
-                LogWarn($"[CAN] 断开连接异常: {ex.Message}");
-            }
-            finally
-            {
-                DetachMessageObserver();
-                StopStatisticsTimer();
-            }
+            var ch = _canManager.GetConnectedChannel();
+            if (ch >= 0)
+                await _canManager.DisconnectChannelAsync(ch);
+            DetachMessageObserver();
+            StopStatisticsTimer();
         }
 
         /// <summary>
@@ -3890,4 +3878,3 @@ namespace Allinone.ViewModels
         #endregion
     }
 }
-

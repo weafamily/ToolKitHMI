@@ -37,6 +37,7 @@ namespace Allinone.Services.Can.Manager
         // P0-3 修复：发送队列封装为 CanSendQueue（显式淘汰 + 条目 TCS 生命周期完整管理），
         // 消除 Channel.DropOldest 静默丢弃条目导致 SendAsync 永久挂起的缺陷。
         private readonly CanSendQueue _sendQueue;
+        private readonly ConcurrentDictionary<int, CanSendSession> _sendSessions = new();
         private readonly SemaphoreSlim _sendRateLimit = new(10, 10);
         private readonly CancellationTokenSource _sendLoopCts = new();
         private readonly Task _sendLoopTask;
@@ -460,6 +461,11 @@ namespace Allinone.Services.Can.Manager
             // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 为空对象）
             if (!oldService.IsNullObject)
             {
+                _recoverySession = null;
+                foreach (var channel in _sendSessions.Keys)
+                    await RetireSendSessionAsync(channel);
+                // 断开失败时保留旧服务及其观察者，允许用户重试。
+                await DisconnectAllAsync(oldService, ct);
                 try { oldService.DetachObserver(_internalForwarder!); }
                 catch (Exception ex)
                 {
@@ -468,10 +474,6 @@ namespace Allinone.Services.Can.Manager
                     _log?.Debug($"[CAN] 切换硬件时注销旧服务转发观察者失败: {ex.Message}");
                 }
                 UnsubscribeBusErrorSource(oldService);
-                // 断开旧服务所有通道
-                await DisconnectAllAsync(oldService, ct);
-                // P2-2：切换驱动后旧连接配置失效
-                _recoverySession = null;
             }
 
                 // 切换到新服务
@@ -556,7 +558,15 @@ namespace Allinone.Services.Can.Manager
                     return CanOperationResult.Fail(ex.Message, ex);
                 }
 
-                var ok = await svc.ConnectAsync(config, ct);
+                var previous = await RetireSendSessionAsync(config.ChannelNumber);
+                bool ok;
+                try { ok = await svc.ConnectAsync(config, ct); }
+                catch (CanChannelConfigurationConflictException)
+                {
+                    // 驱动明确保证原连接未被改动；旧队列已失效，只重新开放新的发送。
+                    if (previous != null) _sendSessions[config.ChannelNumber] = new CanSendSession(svc);
+                    throw;
+                }
                 if (!ok)
                 {
                     var msg = $"通道连接失败: 通道 {config.ChannelNumber} 可能被占用或波特率 {config.Baudrate} 不支持";
@@ -582,6 +592,7 @@ namespace Allinone.Services.Can.Manager
                 }
 
                 InvalidateDiagnostics(config.ChannelNumber);
+                _sendSessions[config.ChannelNumber] = new CanSendSession(svc);
                 // P2-2：记录“当前连接配置”，供 BusOff 恢复重连使用
                 if (!isRecovery) _recoverySession = new RecoverySession(svc, config);
                 return CanOperationResult.Success;
@@ -615,10 +626,18 @@ namespace Allinone.Services.Can.Manager
             var svc = GetCurrentService(out _);
             if (!IsCurrentServiceAvailable)
                 return;  // 服务不可用时静默返回，断开操作无需报错
-            await svc.DisconnectAsync(channel, ct);
             // P2-2：主动断开后不再做 BusOff 自动恢复
             if (_recoverySession?.Config.ChannelNumber == channel) _recoverySession = null;
+            await RetireSendSessionAsync(channel);
+            await svc.DisconnectAsync(channel, ct);
             InvalidateDiagnostics(channel);
+        }
+
+        private async Task<CanSendSession?> RetireSendSessionAsync(int channel)
+        {
+            if (!_sendSessions.TryRemove(channel, out var session)) return null;
+            await session.Writes.CloseAsync().ConfigureAwait(false);
+            return session;
         }
 
         /// <summary>
@@ -676,6 +695,13 @@ namespace Allinone.Services.Can.Manager
         {
             ThrowIfDisposed();
 
+            ct.ThrowIfCancellationRequested();
+            if (!_sendSessions.TryGetValue(message.Channel, out var session))
+            {
+                var error = new CanServiceException($"通道 {message.Channel} 未连接或正在关闭",
+                    domain: CanErrorDomain.Manager, sendStatus: CanSendStatus.NotConnected);
+                return CanSendResult.Fail(CanSendStatus.NotConnected, error.Message, exception: error);
+            }
             if (options.WaitForAck)
             {
                 if (options.AckTimeoutMs <= 0)
@@ -684,7 +710,11 @@ namespace Allinone.Services.Can.Manager
                     options = options with { AckTimeoutMs = 60_000 };
             }
 
-            if (_sendQueue.TryEnqueue(message, options, out var completion))
+            var entry = new SendEntry(message, options,
+                new TaskCompletionSource<CanSendResult>(TaskCreationOptions.RunContinuationsAsynchronously)) { Session = session };
+            using var registration = ct.Register(() => entry.CancelPending(ct));
+            var completion = entry.Tcs.Task;
+            if (_sendQueue.TryEnqueue(entry))
             {
                 Interlocked.Increment(ref _queueEnqueued);
                 // 让路信号：入队即视为高优先级发送占用（排队+在途），
@@ -1055,7 +1085,16 @@ namespace Allinone.Services.Can.Manager
                                        * 1_000_000.0 / Stopwatch.Frequency);
             try
             {
-                var svc = GetCurrentService(out _);
+                if (entry.Tcs.Task.IsCompleted) return;
+                var session = entry.Session!;
+                using var lease = session.Writes.TryAcquire();
+                if (lease == null)
+                {
+                    CompleteEntry(entry, CanSendResult.Fail(CanSendStatus.NotConnected, "报文所属连接已关闭"));
+                    return;
+                }
+                if (!entry.TrySubmit()) return;
+                var svc = session.Service;
                 // P1-26：空对象/已释放 → 以明确结果完成条目（不悬挂）
                 if (svc.IsNullObject || svc.IsDisposed)
                 {
@@ -1293,10 +1332,12 @@ namespace Allinone.Services.Can.Manager
 
             // 回退路径：TOSUN 等未提供原地重启的驱动 → 断开后按原配置重连
             _log?.Warn($"[CAN] BusOff 原地重启不可用，回退为断开重连 (Ch={channel})");
+            await RetireSendSessionAsync(channel).ConfigureAwait(false);
             try { await svc.DisconnectAsync(channel, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception ex)
             {
                 _log?.Warn($"[CAN] BusOff 恢复断开失败 (Ch={channel}): {ex.Message}");
+                return false;
             }
 
             var result = await ConnectChannelCoreAsync(config, CancellationToken.None, isRecovery: true).ConfigureAwait(false);

@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Allinone.Globals
 {
@@ -10,8 +12,8 @@ namespace Allinone.Globals
     /// 1. <see cref="Enter"/>：进入原生调用（计数 +1）；组件已关闭时抛 <see cref="ObjectDisposedException"/>，
     ///    拒绝新调用（关闭后不再有新的原生调用启动）；
     /// 2. <see cref="Exit"/>：离开原生调用（计数 -1，归零时唤醒等待者）；
-    /// 3. <see cref="Dispose"/>：原子关闭（拒绝新 Enter）→ 等待在途调用归零（带超时，尽力而为）→ 释放信号。
-    ///    <b>关闭返回后即可安全卸载原生库</b>——不存在"卸载瞬间仍有原生代码在跑"的竞态窗口。
+    /// 3. <see cref="CloseAsync"/>：拒绝新租约，返回的任务仅在所有在途调用退出后完成。
+    /// 卸库必须等待此任务；同步 Dispose 的有界等待不是卸库凭证。
     /// </para>
     /// 线程安全：Enter 与 Dispose 通过同一把锁串行化状态转换，杜绝"检查通过后被关闭"的 TOCTOU 窗口。
     /// </summary>
@@ -21,7 +23,7 @@ namespace Allinone.Globals
         private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(3);
 
         private readonly object _gate = new();
-        private readonly ManualResetEventSlim _idleEvent = new(true); // 初始无在途调用
+        private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _active;
         private int _closed; // 0=打开, 1=已关闭（Interlocked 原子）
 
@@ -34,44 +36,79 @@ namespace Allinone.Globals
         /// <exception cref="ObjectDisposedException">组件已关闭，拒绝新的原生调用</exception>
         public void Enter()
         {
+            if (!TryEnter()) throw new ObjectDisposedException(nameof(NativeCallGuard));
+        }
+
+        internal bool TryEnter()
+        {
             lock (_gate)
             {
-                if (Volatile.Read(ref _closed) != 0)
-                    throw new ObjectDisposedException(nameof(NativeCallGuard));
-                if (Interlocked.Increment(ref _active) == 1)
-                    _idleEvent.Reset();
+                if (_closed != 0) return false;
+                _active++;
+                return true;
             }
         }
 
         /// <summary>离开原生调用（幂等边界由调用方保证成对）。</summary>
         public void Exit()
         {
-            if (Interlocked.Decrement(ref _active) == 0)
-                _idleEvent.Set();
+            lock (_gate)
+            {
+                if (--_active != 0) return;
+                Monitor.PulseAll(_gate);
+                if (_closed != 0) _drained.TrySetResult();
+            }
         }
 
         /// <summary>等待在途原生调用全部归零。</summary>
         /// <param name="timeout">最大等待时间</param>
         /// <returns>true=已归零；false=超时（仍有在途调用，调用方需自行决策）</returns>
-        public bool WaitIdle(TimeSpan timeout) => _idleEvent.Wait(timeout);
+        public bool WaitIdle(TimeSpan timeout)
+        {
+            var start = Stopwatch.GetTimestamp();
+            lock (_gate)
+            {
+                while (_active != 0)
+                {
+                    var remaining = timeout == Timeout.InfiniteTimeSpan
+                        ? timeout : timeout - Stopwatch.GetElapsedTime(start);
+                    if (timeout != Timeout.InfiniteTimeSpan && remaining <= TimeSpan.Zero) return false;
+                    Monitor.Wait(_gate, remaining);
+                }
+                return true;
+            }
+        }
 
         /// <summary>
-        /// 关闭组件：原子拒绝新 Enter → 等待在途调用归零（3 秒，尽力而为）→ 释放信号。
-        /// 幂等。返回后（或超时后）即可安全卸载原生库：新调用已被拒绝，在途调用已退出或即将退出。
+        /// 关闭入口；重复调用返回同一个排空任务。即使调用方停止等待，最后一个 Exit 仍可正常完成。
         /// </summary>
-        public void Dispose()
+        public Task CloseAsync()
         {
             lock (_gate)
             {
-                if (Volatile.Read(ref _closed) != 0)
-                    return;
-                Volatile.Write(ref _closed, 1);
+                _closed = 1;
+                if (_active == 0) _drained.TrySetResult();
+                return _drained.Task;
             }
+        }
 
-            // 释放路径（AGENTS §5.2.1-1）：等待事件已被并发释放时尽力而为，不影响关闭语义
-            try { _idleEvent.Wait(DrainTimeout); }
-            catch (ObjectDisposedException) { }
-            _idleEvent.Dispose();
+        /// <summary>拒绝新租约，最多同步等待三秒；资源所有者应以 CloseAsync 完成为清理条件。</summary>
+        public void Dispose() => CloseAsync().Wait(DrainTimeout);
+
+        internal IDisposable Acquire()
+        {
+            Enter();
+            return new Lease(this);
+        }
+
+        internal IDisposable? TryAcquire() => TryEnter() ? new Lease(this) : null;
+
+        /// <summary>事务范围内持有的租约，异步续体可在不同线程归还。</summary>
+        private sealed class Lease(NativeCallGuard owner) : IDisposable
+        {
+            private NativeCallGuard? _owner = owner;
+
+            public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Exit();
         }
     }
 }

@@ -31,6 +31,9 @@ namespace Allinone.Tests.Services
             public int RunNativeRejectedInDisposeCore; // 1=在 DisposeCore 中 RunNative 被拒绝（期望）
             public readonly ManualResetEventSlim NativeEntered = new(false);
             public readonly ManualResetEventSlim ReleaseNative = new(false);
+            public readonly TaskCompletionSource CoreReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public Task<bool> OpenResult = Task.FromResult(true);
+            public bool CanRebuildOnScan() => ScanWithLifecycleGate(() => true, () => false);
 
             /// <summary>P1-6：记录驱动收到过滤规则变更回调。</summary>
             public readonly List<(int Channel, IReadOnlyList<CanFilter> Filters)> FilterChanges = new();
@@ -45,7 +48,7 @@ namespace Allinone.Tests.Services
                 => Array.Empty<CanBaudrateInfo>();
 
             protected override Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
-                => Task.FromResult(true);
+                => OpenResult;
             protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
                 => Task.CompletedTask;
             protected override Task<bool> IsChannelConnected(int channel)
@@ -114,6 +117,7 @@ namespace Allinone.Tests.Services
                 {
                     Interlocked.Exchange(ref RunNativeRejectedInDisposeCore, 1);
                 }
+                CoreReleased.TrySetResult();
             }
         }
 
@@ -441,6 +445,58 @@ namespace Allinone.Tests.Services
 
             (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
             svc.IsListenOnly(0).Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task Dispose_NativeCallOutlivesTimeout_DefersCleanupUntilExit()
+        {
+            using var svc = new FakeHardwareService();
+            var call = Task.Run(svc.DoBlockingNativeCall);
+            svc.NativeEntered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+            try
+            {
+                await Task.Run(svc.Dispose).WaitAsync(TimeSpan.FromSeconds(6));
+                svc.DisposeCoreCalls.Should().Be(0, "同步等待超时不是卸库许可");
+                Action enter = svc.DoNativeCall;
+                enter.Should().Throw<ObjectDisposedException>();
+            }
+            finally { svc.ReleaseNative.Set(); }
+            await call.WaitAsync(TimeSpan.FromSeconds(5));
+            await svc.CoreReleased.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            svc.DisposeCoreCalls.Should().Be(1);
+        }
+
+        [Fact]
+        public async Task ConnectAsync_AlreadyOpenWithDifferentMode_RejectsWithoutChangingMode()
+        {
+            using var svc = new ListenOnlyFakeHardwareService();
+            var config = new CanChannelConfig(0, 500000);
+            (await svc.ConnectAsync(config)).Should().BeTrue();
+            (await svc.ConnectAsync((CanChannelConfig)config.Clone())).Should().BeTrue();
+            Func<Task> conflict = () => svc.ConnectAsync(config.WithMode(CanChannelMode.ListenOnly));
+            await conflict.Should().ThrowAsync<CanServiceException>();
+            svc.IsListenOnly(0).Should().BeFalse();
+            await svc.DisconnectAsync(0);
+            (await svc.ConnectAsync(config.WithMode(CanChannelMode.ListenOnly))).Should().BeTrue();
+            svc.IsListenOnly(0).Should().BeTrue();
+        }
+
+        [Fact]
+        public async Task Scan_WhileOpenHasNotPublishedChannel_OnlyEnumerates()
+        {
+            using var svc = new FakeHardwareService();
+            var opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            svc.OpenResult = opened.Task;
+            var connect = svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            try
+            {
+                svc.GetConnectedChannel().Should().Be(-1);
+                svc.CanRebuildOnScan().Should().BeFalse();
+            }
+            finally { opened.TrySetResult(true); }
+            (await connect).Should().BeTrue();
+            await svc.DisconnectAsync(0);
+            svc.CanRebuildOnScan().Should().BeTrue();
         }
 
         [Fact]

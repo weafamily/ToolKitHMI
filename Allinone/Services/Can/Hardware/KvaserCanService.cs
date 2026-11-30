@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
+using Allinone.Globals;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Strategy;
@@ -70,6 +71,8 @@ namespace Allinone.Services.Can.Hardware
         private delegate Canlib.canStatus FrameReaderDelegate(
             int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp);
         private FrameReaderDelegate? _frameReader = null;
+        // 与读取入口一样允许无硬件测试挂起实际写入边界，验证关闭顺序。
+        private readonly Func<int, int, byte[], int, int, Canlib.canStatus> _writeFrame = Canlib.canWrite;
 
         /// <summary>CANlib 事件回调（P1-3）：仅做唤醒，不做业务处理。</summary>
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -85,6 +88,8 @@ namespace Allinone.Services.Can.Hardware
         // 通道运行时信息
         private class ChannelRuntime
         {
+            // 句柄身份而非通道号：旧任务即使跨越同号重连也不能再取得租约。
+            public NativeCallGuard Calls { get; } = new();
             public int Handle { get; set; }
             public CancellationTokenSource? Cts { get; set; }
             public Task? ReceiveTask { get; set; }
@@ -220,7 +225,7 @@ namespace Allinone.Services.Can.Hardware
         private readonly ILogService? _log;
 
         /// <summary>标记原生 CANlib 库是否已成功加载。</summary>
-        private static volatile bool _libraryLoaded;
+        private volatile bool _libraryLoaded;
 
         /// <summary>至少一个通道成功开启 TXACK 回显；Capabilities 据此动态声明 TxEcho。</summary>
         private volatile bool _txEchoEnabled;
@@ -240,28 +245,26 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>加载 CANlib 原生库（引用计数模式）。失败只记日志，不抛异常。</summary>
         /// <remarks>
-        /// 库级原生调用经 <see cref="RunLibraryNative"/> 进入统一原生串行锁（S1），
-        /// 不会与在途 P/Invoke 并发。
+        /// 每个实例持有一份运行库引用，避免其他实例重扫时卸载本实例使用的库。
         /// </remarks>
         private void LoadCanLibrary()
         {
             lock (_libraryInitLock)
             {
                 if (_libraryLoaded) return;
-                RunLibraryNative(LoadCanLibraryCore);
+                RunNative(LoadCanLibraryCore);
             }
         }
 
         /// <summary>卸载 CANlib 库（引用计数模式）。</summary>
         /// <remarks>
-        /// 库级原生调用经 <see cref="RunLibraryNative"/> 串行化；Dispose 阶段
-        /// （NativeCallGuard 已关闭并排空在途调用）直接执行，保证库一定被卸载。
+        /// 仅由已排空原生调用的 DisposeCore 归还本实例的库引用。
         /// </remarks>
         private void UnloadCanLibrary()
         {
             lock (_libraryInitLock)
             {
-                RunLibraryNative(UnloadCanLibraryCore);
+                UnloadCanLibraryCore();
             }
         }
 
@@ -278,7 +281,7 @@ namespace Allinone.Services.Can.Hardware
             lock (_libraryInitLock)
             {
                 bool rebuilt = false;
-                RunLibraryNative(() =>
+                RunNative(() =>
                 {
                     UnloadCanLibraryCore();
                     rebuilt = _libraryInitRefCount == 0;
@@ -288,28 +291,7 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        /// <summary>
-        /// 库级原生调用（canInitializeLibrary / canUnloadLibrary）的串行化入口。
-        /// <para>
-        /// 服务存活期等价于 <see cref="HardwareServiceBase.RunNative(Action)"/>——与在途 P/Invoke
-        /// 互斥进入；Dispose 阶段 <see cref="HardwareServiceBase.IsDisposed"/> 为 true 时直接执行，
-        /// 因为基类 Dispose 模板已保证在途原生调用归零（卸库前的前置条件），
-        /// 此时再走 RunNative 会被租约拒绝，导致"卸载库"被静默跳过。
-        /// </para>
-        /// <para>锁获取顺序固定为 _libraryInitLock → 原生串行锁，禁止反向获取（避免死锁）。</para>
-        /// </summary>
-        private void RunLibraryNative(Action libraryCall)
-        {
-            if (IsDisposed)
-            {
-                // 释放路径：无在途 P/Invoke（基类 Dispose 模板保证），直接执行
-                libraryCall();
-                return;
-            }
-            RunNative(libraryCall);
-        }
-
-        /// <summary>引用计数式加载实现（不含锁：由 <see cref="RunLibraryNative"/> 临界区内的调用方执行）。</summary>
+        /// <summary>归入本实例的一份引用，调用方持有库生命周期锁。</summary>
         private void LoadCanLibraryCore()
         {
             try
@@ -330,18 +312,18 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        /// <summary>引用计数式卸载实现（不含锁：由 <see cref="RunLibraryNative"/> 临界区内的调用方执行）。</summary>
-        private static void UnloadCanLibraryCore()
+        /// <summary>归还本实例的一份引用，调用方持有库生命周期锁。</summary>
+        private void UnloadCanLibraryCore()
         {
-            if (_libraryInitRefCount > 0)
+            if (_libraryLoaded)
             {
+                _libraryLoaded = false;
                 _libraryInitRefCount--;
                 if (_libraryInitRefCount == 0)
                 {
                     Canlib.canUnloadLibrary();
                     // P2-12：卸载后必须重置加载标志——否则下次 Connect 误以为库仍加载
                     //（canOpenChannel 在库已卸载时静默失败/异常，无明确诊断）
-                    _libraryLoaded = false;
                 }
             }
         }
@@ -506,6 +488,8 @@ namespace Allinone.Services.Can.Hardware
                     return Task.FromResult(false);
             }
 
+            using var lease = rt.Calls.TryAcquire();
+            if (lease == null) return Task.FromResult(false);
             try
             {
                 var status = RunNative(() => Canlib.canBusOn(rt.Handle));
@@ -533,6 +517,8 @@ namespace Allinone.Services.Can.Hardware
                     return;
             }
 
+            using var lease = rt.Calls.TryAcquire();
+            if (lease == null) return;
             var mapped = BuildAcceptanceFilters(filters);
             ApplyAcceptanceFilter(rt!.Handle, channel, ext: 0, mapped[0]);
             ApplyAcceptanceFilter(rt.Handle, channel, ext: 1, mapped[1]);
@@ -585,7 +571,9 @@ namespace Allinone.Services.Can.Hardware
             }
 
             // 1. 取消接收任务
+            var drained = rt.Calls.CloseAsync();
             rt.Cts?.Cancel();
+            await drained.ConfigureAwait(false);
 
             // 2-4. P1-17：清理例程——canBusOff → 等待接收任务 → canClose → Cts.Dispose。
             // 清理是资源释放的必经路径，不随调用方 ct 取消（ct 预取消会跳过 Task.Run 的
@@ -816,6 +804,8 @@ namespace Allinone.Services.Can.Hardware
                 if (rt.ReceiveTask is { IsCompleted: false }) return Task.CompletedTask;
             }
 
+            using var lease = rt.Calls.TryAcquire();
+            if (lease == null) return Task.CompletedTask;
             // P1-3：优先启用 CANlib RX 事件；失败/单测注入时回退轮询
             rt.EventDriven = TryEnableRxNotify(channel, rt);
 
@@ -838,8 +828,10 @@ namespace Allinone.Services.Can.Hardware
                             if (pendingFrames.Count == 0)
                             {
                                 rawBatch.Clear();
-                                var batch = ReadFrameBatch(
-                                    channel, rt.Handle, buffer, rawBatch, ReceiveBatchSize);
+                                if (!rt.Calls.TryEnter()) break;
+                                BatchReadResult batch;
+                                try { batch = ReadFrameBatch(channel, rt.Handle, buffer, rawBatch, ReceiveBatchSize); }
+                                finally { rt.Calls.Exit(); }
                                 status = batch.Status;
                                 foreach (var frame in rawBatch)
                                     pendingFrames.Enqueue(frame);
@@ -1057,6 +1049,8 @@ namespace Allinone.Services.Can.Hardware
                     return TransmitResult.Fail("通道未连接", CanSendStatus.NotConnected);
             }
 
+            using var lease = rt.Calls.TryAcquire();
+            if (lease == null) return TransmitResult.Fail("通道正在关闭", CanSendStatus.NotConnected);
             int flags = BuildTxFlags(message);
             uint timeoutMs = (uint)Math.Clamp(options.AckTimeoutMs, 1, 60_000);
 
@@ -1140,13 +1134,15 @@ namespace Allinone.Services.Can.Hardware
                     return TransmitResult.Fail("通道未连接", CanSendStatus.NotConnected);
             }
 
+            using var lease = rt.Calls.TryAcquire();
+            if (lease == null) return TransmitResult.Fail("通道正在关闭", CanSendStatus.NotConnected);
             int flags = BuildTxFlags(message);
 
             var result = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
                 // P0-5：canWrite 为原生调用，经 RunNative 租约门卫
-                return RunNative(channel, () => Canlib.canWrite(
+                return RunNative(channel, () => _writeFrame(
                     rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags));
             }, ct);
 
@@ -1165,7 +1161,7 @@ namespace Allinone.Services.Can.Hardware
                         CanDriverErrorMapper.MapKvaser((int)result), (int)result);
 
                 // 重试一次
-                result = await Task.Run(() => RunNative(channel, () => Canlib.canWrite(
+                result = await Task.Run(() => RunNative(channel, () => _writeFrame(
                     rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags)), ct);
                 if (result == Canlib.canStatus.canOK)
                 {
@@ -1321,13 +1317,20 @@ namespace Allinone.Services.Can.Hardware
         public IReadOnlyList<CanChannelInfo> RescanChannels()
         {
             ThrowIfDisposed();
+            return ScanWithLifecycleGate(RescanIdleChannels, GetAvailableChannels);
+        }
+
+        private IReadOnlyList<CanChannelInfo> RescanIdleChannels()
+        {
             try
             {
                 lock (_libraryInitLock)
                 {
                     try
                     {
-                        int connectedCh = GetConnectedChannel();
+                        // Faulted 通道可能已退出基类连接表，但仍有待释放的原生句柄。
+                        int connectedCh;
+                        lock (_channels) connectedCh = _channels.Keys.FirstOrDefault(-1);
                         if (connectedCh < 0)
                         {
                             // 无在途连接：unload+re-initialize 完整重建通道表。
@@ -1587,6 +1590,8 @@ namespace Allinone.Services.Can.Hardware
             if (sampler == null)
                 return null;
 
+            using var lease = rt.Calls.TryAcquire();
+            if (lease == null) return null;
             lock (sampler.Sync)
             {
                 // 周期内复用：距上次成功采样不足最小间隔时直接返回缓存快照
@@ -1733,6 +1738,14 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
+        /// <inheritdoc />
+        protected override Task DrainHardwareOperationsAsync()
+        {
+            ChannelRuntime[] channels;
+            lock (_channels) channels = _channels.Values.ToArray();
+            return Task.WhenAll(channels.Select(rt => rt.Calls.CloseAsync()));
+        }
+
         /// <summary>
         /// P0-5 修复：硬件资源清理迁入基类模板的 DisposeCore——调用时机保证已无在途原生调用
         /// （基类先关闭 NativeCallGuard 租约并等待归零），此处可直接执行句柄关闭与库卸载。
@@ -1760,7 +1773,7 @@ namespace Allinone.Services.Can.Hardware
             }
 
             // 卸载 CANlib 库（引用计数模式）——此时已保证无在途原生调用（NativeCallGuard 已关闭并排空），
-            // 故 UnloadCanLibrary → RunLibraryNative 走 IsDisposed 分支直接执行（不再取原生串行锁）
+            // 此处直接归还本实例持有的库引用。
             if (_libraryLoaded)
                 UnloadCanLibrary();
         }

@@ -133,6 +133,8 @@ namespace Allinone.Services.Can.Hardware
         private static readonly object _libLock = new();
         // 注销失败时原生侧仍可能持有函数指针；仅在最后一个库使用者完成卸载后解除保活。
         private static readonly List<TCANFDQueueEvent_Win32> RetiredRxCallbacks = new();
+        private static readonly HashSet<TOnUSBPlugEvent> UsbCallbackRoots = new();
+        private bool _ownsLibraryReference;
         private volatile bool _libraryAvailable; // 修复 P2-3：volatile 保证多线程可见性
         private readonly ILogService? _log;
         private readonly string _appName;
@@ -201,6 +203,7 @@ namespace Allinone.Services.Can.Hardware
         private TOnUSBPlugEvent? _usbRemovalCallback;
         /// <summary>USB 拔出事件是否已注册（进程级注册，仅一次）。</summary>
         private volatile bool _usbRemovalEventRegistered;
+        private volatile bool _usbUnregistrationPending;
         /// <summary>连接时快照的设备序列号（来自 server 映射缓存 CanChannelInfo.Serial，拔出事件比对依据）。</summary>
         private volatile string? _connectedDeviceSerial;
         /// <summary>连接时快照的设备名（拔出故障消息与日志用）。</summary>
@@ -227,6 +230,8 @@ namespace Allinone.Services.Can.Hardware
         /// volatile 保证跨线程可见性（Dispose 可能在不同线程调用）。
         /// </summary>
         private volatile bool _isGloballyConnected;
+        // 最后一个通道的物理断开未确认；禁止再次配置/启动，直到同一上下文重试成功。
+        private volatile bool _disconnectPending;
 
         /// <summary>
         /// 单个逻辑通道的运行时状态。
@@ -355,23 +360,10 @@ namespace Allinone.Services.Can.Hardware
             }
             
             // 4) 注销回调（如果已注册）
-            bool callbackRemoved = UnregisterRxCallback();
+            UnregisterRxCallback();
 
             // 4b) 注销 USB 拔出回调（如果已注册）——库即将卸载重载，原生回调指针必须先失效
-            if (_usbRemovalEventRegistered)
-            {
-                try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); }
-                catch (Exception ex)
-                {
-                    // 原生解注册路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记 Debug
-                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                    _log?.Debug($"[TOSUN] 注销 USB 拔出事件失败: {ex.Message}");
-                }
-                _usbRemovalCallback = null;
-                _usbRemovalEventRegistered = false;
-                _connectedDeviceSerial = null;
-                _connectedDeviceName = null;
-            }
+            UnregisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
             
             // 5) 尝试断开硬件（可能失败，但必须尝试）；致命异常仍向上传播（AGENTS §5.2）
             try { OfficialTsMasterApi.tsapp_disconnect(); }
@@ -381,22 +373,8 @@ namespace Allinone.Services.Can.Hardware
                 _log?.Debug($"[TOSUN] 致命异常恢复时断开硬件失败: {ex.Message}");
             }
             
-            // 注销未确认时保持服务不可用，保留库引用给 Dispose，避免旧回调进入新会话。
-            if (!callbackRemoved) return;
-
-            // 6) 卸载并重新加载库（尝试恢复）
-            try
-            {
-                FiniLibrary();
-                _log?.Info("[TOSUN] 库已卸载，尝试重新初始化...");
-                InitLibrary();
-            }
-            catch (Exception ex)
-            {
-                _log?.Error($"[TOSUN] 重新初始化库失败: {ex.Message}");
-            }
-            
-            _log?.Error("[TOSUN] 致命异常处理完成，库状态已重置");
+            // 当前仍处在连接/断开事务中，并发诊断与原生回调不一定已退出。
+            _log?.Error("[TOSUN] 运行库发生致命故障，请重启应用；库引用保留至安全释放");
         }
 
         /// <summary>
@@ -750,6 +728,7 @@ namespace Allinone.Services.Can.Hardware
                         _log?.Info($"[TOSUN] Library init OK ({(UseReceiveCallback ? "callback" : "FIFO")} mode)");
                     }
                     _libRefCount++;
+                    _ownsLibraryReference = true;
                 }
                 _libraryAvailable = true;
 
@@ -789,7 +768,8 @@ namespace Allinone.Services.Can.Hardware
         {
             lock (_libLock)
             {
-                if (_libRefCount <= 0) { return; }
+                if (!_ownsLibraryReference) return;
+                _ownsLibraryReference = false;
                 if (--_libRefCount == 0)
                 {
                     // FIFO 模式需禁用接收 FIFO（Callback 模式不需要）
@@ -800,6 +780,7 @@ namespace Allinone.Services.Can.Hardware
                     }
                     OfficialTsMasterApi.finalize_lib_tsmaster();
                     RetiredRxCallbacks.Clear();
+                    UsbCallbackRoots.Clear();
                     _log?.Info("[TOSUN] Library unloaded");
                 }
             }
@@ -1205,7 +1186,7 @@ namespace Allinone.Services.Can.Hardware
         /// （与 <c>_callbackRegistered</c> 同一约定），不会并发进入此方法。
         /// </para>
         /// </summary>
-        private void RegisterUsbRemovalEvent()
+        private void RegisterUsbRemovalEvent(Func<TOnUSBPlugEvent, int> register)
         {
             if (_usbRemovalEventRegistered) return;
 
@@ -1218,6 +1199,7 @@ namespace Allinone.Services.Can.Hardware
 
                 try
                 {
+                    if (!_usbRemovalEventRegistered || _usbUnregistrationPending) return;
                     int connectedCh = GetConnectedChannel();
                     if (connectedCh < 0) return; // 无连接：无需处理（通道插入/刷新由 WM_DEVICECHANGE 重扫负责）
 
@@ -1247,7 +1229,7 @@ namespace Allinone.Services.Can.Hardware
 
             try
             {
-                int ret = RunNative(() => OfficialTsMasterApi.register_usb_removal_event(_usbRemovalCallback));
+                int ret = register(_usbRemovalCallback);
                 if (ret != 0)
                 {
                     _log?.Warn($"[TOSUN] USB 拔出事件注册失败 ret={ret}（回退：由热插拔重扫描活跃性校验兜底）");
@@ -1255,6 +1237,7 @@ namespace Allinone.Services.Can.Hardware
                     return;
                 }
                 _usbRemovalEventRegistered = true;
+                lock (_libLock) UsbCallbackRoots.Add(_usbRemovalCallback);
                 _log?.Info("[TOSUN] TSMaster USB 拔出事件已注册（连接态热插拔精确检测，方案 C）");
             }
             catch (Exception ex)
@@ -1268,25 +1251,32 @@ namespace Allinone.Services.Can.Hardware
         /// 注销 TSMaster 原生 USB 拔出事件并清空连接设备快照。
         /// 最后一个通道断开时调用（无连接时无需监听）；致命异常恢复 / Dispose 时强制调用。
         /// </summary>
-        private void UnregisterUsbRemovalEvent()
+        private bool UnregisterUsbRemovalEvent(Func<TOnUSBPlugEvent, int> unregister)
         {
             _connectedDeviceSerial = null;
             _connectedDeviceName = null;
 
-            if (!_usbRemovalEventRegistered) return;
+            var callback = _usbRemovalCallback;
+            if (!_usbRemovalEventRegistered || callback == null) return true;
+            _usbUnregistrationPending = true;
             try
             {
-                if (_usbRemovalCallback != null)
-                    RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback));
-            }
-            catch (Exception ex)
-            {
-                _log?.Warn($"[TOSUN] USB 拔出事件注销失败（忽略）: {ex.Message}");
-            }
-            finally
-            {
+                int code = unregister(callback);
+                if (code != 0)
+                {
+                    _log?.Warn($"[TOSUN] USB 回调注销未确认 (code={code})，保留原委托");
+                    return false;
+                }
+                lock (_libLock) UsbCallbackRoots.Remove(callback);
                 _usbRemovalEventRegistered = false;
                 _usbRemovalCallback = null;
+                _usbUnregistrationPending = false;
+                return true;
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                _log?.Warn($"[TOSUN] USB 回调注销异常，保留原委托: {ex.Message}");
+                return false;
             }
         }
 
@@ -1310,12 +1300,17 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
         {
+            EnsureDisconnectConfirmed();
             CheckLibrary();
             return await Task.Run(() =>
             {
                 try
                 {
                     // ========== Step 1: 解析映射参数（唯一来源 = TSCAN server 真实缓存映射） ==========
+                    if (_usbUnregistrationPending && !UnregisterUsbRemovalEvent(
+                        cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb))))
+                        throw new CanServiceException("旧 USB 回调注销未确认，拒绝建立新连接",
+                            hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
                     CanChannelInfo? targetMapping = null;
                     if (_realMappingLoaded && _cachedChannels != null)
                     {
@@ -1532,7 +1527,7 @@ namespace Allinone.Services.Can.Hardware
                         ? null
                         : targetMapping.Serial.Trim();
                     _connectedDeviceName = deviceName;
-                    RegisterUsbRemovalEvent();
+                    RegisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.register_usb_removal_event(cb)));
 
                     return true;
                 }
@@ -1569,83 +1564,41 @@ namespace Allinone.Services.Can.Hardware
         /// 仅当最后一个通道断开时才调用 <c>tsapp_disconnect</c>，避免影响其他活跃通道。
         /// 断开后 ctx 从 <c>_channels</c> 移除，Cts Cancel 并 Dispose。
         /// </summary>
-        protected override async Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+        protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+            => Task.Run(() => DisconnectChannelCore(channel,
+                () => RunNative(OfficialTsMasterApi.tsapp_disconnect)), ct);
+
+        private void DisconnectChannelCore(int channel, Func<int> disconnect)
         {
-            await Task.Run(() =>
+            ChannelCtx? ctx;
+            bool last;
+            lock (_chLock)
             {
-                ChannelCtx? ctx = null;
-                try
-                {
-                    lock (_chLock)
-                    {
-                        if (!_channels.TryGetValue(channel, out ctx))
-                        { return; }
-                        _channels.Remove(channel);
-                    }
-                    ctx.IsOpen = false;
-                    ctx.IsReceiving = false;  // 回调仍会触发但静默丢弃
-                    ctx.Cts?.Cancel();
-                    
-                    bool needDisconnect;
-                    lock (_chLock)
-                    {
-                        needDisconnect = _channels.Count == 0;
-                    }
-                    
-                    if (needDisconnect && _isGloballyConnected)
-                    { 
-                        try
-                        {
-                            RunNative(() => OfficialTsMasterApi.tsapp_disconnect()); 
-                            _log?.Info("[TOSUN] 全局断开成功");
-                        }
-                        catch (AccessViolationException ex)
-                        {
-                            _log?.Error($"[TOSUN] 全局断开时发生内存访问异常: {ex.Message}");
-                        }
-                        catch (SEHException ex)
-                        {
-                            _log?.Error($"[TOSUN] 全局断开时发生原生异常: {ex.Message}");
-                        }
-                        catch (Exception ex)
-                        {
-                            _log?.Error($"[TOSUN] 全局断开时发生异常: {ex.Message}");
-                        }
-                        finally
-                        {
-                            _isGloballyConnected = false;
-                        }
-                    }
+                if (!_channels.TryGetValue(channel, out ctx)) return;
+                ctx.IsOpen = false;
+                ctx.IsReceiving = false;
+                last = _channels.Count == 1;
+            }
+            ctx.Cts?.Cancel();
+            if (last && _isGloballyConnected)
+            {
+                _disconnectPending = true;
+                EnsureNativeSuccess(disconnect(), channel, "断开硬件");
+                _isGloballyConnected = false;
+                _disconnectPending = false;
+            }
+            lock (_chLock) _channels.Remove(channel);
+            ctx.Cts?.Dispose();
+            if (last)
+                UnregisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
+            _log?.Info($"[TOSUN] CH{channel} 已断开");
+        }
 
-                    // 最后一个通道已断开：连接设备快照失效，注销 USB 拔出事件（无连接时无需监听）
-                    if (needDisconnect)
-                        UnregisterUsbRemovalEvent();
-
-                    _log?.Info($"[TOSUN] CH{channel} 已断开");
-                }
-                catch (AccessViolationException ex)
-                {
-                    _log?.Error($"[TOSUN] CH{channel} 断开时发生内存访问异常: {ex.Message}");
-                    HandleFatalNativeException();
-                }
-                catch (SEHException ex)
-                {
-                    _log?.Error($"[TOSUN] CH{channel} 断开时发生原生异常: {ex.Message}");
-                    HandleFatalNativeException();
-                }
-                catch (Exception ex)
-                {
-                    _log?.Error($"[TOSUN] CH{channel} 断开时发生异常: {ex.GetType().Name}: {ex.Message}");
-                }
-                finally
-                {
-                    // P1-26 释放契约：无论成功/异常，通道上下文 CTS 必释放（防异常路径泄漏）
-                    if (ctx != null)
-                    {
-                        try { ctx.Cts?.Dispose(); } catch (ObjectDisposedException) { } // CTS 已被并发释放（AGENTS §5.2.1-1）
-                    }
-                }
-            }, ct);
+        private void EnsureDisconnectConfirmed()
+        {
+            if (_disconnectPending)
+                throw new CanServiceException("上一次硬件断开未确认，请重试断开",
+                    hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
         }
 
         /// <summary>
@@ -1653,6 +1606,7 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         protected override Task<bool> IsChannelConnected(int channel)
         {
+            EnsureDisconnectConfirmed();
             lock (_chLock) return Task.FromResult(_channels.TryGetValue(channel, out var c) && c.IsOpen);
         }
 
@@ -2683,16 +2637,7 @@ namespace Allinone.Services.Can.Hardware
             }
 
             // 注销 USB 拔出事件（方案 C）：库即将卸载，原生回调指针必须先失效再允许 GC 回收
-            try { if (_usbRemovalCallback != null) OfficialTsMasterApi.unregister_usb_removal_event(_usbRemovalCallback); }
-            catch (Exception ex)
-            {
-                if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                _log?.Debug($"[TOSUN] Dispose 时注销 USB 拔出事件失败: {ex.Message}");
-            }
-            _usbRemovalCallback = null;
-            _usbRemovalEventRegistered = false;
-            _connectedDeviceSerial = null;
-            _connectedDeviceName = null;
+            UnregisterUsbRemovalEvent(OfficialTsMasterApi.unregister_usb_removal_event);
 
             FiniLibrary();
         }
