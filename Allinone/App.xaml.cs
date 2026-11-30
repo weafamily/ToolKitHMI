@@ -132,17 +132,19 @@ namespace Allinone
                 }
                 catch (TimeoutException) when (!shutdown.IsCompleted)
                 {
-                    ResolveLog()?.Warn("[退出] 等待 CAN 关闭超过 3 秒；未释放仍在使用的资源");
-                    return;
+                    ResolveLog()?.Warn("[退出] 等待 CAN 关闭超过 3 秒；强制退出，未释放资源由进程结束回收");
                 }
                 _canShutdownComplete = true;
                 shell.Close();
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
-                ResolveLog()?.Error(ex, "[退出] CAN 关闭未确认");
-                MessageBox.Show(shell, $"CAN 关闭未确认：{ex.GetBaseException().Message}\n请检查设备后再次关闭窗口重试。",
-                    "退出未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ResolveLog()?.Error(ex, "[退出] CAN 关闭未确认；强制退出");
+                if (!_canShutdownComplete)
+                {
+                    _canShutdownComplete = true;
+                    shell.Close();
+                }
             }
             finally { _closingShell = false; }
         }

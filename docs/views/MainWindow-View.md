@@ -125,7 +125,7 @@ MainWindowViewModel : BindableBase（无服务依赖、无命令、无 Prism 生
 3. 回调检查 `result.Success`，失败记 Error 日志（`result.Exception?.Message` 或 `"未知原因"`）；
 4. 目标页 `IsNavigationTarget=true` 时复用实例；`KeepAlive=false` 的页面（如 HWA 代码生成页）离开时被移除并触发 `Destroy`。
 
-**退出**：关窗时直接进入不可逆清理：禁用页面，遍历 Region 快照并对持久化 VM 去重调用 `Destroy()`，再等待 CAN Manager 和工厂收尾。等待超时只记录日志并保持窗口打开；清理异常时弹出“退出未完成”提示，可再次关闭窗口重试。系统强制退出可能绕过握手，`OnExit` 仅作有界兜底。
+**退出**：关窗时直接进入不可逆清理：禁用页面，遍历 Region 快照并对持久化 VM 去重调用 `Destroy()`，再等待 CAN Manager 和工厂收尾。等待超时或清理异常时记录日志并强制关闭窗口，未释放资源由进程结束回收。系统强制退出可能绕过握手，`OnExit` 仅作有界兜底。
 
 ### 3.3 模块依赖图
 

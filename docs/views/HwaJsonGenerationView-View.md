@@ -11,7 +11,7 @@
 
 ### 1.1 视图职责（一句话）
 
-加载 `hwa_Io_test.c` 源文件，用正则解析 4 类 IO 映射模式（InputMonitor / OutputMonitor / HWA_vTestOutput / AdcMonitor），在 3 张统计卡片展示计数，并通过页面右键菜单把结果保存到用户选择的目录下的 `input.json` / `output.json` / `analog.json` 三份测试配置（存在同名文件时先确认覆盖，原子写）。
+加载 `hwa_Io_test.c` 源文件，用正则解析 4 类 IO 映射模式（InputMonitor / OutputMonitor / HWA_vTestOutput / AdcMonitor），在 3 张统计卡片展示计数，并通过页面右键菜单把结果保存到用户选择的目录下的 `input.json` / `output.json` / `analog.json` 三份测试配置（存在同名文件时自动追加 `_N` 后缀避免覆盖，原子写）。
 
 ### 1.2 用户场景（Use Case）
 
@@ -20,9 +20,9 @@
 | UC-01 | 拖拽 `.c` 源文件到蓝色拖拽区 | `DropFilesCommand`（`AllowedExtensions=".c"`） | `HwaJsonGenerationView.xaml:202`、`HwaJsonGenerationViewModel.cs:191`-`210`、`212`-`232` |
 | UC-02 | 点击拖拽区，用文件对话框浏览选择 `.c` | `BrowseFileCommand` | `HwaJsonGenerationView.xaml:204`、VM `175`-`189` |
 | UC-03 | 在页面任意位置（含空白处）右键 → 菜单「解析 .c 文件」，后台读文件 + 后台解析，刷新 3 张统计卡片 | `ParseCommand`（挂在 `UserControl.ContextMenu` 上的 `MenuItem`） | `HwaJsonGenerationView.xaml:140`-`150`、VM `234`-`292` |
-| UC-04 | 右键 → 菜单「保存 JSON」，弹出 `OpenFolderDialog` 选择目录；若目标目录已有同名 JSON 先确认覆盖；确认后在该目录下原子写出 3 个 JSON | `SaveCommand` → `PickOutputDirectory` → `ConfirmOverwriteExisting` | `HwaJsonGenerationView.xaml:152`-`160`、VM `294`-`364`、`366`-`389`、`391`-`420` |
+| UC-04 | 右键 → 菜单「保存 JSON」，弹出 `OpenFolderDialog` 选择目录；若目标目录已有同名 JSON，为 3 个文件统一追加 `_N` 后缀；随后在该目录下原子写出 3 个 JSON | `SaveCommand` → `PickOutputDirectory` → `ResolveOutputFileNames` | `HwaJsonGenerationView.xaml:152`-`160`、VM `294`-`364`、`366`-`389`、`391`-`420` |
 | UC-05 | 目录选择框点「取消」→ 不写盘、不进入忙态、不改状态文本 | `PickOutputDirectory` 返回 `null` | VM `299`-`300`、`385` |
-| UC-06 | 目标目录已存在 `input.json` / `output.json` / `analog.json` 中任一文件 → 弹「确认覆盖」YesNo 警告框；选「否」→ 直接返回，不写盘、不进入忙态、不改状态文本，并记 Info 日志 | `ConfirmOverwriteExisting`（`MessageBox`，默认按钮「否」） | VM `303`、`391`-`420`、`64` |
+| UC-06 | 目标目录已存在 `input.json` / `output.json` / `analog.json` 中任一文件 → 自动为 3 个文件统一追加 `_N` 后缀（如 `input_1.json`），不覆盖既有文件，记 Info 日志 | `ResolveOutputFileNames` | VM `302`-`305`、`391`-`420`、`64` |
 | UC-07 | 加载超过 10 MB 的 `.c` 文件被拒绝并提示 | `ValidateFileSize` | VM `216`、`597`-`602` |
 | UC-08 | 解析/保存进行中，浏览、拖拽与两项菜单命令均被禁用 | 命令谓词 `!IsBusy` | VM `93`-`102` |
 | UC-09 | 导航离开/销毁页面后取消在途任务并失效代际 | `OnNavigatedFrom` / `Destroy` → `CancelInFlightWork` | VM `616`-`622`、`624`-`631`、`637`-`646` |
@@ -36,12 +36,12 @@
 | F-03 | 浏览加载 | 点击拖拽区 | `!IsBusy` | 对话框初始目录为上次文件所在目录，缺失时回落桌面 | VM `175`-`189` |
 | F-04 | 大小校验 | 加载任意文件 | — | >10 MB 抛异常并被捕获 → `StatusText="加载失败：文件大小 X.X MB 超过限制 10 MB"`；`HasFile` 保持原值 | VM `216`、`227`-`231`、`597`-`602` |
 | F-05 | 解析 | 右键菜单「解析 .c 文件」 | `HasFile && !IsBusy` | 3 张卡片数值刷新、`HasResult=true`、`StatusText="解析完成 — Input n 项 / Output n 项 / ADC n 项"` | VM `234`-`292`（成功路径 `261`-`269`） |
-| F-06 | 保存 JSON | 右键菜单「保存 JSON」 | `HasResult && !IsBusy` | 弹出目录选择框；目标目录已有同名 JSON 时先弹覆盖确认；确认后写出 3 个 JSON；`StatusText="已保存 3 个 JSON 至 {dir}"`；取消目录或拒绝覆盖均无任何写盘 | VM `294`-`364`、`366`-`389`、`391`-`420` |
+| F-06 | 保存 JSON | 右键菜单「保存 JSON」 | `HasResult && !IsBusy` | 弹出目录选择框；目标目录已有同名 JSON 时自动为 3 个文件追加统一 `_N` 后缀；随后写出 3 个 JSON；`StatusText="已保存 3 个 JSON 至 {dir}"`；取消目录则无任何写盘 | VM `294`-`364`、`366`-`389`、`391`-`420` |
 | F-07 | 忙态互斥 | 解析/保存期间 | — | 4 个命令 `CanExecute` 均为 false | VM `93`-`102` |
 | F-08 | 换文件失效结果并清零统计 | 加载新文件 | 已解析过 | `HasResult=false`；`ResetStatistics()` 使 7 个计数归零 → 保存菜单项禁用（`_lastResult` 保留但不可用） | VM `220`-`222`、`424`-`433` |
 | F-09 | 取消 | 导航离开/销毁 | 任务进行中 | `CancelInFlightWork`：Cancel + Dispose，`_lastResult=null` | VM `616`-`631`、`637`-`646` |
 | F-10 | 统计展示 | 解析完成 | — | Input / Output / ADC 3 张卡片 + 帧数副标题 | `HwaJsonGenerationView.xaml:230`-`268` |
-| F-11 | 覆盖确认 | 保存前目标目录存在 `input.json` / `output.json` / `analog.json` 中任一 | 已选择目录 | 无冲突则不弹框直接保存；有冲突弹「确认覆盖」（YesNo + Warning，默认「否」），选「否」放弃保存 | VM `303`、`391`-`420`、`64` |
+| F-11 | 自动改名 | 保存前目标目录存在 `input.json` / `output.json` / `analog.json` 中任一 | 已选择目录 | 无冲突则原名保存；有冲突则为 3 个文件统一追加 `_1`/`_2`… 后缀，避免覆盖既有配置 | VM `302`-`305`、`391`-`420`、`64` |
 | F-12 | 解析失败清零统计 | 解析异常 | 当前代际 | `HasResult=false` 且 `ResetStatistics()` 使 7 个计数归零 | VM `278`-`283`、`424`-`433` |
 
 ### 1.4 非功能需求
@@ -52,7 +52,7 @@
 | 取消 | 解析读文件、解析计算、保存写盘均可取消 | `Task.Run(..., ct)`（VM `253`-`258`、`327`-`340`）；`ct.ThrowIfCancellationRequested()`（VM `582`、`587`）；解析器内每个函数前检查（`IoSourceParser.cs:186`） |
 | 性能 | UI 线程不做文件 IO 与正则解析 | 读文件与解析都在 `Task.Run` 内（VM `253`-`258`）；全部正则 `RegexOptions.Compiled`（`IoSourceParser.cs:29`-`132`） |
 | 写盘安全 | 临时文件 + 原子替换，避免半写损坏 | `WriteJsonAsync`：写 `path + ".tmp"` → `File.Replace` 或 `File.Move`（VM `579`-`593`） |
-| 数据安全 | **不静默覆盖用户数据**：保存前按 `JsonFileNames` 逐个检查目标目录，存在任一同名文件即弹「确认覆盖」YesNo 警告框（默认「否」），用户选「否」直接返回、不写盘、不进入忙态 | `JsonFileNames`（VM `64`）；`ConfirmOverwriteExisting`（VM `395`-`420`）；调用点（VM `303`） |
+| 数据安全 | **不覆盖用户既有数据**：保存前按 `JsonFileNames` 逐个检查目标目录，存在任一同名文件时为 3 个文件统一追加 `_1`/`_2`… 后缀（必要时退回时间戳后缀），既有文件保持不变 | `JsonFileNames`（VM `64`）；`ResolveOutputFileNames`（VM `391`-`420`）；调用点（VM `302`-`305`） |
 | 编码 | JSON 以 UTF-8 无 BOM 写出，中文不转义 | `new UTF8Encoding(false)`（VM `586`）、`JavaScriptEncoder.UnsafeRelaxedJsonEscaping`（VM `60`）；源文件按 `Encoding.UTF8` 读取（VM `254`） |
 | 容错 | 解析异常不清空已解析部分（部分成功语义） | `IoSourceParser.Parse` 末端防线把未知异常转告警（`IoSourceParser.cs:150`-`155`） |
 | 日志 | 统一经 `ILogService` 输出，VM 不再使用条件编译符号 | VM `47`-`51` 的 `LogDebug/LogInfo/LogWarn/LogError` 转发；工程内已无 `ENABLE_LOG_HWAJSON` 符号定义 |
@@ -149,14 +149,14 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 | **单一 CTS 服务两条流水线** | 解析与保存共用 `_cts`，后启动者取消前者；命令互斥（`!IsBusy`）使 UI 路径不会真正重叠 | VM `35`、`240`、`307` |
 | **原子文件写** | 先写 `.tmp`，存在目标则 `File.Replace`，否则 `File.Move`；序列化后与写盘后各检查一次取消 | VM `579`-`593` |
 | **保存目录由用户选择** | `PickOutputDirectory` 先弹 `OpenFolderDialog`，取消返回 `null`；默认目录按「上次选择 → 程序 Files → 我的文档」回落 | VM `366`-`389` |
-| **覆盖前显式确认** | 目录选定后、进入忙态前，按 `JsonFileNames` 检查目标目录；有同名文件才弹「确认覆盖」（YesNo、默认 No），无冲突不弹框；用户选「否」直接返回，杜绝静默覆盖用户既有配置 | VM `64`、`303`、`395`-`420` |
+| **保存前自动改名** | 目录选定后、进入忙态前，按 `JsonFileNames` 检查目标目录；存在同名文件时为 3 个文件统一追加 `_1`/`_2`… 后缀，杜绝静默覆盖用户既有配置 | VM `64`、`302`-`305`、`391`-`420` |
 | **静态构建函数** | `BuildInputConfig` / `BuildOutputConfig` / `BuildAnalogConfig` 为 `private static`，无实例状态依赖，纯映射 | VM `448`、`485`、`539` |
 | **负索引归零** | 输出信号缺失位置（`-1`）在序列化时钳制为 0，保证 JSON 消费端不必处理负值 | VM `527`-`531` |
 | **部分成功语义** | 解析器内层异常转 `Warnings` 并返回已解析部分，UI 仍显示统计（告警不在本页展示） | `IoSourceParser.cs:150`-`155`、`178`-`179` |
 | **加载即校验大小** | 10 MB 判定在 `LoadFile` 阶段拦截，解析阶段不再重复校验 | VM `216`、`597`-`602` |
 | **统一日志门面** | VM 只经 `LogDebug/LogInfo/LogWarn/LogError` 转发到 `ILogService`，无 `ENABLE_LOG_HWAJSON` 条件编译 | VM `47`-`51` |
 
-> 遗留事实：日志消息前缀仍为 `[SettingsViewModel]`（VM `225`、`230`、`269`、`274`、`285`、`346`、`351`、`357`、`416`），该页由旧 SettingsView 演化而来；日志断言用例需按此前缀匹配（覆盖确认放弃路径的日志为 `[SettingsViewModel] 用户放弃覆盖已有 JSON`）。
+> 遗留事实：日志消息前缀仍为 `[SettingsViewModel]`（VM `225`、`230`、`269`、`274`、`285`、`346`、`351`、`357`、`416`），该页由旧 SettingsView 演化而来；日志断言用例需按此前缀匹配。
 
 ---
 
@@ -228,7 +228,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 
 1. `_lastResult == null` → 直接返回（`296`）；
 2. `outputDir = PickOutputDirectory()`；为 `null`（用户取消）→ 直接返回，**不写盘、不置 `IsBusy`、不改 `StatusText`**（`299`-`300`）；
-3. **覆盖确认**：`ConfirmOverwriteExisting(outputDir)` 返回 `false`（用户选「否」）→ 直接返回，**不写盘、不置 `IsBusy`、不改 `StatusText`**，仅记 Info 日志 `"用户放弃覆盖已有 JSON"`（`303`、`414`-`418`）；
+3. **自动改名**：`ResolveOutputFileNames(outputDir)` 返回 3 个待写文件名；目标目录已有同名文件时统一追加 `_1`/`_2`… 后缀并记 Info 日志，不中断保存（`302`-`305`、`391`-`420`）；
 4. CTS 换代（与解析一致，`306`-`310`）；`_activationScope.Enter()`（`312`）；`IsBusy=true`；`StatusText="保存 JSON 中…"`（`314`-`315`）；
 5. `Directory.CreateDirectory(outputDir)`（UI 线程执行，`319`）；
 6. 取 `sourceFileName = LoadedFileName`、`now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")`（`321`-`322`）；
@@ -258,16 +258,16 @@ File.Exists(path) ? File.Replace(tmp, path, null) : File.Move(tmp, path)        
 
 > 该方法内部直接 `new OpenFolderDialog` 并同步 `ShowDialog()`，**当前没有目录注入点**，纯 headless 单测无法走过该模态对话框（详见 6.3）。
 
-#### 3.2.7 `ConfirmOverwriteExisting` 与 `ResetStatistics`
+#### 3.2.7 `ResolveOutputFileNames` 与 `ResetStatistics`
 
-**`ConfirmOverwriteExisting(string dir)`（VM `395`-`420`）**——保存前的覆盖保护，返回 `bool`（`true` 允许保存）：
+**`ResolveOutputFileNames(string dir)`（VM `391`-`420`）**——保存前的防覆盖策略，返回本次要写的 3 个文件名：
 
-1. 按静态数组 `JsonFileNames`（`input.json` / `output.json` / `analog.json`，VM `64`）逐个 `File.Exists(Path.Combine(dir, name))`，收集已存在的文件名（`397`-`402`）；
-2. `existing.Count == 0` → 直接返回 `true`，**不弹任何框**，不打扰无冲突的常规保存（`404`）；
-3. 有冲突 → 文案 `"目标目录已存在 X、Y，继续保存将覆盖。是否覆盖？"`（`406`），弹 `MessageBox`：标题「确认覆盖」，`YesNo` + `MessageBoxImage.Warning`，默认按钮 `MessageBoxResult.No`；Owner 优先传 `Application.Current?.MainWindow`，为空时退化为无 Owner 重载（`407`-`412`）；
-4. 非 `Yes` → Info 日志 `"[SettingsViewModel] 用户放弃覆盖已有 JSON"` 并返回 `false`（`414`-`418`）；`Yes` → 返回 `true`（`419`）。
+1. 按静态数组 `JsonFileNames`（`input.json` / `output.json` / `analog.json`，VM `64`）逐个检查 `File.Exists`；无冲突直接返回原文件名；
+2. 有冲突 → 为 3 个文件统一追加 `_1`/`_2`… 后缀，取第一个三个文件都不存在的后缀（如 `input_1.json` / `output_1.json` / `analog_1.json`），既有文件不被覆盖；
+3. 极端情况（同名前缀占用 999 组）退回时间戳后缀 `yyyyMMdd_HHmmss`；
+4. 发生改名时记 Info 日志 `"[SettingsViewModel] 目标目录已存在同名 JSON，本次保存为 ..."`。
 
-> 该方法在 `ExecuteSaveAsync` 中位于目录选择之后、CTS 换代与 `IsBusy` 之前（VM `303`），因此「用户放弃覆盖」不会进入忙态，也不会改动任何状态文本。
+> 该方法在 `ExecuteSaveAsync` 中位于目录选择之后、CTS 换代与 `IsBusy` 之前（VM `302`-`305`），因此自动改名不会进入忙态，也不改动状态文本。
 
 **`ResetStatistics()`（VM `424`-`433`）**——把 `InputFrameCount` / `InputSignalCount` / `OutputFrameCount` / `OutputTestFrameCount` / `OutputSignalCount` / `AdcFrameCount` / `AdcSignalCount` 共 7 个计数全部置 0。两个调用点：
 
@@ -332,7 +332,7 @@ HwaJsonGenerationView.xaml
 | `BrowseFileCommand` | `DelegateCommand` | 浏览选择 `.c` | VM `168` |
 | `DropFilesCommand` | `DelegateCommand<string[]>` | 拖拽入参路径数组 | VM `169` |
 | `ParseCommand` | `DelegateCommand` | 解析 | VM `170` |
-| `SaveCommand` | `DelegateCommand` | 选择目录、按需确认覆盖并保存 3 个 JSON | VM `171` |
+| `SaveCommand` | `DelegateCommand` | 选择目录、按需自动改名并保存 3 个 JSON | VM `171` |
 | `KeepAlive` | `bool` → `false` | 非持久化 | VM `614` |
 | `OnNavigatedTo` / `OnNavigatedFrom` / `IsNavigationTarget` / `Destroy` | Prism 生命周期 | 见 2.4 | VM `606`-`631` |
 
@@ -345,8 +345,6 @@ HwaJsonGenerationView.xaml
 | `System.IO.File` | `ReadAllText(path, Encoding.UTF8)` | 已加载路径 | 可抛 `IOException` / `UnauthorizedAccessException` | VM `254` |
 | `System.IO.File` | `WriteAllTextAsync` / `Replace` / `Move` | `.tmp` 与目标 | 可抛 `IOException`（文件被占用/跨卷） | VM `586`-`592` |
 | `Microsoft.Win32.OpenFolderDialog` | `ShowDialog()` / `FolderName` | 标题、初始目录 | 模态；取消返回非 `true`；`FolderName` 为用户所选目录 | VM `379`-`388` |
-| `System.Windows.MessageBox` | `Show(...)` | Owner、文案、标题「确认覆盖」、`YesNo` + `Warning`、默认 `No` | 模态；返回用户选择（非 `Yes` 视为放弃覆盖；Owner 为空时用无 Owner 重载） | VM `407`-`412` |
-
 ### 4.3 数据模型契约
 
 **`ParsedIoResult`**（`Models/Hwa/ParsedIoResult.cs:9`-`34`）：`InputFrames`、`InputSignals`、`OutputMonitorFrames`、`OutputTestFrames`、`OutputSignals`、`AdcFrames`、`AdcSignals`、`Warnings`（全部只读 `List<T>`，初始化为空；其中 `Warnings` 本页不再消费）。
@@ -380,7 +378,7 @@ HwaJsonGenerationView.xaml
 
 ### 5.2 输出目录与文件名
 
-保存目录由用户在 `OpenFolderDialog` 中选择（不写固定目录），默认定位优先级：上次选择目录 `_lastOutputDirectory` → `<AppDomain.CurrentDomain.BaseDirectory>\Files` → 「我的文档」（VM `372`-`377`）。用户取消对话框则直接返回、不写盘（VM `299`-`300`、`385`）。**目录选定后、写盘前还有一次覆盖确认**：`ConfirmOverwriteExisting` 按 `JsonFileNames`（`input.json` / `output.json` / `analog.json`，VM `64`）检查目标目录，存在任一同名文件即弹「确认覆盖」（VM `391`-`420`）；无冲突不弹框，有冲突且用户选「否」则不写盘、不进入忙态（VM `303`）。确认后在该目录下写出 `input.json`、`output.json`、`analog.json`（VM `331`、`335`、`339`）；写入过程产生同名 `.tmp` 中间文件（VM `585`）。
+保存目录由用户在 `OpenFolderDialog` 中选择（不写固定目录），默认定位优先级：上次选择目录 `_lastOutputDirectory` → `<AppDomain.CurrentDomain.BaseDirectory>\Files` → 「我的文档」（VM `372`-`377`）。用户取消对话框则直接返回、不写盘（VM `299`-`300`、`385`）。**目录选定后、写盘前还有一次自动改名保护**：`ResolveOutputFileNames` 按 `JsonFileNames`（`input.json` / `output.json` / `analog.json`，VM `64`）检查目标目录，存在任一同名文件时为 3 个文件统一追加 `_1`/`_2`… 后缀（必要时退回时间戳后缀），避免覆盖既有配置（VM `302`-`305`、`391`-`420`）。随后在该目录下写出对应文件（VM `331`、`335`、`339`）；写入过程产生同名 `.tmp` 中间文件（VM `585`）。
 
 **消费侧（闭环已改为手动）**：生成的 3 个 JSON **默认不再被三个数据页（Input/Output/Analog）自动读取**（原先「运行目录 `Files\` 固定路径外部文件优先」的自动加载已删除）；如需让数据页使用本次产物，须在对应数据页空白区右键菜单「外部加载input/output/analog_json文件」手动选定该目录下的文件加载（失败回退内嵌资源）。
 
@@ -500,7 +498,7 @@ HwaJsonGenerationView.xaml
 | 写盘原子性 | `.tmp` → `File.Replace`（目标存在）/ `File.Move`（首次） | VM `585`-`592` |
 | 目录保障 | 用户确认目录后写前创建 | VM `319` |
 | 目录选择 | 模态 `OpenFolderDialog`；取消不写盘 | VM `366`-`389` |
-| 覆盖确认 | 目标目录存在 `input.json`/`output.json`/`analog.json` 任一 → 弹「确认覆盖」（YesNo + Warning，默认「否」）；无冲突不弹框；选「否」不写盘、不进入忙态；选「是」时才由 `File.Replace` 替换 | VM `64`、`303`、`395`-`420` |
+| 自动改名 | 目标目录存在 `input.json`/`output.json`/`analog.json` 任一 → 3 个文件统一追加 `_1`/`_2`… 后缀，既有文件内容不变；无冲突则原名写出 | VM `64`、`302`-`305`、`391`-`420` |
 
 ---
 
@@ -538,9 +536,9 @@ HwaJsonGenerationView.xaml
 | AC-26 | 目标目录下 `input.json` 已存在旧内容，覆盖确认框选「是」 | 再次保存 | 文件被完整替换（`File.Replace`），无残留 `.tmp`（VM `414`-`419`、`589`-`592`） |
 | AC-27 | 解析成功，目录选择框点「取消」 | 执行 `SaveCommand` 后取消对话框 | 不写任何文件；不弹覆盖确认；`IsBusy` 保持 `false`；`StatusText` 不变（VM `299`-`300`、`385`） |
 | AC-28 | 已选择过目录 `D1`，且 `D1` 仍存在 | 再次打开目录选择框 | 初始目录应为 `D1`（上次选择优先，VM `372`-`373`）；**需人工/UI 自动化验证**（无注入点，见 6.3） |
-| AC-29 | 目标目录已存在 `input.json`（或任一 JSON） | 执行保存，覆盖确认框选「否」 | 不写任何文件（原文件内容不变）；`IsBusy==false`；`StatusText` 与保存前一致；日志含 `"用户放弃覆盖已有 JSON"`（VM `303`、`414`-`418`） |
-| AC-30 | 目标目录为空或其中没有任何同名 JSON | 执行保存 | 不弹覆盖确认框，直接进入保存并写出 3 个文件（`existing.Count==0 → true`，VM `404`） |
-| AC-31 | 目标目录已存在 `output.json`，覆盖确认框选「是」 | 执行保存 | 3 个文件均写出，旧 `output.json` 被替换为本次内容（VM `414`、`419`、`589`-`592`） |
+| AC-29 | 目标目录已存在 `input.json`（或任一 JSON） | 执行保存 | 3 个文件均以 `_1` 后缀写出（`input_1.json` 等）；原文件内容不变；日志含 `"目标目录已存在同名 JSON"`（VM `302`-`305`、`391`-`420`） |
+| AC-30 | 目标目录为空或其中没有任何同名 JSON | 执行保存 | 不追加后缀，直接写出 3 个文件（VM `393`） |
+| AC-31 | 目标目录已存在 `output.json` | 执行保存 | 3 个文件均以 `_1` 后缀写出，旧 `output.json` 不被替换（VM `391`-`420`） |
 | AC-32 | 已解析出 3 类计数（非 0），再加载另一个 `.c` 且尚未解析 | 读 7 个计数 | 全部为 `0`（`ResetStatistics()`，VM `222`、`424`-`433`） |
 
 ### 6.2 边界与异常场景
@@ -569,8 +567,8 @@ HwaJsonGenerationView.xaml
 | EX-19a | SA5290x 内部 PWM H 桥模板（方向 2 bit + 共用占空比） | `if` 分支体为 `TLE9210X_LOW` + `g_u8_hwa_test_msg0[17]` 的整字节传值 | 两成员映射方向位（`TestBitOffset` 0/1、`IsPwm=false`），并携带同一 `TestDutyByteIdx=17`；不误判为 PWM 通道、不告警「不足 2 个」（测试 `Parse_Sa5290xHBridge_MapsDirectionBits_AndSharedDutyByte`） |
 | EX-20 | 目录选择框取消 | 解析成功后执行保存，在 `OpenFolderDialog` 点取消 | 无任何 `.json`/`.tmp` 写入；不弹出覆盖确认；`IsBusy==false`；`StatusText` 与保存前一致（VM `299`-`300`、`385`） |
 | EX-21 | `#if 0` 排除块中的映射 | 将 `HWA_GetInput(...)` 行置于 `#if 0 ... #endif` 内 | 该信号不被解析（`IoSourceParser.cs:702`-`748`） |
-| EX-22 | 目标目录已有 3 个同名 JSON | 保存，在覆盖确认框选「否」 | 三个文件内容均不变；不产生 `.tmp`；`IsBusy==false`；`StatusText` 不变；日志含 `"用户放弃覆盖已有 JSON"`（VM `303`、`414`-`418`） |
-| EX-23 | 目标目录中只有 `analog.json` | 保存 | 确认框文案只列出 `analog.json`（`"目标目录已存在 analog.json，..."`）；选「是」后 3 个文件全部重写（VM `397`-`406`） |
+| EX-22 | 目标目录已有 3 个同名 JSON | 保存 | 生成 `input_1.json` / `output_1.json` / `analog_1.json`；原 3 个文件内容不变；日志含 `"目标目录已存在同名 JSON"`（VM `302`-`305`、`391`-`420`） |
+| EX-23 | 目标目录中只有 `analog.json` | 保存 | 3 个文件统一使用 `_1` 后缀，原 `analog.json` 保持不变（VM `393`-`403`） |
 | EX-24 | 已解析（计数非 0）后加载新文件 | 拖入另一个 `.c` | 7 个计数立即归零，`HasResult=false`，`StatusText` 为「文件已加载 — 右键选择「解析 .c 文件」开始解析」（VM `220`-`224`、`424`-`433`） |
 
 ### 6.3 可测性说明
@@ -580,10 +578,10 @@ HwaJsonGenerationView.xaml
 | Mock 点 | 构造函数仅两个接口依赖：`Mock<ILogService>`、`Mock<IIoSourceParser>`（`HwaCommandGuardTests.cs:21`、`24`），无需 UI 线程即可实例化（无 `CollectionViewSource`，与 EprmSignalMapping 页不同） |
 | 命令使能可直接断言 | 4 个命令均带谓词 + `ObservesProperty`，`CanExecute()` 即规格；`IsBusy`/`HasFile`/`HasResult` 均为公共可写属性，便于构造状态（VM `138`-`156`） |
 | 解析结果注入 | `Mock<IIoSourceParser>.Setup(p => p.Parse(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(构造的 ParsedIoResult)`，集合属性为只读 `List<T>`，可用集合初始化器填充（`ParsedIoResult.cs:12`-`33`） |
-| 私有方法入口 | `ExecuteParseAsync` / `ExecuteSaveAsync` / `LoadFile` / `WriteJsonAsync` / `ValidateFileSize` / `PickOutputDirectory` / `ConfirmOverwriteExisting` / `ResetStatistics` / `UpdateStatistics` 均为私有，需反射调用（可复用 `Allinone.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` / `SaveCommand.Execute()` 为 `async void` 路径，不可直接 await |
-| 保存链路的自动化限制（新增） | `OpenFolderDialog` 是**模态 UI**，纯 headless 单测无法自动确认目录。`PickOutputDirectory` 内部直接 `new OpenFolderDialog` 并同步 `ShowDialog()`（VM `379`-`385`），**当前无目录注入点**；其后的 `ConfirmOverwriteExisting` 在冲突分支还会弹模态 `MessageBox`（VM `408`-`412`）。因此保存链路的 UI 部分不适合自动化：`ExecuteSaveAsync` 无法在无 UI 环境下走完写盘分支。可行的自动化替代：(a) 反射直接调用 `WriteJsonAsync` 到临时目录验证原子写；(b) 断言 `_lastResult==null` 时 `ExecuteSaveAsync` 在弹框前即返回（AC-18）；(c) 反射调用 `ConfirmOverwriteExisting` 传入**无同名文件**的临时目录，验证「无冲突返回 true 且不弹框」（AC-30 的可自动化部分）；(d) 断言命令谓词与 `PickOutputDirectory` 之外的纯映射（`Build*Config`）。默认目录优先级（AC-28）、目录取消（AC-27）以及覆盖确认的「否/是」分支（AC-29、AC-31）仅能人工/UI 自动化验证。 |
+| 私有方法入口 | `ExecuteParseAsync` / `ExecuteSaveAsync` / `LoadFile` / `WriteJsonAsync` / `ValidateFileSize` / `PickOutputDirectory` / `ResolveOutputFileNames` / `ResetStatistics` / `UpdateStatistics` 均为私有，需反射调用（可复用 `Allinone.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` / `SaveCommand.Execute()` 为 `async void` 路径，不可直接 await |
+| 保存链路的自动化限制（新增） | `OpenFolderDialog` 是**模态 UI**，纯 headless 单测无法自动确认目录。`PickOutputDirectory` 内部直接 `new OpenFolderDialog` 并同步 `ShowDialog()`（VM `379`-`385`），**当前无目录注入点**；`ResolveOutputFileNames` 为纯文件系统判断，可用临时目录直接反射验证（无冲突返回原名、有冲突返回统一 `_N` 后缀）。可行的自动化替代：(a) 反射直接调用 `WriteJsonAsync` 到临时目录验证原子写；(b) 断言 `_lastResult==null` 时 `ExecuteSaveAsync` 在弹框前即返回（AC-18）；(c) 反射调用 `ResolveOutputFileNames` 验证无冲突与冲突两种结果；(d) 断言命令谓词与 `PickOutputDirectory` 之外的纯映射（`Build*Config`）。默认目录优先级（AC-28）、目录取消（AC-27）仅能人工/UI 自动化验证。 |
 | 统计清零可直接断言 | `ResetStatistics()` 为私有但效果全在公共属性上；`LoadFile` 成功路径可用 `DropFilesCommand.Execute(...)` 触发，直接断言 7 个计数归零（AC-32）；解析异常清零需 mock `Parse` 抛异常（AC-09） |
 | 输出路径隔离 | 保存目录由用户选择，不再固定为 `BaseDirectory\Files`；若要验证 `WriteJsonAsync`，可反射传入自建临时目录并清理 `input.json` / `output.json` / `analog.json` 及 `.tmp` |
 | 不可直接自动化的部分 | `ExecuteBrowseFile` 内含 `OpenFileDialog`（VM `181`-`187`），同样需 UI 自动化或抽出对话框接口；`DropFilesCommand` 路径可完全单测（不依赖真实拖拽） |
 | 既有测试基线 | `Allinone.Tests/ViewModels/HwaCommandGuardTests.cs`（本页 3 个用例：构造非空校验 `60`-`64`、Browse 忙态禁用 `86`-`95`、Drop 忙态禁用 `98`-`107`）；解析器侧 `Allinone.Tests/Services/IoSourceParserTests.cs`（9 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析、H 桥三态组正常 2 成员、H 桥单成员降级、SA5290x 共用占空比组） |
-| 覆盖缺口提示 | 当前无用例覆盖 `ExecuteParseAsync` 状态机、`UpdateStatistics` 映射、`ResetStatistics` 清零、`ConfirmOverwriteExisting` 无冲突分支、3 个 `Build*Config` 映射与 `WriteJsonAsync` 原子写；本章 AC-08~AC-17、AC-29~AC-32、EX-13~EX-16、EX-22~EX-24 为建议新增的优先用例 |
+| 覆盖缺口提示 | 当前无用例覆盖 `ExecuteParseAsync` 状态机、`UpdateStatistics` 映射、`ResetStatistics` 清零、`ResolveOutputFileNames` 无冲突/冲突分支、3 个 `Build*Config` 映射与 `WriteJsonAsync` 原子写；本章 AC-08~AC-17、AC-29~AC-32、EX-13~EX-16、EX-22~EX-24 为建议新增的优先用例 |

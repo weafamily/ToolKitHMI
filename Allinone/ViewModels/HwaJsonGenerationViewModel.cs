@@ -5,12 +5,12 @@ using Prism.Navigation.Regions;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
 using Allinone.Globals;
 using Allinone.Models;
 using Allinone.Services;
@@ -299,8 +299,11 @@ namespace Allinone.ViewModels
             string? outputDir = PickOutputDirectory();
             if (string.IsNullOrEmpty(outputDir)) return;
 
-            // 目标目录已有同名 JSON 时先确认，避免误覆盖用户既有配置
-            if (!ConfirmOverwriteExisting(outputDir)) return;
+            // 目标目录已有同名 JSON 时自动追加 _N 后缀，避免覆盖既有配置
+            string[] fileNames = ResolveOutputFileNames(outputDir);
+            bool renamed = !fileNames.SequenceEqual(JsonFileNames);
+            if (renamed)
+                LogInfo($"[SettingsViewModel] 目标目录已存在同名 JSON，本次保存为 {string.Join("、", fileNames)}");
 
             // P2-16：替换 CTS 前取消并释放旧实例（同 ExecuteParseAsync）
             var previousCts = _cts;
@@ -328,21 +331,23 @@ namespace Allinone.ViewModels
                 {
                     // 1. input.json
                     var inputCfg = BuildInputConfig(result, sourceFileName, now);
-                    await WriteJsonAsync(Path.Combine(outputDir, "input.json"), inputCfg, ct);
+                    await WriteJsonAsync(Path.Combine(outputDir, fileNames[0]), inputCfg, ct);
 
                     // 2. output.json（修正格式）
                     var outputCfg = BuildOutputConfig(result, sourceFileName, now);
-                    await WriteJsonAsync(Path.Combine(outputDir, "output.json"), outputCfg, ct);
+                    await WriteJsonAsync(Path.Combine(outputDir, fileNames[1]), outputCfg, ct);
 
                     // 3. analog.json
                     var analogCfg = BuildAnalogConfig(result, sourceFileName, now);
-                    await WriteJsonAsync(Path.Combine(outputDir, "analog.json"), analogCfg, ct);
+                    await WriteJsonAsync(Path.Combine(outputDir, fileNames[2]), analogCfg, ct);
                 }, ct);
 
                 // 规则 11.3：代际校验——导航离开/销毁或新操作取代后，不再写 VM 状态
                 if (!session.IsCurrent) return;
 
-                StatusText = $"已保存 3 个 JSON 至 {outputDir}";
+                StatusText = renamed
+                    ? $"已保存 3 个 JSON 至 {outputDir}（已自动改名避免覆盖）"
+                    : $"已保存 3 个 JSON 至 {outputDir}";
                 LogInfo($"[SettingsViewModel] JSON 保存完毕：{outputDir}");
             }
             catch (OperationCanceledException)
@@ -389,34 +394,28 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 目标目录已存在同名 JSON 时弹确认框；返回 false 表示用户放弃覆盖。
-        /// 无冲突时直接返回 true，不额外打扰用户。
+        /// 目标目录存在同名 JSON 时，为三份文件统一追加 _1/_2… 后缀，避免覆盖既有配置；
+        /// 统一后缀保证本批 3 个文件仍属于同一批次。
         /// </summary>
-        private bool ConfirmOverwriteExisting(string dir)
+        private static string[] ResolveOutputFileNames(string dir)
         {
-            var existing = new List<string>();
-            foreach (string name in JsonFileNames)
+            if (!JsonFileNames.Any(name => File.Exists(Path.Combine(dir, name))))
+                return JsonFileNames.ToArray();
+
+            for (int suffix = 1; suffix <= 999; suffix++)
             {
-                if (File.Exists(Path.Combine(dir, name)))
-                    existing.Add(name);
+                string[] candidate = JsonFileNames
+                    .Select(name => $"{Path.GetFileNameWithoutExtension(name)}_{suffix}{Path.GetExtension(name)}")
+                    .ToArray();
+                if (!candidate.Any(name => File.Exists(Path.Combine(dir, name))))
+                    return candidate;
             }
 
-            if (existing.Count == 0) return true;
-
-            string message = $"目标目录已存在 {string.Join("、", existing)}，继续保存将覆盖。是否覆盖？";
-            var owner = Application.Current?.MainWindow;
-            MessageBoxResult answer = owner != null
-                ? MessageBox.Show(owner, message, "确认覆盖", MessageBoxButton.YesNo,
-                                  MessageBoxImage.Warning, MessageBoxResult.No)
-                : MessageBox.Show(message, "确认覆盖", MessageBoxButton.YesNo,
-                                  MessageBoxImage.Warning, MessageBoxResult.No);
-
-            if (answer != MessageBoxResult.Yes)
-            {
-                LogInfo("[SettingsViewModel] 用户放弃覆盖已有 JSON");
-                return false;
-            }
-            return true;
+            // 极端情况：同名前缀已占用过多，退回时间戳后缀
+            string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            return JsonFileNames
+                .Select(name => $"{Path.GetFileNameWithoutExtension(name)}_{stamp}{Path.GetExtension(name)}")
+                .ToArray();
         }
 
         // ───────────────────────────────────────────────────── 统计更新
