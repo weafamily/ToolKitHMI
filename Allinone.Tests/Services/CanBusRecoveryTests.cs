@@ -76,6 +76,55 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task BusOff_BothChannelsRecoverIndependently()
+        {
+            var (service, manager) = CreateManager(out _);
+            using (service)
+            using (manager)
+            {
+                var signals = new[] { new TaskCompletionSource(), new TaskCompletionSource() };
+                manager.BusRecoveryStateChanged += (_, e) =>
+                {
+                    if (e.Status == CanBusRecoveryStatus.Recovered) signals[e.Channel].TrySetResult();
+                };
+                for (int ch = 0; ch < 2; ch++)
+                    (await manager.ConnectChannelAsync(new CanChannelConfig(ch, 500000))).Should().BeTrue();
+                service.SetBusState(CanBusState.BusOff, 0);
+                service.SetBusState(CanBusState.BusOff, 1);
+                await Task.WhenAll(signals.Select(s => s.Task)).WaitAsync(TimeSpan.FromSeconds(5));
+                (await service.GetBusStateAsync(0)).Should().Be(CanBusState.ErrorActive);
+                (await service.GetBusStateAsync(1)).Should().Be(CanBusState.ErrorActive);
+            }
+        }
+
+        [Fact]
+        public async Task FailedFallback_DisconnectedUnknown_StillExhaustsRetryBudget()
+        {
+            var driver = new Mock<ICanService>();
+            int connects = 0;
+            bool connected = false;
+            driver.SetupGet(d => d.Capabilities).Returns(CanCapabilities.BusState);
+            driver.Setup(d => d.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => connected = ++connects == 1);
+            driver.Setup(d => d.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+                .Callback(() => connected = false).Returns(Task.CompletedTask);
+            driver.Setup(d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => connected ? CanBusState.BusOff : CanBusState.Unknown);
+            var factory = new Mock<ICanServiceFactory>();
+            factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(driver.Object);
+            using var manager = new CanServiceManager(factory.Object, null, TimeSpan.FromMilliseconds(1));
+            manager.BusRecoveryOptions = new(2, 10, 20, 10);
+            var exhausted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.BusRecoveryStateChanged += (_, e) =>
+            {
+                if (e.Status == CanBusRecoveryStatus.Exhausted) exhausted.TrySetResult();
+            };
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            await exhausted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            connects.Should().Be(3, "初次连接之后只允许两次失败重连");
+        }
+
+        [Fact]
         public async Task BusOff_ReconnectWithSameConfig_DiscardsOldRecovery()
         {
             var (service, manager) = CreateManager(out _);

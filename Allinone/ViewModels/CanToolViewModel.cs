@@ -2700,6 +2700,12 @@ namespace Allinone.ViewModels
                 if (status.State == ChannelConnectionState.Faulted)
                 {
                     LogError($"[CAN] 通道故障: {status.ErrorMessage}");
+                    if (status.IsDisconnectPending)
+                    {
+                        StopStatisticsTimer();
+                        LogWarn("[CAN] 硬件断开尚未确认，请重试关闭总线");
+                        return;
+                    }
                     IsBusOn = false;
                     DetachMessageObserver();
                     // P1-1 修复：Faulted 分支补齐速率计时器清理（与正常断开路径对称——
@@ -2707,15 +2713,11 @@ namespace Allinone.ViewModels
                     // 否则 _statisticsTimer 持续运行泄漏（KeepAlive 页面常驻）。
                     StopStatisticsTimer();
 
-                    // C-12 修复：Faulted 时主动断开硬件通道，停止底层接收循环，
-                    // 避免错误帧持续涌入内部队列导致无法恢复。
+                    // 驱动已负责故障收尾；延迟到达的 UI 通知不得断开同号新连接。
                     // fire-and-forget：避免在 Dispatcher 线程同步等待硬件断开导致死锁；
                     // 短生命周期收尾任务、无外部取消源，显式传 None（§3.4）
                     _ = Task.Run(async () =>
                     {
-                        try { await _canManager.DisconnectChannelAsync(status.ChannelNumber); }
-                        catch (Exception ex) { LogWarn($"[CAN] Faulted 后断开通道异常: {ex.Message}"); }
-
                         // 断开完成后强制重扫通道列表：设备拔出后驱动重枚举会过滤掉失效通道
                         // （Kvaser 重建通道表并跳过 CHANNEL_NAME 查询失败的索引、TOSUN 重读 server 映射），
                         // 否则下拉框残留以改名形式存在的失效通道。force=true 跳过插拔事件去重，

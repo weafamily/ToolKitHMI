@@ -84,6 +84,9 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>无已连接通道。</summary>
         public int GetConnectedChannel() => -1;
 
+        /// <inheritdoc />
+        public IReadOnlyList<int> GetConnectedChannels() => Array.Empty<int>();
+
         public bool IsListenOnly(int channel) => false;
 
         /// <summary>无可用通道。</summary>

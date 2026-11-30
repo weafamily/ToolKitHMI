@@ -18,7 +18,7 @@ namespace Allinone.Services.Can.Observer
     /// <para>
     /// P1-16 修复：派发模型重构——
     /// 1. <b>写时复制观察者列表</b>：Attach/Detach 时重建快照数组，通知路径迭代零分配（不再每帧 Values.ToArray()）；
-    /// 2. <b>单消费者批量派发</b>：有界 Channel（4096）+ 专用消费循环（批量 64 条/批）——
+    /// 2. <b>单消费者批量派发</b>：报文限额 4096，控制通知共享 FIFO 但不占报文限额——
     ///    消除"每帧每观察者一个 QueueUserWorkItem"的线程池洪泛/无界排队/乱序问题；
     /// 3. <b>背压显式化</b>：队列满时丢弃新帧 + Warn（消费者过慢不再无限积压）；
     ///    同时按观察者累计丢弃条目数（<see cref="GetDroppedCount"/>），便于定位是哪个消费者拖慢；
@@ -36,7 +36,10 @@ namespace Allinone.Services.Can.Observer
         /// <summary>单批派发条数（P1-4：64→256，降低高负载下的批循环与唤醒开销）</summary>
         private const int DispatchBatchSize = 256;
 
-        private readonly ConcurrentDictionary<string, ICanMessageObserver> _observers = new();
+        // 单一写锁覆盖订阅变更和快照发布；派发路径不持锁。
+        private readonly object _subscriptions = new();
+        private readonly Dictionary<string, ICanMessageObserver> _observers = new();
+        private int _queuedMessages;
 
         /// <summary>
         /// 观察者快照（写时复制）：仅在 Attach/Detach/Clear 变更字典时重建；
@@ -50,7 +53,7 @@ namespace Allinone.Services.Can.Observer
         private readonly Task _dispatchTask;
         private int _disposed;
 
-        /// <summary>派发队列满时累计丢弃的条目数（消息 + 状态），用于观测背压与数据丢失。</summary>
+        /// <summary>报文配额耗尽时累计丢弃的消息数；状态通知不因该限额丢弃。</summary>
         private long _droppedCount;
 
         /// <summary>
@@ -82,7 +85,7 @@ namespace Allinone.Services.Can.Observer
             object Sender, ICanMessageObserver Observer,
             bool IsMessage, CanMessage? Message, ChannelStatusInfo? Status);
 
-        public int ObserverCount => _observers.Count;
+        public int ObserverCount => Volatile.Read(ref _observerSnapshot).Length;
 
         /// <summary>当前待派发条目数（背压观测用）。</summary>
         public int PendingCount => _dispatchChannel.Reader.Count;
@@ -95,12 +98,8 @@ namespace Allinone.Services.Can.Observer
         public CanMessageSubject(ILogService? log)
         {
             _log = log;
-            // P1-16：Wait 模式 + 显式 TryWrite——满时丢弃新帧并告警（背压显式化，不无界排队）
-            _dispatchChannel = Channel.CreateBounded<DispatchItem>(
-                new BoundedChannelOptions(MaxDispatchQueue)
-                {
-                    FullMode = BoundedChannelFullMode.Wait
-                });
+            // 报文单独计容量，低频控制通知不占其配额；共用 FIFO 保持两者顺序。
+            _dispatchChannel = Channel.CreateUnbounded<DispatchItem>();
             _dispatchTask = Task.Run(RunDispatchLoopAsync);
         }
 
@@ -120,29 +119,30 @@ namespace Allinone.Services.Can.Observer
         public void Attach(ICanMessageObserver observer)
         {
             if (observer == null) throw new ArgumentNullException(nameof(observer));
-            if (Volatile.Read(ref _disposed) != 0)
-                throw new ObjectDisposedException(nameof(CanMessageSubject));
-            _observers[observer.ObserverId] = observer;
-            RebuildSnapshot();
+            var id = observer.ObserverId;
+            lock (_subscriptions)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                    throw new ObjectDisposedException(nameof(CanMessageSubject));
+                _observers[id] = observer;
+                RebuildSnapshot();
+            }
         }
 
         /// <summary>注销指定观察者。</summary>
         public void Detach(ICanMessageObserver observer)
         {
             if (observer == null) return;
-            if (_observers.TryRemove(observer.ObserverId, out _))
-            {
-                _observerDrops.TryRemove(observer.ObserverId, out _);
-                RebuildSnapshot();
-            }
+            Detach(observer.ObserverId);
         }
 
         /// <summary>根据 ObserverId 注销观察者。</summary>
         public void Detach(string observerId)
         {
             if (string.IsNullOrEmpty(observerId)) return;
-            if (_observers.TryRemove(observerId, out _))
+            lock (_subscriptions)
             {
+                if (!_observers.Remove(observerId)) return;
                 _observerDrops.TryRemove(observerId, out _);
                 RebuildSnapshot();
             }
@@ -151,9 +151,12 @@ namespace Allinone.Services.Can.Observer
         /// <summary>清空所有观察者。</summary>
         public void Clear()
         {
-            _observers.Clear();
-            _observerDrops.Clear();
-            RebuildSnapshot();
+            lock (_subscriptions)
+            {
+                _observers.Clear();
+                _observerDrops.Clear();
+                RebuildSnapshot();
+            }
         }
 
         /// <summary>
@@ -194,8 +197,14 @@ namespace Allinone.Services.Can.Observer
         /// <summary>入队派发条目；队列满（消费者过慢）时丢弃新帧并限频告警。</summary>
         private void Enqueue(DispatchItem item)
         {
-            if (!_dispatchChannel.Writer.TryWrite(item))
+            if (!item.IsMessage)
             {
+                _dispatchChannel.Writer.TryWrite(item);
+                return;
+            }
+            if (Interlocked.Increment(ref _queuedMessages) > MaxDispatchQueue || !_dispatchChannel.Writer.TryWrite(item))
+            {
+                Interlocked.Decrement(ref _queuedMessages);
                 long total = Interlocked.Increment(ref _droppedCount);
                 long observerTotal = _observerDrops.AddOrUpdate(
                     item.Observer.ObserverId, 1, static (_, current) => current + 1);
@@ -223,6 +232,7 @@ namespace Allinone.Services.Can.Observer
 
                     foreach (var i in batch)
                     {
+                        if (i.IsMessage) Interlocked.Decrement(ref _queuedMessages);
                         try
                         {
                             if (i.IsMessage)

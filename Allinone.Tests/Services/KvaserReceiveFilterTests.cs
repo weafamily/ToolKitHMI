@@ -88,6 +88,31 @@ namespace Allinone.Tests.Services
             (Task?)rt.GetType().GetProperty("ReceiveTask")!.GetValue(rt);
 
         [Fact]
+        public async Task StopReceive_KeepsTxUsableAndAllowsRestart()
+        {
+            using var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, _) = InjectChannel(service);
+            InjectFrameReader(service, [], this);
+            await service.StartReceiveAsync(0);
+            await service.StopReceiveAsync(0);
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Func<int, int, byte[], int, int, Canlib.canStatus> write = (_, _, _, _, _) => Canlib.canStatus.canOK;
+            typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
+            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+                [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
+            var tx = (Task<TransmitResult>)transmit.Invoke(service,
+                [0, new CanMessage(0, 0, 1, [1], CanDirectionType.Tx), CancellationToken.None])!;
+            (await tx).Success.Should().BeTrue();
+            var received = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver("restart", (_, m) => received.TrySetResult(m.Id)));
+            _script!.Enqueue(new ScriptedFrame(0x321, 0, Canlib.canMSG_STD, []));
+            await service.StartReceiveAsync(0);
+            (await received.Task.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be(0x321);
+            await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        [Fact]
         public async Task StartReceiveHardwareAsync_TimerWraps_ErrorAndDataKeepMillisecondInterval()
         {
             var service = new KvaserCanService(_logMock.Object);

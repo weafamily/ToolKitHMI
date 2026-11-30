@@ -204,10 +204,6 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>USB 拔出事件是否已注册（进程级注册，仅一次）。</summary>
         private volatile bool _usbRemovalEventRegistered;
         private volatile bool _usbUnregistrationPending;
-        /// <summary>连接时快照的设备序列号（来自 server 映射缓存 CanChannelInfo.Serial，拔出事件比对依据）。</summary>
-        private volatile string? _connectedDeviceSerial;
-        /// <summary>连接时快照的设备名（拔出故障消息与日志用）。</summary>
-        private volatile string? _connectedDeviceName;
 
         private bool IsTsMasterProcessRunning
         {
@@ -241,6 +237,8 @@ namespace Allinone.Services.Can.Hardware
         private sealed class ChannelCtx
         {
             public int Channel { get; set; }
+            public string? DeviceSerial { get; init; }
+            public string? DeviceName { get; init; }
             /// <summary>通道级取消令牌。两种接收模式均使用：断开通道时 Cancel，FIFO 模式还用于停止轮询 Task。</summary>
             public CancellationTokenSource? Cts { get; set; }
             public bool IsOpen { get; set; }
@@ -1061,32 +1059,27 @@ namespace Allinone.Services.Can.Hardware
         /// 重扫描中做活跃性校验——重枚举后若<b>已连接通道</b>对应的映射从 server 消失
         /// （物理设备已拔出，<c>GetCurrentChannelMappings</c> 会将其过滤掉），
         /// 经 <see cref="HardwareServiceBase.MarkChannelFaulted"/> 上报 Faulted，
-        /// 上层 VM 自动执行断开清理。仅在重扫描<b>成功</b>时判定，避免枚举瞬态失败误报。
+        /// 驱动自行清理。仅在重扫描<b>成功</b>时判定，避免枚举瞬态失败误报。
         /// </para>
         /// </summary>
         public IReadOnlyList<CanChannelInfo> RescanChannels()
         {
             ThrowIfDisposed();
+            return ScanWithLifecycleGate(RescanMappedChannels, GetAvailableChannels);
+        }
+
+        private IReadOnlyList<CanChannelInfo> RescanMappedChannels()
+        {
             try
             {
-                // 重扫描前快照已连接通道（-1 = 无连接，无需活跃性校验）
-                int connectedCh = GetConnectedChannel();
-                // 快照连接时使用的硬件设备名（物理设备在线性比对依据）
-                string? connectedHwName = null;
-                if (connectedCh >= 0)
-                {
-                    lock (_chLock)
-                    {
-                        // 从缓存映射取该逻辑通道对应的物理设备名（连接参数即来源于此）
-                        connectedHwName = _cachedChannels
-                            .FirstOrDefault(c => c.ChannelValue == connectedCh)?.HardwareDeviceName;
-                    }
-                }
-
+                ChannelCtx[] channels;
+                lock (_chLock) channels = _channels.Values.ToArray();
                 var result = RefreshChannelMappingsFromServer();
-
-                if (connectedCh >= 0 && result.IsSuccess)
+                if (!result.IsSuccess) return _cachedChannels;
+                foreach (var ctx in channels)
                 {
+                    int connectedCh = ctx.Channel;
+                    var connectedHwName = ctx.DeviceName;
                     // 失效判定 1：重枚举后该逻辑通道映射从 server 消失（GetCurrentChannelMappings
                     // 会过滤掉已移除硬件的映射）。
                     bool mappingPresent = _cachedChannels.Any(c => c.ChannelValue == connectedCh);
@@ -1175,9 +1168,9 @@ namespace Allinone.Services.Can.Hardware
         /// 注册 TSMaster 原生 USB 拔出事件（方案 C：register_usb_removal_event）。
         /// <para>
         /// 回调来自 TSCAN server 内部 USB 监视（TSMaster 原生线程），携带被拔设备的 VidPid 与 Serial，
-        /// 与连接时快照的设备序列号（<c>_connectedDeviceSerial</c>）精确比对——仅当<b>当前连接的
+        /// 与各通道连接时保存的设备序列号比对——仅当<b>当前连接的
         /// TOSUN 设备</b>被物理拔出才经 <see cref="HardwareServiceBase.MarkChannelFaulted"/> 上报
-        /// Faulted，由 VM 的 OnChannelStatusChanged Faulted 分支执行断开清理 + force 重扫。
+        /// Faulted，驱动执行断开清理，VM 仅刷新界面。
         /// 相比 WM_DEVICECHANGE（全系统广播、无设备标识，任何无关 USB 插拔都触发）实现精确热插拔检测。
         /// </para>
         /// 序列号任一侧缺失无法精确比对时保守视为本设备拔出（TSMaster 事件域远窄于系统级广播）。
@@ -1200,21 +1193,17 @@ namespace Allinone.Services.Can.Hardware
                 try
                 {
                     if (!_usbRemovalEventRegistered || _usbUnregistrationPending) return;
-                    int connectedCh = GetConnectedChannel();
-                    if (connectedCh < 0) return; // 无连接：无需处理（通道插入/刷新由 WM_DEVICECHANGE 重扫负责）
-
-                    string? connSerial = _connectedDeviceSerial;
-                    bool matched = string.IsNullOrEmpty(connSerial) || string.IsNullOrEmpty(serial)
-                        || connSerial.Equals(serial, StringComparison.OrdinalIgnoreCase);
-
-                    _log?.Warn($"[TOSUN] USB 拔出事件: vidPid={vidPid}, serial={serial}, " +
-                               $"连接设备={_connectedDeviceName}(S/N={connSerial ?? "未知"}), 匹配={matched}");
-
-                    if (matched)
+                    // 在通道表锁内快照故障处理动作（捕获代次），离锁后才调度清理。
+                    Action[] faults;
+                    lock (_chLock)
                     {
-                        MarkChannelFaulted(connectedCh,
-                            $"物理设备 {_connectedDeviceName} 已拔出（TSMaster USB 拔出事件: S/N={serial}）");
+                        faults = _channels.Values.Where(c => c.IsOpen &&
+                            (string.IsNullOrEmpty(c.DeviceSerial) || string.IsNullOrEmpty(serial) ||
+                             string.Equals(c.DeviceSerial, serial, StringComparison.OrdinalIgnoreCase)))
+                            .Select(c => CaptureChannelFault(c.Channel, $"物理设备 {c.DeviceName} 已拔出（USB 移除事件）"))
+                            .OfType<Action>().ToArray();
                     }
+                    foreach (var fault in faults) fault();
                 }
                 catch (Exception ex)
                 {
@@ -1253,9 +1242,6 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         private bool UnregisterUsbRemovalEvent(Func<TOnUSBPlugEvent, int> unregister)
         {
-            _connectedDeviceSerial = null;
-            _connectedDeviceName = null;
-
             var callback = _usbRemovalCallback;
             if (!_usbRemovalEventRegistered || callback == null) return true;
             _usbUnregistrationPending = true;
@@ -1504,6 +1490,8 @@ namespace Allinone.Services.Can.Hardware
                         _channels[config.ChannelNumber] = new ChannelCtx
                         {
                             Channel = config.ChannelNumber,
+                            DeviceName = deviceName,
+                            DeviceSerial = targetMapping.Serial?.Trim(),
                             Cts = new CancellationTokenSource(),
                             IsOpen = true
                         };
@@ -1523,10 +1511,6 @@ namespace Allinone.Services.Can.Hardware
                     // 连接成功：快照设备标识 + 注册 TSMaster 原生 USB 拔出事件（方案 C 热插拔精确检测）。
                     // Serial 唯一来源 = server 映射缓存（GetCurrentChannelMappings 经 TLIBHWInfo.FSerialString 填充），
                     // 与拔出事件回调的 ASerial 参数精确比对，确保只对本设备被拔出做出反应。
-                    _connectedDeviceSerial = string.IsNullOrWhiteSpace(targetMapping.Serial)
-                        ? null
-                        : targetMapping.Serial.Trim();
-                    _connectedDeviceName = deviceName;
                     RegisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.register_usb_removal_event(cb)));
 
                     return true;
@@ -1837,7 +1821,7 @@ namespace Allinone.Services.Can.Hardware
                             {
                                 _log?.Warn($"[TOSUN] FIFO CH{channel} 连续 {consecutiveErrors} 次错误 ret={ret}，暂停接收");
                                 // FIFO 模式（预留路径）：连续错误达上限判定通道失效，
-                                // 上报 Faulted 由上层 VM 主动断开（与 Kvaser 接收循环语义对称）
+                                // 上报故障后由驱动生命周期任务清理。
                                 MarkChannelFaulted(channel, $"FIFO 连续接收错误达上限 {MaxReceiveErrors}（ret={ret}，通道失效）");
                                 break;
                             }

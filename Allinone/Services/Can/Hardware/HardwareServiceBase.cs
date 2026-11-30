@@ -29,7 +29,15 @@ namespace Allinone.Services.Can.Hardware
         ICanFilterControl, ICyclicTx, ICanBusErrorSource, ICanTxFlowSignal
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
-        private readonly ConcurrentDictionary<int, CanChannelConfig> _connectedChannels = new();
+        /// <summary>独立的连接代次：相同配置重开时旧故障任务不能清理新句柄。</summary>
+        private sealed class Connection(CanChannelConfig config)
+        {
+            internal CanChannelConfig Config { get; } = config;
+            internal NativeCallGuard Writes { get; } = new();
+            internal int Faulted;
+        }
+
+        private readonly ConcurrentDictionary<int, Connection> _connectedChannels = new();
 
         /// <summary>
         /// 每通道接收过滤规则（阶段 4：软件过滤，驱动无关）。
@@ -175,7 +183,9 @@ namespace Allinone.Services.Can.Hardware
             TransmitResult result;
             try
             {
-                if (!_connectedChannels.ContainsKey(channel))
+                _connectedChannels.TryGetValue(channel, out var active);
+                using var write = active?.Writes.TryAcquire();
+                if (write == null || Volatile.Read(ref active!.Faulted) != 0)
                 {
                     result = TransmitResult.Fail(
                         $"通道 {channel} 未连接", CanSendStatus.NotConnected);
@@ -233,9 +243,11 @@ namespace Allinone.Services.Can.Hardware
                 ThrowIfDisposed();
                 if (_connectedChannels.TryGetValue(config.ChannelNumber, out var active))
                 {
+                    if (Volatile.Read(ref active.Faulted) != 0)
+                        throw new CanServiceException("故障通道尚未清理，请先断开", domain: CanErrorDomain.Manager);
                     if (await IsChannelConnected(config.ChannelNumber))
                     {
-                        var effective = active.WithReceiveFilters(GetReceiveFilters(config.ChannelNumber));
+                        var effective = active.Config.WithReceiveFilters(GetReceiveFilters(config.ChannelNumber));
                         if (!effective.Equals(config))
                             throw new CanChannelConfigurationConflictException(config.ChannelNumber);
                         return true;
@@ -246,7 +258,8 @@ namespace Allinone.Services.Can.Hardware
                 var result = await ConnectHardwareAsync(config, ct);
                 if (result)
                 {
-                    _connectedChannels.TryAdd(config.ChannelNumber, config);
+                    // 独立对象也作为连接代次，复用调用方配置对象不会混淆异步故障清理。
+                    _connectedChannels.TryAdd(config.ChannelNumber, new Connection(config));
                     // 连接时下发该通道的接收过滤（空集合等价于全部接收）
                     _receiveFilters[config.ChannelNumber] = config.ReceiveFilters;
                     OnReceiveFiltersChanged(config.ChannelNumber, config.ReceiveFilters);
@@ -275,6 +288,8 @@ namespace Allinone.Services.Can.Hardware
             try
             {
                 await StopCyclicAsync(channel).ConfigureAwait(false);
+                if (_connectedChannels.TryGetValue(channel, out var active))
+                    await active.Writes.CloseAsync().ConfigureAwait(false);
                 await DisconnectHardwareAsync(channel, ct);
                 TryRemoveChannel(channel);
                 MessageSubject.NotifyChannelStatus(this,
@@ -315,7 +330,7 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
             if (message == null) throw new ArgumentNullException(nameof(message));
-            if (!_connectedChannels.ContainsKey(message.Channel))
+            if (!_connectedChannels.TryGetValue(message.Channel, out var active) || Volatile.Read(ref active.Faulted) != 0)
                 throw new CanServiceException(
                     $"通道 {message.Channel} 未连接",
                     domain: CanErrorDomain.Manager,
@@ -348,7 +363,9 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
-            await StartReceiveHardwareAsync(channel, ct);
+            await _connectLock.WaitAsync(ct);
+            try { await StartReceiveHardwareAsync(channel, ct); }
+            finally { _connectLock.Release(); }
         }
 
         /// <summary>重扫与整个打开/关闭事务互斥；事务进行中仅执行不会重建运行库的枚举。</summary>
@@ -360,10 +377,13 @@ namespace Allinone.Services.Can.Hardware
             finally { _connectLock.Release(); }
         }
 
-        public Task StopReceiveAsync(int channel, CancellationToken ct = default)
+        public async Task StopReceiveAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
-            return StopReceiveHardwareAsync(channel, ct);
+            using var transaction = _transactions.Acquire();
+            await _connectLock.WaitAsync(ct);
+            try { await StopReceiveHardwareAsync(channel, ct); }
+            finally { _connectLock.Release(); }
         }
 
         public void AttachObserver(ICanMessageObserver observer) =>
@@ -377,6 +397,9 @@ namespace Allinone.Services.Can.Hardware
             return _connectedChannels.Keys.FirstOrDefault(-1);
         }
 
+        /// <inheritdoc />
+        public IReadOnlyList<int> GetConnectedChannels() => _connectedChannels.Keys.ToArray();
+
         /// <summary>从 ConcurrentDictionary 移除一个通道（O(1) 操作）。</summary>
         private void TryRemoveChannel(int channel)
         {
@@ -387,22 +410,52 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 标记指定通道已失效（设备拔出 / 驱动级致命错误）。
-        /// 状态变更封装在基类内部：从连接表移除该通道并经 MessageSubject 广播
-        /// <see cref="ChannelConnectionState.Faulted"/> 状态（含失效原因）。
-        /// 上层（VM 的 OnChannelStatusChanged Faulted 分支）接收后执行主动断开清理。
+        /// 退出回调栈后，在生命周期门内清理同一次连接；不依赖 UI 接收状态。
         /// 幂等：通道不在连接表时不广播（避免断开流程产生冗余 Faulted 通知）。
         /// </summary>
         /// <param name="channel">失效通道编号</param>
         /// <param name="reason">失效原因（进入状态通知的 ErrorMessage）</param>
-        protected void MarkChannelFaulted(int channel, string reason)
-        {
-            // 仅当通道仍在连接表中才广播——正常断开（DisconnectAsync）已移除通道，
-            // 重复 Faulted 会让上层重复执行断开清理
-            if (!_connectedChannels.TryRemove(channel, out _))
-                return;
+        protected void MarkChannelFaulted(int channel, string reason) => CaptureChannelFault(channel, reason)?.Invoke();
 
-            MessageSubject.NotifyChannelStatus(this,
-                new ChannelStatusInfo(channel, ChannelConnectionState.Faulted, reason));
+        /// <summary>捕获当前连接代次；原生回调离开通道表锁后再触发。</summary>
+        protected Action? CaptureChannelFault(int channel, string reason) =>
+            _connectedChannels.TryGetValue(channel, out var generation)
+                ? () => ScheduleFaultCleanup(channel, reason, generation) : null;
+
+        private void ScheduleFaultCleanup(int channel, string reason, Connection generation)
+        {
+            if (Interlocked.Exchange(ref generation.Faulted, 1) != 0) return;
+            var lease = _transactions.TryAcquire();
+            if (lease == null) return;
+            _ = Task.Run(async () =>
+            {
+                using (lease)
+                {
+                    await _connectLock.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (!_connectedChannels.TryGetValue(channel, out var current) ||
+                            !ReferenceEquals(current, generation)) return;
+                        bool pending = false;
+                        try
+                        {
+                            await StopCyclicAsync(channel).ConfigureAwait(false);
+                            await generation.Writes.CloseAsync().ConfigureAwait(false);
+                            await DisconnectHardwareAsync(channel, CancellationToken.None).ConfigureAwait(false);
+                            TryRemoveChannel(channel);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log?.Error(ex, $"通道 {channel} 故障清理失败，保留断开重试入口");
+                            pending = true;
+                            reason += $"；断开未确认: {ex.Message}";
+                        }
+                        MessageSubject.NotifyChannelStatus(this,
+                            new ChannelStatusInfo(channel, ChannelConnectionState.Faulted, reason, isDisconnectPending: pending));
+                    }
+                    finally { _connectLock.Release(); }
+                }
+            }, CancellationToken.None);
         }
 
         /// <summary>

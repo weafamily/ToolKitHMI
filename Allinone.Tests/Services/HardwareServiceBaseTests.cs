@@ -723,6 +723,9 @@ namespace Allinone.Tests.Services
         /// <summary>可测子类：暴露 protected MarkChannelFaulted 供回归测试。</summary>
         private sealed class FaultableHardwareService : HardwareServiceBase
         {
+            public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public void Publish(CanMessage message) => FireMessageReceived(message);
+            public long Drops => MessageSubject.DroppedCount;
             public FaultableHardwareService() : base(null) { }
 
             public override CanHardwareType HardwareType => CanHardwareType.KVASER;
@@ -733,7 +736,10 @@ namespace Allinone.Tests.Services
             protected override Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
                 => Task.FromResult(true);
             protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
-                => Task.CompletedTask;
+            {
+                Closed.TrySetResult();
+                return Task.CompletedTask;
+            }
             protected override Task<bool> IsChannelConnected(int channel)
                 => Task.FromResult(true);
             protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
@@ -763,6 +769,37 @@ namespace Allinone.Tests.Services
                 await Task.Delay(20);
             }
             throw new TimeoutException($"等待通道状态 {state} 通知超时");
+        }
+
+        [Fact]
+        public async Task FaultUnderRxBackpressure_ClosesBeforeObserverCanReceiveStatus()
+        {
+            using var svc = new FaultableHardwareService();
+            using var release = new ManualResetEventSlim();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var faulted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var observer = new Mock<ICanMessageObserver>();
+            observer.SetupGet(o => o.ObserverId).Returns("blocked");
+            observer.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+                .Callback(() => { started.TrySetResult(); release.Wait(TimeSpan.FromSeconds(10)); });
+            observer.Setup(o => o.OnChannelStatusChanged(It.IsAny<object>(),
+                    It.Is<ChannelStatusInfo>(s => s.State == ChannelConnectionState.Faulted)))
+                .Callback(() => faulted.TrySetResult());
+            svc.AttachObserver(observer.Object);
+            await svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            var msg = new CanMessage(0, 0, 1, [], CanDirectionType.Rx);
+            try
+            {
+                svc.Publish(msg);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                for (int i = 0; i < 4200; i++) svc.Publish(msg);
+                svc.Drops.Should().BeGreaterThan(0);
+                svc.RaiseChannelFaulted(0, "拔出");
+                await svc.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                faulted.Task.IsCompleted.Should().BeFalse();
+            }
+            finally { release.Set(); }
+            await faulted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         [Fact]

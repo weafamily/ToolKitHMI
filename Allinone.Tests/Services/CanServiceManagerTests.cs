@@ -26,6 +26,7 @@ namespace Allinone.Tests.Services
         public CanServiceManagerTests()
         {
             _serviceMock.SetupGet(s => s.IsDisposed).Returns(false);
+            _serviceMock.Setup(s => s.GetConnectedChannels()).Returns(Array.Empty<int>());
         }
 
         [Fact]
@@ -313,7 +314,7 @@ namespace Allinone.Tests.Services
             var disconnectGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
             _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
-            _serviceMock.Setup(s => s.GetConnectedChannel()).Returns(0);
+            _serviceMock.Setup(s => s.GetConnectedChannel()).Returns(() => disconnectGate.Task.IsCompleted ? -1 : 0);
             _serviceMock.Setup(s => s.DisconnectAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(disconnectGate.Task);
             var tosunFactoryCalls = 0;
@@ -351,11 +352,13 @@ namespace Allinone.Tests.Services
             kvaserMock.SetupGet(s => s.IsDisposed).Returns(false);
             kvaserMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
             kvaserMock.Setup(s => s.GetConnectedChannel()).Returns(-1);
+            kvaserMock.Setup(s => s.GetConnectedChannels()).Returns(Array.Empty<int>());
 
             var tosunMock = new Mock<ICanService>(MockBehavior.Loose);
             tosunMock.SetupGet(s => s.IsDisposed).Returns(false);
             tosunMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
             tosunMock.Setup(s => s.GetConnectedChannel()).Returns(-1);
+            tosunMock.Setup(s => s.GetConnectedChannels()).Returns(Array.Empty<int>());
             tosunMock.Setup(s => s.GetAvailableChannels()).Returns(Array.Empty<CanChannelInfo>());
 
             var kvaserScanner = kvaserMock.As<ICanDeviceScanner>();
@@ -727,6 +730,25 @@ namespace Allinone.Tests.Services
             await Assert.ThrowsAnyAsync<OperationCanceledException>(
                 () => manager.SendFrameAsync(MakeMessage(99), new CancellationToken(true)));
             _serviceMock.Verify(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task SwitchHardware_ClosesEveryChannelBeforeActivation()
+        {
+            var channels = Enumerable.Range(0, 12).ToHashSet();
+            _serviceMock.Setup(s => s.GetConnectedChannels()).Returns(() => channels.ToArray());
+            _serviceMock.Setup(s => s.GetConnectedChannel()).Returns(() => channels.FirstOrDefault(-1));
+            _serviceMock.Setup(s => s.DisconnectAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<int, CancellationToken>((ch, _) => channels.Remove(ch)).Returns(Task.CompletedTask);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.TOSUN)).Returns(() =>
+            {
+                channels.Should().BeEmpty();
+                return _serviceMock.Object;
+            });
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            await manager.SwitchHardwareAsync(CanHardwareType.TOSUN);
+            manager.CurrentHardwareType.Should().Be(CanHardwareType.TOSUN);
         }
 
         private async Task ConnectForSendAsync(CanServiceManager manager)

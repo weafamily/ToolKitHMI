@@ -18,14 +18,17 @@ namespace Allinone.Services.Can.Common
         /// 默认 <see cref="CanBusState.Unknown"/>，仅在驱动支持并上报时填充。
         /// </summary>
         public CanBusState BusState { get; }
+        /// <summary>故障清理未能确认物理断开，保留断开操作供用户重试。</summary>
+        public bool IsDisconnectPending { get; }
 
         public ChannelStatusInfo(int channelNumber, ChannelConnectionState state, string? errorMessage = null,
-            CanBusState busState = CanBusState.Unknown)
+            CanBusState busState = CanBusState.Unknown, bool isDisconnectPending = false)
         {
             ChannelNumber = channelNumber;
             State = state;
             ErrorMessage = errorMessage;
             BusState = busState;
+            IsDisconnectPending = isDisconnectPending;
             Timestamp = DateTime.UtcNow;
         }
 
@@ -38,13 +41,14 @@ namespace Allinone.Services.Can.Common
             return ChannelNumber == other.ChannelNumber
                 && State == other.State
                 && BusState == other.BusState
+                && IsDisconnectPending == other.IsDisconnectPending
                 && ErrorMessage == other.ErrorMessage;
         }
 
         public override bool Equals(object? obj) => Equals(obj as ChannelStatusInfo);
 
         public override int GetHashCode() =>
-            HashCode.Combine(ChannelNumber, State, BusState, ErrorMessage);
+            HashCode.Combine(ChannelNumber, State, BusState, ErrorMessage, IsDisconnectPending);
 
         public static bool operator ==(ChannelStatusInfo? left, ChannelStatusInfo? right) =>
             Equals(left, right);

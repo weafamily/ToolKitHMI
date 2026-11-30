@@ -1,4 +1,5 @@
 using System.Threading;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Allinone.Models;
 using Allinone.Services.Can.Common;
@@ -37,6 +38,9 @@ namespace Allinone.Services.Can.Abstractions
 
         /// <summary>检查当前已连接的有效通道编号；无连接返回 -1。</summary>
         int GetConnectedChannel();
+
+        /// <summary>所有仍需关闭的通道快照（含断开未确认的通道）。</summary>
+        IReadOnlyList<int> GetConnectedChannels();
 
         /// <summary>
         /// 指定通道是否处于只听模式（ListenOnly）。

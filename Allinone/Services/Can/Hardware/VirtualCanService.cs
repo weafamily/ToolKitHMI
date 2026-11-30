@@ -48,7 +48,7 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>诊断注入状态（阶段 2B）：默认健康（ErrorActive / 全 0 计数器）。</summary>
         private readonly object _diagnosticsSync = new();
-        private CanBusState _busState = CanBusState.ErrorActive;
+        private readonly ConcurrentDictionary<int, CanBusState> _busStates = new();
         private CanErrorCounters _errorCounters = CanErrorCounters.Zero;
 
         /// <summary>演示流量发送周期（毫秒）。</summary>
@@ -239,9 +239,10 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>注入控制器状态（供 UI/测试模拟 BusOff、ErrorPassive 等）。</summary>
-        public void SetBusState(CanBusState state)
+        public void SetBusState(CanBusState state, int channel = 0)
         {
-            lock (_diagnosticsSync) { _busState = state; }
+            ValidateChannel(channel);
+            _busStates[channel] = state;
         }
 
         /// <summary>注入错误计数器快照（TEC/REC/Overrun）。</summary>
@@ -260,17 +261,14 @@ namespace Allinone.Services.Can.Hardware
         public Task<bool> TryRestartBusAsync(int channel, CancellationToken ct = default)
         {
             if (ct.IsCancellationRequested || FailBusRecovery) return Task.FromResult(false);
-            lock (_diagnosticsSync)
-            {
-                if (_busState == CanBusState.BusOff) _busState = CanBusState.ErrorActive;
-            }
+            _busStates.TryUpdate(channel, CanBusState.ErrorActive, CanBusState.BusOff);
             return Task.FromResult(true);
         }
 
         public override Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
-            lock (_diagnosticsSync) { return Task.FromResult(_busState); }
+            return Task.FromResult(_busStates.TryGetValue(channel, out var state) ? state : CanBusState.ErrorActive);
         }
 
         public override Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)

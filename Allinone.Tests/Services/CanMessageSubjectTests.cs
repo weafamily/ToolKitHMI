@@ -21,6 +21,30 @@ public class CanMessageSubjectTests
     #region Attach / Detach
 
     [Fact]
+    public async Task ConcurrentSubscriptionChanges_OnlyActiveObserversReceiveNextStatus()
+    {
+        using var subject = new CanMessageSubject();
+        var observers = Enumerable.Range(0, 48).Select(i => CreateObserverMock($"concurrent-{i}")).ToArray();
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var barrier = CreateObserverMock("barrier");
+        // 收到第二个状态时，第一个状态在同一 FIFO 中必已完整派发。
+        barrier.Setup(o => o.OnChannelStatusChanged(It.IsAny<object>(), It.Is<ChannelStatusInfo>(s => s.ChannelNumber == 1)))
+            .Callback(() => dispatched.TrySetResult());
+        subject.Attach(barrier.Object);
+        Parallel.For(0, observers.Length, i =>
+        {
+            subject.Attach(observers[i].Object);
+            if (i % 2 == 0) subject.Detach(observers[i].Object);
+        });
+        subject.NotifyChannelStatus(this, new(0, ChannelConnectionState.Connected));
+        subject.NotifyChannelStatus(this, new(1, ChannelConnectionState.Connected));
+        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        for (int i = 0; i < observers.Length; i++)
+            observers[i].Verify(o => o.OnChannelStatusChanged(It.IsAny<object>(), It.Is<ChannelStatusInfo>(s => s.ChannelNumber == 0)),
+                i % 2 == 0 ? Times.Never() : Times.Once());
+    }
+
+    [Fact]
     public void Attach_NullObserver_ThrowsArgumentNullException()
     {
         var subject = new CanMessageSubject();
