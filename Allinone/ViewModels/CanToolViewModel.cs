@@ -46,7 +46,6 @@ namespace Allinone.ViewModels
         private readonly IHardwareDeviceMonitor? _deviceMonitor;
         private readonly IDbcService? _dbcService;
         private readonly ICanTraceRecorder? _traceRecorder;
-        private readonly ICanTraceReplayService? _replayService;
         private readonly IJ1939TransportReassembler? _j1939Reassembler;
 
         private void LogDebug(string message) => _log.Debug(message);
@@ -103,33 +102,6 @@ namespace Allinone.ViewModels
         private string _dbcStatusText = "DBC: 未加载";
         private bool _isRecording;
         private string _traceStatusText = "Trace: 未录制";
-
-        // ── P0：Trace 回放状态 ──
-        private string _traceReplayStatusText = "Replay: 未加载";
-        private bool _isReplayPlaying;
-        private bool _isReplayPaused;
-        private bool _isReplayLoop;
-        private string _selectedReplaySpeed = "1x";
-        private string _selectedReplayChannelFilter = "全部";
-        private string _replayIdFilterText = string.Empty;
-        private double _replayProgress;
-        private string _replayProgressText = "0/0";
-        /// <summary>本次回放是否由用户点击停止（用于回调文案区分“已停止/完成”）。</summary>
-        private bool _replayStopRequested;
-
-        // ── 离线预览（与在线回放共享调度内核，仅输出端不同） ──
-        /// <summary>是否处于离线预览模式（表格显示预览集合而非实时集合）。</summary>
-        private bool _isPreviewMode;
-        /// <summary>离线预览是否正在播放。</summary>
-        private bool _isPreviewPlaying;
-        /// <summary>离线预览状态文本（与在线回放状态分开维护）。</summary>
-        private string _previewStatusText = "Preview: 未加载";
-        /// <summary>预览帧队列：回放后台线程入队，100ms 批量落到 UI 集合。</summary>
-        private readonly ConcurrentQueue<CanMessageModel> _previewQueue = new();
-        /// <summary>预览批量刷新定时器（仅在预览播放期间运行）。</summary>
-        private DispatcherTimer? _previewTimer;
-        /// <summary>预览时间轴原点：本次预览首个输出帧的 Unix 微秒（0 = 尚未建立）。</summary>
-        private long _previewBaseUnixUs;
 
         // 热插拔重扫描守卫：设备插拔事件可能在短时间内连发（ARRIVAL + 多次通知），
         // 0=空闲，1=重扫描在途；Interlocked 保证只跑一次，在途期间的后续事件跳过
@@ -255,7 +227,6 @@ namespace Allinone.ViewModels
             IHardwareDeviceMonitor? deviceMonitor = null,
             IDbcService? dbcService = null,
             ICanTraceRecorder? traceRecorder = null,
-            ICanTraceReplayService? replayService = null,
             IJ1939TransportReassembler? j1939Reassembler = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
@@ -263,11 +234,7 @@ namespace Allinone.ViewModels
             _deviceMonitor = deviceMonitor;
             _dbcService = dbcService;
             _traceRecorder = traceRecorder;
-            _replayService = replayService;
             _j1939Reassembler = j1939Reassembler;
-
-            if (_replayService != null)
-                _replayService.PlaybackStopped += OnReplayStopped;
 
             // P2-3：订阅结构化总线错误（驱动仅在已连接时发布；Destroy 退订）
             _canManager.BusError += OnBusError;
@@ -319,26 +286,6 @@ namespace Allinone.ViewModels
             ClearDbcCommand = new DelegateCommand(() => ClearDbc());
             ToggleRecordingCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure));
-            LoadTraceCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(LoadTraceAsync, OnCommandFailure));
-            ToggleReplayCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(ToggleReplayAsync, OnCommandFailure));
-            TogglePauseReplayCommand = new DelegateCommand(TogglePauseReplay);
-            // 倍速在回放启动时被快照到 options，运行期修改不会生效——因此回放/预览进行中禁用该命令，
-            // 避免"点了倍速但节奏不变"的语义歧义。
-            SelectReplaySpeedCommand = new DelegateCommand<string>(speed =>
-            {
-                // 右键菜单子项以固定字符串参数传入；不在选项集合内的值直接忽略
-                if (!string.IsNullOrEmpty(speed) && ReplaySpeedOptions.Contains(speed))
-                    SelectedReplaySpeed = speed;
-            }, _ => !IsReplayPlaying && !IsPreviewPlaying);
-            // 离线预览：与在线回放共享内核，仅输出端为 UI 渲染（不发送总线）
-            TogglePreviewCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(TogglePreviewAsync, OnCommandFailure));
-            StopPreviewCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(StopPreviewAsync, OnCommandFailure));
-            ExitPreviewCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(ExitPreviewAsync, OnCommandFailure));
 
             // 首次构建 Data 字节矩阵栅格（SendData 默认值 = DLC 8 → 首行激活）
             RefreshDataGrid();
@@ -601,694 +548,6 @@ namespace Allinone.ViewModels
             set => SetProperty(ref _traceStatusText, value);
         }
 
-        /// <summary>可选的 Trace 回放倍速（UI 下拉框数据源）。</summary>
-        public ObservableCollection<string> ReplaySpeedOptions { get; } = new() { "0.5x", "1x", "2x", "5x" };
-
-        /// <summary>当前选择的回放倍速文本。</summary>
-        public string SelectedReplaySpeed
-        {
-            get => _selectedReplaySpeed;
-            set => SetProperty(ref _selectedReplaySpeed, value);
-        }
-
-        /// <summary>是否循环回放。</summary>
-        public bool IsReplayLoop
-        {
-            get => _isReplayLoop;
-            set => SetProperty(ref _isReplayLoop, value);
-        }
-
-        /// <summary>回放通道过滤选项（「全部」+ 0..31）。</summary>
-        public ObservableCollection<string> ReplayChannelFilterOptions { get; } =
-            new(Enumerable.Range(0, 32)
-                .Select(i => i.ToString(CultureInfo.InvariantCulture))
-                .Prepend("全部"));
-
-        /// <summary>按记录通道过滤；「全部」表示不过滤。</summary>
-        public string SelectedReplayChannelFilter
-        {
-            get => _selectedReplayChannelFilter;
-            set => SetProperty(ref _selectedReplayChannelFilter, value);
-        }
-
-        /// <summary>按 CAN ID 过滤文本（十六进制，逗号/空格分隔；留空表示不过滤）。</summary>
-        public string ReplayIdFilterText
-        {
-            get => _replayIdFilterText;
-            set => SetProperty(ref _replayIdFilterText, value);
-        }
-
-        /// <summary>当前回放进度（0-100，基于当前循环已发送帧数）。</summary>
-        public double ReplayProgress
-        {
-            get => _replayProgress;
-            set => SetProperty(ref _replayProgress, value);
-        }
-
-        /// <summary>回放进度文本（当前循环/总数 + 百分比）。</summary>
-        public string ReplayProgressText
-        {
-            get => _replayProgressText;
-            set => SetProperty(ref _replayProgressText, value);
-        }
-
-        /// <summary>回放进行中禁止修改过滤条件，避免与后台循环使用的快照不一致。</summary>
-        public bool CanEditReplayFilter => !IsReplayPlaying && !IsPreviewPlaying;
-
-        /// <summary>是否正在回放。</summary>
-        public bool IsReplayPlaying
-        {
-            get => _isReplayPlaying;
-            set
-            {
-                if (SetProperty(ref _isReplayPlaying, value))
-                {
-                    RaisePropertyChanged(nameof(ReplayButtonText));
-                    RaisePropertyChanged(nameof(CanPauseReplay));
-                    RaisePropertyChanged(nameof(CanEditReplayFilter));
-                    RaisePropertyChanged(nameof(CanStartPreview));
-                    RaiseReplaySpeedCanExecuteChanged();
-                }
-            }
-        }
-
-        /// <summary>回放是否处于暂停状态。</summary>
-        public bool IsReplayPaused
-        {
-            get => _isReplayPaused;
-            set
-            {
-                if (SetProperty(ref _isReplayPaused, value))
-                    RaisePropertyChanged(nameof(PauseReplayButtonText));
-            }
-        }
-
-        /// <summary>回放按钮文本（回放中显示 Stop Replay）。</summary>
-        public string ReplayButtonText => IsReplayPlaying ? "Stop Replay" : "Replay";
-
-        /// <summary>暂停/继续按钮文本。</summary>
-        public string PauseReplayButtonText => IsReplayPaused ? "Resume" : "Pause";
-
-        /// <summary>暂停按钮是否可用（在线回放或离线预览进行中）。</summary>
-        public bool CanPauseReplay => IsReplayPlaying || IsPreviewPlaying;
-
-        /// <summary>Trace 回放状态文本（加载帧数/回放进度/结果）。</summary>
-        public string TraceReplayStatusText
-        {
-            get => _traceReplayStatusText;
-            set
-            {
-                if (SetProperty(ref _traceReplayStatusText, value))
-                    RaisePropertyChanged(nameof(PlaybackStatusText));
-            }
-        }
-
-        #region 离线预览
-
-        /// <summary>离线预览的报文集合（不参与实时合并、不写入 Trace、不发送总线）。</summary>
-        public BatchObservableCollection<CanMessageModel> PreviewMessages { get; } = new();
-
-        /// <summary>
-        /// 报文表格当前展示的集合：离线预览模式显示 <see cref="PreviewMessages"/>，
-        /// 否则显示实时 <see cref="Messages"/>。切换模式时实时数据不受影响。
-        /// </summary>
-        public ObservableCollection<CanMessageModel> DisplayedMessages =>
-            IsPreviewMode ? PreviewMessages : Messages;
-
-        /// <summary>是否处于离线预览模式（退出后恢复实时表格）。</summary>
-        public bool IsPreviewMode
-        {
-            get => _isPreviewMode;
-            private set
-            {
-                if (SetProperty(ref _isPreviewMode, value))
-                {
-                    RaisePropertyChanged(nameof(DisplayedMessages));
-                    RaisePropertyChanged(nameof(PlaybackStatusText));
-                    RaisePropertyChanged(nameof(CanExitPreview));
-                }
-            }
-        }
-
-        /// <summary>离线预览是否正在播放。</summary>
-        public bool IsPreviewPlaying
-        {
-            get => _isPreviewPlaying;
-            private set
-            {
-                if (SetProperty(ref _isPreviewPlaying, value))
-                {
-                    RaisePropertyChanged(nameof(PreviewButtonText));
-                    RaisePropertyChanged(nameof(CanPauseReplay));
-                    RaisePropertyChanged(nameof(CanEditReplayFilter));
-                    RaisePropertyChanged(nameof(CanStopPreview));
-                    RaisePropertyChanged(nameof(CanStartPreview));
-                    RaiseReplaySpeedCanExecuteChanged();
-                }
-            }
-        }
-
-        /// <summary>离线预览状态文本（加载/播放/停止/退出）。</summary>
-        public string PreviewStatusText
-        {
-            get => _previewStatusText;
-            set
-            {
-                if (SetProperty(ref _previewStatusText, value))
-                    RaisePropertyChanged(nameof(PlaybackStatusText));
-            }
-        }
-
-        /// <summary>工具栏当前播放状态文本（按模式显示在线回放或离线预览状态）。</summary>
-        public string PlaybackStatusText => IsPreviewMode ? PreviewStatusText : TraceReplayStatusText;
-
-        /// <summary>预览按钮文本（播放中显示 Stop Preview）。</summary>
-        public string PreviewButtonText => IsPreviewPlaying ? "Stop Preview" : "Preview Trace";
-
-        /// <summary>是否可以开始预览（在线回放中或预览播放中不可开始）。</summary>
-        public bool CanStartPreview => !IsPreviewPlaying && !IsReplayPlaying;
-
-        /// <summary>是否可以停止预览（仅预览播放中可用）。</summary>
-        public bool CanStopPreview => IsPreviewPlaying;
-
-        /// <summary>是否可以退出预览模式（预览播放中会先停止再退出）。</summary>
-        public bool CanExitPreview => IsPreviewMode;
-
-        #endregion
-
-        /// <summary>加载 Trace 文件（供回放使用）。</summary>
-        private async Task LoadTraceAsync()
-        {
-            if (_replayService == null)
-            {
-                TraceReplayStatusText = "Replay: 服务不可用";
-                LogWarn("[CAN] Trace 回放服务未注册，无法加载文件");
-                return;
-            }
-
-            if (_replayService.IsPlaying)
-            {
-                TraceReplayStatusText = "Replay: 回放中无法加载";
-                LogWarn("[CAN] 回放进行中，拒绝加载新的 Trace 文件");
-                return;
-            }
-
-            var dialog = new OpenFileDialog
-            {
-                Title = "选择 Trace 文件",
-                Filter = "CAN Trace (*.blf;*.asc;*.csv;*.log;*.txt)|*.blf;*.asc;*.csv;*.log;*.txt|所有文件 (*.*)|*.*",
-                CheckFileExists = true,
-                Multiselect = false,
-            };
-
-            if (dialog.ShowDialog() != true)
-                return;
-
-            try
-            {
-                int count = await Task.Run(() => _replayService.Load(dialog.FileName));
-                TraceReplayStatusText = $"Replay: {Path.GetFileName(dialog.FileName)} ({count} 帧)";
-                PreviewStatusText = $"Preview: {Path.GetFileName(dialog.FileName)} ({count} 帧)";
-                UpdateReplayProgress();
-                LogInfo($"[CAN] 已加载 Trace 用于回放: {dialog.FileName}，帧数={count}");
-            }
-            catch (Exception ex)
-            {
-                TraceReplayStatusText = "Replay: 加载失败";
-                PreviewStatusText = "Preview: 加载失败";
-                LogError(ex, $"[CAN] Trace 加载失败: {ex.Message}");
-            }
-        }
-
-        /// <summary>开始/停止 Trace 回放。</summary>
-        private async Task ToggleReplayAsync()
-        {
-            if (_replayService == null)
-            {
-                LogWarn("[CAN] Trace 回放服务未注册，无法回放");
-                return;
-            }
-
-            // 在线/离线互斥：预览模式（含已停止但仍在预览视图）下不允许启动在线回放
-            if (IsPreviewMode)
-            {
-                TraceReplayStatusText = "Replay: 请先退出离线预览";
-                LogWarn("[CAN] 离线预览模式下拒绝启动在线回放");
-                return;
-            }
-
-            if (_replayService.IsPlaying)
-            {
-                _replayStopRequested = true;
-                await _replayService.StopAsync();
-                IsReplayPlaying = false;
-                IsReplayPaused = false;
-                UpdateReplayProgress();
-                TraceReplayStatusText =
-                    $"Replay: 已停止 {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}";
-                LogInfo($"[CAN] Trace 回放停止: {_replayService.PlayedFrames}/{_replayService.TotalFrames}");
-                return;
-            }
-
-            if (!_replayService.IsLoaded)
-            {
-                await LoadTraceAsync();
-                if (!_replayService.IsLoaded)
-                    return;
-            }
-
-            if (!IsBusOn)
-            {
-                TraceReplayStatusText = "Replay: 请先打开总线";
-                LogWarn("[CAN] Trace 回放需要总线处于打开状态");
-                return;
-            }
-
-            if (!TryBuildReplayIdFilter(out var idFilter, out string? filterError))
-            {
-                TraceReplayStatusText = $"Replay: {filterError}";
-                LogWarn($"[CAN] Trace 回放 ID 过滤无效: {filterError}");
-                return;
-            }
-
-            try
-            {
-                int channel = _canManager.GetConnectedChannel();
-                var options = new CanTraceReplayOptions(
-                    ParseReplaySpeed(_selectedReplaySpeed),
-                    _isReplayLoop,
-                    channel >= 0 ? channel : null,
-                    ParseReplayChannelFilter(),
-                    idFilter);
-
-                _replayService.Start(options);
-                _replayStopRequested = false;
-                IsReplayPlaying = true;
-                IsReplayPaused = false;
-                UpdateReplayProgress();
-
-                int skipped = _replayService.LoadedFrames - _replayService.TotalFrames;
-                string filterNote = skipped > 0 ? $"（过滤 {skipped} 帧）" : string.Empty;
-                TraceReplayStatusText =
-                    $"Replay: 回放中 0/{_replayService.TotalFrames}{filterNote}";
-                LogInfo(
-                    $"[CAN] Trace 回放开始: {_replayService.TotalFrames} 帧" +
-                    (skipped > 0 ? $"，过滤掉 {skipped} 帧" : string.Empty) +
-                    $"，倍速={options.SpeedFactor}，循环={options.Loop}");
-            }
-            catch (Exception ex)
-            {
-                IsReplayPlaying = false;
-                TraceReplayStatusText = ex is InvalidOperationException
-                    ? $"Replay: {ex.Message}"
-                    : "Replay: 启动失败";
-                LogError(ex, $"[CAN] Trace 回放启动失败: {ex.Message}");
-            }
-        }
-
-        /// <summary>暂停/继续回放（在线回放与离线预览共用）。</summary>
-        private void TogglePauseReplay()
-        {
-            if (_replayService is not { IsPlaying: true } replay)
-                return;
-
-            bool resuming = replay.IsPaused;
-            if (resuming)
-            {
-                replay.Resume();
-                IsReplayPaused = false;
-            }
-            else
-            {
-                replay.Pause();
-                IsReplayPaused = true;
-            }
-
-            UpdateReplayProgress();
-
-            string prefix = IsPreviewMode ? "Preview: " : "Replay: ";
-            string state = resuming
-                ? (IsPreviewMode ? "预览中" : "回放中")
-                : "已暂停";
-            string text = $"{prefix}{state} {replay.CurrentLoopPlayedFrames}/{replay.TotalFrames}";
-
-            if (IsPreviewMode)
-                PreviewStatusText = text;
-            else
-                TraceReplayStatusText = text;
-        }
-
-        /// <summary>解析通道过滤：null 表示「全部」。</summary>
-        private int? ParseReplayChannelFilter()
-        {
-            string? text = _selectedReplayChannelFilter;
-            if (string.IsNullOrWhiteSpace(text) || text == "全部")
-                return null;
-
-            return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int channel)
-                ? Math.Clamp(channel, 0, 31)
-                : null;
-        }
-
-        /// <summary>
-        /// 解析 CAN ID 过滤文本：十六进制、逗号/空格/分号分隔，可带 0x 前缀。
-        /// 空文本返回 null（不过滤）；存在非法 token 时返回 false。
-        /// </summary>
-        private bool TryBuildReplayIdFilter(out HashSet<uint>? idFilter, out string? error)
-        {
-            idFilter = null;
-            error = null;
-
-            string text = _replayIdFilterText?.Trim() ?? string.Empty;
-            if (text.Length == 0)
-                return true;
-
-            string[] tokens = text.Split(
-                new[] { ',', ';', ' ', '\t', '\r', '\n' },
-                StringSplitOptions.RemoveEmptyEntries);
-
-            var ids = new HashSet<uint>();
-            foreach (string token in tokens)
-            {
-                string hex = token.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                    ? token[2..]
-                    : token;
-
-                if (!uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint id)
-                    || id > 0x1FFFFFFF)
-                {
-                    error = $"ID 过滤值无效：{token}";
-                    return false;
-                }
-
-                ids.Add(id);
-            }
-
-            if (ids.Count > 0)
-                idFilter = ids;
-
-            return true;
-        }
-
-        /// <summary>刷新回放进度（基于当前循环已发送帧数）。</summary>
-        private void UpdateReplayProgress()
-        {
-            if (_replayService == null)
-            {
-                ReplayProgress = 0;
-                ReplayProgressText = "0/0";
-                return;
-            }
-
-            int total = _replayService.TotalFrames;
-            int current = total > 0
-                ? Math.Clamp(_replayService.CurrentLoopPlayedFrames, 0, total)
-                : 0;
-            double percent = total > 0 ? current * 100.0 / total : 0;
-
-            ReplayProgress = percent;
-            ReplayProgressText = $"{current}/{total} ({percent:0}%)";
-        }
-
-        private static double ParseReplaySpeed(string? text)
-        {
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                string value = text.Trim().TrimEnd('x', 'X');
-                if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double speed)
-                    && speed > 0
-                    && !double.IsInfinity(speed))
-                {
-                    return speed;
-                }
-            }
-
-            return 1.0;
-        }
-
-        /// <summary>回放线程收尾回调：切回 UI 线程刷新状态。</summary>
-        private void OnReplayStopped(object? sender, EventArgs e)
-        {
-            UiDispatcher.TryBeginInvoke(() =>
-            {
-                // 收尾回调可能晚于 Destroy（服务已释放），异常不得逃逸到 Dispatcher 线程
-                try
-                {
-                bool wasPreview = IsPreviewMode;
-                IsReplayPlaying = false;
-                IsPreviewPlaying = false;
-                IsReplayPaused = false;
-                UpdateReplayProgress();
-
-                if (_replayService == null)
-                    return;
-
-                string result = _replayStopRequested ? "已停止" : "完成";
-                string tail = _replayService.FailedFrames > 0
-                    ? $"（失败 {_replayService.FailedFrames}）"
-                    : string.Empty;
-
-                if (wasPreview)
-                {
-                    // 停止后保留已渲染行；最后一批在途帧落表后关闭批量定时器
-                    FlushPreviewMessages();
-                    StopPreviewTimer();
-                    PreviewStatusText =
-                        $"Preview: {result} {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}{tail}";
-                }
-                else
-                {
-                    TraceReplayStatusText =
-                        $"Replay: {result} {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}{tail}";
-                }
-                }
-                catch (Exception ex)
-                {
-                    LogWarn($"[CAN] 回放收尾状态刷新失败: {ex.Message}");
-                }
-            }, DispatcherPriority.Background);
-        }
-
-        #region 离线预览
-
-        /// <summary>开始/停止离线预览（不要求总线打开，绝不发送报文）。</summary>
-        private async Task TogglePreviewAsync()
-        {
-            if (_replayService == null)
-            {
-                PreviewStatusText = "Preview: 服务不可用";
-                LogWarn("[CAN] Trace 回放服务未注册，无法离线预览");
-                return;
-            }
-
-            if (IsPreviewPlaying)
-            {
-                await StopPreviewAsync();
-                return;
-            }
-
-            // 在线/离线互斥：在线回放进行中不允许启动预览
-            if (IsReplayPlaying)
-            {
-                PreviewStatusText = "Preview: 请先停止在线回放";
-                LogWarn("[CAN] 在线回放进行中，拒绝启动离线预览");
-                return;
-            }
-
-            // 未加载时先弹出文件选择；用户取消则保持原表格
-            if (!_replayService.IsLoaded)
-            {
-                await LoadTraceAsync();
-                if (!_replayService.IsLoaded)
-                    return;
-            }
-
-            if (!TryBuildReplayIdFilter(out var idFilter, out string? filterError))
-            {
-                PreviewStatusText = $"Preview: {filterError}";
-                LogWarn($"[CAN] 离线预览 ID 过滤无效: {filterError}");
-                return;
-            }
-
-            try
-            {
-                // 每次启动预览都从头渲染，避免与上一轮结果混杂
-                PreviewMessages.ClearItemsBatch();
-                Interlocked.Exchange(ref _previewBaseUnixUs, 0);
-
-                var options = new CanTraceReplayOptions(
-                    ParseReplaySpeed(_selectedReplaySpeed),
-                    _isReplayLoop,
-                    // 离线预览始终使用记录中的通道，不做通道覆盖
-                    ChannelOverride: null,
-                    ParseReplayChannelFilter(),
-                    idFilter);
-
-                var output = new PreviewReplayOutput(EnqueuePreviewFrame);
-
-                // 先进入预览模式再启动：极短文件可能在 Start 返回前就播放结束，
-                // 收尾回调需要凭 IsPreviewMode 判定走预览分支，避免误写在线回放状态。
-                _replayStopRequested = false;
-                IsPreviewMode = true;
-                IsPreviewPlaying = true;
-                IsReplayPaused = false;
-                StartPreviewTimer();
-
-                _replayService.Start(options, output);
-
-                UpdateReplayProgress();
-
-                int skipped = _replayService.LoadedFrames - _replayService.TotalFrames;
-                string filterNote = skipped > 0 ? $"（过滤 {skipped} 帧）" : string.Empty;
-                PreviewStatusText = $"Preview: 预览中 0/{_replayService.TotalFrames}{filterNote}";
-                LogInfo(
-                    $"[CAN] 离线预览开始: {_replayService.TotalFrames} 帧" +
-                    (skipped > 0 ? $"，过滤掉 {skipped} 帧" : string.Empty) +
-                    $"，倍速={options.SpeedFactor}，循环={options.Loop}");
-            }
-            catch (Exception ex)
-            {
-                IsPreviewPlaying = false;
-                IsPreviewMode = false;
-                StopPreviewTimer();
-                PreviewStatusText = ex is InvalidOperationException
-                    ? $"Preview: {ex.Message}"
-                    : "Preview: 启动失败";
-                LogError(ex, $"[CAN] 离线预览启动失败: {ex.Message}");
-            }
-        }
-
-        /// <summary>停止离线预览（保留已渲染的预览行，停留在预览视图）。</summary>
-        private async Task StopPreviewAsync()
-        {
-            if (_replayService is not { IsPlaying: true })
-            {
-                IsPreviewPlaying = false;
-                return;
-            }
-
-            _replayStopRequested = true;
-            await _replayService.StopAsync();
-            IsPreviewPlaying = false;
-            IsReplayPaused = false;
-            FlushPreviewMessages();
-            StopPreviewTimer();
-            UpdateReplayProgress();
-            PreviewStatusText =
-                $"Preview: 已停止 {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}";
-            LogInfo($"[CAN] 离线预览停止: {_replayService.PlayedFrames}/{_replayService.TotalFrames}");
-        }
-
-        /// <summary>退出离线预览模式，恢复实时报文表格（实时数据不丢失）。</summary>
-        private async Task ExitPreviewAsync()
-        {
-            if (IsPreviewPlaying)
-                await StopPreviewAsync();
-
-            FlushPreviewMessages();
-            StopPreviewTimer();
-            IsPreviewMode = false;
-            PreviewStatusText = $"Preview: 已退出（保留 {PreviewMessages.Count} 帧）";
-            LogInfo("[CAN] 已退出离线预览，恢复实时报文表格");
-        }
-
-        /// <summary>
-        /// 预览帧回调（回放后台线程）：把帧转换为表格模型并入队，由 100ms 定时器批量落表。
-        /// 不做发送、不写 Trace、不做 J1939 重组，保留记录中的收发方向。
-        /// </summary>
-        private void EnqueuePreviewFrame(CanTraceFrame frame)
-        {
-            if (frame == null)
-                return;
-
-            // 时间轴原点取本次预览首个输出帧，显示为 T+ 相对时间
-            long baseUs = Interlocked.Read(ref _previewBaseUnixUs);
-            if (baseUs == 0)
-            {
-                Interlocked.CompareExchange(ref _previewBaseUnixUs, frame.UnixTimeUs, 0);
-                baseUs = Interlocked.Read(ref _previewBaseUnixUs);
-            }
-
-            long relUs = frame.UnixTimeUs - baseUs;
-            if (relUs < 0)
-                relUs = 0;
-
-            byte[] data = frame.Data ?? Array.Empty<byte>();
-            var model = new CanMessageModel
-            {
-                Timestamp = FormatBusTime(relUs),
-                // 预览不做合并：每帧独立一行，计数固定为 1
-                Count = 1,
-                Identifier = CanMessageFormatter.FormatIdentifier(frame.Id, frame.IsExtended),
-                Channel = frame.Channel,
-                Direction = frame.Direction,
-                FrameFormatDisplay = CanMessageFormatter.FormatFrameFormatDisplay(frame.IsCanFd),
-                IdFormat = frame.IsExtended ? CanIdFormat.Extended : CanIdFormat.Standard,
-                Length = data.Length,
-                RawData = FormatRawData(data),
-                DecodedSignals = frame.DecodedSignals ?? string.Empty,
-                Countdown = string.Empty,
-                BrsDisplay = frame.BitRateSwitch ? "1" : "—",
-                LastUpdated = DateTime.Now,
-            };
-
-            // 队列软上限：极端情况下（UI 线程长时间阻塞）丢弃最旧帧，避免内存无限增长
-            while (_previewQueue.Count >= MaxMessages && _previewQueue.TryDequeue(out _))
-            {
-            }
-
-            _previewQueue.Enqueue(model);
-        }
-
-        /// <summary>预览批量刷新（100ms 定时器在 UI 线程调用）：落表并按上限裁剪最旧行。</summary>
-        private void FlushPreviewMessages()
-        {
-            if (!_previewQueue.IsEmpty)
-            {
-                var batch = new List<CanMessageModel>(_previewQueue.Count);
-                while (_previewQueue.TryDequeue(out var model))
-                {
-                    batch.Add(model);
-                }
-
-                if (batch.Count > 0)
-                {
-                    PreviewMessages.AddRange(batch);
-
-                    int overflow = PreviewMessages.Count - MaxMessages;
-                    if (overflow > 0)
-                        PreviewMessages.RemoveRangeBatch(overflow);
-                }
-            }
-
-            if (IsPreviewPlaying)
-                UpdateReplayProgress();
-        }
-
-        private void StartPreviewTimer()
-        {
-            if (_previewTimer != null)
-                return;
-
-            _previewTimer = new DispatcherTimer(DispatcherPriority.Background)
-            {
-                Interval = TimeSpan.FromMilliseconds(BatchIntervalMs)
-            };
-            _previewTimer.Tick += (_, _) => FlushPreviewMessages();
-            _previewTimer.Start();
-        }
-
-        private void StopPreviewTimer()
-        {
-            if (_previewTimer == null)
-                return;
-
-            _previewTimer.Stop();
-            _previewTimer = null;
-        }
-
-        #endregion
-
         /// <summary>加载 DBC 文件（解析在后台线程执行，避免大文件卡 UI）。</summary>
         private async Task LoadDbcAsync()
         {
@@ -1337,7 +596,6 @@ namespace Allinone.ViewModels
             // DBC 解码文本在报文到达时已缓存进行模型；清空 DBC 需同步清理历史行，
             // 否则已停止更新的 ID 会继续显示旧解码结果（J1939 协议标注同样位于该字段，一并清除）。
             ClearDecodedSignals(Messages);
-            ClearDecodedSignals(PreviewMessages);
 
             LogInfo("[CAN] DBC 已清除");
         }
@@ -1445,21 +703,6 @@ namespace Allinone.ViewModels
             {
                 string dropped = recorder.DroppedCount > 0 ? $"（丢弃 {recorder.DroppedCount}）" : string.Empty;
                 TraceStatusText = $"Trace: 录制中 {recorder.RecordedCount} 帧{dropped}";
-            }
-
-            if (_replayService is { IsLoaded: true })
-                UpdateReplayProgress();
-
-            if (_replayService is { IsPlaying: true } replay)
-            {
-                int total = replay.TotalFrames;
-                int current = total > 0 ? Math.Clamp(replay.CurrentLoopPlayedFrames, 0, total) : 0;
-                string paused = replay.IsPaused ? "（暂停）" : string.Empty;
-
-                if (IsPreviewMode)
-                    PreviewStatusText = $"Preview: 预览中 {current}/{total}{paused}";
-                else
-                    TraceReplayStatusText = $"Replay: 回放中 {current}/{total}{paused}";
             }
         }
 
@@ -1986,27 +1229,6 @@ namespace Allinone.ViewModels
 
         /// <summary>开始/停止 Trace 录制。</summary>
         public ICommand ToggleRecordingCommand { get; }
-
-        /// <summary>加载 Trace 文件用于回放。</summary>
-        public ICommand LoadTraceCommand { get; }
-
-        /// <summary>开始/停止 Trace 回放。</summary>
-        public ICommand ToggleReplayCommand { get; }
-
-        /// <summary>暂停/继续 Trace 回放。</summary>
-        public ICommand TogglePauseReplayCommand { get; }
-
-        /// <summary>选择回放倍速（右键菜单子项以 0.5x/1x/2x/5x 作为参数传入）。</summary>
-        public ICommand SelectReplaySpeedCommand { get; }
-
-        /// <summary>开始/停止离线预览（不发送总线，仅表格按时间轴渲染）。</summary>
-        public ICommand TogglePreviewCommand { get; }
-
-        /// <summary>停止离线预览（保留已渲染的预览行）。</summary>
-        public ICommand StopPreviewCommand { get; }
-
-        /// <summary>退出离线预览模式，恢复实时报文表格。</summary>
-        public ICommand ExitPreviewCommand { get; }
 
         #endregion
 
@@ -3102,13 +2324,6 @@ namespace Allinone.ViewModels
                 command.RaiseCanExecuteChanged();
         }
 
-        /// <summary>刷新回放倍速命令可用性（回放/预览状态变化时调用）。</summary>
-        private void RaiseReplaySpeedCanExecuteChanged()
-        {
-            if (SelectReplaySpeedCommand is DelegateCommand<string> command)
-                command.RaiseCanExecuteChanged();
-        }
-
         /// <summary>发送类控件是否可用：总线已开启、DLC 非 0、有可用通道</summary>
         public bool CanSendEnabled => IsBusOn && DisconnectNotice.Length == 0 && !IsListenOnly && SendDlc != "0" && SendChannel.HasValue;
         #endregion
@@ -3777,10 +2992,6 @@ namespace Allinone.ViewModels
                     _messageQueue.Clear();
                     _mergeDict.Clear();
                     Messages.ClearItemsBatch();
-                    // 离线预览缓冲随页面失活一并释放（预览视图数据不落盘、无需保留）
-                    StopPreviewTimer();
-                    _previewQueue.Clear();
-                    PreviewMessages.ClearItemsBatch();
                     LogInfo($"[{nameof(CanToolViewModel)}] 未连接总线,已清空报文缓冲释放内存");
                 }
                 catch (Exception ex)
@@ -3832,18 +3043,7 @@ namespace Allinone.ViewModels
                 try { _traceRecorder?.Dispose(); }
                 catch (Exception ex) { LogWarn($"[CAN] Destroy 停止 Trace 录制异常: {ex.Message}"); }
 
-                // 3d. 停止 Trace 回放并退订状态事件
-                try
-                {
-                    if (_replayService != null)
-                    {
-                        _replayService.PlaybackStopped -= OnReplayStopped;
-                        _replayService.Dispose();
-                    }
-                }
-                catch (Exception ex) { LogWarn($"[CAN] Destroy 停止 Trace 回放异常: {ex.Message}"); }
-
-                // 3e. 清空 J1939 传输会话
+                // 3d. 清空 J1939 传输会话
                 try { _j1939Reassembler?.Reset(); }
                 catch (Exception ex) { LogWarn($"[CAN] Destroy 清空 J1939 会话异常: {ex.Message}"); }
 
@@ -3874,12 +3074,8 @@ namespace Allinone.ViewModels
             {
                 // 清空接收缓冲，避免 VM 销毁后仍有残留模型引用
                 _messageQueue.Clear();
-
-                StopPreviewTimer();
-                _previewQueue.Clear();
-                PreviewMessages.ClearItemsBatch();
             }
-            catch (Exception ex) { LogWarn($"[CAN] Destroy 清空预览缓冲异常: {ex.Message}"); }
+            catch (Exception ex) { LogWarn($"[CAN] Destroy 清空报文缓冲异常: {ex.Message}"); }
         }
 
         #endregion

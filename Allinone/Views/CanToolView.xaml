@@ -642,10 +642,6 @@
                     <RowDefinition Height="44" />
                     <!--  细分隔线  -->
                     <RowDefinition Height="1" />
-                    <!--  回放过滤 + 进度行  -->
-                    <RowDefinition Height="36" />
-                    <!--  细分隔线  -->
-                    <RowDefinition Height="1" />
                     <!--  统计信息行  -->
                     <RowDefinition Height="28" />
                 </Grid.RowDefinitions>
@@ -882,102 +878,15 @@
                         Text="{Binding TraceStatusText, Mode=OneWay}"
                         TextTrimming="CharacterEllipsis"
                         ToolTip="{Binding TraceStatusText}" />
-                    <TextBlock
-                        MaxWidth="180"
-                        VerticalAlignment="Center"
-                        Style="{StaticResource ToolbarStatLabelStyle}"
-                        Text="{Binding PlaybackStatusText, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis"
-                        ToolTip="{Binding PlaybackStatusText}" />
-                    <!--  离线预览标识：仅在预览模式下显示，提示当前表格非实时总线数据  -->
-                    <Border
-                        Margin="0,0,10,0"
-                        Padding="6,2"
-                        VerticalAlignment="Center"
-                        Background="{StaticResource CanToolActiveSurfaceBrush}"
-                        BorderBrush="{StaticResource CanToolPopupBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="3">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsPreviewMode}" Value="True">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock
-                            FontSize="11"
-                            FontWeight="SemiBold"
-                            Foreground="{StaticResource CanToolPrimaryBrush}"
-                            Text="离线预览" />
-                    </Border>
                 </StackPanel>
 
 
             </Grid>
 
-            <!--  回放过滤与进度行：启动回放时按记录通道/ID 过滤，并展示当前循环进度  -->
-            <Border Grid.Row="3" Height="1" Background="{StaticResource CanToolDividerBrush}" />
-
-            <Grid Grid.Row="4" Margin="0,6,0,6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <TextBlock
-                    VerticalAlignment="Center"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Replay Filter:" />
-                <ComboBox
-                    Grid.Column="1"
-                    Width="68"
-                    Margin="8,0,0,0"
-                    VerticalAlignment="Center"
-                    IsEnabled="{Binding CanEditReplayFilter}"
-                    ItemsSource="{Binding ReplayChannelFilterOptions}"
-                    SelectedItem="{Binding SelectedReplayChannelFilter}"
-                    Style="{StaticResource ToolbarComboBoxStyle}"
-                    ToolTip="按记录通道过滤；全部 = 不过滤" />
-                <TextBox
-                    Grid.Column="2"
-                    Width="190"
-                    Height="26"
-                    Margin="8,0,0,0"
-                    VerticalContentAlignment="Center"
-                    IsEnabled="{Binding CanEditReplayFilter}"
-                    Style="{StaticResource CanToolPanelTextBoxStyle}"
-                    Text="{Binding ReplayIdFilterText, UpdateSourceTrigger=PropertyChanged}"
-                    ToolTip="按 CAN ID 过滤：十六进制，逗号/空格分隔，如 0x123 0x18FF50E5；留空 = 不过滤" />
-
-                <ProgressBar
-                    Grid.Column="3"
-                    Height="12"
-                    Margin="16,0,10,0"
-                    VerticalAlignment="Center"
-                    Background="{StaticResource CanToolIconDisabledSurfaceBrush}"
-                    BorderThickness="0"
-                    Foreground="{StaticResource CanToolPrimaryBrush}"
-                    Maximum="100"
-                    Minimum="0"
-                    Value="{Binding ReplayProgress, Mode=OneWay}" />
-                <TextBlock
-                    Grid.Column="4"
-                    VerticalAlignment="Center"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="{Binding ReplayProgressText, Mode=OneWay}" />
-            </Grid>
-
             <!--  总线统计行：靠右显示；固定列宽避免数值变化推动分隔线  -->
-            <Border Grid.Row="5" Height="1" Background="{StaticResource CanToolDividerBrush}" />
+            <Border Grid.Row="3" Height="1" Background="{StaticResource CanToolDividerBrush}" />
             <Grid
-                Grid.Row="6"
+                Grid.Row="4"
                 Margin="0,0,8,0"
                 VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
@@ -1169,7 +1078,7 @@
                     FontSize="12"
                     GridLinesVisibility="Horizontal"
                     HorizontalGridLinesBrush="{StaticResource MaterialDividerBrush}"
-                    ItemsSource="{Binding DisplayedMessages}"
+                    ItemsSource="{Binding Messages}"
                     RowHeight="NaN"
                     RowStyle="{StaticResource CanToolMessageRowStyle}"
                     SelectionUnit="FullRow"
@@ -1228,186 +1137,6 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding LoadTraceCommand}"
-                                Header="Load Trace…"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="加载 Trace 文件（ASC/BLF/CSV/candump）">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE8E5;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding ToggleReplayCommand}"
-                                Header="{Binding ReplayButtonText}"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="按原始时间轴回放 Trace（需总线已打开）">
-                                <MenuItem.Icon>
-                                    <!--  未回放显示播放三角，回放中切换为停止方块  -->
-                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Text" Value="&#xE768;" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsReplayPlaying}" Value="True">
-                                                        <Setter Property="Text" Value="&#xE71A;" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding TogglePauseReplayCommand}"
-                                Header="{Binding PauseReplayButtonText}"
-                                IsEnabled="{Binding CanPauseReplay}"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="暂停 / 继续回放">
-                                <MenuItem.Icon>
-                                    <!--  暂停中显示播放三角（继续），否则显示暂停双竖线  -->
-                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Text" Value="&#xE769;" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsReplayPaused}" Value="True">
-                                                        <Setter Property="Text" Value="&#xE768;" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <Separator Style="{StaticResource DataContextMenuSeparatorStyle}" />
-                            <!--  倍速选择：顶层只读行显示当前倍速，下方固定四档可直接点选（避免子菜单破坏自绘模板）  -->
-                            <MenuItem
-                                Header="{Binding SelectedReplaySpeed, StringFormat='Replay Speed: {0}'}"
-                                IsEnabled="False"
-                                Style="{StaticResource DataContextMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE916;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding SelectReplaySpeedCommand}"
-                                CommandParameter="0.5x"
-                                Header="0.5x"
-                                Style="{StaticResource DataContextMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE916;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding SelectReplaySpeedCommand}"
-                                CommandParameter="1x"
-                                Header="1x"
-                                Style="{StaticResource DataContextMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE916;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding SelectReplaySpeedCommand}"
-                                CommandParameter="2x"
-                                Header="2x"
-                                Style="{StaticResource DataContextMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE916;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding SelectReplaySpeedCommand}"
-                                CommandParameter="5x"
-                                Header="5x"
-                                Style="{StaticResource DataContextMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE916;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Header="Loop Replay"
-                                IsCheckable="True"
-                                IsChecked="{Binding IsReplayLoop}"
-                                IsEnabled="{Binding CanEditReplayFilter}"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="按原时间轴循环回放">
-                                <MenuItem.Icon>
-                                    <!--  未循环显示 RepeatAll，已勾选显示 CheckMark 以弥补自绘模板无勾选框  -->
-                                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Text" Value="&#xE8EE;" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsReplayLoop}" Value="True">
-                                                        <Setter Property="Text" Value="&#xE73E;" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <Separator Style="{StaticResource DataContextMenuSeparatorStyle}" />
-                            <!--  离线预览：与在线回放共享时间轴/倍速/循环/暂停/过滤，仅输出到表格、不发送总线  -->
-                            <MenuItem
-                                Command="{Binding TogglePreviewCommand}"
-                                Header="{Binding PreviewButtonText}"
-                                IsEnabled="{Binding CanStartPreview}"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="离线预览 Trace：无需打开总线，仅在表格中按时间轴回放（不发送任何报文）">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE890;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding StopPreviewCommand}"
-                                Header="Stop Preview"
-                                IsEnabled="{Binding CanStopPreview}"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="停止离线预览（保留已渲染的预览行）">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE71A;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding ExitPreviewCommand}"
-                                Header="Exit Preview"
-                                IsEnabled="{Binding CanExitPreview}"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="退出离线预览，恢复实时报文表格（实时数据不丢失）">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE711;" />
                                 </MenuItem.Icon>
                             </MenuItem>
                         </ContextMenu>

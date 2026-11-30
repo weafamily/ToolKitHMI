@@ -11,7 +11,7 @@
 
 ### 1.1 视图职责
 
-CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱动与通道 → 打开总线 → 观察收发报文 →（可选）加载 DBC 解码信号 / 录制或回放 Trace → 单次或周期发送 → 查看总线统计。页面本身不持久化总线配置，DBC、录制与回放状态随页面生命周期存在。
+CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱动与通道 → 打开总线 → 观察收发报文 →（可选）加载 DBC 解码信号 / 录制 Trace → 单次或周期发送 → 查看总线统计。页面本身不持久化总线配置，DBC 与录制状态随页面生命周期存在。
 
 ### 1.2 用户场景
 
@@ -24,8 +24,6 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | TOSUN 映射维护 | 选中 TOSUN 且总线未运行时，点 Channel Mapping / 刷新按钮 | 打开 TSMaster 界面或刷新真实通道映射 |
 | 加载 DBC 解码 | 报文表格右键 → Load DBC → 选择 `.dbc` 文件 | 状态显示文件名与帧数；解码值与值表文本写入 Trace/CSV 的 Signals 列（报文表格不再单列显示） |
 | 录制 Trace | 报文表格右键 → Trace: Record → 选择 `.csv` / `.asc` / `.blf` / `.log`；再次点击停止 | 状态每 2 秒刷新录制帧数；停止后文件落盘，CSV 含解码列，`.log` 为 candump 兼容格式，`.asc` / `.blf` 为 Vector 兼容格式 |
-| 回放 Trace（在线） | 报文表格右键 → Load Trace → 选文件 → 设置通道/ID 过滤 → 右键 Replay（可调倍速 / Loop / Pause） | 需总线已打开；按原始时间轴经 `ICanServiceManager.SendAsync` 重发；过滤在启动时生效，进度条与文本显示当前循环进度，停止或完成后显示已发送/失败帧数 |
-| 离线预览 Trace | 报文表格右键 → Preview Trace（未加载时先选文件）；Stop Preview 停止并保留行，Exit Preview 恢复实时表格 | 不要求总线、绝不发送报文；按同一时间轴/倍速/循环/暂停/过滤把帧渲染到预览表格，工具栏显示「离线预览」标识；退出后实时表格数据不丢失 |
 | 观察 J1939 重组 | 总线运行后被动接收 TP.CM/TP.DT；工具栏底部统计行 | 实时显示 `J1939 TP: 完成 N \| 中止 N \| 会话 N`；完成的多帧消息以 `PGN 0xXXXX` 行追加到报文表格；每条总线会话开始/结束时统计归零 |
 
 ### 1.3 功能清单
@@ -67,9 +65,7 @@ TOSUN 的 USB 注销失败时保留原委托并忽略其事件；重连前重试
 | F13 | 通道热插拔响应 | `IHardwareDeviceMonitor.DeviceChanged` | 触发重扫描，结果经 `UiDispatcher` 回 UI |
 | F14 | TOSUN 通道映射 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 两个命令都要求 TOSUN 驱动且总线未运行 |
 | F15 | DBC 加载 / 清除 / 解码 | 报文表格右键菜单 View L1056-L1247；`IDbcService` + `Dbc/` | 支持 `BO_`/`SG_`/`VAL_`/`SIG_VALTYPE_`，Intel/Motorola、有符号、多路复用、扩展帧 |
-| F16 | Trace 录制 | 报文表格右键菜单 View L1056-L1247；`ICanTraceRecorder` + `Trace/` | 录制收发报文到 CSV / candump / Vector ASC / Vector BLF；后台单写者，帧数/丢弃数可见 |
-| F17 | Trace 在线回放 | 报文表格右键菜单；回放过滤/进度行；`ICanTraceReplayService` + `Trace/BusReplayOutput` | 加载 ASC/BLF/CSV/candump 后，按时间轴倍速/循环/暂停/停止把帧经 `ICanServiceManager.SendAsync` 重发；支持按记录通道与 CAN ID 过滤，进度条展示当前循环进度 |
-| F20 | Trace 离线预览 | 报文表格右键菜单；`ICanTraceReplayService` + `Trace/PreviewReplayOutput`；VM `PreviewMessages` | 与在线回放共享时间轴/倍速/循环/暂停/过滤内核，仅输出端不同：帧渲染到预览表格、不发送总线、不要求总线打开；表格切换为 `DisplayedMessages`，退出后恢复实时数据 |
+| F16 | Trace 录制 | 报文表格右键菜单；`ICanTraceRecorder` + `Trace/` | 录制收发报文到 CSV / candump / Vector ASC / Vector BLF；后台单写者，帧数/丢弃数可见 |
 | F18 | J1939 多帧解析 | `IJ1939TransportReassembler` + `J1939/`；接收链路 | 被动观察 TP.CM/TP.DT，按 BAM 或 RTS/CTS 会话重组最长 1785 字节消息；完成后以 `PGN 0xXXXX` 行追加到报文表格；普通单帧在 `DecodedSignals` 追加 `J1939 PGN=… SA=… DA=…` |
 | F19 | J1939 重组状态 | View L994-L1003；`J1939StatusText` | 工具栏底部统计行展示完成 / 中止 / 进行中会话数；随批量刷新定时器（100 ms）从重组器读取，未注入重组器时显示「未启用」 |
 
@@ -84,8 +80,6 @@ TOSUN 的 USB 注销失败时保留原委托并忽略其事件；重连前重试
 | 背压 | 发送队列有界 1000，观察者派发队列有界 4096，录制队列有界 16384；满时显式丢弃并记 Warn/计数 |
 | DBC 解码 | 仅在已加载 DBC 且报文 ID 匹配时执行；数据长度不足的信号跳过，不抛异常中断接收 |
 | 录制落盘 | 后台单写者格式化 + 每 256 行刷盘；CSV 使用 UTF-8（无 BOM），candump 使用 `(秒.微秒) canN id#data`；ASC/BLF 时间戳相对录制开始时刻，通道号写为 1 基 |
-| 回放节流 | 在线回放与离线预览共用同一后台循环：按帧间时间差（相对首帧）`Task.Delay`，倍速缩放；暂停用 `ManualResetEventSlim` 阻塞；输出端由 `ICanTraceReplayOutput` 决定（发送总线 / 回调 UI），单帧输出失败仅计数不中断 |
-| 预览内存 | 预览帧经 `ConcurrentQueue` 缓冲、100 ms 批量落入 `PreviewMessages`；不做合并，超过 10000 行裁掉最旧行 |
 
 ### 1.5 术语与前提
 
@@ -145,7 +139,6 @@ graph TD
 | 发送配置 | `SendId`、`SendDlc`、`SendChannel`、`SendFrameFormat`、`SendPeriod`、`IsPeriodicSendChecked`、`SendDataRows` | `SendDataRows` 为二维结构：行首 `Header`，单元格含 `Value` / `IsActive` |
 | 面板 | `IsSendPanelExpanded` | 折叠动画与内容可见性共用 |
 | DBC / Trace | `DbcStatusText`、`IsRecording`、`RecordButtonText`、`TraceStatusText` | 页面级瞬时状态；DBC 数据库由 `IDbcService` 持有，录制文件由 `ICanTraceRecorder` 持有 |
-| Trace 回放 | `IsReplayPlaying`、`IsReplayPaused`、`ReplayButtonText`、`PauseReplayButtonText`、`CanPauseReplay`、`SelectedReplaySpeed`、`IsReplayLoop`、`TraceReplayStatusText`、`ReplayChannelFilterOptions`、`SelectedReplayChannelFilter`、`ReplayIdFilterText`、`CanEditReplayFilter`、`ReplayProgress`、`ReplayProgressText` | 回放文件、过滤后帧数、进度与失败数由 `ICanTraceReplayService` 持有；倍速文本在 VM 内解析为 double，ID 过滤文本解析为 `HashSet<uint>` |
 | J1939 重组统计 | `J1939CompletedCount`、`J1939AbortedCount`、`J1939ActiveSessionCount`、`J1939StatusText` | 只读私设属性；每次批量刷新节拍从 `IJ1939TransportReassembler` 读取计数；总线会话开始（`AttachMessageObserver`）与结束（`DetachMessageObserver`）时 `Reset` 并刷新文本 |
 
 ### 2.3 依赖注入
@@ -158,8 +151,7 @@ graph TD
 4. `IHardwareDeviceMonitor` → `WpfDeviceChangeMonitor`
 5. `IDbcService` → `DbcService`（瞬时，每个页面一份）
 6. `ICanTraceRecorder` → `CanTraceRecorder`（瞬时，每个页面一份）
-7. `ICanTraceReplayService` → 工厂注册：构造 `CanTraceReplayService`，发送委托桥接 `ICanServiceManager.SendAsync`（瞬时，每个页面一份）
-8. `IJ1939TransportReassembler` → `J1939TransportReassembler`（瞬时，每个页面一份；总线重新打开时 `Reset`）
+7. `IJ1939TransportReassembler` → `J1939TransportReassembler`（瞬时，每个页面一份；总线重新打开时 `Reset`）
 
 `CanServiceManager` 默认硬件类型为 `KVASER`；构造失败时降级为 `NullCanService`（`Instance` 单例），页面仍可打开但不能收发。这是构造期降级：运行期断开连接或设备消失不会替换服务实例，只体现为 `IsAvailable` 与连接状态变化。
 
@@ -176,9 +168,8 @@ graph TD
 5. 复位页面总线状态；不从页面另起断开任务，物理断开由 Manager 统一执行
 6. 注销消息观察者
 7. 停止 Trace 录制并刷盘（`ICanTraceRecorder.Dispose`）
-8. 退订回放状态事件并停止 Trace 回放（`ICanTraceReplayService.Dispose`）
-9. 停止统计定时器
-10. 清空合并字典与消息列表
+8. 停止统计定时器
+9. 清空合并字典与消息列表
 
 清理过程中多处 `try/catch` 记录日志；`ConcurrentDictionary.Clear` 的致命异常不吞掉，其余清理异常仅日志化。
 
@@ -193,7 +184,6 @@ graph TD
 | 有界队列 + TCS | `CanSendQueue` 默认策略 `DropOldest`（构造参数可改 `RejectNew`），每条入队必被完成：发送成功、被淘汰、取消、队列已释放四条路径都回填结果，杜绝调用方永久挂起 |
 | DBC 容错解析 | 单行语法不合法仅跳过，不中断整个文件；只有「没有任何 BO_ 帧」才抛 `DbcFormatException` |
 | 录制单写者 | `Enqueue` 只做数据复制与入队，格式化/写盘全部在后台；有界 16384，满时丢弃并计数，避免拖慢接收线程 |
-| 回放发送委托注入 | `CanTraceReplayService` 不直接依赖 `ICanServiceManager`，构造函数接收发送委托，生产环境由 DI 桥接、测试可直接替换 |
 
 ---
 
@@ -205,14 +195,14 @@ graph TD
 
 | 区域 | x:Name | 关键控件 | 行号 |
 |---|---|---|---|
-| 资源与样式 | 无 | 27 个画刷、2 个渐变、12 个 Style | L13-L610 |
-| 顶部工具区 | 无 | 内层 5 行 Grid（44 / 1 / 44 / 1 / 36） | L621-L1065 |
-| ├ 工具行 | 无 | 14 列：驱动下拉、TOSUN 按钮组、通道、波特率、FD 波特率、3 个复选 | L639-L763 |
-| ├ Bus 行 | 无 | Bus 开关按钮（含 32×32 图标模板）+ DBC/Trace 录制/回放工具组 + 统计 TextBlock | L768-L1004 |
-| └ 回放过滤/进度行 | 无 | 通道过滤 ComboBox + ID 过滤 TextBox + 进度 ProgressBar + 进度文本 | L1006-L1063 |
-| 主内容区 | 无 | 2 列（`*` / 280） | L1012-L1018 |
-| ├ 报文表格 | 无 | DataGrid，圆角裁剪 6,0,0,6，不含 DBC 信号列（解码仅用于 Trace/CSV） | L1020-L1188 |
-| └ 右侧面板 | 无 | ScrollViewer + 发送面板，裁剪 0,6,6,0 | L1191-L1412 |
+| 资源与样式 | 无 | 27 个画刷、2 个渐变、12 个 Style | L13-L618 |
+| 顶部工具区 | 无 | 内层 4 行 Grid（44 / 1 / 44 / 1） | L625-L1038 |
+| ├ 工具行 | 无 | 14 列：驱动下拉、TOSUN 按钮组、通道、波特率、FD 波特率、3 个复选 | L639-L779 |
+| ├ Bus 行 | 无 | Bus 开关按钮（含 32×32 图标模板）+ DBC/Trace 状态文本 | L784-L884 |
+| └ 统计行 | 无 | 波特率 / 模式 / 帧格式 / Bus Load / 错误帧 / 总线状态 / 错误计数 / 最近错误 | L886-L1038 |
+| 主内容区 | 无 | 2 列（`*` / 280） | L1041-L1047 |
+| ├ 报文表格 | 无 | DataGrid，圆角裁剪 6,0,0,6，不含 DBC 信号列（解码仅用于 Trace/CSV） | L1049-L1270 |
+| └ 右侧面板 | 无 | ScrollViewer + 发送面板，裁剪 0,6,6,0 | L1272-L1567 |
 
 整页无 `x:Name`；命名控件仅出现在 `ControlTemplate` 内部（`BtnBorder`、`AccentLine`、`MainToggleButton`、`Arrow`、`ThumbBorder` 等）。
 
@@ -226,11 +216,11 @@ graph TD
 | 接收/显示 | `AttachMessageObserver`、`OnMessageReceived`、`EnqueueMessage`、`FlushMessages`、`MapToViewModel` |
 | 统计/清理 | `StartStatisticsTimer`、`QueryBusLoadAsync`、`QueryErrorFrameCountAsync`、`CleanupStaleMessages` |
 | DBC / Trace | `LoadDbcAsync`、`ClearDbc`、`ToggleRecordingAsync`、`DecodeSignals`、`UpdateTraceStatus` |
-| Trace 回放 | `LoadTraceAsync`、`ToggleReplayAsync`、`TogglePauseReplay`、`ParseReplaySpeed`、`OnReplayStopped` |
-| 离线预览 | `TogglePreviewAsync`、`StopPreviewAsync`、`ExitPreviewAsync`、`EnqueuePreviewFrame`、`FlushPreviewMessages`、`StartPreviewTimer`、`StopPreviewTimer` |
 | 生命周期 | `OnNavigatedTo`、`OnNavigatedFrom`、`Destroy` |
 
 #### 3.1.3 Services/Can 类型职责
+
+> Trace 回放相关类型（`ICanTraceReplayService`、`CanTraceReplayService`、`BusReplayOutput`、`PreviewReplayOutput` 等）仍作为服务层保留，但 CAN 工具页不再提供加载 Trace / 在线回放 / 离线预览入口。
 
 | 类型 | 子目录 | 职责 |
 |---|---|---|
@@ -344,16 +334,6 @@ sequenceDiagram
 
 `Destroy` 调用 `ICanTraceRecorder.Dispose`，内部 `StopAsync().GetAwaiter().GetResult()` 尽力刷盘。
 
-**J. Trace 回放**
-
-`LoadTraceCommand` → `LoadTraceAsync`：`OpenFileDialog` 选 `.blf/.asc/.csv/.log` → `Task.Run(ICanTraceReplayService.Load)` → `CanTraceFileReader.Read`（BLF 魔数嗅探优先，其次扩展名；CSV/candump/ASC 文本解析）→ 状态显示文件名与帧数。
-
-`ToggleReplayCommand` → `ToggleReplayAsync`：未加载则先走加载流程；总线未打开时状态提示「请先打开总线」；已加载且总线运行则 `ICanTraceReplayService.Start(CanTraceReplayOptions)`，倍速取 `SelectedReplaySpeed`（`0.5x/1x/2x/5x` 解析为 double），循环取 `IsReplayLoop`，通道覆盖取 `GetConnectedChannel()`，通道过滤取 `SelectedReplayChannelFilter`（「全部」= null），ID 过滤取 `ReplayIdFilterText` 解析后的 `HashSet<uint>`（十六进制、逗号/空格分隔，空=不过滤）。过滤在 `Start` 时应用：`TotalFrames` 变为过滤后帧数，过滤后无帧则抛 `InvalidOperationException` 并提示不启动。后台循环按帧间时间差 `Task.Delay` 后经注入的发送委托（生产环境 `ICanServiceManager.SendAsync`）重发；再次触发时 `StopAsync` 取消并等待循环退出。`TogglePauseReplayCommand` 调 `Pause/Resume`。回放线程收尾触发 `PlaybackStopped`，VM 经 `UiDispatcher.TryBeginInvoke` 刷新 `IsReplayPlaying/IsReplayPaused/TraceReplayStatusText`。进度条与文本由 `ReplayProgress` / `ReplayProgressText` 展示，取 `CurrentLoopPlayedFrames / TotalFrames`，循环回放时每轮从 0 重新计数；回放期间 `CanEditReplayFilter` 为 false，避免修改与后台快照不一致。
-
-**J2. Trace 离线预览（Preview Trace）**
-
-`TogglePreviewCommand` → `TogglePreviewAsync`：不要求总线打开，也不做 `GetConnectedChannel`；未加载时先走同一加载流程。启动前清空 `PreviewMessages`，以 `PreviewReplayOutput(EnqueuePreviewFrame)` 作为输出端调用 `ICanTraceReplayService.Start(options, output)`，其余参数（倍速/循环/通道过滤/ID 过滤）与在线回放完全一致，通道覆盖固定为 null（预览保留记录通道）。`EnqueuePreviewFrame` 在回放后台线程把帧转为 `CanMessageModel`（T+ 相对时间、保留 Tx/Rx 方向、`Count=1` 不合并）并入 `_previewQueue`；`FlushPreviewMessages` 由 100 ms `DispatcherTimer` 在 UI 线程批量写入 `PreviewMessages`，超过 10000 行裁掉最旧行。预览不写 Trace、不进 `OnMessageReceived`、不做 J1939 重组，也绝不调用 `SendAsync`。`IsPreviewMode` 使 `DisplayedMessages` 指向 `PreviewMessages`；`StopPreviewAsync` 停止并保留已渲染行，`ExitPreviewAsync` 切回实时 `Messages` 且实时数据不丢失。在线回放与预览互斥：预览模式下 `ToggleReplayAsync` 直接提示「请先退出离线预览」，在线回放进行中拒绝启动预览。
-
 **K. J1939 多帧重组**
 
 `OnMessageReceived` 对每帧调用 `IJ1939TransportReassembler.TryProcess`（仅 29 位扩展帧、PF=0xEC/0xEB 进入锁内处理）：
@@ -371,11 +351,9 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 
 - ContextMenu 不在可视树内，经 `DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"` 桥接 VM。
 - 视觉复用 `Styles/ContextMenuStyles.xaml`：`DataContextMenuStyle`（白底圆角浮层 + 投影）、`DataContextMenuItemStyle`（左侧 26px 图标底片 + 文案）、`DataContextMenuSeparatorStyle`。
-- 图标使用 Segoe MDL2 字形，随状态切换：录制中 Record→Stop、回放中 Play→Stop、暂停中 Pause→Play、Loop 勾选 Repeat→CheckMark。
-- 菜单项：Load/Clear DBC、`Trace: Record/Stop Record`、Load Trace、Replay/Stop Replay、Pause/Resume（`IsEnabled=CanPauseReplay`）、`Replay Speed: {当前倍速}` 只读行与其下四档 `0.5x/1x/2x/5x`（`SelectReplaySpeedCommand`）、Loop Replay 复选。
-- 离线预览三项：`Preview Trace`（`CanStartPreview`）、`Stop Preview`（`CanStopPreview`）、`Exit Preview`（`CanExitPreview`），分别用 View/Eye、Stop、Cancel 字形。
-- 倍速采用扁平四档而非子菜单：自绘菜单项模板不含 Popup，避免为单个子菜单引入未验证的模板逻辑。
-- 工具行保留 DBC / Trace / 播放状态三个 TextBlock（播放状态用 `PlaybackStatusText` 按模式显示 Replay 或 Preview），预览模式下追加「离线预览」标识；回放过滤（通道/ID）与进度条仍在独立回放行。
+- 图标使用 Segoe MDL2 字形，录制中 Record→Stop。
+- 菜单项：Load/Clear DBC、`Trace: Record/Stop Record`。
+- 工具行保留 DisconnectNotice / DBC / Trace 三个状态 TextBlock。
 
 ### 3.3 线程模型
 
@@ -386,9 +364,8 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | `SemaphoreSlim(10,10)` | 限制并发发送数 |
 | 硬件接收线程 | Kvaser 每通道 `canReadWait` 轮询；TOSUN 默认原生回调（字段防 GC） |
 | `CanMessageSubject` 派发任务 | 单消费者有界 Channel（4096），逐条 try-catch 隔离观察者异常 |
-| `DispatcherTimer` | 报文批量刷新、预览批量刷新、过期清理、统计轮询 |
+| `DispatcherTimer` | 报文批量刷新、过期清理、统计轮询 |
 | Trace 后台写者 | 单消费者有界 Channel（16384），线格式化 + 每 256 行刷盘 |
-| Trace 回放循环 | `Task.Run` 后台任务；帧间 `Task.Delay`，暂停用 `ManualResetEventSlim` 阻塞；输出端为总线发送或 UI 预览回调 |
 | J1939 重组 | 在报文派发线程内同步执行；仅 TP 帧进入字典锁，完成消息经 `_messageQueue` 由批量刷新写入 UI |
 | `PeriodicLoopRunner` | 周期发送的 timer/CTS/task 封装 |
 
@@ -399,7 +376,6 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 3. UI 线程（`DispatcherTimer`）：`FlushMessages` 把缓冲批量写入 `Messages`，这是报文进入 DataGrid 的唯一 UI 线程写入点。
 4. UI 线程（`UiDispatcher.TryBeginInvoke`，`DispatcherPriority.Background`）：统计值（`BusLoad`、`ErrorFrameCount`）、Trace 录制帧数与热插拔后的通道列表（`ApplyScannedChannels`）通过它回写属性。
 5. Trace 后台写者：只消费 Channel 并写文件，不接触 UI；`StopAsync` 在调用线程（UI）等待其完成。
-6. Trace 回放循环：后台线程按时间轴发送；状态经 `PlaybackStopped` 事件 + `UiDispatcher` 回 UI，发送本身不占用 UI 线程。
 
 ### 3.4 错误处理与降级
 
@@ -415,13 +391,6 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | DBC 单帧解码异常 | `DecodeSignals` 捕获并记 Warn，返回空串；不影响报文接收与录制 |
 | 录制队列满 | `CanTraceRecorder` 丢弃新帧并累加 `DroppedCount`；状态文本显示「（丢弃 N）」 |
 | 录制写入异常 | 后台写者记录 `_lastError`，`StopAsync` 返回 `HasError=true`，VM 显示「已停止（写入异常）」并记 Error |
-| Trace 加载失败 | `LoadTraceAsync` 捕获并记 Error，状态置「加载失败」；不改变已有录制/回放状态 |
-| 回放单帧发送失败 | `CanTraceReplayService` 累计 `FailedFrames` 并继续后续帧；状态完成后显示「（失败 N）」 |
-| 回放未开总线 | `ToggleReplayAsync` 直接提示「请先打开总线」，不启动回放 |
-| 离线预览未开总线 | 预览不校验 `IsBusOn`，直接以 `PreviewReplayOutput` 启动；全程不调用 `SendAsync` |
-| 在线/离线互斥 | 预览模式下启动在线回放提示「请先退出离线预览」；在线回放中启动预览提示「请先停止在线回放」 |
-| 预览帧积压 | `_previewQueue` 与 `PreviewMessages` 均以 10000 为软上限，超出丢弃最旧帧/行，避免内存无限增长 |
-| 回放加载进行中重播 | `ICanTraceReplayService.Load` 在回放中抛 `InvalidOperationException`，由命令守卫记录日志 |
 | J1939 序号跳变/超时 | 重组器丢弃整条消息并计入 `AbortedCount`，不写入 UI；后续新会话正常建立 |
 | J1939 非法声明 | 长度 ≤0、>1785 或 BAM 目标非 0xFF 时消费该帧但不建会话，避免异常内存分配 |
 | 硬件切换中断 | `SafeSwitchHardwareAsync` 用独立 CTS 取消，`Destroy` 时一并释放 |
@@ -464,29 +433,13 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | `IsBusOn` | 图标 Fill（MultiBinding）、状态文字（Converter）、前景色（MultiBinding） | Bus 行 |
 | `CanBusRunStopIcon` | Image.Source、ImageBrush.ImageSource | Bus 行 |
 | `BusConfigText` / `BusLoadText` / `ErrorFrameText` | Run.Text（OneWay） | Bus 行 |
-| `DisplayedMessages` | DataGrid.ItemsSource（按 `IsPreviewMode` 指向 `Messages` 或 `PreviewMessages`） | 报文表格 |
-| `PreviewMessages` | VM 预览集合（`DisplayedMessages` 的预览分支） | 报文表格 |
-| `IsPreviewMode` | 工具栏「离线预览」标识 Visibility DataTrigger + `DisplayedMessages` 切换 | Bus 行 / 报文表格 |
-| `PlaybackStatusText` | TextBlock.Text（OneWay，按模式显示 Replay/Preview 状态） | Bus 行 |
+| `Messages` | DataGrid.ItemsSource | 报文表格 |
 | `Timestamp`、`Count`、`Identifier`、`Channel`、`Direction`、`FrameFormatDisplay`、`IdFormat`、`Length`、`BrsDisplay` | 各 DataGridTextColumn.Binding | 报文表格 |
 | `RawData` | 模板列 TextBlock.Text + SortMemberPath | 报文表格 |
 | `DecodedSignals` | DataGridTextColumn.Binding（Header「DBC」） | 报文表格 |
 | `DbcStatusText` | TextBlock.Text（OneWay） | Bus 行 |
 | `RecordButtonText` | 右键菜单 MenuItem.Header（`Trace: {0}`） | 报文表格右键菜单 |
 | `TraceStatusText` | TextBlock.Text（OneWay） | Bus 行 |
-| `ReplayButtonText` | 右键菜单 MenuItem.Header | 报文表格右键菜单 |
-| `PreviewButtonText` | 预览菜单项 Header（VM 提供，供复用） | 报文表格右键菜单 |
-| `CanStartPreview` / `CanStopPreview` / `CanExitPreview` | 预览/停止/退出菜单项 IsEnabled | 报文表格右键菜单 |
-| `PauseReplayButtonText` / `CanPauseReplay` | 右键菜单 MenuItem.Header / IsEnabled | 报文表格右键菜单 |
-| `SelectedReplaySpeed` | 右键菜单「Replay Speed: {0}」只读行 Header | 报文表格右键菜单 |
-| `ReplaySpeedOptions` | VM 内校验倍速参数（菜单固定四档 0.5x/1x/2x/5x） | 报文表格右键菜单 |
-| `ReplayChannelFilterOptions` / `SelectedReplayChannelFilter` | ComboBox.ItemsSource / SelectedItem | 回放过滤行 |
-| `ReplayIdFilterText` | TextBox.Text | 回放过滤行 |
-| `CanEditReplayFilter` | ComboBox/TextBox.IsEnabled | 回放过滤行 |
-| `ReplayProgress` | ProgressBar.Value | 回放过滤行 |
-| `ReplayProgressText` | TextBlock.Text（OneWay） | 回放过滤行 |
-| `IsReplayLoop` | 右键菜单 MenuItem.IsChecked（图标随勾选在 Repeat/CheckMark 间切换） | 报文表格右键菜单 |
-| `TraceReplayStatusText` | VM 在线回放状态（工具栏经 `PlaybackStatusText` 间接展示） | Bus 行 |
 | `J1939StatusText` | TextBlock.Text（OneWay） | J1939 统计行 |
 | `Direction` | 行样式 DataTrigger（Rx / Tx 着色） | 报文表格 |
 | `IsSendPanelExpanded` | Header 箭头 DataTrigger（动画）+ 内容 Border.Visibility | 发送面板 |
@@ -512,15 +465,6 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | `LoadDbcCommand` | 报文表格右键菜单 Load DBC… | 始终可执行（服务未注册时记 Warn） | 异步选择并解析 DBC，更新 `DbcStatusText` |
 | `ClearDbcCommand` | 报文表格右键菜单 Clear DBC | 始终可执行 | 同步清除数据库，状态置「未加载」 |
 | `ToggleRecordingCommand` | 报文表格右键菜单 Trace: Record / Stop Record | 始终可执行（服务未注册时记 Warn） | 未录制时选文件并启动；录制中停止并刷盘 |
-| `LoadTraceCommand` | 报文表格右键菜单 Load Trace… | 始终可执行（服务未注册时记 Warn） | 异步选择并加载 ASC/BLF/CSV/candump |
-| `ToggleReplayCommand` | 报文表格右键菜单 Replay / Stop Replay | 始终可执行（服务未注册时记 Warn） | 未回放时校验总线、解析过滤条件并启动；回放中停止 |
-| `TogglePauseReplayCommand` | 报文表格右键菜单 Pause / Resume | `CanPauseReplay`（回放中） | 同步暂停/继续回放 |
-| `SelectReplaySpeedCommand` | 报文表格右键菜单倍速子项 | 始终可执行 | 参数为 `0.5x`/`1x`/`2x`/`5x`，合法值写入 `SelectedReplaySpeed` |
-| `TogglePreviewCommand` | 报文表格右键菜单 Preview Trace | `CanStartPreview`（非在线回放、非预览播放） | 未加载先选文件；以 `PreviewReplayOutput` 启动预览，切换表格到 `PreviewMessages` |
-| `StopPreviewCommand` | 报文表格右键菜单 Stop Preview | `CanStopPreview`（预览播放中） | 停止预览并保留已渲染行 |
-| `ExitPreviewCommand` | 报文表格右键菜单 Exit Preview | `CanExitPreview`（预览模式） | 播放中先停止，再切回实时 `Messages` |
-
-页面内仅 `SelectReplaySpeedCommand` 使用 `CommandParameter`（倍速字符串），其余命令无参数。
 
 ### 4.3 ICanServiceManager 调用面
 
@@ -557,7 +501,6 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
   - ASC：Vector 文本头 + `时间 [CANFD] 通道 方向 ID [BRS] d/r DLC 数据`；通道 1 基，时间相对录制开始。
   - BLF：144 字节 `LOGG` 文件头 + `LOG_CONTAINER`（zlib）对象；对象时间戳 10µs、相对文件头起始时刻。`CAN_FD_MESSAGE` 使用 Vector `sCanFdMessage` 84 字节布局（20 字节头含 5 字节填充 + 64 字节数据，数据区偏移 20，与 python-can `CAN_FD_MSG_STRUCT` 一致）；对象 `objectSize` 不含对齐填充，填充字节数 = `objectSize % 4`，与 python-can 写入器一致；读取时容忍对象间不固定的填充/尾部扩展，通过向后搜索 `LOBJ` 重新同步。
 - 互操作验证：读取端已用 4 个 TSMaster 自带 BLF（经典 `CAN_MESSAGE2` 与 FD）交叉核对帧数与 FD 数据；写入端已用 TSMaster 自带 Python + python-can 3.3.4 和 TSMaster TSLib `tslog_blf_read_*` 回读，5 帧样本（经典/扩展/FD 12B/FD 64B/远程）的通道、ID、方向、EDL/BRS、数据与 0/10/20/30/40ms 时间戳全部一致。
-- 回放读取：优先嗅探 BLF `LOGG` 魔数，其余按扩展名（`.asc` / `.csv` / `.log|.txt|.candump`）分派；读取后统一转为 `CanTraceFrame`。
 - 日志：所有输出经 `ILogService`，统一 `[CAN]` 前缀（如 `[CAN] 开始周期触发 | ID=... 周期=...ms`）；是否落盘由 §6.4 决定，Release 产物不产生日志输出。
 - 运行时外部状态来源：
   - Kvaser：CANlib 原生库与已连接硬件
@@ -587,19 +530,9 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | A11 | 加载 DBC 后 DBC 列有值 | `DbcStatusText` 含帧数；匹配 ID 的行 `DecodedSignals` 非空，且值表文本优先于数值 |
 | A12 | 录制停止后文件完整 | CSV 首行为表头、帧数等于 `RecordedCount`；candump 行匹配 `(秒.微秒) canN id#data`；ASC/BLF 可被 `CanTraceFileReader` 读回相同帧数与 ID |
 | A13 | DBC 格式错误可恢复 | 加载非法文件后状态为「格式无效」，总线收发与录制不受影响 |
-| A14 | Trace 回放按时间轴发送 | 加载文件后启动回放，`PlayedFrames` 递增至 `TotalFrames`，发送顺序与文件一致；发送失败仅累计 `FailedFrames` |
-| A17 | 回放过滤与进度 | 设置通道/ID 过滤后启动，`TotalFrames` 为过滤后数量且只发送匹配帧；进度条与文本随 `CurrentLoopPlayedFrames` 推进，循环时归零；过滤后无帧时提示且不启动 |
 | A15 | J1939 多帧重组正确 | BAM/RTS-CTS 多包消息完成后出现 `PGN 0xXXXX` 行，负载长度与声明一致；序号跳变或超时不产生该行；底部统计行「完成」递增、「中止」在异常时递增 |
 | A16 | J1939 重组状态刷新 | 总线开启后 `J1939StatusText` 显示「完成 0 \| 中止 0 \| 会话 0」；收到未完成 TP.CM 后「会话」递增；总线停止后统计归零；未注入重组器时显示「J1939 TP: 未启用」 |
-| A17 | DBC / Trace 右键菜单 | 报文表格右键出现白底圆角菜单：Load/Clear DBC、Trace 录制、Load Trace、Replay/Pause、倍速只读行与四档、Loop、Preview/Stop Preview/Exit Preview 均带图标；工具行不再显示这些按钮；点击倍速档位后 `SelectedReplaySpeed` 与只读行 Header 同步；录制/回放/暂停/Loop 图标随状态切换 |
-| A19 | 离线预览无需总线 | 总线未打开时点击 Preview Trace，`IsPreviewMode=true` 且帧持续渲染，不出现「请先打开总线」提示 |
-| A20 | 离线预览不发送总线 | 预览全程 `ICanServiceManager.SendAsync` 调用次数为 0，`FailedFrames` 为 0 |
-| A21 | 预览顺序与方向 | `PreviewMessages` 顺序与文件一致，`Identifier/Channel/Direction/Timestamp(T+)` 保留记录值，`Count` 恒为 1 |
-| A22 | 预览倍速/循环/暂停 | 切换倍速、Loop、Pause/Resume 后预览节奏随之变化，暂停时不再新增行，进度条按 `CurrentLoopPlayedFrames` 推进 |
-| A23 | 预览过滤 | 设置通道/ID 过滤后启动，`TotalFrames` 为过滤后数量，表格只出现匹配帧 |
-| A24 | 在线/离线互斥 | 预览模式下启动在线回放提示「请先退出离线预览」；在线回放中启动预览提示「请先停止在线回放」 |
-| A25 | 停止/退出预览 | Stop Preview 保留已渲染行并停留预览视图；Exit Preview 恢复实时 `Messages`，预览期间实时数据不丢失，工具栏标识消失 |
-| A26 | 预览超限裁剪 | 预览帧超过 10000 时只保留最新 10000 行（裁掉最旧行），无异常与卡顿 |
+| A17 | DBC / Trace 右键菜单 | 报文表格右键出现白底圆角菜单：Load/Clear DBC、Trace 录制均带图标；工具行不再显示这些按钮；录制图标随状态在 Record/Stop 间切换 |
 | A16 | J1939 单帧 PGN 标注 | 普通 29 位 J1939 报文在 DBC 列显示 `J1939 PGN=… SA=… DA=…`；TP.CM/TP.DT 不追加该标注；非 J1939 帧不受影响 |
 
 ### 6.2 边界与异常场景

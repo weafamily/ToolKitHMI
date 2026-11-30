@@ -527,13 +527,6 @@ namespace Allinone
             containerRegistry.Register<ICanTraceRecorder, CanTraceRecorder>();
             containerRegistry.Register<IJ1939TransportReassembler, J1939TransportReassembler>();
 
-            // Trace 回放（页面级瞬时实例；发送委托桥接当前 CAN 管理器，便于替换与测试）
-            containerRegistry.Register<ICanTraceReplayService>(sp =>
-            {
-                var manager = sp.Resolve<ICanServiceManager>();
-                return new CanTraceReplayService((message, ct) => manager.SendAsync(message, ct));
-            });
-
             // UDS 协议栈相关服务 (修复 DI 缺失)
             containerRegistry.RegisterSingleton<UdsServiceFactory>();
             containerRegistry.RegisterSingleton<IUdsServiceFactory>(sp => sp.Resolve<UdsServiceFactory>());
