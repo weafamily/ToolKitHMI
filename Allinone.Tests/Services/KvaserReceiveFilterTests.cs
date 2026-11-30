@@ -432,12 +432,12 @@ namespace Allinone.Tests.Services
 
         // ──────────── P2-1：错误帧子类型解码 ────────────
 
-        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit)
+        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit, bool SubtypeInferred)
             ClassifyErrorFlags(int flags)
         {
             var method = typeof(KvaserCanService).GetMethod("ClassifyErrorFlags",
                 BindingFlags.Static | BindingFlags.NonPublic)!;
-            return ((CanBusErrorKind, CanErrorFrameKind, bool))method.Invoke(null, new object[] { flags })!;
+            return ((CanBusErrorKind, CanErrorFrameKind, bool, bool))method.Invoke(null, new object[] { flags })!;
         }
 
         [Fact]
@@ -502,6 +502,25 @@ namespace Allinone.Tests.Services
 
             result.Subtype.Should().Be(CanErrorFrameKind.Form);
             result.IsTransmit.Should().BeTrue();
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_NoSubtype_DefaultsToAckAndMarksInferred()
+        {
+            // CANlib 没有 ACK 子类型位，部分设备只回 canMSG_ERROR_FRAME；
+            // 与 TOSUN 适配层同源处理：无细分时按 ACK/总线错误归类，并标记为推断值。
+            var result = ClassifyErrorFlags((int)Canlib.canMSG_ERROR_FRAME);
+
+            result.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
+            result.Subtype.Should().Be(CanErrorFrameKind.Ack);
+            result.SubtypeInferred.Should().BeTrue();
+        }
+
+        [Fact]
+        public void ClassifyErrorFlags_KnownSubtype_IsNotInferred()
+        {
+            ClassifyErrorFlags((int)Canlib.canMSGERR_CRC).SubtypeInferred.Should().BeFalse();
+            ClassifyErrorFlags((int)Canlib.canMSGERR_HW_OVERRUN).SubtypeInferred.Should().BeFalse();
         }
     }
 }

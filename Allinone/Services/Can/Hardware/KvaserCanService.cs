@@ -945,6 +945,7 @@ namespace Allinone.Services.Can.Hardware
                                         CalibrateTimestamp(rt, timestamp),
                                         classified.Kind,
                                         unchecked((uint)flags),
+                                        classified.SubtypeInferred ? "驱动未提供错误子类型，按 ACK/总线错误归类" : null,
                                         ErrorFrameKind: classified.Subtype,
                                         IsTransmitError: classified.IsTransmit));
                                     continue;
@@ -1151,12 +1152,18 @@ namespace Allinone.Services.Can.Hardware
         /// 注意包装层中 <c>canMSGERR_BUSERR</c> 是 STUFF|FORM|CRC|BIT0|BIT1 的组合掩码（0xF800），
         /// 不表示方向；发送侧错误只能由 <c>canMSG_TXNACK</c>（发送失败）判定。
         /// </para>
+        /// <para>
+        /// CANlib 没有 ACK 子类型位（<c>canMSGERR_*</c> 仅覆盖 STUFF/FORM/CRC/BIT/OVERRUN），
+        /// 也不存在 canReadEx / CAN_ERR_*（CAN_ERR_ACK 属于 Linux SocketCAN，非 Kvaser）。
+        /// 部分设备只回 canMSG_ERROR_FRAME 而不带子类型位；与 TOSUN 适配层同源处理：
+        /// 无细分时归入 Ack（实车错误帧绝大多数由发送未获 ACK 引起），并标记为推断值。
+        /// </para>
         /// </summary>
-        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit)
+        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit, bool SubtypeInferred)
             ClassifyErrorFlags(int flags)
         {
             if ((flags & (int)Canlib.canMSG_NERR) != 0)
-                return (CanBusErrorKind.ControllerStatus, CanErrorFrameKind.None, false);
+                return (CanBusErrorKind.ControllerStatus, CanErrorFrameKind.None, false, false);
 
             var subtype = CanErrorFrameKind.None;
             if ((flags & (int)Canlib.canMSGERR_STUFF) != 0) subtype |= CanErrorFrameKind.Stuff;
@@ -1165,15 +1172,20 @@ namespace Allinone.Services.Can.Hardware
             if ((flags & (int)Canlib.canMSGERR_BIT) != 0) subtype |= CanErrorFrameKind.Bit;
             if ((flags & (int)Canlib.canMSGERR_OVERRUN) != 0) subtype |= CanErrorFrameKind.Overrun;
 
-            // 置了错误掩码但无已知子类型：保留 Other，避免丢失事件
+            // 无任何已知子类型位：与 TOSUN 路径一致，默认按 ACK/总线错误归类
+            bool subtypeInferred = false;
             if (subtype == CanErrorFrameKind.None)
-                subtype = CanErrorFrameKind.Other;
+            {
+                subtype = CanErrorFrameKind.Ack;
+                subtypeInferred = true;
+            }
 
             bool isTransmit = (flags & (int)Canlib.canMSG_TXNACK) != 0;
 
             // 只有溢出、没有总线错误子类型 → Overflow；否则是总线错误帧
             bool onlyOverrun = (subtype & ~CanErrorFrameKind.Overrun) == CanErrorFrameKind.None;
-            return (onlyOverrun ? CanBusErrorKind.Overflow : CanBusErrorKind.ErrorFrame, subtype, isTransmit);
+            return (onlyOverrun ? CanBusErrorKind.Overflow : CanBusErrorKind.ErrorFrame,
+                subtype, isTransmit, subtypeInferred);
         }
 
         private static int BuildTxFlags(CanMessage message)
