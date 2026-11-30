@@ -152,6 +152,13 @@ namespace Allinone.Tests.Services
             }
         }
 
+        /// <summary>排空阶段抛异常的驱动替身，用于验证 Dispose 不外抛。</summary>
+        private sealed class FailingDrainService : FakeHardwareService
+        {
+            protected override Task DrainHardwareOperationsAsync()
+                => throw new InvalidOperationException("drain boom");
+        }
+
         /// <summary>接收过滤测试用观察者：记录收到的帧，并提供首帧异步等待。</summary>
         private sealed class CapturingObserver : ICanMessageObserver
         {
@@ -569,6 +576,14 @@ namespace Allinone.Tests.Services
             (await connect).Should().BeTrue();
             await svc.DisconnectAsync(0);
             svc.CanRebuildOnScan().Should().BeTrue();
+        }
+
+        [Fact]
+        public void Dispose_WhenDrainThrows_DoesNotThrow()
+        {
+            var service = new FailingDrainService();
+            var act = () => service.Dispose();
+            act.Should().NotThrow();
         }
 
         [Fact]

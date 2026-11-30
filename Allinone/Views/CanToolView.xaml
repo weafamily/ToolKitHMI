@@ -1536,24 +1536,6 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-
-                        <!--  P0：DBC 解码信号（未加载 DBC 时为空）。
-                              星号列按视口伸缩，不产生横向溢出；长解码文本改用 Wrap 换行，
-                              由 RowHeight=NaN 自动撑高行，保证内容可完整阅读而不被裁切  -->
-                        <DataGridTemplateColumn
-                            Width="*"
-                            MinWidth="140"
-                            Header="DBC"
-                            SortMemberPath="DecodedSignals">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <TextBlock
-                                        VerticalAlignment="Center"
-                                        Text="{Binding DecodedSignals}"
-                                        TextWrapping="Wrap" />
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
             </Border>

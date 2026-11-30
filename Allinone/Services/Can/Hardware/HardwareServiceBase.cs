@@ -960,8 +960,25 @@ namespace Allinone.Services.Can.Hardware
             StopAllCyclic(TimeSpan.FromMilliseconds(500));
 
             var cleanup = FinishDisposeAsync();
-            if (!cleanup.Wait(TimeSpan.FromSeconds(3)))
-                Log?.Warn($"[{GetType().Name}] 原生操作未退出，保留资源，排空后自动完成释放");
+            try
+            {
+                if (!cleanup.Wait(TimeSpan.FromSeconds(3)))
+                {
+                    Log?.Warn($"[{GetType().Name}] 原生操作未退出，保留资源，排空后自动完成释放");
+                    // 调用方已返回，后台失败也必须被观察，避免未观察异常。
+                    _ = cleanup.ContinueWith(t =>
+                    {
+                        try { Log?.Error(t.Exception!, $"[{GetType().Name}] 延迟释放失败"); }
+                        catch (Exception) { } // 日志兜底：故障源即日志通道自身
+                    }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                }
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                // 规则 6.4：释放路径不外抛；非致命异常记录后返回，致命异常继续上抛。
+                try { Log?.Error(ex, $"[{GetType().Name}] 释放过程异常"); }
+                catch (Exception) { }
+            }
         }
 
         private async Task FinishDisposeAsync()

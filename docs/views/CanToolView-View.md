@@ -22,7 +22,7 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | 周期发送 | 勾选 Periodic Send 并设定周期 | 按周期重复发送；期间 CanId、DLC、帧格式锁定，数据矩阵仍可编辑 |
 | 切换硬件 / 热插拔 | 总线关闭后改驱动类型；或直接插拔 USB-CAN 设备 | 旧服务断开并注销、新服务创建、通道强制重枚举；热插拔触发重扫描并回 UI 更新通道列表 |
 | TOSUN 映射维护 | 选中 TOSUN 且总线未运行时，点 Channel Mapping / 刷新按钮 | 打开 TSMaster 界面或刷新真实通道映射 |
-| 加载 DBC 解码 | 报文表格右键 → Load DBC → 选择 `.dbc` 文件 | 状态显示文件名与帧数；报文列表「DBC」列显示匹配帧的解码值（值表文本优先） |
+| 加载 DBC 解码 | 报文表格右键 → Load DBC → 选择 `.dbc` 文件 | 状态显示文件名与帧数；解码值与值表文本写入 Trace/CSV 的 Signals 列（报文表格不再单列显示） |
 | 录制 Trace | 报文表格右键 → Trace: Record → 选择 `.csv` / `.asc` / `.blf` / `.log`；再次点击停止 | 状态每 2 秒刷新录制帧数；停止后文件落盘，CSV 含解码列，`.log` 为 candump 兼容格式，`.asc` / `.blf` 为 Vector 兼容格式 |
 | 回放 Trace（在线） | 报文表格右键 → Load Trace → 选文件 → 设置通道/ID 过滤 → 右键 Replay（可调倍速 / Loop / Pause） | 需总线已打开；按原始时间轴经 `ICanServiceManager.SendAsync` 重发；过滤在启动时生效，进度条与文本显示当前循环进度，停止或完成后显示已发送/失败帧数 |
 | 离线预览 Trace | 报文表格右键 → Preview Trace（未加载时先选文件）；Stop Preview 停止并保留行，Exit Preview 恢复实时表格 | 不要求总线、绝不发送报文；按同一时间轴/倍速/循环/暂停/过滤把帧渲染到预览表格，工具栏显示「离线预览」标识；退出后实时表格数据不丢失 |
@@ -58,7 +58,7 @@ TOSUN 的 USB 注销失败时保留原委托并忽略其事件；重连前重试
 | F4 | CAN FD / BRS 开关 | View L734-L766 | 两个 `LabeledCheckBox`，可编辑性受 `IsBrsEnabled` 控制；ExtFrame 已移至发送面板（Period 下方，与右侧 Send Mode 下方的“周期运行”同行），可编辑性受 `IsExtFrameEditable` 控制 |
 | F5 | 总线开关 | View L797-L857 | `ToggleBusCommand`，按钮模板按 `IsBusOn` 切换图标、前景色与文字 |
 | F6 | 总线统计展示 | View L913-L949 | 单 TextBlock 六个 Run：`BusConfigText`、`BusLoadText`、`ErrorFrameText`、`BusStateText`、`ErrorCountersText`、`LastBusErrorText` |
-| F7 | 报文列表 | View L986-L1134 | `Messages` + 9 个文本列 + 1 个模板列 `RawData` + 1 个 DBC `DecodedSignals` 列 |
+| F7 | 报文列表 | View L986-L1134 | `Messages` + 9 个文本列 + 1 个模板列 `RawData` |
 | F8 | 报文自动滚动 | `DataGridAutoScrollBehavior` | 100 ms 节流，距底部 48 px 内视为贴底 |
 | F9 | 发送面板折叠 | View L1060-L1122 | `IsSendPanelExpanded`，Header 点击经 `ToggleSendPanelCommand` 切换 |
 | F10 | 发送参数编辑 | View L1122-L1199 | CanId（`CanIdInputBehavior`）、DLC、通道、帧格式、周期 |
@@ -211,7 +211,7 @@ graph TD
 | ├ Bus 行 | 无 | Bus 开关按钮（含 32×32 图标模板）+ DBC/Trace 录制/回放工具组 + 统计 TextBlock | L768-L1004 |
 | └ 回放过滤/进度行 | 无 | 通道过滤 ComboBox + ID 过滤 TextBox + 进度 ProgressBar + 进度文本 | L1006-L1063 |
 | 主内容区 | 无 | 2 列（`*` / 280） | L1012-L1018 |
-| ├ 报文表格 | 无 | DataGrid，圆角裁剪 6,0,0,6，含 DBC 信号列 | L1020-L1188 |
+| ├ 报文表格 | 无 | DataGrid，圆角裁剪 6,0,0,6，不含 DBC 信号列（解码仅用于 Trace/CSV） | L1020-L1188 |
 | └ 右侧面板 | 无 | ScrollViewer + 发送面板，裁剪 0,6,6,0 | L1191-L1412 |
 
 整页无 `x:Name`；命名控件仅出现在 `ControlTemplate` 内部（`BtnBorder`、`AccentLine`、`MainToggleButton`、`Arrow`、`ThumbBorder` 等）。
