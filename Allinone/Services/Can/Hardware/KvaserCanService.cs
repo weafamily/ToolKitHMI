@@ -73,14 +73,14 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>CANlib 事件回调（P1-3）：仅做唤醒，不做业务处理。</summary>
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-        private delegate void CanNotifyDelegate(int handle, int eventCode, int obj);
+        private delegate void CanNotifyDelegate(int handle, IntPtr context, uint notifyEvent);
 
-        /// <summary>canSetNotify 事件位：有帧可读。</summary>
-        private const int CanNotifyRx = 0x0001;
+        /// <summary>kvSetNotifyCallback 事件位：有帧可读。</summary>
+        private const uint CanNotifyRx = 0x0001;
 
-        [DllImport("canlib32.dll", EntryPoint = "canSetNotify")]
-        private static extern int canSetNotifyNative(
-            int handle, CanNotifyDelegate? callback, int notifyFlags);
+        [DllImport("canlib32.dll", EntryPoint = "kvSetNotifyCallback", CallingConvention = CallingConvention.StdCall)]
+        private static extern int SetNotifyCallbackNative(
+            int handle, CanNotifyDelegate? callback, IntPtr context, uint notifyFlags);
 
         // 通道运行时信息
         private class ChannelRuntime
@@ -96,9 +96,9 @@ namespace Allinone.Services.Can.Hardware
             public bool EventDriven { get; set; }
 
             // ── 时间戳首帧校准基准（接收任务单线程访问，无需同步）──
-            /// <summary>首帧的 Kvaser 硬件时间戳（-1 = 尚未校准）</summary>
+            /// <summary>上一帧的 32 位毫秒计数（-1 = 尚未校准）</summary>
             public long TsCalHardware = -1;
-            /// <summary>首帧到达时刻对应的进程相对微秒</summary>
+            /// <summary>上一帧对应的进程相对微秒</summary>
             public long TsCalProcessUs;
         }
 
@@ -197,18 +197,24 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 首帧校准：把 Kvaser 硬件时间戳（起点语义随驱动/型号而异——通道打开或设备上电起算）
         /// 换算为"进程相对微秒"。首帧以到达时刻的进程相对微秒为锚点，后续帧保留硬件
-        /// us 级相对精度，仅首帧引入一次驱动排队延迟（亚毫秒级）。
+        /// 默认毫秒刻度，仅首帧引入驱动排队延迟。
         /// 每通道独立校准（断开重连后 ChannelRuntime 重建，自动重新校准）。
         /// </summary>
-        private static long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampUs)
+        private static long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampMs)
         {
-            long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+            uint current = unchecked((uint)hardwareTimestampMs);
             if (rt.TsCalHardware < 0)
             {
-                rt.TsCalHardware = hardwareTimestampUs;
-                rt.TsCalProcessUs = nowUs;
+                rt.TsCalProcessUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
             }
-            return rt.TsCalProcessUs + (hardwareTimestampUs - rt.TsCalHardware);
+            else
+            {
+                // CANlib 的 32 位毫秒计数会回绕；有符号差值也保留延迟 TXACK 的反向时间差。
+                int elapsedMs = unchecked((int)(current - (uint)rt.TsCalHardware));
+                rt.TsCalProcessUs += elapsedMs * 1000L;
+            }
+            rt.TsCalHardware = current;
+            return rt.TsCalProcessUs;
         }
 
         private readonly ILogService? _log;
@@ -599,13 +605,13 @@ namespace Allinone.Services.Can.Hardware
                 // 1. 先注销 RX 事件，阻止关闭过程中继续投递唤醒
                 try
                 {
-                    RunNative(channel, () => canSetNotifyNative(rt.Handle, null, 0));
+                    if (rt.NotifyCallback != null)
+                        RunNative(channel, () => SetNotifyCallbackNative(rt.Handle, null, IntPtr.Zero, 0));
                 }
                 catch (Exception ex)
                 {
-                    _log?.Debug($"[Kvaser] 通道 {channel} canSetNotify(注销) 失败: {ex.Message}");
+                    _log?.Debug($"[Kvaser] 通道 {channel} kvSetNotifyCallback(注销) 异常: {ex.Message}");
                 }
-                rt.NotifyCallback = null;
 
                 // 2. 停止总线（不取消：清理必经路径）
                 await Task.Run(() =>
@@ -651,6 +657,8 @@ namespace Allinone.Services.Can.Hardware
 
                 // 5. 释放事件唤醒信号（接收任务已退出；在途回调由 ODE 兜底）
                 try { rt.RxSignal?.Dispose(); } catch (ObjectDisposedException) { }
+                GC.KeepAlive(rt.NotifyCallback);
+                rt.NotifyCallback = null;
                 rt.RxSignal = null;
                 rt.EventDriven = false;
             }
@@ -775,7 +783,7 @@ namespace Allinone.Services.Can.Hardware
 
             try
             {
-                int status = RunNative(channel, () => canSetNotifyNative(rt.Handle, callback, CanNotifyRx));
+                int status = RunNative(channel, () => SetNotifyCallbackNative(rt.Handle, callback, IntPtr.Zero, CanNotifyRx));
                 if (status == 0)
                 {
                     rt.RxSignal = signal;
@@ -783,11 +791,11 @@ namespace Allinone.Services.Can.Hardware
                     return true;
                 }
 
-                _log?.Warn($"[Kvaser] 通道 {channel} canSetNotify 失败({status})，回退 1ms 轮询");
+                _log?.Warn($"[Kvaser] 通道 {channel} kvSetNotifyCallback 失败({status})，回退 1ms 轮询");
             }
             catch (EntryPointNotFoundException)
             {
-                _log?.Warn($"[Kvaser] canSetNotify 不可用，通道 {channel} 回退 1ms 轮询");
+                _log?.Warn($"[Kvaser] kvSetNotifyCallback 不可用，通道 {channel} 回退 1ms 轮询");
             }
             catch (Exception ex)
             {
@@ -805,6 +813,7 @@ namespace Allinone.Services.Can.Hardware
             {
                 if (!_channels.TryGetValue(channel, out rt))
                     return Task.CompletedTask;
+                if (rt.ReceiveTask is { IsCompleted: false }) return Task.CompletedTask;
             }
 
             // P1-3：优先启用 CANlib RX 事件；失败/单测注入时回退轮询
@@ -881,7 +890,7 @@ namespace Allinone.Services.Can.Hardware
                                     var classified = ClassifyErrorFlags(flags);
                                     FireBusError(new CanBusError(
                                         channel,
-                                        timestamp * 1000,
+                                        CalibrateTimestamp(rt, timestamp),
                                         classified.Kind,
                                         unchecked((uint)flags),
                                         ErrorFrameKind: classified.Subtype,
@@ -899,7 +908,7 @@ namespace Allinone.Services.Can.Hardware
                                 {
                                     FireBusError(new CanBusError(
                                         channel,
-                                        timestamp * 1000,
+                                        CalibrateTimestamp(rt, timestamp),
                                         CanBusErrorKind.ErrorFrame,
                                         unchecked((uint)flags),
                                         "RTR 标志与 CAN FD 并存，已丢弃"));
@@ -1744,6 +1753,7 @@ namespace Allinone.Services.Can.Hardware
                     rt.Cts?.Cancel();
                     Canlib.canBusOff(rt.Handle);
                     Canlib.canClose(rt.Handle);
+                    GC.KeepAlive(rt.NotifyCallback);
                     rt.Cts?.Dispose();
                 }
                 catch (Exception ex) { _log?.Debug($"[Kvaser] Dispose 清理通道句柄 {rt.Handle} 异常: {ex.Message}"); }

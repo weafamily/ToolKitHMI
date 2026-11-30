@@ -379,8 +379,10 @@ namespace Allinone.Services.Can.Manager
         // ── P2-2：BusOff 自动恢复 ──
         private readonly CancellationTokenSource _recoveryCts = new();
         private Task? _recoveryTask;
-        /// <summary>最近一次成功连接的配置（恢复重连用）；断开/切换时清空。</summary>
-        private volatile CanChannelConfig? _lastConnectedConfig;
+        /// <summary>每次用户连接创建独立实例；即使复用配置和驱动也能识别过期恢复任务。</summary>
+        private sealed record RecoverySession(ICanService Service, CanChannelConfig Config);
+
+        private volatile RecoverySession? _recoverySession;
         /// <summary>恢复进行中标志（1=暂停发送出队，避免把必然失败的报文打成 TxFailed）。</summary>
         private int _busRecovering;
 
@@ -469,7 +471,7 @@ namespace Allinone.Services.Can.Manager
                 // 断开旧服务所有通道
                 await DisconnectAllAsync(oldService, ct);
                 // P2-2：切换驱动后旧连接配置失效
-                _lastConnectedConfig = null;
+                _recoverySession = null;
             }
 
                 // 切换到新服务
@@ -535,7 +537,8 @@ namespace Allinone.Services.Can.Manager
         /// 连接原子性模板（P1-26）：获取服务 → 连接 → 启动接收；任一步失败即回滚已建立连接。
         /// 回滚不变量单一归属：连接绝不半途而废（通道已打开却返回失败）。
         /// </summary>
-        private async Task<CanOperationResult> ConnectChannelCoreAsync(CanChannelConfig config, CancellationToken ct)
+        private async Task<CanOperationResult> ConnectChannelCoreAsync(CanChannelConfig config, CancellationToken ct,
+            bool isRecovery = false)
         {
             try
             {
@@ -574,12 +577,13 @@ namespace Allinone.Services.Can.Manager
                     {
                         _log?.Warn($"[CAN] 回滚断开失败 (Ch={config.ChannelNumber}): {rollbackEx.Message}");
                     }
-                    return CanOperationResult.Fail($"启动接收失败: {ex.Message}", ex);
+                    return CanOperationResult.Fail($"启动接收失败: {ex.Message}", ex,
+                        (ex as CanServiceException)?.ErrorCode ?? 0);
                 }
 
                 InvalidateDiagnostics(config.ChannelNumber);
                 // P2-2：记录“当前连接配置”，供 BusOff 恢复重连使用
-                _lastConnectedConfig = config;
+                if (!isRecovery) _recoverySession = new RecoverySession(svc, config);
                 return CanOperationResult.Success;
             }
             catch (OperationCanceledException)
@@ -613,7 +617,7 @@ namespace Allinone.Services.Can.Manager
                 return;  // 服务不可用时静默返回，断开操作无需报错
             await svc.DisconnectAsync(channel, ct);
             // P2-2：主动断开后不再做 BusOff 自动恢复
-            _lastConnectedConfig = null;
+            if (_recoverySession?.Config.ChannelNumber == channel) _recoverySession = null;
             InvalidateDiagnostics(channel);
         }
 
@@ -1146,6 +1150,7 @@ namespace Allinone.Services.Can.Manager
         {
             int consecutiveBusOff = 0;
             int attempt = 0;
+            RecoverySession? observed = null;
 
             while (!ct.IsCancellationRequested)
             {
@@ -1157,15 +1162,16 @@ namespace Allinone.Services.Can.Manager
 
                     if (Volatile.Read(ref _disposed) != 0) break;
 
-                    var config = _lastConnectedConfig;
-                    if (config == null)
+                    var session = _recoverySession;
+                    if (!ReferenceEquals(observed, session))
                     {
+                        observed = session;
                         consecutiveBusOff = 0;
                         attempt = 0;
-                        continue;
                     }
+                    if (session == null) continue;
 
-                    int channel = config.ChannelNumber;
+                    int channel = session.Config.ChannelNumber;
                     CanBusState state;
                     try
                     {
@@ -1192,13 +1198,17 @@ namespace Allinone.Services.Can.Manager
                     int maxAttempts = Math.Max(0, options.MaxAttempts);
                     if (attempt >= maxAttempts)
                     {
+                        using (await _switchLock.AcquireAsync(ct).ConfigureAwait(false))
+                        {
+                            if (!ReferenceEquals(_recoverySession, session)) continue;
+                            _recoverySession = null;
+                        }
                         string detail = $"BusOff 连续 {attempt} 次恢复未成功，已停止自动恢复";
                         _log?.Error($"[CAN] {detail} (Ch={channel})");
                         RaiseBusRecoveryEvent(new CanBusRecoveryEvent(
                             channel, CanBusRecoveryStatus.Exhausted, attempt, detail));
 
                         // 停止重试，直到用户重新连接
-                        _lastConnectedConfig = null;
                         try
                         {
                             MessageSubject.NotifyChannelStatus(this, new ChannelStatusInfo(
@@ -1229,7 +1239,7 @@ namespace Allinone.Services.Can.Manager
                     // 恢复期间暂停发送出队（已在发送中的条目不受影响，队列条目不判失败）
                     Volatile.Write(ref _busRecovering, 1);
                     bool ok;
-                    try { ok = await TryRecoverBusOffAsync(config, ct).ConfigureAwait(false); }
+                    try { ok = await TryRecoverBusOffAsync(session, ct).ConfigureAwait(false); }
                     finally { Volatile.Write(ref _busRecovering, 0); }
 
                     if (ok)
@@ -1252,14 +1262,16 @@ namespace Allinone.Services.Can.Manager
         /// 执行一次 BusOff 恢复：优先原地重启（<see cref="ICanBusRecovery"/>），
         /// 否则回退为“断开 + 按原配置重连”。与连接/断开/切换共用 <c>_switchLock</c> 串行化。
         /// </summary>
-        private async Task<bool> TryRecoverBusOffAsync(CanChannelConfig config, CancellationToken ct)
+        private async Task<bool> TryRecoverBusOffAsync(RecoverySession session, CancellationToken ct)
         {
             using var gate = await _switchLock.AcquireAsync(ct).ConfigureAwait(false);
             if (Volatile.Read(ref _disposed) != 0) return false;
 
             var svc = GetCurrentService(out _);
-            if (!IsCurrentServiceAvailable) return false;
+            if (!ReferenceEquals(session, _recoverySession) || !ReferenceEquals(session.Service, svc)
+                || !IsCurrentServiceAvailable) return false;
 
+            var config = session.Config;
             int channel = config.ChannelNumber;
 
             if (svc is ICanBusRecovery recovery)
@@ -1287,7 +1299,7 @@ namespace Allinone.Services.Can.Manager
                 _log?.Warn($"[CAN] BusOff 恢复断开失败 (Ch={channel}): {ex.Message}");
             }
 
-            var result = await ConnectChannelCoreAsync(config, CancellationToken.None).ConfigureAwait(false);
+            var result = await ConnectChannelCoreAsync(config, CancellationToken.None, isRecovery: true).ConfigureAwait(false);
             return result.IsSuccess;
         }
 

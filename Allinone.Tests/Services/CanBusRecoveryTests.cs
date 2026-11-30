@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
@@ -71,6 +72,43 @@ namespace Allinone.Tests.Services
 
                 (await service.GetBusStateAsync(0)).Should().NotBe(CanBusState.BusOff,
                     "原地重启后控制器应回到 ErrorActive");
+            }
+        }
+
+        [Fact]
+        public async Task BusOff_ReconnectWithSameConfig_DiscardsOldRecovery()
+        {
+            var (service, manager) = CreateManager(out _);
+            using (manager)
+            using (var resume = new ManualResetEventSlim())
+            {
+                var config = new CanChannelConfig(0, 500000);
+                var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var recovered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                int scheduled = 0;
+                manager.BusRecoveryStateChanged += (_, e) =>
+                {
+                    if (e.Status == CanBusRecoveryStatus.Recovering && ++scheduled == 1)
+                    {
+                        pending.TrySetResult();
+                        resume.Wait(TimeSpan.FromSeconds(5));
+                    }
+                    if (e.Status == CanBusRecoveryStatus.Recovered) recovered.TrySetResult(scheduled);
+                };
+
+                (await manager.ConnectChannelAsync(config)).Should().BeTrue();
+                service.SetBusState(CanBusState.BusOff);
+                await pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                try
+                {
+                    await manager.DisconnectChannelAsync(0);
+                    (await manager.ConnectChannelAsync(config)).Should().BeTrue();
+                    service.SetBusState(CanBusState.BusOff);
+                }
+                finally { resume.Set(); }
+
+                (await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be(2,
+                    "同一配置重连后只能由新会话自己的恢复任务重启总线");
             }
         }
 

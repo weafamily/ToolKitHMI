@@ -268,7 +268,7 @@ namespace Allinone.Tests.Services
             _serviceMock.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             _serviceMock.Setup(s => s.StartReceiveAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new InvalidOperationException("接收启动失败"));
+                .ThrowsAsync(new CanServiceException("注册回调失败", 81, "TOSUN", CanErrorDomain.Tosun));
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
             var result = await manager.ConnectChannelDetailedAsync(
@@ -276,6 +276,7 @@ namespace Allinone.Tests.Services
 
             result.IsSuccess.Should().BeFalse();
             result.ErrorMessage.Should().Contain("启动接收失败");
+            result.ErrorCode.Should().Be(81);
             _serviceMock.Verify(s => s.DisconnectAsync(0, It.IsAny<CancellationToken>()),
                 Times.Once, "启动接收失败后必须回滚已建立的连接");
         }

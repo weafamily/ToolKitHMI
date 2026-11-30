@@ -248,6 +248,7 @@ namespace Allinone.Services.Can.Hardware
                 return result;
             }
             catch (OperationCanceledException) { throw; }
+            catch (CanServiceException) { throw; }
             catch (Exception ex)
             {
                 throw new CanServiceException($"通道 {config.ChannelNumber} 连接失败", ex,

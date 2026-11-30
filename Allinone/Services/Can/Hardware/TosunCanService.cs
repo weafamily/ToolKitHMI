@@ -131,6 +131,8 @@ namespace Allinone.Services.Can.Hardware
 
         private static int _libRefCount;
         private static readonly object _libLock = new();
+        // 注销失败时原生侧仍可能持有函数指针；仅在最后一个库使用者完成卸载后解除保活。
+        private static readonly List<TCANFDQueueEvent_Win32> RetiredRxCallbacks = new();
         private volatile bool _libraryAvailable; // 修复 P2-3：volatile 保证多线程可见性
         private readonly ILogService? _log;
         private readonly string _appName;
@@ -353,18 +355,7 @@ namespace Allinone.Services.Can.Hardware
             }
             
             // 4) 注销回调（如果已注册）
-            if (_callbackRegistered)
-            {
-                try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); }
-                catch (Exception ex)
-                {
-                    // 原生解注册路径不外抛：致命异常仍向上传播（AGENTS §5.2），其余记 Debug
-                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                    _log?.Debug($"[TOSUN] 注销 CAN FD 回调失败: {ex.Message}");
-                }
-                _rxCallback = null;
-                _callbackRegistered = false;
-            }
+            bool callbackRemoved = UnregisterRxCallback();
 
             // 4b) 注销 USB 拔出回调（如果已注册）——库即将卸载重载，原生回调指针必须先失效
             if (_usbRemovalEventRegistered)
@@ -390,6 +381,9 @@ namespace Allinone.Services.Can.Hardware
                 _log?.Debug($"[TOSUN] 致命异常恢复时断开硬件失败: {ex.Message}");
             }
             
+            // 注销未确认时保持服务不可用，保留库引用给 Dispose，避免旧回调进入新会话。
+            if (!callbackRemoved) return;
+
             // 6) 卸载并重新加载库（尝试恢复）
             try
             {
@@ -805,6 +799,7 @@ namespace Allinone.Services.Can.Hardware
                         _log?.Info("[TOSUN] FIFO 接收已禁用");
                     }
                     OfficialTsMasterApi.finalize_lib_tsmaster();
+                    RetiredRxCallbacks.Clear();
                     _log?.Info("[TOSUN] Library unloaded");
                 }
             }
@@ -1429,12 +1424,14 @@ namespace Allinone.Services.Can.Hardware
                         config.ChannelNumber, config.Baudrate / 1000.0f,
                         config.IsListenOnly,
                         false));
-                    if (baudRet != 0)
-                        _log?.Warn($"[TOSUN] 仲裁域波特率配置失败 ret={baudRet}（通道 {config.ChannelNumber}）");
+                    EnsureNativeSuccess(baudRet, config.ChannelNumber, "配置仲裁域波特率及工作模式");
 
                     // 仅当通道真正启用 CAN FD 时才配置数据段波特率与 FD 控制器模式
-                    if (config.IsCanFdEnabled && config.FdBaudrate > 0)
+                    if (config.IsCanFdEnabled)
                     {
+                        if (config.FdBaudrate <= 0)
+                            throw new CanServiceException("CAN FD 数据域波特率必须大于零",
+                                hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
                         int fdRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
                             config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
                             TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD
@@ -1444,8 +1441,7 @@ namespace Allinone.Services.Can.Hardware
                                 : TLIBCANFDControllerMode.lfdmNormal,
                             // 第 6 参数 = 板载 120Ω 终端电阻，同经典 CAN：固定不启用
                             false));
-                        if (fdRet != 0)
-                            _log?.Warn($"[TOSUN] FD 波特率配置失败 ret={fdRet}，将降级为标准 CAN");
+                        EnsureNativeSuccess(fdRet, config.ChannelNumber, "配置 FD 波特率及工作模式");
                     }
 
                     // ========== Step 5: 连接硬件 ==========
@@ -1719,17 +1715,13 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 启动回调接收。全局回调仅注册一次（tsapp_register_event_canfd 是进程级的，重复注册会覆盖）。
         ///
-        /// <b>线程安全说明</b>：此处对 <c>_callbackRegistered</c> 的检查-设置依赖上层
-        /// <c>HardwareServiceBase._connectLock</c> 串行化所有连接/断开操作，不会并发进入此方法。
-        /// 若未来取消上层串行化，需改为双检锁（lock + Volatile.Read）保护。
+        /// 仅在原生注册成功后标记接收；注册与状态发布在同一次原生调用租约内完成。
         /// </summary>
         private void StartCallbackReceive(int channel, ChannelCtx ctx)
         {
-            ctx.IsReceiving = true;
-
             if (!_callbackRegistered)
             {
-                _rxCallback = (IntPtr _, ref TLIBCANFD fm) =>
+                TCANFDQueueEvent_Win32 callback = (IntPtr _, ref TLIBCANFD fm) =>
                 {
                     // P0-5：回调入口进入原生租约——Dispose 卸载库前会等待在途回调退出，
                     // 服务关闭后新回调被拒绝（忽略）
@@ -1810,11 +1802,54 @@ namespace Allinone.Services.Can.Hardware
                     }
                 };
 
-                RunNative(() => OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, _rxCallback));
-                _callbackRegistered = true;
+                RunNative(() =>
+                {
+                    if (_callbackRegistered) return;
+                    EnsureNativeSuccess(OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, callback),
+                        channel, "注册 CAN FD 接收回调");
+                    _rxCallback = callback;
+                    _callbackRegistered = true;
+                });
             }
 
+            ctx.IsReceiving = true;
             _log?.Info($"[TOSUN] CH{channel} 回调接收已注册 (callback mode)");
+        }
+
+        private static void EnsureNativeSuccess(int code, int channel, string operation)
+        {
+            if (code != 0)
+                throw new CanServiceException($"[TOSUN] CH{channel} {operation}失败 (code={code})",
+                    code, "TOSUN", domain: CanErrorDomain.Tosun);
+        }
+
+        private bool UnregisterRxCallback()
+        {
+            var callback = _rxCallback;
+            if (callback == null) return true;
+
+            bool removed = false;
+            try
+            {
+                int code = OfficialTsMasterApi.tsapp_unregister_event_canfd(IntPtr.Zero, callback);
+                removed = code == 0;
+                if (!removed) _log?.Warn($"[TOSUN] 注销 CAN FD 接收回调失败 (code={code})");
+                return removed;
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                _log?.Error(ex, "[TOSUN] 注销 CAN FD 接收回调异常");
+                return false;
+            }
+            finally
+            {
+                if (!removed)
+                {
+                    lock (_libLock) RetiredRxCallbacks.Add(callback);
+                }
+                _rxCallback = null;
+                _callbackRegistered = false;
+            }
         }
 
         // ---- FIFO 模式 ----
@@ -2636,24 +2671,15 @@ namespace Allinone.Services.Can.Hardware
                 foreach (var c in _channels.Values) { c.IsReceiving = false; c.Cts?.Cancel(); c.Cts?.Dispose(); }
                 _channels.Clear();
                 _isGloballyConnected = false;
-                _rxCallback = null;
-                _callbackRegistered = false;
             }
 
             // ── 原生调用：锁外执行（P0-5 已保证无在途原生调用）；致命异常仍向上传播（AGENTS §5.2）──
+            UnregisterRxCallback();
             try { OfficialTsMasterApi.tsapp_disconnect(); }
             catch (Exception ex)
             {
                 if (FatalExceptionClassifier.IsFatal(ex)) throw;
                 _log?.Debug($"[TOSUN] Dispose 时断开硬件失败: {ex.Message}");
-            }
-
-            // 注销回调后允许 GC 回收（状态字段已在锁内清理）
-            try { OfficialTsMasterApi.tsapp_register_event_canfd(IntPtr.Zero, null!); }
-            catch (Exception ex)
-            {
-                if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                _log?.Debug($"[TOSUN] Dispose 时注销 CAN FD 回调失败: {ex.Message}");
             }
 
             // 注销 USB 拔出事件（方案 C）：库即将卸载，原生回调指针必须先失效再允许 GC 回收

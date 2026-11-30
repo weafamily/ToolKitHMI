@@ -29,7 +29,7 @@ namespace Allinone.Tests.Services
         private readonly Mock<ILogService> _logMock = new(MockBehavior.Loose);
 
         /// <summary>脚本帧：与接收循环 ReadFrame 的 out 参数一一对应。</summary>
-        private sealed record ScriptedFrame(int Id, int Dlc, int Flags, byte[] Data);
+        private sealed record ScriptedFrame(int Id, int Dlc, int Flags, byte[] Data, long TimestampMs = 1_000_000);
 
         /// <summary>测试脚本队列（由注入的帧读取委托消费）。</summary>
         private ConcurrentQueue<ScriptedFrame>? _script;
@@ -46,7 +46,7 @@ namespace Allinone.Tests.Services
             id = f.Id;
             dlc = f.Dlc;
             flags = f.Flags;
-            timestamp = 1_000_000;
+            timestamp = f.TimestampMs;
             Array.Copy(f.Data, 0, buffer, 0, f.Data.Length);
             return Canlib.canStatus.canOK;
         }
@@ -86,6 +86,28 @@ namespace Allinone.Tests.Services
 
         private static Task? GetReceiveTask(object rt) =>
             (Task?)rt.GetType().GetProperty("ReceiveTask")!.GetValue(rt);
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_TimerWraps_ErrorAndDataKeepMillisecondInterval()
+        {
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, new[]
+            {
+                new ScriptedFrame(0, 0, Canlib.canMSG_ERROR_FRAME, Array.Empty<byte>(), uint.MaxValue - 49L),
+                new ScriptedFrame(0x321, 0, Canlib.canMSG_STD, Array.Empty<byte>(), 50)
+            }, this);
+            var error = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var data = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.BusError += (_, e) => error.TrySetResult(e.TimestampUs);
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "timestamp-test", (_, msg) => data.TrySetResult(msg.TimestampUs)));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
+            var timestamps = await Task.WhenAll(error.Task, data.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            (timestamps[1] - timestamps[0]).Should().Be(100_000);
+        }
 
         [Fact]
         public async Task StartReceiveHardwareAsync_NerrStatusFrame_Dropped_NoIllegalCanId()
