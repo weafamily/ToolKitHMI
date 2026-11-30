@@ -94,9 +94,9 @@ MainWindowViewModel : BindableBase（无服务依赖、无命令、无 Prism 生
 ### 2.5 关键 OOP 决策
 
 1. **Prism Region 宿主（壳与内容解耦）**：Shell 只声明两个 `ContentControl` + Region 名常量，不引用任何具体 View 类型；页面由 `RegisterForNavigation` / `RegisterViewWithRegion` 后置装配，新增页面零改动 Shell（MainWindow.xaml:23/32、App.xaml.cs:427-434）。`{x:Static inf:RegionNames.*}` 让 XAML 与 C# 共用常量源，杜绝拼写漂移。
-2. **全局异常三件套 + 分级策略**：三个入口统一走 `FatalExceptionClassifier.IsFatal` —— 致命者 Fatal 日志后崩溃（UI 路径 `e.Handled=false`，Task 路径 `FailFast`），非致命者 Error 日志 + 吞掉 + 弹窗（App.xaml.cs:162-231）。
+2. **全局异常三件套 + 分级策略**：三个入口统一走 `FatalExceptionClassifier.IsFatal` —— 致命者 Fatal 日志后崩溃（UI 路径 `e.Handled=false`，Task 路径 `FailFast`），非致命者 Error 日志 + 吞掉继续运行，不再弹窗。
 3. **包装异常递归展开**：`UnwrapToInnerMost` 用 `while` 迭代（不递归，避免自身栈溢出）展开 `AggregateException`/`TypeInitializationException`/`TargetInvocationException`，`ReferenceEquals` 防成环死循环；展开后仍为纯 `TypeInitializationException` 判为致命。P0 提取：分级逻辑自 App 私有方法迁移至公共工具类 `Globals/FatalExceptionClassifier.cs`，ViewModel/Service 层 `catch (Exception)` 经异常过滤器 `when (!IsFatal(ex))` 复用同一分级标准（FatalExceptionClassifier.cs:24-90）。
-4. **注册幂等 + 日志惰性 + 弹窗防堆叠**：`Interlocked.Exchange` 保证处理器只注册一次；`ResolveLog()` 容器不可用时返回 null；`_errorDialogShowing` 互斥且弹窗绑定 `MainWindow` owner（App.xaml.cs:158-159、238-250、302-341）。
+4. **注册幂等 + 日志惰性**：`Interlocked.Exchange` 保证处理器只注册一次；`ResolveLog()` 容器不可用时返回 null；非致命异常只记录日志并吞掉继续运行。
 5. **退出兜底销毁**：Prism 仅在 Region 移除视图时调 `Destroy`，故 `OnExit` 主动补齐持久化页面（KeepAlive=true）的资源释放（App.xaml.cs:94-100）。
 
 ---
@@ -125,7 +125,7 @@ MainWindowViewModel : BindableBase（无服务依赖、无命令、无 Prism 生
 3. 回调检查 `result.Success`，失败记 Error 日志（`result.Exception?.Message` 或 `"未知原因"`）；
 4. 目标页 `IsNavigationTarget=true` 时复用实例；`KeepAlive=false` 的页面（如 HWA 代码生成页）离开时被移除并触发 `Destroy`。
 
-**退出**：正常关窗先询问是否退出（默认取消）；取消不禁用页面、不停止任务、不改变连接。确认后进入不可逆清理：禁用页面，遍历 Region 快照并对持久化 VM 去重调用 `Destroy()`，再等待 CAN Manager 和工厂收尾。超时或失败时标题栏提示再次关闭窗口检查或重试，不再显示退出确认框。系统强制退出可能绕过确认，`OnExit` 仅作有界兜底。
+**退出**：关窗时直接进入不可逆清理：禁用页面，遍历 Region 快照并对持久化 VM 去重调用 `Destroy()`，再等待 CAN Manager 和工厂收尾。等待超时只记录日志并保持窗口打开；清理异常时弹出“退出未完成”提示，可再次关闭窗口重试。系统强制退出可能绕过握手，`OnExit` 仅作有界兜底。
 
 ### 3.3 模块依赖图
 

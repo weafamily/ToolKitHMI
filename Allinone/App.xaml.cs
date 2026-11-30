@@ -121,14 +121,10 @@ namespace Allinone
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 if (!_viewsDestroyed)
                 {
-                    // 确认之前不动页面、连接或后台任务；失败重试不能再声称可以恢复工作。
-                    if (MessageBox.Show(shell, "确定退出吗？确认后将停止后台任务并关闭 CAN 通道，不能恢复本次会话。",
-                        "确认退出", MessageBoxButton.OKCancel, MessageBoxImage.Question,
-                        MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+                    // 静默执行不可逆清理：禁用页面并销毁视图，不再弹出退出确认。
                     if (shell.Content is UIElement content) content.IsEnabled = false;
                     DestroyViewsOnce();
                 }
-                shell.Title = "正在退出：等待 CAN 清理完成";
                 var shutdown = GetShutdownTask();
                 try
                 {
@@ -136,7 +132,6 @@ namespace Allinone
                 }
                 catch (TimeoutException) when (!shutdown.IsCompleted)
                 {
-                    shell.Title = "关闭未确认：驱动仍在收尾，请稍后再次关闭窗口检查";
                     ResolveLog()?.Warn("[退出] 等待 CAN 关闭超过 3 秒；未释放仍在使用的资源");
                     return;
                 }
@@ -146,7 +141,6 @@ namespace Allinone
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
                 ResolveLog()?.Error(ex, "[退出] CAN 关闭未确认");
-                shell.Title = "退出未完成：再次关闭窗口可重试未完成的清理";
                 MessageBox.Show(shell, $"CAN 关闭未确认：{ex.GetBaseException().Message}\n请检查设备后再次关闭窗口重试。",
                     "退出未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -313,9 +307,8 @@ namespace Allinone
                 }
                 catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
 
-                // 普通异常：吞掉但弹窗通知用户（避免静默失败导致用户无感知）
+                // 普通异常：已记录日志，吞掉继续运行（不再弹窗打扰用户）
                 e.Handled = true;
-                ShowUnexpectedError(e.Exception);
             };
 
             // 2) Task 未观察异常（fire-and-forget async 中的异常）
@@ -380,65 +373,6 @@ namespace Allinone
                 // 日志兜底（AGENTS §5.2.1-4）：日志基础设施自身不可用时无日志可写，降级返回 null
                 return null;
             }
-        }
-
-        // P2-4：错误弹窗互斥标志——0=无弹窗, 1=正在显示（防堆叠：
-        // 多个异常连续触发时只展示一个，其余仅记录日志）
-        private static int _errorDialogShowing;
-
-        /// <summary>
-        /// 向用户显示非致命异常的友好提示（非阻塞，异步弹出避免卡死 UI 线程）。
-        /// 语义：普通异常被吞掉继续运行——弹窗告知用户异常发生（防静默失败）
-        /// 并建议保存数据后重启（异常后状态可能部分不一致）。
-        /// P2-4：调度到 UI 线程 + 绑定 MainWindow owner（后台线程无 owner 弹窗可能被遮挡）；
-        /// Interlocked 防堆叠。
-        /// </summary>
-        private static void ShowUnexpectedError(Exception ex)
-        {
-            // P2-4：防堆叠——已有错误弹窗在显示时，新异常仅记录日志不重复弹窗
-            if (Interlocked.Exchange(ref _errorDialogShowing, 1) != 0)
-                return;
-
-            var dispatcher = Application.Current?.Dispatcher;
-            if (dispatcher == null)
-            {
-                // 无 UI 上下文（应用关闭中）：复位标志并放弃弹窗
-                Interlocked.Exchange(ref _errorDialogShowing, 0);
-                return;
-            }
-
-            // P2-4：调度到 UI 线程弹窗（BeginInvoke 不阻塞 Dispatcher 队列），带 owner
-            dispatcher.BeginInvoke(new Action(() =>
-            {
-                try
-                {
-                    var owner = Application.Current?.MainWindow;
-                    string message =
-                        $"发生未预期错误：\n\n{ex.Message}\n\n详细信息已记录到日志。程序将继续运行，但建议保存数据后重启。";
-
-                    if (owner != null)
-                    {
-                        MessageBox.Show(owner, message, "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                    else
-                    {
-                        MessageBox.Show(message, "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // 弹窗本身失败（如 Dispatcher 关闭中）：非容忍语境（AGENTS §5.2），
-                    // 致命异常重新抛出，其余记录后静默忽略；本方法为静态，经静态兜底日志（§5.4 容忍日志失败）
-                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                    try { LogService.DefaultInstance?.Error(ex, "[全局异常] 错误弹窗显示失败"); }
-                    catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
-                }
-                finally
-                {
-                    // 弹窗关闭后复位互斥标志，允许后续异常再次提示
-                    Interlocked.Exchange(ref _errorDialogShowing, 0);
-                }
-            }), System.Windows.Threading.DispatcherPriority.Normal);
         }
 
         protected override void ConfigureModuleCatalog(IModuleCatalog moduleCatalog)
