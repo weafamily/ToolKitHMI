@@ -7,6 +7,7 @@ using Moq;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Hardware;
+using Allinone.Services.Can.Manager;
 using Allinone.Services.Can.Strategy;
 using Allinone.Services.Logging.Abstractions;
 using Xunit;
@@ -134,6 +135,23 @@ namespace Allinone.Tests.Services
             protected override bool SupportsConcurrentChannelNativeCalls => true;
         }
 
+        /// <summary>按通道关闭的驱动替身，仅挂起 Ch0 的物理关闭。</summary>
+        private sealed class IndependentCloseService : FakeHardwareService
+        {
+            public override bool SupportsIndependentChannelClose => true;
+            internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal int Ch0CloseCount;
+
+            protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+            {
+                if (channel != 0) return Task.CompletedTask;
+                Interlocked.Increment(ref Ch0CloseCount);
+                Entered.TrySetResult();
+                return Release.Task;
+            }
+        }
+
         /// <summary>接收过滤测试用观察者：记录收到的帧，并提供首帧异步等待。</summary>
         private sealed class CapturingObserver : ICanMessageObserver
         {
@@ -167,6 +185,60 @@ namespace Allinone.Tests.Services
                 bitRateSwitch: false,
                 allowTimeoutRetry: true,
                 isExtended: extended);
+
+        [Fact]
+        public async Task BlockedChannelClose_OtherChannelCanCommunicateAndClose_ShutdownJoinsOwner()
+        {
+            using var service = new IndependentCloseService();
+            var factory = new Mock<ICanServiceFactory>();
+            factory.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(service);
+            using var manager = new CanServiceManager(factory.Object);
+            var observer = new CapturingObserver();
+            manager.AttachObserver(observer);
+            var limit = TimeSpan.FromSeconds(3);
+            (await manager.ConnectChannelAsync(new(0, 500000))).Should().BeTrue();
+            (await manager.ConnectChannelAsync(new(1, 500000))).Should().BeTrue();
+            var pending = manager.DisconnectChannelAsync(0);
+            try
+            {
+                await service.Entered.Task.WaitAsync(limit);
+                service.CanRebuildOnScan().Should().BeFalse();
+                (await manager.ConnectChannelAsync(new(0, 500000)).WaitAsync(limit)).Should().BeFalse();
+                (await manager.SendFrameAsync(Frame(1, false, 0, CanDirectionType.Tx))).Status
+                    .Should().Be(CanSendStatus.NotConnected);
+                await Assert.ThrowsAsync<CanServiceException>(() => manager.SwitchHardwareAsync(CanHardwareType.TOSUN)
+                    .WaitAsync(limit));
+                factory.Verify(f => f.GetOrCreate(CanHardwareType.TOSUN), Times.Never);
+                (await manager.SendFrameAsync(Frame(2, false, 1, CanDirectionType.Tx)).WaitAsync(limit))
+                    .IsSuccess.Should().BeTrue();
+                service.Emit(Frame(3, false, 1));
+                (await observer.FirstAsync.WaitAsync(limit)).Channel.Should().Be(1);
+                (await manager.CloseChannelAsync(1, limit)).Stage.Should().Be(CanCloseStage.Closed);
+                pending.IsCompleted.Should().BeFalse();
+                var shutdown = manager.DisposeAsync().AsTask();
+                shutdown.IsCompleted.Should().BeFalse();
+                service.Release.SetResult();
+                await Task.WhenAll(shutdown, pending).WaitAsync(limit);
+                service.Ch0CloseCount.Should().Be(1);
+            }
+            finally { service.Release.TrySetResult(); }
+        }
+
+        [Fact]
+        public async Task IndependentClose_InProgressBlocksRescan_AndReleasesAfterCompletion()
+        {
+            using var service = new IndependentCloseService();
+            (await service.ConnectAsync(new(0, 500000))).Should().BeTrue();
+            var close = service.DisconnectAsync(0);
+            try
+            {
+                await service.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                service.CanRebuildOnScan().Should().BeFalse("关闭进行中不得重建运行库");
+            }
+            finally { service.Release.SetResult(); }
+            await close.WaitAsync(TimeSpan.FromSeconds(3));
+            service.CanRebuildOnScan().Should().BeTrue("关闭结束后重扫可重建");
+        }
 
         [Fact]
         public async Task Connect_WithStandardFilter_DropsExtendedFrames()

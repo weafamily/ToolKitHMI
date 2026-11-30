@@ -114,7 +114,7 @@ public class CanToolViewModelTests
             {
                 vm.IsBusOn.Should().BeTrue();
                 vm.ToggleBusCommand.CanExecute(null).Should().BeTrue();
-                vm.DisconnectNotice.Should().Contain("关闭未确认").And.Contain("DrainingNativeCalls");
+                vm.DisconnectNotice.Should().Contain("关闭未确认").And.Contain("等待原生调用退出");
                 vm.CanSendEnabled.Should().BeFalse();
                 return Toggle();
             });

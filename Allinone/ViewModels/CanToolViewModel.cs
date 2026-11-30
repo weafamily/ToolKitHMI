@@ -2294,7 +2294,7 @@ namespace Allinone.ViewModels
                     var status = _canManager.GetCloseStatus(_disconnectChannel);
                     DisconnectNotice = status == null ? "关闭未确认：驱动仍在收尾，可再次检查"
                         : $"关闭未确认：{status.Hardware} Ch{status.Channel} #{status.Generation} " +
-                          $"{status.Stage}（{status.Elapsed.TotalSeconds:F1}s）";
+                          $"{DescribeCloseStage(status.Stage)}（{status.Elapsed.TotalSeconds:F1}s）";
                 }
                 throw;
             }
@@ -2308,6 +2308,19 @@ namespace Allinone.ViewModels
                 }
             }
         }
+
+        /// <summary>把关闭阶段转成界面可读的中文描述。</summary>
+        private static string DescribeCloseStage(CanCloseStage stage) => stage switch
+        {
+            CanCloseStage.WaitingForGate => "等待连接门闩",
+            CanCloseStage.DrainingWrites => "等待在途发送退出",
+            CanCloseStage.DisconnectingDriver => "断开驱动",
+            CanCloseStage.DrainingNativeCalls => "等待原生调用退出",
+            CanCloseStage.WaitingForReceiveExit => "等待接收任务退出",
+            CanCloseStage.ClosingHandle => "关闭句柄",
+            CanCloseStage.Closed => "已关闭",
+            _ => "关闭失败",
+        };
 
         private async Task DisconnectAndObserveAsync()
         {

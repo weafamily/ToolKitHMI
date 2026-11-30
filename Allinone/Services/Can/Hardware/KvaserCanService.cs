@@ -31,6 +31,9 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         protected override bool SupportsConcurrentChannelNativeCalls => true;
 
+        /// <inheritdoc />
+        public override bool SupportsIndependentChannelClose => true;
+
         /// <summary>
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
@@ -632,8 +635,12 @@ namespace Allinone.Services.Can.Hardware
 
             var task = Task.Run(() =>
             {
-                RunNative(() => CloseNativeHandle(rt, channel, report));
-                ReleaseRuntime(rt);
+                RunNative(channel, () => CloseNativeHandle(rt, channel, report));
+                // 句柄已确认关闭；接收任务若仍未退出，保留其委托与信号，避免释放仍在使用的对象。
+                if (rt.ReceiveTask is { IsCompleted: false })
+                    _log?.Warn($"[Kvaser] Ch{channel} 句柄已关闭但接收任务仍在退出中，保留运行时对象");
+                else
+                    ReleaseRuntime(rt);
 
                 lock (_channels)
                 {

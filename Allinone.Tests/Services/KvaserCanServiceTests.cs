@@ -111,6 +111,47 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task BlockedCanClose_OtherHandleClosesBeforeBlockedHandleReturns()
+        {
+            var (service, _, rtType, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var channels = (System.Collections.IDictionary)typeof(KvaserCanService)
+                .GetField("_channels", fields)!.GetValue(service)!;
+            var other = Activator.CreateInstance(rtType)!;
+            rtType.GetProperty("Handle")!.SetValue(other, 6789);
+            rtType.GetProperty("Cts")!.SetValue(other, new CancellationTokenSource());
+            channels[1] = other;
+            using var release = new ManualResetEventSlim();
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closed = new System.Collections.Concurrent.ConcurrentQueue<int>();
+            Func<int, Canlib.canStatus> close = handle =>
+            {
+                if (handle == 12345)
+                {
+                    entered.SetResult();
+                    if (!release.Wait(TimeSpan.FromSeconds(10))) return Canlib.canStatus.canERR_TIMEOUT;
+                }
+                closed.Enqueue(handle);
+                return Canlib.canStatus.canOK;
+            };
+            typeof(KvaserCanService).GetField("_closeHandle", fields)!.SetValue(service, close);
+            var factory = new Mock<ICanServiceFactory>();
+            factory.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(service);
+            using var manager = new CanServiceManager(factory.Object);
+            var first = manager.DisconnectChannelAsync(0);
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                (await manager.CloseChannelAsync(1, TimeSpan.FromSeconds(3))).Stage.Should().Be(CanCloseStage.Closed);
+                closed.Should().Equal(6789);
+                manager.GetCloseStatus(0)!.Stage.Should().Be(CanCloseStage.ClosingHandle);
+            }
+            finally { release.Set(); await first.WaitAsync(TimeSpan.FromSeconds(3)); }
+            closed.Should().Equal(6789, 12345);
+        }
+
+        [Fact]
         public async Task CloseStuck_DisconnectReportsUnconfirmed_ThenRetryJoinsSingleClose()
         {
             var (service, _, _, _) = CreateServiceWithInjectedChannel();

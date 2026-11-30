@@ -29,6 +29,16 @@ namespace Allinone.Services.Can.Hardware
         ICanFilterControl, ICyclicTx, ICanBusErrorSource, ICanTxFlowSignal, ICanCloseProgress
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
+        private readonly ConcurrentDictionary<int, SemaphoreSlim> _channelLifecycleLocks = new();
+        // 进行中或等待门闩的关闭数量（含全局串行驱动）；非零时热插拔重扫只枚举、不重建运行库。
+        private int _activeCloses;
+
+        /// <inheritdoc />
+        public virtual bool SupportsIndependentChannelClose => false;
+
+        // 独立句柄驱动按通道串行；仅打开额外与重扫互斥，先取通道锁再取重扫锁。
+        private SemaphoreSlim LifecycleGate(int channel) => SupportsIndependentChannelClose
+            ? _channelLifecycleLocks.GetOrAdd(channel, static _ => new SemaphoreSlim(1, 1)) : _connectLock;
         /// <summary>独立的连接代次：相同配置重开时旧故障任务不能清理新句柄。</summary>
         private sealed class Connection(CanChannelConfig config)
         {
@@ -237,9 +247,16 @@ namespace Allinone.Services.Can.Hardware
                     domain: CanErrorDomain.Manager);
 
             using var transaction = _transactions.Acquire();
-            await _connectLock.WaitAsync(ct);
+            var channelGate = LifecycleGate(config.ChannelNumber);
+            await channelGate.WaitAsync(ct);
+            bool scanExcluded = false;
             try
             {
+                if (SupportsIndependentChannelClose)
+                {
+                    await _connectLock.WaitAsync(ct).ConfigureAwait(false);
+                    scanExcluded = true;
+                }
                 ThrowIfDisposed();
                 if (_connectedChannels.TryGetValue(config.ChannelNumber, out var active))
                 {
@@ -277,7 +294,11 @@ namespace Allinone.Services.Can.Hardware
                     hardwareType: HardwareType.ToString(),
                     domain: CanErrorDomain.Manager);
             }
-            finally { _connectLock.Release(); }
+            finally
+            {
+                if (scanExcluded) _connectLock.Release();
+                channelGate.Release();
+            }
         }
 
         public Task DisconnectAsync(int channel, CancellationToken ct = default)
@@ -291,9 +312,14 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
-            await _connectLock.WaitAsync(ct);
+            // 先声明“关闭进行中”再等待门闩：避免重扫在拿到门闩与计数之间的窗口内重建运行库。
+            Interlocked.Increment(ref _activeCloses);
+            var gate = LifecycleGate(channel);
+            bool gateHeld = false;
             try
             {
+                await gate.WaitAsync(ct);
+                gateHeld = true;
                 await StopCyclicAsync(channel).ConfigureAwait(false);
                 if (_connectedChannels.TryGetValue(channel, out var active))
                 {
@@ -319,7 +345,11 @@ namespace Allinone.Services.Can.Hardware
                     hardwareType: HardwareType.ToString(),
                     domain: CanErrorDomain.Manager);
             }
-            finally { _connectLock.Release(); }
+            finally
+            {
+                if (gateHeld) gate.Release();
+                Interlocked.Decrement(ref _activeCloses);
+            }
         }
 
         public async Task<bool> TransmitAsync(CanMessage message, CancellationToken ct = default)
@@ -375,9 +405,10 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
-            await _connectLock.WaitAsync(ct);
+            var gate = LifecycleGate(channel);
+            await gate.WaitAsync(ct);
             try { await StartReceiveHardwareAsync(channel, ct); }
-            finally { _connectLock.Release(); }
+            finally { gate.Release(); }
         }
 
         /// <summary>重扫与整个打开/关闭事务互斥；事务进行中仅执行不会重建运行库的枚举。</summary>
@@ -385,7 +416,7 @@ namespace Allinone.Services.Can.Hardware
         {
             using var transaction = _transactions.Acquire();
             if (!_connectLock.Wait(0)) return enumerate();
-            try { return rescan(); }
+            try { return Volatile.Read(ref _activeCloses) == 0 ? rescan() : enumerate(); }
             finally { _connectLock.Release(); }
         }
 
@@ -393,9 +424,10 @@ namespace Allinone.Services.Can.Hardware
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
-            await _connectLock.WaitAsync(ct);
+            var gate = LifecycleGate(channel);
+            await gate.WaitAsync(ct);
             try { await StopReceiveHardwareAsync(channel, ct); }
-            finally { _connectLock.Release(); }
+            finally { gate.Release(); }
         }
 
         public void AttachObserver(ICanMessageObserver observer) =>
@@ -443,9 +475,13 @@ namespace Allinone.Services.Can.Hardware
             {
                 using (lease)
                 {
-                    await _connectLock.WaitAsync().ConfigureAwait(false);
+                    Interlocked.Increment(ref _activeCloses);
+                    var gate = LifecycleGate(channel);
+                    bool gateHeld = false;
                     try
                     {
+                        await gate.WaitAsync().ConfigureAwait(false);
+                        gateHeld = true;
                         if (!_connectedChannels.TryGetValue(channel, out var current) ||
                             !ReferenceEquals(current, generation)) return;
                         bool pending = false;
@@ -465,7 +501,11 @@ namespace Allinone.Services.Can.Hardware
                         MessageSubject.NotifyChannelStatus(this,
                             new ChannelStatusInfo(channel, ChannelConnectionState.Faulted, reason, isDisconnectPending: pending));
                     }
-                    finally { _connectLock.Release(); }
+                    finally
+                    {
+                        if (gateHeld) gate.Release();
+                        Interlocked.Decrement(ref _activeCloses);
+                    }
                 }
             }, CancellationToken.None);
         }
@@ -939,6 +979,8 @@ namespace Allinone.Services.Can.Hardware
             }
 
             _connectLock.Dispose();
+            foreach (var gate in _channelLifecycleLocks.Values) gate.Dispose();
+            _channelLifecycleLocks.Clear();
             // 原生串行锁：_nativeGuard.Dispose 已保证在途原生调用（含等待锁者）全部归零后才走到这里
             _nativeCallLock.Dispose();
             foreach (var gate in _channelNativeLocks.Values)

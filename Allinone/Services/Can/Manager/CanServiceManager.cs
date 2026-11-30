@@ -245,6 +245,7 @@ namespace Allinone.Services.Can.Manager
             {
                 ThrowIfDisposed();
                 using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
+                if (GetCloseStatus(frame.Channel) is { Stage: not CanCloseStage.Closed }) return false;
                 var svc = GetCurrentService(out _);
                 if (svc is ICyclicTx cyclic)
                 {
@@ -468,6 +469,14 @@ namespace Allinone.Services.Can.Manager
             ct.ThrowIfCancellationRequested();
 
             var oldService = GetCurrentService(out _);
+            // 不在全局门闩内等待慢关闭：拒绝本次切换，让其它通道仍能操作。
+            if (oldService is ICanCloseProgress { SupportsIndependentChannelClose: true })
+            {
+                lock (_closeState)
+                    if (_closeOperations.Values.Any(op => IsCloseUnconfirmed(op.Status.Stage)))
+                        throw new CanServiceException("旧驱动存在未确认关闭的通道，请确认断开后再切换",
+                            domain: CanErrorDomain.Manager);
+            }
 
             // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 为空对象）
             if (!oldService.IsNullObject)
@@ -578,6 +587,9 @@ namespace Allinone.Services.Can.Manager
                 // 即使打开失败也可能留下回滚待清理的句柄，不能复用上次的 Closed 快照。
                 lock (_closeState)
                 {
+                    if (_closeOperations.TryGetValue(config.ChannelNumber, out var closing)
+                        && closing.Status.Stage != CanCloseStage.Closed)
+                        return CanOperationResult.Fail($"Ch{config.ChannelNumber} 关闭未确认，请先完成断开");
                     _generations[config.ChannelNumber] = ++_nextGeneration;
                     _closeOperations.Remove(config.ChannelNumber);
                 }
@@ -663,8 +675,12 @@ namespace Allinone.Services.Can.Manager
                 }
             }
             internal void Report(CanCloseStage stage) => Set(stage, null);
-            internal void Set(CanCloseStage stage, Exception? error) =>
-                _status = _status with { Stage = stage, Elapsed = Stopwatch.GetElapsedTime(_started), Error = error };
+            internal void Set(CanCloseStage stage, Exception? error)
+            {
+                var current = _status;
+                if (current.Stage is CanCloseStage.Closed or CanCloseStage.Failed) return;
+                _status = current with { Stage = stage, Elapsed = Stopwatch.GetElapsedTime(_started), Error = error };
+            }
         }
 
         // 只保护连接代次及其唯一关闭操作。查询不获取切换门闩或驱动锁。
@@ -720,24 +736,47 @@ namespace Allinone.Services.Can.Manager
             try
             {
                 using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
+                bool superseded;
                 lock (_closeState)
-                    if (!ReferenceEquals(_closeOperations.GetValueOrDefault(channel), op))
-                        throw new CanServiceException("关闭请求所属的连接已被替换", domain: CanErrorDomain.Manager);
+                    superseded = !ReferenceEquals(_closeOperations.GetValueOrDefault(channel), op);
+                if (superseded)
+                {
+                    // 通道已被切换或重连流程收尾，关闭目标已不存在；按完成处理，避免向调用方报告假失败。
+                    op.Set(CanCloseStage.Closed, null);
+                    op.Done.TrySetResult();
+                    return;
+                }
                 _recoverySessions.TryRemove(channel, out _);
                 op.Report(CanCloseStage.DrainingWrites);
-                await RetireSendSessionAsync(channel).ConfigureAwait(false);
-                await CloseDriverAsync(channel, op).ConfigureAwait(false);
+                var svc = _currentService;
+                _sendSessions.TryRemove(channel, out var session);
+                var drained = session?.Writes.CloseAsync() ?? Task.CompletedTask;
+                // 关闭标记和发送入口已在门内提交。全局连接型驱动仍持门到真实断开。
+                if (svc is ICanCloseProgress { SupportsIndependentChannelClose: true }) gate.Dispose();
+                await drained.ConfigureAwait(false);
+                await CloseDriverAsync(svc, channel, op).ConfigureAwait(false);
                 InvalidateDiagnostics(channel);
                 op.Report(CanCloseStage.Closed);
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex)) { op.Set(CanCloseStage.Failed, ex); }
-            catch (Exception ex) { op.Done.TrySetException(ex); return; }
+            catch (Exception ex)
+            {
+                // 致命异常同样落 Failed，保证查询方看到终态；异常本身继续上抛。
+                op.Set(CanCloseStage.Failed, ex);
+                op.Done.TrySetException(ex);
+                return;
+            }
             op.Done.TrySetResult();
         }
 
-        private Task CloseDriverAsync(int channel, CloseOperation op)
+        // WaitingForGate 表示关闭尚未开始（正排队等切换门闩），由切换前的 DisconnectAll 收尾，不算未确认。
+        private static bool IsCloseUnconfirmed(CanCloseStage stage) => stage is
+            CanCloseStage.DrainingWrites or CanCloseStage.DisconnectingDriver
+            or CanCloseStage.DrainingNativeCalls or CanCloseStage.WaitingForReceiveExit
+            or CanCloseStage.ClosingHandle or CanCloseStage.Failed;
+
+        private static Task CloseDriverAsync(ICanService svc, int channel, CloseOperation op)
         {
-            var svc = _currentService;
             op.Report(CanCloseStage.DisconnectingDriver);
             return Task.Run(() => svc is ICanCloseProgress driver
                 ? driver.DisconnectWithProgressAsync(channel, op.Report, CancellationToken.None)
@@ -751,7 +790,7 @@ namespace Allinone.Services.Can.Manager
             lock (_closeState) _closeOperations[channel] = op = NewCloseOperation(channel);
             try
             {
-                await CloseDriverAsync(channel, op).ConfigureAwait(false);
+                await CloseDriverAsync(_currentService, channel, op).ConfigureAwait(false);
                 op.Report(CanCloseStage.Closed);
             }
             catch (Exception ex)
@@ -1506,6 +1545,13 @@ namespace Allinone.Services.Can.Manager
             Add(_sendLoopCts.Cancel);
             Add(_sendQueue.Dispose);
             steps.Enqueue(() => _switchLock.DisposeAsync().AsTask());
+            steps.Enqueue(() =>
+            {
+                // 门闩排空不再等于各独立关闭已完成。先加入它们，再枚举剩余句柄。
+                Task[] closing;
+                lock (_closeState) closing = _closeOperations.Values.Select(op => op.Done.Task).ToArray();
+                return Task.WhenAll(closing);
+            });
 
             // 门闩排空前仍可能切换驱动，因此在执行快照步骤时才读取当前驱动和通道。
             List<int> toStop = new(), toClose = new();
