@@ -868,16 +868,14 @@
                         VerticalAlignment="Center"
                         Style="{StaticResource ToolbarStatLabelStyle}"
                         Text="{Binding DbcStatusText, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis"
-                        ToolTip="{Binding DbcStatusText}" />
+                        TextTrimming="CharacterEllipsis" />
                     <TextBlock
                         MaxWidth="180"
                         Margin="0,0,10,0"
                         VerticalAlignment="Center"
                         Style="{StaticResource ToolbarStatLabelStyle}"
                         Text="{Binding TraceStatusText, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis"
-                        ToolTip="{Binding TraceStatusText}" />
+                        TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
 
@@ -1018,7 +1016,7 @@
                     TextAlignment="Left" />
                 <Border Grid.Column="17" Style="{StaticResource CanToolStatSeparatorStyle}" />
 
-                <!--  P2-3：最近一次结构化总线错误；宽度受限，超长时省略并用 ToolTip 展示全文  -->
+                <!--  P2-3：最近一次结构化总线错误；宽度受限，超长时省略  -->
                 <TextBlock
                     Grid.Column="18"
                     HorizontalAlignment="Left"
@@ -1031,8 +1029,7 @@
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="{Binding LastBusErrorText, Mode=OneWay}"
                     TextAlignment="Left"
-                    TextTrimming="CharacterEllipsis"
-                    ToolTip="{Binding LastBusErrorText}" />
+                    TextTrimming="CharacterEllipsis" />
                 </Grid>
             </Grid>
             </Grid>
@@ -1096,8 +1093,7 @@
                             <MenuItem
                                 Command="{Binding LoadDbcCommand}"
                                 Header="Load DBC…"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="加载 DBC 文件，按帧定义解码信号">
+                                Style="{StaticResource DataContextMenuItemStyle}">
                                 <MenuItem.Icon>
                                     <TextBlock
                                         FontFamily="Segoe MDL2 Assets"
@@ -1108,8 +1104,7 @@
                             <MenuItem
                                 Command="{Binding ClearDbcCommand}"
                                 Header="Clear DBC"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="清除已加载的 DBC">
+                                Style="{StaticResource DataContextMenuItemStyle}">
                                 <MenuItem.Icon>
                                     <TextBlock
                                         FontFamily="Segoe MDL2 Assets"
@@ -1121,8 +1116,7 @@
                             <MenuItem
                                 Command="{Binding ToggleRecordingCommand}"
                                 Header="{Binding RecordButtonText, StringFormat='Trace: {0}'}"
-                                Style="{StaticResource DataContextMenuItemStyle}"
-                                ToolTip="录制当前收发报文（CSV / ASC / BLF / candump）">
+                                Style="{StaticResource DataContextMenuItemStyle}">
                                 <MenuItem.Icon>
                                     <!--  未录制显示圆形 Record，录制中切换为方形 Stop  -->
                                     <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
@@ -1453,8 +1447,7 @@
                                                 Content="ExtFrame"
                                                 IsChecked="{Binding SendIsExtended}"
                                                 IsEnabled="{Binding IsExtFrameEditable}"
-                                                Style="{StaticResource LabeledCheckBoxStyle}"
-                                                ToolTip="发送扩展帧（29 位 ID）；Bus On 后锁定" />
+                                                Style="{StaticResource LabeledCheckBoxStyle}" />
                                         </Grid>
 
                                         <!--  第四行：发送模式 / 周期运行
@@ -1480,12 +1473,10 @@
                                                 Grid.Column="0"
                                                 SelectedValue="{Binding SendMode, Mode=TwoWay}"
                                                 SelectedValuePath="Content"
-                                                Style="{StaticResource PanelComboBoxStyle}"
-                                                ToolTip="周期运行中不可切换为 Single；请先取消“周期运行”">
+                                                Style="{StaticResource PanelComboBoxStyle}">
                                                 <ComboBoxItem
                                                     Content="{x:Static vm:CanSendMode.Single}"
-                                                    IsEnabled="{Binding DataContext.CanSelectSingleMode, ElementName=SendModeComboBox}"
-                                                    ToolTip="点击立即发送一帧；周期运行中不可切换">
+                                                    IsEnabled="{Binding DataContext.CanSelectSingleMode, ElementName=SendModeComboBox}">
                                                     <b:Interaction.Behaviors>
                                                         <behaviors:ComboBoxItemPreviewCommandBehavior Command="{Binding DataContext.SendCommand, ElementName=SendModeComboBox}" />
                                                     </b:Interaction.Behaviors>
@@ -1501,8 +1492,7 @@
                                                 Content="周期运行"
                                                 IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
                                                 IsEnabled="{Binding IsPeriodicSendMode}"
-                                                Style="{StaticResource LabeledCheckBoxStyle}"
-                                                ToolTip="勾选启动周期发送，取消停止" />
+                                                Style="{StaticResource LabeledCheckBoxStyle}" />
                                         </Grid>
 
                                         <!--  Data 区域：下方首行是 26px 高的输入行，11px 标题在其中垂直居中，
