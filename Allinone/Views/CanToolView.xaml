@@ -1008,7 +1008,7 @@
                     Grid.Column="15"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Error Frames: " />
+                    Text="Error Frame: " />
                 <TextBlock
                     Grid.Column="16"
                     HorizontalAlignment="Stretch"
@@ -1022,7 +1022,7 @@
                     Grid.Column="18"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Last Bus Err: " />
+                    Text="Last Bus Error: " />
                 <TextBlock
                     Grid.Column="19"
                     Margin="0,0,2,0"
