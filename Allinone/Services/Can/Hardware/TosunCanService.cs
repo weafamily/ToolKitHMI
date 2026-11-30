@@ -255,6 +255,8 @@ namespace Allinone.Services.Can.Hardware
         }
         // 最后一个通道的物理断开未确认；禁止再次配置/启动，直到同一上下文重试成功。
         private volatile bool _disconnectPending;
+        // 发生致命原生异常后库状态未知：不再调用任何厂商 API，保留库引用与连接所有权。
+        private volatile bool _libraryFaulted;
 
         /// <summary>
         /// 单个逻辑通道的运行时状态。
@@ -389,13 +391,10 @@ namespace Allinone.Services.Can.Hardware
             // 4b) 注销 USB 拔出回调（如果已注册）——库即将卸载重载，原生回调指针必须先失效
             UnregisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
             
-            // 5) 尝试断开硬件（可能失败，但必须尝试）；致命异常仍向上传播（AGENTS §5.2）
-            try { DisconnectOwnedConnection(-1, OfficialTsMasterApi.tsapp_disconnect); }
-            catch (Exception ex)
-            {
-                if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                _log?.Debug($"[TOSUN] 致命异常恢复时断开硬件失败: {ex.Message}");
-            }
+            // 5) 致命异常后不再调用原生断开：库状态未知，二次调用可能再次崩溃。
+            //    标记为未确认，Dispose 保留库引用与连接所有权，要求重启应用。
+            _libraryFaulted = true;
+            _disconnectPending = true;
             
             // 当前仍处在连接/断开事务中，并发诊断与原生回调不一定已退出。
             _log?.Error("[TOSUN] 运行库发生致命故障，请重启应用；库引用保留至安全释放");
@@ -2734,6 +2733,14 @@ namespace Allinone.Services.Can.Hardware
         {
             // 探测失败或初始化已回滚的实例从未拥有库，不能断开另一个实例的连接。
             if (!_ownsLibraryReference) return;
+
+            // 致命异常后库状态未知：不调用厂商断开、不卸载，保留引用并等待进程结束。
+            if (_libraryFaulted)
+            {
+                _log?.Error("[TOSUN] 运行库已因致命异常停用，保留库引用与连接所有权；请重启应用");
+                return;
+            }
+
             lock (_chLock)
             {
                 foreach (var c in _channels.Values) { c.IsReceiving = false; c.Cts?.Cancel(); c.Cts?.Dispose(); }

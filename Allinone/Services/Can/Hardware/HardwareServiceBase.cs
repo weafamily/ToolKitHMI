@@ -26,7 +26,7 @@ namespace Allinone.Services.Can.Hardware
     /// 修复 P2-7 增强：注入 ILogService 并转发给内部 CanMessageSubject，让硬件层观察者异常走统一日志。
     /// </summary>
     public abstract class HardwareServiceBase : ICanService, ICanTransmitter, ICanCapabilityProvider,
-        ICanFilterControl, ICyclicTx, ICanBusErrorSource, ICanTxFlowSignal
+        ICanFilterControl, ICyclicTx, ICanBusErrorSource, ICanTxFlowSignal, ICanCloseProgress
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
         /// <summary>独立的连接代次：相同配置重开时旧故障任务不能清理新句柄。</summary>
@@ -280,7 +280,14 @@ namespace Allinone.Services.Can.Hardware
             finally { _connectLock.Release(); }
         }
 
-        public async Task DisconnectAsync(int channel, CancellationToken ct = default)
+        public Task DisconnectAsync(int channel, CancellationToken ct = default)
+            => DisconnectCoreAsync(channel, null, ct);
+
+        /// <inheritdoc />
+        public Task DisconnectWithProgressAsync(int channel, Action<CanCloseStage> report, CancellationToken ct)
+            => DisconnectCoreAsync(channel, report, ct);
+
+        private async Task DisconnectCoreAsync(int channel, Action<CanCloseStage>? report, CancellationToken ct)
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
@@ -291,9 +298,11 @@ namespace Allinone.Services.Can.Hardware
                 if (_connectedChannels.TryGetValue(channel, out var active))
                 {
                     Interlocked.Exchange(ref active.Faulted, 1);
+                    report?.Invoke(CanCloseStage.DrainingWrites);
                     await active.Writes.CloseAsync().ConfigureAwait(false);
                 }
-                await DisconnectHardwareAsync(channel, ct);
+                report?.Invoke(CanCloseStage.DisconnectingDriver);
+                await DisconnectHardwareTrackedAsync(channel, report, ct).ConfigureAwait(false);
                 TryRemoveChannel(channel);
                 MessageSubject.NotifyChannelStatus(this,
                     new ChannelStatusInfo(channel, ChannelConnectionState.Disconnected));
@@ -525,6 +534,8 @@ namespace Allinone.Services.Can.Hardware
         // ---- 子类需实现的硬件操作 ----
         protected abstract Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct);
         protected abstract Task DisconnectHardwareAsync(int channel, CancellationToken ct);
+        protected virtual Task DisconnectHardwareTrackedAsync(int channel, Action<CanCloseStage>? report, CancellationToken ct)
+            => DisconnectHardwareAsync(channel, ct);
         protected abstract Task<bool> IsChannelConnected(int channel);
         protected abstract Task StartReceiveHardwareAsync(int channel, CancellationToken ct);
         protected abstract Task StopReceiveHardwareAsync(int channel, CancellationToken ct);

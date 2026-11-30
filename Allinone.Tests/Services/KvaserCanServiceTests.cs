@@ -10,6 +10,7 @@ using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Hardware;
+using Allinone.Services.Can.Manager;
 using Allinone.Tests.TestInfrastructure;
 using Kvaser.CanLib;
 using Xunit;
@@ -79,24 +80,73 @@ namespace Allinone.Tests.Services
             var method = ((ReadDelegate)Read);
             reader.SetValue(service, method.Method.CreateDelegate(reader.FieldType, method.Target));
             typeof(KvaserCanService).GetField("_closeHandle", fields)!.SetValue(service, close);
+            var factory = new Mock<ICanServiceFactory>();
+            factory.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(service);
+            using var manager = new CanServiceManager(factory.Object);
             try
             {
                 await service.StartReceiveAsync(0);
                 await readEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                var cleanup = service.DisconnectAsync(0);
-                await Assert.ThrowsAsync<TimeoutException>(() => cleanup.WaitAsync(TimeSpan.FromMilliseconds(50)));
+                var reading = await manager.CloseChannelAsync(0, TimeSpan.FromMilliseconds(150))
+                    .WaitAsync(TimeSpan.FromSeconds(3));
+                reading.Stage.Should().Be(CanCloseStage.DrainingNativeCalls);
+                reading.Generation.Should().BePositive();
+                reading.Hardware.Should().Be(CanHardwareType.KVASER);
+                manager.GetCloseStatus(0)!.Elapsed.Should().BeGreaterThanOrEqualTo(reading.Elapsed);
                 closes.Should().Be(0, "读取仍占用句柄");
                 readGate.Set();
                 await closeEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                await Assert.ThrowsAsync<TimeoutException>(() => cleanup.WaitAsync(TimeSpan.FromMilliseconds(50)));
+                var closing = await manager.CloseChannelAsync(0, TimeSpan.Zero);
+                closing.Stage.Should().Be(CanCloseStage.ClosingHandle);
+                closing.Generation.Should().Be(reading.Generation);
+                closes.Should().Be(1);
                 service.GetConnectedChannels().Should().Equal(0);
                 cts.Token.IsCancellationRequested.Should().BeTrue();
                 closeGate.Set();
-                await cleanup.WaitAsync(TimeSpan.FromSeconds(3));
+                (await manager.CloseChannelAsync(0, TimeSpan.FromSeconds(3))).Stage.Should().Be(CanCloseStage.Closed);
                 closes.Should().Be(1);
                 service.GetConnectedChannels().Should().BeEmpty();
             }
             finally { readGate.Set(); closeGate.Set(); }
+        }
+
+        [Fact]
+        public async Task CloseStuck_DisconnectReportsUnconfirmed_ThenRetryJoinsSingleClose()
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            using var closeGate = new ManualResetEventSlim();
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var timeoutField = typeof(KvaserCanService).GetField("_receiveExitTimeout", fields)!;
+            timeoutField.SetValue(service, TimeSpan.FromMilliseconds(50));
+
+            int closes = 0;
+            typeof(KvaserCanService).GetField("_closeHandle", fields)!
+                .SetValue(service, (Func<int, Canlib.canStatus>)(_ =>
+                {
+                    Interlocked.Increment(ref closes);
+                    return closeGate.Wait(TimeSpan.FromSeconds(8))
+                        ? Canlib.canStatus.canOK
+                        : Canlib.canStatus.canERR_TIMEOUT;
+                }));
+
+            try
+            {
+                // 关闭卡住：调用方在有限时间内得到“关闭未确认”，而不是永久挂起。
+                var failure = await Assert.ThrowsAsync<CanServiceException>(() => service.DisconnectAsync(0));
+                failure.Message.Should().Contain("关闭未确认");
+                service.GetConnectedChannels().Should().Equal(0);
+                closes.Should().Be(1, "关闭事务已提交但尚未完成");
+
+                // 恢复后重试应加入同一次关闭事务，而不是再次 canClose。
+                timeoutField.SetValue(service, TimeSpan.FromSeconds(2));
+                var retry = service.DisconnectAsync(0);
+                closeGate.Set();
+                await retry;
+                service.GetConnectedChannels().Should().BeEmpty();
+                closes.Should().Be(1);
+            }
+            finally { closeGate.Set(); }
         }
 
         private delegate Canlib.canStatus ReadDelegate(int handle, byte[] buffer, out int id, out int dlc,

@@ -187,14 +187,14 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void Unconnected_QueriesReturnUnknownAndNull()
+        public async Task Unconnected_QueriesReturnUnknownAndNull()
         {
             if (NativeCanTestGate.SkipNativeServices) return;
 
             using var service = new TosunCanService();
 
-            service.GetBusStateAsync(0).GetAwaiter().GetResult().Should().Be(CanBusState.Unknown);
-            service.GetErrorCountersAsync(0).GetAwaiter().GetResult().Should().BeNull();
+            (await service.GetBusStateAsync(0)).Should().Be(CanBusState.Unknown);
+            (await service.GetErrorCountersAsync(0)).Should().BeNull();
         }
 
         [Fact]

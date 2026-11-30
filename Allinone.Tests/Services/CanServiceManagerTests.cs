@@ -160,6 +160,30 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task CloseSnapshot_FailureRetryAndReconnect_AreScopedToGeneration()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            var error = new CanServiceException("canClose failed", -12);
+            _serviceMock.SetupSequence(s => s.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(error).Returns(Task.CompletedTask).Returns(Task.CompletedTask);
+            using var manager = new CanServiceManager(_factoryMock.Object);
+            await ConnectForSendAsync(manager);
+            var wait = TimeSpan.FromSeconds(3);
+            var failed = await manager.CloseChannelAsync(0, wait);
+            failed.Stage.Should().Be(CanCloseStage.Failed);
+            failed.Error.Should().BeSameAs(error);
+            manager.GetCloseStatus(0).Should().Be(failed);
+            var retry = await manager.CloseChannelAsync(0, wait);
+            retry.Stage.Should().Be(CanCloseStage.Closed);
+            retry.Generation.Should().Be(failed.Generation);
+            await ConnectForSendAsync(manager);
+            manager.GetCloseStatus(0).Should().BeNull();
+            var next = await manager.CloseChannelAsync(0, wait);
+            next.Generation.Should().BeGreaterThan(retry.Generation);
+            next.Stage.Should().Be(CanCloseStage.Closed);
+        }
+
+        [Fact]
         public async Task Shutdown_DrainsSubmittedWriteAndRetriesOnlyUnconfirmedChannel()
         {
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

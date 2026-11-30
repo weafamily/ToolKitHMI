@@ -101,6 +101,8 @@ public class CanToolViewModelTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
         _canManagerMock.Setup(m => m.DisconnectChannelAsync(0, It.IsAny<CancellationToken>())).Returns(release.Task);
+        _canManagerMock.Setup(m => m.GetCloseStatus(0)).Returns(new CanCloseSnapshot(
+            CanHardwareType.KVASER, 0, 7, CanCloseStage.DrainingNativeCalls, TimeSpan.FromSeconds(3)));
         var toggle = typeof(CanToolViewModel).GetMethod("ToggleBusAsync",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         Task Toggle() => (Task)toggle.Invoke(vm, null)!;
@@ -112,7 +114,7 @@ public class CanToolViewModelTests
             {
                 vm.IsBusOn.Should().BeTrue();
                 vm.ToggleBusCommand.CanExecute(null).Should().BeTrue();
-                vm.DisconnectNotice.Should().Contain("关闭未确认");
+                vm.DisconnectNotice.Should().Contain("关闭未确认").And.Contain("DrainingNativeCalls");
                 vm.CanSendEnabled.Should().BeFalse();
                 return Toggle();
             });

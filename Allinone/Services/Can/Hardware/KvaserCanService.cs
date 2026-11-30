@@ -76,6 +76,8 @@ namespace Allinone.Services.Can.Hardware
         private readonly Func<int, Canlib.canStatus> _busOff = Canlib.canBusOff;
         // 最终释放仍未确认关闭时，宁可保留库引用与回调，也不让原生侧调用已回收的委托。
         private static readonly System.Collections.Concurrent.ConcurrentBag<ChannelRuntime> UnconfirmedHandles = new();
+        // 直接调用驱动的等待预算。Manager 的观察预算独立于真实关闭任务。
+        private TimeSpan _receiveExitTimeout = TimeSpan.FromSeconds(2);
 
         /// <summary>CANlib 事件回调（P1-3）：仅做唤醒，不做业务处理。</summary>
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -97,6 +99,8 @@ namespace Allinone.Services.Can.Hardware
             public CancellationTokenSource? Cts { get; set; }
             public CancellationTokenSource? ReceiveCts { get; set; }
             public Task? ReceiveTask { get; set; }
+            // 同一句柄的关闭只执行一次；调用方超时后重试会加入同一事务。
+            public Task? CloseTask { get; set; }
             public bool IsOpen => Handle >= 0 && (Cts?.IsCancellationRequested ?? true) == false;
 
             // ── P1-3：事件驱动接收（注册成功才启用；失败回退轮询）──
@@ -581,7 +585,10 @@ namespace Allinone.Services.Can.Hardware
                 _log?.Warn($"[Kvaser] 通道 {channel} 设置硬件接收过滤失败: {status}（回退软件过滤）");
         }
 
-        protected override async Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+        protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+            => DisconnectHardwareTrackedAsync(channel, null, ct);
+
+        protected override async Task DisconnectHardwareTrackedAsync(int channel, Action<CanCloseStage>? report, CancellationToken ct)
         {
             ChannelRuntime? rt;
             lock (_channels)
@@ -590,20 +597,55 @@ namespace Allinone.Services.Can.Hardware
                     return;
             }
 
-            // 1. 取消接收任务
+            // 超时只能停止观察；持有原生租约期间绝不并发执行 canBusOff/canClose。
             var drained = rt.Calls.CloseAsync();
             rt.Cts?.Cancel();
-            await drained.ConfigureAwait(false);
-
-            await WaitReceiveExitAsync(rt).ConfigureAwait(false);
-            await Task.Run(() => RunNative(() => CloseNativeHandle(rt, channel)), CancellationToken.None).ConfigureAwait(false);
-            ReleaseRuntime(rt);
-            lock (_channels)
+            var stage = CanCloseStage.DrainingNativeCalls;
+            async Task ObserveAsync(Task task)
             {
-                _channels.Remove(channel);
-                _channelCounters.Remove(channel);
-                _busStatsSamplers.Remove(channel);
+                if (report == null) await task.WaitAsync(_receiveExitTimeout).ConfigureAwait(false);
+                else await task.ConfigureAwait(false);
             }
+            try
+            {
+                report?.Invoke(stage);
+                await ObserveAsync(drained).ConfigureAwait(false);
+                stage = CanCloseStage.WaitingForReceiveExit;
+                report?.Invoke(stage);
+                await ObserveAsync(WaitReceiveExitAsync(rt)).ConfigureAwait(false);
+                stage = CanCloseStage.DisconnectingDriver;
+                report?.Invoke(stage);
+                await ObserveAsync(GetOrStartCloseTask(rt, channel, report)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                throw new CanServiceException(
+                    $"[Kvaser] Ch{channel} 关闭未确认：{stage}，可再次重试断开",
+                    hardwareType: "Kvaser", domain: CanErrorDomain.Kvaser);
+            }
+        }
+
+        private Task GetOrStartCloseTask(ChannelRuntime rt, int channel, Action<CanCloseStage>? report)
+        {
+            // 入口受基类连接门闩串行化。由下一次调用判定是否重试，不让工作线程重置字段。
+            if (rt.CloseTask is { IsFaulted: false } pending) return pending;
+
+            var task = Task.Run(() =>
+            {
+                RunNative(() => CloseNativeHandle(rt, channel, report));
+                ReleaseRuntime(rt);
+
+                lock (_channels)
+                {
+                    _channels.Remove(channel);
+                    _channelCounters.Remove(channel);
+                    _busStatsSamplers.Remove(channel);
+                }
+            }, CancellationToken.None);
+            _ = task.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            rt.CloseTask = task;
+            return task;
         }
 
         /// <inheritdoc />
@@ -617,14 +659,14 @@ namespace Allinone.Services.Can.Hardware
         {
             if (rt.ReceiveTask == null) return;
             try { await rt.ReceiveTask.ConfigureAwait(false); }
-            catch (OperationCanceledException) when (rt.Cts?.IsCancellationRequested == true) { }
+            catch (OperationCanceledException) when (rt.Cts?.IsCancellationRequested == true) { return; }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
                 _log?.Warn($"[Kvaser] 句柄 {rt.Handle} 接收任务异常结束，继续关闭: {ex.Message}");
             }
         }
 
-        private void CloseNativeHandle(ChannelRuntime rt, int channel)
+        private void CloseNativeHandle(ChannelRuntime rt, int channel, Action<CanCloseStage>? report = null)
         {
             // 辅助操作失败不跳过 canClose；只有关闭结果能终结句柄所有权。
             void TryCleanup(string operation, Func<int> call)
@@ -642,6 +684,7 @@ namespace Allinone.Services.Can.Hardware
             if (rt.NotifyCallback != null)
                 TryCleanup("注销 RX", () => SetNotifyCallbackNative(rt.Handle, null, IntPtr.Zero, 0));
             TryCleanup("canBusOff", () => (int)_busOff(rt.Handle));
+            report?.Invoke(CanCloseStage.ClosingHandle);
             var status = _closeHandle(rt.Handle);
             if (status == Canlib.canStatus.canERR_INVHANDLE)
                 _log?.Warn($"[Kvaser] Ch{channel} 句柄 {rt.Handle} 已失效 ({status})");
@@ -1755,6 +1798,15 @@ namespace Allinone.Services.Can.Hardware
             foreach (var rt in channels) rt.Cts?.Cancel();
             await Task.WhenAll(channels.Select(rt => rt.Calls.CloseAsync())).ConfigureAwait(false);
             await Task.WhenAll(channels.Select(WaitReceiveExitAsync)).ConfigureAwait(false);
+            foreach (var rt in channels)
+            {
+                if (rt.CloseTask == null) continue;
+                try { await rt.CloseTask.ConfigureAwait(false); }
+                catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                {
+                    _log?.Warn($"[Kvaser] 后台关闭失败，最终释放时重试: {ex.Message}");
+                }
+            }
         }
 
         /// <summary>最终关闭未确认时保活句柄、回调和库引用，避免不安全卸载。</summary>

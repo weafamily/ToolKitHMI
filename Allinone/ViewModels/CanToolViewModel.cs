@@ -83,6 +83,7 @@ namespace Allinone.ViewModels
         private readonly object _busErrorLogLock = new();
         private bool _isConnecting;
         private Task? _disconnectTask;
+        private int _disconnectChannel = -1;
         private string _disconnectNotice = string.Empty;
 
         /// <summary>通道关闭未确认时显示原因；不把调用方等待超时当成硬件关闭。</summary>
@@ -2287,12 +2288,24 @@ namespace Allinone.ViewModels
             }
             catch (TimeoutException) when (!close.IsCompleted)
             {
-                DisconnectNotice = "关闭未确认：驱动仍在收尾，可再次检查";
+                // 复核一次：关闭可能恰好在超时检查后完成，避免残留“未确认”提示禁用发送。
+                if (!close.IsCompleted)
+                {
+                    var status = _canManager.GetCloseStatus(_disconnectChannel);
+                    DisconnectNotice = status == null ? "关闭未确认：驱动仍在收尾，可再次检查"
+                        : $"关闭未确认：{status.Hardware} Ch{status.Channel} #{status.Generation} " +
+                          $"{status.Stage}（{status.Elapsed.TotalSeconds:F1}s）";
+                }
                 throw;
             }
             finally
             {
-                if (close.IsCompleted && ReferenceEquals(_disconnectTask, close)) _disconnectTask = null;
+                if (close.IsCompleted && ReferenceEquals(_disconnectTask, close))
+                {
+                    _disconnectTask = null;
+                    if (close.Status == TaskStatus.RanToCompletion && DisconnectNotice.Length != 0)
+                        DisconnectNotice = string.Empty;
+                }
             }
         }
 
@@ -2302,7 +2315,7 @@ namespace Allinone.ViewModels
             try
             {
                 DisconnectNotice = "正在关闭总线";
-                var ch = _canManager.GetConnectedChannel();
+                var ch = _disconnectChannel = _canManager.GetConnectedChannel();
                 if (ch >= 0)
                     await Task.Run(() => _canManager.DisconnectChannelAsync(ch), CancellationToken.None);
                 if (ReferenceEquals(observer, _observer) || _observer == null)

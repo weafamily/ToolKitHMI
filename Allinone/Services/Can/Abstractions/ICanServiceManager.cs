@@ -20,7 +20,7 @@ namespace Allinone.Services.Can.Abstractions
     /// 避免同步等待发送循环/派发循环退出造成界面卡顿。
     /// </para>
     /// </summary>
-    public interface ICanServiceManager : IDisposable, IAsyncDisposable
+    public interface ICanServiceManager : IDisposable, IAsyncDisposable, ICanCloseMonitor
     {
         /// <summary>当前硬件类型</summary>
         CanHardwareType CurrentHardwareType { get; }
@@ -101,7 +101,7 @@ namespace Allinone.Services.Can.Abstractions
         /// </summary>
         Task<CanOperationResult> ConnectChannelDetailedAsync(CanChannelConfig config, CancellationToken ct = default);
 
-        /// <summary>断开指定通道</summary>
+        /// <summary>等待当前关闭完成；取消只放弃等待。需要有界观察时使用 CloseChannelAsync。</summary>
         Task DisconnectChannelAsync(int channel, CancellationToken ct = default);
 
         /// <summary>

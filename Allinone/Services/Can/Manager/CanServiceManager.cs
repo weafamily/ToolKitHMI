@@ -498,6 +498,12 @@ namespace Allinone.Services.Can.Manager
                 }
                 finally { _serviceLock.ExitWriteLock(); }
 
+                lock (_closeState)
+                {
+                    _closeHardware = newType;
+                    _closeOperations.Clear();
+                    _generations.Clear();
+                }
                 // 切换驱动后旧快照立即失效，避免短暂返回上一驱动的诊断值
                 InvalidateAllDiagnostics();
 
@@ -569,6 +575,12 @@ namespace Allinone.Services.Can.Manager
                     return CanOperationResult.Fail(ex.Message, ex);
                 }
 
+                // 即使打开失败也可能留下回滚待清理的句柄，不能复用上次的 Closed 快照。
+                lock (_closeState)
+                {
+                    _generations[config.ChannelNumber] = ++_nextGeneration;
+                    _closeOperations.Remove(config.ChannelNumber);
+                }
                 var previous = await RetireSendSessionAsync(config.ChannelNumber);
                 bool ok;
                 try { ok = await svc.ConnectAsync(config, ct); }
@@ -630,18 +642,124 @@ namespace Allinone.Services.Can.Manager
         /// </summary>
         public async Task DisconnectChannelAsync(int channel, CancellationToken ct = default)
         {
-            ThrowIfDisposed();
+            var op = StartClose(channel, ct);
+            await op.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+            if (op.Status.Error is { } error) ExceptionDispatchInfo.Capture(error).Throw();
+        }
 
-            // P1-26：RAII 作用域句柄——断开期间切换/连接自动互斥
-            using var gate = await _switchLock.AcquireAsync(ct);
-            var svc = GetCurrentService(out _);
-            if (!IsCurrentServiceAvailable)
-                return;  // 服务不可用时静默返回，断开操作无需报错
-            // P2-2：主动断开后不再做 BusOff 自动恢复
-            _recoverySessions.TryRemove(channel, out _);
-            await RetireSendSessionAsync(channel);
-            await svc.DisconnectAsync(channel, ct);
-            InvalidateDiagnostics(channel);
+        /// <summary>一次连接的关闭尝试；单个后台任务写入阶段，读取者只取不可变快照。</summary>
+        private sealed class CloseOperation(CanHardwareType hardware, int channel, long generation)
+        {
+            private readonly long _started = Stopwatch.GetTimestamp();
+            internal readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private volatile CanCloseSnapshot _status = new(hardware, channel, generation, CanCloseStage.WaitingForGate, TimeSpan.Zero);
+            internal CanCloseSnapshot Status
+            {
+                get
+                {
+                    var state = _status;
+                    return state.Stage is CanCloseStage.Closed or CanCloseStage.Failed ? state
+                        : state with { Elapsed = Stopwatch.GetElapsedTime(_started) };
+                }
+            }
+            internal void Report(CanCloseStage stage) => Set(stage, null);
+            internal void Set(CanCloseStage stage, Exception? error) =>
+                _status = _status with { Stage = stage, Elapsed = Stopwatch.GetElapsedTime(_started), Error = error };
+        }
+
+        // 只保护连接代次及其唯一关闭操作。查询不获取切换门闩或驱动锁。
+        private readonly object _closeState = new();
+        private CanHardwareType _closeHardware = CanHardwareType.KVASER;
+        private long _nextGeneration;
+        private readonly Dictionary<int, long> _generations = new();
+        private readonly Dictionary<int, CloseOperation> _closeOperations = new();
+
+        /// <inheritdoc />
+        public CanCloseSnapshot? GetCloseStatus(int channel)
+        {
+            lock (_closeState) return _closeOperations.GetValueOrDefault(channel)?.Status;
+        }
+
+        /// <inheritdoc />
+        public async Task<CanCloseSnapshot> CloseChannelAsync(int channel, TimeSpan wait, CancellationToken ct = default)
+        {
+            if (wait < TimeSpan.Zero || wait.TotalMilliseconds > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(wait));
+            var op = StartClose(channel, ct);
+            try { await op.Done.Task.WaitAsync(wait, ct).ConfigureAwait(false); }
+            catch (TimeoutException) { return op.Status; }
+            return op.Status;
+        }
+
+        private CloseOperation StartClose(int channel, CancellationToken ct)
+        {
+            ThrowIfDisposed();
+            ct.ThrowIfCancellationRequested();
+            CloseOperation op;
+            lock (_closeState)
+            {
+                if (_closeOperations.TryGetValue(channel, out var previous) &&
+                    (!previous.Done.Task.IsCompleted || previous.Status.Stage != CanCloseStage.Failed)) return previous;
+                op = NewCloseOperation(channel);
+                _closeOperations[channel] = op;
+            }
+            _ = ExecuteCloseAsync(channel, op);
+            return op;
+        }
+
+        // 在 _closeState 锁内调用。未通过 Manager 打开的句柄在首次观察时取得代次。
+        private CloseOperation NewCloseOperation(int channel)
+        {
+            if (!_generations.TryGetValue(channel, out var generation))
+                _generations[channel] = generation = ++_nextGeneration;
+            return new(_closeHardware, channel, generation);
+        }
+
+        private async Task ExecuteCloseAsync(int channel, CloseOperation op)
+        {
+            try
+            {
+                using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
+                lock (_closeState)
+                    if (!ReferenceEquals(_closeOperations.GetValueOrDefault(channel), op))
+                        throw new CanServiceException("关闭请求所属的连接已被替换", domain: CanErrorDomain.Manager);
+                _recoverySessions.TryRemove(channel, out _);
+                op.Report(CanCloseStage.DrainingWrites);
+                await RetireSendSessionAsync(channel).ConfigureAwait(false);
+                await CloseDriverAsync(channel, op).ConfigureAwait(false);
+                InvalidateDiagnostics(channel);
+                op.Report(CanCloseStage.Closed);
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex)) { op.Set(CanCloseStage.Failed, ex); }
+            catch (Exception ex) { op.Done.TrySetException(ex); return; }
+            op.Done.TrySetResult();
+        }
+
+        private Task CloseDriverAsync(int channel, CloseOperation op)
+        {
+            var svc = _currentService;
+            op.Report(CanCloseStage.DisconnectingDriver);
+            return Task.Run(() => svc is ICanCloseProgress driver
+                ? driver.DisconnectWithProgressAsync(channel, op.Report, CancellationToken.None)
+                : svc.DisconnectAsync(channel, CancellationToken.None), CancellationToken.None);
+        }
+
+        // 退出已排空并永久关闭切换门闩，不能再通过 StartClose 重新获取它。
+        private async Task CloseDuringShutdownAsync(int channel)
+        {
+            CloseOperation op;
+            lock (_closeState) _closeOperations[channel] = op = NewCloseOperation(channel);
+            try
+            {
+                await CloseDriverAsync(channel, op).ConfigureAwait(false);
+                op.Report(CanCloseStage.Closed);
+            }
+            catch (Exception ex)
+            {
+                op.Set(CanCloseStage.Failed, ex);
+                throw;
+            }
+            finally { op.Done.TrySetResult(); }
         }
 
         private async Task<CanSendSession?> RetireSendSessionAsync(int channel)
@@ -1407,8 +1525,7 @@ namespace Allinone.Services.Can.Manager
                 foreach (int channel in _sendSessions.Keys)
                     await RetireSendSessionAsync(channel).ConfigureAwait(false);
             });
-            steps.Enqueue(() => RunPendingChannelsAsync(toClose,
-                ch => _currentService.DisconnectAsync(ch, CancellationToken.None), "断开通道"));
+            steps.Enqueue(() => RunPendingChannelsAsync(toClose, CloseDuringShutdownAsync, "断开通道"));
             Add(() =>
             {
                 if (_internalForwarder != null) _currentService.DetachObserver(_internalForwarder);
