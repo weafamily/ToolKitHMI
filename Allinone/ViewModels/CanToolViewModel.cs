@@ -201,6 +201,8 @@ namespace Allinone.ViewModels
         private readonly object _mergeLock = new();
         private Timer? _statisticsTimer;
         private int _isFlushing;
+        /// <summary>报文清空代次：递增后在途刷新批次失效，避免清空后旧帧回填。</summary>
+        private int _clearGeneration;
         /// <summary>OpenTMaster 按钮消抖：上次点击时间戳（ms）</summary>
         private long _lastOpenGuiClickMs;
         private DispatcherTimer? _batchTimer;
@@ -284,6 +286,7 @@ namespace Allinone.ViewModels
             LoadDbcCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(LoadDbcAsync, OnCommandFailure));
             ClearDbcCommand = new DelegateCommand(() => ClearDbc());
+            ClearMessagesCommand = new DelegateCommand(() => ClearMessages());
             ToggleRecordingCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure));
 
@@ -598,6 +601,18 @@ namespace Allinone.ViewModels
             ClearDecodedSignals(Messages);
 
             LogInfo("[CAN] DBC 已清除");
+        }
+
+        /// <summary>清空报文表格，同时丢弃待刷新队列与合并索引，后续报文正常显示。</summary>
+        private void ClearMessages()
+        {
+            // 递增代次，使已出队但尚未提交的旧批次失效。
+            Interlocked.Increment(ref _clearGeneration);
+            _messageQueue.Clear();
+            _mergeDict.Clear();
+            Messages.ClearItemsBatch();
+
+            LogInfo("[CAN] 报文列表已清空");
         }
 
         /// <summary>清空指定报文集合中已缓存的解码文本（不发通知删除行，仅逐行置空）。</summary>
@@ -1226,6 +1241,9 @@ namespace Allinone.ViewModels
 
         /// <summary>清除已加载的 DBC。</summary>
         public ICommand ClearDbcCommand { get; }
+
+        /// <summary>清空报文表格。</summary>
+        public ICommand ClearMessagesCommand { get; }
 
         /// <summary>开始/停止 Trace 录制。</summary>
         public ICommand ToggleRecordingCommand { get; }
@@ -1897,10 +1915,12 @@ namespace Allinone.ViewModels
             {
                 var batch = new List<CanMessageModel>(_messageQueue.Count);
                 while (_messageQueue.TryDequeue(out var model)) batch.Add(model);
+                int generation = Volatile.Read(ref _clearGeneration);
                 var groups = await Task.Run(() => batch.GroupBy(m => m.MergeKey)
                     .Select(g => (Latest: g.Last(), Count: (uint)g.Count())).ToArray(), ct);
-                // 即使后台已经完成，排队期间断开的旧批次也不能污染新会话的合并索引。
-                if (ct.IsCancellationRequested) return;
+                // 即使后台已经完成，排队期间断开的旧批次也不能污染新会话的合并索引；
+                // 期间用户清空报文时，该批次同样作废，避免清空后旧帧回填。
+                if (ct.IsCancellationRequested || Volatile.Read(ref _clearGeneration) != generation) return;
                 var toAdd = new List<CanMessageModel>();
                 foreach (var (src, count) in groups)
                 {

@@ -875,6 +875,22 @@ public class CanToolViewModelTests
         vm.Messages[0].DecodedSignals.Should().BeEmpty("历史行不应继续显示旧解码结果");
     }
 
+    [Fact]
+    public async Task ClearMessagesCommand_RemovesAllRows()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.Messages.Add(MakeModel("a|0x100|Tx"));
+            vm.Messages.Add(MakeModel("b|0x200|Tx"));
+
+            vm.ClearMessagesCommand.Execute(null);
+        });
+
+        vm.Messages.Should().BeEmpty("清空报文应移除全部行");
+    }
+
     private static CanMessageModel MakeModel(string mergeKey) => new()
     {
         MergeKey = mergeKey,

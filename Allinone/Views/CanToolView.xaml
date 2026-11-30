@@ -1113,6 +1113,17 @@
                                         Text="&#xE74D;" />
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <MenuItem
+                                Command="{Binding ClearMessagesCommand}"
+                                Header="Clear Messages"
+                                Style="{StaticResource DataContextMenuItemStyle}">
+                                <MenuItem.Icon>
+                                    <TextBlock
+                                        FontFamily="Segoe MDL2 Assets"
+                                        FontSize="14"
+                                        Text="&#xE894;" />
+                                </MenuItem.Icon>
+                            </MenuItem>
                             <Separator Style="{StaticResource DataContextMenuSeparatorStyle}" />
                             <MenuItem
                                 Command="{Binding ToggleRecordingCommand}"
