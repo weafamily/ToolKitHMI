@@ -120,6 +120,13 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>FIFO 接收最大连续错误数（仅 FIFO 模式，当前未启用）</summary>
         private const int MaxReceiveErrors = 10;
 
+        /// <summary>
+        /// TSMaster 错误帧的标志 ID：驱动以 rawId=0xFFFFFFFF 推送总线错误事件
+        /// （ACK/位填充/CRC 等），它不是有效报文 ID，必须精确匹配后再丢弃，
+        /// 避免与合法 29 位 ID 0x1FFFFFFF 混淆。
+        /// </summary>
+        private const uint ErrorFrameIdentifier = 0xFFFFFFFF;
+
         #endregion
 
         private static int _libRefCount;
@@ -242,6 +249,10 @@ namespace Allinone.Services.Can.Hardware
         // ── RX 错误帧事件计数（TSMaster 官方机制：错误帧以 rawId=0xFFFFFFFF 回调推送，
         //    ACK 错误 / 位填充 / CRC 等总线错误事件，仅在 UI 提示，不入业务流）──
         private long _rxErrorFrameCount;
+
+        /// <summary>错误帧日志节流：上次输出日志时的累计值与 TickCount64 时间戳。</summary>
+        private long _errorFrameLogTotal;
+        private long _errorFrameLogLastTick;
 
         // ── 热路径日志采样计数（逐帧日志会淹没日志并产生插值分配，按 1/256 采样）──
         private long _txLogCounter;
@@ -1508,6 +1519,8 @@ namespace Allinone.Services.Can.Hardware
                     }
                     // RX 错误帧计数基线清零（重连后重新累计）
                     Interlocked.Exchange(ref _rxErrorFrameCount, 0);
+                    Interlocked.Exchange(ref _errorFrameLogTotal, 0);
+                    Interlocked.Exchange(ref _errorFrameLogLastTick, 0);
                     _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000.0f}k" +
                                (config.IsCanFdEnabled ? $" FD:{config.FdBaudrate / 1000.0f}k BRS={config.EnableBitRateSwitch}" : "") +
                                $" device={deviceName}({deviceSubType})");
@@ -1664,6 +1677,44 @@ namespace Allinone.Services.Can.Hardware
             return Task.CompletedTask;
         }
 
+        /// <summary>
+        /// 统一处理 TOSUN 错误帧：累计 RX 错误帧计数并上报结构化错误事件。
+        /// Callback 与 FIFO 两条接收路径共用，避免路径间行为不一致。
+        /// </summary>
+        private void HandleErrorFrame(int channel, uint rawId, byte fdlc, long timeUs)
+        {
+            long total = Interlocked.Increment(ref _rxErrorFrameCount);
+            LogErrorFrameThrottled(channel, rawId, fdlc, total);
+
+            // 阶段 4 / P2-1：结构化错误事件。TOSUN 只给出“错误帧”标志，
+            // 不提供具体子类型；按官方工具同源语义（ACK 错误为主）归入 Ack，并标注驱动限制。
+            FireBusError(new CanBusError(
+                channel,
+                CalibrateTimestamp(timeUs),
+                CanBusErrorKind.ErrorFrame,
+                rawId,
+                $"FDLC={fdlc}（驱动未提供错误子类型，按 ACK/总线错误归类）",
+                ErrorFrameKind: CanErrorFrameKind.Ack));
+        }
+
+        /// <summary>
+        /// 错误帧日志节流：首条立即记录；之后最多每秒汇总一条（带区间增量）。
+        /// 无 ACK / 总线干扰时错误帧可达数千条/秒，逐条 DEBUG 曾使日志在 25 秒内膨胀到 10MB+。
+        /// 仅影响日志输出，错误计数与结构化事件不变。
+        /// </summary>
+        private void LogErrorFrameThrottled(int channel, uint rawId, byte fdlc, long total)
+        {
+            long now = Environment.TickCount64;
+            if (total != 1 && now - Volatile.Read(ref _errorFrameLogLastTick) < 1000)
+                return;
+
+            Interlocked.Exchange(ref _errorFrameLogLastTick, now);
+            long previousTotal = Interlocked.Exchange(ref _errorFrameLogTotal, total);
+            long delta = total - previousTotal;
+
+            LogDebug($"[TOSUN] 错误帧 CH{channel}(0x{rawId:X8}) DLC={fdlc} 累计 {total}（自上次 +{delta}）已计数并丢弃");
+        }
+
         // ---- Callback 模式 ----
         /// <summary>
         /// 启动回调接收。全局回调仅注册一次（tsapp_register_event_canfd 是进程级的，重复注册会覆盖）。
@@ -1711,6 +1762,15 @@ namespace Allinone.Services.Can.Hardware
                             return;
                         }
 
+                        // P0：错误帧判定必须先于正常帧解析。错误帧的 FDLC/FData 无业务意义，
+                        // 提前返回可避免错误风暴（无 ACK 重传/总线干扰）下逐帧分配与拷贝数据缓冲。
+                        // 精确匹配 0xFFFFFFFF，避免把合法 29 位 ID 0x1FFFFFFF 误判为错误帧。
+                        if (rawId == ErrorFrameIdentifier)
+                        {
+                            HandleErrorFrame(ch, rawId, fm.FDLC, (long)fm.FTimeUS);
+                            return;
+                        }
+
                         int actualLen = DlcToActualLength(fm.FDLC);
                         // 经典 CAN 帧 DLC 上限 8（FDLC 9~15 为 FD 编码/非法保留值）。
                         // 与 Kvaser 接收路径一致先钳制，避免模型层因长度非法丢弃整帧。
@@ -1723,33 +1783,9 @@ namespace Allinone.Services.Can.Hardware
 
                         // TSMaster 某些帧的 FIdentifier 高位可能携带内部标志位，
                         // 需要 mask 到 29 位范围后再传给 CanMessage。
-                        // 0xFFFFFFFF 是错误帧标志（ACK/位填充/CRC 等），不是报文 ID：
-                        // 由下方错误帧分支统一计数，这里不再单独告警，避免高频错误刷屏。
                         uint canId = rawId & 0x1FFFFFFF;
-                        if (rawId != canId && canId < 0x1FFFFFFF)
+                        if (rawId != canId)
                             LogDebug($"[TOSUN] CH{ch} FIdentifier 高位含非 CAN ID 位 raw=0x{rawId:X8} masked=0x{canId:X}");
-
-                        // 拒收 0x1FFFFFFF（全 29 位置 1 = 幽灵帧/总线错误标志），
-                        // 计数后丢弃：与 TOSUN 官方工具的 ACK_error 计数行同源同语义
-                        // （对端无应答时 ACK 错误为主，实测 2026-10-26 唤醒场景 246 条）
-                        // 高频总线错误时逐条 WARN 会迅速淹没日志，故降为 Debug 且只保留计数，
-                        // 累计值通过 GetErrorFrameCountAsync / 统计栏体现。
-                        if (canId >= 0x1FFFFFFF)
-                        {
-                            long total = Interlocked.Increment(ref _rxErrorFrameCount);
-                            LogDebug($"[TOSUN] CB◂ CH{ch} 错误帧(0x{canId:X}) DLC={fm.FDLC} 已计数并丢弃，累计 {total}");
-
-                            // 阶段 4 / P2-1：结构化错误事件。TOSUN 只给出“错误帧”标志（0x1FFFFFFF），
-                            // 不提供具体子类型；按官方工具同源语义（ACK 错误为主）归入 Ack，并标注驱动限制。
-                            FireBusError(new CanBusError(
-                                ch,
-                                CalibrateTimestamp((long)fm.FTimeUS),
-                                CanBusErrorKind.ErrorFrame,
-                                rawId,
-                                $"FDLC={fm.FDLC}（驱动未提供错误子类型，按 ACK/总线错误归类）",
-                                ErrorFrameKind: CanErrorFrameKind.Ack));
-                            return;
-                        }
 
                         // DLC=0 是合法帧（空数据段），不再丢弃
 
@@ -1829,6 +1865,16 @@ namespace Allinone.Services.Can.Hardware
                             var fm = receiveBuffer[i];
                             if (!ctx.IsOpen || !ctx.IsReceiving) return;
 
+                            uint rawId = (uint)fm.FIdentifier;
+
+                            // 与 Callback 路径共用同一错误帧处理：先判定、后解析数据；
+                            // 原实现仅 continue 静默丢弃，导致 FIFO 模式下错误帧计数/UI 全部失效。
+                            if (rawId == ErrorFrameIdentifier)
+                            {
+                                HandleErrorFrame(ctxChannel, rawId, fm.FDLC, (long)fm.FTimeUS);
+                                continue;
+                            }
+
                             int actualLen = DlcToActualLength(fm.FDLC);
                             // 经典 CAN 帧上限 8 字节（与回调接收路径一致）
                             if (!fm.FIsFD && actualLen > CanDlc.MaxClassicLength)
@@ -1837,9 +1883,7 @@ namespace Allinone.Services.Can.Hardware
                             if (actualLen > 0)
                                 Array.Copy(fm.FData, data, actualLen);
 
-                            uint rawId = (uint)fm.FIdentifier;
                             uint canId = rawId & 0x1FFFFFFF;
-                            if (canId >= 0x1FFFFFFF) continue;
 
                             bool isFd = fm.FIsFD;
                             FireMessageReceived(CanMessage.CreateWithOwnedData(
@@ -1940,6 +1984,10 @@ namespace Allinone.Services.Can.Hardware
                     paddedData = ArrayPool<byte>.Shared.Rent(64);
                     int maxLen = isFd ? 64 : 8;
                     int copyLen = Math.Min(data.Length, maxLen);
+                    // ArrayPool 返回的缓冲区可能残留上一使用者的数据，必须清零：
+                    // FDLC 按合法 FD 长度向上取整（如 9~11 字节 → DLC=12），若只拷贝 data.Length 字节，
+                    // 其后的残留字节会被驱动一并发送到总线。清零后不足部分确定性补 0x00。
+                    Array.Clear(paddedData, 0, 64);
                     Array.Copy(data, 0, paddedData, 0, copyLen);
 
                     byte dlc = isFd ? ActualLengthToDlc(data.Length) : (byte)Math.Min(data.Length, 8);

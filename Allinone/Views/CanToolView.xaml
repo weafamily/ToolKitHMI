@@ -7,6 +7,7 @@
     xmlns:controls="clr-namespace:Allinone.Controls"
     xmlns:converters="clr-namespace:Allinone.Converters"
     xmlns:prism="http://prismlibrary.com/"
+    xmlns:vm="clr-namespace:Allinone.ViewModels"
     prism:ViewModelLocator.AutoWireViewModel="True"
     Background="Transparent">
 
@@ -933,12 +934,25 @@
                         FontWeight="SemiBold"
                         Text="{Binding BusConfigText, Mode=OneWay}" />
                     <Run FontWeight="SemiBold" Text="   |   Bus Load: " />
-                    <!--  负载率文本由 VM 计算属性输出（"占位符"表示不支持/未连接），单位 % 固定在视图  -->
+                    <!--  负载率数值由 VM 输出；单位 % 固定在视图层，仅在数值有效时显示，避免占位符后遗留空单位  -->
                     <Run
                         FontWeight="SemiBold"
                         Text="{Binding BusLoadText, Mode=OneWay}" />
-                    <Run Text=" %" />
-                    <Run FontWeight="SemiBold" Text="   |   Rx Ack Error Count: " />
+                    <Run>
+                        <Run.Style>
+                            <Style TargetType="Run">
+                                <Setter Property="Text" Value=" %" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding BusLoadText}" Value="--">
+                                        <Setter Property="Text" Value="" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Run.Style>
+                    </Run>
+                    <!--  错误帧标签与 VM 语义对齐：统计的是自本次连接起累计的 RX 错误帧事件（ACK/位填充/CRC 等），
+                          并非仅 ACK 错误，故使用通用的 "Error Frames" 而非 "Rx Ack Error Count"。  -->
+                    <Run FontWeight="SemiBold" Text="   |   Error Frames: " />
                     <!--  自本次连接起累计 RX 错误帧事件数（TSMaster 错误帧回调，对端无应答时 ACK 错误为主，同 TOSUN 工具 ACK_error 计数行）；颜色与同行文字一致  -->
                     <Run
                         FontWeight="SemiBold"
@@ -1250,6 +1264,7 @@
                                 Header="Loop Replay"
                                 IsCheckable="True"
                                 IsChecked="{Binding IsReplayLoop}"
+                                IsEnabled="{Binding CanEditReplayFilter}"
                                 Style="{StaticResource DataContextMenuItemStyle}"
                                 ToolTip="按原时间轴循环回放">
                                 <MenuItem.Icon>
@@ -1272,7 +1287,7 @@
                             <!--  离线预览：与在线回放共享时间轴/倍速/循环/暂停/过滤，仅输出到表格、不发送总线  -->
                             <MenuItem
                                 Command="{Binding TogglePreviewCommand}"
-                                Header="Preview Trace"
+                                Header="{Binding PreviewButtonText}"
                                 IsEnabled="{Binding CanStartPreview}"
                                 Style="{StaticResource DataContextMenuItemStyle}"
                                 ToolTip="离线预览 Trace：无需打开总线，仅在表格中按时间轴回放（不发送任何报文）">
@@ -1576,8 +1591,11 @@
                                                 <TextBlock
                                                     Style="{StaticResource PanelFieldLabelStyle}"
                                                     Text="Channel" />
+                                                <!--  周期发送运行中锁定发送通道：否则运行期改选通道会让停止流程停错通道、
+                                                      旧通道周期任务残留（Manager 同一时刻仅连接一个通道）。  -->
                                                 <ComboBox
                                                     ItemsSource="{Binding SendChannelOptions}"
+                                                    IsEnabled="{Binding IsSendConfigEditable}"
                                                     SelectedValue="{Binding SendChannel}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
@@ -1608,16 +1626,40 @@
                                                     ItemStringFormat="{}{0} ms"
                                                     ItemsSource="{Binding PeriodOptions}"
                                                     SelectedItem="{Binding SendPeriod}"
+                                                    IsEnabled="{Binding IsPeriodicSendMode}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
                                             </StackPanel>
-                                            <StackPanel Grid.Column="1" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                            <!--  发送模式：标准下拉框（单次发送 / 周期发送）。
+                                                  选中“单次发送”不自动发送，由浮层外无按钮设计改为下拉选择；
+                                                  周期运行中下拉框整体禁用，禁止切到单次（VM 侧 setter 兜底回弹）。  -->
+                                            <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                                <TextBlock
+                                                    Style="{StaticResource PanelFieldLabelStyle}"
+                                                    Text="Send Mode" />
+                                                <ComboBox
+                                                    x:Name="SendModeComboBox"
+                                                    SelectedValue="{Binding SendMode, Mode=TwoWay}"
+                                                    SelectedValuePath="Content"
+                                                    Style="{StaticResource PanelComboBoxStyle}"
+                                                    ToolTip="周期运行中不可切换为 Single；请先取消“周期运行”">
+                                                    <ComboBoxItem
+                                                        Content="{x:Static vm:CanSendMode.Single}"
+                                                        IsEnabled="{Binding DataContext.CanSelectSingleMode, ElementName=SendModeComboBox}"
+                                                        ToolTip="点击立即发送一帧；周期运行中不可切换">
+                                                        <b:Interaction.Behaviors>
+                                                            <behaviors:ComboBoxItemPreviewCommandBehavior Command="{Binding DataContext.SendCommand, ElementName=SendModeComboBox}" />
+                                                        </b:Interaction.Behaviors>
+                                                    </ComboBoxItem>
+                                                    <ComboBoxItem Content="{x:Static vm:CanSendMode.Periodic}" />
+                                                </ComboBox>
                                                 <controls:LabeledCheckBox
-                                                    Margin="0,0,16,0"
+                                                    Margin="0,6,0,0"
                                                     BoxPosition="Left"
-                                                    Content="Periodic Send"
+                                                    Content="周期运行"
                                                     IsChecked="{Binding IsPeriodicSendChecked, Mode=TwoWay}"
-                                                    IsEnabled="{Binding CanSendEnabled}"
-                                                    Style="{StaticResource LabeledCheckBoxStyle}" />
+                                                    IsEnabled="{Binding IsPeriodicSendMode}"
+                                                    Style="{StaticResource LabeledCheckBoxStyle}"
+                                                    ToolTip="勾选启动周期发送，取消停止" />
                                             </StackPanel>
                                         </Grid>
 

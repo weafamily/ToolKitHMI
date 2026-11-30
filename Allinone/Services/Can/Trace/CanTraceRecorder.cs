@@ -175,7 +175,10 @@ namespace Allinone.Services.Can.Trace
 
             lock (_sync)
             {
-                if (Volatile.Read(ref _state) != StateRecording)
+                // 正常空闲（从未启动或已完全收尾）直接返回；
+                // 但写盘异常路径会把 state 置回 Idle 且保留 _channel，仍需走收尾流程，
+                // 以便释放资源并把具体错误返回给 UI。
+                if (Volatile.Read(ref _state) == StateIdle && _channel == null)
                     return Snapshot();
 
                 Volatile.Write(ref _state, StateStopping);
@@ -221,7 +224,8 @@ namespace Allinone.Services.Can.Trace
         {
             try
             {
-                if (IsRecording)
+                // 异常停止后 state 已回到 Idle 但 _channel 仍在，也需走一次收尾释放
+                if (IsRecording || _channel != null)
                     StopAsync().GetAwaiter().GetResult();
             }
             catch (Exception)
@@ -269,6 +273,9 @@ namespace Allinone.Services.Can.Trace
             catch (Exception ex)
             {
                 _lastError = ex;
+                // 写盘循环异常终止时主动回到空闲态：否则 IsRecording 长期为 true，
+                // Enqueue 持续向无人消费的有界队列写入（最终只剩丢弃计数），UI 也显示"假录制"。
+                Volatile.Write(ref _state, StateIdle);
             }
             finally
             {

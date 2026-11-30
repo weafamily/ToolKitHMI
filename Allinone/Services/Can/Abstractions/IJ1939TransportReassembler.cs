@@ -27,6 +27,14 @@ namespace Allinone.Services.Can.Abstractions
         /// </summary>
         bool TryProcess(CanMessage message, out J1939Message? completed);
 
+        /// <summary>
+        /// 周期性维护：按墙钟空闲时间清理超时会话。
+        /// 与 <see cref="TryProcess"/> 的消息时间戳超时互补——总线上暂无 TP 流量时，
+        /// 由 UI 节拍调用本方法，避免"进行中会话数"长期停留在过期值。
+        /// </summary>
+        /// <param name="nowUnixUs">当前墙钟时间（Unix 纪元微秒）。</param>
+        void Maintain(long nowUnixUs);
+
         /// <summary>清空所有会话与统计（切换硬件/总线重新打开时调用）。</summary>
         void Reset();
     }

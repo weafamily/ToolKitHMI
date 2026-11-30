@@ -32,6 +32,13 @@ using Allinone.Models.Can;
 
 namespace Allinone.ViewModels
 {
+    /// <summary>发送面板模式：单次发送 / 周期发送。</summary>
+    public enum CanSendMode
+    {
+        Single,
+        Periodic,
+    }
+
     public class CanToolViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
     {
         private readonly ILogService _log;
@@ -126,6 +133,7 @@ namespace Allinone.ViewModels
         private int? _sendChannel = 0;
         private string _sendPeriod = "100";
         private bool _isPeriodicSendChecked;
+        private CanSendMode _sendMode = CanSendMode.Single;
         private CanFrameFormat _sendFrameFormat = CanFrameFormat.CAN;
         // 发送数据唯一预设源（默认模板）：_sendData 初始值与其一致，
         // DLC 扩长补位时新增字节按此模板对应位置填充，超出（8 字节）用 0x00 补足。
@@ -150,6 +158,12 @@ namespace Allinone.ViewModels
         /// 避免"停止后又被在途启动置回运行中"的竞态。
         /// </summary>
         private int _periodicGeneration;
+
+        /// <summary>
+        /// 周期任务实际启动的通道。停止时必须使用该通道，而不是停止瞬间的 SendChannel
+        /// （否则运行期间改选发送通道会导致旧通道周期任务残留、新通道被误停）。
+        /// </summary>
+        private int? _periodicChannel;
 
         /// <summary>上次"数据超出 DLC 长度被截断"提示的签名（源长度&gt;目标长度）：相同则不再重复告警。</summary>
         private string? _lastTruncateWarning;
@@ -190,6 +204,9 @@ namespace Allinone.ViewModels
         private readonly ConcurrentQueue<CanMessageModel> _messageQueue = new();
         /// <summary>C-3 修复：消息队列软上限，防止高负载。超过时丢弃最旧消息。</summary>
         private const int MaxQueueSize = 10000;
+
+        /// <summary>统计栏统一占位符：不支持 / 未连接 / 未知一律显示该值，避免各处出现 "--" 与 "-- 单位" 混用。</summary>
+        private const string StatPlaceholder = "--";
         private long _droppedCount;
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
         // 时间戳统一基准：全进程共享 Stopwatch 纪元（static）——接收侧（Kvaser/TOSUN 首帧校准）
@@ -260,6 +277,11 @@ namespace Allinone.ViewModels
                     && SelectedCanBaudrate != null
                     && (!CanfdSupported || SelectedCanfdBaudrate != null)
                     && !IsConnecting);
+            // 单次发送：此前仅存在私有 SendMessageAsync 而无任何 UI 入口，导致"单次发送"功能不可达。
+            // CanExecute 复用 CanSendEnabled（总线开启、非只听、DLC 非 0、已选发送通道）。
+            SendCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(() => SendMessageAsync(), OnCommandFailure),
+                () => CanSendEnabled);
             ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
             // 两个 TOSUN 专用按钮与其余工具栏配置控件保持一致：总线运行期间一律禁用。
             // 原因：它们触达的是被设计判定为"连接态不可信"的路径——
@@ -294,12 +316,14 @@ namespace Allinone.ViewModels
             ToggleReplayCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(ToggleReplayAsync, OnCommandFailure));
             TogglePauseReplayCommand = new DelegateCommand(TogglePauseReplay);
+            // 倍速在回放启动时被快照到 options，运行期修改不会生效——因此回放/预览进行中禁用该命令，
+            // 避免"点了倍速但节奏不变"的语义歧义。
             SelectReplaySpeedCommand = new DelegateCommand<string>(speed =>
             {
                 // 右键菜单子项以固定字符串参数传入；不在选项集合内的值直接忽略
                 if (!string.IsNullOrEmpty(speed) && ReplaySpeedOptions.Contains(speed))
                     SelectedReplaySpeed = speed;
-            });
+            }, _ => !IsReplayPlaying && !IsPreviewPlaying);
             // 离线预览：与在线回放共享内核，仅输出端为 UI 渲染（不发送总线）
             TogglePreviewCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(TogglePreviewAsync, OnCommandFailure));
@@ -461,7 +485,11 @@ namespace Allinone.ViewModels
             set
             {
                 if (value && !CanUseListenOnly) return;
-                SetProperty(ref _isListenOnly, value);
+                if (SetProperty(ref _isListenOnly, value))
+                {
+                    RaisePropertyChanged(nameof(CanSendEnabled));
+                    NotifySendCommandState();
+                }
             }
         }
 
@@ -502,6 +530,7 @@ namespace Allinone.ViewModels
 
                     // Fix: Bus 状态变化时同步刷新发送按钮的可用状态
                     RaisePropertyChanged(nameof(CanSendEnabled));
+                    NotifySendCommandState();
                     RaisePropertyChanged(nameof(IsNotBusOn));
                     RaisePropertyChanged(nameof(IsChannelConfigEditable));
                     RaisePropertyChanged(nameof(IsBrsEnabled));
@@ -630,6 +659,7 @@ namespace Allinone.ViewModels
                     RaisePropertyChanged(nameof(CanPauseReplay));
                     RaisePropertyChanged(nameof(CanEditReplayFilter));
                     RaisePropertyChanged(nameof(CanStartPreview));
+                    RaiseReplaySpeedCanExecuteChanged();
                 }
             }
         }
@@ -705,6 +735,7 @@ namespace Allinone.ViewModels
                     RaisePropertyChanged(nameof(CanEditReplayFilter));
                     RaisePropertyChanged(nameof(CanStopPreview));
                     RaisePropertyChanged(nameof(CanStartPreview));
+                    RaiseReplaySpeedCanExecuteChanged();
                 }
             }
         }
@@ -992,6 +1023,9 @@ namespace Allinone.ViewModels
         {
             UiDispatcher.TryBeginInvoke(() =>
             {
+                // 收尾回调可能晚于 Destroy（服务已释放），异常不得逃逸到 Dispatcher 线程
+                try
+                {
                 bool wasPreview = IsPreviewMode;
                 IsReplayPlaying = false;
                 IsPreviewPlaying = false;
@@ -1018,6 +1052,11 @@ namespace Allinone.ViewModels
                 {
                     TraceReplayStatusText =
                         $"Replay: {result} {_replayService.CurrentLoopPlayedFrames}/{_replayService.TotalFrames}{tail}";
+                }
+                }
+                catch (Exception ex)
+                {
+                    LogWarn($"[CAN] 回放收尾状态刷新失败: {ex.Message}");
                 }
             }, DispatcherPriority.Background);
         }
@@ -1313,8 +1352,10 @@ namespace Allinone.ViewModels
 
             if (_traceRecorder.IsRecording)
             {
-                var stats = await _traceRecorder.StopAsync();
+                // 立即回滚 UI 状态：StopAsync 期间统计定时器可能并发触发 UpdateTraceStatus，
+                // 若此时仍为 true，会被误判为"后台异常停止"而重复收尾。
                 IsRecording = false;
+                var stats = await _traceRecorder.StopAsync();
 
                 if (stats.HasError)
                 {
@@ -1383,7 +1424,16 @@ namespace Allinone.ViewModels
         /// <summary>刷新录制状态文本（由现有 2 秒统计定时器调用，避免额外定时器）。</summary>
         private void UpdateTraceStatus()
         {
-            if (_traceRecorder is { IsRecording: true } recorder)
+            if (IsRecording && _traceRecorder is { IsRecording: false })
+            {
+                // 后台写盘循环异常结束会自行回到空闲态；UI 必须同步回滚，
+                // 否则会长期显示"录制中 N 帧"（假录制），且 Enqueue 持续丢弃。
+                IsRecording = false;
+                TraceStatusText = "Trace: 录制异常已停止";
+                LogWarn("[CAN] Trace 录制因写入异常在后台停止");
+                _ = FinalizeFaultedRecordingAsync();
+            }
+            else if (_traceRecorder is { IsRecording: true } recorder)
             {
                 string dropped = recorder.DroppedCount > 0 ? $"（丢弃 {recorder.DroppedCount}）" : string.Empty;
                 TraceStatusText = $"Trace: 录制中 {recorder.RecordedCount} 帧{dropped}";
@@ -1402,6 +1452,27 @@ namespace Allinone.ViewModels
                     PreviewStatusText = $"Preview: 预览中 {current}/{total}{paused}";
                 else
                     TraceReplayStatusText = $"Replay: 回放中 {current}/{total}{paused}";
+            }
+        }
+
+        /// <summary>后台写盘异常后的收尾：释放记录器资源并把具体错误回显到状态栏/日志。</summary>
+        private async Task FinalizeFaultedRecordingAsync()
+        {
+            if (_traceRecorder == null)
+                return;
+
+            try
+            {
+                var stats = await _traceRecorder.StopAsync();
+                if (stats.HasError)
+                {
+                    TraceStatusText = $"Trace: 录制异常已停止（{stats.RecordedCount} 帧）";
+                    LogError(stats.Error!, $"[CAN] Trace 录制写入异常: {stats.Error!.Message}");
+                }
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"[CAN] Trace 异常收尾失败: {ex.Message}");
             }
         }
 
@@ -1445,7 +1516,8 @@ namespace Allinone.ViewModels
         public BatchObservableCollection<CanMessageModel> Messages { get; } = new();
 
         /// <summary>
-        /// 统计栏总线配置摘要：当前 CAN 波特率 + CAN/CAN FD 模式 + 发送 ID 格式（标准/扩展）。
+        /// 统计栏总线配置摘要：当前 CAN 波特率 + CAN/CAN FD 模式，并显式以 "TX:" 前缀标注发送 ID 格式
+        /// （标准/扩展），避免把"发送侧帧格式"误读为"总线连接配置"。
         /// 配置变更时由相关 setter 主动通知。
         /// </summary>
         public string BusConfigText
@@ -1454,10 +1526,10 @@ namespace Allinone.ViewModels
             {
                 var baudText = SelectedCanBaudrate != null
                     ? $"{SelectedCanBaudrate.RealValue} bit/s"
-                    : "-- bit/s";
+                    : $"{StatPlaceholder} bit/s";
                 var modeText = CanfdSupported ? "CanFd ISO" : "CAN";
                 var frameText = SendIsExtended ? "Extended Frame" : "Standard Frame";
-                return $"{baudText} {modeText} {frameText}";
+                return $"{baudText} {modeText} | TX: {frameText}";
             }
         }
 
@@ -1484,7 +1556,7 @@ namespace Allinone.ViewModels
         /// 总线负载率显示文本（仅数值，单位 % 固定在视图层与 msg/s 同模式）：
         /// 有效值格式化为 "xx.x"，-1（不支持/未连接）显示 "--"。
         /// </summary>
-        public string BusLoadText => BusLoad < 0 ? "--" : $"{BusLoad:F1}";
+        public string BusLoadText => BusLoad < 0 ? StatPlaceholder : $"{BusLoad:F1}";
 
         /// <summary>
         /// 自本次连接起累计收到的总线错误帧数（硬件级 ACK/位填充/CRC 等错误事件，
@@ -1503,8 +1575,8 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>错误帧计数显示文本：-1 显示 "--"，否则为累计数值。</summary>
-        public string ErrorFrameText => ErrorFrameCount < 0 ? "--" : ErrorFrameCount.ToString();
+        /// <summary>错误帧计数显示文本：-1 显示占位符，否则为累计数值。</summary>
+        public string ErrorFrameText => ErrorFrameCount < 0 ? StatPlaceholder : ErrorFrameCount.ToString();
 
         /// <summary>
         /// 当前通道控制器状态（来自 <see cref="CanCapabilities.BusState"/> 能力位）。
@@ -1527,7 +1599,7 @@ namespace Allinone.ViewModels
             CanBusState.ErrorWarning => "Warning",
             CanBusState.ErrorPassive => "Passive",
             CanBusState.BusOff => "BusOff",
-            _ => "--",
+            _ => StatPlaceholder,
         };
 
         /// <summary>
@@ -1546,8 +1618,8 @@ namespace Allinone.ViewModels
 
         /// <summary>错误计数器显示文本："TEC/REC"，未知项显示 "--"；整体不可用时显示 "--"。</summary>
         public string ErrorCountersText => _errorCounters is { } c
-            ? $"{(c.Tec?.ToString() ?? "--")}/{(c.Rec?.ToString() ?? "--")}"
-            : "--";
+            ? $"{(c.Tec?.ToString() ?? StatPlaceholder)}/{(c.Rec?.ToString() ?? StatPlaceholder)}"
+            : StatPlaceholder;
 
         /// <summary>
         /// 最近一次结构化总线错误的显示文本（P2-3）：子类型（ACK/CRC/位错误…）+ 可选 TX 方向，
@@ -1635,6 +1707,7 @@ namespace Allinone.ViewModels
                     RaisePropertyChanged(nameof(SendDataMaxBytes));
                     RefreshDefaultData();
                     RaisePropertyChanged(nameof(CanSendEnabled));
+                    NotifySendCommandState();
                 }
             }
         }
@@ -1661,7 +1734,10 @@ namespace Allinone.ViewModels
             set
             {
                 if (SetProperty(ref _sendChannel, value))
+                {
                     RaisePropertyChanged(nameof(CanSendEnabled));
+                    NotifySendCommandState();
+                }
             }
         }
 
@@ -1673,9 +1749,10 @@ namespace Allinone.ViewModels
             {
                 if (!SetProperty(ref _sendPeriod, value))
                     return;
-                // 运行中改周期：停掉旧循环、用当前值重启，使新间隔即时生效
+                // 运行中改周期：停掉旧循环、用当前值重启，使新间隔即时生效。
+                // fire-and-forget 必须经由带异常观察的安全包装，否则异常会成为未观察任务异常。
                 if (IsPeriodicRunning)
-                    _ = RestartPeriodicAsync();
+                    _ = SafeRestartPeriodicAsync();
             }
         }
 
@@ -1702,8 +1779,13 @@ namespace Allinone.ViewModels
                 // VM 改值后 WPF 仅推送 UI、不回调本 setter，故无事件回环（Checked/Unchecked 命令已移除）。
                 if (value)
                 {
-                    // 启动是异步的（驱动层调度），失败/总线未开时由 StartPeriodicAsync 回滚勾选态
-                    _ = StartPeriodicAsync();
+                    // B2：周期运行只在“周期发送”模式下有意义；程序化勾选时先对齐模式。
+                    if (_sendMode != CanSendMode.Periodic)
+                        SendMode = CanSendMode.Periodic;
+
+                    // 启动是异步的（驱动层调度），失败/总线未开时由 StartPeriodicAsync 回滚勾选态；
+                    // 必须经安全包装，避免 fire-and-forget 异常成为未观察任务异常。
+                    _ = SafeStartPeriodicAsync();
                 }
                 else
                 {
@@ -1711,6 +1793,61 @@ namespace Allinone.ViewModels
                 }
             }
         }
+
+        /// <summary>
+        /// 发送面板模式（单选）：单次发送 / 周期发送。
+        /// 周期模式仅表示“将要/正在周期发送”，实际启停由 <see cref="IsPeriodicSendChecked"/> 控制。
+        /// </summary>
+        public CanSendMode SendMode
+        {
+            get => _sendMode;
+            set
+            {
+                if (_sendMode == value)
+                    return;
+
+                // 约束：周期运行中禁止切换到单次发送。
+                // UI 侧下拉框整体禁用；此处兜底，并通过 SendMode 变更通知让 TwoWay 绑定回弹。
+                if (value == CanSendMode.Single && _isPeriodicRunning)
+                {
+                    LogWarn("[CAN] 周期发送运行中，禁止切换为单次发送；请先取消“周期运行”");
+                    RaisePropertyChanged(nameof(SendMode));
+                    RaisePropertyChanged(nameof(IsSingleSendMode));
+                    RaisePropertyChanged(nameof(IsPeriodicSendMode));
+                    return;
+                }
+
+                _sendMode = value;
+                RaisePropertyChanged();
+                RaisePropertyChanged(nameof(IsSingleSendMode));
+                RaisePropertyChanged(nameof(IsPeriodicSendMode));
+            }
+        }
+
+        /// <summary>“单次发送”单选项是否选中（TwoWay，供 RadioButton 绑定）。</summary>
+        public bool IsSingleSendMode
+        {
+            get => _sendMode == CanSendMode.Single;
+            set
+            {
+                if (value)
+                    SendMode = CanSendMode.Single;
+            }
+        }
+
+        /// <summary>“周期发送”单选项是否选中（TwoWay，供 RadioButton 绑定）。</summary>
+        public bool IsPeriodicSendMode
+        {
+            get => _sendMode == CanSendMode.Periodic;
+            set
+            {
+                if (value)
+                    SendMode = CanSendMode.Periodic;
+            }
+        }
+
+        /// <summary>发送模式下拉框是否可用：周期运行中禁止切换，先取消“周期运行”。</summary>
+        public bool CanSelectSingleMode => !IsPeriodicRunning;
 
         /// <summary>帧格式：经典 CAN / CAN FD（标准帧与扩展帧由 IsExtFrame / SendIsExtended 单独表达）</summary>
         public CanFrameFormat SendFrameFormat
@@ -1846,6 +1983,9 @@ namespace Allinone.ViewModels
         /// </summary>
         public bool IsExtFrameEditable => !IsBusOn && !IsPeriodicRunning;
 
+        /// <summary>单次发送当前发送面板中的报文（CanExecute 由 <see cref="CanSendEnabled"/> 决定）。</summary>
+        public ICommand SendCommand { get; }
+
         /// <summary>切换报文发送面板展开/折叠</summary>
         public ICommand ToggleSendPanelCommand { get; }
 
@@ -1905,6 +2045,13 @@ namespace Allinone.ViewModels
                 ct.ThrowIfCancellationRequested();
 
                 // P1-15：通道枚举与波特率查询（同步硬件 IO）统一后台化，不冻结 UI
+                // 清空波特率集合会把 ComboBox 的 SelectedItem 回写为 null，
+                // 经 TwoWay 绑定将 CanfdSupported 隐式置 false、BrsEnabled 置 false。
+                // 先记录用户原状态，重建列表后恢复，避免"切换驱动后 CAN FD 被静默关闭"。
+                bool fdWasEnabled = CanfdSupported;
+                bool brsWasEnabled = BrsEnabled;
+                string? prevFdBaudName = _selectedCanfdBaudrate?.DisplayName;
+
                 await RefreshChannelsAsync(ct);
                 var (stdBaudrates, fdBaudrates) = await Task.Run(() =>
                     (std: _canManager.GetBaudrates(false), fd: _canManager.GetBaudrates(true)), ct);
@@ -1917,9 +2064,26 @@ namespace Allinone.ViewModels
                 foreach (var rate in fdBaudrates)
                     CanfdBaudrates.Add(rate);
 
+                // 恢复 CAN FD 选择（优先沿用原 FD 波特率，其次默认 2M）
+                if (fdWasEnabled)
+                {
+                    var fdBaud = (prevFdBaudName != null
+                            ? fdBaudrates.FirstOrDefault(r => r.DisplayName == prevFdBaudName)
+                            : null)
+                        ?? fdBaudrates.FirstOrDefault(r => r.DisplayName == "2M");
+                    if (fdBaud != null)
+                        SelectedCanfdBaudrate = fdBaud;
+                    else
+                        CanfdSupported = false; // 新驱动无 FD 波特率选项，无法保持 FD
+                }
+
                 // RefreshChannels 先于波特率列表填充执行，SelectedCanChannel 的自动选中
                 // 无法找到新硬件的默认波特率；此处显式补充默认选中逻辑。
                 TrySelectDefaultBaudrates();
+
+                // 恢复 BRS 用户选择（SelectedCanfdBaudrate 的联动会强制开启 BRS）
+                if (fdWasEnabled)
+                    BrsEnabled = brsWasEnabled;
 
                 LogInfo($"[CAN] 硬件切换成功: {hardwareType} | 通道数={CanChannels.Count}");
 
@@ -2004,9 +2168,15 @@ namespace Allinone.ViewModels
             if (defaultBaud != null)
                 SelectedCanBaudrate = defaultBaud;
 
-            var defaultFdBaud = CanfdBaudrates.FirstOrDefault(r => r.DisplayName == "2M");
-            if (defaultFdBaud != null)
-                SelectedCanfdBaudrate = defaultFdBaud;
+            // 仅在"CAN FD 已启用"时给 FD 波特率默认值。
+            // 原实现无条件赋值，而 SelectedCanfdBaudrate 的 setter 会在非空时自动打开 CanfdSupported，
+            // 导致"选中通道"这一动作隐式开启 CAN FD（与默认关闭语义冲突）。
+            if (CanfdSupported)
+            {
+                var defaultFdBaud = CanfdBaudrates.FirstOrDefault(r => r.DisplayName == "2M");
+                if (defaultFdBaud != null)
+                    SelectedCanfdBaudrate = defaultFdBaud;
+            }
         }
 
         #endregion
@@ -2094,6 +2264,10 @@ namespace Allinone.ViewModels
                     }
 
                     IsBusOn = true;
+                    // 连接成功后把发送通道对齐到实际连接通道，避免发送面板默认指向未连接通道
+                    int connected = _canManager.GetConnectedChannel();
+                    if (connected >= 0 && SendChannel != connected)
+                        SendChannel = connected;
                     StartStatisticsTimer();
                     LogInfo($"[CAN] 总线已开启 | {config}");
                 }
@@ -2186,6 +2360,12 @@ namespace Allinone.ViewModels
                 // 发送通道变化后刷新发送按钮可用状态
                 RaisePropertyChanged(nameof(CanSendEnabled));
                 RaisePropertyChanged(nameof(IsChannelConfigEditable));
+                NotifySendCommandState();
+            }
+            catch (OperationCanceledException)
+            {
+                // 切换/取消属于正常流程，向上传播由调用方处理，不误报为探测失败
+                throw;
             }
             catch (Exception ex)
             {
@@ -2296,6 +2476,7 @@ namespace Allinone.ViewModels
                 LogInfo($"[CAN] 热插拔重扫描完成，可用通道数: {channels.Count}");
                 RaisePropertyChanged(nameof(CanSendEnabled));
                 RaisePropertyChanged(nameof(IsChannelConfigEditable));
+                NotifySendCommandState();
             });
         }
 
@@ -2454,6 +2635,9 @@ namespace Allinone.ViewModels
                 J1939StatusText = "J1939 TP: 未启用";
                 return;
             }
+
+            // 无 TP 流量时也按墙钟清理超时会话，避免"进行中会话数"长期停留在过期值
+            _j1939Reassembler.Maintain(CanTime.NowUnixMicroseconds());
 
             long completed = _j1939Reassembler.CompletedCount;
             long aborted = _j1939Reassembler.AbortedCount;
@@ -2723,11 +2907,23 @@ namespace Allinone.ViewModels
             _lastBusError = null;
             Interlocked.Exchange(ref _busErrorUiScheduled, 0);
             lock (_busErrorLogLock) _loggedBusErrorKinds.Clear();
-            LastBusErrorText = "--";
+            LastBusErrorText = StatPlaceholder;
+
+            // 幂等：重复 Bus On（如切换硬件后重连）不得叠加多个统计定时器
+            _statisticsTimer?.Dispose();
 
             // 2 秒周期轮询总线负载率与 RX 错误帧数；
             // 统一在后台线程发起、结果经 Query*Async 内部封送 UI，降低 Dispatcher 调度频率。
-            _statisticsTimer = new Timer(_ =>
+            _statisticsTimer = new Timer(_ => PollStatistics(), null, 0, 2000);
+        }
+
+        /// <summary>
+        /// 单次总线统计轮询（Timer 回调）。
+        /// 整体异常隔离：Timer 回调中未捕获的异常会在 ThreadPool 上成为未处理异常并终止进程。
+        /// </summary>
+        private void PollStatistics()
+        {
+            try
             {
                 // 应用关闭时跳过此轮（Dispatcher 已不可用）
                 if (!UiDispatcher.CheckAccess() && UiDispatcher.GetSafeDispatcher() == null)
@@ -2738,7 +2934,7 @@ namespace Allinone.ViewModels
 
                 // 同周期轮询总线负载率与错误帧计数：
                 // 是否发起查询由驱动能力声明决定（CanCapabilities），不再依赖返回 -1 的隐式约定；
-                // 能力位不含对应项时直接置占位态（Text 显示 "--"），避免无意义的跨层调用。
+                // 能力位不含对应项时直接置占位态（Text 显示占位符），避免无意义的跨层调用。
                 var channel = _canManager.GetConnectedChannel();
                 if (channel >= 0)
                 {
@@ -2749,11 +2945,7 @@ namespace Allinone.ViewModels
                         UiDispatcher.TryBeginInvoke(() =>
                         {
                             if (!_isPeriodicRunning) return;
-                            _isPeriodicRunning = false;
-                            IsPeriodicSendChecked = false;
-                            RaisePropertyChanged(nameof(IsPeriodicRunning));
-                            RaisePropertyChanged(nameof(IsSendConfigEditable));
-                            RaisePropertyChanged(nameof(IsExtFrameEditable));
+                            RollbackPeriodicUiState();
                             LogWarn("[CAN] 驱动层周期发送已停止（可能连续失败），已取消勾选");
                         }, DispatcherPriority.Background);
                     }
@@ -2789,7 +2981,11 @@ namespace Allinone.ViewModels
                         ErrorCounters = null;
                     }, DispatcherPriority.Background);
                 }
-            }, null, 0, 2000);
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"[CAN] 总线统计轮询异常: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -2939,6 +3135,20 @@ namespace Allinone.ViewModels
         private void NotifyCommandState() =>
             ((DelegateCommand)ToggleBusCommand).RaiseCanExecuteChanged();
 
+        /// <summary>刷新单次发送命令可用性（CanSendEnabled 变化时调用）。</summary>
+        private void NotifySendCommandState()
+        {
+            if (SendCommand is DelegateCommand command)
+                command.RaiseCanExecuteChanged();
+        }
+
+        /// <summary>刷新回放倍速命令可用性（回放/预览状态变化时调用）。</summary>
+        private void RaiseReplaySpeedCanExecuteChanged()
+        {
+            if (SelectReplaySpeedCommand is DelegateCommand<string> command)
+                command.RaiseCanExecuteChanged();
+        }
+
         /// <summary>发送类控件是否可用：总线已开启、DLC 非 0、有可用通道</summary>
         public bool CanSendEnabled => IsBusOn && !IsListenOnly && SendDlc != "0" && SendChannel.HasValue;
         #endregion
@@ -2967,6 +3177,17 @@ namespace Allinone.ViewModels
             if (!IsBusOn)
             {
                 LogWarn("[CAN] 总线未开启，无法发送");
+                return false;
+            }
+
+            // 通道一致性校验：Manager 当前只连接一个通道，向未连接通道发送必然失败，
+            // 这里提前拒绝并给出明确日志，避免"发送无反应"的静默失败。
+            // connectedChannel < 0 表示底层连接信息暂不可得（如连接/断开切换瞬间），
+            // 此时不拦截，交由发送队列/驱动返回真实结果。
+            int connectedChannel = _canManager.GetConnectedChannel();
+            if (connectedChannel >= 0 && (SendChannel ?? connectedChannel) != connectedChannel)
+            {
+                LogWarn($"[CAN] 发送通道 Ch{SendChannel} 与已连接通道 Ch{connectedChannel} 不一致，已拒绝发送");
                 return false;
             }
 
@@ -3149,6 +3370,16 @@ namespace Allinone.ViewModels
 
             var generation = Interlocked.Increment(ref _periodicGeneration);
 
+            // 通道一致性校验：Manager 同一时刻只连接一个通道，发送通道与之不一致时驱动必然拒绝。
+            // 在此显式拒绝并回滚勾选，避免"界面显示运行中、实际从未发出"的假运行。
+            int connectedChannel = _canManager.GetConnectedChannel();
+            if (connectedChannel >= 0 && SendChannel != connectedChannel)
+            {
+                LogWarn($"[CAN] 发送通道 Ch{SendChannel} 与已连接通道 Ch{connectedChannel} 不一致，无法启动周期发送");
+                SetProperty(ref _isPeriodicSendChecked, false);
+                return;
+            }
+
             // 周期下限 10ms：仅拦截非法输入与过快节拍（1ms 无实际总线意义）。
             // 10/20ms 预设直接生效，不再被静默改写为 100ms——0x320 等周期帧在实车即为 10/20ms。
             if (!int.TryParse(SendPeriod, out var periodMs) || periodMs < MinPeriodicIntervalMs)
@@ -3199,6 +3430,7 @@ namespace Allinone.ViewModels
             }
 
             _isPeriodicRunning = true;
+            _periodicChannel = message.Channel;
 
             // 周期帧由驱动层发送：驱动声明 TxEcho 时逐帧回显，界面无需启动记录；
             // 未声明时保留一条 TX 记录表示任务已启动。
@@ -3212,6 +3444,7 @@ namespace Allinone.ViewModels
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
             RaisePropertyChanged(nameof(IsExtFrameEditable));
+            RaisePropertyChanged(nameof(CanSelectSingleMode));
             LogInfo($"[CAN] 开始周期触发（驱动层调度） | ID={SendId} 周期={periodMs}ms");
         }
 
@@ -3224,10 +3457,63 @@ namespace Allinone.ViewModels
             if (_isPeriodicRunning)
             {
                 _isPeriodicRunning = false;
-                await StopDriverCyclicAsync(SendChannel ?? 0);
+                // 必须停止"实际启动的通道"，而不是当前 UI 选中的通道
+                await StopDriverCyclicAsync(_periodicChannel ?? SendChannel ?? 0);
+                _periodicChannel = null;
                 RaisePropertyChanged(nameof(IsPeriodicRunning));
+                RaisePropertyChanged(nameof(CanSelectSingleMode));
             }
             await StartPeriodicAsync();
+        }
+
+        /// <summary>
+        /// 周期启动安全包装：fire-and-forget 入口（复选框/周期变更）统一经此调用。
+        /// 捕获命令体外的异常并回滚勾选态，避免未观察任务异常与"界面勾选但未运行"。
+        /// </summary>
+        private async Task SafeStartPeriodicAsync()
+        {
+            try
+            {
+                await StartPeriodicAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // 总线切换/断开导致的取消属正常流程
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "[CAN] 启动周期发送异常");
+                RollbackPeriodicUiState();
+            }
+        }
+
+        /// <summary>周期重启安全包装：与 <see cref="SafeStartPeriodicAsync"/> 同语义。</summary>
+        private async Task SafeRestartPeriodicAsync()
+        {
+            try
+            {
+                await RestartPeriodicAsync();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, "[CAN] 重启周期发送异常");
+                RollbackPeriodicUiState();
+            }
+        }
+
+        /// <summary>周期状态异常回滚：清除运行标志、取消勾选并刷新派生可用性。</summary>
+        private void RollbackPeriodicUiState()
+        {
+            _isPeriodicRunning = false;
+            _periodicChannel = null;
+            SetProperty(ref _isPeriodicSendChecked, false);
+            RaisePropertyChanged(nameof(IsPeriodicRunning));
+            RaisePropertyChanged(nameof(IsSendConfigEditable));
+            RaisePropertyChanged(nameof(IsExtFrameEditable));
+            RaisePropertyChanged(nameof(CanSelectSingleMode));
         }
 
         /// <summary>
@@ -3249,12 +3535,15 @@ namespace Allinone.ViewModels
 
             _isPeriodicRunning = false;
 
-            var channel = SendChannel ?? 0;
+            // 停止实际启动的通道；若记录缺失再退回当前选中通道
+            var channel = _periodicChannel ?? SendChannel ?? 0;
+            _periodicChannel = null;
             _ = StopDriverCyclicAsync(channel);
 
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
             RaisePropertyChanged(nameof(IsExtFrameEditable));
+            RaisePropertyChanged(nameof(CanSelectSingleMode));
             LogInfo("[CAN] 停止周期触发（驱动层调度）");
         }
 
@@ -3364,12 +3653,17 @@ namespace Allinone.ViewModels
             var data = ParseHexData(key.SendData);
             var sourceLength = data.Length;
 
-            // 根据 DLC 调整数据长度：不足补 0x00，超出则截取（截断时给出一次显式提示，不再静默丢数据）
-            if (int.TryParse(key.SendDlc, out int dlc) && dlc >= 0)
+            // DLC 必须为 0..15 的合法值；非法值不再"跳过归一化"把原始数据直接下发，
+            // 否则超长数据会在 CanMessage 构造期抛异常（周期发送路径将变成未处理异常）。
+            if (!int.TryParse(key.SendDlc, out int dlc) || dlc < 0 || dlc > CanDlc.MaxDlc)
             {
-                data = NormalizeDataLength(data, dlc, out var truncatedBytes);
-                WarnTruncationOnce(truncatedBytes, sourceLength, DlcToByteLength(dlc));
+                LogWarn($"[CAN] 发送 DLC 无效（{key.SendDlc}），取值范围 0~{CanDlc.MaxDlc}");
+                return null;
             }
+
+            // 根据 DLC 调整数据长度：不足补 0x00，超出则截取（截断时给出一次显式提示，不再静默丢数据）
+            data = NormalizeDataLength(data, dlc, out var truncatedBytes);
+            WarnTruncationOnce(truncatedBytes, sourceLength, DlcToByteLength(dlc));
 
             if (data.Length == 0)
             {
@@ -3378,6 +3672,14 @@ namespace Allinone.ViewModels
             }
 
             var isCanFd = data.Length > 8 || key.FrameFormat == CanFrameFormat.CANFD;
+
+            // 长度上限兜底：DLC 归一化应已保证，但非法输入/未来改动下仍需显式拒绝，
+            // 避免把异常抛给驱动或 CanMessage 构造函数。
+            if (data.Length > CanDlc.MaxFdLength || (!isCanFd && data.Length > CanDlc.MaxClassicLength))
+            {
+                LogWarn($"[CAN] 发送数据长度 {data.Length} 字节超出{(isCanFd ? "CAN FD 64" : "经典 CAN 8")}字节上限");
+                return null;
+            }
             // 通道未开启 FD 时，阻止发送 FD 帧，避免驱动层异常
             if (!key.CanfdSupported && (key.FrameFormat == CanFrameFormat.CANFD || isCanFd))
             {
@@ -3629,6 +3931,9 @@ namespace Allinone.ViewModels
             // 销毁时停止预览批量定时器并释放预览缓冲
             try
             {
+                // 清空接收缓冲，避免 VM 销毁后仍有残留模型引用
+                _messageQueue.Clear();
+
                 StopPreviewTimer();
                 _previewQueue.Clear();
                 PreviewMessages.ClearItemsBatch();

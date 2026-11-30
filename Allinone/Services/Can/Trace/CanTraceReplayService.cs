@@ -282,7 +282,9 @@ namespace Allinone.Services.Can.Trace
                         cancellationToken.ThrowIfCancellationRequested();
                         gate.Wait(cancellationToken);
 
-                        long offsetUs = frame.UnixTimeUs - baseUnixUs;
+                        // 时间戳乱序（offset 回退）时不得让基线倒退：否则当前帧立即连发，
+                        // 且下一帧会以更小基线计算延迟，造成额外突发。这里钳制为单调不减。
+                        long offsetUs = Math.Max(frame.UnixTimeUs - baseUnixUs, previousOffsetUs);
                         long delayUs = offsetUs - previousOffsetUs;
                         previousOffsetUs = offsetUs;
 

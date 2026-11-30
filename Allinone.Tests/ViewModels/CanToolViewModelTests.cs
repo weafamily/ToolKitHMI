@@ -789,6 +789,10 @@ public class CanToolViewModelTests
 
         public int ResetCalls { get; private set; }
 
+        public int MaintainCalls { get; private set; }
+
+        public void Maintain(long nowUnixUs) => MaintainCalls++;
+
         public bool TryProcess(CanMessage message, out J1939Message? completed)
         {
             completed = null;
@@ -1021,6 +1025,36 @@ public class CanToolViewModelTests
         });
 
         vm.IsPeriodicRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SendMode_CannotSwitchToSingleWhilePeriodicRunning()
+    {
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(async () =>
+        {
+            vm.IsBusOn = true;
+            vm.SendPeriod = "10";
+            vm.SendData = "11 22 33 44 55 66 77 88";
+
+            await InvokeStartPeriodicAsync(vm);
+            vm.IsPeriodicRunning.Should().BeTrue();
+            vm.CanSelectSingleMode.Should().BeFalse("周期运行中必须禁止切换单次发送");
+
+            vm.SendMode = CanSendMode.Single;
+            vm.SendMode.Should().Be(CanSendMode.Periodic, "运行中的模式切换必须被拒绝");
+            vm.IsSingleSendMode.Should().BeFalse();
+            vm.IsPeriodicSendMode.Should().BeTrue();
+
+            InvokeStopPeriodic(vm);
+            vm.CanSelectSingleMode.Should().BeTrue();
+
+            vm.SendMode = CanSendMode.Single;
+            vm.SendMode.Should().Be(CanSendMode.Single, "停止周期后允许切回单次发送");
+        });
     }
 
     /// <summary>通过反射调用私有 StartPeriodicAsync（返回 Task）。</summary>

@@ -20,6 +20,12 @@ namespace Allinone.Services.Can.J1939
         /// <summary>J1939-21 允许的最大传输长度（字节）。</summary>
         public const int MaxMessageLength = 1785;
 
+        /// <summary>
+        /// 并发会话上限。异常/恶意流量可用大量不同 SA/DA 的 RTS/BAM 在超时窗口内
+        /// 创建海量会话（每个最多 1785 字节缓冲）；达到上限时淘汰最久未活动的会话。
+        /// </summary>
+        public const int MaxConcurrentSessions = 256;
+
         /// <summary>会话空闲超时（微秒），对应 J1939 T1/T2 量级。</summary>
         private const long SessionTimeoutUs = 2_500_000;
 
@@ -77,6 +83,13 @@ namespace Allinone.Services.Can.J1939
         }
 
         /// <inheritdoc />
+        public void Maintain(long nowUnixUs)
+        {
+            lock (_sync)
+                PurgeExpired(nowUnixUs, useWallClock: true);
+        }
+
+        /// <inheritdoc />
         public void Reset()
         {
             lock (_sync)
@@ -111,12 +124,16 @@ namespace Allinone.Services.Can.J1939
                 case ControlEoma:
                     // CTS/EOMA 由接收方发回发送方，方向与数据传输相反：两个方向都尝试刷新
                     if (_sessions.TryGetValue(key, out J1939TransportSession? active))
+                    {
                         active.LastUpdatedUs = nowUs;
+                        active.LastActivityWallUs = CanTime.NowUnixMicroseconds();
+                    }
                     else if (_sessions.TryGetValue(
                                  new SessionKey(message.Channel, identifier.DestinationAddress, identifier.SourceAddress),
                                  out J1939TransportSession? reverse))
                     {
                         reverse.LastUpdatedUs = nowUs;
+                        reverse.LastActivityWallUs = CanTime.NowUnixMicroseconds();
                     }
 
                     return true;
@@ -140,6 +157,11 @@ namespace Allinone.Services.Can.J1939
 
                     // 同一路径上的新会话覆盖旧会话（旧会话视为未完成）
                     AbortSession(key);
+
+                    // 容量保护：达到并发上限时淘汰最久未活动的会话
+                    if (_sessions.Count >= MaxConcurrentSessions)
+                        EvictOldestSession();
+
                     _sessions[key] = new J1939TransportSession(
                         pgn, totalSize, control == ControlBam, nowUs);
                     return true;
@@ -166,6 +188,7 @@ namespace Allinone.Services.Can.J1939
                 return false;
 
             session.LastUpdatedUs = nowUs;
+            session.LastActivityWallUs = CanTime.NowUnixMicroseconds();
 
             byte sequence = data[0];
             if (sequence == 0)
@@ -235,7 +258,12 @@ namespace Allinone.Services.Can.J1939
                 Interlocked.Increment(ref _abortedCount);
         }
 
-        private void PurgeExpired(long nowUs)
+        /// <summary>
+        /// 清理过期会话。<paramref name="useWallClock"/> 为 false 时使用消息时间戳域
+        /// （<see cref="J1939TransportSession.LastUpdatedUs"/>）；为 true 时使用墙钟活动时间
+        /// （<see cref="J1939TransportSession.LastActivityWallUs"/>），供无 TP 流量时的 Maintain 使用。
+        /// </summary>
+        private void PurgeExpired(long nowUs, bool useWallClock = false)
         {
             if (_sessions.Count == 0)
                 return;
@@ -243,7 +271,11 @@ namespace Allinone.Services.Can.J1939
             List<SessionKey>? expired = null;
             foreach (KeyValuePair<SessionKey, J1939TransportSession> pair in _sessions)
             {
-                if (nowUs - pair.Value.LastUpdatedUs > SessionTimeoutUs)
+                long lastActivity = useWallClock
+                    ? pair.Value.LastActivityWallUs
+                    : pair.Value.LastUpdatedUs;
+
+                if (nowUs - lastActivity > SessionTimeoutUs)
                     (expired ??= new List<SessionKey>()).Add(pair.Key);
             }
 
@@ -255,6 +287,27 @@ namespace Allinone.Services.Can.J1939
                 _sessions.Remove(key);
                 Interlocked.Increment(ref _abortedCount);
             }
+        }
+
+        /// <summary>会话数达到上限时淘汰最久未活动的会话（计入中止统计）。</summary>
+        private void EvictOldestSession()
+        {
+            SessionKey oldestKey = default;
+            long oldestActivity = long.MaxValue;
+            bool found = false;
+
+            foreach (KeyValuePair<SessionKey, J1939TransportSession> pair in _sessions)
+            {
+                if (pair.Value.LastActivityWallUs < oldestActivity)
+                {
+                    oldestActivity = pair.Value.LastActivityWallUs;
+                    oldestKey = pair.Key;
+                    found = true;
+                }
+            }
+
+            if (found && _sessions.Remove(oldestKey))
+                Interlocked.Increment(ref _abortedCount);
         }
 
         private static long ResolveTimestampUs(CanMessage message)

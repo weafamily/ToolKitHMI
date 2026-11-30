@@ -386,6 +386,43 @@ namespace Allinone.Tests.Services
             completed.TimestampUs.Should().Be(1_200);
         }
 
+        [Fact]
+        public void ConcurrentSessions_AreCappedAtLimit()
+        {
+            var reassembler = new J1939TransportReassembler();
+            int created = J1939TransportReassembler.MaxConcurrentSessions + 44;
+
+            // 用不同通道/源地址构造互不相同的会话键（通道 0~1，SA 0~255）
+            for (int i = 0; i < created; i++)
+            {
+                int channel = i / 256;
+                byte sa = (byte)(i % 256);
+                reassembler.TryProcess(Cm(channel, sa, 0xFF, 0x20, 21, 3, 0xFEF1), out _);
+            }
+
+            reassembler.ActiveSessionCount.Should().Be(J1939TransportReassembler.MaxConcurrentSessions);
+            reassembler.AbortedCount.Should()
+                .Be(created - J1939TransportReassembler.MaxConcurrentSessions, "超出上限的会话按最久未活动淘汰并计入中止");
+        }
+
+        [Fact]
+        public void Maintain_PurgesIdleSessionsWithoutTpTraffic()
+        {
+            var reassembler = new J1939TransportReassembler();
+            reassembler.TryProcess(Cm(0, 0x30, 0xFF, 0x20, 21, 3, 0xFEF1), out _);
+            reassembler.ActiveSessionCount.Should().Be(1);
+
+            // 未超过 2.5 秒：会话保留
+            reassembler.Maintain(CanTime.NowUnixMicroseconds());
+            reassembler.ActiveSessionCount.Should().Be(1);
+            reassembler.AbortedCount.Should().Be(0);
+
+            // 无任何 TP 流量，仅靠墙钟空闲超时清理
+            reassembler.Maintain(CanTime.NowUnixMicroseconds() + 3_000_000);
+            reassembler.ActiveSessionCount.Should().Be(0);
+            reassembler.AbortedCount.Should().Be(1);
+        }
+
         private static CanMessage Cm(
             int channel,
             byte sa,

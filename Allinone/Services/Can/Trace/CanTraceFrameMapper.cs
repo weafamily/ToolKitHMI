@@ -25,7 +25,10 @@ namespace Allinone.Services.Can.Trace
                 : Math.Clamp(frame.Channel, 0, MaxChannel);
 
             return new CanMessage(
-                timestampUs: 0,
+                // TimestampUs 语义为"进程相对微秒"（UI 时间列与 J1939 排序使用）。
+                // 回放时不应写 0（会被当作"原点之前"钳到 T+0），而应取映射/发送时刻的进程相对时间；
+                // Trace 的原始时间轴由回放调度器还原，记录中的墙钟时间保留在 SystemTimestampUs。
+                timestampUs: CanTime.NowProcessMicroseconds(),
                 channel: channel,
                 id: frame.Id,
                 data: frame.Data,
