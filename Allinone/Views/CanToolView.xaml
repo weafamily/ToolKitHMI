@@ -671,10 +671,10 @@
                     <!--  BRS 使能  -->
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
-                    <!--  扩展帧（29 位 ID）  -->
+                    <!--  原 ExtFrame 列（控件已移至发送面板）  -->
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
-                    <!--  只听模式（ExtFrame 右侧）  -->
+                    <!--  只听模式（工具行末尾）  -->
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -765,16 +765,7 @@
                     IsEnabled="{Binding IsBrsEnabled}"
                     Style="{StaticResource LabeledCheckBoxStyle}" />
 
-                <!--  发送帧扩展标志（29 位 ID）：直接传给驱动层，不按 ID 数值推断；
-                      Bus On 后与周期发送期间锁定（与 Canfd/Brs 等工具栏配置一致）  -->
-                <controls:LabeledCheckBox
-                    Grid.Column="13"
-                    Margin="16,0,0,0"
-                    BoxPosition="Right"
-                    Content="ExtFrame"
-                    IsChecked="{Binding SendIsExtended}"
-                    IsEnabled="{Binding IsExtFrameEditable}"
-                    Style="{StaticResource LabeledCheckBoxStyle}" />
+                <!--  ExtFrame 已移至发送面板（与“周期运行”同行），此处保留空列以维持既有列索引  -->
 
                 <!--  阶段 4：只听模式（不发送 ACK、禁止发送；仅支持该能力的驱动可切换）  -->
                 <controls:LabeledCheckBox
@@ -865,7 +856,7 @@
                     </Button.ContentTemplate>
                 </Button>
 
-                <!--  阶段 4：只听模式已移至工具行 ExtFrame 右侧  -->
+                <!--  阶段 4：只听模式位于工具行末尾  -->
 
                 <!--  DBC / Trace / 回放操作已迁移至报文表格右键菜单（降低工具行拥挤），此处仅保留状态文本  -->
                 <StackPanel
@@ -1628,6 +1619,14 @@
                                                     SelectedItem="{Binding SendPeriod}"
                                                     IsEnabled="{Binding IsPeriodicSendMode}"
                                                     Style="{StaticResource PanelComboBoxStyle}" />
+                                                <controls:LabeledCheckBox
+                                                    Margin="0,6,0,0"
+                                                    BoxPosition="Left"
+                                                    Content="ExtFrame"
+                                                    IsChecked="{Binding SendIsExtended}"
+                                                    IsEnabled="{Binding IsExtFrameEditable}"
+                                                    Style="{StaticResource LabeledCheckBoxStyle}"
+                                                    ToolTip="发送扩展帧（29 位 ID）；Bus On 后锁定" />
                                             </StackPanel>
                                             <!--  发送模式：标准下拉框（单次发送 / 周期发送）。
                                                   选中“单次发送”不自动发送，由浮层外无按钮设计改为下拉选择；
@@ -1650,7 +1649,7 @@
                                                             <behaviors:ComboBoxItemPreviewCommandBehavior Command="{Binding DataContext.SendCommand, ElementName=SendModeComboBox}" />
                                                         </b:Interaction.Behaviors>
                                                     </ComboBoxItem>
-                                                    <ComboBoxItem Content="{x:Static vm:CanSendMode.Periodic}" />
+                                                    <ComboBoxItem Content="{x:Static vm:CanSendMode.Period}" />
                                                 </ComboBox>
                                                 <controls:LabeledCheckBox
                                                     Margin="0,6,0,0"

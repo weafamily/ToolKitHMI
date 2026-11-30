@@ -36,7 +36,7 @@ namespace Allinone.ViewModels
     public enum CanSendMode
     {
         Single,
-        Periodic,
+        Period,
     }
 
     public class CanToolViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemberLifetime
@@ -133,7 +133,7 @@ namespace Allinone.ViewModels
         private int? _sendChannel = 0;
         private string _sendPeriod = "100";
         private bool _isPeriodicSendChecked;
-        private CanSendMode _sendMode = CanSendMode.Single;
+        private CanSendMode _sendMode = CanSendMode.Period;
         private CanFrameFormat _sendFrameFormat = CanFrameFormat.CAN;
         // 发送数据唯一预设源（默认模板）：_sendData 初始值与其一致，
         // DLC 扩长补位时新增字节按此模板对应位置填充，超出（8 字节）用 0x00 补足。
@@ -1780,8 +1780,8 @@ namespace Allinone.ViewModels
                 if (value)
                 {
                     // B2：周期运行只在“周期发送”模式下有意义；程序化勾选时先对齐模式。
-                    if (_sendMode != CanSendMode.Periodic)
-                        SendMode = CanSendMode.Periodic;
+                    if (_sendMode != CanSendMode.Period)
+                        SendMode = CanSendMode.Period;
 
                     // 启动是异步的（驱动层调度），失败/总线未开时由 StartPeriodicAsync 回滚勾选态；
                     // 必须经安全包装，避免 fire-and-forget 异常成为未观察任务异常。
@@ -1838,11 +1838,11 @@ namespace Allinone.ViewModels
         /// <summary>“周期发送”单选项是否选中（TwoWay，供 RadioButton 绑定）。</summary>
         public bool IsPeriodicSendMode
         {
-            get => _sendMode == CanSendMode.Periodic;
+            get => _sendMode == CanSendMode.Period;
             set
             {
                 if (value)
-                    SendMode = CanSendMode.Periodic;
+                    SendMode = CanSendMode.Period;
             }
         }
 

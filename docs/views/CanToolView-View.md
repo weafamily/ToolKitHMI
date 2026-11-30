@@ -35,7 +35,7 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | F1 | 驱动类型选择 | View 工具行 ComboBox → `DriverTypes` / `SelectedDriverType` | 取值 `CanHardwareType`：`KVASER`、`TOSUN` |
 | F2 | TOSUN 专属操作组 | View L678-L699 | 仅 `IsTosunSelected` 为真时可见 |
 | F3 | 通道 / 波特率 / FD 波特率选择 | View L715-L745 | 数据源来自 `CanChannels`、`CanBaudrates`、`CanfdBaudrates`；`IsEnabled=IsChannelConfigEditable`（总线未运行且有通道），未检测到设备时与 Bus On 复用同一禁用样式 |
-| F4 | CAN FD / BRS / 扩展帧开关 | View L734-L762 | 三个 `LabeledCheckBox`，可编辑性受 `IsBrsEnabled`、`IsExtFrameEditable` 控制 |
+| F4 | CAN FD / BRS 开关 | View L734-L766 | 两个 `LabeledCheckBox`，可编辑性受 `IsBrsEnabled` 控制；ExtFrame 已移至发送面板（Period 下方，与右侧 Send Mode 下方的“周期运行”同行），可编辑性受 `IsExtFrameEditable` 控制 |
 | F5 | 总线开关 | View L797-L857 | `ToggleBusCommand`，按钮模板按 `IsBusOn` 切换图标、前景色与文字 |
 | F6 | 总线统计展示 | View L913-L949 | 单 TextBlock 六个 Run：`BusConfigText`、`BusLoadText`、`ErrorFrameText`、`BusStateText`、`ErrorCountersText`、`LastBusErrorText` |
 | F7 | 报文列表 | View L986-L1134 | `Messages` + 9 个文本列 + 1 个模板列 `RawData` + 1 个 DBC `DecodedSignals` 列 |
@@ -43,7 +43,7 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | F9 | 发送面板折叠 | View L1060-L1122 | `IsSendPanelExpanded`，Header 点击经 `ToggleSendPanelCommand` 切换 |
 | F10 | 发送参数编辑 | View L1122-L1199 | CanId（`CanIdInputBehavior`）、DLC、通道、帧格式、周期 |
 | F11 | 数据矩阵 | View L1213-L1256 | 外层按行、内层 `UniformGrid Columns=8`，单元格 `HexByteInputBehavior`（`MaxBytes=1`） |
-| F12 | 周期发送开关 | View L1200 附近 Periodic Send | `IsPeriodicSendChecked`，可用性受 `CanSendEnabled` 约束 |
+| F12 | 发送模式与周期运行 | View 发送面板 Send Mode 行 | `SendMode` 下拉（`Single` / `Period`，枚举值显示，默认 `Period`）；周期模式下勾选“周期运行”启停，运行中仅禁用 `Single` 项 |
 | F13 | 通道热插拔响应 | `IHardwareDeviceMonitor.DeviceChanged` | 触发重扫描，结果经 `UiDispatcher` 回 UI |
 | F14 | TOSUN 通道映射 | `OpenTMasterCommand` / `RefreshTosunMappingsCommand` | 两个命令都要求 TOSUN 驱动且总线未运行 |
 | F15 | DBC 加载 / 清除 / 解码 | 报文表格右键菜单 View L1056-L1247；`IDbcService` + `Dbc/` | 支持 `BO_`/`SG_`/`VAL_`/`SIG_VALTYPE_`，Intel/Motorola、有符号、多路复用、扩展帧 |
@@ -440,7 +440,7 @@ DBC 与 Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.C
 | `CanfdBaudrates` / `SelectedCanfdBaudrate` | ComboBox.ItemsSource / SelectedItem | 工具行 |
 | `CanfdSupported` | LabeledCheckBox.IsChecked | 工具行 |
 | `BrsEnabled` / `IsBrsEnabled` | IsChecked / IsEnabled | 工具行 |
-| `SendIsExtended` / `IsExtFrameEditable` | IsChecked / IsEnabled | 工具行 |
+| `SendIsExtended` / `IsExtFrameEditable` | IsChecked / IsEnabled | 发送面板（Period 下方） |
 | `IsBusOn` | 图标 Fill（MultiBinding）、状态文字（Converter）、前景色（MultiBinding） | Bus 行 |
 | `CanBusRunStopIcon` | Image.Source、ImageBrush.ImageSource | Bus 行 |
 | `BusConfigText` / `BusLoadText` / `ErrorFrameText` | Run.Text（OneWay） | Bus 行 |

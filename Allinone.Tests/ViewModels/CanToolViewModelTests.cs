@@ -1045,7 +1045,7 @@ public class CanToolViewModelTests
             vm.CanSelectSingleMode.Should().BeFalse("周期运行中必须禁止切换单次发送");
 
             vm.SendMode = CanSendMode.Single;
-            vm.SendMode.Should().Be(CanSendMode.Periodic, "运行中的模式切换必须被拒绝");
+            vm.SendMode.Should().Be(CanSendMode.Period, "运行中的模式切换必须被拒绝");
             vm.IsSingleSendMode.Should().BeFalse();
             vm.IsPeriodicSendMode.Should().BeTrue();
 
