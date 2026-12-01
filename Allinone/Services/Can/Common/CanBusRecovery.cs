@@ -8,12 +8,12 @@ namespace Allinone.Services.Can.Common
     /// <param name="MaxAttempts">最大连续恢复次数（0 表示只上报不重试）</param>
     /// <param name="InitialDelayMs">首次退避时长（ms），之后按 2 倍递增</param>
     /// <param name="MaxDelayMs">单次退避上限（ms）</param>
-    /// <param name="PollIntervalMs">总线状态采样周期（ms），复用驱动诊断缓存</param>
+    /// <param name="PollIntervalMs">总线状态采样周期（ms）；默认 20ms，保证 BusOff 在 ~2 次采样内被检出</param>
     public sealed record CanBusRecoveryOptions(
         int MaxAttempts = 5,
         int InitialDelayMs = 200,
         int MaxDelayMs = 5000,
-        int PollIntervalMs = 1000)
+        int PollIntervalMs = 20)
     {
         /// <summary>默认策略实例（不可变）。</summary>
         public static CanBusRecoveryOptions Default { get; } = new();

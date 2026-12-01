@@ -31,12 +31,12 @@ namespace Allinone.Services.Can.Manager
                 : (long)(ttl.TotalSeconds * Stopwatch.Frequency);
         }
 
-        public Task<T> GetAsync(Func<CancellationToken, Task<T>> factory, CancellationToken ct)
+        public Task<T> GetAsync(Func<CancellationToken, Task<T>> factory, CancellationToken ct, bool forceRefresh = false)
         {
             Task<T> task;
             lock (_gate)
             {
-                if (_hasCached && Stopwatch.GetTimestamp() - _cachedAt < _ttlTicks)
+                if (!forceRefresh && _hasCached && Stopwatch.GetTimestamp() - _cachedAt < _ttlTicks)
                     return Task.FromResult(_cached!);
 
                 if (_inflight is { IsCompleted: false })

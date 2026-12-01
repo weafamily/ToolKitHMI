@@ -43,6 +43,34 @@ namespace Allinone.Tests.Services
             options.MaxAttempts.Should().Be(5);
             options.InitialDelayMs.Should().Be(200);
             options.MaxDelayMs.Should().Be(5000);
+            options.PollIntervalMs.Should().Be(20, "BusOff 检出不能被 1s 级采样周期拖慢");
+        }
+
+        [Fact]
+        public async Task BusOff_WithProductionCacheTtl_RecoversWithinOneSecond()
+        {
+            var service = new VirtualCanService("busoff-production-ttl");
+            var factoryMock = new Mock<ICanServiceFactory>(MockBehavior.Loose);
+            factoryMock.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service);
+
+            // 生产默认诊断缓存 TTL（1s）：恢复采样必须绕过缓存，否则检出会被拖到秒级
+            using var manager = new CanServiceManager(factoryMock.Object, null);
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+
+            var recovered = new TaskCompletionSource<CanBusRecoveryEvent>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.BusRecoveryStateChanged += (_, e) =>
+            {
+                if (e.Status == CanBusRecoveryStatus.Recovered) recovered.TrySetResult(e);
+            };
+
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            service.SetBusState(CanBusState.BusOff);
+
+            await recovered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(1000),
+                "默认配置下 BusOff 必须在 1s 内检出并恢复");
+            (await service.GetBusStateAsync(0)).Should().Be(CanBusState.ErrorActive);
         }
 
         [Fact]

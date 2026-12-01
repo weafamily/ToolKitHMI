@@ -101,6 +101,15 @@ namespace Allinone.Services.Can.Manager
         /// 或能力位不含 <see cref="CanCapabilities.BusState"/> 时返回 Unknown。
         /// </summary>
         public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+            => GetBusStateAsync(channel, forceRefresh: false, cancellationToken);
+
+        /// <summary>
+        /// 总线状态查询（可选绕过诊断缓存）。
+        /// BusOff 恢复等时效敏感路径传 <paramref name="forceRefresh"/>=true，
+        /// 否则默认 1s 的诊断缓存会把 BusOff 检出延迟到秒级。
+        /// </summary>
+        internal Task<CanBusState> GetBusStateAsync(
+            int channel, bool forceRefresh, CancellationToken cancellationToken = default)
         {
             ICanService service;
             _serviceLock.EnterReadLock();
@@ -115,7 +124,8 @@ namespace Allinone.Services.Can.Manager
                     channel, _ => new SnapshotCache<CanBusState>(_diagnosticsCacheTtl));
                 return cache.GetAsync(
                     ct => diagnostics.GetBusStateAsync(channel, ct),
-                    cancellationToken);
+                    cancellationToken,
+                    forceRefresh);
             }
             return Task.FromResult(CanBusState.Unknown);
         }
@@ -1411,7 +1421,7 @@ namespace Allinone.Services.Can.Manager
             if (!session.RetryFailedRecovery)
             {
                 CanBusState state;
-                try { state = await GetBusStateAsync(channel, ct).ConfigureAwait(false); }
+                try { state = await GetBusStateAsync(channel, forceRefresh: true, ct).ConfigureAwait(false); }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _log?.Debug($"[CAN] Ch{channel} 恢复采样失败: {ex.Message}");
