@@ -22,7 +22,7 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | 周期发送 | 勾选 Periodic Send 并设定周期 | 按周期重复发送；期间 CanId、DLC、帧格式锁定，数据矩阵仍可编辑 |
 | 切换硬件 / 热插拔 | 总线关闭后改驱动类型；或直接插拔 USB-CAN 设备 | 旧服务断开并注销、新服务创建、通道强制重枚举；热插拔触发重扫描并回 UI 更新通道列表 |
 | TOSUN 映射维护 | 选中 TOSUN 且总线未运行时，点 Channel Mapping / 刷新按钮 | 打开 TSMaster 界面或刷新真实通道映射 |
-| 录制 Trace | 报文表格右键 → Trace: Record → 选择 `.csv` / `.asc` / `.blf` / `.log`；再次点击停止 | 状态每 2 秒刷新录制帧数；停止后文件落盘，CSV 含 J1939 标注列，`.log` 为 candump 兼容格式，`.asc` / `.blf` 为 Vector 兼容格式 |
+| 录制 Trace | 报文表格右键 → Start Record（黑色圆点）→ 选择 `.csv` / `.asc` / `.blf` / `.log`；录制中菜单变为 Stop Record（红色圆点），再次点击停止 | 状态每 2 秒刷新录制帧数；停止后文件落盘，CSV 含 J1939 标注列，`.log` 为 candump 兼容格式，`.asc` / `.blf` 为 Vector 兼容格式 |
 | 观察 J1939 重组 | 总线运行后被动接收 TP.CM/TP.DT；工具栏底部统计行 | 实时显示 `J1939 TP: 完成 N \| 中止 N \| 会话 N`；完成的多帧消息以 `PGN 0xXXXX` 行追加到报文表格；每条总线会话开始/结束时统计归零 |
 
 ### 1.3 功能清单
@@ -343,7 +343,7 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 - ContextMenu 不在可视树内，经 `DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"` 桥接 VM。
 - 视觉复用 `Styles/ContextMenuStyles.xaml`：`DataContextMenuStyle`（白底圆角浮层 + 投影）、`DataContextMenuItemStyle`（左侧 26px 图标底片 + 文案）、`DataContextMenuSeparatorStyle`。
 - 图标使用 Segoe MDL2 字形，录制中 Record→Stop。
-- 菜单项：`Clear Messages`、`Trace: Record/Stop Record`。
+- 菜单项：`Clear Messages`、`Start Record` / `Stop Record`（图标统一为圆点；未录制跟随菜单默认前景（悬停转强调色），录制中常态红色、悬停同样转强调色）。
 - 工具行保留 DisconnectNotice / Trace 两个状态 TextBlock。
 
 ### 3.3 线程模型
@@ -426,7 +426,7 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 | `Timestamp`、`Count`、`Identifier`、`Channel`、`Direction`、`FrameFormatDisplay`、`IdFormat`、`Length`、`BrsDisplay` | 各 DataGridTextColumn.Binding | 报文表格 |
 | `RawData` | 模板列 TextBlock.Text + SortMemberPath | 报文表格 |
 | `DecodedSignals` | Trace/CSV Signals 列（报文表格不显示） | 报文表格 |
-| `RecordButtonText` | 右键菜单 MenuItem.Header（`Trace: {0}`） | 报文表格右键菜单 |
+| `RecordButtonText` | 右键菜单 MenuItem.Header（Start Record / Stop Record） | 报文表格右键菜单 |
 | `TraceStatusText` | TextBlock.Text（OneWay） | Bus 行 |
 | `J1939StatusText` | TextBlock.Text（OneWay） | J1939 统计行 |
 | `Direction` | 行样式 DataTrigger（Rx / Tx 着色） | 报文表格 |
@@ -450,7 +450,7 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 | `ToggleSendPanelCommand` | 面板 Header（`MouseLeftButtonDown` 触发器） | 无显式条件 | 同步切换 `IsSendPanelExpanded` |
 | `OpenTMasterCommand` | TOSUN 组左按钮 | TOSUN 驱动且总线未运行 | 异步拉起 TSMaster 界面 |
 | `RefreshTosunMappingsCommand` | TOSUN 组右按钮 | TOSUN 驱动且总线未运行 | 异步刷新真实通道映射，返回 `CanMappingRefreshResult` |
-| `ToggleRecordingCommand` | 报文表格右键菜单 Trace: Record / Stop Record | 始终可执行（服务未注册时记 Warn） | 未录制时选文件并启动；录制中停止并刷盘 |
+| `ToggleRecordingCommand` | 报文表格右键菜单 Start Record / Stop Record | 始终可执行（服务未注册时记 Warn） | 未录制时选文件并启动；录制中停止并刷盘 |
 
 ### 4.3 ICanServiceManager 调用面
 

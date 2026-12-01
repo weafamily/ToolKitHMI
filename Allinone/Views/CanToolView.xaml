@@ -48,6 +48,8 @@
         <SolidColorBrush x:Key="CanToolTxRowBrush" Color="#E8F5E9" />
         <SolidColorBrush x:Key="CanToolRxHoverBrush" Color="#E4EAF0" />
         <SolidColorBrush x:Key="CanToolTxHoverBrush" Color="#D7EFDA" />
+        <!--  录制中语义色：红色圆点与 Stop Record 对应；未录制沿用主文字色（黑）  -->
+        <SolidColorBrush x:Key="CanToolRecordStopBrush" Color="#D32F2F" />
         <!--  顶部工具区/统计区段背景 — 磨砂玻璃质感（更透）：半透明白 + 顶部亮白高光，
               透明 Alpha 让底层页面色透出，观感更清澈（WPF 无 AllowsTransparency，仅以半透明拟玻璃）  -->
         <LinearGradientBrush x:Key="CanToolSectionBg" StartPoint="0,0" EndPoint="0,1">
@@ -865,12 +867,10 @@
                     <TextBlock VerticalAlignment="Center" Style="{StaticResource ToolbarStatLabelStyle}"
                                Text="{Binding DisconnectNotice}" />
                     <TextBlock
-                        MaxWidth="180"
                         Margin="0,0,10,0"
                         VerticalAlignment="Center"
                         Style="{StaticResource ToolbarStatLabelStyle}"
-                        Text="{Binding TraceStatusText, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis" />
+                        Text="{Binding TraceStatusText, Mode=OneWay}" />
                 </StackPanel>
 
 
@@ -1100,18 +1100,24 @@
                             <Separator Style="{StaticResource DataContextMenuSeparatorStyle}" />
                             <MenuItem
                                 Command="{Binding ToggleRecordingCommand}"
-                                Header="{Binding RecordButtonText, StringFormat='Trace: {0}'}"
+                                Header="{Binding RecordButtonText}"
                                 Style="{StaticResource DataContextMenuItemStyle}">
                                 <MenuItem.Icon>
-                                    <!--  未录制显示圆形 Record，录制中切换为方形 Stop  -->
+                                    <!--  两种状态统一使用圆形 Record 图标。
+                                          未录制：不设前景色，直接继承 MenuItem（默认黑、悬停强调色），与 Clear Messages 一致；
+                                          录制中：仅在未悬停时显示红色，悬停时让位给继承来的强调色。  -->
                                     <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Text" Value="&#xE7C8;" />
                                                 <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsRecording}" Value="True">
-                                                        <Setter Property="Text" Value="&#xE71A;" />
-                                                    </DataTrigger>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding IsRecording}" Value="True" />
+                                                            <Condition Binding="{Binding IsHighlighted, RelativeSource={RelativeSource AncestorType=MenuItem}}" Value="False" />
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter Property="Foreground" Value="{StaticResource CanToolRecordStopBrush}" />
+                                                    </MultiDataTrigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </TextBlock.Style>

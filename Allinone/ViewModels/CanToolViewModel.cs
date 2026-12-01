@@ -526,8 +526,8 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>录制按钮文本（录制中显示 Stop Record）。</summary>
-        public string RecordButtonText => IsRecording ? "Stop Record" : "Record";
+        /// <summary>录制菜单文案（未录制 Start Record，录制中 Stop Record）。</summary>
+        public string RecordButtonText => IsRecording ? "Stop Record" : "Start Record";
 
         /// <summary>Trace 录制状态文本（录制中帧数/保存结果）。</summary>
         public string TraceStatusText
