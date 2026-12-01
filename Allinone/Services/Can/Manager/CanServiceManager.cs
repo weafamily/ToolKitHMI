@@ -332,16 +332,13 @@ namespace Allinone.Services.Can.Manager
             }
         }
 
-        /// <summary>当前服务已连接的通道编号列表。</summary>
-        public IReadOnlyList<int> ConnectedChannels        {
+        /// <summary>当前服务已连接的通道编号列表（多通道场景完整返回）。</summary>
+        public IReadOnlyList<int> ConnectedChannels
+        {
             get
             {
                 _serviceLock.EnterReadLock();
-                try
-                {
-                    var ch = _currentService?.GetConnectedChannel() ?? -1;
-                    return ch >= 0 ? new[] { ch } : Array.Empty<int>();
-                }
+                try { return _currentService?.GetConnectedChannels() ?? Array.Empty<int>(); }
                 finally { _serviceLock.ExitReadLock(); }
             }
         }
@@ -1220,8 +1217,10 @@ namespace Allinone.Services.Can.Manager
         {
             foreach (int ch in service.GetConnectedChannels())
                 await service.DisconnectAsync(ch, ct);
-            if (service.GetConnectedChannel() is int remaining && remaining >= 0)
-                throw new CanServiceException($"通道 {remaining} 仍未断开，已中止硬件切换");
+            var remaining = service.GetConnectedChannels();
+            if (remaining.Count > 0)
+                throw new CanServiceException(
+                    $"通道 {string.Join(",", remaining)} 仍未断开，已中止硬件切换");
         }
 
         #endregion

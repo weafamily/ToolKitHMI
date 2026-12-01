@@ -175,7 +175,10 @@ namespace Allinone.Services.Can.Abstractions
         /// <returns>裁剪后的当前通道列表。</returns>
         IReadOnlyList<CanChannelInfo> ApplyPhysicalDeviceRemoval(DeviceChangeEventArgs e);
 
-        /// <summary>获取当前已连接的有效通道编号</summary>
+        /// <summary>
+        /// 当前已连接的有效通道编号：恰好 1 个通道时返回该通道；0 个或多通道返回 -1。
+        /// 多通道场景必须改用 <see cref="ConnectedChannels"/> 显式指定通道。
+        /// </summary>
         int GetConnectedChannel();
 
         /// <summary>

@@ -36,7 +36,10 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>断开指定 CAN 通道。</summary>
         Task DisconnectAsync(int channel, CancellationToken cancellationToken = default);
 
-        /// <summary>检查当前已连接的有效通道编号；无连接返回 -1。</summary>
+        /// <summary>
+        /// 检查当前已连接的有效通道编号：恰好 1 个通道时返回该通道；0 个或多通道返回 -1。
+        /// 多通道场景必须使用 <see cref="GetConnectedChannels"/> 显式指定通道。
+        /// </summary>
         int GetConnectedChannel();
 
         /// <summary>所有仍需关闭的通道快照（含断开未确认的通道）。</summary>

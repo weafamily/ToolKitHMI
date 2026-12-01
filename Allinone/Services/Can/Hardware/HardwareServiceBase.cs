@@ -447,7 +447,17 @@ namespace Allinone.Services.Can.Hardware
 
         public int GetConnectedChannel()
         {
-            return _connectedChannels.Keys.FirstOrDefault(-1);
+            // 单通道语义：恰好 1 个通道时返回它；0 个或 ≥2 个返回 -1。
+            // 多通道下返回任意一个会让 UDS/手动发送等误落到未预期通道，
+            // 调用方必须改用 GetConnectedChannels() 显式选择。
+            var keys = _connectedChannels.Keys;
+            if (keys.Count != 1)
+                return -1;
+
+            foreach (int channel in keys)
+                return channel;
+
+            return -1;
         }
 
         /// <inheritdoc />
