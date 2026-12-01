@@ -574,39 +574,41 @@
                 <DataTrigger Binding="{Binding Direction}" Value="Tx">
                     <Setter Property="Background" Value="{StaticResource CanToolTxRowBrush}" />
                 </DataTrigger>
-                <!--  交互状态：悬停 / 选中 覆盖方向底色（声明顺序晚于方向 DataTrigger，保证优先级）  -->
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{StaticResource MaterialRowHoverBrush}" />
-                </Trigger>
-                <!--  选中：底部 2px 主色高亮边（无整行背景填充）  -->
+                <!--  交互状态：悬停 / 选中 表现一致，均按方向使用对应的悬停底色（声明顺序晚于方向 DataTrigger，保证优先级）  -->
+                <!--  选中：取消底部 2px 高亮边，视觉与悬停一致  -->
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource CanToolPrimaryBrush}" />
-                    <Setter Property="BorderThickness" Value="0,0,0,2" />
+                    <Setter Property="BorderBrush" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
                 </Trigger>
-                <!--  失焦选中：保留 2px 浅主色底边，焦点移到右侧面板后仍能辨认当前行  -->
-                <MultiTrigger>
-                    <MultiTrigger.Conditions>
-                        <Condition Property="IsSelected" Value="True" />
-                        <Condition Property="IsKeyboardFocusWithin" Value="False" />
-                    </MultiTrigger.Conditions>
-                    <Setter Property="BorderBrush" Value="{StaticResource MaterialPrimaryLightBrush}" />
-                    <Setter Property="BorderThickness" Value="0,0,0,2" />
-                </MultiTrigger>
-                <!--  Rx 悬停：与默认互换 —— 默认灰(#F5F5F5)，悬停柔蓝灰(#E4EAF0)；仅未选中时生效，不抢占选中态  -->
+                <!--  Rx 悬停：柔蓝灰(#E4EAF0)  -->
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding Direction}" Value="Rx" />
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
-                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="False" />
                     </MultiDataTrigger.Conditions>
                     <Setter Property="Background" Value="{StaticResource CanToolRxHoverBrush}" />
                 </MultiDataTrigger>
-                <!--  Tx 悬停：对称 Rx —— 默认浅绿(#E8F5E9)，悬停更深一档绿(#D7EFDA)，保持发送绿身份；仅未选中时生效  -->
+                <!--  Rx 选中：与悬停同色  -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Direction}" Value="Rx" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="{StaticResource CanToolRxHoverBrush}" />
+                </MultiDataTrigger>
+                <!--  Tx 悬停：深一档绿(#D7EFDA)，保持发送绿身份  -->
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding Direction}" Value="Tx" />
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsMouseOver}" Value="True" />
-                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="{StaticResource CanToolTxHoverBrush}" />
+                </MultiDataTrigger>
+                <!--  Tx 选中：与悬停同色  -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Direction}" Value="Tx" />
+                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="True" />
                     </MultiDataTrigger.Conditions>
                     <Setter Property="Background" Value="{StaticResource CanToolTxHoverBrush}" />
                 </MultiDataTrigger>

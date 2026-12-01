@@ -26,7 +26,7 @@
 | `MaterialDividerBrush` | 分割线色 | #E0E0E0 |
 | `MaterialGridLineBrush` | 网格线色 | #EEEEEE |
 | `MaterialRowHoverBrush` | 行悬停背景色 | #F5F5F5 |
-| `MaterialRowSelectedBrush` | 行选中背景色 | #E3F2FD |
+| `MaterialRowSelectedBrush` | 行选中背景色（保留资源，当前选中态复用悬停色） | #E3F2FD |
 | `MaterialRowAlternateBrush` | 交替行背景色 | #F8F9FB |
 | `MaterialErrorBrush` | 错误色 | #D32F2F |
 | `MaterialWarningBrush` | 警告色 | #F57C00 |
@@ -174,8 +174,7 @@
 | 交互行为 | 触发器 | 视觉效果 |
 |----------|--------|----------|
 | 行悬停 | `IsMouseOver=True` | 浅灰底色 (#F5F5F5) |
-| 行选中（焦点内） | `IsSelected=True` | 无整行底色 + 底部 2px 主色高亮边框 (#1976D2) |
-| 行选中（失焦） | MultiTrigger | 取消高亮，回退默认（无底边框、无底色） |
+| 行选中 | `IsSelected=True` | 与悬停一致：浅灰底色 (#F5F5F5)，无底部高亮边框 |
 | 交替行 | `AlternationCount=2` | 极浅灰底色 (#F8F9FB) |
 | 列头悬停 | `IsMouseOver=True` | 浅灰底色 (#F0F0F0) |
 | 列头按下 | `IsPressed=True` | 灰底色 (#E0E0E0) |

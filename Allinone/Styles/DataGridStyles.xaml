@@ -63,19 +63,12 @@
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{StaticResource MaterialRowHoverBrush}" />
             </Trigger>
+            <!--  选中态与悬停态保持一致：无底部高亮边框  -->
             <Trigger Property="IsSelected" Value="True">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderBrush" Value="{StaticResource MaterialPrimaryBrush}" />
-                <Setter Property="BorderThickness" Value="0,0,0,2" />
-            </Trigger>
-            <MultiTrigger>
-                <MultiTrigger.Conditions>
-                    <Condition Property="IsSelected" Value="True" />
-                    <Condition Property="IsKeyboardFocusWithin" Value="False" />
-                </MultiTrigger.Conditions>
+                <Setter Property="Background" Value="{StaticResource MaterialRowHoverBrush}" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-            </MultiTrigger>
+            </Trigger>
         </Style.Triggers>
     </Style>
     <!--  第三部分：DataGridCell 样式  -->
