@@ -873,9 +873,11 @@
                         Text="{Binding TraceStatusText, Mode=OneWay}" />
                 </StackPanel>
 
-                <!--  顶部总线概览：从底部统计行迁移，靠右显示，缓解状态栏拥挤  -->
+                <!--  顶部总线概览：从底部统计行迁移，靠右显示，缓解状态栏拥挤；
+                      右外边距与底部统计行统一为 10，两行右边缘同源对齐  -->
                 <StackPanel
                     Grid.Column="3"
+                    Margin="0,0,10,0"
                     VerticalAlignment="Center"
                     Orientation="Horizontal"
                     TextElement.FontWeight="SemiBold">
@@ -913,21 +915,16 @@
                     <TextBlock
                         MinWidth="38"
                         Style="{StaticResource ToolbarStatLabelStyle}"
-                        TextAlignment="Right">
-                        <Run Text="{Binding BusLoadText, Mode=OneWay}" />
-                        <Run>
-                            <Run.Style>
-                                <Style TargetType="Run">
-                                    <Setter Property="Text" Value=" %" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding BusLoadText}" Value="--">
-                                            <Setter Property="Text" Value="" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Run.Style>
-                        </Run>
-                    </TextBlock>
+                        TextAlignment="Right"><Run Text="{Binding BusLoadText, Mode=OneWay}" /><Run><Run.Style>
+                            <Style TargetType="Run">
+                                <Setter Property="Text" Value=" %" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding BusLoadText}" Value="--">
+                                        <Setter Property="Text" Value="" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Run.Style></Run></TextBlock>
                 </StackPanel>
 
             </Grid>
@@ -936,7 +933,7 @@
             <Border Grid.Row="3" Height="1" Background="{StaticResource CanToolDividerBrush}" />
             <Grid
                 Grid.Row="4"
-                Margin="0,0,8,0"
+                Margin="0,0,10,0"
                 VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <!--  左侧弹性空白：把统计块推到右侧  -->
@@ -964,7 +961,7 @@
                     <ColumnDefinition Width="76" />    <!-- Bus Errors 数值（帧/本节点TX，定宽防抖） -->
                     <ColumnDefinition Width="Auto" />  <!-- 分隔线 -->
                     <ColumnDefinition Width="Auto" />  <!-- Last Bus Err 标签 -->
-                    <ColumnDefinition Width="Auto" MinWidth="150" MaxWidth="180" />  <!-- Last Bus Err 数值（自适应，150~180） -->
+                    <ColumnDefinition Width="Auto" MinWidth="280" MaxWidth="520" />  <!-- Last Bus Err 数值（自适应，280~520） -->
                     <ColumnDefinition Width="Auto" />  <!-- Err Kinds 分隔线 -->
                     <ColumnDefinition Width="Auto" />  <!-- Err Kinds 标签 -->
                     <ColumnDefinition Width="Auto" MinWidth="120" MaxWidth="190" />  <!-- Err Kinds 数值 -->
@@ -1004,7 +1001,7 @@
                     Grid.Column="6"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Last Bus Error: " />
+                    Text="Last Bus Errors: " />
                 <TextBlock
                     Grid.Column="7"
                     Margin="0,0,2,0"
@@ -1018,10 +1015,9 @@
                     Grid.Column="9"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Err Kinds: " />
+                    Text="Error Kinds: " />
                 <TextBlock
                     Grid.Column="10"
-                    Margin="0,0,2,0"
                     HorizontalAlignment="Stretch"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="{Binding BusErrorKindsText, Mode=OneWay}"

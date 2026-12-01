@@ -839,7 +839,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 本次连接内按子类型聚合的错误事件计数（Top 3），如 "未细分 16 / 应答错误 1"；
+        /// 本次连接内按原始枚举聚合的错误事件计数（Top 3），如 "ErrorFrame/Ack(inferred) 16"；
         /// 无事件时显示占位符。环形历史可通过 <see cref="GetRecentBusErrors"/> 导出。
         /// </summary>
         public string BusErrorKindsText
@@ -2368,24 +2368,13 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 错误事件显示文本：优先确定子类型；驱动未细分时显示"总线错误(未细分)"，
-        /// 并标注来源（本节点TX / 总线 / 对端/总线），避免把对端错误误读为本节点 ACK 失败。
+        /// 错误事件显示文本：直接使用驱动侧原始枚举（Kind/Subtype，与 CSV/日志同一口径）；
+        /// 子类型为兜底推断时追加 (inferred)，避免把未细分错误误读为确定的 ACK 错误；
+        /// 并标注来源（本节点TX / 总线 / 对端/总线），末尾附本次总线会话的相对时间。
         /// </summary>
-        private static string FormatBusError(CanBusError error)
+        private string FormatBusError(CanBusError error)
         {
-            string kindText = error.SubtypeInferred
-                ? "总线错误(未细分)"
-                : error.ErrorFrameKind != CanErrorFrameKind.None
-                    ? error.ErrorFrameKindText
-                    : error.Kind switch
-                    {
-                        CanBusErrorKind.ControllerStatus => "控制器状态",
-                        CanBusErrorKind.BusOff => "BusOff",
-                        CanBusErrorKind.Restart => "BusOff恢复",
-                        CanBusErrorKind.Overflow => "溢出",
-                        CanBusErrorKind.ErrorFrame => "错误帧",
-                        _ => "未知错误",
-                    };
+            string kindText = FormatBusErrorKindRaw(error);
 
             string source = error.SubtypeInferred
                 ? "对端/总线"
@@ -2395,10 +2384,23 @@ namespace Allinone.ViewModels
                         ? "总线"
                         : "本节点";
 
-            string text = $"{kindText} [{source}]";
-            if (error.Snapshot is { } s && s.Tec is not null && s.Rec is not null)
-                text += $" TEC/REC={s.Tec}/{s.Rec}";
-            return text;
+            return $"{kindText} [{source}] {FormatBusTime(ResolveBusTimeUs(error.TimestampUs))}";
+        }
+
+        /// <summary>
+        /// 原始枚举文本：错误帧/溢出事件追加子类型（<c>ErrorFrame/Crc</c>），
+        /// 位标志多值时用 <c>|</c> 连接；兜底推断追加 <c>(inferred)</c>。
+        /// </summary>
+        private static string FormatBusErrorKindRaw(CanBusError error)
+        {
+            string kind = error.Kind.ToString();
+            if (error.Kind is CanBusErrorKind.ErrorFrame or CanBusErrorKind.Overflow
+                && error.ErrorFrameKind != CanErrorFrameKind.None)
+            {
+                kind += "/" + error.ErrorFrameKind.ToString().Replace(", ", "|");
+            }
+
+            return error.SubtypeInferred ? kind + "(inferred)" : kind;
         }
 
         /// <summary>写入环形历史并按子类型聚合计数（驱动线程调用）。</summary>
@@ -2416,20 +2418,8 @@ namespace Allinone.ViewModels
             }
         }
 
-        private static string GetBusErrorKindLabel(CanBusError error)
-        {
-            if (error.SubtypeInferred) return "未细分";
-            if (error.ErrorFrameKind != CanErrorFrameKind.None) return error.ErrorFrameKindText;
-            return error.Kind switch
-            {
-                CanBusErrorKind.BusOff => "BusOff",
-                CanBusErrorKind.Restart => "恢复",
-                CanBusErrorKind.Overflow => "溢出",
-                CanBusErrorKind.ControllerStatus => "控制器",
-                CanBusErrorKind.ErrorFrame => "错误帧",
-                _ => "未知",
-            };
-        }
+        /// <summary>聚合键与 Last Bus Error 保持同一原始枚举口径（含 (inferred) 标记）。</summary>
+        private static string GetBusErrorKindLabel(CanBusError error) => FormatBusErrorKindRaw(error);
 
         /// <summary>
         /// 错误发生后强制刷新驱动诊断缓存（200ms 限频），再补一次 TEC/REC 查询。
@@ -2499,8 +2489,26 @@ namespace Allinone.ViewModels
                   .AppendLine();
             }
 
-            await File.WriteAllTextAsync(dialog.FileName, sb.ToString(), Encoding.UTF8);
+            await File.WriteAllTextAsync(dialog.FileName, sb.ToString(), GetCsvEncoding());
             LogInfo($"[CAN] 已导出总线错误历史 {errors.Count} 条: {dialog.FileName}");
+        }
+
+        /// <summary>
+        /// CSV 导出编码：Excel 双击打开 CSV 时按系统 ANSI 解码，UTF-8（即使带 BOM）在
+        /// Excel 2016/2019 上仍会整列乱码，因此中文内容必须用 ANSI 兼容编码写出。
+        /// 优先 GB18030（兼容 GBK，中文 Excel 直读正确）；代码页不可用时回退 UTF-8 BOM。
+        /// </summary>
+        private static Encoding GetCsvEncoding()
+        {
+            try
+            {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                return Encoding.GetEncoding("GB18030");
+            }
+            catch
+            {
+                return new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+            }
         }
 
         private static string EscapeCsv(string value)

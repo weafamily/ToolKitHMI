@@ -461,8 +461,8 @@ public class CanToolViewModelTests
     }
 
     /// <summary>
-    /// P2-3：结构化总线错误应更新状态栏文本（确定子类型 + 来源标注），
-    /// 驱动未细分时显示"总线错误(未细分) [对端/总线]"，不得归因为本节点 ACK 失败；
+    /// P2-3：结构化总线错误应更新状态栏文本（原始枚举 Kind/Subtype + 来源标注），
+    /// 驱动未细化时追加 (inferred)，不得归因为本节点 ACK 失败；
     /// 且状态栏更新经 Background 优先级封送（不阻塞接收回调）。
     /// </summary>
     [Fact]
@@ -478,7 +478,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(100); // 等待 Background 优先级的 UI 更新落地
 
-        vm.LastBusErrorText.Should().Be("CRC错误 [总线] TEC/REC=0/0");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Crc [总线] T+0.000000");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -487,7 +487,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300); // 越过 200ms UI 限频窗口
 
-        vm.LastBusErrorText.Should().Be("应答错误 [本节点TX] (TX 1 / 状态 0 / 对端 1)");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Ack [本节点TX] T+0.000001 (TX 1 / 状态 0 / 对端 1)");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -496,7 +496,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("总线错误(未细分) [对端/总线] (TX 1 / 状态 0 / 对端 2)");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Ack(inferred) [对端/总线] T+0.000002 (TX 1 / 状态 0 / 对端 2)");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -504,9 +504,9 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("BusOff恢复 [本节点] (TX 1 / 状态 1 / 对端 2)");
+        vm.LastBusErrorText.Should().Be("Restart [本节点] T+0.000003 (TX 1 / 状态 1 / 对端 2)");
 
-        vm.BusErrorKindsText.Should().Be("CRC错误 1 / 应答错误 1 / 恢复 1");
+        vm.BusErrorKindsText.Should().Be("ErrorFrame/Ack 1 / ErrorFrame/Ack(inferred) 1 / ErrorFrame/Crc 1");
         vm.GetRecentBusErrors().Should().HaveCount(4);
         vm.GetRecentBusErrors()[^1].Kind.Should().Be(CanBusErrorKind.Restart);
     }
