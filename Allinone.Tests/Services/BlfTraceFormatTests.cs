@@ -195,7 +195,7 @@ namespace Allinone.Tests.Services
                         CanDirectionType.Tx, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }));
                     writer.Write(new CanTraceFrame(startUs + 50_000, 0, 0x456,
                         IsExtended: false, IsCanFd: false, BitRateSwitch: false, IsRemoteFrame: true,
-                        CanDirectionType.Rx, Array.Empty<byte>()));
+                        CanDirectionType.Rx, Array.Empty<byte>(), Dlc: 8));
                     writer.Write(new CanTraceFrame(startUs + 70_000, 0, 0x1FFFF,
                         IsExtended: true, IsCanFd: true, BitRateSwitch: true, IsRemoteFrame: false,
                         CanDirectionType.Rx, Enumerable.Repeat((byte)0x5A, 12).ToArray()));
@@ -214,6 +214,7 @@ namespace Allinone.Tests.Services
                 frames[1].Id.Should().Be(0x456);
                 frames[1].IsRemoteFrame.Should().BeTrue();
                 frames[1].Data.ToArray().Should().BeEmpty();
+                frames[1].Dlc.Should().Be(8, "远程帧请求长度必须在 BLF 往返中保留");
 
                 frames[2].Id.Should().Be(0x1FFFF);
                 frames[2].IsCanFd.Should().BeTrue();

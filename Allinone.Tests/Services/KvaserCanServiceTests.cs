@@ -321,6 +321,42 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task TransmitRemote_UsesRtrFlagAndRequestedDlc_WithoutData()
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+
+            byte[]? capturedPayload = null;
+            int capturedDlc = -1;
+            int capturedFlags = 0;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Func<int, int, byte[], int, int, Canlib.canStatus> write = (_, _, data, dlc, writeFlags) =>
+            {
+                capturedPayload = data;
+                capturedDlc = dlc;
+                capturedFlags = writeFlags;
+                return Canlib.canStatus.canOK;
+            };
+            typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
+
+            var message = new CanMessage(0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Tx,
+                isRemoteFrame: true, dlc: 8);
+            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+                [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
+            var result = await (Task<TransmitResult>)transmit.Invoke(
+                service, [0, message, CancellationToken.None])!;
+
+            result.Success.Should().BeTrue();
+            service.Capabilities.Supports(CanCapabilities.RemoteFrame).Should().BeTrue(
+                "Kvaser 已实现 RTR 收发，能力位必须声明");
+            (capturedFlags & (int)Canlib.canMSG_RTR).Should().NotBe(0, "远程帧必须置 canMSG_RTR");
+            capturedDlc.Should().Be(8, "远程帧 DLC 表示请求的数据长度");
+            capturedPayload.Should().NotBeNull();
+            capturedPayload!.Length.Should().Be(8, "原生按 DLC 读取缓冲，需提供等长零填充缓冲");
+            capturedPayload.Should().OnlyContain(b => b == 0, "远程帧不携带有效数据");
+        }
+
+        [Fact]
         public async Task DisconnectHardwareAsync_WhileWriteInFlight_DrainsBeforeClosing()
         {
             var (service, cts, _, _) = CreateServiceWithInjectedChannel();

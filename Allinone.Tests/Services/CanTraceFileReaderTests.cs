@@ -138,6 +138,63 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task CsvAndCandump_RemoteFrameRoundTrip_PreservesRequestedDlc()
+        {
+            long nowUs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+            string csvPath = CreateTempPath(".csv");
+            string logPath = CreateTempPath(".log");
+
+            try
+            {
+                var remote = new CanMessage(
+                    timestampUs: 0,
+                    channel: 1,
+                    id: 0x456,
+                    data: Array.Empty<byte>(),
+                    direction: CanDirectionType.Rx,
+                    isRemoteFrame: true,
+                    dlc: 8,
+                    systemTimestampUs: nowUs);
+
+                using (var recorder = new CanTraceRecorder())
+                {
+                    recorder.Start(csvPath, CanTraceFormat.Csv);
+                    recorder.Enqueue(remote);
+                    await recorder.StopAsync();
+                }
+
+                using (var recorder = new CanTraceRecorder())
+                {
+                    recorder.Start(logPath, CanTraceFormat.Candump);
+                    recorder.Enqueue(remote);
+                    await recorder.StopAsync();
+                }
+
+                var csvFrames = CanTraceFileReader.Read(csvPath);
+                csvFrames.Should().HaveCount(1);
+                csvFrames[0].IsRemoteFrame.Should().BeTrue("CSV 新增 Remote 列必须可往返");
+                csvFrames[0].Data.ToArray().Should().BeEmpty();
+                csvFrames[0].Dlc.Should().Be(8, "远程帧 DLC 是请求长度，不随数据段丢失");
+
+                var replay = CanTraceFrameMapper.CreateMessage(csvFrames[0], channelOverride: 0);
+                replay.IsRemoteFrame.Should().BeTrue();
+                replay.Dlc.Should().Be(8);
+                replay.DataLength.Should().Be(0);
+
+                var logFrames = CanTraceFileReader.Read(logPath);
+                logFrames.Should().HaveCount(1);
+                logFrames[0].IsRemoteFrame.Should().BeTrue("candump id#R<dlc> 必须可往返");
+                logFrames[0].Data.ToArray().Should().BeEmpty();
+                logFrames[0].Dlc.Should().Be(8);
+            }
+            finally
+            {
+                TryDelete(csvPath);
+                TryDelete(logPath);
+            }
+        }
+
+        [Fact]
         public void BlfReader_RejectsNonBlfFile()
         {
             string path = CreateTempPath(".blf");

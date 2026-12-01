@@ -392,7 +392,8 @@ namespace Allinone.Services.Can.Hardware
                 return TransmitResult.Fail(
                     "只听模式(ListenOnly)下禁止发送", CanSendStatus.NotSupported);
 
-            // 远程帧(RTR)发送按能力位放行：当前驱动均未开放，等阶段 4 落地后再声明
+            // 远程帧(RTR)发送按能力位放行：Kvaser/TOSUN/Virtual 已声明 RemoteFrame；
+            // 未声明能力的驱动直接返回 NotSupported，避免下发驱动不认识的帧。
             if (message.IsRemoteFrame && !Capabilities.Supports(CanCapabilities.RemoteFrame))
                 throw new CanServiceException(
                     "当前驱动未开放远程帧(RTR)发送",

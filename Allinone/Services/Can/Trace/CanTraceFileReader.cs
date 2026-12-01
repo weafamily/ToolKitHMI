@@ -80,7 +80,22 @@ namespace Allinone.Services.Can.Trace
                 bool isCanFd = string.Equals(fields[4].Trim(), "CANFD", StringComparison.OrdinalIgnoreCase);
                 bool brs = fields[5].Trim() == "1";
                 bool isTx = string.Equals(fields[6].Trim(), "Tx", StringComparison.OrdinalIgnoreCase);
-                byte[] data = ParseHexBytes(fields[8]);
+                bool isRemote = fields.Length > 10 && fields[10].Trim() == "1";
+                // 远程位与 CAN FD 冲突时忽略远程位，优先保留有效的 FD 数据段
+                if (isRemote && isCanFd)
+                    isRemote = false;
+                byte[] data = isRemote ? Array.Empty<byte>() : ParseHexBytes(fields[8]);
+
+                int dlc = -1;
+                if (int.TryParse(fields[7].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out int parsedDlc)
+                    && parsedDlc >= 0 && parsedDlc <= CanDlc.MaxDlc
+                    && (isRemote
+                        ? parsedDlc <= CanDlc.MaxClassicLength
+                        : CanDlc.DlcToLength(parsedDlc) == data.Length))
+                {
+                    dlc = parsedDlc;
+                }
 
                 frames.Add(new CanTraceFrame(
                     unixTimeUs,
@@ -89,10 +104,12 @@ namespace Allinone.Services.Can.Trace
                     isExtended,
                     isCanFd,
                     brs && isCanFd,
-                    IsRemoteFrame: false,
+                    IsRemoteFrame: isRemote,
                     isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
                     data,
-                    fields.Length > 9 ? fields[9] : null));            }
+                    fields.Length > 9 ? fields[9] : null,
+                    Dlc: dlc));
+            }
 
             return frames;
         }
@@ -169,8 +186,18 @@ namespace Allinone.Services.Can.Trace
                 }
             }
 
-            if (body == "R" || body == "r")
+            if (body.Length > 0 && (body[0] == 'R' || body[0] == 'r'))
             {
+                // 远程请求帧：id#R 或 id#R<dlc>（dlc 为请求的数据长度）
+                int remoteDlc = -1;
+                if (body.Length > 1
+                    && int.TryParse(body.AsSpan(1), NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out int parsedDlc)
+                    && parsedDlc >= 0 && parsedDlc <= CanDlc.MaxClassicLength)
+                {
+                    remoteDlc = parsedDlc;
+                }
+
                 frame = new CanTraceFrame(
                     (long)Math.Round(seconds * 1_000_000m),
                     channel,
@@ -180,7 +207,8 @@ namespace Allinone.Services.Can.Trace
                     false,
                     true,
                     CanDirectionType.Rx,
-                    Array.Empty<byte>());
+                    Array.Empty<byte>(),
+                    Dlc: remoteDlc);
                 return true;
             }
 

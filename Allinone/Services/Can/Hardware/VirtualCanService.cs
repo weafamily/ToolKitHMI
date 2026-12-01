@@ -103,7 +103,7 @@ namespace Allinone.Services.Can.Hardware
         public override CanHardwareType HardwareType => CanHardwareType.VIRTUAL;
 
         /// <summary>
-        /// 虚拟后端已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
+        /// 虚拟后端已实现能力：经典 CAN / FD / BRS / 扩展帧 / 远程帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，后两者可注入）/
         /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显。
         /// </summary>
@@ -112,6 +112,7 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.CanFd
             | CanCapabilities.BitRateSwitch
             | CanCapabilities.ExtendedId
+            | CanCapabilities.RemoteFrame
             | CanCapabilities.BusUsage
             | CanCapabilities.ErrorFrameCount
             | CanCapabilities.BusState
@@ -183,7 +184,8 @@ namespace Allinone.Services.Can.Hardware
                     bitRateSwitch: message.BitRateSwitch,
                     isExtended: message.IsExtended,
                     isRemoteFrame: message.IsRemoteFrame,
-                    systemTimestampUs: CanTime.NowUnixMicroseconds()));
+                    systemTimestampUs: CanTime.NowUnixMicroseconds(),
+                    dlc: message.IsRemoteFrame ? message.Dlc : (int?)null));
             }
 
             return Task.FromResult(TransmitResult.Ok());
@@ -318,7 +320,9 @@ namespace Allinone.Services.Can.Hardware
                     isCanFd: message.IsCanFd,
                     bitRateSwitch: message.BitRateSwitch,
                     isExtended: message.IsExtended,
-                    systemTimestampUs: CanTime.NowUnixMicroseconds());
+                    isRemoteFrame: message.IsRemoteFrame,
+                    systemTimestampUs: CanTime.NowUnixMicroseconds(),
+                    dlc: message.IsRemoteFrame ? message.Dlc : (int?)null);
 
                 FireMessageReceived(rx);
             }

@@ -103,7 +103,7 @@ namespace Allinone.Services.Can.Trace
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"   {timestamp} {channel}  {id,-15} {direction,-4} r {frame.Data.Length}");
+                    $"   {timestamp} {channel}  {id,-15} {direction,-4} r {(frame.Dlc >= 0 ? frame.Dlc : 0)}");
             }
 
             if (frame.IsCanFd)

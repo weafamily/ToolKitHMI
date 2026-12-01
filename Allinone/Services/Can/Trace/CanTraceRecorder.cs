@@ -257,7 +257,7 @@ namespace Allinone.Services.Can.Trace
         private static void WriteHeader(StreamWriter writer, CanTraceFormat format)
         {
             if (format == CanTraceFormat.Csv)
-                writer.WriteLine("Timestamp,Channel,Id,Extended,Format,BRS,Direction,Dlc,Data,Signals");
+                writer.WriteLine("Timestamp,Channel,Id,Extended,Format,BRS,Direction,Dlc,Data,Signals,Remote");
         }
 
         private async Task WriteLoopAsync(ChannelReader<CanTraceFrame> reader)
@@ -341,6 +341,8 @@ namespace Allinone.Services.Can.Trace
             string brs = frame.BitRateSwitch ? "1" : "0";
             string direction = frame.Direction == CanDirectionType.Rx ? "Rx" : "Tx";
             string data = BitConverter.ToString(frame.Data.ToArray()).Replace('-', ' ');
+            string dlc = (frame.Dlc >= 0 ? frame.Dlc : frame.Data.Length)
+                .ToString(CultureInfo.InvariantCulture);
 
             return string.Join(',',
                 timestamp,
@@ -350,9 +352,10 @@ namespace Allinone.Services.Can.Trace
                 frameFormat,
                 brs,
                 direction,
-                frame.Data.Length.ToString(CultureInfo.InvariantCulture),
+                dlc,
                 data,
-                CsvEscape(frame.DecodedSignals));
+                CsvEscape(frame.DecodedSignals),
+                frame.IsRemoteFrame ? "1" : "0");
         }
 
         private static string FormatCandump(CanTraceFrame frame)
@@ -370,10 +373,22 @@ namespace Allinone.Services.Can.Trace
                 : frame.Id.ToString("X", CultureInfo.InvariantCulture);
             string payload = Convert.ToHexString(frame.Data.Span);
 
-            // candump -L：经典帧 id#data；FD 帧 id##<flags><data>，flags bit0=BRS
-            string frameText = frame.IsCanFd
-                ? $"{idText}##{(frame.BitRateSwitch ? 1 : 0):X1}{payload}"
-                : $"{idText}#{payload}";
+            // candump -L：经典帧 id#data；FD 帧 id##<flags><data>，flags bit0=BRS；
+            // 远程请求帧 id#R（带请求长度时 id#R<dlc>）
+            string frameText;
+            if (frame.IsRemoteFrame)
+            {
+                int remoteDlc = frame.Dlc >= 0 ? frame.Dlc : 0;
+                frameText = remoteDlc > 0 ? $"{idText}#R{remoteDlc}" : $"{idText}#R";
+            }
+            else if (frame.IsCanFd)
+            {
+                frameText = $"{idText}##{(frame.BitRateSwitch ? 1 : 0):X1}{payload}";
+            }
+            else
+            {
+                frameText = $"{idText}#{payload}";
+            }
 
             return string.Create(
                 CultureInfo.InvariantCulture,

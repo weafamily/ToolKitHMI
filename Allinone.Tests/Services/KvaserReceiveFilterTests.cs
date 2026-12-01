@@ -319,6 +319,7 @@ namespace Allinone.Tests.Services
             received.Id.Should().Be(0x456u);
             received.IsRemoteFrame.Should().BeTrue("RTR 标志必须映射为远程帧");
             received.DataLength.Should().Be(0, "远程帧不携带数据段");
+            received.Dlc.Should().Be(8, "远程帧 DLC 表示请求的数据长度，不得被抹成 0");
         }
 
         [Fact]

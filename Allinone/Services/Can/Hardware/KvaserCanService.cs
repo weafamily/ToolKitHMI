@@ -38,13 +38,15 @@ namespace Allinone.Services.Can.Hardware
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
         /// 软件接收过滤 / 硬件掩码过滤（P1-6，单条 IdMask 规则无损下沉 canSetAcceptanceFilter）/
-        /// 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）。
+        /// 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）/
+        /// 远程帧（RTR，canMSG_RTR 收发，DLC 表示请求数据长度）。
         /// </summary>
         public override CanCapabilities Capabilities =>
             CanCapabilities.ClassicCan
             | CanCapabilities.CanFd
             | CanCapabilities.BitRateSwitch
             | CanCapabilities.ExtendedId
+            | CanCapabilities.RemoteFrame
             | CanCapabilities.BusUsage
             | CanCapabilities.ErrorFrameCount
             | CanCapabilities.BusState
@@ -850,8 +852,9 @@ namespace Allinone.Services.Can.Hardware
                     if (isError || isRtr || dlc < 0 || dlc > buffer.Length)
                     {
                         data = Array.Empty<byte>();
+                        // RTR 的 dlc 是请求的数据长度，必须保留（0~8）；仅数据段为空
                         if (isRtr)
-                            effectiveDlc = 0;
+                            effectiveDlc = Math.Clamp(dlc, 0, CanDlc.MaxClassicLength);
                     }
                     else
                     {
@@ -1062,7 +1065,8 @@ namespace Allinone.Services.Can.Hardware
                                     bitRateSwitch: brs,
                                     isExtended: isExt,
                                     isRemoteFrame: isRtr,
-                                    systemTimestampUs: _timestamps.ToWallClockUs(timestampUs));
+                                    systemTimestampUs: _timestamps.ToWallClockUs(timestampUs),
+                                    dlc: isRtr ? dlc : (int?)null);
 
                                 FireMessageReceived(model);
                             }
@@ -1260,6 +1264,8 @@ namespace Allinone.Services.Can.Hardware
         {
             // 标准帧与扩展帧互斥，由显式扩展标志决定，不再按 ID 范围推断（支持低 ID 扩展帧）
             int flags = message.IsExtended ? Canlib.canMSG_EXT : Canlib.canMSG_STD;
+            if (message.IsRemoteFrame)
+                flags |= Canlib.canMSG_RTR; // 远程请求帧：数据段为空，DLC 表示请求长度
             if (message.IsCanFd)
             {
                 flags |= Canlib.canFDMSG_FDF; // 启用 FD 格式
@@ -1280,6 +1286,11 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         private static (byte[] Payload, int Dlc) PrepareTxFrame(CanMessage message)
         {
+            // 远程帧不携带数据段，DLC 即请求的数据长度（0~8）；
+            // 原生仍按 DLC 读取缓冲区，故提供等长零填充缓冲而非 1 字节空缓冲。
+            if (message.IsRemoteFrame)
+                return (message.Dlc == 0 ? s_emptyTxBuffer : new byte[message.Dlc], message.Dlc);
+
             int length = message.DataLength;
             byte[] data = message.DataArray;
             if (!message.IsCanFd)

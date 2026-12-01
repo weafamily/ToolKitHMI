@@ -49,7 +49,7 @@ namespace Allinone.Tests.Services
                 fd.Should().Contain("BRS d 4");
                 fd.Should().Contain("01 02 03 04");
 
-                string remote = lines.First(l => l.Contains("456") && l.Contains(" r 0"));
+                string remote = lines.First(l => l.Contains("456") && l.Contains(" r 8"));
                 remote.Should().Contain(" Rx ");
             }
             finally
@@ -104,6 +104,7 @@ namespace Allinone.Tests.Services
                 frames[3].Id.Should().Be(0x456);
                 frames[3].IsRemoteFrame.Should().BeTrue();
                 frames[3].Data.ToArray().Should().BeEmpty();
+                frames[3].Dlc.Should().Be(0, "源文件 r 0 表示请求 0 字节");
             }
             finally
             {
@@ -208,6 +209,7 @@ namespace Allinone.Tests.Services
                 data: Array.Empty<byte>(),
                 direction: CanDirectionType.Rx,
                 isRemoteFrame: true,
+                dlc: 8,
                 systemTimestampUs: timestampUs);
 
         private static string CreateTempPath(string extension)

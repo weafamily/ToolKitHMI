@@ -32,7 +32,6 @@ namespace Allinone.Services.Can.Trace
         private const uint CanIdExtendedFlag = 0x80000000;
         private const byte MessageFlagTx = 0x01;
         private const byte MessageFlagRemote = 0x80;
-        private const byte FdFlagRemote = 0x10;
         private const byte FdFlagEdl = 0x01;
         private const byte FdFlagBrs = 0x02;
 
@@ -238,10 +237,13 @@ namespace Allinone.Services.Can.Trace
                 byte flags = raw[dataStart + 2];
                 int dlc = raw[dataStart + 3];
                 uint id = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(dataStart + 4));
-                int length = Math.Clamp(dlc, 0, CanDlc.MaxClassicLength);
+                bool isRemote = (flags & MessageFlagRemote) != 0;
+                // 远程帧不携带数据段：BLF 数据区内容不可信，读取时置空，仅保留请求 DLC
+                int length = isRemote ? 0 : Math.Clamp(dlc, 0, CanDlc.MaxClassicLength);
 
                 var data = new byte[length];
-                raw.AsSpan(dataStart + 8, length).CopyTo(data);
+                if (length > 0)
+                    raw.AsSpan(dataStart + 8, length).CopyTo(data);
 
                 frames.Add(new CanTraceFrame(
                     unixTimeUs,
@@ -250,7 +252,7 @@ namespace Allinone.Services.Can.Trace
                     (id & CanIdExtendedFlag) != 0,
                     false,
                     false,
-                    (flags & MessageFlagRemote) != 0,
+                    isRemote,
                     (flags & MessageFlagTx) != 0 ? CanDirectionType.Tx : CanDirectionType.Rx,
                     data,
                     Dlc: dlc <= CanDlc.MaxClassicLength ? dlc : -1));
@@ -282,7 +284,8 @@ namespace Allinone.Services.Can.Trace
                     (id & CanIdExtendedFlag) != 0,
                     (fdFlags & FdFlagEdl) != 0,
                     (fdFlags & FdFlagBrs) != 0,
-                    (flags & MessageFlagRemote) != 0,
+                    // RTR 仅适用于经典 CAN，FD 帧上的远程位忽略，避免生成非法组合
+                    false,
                     (flags & MessageFlagTx) != 0 ? CanDirectionType.Tx : CanDirectionType.Rx,
                     data,
                     Dlc: dlc <= CanDlc.MaxDlc && CanDlc.DlcToLength(dlc) == validBytes ? dlc : -1));
@@ -313,7 +316,8 @@ namespace Allinone.Services.Can.Trace
                     (id & CanIdExtendedFlag) != 0,
                     (fdFlags & 0x1000) != 0,
                     (fdFlags & 0x2000) != 0,
-                    (fdFlags & FdFlagRemote) != 0,
+                    // RTR 仅适用于经典 CAN，FD 帧上的远程位忽略
+                    false,
                     direction != 0 ? CanDirectionType.Tx : CanDirectionType.Rx,
                     data));
             }

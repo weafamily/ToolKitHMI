@@ -52,6 +52,7 @@ namespace Allinone.Services.Can.Hardware
                     | CanCapabilities.CanFd
                     | CanCapabilities.BitRateSwitch
                     | CanCapabilities.ExtendedId
+                    | CanCapabilities.RemoteFrame
                     | CanCapabilities.BusUsage
                     | CanCapabilities.ErrorFrameCount
                     | CanCapabilities.ListenOnly
@@ -1807,6 +1808,7 @@ namespace Allinone.Services.Can.Hardware
                     uint rawId = (uint)fm.FIdentifier;
                     bool isTx = fm.FIsTx;
                     bool isFd = fm.FIsFD;
+                    bool isRemote = fm.FIsRemote;
                     if ((Interlocked.Increment(ref _rxCallbackLogCounter) & 0xFF) == 1)
                         LogDebug($"[TOSUN] CB▸ CH{ch} rawId=0x{rawId:X8} isTx={isTx} isFd={isFd} DLC={fm.FDLC}");
 
@@ -1836,14 +1838,30 @@ namespace Allinone.Services.Can.Hardware
                             return;
                         }
 
-                        int actualLen = DlcToActualLength(fm.FDLC);
+                        // RTR 仅适用于经典 CAN：FD 帧携带远程位视为驱动/固件异常，丢弃并上报
+                        if (isRemote && isFd)
+                        {
+                            FireBusError(new CanBusError(
+                                ch,
+                                CalibrateTimestamp((long)fm.FTimeUS),
+                                CanBusErrorKind.ErrorFrame,
+                                0,
+                                "RTR 标志与 CAN FD 并存，已丢弃"));
+                            return;
+                        }
+
+                        // 远程帧的 FDLC 表示请求的数据长度，数据段不存在；经典 CAN 上限 8 字节。
+                        int actualLen = isRemote
+                            ? Math.Clamp((int)fm.FDLC, 0, CanDlc.MaxClassicLength)
+                            : DlcToActualLength(fm.FDLC);
                         // 经典 CAN 帧 DLC 上限 8（FDLC 9~15 为 FD 编码/非法保留值）。
                         // 与 Kvaser 接收路径一致先钳制，避免模型层因长度非法丢弃整帧。
-                        if (!isFd && actualLen > CanDlc.MaxClassicLength)
+                        if (!isRemote && !isFd && actualLen > CanDlc.MaxClassicLength)
                             actualLen = CanDlc.MaxClassicLength;
-                        // 直接按实际长度拷贝，避免 LINQ Take().ToArray() 的枚举与中间分配
-                        var data = new byte[actualLen];
-                        if (actualLen > 0)
+                        // 直接按实际长度拷贝，避免 LINQ Take().ToArray() 的枚举与中间分配；
+                        // 远程帧不携带数据段。
+                        var data = new byte[isRemote ? 0 : actualLen];
+                        if (!isRemote && actualLen > 0)
                             Array.Copy(fm.FData, data, actualLen);
 
                         // TSMaster 某些帧的 FIdentifier 高位可能携带内部标志位，
@@ -1862,7 +1880,9 @@ namespace Allinone.Services.Can.Hardware
                             isCanFd: isFd,
                             bitRateSwitch: isFd && fm.FIsBRS,
                             isExtended: fm.FIsExt,
-                            systemTimestampUs: _timestamps.ToWallClockUs(timestampUs)));
+                            isRemoteFrame: isRemote,
+                            systemTimestampUs: _timestamps.ToWallClockUs(timestampUs),
+                            dlc: isRemote ? actualLen : (int?)null));
                     }
                     catch (Exception ex)
                     {
@@ -1984,24 +2004,35 @@ namespace Allinone.Services.Can.Hardware
                                 continue;
                             }
 
-                            int actualLen = DlcToActualLength(fm.FDLC);
+                            bool isFd = fm.FIsFD;
+                            bool isRemote = fm.FIsRemote;
+
+                            // 与回调路径一致：RTR + FD 属非法组合，丢弃。
+                            if (isRemote && isFd)
+                                continue;
+
+                            // 远程帧的 FDLC 表示请求的数据长度，数据段不存在。
+                            int actualLen = isRemote
+                                ? Math.Clamp((int)fm.FDLC, 0, CanDlc.MaxClassicLength)
+                                : DlcToActualLength(fm.FDLC);
                             // 经典 CAN 帧上限 8 字节（与回调接收路径一致）
-                            if (!fm.FIsFD && actualLen > CanDlc.MaxClassicLength)
+                            if (!isRemote && !isFd && actualLen > CanDlc.MaxClassicLength)
                                 actualLen = CanDlc.MaxClassicLength;
-                            var data = new byte[actualLen];
-                            if (actualLen > 0)
+                            var data = new byte[isRemote ? 0 : actualLen];
+                            if (!isRemote && actualLen > 0)
                                 Array.Copy(fm.FData, data, actualLen);
 
                             uint canId = rawId & 0x1FFFFFFF;
 
-                            bool isFd = fm.FIsFD;
                             FireMessageReceived(CanMessage.CreateWithOwnedData(
                                 CalibrateTimestamp((long)fm.FTimeUS), ctxChannel, canId, data,
                                 fm.FIsTx ? CanDirectionType.Tx : CanDirectionType.Rx,
                                 isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                                 isCanFd: isFd,
                                 bitRateSwitch: isFd && fm.FIsBRS,
-                                isExtended: fm.FIsExt));
+                                isExtended: fm.FIsExt,
+                                isRemoteFrame: isRemote,
+                                dlc: isRemote ? actualLen : (int?)null));
                         }
 
                         if (rxCount == 0)
@@ -2099,7 +2130,10 @@ namespace Allinone.Services.Can.Hardware
                     Array.Clear(paddedData, 0, 64);
                     Array.Copy(data, 0, paddedData, 0, copyLen);
 
-                    byte dlc = isFd ? ActualLengthToDlc(data.Length) : (byte)Math.Min(data.Length, 8);
+                    bool isRemote = msg.IsRemoteFrame;
+                    byte dlc = isRemote
+                        ? (byte)msg.Dlc
+                        : isFd ? ActualLengthToDlc(data.Length) : (byte)Math.Min(data.Length, 8);
 
                     var canfd = new TLIBCANFD
                     {
@@ -2110,6 +2144,7 @@ namespace Allinone.Services.Can.Hardware
                         FIsFD = isFd,
                         FIsBRS = isBrs,
                         FIsExt = msg.IsExtended,
+                        FIsRemote = isRemote,
                         FData = paddedData
                     };
 

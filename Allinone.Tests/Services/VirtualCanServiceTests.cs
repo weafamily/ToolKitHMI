@@ -151,16 +151,40 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task Transmit_RemoteFrame_IsRejected_WhenCapabilityNotDeclared()
+        public async Task Transmit_RemoteFrame_IsDeliveredWithRequestedDlc()
         {
-            using var service = new VirtualCanService(NewSession());
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            var session = NewSession();
+            using var sender = new VirtualCanService(session);
+            using var receiver = new VirtualCanService(session);
+            var receiverObserver = new CapturingObserver();
+            var senderObserver = new CapturingObserver();
+
+            receiver.AttachObserver(receiverObserver);
+            sender.AttachObserver(senderObserver);
+            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            await receiver.StartReceiveAsync(0);
+            await sender.StartReceiveAsync(0);
+
+            sender.Capabilities.Supports(CanCapabilities.RemoteFrame).Should().BeTrue(
+                "虚拟后端已实现远程帧透传，能力位必须声明");
 
             var remote = new CanMessage(
                 timestampUs: 0, channel: 0, id: 0x123, data: Array.Empty<byte>(),
-                direction: CanDirectionType.Tx, isRemoteFrame: true);
+                direction: CanDirectionType.Tx, isRemoteFrame: true, dlc: 8);
 
-            await Assert.ThrowsAsync<CanServiceException>(() => service.TransmitAsync(remote));
+            (await sender.TransmitAsync(remote)).Should().BeTrue();
+
+            var rx = await receiverObserver.NextMessageAsync(TimeoutMs);
+            rx.Id.Should().Be(0x123);
+            rx.IsRemoteFrame.Should().BeTrue();
+            rx.DataLength.Should().Be(0, "远程帧不携带数据段");
+            rx.Dlc.Should().Be(8, "远程帧 DLC 表示请求的数据长度");
+
+            var echo = await senderObserver.NextMessageAsync(TimeoutMs);
+            echo.Direction.Should().Be(CanDirectionType.Tx);
+            echo.IsRemoteFrame.Should().BeTrue("TX 回显必须保留远程帧标志");
+            echo.Dlc.Should().Be(8, "TX 回显必须保留请求 DLC");
         }
 
         [Fact]
