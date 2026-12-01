@@ -1506,6 +1506,12 @@ namespace Allinone.Services.Can.Hardware
                         false));
                     EnsureNativeSuccess(baudRet, config.ChannelNumber, "配置仲裁域波特率及工作模式");
 
+                    // tsapp_configure_baudrate_* 只接受波特率，不暴露 TSEG/SJW/采样点/TDC；
+                    // 显式告警而不是静默忽略，避免用户误以为自定义时序已生效。
+                    if (config.BitTiming != null || config.FdBitTiming != null)
+                        _log?.Warn($"[TOSUN] 通道 {config.ChannelNumber} 的位时序参数不受当前驱动接口支持，" +
+                                   "已按波特率预设配置（能力位不提 ConfigurableBitTiming）");
+
                     // 仅当通道真正启用 CAN FD 时才配置数据段波特率与 FD 控制器模式
                     if (config.IsCanFdEnabled)
                     {

@@ -52,6 +52,7 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.MaskFilter
             | CanCapabilities.ListenOnly
             | CanCapabilities.PeriodicTx
+            | CanCapabilities.ConfigurableBitTiming
             // 仅在某个通道成功开启 TXACK 后声明：开启失败时 UI 回退乐观插入，避免 TX 行缺失
             | (_txEchoEnabled ? CanCapabilities.TxEcho : CanCapabilities.None);
 
@@ -398,9 +399,22 @@ namespace Allinone.Services.Can.Hardware
                     }
 
                     // 设置仲裁域波特率
-                    // config.Baudrate 为规范 bps；在原生调用边界翻译为 canlib 预置常量，
-                    // 以保留常量绑定的推荐时序参数（采样点等），避免退回驱动默认时序
-                    var status = RunNative(() => Canlib.canSetBusParams(handle, ToCanlibBitrate(config.Baudrate), 0, 0, 0, 0));
+                    // 未配置 BitTiming 时保持原行为：使用 canlib 预置常量（携带推荐时序）。
+                    // 配置了 BitTiming 时必须传规范 bps + 显式 TSEG/SJW，预置常量会覆盖用户时序。
+                    int arbTseg1 = 0, arbTseg2 = 0, arbSjw = 0, arbSamples = 0;
+                    int arbBitrateArg = ToCanlibBitrate(config.Baudrate);
+                    if (config.BitTiming != null)
+                    {
+                        var resolved = BitTimingSolver.Resolve(config.BitTiming, config.Baudrate, isFd: false);
+                        arbTseg1 = resolved.Tseg1;
+                        arbTseg2 = resolved.Tseg2;
+                        arbSjw = resolved.Sjw;
+                        arbSamples = 1;
+                        arbBitrateArg = config.Baudrate;
+                    }
+
+                    var status = RunNative(() => Canlib.canSetBusParams(
+                        handle, arbBitrateArg, arbTseg1, arbTseg2, arbSjw, arbSamples));
                     if (status != Canlib.canStatus.canOK)
                         throw new CanServiceException($"SetBusParams failed: {status}",
                             errorCode: (int)status,
@@ -410,8 +424,24 @@ namespace Allinone.Services.Can.Hardware
                     // CAN FD 设置数据域波特率
                     if (config.IsCanFdEnabled)
                     {
-                        // config.FdBaudrate 为规范 bps；同样在原生调用边界翻译为 canlib 预置常量
-                        status = RunNative(() => Canlib.canSetBusParamsFd(handle, ToCanlibFdBaudrate(config.FdBaudrate), 0, 0, 0));
+                        int fdTseg1 = 0, fdTseg2 = 0, fdSjw = 0;
+                        int fdBaudrateArg = ToCanlibFdBaudrate(config.FdBaudrate);
+                        if (config.FdBitTiming != null)
+                        {
+                            var resolvedFd = BitTimingSolver.Resolve(config.FdBitTiming, config.FdBaudrate, isFd: true);
+                            fdTseg1 = resolvedFd.Tseg1;
+                            fdTseg2 = resolvedFd.Tseg2;
+                            fdSjw = resolvedFd.Sjw;
+                            fdBaudrateArg = config.FdBaudrate;
+
+                            // TDC/SSP 由 Kvaser 控制器按数据域位时序自动处理，
+                            // canlib 未暴露独立 SSP 参数；此处仅记录用户意图。
+                            if (config.FdBitTiming.Tdc)
+                                _log?.Info($"[Kvaser] 通道 {config.ChannelNumber} CAN FD TDC 由控制器自动处理");
+                        }
+
+                        status = RunNative(() => Canlib.canSetBusParamsFd(
+                            handle, fdBaudrateArg, fdTseg1, fdTseg2, fdSjw));
                         if (status != Canlib.canStatus.canOK)
                             throw new CanServiceException($"SetBusParamsFd failed: {status}",
                                 errorCode: (int)status,

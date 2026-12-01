@@ -71,6 +71,18 @@ namespace Allinone.Services.Can.Common
         /// <summary>是否为只听模式。</summary>
         public bool IsListenOnly => Mode == CanChannelMode.ListenOnly;
 
+        /// <summary>
+        /// 仲裁域位时序（采样点 / TSEG / SJW）。null 表示使用驱动预置时序。
+        /// 仅当驱动支持按量化数配置时生效（当前为 Kvaser）。
+        /// </summary>
+        public CanBitTiming? BitTiming { get; }
+
+        /// <summary>
+        /// CAN FD 数据域位时序。<see cref="CanBitTiming.Tdc"/> 仅在此处有意义。
+        /// 未启用 CAN FD 时必须为 null。
+        /// </summary>
+        public CanBitTiming? FdBitTiming { get; }
+
         /// <summary>构造完整的通道配置</summary>
         public CanChannelConfig(
             int channelNumber,
@@ -82,10 +94,25 @@ namespace Allinone.Services.Can.Common
             int tosunHardwareIndex = 0,
             int tosunHardwareChannel = 0,
             IReadOnlyList<CanFilter>? receiveFilters = null,
-            CanChannelMode mode = CanChannelMode.Normal)
+            CanChannelMode mode = CanChannelMode.Normal,
+            CanBitTiming? bitTiming = null,
+            CanBitTiming? fdBitTiming = null)
         {
             if (channelNumber < 0 || channelNumber > 31)
                 throw new ArgumentOutOfRangeException(nameof(channelNumber), "通道编号须在 0~31 之间");
+            if (baudrate <= 0 || baudrate > 1_000_000)
+                throw new ArgumentOutOfRangeException(nameof(baudrate), "仲裁域波特率须在 1~1000000 bps 之间");
+            if (isCanFdEnabled)
+            {
+                if (fdBaudrate <= 0 || fdBaudrate > 8_000_000)
+                    throw new ArgumentOutOfRangeException(nameof(fdBaudrate), "启用 CAN FD 时数据域波特率须在 1~8000000 bps 之间");
+                if (enableBitRateSwitch && fdBaudrate <= baudrate)
+                    throw new ArgumentOutOfRangeException(nameof(fdBaudrate), "启用 BRS 时数据域波特率须高于仲裁域波特率");
+            }
+            if (fdBitTiming != null && !isCanFdEnabled)
+                throw new ArgumentException("未启用 CAN FD 时不能配置数据域位时序", nameof(fdBitTiming));
+            if (bitTiming?.Tdc == true)
+                throw new ArgumentException("TDC 仅适用于 CAN FD 数据域位时序", nameof(bitTiming));
 
             ChannelNumber = channelNumber;
             Baudrate = baudrate;
@@ -98,37 +125,53 @@ namespace Allinone.Services.Can.Common
             // 复制一份，避免调用方后续修改列表影响不可变配置
             ReceiveFilters = receiveFilters?.ToArray() ?? Array.Empty<CanFilter>();
             Mode = mode;
+            BitTiming = bitTiming;
+            FdBitTiming = fdBitTiming;
         }
 
         /// <summary>原型模式：深拷贝当前配置</summary>
         public object Clone() => new CanChannelConfig(
             ChannelNumber, Baudrate, FdBaudrate,
             IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
-            TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode);
+            TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode,
+            BitTiming, FdBitTiming);
 
         /// <summary>基于当前配置修改通道号后返回新实例</summary>
         public CanChannelConfig WithChannel(int channel) =>
             new(channel, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch,
-                TosunDeviceSubType, TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode);
+                TosunDeviceSubType, TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode,
+                BitTiming, FdBitTiming);
 
         /// <summary>基于当前配置修改波特率后返回新实例</summary>
         public CanChannelConfig WithBaudrate(int baudrate) =>
             new(ChannelNumber, baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
-                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode);
+                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode, BitTiming, FdBitTiming);
 
         /// <summary>基于当前配置替换接收过滤规则后返回新实例</summary>
         public CanChannelConfig WithReceiveFilters(IReadOnlyList<CanFilter>? filters) =>
             new(ChannelNumber, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
-                TosunHardwareIndex, TosunHardwareChannel, filters, Mode);
+                TosunHardwareIndex, TosunHardwareChannel, filters, Mode, BitTiming, FdBitTiming);
 
         /// <summary>基于当前配置替换工作模式后返回新实例</summary>
         public CanChannelConfig WithMode(CanChannelMode mode) =>
             new(ChannelNumber, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
-                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, mode);
+                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, mode, BitTiming, FdBitTiming);
+
+        /// <summary>基于当前配置替换仲裁域位时序后返回新实例</summary>
+        public CanChannelConfig WithBitTiming(CanBitTiming? timing) =>
+            new(ChannelNumber, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
+                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode, timing, FdBitTiming);
+
+        /// <summary>基于当前配置替换数据域位时序后返回新实例</summary>
+        public CanChannelConfig WithFdBitTiming(CanBitTiming? timing) =>
+            new(ChannelNumber, Baudrate, FdBaudrate, IsCanFdEnabled, EnableBitRateSwitch, TosunDeviceSubType,
+                TosunHardwareIndex, TosunHardwareChannel, ReceiveFilters, Mode, BitTiming, timing);
 
         public override string ToString() =>
             $"Ch{ChannelNumber} | {Baudrate} bps" +
             (IsCanFdEnabled ? $" / FD:{FdBaudrate} bps BRS={EnableBitRateSwitch}" : "") +
+            (BitTiming != null ? $" {BitTiming}" : "") +
+            (FdBitTiming != null ? $" FD{FdBitTiming}" : "") +
             (TosunHardwareIndex != 0 || TosunHardwareChannel != 0
                 ? $" [HW={TosunHardwareIndex},CH={TosunHardwareChannel}]"
                 : "") +
@@ -146,6 +189,8 @@ namespace Allinone.Services.Can.Common
             TosunHardwareIndex == other.TosunHardwareIndex &&
             TosunHardwareChannel == other.TosunHardwareChannel &&
             Mode == other.Mode &&
+            Equals(BitTiming, other.BitTiming) &&
+            Equals(FdBitTiming, other.FdBitTiming) &&
             ReceiveFilters.SequenceEqual(other.ReceiveFilters);
 
         public override int GetHashCode()
@@ -160,6 +205,8 @@ namespace Allinone.Services.Can.Common
             hash.Add(TosunHardwareIndex);
             hash.Add(TosunHardwareChannel);
             hash.Add(Mode);
+            hash.Add(BitTiming);
+            hash.Add(FdBitTiming);
             foreach (var filter in ReceiveFilters)
                 hash.Add(filter);
             return hash.ToHashCode();

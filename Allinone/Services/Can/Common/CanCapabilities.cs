@@ -61,5 +61,8 @@ namespace Allinone.Services.Can.Common
 
         /// <summary>发送回显（TXACK / TX echo）</summary>
         TxEcho = 1 << 13,
+
+        /// <summary>可配置位时序（采样点 / TSEG / SJW；CAN FD 含 TDC 建模）</summary>
+        ConfigurableBitTiming = 1 << 14,
     }
 }
