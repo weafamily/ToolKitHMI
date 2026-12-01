@@ -213,6 +213,94 @@ public class CanMessageSubjectTests
     }
 
     [Fact]
+    public async Task SlowObserver_DoesNotBlockOtherObservers()
+    {
+        using var subject = new CanMessageSubject();
+        using var release = new ManualResetEventSlim(false);
+
+        var slow = new Mock<ICanMessageObserver>();
+        slow.SetupGet(o => o.ObserverId).Returns("slow-blocking");
+        slow.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+            .Callback(() => release.Wait(TimeSpan.FromSeconds(10)));
+
+        int fastCount = 0;
+        var fastReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fast = new Mock<ICanMessageObserver>();
+        fast.SetupGet(o => o.ObserverId).Returns("fast-moving");
+        fast.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+            .Callback(() =>
+            {
+                if (Interlocked.Increment(ref fastCount) == 200)
+                    fastReached.TrySetResult();
+            });
+
+        subject.Attach(slow.Object);
+        subject.Attach(fast.Object);
+
+        var msg = CreateCanMessage(0x530);
+        for (int i = 0; i < 200; i++)
+            subject.NotifyMessageReceived(this, msg);
+
+        // 慢观察者阻塞期间，快观察者仍应在 5s 内收完全部 200 帧
+        await fastReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fastCount.Should().Be(200);
+        slow.Verify(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()), Times.AtMost(1),
+            "慢观察者应停留在首条回调上，未被快观察者的派发推着前进");
+
+        release.Set();
+        await subject.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Overflow_OnlyDropsForSlowObserver()
+    {
+        using var subject = new CanMessageSubject();
+        using var release = new ManualResetEventSlim(false);
+
+        var slow = new Mock<ICanMessageObserver>();
+        slow.SetupGet(o => o.ObserverId).Returns("slow-overflow");
+        slow.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+            .Callback(() => release.Wait(TimeSpan.FromSeconds(10)));
+
+        const int total = 4200; // 超过单观察者 4096 配额
+        int fastCount = 0;
+        var fastReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fast = new Mock<ICanMessageObserver>();
+        fast.SetupGet(o => o.ObserverId).Returns("fast-overflow");
+        fast.Setup(o => o.OnMessageReceived(It.IsAny<object>(), It.IsAny<CanMessage>()))
+            .Callback(() =>
+            {
+                if (Interlocked.Increment(ref fastCount) == total)
+                    fastReached.TrySetResult();
+            });
+
+        subject.Attach(slow.Object);
+        subject.Attach(fast.Object);
+
+        var msg = CreateCanMessage(0x540);
+        for (int i = 0; i < total; i++)
+        {
+            subject.NotifyMessageReceived(this, msg);
+            // 分批让快观察者排空，确保"快观察者不丢帧"由隔离保证而非消费速度
+            if (i % 256 == 255)
+                await Task.Delay(2);
+        }
+
+        await fastReached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        subject.GetDroppedCount("slow-overflow").Should().BeGreaterThan(0,
+            "慢观察者超过自身配额后必须显式丢弃并计数");
+        subject.GetDroppedCount("fast-overflow").Should().Be(0,
+            "快观察者不应因慢观察者队列满而丢帧");
+        fastCount.Should().Be(total);
+        subject.DroppedCount.Should().Be(subject.GetDroppedCount("slow-overflow"),
+            "全局丢弃数应全部归因于慢观察者");
+
+        release.Set();
+        await subject.DisposeAsync();
+    }
+
+    [Fact]
     public async Task NotifyChannelStatus_WithObserver_CallsOnChannelStatusChanged()
     {
         var subject = new CanMessageSubject();
