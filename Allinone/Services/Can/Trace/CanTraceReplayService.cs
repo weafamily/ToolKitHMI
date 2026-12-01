@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Allinone.Globals;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
+using Allinone.Services.Logging;
 
 namespace Allinone.Services.Can.Trace
 {
@@ -333,7 +335,7 @@ namespace Allinone.Services.Can.Trace
                 _isPaused = false;
                 _isPlaying = false;
 
-                try { PlaybackStopped?.Invoke(this, EventArgs.Empty); }
+                try { RaisePlaybackStopped(); }
                 catch (Exception) { /* 订阅方异常不得影响回放线程收尾 */ }
 
                 // 自然结束路径同样回收等待门与取消源（与 StopAsync 的释放互为幂等）
@@ -342,6 +344,20 @@ namespace Allinone.Services.Can.Trace
                 try { cts.Dispose(); }
                 catch (Exception) { }
             }
+        }
+
+        private int _playbackStoppedSubscriberFailures;
+
+        /// <summary>发布回放结束事件；逐订阅者隔离，单个订阅者异常不阻断其它订阅者。</summary>
+        private void RaisePlaybackStopped()
+        {
+            int failures = SafeEventInvoker.Invoke(PlaybackStopped, this, EventArgs.Empty, ex =>
+            {
+                int count = Interlocked.Increment(ref _playbackStoppedSubscriberFailures);
+                if (count == 1 || count % 256 == 0)
+                    LogService.DefaultInstance?.Warn(
+                        $"[TraceReplay] PlaybackStopped 订阅者异常累计 {count} 次: {ex.Message}");
+            });
         }
 
         private static IReadOnlyList<CanTraceFrame> ApplyFilter(

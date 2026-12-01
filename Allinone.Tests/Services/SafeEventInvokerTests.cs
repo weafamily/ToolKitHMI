@@ -75,5 +75,20 @@ namespace Allinone.Tests.Services
 
             act.Should().Throw<OutOfMemoryException>();
         }
+
+        [Fact]
+        public void NonGenericHandler_ThrowingSubscriber_Isolated()
+        {
+            EventHandler handler = null!;
+            bool secondCalled = false;
+
+            handler += (_, _) => throw new InvalidOperationException("subscriber boom");
+            handler += (_, _) => secondCalled = true;
+
+            int failures = SafeEventInvoker.Invoke(handler, this, EventArgs.Empty);
+
+            failures.Should().Be(1);
+            secondCalled.Should().BeTrue();
+        }
     }
 }

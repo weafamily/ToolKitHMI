@@ -24,16 +24,28 @@ namespace Allinone.Globals
             object sender,
             TArgs args,
             Action<Exception>? onError = null)
-        {
-            if (handler == null)
-                return 0;
+            => handler == null
+                ? 0
+                : InvokeDelegates(handler.GetInvocationList(), d => ((EventHandler<TArgs>)d)(sender, args), onError);
 
+        /// <summary>非泛型 <see cref="EventHandler"/> 重载（如 PlaybackStopped）。</summary>
+        public static int Invoke(
+            EventHandler? handler,
+            object sender,
+            EventArgs args,
+            Action<Exception>? onError = null)
+            => handler == null
+                ? 0
+                : InvokeDelegates(handler.GetInvocationList(), d => ((EventHandler)d)(sender, args), onError);
+
+        private static int InvokeDelegates(Delegate[] handlers, Action<Delegate> invoke, Action<Exception>? onError)
+        {
             int failures = 0;
-            foreach (Delegate callback in handler.GetInvocationList())
+            foreach (Delegate callback in handlers)
             {
                 try
                 {
-                    ((EventHandler<TArgs>)callback)(sender, args);
+                    invoke(callback);
                 }
                 catch (Exception ex)
                 {

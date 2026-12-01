@@ -60,6 +60,31 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task PlaybackStopped_ThrowingSubscriber_DoesNotBlockOthers()
+        {
+            string path = await CreateAscAsync();
+
+            try
+            {
+                var service = new CanTraceReplayService((_, _) => Task.FromResult(true));
+                service.Load(path);
+
+                var stopped = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                service.PlaybackStopped += (_, _) => throw new InvalidOperationException("ui subscriber boom");
+                service.PlaybackStopped += (_, _) => stopped.TrySetResult(null);
+
+                service.Start(new CanTraceReplayOptions(SpeedFactor: 1000));
+
+                await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await service.StopAsync();
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
         public async Task Start_AppliesChannelOverride()
         {
             string path = await CreateAscAsync();

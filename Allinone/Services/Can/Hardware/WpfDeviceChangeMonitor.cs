@@ -127,7 +127,7 @@ namespace Allinone.Services.Can.Hardware
                     if (evt == DBT_DEVNODES_CHANGED)
                     {
                         // 系统级设备树变化（兜底）：不携带具体设备，按通用重扫描处理
-                        DeviceChanged?.Invoke(this, new DeviceChangeEventArgs(DeviceChangeKind.TreeChanged, null, null, null, null));
+                        RaiseDeviceChanged(new DeviceChangeEventArgs(DeviceChangeKind.TreeChanged, null, null, null, null));
                     }
                     else if ((evt == DBT_DEVICEARRIVAL || evt == DBT_DEVICEREMOVECOMPLETE) && lParam != IntPtr.Zero)
                     {
@@ -137,18 +137,32 @@ namespace Allinone.Services.Can.Hardware
                             var di = Marshal.PtrToStructure<DEV_BROADCAST_DEVICEINTERFACE>(lParam);
                             ParseDevicePath(di.dbcc_name, out var vid, out var pid, out var serial);
                             var kind = evt == DBT_DEVICEARRIVAL ? DeviceChangeKind.Arrival : DeviceChangeKind.Removal;
-                            DeviceChanged?.Invoke(this, new DeviceChangeEventArgs(kind, di.dbcc_name, vid, pid, serial));
+                            RaiseDeviceChanged(new DeviceChangeEventArgs(kind, di.dbcc_name, vid, pid, serial));
                         }
                     }
                 }
                 catch (Exception ex)
                 {
-                    // 观察者异常隔离（AGENTS §7.3 / §5.2.1-5）：单个订阅者异常不影响窗口过程，必须记录后继续
-                    LogService.DefaultInstance?.Debug($"[DeviceMonitor] 设备变更订阅者异常已隔离: {ex.Message}");
+                    // 解析/封送异常不得影响窗口过程
+                    LogService.DefaultInstance?.Debug($"[DeviceMonitor] 设备变更消息处理失败: {ex.Message}");
                 }
             }
 
             return IntPtr.Zero;
+        }
+
+        private int _deviceChangedSubscriberFailures;
+
+        /// <summary>发布设备变更事件；逐订阅者隔离，单个订阅者异常不阻断其它订阅者。</summary>
+        private void RaiseDeviceChanged(DeviceChangeEventArgs args)
+        {
+            SafeEventInvoker.Invoke(DeviceChanged, this, args, ex =>
+            {
+                int count = Interlocked.Increment(ref _deviceChangedSubscriberFailures);
+                if (count == 1 || count % 256 == 0)
+                    LogService.DefaultInstance?.Debug(
+                        $"[DeviceMonitor] 设备变更订阅者异常累计 {count} 次: {ex.Message}");
+            });
         }
 
         /// <summary>
