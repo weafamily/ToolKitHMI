@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using FluentAssertions;
 using Moq;
 using Allinone.Models;
@@ -44,6 +45,29 @@ namespace Allinone.Tests.Services
 
             var error = new CanBusError(0, 0, CanBusErrorKind.ErrorFrame, 0x1);
             var act = () => source.Raise(s => s.BusError += null, _serviceMock.Object, error);
+
+            act.Should().NotThrow();
+            secondCalled.Should().BeTrue();
+        }
+
+        [Fact]
+        public void BusRecoveryStateChanged_ThrowingSubscriber_DoesNotBlockOthers()
+        {
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            bool secondCalled = false;
+            manager.BusRecoveryStateChanged += (_, _) => throw new InvalidOperationException("ui subscriber boom");
+            manager.BusRecoveryStateChanged += (_, _) => secondCalled = true;
+
+            // 事件由 BusOff 恢复循环内部触发，这里直接调用私有触发方法验证派发隔离。
+            var raise = typeof(CanServiceManager).GetMethod(
+                "RaiseBusRecoveryEvent", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var act = () => raise.Invoke(manager, new object[]
+            {
+                new CanBusRecoveryEvent(0, CanBusRecoveryStatus.Recovering, 1, "test"),
+            });
 
             act.Should().NotThrow();
             secondCalled.Should().BeTrue();

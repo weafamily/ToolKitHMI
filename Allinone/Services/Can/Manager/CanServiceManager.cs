@@ -1493,13 +1493,18 @@ namespace Allinone.Services.Can.Manager
             return result.IsSuccess;
         }
 
+        /// <summary>BusRecoveryStateChanged 订阅者抛异常次数（采样日志用）。</summary>
+        private long _busRecoverySubscriberFailures;
+
         private void RaiseBusRecoveryEvent(CanBusRecoveryEvent e)
         {
-            try { BusRecoveryStateChanged?.Invoke(this, e); }
-            catch (Exception ex)
+            // 总线状态变化同样逐订阅者隔离：UI 订阅者异常不得阻断其它订阅者。
+            SafeEventInvoker.Invoke(BusRecoveryStateChanged, this, e, ex =>
             {
-                _log?.Warn($"[CAN] BusOff 恢复事件订阅者异常: {ex.Message}");
-            }
+                long failures = Interlocked.Increment(ref _busRecoverySubscriberFailures);
+                if (failures == 1 || failures % 256 == 0)
+                    _log?.Warn($"[CAN] BusOff 恢复事件订阅者异常累计 {failures} 次: {ex.Message}");
+            });
         }
 
         #endregion

@@ -225,6 +225,26 @@ public class CanMessageSubjectTests
         await WaitForAsyncCall(() => observer.Verify(o => o.OnChannelStatusChanged(this, status), Times.Once));
     }
 
+    [Fact]
+    public async Task NotifyChannelStatus_ObserverThrows_OtherObserversStillCalled()
+    {
+        // 通道状态变化（ChannelStateChanged 语义）同样必须逐观察者隔离
+        var subject = new CanMessageSubject(new Mock<ILogService>().Object);
+        var throwingObserver = new Mock<ICanMessageObserver>();
+        throwingObserver.SetupGet(o => o.ObserverId).Returns("throwing-status");
+        throwingObserver.Setup(o => o.OnChannelStatusChanged(It.IsAny<object>(), It.IsAny<ChannelStatusInfo>()))
+            .Throws(new InvalidOperationException("测试异常"));
+
+        var normalObserver = CreateObserverMock("normal-status", setupStatus: true);
+        subject.Attach(throwingObserver.Object);
+        subject.Attach(normalObserver.Object);
+
+        var status = new ChannelStatusInfo(0, ChannelConnectionState.Faulted, "boom");
+        subject.NotifyChannelStatus(this, status);
+
+        await WaitForAsyncCall(() => normalObserver.Verify(o => o.OnChannelStatusChanged(this, status), Times.Once));
+    }
+
     #endregion
 
     #region Dispose
