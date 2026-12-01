@@ -8,12 +8,12 @@ namespace Allinone.Services.Can.Trace
     /// </summary>
     public static class CanTraceFrameMapper
     {
-        /// <summary>驱动通道号上限（0 基，共 32 通道）。</summary>
-        private const int MaxChannel = 31;
+        /// <summary>驱动通道号上限（0 基，共 <see cref="CanLimits.MaxChannelCount"/> 通道）。</summary>
+        private const int MaxChannel = CanLimits.MaxChannelNumber;
 
         /// <summary>
         /// 把 Trace 帧转换为可发送的 <see cref="CanMessage"/>。
-        /// 通道优先使用 <paramref name="channelOverride"/>，否则沿用记录通道，并钳制到 0..31。
+        /// 通道优先使用 <paramref name="channelOverride"/>，否则沿用记录通道，并钳制到 0~<see cref="CanLimits.MaxChannelNumber"/>。
         /// </summary>
         public static CanMessage CreateMessage(CanTraceFrame frame, int? channelOverride)
         {

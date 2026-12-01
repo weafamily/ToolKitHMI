@@ -81,8 +81,9 @@ namespace Allinone.Services.Can.Common
             long systemTimestampUs,
             bool ownsData)
         {
-            if (channel < 0 || channel > 31)
-                throw new ArgumentOutOfRangeException(nameof(channel));
+            if (channel < 0 || channel > CanLimits.MaxChannelNumber)
+                throw new ArgumentOutOfRangeException(
+                    nameof(channel), $"通道编号须在 0~{CanLimits.MaxChannelNumber} 之间");
             if (id > 0x1FFFFFFF)
                 throw new ArgumentException("CAN ID 超出 29 位范围", nameof(id));
             // 标准帧 ID 上限 0x7FF；扩展帧由调用方显式置位（支持低 ID 扩展帧，不按 ID 范围推断）

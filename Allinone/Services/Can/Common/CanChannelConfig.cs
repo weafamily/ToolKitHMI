@@ -11,7 +11,7 @@ namespace Allinone.Services.Can.Common
     /// </summary>
     public class CanChannelConfig : ICloneable
     {
-        /// <summary>通道编号（0~31）</summary>
+        /// <summary>通道编号（0~63，见 <see cref="CanLimits.MaxChannelNumber"/>）</summary>
         public int ChannelNumber { get; }
 
         /// <summary>仲裁域波特率（bps，如 500000）</summary>
@@ -98,8 +98,9 @@ namespace Allinone.Services.Can.Common
             CanBitTiming? bitTiming = null,
             CanBitTiming? fdBitTiming = null)
         {
-            if (channelNumber < 0 || channelNumber > 31)
-                throw new ArgumentOutOfRangeException(nameof(channelNumber), "通道编号须在 0~31 之间");
+            if (channelNumber < 0 || channelNumber > CanLimits.MaxChannelNumber)
+                throw new ArgumentOutOfRangeException(
+                    nameof(channelNumber), $"通道编号须在 0~{CanLimits.MaxChannelNumber} 之间");
             if (baudrate <= 0 || baudrate > 1_000_000)
                 throw new ArgumentOutOfRangeException(nameof(baudrate), "仲裁域波特率须在 1~1000000 bps 之间");
             if (isCanFdEnabled)

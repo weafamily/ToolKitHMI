@@ -67,7 +67,7 @@ namespace Allinone.Services.Can.Hardware
         /// 创建虚拟 CAN 服务并加入指定会话的虚拟总线。
         /// </summary>
         /// <param name="sessionId">虚拟总线会话标识；同一标识的实例互通。</param>
-        /// <param name="channelCount">通道数量（1~32）。</param>
+        /// <param name="channelCount">通道数量（1~64）。</param>
         /// <param name="log">日志服务（可空，单测场景）。</param>
         /// <param name="enableDemoTraffic">
         /// 是否启动"虚拟对端"演示流量：仅在通道进入接收状态后，按 100 ms 周期注入
@@ -79,8 +79,9 @@ namespace Allinone.Services.Can.Hardware
         {
             if (string.IsNullOrWhiteSpace(sessionId))
                 throw new ArgumentException("会话标识不能为空", nameof(sessionId));
-            if (channelCount < 1 || channelCount > 32)
-                throw new ArgumentOutOfRangeException(nameof(channelCount), "通道数量须在 1~32 之间");
+            if (channelCount < 1 || channelCount > CanLimits.MaxChannelCount)
+                throw new ArgumentOutOfRangeException(
+                    nameof(channelCount), $"通道数量须在 1~{CanLimits.MaxChannelCount} 之间");
 
             SessionId = sessionId;
             _channelCount = channelCount;
