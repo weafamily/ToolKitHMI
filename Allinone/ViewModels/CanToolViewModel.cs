@@ -204,14 +204,11 @@ namespace Allinone.ViewModels
         private const string StatPlaceholder = "--";
         private long _droppedCount;
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
-        // 时间戳统一基准：全进程共享 Stopwatch 纪元（static）——接收侧（Kvaser/TOSUN 首帧校准）
-        // 与发送侧（CurrentTimestampUs）的 CanMessage.TimestampUs 均为"进程相对微秒"，同一基准。
+        // 时间戳统一基准：接收侧（Kvaser/TOSUN → CanTimestampMapper）与发送侧（此处）
+        // 的 CanMessage.TimestampUs 均为"进程相对微秒"，统一由 CanTime 提供同一 Stopwatch 纪元，
+        // 避免各自静态初始化导致两条链路的基准相差若干毫秒。
         // 显示时再减去本次总线会话首帧的时间原点，得到 T+ 形式的总线相对时间。
-        // Stopwatch.Frequency 是 1 秒内的 tick 数，转微秒公式 = (elapsedTicks * 1_000_000) / Frequency。
-        private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
-        private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
-        private static long CurrentTimestampUs() =>
-            (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+        private static long CurrentTimestampUs() => CanTime.NowProcessMicroseconds();
         private readonly object _mergeLock = new();
         private Timer? _statisticsTimer;
         private int _isFlushing;

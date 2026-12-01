@@ -390,6 +390,8 @@ namespace Allinone
 #else
             containerRegistry.RegisterSingleton<ILogService, NullLogService>();
 #endif
+            // CAN 驱动层统一时钟源（接收/发送/Trace 共用同一时间基准，单测可替换为假时钟）
+            containerRegistry.RegisterInstance<ICanTimeSource>(SystemCanTimeSource.Instance);
             // JSON 配置加载器（外部 Files\{name}.json 优先 → 内嵌资源兜底，供三个数据页统一复用）
             containerRegistry.RegisterSingleton<IJsonConfigLoader, JsonConfigLoader>();
 

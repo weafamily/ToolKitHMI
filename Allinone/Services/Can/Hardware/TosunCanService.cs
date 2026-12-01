@@ -145,47 +145,16 @@ namespace Allinone.Services.Can.Hardware
         private readonly string _appName;
 
         // ── 统一时间戳基准：进程相对微秒（与 KvaserCanService 接收侧 / CanToolViewModel 发送侧同一基准）──
-        private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
-        private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
-
-        // ── TOSUN 时间戳首帧校准基准（回调线程访问）──
-        // 硬件间隔时间戳与进程相对时间必须作为"一对"原子发布：若拆成两个字段先后写入，
-        // 并发回调可能在第一次写入之后、第二次写入之前读到 ProcessUs=0，
-        // 从而得到接近 0 的时间戳（而非进程相对时间），破坏时间列与报文排序。
-        private TimestampCalibration? _tsCalibration;
-
-        private sealed class TimestampCalibration
-        {
-            public TimestampCalibration(long hardwareUs, long processUs)
-            {
-                HardwareUs = hardwareUs;
-                ProcessUs = processUs;
-            }
-
-            /// <summary>首帧的 TSMaster 绝对微秒时间戳。</summary>
-            public long HardwareUs { get; }
-
-            /// <summary>首帧到达时刻的进程相对微秒。</summary>
-            public long ProcessUs { get; }
-        }
+        // TSMaster 的 FTimeUS 属于 server 绝对时基；换算与墙钟锚点统一交给此映射器，
+        // 所有通道共享同一锚点，避免按实例/按通道反复校准引入跨通道偏差。
+        private readonly CanTimestampMapper _timestamps;
 
         /// <summary>
-        /// 首帧校准：把 TSMaster 的绝对微秒时间戳（FTimeUS）换算为"进程相对微秒"，
-        /// 与 Kvaser 接收路径、CanToolViewModel 发送侧同一基准，UI 据此统一还原墙钟时间。
-        /// 校准基准以不可变对象整体原子发布（首帧只初始化一次），保证任意时刻读到的
-        /// HardwareUs/ProcessUs 都是同一帧的一致值。重连时清空基准，适配 FTimeUS 起点变化。
+        /// 把 TSMaster 的绝对微秒时间戳（FTimeUS）换算为"进程相对微秒"。
+        /// 由 <see cref="CanTimestampMapper"/> 统一锚定，所有通道共享同一基准。
         /// </summary>
         private long CalibrateTimestamp(long hardwareTimestampUs)
-        {
-            var calibration = Volatile.Read(ref _tsCalibration);
-            if (calibration == null)
-            {
-                long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
-                var candidate = new TimestampCalibration(hardwareTimestampUs, nowUs);
-                calibration = Interlocked.CompareExchange(ref _tsCalibration, candidate, null) ?? candidate;
-            }
-            return calibration.ProcessUs + (hardwareTimestampUs - calibration.HardwareUs);
-        }
+            => _timestamps.ToProcessUsFromMicroseconds(hardwareTimestampUs);
 
         private void LogDebug(string message) => _log?.Debug(message);
 
@@ -319,10 +288,12 @@ namespace Allinone.Services.Can.Hardware
         private int _ackDegradationLogged;
         private long _rxCallbackLogCounter;
 
-        public TosunCanService() : this(null) { }
-        public TosunCanService(ILogService? log) : base(log)
+        public TosunCanService() : this(null, null) { }
+        public TosunCanService(ILogService? log) : this(log, null) { }
+        public TosunCanService(ILogService? log, ICanTimeSource? timeSource) : base(log, timeSource)
         {
             _log = log;
+            _timestamps = new CanTimestampMapper(TimeSource);
             _appName = System.IO.Path.GetFileNameWithoutExtension(
                 Environment.ProcessPath ?? "Allinone");
             // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
@@ -1600,9 +1571,9 @@ namespace Allinone.Services.Can.Hardware
                                 ret, "TOSUN", domain: CanErrorDomain.Tosun);
                         }
                         _isGloballyConnected = true;
-                        // 新一次全局连接：清空时间戳校准基准，避免沿用上一次会话的
+                        // 新一次全局连接：清空时间戳锚点，避免沿用上一次会话的
                         // FTimeUS 起点（设备/驱动重新初始化后该时钟可能重置）。
-                        Volatile.Write(ref _tsCalibration, null);
+                        _timestamps.Reset();
                         _log?.Info("[TOSUN] 全局连接已建立");
 
                         // 总线负载统计引擎默认关闭，StatisticsCAN 系统变量与
@@ -1877,14 +1848,15 @@ namespace Allinone.Services.Can.Hardware
 
                         // DLC=0 是合法帧（空数据段），不再丢弃
 
+                        long timestampUs = CalibrateTimestamp((long)fm.FTimeUS);
                         FireMessageReceived(CanMessage.CreateWithOwnedData(
-                            CalibrateTimestamp((long)fm.FTimeUS), ch, canId, data,
+                            timestampUs, ch, canId, data,
                             isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
                             isFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                             isCanFd: isFd,
                             bitRateSwitch: isFd && fm.FIsBRS,
                             isExtended: fm.FIsExt,
-                            systemTimestampUs: CanTime.NowUnixMicroseconds()));
+                            systemTimestampUs: _timestamps.ToWallClockUs(timestampUs)));
                     }
                     catch (Exception ex)
                     {
@@ -2352,7 +2324,7 @@ namespace Allinone.Services.Can.Hardware
                     // BusOff / 恢复作为结构化事件上报（锁外触发，避免事件回调持锁）
                     if (transition is { } kind && previousState is { } previous)
                     {
-                        long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+                        long nowUs = CanTime.NowProcessMicroseconds();
                         string detail = derivedDetail == null
                             ? $"状态迁移 {previous} → {state}"
                             : $"状态迁移 {previous} → {state}；{derivedDetail}";

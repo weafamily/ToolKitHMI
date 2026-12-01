@@ -79,7 +79,7 @@ namespace Allinone.Services.Can.Trace
                 _filePath = filePath;
                 _format = format;
                 _lastError = null;
-                _startUnixUs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+                _startUnixUs = CanTime.NowUnixMicroseconds();
                 Interlocked.Exchange(ref _recordedCount, 0);
                 Interlocked.Exchange(ref _droppedCount, 0);
 
@@ -148,7 +148,7 @@ namespace Allinone.Services.Can.Trace
 
             long unixTimeUs = message.SystemTimestampUs > 0
                 ? message.SystemTimestampUs
-                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+                : CanTime.NowUnixMicroseconds();
 
             var frame = new CanTraceFrame(
                 unixTimeUs,

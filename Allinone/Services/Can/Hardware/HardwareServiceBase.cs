@@ -159,18 +159,25 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>无参构造（向后兼容单测/老调用方）</summary>
-        protected HardwareServiceBase() : this(null) { }
+        protected HardwareServiceBase() : this(null, null) { }
 
         /// <summary>注入构造（生产环境走 Prism 容器解析 ILogService）</summary>
         /// <param name="log">日志服务，传给 CanMessageSubject 用于观察者异常统一记录</param>
-        protected HardwareServiceBase(ILogService? log)
+        protected HardwareServiceBase(ILogService? log) : this(log, null) { }
+
+        /// <summary>注入构造：日志服务 + 统一时钟源（单测可注入假时钟）。</summary>
+        protected HardwareServiceBase(ILogService? log, ICanTimeSource? timeSource)
         {
             Log = log;
+            TimeSource = timeSource ?? SystemCanTimeSource.Instance;
             MessageSubject = new CanMessageSubject(log);
             // 修复 P1：构造函数注入 ICanTransmitter，编译期保证 TransmitImpl 不为 null。
             // this 即 ICanTransmitter 自身（OnTransmitAsync 仍由子类实现）。
             Strategies.Add(new NormalCanStrategy(this));
         }
+
+        /// <summary>驱动层统一时钟源：接收时间戳与发送时间戳必须共用同一基准。</summary>
+        protected ICanTimeSource TimeSource { get; }
 
         /// <summary>
         /// 供子类在构造 FD 策略时使用：把自己的 ICanTransmitter 引用传过去。

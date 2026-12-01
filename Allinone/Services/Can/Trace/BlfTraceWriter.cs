@@ -59,7 +59,7 @@ namespace Allinone.Services.Can.Trace
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            _startUnixUs = startUnixUs > 0 ? startUnixUs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+            _startUnixUs = startUnixUs > 0 ? startUnixUs : CanTime.NowUnixMicroseconds();
             _lastUnixUs = _startUnixUs;
             _stream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024);
             _stream.Write(new byte[FileHeaderSize]);

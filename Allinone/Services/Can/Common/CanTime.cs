@@ -16,9 +16,19 @@ namespace Allinone.Services.Can.Common
         private static readonly double s_ticksToMicroseconds = 1_000_000.0 / Stopwatch.Frequency;
         private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
 
-        /// <summary>当前墙钟时间（Unix 纪元微秒）。</summary>
+        /// <summary>
+        /// 当前墙钟时间（Unix 纪元微秒）。
+        /// <para>
+        /// 必须保留亚毫秒精度：驱动（Kvaser 10µs / TOSUN 1µs）与 BLF（10µs）都以微秒为单位，
+        /// 若在此按毫秒取整，整条录制链路会退化为 1ms 分辨率，帧间隔分析失真。
+        /// </para>
+        /// </summary>
         public static long NowUnixMicroseconds()
-            => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
+            => ToUnixMicroseconds(DateTimeOffset.UtcNow);
+
+        /// <summary>把 <see cref="DateTimeOffset"/> 换算为 Unix 纪元微秒（100ns 精度截断到微秒）。</summary>
+        public static long ToUnixMicroseconds(DateTimeOffset value)
+            => (value.Ticks - DateTimeOffset.UnixEpoch.Ticks) / 10L;
 
         /// <summary>当前进程相对时间（自本类首次加载起的微秒数），用于需要单调时钟的场景。</summary>
         public static long NowProcessMicroseconds()

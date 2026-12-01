@@ -111,13 +111,9 @@ namespace Allinone.Services.Can.Hardware
             public CanNotifyDelegate? NotifyCallback { get; set; }
             public bool EventDriven { get; set; }
 
-            // ── 时间戳首帧校准基准（接收任务单线程访问，无需同步）──
+            // ── 硬件时间戳刻度（每通道可回读实际值；换算统一交给 CanTimestampMapper）──
             /// <summary>本通道硬件时间戳刻度（微秒/计数），默认 1000；连接时按实际回读值覆盖。</summary>
             public int TimerScaleUs = DefaultTimerScaleUs;
-            /// <summary>上一帧的 32 位计时器计数（-1 = 尚未校准），单位见 <see cref="TimerScaleUs"/>。</summary>
-            public long TsCalHardware = -1;
-            /// <summary>上一帧对应的进程相对微秒</summary>
-            public long TsCalProcessUs;
         }
 
         private readonly Dictionary<int, ChannelRuntime> _channels = new();
@@ -220,41 +216,21 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>CANlib 默认时间戳刻度（微秒/计数）。</summary>
         private const int DefaultTimerScaleUs = 1000;
 
-        // ── 统一时间戳基准：进程相对微秒（与 CanToolViewModel 发送侧 / TOSUN 接收侧同一基准）──
-        private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
-        private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
-
         /// <summary>
-        /// 首帧校准：把 Kvaser 硬件时间戳（起点语义随驱动/型号而异——通道打开或设备上电起算）
-        /// 换算为"进程相对微秒"。首帧以到达时刻的进程相对微秒为锚点，后续帧按
-        /// <see cref="ChannelRuntime.TimerScaleUs"/> 累加硬件 tick，仅首帧引入驱动排队延迟。
-        /// 每通道独立校准（断开重连后 ChannelRuntime 重建，自动重新校准）。
+        /// 把 Kvaser 硬件时间戳换算为"进程相对微秒"。
+        /// CANlib 的计数在所有句柄上属于同一时基，因此统一交给 <see cref="CanTimestampMapper"/>，
+        /// 由本服务唯一锚点完成换基；不再按通道各自首帧校准（那会引入不可控的跨通道偏差）。
         /// </summary>
-        private static long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampTicks)
-        {
-            uint current = unchecked((uint)hardwareTimestampTicks);
-            if (rt.TsCalHardware < 0)
-            {
-                rt.TsCalProcessUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
-            }
-            else
-            {
-                int signedTicks = unchecked((int)(current - (uint)rt.TsCalHardware));
-                long deltaTicks = signedTicks;
-
-                // 32 位计数在 10µs 刻度下约 11.9h 回绕一次，有符号差值可安全覆盖约 5.96h。
-                // 超过半个回绕的负值判定为"长时间空闲后跨回绕"，按无符号模差补偿；
-                // 小幅负值保留给延迟派发的 TXACK（其时间戳可能略早于上一条已处理帧）。
-                if (signedTicks < -(1 << 30))
-                    deltaTicks = unchecked((uint)signedTicks);
-
-                rt.TsCalProcessUs += deltaTicks * rt.TimerScaleUs;
-            }
-            rt.TsCalHardware = current;
-            return rt.TsCalProcessUs;
-        }
+        private long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampTicks)
+            => _timestamps.ToProcessUsFromTicks(hardwareTimestampTicks, rt.TimerScaleUs);
 
         private readonly ILogService? _log;
+
+        /// <summary>
+        /// 统一时间戳映射：所有通道共享同一硬件时基与同一锚点，
+        /// 避免旧实现“每通道各自首帧校准”造成跨通道时间不可比。
+        /// </summary>
+        private readonly CanTimestampMapper _timestamps;
 
         /// <summary>标记原生 CANlib 库是否已成功加载。</summary>
         private volatile bool _libraryLoaded;
@@ -262,11 +238,14 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>至少一个通道成功开启 TXACK 回显；Capabilities 据此动态声明 TxEcho。</summary>
         private volatile bool _txEchoEnabled;
 
-        public KvaserCanService() : this(null) { }
+        public KvaserCanService() : this(null, null) { }
 
-        public KvaserCanService(ILogService? log) : base(log)
+        public KvaserCanService(ILogService? log) : this(log, null) { }
+
+        public KvaserCanService(ILogService? log, ICanTimeSource? timeSource) : base(log, timeSource)
         {
             _log = log;
+            _timestamps = new CanTimestampMapper(TimeSource);
 
             // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
             RegisterFdStrategy();
@@ -695,6 +674,10 @@ namespace Allinone.Services.Can.Hardware
                     _channels.Remove(channel);
                     _channelCounters.Remove(channel);
                     _busStatsSamplers.Remove(channel);
+                    // 全部通道关闭后，设备可能断电/驱动重载导致硬件计时器原点变化；
+                    // 清空共享锚点，下一次连接的首帧重新建立基准（会话内仍保持跨通道统一）。
+                    if (_channels.Count == 0)
+                        _timestamps.Reset();
                 }
             }, CancellationToken.None);
             _ = task.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
@@ -1035,8 +1018,11 @@ namespace Allinone.Services.Can.Hardware
                                 // 时间戳经首帧校准统一为"进程相对微秒"，UI 据此还原硬件级精度的墙钟时间。
                                 // 方向按 TXACK 标志区分：回显帧为 Tx，其余为 Rx。
                                 // 使用 OwnedData 接管刚分配的数组，避免构造期二次克隆。
+                                // 时间戳：硬件 tick → 进程相对微秒（全通道统一锚点），
+                                // 墙钟时间由同一锚点换算，避免“解码时刻取时钟”引入处理延迟。
+                                long timestampUs = CalibrateTimestamp(rt, timestamp);
                                 var model = CanMessage.CreateWithOwnedData(
-                                    timestampUs: CalibrateTimestamp(rt, timestamp),
+                                    timestampUs: timestampUs,
                                     channel: channel,
                                     id: (uint)id,
                                     data: data,
@@ -1046,7 +1032,7 @@ namespace Allinone.Services.Can.Hardware
                                     bitRateSwitch: brs,
                                     isExtended: isExt,
                                     isRemoteFrame: isRtr,
-                                    systemTimestampUs: CanTime.NowUnixMicroseconds());
+                                    systemTimestampUs: _timestamps.ToWallClockUs(timestampUs));
 
                                 FireMessageReceived(model);
                             }
@@ -1861,7 +1847,7 @@ namespace Allinone.Services.Can.Hardware
                                         _log?.Warn($"[Kvaser] 通道 {channel} 检测到发送错误 canSTAT_TXERR（TEC={tec} REC={rec}，errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.LocalTxErrorEvents)}）");
                                         // 补发结构化事件：仅 TXERR 上升沿且未被 errFrame 差分覆盖时，
                                         // 才能确定是本节点发送侧错误（驱动未给细分，故 SubtypeInferred=false + None）。
-                                        long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+                                        long nowUs = CanTime.NowProcessMicroseconds();
                                         FireBusError(new CanBusError(
                                             channel,
                                             nowUs,
@@ -1883,7 +1869,7 @@ namespace Allinone.Services.Can.Hardware
                             var transition = CanBusStateTransitions.Detect(sampler.LastBusState, newState);
                             if (transition is { } kind)
                             {
-                                long stateNowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+                                long stateNowUs = CanTime.NowProcessMicroseconds();
                                 FireBusError(new CanBusError(
                                     channel,
                                     stateNowUs,
