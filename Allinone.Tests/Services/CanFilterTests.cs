@@ -77,8 +77,44 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void IdMask_InvalidId_Throws()
+        public void Range_MatchesInclusiveBounds()
         {
+            var filter = CanFilter.Range(0x100, 0x1FF, isExtended: false);
+
+            filter.Matches(Frame(0x100, extended: false)).Should().BeTrue("起点包含在范围内");
+            filter.Matches(Frame(0x180, extended: false)).Should().BeTrue();
+            filter.Matches(Frame(0x1FF, extended: false)).Should().BeTrue("终点包含在范围内");
+            filter.Matches(Frame(0x0FF, extended: false)).Should().BeFalse();
+            filter.Matches(Frame(0x200, extended: false)).Should().BeFalse();
+        }
+
+        [Fact]
+        public void Range_WithFrameTypeConstraint_RejectsMismatchedFrameType()
+        {
+            var filter = CanFilter.Range(0x100, 0x1FF, isExtended: false);
+
+            filter.Matches(Frame(0x180, extended: false)).Should().BeTrue();
+            filter.Matches(Frame(0x180, extended: true)).Should().BeFalse();
+        }
+
+        [Fact]
+        public void Range_InvalidBounds_Throws()
+        {
+            Action act = () => CanFilter.Range(0x200, 0x100);
+
+            act.Should().Throw<ArgumentException>("范围起点不得大于终点");
+        }
+
+        [Fact]
+        public void Range_StandardIdOutOfRange_Throws()
+        {
+            Action act = () => CanFilter.Range(0x100, 0x800, isExtended: false);
+
+            act.Should().Throw<ArgumentException>();
+        }
+
+        [Fact]
+        public void IdMask_InvalidId_Throws()        {
             Action act = () => CanFilter.IdMask(0x20000000, 0x1FFFFFFF);
 
             act.Should().Throw<ArgumentOutOfRangeException>();

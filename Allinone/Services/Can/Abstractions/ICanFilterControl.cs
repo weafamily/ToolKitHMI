@@ -7,8 +7,9 @@ namespace Allinone.Services.Can.Abstractions
     /// 运行期接收过滤控制（可选接口）。
     /// <para>
     /// 阶段 4：软件过滤由 <c>HardwareServiceBase</c> 统一实现，所有硬件驱动天然具备；
-    /// 未来接入硬件过滤器时，按驱动能力位 <see cref="CanCapabilities.MaskFilter"/> /
-    /// <see cref="CanCapabilities.RangeFilter"/> 决定是否下沉到驱动。
+    /// 接入硬件过滤器时，按驱动能力位 <see cref="CanCapabilities.MaskFilter"/> /
+    /// <see cref="CanCapabilities.RangeFilter"/> 决定是否下沉到驱动
+    /// （Kvaser 已把单条 IdMask 与对齐的 Range 区间下沉到 canSetAcceptanceFilter）。
     /// </para>
     /// </summary>
     public interface ICanFilterControl

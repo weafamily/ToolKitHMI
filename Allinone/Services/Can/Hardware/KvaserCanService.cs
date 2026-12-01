@@ -38,6 +38,7 @@ namespace Allinone.Services.Can.Hardware
         /// Kvaser 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
         /// 软件接收过滤 / 硬件掩码过滤（P1-6，单条 IdMask 规则无损下沉 canSetAcceptanceFilter）/
+        /// 硬件范围过滤（对齐的 2 的幂区间可无损下沉，其余保持全收由软件裁剪）/
         /// 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）/
         /// 远程帧（RTR，canMSG_RTR 收发，DLC 表示请求数据长度）。
         /// </summary>
@@ -52,6 +53,7 @@ namespace Allinone.Services.Can.Hardware
             | CanCapabilities.BusState
             | CanCapabilities.ErrorCounters
             | CanCapabilities.MaskFilter
+            | CanCapabilities.RangeFilter
             | CanCapabilities.ListenOnly
             | CanCapabilities.PeriodicTx
             | CanCapabilities.ConfigurableBitTiming
@@ -615,28 +617,63 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 将过滤规则映射为 [标准帧, 扩展帧] 两个 (code, mask)；（0,0）表示该帧类型全部接收。
-        /// 单条 IdMask 规则可无损映射，其余情况返回全收，由软件过滤兜底。
+        /// 单条 IdMask 规则可无损映射；单条 Range 规则仅当区间是“对齐的 2 的幂块”时可无损映射，
+        /// 其余情况返回全收，由软件过滤兜底（硬件过滤始终是软件过滤的超集）。
         /// </summary>
         private static (int Code, int Mask)[] BuildAcceptanceFilters(IReadOnlyList<CanFilter> filters)
         {
             var result = new (int Code, int Mask)[2];
-            if (filters.Count != 1 || filters[0].Mode != CanFilterMode.IdMask)
+            if (filters.Count != 1)
                 return result;
 
             var filter = filters[0];
             const uint stdIdLimit = 0x7FF;      // 11 位标准 ID
             const uint extIdLimit = 0x1FFFFFFF; // 29 位扩展 ID
 
-            // 标准帧：显式限定扩展帧时跳过；掩码高位参与匹配而标准帧高位恒 0，
-            // 说明该规则不可能命中标准帧，同样跳过
-            if (filter.IsExtended != true && (filter.Id & filter.Mask & ~stdIdLimit) == 0)
-                result[0] = ((int)(filter.Id & stdIdLimit), (int)(filter.Mask & stdIdLimit));
+            switch (filter.Mode)
+            {
+                case CanFilterMode.IdMask:
+                    // 标准帧：显式限定扩展帧时跳过；掩码高位参与匹配而标准帧高位恒 0，
+                    // 说明该规则不可能命中标准帧，同样跳过
+                    if (filter.IsExtended != true && (filter.Id & filter.Mask & ~stdIdLimit) == 0)
+                        result[0] = ((int)(filter.Id & stdIdLimit), (int)(filter.Mask & stdIdLimit));
 
-            // 扩展帧：显式限定标准帧时跳过
-            if (filter.IsExtended != false)
-                result[1] = ((int)(filter.Id & extIdLimit), (int)(filter.Mask & extIdLimit));
+                    // 扩展帧：显式限定标准帧时跳过
+                    if (filter.IsExtended != false)
+                        result[1] = ((int)(filter.Id & extIdLimit), (int)(filter.Mask & extIdLimit));
+                    break;
+
+                case CanFilterMode.Range:
+                    if (filter.IsExtended != true)
+                        result[0] = BuildRangeAcceptance(filter.Id, filter.IdTo, stdIdLimit);
+                    if (filter.IsExtended != false)
+                        result[1] = BuildRangeAcceptance(filter.Id, filter.IdTo, extIdLimit);
+                    break;
+            }
 
             return result;
+        }
+
+        /// <summary>
+        /// 把闭区间 [from, to] 映射为单个 (code, mask)。
+        /// 仅“起点按区间长度对齐、长度为 2 的幂”的区间可被单个掩码无损表达；
+        /// 其余返回 (0,0)（全收），由软件过滤精确裁剪。
+        /// </summary>
+        private static (int Code, int Mask) BuildRangeAcceptance(uint from, uint to, uint limit)
+        {
+            // 该帧类型不可能命中（起点已超过该类型 ID 上限）→ 硬件保持全收
+            if (from > limit)
+                return (0, 0);
+
+            uint upper = Math.Min(to, limit);
+            uint span = upper - from + 1;
+            if (span == 0 || (span & (span - 1)) != 0)
+                return (0, 0); // 非 2 的幂
+            if ((from & (span - 1)) != 0)
+                return (0, 0); // 未按区间长度对齐
+
+            uint mask = ~(span - 1) & limit;
+            return ((int)(from & limit), (int)mask);
         }
 
         /// <summary>按帧类型下发单个硬件验收过滤器；(0,0) 等价于该类型全部接收。</summary>

@@ -21,7 +21,7 @@ namespace Allinone.Tests.Services
     /// 1. 所有驱动实现都实现 <see cref="ICanCapabilityProvider"/>；
     /// 2. 必须声明 ClassicCan / ExtendedId；
     /// 3. 声明 CanFd 时必须同时声明 BitRateSwitch；
-    /// 4. 适配层尚未实现的能力不得提前声明（硬件范围过滤），防止 UI 出现不可用开关；
+    /// 4. 适配层尚未实现的能力不得提前声明（当前无保留能力位），防止 UI 出现不可用开关；
     /// 5. Manager 对未实现能力接口的服务（含空对象）返回 None，不影响主路径；
     /// 6. 「声明即可用」（阶段 2D）：声明 BusState / ErrorCounters 后查询路径必须可调用
     ///    （不抛异常、返回值在定义域内），且 Manager 只在声明后转发查询。
@@ -29,9 +29,8 @@ namespace Allinone.Tests.Services
     /// </summary>
     public class CanCapabilityContractTests
     {
-        /// <summary>当前阶段明确未实现、不得声明的能力位（MaskFilter 已由 Kvaser P1-6 落地，RTR 已由 PR12c 落地）。</summary>
-        private const CanCapabilities NotYetImplemented =
-            CanCapabilities.RangeFilter;
+        /// <summary>当前阶段明确未实现、不得声明的能力位（MaskFilter/RangeFilter 均已落地）。</summary>
+        private const CanCapabilities NotYetImplemented = CanCapabilities.None;
 
         public static IEnumerable<object[]> DriverTypes()
         {

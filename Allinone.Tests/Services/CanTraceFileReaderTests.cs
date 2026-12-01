@@ -195,6 +195,44 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void Mapper_RemoteFrameWithData_DropsDataAndPreservesRequestedDlc()
+        {
+            var frame = new CanTraceFrame(0, 0, 0x123, false, false, false, true,
+                CanDirectionType.Rx, new byte[] { 1, 2, 3 }, Dlc: 8);
+
+            var message = CanTraceFrameMapper.CreateMessage(frame, channelOverride: 0);
+
+            message.IsRemoteFrame.Should().BeTrue();
+            message.DataLength.Should().Be(0, "远程帧不携带数据段，映射层必须防御性丢弃");
+            message.Dlc.Should().Be(8);
+        }
+
+        [Fact]
+        public void Mapper_RemoteFrameDlcAbove8_ClampsToClassicLimit()
+        {
+            var frame = new CanTraceFrame(0, 0, 0x123, false, false, false, true,
+                CanDirectionType.Rx, ReadOnlyMemory<byte>.Empty, Dlc: 12);
+
+            var message = CanTraceFrameMapper.CreateMessage(frame, channelOverride: 0);
+
+            message.IsRemoteFrame.Should().BeTrue();
+            message.Dlc.Should().Be(8, "远程帧 DLC 上限为 8");
+        }
+
+        [Fact]
+        public void Mapper_RemoteFdConflict_IgnoresRemoteAndKeepsFdData()
+        {
+            var frame = new CanTraceFrame(0, 0, 0x1ABCDEF, true, true, false, true,
+                CanDirectionType.Rx, new byte[] { 0xAA, 0xBB });
+
+            var message = CanTraceFrameMapper.CreateMessage(frame, channelOverride: 0);
+
+            message.IsRemoteFrame.Should().BeFalse("FD 帧上的远程位非法，忽略远程位");
+            message.IsCanFd.Should().BeTrue();
+            message.Data.ToArray().Should().Equal(0xAA, 0xBB);
+        }
+
+        [Fact]
         public void BlfReader_RejectsNonBlfFile()
         {
             string path = CreateTempPath(".blf");

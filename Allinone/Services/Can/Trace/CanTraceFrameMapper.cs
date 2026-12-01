@@ -24,6 +24,15 @@ namespace Allinone.Services.Can.Trace
                 ? Math.Clamp(channelOverride.Value, 0, MaxChannel)
                 : Math.Clamp(frame.Channel, 0, MaxChannel);
 
+            // 防御性归一化：Trace 可能来自外部工具或手工构造。
+            // • 远程帧 + CAN FD 属非法组合：忽略远程位，保留 FD 数据段；
+            // • 远程帧携带数据属非法组合：远程位优先，丢弃数据段，DLC 作为请求长度（0~8）。
+            bool isRemote = frame.IsRemoteFrame && !frame.IsCanFd;
+            ReadOnlyMemory<byte> data = isRemote ? ReadOnlyMemory<byte>.Empty : frame.Data;
+            int? dlc = isRemote
+                ? Math.Clamp(frame.Dlc >= 0 ? frame.Dlc : 0, 0, CanDlc.MaxClassicLength)
+                : frame.Dlc >= 0 ? frame.Dlc : (int?)null;
+
             return new CanMessage(
                 // TimestampUs 语义为"进程相对微秒"（UI 时间列与 J1939 排序使用）。
                 // 回放时不应写 0（会被当作"原点之前"钳到 T+0），而应取映射/发送时刻的进程相对时间；
@@ -31,16 +40,16 @@ namespace Allinone.Services.Can.Trace
                 timestampUs: CanTime.NowProcessMicroseconds(),
                 channel: channel,
                 id: frame.Id,
-                data: frame.Data,
+                data: data,
                 direction: frame.Direction,
                 frameFormat: frame.IsCanFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
                 isCanFd: frame.IsCanFd,
                 bitRateSwitch: frame.BitRateSwitch,
                 allowTimeoutRetry: false,
                 isExtended: frame.IsExtended,
-                isRemoteFrame: frame.IsRemoteFrame,
+                isRemoteFrame: isRemote,
                 systemTimestampUs: frame.UnixTimeUs,
-                dlc: frame.Dlc >= 0 ? frame.Dlc : (int?)null);
+                dlc: dlc);
         }
     }
 }

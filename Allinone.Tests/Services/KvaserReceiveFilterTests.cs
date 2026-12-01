@@ -488,6 +488,41 @@ namespace Allinone.Tests.Services
                 "P1-6 已把单条 IdMask 规则下沉到 canSetAcceptanceFilter，能力位必须声明");
         }
 
+        [Fact]
+        public void BuildAcceptanceFilters_SingleAlignedRange_MapsExactly()
+        {
+            var (std, ext) = MapFilters(CanFilter.Range(0x100, 0x1FF, isExtended: false));
+
+            std.Should().Be((0x100, 0x700), "对齐的 2 的幂区间可无损下沉");
+            ext.Should().Be((0, 0), "扩展帧保持全收，由软件过滤拒绝");
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_SingleUnalignedRange_FallsBackToAcceptAll()
+        {
+            var (std, ext) = MapFilters(CanFilter.Range(0x100, 0x200, isExtended: false));
+
+            std.Should().Be((0, 0), "非 2 的幂/未对齐区间无法用单掩码表达，回退全收");
+            ext.Should().Be((0, 0));
+        }
+
+        [Fact]
+        public void BuildAcceptanceFilters_ExtendedAlignedRange_MapsExtendedOnly()
+        {
+            var (std, ext) = MapFilters(CanFilter.Range(0x18FF5000, 0x18FF50FF, isExtended: true));
+
+            std.Should().Be((0, 0), "标准帧保持全收，由软件过滤拒绝");
+            ext.Should().Be((0x18FF5000, 0x1FFFFF00), "扩展帧对齐区间可无损下沉");
+        }
+
+        [Fact]
+        public void KvaserCanService_DeclaresHardwareRangeFilterCapability()
+        {
+            using var service = new KvaserCanService(_logMock.Object);
+            service.Capabilities.Supports(CanCapabilities.RangeFilter).Should().BeTrue(
+                "对齐区间可下沉 canSetAcceptanceFilter，能力位必须声明");
+        }
+
         // ──────────── P2-1：错误帧子类型解码 ────────────
 
         private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit, bool SubtypeInferred)
