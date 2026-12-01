@@ -16,7 +16,6 @@ using Allinone.Globals;
 using Allinone.Services;
 using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
-using Allinone.Services.Can.Dbc;
 using Allinone.Services.Can.Factory;
 using Allinone.Services.Can.J1939;
 using Allinone.Services.Can.Trace;
@@ -458,8 +457,7 @@ namespace Allinone
             // 硬件热插拔监视器（WM_DEVICECHANGE）：MainWindow 挂接窗口句柄，CanToolViewModel 订阅重扫描
             containerRegistry.RegisterSingleton<IHardwareDeviceMonitor, WpfDeviceChangeMonitor>();
 
-            // P0：DBC 解码与 Trace 录制（页面级瞬时实例：DBC 状态与录制器随页面生命周期）
-            containerRegistry.Register<IDbcService, DbcService>();
+            // P0：Trace 录制与 J1939 重组（页面级瞬时实例：录制器随页面生命周期）
             containerRegistry.Register<ICanTraceRecorder, CanTraceRecorder>();
             containerRegistry.Register<IJ1939TransportReassembler, J1939TransportReassembler>();
 

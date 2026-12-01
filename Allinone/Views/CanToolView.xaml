@@ -856,7 +856,7 @@
 
                 <!--  阶段 4：只听模式位于工具行末尾  -->
 
-                <!--  DBC / Trace / 回放操作已迁移至报文表格右键菜单（降低工具行拥挤），此处仅保留状态文本  -->
+                <!--  Trace 操作已迁移至报文表格右键菜单（降低工具行拥挤），此处仅保留状态文本  -->
                 <StackPanel
                     Grid.Column="1"
                     Margin="12,0,0,0"
@@ -864,13 +864,6 @@
                     Orientation="Horizontal">
                     <TextBlock VerticalAlignment="Center" Style="{StaticResource ToolbarStatLabelStyle}"
                                Text="{Binding DisconnectNotice}" />
-                    <TextBlock
-                        MaxWidth="150"
-                        Margin="0,0,10,0"
-                        VerticalAlignment="Center"
-                        Style="{StaticResource ToolbarStatLabelStyle}"
-                        Text="{Binding DbcStatusText, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis" />
                     <TextBlock
                         MaxWidth="180"
                         Margin="0,0,10,0"
@@ -1086,35 +1079,13 @@
                     VirtualizingPanel.IsVirtualizing="True"
                     VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                     VirtualizingPanel.VirtualizationMode="Recycling">
-                    <!--  DBC / Trace / 回放操作：从工具栏迁移到报文表格右键菜单，减少工具行按钮占用  -->
+                    <!--  Trace 操作：从工具栏迁移到报文表格右键菜单，减少工具行按钮占用  -->
                     <DataGrid.ContextMenu>
                         <!--  ContextMenu 不在可视树内，需显式把 PlacementTarget（DataGrid）的 DataContext 桥接过来；
                               视觉复用 Styles/ContextMenuStyles.xaml 的白底圆角浮层 + 图标底片样式  -->
                         <ContextMenu
                             DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
                             Style="{StaticResource DataContextMenuStyle}">
-                            <MenuItem
-                                Command="{Binding LoadDbcCommand}"
-                                Header="Load DBC…"
-                                Style="{StaticResource DataContextMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE8E5;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
-                            <MenuItem
-                                Command="{Binding ClearDbcCommand}"
-                                Header="Clear DBC"
-                                Style="{StaticResource DataContextMenuItemStyle}">
-                                <MenuItem.Icon>
-                                    <TextBlock
-                                        FontFamily="Segoe MDL2 Assets"
-                                        FontSize="14"
-                                        Text="&#xE74D;" />
-                                </MenuItem.Icon>
-                            </MenuItem>
                             <MenuItem
                                 Command="{Binding ClearMessagesCommand}"
                                 Header="Clear Messages"

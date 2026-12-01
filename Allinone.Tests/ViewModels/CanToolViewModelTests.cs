@@ -857,25 +857,6 @@ public class CanToolViewModelTests
     }
 
     [Fact]
-    public async Task ClearDbc_ClearsCachedDecodedSignals_ButKeepsRows()
-    {
-        var vm = await CreateViewModelAsync();
-
-        await DispatcherHelper.InvokeAsync(() =>
-        {
-            var live = MakeModel("live|0x400|Tx");
-            live.DecodedSignals = "VIU_R_NodeId=15";
-            vm.Messages.Add(live);
-
-            vm.ClearDbcCommand.Execute(null);
-        });
-
-        vm.DbcStatusText.Should().Be("DBC: 未加载");
-        vm.Messages.Should().ContainSingle("清空 DBC 只清解码文本，不移除报文行");
-        vm.Messages[0].DecodedSignals.Should().BeEmpty("历史行不应继续显示旧解码结果");
-    }
-
-    [Fact]
     public async Task ClearMessagesCommand_RemovesAllRows()
     {
         var vm = await CreateViewModelAsync();

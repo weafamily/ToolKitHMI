@@ -21,7 +21,6 @@ using Allinone.Services.Can.Abstractions;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Manager;
 using Allinone.Services.Can.Observer;
-using Allinone.Services.Can.Dbc;
 using Allinone.Services.Can.J1939;
 using Allinone.Services.Can.Trace;
 
@@ -44,7 +43,6 @@ namespace Allinone.ViewModels
         private readonly ILogService _log;
         private readonly ICanServiceManager _canManager;
         private readonly IHardwareDeviceMonitor? _deviceMonitor;
-        private readonly IDbcService? _dbcService;
         private readonly ICanTraceRecorder? _traceRecorder;
         private readonly IJ1939TransportReassembler? _j1939Reassembler;
 
@@ -98,8 +96,7 @@ namespace Allinone.ViewModels
         }
         private bool _isSendPanelExpanded = true;
 
-        // ── P0：DBC 解码 / Trace 录制状态 ──
-        private string _dbcStatusText = "DBC: 未加载";
+        // ── Trace 录制状态 ──
         private bool _isRecording;
         private string _traceStatusText = "Trace: 未录制";
 
@@ -227,14 +224,12 @@ namespace Allinone.ViewModels
 
         public CanToolViewModel(ILogService log, ICanServiceManager canManager,
             IHardwareDeviceMonitor? deviceMonitor = null,
-            IDbcService? dbcService = null,
             ICanTraceRecorder? traceRecorder = null,
             IJ1939TransportReassembler? j1939Reassembler = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _deviceMonitor = deviceMonitor;
-            _dbcService = dbcService;
             _traceRecorder = traceRecorder;
             _j1939Reassembler = j1939Reassembler;
 
@@ -282,10 +277,7 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsTosunSelected)
                 .ObservesProperty(() => IsBusOn);
 
-            // P0：DBC 解码与 Trace 录制（命令体统一经 AsyncCommandGuard 兜底）
-            LoadDbcCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(LoadDbcAsync, OnCommandFailure));
-            ClearDbcCommand = new DelegateCommand(() => ClearDbc());
+            // P0：Trace 录制（命令体统一经 AsyncCommandGuard 兜底）
             ClearMessagesCommand = new DelegateCommand(() => ClearMessages());
             ToggleRecordingCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure));
@@ -521,14 +513,7 @@ namespace Allinone.ViewModels
 
         #endregion
 
-        #region DBC / Trace
-
-        /// <summary>DBC 加载状态文本（未加载/已加载帧数/失败原因）。</summary>
-        public string DbcStatusText
-        {
-            get => _dbcStatusText;
-            set => SetProperty(ref _dbcStatusText, value);
-        }
+        #region Trace
 
         /// <summary>当前是否正在录制 Trace。</summary>
         public bool IsRecording
@@ -551,58 +536,6 @@ namespace Allinone.ViewModels
             set => SetProperty(ref _traceStatusText, value);
         }
 
-        /// <summary>加载 DBC 文件（解析在后台线程执行，避免大文件卡 UI）。</summary>
-        private async Task LoadDbcAsync()
-        {
-            if (_dbcService == null)
-            {
-                DbcStatusText = "DBC: 服务不可用";
-                LogWarn("[CAN] DBC 解码服务未注册，无法加载 DBC");
-                return;
-            }
-
-            var dialog = new OpenFileDialog
-            {
-                Title = "选择 DBC 文件",
-                Filter = "DBC 文件 (*.dbc)|*.dbc|所有文件 (*.*)|*.*",
-                CheckFileExists = true,
-                Multiselect = false,
-            };
-
-            if (dialog.ShowDialog() != true)
-                return;
-
-            try
-            {
-                var database = await Task.Run(() => _dbcService.Load(dialog.FileName));
-                DbcStatusText = $"DBC: {Path.GetFileName(dialog.FileName)} ({database.FrameCount} 帧)";
-                LogInfo($"[CAN] 已加载 DBC: {dialog.FileName}，帧数={database.FrameCount}");
-            }
-            catch (DbcFormatException ex)
-            {
-                DbcStatusText = "DBC: 格式无效";
-                LogError($"[CAN] DBC 格式错误: {ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                DbcStatusText = "DBC: 加载失败";
-                LogError(ex, $"[CAN] DBC 加载失败: {ex.Message}");
-            }
-        }
-
-        /// <summary>清除已加载的 DBC（报文列表保留既有解码文本）。</summary>
-        private void ClearDbc()
-        {
-            _dbcService?.Clear();
-            DbcStatusText = "DBC: 未加载";
-
-            // DBC 解码文本在报文到达时已缓存进行模型；清空 DBC 需同步清理历史行，
-            // 否则已停止更新的 ID 会继续显示旧解码结果（J1939 协议标注同样位于该字段，一并清除）。
-            ClearDecodedSignals(Messages);
-
-            LogInfo("[CAN] DBC 已清除");
-        }
-
         /// <summary>清空报文表格，同时丢弃待刷新队列与合并索引，后续报文正常显示。</summary>
         private void ClearMessages()
         {
@@ -613,13 +546,6 @@ namespace Allinone.ViewModels
             Messages.ClearItemsBatch();
 
             LogInfo("[CAN] 报文列表已清空");
-        }
-
-        /// <summary>清空指定报文集合中已缓存的解码文本（不发通知删除行，仅逐行置空）。</summary>
-        private static void ClearDecodedSignals(IEnumerable<CanMessageModel> messages)
-        {
-            foreach (var message in messages)
-                message.DecodedSignals = string.Empty;
         }
 
         /// <summary>开始/停止 Trace 录制。</summary>
@@ -677,28 +603,6 @@ namespace Allinone.ViewModels
                 IsRecording = false;
                 TraceStatusText = "Trace: 启动失败";
                 LogError(ex, $"[CAN] Trace 录制启动失败: {ex.Message}");
-            }
-        }
-
-        /// <summary>解码单帧；未加载 DBC 时返回空串（热路径零分配）。</summary>
-        private string DecodeSignals(CanMessage message)
-        {
-            if (_dbcService?.Database == null)
-                return string.Empty;
-
-            try
-            {
-                var signals = _dbcService.Decode(message);
-                if (signals.Count == 0)
-                    return string.Empty;
-
-                return string.Join("; ", signals.Select(s => s.ToDisplayString()));
-            }
-            catch (Exception ex)
-            {
-                // 单帧解码失败不影响报文接收主链路（DBC 为只读，重复失败概率极低）
-                LogWarn($"[CAN] DBC 解码失败 ID=0x{message.Id:X}: {ex.Message}");
-                return string.Empty;
             }
         }
 
@@ -1235,12 +1139,6 @@ namespace Allinone.ViewModels
         public ICommand OpenTMasterCommand { get; }
         /// <summary>从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。仅 TOSUN 驱动下可用。</summary>
         public ICommand RefreshTosunMappingsCommand { get; }
-
-        /// <summary>加载 DBC 文件。</summary>
-        public ICommand LoadDbcCommand { get; }
-
-        /// <summary>清除已加载的 DBC。</summary>
-        public ICommand ClearDbcCommand { get; }
 
         /// <summary>清空报文表格。</summary>
         public ICommand ClearMessagesCommand { get; }
@@ -1857,10 +1755,8 @@ namespace Allinone.ViewModels
             // P0 修复已将通知调度到 ThreadPool，单条消息处理失败不应导致观察者链中断。
             try
             {
-                string decodedSignals = DecodeSignals(message);
-
                 // J1939 单帧 PGN 标注（TP.CM/TP.DT 由多帧重组单独处理，不在此标注）
-                decodedSignals = J1939FrameAnnotator.AppendAnnotation(decodedSignals, message);
+                string decodedSignals = J1939FrameAnnotator.AppendAnnotation(string.Empty, message);
 
                 // J1939 TP.CM/TP.DT 被动重组：完成一条多帧消息时追加一行（原始 TP 帧仍正常显示/录制）
                 if (_j1939Reassembler != null
@@ -2426,7 +2322,7 @@ namespace Allinone.ViewModels
                     if (!SupportsTxEcho)
                     {
                         // 将 TX 报文加入 DataGrid 显示队列（复用 FlushMessages 合并去重逻辑）
-                        var txModel = MapToViewModel(message, DecodeSignals(message));
+                        var txModel = MapToViewModel(message, string.Empty);
                         txModel.MergeKey = $"{message.Channel}|{message.Id:X3}|{(int)message.Direction}|{(message.IsExtended ? "E" : "S")}";
                         EnqueueMessage(txModel);
                     }
