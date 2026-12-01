@@ -16,7 +16,7 @@ namespace Allinone.Tests.Services
         {
             var message = new CanMessage(0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Tx);
 
-            message.Data.Should().BeEmpty("DLC=0 是合法的空数据帧");
+            message.Data.ToArray().Should().BeEmpty("DLC=0 是合法的空数据帧");
             message.DataLength.Should().Be(0);
             message.IsRemoteFrame.Should().BeFalse();
         }
@@ -65,7 +65,7 @@ namespace Allinone.Tests.Services
                 isRemoteFrame: true);
 
             message.IsRemoteFrame.Should().BeTrue();
-            message.Data.Should().BeEmpty();
+            message.Data.ToArray().Should().BeEmpty();
             message.DataLength.Should().Be(0);
         }
 
@@ -112,6 +112,97 @@ namespace Allinone.Tests.Services
                 isRemoteFrame: true);
 
             message.ToString().Should().Contain("RTR");
+        }
+
+        // ── PR12a：DLC 语义与只读数据模型 ─────────────────────────────────────
+
+        [Fact]
+        public void Dlc_DefaultsToDataLength_ForClassicFrame()
+        {
+            var message = new CanMessage(0, 0, 0x123, new byte[5], CanDirectionType.Tx);
+
+            message.Dlc.Should().Be(5);
+            message.DataLength.Should().Be(message.Data.Length);
+        }
+
+        [Fact]
+        public void Dlc_DerivedForFdPaddingLengths()
+        {
+            var twelve = new CanMessage(0, 0, 0x123, new byte[12], CanDirectionType.Tx,
+                frameFormat: CanFrameFormat.CANFD, isCanFd: true);
+            var max = new CanMessage(0, 0, 0x123, new byte[64], CanDirectionType.Tx,
+                frameFormat: CanFrameFormat.CANFD, isCanFd: true);
+
+            twelve.Dlc.Should().Be(9, "FD 的 12 字节对应 DLC 9");
+            max.Dlc.Should().Be(CanDlc.MaxDlc);
+        }
+
+        [Fact]
+        public void Dlc_ExplicitValue_IsRetained()
+        {
+            var message = new CanMessage(0, 0, 0x123, new byte[12], CanDirectionType.Tx,
+                frameFormat: CanFrameFormat.CANFD, isCanFd: true, dlc: 9);
+
+            message.Dlc.Should().Be(9);
+        }
+
+        [Fact]
+        public void Dlc_ExplicitValueMismatchedWithLength_Throws()
+        {
+            var act = () => new CanMessage(0, 0, 0x123, new byte[8], CanDirectionType.Tx, dlc: 9);
+
+            act.Should().Throw<ArgumentException>("8 字节不等于 DLC 9 对应的 12 字节")
+                .WithParameterName("dlc");
+        }
+
+        [Fact]
+        public void Dlc_OutOfRange_Throws()
+        {
+            var act = () => new CanMessage(0, 0, 0x123, new byte[8], CanDirectionType.Tx, dlc: 16);
+
+            act.Should().Throw<ArgumentOutOfRangeException>();
+        }
+
+        [Fact]
+        public void RemoteFrame_RetainsRequestedDlc_WithoutData()
+        {
+            var message = new CanMessage(0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Rx,
+                isRemoteFrame: true, dlc: 8);
+
+            message.Dlc.Should().Be(8, "远程帧的 DLC 表示请求的数据长度");
+            message.DataLength.Should().Be(0);
+        }
+
+        [Fact]
+        public void RemoteFrame_DlcAbove8_Throws()
+        {
+            var act = () => new CanMessage(0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Rx,
+                isRemoteFrame: true, dlc: 9);
+
+            act.Should().Throw<ArgumentOutOfRangeException>("经典 CAN 远程帧 DLC 上限为 8");
+        }
+
+        [Fact]
+        public void PublicConstructor_CopiesCallerBuffer()
+        {
+            var buffer = new byte[] { 0x01, 0x02, 0x03 };
+            var message = new CanMessage(0, 0, 0x123, buffer, CanDirectionType.Tx);
+
+            buffer[0] = 0xFF;
+
+            message.Data.Span[0].Should().Be(0x01, "外部修改源数组不得影响已构造的报文");
+        }
+
+        [Fact]
+        public void GetDataCopy_ReturnsIndependentArray()
+        {
+            var message = new CanMessage(0, 0, 0x123, new byte[] { 0x01, 0x02 }, CanDirectionType.Tx);
+
+            byte[] copy = message.GetDataCopy();
+            copy[0] = 0xFF;
+
+            message.Data.Span[0].Should().Be(0x01);
+            message.GetDataCopy().Should().Equal(0x01, 0x02);
         }
     }
 }

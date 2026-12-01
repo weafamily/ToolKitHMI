@@ -88,22 +88,22 @@ namespace Allinone.Tests.Services
                 frames[0].UnixTimeUs.Should().Be(expectedBaseUs + 1_000);
                 frames[0].Id.Should().Be(0x123);
                 frames[0].Channel.Should().Be(0);
-                frames[0].Data.Should().Equal(new byte[] { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77 });
+                frames[0].Data.ToArray().Should().Equal(new byte[] { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77 });
 
                 frames[1].Id.Should().Be(0x18FF50E5);
                 frames[1].IsExtended.Should().BeTrue();
                 frames[1].Direction.Should().Be(CanDirectionType.Tx);
-                frames[1].Data.Should().Equal(new byte[] { 0xAA, 0xBB });
+                frames[1].Data.ToArray().Should().Equal(new byte[] { 0xAA, 0xBB });
 
                 frames[2].Id.Should().Be(0x1ABCDEF);
                 frames[2].IsExtended.Should().BeTrue();
                 frames[2].IsCanFd.Should().BeTrue();
                 frames[2].BitRateSwitch.Should().BeTrue();
-                frames[2].Data.Should().HaveCount(12);
+                frames[2].Data.Length.Should().Be(12);
 
                 frames[3].Id.Should().Be(0x456);
                 frames[3].IsRemoteFrame.Should().BeTrue();
-                frames[3].Data.Should().BeEmpty();
+                frames[3].Data.ToArray().Should().BeEmpty();
             }
             finally
             {

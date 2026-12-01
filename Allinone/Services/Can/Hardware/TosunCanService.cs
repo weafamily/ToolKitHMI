@@ -2083,7 +2083,7 @@ namespace Allinone.Services.Can.Hardware
             return await Task.Run(() =>
             {
                 // P1-7：CanMessage 数据不可变，直接读取；下方只拷贝进 ArrayPool 缓冲区，无需先整帧克隆
-                var data = msg.Data;
+                var data = msg.DataArray;
                 bool isFd = msg.IsCanFd;
                 bool isBrs = isFd && msg.BitRateSwitch;
 

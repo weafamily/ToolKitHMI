@@ -77,7 +77,7 @@ namespace Allinone.Tests.Services
             rx.Id.Should().Be(0x123);
             rx.Channel.Should().Be(0);
             rx.Direction.Should().Be(CanDirectionType.Rx);
-            rx.Data.Should().Equal(0x11, 0x22);
+            rx.Data.ToArray().Should().Equal(0x11, 0x22);
             rx.SystemTimestampUs.Should().BeGreaterThan(0, "接收落地应带系统墙钟时间（阶段 2A）");
         }
 
@@ -301,7 +301,7 @@ namespace Allinone.Tests.Services
                 var message = await observer.NextMessageAsync(TimeoutMs);
                 message.Direction.Should().Be(CanDirectionType.Rx);
                 message.Channel.Should().Be(0);
-                message.Data.Should().NotBeEmpty();
+                message.Data.ToArray().Should().NotBeEmpty();
                 ids.Add(message.Id);
             }
 
@@ -363,7 +363,7 @@ namespace Allinone.Tests.Services
             // Manager 门面 → 硬件 Subject → 内部转发 → Manager Subject → 观察者
             var rx = await observer.NextMessageAsync(TimeoutMs);
             rx.Id.Should().Be(0x7AA);
-            rx.Data.Should().Equal(0xDE, 0xAD);
+            rx.Data.ToArray().Should().Equal(0xDE, 0xAD);
             rx.Direction.Should().Be(CanDirectionType.Rx);
 
             managerA.GetConnectionSnapshot().IsConnected.Should().BeTrue();

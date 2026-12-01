@@ -76,7 +76,7 @@ namespace Allinone.Services.Can.Dbc
 
             int? multiplexerValue = null;
             if (_multiplexer != null
-                && _multiplexer.TryDecode(message.Data, out double rawMuxValue)
+                && _multiplexer.TryDecode(message.Data.Span, out double rawMuxValue)
                 && rawMuxValue >= int.MinValue && rawMuxValue <= int.MaxValue)
             {
                 multiplexerValue = (int)rawMuxValue;
@@ -93,7 +93,7 @@ namespace Allinone.Services.Can.Dbc
                     continue;
                 }
 
-                if (!signal.TryDecode(message.Data, out double rawValue))
+                if (!signal.TryDecode(message.Data.Span, out double rawValue))
                     continue;
 
                 double physicalValue = signal.ToPhysicalValue(rawValue);

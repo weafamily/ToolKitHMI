@@ -39,7 +39,8 @@ namespace Allinone.Services.Can.Trace
                 allowTimeoutRetry: false,
                 isExtended: frame.IsExtended,
                 isRemoteFrame: frame.IsRemoteFrame,
-                systemTimestampUs: frame.UnixTimeUs);
+                systemTimestampUs: frame.UnixTimeUs,
+                dlc: frame.Dlc >= 0 ? frame.Dlc : (int?)null);
         }
     }
 }

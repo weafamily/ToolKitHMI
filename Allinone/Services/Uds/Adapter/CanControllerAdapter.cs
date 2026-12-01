@@ -407,7 +407,7 @@ namespace Allinone.Services.Uds.Adapter
 
             // 提取数据：P1-3 零拷贝——CanMessage.Data 构造后只读，预留诊断接收者直接引用，
             // 不再每帧复制（DataLength 即 Data.Length）。
-            var data = message.Data;
+            var data = message.DataArray;
 
             // P1-11 ①：帧只投递给"到达时排队最前且仍有效"的等待者——
             // 前端已过期（超时/取消）说明本帧是上一请求的迟到帧，必须丢弃，

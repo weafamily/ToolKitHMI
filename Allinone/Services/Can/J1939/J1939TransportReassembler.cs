@@ -107,7 +107,7 @@ namespace Allinone.Services.Can.J1939
         {
             completed = null;
 
-            byte[] data = message.Data;
+            byte[] data = message.DataArray;
             if (data.Length < 8)
                 return false;
 
@@ -179,7 +179,7 @@ namespace Allinone.Services.Can.J1939
         {
             completed = null;
 
-            byte[] data = message.Data;
+            byte[] data = message.DataArray;
             if (data.Length < 1)
                 return false;
 

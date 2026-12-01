@@ -102,7 +102,7 @@ namespace Allinone.Tests.Services
             var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
                 [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
             var tx = (Task<TransmitResult>)transmit.Invoke(service,
-                [0, new CanMessage(0, 0, 1, [1], CanDirectionType.Tx), CancellationToken.None])!;
+                [0, new CanMessage(0, 0, 1, new byte[] { 1 }, CanDirectionType.Tx), CancellationToken.None])!;
             (await tx).Success.Should().BeTrue();
             var received = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
             service.AttachObserver(ObserverExtensions.CreateMessageObserver("restart", (_, m) => received.TrySetResult(m.Id)));

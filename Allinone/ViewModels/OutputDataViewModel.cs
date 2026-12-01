@@ -584,7 +584,7 @@ namespace Allinone.ViewModels
                     LogInfo($"[{nameof(OutputDataViewModel)}] 测试帧发送成功 | ID=0x{message.Id:X} " +
                         $"Ch={message.Channel} {(card.IsPwm ? "PWM" : "DIG")} " +
                         $"Byte{card.TestByteIdx}.{card.TestBitOffset} = {(turnOn ? "ON" : "OFF")} " +
-                        $"Signal={card.EnumId} Data={BitConverter.ToString(message.Data)}");
+                        $"Signal={card.EnumId} Data={BitConverter.ToString(message.DataArray)}");
                 }
                 else
                 {
@@ -897,7 +897,7 @@ namespace Allinone.ViewModels
                 var info = signals[i];
                 if (message.DataLength > info.ByteIdx)
                 {
-                    int bit = (message.Data[info.ByteIdx] >> info.BitOffset) & 0x01;
+                    int bit = (message.Data.Span[info.ByteIdx] >> info.BitOffset) & 0x01;
                     signalStates[i] = (info.CardIndex, bit == 1);
                 }
                 else

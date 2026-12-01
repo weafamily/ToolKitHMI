@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading.Tasks;
 using Allinone.Services.Can.Common;
@@ -21,9 +22,12 @@ namespace Allinone.Tests.Services
 
             var frame = CanTraceRecorder.CreateFrame(message, unixTimeUs: 1_700_000_000_000_000);
 
-            frame.Data.Should().BeSameAs(message.Data,
+            MemoryMarshal.TryGetArray(frame.Data, out ArraySegment<byte> frameSegment).Should().BeTrue();
+            MemoryMarshal.TryGetArray(message.Data, out ArraySegment<byte> messageSegment).Should().BeTrue();
+            frameSegment.Array.Should().BeSameAs(messageSegment.Array,
                 "P1-3：录制路径不得每帧复制数据段，应直接引用 CanMessage.Data");
-            frame.Data.Should().Equal(data);
+            frame.Data.Span.ToArray().Should().Equal(data);
+            frame.Dlc.Should().Be(8);
         }
 
         [Fact]

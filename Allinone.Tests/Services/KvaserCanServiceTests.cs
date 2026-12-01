@@ -309,7 +309,7 @@ namespace Allinone.Tests.Services
             };
             typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
 
-            var message = new CanMessage(0, 0, 0x123, [1, 2, 3, 4, 5], CanDirectionType.Tx);
+            var message = new CanMessage(0, 0, 0x123, new byte[] { 1, 2, 3, 4, 5 }, CanDirectionType.Tx);
             var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
                 [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
             var result = await (Task<TransmitResult>)transmit.Invoke(
@@ -335,7 +335,7 @@ namespace Allinone.Tests.Services
             typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
             var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
                 [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
-            var frame = new CanMessage(0, 0, 1, [1], CanDirectionType.Tx);
+            var frame = new CanMessage(0, 0, 1, new byte[] { 1 }, CanDirectionType.Tx);
             var pending = (Task<TransmitResult>)transmit.Invoke(service, [0, frame, CancellationToken.None])!;
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var close = service.DisconnectAsync(0);

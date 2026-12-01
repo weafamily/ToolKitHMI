@@ -511,7 +511,7 @@ namespace Allinone.ViewModels
             {
                 var info = signals[i];
                 bool high = message.DataLength > info.ByteIdx
-                    && ((message.Data[info.ByteIdx] >> info.BitOffset) & 0x01) == 1;
+                    && ((message.Data.Span[info.ByteIdx] >> info.BitOffset) & 0x01) == 1;
 
                 if (pending[i] != high)
                 {

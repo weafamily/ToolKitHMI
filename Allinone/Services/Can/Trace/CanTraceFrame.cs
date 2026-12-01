@@ -1,3 +1,4 @@
+using System;
 using Allinone.Services.Can.Common;
 
 namespace Allinone.Services.Can.Trace
@@ -17,8 +18,9 @@ namespace Allinone.Services.Can.Trace
     /// <param name="BitRateSwitch">是否启用比特率切换（仅 CAN FD 有意义）</param>
     /// <param name="IsRemoteFrame">是否为远程帧（仅经典 CAN 有意义）</param>
     /// <param name="Direction">收发方向</param>
-    /// <param name="Data">数据段</param>
+    /// <param name="Data">数据段（只读，可能与源报文共享缓冲）</param>
     /// <param name="DecodedSignals">可选的 DBC 解码文本（仅 CSV 记录携带）</param>
+    /// <param name="Dlc">原始 DLC（0~15）；-1 表示按数据长度推导</param>
     public sealed record CanTraceFrame(
         long UnixTimeUs,
         int Channel,
@@ -28,6 +30,7 @@ namespace Allinone.Services.Can.Trace
         bool BitRateSwitch,
         bool IsRemoteFrame,
         CanDirectionType Direction,
-        byte[] Data,
-        string? DecodedSignals = null);
+        ReadOnlyMemory<byte> Data,
+        string? DecodedSignals = null,
+        int Dlc = -1);
 }

@@ -173,7 +173,8 @@ namespace Allinone.Services.Can.Trace
                 message.IsRemoteFrame,
                 message.Direction,
                 message.Data,
-                decodedSignals);
+                decodedSignals,
+                message.Dlc);
 
         /// <inheritdoc />
         public async Task<CanTraceStatistics> StopAsync()
@@ -339,7 +340,7 @@ namespace Allinone.Services.Can.Trace
             string frameFormat = frame.IsCanFd ? "CANFD" : "CAN";
             string brs = frame.BitRateSwitch ? "1" : "0";
             string direction = frame.Direction == CanDirectionType.Rx ? "Rx" : "Tx";
-            string data = BitConverter.ToString(frame.Data).Replace('-', ' ');
+            string data = BitConverter.ToString(frame.Data.ToArray()).Replace('-', ' ');
 
             return string.Join(',',
                 timestamp,
@@ -367,7 +368,7 @@ namespace Allinone.Services.Can.Trace
             string idText = frame.IsExtended
                 ? frame.Id.ToString("X8", CultureInfo.InvariantCulture)
                 : frame.Id.ToString("X", CultureInfo.InvariantCulture);
-            string payload = Convert.ToHexString(frame.Data);
+            string payload = Convert.ToHexString(frame.Data.Span);
 
             // candump -L：经典帧 id#data；FD 帧 id##<flags><data>，flags bit0=BRS
             string frameText = frame.IsCanFd

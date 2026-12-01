@@ -97,7 +97,7 @@ namespace Allinone.Services.Can.Trace
             string direction = frame.Direction == CanDirectionType.Rx ? "Rx" : "Tx";
             string data = frame.Data.Length == 0
                 ? string.Empty
-                : " " + BitConverter.ToString(frame.Data).Replace('-', ' ');
+                : " " + BitConverter.ToString(frame.Data.ToArray()).Replace('-', ' ');
 
             if (frame.IsRemoteFrame)
             {
@@ -108,7 +108,7 @@ namespace Allinone.Services.Can.Trace
 
             if (frame.IsCanFd)
             {
-                int dlc = CanDlc.LengthToDlc(frame.Data.Length, isCanFd: true);
+                int dlc = frame.Dlc >= 0 ? frame.Dlc : CanDlc.LengthToDlc(frame.Data.Length, isCanFd: true);
                 string brs = frame.BitRateSwitch ? "BRS " : string.Empty;
                 return string.Create(
                     CultureInfo.InvariantCulture,

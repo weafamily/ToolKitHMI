@@ -158,7 +158,11 @@ namespace Allinone.Services.Can.Trace
                 directionText.StartsWith("T", StringComparison.OrdinalIgnoreCase)
                     ? CanDirectionType.Tx
                     : CanDirectionType.Rx,
-                payload);
+                payload,
+                Dlc: dlc <= CanDlc.MaxDlc
+                     && (isRemote || CanDlc.DlcToLength(dlc) == payload.Length)
+                    ? dlc
+                    : -1);
 
             return true;
         }

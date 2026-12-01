@@ -45,14 +45,14 @@ namespace Allinone.Tests.Services
                 frames[0].Id.Should().Be(0x123);
                 frames[0].IsExtended.Should().BeFalse();
                 frames[0].IsCanFd.Should().BeFalse();
-                frames[0].Data.Should().Equal(0x11, 0x22);
+                frames[0].Data.ToArray().Should().Equal(0x11, 0x22);
                 frames[0].Channel.Should().Be(1);
 
                 frames[1].Id.Should().Be(0x18FF50E5);
                 frames[1].IsExtended.Should().BeTrue();
                 frames[1].IsCanFd.Should().BeTrue();
                 frames[1].BitRateSwitch.Should().BeTrue();
-                frames[1].Data.Should().Equal(0x01, 0x02, 0x03, 0x04);
+                frames[1].Data.ToArray().Should().Equal(0x01, 0x02, 0x03, 0x04);
             }
             finally
             {
@@ -82,13 +82,13 @@ namespace Allinone.Tests.Services
                 frames.Should().HaveCount(2);
                 frames[0].Id.Should().Be(0x321);
                 frames[0].Direction.Should().Be(CanDirectionType.Tx);
-                frames[0].Data.Should().Equal(0xAA, 0xBB);
+                frames[0].Data.ToArray().Should().Equal(0xAA, 0xBB);
                 frames[0].Channel.Should().Be(1);
 
                 frames[1].Id.Should().Be(0x1ABCDEF);
                 frames[1].IsExtended.Should().BeTrue();
                 frames[1].IsCanFd.Should().BeTrue();
-                frames[1].Data.Should().HaveCount(12);
+                frames[1].Data.Length.Should().Be(12);
             }
             finally
             {
@@ -123,12 +123,12 @@ namespace Allinone.Tests.Services
                 var csvFrames = CanTraceFileReader.Read(csvPath);
                 csvFrames.Should().HaveCount(1);
                 csvFrames[0].Id.Should().Be(0x100);
-                csvFrames[0].Data.Should().Equal(0x01);
+                csvFrames[0].Data.ToArray().Should().Equal(0x01);
 
                 var logFrames = CanTraceFileReader.Read(logPath);
                 logFrames.Should().HaveCount(1);
                 logFrames[0].Id.Should().Be(0x200);
-                logFrames[0].Data.Should().Equal(0x02, 0x03);
+                logFrames[0].Data.ToArray().Should().Equal(0x02, 0x03);
             }
             finally
             {

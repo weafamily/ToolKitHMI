@@ -264,8 +264,8 @@ namespace Allinone.Tests.ViewModels
 
             CanMessage onMsg;
             lock (sent) { onMsg = sent[0]; }
-            (onMsg.Data[12] & (1 << 3)).Should().NotBe(0, "ON 必须置方向位");
-            onMsg.Data[13].Should().BeInRange((byte)1, (byte)100, "ON 必须写入共用占空比");
+            (onMsg.Data.Span[12] & (1 << 3)).Should().NotBe(0, "ON 必须置方向位");
+            onMsg.Data.Span[13].Should().BeInRange((byte)1, (byte)100, "ON 必须写入共用占空比");
 
             // 点击 2：ON → OFF
             await DispatcherHelper.InvokeAsync(() => vm.CardClickCommand.Execute(card));
@@ -273,8 +273,8 @@ namespace Allinone.Tests.ViewModels
 
             CanMessage offMsg;
             lock (sent) { offMsg = sent[1]; }
-            (offMsg.Data[12] & (1 << 3)).Should().Be(0, "OFF 必须清方向位");
-            offMsg.Data[13].Should().Be(0, "OFF 必须清零正/反转共用的占空比字节");
+            (offMsg.Data.Span[12] & (1 << 3)).Should().Be(0, "OFF 必须清方向位");
+            offMsg.Data.Span[13].Should().Be(0, "OFF 必须清零正/反转共用的占空比字节");
             card.PwmDutyCycle.Should().Be(0);
         }
 
@@ -404,8 +404,8 @@ namespace Allinone.Tests.ViewModels
             {
                 var matches = sent.Where(m => m.Id == id).ToList();
                 return nonZero
-                    ? matches.Any(m => m.Data.Any(b => b != 0))
-                    : matches.Any(m => m.Data.All(b => b == 0));
+                    ? matches.Any(m => m.Data.Span.ToArray().Any(b => b != 0))
+                    : matches.Any(m => m.Data.Span.ToArray().All(b => b == 0));
             }
         }
 

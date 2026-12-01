@@ -2047,7 +2047,7 @@ namespace Allinone.ViewModels
             // 相比墙钟时间，它能直接体现帧间真实间隔，且不受系统时钟调整影响。
             var ts = FormatBusTime(ResolveBusTimeUs(message.TimestampUs));
             // P1-7：格式化只读数据，直接传内部数组，去掉每帧一次整帧克隆
-            var dataHex = FormatRawData(message.Data);
+            var dataHex = FormatRawData(message.DataArray);
             // 使用驱动提供的显式扩展标志，支持低 ID 扩展帧
             var idStr = CanMessageFormatter.FormatIdentifier(message.Id, message.IsExtended);
             var frameFormatDisplay = CanMessageFormatter.FormatFrameFormatDisplay(message.IsCanFd);

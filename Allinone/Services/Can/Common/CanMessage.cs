@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace Allinone.Services.Can.Common
 {
@@ -8,16 +9,22 @@ namespace Allinone.Services.Can.Common
     /// </summary>
     public class CanMessage
     {
+        private readonly byte[] _data;
+
         /// <summary>时间戳（微妙级精度）</summary>
         public long TimestampUs { get; }
         /// <summary>通道编号</summary>
         public int Channel { get; }
         /// <summary>CAN ID（11 位或 29 位）</summary>
         public uint Id { get; }
-        /// <summary>报文数据</summary>
-        public byte[] Data { get; }
+        /// <summary>报文数据（只读视图，外部无法原地修改）</summary>
+        public ReadOnlyMemory<byte> Data => _data;
+        /// <summary>底层数据数组（仅供本程序集内驱动零拷贝写入原生接口，调用方不得修改）</summary>
+        internal byte[] DataArray => _data;
+        /// <summary>原始 DLC（0~15）。未显式提供时由数据长度推导；远程帧表示请求的数据长度。</summary>
+        public int Dlc { get; }
         /// <summary>实际数据长度（字节数）</summary>
-        public int DataLength => Data.Length;
+        public int DataLength => _data.Length;
         /// <summary>方向</summary>
         public CanDirectionType Direction { get; }
         /// <summary>协议格式（CAN / CANFD）</summary>
@@ -47,7 +54,7 @@ namespace Allinone.Services.Can.Common
             long timestampUs,
             int channel,
             uint id,
-            byte[] data,
+            ReadOnlyMemory<byte> data,
             CanDirectionType direction,
             CanFrameFormat frameFormat = CanFrameFormat.CAN,
             bool isCanFd = false,
@@ -55,9 +62,10 @@ namespace Allinone.Services.Can.Common
             bool allowTimeoutRetry = true,
             bool isExtended = false,
             bool isRemoteFrame = false,
-            long systemTimestampUs = 0)
+            long systemTimestampUs = 0,
+            int? dlc = null)
             : this(timestampUs, channel, id, data, direction, frameFormat, isCanFd, bitRateSwitch,
-                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: false)
+                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: false, dlc: dlc)
         {
         }
 
@@ -70,7 +78,7 @@ namespace Allinone.Services.Can.Common
             long timestampUs,
             int channel,
             uint id,
-            byte[] data,
+            ReadOnlyMemory<byte> data,
             CanDirectionType direction,
             CanFrameFormat frameFormat,
             bool isCanFd,
@@ -79,7 +87,8 @@ namespace Allinone.Services.Can.Common
             bool isExtended,
             bool isRemoteFrame,
             long systemTimestampUs,
-            bool ownsData)
+            bool ownsData,
+            int? dlc)
         {
             if (channel < 0 || channel > CanLimits.MaxChannelNumber)
                 throw new ArgumentOutOfRangeException(
@@ -94,19 +103,19 @@ namespace Allinone.Services.Can.Common
 
             if (isRemoteFrame)
             {
-                if (data is { Length: > 0 })
+                if (!data.IsEmpty)
                     throw new ArgumentException("远程帧不携带数据，data 必须为空", nameof(data));
-                Data = Array.Empty<byte>();
+                _data = Array.Empty<byte>();
             }
             else
             {
                 // DLC=0 是合法帧（经典 CAN 与 CAN FD 均允许空数据段）
-                if (data == null || data.Length > 64)
+                if (data.Length > CanDlc.MaxFdLength)
                     throw new ArgumentException("数据长度须在 0~64 字节之间", nameof(data));
                 // 经典 CAN 单帧上限 8 字节；FD 帧不受此限制（0~64）
                 if (!isCanFd && data.Length > CanDlc.MaxClassicLength)
                     throw new ArgumentException("经典 CAN 数据长度不得超过 8 字节", nameof(data));
-                Data = ownsData ? data : (byte[])data.Clone();
+                _data = ownsData ? TakeOwnership(data) : data.ToArray();
             }
 
             TimestampUs = timestampUs;
@@ -120,6 +129,41 @@ namespace Allinone.Services.Can.Common
             AllowTimeoutRetry = allowTimeoutRetry;
             IsRemoteFrame = isRemoteFrame;
             SystemTimestampUs = systemTimestampUs;
+            Dlc = ResolveDlc(dlc, _data.Length, isCanFd, isRemoteFrame);
+        }
+
+        /// <summary>接管内存所有权：内存恰好覆盖整个数组时复用同一引用，否则退化为复制。</summary>
+        private static byte[] TakeOwnership(ReadOnlyMemory<byte> data)
+            => MemoryMarshal.TryGetArray(data, out ArraySegment<byte> segment)
+               && segment.Offset == 0
+               && segment.Count == segment.Array!.Length
+                ? segment.Array
+                : data.ToArray();
+
+        /// <summary>
+        /// 解析 DLC：显式提供时校验其与数据长度一致（远程帧只校验 0~8）；
+        /// 未提供时由数据长度推导，保证模型自洽。
+        /// </summary>
+        private static int ResolveDlc(int? dlc, int length, bool isCanFd, bool isRemoteFrame)
+        {
+            if (dlc is not int value)
+                return CanDlc.LengthToDlc(length, isCanFd);
+
+            if (value < 0 || value > CanDlc.MaxDlc)
+                throw new ArgumentOutOfRangeException(nameof(dlc), "DLC 须在 0~15 之间");
+
+            if (isRemoteFrame)
+            {
+                if (value > CanDlc.MaxClassicLength)
+                    throw new ArgumentOutOfRangeException(nameof(dlc), "远程帧 DLC 不得超过 8");
+                return value;
+            }
+
+            if (CanDlc.DlcToLength(value) != length)
+                throw new ArgumentException(
+                    $"DLC={value} 与数据长度 {length} 不匹配", nameof(dlc));
+
+            return value;
         }
 
         /// <summary>
@@ -138,16 +182,17 @@ namespace Allinone.Services.Can.Common
             bool allowTimeoutRetry = true,
             bool isExtended = false,
             bool isRemoteFrame = false,
-            long systemTimestampUs = 0)
+            long systemTimestampUs = 0,
+            int? dlc = null)
             => new(timestampUs, channel, id, data, direction, frameFormat, isCanFd, bitRateSwitch,
-                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: true);
+                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: true, dlc: dlc);
 
         /// <summary>获取数据拷贝（防御性复制）</summary>
-        public byte[] GetDataCopy() => (byte[])Data.Clone();
+        public byte[] GetDataCopy() => _data.ToArray();
 
         public override string ToString() =>
             $"[{Channel}] {(Direction == CanDirectionType.Rx ? "RX" : "TX")} " +
-            $"{Id:X8} [{DataLength}] {BitConverter.ToString(Data)}" +
+            $"{Id:X8} [{DataLength}] {BitConverter.ToString(_data)}" +
             (IsExtended ? " EXT" : "") +
             (IsCanFd ? " FD" : "") +
             (IsRemoteFrame ? " RTR" : "");

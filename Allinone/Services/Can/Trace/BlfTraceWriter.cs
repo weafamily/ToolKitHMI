@@ -205,14 +205,14 @@ namespace Allinone.Services.Can.Trace
             if (frame.IsRemoteFrame)
                 flags |= MessageFlagRemote;
             payload[2] = flags;
-            payload[3] = (byte)length;
+            payload[3] = (byte)(frame.Dlc >= 0 ? frame.Dlc : length);
 
             uint id = frame.Id;
             if (frame.IsExtended)
                 id |= CanIdExtendedFlag;
             BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(4), id);
 
-            frame.Data.AsSpan(0, length).CopyTo(payload.AsSpan(8, 8));
+            frame.Data.Span.Slice(0, length).CopyTo(payload.AsSpan(8, 8));
             return payload;
         }
 
@@ -227,7 +227,7 @@ namespace Allinone.Services.Can.Trace
 
             byte flags = frame.Direction == CanDirectionType.Tx ? MessageFlagTx : (byte)0;
             payload[2] = flags;
-            payload[3] = (byte)CanDlc.LengthToDlc(length, isCanFd: true);
+            payload[3] = (byte)(frame.Dlc >= 0 ? frame.Dlc : CanDlc.LengthToDlc(length, isCanFd: true));
 
             uint id = frame.Id;
             if (frame.IsExtended)
@@ -240,7 +240,7 @@ namespace Allinone.Services.Can.Trace
             payload[14] = (byte)length;
             payload[15] = 0; // reserved 起始；15-19 为 5 字节填充
 
-            frame.Data.AsSpan(0, length).CopyTo(payload.AsSpan(20, 64));
+            frame.Data.Span.Slice(0, length).CopyTo(payload.AsSpan(20, 64));
             return payload;
         }
 

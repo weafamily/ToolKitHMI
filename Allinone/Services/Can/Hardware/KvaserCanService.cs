@@ -1281,17 +1281,18 @@ namespace Allinone.Services.Can.Hardware
         private static (byte[] Payload, int Dlc) PrepareTxFrame(CanMessage message)
         {
             int length = message.DataLength;
+            byte[] data = message.DataArray;
             if (!message.IsCanFd)
-                return (length == 0 ? s_emptyTxBuffer : message.Data, length);
+                return (length == 0 ? s_emptyTxBuffer : data, length);
 
             int dlc = CanDlc.LengthToDlc(length, isCanFd: true);
             int canonicalLength = CanDlc.DlcToLength(dlc);
             if (canonicalLength == length)
-                return (length == 0 ? s_emptyTxBuffer : message.Data, length);
+                return (length == 0 ? s_emptyTxBuffer : data, length);
 
             var payload = new byte[canonicalLength];
             if (length > 0)
-                Buffer.BlockCopy(message.Data, 0, payload, 0, length);
+                Buffer.BlockCopy(data, 0, payload, 0, length);
             return (payload, canonicalLength);
         }
 

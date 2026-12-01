@@ -485,7 +485,7 @@ namespace Allinone.ViewModels
                 var info = signals[i];
                 if (message.DataLength > info.ByteIdx)
                 {
-                    int raw = message.Data[info.ByteIdx];
+                    int raw = message.Data.Span[info.ByteIdx];
                     adUpdates[i] = (info.CardIndex, raw, raw.ToString());
                 }
                 else

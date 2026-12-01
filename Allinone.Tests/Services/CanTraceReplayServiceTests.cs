@@ -48,7 +48,7 @@ namespace Allinone.Tests.Services
                     sent[0].Id.Should().Be(0x100);
                     sent[1].Id.Should().Be(0x101);
                     sent[2].Id.Should().Be(0x102);
-                    sent[0].Data.Should().Equal(new byte[] { 0x01 });
+                    sent[0].Data.ToArray().Should().Equal(new byte[] { 0x01 });
                 }
 
                 await service.StopAsync();

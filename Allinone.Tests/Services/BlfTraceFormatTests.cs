@@ -174,17 +174,17 @@ namespace Allinone.Tests.Services
                 frames[0].Id.Should().Be(0x1ABCDEF);
                 frames[0].IsExtended.Should().BeTrue();
                 frames[0].Direction.Should().Be(CanDirectionType.Tx);
-                frames[0].Data.Should().Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+                frames[0].Data.ToArray().Should().Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
                 frames[0].Channel.Should().Be(0);
 
                 frames[1].Id.Should().Be(0x456);
                 frames[1].IsRemoteFrame.Should().BeTrue();
-                frames[1].Data.Should().BeEmpty();
+                frames[1].Data.ToArray().Should().BeEmpty();
 
                 frames[2].Id.Should().Be(0x1FFFF);
                 frames[2].IsCanFd.Should().BeTrue();
                 frames[2].BitRateSwitch.Should().BeTrue();
-                frames[2].Data.Should().HaveCount(12);
+                frames[2].Data.Length.Should().Be(12);
 
                 (frames[1].UnixTimeUs - frames[0].UnixTimeUs).Should().Be(50_000);
                 (frames[2].UnixTimeUs - frames[1].UnixTimeUs).Should().Be(20_000);
@@ -212,7 +212,7 @@ namespace Allinone.Tests.Services
                 frames[0].Id.Should().Be(0x123);
                 frames[0].Channel.Should().Be(0);
                 frames[0].Direction.Should().Be(CanDirectionType.Rx);
-                frames[0].Data.Should().Equal(new byte[] { 0x11, 0x22 });
+                frames[0].Data.ToArray().Should().Equal(new byte[] { 0x11, 0x22 });
                 frames[0].UnixTimeUs.Should().Be(expectedBaseUs + 1_000);
             }
             finally

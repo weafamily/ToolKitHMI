@@ -890,7 +890,7 @@ namespace Allinone.Tests.Services
                 .Callback(() => faulted.TrySetResult());
             svc.AttachObserver(observer.Object);
             await svc.ConnectAsync(new CanChannelConfig(0, 500000));
-            var msg = new CanMessage(0, 0, 1, [], CanDirectionType.Rx);
+            var msg = new CanMessage(0, 0, 1, Array.Empty<byte>(), CanDirectionType.Rx);
             try
             {
                 svc.Publish(msg);

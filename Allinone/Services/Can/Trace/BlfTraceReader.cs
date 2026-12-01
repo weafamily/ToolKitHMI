@@ -252,7 +252,8 @@ namespace Allinone.Services.Can.Trace
                     false,
                     (flags & MessageFlagRemote) != 0,
                     (flags & MessageFlagTx) != 0 ? CanDirectionType.Tx : CanDirectionType.Rx,
-                    data));
+                    data,
+                    Dlc: dlc <= CanDlc.MaxClassicLength ? dlc : -1));
                 return;
             }
 
@@ -265,6 +266,7 @@ namespace Allinone.Services.Can.Trace
 
                 int channel = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(dataStart));
                 byte flags = raw[dataStart + 2];
+                int dlc = raw[dataStart + 3];
                 uint id = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(dataStart + 4));
                 byte fdFlags = raw[dataStart + 13];
                 int validBytes = Math.Clamp((int)raw[dataStart + 14], 0, CanDlc.MaxFdLength);
@@ -282,7 +284,8 @@ namespace Allinone.Services.Can.Trace
                     (fdFlags & FdFlagBrs) != 0,
                     (flags & MessageFlagRemote) != 0,
                     (flags & MessageFlagTx) != 0 ? CanDirectionType.Tx : CanDirectionType.Rx,
-                    data));
+                    data,
+                    Dlc: dlc <= CanDlc.MaxDlc && CanDlc.DlcToLength(dlc) == validBytes ? dlc : -1));
                 return;
             }
 
