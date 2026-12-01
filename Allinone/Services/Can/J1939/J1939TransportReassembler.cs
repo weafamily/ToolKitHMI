@@ -14,6 +14,11 @@ namespace Allinone.Services.Can.J1939
     /// CTS/EOMA 仅刷新会话活跃时间，Abort（0xFF）立即丢弃会话。
     /// 会话超过 <see cref="SessionTimeoutUs"/> 无新帧即判定超时。
     /// </para>
+    /// <para>
+    /// 严格校验（J1939-21）：CM/DT 必须为恰好 8 字节；源地址不得为 0xFF（空地址）；
+    /// BAM 必须广播、RTS/CTS/EOMA 必须点对点；声明的总包数必须与总长度自洽；
+    /// 禁止把 TP.CM/TP.DT 自身作为被传输 PGN（防止递归重组）。
+    /// </para>
     /// </summary>
     public sealed class J1939TransportReassembler : IJ1939TransportReassembler
     {
@@ -70,6 +75,10 @@ namespace Allinone.Services.Can.J1939
             if (!identifier.IsTransportProtocolConnectionManagement && !identifier.IsTransportProtocolData)
                 return false;
 
+            // 空地址（0xFF）不能作为 TP 的源地址，属于非法帧；消费但不建会话
+            if (identifier.SourceAddress == 0xFF)
+                return true;
+
             long nowUs = ResolveTimestampUs(message);
 
             lock (_sync)
@@ -108,8 +117,8 @@ namespace Allinone.Services.Can.J1939
             completed = null;
 
             byte[] data = message.DataArray;
-            if (data.Length < 8)
-                return false;
+            if (data.Length != 8)
+                return false; // TP.CM 固定 8 字节，短帧/扩展帧均为非法
 
             byte control = data[0];
             var key = new SessionKey(message.Channel, identifier.SourceAddress, identifier.DestinationAddress);
@@ -122,37 +131,41 @@ namespace Allinone.Services.Can.J1939
 
                 case ControlCts:
                 case ControlEoma:
-                    // CTS/EOMA 由接收方发回发送方，方向与数据传输相反：两个方向都尝试刷新
-                    if (_sessions.TryGetValue(key, out J1939TransportSession? active))
-                    {
-                        active.LastUpdatedUs = nowUs;
-                        active.LastActivityWallUs = CanTime.NowUnixMicroseconds();
-                    }
-                    else if (_sessions.TryGetValue(
-                                 new SessionKey(message.Channel, identifier.DestinationAddress, identifier.SourceAddress),
-                                 out J1939TransportSession? reverse))
-                    {
-                        reverse.LastUpdatedUs = nowUs;
-                        reverse.LastActivityWallUs = CanTime.NowUnixMicroseconds();
-                    }
+                    // 流控仅用于点对点（RTS/CTS）；BAM 为广播发送，不存在 CTS/EOMA
+                    if (identifier.DestinationAddress == 0xFF)
+                        return true;
 
+                    // CTS/EOMA 由接收方发回发送方，方向与数据传输相反：两个方向都尝试刷新，
+                    // 但仅当流控帧携带的 PGN 与会话一致时才认可，避免串用其它传输会话。
+                    uint flowPgn = ReadPgn(data);
+                    if (RefreshSession(key, flowPgn, nowUs))
+                        return true;
+
+                    RefreshSession(
+                        new SessionKey(message.Channel, identifier.DestinationAddress, identifier.SourceAddress),
+                        flowPgn, nowUs);
                     return true;
 
                 case ControlBam:
                 case ControlRts:
-                    int totalSize = data[1] | (data[2] << 8);
-                    byte totalPackets = data[3];
-                    uint pgn = (uint)(data[5] | (data[6] << 8) | (data[7] << 16));
-
-                    // 非法声明或 BAM 非广播：消费该帧但不建会话
-                    if (totalSize <= 0 || totalSize > MaxMessageLength || totalPackets == 0)
-                        return true;
+                    // BAM 必须广播；RTS 必须点对点（广播多帧只能走 BAM）
                     if (control == ControlBam && identifier.DestinationAddress != 0xFF)
                         return true;
+                    if (control == ControlRts && identifier.DestinationAddress == 0xFF)
+                        return true;
 
-                    // 包数不足以承载声明长度时直接拒绝，避免会话永远无法完成
+                    int totalSize = data[1] | (data[2] << 8);
+                    byte totalPackets = data[3];
+                    uint pgn = ReadPgn(data);
+
+                    // 非法声明、TP 自嵌套或包数与长度不自洽：消费该帧但不建会话
+                    if (totalSize <= 0 || totalSize > MaxMessageLength || totalPackets == 0)
+                        return true;
+                    if (pgn == 0xEC00 || pgn == 0xEB00)
+                        return true;
+
                     int minimumPackets = (totalSize + TpPayloadSize - 1) / TpPayloadSize;
-                    if (totalPackets < minimumPackets)
+                    if (totalPackets != minimumPackets)
                         return true;
 
                     // 同一路径上的新会话覆盖旧会话（旧会话视为未完成）
@@ -180,10 +193,15 @@ namespace Allinone.Services.Can.J1939
             completed = null;
 
             byte[] data = message.DataArray;
-            if (data.Length < 1)
-                return false;
-
             var key = new SessionKey(message.Channel, identifier.SourceAddress, identifier.DestinationAddress);
+
+            // TP.DT 固定 8 字节（1 字节序号 + 7 字节负载）；长度异常时丢弃会话，避免继续拼装错位数据
+            if (data.Length != 8)
+            {
+                AbortSession(key);
+                return true;
+            }
+
             if (!_sessions.TryGetValue(key, out J1939TransportSession? session))
                 return false;
 
@@ -237,6 +255,25 @@ namespace Allinone.Services.Can.J1939
 
             return true;
         }
+
+        /// <summary>
+        /// 刷新会话活跃时间；仅当流控帧的 PGN 与会话一致时认可，返回是否命中。
+        /// </summary>
+        private bool RefreshSession(SessionKey key, uint pgn, long nowUs)
+        {
+            if (!_sessions.TryGetValue(key, out J1939TransportSession? session))
+                return false;
+            if (session.Pgn != pgn)
+                return false;
+
+            session.LastUpdatedUs = nowUs;
+            session.LastActivityWallUs = CanTime.NowUnixMicroseconds();
+            return true;
+        }
+
+        /// <summary>读取 TP.CM 中的 3 字节被传输 PGN（小端）。</summary>
+        private static uint ReadPgn(byte[] data)
+            => (uint)(data[5] | (data[6] << 8) | (data[7] << 16));
 
         private void AbortSession(SessionKey key)
         {

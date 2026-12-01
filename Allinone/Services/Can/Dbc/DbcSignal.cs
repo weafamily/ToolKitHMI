@@ -17,6 +17,13 @@ namespace Allinone.Services.Can.Dbc
         Double = 2,
     }
 
+    /// <summary>DBC <c>SG_MUL_VAL_</c> 声明的多路复用取值范围（闭区间）。</summary>
+    public readonly record struct DbcValueRange(long Min, long Max)
+    {
+        /// <summary>值是否落在范围内（Min &gt; Max 视为无效范围）。</summary>
+        public bool Contains(long value) => Min <= Max && value >= Min && value <= Max;
+    }
+
     /// <summary>
     /// DBC 信号定义（不可变）。
     /// <para>
@@ -73,6 +80,32 @@ namespace Allinone.Services.Can.Dbc
         /// <summary>值表（VAL_）：原始值 → 文本。</summary>
         public IReadOnlyDictionary<long, string> ValueTable { get; }
 
+        /// <summary>信号注释（CM_ SG_），无注释时为 null。</summary>
+        public string? Comment { get; }
+
+        /// <summary>信号属性（BA_ "属性名" SG_ ...）：属性名 → 原始值文本。</summary>
+        public IReadOnlyDictionary<string, string> Attributes { get; }
+
+        /// <summary>
+        /// 扩展多路复用（SG_MUL_VAL_）引用的选择器信号名；为 null 表示未声明扩展复用。
+        /// </summary>
+        public string? MultiplexerSignalName { get; }
+
+        /// <summary>
+        /// 扩展多路复用取值范围：仅当 <see cref="MultiplexerSignalName"/> 的原始值落在范围内时，
+        /// 本信号才有效。未声明 SG_MUL_VAL_ 时为空。
+        /// </summary>
+        public IReadOnlyList<DbcValueRange> MultiplexerRanges { get; }
+
+        /// <summary>是否声明了扩展多路复用（SG_MUL_VAL_）。</summary>
+        public bool HasExtendedMultiplexing
+            => !string.IsNullOrEmpty(MultiplexerSignalName) && MultiplexerRanges.Count > 0;
+
+        private static readonly IReadOnlyDictionary<string, string> EmptyAttributes =
+            new Dictionary<string, string>(0);
+
+        private static readonly IReadOnlyList<DbcValueRange> EmptyRanges = Array.Empty<DbcValueRange>();
+
         /// <summary>创建信号定义。</summary>
         public DbcSignal(
             string name,
@@ -89,7 +122,11 @@ namespace Allinone.Services.Can.Dbc
             bool isMultiplexer,
             int? multiplexerValue,
             DbcSignalValueType valueType,
-            IReadOnlyDictionary<long, string>? valueTable)
+            IReadOnlyDictionary<long, string>? valueTable,
+            string? comment = null,
+            IReadOnlyDictionary<string, string>? attributes = null,
+            string? multiplexerSignalName = null,
+            IReadOnlyList<DbcValueRange>? multiplexerRanges = null)
         {
             if (string.IsNullOrWhiteSpace(name))
                 throw new ArgumentException("信号名不能为空", nameof(name));
@@ -113,6 +150,10 @@ namespace Allinone.Services.Can.Dbc
             MultiplexerValue = multiplexerValue;
             ValueType = valueType;
             ValueTable = valueTable ?? new Dictionary<long, string>(0);
+            Comment = string.IsNullOrEmpty(comment) ? null : comment;
+            Attributes = attributes ?? EmptyAttributes;
+            MultiplexerSignalName = string.IsNullOrEmpty(multiplexerSignalName) ? null : multiplexerSignalName;
+            MultiplexerRanges = multiplexerRanges ?? EmptyRanges;
         }
 
         /// <summary>

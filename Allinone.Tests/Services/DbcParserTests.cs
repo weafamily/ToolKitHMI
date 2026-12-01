@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Dbc;
 using FluentAssertions;
@@ -110,6 +111,80 @@ namespace Allinone.Tests.Services
             var message = new CanMessage(0, 0, 0x100, new byte[] { 0x20, 0x03 }, CanDirectionType.Rx);
 
             frame.Decode(message).Should().OnlyContain(s => s.SignalName == "Speed");
+        }
+
+        // ── PR12b：CM_ / BA_ / SG_MUL_VAL_ ───────────────────────────────────
+
+        private const string MetadataDbc = """
+            CM_ "Network level comment";
+            BA_ "BusType" "CAN FD";
+            BA_ "GenMsgCycleTime" BO_ 512 20;
+            BA_ "Unit" SG_ 512 ValueA "km/h";
+
+            BO_ 512 MuxFrame: 8 ECU
+             SG_ Selector M : 0|8@1+ (1,0) [0|255] "" ECU
+             SG_ ValueA m0 : 8|8@1+ (1,0) [0|255] "" ECU
+             SG_ ValueB m1 : 16|8@1+ (1,0) [0|255] "" ECU
+             SG_ Wide : 24|8@1+ (1,0) [0|255] "" ECU
+
+            CM_ BO_ 512 "Multiplexed frame";
+            CM_ SG_ 512 ValueA "Value A comment";
+            SG_MUL_VAL_ 512 ValueB Selector 1-3, 7;
+            SG_MUL_VAL_ 512 Wide Selector 0-5;
+            """;
+
+        [Fact]
+        public void Parse_ReadsCommentsAttributesAndMultiplexerRanges()
+        {
+            var database = new DbcParser().Parse(MetadataDbc, "meta.dbc");
+
+            database.Description.Should().Be("Network level comment");
+            database.Attributes["BusType"].Should().Be("CAN FD");
+
+            var frame = database.FindFrame(0x200, isExtended: false)!;
+            frame.Comment.Should().Be("Multiplexed frame");
+            frame.Attributes["GenMsgCycleTime"].Should().Be("20");
+
+            var valueA = frame.Signals.Single(s => s.Name == "ValueA");
+            valueA.Comment.Should().Be("Value A comment");
+            valueA.Attributes["Unit"].Should().Be("km/h");
+
+            var valueB = frame.Signals.Single(s => s.Name == "ValueB");
+            valueB.MultiplexerSignalName.Should().Be("Selector");
+            valueB.MultiplexerRanges.Should().Equal(
+                new DbcValueRange(1, 3), new DbcValueRange(7, 7));
+        }
+
+        [Fact]
+        public void Decode_RespectsExtendedMultiplexingRanges()
+        {
+            var database = new DbcParser().Parse(MetadataDbc, "meta.dbc");
+            var frame = database.FindFrame(0x200, isExtended: false)!;
+
+            // Selector=2：ValueB 因 SG_MUL_VAL_(1-3) 有效（其 m1 单值本身不匹配）
+            var atTwo = frame.Decode(new CanMessage(0, 0, 0x200,
+                new byte[] { 2, 0x0A, 0x0B, 0x0C, 0, 0, 0, 0 }, CanDirectionType.Rx));
+            atTwo.Should().Contain(s => s.SignalName == "ValueB" && Math.Abs(s.RawValue - 0x0B) < 1e-9);
+            atTwo.Should().Contain(s => s.SignalName == "Wide");
+            atTwo.Should().NotContain(s => s.SignalName == "ValueA", "ValueA 的 m0 不匹配且无扩展范围");
+
+            // Selector=5：ValueB 不在范围内；Wide(0-5) 仍有效
+            var atFive = frame.Decode(new CanMessage(0, 0, 0x200,
+                new byte[] { 5, 0, 0x0B, 0x0C, 0, 0, 0, 0 }, CanDirectionType.Rx));
+            atFive.Should().NotContain(s => s.SignalName == "ValueB");
+            atFive.Should().Contain(s => s.SignalName == "Wide");
+
+            // Selector=7：ValueB 有效；Wide(0-5) 失效
+            var atSeven = frame.Decode(new CanMessage(0, 0, 0x200,
+                new byte[] { 7, 0, 0x0B, 0x0C, 0, 0, 0, 0 }, CanDirectionType.Rx));
+            atSeven.Should().Contain(s => s.SignalName == "ValueB");
+            atSeven.Should().NotContain(s => s.SignalName == "Wide");
+
+            // Selector=8：两者都不在范围内
+            var atEight = frame.Decode(new CanMessage(0, 0, 0x200,
+                new byte[] { 8, 0, 0x0B, 0x0C, 0, 0, 0, 0 }, CanDirectionType.Rx));
+            atEight.Should().NotContain(s => s.SignalName == "ValueB");
+            atEight.Should().NotContain(s => s.SignalName == "Wide");
         }
 
         [Fact]

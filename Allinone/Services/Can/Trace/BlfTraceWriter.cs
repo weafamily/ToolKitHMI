@@ -42,7 +42,10 @@ namespace Allinone.Services.Can.Trace
         private long _bytesWritten = FileHeaderSize;
         private long _uncompressedSize;
         private long _lastUnixUs;
+        /// <summary>已落盘容器内的对象数（文件头统计，随容器落盘回写）。</summary>
         private uint _objectCount;
+        /// <summary>仍在内存缓冲区、尚未落盘的对象数。</summary>
+        private uint _pendingObjectCount;
         private bool _disposed;
 
         /// <summary>
@@ -81,7 +84,7 @@ namespace Allinone.Services.Can.Trace
             if (padding > 0)
                 _buffer.Write(PaddingBytes, 0, padding);
 
-            _objectCount++;
+            _pendingObjectCount++;
             if (frame.UnixTimeUs > _lastUnixUs)
                 _lastUnixUs = frame.UnixTimeUs;
 
@@ -155,6 +158,11 @@ namespace Allinone.Services.Can.Trace
                 _stream.Write(PaddingBytes, 0, padding);
 
             _bytesWritten += objectSize + padding;
+            _objectCount += _pendingObjectCount;
+            _pendingObjectCount = 0;
+
+            // 每落盘一个容器就回写文件头：录制中途崩溃/断电时，文件头统计仍与磁盘内容一致。
+            WriteFileHeader();
         }
 
         private void WriteFileHeader()

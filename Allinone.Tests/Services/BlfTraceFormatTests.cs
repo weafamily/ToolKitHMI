@@ -46,6 +46,40 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void Writer_RewritesHeaderOnFlushWhileRecording()
+        {
+            string path = CreateTempPath(".blf");
+            long startUs = 1_700_000_000_000_000L;
+
+            try
+            {
+                using (var writer = new BlfTraceWriter(path, startUs))
+                {
+                    writer.Write(Frame(0x100, new byte[] { 0x01 }, startUs));
+                    writer.Write(Frame(0x101, new byte[] { 0x02 }, startUs + 10_000));
+                    writer.Flush();
+
+                    // 录制尚未结束时读取文件头：统计必须与已落盘内容一致（崩溃/断电可恢复）
+                    byte[] live = ReadWhileWriting(path);
+                    Encoding.ASCII.GetString(live, 0, 4).Should().Be("LOGG");
+                    BinaryPrimitives.ReadUInt32LittleEndian(live.AsSpan(32)).Should().Be(2);
+                    BinaryPrimitives.ReadUInt64LittleEndian(live.AsSpan(16)).Should().Be((ulong)live.Length);
+
+                    writer.Write(Frame(0x102, new byte[] { 0x03 }, startUs + 20_000));
+                    writer.Flush();
+
+                    live = ReadWhileWriting(path);
+                    BinaryPrimitives.ReadUInt32LittleEndian(live.AsSpan(32)).Should().Be(3);
+                    BinaryPrimitives.ReadUInt64LittleEndian(live.AsSpan(16)).Should().Be((ulong)live.Length);
+                }
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
         public void Writer_EmitsCanonicalCanFdMessageLayout()
         {
             string path = CreateTempPath(".blf");
@@ -399,6 +433,15 @@ namespace Allinone.Tests.Services
             }
 
             return containers;
+        }
+
+        /// <summary>录制器仍持有写句柄时读取当前文件内容（共享读写）。</summary>
+        private static byte[] ReadWhileWriting(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            return buffer.ToArray();
         }
 
         private static string CreateTempPath(string extension)

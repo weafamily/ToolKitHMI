@@ -11,7 +11,8 @@ namespace Allinone.Services.Can.Dbc
     /// DBC 文本解析器。
     /// <para>
     /// 支持本项目所需的 DBC 子集：<c>BO_</c> 帧、<c>SG_</c> 信号、<c>VAL_</c> 值表、
-    /// <c>SIG_VALTYPE_</c> 浮点类型；其余段落（<c>CM_</c>/<c>BA_</c>/<c>NS_</c> 等）忽略。
+    /// <c>SIG_VALTYPE_</c> 浮点类型、<c>CM_</c> 注释、<c>BA_</c> 属性、
+    /// <c>SG_MUL_VAL_</c> 扩展多路复用；其余段落（<c>BA_DEF_</c>/<c>NS_</c> 等）忽略。
     /// 解析采用“容错跳过”策略：单行语法不合法不影响其它帧，但整个文件没有任何帧时抛
     /// <see cref="DbcFormatException"/>。
     /// </para>
@@ -42,6 +43,29 @@ namespace Allinone.Services.Can.Dbc
             @"^SIG_VALTYPE_\s+(?<id>\d+)\s+(?<sig>[\w.]+)\s*:\s*(?<type>\d+)\s*;",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+        /// <summary>CM_ 注释：网络级 / 帧级 / 信号级。</summary>
+        private static readonly Regex CommentRegex = new(
+            @"^CM_\s+(?:(?<kind>BO_|SG_)\s+(?<id>\d+)(?:\s+(?<sig>[\w.]+))?\s+)?""(?<text>.*)""\s*;\s*$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+        /// <summary>BA_ 属性：网络级 / 帧级 / 信号级 / 节点级（节点级忽略）。</summary>
+        private static readonly Regex FrameAttributeRegex = new(
+            @"^BA_\s+""(?<attr>[^""]+)""\s+BO_\s+(?<id>\d+)\s+(?<value>.*?)\s*;\s*$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+        private static readonly Regex SignalAttributeRegex = new(
+            @"^BA_\s+""(?<attr>[^""]+)""\s+SG_\s+(?<id>\d+)\s+(?<sig>[\w.]+)\s+(?<value>.*?)\s*;\s*$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+        private static readonly Regex NetworkAttributeRegex = new(
+            @"^BA_\s+""(?<attr>[^""]+)""\s+(?<value>.*?)\s*;\s*$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+        /// <summary>SG_MUL_VAL_：信号在指定选择器信号的取值范围内才有效。</summary>
+        private static readonly Regex MultiplexerRangeRegex = new(
+            @"^SG_MUL_VAL_\s+(?<id>\d+)\s+(?<sig>[\w.]+)\s+(?<mux>[\w.]+)\s+(?<ranges>[^;]*);",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
         private sealed class FrameDraft
         {
             public uint RawId;
@@ -50,6 +74,8 @@ namespace Allinone.Services.Can.Dbc
             public string Name = string.Empty;
             public int Dlc;
             public string Transmitter = string.Empty;
+            public string? Comment;
+            public readonly Dictionary<string, string> Attributes = new(StringComparer.Ordinal);
             public readonly List<SignalDraft> Signals = new();
         }
 
@@ -70,6 +96,10 @@ namespace Allinone.Services.Can.Dbc
             public int? MultiplexerValue;
             public DbcSignalValueType ValueType = DbcSignalValueType.Integer;
             public readonly Dictionary<long, string> ValueTable = new();
+            public string? Comment;
+            public readonly Dictionary<string, string> Attributes = new(StringComparer.Ordinal);
+            public string? MultiplexerSignalName;
+            public readonly List<DbcValueRange> MultiplexerRanges = new();
         }
 
         /// <summary>
@@ -86,6 +116,12 @@ namespace Allinone.Services.Can.Dbc
             var framesByRawId = new Dictionary<uint, FrameDraft>();
             FrameDraft? currentFrame = null;
             int frameCandidateLines = 0;
+            string? networkComment = null;
+            var networkAttributes = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            // VAL_/CM_/BA_/SG_MUL_VAL_ 等可能出现在帧定义之前（工具导出顺序不统一），
+            // 先收集、待全部 BO_/SG_ 解析完再统一应用，避免前向引用被静默丢弃。
+            var deferredStatements = new List<string>();
 
             foreach (string rawLine in lines)
             {
@@ -120,6 +156,13 @@ namespace Allinone.Services.Can.Dbc
                     continue;
                 }
 
+                // 必须先于 SG_ 判定：SG_MUL_VAL_ 也以 "SG_" 开头
+                if (line.StartsWith("SG_MUL_VAL_", StringComparison.Ordinal))
+                {
+                    deferredStatements.Add(line);
+                    continue;
+                }
+
                 if (line.StartsWith("SG_", StringComparison.Ordinal))
                 {
                     if (currentFrame == null)
@@ -131,16 +174,27 @@ namespace Allinone.Services.Can.Dbc
                     continue;
                 }
 
-                if (line.StartsWith("VAL_", StringComparison.Ordinal))
+                if (line.StartsWith("VAL_", StringComparison.Ordinal)
+                    || line.StartsWith("SIG_VALTYPE_", StringComparison.Ordinal)
+                    || IsStatementStart(line, "CM_")
+                    || IsStatementStart(line, "BA_"))
                 {
-                    ApplyValueTable(line, framesByRawId);
-                    continue;
+                    deferredStatements.Add(line);
                 }
+            }
 
-                if (line.StartsWith("SIG_VALTYPE_", StringComparison.Ordinal))
-                {
-                    ApplyValueType(line, framesByRawId);
-                }
+            foreach (string statement in deferredStatements)
+            {
+                if (statement.StartsWith("VAL_", StringComparison.Ordinal))
+                    ApplyValueTable(statement, framesByRawId);
+                else if (statement.StartsWith("SIG_VALTYPE_", StringComparison.Ordinal))
+                    ApplyValueType(statement, framesByRawId);
+                else if (statement.StartsWith("SG_MUL_VAL_", StringComparison.Ordinal))
+                    ApplyMultiplexerRange(statement, framesByRawId);
+                else if (IsStatementStart(statement, "CM_"))
+                    ApplyComment(statement, framesByRawId, ref networkComment);
+                else if (IsStatementStart(statement, "BA_"))
+                    ApplyAttribute(statement, framesByRawId, networkAttributes);
             }
 
             if (framesByRawId.Count == 0)
@@ -173,7 +227,11 @@ namespace Allinone.Services.Can.Dbc
                         signalDraft.IsMultiplexer,
                         signalDraft.MultiplexerValue,
                         signalDraft.ValueType,
-                        signalDraft.ValueTable.Count == 0 ? null : signalDraft.ValueTable));
+                        signalDraft.ValueTable.Count == 0 ? null : signalDraft.ValueTable,
+                        signalDraft.Comment,
+                        signalDraft.Attributes.Count == 0 ? null : signalDraft.Attributes,
+                        signalDraft.MultiplexerSignalName,
+                        signalDraft.MultiplexerRanges.Count == 0 ? null : signalDraft.MultiplexerRanges));
                 }
 
                 var frame = new DbcFrame(
@@ -182,13 +240,19 @@ namespace Allinone.Services.Can.Dbc
                     draft.Name,
                     draft.Dlc,
                     draft.Transmitter,
-                    signals);
+                    signals,
+                    draft.Comment,
+                    draft.Attributes.Count == 0 ? null : draft.Attributes);
 
                 // 同一 ID 重复定义时以文件后出现的为准（与主流 DBC 工具一致）
                 frames[(draft.Id, draft.IsExtended)] = frame;
             }
 
-            return new DbcDatabase(name, frames);
+            return new DbcDatabase(
+                name,
+                frames,
+                networkAttributes.Count == 0 ? null : networkAttributes,
+                networkComment);
         }
 
         /// <summary>
@@ -228,7 +292,8 @@ namespace Allinone.Services.Can.Dbc
                     // 标准 DBC 以 BS_: 结束清单；兼容缺失 BS_ 的文件：遇到真正的语句即结束
                     if (IsKeyword(trimmed, "BS_") || IsKeyword(trimmed, "BU_")
                         || IsStatementStart(trimmed, "BO_") || IsStatementStart(trimmed, "SG_")
-                        || IsStatementStart(trimmed, "VAL_") || IsStatementStart(trimmed, "CM_"))
+                        || IsStatementStart(trimmed, "VAL_") || IsStatementStart(trimmed, "CM_")
+                        || IsStatementStart(trimmed, "BA_") || IsStatementStart(trimmed, "SG_MUL_VAL_"))
                     {
                         inNameSection = false;
                     }
@@ -309,6 +374,8 @@ namespace Allinone.Services.Can.Dbc
                     || IsStatementStart(nextTrimmed, "BU_")
                     || IsStatementStart(nextTrimmed, "VAL_")
                     || IsStatementStart(nextTrimmed, "CM_")
+                    || IsStatementStart(nextTrimmed, "BA_")
+                    || IsStatementStart(nextTrimmed, "SG_MUL_VAL_")
                     || IsKeyword(nextTrimmed, "BS_"))
                 {
                     return false;
@@ -449,6 +516,157 @@ namespace Allinone.Services.Can.Dbc
                 "2" => DbcSignalValueType.Double,
                 _ => DbcSignalValueType.Integer,
             };
+        }
+
+        /// <summary>应用 CM_ 注释：网络级写入 <paramref name="networkComment"/>，帧/信号级写入草稿。</summary>
+        private static void ApplyComment(
+            string line,
+            Dictionary<uint, FrameDraft> frames,
+            ref string? networkComment)
+        {
+            var match = CommentRegex.Match(line);
+            if (!match.Success)
+                return;
+
+            string text = match.Groups["text"].Value;
+            string kind = match.Groups["kind"].Value;
+
+            if (kind.Length == 0)
+            {
+                networkComment = text;
+                return;
+            }
+
+            if (!TryFindFrame(match, frames, out FrameDraft? frame))
+                return;
+
+            if (kind == "BO_")
+            {
+                frame.Comment = text;
+                return;
+            }
+
+            string signalName = match.Groups["sig"].Value;
+            var signal = frame.Signals.Find(s => string.Equals(s.Name, signalName, StringComparison.Ordinal));
+            if (signal != null)
+                signal.Comment = text;
+        }
+
+        /// <summary>应用 BA_ 属性：网络/帧/信号级；节点级属性（BU_）不在当前模型范围内，跳过。</summary>
+        private static void ApplyAttribute(
+            string line,
+            Dictionary<uint, FrameDraft> frames,
+            Dictionary<string, string> networkAttributes)
+        {
+            var frameMatch = FrameAttributeRegex.Match(line);
+            if (frameMatch.Success)
+            {
+                if (TryFindFrame(frameMatch, frames, out FrameDraft? frame))
+                {
+                    frame.Attributes[frameMatch.Groups["attr"].Value] =
+                        Unquote(frameMatch.Groups["value"].Value);
+                }
+                return;
+            }
+
+            var signalMatch = SignalAttributeRegex.Match(line);
+            if (signalMatch.Success)
+            {
+                if (!TryFindFrame(signalMatch, frames, out FrameDraft? frame))
+                    return;
+
+                string signalName = signalMatch.Groups["sig"].Value;
+                var signal = frame.Signals.Find(s => string.Equals(s.Name, signalName, StringComparison.Ordinal));
+                if (signal != null)
+                {
+                    signal.Attributes[signalMatch.Groups["attr"].Value] =
+                        Unquote(signalMatch.Groups["value"].Value);
+                }
+                return;
+            }
+
+            var networkMatch = NetworkAttributeRegex.Match(line);
+            if (!networkMatch.Success)
+                return;
+
+            string value = networkMatch.Groups["value"].Value.Trim();
+
+            // 节点/环境变量属性不属于当前模型；避免把无法识别的目标误当成网络属性
+            if (value.StartsWith("BU_", StringComparison.Ordinal)
+                || value.StartsWith("BO_", StringComparison.Ordinal)
+                || value.StartsWith("SG_", StringComparison.Ordinal)
+                || value.StartsWith("EV_", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            networkAttributes[networkMatch.Groups["attr"].Value] = Unquote(value);
+        }
+
+        /// <summary>应用 SG_MUL_VAL_：记录引用的选择器信号与合法取值范围。</summary>
+        private static void ApplyMultiplexerRange(string line, Dictionary<uint, FrameDraft> frames)
+        {
+            var match = MultiplexerRangeRegex.Match(line);
+            if (!match.Success)
+                return;
+
+            if (!TryFindFrame(match, frames, out FrameDraft? frame))
+                return;
+
+            string signalName = match.Groups["sig"].Value;
+            var signal = frame.Signals.Find(s => string.Equals(s.Name, signalName, StringComparison.Ordinal));
+            if (signal == null)
+                return;
+
+            string muxName = match.Groups["mux"].Value;
+            if (muxName.Length == 0)
+                return;
+
+            signal.MultiplexerSignalName = muxName;
+            signal.MultiplexerRanges.Clear();
+
+            foreach (string token in match.Groups["ranges"].Value.Split(','))
+            {
+                string range = token.Trim();
+                if (range.Length == 0)
+                    continue;
+
+                int dash = range.IndexOf('-', 1);
+                if (dash < 0)
+                {
+                    if (long.TryParse(range, NumberStyles.Integer, CultureInfo.InvariantCulture, out long single))
+                        signal.MultiplexerRanges.Add(new DbcValueRange(single, single));
+                    continue;
+                }
+
+                if (long.TryParse(range.AsSpan(0, dash), NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out long min)
+                    && long.TryParse(range.AsSpan(dash + 1), NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out long max))
+                {
+                    signal.MultiplexerRanges.Add(new DbcValueRange(Math.Min(min, max), Math.Max(min, max)));
+                }
+            }
+        }
+
+        private static bool TryFindFrame(
+            Match match,
+            Dictionary<uint, FrameDraft> frames,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FrameDraft? frame)
+        {
+            frame = null;
+            return uint.TryParse(match.Groups["id"].Value, NumberStyles.None,
+                       CultureInfo.InvariantCulture, out uint rawId)
+                   && frames.TryGetValue(rawId, out frame);
+        }
+
+        /// <summary>去掉属性值两端成对的引号（字符串型属性），数字原样返回。</summary>
+        private static string Unquote(string text)
+        {
+            string trimmed = text.Trim();
+            if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"')
+                return trimmed.Substring(1, trimmed.Length - 2);
+            return trimmed;
         }
 
         /// <summary>

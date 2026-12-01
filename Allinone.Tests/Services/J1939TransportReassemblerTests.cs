@@ -392,11 +392,11 @@ namespace Allinone.Tests.Services
             var reassembler = new J1939TransportReassembler();
             int created = J1939TransportReassembler.MaxConcurrentSessions + 44;
 
-            // 用不同通道/源地址构造互不相同的会话键（通道 0~1，SA 0~255）
+            // 用不同通道/源地址构造互不相同的会话键（通道 0~1，SA 0~254；0xFF 为空地址会被拒绝）
             for (int i = 0; i < created; i++)
             {
-                int channel = i / 256;
-                byte sa = (byte)(i % 256);
+                int channel = i / 255;
+                byte sa = (byte)(i % 255);
                 reassembler.TryProcess(Cm(channel, sa, 0xFF, 0x20, 21, 3, 0xFEF1), out _);
             }
 
@@ -420,6 +420,126 @@ namespace Allinone.Tests.Services
             // 无任何 TP 流量，仅靠墙钟空闲超时清理
             reassembler.Maintain(CanTime.NowUnixMicroseconds() + 3_000_000);
             reassembler.ActiveSessionCount.Should().Be(0);
+            reassembler.AbortedCount.Should().Be(1);
+        }
+
+        // ── PR12b：J1939-21 严格校验 ─────────────────────────────────────────
+
+        [Fact]
+        public void RtsWithBroadcastDestination_IsIgnored()
+        {
+            var reassembler = new J1939TransportReassembler();
+
+            // RTS 必须点对点；DA=0xFF 的多帧应使用 BAM
+            reassembler.TryProcess(Cm(0, 0x80, 0xFF, 0x10, 14, 2, 0xFEF1), out _).Should().BeTrue();
+
+            reassembler.ActiveSessionCount.Should().Be(0);
+            reassembler.CompletedCount.Should().Be(0);
+        }
+
+        [Fact]
+        public void EmbeddedTransportPgn_IsRejected()
+        {
+            var reassembler = new J1939TransportReassembler();
+
+            reassembler.TryProcess(Cm(0, 0x81, 0xFF, 0x20, 7, 1, 0xEC00), out _).Should().BeTrue();
+            reassembler.TryProcess(Cm(0, 0x82, 0xFF, 0x20, 7, 1, 0xEB00), out _).Should().BeTrue();
+
+            reassembler.ActiveSessionCount.Should().Be(0);
+        }
+
+        [Fact]
+        public void NullSourceAddress_IsIgnored()
+        {
+            var reassembler = new J1939TransportReassembler();
+
+            reassembler.TryProcess(Cm(0, 0xFF, 0xFF, 0x20, 7, 1, 0xFEF1), out _).Should().BeTrue();
+
+            reassembler.ActiveSessionCount.Should().Be(0);
+        }
+
+        [Fact]
+        public void DeclaredPacketCountAboveRequired_IsIgnored()
+        {
+            var reassembler = new J1939TransportReassembler();
+
+            // 14 字节恰好 2 包；声明 3 包属于不自洽
+            reassembler.TryProcess(Cm(0, 0x83, 0xFF, 0x20, 14, 3, 0xFEF1), out _).Should().BeTrue();
+
+            reassembler.ActiveSessionCount.Should().Be(0);
+        }
+
+        [Fact]
+        public void TruncatedDataTransfer_AbortsActiveSession()
+        {
+            var reassembler = new J1939TransportReassembler();
+
+            reassembler.TryProcess(Cm(0, 0x84, 0xFF, 0x20, 14, 2, 0xFEF1), out _);
+            reassembler.ActiveSessionCount.Should().Be(1);
+
+            // TP.DT 固定 8 字节，7 字节视为损坏帧
+            var truncated = new CanMessage(0, 0,
+                BuildId(6, 0xEB, 0xFF, 0x84), new byte[7], CanDirectionType.Rx, isExtended: true);
+
+            reassembler.TryProcess(truncated, out var completed).Should().BeTrue();
+
+            completed.Should().BeNull();
+            reassembler.ActiveSessionCount.Should().Be(0);
+            reassembler.AbortedCount.Should().Be(1);
+        }
+
+        [Fact]
+        public void TruncatedDataTransferWithoutSession_IsConsumedWithoutSideEffects()
+        {
+            var reassembler = new J1939TransportReassembler();
+            var truncated = new CanMessage(0, 0,
+                BuildId(6, 0xEB, 0xFF, 0x85), new byte[7], CanDirectionType.Rx, isExtended: true);
+
+            reassembler.TryProcess(truncated, out _).Should().BeTrue();
+
+            reassembler.ActiveSessionCount.Should().Be(0);
+            reassembler.AbortedCount.Should().Be(0);
+        }
+
+        [Fact]
+        public void CtsWithMismatchedPgn_DoesNotRefreshSession()
+        {
+            var reassembler = new J1939TransportReassembler();
+            const long start = 1_000_000;
+            byte[] payload = Enumerable.Range(1, 14).Select(i => (byte)i).ToArray();
+
+            reassembler.TryProcess(Cm(0, 0x86, 0x22, 0x10, 14, 2, 0xD000, start), out _);
+            reassembler.TryProcess(Dt(0, 0x86, 0x22, 1, payload[..7], start + 1_000), out _);
+
+            // 反向 CTS 携带的 PGN 与 RTS 会话不一致：不刷新，会话按原时间继续计时
+            reassembler.TryProcess(Cm(0, 0x22, 0x86, 0x11, 1, 1, 0xEFFF, start + 2_000_000), out _);
+
+            bool consumed = reassembler.TryProcess(
+                Dt(0, 0x86, 0x22, 2, payload[7..14], start + 3_000_000), out var completed);
+
+            consumed.Should().BeFalse("会话已超时清理");
+            completed.Should().BeNull();
+            reassembler.AbortedCount.Should().Be(1);
+            reassembler.ActiveSessionCount.Should().Be(0);
+        }
+
+        [Fact]
+        public void CtsOnBroadcastSession_DoesNotRefreshBam()
+        {
+            var reassembler = new J1939TransportReassembler();
+            const long start = 1_000_000;
+
+            reassembler.TryProcess(Cm(0, 0x87, 0xFF, 0x20, 14, 2, 0xFEF1, start), out _);
+            reassembler.TryProcess(Dt(0, 0x87, 0xFF, 1, new byte[7], start + 1_000), out _);
+
+            // BAM 没有流控；该 CTS 不得延长会话寿命
+            reassembler.TryProcess(Cm(0, 0x87, 0xFF, 0x11, 1, 1, 0xFEF1, start + 2_000_000), out _);
+
+            bool consumed = reassembler.TryProcess(
+                Dt(0, 0x87, 0xFF, 2, new byte[7], start + 3_000_000), out var completed);
+
+            consumed.Should().BeFalse();
+            completed.Should().BeNull();
             reassembler.AbortedCount.Should().Be(1);
         }
 
@@ -464,9 +584,11 @@ namespace Allinone.Tests.Services
             CanDirectionType direction = CanDirectionType.Rx,
             byte priority = 6)
         {
-            var data = new byte[1 + payload.Length];
+            // J1939-21：TP.DT 数据帧固定 8 字节，末包不足 7 字节以 0xFF 填充
+            var data = new byte[8];
+            Array.Fill(data, (byte)0xFF);
+            Array.Copy(payload, 0, data, 1, Math.Min(payload.Length, 7));
             data[0] = sequence;
-            Array.Copy(payload, 0, data, 1, payload.Length);
 
             return new CanMessage(
                 timestampUs,

@@ -24,10 +24,22 @@ namespace Allinone.Services.Can.Dbc
         /// <summary>全部帧定义（顺序不保证与文件一致）。</summary>
         public IReadOnlyCollection<DbcFrame> Frames => _frames.Values;
 
-        internal DbcDatabase(string name, Dictionary<(uint Id, bool IsExtended), DbcFrame> frames)
+        /// <summary>数据库级属性（BA_ "属性名" 值;）：属性名 → 原始值文本。</summary>
+        public IReadOnlyDictionary<string, string> Attributes { get; }
+
+        /// <summary>数据库级注释（CM_ "文本";），无注释时为 null。</summary>
+        public string? Description { get; }
+
+        internal DbcDatabase(
+            string name,
+            Dictionary<(uint Id, bool IsExtended), DbcFrame> frames,
+            IReadOnlyDictionary<string, string>? attributes = null,
+            string? description = null)
         {
             Name = name ?? string.Empty;
             _frames = frames ?? throw new ArgumentNullException(nameof(frames));
+            Attributes = attributes ?? new Dictionary<string, string>(0);
+            Description = string.IsNullOrEmpty(description) ? null : description;
         }
 
         /// <summary>
