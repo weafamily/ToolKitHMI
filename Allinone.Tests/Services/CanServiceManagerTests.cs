@@ -30,6 +30,26 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void BusError_ThrowingSubscriber_DoesNotEscapeOrBlockManagerSubscribers()
+        {
+            // 先附加 ICanBusErrorSource，再访问 Object（Moq 要求接口在 Object 初始化前附加）
+            var source = _serviceMock.As<ICanBusErrorSource>();
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            bool secondCalled = false;
+            manager.BusError += (_, _) => throw new InvalidOperationException("ui subscriber boom");
+            manager.BusError += (_, _) => secondCalled = true;
+
+            var error = new CanBusError(0, 0, CanBusErrorKind.ErrorFrame, 0x1);
+            var act = () => source.Raise(s => s.BusError += null, _serviceMock.Object, error);
+
+            act.Should().NotThrow();
+            secondCalled.Should().BeTrue();
+        }
+
+        [Fact]
         public void GetConnectionSnapshot_WhenFactoryInitializationFailed_ReturnsUnavailable()
         {
             // 模拟驱动加载失败：工厂抛异常 → Manager 构造期降级为 _currentService = null

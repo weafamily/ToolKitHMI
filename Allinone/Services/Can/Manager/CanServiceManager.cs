@@ -1649,8 +1649,19 @@ namespace Allinone.Services.Can.Manager
             _busErrorSource = null;
         }
 
+        /// <summary>BusError 订阅者抛异常的次数（采样日志用）。</summary>
+        private long _busErrorSubscriberFailures;
+
         private void OnServiceBusError(object? sender, CanBusError error)
-            => BusError?.Invoke(this, error);
+        {
+            // 与硬件层一致：任一上层订阅者异常不得阻断其它订阅者，更不得反噬驱动回调。
+            SafeEventInvoker.Invoke(BusError, this, error, ex =>
+            {
+                long failures = Interlocked.Increment(ref _busErrorSubscriberFailures);
+                if (failures == 1 || failures % 256 == 0)
+                    _log?.Warn($"[CanServiceManager] BusError 订阅者异常累计 {failures} 次: {ex.Message}");
+            });
+        }
 
         private void ThrowIfDisposed()
         {

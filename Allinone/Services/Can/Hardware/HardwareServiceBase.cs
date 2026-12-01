@@ -628,6 +628,9 @@ namespace Allinone.Services.Can.Hardware
         private const int BusErrorLogInterval = 256;
         private long _busErrorLogCount;
 
+        /// <summary>BusError 订阅者抛异常的次数（用于采样日志与自检）。</summary>
+        private long _busErrorSubscriberFailures;
+
         /// <summary>发布一条结构化总线错误；无订阅者时开销可忽略。</summary>
         /// <remarks>
         /// 日志采样：首次出现与每 <see cref="BusErrorLogInterval"/> 次各写一条 Warn，
@@ -651,7 +654,14 @@ namespace Allinone.Services.Can.Hardware
 
             // P2-1：同时按子类型累计，便于指标快照区分 ACK/CRC/位错误等
             _channelMetrics.OnBusError(error.Channel, error.ErrorFrameKind);
-            BusError?.Invoke(this, error);
+
+            // 订阅者隔离：UI/脚本订阅者抛异常不得打断接收线程或影响其它订阅者。
+            SafeEventInvoker.Invoke(BusError, this, error, ex =>
+            {
+                long failures = Interlocked.Increment(ref _busErrorSubscriberFailures);
+                if (failures == 1 || failures % BusErrorLogInterval == 0)
+                    Log?.Warn($"[{GetType().Name}] BusError 订阅者异常累计 {failures} 次: {ex.Message}");
+            });
         }
 
         /// <summary>派发接收帧到观察者。阶段 4：在此统一执行软件接收过滤。

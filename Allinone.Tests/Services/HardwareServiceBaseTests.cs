@@ -23,6 +23,22 @@ namespace Allinone.Tests.Services
     /// </summary>
     public class HardwareServiceBaseTests
     {
+        [Fact]
+        public void BusError_ThrowingSubscriber_DoesNotEscapeOrBlockOthers()
+        {
+            using var service = new FakeHardwareService();
+            bool secondCalled = false;
+
+            service.BusError += (_, _) => throw new InvalidOperationException("ui subscriber boom");
+            service.BusError += (_, _) => secondCalled = true;
+
+            var error = new CanBusError(0, 0, CanBusErrorKind.ErrorFrame, 0x1);
+            var act = () => service.EmitBusError(error);
+
+            act.Should().NotThrow();
+            secondCalled.Should().BeTrue();
+        }
+
         /// <summary>可测子类：暴露 RunNative 门卫与 DisposeCore 时机断言。</summary>
         private class FakeHardwareService : HardwareServiceBase
         {
