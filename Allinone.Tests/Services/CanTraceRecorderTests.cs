@@ -14,6 +14,19 @@ namespace Allinone.Tests.Services
     public class CanTraceRecorderTests
     {
         [Fact]
+        public void CreateFrame_SharesMessageDataBuffer_WithoutCopying()
+        {
+            var data = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+            var message = new CanMessage(0, 0, 0x123, data, CanDirectionType.Rx);
+
+            var frame = CanTraceRecorder.CreateFrame(message, unixTimeUs: 1_700_000_000_000_000);
+
+            frame.Data.Should().BeSameAs(message.Data,
+                "P1-3：录制路径不得每帧复制数据段，应直接引用 CanMessage.Data");
+            frame.Data.Should().Equal(data);
+        }
+
+        [Fact]
         public async Task Csv_RecordsHeaderAndMessageWithDecodedSignals()
         {
             string path = CreateTempPath(".csv");

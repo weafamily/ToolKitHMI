@@ -6,7 +6,7 @@ namespace Allinone.Services.Can.Trace
     /// 一帧 Trace 记录（录制与回放共用的最小模型）。
     /// <para>
     /// 时间戳统一使用 Unix 纪元微秒，与 <see cref="CanMessage.SystemTimestampUs"/> 语义一致；
-    /// <see cref="Data"/> 为独立数组，录制/回放期间由各自线程独占，不共享可变状态。
+    /// <see cref="Data"/> 与源报文共享只读缓冲（零拷贝），录制/回放期间不得原地修改。
     /// </para>
     /// </summary>
     /// <param name="UnixTimeUs">Unix 纪元微秒时间戳</param>

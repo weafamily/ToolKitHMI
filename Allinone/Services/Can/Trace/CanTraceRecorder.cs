@@ -150,7 +150,20 @@ namespace Allinone.Services.Can.Trace
                 ? message.SystemTimestampUs
                 : CanTime.NowUnixMicroseconds();
 
-            var frame = new CanTraceFrame(
+            var frame = CreateFrame(message, unixTimeUs, decodedSignals);
+
+            if (!channel.Writer.TryWrite(frame))
+                Interlocked.Increment(ref _droppedCount);
+        }
+
+        /// <summary>
+        /// 构建 Trace 记录。
+        /// <para>P1-3：数据段零拷贝——直接复用 <see cref="CanMessage.Data"/>（报文构造后只读），
+        /// 不再每帧 <c>ToArray()</c>；公开以便单测与回放复用同一构造逻辑。</para>
+        /// </summary>
+        public static CanTraceFrame CreateFrame(
+            CanMessage message, long unixTimeUs, string? decodedSignals = null)
+            => new(
                 unixTimeUs,
                 message.Channel,
                 message.Id,
@@ -159,12 +172,8 @@ namespace Allinone.Services.Can.Trace
                 message.BitRateSwitch,
                 message.IsRemoteFrame,
                 message.Direction,
-                message.Data.ToArray(),
+                message.Data,
                 decodedSignals);
-
-            if (!channel.Writer.TryWrite(frame))
-                Interlocked.Increment(ref _droppedCount);
-        }
 
         /// <inheritdoc />
         public async Task<CanTraceStatistics> StopAsync()
