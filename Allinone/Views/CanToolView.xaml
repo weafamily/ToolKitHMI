@@ -789,7 +789,7 @@
                     <ColumnDefinition Width="Auto" />
                     <!--  弹性空间  -->
                     <ColumnDefinition Width="*" />
-                    <!--  预留列（统计信息已移至底部统计行）  -->
+                    <!--  右侧统计信息：波特率/模式/帧格式/控制器状态/负载（靠右）  -->
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -873,6 +873,62 @@
                         Text="{Binding TraceStatusText, Mode=OneWay}" />
                 </StackPanel>
 
+                <!--  顶部总线概览：从底部统计行迁移，靠右显示，缓解状态栏拥挤  -->
+                <StackPanel
+                    Grid.Column="3"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    TextElement.FontWeight="SemiBold">
+                    <StackPanel.Resources>
+                        <Style x:Key="CanToolStatSeparatorStyle" TargetType="Border">
+                            <Setter Property="Width" Value="1" />
+                            <Setter Property="Height" Value="14" />
+                            <Setter Property="Margin" Value="8,0" />
+                            <Setter Property="VerticalAlignment" Value="Center" />
+                            <Setter Property="Background" Value="{StaticResource CanToolDividerBrush}" />
+                        </Style>
+                    </StackPanel.Resources>
+
+                    <TextBlock Style="{StaticResource ToolbarStatLabelStyle}"
+                               Text="{Binding BusBaudRateText, Mode=OneWay}" />
+                    <Border Style="{StaticResource CanToolStatSeparatorStyle}" />
+                    <TextBlock Style="{StaticResource ToolbarStatLabelStyle}"
+                               Text="{Binding BusModeText, Mode=OneWay}" />
+                    <Border Style="{StaticResource CanToolStatSeparatorStyle}" />
+                    <TextBlock Style="{StaticResource ToolbarStatLabelStyle}"
+                               Text="{Binding BusFrameTypeText, Mode=OneWay}" />
+                    <Border Style="{StaticResource CanToolStatSeparatorStyle}" />
+
+                    <TextBlock Style="{StaticResource ToolbarStatLabelStyle}"
+                               Text="Bus State: " />
+                    <TextBlock
+                        MinWidth="48"
+                        Style="{StaticResource ToolbarStatLabelStyle}"
+                        Text="{Binding BusStateText, Mode=OneWay}"
+                        TextAlignment="Right" />
+                    <Border Style="{StaticResource CanToolStatSeparatorStyle}" />
+
+                    <TextBlock Style="{StaticResource ToolbarStatLabelStyle}"
+                               Text="Bus Load: " />
+                    <TextBlock
+                        MinWidth="38"
+                        Style="{StaticResource ToolbarStatLabelStyle}"
+                        TextAlignment="Right">
+                        <Run Text="{Binding BusLoadText, Mode=OneWay}" />
+                        <Run>
+                            <Run.Style>
+                                <Style TargetType="Run">
+                                    <Setter Property="Text" Value=" %" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding BusLoadText}" Value="--">
+                                            <Setter Property="Text" Value="" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Run.Style>
+                        </Run>
+                    </TextBlock>
+                </StackPanel>
 
             </Grid>
 
@@ -901,24 +957,12 @@
                 </Grid.Resources>
                 <Grid.ColumnDefinitions>
                     <!--  结构/标签列：内容自适应，保持自然间距  -->
-                    <ColumnDefinition Width="Auto" />  <!-- 波特率 -->
-                    <ColumnDefinition Width="Auto" />  <!-- 分隔线 -->
-                    <ColumnDefinition Width="Auto" />  <!-- 模式 -->
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />  <!-- 帧格式 -->
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />  <!-- State 标签 -->
-                    <ColumnDefinition Width="52" />    <!-- State 数值（定宽防抖） -->
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />  <!-- Bus Load 标签 -->
-                    <ColumnDefinition Width="46" />    <!-- Bus Load 数值（定宽防抖） -->
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />  <!-- TEC/REC/Ov 标签 -->
                     <ColumnDefinition Width="74" />    <!-- TEC/REC/Ov 数值（定宽防抖） -->
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- 分隔线 -->
                     <ColumnDefinition Width="Auto" />  <!-- Bus Errors 标签 -->
                     <ColumnDefinition Width="76" />    <!-- Bus Errors 数值（帧/本节点TX，定宽防抖） -->
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />  <!-- 分隔线 -->
                     <ColumnDefinition Width="Auto" />  <!-- Last Bus Err 标签 -->
                     <ColumnDefinition Width="Auto" MinWidth="150" MaxWidth="180" />  <!-- Last Bus Err 数值（自适应，150~180） -->
                     <ColumnDefinition Width="Auto" />  <!-- Err Kinds 分隔线 -->
@@ -926,118 +970,57 @@
                     <ColumnDefinition Width="Auto" MinWidth="120" MaxWidth="190" />  <!-- Err Kinds 数值 -->
                 </Grid.ColumnDefinitions>
 
+                <!--  TEC/REC 错误计数器，未知项显示占位符  -->
                 <TextBlock
                     Grid.Column="0"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="{Binding BusBaudRateText, Mode=OneWay}" />
-                <Border Grid.Column="1" Style="{StaticResource CanToolStatSeparatorStyle}" />
-                <TextBlock
-                    Grid.Column="2"
-                    HorizontalAlignment="Left"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="{Binding BusModeText, Mode=OneWay}" />
-                <Border Grid.Column="3" Style="{StaticResource CanToolStatSeparatorStyle}" />
-                <TextBlock
-                    Grid.Column="4"
-                    HorizontalAlignment="Left"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="{Binding BusFrameTypeText, Mode=OneWay}" />
-                <Border Grid.Column="5" Style="{StaticResource CanToolStatSeparatorStyle}" />
-
-                <!--  控制器状态（Active/Warning/Passive/BusOff）  -->
-                <TextBlock
-                    Grid.Column="6"
-                    HorizontalAlignment="Left"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Bus State: " />
-                <!--  数值定宽右对齐  -->
-                <TextBlock
-                    Grid.Column="7"
-                    HorizontalAlignment="Stretch"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="{Binding BusStateText, Mode=OneWay}"
-                    TextAlignment="Right" />
-                <Border Grid.Column="8" Style="{StaticResource CanToolStatSeparatorStyle}" />
-
-                <TextBlock
-                    Grid.Column="9"
-                    HorizontalAlignment="Left"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Bus Load: " />
-                <!--  数值定宽右对齐；单位 % 仅在数值有效时显示，列宽固定不影响分隔线  -->
-                <TextBlock
-                    Grid.Column="10"
-                    HorizontalAlignment="Stretch"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    TextAlignment="Right">
-                    <Run Text="{Binding BusLoadText, Mode=OneWay}" />
-                    <Run>
-                        <Run.Style>
-                            <Style TargetType="Run">
-                                <Setter Property="Text" Value=" %" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding BusLoadText}" Value="--">
-                                        <Setter Property="Text" Value="" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Run.Style>
-                    </Run>
-                </TextBlock>
-                <Border Grid.Column="11" Style="{StaticResource CanToolStatSeparatorStyle}" />
-
-                <!--  TEC/REC 错误计数器，未知项显示占位符  -->
-                <TextBlock
-                    Grid.Column="12"
-                    HorizontalAlignment="Left"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="TEC/REC/Ov: " />
                 <TextBlock
-                    Grid.Column="13"
+                    Grid.Column="1"
                     HorizontalAlignment="Stretch"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="{Binding ErrorCountersText, Mode=OneWay}"
                     TextAlignment="Right" />
-                <Border Grid.Column="14" Style="{StaticResource CanToolStatSeparatorStyle}" />
+                <Border Grid.Column="2" Style="{StaticResource CanToolStatSeparatorStyle}" />
 
                 <!--  自本次连接起硬件统计的总线错误帧总数（含其它节点产生的错误帧），并非本节点发送失败数；
                       本节点/对端归因见右侧 Last Bus Error 与 Bus State、TEC/REC  -->
                 <TextBlock
-                    Grid.Column="15"
+                    Grid.Column="3"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="Bus Errors (Frames/TX): " />
                 <TextBlock
-                    Grid.Column="16"
+                    Grid.Column="4"
                     HorizontalAlignment="Stretch"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="{Binding ErrorFrameText, Mode=OneWay}"
                     TextAlignment="Right" />
-                <Border Grid.Column="17" Style="{StaticResource CanToolStatSeparatorStyle}" />
+                <Border Grid.Column="5" Style="{StaticResource CanToolStatSeparatorStyle}" />
 
                 <!--  P2-3：最近一次结构化总线错误；宽度受限，超长时省略  -->
                 <TextBlock
-                    Grid.Column="18"
+                    Grid.Column="6"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="Last Bus Error: " />
                 <TextBlock
-                    Grid.Column="19"
+                    Grid.Column="7"
                     Margin="0,0,2,0"
                     HorizontalAlignment="Stretch"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="{Binding LastBusErrorText, Mode=OneWay}"
                     TextAlignment="Right"
                     TextTrimming="CharacterEllipsis" />
-                <Border Grid.Column="20" Style="{StaticResource CanToolStatSeparatorStyle}" />
+                <Border Grid.Column="8" Style="{StaticResource CanToolStatSeparatorStyle}" />
                 <TextBlock
-                    Grid.Column="21"
+                    Grid.Column="9"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="Err Kinds: " />
                 <TextBlock
-                    Grid.Column="22"
+                    Grid.Column="10"
                     Margin="0,0,2,0"
                     HorizontalAlignment="Stretch"
                     Style="{StaticResource ToolbarStatLabelStyle}"
