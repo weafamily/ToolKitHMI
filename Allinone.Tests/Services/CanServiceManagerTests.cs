@@ -203,6 +203,94 @@ namespace Allinone.Tests.Services
             results[11].Should().BeFalse("淘汰的必须是排队区最旧条目（第 12 条）");
         }
 
+        // ──────────────────────────── P1-4：同通道发送有序 ────────────────────────────
+
+        [Fact]
+        public async Task SendAsync_SameChannel_SerializesInEnqueueOrder()
+        {
+            var sync = new object();
+            int concurrent = 0, maxConcurrent = 0;
+            var sent = new List<uint>();
+
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns<CanMessage, CancellationToken>(async (message, ct) =>
+                {
+                    lock (sync)
+                    {
+                        concurrent++;
+                        if (concurrent > maxConcurrent) maxConcurrent = concurrent;
+                    }
+                    try
+                    {
+                        await Task.Delay(1, ct);
+                        lock (sync) sent.Add(message.Id);
+                        return TransmitResult.Ok();
+                    }
+                    finally
+                    {
+                        lock (sync) concurrent--;
+                    }
+                });
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            await ConnectForSendAsync(manager);
+
+            const int total = 40;
+            var sends = Enumerable.Range(0, total).Select(i => manager.SendAsync(MakeMessage(i))).ToArray();
+            var results = await Task.WhenAll(sends).WaitAsync(TimeSpan.FromSeconds(10));
+
+            results.Should().OnlyContain(r => r);
+            maxConcurrent.Should().Be(1, "同一通道必须串行发送，不得出现在飞并发");
+            sent.Should().Equal(Enumerable.Range(0, total).Select(i => (uint)i),
+                "发送顺序必须与入队顺序一致");
+        }
+
+        [Fact]
+        public async Task SendAsync_DifferentChannels_StillRunInParallel()
+        {
+            var sync = new object();
+            int concurrent = 0, maxConcurrent = 0;
+            var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns<CanMessage, CancellationToken>(async (_, ct) =>
+                {
+                    lock (sync)
+                    {
+                        concurrent++;
+                        if (concurrent > maxConcurrent) maxConcurrent = concurrent;
+                        if (concurrent >= 2) bothEntered.TrySetResult();
+                    }
+                    try
+                    {
+                        await bothEntered.Task.WaitAsync(ct);
+                        return TransmitResult.Ok();
+                    }
+                    finally
+                    {
+                        lock (sync) concurrent--;
+                    }
+                });
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            _serviceMock.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await manager.ConnectChannelAsync(new CanChannelConfig(1, 500000))).Should().BeTrue();
+
+            var first = manager.SendAsync(MakeMessage(1, 0));
+            var second = manager.SendAsync(MakeMessage(2, 1));
+
+            await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            (await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5)))
+                .Should().OnlyContain(r => r);
+            maxConcurrent.Should().BeGreaterThanOrEqualTo(2, "不同通道必须能够并行发送");
+        }
+
         [Fact]
         public async Task CloseSnapshot_FailureRetryAndReconnect_AreScopedToGeneration()
         {
@@ -841,14 +929,17 @@ namespace Allinone.Tests.Services
             _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
-                    if (Interlocked.Increment(ref submitted) == 10) saturated.TrySetResult();
+                    // P1-4：同通道严格串行，首个写入在飞即视为已达通道饱和；
+                    // 其余 9 条仍由全局限流持有，等待通道闸释放。
+                    if (Interlocked.Increment(ref submitted) == 1) saturated.TrySetResult();
                     return release.Task;
                 });
             using var manager = new CanServiceManager(_factoryMock.Object, null);
             await ConnectForSendAsync(manager);
             using var inFlightCt = new CancellationTokenSource();
-            var writes = Enumerable.Range(0, 10)
-                .Select(i => manager.SendFrameAsync(MakeMessage(i), inFlightCt.Token)).ToArray();
+            // P1-4：同通道串行，同一时刻只有 1 条写入处于在飞状态；
+            // 取消 inFlightCt 只应影响未提交条目，已提交的这条必须完成。
+            var writes = new[] { manager.SendFrameAsync(MakeMessage(0), inFlightCt.Token) };
             await saturated.Task.WaitAsync(TimeSpan.FromSeconds(5));
             using var queuedCt = new CancellationTokenSource();
             var canceled = manager.SendFrameAsync(MakeMessage(100), queuedCt.Token);
@@ -867,7 +958,7 @@ namespace Allinone.Tests.Services
             (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
             (await Task.WhenAll(writes)).Should().OnlyContain(r => r.IsSuccess);
             (await stale.WaitAsync(TimeSpan.FromSeconds(5))).Status.Should().Be(CanSendStatus.NotConnected);
-            submitted.Should().Be(10);
+            submitted.Should().Be(1, "同通道串行：仅首条提交到驱动");
             if (switchDriver)
                 next.Verify(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()), Times.Never);
         }
@@ -909,8 +1000,10 @@ namespace Allinone.Tests.Services
             (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
         }
 
-        private static CanMessage MakeMessage(int id) =>
-            new(timestampUs: 0, channel: 0, id: (uint)id, data: new byte[] { 0x01 },
+        private static CanMessage MakeMessage(int id) => MakeMessage(id, channel: 0);
+
+        private static CanMessage MakeMessage(int id, int channel) =>
+            new(timestampUs: 0, channel: channel, id: (uint)id, data: new byte[] { 0x01 },
                 direction: CanDirectionType.Tx, frameFormat: CanFrameFormat.CAN);
     }
 }

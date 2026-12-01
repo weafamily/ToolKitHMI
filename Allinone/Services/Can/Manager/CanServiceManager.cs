@@ -39,6 +39,9 @@ namespace Allinone.Services.Can.Manager
         private readonly CanSendQueue _sendQueue;
         private readonly ConcurrentDictionary<int, CanSendSession> _sendSessions = new();
         private readonly SemaphoreSlim _sendRateLimit = new(10, 10);
+
+        /// <summary>每通道发送闸（容量 1）：同通道严格串行，跨通道仍可并行。</summary>
+        private readonly ConcurrentDictionary<int, SemaphoreSlim> _channelSendGates = new();
         private readonly CancellationTokenSource _sendLoopCts = new();
         private readonly Task _sendLoopTask;
 
@@ -1253,8 +1256,24 @@ namespace Allinone.Services.Can.Manager
             long startedTicks = Stopwatch.GetTimestamp();
             long ElapsedUs() => (long)((Stopwatch.GetTimestamp() - startedTicks)
                                        * 1_000_000.0 / Stopwatch.Frequency);
+
+            // P1-4：同一通道的报文严格按入队顺序逐一上总线；跨通道仍由全局限流并发。
+            // 等待顺序与消费循环分发顺序一致（首个 await 前已注册），因此该通道内 FIFO。
+            var channelGate = _channelSendGates.GetOrAdd(entry.Message.Channel, static _ => new SemaphoreSlim(1, 1));
+            bool gateAcquired = false;
             try
             {
+                try
+                {
+                    await channelGate.WaitAsync(_sendLoopCts.Token);
+                    gateAcquired = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    CancelEntry(entry);
+                    return;
+                }
+
                 if (entry.Tcs.Task.IsCompleted) return;
                 var session = entry.Session!;
                 using var lease = session.Writes.TryAcquire();
@@ -1300,6 +1319,7 @@ namespace Allinone.Services.Can.Manager
             }
             finally
             {
+                if (gateAcquired) channelGate.Release();
                 _sendRateLimit.Release();
                 worker.Dispose();
             }
