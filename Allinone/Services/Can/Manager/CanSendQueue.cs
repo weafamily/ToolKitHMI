@@ -35,6 +35,8 @@ namespace Allinone.Services.Can.Manager
         private readonly SendQueueEvictionPolicy _policy;
         private readonly ILogService? _log;
         private readonly SemaphoreSlim _signal = new(0, int.MaxValue);
+        /// <summary>是否有未被消费端取走的唤醒令牌（0/1）。用于合并唤醒，避免令牌随报文数累积。</summary>
+        private int _signalPending;
         private int _disposed; // 0=未释放, 1=已释放（Interlocked 原子）
         private long _evictedCount;
 
@@ -140,6 +142,9 @@ namespace Allinone.Services.Can.Manager
 
                 try { await _signal.WaitAsync(ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { yield break; }
+
+                // 已消费唤醒令牌：允许下一次入队重新唤醒。
+                Interlocked.Exchange(ref _signalPending, 0);
             }
         }
 
@@ -153,9 +158,21 @@ namespace Allinone.Services.Can.Manager
             return false;
         }
 
-        /// <summary>入队成功后唤醒消费端；信号量失败仅影响唤醒，不影响数据（有安全轮询兜底）。</summary>
+        /// <summary>
+        /// 入队成功后唤醒消费端。
+        /// <para>
+        /// 唤醒令牌按"是否需要唤醒"合并，而不是按报文数逐个释放：消费端忙碌期间只保留一个
+        /// 未消费令牌。否则信号量计数会随累计入队量线性增长，队列空闲后消费端需要空转
+        /// 消耗海量陈旧令牌（极端情况下 SemaphoreSlim 计数饱和）。
+        /// 消费端在真正消费掉令牌后会把 <see cref="_signalPending"/> 复位。
+        /// </para>
+        /// <para>信号量失败仅影响唤醒，不影响数据（消费端每轮先直接尝试出队）。</para>
+        /// </summary>
         private void Signal()
         {
+            if (Interlocked.Exchange(ref _signalPending, 1) != 0)
+                return; // 已有未消费令牌，消费端醒来后会继续排空队列
+
             try { _signal.Release(); }
             catch (SemaphoreFullException) { }
             catch (ObjectDisposedException) { }

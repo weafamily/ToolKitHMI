@@ -144,22 +144,43 @@ namespace Allinone.Services.Can.Hardware
         private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
         private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
 
-        // ── TOSUN 时间戳首帧校准基准（回调线程访问，Interlocked 保护首帧竞争）──
-        private long _tsCalHardware = -1;
-        private long _tsCalProcessUs;
+        // ── TOSUN 时间戳首帧校准基准（回调线程访问）──
+        // 硬件间隔时间戳与进程相对时间必须作为"一对"原子发布：若拆成两个字段先后写入，
+        // 并发回调可能在第一次写入之后、第二次写入之前读到 ProcessUs=0，
+        // 从而得到接近 0 的时间戳（而非进程相对时间），破坏时间列与报文排序。
+        private TimestampCalibration? _tsCalibration;
+
+        private sealed class TimestampCalibration
+        {
+            public TimestampCalibration(long hardwareUs, long processUs)
+            {
+                HardwareUs = hardwareUs;
+                ProcessUs = processUs;
+            }
+
+            /// <summary>首帧的 TSMaster 绝对微秒时间戳。</summary>
+            public long HardwareUs { get; }
+
+            /// <summary>首帧到达时刻的进程相对微秒。</summary>
+            public long ProcessUs { get; }
+        }
 
         /// <summary>
         /// 首帧校准：把 TSMaster 的绝对微秒时间戳（FTimeUS）换算为"进程相对微秒"，
         /// 与 Kvaser 接收路径、CanToolViewModel 发送侧同一基准，UI 据此统一还原墙钟时间。
-        /// 首帧由 Interlocked 保证只初始化一次；竞争窗口下两基准可能来自不同帧，
-        /// 偏离仅数微秒，对 ms 级 UI 显示无影响。
+        /// 校准基准以不可变对象整体原子发布（首帧只初始化一次），保证任意时刻读到的
+        /// HardwareUs/ProcessUs 都是同一帧的一致值。重连时清空基准，适配 FTimeUS 起点变化。
         /// </summary>
         private long CalibrateTimestamp(long hardwareTimestampUs)
         {
-            long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
-            if (Interlocked.CompareExchange(ref _tsCalHardware, hardwareTimestampUs, -1) == -1)
-                Interlocked.Exchange(ref _tsCalProcessUs, nowUs);
-            return Volatile.Read(ref _tsCalProcessUs) + (hardwareTimestampUs - Volatile.Read(ref _tsCalHardware));
+            var calibration = Volatile.Read(ref _tsCalibration);
+            if (calibration == null)
+            {
+                long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+                var candidate = new TimestampCalibration(hardwareTimestampUs, nowUs);
+                calibration = Interlocked.CompareExchange(ref _tsCalibration, candidate, null) ?? candidate;
+            }
+            return calibration.ProcessUs + (hardwareTimestampUs - calibration.HardwareUs);
         }
 
         private void LogDebug(string message) => _log?.Debug(message);
@@ -1574,6 +1595,9 @@ namespace Allinone.Services.Can.Hardware
                                 ret, "TOSUN", domain: CanErrorDomain.Tosun);
                         }
                         _isGloballyConnected = true;
+                        // 新一次全局连接：清空时间戳校准基准，避免沿用上一次会话的
+                        // FTimeUS 起点（设备/驱动重新初始化后该时钟可能重置）。
+                        Volatile.Write(ref _tsCalibration, null);
                         _log?.Info("[TOSUN] 全局连接已建立");
 
                         // 总线负载统计引擎默认关闭，StatisticsCAN 系统变量与

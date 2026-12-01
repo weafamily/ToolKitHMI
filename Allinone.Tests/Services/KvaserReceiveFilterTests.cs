@@ -135,6 +135,63 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task StartReceiveHardwareAsync_TimerScale10us_ConvertsTicksToMicroseconds()
+        {
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            // 模拟连接期 canIOCTL_SET_TIMER_SCALE 回读为 10µs/计数
+            rt.GetType().GetField("TimerScaleUs")!.SetValue(rt, 10);
+            InjectFrameReader(service, new[]
+            {
+                new ScriptedFrame(0x320, 0, Canlib.canMSG_STD, Array.Empty<byte>(), 1000),
+                new ScriptedFrame(0x321, 0, Canlib.canMSG_STD, Array.Empty<byte>(), 1100)
+            }, this);
+
+            var received = new ConcurrentQueue<long>();
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver("ts10us", (_, m) =>
+            {
+                received.Enqueue(m.TimestampUs);
+                if (received.Count >= 2) done.TrySetResult();
+            }));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var timestamps = received.ToArray();
+            (timestamps[1] - timestamps[0]).Should().Be(1_000, "100 tick × 10µs");
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_TimerScale10us_WrapCompensation()
+        {
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            rt.GetType().GetField("TimerScaleUs")!.SetValue(rt, 10);
+            InjectFrameReader(service, new[]
+            {
+                new ScriptedFrame(0x320, 0, Canlib.canMSG_STD, Array.Empty<byte>(), uint.MaxValue - 49L),
+                new ScriptedFrame(0x321, 0, Canlib.canMSG_STD, Array.Empty<byte>(), 50)
+            }, this);
+
+            var received = new ConcurrentQueue<long>();
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver("ts-wrap-10us", (_, m) =>
+            {
+                received.Enqueue(m.TimestampUs);
+                if (received.Count >= 2) done.TrySetResult();
+            }));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var timestamps = received.ToArray();
+            (timestamps[1] - timestamps[0]).Should().Be(1_000, "32 位计数跨回绕后仍是 100 tick × 10µs");
+        }
+
+        [Fact]
         public async Task StartReceiveHardwareAsync_NerrStatusFrame_Dropped_NoIllegalCanId()
         {
             // 复现线上 bug：Bus Off 期间 Kvaser 抛出 NERR 状态帧，曾被当作普通 STD 帧入 UI，

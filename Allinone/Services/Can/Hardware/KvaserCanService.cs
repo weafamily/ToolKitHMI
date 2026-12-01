@@ -112,7 +112,9 @@ namespace Allinone.Services.Can.Hardware
             public bool EventDriven { get; set; }
 
             // ── 时间戳首帧校准基准（接收任务单线程访问，无需同步）──
-            /// <summary>上一帧的 32 位毫秒计数（-1 = 尚未校准）</summary>
+            /// <summary>本通道硬件时间戳刻度（微秒/计数），默认 1000；连接时按实际回读值覆盖。</summary>
+            public int TimerScaleUs = DefaultTimerScaleUs;
+            /// <summary>上一帧的 32 位计时器计数（-1 = 尚未校准），单位见 <see cref="TimerScaleUs"/>。</summary>
             public long TsCalHardware = -1;
             /// <summary>上一帧对应的进程相对微秒</summary>
             public long TsCalProcessUs;
@@ -206,28 +208,45 @@ namespace Allinone.Services.Can.Hardware
         // 当前 canlib 为 7，错误编号会被驱动以 canERR_PARAM(-1) 拒绝。
         private static readonly uint CANIOCTL_SET_TXACK = (uint)Canlib.canIOCTL_SET_TXACK;
 
+        // canIOCTL_SET_TIMER_SCALE：时间戳刻度（微秒/计数），CANlib 默认 1000（1ms）。
+        // 设为 10 后 canRead 返回的 timestamp 单位为 10µs（与 python-can / pycanlib 一致）。
+        private static readonly uint CANIOCTL_SET_TIMER_SCALE = (uint)Canlib.canIOCTL_SET_TIMER_SCALE;
+        private static readonly uint CANIOCTL_GET_TIMER_SCALE = (uint)Canlib.canIOCTL_GET_TIMER_SCALE;
+
+        /// <summary>目标时间戳刻度（微秒/计数）。</summary>
+        private const int TargetTimerScaleUs = 10;
+        /// <summary>CANlib 默认时间戳刻度（微秒/计数）。</summary>
+        private const int DefaultTimerScaleUs = 1000;
+
         // ── 统一时间戳基准：进程相对微秒（与 CanToolViewModel 发送侧 / TOSUN 接收侧同一基准）──
         private static readonly double s_ticksToUs = 1_000_000.0 / Stopwatch.Frequency;
         private static readonly long s_epochTicks = Stopwatch.GetTimestamp();
 
         /// <summary>
         /// 首帧校准：把 Kvaser 硬件时间戳（起点语义随驱动/型号而异——通道打开或设备上电起算）
-        /// 换算为"进程相对微秒"。首帧以到达时刻的进程相对微秒为锚点，后续帧保留硬件
-        /// 默认毫秒刻度，仅首帧引入驱动排队延迟。
+        /// 换算为"进程相对微秒"。首帧以到达时刻的进程相对微秒为锚点，后续帧按
+        /// <see cref="ChannelRuntime.TimerScaleUs"/> 累加硬件 tick，仅首帧引入驱动排队延迟。
         /// 每通道独立校准（断开重连后 ChannelRuntime 重建，自动重新校准）。
         /// </summary>
-        private static long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampMs)
+        private static long CalibrateTimestamp(ChannelRuntime rt, long hardwareTimestampTicks)
         {
-            uint current = unchecked((uint)hardwareTimestampMs);
+            uint current = unchecked((uint)hardwareTimestampTicks);
             if (rt.TsCalHardware < 0)
             {
                 rt.TsCalProcessUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
             }
             else
             {
-                // CANlib 的 32 位毫秒计数会回绕；有符号差值也保留延迟 TXACK 的反向时间差。
-                int elapsedMs = unchecked((int)(current - (uint)rt.TsCalHardware));
-                rt.TsCalProcessUs += elapsedMs * 1000L;
+                int signedTicks = unchecked((int)(current - (uint)rt.TsCalHardware));
+                long deltaTicks = signedTicks;
+
+                // 32 位计数在 10µs 刻度下约 11.9h 回绕一次，有符号差值可安全覆盖约 5.96h。
+                // 超过半个回绕的负值判定为"长时间空闲后跨回绕"，按无符号模差补偿；
+                // 小幅负值保留给延迟派发的 TXACK（其时间戳可能略早于上一条已处理帧）。
+                if (signedTicks < -(1 << 30))
+                    deltaTicks = unchecked((uint)signedTicks);
+
+                rt.TsCalProcessUs += deltaTicks * rt.TimerScaleUs;
             }
             rt.TsCalHardware = current;
             return rt.TsCalProcessUs;
@@ -369,8 +388,34 @@ namespace Allinone.Services.Can.Hardware
                     return false;
                 }
 
+                // 时间戳分辨率：CANlib 默认 1000µs（1ms），下面在连接事务内尝试提升到 10µs。
+                int timerScaleUs = DefaultTimerScaleUs;
                 try
                 {
+                    // ── 时间戳分辨率：默认 1ms → 10µs（与 python-can / pycanlib 一致）──
+                    // 连接期句柄尚未发布到 _channels，且本方法持有 _transactions 租约，
+                    // 与下方 TXACK / ERROR_FRAMES 的 canIoCtl 直通模式一致。
+                    int scaleArg = TargetTimerScaleUs;
+                    int setScaleStatus = canIoCtlNative(
+                        handle, CANIOCTL_SET_TIMER_SCALE, ref scaleArg, sizeof(int));
+                    if (setScaleStatus == (int)Canlib.canStatus.canOK)
+                    {
+                        // 必须回读实际生效值：部分旧驱动/设备会忽略该设置，若仍按 10µs 解释
+                        // 会把时间戳整体缩小 100 倍。
+                        int actualScale = DefaultTimerScaleUs;
+                        int getScaleStatus = canIoCtlNative(
+                            handle, CANIOCTL_GET_TIMER_SCALE, ref actualScale, sizeof(int));
+                        timerScaleUs = getScaleStatus == (int)Canlib.canStatus.canOK && actualScale > 0
+                            ? actualScale
+                            : TargetTimerScaleUs;
+                        _log?.Info($"[Kvaser] 通道 {config.ChannelNumber} 时间戳分辨率={timerScaleUs}µs");
+                    }
+                    else
+                    {
+                        // 设置失败：保持驱动默认 1000µs，行为与现状一致（不放大不缩小）
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 设置时间戳分辨率失败: {setScaleStatus}（保持默认 {DefaultTimerScaleUs}µs）");
+                    }
+
                     // 设置仲裁域波特率
                     // config.Baudrate 为规范 bps；在原生调用边界翻译为 canlib 预置常量，
                     // 以保留常量绑定的推荐时序参数（采样点等），避免退回驱动默认时序
@@ -458,7 +503,8 @@ namespace Allinone.Services.Can.Hardware
                     var rt = new ChannelRuntime
                     {
                         Handle = handle,
-                        Cts = new CancellationTokenSource()
+                        Cts = new CancellationTokenSource(),
+                        TimerScaleUs = timerScaleUs
                     };
                     int ch = config.ChannelNumber;
                     lock (_channels)
@@ -1120,14 +1166,15 @@ namespace Allinone.Services.Can.Hardware
             using var lease = rt.Calls.TryAcquire();
             if (lease == null) return TransmitResult.Fail("通道正在关闭", CanSendStatus.NotConnected);
             int flags = BuildTxFlags(message);
+            var (payload, dlc) = PrepareTxFrame(message);
             uint timeoutMs = (uint)Math.Clamp(options.AckTimeoutMs, 1, 60_000);
 
             Canlib.canStatus status;
             try
             {
                 status = await Task.Run(() => RunNative(channel, () => (Canlib.canStatus)canWriteWaitNative(
-                    rt.Handle, (int)message.Id, GetTxPayload(message),
-                    (uint)message.DataLength, (uint)flags, timeoutMs)), ct);
+                    rt.Handle, (int)message.Id, payload,
+                    (uint)dlc, (uint)flags, timeoutMs)), ct);
             }
             catch (EntryPointNotFoundException)
             {
@@ -1201,8 +1248,31 @@ namespace Allinone.Services.Can.Hardware
             return flags;
         }
 
-        private static byte[] GetTxPayload(CanMessage message)
-            => message.DataLength == 0 ? s_emptyTxBuffer : message.Data;
+        /// <summary>
+        /// 计算发送帧的 (payload, dlc)。
+        /// <para>
+        /// CAN FD 的 DLC 只能取 0~8/12/16/20/24/32/48/64（CANlib canWrite 不接受 9/10/11
+        /// 等非规范长度，会返回 canERR_PARAM）；而模型层允许任意 0~64 字节，因此发送边界
+        /// 按规范长度向上取整并零填充，与 TOSUN 发送路径（ActualLengthToDlc + 定长缓冲）一致。
+        /// 经典 CAN 不做填充，保持 0~8 原样。
+        /// </para>
+        /// </summary>
+        private static (byte[] Payload, int Dlc) PrepareTxFrame(CanMessage message)
+        {
+            int length = message.DataLength;
+            if (!message.IsCanFd)
+                return (length == 0 ? s_emptyTxBuffer : message.Data, length);
+
+            int dlc = CanDlc.LengthToDlc(length, isCanFd: true);
+            int canonicalLength = CanDlc.DlcToLength(dlc);
+            if (canonicalLength == length)
+                return (length == 0 ? s_emptyTxBuffer : message.Data, length);
+
+            var payload = new byte[canonicalLength];
+            if (length > 0)
+                Buffer.BlockCopy(message.Data, 0, payload, 0, length);
+            return (payload, canonicalLength);
+        }
 
         protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
         {
@@ -1216,13 +1286,14 @@ namespace Allinone.Services.Can.Hardware
             using var lease = rt.Calls.TryAcquire();
             if (lease == null) return TransmitResult.Fail("通道正在关闭", CanSendStatus.NotConnected);
             int flags = BuildTxFlags(message);
+            var (payload, dlc) = PrepareTxFrame(message);
 
             var result = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
                 // P0-5：canWrite 为原生调用，经 RunNative 租约门卫
                 return RunNative(channel, () => _writeFrame(
-                    rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags));
+                    rt.Handle, (int)message.Id, payload, dlc, flags));
             }, ct);
 
             if (result == Canlib.canStatus.canOK)
@@ -1241,7 +1312,7 @@ namespace Allinone.Services.Can.Hardware
 
                 // 重试一次
                 result = await Task.Run(() => RunNative(channel, () => _writeFrame(
-                    rt.Handle, (int)message.Id, GetTxPayload(message), message.DataLength, flags)), ct);
+                    rt.Handle, (int)message.Id, payload, dlc, flags)), ct);
                 if (result == Canlib.canStatus.canOK)
                 {
                     return TransmitResult.Ok();

@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -87,6 +88,22 @@ namespace Allinone.Tests.Services
             queue.Dispose();
             // 重复 Dispose 不抛异常
             queue.Dispose();
+        }
+
+        [Fact]
+        public void EnqueueManyWithoutConsumer_DoesNotAccumulateWakeupTokens()
+        {
+            using var queue = new CanSendQueue();
+            for (int i = 0; i < 200; i++)
+                queue.TryEnqueue(MakeMessage(0x100), out _).Should().BeTrue();
+
+            var signal = (SemaphoreSlim)typeof(CanSendQueue)
+                .GetField("_signal", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(queue)!;
+
+            // 唤醒令牌必须与"消费端是否在等待"相关，而不能随入队数量线性累积：
+            // 否则队列空闲后消费端要空转消耗海量陈旧令牌（历史缺陷：200 条入队 → 200 个令牌）。
+            signal.CurrentCount.Should().BeLessThanOrEqualTo(1);
         }
 
         [Fact]

@@ -244,6 +244,82 @@ namespace Allinone.Tests.Services
             }
         }
 
+        [Theory]
+        [InlineData(9, 12)]
+        [InlineData(10, 12)]
+        [InlineData(11, 12)]
+        [InlineData(12, 12)]
+        [InlineData(13, 16)]
+        [InlineData(16, 16)]
+        [InlineData(20, 20)]
+        [InlineData(24, 24)]
+        [InlineData(32, 32)]
+        [InlineData(48, 48)]
+        [InlineData(64, 64)]
+        public async Task TransmitFd_NonCanonicalLength_PaddedToCanonicalDlc(int dataLength, int expectedDlc)
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+
+            byte[]? capturedPayload = null;
+            int capturedDlc = -1;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            // CANlib canWrite 对 CAN FD 只接受 0~8/12/16/20/24/32/48/64；
+            // 非规范长度必须在驱动边界向上取整并零填充。
+            Func<int, int, byte[], int, int, Canlib.canStatus> write = (_, _, data, dlc, _) =>
+            {
+                capturedPayload = data;
+                capturedDlc = dlc;
+                return Canlib.canStatus.canOK;
+            };
+            typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
+
+            var data = new byte[dataLength];
+            for (int i = 0; i < dataLength; i++) data[i] = (byte)(i + 1);
+            var message = new CanMessage(0, 0, 0x123, data, CanDirectionType.Tx,
+                CanFrameFormat.CANFD, isCanFd: true);
+
+            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+                [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
+            var result = await (Task<TransmitResult>)transmit.Invoke(
+                service, [0, message, CanSendOptions.Default, CancellationToken.None])!;
+
+            result.Success.Should().BeTrue();
+            capturedDlc.Should().Be(expectedDlc);
+            capturedPayload!.Length.Should().Be(expectedDlc);
+            capturedPayload.Take(dataLength).Should().Equal(data, "原始数据必须保留");
+            for (int i = dataLength; i < expectedDlc; i++)
+                capturedPayload[i].Should().Be(0, "尾部必须零填充");
+        }
+
+        [Fact]
+        public async Task TransmitClassic_DoesNotPadOrAlterDlc()
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+
+            byte[]? capturedPayload = null;
+            int capturedDlc = -1;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Func<int, int, byte[], int, int, Canlib.canStatus> write = (_, _, data, dlc, _) =>
+            {
+                capturedPayload = data;
+                capturedDlc = dlc;
+                return Canlib.canStatus.canOK;
+            };
+            typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
+
+            var message = new CanMessage(0, 0, 0x123, [1, 2, 3, 4, 5], CanDirectionType.Tx);
+            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+                [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
+            var result = await (Task<TransmitResult>)transmit.Invoke(
+                service, [0, message, CanSendOptions.Default, CancellationToken.None])!;
+
+            result.Success.Should().BeTrue();
+            capturedDlc.Should().Be(5, "经典 CAN 不填充");
+            capturedPayload.Should().Equal(1, 2, 3, 4, 5);
+        }
+
         [Fact]
         public async Task DisconnectHardwareAsync_WhileWriteInFlight_DrainsBeforeClosing()
         {
