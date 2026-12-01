@@ -872,6 +872,17 @@ public class CanToolViewModelTests
         vm.Messages.Should().BeEmpty("清空报文应移除全部行");
     }
 
+    [Fact]
+    public async Task ToggleRecordingCommand_RequiresBusOn()
+    {
+        var vm = await CreateViewModelAsync();
+
+        vm.ToggleRecordingCommand.CanExecute(null).Should().BeFalse("总线关闭时不允许开始录制");
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = true);
+        vm.ToggleRecordingCommand.CanExecute(null).Should().BeTrue("总线开启后允许开始录制");
+    }
+
     private static CanMessageModel MakeModel(string mergeKey) => new()
     {
         MergeKey = mergeKey,

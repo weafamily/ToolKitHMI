@@ -279,8 +279,12 @@ namespace Allinone.ViewModels
 
             // P0：Trace 录制（命令体统一经 AsyncCommandGuard 兜底）
             ClearMessagesCommand = new DelegateCommand(() => ClearMessages());
+            // 录制仅在总线开启时可用；录制中始终允许停止（即使自动停止失败也能手动收尾）
             ToggleRecordingCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure));
+                async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure),
+                () => IsBusOn || IsRecording)
+                .ObservesProperty(() => IsBusOn)
+                .ObservesProperty(() => IsRecording);
 
             // 首次构建 Data 字节矩阵栅格（SendData 默认值 = DLC 8 → 首行激活）
             RefreshDataGrid();
@@ -559,21 +563,7 @@ namespace Allinone.ViewModels
 
             if (_traceRecorder.IsRecording)
             {
-                // 立即回滚 UI 状态：StopAsync 期间统计定时器可能并发触发 UpdateTraceStatus，
-                // 若此时仍为 true，会被误判为"后台异常停止"而重复收尾。
-                IsRecording = false;
-                var stats = await _traceRecorder.StopAsync();
-
-                if (stats.HasError)
-                {
-                    TraceStatusText = "Trace: 已停止（写入异常）";
-                    LogError(stats.Error!, $"[CAN] Trace 录制写入异常: {stats.Error!.Message}");
-                }
-                else
-                {
-                    TraceStatusText = $"Trace: 已保存 {stats.RecordedCount} 帧 → {Path.GetFileName(stats.FilePath ?? string.Empty)}";
-                    LogInfo($"[CAN] Trace 录制停止: {stats.RecordedCount} 帧，丢弃 {stats.DroppedCount}，文件={stats.FilePath}");
-                }
+                await StopRecordingAsync();
                 return;
             }
 
@@ -603,6 +593,32 @@ namespace Allinone.ViewModels
                 IsRecording = false;
                 TraceStatusText = "Trace: 启动失败";
                 LogError(ex, $"[CAN] Trace 录制启动失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 停止录制并刷盘。总线关闭/切换驱动时也会调用，
+        /// 保证录制会话与总线会话同步结束，不残留空录制文件。
+        /// </summary>
+        private async Task StopRecordingAsync()
+        {
+            if (_traceRecorder == null || !_traceRecorder.IsRecording)
+                return;
+
+            // 立即回滚 UI 状态：StopAsync 期间统计定时器可能并发触发 UpdateTraceStatus，
+            // 若此时仍为 true，会被误判为"后台异常停止"而重复收尾。
+            IsRecording = false;
+            var stats = await _traceRecorder.StopAsync();
+
+            if (stats.HasError)
+            {
+                TraceStatusText = "Trace: 已停止（写入异常）";
+                LogError(stats.Error!, $"[CAN] Trace 录制写入异常: {stats.Error!.Message}");
+            }
+            else
+            {
+                TraceStatusText = $"Trace: 已保存 {stats.RecordedCount} 帧 → {Path.GetFileName(stats.FilePath ?? string.Empty)}";
+                LogInfo($"[CAN] Trace 录制停止: {stats.RecordedCount} 帧，丢弃 {stats.DroppedCount}，文件={stats.FilePath}");
             }
         }
 
@@ -1469,6 +1485,10 @@ namespace Allinone.ViewModels
                 var ch = _disconnectChannel = _canManager.GetConnectedChannel();
                 if (ch >= 0)
                     await Task.Run(() => _canManager.DisconnectChannelAsync(ch), CancellationToken.None);
+
+                // 总线会话结束：录制同步停止并刷盘（用户主动关总线/切换驱动均走此处）
+                await StopRecordingAsync();
+
                 if (ReferenceEquals(observer, _observer) || _observer == null)
                 {
                     IsBusOn = false;

@@ -22,7 +22,7 @@ CanToolView 是 CAN 总线调试页，提供一条完整链路：选择硬件驱
 | 周期发送 | 勾选 Periodic Send 并设定周期 | 按周期重复发送；期间 CanId、DLC、帧格式锁定，数据矩阵仍可编辑 |
 | 切换硬件 / 热插拔 | 总线关闭后改驱动类型；或直接插拔 USB-CAN 设备 | 旧服务断开并注销、新服务创建、通道强制重枚举；热插拔触发重扫描并回 UI 更新通道列表 |
 | TOSUN 映射维护 | 选中 TOSUN 且总线未运行时，点 Channel Mapping / 刷新按钮 | 打开 TSMaster 界面或刷新真实通道映射 |
-| 录制 Trace | 报文表格右键 → Start Record（黑色圆点）→ 选择 `.csv` / `.asc` / `.blf` / `.log`；录制中菜单变为 Stop Record（红色圆点），再次点击停止 | 状态每 2 秒刷新录制帧数；停止后文件落盘，CSV 含 J1939 标注列，`.log` 为 candump 兼容格式，`.asc` / `.blf` 为 Vector 兼容格式 |
+| 录制 Trace | 报文表格右键 → Start Record（黑色圆点，仅在总线开启时可用）→ 选择 `.csv` / `.asc` / `.blf` / `.log`；录制中菜单变为 Stop Record（红色圆点），再次点击停止；关闭总线或切换驱动时自动停止并落盘 | 状态每 2 秒刷新录制帧数；停止后文件落盘，CSV 含 J1939 标注列，`.log` 为 candump 兼容格式，`.asc` / `.blf` 为 Vector 兼容格式 |
 | 观察 J1939 重组 | 总线运行后被动接收 TP.CM/TP.DT；工具栏底部统计行 | 实时显示 `J1939 TP: 完成 N \| 中止 N \| 会话 N`；完成的多帧消息以 `PGN 0xXXXX` 行追加到报文表格；每条总线会话开始/结束时统计归零 |
 
 ### 1.3 功能清单
@@ -321,7 +321,7 @@ sequenceDiagram
 
 **H. Trace 录制**
 
-`ToggleRecordingCommand` → `ToggleRecordingAsync`：未录制时弹出 `SaveFileDialog`，按扩展名 `CanTraceFormatDetector.FromPath` 选 CSV / ASC / BLF / candump → `ICanTraceRecorder.Start` → `IsRecording=true`；再次触发时 `StopAsync` 等待后台写者排空并刷盘，状态显示保存帧数/写入异常。`OnMessageReceived` 在合并进 UI 前调用 `Enqueue`（复制数据段，非阻塞）；队列满计入 `DroppedCount`。
+`ToggleRecordingCommand` → `ToggleRecordingAsync`：未录制时弹出 `SaveFileDialog`，按扩展名 `CanTraceFormatDetector.FromPath` 选 CSV / ASC / BLF / candump → `ICanTraceRecorder.Start` → `IsRecording=true`；再次触发时 `StopRecordingAsync` 等待后台写者排空并刷盘，状态显示保存帧数/写入异常。命令 `CanExecute = IsBusOn || IsRecording`：总线关闭时无法开始录制，但录制中始终允许手动停止。`DisconnectAndObserveAsync` 在驱动断开后调用 `StopRecordingAsync`，因此关闭总线或切换驱动都会自动收尾录制并落盘。`OnMessageReceived` 在合并进 UI 前调用 `Enqueue`（复制数据段，非阻塞）；队列满计入 `DroppedCount`。
 
 `Destroy` 调用 `ICanTraceRecorder.Dispose`，内部 `StopAsync().GetAwaiter().GetResult()` 尽力刷盘。
 
@@ -450,7 +450,7 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 | `ToggleSendPanelCommand` | 面板 Header（`MouseLeftButtonDown` 触发器） | 无显式条件 | 同步切换 `IsSendPanelExpanded` |
 | `OpenTMasterCommand` | TOSUN 组左按钮 | TOSUN 驱动且总线未运行 | 异步拉起 TSMaster 界面 |
 | `RefreshTosunMappingsCommand` | TOSUN 组右按钮 | TOSUN 驱动且总线未运行 | 异步刷新真实通道映射，返回 `CanMappingRefreshResult` |
-| `ToggleRecordingCommand` | 报文表格右键菜单 Start Record / Stop Record | 始终可执行（服务未注册时记 Warn） | 未录制时选文件并启动；录制中停止并刷盘 |
+| `ToggleRecordingCommand` | 报文表格右键菜单 Start Record / Stop Record | 总线开启或正在录制时才可执行 | 未录制时选文件并启动；录制中停止并刷盘 |
 
 ### 4.3 ICanServiceManager 调用面
 
@@ -516,7 +516,8 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 | A11 | 录制停止后文件完整 | CSV 首行为表头、帧数等于 `RecordedCount`；candump 行匹配 `(秒.微秒) canN id#data`；ASC/BLF 可被 `CanTraceFileReader` 读回相同帧数与 ID |
 | A15 | J1939 多帧重组正确 | BAM/RTS-CTS 多包消息完成后出现 `PGN 0xXXXX` 行，负载长度与声明一致；序号跳变或超时不产生该行；底部统计行「完成」递增、「中止」在异常时递增 |
 | A16 | J1939 重组状态刷新 | 总线开启后 `J1939StatusText` 显示「完成 0 \| 中止 0 \| 会话 0」；收到未完成 TP.CM 后「会话」递增；总线停止后统计归零；未注入重组器时显示「J1939 TP: 未启用」 |
-| A17 | Trace 右键菜单 | 报文表格右键出现白底圆角菜单：`Clear Messages`、Trace 录制均带图标；工具行不再显示这些按钮；录制图标随状态在 Record/Stop 间切换 |
+| A17 | Trace 右键菜单 | 报文表格右键出现白底圆角菜单：`Clear Messages`、Trace 录制均带图标；工具行不再显示这些按钮；录制图标随状态在 Start/Stop 间切换 |
+| A18 | 录制与总线状态联动 | 总线关闭时 Start Record 置灰不可点；录制中关闭总线/切换驱动会自动停止录制并落盘，状态显示保存帧数 |
 | A16 | J1939 单帧 PGN 标注 | 普通 29 位 J1939 报文在 Trace/CSV 的 Signals 列显示 `J1939 PGN=… SA=… DA=…`；TP.CM/TP.DT 不追加该标注；非 J1939 帧不受影响 |
 
 ### 6.2 边界与异常场景
