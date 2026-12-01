@@ -188,5 +188,39 @@ namespace Allinone.Tests.Services
                 info.Detail.Should().Contain("停止自动恢复");
             }
         }
+        [Fact]
+        public void PerChannelErrorFrameCounter_IsolatesChannelsAndReset()
+        {
+            var counter = new PerChannelErrorFrameCounter();
+
+            counter.Increment(0);
+            counter.Increment(0);
+            counter.Increment(1);
+
+            counter.Read(0).Should().Be(2);
+            counter.Read(1).Should().Be(1);
+
+            counter.Reset(0);
+
+            counter.Read(0).Should().Be(0);
+            counter.Read(1).Should().Be(1, "重置 CH0 不得影响 CH1");
+        }
+
+        [Fact]
+        public void StateTransitions_EmitBusOffAndRestartOnly()
+        {
+            CanBusStateTransitions.Detect(CanBusState.Unknown, CanBusState.BusOff)
+                .Should().BeNull("首次观测不产生事件");
+            CanBusStateTransitions.Detect(CanBusState.ErrorActive, CanBusState.BusOff)
+                .Should().Be(CanBusErrorKind.BusOff);
+            CanBusStateTransitions.Detect(CanBusState.BusOff, CanBusState.ErrorActive)
+                .Should().Be(CanBusErrorKind.Restart);
+            CanBusStateTransitions.Detect(CanBusState.ErrorActive, CanBusState.ErrorWarning)
+                .Should().BeNull("P0 只上报 BusOff/恢复");
+            CanBusStateTransitions.Detect(CanBusState.BusOff, CanBusState.BusOff)
+                .Should().BeNull();
+            CanBusStateTransitions.Detect(CanBusState.BusOff, CanBusState.Unknown)
+                .Should().BeNull("未知状态不做恢复判定");
+        }
     }
 }

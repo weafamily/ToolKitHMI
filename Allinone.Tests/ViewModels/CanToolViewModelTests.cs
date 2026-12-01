@@ -76,6 +76,10 @@ public class CanToolViewModelTests
                 .ReturnsAsync(0.0);
             _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(-1L);
+            _canManagerMock.Setup(m => m.GetLocalTxErrorCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(-1L);
+            _canManagerMock.Setup(m => m.RefreshDiagnosticsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
 
             // 阶段 4：周期发送已下沉驱动层
             _canManagerMock.Setup(m => m.StartCyclicAsync(It.IsAny<CanMessage>(), It.IsAny<TimeSpan>()))
@@ -457,7 +461,8 @@ public class CanToolViewModelTests
     }
 
     /// <summary>
-    /// P2-3：结构化总线错误应更新状态栏文本（子类型，发送侧错误追加 /TX），
+    /// P2-3：结构化总线错误应更新状态栏文本（确定子类型 + 来源标注），
+    /// 驱动未细分时显示"总线错误(未细分) [对端/总线]"，不得归因为本节点 ACK 失败；
     /// 且状态栏更新经 Background 优先级封送（不阻塞接收回调）。
     /// </summary>
     [Fact]
@@ -468,11 +473,12 @@ public class CanToolViewModelTests
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
                 new CanBusError(0, 1, CanBusErrorKind.ErrorFrame, 0x1,
-                    ErrorFrameKind: CanErrorFrameKind.Crc)));
+                    ErrorFrameKind: CanErrorFrameKind.Crc,
+                    Snapshot: new CanControllerSnapshot(CanBusState.ErrorActive, 0, 0, 0, 0x8))));
 
         await Task.Delay(100); // 等待 Background 优先级的 UI 更新落地
 
-        vm.LastBusErrorText.Should().Be("CRC错误");
+        vm.LastBusErrorText.Should().Be("CRC错误 [总线] TEC/REC=0/0");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -481,7 +487,28 @@ public class CanToolViewModelTests
 
         await Task.Delay(300); // 越过 200ms UI 限频窗口
 
-        vm.LastBusErrorText.Should().Be("应答错误/TX (2)");
+        vm.LastBusErrorText.Should().Be("应答错误 [本节点TX] (TX 1 / 状态 0 / 对端 1)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            _canManagerMock.Raise(m => m.BusError += null, vm,
+                new CanBusError(0, 3, CanBusErrorKind.ErrorFrame, 0x20,
+                    ErrorFrameKind: CanErrorFrameKind.Ack, SubtypeInferred: true)));
+
+        await Task.Delay(300);
+
+        vm.LastBusErrorText.Should().Be("总线错误(未细分) [对端/总线] (TX 1 / 状态 0 / 对端 2)");
+
+        await DispatcherHelper.InvokeAsync(() =>
+            _canManagerMock.Raise(m => m.BusError += null, vm,
+                new CanBusError(0, 4, CanBusErrorKind.Restart, 0x8)));
+
+        await Task.Delay(300);
+
+        vm.LastBusErrorText.Should().Be("BusOff恢复 [本节点] (TX 1 / 状态 1 / 对端 2)");
+
+        vm.BusErrorKindsText.Should().Be("CRC错误 1 / 应答错误 1 / 恢复 1");
+        vm.GetRecentBusErrors().Should().HaveCount(4);
+        vm.GetRecentBusErrors()[^1].Kind.Should().Be(CanBusErrorKind.Restart);
     }
 
     #endregion
@@ -579,7 +606,7 @@ public class CanToolViewModelTests
         await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
         await WaitForAsync(() => vm.ErrorFrameCount == 5, TimeSpan.FromSeconds(5));
 
-        vm.ErrorFrameText.Should().Be("5");
+        vm.ErrorFrameText.Should().Be("5 / --");
         _canManagerMock.Verify(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()),
             Times.AtLeastOnce);
     }

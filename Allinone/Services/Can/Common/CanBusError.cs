@@ -22,6 +22,9 @@ namespace Allinone.Services.Can.Common
 
         /// <summary>Bus Off。</summary>
         BusOff = 4,
+
+        /// <summary>Bus Off 恢复（重新上线）。</summary>
+        Restart = 5,
     }
 
     /// <summary>
@@ -58,6 +61,16 @@ namespace Allinone.Services.Can.Common
     }
 
     /// <summary>
+    /// 错误事件发生时刻的控制器快照（TEC/REC/Overrun 可能未知，用 <c>null</c> 表示）。
+    /// </summary>
+    public readonly record struct CanControllerSnapshot(
+        CanBusState State,
+        int? Tec,
+        int? Rec,
+        int? Overrun,
+        uint RawStatusFlags);
+
+    /// <summary>
     /// 结构化总线错误事件（不可变值对象）。
     /// <para>
     /// 与 <see cref="CanErrorCounters"/> 的区别：计数器只给累计值，本对象保留发生时刻、
@@ -71,6 +84,11 @@ namespace Allinone.Services.Can.Common
     /// <param name="Detail">补充说明（可空）</param>
     /// <param name="ErrorFrameKind">错误帧子类型（P2-1；非错误帧为 None）</param>
     /// <param name="IsTransmitError">是否发送侧错误（驱动可判定时；无法判定为 false）</param>
+    /// <param name="SubtypeInferred">
+    /// 子类型是否为驱动未提供细分时的兜底推断。为 true 时不得把 <paramref name="ErrorFrameKind"/>
+    /// 当作确定的 ACK/位/CRC 错误，只能视为"总线错误（未细分）"。
+    /// </param>
+    /// <param name="Snapshot">事件发生时刻的控制器快照（P1；不可用时为 <c>null</c>）。</param>
     public sealed record CanBusError(
         int Channel,
         long TimestampUs,
@@ -78,7 +96,9 @@ namespace Allinone.Services.Can.Common
         uint RawCode,
         string? Detail = null,
         CanErrorFrameKind ErrorFrameKind = CanErrorFrameKind.None,
-        bool IsTransmitError = false)
+        bool IsTransmitError = false,
+        bool SubtypeInferred = false,
+        CanControllerSnapshot? Snapshot = null)
     {
         /// <summary>错误帧子类型的中文说明（日志/UI 展示用）。</summary>
         public string ErrorFrameKindText => DescribeKind(ErrorFrameKind);
@@ -102,6 +122,26 @@ namespace Allinone.Services.Can.Common
             if ((kind & CanErrorFrameKind.Other) != 0) Append("其它");
 
             return text;
+        }
+    }
+
+    /// <summary>
+    /// 控制器状态迁移 → 结构化错误事件的判定。
+    /// 仅在进入 BusOff / 从 BusOff 恢复时产生事件；初次状态（Unknown→X）不产生。
+    /// </summary>
+    public static class CanBusStateTransitions
+    {
+        public static CanBusErrorKind? Detect(CanBusState previous, CanBusState current)
+        {
+            if (previous == CanBusState.Unknown || current == CanBusState.Unknown)
+                return null;
+            if (previous == current)
+                return null;
+            if (current == CanBusState.BusOff)
+                return CanBusErrorKind.BusOff;
+            if (previous == CanBusState.BusOff)
+                return CanBusErrorKind.Restart;
+            return null;
         }
     }
 }

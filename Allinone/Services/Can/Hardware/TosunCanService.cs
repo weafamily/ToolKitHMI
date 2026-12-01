@@ -39,7 +39,8 @@ namespace Allinone.Services.Can.Hardware
         /// <para>
         /// 方案 A（内部系统变量桥接）：连接成功后枚举内部变量（2026 版为无前缀全局命名，
         /// 旧版/多通道工程可能带 <c>StatisticsCAN&lt;n&gt;.</c> 前缀），
-        /// 发现控制器状态变量则动态追加 <see cref="CanCapabilities.BusState"/>，
+        /// 发现控制器状态变量则动态追加 <see cref="CanCapabilities.BusState"/>；
+        /// 只有 TEC/REC 时也追加（状态位不可用时按 96/128/255 阈值推算）；
         /// 发现 TEC/REC 变量才追加 <see cref="CanCapabilities.ErrorCounters"/>；探测失败保持不声明。
         /// </para>
         /// </summary>
@@ -90,6 +91,9 @@ namespace Allinone.Services.Can.Hardware
 
             /// <summary>是否已观测到非 0 状态；用于抑制连接初期（总线未 On）的 0=BusOff 闪现。</summary>
             public bool HasSeenNonZeroStatus;
+
+            /// <summary>上一次已识别的控制器状态（Unknown = 尚未观测），用于 BusOff/恢复事件判定。</summary>
+            public CanBusState LastBusState = CanBusState.Unknown;
 
             public bool HasAny =>
                 ControllerStatusName != null || TransmitErrorName != null || ReceiveErrorName != null;
@@ -303,7 +307,8 @@ namespace Allinone.Services.Can.Hardware
 
         // ── RX 错误帧事件计数（TSMaster 官方机制：错误帧以 rawId=0xFFFFFFFF 回调推送，
         //    ACK 错误 / 位填充 / CRC 等总线错误事件，仅在 UI 提示，不入业务流）──
-        private long _rxErrorFrameCount;
+        // 按通道独立计数：多通道同时连接时互不影响，重连只清本通道。
+        private readonly PerChannelErrorFrameCounter _rxErrorFrameCounts = new();
 
         /// <summary>错误帧日志节流：上次输出日志时的累计值与 TickCount64 时间戳。</summary>
         private long _errorFrameLogTotal;
@@ -1625,8 +1630,8 @@ namespace Allinone.Services.Can.Hardware
                             IsOpen = true
                         };
                     }
-                    // RX 错误帧计数基线清零（重连后重新累计）
-                    Interlocked.Exchange(ref _rxErrorFrameCount, 0);
+                    // RX 错误帧计数基线清零（仅本通道，重连后重新累计；不影响其它通道）
+                    ResetErrorFrameCount(config.ChannelNumber);
                     Interlocked.Exchange(ref _errorFrameLogTotal, 0);
                     Interlocked.Exchange(ref _errorFrameLogLastTick, 0);
                     _log?.Info($"[TOSUN] CH{config.ChannelNumber} connected @ {config.Baudrate / 1000.0f}k" +
@@ -1765,19 +1770,24 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         private void HandleErrorFrame(int channel, uint rawId, byte fdlc, long timeUs)
         {
-            long total = Interlocked.Increment(ref _rxErrorFrameCount);
+            long total = _rxErrorFrameCounts.Increment(channel);
             LogErrorFrameThrottled(channel, rawId, fdlc, total);
 
             // 阶段 4 / P2-1：结构化错误事件。TOSUN 只给出“错误帧”标志，
-            // 不提供具体子类型；按官方工具同源语义（ACK 错误为主）归入 Ack，并标注驱动限制。
+            // 不提供具体子类型；SubtypeInferred=true 用于 UI 标注“对端/总线（未细分）”，
+            // 避免把对端错误误读为本节点 ACK 失败。
             FireBusError(new CanBusError(
                 channel,
                 CalibrateTimestamp(timeUs),
                 CanBusErrorKind.ErrorFrame,
                 rawId,
                 $"FDLC={fdlc}（驱动未提供错误子类型，按 ACK/总线错误归类）",
-                ErrorFrameKind: CanErrorFrameKind.Ack));
+                ErrorFrameKind: CanErrorFrameKind.Ack,
+                SubtypeInferred: true));
         }
+
+        /// <summary>清零指定通道的错误帧计数（仅该通道）。</summary>
+        private void ResetErrorFrameCount(int channel) => _rxErrorFrameCounts.Reset(channel);
 
         /// <summary>
         /// 错误帧日志节流：首条立即记录；之后最多每秒汇总一条（带区间增量）。
@@ -2220,16 +2230,33 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 获取自本次连接起累计收到的 RX 错误帧事件数——TSMaster 官方机制：
+        /// 获取指定通道自本次连接起累计收到的 RX 错误帧事件数——TSMaster 官方机制：
         /// 总线错误（ACK 错误 / 位填充 / CRC 等）以 rawId=0xFFFFFFFF 的错误帧事件
-        /// 经回调推送（对端无应答时 ACK 错误为主），回调内累加，不入业务流。
+        /// 经回调推送，回调内按通道累加，不入业务流。
         /// </summary>
         public override Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             if (!_isGloballyConnected)
                 return Task.FromResult(-1L);
-            return Task.FromResult(Volatile.Read(ref _rxErrorFrameCount));
+            return Task.FromResult(_rxErrorFrameCounts.Read(channel));
+        }
+
+        /// <summary>
+        /// TOSUN 无逐帧 TXERR 状态位，无法区分"本节点发送错误事件"与对端错误帧，
+        /// 返回 -1（未知/不支持），避免把总线错误帧误报为本节点发送错误。
+        /// </summary>
+        public override Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(-1L);
+        }
+
+        /// <summary>TOSUN 诊断查询实时读取系统变量，无缓存可刷新。</summary>
+        public override Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.CompletedTask;
         }
 
         /// <summary>
@@ -2246,10 +2273,10 @@ namespace Allinone.Services.Can.Hardware
                 return Task.FromResult(CanBusState.Unknown);
 
             var map = GetDiagnosticMap(channel);
-            if (map?.ControllerStatusName == null)
+            if (map == null)
                 return Task.FromResult(CanBusState.Unknown);
 
-            if (!_busStateQueryLogged)
+            if (map.ControllerStatusName != null && !_busStateQueryLogged)
             {
                 _busStateQueryLogged = true;
                 _log?.Info($"[TOSUN] CH{channel} 首次查询控制器状态: var={map.ControllerStatusName} type={map.ControllerStatusType}");
@@ -2260,29 +2287,90 @@ namespace Allinone.Services.Can.Hardware
             {
                 try
                 {
-                    if (!TryReadTosunSystemVariable(map.ControllerStatusName, map.ControllerStatusType, out double raw))
-                        return CanBusState.Unknown;
+                    var state = CanBusState.Unknown;
+                    uint rawCode = 0;
+                    CanErrorCounters? counters = null;
+                    string? derivedDetail = null;
+                    bool hasRawStatus = false;
 
-                    var state = MapTosunControllerStatus(raw);
+                    if (map.ControllerStatusName != null
+                        && TryReadTosunSystemVariable(map.ControllerStatusName, map.ControllerStatusType, out double raw))
+                    {
+                        hasRawStatus = true;
+                        rawCode = unchecked((uint)(long)raw);
+                        state = MapTosunControllerStatus(raw);
+
+                        // 标定辅助：原值发生变化时以 Info 记录一次，便于对照 TSMaster GUI 校准映射，
+                        // 避免每个轮询周期刷 Debug 日志。
+                        lock (_diagMapLock)
+                        {
+                            if (double.IsNaN(map.LastRawStatus) || map.LastRawStatus != raw)
+                            {
+                                map.LastRawStatus = raw;
+                                _log?.Info($"[TOSUN] CH{channel} 控制器状态原值 {raw} → {state}");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // P1：状态变量不可用/读取失败时，用 TEC/REC 阈值推算（96 警告 / 128 被动 / 255 关闭）
+                        counters = ReadErrorCountersCore(map);
+                        state = DeriveStateFromCounters(counters);
+                        if (state != CanBusState.Unknown)
+                        {
+                            derivedDetail =
+                                $"状态位不可用，按 TEC/REC 推算（TEC={counters?.Tec?.ToString() ?? "--"} REC={counters?.Rec?.ToString() ?? "--"}）";
+                        }
+                    }
+
+                    if (state == CanBusState.Unknown)
+                        return CanBusState.Unknown;
 
                     // 标定辅助：原值发生变化时以 Info 记录一次，便于对照 TSMaster GUI 校准映射，
                     // 避免每个轮询周期刷 Debug 日志。
                     bool isInitialZero;
+                    CanBusState? previousState = null;
+                    CanBusErrorKind? transition = null;
                     lock (_diagMapLock)
                     {
-                        if (double.IsNaN(map.LastRawStatus) || map.LastRawStatus != raw)
-                        {
-                            map.LastRawStatus = raw;
-                            _log?.Info($"[TOSUN] CH{channel} 控制器状态原值 {raw} → {state}");
-                        }
-
-                        // 连接初期总线尚未 On 时 TSMaster 报 0，避免 UI 闪现 BusOff
-                        isInitialZero = raw == 0 && !map.HasSeenNonZeroStatus;
-                        if (raw != 0)
+                        // 连接初期总线尚未 On 时 TSMaster 报 0（=BusOff），避免 UI 闪现
+                        isInitialZero = hasRawStatus && rawCode == 0 && !map.HasSeenNonZeroStatus;
+                        if (rawCode != 0)
                             map.HasSeenNonZeroStatus = true;
+
+                        if (!isInitialZero)
+                        {
+                            previousState = map.LastBusState;
+                            transition = CanBusStateTransitions.Detect(map.LastBusState, state);
+                            map.LastBusState = state;
+                        }
                     }
 
-                    return isInitialZero ? CanBusState.Unknown : state;
+                    if (isInitialZero)
+                        return CanBusState.Unknown;
+
+                    // BusOff / 恢复作为结构化事件上报（锁外触发，避免事件回调持锁）
+                    if (transition is { } kind && previousState is { } previous)
+                    {
+                        long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+                        string detail = derivedDetail == null
+                            ? $"状态迁移 {previous} → {state}"
+                            : $"状态迁移 {previous} → {state}；{derivedDetail}";
+                        FireBusError(new CanBusError(
+                            channel,
+                            nowUs,
+                            kind,
+                            rawCode,
+                            detail,
+                            Snapshot: new CanControllerSnapshot(
+                                state,
+                                counters?.Tec,
+                                counters?.Rec,
+                                counters?.Overrun,
+                                rawCode)));
+                    }
+
+                    return state;
                 }
                 catch (Exception ex)
                 {
@@ -2311,20 +2399,7 @@ namespace Allinone.Services.Can.Hardware
             {
                 try
                 {
-                    int? tec = null, rec = null;
-
-                    if (map.TransmitErrorName != null
-                        && TryReadTosunSystemVariable(map.TransmitErrorName, map.TransmitErrorType, out double tecValue))
-                        tec = (int)Math.Round(tecValue);
-
-                    if (map.ReceiveErrorName != null
-                        && TryReadTosunSystemVariable(map.ReceiveErrorName, map.ReceiveErrorType, out double recValue))
-                        rec = (int)Math.Round(recValue);
-
-                    if (tec == null && rec == null)
-                        return null;
-
-                    return new CanErrorCounters(tec, rec, 0);
+                    return ReadErrorCountersCore(map);
                 }
                 catch (Exception ex)
                 {
@@ -2332,6 +2407,48 @@ namespace Allinone.Services.Can.Hardware
                     return null;
                 }
             }, cancellationToken);
+        }
+
+        /// <summary>
+        /// 同步读取错误计数器（供 <see cref="GetErrorCountersAsync"/> 与 BusState 兜底共用）。
+        /// TEC/REC 任一缺失时保持 <c>null</c>，不伪造成 0。
+        /// </summary>
+        private CanErrorCounters? ReadErrorCountersCore(TosunDiagnosticMap? map)
+        {
+            if (map == null || !map.HasErrorCounters)
+                return null;
+
+            int? tec = null, rec = null;
+
+            if (map.TransmitErrorName != null
+                && TryReadTosunSystemVariable(map.TransmitErrorName, map.TransmitErrorType, out double tecValue))
+                tec = (int)Math.Round(tecValue);
+
+            if (map.ReceiveErrorName != null
+                && TryReadTosunSystemVariable(map.ReceiveErrorName, map.ReceiveErrorType, out double recValue))
+                rec = (int)Math.Round(recValue);
+
+            if (tec == null && rec == null)
+                return null;
+
+            return new CanErrorCounters(tec, rec);
+        }
+
+        /// <summary>
+        /// 状态位不可用时的 TEC/REC 阈值推算：96 警告、128 被动、255 视为总线关闭。
+        /// </summary>
+        private static CanBusState DeriveStateFromCounters(CanErrorCounters? counters)
+        {
+            if (counters is not { } c || (c.Tec == null && c.Rec == null))
+                return CanBusState.Unknown;
+
+            int tec = c.Tec ?? 0;
+            int rec = c.Rec ?? 0;
+
+            if (tec >= 255) return CanBusState.BusOff;
+            if (tec >= 128 || rec >= 128) return CanBusState.ErrorPassive;
+            if (tec >= 96 || rec >= 96) return CanBusState.ErrorWarning;
+            return CanBusState.ErrorActive;
         }
 
         /// <summary>
@@ -2454,7 +2571,7 @@ namespace Allinone.Services.Can.Hardware
                 }
 
                 lock (_diagMapLock) { _diagnosticMaps[channel] = map; }
-                if (map.ControllerStatusName != null) _busStateDiscovered = true;
+                if (map.ControllerStatusName != null || map.HasErrorCounters) _busStateDiscovered = true;
                 if (map.HasErrorCounters) _errorCountersDiscovered = true;
 
                 _log?.Info($"[TOSUN] CH{channel} 变量清单(scope={(scope.Length == 0 ? "global" : scope)}, " +

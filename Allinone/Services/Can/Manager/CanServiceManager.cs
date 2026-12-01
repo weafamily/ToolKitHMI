@@ -1112,6 +1112,22 @@ namespace Allinone.Services.Can.Manager
             return GetCurrentService(out _).GetErrorFrameCountAsync(channel, ct);
         }
 
+        /// <summary>
+        /// 获取指定通道自本次连接起累计的本节点发送错误事件数（TXERR 上升沿，单位为事件）。
+        /// </summary>
+        public Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            return GetCurrentService(out _).GetLocalTxErrorCountAsync(channel, ct);
+        }
+
+        /// <summary>强制刷新通道诊断缓存（错误事件后立即取新快照）。</summary>
+        public Task RefreshDiagnosticsAsync(int channel, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            return GetCurrentService(out _).RefreshDiagnosticsAsync(channel, ct);
+        }
+
         #endregion
 
         #region 观察者管理

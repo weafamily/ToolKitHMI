@@ -555,6 +555,22 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
+        /// 获取指定通道自本次连接起累计的本节点发送错误事件数。默认返回 -1（不支持）。
+        /// </summary>
+        public virtual Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(-1L);
+        }
+
+        /// <summary>强制刷新诊断缓存。不支持时为空操作。</summary>
+        public virtual Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
         /// 获取通道控制器状态。默认返回 Unknown（不支持）。
         /// 阶段 2：诊断能力纳入基础接口后提供默认实现，避免未实现诊断的驱动/测试替身被迫补齐。
         /// </summary>

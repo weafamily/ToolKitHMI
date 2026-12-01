@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Microsoft.Win32;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -66,11 +67,27 @@ namespace Allinone.ViewModels
         private bool _isBusOn;
         private double _busLoad = -1;
         private long _errorFrameCount = -1;
+        private long _localTxErrorCount = -1;
         private CanBusState _busState = CanBusState.Unknown;
         private CanErrorCounters? _errorCounters;
 
         // ── P2-3：结构化总线错误（状态栏展示 + 限频日志） ──
         private long _busErrorTotal;
+        /// <summary>本次连接内可归因于本节点发送的结构化错误数（子类型非推断且 IsTransmitError）。</summary>
+        private long _busErrorLocalTx;
+        /// <summary>本次连接内对端/总线侧的结构化错误数（未细分推断或非发送侧）。</summary>
+        private long _busErrorPeerOrBus;
+        /// <summary>本次连接内本节点控制器状态事件数（BusOff/恢复等，非发送帧错误）。</summary>
+        private long _busErrorLocalController;
+
+        // ── P2：错误事件环形历史与分类计数 ──
+        private const int BusErrorHistoryCapacity = 256;
+        private readonly object _busErrorHistoryLock = new();
+        private readonly CanBusError?[] _busErrorHistory = new CanBusError?[BusErrorHistoryCapacity];
+        private readonly Dictionary<string, long> _busErrorKindCounts = new(StringComparer.Ordinal);
+        private int _busErrorHistoryCount;
+        private int _busErrorHistoryNext;
+        private long _lastDiagnosticsRefreshTicks;
         private string _lastBusErrorText = "--";
         /// <summary>最近一次错误事件（供 UI 合并更新读取最新值）。</summary>
         private CanBusError? _lastBusError;
@@ -279,6 +296,8 @@ namespace Allinone.ViewModels
 
             // P0：Trace 录制（命令体统一经 AsyncCommandGuard 兜底）
             ClearMessagesCommand = new DelegateCommand(() => ClearMessages());
+            ExportBusErrorHistoryCommand = new DelegateCommand(
+                async () => await AsyncCommandGuard.RunAsync(ExportBusErrorHistoryAsync, OnCommandFailure));
             // 录制仅在总线开启时可用；录制中始终允许停止（即使自动停止失败也能手动收尾）
             ToggleRecordingCommand = new DelegateCommand(
                 async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure),
@@ -737,8 +756,34 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>错误帧计数显示文本：-1 显示占位符，否则为累计数值。</summary>
-        public string ErrorFrameText => ErrorFrameCount < 0 ? StatPlaceholder : ErrorFrameCount.ToString();
+        /// <summary>
+        /// 本节点发送错误事件计数（TXERR 上升沿，单位为事件）；-1 表示不支持/未知。
+        /// 与总线错误帧计数分账，避免把对端错误算到本节点。
+        /// </summary>
+        public long LocalTxErrorCount
+        {
+            get => _localTxErrorCount;
+            private set
+            {
+                if (SetProperty(ref _localTxErrorCount, value))
+                {
+                    RaisePropertyChanged(nameof(ErrorFrameText));
+                }
+            }
+        }
+
+        /// <summary>
+        /// 错误帧计数显示文本："总线错误帧 / 本节点发送错误事件"；不可用项显示占位符。
+        /// </summary>
+        public string ErrorFrameText
+        {
+            get
+            {
+                if (ErrorFrameCount < 0) return StatPlaceholder;
+                string tx = _localTxErrorCount < 0 ? StatPlaceholder : _localTxErrorCount.ToString();
+                return $"{ErrorFrameCount} / {tx}";
+            }
+        }
 
         /// <summary>
         /// 当前通道控制器状态（来自 <see cref="CanCapabilities.BusState"/> 能力位）。
@@ -778,19 +823,61 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>错误计数器显示文本："TEC/REC"，未知项显示 "--"；整体不可用时显示 "--"。</summary>
+        /// <summary>错误计数器显示文本："TEC/REC/Overrun"，未知项显示 "--"；整体不可用时显示 "--"。</summary>
         public string ErrorCountersText => _errorCounters is { } c
-            ? $"{(c.Tec?.ToString() ?? StatPlaceholder)}/{(c.Rec?.ToString() ?? StatPlaceholder)}"
+            ? $"{(c.Tec?.ToString() ?? StatPlaceholder)}/{(c.Rec?.ToString() ?? StatPlaceholder)}/{(c.Overrun?.ToString() ?? StatPlaceholder)}"
             : StatPlaceholder;
 
         /// <summary>
-        /// 最近一次结构化总线错误的显示文本（P2-3）：子类型（ACK/CRC/位错误…）+ 可选 TX 方向，
-        /// 首次出现后附带本次连接累计次数；无错误或未连接时显示 "--"。
+        /// 最近一次结构化总线错误的显示文本：子类型 + 来源（本节点TX / 总线 / 对端/总线 / 本节点），
+        /// 并附带本次连接的事件拆分（TX / 状态 / 对端）；无错误或未连接时显示 "--"。
         /// </summary>
         public string LastBusErrorText
         {
             get => _lastBusErrorText;
             private set => SetProperty(ref _lastBusErrorText, value);
+        }
+
+        /// <summary>
+        /// 本次连接内按子类型聚合的错误事件计数（Top 3），如 "未细分 16 / 应答错误 1"；
+        /// 无事件时显示占位符。环形历史可通过 <see cref="GetRecentBusErrors"/> 导出。
+        /// </summary>
+        public string BusErrorKindsText
+        {
+            get
+            {
+                lock (_busErrorHistoryLock)
+                {
+                    if (_busErrorKindCounts.Count == 0)
+                        return StatPlaceholder;
+
+                    return string.Join(" / ", _busErrorKindCounts
+                        .OrderByDescending(kv => kv.Value)
+                        .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                        .Take(3)
+                        .Select(kv => $"{kv.Key} {kv.Value}"));
+                }
+            }
+        }
+
+        /// <summary>获取本次连接最近的总线错误事件（按时间升序，最多 256 条）。</summary>
+        public IReadOnlyList<CanBusError> GetRecentBusErrors()
+        {
+            lock (_busErrorHistoryLock)
+            {
+                if (_busErrorHistoryCount == 0)
+                    return Array.Empty<CanBusError>();
+
+                var result = new List<CanBusError>(_busErrorHistoryCount);
+                int start = (_busErrorHistoryNext - _busErrorHistoryCount + BusErrorHistoryCapacity)
+                            % BusErrorHistoryCapacity;
+                for (int i = 0; i < _busErrorHistoryCount; i++)
+                {
+                    var item = _busErrorHistory[(start + i) % BusErrorHistoryCapacity];
+                    if (item != null) result.Add(item);
+                }
+                return result;
+            }
         }
 
         #endregion
@@ -1161,6 +1248,9 @@ namespace Allinone.ViewModels
 
         /// <summary>开始/停止 Trace 录制。</summary>
         public ICommand ToggleRecordingCommand { get; }
+
+        /// <summary>导出本次连接的总线错误历史（CSV，来自 256 条环形缓冲）。</summary>
+        public ICommand ExportBusErrorHistoryCommand { get; }
 
         #endregion
 
@@ -2022,10 +2112,23 @@ namespace Allinone.ViewModels
         {
             // P2-3：新会话从零开始统计总线错误（文本复位 + 首现日志去重表清空）
             Interlocked.Exchange(ref _busErrorTotal, 0);
+            Interlocked.Exchange(ref _busErrorLocalTx, 0);
+            Interlocked.Exchange(ref _busErrorPeerOrBus, 0);
+            Interlocked.Exchange(ref _busErrorLocalController, 0);
             _lastBusError = null;
             Interlocked.Exchange(ref _busErrorUiScheduled, 0);
             lock (_busErrorLogLock) _loggedBusErrorKinds.Clear();
             LastBusErrorText = StatPlaceholder;
+
+            lock (_busErrorHistoryLock)
+            {
+                Array.Clear(_busErrorHistory, 0, _busErrorHistory.Length);
+                _busErrorHistoryCount = 0;
+                _busErrorHistoryNext = 0;
+                _busErrorKindCounts.Clear();
+            }
+            Interlocked.Exchange(ref _lastDiagnosticsRefreshTicks, 0);
+            RaisePropertyChanged(nameof(BusErrorKindsText));
 
             // 幂等：重复 Bus On（如切换硬件后重连）不得叠加多个统计定时器
             _statisticsTimer?.Dispose();
@@ -2075,9 +2178,18 @@ namespace Allinone.ViewModels
                         UiDispatcher.TryBeginInvoke(() => BusLoad = -1, DispatcherPriority.Background);
 
                     if (capabilities.Supports(CanCapabilities.ErrorFrameCount))
+                    {
                         _ = QueryErrorFrameCountAsync(channel);
+                        _ = QueryLocalTxErrorCountAsync(channel);
+                    }
                     else
-                        UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = -1, DispatcherPriority.Background);
+                    {
+                        UiDispatcher.TryBeginInvoke(() =>
+                        {
+                            ErrorFrameCount = -1;
+                            LocalTxErrorCount = -1;
+                        }, DispatcherPriority.Background);
+                    }
 
                     if (capabilities.Supports(CanCapabilities.BusState))
                         _ = QueryBusStateAsync(channel);
@@ -2095,6 +2207,7 @@ namespace Allinone.ViewModels
                     {
                         BusLoad = -1;
                         ErrorFrameCount = -1;
+                        LocalTxErrorCount = -1;
                         BusState = CanBusState.Unknown;
                         ErrorCounters = null;
                     }, DispatcherPriority.Background);
@@ -2140,6 +2253,24 @@ namespace Allinone.ViewModels
             {
                 LogWarn($"[CAN] 查询错误帧计数失败 (Ch{channel}): {ex.Message}");
                 UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = -1, DispatcherPriority.Background);
+            }
+        }
+
+        /// <summary>
+        /// 查询当前通道累计本节点发送错误事件数并封送 UI 更新（与错误帧计数同周期）。
+        /// </summary>
+        /// <param name="channel">当前连接的通道编号</param>
+        private async Task QueryLocalTxErrorCountAsync(int channel)
+        {
+            try
+            {
+                var count = await _canManager.GetLocalTxErrorCountAsync(channel);
+                UiDispatcher.TryBeginInvoke(() => LocalTxErrorCount = count, DispatcherPriority.Background);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogWarn($"[CAN] 查询本节点发送错误计数失败 (Ch{channel}): {ex.Message}");
+                UiDispatcher.TryBeginInvoke(() => LocalTxErrorCount = -1, DispatcherPriority.Background);
             }
         }
 
@@ -2194,9 +2325,19 @@ namespace Allinone.ViewModels
 
             long total = Interlocked.Increment(ref _busErrorTotal);
             _lastBusError = error;
+            RecordBusError(error);
+            RequestDiagnosticsRefresh(error.Channel);
+            // 归因：驱动未细分（SubtypeInferred）时不能把错误算到本节点发送头上；
+            // 只有"子类型确定 + 发送侧"才计为本节点 TX 错误，其余归为对端/总线。
+            if (!error.SubtypeInferred && error.IsTransmitError)
+                Interlocked.Increment(ref _busErrorLocalTx);
+            else if (!error.SubtypeInferred && error.Kind != CanBusErrorKind.ErrorFrame)
+                Interlocked.Increment(ref _busErrorLocalController); // BusOff/恢复/溢出等本节点状态事件
+            else
+                Interlocked.Increment(ref _busErrorPeerOrBus);
             string kindText = FormatBusError(error);
 
-            string logKey = $"{error.Channel}|{(int)error.ErrorFrameKind}|{error.IsTransmitError}";
+            string logKey = $"{error.Channel}|{(int)error.ErrorFrameKind}|{error.IsTransmitError}|{error.SubtypeInferred}";
             bool firstOccurrence;
             lock (_busErrorLogLock)
                 firstOccurrence = _loggedBusErrorKinds.Add(logKey);
@@ -2216,28 +2357,156 @@ namespace Allinone.ViewModels
                 if (latest == null) return;
 
                 long currentTotal = Interlocked.Read(ref _busErrorTotal);
+                long localTx = Interlocked.Read(ref _busErrorLocalTx);
+                long localCtrl = Interlocked.Read(ref _busErrorLocalController);
+                long peerOrBus = Interlocked.Read(ref _busErrorPeerOrBus);
                 string text = FormatBusError(latest);
-                if (currentTotal > 1) text += $" ({currentTotal})";
+                if (currentTotal > 1) text += $" (TX {localTx} / 状态 {localCtrl} / 对端 {peerOrBus})";
                 LastBusErrorText = text;
+                RaisePropertyChanged(nameof(BusErrorKindsText));
             }, DispatcherPriority.Background);
         }
 
-        /// <summary>错误事件显示文本：优先子类型，其次粗粒度类别；发送侧错误追加 "/TX"。</summary>
+        /// <summary>
+        /// 错误事件显示文本：优先确定子类型；驱动未细分时显示"总线错误(未细分)"，
+        /// 并标注来源（本节点TX / 总线 / 对端/总线），避免把对端错误误读为本节点 ACK 失败。
+        /// </summary>
         private static string FormatBusError(CanBusError error)
         {
-            string kindText = error.ErrorFrameKind != CanErrorFrameKind.None
-                ? error.ErrorFrameKindText
-                : error.Kind switch
-                {
-                    CanBusErrorKind.ControllerStatus => "控制器状态",
-                    CanBusErrorKind.BusOff => "BusOff",
-                    CanBusErrorKind.Overflow => "溢出",
-                    CanBusErrorKind.ErrorFrame => "错误帧",
-                    _ => "未知错误",
-                };
+            string kindText = error.SubtypeInferred
+                ? "总线错误(未细分)"
+                : error.ErrorFrameKind != CanErrorFrameKind.None
+                    ? error.ErrorFrameKindText
+                    : error.Kind switch
+                    {
+                        CanBusErrorKind.ControllerStatus => "控制器状态",
+                        CanBusErrorKind.BusOff => "BusOff",
+                        CanBusErrorKind.Restart => "BusOff恢复",
+                        CanBusErrorKind.Overflow => "溢出",
+                        CanBusErrorKind.ErrorFrame => "错误帧",
+                        _ => "未知错误",
+                    };
 
-            return error.IsTransmitError ? kindText + "/TX" : kindText;
+            string source = error.SubtypeInferred
+                ? "对端/总线"
+                : error.IsTransmitError
+                    ? "本节点TX"
+                    : error.Kind == CanBusErrorKind.ErrorFrame
+                        ? "总线"
+                        : "本节点";
+
+            string text = $"{kindText} [{source}]";
+            if (error.Snapshot is { } s && s.Tec is not null && s.Rec is not null)
+                text += $" TEC/REC={s.Tec}/{s.Rec}";
+            return text;
         }
+
+        /// <summary>写入环形历史并按子类型聚合计数（驱动线程调用）。</summary>
+        private void RecordBusError(CanBusError error)
+        {
+            string label = GetBusErrorKindLabel(error);
+            lock (_busErrorHistoryLock)
+            {
+                _busErrorHistory[_busErrorHistoryNext] = error;
+                _busErrorHistoryNext = (_busErrorHistoryNext + 1) % BusErrorHistoryCapacity;
+                if (_busErrorHistoryCount < BusErrorHistoryCapacity) _busErrorHistoryCount++;
+
+                _busErrorKindCounts.TryGetValue(label, out long count);
+                _busErrorKindCounts[label] = count + 1;
+            }
+        }
+
+        private static string GetBusErrorKindLabel(CanBusError error)
+        {
+            if (error.SubtypeInferred) return "未细分";
+            if (error.ErrorFrameKind != CanErrorFrameKind.None) return error.ErrorFrameKindText;
+            return error.Kind switch
+            {
+                CanBusErrorKind.BusOff => "BusOff",
+                CanBusErrorKind.Restart => "恢复",
+                CanBusErrorKind.Overflow => "溢出",
+                CanBusErrorKind.ControllerStatus => "控制器",
+                CanBusErrorKind.ErrorFrame => "错误帧",
+                _ => "未知",
+            };
+        }
+
+        /// <summary>
+        /// 错误发生后强制刷新驱动诊断缓存（200ms 限频），再补一次 TEC/REC 查询。
+        /// 避免 2s 轮询窗口内 TEC 已衰减而读不到错误发生时刻的值。
+        /// </summary>
+        private void RequestDiagnosticsRefresh(int channel)
+        {
+            long now = Environment.TickCount64;
+            long last = Interlocked.Read(ref _lastDiagnosticsRefreshTicks);
+            if (now - last < 200) return;
+            if (Interlocked.CompareExchange(ref _lastDiagnosticsRefreshTicks, now, last) != last) return;
+            _ = RefreshDiagnosticsAfterErrorAsync(channel);
+        }
+
+        private async Task RefreshDiagnosticsAfterErrorAsync(int channel)
+        {
+            try
+            {
+                await _canManager.RefreshDiagnosticsAsync(channel);
+                await QueryErrorCountersAsync(channel);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogWarn($"[CAN] 错误后刷新诊断信息失败 (Ch{channel}): {ex.Message}");
+            }
+        }
+
+        /// <summary>导出本次连接的总线错误环形历史（CSV）。</summary>
+        private async Task ExportBusErrorHistoryAsync()
+        {
+            var errors = GetRecentBusErrors();
+            if (errors.Count == 0)
+            {
+                LogInfo("[CAN] 暂无总线错误事件可导出");
+                return;
+            }
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出总线错误历史",
+                Filter = "CSV 文件 (*.csv)|*.csv",
+                FileName = $"can_bus_errors_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
+                DefaultExt = ".csv",
+                AddExtension = true,
+                OverwritePrompt = true,
+            };
+
+            if (dialog.ShowDialog() != true) return;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("TimeUs,Channel,Kind,ErrorFrameKind,SubtypeInferred,IsTransmitError,RawCode,Detail,Tec,Rec,Overrun,State");
+            foreach (var e in errors)
+            {
+                var snapshot = e.Snapshot;
+                sb.Append(e.TimestampUs).Append(',')
+                  .Append(e.Channel).Append(',')
+                  .Append(EscapeCsv(e.Kind.ToString())).Append(',')
+                  .Append(EscapeCsv(e.ErrorFrameKind.ToString())).Append(',')
+                  .Append(e.SubtypeInferred).Append(',')
+                  .Append(e.IsTransmitError).Append(',')
+                  .Append("0x").Append(e.RawCode.ToString("X")).Append(',')
+                  .Append(EscapeCsv(e.Detail ?? string.Empty)).Append(',')
+                  .Append(snapshot?.Tec?.ToString() ?? string.Empty).Append(',')
+                  .Append(snapshot?.Rec?.ToString() ?? string.Empty).Append(',')
+                  .Append(snapshot?.Overrun?.ToString() ?? string.Empty).Append(',')
+                  .Append(snapshot is { } s ? s.State.ToString() : string.Empty)
+                  .AppendLine();
+            }
+
+            await File.WriteAllTextAsync(dialog.FileName, sb.ToString(), Encoding.UTF8);
+            LogInfo($"[CAN] 已导出总线错误历史 {errors.Count} 条: {dialog.FileName}");
+        }
+
+        private static string EscapeCsv(string value)
+            => value.Contains('"') || value.Contains(',') || value.Contains('\n')
+                ? "\"" + value.Replace("\"", "\"\"") + "\""
+                : value;
 
         private void StopStatisticsTimer()
         {
@@ -2246,6 +2515,7 @@ namespace Allinone.ViewModels
             // 统计停止后负载率/错误帧/总线状态/错误计数器复位为占位态（Text 属性显示 "--"）
             BusLoad = -1;
             ErrorFrameCount = -1;
+            LocalTxErrorCount = -1;
             BusState = CanBusState.Unknown;
             ErrorCounters = null;
         }

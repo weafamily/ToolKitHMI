@@ -129,8 +129,9 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         private sealed class CanChannelCounters
         {
-            public long ErrorFrames;    // 自本次连接起累计错误帧数（errFrame 差分累加）
-            public long LastErrFrameRaw; // 最近一次总线统计快照的 errFrame 原始值（差分基线）
+            public long ErrorFrames;         // 自本次连接起累计的总线错误帧数（纯 errFrame 差分）
+            public long LocalTxErrorEvents;  // 自本次连接起累计的本节点 TXERR 上升沿事件数（事件，非帧）
+            public long LastErrFrameRaw;     // 最近一次总线统计快照的 errFrame 原始值（差分基线）
         }
         private readonly Dictionary<int, CanChannelCounters> _channelCounters = new();
 
@@ -151,6 +152,7 @@ namespace Allinone.Services.Can.Hardware
             public int LastRec;                              // 最近一次 canReadErrorCounters 的 REC
             public int LastOverrun;                          // 最近一次 canReadErrorCounters 的溢出计数
             public bool HasErrorCounters;                    // 是否已成功读取过错误计数器
+            public CanBusState LastBusState = CanBusState.Unknown; // 上次控制器状态（BusOff/恢复事件判定）
         }
         private readonly Dictionary<int, BusStatsSampler> _busStatsSamplers = new();
 
@@ -993,7 +995,9 @@ namespace Allinone.Services.Can.Hardware
                                         unchecked((uint)flags),
                                         classified.SubtypeInferred ? "驱动未提供错误子类型，按 ACK/总线错误归类" : null,
                                         ErrorFrameKind: classified.Subtype,
-                                        IsTransmitError: classified.IsTransmit));
+                                        IsTransmitError: classified.IsTransmit,
+                                        SubtypeInferred: classified.SubtypeInferred,
+                                        Snapshot: BuildControllerSnapshot(channel)));
                                     continue;
                                 }
 
@@ -1010,7 +1014,8 @@ namespace Allinone.Services.Can.Hardware
                                         CalibrateTimestamp(rt, timestamp),
                                         CanBusErrorKind.ErrorFrame,
                                         unchecked((uint)flags),
-                                        "RTR 标志与 CAN FD 并存，已丢弃"));
+                                        "RTR 标志与 CAN FD 并存，已丢弃",
+                                        Snapshot: BuildControllerSnapshot(channel)));
                                     continue;
                                 }
 
@@ -1627,16 +1632,7 @@ namespace Allinone.Services.Can.Hardware
 
                     lock (sampler.Sync)
                     {
-                        long flags = sampler.LastStatusFlags;
-                        if (flags >= 0)
-                        {
-                            if ((flags & CanStatBusOff) != 0) return CanBusState.BusOff;
-                            if ((flags & CanStatErrorPassive) != 0) return CanBusState.ErrorPassive;
-                            if ((flags & CanStatErrorWarning) != 0) return CanBusState.ErrorWarning;
-                            if ((flags & CanStatErrorActive) != 0) return CanBusState.ErrorActive;
-                        }
-
-                        return DeriveBusState(sampler);
+                        return ResolveBusState(sampler);
                     }
                 }, cancellationToken);
             }
@@ -1683,6 +1679,21 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
+        /// <summary>优先用 canReadStatus 状态位，不可用时回退到 TEC/REC 阈值推算。</summary>
+        private static CanBusState ResolveBusState(BusStatsSampler sampler)
+        {
+            long flags = sampler.LastStatusFlags;
+            if (flags >= 0)
+            {
+                if ((flags & CanStatBusOff) != 0) return CanBusState.BusOff;
+                if ((flags & CanStatErrorPassive) != 0) return CanBusState.ErrorPassive;
+                if ((flags & CanStatErrorWarning) != 0) return CanBusState.ErrorWarning;
+                if ((flags & CanStatErrorActive) != 0) return CanBusState.ErrorActive;
+            }
+
+            return DeriveBusState(sampler);
+        }
+
         /// <summary>按 TEC/REC 阈值推算状态（状态位不可用时的兜底）：96 警告、128 被动、255 视为总线关闭。</summary>
         private static CanBusState DeriveBusState(BusStatsSampler sampler)
         {
@@ -1708,6 +1719,23 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
+        /// <summary>构造当前控制器快照（错误事件携带；TEC/REC 未读取时为 null）。</summary>
+        private CanControllerSnapshot? BuildControllerSnapshot(int channel)
+        {
+            var sampler = FindSampler(channel);
+            if (sampler == null) return null;
+
+            lock (sampler.Sync)
+            {
+                return new CanControllerSnapshot(
+                    ResolveBusState(sampler),
+                    sampler.HasErrorCounters ? sampler.LastTec : null,
+                    sampler.HasErrorCounters ? sampler.LastRec : null,
+                    sampler.HasErrorCounters ? sampler.LastOverrun : null,
+                    sampler.LastStatusFlags >= 0 ? unchecked((uint)sampler.LastStatusFlags) : 0u);
+            }
+        }
+
         /// <summary>
         /// 总线统计共享采样（canRequestBusStatistics + canGetBusStatistics，P0-5：原生调用
         /// 经 RunNative 租约门卫）。
@@ -1717,7 +1745,7 @@ namespace Allinone.Services.Can.Hardware
         /// 每次新鲜快照同时完成 errFrame 差分累加。
         /// </summary>
         /// <returns>最新统计快照；通道未连接/采样失败返回 null（或周期内的缓存快照）</returns>
-        private Canlib.canBusStatistics? SampleBusStatistics(int channel)
+        private Canlib.canBusStatistics? SampleBusStatistics(int channel, bool force = false)
         {
             ChannelRuntime? rt;
             BusStatsSampler? sampler;
@@ -1736,8 +1764,9 @@ namespace Allinone.Services.Can.Hardware
             if (lease == null) return null;
             lock (sampler.Sync)
             {
-                // 周期内复用：距上次成功采样不足最小间隔时直接返回缓存快照
-                if (sampler.Last != null &&
+                // 周期内复用：距上次成功采样不足最小间隔时直接返回缓存快照（force 时绕过）
+                if (!force &&
+                    sampler.Last != null &&
                     (Stopwatch.GetTimestamp() - sampler.LastSampleTicks) * 1000.0 / Stopwatch.Frequency
                         < MinStatsSampleIntervalMs)
                     return sampler.Last;
@@ -1823,13 +1852,52 @@ namespace Allinone.Services.Can.Hardware
                                 // TXERR 位仅是同一错误的标志，再次+1会造成重复计数。
                                 // 仅当 errFrame 差分本轮为 0 而 TXERR 仍触发（错误帧未进入 errFrame
                                 // 统计，即本节点自身发送未获 ACK 的边沿信号）时，才补 1。
-                                if (txErr && !sampler.TxErrLatched && frameDelta <= 0)
+                                if (txErr && !sampler.TxErrLatched)
                                 {
-                                    Interlocked.Increment(ref counters.ErrorFrames);
-                                    _log?.Warn($"[Kvaser] 通道 {channel} 检测到发送错误 canSTAT_TXERR（TEC={tec} REC={rec}，errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.ErrorFrames)}）");
+                                    // TXERR 上升沿 = 本节点发送错误事件；与 errFrame（帧）分账统计。
+                                    Interlocked.Increment(ref counters.LocalTxErrorEvents);
+                                    if (frameDelta <= 0)
+                                    {
+                                        _log?.Warn($"[Kvaser] 通道 {channel} 检测到发送错误 canSTAT_TXERR（TEC={tec} REC={rec}，errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.LocalTxErrorEvents)}）");
+                                        // 补发结构化事件：仅 TXERR 上升沿且未被 errFrame 差分覆盖时，
+                                        // 才能确定是本节点发送侧错误（驱动未给细分，故 SubtypeInferred=false + None）。
+                                        long nowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+                                        FireBusError(new CanBusError(
+                                            channel,
+                                            nowUs,
+                                            CanBusErrorKind.ErrorFrame,
+                                            unchecked((uint)statFlags),
+                                            $"本节点发送错误（canSTAT_TXERR 上升沿，TEC={tec} REC={rec}）",
+                                            ErrorFrameKind: CanErrorFrameKind.None,
+                                            IsTransmitError: true,
+                                            Snapshot: new CanControllerSnapshot(
+                                                ResolveBusState(sampler), tec, rec, sampler.LastOverrun,
+                                                unchecked((uint)statFlags))));
+                                    }
                                 }
                                 sampler.TxErrLatched = txErr;
                             }
+
+                            // 状态迁移事件：进入 BusOff / 从 BusOff 恢复（仅状态位可信时判定）
+                            var newState = ResolveBusState(sampler);
+                            var transition = CanBusStateTransitions.Detect(sampler.LastBusState, newState);
+                            if (transition is { } kind)
+                            {
+                                long stateNowUs = (long)((Stopwatch.GetTimestamp() - s_epochTicks) * s_ticksToUs);
+                                FireBusError(new CanBusError(
+                                    channel,
+                                    stateNowUs,
+                                    kind,
+                                    unchecked((uint)statFlags),
+                                    $"状态迁移 {sampler.LastBusState} → {newState}（TEC={sampler.LastTec} REC={sampler.LastRec}）",
+                                    Snapshot: new CanControllerSnapshot(
+                                        newState,
+                                        sampler.HasErrorCounters ? sampler.LastTec : null,
+                                        sampler.HasErrorCounters ? sampler.LastRec : null,
+                                        sampler.HasErrorCounters ? sampler.LastOverrun : null,
+                                        unchecked((uint)statFlags))));
+                            }
+                            sampler.LastBusState = newState;
                         }
                         else
                         {
@@ -1857,6 +1925,7 @@ namespace Allinone.Services.Can.Hardware
         /// FRAMES_REPORTING 仅影响接收侧错误帧且默认开启）——DUT 休眠停止应答时原
         /// canRead 计数路径恒为 0。改为 canBusStatistics.errFrame（硬件统计，busOn 起
         /// 累计）差分累加，与 TOSUN ACK_error（rawId=0xFFFFFFFF 幽灵帧计数）语义对齐。
+        /// 本节点 TXERR 上升沿事件另由 <see cref="GetLocalTxErrorCountAsync"/> 提供，不混入本计数。
         /// </summary>
         public override async Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
         {
@@ -1877,6 +1946,39 @@ namespace Allinone.Services.Can.Hardware
             {
                 _log?.Debug($"[Kvaser] 读取错误帧计数失败 (Ch{channel}): {ex.Message}");
                 return Volatile.Read(ref ack.ErrorFrames);
+            }
+        }
+
+        /// <summary>强制刷新诊断统计（错误发生后立即取新快照，绕过 1s 复用窗口）。</summary>
+        public override async Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            await Task.Run(() => SampleBusStatistics(channel, force: true), cancellationToken);
+        }
+
+        /// <summary>
+        /// 获取指定通道累计的本节点发送错误事件数（canSTAT_TXERR 上升沿）。
+        /// 与 <see cref="GetErrorFrameCountAsync"/> 分账：前者单位是事件，后者是总线错误帧。
+        /// </summary>
+        public override async Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            CanChannelCounters? counters;
+            lock (_channels) { _channelCounters.TryGetValue(channel, out counters); }
+            if (counters == null)
+                return -1;
+
+            try
+            {
+                // 触发一次统计采样（读取 canReadStatus 更新 TXERR 锁存）
+                await Task.Run(() => SampleBusStatistics(channel), cancellationToken);
+                return Volatile.Read(ref counters.LocalTxErrorEvents);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _log?.Debug($"[Kvaser] 读取本节点发送错误计数失败 (Ch{channel}): {ex.Message}");
+                return Volatile.Read(ref counters.LocalTxErrorEvents);
             }
         }
 

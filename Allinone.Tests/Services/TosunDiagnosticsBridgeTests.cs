@@ -204,7 +204,48 @@ namespace Allinone.Tests.Services
 
             counters.Tec.Should().Be(12);
             counters.Rec.Should().BeNull("只有 TEC 时 REC 必须保持未知，不能伪造成 0");
-            counters.Overrun.Should().Be(0);
+            counters.Overrun.Should().BeNull("未读取到溢出统计时必须保持未知，不能伪造成 0");
+        }
+
+        [Fact]
+        public void DeriveStateFromCounters_UsesErrorCounterThresholds()
+        {
+            var method = typeof(TosunCanService).GetMethod(
+                "DeriveStateFromCounters", BindingFlags.NonPublic | BindingFlags.Static)!;
+            CanBusState Derive(CanErrorCounters? counters) =>
+                (CanBusState)method.Invoke(null, new object?[] { counters })!;
+
+            Derive(null).Should().Be(CanBusState.Unknown);
+            Derive(new CanErrorCounters(null, null)).Should().Be(CanBusState.Unknown, "TEC/REC 都未知时不猜");
+            Derive(new CanErrorCounters(0, 0)).Should().Be(CanBusState.ErrorActive);
+            Derive(new CanErrorCounters(96, 0)).Should().Be(CanBusState.ErrorWarning);
+            Derive(new CanErrorCounters(0, 128)).Should().Be(CanBusState.ErrorPassive);
+            Derive(new CanErrorCounters(255, 0)).Should().Be(CanBusState.BusOff);
+        }
+
+        [Fact]
+        public async Task ErrorFrameCount_IsPerChannel_AndResetIsIsolated()
+        {
+            if (NativeCanTestGate.SkipNativeServices) return;
+
+            using var service = new TosunCanService();
+            var type = typeof(TosunCanService);
+            type.GetField("_isGloballyConnected", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(service, true);
+            var handle = type.GetMethod("HandleErrorFrame", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+            handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, 0L });
+            handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, 0L });
+            handle.Invoke(service, new object[] { 1, 0xFFFFFFFFu, (byte)0, 0L });
+
+            (await service.GetErrorFrameCountAsync(0)).Should().Be(2, "CH0 独立累计");
+            (await service.GetErrorFrameCountAsync(1)).Should().Be(1, "CH1 不得被 CH0 的计数污染");
+
+            type.GetMethod("ResetErrorFrameCount", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(service, new object[] { 0 });
+
+            (await service.GetErrorFrameCountAsync(0)).Should().Be(0, "只重置 CH0");
+            (await service.GetErrorFrameCountAsync(1)).Should().Be(1, "CH1 不受 CH0 重置影响");
         }
     }
 }

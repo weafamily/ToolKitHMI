@@ -103,6 +103,14 @@ namespace Allinone.Services.Can.Abstractions
         public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1L);
 
+        /// <summary>本节点发送错误事件计数不可用。</summary>
+        public Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+            => Task.FromResult(-1L);
+
+        /// <summary>诊断刷新为空操作。</summary>
+        public Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
         /// <summary>控制器状态不可用。</summary>
         public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(CanBusState.Unknown);

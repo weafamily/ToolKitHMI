@@ -235,8 +235,9 @@ namespace Allinone.Tests.Services
                     $"{driverType.Name} 的 TEC 不得为负");
                 (snapshot.Rec ?? 0).Should().BeGreaterThanOrEqualTo(0,
                     $"{driverType.Name} 的 REC 不得为负");
-                snapshot.Overrun.Should().BeGreaterThanOrEqualTo(0,
-                    $"{driverType.Name} 的溢出计数不得为负");
+                if (snapshot.Overrun is { } overrun)
+                    overrun.Should().BeGreaterThanOrEqualTo(0,
+                        $"{driverType.Name} 的溢出计数不得为负");
             }
             finally
             {

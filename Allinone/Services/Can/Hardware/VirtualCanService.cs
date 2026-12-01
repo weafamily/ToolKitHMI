@@ -238,6 +238,20 @@ namespace Allinone.Services.Can.Hardware
             return Task.FromResult(Interlocked.Read(ref _errorFrameCount));
         }
 
+        /// <summary>虚拟驱动不产生真实 TXERR 事件，固定为 0。</summary>
+        public override Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(0L);
+        }
+
+        /// <summary>虚拟驱动无缓存，无需刷新。</summary>
+        public override Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        {
+            ThrowIfDisposed();
+            return Task.CompletedTask;
+        }
+
         /// <summary>注入控制器状态（供 UI/测试模拟 BusOff、ErrorPassive 等）。</summary>
         public void SetBusState(CanBusState state, int channel = 0)
         {
