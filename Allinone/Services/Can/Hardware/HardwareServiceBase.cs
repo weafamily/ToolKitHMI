@@ -60,7 +60,8 @@ namespace Allinone.Services.Can.Hardware
         private readonly ConcurrentDictionary<int, bool> _listenOnlyChannels = new();
 
         /// <summary>每通道的驱动层周期发送任务（阶段 4）。</summary>
-        private readonly ConcurrentDictionary<int, CyclicTxState> _cyclicTasks = new();
+        /// <summary>每通道的驱动层周期发送任务（按报文标识区分，同通道可并存多条）。</summary>
+        private readonly ConcurrentDictionary<CyclicTxKey, CyclicTxState> _cyclicTasks = new();
 
         /// <summary>
         /// 高优先级（手动/诊断）发送的排队+在途数量，由 Manager 通过 <see cref="ICanTxFlowSignal"/> 推送。
@@ -68,24 +69,25 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         private int _highPriorityTxPending;
 
-        /// <summary>周期发送任务状态（每通道一个）。</summary>
+        /// <summary>单条周期发送任务的状态容器（每条报文一个）。</summary>
         private sealed class CyclicTxState
         {
             private int _ctsDisposed;
 
-            public CyclicTxState(CanMessage frame, TimeSpan period)
+            public CyclicTxState(CyclicTxKey key, CanMessage frame, TimeSpan period, CyclicTxScheduler scheduler)
             {
+                Key = key;
                 Frame = frame;
                 Period = period;
+                Scheduler = scheduler;
             }
 
+            public CyclicTxKey Key { get; }
             public CanMessage Frame { get; }
             public TimeSpan Period { get; }
+            public CyclicTxScheduler Scheduler { get; }
             public CancellationTokenSource Cts { get; } = new();
             public Task? Loop { get; set; }
-            public long SentCount;
-            public long SkippedCount;
-            public int ConsecutiveFailures;
 
             public void DisposeCts()
             {
@@ -740,25 +742,47 @@ namespace Allinone.Services.Can.Hardware
                     domain: CanErrorDomain.Manager,
                     sendStatus: CanSendStatus.NotConnected);
 
-            // 同一通道只保留一个周期任务：先停旧的，再启动新的
-            await StopCyclicAsync(frame.Channel).ConfigureAwait(false);
+            var key = CyclicTxKey.From(frame);
 
-            var state = new CyclicTxState(frame, period);
-            if (!_cyclicTasks.TryAdd(frame.Channel, state))
+            // 仅替换同一报文（通道 + ID + 帧格式）；同通道上的其它周期报文继续运行。
+            await StopCyclicAsync(key).ConfigureAwait(false);
+
+            var scheduler = new CyclicTxScheduler(
+                frame,
+                period,
+                (message, token) => TransmitDetailedAsync(message, token),
+                TimeSource,
+                new SystemCyclicDelay(TimeSource),
+                () => Volatile.Read(ref _highPriorityTxPending) > 0,
+                Log,
+                $"{GetType().Name} {key}");
+            var state = new CyclicTxState(key, frame, period, scheduler);
+
+            if (!_cyclicTasks.TryAdd(key, state))
             {
                 state.DisposeCts();
                 throw new CanServiceException(
-                    $"通道 {frame.Channel} 周期发送任务冲突",
+                    $"周期发送任务冲突：{key}",
                     domain: CanErrorDomain.Manager);
             }
 
-            state.Loop = Task.Run(() => RunCyclicAsync(frame.Channel, state), CancellationToken.None);
+            state.Loop = Task.Run(() => RunCyclicAsync(state), CancellationToken.None);
         }
 
         /// <inheritdoc />
         public async Task StopCyclicAsync(int channel)
         {
-            if (!_cyclicTasks.TryRemove(channel, out var state)) return;
+            CyclicTxKey[] keys = _cyclicTasks.Keys
+                .Where(k => k.Channel == channel)
+                .ToArray();
+            foreach (var key in keys)
+                await StopCyclicAsync(key).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task StopCyclicAsync(CyclicTxKey key)
+        {
+            if (!_cyclicTasks.TryRemove(key, out var state)) return;
 
             state.Cts.Cancel();
             if (state.Loop != null)
@@ -802,73 +826,29 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <inheritdoc />
-        public bool IsCyclicActive(int channel) => _cyclicTasks.ContainsKey(channel);
+        public bool IsCyclicActive(int channel) => _cyclicTasks.Keys.Any(k => k.Channel == channel);
+
+        /// <inheritdoc />
+        public bool IsCyclicActive(CyclicTxKey key) => _cyclicTasks.ContainsKey(key);
+
+        /// <inheritdoc />
+        public IReadOnlyList<CyclicTxKey> GetActiveCyclicKeys() => _cyclicTasks.Keys.ToArray();
 
         /// <inheritdoc />
         public void SetHighPriorityPendingCount(int count)
             => Volatile.Write(ref _highPriorityTxPending, count < 0 ? 0 : count);
 
-        /// <summary>周期发送循环：按周期调用发送策略，连续失败达到上限后自动停止。</summary>
-        private async Task RunCyclicAsync(int channel, CyclicTxState state)
+        /// <summary>周期发送循环：交给单报文调度器，退出时清理自身状态。</summary>
+        private async Task RunCyclicAsync(CyclicTxState state)
         {
-            const int MaxConsecutiveFailures = 10;
-
             try
             {
-                using var timer = new PeriodicTimer(state.Period);
-                while (await timer.WaitForNextTickAsync(state.Cts.Token).ConfigureAwait(false))
-                {
-                    // 发送让路：高优先级（手动/诊断）报文排队或在途时跳过当拍，
-                    // 不补发、不计入连续失败；下一拍按原周期继续。
-                    if (Volatile.Read(ref _highPriorityTxPending) > 0)
-                    {
-                        Interlocked.Increment(ref state.SkippedCount);
-                        continue;
-                    }
-
-                    try
-                    {
-                        var result = await TransmitDetailedAsync(state.Frame, state.Cts.Token)
-                            .ConfigureAwait(false);
-                        if (result.Success)
-                        {
-                            Interlocked.Increment(ref state.SentCount);
-                            state.ConsecutiveFailures = 0;
-                        }
-                        else if (++state.ConsecutiveFailures >= MaxConsecutiveFailures)
-                        {
-                            Log?.Warn($"[{GetType().Name}] 通道 {channel} 周期发送连续失败 " +
-                                      $"{MaxConsecutiveFailures} 次，已自动停止（最后状态: {result.Status}）");
-                            break;
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
-                    catch (Exception ex)
-                    {
-                        if (FatalExceptionClassifier.IsFatal(ex)) throw;
-                        if (++state.ConsecutiveFailures >= MaxConsecutiveFailures)
-                        {
-                            Log?.Warn($"[{GetType().Name}] 通道 {channel} 周期发送异常，已自动停止: {ex.Message}");
-                            break;
-                        }
-                    }
-                }
-            }
-            catch (OperationCanceledException) { } // 正常停止
-            catch (Exception ex)
-            {
-                if (!FatalExceptionClassifier.IsFatal(ex))
-                    Log?.Warn($"[{GetType().Name}] 通道 {channel} 周期发送循环异常退出: {ex.Message}");
-                else
-                    throw;
+                await state.Scheduler.RunAsync(state.Cts.Token).ConfigureAwait(false);
             }
             finally
             {
-                if (_cyclicTasks.TryGetValue(channel, out var current) && ReferenceEquals(current, state))
-                    _cyclicTasks.TryRemove(channel, out _);
+                if (_cyclicTasks.TryGetValue(state.Key, out var current) && ReferenceEquals(current, state))
+                    _cyclicTasks.TryRemove(state.Key, out _);
             }
         }
 

@@ -228,7 +228,7 @@ namespace Allinone.ViewModels
         private const int OpenGuiDebounceMs = 1000;
         /// <summary>
         /// 周期发送最小间隔（ms）。0x320 等周期帧在实车为 10/20ms，故下限取 10ms。
-        /// 该值仅用于总线发送节拍，由驱动层 ICyclicTx（PeriodicTimer）调度，不占用 UI 线程，
+        /// 该值仅用于总线发送节拍，由驱动层 ICyclicTx（绝对时刻调度 + 1ms 定时器分辨率）调度，不占用 UI 线程，
         /// 不适用 AGENTS §9.2 的 UI 定时器 100ms 约束（UI 批量刷新仍为 <see cref="BatchIntervalMs"/> = 100ms）。
         /// </summary>
         private const int MinPeriodicIntervalMs = 10;
