@@ -888,19 +888,22 @@ namespace Allinone.Services.Can.Manager
             if (_sendQueue.TryEnqueue(entry))
             {
                 Interlocked.Increment(ref _queueEnqueued);
-                // 让路信号：入队即视为高优先级发送占用（排队+在途），
-                // 条目无论成功、淘汰、取消还是排空，完成信号都会触发一次，在此归还。
-                Interlocked.Increment(ref _highPriorityTxPending);
-                NotifyTxFlowSignal();
-                _ = completion.ContinueWith(
-                    _ =>
-                    {
-                        Interlocked.Decrement(ref _highPriorityTxPending);
-                        NotifyTxFlowSignal();
-                    },
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+                // P1-5：只有高优先级发送才占用让路信号；普通/批量发送若也计数，
+                // 会让周期报文在普通流量期间被持续跳拍（周期被无限拉长）。
+                if (options.Priority == CanSendPriority.High)
+                {
+                    Interlocked.Increment(ref _highPriorityTxPending);
+                    NotifyTxFlowSignal();
+                    _ = completion.ContinueWith(
+                        _ =>
+                        {
+                            Interlocked.Decrement(ref _highPriorityTxPending);
+                            NotifyTxFlowSignal();
+                        },
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
                 return await completion;
             }
 

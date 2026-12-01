@@ -648,7 +648,7 @@ namespace Allinone.Tests.Services
 
             using var manager = new CanServiceManager(_factoryMock.Object, null);
             await ConnectForSendAsync(manager);
-            var sendTask = manager.SendFrameAsync(MakeMessage(0x126));
+            var sendTask = manager.SendFrameAsync(MakeMessage(0x126), CanSendOptions.HighPriority);
 
             await positive.Task.WaitAsync(TimeSpan.FromSeconds(3));
             zeroed.Task.IsCompleted.Should().BeFalse("条目未完成前不得归还让路信号");
@@ -656,6 +656,33 @@ namespace Allinone.Tests.Services
             gate.SetResult(TransmitResult.Ok());
             await sendTask;
             await zeroed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        [Fact]
+        public async Task SendFrameAsync_NormalPriority_DoesNotOccupyTxFlowSignal()
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gate = new TaskCompletionSource<TransmitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var flowMock = _serviceMock.As<ICanTxFlowSignal>();
+            flowMock.Setup(s => s.SetHighPriorityPendingCount(It.IsAny<int>()));
+
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.AttachObserver(It.IsAny<ICanMessageObserver>()));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .Returns(() => { entered.TrySetResult(); return gate.Task; });
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            await ConnectForSendAsync(manager);
+
+            var send = manager.SendFrameAsync(MakeMessage(0x127)); // 默认 Normal
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            gate.SetResult(TransmitResult.Ok());
+            (await send).IsSuccess.Should().BeTrue();
+
+            flowMock.Verify(s => s.SetHighPriorityPendingCount(It.Is<int>(c => c > 0)), Times.Never,
+                "普通发送不得占用让路信号，否则周期报文会被普通流量持续跳拍");
         }
 
         [Fact]
