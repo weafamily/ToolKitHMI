@@ -269,6 +269,75 @@ namespace Allinone.Tests.Services
             (await service.GetErrorFrameCountAsync(0)).Should().Be(3);
         }
 
+        /// <summary>
+        /// 高负载注入：负载率必须裁剪到物理范围 0~100，避免 UI 展示非法值；
+        /// 100% 满载值必须可原样查回（用于高负载场景回归）。
+        /// </summary>
+        [Theory]
+        [InlineData(-12.5, 0.0)]
+        [InlineData(0.0, 0.0)]
+        [InlineData(88.8, 88.8)]
+        [InlineData(100.0, 100.0)]
+        [InlineData(160.0, 100.0)]
+        public async Task SetBusLoad_ClampsToPhysicalRange(double injected, double expected)
+        {
+            using var service = new VirtualCanService(NewSession());
+            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+
+            service.SetBusLoad(injected);
+
+            (await service.GetBusLoadAsync(0)).Should().BeApproximately(expected, 0.05);
+        }
+
+        [Fact]
+        public async Task SetBusLoad_NaN_FallsBackToZero()
+        {
+            using var service = new VirtualCanService(NewSession());
+            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+
+            service.SetBusLoad(double.NaN);
+
+            (await service.GetBusLoadAsync(0)).Should().Be(0,
+                "NaN 不能进入统计展示，按 0 降级");
+        }
+
+        /// <summary>
+        /// 热插拔：设备拔出（Faulted）后回插，同一通道重新连接必须成功且收发链路恢复，
+        /// 不能残留“已故障/未连接”状态导致后续发送永久失败。
+        /// </summary>
+        [Fact]
+        public async Task SimulateChannelFault_ThenReconnect_RestoresTransmission()
+        {
+            var session = NewSession();
+            using var sender = new VirtualCanService(session);
+            using var receiver = new VirtualCanService(session);
+            var observer = new CapturingObserver();
+            var senderObserver = new CapturingObserver();
+
+            receiver.AttachObserver(observer);
+            sender.AttachObserver(senderObserver);
+            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
+            await receiver.StartReceiveAsync(0);
+            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+
+            sender.SimulateChannelFault(0, "设备拔出");
+            // 故障清理在生命周期门内异步执行：先等待 Faulted 通知，避免竞态断言
+            (await senderObserver.NextStatusAsync(TimeoutMs)).State
+                .Should().Be(ChannelConnectionState.Connected);
+            (await senderObserver.NextStatusAsync(TimeoutMs)).State
+                .Should().Be(ChannelConnectionState.Faulted);
+            sender.GetConnectedChannel().Should().Be(-1);
+
+            // 热插拔回插：重新连接后应恢复可用
+            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            sender.GetConnectedChannel().Should().Be(0);
+
+            (await sender.TransmitAsync(Msg(0, 0x710, 0x33))).Should().BeTrue(
+                "重连后发送必须恢复，不得因上一次故障残留而拒绝");
+            (await observer.NextMessageAsync(TimeoutMs)).Id.Should().Be(0x710,
+                "重连后对端仍应收到报文");
+        }
+
         [Fact]
         public async Task Dispose_IsIdempotent_AndLeavesSession()
         {

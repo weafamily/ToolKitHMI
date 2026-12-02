@@ -97,19 +97,11 @@ namespace Allinone.Services.Can.Manager
         }
 
         /// <summary>
-        /// 转发当前驱动的控制器状态查询；驱动未实现 <see cref="ICanDiagnostics"/>
+        /// 转发当前驱动的控制器状态查询（走 Manager 快照缓存）；驱动未实现 <see cref="ICanDiagnostics"/>
         /// 或能力位不含 <see cref="CanCapabilities.BusState"/> 时返回 Unknown。
+        /// BusOff 恢复等时效敏感路径改用 <see cref="SampleRecoveryBusStateAsync"/> 直接采样驱动。
         /// </summary>
-        public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
-            => GetBusStateAsync(channel, forceRefresh: false, cancellationToken);
-
-        /// <summary>
-        /// 总线状态查询（可选绕过诊断缓存）。
-        /// BusOff 恢复等时效敏感路径传 <paramref name="forceRefresh"/>=true，
-        /// 否则默认 1s 的诊断缓存会把 BusOff 检出延迟到秒级。
-        /// </summary>
-        internal async Task<CanBusState> GetBusStateAsync(
-            int channel, bool forceRefresh, CancellationToken cancellationToken = default)
+        public async Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
         {
             ICanService service;
             _serviceLock.EnterReadLock();
@@ -120,17 +112,6 @@ namespace Allinone.Services.Can.Manager
                 && service is ICanCapabilityProvider provider
                 && provider.Capabilities.Supports(CanCapabilities.BusState))
             {
-                // 时效敏感路径（BusOff 恢复）不能只绕过 Manager 缓存：
-                // 驱动内部可能还有自己的采样复用窗口（Kvaser 默认 1s），
-                // 必须先强制驱动刷新一次，否则检出仍会被拖到秒级。
-                if (forceRefresh)
-                {
-                    var refresh = diagnostics.RefreshDiagnosticsAsync(channel, cancellationToken);
-                    if (refresh is not null)
-                        await refresh.ConfigureAwait(false);
-                    return await diagnostics.GetBusStateAsync(channel, cancellationToken).ConfigureAwait(false);
-                }
-
                 var cache = _busStateCaches.GetOrAdd(
                     channel, _ => new SnapshotCache<CanBusState>(_diagnosticsCacheTtl));
                 return await cache.GetAsync(
@@ -416,6 +397,8 @@ namespace Allinone.Services.Can.Manager
             internal int Attempt;
             internal long? Due;
             internal bool RetryFailedRecovery;
+            /// <summary>上次强制驱动刷新诊断缓存的时刻（TickCount64），用于 P0-2 节流。</summary>
+            internal long LastForcedRefreshTick;
         }
 
         private readonly ConcurrentDictionary<int, RecoverySession> _recoverySessions = new();
@@ -1309,7 +1292,9 @@ namespace Allinone.Services.Can.Manager
                         throw;
                     }
 
+#pragma warning disable CA2000 // worker 租约所有权转移给 ProcessSendEntryAsync，由其 finally 释放
                     _ = ProcessSendEntryAsync(entry, _workers.Acquire());
+#pragma warning restore CA2000
                 }
             }
             catch (OperationCanceledException) { }
@@ -1438,8 +1423,13 @@ namespace Allinone.Services.Can.Manager
         #region BusOff 自动恢复（P2-2）
 
         /// <summary>
-        /// BusOff 恢复监控循环：每 <see cref="CanBusRecoveryOptions.PollIntervalMs"/> 采样一次总线状态
-        /// （复用驱动诊断缓存，不额外增加原生调用），连续两次确认 BusOff 才触发恢复。
+        /// BusOff 恢复监控循环：每 <see cref="CanBusRecoveryOptions.PollIntervalMs"/> 采样一次总线状态，
+        /// 连续两次确认 BusOff 才触发恢复。
+        /// <para>
+        /// P0-2：采样默认复用驱动诊断缓存；仅当距上次强制刷新超过
+        /// <see cref="CanBusRecoveryOptions.RefreshIntervalMs"/> 时才绕过驱动内部采样缓存。
+        /// 这样既避免 BusOff 检出被拖到秒级，也不会在 20ms 轮询下对每个通道持续打满原生统计调用。
+        /// </para>
         /// <para>
         /// 退避按 2 倍递增至 <see cref="CanBusRecoveryOptions.MaxDelayMs"/>；
         /// 任一次采样发现已脱离 BusOff 即复位尝试计数；尝试耗尽后上报 Faulted 并停止。
@@ -1477,8 +1467,15 @@ namespace Allinone.Services.Can.Manager
             int channel = session.Config.ChannelNumber;
             if (!session.RetryFailedRecovery)
             {
+                // P0-2：强制刷新按 RefreshIntervalMs 节流；采样本身仍按 PollIntervalMs 进行。
+                int refreshIntervalMs = Math.Clamp(options.RefreshIntervalMs, 10, 60_000);
+                long nowTick = Environment.TickCount64;
+                bool forceRefresh = session.LastForcedRefreshTick == 0
+                    || nowTick - session.LastForcedRefreshTick >= refreshIntervalMs;
+                if (forceRefresh) session.LastForcedRefreshTick = nowTick;
+
                 CanBusState state;
-                try { state = await GetBusStateAsync(channel, forceRefresh: true, ct).ConfigureAwait(false); }
+                try { state = await SampleRecoveryBusStateAsync(channel, forceRefresh, ct).ConfigureAwait(false); }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _log?.Debug($"[CAN] Ch{channel} 恢复采样失败: {ex.Message}");
@@ -1533,6 +1530,37 @@ namespace Allinone.Services.Can.Manager
             int delay = (int)Math.Min((long)initial << Math.Min(session.Attempt, 30), Math.Max(initial, options.MaxDelayMs));
             session.Due = Environment.TickCount64 + delay;
             RaiseBusRecoveryEvent(new(channel, CanBusRecoveryStatus.Recovering, ++session.Attempt, $"退避 {delay}ms"));
+        }
+
+        /// <summary>
+        /// BusOff 恢复专用采样：直接读驱动诊断，绕过 Manager 的 <see cref="SnapshotCache{T}"/>。
+        /// <para>
+        /// 原因（P0-2）：强制刷新只更新驱动内部缓存，不会写回 Manager 快照缓存；
+        /// 若采样再走 Manager 缓存，可能读回比强制刷新更旧的快照，导致 BusOff 永远无法被连续两次确认。
+        /// 驱动内部缓存由 <paramref name="forceRefresh"/> 按节流周期刷新，两次强制刷新之间的读取仍是亚秒级新鲜。
+        /// </para>
+        /// </summary>
+        private async Task<CanBusState> SampleRecoveryBusStateAsync(
+            int channel, bool forceRefresh, CancellationToken cancellationToken)
+        {
+            ICanService service;
+            _serviceLock.EnterReadLock();
+            try { service = _currentService; }
+            finally { _serviceLock.ExitReadLock(); }
+
+            if (service is ICanDiagnostics diagnostics
+                && service is ICanCapabilityProvider provider
+                && provider.Capabilities.Supports(CanCapabilities.BusState))
+            {
+                if (forceRefresh)
+                {
+                    var refresh = diagnostics.RefreshDiagnosticsAsync(channel, cancellationToken);
+                    if (refresh is not null)
+                        await refresh.ConfigureAwait(false);
+                }
+                return await diagnostics.GetBusStateAsync(channel, cancellationToken).ConfigureAwait(false);
+            }
+            return CanBusState.Unknown;
         }
 
         /// <summary>

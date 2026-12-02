@@ -297,6 +297,12 @@ namespace Allinone.Services.Can.Hardware
         private int _ackDegradationLogged;
         private long _rxCallbackLogCounter;
 
+        // ── RX 存活看门狗（可选，默认关闭）：发现“有过流量后厂商回调停止触发/驱动静默失联” ──
+        // 可空仅为兼容单测的 GetUninitializedObject 构造；生产构造路径恒为非 null。
+        private readonly RxLivenessWatchdog? _rxWatchdog =
+            new(CanDiagnosticsOptions.TosunRxWatchdogTimeoutMs);
+        private System.Threading.Timer? _rxWatchdogTimer;
+
         public TosunCanService() : this(null, null) { }
         public TosunCanService(ILogService? log) : this(log, null) { }
         public TosunCanService(ILogService? log, ICanTimeSource? timeSource) : base(log, timeSource)
@@ -308,6 +314,15 @@ namespace Allinone.Services.Can.Hardware
             // 修复 P1：FD Strategy 改用基类方法注入 this 作为 ICanTransmitter，编译期保证。
             RegisterFdStrategy();
             InitLibrary();
+
+            if (_rxWatchdog?.Enabled == true)
+            {
+                int timeoutMs = CanDiagnosticsOptions.TosunRxWatchdogTimeoutMs;
+                int periodMs = Math.Clamp(timeoutMs / 2, 50, 1000);
+                _rxWatchdogTimer = new System.Threading.Timer(
+                    OnRxWatchdogTick, state: null, dueTime: periodMs, period: periodMs);
+                _log?.Info($"[TOSUN] RX 存活看门狗已启用：超时 {timeoutMs}ms，检查周期 {periodMs}ms");
+            }
         }
 
         /// <summary>
@@ -372,13 +387,17 @@ namespace Allinone.Services.Can.Hardware
         private void HandleFatalNativeException()
         {
             _log?.Error("[TOSUN] 执行致命异常后的状态恢复...");
-            
+
+            // 0) P0-1：先标记库已故障，后续任何清理都不得再触达原生层（库状态未知，
+            //    二次调用可能再次崩溃）。UnregisterRxCallback 在该标记下只保活委托、不调用原生。
+            _libraryFaulted = true;
+
             // 1) 标记库不可用，防止后续调用继续崩溃
             _libraryAvailable = false;
-            
+
             // 连接状态保留至厂商确认断开。
-            
-            // 3) 清理通道状态
+
+            // 2) 清理通道状态
             lock (_chLock)
             {
                 foreach (var ctx in _channels.Values)
@@ -390,18 +409,19 @@ namespace Allinone.Services.Can.Hardware
                 }
                 _channels.Clear();
             }
-            
-            // 4) 注销回调（如果已注册）
+            _rxWatchdog?.DisarmAll();
+
+            // 3) 回调注销：故障态下仅把委托放入保活集合（原生仍可能持有函数指针），不调用原生。
             UnregisterRxCallback();
 
-            // 4b) 注销 USB 拔出回调（如果已注册）——库即将卸载重载，原生回调指针必须先失效
-            UnregisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
-            
+            // 4) USB 拔出回调同样只保活、不调用原生；置 pending 拒绝后续连接。
+            //    委托已由 UsbCallbackRoots 强引用，进程结束前不会被 GC 回收。
+            _usbUnregistrationPending = true;
+
             // 5) 致命异常后不再调用原生断开：库状态未知，二次调用可能再次崩溃。
             //    标记为未确认，Dispose 保留库引用与连接所有权，要求重启应用。
-            _libraryFaulted = true;
             _disconnectPending = true;
-            
+
             // 当前仍处在连接/断开事务中，并发诊断与原生回调不一定已退出。
             _log?.Error("[TOSUN] 运行库发生致命故障，请重启应用；库引用保留至安全释放");
         }
@@ -880,9 +900,13 @@ namespace Allinone.Services.Can.Hardware
             _ownsLibraryReference = false;
             Library.Release(() =>
             {
-                if (!UseReceiveCallback)
-                    OfficialTsMasterApi.tsfifo_disable_receive_fifo();
-                OfficialTsMasterApi.finalize_lib_tsmaster();
+                // P0-1：此时 NativeCallGuard 已关闭，关闭阶段的 P/Invoke 统一经 RunNativeAtShutdown 串行执行。
+                RunNativeAtShutdown(() =>
+                {
+                    if (!UseReceiveCallback)
+                        OfficialTsMasterApi.tsfifo_disable_receive_fifo();
+                    OfficialTsMasterApi.finalize_lib_tsmaster();
+                });
                 lock (_libLock)
                 {
                     RetiredRxCallbacks.Clear();
@@ -1706,6 +1730,7 @@ namespace Allinone.Services.Can.Hardware
                 ctx.IsReceiving = false;
                 last = _channels.Count == 1;
             }
+            _rxWatchdog?.Disarm(channel);
             ctx.Cts?.Cancel();
             if (last) DisconnectOwnedConnection(channel, disconnect);
             lock (_chLock) _channels.Remove(channel);
@@ -2158,6 +2183,9 @@ namespace Allinone.Services.Can.Hardware
                             return;
                         }
 
+                        // 任意回调（含错误帧）都证明接收链路存活，先刷新看门狗
+                        _rxWatchdog?.Touch(ch, Environment.TickCount64);
+
                         // P0：错误帧判定必须先于正常帧解析。错误帧的 FDLC/FData 无业务意义，
                         // 提前返回可避免错误风暴（无 ACK 重传/总线干扰）下逐帧分配与拷贝数据缓冲。
                         // 精确匹配 0xFFFFFFFF，避免把合法 29 位 ID 0x1FFFFFFF 误判为错误帧。
@@ -2209,7 +2237,38 @@ namespace Allinone.Services.Can.Hardware
             }
 
             ctx.IsReceiving = true;
+            _rxWatchdog?.Arm(channel, Environment.TickCount64);
             _log?.Info($"[TOSUN] CH{channel} 回调接收已注册 (callback mode)");
+        }
+
+        /// <summary>
+        /// 看门狗定时检查：仅对“已收到首帧且仍处于接收态”的通道上报失联，避免空闲总线误报。
+        /// </summary>
+        private void OnRxWatchdogTick(object? state)
+        {
+            try
+            {
+                if (IsDisposed) return; // Dispose 期间不产生故障上报
+                int timeoutMs = CanDiagnosticsOptions.TosunRxWatchdogTimeoutMs;
+                _rxWatchdog?.Evaluate(Environment.TickCount64, channel =>
+                {
+                    bool receiving;
+                    lock (_chLock)
+                    {
+                        receiving = _channels.TryGetValue(channel, out var ctx) && ctx.IsReceiving;
+                    }
+                    if (!receiving) return;
+
+                    _log?.Warn($"[TOSUN] CH{channel} RX 存活看门狗超时：{timeoutMs}ms 未收到新帧，判定接收链路失联");
+                    MarkChannelFaulted(channel,
+                        $"RX 存活看门狗超时（{timeoutMs}ms 未收到新帧，回调可能已停止）");
+                });
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                LogDebug($"[TOSUN] RX 看门狗检查异常: {ex.Message}");
+            }
         }
 
         private static void EnsureNativeSuccess(int code, int channel, string operation)
@@ -2219,15 +2278,36 @@ namespace Allinone.Services.Can.Hardware
                     code, "TOSUN", domain: CanErrorDomain.Tosun);
         }
 
+        /// <summary>
+        /// 注销 CAN FD 接收回调。
+        /// <para>
+        /// P0-1：<c>_libraryFaulted</c> 时库状态未知，绝对不再触达原生层，只把委托放入
+        /// <see cref="RetiredRxCallbacks"/> 保活（原生可能仍持有函数指针），避免二次崩溃。
+        /// </para>
+        /// <para>
+        /// 调用点仅限 <see cref="DisposeCore"/>（此时 NativeCallGuard 已关闭，故经
+        /// <see cref="HardwareServiceBase.RunNativeAtShutdown(Action)"/> 串行执行）
+        /// 与致命异常恢复（上方短路，不调用原生）。
+        /// </para>
+        /// </summary>
         private bool UnregisterRxCallback()
         {
             var callback = _rxCallback;
             if (callback == null) return true;
 
+            if (_libraryFaulted)
+            {
+                lock (_libLock) RetiredRxCallbacks.Add(callback);
+                _rxCallback = null;
+                _callbackRegistered = false;
+                return false;
+            }
+
             bool removed = false;
             try
             {
-                int code = OfficialTsMasterApi.tsapp_unregister_event_canfd(IntPtr.Zero, callback);
+                int code = RunNativeAtShutdown(
+                    () => OfficialTsMasterApi.tsapp_unregister_event_canfd(IntPtr.Zero, callback));
                 removed = code == 0;
                 if (!removed) _log?.Warn($"[TOSUN] 注销 CAN FD 接收回调失败 (code={code})");
                 return removed;
@@ -2254,9 +2334,12 @@ namespace Allinone.Services.Can.Hardware
         /// 启动一个后台 Task，循环读取 FIFO 中的报文，连续错误超过 <see cref="MaxReceiveErrors"/> 次时退出。
         /// 通过 LinkedCts 同时响应外部取消和通道级取消。
         /// </summary>
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000",
+            Justification = "cts 所有权转移给接收任务，由其 finally 释放。")]
         private void StartFifoReceive(int channel, ChannelCtx ctx, CancellationToken externalCt)
         {
             ctx.IsReceiving = true;
+            _rxWatchdog?.Arm(channel, Environment.TickCount64);
             var cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt, ctx.Cts?.Token ?? CancellationToken.None);
 
             ctx.ReceiveTask = Task.Run(async () =>
@@ -2289,6 +2372,7 @@ namespace Allinone.Services.Can.Hardware
                             continue;
                         }
                         consecutiveErrors = 0;
+                        _rxWatchdog?.Touch(ctxChannel, Environment.TickCount64);
 
                         for (int i = 0; i < rxCount; i++)
                         {
@@ -2357,6 +2441,7 @@ namespace Allinone.Services.Can.Hardware
                 if (_channels.TryGetValue(channel, out var c))
                 {
                     c.IsReceiving = false;
+                    _rxWatchdog?.Disarm(channel);
                     // FIFO 模式下取消后台轮询 Task
                     if (!UseReceiveCallback)
                     {
@@ -3224,7 +3309,14 @@ namespace Allinone.Services.Can.Hardware
         /// "无在途原生调用"不变量，锁外执行不可能与其他硬件操作并发，安全。
         /// </summary>
         protected override void DisposeCore()
-            => DisposeHardwareResources(() => OfficialTsMasterApi.tsapp_disconnect(), FiniLibrary);
+        {
+            _rxWatchdogTimer?.Dispose();
+            _rxWatchdogTimer = null;
+            _rxWatchdog?.DisarmAll();
+            DisposeHardwareResources(
+                () => RunNativeAtShutdown(() => OfficialTsMasterApi.tsapp_disconnect()),
+                FiniLibrary);
+        }
 
         private void DisposeHardwareResources(Func<int> disconnect, Action releaseLibrary)
         {
@@ -3243,6 +3335,7 @@ namespace Allinone.Services.Can.Hardware
                 foreach (var c in _channels.Values) { c.IsReceiving = false; c.Cts?.Cancel(); c.Cts?.Dispose(); }
                 _channels.Clear();
             }
+            _rxWatchdog?.DisarmAll();
 
             // ── 原生调用：锁外执行（P0-5 已保证无在途原生调用）；致命异常仍向上传播（AGENTS §5.2）──
             UnregisterRxCallback();
@@ -3254,7 +3347,8 @@ namespace Allinone.Services.Can.Hardware
             }
 
             // 注销 USB 拔出事件（方案 C）：库即将卸载，原生回调指针必须先失效再允许 GC 回收
-            UnregisterUsbRemovalEvent(OfficialTsMasterApi.unregister_usb_removal_event);
+            UnregisterUsbRemovalEvent(cb => RunNativeAtShutdown(
+                () => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
 
             if (_disconnectPending) return; // 不卸载仍可能有活跃连接的原生库。
             releaseLibrary();

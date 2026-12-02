@@ -29,8 +29,13 @@ namespace Allinone.Tests.Services
     /// </summary>
     public class CanCapabilityContractTests
     {
-        /// <summary>当前阶段明确未实现、不得声明的能力位（MaskFilter/RangeFilter 均已落地）。</summary>
-        private const CanCapabilities NotYetImplemented = CanCapabilities.None;
+        /// <summary>
+        /// 当前阶段明确未实现、不得声明的能力位：
+        /// <see cref="CanCapabilities.HardwarePeriodicTx"/> 需要控制器/固件支持周期任务下沉，
+        /// 现有适配层均为软件调度（声明 <see cref="CanCapabilities.PeriodicTx"/>），
+        /// 待真实硬件周期通道落地后再打开，避免上层误以为节拍由硬件保证。
+        /// </summary>
+        private const CanCapabilities NotYetImplemented = CanCapabilities.HardwarePeriodicTx;
 
         public static IEnumerable<object[]> DriverTypes()
         {
@@ -120,13 +125,42 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void VirtualBackend_DeclaresPeriodicTxCapability()
+        public void VirtualBackend_DeclaresSoftwarePeriodicTxCapability()
         {
             using var service = new VirtualCanService("periodic-contract");
             service.Capabilities.Supports(CanCapabilities.PeriodicTx).Should().BeTrue(
-                "Virtual 已实现驱动层周期调度，能力位必须声明");
+                "Virtual 已实现驱动层软件周期调度，能力位必须声明");
+            service.Capabilities.Supports(CanCapabilities.HardwarePeriodicTx).Should().BeFalse(
+                "软件调度不等于硬件周期发送，不得声明 HardwarePeriodicTx");
             service.Should().BeAssignableTo<ICyclicTx>(
                 "声明 PeriodicTx 后必须提供 ICyclicTx 实现");
+        }
+
+        /// <summary>
+        /// 契约：声明软件周期发送（<see cref="CanCapabilities.PeriodicTx"/>）的驱动，
+        /// 必须实现 <see cref="ICyclicTx"/>，否则 Manager 无法把 StartCyclic 转发下去。
+        /// 硬件周期能力（<see cref="CanCapabilities.HardwarePeriodicTx"/>）不替代该要求。
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(DriverTypes))]
+        public void DriversDeclaringPeriodicTx_ImplementCyclicTxInterface(Type driverType)
+        {
+            if (NativeCanTestGate.ShouldSkip(driverType)) return;
+
+            var (service, ownsInstance) = CreateDriver(driverType);
+            try
+            {
+                var capabilities = ((ICanCapabilityProvider)service).Capabilities;
+                if (!capabilities.Supports(CanCapabilities.PeriodicTx))
+                    return;
+
+                service.Should().BeAssignableTo<ICyclicTx>(
+                    $"{driverType.Name} 声明了 PeriodicTx（软件周期发送），必须实现 ICyclicTx");
+            }
+            finally
+            {
+                if (ownsInstance) service.Dispose();
+            }
         }
 
         [Fact]

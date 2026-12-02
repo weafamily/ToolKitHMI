@@ -11,7 +11,8 @@ namespace Allinone.Services.Can.Abstractions
     /// <para>
     /// 与 ViewModel 的周期发送解耦：调度器位于服务层，不依赖 UI 线程；
     /// 关闭页面或窗口不会隐式停止，必须显式 Stop 或断开/释放。
-    /// 当前为软件调度（所有硬件驱动通用），硬件周期发送能力后续按驱动下沉。
+    /// 当前为软件调度（所有硬件驱动通用，能力位 <see cref="CanCapabilities.PeriodicTx"/>）；
+    /// 硬件/固件周期发送能力按驱动单独下沉，对应能力位 <see cref="CanCapabilities.HardwarePeriodicTx"/>。
     /// </para>
     /// </summary>
     public interface ICyclicTx

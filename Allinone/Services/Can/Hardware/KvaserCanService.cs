@@ -39,7 +39,7 @@ namespace Allinone.Services.Can.Hardware
         /// 控制器状态 / 错误计数器（阶段 2B，来自 canReadStatus + canReadErrorCounters 采样缓存）/
         /// 软件接收过滤 / 硬件掩码过滤（P1-6，单条 IdMask 规则无损下沉 canSetAcceptanceFilter）/
         /// 硬件范围过滤（对齐的 2 的幂区间可无损下沉，其余保持全收由软件裁剪）/
-        /// 监听模式 / 驱动层周期发送 / 发送回显（TXACK，按开启结果动态声明）/
+        /// 监听模式 / 驱动层软件周期发送 / 发送回显（TXACK，按开启结果动态声明）/
         /// 远程帧（RTR，canMSG_RTR 收发，DLC 表示请求数据长度）。
         /// </summary>
         public override CanCapabilities Capabilities =>
@@ -77,7 +77,9 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         private delegate Canlib.canStatus FrameReaderDelegate(
             int handle, byte[] buffer, out int id, out int dlc, out int flags, out long timestamp);
-        private FrameReaderDelegate? _frameReader = null;
+#pragma warning disable CS0649 // 仅单测通过反射赋值（脚本帧源注入点），生产路径恒为 null
+        private FrameReaderDelegate? _frameReader;
+#pragma warning restore CS0649
         // 与读取入口一样允许无硬件测试挂起实际写入边界，验证关闭顺序。
         private readonly Func<int, int, byte[], int, int, Canlib.canStatus> _writeFrame = Canlib.canWrite;
         private readonly Func<int, Canlib.canStatus> _closeHandle = Canlib.canClose;
@@ -702,7 +704,7 @@ namespace Allinone.Services.Can.Hardware
             var stage = CanCloseStage.DrainingNativeCalls;
             async Task ObserveAsync(Task task)
             {
-                if (report == null) await task.WaitAsync(_receiveExitTimeout).ConfigureAwait(false);
+                if (report == null) await task.WaitAsync(_receiveExitTimeout, CancellationToken.None).ConfigureAwait(false);
                 else await task.ConfigureAwait(false);
             }
             try

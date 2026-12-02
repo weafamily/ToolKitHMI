@@ -105,7 +105,7 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 虚拟后端已实现能力：经典 CAN / FD / BRS / 扩展帧 / 远程帧 / 总线负载 / 错误帧计数 /
         /// 控制器状态 / 错误计数器（阶段 2B，后两者可注入）/
-        /// 软件接收过滤 / 监听模式 / 驱动层周期发送 / 发送回显。
+        /// 软件接收过滤 / 监听模式 / 驱动层软件周期发送 / 发送回显。
         /// </summary>
         public override CanCapabilities Capabilities =>
             CanCapabilities.ClassicCan

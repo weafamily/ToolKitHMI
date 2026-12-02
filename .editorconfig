@@ -47,3 +47,21 @@ dotnet_diagnostic.CA2249.severity = suggestion
 dotnet_diagnostic.CA1401.severity = none
 # 平台兼容性
 dotnet_diagnostic.CA2101.severity = none
+
+# ────────────────────────── CAN 驱动核心：车规质量门禁 ──────────────────────────
+# CI 以 AnalysisMode=Recommended 构建本目录并要求 0 warning（见 scripts/ci/verify-can-analyzers.ps1）。
+# 命名/风格类规则对协议术语（Queue/Resume/Integer/Float/Double）存在误报，降为建议级；
+# 资源释放、异步契约等正确性规则提升为 error，形成硬门禁。
+[Allinone/Services/Can/**/*.cs]
+dotnet_diagnostic.CA1711.severity = none
+dotnet_diagnostic.CA1051.severity = none
+dotnet_diagnostic.CA1720.severity = none
+dotnet_diagnostic.CA1716.severity = none
+dotnet_diagnostic.CA1852.severity = suggestion
+dotnet_diagnostic.CA1805.severity = error
+dotnet_diagnostic.CA2000.severity = error
+dotnet_diagnostic.CA2012.severity = error
+dotnet_diagnostic.CA2016.severity = error
+# 释放由 HardwareServiceBase 模板 / CanServiceManager 延迟关闭队列完成，分析器无法跨方法追踪，
+# 此处保持建议级；真实释放由单测与代码评审保证。
+dotnet_diagnostic.CA2213.severity = suggestion

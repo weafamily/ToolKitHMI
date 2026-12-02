@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    name: Build / Analyzer / Test / Coverage
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        shell: powershell
+        run: dotnet restore Allinone.Tests\Allinone.Tests.csproj
+
+      # Release 配置关闭了 PDB（DebugType=none），单独做一次编译检查，不参与覆盖率
+      - name: Build Release (compile check)
+        shell: powershell
+        run: dotnet build Allinone.Tests\Allinone.Tests.csproj -c Release --nologo -v minimal
+
+      # 以 AnalysisMode=Recommended 构建，并只对 Allinone/Services/Can 目录要求 0 warning
+      - name: CAN analyzer gate
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ci\verify-can-analyzers.ps1 -Configuration Debug
+
+      # 复用上一步 Debug 构建产物（含 PDB）；dotnet-coverage 采集 Cobertura 并执行 CAN 覆盖率阈值
+      - name: Test + CAN coverage gate
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ci\run-can-coverage.ps1 -Configuration Debug -MinimumLineRate 58 -NoBuild
+
+      - name: Upload test and coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-artifacts
+          if-no-files-found: ignore
+          path: |
+            TestResults/**
+            ${{ runner.temp }}/allinone-coverage/**

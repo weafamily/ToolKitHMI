@@ -36,6 +36,12 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 允许测试工程验证内部组件（如 RxLivenessWatchdog），不扩大公共 API 面 -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Allinone.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
     <None Remove="Assets\canoe.png" />
     <None Remove="Assets\check.png" />
     <None Remove="Assets\enum.png" />

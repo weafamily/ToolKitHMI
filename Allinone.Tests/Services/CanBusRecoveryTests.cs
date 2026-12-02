@@ -44,6 +44,49 @@ namespace Allinone.Tests.Services
             options.InitialDelayMs.Should().Be(200);
             options.MaxDelayMs.Should().Be(5000);
             options.PollIntervalMs.Should().Be(20, "BusOff 检出不能被 1s 级采样周期拖慢");
+            options.RefreshIntervalMs.Should().Be(200,
+                "强制刷新必须节流，避免 20ms 轮询下持续打满原生统计调用（P0-2）");
+        }
+
+        [Fact]
+        public async Task BusOffPoll_RefreshIsThrottled_NotForcedEveryPoll()
+        {
+            // P0-2 回归：BusOff 采样每次都可能按 PollIntervalMs 读取，但强制刷新驱动缓存
+            // 必须按 RefreshIntervalMs 节流；否则 20ms 轮询会对每通道每秒触发数十次原生调用。
+            var driver = new Mock<ICanService>();
+            driver.SetupGet(d => d.Capabilities).Returns(CanCapabilities.BusState);
+            driver.Setup(d => d.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            driver.Setup(d => d.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            driver.Setup(d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CanBusState.ErrorActive);
+            driver.Setup(d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+
+            var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
+            factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(driver.Object);
+
+            using var manager = new CanServiceManager(factory.Object, null, TimeSpan.FromMinutes(1));
+            manager.BusRecoveryOptions = new CanBusRecoveryOptions(
+                MaxAttempts: 2,
+                InitialDelayMs: 10,
+                MaxDelayMs: 20,
+                PollIntervalMs: 10,
+                RefreshIntervalMs: 10_000); // 10s 节流：测试窗口内只允许首次强制刷新
+
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+
+            await Task.Delay(400);
+
+            driver.Verify(
+                d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()),
+                Times.AtLeast(5),
+                "采样本身仍按 PollIntervalMs 持续进行");
+            driver.Verify(
+                d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()),
+                Times.AtMost(2),
+                "10s 节流下 400ms 内不允许每次轮询都强制刷新驱动缓存");
         }
 
         [Fact]

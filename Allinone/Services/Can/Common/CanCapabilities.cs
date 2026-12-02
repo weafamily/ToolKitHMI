@@ -53,7 +53,14 @@ namespace Allinone.Services.Can.Common
         /// <summary>总线状态（Active/Warning/Passive/BusOff）查询</summary>
         BusState = 1 << 10,
 
-        /// <summary>驱动层周期发送（含硬件周期发送能力）</summary>
+        /// <summary>
+        /// 驱动层软件周期发送（服务层 <c>ICyclicTx</c> + 软件调度器）。
+        /// <para>
+        /// 仅表示"驱动适配层实现了周期发送入口"，节拍由软件调度器（1ms 定时器 + 线程池）
+        /// 驱动，受系统负载与 GC 影响，低于 10ms 无法保证硬节拍。
+        /// </para>
+        /// <para>硬件/固件周期发送请声明 <see cref="HardwarePeriodicTx"/>，两者互不替代。</para>
+        /// </summary>
         PeriodicTx = 1 << 11,
 
         /// <summary>只听模式（Listen Only，不向总线发送 ACK）</summary>
@@ -64,5 +71,16 @@ namespace Allinone.Services.Can.Common
 
         /// <summary>可配置位时序（采样点 / TSEG / SJW；CAN FD 含 TDC 建模）</summary>
         ConfigurableBitTiming = 1 << 14,
+
+        /// <summary>
+        /// 硬件/固件周期发送（周期任务下沉到控制器，节拍不受主机软件调度影响）。
+        /// <para>
+        /// 与 <see cref="PeriodicTx"/> 语义不同：<see cref="PeriodicTx"/> 是驱动层软件调度，
+        /// 本能力位表示周期帧由硬件按位定时精度发送（通常可稳定支持 1ms 及以下周期）。
+        /// 声明后调用方应优先使用硬件周期通道，软件调度仅作降级。
+        /// </para>
+        /// <para>当前所有适配层均未实现，禁止提前声明（见能力契约测试）。</para>
+        /// </summary>
+        HardwarePeriodicTx = 1 << 15,
     }
 }

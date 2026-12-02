@@ -9,11 +9,17 @@ namespace Allinone.Services.Can.Common
     /// <param name="InitialDelayMs">首次退避时长（ms），之后按 2 倍递增</param>
     /// <param name="MaxDelayMs">单次退避上限（ms）</param>
     /// <param name="PollIntervalMs">总线状态采样周期（ms）；默认 20ms，保证 BusOff 在 ~2 次采样内被检出</param>
+    /// <param name="RefreshIntervalMs">
+    /// 强制驱动刷新诊断缓存的节流周期（ms），默认 200ms。采样本身仍按
+    /// <paramref name="PollIntervalMs"/> 进行，但只有超过该周期才绕过驱动内部采样缓存，
+    /// 避免默认 20ms 轮询下每通道每秒触发数十次原生统计调用（P0-2）。
+    /// </param>
     public sealed record CanBusRecoveryOptions(
         int MaxAttempts = 5,
         int InitialDelayMs = 200,
         int MaxDelayMs = 5000,
-        int PollIntervalMs = 20)
+        int PollIntervalMs = 20,
+        int RefreshIntervalMs = 200)
     {
         /// <summary>默认策略实例（不可变）。</summary>
         public static CanBusRecoveryOptions Default { get; } = new();

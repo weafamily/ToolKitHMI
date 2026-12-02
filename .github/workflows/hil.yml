@@ -1,0 +1,45 @@
+name: HIL
+
+# 硬件在环测试台：需要一台自托管 runner，标签 [self-hosted, windows, x64, can-hil]，
+# 并预先安装 Kvaser CANlib、TSMaster 运行时，且接入被测 CAN/CAN FD 硬件与 120Ω 终端电阻。
+# 触发方式：手动 workflow_dispatch，或每日 02:00（CST）夜间回归。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * *'
+
+concurrency:
+  group: hil
+  cancel-in-progress: false
+
+jobs:
+  hil:
+    name: Native CAN HIL regression
+    runs-on: [ self-hosted, windows, x64, can-hil ]
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Probe HIL environment
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\hil\Test-HilEnvironment.ps1 -RequireRuntimes
+
+      # 设置 ALLINONE_TEST_NATIVE_CAN=1，放行 TOSUN/Kvaser 实例化与契约测试
+      - name: Run native CAN tests
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\hil\Invoke-HilTests.ps1 -Configuration Release
+
+      - name: Upload HIL TRX
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hil-results
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/allinone-hil/**

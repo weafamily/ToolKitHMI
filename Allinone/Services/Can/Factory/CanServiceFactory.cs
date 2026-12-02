@@ -126,6 +126,8 @@ namespace Allinone.Services.Can.Factory
         }
 
         /// <summary>释放该硬件类型的缓存实例（重新注册前调用）</summary>
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000",
+            Justification = "oldService 在 try 内显式释放；分析器无法跟踪异常路径。")]
         private void InvalidateCacheFor(CanHardwareType hardwareType)
         {
             if (_cache.TryRemove(hardwareType, out var oldService))

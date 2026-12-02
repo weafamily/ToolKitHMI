@@ -1,6 +1,8 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Hardware;
 using FluentAssertions;
@@ -126,6 +128,109 @@ namespace Allinone.Tests.Services
                 .Should().BeFalse();
             IsIllegalRemoteFd(ReceivedFrame(0x1, 8, Array.Empty<byte>(), isFd: true))
                 .Should().BeFalse();
+        }
+
+        // ───────────────────────── P0-1 回归：原生调用安全约束 ─────────────────────────
+        // 这些断言不实例化原生驱动（避免依赖 TSMaster 安装），直接验证生产源码中的调用顺序与入口：
+        // 1) 致命异常路径必须先标记 _libraryFaulted，再清理回调，且不得直接触达原生层；
+        // 2) 回调注销必须带故障态短路，并统一经 RunNativeAtShutdown 串行执行；
+        // 3) 关闭阶段的断开/卸载/回调注销必须经 RunNativeAtShutdown。
+
+        private static string ReadTosunSource([CallerFilePath] string testFilePath = "")
+        {
+            var relative = Path.Combine("Allinone", "Services", "Can", "Hardware", "TosunCanService.cs");
+            // 优先从测试源码位置向上定位仓库根（不受构建输出目录影响）；
+            // 再回退到运行目录，兼容源码树被裁剪但产物与仓库同级的场景。
+            foreach (var anchor in new[] { Path.GetDirectoryName(testFilePath), AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+            {
+                var dir = string.IsNullOrEmpty(anchor) ? null : new DirectoryInfo(anchor!);
+                while (dir != null)
+                {
+                    var candidate = Path.Combine(dir.FullName, relative);
+                    if (File.Exists(candidate)) return File.ReadAllText(candidate);
+                    dir = dir.Parent;
+                }
+            }
+            throw new FileNotFoundException("找不到生产源码 TosunCanService.cs", relative);
+        }
+
+        /// <summary>从方法签名处截取一段（用于表达式体方法或只需局部窗口的场景）。</summary>
+        private static string SliceAfter(string source, string signature, int maxLength = 600)
+        {
+            int start = source.IndexOf(signature, StringComparison.Ordinal);
+            if (start < 0) throw new InvalidOperationException($"未找到: {signature}");
+            return source.Substring(start, Math.Min(maxLength, source.Length - start));
+        }
+
+        /// <summary>提取块体方法的方法体（含外层花括号），通过花括号配对确定边界。</summary>
+        private static string ExtractMethodBody(string source, string signature)
+        {
+            int start = source.IndexOf(signature, StringComparison.Ordinal);
+            if (start < 0) throw new InvalidOperationException($"未找到: {signature}");
+            int brace = source.IndexOf('{', start);
+            if (brace < 0) throw new InvalidOperationException($"方法缺少方法体: {signature}");
+
+            int depth = 0;
+            for (int i = brace; i < source.Length; i++)
+            {
+                if (source[i] == '{') depth++;
+                else if (source[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0) return source.Substring(brace, i - brace + 1);
+                }
+            }
+            throw new InvalidOperationException($"方法体不完整: {signature}");
+        }
+
+        [Fact]
+        public void FatalNativeExceptionPath_MarksFaultedFirst_AndNeverCallsNative()
+        {
+            var body = ExtractMethodBody(ReadTosunSource(), "private void HandleFatalNativeException()");
+
+            int faulted = body.IndexOf("_libraryFaulted = true", StringComparison.Ordinal);
+            int rxUnregister = body.IndexOf("UnregisterRxCallback()", StringComparison.Ordinal);
+
+            faulted.Should().BeGreaterThanOrEqualTo(0, "致命路径必须标记库已故障");
+            rxUnregister.Should().BeGreaterThanOrEqualTo(0, "致命路径仍应清理回调引用");
+            faulted.Should().BeLessThan(rxUnregister,
+                "必须先置 _libraryFaulted，UnregisterRxCallback 才会短路为“只保活、不调用原生”");
+            body.Should().NotContain("tsapp_unregister_event_canfd",
+                "致命路径不得直接调用原生 CAN 回调注销");
+            body.Should().NotContain("unregister_usb_removal_event",
+                "致命路径不得再触达原生 USB 回调注销");
+        }
+
+        [Fact]
+        public void UnregisterRxCallback_GuardsOnFaulted_AndRoutesNativeThroughShutdownEntry()
+        {
+            var body = ExtractMethodBody(ReadTosunSource(), "private bool UnregisterRxCallback()");
+
+            int guard = body.IndexOf("_libraryFaulted", StringComparison.Ordinal);
+            int nativeCall = body.IndexOf("tsapp_unregister_event_canfd", StringComparison.Ordinal);
+            int shutdownEntry = body.IndexOf("RunNativeAtShutdown(", StringComparison.Ordinal);
+
+            guard.Should().BeGreaterThanOrEqualTo(0, "必须带故障态短路");
+            nativeCall.Should().BeGreaterThanOrEqualTo(0);
+            shutdownEntry.Should().BeGreaterThanOrEqualTo(0);
+            guard.Should().BeLessThan(nativeCall, "故障态判断必须位于原生调用之前");
+            shutdownEntry.Should().BeLessThan(nativeCall,
+                "关闭阶段原生调用必须经 RunNativeAtShutdown 串行执行");
+        }
+
+        [Fact]
+        public void ShutdownCleanup_RoutesNativeCallsThroughShutdownEntry()
+        {
+            var source = ReadTosunSource();
+
+            var fini = SliceAfter(source, "private void FiniLibrary()");
+            fini.Should().Contain("RunNativeAtShutdown(", "库卸载阶段的原生调用必须经关闭入口");
+            fini.IndexOf("RunNativeAtShutdown(", StringComparison.Ordinal)
+                .Should().BeLessThan(fini.IndexOf("finalize_lib_tsmaster", StringComparison.Ordinal),
+                    "卸载调用必须位于 RunNativeAtShutdown 内");
+
+            var dispose = SliceAfter(source, "protected override void DisposeCore()", 300);
+            dispose.Should().Contain("RunNativeAtShutdown(", "最终断开必须经关闭入口");
         }
     }
 }

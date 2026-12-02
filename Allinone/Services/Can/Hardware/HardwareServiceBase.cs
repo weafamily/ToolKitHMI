@@ -486,6 +486,8 @@ namespace Allinone.Services.Can.Hardware
             _connectedChannels.TryGetValue(channel, out var generation)
                 ? () => ScheduleFaultCleanup(channel, reason, generation) : null;
 
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000",
+            Justification = "lease 所有权转移给后台任务，由 using 释放。")]
         private void ScheduleFaultCleanup(int channel, string reason, Connection generation)
         {
             if (Interlocked.Exchange(ref generation.Faulted, 1) != 0) return;
@@ -954,6 +956,27 @@ namespace Allinone.Services.Can.Hardware
             try { gate.Release(); }
             catch (ObjectDisposedException) { }
             catch (SemaphoreFullException) { }
+        }
+
+        /// <summary>
+        /// 关闭阶段执行原生调用。此时 <see cref="_nativeGuard"/> 已在 <c>FinishDisposeAsync</c> 中关闭，
+        /// 保证无在途调用且拒绝新调用，因此不能再进入租约；仅获取串行锁，保证与延迟完成的原生访问不重叠。
+        /// 仅限 <see cref="DisposeCore"/>（此时 <see cref="_nativeCallLock"/> 尚未释放）使用；
+        /// 关闭阶段的 P/Invoke 也必须经由此入口，禁止直接调用厂商 API。
+        /// </summary>
+        protected void RunNativeAtShutdown(Action nativeCall)
+        {
+            _nativeCallLock.Wait();
+            try { nativeCall(); }
+            finally { ReleaseNativeCallLock(_nativeCallLock); }
+        }
+
+        /// <summary>关闭阶段执行原生调用（有返回值），语义同 <see cref="RunNativeAtShutdown(Action)"/>。</summary>
+        protected T RunNativeAtShutdown<T>(Func<T> nativeCall)
+        {
+            _nativeCallLock.Wait();
+            try { return nativeCall(); }
+            finally { ReleaseNativeCallLock(_nativeCallLock); }
         }
 
         /// <summary>
