@@ -104,9 +104,10 @@ namespace Allinone.Services.Uds.Core
         {
             var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
             Transition(IsoTpState.SendSF_WaitResponse);
+            // N_As 是「发送确认超时上限」而非必须的发送后睡眠；适配器 SendAsync 返回即
+            // 表示帧已交付驱动，此处不再插入固定延时（原 25ms 会直接叠加到每次请求的响应延迟上）。
             await _adapter.SendAsync(_txId, frame, IsExtendedId(_txId), isCanFd, isCanFd && FdBrs, ct);
             LogFrame(IsoTpFrameDirection.Send, _txId, frame);
-            await Task.Delay(UdsTiming.N_AsMs, ct);
             Transition(IsoTpState.Idle);
         }
 

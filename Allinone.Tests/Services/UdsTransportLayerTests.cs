@@ -130,5 +130,26 @@ namespace Allinone.Tests.Services
             calls.Count(c => c == "BeginReceive").Should().Be(UdsTiming.MaxRetries + 1,
                 "每轮重试都须重新注册等待者（上一轮的等待者已随重试被清理）");
         }
+
+        [Fact]
+        public async Task SendFramesWithoutWaitAsync_FunctionalAddressing_NoFixedPostSendDelay()
+        {
+            // 回归：功能寻址「只发不等」路径曾在发送后固定 Task.Delay(N_AsMs=25ms)，
+            // 若包装层再叠一层则每次调用白等约 50ms。N_As 是发送确认超时上限，不是发送后必须的睡眠。
+            var (adapter, _, _) = BuildAdapter();
+            var transport = BuildTransport(adapter.Object);
+
+            const int sends = 20;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < sends; i++)
+                await transport.SendFramesWithoutWaitAsync(0x7DF, Request(), CancellationToken.None);
+            sw.Stop();
+
+            adapter.Verify(a => a.SendAsync(0x7DF, It.IsAny<byte[]>(), It.IsAny<bool>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(sends));
+            // 旧实现：20 × 25ms（叠加路径约 50ms）= 500ms~1000ms；修复后仅剩调用开销
+            sw.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(250),
+                "发送后不得插入固定 N_As(25ms) 延时，否则每次功能寻址都被无谓拖慢");
+        }
     }
 }

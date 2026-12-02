@@ -139,13 +139,12 @@ namespace Allinone.Services.Uds.Core
                     if (!isMultiFrame)
                     {
                         // 响应早到竞态修复（单帧）：接收等待者必须在请求上总线<b>之前</b>注册。
-                        // 原实现为「先发送 → 再注册接收」，而发送内含 N_AsMs(25ms) 延时，
-                        // 窗口宽达数十毫秒——ECU 的亚毫秒级响应会落在此窗口内，被 OnMessageReceived
+                        // 原实现为「先发送 → 再注册接收」，发送完成到注册之间即使只有微秒级窗口，
+                        // ECU 的亚毫秒级响应也可能落在此窗口内，被 OnMessageReceived
                         // 当作无等待者的帧直接丢弃（也未进帧缓存兜底，因该 CAN ID 尚无队列条目），
                         // 必然耗尽 P2 超时并重发一次。
                         // 注册与计时解耦：BeginReceive 只入队等待者（不起算计时），
-                        // WaitAsync 在发送完成后才起算响应超时——ECU 仍获得完整 timeoutMs，
-                        // 不被发送耗时 N_AsMs 吃掉。
+                        // WaitAsync 在发送完成后才起算响应超时——ECU 仍获得完整 timeoutMs。
                         using var rxHandle = _adapter.BeginReceive(_rxId, ct);
 
                         await sendStm.SendAsync(data, ct);
@@ -271,8 +270,8 @@ namespace Allinone.Services.Uds.Core
 
             var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
             bool isExtendedId = canId > 0x7FF;
+            // 功能寻址只发不等：不得在发送后插入固定 N_As 睡眠（每次调用白等 25ms）。
             await _adapter.SendAsync(canId, frame, isExtendedId, isCanFd, isCanFd && FdBrs, ct);
-            await Task.Delay(UdsTiming.N_AsMs, ct);
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -287,7 +286,6 @@ namespace Allinone.Services.Uds.Core
         {
             var stm = CreateStateMachine();
             await stm.SendAsync(data, ct);
-            await Task.Delay(UdsTiming.N_AsMs, ct);
         }
 
         private void ThrowIfNotOpen()
