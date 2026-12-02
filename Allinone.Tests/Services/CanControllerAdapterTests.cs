@@ -133,13 +133,13 @@ namespace Allinone.Tests.Services
             var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
             CanMessage? captured = null;
             CanSendOptions capturedOptions = default;
-            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            canMock.Setup(m => m.SendFrameAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, options, _) =>
                 {
                     captured = msg;
                     capturedOptions = options;
                 })
-                .ReturnsAsync(true);
+                .ReturnsAsync(CanSendResult.Ok(delivery: CanTxDelivery.BusAck));
 
             var adapter = new CanControllerAdapter(canMock.Object);
             adapter.Open(0, 0x7E0, RxId);
@@ -153,6 +153,40 @@ namespace Allinone.Tests.Services
                 captured.IsExtended.Should().Be(isExtended);
                 // P1-5：UDS 请求必须走高优先级保留通道，避免被周期帧洪峰淘汰
                 capturedOptions.Priority.Should().Be(CanSendPriority.High);
+                // P2-3：诊断请求请求总线 ACK，驱动支持时才能区分"已上总线"与"仅入队"
+                capturedOptions.WaitForAck.Should().BeTrue();
+                adapter.LastTxDelivery.Should().Be(CanTxDelivery.BusAck);
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
+        [Theory]
+        [InlineData(CanSendStatus.NotConnected, "未连接")]
+        [InlineData(CanSendStatus.QueueFull, "队列已满")]
+        [InlineData(CanSendStatus.BusOff, "BusOff")]
+        public async Task SendAsync_FailureClassification_IsPreservedInException(
+            CanSendStatus status, string expectedFragment)
+        {
+            // P2-3：失败原因不能被压扁成同一条笼统消息
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            canMock.Setup(m => m.SendFrameAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CanSendResult.Fail(status, "driver-detail"));
+
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                var act = () => adapter.SendAsync(0x7E0, new byte[] { 0x02, 0x10, 0x03 }, isExtended: false);
+
+                var ex = await act.Should().ThrowAsync<CanServiceException>();
+                ex.Which.Message.Should().Contain(expectedFragment);
+                ex.Which.Message.Should().Contain("driver-detail");
+                ex.Which.SendStatus.Should().Be(status);
+                adapter.LastTxDelivery.Should().Be(CanTxDelivery.None);
             }
             finally
             {

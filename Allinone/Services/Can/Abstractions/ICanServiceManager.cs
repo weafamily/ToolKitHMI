@@ -133,6 +133,17 @@ namespace Allinone.Services.Can.Abstractions
         Task<CanSendResult> SendFrameAsync(CanMessage message, CancellationToken ct = default);
 
         /// <summary>
+        /// 发送单帧并返回带失败分类与投递语义的详细结果（可指定优先级/是否等待总线 ACK）。
+        /// <para>
+        /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径。诊断请求可请求 ACK：
+        /// 支持确认的驱动返回 <see cref="CanTxDelivery.BusAck"/>，不支持的驱动降级为
+        /// <see cref="CanTxDelivery.Queued"/>，调用方据此区分“已上总线”与“仅入队”。
+        /// </para>
+        /// </summary>
+        Task<CanSendResult> SendFrameAsync(
+            CanMessage message, CanSendOptions options, CancellationToken ct = default);
+
+        /// <summary>
         /// 从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。
         /// 仅 TOSUN 驱动下生效；其他驱动直接返回 false。
         /// 修复 P1：失败时通过此方法返回值通知 UI，CanChannels 保留过期数据的"静默失败"问题。

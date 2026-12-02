@@ -190,6 +190,13 @@ namespace Allinone.Services.Uds.Adapter
             }
         }
 
+        /// <summary>
+        /// 最近一次 UDS 发送的投递语义（P2-3）：
+        /// <see cref="CanTxDelivery.BusAck"/> = 驱动确认已收到总线 ACK；
+        /// <see cref="CanTxDelivery.Queued"/> = 驱动不支持/未确认 ACK（如 TOSUN）。
+        /// </summary>
+        public CanTxDelivery LastTxDelivery { get; private set; }
+
         public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
@@ -239,20 +246,41 @@ namespace Allinone.Services.Uds.Adapter
                         (isExtended ? " EXT" : "") +
                         $" {BitConverter.ToString(data).Replace("-", " ")}");
             // P1-5：UDS 请求走高优先级保留通道，避免被周期帧洪峰按 DropOldest 淘汰
-            var sent = await _canManager.SendAsync(msg, CanSendOptions.HighPriority, ct);
-            if (!sent)
+            // P2-3：改用详细结果接口——请求总线 ACK（驱动不支持时降级 Queued），
+            // 并把失败分类（未连接/队列满/超时/BusOff…）带回 UDS 层，而不是只拿一个 bool。
+            var result = await _canManager.SendFrameAsync(msg, CanSendOptions.HighPriorityWithAck(), ct);
+            LastTxDelivery = result.Delivery;
+            if (!result.IsSuccess)
             {
                 // 只听模式：不是硬件/队列故障，而是策略性禁发——抛出专用异常让上层立即停止重试
                 if (_canManager.IsListenOnly((int)_channel))
                     throw new CanWriteSuppressedException(
                         $"只听模式(ListenOnly)下禁止发送 UDS 报文 (ID=0x{canId:X})");
 
-                // false 三种来源：入队被拒绝（队列关闭）/ 条目被淘汰（队列满 DropOldest）/ 硬件发送失败
-                var errorMsg = $"UDS 发送失败：CAN 报文未能成功发送（队列不可用/被淘汰/硬件发送失败）(ID=0x{canId:X})";
+                string reason = result.Status switch
+                {
+                    CanSendStatus.NotConnected => "通道未连接或正在关闭",
+                    CanSendStatus.NotSupported => "当前驱动不支持该发送方式",
+                    CanSendStatus.QueueFull => "高优先级发送队列已满（可重试）",
+                    CanSendStatus.QueueEvicted => "发送条目在排队期间被淘汰",
+                    CanSendStatus.QueueClosed => "发送队列已关闭",
+                    CanSendStatus.Timeout => "驱动发送超时（未收到总线 ACK）",
+                    CanSendStatus.ArbitrationLost => "仲裁丢失",
+                    CanSendStatus.BusOff => "控制器 BusOff，无法发送",
+                    CanSendStatus.InvalidFrame => "帧参数非法",
+                    _ => "驱动发送失败",
+                };
+                string detailSuffix = string.IsNullOrEmpty(result.Detail) ? string.Empty : $"；{result.Detail}";
+                var errorMsg = $"UDS 发送失败：{reason}{detailSuffix} (ID=0x{canId:X}, {result.Status})";
                 _log?.Error($"[Adapter] {errorMsg}");
                 ErrorOccurred?.Invoke(errorMsg, null, UdsErrorKind.DiagnosticError);
-                throw new CanServiceException(errorMsg);
+                throw result.Exception is { } inner
+                    ? new CanServiceException(errorMsg, inner, sendStatus: result.Status)
+                    : new CanServiceException(errorMsg, sendStatus: result.Status);
             }
+
+            if (_log?.IsDebugEnabled == true)
+                _log.Debug($"[Adapter] TX 完成 ID=0x{canId:X} delivery={result.Delivery}");
         }
 
         public async Task<byte[]> ReceiveAsync(uint canId, int timeoutMs, CancellationToken ct = default)
