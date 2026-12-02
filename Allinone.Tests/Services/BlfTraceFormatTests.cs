@@ -59,7 +59,8 @@ namespace Allinone.Tests.Services
                     writer.Write(Frame(0x101, new byte[] { 0x02 }, startUs + 10_000));
                     writer.Flush();
 
-                    // 录制尚未结束时读取文件头：统计必须与已落盘内容一致（崩溃/断电可恢复）
+                    // 录制尚未结束时读取文件头：统计必须与已写入内容一致
+                    // （进程级崩溃后仍可读；掉电持久由 Dispose 的 FlushToDisk 保证）
                     byte[] live = ReadWhileWriting(path);
                     Encoding.ASCII.GetString(live, 0, 4).Should().Be("LOGG");
                     BinaryPrimitives.ReadUInt32LittleEndian(live.AsSpan(32)).Should().Be(2);

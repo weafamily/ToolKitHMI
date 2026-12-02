@@ -92,7 +92,12 @@ namespace Allinone.Services.Can.Trace
                 FlushContainer();
         }
 
-        /// <summary>把当前缓冲区落盘为一个容器并刷盘。</summary>
+        /// <summary>
+        /// 把当前缓冲区落盘为一个容器并刷新到操作系统缓冲。
+        /// <b>不保证掉电持久</b>：录制过程中的周期性刷新刻意不做 FlushToDisk，
+        /// 否则每 256 帧一次磁盘同步会拖慢录制写循环并放大丢帧；
+        /// 录制正常结束时由 <see cref="Dispose"/> 执行 FlushToDisk。
+        /// </summary>
         public void Flush()
         {
             FlushContainer();
@@ -110,7 +115,8 @@ namespace Allinone.Services.Can.Trace
             {
                 FlushContainer();
                 WriteFileHeader();
-                _stream.Flush();
+                // 成品文件持久化：正常停止录制时保证内容真正落到磁盘（掉电/系统崩溃后仍可读）。
+                _stream.Flush(flushToDisk: true);
             }
             finally
             {
@@ -161,7 +167,9 @@ namespace Allinone.Services.Can.Trace
             _objectCount += _pendingObjectCount;
             _pendingObjectCount = 0;
 
-            // 每落盘一个容器就回写文件头：录制中途崩溃/断电时，文件头统计仍与磁盘内容一致。
+            // 每落盘一个容器就回写文件头：保证文件头统计与已写入内容一致。
+            // 注意这是操作系统缓冲级一致——进程崩溃（OS 未重启）后文件仍完整可读；
+            // 断电一致性由 Dispose 的 FlushToDisk 保证，运行期不做同步刷盘。
             WriteFileHeader();
         }
 
