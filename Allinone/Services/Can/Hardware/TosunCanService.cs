@@ -1400,6 +1400,9 @@ namespace Allinone.Services.Can.Hardware
                 lock (_globalSessionLock)
                 {
                 ReserveConnection();
+                // P1-5：回滚路径需要映射参数；catch 块不可见 try 内的局部变量，故提前声明。
+                TLIBApplicationChannelType appChannelType = default;
+                TLIBBusToolDeviceType deviceType = default;
                 try
                 {
                     // ========== Step 1: 解析映射参数（唯一来源 = TSCAN server 真实缓存映射） ==========
@@ -1433,8 +1436,8 @@ namespace Allinone.Services.Can.Hardware
                     int hwChannel = targetMapping.HardwareChannel;
                     var deviceSubType = (TLIB_TS_Device_Sub_Type)targetMapping.TosunDeviceSubType;
                     string deviceName = targetMapping.HardwareDeviceName;
-                    var deviceType = (TLIBBusToolDeviceType)targetMapping.HardwareDeviceType;
-                    var appChannelType = (TLIBApplicationChannelType)targetMapping.AppChannelType;
+                    deviceType = (TLIBBusToolDeviceType)targetMapping.HardwareDeviceType;
+                    appChannelType = (TLIBApplicationChannelType)targetMapping.AppChannelType;
                     _log?.Info($"[TOSUN] 映射参数来源=server缓存: hwIdx={hwIdx}, hwCh={hwChannel}, " +
                                $"devSubType={deviceSubType}, devName={deviceName}, " +
                                $"devType={deviceType}, appChType={appChannelType}");
@@ -1525,7 +1528,13 @@ namespace Allinone.Services.Can.Hardware
                     // TSMaster 的 tsapp_configure_baudrate_can / _canfd 第 2/3 参数需要 kbps，
                     // config.Baudrate / FdBaudrate 规范单位为 bps，此处按 /1000.0f 转换为 kbps，
                     // 仅作用于 TSMaster 边界，Kvaser 侧代码（直接使用 bps）完全不受影响。
-                    ConfigureChannelBaudrateLocked(config);
+                    // 波特率/FD 配置失败时映射已下发：撤销映射，避免残留映射被后续全局连接误带上线。
+                    try { ConfigureChannelBaudrateLocked(config); }
+                    catch
+                    {
+                        TryRollbackMapping(config.ChannelNumber, appChannelType, deviceType);
+                        throw;
+                    }
 
                     // 位时序告警与 FD 数据段配置已收敛到 ConfigureChannelBaudrateLocked。
 
@@ -1541,20 +1550,7 @@ namespace Allinone.Services.Can.Hardware
                         if (ret != 0)
                         {
                             // 回滚映射：连接失败时清理已设置的映射，避免残留错误映射影响后续连接
-                            try
-                            {
-                                RunNative(() => OfficialTsMasterApi.tsapp_set_mapping_verbose(
-                                    _appName, appChannelType,
-                                    config.ChannelNumber, "",  // 空设备名 = 无效映射
-                                    deviceType, 0, 0, 0, false));
-                                _log?.Info($"[TOSUN] 连接失败，已回滚通道 {config.ChannelNumber} 的映射");
-                            }
-                            catch (Exception rollbackEx)
-                            {
-                                // P2-1：回滚失败不影响主流程，但需记录便于诊断
-                                LogDebug($"[TOSUN] 连接失败后回滚映射异常: {rollbackEx.Message}");
-                            }
-
+                            TryRollbackMapping(config.ChannelNumber, appChannelType, deviceType);
                             int hwCount = 0;
                             try { RunNative(() => OfficialTsMasterApi.tsapp_enumerate_hw_devices(ref hwCount)); }
                             catch (Exception ex)
@@ -1634,14 +1630,20 @@ namespace Allinone.Services.Can.Hardware
                     _log?.Error($"[TOSUN] 可能原因: TSMaster 驱动崩溃、设备断开、进程位宽不匹配或硬件故障");
                     _log?.Error($"[TOSUN] 建议: 1)确认 TSMaster 已正确安装且版本匹配 2)检查物理设备连接 3)重启应用重试");
                     HandleFatalNativeException();
-                    return false;
+                    // P1-5：原生状态未知已由 HandleFatalNativeException 标记为断开未确认；
+                    // 必须抛错而不是返回 false，否则上层会误判“未连接”而跳过后续断开。
+                    throw new CanServiceException(
+                        $"CH{config.ChannelNumber} 连接时发生内存访问异常，原生库状态未知，需重启应用",
+                        ex, hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
                 }
                 catch (SEHException ex)
                 {
                     _log?.Error($"[TOSUN] CH{config.ChannelNumber} 连接时发生原生异常 (SEHException): {ex.Message}");
                     _log?.Error($"[TOSUN] 可能原因: TSMaster 底层驱动异常、COM 对象损坏或内存损坏");
                     HandleFatalNativeException();
-                    return false;
+                    throw new CanServiceException(
+                        $"CH{config.ChannelNumber} 连接时发生原生异常，原生库状态未知，需重启应用",
+                        ex, hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
                 }
                 catch (CanServiceException)
                 {
@@ -1651,7 +1653,12 @@ namespace Allinone.Services.Can.Hardware
                 {
                     _log?.Error($"[TOSUN] CH{config.ChannelNumber} 连接时发生未预期异常: {ex.GetType().Name}: {ex.Message}");
                     _log?.Error($"[TOSUN] StackTrace: {ex.StackTrace}");
-                    return false;
+                    // P1-5：异常可能发生在原生映射/波特率/全局连接已生效之后，
+                    // 必须事务式回滚；返回 false 会让 Manager 误判“未连接”而跳过断开。
+                    RollbackFailedConnectLocked(config, appChannelType, deviceType);
+                    throw new CanServiceException(
+                        $"CH{config.ChannelNumber} 连接失败（已回滚）: {ex.GetType().Name}: {ex.Message}",
+                        ex, hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
                 }
                 finally
                 {
@@ -1710,6 +1717,94 @@ namespace Allinone.Services.Can.Hardware
                 ReleaseConnectionIfIdle();
             }
             _log?.Info($"[TOSUN] CH{channel} 已断开");
+        }
+
+        /// <summary>
+        /// 撤销单通道映射（空设备名 = 无效映射）。
+        /// 仅记日志、不向上抛（致命异常除外），保证调用方仍能拿到真实连接失败原因。
+        /// </summary>
+        private void TryRollbackMapping(
+            int channel, TLIBApplicationChannelType appChannelType, TLIBBusToolDeviceType deviceType)
+        {
+            try
+            {
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_set_mapping_verbose(
+                    _appName, appChannelType, channel, "", deviceType, 0, 0, 0, false));
+                if (ret == 0)
+                    _log?.Info($"[TOSUN] 已回滚通道 {channel} 的映射");
+                else
+                    _log?.Warn($"[TOSUN] 回滚通道 {channel} 映射失败 ret={ret}（{GetTsMasterErrorDescription(ret)}）");
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Warn($"[TOSUN] 回滚通道 {channel} 映射异常: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// P1-5：连接流程抛出非预期异常后的状态回滚。
+        /// 异常可能发生在映射、波特率、全局连接或通道登记之后，按已生效层级逐级撤销：
+        /// 通道已登记 → 断开该通道；全局已连接 → 全局断开；仅下发了映射/波特率 → 撤销映射。
+        /// 任一步无法确认即置 <c>_disconnectPending</c>，由 <see cref="EnsureDisconnectConfirmed"/>
+        /// 阻止后续配置并要求显式断开，而不是把“原生已连接”谎报成“从未连接”。
+        /// 调用方必须持有 <c>_globalSessionLock</c>。
+        /// </summary>
+        private void RollbackFailedConnectLocked(
+            CanChannelConfig config, TLIBApplicationChannelType appChannelType, TLIBBusToolDeviceType deviceType)
+        {
+            int channel = config.ChannelNumber;
+            bool channelOpen, hasOtherOpenChannels;
+            lock (_chLock)
+            {
+                channelOpen = _channels.TryGetValue(channel, out var ctx) && ctx.IsOpen;
+                // 新增通道走全局重放路径时，其它通道可能仍处于打开状态：此时绝不能全局断开。
+                hasOtherOpenChannels = _channels.Values.Any(c => c.IsOpen && c.Channel != channel);
+            }
+
+            if (channelOpen)
+            {
+                // 通道已登记：走标准断开路径（含最后一个通道时的全局断开与 USB 事件注销）。
+                try
+                {
+                    DisconnectChannelCore(channel, () => RunNative(OfficialTsMasterApi.tsapp_disconnect));
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    _disconnectPending = true;
+                    _log?.Error($"[TOSUN] CH{channel} 连接失败后回滚断开未确认: {ex.Message}");
+                    return;
+                }
+            }
+
+            if (!hasOtherOpenChannels && (_isGloballyConnected || _disconnectPending))
+            {
+                _disconnectPending = true;
+                try
+                {
+                    int ret = RunNative(OfficialTsMasterApi.tsapp_disconnect);
+                    if (ret == 0)
+                    {
+                        _isGloballyConnected = false;
+                        _disconnectPending = false;
+                        _declaredChannelCount = 0;
+                        _log?.Info("[TOSUN] 连接失败后已回滚全局连接");
+                    }
+                    else
+                    {
+                        _log?.Error($"[TOSUN] 连接失败后回滚全局断开失败 ret={ret}（{GetTsMasterErrorDescription(ret)}），保持断开未确认");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                    _log?.Error($"[TOSUN] 连接失败后回滚全局断开异常，保持断开未确认: {ex.Message}");
+                }
+            }
+
+            TryRollbackMapping(channel, appChannelType, deviceType);
         }
 
         /// <summary>
