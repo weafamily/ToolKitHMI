@@ -54,6 +54,22 @@ namespace Allinone.Services.Can.Trace
             _writer.WriteLine(FormatFrame(frame, _startUnixUs));
         }
 
+        /// <summary>
+        /// 写入丢帧间隔注释（P1-2）：队列溢出导致的缺失帧以 <c>//</c> 注释行记录，
+        /// 避免 Trace 看起来连续；注释行不参与帧解析，兼容 CANalyzer / python-can 等读取器。
+        /// </summary>
+        /// <param name="droppedFrames">本次间隔中丢失的帧数（≤0 时忽略）</param>
+        public void WriteGap(long droppedFrames)
+        {
+            if (droppedFrames <= 0)
+                return;
+
+            long deltaUs = Math.Max(0, CanTime.NowUnixMicroseconds() - _startUnixUs);
+            _writer.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"// {deltaUs / 1_000_000.0:F6}s {droppedFrames} frame(s) dropped (trace queue overflow)"));
+        }
+
         /// <summary>刷盘（由录制器周期性调用）。</summary>
         public void Flush() => _writer.Flush();
 

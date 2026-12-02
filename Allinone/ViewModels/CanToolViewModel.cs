@@ -203,6 +203,12 @@ namespace Allinone.ViewModels
         /// <summary>统计栏统一占位符：不支持 / 未连接 / 未知一律显示该值，避免各处出现 "--" 与 "-- 单位" 混用。</summary>
         private const string StatPlaceholder = "--";
         private long _droppedCount;
+
+        // P1-2 丢帧可观测：2 秒轮询对比各层丢弃计数，增量即告警（不静默丢数据）
+        private long _lastDispatchDropped;
+        private long _lastTraceDropped;
+        private long _lastUiDropped;
+        private long _dispatchDroppedAtRecordStart;
         private readonly ConcurrentDictionary<string, CanMessageModel> _mergeDict = new();
         // 时间戳统一基准：接收侧（Kvaser/TOSUN → CanTimestampMapper）与发送侧（此处）
         // 的 CanMessage.TimestampUs 均为"进程相对微秒"，统一由 CanTime 提供同一 Stopwatch 纪元，
@@ -601,6 +607,11 @@ namespace Allinone.ViewModels
                 var format = CanTraceFormatDetector.FromPath(dialog.FileName);
                 _traceRecorder.Start(dialog.FileName, format);
                 IsRecording = true;
+                // 记录本次录制起点：用于收尾时统计"文件缺口"（派发层丢的帧到不了录制器）
+                _dispatchDroppedAtRecordStart = GetDispatchDropped();
+                _lastDispatchDropped = _dispatchDroppedAtRecordStart;
+                _lastTraceDropped = 0;
+                _lastUiDropped = Interlocked.Read(ref _droppedCount);
                 TraceStatusText = "Trace: 录制中 0 帧";
                 LogInfo($"[CAN] Trace 录制开始: {dialog.FileName} ({format})");
             }
@@ -626,6 +637,11 @@ namespace Allinone.ViewModels
             IsRecording = false;
             var stats = await _traceRecorder.StopAsync();
 
+            // P1-2：录制期间派发层丢掉的帧根本到不了录制器，必须在收尾时显式记录文件缺口
+            long dispatchGap = Math.Max(0, GetDispatchDropped() - _dispatchDroppedAtRecordStart);
+            if (stats.DroppedCount > 0 || dispatchGap > 0)
+                LogWarn($"[CAN] Trace 录制存在缺口：Trace 队列丢弃 {stats.DroppedCount} 帧，派发队列丢弃 {dispatchGap} 帧，文件中缺少对应帧");
+
             if (stats.HasError)
             {
                 TraceStatusText = "Trace: 已停止（写入异常）";
@@ -641,6 +657,8 @@ namespace Allinone.ViewModels
         /// <summary>刷新录制状态文本（由现有 2 秒统计定时器调用，避免额外定时器）。</summary>
         private void UpdateTraceStatus()
         {
+            ReportDropIncrements();
+
             if (IsRecording && _traceRecorder is { IsRecording: false })
             {
                 // 后台写盘循环异常结束会自行回到空闲态；UI 必须同步回滚，
@@ -653,8 +671,51 @@ namespace Allinone.ViewModels
             else if (_traceRecorder is { IsRecording: true } recorder)
             {
                 string dropped = recorder.DroppedCount > 0 ? $"（丢弃 {recorder.DroppedCount}）" : string.Empty;
-                TraceStatusText = $"Trace: 录制中 {recorder.RecordedCount} 帧{dropped}";
+                string pipeline = _lastDispatchDropped > 0 || _lastUiDropped > 0
+                    ? $"（派发丢 {_lastDispatchDropped} / UI 丢 {_lastUiDropped}）"
+                    : string.Empty;
+                TraceStatusText = $"Trace: 录制中 {recorder.RecordedCount} 帧{dropped}{pipeline}";
             }
+        }
+
+        /// <summary>
+        /// P1-2：派发队列 / Trace 队列 / UI 缓冲任一丢弃计数增长时告警，并在未录制时把累计值显示到状态栏，
+        /// 避免高负载下丢帧只停留在内部计数里（原来 <see cref="CanMetricsSnapshot.Dispatch"/> 无人消费）。
+        /// </summary>
+        private void ReportDropIncrements()
+        {
+            try
+            {
+                long dispatch = GetDispatchDropped();
+                long trace = _traceRecorder?.DroppedCount ?? 0;
+                long ui = Interlocked.Read(ref _droppedCount);
+
+                long deltaDispatch = dispatch - _lastDispatchDropped;
+                long deltaTrace = trace - _lastTraceDropped;
+                long deltaUi = ui - _lastUiDropped;
+                if (deltaDispatch <= 0 && deltaTrace <= 0 && deltaUi <= 0)
+                    return;
+
+                _lastDispatchDropped = dispatch;
+                _lastTraceDropped = trace;
+                _lastUiDropped = ui;
+
+                LogWarn($"[CAN] 丢帧告警：派发队列 +{deltaDispatch}（累计 {dispatch}），Trace 队列 +{deltaTrace}（累计 {trace}），UI 缓冲 +{deltaUi}（累计 {ui}）");
+
+                if (!IsRecording)
+                    TraceStatusText = $"Trace: 未录制（丢帧 派发 {dispatch} / UI {ui}）";
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"[CAN] 丢帧统计读取失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>读取派发层累计丢弃数；未连接/指标不可用时不制造假增量。</summary>
+        private long GetDispatchDropped()
+        {
+            try { return _canManager.GetMetricsSnapshot().Dispatch.Dropped; }
+            catch (Exception) { return _lastDispatchDropped; }
         }
 
         /// <summary>后台写盘异常后的收尾：释放记录器资源并把具体错误回显到状态栏/日志。</summary>

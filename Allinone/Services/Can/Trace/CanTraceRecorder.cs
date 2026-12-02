@@ -47,6 +47,12 @@ namespace Allinone.Services.Can.Trace
         private int _state;
         private long _recordedCount;
         private long _droppedCount;
+
+        /// <summary>
+        /// 尚未写入文件的丢帧数（P1-2）：队列满丢弃时累加，下一条成功写盘前以注释形式记录，
+        /// 使 Trace 文件本身可看出缺口，而不是只在统计里体现。
+        /// </summary>
+        private long _pendingGapFrames;
         private Exception? _lastError;
 
         /// <inheritdoc />
@@ -82,6 +88,7 @@ namespace Allinone.Services.Can.Trace
                 _startUnixUs = CanTime.NowUnixMicroseconds();
                 Interlocked.Exchange(ref _recordedCount, 0);
                 Interlocked.Exchange(ref _droppedCount, 0);
+                Interlocked.Exchange(ref _pendingGapFrames, 0);
 
                 try
                 {
@@ -153,7 +160,10 @@ namespace Allinone.Services.Can.Trace
             var frame = CreateFrame(message, unixTimeUs, decodedSignals);
 
             if (!channel.Writer.TryWrite(frame))
+            {
                 Interlocked.Increment(ref _droppedCount);
+                Interlocked.Increment(ref _pendingGapFrames);
+            }
         }
 
         /// <summary>
@@ -269,6 +279,7 @@ namespace Allinone.Services.Can.Trace
                 {
                     while (reader.TryRead(out var frame))
                     {
+                        WritePendingGap();
                         WriteFrame(frame);
                         Interlocked.Increment(ref _recordedCount);
 
@@ -289,6 +300,9 @@ namespace Allinone.Services.Can.Trace
             }
             finally
             {
+                try { WritePendingGap(); }
+                catch (Exception ex) { _lastError ??= ex; }
+
                 try { FlushWriters(); }
                 catch (Exception ex) { _lastError ??= ex; }
 
@@ -304,6 +318,18 @@ namespace Allinone.Services.Can.Trace
                 _ascWriter.Write(frame);
             else
                 _textWriter!.WriteLine(FormatEntry(frame, _format));
+        }
+
+        /// <summary>
+        /// 把累计丢帧数写成格式允许的缺口标记（P1-2）。
+        /// 仅 ASC 文本支持注释行；CSV/candump/BLF 保持格式兼容，丢帧由
+        /// <see cref="DroppedCount"/>、状态栏与日志告警体现，不破坏文件可解析性。
+        /// </summary>
+        private void WritePendingGap()
+        {
+            long gap = Interlocked.Exchange(ref _pendingGapFrames, 0);
+            if (gap > 0)
+                _ascWriter?.WriteGap(gap);
         }
 
         private void FlushWriters()

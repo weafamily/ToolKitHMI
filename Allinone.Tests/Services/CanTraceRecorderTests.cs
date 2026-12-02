@@ -1,6 +1,7 @@
 using System;
-using System.Runtime.InteropServices;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Trace;
@@ -114,6 +115,36 @@ namespace Allinone.Tests.Services
                 var act = () => recorder.Start(path, CanTraceFormat.Csv);
 
                 act.Should().Throw<InvalidOperationException>();
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
+        public void Asc_WriteGap_EmitsCommentMarker_AndKeepsFrameLinesParseable()
+        {
+            // P1-2：队列溢出丢帧必须在 ASC 文件里留下缺口标记，避免 Trace 看起来连续。
+            string path = CreateTempPath(".asc");
+            const long start = 1_700_000_000_000_000;
+
+            try
+            {
+                using (var writer = new AscTraceWriter(path, start))
+                {
+                    writer.WriteGap(5);
+                    writer.Write(new CanTraceFrame(
+                        start + 1_000_000, 0, 0x123, false, false, false, false,
+                        CanDirectionType.Rx, new byte[] { 0x11, 0x22 }));
+                }
+
+                string[] lines = File.ReadAllLines(path);
+                lines.Should().Contain(line => line.Contains("//") && line.Contains("5 frame(s) dropped"),
+                    "丢帧应以注释行标注缺口");
+                lines.Should().Contain(line => line.Contains("123") && line.Contains("Rx") && line.Contains("11 22"),
+                    "注释行不得影响正常帧行格式");
+                lines.Last().Should().Be("End TriggerBlock");
             }
             finally
             {

@@ -2,8 +2,10 @@ using System;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using NLog;
 using NLog.Config;
+using NLog.Targets.Wrappers;
 using Allinone.Globals;
 using Allinone.Services.Logging.Abstractions;
 
@@ -17,6 +19,14 @@ namespace Allinone.Services.Logging
         private readonly string _fallbackLogPath;
         private readonly object _fallbackLock = new();
         private bool _disposed;
+        private AsyncTargetWrapper? _fileAsyncWrapper;
+        private long _droppedLogEventCount;
+
+        /// <summary>
+        /// 因异步日志队列溢出被丢弃的日志条数（P1-2 可观测）。
+        /// 配置为 overflowAction="Discard" 保护热路径，但丢弃不再静默：事件回调限频写 fallback 文件。
+        /// </summary>
+        public long DroppedLogEventCount => Interlocked.Read(ref _droppedLogEventCount);
 
         /// <summary>
         /// 静态兜底实例（规则 6.4）：供无构造注入通道的基础设施类
@@ -61,6 +71,7 @@ namespace Allinone.Services.Logging
 
                 _logger = LogManager.GetLogger(LoggerName);
                 _useNLog = _logger != null;
+                AttachOverflowWatcher();
             }
             catch (Exception) // 日志兜底：故障源即日志通道自身（NLog 初始化失败），无日志可写（AGENTS §5.2.1-4）
             {
@@ -76,6 +87,7 @@ namespace Allinone.Services.Logging
         {
             try
             {
+                DetachOverflowWatcher();
                 if (_useNLog)
                 {
                     LogManager.Flush(TimeSpan.FromSeconds(2));
@@ -83,6 +95,41 @@ namespace Allinone.Services.Logging
                 }
             }
             catch (Exception) { } // 日志兜底：故障源即日志通道自身，无日志可写（AGENTS §5.2.1-4）
+        }
+
+        /// <summary>
+        /// 订阅异步日志队列丢弃事件（P1-2）：overflowAction="Discard" 保护热路径不阻塞，
+        /// 但队列满时不再静默——限频写 fallback 文件（不写回 NLog，避免满队列上递归放大）。
+        /// </summary>
+        private void AttachOverflowWatcher()
+        {
+            var wrapper = LogManager.Configuration?.FindTargetByName<AsyncTargetWrapper>("fileLog");
+            if (wrapper == null)
+                return;
+
+            _fileAsyncWrapper = wrapper;
+            wrapper.LogEventDropped += OnLogEventDropped;
+        }
+
+        private void DetachOverflowWatcher()
+        {
+            var wrapper = _fileAsyncWrapper;
+            if (wrapper == null)
+                return;
+
+            wrapper.LogEventDropped -= OnLogEventDropped;
+            _fileAsyncWrapper = null;
+        }
+
+        private void OnLogEventDropped(object? sender, LogEventDroppedEventArgs e)
+        {
+            long dropped = Interlocked.Increment(ref _droppedLogEventCount);
+
+            // 限频：日志队列已满时逐条写 fallback 会放大 I/O，只保留首次与每 1000 条一次
+            if (dropped != 1 && dropped % 1000 != 0)
+                return;
+
+            WriteFallback("WARN", $"[NLog] 异步日志队列已满（queueLimit=5000），已累计丢弃 {dropped} 条日志");
         }
 
         public void Debug(string message, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -207,6 +254,7 @@ namespace Allinone.Services.Logging
             if (_disposed) return;
             _disposed = true;
             AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+            DetachOverflowWatcher();
             try
             {
                 if (_useNLog)
