@@ -18,11 +18,25 @@ namespace Allinone.Services.Can.Hardware
     /// 4) 调度期间持有 <see cref="HighResolutionTimer"/> 租约（1ms 定时器分辨率）；
     /// 5) 连续失败达到 <see cref="MaxConsecutiveFailures"/> 次自动停止。
     /// </para>
+    /// <para>
+    /// <b>周期下限（P1-6）</b>：本调度器是<b>软件调度</b>，等待依赖
+    /// <see cref="Task.Delay(TimeSpan)"/> 与 1ms 系统定时器分辨率，实际节拍还受线程池调度、
+    /// 系统负载与 GC 影响。低于 <see cref="RecommendedMinimumPeriod"/> 的周期只能尽力而为，
+    /// 建议以 <see cref="MaxLatenessUs"/>/<see cref="AverageLatenessUs"/> 监控真实抖动；
+    /// 需要严格硬实时节拍时应使用驱动/硬件周期发送能力，而不是依赖本调度器。
+    /// </para>
     /// </summary>
     public sealed class CyclicTxScheduler
     {
         /// <summary>连续失败上限，达到后自动停止该条周期任务。</summary>
         public const int MaxConsecutiveFailures = 10;
+
+        /// <summary>
+        /// 软件调度建议的最小周期（10ms）。
+        /// 1~10ms 允许创建（兼容 API 与短时测试），但 1ms 定时器分辨率叠加线程调度延迟后
+        /// 无法保证节拍，只能尽力而为；是否达标以 <see cref="MaxLatenessUs"/> 判断。
+        /// </summary>
+        public static readonly TimeSpan RecommendedMinimumPeriod = TimeSpan.FromMilliseconds(10);
 
         private readonly CanMessage _frame;
         private readonly TimeSpan _period;
@@ -37,6 +51,9 @@ namespace Allinone.Services.Can.Hardware
         private long _sentCount;
         private long _skippedCount;
         private long _overrunCount;
+        private long _lateBeats;
+        private long _totalLatenessUs;
+        private long _maxLatenessUs;
         private int _consecutiveFailures;
 
         public CyclicTxScheduler(
@@ -61,6 +78,11 @@ namespace Allinone.Services.Can.Hardware
             _shouldYield = shouldYield;
             _log = log;
             _owner = owner ?? $"CH{frame.Channel} 0x{frame.Id:X}";
+
+            // P1-6：软件调度达不到亚 10ms 的硬节拍，显式告警而不是让用户以为周期精确。
+            if (period < RecommendedMinimumPeriod)
+                _log?.Warn($"[{_owner}] 周期 {period.TotalMilliseconds:0.###}ms 低于软件调度建议下限 " +
+                           $"{RecommendedMinimumPeriod.TotalMilliseconds}ms，实际节拍可能抖动/落后，请关注迟到统计");
         }
 
         /// <summary>成功发送次数。</summary>
@@ -72,8 +94,39 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>因调度落后而丢弃的整周期数。</summary>
         public long OverrunCount => Interlocked.Read(ref _overrunCount);
 
+        /// <summary>节拍迟到（唤醒晚于绝对到期时刻）的拍数（P1-6 jitter 观测）。</summary>
+        public long LateBeatCount => Interlocked.Read(ref _lateBeats);
+
+        /// <summary>节拍迟到量的历史最大值（微秒，P1-6 jitter 观测）。</summary>
+        public long MaxLatenessUs => Interlocked.Read(ref _maxLatenessUs);
+
+        /// <summary>节拍平均迟到量（微秒；无迟到拍时为 0，P1-6 jitter 观测）。</summary>
+        public double AverageLatenessUs
+        {
+            get
+            {
+                long beats = Interlocked.Read(ref _lateBeats);
+                return beats == 0 ? 0d : (double)Interlocked.Read(ref _totalLatenessUs) / beats;
+            }
+        }
+
         /// <summary>当前连续失败次数。</summary>
         public int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
+
+        /// <summary>P1-6：累计节拍迟到量（无迟到拍时忽略）。</summary>
+        private void RecordLateness(long latenessUs)
+        {
+            if (latenessUs <= 0) return;
+            Interlocked.Increment(ref _lateBeats);
+            Interlocked.Add(ref _totalLatenessUs, latenessUs);
+
+            // 无锁更新最大值：仅当新值更大且 CAS 成功时写入。
+            long current;
+            while (latenessUs > (current = Interlocked.Read(ref _maxLatenessUs))
+                   && Interlocked.CompareExchange(ref _maxLatenessUs, latenessUs, current) != current)
+            {
+            }
+        }
 
         /// <summary>运行调度循环，直到取消或连续失败达到上限。</summary>
         public async Task RunAsync(CancellationToken cancellationToken)
@@ -93,6 +146,8 @@ namespace Allinone.Services.Can.Hardware
 
                     // 绝对时刻推进：落后超过一个周期则只补发一次并重新对齐。
                     long nowUs = _clock.MonotonicUs;
+                    // P1-6：记录相对绝对到期时刻的迟到量（含跨周期落后），暴露真实抖动。
+                    RecordLateness(nowUs - nextDueUs);
                     if (nowUs >= nextDueUs + periodUs)
                     {
                         long missed = (nowUs - nextDueUs) / periodUs;

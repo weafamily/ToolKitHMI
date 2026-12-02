@@ -21,7 +21,10 @@ namespace Allinone.Services.Can.Abstractions
         /// 同一通道允许并存多条不同报文的周期任务；标识相同则替换旧任务。
         /// </summary>
         /// <param name="frame">周期发送的报文（通道取自该报文）</param>
-        /// <param name="period">发送周期，最小 1ms</param>
+        /// <param name="period">
+        /// 发送周期，最小 1ms。当前为软件调度：低于 10ms 时只能尽力而为
+        /// （1ms 定时器分辨率 + 线程调度延迟），严格节拍需依赖硬件周期能力。
+        /// </param>
         Task StartCyclicAsync(CanMessage frame, TimeSpan period, CancellationToken cancellationToken = default);
 
         /// <summary>停止指定通道上的全部周期发送。</summary>

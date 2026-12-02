@@ -178,6 +178,54 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task LatenessStats_ExposeJitterBelowOnePeriod()
+        {
+            // P1-6：迟到不足一个周期时不算 Overrun，但必须计入迟到统计，否则用户看不到真实抖动。
+            var clock = new ManualCanTimeSource();
+            var delay = new ManualCyclicDelay(clock) { OvershootUs = 3_000 };
+            using var cts = new CancellationTokenSource();
+            int sends = 0;
+
+            var scheduler = Create(clock, delay, (_, _) =>
+            {
+                sends++;
+                if (sends >= 5)
+                    cts.Cancel();
+                return Task.FromResult(TransmitResult.Ok());
+            });
+
+            await scheduler.RunAsync(cts.Token);
+
+            scheduler.LateBeatCount.Should().Be(5);
+            scheduler.MaxLatenessUs.Should().Be(3_000);
+            scheduler.AverageLatenessUs.Should().BeApproximately(3_000, 0.001);
+            scheduler.OverrunCount.Should().Be(0, "迟到未达一个周期，不应计为丢拍");
+        }
+
+        [Fact]
+        public async Task LatenessStats_AreZero_WhenBeatsWakeOnTime()
+        {
+            var clock = new ManualCanTimeSource();
+            var delay = new ManualCyclicDelay(clock);
+            using var cts = new CancellationTokenSource();
+            int sends = 0;
+
+            var scheduler = Create(clock, delay, (_, _) =>
+            {
+                sends++;
+                if (sends >= 5)
+                    cts.Cancel();
+                return Task.FromResult(TransmitResult.Ok());
+            });
+
+            await scheduler.RunAsync(cts.Token);
+
+            scheduler.LateBeatCount.Should().Be(0);
+            scheduler.MaxLatenessUs.Should().Be(0);
+            scheduler.AverageLatenessUs.Should().Be(0);
+        }
+
+        [Fact]
         public void PeriodBelowOneMillisecond_Throws()
         {
             var clock = new ManualCanTimeSource();
