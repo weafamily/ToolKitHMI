@@ -73,7 +73,8 @@ namespace Allinone.Tests.Services
 
         /// <summary>已发送帧的应用层载荷（经典 CAN 下单帧为完整请求净荷）。</summary>
         private List<byte[]> SentPayloads() =>
-            _sentFrames.Select(f => IsoTpFrameParser.Parse(f, false).Data).ToList();
+            _sentFrames.Select(f => IsoTpFrameParser.Parse(
+                f, false, IsoTpFrameParser.SidScope.Request).Data).ToList();
 
         /// <summary>构造经典 CAN 单帧原始字节（PCI=len + 净荷），用于 mock 响应。</summary>
         private static byte[] Sf(params byte[] payload) =>
@@ -297,7 +298,8 @@ namespace Allinone.Tests.Services
                 {
                     _sendCount++;
                     _sentFrames.Add((byte[])data.Clone());
-                    var payload = IsoTpFrameParser.Parse(data, false).Data;
+                    var payload = IsoTpFrameParser.Parse(
+                        data, false, IsoTpFrameParser.SidScope.Request).Data;
                     if (payload.Length >= 2 && payload[0] == 0x27 && payload[1] == 0x01)
                         seedSent.TrySetResult(true);
                 });
@@ -343,7 +345,8 @@ namespace Allinone.Tests.Services
                 {
                     _sendCount++;
                     _sentFrames.Add((byte[])data.Clone());
-                    var payload = IsoTpFrameParser.Parse(data, false).Data;
+                    var payload = IsoTpFrameParser.Parse(
+                        data, false, IsoTpFrameParser.SidScope.Request).Data;
                     if (payload.Length >= 2 && payload[0] == 0x27 && payload[1] == 0x01)
                         seedSent.TrySetResult(true);
                 });

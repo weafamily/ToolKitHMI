@@ -21,7 +21,7 @@ namespace Allinone.Tests.Services
         {
             // PCI=0x03 (3 字节数据), 后跟 UDS 响应 SID + 2 字节 DID
             var raw = new byte[] { 0x03, 0x62, 0xF1, 0x90, 0x00, 0x00, 0x00, 0x00 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.ClassicSingleFrame);
             frame.Pci.Should().Be(0x03);
@@ -85,7 +85,7 @@ namespace Allinone.Tests.Services
             raw[1] = 0x62; // 有效 UDS 响应 SID
             for (int i = 2; i < 8; i++) raw[i] = 0xAA;
 
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
             frame.Kind.Should().Be(IsoTpFrameKind.ClassicSingleFrame);
             frame.Data.Length.Should().Be(expectedLen);
         }
@@ -95,7 +95,7 @@ namespace Allinone.Tests.Services
         {
             // PCI=0x01, 但 data[1] 不是有效 UDS SID(>0x7F)
             var raw = new byte[] { 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
             // 经典 CAN 解析器对 SID 检查严格,无效 SID 不走 SF 路径
             frame.Kind.Should().NotBe(IsoTpFrameKind.ClassicSingleFrame);
         }
@@ -109,7 +109,7 @@ namespace Allinone.Tests.Services
         {
             // PCI=0x00, len=5, 后跟 5 字节数据 + 填充
             var raw = new byte[] { 0x00, 0x05, 0x62, 0xF1, 0x90, 0x01, 0x02, 0xCC, 0xCC };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.CanFdSingleFrameEscape);
             frame.Data.Should().Equal(new byte[] { 0x62, 0xF1, 0x90, 0x01, 0x02 });
@@ -121,7 +121,7 @@ namespace Allinone.Tests.Services
         {
             // PCI=0x00, dataLen=0x12(18), 但实际只有 7 字节可用 → 不走 SF escape
             var raw = new byte[] { 0x00, 0x12, 0x67, 0x01, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true, IsoTpFrameParser.SidScope.Response);
             // dataLen=18 > CanFdSingleFrameMaxData(62) 不成立,但 sfDataLen >= 1 且 <= 62 成立
             // sfDataLen=18, availableLen=7, 18 > 7 → 不满足 sfDataLen <= availableLen 的隐含条件
             // 实际逻辑: sfDataLen=18, availableLen=7, extractLen=min(18,7)=7, 但需要 sfDataLen<=availableLen? 不,代码只检查 sfDataLen>=1 && sfDataLen<=62
@@ -143,7 +143,7 @@ namespace Allinone.Tests.Services
             raw[1] = 0x62; // 有效 UDS 响应 SID
             for (int i = 2; i < 12; i++) raw[i] = 0xBB;
 
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true, IsoTpFrameParser.SidScope.Response);
             frame.Kind.Should().Be(IsoTpFrameKind.CanFdSingleFrame);
             frame.Data.Length.Should().Be(10);
         }
@@ -157,7 +157,7 @@ namespace Allinone.Tests.Services
         {
             // FF: PCI=0x10, lenLo=0x0A (总长 10 字节), 后跟 6 字节数据
             var raw = new byte[] { 0x10, 0x0A, 0x22, 0xF1, 0x90, 0x01, 0x02, 0x03 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
             frame.TotalLen.Should().Be(10);
@@ -172,7 +172,7 @@ namespace Allinone.Tests.Services
             // CAN FD FF 转义: PCI=0x10, Byte1=0x00, FF_DL 在 Byte2-5
             // FF_DL = 0x00001000 = 4096
             var raw = new byte[] { 0x10, 0x00, 0x00, 0x00, 0x10, 0x00, 0x22, 0xF1 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
             frame.TotalLen.Should().Be(4096);
@@ -189,7 +189,7 @@ namespace Allinone.Tests.Services
         public void Parse_ConsecutiveFrame_ExtractsSequenceNumber(byte pci, int expectedSeq)
         {
             var raw = new byte[] { pci, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.ConsecutiveFrame);
             frame.SequenceNumber.Should().Be(expectedSeq);
@@ -206,7 +206,7 @@ namespace Allinone.Tests.Services
         {
             // FC: PCI=0x30 (CTS), BS=0, STmin=10
             var raw = new byte[] { 0x30, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.FlowControl);
             frame.FlowStatus.Should().Be(FlowStatus.ContinueToSend);
@@ -220,7 +220,7 @@ namespace Allinone.Tests.Services
         public void Parse_FlowControl_VariousStatuses(byte pci, FlowStatus expectedFs)
         {
             var raw = new byte[] { pci, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
             frame.Kind.Should().Be(IsoTpFrameKind.FlowControl);
             frame.FlowStatus.Should().Be(expectedFs);
         }
@@ -232,7 +232,7 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Parse_NullInput_ReturnsUnknown()
         {
-            var frame = IsoTpFrameParser.Parse(null!, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(null!, useCanFd: false, IsoTpFrameParser.SidScope.Response);
             frame.Kind.Should().Be(IsoTpFrameKind.Unknown);
             frame.RawLength.Should().Be(0);
         }
@@ -240,7 +240,7 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Parse_SingleByteInput_ReturnsUnknown()
         {
-            var frame = IsoTpFrameParser.Parse(new byte[] { 0x03 }, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(new byte[] { 0x03 }, useCanFd: false, IsoTpFrameParser.SidScope.Response);
             frame.Kind.Should().Be(IsoTpFrameKind.Unknown);
         }
 
@@ -249,7 +249,7 @@ namespace Allinone.Tests.Services
         {
             // PCI 高 4 位 = 0x4-0xF 且不在 CAN FD SF 范围
             var raw = new byte[] { 0x80, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
             frame.Kind.Should().Be(IsoTpFrameKind.Unknown);
         }
 
@@ -260,7 +260,8 @@ namespace Allinone.Tests.Services
         [Fact]
         public void IsSingleFrame_TrueForAllSingleFrameKinds()
         {
-            var sf = IsoTpFrameParser.Parse(new byte[] { 0x03, 0x62, 0xF1, 0x90, 0, 0, 0, 0 }, false);
+            var sf = IsoTpFrameParser.Parse(new byte[] { 0x03, 0x62, 0xF1, 0x90, 0, 0, 0, 0 }, false,
+                IsoTpFrameParser.SidScope.Response);
             sf.IsSingleFrame.Should().BeTrue();
             sf.IsFirstFrame.Should().BeFalse();
             sf.IsMultiFrameData.Should().BeFalse();
@@ -269,7 +270,8 @@ namespace Allinone.Tests.Services
         [Fact]
         public void IsFirstFrame_TrueForFirstFrameKind()
         {
-            var ff = IsoTpFrameParser.Parse(new byte[] { 0x10, 0x0A, 0x22, 0xF1, 0x90, 0x01, 0x02, 0x03 }, false);
+            var ff = IsoTpFrameParser.Parse(new byte[] { 0x10, 0x0A, 0x22, 0xF1, 0x90, 0x01, 0x02, 0x03 }, false,
+                IsoTpFrameParser.SidScope.Response);
             ff.IsFirstFrame.Should().BeTrue();
             ff.IsSingleFrame.Should().BeFalse();
             ff.IsMultiFrameData.Should().BeTrue();
@@ -645,7 +647,7 @@ namespace Allinone.Tests.Services
             // → 把 raw[2..5] 拼成 4 字节大端长度（0x62F19001，远超 MaxPduSize）→ 多帧长度异常；
             // 修复后 raw.Length <= 8 永远走经典 FF 分支 → TotalLen=0x000，绝不产生超大长度。
             var raw = new byte[] { 0x10, 0x00, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
             frame.TotalLen.Should().Be(0, "经典 FF_DL = (pci低4位 << 8) | raw[1] = 0x000（未进入 FD escape 分支）");
@@ -659,7 +661,7 @@ namespace Allinone.Tests.Services
             // 旧 escape 判定 (pci & 0x0F) == 0 在此处为 false，本就不该被劫持；
             // 本用例锁定经典分支的长度/数据提取语义不被未来改动破坏。
             var raw = new byte[] { 0x11, 0x00, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 };
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
             frame.TotalLen.Should().Be(0x100, "经典 FF_DL = (pci低4位 << 8) | raw[1] = 0x100");
@@ -675,7 +677,7 @@ namespace Allinone.Tests.Services
             raw[2] = 0x00; raw[3] = 0x00; raw[4] = 0x00; raw[5] = 0x10; // totalLen=16
             for (int i = 6; i < 16; i++) raw[i] = (byte)i;   // 10 字节数据
 
-            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true);
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true, IsoTpFrameParser.SidScope.Response);
 
             frame.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
             frame.TotalLen.Should().Be(16);

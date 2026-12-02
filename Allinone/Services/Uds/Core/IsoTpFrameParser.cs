@@ -18,13 +18,12 @@ namespace Allinone.Services.Uds.Core
     public static class IsoTpFrameParser
     {
         /// <summary>
-        /// SID 校验方向（P2-2）。解析器同时服务收发两侧：
+        /// SID 校验方向（P2-2）。解析器同时服务收发两侧，调用方必须显式声明方向：
         /// 发送帧首字节是请求 SID（0x00-0x3F），接收帧首字节是响应 SID（0x40-0x7F）。
+        /// 不再提供"不区分方向"的 Any 值——它会放过回显请求帧被误判为响应单帧的情况。
         /// </summary>
         public enum SidScope
         {
-            /// <summary>不区分方向（兼容旧调用）：接受 0x00-0x7F。</summary>
-            Any = 0,
             /// <summary>发送方向：请求 SID 0x00-0x3F。</summary>
             Request = 1,
             /// <summary>接收方向：响应 SID 0x40-0x7F（含负响应 0x7F）。</summary>
@@ -35,10 +34,10 @@ namespace Allinone.Services.Uds.Core
         /// <param name="raw">原始帧数据</param>
         /// <param name="useCanFd">是否使用 CAN FD 格式（来自 UdsConnectionConfig.FdFrame）</param>
         /// <param name="sidScope">
-        /// SID 校验方向；收发路径应显式传入 <see cref="SidScope.Request"/> /
+        /// SID 校验方向；调用方必须显式传入 <see cref="SidScope.Request"/> /
         /// <see cref="SidScope.Response"/>，避免把回显请求帧误判为响应单帧。
         /// </param>
-        public static IsoTpFrame Parse(byte[] raw, bool useCanFd, SidScope sidScope = SidScope.Any)
+        public static IsoTpFrame Parse(byte[] raw, bool useCanFd, SidScope sidScope)
         {
             if (raw == null || raw.Length < 2)
                 return new IsoTpFrame(IsoTpFrameKind.Unknown, 0, Array.Empty<byte>(), rawLength: raw?.Length ?? 0);
@@ -237,7 +236,8 @@ namespace Allinone.Services.Uds.Core
         {
             SidScope.Request => b <= 0x3F,
             SidScope.Response => b >= 0x40 && b <= 0x7F,
-            _ => b <= 0x7F,
+            // 未定义的方向值一律判无效（防御非法枚举转换，不放行任意 SID）
+            _ => false,
         };
     }
 }

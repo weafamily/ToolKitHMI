@@ -48,7 +48,7 @@ namespace Allinone.Tests.Services
             await sm.SendAsync(data, CancellationToken.None);
 
             probe.SentFrames.Should().ContainSingle("7 字节数据应恰好发送一次单帧");
-            var frame = IsoTpFrameParser.Parse(probe.SentFrames[0], false);
+            var frame = IsoTpFrameParser.Parse(probe.SentFrames[0], false, IsoTpFrameParser.SidScope.Request);
             frame.IsSingleFrame.Should().BeTrue("经典 CAN 7 字节为单帧边界");
             frame.Data.Should().Equal(data);
             probe.ReceiveCount.Should().Be(0, "单帧发送路径不应等待响应");
@@ -65,7 +65,7 @@ namespace Allinone.Tests.Services
             await sm.SendAsync(data, CancellationToken.None);
 
             probe.SentFrames.Should().ContainSingle("CAN FD 62 字节应恰好发送一次单帧");
-            var frame = IsoTpFrameParser.Parse(probe.SentFrames[0], true);
+            var frame = IsoTpFrameParser.Parse(probe.SentFrames[0], true, IsoTpFrameParser.SidScope.Request);
             frame.IsSingleFrame.Should().BeTrue("CAN FD 62 字节为单帧边界（SF escape）");
             frame.Data.Should().Equal(data);
         }
@@ -86,8 +86,8 @@ namespace Allinone.Tests.Services
             await sm.SendAsync(data, CancellationToken.None);
 
             probe.SentFrames.Should().HaveCount(2, "8 字节应为 FF + 1 个 CF");
-            IsoTpFrameParser.Parse(probe.SentFrames[0], false).IsFirstFrame.Should().BeTrue();
-            IsoTpFrameParser.Parse(probe.SentFrames[1], false).Kind
+            IsoTpFrameParser.Parse(probe.SentFrames[0], false, IsoTpFrameParser.SidScope.Request).IsFirstFrame.Should().BeTrue();
+            IsoTpFrameParser.Parse(probe.SentFrames[1], false, IsoTpFrameParser.SidScope.Request).Kind
                 .Should().Be(IsoTpFrameKind.ConsecutiveFrame);
             probe.ReceiveCount.Should().Be(1, "FF 后必须等待一次 FC 流控帧");
         }
@@ -106,7 +106,7 @@ namespace Allinone.Tests.Services
             ff[1].Should().Be(0x00, "转义首帧 byte1 必须为 0");
             ff.Skip(2).Take(4).Should().Equal(new byte[] { 0x00, 0x00, 0x13, 0x88 }, "FF_DL=5000 大端");
 
-            var parsed = IsoTpFrameParser.Parse(ff, useCanFd: true);
+            var parsed = IsoTpFrameParser.Parse(ff, useCanFd: true, IsoTpFrameParser.SidScope.Request);
             parsed.IsFirstFrame.Should().BeTrue();
             parsed.TotalLen.Should().Be(5000);
             parsed.Data.Should().Equal(data.Take(58), "转义首帧净荷从 byte6 开始");
@@ -125,14 +125,15 @@ namespace Allinone.Tests.Services
 
             // 58 字节首帧净荷 + N 个 63 字节 CF
             probe.SentFrames.Should().HaveCount(1 + (5000 - 58 + 62) / 63);
-            var ff = IsoTpFrameParser.Parse(probe.SentFrames[0], useCanFd: true);
+            var ff = IsoTpFrameParser.Parse(probe.SentFrames[0], useCanFd: true,
+                IsoTpFrameParser.SidScope.Request);
             ff.IsFirstFrame.Should().BeTrue("超 4095 字节仍应识别为首帧");
             ff.TotalLen.Should().Be(5000);
 
             var reassembled = new List<byte>(ff.Data);
             for (int i = 1; i < probe.SentFrames.Count; i++)
             {
-                var cf = IsoTpFrameParser.Parse(probe.SentFrames[i], useCanFd: true);
+                var cf = IsoTpFrameParser.Parse(probe.SentFrames[i], useCanFd: true, IsoTpFrameParser.SidScope.Request);
                 cf.Kind.Should().Be(IsoTpFrameKind.ConsecutiveFrame);
                 cf.SequenceNumber.Should().Be(i & 0x0F);
                 reassembled.AddRange(cf.Data);
@@ -186,8 +187,8 @@ namespace Allinone.Tests.Services
             await sm.SendAsync(data, CancellationToken.None);
 
             probe.SentFrames.Should().HaveCount(6, "1 个 FF + 5 个 CF");
-            IsoTpFrameParser.Parse(probe.SentFrames[0], false).IsFirstFrame.Should().BeTrue();
-            probe.SentFrames.Skip(1).Select(f => IsoTpFrameParser.Parse(f, false).Kind)
+            IsoTpFrameParser.Parse(probe.SentFrames[0], false, IsoTpFrameParser.SidScope.Request).IsFirstFrame.Should().BeTrue();
+            probe.SentFrames.Skip(1).Select(f => IsoTpFrameParser.Parse(f, false, IsoTpFrameParser.SidScope.Request).Kind)
                 .Should().OnlyContain(k => k == IsoTpFrameKind.ConsecutiveFrame);
             // 实现确实在每 BS=2 帧后等待一次后续 FC（IsoTpStateMachine.cs:247-272）：
             // 初始 FC(1) + CF1/CF2 后(1) + CF3/CF4 后(1) = 3 次流控等待
