@@ -502,11 +502,22 @@ namespace Allinone.Services.Can.Manager
             // 切换前清理旧服务的转发观察者，避免泄漏（构造期失败时 oldService 为空对象）
             if (!oldService.IsNullObject)
             {
-                _recoverySessions.Clear();
-                foreach (var channel in _sendSessions.Keys)
+                var retiredChannels = new List<int>(_sendSessions.Keys);
+                foreach (var channel in retiredChannels)
                     await RetireSendSessionAsync(channel);
                 // 断开失败时保留旧服务及其观察者，允许用户重试。
-                await DisconnectAllAsync(oldService, ct);
+                // P1-4：旧服务仍在位，必须回滚已摘除的发送会话与恢复会话，
+                // 否则所有通道会被误判为“未连接或正在关闭”，既无法发送也无法自动恢复。
+                try
+                {
+                    await DisconnectAllAsync(oldService, ct);
+                }
+                catch
+                {
+                    RestoreSendSessions(oldService, retiredChannels);
+                    throw;
+                }
+                _recoverySessions.Clear();
                 try { oldService.DetachObserver(_internalForwarder!); }
                 catch (Exception ex)
                 {
@@ -827,6 +838,32 @@ namespace Allinone.Services.Can.Manager
             if (!_sendSessions.TryRemove(channel, out var session)) return null;
             await session.Writes.CloseAsync().ConfigureAwait(false);
             return session;
+        }
+
+        /// <summary>
+        /// P1-4：硬件切换在断开阶段失败时回滚发送会话。
+        /// 只为旧服务上仍处于连接状态的通道重建会话——已成功断开的通道不得重新开放发送。
+        /// 探测失败时按保守策略全部恢复，宁可让驱动回报发送失败，也不让通道永久失去发送能力。
+        /// </summary>
+        private void RestoreSendSessions(ICanService service, IReadOnlyCollection<int> channels)
+        {
+            HashSet<int>? connected = null;
+            try { connected = new HashSet<int>(service.GetConnectedChannels()); }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                _log?.Warn($"[CAN] 断开失败回滚时探测连接通道失败，恢复全部发送会话: {ex.Message}");
+            }
+
+            int restored = 0;
+            foreach (int channel in channels)
+            {
+                if (connected != null && !connected.Contains(channel)) continue;
+                _sendSessions[channel] = new CanSendSession(service);
+                restored++;
+            }
+            if (restored > 0)
+                _log?.Warn($"[CAN] 硬件切换断开失败，已回滚 {restored} 个通道的发送会话");
         }
 
         /// <summary>

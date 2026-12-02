@@ -1020,6 +1020,58 @@ namespace Allinone.Tests.Services
             manager.CurrentHardwareType.Should().Be(CanHardwareType.TOSUN);
         }
 
+        [Fact]
+        public async Task SwitchHardware_DisconnectFailure_RollsBackSendSessionsOfOldService()
+        {
+            // P1-4 回归：断开失败时旧服务仍在位，发送会话不得被永久摘除。
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.GetConnectedChannels()).Returns(new[] { 0 });
+            _serviceMock.Setup(s => s.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+                .Returns(Task.FromException(new CanServiceException("disconnect failed")));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(TransmitResult.Ok());
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            await ConnectForSendAsync(manager);
+
+            await Assert.ThrowsAsync<CanServiceException>(
+                () => manager.SwitchHardwareAsync(CanHardwareType.TOSUN));
+
+            manager.CurrentHardwareType.Should().Be(CanHardwareType.KVASER);
+            (await manager.SendAsync(MakeMessage(1))).Should().BeTrue(
+                "断开失败的通道仍在旧服务上连接，发送会话必须随回滚恢复");
+        }
+
+        [Fact]
+        public async Task SwitchHardware_DisconnectFailure_DoesNotRestoreDisconnectedChannels()
+        {
+            // 只有断开失败的通道保持连接，已断开成功的通道不得重新开放发送。
+            var connected = new HashSet<int> { 0, 1 };
+            _factoryMock.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(_serviceMock.Object);
+            _serviceMock.Setup(s => s.GetConnectedChannels()).Returns(() => connected.ToArray());
+            _serviceMock.Setup(s => s.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+                .Callback<int, CancellationToken>((ch, _) => connected.Remove(ch))
+                .Returns(Task.CompletedTask);
+            _serviceMock.Setup(s => s.DisconnectAsync(1, It.IsAny<CancellationToken>()))
+                .Returns(Task.FromException(new CanServiceException("disconnect failed")));
+            _serviceMock.Setup(s => s.TransmitDetailedAsync(It.IsAny<CanMessage>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(TransmitResult.Ok());
+
+            using var manager = new CanServiceManager(_factoryMock.Object, null);
+            _serviceMock.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await manager.ConnectChannelAsync(new CanChannelConfig(1, 500000))).Should().BeTrue();
+
+            await Assert.ThrowsAsync<CanServiceException>(
+                () => manager.SwitchHardwareAsync(CanHardwareType.TOSUN));
+
+            (await manager.SendFrameAsync(MakeMessage(1, channel: 0))).Status
+                .Should().Be(CanSendStatus.NotConnected, "通道 0 已断开，不得恢复发送会话");
+            (await manager.SendAsync(MakeMessage(2, channel: 1))).Should().BeTrue(
+                "通道 1 断开失败仍连接，发送会话必须恢复");
+        }
+
         private async Task ConnectForSendAsync(CanServiceManager manager)
         {
             _serviceMock.Setup(s => s.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
