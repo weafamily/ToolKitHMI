@@ -61,6 +61,26 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public void MixedTimerScales_LongUptime_DoNotCorruptTimestamps()
+        {
+            // P1-3 回归：Kvaser 每通道刻度可能不同（10µs / 1000µs）。
+            // 同一物理时刻 raw 值相差 100 倍：设备运行约 6 小时后两通道 raw 差超过 int 范围，
+            // 共用解包状态会把差值截断成负数，时间戳整体跳变（数十小时误差）。
+            var (mapper, _) = Create();
+
+            const long rawA = 3_000_000_000; // 10µs 刻度：物理时间 3e10µs（约 8.3 小时）
+            const long rawB = 30_000_000;    // 1000µs 刻度：同一物理时刻
+
+            long a1 = mapper.ToProcessUsFromTicks(rawA, 10);
+            long b1 = mapper.ToProcessUsFromTicks(rawB, 1000);
+            b1.Should().Be(a1, "不同刻度通道的同一物理时刻必须映射到同一进程时间");
+
+            // 各自前进 1ms（A: +100 计数，B: +1 计数）
+            mapper.ToProcessUsFromTicks(rawA + 100, 10).Should().Be(a1 + 1_000);
+            mapper.ToProcessUsFromTicks(rawB + 1, 1000).Should().Be(a1 + 1_000);
+        }
+
+        [Fact]
         public void WrapAround32Bit_IsUnwrapped()
         {
             var (mapper, _) = Create();

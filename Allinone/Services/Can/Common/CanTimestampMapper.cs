@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Allinone.Services.Can.Common
 {
     /// <summary>
@@ -21,10 +23,20 @@ namespace Allinone.Services.Can.Common
         private long _anchorProcessUs;
         private long _anchorWallUs;
 
-        // 32 位硬件计数器解包（Kvaser 10µs 刻度约 11.9h 回绕一次）。
-        private bool _hasRaw;
-        private uint _lastRaw;
-        private long _lastUnwrapped;
+        /// <summary>
+        /// 32 位硬件计数器解包状态（按时间戳刻度分组）。
+        /// Kvaser 每通道刻度可能不同（10µs / 1000µs）：同一物理时刻两通道 raw 值相差 100 倍，
+        /// 若共用一份 lastRaw，运行数小时后跨通道差值会超出 int 范围导致回绕误判、时间戳跳变。
+        /// 同刻度通道仍共享状态（同一硬件时基，与既有跨通道可比契约一致）。
+        /// </summary>
+        private readonly Dictionary<int, TickUnwrapState> _tickStates = new();
+
+        private sealed class TickUnwrapState
+        {
+            public bool HasRaw;
+            public uint LastRaw;
+            public long LastUnwrapped;
+        }
 
         /// <param name="clock">时钟源；为空时使用 <see cref="SystemCanTimeSource"/>。</param>
         public CanTimestampMapper(ICanTimeSource? clock = null)
@@ -43,23 +55,29 @@ namespace Allinone.Services.Can.Common
 
             lock (_sync)
             {
+                if (!_tickStates.TryGetValue(tickScaleUs, out var state))
+                {
+                    state = new TickUnwrapState();
+                    _tickStates[tickScaleUs] = state;
+                }
+
                 uint raw = unchecked((uint)rawTicks);
                 long unwrapped;
-                if (!_hasRaw)
+                if (!state.HasRaw)
                 {
-                    _hasRaw = true;
-                    _lastRaw = raw;
-                    _lastUnwrapped = raw;
+                    state.HasRaw = true;
+                    state.LastRaw = raw;
+                    state.LastUnwrapped = raw;
                     unwrapped = raw;
                 }
                 else
                 {
                     // 有符号差值覆盖 ±2^31 个计数（10µs 刻度下约 ±5.96h），
-                    // 回绕与跨通道乱序都能得到正确解包。
-                    int delta = unchecked((int)(raw - _lastRaw));
-                    unwrapped = _lastUnwrapped + delta;
-                    _lastRaw = raw;
-                    _lastUnwrapped = unwrapped;
+                    // 回绕与同刻度通道间的乱序都能得到正确解包。
+                    int delta = unchecked((int)(raw - state.LastRaw));
+                    unwrapped = state.LastUnwrapped + delta;
+                    state.LastRaw = raw;
+                    state.LastUnwrapped = unwrapped;
                 }
 
                 return MapLocked(unwrapped * tickScaleUs);
@@ -91,8 +109,7 @@ namespace Allinone.Services.Can.Common
             lock (_sync)
             {
                 _hasAnchor = false;
-                _hasRaw = false;
-                _lastUnwrapped = 0;
+                _tickStates.Clear();
             }
         }
 
