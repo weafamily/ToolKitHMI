@@ -5,6 +5,15 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <!-- P2-4 质量门禁（渐进式）：启用分析器与确定性构建。
+         minimum 级别当前 0 告警；更高规则（CA1305/CA1707 等）在 .editorconfig 中先定为建议级，
+         待存量治理完成后再提升到 warning/error 并开启 TreatWarningsAsErrors。 -->
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisMode>Minimum</AnalysisMode>
+    <Deterministic>true</Deterministic>
+    <!-- WPF 标记编译的临时工程不继承 AnalysisLevel（默认 latest），会产生重复分析告警；
+         关掉其分析器，规则只由正式工程执行。 -->
+    <EnableNETAnalyzers Condition="$(MSBuildProjectName.EndsWith('_wpftmp'))">false</EnableNETAnalyzers>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyTitle>Allinone</AssemblyTitle>
     <AssemblyDescription>HMI Toolkit - CAN/LIN/UDS Diagnostic Tool</AssemblyDescription>
