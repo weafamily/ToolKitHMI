@@ -369,6 +369,34 @@ namespace Allinone.Tests.Services
             frame.Length.Should().Be(64);
         }
 
+        [Fact]
+        public void EncodeFirstFrame_CanFd_SmallPayload_UsesMinimalValidDlcAndPadsWithCc()
+        {
+            // P2-1：2B PCI + 8B 净荷 = 10 → 最小合法 FD DLC 12，剩余字节统一填 0xCC
+            var data = new byte[] { 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03, 0x04, 0x05 };
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeFirstFrame(data, totalLen: 40, fdFrame: true);
+
+            isCanFd.Should().BeTrue();
+            frame.Length.Should().Be(12);
+            frame[0].Should().Be(0x10);
+            frame[1].Should().Be(40);
+            frame[10].Should().Be(UdsTiming.CanFdPaddingByte);
+            frame[11].Should().Be(UdsTiming.CanFdPaddingByte);
+        }
+
+        [Fact]
+        public void EncodeFirstFrame_CanFd_ShortPayload_NeverShorterThan8()
+        {
+            // P2-1：净荷仅 3B 时 2+3=5 不足 8，按 CAN FD 最小帧长 8 编码
+            var data = new byte[] { 0x62, 0xF1, 0x90 };
+            var (frame, _) = IsoTpFrameEncoder.EncodeFirstFrame(data, totalLen: 20, fdFrame: true);
+
+            frame.Length.Should().Be(8);
+            frame[5].Should().Be(UdsTiming.CanFdPaddingByte);
+            frame[6].Should().Be(UdsTiming.CanFdPaddingByte);
+            frame[7].Should().Be(UdsTiming.CanFdPaddingByte);
+        }
+
         // ── EncodeConsecutiveFrame ──
 
         [Fact]

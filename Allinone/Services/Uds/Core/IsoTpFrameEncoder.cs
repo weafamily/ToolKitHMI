@@ -5,7 +5,7 @@ namespace Allinone.Services.Uds.Core
 {
     /// <summary>
     /// ISO-TP 帧编码器 — 根据 FdFrame 标志生成帧字节。
-    /// FdFrame=true: CAN FD 格式（SF escape, 64字节多帧）
+    /// FdFrame=true: CAN FD 格式（SF escape；SF/FF/CF 均按最小合法 DLC 编码并统一 0xCC 填充）
     /// FdFrame=false: 经典 CAN 格式（8字节帧）
     /// </summary>
     public static class IsoTpFrameEncoder
@@ -75,16 +75,32 @@ namespace Allinone.Services.Uds.Core
             return (fdFrameData, true);
         }
 
-        /// <summary>编码首帧</summary>
+        /// <summary>
+        /// 编码首帧。
+        /// <para>
+        /// CAN FD 首帧与 SF/CF 采用同一口径（P2-1）：按“2 字节 PCI + 首帧净荷”取最小合法 DLC，
+        /// 未用字节填 <see cref="UdsTiming.CanFdPaddingByte"/>；不再固定 64 字节 + 0 填充。
+        /// 首帧携带满 62 字节净荷时 DLC 仍为 64（与原先一致）。
+        /// </para>
+        /// </summary>
         public static (byte[] frame, bool isCanFd) EncodeFirstFrame(byte[] data, int totalLen, bool fdFrame)
         {
-            int frameSize = GetFrameSize(fdFrame);
             int ffMaxData = GetFirstFrameMaxData(fdFrame);
+            int firstDataLen = Math.Min(data.Length, ffMaxData);
+            int needed = 2 + firstDataLen;
+            int frameSize = fdFrame
+                ? Math.Max(8, UdsTiming.GetValidCanFdLength(needed))
+                : GetFrameSize(fdFrame);
+
             var frame = new byte[frameSize];
             frame[0] = (byte)(((byte)IsoTpPciType.FirstFrame << 4) | ((totalLen >> 8) & 0x0F));
             frame[1] = (byte)(totalLen & 0xFF);
-            int firstDataLen = Math.Min(data.Length, ffMaxData);
             Array.Copy(data, 0, frame, 2, firstDataLen);
+            if (fdFrame)
+            {
+                for (int i = needed; i < frameSize; i++)
+                    frame[i] = UdsTiming.CanFdPaddingByte;
+            }
             return (frame, fdFrame);
         }
 
