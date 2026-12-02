@@ -99,6 +99,16 @@ namespace Allinone.Services.Uds.Core
         /// </summary>
         private readonly AsyncExecutionGate _executionLock = new();
 
+        // 2c：0x27 Seed→Key 原子事务——外层事务（RequestSecurityAccessAsync）取得执行门后，
+        // 其内部嵌套调用的 ExecuteAsync 复用同一执行权（不再排队造成自死锁），
+        // 并共用外层的会话变更收集器（放门后统一发布）。AsyncLocal 仅用于"同一执行流"判定：
+        // 并发请求/定时器属于不同执行流，不继承该标记，仍需正常排队。
+        private readonly AsyncLocal<bool> _executionGateHeld = new();
+        private readonly AsyncLocal<SessionChangeCollector?> _ambientSessionChanges = new();
+
+        /// <summary>安全访问 Seed→Key 握手进行中（TesterPresent 本拍跳过，避免插入两步之间）。</summary>
+        private volatile bool _securityHandshakeInProgress;
+
         // P1-12 ③：NRC 0x78 重试护栏由 ResponsePendingRetryPolicy（配置）+ ResponsePendingBudget（每请求状态）承载
 
         // ============================================================
@@ -301,6 +311,56 @@ namespace Allinone.Services.Uds.Core
             ThrowIfDisposed();
             ThrowIfNotOpen();
 
+            // 2c：Seed→Key 必须是一个原子事务——原实现两步各自调用 ExecuteAsync，
+            // 中间释放执行门，任何并发请求（或 TesterPresent）都可能插入 27 01 与 27 02 之间，
+            // 打断 ECU 安全握手甚至触发防暴力破解锁定。
+            // 此处一次性取得执行门，握手期间嵌套的 ExecuteAsync 复用执行权（见 _executionGateHeld），
+            // 放门后再统一发布会话变更。
+            AsyncExecutionGate.GateHandle gate;
+            try
+            {
+                gate = await _executionLock.AcquireAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = 0x27,
+                    TransportError = "请求排队等待执行时被取消",
+                    ElapsedMs = 0
+                };
+            }
+
+            var sessionChanges = new SessionChangeCollector(PublishSessionChanged);
+            bool previousHeld = _executionGateHeld.Value;
+            SessionChangeCollector? previousCollector = _ambientSessionChanges.Value;
+            _executionGateHeld.Value = true;
+            _ambientSessionChanges.Value = sessionChanges;
+            Volatile.Write(ref _activeSessionChangeCollector, sessionChanges);
+            _securityHandshakeInProgress = true;
+            try
+            {
+                return await RequestSecurityAccessCoreAsync(level, oem, ct);
+            }
+            finally
+            {
+                _securityHandshakeInProgress = false;
+                Volatile.Write(ref _activeSessionChangeCollector, null);
+                _executionGateHeld.Value = previousHeld;
+                _ambientSessionChanges.Value = previousCollector;
+                gate.Dispose();
+                sessionChanges.Flush();
+            }
+        }
+
+        /// <summary>
+        /// 0x27 握手主体（Seed → 计算 Key → SendKey）。
+        /// 必须由 <see cref="RequestSecurityAccessAsync"/> 在持有执行门的事务内调用。
+        /// </summary>
+        private async Task<UdsServiceResult> RequestSecurityAccessCoreAsync(
+            SecurityAccessLevelType level, OemType oem, CancellationToken ct)
+        {
             // 按 ISO 14229-1 归一化：RequestSeed = 奇数、SendKey = 偶数 (= RequestSeed + 1)。
             // 任意安全等级（含 0x11 / 0x61 等扩展等级）均按奇偶性推导，避免硬编码导致
             // 未知等级被原 switch 的 `_ => RequestSeedLevel1` 分支静默降级为 0x01。
@@ -454,20 +514,26 @@ namespace Allinone.Services.Uds.Core
             // 保证 SessionChanged 订阅者绝不在持锁时被调用（防同步重入自死锁 + 异常污染请求结果）。
             // P2-18：排队阶段取消（AcquireAsync 抛 OCE）与传输阶段取消语义统一——
             // UDS 层约定返回结果对象而非裸抛（原排队取消 OCE 裸抛，同方法两种语义）
-            AsyncExecutionGate.GateHandle gate;
-            try
+            // 2c：若当前执行流已持有执行门（0x27 Seed→Key 事务内的嵌套调用），
+            // 直接复用执行权，不再排队（否则同一事务内自锁死）。
+            bool ownsGate = !_executionGateHeld.Value;
+            AsyncExecutionGate.GateHandle? gate = null;
+            if (ownsGate)
             {
-                gate = await _executionLock.AcquireAsync(ct);
-            }
-            catch (OperationCanceledException)
-            {
-                return new UdsServiceResult
+                try
                 {
-                    Success = false,
-                    Sid = sid,
-                    TransportError = "请求排队等待执行时被取消",
-                    ElapsedMs = 0
-                };
+                    gate = await _executionLock.AcquireAsync(ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new UdsServiceResult
+                    {
+                        Success = false,
+                        Sid = sid,
+                        TransportError = "请求排队等待执行时被取消",
+                        ElapsedMs = 0
+                    };
+                }
             }
             var sw = Stopwatch.StartNew();
             UdsServiceResult result;
@@ -478,8 +544,9 @@ namespace Allinone.Services.Uds.Core
             long pendingId = 0;
             byte[] requestData = Array.Empty<byte>();
 
-            // P1-12 ①：本次请求的作用域收集器——门内累积会话变更，放门后统一发布
-            var sessionChanges = new SessionChangeCollector(PublishSessionChanged);
+            // P1-12 ①：本次请求的作用域收集器——门内累积会话变更，放门后统一发布。
+            // 2c：嵌套调用共用外层事务的收集器（由外层在放门后统一发布），避免持门发布。
+            var sessionChanges = _ambientSessionChanges.Value ?? new SessionChangeCollector(PublishSessionChanged);
 
             try
             {
@@ -804,9 +871,13 @@ namespace Allinone.Services.Uds.Core
                 // 不会被记入已发布的收集器而丢失），再释放执行权（幂等；订阅者绝不在持门期间
                 // 被调用），最后发布本请求在门内累积的会话变更。
                 // 订阅者异常由 PublishSessionChanged 隔离，不影响本请求的结果与释放。
-                Volatile.Write(ref _activeSessionChangeCollector, null);
-                gate.Dispose();
-                sessionChanges.Flush();
+                // 2c：嵌套调用（ownsGate=false）不得释放/清空外层事务的执行权与收集器。
+                if (ownsGate)
+                {
+                    Volatile.Write(ref _activeSessionChangeCollector, null);
+                    gate!.Dispose();
+                    sessionChanges.Flush();
+                }
             }
         }
 
@@ -1118,6 +1189,15 @@ namespace Allinone.Services.Uds.Core
 
         private async Task TesterPresentTickAsync(CancellationToken ct)
         {
+            // 2c：0x27 Seed→Key 握手期间跳过本拍——避免 0x3E 插入 27 01 与 27 02 之间，
+            // 干扰部分 OEM ECU 的安全握手状态机。握手通常远短于 S3（5s）且下一拍 3s 后即到，
+            // 跳过一拍不会导致会话掉线；不改为排队等门是为了避免长例程持门时 keepalive 被饿死。
+            if (_securityHandshakeInProgress)
+            {
+                _log?.Debug("[UDS] 安全访问 Seed→Key 握手进行中，跳过本次 TesterPresent");
+                return;
+            }
+
             var requestData = new byte[] { 0x3E, 0x80 };
             await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
             _sessionState.Touch();

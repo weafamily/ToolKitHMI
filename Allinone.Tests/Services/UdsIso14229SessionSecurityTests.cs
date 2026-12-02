@@ -266,6 +266,108 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task ISO14229_SEC_05_SeedToKey_Atomic_ConcurrentRequestWaitsUntilKeySent()
+        {
+            // 2c 回归：Seed 与 Key 曾是两次独立的执行门事务，中间释放门——
+            // 并发请求可插入 27 01 与 27 02 之间，打断 ECU 安全握手。
+            var stack = await OpenStackAsync();
+            var responses = new Queue<byte[]>(new[]
+            {
+                Sf(0x67, 0x01, 0x12, 0x34, 0x56, 0x78), // 27 01 → seed
+                Sf(0x67, 0x02),                          // 27 02 → 解锁
+                Sf(0x62, 0xF1, 0x90, 0x01)               // 并发 0x22 响应
+            });
+
+            int receiveCalls = 0;
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns(async () =>
+                {
+                    int call = Interlocked.Increment(ref receiveCalls);
+                    if (call == 1)
+                        await Task.Delay(150); // 给并发请求足够时间排队到执行门
+                    return responses.Dequeue();
+                });
+
+            var seedSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _adapterMock.Setup(a => a.SendAsync(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) =>
+                {
+                    _sendCount++;
+                    _sentFrames.Add((byte[])data.Clone());
+                    var payload = IsoTpFrameParser.Parse(data, false).Data;
+                    if (payload.Length >= 2 && payload[0] == 0x27 && payload[1] == 0x01)
+                        seedSent.TrySetResult(true);
+                });
+
+            var securityTask = stack.RequestSecurityAccessAsync(
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
+            await seedSent.Task; // 27 01 已上总线（执行门已被握手事务持有，种子响应尚未返回）
+
+            // 从测试自身执行流发起并发请求（不属于握手事务，必须正常排队）
+            var concurrent = Task.Run(() => stack.ExecuteAsync(
+                0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }));
+
+            var securityResult = await securityTask;
+            securityResult.Success.Should().BeTrue();
+            (await concurrent).Success.Should().BeTrue();
+
+            SentPayloads().Select(p => p[0]).Should().Equal(new byte[] { 0x27, 0x27, 0x22 },
+                "并发请求必须在 SendKey 之后执行，不得插入 Seed 与 Key 之间");
+            SentPayloads()[1][1].Should().Be(0x02, "第二个请求必须是 27 02 SendKey");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ISO14229_SEC_06_TesterPresentSkippedDuringSecurityHandshake()
+        {
+            // 2c：TesterPresent 周期 tick 绕过执行门，握手期间必须跳过本拍，
+            // 否则 0x3E 可能插入 27 01 与 27 02 之间。
+            var stack = await OpenStackAsync();
+            var seedResponse = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var seedSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            int receiveCalls = 0;
+            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns(async () => Interlocked.Increment(ref receiveCalls) == 1
+                    ? await seedResponse.Task
+                    : Sf(0x67, 0x02));
+
+            _adapterMock.Setup(a => a.SendAsync(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask)
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) =>
+                {
+                    _sendCount++;
+                    _sentFrames.Add((byte[])data.Clone());
+                    var payload = IsoTpFrameParser.Parse(data, false).Data;
+                    if (payload.Length >= 2 && payload[0] == 0x27 && payload[1] == 0x01)
+                        seedSent.TrySetResult(true);
+                });
+
+            var securityTask = stack.RequestSecurityAccessAsync(
+                SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
+            await seedSent.Task;
+
+            int sendsBeforeTick = _sendCount;
+            var tick = (Task)typeof(UdsProtocolStack)
+                .GetMethod("TesterPresentTickAsync", System.Reflection.BindingFlags.Instance |
+                                                      System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(stack, new object[] { CancellationToken.None })!;
+            await tick;
+
+            _sendCount.Should().Be(sendsBeforeTick,
+                "Seed→Key 握手期间 TesterPresent 必须跳过，不得发送 0x3E");
+
+            seedResponse.SetResult(Sf(0x67, 0x01, 0x12, 0x34, 0x56, 0x78));
+            (await securityTask).Success.Should().BeTrue("跳过 keepalive 不影响握手本身");
+            stack.Dispose();
+        }
+
+        [Fact]
         public async Task ISO14229_SEC_04_EvenSubFunction_WithoutKey_ReturnsValidationError_ZeroSend()
         {
             // 与阶段 1 跳过的 ENC-0x27-N01 互引（设计 §10）：生产仅校验 SendKey 必须携带密钥
