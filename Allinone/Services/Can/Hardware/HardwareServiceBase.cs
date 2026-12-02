@@ -641,7 +641,7 @@ namespace Allinone.Services.Can.Hardware
         private const int BusErrorLogInterval = 256;
         private long _busErrorLogCount;
 
-        /// <summary>BusError 订阅者抛异常的次数（用于采样日志与自检）。</summary>
+        /// <summary>BusError 订阅者抛异常的次数（用于采样日志与异常定位）。</summary>
         private long _busErrorSubscriberFailures;
 
         /// <summary>发布一条结构化总线错误；无订阅者时开销可忽略。</summary>

@@ -308,12 +308,6 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsBusOn)
                 .ObservesProperty(() => IsRecording);
 
-            // TEC/REC 读取可信性自检：发送无 ACK 探针并对比 TEC（诊断用，总线开启时可用）
-            VerifyErrorCountersCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(VerifyErrorCountersAsync, OnCommandFailure),
-                () => IsBusOn)
-                .ObservesProperty(() => IsBusOn);
-
             // 首次构建 Data 字节矩阵栅格（SendData 默认值 = DLC 8 → 首行激活）
             RefreshDataGrid();
         }
@@ -1315,9 +1309,6 @@ namespace Allinone.ViewModels
 
         /// <summary>导出本次连接的总线错误历史（CSV，来自 256 条环形缓冲）。</summary>
         public ICommand ExportBusErrorHistoryCommand { get; }
-
-        /// <summary>错误计数器读取自检：发送无 ACK 探针并对比 TEC，判定 canReadErrorCounters 是否可信。</summary>
-        public ICommand VerifyErrorCountersCommand { get; }
 
         #endregion
 
@@ -2905,75 +2896,6 @@ namespace Allinone.ViewModels
 
             // 启动后 2s 高频诊断采样：捕捉"首帧后错误帧突发"时刻与 TEC/REC 曲线（只写日志，不改 UI）
             _ = RunBurstDiagnosticSamplingAsync(message.Channel, generation);
-        }
-
-        /// <summary>
-        /// 错误计数器读取自检：读取 TEC → 发送一帧等待总线 ACK（300ms）→ 再次读取 TEC。
-        /// <para>
-        /// 判据：驱动明确报告"发送未获 ACK/超时"且 TEC 上升 ⇒ canReadErrorCounters 读取可信；
-        /// 发送失败但 TEC 不变 ⇒ 读取不可信（TEC 归因需改用 canSTAT_TXERR）。
-        /// 若总线有对端 ACK（发送成功），本探针不构成验证，需断开对端/仅保留本机后重试。
-        /// </para>
-        /// </summary>
-        private async Task VerifyErrorCountersAsync()
-        {
-            if (!IsBusOn)
-            {
-                LogWarn("[CAN] TEC 自检：总线未开启");
-                return;
-            }
-
-            int channel = SendChannel ?? 0;
-            await _canManager.RefreshDiagnosticsAsync(channel);
-            var before = await _canManager.GetErrorCountersAsync(channel);
-
-            // 探针：0x7FF + 1 字节经典帧。ACK 是 MAC 层行为、与 ID 无关，
-            // 固定 ID 只为避免触发业务语义；仅当总线无其它节点时才会收不到 ACK。
-            var probe = new CanMessage(
-                timestampUs: CurrentTimestampUs(),
-                channel: channel,
-                id: 0x7FF,
-                data: new byte[] { 0x00 },
-                direction: CanDirectionType.Tx,
-                frameFormat: CanFrameFormat.CAN,
-                isCanFd: false,
-                bitRateSwitch: false,
-                allowTimeoutRetry: false,
-                isExtended: false);
-            // 高优先级保留通道：避免高频周期帧洪峰把探针淘汰（影响判定）
-            var send = await _canManager.SendFrameAsync(probe, CanSendOptions.HighPriorityWithAck(300));
-
-            await _canManager.RefreshDiagnosticsAsync(channel);
-            var after = await _canManager.GetErrorCountersAsync(channel);
-
-            int? tecBefore = before?.Tec;
-            int? tecAfter = after?.Tec;
-            if (tecBefore == null || tecAfter == null)
-            {
-                LogWarn("[CAN] TEC 自检：驱动未提供错误计数器，无法验证");
-                return;
-            }
-
-            if (send.IsAcknowledged)
-            {
-                LogInfo($"[CAN] TEC 自检：探针收到总线 ACK（总线正常），不构成验证；"
-                        + $"请断开对端/仅保留本机后重试。TEC={tecBefore}→{tecAfter}");
-                return;
-            }
-
-            bool txFailed = send.Status is CanSendStatus.Timeout or CanSendStatus.ArbitrationLost
-                or CanSendStatus.BusOff or CanSendStatus.DriverError;
-            if (!txFailed)
-            {
-                LogWarn($"[CAN] TEC 自检：探针未形成无 ACK 场景（状态={send.Status}，详情={send.Detail}），无法判定");
-                return;
-            }
-
-            if (tecAfter > tecBefore)
-                LogInfo($"[CAN] TEC 自检通过：无 ACK 发送失败使 TEC {tecBefore}→{tecAfter}，错误计数器读取可信");
-            else
-                LogWarn($"[CAN] TEC 自检失败：无 ACK 发送失败但 TEC 未变化（{tecBefore}→{tecAfter}，状态={send.Status}），"
-                        + "错误计数器读取不可信，TEC 归因需改用 canSTAT_TXERR");
         }
 
         /// <summary>
