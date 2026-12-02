@@ -253,5 +253,25 @@ namespace Allinone.Tests.Services
             body.Should().Contain("Volatile.Read(ref _channelSlots[ch])",
                 "通道查询必须走无锁快照");
         }
+
+        /// <summary>
+        /// 故障隔离不变量：新增通道时若目标通道集合不满足全局会话约束（通道号需从 0 连续），
+        /// 必须在 <c>tsapp_disconnect</c> 之前失败，避免一个非法新通道把已连接通道一并下线。
+        /// </summary>
+        [Fact]
+        public void ReconnectForNewChannel_ValidatesTargetsBeforeGlobalDisconnect()
+        {
+            var body = ExtractMethodBody(ReadTosunSource(),
+                "private void ReconnectActiveSessionForNewChannelLocked(");
+
+            int validate = body.IndexOf("EnsureGlobalSessionTargetsValid(", StringComparison.Ordinal);
+            int disconnect = body.IndexOf("tsapp_disconnect", StringComparison.Ordinal);
+
+            validate.Should().BeGreaterThanOrEqualTo(0,
+                "新增通道必须在触碰现有会话前校验目标通道集合");
+            disconnect.Should().BeGreaterThanOrEqualTo(0);
+            validate.Should().BeLessThan(disconnect,
+                "集合校验必须先于全局断开，否则可预知的失败会波及已连接通道");
+        }
     }
 }

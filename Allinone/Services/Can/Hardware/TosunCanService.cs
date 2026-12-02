@@ -43,6 +43,12 @@ namespace Allinone.Services.Can.Hardware
         /// 只有 TEC/REC 时也追加（状态位不可用时按 96/128/255 阈值推算）；
         /// 发现 TEC/REC 变量才追加 <see cref="CanCapabilities.ErrorCounters"/>；探测失败保持不声明。
         /// </para>
+        /// <para>
+        /// 周期发送：TSMaster 公开 <c>tsapp_add_cyclic_msg_can/canfd</c>，但适配层统一走服务层
+        /// 软件调度器并声明 <see cref="CanCapabilities.PeriodicTx"/>——逐周期 <c>TransmitResult</c>
+        /// 失败可见、删除/取消语义一致、与 Kvaser 行为统一；不声明
+        /// <see cref="CanCapabilities.HardwarePeriodicTx"/>（周期任务未下沉到控制器）。
+        /// </para>
         /// </summary>
         public override CanCapabilities Capabilities
         {
@@ -1874,11 +1880,20 @@ namespace Allinone.Services.Can.Hardware
                 false));
             EnsureNativeSuccess(baudRet, config.ChannelNumber, "配置仲裁域波特率及工作模式");
 
-            // tsapp_configure_baudrate_* 只接受波特率，不暴露 TSEG/SJW/采样点/TDC；
-            // 显式告警而不是静默忽略，避免用户误以为自定义时序已生效。
+            // 位时序能力边界（已用工规目录核对 TSMaster 公开 API）：
+            // - 高层 tsapp_configure_baudrate_* 只接受波特率，不暴露 TSEG/SJW/采样点；
+            // - 低层 tsapp_configure_can{fd}_regs 暴露 TSEG1/TSEG2/PRESCALER/SJW，但需要知道
+            //   控制器时钟才能由波特率反算预分频，而公开 API 不提供时钟查询；
+            // - 两套接口均不暴露 TDC/SSP。
+            // 因此显式告警并保持 TSMaster 校验过的波特率预置，避免按猜测的时钟下发寄存器参数
+            // 反而把控制器的位定时配错。能力位也不声明 ConfigurableBitTiming。
             if (config.BitTiming != null || config.FdBitTiming != null)
-                _log?.Warn($"[TOSUN] 通道 {config.ChannelNumber} 的位时序参数不受当前驱动接口支持，" +
-                           "已按波特率预设配置（能力位不提 ConfigurableBitTiming）");
+            {
+                bool tdcRequested = config.FdBitTiming?.Tdc == true;
+                _log?.Warn($"[TOSUN] 通道 {config.ChannelNumber} 的位时序参数不受当前驱动接口支持" +
+                           (tdcRequested ? "（TDC/SSP 未被 TSMaster 公开 API 暴露）" : "") +
+                           "，已按波特率预设配置（能力位不提 ConfigurableBitTiming）");
+            }
 
             if (!config.IsCanFdEnabled) return;
 
@@ -1931,14 +1946,7 @@ namespace Allinone.Services.Can.Hardware
                 throw new CanServiceException("TOSUN 全局会话不能为空",
                     hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
 
-            for (int i = 0; i < targets.Count; i++)
-            {
-                if (targets[i].Channel != i)
-                    throw new CanServiceException(
-                        $"TOSUN 多通道重连要求逻辑通道号从 0 连续，当前为 " +
-                        $"[{string.Join(",", targets.Select(t => t.Channel))}]",
-                        hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
-            }
+            EnsureGlobalSessionTargetsValid(targets.Select(t => t.Channel));
 
             int count = targets.Count;
             int ret = RunNative(() => OfficialTsMasterApi.tsapp_set_can_channel_count(count));
@@ -1970,6 +1978,29 @@ namespace Allinone.Services.Can.Hardware
                 _log?.Warn($"[TOSUN] 启用总线统计失败 ret={statRet}（{GetTsMasterErrorDescription(statRet)}）");
 
             _log?.Info($"[TOSUN] 全局会话重建成功: channels=[{string.Join(",", targets.Select(t => t.Channel))}]");
+        }
+
+        /// <summary>
+        /// 校验全局会话的目标通道集合：逻辑通道号必须从 0 连续（TSMaster 全局会话约束）。
+        /// <para>
+        /// 故障隔离：新增通道路径必须在 <c>tsapp_disconnect</c> 之前调用本校验，
+        /// 使“通道集合不合法”这类可预知的失败在触碰现有会话前终止，
+        /// 不会因一个新通道的配置问题把已连接通道一并下线。
+        /// </para>
+        /// </summary>
+        private static void EnsureGlobalSessionTargetsValid(IEnumerable<int> channels)
+        {
+            int expected = 0;
+            foreach (int channel in channels)
+            {
+                if (channel != expected)
+                {
+                    throw new CanServiceException(
+                        $"TOSUN 多通道重连要求逻辑通道号从 0 连续，当前为 [{string.Join(",", channels)}]",
+                        hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+                }
+                expected++;
+            }
         }
 
         /// <summary>
@@ -2009,6 +2040,10 @@ namespace Allinone.Services.Can.Hardware
                 .Append((Channel: newConfig.ChannelNumber, Mapping: newMapping, Config: newConfig))
                 .OrderBy(t => t.Channel)
                 .ToList();
+
+            // 故障隔离：目标集合不满足全局会话约束时必须在断开现有会话之前失败，
+            // 否则一个可预知非法的新通道会把已连接通道一并下线（随后才回滚）。
+            EnsureGlobalSessionTargetsValid(newTargets.Select(t => t.Channel));
 
             // 暂停已有通道接收，避免断开/重连期间把旧会话帧送入业务层。
             foreach (var entry in existing)

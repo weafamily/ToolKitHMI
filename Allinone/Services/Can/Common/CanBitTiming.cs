@@ -11,8 +11,10 @@ namespace Allinone.Services.Can.Common
     ///    结合波特率求解 TSEG1/TSEG2。
     /// </para>
     /// <para>
-    /// 说明：位时序只有在驱动/硬件提供“按量化数配置”的接口时才生效；当前 Kvaser 适配层已接入，
-    /// TOSUN 的 tsapp_configure_baudrate_* 只接受波特率，传入本参数会被忽略并告警。
+    /// 说明：位时序只有在驱动/硬件提供“按量化数配置”的接口时才生效；当前 Kvaser 适配层已接入。
+    /// TOSUN 另有低层 <c>tsapp_configure_can{fd}_regs</c> 可下发 TSEG/SJW/预分频，但公开 API
+    /// 不提供控制器时钟查询（无法由波特率反算预分频），也不暴露 TDC/SSP，适配层保持
+    /// <c>tsapp_configure_baudrate_*</c> 的波特率预置并对传入的时序参数告警。
     /// </para>
     /// </summary>
     public sealed record CanBitTiming
