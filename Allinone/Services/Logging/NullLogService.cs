@@ -11,6 +11,9 @@ namespace Allinone.Services.Logging
     /// </summary>
     public sealed class NullLogService : ILogService
     {
+        /// <summary>空对象不产生任何输出，热路径可据此跳过插值（P1-7）。</summary>
+        public bool IsDebugEnabled => false;
+
         public void Debug(string message, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) { }
 
         public void Info(string message, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) { }

@@ -9,6 +9,13 @@ namespace Allinone.Services.Logging.Abstractions
     /// </summary>
     public interface ILogService
     {
+        /// <summary>
+        /// Debug 级别是否会被实际写出（P1-7）。
+        /// 供热路径在构造日志字符串/hex dump 之前判断，避免为被过滤的日志付出插值与分配开销；
+        /// 空对象实现返回 false。
+        /// </summary>
+        bool IsDebugEnabled { get; }
+
         /// <summary>调试信息（仅开发环境关注）</summary>
         void Debug(string message, [CallerMemberName] string caller = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0);
 

@@ -1248,10 +1248,10 @@ namespace Allinone.Services.Can.Manager
                 {
                     var cnt = Interlocked.Increment(ref fwdCount);
                     Interlocked.Increment(ref _dispatchForwarded);
-                    // 每 100 帧输出一次转发心跳（INFO 级），便于验证转发链路存活
-                    if (cnt % 100 == 1)
-                        _log?.Info($"[Mgr] FWD▸ 已转发 {cnt} 帧 (最新 ID=0x{msg.Id:X} Ch={msg.Channel}" +
-                                   (msg.IsCanFd ? " FD" : "") + ")");
+                    // 转发心跳：降为 Debug（P1-7，默认不落盘）；仅 Debug 启用时插值，避免热路径无谓分配。
+                    if (cnt % 100 == 1 && _log?.IsDebugEnabled == true)
+                        _log?.Debug($"[Mgr] FWD▸ 已转发 {cnt} 帧 (最新 ID=0x{msg.Id:X} Ch={msg.Channel}" +
+                                    (msg.IsCanFd ? " FD" : "") + ")");
                     MessageSubject.NotifyMessageReceived(this, msg);
                 },
                 (_, status) => MessageSubject.NotifyChannelStatus(this, status));

@@ -387,9 +387,10 @@ namespace Allinone.Services.Uds.Adapter
 
             var canId = message.Id;
 
-            // ★ 入口全量日志（DEBUG 级），不漏任何帧
-            LogDebug($"[Adapter] ◉ RX Ch={message.Channel} ID=0x{canId:X} len={message.DataLength}" +
-                        (message.IsCanFd ? " FD" : "") + (message.BitRateSwitch ? " BRS" : ""));
+            // ★ 入口全量日志（DEBUG 级），不漏任何帧；P1-7：仅在 Debug 启用时插值，热路径零额外分配。
+            if (_log?.IsDebugEnabled == true)
+                _log.Debug($"[Adapter] ◉ RX Ch={message.Channel} ID=0x{canId:X} len={message.DataLength}" +
+                           (message.IsCanFd ? " FD" : "") + (message.BitRateSwitch ? " BRS" : ""));
 
             // 从队列中取出第一个未取消的等待者
             if (!_pendingQueues.TryGetValue(canId, out var queue))
@@ -402,8 +403,9 @@ namespace Allinone.Services.Uds.Adapter
                 return;
             }
 
-            // ★ 诊断日志：输出队列状态
-            LogDebug($"[Adapter] 帧 ID=0x{canId:X} 队列状态: queueCount={queue.Count} rxId=0x{_rxId:X}");
+            // ★ 诊断日志：输出队列状态（P1-7：仅 Debug 启用时构造）
+            if (_log?.IsDebugEnabled == true)
+                _log.Debug($"[Adapter] 帧 ID=0x{canId:X} 队列状态: queueCount={queue.Count} rxId=0x{_rxId:X}");
 
             // 提取数据：P1-3 零拷贝——CanMessage.Data 构造后只读，预留诊断接收者直接引用，
             // 不再每帧复制（DataLength 即 Data.Length）。
@@ -475,17 +477,22 @@ namespace Allinone.Services.Uds.Adapter
 
             if (receiver == null)
             {
-                int dumpLen = Math.Min(data.Length, 20);
-                string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
-                LogDebug($"[Adapter] RX(buffered-no-rx) CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}] queued={bufferedCount} rxId=0x{_rxId:X}");
+                // P1-7：hex dump 仅在 Debug 启用时构造，避免投递热路径的无效分配。
+                if (_log?.IsDebugEnabled == true)
+                {
+                    int dumpLen = Math.Min(data.Length, 20);
+                    string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
+                    _log.Debug($"[Adapter] RX(buffered-no-rx) CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}] queued={bufferedCount} rxId=0x{_rxId:X}");
+                }
                 return;
             }
 
-            // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式
+            // ★ 增强日志: 输出帧数据前 20 字节 hex dump，便于诊断 ECU 格式（P1-7：仅 Debug 启用时构造）
+            if (_log?.IsDebugEnabled == true)
             {
                 int dumpLen = Math.Min(data.Length, 20);
                 string hexDump = BitConverter.ToString(data, 0, dumpLen).Replace("-", " ");
-                LogDebug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
+                _log.Debug($"[Adapter] RX CAN ID=0x{canId:X} [{data.Length}字节] [{hexDump}{(data.Length > 20 ? "..." : "")}]");
             }
         }
 		

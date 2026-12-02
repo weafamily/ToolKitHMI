@@ -29,6 +29,12 @@ namespace Allinone.Services.Logging
         public long DroppedLogEventCount => Interlocked.Read(ref _droppedLogEventCount);
 
         /// <summary>
+        /// 当前配置是否写出 Debug（P1-7）：NLog 过滤前置到调用方之前，
+        /// 热路径据此跳过字符串插值与 hex dump 构造。
+        /// </summary>
+        public bool IsDebugEnabled => _useNLog && _logger?.IsEnabled(LogLevel.Debug) == true;
+
+        /// <summary>
         /// 静态兜底实例（规则 6.4）：供无构造注入通道的基础设施类
         /// （如 BatchObservableCollection）统一走 ILogService 日志通道。
         /// DI 单例构造时自注册；null（未构造）时调用方静默跳过。
