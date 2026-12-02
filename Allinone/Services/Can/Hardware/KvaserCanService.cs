@@ -1870,7 +1870,8 @@ namespace Allinone.Services.Can.Hardware
                         {
                             frameDelta = delta;
                             Interlocked.Add(ref counters.ErrorFrames, delta);
-                            _log?.Warn($"[Kvaser] 通道 {channel} 新增错误帧 {delta}（errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.ErrorFrames)}）");
+                            // 日志延迟到 Step 3b 读取 TEC/REC 之后输出，使"新增错误帧"
+                            // 同时携带发送/接收错误计数器，便于区分来源。
                         }
                         counters.LastErrFrameRaw = raw;
                     }
@@ -1888,20 +1889,35 @@ namespace Allinone.Services.Can.Hardware
                         // 异步的。改为本周期先读上一周期 request 的报告、再发起新 request
                         // 供下周期消费；同时每次心跳附带 TEC/REC 错误计数器（发送错误的
                         // 独立物理证据，不依赖 TXERR 锁存位语义）。
-                        long statFlags = 0;
-                        var st = RunNative(channel, () => Canlib.canReadStatus(rt.Handle, out statFlags));
-                        var reqSt = RunNative(channel, () => Canlib.canRequestChipStatus(rt!.Handle));
+                        // 先读错误计数器（TEC/REC）：与 canReadStatus 的上报顺序无关，
+                        // 提前读取使随后的"新增错误帧"日志能带上错误计数器证据。
                         int tec = 0, rec = 0, ovr = 0;
+                        bool hasErrorCounters = false;
                         try
                         {
-                            RunNative(channel, () => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr));
+                            int countersStatus = RunNative(channel, () => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr));
                             // 阶段 2B：缓存到采样器，供 GetBusStateAsync / GetErrorCountersAsync 读取
                             sampler.LastTec = tec;
                             sampler.LastRec = rec;
                             sampler.LastOverrun = ovr;
                             sampler.HasErrorCounters = true;
+                            // 仅在原生调用成功时把 TEC/REC 计入日志，避免失败时打印误导性的 0
+                            hasErrorCounters = countersStatus == (int)Canlib.canStatus.canOK;
                         }
-                        catch { /* 错误计数器读取失败仅损失心跳附加字段 */ }
+                        catch { /* 错误计数器读取失败仅损失附加字段 */ }
+
+                        // errFrame 差分日志（Step 3 计算）：附带 TEC/REC——
+                        // TEC>0 指向本节点近期发送错误（含未获 ACK）；TEC=REC=0
+                        // 则错误帧来自其它节点或接收侧，而非本节点发送失败。
+                        if (counters != null && frameDelta > 0)
+                        {
+                            _log?.Warn($"[Kvaser] 通道 {channel} 新增错误帧 {frameDelta}（errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.ErrorFrames)}）"
+                                + (hasErrorCounters ? $" TEC={tec} REC={rec}" : " TEC/REC 不可用"));
+                        }
+
+                        long statFlags = 0;
+                        var st = RunNative(channel, () => Canlib.canReadStatus(rt.Handle, out statFlags));
+                        var reqSt = RunNative(channel, () => Canlib.canRequestChipStatus(rt!.Handle));
                         if (st == Canlib.canStatus.canOK)
                         {
                             // 阶段 2B：缓存状态位，BusState 映射用
