@@ -193,7 +193,7 @@ MainWindow 自身**不读写任何数据文件**，仅间接消费下列资源�
 |---|---|---|---|
 | 窗口图标 + 样式资源 | `/Assets/car.ico`（MainWindow.xaml:11）；`Styles/*.xaml` 6 个 + `IconFont`（App.xaml:10-18） | 标题栏/任务栏图标；应用级视觉资源 | 必须作为 Resource 打包；缺失或语法错误 → 启动期 XAML/资源解析异常，由构造期已注册的处理器记录 |
 | 程序集版本 | 自身程序集元数据 | 标题版本号 | `<Version>1.0.0</Version>`（Allinone.csproj:15），发布时由 `publish.ps1` 注入 |
-| 嵌入式驱动 DLL | 清单资源（`Interop.TSMasterAPI` / `Kvaser.CanLib` / `Kvaser.KvrLib`） | 独立 EXE 发布时按需加载 | 流长度须 `>0 且 ≤ int.MaxValue`，否则返回 null（App.xaml.cs:74-75） |
+| 嵌入式驱动 DLL | 清单资源（`Interop.TSMasterAPI`）；`Kvaser.CanLib` 改为 NuGet 包 | 独立 EXE 发布时 TSMaster 按需加载，Kvaser 由默认探测加载 | 流长度须 `>0 且 ≤ int.MaxValue`，否则返回 null（App.xaml.cs:74-75） |
 | 编码约定 | 全项目 UTF-8 无 BOM；运行时 `System.Text.Encoding.Default=true`（Allinone.csproj:89） | 避免中文 Windows 上 GBK 乱码 | 本页无文件 IO，仅继承约定 |
 
 ---

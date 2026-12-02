@@ -47,7 +47,8 @@ namespace Allinone
 
         /// <summary>
         /// 静态构造函数：在任何类型引用之前注册 AssemblyResolve，
-        /// 从嵌入式资源加载 3 个硬件驱动 DLL（TOSUN/Kvaser），实现独立 EXE 发布。
+        /// 从嵌入式资源加载 TOSUN 硬件驱动 DLL（Interop.TSMasterAPI），实现独立 EXE 发布。
+        /// Kvaser.CanLib 已改为 NuGet 包，由运行时默认探测加载，不再走嵌入资源。
         /// </summary>
         static App()
         {
@@ -66,7 +67,7 @@ namespace Allinone
         }
 
         /// <summary>
-        /// 从嵌入式资源加载程序集（Interop.TSMasterAPI / Kvaser.CanLib / Kvaser.KvrLib）。
+        /// 从嵌入式资源加载程序集（当前仅 Interop.TSMasterAPI；未命中的程序集返回 null 交由默认探测）。
         /// 完整包裹 try-catch，确保任何异常都返回 null，不会导致进程崩溃。
         /// </summary>
         private static Assembly? LoadEmbeddedAssembly(object? sender, ResolveEventArgs args)

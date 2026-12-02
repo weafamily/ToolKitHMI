@@ -86,16 +86,10 @@
     <EmbeddedResource Include="Libraries\Interop.TSMasterAPI.dll">
       <LogicalName>Interop.TSMasterAPI.dll</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Libraries\Kvaser.CanLib.dll">
-      <LogicalName>Kvaser.CanLib.dll</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Libraries\Kvaser.KvrLib.dll">
-      <LogicalName>Kvaser.KvrLib.dll</LogicalName>
-    </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.105.1" />
-    <PackageReference Include="Interop.TSMasterAPI" Version="2026.3.16.1898" />
+    <PackageReference Include="Kvaser.CanLib" Version="1.19.358" />
     <PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" Version="1.1.161" />
     <PackageReference Include="NLog" Version="6.2.2" />
     <PackageReference Include="Prism.Core" Version="9.0.537" />
@@ -122,15 +116,10 @@
     <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default" Value="true" />
     <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default.UseBestFitFallback" Value="false" />
   </ItemGroup>
+
   <ItemGroup>
     <Reference Include="Interop.TSMasterAPI">
       <HintPath>Libraries\Interop.TSMasterAPI.dll</HintPath>
-    </Reference>
-    <Reference Include="Kvaser.CanLib">
-      <HintPath>Libraries\Kvaser.CanLib.dll</HintPath>
-    </Reference>
-    <Reference Include="Kvaser.KvrLib">
-      <HintPath>Libraries\Kvaser.KvrLib.dll</HintPath>
     </Reference>
   </ItemGroup>
   <ItemGroup>

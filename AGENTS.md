@@ -19,7 +19,7 @@ Allinone 是面向汽车 ECU 开发调试的 HMI 工具集桌面应用，提供 
 | 运行时/框架 | .NET 8（`net8.0-windows`），WPF |
 | MVVM / DI | Prism 9.0（Prism.Unity 容器、Region 导航、EventAggregator） |
 | 日志 | NLog（`NLog.config` 内嵌资源，含 Fallback 文件日志） |
-| CAN 硬件 | Kvaser（CanLib）、TOSUN（TSMaster）interop DLL，运行时动态切换 |
+| CAN 硬件 | Kvaser（`Kvaser.CanLib` NuGet 托管封装）、TOSUN（TSMaster interop DLL），运行时动态切换 |
 | Excel | ClosedXML |
 | UI 增强 | VirtualizingWrapPanel、Microsoft.Xaml.Behaviors.Wpf |
 | 单元测试 | xUnit + Moq + FluentAssertions + coverlet |
@@ -37,7 +37,7 @@ Allinone.sln
 │   │   ├── HwaIoGen/           HWA IO 代码/JSON 生成
 │   │   └── Excel/              Excel 解析
 │   ├── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
-│   └── Libraries/              硬件 interop DLL（内嵌资源）
+│   └── Libraries/              硬件 interop DLL（仅 TSMaster，内嵌资源）
 ├── Allinone.Tests/           单元测试（xUnit）
 └── docs/                       架构与页面文档（views/*.md）
 ```
@@ -854,8 +854,10 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 
 ### 15.3 硬件 interop DLL 🔴
 
-- 硬件驱动 DLL（Kvaser / TSMaster）放 `Libraries/`，同时满足：`<Reference>` + `HintPath` 编译引用，与 `EmbeddedResource` 嵌入（单文件发布自解压需要）
-- 新增/升级 DLL 必须两处同步登记，缺一导致发布产物运行时找不到驱动
+- TOSUN 驱动 DLL（`Interop.TSMasterAPI`）放 `Libraries/`，同时满足：`<Reference>` + `HintPath` 编译引用，与 `EmbeddedResource` 嵌入（单文件发布自解压需要）
+- 新增/升级本地 DLL 必须两处同步登记，缺一导致发布产物运行时找不到驱动
+- 禁止再为 `Interop.TSMasterAPI` 添加同名 `<PackageReference>`：该 NuGet 包根目录直放 DLL、无 `lib/` 资产，不参与编译/复制，属重复且无效引用
+- Kvaser 托管封装 `Kvaser.CanLib` 使用 NuGet 包（锁定精确版本，原生 `canlib32.dll` 仍由已安装的 Kvaser 驱动提供），不再放入 `Libraries/` 或嵌入资源
 
 ### 15.4 变更验证 🔴
 
