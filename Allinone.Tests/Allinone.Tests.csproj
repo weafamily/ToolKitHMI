@@ -25,13 +25,12 @@
     <ProjectReference Include="..\tools\UdsComplianceReport\UdsComplianceReport.csproj" />
   </ItemGroup>
 
-  <!-- Kvaser.CanLib 使用 NuGet 包（经主项目传递）；Interop.TSMasterAPI 的 NuGet 包无 lib 资产，仍用本地引用 -->
+  <!-- CAN 硬件驱动的托管封装统一走 NuGet（Interop.TSMasterAPI 由 TSMaster.API 包提供） -->
   <ItemGroup>
     <PackageReference Include="Kvaser.CanLib" Version="1.19.358" />
-    <!-- 仅引用托管回调签名；USB 注销测试不初始化厂商运行库。 -->
-    <Reference Include="Interop.TSMasterAPI">
-      <HintPath>..\Allinone\Libraries\Interop.TSMasterAPI.dll</HintPath>
-    </Reference>
+    <PackageReference Include="TSMaster.API" Version="2026.9.14.2153">
+      <NoWarn>NU1701</NoWarn>
+    </PackageReference>
   </ItemGroup>
 
   <!-- 运行时默认编码配置：与主项目保持一致，让 Encoding.Default 返回 UTF-8 -->

@@ -19,7 +19,7 @@ Allinone 是面向汽车 ECU 开发调试的 HMI 工具集桌面应用，提供 
 | 运行时/框架 | .NET 8（`net8.0-windows`），WPF |
 | MVVM / DI | Prism 9.0（Prism.Unity 容器、Region 导航、EventAggregator） |
 | 日志 | NLog（`NLog.config` 内嵌资源，含 Fallback 文件日志） |
-| CAN 硬件 | Kvaser（`Kvaser.CanLib` NuGet 托管封装）、TOSUN（TSMaster interop DLL），运行时动态切换 |
+| CAN 硬件 | Kvaser（`Kvaser.CanLib` NuGet 托管封装）、TOSUN（`TSMaster.API` NuGet 托管封装），运行时动态切换 |
 | Excel | ClosedXML |
 | UI 增强 | VirtualizingWrapPanel、Microsoft.Xaml.Behaviors.Wpf |
 | 单元测试 | xUnit + Moq + FluentAssertions + coverlet |
@@ -36,8 +36,7 @@ Allinone.sln
 │   │   ├── Uds/                UDS 协议栈（Core / Adapter / Security / Abstractions）
 │   │   ├── HwaIoGen/           HWA IO 代码/JSON 生成
 │   │   └── Excel/              Excel 解析
-│   ├── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
-│   └── Libraries/              硬件 interop DLL（仅 TSMaster，内嵌资源）
+│   └── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
 ├── Allinone.Tests/           单元测试（xUnit）
 └── docs/                       架构与页面文档（views/*.md）
 ```
@@ -852,12 +851,14 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 - 随应用分发的配置放 `Allinone/Files/*.json`，csproj 以 `EmbeddedResource` 嵌入，`LogicalName` 命名为 `Files.xxx.json`
 - 读取必须走程序集资源流（`Assembly.GetManifestResourceStream`），**禁止**依赖安装目录文件存在
 
-### 15.3 硬件 interop DLL 🔴
+### 15.3 硬件驱动依赖 🔴
 
-- TOSUN 驱动 DLL（`Interop.TSMasterAPI`）放 `Libraries/`，同时满足：`<Reference>` + `HintPath` 编译引用，与 `EmbeddedResource` 嵌入（单文件发布自解压需要）
-- 新增/升级本地 DLL 必须两处同步登记，缺一导致发布产物运行时找不到驱动
-- 禁止再为 `Interop.TSMasterAPI` 添加同名 `<PackageReference>`：该 NuGet 包根目录直放 DLL、无 `lib/` 资产，不参与编译/复制，属重复且无效引用
-- Kvaser 托管封装 `Kvaser.CanLib` 使用 NuGet 包（锁定精确版本，原生 `canlib32.dll` 仍由已安装的 Kvaser 驱动提供），不再放入 `Libraries/` 或嵌入资源
+- CAN 硬件驱动的托管封装统一经 NuGet 引用，仓库不保存本地 interop DLL：
+  - TOSUN：`TSMaster.API`（官方 TOSUNTechnology 包，`lib/net40/Interop.TSMasterAPI.dll`）
+  - Kvaser：`Kvaser.CanLib`（原生 `canlib32.dll` 仍由已安装的 Kvaser 驱动提供）
+- `TSMaster.API` 版本必须与目标机器安装的 TSMaster 一致（包内 DLL 与安装目录同名文件逐字节相同），避免 P/Invoke 入口缺失
+- `TSMaster.API` 仅提供 .NET Framework 4.0 资产，项目以 `<NoWarn>NU1701</NoWarn>` 显式接受该兼容告警
+- 禁止回退为 `Libraries/` 本地 DLL + `HintPath` + `EmbeddedResource`：单文件发布会自动打包 NuGet 托管程序集，无需自解压
 
 ### 15.4 变更验证 🔴
 

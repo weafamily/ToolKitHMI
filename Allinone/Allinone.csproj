@@ -83,9 +83,6 @@
     <EmbeddedResource Include="NLog.config">
       <LogicalName>NLog.config</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Libraries\Interop.TSMasterAPI.dll">
-      <LogicalName>Interop.TSMasterAPI.dll</LogicalName>
-    </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.105.1" />
@@ -96,12 +93,14 @@
     <PackageReference Include="Prism.Events" Version="9.0.537" />
     <PackageReference Include="Prism.Unity" Version="9.0.537" />
     <PackageReference Include="Prism.Wpf" Version="9.0.537" />
+    <PackageReference Include="TSMaster.API" Version="2026.9.14.2153">
+      <NoWarn>NU1701</NoWarn>
+    </PackageReference>
     <PackageReference Include="VirtualizingWrapPanel" Version="2.5.4" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="Modules\" />
     <Folder Include="Converters\" />
-    <Folder Include="Libraries\" />
     <Folder Include="Files\" />
   </ItemGroup>
   <!-- 开发选项（仅 Debug 构建随输出复制）：dev-options.json 控制虚拟 CAN 驱动等开发入口；
@@ -117,11 +116,6 @@
     <RuntimeHostConfigurationOption Include="System.Text.Encoding.Default.UseBestFitFallback" Value="false" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Reference Include="Interop.TSMasterAPI">
-      <HintPath>Libraries\Interop.TSMasterAPI.dll</HintPath>
-    </Reference>
-  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\canoe.png" />
     <Resource Include="Assets\check.png" />

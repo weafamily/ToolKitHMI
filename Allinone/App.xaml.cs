@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -46,16 +44,6 @@ namespace Allinone
         private int _globalHandlersRegistered;
 
         /// <summary>
-        /// 静态构造函数：在任何类型引用之前注册 AssemblyResolve，
-        /// 从嵌入式资源加载 TOSUN 硬件驱动 DLL（Interop.TSMasterAPI），实现独立 EXE 发布。
-        /// Kvaser.CanLib 已改为 NuGet 包，由运行时默认探测加载，不再走嵌入资源。
-        /// </summary>
-        static App()
-        {
-            AppDomain.CurrentDomain.AssemblyResolve += LoadEmbeddedAssembly;
-        }
-
-        /// <summary>
         /// P0-14 修复：实例构造函数中立即注册全局异常三件套。
         /// 注册时机早于 App.xaml 资源解析（Main 中 InitializeComponent）与 Prism 容器初始化，
         /// 确保启动早期异常（资源解析 / DI 注册 / 模块目录配置阶段）也被记录，
@@ -64,35 +52,6 @@ namespace Allinone
         public App()
         {
             RegisterGlobalExceptionHandlers();
-        }
-
-        /// <summary>
-        /// 从嵌入式资源加载程序集（当前仅 Interop.TSMasterAPI；未命中的程序集返回 null 交由默认探测）。
-        /// 完整包裹 try-catch，确保任何异常都返回 null，不会导致进程崩溃。
-        /// </summary>
-        private static Assembly? LoadEmbeddedAssembly(object? sender, ResolveEventArgs args)
-        {
-            try
-            {
-                var asmName = new AssemblyName(args.Name).Name + ".dll";
-                using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(asmName);
-                if (stream == null) return null;
-
-                long len = stream.Length;
-                if (len <= 0 || len > int.MaxValue) return null;
-
-                using var ms = new MemoryStream((int)len);
-                stream.CopyTo(ms);
-                return Assembly.Load(ms.ToArray());
-            }
-            catch (Exception ex)
-            {
-                // 事件订阅者异常隔离（AGENTS §5.2.1-5）：AssemblyResolve 处理器抛异常不得影响程序集解析流程，
-                // 记录后返回 null 交由运行时处理（静态兜底日志，容忍日志自身失败 §5.2.1-4）
-                try { LogService.DefaultInstance?.Error(ex, "[启动] 内嵌程序集加载失败"); }
-                catch (Exception) { } // 日志兜底（AGENTS §5.2.1-4）
-                return null;
-            }
         }
 
         protected override Window CreateShell()

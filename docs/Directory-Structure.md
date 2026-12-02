@@ -64,8 +64,7 @@ Allinone.sln
 │   ├── Modules/                     # 🔴 Prism IModule 注册
 │   ├── Styles/                      # 🔴 XAML 样式资源字典（仅 .xaml）
 │   ├── Assets/                      # 🔴 图标/图片（小写文件名）
-│   ├── Files/                       # 🔴 嵌入配置 JSON
-│   └── Libraries/                   # 🔴 硬件 interop DLL
+│   └── Files/                       # 🔴 嵌入配置 JSON
 │
 ├── Allinone.Tests/                  # 单元测试
 │   ├── Services/                    #   Service 层测试（含 Models 测试，见 §4 注 2）
@@ -115,7 +114,6 @@ Allinone.sln
 | `Styles/` | 样式资源字典 | `XxxStyles.xaml` | 🔴 `.md`/`.cs`/图标 |
 | `Assets/` | 图标/图片 | 小写文件名图片，csproj 以 `<Resource>` 嵌入 | 文档 |
 | `Files/` | 嵌入配置 JSON | `*.json`（`EmbeddedResource`，LogicalName=`Files.xxx.json`） | 代码 |
-| `Libraries/` | 硬件 interop DLL | `*.dll`（`<Reference>`+`<EmbeddedResource>` 双登记） | 其他 |
 | `tools/{工具名}/` | 独立控制台工具/报告生成器 | `{工具名}.csproj` + 按职责拆分的 `.cs` | 主应用运行时逻辑、WPF 依赖 |
 
 ### 3.2 测试项目（Allinone.Tests/）
@@ -172,7 +170,6 @@ Allinone.sln
 | 样式资源字典 | `Styles/` | `XxxStyles.xaml` |
 | 图标/图片 | `Assets/` | 小写 + 下划线 |
 | 嵌入配置 JSON | `Files/` | 小写下划线 |
-| 硬件 interop DLL | `Libraries/` | 原厂文件名 |
 | 单元测试 | `Allinone.Tests/{层}/` | `{被测类名}Tests.cs` |
 | 页面规格文档 | `docs/views/` | `XxxView-View.md` |
 | 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | 域架构总览 `XXX_ARCHITECTURE.md`（UPPER_SNAKE）；其他设计/合规/记录 `Xxx-Yyy.md` |
@@ -225,7 +222,7 @@ Allinone.sln
 
 ## 七、违规判定 Checklist（Code Review 必查 🔴）
 
-- [ ] 新增 `.md` 出现在任何代码目录（Views/ViewModels/Models/Services/Globals/Styles/Assets/Files/Libraries）
+- [ ] 新增 `.md` 出现在任何代码目录（Views/ViewModels/Models/Services/Globals/Styles/Assets/Files）
 - [ ] 新增代码/资源文件出现在 `docs/`
 - [ ] 新增接口未落在所属域的 `Abstractions/`
 - [ ] 新增页面未与 VM 满足 `XxxView`↔`XxxViewModel` 平铺配对
