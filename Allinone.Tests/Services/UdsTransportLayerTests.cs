@@ -151,5 +151,69 @@ namespace Allinone.Tests.Services
             sw.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(250),
                 "发送后不得插入固定 N_As(25ms) 延时，否则每次功能寻址都被无谓拖慢");
         }
+
+        [Fact]
+        public async Task SendAndWaitAsync_MultiFrameResponse_UsesOpenConfigForFlowControlAndNCr()
+        {
+            // 回归：CreateStateMachine 曾只传 FdFrame/FdBrs，把 Open 时传入的
+            // BlockSize/STmin/N_Cr 全部丢弃（静默回落默认值）。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 8,
+                STminMs = 20,
+                N_CrTimeoutMs = 123
+            };
+
+            var (adapter, handle, _) = BuildAdapter();
+            handle.Setup(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(BuildClassicFirstFrameRaw(13));
+
+            var receiveTimeouts = new List<int>();
+            adapter.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, int, CancellationToken>((_, timeout, _) => receiveTimeouts.Add(timeout))
+                .ReturnsAsync(BuildClassicConsecutiveFrameRaw(seqNum: 1));
+
+            var sentFrames = new List<byte[]>();
+            adapter.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sentFrames.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var transport = new UdsTransportLayer(adapter.Object);
+            transport.Open(0, TxId, RxId, config);
+
+            var result = await transport.SendAndWaitAsync(Request(), 50);
+
+            result.ResponseData.Should().HaveCount(13);
+            var fc = sentFrames.Single(f => f[0] == 0x30);
+            fc[1].Should().Be(8, "FC.BlockSize 应来自 Open 时的连接配置");
+            fc[2].Should().Be(20, "FC.STmin 应来自 Open 时的连接配置");
+            receiveTimeouts.Should().OnlyContain(t => t == 123,
+                "CF 等待应使用连接配置的 N_Cr，而不是调用方 P2* 超时");
+        }
+
+        /// <summary>经典 CAN 首帧（8 字节），携带 totalLen 指定的多帧总长度。</summary>
+        private static byte[] BuildClassicFirstFrameRaw(int totalLen)
+        {
+            var raw = new byte[8];
+            raw[0] = (byte)(0x10 | ((totalLen >> 8) & 0x0F));
+            raw[1] = (byte)(totalLen & 0xFF);
+            for (int i = 2; i < 8; i++)
+                raw[i] = (byte)(0xA0 + i);
+            return raw;
+        }
+
+        /// <summary>经典 CAN 连续帧（8 字节），携带 7 字节数据。</summary>
+        private static byte[] BuildClassicConsecutiveFrameRaw(byte seqNum)
+        {
+            var raw = new byte[8];
+            raw[0] = (byte)(0x20 | (seqNum & 0x0F));
+            for (int i = 1; i < 8; i++)
+                raw[i] = (byte)(0xB0 + i);
+            return raw;
+        }
     }
 }

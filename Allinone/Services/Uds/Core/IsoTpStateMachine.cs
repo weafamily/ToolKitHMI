@@ -40,6 +40,14 @@ namespace Allinone.Services.Uds.Core
         private int ConfigN_BsMs => _connectionConfig.N_BsTimeoutMs;
         private int ConfigN_CrMs => _connectionConfig.N_CrTimeoutMs;
 
+        /// <summary>
+        /// 连续帧等待窗口 — ISO 15765-2 的 N_Cr（相邻 CF 之间的接收超时），
+        /// 每收到一帧 CF 后重新起算（每次 ReceiveAsync 单独计时）。
+        /// 配置为 0/负数时回退到调用方超时，兼容未配置 N_Cr 的旧连接配置。
+        /// </summary>
+        private int ConsecutiveFrameTimeoutMs(int fallbackMs) =>
+            ConfigN_CrMs > 0 ? ConfigN_CrMs : fallbackMs;
+
         public IsoTpStateMachine(ICanControllerAdapter adapter, bool fdFrame, bool fdBrs,
             uint txId, uint rxId, ILogService? log = null)
             : this(adapter, new UdsConnectionConfig { FdFrame = fdFrame, FdBrs = fdBrs }, txId, rxId, log)
@@ -260,7 +268,7 @@ namespace Allinone.Services.Uds.Core
             if (frame.Kind == IsoTpFrameKind.FlowControl)
             {
                 _log?.Debug("[STM] 收到 FC 帧，等待数据帧");
-                var nextRaw = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                var nextRaw = await _adapter.ReceiveAsync(_rxId, ConsecutiveFrameTimeoutMs(timeoutMs), ct);
                 LogFrame(IsoTpFrameDirection.Receive, _rxId, nextRaw);
                 var nextFrame = IsoTpFrameParser.Parse(nextRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
 
@@ -287,6 +295,9 @@ namespace Allinone.Services.Uds.Core
 
         private async Task<byte[]> ReceiveMultiFrameAsync(IsoTpFrame ff, int cfTimeoutMs, CancellationToken ct)
         {
+            // CF 间等待使用 ISO 15765-2 N_Cr（而非整个响应的 P2* 超时）：
+            // 每帧接收都重新开一个 N_Cr 窗口，ECU 单帧拖过 N_Cr 即判定传输中断。
+            int nCrTimeoutMs = ConsecutiveFrameTimeoutMs(cfTimeoutMs);
             int totalLen = ff.TotalLen;
             if (totalLen <= 0 || totalLen > UdsTiming.MaxPduSize)
                 throw new UdsTransportException($"多帧响应长度异常: {totalLen}");
@@ -311,7 +322,7 @@ namespace Allinone.Services.Uds.Core
             int cfDataOffset = 1;
 
             // ★ 先预注册 CF 接收器，再发送 FC，消除竞态窗口
-            Task<byte[]> nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
+            Task<byte[]> nextCfTask = _adapter.ReceiveAsync(_rxId, nCrTimeoutMs, ct);
 
             Transition(IsoTpState.RecvFF_SendFC);
             // BlockSize 与 STmin 均使用配置值（BlockSize 默认 0=不限制，STmin 默认 10ms），
@@ -378,7 +389,7 @@ namespace Allinone.Services.Uds.Core
                     if (blockSize > 0 && receivedInBlock >= blockSize)
                     {
                         receivedInBlock = 0;
-                        nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
+                        nextCfTask = _adapter.ReceiveAsync(_rxId, nCrTimeoutMs, ct);
 
                         var (blockFcFrame, blockFcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
                             FlowStatus.ContinueToSend, (byte)blockSize, (byte)ConfigSTminMs, FdFrame);
@@ -388,7 +399,7 @@ namespace Allinone.Services.Uds.Core
                     }
                     else
                     {
-                        nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
+                        nextCfTask = _adapter.ReceiveAsync(_rxId, nCrTimeoutMs, ct);
                     }
                 }
             }

@@ -187,6 +187,42 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task ReceiveMultiFrame_UsesConfiguredNCrTimeoutForConsecutiveFrames()
+        {
+            // N_Cr（相邻 CF 等待）必须来自连接配置并按帧重新计时，
+            // 不能沿用调用方的 P2* 响应超时。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 0,
+                STminMs = 0,
+                N_CrTimeoutMs = 123
+            };
+
+            var timeouts = new List<int>();
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, int, CancellationToken>((_, timeout, _) => timeouts.Add(timeout))
+                .ReturnsAsync(BuildClassicConsecutiveFrameRaw(seqNum: 1));
+            adapterMock
+                .Setup(a => a.SendAsync(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            await sm.ProcessResponseAsync(
+                BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 9999, ct: CancellationToken.None);
+
+            timeouts.Should().NotBeEmpty();
+            timeouts.Should().OnlyContain(t => t == 123,
+                "CF 等待必须使用配置的 N_Cr 值（每帧重新起算），而不是 P2* 超时");
+        }
+
+        [Fact]
         public async Task ReceiveMultiFrame_BlockSize_ResendsFlowControlAtBlockBoundary()
         {
             // P0-5：接收方向必须按 BlockSize 续发 FC，否则 ECU 发完一块就停住。

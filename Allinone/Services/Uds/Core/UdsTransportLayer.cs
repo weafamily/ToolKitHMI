@@ -278,8 +278,15 @@ namespace Allinone.Services.Uds.Core
         //  内部方法
         // ═══════════════════════════════════════════════════════════
 
+        /// <summary>
+        /// 创建状态机时必须把打开的连接配置整体传入——BS/STmin/N_Bs/N_Cr 均由
+        /// <see cref="_connectionConfig"/> 决定，若只传 FdFrame 标志会让这些时序参数
+        /// 静默回落到默认值（ECU 与配置不一致时表现为 FC/CF 时序异常）。
+        /// </summary>
         private IsoTpStateMachine CreateStateMachine() =>
-            new IsoTpStateMachine(_adapter, FdFrame, FdBrs, _txId, _rxId, _log);
+            _connectionConfig != null
+                ? new IsoTpStateMachine(_adapter, _connectionConfig, _txId, _rxId, _log)
+                : new IsoTpStateMachine(_adapter, FdFrame, FdBrs, _txId, _rxId, _log);
 
         /// <summary>发送 UDS 数据（通过状态机）</summary>
         private async Task SendAsync(byte[] data, CancellationToken ct)
