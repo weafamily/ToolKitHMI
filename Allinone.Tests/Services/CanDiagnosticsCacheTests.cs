@@ -21,7 +21,36 @@ namespace Allinone.Tests.Services
 
         public CanDiagnosticsCacheTests()
         {
+            // P2：诊断查询按能力位门控，缓存用例需要显式声明 BusUsage 才会转发驱动。
+            _service.SetupGet(s => s.Capabilities).Returns(CanCapabilities.BusUsage);
             _factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(_service.Object);
+        }
+
+        [Fact]
+        public async Task UnsupportedCapabilities_ReturnMinusOne_WithoutCallingDriver()
+        {
+            _service.SetupGet(s => s.Capabilities).Returns(CanCapabilities.ClassicCan);
+            using var manager = new CanServiceManager(_factory.Object, null);
+
+            (await manager.GetBusLoadAsync(0)).Should().Be(-1d,
+                "未声明 BusUsage 时必须返回 -1");
+            (await manager.GetErrorFrameCountAsync(0)).Should().Be(-1L,
+                "未声明 ErrorFrameCount 时必须返回 -1");
+            _service.Verify(s => s.GetBusLoadAsync(0, It.IsAny<CancellationToken>()), Times.Never,
+                "未声明能力位时不得查询驱动");
+            _service.Verify(s => s.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()), Times.Never,
+                "未声明能力位时不得查询驱动");
+        }
+
+        [Fact]
+        public async Task ErrorFrameCount_DeclaredCapability_ForwardsToDriver()
+        {
+            _service.SetupGet(s => s.Capabilities).Returns(CanCapabilities.ErrorFrameCount);
+            _service.Setup(s => s.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(7L);
+            using var manager = new CanServiceManager(_factory.Object, null);
+
+            (await manager.GetErrorFrameCountAsync(0)).Should().Be(7L);
         }
 
         [Fact]

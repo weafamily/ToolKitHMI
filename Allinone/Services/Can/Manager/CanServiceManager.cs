@@ -1150,11 +1150,15 @@ namespace Allinone.Services.Can.Manager
 
         /// <summary>
         /// 获取指定通道的 CAN 总线负载率。
+        /// 未声明 <see cref="CanCapabilities.BusUsage"/> 时返回 -1 且不查询驱动（P2：与诊断契约一致）。
         /// </summary>
         public Task<double> GetBusLoadAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             var service = GetCurrentService(out _);
+            if (!service.Capabilities.Supports(CanCapabilities.BusUsage))
+                return Task.FromResult(-1d);
+
             var cache = _busLoadCaches.GetOrAdd(
                 channel, _ => new SnapshotCache<double>(_diagnosticsCacheTtl));
             return cache.GetAsync(
@@ -1164,17 +1168,23 @@ namespace Allinone.Services.Can.Manager
 
         /// <summary>
         /// 获取指定通道自本次连接起累计收到的总线错误帧数（硬件级错误事件计数，UI 提示用）。
+        /// 未声明 <see cref="CanCapabilities.ErrorFrameCount"/> 时返回 -1 且不查询驱动（P2）。
         /// </summary>
         public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
+            var service = GetCurrentService(out _);
+            if (!service.Capabilities.Supports(CanCapabilities.ErrorFrameCount))
+                return Task.FromResult(-1L);
+
             // 错误帧计数是轻量累计值（Kvaser 读采样缓存、TOSUN 读 Volatile 计数），
             // 不做 TTL 缓存，避免上层按差值计算时出现平台期。
-            return GetCurrentService(out _).GetErrorFrameCountAsync(channel, ct);
+            return service.GetErrorFrameCountAsync(channel, ct);
         }
 
         /// <summary>
         /// 获取指定通道自本次连接起累计的本节点发送错误事件数（TXERR 上升沿，单位为事件）。
+        /// 能力位没有独立的"本节点发送错误"声明，是否可取得由驱动自行判定（不支持返回 -1）。
         /// </summary>
         public Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken ct = default)
         {
