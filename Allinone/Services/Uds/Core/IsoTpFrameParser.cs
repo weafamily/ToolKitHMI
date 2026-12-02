@@ -17,10 +17,28 @@ namespace Allinone.Services.Uds.Core
     /// </summary>
     public static class IsoTpFrameParser
     {
+        /// <summary>
+        /// SID 校验方向（P2-2）。解析器同时服务收发两侧：
+        /// 发送帧首字节是请求 SID（0x00-0x3F），接收帧首字节是响应 SID（0x40-0x7F）。
+        /// </summary>
+        public enum SidScope
+        {
+            /// <summary>不区分方向（兼容旧调用）：接受 0x00-0x7F。</summary>
+            Any = 0,
+            /// <summary>发送方向：请求 SID 0x00-0x3F。</summary>
+            Request = 1,
+            /// <summary>接收方向：响应 SID 0x40-0x7F（含负响应 0x7F）。</summary>
+            Response = 2,
+        }
+
         /// <summary>解析原始帧字节</summary>
         /// <param name="raw">原始帧数据</param>
         /// <param name="useCanFd">是否使用 CAN FD 格式（来自 UdsConnectionConfig.FdFrame）</param>
-        public static IsoTpFrame Parse(byte[] raw, bool useCanFd)
+        /// <param name="sidScope">
+        /// SID 校验方向；收发路径应显式传入 <see cref="SidScope.Request"/> /
+        /// <see cref="SidScope.Response"/>，避免把回显请求帧误判为响应单帧。
+        /// </param>
+        public static IsoTpFrame Parse(byte[] raw, bool useCanFd, SidScope sidScope = SidScope.Any)
         {
             if (raw == null || raw.Length < 2)
                 return new IsoTpFrame(IsoTpFrameKind.Unknown, 0, Array.Empty<byte>(), rawLength: raw?.Length ?? 0);
@@ -30,16 +48,16 @@ namespace Allinone.Services.Uds.Core
 
             if (useCanFd)
             {
-                return ParseCanFdFrame(raw, pci, pciType);
+                return ParseCanFdFrame(raw, pci, pciType, sidScope);
             }
             else
             {
-                return ParseClassicCanFrame(raw, pci, pciType);
+                return ParseClassicCanFrame(raw, pci, pciType, sidScope);
             }
         }
 
         /// <summary>解析 CAN FD 帧</summary>
-        private static IsoTpFrame ParseCanFdFrame(byte[] raw, byte pci, int pciType)
+        private static IsoTpFrame ParseCanFdFrame(byte[] raw, byte pci, int pciType, SidScope sidScope)
         {
             // ── CAN FD SF escape (PCI=0x00) ──
             //    格式: [0x00, len, SID, data...]
@@ -53,7 +71,7 @@ namespace Allinone.Services.Uds.Core
                 if (sfDataLen >= 1 && sfDataLen <= UdsTiming.CanFdSingleFrameMaxData)
                 {
                     byte possibleSid = raw[2];
-                    if (IsValidUdsSid(possibleSid))
+                    if (IsValidUdsSid(possibleSid, sidScope))
                     {
                         int extractLen = Math.Min(sfDataLen, availableLen);
                         var data = new byte[extractLen];
@@ -119,7 +137,7 @@ namespace Allinone.Services.Uds.Core
         }
 
         /// <summary>解析经典 CAN 帧</summary>
-        private static IsoTpFrame ParseClassicCanFrame(byte[] raw, byte pci, int pciType)
+        private static IsoTpFrame ParseClassicCanFrame(byte[] raw, byte pci, int pciType, SidScope sidScope)
         {
             // ── 经典 SF (PCI=0x0L，L=1-7) ──
             //    格式: [0x0L, SID, data...]，L=数据长度(1-7)
@@ -128,7 +146,7 @@ namespace Allinone.Services.Uds.Core
                 int sfDataLen = pci & 0x0F;
                 if (sfDataLen > 0 && sfDataLen <= UdsTiming.SingleFrameMaxData)
                 {
-                    if (raw.Length > 1 && IsValidUdsSid(raw[1]))
+                    if (raw.Length > 1 && IsValidUdsSid(raw[1], sidScope))
                     {
                         return ParseClassicSingleFrame(raw, pci);
                     }
@@ -211,8 +229,15 @@ namespace Allinone.Services.Uds.Core
                 fs: fs, bs: bs, stMin: stMin, rawLength: raw.Length);
         }
 
-        /// <summary>验证字节是否为有效 UDS SID (请求 SID 0x00-0x3F, 正响应 0x40-0x7F)</summary>
-        private static bool IsValidUdsSid(byte b) =>
-            b <= 0x7F;
+        /// <summary>
+        /// 验证字节是否为指定方向下的有效 UDS SID（P2-2）。
+        /// 请求方向：0x00-0x3F；响应方向：0x40-0x7F（含负响应 0x7F）；不区分方向：0x00-0x7F。
+        /// </summary>
+        private static bool IsValidUdsSid(byte b, SidScope sidScope) => sidScope switch
+        {
+            SidScope.Request => b <= 0x3F,
+            SidScope.Response => b >= 0x40 && b <= 0x7F,
+            _ => b <= 0x7F,
+        };
     }
 }

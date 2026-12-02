@@ -67,7 +67,11 @@ namespace Allinone.Services.Uds.Core
 
         private void LogFrame(IsoTpFrameDirection direction, uint canId, byte[] rawData)
         {
-            var frame = IsoTpFrameParser.Parse(rawData, FdFrame);
+            // P2-2：按方向校验 SID——发送帧是请求 SID(0x00-0x3F)，接收帧是响应 SID(0x40-0x7F)
+            var sidScope = direction == IsoTpFrameDirection.Send
+                ? IsoTpFrameParser.SidScope.Request
+                : IsoTpFrameParser.SidScope.Response;
+            var frame = IsoTpFrameParser.Parse(rawData, FdFrame, sidScope);
             _frameLogs.Add(new IsoTpFrameLog
             {
                 Direction = direction,
@@ -234,7 +238,7 @@ namespace Allinone.Services.Uds.Core
         public async Task<byte[]> ProcessResponseAsync(byte[] rawFrame, int timeoutMs, CancellationToken ct)
         {
             LogFrame(IsoTpFrameDirection.Receive, _rxId, rawFrame);
-            var frame = IsoTpFrameParser.Parse(rawFrame, FdFrame);
+            var frame = IsoTpFrameParser.Parse(rawFrame, FdFrame, IsoTpFrameParser.SidScope.Response);
 
             _log?.Debug($"[STM] 处理响应帧: {frame.Kind} pci=0x{frame.Pci:X2} dataLen={frame.Data.Length} rawLen={frame.RawLength}");
 
@@ -258,7 +262,7 @@ namespace Allinone.Services.Uds.Core
                 _log?.Debug("[STM] 收到 FC 帧，等待数据帧");
                 var nextRaw = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                 LogFrame(IsoTpFrameDirection.Receive, _rxId, nextRaw);
-                var nextFrame = IsoTpFrameParser.Parse(nextRaw, FdFrame);
+                var nextFrame = IsoTpFrameParser.Parse(nextRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
 
                 if (nextFrame.IsSingleFrame)
                 {
@@ -343,7 +347,7 @@ namespace Allinone.Services.Uds.Core
                         throw new UdsTransportException("收到空 CF 帧");
 
                     LogFrame(IsoTpFrameDirection.Receive, _rxId, cfRaw);
-                    var cf = IsoTpFrameParser.Parse(cfRaw, FdFrame);
+                    var cf = IsoTpFrameParser.Parse(cfRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
 
                     // ISO 15765-2：CF 必须帧类型正确且序号严格递增，否则必须中止本次传输。
                     // 迟到的 FC/FF 若被当作 CF 复制，会静默污染最终响应。
@@ -415,7 +419,7 @@ namespace Allinone.Services.Uds.Core
             {
                 var fcRaw = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
                 LogFrame(IsoTpFrameDirection.Receive, _rxId, fcRaw);
-                var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame);
+                var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
 
                 if (fc.Kind != IsoTpFrameKind.FlowControl)
                     throw new UdsTransportException($"期望 FC 帧，收到 {fc.Kind}");

@@ -19,15 +19,59 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Parse_ClassicSF_ValidData_ReturnsClassicSingleFrame()
         {
-            // PCI=0x03 (3 字节数据), 后跟 UDS SID + 2 字节 DID
-            var raw = new byte[] { 0x03, 0x22, 0xF1, 0x90, 0x00, 0x00, 0x00, 0x00 };
+            // PCI=0x03 (3 字节数据), 后跟 UDS 响应 SID + 2 字节 DID
+            var raw = new byte[] { 0x03, 0x62, 0xF1, 0x90, 0x00, 0x00, 0x00, 0x00 };
             var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
 
             frame.Kind.Should().Be(IsoTpFrameKind.ClassicSingleFrame);
             frame.Pci.Should().Be(0x03);
-            frame.Data.Should().Equal(new byte[] { 0x22, 0xF1, 0x90 });
+            frame.Data.Should().Equal(new byte[] { 0x62, 0xF1, 0x90 });
             frame.IsSingleFrame.Should().BeTrue();
             frame.RawLength.Should().Be(8);
+        }
+
+        [Fact]
+        public void Parse_ClassicSF_RequestSid_IsNotTreatedAsResponse()
+        {
+            // P2-2：接收方向只接受响应 SID 0x40-0x7F，0x22 请求回显不得当作响应
+            var raw = new byte[] { 0x03, 0x22, 0xF1, 0x90, 0x00, 0x00, 0x00, 0x00 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.Unknown);
+            frame.IsSingleFrame.Should().BeFalse();
+        }
+
+        [Fact]
+        public void Parse_ClassicSF_RequestSid_WithRequestScope_IsSingleFrame()
+        {
+            // P2-2：发送方向（帧日志）仍需识别请求 SID，否则 TX 帧会被记为 Unknown
+            var raw = new byte[] { 0x03, 0x22, 0xF1, 0x90, 0x00, 0x00, 0x00, 0x00 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Request);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.ClassicSingleFrame);
+            frame.Data.Should().Equal(new byte[] { 0x22, 0xF1, 0x90 });
+        }
+
+        [Fact]
+        public void Parse_ClassicSF_ResponseSid_WithRequestScope_IsNotSingleFrame()
+        {
+            var raw = new byte[] { 0x03, 0x62, 0xF1, 0x90, 0x00, 0x00, 0x00, 0x00 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Request);
+
+            frame.IsSingleFrame.Should().BeFalse();
+        }
+
+        [Fact]
+        public void Parse_CanFdSfEscape_RequestSid_IsNotTreatedAsResponse()
+        {
+            // P2-2：FD SF escape 的 SID 判定同样按方向校验
+            var raw = new byte[12];
+            raw[0] = 0x00;
+            raw[1] = 0x0A;
+            raw[2] = 0x22;
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true, IsoTpFrameParser.SidScope.Response);
+
+            frame.Kind.Should().NotBe(IsoTpFrameKind.CanFdSingleFrameEscape);
         }
 
         [Theory]
@@ -38,7 +82,7 @@ namespace Allinone.Tests.Services
         {
             var raw = new byte[8];
             raw[0] = pci;
-            raw[1] = 0x22; // 有效 UDS SID
+            raw[1] = 0x62; // 有效 UDS 响应 SID
             for (int i = 2; i < 8; i++) raw[i] = 0xAA;
 
             var frame = IsoTpFrameParser.Parse(raw, useCanFd: false);
@@ -96,7 +140,7 @@ namespace Allinone.Tests.Services
             // PCI=0x0A (10 字节数据), 帧 > 8 字节
             var raw = new byte[12];
             raw[0] = 0x0A;
-            raw[1] = 0x22; // 有效 UDS SID
+            raw[1] = 0x62; // 有效 UDS 响应 SID
             for (int i = 2; i < 12; i++) raw[i] = 0xBB;
 
             var frame = IsoTpFrameParser.Parse(raw, useCanFd: true);
@@ -216,7 +260,7 @@ namespace Allinone.Tests.Services
         [Fact]
         public void IsSingleFrame_TrueForAllSingleFrameKinds()
         {
-            var sf = IsoTpFrameParser.Parse(new byte[] { 0x03, 0x22, 0xF1, 0x90, 0, 0, 0, 0 }, false);
+            var sf = IsoTpFrameParser.Parse(new byte[] { 0x03, 0x62, 0xF1, 0x90, 0, 0, 0, 0 }, false);
             sf.IsSingleFrame.Should().BeTrue();
             sf.IsFirstFrame.Should().BeFalse();
             sf.IsMultiFrameData.Should().BeFalse();
