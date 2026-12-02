@@ -2174,15 +2174,16 @@ namespace Allinone.Services.Can.Hardware
 
             // 阶段 4 / P2-1：结构化错误事件。TOSUN 只给出“错误帧”标志，
             // 不提供具体子类型；SubtypeInferred=true 用于 UI 标注“对端/总线（未细分）”，
-            // 避免把对端错误误读为本节点 ACK 失败。
+            // 不臆测为 ACK 错误。rawId 作为错误帧原始 ID 保留，便于后续与厂商资料对照。
             FireBusError(new CanBusError(
                 channel,
                 CalibrateTimestamp(timeUs),
                 CanBusErrorKind.ErrorFrame,
-                rawId,
-                $"FDLC={fdlc}（驱动未提供错误子类型，按 ACK/总线错误归类）",
-                ErrorFrameKind: CanErrorFrameKind.Ack,
-                SubtypeInferred: true));
+                0,
+                $"FDLC={fdlc}（驱动未提供错误子类型）",
+                ErrorFrameKind: CanErrorFrameKind.Other,
+                SubtypeInferred: true,
+                RawId: rawId));
         }
 
         /// <summary>清零指定通道的错误帧计数（仅该通道）。</summary>
@@ -2853,14 +2854,15 @@ namespace Allinone.Services.Can.Hardware
                             channel,
                             nowUs,
                             kind,
-                            rawCode,
+                            0,
                             detail,
                             Snapshot: new CanControllerSnapshot(
                                 state,
                                 counters?.Tec,
                                 counters?.Rec,
                                 counters?.Overrun,
-                                rawCode)));
+                                rawCode),
+                            RawStatusFlags: rawCode));
                     }
 
                     return state;

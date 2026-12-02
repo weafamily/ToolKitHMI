@@ -131,7 +131,8 @@ namespace Allinone.Tests.Services
             await StartReceiveAsync(service, 0, rtCts.Token);
             await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
             var timestamps = await Task.WhenAll(error.Task, data.Task).WaitAsync(TimeSpan.FromSeconds(5));
-            (timestamps[1] - timestamps[0]).Should().Be(100_000);
+            (timestamps[1] - timestamps[0]).Should().Be(100_000,
+                $"error={timestamps[0]} data={timestamps[1]}");
         }
 
         [Fact]
@@ -192,10 +193,11 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task StartReceiveHardwareAsync_NerrStatusFrame_Dropped_NoIllegalCanId()
+        public async Task StartReceiveHardwareAsync_NerrFrame_IsDeliveredAndReportedOnce()
         {
-            // 复现线上 bug：Bus Off 期间 Kvaser 抛出 NERR 状态帧，曾被当作普通 STD 帧入 UI，
-            // 解析出非法 ID 0x1D（STD/Rx/DLC=8/全 00）。该帧必须被丢弃，不进入报文列表。
+            // 官方 canstat.h L400：NERR 表示“该消息期间 NERR 有效”，消息本身仍然有效；
+            // 官方《Bus Errors》只规定错误帧（canMSG_ERROR_FRAME）的 id/DLC/data 未定义。
+            // 因此 NERR 帧必须保留，仅在上升沿上报一次 ControllerStatus，避免逐帧刷屏/丢帧。
             var script = new[]
             {
                 new ScriptedFrame(0x1D, 8,
@@ -207,29 +209,32 @@ namespace Allinone.Tests.Services
             InjectFrameReader(service, script, this);
 
             var received = new ConcurrentBag<uint>();
+            var errors = new ConcurrentBag<CanBusError>();
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "nerr-test",
                 (_, msg) => received.Add(msg.Id)));
+            service.BusError += (_, error) => errors.Add(error);
 
             await StartReceiveAsync(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
-            // 派发循环在独立后台任务；NERR 帧被丢弃后无消息入队，短暂等待确保稳态
             await Task.Delay(TimeSpan.FromMilliseconds(200));
 
-            received.Should().BeEmpty("NERR 状态帧（0x1D 非法 CAN ID）必须被丢弃，不进入 UI");
+            received.Should().Contain(0x1Du, "NERR 只是消息标志，帧必须保留并投递");
+            errors.Count(e => e.Kind == CanBusErrorKind.ControllerStatus)
+                .Should().Be(1, "NERR 按上升沿锁存，只上报一次");
         }
 
         [Fact]
-        public async Task StartReceiveHardwareAsync_MixedFrames_OnlyNormalForwarded()
+        public async Task StartReceiveHardwareAsync_MixedFrames_OnlyErrorFrameDropped()
         {
             var script = new[]
             {
                 new ScriptedFrame(0x7E8, 8, (int)Canlib.canMSG_STD, new byte[8]),                          // 正常 STD → 通过
-                new ScriptedFrame(0x1D, 8, (int)(Canlib.canMSG_NERR | Canlib.canMSG_STD), new byte[8]),    // NERR → 丢弃
+                new ScriptedFrame(0x1D, 8, (int)(Canlib.canMSG_NERR | Canlib.canMSG_STD), new byte[8]),    // NERR → 保留
                 new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSG_ERROR_FRAME, new byte[8]),                  // 错误帧 → 丢弃
-                new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSGERR_OVERRUN, new byte[8]),                   // 错误掩码 → 丢弃
+                new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSGERR_OVERRUN, new byte[8]),                   // 溢出位 → 保留并上报
                 new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSG_TXACK, new byte[8]),                        // TXACK → 以 Tx 方向投递
                 new ScriptedFrame(0x7E8, 64, (int)(Canlib.canFDMSG_FDF | Canlib.canMSG_STD), new byte[64]), // 正常 FD → 通过
                 new ScriptedFrame(0x18DAF100, 8, (int)Canlib.canMSG_EXT, new byte[8]),                     // 正常 EXT → 通过
@@ -241,7 +246,7 @@ namespace Allinone.Tests.Services
 
             var received = new ConcurrentBag<(uint Id, bool IsCanFd, CanDirectionType Direction)>();
             var completion = new TaskCompletionSource<bool>();
-            const int expected = 4;
+            const int expected = 6;
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "mixed-test",
                 (_, msg) =>
@@ -254,18 +259,20 @@ namespace Allinone.Tests.Services
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
-            // 等待异步派发投递完 3 帧正常报文
             await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            received.Should().HaveCount(expected, "3 帧正常报文 + 1 帧 TXACK 回显应进入业务链路");
-            received.Select(i => i.Id).Should().NotContain(0x1Du, "NERR 状态帧（0x1D）必须被丢弃");
+            received.Should().HaveCount(expected,
+                "只有 canMSG_ERROR_FRAME 被丢弃；NERR 与 overrun 位消息仍然保留");
+            received.Select(i => i.Id).Should().Contain(0x1Du, "NERR 帧必须保留");
             received.Should().Contain(i => i.Id == 0x7E8u && i.IsCanFd == false, "经典 CAN STD 帧应保留");
             received.Should().Contain(i => i.Id == 0x7E8u && i.IsCanFd == true, "CAN FD 帧应保留");
             received.Should().Contain(i => i.Id == 0x18DAF100u, "扩展帧应保留");
             received.Should().Contain(i => i.Id == 0x7FFu && i.Direction == CanDirectionType.Tx,
                 "TXACK 回显帧必须以 Tx 方向投递，供 UI 显示真实发送时刻");
+            received.Count(i => i.Id == 0x7FFu).Should().Be(2,
+                "0x7FF 仅保留 TXACK 回显与 overrun 消息；ERROR_FRAME 必须丢弃");
             received.Count(i => i.Direction == CanDirectionType.Rx).Should()
-                .Be(3, "正常接收帧方向必须仍为 Rx");
+                .Be(5, "正常接收帧方向必须仍为 Rx");
         }
 
         [Fact]
@@ -523,97 +530,204 @@ namespace Allinone.Tests.Services
                 "对齐区间可下沉 canSetAcceptanceFilter，能力位必须声明");
         }
 
-        // ──────────── P2-1：错误帧子类型解码 ────────────
-
-        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit, bool SubtypeInferred)
-            ClassifyErrorFlags(int flags)
+        [Fact]
+        public async Task StartReceiveHardwareAsync_UndefinedFieldsEntry_IsIgnoredAndNotCounted()
         {
-            var method = typeof(KvaserCanService).GetMethod("ClassifyErrorFlags",
+            // 实测驱动在错误/状态场景会返回自相矛盾字段（RTR+STD+EXT+TXRQ 等）。
+            // 这类条目既不是有效报文，也不能作为 NERR/溢出等错误事件的证据。
+            var script = new[]
+            {
+                new ScriptedFrame(
+                    unchecked((int)0x8E307B00), 8,
+                    (int)(Canlib.canMSG_RTR | Canlib.canMSG_STD | Canlib.canMSG_EXT
+                        | Canlib.canMSG_NERR | Canlib.canMSG_TXACK | Canlib.canMSGERR_STUFF),
+                    new byte[8],
+                    TimestampMs: 0),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var received = new ConcurrentBag<uint>();
+            var errors = new ConcurrentBag<CanBusError>();
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "undefined-entry", (_, msg) => received.Add(msg.Id)));
+            service.BusError += (_, error) => errors.Add(error);
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            received.Should().BeEmpty("字段自相矛盾的条目不是有效报文，不得投递");
+            errors.Should().BeEmpty("不得把未定义条目计入 NERR/总线错误事件");
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_ErrorFrameWithZeroTimestamp_UsesArrivalTime()
+        {
+            // 官方定义错误帧的 id/DLC/data 未定义；实测驱动还会返回 time=0。
+            // 事件时间必须回退到到达时刻，避免 UI 出现 T+0.000000/负时间戳。
+            var script = new[]
+            {
+                new ScriptedFrame(0, 8, (int)Canlib.canMSG_ERROR_FRAME, new byte[8], TimestampMs: 0),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var errors = new ConcurrentBag<CanBusError>();
+            service.BusError += (_, error) => errors.Add(error);
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            var errorFrame = errors.Single(e => e.Kind == CanBusErrorKind.ErrorFrame);
+            errorFrame.TimestampUs.Should().BeGreaterThan(0,
+                "错误帧 time=0 时必须用到达时刻补正");
+        }
+
+        [Fact]
+        public void IsPlausibleMessage_RejectsContradictoryDriverEntries()
+        {
+            int std = (int)Canlib.canMSG_STD;
+            int ext = (int)Canlib.canMSG_EXT;
+            int rtr = (int)Canlib.canMSG_RTR;
+            int fdf = (int)Canlib.canFDMSG_FDF;
+            int txAck = (int)Canlib.canMSG_TXACK;
+            int txRq = (int)Canlib.canMSG_TXRQ;
+            int txNack = (int)Canlib.canMSG_TXNACK;
+            int abl = (int)Canlib.canMSG_ABL;
+            int localTxAck = (int)Canlib.canMSG_LOCAL_TXACK;
+
+            IsPlausibleMessage(std, 0x123).Should().BeTrue();
+            IsPlausibleMessage(ext, 0x18DAF100).Should().BeTrue();
+            IsPlausibleMessage(0, 0x7FF).Should().BeTrue("部分驱动不设置 STD 标志，按标准帧处理");
+
+            IsPlausibleMessage(std | ext, 0x123).Should().BeFalse("STD/EXT 互斥");
+            IsPlausibleMessage(rtr | fdf, 0x123).Should().BeFalse("RTR 不能与 CAN FD 并存");
+            IsPlausibleMessage(txRq, 0x123).Should().BeFalse("TXRQ 必须伴随 TXACK/TXNACK/LOCAL_TXACK");
+            IsPlausibleMessage(abl, 0x123).Should().BeFalse("ABL 必须伴随 TXNACK");
+            IsPlausibleMessage(localTxAck, 0x123).Should().BeFalse("LOCAL_TXACK 必须伴随 TXACK");
+            IsPlausibleMessage(std, 0x800).Should().BeFalse("标准帧 ID 上限 0x7FF");
+            IsPlausibleMessage(ext, 0x20000000).Should().BeFalse("扩展帧 ID 上限 0x1FFFFFFF");
+
+            IsPlausibleMessage(txRq | txAck, 0x123).Should().BeTrue();
+            IsPlausibleMessage(txNack | abl, 0x123).Should().BeTrue();
+        }
+
+        private static bool IsPlausibleMessage(int flags, int id)
+        {
+            var method = typeof(KvaserCanService).GetMethod("IsPlausibleMessage",
                 BindingFlags.Static | BindingFlags.NonPublic)!;
-            return ((CanBusErrorKind, CanErrorFrameKind, bool, bool))method.Invoke(null, new object[] { flags })!;
+            return (bool)method.Invoke(null, [flags, id])!;
+        }
+
+        // ──────────── P2-1：错误帧子类型解码（官方 canstat.h / 《Bus Errors》） ────────────
+
+        private static (CanErrorFrameKind Subtype, bool IsTransmit, bool SubtypeInferred, string? Detail)
+            ClassifyErrorFrame(int flags, uint errorFrameId)
+        {
+            var method = typeof(KvaserCanService).GetMethod("ClassifyErrorFrame",
+                BindingFlags.Static | BindingFlags.NonPublic)!;
+            return ((CanErrorFrameKind, bool, bool, string?))method
+                .Invoke(null, [flags, errorFrameId])!;
+        }
+
+        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype)
+            ClassifyMessageErrorFlags(int flags)
+        {
+            var method = typeof(KvaserCanService).GetMethod("ClassifyMessageErrorFlags",
+                BindingFlags.Static | BindingFlags.NonPublic)!;
+            return ((CanBusErrorKind, CanErrorFrameKind))method.Invoke(null, [flags])!;
         }
 
         [Fact]
-        public void ClassifyErrorFlags_Nerr_IsControllerStatus()
+        public void ClassifyErrorFrame_StuffAndCrc_AreDecodedAsFlags()
         {
-            var result = ClassifyErrorFlags((int)Canlib.canMSG_NERR);
-            result.Kind.Should().Be(CanBusErrorKind.ControllerStatus);
-            result.Subtype.Should().Be(CanErrorFrameKind.None);
-        }
+            var result = ClassifyErrorFrame(
+                (int)Canlib.canMSGERR_STUFF | (int)Canlib.canMSGERR_CRC, 0x123);
 
-        [Fact]
-        public void ClassifyErrorFlags_StuffAndCrc_AreDecodedAsFlags()
-        {
-            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_STUFF | (int)Canlib.canMSGERR_CRC);
-
-            result.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
             result.Subtype.Should().Be(CanErrorFrameKind.Stuff | CanErrorFrameKind.Crc);
             result.IsTransmit.Should().BeFalse();
+            result.SubtypeInferred.Should().BeFalse();
         }
 
         [Fact]
-        public void ClassifyErrorFlags_Bit0OrBit1_IsBitError()
+        public void ClassifyErrorFrame_Bit0OrBit1_IsBitError()
         {
-            ClassifyErrorFlags((int)Canlib.canMSGERR_BIT0).Subtype.Should().Be(CanErrorFrameKind.Bit);
-            ClassifyErrorFlags((int)Canlib.canMSGERR_BIT1).Subtype.Should().Be(CanErrorFrameKind.Bit);
+            ClassifyErrorFrame((int)Canlib.canMSGERR_BIT0, 0x123).Subtype
+                .Should().Be(CanErrorFrameKind.Bit);
+            ClassifyErrorFrame((int)Canlib.canMSGERR_BIT1, 0x123).Subtype
+                .Should().Be(CanErrorFrameKind.Bit);
         }
 
         [Fact]
-        public void ClassifyErrorFlags_OnlyOverrun_IsOverflowKind()
+        public void ClassifyMessageErrorFlags_OnlyOverrun_IsOverflowKind()
         {
-            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_HW_OVERRUN | (int)Canlib.canMSGERR_SW_OVERRUN);
+            var result = ClassifyMessageErrorFlags(
+                (int)Canlib.canMSGERR_HW_OVERRUN | (int)Canlib.canMSGERR_SW_OVERRUN);
 
             result.Kind.Should().Be(CanBusErrorKind.Overflow);
             result.Subtype.Should().Be(CanErrorFrameKind.Overrun);
         }
 
         [Fact]
-        public void ClassifyErrorFlags_TxNack_MarksTransmitError()
+        public void ClassifyErrorFrame_Sja1000AckSlot_MarksTransmitAck()
         {
-            var result = ClassifyErrorFlags((int)Canlib.canMSG_TXNACK | (int)Canlib.canMSGERR_CRC);
+            // 官方示例：错误帧 ID = 0x800 + 0xD9 → other type / TX / ACK 槽
+            var result = ClassifyErrorFrame((int)Canlib.canMSG_ERROR_FRAME, 0x8D9);
 
-            result.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
-            result.Subtype.Should().Be(CanErrorFrameKind.Crc);
-            result.IsTransmit.Should().BeTrue("canMSG_TXNACK 表示发送失败");
+            result.Subtype.Should().Be(CanErrorFrameKind.Ack);
+            result.IsTransmit.Should().BeTrue("0xD9 的 bit5=0 表示发送方向");
+            result.SubtypeInferred.Should().BeFalse("官方错误码解码结果不是推断值");
+            result.Detail.Should().Contain("ACK 槽");
         }
 
         [Fact]
-        public void ClassifyErrorFlags_BusErrMask_ExpandsToAllBusErrorSubtypes()
+        public void ClassifyErrorFrame_Sja1000BitError_IsDecoded()
+        {
+            var result = ClassifyErrorFrame((int)Canlib.canMSG_ERROR_FRAME, 0x800);
+
+            result.Subtype.Should().Be(CanErrorFrameKind.Bit);
+            result.IsTransmit.Should().BeTrue();
+            result.SubtypeInferred.Should().BeFalse();
+        }
+
+        [Fact]
+        public void ClassifyErrorFrame_BusErrMask_ExpandsToAllBusErrorSubtypes()
         {
             // 包装层 canMSGERR_BUSERR = STUFF|FORM|CRC|BIT0|BIT1 的组合掩码（0xF800），不是方向标志
-            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_BUSERR);
+            var result = ClassifyErrorFrame((int)Canlib.canMSGERR_BUSERR, 0x123);
 
             result.Subtype.Should().Be(
-                CanErrorFrameKind.Stuff | CanErrorFrameKind.Form | CanErrorFrameKind.Crc | CanErrorFrameKind.Bit);
+                CanErrorFrameKind.Stuff | CanErrorFrameKind.Form | CanErrorFrameKind.Crc
+                | CanErrorFrameKind.Bit);
             result.IsTransmit.Should().BeFalse();
         }
 
         [Fact]
-        public void ClassifyErrorFlags_TxNackWithForm_KeepsBoth()
+        public void ClassifyErrorFrame_NoSubtype_FallsBackToInferredOther_AndIgnoresTxnack()
         {
-            var result = ClassifyErrorFlags((int)Canlib.canMSGERR_FORM | (int)Canlib.canMSG_TXNACK);
+            // CANlib 没有 ACK 子类型位；非 SJA1000 错误码 + 无子类型位时只能标为未细分。
+            // TXNACK 只用于 SINGLE_SHOT（本适配层未启用），不得作为方向判据。
+            var result = ClassifyErrorFrame(
+                (int)Canlib.canMSG_ERROR_FRAME | (int)Canlib.canMSG_TXNACK, 0x123);
 
-            result.Subtype.Should().Be(CanErrorFrameKind.Form);
-            result.IsTransmit.Should().BeTrue();
-        }
-
-        [Fact]
-        public void ClassifyErrorFlags_NoSubtype_DefaultsToAckAndMarksInferred()
-        {
-            // CANlib 没有 ACK 子类型位，部分设备只回 canMSG_ERROR_FRAME；
-            // 与 TOSUN 适配层同源处理：无细分时按 ACK/总线错误归类，并标记为推断值。
-            var result = ClassifyErrorFlags((int)Canlib.canMSG_ERROR_FRAME);
-
-            result.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
-            result.Subtype.Should().Be(CanErrorFrameKind.Ack);
+            result.Subtype.Should().Be(CanErrorFrameKind.Other);
             result.SubtypeInferred.Should().BeTrue();
+            result.IsTransmit.Should().BeFalse("TX 方向只能来自 SJA1000 错误码或 canSTAT_TXERR");
         }
 
         [Fact]
-        public void ClassifyErrorFlags_KnownSubtype_IsNotInferred()
+        public void ClassifyErrorFrame_KnownSubtype_IsNotInferred()
         {
-            ClassifyErrorFlags((int)Canlib.canMSGERR_CRC).SubtypeInferred.Should().BeFalse();
-            ClassifyErrorFlags((int)Canlib.canMSGERR_HW_OVERRUN).SubtypeInferred.Should().BeFalse();
+            ClassifyErrorFrame((int)Canlib.canMSGERR_CRC, 0x123).SubtypeInferred.Should().BeFalse();
+            ClassifyErrorFrame((int)Canlib.canMSGERR_HW_OVERRUN, 0x123).SubtypeInferred.Should().BeFalse();
         }
     }
 }

@@ -5,7 +5,7 @@ namespace Allinone.Services.Can.Common
     /// <para>
     /// 默认 <see cref="Default"/> 不等待总线确认：发送成功仅表示驱动已接受/已入队
     /// （<see cref="CanTxDelivery.Queued"/>）。<see cref="WaitForAck"/> 为 true 时，
-    /// 驱动应等待总线 ACK（如 Kvaser <c>canWriteWait</c>）；不支持确认的驱动
+    /// 驱动应等待总线 ACK（如 Kvaser 通过 TXACK 回送确认）；不支持确认的驱动
     /// 返回 <see cref="CanTxDelivery.Queued"/> 并记录降级告警。
     /// </para>
     /// <para>

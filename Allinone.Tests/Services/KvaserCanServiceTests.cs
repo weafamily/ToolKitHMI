@@ -321,6 +321,410 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task TransmitWaitAck_ReturnsBusAck_WhenMatchingTxAckEchoArrives()
+        {
+            var (service, _, rtType, rt) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            rtType.GetProperty("TxAckEnabled", flags)!.SetValue(rt, true);
+
+            typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service,
+                (Func<int, int, byte[], int, int, Canlib.canStatus>)((_, _, _, _, _) => Canlib.canStatus.canOK));
+
+            var message = new CanMessage(0, 0, 0x123, new byte[] { 1, 2, 3 }, CanDirectionType.Tx);
+            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+                [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
+            var task = (Task<TransmitResult>)transmit.Invoke(
+                service, [0, message, CanSendOptions.RequireAck(1000), CancellationToken.None])!;
+
+            await Task.Delay(50);
+            task.IsCompleted.Should().BeFalse("TXACK 未回送前不得提前确认");
+
+            rtType.GetMethod("CompletePendingAck", flags)!
+                .Invoke(rt, [0x123u, false, new byte[] { 1, 2, 3 }, 3]);
+
+            var result = await task.WaitAsync(TimeSpan.FromSeconds(3));
+            result.Success.Should().BeTrue();
+            result.Delivery.Should().Be(CanTxDelivery.BusAck);
+        }
+
+        [Fact]
+        public async Task TransmitWaitAck_TimesOut_WhenNoTxAckEcho()
+        {
+            var (service, _, rtType, rt) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            rtType.GetProperty("TxAckEnabled", flags)!.SetValue(rt, true);
+            typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service,
+                (Func<int, int, byte[], int, int, Canlib.canStatus>)((_, _, _, _, _) => Canlib.canStatus.canOK));
+
+            var message = new CanMessage(0, 0, 0x124, new byte[] { 1 }, CanDirectionType.Tx);
+            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+                [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
+            var result = await ((Task<TransmitResult>)transmit.Invoke(
+                service, [0, message, CanSendOptions.RequireAck(50), CancellationToken.None])!)
+                .WaitAsync(TimeSpan.FromSeconds(3));
+
+            result.Success.Should().BeFalse();
+            result.Status.Should().Be(CanSendStatus.Timeout);
+        }
+
+        [Fact]
+        public void RescanChannels_UsesCanEnumHardwareEx_WhileChannelConnected()
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            int calls = 0;
+            typeof(KvaserCanService).GetField("_enumHardware", flags)!.SetValue(service,
+                (Func<Canlib.canStatus>)(() =>
+                {
+                    calls++;
+                    return Canlib.canStatus.canOK;
+                }));
+
+            service.RescanChannels();
+
+            calls.Should().Be(1,
+                "有在途连接时也必须重建通道表：canEnumHardwareEx 不会使已打开句柄失效");
+        }
+
+        [Fact]
+        public void TimeDomain_JoinResets_LeaveRemoves_LastMemberDeletes()
+        {
+            var (service, _, rtType, rt) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var events = new List<string>();
+
+            typeof(KvaserCanService).GetField("_timeDomainCreate", flags)!.SetValue(service,
+                (Func<object?>)(() =>
+                {
+                    events.Add("create");
+                    return new object();
+                }));
+            typeof(KvaserCanService).GetField("_timeDomainAdd", flags)!.SetValue(service,
+                (Func<object, int, Canlib.canStatus>)((_, handle) =>
+                {
+                    events.Add($"add:{handle}");
+                    return Canlib.canStatus.canOK;
+                }));
+            typeof(KvaserCanService).GetField("_timeDomainReset", flags)!.SetValue(service,
+                (Func<object, Canlib.canStatus>)(_ =>
+                {
+                    events.Add("reset");
+                    return Canlib.canStatus.canOK;
+                }));
+            typeof(KvaserCanService).GetField("_timeDomainRemove", flags)!.SetValue(service,
+                (Func<object, int, Canlib.canStatus>)((_, handle) =>
+                {
+                    events.Add($"remove:{handle}");
+                    return Canlib.canStatus.canOK;
+                }));
+            typeof(KvaserCanService).GetField("_timeDomainDelete", flags)!.SetValue(service,
+                (Func<object, Canlib.canStatus>)(_ =>
+                {
+                    events.Add("delete");
+                    return Canlib.canStatus.canOK;
+                }));
+
+            var join = typeof(KvaserCanService).GetMethod("JoinTimeDomain", flags)!;
+            var leave = typeof(KvaserCanService).GetMethod("LeaveTimeDomain", flags)!;
+            join.Invoke(service, [rt, 0]);
+            leave.Invoke(service, [rt, 0]);
+
+            events.Should().Equal("create", "add:12345", "reset", "remove:12345", "delete");
+            rtType.GetProperty("InTimeDomain")!.GetValue(rt).Should().Be(false);
+        }
+
+        [Fact]
+        public void SampleBusStatistics_RequestsFirst_ThenReadsPreviousSnapshotNextCycle()
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+
+            var samplerType = typeof(KvaserCanService).GetNestedType("BusStatsSampler", flags)!;
+            var samplers = (System.Collections.IDictionary)typeof(KvaserCanService)
+                .GetField("_busStatsSamplers", flags)!.GetValue(service)!;
+            samplers[0] = Activator.CreateInstance(samplerType)!;
+
+            var counterType = typeof(KvaserCanService).GetNestedType("CanChannelCounters", flags)!;
+            var counters = (System.Collections.IDictionary)typeof(KvaserCanService)
+                .GetField("_channelCounters", flags)!.GetValue(service)!;
+            counters[0] = Activator.CreateInstance(counterType)!;
+
+            int requests = 0;
+            int reads = 0;
+            typeof(KvaserCanService).GetField("_requestBusStatistics", flags)!.SetValue(service,
+                (Func<int, Canlib.canStatus>)(_ =>
+                {
+                    requests++;
+                    return Canlib.canStatus.canOK;
+                }));
+            typeof(KvaserCanService).GetField("_readBusStatistics", flags)!.SetValue(service,
+                (Func<int, (Canlib.canStatus Status, Canlib.canBusStatistics? Stats)>)(_ =>
+                {
+                    reads++;
+                    return (Canlib.canStatus.canERR_NOMSG, null);
+                }));
+
+            var sample = typeof(KvaserCanService).GetMethod("SampleBusStatistics", flags)!;
+
+            sample.Invoke(service, [0, true]).Should().BeNull("首轮只发起 request，不立即 get");
+            requests.Should().Be(1);
+            reads.Should().Be(0);
+
+            sample.Invoke(service, [0, true]).Should().BeNull("读取上一轮快照失败时保留缓存");
+            reads.Should().Be(1, "第二轮先取上一轮 request 的结果");
+            requests.Should().Be(2, "随后立即发起下一轮 request");
+        }
+
+        [Fact]
+        public void TryComputeTq_PrescalerTwo_ComputesQuantaAndRejectsBitrateDrift()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var method = typeof(KvaserCanService).GetMethod("TryComputeTq", flags)!;
+
+            object?[] args = [80_000_000d, 500_000, 0];
+            ((bool)method.Invoke(null, args)!).Should().BeTrue();
+            ((int)args[2]).Should().Be(80);
+
+            args = [80_000_000d, 2_000_000, 0];
+            ((bool)method.Invoke(null, args)!).Should().BeTrue();
+            ((int)args[2]).Should().Be(20);
+
+            // 80MHz / (1.85Mbps × 2) ≈ 21.6 → tq=22 时实际码率偏差 > 0.5%，必须拒绝
+            args = [80_000_000d, 1_850_000, 0];
+            ((bool)method.Invoke(null, args)!).Should().BeFalse();
+        }
+
+        [Fact]
+        public void BuildTqParams_SatisfiesCanlibCanFdConstraints()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var build = typeof(KvaserCanService).GetMethod("BuildTqParams", flags)!;
+
+            var rec = new Canlib.kvBusParamsTq
+            {
+                tq = 20,
+                phase1 = 15,
+                phase2 = 4,
+                sjw = 4,
+                prop = 0,
+                prescaler = 8
+            };
+
+            var dataTiming = CanBitTiming.FromSamplePoint(80);
+            var data = (Canlib.kvBusParamsTq)build.Invoke(null, [dataTiming, 20, 2, true, rec])!;
+            data.tq.Should().Be(20);
+            data.prop.Should().Be(0, "数据域 prop 必须为 0");
+            data.prescaler.Should().Be(2);
+            (1 + data.phase1 + data.phase2).Should().Be(20);
+            data.sjw.Should().BeLessThanOrEqualTo(Math.Min(data.phase1, data.phase2));
+
+            rec = new Canlib.kvBusParamsTq
+            {
+                tq = 20,
+                phase1 = 13,
+                phase2 = 4,
+                sjw = 4,
+                prop = 2,
+                prescaler = 8
+            };
+            var arbTiming = CanBitTiming.FromSegments(15, 4, 4);
+            var arb = (Canlib.kvBusParamsTq)build.Invoke(null, [arbTiming, 80, 2, false, rec])!;
+            arb.tq.Should().Be(80);
+            arb.prescaler.Should().Be(2);
+            (1 + arb.prop + arb.phase1 + arb.phase2).Should().Be(80);
+            arb.sjw.Should().BeLessThanOrEqualTo(Math.Min(arb.phase1, arb.phase2));
+        }
+
+        [Fact]
+        public void ResolveClassicBusParams_PredefinedConstant_LeavesDefaultsToLibrary()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var method = typeof(KvaserCanService).GetMethod("ResolveClassicBusParams", flags)!;
+
+            var result = method.Invoke(null, [new CanChannelConfig(0, 500_000)])!;
+            var type = result.GetType();
+            type.GetField("Item1")!.GetValue(result).Should().Be(Canlib.canBITRATE_500K);
+            type.GetField("Item2")!.GetValue(result).Should().Be(0);
+            type.GetField("Item3")!.GetValue(result).Should().Be(0);
+            type.GetField("Item4")!.GetValue(result).Should().Be(0);
+            type.GetField("Item5")!.GetValue(result).Should().Be(0,
+                "预置常量时 tseg/sjw/noSamp 传 0 表示由库补全（官方样例 thread.c L78）");
+        }
+
+        [Fact]
+        public void ResolveClassicBusParams_CustomBaudrate_SuppliesFullTimingAndLegalNoSamp()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var method = typeof(KvaserCanService).GetMethod("ResolveClassicBusParams", flags)!;
+
+            // 800K 无预置常量：库不提供默认值，必须自带完整时序，且 noSamp 只能为 1 或 3
+            var custom = method.Invoke(null, [new CanChannelConfig(0, 800_000)])!;
+            var type = custom.GetType();
+            type.GetField("Item1")!.GetValue(custom).Should().Be(800_000);
+            type.GetField("Item2")!.GetValue(custom).Should().Be(15);
+            type.GetField("Item3")!.GetValue(custom).Should().Be(4);
+            type.GetField("Item4")!.GetValue(custom).Should().Be(4);
+            type.GetField("Item5")!.GetValue(custom).Should().Be(1, "显式时序时 noSamp 必须是合法值");
+
+            // 配置了 BitTiming 时保持原有行为：传裸 bps + 用户时序 + noSamp=1
+            var explicitTiming = method.Invoke(null,
+                [new CanChannelConfig(0, 500_000, bitTiming: CanBitTiming.FromSamplePoint(75))])!;
+            type.GetField("Item1")!.GetValue(explicitTiming).Should().Be(500_000);
+            type.GetField("Item2")!.GetValue(explicitTiming).Should().Be(14, "75% 采样点：20 量化 → tseg1=14");
+            type.GetField("Item3")!.GetValue(explicitTiming).Should().Be(5);
+            type.GetField("Item5")!.GetValue(explicitTiming).Should().Be(1);
+        }
+
+        [Fact]
+        public void ResolveFdDataBusParams_PredefinedVsCustomBaudrate()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var method = typeof(KvaserCanService).GetMethod("ResolveFdDataBusParams", flags)!;
+
+            // 2M 命中预置常量：全 0 交由库补全
+            var predefined = method.Invoke(null,
+                [new CanChannelConfig(0, 500_000, 2_000_000, isCanFdEnabled: true)])!;
+            var type = predefined.GetType();
+            type.GetField("Item1")!.GetValue(predefined).Should().Be(Canlib.canFD_BITRATE_2M_80P);
+            type.GetField("Item2")!.GetValue(predefined).Should().Be(0);
+            type.GetField("Item3")!.GetValue(predefined).Should().Be(0);
+            type.GetField("Item4")!.GetValue(predefined).Should().Be(0);
+
+            // 5M 无预置常量：>4Mbps 取 16 量化，80% 采样点 → tseg1=12/tseg2=3/sjw=3
+            var custom = method.Invoke(null,
+                [new CanChannelConfig(0, 500_000, 5_000_000, isCanFdEnabled: true)])!;
+            type.GetField("Item1")!.GetValue(custom).Should().Be(5_000_000);
+            type.GetField("Item2")!.GetValue(custom).Should().Be(12);
+            type.GetField("Item3")!.GetValue(custom).Should().Be(3);
+            type.GetField("Item4")!.GetValue(custom).Should().Be(3);
+        }
+
+        [Fact]
+        public void ClassifyErrorFrame_UsesSja1000OfficialErrorCode()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var method = typeof(KvaserCanService).GetMethod("ClassifyErrorFrame", flags)!;
+
+            // 官方《Bus Errors》示例：id=0x8D9 = 0x800+0xD9 → other type / TX / ACK 槽
+            var ack = method.Invoke(null, [(int)Canlib.canMSG_ERROR_FRAME, 0x8D9u])!;
+            var type = ack.GetType();
+            type.GetField("Item1")!.GetValue(ack).Should().Be(CanErrorFrameKind.Ack);
+            type.GetField("Item2")!.GetValue(ack).Should().Be(true, "0xD9 的 bit5=0 表示发送方向");
+            type.GetField("Item3")!.GetValue(ack).Should().Be(false, "官方错误码解码后不再是推断值");
+            ((string?)type.GetField("Item4")!.GetValue(ack)).Should().Contain("ACK 槽");
+
+            // 0x00 → bit error / TX / 位置 0
+            var bit = method.Invoke(null, [(int)Canlib.canMSG_ERROR_FRAME, 0x800u])!;
+            type.GetField("Item1")!.GetValue(bit).Should().Be(CanErrorFrameKind.Bit);
+            type.GetField("Item2")!.GetValue(bit).Should().Be(true);
+        }
+
+        [Fact]
+        public void ClassifyErrorFrame_WithoutSubtype_FallsBackToInferredOther_AndIgnoresTxnack()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var method = typeof(KvaserCanService).GetMethod("ClassifyErrorFrame", flags)!;
+
+            // 非 SJA1000 错误码 + 无 canMSGERR_* 子类型；即使 TXNACK 置位也不得判为本节点发送
+            var result = method.Invoke(null,
+                [(int)(Canlib.canMSG_ERROR_FRAME | Canlib.canMSG_TXNACK), 0x123u])!;
+            var type = result.GetType();
+            type.GetField("Item1")!.GetValue(result).Should().Be(CanErrorFrameKind.Other);
+            type.GetField("Item2")!.GetValue(result).Should().Be(false,
+                "canMSG_TXNACK 仅用于 SINGLE_SHOT，本适配层未启用，不能作为方向判据");
+            type.GetField("Item3")!.GetValue(result).Should().Be(true);
+        }
+
+        [Fact]
+        public void ClassifyMessageErrorFlags_OverrunOnlyIsOverflow_OthersAreErrorFrame()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+            var method = typeof(KvaserCanService).GetMethod("ClassifyMessageErrorFlags", flags)!;
+
+            var overflow = method.Invoke(null, [(int)Canlib.canMSGERR_SW_OVERRUN])!;
+            var type = overflow.GetType();
+            type.GetField("Item1")!.GetValue(overflow).Should().Be(CanBusErrorKind.Overflow);
+            type.GetField("Item2")!.GetValue(overflow).Should().Be(CanErrorFrameKind.Overrun);
+
+            var error = method.Invoke(null, [(int)(Canlib.canMSGERR_STUFF | Canlib.canMSGERR_CRC)])!;
+            type.GetField("Item1")!.GetValue(error).Should().Be(CanBusErrorKind.ErrorFrame);
+            type.GetField("Item2")!.GetValue(error).Should().Be(
+                CanErrorFrameKind.Stuff | CanErrorFrameKind.Crc);
+        }
+
+        [Fact]
+        public async Task Receive_NerrAndOverrunFrames_AreReportedButNotDropped()
+        {
+            var (service, _, _, _) = CreateServiceWithInjectedChannel();
+            using var owned = service;
+
+            var scripted = new Queue<(int Id, int Dlc, int Flags, long Ts)>(new[]
+            {
+                (0x123, 8, (int)Canlib.canMSG_STD | (int)Canlib.canMSG_NERR, 100L),
+                (0x124, 8, (int)Canlib.canMSG_STD | (int)Canlib.canMSGERR_SW_OVERRUN, 200L),
+                (0x8D9, 0, (int)Canlib.canMSG_STD | (int)Canlib.canMSG_ERROR_FRAME, 300L),
+            });
+
+            var delivered = new List<CanMessage>();
+            var deliveredSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.AttachObserver(new CollectingObserver(message =>
+            {
+                lock (delivered)
+                {
+                    delivered.Add(message);
+                    if (delivered.Count >= 2) deliveredSignal.TrySetResult();
+                }
+            }));
+
+            var errors = new List<CanBusError>();
+            service.BusError += (_, error) => { lock (errors) errors.Add(error); };
+
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            ReadDelegate read = (int handle, byte[] buffer, out int id, out int dlc, out int flags, out long ts) =>
+            {
+                lock (scripted)
+                {
+                    if (scripted.Count == 0)
+                    {
+                        id = dlc = flags = 0; ts = 0;
+                        return Canlib.canStatus.canERR_NOMSG;
+                    }
+                    var frame = scripted.Dequeue();
+                    id = frame.Id; dlc = frame.Dlc; flags = frame.Flags; ts = frame.Ts;
+                    for (int i = 0; i < 8; i++) buffer[i] = (byte)(i + 1);
+                    return Canlib.canStatus.canOK;
+                }
+            };
+            var reader = typeof(KvaserCanService).GetField("_frameReader", fields)!;
+            reader.SetValue(service, read.Method.CreateDelegate(reader.FieldType, read.Target));
+
+            await service.StartReceiveAsync(0);
+            await deliveredSignal.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await service.StopReceiveAsync(0);
+
+            delivered.Should().HaveCount(2, "NERR / overrun 标志不得导致正常帧被丢弃");
+            delivered.Select(m => m.Id).Should().BeEquivalentTo(new uint[] { 0x123, 0x124 });
+            delivered.Should().OnlyContain(m => m.DataLength == 8);
+
+            lock (errors)
+            {
+                errors.Should().Contain(e => e.Kind == CanBusErrorKind.ControllerStatus && !e.SubtypeInferred);
+                errors.Should().Contain(e =>
+                    e.Kind == CanBusErrorKind.Overflow && e.ErrorFrameKind == CanErrorFrameKind.Overrun);
+                var errorFrame = errors.Single(e => e.Kind == CanBusErrorKind.ErrorFrame);
+                errorFrame.ErrorFrameKind.Should().Be(CanErrorFrameKind.Ack);
+                errorFrame.IsTransmitError.Should().BeTrue();
+                errorFrame.SubtypeInferred.Should().BeFalse();
+                errorFrame.RawId.Should().Be(0x8D9u);
+            }
+        }
+
+        [Fact]
         public async Task TransmitRemote_UsesRtrFlagAndRequestedDlc_WithoutData()
         {
             var (service, _, _, _) = CreateServiceWithInjectedChannel();
@@ -597,6 +1001,20 @@ namespace Allinone.Tests.Services
         {
             InvokeToCanlibFdBaudrate(bps).Should().Be(bps,
                 "未命中预置项时回退裸 bps（canSetBusParamsFd 同样接受 bit/s）");
+        }
+
+        /// <summary>仅收集报文，用于验证接收循环是否丢帧。</summary>
+        private sealed class CollectingObserver : ICanMessageObserver
+        {
+            private readonly Action<CanMessage> _onMessage;
+
+            public CollectingObserver(Action<CanMessage> onMessage) => _onMessage = onMessage;
+
+            public string ObserverId => "KvaserCanServiceTests.CollectingObserver";
+
+            public void OnMessageReceived(object sender, CanMessage message) => _onMessage(message);
+
+            public void OnChannelStatusChanged(object sender, ChannelStatusInfo status) { }
         }
     }
 }

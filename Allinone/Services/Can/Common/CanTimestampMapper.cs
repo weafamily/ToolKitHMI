@@ -10,6 +10,11 @@ namespace Allinone.Services.Can.Common
     /// 导致同一条总线上的不同通道时间不可比。本类让所有通道共享同一硬件时基与同一锚点。
     /// </para>
     /// <para>
+    /// 时基前提由驱动保证：Kvaser 打开通道时加入服务级 <c>kvTimeDomain</c> 并调用
+    /// <c>kvTimeDomainResetTime</c>（跨设备持续同步取决于 MagiSync 硬件）；TOSUN 的
+    /// <c>FTimeUS</c> 来自 TSMaster 的统一时间轴。
+    /// </para>
+    /// <para>
     /// 线程安全：接收任务可能来自不同通道，所有状态在锁内访问。
     /// </para>
     /// </summary>
@@ -119,7 +124,12 @@ namespace Allinone.Services.Can.Common
             {
                 _hasAnchor = true;
                 _anchorHardwareUs = hardwareUs;
-                _anchorProcessUs = _clock.MonotonicUs;
+                // 进程相对时间不允许为负：首个映射发生在进程/时间源刚初始化时，
+                // 不同线程读取高精度计数器可能存在微小负偏差（实测 -22µs）。
+                // 若保留负锚点，所有映射结果都会被判为“时间戳无效”，
+                // 后续帧只能逐个回退到到达时刻，跨帧间隔随之失真。
+                long processUs = _clock.MonotonicUs;
+                _anchorProcessUs = processUs > 0 ? processUs : 0;
                 _anchorWallUs = _clock.WallClockUs;
             }
 

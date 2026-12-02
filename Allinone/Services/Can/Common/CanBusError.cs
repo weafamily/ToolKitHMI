@@ -4,7 +4,8 @@ namespace Allinone.Services.Can.Common
 {
     /// <summary>
     /// 总线错误类别（阶段 4：结构化错误帧）。
-    /// 厂商原始错误位保存在 <see cref="CanBusError.RawCode"/>，类别只做粗粒度归类。
+    /// 厂商原始位分别保存在 <see cref="CanBusError.RawMessageFlags"/>（canMSG/canMSGERR/canFDMSG）
+    /// 与 <see cref="CanBusError.RawStatusFlags"/>（canSTAT）中，类别只做粗粒度归类。
     /// </summary>
     public enum CanBusErrorKind
     {
@@ -50,7 +51,7 @@ namespace Allinone.Services.Can.Common
         /// <summary>位错误（显性/隐性位回读不一致，常见于波特率不匹配）。</summary>
         Bit = 1 << 3,
 
-        /// <summary>应答错误（无节点 ACK，常见于对端未上电/波特率不匹配/单节点总线）。</summary>
+        /// <summary>应答错误（官方 SJA1000 错误码明确指示 ACK 槽；无节点 ACK）。</summary>
         Ack = 1 << 4,
 
         /// <summary>硬件/软件接收溢出（处理不过来或驱动缓冲区不足）。</summary>
@@ -80,7 +81,7 @@ namespace Allinone.Services.Can.Common
     /// <param name="Channel">通道号</param>
     /// <param name="TimestampUs">发生时刻（进程相对微秒）</param>
     /// <param name="Kind">粗粒度类别</param>
-    /// <param name="RawCode">厂商原始错误码/标志位</param>
+    /// <param name="RawMessageFlags">消息标志（canMSG_* / canMSGERR_* / canFDMSG_*）；非消息事件为 0</param>
     /// <param name="Detail">补充说明（可空）</param>
     /// <param name="ErrorFrameKind">错误帧子类型（P2-1；非错误帧为 None）</param>
     /// <param name="IsTransmitError">是否发送侧错误（驱动可判定时；无法判定为 false）</param>
@@ -89,16 +90,20 @@ namespace Allinone.Services.Can.Common
     /// 当作确定的 ACK/位/CRC 错误，只能视为"总线错误（未细分）"。
     /// </param>
     /// <param name="Snapshot">事件发生时刻的控制器快照（P1；不可用时为 <c>null</c>）。</param>
+    /// <param name="RawStatusFlags">控制器状态标志（canSTAT_*）；消息事件为 0</param>
+    /// <param name="RawId">驱动返回的原始 ID（错误帧时为 SJA1000 错误码载体；未记录为 null）</param>
     public sealed record CanBusError(
         int Channel,
         long TimestampUs,
         CanBusErrorKind Kind,
-        uint RawCode,
+        uint RawMessageFlags,
         string? Detail = null,
         CanErrorFrameKind ErrorFrameKind = CanErrorFrameKind.None,
         bool IsTransmitError = false,
         bool SubtypeInferred = false,
-        CanControllerSnapshot? Snapshot = null)
+        CanControllerSnapshot? Snapshot = null,
+        uint RawStatusFlags = 0,
+        uint? RawId = null)
     {
         /// <summary>错误帧子类型的中文说明（日志/UI 展示用）。</summary>
         public string ErrorFrameKindText => DescribeKind(ErrorFrameKind);

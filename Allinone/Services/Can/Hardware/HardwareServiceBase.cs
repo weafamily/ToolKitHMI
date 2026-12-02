@@ -656,12 +656,15 @@ namespace Allinone.Services.Can.Hardware
             long total = Interlocked.Increment(ref _busErrorLogCount);
             if (total == 1 || total % BusErrorLogInterval == 0)
             {
+                string raw = $"消息标志=0x{error.RawMessageFlags:X}"
+                    + (error.RawStatusFlags != 0 ? $" 状态标志=0x{error.RawStatusFlags:X}" : string.Empty)
+                    + (error.RawId is uint rawId ? $" 错误帧ID=0x{rawId:X}" : string.Empty);
                 Log?.Warn($"[{GetType().Name}] 总线错误累计 {total} 次 | 类型={error.Kind} " +
                           (error.ErrorFrameKind == CanErrorFrameKind.None ? string.Empty
                               : $"子类型={error.ErrorFrameKindText} ") +
                           (error.IsTransmitError ? "方向=TX " : string.Empty) +
                           $"通道={error.Channel} 时间戳={error.TimestampUs}us " +
-                          $"原始码=0x{error.RawCode:X}" +
+                          raw +
                           (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
             }
 

@@ -21,6 +21,12 @@ namespace Allinone.Services.Can.Hardware
     /// <summary>
     /// Kvaser CAN 硬件服务实现。
     /// 调用 Kvaser CANlib API 完成底层通信。
+    /// <para>
+    /// 线程模型遵循 canlib 官方《Threads》指南：单句柄可跨线程使用，但
+    /// 1) 任何时刻不得有两个线程同时调用 CANlib（由基类 RunNative 串行锁保证）；
+    /// 2) 不得在原生临界区内执行阻塞调用。因此 WaitForAck 不使用 canWriteWait，
+    ///    改为「非阻塞 canWrite + TXACK 回送匹配」，等待发生在临界区之外。
+    /// </para>
     /// </summary>
     public sealed class KvaserCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics, ICanBusRecovery
     {
@@ -69,6 +75,23 @@ namespace Allinone.Services.Can.Hardware
         private const int EventWaitTimeoutMs = 500;     // 事件等待安全超时（防通知丢失睡死）
         private const int ReceiveBatchSize = 64;        // P1-4：单次持锁批量读取上限
         private const int MaxChannelCount = 64;         // 通道数上限（防御性）
+
+        /// <summary>
+        /// canSetBusParams 的 noSamp 合法显式值（canlib.h L582：can be 1 or 3）。
+        /// 仅在使用库预置常量时传 0，表示由库按常量补全（官方样例 thread.c L78 用法）。
+        /// </summary>
+        private const int CanSamplesPerBit = 1;
+
+        /// <summary>自定义码率（无可用的 canlib 预置常量）时的默认位时序：80% 采样点。</summary>
+        private static readonly CanBitTiming DefaultBitTiming = CanBitTiming.FromSamplePoint();
+
+        /// <summary>
+        /// 消息级错误位（canstat.h L442-455 的官方组合）：
+        /// <c>canMSGERR_BUSERR(0xF800) | canMSGERR_OVERRUN(0x0600) = 0xFE00</c>。
+        /// 不得直接使用 canMSGERR_MASK(0xFF00)：其中 0x0100 与 canMSG_DELAY_MSG 重叠，
+        /// 会把“延迟发送”标志误判为错误。
+        /// </summary>
+        private const int MessageErrorFlagsMask = 0xFE00;
 
         /// <summary>
         /// 接收循环读取一帧的委托类型（封装原生 canRead + RunNative 租约门卫）。
@@ -121,6 +144,83 @@ namespace Allinone.Services.Can.Hardware
             // ── 硬件时间戳刻度（每通道可回读实际值；换算统一交给 CanTimestampMapper）──
             /// <summary>本通道硬件时间戳刻度（微秒/计数），默认 1000；连接时按实际回读值覆盖。</summary>
             public int TimerScaleUs = DefaultTimerScaleUs;
+
+            // ── WaitForAck：TXACK 回送匹配（等待在原生临界区之外进行）──
+            /// <summary>连接时 canIOCTL_SET_TXACK 是否成功；失败则 WaitForAck 降级为 Queued。</summary>
+            public bool TxAckEnabled { get; set; }
+
+            /// <summary>是否已加入服务级 Kvaser Time Domain（关闭时需移出）。</summary>
+            public bool InTimeDomain { get; set; }
+
+            /// <summary>
+            /// NERR 锁存（canstat.h L400：NERR 表示“该消息期间收发器报线束故障”）。
+            /// NERR 可能持续出现在每条正常消息上，只在上升沿上报一次，避免逐帧刷屏，
+            /// 同时不得因此丢弃承载数据的消息。
+            /// </summary>
+            public bool NerrLatched { get; set; }
+
+            /// <summary>
+            /// 字段未定义的驱动条目是否已告警（每句柄仅一次）。
+            /// 实测错误/状态场景下 canRead 可能返回自相矛盾的字段组合
+            ///（如 RTR+STD+EXT 并存、TXRQ 无 TXACK、id 超出格式上限），
+            /// 这些条目不是有效报文，也不应计入总线错误事件。
+            /// </summary>
+            public bool UndefinedEntryLogged { get; set; }
+
+            private readonly object _pendingAckLock = new();
+            private readonly List<PendingAck> _pendingAcks = new();
+
+            public void RegisterPendingAck(PendingAck ack)
+            {
+                lock (_pendingAckLock) _pendingAcks.Add(ack);
+            }
+
+            public void UnregisterPendingAck(PendingAck ack)
+            {
+                lock (_pendingAckLock) _pendingAcks.Remove(ack);
+            }
+
+            /// <summary>TXACK 回送到达：按 id/扩展标志/数据/DLC 匹配最早的一笔等待。</summary>
+            public void CompletePendingAck(uint id, bool isExtended, byte[] data, int dlc)
+            {
+                lock (_pendingAckLock)
+                {
+                    for (int i = 0; i < _pendingAcks.Count; i++)
+                    {
+                        var ack = _pendingAcks[i];
+                        if (ack.Id == id && ack.IsExtended == isExtended && ack.Dlc == dlc
+                            && ack.Data.Length == data.Length
+                            && ack.Data.AsSpan().SequenceEqual(data))
+                        {
+                            _pendingAcks.RemoveAt(i);
+                            ack.Tcs.TrySetResult(true);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            /// <summary>断开时唤醒所有等待者（TXACK 不会再到达）。</summary>
+            public void FailPendingAcks()
+            {
+                lock (_pendingAckLock)
+                {
+                    foreach (var ack in _pendingAcks)
+                        ack.Tcs.TrySetResult(false);
+                    _pendingAcks.Clear();
+                }
+            }
+        }
+
+        /// <summary>WaitForAck 等待中的一笔发送（TXACK 回送匹配用）。</summary>
+        private sealed class PendingAck
+        {
+            public required uint Id { get; init; }
+            public required bool IsExtended { get; init; }
+            public required byte[] Data { get; init; }
+            public required int Dlc { get; init; }
+            public TaskCompletionSource<bool> Tcs { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         private readonly Dictionary<int, ChannelRuntime> _channels = new();
@@ -140,16 +240,19 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 每通道总线统计采样状态（去重复用缓存）。
-        /// canRequestBusStatistics 连续调用会互相切薄统计窗口（canlib.h：统计值 busOn 起
-        /// 累计、每次 request 生成一份快照），同一轮询周期内总线负载与错误帧计数必须
-        /// 共享同一次快照，否则后到者只能读到近空窗口。
+        /// canlib.h L4502-4507：request 与 canGetBusStatistics 之间数据可用时间未定义，
+        /// 官方建议“按固定频率 request，并在下一轮按相同频率 get”。本采样器据此错位一轮：
+        /// 本轮读取上一轮 request 的快照，随后立即发起下一轮 request。
+        /// 同一轮询周期内总线负载与错误帧计数共享同一份快照。
         /// </summary>
         private sealed class BusStatsSampler
         {
             public readonly object Sync = new();
-            public long LastSampleTicks;                    // 上次成功采样时刻（Stopwatch 时钟）
+            public long LastAttemptTicks;                   // 上次采样尝试时刻（Stopwatch 时钟，用于 1s 去重）
             public Canlib.canBusStatistics? Last;           // 上次成功采样快照（锁内读写）
+            public bool StatsRequestPending;                // 已发起 request，等待下一轮 get
             public bool TxErrLatched;                       // 上次 canReadStatus 的 canSTAT_TXERR 位（上升沿计数用）
+            public long LastInfoLogTicks;                   // 上次 Info 采样日志时刻（诊断 errFrame 是否冻结）
             public long LastStatusFlags = -1;                // 最近一次 canReadStatus 的状态位（-1 = 尚未成功读取）
             public int LastTec;                              // 最近一次 canReadErrorCounters 的 TEC
             public int LastRec;                              // 最近一次 canReadErrorCounters 的 REC
@@ -188,16 +291,10 @@ namespace Allinone.Services.Can.Hardware
         [DllImport("canlib32.dll", EntryPoint = "canReadErrorCounters")]
         private static extern int canReadErrorCountersNative(int handle, out int txErr, out int rxErr, out int overErr);
 
-        // ── 原生 canWriteWait 直通（P/Invoke）：等待总线 ACK 的发送 ──
-        // 包装层未封装该入口；timeout 单位毫秒。等待期间占用原生调用租约，
-        // 多通道并发时可能排队，调用方应使用较短超时。
-        [DllImport("canlib32.dll", EntryPoint = "canWriteWait")]
-        private static extern int canWriteWaitNative(
-            int handle, int id, byte[] msg, uint dlc, uint flags, uint timeoutMs);
-
         /// <summary>DLC=0 时用于原生封送的非空缓冲（避免空数组指针语义差异）。</summary>
         private static readonly byte[] s_emptyTxBuffer = new byte[1];
 
+        /// <summary>WaitForAck 降级告警只记一次。</summary>
         private int _ackFallbackLogged;
 
         // canIOCTL_SET_ERROR_FRAMES_REPORTING（canlib.h L2984，包装层未封装此成员）：
@@ -212,6 +309,14 @@ namespace Allinone.Services.Can.Hardware
         // 用于获取真实发送时刻。常量必须取自包装层：历史硬编码 4 是早期头文件编号，
         // 当前 canlib 为 7，错误编号会被驱动以 canERR_PARAM(-1) 拒绝。
         private static readonly uint CANIOCTL_SET_TXACK = (uint)Canlib.canIOCTL_SET_TXACK;
+
+        // canIOCTL_SET_RX_QUEUE_SIZE（canlib.h L2896-L2904）：设置当前句柄接收缓冲的报文条数。
+        // 文档要求必须在通道 on bus 之前调用；本服务 1ms 轮询/批量读 64 帧，默认队列在
+        // 高负载或 CAN FD 突发时更容易溢出（canMSGERR_OVERRUN 会被当作错误帧丢弃）。
+        // 2048 与官方样例 CSdumpall 一致；每通道占用约 2048×单帧缓冲，成本可接受。
+        private static readonly uint CANIOCTL_SET_RX_QUEUE_SIZE =
+            (uint)Canlib.canIOCTL_SET_RX_QUEUE_SIZE;
+        private const int RxQueueSizeMessages = 2048;
 
         // canIOCTL_SET_TIMER_SCALE：时间戳刻度（微秒/计数），CANlib 默认 1000（1ms）。
         // 设为 10 后 canRead 返回的 timestamp 单位为 10µs（与 python-can / pycanlib 一致）。
@@ -238,6 +343,39 @@ namespace Allinone.Services.Can.Hardware
         /// 避免旧实现“每通道各自首帧校准”造成跨通道时间不可比。
         /// </summary>
         private readonly CanTimestampMapper _timestamps;
+
+        // ── Kvaser Time Domain：保证多通道/多设备共享同一时基 ──
+        // 依据 canlib《Time Measurement》：time domain 用于把一组设备归入公共时间；
+        // 创建域并加入句柄后需调用 kvTimeDomainResetTime。这样 CanTimestampMapper 的
+        // “单锚点 + 同时基”假设才成立（跨设备是否持续同步取决于 MagiSync 硬件）。
+        private readonly object _timeDomainLock = new();
+        private object? _timeDomain;
+        private int _timeDomainMembers;
+
+        // Time Domain 原生入口注入点（单测用；生产为 CANlib 原生实现）。
+        private Func<object?> _timeDomainCreate = static () =>
+        {
+            var status = Canlib.kvTimeDomainCreate(out var domain);
+            return status == Canlib.canStatus.canOK ? domain : null;
+        };
+        private Func<object, int, Canlib.canStatus> _timeDomainAdd =
+            static (domain, handle) => Canlib.kvTimeDomainAddHandle(domain, handle);
+        private Func<object, int, Canlib.canStatus> _timeDomainRemove =
+            static (domain, handle) => Canlib.kvTimeDomainRemoveHandle(domain, handle);
+        private Func<object, Canlib.canStatus> _timeDomainReset =
+            static domain => Canlib.kvTimeDomainResetTime(domain);
+        private Func<object, Canlib.canStatus> _timeDomainDelete =
+            static domain => Canlib.kvTimeDomainDelete(domain);
+
+        // 总线统计原生入口注入点（单测用）。canlib.h L4502-4507：request 后数据可用时间未定义。
+        private Func<int, Canlib.canStatus> _requestBusStatistics =
+            static handle => Canlib.canRequestBusStatistics(handle);
+        private Func<int, (Canlib.canStatus Status, Canlib.canBusStatistics? Stats)> _readBusStatistics =
+            static handle =>
+            {
+                var status = Canlib.canGetBusStatistics(handle, out var stats);
+                return (status, stats);
+            };
 
         /// <summary>标记原生 CANlib 库是否已成功加载。</summary>
         private volatile bool _libraryLoaded;
@@ -287,27 +425,10 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 重建 CANlib 设备通道表：在<b>同一个原生临界区</b>内完成 unload + re-initialize。
-        /// <para>
-        /// 必须整体互斥——若在 unload 与 initialize 之间放开串行锁，其它线程会在"库已卸载"
-        /// 窗口内发起 P/Invoke（canERR_NOTINITIALIZED，甚至调用已卸载 DLL 的导出函数）。
-        /// </para>
+        /// canEnumHardwareEx 注入点（单测用；生产恒为 CANlib 原生入口）。
+        /// 该 API 会重建通道表且不影响已打开句柄，是热插拔重扫描的官方推荐入口。
         /// </summary>
-        /// <returns>true=已实际重新初始化（通道表重建）；false=仍有其它实例共享库（无法卸载，通道表未重建）</returns>
-        private bool RebuildCanLibrary()
-        {
-            lock (_libraryInitLock)
-            {
-                bool rebuilt = false;
-                RunNative(() =>
-                {
-                    UnloadCanLibraryCore();
-                    rebuilt = _libraryInitRefCount == 0;
-                    LoadCanLibraryCore();
-                });
-                return rebuilt;
-            }
-        }
+        private Func<Canlib.canStatus> _enumHardware = () => Canlib.canEnumHardwareEx(out _);
 
         /// <summary>归入本实例的一份引用，调用方持有库生命周期锁。</summary>
         private void LoadCanLibraryCore()
@@ -404,23 +525,13 @@ namespace Allinone.Services.Can.Hardware
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 设置时间戳分辨率失败: {setScaleStatus}（保持默认 {DefaultTimerScaleUs}µs）");
                     }
 
-                    // 设置仲裁域波特率
-                    // 未配置 BitTiming 时保持原行为：使用 canlib 预置常量（携带推荐时序）。
-                    // 配置了 BitTiming 时必须传规范 bps + 显式 TSEG/SJW，预置常量会覆盖用户时序。
-                    int arbTseg1 = 0, arbTseg2 = 0, arbSjw = 0, arbSamples = 0;
-                    int arbBitrateArg = ToCanlibBitrate(config.Baudrate);
-                    if (config.BitTiming != null)
-                    {
-                        var resolved = BitTimingSolver.Resolve(config.BitTiming, config.Baudrate, isFd: false);
-                        arbTseg1 = resolved.Tseg1;
-                        arbTseg2 = resolved.Tseg2;
-                        arbSjw = resolved.Sjw;
-                        arbSamples = 1;
-                        arbBitrateArg = config.Baudrate;
-                    }
-
+                    // 设置仲裁域波特率。
+                    // 预置常量由库补全 tseg/sjw/noSamp（canlib.h L551-560，传 0 即“用默认”）；
+                    // 裸 bps 时库不提供任何默认值（canlib.h L554-556），必须传完整时序，
+                    // 否则全 0 会触发 canERR_PARAM。
+                    var arb = ResolveClassicBusParams(config);
                     var status = RunNative(() => Canlib.canSetBusParams(
-                        handle, arbBitrateArg, arbTseg1, arbTseg2, arbSjw, arbSamples));
+                        handle, arb.Freq, arb.Tseg1, arb.Tseg2, arb.Sjw, arb.NoSamp));
                     if (status != Canlib.canStatus.canOK)
                         throw new CanServiceException($"SetBusParams failed: {status}",
                             errorCode: (int)status,
@@ -430,29 +541,24 @@ namespace Allinone.Services.Can.Hardware
                     // CAN FD 设置数据域波特率
                     if (config.IsCanFdEnabled)
                     {
-                        int fdTseg1 = 0, fdTseg2 = 0, fdSjw = 0;
-                        int fdBaudrateArg = ToCanlibFdBaudrate(config.FdBaudrate);
-                        if (config.FdBitTiming != null)
+                        var fd = ResolveFdDataBusParams(config);
+                        bool tdcApplied = false;
+
+                        // TDC 需要 canSetBusParamsFdTq + arbitration.prescaler<=2 才真正生效
+                        // （canlib.h L620）；Kvaser 不会“自动处理”。
+                        if (config.FdBitTiming != null && config.FdBitTiming.Tdc)
+                            tdcApplied = TryApplyFdTimingWithTdc(handle, config);
+
+                        if (!tdcApplied)
                         {
-                            var resolvedFd = BitTimingSolver.Resolve(config.FdBitTiming, config.FdBaudrate, isFd: true);
-                            fdTseg1 = resolvedFd.Tseg1;
-                            fdTseg2 = resolvedFd.Tseg2;
-                            fdSjw = resolvedFd.Sjw;
-                            fdBaudrateArg = config.FdBaudrate;
-
-                            // TDC/SSP 由 Kvaser 控制器按数据域位时序自动处理，
-                            // canlib 未暴露独立 SSP 参数；此处仅记录用户意图。
-                            if (config.FdBitTiming.Tdc)
-                                _log?.Info($"[Kvaser] 通道 {config.ChannelNumber} CAN FD TDC 由控制器自动处理");
+                            status = RunNative(() => Canlib.canSetBusParamsFd(
+                                handle, fd.Freq, fd.Tseg1, fd.Tseg2, fd.Sjw));
+                            if (status != Canlib.canStatus.canOK)
+                                throw new CanServiceException($"SetBusParamsFd failed: {status}",
+                                    errorCode: (int)status,
+                                    hardwareType: "Kvaser",
+                                    domain: CanErrorDomain.Kvaser);
                         }
-
-                        status = RunNative(() => Canlib.canSetBusParamsFd(
-                            handle, fdBaudrateArg, fdTseg1, fdTseg2, fdSjw));
-                        if (status != Canlib.canStatus.canOK)
-                            throw new CanServiceException($"SetBusParamsFd failed: {status}",
-                                errorCode: (int)status,
-                                hardwareType: "Kvaser",
-                                domain: CanErrorDomain.Kvaser);
                     }
 
                     // 设置硬件过滤器（接收所有报文）
@@ -476,6 +582,16 @@ namespace Allinone.Services.Can.Hardware
                     {
                         _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启 TXACK 回显失败: {txackResult}（TX 行回退为乐观插入）");
                     }
+
+                    // 接收队列大小（canIOCTL_SET_RX_QUEUE_SIZE，必须在 canBusOn 之前）：
+                    // 官方样例使用 2048 条；放大缓冲以覆盖 1ms 轮询间隔内的高负载/FD 突发，
+                    // 降低驱动侧溢出（溢出帧进入 canRead 时会被当作错误帧丢弃）。
+                    // 失败仅告警不阻断连接（仅影响突发承载能力）。
+                    int rxQueueArg = RxQueueSizeMessages;
+                    var rxQueueResult = canIoCtlNative(
+                        handle, CANIOCTL_SET_RX_QUEUE_SIZE, ref rxQueueArg, sizeof(int));
+                    if (rxQueueResult != (int)Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 设置接收队列大小失败: {rxQueueResult}（高负载下可能溢出）");
 
                     // 显式开启驱动层错误帧上报（canIOCTL_SET_ERROR_FRAMES_REPORTING，arg=1）：
                     // 仅影响"接收到的错误帧"进入 canRead 队列（用于接收侧异常告警日志），
@@ -521,7 +637,9 @@ namespace Allinone.Services.Can.Hardware
                     {
                         Handle = handle,
                         Cts = new CancellationTokenSource(),
-                        TimerScaleUs = timerScaleUs
+                        TimerScaleUs = timerScaleUs,
+                        // TXACK 同时用于 UI 发送回显与 WaitForAck 确认；开启失败则 WaitForAck 降级 Queued。
+                        TxAckEnabled = txackResult == (int)Canlib.canStatus.canOK
                     };
                     int ch = config.ChannelNumber;
                     lock (_channels)
@@ -530,6 +648,13 @@ namespace Allinone.Services.Can.Hardware
                         _channelCounters[ch] = new CanChannelCounters();
                         _busStatsSamplers[ch] = new BusStatsSampler();
                     }
+
+                    // 统一时间基：加入失败仅告警，不阻断连接（时间戳质量降级）。
+                    JoinTimeDomain(rt, ch);
+
+                    // 立即发起首轮总线统计 request：采样为“本轮取上轮、随后发下轮”的错位模式，
+                    // 提前发起可让连接后的第一次 UI 轮询直接读到有效快照。
+                    SampleBusStatistics(ch, force: true);
 
                     return true;
                 }
@@ -555,6 +680,102 @@ namespace Allinone.Services.Can.Hardware
                     "Kvaser", CanErrorDomain.Kvaser, primary?.SendStatus);
             }
             lock (_channels) _channels.Remove(channel);
+        }
+
+        /// <summary>
+        /// 把通道加入服务级 Kvaser Time Domain，并在成员变化后重置域时间。
+        /// 官方《Time Measurement》：time domain 将一组设备归入公共时间，加入句柄后应调用
+        /// kvTimeDomainResetTime；跨设备持续同步依赖 MagiSync 硬件。
+        /// </summary>
+        private void JoinTimeDomain(ChannelRuntime rt, int channel)
+        {
+            lock (_timeDomainLock)
+            {
+                try
+                {
+                    if (_timeDomain == null)
+                    {
+                        var domain = RunNative(() => _timeDomainCreate());
+                        if (domain == null)
+                        {
+                            _log?.Warn($"[Kvaser] Ch{channel} 创建 Time Domain 失败，跨设备时间戳可能无法对齐");
+                            return;
+                        }
+                        _timeDomain = domain;
+                    }
+
+                    var added = RunNative(() => _timeDomainAdd(_timeDomain!, rt.Handle));
+                    if (added != Canlib.canStatus.canOK)
+                    {
+                        _log?.Warn($"[Kvaser] Ch{channel} 加入 Time Domain 失败: {added}");
+                        return;
+                    }
+
+                    rt.InTimeDomain = true;
+                    _timeDomainMembers++;
+
+                    var reset = RunNative(() => _timeDomainReset(_timeDomain!));
+                    if (reset != Canlib.canStatus.canOK)
+                        _log?.Warn($"[Kvaser] Ch{channel} 重置 Time Domain 时间失败: {reset}");
+
+                    // 时间基被统一/重置：清空共享锚点，下一帧按新时基重建，避免时间戳跳变。
+                    _timestamps.Reset();
+                }
+                catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                {
+                    _log?.Warn($"[Kvaser] Ch{channel} Time Domain 配置异常: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>把通道移出 Time Domain；最后一名成员移出后删除域。</summary>
+        private void LeaveTimeDomain(ChannelRuntime rt, int channel)
+        {
+            if (!rt.InTimeDomain) return;
+
+            lock (_timeDomainLock)
+            {
+                rt.InTimeDomain = false;
+                if (_timeDomain != null)
+                {
+                    try
+                    {
+                        var removed = RunNative(() => _timeDomainRemove(_timeDomain!, rt.Handle));
+                        if (removed != Canlib.canStatus.canOK)
+                            _log?.Warn($"[Kvaser] Ch{channel} 移出 Time Domain 失败: {removed}");
+                    }
+                    catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                    {
+                        _log?.Warn($"[Kvaser] Ch{channel} 移出 Time Domain 异常: {ex.Message}");
+                    }
+                }
+
+                _timeDomainMembers = Math.Max(0, _timeDomainMembers - 1);
+                if (_timeDomainMembers == 0)
+                    DeleteTimeDomainLocked();
+            }
+        }
+
+        /// <summary>删除 Time Domain（调用方必须持有 <see cref="_timeDomainLock"/>）。</summary>
+        private void DeleteTimeDomainLocked()
+        {
+            if (_timeDomain == null) return;
+
+            try
+            {
+                var deleted = RunNative(() => _timeDomainDelete(_timeDomain!));
+                if (deleted != Canlib.canStatus.canOK)
+                    _log?.Warn($"[Kvaser] 删除 Time Domain 失败: {deleted}");
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                _log?.Warn($"[Kvaser] 删除 Time Domain 异常: {ex.Message}");
+            }
+            finally
+            {
+                _timeDomain = null;
+                _timeDomainMembers = 0;
+            }
         }
 
         /// <summary>
@@ -698,6 +919,9 @@ namespace Allinone.Services.Can.Hardware
                     return;
             }
 
+            // 断开后 TXACK 不会再到达，立即唤醒仍在等待总线确认的发送方。
+            rt.FailPendingAcks();
+
             // 超时只能停止观察；持有原生租约期间绝不并发执行 canBusOff/canClose。
             var drained = rt.Calls.CloseAsync();
             rt.Cts?.Cancel();
@@ -733,6 +957,8 @@ namespace Allinone.Services.Can.Hardware
 
             var task = Task.Run(() =>
             {
+                // 必须在句柄仍有效时移出时间域；最后一名成员移出后删除域。
+                LeaveTimeDomain(rt, channel);
                 RunNative(channel, () => CloseNativeHandle(rt, channel, report));
                 // 句柄已确认关闭；接收任务若仍未退出，保留其委托与信号，避免释放仍在使用的对象。
                 if (rt.ReceiveTask is { IsCompleted: false })
@@ -879,16 +1105,16 @@ namespace Allinone.Services.Can.Hardware
                     if (status != Canlib.canStatus.canOK)
                         break;
 
-                    bool isError = (flags & (int)Canlib.canMSG_ERROR_FRAME) != 0
-                        || (flags & (int)Canlib.canMSG_NERR) != 0
-                        || (flags & (int)Canlib.canMSGERR_MASK) != 0;
+                    // 仅真正的错误帧其 id/DLC/data 未定义，需要清空数据；
+                    // NERR / canMSGERR_*（含 overrun）是附带在普通消息上的标志，数据仍然有效。
+                    bool isErrorFrame = (flags & (int)Canlib.canMSG_ERROR_FRAME) != 0;
                     bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
                     bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
 
                     int effectiveDlc = dlc;
                     byte[] data;
 
-                    if (isError || isRtr || dlc < 0 || dlc > buffer.Length)
+                    if (isErrorFrame || isRtr || dlc < 0 || dlc > buffer.Length)
                     {
                         data = Array.Empty<byte>();
                         // RTR 的 dlc 是请求的数据长度，必须保留（0~8）；仅数据段为空
@@ -1022,57 +1248,109 @@ namespace Allinone.Services.Can.Hardware
                                 // 解析标志位（先于 DLC 处理：FD 标志决定 DLC 的解码方式）
                                 bool isErrorFrame = (flags & (int)Canlib.canMSG_ERROR_FRAME) != 0;
                                 bool isNerr = (flags & (int)Canlib.canMSG_NERR) != 0;
-                                bool isErrorMask = (flags & (int)Canlib.canMSGERR_MASK) != 0;
+                                bool hasMessageError = (flags & MessageErrorFlagsMask) != 0;
                                 bool isTx = (flags & (int)Canlib.canMSG_TXACK) != 0;
                                 bool isCanFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
                                 bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
                                 bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
                                 bool brs = (flags & (int)Canlib.canFDMSG_BRS) != 0;
 
-                                // 异常/状态帧一律丢弃，不进入业务链路：
-                                //  • canMSG_ERROR_FRAME：总线错误帧（CRC/位填充错误的残骸会以怪异 ID + 乱码数据混入 UI）
-                                //  • canMSG_NERR：NERR 信号激活（收发器/控制器报告 bus off、error passive 等严重状态），
-                                //    其 ID/DLC/data 未定义，正是 0x01D 这类非法 CAN ID 的来源
-                                //  • canMSGERR_MASK：硬件/软件溢出、stuff/form/crc/bit 等各类错误子类型（含 OVERRUN）
-                                if (isErrorFrame || isNerr || isErrorMask)
-                                {
-                                    // 仅告警不再计数：errFrame 差分累加（GetErrorFrameCountAsync）
-                                    // 已覆盖全部错误帧（含 canRead 可推送的接收侧错误帧），
-                                    // 此处再累加会重复计数。日志由基类 FireBusError 统一采样
-                                    //（首次 + 每 256 次一条 Warn），避免故障总线刷屏。
-
-                                    // 阶段 4 / P2-1：结构化错误事件（保留厂商原始 flags，并解码子类型与方向）
-                                    var classified = ClassifyErrorFlags(flags);
-                                    FireBusError(new CanBusError(
-                                        channel,
-                                        CalibrateTimestamp(rt, timestamp),
-                                        classified.Kind,
-                                        unchecked((uint)flags),
-                                        classified.SubtypeInferred ? "驱动未提供错误子类型，按 ACK/总线错误归类" : null,
-                                        ErrorFrameKind: classified.Subtype,
-                                        IsTransmitError: classified.IsTransmit,
-                                        SubtypeInferred: classified.SubtypeInferred,
-                                        Snapshot: BuildControllerSnapshot(channel)));
-                                    continue;
-                                }
-
-                                // TXACK echo 帧以 Tx 方向投递（不再丢弃）：
-                                // 应用层仅在驱动未声明 TxEcho 时才乐观插入 TX 行，回显帧与乐观行不会重复；
-                                // 时间戳为硬件发送时刻，驱动延迟派发不会影响时间语义。
-                                // 注：错误帧/状态帧已在上面优先过滤，回显帧不参与该分支。
-
-                                // RTR 仅适用于经典 CAN：FD 帧携带 RTR 标志视为驱动/固件异常，丢弃并上报
-                                if (isRtr && isCanFd)
+                                // RTR 仅适用于经典 CAN：FD 帧携带 RTR 标志视为驱动/固件异常，
+                                // 作为明确可识别的异常优先上报并丢弃（不进入后续字段一致性校验）。
+                                if (!isErrorFrame && isRtr && isCanFd)
                                 {
                                     FireBusError(new CanBusError(
                                         channel,
-                                        CalibrateTimestamp(rt, timestamp),
+                                        ResolveEventTimestampUs(rt, timestamp),
                                         CanBusErrorKind.ErrorFrame,
                                         unchecked((uint)flags),
                                         "RTR 标志与 CAN FD 并存，已丢弃",
                                         Snapshot: BuildControllerSnapshot(channel)));
                                     continue;
                                 }
+
+                                // 字段一致性校验（仅普通消息；错误帧的 id/DLC/data 官方定义为未定义，不校验）：
+                                // 实测驱动在错误/状态场景会返回自相矛盾的条目（RTR+STD+EXT 并存、
+                                // TXRQ 无 TXACK、id 超出格式上限等）。这类条目既不是有效报文，
+                                // 也不能作为 NERR/溢出等错误事件的证据，必须直接忽略并只告警一次。
+                                if (!isErrorFrame && !IsPlausibleMessage(flags, id))
+                                {
+                                    if (!rt.UndefinedEntryLogged)
+                                    {
+                                        rt.UndefinedEntryLogged = true;
+                                        _log?.Warn($"[Kvaser] 通道 {channel} 收到字段未定义的驱动条目，" +
+                                                   $"已忽略后续同类条目 | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp}");
+                                    }
+                                    continue;
+                                }
+
+                                // WaitForAck：TXACK 回送即总线确认；在原生临界区之外按 FIFO 匹配唤醒等待者。
+                                if (isTx)
+                                    rt.CompletePendingAck((uint)id, isExt, receivedData, dlc);
+
+                                // 官方《Bus Errors》：
+                                //  • 只有 canMSG_ERROR_FRAME 是“错误帧”，其 id/DLC/data 未定义，必须丢弃；
+                                //  • canMSG_NERR 是“该消息期间 NERR 有效”（canstat.h L400），消息本身仍有效；
+                                //  • canMSGERR_* 是消息级错误位（HW/SW overrun、stuff/form/crc/bit），
+                                //    官方规定 overrun 位附加在“溢出后读到的第一条普通消息”上，同样不能丢帧。
+                                if (isErrorFrame)
+                                {
+                                    // NERR 锁存跟随实际状态，避免只出现在错误帧上的 NERR 让锁存永远无法复位。
+                                    rt.NerrLatched = isNerr;
+                                    // 仅告警不再计数：errFrame 差分累加（GetErrorFrameCountAsync）
+                                    // 已覆盖全部错误帧。日志由基类 FireBusError 统一采样
+                                    //（首次 + 每 256 次一条 Warn），避免故障总线刷屏。
+                                    var classified = ClassifyErrorFrame(flags, unchecked((uint)id));
+                                    FireBusError(new CanBusError(
+                                        channel,
+                                        ResolveEventTimestampUs(rt, timestamp),
+                                        CanBusErrorKind.ErrorFrame,
+                                        unchecked((uint)flags),
+                                        classified.Detail,
+                                        ErrorFrameKind: classified.Subtype,
+                                        IsTransmitError: classified.IsTransmit,
+                                        SubtypeInferred: classified.SubtypeInferred,
+                                        Snapshot: BuildControllerSnapshot(channel),
+                                        RawId: unchecked((uint)id)));
+                                    continue;
+                                }
+
+                                // NERR：只在上升沿上报一次；NERR 清除后重新武装。不得丢帧。
+                                if (isNerr && !rt.NerrLatched)
+                                {
+                                    rt.NerrLatched = true;
+                                    FireBusError(new CanBusError(
+                                        channel,
+                                        ResolveEventTimestampUs(rt, timestamp),
+                                        CanBusErrorKind.ControllerStatus,
+                                        unchecked((uint)flags),
+                                        "NERR 激活（收发器/线束故障信号）；消息仍按正常帧处理",
+                                        Snapshot: BuildControllerSnapshot(channel)));
+                                }
+                                else if (!isNerr)
+                                {
+                                    rt.NerrLatched = false;
+                                }
+
+                                // 普通消息上的错误位（典型为 overrun）：上报事件，但保留该帧继续投递。
+                                if (hasMessageError)
+                                {
+                                    var messageError = ClassifyMessageErrorFlags(flags);
+                                    FireBusError(new CanBusError(
+                                        channel,
+                                        ResolveEventTimestampUs(rt, timestamp),
+                                        messageError.Kind,
+                                        unchecked((uint)flags),
+                                        "消息标志包含错误位（通常为接收溢出），该帧仍按正常报文处理",
+                                        ErrorFrameKind: messageError.Subtype,
+                                        Snapshot: BuildControllerSnapshot(channel),
+                                        RawId: unchecked((uint)id)));
+                                }
+
+                                // TXACK echo 帧以 Tx 方向投递（不再丢弃）：
+                                // 应用层仅在驱动未声明 TxEcho 时才乐观插入 TX 行，回显帧与乐观行不会重复；
+                                // 时间戳为硬件发送时刻，驱动延迟派发不会影响时间语义。
+                                // 注：错误帧/状态帧/非法 RTR+FD 已在上面优先过滤，回显帧不参与该分支。
 
                                 // 防御性校验：dlc 必须在合理范围内
                                 if (dlc < 0 || dlc > ReceiveBufferSize)
@@ -1214,8 +1492,13 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 等待总线 ACK 的发送路径（canWriteWait）。
-        /// 驱动/旧版 CANlib 不提供该入口时降级为 canWrite + Queued，不阻断发送。
+        /// 等待总线 ACK 的发送路径：非阻塞 canWrite + TXACK 回送匹配。
+        /// <para>
+        /// 不使用 canWriteWait：该 API 在等待期间是阻塞的，而 canlib 官方《Threads》
+        /// 指南要求不得在原生临界区（同一句柄的互斥区）内执行阻塞调用；持锁等待会
+        /// 饿死接收线程并抬高溢出风险。改为 canWrite 入队后，在锁外等待驱动回送的
+        /// TXACK 帧（canIOCTL_SET_TXACK 已开启），确认到达才返回 BusAck。
+        /// TXACK 未开启时降级为 canWrite + Queued，不阻断发送。
         /// </summary>
         private async Task<TransmitResult> TransmitWaitAckAsync(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
@@ -1227,76 +1510,226 @@ namespace Allinone.Services.Can.Hardware
                     return TransmitResult.Fail("通道未连接", CanSendStatus.NotConnected);
             }
 
-            using var lease = rt.Calls.TryAcquire();
-            if (lease == null) return TransmitResult.Fail("通道正在关闭", CanSendStatus.NotConnected);
-            int flags = BuildTxFlags(message);
-            var (payload, dlc) = PrepareTxFrame(message);
-            uint timeoutMs = (uint)Math.Clamp(options.AckTimeoutMs, 1, 60_000);
-
-            Canlib.canStatus status;
-            try
-            {
-                status = await Task.Run(() => RunNative(channel, () => (Canlib.canStatus)canWriteWaitNative(
-                    rt.Handle, (int)message.Id, payload,
-                    (uint)dlc, (uint)flags, timeoutMs)), ct);
-            }
-            catch (EntryPointNotFoundException)
+            if (!rt.TxAckEnabled)
             {
                 if (Interlocked.Exchange(ref _ackFallbackLogged, 1) == 0)
-                    _log?.Warn("[Kvaser] canWriteWait 不可用，WaitForAck 降级为 canWrite（Queued）");
+                    _log?.Warn("[Kvaser] 通道未启用 TXACK 回送，WaitForAck 降级为 canWrite（Queued）");
                 return await base.OnTransmitAsync(channel, message, options, ct);
             }
 
-            if (status == Canlib.canStatus.canOK)
-                return TransmitResult.Ok(CanTxDelivery.BusAck);
+            int flags = BuildTxFlags(message);
+            var (payload, dlc) = PrepareTxFrame(message);
+            int timeoutMs = Math.Clamp(options.AckTimeoutMs, 1, 60_000);
 
-            return TransmitResult.Fail(
-                $"等待总线 ACK 失败: {GetKvaserErrorDesc((int)status)}",
-                CanDriverErrorMapper.MapKvaser((int)status),
-                (int)status);
+            var pending = new PendingAck
+            {
+                Id = message.Id,
+                IsExtended = message.IsExtended,
+                Data = payload,
+                Dlc = dlc
+            };
+
+            var lease = rt.Calls.TryAcquire();
+            if (lease == null) return TransmitResult.Fail("通道正在关闭", CanSendStatus.NotConnected);
+
+            // 先登记再入队，避免驱动回送过快导致 TXACK 先于登记到达而漏匹配。
+            rt.RegisterPendingAck(pending);
+            Canlib.canStatus status;
+            try
+            {
+                status = await Task.Run(() => RunNative(channel, () => _writeFrame(
+                    rt.Handle, (int)message.Id, payload, dlc, flags)), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                rt.UnregisterPendingAck(pending);
+                return TransmitResult.Fail("发送已取消", CanSendStatus.Canceled);
+            }
+            finally
+            {
+                // 只把非阻塞 canWrite 放进原生临界区；TXACK 等待在锁外进行。
+                lease.Dispose();
+            }
+
+            if (status != Canlib.canStatus.canOK)
+            {
+                rt.UnregisterPendingAck(pending);
+                return TransmitResult.Fail(
+                    $"发送失败: {GetKvaserErrorDesc((int)status)}",
+                    CanDriverErrorMapper.MapKvaser((int)status),
+                    (int)status);
+            }
+
+            try
+            {
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(timeoutMs);
+                bool acked = await pending.Tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+                if (!acked)
+                    return TransmitResult.Fail("通道已断开", CanSendStatus.NotConnected);
+                return TransmitResult.Ok(CanTxDelivery.BusAck);
+            }
+            catch (OperationCanceledException)
+            {
+                if (ct.IsCancellationRequested)
+                    return TransmitResult.Fail("发送已取消", CanSendStatus.Canceled);
+                return TransmitResult.Fail(
+                    $"等待总线 ACK 超时（{timeoutMs}ms）",
+                    CanDriverErrorMapper.MapKvaser((int)Canlib.canStatus.canERR_TIMEOUT),
+                    (int)Canlib.canStatus.canERR_TIMEOUT);
+            }
+            finally
+            {
+                rt.UnregisterPendingAck(pending);
+            }
         }
 
         /// <summary>
-        /// P2-1：把 CANlib 错误帧标志解码为粗粒度类别 + 错误子类型 + 发送方向。
+        /// 普通消息字段一致性校验（错误帧不适用：官方定义其 id/DLC/data 未定义）。
+        /// 依据 canstat.h L370-459 的标志语义：
+        ///  • STD/EXT 互斥；RTR 不能与 CAN FD 并存；
+        ///  • ABL 只会随 TXNACK 出现；LOCAL_TXACK 只会随 TXACK 出现；
+        ///  • TXRQ 是发送请求回显，必须伴随 TXACK/TXNACK/LOCAL_TXACK；
+        ///  • ID 必须落在对应格式的合法范围（标准 11 位、扩展 29 位）。
+        /// 实测错误/状态场景会出现违反上述关系的未定义条目，用于这里剔除。
+        /// </summary>
+        private static bool IsPlausibleMessage(int flags, int id)
+        {
+            bool isStd = (flags & (int)Canlib.canMSG_STD) != 0;
+            bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
+            bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
+            bool isFd = (flags & (int)Canlib.canFDMSG_FDF) != 0;
+            bool isTxAck = (flags & (int)Canlib.canMSG_TXACK) != 0;
+            bool isTxRq = (flags & (int)Canlib.canMSG_TXRQ) != 0;
+            bool isTxNack = (flags & (int)Canlib.canMSG_TXNACK) != 0;
+            bool isAbl = (flags & (int)Canlib.canMSG_ABL) != 0;
+            bool isLocalTxAck = (flags & (int)Canlib.canMSG_LOCAL_TXACK) != 0;
+
+            if (isStd && isExt) return false;
+            if (isRtr && isFd) return false;
+            if (isAbl && !isTxNack) return false;
+            if (isLocalTxAck && !isTxAck) return false;
+            if (isTxRq && !(isTxAck || isTxNack || isLocalTxAck)) return false;
+
+            if (isExt)
+            {
+                if ((uint)id > 0x1FFFFFFF) return false;
+            }
+            else if ((uint)id > 0x7FF)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 事件时间戳：驱动对错误/未定义条目可能返回 0 或回退值，
+        /// 直接映射会得到 T+0/负值。原始值为 0 时不进入共享时间轴（避免污染其它通道），
+        /// 改用到达时刻；映射结果为非正时同样回退到到达时刻。
+        /// </summary>
+        private long ResolveEventTimestampUs(ChannelRuntime rt, long rawTimestamp)
+        {
+            if (rawTimestamp <= 0)
+                return CanTime.NowProcessMicroseconds();
+
+            long mapped = CalibrateTimestamp(rt, rawTimestamp);
+            return mapped >= 0 ? mapped : CanTime.NowProcessMicroseconds();
+        }
+
+        /// <summary>
+        /// 解码 <c>canMSG_ERROR_FRAME</c>。
         /// <para>
-        /// canMSG_NERR 优先（控制器状态信号，其 ID/DLC 未定义）；其余按 canMSGERR_* 位解码。
-        /// 注意包装层中 <c>canMSGERR_BUSERR</c> 是 STUFF|FORM|CRC|BIT0|BIT1 的组合掩码（0xF800），
-        /// 不表示方向；发送侧错误只能由 <c>canMSG_TXNACK</c>（发送失败）判定。
+        /// 1) 先按 canMSGERR_* 位取子类型（canstat.h L442-455）；
+        /// 2) 若 ID 落在 SJA1000 错误码区间 [0x800,0x8FF]，按官方《Bus Errors》错误码表
+        ///    解码类型/方向/位置（官方声明该特性仅适用于 SJA1000 硬件，仅建议用于排障）；
+        /// 3) 无任何子类型信息时归入 Other 并标记 inferred，不再臆测为 Ack。
         /// </para>
         /// <para>
-        /// CANlib 没有 ACK 子类型位（<c>canMSGERR_*</c> 仅覆盖 STUFF/FORM/CRC/BIT/OVERRUN），
-        /// 也不存在 canReadEx / CAN_ERR_*（CAN_ERR_ACK 属于 Linux SocketCAN，非 Kvaser）。
-        /// 部分设备只回 canMSG_ERROR_FRAME 而不带子类型位；与 TOSUN 适配层同源处理：
-        /// 无细分时归入 Ack（实车错误帧绝大多数由发送未获 ACK 引起），并标记为推断值。
+        /// canMSG_TXNACK 只用于 SINGLE_SHOT 发送失败（canstat.h L410），本适配层未启用
+        /// SINGLE_SHOT，故不再作为发送方向判据；本节点发送错误由 canSTAT_TXERR 路径上报。
         /// </para>
         /// </summary>
-        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype, bool IsTransmit, bool SubtypeInferred)
-            ClassifyErrorFlags(int flags)
+        private static (CanErrorFrameKind Subtype, bool IsTransmit, bool SubtypeInferred, string? Detail)
+            ClassifyErrorFrame(int flags, uint errorFrameId)
         {
-            if ((flags & (int)Canlib.canMSG_NERR) != 0)
-                return (CanBusErrorKind.ControllerStatus, CanErrorFrameKind.None, false, false);
+            var bitSubtype = DecodeMessageErrorBits(flags);
 
+            if (TryDecodeSja1000ErrorCode(errorFrameId, out var sjaSubtype, out bool sjaTransmit, out string sjaDetail))
+            {
+                // 官方错误码优先；overrun 位与错误类型正交，保留
+                if ((flags & (int)Canlib.canMSGERR_OVERRUN) != 0)
+                    sjaSubtype |= CanErrorFrameKind.Overrun;
+                return (sjaSubtype, sjaTransmit, false, sjaDetail);
+            }
+
+            if (bitSubtype != CanErrorFrameKind.None)
+                return (bitSubtype, false, false, null);
+
+            return (CanErrorFrameKind.Other, false, true,
+                "驱动未提供错误子类型（canlib 无 ACK 子类型位）；请结合总线物理层与对端状态排查");
+        }
+
+        /// <summary>解码普通消息上的 canMSGERR_* 位；仅溢出时归类 Overflow，其余为 ErrorFrame。</summary>
+        private static (CanBusErrorKind Kind, CanErrorFrameKind Subtype)
+            ClassifyMessageErrorFlags(int flags)
+        {
+            var subtype = DecodeMessageErrorBits(flags);
+            if (subtype == CanErrorFrameKind.None)
+                return (CanBusErrorKind.ErrorFrame, CanErrorFrameKind.Other);
+
+            bool onlyOverrun = (subtype & ~CanErrorFrameKind.Overrun) == CanErrorFrameKind.None;
+            return (onlyOverrun ? CanBusErrorKind.Overflow : CanBusErrorKind.ErrorFrame, subtype);
+        }
+
+        private static CanErrorFrameKind DecodeMessageErrorBits(int flags)
+        {
             var subtype = CanErrorFrameKind.None;
             if ((flags & (int)Canlib.canMSGERR_STUFF) != 0) subtype |= CanErrorFrameKind.Stuff;
             if ((flags & (int)Canlib.canMSGERR_FORM) != 0) subtype |= CanErrorFrameKind.Form;
             if ((flags & (int)Canlib.canMSGERR_CRC) != 0) subtype |= CanErrorFrameKind.Crc;
             if ((flags & (int)Canlib.canMSGERR_BIT) != 0) subtype |= CanErrorFrameKind.Bit;
             if ((flags & (int)Canlib.canMSGERR_OVERRUN) != 0) subtype |= CanErrorFrameKind.Overrun;
+            return subtype;
+        }
 
-            // 无任何已知子类型位：与 TOSUN 路径一致，默认按 ACK/总线错误归类
-            bool subtypeInferred = false;
-            if (subtype == CanErrorFrameKind.None)
+        /// <summary>
+        /// 官方《Bus Errors》SJA1000 错误码：错误帧 ID = 0x800 + errorCode，DLC=0。
+        /// errorCode：bit7-6 类型（00 bit / 01 form / 10 stuff / 11 other），
+        /// bit5 方向（0 TX / 1 RX），bit4-0 出错位置（0x19 = ACK 槽）。
+        /// 官方声明该特性仅适用于 SJA1000 硬件、仅建议用于排障，不保证后续版本保留。
+        /// </summary>
+        private static bool TryDecodeSja1000ErrorCode(
+            uint id, out CanErrorFrameKind subtype, out bool isTransmit, out string detail)
+        {
+            subtype = CanErrorFrameKind.None;
+            isTransmit = false;
+            detail = string.Empty;
+            if (id < 0x800 || id > 0x8FF) return false;
+
+            int code = (int)(id - 0x800);
+            int type = (code >> 6) & 0x03;
+            int position = code & 0x1F;
+            isTransmit = (code & 0x20) == 0;
+
+            subtype = type switch
             {
-                subtype = CanErrorFrameKind.Ack;
-                subtypeInferred = true;
-            }
+                0 => CanErrorFrameKind.Bit,
+                1 => CanErrorFrameKind.Form,
+                2 => CanErrorFrameKind.Stuff,
+                _ => position == 0x19 ? CanErrorFrameKind.Ack : CanErrorFrameKind.Other,
+            };
 
-            bool isTransmit = (flags & (int)Canlib.canMSG_TXNACK) != 0;
-
-            // 只有溢出、没有总线错误子类型 → Overflow；否则是总线错误帧
-            bool onlyOverrun = (subtype & ~CanErrorFrameKind.Overrun) == CanErrorFrameKind.None;
-            return (onlyOverrun ? CanBusErrorKind.Overflow : CanBusErrorKind.ErrorFrame,
-                subtype, isTransmit, subtypeInferred);
+            string typeText = type switch
+            {
+                0 => "位错误",
+                1 => "格式错误",
+                2 => "填充错误",
+                _ => "其它错误",
+            };
+            detail = $"SJA1000 错误码 0x{code:X2}：{typeText}，方向={(isTransmit ? "TX" : "RX")}，位置=0x{position:X2}"
+                + (position == 0x19 ? "（ACK 槽）" : string.Empty);
+            return true;
         }
 
         private static int BuildTxFlags(CanMessage message)
@@ -1435,10 +1868,8 @@ namespace Allinone.Services.Can.Hardware
                 try
                 {
                     object name = "";
-                    object cardCh = 0;
                     object cap = 0;
                     var s1 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHANNEL_NAME, out name));
-                    var s2 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh));
 
                     // 有效性判定：通道名查询必须成功且非空。设备拔出后该索引查询失败 → 跳过，
                     // 不再以 fallback 名收录（修复拔出后通道改名残留）。
@@ -1463,13 +1894,35 @@ namespace Allinone.Services.Can.Hardware
                         continue;
                     }
 
+                    // 稳定身份信息（不用于打开通道）：
+                    // 全局通道编号在热插拔/重枚举后可能变化（canlib.h L461-462），
+                    // 上层按「序列号 + 卡内通道号」保持选中状态；两者查询失败时退化为按通道名匹配。
+                    int cardChannel = -1;
+                    string serial = "";
+                    object cardCh = 0;
+                    var s2 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CHAN_NO_ON_CARD, out cardCh));
+                    if (s2 == Canlib.canStatus.canOK && cardCh is int cv)
+                        cardChannel = cv;
+
+                    object serialObj = 0;
+                    var s4 = RunNative(() => Canlib.canGetChannelData(i, Canlib.canCHANNELDATA_CARD_SERIAL_NO, out serialObj));
+                    if (s4 == Canlib.canStatus.canOK)
+                    {
+                        var serialText = serialObj?.ToString();
+                        if (!string.IsNullOrWhiteSpace(serialText) && serialText != "0")
+                            serial = serialText;
+                    }
+
+                    // canOpenChannel 与 canGetChannelData 使用同一套全局通道编号（0..N-1），
+                    // 必须保留枚举下标 i；不能用 CHAN_NO_ON_CARD（卡内通道号）覆盖——
+                    // 多卡场景下卡内编号会与全局编号错位（如第二块卡 Ch0 的卡内号为 0）。
                     var info = new CanChannelInfo
                     {
                         ChannelValue = i,
-                        ChannelName = channelName
+                        ChannelName = channelName,
+                        Serial = serial,
+                        HardwareChannel = cardChannel
                     };
-                    if (s2 == Canlib.canStatus.canOK && cardCh is int cv)
-                        info.ChannelValue = cv;
 
                     result.Add(info);
                 }
@@ -1523,80 +1976,53 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 热插拔重扫描：重建 CANlib 设备通道表后实时枚举通道。
+        /// 热插拔重扫描：通过 canEnumHardwareEx 重建 CANlib 设备通道表后实时枚举通道。
         /// <para>
-        /// CANlib 在<b>库加载时</b>枚举一次设备并建立通道表；重复调用
-        /// <see cref="Canlib.canInitializeLibrary"/> 仅是引用计数，<b>不会</b>重新扫描 PnP
-        /// 设备树（这是热插拔后通道数不变的根因）。要感知新插入/拔出的设备，必须
-        /// <see cref="Canlib.canUnloadLibrary"/> 卸载后重新初始化——但 unload 会使既有
-        /// 打开句柄失效。因此按连接状态分派（封装在驱动内部，调用方无感知）：
+        /// canlib.h L458-459 与包装层文档均明确：canEnumHardwareEx “recreates the channel
+        /// table” 且 “while not affecting already opened channel handles”，因此无论是否有
+        /// 在途连接都可直接调用。不再使用 canUnloadLibrary + canInitializeLibrary：
+        /// unload 会使既有句柄失效，而重复 initialize 只是一次性初始化，不会重新枚举
+        /// （这正是热插拔后通道数不变的根因）。
         /// </para>
-        /// <list type="bullet">
-        /// <item>无在途连接：unload + re-initialize 完整重建通道表（典型场景：启动时未接设备，插入后重扫）</item>
-        /// <item>有在途连接：不能 unload，降级为仅重复 initialize + 实时枚举（尽力刷新）</item>
-        /// </list>
         /// </summary>
         public IReadOnlyList<CanChannelInfo> RescanChannels()
         {
             ThrowIfDisposed();
-            return ScanWithLifecycleGate(RescanIdleChannels, GetAvailableChannels);
+            return ScanWithLifecycleGate(RescanChannelsCore, GetAvailableChannels);
         }
 
-        private IReadOnlyList<CanChannelInfo> RescanIdleChannels()
+        private IReadOnlyList<CanChannelInfo> RescanChannelsCore()
         {
             try
             {
-                lock (_libraryInitLock)
+                var status = RunNative(() => _enumHardware());
+                if (status == Canlib.canStatus.canOK)
                 {
-                    try
-                    {
-                        // Faulted 通道可能已退出基类连接表，但仍有待释放的原生句柄。
-                        int[] channels;
-                        lock (_channels) channels = _channels.Keys.ToArray();
-                        if (channels.Length == 0)
-                        {
-                            // 无在途连接：unload+re-initialize 完整重建通道表。
-                            // 两步必须在同一原生临界区内完成（RebuildCanLibrary 保证），
-                            // 否则"库已卸载"窗口内的其它 P/Invoke 会失败/崩溃。
-                            if (RebuildCanLibrary())
-                            {
-                                _log?.Info("[Kvaser] CANlib 已 unload+re-initialize 重建通道表（热插拔重扫描）");
-                            }
-                            else
-                            {
-                                _log?.Info("[Kvaser] 存在其它实例共享 CANlib，未 unload，通道表未重建（尽力枚举）");
-                            }
-                        }
-                        else
-                        {
-                            // 有在途连接：unload 会失效已打开句柄，仅重复 initialize（不会重建通道表，尽力而为）。
-                            // 设备拔出的即时检测由接收循环的致命错误判定承担（主路径）；此处再做一次
-                            // 存在性校验作为兜底（防御致命错误码未命中集合的边缘情况）：
-                            // canGetChannelData 对已消失的设备通道返回错误 → 上报 Faulted 主动断开。
-                            // 两个原生调用纳入同一临界区（S1：canlib 原生 API 非线程安全）。
-                            RunNative(Canlib.canInitializeLibrary);
-                            foreach (int connectedCh in channels)
-                            {
-                                var status = RunNative(() => Canlib.canGetChannelData(
-                                    connectedCh, Canlib.canCHANNELDATA_CHANNEL_NAME, out _));
-                                if (status != Canlib.canStatus.canOK)
-                                    MarkChannelFaulted(connectedCh, $"热插拔重扫描失败（{GetKvaserErrorDesc((int)status)}）");
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _log?.Warn($"[Kvaser] CANlib 重扫描失败，降级为直接枚举：{ex.Message}");
-                    }
+                    _log?.Info("[Kvaser] 已通过 canEnumHardwareEx 重建通道表（热插拔重扫描）");
+                }
+                else
+                {
+                    _log?.Warn($"[Kvaser] canEnumHardwareEx 失败: {status}，沿用现有通道表");
                 }
 
-                return GetAvailableChannels();
+                // 兜底：已连接通道若已从设备树消失，canGetChannelData 会返回错误 → 主动标记 Faulted。
+                // canEnumHardwareEx 不影响已打开句柄，拔出检测仍由这里与接收循环的致命错误判定承担。
+                int[] channels;
+                lock (_channels) channels = _channels.Keys.ToArray();
+                foreach (int connectedCh in channels)
+                {
+                    var probe = RunNative(() => Canlib.canGetChannelData(
+                        connectedCh, Canlib.canCHANNELDATA_CHANNEL_NAME, out _));
+                    if (probe != Canlib.canStatus.canOK)
+                        MarkChannelFaulted(connectedCh, $"热插拔重扫描失败（{GetKvaserErrorDesc((int)probe)}）");
+                }
             }
             catch (Exception ex)
             {
                 _log?.Warn($"[Kvaser] 热插拔通道重扫描失败：{ex.Message}");
-                return Array.Empty<CanChannelInfo>();
             }
+
+            return GetAvailableChannels();
         }
         /// <summary>
         /// 规范 bps → Kvaser CANlib 预置仲裁域波特率常量。
@@ -1625,6 +2051,171 @@ namespace Allinone.Services.Can.Hardware
             4_000_000 => Canlib.canFD_BITRATE_4M_80P,
             _ => bps
         };
+
+        /// <summary>
+        /// 解析经典 CAN 仲裁域 canSetBusParams 入参。
+        /// <para>
+        /// canlib.h L551-560：freq 为预置常量时，库会补全 tseg1/tseg2/sjw/noSamp，
+        /// 传 0 即“使用库默认”（官方样例 thread.c L78、candump.c L105 均传全 0）；
+        /// canlib.h L554-556：freq 为裸 bps 时库不提供任何默认值，必须自带完整时序。
+        /// 因此自定义码率按默认 80% 采样点求解，并以合法显式 noSamp=1 下发。
+        /// </para>
+        /// </summary>
+        private static (int Freq, int Tseg1, int Tseg2, int Sjw, int NoSamp)
+            ResolveClassicBusParams(CanChannelConfig config)
+        {
+            int freq = ToCanlibBitrate(config.Baudrate);
+
+            if (config.BitTiming != null)
+            {
+                var resolved = BitTimingSolver.Resolve(config.BitTiming, config.Baudrate, isFd: false);
+                return (config.Baudrate, resolved.Tseg1, resolved.Tseg2, resolved.Sjw, CanSamplesPerBit);
+            }
+
+            if (freq > 0)
+            {
+                var resolved = BitTimingSolver.Resolve(DefaultBitTiming, config.Baudrate, isFd: false);
+                return (freq, resolved.Tseg1, resolved.Tseg2, resolved.Sjw, CanSamplesPerBit);
+            }
+
+            return (freq, 0, 0, 0, 0);
+        }
+
+        /// <summary>
+        /// 解析 CAN FD 数据域 canSetBusParamsFd 入参，规则同 <see cref="ResolveClassicBusParams"/>：
+        /// 预置常量交由库补全（全 0），裸 bps 必须自带完整时序。
+        /// </summary>
+        private static (int Freq, int Tseg1, int Tseg2, int Sjw)
+            ResolveFdDataBusParams(CanChannelConfig config)
+        {
+            int freq = ToCanlibFdBaudrate(config.FdBaudrate);
+
+            if (config.FdBitTiming != null)
+            {
+                var resolved = BitTimingSolver.Resolve(config.FdBitTiming, config.FdBaudrate, isFd: true);
+                return (config.FdBaudrate, resolved.Tseg1, resolved.Tseg2, resolved.Sjw);
+            }
+
+            if (freq > 0)
+            {
+                var resolved = BitTimingSolver.Resolve(DefaultBitTiming, config.FdBaudrate, isFd: true);
+                return (freq, resolved.Tseg1, resolved.Tseg2, resolved.Sjw);
+            }
+
+            return (freq, 0, 0, 0);
+        }
+
+        /// <summary>
+        /// 用 canSetBusParamsFdTq 落实 CAN FD TDC。
+        /// canlib.h L607-L627：CAN FD 下 arbitration.prescaler &lt;= 2 才会启用 TDC，
+        /// 且 data.prescaler 必须等于 arbitration.prescaler；Kvaser 不会“自动处理”。
+        /// canlib 未提供设备时钟查询，故先用 kvBitrateToBusParamsFdTq 取推荐参数
+        /// （含真实预分频），反算时钟后按 prescaler=2 重算 tq/段并一次性下发两域参数。
+        /// 任一步失败都回退原有 canSetBusParamsFd（TDC 不保证），不阻断连接。
+        /// </summary>
+        private bool TryApplyFdTimingWithTdc(int handle, CanChannelConfig config)
+        {
+            try
+            {
+                int freqA = ToCanlibBitrate(config.Baudrate);
+                int freqD = ToCanlibFdBaudrate(config.FdBaudrate);
+                if (freqA >= 0 || freqD >= 0)
+                {
+                    _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} TDC 需预置码率常量，自定义码率无法换算，回退默认 FD 时序");
+                    return false;
+                }
+
+                Canlib.kvBusParamsTq arb = default, data = default;
+                var recStatus = RunNative(() => Canlib.kvBitrateToBusParamsFdTq(
+                    handle, freqA, freqD, out arb, out data));
+                if (recStatus != Canlib.canStatus.canOK || arb.tq <= 0 || arb.prescaler <= 0)
+                {
+                    _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 获取 FD 推荐时序失败: {recStatus}，回退默认 FD 时序");
+                    return false;
+                }
+
+                // 设备时钟 = 码率 × tq × prescaler（推荐参数已含实际预分频）。
+                double clockHz = (double)config.Baudrate * arb.tq * arb.prescaler;
+                if (!TryComputeTq(clockHz, config.Baudrate, out int arbTq)
+                    || !TryComputeTq(clockHz, config.FdBaudrate, out int dataTq))
+                {
+                    _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} TDC 反算时序失败（clock≈{clockHz:F0}Hz），回退默认 FD 时序");
+                    return false;
+                }
+
+                var arbParams = BuildTqParams(config.BitTiming, arbTq, 2, isData: false, arb);
+                var dataParams = BuildTqParams(config.FdBitTiming, dataTq, 2, isData: true, data);
+
+                var setStatus = RunNative(() => Canlib.canSetBusParamsFdTq(handle, arbParams, dataParams));
+                if (setStatus != Canlib.canStatus.canOK)
+                {
+                    _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} canSetBusParamsFdTq 失败: {setStatus}，回退默认 FD 时序（TDC 未启用）");
+                    return false;
+                }
+
+                _log?.Info($"[Kvaser] 通道 {config.ChannelNumber} CAN FD TDC 已启用：prescaler=2, arb.tq={arbTq}, data.tq={dataTq}");
+                return true;
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} TDC 配置异常: {ex.Message}，回退默认 FD 时序");
+                return false;
+            }
+        }
+
+        /// <summary>按 prescaler=2 反算每位量化数；实际码率与目标偏差须 ≤0.5%。</summary>
+        private static bool TryComputeTq(double clockHz, int bitrate, out int tq)
+        {
+            tq = 0;
+            if (clockHz <= 0 || bitrate <= 0) return false;
+
+            tq = (int)Math.Round(clockHz / (bitrate * 2.0));
+            if (tq < 3) return false;
+
+            double actualBitrate = clockHz / (tq * 2.0);
+            return Math.Abs(actualBitrate - bitrate) / bitrate <= 0.005;
+        }
+
+        /// <summary>
+        /// 按采样点把 tq 拆成 prop/phase1/phase2（canlib.h L617-L626 约束）：
+        /// 仲裁域 tq = 1 + prop + phase1 + phase2；数据域 prop=0 且 tq = 1 + phase1 + phase2。
+        /// </summary>
+        private static Canlib.kvBusParamsTq BuildTqParams(
+            CanBitTiming? timing, int tq, int prescaler, bool isData, Canlib.kvBusParamsTq recommendation)
+        {
+            double samplePoint = timing?.SamplePointPercent ?? RecommendationSamplePoint(recommendation);
+            samplePoint = Math.Clamp(samplePoint, 1.0, 99.0);
+
+            int tsegTotal = tq - 1;
+            int phase2 = (int)Math.Round(tsegTotal * (1.0 - samplePoint / 100.0), MidpointRounding.AwayFromZero);
+            phase2 = Math.Clamp(phase2, 1, tsegTotal - 1);
+            int tseg1 = tsegTotal - phase2;
+
+            int prop = 0;
+            if (!isData)
+            {
+                // 保留推荐参数的传播段占比，余下归 phase1（phase1 至少 1 个量化）。
+                int recTseg1 = recommendation.prop + recommendation.phase1;
+                double propRatio = recTseg1 > 0 ? (double)recommendation.prop / recTseg1 : 0.5;
+                prop = Math.Clamp((int)Math.Round(tseg1 * propRatio), 0, Math.Max(0, tseg1 - 1));
+            }
+
+            int maxSjw = Math.Max(1, Math.Min(tseg1 - prop, phase2));
+            int sjw = Math.Clamp(timing?.Sjw ?? Math.Min(4, maxSjw), 1, maxSjw);
+
+            return new Canlib.kvBusParamsTq
+            {
+                tq = tq,
+                phase1 = tseg1 - prop,
+                phase2 = phase2,
+                sjw = sjw,
+                prop = prop,
+                prescaler = prescaler
+            };
+        }
+
+        private static double RecommendationSamplePoint(Canlib.kvBusParamsTq p)
+            => p.tq > 0 ? 100.0 * (1 + p.prop + p.phase1) / p.tq : 80.0;
 
         public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
         {
@@ -1804,11 +2395,11 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 总线统计共享采样（canRequestBusStatistics + canGetBusStatistics，P0-5：原生调用
-        /// 经 RunNative 租约门卫）。
-        /// canlib.h：统计值自 busOn 起累计、每次 request 生成一份快照——连续两次 request
-        /// 会互相切薄窗口，故 <see cref="MinStatsSampleIntervalMs"/> 内直接复用上次快照，
-        /// 保证同轮询周期内总线负载与错误帧计数读到同一份数据。
+        /// 总线统计共享采样（请求/读取错位一拍，P0-5：原生调用经 RunNative 租约门卫）。
+        /// canlib.h L4502-4507：request 与结果可用之间时间未定义；官方建议周期性 request、
+        /// 下一轮再 get。因此本轮先读取上一轮 request 的快照，再发起下一轮 request；
+        /// 首轮只 request，返回缓存（null → UI 显示 --）。<see cref="MinStatsSampleIntervalMs"/>
+        /// 内直接复用缓存，保证同轮询周期内负载/错误帧计数读到同一份数据。
         /// 每次新鲜快照同时完成 errFrame 差分累加。
         /// </summary>
         /// <returns>最新统计快照；通道未连接/采样失败返回 null（或周期内的缓存快照）</returns>
@@ -1831,30 +2422,39 @@ namespace Allinone.Services.Can.Hardware
             if (lease == null) return null;
             lock (sampler.Sync)
             {
-                // 周期内复用：距上次成功采样不足最小间隔时直接返回缓存快照（force 时绕过）
+                // 周期内复用：距上次采样尝试不足最小间隔时直接返回缓存快照（force 时绕过）。
+                // 以“尝试时刻”而非“成功时刻”计，避免首轮失败时被并发调用者立即重复 request/get。
                 if (!force &&
-                    sampler.Last != null &&
-                    (Stopwatch.GetTimestamp() - sampler.LastSampleTicks) * 1000.0 / Stopwatch.Frequency
+                    sampler.LastAttemptTicks != 0 &&
+                    (Stopwatch.GetTimestamp() - sampler.LastAttemptTicks) * 1000.0 / Stopwatch.Frequency
                         < MinStatsSampleIntervalMs)
                     return sampler.Last;
 
                 try
                 {
-                    // Step 1: 请求硬件上报总线统计
-                    var status = RunNative(channel, () => Canlib.canRequestBusStatistics(rt!.Handle));
-                    if (status != Canlib.canStatus.canOK)
+                    sampler.LastAttemptTicks = Stopwatch.GetTimestamp();
+
+                    // 本轮先取上一轮 request 的结果，再发起下一轮 request（错位一拍）。
+                    Canlib.canBusStatistics? stats = null;
+                    if (sampler.StatsRequestPending)
                     {
-                        _log?.Debug($"[Kvaser] 通道 {channel} canRequestBusStatistics 失败: {status}");
-                        return sampler.Last;
+                        var (getStatus, fetched) = RunNative(() => _readBusStatistics(rt!.Handle));
+                        sampler.StatsRequestPending = false;
+                        if (getStatus == Canlib.canStatus.canOK && fetched != null)
+                            stats = fetched;
+                        else
+                            _log?.Debug($"[Kvaser] 通道 {channel} canGetBusStatistics 失败: {getStatus}");
                     }
 
-                    // Step 2: 读取总线统计（busLoad 0~10000 = 0.00%~100.00%；errFrame 为
-                    // busOn 起累计的错误帧数）
-                    Canlib.canBusStatistics stats = null!;
-                    status = RunNative(channel, () => Canlib.canGetBusStatistics(rt.Handle, out stats));
-                    if (status != Canlib.canStatus.canOK || stats == null)
+                    var requestStatus = RunNative(channel, () => _requestBusStatistics(rt!.Handle));
+                    if (requestStatus == Canlib.canStatus.canOK)
+                        sampler.StatsRequestPending = true;
+                    else
+                        _log?.Debug($"[Kvaser] 通道 {channel} canRequestBusStatistics 失败: {requestStatus}");
+
+                    if (stats == null)
                     {
-                        _log?.Debug($"[Kvaser] 通道 {channel} canGetBusStatistics 失败: {status}");
+                        // 首轮（或本轮读取失败）尚无可用快照：保留缓存，等待下一轮。
                         return sampler.Last;
                     }
 
@@ -1926,7 +2526,21 @@ namespace Allinone.Services.Can.Hardware
                             sampler.LastStatusFlags = statFlags;
                             // 采样心跳：证明采样器在运行；statFlags 的 TXERR(0x80) 位与
                             // TEC/REC 共同构成发送错误证据
-                            _log?.Debug($"[Kvaser] 通道 {channel} 总线统计采样: busLoad={stats.busLoad / 100.0:F2}% errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec}");
+                            // 诊断采样：每 10 秒落一条 Info（含 errFrame 原始值与 TEC/REC/TXERR），
+                            // 用于确认错误帧统计是否冻结、TXERR 是否真的未置位；其余周期仍走 Debug。
+                            long nowTicks = Stopwatch.GetTimestamp();
+                            bool infoDue = sampler.LastInfoLogTicks == 0
+                                || (nowTicks - sampler.LastInfoLogTicks) * 1000.0 / Stopwatch.Frequency >= 10_000;
+                            if (infoDue)
+                            {
+                                sampler.LastInfoLogTicks = nowTicks;
+                                _log?.Info($"[Kvaser] 通道 {channel} 统计采样: busLoad={stats.busLoad / 100.0:F2}% " +
+                                           $"errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec} ovr={ovr}");
+                            }
+                            else
+                            {
+                                _log?.Debug($"[Kvaser] 通道 {channel} 总线统计采样: busLoad={stats.busLoad / 100.0:F2}% errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec}");
+                            }
                             if (counters != null)
                             {
                                 bool txErr = (statFlags & Canlib.canSTAT_TXERR) != 0;
@@ -1949,13 +2563,14 @@ namespace Allinone.Services.Can.Hardware
                                             channel,
                                             nowUs,
                                             CanBusErrorKind.ErrorFrame,
-                                            unchecked((uint)statFlags),
+                                            0,
                                             $"本节点发送错误（canSTAT_TXERR 上升沿，TEC={tec} REC={rec}）",
                                             ErrorFrameKind: CanErrorFrameKind.None,
                                             IsTransmitError: true,
                                             Snapshot: new CanControllerSnapshot(
                                                 ResolveBusState(sampler), tec, rec, sampler.LastOverrun,
-                                                unchecked((uint)statFlags))));
+                                                unchecked((uint)statFlags)),
+                                            RawStatusFlags: unchecked((uint)statFlags)));
                                     }
                                 }
                                 sampler.TxErrLatched = txErr;
@@ -1971,14 +2586,15 @@ namespace Allinone.Services.Can.Hardware
                                     channel,
                                     stateNowUs,
                                     kind,
-                                    unchecked((uint)statFlags),
+                                    0,
                                     $"状态迁移 {sampler.LastBusState} → {newState}（TEC={sampler.LastTec} REC={sampler.LastRec}）",
                                     Snapshot: new CanControllerSnapshot(
                                         newState,
                                         sampler.HasErrorCounters ? sampler.LastTec : null,
                                         sampler.HasErrorCounters ? sampler.LastRec : null,
                                         sampler.HasErrorCounters ? sampler.LastOverrun : null,
-                                        unchecked((uint)statFlags))));
+                                        unchecked((uint)statFlags)),
+                                    RawStatusFlags: unchecked((uint)statFlags)));
                             }
                             sampler.LastBusState = newState;
                         }
@@ -1990,7 +2606,6 @@ namespace Allinone.Services.Can.Hardware
                     catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canReadStatus 异常: {ex.Message}"); }
 
                     sampler.Last = stats;
-                    sampler.LastSampleTicks = Stopwatch.GetTimestamp();
                     return stats;
                 }
                 catch (Exception ex)
@@ -2094,6 +2709,7 @@ namespace Allinone.Services.Can.Hardware
             {
                 try
                 {
+                    LeaveTimeDomain(rt, channel);
                     CloseNativeHandle(rt, channel);
                     ReleaseRuntime(rt);
                     lock (_channels) _channels.Remove(channel);
@@ -2105,7 +2721,11 @@ namespace Allinone.Services.Can.Hardware
                     _log?.Error(ex, $"[Kvaser] Ch{channel} 最终关闭未确认，保留句柄、回调和库引用");
                 }
             }
-            if (allClosed && _libraryLoaded) UnloadCanLibrary();
+            if (allClosed)
+            {
+                lock (_timeDomainLock) DeleteTimeDomainLocked();
+                if (_libraryLoaded) UnloadCanLibrary();
+            }
         }
 
         /// <summary>将 Kvaser CANlib 错误码翻译为可读描述</summary>

@@ -1807,22 +1807,45 @@ namespace Allinone.ViewModels
                 foreach (var chVal in CanChannels.Select(c => c.ChannelValue).Distinct().OrderBy(v => v))
                     SendChannelOptions.Add(chVal);
 
-                // 若当前选中通道已不在新列表（被拔出裁剪），复位选择，避免 UI 绑定陈旧数据
-                if (SelectedCanChannel == null
-                    || !CanChannels.Any(c => c.ChannelValue == SelectedCanChannel.ChannelValue
-                        && string.Equals(c.HardwareDeviceName, SelectedCanChannel.HardwareDeviceName, StringComparison.OrdinalIgnoreCase)))
-                {
-                    SelectedCanChannel = CanChannels.Count > 0 ? CanChannels[0] : null;
-                }
+                // 身份匹配：全局通道编号可能在热插拔/重枚举后变化（Kvaser 文档），
+                // 不能只按 ChannelValue 判断，否则会把"同编号的另一台设备"误认为原设备。
+                var previousSelection = SelectedCanChannel;
+                var matched = previousSelection == null
+                    ? null
+                    : CanChannels.FirstOrDefault(c => IsSamePhysicalChannel(c, previousSelection));
+                SelectedCanChannel = matched ?? (CanChannels.Count > 0 ? CanChannels[0] : null);
 
                 if ((!SendChannel.HasValue || !SendChannelOptions.Contains(SendChannel.Value)) && SendChannelOptions.Count > 0)
-                    SendChannel = SendChannelOptions[0];
+                {
+                    // 通道号变化后，发送通道跟随同一物理设备的新编号；无法匹配时回退首项。
+                    SendChannel = matched != null && SendChannelOptions.Contains(matched.ChannelValue)
+                        ? matched.ChannelValue
+                        : SendChannelOptions[0];
+                }
 
                 LogInfo($"[CAN] 热插拔重扫描完成，可用通道数: {channels.Count}");
                 RaisePropertyChanged(nameof(CanSendEnabled));
                 RaisePropertyChanged(nameof(IsChannelConfigEditable));
                 NotifySendCommandState();
             });
+        }
+
+        /// <summary>
+        /// 判断重扫描前后的两个通道项是否指向同一物理通道。
+        /// 全局通道编号在热插拔/重枚举后可能变化，不能作为唯一身份：
+        /// 优先「序列号 + 卡内通道号」；无序列号时退化为「通道名 + 设备名」。
+        /// </summary>
+        private static bool IsSamePhysicalChannel(CanChannelInfo current, CanChannelInfo previous)
+        {
+            if (!string.IsNullOrEmpty(current.Serial) && !string.IsNullOrEmpty(previous.Serial))
+            {
+                return string.Equals(current.Serial, previous.Serial, StringComparison.OrdinalIgnoreCase)
+                    && (current.HardwareChannel < 0 || previous.HardwareChannel < 0
+                        || current.HardwareChannel == previous.HardwareChannel);
+            }
+
+            return string.Equals(current.ChannelName, previous.ChannelName, StringComparison.Ordinal)
+                && string.Equals(current.HardwareDeviceName, previous.HardwareDeviceName, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -2401,8 +2424,11 @@ namespace Allinone.ViewModels
                 firstOccurrence = _loggedBusErrorKinds.Add(logKey);
             if (firstOccurrence)
             {
+                string raw = $"消息标志=0x{error.RawMessageFlags:X}"
+                    + (error.RawStatusFlags != 0 ? $" 状态标志=0x{error.RawStatusFlags:X}" : string.Empty)
+                    + (error.RawId is uint rawId ? $" 错误帧ID=0x{rawId:X}" : string.Empty);
                 LogWarn($"[CAN] 总线错误类型首次出现: {kindText} | Ch={error.Channel} " +
-                        $"原始码=0x{error.RawCode:X} 本次连接累计={total}" +
+                        $"{raw} 时间戳={error.TimestampUs}us 本次连接累计={total}" +
                         (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
             }
 
@@ -2528,7 +2554,7 @@ namespace Allinone.ViewModels
             if (dialog.ShowDialog() != true) return;
 
             var sb = new StringBuilder();
-            sb.AppendLine("TimeUs,Channel,Kind,ErrorFrameKind,SubtypeInferred,IsTransmitError,RawCode,Detail,Tec,Rec,Overrun,State");
+            sb.AppendLine("TimeUs,Channel,Kind,ErrorFrameKind,SubtypeInferred,IsTransmitError,RawMessageFlags,RawStatusFlags,ErrorFrameId,Detail,Tec,Rec,Overrun,State");
             foreach (var e in errors)
             {
                 var snapshot = e.Snapshot;
@@ -2538,7 +2564,9 @@ namespace Allinone.ViewModels
                   .Append(EscapeCsv(e.ErrorFrameKind.ToString())).Append(',')
                   .Append(e.SubtypeInferred).Append(',')
                   .Append(e.IsTransmitError).Append(',')
-                  .Append("0x").Append(e.RawCode.ToString("X")).Append(',')
+                  .Append("0x").Append(e.RawMessageFlags.ToString("X")).Append(',')
+                  .Append("0x").Append(e.RawStatusFlags.ToString("X")).Append(',')
+                  .Append(e.RawId is uint rawId ? "0x" + rawId.ToString("X") : string.Empty).Append(',')
                   .Append(EscapeCsv(e.Detail ?? string.Empty)).Append(',')
                   .Append(snapshot?.Tec?.ToString() ?? string.Empty).Append(',')
                   .Append(snapshot?.Rec?.ToString() ?? string.Empty).Append(',')

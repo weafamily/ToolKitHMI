@@ -48,6 +48,8 @@
         <SolidColorBrush x:Key="CanToolTxRowBrush" Color="#E8F5E9" />
         <SolidColorBrush x:Key="CanToolRxHoverBrush" Color="#E4EAF0" />
         <SolidColorBrush x:Key="CanToolTxHoverBrush" Color="#D7EFDA" />
+        <SolidColorBrush x:Key="CanToolRxSelectedBrush" Color="#D6E0EA" />
+        <SolidColorBrush x:Key="CanToolTxSelectedBrush" Color="#C6E6CB" />
         <!--  录制中语义色：红色圆点与 Stop Record 对应；未录制沿用主文字色（黑）  -->
         <SolidColorBrush x:Key="CanToolRecordStopBrush" Color="#D32F2F" />
         <!--  顶部工具区/统计区段背景 — 磨砂玻璃质感（更透）：半透明白 + 顶部亮白高光，
@@ -576,8 +578,8 @@
                 <DataTrigger Binding="{Binding Direction}" Value="Tx">
                     <Setter Property="Background" Value="{StaticResource CanToolTxRowBrush}" />
                 </DataTrigger>
-                <!--  交互状态：悬停 / 选中 表现一致，均按方向使用对应的悬停底色（声明顺序晚于方向 DataTrigger，保证优先级）  -->
-                <!--  选中：取消底部 2px 高亮边，视觉与悬停一致  -->
+                <!--  交互状态：悬停与选中按方向分别着色，选中比悬停再深一档以形成层次（声明顺序晚于方向 DataTrigger，保证优先级）  -->
+                <!--  选中：取消底部 2px 高亮边，仅用底色深浅区分  -->
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="BorderBrush" Value="Transparent" />
                     <Setter Property="BorderThickness" Value="0" />
@@ -590,13 +592,13 @@
                     </MultiDataTrigger.Conditions>
                     <Setter Property="Background" Value="{StaticResource CanToolRxHoverBrush}" />
                 </MultiDataTrigger>
-                <!--  Rx 选中：与悬停同色  -->
+                <!--  Rx 选中：比悬停深一档(#D6E0EA)  -->
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding Direction}" Value="Rx" />
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="True" />
                     </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="{StaticResource CanToolRxHoverBrush}" />
+                    <Setter Property="Background" Value="{StaticResource CanToolRxSelectedBrush}" />
                 </MultiDataTrigger>
                 <!--  Tx 悬停：深一档绿(#D7EFDA)，保持发送绿身份  -->
                 <MultiDataTrigger>
@@ -606,13 +608,13 @@
                     </MultiDataTrigger.Conditions>
                     <Setter Property="Background" Value="{StaticResource CanToolTxHoverBrush}" />
                 </MultiDataTrigger>
-                <!--  Tx 选中：与悬停同色  -->
+                <!--  Tx 选中：比悬停深一档(#C6E6CB)  -->
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding Direction}" Value="Tx" />
                         <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="True" />
                     </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="{StaticResource CanToolTxHoverBrush}" />
+                    <Setter Property="Background" Value="{StaticResource CanToolTxSelectedBrush}" />
                 </MultiDataTrigger>
             </Style.Triggers>
         </Style>
@@ -982,12 +984,12 @@
                 <Border Grid.Column="2" Style="{StaticResource CanToolStatSeparatorStyle}" />
 
                 <!--  自本次连接起硬件统计的总线错误帧总数（含其它节点产生的错误帧），并非本节点发送失败数；
-                      本节点/对端归因见右侧 Last Bus Error 与 Bus State、TEC/REC  -->
+                      本节点/对端归因见右侧 Last Bus Error Event（事件）与 Bus State、TEC/REC  -->
                 <TextBlock
                     Grid.Column="3"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Bus Errors (Frames/TX): " />
+                    Text="Bus Error Frames (Frames/TX): " />
                 <TextBlock
                     Grid.Column="4"
                     HorizontalAlignment="Stretch"
@@ -996,12 +998,12 @@
                     TextAlignment="Right" />
                 <Border Grid.Column="5" Style="{StaticResource CanToolStatSeparatorStyle}" />
 
-                <!--  P2-3：最近一次结构化总线错误；宽度受限，超长时省略  -->
+                <!--  P2-3：最近一次结构化总线错误事件（非错误帧计数）；宽度受限，超长时省略  -->
                 <TextBlock
                     Grid.Column="6"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Last Bus Errors: " />
+                    Text="Last Bus Error Event: " />
                 <TextBlock
                     Grid.Column="7"
                     Margin="0,0,2,0"
@@ -1015,7 +1017,7 @@
                     Grid.Column="9"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Error Kinds: " />
+                    Text="Error Event Kinds: " />
                 <TextBlock
                     Grid.Column="10"
                     HorizontalAlignment="Stretch"

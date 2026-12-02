@@ -1047,7 +1047,7 @@ namespace Allinone.Services.Can.Manager
         /// <summary>
         /// 热插拔重扫描：强制当前硬件驱动重新枚举设备通道。
         /// 多态分派——驱动实现 <see cref="Abstractions.ICanDeviceScanner"/> 则调用其重扫描
-        /// （Kvaser 重初始化 CANlib、TOSUN 重读 server 映射）；不支持的驱动降级为普通枚举。
+        /// （Kvaser 走 canEnumHardwareEx 重建通道表、TOSUN 重读 server 映射）；不支持的驱动降级为普通枚举。
         /// 类型判定封装在 Manager 内，调用方（ViewModel）无硬件类型分支。
         /// </summary>
         public IReadOnlyList<CanChannelInfo> RefreshAvailableChannels()

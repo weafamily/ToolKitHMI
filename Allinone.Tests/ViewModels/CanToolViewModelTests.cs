@@ -492,11 +492,11 @@ public class CanToolViewModelTests
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
                 new CanBusError(0, 3, CanBusErrorKind.ErrorFrame, 0x20,
-                    ErrorFrameKind: CanErrorFrameKind.Ack, SubtypeInferred: true)));
+                    ErrorFrameKind: CanErrorFrameKind.Other, SubtypeInferred: true)));
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Ack(inferred) [对端/总线] T+0.000002 (TX 1 / 状态 0 / 对端 2)");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [对端/总线] T+0.000002 (TX 1 / 状态 0 / 对端 2)");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -506,7 +506,7 @@ public class CanToolViewModelTests
 
         vm.LastBusErrorText.Should().Be("Restart [本节点] T+0.000003 (TX 1 / 状态 1 / 对端 2)");
 
-        vm.BusErrorKindsText.Should().Be("ErrorFrame/Ack 1 / ErrorFrame/Ack(inferred) 1 / ErrorFrame/Crc 1");
+        vm.BusErrorKindsText.Should().Be("ErrorFrame/Ack 1 / ErrorFrame/Crc 1 / ErrorFrame/Other(inferred) 1");
         vm.GetRecentBusErrors().Should().HaveCount(4);
         vm.GetRecentBusErrors()[^1].Kind.Should().Be(CanBusErrorKind.Restart);
     }
@@ -1291,6 +1291,61 @@ public class CanToolViewModelTests
         vm.SendChannelOptions.Should().BeEquivalentTo(new[] { 0, 1 });
         _canManagerMock.Verify(m => m.RefreshAvailableChannels(), Times.AtLeastOnce,
             "热插拔必须走强制重扫描（RefreshAvailableChannels），而非缓存读取");
+    }
+
+    [Fact]
+    public async Task DeviceChanged_WhenChannelIndexShifts_KeepsSelectionByPhysicalChannel()
+    {
+        var monitor = new FakeDeviceMonitor();
+        var scans = new Queue<IReadOnlyList<CanChannelInfo>>();
+        scans.Enqueue(new List<CanChannelInfo>
+        {
+            new() { ChannelName = "CH0", ChannelValue = 0 },
+            new() { ChannelName = "CH1", ChannelValue = 1 }
+        });
+        // 模拟 CH0 被拔掉：CH1 的全局通道编号从 1 平移为 0
+        scans.Enqueue(new List<CanChannelInfo>
+        {
+            new() { ChannelName = "CH1", ChannelValue = 0 }
+        });
+
+        _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.KVASER);
+        _canManagerMock.Setup(m => m.GetAvailableChannels()).Returns(new List<CanChannelInfo>());
+        _canManagerMock.Setup(m => m.RefreshAvailableChannels()).Returns(() => scans.Dequeue());
+        _canManagerMock.Setup(m => m.ApplyPhysicalDeviceRemoval(It.IsAny<DeviceChangeEventArgs>()))
+            .Returns(new List<CanChannelInfo>());
+        _canManagerMock.Setup(m => m.GetBaudrates(false)).Returns(new List<CanBaudrateInfo>());
+        _canManagerMock.Setup(m => m.GetBaudrates(true)).Returns(new List<CanBaudrateInfo>());
+        _canManagerMock.Setup(m => m.SwitchHardwareAsync(It.IsAny<CanHardwareType>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _canManagerMock.Setup(m => m.IsTosunMappingLoaded()).Returns(false);
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(-1);
+        _canManagerMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()));
+        _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
+        _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0.0);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(-1L);
+
+        CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
+            () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));
+
+        await DispatcherHelper.InvokeAsync(() => monitor.RaiseDeviceChanged());
+        await WaitForAsync(() => vm.CanChannels.Count == 2, TimeSpan.FromSeconds(5));
+
+        // 选中第 2 条（CH1，编号 1）
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedCanChannel = vm.CanChannels[1]);
+        vm.SelectedCanChannel!.ChannelName.Should().Be("CH1");
+
+        // 再次设备变更：CH0 消失，CH1 编号变为 0
+        await DispatcherHelper.InvokeAsync(() => monitor.RaiseDeviceChanged());
+        await WaitForAsync(
+            () => vm.SelectedCanChannel?.ChannelName == "CH1" && vm.SelectedCanChannel.ChannelValue == 0,
+            TimeSpan.FromSeconds(5));
+
+        vm.SelectedCanChannel!.ChannelName.Should().Be("CH1", "应按物理通道保持选中，而不是按旧编号");
+        vm.SelectedCanChannel.ChannelValue.Should().Be(0, "CH0 拔出后 CH1 的全局编号应更新为 0");
+        vm.SendChannel.Should().Be(0, "发送通道应跟随同一物理设备的新编号");
     }
 
     [Fact]

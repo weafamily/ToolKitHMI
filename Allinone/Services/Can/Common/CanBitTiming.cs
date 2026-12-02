@@ -48,7 +48,8 @@ namespace Allinone.Services.Can.Common
 
         /// <summary>
         /// 是否启用发送延迟补偿（TDC，仅 CAN FD 数据域有意义）。
-        /// Kvaser 控制器自动处理 TDC/SSP，此标志用于建模与校验，不映射为独立原生参数。
+        /// Kvaser 适配层通过 canSetBusParamsFdTq 且 arbitration.prescaler&lt;=2 落实；
+        /// TOSUN 公开 API 不暴露 TDC/SSP，适配层仅告警。
         /// </summary>
         public bool Tdc { get; }
 
