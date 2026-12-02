@@ -273,7 +273,8 @@ namespace Allinone.Services.Can.Hardware
             public CanChannelConfig? Config { get; set; }
             /// <summary>通道级取消令牌。两种接收模式均使用：断开通道时 Cancel，FIFO 模式还用于停止轮询 Task。</summary>
             public CancellationTokenSource? Cts { get; set; }
-            public bool IsOpen { get; set; }
+            /// <summary>通道是否已打开。回调用无锁读取，必须为 volatile 保证可见性。</summary>
+            public volatile bool IsOpen;
             /// <summary>此通道是否已启动回调接收。设为 false 后回调仍会触发但静默丢弃该通道的帧。</summary>
             public volatile bool IsReceiving;
             /// <summary>FIFO 模式下的后台轮询 Task（仅 FIFO 模式使用，当前未启用）。</summary>
@@ -282,6 +283,37 @@ namespace Allinone.Services.Can.Hardware
 
         private readonly Dictionary<int, ChannelCtx> _channels = new();
         private readonly object _chLock = new();
+
+        /// <summary>
+        /// 无锁通道快照：原生接收回调按通道号直接读取，避免每帧争用 <see cref="_chLock"/>。
+        /// 写入统一发生在 <see cref="_chLock"/> 内并通过 <see cref="Volatile.Write{T}"/> 发布；
+        /// 读侧只依赖 <see cref="ChannelCtx.IsOpen"/>/<see cref="ChannelCtx.IsReceiving"/> 的可见性。
+        /// </summary>
+        private readonly ChannelCtx?[] _channelSlots = new ChannelCtx?[CanLimits.MaxChannelNumber + 1];
+
+        /// <summary>登记通道（调用方必须已持有 <see cref="_chLock"/>）。</summary>
+        private void AddChannelLocked(ChannelCtx ctx)
+        {
+            _channels[ctx.Channel] = ctx;
+            if ((uint)ctx.Channel < (uint)_channelSlots.Length)
+                Volatile.Write(ref _channelSlots[ctx.Channel], ctx);
+        }
+
+        /// <summary>移除通道（调用方必须已持有 <see cref="_chLock"/>）。</summary>
+        private void RemoveChannelLocked(int channel)
+        {
+            _channels.Remove(channel);
+            if ((uint)channel < (uint)_channelSlots.Length)
+                Volatile.Write(ref _channelSlots[channel], null);
+        }
+
+        /// <summary>清空全部通道（调用方必须已持有 <see cref="_chLock"/>）。</summary>
+        private void ClearChannelsLocked()
+        {
+            _channels.Clear();
+            for (int i = 0; i < _channelSlots.Length; i++)
+                Volatile.Write(ref _channelSlots[i], null);
+        }
 
         // ── RX 错误帧事件计数（TSMaster 官方机制：错误帧以 rawId=0xFFFFFFFF 回调推送，
         //    ACK 错误 / 位填充 / CRC 等总线错误事件，仅在 UI 提示，不入业务流）──
@@ -295,7 +327,6 @@ namespace Allinone.Services.Can.Hardware
         // ── 热路径日志采样计数（逐帧日志会淹没日志并产生插值分配，按 1/256 采样）──
         private long _txLogCounter;
         private int _ackDegradationLogged;
-        private long _rxCallbackLogCounter;
 
         // ── RX 存活看门狗（可选，默认关闭）：发现“有过流量后厂商回调停止触发/驱动静默失联” ──
         // 可空仅为兼容单测的 GetUninitializedObject 构造；生产构造路径恒为非 null。
@@ -407,7 +438,7 @@ namespace Allinone.Services.Can.Hardware
                     ctx.Cts?.Cancel();
                     ctx.Cts?.Dispose();
                 }
-                _channels.Clear();
+                ClearChannelsLocked();
             }
             _rxWatchdog?.DisarmAll();
 
@@ -1618,7 +1649,7 @@ namespace Allinone.Services.Can.Hardware
 
                     lock (_chLock)
                     {
-                        _channels[config.ChannelNumber] = new ChannelCtx
+                        AddChannelLocked(new ChannelCtx
                         {
                             Channel = config.ChannelNumber,
                             DeviceName = deviceName,
@@ -1627,7 +1658,7 @@ namespace Allinone.Services.Can.Hardware
                             Config = config,
                             Cts = new CancellationTokenSource(),
                             IsOpen = true
-                        };
+                        });
                     }
                     // RX 错误帧计数基线清零（仅本通道，重连后重新累计；不影响其它通道）
                     ResetErrorFrameCount(config.ChannelNumber);
@@ -1693,7 +1724,7 @@ namespace Allinone.Services.Can.Hardware
                         {
                             if (_channels.Count == 0)
                             {
-                                _channels[config.ChannelNumber] = new ChannelCtx { Channel = config.ChannelNumber };
+                                AddChannelLocked(new ChannelCtx { Channel = config.ChannelNumber });
                                 _disconnectPending = true;
                             }
                         }
@@ -1733,7 +1764,7 @@ namespace Allinone.Services.Can.Hardware
             _rxWatchdog?.Disarm(channel);
             ctx.Cts?.Cancel();
             if (last) DisconnectOwnedConnection(channel, disconnect);
-            lock (_chLock) _channels.Remove(channel);
+            lock (_chLock) RemoveChannelLocked(channel);
             ctx.Cts?.Dispose();
             if (last)
             {
@@ -2036,7 +2067,7 @@ namespace Allinone.Services.Can.Hardware
                 foreach (var entry in existing)
                     entry.Ctx.IsReceiving = entry.WasReceiving;
 
-                _channels[newConfig.ChannelNumber] = new ChannelCtx
+                AddChannelLocked(new ChannelCtx
                 {
                     Channel = newConfig.ChannelNumber,
                     DeviceName = newMapping.HardwareDeviceName,
@@ -2046,7 +2077,7 @@ namespace Allinone.Services.Can.Hardware
                     Cts = new CancellationTokenSource(),
                     IsOpen = true,
                     IsReceiving = false,
-                };
+                });
             }
 
             foreach (var target in newTargets)
@@ -2157,32 +2188,18 @@ namespace Allinone.Services.Can.Hardware
                     try { EnterNative(); }
                     catch (ObjectDisposedException) { return; }
 
-                    // ---- 入口日志（采样 1/256）：逐帧插值会在高频总线上产生可观的分配与落盘开销，
-                    //      异常分支仍逐条记录，正常帧由 UI 的 RX 行承担可见性 ----
+                    // 实时路径约束：回调运行在 TSMaster 原生线程，禁止逐帧日志 I/O 与锁竞争。
+                    // 通道上下文经 _channelSlots 无锁读取；StopReceive/断开后的回调静默丢弃。
                     int ch = fm.FIdxChn;
                     uint rawId = (uint)fm.FIdentifier;
-                    bool isTx = fm.FIsTx;
-                    bool isFd = fm.FIsFD;
-                    if ((Interlocked.Increment(ref _rxCallbackLogCounter) & 0xFF) == 1)
-                        LogDebug($"[TOSUN] CB▸ CH{ch} rawId=0x{rawId:X8} isTx={isTx} isFd={isFd} DLC={fm.FDLC}");
+                    ChannelCtx? targetCtx = (uint)ch < (uint)_channelSlots.Length
+                        ? Volatile.Read(ref _channelSlots[ch])
+                        : null;
+                    if (targetCtx == null || !targetCtx.IsOpen || !targetCtx.IsReceiving)
+                        return;
 
                     try
                     {
-                        ChannelCtx? targetCtx;
-                        lock (_chLock)
-                        {
-                            if (!_channels.TryGetValue(ch, out targetCtx))
-                            {
-                                LogDebug($"[TOSUN] CB◂ CH{ch} 通道未注册，丢弃 rawId=0x{rawId:X8}");
-                                return;
-                            }
-                        }
-                        if (targetCtx == null || !targetCtx.IsOpen || !targetCtx.IsReceiving)
-                        {
-                            LogDebug($"[TOSUN] CB◂ CH{ch} 通道状态异常 IsOpen={targetCtx?.IsOpen} IsReceiving={targetCtx?.IsReceiving}，丢弃 rawId=0x{rawId:X8}");
-                            return;
-                        }
-
                         // 任意回调（含错误帧）都证明接收链路存活，先刷新看门狗
                         _rxWatchdog?.Touch(ch, Environment.TickCount64);
 
@@ -3333,7 +3350,7 @@ namespace Allinone.Services.Can.Hardware
             lock (_chLock)
             {
                 foreach (var c in _channels.Values) { c.IsReceiving = false; c.Cts?.Cancel(); c.Cts?.Dispose(); }
-                _channels.Clear();
+                ClearChannelsLocked();
             }
             _rxWatchdog?.DisarmAll();
 

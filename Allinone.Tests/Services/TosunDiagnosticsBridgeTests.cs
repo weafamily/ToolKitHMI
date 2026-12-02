@@ -78,10 +78,14 @@ namespace Allinone.Tests.Services
             var type = typeof(TosunCanService);
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             var channels = type.GetField("_channels", flags)!;
+            var channelCtxType = type.GetNestedType("ChannelCtx", BindingFlags.NonPublic)!;
             TosunCanService Create()
             {
                 var service = (TosunCanService)RuntimeHelpers.GetUninitializedObject(type);
                 channels.SetValue(service, Activator.CreateInstance(channels.FieldType));
+                // 构造器被跳过：显式补齐无锁通道快照，断开/清理路径会写入该数组。
+                type.GetField("_channelSlots", flags)!.SetValue(service,
+                    Array.CreateInstance(channelCtxType, CanLimits.MaxChannelNumber + 1));
                 type.GetField("_chLock", flags)!.SetValue(service, new object());
                 type.GetField("_connectionToken", flags)!.SetValue(service, new object());
                 type.GetField("_ownsLibraryReference", flags)!.SetValue(service, true);
@@ -123,6 +127,10 @@ namespace Allinone.Tests.Services
             var channels = (System.Collections.IDictionary)Activator.CreateInstance(channelsField.FieldType)!;
             channels[0] = Activator.CreateInstance(type.GetNestedType("ChannelCtx", BindingFlags.NonPublic)!)!;
             channelsField.SetValue(service, channels);
+            // 构造器被跳过：显式补齐无锁通道快照（DisconnectChannelCore 会写入该数组）。
+            type.GetField("_channelSlots", flags)!.SetValue(service,
+                Array.CreateInstance(type.GetNestedType("ChannelCtx", BindingFlags.NonPublic)!,
+                    CanLimits.MaxChannelNumber + 1));
             type.GetField("_chLock", flags)!.SetValue(service, new object());
             var connected = type.GetField("_isGloballyConnected", flags)!;
             connected.SetValue(service, true);

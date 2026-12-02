@@ -232,5 +232,26 @@ namespace Allinone.Tests.Services
             var dispose = SliceAfter(source, "protected override void DisposeCore()", 300);
             dispose.Should().Contain("RunNativeAtShutdown(", "最终断开必须经关闭入口");
         }
+
+        /// <summary>
+        /// 实时路径不变量：TOSUN 原生接收回调运行在 TSMaster 线程，
+        /// 不得逐帧争用通道锁、不得逐帧写日志，否则高频总线会阻塞生命周期操作并放大日志 I/O。
+        /// 通道上下文必须经无锁快照 <c>_channelSlots</c> 读取。
+        /// </summary>
+        [Fact]
+        public void NativeReceiveCallback_HotPath_UsesLockFreeChannelLookup_WithoutPerFrameLogging()
+        {
+            var body = ExtractMethodBody(ReadTosunSource(),
+                "TCANFDQueueEvent_Win32 callback = (IntPtr _, ref TLIBCANFD fm) =>");
+
+            body.Should().NotContain("lock (_chLock)",
+                "回调热路径不得逐帧争用通道锁，否则连接/断开会被回调阻塞");
+            body.Should().NotContain("_channels.TryGetValue",
+                "回调必须经 _channelSlots 无锁快照读取通道上下文");
+            body.Should().NotContain("CB▸",
+                "回调热路径不得逐帧写入口日志（含 1/256 采样）");
+            body.Should().Contain("Volatile.Read(ref _channelSlots[ch])",
+                "通道查询必须走无锁快照");
+        }
     }
 }
