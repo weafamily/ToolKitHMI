@@ -219,13 +219,18 @@ namespace Allinone.Tests.Services
         [Fact]
         public async Task ISO14229_TP_CF_01_SequenceNumberWrap_ReassemblesCorrectly()
         {
-            byte[] fullData = Enumerable.Range(0, 34).Select(i => (byte)i).ToArray();
+            // 125 字节 = FF(6) + 17 个 CF(7)，序号 1→15→0→1，覆盖完整回绕。
+            byte[] fullData = Enumerable.Range(0, 125).Select(i => (byte)i).ToArray();
             var cfQueue = new Queue<byte[]>();
-            // 序号回绕：0x0E(14) → 0x0F(15) → 0x00(0) → 0x01(1)，PCI 分别为 0x2E/0x2F/0x20/0x21
-            cfQueue.Enqueue(IsoTpFrameEncoder.EncodeConsecutiveFrame(fullData, 6, 7, 0x0E, fdFrame: false).frame);
-            cfQueue.Enqueue(IsoTpFrameEncoder.EncodeConsecutiveFrame(fullData, 13, 7, 0x0F, fdFrame: false).frame);
-            cfQueue.Enqueue(IsoTpFrameEncoder.EncodeConsecutiveFrame(fullData, 20, 7, 0x00, fdFrame: false).frame);
-            cfQueue.Enqueue(IsoTpFrameEncoder.EncodeConsecutiveFrame(fullData, 27, 7, 0x01, fdFrame: false).frame);
+            int offset = 6;
+            byte seq = 1;
+            while (offset < fullData.Length)
+            {
+                int len = Math.Min(7, fullData.Length - offset);
+                cfQueue.Enqueue(IsoTpFrameEncoder.EncodeConsecutiveFrame(fullData, offset, len, seq, fdFrame: false).frame);
+                offset += len;
+                seq = (byte)((seq + 1) & 0x0F);
+            }
 
             var probe = new AdapterProbe();
             var sm = new IsoTpStateMachine(probe.BuildMock(() => cfQueue.Dequeue()).Object,
@@ -235,7 +240,7 @@ namespace Allinone.Tests.Services
             var result = await sm.ProcessResponseAsync(ff, timeoutMs: 100, ct: CancellationToken.None);
 
             result.Should().Equal(fullData, "重组按位置进行，CF 序号回绕不得影响重组结果");
-            probe.ReceiveCount.Should().Be(4);
+            probe.ReceiveCount.Should().Be(17, "125 字节需要 17 个 CF 才能覆盖 0x0F→0x00 回绕");
             probe.SentFrames.Should().ContainSingle("接收侧仅发送一次 FC 流控帧");
         }
 

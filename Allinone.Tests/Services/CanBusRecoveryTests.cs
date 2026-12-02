@@ -217,6 +217,46 @@ namespace Allinone.Tests.Services
             }
         }
         [Fact]
+        public async Task BusOffPoll_ForceRefresh_CallsDriverRefreshToBypassItsSampleCache()
+        {
+            // P0-1：Manager 的 forceRefresh 必须真正传到驱动；
+            // 仅绕过 Manager 自己的缓存不足以绕过 Kvaser 内部 1s 采样缓存。
+            var driver = new Mock<ICanService>();
+            driver.SetupGet(d => d.Capabilities).Returns(CanCapabilities.BusState);
+            driver.Setup(d => d.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            driver.Setup(d => d.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            driver.Setup(d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CanBusState.BusOff);
+            driver.Setup(d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+
+            var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
+            factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(driver.Object);
+
+            // 故意使用 1 分钟 TTL：只有驱动侧强制刷新才能让 BusOff 在几十毫秒内被发现。
+            using var manager = new CanServiceManager(factory.Object, null, TimeSpan.FromMinutes(1));
+            manager.BusRecoveryOptions = new(2, 10, 20, 10);
+
+            var recovering = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.BusRecoveryStateChanged += (_, e) =>
+            {
+                if (e.Status == CanBusRecoveryStatus.Recovering) recovering.TrySetResult();
+            };
+
+            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+
+            await recovering.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            driver.Verify(
+                d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()),
+                Times.AtLeastOnce,
+                "BusOff 轮询必须先强制驱动刷新，再读取状态");
+        }
+
+        [Fact]
         public void PerChannelErrorFrameCounter_IsolatesChannelsAndReset()
         {
             var counter = new PerChannelErrorFrameCounter();

@@ -42,6 +42,12 @@ namespace Allinone.Services.Uds.Common
         /// <summary>STmin — 连续帧最小间隔时间 (ms)</summary>
         public const int STminMs = 10;
 
+        /// <summary>
+        /// 发送方等待流控时允许的 FC.WAIT 帧数上限（ISO 15765-2 C_TL_WFTmax）。
+        /// 0 表示 ECU 不允许等待；超过上限视为传输失败。
+        /// </summary>
+        public const int MaxFCWaitFrames = 10;
+
         /// <summary>BS (Block Size) — 流控帧允许的连续帧数量</summary>
         public const int BlockSize = 0; // 0 = 不限制
 

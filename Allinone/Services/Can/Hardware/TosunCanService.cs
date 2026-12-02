@@ -222,6 +222,10 @@ namespace Allinone.Services.Can.Hardware
         /// volatile 保证跨线程可见性（Dispose 可能在不同线程调用）。
         /// </summary>
         private volatile bool _isGloballyConnected;
+        /// <summary>已成功声明给 TSMaster 的逻辑通道数；连接新通道时只能增大，绝不能缩小。</summary>
+        private int _declaredChannelCount;
+        /// <summary>串行化全局会话变更（connect / disconnect / 增通道重连），避免跨通道连接流程交错。</summary>
+        private readonly object _globalSessionLock = new();
         // 库引用可共享，物理连接不可共享。令牌不引用服务实例；同一实例仍可打开多个逻辑通道。
         private static object? _connectionOwner;
         private readonly object _connectionToken = new();
@@ -263,6 +267,10 @@ namespace Allinone.Services.Can.Hardware
             public int Channel { get; set; }
             public string? DeviceSerial { get; init; }
             public string? DeviceName { get; init; }
+            /// <summary>连接时使用的 server 映射；新增通道需要重放全部映射时使用。</summary>
+            public CanChannelInfo? Mapping { get; set; }
+            /// <summary>连接时使用的通道配置；新增通道需要重放全部波特率配置时使用。</summary>
+            public CanChannelConfig? Config { get; set; }
             /// <summary>通道级取消令牌。两种接收模式均使用：断开通道时 Cancel，FIFO 模式还用于停止轮询 Task。</summary>
             public CancellationTokenSource? Cts { get; set; }
             public bool IsOpen { get; set; }
@@ -1389,6 +1397,8 @@ namespace Allinone.Services.Can.Hardware
             CheckLibrary();
             return await Task.Run(() =>
             {
+                lock (_globalSessionLock)
+                {
                 ReserveConnection();
                 try
                 {
@@ -1429,13 +1439,27 @@ namespace Allinone.Services.Can.Hardware
                                $"devSubType={deviceSubType}, devName={deviceName}, " +
                                $"devType={deviceType}, appChType={appChannelType}");
 
+                    // 已有全局连接时新增通道：tsapp_connect/set_mapping 是全局操作，
+                    // 不能只给新通道设映射后跳过 connect。这里做一次受控的“全量重放”：
+                    // 暂停接收 → tsapp_disconnect → 重设通道数/映射/波特率 → tsapp_connect。
+                    bool alreadyOpen;
+                    lock (_chLock)
+                        alreadyOpen = _channels.TryGetValue(config.ChannelNumber, out var existingCtx) && existingCtx.IsOpen;
+
+                    if (_isGloballyConnected && !alreadyOpen)
+                    {
+                        ReconnectActiveSessionForNewChannelLocked(config, targetMapping);
+                        return true;
+                    }
+
                     // ========== Step 2: 声明逻辑通道总数 ==========
                     // 必须 >= 目标通道号+1，否则 tsapp_connect 会报 code=81
                     // 注意：只声明当前需要的通道数，不使用 CachedChannelCount。
                     // 原因：CachedChannelCount 是用户配置的总映射数，但连接时只需要当前通道的映射。
                     // 如果声明了更多通道但没有为所有通道设置映射，tsapp_connect 会报 code=81。
                     // 其他通道的映射会在后续连接该通道时再设置。
-                    int totalLogicalChannels = config.ChannelNumber + 1;
+                    // 只能增大，不能缩小：缩小会破坏已连接的高编号通道映射。
+                    int totalLogicalChannels = Math.Max(config.ChannelNumber + 1, _declaredChannelCount);
                     _log?.Info($"[TOSUN] totalLogicalChannels={totalLogicalChannels} (ch={config.ChannelNumber})");
 
                     int ret = RunNative(() => OfficialTsMasterApi.tsapp_set_can_channel_count(totalLogicalChannels));
@@ -1501,35 +1525,9 @@ namespace Allinone.Services.Can.Hardware
                     // TSMaster 的 tsapp_configure_baudrate_can / _canfd 第 2/3 参数需要 kbps，
                     // config.Baudrate / FdBaudrate 规范单位为 bps，此处按 /1000.0f 转换为 kbps，
                     // 仅作用于 TSMaster 边界，Kvaser 侧代码（直接使用 bps）完全不受影响。
-                    int baudRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(
-                        config.ChannelNumber, config.Baudrate / 1000.0f,
-                        config.IsListenOnly,
-                        false));
-                    EnsureNativeSuccess(baudRet, config.ChannelNumber, "配置仲裁域波特率及工作模式");
+                    ConfigureChannelBaudrateLocked(config);
 
-                    // tsapp_configure_baudrate_* 只接受波特率，不暴露 TSEG/SJW/采样点/TDC；
-                    // 显式告警而不是静默忽略，避免用户误以为自定义时序已生效。
-                    if (config.BitTiming != null || config.FdBitTiming != null)
-                        _log?.Warn($"[TOSUN] 通道 {config.ChannelNumber} 的位时序参数不受当前驱动接口支持，" +
-                                   "已按波特率预设配置（能力位不提 ConfigurableBitTiming）");
-
-                    // 仅当通道真正启用 CAN FD 时才配置数据段波特率与 FD 控制器模式
-                    if (config.IsCanFdEnabled)
-                    {
-                        if (config.FdBaudrate <= 0)
-                            throw new CanServiceException("CAN FD 数据域波特率必须大于零",
-                                hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
-                        int fdRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
-                            config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
-                            TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD
-                            // 只听模式 → ACK Off（不向总线发送 ACK）；否则 Normal
-                            config.IsListenOnly
-                                ? TLIBCANFDControllerMode.lfdmACKOff
-                                : TLIBCANFDControllerMode.lfdmNormal,
-                            // 第 6 参数 = 板载 120Ω 终端电阻，同经典 CAN：固定不启用
-                            false));
-                        EnsureNativeSuccess(fdRet, config.ChannelNumber, "配置 FD 波特率及工作模式");
-                    }
+                    // 位时序告警与 FD 数据段配置已收敛到 ConfigureChannelBaudrateLocked。
 
                     // ========== Step 5: 连接硬件 ==========
                     // tsapp_connect() 是全局操作，连接所有已配置通道。
@@ -1578,6 +1576,7 @@ namespace Allinone.Services.Can.Hardware
                                 ret, "TOSUN", domain: CanErrorDomain.Tosun);
                         }
                         _isGloballyConnected = true;
+                        _declaredChannelCount = totalLogicalChannels;
                         // 新一次全局连接：清空时间戳锚点，避免沿用上一次会话的
                         // FTimeUS 起点（设备/驱动重新初始化后该时钟可能重置）。
                         _timestamps.Reset();
@@ -1604,6 +1603,8 @@ namespace Allinone.Services.Can.Hardware
                             Channel = config.ChannelNumber,
                             DeviceName = deviceName,
                             DeviceSerial = targetMapping.Serial?.Trim(),
+                            Mapping = targetMapping,
+                            Config = config,
                             Cts = new CancellationTokenSource(),
                             IsOpen = true
                         };
@@ -1668,6 +1669,7 @@ namespace Allinone.Services.Can.Hardware
                     }
                     ReleaseConnectionIfIdle();
                 }
+                }
             }, ct);
         }
 
@@ -1677,8 +1679,14 @@ namespace Allinone.Services.Can.Hardware
         /// 断开后 ctx 从 <c>_channels</c> 移除，Cts Cancel 并 Dispose。
         /// </summary>
         protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
-            => Task.Run(() => DisconnectChannelCore(channel,
-                () => RunNative(OfficialTsMasterApi.tsapp_disconnect)), ct);
+            => Task.Run(() =>
+            {
+                lock (_globalSessionLock)
+                {
+                    DisconnectChannelCore(channel,
+                        () => RunNative(OfficialTsMasterApi.tsapp_disconnect));
+                }
+            }, ct);
 
         private void DisconnectChannelCore(int channel, Func<int> disconnect)
         {
@@ -1697,10 +1705,237 @@ namespace Allinone.Services.Can.Hardware
             ctx.Cts?.Dispose();
             if (last)
             {
+                _declaredChannelCount = 0;
                 UnregisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb)));
                 ReleaseConnectionIfIdle();
             }
             _log?.Info($"[TOSUN] CH{channel} 已断开");
+        }
+
+        /// <summary>
+        /// 配置单通道仲裁域/FD 数据域波特率。必须在 tsapp_connect 之前调用。
+        /// </summary>
+        private void ConfigureChannelBaudrateLocked(CanChannelConfig config)
+        {
+            int baudRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(
+                config.ChannelNumber, config.Baudrate / 1000.0f,
+                config.IsListenOnly,
+                false));
+            EnsureNativeSuccess(baudRet, config.ChannelNumber, "配置仲裁域波特率及工作模式");
+
+            // tsapp_configure_baudrate_* 只接受波特率，不暴露 TSEG/SJW/采样点/TDC；
+            // 显式告警而不是静默忽略，避免用户误以为自定义时序已生效。
+            if (config.BitTiming != null || config.FdBitTiming != null)
+                _log?.Warn($"[TOSUN] 通道 {config.ChannelNumber} 的位时序参数不受当前驱动接口支持，" +
+                           "已按波特率预设配置（能力位不提 ConfigurableBitTiming）");
+
+            if (!config.IsCanFdEnabled) return;
+
+            if (config.FdBaudrate <= 0)
+                throw new CanServiceException("CAN FD 数据域波特率必须大于零",
+                    hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+
+            int fdRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_canfd(
+                config.ChannelNumber, config.Baudrate / 1000.0f, config.FdBaudrate / 1000.0f,
+                TLIBCANFDControllerType.lfdtISOCAN,  // ISO CAN FD
+                config.IsListenOnly
+                    ? TLIBCANFDControllerMode.lfdmACKOff
+                    : TLIBCANFDControllerMode.lfdmNormal,
+                false)); // 板载 120Ω 终端电阻固定不启用
+            EnsureNativeSuccess(fdRet, config.ChannelNumber, "配置 FD 波特率及工作模式");
+        }
+
+        /// <summary>
+        /// 重放单通道映射（server 缓存中的真实映射）。
+        /// </summary>
+        private void SetChannelMappingLocked(int channel, CanChannelInfo mapping)
+        {
+            int ret = RunNative(() => OfficialTsMasterApi.tsapp_set_mapping_verbose(
+                _appName,
+                (TLIBApplicationChannelType)mapping.AppChannelType,
+                channel,
+                mapping.HardwareDeviceName,
+                (TLIBBusToolDeviceType)mapping.HardwareDeviceType,
+                mapping.TosunDeviceSubType,
+                mapping.HardwareIndex,
+                mapping.HardwareChannel,
+                true));
+            if (ret != 0)
+                throw new CanServiceException(
+                    $"set_mapping fail (ch={channel}, device={mapping.HardwareDeviceName}, " +
+                    $"hwIdx={mapping.HardwareIndex}, hwCh={mapping.HardwareChannel}, code={ret}): " +
+                    GetTsMasterErrorDescription(ret),
+                    ret, "TOSUN", domain: CanErrorDomain.Tosun);
+        }
+
+        /// <summary>
+        /// 按“通道号从 0 连续”的完整目标列表重建全局会话：
+        /// set_channel_count → 全部映射 → 全部波特率 → tsapp_connect。
+        /// 调用方必须持有 <see cref="_globalSessionLock"/> 且已断开旧全局连接。
+        /// </summary>
+        private void ApplyGlobalSessionLocked(
+            IReadOnlyList<(int Channel, CanChannelInfo Mapping, CanChannelConfig Config)> targets)
+        {
+            if (targets.Count == 0)
+                throw new CanServiceException("TOSUN 全局会话不能为空",
+                    hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                if (targets[i].Channel != i)
+                    throw new CanServiceException(
+                        $"TOSUN 多通道重连要求逻辑通道号从 0 连续，当前为 " +
+                        $"[{string.Join(",", targets.Select(t => t.Channel))}]",
+                        hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+            }
+
+            int count = targets.Count;
+            int ret = RunNative(() => OfficialTsMasterApi.tsapp_set_can_channel_count(count));
+            if (ret != 0)
+                throw new CanServiceException(
+                    $"set_can_channel_count fail (count={count}, code={ret}): {GetTsMasterErrorDescription(ret)}",
+                    ret, "TOSUN", domain: CanErrorDomain.Tosun);
+            foreach (var target in targets)
+                SetChannelMappingLocked(target.Channel, target.Mapping);
+
+            foreach (var target in targets)
+                ConfigureChannelBaudrateLocked(target.Config);
+
+            // 非零返回与抛异常不同：后者无法证明原生侧没有建立连接。
+            _disconnectPending = true;
+            ret = RunNative(() => OfficialTsMasterApi.tsapp_connect());
+            _disconnectPending = false;
+            if (ret != 0)
+                throw new CanServiceException(
+                    $"connect fail (code={ret}, count={count}): {GetTsMasterErrorDescription(ret)}",
+                    ret, "TOSUN", domain: CanErrorDomain.Tosun);
+
+            _isGloballyConnected = true;
+            _declaredChannelCount = count;
+            _timestamps.Reset();
+
+            int statRet = RunNative(() => OfficialTsMasterApi.tsapp_enable_bus_statistics(true));
+            if (statRet != 0)
+                _log?.Warn($"[TOSUN] 启用总线统计失败 ret={statRet}（{GetTsMasterErrorDescription(statRet)}）");
+
+            _log?.Info($"[TOSUN] 全局会话重建成功: channels=[{string.Join(",", targets.Select(t => t.Channel))}]");
+        }
+
+        /// <summary>
+        /// 已存在全局连接时新增通道：
+        /// 暂停接收 → tsapp_disconnect → 全量重放映射/波特率 → tsapp_connect。
+        /// 失败时尽量回滚到原通道集合；原生状态未知则标记断开未确认。
+        /// </summary>
+        private void ReconnectActiveSessionForNewChannelLocked(
+            CanChannelConfig newConfig, CanChannelInfo newMapping)
+        {
+            List<(ChannelCtx Ctx, bool WasReceiving)> existing;
+            lock (_chLock)
+            {
+                existing = _channels.Values
+                    .Where(c => c.IsOpen)
+                    .OrderBy(c => c.Channel)
+                    .Select(c => (c, c.IsReceiving))
+                    .ToList();
+            }
+
+            if (existing.Count == 0)
+                throw new CanServiceException("全局连接状态与本地通道表不一致，无法新增通道",
+                    hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+
+            foreach (var entry in existing)
+            {
+                if (entry.Ctx.Mapping == null || entry.Ctx.Config == null)
+                    throw new CanServiceException(
+                        $"CH{entry.Ctx.Channel} 缺少重连所需的映射/配置信息，请断开后重新连接",
+                        hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+            }
+
+            var oldTargets = existing
+                .Select(e => (Channel: e.Ctx.Channel, Mapping: e.Ctx.Mapping!, Config: e.Ctx.Config!))
+                .ToList();
+            var newTargets = oldTargets
+                .Append((Channel: newConfig.ChannelNumber, Mapping: newMapping, Config: newConfig))
+                .OrderBy(t => t.Channel)
+                .ToList();
+
+            // 暂停已有通道接收，避免断开/重连期间把旧会话帧送入业务层。
+            foreach (var entry in existing)
+                entry.Ctx.IsReceiving = false;
+
+            _disconnectPending = true;
+            int ret = RunNative(() => OfficialTsMasterApi.tsapp_disconnect());
+            if (ret != 0)
+            {
+                foreach (var entry in existing)
+                    entry.Ctx.IsReceiving = entry.WasReceiving;
+                // 断开未确认：保留 pending，禁止继续配置，交由用户重试。
+                throw new CanServiceException(
+                    $"新增通道前全局断开失败 (code={ret}): {GetTsMasterErrorDescription(ret)}",
+                    ret, "TOSUN", domain: CanErrorDomain.Tosun);
+            }
+            _isGloballyConnected = false;
+            _disconnectPending = false;
+
+            try
+            {
+                ApplyGlobalSessionLocked(newTargets);
+            }
+            catch (Exception)
+            {
+                // connect 抛原生异常时 _disconnectPending=true，原生状态未知，不再尝试回滚。
+                if (!_disconnectPending)
+                {
+                    try
+                    {
+                        ApplyGlobalSessionLocked(oldTargets);
+                        foreach (var entry in existing)
+                            entry.Ctx.IsReceiving = entry.WasReceiving;
+                    }
+                    catch (Exception rollbackEx)
+                    {
+                        if (FatalExceptionClassifier.IsFatal(rollbackEx)) throw;
+                        _disconnectPending = true;
+                        foreach (var entry in existing)
+                            entry.Ctx.IsOpen = false;
+                        _log?.Error(rollbackEx,
+                            $"[TOSUN] 新增通道失败后回滚旧会话也失败，已标记断开未确认: {rollbackEx.Message}");
+                    }
+                }
+                else
+                {
+                    foreach (var entry in existing)
+                        entry.Ctx.IsOpen = false;
+                }
+                throw;
+            }
+
+            // 成功：恢复已有通道接收状态，登记新通道（接收由 Manager 的 StartReceive 流程启动）。
+            lock (_chLock)
+            {
+                foreach (var entry in existing)
+                    entry.Ctx.IsReceiving = entry.WasReceiving;
+
+                _channels[newConfig.ChannelNumber] = new ChannelCtx
+                {
+                    Channel = newConfig.ChannelNumber,
+                    DeviceName = newMapping.HardwareDeviceName,
+                    DeviceSerial = newMapping.Serial?.Trim(),
+                    Mapping = newMapping,
+                    Config = newConfig,
+                    Cts = new CancellationTokenSource(),
+                    IsOpen = true,
+                    IsReceiving = false,
+                };
+            }
+
+            foreach (var target in newTargets)
+                ResetErrorFrameCount(target.Channel);
+            Interlocked.Exchange(ref _errorFrameLogTotal, 0);
+            Interlocked.Exchange(ref _errorFrameLogLastTick, 0);
+
+            ProbeDiagnosticSystemVariables(newConfig.ChannelNumber);
+            RegisterUsbRemovalEvent(cb => RunNative(() => OfficialTsMasterApi.register_usb_removal_event(cb)));
         }
 
         private void EnsureDisconnectConfirmed()

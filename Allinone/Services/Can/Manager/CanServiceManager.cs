@@ -108,7 +108,7 @@ namespace Allinone.Services.Can.Manager
         /// BusOff 恢复等时效敏感路径传 <paramref name="forceRefresh"/>=true，
         /// 否则默认 1s 的诊断缓存会把 BusOff 检出延迟到秒级。
         /// </summary>
-        internal Task<CanBusState> GetBusStateAsync(
+        internal async Task<CanBusState> GetBusStateAsync(
             int channel, bool forceRefresh, CancellationToken cancellationToken = default)
         {
             ICanService service;
@@ -120,14 +120,25 @@ namespace Allinone.Services.Can.Manager
                 && service is ICanCapabilityProvider provider
                 && provider.Capabilities.Supports(CanCapabilities.BusState))
             {
+                // 时效敏感路径（BusOff 恢复）不能只绕过 Manager 缓存：
+                // 驱动内部可能还有自己的采样复用窗口（Kvaser 默认 1s），
+                // 必须先强制驱动刷新一次，否则检出仍会被拖到秒级。
+                if (forceRefresh)
+                {
+                    var refresh = diagnostics.RefreshDiagnosticsAsync(channel, cancellationToken);
+                    if (refresh is not null)
+                        await refresh.ConfigureAwait(false);
+                    return await diagnostics.GetBusStateAsync(channel, cancellationToken).ConfigureAwait(false);
+                }
+
                 var cache = _busStateCaches.GetOrAdd(
                     channel, _ => new SnapshotCache<CanBusState>(_diagnosticsCacheTtl));
-                return cache.GetAsync(
+                return await cache.GetAsync(
                     ct => diagnostics.GetBusStateAsync(channel, ct),
                     cancellationToken,
-                    forceRefresh);
+                    forceRefresh: false).ConfigureAwait(false);
             }
-            return Task.FromResult(CanBusState.Unknown);
+            return CanBusState.Unknown;
         }
 
         /// <summary>

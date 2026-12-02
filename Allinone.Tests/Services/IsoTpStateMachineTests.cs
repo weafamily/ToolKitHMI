@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -119,9 +120,127 @@ namespace Allinone.Tests.Services
             await act.Should().ThrowAsync<UdsTransportException>();
         }
 
+        [Fact]
+        public async Task SendMultiFrame_FlowControlWait_IsRetriedUntilContinueToSend()
+        {
+            // P0-3：FC.WAIT 是正常流控，不能直接失败；每个 WAIT 重新开 N_Bs 窗口。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 0,
+                STminMs = 0,
+                N_BsTimeoutMs = 100
+            };
+
+            int receiveCalls = 0;
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => receiveCalls++ == 0
+                    ? BuildFlowControlRaw(0x31) // WAIT
+                    : BuildFlowControlRaw(0x30)); // CTS
+
+            var sent = new List<byte[]>();
+            adapterMock
+                .Setup(a => a.SendAsync(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sent.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            await sm.SendAsync(new byte[20], CancellationToken.None);
+
+            receiveCalls.Should().Be(2, "应先收到 WAIT，再收到 CTS");
+            sent.Should().HaveCount(3, "20 字节 = FF + 2 个 CF，FF 不能因 WAIT 被重发");
+            sent[0][0].Should().Be(0x10, "首帧 PCI");
+        }
+
+        [Fact]
+        public async Task ReceiveMultiFrame_WrongSequenceNumber_AbortsAndClearsPendingReceivers()
+        {
+            // P0-4：CF 序号错误必须立即中止，不能把错误帧拼进响应。
+            var config = new UdsConnectionConfig { FdFrame = false, FdBrs = false };
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.SendAsync(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            adapterMock
+                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(BuildClassicConsecutiveFrameRaw(seqNum: 2)); // 期望 1
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            var act = () => sm.ProcessResponseAsync(
+                BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 100, ct: CancellationToken.None);
+
+            (await act.Should().ThrowAsync<UdsTransportException>())
+                .WithMessage("*序列号*");
+            adapterMock.Verify(
+                a => a.ClearPendingReceivers(RxId), Times.AtLeastOnce,
+                "中止后必须清掉预注册的接收器，避免污染下一次请求");
+        }
+
+        [Fact]
+        public async Task ReceiveMultiFrame_BlockSize_ResendsFlowControlAtBlockBoundary()
+        {
+            // P0-5：接收方向必须按 BlockSize 续发 FC，否则 ECU 发完一块就停住。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 1,
+                STminMs = 0,
+                N_CrTimeoutMs = 100
+            };
+
+            int receiveCalls = 0;
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => receiveCalls++ == 0
+                    ? BuildClassicConsecutiveFrameRaw(seqNum: 1)
+                    : BuildClassicConsecutiveFrameRaw(seqNum: 2));
+
+            var sentFrames = new List<byte[]>();
+            adapterMock
+                .Setup(a => a.SendAsync(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sentFrames.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            // 14 字节 = FF(6) + CF1(7) + CF2(1)，BlockSize=1 需要 2 次 FC
+            var result = await sm.ProcessResponseAsync(
+                BuildClassicFirstFrameRaw(14), timeoutMs: 100, ct: CancellationToken.None);
+
+            result.Should().HaveCount(14);
+            sentFrames.Should().HaveCount(2, "初始 FC + 块边界 FC");
+            sentFrames[0][0].Should().Be(0x30);
+            sentFrames[1][0].Should().Be(0x30);
+            sentFrames[1][1].Should().Be(0x01, "续发 FC 的 BlockSize 应保持配置值");
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  辅助方法
-        // ═══════════════════════════════════════════════════════════
+        //═══════════════════════════════════════════════════════════
+
+        private static byte[] BuildFlowControlRaw(byte pci, byte blockSize = 0, byte stMin = 0)
+        {
+            var raw = new byte[8];
+            raw[0] = pci;
+            raw[1] = blockSize;
+            raw[2] = stMin;
+            return raw;
+        }
 
         /// <summary>构造经典 CAN 首帧（8 字节），携带 totalLen 指定的多帧总长度。</summary>
         private static byte[] BuildClassicFirstFrameRaw(int totalLen)

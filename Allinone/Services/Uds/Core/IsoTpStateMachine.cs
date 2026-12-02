@@ -144,20 +144,7 @@ namespace Allinone.Services.Uds.Core
 
                 try
                 {
-                    var fcRaw = await _adapter.ReceiveAsync(_rxId, ConfigN_BsMs, ct);
-                    LogFrame(IsoTpFrameDirection.Receive, _rxId, fcRaw);
-                    var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame);
-
-                    if (fc.Kind != IsoTpFrameKind.FlowControl)
-                        throw new UdsTransportException($"期望 FC 帧，收到 {fc.Kind}");
-
-                    switch (fc.FlowStatus)
-                    {
-                        case FlowStatus.ContinueToSend: break;
-                        case FlowStatus.Wait: throw new UdsTransportException("ECU 请求等待 (FC.WAIT)");
-                        case FlowStatus.Overflow: throw new UdsTransportException("ECU 流控溢出 (FC.OVFLW)");
-                    }
-
+                    var fc = await ReceiveFlowControlAsync(ConfigN_BsMs, ct);
                     blockSize = fc.BlockSize > 0 ? fc.BlockSize : (byte)ConfigBlockSize;
                     stMinDelayMs = ParseStMin(fc.STmin);
                     break;
@@ -205,11 +192,7 @@ namespace Allinone.Services.Uds.Core
 
                         try
                         {
-                            var nextFcRaw = await _adapter.ReceiveAsync(_rxId, ConfigN_BsMs, ct);
-                            LogFrame(IsoTpFrameDirection.Receive, _rxId, nextFcRaw);
-                            var nextFc = IsoTpFrameParser.Parse(nextFcRaw, FdFrame);
-                            if (nextFc.Kind != IsoTpFrameKind.FlowControl)
-                                throw new UdsTransportException($"期望 FC 帧，收到 {nextFc.Kind}");
+                            var nextFc = await ReceiveFlowControlAsync(ConfigN_BsMs, ct);
                             if (nextFc.FlowStatus != FlowStatus.ContinueToSend)
                                 throw new UdsTransportException($"流控错误: {nextFc.FlowStatus}");
                             blockCount = 0;
@@ -330,38 +313,86 @@ namespace Allinone.Services.Uds.Core
             // 与标准数据流一致，避免 ECU 以最快速度连续回传 CF 帧
             var (fcFrame, fcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
                 FlowStatus.ContinueToSend, (byte)ConfigBlockSize, (byte)ConfigSTminMs, FdFrame);
-            await _adapter.SendAsync(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
-            LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
+            try
+            {
+                await _adapter.SendAsync(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
+                LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
+            }
+            catch
+            {
+                _adapter.ClearPendingReceivers(_rxId);
+                Transition(IsoTpState.Idle);
+                throw;
+            }
 
             // ── 接收 CF ──
             Transition(IsoTpState.RecvCF);
             int seqNum = 1;
+            int blockSize = ConfigBlockSize;
+            int receivedInBlock = 0;
 
-            while (offset < totalLen)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                var cfRaw = await nextCfTask;
+                while (offset < totalLen)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var cfRaw = await nextCfTask;
 
-                if (cfRaw == null || cfRaw.Length < 1)
-                    throw new UdsTransportException("收到空 CF 帧");
+                    if (cfRaw == null || cfRaw.Length < 1)
+                        throw new UdsTransportException("收到空 CF 帧");
 
-                LogFrame(IsoTpFrameDirection.Receive, _rxId, cfRaw);
-                var cf = IsoTpFrameParser.Parse(cfRaw, FdFrame);
+                    LogFrame(IsoTpFrameDirection.Receive, _rxId, cfRaw);
+                    var cf = IsoTpFrameParser.Parse(cfRaw, FdFrame);
 
-                // 标准 CF 数据从 byte1 开始
-                int dataLen = Math.Min(cfRaw.Length - cfDataOffset, totalLen - offset);
-                if (offset + dataLen < totalLen)
-                    nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
+                    // ISO 15765-2：CF 必须帧类型正确且序号严格递增，否则必须中止本次传输。
+                    // 迟到的 FC/FF 若被当作 CF 复制，会静默污染最终响应。
+                    if (cf.Kind != IsoTpFrameKind.ConsecutiveFrame)
+                        throw new UdsTransportException(
+                            $"期望 CF 帧，收到 {cf.Kind} (PCI=0x{cf.Pci:X2})");
 
-                // 序列号检查（仅警告，不中断）
-                int expectedSeq = seqNum % 16;
-                int actualSeq = cf.SequenceNumber;
-                if (cf.Kind == IsoTpFrameKind.ConsecutiveFrame && actualSeq != expectedSeq)
-                    _log?.Warn($"[STM] CF 序列号不匹配: 期望 {expectedSeq}, 收到 {actualSeq}");
+                    int expectedSeq = seqNum & 0x0F;
+                    if (cf.SequenceNumber != expectedSeq)
+                        throw new UdsTransportException(
+                            $"CF 序列号错误: 期望 {expectedSeq}, 收到 {cf.SequenceNumber} (offset={offset}/{totalLen})");
 
-                Array.Copy(cfRaw, cfDataOffset, result, offset, dataLen);
-                offset += dataLen;
-                seqNum++;
+                    // 标准 CF 数据从 byte1 开始
+                    int available = cfRaw.Length - cfDataOffset;
+                    if (available <= 0)
+                        throw new UdsTransportException("CF 帧没有有效数据");
+
+                    int dataLen = Math.Min(available, totalLen - offset);
+                    Array.Copy(cfRaw, cfDataOffset, result, offset, dataLen);
+                    offset += dataLen;
+                    seqNum++;
+                    receivedInBlock++;
+
+                    if (offset >= totalLen)
+                        break;
+
+                    // 块边界：先预注册下一帧，再发送 FC，消除“FC 发出后 ECU 立即回 CF”的竞态。
+                    if (blockSize > 0 && receivedInBlock >= blockSize)
+                    {
+                        receivedInBlock = 0;
+                        nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
+
+                        var (blockFcFrame, blockFcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
+                            FlowStatus.ContinueToSend, (byte)blockSize, (byte)ConfigSTminMs, FdFrame);
+                        await _adapter.SendAsync(_txId, blockFcFrame, IsExtendedId(_txId), blockFcIsCanFd,
+                            blockFcIsCanFd && FdBrs, ct);
+                        LogFrame(IsoTpFrameDirection.Send, _txId, blockFcFrame);
+                    }
+                    else
+                    {
+                        nextCfTask = _adapter.ReceiveAsync(_rxId, cfTimeoutMs, ct);
+                    }
+                }
+            }
+            catch
+            {
+                // 中止/超时/序号错误时清掉已预注册的接收器，避免它吞掉下一次请求的响应。
+                _adapter.ClearPendingReceivers(_rxId);
+                Transition(IsoTpState.Idle);
+                throw;
             }
 
             Transition(IsoTpState.Done);
@@ -370,6 +401,44 @@ namespace Allinone.Services.Uds.Core
         }
 
         // ── 工具方法 ──
+
+        /// <summary>
+        /// 等待一个有效的 FC 帧。FC.WAIT 是 ISO 15765-2 的正常流控，
+        /// 每个 WAIT 重新开启一个 N_Bs 等待窗口；超过 WFTmax 才判定失败。
+        /// 超时（TimeoutException）由调用方决定是否重发 FF/重试。
+        /// </summary>
+        private async Task<IsoTpFrame> ReceiveFlowControlAsync(int timeoutMs, CancellationToken ct)
+        {
+            int waitFrames = 0;
+            while (true)
+            {
+                var fcRaw = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                LogFrame(IsoTpFrameDirection.Receive, _rxId, fcRaw);
+                var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame);
+
+                if (fc.Kind != IsoTpFrameKind.FlowControl)
+                    throw new UdsTransportException($"期望 FC 帧，收到 {fc.Kind}");
+
+                switch (fc.FlowStatus)
+                {
+                    case FlowStatus.ContinueToSend:
+                        return fc;
+
+                    case FlowStatus.Wait:
+                        if (++waitFrames > UdsTiming.MaxFCWaitFrames)
+                            throw new UdsTransportException(
+                                $"ECU 连续返回 FC.WAIT，超过 WFTmax={UdsTiming.MaxFCWaitFrames}");
+                        _log?.Debug($"[STM] 收到 FC.WAIT ({waitFrames}/{UdsTiming.MaxFCWaitFrames})，继续等待 N_Bs");
+                        continue;
+
+                    case FlowStatus.Overflow:
+                        throw new UdsTransportException("ECU 流控溢出 (FC.OVFLW)");
+
+                    default:
+                        throw new UdsTransportException($"未知流控状态: {fc.FlowStatus}");
+                }
+            }
+        }
 
         /// <summary>
         /// 解析 ECU 流控帧中的 STmin 字段为连续帧发送间隔（毫秒）。
