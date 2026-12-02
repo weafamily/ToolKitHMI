@@ -18,6 +18,18 @@ namespace Allinone.Services.Uds.Core
         public static int GetFirstFrameMaxData(bool fdFrame) =>
             fdFrame ? UdsTiming.CanFdFirstFrameMaxData : UdsTiming.FirstFrameMaxData;
 
+        /// <summary>
+        /// 按 PDU 总长获取首帧净荷容量：FF_DL &gt; 4095 时使用 32 位转义首帧，
+        /// PCI 占 6 字节（0x10,0x00 + 4 字节 FF_DL），净荷从 byte6 开始。
+        /// 经典 CAN 8 字节帧仅剩 2 字节净荷，CAN FD 64 字节帧剩 58 字节。
+        /// </summary>
+        public static int GetFirstFrameMaxData(bool fdFrame, int totalLen)
+        {
+            if (totalLen <= UdsTiming.MaxPduSize)
+                return GetFirstFrameMaxData(fdFrame);
+            return fdFrame ? UdsTiming.CanFdFrameSize - 6 : 2;
+        }
+
         /// <summary>获取连续帧最大数据长度</summary>
         public static int GetConsecutiveFrameMaxData(bool fdFrame) =>
             fdFrame ? UdsTiming.CanFdConsecutiveFrameMaxData : UdsTiming.ConsecutiveFrameMaxData;
@@ -85,17 +97,35 @@ namespace Allinone.Services.Uds.Core
         /// </summary>
         public static (byte[] frame, bool isCanFd) EncodeFirstFrame(byte[] data, int totalLen, bool fdFrame)
         {
-            int ffMaxData = GetFirstFrameMaxData(fdFrame);
+            // FF_DL > 4095（仅 CAN FD 合法）：使用 32 位转义首帧
+            //   [0x10, 0x00, FF_DL(4B 大端), data...]，数据从 byte6 开始。
+            // 12 位 FF_DL 无法表达该长度；经典 CAN 仍由状态机按 MaxPduSize 拒绝。
+            bool escape = totalLen > UdsTiming.MaxPduSize;
+            int ffMaxData = GetFirstFrameMaxData(fdFrame, totalLen);
             int firstDataLen = Math.Min(data.Length, ffMaxData);
-            int needed = 2 + firstDataLen;
+            int pciLen = escape ? 6 : 2;
+            int needed = pciLen + firstDataLen;
             int frameSize = fdFrame
                 ? Math.Max(8, UdsTiming.GetValidCanFdLength(needed))
                 : GetFrameSize(fdFrame);
 
             var frame = new byte[frameSize];
-            frame[0] = (byte)(((byte)IsoTpPciType.FirstFrame << 4) | ((totalLen >> 8) & 0x0F));
-            frame[1] = (byte)(totalLen & 0xFF);
-            Array.Copy(data, 0, frame, 2, firstDataLen);
+            if (escape)
+            {
+                frame[0] = (byte)((byte)IsoTpPciType.FirstFrame << 4); // 低 4 位 = 0
+                frame[1] = 0x00;
+                frame[2] = (byte)(totalLen >> 24);
+                frame[3] = (byte)(totalLen >> 16);
+                frame[4] = (byte)(totalLen >> 8);
+                frame[5] = (byte)totalLen;
+                Array.Copy(data, 0, frame, 6, firstDataLen);
+            }
+            else
+            {
+                frame[0] = (byte)(((byte)IsoTpPciType.FirstFrame << 4) | ((totalLen >> 8) & 0x0F));
+                frame[1] = (byte)(totalLen & 0xFF);
+                Array.Copy(data, 0, frame, 2, firstDataLen);
+            }
             if (fdFrame)
             {
                 for (int i = needed; i < frameSize; i++)

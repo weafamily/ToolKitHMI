@@ -92,6 +92,55 @@ namespace Allinone.Tests.Services
             probe.ReceiveCount.Should().Be(1, "FF 后必须等待一次 FC 流控帧");
         }
 
+        [Fact]
+        public void ISO14229_TP_FF_02_CanFdPduOver4095_Encodes32BitEscapeFirstFrame()
+        {
+            // FF_DL > 4095 必须使用 32 位转义首帧：[0x10,0x00,FF_DL(4B 大端),data...]
+            var data = Enumerable.Range(0, 5000).Select(i => (byte)(i & 0xFF)).ToArray();
+
+            var (ff, isCanFd) = IsoTpFrameEncoder.EncodeFirstFrame(data, data.Length, fdFrame: true);
+
+            isCanFd.Should().BeTrue();
+            ff.Length.Should().Be(64, "转义首帧按 6 字节 PCI + 58 字节净荷取 64 字节 DLC");
+            ff[0].Should().Be(0x10, "PCI=FirstFrame 且低 4 位为 0（转义标志）");
+            ff[1].Should().Be(0x00, "转义首帧 byte1 必须为 0");
+            ff.Skip(2).Take(4).Should().Equal(new byte[] { 0x00, 0x00, 0x13, 0x88 }, "FF_DL=5000 大端");
+
+            var parsed = IsoTpFrameParser.Parse(ff, useCanFd: true);
+            parsed.IsFirstFrame.Should().BeTrue();
+            parsed.TotalLen.Should().Be(5000);
+            parsed.Data.Should().Equal(data.Take(58), "转义首帧净荷从 byte6 开始");
+        }
+
+        [Fact]
+        public async Task ISO14229_TP_FF_03_CanFdPduOver4095_SendsEscapeFirstFrameAndAllConsecutiveFrames()
+        {
+            var probe = new AdapterProbe();
+            var fc = IsoTpFrameEncoder.EncodeFlowControl(FlowStatus.ContinueToSend, 0, 0, fdFrame: true).frame;
+            var sm = new IsoTpStateMachine(probe.BuildMock(() => fc).Object,
+                new UdsConnectionConfig { FdFrame = true, FdBrs = true, STminMs = 0 }, TxId, RxId);
+            var data = Enumerable.Range(0, 5000).Select(i => (byte)(i & 0xFF)).ToArray();
+
+            await sm.SendAsync(data, CancellationToken.None);
+
+            // 58 字节首帧净荷 + N 个 63 字节 CF
+            probe.SentFrames.Should().HaveCount(1 + (5000 - 58 + 62) / 63);
+            var ff = IsoTpFrameParser.Parse(probe.SentFrames[0], useCanFd: true);
+            ff.IsFirstFrame.Should().BeTrue("超 4095 字节仍应识别为首帧");
+            ff.TotalLen.Should().Be(5000);
+
+            var reassembled = new List<byte>(ff.Data);
+            for (int i = 1; i < probe.SentFrames.Count; i++)
+            {
+                var cf = IsoTpFrameParser.Parse(probe.SentFrames[i], useCanFd: true);
+                cf.Kind.Should().Be(IsoTpFrameKind.ConsecutiveFrame);
+                cf.SequenceNumber.Should().Be(i & 0x0F);
+                reassembled.AddRange(cf.Data);
+            }
+            // 全部首帧 + CF 拼接后必须与原始 PDU 一致（末帧 FD 填充在 5000 字节之后，被 Take 截掉）
+            reassembled.Take(5000).Should().Equal(data);
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  TP-STMIN：STmin 解码映射（private ParseStMin）
         // ═══════════════════════════════════════════════════════════

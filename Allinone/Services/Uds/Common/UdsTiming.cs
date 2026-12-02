@@ -122,8 +122,17 @@ namespace Allinone.Services.Uds.Common
             return CanFdFrameSize;
         }
 
-        /// <summary>ISO-TP 最大传输单元 (4095 字节)</summary>
+        /// <summary>经典 CAN 的 ISO-TP 最大传输单元 (12 位 FF_DL = 4095 字节)</summary>
         public const int MaxPduSize = 4095;
+
+        /// <summary>
+        /// CAN FD 的 PDU 上限 — FF_DL 超过 4095 时使用 32 位转义首帧，协议可表达至 4GiB；
+        /// 此处按客户端内存护栏取 1MiB（远超常规诊断/刷写单块长度）。
+        /// </summary>
+        public const int MaxCanFdPduSize = 1024 * 1024;
+
+        /// <summary>按帧格式返回 PDU 上限：经典 CAN 12 位 FF_DL；CAN FD 可用 32 位转义格式。</summary>
+        public static int GetMaxPduSize(bool fdFrame) => fdFrame ? MaxCanFdPduSize : MaxPduSize;
 
         /// <summary>Tester Present 默认间隔</summary>
         public static readonly TimeSpan DefaultTesterPresentInterval = TimeSpan.FromSeconds(3);

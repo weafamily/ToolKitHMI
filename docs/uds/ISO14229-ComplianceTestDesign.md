@@ -75,7 +75,7 @@
 | S3Client | 4000ms < min(P2*, S3Server) | ISO 14229-2 |
 | TesterPresent 间隔 | 3000ms，功能寻址 0x7DF + SPR | §8.3 项目规则 |
 | ISO-TP | N_As/N_Ar=25ms、N_Bs/N_Br/N_Cs/N_Cr=75ms、STmin=10ms、BS=0（不限） | ISO 15765-2 |
-| 帧容量 | SF≤7/62B、FF≤6/62B、CF≤7/63B、最大 PDU 4095B | ISO 15765-2:2016 |
+| 帧容量 | SF≤7/62B、FF≤6/62B（CAN FD 超 4095B 用 32 位转义首帧，净荷 58B）、CF≤7/63B、最大 PDU 经典 CAN 4095B / CAN FD 1MiB | ISO 15765-2:2016 |
 | STmin 解码 | 0x00-0x7F=ms、0xF1-0xF9=100μs、0x80-0xEF/0xFA-0xFF 保留→回退配置默认（IsoTpStateMachine.cs:428-446） | ISO 15765-2 §9.2.3 |
 
 ### 3.5 既有测试资产（不重复造轮子）
@@ -216,7 +216,7 @@
 | ISO14229-TP-FC-01/02 | FC=WT / OVFLW | 两者均抛 UdsTransportException（WT：「ECU 请求等待 (FC.WAIT)」IsoTpStateMachine.cs:205；OVFLW：:206——与设计"WT 等待后继续"不同，已按实际断言） |
 | ISO14229-TP-NBS-01 | FC 超时（N_Bs=75ms） | 传输失败，释放资源 |
 | ISO14229-TP-CF-01 | CF 序号回绕（0xF→0x0） | 正确重组 |
-| ISO14229-TP-LEN-01 | PDU > 4095B | 客户端拒绝（MaxPduSize） |
+| ISO14229-TP-LEN-01 | 经典 CAN PDU > 4095B | 客户端拒绝（MaxPduSize）；CAN FD 走 32 位转义首帧，上限 MaxCanFdPduSize=1MiB |
 
 ### 5.6 VM 指令入口（衔接，不重复）
 

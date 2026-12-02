@@ -74,6 +74,6 @@
     { "id": "ISO14229-TP-FC-02", "layer": "Transport", "requirement": "流控 OVFLW 抛传输异常", "tests": ["ISO14229_TP_FC_02"] },
     { "id": "ISO14229-TP-NBS-01", "layer": "Transport", "requirement": "流控超时 N_Bs 失败并释放资源", "tests": ["ISO14229_TP_NBS_01"] },
     { "id": "ISO14229-TP-CF-01", "layer": "Transport", "requirement": "连续帧序号 0xF→0x0 回绕重组", "tests": ["ISO14229_TP_CF_01"] },
-    { "id": "ISO14229-TP-LEN-01", "layer": "Transport", "requirement": "PDU 超过 4095 字节拒绝", "tests": ["ISO14229_TP_LEN_01"] }
+    { "id": "ISO14229-TP-LEN-01", "layer": "Transport", "requirement": "经典 CAN PDU 超过 4095 字节拒绝（CAN FD 用 32 位转义首帧，上限 1MiB）", "tests": ["ISO14229_TP_LEN_01"] }
   ]
 }

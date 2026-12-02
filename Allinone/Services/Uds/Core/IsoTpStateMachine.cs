@@ -127,11 +127,13 @@ namespace Allinone.Services.Uds.Core
 
         private async Task SendMultiFrameAsync(byte[] data, CancellationToken ct)
         {
-            if (data.Length > UdsTiming.MaxPduSize)
-                throw new UdsTransportException($"PDU 长度 {data.Length} 超过上限 {UdsTiming.MaxPduSize}");
+            // 经典 CAN 的 FF_DL 只有 12 位（4095）；CAN FD 可用 32 位转义首帧承载更大 PDU
+            int maxPduSize = UdsTiming.GetMaxPduSize(FdFrame);
+            if (data.Length > maxPduSize)
+                throw new UdsTransportException($"PDU 长度 {data.Length} 超过上限 {maxPduSize}");
 
             int totalLen = data.Length;
-            int ffMaxData = IsoTpFrameEncoder.GetFirstFrameMaxData(FdFrame);
+            int ffMaxData = IsoTpFrameEncoder.GetFirstFrameMaxData(FdFrame, totalLen);
             int cfMaxData = IsoTpFrameEncoder.GetConsecutiveFrameMaxData(FdFrame);
 
             // ── FF ──
@@ -299,7 +301,7 @@ namespace Allinone.Services.Uds.Core
             // 每帧接收都重新开一个 N_Cr 窗口，ECU 单帧拖过 N_Cr 即判定传输中断。
             int nCrTimeoutMs = ConsecutiveFrameTimeoutMs(cfTimeoutMs);
             int totalLen = ff.TotalLen;
-            if (totalLen <= 0 || totalLen > UdsTiming.MaxPduSize)
+            if (totalLen <= 0 || totalLen > UdsTiming.GetMaxPduSize(FdFrame))
                 throw new UdsTransportException($"多帧响应长度异常: {totalLen}");
 
             var result = new byte[totalLen];
