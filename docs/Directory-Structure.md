@@ -175,6 +175,8 @@ Allinone.sln
 | 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | 域架构总览 `XXX_ARCHITECTURE.md`（UPPER_SNAKE）；其他设计/合规/记录 `Xxx-Yyy.md` |
 | 样式说明文档 | `docs/styles/` | `XxxStyles_README.md` |
 | 使用指南 | `docs/guides/` | `UsageGuide-Xxx.md` |
+| Agent 按任务读取的项目规范（沿用 AGENTS § 编号） | `docs/agent/` | `Xxx-Rules.md` |
+| Devin 项目技能入口（工具发现所需的元数据，非业务文档） | `.devin/skills/{技能名}/` | `SKILL.md`；该目录按工具约定允许只有一个入口 |
 | 实施计划 / 计划模板 | `docs/` 根 | `Xxx-Plan.md` / `Plan-Template.md` |
 | 外部参考文件（DBC/PDF 等） | `TestResources/{用途}/` | 按来源分子目录 |
 
