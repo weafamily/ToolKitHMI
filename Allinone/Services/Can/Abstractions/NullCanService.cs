@@ -103,6 +103,12 @@ namespace Allinone.Services.Can.Abstractions
         public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1L);
 
+        /// <summary>错误帧计数及来源均不可用。</summary>
+        public Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+            int channel,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
+
         /// <summary>本节点发送错误事件计数不可用。</summary>
         public Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1L);

@@ -234,8 +234,8 @@ namespace Allinone.Tests.Services
                 new ScriptedFrame(0x7E8, 8, (int)Canlib.canMSG_STD, new byte[8]),                          // 正常 STD → 通过
                 new ScriptedFrame(0x1D, 8, (int)(Canlib.canMSG_NERR | Canlib.canMSG_STD), new byte[8]),    // NERR → 保留
                 new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSG_ERROR_FRAME, new byte[8]),                  // 错误帧 → 丢弃
-                new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSGERR_OVERRUN, new byte[8]),                   // 溢出位 → 保留并上报
-                new ScriptedFrame(0x7FF, 8, (int)Canlib.canMSG_TXACK, new byte[8]),                        // TXACK → 以 Tx 方向投递
+                new ScriptedFrame(0x7FF, 8, (int)(Canlib.canMSG_STD | Canlib.canMSGERR_OVERRUN), new byte[8]), // 溢出位 → 保留并上报
+                new ScriptedFrame(0x7FF, 8, (int)(Canlib.canMSG_STD | Canlib.canMSG_TXACK), new byte[8]),      // TXACK → 以 Tx 方向投递
                 new ScriptedFrame(0x7E8, 64, (int)(Canlib.canFDMSG_FDF | Canlib.canMSG_STD), new byte[64]), // 正常 FD → 通过
                 new ScriptedFrame(0x18DAF100, 8, (int)Canlib.canMSG_EXT, new byte[8]),                     // 正常 EXT → 通过
             };
@@ -330,8 +330,11 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task StartReceiveHardwareAsync_RtrFdFrame_Dropped_AndBusErrorRaised()
+        public async Task StartReceiveHardwareAsync_RtrFdFrame_DroppedAndCountedWithoutBusError()
         {
+            // 实测 20261203_092103425：flags=0xF64C9（RTR + FDF/BRS/ESI + TXRQ/TXACK）
+            // 这类条目在物理层不可能成立，且 errFrame/TEC/REC 无变化；
+            // 只能计入 badMsgEntry 丢弃，不得上报为 BusError（否则 UI 错误事件虚增）。
             var script = new[]
             {
                 new ScriptedFrame(0x456, 8,
@@ -346,17 +349,17 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "rtr-fd-test", (_, msg) => received.Add(msg.Id)));
 
-            var busError = new TaskCompletionSource<CanBusError>(TaskCreationOptions.RunContinuationsAsynchronously);
-            service.BusError += (_, e) => busError.TrySetResult(e);
+            var errors = new ConcurrentBag<CanBusError>();
+            service.BusError += (_, e) => errors.Add(e);
 
             await StartReceiveAsync(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
 
-            var error = await busError.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            error.Kind.Should().Be(CanBusErrorKind.ErrorFrame);
-            error.Detail.Should().Contain("RTR");
             received.Should().BeEmpty("RTR + FD 非法组合不得进入业务链路");
+            errors.Should().BeEmpty("异常条目不得上报为总线错误");
+            GetCounter(rt, "MalformedMessages").Should().Be(1);
         }
 
         [Fact]
@@ -592,6 +595,248 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task StartReceiveHardwareAsync_MalformedErrorFrameEntry_IsDroppedAndCounted()
+        {
+            // 实测日志 20261203_082115691：canRead 返回 flags=0x55833EAC 的“错误帧”条目，
+            // 同时置位 FD 位、TX 专用位、STUFF|FORM|CRC|OVERRUN，而 errFrame 恒为 16、TEC/REC=0。
+            // 该组合按 canstat.h 位定义不可能成立，必须丢弃且不得上报为总线错误。
+            var script = new[]
+            {
+                new ScriptedFrame(0, 0, unchecked((int)0x55833EAC), Array.Empty<byte>(),
+                    TimestampMs: 195_807_441),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var errors = new ConcurrentBag<CanBusError>();
+            service.BusError += (_, error) => errors.Add(error);
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            errors.Should().BeEmpty("字段不自洽的错误帧条目对应的硬件错误计数并未变化，不得计入总线错误");
+            GetMalformedErrorEntries(rt).Should().Be(1, "丢弃条目需要计数，便于与 errFrame 对账");
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_ErrorFrameWithMultipleTypeBits_IsDropped()
+        {
+            // 单个错误帧只能对应一种错误类型；STUFF+FORM 并存属于驱动异常条目。
+            var script = new[]
+            {
+                new ScriptedFrame(0, 0,
+                    (int)(Canlib.canMSG_ERROR_FRAME | Canlib.canMSGERR_STUFF | Canlib.canMSGERR_FORM),
+                    Array.Empty<byte>(), TimestampMs: 1_000_000),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var errors = new ConcurrentBag<CanBusError>();
+            service.BusError += (_, error) => errors.Add(error);
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            errors.Should().BeEmpty("多个互斥错误类型并存不是合法的错误帧条目");
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_ErrorFrameWithSingleSubtype_IsReported()
+        {
+            var script = new[]
+            {
+                new ScriptedFrame(0, 0,
+                    (int)(Canlib.canMSG_ERROR_FRAME | Canlib.canMSGERR_STUFF),
+                    Array.Empty<byte>(), TimestampMs: 1_000_000),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var errors = new ConcurrentBag<CanBusError>();
+            service.BusError += (_, error) => errors.Add(error);
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            var errorFrame = errors.Single(e => e.Kind == CanBusErrorKind.ErrorFrame);
+            errorFrame.ErrorFrameKind.Should().Be(CanErrorFrameKind.Stuff,
+                "单类型错误帧条目必须按原样上报");
+            errorFrame.RawMessageFlags.Should().Be(
+                (uint)(Canlib.canMSG_ERROR_FRAME | Canlib.canMSGERR_STUFF));
+        }
+
+        [Fact]
+        public void IsPlausibleErrorFrame_RejectsImpossibleCombinations()
+        {
+            int ef = (int)Canlib.canMSG_ERROR_FRAME;
+
+            IsPlausibleErrorFrame(ef).Should().BeTrue("实测真实 ACK 错误帧仅置位 ERROR_FRAME");
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSGERR_STUFF).Should().BeTrue();
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSGERR_OVERRUN).Should().BeTrue("overrun 位与错误类型正交");
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSGERR_BIT0 | (int)Canlib.canMSGERR_BIT1)
+                .Should().BeTrue("canMSGERR_BIT(0xC000) 是便捷值");
+
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSGERR_STUFF | (int)Canlib.canMSGERR_FORM)
+                .Should().BeFalse("单个错误帧只能对应一种错误类型");
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSGERR_STUFF | (int)Canlib.canMSGERR_BIT1)
+                .Should().BeFalse("位错误与填充错误互斥");
+            IsPlausibleErrorFrame(ef | (int)Canlib.canFDMSG_FDF).Should().BeFalse("错误帧不是 CAN FD 数据帧");
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSG_SINGLE_SHOT).Should().BeFalse("SINGLE_SHOT 仅用于发送");
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSG_ABL).Should().BeFalse("ABL 必须伴随 TXNACK");
+            IsPlausibleErrorFrame(ef | (int)Canlib.canMSG_LOCAL_TXACK).Should().BeFalse("LOCAL_TXACK 必须伴随 TXACK");
+            IsPlausibleErrorFrame(unchecked((int)0x55833EAC)).Should().BeFalse("实测驱动异常条目");
+        }
+
+        private static bool IsPlausibleErrorFrame(int flags)
+        {
+            var method = typeof(KvaserCanService).GetMethod("IsPlausibleErrorFrame",
+                BindingFlags.Static | BindingFlags.NonPublic)!;
+            return (bool)method.Invoke(null, [flags])!;
+        }
+
+        private static long GetMalformedErrorEntries(object rt) =>
+            (long)rt.GetType().GetField("MalformedErrorEntries")!.GetValue(rt)!;
+
+        private static long GetMalformedMessages(object rt) =>
+            (long)rt.GetType().GetField("MalformedMessages")!.GetValue(rt)!;
+
+        private static long GetCounter(object rt, string fieldName) =>
+            (long)rt.GetType().GetField(fieldName)!.GetValue(rt)!;
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_EntryWithoutFormatBits_IsDroppedAndCounted()
+        {
+            // 实测 20261203_092817489：09:28:41 收到 flags=0x0 id=0x0 dlc=0 ts=126 的条目，
+            // 既无 STD 也无 EXT，却被投递为 0x000 报文（旧校验未要求格式位）。
+            var script = new[]
+            {
+                new ScriptedFrame(0x000, 0, 0x0, Array.Empty<byte>(), TimestampMs: 126),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var received = new ConcurrentBag<uint>();
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "no-format", (_, msg) => received.Add(msg.Id)));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            received.Should().BeEmpty("缺少 STD/EXT 格式位的条目不是有效报文");
+            GetCounter(rt, "MalformedMessages").Should().Be(1);
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_TimestampRegressionEntry_IsDeliveredWithArrivalTime()
+        {
+            // 实测 20261203_095432121：flags=0x30002 id=0x5FF dlc=64 ts=164，而上一帧 ts=4769931，
+            // 字段完全合法、仅驱动时间戳瞬间回跳。改为用到达时刻修正后投递，不丢真实数据。
+            var script = new[]
+            {
+                new ScriptedFrame(0x123, 1, (int)Canlib.canMSG_STD, new byte[] { 0xAA }, TimestampMs: 10_000_000),
+                new ScriptedFrame(0x5FF, 64, (int)(Canlib.canMSG_STD | Canlib.canFDMSG_FDF), new byte[64], TimestampMs: 164),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var received = new ConcurrentQueue<(uint Id, long Time)>();
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "ts-regress", (_, msg) => received.Enqueue((msg.Id, msg.TimestampUs))));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            var frames = received.ToArray();
+            frames.Should().HaveCount(2, "时间戳回跳的真实帧必须保留");
+            frames[0].Id.Should().Be(0x123u);
+            frames[1].Id.Should().Be(0x5FFu);
+            frames[1].Time.Should().BeGreaterThanOrEqualTo(frames[0].Time, "修正后的时间应为到达时刻");
+            GetCounter(rt, "TimestampCorrections").Should().Be(1);
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_ZeroTimestampMessage_IsDroppedAndCounted()
+        {
+            // 实测 20261203_090819787：驱动异常条目 flags=0x7 id=0x2 dlc=0 ts=0；
+            // 正常运行中硬件时间戳不会为 0（同日志所有有效帧 ts≥149793），ts=0 的普通条目必须丢弃，
+            // 否则会以合法小 ID 混入报文列表（例如 0x000/0x003）。
+            var script = new[]
+            {
+                new ScriptedFrame(0x123, 1, (int)Canlib.canMSG_STD, new byte[] { 0xAA }, TimestampMs: 0),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var received = new ConcurrentBag<uint>();
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "zero-ts", (_, msg) => received.Add(msg.Id)));
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            received.Should().BeEmpty("时间戳为 0 的条目属于驱动异常条目，不能投递");
+            GetCounter(rt, "MalformedMessages").Should().Be(1);
+            GetCounter(rt, "InvalidTimestampMessages").Should().Be(1);
+        }
+
+        [Fact]
+        public async Task StartReceiveHardwareAsync_UndefinedMessageEntry_IsDroppedAndCounted()
+        {
+            // 实测日志 20261203_083621087：08:37:58 一条 flags=0xE08BE4D0、id=0x0 的普通条目
+            // 同时触发了 NERR(ControllerStatus) 与“消息标志包含错误位”两条事件。
+            // 该 flags 含未定义位(0x80000000/0x00800000)与 STUFF/FORM/CRC/位错误位，且无 ERROR_FRAME，
+            // 属于驱动异常条目，必须整体丢弃，不能产生任何事件，也不能投递为报文。
+            var script = new[]
+            {
+                new ScriptedFrame(0, 0, unchecked((int)0xE08BE4D0), Array.Empty<byte>(),
+                    TimestampMs: 92_119_123),
+            };
+
+            var service = new KvaserCanService(_logMock.Object);
+            var (_, rt, rtCts) = InjectChannel(service);
+            InjectFrameReader(service, script, this);
+
+            var received = new ConcurrentBag<uint>();
+            var errors = new ConcurrentBag<CanBusError>();
+            service.AttachObserver(ObserverExtensions.CreateMessageObserver(
+                "undefined-msg", (_, msg) => received.Add(msg.Id)));
+            service.BusError += (_, error) => errors.Add(error);
+
+            await StartReceiveAsync(service, 0, rtCts.Token);
+            var rxTask = GetReceiveTask(rt);
+            if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+            received.Should().BeEmpty("字段未定义的条目不是有效报文");
+            errors.Should().BeEmpty("字段未定义的条目不得产生 NERR/消息错误事件");
+            GetMalformedMessages(rt).Should().Be(1, "丢弃条目需要计数，便于与 errFrame 对账");
+        }
+
+        [Fact]
         public void IsPlausibleMessage_RejectsContradictoryDriverEntries()
         {
             int std = (int)Canlib.canMSG_STD;
@@ -606,7 +851,7 @@ namespace Allinone.Tests.Services
 
             IsPlausibleMessage(std, 0x123).Should().BeTrue();
             IsPlausibleMessage(ext, 0x18DAF100).Should().BeTrue();
-            IsPlausibleMessage(0, 0x7FF).Should().BeTrue("部分驱动不设置 STD 标志，按标准帧处理");
+            IsPlausibleMessage(0, 0x7FF).Should().BeFalse("实测 flags=0x0 id=0x0 为驱动异常条目，不能缺少格式位");
 
             IsPlausibleMessage(std | ext, 0x123).Should().BeFalse("STD/EXT 互斥");
             IsPlausibleMessage(rtr | fdf, 0x123).Should().BeFalse("RTR 不能与 CAN FD 并存");
@@ -616,8 +861,23 @@ namespace Allinone.Tests.Services
             IsPlausibleMessage(std, 0x800).Should().BeFalse("标准帧 ID 上限 0x7FF");
             IsPlausibleMessage(ext, 0x20000000).Should().BeFalse("扩展帧 ID 上限 0x1FFFFFFF");
 
-            IsPlausibleMessage(txRq | txAck, 0x123).Should().BeTrue();
-            IsPlausibleMessage(txNack | abl, 0x123).Should().BeTrue();
+            IsPlausibleMessage(std | txRq | txAck, 0x123).Should().BeTrue();
+            IsPlausibleMessage(std | txNack | abl, 0x123).Should().BeTrue();
+
+            // 未定义/保留位：实测驱动异常条目出现过 0x80000000/0x40000000/0x00800000 等
+            IsPlausibleMessage(std, 0x123).Should().BeTrue("合法条目不受新增规则影响");
+            IsPlausibleMessage(unchecked((int)0x80000000), 0x123).Should().BeFalse("保留位不可出现");
+            IsPlausibleMessage(0x00800000, 0x123).Should().BeFalse("FD 区未定义位不可出现");
+            IsPlausibleMessage(std | (int)Canlib.canMSGERR_OVERRUN, 0x123)
+                .Should().BeTrue("官方：overrun 位附加在溢出后第一条普通消息上");
+
+            // 错误类型位只能随 ERROR_FRAME 上报（官方《Bus Errors》）
+            IsPlausibleMessage(std | (int)Canlib.canMSGERR_STUFF, 0x123)
+                .Should().BeFalse("普通消息不应携带填充错误位");
+            IsPlausibleMessage(std | (int)Canlib.canMSGERR_CRC, 0x123)
+                .Should().BeFalse("普通消息不应携带 CRC 错误位");
+            IsPlausibleMessage(unchecked((int)0xE08BE4D0), 0x0)
+                .Should().BeFalse("实测驱动异常条目：未定义位 + 错误类型位并存");
         }
 
         private static bool IsPlausibleMessage(int flags, int id)

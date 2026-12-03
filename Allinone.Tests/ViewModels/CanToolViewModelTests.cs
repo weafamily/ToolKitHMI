@@ -74,8 +74,8 @@ public class CanToolViewModelTests
             _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
             _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(0.0);
-            _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(-1L);
+            _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
             _canManagerMock.Setup(m => m.GetLocalTxErrorCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(-1L);
             _canManagerMock.Setup(m => m.RefreshDiagnosticsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -441,7 +441,8 @@ public class CanToolViewModelTests
 
         await DispatcherHelper.InvokeAsync(async () =>
         {
-            vm.CanfdSupported = true;              // 自动选中 2M 并开启 BRS
+            vm.CanfdSupported = true;              // 自动选中 2M（BRS 不再联动）
+            vm.BrsEnabled = true;                  // BRS 需显式开启
             vm.SendFrameFormat = CanFrameFormat.CANFD;
             vm.SendIsExtended = true;              // 低 ID 也允许扩展帧
             vm.IsBusOn = true;
@@ -458,6 +459,26 @@ public class CanToolViewModelTests
         sent!.IsCanFd.Should().BeTrue("Canfd 勾选 + FD 帧类型 → 按 CAN FD 报文发送");
         sent.IsExtended.Should().BeTrue("IsExtFrame 勾选 → 发送 29 位扩展帧");
         sent.BitRateSwitch.Should().BeTrue("Brs 勾选 → 携带比特率切换标志");
+    }
+
+    [Fact]
+    public async Task BrsCheckbox_EnabledOnlyWhenFrameFormatIsCanFd()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
+            vm.BrsEnabled = true;
+
+            vm.SendFrameFormat = CanFrameFormat.CAN;
+            vm.IsBrsEnabled.Should().BeFalse("经典帧没有 BRS 位，BRS 应禁用");
+            vm.BrsEnabled.Should().BeFalse("切到经典 CAN 应强制清除 BRS");
+
+            vm.SendFrameFormat = CanFrameFormat.CANFD;
+            vm.IsBrsEnabled.Should().BeTrue("CAN FD 帧才允许选择 BRS");
+            vm.BrsEnabled.Should().BeFalse("清除后切回 FD 不自动恢复，需用户显式勾选");
+        });
     }
 
     /// <summary>
@@ -478,7 +499,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(100); // 等待 Background 优先级的 UI 更新落地
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Crc [总线] T+0.000000");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Crc [总线]");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -487,7 +508,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300); // 越过 200ms UI 限频窗口
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Ack [本节点TX] T+0.000001 (TX 1 / 状态 0 / 对端 1)");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Ack [本节点TX] (TX 1 / 状态 0 / 对端 1)");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -496,7 +517,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [对端/总线] T+0.000002 (TX 1 / 状态 0 / 对端 2)");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) (TX 1 / 状态 0 / 对端 2)");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -504,7 +525,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("Restart [本节点] T+0.000003 (TX 1 / 状态 1 / 对端 2)");
+        vm.LastBusErrorText.Should().Be("Restart [本节点] (TX 1 / 状态 1 / 对端 2)");
 
         vm.BusErrorKindsText.Should().Be("ErrorFrame/Ack 1 / ErrorFrame/Crc 1 / ErrorFrame/Other(inferred) 1");
         vm.GetRecentBusErrors().Should().HaveCount(4);
@@ -598,8 +619,8 @@ public class CanToolViewModelTests
     public async Task QueryErrorFrameCount_Success_UpdatesText()
     {
         var vm = await CreateViewModelAsync();
-        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(5L);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(5L, CanErrorFrameCountSource.Statistics));
 
         Task? queryTask = null;
         await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
@@ -607,8 +628,24 @@ public class CanToolViewModelTests
         await WaitForAsync(() => vm.ErrorFrameCount == 5, TimeSpan.FromSeconds(5));
 
         vm.ErrorFrameText.Should().Be("5 / --");
-        _canManagerMock.Verify(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()),
+        _canManagerMock.Verify(m => m.GetErrorFrameCountDetailAsync(0, It.IsAny<CancellationToken>()),
             Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task QueryErrorFrameCount_FallbackSource_AppendsCallbackMarker()
+    {
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(7L, CanErrorFrameCountSource.FallbackEvents));
+
+        Task? queryTask = null;
+        await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
+        await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => vm.ErrorFrameCount == 7, TimeSpan.FromSeconds(5));
+
+        vm.ErrorFrameText.Should().Be("7 (回调) / --",
+            "统计不可用回退回调事件时必须标注口径，避免与官方统计混淆");
     }
 
     [Fact]
@@ -617,14 +654,14 @@ public class CanToolViewModelTests
         var vm = await CreateViewModelAsync();
 
         // 先成功查询一次（ErrorFrameCount 从 -1 变为 5），确保后续降级是真实状态回退而非初始值
-        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(5L);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(5L, CanErrorFrameCountSource.Statistics));
         Task? queryTask = null;
         await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
         await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
         await WaitForAsync(() => vm.ErrorFrameCount == 5, TimeSpan.FromSeconds(5));
 
-        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("驱动句柄异常"));
         await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
         await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
@@ -637,8 +674,8 @@ public class CanToolViewModelTests
     public async Task StopStatisticsTimer_ResetsErrorFrameCount()
     {
         var vm = await CreateViewModelAsync();
-        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(3L);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(3L, CanErrorFrameCountSource.Statistics));
         await DispatcherHelper.InvokeAsync(async () => await InvokeQueryErrorFrameCountAsync(vm, 0));
         await WaitForAsync(() => vm.ErrorFrameCount == 3, TimeSpan.FromSeconds(5));
 
@@ -1063,6 +1100,42 @@ public class CanToolViewModelTests
     }
 
     [Fact]
+    public async Task PeriodicSend_BrsChange_RestartsCyclicTask()
+    {
+        // 运行中改 BRS 必须重启驱动层周期任务（周期任务持有组帧快照），
+        // 否则新 BRS 不会作用到后续周期帧。
+        var vm = await CreateViewModelAsync();
+        int starts = 0;
+        int stops = 0;
+        _canManagerMock.Setup(m => m.StartCyclicAsync(It.IsAny<CanMessage>(), It.IsAny<TimeSpan>()))
+            .Callback(() => Interlocked.Increment(ref starts))
+            .ReturnsAsync(true);
+        _canManagerMock.Setup(m => m.StopCyclicAsync(It.IsAny<int>()))
+            .Callback(() => Interlocked.Increment(ref stops))
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(async () =>
+        {
+            vm.IsBusOn = true;
+            vm.SendPeriod = "10";
+            vm.SendData = "11 22 33 44 55 66 77 88";
+            await InvokeStartPeriodicAsync(vm);
+        });
+
+        vm.IsPeriodicRunning.Should().BeTrue();
+        starts.Should().Be(1, "首次启动应只启动一次周期任务");
+
+        await DispatcherHelper.InvokeAsync(() => vm.BrsEnabled = true);
+        await Task.Delay(300); // 等待 fire-and-forget 的重启流程完成
+
+        stops.Should().BeGreaterThanOrEqualTo(1, "运行中改 BRS 应先停止旧周期任务");
+        starts.Should().BeGreaterThanOrEqualTo(2, "停止后应按新 BRS 配置重启周期任务");
+        vm.IsPeriodicRunning.Should().BeTrue();
+
+        InvokeStopPeriodic(vm);
+    }
+
+    [Fact]
     public async Task SendMode_CannotSwitchToSingleWhilePeriodicRunning()
     {
         var vm = await CreateViewModelAsync();
@@ -1236,6 +1309,48 @@ public class CanToolViewModelTests
         channelsCallCount.Should().Be(0, "刷新失败不得级联通道刷新");
     }
 
+    [Fact]
+    public async Task RefreshTosunMappings_DirtyAppName_AppliesSettingsBeforeRefresh()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+        await DispatcherHelper.InvokeAsync(() => vm.TosunMappingAppName = "NewApp");
+
+        _canManagerMock.Setup(m => m.ApplyTosunMappingSettings("NewApp", It.IsAny<bool>()))
+            .Returns(CanOperationResult.Success);
+        _canManagerMock.Setup(m => m.RefreshTosunMappings())
+            .Returns(CanMappingRefreshResult.Success(0));
+        _canManagerMock.Setup(m => m.GetAvailableChannels())
+            .Returns(new List<CanChannelInfo>());
+
+        Task? refreshTask = null;
+        await DispatcherHelper.InvokeAsync(() => { refreshTask = InvokeRefreshTosunMappingsAsync(vm); });
+        await refreshTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        _canManagerMock.Verify(m => m.ApplyTosunMappingSettings("NewApp", It.IsAny<bool>()), Times.Once,
+            "刷新前必须提交有变化的映射设置");
+        _canManagerMock.Verify(m => m.RefreshTosunMappings(), Times.Once,
+            "应用成功后必须继续刷新映射");
+    }
+
+    [Fact]
+    public async Task RefreshTosunMappings_ApplyFails_AbortsRefresh()
+    {
+        var vm = await CreateViewModelAsync();
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedDriverType = "TOSUN");
+        await DispatcherHelper.InvokeAsync(() => vm.TosunMappingAppName = "NewApp");
+
+        _canManagerMock.Setup(m => m.ApplyTosunMappingSettings("NewApp", It.IsAny<bool>()))
+            .Returns(CanOperationResult.Fail("应用名非法"));
+
+        Task? refreshTask = null;
+        await DispatcherHelper.InvokeAsync(() => { refreshTask = InvokeRefreshTosunMappingsAsync(vm); });
+        await refreshTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        _canManagerMock.Verify(m => m.RefreshTosunMappings(), Times.Never,
+            "设置应用失败必须中止刷新，避免界面与生效值不一致");
+    }
+
     #endregion
 
     #region 硬件热插拔重扫描
@@ -1275,8 +1390,8 @@ public class CanToolViewModelTests
         _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
         _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(0.0);
-        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(-1L);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
 
         CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
             () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));
@@ -1324,8 +1439,8 @@ public class CanToolViewModelTests
         _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
         _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(0.0);
-        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(-1L);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
 
         CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
             () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));
@@ -1365,8 +1480,8 @@ public class CanToolViewModelTests
         _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
         _canManagerMock.Setup(m => m.GetBusLoadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(0.0);
-        _canManagerMock.Setup(m => m.GetErrorFrameCountAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(-1L);
+        _canManagerMock.Setup(m => m.GetErrorFrameCountDetailAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
 
         CanToolViewModel vm = await DispatcherHelper.InvokeAsync(
             () => new CanToolViewModel(_logMock.Object, _canManagerMock.Object, monitor));

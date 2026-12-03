@@ -160,12 +160,44 @@ namespace Allinone.Services.Can.Hardware
             public bool NerrLatched { get; set; }
 
             /// <summary>
-            /// 字段未定义的驱动条目是否已告警（每句柄仅一次）。
+            /// 字段未定义的普通消息条目计数（每句柄自连接起累计）。
             /// 实测错误/状态场景下 canRead 可能返回自相矛盾的字段组合
-            ///（如 RTR+STD+EXT 并存、TXRQ 无 TXACK、id 超出格式上限），
-            /// 这些条目不是有效报文，也不应计入总线错误事件。
+            ///（如未定义/保留位置位、RTR+STD+EXT 并存、TXRQ 无 TXACK、id 超出格式上限），
+            /// 这些条目不是有效报文，也不应计入总线错误事件；
+            /// 计数与 badErrEntry 一起写入统计采样日志，便于与硬件 errFrame 对账。
             /// </summary>
-            public bool UndefinedEntryLogged { get; set; }
+            public long MalformedMessages;
+
+            /// <summary>已上报的错误帧条目数（本次连接，用于与硬件 errFrame 对账）。</summary>
+            public long ErrorFrameEntriesReported;
+
+            /// <summary>已丢弃的字段不自洽错误帧条目数（本次连接，诊断用）。</summary>
+            public long MalformedErrorEntries;
+
+            /// <summary>本次连接已投递的普通消息条目数（诊断：启动窗口/低 ID 取证的序列号）。</summary>
+            public long ReceivedFrames;
+
+            /// <summary>因硬件时间戳为 0/负值被丢弃的普通消息条目数（诊断：与 errFrame 对账）。</summary>
+            public long InvalidTimestampMessages;
+
+            /// <summary>低 ID（≤0x00F）投递条目数（有界全量日志用：定位 0x000/0x003 来源）。</summary>
+            public long LowIdFrames;
+
+            /// <summary>硬件时间戳回退超过 1 秒、改用到达时刻修正后投递的条目数（诊断）。</summary>
+            public long TimestampCorrections;
+
+            /// <summary>上一帧硬件时间戳（ticks），用于回退检测。</summary>
+            public long LastMessageTimestampTicks;
+
+            /// <summary>最近成功投递帧的环形缓冲（错误帧发生时输出前序帧，定位哪一帧出错）。</summary>
+            public readonly RecentFrameEntry[] RecentFrames = new RecentFrameEntry[32];
+            public int RecentFrameNext;
+            public int RecentFrameCount;
+
+            /// <summary>最近成功提交到驱动的发送请求（进程微秒）：错误帧发生时判断是否由本节点发送引起。</summary>
+            public readonly long[] RecentTxUs = new long[8];
+            public int RecentTxNext;
+            public int RecentTxCount;
 
             private readonly object _pendingAckLock = new();
             private readonly List<PendingAck> _pendingAcks = new();
@@ -212,9 +244,23 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        /// <summary>WaitForAck 等待中的一笔发送（TXACK 回送匹配用）。</summary>
-        private sealed class PendingAck
+        /// <summary>最近投递帧（错误帧上下文取证用）。</summary>
+        private readonly struct RecentFrameEntry
         {
+            public RecentFrameEntry(int id, int flags, long ts)
+            {
+                Id = id;
+                Flags = flags;
+                Ts = ts;
+            }
+
+            public readonly int Id;
+            public readonly int Flags;
+            public readonly long Ts;
+        }
+
+        /// <summary>WaitForAck 等待中的一笔发送（TXACK 回送匹配用）。</summary>
+        private sealed class PendingAck        {
             public required uint Id { get; init; }
             public required bool IsExtended { get; init; }
             public required byte[] Data { get; init; }
@@ -1255,33 +1301,73 @@ namespace Allinone.Services.Can.Hardware
                                 bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
                                 bool brs = (flags & (int)Canlib.canFDMSG_BRS) != 0;
 
-                                // RTR 仅适用于经典 CAN：FD 帧携带 RTR 标志视为驱动/固件异常，
-                                // 作为明确可识别的异常优先上报并丢弃（不进入后续字段一致性校验）。
+                                // RTR 仅适用于经典 CAN：FD 帧携带 RTR 标志在物理层不可能成立，
+                                // 实测同族异常条目 flags=0xF64C9（含未定义 FD 位 + RTR + TXRQ/TXACK）时
+                                // 硬件 errFrame/TEC/REC 均无变化，属于驱动异常条目而非总线错误。
+                                // 因此只计数丢弃并记录原始字段，不再上报为 BusError（避免虚增 UI 错误事件）。
                                 if (!isErrorFrame && isRtr && isCanFd)
                                 {
-                                    FireBusError(new CanBusError(
-                                        channel,
-                                        ResolveEventTimestampUs(rt, timestamp),
-                                        CanBusErrorKind.ErrorFrame,
-                                        unchecked((uint)flags),
-                                        "RTR 标志与 CAN FD 并存，已丢弃",
-                                        Snapshot: BuildControllerSnapshot(channel)));
+                                    long badMsg = Interlocked.Increment(ref rt.MalformedMessages);
+                                    if (badMsg == 1 || badMsg % 64 == 0)
+                                    {
+                                        _log?.Warn($"[Kvaser] 通道 {channel} 丢弃 RTR+CAN FD 非法条目（第 {badMsg} 条）" +
+                                                   $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp}");
+                                    }
                                     continue;
                                 }
 
-                                // 字段一致性校验（仅普通消息；错误帧的 id/DLC/data 官方定义为未定义，不校验）：
-                                // 实测驱动在错误/状态场景会返回自相矛盾的条目（RTR+STD+EXT 并存、
-                                // TXRQ 无 TXACK、id 超出格式上限等）。这类条目既不是有效报文，
-                                // 也不能作为 NERR/溢出等错误事件的证据，必须直接忽略并只告警一次。
-                                if (!isErrorFrame && !IsPlausibleMessage(flags, id))
+                                // 字段一致性 + 时间戳有效性校验（仅普通消息；错误帧的 id/DLC/data 官方定义为未定义，不校验）：
+                                // 实测驱动在错误/状态场景会返回自相矛盾的条目（STD/EXT 都不置位或同时置位、
+                                // RTR+FD 并存、TXRQ 无 TXACK、id 超出格式上限、硬件时间戳为 0 等）。
+                                // 这类条目既不是有效报文，也不能作为 NERR/溢出等错误事件的证据，必须直接忽略并采样告警。
+                                // 关键实测样本：flags=0x0 id=0x0 dlc=0 ts=126（无 STD/EXT），旧校验未要求格式位，
+                                // 该条目曾被当作 0x000 报文投递。
+                                // 时间戳回退（>1s）与字段校验不同：条目字段完全合法（实测 flags=0x30002 id=0x5FF dlc=64），
+                                // 只是驱动计数瞬间回跳，属于真实帧的时间戳缺陷，改为“用到达时刻修正后投递”，不丢数据。
+                                bool useArrivalTime = false;
+                                if (!isErrorFrame)
                                 {
-                                    if (!rt.UndefinedEntryLogged)
+                                    long prevTs = Interlocked.Read(ref rt.LastMessageTimestampTicks);
+                                    bool invalidTs = timestamp <= 0;
+                                    bool implausible = !IsPlausibleMessage(flags, id);
+
+                                    if (implausible || invalidTs)
                                     {
-                                        rt.UndefinedEntryLogged = true;
-                                        _log?.Warn($"[Kvaser] 通道 {channel} 收到字段未定义的驱动条目，" +
-                                                   $"已忽略后续同类条目 | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp}");
+                                        long badMsg = Interlocked.Increment(ref rt.MalformedMessages);
+                                        if (invalidTs)
+                                            Interlocked.Increment(ref rt.InvalidTimestampMessages);
+                                        if (badMsg == 1 || badMsg % 64 == 0)
+                                        {
+                                            _log?.Warn($"[Kvaser] 通道 {channel} 丢弃异常普通消息条目（第 {badMsg} 条）" +
+                                                       $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp} prev={prevTs}");
+                                        }
+                                        continue;
                                     }
-                                    continue;
+
+                                    // 时间戳回退超过 1 秒：32 位回绕由有符号差值覆盖；
+                                    // 真实帧按接收顺序单调，回退只可能来自驱动计数异常。
+                                    long regressionUs = 0;
+                                    if (prevTs > 0)
+                                    {
+                                        int deltaTicks = unchecked((int)((uint)timestamp - (uint)prevTs));
+                                        regressionUs = (long)deltaTicks * rt.TimerScaleUs;
+                                    }
+                                    if (regressionUs < -1_000_000)
+                                    {
+                                        useArrivalTime = true;
+                                        long n = Interlocked.Increment(ref rt.TimestampCorrections);
+                                        if (n == 1 || n % 64 == 0)
+                                        {
+                                            _log?.Warn($"[Kvaser] 通道 {channel} 时间戳回退 {regressionUs}us，已用到达时刻修正并投递（第 {n} 条）" +
+                                                       $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp} prev={prevTs}");
+                                        }
+                                        // 不更新 LastMessageTimestampTicks、也不把异常 raw 交给时间映射器，
+                                        // 后续帧仍以最后一次正常时间戳为基准。
+                                    }
+                                    else
+                                    {
+                                        Interlocked.Exchange(ref rt.LastMessageTimestampTicks, timestamp);
+                                    }
                                 }
 
                                 // WaitForAck：TXACK 回送即总线确认；在原生临界区之外按 FIFO 匹配唤醒等待者。
@@ -1295,11 +1381,39 @@ namespace Allinone.Services.Can.Hardware
                                 //    官方规定 overrun 位附加在“溢出后读到的第一条普通消息”上，同样不能丢帧。
                                 if (isErrorFrame)
                                 {
+                                    // 错误帧条目的 flags 也必须是合法组合：
+                                    // 官方《Bus Errors》只保证“ERROR_FRAME 置位、id/DLC/data 未定义”，
+                                    // 但 canstat.h 对 canMSG_* / canMSGERR_* 各位的语义有互斥约束。
+                                    // 实测驱动会偶发返回同时置位 FD/TX 专用位/多个错误类型位的条目；
+                                    // 硬件统计（errFrame/TEC/REC/状态）证明当时并无总线错误，
+                                    // 这类条目必须丢弃并计数，否则 UI 的 Last Bus Error / Kinds 会虚增。
+                                    if (!IsPlausibleErrorFrame(flags))
+                                    {
+                                        long bad = Interlocked.Increment(ref rt.MalformedErrorEntries);
+                                        if (bad == 1 || bad % 64 == 0)
+                                        {
+                                            _log?.Warn($"[Kvaser] 通道 {channel} 丢弃字段不自洽的错误帧条目（第 {bad} 条）" +
+                                                       $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp}");
+                                        }
+                                        continue;
+                                    }
+
                                     // NERR 锁存跟随实际状态，避免只出现在错误帧上的 NERR 让锁存永远无法复位。
                                     rt.NerrLatched = isNerr;
                                     // 仅告警不再计数：errFrame 差分累加（GetErrorFrameCountAsync）
                                     // 已覆盖全部错误帧。日志由基类 FireBusError 统一采样
                                     //（首次 + 每 256 次一条 Warn），避免故障总线刷屏。
+                                    long seq = Interlocked.Increment(ref rt.ErrorFrameEntriesReported);
+                                    if (seq <= 32 || seq % 64 == 0)
+                                    {
+                                        _log?.Info($"[Kvaser] 通道 {channel} 错误帧条目 #{seq}" +
+                                                   $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp}");
+                                    }
+                                    if (seq <= 64 || seq % 64 == 0)
+                                    {
+                                        DumpRecentFrames(channel, rt, timestamp,
+                                            ResolveEventTimestampUs(rt, timestamp), seq);
+                                    }
                                     var classified = ClassifyErrorFrame(flags, unchecked((uint)id));
                                     FireBusError(new CanBusError(
                                         channel,
@@ -1360,6 +1474,26 @@ namespace Allinone.Services.Can.Hardware
                                     continue;
                                 }
 
+                                // ── 取证：启动窗口 / 低 ID / 时间戳回退 ──
+                                // 低 ID（0x000/0x003 等）有界全量记录：不再按 seq 取模抽样，
+                                // 保证这类“总线上没有的报文”每次出现都留下原始 flags/id/dlc/ts。
+                                long seqRx = Interlocked.Increment(ref rt.ReceivedFrames);
+                                if (seqRx <= 32 || id <= 0x00F)
+                                {
+                                    long low = id <= 0x00F ? Interlocked.Increment(ref rt.LowIdFrames) : 0;
+                                    if (seqRx <= 32 || low <= 200 || low % 64 == 0)
+                                    {
+                                        _log?.Info($"[Kvaser] 通道 {channel} 接收条目 #{seqRx} | flags=0x{flags:X} id=0x{id:X} " +
+                                                   $"dlc={dlc} ts={timestamp} dir={(isTx ? "Tx" : "Rx")} fd={isCanFd} ext={isExt}");
+                                    }
+                                }
+
+                                // 记录到前序帧环：错误帧发生时输出，用来判断错误前正在传输哪一帧
+                                RememberRecentFrame(rt, id, flags, timestamp);
+
+                                // 时间戳回退检测已在投递前完成（回退条目直接丢弃并计数）；
+                                // 这里只做异常条目的取证记录。
+
                                 // P1-4：数据已在批量读取时复制并钳制，直接接管，避免二次拷贝
                                 byte[] data = receivedData;
                                 // 根据硬件标志设置帧类型：CAN FD 帧映射为 FD，标准/扩展 CAN 2.0 帧映射为 STD。
@@ -1370,7 +1504,9 @@ namespace Allinone.Services.Can.Hardware
                                 // 使用 OwnedData 接管刚分配的数组，避免构造期二次克隆。
                                 // 时间戳：硬件 tick → 进程相对微秒（全通道统一锚点），
                                 // 墙钟时间由同一锚点换算，避免“解码时刻取时钟”引入处理延迟。
-                                long timestampUs = CalibrateTimestamp(rt, timestamp);
+                                long timestampUs = useArrivalTime
+                                    ? CanTime.NowProcessMicroseconds()
+                                    : CalibrateTimestamp(rt, timestamp);
                                 var model = CanMessage.CreateWithOwnedData(
                                     timestampUs: timestampUs,
                                     channel: channel,
@@ -1560,6 +1696,8 @@ namespace Allinone.Services.Can.Hardware
                     (int)status);
             }
 
+            RememberTx(rt);
+
             try
             {
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -1584,17 +1722,87 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
+        /// <summary>最近投递帧环形缓冲：每帧覆盖写入（接收任务单线程，无需加锁）。</summary>
+        private static void RememberRecentFrame(ChannelRuntime rt, int id, int flags, long ts)
+        {
+            rt.RecentFrames[rt.RecentFrameNext] = new RecentFrameEntry(id, flags, ts);
+            rt.RecentFrameNext = (rt.RecentFrameNext + 1) % rt.RecentFrames.Length;
+            if (rt.RecentFrameCount < rt.RecentFrames.Length)
+                rt.RecentFrameCount++;
+        }
+
+        /// <summary>记录一次成功提交到驱动的发送请求（进程微秒），供错误帧归因。</summary>
+        private static void RememberTx(ChannelRuntime rt)
+        {
+            lock (rt.RecentTxUs)
+            {
+                rt.RecentTxUs[rt.RecentTxNext] = CanTime.NowProcessMicroseconds();
+                rt.RecentTxNext = (rt.RecentTxNext + 1) % rt.RecentTxUs.Length;
+                if (rt.RecentTxCount < rt.RecentTxUs.Length)
+                    rt.RecentTxCount++;
+            }
+        }
+
+        /// <summary>
+        /// 错误帧上下文：输出错误帧之前最近 8 帧（含 Tx 回显）与本机最近 4 次发送请求，
+        /// 以及相对错误时刻的时间差，用于判断错误发生瞬间总线上正在传输哪一帧
+        ///（canlib 不提供错误子类型与出错 ID）。
+        /// </summary>
+        private void DumpRecentFrames(int channel, ChannelRuntime rt, long errorTs, long errorUs, long seq)
+        {
+            int take = Math.Min(8, rt.RecentFrameCount);
+            var text = new System.Text.StringBuilder();
+            for (int i = take; i >= 1; i--)
+            {
+                int idx = (rt.RecentFrameNext - i + rt.RecentFrames.Length * 2) % rt.RecentFrames.Length;
+                var f = rt.RecentFrames[idx];
+                long deltaUs = (errorTs > 0 && f.Ts > 0) ? (f.Ts - errorTs) * rt.TimerScaleUs : 0;
+                text.Append($" | id=0x{f.Id:X} flags=0x{f.Flags:X} Δ={deltaUs}us");
+            }
+
+            lock (rt.RecentTxUs)
+            {
+                int takeTx = Math.Min(4, rt.RecentTxCount);
+                if (takeTx > 0)
+                {
+                    text.Append(" || 本机发送:");
+                    for (int i = takeTx; i >= 1; i--)
+                    {
+                        int idx = (rt.RecentTxNext - i + rt.RecentTxUs.Length * 2) % rt.RecentTxUs.Length;
+                        text.Append($" Δ={rt.RecentTxUs[idx] - errorUs}us");
+                    }
+                }
+            }
+
+            _log?.Info($"[Kvaser] 通道 {channel} 错误帧上下文（#{seq} ts={errorTs}，错误前 {take} 帧）：{text}");
+        }
+
         /// <summary>
         /// 普通消息字段一致性校验（错误帧不适用：官方定义其 id/DLC/data 未定义）。
         /// 依据 canstat.h L370-459 的标志语义：
-        ///  • STD/EXT 互斥；RTR 不能与 CAN FD 并存；
+        ///  • 只允许已定义位：0x00FF（canMSG_*）、0xFE00（canMSGERR_*，0x0100 为 DELAY_MSG 重叠位故排除）、
+        ///    FDF/BRS/ESI（0x070000）、LOCAL_TXACK/SINGLE_SHOT/TXNACK/ABL；
+        ///    其余为未定义/保留位，出现即判定为驱动异常条目；
+        ///  • STD/EXT 必须且只能置位一个；RTR 不能与 CAN FD 并存；
         ///  • ABL 只会随 TXNACK 出现；LOCAL_TXACK 只会随 TXACK 出现；
         ///  • TXRQ 是发送请求回显，必须伴随 TXACK/TXNACK/LOCAL_TXACK；
+        ///  • STUFF/FORM/CRC/位错误只能出现在 ERROR_FRAME 条目；普通消息只允许 overrun 位
+        ///    （官方《Overruns》：overrun 标志附加在溢出后读到的第一条普通消息上）；
         ///  • ID 必须落在对应格式的合法范围（标准 11 位、扩展 29 位）。
         /// 实测错误/状态场景会出现违反上述关系的未定义条目，用于这里剔除。
         /// </summary>
         private static bool IsPlausibleMessage(int flags, int id)
         {
+            // 已定义标志位：canMSG_*(0x00FF，不含 0x0100 DELAY_MSG）、canMSGERR_*(0xFE00)、
+            // FD 帧位 FDF/BRS/ESI(0x070000)、扩展 TX 位 LOCAL_TXACK/SINGLE_SHOT/TXNACK/ABL。
+            const int definedFlags = 0x00FF | 0xFE00 | 0x070000 | 0x17000000;
+            if ((flags & ~definedFlags) != 0) return false;
+
+            // 错误类型位（STUFF/FORM/CRC/BIT）只能随 ERROR_FRAME 上报；普通消息仅允许 overrun。
+            const int errorTypeBits = (int)(Canlib.canMSGERR_STUFF | Canlib.canMSGERR_FORM
+                | Canlib.canMSGERR_CRC | Canlib.canMSGERR_BIT);
+            if ((flags & errorTypeBits) != 0) return false;
+
             bool isStd = (flags & (int)Canlib.canMSG_STD) != 0;
             bool isExt = (flags & (int)Canlib.canMSG_EXT) != 0;
             bool isRtr = (flags & (int)Canlib.canMSG_RTR) != 0;
@@ -1605,7 +1813,9 @@ namespace Allinone.Services.Can.Hardware
             bool isAbl = (flags & (int)Canlib.canMSG_ABL) != 0;
             bool isLocalTxAck = (flags & (int)Canlib.canMSG_LOCAL_TXACK) != 0;
 
-            if (isStd && isExt) return false;
+            // 收到/回显的报文必须且只能带一种格式位（实测真实帧均为 0x2 或 0x30002）；
+            // flags=0x0 id=0x0 dlc=0 ts=126 这类无格式位的条目是驱动异常条目。
+            if (isStd == isExt) return false;
             if (isRtr && isFd) return false;
             if (isAbl && !isTxNack) return false;
             if (isLocalTxAck && !isTxAck) return false;
@@ -1619,6 +1829,38 @@ namespace Allinone.Services.Can.Hardware
             {
                 return false;
             }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 错误帧条目的 flags 合法性校验（canstat.h 位定义）。
+        /// <para>
+        /// 官方《Bus Errors》只说明错误帧条目的 id/DLC/data 未定义、ERROR_FRAME 置位；
+        /// 但 canstat.h 对 flags 各位有明确语义约束，以下组合不可能是真实总线错误：
+        ///  • FD 位（FDF/BRS/ESI，0xFF0000）：错误帧不是数据帧；
+        ///  • 发送专用位：TXRQ(0x80)、SINGLE_SHOT(0x01000000)；
+        ///  • 只能随 TXNACK 出现的 ABL(0x04000000)、只能随 TXACK 出现的 LOCAL_TXACK(0x10000000)；
+        ///  • 未定义位 0x00800000 / 0x40000000 / 0x80000000，以及 SWC 唤醒位 0x8；
+        ///  • 多个互斥错误类型同时置位（STUFF/FORM/CRC/位错误至多一个；overrun 位与其正交可共存）。
+        /// 实测驱动会偶发返回同时置位上述多位、且硬件统计 errFrame/TEC/REC 均无变化的条目，
+        /// 属于驱动层异常条目而非总线错误，必须丢弃，避免 UI 事件与硬件计数背离。
+        /// </para>
+        /// </summary>
+        private static bool IsPlausibleErrorFrame(int flags)
+        {
+            // 允许：ERROR_FRAME、NERR、canMSGERR_*（含 overrun）、STD/EXT（id 未定义但驱动可能保留格式位）
+            const int allowedFlags = (int)(Canlib.canMSG_ERROR_FRAME | Canlib.canMSG_NERR
+                | Canlib.canMSGERR_BUSERR | Canlib.canMSGERR_OVERRUN
+                | Canlib.canMSG_STD | Canlib.canMSG_EXT);
+            if ((flags & ~allowedFlags) != 0) return false;
+
+            // 错误类型互斥：STUFF / FORM / CRC / 位错误（BIT0|BIT1）至多一个
+            int nonBitTypes = flags & (int)(Canlib.canMSGERR_STUFF | Canlib.canMSGERR_FORM | Canlib.canMSGERR_CRC);
+            bool hasBitError = (flags & (int)Canlib.canMSGERR_BIT) != 0;
+            if (hasBitError && nonBitTypes != 0) return false;
+            // STUFF/FORM/CRC 中多位并存同样不可能是单个错误帧
+            if (nonBitTypes != 0 && (nonBitTypes & (nonBitTypes - 1)) != 0) return false;
 
             return true;
         }
@@ -1803,6 +2045,7 @@ namespace Allinone.Services.Can.Hardware
 
             if (result == Canlib.canStatus.canOK)
             {
+                RememberTx(rt);
                 return TransmitResult.Ok();
             }
 
@@ -1820,6 +2063,7 @@ namespace Allinone.Services.Can.Hardware
                     rt.Handle, (int)message.Id, payload, dlc, flags)), ct);
                 if (result == Canlib.canStatus.canOK)
                 {
+                    RememberTx(rt);
                     return TransmitResult.Ok();
                 }
                 return TransmitResult.Fail($"发送超时, 错误码={result}",
@@ -2535,7 +2779,12 @@ namespace Allinone.Services.Can.Hardware
                             {
                                 sampler.LastInfoLogTicks = nowTicks;
                                 _log?.Info($"[Kvaser] 通道 {channel} 统计采样: busLoad={stats.busLoad / 100.0:F2}% " +
-                                           $"errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec} ovr={ovr}");
+                                           $"errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec} ovr={ovr} " +
+                                           $"canReadErr={Interlocked.Read(ref rt.ErrorFrameEntriesReported)} " +
+                                           $"badErrEntry={Interlocked.Read(ref rt.MalformedErrorEntries)} " +
+                                           $"badMsgEntry={Interlocked.Read(ref rt.MalformedMessages)} " +
+                                           $"tsInvalid={Interlocked.Read(ref rt.InvalidTimestampMessages)} " +
+                                           $"tsCorrect={Interlocked.Read(ref rt.TimestampCorrections)}");
                             }
                             else
                             {
@@ -2645,6 +2894,20 @@ namespace Allinone.Services.Can.Hardware
                 _log?.Debug($"[Kvaser] 读取错误帧计数失败 (Ch{channel}): {ex.Message}");
                 return Volatile.Read(ref ack.ErrorFrames);
             }
+        }
+
+        /// <summary>
+        /// Kvaser 的计数来自 <c>canBusStatistics.errFrame</c> 硬件统计差分，
+        /// 正常路径即为 Statistics；未连接时沿用旧方法的 -1 并标记 Unknown。
+        /// </summary>
+        public override async Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+            int channel,
+            CancellationToken cancellationToken = default)
+        {
+            long count = await GetErrorFrameCountAsync(channel, cancellationToken).ConfigureAwait(false);
+            return new CanErrorFrameCount(
+                count,
+                count < 0 ? CanErrorFrameCountSource.Unknown : CanErrorFrameCountSource.Statistics);
         }
 
         /// <summary>强制刷新诊断统计（错误发生后立即取新快照，绕过 1s 复用窗口）。</summary>

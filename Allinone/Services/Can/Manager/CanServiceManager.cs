@@ -146,6 +146,30 @@ namespace Allinone.Services.Can.Manager
             return Task.FromResult<CanErrorCounters?>(null);
         }
 
+        /// <summary>指定通道当前是否可提供控制器状态（驱动实现精确能力接口时按其结果）。</summary>
+        public bool IsBusStateSupported(int channel)
+        {
+            _serviceLock.EnterReadLock();
+            try
+            {
+                return _currentService is not ICanChannelDiagnostics diagnostics
+                    || diagnostics.IsBusStateSupported(channel);
+            }
+            finally { _serviceLock.ExitReadLock(); }
+        }
+
+        /// <summary>指定通道当前是否可提供 TEC/REC 错误计数器（驱动实现精确能力接口时按其结果）。</summary>
+        public bool IsErrorCountersSupported(int channel)
+        {
+            _serviceLock.EnterReadLock();
+            try
+            {
+                return _currentService is not ICanChannelDiagnostics diagnostics
+                    || diagnostics.IsErrorCountersSupported(channel);
+            }
+            finally { _serviceLock.ExitReadLock(); }
+        }
+
         /// <summary>当前服务是否可用（空对象 / 已释放视为不可用）</summary>
         public bool IsAvailable
         {
@@ -1000,6 +1024,36 @@ namespace Allinone.Services.Can.Manager
             }
         }
 
+        /// <summary>
+        /// 应用 TOSUN 映射查询设置（应用名 + 全量映射要求），并使已加载的映射缓存失效。
+        /// 阶段 2：只依赖 <see cref="ICanVendorSettings"/> 能力接口，不判断具体驱动类型。
+        /// </summary>
+        public CanOperationResult ApplyTosunMappingSettings(string? appName, bool requireFullChannelMapping)
+        {
+            try
+            {
+                var svc = GetCurrentService(out _);
+                if (svc is ICanVendorSettings settings)
+                {
+                    string? error = settings.ApplyMappingSettings(appName, requireFullChannelMapping);
+                    return error == null
+                        ? CanOperationResult.Success
+                        : CanOperationResult.Fail(error);
+                }
+
+                return CanOperationResult.Fail("当前驱动不支持 TOSUN 映射设置");
+            }
+            catch (CanServiceException ex)
+            {
+                return CanOperationResult.Fail(ex.Message, ex, ex.ErrorCode);
+            }
+            catch (Exception ex)
+            {
+                if (FatalExceptionClassifier.IsFatal(ex)) throw;
+                return CanOperationResult.Fail($"应用 TOSUN 映射设置失败: {ex.Message}", ex);
+            }
+        }
+
         /// <summary>检查当前驱动是否已加载通道映射。
         /// 阶段 2：按 <see cref="ICanChannelMapping"/> 能力接口判断；不支持的驱动视为已加载。</summary>
         /// <returns>true=已加载映射，false=未加载映射或驱动不提供该能力</returns>
@@ -1160,9 +1214,22 @@ namespace Allinone.Services.Can.Manager
             if (!service.Capabilities.Supports(CanCapabilities.ErrorFrameCount))
                 return Task.FromResult(-1L);
 
-            // 错误帧计数是轻量累计值（Kvaser 读采样缓存、TOSUN 读 Volatile 计数），
-            // 不做 TTL 缓存，避免上层按差值计算时出现平台期。
+            // 错误帧计数是轻量累计值：Kvaser 读采样缓存，TOSUN 在驱动内部对 cbsAllErrorFrame
+            // 做 150ms TTL 复用（避免高频轮询重复触发原生统计调用），Manager 层不再叠加缓存。
             return service.GetErrorFrameCountAsync(channel, ct);
+        }
+
+        /// <summary>
+        /// 获取错误帧计数及其实际来源，供 UI 标注“官方统计 / 回调兜底”。
+        /// </summary>
+        public Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(int channel, CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            var service = GetCurrentService(out _);
+            if (!service.Capabilities.Supports(CanCapabilities.ErrorFrameCount))
+                return Task.FromResult(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
+
+            return service.GetErrorFrameCountDetailAsync(channel, ct);
         }
 
         /// <summary>

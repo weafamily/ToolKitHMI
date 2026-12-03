@@ -52,7 +52,7 @@ TOSUN 的 USB 注销失败时保留原委托并忽略其事件；重连前重试
 | F1 | 驱动类型选择 | View 工具行 ComboBox → `DriverTypes` / `SelectedDriverType` | 取值 `CanHardwareType`：`KVASER`、`TOSUN` |
 | F2 | TOSUN 专属操作组 | View L678-L699 | 仅 `IsTosunSelected` 为真时可见 |
 | F3 | 通道 / 波特率 / FD 波特率选择 | View L715-L745 | 数据源来自 `CanChannels`、`CanBaudrates`、`CanfdBaudrates`；`IsEnabled=IsChannelConfigEditable`（总线未运行且有通道），未检测到设备时与 Bus On 复用同一禁用样式 |
-| F4 | CAN FD / BRS 开关 | View L734-L766 | 两个 `LabeledCheckBox`，可编辑性受 `IsBrsEnabled` 控制；ExtFrame 已移至发送面板（Period 下方，与右侧 Send Mode 下方的“周期运行”同行），可编辑性受 `IsExtFrameEditable` 控制 |
+| F4 | CAN FD / BRS 开关 | View L734-L766 | 两个 `LabeledCheckBox`，相互独立：Canfd 受 `IsNotBusOn` 控制；BRS 仅当发送面板帧格式为 CAN FD 时可用（`IsBrsEnabled`），运行中可随时切换；ExtFrame 已移至发送面板（Period 下方，与右侧 Send Mode 下方的“周期运行”同行），可编辑性受 `IsExtFrameEditable` 控制 |
 | F5 | 总线开关 | View L797-L857 | `ToggleBusCommand`，按钮模板按 `IsBusOn` 切换图标、前景色与文字 |
 | F6 | 总线统计展示 | View L913-L949 | 单 TextBlock 六个 Run：`BusConfigText`、`BusLoadText`、`ErrorFrameText`、`BusStateText`、`ErrorCountersText`、`LastBusErrorText` |
 | F7 | 报文列表 | View L986-L1134 | `Messages` + 9 个文本列 + 1 个模板列 `RawData` |
@@ -130,7 +130,7 @@ graph TD
 | 状态类别 | 承载 | 说明 |
 |---|---|---|
 | 总线配置 | `SelectedDriverType`、`SelectedCanChannel`、`SelectedCanBaudrate`、`SelectedCanfdBaudrate`、`CanfdSupported`、`BrsEnabled`、`SendIsExtended` | Bus On 后整体锁定 |
-| 运行态 | `IsBusOn`、`IsNotBusOn`、`IsChannelConfigEditable`、`IsBrsEnabled`、`IsExtFrameEditable`、`IsSendConfigEditable`、`CanSendEnabled` | 派生属性，驱动 XAML 的 `IsEnabled` / `Visibility`；`IsChannelConfigEditable = !IsBusOn && CanChannels.Count > 0` |
+| 运行态 | `IsBusOn`、`IsNotBusOn`、`IsChannelConfigEditable`、`IsExtFrameEditable`、`IsSendConfigEditable`、`CanSendEnabled` | 派生属性，驱动 XAML 的 `IsEnabled` / `Visibility`；`IsChannelConfigEditable = !IsBusOn && CanChannels.Count > 0` |
 | 统计 | `BusConfigText`、`BusLoadText`、`ErrorFrameText` | 只读；`-1` 统一显示 `--` |
 | 报文 | `Messages`、`ConcurrentQueue` 待刷缓冲、`ConcurrentDictionary` 合并表 | 展示集合与内部缓冲分离 |
 | 发送配置 | `SendId`、`SendDlc`、`SendChannel`、`SendFrameFormat`、`SendPeriod`、`IsPeriodicSendChecked`、`SendDataRows` | `SendDataRows` 为二维结构：行首 `Header`，单元格含 `Value` / `IsActive` |
@@ -287,7 +287,7 @@ graph TD
 
 `StartPeriodicAsync` 由 `PeriodicLoopRunner` 承载 timer / CTS / task 生命周期；每 tick 调 `RunPeriodicTickAsync`，失败计数用 `Interlocked` 累加并熔断。
 
-运行期 `IsSendConfigEditable = !IsPeriodicRunning`，锁定 CanId、DLC、帧格式，但数据矩阵保持可编辑。代码注释给出的理由是：运行中改配置会发出"ID 已改、数据仍是旧长度"这类中间状态帧，而实时改数据属于合理用法。扩展帧开关另由 `IsExtFrameEditable = !IsBusOn && !IsPeriodicRunning` 控制；BRS 由 `IsBrsEnabled = CanfdSupported && !IsBusOn` 控制。
+运行期 `IsSendConfigEditable = !IsPeriodicRunning`，锁定 CanId、DLC、帧格式，但数据矩阵保持可编辑。代码注释给出的理由是：运行中改配置会发出"ID 已改、数据仍是旧长度"这类中间状态帧，而实时改数据属于合理用法。扩展帧开关另由 `IsExtFrameEditable = !IsBusOn && !IsPeriodicRunning` 控制；BRS 仅在发送帧格式为 CAN FD 时可用（`IsBrsEnabled`），与 Canfd 连接开关相互独立，切到经典 CAN 时会被强制清除，运行中可随时切换，并会即时重启周期任务让新 BRS 作用于后续周期帧。
 
 **E. 接收与显示**
 
@@ -417,7 +417,7 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 | `CanBaudrates` / `SelectedCanBaudrate` | ComboBox.ItemsSource / SelectedItem | 工具行 |
 | `CanfdBaudrates` / `SelectedCanfdBaudrate` | ComboBox.ItemsSource / SelectedItem | 工具行 |
 | `CanfdSupported` | LabeledCheckBox.IsChecked | 工具行 |
-| `BrsEnabled` / `IsBrsEnabled` | IsChecked / IsEnabled | 工具行 |
+| `BrsEnabled` / `IsBrsEnabled` | IsChecked / IsEnabled | 工具行（仅发送帧格式为 CAN FD 时启用） |
 | `SendIsExtended` / `IsExtFrameEditable` | IsChecked / IsEnabled | 发送面板（Period 下方） |
 | `IsBusOn` | 图标 Fill（MultiBinding）、状态文字（Converter）、前景色（MultiBinding） | Bus 行 |
 | `CanBusRunStopIcon` | Image.Source、ImageBrush.ImageSource | Bus 行 |

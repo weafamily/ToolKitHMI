@@ -321,6 +321,67 @@
             </Setter>
         </Style>
 
+        <!--  按钮组右端 ToggleButton 样式（Channel Mapping 下拉箭头：右圆角 + 左分隔线，
+              与左按钮组成完整按钮组；替代原“中段 + 刷新按钮”组合）  -->
+        <Style x:Key="ToolbarButtonGroupRightToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Background" Value="{StaticResource CanToolPrimaryTintBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid>
+                            <Border
+                                x:Name="BtnBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="0,5,5,0"
+                                SnapsToDevicePixels="True" />
+                            <Border
+                                x:Name="AccentLine"
+                                Height="2"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Bottom"
+                                Background="{StaticResource CanToolAccentLineBrush}"
+                                CornerRadius="0,0,1,0" />
+                            <Border
+                                x:Name="Separator"
+                                Width="1"
+                                Margin="0,6,0,6"
+                                HorizontalAlignment="Left"
+                                Background="{StaticResource CanToolSeparatorBrush}" />
+                            <ContentPresenter
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryTintHoverBrush}" />
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolActiveSurfaceBrush}" />
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource CanToolDisabledAccentBrush}" />
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolDisabledSurfaceBrush}" />
+                                <Setter TargetName="AccentLine" Property="Background" Value="{StaticResource CanToolDisabledAccentSoftBrush}" />
+                                <Setter TargetName="Separator" Property="Background" Value="{StaticResource CanToolDisabledAccentFaintBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!--  右侧折叠面板 Header 样式 — 磨砂玻璃渐变 CanToolHeaderBg + 深色文字，
               12 / SemiBold；与 DataGrid 列标题（CanToolColumnHeaderStyle，同款渐变背景）视觉完全一致；
               内部箭头 Stroke 同步文字色  -->
@@ -539,6 +600,47 @@
             </Style.Triggers>
         </Style>
 
+        <!--  TOSUN 映射设置面板内的小图标按钮 — 与 26px 下划线输入框底部对齐，
+              透明底、圆角悬停，避免实心蓝按钮在表单行里显得过重  -->
+        <Style x:Key="TosunMappingRefreshButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource CanToolPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="BtnBorder"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolPrimaryTintHoverBrush}" />
+                            </MultiTrigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{StaticResource CanToolActiveSurfaceBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource CanToolDisabledAccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!--  ==================== Bus 按钮样式 ====================  -->
         <Style x:Key="CanBusButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
@@ -690,7 +792,7 @@
                     Tag="DriverType" />
 
                 <!--  TOSUN TSMaster 按钮组（仅 TOSUN 驱动时可见）
-                      左：打开 TSMaster GUI（实色主按钮）；右：刷新通道映射（描边图标按钮）
+                      左：打开 TSMaster GUI（实色主按钮）；中：映射设置下拉；右：刷新通道映射（描边图标按钮）
                       拼合为胶囊形，视觉上暗示功能关联  -->
                 <StackPanel
                     Grid.Column="2"
@@ -705,14 +807,86 @@
                             Margin="8,0,8,0"
                             VerticalAlignment="Center" />
                     </Button>
-                    <Button
-                        Command="{Binding RefreshTosunMappingsCommand}"
-                        Style="{StaticResource ToolbarButtonGroupRightStyle}">
+                    <!--  映射设置下拉：应用名 + 全量映射要求（不持久化，环境变量优先）  -->
+                    <ToggleButton
+                        x:Name="TosunMappingSettingsToggle"
+                        IsEnabled="{Binding IsTosunMappingSettingsEnabled}"
+                        Style="{StaticResource ToolbarButtonGroupRightToggleStyle}">
                         <TextBlock
                             FontFamily="{StaticResource IconFont}"
-                            FontSize="14"
-                            Text="&#xE72C;" />
-                    </Button>
+                            FontSize="12"
+                            Text="&#xE70D;" />
+                        <b:Interaction.Behaviors>
+                            <behaviors:TogglePopupBehavior Popup="{Binding ElementName=TosunMappingSettingsPopup}" />
+                        </b:Interaction.Behaviors>
+                    </ToggleButton>
+                    <Popup
+                        x:Name="TosunMappingSettingsPopup"
+                        AllowsTransparency="False"
+                        IsOpen="{Binding IsTosunMappingSettingsOpen, Mode=TwoWay}"
+                        Placement="Bottom"
+                        PlacementTarget="{Binding ElementName=TosunMappingSettingsToggle}"
+                        PopupAnimation="None"
+                        StaysOpen="True">
+                        <Border
+                            MinWidth="300"
+                            Padding="14,12"
+                            Background="White"
+                            BorderBrush="{StaticResource CanToolPopupBorderBrush}"
+                            BorderThickness="1"
+                            Cursor="Arrow"
+                            SnapsToDevicePixels="True">
+                            <StackPanel>
+                                <TextBlock
+                                    Margin="0,0,0,10"
+                                    FontSize="12.5"
+                                    FontWeight="SemiBold"
+                                    Foreground="#212121"
+                                    Text="TOSUN 映射设置" />
+
+                                <TextBlock
+                                    Margin="0,0,0,4"
+                                    FontSize="12"
+                                    Foreground="#546E7A"
+                                    Text="Mapping App Name" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
+                                        Grid.Column="0"
+                                        VerticalAlignment="Bottom"
+                                        IsEnabled="{Binding IsTosunMappingAppNameEditable}"
+                                        Style="{StaticResource CanToolPanelTextBoxStyle}"
+                                        Text="{Binding TosunMappingAppName, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button
+                                        Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        VerticalAlignment="Bottom"
+                                        Command="{Binding RefreshTosunMappingsCommand}"
+                                        Style="{StaticResource TosunMappingRefreshButtonStyle}">
+                                        <TextBlock
+                                            FontFamily="{StaticResource IconFont}"
+                                            FontSize="14"
+                                            Text="&#xE72C;" />
+                                    </Button>
+                                </Grid>
+                                <TextBlock
+                                    Margin="0,4,0,0"
+                                    FontSize="11"
+                                    Foreground="#EF6C00"
+                                    Text="已被环境变量 ALLINONE_TOSUN_MAPPING_APP_NAME 覆盖"
+                                    Visibility="{Binding TosunMappingAppNameIsEnvOverridden, Converter={x:Static converters:BoolToVisibilityConverter.Instance}}" />
+
+                                <TextBlock
+                                    Margin="0,8,0,0"
+                                    FontSize="11"
+                                    Foreground="#78909C"
+                                    Text="默认要求 0..N 全量映射；刷新后重新读取映射，设置仅当前进程有效。" />
+                            </StackPanel>
+                        </Border>
+                    </Popup>
                 </StackPanel>
 
                 <!--  CAN 通道  -->
@@ -757,7 +931,7 @@
                     IsEnabled="{Binding IsNotBusOn}"
                     Style="{StaticResource LabeledCheckBoxStyle}" />
 
-                <!--  BRS 使能  -->
+                <!--  BRS 使能（仅发送帧格式为 CAN FD 时可用；逐帧标志，运行中可随时切换）  -->
                 <controls:LabeledCheckBox
                     Grid.Column="11"
                     Margin="16,0,0,0"

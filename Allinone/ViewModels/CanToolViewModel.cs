@@ -65,8 +65,14 @@ namespace Allinone.ViewModels
         private bool _brsEnabled;
         private bool _isListenOnly;
         private bool _isBusOn;
+        /// <summary>TOSUN 映射查询应用名（UI 会话值，不持久化）。</summary>
+        private string _tosunMappingAppName = CanDiagnosticsOptions.DefaultTosunMappingAppName;
+        /// <summary>TOSUN 映射设置下拉面板是否展开。</summary>
+        private bool _isTosunMappingSettingsOpen;
         private double _busLoad = -1;
         private long _errorFrameCount = -1;
+        /// <summary>错误帧计数的实际来源；回调兜底时 UI 追加“回调”标识，避免与官方统计混淆。</summary>
+        private CanErrorFrameCountSource _errorFrameCountSource = CanErrorFrameCountSource.Unknown;
         private long _localTxErrorCount = -1;
         private CanBusState _busState = CanBusState.Unknown;
         private CanErrorCounters? _errorCounters;
@@ -331,6 +337,10 @@ namespace Allinone.ViewModels
                     NotifyCommandState();
                     // 驱动类型变化时同步刷新 TSMaster 按钮可见性
                     RaisePropertyChanged(nameof(IsTosunSelected));
+                    // 切换驱动时收起映射设置面板并同步当前会话值/环境变量覆盖标记
+                    if (!IsTosunSelected)
+                        IsTosunMappingSettingsOpen = false;
+                    ReloadTosunMappingSettingsFromOptions();
                 }
             }
         }
@@ -396,15 +406,48 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// CAN FD 支持开关，控制三向联动：
+        /// CAN FD 支持开关，与 FD 波特率联动：
         /// <list type="bullet">
-        /// <item><description>ON  → 自动选中默认 FD 波特率(2M) + 自动开启 BRS</description></item>
-        /// <item><description>OFF → 清空 FD 波特率 + 强制关闭 BRS（BRS 是 FD 子特性，FD 关闭后无意义）</description></item>
+        /// <item><description>ON  → 未选择 FD 波特率时自动选中默认值(2M)</description></item>
+        /// <item><description>OFF → 清空 FD 波特率</description></item>
         /// <item><description>从 FD Baudrate ComboBox 选中/清空也会反向联动此属性（见 SelectedCanfdBaudrate setter）</description></item>
         /// </list>
+        /// BRS 与本开关相互独立：切换 CAN FD 不再自动改写 BRS，由用户显式选择。
         /// 注意：手动选中的波特率在 OFF→ON 循环后会丢失，回退到默认 2M，这是预期行为（开关切换 = 重置）。
         /// </summary>
         public bool IsTosunSelected => SelectedDriverType?.ToUpperInvariant() == "TOSUN";
+
+        /// <summary>
+        /// TOSUN 映射查询应用名（UI 会话值，不持久化）。
+        /// 环境变量 <c>ALLINONE_TOSUN_MAPPING_APP_NAME</c> 存在时实际生效值以环境变量为准。
+        /// </summary>
+        public string TosunMappingAppName
+        {
+            get => _tosunMappingAppName;
+            set => SetProperty(ref _tosunMappingAppName, value);
+        }
+
+        /// <summary>应用名是否被环境变量覆盖（覆盖时 UI 只读）。</summary>
+        public bool TosunMappingAppNameIsEnvOverridden
+            => CanDiagnosticsOptions.TosunMappingAppNameIsEnvironmentOverride;
+
+        /// <summary>应用名输入是否可编辑：TOSUN、总线关闭且未被环境变量覆盖。</summary>
+        public bool IsTosunMappingAppNameEditable
+            => IsTosunSelected && IsNotBusOn && !TosunMappingAppNameIsEnvOverridden;
+
+        /// <summary>映射设置下拉箭头是否可用：与刷新映射命令保持同一启用条件。</summary>
+        public bool IsTosunMappingSettingsEnabled => IsTosunSelected && IsNotBusOn;
+
+        /// <summary>映射设置下拉面板是否展开；展开时同步当前生效值与环境变量覆盖标记。</summary>
+        public bool IsTosunMappingSettingsOpen
+        {
+            get => _isTosunMappingSettingsOpen;
+            set
+            {
+                if (SetProperty(ref _isTosunMappingSettingsOpen, value) && value)
+                    ReloadTosunMappingSettingsFromOptions();
+            }
+        }
 
         public bool CanfdSupported
         {
@@ -415,41 +458,55 @@ namespace Allinone.ViewModels
                 {
                     if (value)
                     {
-                        // 联动：开启 CAN FD 时自动选中默认 FD 波特率（2M）并开启 BRS
+                        // 联动：开启 CAN FD 时自动选中默认 FD 波特率（2M）
                         if (_selectedCanfdBaudrate == null)
                         {
                             var defaultFdBaud = CanfdBaudrates.FirstOrDefault(r => r.DisplayName == "2M");
                             if (defaultFdBaud != null)
                                 SelectedCanfdBaudrate = defaultFdBaud;
                         }
-                        if (!_brsEnabled)
-                            BrsEnabled = true;
                     }
                     else
                     {
-                        // 联动：关闭 CAN FD 时同步清空 FD 波特率并关闭 BRS
+                        // 联动：关闭 CAN FD 时同步清空 FD 波特率
                         if (_selectedCanfdBaudrate != null)
                             SelectedCanfdBaudrate = null;
-                        if (_brsEnabled)
-                            BrsEnabled = false;
                     }
 
                     NotifyCommandState();
-                    RaisePropertyChanged(nameof(IsBrsEnabled));
                     RaiseBusConfigTextChanged();
                 }
             }
         }
 
-        /// <summary>是否启用 BRS（Bit Rate Switch）</summary>
+        /// <summary>
+        /// 是否启用 BRS（Bit Rate Switch）：逐帧标志，仅对本节点发出的 FD 帧生效，可随时切换。
+        /// <para>
+        /// 周期发送运行中修改会即时重启周期任务（驱动层周期任务持有组帧快照），
+        /// 使后续周期帧使用新的 BRS，无需手动停止再启动。
+        /// </para>
+        /// <para>
+        /// 发送帧格式切到经典 CAN 时会被强制清除（经典帧没有 BRS 位），见 <see cref="SendFrameFormat"/>。
+        /// </para>
+        /// </summary>
         public bool BrsEnabled
         {
             get => _brsEnabled;
-            set => SetProperty(ref _brsEnabled, value);
+            set
+            {
+                if (!SetProperty(ref _brsEnabled, value))
+                    return;
+                // 运行中改 BRS：重启周期任务让新帧格式立即生效（与运行中改周期同一路径）。
+                if (IsPeriodicRunning)
+                    _ = SafeRestartPeriodicAsync();
+            }
         }
 
-        /// <summary>BRS 可用条件：CAN FD 已开启 且 总线未运行</summary>
-        public bool IsBrsEnabled => CanfdSupported && !IsBusOn;
+        /// <summary>
+        /// BRS 是否可用：仅当发送帧格式为 CAN FD 时可选（经典帧没有 BRS 位）。
+        /// 运行中不改可用性——周期运行期间帧格式本就锁定，BRS 仍可动态切换。
+        /// </summary>
+        public bool IsBrsEnabled => SendFrameFormat == CanFrameFormat.CANFD;
 
         /// <summary>
         /// 是否以只听模式连接（阶段 4）。
@@ -509,9 +566,12 @@ namespace Allinone.ViewModels
                     NotifySendCommandState();
                     RaisePropertyChanged(nameof(IsNotBusOn));
                     RaisePropertyChanged(nameof(IsChannelConfigEditable));
-                    RaisePropertyChanged(nameof(IsBrsEnabled));
                     RaisePropertyChanged(nameof(IsExtFrameEditable));
                     RaisePropertyChanged(nameof(CanEditListenOnly));
+                    RaisePropertyChanged(nameof(IsTosunMappingAppNameEditable));
+                    RaisePropertyChanged(nameof(IsTosunMappingSettingsEnabled));
+                    if (IsBusOn)
+                        IsTosunMappingSettingsOpen = false;
                 }
             }
         }
@@ -832,6 +892,7 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 错误帧计数显示文本："总线错误帧 / 本节点发送错误事件"；不可用项显示占位符。
+        /// 统计不可用回退为回调事件时追加“(回调)”，明确两套口径不可直接比较。
         /// </summary>
         public string ErrorFrameText
         {
@@ -839,7 +900,10 @@ namespace Allinone.ViewModels
             {
                 if (ErrorFrameCount < 0) return StatPlaceholder;
                 string tx = _localTxErrorCount < 0 ? StatPlaceholder : _localTxErrorCount.ToString();
-                return $"{ErrorFrameCount} / {tx}";
+                string frames = _errorFrameCountSource == CanErrorFrameCountSource.FallbackEvents
+                    ? $"{ErrorFrameCount} (回调)"
+                    : ErrorFrameCount.ToString();
+                return $"{frames} / {tx}";
             }
         }
 
@@ -887,8 +951,9 @@ namespace Allinone.ViewModels
             : StatPlaceholder;
 
         /// <summary>
-        /// 最近一次结构化总线错误的显示文本：子类型 + 来源（本节点TX / 总线 / 对端/总线 / 本节点），
-        /// 并附带本次连接的事件拆分（TX / 状态 / 对端）；无错误或未连接时显示 "--"。
+        /// 最近一次结构化总线错误的显示文本：子类型 + 来源（本节点TX / 总线 / 本节点；
+        /// 驱动未细分时不标注来源），并附带本次连接的事件拆分（TX / 状态 / 对端）；
+        /// 无错误或未连接时显示 "--"。
         /// </summary>
         public string LastBusErrorText
         {
@@ -1168,7 +1233,12 @@ namespace Allinone.ViewModels
                     // 切换到 CAN 时，若当前 DLC > 8 则重置为 8
                     if (value == CanFrameFormat.CAN && int.TryParse(_sendDlc, out int dlc) && dlc > 8)
                         SendDlc = "8";
+                    // 经典帧没有 BRS 位：切到经典 CAN 时强制清除 BRS，
+                    // 避免保留一个不可用、且切回 FD 时容易被误认为已启用的勾选状态。
+                    if (value == CanFrameFormat.CAN && _brsEnabled)
+                        BrsEnabled = false;
                     RaisePropertyChanged(nameof(SendDataMaxBytes));
+                    RaisePropertyChanged(nameof(IsBrsEnabled));
                     RegenerateDlcOptions();
                 }
             }
@@ -1299,6 +1369,7 @@ namespace Allinone.ViewModels
         /// <summary>打开 TSMaster GUI（仅 TOSUN 驱动下可用）</summary>
         public ICommand OpenTMasterCommand { get; }
         /// <summary>从 TSCAN server 重新读取真实通道映射，覆盖 CanChannels。仅 TOSUN 驱动下可用。</summary>
+        /// <remarks>刷新前会按脏值应用映射设置（应用名 + 全量映射要求），二者合一。</remarks>
         public ICommand RefreshTosunMappingsCommand { get; }
 
         /// <summary>清空报文表格。</summary>
@@ -2272,12 +2343,14 @@ namespace Allinone.ViewModels
                         }, DispatcherPriority.Background);
                     }
 
-                    if (capabilities.Supports(CanCapabilities.BusState))
+                    if (capabilities.Supports(CanCapabilities.BusState)
+                        && _canManager.IsBusStateSupported(channel))
                         _ = QueryBusStateAsync(channel);
                     else
                         UiDispatcher.TryBeginInvoke(() => BusState = CanBusState.Unknown, DispatcherPriority.Background);
 
-                    if (capabilities.Supports(CanCapabilities.ErrorCounters))
+                    if (capabilities.Supports(CanCapabilities.ErrorCounters)
+                        && _canManager.IsErrorCountersSupported(channel))
                         _ = QueryErrorCountersAsync(channel);
                     else
                         UiDispatcher.TryBeginInvoke(() => ErrorCounters = null, DispatcherPriority.Background);
@@ -2327,13 +2400,23 @@ namespace Allinone.ViewModels
         {
             try
             {
-                var count = await _canManager.GetErrorFrameCountAsync(channel);
-                UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = count, DispatcherPriority.Background);
+                var detail = await _canManager.GetErrorFrameCountDetailAsync(channel);
+                UiDispatcher.TryBeginInvoke(() =>
+                {
+                    _errorFrameCountSource = detail.Source;
+                    ErrorFrameCount = detail.Count;
+                    // 数值未变化但来源变化时也要刷新文本，避免“统计→回调”标识滞后。
+                    RaisePropertyChanged(nameof(ErrorFrameText));
+                }, DispatcherPriority.Background);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 LogWarn($"[CAN] 查询错误帧计数失败 (Ch{channel}): {ex.Message}");
-                UiDispatcher.TryBeginInvoke(() => ErrorFrameCount = -1, DispatcherPriority.Background);
+                UiDispatcher.TryBeginInvoke(() =>
+                {
+                    _errorFrameCountSource = CanErrorFrameCountSource.Unknown;
+                    ErrorFrameCount = -1;
+                }, DispatcherPriority.Background);
             }
         }
 
@@ -2453,22 +2536,26 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 错误事件显示文本：直接使用驱动侧原始枚举（Kind/Subtype，与 CSV/日志同一口径）；
-        /// 子类型为兜底推断时追加 (inferred)，避免把未细分错误误读为确定的 ACK 错误；
-        /// 并标注来源（本节点TX / 总线 / 对端/总线），末尾附本次总线会话的相对时间。
+        /// 子类型为兜底推断时追加 (inferred)，避免把未细分错误误读为确定的 ACK 错误。
+        /// 驱动无法细分时不追加来源标签（无法可靠归因）；确定来源时标注本节点TX / 总线 / 本节点。
+        /// 状态栏不显示相对时间。
         /// </summary>
         private string FormatBusError(CanBusError error)
         {
             string kindText = FormatBusErrorKindRaw(error);
 
-            string source = error.SubtypeInferred
-                ? "对端/总线"
-                : error.IsTransmitError
-                    ? "本节点TX"
-                    : error.Kind == CanBusErrorKind.ErrorFrame
-                        ? "总线"
-                        : "本节点";
+            // 未细分（SubtypeInferred）时无法可靠归因，不追加来源标签，
+            // 避免把本节点发送引起的错误误标为“对端/总线”。
+            if (error.SubtypeInferred)
+                return kindText;
 
-            return $"{kindText} [{source}] {FormatBusTime(ResolveBusTimeUs(error.TimestampUs))}";
+            string source = error.IsTransmitError
+                ? "本节点TX"
+                : error.Kind == CanBusErrorKind.ErrorFrame
+                    ? "总线"
+                    : "本节点";
+
+            return $"{kindText} [{source}]";
         }
 
         /// <summary>
@@ -2608,6 +2695,7 @@ namespace Allinone.ViewModels
             _statisticsTimer = null;
             // 统计停止后负载率/错误帧/总线状态/错误计数器复位为占位态（Text 属性显示 "--"）
             BusLoad = -1;
+            _errorFrameCountSource = CanErrorFrameCountSource.Unknown;
             ErrorFrameCount = -1;
             LocalTxErrorCount = -1;
             BusState = CanBusState.Unknown;
@@ -2807,6 +2895,13 @@ namespace Allinone.ViewModels
                 return;
             }
 
+            // 应用与刷新合一：面板里改了应用名/全量映射时先提交；提交失败必须中止刷新，
+            // 避免界面显示新值、实际仍按旧值读取映射。
+            if (!TryApplyTosunMappingSettings())
+                return;
+
+            IsTosunMappingSettingsOpen = false;
+
             try
             {
                 var result = await Task.Run(() => _canManager.RefreshTosunMappings(), ct);
@@ -2828,6 +2923,57 @@ namespace Allinone.ViewModels
             {
                 LogError($"[TOSUN] 刷新真实映射异常: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// 把当前进程生效的 TOSUN 映射设置同步到 UI（会话值 + 环境变量覆盖标记）。
+        /// 打开设置面板、切换驱动、总线状态变化时调用。
+        /// </summary>
+        private void ReloadTosunMappingSettingsFromOptions()
+        {
+            TosunMappingAppName = CanDiagnosticsOptions.TosunMappingSourceAppName;
+            RaisePropertyChanged(nameof(TosunMappingAppNameIsEnvOverridden));
+            RaisePropertyChanged(nameof(IsTosunMappingAppNameEditable));
+            RaisePropertyChanged(nameof(IsTosunMappingSettingsEnabled));
+        }
+
+        /// <summary>
+        /// 刷新映射前提交面板设置（应用名）。
+        /// 仅在 UI 生效值与当前生效值不同时写入，避免每次刷新都让驱动清空映射缓存；
+        /// 全量映射要求由 <see cref="CanDiagnosticsOptions.RequireFullChannelMapping"/> 全局决定（默认开启，环境变量可关闭）。
+        /// </summary>
+        /// <returns>false = 应用失败，调用方必须中止刷新。</returns>
+        private bool TryApplyTosunMappingSettings()
+        {
+            string normalizedAppName = string.IsNullOrWhiteSpace(TosunMappingAppName)
+                ? CanDiagnosticsOptions.DefaultTosunMappingAppName
+                : TosunMappingAppName.Trim();
+
+            // 环境变量覆盖时输入框已禁用，比较时使用实际生效值，避免“永远脏”导致反复清缓存。
+            string uiAppName = TosunMappingAppNameIsEnvOverridden
+                ? CanDiagnosticsOptions.TosunMappingSourceAppName
+                : normalizedAppName;
+
+            bool changed = !string.Equals(
+                uiAppName,
+                CanDiagnosticsOptions.TosunMappingSourceAppName,
+                StringComparison.Ordinal);
+            if (!changed)
+                return true;
+
+            var result = _canManager.ApplyTosunMappingSettings(
+                normalizedAppName,
+                CanDiagnosticsOptions.RequireFullChannelMapping);
+            if (!result.IsSuccess)
+            {
+                LogError($"[TOSUN] 应用映射设置失败: {result.ErrorMessage}");
+                return false;
+            }
+
+            TosunMappingAppName = normalizedAppName;
+            LogInfo($"[TOSUN] 映射设置已应用: app={CanDiagnosticsOptions.TosunMappingSourceAppName}, " +
+                    $"requireFull={CanDiagnosticsOptions.RequireFullChannelMapping}");
+            return true;
         }
 
         private async Task StartPeriodicAsync()
@@ -3197,7 +3343,9 @@ namespace Allinone.ViewModels
                 Data: data,
                 FrameFormat: key.FrameFormat,
                 IsCanFd: isCanFd,
-                BitRateSwitch: isCanFd && key.BrsEnabled,
+                // BRS 只在帧格式明确为 CAN FD 时生效（经典帧没有 BRS 位；
+                // 数据超 8 字节被隐式升级为 FD 时也不臆测用户想切换数据段速率）。
+                BitRateSwitch: key.FrameFormat == CanFrameFormat.CANFD && key.BrsEnabled,
                 IsExtended: key.IsExtended);
         }
 

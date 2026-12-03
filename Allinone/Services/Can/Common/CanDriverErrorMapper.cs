@@ -48,25 +48,118 @@ namespace Allinone.Services.Can.Common
         };
 
         /// <summary>
-        /// TSMaster 返回码映射（与 TosunCanService.GetTsMasterErrorDescription 的内置表一致）。
-        /// 未列出的码保守归为 DriverError。
+        /// TSMaster 返回码映射。数值与本地帮助 <c>ReturnCode/ReturnCode.html</c> 对齐
+        /// （表首列为序号，实际值 = 序号 - 1）。
+        /// 仅覆盖本适配层会遇到的码；未列出的码保守归为 <see cref="CanSendStatus.DriverError"/>。
         /// </summary>
         public static CanSendStatus MapTosun(int code) => code switch
         {
-            0 => CanSendStatus.Ok,
-            1 => CanSendStatus.DriverError,      // General error
-            2 => CanSendStatus.InvalidFrame,     // Argument invalid
-            3 => CanSendStatus.NotConnected,     // Channel not exist
-            4 => CanSendStatus.NotSupported,     // Channel not support
-            5 => CanSendStatus.NotConnected,     // Device not exist
-            6 => CanSendStatus.NotSupported,     // Device not support
-            7 => CanSendStatus.NotConnected,     // Device not connected
-            8 => CanSendStatus.NotConnected,     // Channel occupied
-            9 => CanSendStatus.NotConnected,     // Channel not occupied
-            10 => CanSendStatus.NotConnected,    // Channel init failed
+            0 => CanSendStatus.Ok,               // IDX_ERR_OK
+            1 => CanSendStatus.DriverError,      // Index out of range
+            2 => CanSendStatus.NotConnected,     // Connect failed
+            3 => CanSendStatus.NotConnected,     // Device not found
+            4 => CanSendStatus.InvalidFrame,     // Error code not valid
+            5 => CanSendStatus.NotConnected,     // HID device already connected
+            6 => CanSendStatus.DriverError,      // HID write data failed
+            7 => CanSendStatus.DriverError,      // HID read data failed
+            8 => CanSendStatus.QueueFull,        // HID TX buffer overrun
+            9 => CanSendStatus.InvalidFrame,     // HID TX buffer too large
+            10 => CanSendStatus.DriverError,     // HID RX packet report ID invalid
+            11 => CanSendStatus.DriverError,     // HID RX packet length invalid
+            31 => CanSendStatus.Timeout,         // Transmit timed out
+            41 => CanSendStatus.InvalidFrame,    // HW API parameter invalid
+            49 => CanSendStatus.InvalidFrame,    // Software API parameter invalid
+            52 => CanSendStatus.InvalidFrame,    // Index out of bounds
+            58 => CanSendStatus.DriverError,     // CAN message transmit failed
+            59 => CanSendStatus.NotConnected,    // No response from hardware
+            61 => CanSendStatus.DriverError,     // User CAN receive buffer empty
+            62 => CanSendStatus.DriverError,     // CAN total receive count <> desired count
+            67 => CanSendStatus.NotConnected,    // TSMaster environment not ready
+            78 => CanSendStatus.NotSupported,    // Feature not supported
+            80 => CanSendStatus.DriverError,     // read parameter overflow
             81 => CanSendStatus.NotSupported,    // Invalid application channel mapping
-            97 => CanSendStatus.NotConnected,    // Not initialized
+            82 => CanSendStatus.DriverError,     // libTSMaster generic operation failed
+            83 => CanSendStatus.DriverError,     // item already exists
+            84 => CanSendStatus.DriverError,     // item not found
+            85 => CanSendStatus.NotConnected,    // logical channel invalid
+            87 => CanSendStatus.NotSupported,    // no init access, cannot set baudrate
+            88 => CanSendStatus.NotConnected,    // the channel is inactive
+            89 => CanSendStatus.NotConnected,    // the channel is not created
+            90 => CanSendStatus.InvalidFrame,    // length of the appname is out of range
+            94 => CanSendStatus.NotConnected,    // TSMaster is not installed
+            95 => CanSendStatus.NotConnected,    // Library load failed
+            96 => CanSendStatus.NotConnected,    // Library function not found
+            97 => CanSendStatus.NotConnected,    // cannot find libTSMaster.dll
+            98 => CanSendStatus.DriverError,     // PCAN generic operation error
+            99 => CanSendStatus.DriverError,     // Kvaser generic operation error
+            100 => CanSendStatus.DriverError,    // ZLG generic operation error
+            103 => CanSendStatus.DriverError,    // System variable not found
+            104 => CanSendStatus.DriverError,    // Incorrect system variable type
+            106 => CanSendStatus.NotSupported,   // Specified baudrate not available
+            107 => CanSendStatus.NotSupported,   // Device does not support sync. transmit
+            109 => CanSendStatus.NotConnected,   // Cannot operate while app is connected
+            114 => CanSendStatus.NotConnected,   // Cannot operate while application is connected
+            117 => CanSendStatus.NotSupported,   // FIFO not enabled
+            118 => CanSendStatus.NotConnected,   // Invalid handle
             _ => CanSendStatus.DriverError,
+        };
+
+        /// <summary>
+        /// TSMaster 返回码官方描述（用于 <c>tsapp_get_error_description</c> 失败时的兜底）。
+        /// 只列本适配层会遇到的码；未知码返回 <c>null</c>，由调用方决定如何展示。
+        /// </summary>
+        public static string? GetTosunDescription(int code) => code switch
+        {
+            0 => "OK",
+            1 => "Index out of range",
+            2 => "Connect failed",
+            3 => "Device not found",
+            4 => "Error code not valid",
+            5 => "HID device already connected",
+            6 => "HID write data failed",
+            7 => "HID read data failed",
+            8 => "HID TX buffer overrun",
+            9 => "HID TX buffer too large",
+            10 => "HID RX packet report ID invalid",
+            11 => "HID RX packet length invalid",
+            12 => "Internal test failed",
+            13 => "RX packet lost",
+            31 => "Transmit timed out",
+            41 => "HW API parameter invalid",
+            49 => "Software API parameter invalid",
+            52 => "Index out of bounds",
+            58 => "CAN message transmit failed",
+            59 => "No response from hardware",
+            61 => "User CAN receive buffer empty",
+            62 => "CAN total receive count <> desired count",
+            67 => "TSMaster environment not ready",
+            78 => "Feature not supported",
+            80 => "read parameter overflow",
+            81 => "Invalid application channel mapping",
+            82 => "libTSMaster generic operation failed",
+            83 => "item already exists",
+            84 => "item not found",
+            85 => "logical channel invalid",
+            87 => "no init access, cannot set baudrate",
+            88 => "the channel is inactive",
+            89 => "the channel is not created",
+            90 => "length of the appname is out of range",
+            94 => "TSMaster is not installed",
+            95 => "Library load failed",
+            96 => "Library function not found",
+            97 => "cannot find libTSMaster.dll, use \"set_libtsmaster_location\" to set its location before calling initialize_lib_tsmaster",
+            98 => "PCAN generic operation error",
+            99 => "Kvaser generic operation error",
+            100 => "ZLG generic operation error",
+            103 => "System variable not found",
+            104 => "Incorrect system variable type",
+            106 => "Specified baudrate not available",
+            107 => "Device does not support sync. transmit",
+            109 => "Cannot operate while app is connected",
+            114 => "Cannot operate while application is connected, please stop application first",
+            117 => "FIFO not enabled",
+            118 => "Invalid handle",
+            _ => null,
         };
 
         /// <summary>把发送路径异常映射为结果分类（保留原异常对象）。</summary>

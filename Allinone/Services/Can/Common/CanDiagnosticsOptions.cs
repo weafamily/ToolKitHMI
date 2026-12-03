@@ -1,12 +1,132 @@
 using System;
+using System.Threading;
 
 namespace Allinone.Services.Can.Common
 {
     /// <summary>
-    /// CAN 诊断相关实验开关。
+    /// CAN 运行期实验开关（诊断 / TOSUN 适配）。
     /// </summary>
     public static class CanDiagnosticsOptions
     {
+        /// <summary>TOSUN 映射应用名默认值（TSMaster GUI 的映射默认位于该应用下）。</summary>
+        public const string DefaultTosunMappingAppName = "TSMaster";
+
+        private const string MappingAppNameEnvVar = "ALLINONE_TOSUN_MAPPING_APP_NAME";
+        private const string RequireFullMappingEnvVar = "ALLINONE_TOSUN_REQUIRE_FULL_MAPPING";
+
+        /// <summary>FAppName 为 char[32]，有效字符上限 31。</summary>
+        private const int MappingAppNameMaxLength = 31;
+
+        /// <summary>UI 会话值（不持久化）；环境变量存在时以环境变量为准。</summary>
+        private static string s_tosunMappingAppName = DefaultTosunMappingAppName;
+        private static bool s_requireFullChannelMapping = true;
+
+        /// <summary>
+        /// TOSUN <c>tsapp_get_mapping</c> 查询使用的应用名（有效值）。
+        /// <para>
+        /// 官方文档要求查询前必须指定 <c>FAppName</c>，且不同 application 的映射相互独立；
+        /// TSMaster GUI 的映射默认位于 <c>"TSMaster"</c> 应用下。
+        /// 取值优先级：环境变量 <c>ALLINONE_TOSUN_MAPPING_APP_NAME</c> &gt;
+        /// UI 会话值（<see cref="SetTosunMappingSessionValues"/>） &gt; 默认 <c>"TSMaster"</c>。
+        /// 环境变量每次访问时读取，便于部署/现场覆盖。
+        /// </para>
+        /// </summary>
+        public static string TosunMappingSourceAppName
+            => ReadMappingAppNameFromEnvironment() ?? Volatile.Read(ref s_tosunMappingAppName);
+
+        /// <summary>应用名是否被环境变量覆盖（UI 应禁用输入并提示）。</summary>
+        public static bool TosunMappingAppNameIsEnvironmentOverride
+            => ReadMappingAppNameFromEnvironment() != null;
+
+        /// <summary>
+        /// 是否要求逻辑通道 0..N 的映射必须完整（有效值）。
+        /// <para>
+        /// 默认开启：不允许稀疏映射（例如只有 CH0+CH2 时连接会快速失败并提示缺少通道）。
+        /// 若现场确需稀疏映射，设置环境变量 <c>ALLINONE_TOSUN_REQUIRE_FULL_MAPPING=0</c> 关闭。
+        /// 取值优先级：环境变量 &gt; 进程内会话值 &gt; 默认 <c>true</c>。
+        /// </para>
+        /// </summary>
+        public static bool RequireFullChannelMapping
+            => ReadBoolOrNull(RequireFullMappingEnvVar) ?? Volatile.Read(ref s_requireFullChannelMapping);
+
+        /// <summary>全量映射开关是否被环境变量覆盖。</summary>
+        public static bool RequireFullChannelMappingIsEnvironmentOverride
+            => ReadBoolOrNull(RequireFullMappingEnvVar).HasValue;
+
+        /// <summary>
+        /// 写入 UI 会话值（仅当前进程有效，不持久化）。
+        /// <para>
+        /// 环境变量存在时仍以环境变量为准，本方法只更新后备值。
+        /// 应用名为空表示恢复默认 <c>"TSMaster"</c>；超过 31 字符或含非 ASCII 字符时抛出
+        /// <see cref="ArgumentException"/>，避免把非法值传给官方 <c>char[32]</c> 字段。
+        /// </para>
+        /// </summary>
+        public static void SetTosunMappingSessionValues(string? appName, bool requireFullChannelMapping)
+        {
+            string normalized = NormalizeMappingAppName(appName);
+            Volatile.Write(ref s_tosunMappingAppName, normalized);
+            Volatile.Write(ref s_requireFullChannelMapping, requireFullChannelMapping);
+        }
+
+        private static string NormalizeMappingAppName(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return DefaultTosunMappingAppName;
+
+            string trimmed = raw.Trim();
+            if (trimmed.Length > MappingAppNameMaxLength)
+            {
+                throw new ArgumentException(
+                    $"TOSUN 映射应用名最长 {MappingAppNameMaxLength} 个字符（FAppName 为 char[32]），当前 {trimmed.Length} 个");
+            }
+
+            foreach (char c in trimmed)
+            {
+                if (c > 0x7F)
+                    throw new ArgumentException("TOSUN 映射应用名只能包含 ASCII 字符");
+            }
+
+            return trimmed;
+        }
+
+        private static string? ReadMappingAppNameFromEnvironment()
+        {
+            var raw = Environment.GetEnvironmentVariable(MappingAppNameEnvVar);
+            return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+        }
+
+        private static bool ReadBool(string name) => ReadBoolOrNull(name) ?? false;
+
+        private static bool? ReadBoolOrNull(string name)
+        {
+            var raw = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrWhiteSpace(raw))
+                return null;
+
+            if (string.Equals(raw, "1", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(raw, "yes", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (string.Equals(raw, "0", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(raw, "no", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return null;
+        }
+
+        /// <summary>
+        /// TOSUN 错误帧统计采样追踪开关（现场校准用）。
+        /// <para>
+        /// 设置环境变量 <c>ALLINONE_TOSUN_STAT_TRACE=1</c> 后，以 Info 级别输出
+        /// <c>[TOSUN][STATTRACE]</c> 结构化日志：原始 cbsAllErrorFrame、基线、增量、来源、
+        /// TEC/REC。默认关闭，避免正常运行时刷日志；采样结束后关闭即可。
+        /// </para>
+        /// </summary>
+        public static bool TosunStatTraceEnabled { get; } =
+            ReadBool("ALLINONE_TOSUN_STAT_TRACE");
+
         /// <summary>
         /// TOSUN 内部系统变量桥接开关：连接后枚举 <c>StatisticsCAN&lt;n&gt;.*</c> 系统变量，
         /// 探测控制器状态 / TEC / REC。

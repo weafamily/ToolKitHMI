@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Allinone.Models.Can;
 using Allinone.Services.Can.Common;
 using Allinone.Services.Can.Hardware;
 using FluentAssertions;
@@ -37,6 +38,11 @@ namespace Allinone.Tests.Services
                 .GetMethod("IsIllegalRemoteFd", Flags)!
                 .Invoke(null, new object[] { frame })!;
 
+        private static bool IsErrorFrame(TLIBCANFD frame)
+            => (bool)typeof(TosunCanService)
+                .GetMethod("IsErrorFrame", Flags)!
+                .Invoke(null, new object[] { frame })!;
+
         private static TLIBCANFD ReceivedFrame(
             uint id,
             byte dlc,
@@ -44,7 +50,8 @@ namespace Allinone.Tests.Services
             bool isFd = false,
             bool isRemote = false,
             bool isExt = false,
-            bool isBrs = false)
+            bool isBrs = false,
+            bool isError = false)
         {
             var buffer = new byte[64];
             if (data.Length > 0)
@@ -60,8 +67,135 @@ namespace Allinone.Tests.Services
                 FIsExt = isExt,
                 FIsBRS = isBrs,
                 FIsTx = false,
+                FIsError = isError,
                 FData = buffer,
             };
+        }
+
+        [Fact]
+        public void IsErrorFrame_UsesOfficialFlagOnly()
+        {
+            IsErrorFrame(ReceivedFrame(0x123, 8, Array.Empty<byte>(), isError: true))
+                .Should().BeTrue("官方 TCANFD.is_err/FIsError 是唯一错误帧标志");
+
+            IsErrorFrame(ReceivedFrame(0xFFFFFFFF, 0, Array.Empty<byte>()))
+                .Should().BeFalse("未文档化的 rawId=0xFFFFFFFF 不再被当作错误帧");
+
+            IsErrorFrame(ReceivedFrame(0x123, 8, Array.Empty<byte>()))
+                .Should().BeFalse();
+
+            IsErrorFrame(ReceivedFrame(0x1FFFFFFF, 8, Array.Empty<byte>(), isExt: true))
+                .Should().BeFalse("合法 29 位 ID 0x1FFFFFFF 不得被误判为错误帧");
+        }
+
+        private static void EnsureGlobalSessionTargetsValid(params int[] channels)
+            => typeof(TosunCanService)
+                .GetMethod("EnsureGlobalSessionTargetsValid", Flags)!
+                .Invoke(null, new object[] { channels });
+
+        private static IReadOnlyList<int> FindMissingChannels(IEnumerable<int> mappedChannels, int maxChannel)
+            => (IReadOnlyList<int>)typeof(TosunCanService)
+                .GetMethod("FindMissingChannels", Flags)!
+                .Invoke(null, new object[] { mappedChannels, maxChannel })!;
+
+        private static void ValidateFullChannelMapping(IEnumerable<int> mappedChannels, int maxChannel, bool requireFull)
+            => typeof(TosunCanService)
+                .GetMethod("ValidateFullChannelMapping", Flags)!
+                .Invoke(null, new object[] { mappedChannels, maxChannel, requireFull });
+
+        private static (long Delta, bool Reset) ComputeErrorFrameDelta(double current, double baseline)
+        {
+            var args = new object?[] { current, baseline, null };
+            var delta = (long)typeof(TosunCanService)
+                .GetMethod("ComputeErrorFrameDelta", Flags)!
+                .Invoke(null, args)!;
+            return (delta, (bool)args[2]!);
+        }
+
+        [Fact]
+        public void ComputeErrorFrameDelta_NormalDifference()
+        {
+            ComputeErrorFrameDelta(120, 100).Should().Be((20L, false));
+            ComputeErrorFrameDelta(100, 100).Should().Be((0L, false));
+            ComputeErrorFrameDelta(100.9, 100.1).Should().Be((1L, false), "官方计数为整数，按四舍五入取整");
+        }
+
+        [Fact]
+        public void ComputeErrorFrameDelta_DetectsExternalReset()
+        {
+            // 其它工具调用 clear_bus_statistics 后 current 会小于基线，必须判定为清零而不是钳 0。
+            ComputeErrorFrameDelta(10, 55).Should().Be((0L, true));
+        }
+
+        [Fact]
+        public void FindMissingChannels_ReturnsGapsWithinRange()
+        {
+            FindMissingChannels(new[] { 0, 2 }, 2).Should().Equal(1);
+            FindMissingChannels(new[] { 0, 1, 2 }, 2).Should().BeEmpty();
+            FindMissingChannels(Array.Empty<int>(), 1).Should().Equal(0, 1);
+        }
+
+        [Fact]
+        public void ValidateFullChannelMapping_OnlyFailsWhenEnabled()
+        {
+            Action sparseDisabled = () => ValidateFullChannelMapping(new[] { 0, 2 }, 2, requireFull: false);
+            sparseDisabled.Should().NotThrow("显式关闭全量映射校验时允许稀疏映射");
+
+            Action sparseEnabled = () => ValidateFullChannelMapping(new[] { 0, 2 }, 2, requireFull: true);
+            sparseEnabled.Should().Throw<TargetInvocationException>()
+                .WithInnerException<CanServiceException>()
+                .WithMessage("*缺少 CH1*");
+        }
+
+        [Fact]
+        public void GlobalSessionTargets_AllowSparseChannels()
+        {
+            // 官方 set_can_channel_count 只定义通道总数，未要求所有通道都必须映射。
+            Action act = () => EnsureGlobalSessionTargetsValid(0, 2);
+            act.Should().NotThrow("稀疏映射（CH0+CH2）是允许的，总数按最大通道号 + 1 计算");
+        }
+
+        [Fact]
+        public void GlobalSessionTargets_RejectDuplicateOrOutOfRangeChannels()
+        {
+            Action duplicate = () => EnsureGlobalSessionTargetsValid(0, 2, 2);
+            duplicate.Should().Throw<TargetInvocationException>()
+                .WithInnerException<CanServiceException>()
+                .WithMessage("*重复*");
+
+            Action negative = () => EnsureGlobalSessionTargetsValid(-1, 0);
+            negative.Should().Throw<TargetInvocationException>()
+                .WithInnerException<CanServiceException>()
+                .WithMessage("*越界*");
+        }
+
+        [Theory]
+        [InlineData(1, "Index out of range")]
+        [InlineData(2, "Connect failed")]
+        [InlineData(3, "Device not found")]
+        [InlineData(10, "HID RX packet report ID invalid")]
+        [InlineData(81, "Invalid application channel mapping")]
+        [InlineData(97, "cannot find libTSMaster.dll, use \"set_libtsmaster_location\" to set its location before calling initialize_lib_tsmaster")]
+        [InlineData(103, "System variable not found")]
+        public void TosunReturnCodeDescription_MatchesOfficialTable(int code, string expected)
+        {
+            CanDriverErrorMapper.GetTosunDescription(code).Should().Be(expected);
+        }
+
+        [Fact]
+        public void TosunDeviceSubType_MatchesOfficialSdk()
+        {
+            var local = typeof(TosunDeviceSubType);
+            var official = typeof(TLIB_TS_Device_Sub_Type);
+
+            Enum.GetNames(local).Should().BeEquivalentTo(Enum.GetNames(official),
+                "本地设备子类型枚举必须与官方 TLIB_TS_Device_Sub_Type 完整一致");
+
+            foreach (var name in Enum.GetNames(official))
+            {
+                Convert.ToInt32(Enum.Parse(local, name))
+                    .Should().Be(Convert.ToInt32(Enum.Parse(official, name)), name);
+            }
         }
 
         [Fact]
@@ -255,7 +389,7 @@ namespace Allinone.Tests.Services
         }
 
         /// <summary>
-        /// 故障隔离不变量：新增通道时若目标通道集合不满足全局会话约束（通道号需从 0 连续），
+        /// 故障隔离不变量：新增通道时若目标通道集合不满足全局会话约束（通道号合法且不重复），
         /// 必须在 <c>tsapp_disconnect</c> 之前失败，避免一个非法新通道把已连接通道一并下线。
         /// </summary>
         [Fact]
@@ -272,6 +406,232 @@ namespace Allinone.Tests.Services
             disconnect.Should().BeGreaterThanOrEqualTo(0);
             validate.Should().BeLessThan(disconnect,
                 "集合校验必须先于全局断开，否则可预知的失败会波及已连接通道");
+        }
+
+        // ───────────────────────── 第 2 项：TOSUN 映射设置（应用名 / 全量映射） ─────────────────────────
+
+        [Fact]
+        public void SetTosunMappingSessionValues_EmptyFallsBackToDefault()
+        {
+            try
+            {
+                CanDiagnosticsOptions.SetTosunMappingSessionValues("  ", requireFullChannelMapping: false);
+                CanDiagnosticsOptions.TosunMappingSourceAppName
+                    .Should().Be(CanDiagnosticsOptions.DefaultTosunMappingAppName);
+            }
+            finally
+            {
+                CanDiagnosticsOptions.SetTosunMappingSessionValues(null, requireFullChannelMapping: false);
+            }
+        }
+
+        [Fact]
+        public void SetTosunMappingSessionValues_RejectsInvalidAppName()
+        {
+            Action tooLong = () => CanDiagnosticsOptions.SetTosunMappingSessionValues(new string('A', 32), false);
+            tooLong.Should().Throw<ArgumentException>().WithMessage("*31*");
+
+            Action nonAscii = () => CanDiagnosticsOptions.SetTosunMappingSessionValues("映射", false);
+            nonAscii.Should().Throw<ArgumentException>().WithMessage("*ASCII*");
+        }
+
+        [Fact]
+        public void TosunMappingSourceAppName_EnvironmentOverridesSessionValue()
+        {
+            try
+            {
+                CanDiagnosticsOptions.SetTosunMappingSessionValues("SessionApp", requireFullChannelMapping: true);
+                Environment.SetEnvironmentVariable("ALLINONE_TOSUN_MAPPING_APP_NAME", "EnvApp");
+
+                CanDiagnosticsOptions.TosunMappingSourceAppName.Should().Be("EnvApp");
+                CanDiagnosticsOptions.TosunMappingAppNameIsEnvironmentOverride.Should().BeTrue();
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("ALLINONE_TOSUN_MAPPING_APP_NAME", null);
+                CanDiagnosticsOptions.SetTosunMappingSessionValues(null, requireFullChannelMapping: false);
+            }
+        }
+
+        [Fact]
+        public void ApplyMappingSettings_ClearsMappingCache()
+        {
+            var type = typeof(TosunCanService);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var service = (TosunCanService)RuntimeHelpers.GetUninitializedObject(type);
+            type.GetField("_chLock", flags)!.SetValue(service, new object());
+            type.GetField("_cachedChannels", flags)!.SetValue(service,
+                new[] { new CanChannelInfo { ChannelValue = 0 } });
+            type.GetField("_realMappingLoaded", flags)!.SetValue(service, true);
+            type.GetField("<CachedChannelCount>k__BackingField", flags)!.SetValue(service, 1);
+
+            try
+            {
+                string? error = service.ApplyMappingSettings("MyApp", requireFullChannelMapping: true);
+
+                error.Should().BeNull();
+                service.IsMappingLoaded.Should().BeFalse("应用名切换后旧命名空间的映射缓存必须失效");
+                service.CachedChannels.Should().BeEmpty();
+                service.CachedChannelCount.Should().Be(0);
+                CanDiagnosticsOptions.TosunMappingSourceAppName.Should().Be("MyApp");
+                CanDiagnosticsOptions.RequireFullChannelMapping.Should().BeTrue();
+            }
+            finally
+            {
+                CanDiagnosticsOptions.SetTosunMappingSessionValues(null, requireFullChannelMapping: false);
+            }
+        }
+
+        // ───────────────────────── 第 3 项：诊断桥接精确白名单 + 校准 ─────────────────────────
+
+        private static bool IsControllerStatusVariable(string suffix)
+            => (bool)typeof(TosunCanService).GetMethod("IsControllerStatusVariable", Flags)!
+                .Invoke(null, new object[] { suffix })!;
+
+        private static bool IsTransmitErrorVariable(string suffix)
+            => (bool)typeof(TosunCanService).GetMethod("IsTransmitErrorVariable", Flags)!
+                .Invoke(null, new object[] { suffix })!;
+
+        private static bool IsReceiveErrorVariable(string suffix)
+            => (bool)typeof(TosunCanService).GetMethod("IsReceiveErrorVariable", Flags)!
+                .Invoke(null, new object[] { suffix })!;
+
+        private static CanBusState MapTosunControllerStatus(double raw, CanErrorCounters? counters)
+            => (CanBusState)typeof(TosunCanService).GetMethod("MapTosunControllerStatus", Flags)!
+                .Invoke(null, new object?[] { raw, counters })!;
+
+        [Theory]
+        [InlineData("ControllerState", true)]
+        [InlineData("ControllerStatus", true)]
+        [InlineData("BusState", true)]
+        [InlineData("BusLoadStatus", false)]
+        [InlineData("HardwareStatus", false)]
+        [InlineData("ControllerStateExtra", false)]
+        public void ControllerStatusVariable_RequiresExactWhitelist(string suffix, bool expected)
+        {
+            IsControllerStatusVariable(suffix).Should().Be(expected,
+                "Status 子串匹配会把 BusLoadStatus 等无关变量误判为控制器状态");
+        }
+
+        [Theory]
+        [InlineData("TEC", true)]
+        [InlineData("TransmitErrorCounter", true)]
+        [InlineData("TxErrorCounter", true)]
+        [InlineData("RecordCounter", false)]
+        [InlineData("TECExtra", false)]
+        public void TransmitErrorVariable_RequiresExactWhitelist(string suffix, bool expected)
+        {
+            IsTransmitErrorVariable(suffix).Should().Be(expected);
+        }
+
+        [Theory]
+        [InlineData("REC", true)]
+        [InlineData("ReceiveErrorCounter", true)]
+        [InlineData("RxErrorCounter", true)]
+        [InlineData("RecordCounter", false)]
+        [InlineData("RECExtra", false)]
+        public void ReceiveErrorVariable_RequiresExactWhitelist(string suffix, bool expected)
+        {
+            IsReceiveErrorVariable(suffix).Should().Be(expected,
+                "REC 子串匹配会把 RecordCounter 等无关变量误判为接收错误计数");
+        }
+
+        [Fact]
+        public void MapTosunControllerStatus_OnlyUsesObservedValuesOrCounterCalibration()
+        {
+            MapTosunControllerStatus(3, null).Should().Be(CanBusState.ErrorActive, "3 为实测错误主动");
+            MapTosunControllerStatus(0, null).Should().Be(CanBusState.BusOff, "0 为实测总线关闭");
+
+            MapTosunControllerStatus(2, new CanErrorCounters(100, 0))
+                .Should().Be(CanBusState.ErrorWarning, "未实测档位 1/2 按 TEC/REC 标准阈值校准");
+            MapTosunControllerStatus(1, new CanErrorCounters(130, 0))
+                .Should().Be(CanBusState.ErrorPassive);
+            MapTosunControllerStatus(2, new CanErrorCounters(255, 0))
+                .Should().Be(CanBusState.BusOff);
+
+            MapTosunControllerStatus(1, null)
+                .Should().Be(CanBusState.Unknown, "读不到 TEC/REC 时不得按健康度顺序猜测");
+            MapTosunControllerStatus(99, null).Should().Be(CanBusState.Unknown);
+        }
+
+        [Fact]
+        public void ChannelDiagnosticsSupport_IsPerChannel()
+        {
+            var type = typeof(TosunCanService);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var service = (TosunCanService)RuntimeHelpers.GetUninitializedObject(type);
+
+            var mapType = type.GetNestedType("TosunDiagnosticMap", BindingFlags.NonPublic)!;
+            var map = Activator.CreateInstance(mapType, nonPublic: true)!;
+            mapType.GetField("ControllerStatusName")!.SetValue(map, "ControllerState");
+
+            var dict = (System.Collections.IDictionary)Activator.CreateInstance(
+                typeof(System.Collections.Generic.Dictionary<,>)
+                    .MakeGenericType(typeof(int), mapType))!;
+            dict[0] = map;
+
+            type.GetField("_diagnosticMaps", flags)!.SetValue(service, dict);
+            type.GetField("_diagMapLock", flags)!.SetValue(service, new object());
+
+            service.IsBusStateSupported(0).Should().BeTrue();
+            service.IsErrorCountersSupported(0).Should().BeFalse("只有状态变量、没有 TEC/REC");
+            service.IsBusStateSupported(1).Should().BeFalse("未探测到变量的通道不得声明能力");
+        }
+
+        // ───────────────────────── 第 4 项：经典 CAN 发送按帧类型分支 ─────────────────────────
+
+        private static TLIBCAN CreateClassicTxFrame(int channel, CanMessage message, byte[] buffer)
+            => (TLIBCAN)typeof(TosunCanService)
+                .GetMethod("CreateClassicTxFrame", Flags)!
+                .Invoke(null, new object[] { channel, message, buffer })!;
+
+        [Fact]
+        public void CreateClassicTxFrame_ClassicFrame_UsesOfficialPropertyMaskAndClassicDlc()
+        {
+            var message = new CanMessage(0, 0, 0x123, new byte[] { 1, 2, 3 }, CanDirectionType.Tx);
+            var buffer = new byte[8];
+            buffer[7] = 0xEE; // 验证复用缓冲区被清零
+
+            var frame = CreateClassicTxFrame(2, message, buffer);
+
+            frame.FIdxChn.Should().Be(2);
+            frame.FIdentifier.Should().Be(0x123);
+            frame.FDLC.Should().Be(3);
+            frame.FProperties.Should().Be((byte)0x01,
+                "经典帧必须使用官方 MASK_CANProp_DIR_TX，而不是 FD 结构的 FIs* 布尔字段");
+            frame.FData.Take(3).Should().Equal(1, 2, 3);
+            frame.FData[7].Should().Be(0, "不足 8 字节部分必须清零");
+        }
+
+        [Fact]
+        public void CreateClassicTxFrame_ExtendedRemote_SetsOfficialBits()
+        {
+            var message = new CanMessage(0, 0, 0x1ABCDE, Array.Empty<byte>(), CanDirectionType.Tx,
+                isExtended: true, isRemoteFrame: true, dlc: 8);
+
+            var frame = CreateClassicTxFrame(0, message, new byte[8]);
+
+            frame.FProperties.Should().Be((byte)0x07,
+                "官方位：DIR_TX=0x01 | REMOTE=0x02 | EXTEND=0x04");
+            frame.FDLC.Should().Be(8, "远程帧 DLC 表示请求长度");
+            frame.FData.Should().OnlyContain(b => b == 0, "远程帧不得携带有效数据");
+        }
+
+        // ───────────────────────── 第 6 项：cbsAllErrorFrame 采样 TTL ─────────────────────────
+
+        private static bool IsAllErrorFrameSampleFresh(long sampleTickMs, long nowMs)
+            => (bool)typeof(TosunCanService).GetMethod("IsAllErrorFrameSampleFresh", Flags)!
+                .Invoke(null, new object[] { sampleTickMs, nowMs })!;
+
+        [Fact]
+        public void AllErrorFrameSample_IsFreshOnlyWithinTtl()
+        {
+            const long now = 1_000_000;
+
+            IsAllErrorFrameSampleFresh(long.MinValue, now).Should().BeFalse("尚未采样时必须触发原生读取");
+            IsAllErrorFrameSampleFresh(now - 1, now).Should().BeTrue();
+            IsAllErrorFrameSampleFresh(now - 149, now).Should().BeTrue("TTL 内复用采样值");
+            IsAllErrorFrameSampleFresh(now - 150, now).Should().BeFalse("到达 TTL 后必须重新采样");
         }
     }
 }

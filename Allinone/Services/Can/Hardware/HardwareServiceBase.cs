@@ -577,6 +577,17 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
+        /// 获取错误帧计数及其来源。默认实现沿用旧计数并标记 Unknown，由驱动按实际口径覆盖。
+        /// </summary>
+        public virtual async Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+            int channel,
+            CancellationToken cancellationToken = default)
+        {
+            long count = await GetErrorFrameCountAsync(channel, cancellationToken).ConfigureAwait(false);
+            return new CanErrorFrameCount(count, CanErrorFrameCountSource.Unknown);
+        }
+
+        /// <summary>
         /// 获取指定通道自本次连接起累计的本节点发送错误事件数。默认返回 -1（不支持）。
         /// </summary>
         public virtual Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)

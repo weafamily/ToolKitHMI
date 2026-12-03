@@ -1,7 +1,9 @@
 using System;
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -20,7 +22,7 @@ using Allinone.Models.Can;
 namespace Allinone.Services.Can.Hardware
 {
     public sealed class TosunCanService : HardwareServiceBase, ICanDeviceScanner, ICanDiagnostics,
-        ICanChannelMapping, ICanVendorGui
+        ICanChannelMapping, ICanVendorGui, ICanVendorSettings, ICanChannelDiagnostics
     {
         public override CanHardwareType HardwareType => CanHardwareType.TOSUN;
 
@@ -75,8 +77,11 @@ namespace Allinone.Services.Can.Hardware
         }
 
         // ── 方案 A：内部系统变量桥接（控制器状态 / TEC / REC）────────────────────
-        private readonly object _diagMapLock = new();
-        private readonly Dictionary<int, TosunDiagnosticMap> _diagnosticMaps = new();
+        // 允许空：部分故障注入测试通过 GetUninitializedObject 构造实例，字段初始化器不会执行。
+        private object? _diagMapLock = new();
+        private Dictionary<int, TosunDiagnosticMap>? _diagnosticMaps = new();
+        private object DiagMapLock => _diagMapLock ??= new object();
+        private Dictionary<int, TosunDiagnosticMap> DiagnosticMaps => _diagnosticMaps ??= new();
         private volatile bool _busStateDiscovered;
         private volatile bool _errorCountersDiscovered;
         private bool _busStateQueryLogged;
@@ -112,6 +117,11 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>tsapp_get_mapping 循环上限（TSMaster 最大逻辑通道数）</summary>
         private const int MaxAppChannels = 64;
 
+        // TLIBCAN.FProperties 位（官方 TSMaster.h：MASK_CANProp_DIR_TX / REMOTE / EXTEND）
+        private const byte CanPropDirTx = 0x01;
+        private const byte CanPropRemote = 0x02;
+        private const byte CanPropExtend = 0x04;
+
         /// <summary>
         /// 【接收模式开关】预留扩展点，当前固定为 Callback 模式。
         /// <c>true</c>  = Callback 模式（tsapp_register_event_canfd 回调，默认，性能更高）
@@ -130,13 +140,6 @@ namespace Allinone.Services.Can.Hardware
         private const int CanFdReceiveBufferSize = 256;
         /// <summary>FIFO 接收最大连续错误数（仅 FIFO 模式，当前未启用）</summary>
         private const int MaxReceiveErrors = 10;
-
-        /// <summary>
-        /// TSMaster 错误帧的标志 ID：驱动以 rawId=0xFFFFFFFF 推送总线错误事件
-        /// （ACK/位填充/CRC 等），它不是有效报文 ID，必须精确匹配后再丢弃，
-        /// 避免与合法 29 位 ID 0x1FFFFFFF 混淆。
-        /// </summary>
-        private const uint ErrorFrameIdentifier = 0xFFFFFFFF;
 
         #endregion
 
@@ -164,6 +167,43 @@ namespace Allinone.Services.Can.Hardware
             => _timestamps.ToProcessUsFromMicroseconds(hardwareTimestampUs);
 
         private void LogDebug(string message) => _log?.Debug(message);
+
+        /// <summary>
+        /// 现场校准追踪：仅在 <see cref="CanDiagnosticsOptions.TosunStatTraceEnabled"/> 时输出，
+        /// 使用固定 <c>[TOSUN][STATTRACE]</c> 前缀与 key=value 格式，便于日志筛选与解析。
+        /// </summary>
+        private void StatTrace(string message)
+        {
+            if (CanDiagnosticsOptions.TosunStatTraceEnabled)
+                _log?.Info($"[TOSUN][STATTRACE] {message}");
+        }
+
+        private static string FormatStat(double value)
+            => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+        // 采样发送追踪限流状态（仅 TosunStatTraceEnabled 时使用）。
+        private long _txTraceSecond = -1;
+        private int _txTraceInSecond;
+
+        /// <summary>
+        /// 采样期间的发送格式追踪：输出实际下发的 FD/BRS/DLC，用于现场确认帧类型。
+        /// 每秒最多 <c>50</c> 条，避免周期发送刷爆日志；手工单次发送不会被限流。
+        /// </summary>
+        private void TraceTransmit(int channel, CanMessage message, byte dlc, bool brs, int ret)
+        {
+            long second = Environment.TickCount64 / 1000;
+            if (second != Volatile.Read(ref _txTraceSecond))
+            {
+                Volatile.Write(ref _txTraceSecond, second);
+                Volatile.Write(ref _txTraceInSecond, 0);
+            }
+
+            if (Interlocked.Increment(ref _txTraceInSecond) > 50)
+                return;
+
+            _log?.Info($"[TOSUN][STATTRACE] event=tx ch={channel} id=0x{message.Id:X} " +
+                       $"fd={message.IsCanFd} brs={brs} dlc={dlc} len={message.DataLength} ret={ret}");
+        }
 
         // ---- Callback 接收 ----
         /// <summary>实例级 CAN FD 回调委托。必须存为字段防止 GC 回收；注册后由 TSMaster 原生线程回调。</summary>
@@ -196,6 +236,42 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>ICanVendorGui：打开 TSMaster 通道映射/硬件配置窗口。</summary>
         public Task<bool> OpenMappingGuiAsync(CancellationToken cancellationToken = default)
             => OpenChannelMappingAsync();
+
+        /// <summary>
+        /// ICanVendorSettings：应用映射查询设置并使已加载的映射缓存失效。
+        /// <para>
+        /// 应用名切换的是 TSMaster 的 application 命名空间，旧缓存不再可信，必须强制用户
+        /// 重新刷新映射后再连接；总线运行中修改会造成连接句柄与映射失配，直接拒绝。
+        /// </para>
+        /// </summary>
+        public string? ApplyMappingSettings(string? appName, bool requireFullChannelMapping)
+        {
+            ThrowIfDisposed();
+
+            if (_isGloballyConnected)
+                return "总线运行中，无法修改 TOSUN 映射设置，请先关闭总线";
+
+            try
+            {
+                CanDiagnosticsOptions.SetTosunMappingSessionValues(appName, requireFullChannelMapping);
+            }
+            catch (ArgumentException ex)
+            {
+                return ex.Message;
+            }
+
+            lock (_chLock)
+            {
+                _cachedChannels = Array.Empty<CanChannelInfo>();
+                CachedChannelCount = 0;
+                _realMappingLoaded = false;
+            }
+
+            _log?.Info($"[TOSUN] 映射设置已应用: app={CanDiagnosticsOptions.TosunMappingSourceAppName}, " +
+                       $"requireFull={CanDiagnosticsOptions.RequireFullChannelMapping}; " +
+                       "映射缓存已失效，请重新刷新映射后再连接");
+            return null;
+        }
 
         // ---- USB 拔出事件（方案 C：TSMaster 原生设备事件，连接态热插拔精确检测）----
         /// <summary>
@@ -317,14 +393,62 @@ namespace Allinone.Services.Can.Hardware
         private void ClearChannelsLocked()
         {
             _channels.Clear();
+            AllErrorFrameBaselines.Clear();
+            AllErrorFrameSamples.Clear();
+            PendingErrorFrameBaselines.Clear();
             for (int i = 0; i < _channelSlots.Length; i++)
                 Volatile.Write(ref _channelSlots[i], null);
+
+            // 诊断变量属于某次连接的 TSMaster 工程；清空通道时一并丢弃，避免重连后复用旧变量名。
+            lock (DiagMapLock)
+            {
+                DiagnosticMaps.Clear();
+                _busStateDiscovered = false;
+                _errorCountersDiscovered = false;
+            }
+            _busStateQueryLogged = false;
         }
 
-        // ── RX 错误帧事件计数（TSMaster 官方机制：错误帧以 rawId=0xFFFFFFFF 回调推送，
-        //    ACK 错误 / 位填充 / CRC 等总线错误事件，仅在 UI 提示，不入业务流）──
-        // 按通道独立计数：多通道同时连接时互不影响，重连只清本通道。
+        // ── RX 错误帧事件计数 ──
+        // 错误帧判定只使用官方 is_err / FIsError 标志（TCAN/TCANFD FProperties 的 0x80 位）。
+        // 计数优先使用官方 cbsAllErrorFrame 统计（连接时记录基线），回调计数仅作兜底。
+        // 按通道独立：多通道同时连接时互不影响，重连只清本通道。
         private readonly PerChannelErrorFrameCounter _rxErrorFrameCounts = new();
+        // 允许空：部分故障注入测试通过 GetUninitializedObject 构造实例，字段初始化器不会执行。
+        private ConcurrentDictionary<int, double>? _allErrorFrameBaselines = new();
+        private ConcurrentDictionary<int, double> AllErrorFrameBaselines =>
+            _allErrorFrameBaselines ??= new ConcurrentDictionary<int, double>();
+
+        /// <summary>
+        /// cbsAllErrorFrame 采样 TTL（毫秒）。UI 统计轮询与错误事件刷新可能并发触发，
+        /// 150ms 内复用同一通道的上次成功值，避免重复原生统计调用；基线校准/重连必须绕过缓存。
+        /// </summary>
+        private const int AllErrorFrameCacheTtlMs = 150;
+
+        /// <summary>
+        /// 连接后延迟捕获统计基线的时长（毫秒）。官方 enable_bus_statistics 只启动统计定时器，
+        /// 首个周期前读取值可能仍为 0 或旧值；等待一个周期再取基线，避免把服务器历史累计算进本次连接。
+        /// </summary>
+        internal const int AllErrorFrameBaselineDelayMs = 500;
+
+        // 允许空：同上，兼容 GetUninitializedObject 构造。
+        private ConcurrentDictionary<int, long>? _pendingErrorFrameBaselines = new();
+        private ConcurrentDictionary<int, long> PendingErrorFrameBaselines =>
+            _pendingErrorFrameBaselines ??= new ConcurrentDictionary<int, long>();
+        private long _baselineGenerationSeq;
+
+        private sealed class AllErrorFrameSample
+        {
+            /// <summary>采样时刻（Environment.TickCount64）；long.MinValue = 尚未采样。</summary>
+            public long TickMs = long.MinValue;
+            public double Value;
+            public readonly object Gate = new();
+        }
+
+        // 允许空：同上，兼容 GetUninitializedObject 构造。
+        private ConcurrentDictionary<int, AllErrorFrameSample>? _allErrorFrameSamples = new();
+        private ConcurrentDictionary<int, AllErrorFrameSample> AllErrorFrameSamples =>
+            _allErrorFrameSamples ??= new ConcurrentDictionary<int, AllErrorFrameSample>();
 
         /// <summary>错误帧日志节流：上次输出日志时的累计值与 TickCount64 时间戳。</summary>
         private long _errorFrameLogTotal;
@@ -391,23 +515,19 @@ namespace Allinone.Services.Can.Hardware
                 LogDebug($"[TOSUN] 获取错误码 {code} 官方描述失败，回退内置描述表: {ex.Message}");
             }
 
-            // 2) 常见错误码回退（节选自 TSMaster C++ 头文件）
-            switch (code)
+            // 2) 官方返回码兜底（数值与帮助文档 ReturnCode.html 对齐）
+            string? official = CanDriverErrorMapper.GetTosunDescription(code);
+            if (official != null)
             {
-                case 1: return "General error";
-                case 2: return "Argument invalid";
-                case 3: return "Channel not exist";
-                case 4: return "Channel not support";
-                case 5: return "Device not exist";
-                case 6: return "Device not support";
-                case 7: return "Device not connected";
-                case 8: return "Channel occupied";
-                case 9: return "Channel not occupied";
-                case 10: return "Channel init failed";
-                case 81: return "Invalid application channel mapping（请检查 TOSUN 设备是否连接、驱动是否就绪，或在 TSMaster 中启用虚拟通道）";
-                case 97: return "Not initialized（请先调用 initialize_lib_tsmaster）";
-                default: return $"Unknown TSMaster error (code={code})";
+                return code switch
+                {
+                    81 => official + "（请检查 TOSUN 设备是否连接、驱动是否就绪，或在 TSMaster 中配置通道映射）",
+                    97 => official + "（请确认 libTSMaster.dll 路径与 initialize_lib_tsmaster 调用顺序）",
+                    _ => official,
+                };
             }
+
+            return $"Unknown TSMaster error (code={code})";
         }
 
         private void CheckLibrary()
@@ -1033,19 +1153,19 @@ namespace Allinone.Services.Can.Hardware
                     LogDebug($"[TOSUN] 读取硬件 S/N 失败，跳过 S/N 反查缓存: {ex.Message}");
                 }
 
-                // 【重要】显示用的通道映射始终用空应用名查询（全局/默认映射）。
-                // 原因：
-                // 1. 保证连接前后刷新看到的通道信息一致，不会因为应用自己的映射被设置而变化
-                // 2. 用户在 TSMaster GUI 中配置的就是全局映射，显示全局映射更符合用户预期
-                // 3. 连接时的参数从缓存（用户刷新确认过的全局映射）中获取，用 _appName 设置应用自己的映射
-                //    这样既保证了显示一致性，又不影响连接成功率
+                // 【重要】按官方契约必须指定 FAppName：不同 application 的映射相互独立，
+                // TSMaster GUI 的映射默认位于 "TSMaster" 应用下。
+                // 查询源应用名可通过 ALLINONE_TOSUN_MAPPING_APP_NAME 覆盖；
+                // 连接时仍用 _appName 写入本应用自己的映射，二者职责分离。
+                string mappingSourceAppName = CanDiagnosticsOptions.TosunMappingSourceAppName;
+                _log?.Info($"[TOSUN] get_mapping 查询应用名='{mappingSourceAppName}'");
                 var result = new List<CanChannelInfo>();
 
                 for (int i = 0; i < MaxAppChannels; i++)
                 {
                     var mapping = new TLIBTSMapping
                     {
-                        FAppName = new byte[32],
+                        FAppName = ToFixedAnsi(mappingSourceAppName),
                         FAppChannelIndex = i,
                         FAppChannelType = TLIBApplicationChannelType.APP_CAN,
                         FHWDeviceType = TLIBBusToolDeviceType.TS_USB_DEVICE,
@@ -1065,21 +1185,17 @@ namespace Allinone.Services.Can.Hardware
                     string chTypeName = MapChannelType(mapping.FAppChannelType);
                     int appChIdx = mapping.FAppChannelIndex;
 
-                    string devName = ((TLIB_TS_Device_Sub_Type)mapping.FHWDeviceSubType).ToString();
-                    if (mapping.FHWDeviceName != null)
-                    {
-                        var raw = DecodeFixedAnsi(mapping.FHWDeviceName, 32);
-                        if (!string.IsNullOrEmpty(raw)) { devName = raw; }
-                    }
+                    // 严格校验映射有效性：必须基于原始 FHWDeviceName，不能用枚举名回退值，
+                    // 否则 FHWDeviceName 为空但 FHWDeviceSubType 非 0 的“半初始化映射”会绕过校验。
+                    // server 对未声明的逻辑通道也会返回 ret=0 + 全零字段；连接成功后，
+                    // TSMaster 会为未分配通道创建 "default" 设备名的默认映射，需一并排除。
+                    string devName = mapping.FHWDeviceName == null
+                        ? string.Empty
+                        : DecodeFixedAnsi(mapping.FHWDeviceName, 32);
                     int hwChIdx = mapping.FHWChannelIndex;
 
-                    // 严格校验映射有效性：
-                    // server 对未声明的逻辑通道也会返回 ret=0 + 全零字段（"全零假数据"）。
-                    // 连接成功后，TSMaster 会为所有未分配通道创建"default"设备名的默认映射，
-                    // 这些也需要排除，只保留用户实际配置的真实映射。
-                    // 硬指标：FHWDeviceName 非空、不是"default"、不是全零枚举值、且 FHWIndex 在已枚举硬件范围内
-                    if (string.IsNullOrEmpty(devName) || devName == "default" || 
-                        devName == ((TLIB_TS_Device_Sub_Type)0).ToString())
+                    if (string.IsNullOrEmpty(devName)
+                        || devName.Equals("default", StringComparison.OrdinalIgnoreCase))
                     { continue; }
                     if (hwCount > 0 && (mapping.FHWIndex < 0 || mapping.FHWIndex >= hwCount))
                     { continue; }
@@ -1103,7 +1219,7 @@ namespace Allinone.Services.Can.Hardware
                     });
                 }
 
-                _log?.Info($"[TOSUN] 通道映射查询: 使用空应用名（全局映射），找到 {result.Count} 条");
+                _log?.Info($"[TOSUN] 通道映射查询: app='{mappingSourceAppName}', 找到 {result.Count} 条");
 
                 // 物理在位门控（方案 A：TSMaster 设备名驱动，不依赖 OS USB VID）：
                 // TSCAN server 的映射/硬件枚举会滞后于物理插拔，不能单独作为"通道是否有效"的权威。
@@ -1320,6 +1436,20 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
+        /// 把字符串写入 TSMaster 固定长度 <c>char[n]</c> 字段：ASCII、NUL 结尾、超长截断。
+        /// 官方结构体的 FAppName 为 <c>char[32]</c>，因此最多写入 31 个字符 + NUL。
+        /// </summary>
+        private static byte[] ToFixedAnsi(string value, int size = 32)
+        {
+            var buffer = new byte[size];
+            if (string.IsNullOrEmpty(value)) return buffer;
+
+            var bytes = System.Text.Encoding.ASCII.GetBytes(value);
+            Array.Copy(bytes, buffer, Math.Min(bytes.Length, size - 1));
+            return buffer;
+        }
+
+        /// <summary>
         /// 把 TSMaster 给的固定长度 byte[] 转成可读字符串。去除尾部 NUL 与空白。
         /// </summary>
         private static string DecodeFixedAnsi(byte[] buffer, int maxLen)
@@ -1471,10 +1601,12 @@ namespace Allinone.Services.Can.Hardware
                         cb => RunNative(() => OfficialTsMasterApi.unregister_usb_removal_event(cb))))
                         throw new CanServiceException("旧 USB 回调注销未确认，拒绝建立新连接",
                             hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+                    // 快照一次缓存，保证映射解析与后续完整性校验使用同一份列表。
+                    var cachedChannels = _cachedChannels ?? Array.Empty<CanChannelInfo>();
                     CanChannelInfo? targetMapping = null;
-                    if (_realMappingLoaded && _cachedChannels != null)
+                    if (_realMappingLoaded && cachedChannels.Count > 0)
                     {
-                        targetMapping = _cachedChannels.FirstOrDefault(
+                        targetMapping = cachedChannels.FirstOrDefault(
                             m => m.ChannelValue == config.ChannelNumber && m.HardwareIndex >= 0);
                     }
 
@@ -1516,12 +1648,17 @@ namespace Allinone.Services.Can.Hardware
                         return true;
                     }
 
+                    // 可选的全量映射校验：默认关闭（允许稀疏映射）；
+                    // 开启时必须在会话级原生调用（set_can_channel_count/connect）之前失败。
+                    ValidateFullChannelMapping(
+                        cachedChannels.Select(c => c.ChannelValue),
+                        config.ChannelNumber,
+                        CanDiagnosticsOptions.RequireFullChannelMapping);
+
                     // ========== Step 2: 声明逻辑通道总数 ==========
-                    // 必须 >= 目标通道号+1，否则 tsapp_connect 会报 code=81
-                    // 注意：只声明当前需要的通道数，不使用 CachedChannelCount。
-                    // 原因：CachedChannelCount 是用户配置的总映射数，但连接时只需要当前通道的映射。
-                    // 如果声明了更多通道但没有为所有通道设置映射，tsapp_connect 会报 code=81。
-                    // 其他通道的映射会在后续连接该通道时再设置。
+                    // 官方文档只定义 set_can_channel_count 为“application CAN 通道总数”，
+                    // 未要求所有通道都必须映射；未映射通道由 TSMaster 创建 default 映射。
+                    // 因此本路径只映射当前通道，总数取“最大通道号 + 1”。
                     // 只能增大，不能缩小：缩小会破坏已连接的高编号通道映射。
                     int totalLogicalChannels = Math.Max(config.ChannelNumber + 1, _declaredChannelCount);
                     _log?.Info($"[TOSUN] totalLogicalChannels={totalLogicalChannels} (ch={config.ChannelNumber})");
@@ -1554,7 +1691,7 @@ namespace Allinone.Services.Can.Hardware
                     {
                         var verifyMapping = new TLIBTSMapping
                         {
-                            FAppName = new byte[32],
+                            FAppName = ToFixedAnsi(CanDiagnosticsOptions.TosunMappingSourceAppName),
                             FAppChannelIndex = config.ChannelNumber,
                             FAppChannelType = appChannelType,
                             FHWDeviceType = deviceType,
@@ -1623,9 +1760,10 @@ namespace Allinone.Services.Can.Hardware
                             var desc = GetTsMasterErrorDescription(ret);
 
                             string bitnessHint = ret == 81
-                                ? "（提示:确认 TSMaster GUI 已启动并打开设备；若 TSMaster 是 x86 版本，" +
-                                  $"本进程是 {(IntPtr.Size == 8 ? "x64" : "x86")}，" +
-                                  "可考虑改用 x86 进程或保持 TSMaster GUI 持续运行）"
+                                ? $"。当前声明 {totalLogicalChannels} 个逻辑通道，仅映射了 CH{config.ChannelNumber}；" +
+                                  "若该 TSMaster 版本要求全量映射，请先在 GUI 配置 0.." +
+                                  $"{config.ChannelNumber} 的映射。另请确认 TSMaster GUI 已启动并打开设备；" +
+                                  $"本进程是 {(IntPtr.Size == 8 ? "x64" : "x86")}，位宽需与 TSMaster 一致"
                                 : "";
 
                             throw new CanServiceException(
@@ -1771,6 +1909,10 @@ namespace Allinone.Services.Can.Hardware
             ctx.Cts?.Cancel();
             if (last) DisconnectOwnedConnection(channel, disconnect);
             lock (_chLock) RemoveChannelLocked(channel);
+            RemoveDiagnosticMap(channel);
+            AllErrorFrameBaselines.TryRemove(channel, out _);
+            AllErrorFrameSamples.TryRemove(channel, out _);
+            PendingErrorFrameBaselines.TryRemove(channel, out _);
             ctx.Cts?.Dispose();
             if (last)
             {
@@ -1948,7 +2090,8 @@ namespace Allinone.Services.Can.Hardware
 
             EnsureGlobalSessionTargetsValid(targets.Select(t => t.Channel));
 
-            int count = targets.Count;
+            // 通道总数必须覆盖最大通道号；允许稀疏映射（未映射通道由 TSMaster 创建 default 映射）。
+            int count = targets.Max(t => t.Channel) + 1;
             int ret = RunNative(() => OfficialTsMasterApi.tsapp_set_can_channel_count(count));
             if (ret != 0)
                 throw new CanServiceException(
@@ -1966,7 +2109,7 @@ namespace Allinone.Services.Can.Hardware
             _disconnectPending = false;
             if (ret != 0)
                 throw new CanServiceException(
-                    $"connect fail (code={ret}, count={count}): {GetTsMasterErrorDescription(ret)}",
+                    $"connect fail (code={ret}, count={count}, mapped=[{string.Join(",", targets.Select(t => t.Channel))}]): {GetTsMasterErrorDescription(ret)}",
                     ret, "TOSUN", domain: CanErrorDomain.Tosun);
 
             _isGloballyConnected = true;
@@ -1977,11 +2120,60 @@ namespace Allinone.Services.Can.Hardware
             if (statRet != 0)
                 _log?.Warn($"[TOSUN] 启用总线统计失败 ret={statRet}（{GetTsMasterErrorDescription(statRet)}）");
 
+            // 统计引擎（重新）启动后延迟记录错误帧基线：等统计定时器首个周期，
+            // 避免读到 0/旧值把服务器历史算进本次连接。
+            foreach (var target in targets)
+                ScheduleErrorFrameBaselineCapture(target.Channel);
+
             _log?.Info($"[TOSUN] 全局会话重建成功: channels=[{string.Join(",", targets.Select(t => t.Channel))}]");
         }
 
         /// <summary>
-        /// 校验全局会话的目标通道集合：逻辑通道号必须从 0 连续（TSMaster 全局会话约束）。
+        /// 返回 0..<paramref name="maxChannel"/> 中未出现在 <paramref name="mappedChannels"/> 的通道号。
+        /// </summary>
+        internal static IReadOnlyList<int> FindMissingChannels(IEnumerable<int> mappedChannels, int maxChannel)
+        {
+            var mapped = new HashSet<int>(mappedChannels);
+            var missing = new List<int>();
+            for (int ch = 0; ch <= maxChannel; ch++)
+            {
+                if (!mapped.Contains(ch))
+                    missing.Add(ch);
+            }
+
+            return missing;
+        }
+
+        /// <summary>
+        /// 按 <see cref="CanDiagnosticsOptions.RequireFullChannelMapping"/> 校验 0..N 映射完整性。
+        /// <para>
+        /// 默认不校验（允许稀疏映射）。开启后，必须在触碰现有全局会话之前失败，
+        /// 避免因缺少映射导致 <c>tsapp_connect</c> 返回 code=81 并影响已连接通道。
+        /// </para>
+        /// </summary>
+        internal static void ValidateFullChannelMapping(
+            IEnumerable<int> mappedChannels,
+            int maxChannel,
+            bool requireFull)
+        {
+            if (!requireFull) return;
+
+            var missing = FindMissingChannels(mappedChannels, maxChannel);
+            if (missing.Count == 0) return;
+
+            throw new CanServiceException(
+                $"TOSUN RequireFullChannelMapping=true，但缺少 CH{string.Join(",CH", missing)} 的映射；" +
+                $"请在 TSMaster 中配置 0..{maxChannel} 的完整映射，或关闭 ALLINONE_TOSUN_REQUIRE_FULL_MAPPING",
+                hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+        }
+
+        /// <summary>
+        /// 校验全局会话的目标通道集合：通道号在合法范围内且不重复。
+        /// <para>
+        /// 官方文档只定义 <c>set_can_channel_count</c> 为“application CAN 通道总数”，
+        /// 未要求所有通道都必须映射；未映射通道由 TSMaster 创建 default 映射。
+        /// 因此允许稀疏集合（例如只映射 CH0 和 CH2），总数按最大通道号 + 1 计算。
+        /// </para>
         /// <para>
         /// 故障隔离：新增通道路径必须在 <c>tsapp_disconnect</c> 之前调用本校验，
         /// 使“通道集合不合法”这类可预知的失败在触碰现有会话前终止，
@@ -1990,16 +2182,29 @@ namespace Allinone.Services.Can.Hardware
         /// </summary>
         private static void EnsureGlobalSessionTargetsValid(IEnumerable<int> channels)
         {
-            int expected = 0;
+            var seen = new HashSet<int>();
             foreach (int channel in channels)
             {
-                if (channel != expected)
+                if (channel < 0 || channel > CanLimits.MaxChannelNumber)
                 {
                     throw new CanServiceException(
-                        $"TOSUN 多通道重连要求逻辑通道号从 0 连续，当前为 [{string.Join(",", channels)}]",
+                        $"TOSUN 逻辑通道号越界：{channel}（允许 0~{CanLimits.MaxChannelNumber}）",
                         hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
                 }
-                expected++;
+
+                if (!seen.Add(channel))
+                {
+                    throw new CanServiceException(
+                        $"TOSUN 目标通道集合存在重复通道：CH{channel}",
+                        hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
+                }
+            }
+
+            if (seen.Count == 0)
+            {
+                throw new CanServiceException(
+                    "TOSUN 全局会话不能为空",
+                    hardwareType: "TOSUN", domain: CanErrorDomain.Tosun);
             }
         }
 
@@ -2043,6 +2248,10 @@ namespace Allinone.Services.Can.Hardware
 
             // 故障隔离：目标集合不满足全局会话约束时必须在断开现有会话之前失败，
             // 否则一个可预知非法的新通道会把已连接通道一并下线（随后才回滚）。
+            ValidateFullChannelMapping(
+                newTargets.Select(t => t.Channel),
+                newTargets.Max(t => t.Channel),
+                CanDiagnosticsOptions.RequireFullChannelMapping);
             EnsureGlobalSessionTargetsValid(newTargets.Select(t => t.Channel));
 
             // 暂停已有通道接收，避免断开/重连期间把旧会话帧送入业务层。
@@ -2075,6 +2284,8 @@ namespace Allinone.Services.Can.Hardware
                     try
                     {
                         ApplyGlobalSessionLocked(oldTargets);
+                        foreach (var target in oldTargets)
+                            ResetErrorFrameCount(target.Channel);
                         foreach (var entry in existing)
                             entry.Ctx.IsReceiving = entry.WasReceiving;
                     }
@@ -2186,8 +2397,139 @@ namespace Allinone.Services.Can.Hardware
                 RawId: rawId));
         }
 
-        /// <summary>清零指定通道的错误帧计数（仅该通道）。</summary>
-        private void ResetErrorFrameCount(int channel) => _rxErrorFrameCounts.Reset(channel);
+        /// <summary>清零指定通道的错误帧计数，并延迟重建官方 cbsAllErrorFrame 基线（仅该通道）。</summary>
+        private void ResetErrorFrameCount(int channel)
+        {
+            _rxErrorFrameCounts.Reset(channel);
+            ScheduleErrorFrameBaselineCapture(channel);
+        }
+
+        /// <summary>
+        /// 读取官方累计错误帧统计（cbsAllErrorFrame）。返回 false 表示统计不可用，
+        /// 调用方应回退到回调事件计数。
+        /// </summary>
+        private bool TryReadAllErrorFrameCount(int channel, out double value)
+        {
+            double stat = 0;
+            int ret = RunNative(() => OfficialTsMasterApi.tsapp_get_bus_statistics(
+                TLIBApplicationChannelType.APP_CAN, channel, TLIBCANBusStatistics.cbsAllErrorFrame, ref stat));
+            if (ret == 0)
+            {
+                value = stat;
+                StatTrace($"event=stat-read ch={channel} ret=0 raw={FormatStat(stat)}");
+                return true;
+            }
+
+            LogDebug($"[TOSUN] 读取 cbsAllErrorFrame 失败 (Ch{channel}): ret={ret}");
+            StatTrace($"event=stat-read ch={channel} ret={ret}");
+            value = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// 带 TTL 的 cbsAllErrorFrame 读取：同一通道 <see cref="AllErrorFrameCacheTtlMs"/> 内复用上次成功值。
+        /// 读取失败不写缓存（保持回调计数兜底可立即生效）；基线校准/重连走未缓存路径并主动失效。
+        /// </summary>
+        private bool TryReadAllErrorFrameCountCached(int channel, out double value)
+        {
+            var sample = AllErrorFrameSamples.GetOrAdd(channel, _ => new AllErrorFrameSample());
+            long now = Environment.TickCount64;
+            lock (sample.Gate)
+            {
+                if (IsAllErrorFrameSampleFresh(sample.TickMs, now))
+                {
+                    value = sample.Value;
+                    return true;
+                }
+
+                if (!TryReadAllErrorFrameCount(channel, out double fresh))
+                {
+                    value = 0;
+                    return false;
+                }
+
+                sample.TickMs = now;
+                sample.Value = fresh;
+                value = fresh;
+                return true;
+            }
+        }
+
+        /// <summary>采样是否仍在 TTL 内（抽离为纯函数，便于无硬件单测）。</summary>
+        internal static bool IsAllErrorFrameSampleFresh(long sampleTickMs, long nowMs)
+            => sampleTickMs != long.MinValue && nowMs - sampleTickMs < AllErrorFrameCacheTtlMs;
+
+        /// <summary>
+        /// 调度延迟基线捕获：先清除旧基线与采样，等待统计定时器一个周期后再读取。
+        /// 期间 <see cref="GetErrorFrameCountAsync"/> 返回 0，不把服务器历史累计算进本次连接。
+        /// </summary>
+        private void ScheduleErrorFrameBaselineCapture(int channel)
+        {
+            long generation = Interlocked.Increment(ref _baselineGenerationSeq);
+            StatTrace($"event=baseline-schedule ch={channel} gen={generation}");
+            PendingErrorFrameBaselines[channel] = generation;
+            AllErrorFrameBaselines.TryRemove(channel, out _);
+            AllErrorFrameSamples.TryRemove(channel, out _);
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(AllErrorFrameBaselineDelayMs).ConfigureAwait(false);
+
+                    // 期间发生了重连/断开：旧调度作废，由最新调度负责。
+                    if (!PendingErrorFrameBaselines.TryGetValue(channel, out var latest)
+                        || latest != generation)
+                        return;
+                    PendingErrorFrameBaselines.TryRemove(channel, out _);
+
+                    if (!_libraryAvailable || !_isGloballyConnected)
+                        return;
+
+                    lock (_chLock)
+                    {
+                        if (!_channels.TryGetValue(channel, out var ctx) || !ctx.IsOpen)
+                            return;
+                    }
+
+                    CaptureAllErrorFrameBaseline(channel);
+                }
+                catch (Exception ex)
+                {
+                    LogDebug($"[TOSUN] 延迟捕获错误帧基线失败 (Ch{channel}): {ex.Message}");
+                }
+            });
+        }
+
+        /// <summary>
+        /// 计算本次连接错误帧增量；<paramref name="resetDetected"/> 表示统计被外部清零
+        /// （当前值小于基线），调用方应重锚基线而不是继续钳 0。
+        /// </summary>
+        internal static long ComputeErrorFrameDelta(double current, double baseline, out bool resetDetected)
+        {
+            resetDetected = current < baseline;
+            return resetDetected
+                ? 0L
+                : (long)Math.Max(0, Math.Round(current - baseline));
+        }
+
+        /// <summary>记录指定通道的错误帧统计基线；统计不可用时清除基线，走回调计数兜底。</summary>
+        private void CaptureAllErrorFrameBaseline(int channel)
+        {
+            if (TryReadAllErrorFrameCount(channel, out var value))
+            {
+                AllErrorFrameBaselines[channel] = value;
+                StatTrace($"event=baseline ch={channel} raw={FormatStat(value)}");
+            }
+            else
+            {
+                AllErrorFrameBaselines.TryRemove(channel, out _);
+                StatTrace($"event=baseline-fail ch={channel}");
+            }
+
+            // 基线变化后旧采样值不再可比，主动失效。
+            AllErrorFrameSamples.TryRemove(channel, out _);
+        }
 
         /// <summary>
         /// 错误帧日志节流：首条立即记录；之后最多每秒汇总一条（带区间增量）。
@@ -2241,8 +2583,8 @@ namespace Allinone.Services.Can.Hardware
 
                         // P0：错误帧判定必须先于正常帧解析。错误帧的 FDLC/FData 无业务意义，
                         // 提前返回可避免错误风暴（无 ACK 重传/总线干扰）下逐帧分配与拷贝数据缓冲。
-                        // 精确匹配 0xFFFFFFFF，避免把合法 29 位 ID 0x1FFFFFFF 误判为错误帧。
-                        if (rawId == ErrorFrameIdentifier)
+                        // 只认官方 FIsError 标志。
+                        if (IsErrorFrame(fm))
                         {
                             HandleErrorFrame(ch, rawId, fm.FDLC, (long)fm.FTimeUS);
                             return;
@@ -2436,8 +2778,8 @@ namespace Allinone.Services.Can.Hardware
                             uint rawId = (uint)fm.FIdentifier;
 
                             // 与 Callback 路径共用同一错误帧处理：先判定、后解析数据；
-                            // 原实现仅 continue 静默丢弃，导致 FIFO 模式下错误帧计数/UI 全部失效。
-                            if (rawId == ErrorFrameIdentifier)
+                            // 只认官方 FIsError 标志。
+                            if (IsErrorFrame(fm))
                             {
                                 HandleErrorFrame(ctxChannel, rawId, fm.FDLC, (long)fm.FTimeUS);
                                 continue;
@@ -2508,9 +2850,8 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 发送单帧 CAN/CAN FD 报文。
-        /// 统一通过 <c>tsapp_transmit_canfd_async</c> 发送：经典 CAN 帧设 <c>FIsFD=false / FIsBRS=false</c>，
-        /// FDLC 按经典 CAN 规则（0-8），避免 <c>tsapp_transmit_can_async</c> 在 FD 通道上行为不一致。
-        /// FData 固定 64 字节（TLIBCANFD.FData 声明 SizeConst=64），不足补零。
+        /// 按帧类型调用官方独立 API：经典帧走 <c>tsapp_transmit_can_async</c> + <see cref="TLIBCAN"/>；
+        /// FD 帧走 <c>tsapp_transmit_canfd_async</c> + <see cref="TLIBCANFD"/>（FData 固定 64 字节，不足补零）。
         /// </summary>
         protected override Task<TransmitResult> OnTransmitAsync(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
@@ -2534,25 +2875,47 @@ namespace Allinone.Services.Can.Hardware
 
             return await Task.Run(() =>
             {
-                byte[]? paddedData = null;
+                byte[]? rentedData = null;
                 try
                 {
-                    paddedData = ArrayPool<byte>.Shared.Rent(CanDlc.MaxFdLength);
-                    var canfd = CreateTxFrame(channel, msg, paddedData);
+                    int ret;
+                    byte wireDlc;
+                    bool wireBrs = false;
 
-                    int ret = RunNative(() => OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd));
+                    if (msg.IsCanFd)
+                    {
+                        rentedData = ArrayPool<byte>.Shared.Rent(CanDlc.MaxFdLength);
+                        var canfd = CreateTxFrame(channel, msg, rentedData);
+                        ret = RunNative(() => OfficialTsMasterApi.tsapp_transmit_canfd_async(ref canfd));
+                        wireDlc = canfd.FDLC;
+                        wireBrs = canfd.FIsBRS;
+                    }
+                    else
+                    {
+                        // 官方 transmit_can_async / transmit_canfd_async 是两个独立 API：
+                        // 经典帧必须走 TLIBCAN，不能借用 FD 结构在 FD 通道上发送。
+                        rentedData = ArrayPool<byte>.Shared.Rent(CanDlc.MaxClassicLength);
+                        var can = CreateClassicTxFrame(channel, msg, rentedData);
+                        ret = RunNative(() => OfficialTsMasterApi.tsapp_transmit_can_async(ref can));
+                        wireDlc = can.FDLC;
+                    }
+
+                    // 采样期间记录实际下发的帧格式（FD/BRS/DLC），让日志自证帧类型；
+                    // 仅在 ALLINONE_TOSUN_STAT_TRACE=1 时启用，且内部限流。
+                    if (CanDiagnosticsOptions.TosunStatTraceEnabled)
+                        TraceTransmit(channel, msg, wireDlc, wireBrs, ret);
 
                     // 热路径日志治理：逐帧 Info 在 100~1000 帧/秒下会淹没日志并拖慢发送，
                     // 改为 1/256 采样 Debug；失败始终 Warn（可见性由 UI 的 TX 行承担）。
                     if (ret != 0
                         || (Interlocked.Increment(ref _txLogCounter) & 0xFF) == 1)
                     {
-                        string frameLabel = canfd.FIsFD ? "FD" : "STD";
-                        string rtrLabel = canfd.FIsRemote ? " RTR" : "";
-                        string brsLabel = canfd.FIsFD ? $" BRS={canfd.FIsBRS}" : "";
+                        string frameLabel = msg.IsCanFd ? "FD" : "STD";
+                        string rtrLabel = msg.IsRemoteFrame ? " RTR" : "";
+                        string brsLabel = msg.IsCanFd ? $" BRS={wireBrs}" : "";
                         string dataHex = BitConverter.ToString(msg.DataArray).Replace("-", " ");
-                        string diagLabel = $" chn={canfd.FIdxChn} ext={canfd.FIsExt} fd={canfd.FIsFD} brs={canfd.FIsBRS}";
-                        string line = $"[TOSUN] CH{channel} TX {frameLabel}{rtrLabel} ID=0x{msg.Id:X} DLC={canfd.FDLC} len={msg.DataLength}{brsLabel} ret={ret} [{dataHex}]{diagLabel}";
+                        string diagLabel = $" chn={channel} ext={msg.IsExtended} fd={msg.IsCanFd} brs={wireBrs}";
+                        string line = $"[TOSUN] CH{channel} TX {frameLabel}{rtrLabel} ID=0x{msg.Id:X} DLC={wireDlc} len={msg.DataLength}{brsLabel} ret={ret} [{dataHex}]{diagLabel}";
                         if (ret != 0)
                             _log?.Warn(line);
                         else
@@ -2568,8 +2931,8 @@ namespace Allinone.Services.Can.Hardware
                 }
                 finally
                 {
-                    if (paddedData != null)
-                        ArrayPool<byte>.Shared.Return(paddedData);
+                    if (rentedData != null)
+                        ArrayPool<byte>.Shared.Return(rentedData);
                 }
             }, ct);
         }
@@ -2616,6 +2979,55 @@ namespace Allinone.Services.Can.Hardware
                 FData = buffer64
             };
         }
+
+        /// <summary>
+        /// 构造 TSMaster 经典 CAN 发送帧（<c>tsapp_transmit_can_async</c> 专用）。
+        /// <para>
+        /// 官方 <c>TLIBCAN.FData</c> 为 <c>byte[8]</c>（SizeConst=8），
+        /// <paramref name="buffer8"/> 至少 8 字节；本方法清零并按经典 CAN 规则拷贝 0~8 字节。
+        /// <c>FProperties</c> 使用官方 <c>PropertyMask</c> 位：TX / Remote / Ext。
+        /// </para>
+        /// </summary>
+        internal static TLIBCAN CreateClassicTxFrame(int channel, CanMessage msg, byte[] buffer8)
+        {
+            if (msg == null) throw new ArgumentNullException(nameof(msg));
+            if (buffer8 == null) throw new ArgumentNullException(nameof(buffer8));
+            if (buffer8.Length < CanDlc.MaxClassicLength)
+                throw new ArgumentException($"经典帧发送缓冲至少 {CanDlc.MaxClassicLength} 字节", nameof(buffer8));
+
+            bool isRemote = msg.IsRemoteFrame;
+            var data = msg.DataArray;
+            int copyLen = isRemote ? 0 : Math.Min(data.Length, CanDlc.MaxClassicLength);
+
+            Array.Clear(buffer8, 0, CanDlc.MaxClassicLength);
+            if (copyLen > 0)
+                Array.Copy(data, 0, buffer8, 0, copyLen);
+
+            byte dlc = isRemote
+                ? (byte)Math.Clamp(msg.Dlc, 0, CanDlc.MaxClassicLength)
+                : (byte)copyLen;
+
+            byte properties = CanPropDirTx;
+            if (isRemote) properties |= CanPropRemote;
+            if (msg.IsExtended) properties |= CanPropExtend;
+
+            return new TLIBCAN
+            {
+                FIdxChn = (byte)channel,
+                FProperties = properties,
+                FDLC = dlc,
+                FReserved = 0,
+                FIdentifier = (int)msg.Id,
+                FTimeUS = 0,
+                FData = buffer8,
+            };
+        }
+
+        /// <summary>
+        /// 是否为错误帧。只使用官方字段 <c>FIsError</c>（TCAN/TCANFD 的
+        /// <c>FProperties &amp; 0x80</c>），不再依赖任何未文档化的 ID 约定。
+        /// </summary>
+        internal static bool IsErrorFrame(TLIBCANFD frame) => frame.FIsError;
 
         /// <summary>是否为非法组合：RTR 仅适用于经典 CAN。</summary>
         internal static bool IsIllegalRemoteFd(TLIBCANFD frame) => frame.FIsRemote && frame.FIsFD;
@@ -2724,16 +3136,71 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 获取指定通道自本次连接起累计收到的 RX 错误帧事件数——TSMaster 官方机制：
-        /// 总线错误（ACK 错误 / 位填充 / CRC 等）以 rawId=0xFFFFFFFF 的错误帧事件
-        /// 经回调推送，回调内按通道累加，不入业务流。
+        /// 获取指定通道自本次连接起累计收到的 RX 错误帧数。
+        /// 优先使用官方 <c>cbsAllErrorFrame</c> 统计（连接时记录基线后取差值）；
+        /// 统计不可用时回退到回调错误帧事件计数。
         /// </summary>
-        public override Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+            => (await GetErrorFrameCountDetailAsync(channel, cancellationToken).ConfigureAwait(false)).Count;
+
+        /// <summary>
+        /// 获取错误帧计数及实际来源：优先官方 <c>cbsAllErrorFrame</c>（Statistics）；
+        /// 统计不可用时回退回调事件（FallbackEvents），两者口径不可直接比较。
+        /// </summary>
+        public override Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+            int channel,
+            CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             if (!_isGloballyConnected)
-                return Task.FromResult(-1L);
-            return Task.FromResult(_rxErrorFrameCounts.Read(channel));
+                return Task.FromResult(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
+
+            // 原生统计读取放到后台线程，避免 UI/发送线程同步阻塞。
+            return Task.Run(() =>
+            {
+                // 连接后基线尚在等待统计首个周期：先返回 0，避免历史累计被算进本次连接。
+                if (PendingErrorFrameBaselines.ContainsKey(channel))
+                {
+                    StatTrace($"event=count-pending ch={channel}");
+                    return new CanErrorFrameCount(0L, CanErrorFrameCountSource.Pending);
+                }
+
+                if (AllErrorFrameBaselines.TryGetValue(channel, out var baseline)
+                    && TryReadAllErrorFrameCountCached(channel, out var current))
+                {
+                    long delta = ComputeErrorFrameDelta(current, baseline, out bool resetDetected);
+                    if (resetDetected)
+                    {
+                        // 统计被其它客户端/工具清零：重锚基线，保留后续增量。
+                        AllErrorFrameBaselines[channel] = current;
+                        StatTrace($"event=count-reset ch={channel} raw={FormatStat(current)} " +
+                                  $"old-baseline={FormatStat(baseline)}");
+                        LogDebug($"[TOSUN] cbsAllErrorFrame 被清零，已重锚基线 (Ch{channel}): " +
+                                 $"baseline={current}");
+                    }
+                    else
+                    {
+                        StatTrace($"event=count ch={channel} raw={FormatStat(current)} " +
+                                  $"baseline={FormatStat(baseline)} delta={delta} source=Statistics");
+                    }
+                    return new CanErrorFrameCount(delta, CanErrorFrameCountSource.Statistics);
+                }
+
+                // 基线缺失但统计已可用（例如连接时读取失败、随后恢复）：补建基线，
+                // 本次返回 0，避免永久停留在回调计数口径。
+                if (TryReadAllErrorFrameCountCached(channel, out var fresh))
+                {
+                    AllErrorFrameBaselines[channel] = fresh;
+                    StatTrace($"event=count-lazy-baseline ch={channel} raw={FormatStat(fresh)}");
+                    return new CanErrorFrameCount(0L, CanErrorFrameCountSource.Statistics);
+                }
+
+                long callbackCount = _rxErrorFrameCounts.Read(channel);
+                StatTrace($"event=count-fallback ch={channel} callback={callbackCount}");
+                return new CanErrorFrameCount(
+                    callbackCount,
+                    CanErrorFrameCountSource.FallbackEvents);
+            }, cancellationToken);
         }
 
         /// <summary>
@@ -2792,11 +3259,14 @@ namespace Allinone.Services.Can.Hardware
                     {
                         hasRawStatus = true;
                         rawCode = unchecked((uint)(long)raw);
-                        state = MapTosunControllerStatus(raw);
+                        // 1/2 为未实测档位：用 TEC/REC 标准阈值校准，读不到计数器则不猜测。
+                        if (raw is 1 or 2)
+                            counters = ReadErrorCountersCore(map);
+                        state = MapTosunControllerStatus(raw, counters);
 
                         // 标定辅助：原值发生变化时以 Info 记录一次，便于对照 TSMaster GUI 校准映射，
                         // 避免每个轮询周期刷 Debug 日志。
-                        lock (_diagMapLock)
+                        lock (DiagMapLock)
                         {
                             if (double.IsNaN(map.LastRawStatus) || map.LastRawStatus != raw)
                             {
@@ -2825,7 +3295,7 @@ namespace Allinone.Services.Can.Hardware
                     bool isInitialZero;
                     CanBusState? previousState = null;
                     CanBusErrorKind? transition = null;
-                    lock (_diagMapLock)
+                    lock (DiagMapLock)
                     {
                         // 连接初期总线尚未 On 时 TSMaster 报 0（=BusOff），避免 UI 闪现
                         isInitialZero = hasRawStatus && rawCode == 0 && !map.HasSeenNonZeroStatus;
@@ -2902,6 +3372,20 @@ namespace Allinone.Services.Can.Hardware
                     return null;
                 }
             }, cancellationToken);
+        }
+
+        /// <summary>ICanChannelDiagnostics：该通道是否已探测到控制器状态（或可用于推算的 TEC/REC）。</summary>
+        public bool IsBusStateSupported(int channel)
+        {
+            var map = GetDiagnosticMap(channel);
+            return map != null && (map.ControllerStatusName != null || map.HasErrorCounters);
+        }
+
+        /// <summary>ICanChannelDiagnostics：该通道是否已探测到 TEC/REC 错误计数器。</summary>
+        public bool IsErrorCountersSupported(int channel)
+        {
+            var map = GetDiagnosticMap(channel);
+            return map != null && map.HasErrorCounters;
         }
 
         /// <summary>
@@ -3043,7 +3527,7 @@ namespace Allinone.Services.Can.Hardware
                     string completeName = category.Length > 0 ? $"{category}.{name}" : name;
 
                     if (map.ControllerStatusName == null
-                        && ContainsAny(suffix, "ControllerState", "ControllerStatus", "BusState", "Status"))
+                        && IsControllerStatusVariable(suffix))
                     {
                         map.ControllerStatusName = completeName;
                         map.ControllerStatusType = type;
@@ -3052,22 +3536,24 @@ namespace Allinone.Services.Can.Hardware
                         statusRange = $"[{min},{max}] {unit}";
                     }
                     else if (map.TransmitErrorName == null
-                        && ContainsAny(suffix, "TransmitError", "TxError", "TxErr", "TEC"))
+                        && IsTransmitErrorVariable(suffix))
                     {
                         map.TransmitErrorName = completeName;
                         map.TransmitErrorType = type;
                     }
                     else if (map.ReceiveErrorName == null
-                        && ContainsAny(suffix, "ReceiveError", "RxError", "RxErr", "REC"))
+                        && IsReceiveErrorVariable(suffix))
                     {
                         map.ReceiveErrorName = completeName;
                         map.ReceiveErrorType = type;
                     }
                 }
 
-                lock (_diagMapLock) { _diagnosticMaps[channel] = map; }
-                if (map.ControllerStatusName != null || map.HasErrorCounters) _busStateDiscovered = true;
-                if (map.HasErrorCounters) _errorCountersDiscovered = true;
+                lock (DiagMapLock)
+                {
+                    DiagnosticMaps[channel] = map;
+                    RecomputeDiagnosticCapabilitiesLocked();
+                }
 
                 _log?.Info($"[TOSUN] CH{channel} 变量清单(scope={(scope.Length == 0 ? "global" : scope)}, " +
                            $"{scopedVars.Count}): {string.Join(", ", scopedVars.Take(30).Select(v => v.Name))}");
@@ -3168,8 +3654,26 @@ namespace Allinone.Services.Can.Hardware
 
         private TosunDiagnosticMap? GetDiagnosticMap(int channel)
         {
-            lock (_diagMapLock)
-                return _diagnosticMaps.TryGetValue(channel, out var map) ? map : null;
+            lock (DiagMapLock)
+                return DiagnosticMaps.TryGetValue(channel, out var map) ? map : null;
+        }
+
+        /// <summary>通道断开时丢弃该通道的诊断变量映射，并按剩余通道重算驱动级能力位。</summary>
+        private void RemoveDiagnosticMap(int channel)
+        {
+            lock (DiagMapLock)
+            {
+                DiagnosticMaps.Remove(channel);
+                RecomputeDiagnosticCapabilitiesLocked();
+            }
+        }
+
+        /// <summary>按当前已探测到的通道映射重算 BusState / ErrorCounters 驱动级能力位。</summary>
+        private void RecomputeDiagnosticCapabilitiesLocked()
+        {
+            _busStateDiscovered = DiagnosticMaps.Values.Any(
+                m => m.ControllerStatusName != null || m.HasErrorCounters);
+            _errorCountersDiscovered = DiagnosticMaps.Values.Any(m => m.HasErrorCounters);
         }
 
         /// <summary>
@@ -3177,15 +3681,15 @@ namespace Allinone.Services.Can.Hardware
         /// <list type="bullet">
         /// <item>3 = 错误主动（Error Active）：GUI「控制器状态」显示“错误主动”、发送错误计数 TEC=0；</item>
         /// <item>0 = 总线关闭（Bus Off）：连接初期、总线尚未 On 时读到 0；</item>
-        /// <item>1/2 = 错误被动 / 错误警告：按 0..3 健康度升序推断（未实测，TOSUN 当前固件在无 ACK 场景下 TEC 恒为 0，不会进入中间档）。</item>
+        /// <item>1/2 = 未实测档位：不再按“健康度顺序”猜测，改用 TEC/REC 标准阈值校准；</item>
+        /// <item>1/2 且读不到 TEC/REC 时返回 <see cref="CanBusState.Unknown"/>，避免把未校准值当成真实状态。</item>
         /// </list>
         /// </summary>
-        private static CanBusState MapTosunControllerStatus(double raw) => raw switch
+        internal static CanBusState MapTosunControllerStatus(double raw, CanErrorCounters? counters) => raw switch
         {
             3 => CanBusState.ErrorActive,
-            2 => CanBusState.ErrorWarning,
-            1 => CanBusState.ErrorPassive,
             0 => CanBusState.BusOff,
+            1 or 2 => DeriveStateFromCounters(counters),
             _ => CanBusState.Unknown,
         };
 
@@ -3209,15 +3713,37 @@ namespace Allinone.Services.Can.Hardware
             return System.Text.Encoding.UTF8.GetString(buffer, 0, length).Trim();
         }
 
-        private static bool ContainsAny(string value, params string[] keywords)
+        /// <summary>
+        /// 诊断变量精确白名单（大小写不敏感，整名匹配）。
+        /// <para>
+        /// 禁止再用 <c>Status</c> / <c>TEC</c> / <c>REC</c> 子串匹配：
+        /// <c>BusLoadStatus</c>、<c>Record...</c> 等无关变量会被误判为控制器状态/错误计数器。
+        /// 白名单只保留已确认或语义明确的名字；新增变量需先实测再入表。
+        /// </para>
+        /// </summary>
+        private static readonly HashSet<string> ControllerStatusVarNames = new(StringComparer.OrdinalIgnoreCase)
         {
-            foreach (string keyword in keywords)
-            {
-                if (value.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
-                    return true;
-            }
-            return false;
-        }
+            "ControllerState", "ControllerStatus", "BusState", "CanControllerState", "CanControllerStatus",
+        };
+
+        private static readonly HashSet<string> TransmitErrorVarNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "TEC", "TransmitError", "TransmitErrorCounter", "TxError", "TxErrorCounter", "TxErr",
+        };
+
+        private static readonly HashSet<string> ReceiveErrorVarNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "REC", "ReceiveError", "ReceiveErrorCounter", "RxError", "RxErrorCounter", "RxErr",
+        };
+
+        internal static bool IsControllerStatusVariable(string suffix)
+            => ControllerStatusVarNames.Contains(suffix.Trim());
+
+        internal static bool IsTransmitErrorVariable(string suffix)
+            => TransmitErrorVarNames.Contains(suffix.Trim());
+
+        internal static bool IsReceiveErrorVariable(string suffix)
+            => ReceiveErrorVarNames.Contains(suffix.Trim());
 
         /// <summary>
         /// 打开TSMaster GUI的主窗口。用户需要在该窗口里手动打开设备后，TOSUN 才能成功连接到硬件。

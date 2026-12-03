@@ -70,6 +70,19 @@ namespace Allinone.Services.Can.Abstractions
         /// </summary>
         Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// 指定通道当前是否可提供控制器状态。
+        /// 驱动实现 <see cref="ICanChannelDiagnostics"/> 时按其精确结果；否则回退为 <c>true</c>，
+        /// 由驱动级 <see cref="CanCapabilities.BusState"/> 能力位兜底。
+        /// </summary>
+        bool IsBusStateSupported(int channel);
+
+        /// <summary>
+        /// 指定通道当前是否可提供 TEC/REC 错误计数器。
+        /// 驱动实现 <see cref="ICanChannelDiagnostics"/> 时按其精确结果；否则回退为 <c>true</c>。
+        /// </summary>
+        bool IsErrorCountersSupported(int channel);
+
         /// <summary>当前服务是否可用</summary>
         bool IsAvailable { get; }
 
@@ -156,6 +169,12 @@ namespace Allinone.Services.Can.Abstractions
         bool IsTosunMappingLoaded();
 
         /// <summary>
+        /// 应用 TOSUN 映射查询设置（应用名 + 全量映射要求），并使已加载的映射缓存失效。
+        /// 仅当前进程有效，不持久化；非 TOSUN 驱动或驱动未实现能力接口时返回失败。
+        /// </summary>
+        CanOperationResult ApplyTosunMappingSettings(string? appName, bool requireFullChannelMapping);
+
+        /// <summary>
         /// 打开 TSMaster GUI 窗口（硬件配置 + 通道映射），并刷新通道映射。
         /// 仅 TOSUN 驱动下有效；其他驱动直接返回 false。
         /// </summary>
@@ -224,6 +243,14 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>累计错误帧数；未连接 / 不支持返回 -1</returns>
         Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 获取错误帧计数及其实际来源（官方统计 / 回调兜底 / 待建立 / 未知）。
+        /// </summary>
+        /// <param name="channel">通道编号</param>
+        /// <param name="cancellationToken">取消令牌</param>
+        /// <returns>计数与来源；未连接 / 不支持时 Count 为 -1</returns>
+        Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取指定通道自本次连接起累计的本节点发送错误事件数（TXERR 上升沿等，单位为事件）。

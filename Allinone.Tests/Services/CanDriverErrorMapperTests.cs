@@ -28,21 +28,24 @@ namespace Allinone.Tests.Services
             CanDriverErrorMapper.MapKvaser(code).Should().Be(expected);
         }
 
+        // 期望值按 TSMaster 官方 ReturnCode.html（实际值 = 序号 - 1）校准。
         [Theory]
         [InlineData(0, CanSendStatus.Ok)]
-        [InlineData(1, CanSendStatus.DriverError)]
-        [InlineData(2, CanSendStatus.InvalidFrame)]
-        [InlineData(3, CanSendStatus.NotConnected)]
-        [InlineData(4, CanSendStatus.NotSupported)]
-        [InlineData(5, CanSendStatus.NotConnected)]
-        [InlineData(6, CanSendStatus.NotSupported)]
-        [InlineData(7, CanSendStatus.NotConnected)]
-        [InlineData(8, CanSendStatus.NotConnected)]
-        [InlineData(9, CanSendStatus.NotConnected)]
-        [InlineData(10, CanSendStatus.NotConnected)]
-        [InlineData(81, CanSendStatus.NotSupported)]
-        [InlineData(97, CanSendStatus.NotConnected)]
-        [InlineData(99, CanSendStatus.DriverError)]
+        [InlineData(1, CanSendStatus.DriverError)]      // Index out of range
+        [InlineData(2, CanSendStatus.NotConnected)]     // Connect failed
+        [InlineData(3, CanSendStatus.NotConnected)]     // Device not found
+        [InlineData(4, CanSendStatus.InvalidFrame)]     // Error code not valid
+        [InlineData(5, CanSendStatus.NotConnected)]     // HID device already connected
+        [InlineData(6, CanSendStatus.DriverError)]      // HID write data failed
+        [InlineData(7, CanSendStatus.DriverError)]      // HID read data failed
+        [InlineData(8, CanSendStatus.QueueFull)]        // HID TX buffer overrun
+        [InlineData(9, CanSendStatus.InvalidFrame)]     // HID TX buffer too large
+        [InlineData(10, CanSendStatus.DriverError)]     // HID RX packet report ID invalid
+        [InlineData(31, CanSendStatus.Timeout)]         // Transmit timed out
+        [InlineData(81, CanSendStatus.NotSupported)]    // Invalid application channel mapping
+        [InlineData(90, CanSendStatus.InvalidFrame)]    // appname length out of range
+        [InlineData(97, CanSendStatus.NotConnected)]    // cannot find libTSMaster.dll
+        [InlineData(99, CanSendStatus.DriverError)]     // Kvaser generic operation error
         public void MapTosun_ReturnsExpectedStatus(int code, CanSendStatus expected)
         {
             CanDriverErrorMapper.MapTosun(code).Should().Be(expected);
