@@ -1,6 +1,6 @@
 # Allinone Agent 开发规则
 
-> **版本**：v2.0.0（初稿）
+> **版本**：v2.0.3
 > **生效**：2026-12-04
 > **适用**：所有由 agent 执行的开发、修复、评审、测试、文档与发布任务
 > **单一正文源**：本文件定义执行契约、优先级与路由；领域细则保留在 `docs/agent/*.md`，本文件不重复其正文
@@ -120,7 +120,7 @@
 - **必须**：不嵌套锁、不持锁调用外部方法、不持锁 `await`（`SemaphoreSlim.WaitAsync` 除外）；资源释放对称；未确认关闭不发布 `Closed`、不释放使用中回调、不卸库；发送绑定连接代次；验证关键时序，不只看最终状态。
 - **证据**：时序断言、关闭次数、快照、测试名。
 - **停止**：无法确认关闭语义时不得宣称关闭成功。
-- **细则**：Engineering §3–4、§11.3；Can §7。
+- **细则**：Engineering §2–3；Quality §11.3；Can §7。
 
 ### AGT-11 交付说明五要素 · P1
 
@@ -142,11 +142,11 @@
 
 | 触发行为 | 默认必读 | 不可跳过 |
 |---|---|---|
-| 任何代码变更 | [Engineering](docs/agent/Engineering-Rules.md) §0–6、§9 | 编码、分层、锁、资源、异常、日志 |
+| 任何代码变更 | [Project](docs/agent/Project-Rules.md) §0；[Coding](docs/agent/Coding-Rules.md) §1；[Engineering](docs/agent/Engineering-Rules.md) §1–6 | 项目结构、编码、分层、锁、资源、异常、日志 |
 | 修复、评审、测试、文档、提交、发布 | [Quality](docs/agent/Quality-Rules.md) §10–12、§15–18、§20 | 对应检查清单 |
-| CAN、发送队列、驱动、关闭、CAN 消费端 | [Can](docs/agent/Can-Rules.md) §7；并发另查 Engineering §3–4 | 句柄互斥、连接代次、确认语义 |
+| CAN、发送队列、驱动、关闭、CAN 消费端 | [Can](docs/agent/Can-Rules.md) §7；并发另查 Engineering §2–3 | 句柄互斥、连接代次、确认语义 |
 | UDS、诊断请求、适配器、会话 | [Uds](docs/agent/Uds-Rules.md) §8；改底层 CAN 时加 Can §7 | 协议栈入口、安全访问、ISO-TP |
-| WPF、Prism、导航、新增页面 | [Ui](docs/agent/Ui-Rules.md) §13–14、§19；生命周期查 Engineering §2.4、§4.2 | View/VM 配对、注册、清理 |
+| WPF、Prism、导航、新增页面 | [Ui](docs/agent/Ui-Rules.md) §13–14、§19；生命周期查 Engineering §1.4、§3.2 | View/VM 配对、注册、清理 |
 | 新增文件或目录 | [Directory-Structure](docs/Directory-Structure.md) §4–5、§7 | 归位、准入、违规检查 |
 | 任务模式、交付、规则维护 | 本文件 §1–§6 | 证据、停止条件、迭代 |
 
@@ -158,7 +158,9 @@
 
 | 旧编号 | 现行正文 |
 |---|---|
-| §0–§6、§9 | [Engineering-Rules.md](docs/agent/Engineering-Rules.md) |
+| §0 | [Project-Rules.md](docs/agent/Project-Rules.md) |
+| §1 | [Coding-Rules.md](docs/agent/Coding-Rules.md) |
+| §2–§6、§9 | [Engineering-Rules.md](docs/agent/Engineering-Rules.md)（旧 §2–§6 → 现行 §1–§5，旧 §9 → §6） |
 | §7 | [Can-Rules.md](docs/agent/Can-Rules.md) |
 | §8 | [Uds-Rules.md](docs/agent/Uds-Rules.md) |
 | §10–§12、§15–§18、§20 | [Quality-Rules.md](docs/agent/Quality-Rules.md) |
@@ -270,6 +272,9 @@
 | 日期 | 版本 | 规则 | 类型 | 原因/证据 | 影响 |
 |---|---|---|---|---|---|
 | 2026-12-04 | v2.0.0（初稿） | 全量 | 初稿 | 整合 12 条核心规则、规则卡细则、旧编号映射与评审冲突修复 | AGENTS.md、使用指南、Directory-Structure |
+| 2026-12-04 | v2.0.1 | §3、§3.1 | 拆分 | 工程规则拆为项目/编码/工程三个文件 | 路由与旧编号映射 |
+| 2026-12-04 | v2.0.2 | §3、§3.1 | 编号 | 工程规则改用本地编号 §1–§6，移除旧编号保留说明 | 路由与旧编号映射 |
+| 2026-12-04 | v2.0.3 | §1.2、§2.2、§2.4、§3.1、§4.2、§4.2.1、§5.1、§6.2 | 修正 | 对齐 NLog 级别、CAN 定时器与异常分层，补充门面接口例外与措辞澄清 | 工程规则 |
 
 > 初稿前的逐批修订不单独列为版本。
 
