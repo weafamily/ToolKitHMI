@@ -19,7 +19,7 @@ namespace Allinone.Tests.Services
     /// <summary>
     /// ISO 14229 UDS 请求指令合规测试 — 阶段 1（协议栈层）。
     ///
-    /// 覆盖三个维度（依据 docs/uds/ISO14229-ComplianceTestDesign.md §5.1/§5.2/§5.3）：
+    /// 覆盖三个维度（依据 ISO 14229-1 与 docs/can-uds/iso14229-clause-map.json）：
     ///   A. ENC 编码向量（数据驱动，iso14229-vectors.json，直接断言 Handler.BuildRequest 输出）
     ///   B. NRC 端到端（栈级 mock `7F &lt;sid&gt; &lt;nrc&gt;` → Success=false / NrcCode 映射）
     ///   C. TIM 时序（P2/P2*/P2_TP 超时捕获、0x78 单次挂起、SPR 无等待、0x27 奇数功能寻址不抑制）

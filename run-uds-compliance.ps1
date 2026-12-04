@@ -6,7 +6,7 @@
 .DESCRIPTION
     1. 使用 dotnet test 执行 ISO 14229 合规相关测试（UdsIso14229* 合规用例 +
        条款映射引用的 UdsProtocolStackTests / ResponsePendingBudgetTests），输出 TRX；
-    2. 调用 tools/UdsComplianceReport 按 docs/uds/iso14229-clause-map.json 归并条款；
+    2. 调用 tools/UdsComplianceReport 按 docs/can-uds/iso14229-clause-map.json 归并条款；
     3. 生成 artifacts/uds-compliance/UDS-Compliance-Report.xlsx。
 
     即使存在失败用例也会生成报告，脚本最终以失败用例的非零退出码结束。
@@ -43,7 +43,7 @@ $trxPath = Join-Path $ResultsDirectory "uds-compliance.trx"
 $reportPath = Join-Path $ResultsDirectory "UDS-Compliance-Report.xlsx"
 $testProject = Join-Path $root "Allinone.Tests\Allinone.Tests.csproj"
 $toolProject = Join-Path $root "tools\UdsComplianceReport\UdsComplianceReport.csproj"
-$clauseMap = Join-Path $root "docs\uds\iso14229-clause-map.json"
+$clauseMap = Join-Path $root "docs\can-uds\iso14229-clause-map.json"
 
 $testArgs = @(
     "test", $testProject,

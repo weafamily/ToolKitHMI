@@ -22,7 +22,7 @@ namespace Allinone.Services.Uds.Abstractions
     ///   - 适配器模式 (Adapter)      : ICanControllerAdapter 适配 CAN 驱动
     ///   - 模板方法模式 (Template)   : UdsServiceHandlerBase 定义处理骨架
     ///
-    /// 已移除的设计模式（2026-08 死代码治理，详见 docs/uds/UDS_PROTOCOL_STACK_ARCHITECTURE.md §12.1）:
+    /// 已移除的设计模式（2026-08 死代码治理，详见 docs/can-uds/UDS_PROTOCOL_STACK_ARCHITECTURE.md §9.1）:
     /// 命令模式（Command/ 目录，无撤销/重做）、建造者模式（Builder/IsoTpFrameBuilder，
     /// 组帧已由 UdsTransportLayer 统一负责）、装饰器模式（Decorator/，Handler 无包装层）。
     /// 新增模式宣称前必须已有接入调用链的代码，禁止"声明但未接入"（AGENTS §11.2）。

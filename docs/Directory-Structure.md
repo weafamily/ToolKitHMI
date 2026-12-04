@@ -77,11 +77,12 @@ Allinone.sln
 │   └── Allinone.Tests.csproj
 │
 ├── docs/                            # 🔴 全部文档（唯一文档根）
+│   ├── agent/                       #   Agent 规则（Xxx-Rules.md）
 │   ├── views/                       #   页面规格文档（XxxView-View.md + README 索引）
-│   ├── uds/                         #   UDS 架构/合规文档
+│   ├── can-uds/                     #   CAN/UDS 架构、接口设计与条款映射
 │   ├── guides/                      #   使用指南（UsageGuide-*.md）
-│   ├── styles/                      #   样式资源说明（*_README.md）
 │   ├── history/                     #   历史迁移记录（Rename-To-Allinone.md）
+│   ├── todo/                        #   实施计划（Xxx-Plan.md）
 │   └── Directory-Structure.md       #   本规范
 │
 ├── tools/                           # 独立工具（不参与主应用运行时）
@@ -132,17 +133,19 @@ Allinone.sln
 
 | 目录 | 职责 |
 |------|------|
-| `docs/` 根 | 跨页面架构级文档（本规范、改名记录等） |
+| `docs/` 根 | 跨页面架构级文档（本规范等） |
+| `docs/agent/` | Agent 项目/编码/工程/质量/协议/UI 规则 |
 | `docs/views/` | 页面规格文档 `XxxView-View.md` + `README.md` 索引 |
-| `docs/uds/` | UDS 域架构/合规文档 |
-| `docs/styles/` | 样式资源说明（`ComboBoxStyles_README.md`、`DataGridStyles_README.md`） |
-| `docs/guides/` | 使用指南（`UsageGuide-CanToolViewModel.md`） |
+| `docs/can-uds/` | CAN/UDS 架构、接口设计与条款映射 |
+| `docs/guides/` | 使用指南（`UsageGuide-Xxx.md`） |
+| `docs/history/` | 历史迁移记录 |
+| `docs/todo/` | 实施计划（`Xxx-Plan.md`） |
 
 ### 3.4 独立工具（tools/）
 
 | 目录 | 职责 |
 |------|------|
-| `tools/UdsComplianceReport/` | UDS 合规报告生成器：读取 TRX + `docs/uds/iso14229-clause-map.json`，输出 Excel；由根目录 `run-uds-compliance.ps1` 调用 |
+| `tools/UdsComplianceReport/` | UDS 合规报告生成器：读取 TRX + `docs/can-uds/iso14229-clause-map.json`，输出 Excel；由根目录 `run-uds-compliance.ps1` 调用 |
 
 ---
 
@@ -172,11 +175,10 @@ Allinone.sln
 | 嵌入配置 JSON | `Files/` | 小写下划线 |
 | 单元测试 | `Allinone.Tests/{层}/` | `{被测类名}Tests.cs` |
 | 页面规格文档 | `docs/views/` | `XxxView-View.md` |
-| 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | 域架构总览 `XXX_ARCHITECTURE.md`（UPPER_SNAKE）；其他设计/合规/记录 `Xxx-Yyy.md` |
-| 样式说明文档 | `docs/styles/` | `XxxStyles_README.md` |
+| 架构/域文档 | `docs/{域}/`（如 `docs/can-uds/`）或 `docs/` 根 | 域架构总览 `XXX_ARCHITECTURE.md`（UPPER_SNAKE）；其他设计/合规/记录 `Xxx-Yyy.md` |
 | 使用指南 | `docs/guides/` | `UsageGuide-Xxx.md` |
 | Agent 项目/编码/工程/质量/协议/UI 规则 | `docs/agent/` | `Xxx-Rules.md` |
-| 实施计划 / 计划模板 | `docs/` 根 | `Xxx-Plan.md` / `Plan-Template.md` |
+| 实施计划 | `docs/todo/` | `Xxx-Plan.md` |
 | 外部参考文件（DBC/PDF 等） | `TestResources/{用途}/` | 按来源分子目录 |
 
 **注**：

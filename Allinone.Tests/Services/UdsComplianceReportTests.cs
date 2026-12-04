@@ -207,8 +207,8 @@ namespace Allinone.Tests.Services
             while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Allinone.sln")))
                 directory = directory.Parent;
 
-            directory.Should().NotBeNull("测试需从仓库内运行以定位 docs/uds");
-            return Path.Combine(directory!.FullName, "docs", "uds", "iso14229-clause-map.json");
+            directory.Should().NotBeNull("测试需从仓库内运行以定位 docs/can-uds");
+            return Path.Combine(directory!.FullName, "docs", "can-uds", "iso14229-clause-map.json");
         }
 
         private static void TryDelete(string path)
