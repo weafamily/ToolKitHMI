@@ -212,7 +212,7 @@ namespace Allinone.Services.Excel
         }
 
         /// <inheritdoc/>
-        public async Task<List<SignalRecord>> ParseEprmSignalsAsync(string filePath, CancellationToken token = default)
+        public async Task<List<SignalRecord>> AsyncParseEprmSignals(string filePath, CancellationToken token = default)
         {
             // P0-8 修复：取消令牌下沉到解析核心（而非只作用于 Task.Run 调度层），
             // 使大文件解析可被真正中断

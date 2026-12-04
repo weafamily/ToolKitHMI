@@ -66,7 +66,7 @@ namespace Allinone.Services.Excel
         }
 
         /// <inheritdoc/>
-        public async Task<SourceMappingResult> ScanAsync(CddSignalSplitResult splitResult, IReadOnlyList<string> sourcePaths, CancellationToken token = default)
+        public async Task<SourceMappingResult> AsyncScan(CddSignalSplitResult splitResult, IReadOnlyList<string> sourcePaths, CancellationToken token = default)
         {
             if (splitResult == null) throw new ArgumentNullException(nameof(splitResult));
             if (sourcePaths == null) throw new ArgumentNullException(nameof(sourcePaths));

@@ -152,7 +152,7 @@ EprmSignalMappingViewModel  (BindableBase, INavigationAware, IDestructible, IReg
 | 头文件解析 | `Services/Excel/RteTypeParserService.cs` | `Rte_Type.h` → `Dictionary<string, RteStructInfo>` | 由管道调用（`E2SignalPipelineService.cs:71`） |
 | 排序器 | `Services/Excel/E2SignalSorter.cs` | 匹配组按上次 WRITE_PORT 顺序、新增组字母序追加、只读配置置尾 | `12`-`62` |
 | 行构建器 | `Services/Excel/E2PortRowBuilder.cs` | 与上次导出表合并：已有组按最新输入刷新（Rte 未命中时沿用旧派生列）、缺失组转占位、新增组追加、统一重编号 | `11`-`77`、`147`-`179` |
-| Excel 读写 | `Services/Excel/ClosedXmlExcelService.cs` | `ExportListToExcelAsync` / `AppendListToExcelAsync` 等 | 接口见 `Abstractions/IExcelService.cs` |
+| Excel 读写 | `Services/Excel/ClosedXmlExcelService.cs` | `AsyncExportListToExcel` / `AsyncAppendListToExcel` 等 | 接口见 `Abstractions/IExcelService.cs` |
 | C 生成 | `Services/Excel/CddE2CodeGeneratorService.cs` | 读 EPRM Sheet（B/C/D/F/G/H/I 列）→ 四段 C 源码字节 | `103`-`144`、`178`-`330` |
 | 守卫 | `Services/Excel/Common/ExcelFileGuard.cs` | 10 MB 上限与存在性前置校验 | `27`-`41` |
 
@@ -165,7 +165,7 @@ EprmSignalMappingViewModel  (BindableBase, INavigationAware, IDestructible, IReg
 | ① 前置校验 | `ValidateFilePath()`：路径空 → “Please select an Excel file first”；文件不存在 → “File does not exist” | `488`、`784`-`799` |
 | ② CTS 换代 | 取消并释放上次 CTS，新建局部 `cts` 并赋给 `_parseCts`（防双击并发） | `491`-`497` |
 | ③ 进入忙态 | `IsBusy=true`；`StatusText="Parsing Excel data..."`；快照三路径 | `501`-`509` |
-| ④ 管道调用 | `await _pipelineService.ProcessAsync(signalListPath, prevExportPath, rteTypePath, token)` | `511`-`512` |
+| ④ 管道调用 | `await _pipelineService.AsyncProcess(signalListPath, prevExportPath, rteTypePath, token)` | `511`-`512` |
 | ⑤ 有效性校验 | 代际身份/取消判定 → 静默 return；三路径快照比对 → 丢弃并提示重解析（`_pipelineResult=null`） | `516`-`540` |
 | ⑥ 应用结果 | `SignalRecords.Clear()` + `AddRange`；刷新 `IsExportEnabled`；按是否有上次导出表生成两类 `StatusText` | `543`-`562` |
 | 异常/收尾 | `OperationCanceledException` → “Parse cancelled”；其他异常 → 清空集合 + “Parse failed: {msg}”；`finally` 只销毁本代 CTS，且只有本代才复位 `IsBusy` | `564`-`594` |
@@ -187,17 +187,17 @@ EprmSignalMappingViewModel  (BindableBase, INavigationAware, IDestructible, IReg
 2. **Rte_Type.h 时效校验**：已选头文件且文件存在时，若其 `LastWriteTimeUtc` 晚于上次解析记录的时间戳（`_rteTypeParsedWriteTimeUtc`），说明解析结果已过期（会沿用上次导出的旧派生列）→ Warn 并置 `StatusText="Export aborted: Rte_Type.h changed since last parse, please re-parse"` 后返回（`614`-`633`）；
 3. `SaveFileDialog`：仅过滤 `.xlsx`（导出始终写 OpenXML，避免 `.xls/.csv` 扩展名与实际格式不符），默认名 `CDD_E2_yyyyMMddHHmmss.xlsx`；选中后统一 `Path.ChangeExtension(..., ".xlsx")`；取消即返回（`635`-`651`）；
 4. `IsBusy=true`；**显式校验 `_pipelineResult != null`**，失效则 “Export aborted: input changed, please re-parse”（`655`-`666`）；
-5. 仅导出 `EPRM` Sheet：`pr.E2PortRows` + 11 列映射（含 `IsStrikethroughRow = x => x.IsPlaceholder` 对占位行加删除线），`ExportListToExcelAsync`（`667`-`684`）；
+5. 仅导出 `EPRM` Sheet：`pr.E2PortRows` + 11 列映射（含 `IsStrikethroughRow = x => x.IsPlaceholder` 对占位行加删除线），`AsyncExportListToExcel`（`667`-`684`）；
 6. `StatusText` 报告 EPRM 行数（有上次导出表时额外报告 new/placeholder）；异常 → “Export failed: {msg}”；`finally` 复位 `IsBusy`（`686`-`702`）。
 
-> 说明：导出工作簿**只包含 `EPRM` 一个 Sheet**；CFG / CDD_IO_INPUT / CDD_IO_OUTPUT / CDD_BSW 已随需求下线（`AppendListToExcelAsync` 不再被本页调用，`CfgRow` 模型已删除）。
+> 说明：导出工作簿**只包含 `EPRM` 一个 Sheet**；CFG / CDD_IO_INPUT / CDD_IO_OUTPUT / CDD_BSW 已随需求下线（`AsyncAppendListToExcel` 不再被本页调用，`CfgRow` 模型已删除）。
 
-#### 3.2.3 `OnGenerateCCodeAsyncCore()`（VM `388`-`436`）
+#### 3.2.3 `AsyncGenerateCCodeCore()`（VM `388`-`436`）
 
 1. `CddE2ExcelPath` 空 → “Please select CDD_E2_Generated.xlsx first”（`390`-`395`）；
 2. 文件不存在 → “Excel file does not exist”（`396`-`401`）；
 3. `IsBusy=true`；`GenerateStatusText="Generating C code..."`；
-4. `await _cddE2CodeGeneratorService.GenerateBytesAsync(path)`（`408`）——服务内 10 MB 守卫（`CddE2CodeGeneratorService.cs:106`）、`Task.Run` 读 Excel 与生成（`74`、`80`）；
+4. `await _cddE2CodeGeneratorService.AsyncGenerateBytes(path)`（`408`）——服务内 10 MB 守卫（`CddE2CodeGeneratorService.cs:106`）、`Task.Run` 读 Excel 与生成（`74`、`80`）；
 5. 成功：保存字节 + 状态串 `rows / BaseType / StructType / placeholder / bytes` + `RaisePropertyChanged(IsSaveCCodeEnabled)`（`410`-`416`）；
 6. 失败或异常：清空字节、状态显示错误、仍刷新使能（`417`-`431`）；`finally` 复位 `IsBusy`（`432`-`435`）。
 
@@ -265,9 +265,9 @@ EprmSignalMappingView.xaml
 
 | 服务 | 方法 | 入参 | 返回/异常 | 调用点 |
 |---|---|---|---|---|
-| `IE2SignalPipelineService` | `ProcessAsync(signalListPath, prevExportPath, rteTypePath, token)` | 主表必填，其余可 null | `Task<E2PipelineResult>`；可抛 `OperationCanceledException`、`FileNotFoundException`、`InvalidOperationException`（超 10 MB） | VM `511` |
-| `IExcelService` | `ExportListToExcelAsync<E2PortRow>(rows, path, columns, "EPRM")` | 11 列映射 | 新建工作簿（唯一 Sheet） | VM `684` |
-| `ICddE2CodeGeneratorService` | `GenerateBytesAsync(excelFilePath)` | EPRM Sheet Excel | `CddE2CodeGenBytes`（失败以 `Success=false` + `ErrorMessage` 返回，不抛） | VM `408`；`CddE2CodeGeneratorService.cs:69` |
+| `IE2SignalPipelineService` | `AsyncProcess(signalListPath, prevExportPath, rteTypePath, token)` | 主表必填，其余可 null | `Task<E2PipelineResult>`；可抛 `OperationCanceledException`、`FileNotFoundException`、`InvalidOperationException`（超 10 MB） | VM `511` |
+| `IExcelService` | `AsyncExportListToExcel<E2PortRow>(rows, path, columns, "EPRM")` | 11 列映射 | 新建工作簿（唯一 Sheet） | VM `684` |
+| `ICddE2CodeGeneratorService` | `AsyncGenerateBytes(excelFilePath)` | EPRM Sheet Excel | `CddE2CodeGenBytes`（失败以 `Success=false` + `ErrorMessage` 返回，不抛） | VM `408`；`CddE2CodeGeneratorService.cs:69` |
 | `ILogService` | `Debug/Info/Warn/Error` | — | Debug/Info/Warn 受 `ENABLE_LOG_EXCEL2NVMSIGNAL` 条件编译 | VM `43`-`50` |
 
 ### 4.3 数据模型契约
@@ -385,7 +385,7 @@ EprmSignalMappingView.xaml
 | Excel 大小上限 | 10 MB，超限抛 `InvalidOperationException`（消息含 MB 数与上限） | `ExcelFileGuard.cs:15`、`35`-`40` |
 | 文件存在性 | 解析前 `File.Exists`（VM）+ 服务内 `FileNotFoundException` | VM `792`；`EPRMSignalParserService.cs:233`；`ExcelFileGuard.cs:33` |
 | 扩展名过滤 | 拖拽层 `.xlsx`（三个 Excel 区）与 `.h`；VM 内再次按后缀筛选 | `xaml:126`、`165`、`204`、`254`；VM `275`、`304`、`333`、`365` |
-| 输出目录 | `GenerateAsync` 写文件前自动建目录；`SaveCCodeCommand` 走 `SaveFileDialog`（目录必然存在） | `CddE2CodeGeneratorService.cs:52`-`54`；VM `446`-`462` |
+| 输出目录 | `AsyncGenerate` 写文件前自动建目录；`SaveCCodeCommand` 走 `SaveFileDialog`（目录必然存在） | `CddE2CodeGeneratorService.cs:52`-`54`；VM `446`-`462` |
 | 解析结果时效 | 解析成功时记录 `Rte_Type.h` 的 `LastWriteTimeUtc`；导出前比对，文件更新则拒绝导出并提示重新解析（`RteTypeFilePath` 变更时清空该时间戳） | VM `43`-`44`、`101`、`541`-`544`、`623`-`633` |
 
 ---
@@ -413,12 +413,12 @@ EprmSignalMappingView.xaml
 | AC-15 | 管道 mock 返回 `MatchedGroupCount==0`、无 `PrevExportRows` | 解析 | `StatusText` 含 `"no signal matching group generated"`（VM `560`） |
 | AC-16 | `SignalRecords` 为空 | `ExportCommand.Execute()` | 不弹保存对话框、无异常，仅 Warn 日志（VM `612`-`616`） |
 | AC-17 | 解析成功后把 `FilePath` 改掉（结果失效），集合仍有数据 | 执行导出并在对话框中确认 | `StatusText == "Export aborted: input changed, please re-parse"`，不调用 `IExcelService`（VM `639`-`645`） |
-| AC-18 | 解析成功 | 导出并确认路径 | `ExportListToExcelAsync` 被调用 1 次（Sheet `EPRM`），`AppendListToExcelAsync` 不再被调用，工作簿只有 1 个 Sheet（VM `684`） |
+| AC-18 | 解析成功 | 导出并确认路径 | `AsyncExportListToExcel` 被调用 1 次（Sheet `EPRM`），`AsyncAppendListToExcel` 不再被调用，工作簿只有 1 个 Sheet（VM `684`） |
 | AC-19 | 记录中含未配对的 CddE2 信号 | 导出 | 该信号不进入 `EPRM`（EPRM 只含已配对组与占位行），工作簿仍只有 `EPRM` 一个 Sheet |
 | AC-20 | `E2PortRows` 中含 `IsPlaceholder=true` 行 | 导出 | 该行应用删除线（列映射 `IsStrikethroughRow`，VM `650`） |
 | AC-21 | `CddE2ExcelPath` 为空 | `GenerateCCodeCommand.CanExecute()` | `false`（VM `178`、`231`） |
 | AC-22 | `CddE2ExcelPath` 指向不存在文件 | 执行生成 | `GenerateStatusText == "Excel file does not exist"`，不调用生成服务（VM `396`-`401`） |
-| AC-23 | mock `GenerateBytesAsync` 返回 `Success=true, Content=2 bytes` | 执行生成 | `GenerateStatusText` 含 `"Generate complete"` 与 `bytes`；`SaveCCodeCommand.CanExecute()==true`（既有测试 `:214`-`237`） |
+| AC-23 | mock `AsyncGenerateBytes` 返回 `Success=true, Content=2 bytes` | 执行生成 | `GenerateStatusText` 含 `"Generate complete"` 与 `bytes`；`SaveCCodeCommand.CanExecute()==true`（既有测试 `:214`-`237`） |
 | AC-24 | mock 返回 `Success=false, ErrorMessage="X"` | 执行生成 | `GenerateStatusText` 含 `"Generate failed: X"`；`IsSaveCCodeEnabled==false`（VM `417`-`423`） |
 | AC-25 | 生成成功后 | 修改 `CddE2ExcelPath` | `_generatedCCodeBytes` 清空 → `SaveCCodeCommand.CanExecute()==false`（VM `153`-`160`） |
 | AC-26 | 未生成代码 | `SaveCCodeCommand.Execute()`（绕过谓词） | 直接返回，无文件写入、无异常（VM `440`-`444`） |
@@ -446,7 +446,7 @@ EprmSignalMappingView.xaml
 | EX-10 | Sheet 缺 Remark 列 | 构造缺列 Sheet | 该 Sheet 跳过并 Warn，不影响其他 Sheet（`EPRMSignalParserService.cs:443`-`448`） |
 | EX-11 | 导出目标文件被 Excel 占用 | 打开目标文件后导出 | 捕获 `IOException` → `StatusText` 以 `"Export failed: "` 开头，`IsBusy` 复位（VM `773`-`781`） |
 | EX-12 | 保存 `.c` 目标目录不可写 | 选择只读目录 | `GenerateStatusText` 以 `"Save failed: "` 开头（VM `466`-`470`） |
-| EX-13 | 生成服务写文件时目录缺失 | 调用 `GenerateAsync` 指定不存在的目录 | 目录被自动创建，写入成功（`CddE2CodeGeneratorService.cs:52`-`56`） |
+| EX-13 | 生成服务写文件时目录缺失 | 调用 `AsyncGenerate` 指定不存在的目录 | 目录被自动创建，写入成功（`CddE2CodeGeneratorService.cs:52`-`56`） |
 | EX-14 | 用户取消保存/导出对话框 | 对话框返回 false | 仅 Info 日志，状态文本不变，`IsBusy` 不置位（VM `454`-`458`、`626`-`630`） |
 | EX-15 | 拖拽多个 `.h` 文件到 Rte_Type 区 | 传入多个路径 | 只取第一个 `.h`（VM `333`-`339`） |
 | EX-16 | 占位行与新增组同时存在 | 上次导出表 3 行、当前删 1 组增 1 组 | EPRM 行序为“上次 3 行（其中 1 行删除线占位）+ 新增 1 行”，`No` 重编号 1..4（`E2PortRowBuilder.cs:58`-`93`） |
@@ -459,7 +459,7 @@ EprmSignalMappingView.xaml
 |---|---|
 | Mock 点 | 四个构造参数全部为接口：`IE2SignalPipelineService`（`MockBehavior.Strict` 可用）、`IExcelService`、`ICddE2CodeGeneratorService`、`ILogService`（`EprmSignalMappingViewModelTests.cs:28`-`31`） |
 | UI 线程 | 必须在 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` 中创建 VM 与启动解析，因 `CollectionViewSource.GetDefaultView` 具线程亲和性（测试 `:25`、`:71`-`87`） |
-| 私有方法入口 | 用反射调用 `OnFilterEprmSignalsAsyncCore`（返回 `Task`，可等待）与 `OnGenerateCCodeAsync`（`async void` 包装器），避免依赖文件对话框（测试 `:52`-`58`、`:231`-`233`） |
+| 私有方法入口 | 用反射调用 `OnFilterEprmSignalsAsyncCore`（返回 `Task`，可等待）与 `AsyncGenerateCCode`（`async void` 包装器），避免依赖文件对话框（测试 `:52`-`58`、`:231`-`233`） |
 | 竞态构造 | 用 `TaskCompletionSource<E2PipelineResult>(RunContinuationsAsynchronously)` 作门闩精确控制解析完成时机（测试 `:64`-`69`） |
 | 不可直接自动化的部分 | `OnSelectFile` / `OnSelectExportedFile` / `OnSelectRteTypeFile` / `OnSelectCddE2Excel` / `OnSaveCCode` / `OnExportAsyncCore` 内含 `OpenFileDialog`/`SaveFileDialog`（VM `258`、`446`、`618`），需 UI 自动化或抽出对话框接口后才能纯单测；当前可测到“对话框前的守卫分支”（空集合、空路径、结果失效） |
 | 既有测试基线 | `Allinone.Tests/ViewModels/EprmSignalMappingViewModelTests.cs`（5 个用例：竞态丢弃、Destroy 取消、失效/恢复导出、保存命令使能、批量填充计数）；服务侧另有 `EPRMSignalParserServiceTests`、`E2SignalSorterTests`、`ClosedXmlExcelServiceTests`、`ExcelFileGuardTests`、`RteTypeParserServiceTests` |

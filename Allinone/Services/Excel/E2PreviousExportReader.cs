@@ -20,12 +20,12 @@ namespace Allinone.Services.Excel
             _log = log ?? throw new ArgumentNullException(nameof(log));
         }
 
-        public async Task<List<PreviousE2Row>> ReadAsync(string filePath, CancellationToken token = default)
+        public async Task<List<PreviousE2Row>> AsyncRead(string filePath, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                var dt = await _excelService.ReadExcelToDataTableAsync(filePath, "EPRM");
+                var dt = await _excelService.AsyncReadExcelToDataTable(filePath, "EPRM");
                 if (dt == null || dt.Rows.Count == 0) return new List<PreviousE2Row>();
 
                 string? Col(string name, params string[] aliases)

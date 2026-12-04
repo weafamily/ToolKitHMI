@@ -31,10 +31,10 @@ namespace Allinone.Services.Can.Abstractions
         /// 连接指定 CAN 通道。
         /// </summary>
         /// <returns>连接成功返回 true；通道已被占用或不可用返回 false。</returns>
-        Task<bool> ConnectAsync(CanChannelConfig config, CancellationToken cancellationToken = default);
+        Task<bool> AsyncConnect(CanChannelConfig config, CancellationToken cancellationToken = default);
 
         /// <summary>断开指定 CAN 通道。</summary>
-        Task DisconnectAsync(int channel, CancellationToken cancellationToken = default);
+        Task AsyncDisconnect(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 检查当前已连接的有效通道编号：恰好 1 个通道时返回该通道；0 个或多通道返回 -1。

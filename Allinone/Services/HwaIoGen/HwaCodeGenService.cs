@@ -65,7 +65,7 @@ namespace Allinone.Services.HwaIoGen
         }
 
         /// <inheritdoc/>
-        public async Task<HwaParseResult> ParseAsync(
+        public async Task<HwaParseResult> AsyncParse(
             IReadOnlyList<string> headerFiles,
             IReadOnlyList<string> cFiles,
             CancellationToken cancellationToken = default,
@@ -77,7 +77,7 @@ namespace Allinone.Services.HwaIoGen
         }
 
         /// <summary>
-        /// 解析核心逻辑（同步实现，由 ParseAsync 经 Task.Run 调用）。
+        /// 解析核心逻辑（同步实现，由 AsyncParse 经 Task.Run 调用）。
         /// 三阶段：预读 .h → 解析 DoutConfig → 解析枚举。
         /// </summary>
         private HwaParseResult ParseCore(

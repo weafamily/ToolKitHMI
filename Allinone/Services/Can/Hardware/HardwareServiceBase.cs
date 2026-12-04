@@ -174,7 +174,7 @@ namespace Allinone.Services.Can.Hardware
             TimeSource = timeSource ?? SystemCanTimeSource.Instance;
             MessageSubject = new CanMessageSubject(log);
             // 修复 P1：构造函数注入 ICanTransmitter，编译期保证 TransmitImpl 不为 null。
-            // this 即 ICanTransmitter 自身（OnTransmitAsync 仍由子类实现）。
+            // this 即 ICanTransmitter 自身（AsyncOnTransmit 仍由子类实现）。
             Strategies.Add(new NormalCanStrategy(this));
         }
 
@@ -189,12 +189,12 @@ namespace Allinone.Services.Can.Hardware
             Strategies.Add(new CanFdStrategy(this));
         }
 
-        // ICanTransmitter 实现：直接转发到子类实现的 OnTransmitAsync。
+        // ICanTransmitter 实现：直接转发到子类实现的 AsyncOnTransmit。
         // 增加 P1 修复：二次校验通道仍处于连接状态（TOCTOU 防护）。
-        Task<TransmitResult> ICanTransmitter.TransmitAsync(int channel, CanMessage message, CancellationToken ct)
-            => ((ICanTransmitter)this).TransmitAsync(channel, message, CanSendOptions.Default, ct);
+        Task<TransmitResult> ICanTransmitter.AsyncTransmit(int channel, CanMessage message, CancellationToken ct)
+            => ((ICanTransmitter)this).AsyncTransmit(channel, message, CanSendOptions.Default, ct);
 
-        async Task<TransmitResult> ICanTransmitter.TransmitAsync(
+        async Task<TransmitResult> ICanTransmitter.AsyncTransmit(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
         {
             _channelMetrics.OnTxAttempt(channel);
@@ -216,7 +216,7 @@ namespace Allinone.Services.Can.Hardware
                 }
                 else
                 {
-                    result = await OnTransmitAsync(channel, message, options, ct);
+                    result = await AsyncOnTransmit(channel, message, options, ct);
                 }
             }
             catch
@@ -235,14 +235,14 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 带发送选项的驱动实现扩展点。默认忽略选项，转发到既有
-        /// <see cref="OnTransmitAsync(int, CanMessage, CancellationToken)"/>；
+        /// <see cref="AsyncOnTransmit(int, CanMessage, CancellationToken)"/>；
         /// 支持 ACK 等待的驱动可覆盖此方法。
         /// </summary>
-        protected virtual Task<TransmitResult> OnTransmitAsync(
+        protected virtual Task<TransmitResult> AsyncOnTransmit(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
-            => OnTransmitAsync(channel, message, ct);
+            => AsyncOnTransmit(channel, message, ct);
 
-        public async Task<bool> ConnectAsync(CanChannelConfig config, CancellationToken ct = default)
+        public async Task<bool> AsyncConnect(CanChannelConfig config, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             if (config == null) throw new ArgumentNullException(nameof(config));
@@ -281,7 +281,7 @@ namespace Allinone.Services.Can.Hardware
                     TryRemoveChannel(config.ChannelNumber);
                 }
 
-                var result = await ConnectHardwareAsync(config, ct);
+                var result = await AsyncConnectHardware(config, ct);
                 if (result)
                 {
                     // 独立对象也作为连接代次，复用调用方配置对象不会混淆异步故障清理。
@@ -310,14 +310,14 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        public Task DisconnectAsync(int channel, CancellationToken ct = default)
-            => DisconnectCoreAsync(channel, null, ct);
+        public Task AsyncDisconnect(int channel, CancellationToken ct = default)
+            => AsyncDisconnectCore(channel, null, ct);
 
         /// <inheritdoc />
-        public Task DisconnectWithProgressAsync(int channel, Action<CanCloseStage> report, CancellationToken ct)
-            => DisconnectCoreAsync(channel, report, ct);
+        public Task AsyncDisconnectWithProgress(int channel, Action<CanCloseStage> report, CancellationToken ct)
+            => AsyncDisconnectCore(channel, report, ct);
 
-        private async Task DisconnectCoreAsync(int channel, Action<CanCloseStage>? report, CancellationToken ct)
+        private async Task AsyncDisconnectCore(int channel, Action<CanCloseStage>? report, CancellationToken ct)
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
@@ -329,15 +329,15 @@ namespace Allinone.Services.Can.Hardware
             {
                 await gate.WaitAsync(ct);
                 gateHeld = true;
-                await StopCyclicAsync(channel).ConfigureAwait(false);
+                await AsyncStopCyclic(channel).ConfigureAwait(false);
                 if (_connectedChannels.TryGetValue(channel, out var active))
                 {
                     Interlocked.Exchange(ref active.Faulted, 1);
                     report?.Invoke(CanCloseStage.DrainingWrites);
-                    await active.Writes.CloseAsync().ConfigureAwait(false);
+                    await active.Writes.AsyncClose().ConfigureAwait(false);
                 }
                 report?.Invoke(CanCloseStage.DisconnectingDriver);
-                await DisconnectHardwareTrackedAsync(channel, report, ct).ConfigureAwait(false);
+                await AsyncDisconnectHardwareTracked(channel, report, ct).ConfigureAwait(false);
                 TryRemoveChannel(channel);
                 MessageSubject.NotifyChannelStatus(this,
                     new ChannelStatusInfo(channel, ChannelConnectionState.Disconnected));
@@ -361,22 +361,22 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        public async Task<bool> TransmitAsync(CanMessage message, CancellationToken ct = default)
-            => (await TransmitDetailedAsync(message, ct)).Success;
+        public async Task<bool> AsyncTransmit(CanMessage message, CancellationToken ct = default)
+            => (await AsyncTransmitDetailed(message, ct)).Success;
 
         /// <summary>
         /// 发送并返回带分类的详细结果（阶段 1：结果模型）。
         /// 校验、远程帧能力检查与策略选择都在此处完成，驱动只需在
-        /// <see cref="OnTransmitAsync"/> 中标注具体失败原因。
+        /// <see cref="AsyncOnTransmit"/> 中标注具体失败原因。
         /// </summary>
-        public Task<TransmitResult> TransmitDetailedAsync(CanMessage message, CancellationToken ct = default)
-            => TransmitDetailedAsync(message, CanSendOptions.Default, ct);
+        public Task<TransmitResult> AsyncTransmitDetailed(CanMessage message, CancellationToken ct = default)
+            => AsyncTransmitDetailed(message, CanSendOptions.Default, ct);
 
         /// <summary>
         /// 发送并返回带分类与投递语义的详细结果。
         /// <paramref name="options"/> 可请求等待总线 ACK；默认保持“已入队”语义。
         /// </summary>
-        public async Task<TransmitResult> TransmitDetailedAsync(
+        public async Task<TransmitResult> AsyncTransmitDetailed(
             CanMessage message, CanSendOptions options, CancellationToken ct = default)
         {
             ThrowIfDisposed();
@@ -408,16 +408,16 @@ namespace Allinone.Services.Can.Hardware
                     domain: CanErrorDomain.Manager,
                     sendStatus: CanSendStatus.InvalidFrame);
 
-            return await strategy.TransmitAsync(message.Channel, message, options, ct);
+            return await strategy.AsyncTransmit(message.Channel, message, options, ct);
         }
 
-        public async Task StartReceiveAsync(int channel, CancellationToken ct = default)
+        public async Task AsyncStartReceive(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
             var gate = LifecycleGate(channel);
             await gate.WaitAsync(ct);
-            try { await StartReceiveHardwareAsync(channel, ct); }
+            try { await AsyncStartReceiveHardware(channel, ct); }
             finally { gate.Release(); }
         }
 
@@ -430,13 +430,13 @@ namespace Allinone.Services.Can.Hardware
             finally { _connectLock.Release(); }
         }
 
-        public async Task StopReceiveAsync(int channel, CancellationToken ct = default)
+        public async Task AsyncStopReceive(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             using var transaction = _transactions.Acquire();
             var gate = LifecycleGate(channel);
             await gate.WaitAsync(ct);
-            try { await StopReceiveHardwareAsync(channel, ct); }
+            try { await AsyncStopReceiveHardware(channel, ct); }
             finally { gate.Release(); }
         }
 
@@ -509,9 +509,9 @@ namespace Allinone.Services.Can.Hardware
                         bool pending = false;
                         try
                         {
-                            await StopCyclicAsync(channel).ConfigureAwait(false);
-                            await generation.Writes.CloseAsync().ConfigureAwait(false);
-                            await DisconnectHardwareAsync(channel, CancellationToken.None).ConfigureAwait(false);
+                            await AsyncStopCyclic(channel).ConfigureAwait(false);
+                            await generation.Writes.AsyncClose().ConfigureAwait(false);
+                            await AsyncDisconnectHardware(channel, CancellationToken.None).ConfigureAwait(false);
                             TryRemoveChannel(channel);
                         }
                         catch (Exception ex)
@@ -561,7 +561,7 @@ namespace Allinone.Services.Can.Hardware
         /// 获取指定通道的总线负载率。默认返回 -1（不支持）。
         /// 子类可重写以提供硬件特定的实现。
         /// </summary>
-        public virtual Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        public virtual Task<double> AsyncGetBusLoad(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(-1.0);
@@ -570,7 +570,7 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 获取指定通道自本次连接起累计收到的总线错误帧数。默认返回 -1（不支持）。
         /// </summary>
-        public virtual Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        public virtual Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(-1L);
@@ -579,25 +579,25 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 获取错误帧计数及其来源。默认实现沿用旧计数并标记 Unknown，由驱动按实际口径覆盖。
         /// </summary>
-        public virtual async Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+        public virtual async Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(
             int channel,
             CancellationToken cancellationToken = default)
         {
-            long count = await GetErrorFrameCountAsync(channel, cancellationToken).ConfigureAwait(false);
+            long count = await AsyncGetErrorFrameCount(channel, cancellationToken).ConfigureAwait(false);
             return new CanErrorFrameCount(count, CanErrorFrameCountSource.Unknown);
         }
 
         /// <summary>
         /// 获取指定通道自本次连接起累计的本节点发送错误事件数。默认返回 -1（不支持）。
         /// </summary>
-        public virtual Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        public virtual Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(-1L);
         }
 
         /// <summary>强制刷新诊断缓存。不支持时为空操作。</summary>
-        public virtual Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        public virtual Task AsyncRefreshDiagnostics(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.CompletedTask;
@@ -607,28 +607,28 @@ namespace Allinone.Services.Can.Hardware
         /// 获取通道控制器状态。默认返回 Unknown（不支持）。
         /// 阶段 2：诊断能力纳入基础接口后提供默认实现，避免未实现诊断的驱动/测试替身被迫补齐。
         /// </summary>
-        public virtual Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public virtual Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(CanBusState.Unknown);
         }
 
         /// <summary>获取通道错误计数器。默认返回 null（不支持）。</summary>
-        public virtual Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public virtual Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult<CanErrorCounters?>(null);
         }
 
         // ---- 子类需实现的硬件操作 ----
-        protected abstract Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct);
-        protected abstract Task DisconnectHardwareAsync(int channel, CancellationToken ct);
-        protected virtual Task DisconnectHardwareTrackedAsync(int channel, Action<CanCloseStage>? report, CancellationToken ct)
-            => DisconnectHardwareAsync(channel, ct);
+        protected abstract Task<bool> AsyncConnectHardware(CanChannelConfig config, CancellationToken ct);
+        protected abstract Task AsyncDisconnectHardware(int channel, CancellationToken ct);
+        protected virtual Task AsyncDisconnectHardwareTracked(int channel, Action<CanCloseStage>? report, CancellationToken ct)
+            => AsyncDisconnectHardware(channel, ct);
         protected abstract Task<bool> IsChannelConnected(int channel);
-        protected abstract Task StartReceiveHardwareAsync(int channel, CancellationToken ct);
-        protected abstract Task StopReceiveHardwareAsync(int channel, CancellationToken ct);
-        protected abstract Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct);
+        protected abstract Task AsyncStartReceiveHardware(int channel, CancellationToken ct);
+        protected abstract Task AsyncStopReceiveHardware(int channel, CancellationToken ct);
+        protected abstract Task<TransmitResult> AsyncOnTransmit(int channel, CanMessage message, CancellationToken ct);
 
         /// <summary>根据报文自动选择策略</summary>
         private ITransmissionStrategy? SelectStrategy(CanMessage message)
@@ -767,7 +767,7 @@ namespace Allinone.Services.Can.Hardware
         // ──────────────────────────── 阶段 4：驱动层周期发送 ────────────────────────────
 
         /// <inheritdoc />
-        public async Task StartCyclicAsync(CanMessage frame, TimeSpan period, CancellationToken ct = default)
+        public async Task AsyncStartCyclic(CanMessage frame, TimeSpan period, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             if (frame == null) throw new ArgumentNullException(nameof(frame));
@@ -782,12 +782,12 @@ namespace Allinone.Services.Can.Hardware
             var key = CyclicTxKey.From(frame);
 
             // 仅替换同一报文（通道 + ID + 帧格式）；同通道上的其它周期报文继续运行。
-            await StopCyclicAsync(key).ConfigureAwait(false);
+            await AsyncStopCyclic(key).ConfigureAwait(false);
 
             var scheduler = new CyclicTxScheduler(
                 frame,
                 period,
-                (message, token) => TransmitDetailedAsync(message, token),
+                (message, token) => AsyncTransmitDetailed(message, token),
                 TimeSource,
                 new SystemCyclicDelay(TimeSource),
                 () => Volatile.Read(ref _highPriorityTxPending) > 0,
@@ -803,21 +803,21 @@ namespace Allinone.Services.Can.Hardware
                     domain: CanErrorDomain.Manager);
             }
 
-            state.Loop = Task.Run(() => RunCyclicAsync(state), CancellationToken.None);
+            state.Loop = Task.Run(() => AsyncRunCyclic(state), CancellationToken.None);
         }
 
         /// <inheritdoc />
-        public async Task StopCyclicAsync(int channel)
+        public async Task AsyncStopCyclic(int channel)
         {
             CyclicTxKey[] keys = _cyclicTasks.Keys
                 .Where(k => k.Channel == channel)
                 .ToArray();
             foreach (var key in keys)
-                await StopCyclicAsync(key).ConfigureAwait(false);
+                await AsyncStopCyclic(key).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
-        public async Task StopCyclicAsync(CyclicTxKey key)
+        public async Task AsyncStopCyclic(CyclicTxKey key)
         {
             if (!_cyclicTasks.TryRemove(key, out var state)) return;
 
@@ -876,11 +876,11 @@ namespace Allinone.Services.Can.Hardware
             => Volatile.Write(ref _highPriorityTxPending, count < 0 ? 0 : count);
 
         /// <summary>周期发送循环：交给单报文调度器，退出时清理自身状态。</summary>
-        private async Task RunCyclicAsync(CyclicTxState state)
+        private async Task AsyncRunCyclic(CyclicTxState state)
         {
             try
             {
-                await state.Scheduler.RunAsync(state.Cts.Token).ConfigureAwait(false);
+                await state.Scheduler.AsyncRun(state.Cts.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -973,7 +973,7 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 关闭阶段执行原生调用。此时 <see cref="_nativeGuard"/> 已在 <c>FinishDisposeAsync</c> 中关闭，
+        /// 关闭阶段执行原生调用。此时 <see cref="_nativeGuard"/> 已在 <c>AsyncFinishDispose</c> 中关闭，
         /// 保证无在途调用且拒绝新调用，因此不能再进入租约；仅获取串行锁，保证与延迟完成的原生访问不重叠。
         /// 仅限 <see cref="DisposeCore"/>（此时 <see cref="_nativeCallLock"/> 尚未释放）使用；
         /// 关闭阶段的 P/Invoke 也必须经由此入口，禁止直接调用厂商 API。
@@ -1020,7 +1020,7 @@ namespace Allinone.Services.Can.Hardware
             // 先停止周期发送，避免其继续调用原生 API 与后续卸载竞争
             StopAllCyclic(TimeSpan.FromMilliseconds(500));
 
-            var cleanup = FinishDisposeAsync();
+            var cleanup = AsyncFinishDispose();
             try
             {
                 if (!cleanup.Wait(TimeSpan.FromSeconds(3)))
@@ -1042,11 +1042,11 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        private async Task FinishDisposeAsync()
+        private async Task AsyncFinishDispose()
         {
-            await _transactions.CloseAsync().ConfigureAwait(false);
-            await DrainHardwareOperationsAsync().ConfigureAwait(false);
-            await _nativeGuard.CloseAsync().ConfigureAwait(false);
+            await _transactions.AsyncClose().ConfigureAwait(false);
+            await AsyncDrainHardwareOperations().ConfigureAwait(false);
+            await _nativeGuard.AsyncClose().ConfigureAwait(false);
 
             try { DisposeCore(); }
             catch (Exception ex)
@@ -1084,6 +1084,6 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>停止按句柄接纳新操作，等待已接纳的跨调用事务结束，再关闭原生入口。</summary>
-        protected virtual Task DrainHardwareOperationsAsync() => Task.CompletedTask;
+        protected virtual Task AsyncDrainHardwareOperations() => Task.CompletedTask;
     }
 }

@@ -35,7 +35,7 @@ namespace Allinone.Services.Uds
         /// <summary>
         /// 当前配置（P1-20：防御性深拷贝——服务是配置的唯一所有权人）。
         /// 返回 JSON 往返拷贝：外部修改返回对象不影响服务内部状态（内部状态只经
-        /// LoadConfigAsync/LoadEmbeddedConfigAsync/ConfigChanged 变更），杜绝"外部改引用绕过
+        /// AsyncLoadConfig/AsyncLoadEmbeddedConfig/ConfigChanged 变更），杜绝"外部改引用绕过
         /// 加载流程"的状态不一致；配置 KB 级、低频访问，拷贝开销可忽略。
         /// </summary>
         public UdsServiceRootConfig CurrentConfig
@@ -93,7 +93,7 @@ namespace Allinone.Services.Uds
         /// </summary>
         /// <param name="filePath">JSON 配置文件完整路径</param>
         /// <returns>成功返回 true；文件不存在或解析失败返回 false（保持原有配置不变）</returns>
-        public async Task<bool> LoadConfigAsync(string filePath)
+        public async Task<bool> AsyncLoadConfig(string filePath)
         {
             try
             {
@@ -121,7 +121,7 @@ namespace Allinone.Services.Uds
         /// </summary>
         /// <param name="resourceName">嵌入式资源名（csproj EmbeddedResource 的 LogicalName）</param>
         /// <returns>成功返回 true；资源不存在或解析失败返回 false（保持原有配置不变）</returns>
-        public Task<bool> LoadEmbeddedConfigAsync(string resourceName)
+        public Task<bool> AsyncLoadEmbeddedConfig(string resourceName)
         {
             try
             {
@@ -211,7 +211,7 @@ namespace Allinone.Services.Uds
         /// <param name="presetResourceName">预设嵌入式配置资源名；null/空白表示直接导出标准模板</param>
         /// <param name="filePath">导出目标完整路径</param>
         /// <returns>成功返回 true；路径非法或写入失败返回 false</returns>
-        public async Task<bool> ExportConfigAsync(string? presetResourceName, string filePath)
+        public async Task<bool> AsyncExportConfig(string? presetResourceName, string filePath)
         {
             try
             {

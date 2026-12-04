@@ -42,7 +42,7 @@ namespace Allinone.Globals
         }
 
         /// <inheritdoc/>
-        public Task<ConfigLoadResult<T>> LoadAsync<T>(
+        public Task<ConfigLoadResult<T>> AsyncLoad<T>(
             string embeddedResourceName,
             CancellationToken cancellationToken = default)
             where T : class
@@ -59,7 +59,7 @@ namespace Allinone.Globals
         }
 
         /// <inheritdoc/>
-        public async Task<ConfigLoadResult<T>> LoadFromFileAsync<T>(
+        public async Task<ConfigLoadResult<T>> AsyncLoadFromFile<T>(
             string filePath,
             string embeddedResourceName,
             CancellationToken cancellationToken = default)

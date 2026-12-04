@@ -20,13 +20,13 @@ namespace Allinone.Services.Excel
         /// <param name="excelFilePath">输入 Excel 文件绝对路径（EPRM Sheet）。</param>
         /// <param name="outputCFilePath">输出 .c 文件绝对路径。</param>
         /// <returns>生成结果（行数统计、占位行数、字节数等）。</returns>
-        Task<CddE2CodeResult> GenerateAsync(string excelFilePath, string outputCFilePath);
+        Task<CddE2CodeResult> AsyncGenerate(string excelFilePath, string outputCFilePath);
 
         /// <summary>
         /// 从 Excel 文件生成 CDD_E2_Cfg.c 源码字节（不写文件），供预览使用。
         /// </summary>
         /// <param name="excelFilePath">输入 Excel 文件绝对路径（EPRM Sheet）。</param>
         /// <returns>生成结果，<see cref="CddE2CodeResult"/> 的 OutputPath 为空，字节内容通过 <see cref="CddE2CodeGenBytes"/> 返回。</returns>
-        Task<CddE2CodeGenBytes> GenerateBytesAsync(string excelFilePath);
+        Task<CddE2CodeGenBytes> AsyncGenerateBytes(string excelFilePath);
     }
 }

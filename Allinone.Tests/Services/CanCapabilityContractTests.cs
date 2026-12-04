@@ -186,16 +186,16 @@ namespace Allinone.Tests.Services
             service.Capabilities.Supports(CanCapabilities.ListenOnly).Should().BeTrue(
                 "Virtual 已实现 ListenOnly，能力位必须声明");
 
-            var connected = await service.ConnectAsync(
+            var connected = await service.AsyncConnect(
                 new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly));
             connected.Should().BeTrue();
 
             var frame = new CanMessage(
                 0, 0, 0x123, new byte[] { 0x01 }, CanDirectionType.Tx, CanFrameFormat.CAN);
 
-            (await service.TransmitAsync(frame)).Should().BeFalse(
+            (await service.AsyncTransmit(frame)).Should().BeFalse(
                 "只听模式下发送入口必须拒绝");
-            (await service.TransmitDetailedAsync(frame)).Status.Should()
+            (await service.AsyncTransmitDetailed(frame)).Status.Should()
                 .Be(CanSendStatus.NotSupported);
         }
 
@@ -239,7 +239,7 @@ namespace Allinone.Tests.Services
                 if (!capabilities.Supports(CanCapabilities.BusState))
                     return;
 
-                var state = await ((ICanDiagnostics)service).GetBusStateAsync(0);
+                var state = await ((ICanDiagnostics)service).AsyncGetBusState(0);
 
                 Enum.IsDefined(typeof(CanBusState), state).Should().BeTrue(
                     $"{driverType.Name} 声明了 BusState，查询必须返回定义的枚举值，实际为 {(int)state}");
@@ -267,7 +267,7 @@ namespace Allinone.Tests.Services
                 if (!capabilities.Supports(CanCapabilities.ErrorCounters))
                     return;
 
-                var counters = await ((ICanDiagnostics)service).GetErrorCountersAsync(0);
+                var counters = await ((ICanDiagnostics)service).AsyncGetErrorCounters(0);
                 if (counters is not { } snapshot)
                     return;
 
@@ -300,8 +300,8 @@ namespace Allinone.Tests.Services
             capabilities.Supports(CanCapabilities.BusState | CanCapabilities.ErrorCounters)
                 .Should().BeTrue("虚拟后端声明了诊断能力");
 
-            (await service.GetBusStateAsync(0)).Should().Be(CanBusState.BusOff);
-            (await service.GetErrorCountersAsync(0)).Should().Be(new CanErrorCounters(255, 0, 7));
+            (await service.AsyncGetBusState(0)).Should().Be(CanBusState.BusOff);
+            (await service.AsyncGetErrorCounters(0)).Should().Be(new CanErrorCounters(255, 0, 7));
         }
 
         /// <summary>
@@ -318,8 +318,8 @@ namespace Allinone.Tests.Services
             service.Capabilities.Supports(CanCapabilities.BusUsage | CanCapabilities.ErrorFrameCount)
                 .Should().BeTrue("虚拟后端声明了统计能力");
 
-            (await service.GetBusLoadAsync(0)).Should().Be(12.5);
-            (await service.GetErrorFrameCountAsync(0)).Should().Be(3);
+            (await service.AsyncGetBusLoad(0)).Should().Be(12.5);
+            (await service.AsyncGetErrorFrameCount(0)).Should().Be(3);
         }
 
         /// <summary>
@@ -335,24 +335,24 @@ namespace Allinone.Tests.Services
                     | CanCapabilities.BusState
                     | CanCapabilities.ErrorCounters);
             service.As<ICanDiagnostics>()
-                .Setup(d => d.GetBusStateAsync(3, It.IsAny<CancellationToken>()))
+                .Setup(d => d.AsyncGetBusState(3, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CanBusState.ErrorWarning);
             service.As<ICanDiagnostics>()
-                .Setup(d => d.GetErrorCountersAsync(3, It.IsAny<CancellationToken>()))
+                .Setup(d => d.AsyncGetErrorCounters(3, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new CanErrorCounters(96, 12, 1));
 
             var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service.Object);
             using var manager = new CanServiceManager(factory.Object, null);
 
-            (await manager.GetBusStateAsync(3)).Should().Be(CanBusState.ErrorWarning);
-            (await manager.GetErrorCountersAsync(3)).Should().Be(new CanErrorCounters(96, 12, 1));
+            (await manager.AsyncGetBusState(3)).Should().Be(CanBusState.ErrorWarning);
+            (await manager.AsyncGetErrorCounters(3)).Should().Be(new CanErrorCounters(96, 12, 1));
 
             service.As<ICanDiagnostics>()
-                .Verify(d => d.GetBusStateAsync(3, It.IsAny<CancellationToken>()), Times.Once,
+                .Verify(d => d.AsyncGetBusState(3, It.IsAny<CancellationToken>()), Times.Once,
                     "声明 BusState 后 Manager 必须转发查询");
             service.As<ICanDiagnostics>()
-                .Verify(d => d.GetErrorCountersAsync(3, It.IsAny<CancellationToken>()), Times.Once,
+                .Verify(d => d.AsyncGetErrorCounters(3, It.IsAny<CancellationToken>()), Times.Once,
                     "声明 ErrorCounters 后 Manager 必须转发查询");
         }
 
@@ -367,26 +367,26 @@ namespace Allinone.Tests.Services
             service.As<ICanCapabilityProvider>().SetupGet(p => p.Capabilities)
                 .Returns(CanCapabilities.ClassicCan | CanCapabilities.ExtendedId);
             service.As<ICanDiagnostics>()
-                .Setup(d => d.GetBusStateAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(d => d.AsyncGetBusState(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CanBusState.ErrorPassive);
             service.As<ICanDiagnostics>()
-                .Setup(d => d.GetErrorCountersAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(d => d.AsyncGetErrorCounters(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new CanErrorCounters(130, 4, 1));
 
             var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service.Object);
             using var manager = new CanServiceManager(factory.Object, null);
 
-            (await manager.GetBusStateAsync(0))
+            (await manager.AsyncGetBusState(0))
                 .Should().Be(CanBusState.Unknown, "未声明 BusState 时按 Unknown 降级");
-            (await manager.GetErrorCountersAsync(0))
+            (await manager.AsyncGetErrorCounters(0))
                 .Should().BeNull("未声明 ErrorCounters 时返回 null");
 
             service.As<ICanDiagnostics>().Verify(
-                d => d.GetBusStateAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
+                d => d.AsyncGetBusState(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
                 "未声明能力位时不得发起状态查询");
             service.As<ICanDiagnostics>().Verify(
-                d => d.GetErrorCountersAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
+                d => d.AsyncGetErrorCounters(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
                 "未声明能力位时不得发起计数器查询");
         }
 
@@ -401,8 +401,8 @@ namespace Allinone.Tests.Services
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service);
             using var manager = new CanServiceManager(factory.Object, null);
 
-            (await manager.GetBusStateAsync(0)).Should().Be(CanBusState.ErrorPassive);
-            (await manager.GetErrorCountersAsync(0)).Should().Be(new CanErrorCounters(130, 4, 1));
+            (await manager.AsyncGetBusState(0)).Should().Be(CanBusState.ErrorPassive);
+            (await manager.AsyncGetErrorCounters(0)).Should().Be(new CanErrorCounters(130, 4, 1));
         }
 
         [Fact]
@@ -413,9 +413,9 @@ namespace Allinone.Tests.Services
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service.Object);
             using var manager = new CanServiceManager(factory.Object, null);
 
-            (await manager.GetBusStateAsync(0))
+            (await manager.AsyncGetBusState(0))
                 .Should().Be(CanBusState.Unknown, "未实现 ICanDiagnostics 时按 Unknown 降级");
-            (await manager.GetErrorCountersAsync(0))
+            (await manager.AsyncGetErrorCounters(0))
                 .Should().BeNull("未实现 ICanDiagnostics 时返回 null，调用方不展示计数");
         }
 

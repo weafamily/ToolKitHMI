@@ -32,13 +32,13 @@ namespace Allinone.Tests.Services
             _service.SetupGet(s => s.Capabilities).Returns(CanCapabilities.ClassicCan);
             using var manager = new CanServiceManager(_factory.Object, null);
 
-            (await manager.GetBusLoadAsync(0)).Should().Be(-1d,
+            (await manager.AsyncGetBusLoad(0)).Should().Be(-1d,
                 "未声明 BusUsage 时必须返回 -1");
-            (await manager.GetErrorFrameCountAsync(0)).Should().Be(-1L,
+            (await manager.AsyncGetErrorFrameCount(0)).Should().Be(-1L,
                 "未声明 ErrorFrameCount 时必须返回 -1");
-            _service.Verify(s => s.GetBusLoadAsync(0, It.IsAny<CancellationToken>()), Times.Never,
+            _service.Verify(s => s.AsyncGetBusLoad(0, It.IsAny<CancellationToken>()), Times.Never,
                 "未声明能力位时不得查询驱动");
-            _service.Verify(s => s.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()), Times.Never,
+            _service.Verify(s => s.AsyncGetErrorFrameCount(0, It.IsAny<CancellationToken>()), Times.Never,
                 "未声明能力位时不得查询驱动");
         }
 
@@ -46,11 +46,11 @@ namespace Allinone.Tests.Services
         public async Task ErrorFrameCount_DeclaredCapability_ForwardsToDriver()
         {
             _service.SetupGet(s => s.Capabilities).Returns(CanCapabilities.ErrorFrameCount);
-            _service.Setup(s => s.GetErrorFrameCountAsync(0, It.IsAny<CancellationToken>()))
+            _service.Setup(s => s.AsyncGetErrorFrameCount(0, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(7L);
             using var manager = new CanServiceManager(_factory.Object, null);
 
-            (await manager.GetErrorFrameCountAsync(0)).Should().Be(7L);
+            (await manager.AsyncGetErrorFrameCount(0)).Should().Be(7L);
         }
 
         [Fact]
@@ -58,7 +58,7 @@ namespace Allinone.Tests.Services
         {
             var calls = 0;
             var gate = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _service.Setup(s => s.GetBusLoadAsync(0, It.IsAny<CancellationToken>()))
+            _service.Setup(s => s.AsyncGetBusLoad(0, It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     Interlocked.Increment(ref calls);
@@ -68,8 +68,8 @@ namespace Allinone.Tests.Services
             using var manager = new CanServiceManager(
                 _factory.Object, null, TimeSpan.FromSeconds(30));
 
-            var first = manager.GetBusLoadAsync(0);
-            var second = manager.GetBusLoadAsync(0);
+            var first = manager.AsyncGetBusLoad(0);
+            var second = manager.AsyncGetBusLoad(0);
 
             calls.Should().Be(1, "并发请求应共享同一次采样");
 
@@ -77,7 +77,7 @@ namespace Allinone.Tests.Services
             (await first).Should().Be(42.5);
             (await second).Should().Be(42.5);
 
-            (await manager.GetBusLoadAsync(0)).Should().Be(42.5);
+            (await manager.AsyncGetBusLoad(0)).Should().Be(42.5);
             calls.Should().Be(1, "TTL 内应直接返回缓存，不再调用驱动");
         }
 
@@ -85,14 +85,14 @@ namespace Allinone.Tests.Services
         public async Task TtlZero_AlwaysResamples()
         {
             var calls = 0;
-            _service.Setup(s => s.GetBusLoadAsync(0, It.IsAny<CancellationToken>()))
+            _service.Setup(s => s.AsyncGetBusLoad(0, It.IsAny<CancellationToken>()))
                 .Returns(() => Task.FromResult((double)Interlocked.Increment(ref calls)));
 
             using var manager = new CanServiceManager(
                 _factory.Object, null, TimeSpan.Zero);
 
-            (await manager.GetBusLoadAsync(0)).Should().Be(1);
-            (await manager.GetBusLoadAsync(0)).Should().Be(2);
+            (await manager.AsyncGetBusLoad(0)).Should().Be(1);
+            (await manager.AsyncGetBusLoad(0)).Should().Be(2);
             calls.Should().Be(2);
         }
 
@@ -100,7 +100,7 @@ namespace Allinone.Tests.Services
         public async Task SampleFailure_IsNotCached_NextRequestRetries()
         {
             var fail = true;
-            _service.Setup(s => s.GetBusLoadAsync(0, It.IsAny<CancellationToken>()))
+            _service.Setup(s => s.AsyncGetBusLoad(0, It.IsAny<CancellationToken>()))
                 .Returns(() => fail
                     ? Task.FromException<double>(new InvalidOperationException("boom"))
                     : Task.FromResult(66.0));
@@ -108,11 +108,11 @@ namespace Allinone.Tests.Services
             using var manager = new CanServiceManager(
                 _factory.Object, null, TimeSpan.FromSeconds(30));
 
-            var act = async () => await manager.GetBusLoadAsync(0);
+            var act = async () => await manager.AsyncGetBusLoad(0);
             await act.Should().ThrowAsync<InvalidOperationException>();
 
             fail = false;
-            (await manager.GetBusLoadAsync(0)).Should().Be(66.0);
+            (await manager.AsyncGetBusLoad(0)).Should().Be(66.0);
         }
 
         [Fact]
@@ -120,7 +120,7 @@ namespace Allinone.Tests.Services
         {
             var calls = 0;
             var gate = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _service.Setup(s => s.GetBusLoadAsync(0, It.IsAny<CancellationToken>()))
+            _service.Setup(s => s.AsyncGetBusLoad(0, It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     Interlocked.Increment(ref calls);
@@ -130,9 +130,9 @@ namespace Allinone.Tests.Services
             using var manager = new CanServiceManager(
                 _factory.Object, null, TimeSpan.FromSeconds(30));
 
-            var first = manager.GetBusLoadAsync(0);
+            var first = manager.AsyncGetBusLoad(0);
             using var cts = new CancellationTokenSource();
-            var second = manager.GetBusLoadAsync(0, cts.Token);
+            var second = manager.AsyncGetBusLoad(0, cts.Token);
 
             cts.Cancel();
             var act = async () => await second;

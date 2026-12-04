@@ -93,7 +93,7 @@ namespace Allinone.ViewModels
         private bool _isBusy;   // 解析/生成进行中，用于禁用命令按钮
         /// <summary>
         /// 忙状态设置代际号——用于与 Background 优先级延迟调度协作。
-        /// 每次 ExecuteParseAsync 开始时递增（偶数=待设置），finally 结束时再递增（奇数=已结束）。
+        /// 每次 AsyncExecuteParse 开始时递增（偶数=待设置），finally 结束时再递增（奇数=已结束）。
         /// 延迟调度的 IsBusy=true 回调捕获代际号，执行前比对：
         /// 若代际号不再匹配（例如 finally 已递增号、或被新解析取代），
         /// 则跳过 IsBusy=true，避免覆盖掉已结算的 false 状态。
@@ -146,12 +146,12 @@ namespace Allinone.ViewModels
             SaveCommand = new DelegateCommand(ExecuteSave, () => !string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy)
                 .ObservesProperty(() => GeneratedCode)
                 .ObservesProperty(() => IsBusy);
-            BrowseFileCommand = new DelegateCommand(async () => await ExecuteBrowseFileAsync(), () => !IsBusy)
+            BrowseFileCommand = new DelegateCommand(async () => await AsyncExecuteBrowseFile(), () => !IsBusy)
                 // P1-9：解析中禁用浏览换文件（与 DropFilesCommand 守卫一致）——
                 // 防止解析续体把旧文件结果灌入新文件 UI
                 .ObservesProperty(() => IsBusy);
             // M-14 修复：解析过程中禁用拖拽，防止 _loadedFiles 集合竞态
-            DropFilesCommand = new DelegateCommand<string[]>(async f => await ExecuteDropFilesAsync(f), _ => !IsBusy)
+            DropFilesCommand = new DelegateCommand<string[]>(async f => await AsyncExecuteDropFiles(f), _ => !IsBusy)
                 .ObservesProperty(() => IsBusy);
             ClearFilesCommand = new DelegateCommand(ExecuteClearFiles, () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
@@ -676,7 +676,7 @@ namespace Allinone.ViewModels
                     // 仅已有文件且非忙态时触发（忙态下 IsInputEnabled 禁用，正常无法交互）。
                     if (HasFile && !IsBusy)
                     {
-                        try { _ = ExecuteAutoParseAndGenerateAsync(); }
+                        try { _ = AsyncExecuteAutoParseAndGenerate(); }
                         catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
                         {
                             StatusText = $"宏展开开关重解析失败：{ex.Message}";
@@ -703,7 +703,7 @@ namespace Allinone.ViewModels
                     // 仅已有文件且非忙态时触发（忙态下 IsInputEnabled 禁用，正常无法交互）。
                     if (HasFile && !IsBusy)
                     {
-                        try { _ = ExecuteAutoParseAndGenerateAsync(); }
+                        try { _ = AsyncExecuteAutoParseAndGenerate(); }
                         catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
                         {
                             StatusText = $"输出宏展开开关重解析失败：{ex.Message}";
@@ -911,7 +911,7 @@ namespace Allinone.ViewModels
 
         // ------------------------------------------------------------------ 私有方法
 
-        private async Task ExecuteBrowseFileAsync()
+        private async Task AsyncExecuteBrowseFile()
         {
             // P0 修复（AGENTS 14.3）：命令回调全覆盖 try-catch——
             // 对话框/路径异常（系统对话框 COM 失败、非法路径字符等）不得逃逸到 UI 线程
@@ -930,7 +930,7 @@ namespace Allinone.ViewModels
                     InitialDirectory = dir
                 };
                 if (dlg.ShowDialog() == true && LoadFiles(dlg.FileNames))
-                    await ExecuteAutoParseAndGenerateAsync();
+                    await AsyncExecuteAutoParseAndGenerate();
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -943,7 +943,7 @@ namespace Allinone.ViewModels
         /// 拖拽加载文件命令执行体（由 DropZoneFileDropBehavior 触发）。
         /// 参数为筛选后的 .h 文件路径数组；新增文件成功后自动执行解析+生成链路。
         /// </summary>
-        private async Task ExecuteDropFilesAsync(string[]? files)
+        private async Task AsyncExecuteDropFiles(string[]? files)
         {
             if (files == null || files.Length == 0) return;
             // P0 修复（AGENTS 14.3）：Behavior 调用链上无任何 catch——
@@ -951,7 +951,7 @@ namespace Allinone.ViewModels
             try
             {
                 if (LoadFiles(files))
-                    await ExecuteAutoParseAndGenerateAsync();
+                    await AsyncExecuteAutoParseAndGenerate();
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
@@ -960,7 +960,7 @@ namespace Allinone.ViewModels
             }
         }
 
-        private async Task ExecuteParseAsync()
+        private async Task AsyncExecuteParse()
         {
             if (!HasFile) return;
 
@@ -997,7 +997,7 @@ namespace Allinone.ViewModels
                     m.PropertyChanged -= Member_PropertyChanged;
 
                 // ── 委托 IHwaCodeGenService 解析（文件 I/O + 正则解析在后台线程执行） ──
-                var result = await _codeGenService.ParseAsync(_loadedFiles, _loadedCFiles, ct, _inputEnumMacroExpandEnabled, _outputEnumMacroExpandEnabled);
+                var result = await _codeGenService.AsyncParse(_loadedFiles, _loadedCFiles, ct, _inputEnumMacroExpandEnabled, _outputEnumMacroExpandEnabled);
 
                 // 规则 11.3：代际校验——await 期间导航离开/销毁或被新解析取代则静默退出
                 if (!session.IsCurrent) return;
@@ -1079,13 +1079,13 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 文件输入自动链路：拖拽/浏览新增文件成功后，后台解析并立即生成代码。
         /// 代际校验用 <see cref="ActivationScope.IsActive"/> 而非 Enter 句柄——
-        /// <see cref="ExecuteParseAsync"/> 内部 Enter 会取代外层句柄（OnNavigatedTo 同款约束）。
+        /// <see cref="AsyncExecuteParse"/> 内部 Enter 会取代外层句柄（OnNavigatedTo 同款约束）。
         /// </summary>
-        private async Task ExecuteAutoParseAndGenerateAsync()
+        private async Task AsyncExecuteAutoParseAndGenerate()
         {
             try
             {
-                await ExecuteParseAsync();
+                await AsyncExecuteParse();
                 // 规则 11.3：解析期间导航离开/销毁则不继续生成；
                 // 解析失败/取消/未找到枚举时 HasEnums=false，状态文案已由解析内部写
                 if (!_activationScope.IsActive || !HasEnums) return;
@@ -1094,7 +1094,7 @@ namespace Allinone.ViewModels
             }
             catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
-                // 兜底：ExecuteParseAsync/ExecuteGenerate 内部已有分级捕获，
+                // 兜底：AsyncExecuteParse/ExecuteGenerate 内部已有分级捕获，
                 // 此处隔离链路编排层异常（AGENTS 14.3 异步命令全覆盖）
                 StatusText = $"自动解析生成失败：{ex.Message}";
                 LogError(ex, "[AutoPipeline] 自动解析生成链路异常");
@@ -1107,12 +1107,12 @@ namespace Allinone.ViewModels
             _regenDebounce.Stop();
             // 幂等守卫：无解析结果、异步解析/生成进行中、页面已离开/销毁均不生成（规则 11.3）
             if (!HasEnums || IsBusy || !_activationScope.IsActive) return;
-            _ = ExecuteGenerateAsync();
+            _ = AsyncExecuteGenerate();
         }
 
         /// <summary>
         /// 重新生成统一请求入口（Mediator 收敛）：所有输入源变更——文件加载/勾选变化/总线切换/配置应用——
-        /// 统一走此入口 → 防抖合并/忙期脏标记 → 单一 <see cref="ExecuteGenerateAsync"/>。
+        /// 统一走此入口 → 防抖合并/忙期脏标记 → 单一 <see cref="AsyncExecuteGenerate"/>。
         /// 幂等守卫集中前置：无解析结果、异步忙、页面失效均不调度。
         /// </summary>
         /// <param name="debounce">true=经 300ms 防抖合并高频连续变更（如连续勾选）；false=立即生成（解析后首次/CanFd 切换/仅本次生效等需即时反馈路径）</param>
@@ -1136,11 +1136,11 @@ namespace Allinone.ViewModels
             else
             {
                 _regenDebounce.Stop();
-                _ = ExecuteGenerateAsync();
+                _ = AsyncExecuteGenerate();
             }
         }
 
-        private async Task ExecuteGenerateAsync()
+        private async Task AsyncExecuteGenerate()
         {
             // 幂等守卫：无解析结果不生成；_generating 原子防重入——后台化生成同一时刻仅一个在途，
             // 避免防抖 Tick 与自动链路在高频触发窗口内并发写入 GeneratedCode。
@@ -1274,7 +1274,7 @@ namespace Allinone.ViewModels
             {
                 try
                 {
-                    var result = await _canIdConfigProvider.LoadAsync(CancellationToken.None)
+                    var result = await _canIdConfigProvider.AsyncLoad(CancellationToken.None)
                         .ConfigureAwait(true);
                     // 规则 11.3：await 期间导航离开/销毁则放弃写状态。
                     // 用 IsActive 单布尔校验而非代际句柄——OnNavigatedTo 与解析任务共享

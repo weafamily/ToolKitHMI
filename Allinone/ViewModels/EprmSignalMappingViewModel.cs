@@ -256,12 +256,12 @@ namespace Allinone.ViewModels
             DropExportedFilesCommand = new DelegateCommand<string[]>(OnDropExportedFiles);
             SelectRteTypeFileCommand = new DelegateCommand(OnSelectRteTypeFile);
             DropRteTypeFilesCommand = new DelegateCommand<string[]>(OnDropRteTypeFiles);
-            FilterEprmSignalsCommand = new DelegateCommand(OnFilterEprmSignalsAsync);
-            ExportCommand = new DelegateCommand(OnExportAsync);
+            FilterEprmSignalsCommand = new DelegateCommand(AsyncFilterEprmSignals);
+            ExportCommand = new DelegateCommand(AsyncExport);
 
             SelectCddE2ExcelCommand = new DelegateCommand(OnSelectCddE2Excel);
             DropCddE2ExcelCommand = new DelegateCommand<string[]>(OnDropCddE2Excel);
-            GenerateCCodeCommand = new DelegateCommand(OnGenerateCCodeAsync, () => IsGenerateEnabled)
+            GenerateCCodeCommand = new DelegateCommand(AsyncGenerateCCode, () => IsGenerateEnabled)
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => CddE2ExcelPath);
             // P2-15：谓词改读 IsSaveCCodeEnabled（属性 + 变更通知）——原直接读 _generatedCCodeBytes
@@ -403,19 +403,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
-        private async void OnGenerateCCodeAsync()
+        private async void AsyncGenerateCCode()
         {
             try
             {
-                await OnGenerateCCodeAsyncCore();
+                await AsyncGenerateCCodeCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnGenerateCCodeAsync 未捕获异常");
+                LogError(ex, "AsyncGenerateCCode 未捕获异常");
             }
         }
 
-        private async Task OnGenerateCCodeAsyncCore()
+        private async Task AsyncGenerateCCodeCore()
         {
             if (string.IsNullOrWhiteSpace(CddE2ExcelPath))
             {
@@ -435,7 +435,7 @@ namespace Allinone.ViewModels
                 IsBusy = true;
                 GenerateStatusText = "Generating C code...";
 
-                var result = await _cddE2CodeGeneratorService.GenerateBytesAsync(CddE2ExcelPath);
+                var result = await _cddE2CodeGeneratorService.AsyncGenerateBytes(CddE2ExcelPath);
 
                 if (result.Success)
                 {
@@ -501,19 +501,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
-        private async void OnFilterEprmSignalsAsync()
+        private async void AsyncFilterEprmSignals()
         {
             try
             {
-                await OnFilterEprmSignalsAsyncCore();
+                await AsyncFilterEprmSignalsCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnFilterEprmSignalsAsync 未捕获异常");
+                LogError(ex, "AsyncFilterEprmSignals 未捕获异常");
             }
         }
 
-        private async Task OnFilterEprmSignalsAsyncCore()
+        private async Task AsyncFilterEprmSignalsCore()
         {
             if (!ValidateFilePath()) return;
 
@@ -538,7 +538,7 @@ namespace Allinone.ViewModels
                 string? prevExportPath = ExportedFilePath;
                 string? rteTypePath = RteTypeFilePath;
 
-                _pipelineResult = await _pipelineService.ProcessAsync(
+                _pipelineResult = await _pipelineService.AsyncProcess(
                     signalListPath, prevExportPath, rteTypePath, token);
 
                 // P0-8 修复：代际身份校验——本解析已被更新的解析取代（或已取消）时，
@@ -630,19 +630,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
-        private async void OnExportAsync()
+        private async void AsyncExport()
         {
             try
             {
-                await OnExportAsyncCore();
+                await AsyncExportCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnExportAsync 未捕获异常");
+                LogError(ex, "AsyncExport 未捕获异常");
             }
         }
 
-        private async Task OnExportAsyncCore()
+        private async Task AsyncExportCore()
         {
             // 仅剩占位行（SignalRecords 为空但 E2PortRows 非空）时仍需允许导出带删除线的 EPRM 表
             if (SignalRecords.Count == 0 && (_pipelineResult?.E2PortRows.Count ?? 0) == 0)
@@ -712,7 +712,7 @@ namespace Allinone.ViewModels
                     new("Remark", x => x.Remark) { Width = 30 }
                 };
 
-                await _excelService.ExportListToExcelAsync(rows, exportPath, columns, "EPRM");
+                await _excelService.AsyncExportListToExcel(rows, exportPath, columns, "EPRM");
 
                 StatusText = pr.PrevExportRows != null && pr.PrevExportRows.Count > 0
                     ? $"Saved to {exportPath} ({rows.Count} EPRM: {pr.NewCount} new + {pr.PlaceholderCount} placeholder)"

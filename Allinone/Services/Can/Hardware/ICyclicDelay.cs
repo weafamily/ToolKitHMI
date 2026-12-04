@@ -12,7 +12,7 @@ namespace Allinone.Services.Can.Hardware
     public interface ICyclicDelay
     {
         /// <summary>等待到指定的单调时刻（微秒）；到期或取消后返回。</summary>
-        ValueTask DelayUntilAsync(long dueMonotonicUs, CancellationToken cancellationToken);
+        ValueTask AsyncDelayUntil(long dueMonotonicUs, CancellationToken cancellationToken);
     }
 
     /// <summary>基于 <see cref="ICanTimeSource"/> 与 <see cref="Task.Delay(TimeSpan)"/> 的系统等待实现。</summary>
@@ -23,7 +23,7 @@ namespace Allinone.Services.Can.Hardware
         public SystemCyclicDelay(ICanTimeSource clock)
             => _clock = clock ?? throw new ArgumentNullException(nameof(clock));
 
-        public async ValueTask DelayUntilAsync(long dueMonotonicUs, CancellationToken cancellationToken)
+        public async ValueTask AsyncDelayUntil(long dueMonotonicUs, CancellationToken cancellationToken)
         {
             while (true)
             {

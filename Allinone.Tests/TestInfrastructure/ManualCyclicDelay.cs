@@ -21,7 +21,7 @@ namespace Allinone.Tests.TestInfrastructure
         /// <summary>等待结束时的额外超时量（模拟调度落后）。</summary>
         public long OvershootUs { get; set; }
 
-        public ValueTask DelayUntilAsync(long dueMonotonicUs, CancellationToken cancellationToken)
+        public ValueTask AsyncDelayUntil(long dueMonotonicUs, CancellationToken cancellationToken)
         {
             DueTimes.Add(dueMonotonicUs);
 

@@ -44,41 +44,41 @@ namespace Allinone.Services.Can.Abstractions
         /// 获取通道当前 CAN 控制器状态。
         /// 不支持时返回 <see cref="CanBusState.Unknown"/>；可能为缓存快照（非实时）。
         /// </summary>
-        Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default);
+        Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取通道错误计数器快照。
         /// 不支持时返回 <c>null</c>；可能为缓存快照（非实时）。
         /// </summary>
-        Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default);
+        Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取指定通道的 CAN 总线负载率。
         /// </summary>
         /// <returns>总线负载率（0.0 ~ 100.0），-1 表示不支持或无法获取。</returns>
-        Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default);
+        Task<double> AsyncGetBusLoad(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取指定通道自本次连接起累计收到的总线错误帧数。
         /// </summary>
         /// <returns>累计错误帧数；未连接 / 不支持返回 -1。</returns>
-        Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default);
+        Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取错误帧计数及其实际来源（官方统计 / 回调兜底 / 待建立 / 未知）。
         /// <para>默认实现返回旧计数并标记 <see cref="CanErrorFrameCountSource.Unknown"/>。</para>
         /// </summary>
-        Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(int channel, CancellationToken cancellationToken = default);
+        Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取指定通道自本次连接起累计的本节点发送错误事件数（TXERR 上升沿等，单位是"事件"而非"帧"）。
         /// </summary>
         /// <returns>累计事件数；未连接 / 不支持返回 -1。</returns>
-        Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default);
+        Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 强制刷新通道诊断缓存（错误事件后立即取新快照；不支持时为空操作）。
         /// </summary>
-        Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default);
+        Task AsyncRefreshDiagnostics(int channel, CancellationToken cancellationToken = default);
     }
 }

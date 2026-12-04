@@ -89,7 +89,7 @@ namespace Allinone.Globals
                 // 会在 Stop/Dispose 之后执行而抛 ObjectDisposedException（周期重启高频触发该竞态）
                 var token = cts.Token;
                 var timer = new PeriodicTimer(_interval);
-                var task = Task.Run(() => RunLoopAsync(timer, token));
+                var task = Task.Run(() => AsyncRunLoop(timer, token));
                 _cts = cts;
                 _loopTask = task;
 
@@ -148,7 +148,7 @@ namespace Allinone.Globals
         /// 循环主体：仅使用参数局部引用（timer/ct），不读取任何字段，
         /// 与 Start/Stop 之间不存在共享可变状态，天然免竞态。
         /// </summary>
-        private async Task RunLoopAsync(PeriodicTimer timer, CancellationToken ct)
+        private async Task AsyncRunLoop(PeriodicTimer timer, CancellationToken ct)
         {
             try
             {

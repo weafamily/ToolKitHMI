@@ -31,7 +31,7 @@ namespace Allinone.Tests.ViewModels
         public HwaCommandExceptionIsolationTests()
         {
             _canIdConfigProviderMock
-                .Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncLoad(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HwaCanIdConfigLoadResult
                 {
                     Config = HwaCanIdConfig.Default,
@@ -45,17 +45,17 @@ namespace Allinone.Tests.ViewModels
 
         private static Task InvokeParseAsync(HwaCodeGenerationViewModel vm)
         {
-            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteParseAsync",
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("AsyncExecuteParse",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             return (Task)method.Invoke(vm, null)!;
         }
 
-        /// <summary>反射触发私有 ExecuteGenerateAsync（生成命令已移除，生成由自动链路/防抖调用）。
+        /// <summary>反射触发私有 AsyncExecuteGenerate（生成命令已移除，生成由自动链路/防抖调用）。
         /// await 返回的 Task：非致命异常由方法内部捕获，致命异常经 when 放行从而在 await 处重新抛出，
         /// 保留原始类型与堆栈供断言。</summary>
         private static async Task InvokeExecuteGenerate(HwaCodeGenerationViewModel vm)
         {
-            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerateAsync",
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("AsyncExecuteGenerate",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             await (Task)method.Invoke(vm, null)!;
         }
@@ -117,16 +117,16 @@ namespace Allinone.Tests.ViewModels
         }
 
         // ═══════════════════════════════════════════════════════════
-        //  ExecuteParseAsync：非致命 → 状态提示；致命 → 放行
+        //  AsyncExecuteParse：非致命 → 状态提示；致命 → 放行
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public async Task ExecuteParseAsync_ServiceThrowsNonFatal_StatusTextShowsError_NoEscape()
+        public async Task AsyncExecuteParse_ServiceThrowsNonFatal_StatusTextShowsError_NoEscape()
         {
             var vm = CreateVm();
             vm.HasFile = true;
             _codeGenServiceMock
-                .Setup(s => s.ParseAsync(
+                .Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -143,12 +143,12 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
-        public async Task ExecuteParseAsync_ServiceThrowsFatal_TaskFaultsWithFatalException()
+        public async Task AsyncExecuteParse_ServiceThrowsFatal_TaskFaultsWithFatalException()
         {
             var vm = CreateVm();
             vm.HasFile = true;
             _codeGenServiceMock
-                .Setup(s => s.ParseAsync(
+                .Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))

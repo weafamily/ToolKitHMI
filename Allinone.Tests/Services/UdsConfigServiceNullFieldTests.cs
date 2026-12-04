@@ -53,7 +53,7 @@ namespace Allinone.Tests.Services
             var svc = new UdsConfigService();
 
             // Act
-            var result = await svc.LoadConfigAsync(filePath);
+            var result = await svc.AsyncLoadConfig(filePath);
 
             // Assert — LoadConfig 成功，Connection 被 ??= 修复为非 null
             result.Should().BeTrue();
@@ -79,7 +79,7 @@ namespace Allinone.Tests.Services
             var svc = new UdsConfigService();
 
             // Act
-            var result = await svc.LoadConfigAsync(filePath);
+            var result = await svc.AsyncLoadConfig(filePath);
 
             // Assert — 所有 null 字段被修复为默认实例
             //（JSON 中的 "Services":null 为旧格式字段——已删除，反序列化时被忽略）
@@ -102,7 +102,7 @@ namespace Allinone.Tests.Services
             """;
             var filePath = WriteJson("PresetNull.json", json);
             var svc = new UdsConfigService();
-            await svc.LoadConfigAsync(filePath);
+            await svc.AsyncLoadConfig(filePath);
 
             // Act — 调用 GetPresetsForService，不应抛 NullReferenceException
             // 注意：LoadConfig 后 ParameterPreset 已被 ??= 修复，此处验证修复后的正常行为
@@ -122,7 +122,7 @@ namespace Allinone.Tests.Services
             var svc = new UdsConfigService();
 
             // Act
-            var result = await svc.LoadConfigAsync(filePath);
+            var result = await svc.AsyncLoadConfig(filePath);
 
             // Assert — 返回 false，不崩溃
             result.Should().BeFalse();

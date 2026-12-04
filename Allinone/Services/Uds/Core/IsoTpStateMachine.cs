@@ -42,7 +42,7 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 连续帧等待窗口 — ISO 15765-2 的 N_Cr（相邻 CF 之间的接收超时），
-        /// 每收到一帧 CF 后重新起算（每次 ReceiveAsync 单独计时）。
+        /// 每收到一帧 CF 后重新起算（每次 AsyncReceive 单独计时）。
         /// 配置为 0/负数时回退到调用方超时，兼容未配置 N_Cr 的旧连接配置。
         /// </summary>
         private int ConsecutiveFrameTimeoutMs(int fallbackMs) =>
@@ -100,32 +100,32 @@ namespace Allinone.Services.Uds.Core
         /// 发送 UDS 请求数据 — 根据数据长度自动选择单帧/多帧路径。
         /// 返回后状态回到 Idle，调用方负责接收响应。
         /// </summary>
-        public async Task SendAsync(byte[] data, CancellationToken ct)
+        public async Task AsyncSend(byte[] data, CancellationToken ct)
         {
             int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame);
 
             if (data.Length <= sfMax)
-                await SendSingleFrameAsync(data, ct);
+                await AsyncSendSingleFrame(data, ct);
             else
-                await SendMultiFrameAsync(data, ct);
+                await AsyncSendMultiFrame(data, ct);
         }
 
         // ── 发送: 单帧 ──
 
-        private async Task SendSingleFrameAsync(byte[] data, CancellationToken ct)
+        private async Task AsyncSendSingleFrame(byte[] data, CancellationToken ct)
         {
             var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
             Transition(IsoTpState.SendSF_WaitResponse);
-            // N_As 是「发送确认超时上限」而非必须的发送后睡眠；适配器 SendAsync 返回即
+            // N_As 是「发送确认超时上限」而非必须的发送后睡眠；适配器 AsyncSend 返回即
             // 表示帧已交付驱动，此处不再插入固定延时（原 25ms 会直接叠加到每次请求的响应延迟上）。
-            await _adapter.SendAsync(_txId, frame, IsExtendedId(_txId), isCanFd, isCanFd && FdBrs, ct);
+            await _adapter.AsyncSend(_txId, frame, IsExtendedId(_txId), isCanFd, isCanFd && FdBrs, ct);
             LogFrame(IsoTpFrameDirection.Send, _txId, frame);
             Transition(IsoTpState.Idle);
         }
 
         // ── 发送: 多帧 (FF → WaitFC → CF) ──
 
-        private async Task SendMultiFrameAsync(byte[] data, CancellationToken ct)
+        private async Task AsyncSendMultiFrame(byte[] data, CancellationToken ct)
         {
             // 经典 CAN 的 FF_DL 只有 12 位（4095）；CAN FD 可用 32 位转义首帧承载更大 PDU
             int maxPduSize = UdsTiming.GetMaxPduSize(FdFrame);
@@ -140,7 +140,7 @@ namespace Allinone.Services.Uds.Core
             var (ffFrame, ffIsCanFd) = IsoTpFrameEncoder.EncodeFirstFrame(data, totalLen, FdFrame);
             int firstDataLen = Math.Min(data.Length, ffMaxData);
             Transition(IsoTpState.SendFF_WaitFC);
-            await _adapter.SendAsync(_txId, ffFrame, IsExtendedId(_txId), ffIsCanFd, ffIsCanFd && FdBrs, ct);
+            await _adapter.AsyncSend(_txId, ffFrame, IsExtendedId(_txId), ffIsCanFd, ffIsCanFd && FdBrs, ct);
             LogFrame(IsoTpFrameDirection.Send, _txId, ffFrame);
 
             // ── 等待 FC (带重试) ──
@@ -153,13 +153,13 @@ namespace Allinone.Services.Uds.Core
                 {
                     _log?.Warn($"[STM] FC 等待超时，重发 FF (第 {retry}/{UdsTiming.MaxRetries} 次)");
                     await Task.Delay(UdsTiming.RetryDelayMs, ct);
-                    await _adapter.SendAsync(_txId, ffFrame, IsExtendedId(_txId), ffIsCanFd, ffIsCanFd && FdBrs, ct);
+                    await _adapter.AsyncSend(_txId, ffFrame, IsExtendedId(_txId), ffIsCanFd, ffIsCanFd && FdBrs, ct);
                     LogFrame(IsoTpFrameDirection.Send, _txId, ffFrame);
                 }
 
                 try
                 {
-                    var fc = await ReceiveFlowControlAsync(ConfigN_BsMs, ct);
+                    var fc = await AsyncReceiveFlowControl(ConfigN_BsMs, ct);
                     blockSize = fc.BlockSize > 0 ? fc.BlockSize : (byte)ConfigBlockSize;
                     stMinDelayMs = ParseStMin(fc.STmin);
                     break;
@@ -186,7 +186,7 @@ namespace Allinone.Services.Uds.Core
                 int cfLen = Math.Min(remaining, cfMaxData);
                 var (cfFrame, cfIsCanFd) = IsoTpFrameEncoder.EncodeConsecutiveFrame(
                         data, offset, cfLen, seqNum, FdFrame);
-                    await _adapter.SendAsync(_txId, cfFrame, IsExtendedId(_txId), cfIsCanFd, cfIsCanFd && FdBrs, ct);
+                    await _adapter.AsyncSend(_txId, cfFrame, IsExtendedId(_txId), cfIsCanFd, cfIsCanFd && FdBrs, ct);
                     LogFrame(IsoTpFrameDirection.Send, _txId, cfFrame);
 
                 seqNum = (byte)((seqNum + 1) & 0x0F);
@@ -207,7 +207,7 @@ namespace Allinone.Services.Uds.Core
 
                         try
                         {
-                            var nextFc = await ReceiveFlowControlAsync(ConfigN_BsMs, ct);
+                            var nextFc = await AsyncReceiveFlowControl(ConfigN_BsMs, ct);
                             if (nextFc.FlowStatus != FlowStatus.ContinueToSend)
                                 throw new UdsTransportException($"流控错误: {nextFc.FlowStatus}");
                             blockCount = 0;
@@ -233,19 +233,19 @@ namespace Allinone.Services.Uds.Core
         /// <summary>
         /// 接收 ECU 响应 — 等待原始帧后用状态机驱动多帧重组。
         /// </summary>
-        public async Task<byte[]> ReceiveAsync(int timeoutMs, CancellationToken ct)
+        public async Task<byte[]> AsyncReceive(int timeoutMs, CancellationToken ct)
         {
             Transition(IsoTpState.Recv_WaitFrame);
 
-            var rawFrame = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
-            return await ProcessResponseAsync(rawFrame, timeoutMs, ct);
+            var rawFrame = await _adapter.AsyncReceive(_rxId, timeoutMs, ct);
+            return await AsyncProcessResponse(rawFrame, timeoutMs, ct);
         }
 
         /// <summary>
         /// 处理已接收的原始帧 — 解析后若为 FF 多帧响应则继续接收后续 CF。
-        /// 用于 SendAndWaitAsync 中避免双重接收 bug。
+        /// 用于 AsyncSendAndWait 中避免双重接收 bug。
         /// </summary>
-        public async Task<byte[]> ProcessResponseAsync(byte[] rawFrame, int timeoutMs, CancellationToken ct)
+        public async Task<byte[]> AsyncProcessResponse(byte[] rawFrame, int timeoutMs, CancellationToken ct)
         {
             LogFrame(IsoTpFrameDirection.Receive, _rxId, rawFrame);
             var frame = IsoTpFrameParser.Parse(rawFrame, FdFrame, IsoTpFrameParser.SidScope.Response);
@@ -263,14 +263,14 @@ namespace Allinone.Services.Uds.Core
             // FF → 发送 FC → 接收 CF
             if (frame.IsFirstFrame)
             {
-                return await ReceiveMultiFrameAsync(frame, timeoutMs, ct);
+                return await AsyncReceiveMultiFrame(frame, timeoutMs, ct);
             }
 
             // FC → 等待下一帧（ECU 先发 FC 的情况）
             if (frame.Kind == IsoTpFrameKind.FlowControl)
             {
                 _log?.Debug("[STM] 收到 FC 帧，等待数据帧");
-                var nextRaw = await _adapter.ReceiveAsync(_rxId, ConsecutiveFrameTimeoutMs(timeoutMs), ct);
+                var nextRaw = await _adapter.AsyncReceive(_rxId, ConsecutiveFrameTimeoutMs(timeoutMs), ct);
                 LogFrame(IsoTpFrameDirection.Receive, _rxId, nextRaw);
                 var nextFrame = IsoTpFrameParser.Parse(nextRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
 
@@ -281,7 +281,7 @@ namespace Allinone.Services.Uds.Core
                     return nextFrame.Data;
                 }
                 if (nextFrame.IsFirstFrame)
-                    return await ReceiveMultiFrameAsync(nextFrame, timeoutMs, ct);
+                    return await AsyncReceiveMultiFrame(nextFrame, timeoutMs, ct);
 
                 throw new UdsTransportException($"FC 后收到非预期帧: {nextFrame.Kind}");
             }
@@ -295,7 +295,7 @@ namespace Allinone.Services.Uds.Core
 
         // ── 接收: 多帧 (FF → SendFC → RecvCF) ──
 
-        private async Task<byte[]> ReceiveMultiFrameAsync(IsoTpFrame ff, int cfTimeoutMs, CancellationToken ct)
+        private async Task<byte[]> AsyncReceiveMultiFrame(IsoTpFrame ff, int cfTimeoutMs, CancellationToken ct)
         {
             // CF 间等待使用 ISO 15765-2 N_Cr（而非整个响应的 P2* 超时）：
             // 每帧接收都重新开一个 N_Cr 窗口，ECU 单帧拖过 N_Cr 即判定传输中断。
@@ -324,7 +324,7 @@ namespace Allinone.Services.Uds.Core
             int cfDataOffset = 1;
 
             // ★ 先预注册 CF 接收器，再发送 FC，消除竞态窗口
-            Task<byte[]> nextCfTask = _adapter.ReceiveAsync(_rxId, nCrTimeoutMs, ct);
+            Task<byte[]> nextCfTask = _adapter.AsyncReceive(_rxId, nCrTimeoutMs, ct);
 
             Transition(IsoTpState.RecvFF_SendFC);
             // BlockSize 与 STmin 均使用配置值（BlockSize 默认 0=不限制，STmin 默认 10ms），
@@ -333,7 +333,7 @@ namespace Allinone.Services.Uds.Core
                 FlowStatus.ContinueToSend, (byte)ConfigBlockSize, (byte)ConfigSTminMs, FdFrame);
             try
             {
-                await _adapter.SendAsync(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
+                await _adapter.AsyncSend(_txId, fcFrame, IsExtendedId(_txId), fcIsCanFd, fcIsCanFd && FdBrs, ct);
                 LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
             }
             catch
@@ -391,17 +391,17 @@ namespace Allinone.Services.Uds.Core
                     if (blockSize > 0 && receivedInBlock >= blockSize)
                     {
                         receivedInBlock = 0;
-                        nextCfTask = _adapter.ReceiveAsync(_rxId, nCrTimeoutMs, ct);
+                        nextCfTask = _adapter.AsyncReceive(_rxId, nCrTimeoutMs, ct);
 
                         var (blockFcFrame, blockFcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
                             FlowStatus.ContinueToSend, (byte)blockSize, (byte)ConfigSTminMs, FdFrame);
-                        await _adapter.SendAsync(_txId, blockFcFrame, IsExtendedId(_txId), blockFcIsCanFd,
+                        await _adapter.AsyncSend(_txId, blockFcFrame, IsExtendedId(_txId), blockFcIsCanFd,
                             blockFcIsCanFd && FdBrs, ct);
                         LogFrame(IsoTpFrameDirection.Send, _txId, blockFcFrame);
                     }
                     else
                     {
-                        nextCfTask = _adapter.ReceiveAsync(_rxId, nCrTimeoutMs, ct);
+                        nextCfTask = _adapter.AsyncReceive(_rxId, nCrTimeoutMs, ct);
                     }
                 }
             }
@@ -425,12 +425,12 @@ namespace Allinone.Services.Uds.Core
         /// 每个 WAIT 重新开启一个 N_Bs 等待窗口；超过 WFTmax 才判定失败。
         /// 超时（TimeoutException）由调用方决定是否重发 FF/重试。
         /// </summary>
-        private async Task<IsoTpFrame> ReceiveFlowControlAsync(int timeoutMs, CancellationToken ct)
+        private async Task<IsoTpFrame> AsyncReceiveFlowControl(int timeoutMs, CancellationToken ct)
         {
             int waitFrames = 0;
             while (true)
             {
-                var fcRaw = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                var fcRaw = await _adapter.AsyncReceive(_rxId, timeoutMs, ct);
                 LogFrame(IsoTpFrameDirection.Receive, _rxId, fcRaw);
                 var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
 

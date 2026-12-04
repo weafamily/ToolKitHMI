@@ -10,17 +10,17 @@ namespace Allinone.Services.Can.Abstractions
     public interface ICanTransmitChannel
     {
         /// <summary>发送一条 CAN 报文；成功返回 true。</summary>
-        Task<bool> TransmitAsync(CanMessage message, CancellationToken cancellationToken = default);
+        Task<bool> AsyncTransmit(CanMessage message, CancellationToken cancellationToken = default);
 
         /// <summary>发送一条 CAN 报文并返回带失败分类的详细结果。</summary>
-        Task<TransmitResult> TransmitDetailedAsync(
+        Task<TransmitResult> AsyncTransmitDetailed(
             CanMessage message, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 发送一条 CAN 报文并返回带失败分类与投递语义的详细结果。
         /// <paramref name="options"/> 可请求等待总线 ACK；默认选项保持“已入队”语义。
         /// </summary>
-        Task<TransmitResult> TransmitDetailedAsync(
+        Task<TransmitResult> AsyncTransmitDetailed(
             CanMessage message, CanSendOptions options, CancellationToken cancellationToken = default);
     }
 }

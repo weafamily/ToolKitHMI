@@ -22,7 +22,7 @@ namespace Allinone.Tests.Globals
             var body = () => Task.FromException(new InvalidOperationException("命令体故障"));
 
             // Act
-            var act = async () => await AsyncCommandGuard.RunAsync(body, ex => failures.Add(ex));
+            var act = async () => await AsyncCommandGuard.AsyncRun(body, ex => failures.Add(ex));
 
             // Assert
             await act.Should().NotThrowAsync("命令体异常不得逃逸到 UI 线程（AGENTS §14.3）");
@@ -38,7 +38,7 @@ namespace Allinone.Tests.Globals
             var body = () => Task.FromException(new OperationCanceledException());
 
             // Act
-            await AsyncCommandGuard.RunAsync(body, ex => failures.Add(ex), ex => canceled.Add(ex));
+            await AsyncCommandGuard.AsyncRun(body, ex => failures.Add(ex), ex => canceled.Add(ex));
 
             // Assert
             canceled.Should().ContainSingle("取消是用户/生命周期行为，应走取消路径");
@@ -53,7 +53,7 @@ namespace Allinone.Tests.Globals
             var body = () => Task.FromException(new OperationCanceledException());
 
             // Act
-            var act = async () => await AsyncCommandGuard.RunAsync(body, ex => failures.Add(ex));
+            var act = async () => await AsyncCommandGuard.AsyncRun(body, ex => failures.Add(ex));
 
             // Assert
             await act.Should().NotThrowAsync();
@@ -67,7 +67,7 @@ namespace Allinone.Tests.Globals
             var invoked = false;
 
             // Act
-            await AsyncCommandGuard.RunAsync(() => Task.CompletedTask, _ => invoked = true);
+            await AsyncCommandGuard.AsyncRun(() => Task.CompletedTask, _ => invoked = true);
 
             // Assert
             invoked.Should().BeFalse();
@@ -81,7 +81,7 @@ namespace Allinone.Tests.Globals
             Action<Exception> throwingHandler = _ => throw new InvalidOperationException("兜底处理器故障");
 
             // Act
-            var act = async () => await AsyncCommandGuard.RunAsync(body, throwingHandler);
+            var act = async () => await AsyncCommandGuard.AsyncRun(body, throwingHandler);
 
             // Assert
             await act.Should().NotThrowAsync("兜底处理器自身异常同样不得成为新的逃逸源");
@@ -91,7 +91,7 @@ namespace Allinone.Tests.Globals
         public async Task RunAsync_NullCommandBody_ThrowsArgumentNullException()
         {
             // Act
-            var act = async () => await AsyncCommandGuard.RunAsync(null!, _ => { });
+            var act = async () => await AsyncCommandGuard.AsyncRun(null!, _ => { });
 
             // Assert
             await act.Should().ThrowAsync<ArgumentNullException>();
@@ -101,7 +101,7 @@ namespace Allinone.Tests.Globals
         public async Task RunAsync_NullFailureHandler_ThrowsArgumentNullException()
         {
             // Act
-            var act = async () => await AsyncCommandGuard.RunAsync(() => Task.CompletedTask, null!);
+            var act = async () => await AsyncCommandGuard.AsyncRun(() => Task.CompletedTask, null!);
 
             // Assert
             await act.Should().ThrowAsync<ArgumentNullException>();

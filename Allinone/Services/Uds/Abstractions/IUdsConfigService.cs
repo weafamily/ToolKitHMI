@@ -24,7 +24,7 @@ namespace Allinone.Services.Uds.Abstractions
         /// </summary>
         /// <param name="filePath">JSON 配置文件完整路径</param>
         /// <returns>成功返回 true；文件不存在或解析失败返回 false（保持原有配置不变）</returns>
-        Task<bool> LoadConfigAsync(string filePath);
+        Task<bool> AsyncLoadConfig(string filePath);
 
         /// <summary>
         /// 从嵌入式 JSON 资源加载配置（内嵌资源 udsCanIdPresets 的 embeddedConfig 关联）。
@@ -33,7 +33,7 @@ namespace Allinone.Services.Uds.Abstractions
         /// </summary>
         /// <param name="resourceName">嵌入式资源名（csproj EmbeddedResource 的 LogicalName）</param>
         /// <returns>成功返回 true；资源不存在或解析失败返回 false（保持原有配置不变）</returns>
-        Task<bool> LoadEmbeddedConfigAsync(string resourceName);
+        Task<bool> AsyncLoadEmbeddedConfig(string resourceName);
 
         /// <summary>
         /// 导出配置到指定文件（只读操作）。
@@ -44,7 +44,7 @@ namespace Allinone.Services.Uds.Abstractions
         /// <param name="presetResourceName">预设嵌入式配置资源名；null/空白表示直接导出标准模板</param>
         /// <param name="filePath">导出目标完整路径</param>
         /// <returns>成功返回 true；路径非法或写入失败返回 false</returns>
-        Task<bool> ExportConfigAsync(string? presetResourceName, string filePath);
+        Task<bool> AsyncExportConfig(string? presetResourceName, string filePath);
 
         /// <summary>
         /// 判断指定嵌入式预设配置资源当前是否可用（存在且可反序列化）。

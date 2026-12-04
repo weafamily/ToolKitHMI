@@ -55,13 +55,13 @@ namespace Allinone.Tests.Services
             // 必须按 RefreshIntervalMs 节流；否则 20ms 轮询会对每通道每秒触发数十次原生调用。
             var driver = new Mock<ICanService>();
             driver.SetupGet(d => d.Capabilities).Returns(CanCapabilities.BusState);
-            driver.Setup(d => d.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncConnect(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
-            driver.Setup(d => d.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncDisconnect(0, It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
-            driver.Setup(d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncGetBusState(0, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CanBusState.ErrorActive);
-            driver.Setup(d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncRefreshDiagnostics(0, It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
             var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
@@ -75,16 +75,16 @@ namespace Allinone.Tests.Services
                 PollIntervalMs: 10,
                 RefreshIntervalMs: 10_000); // 10s 节流：测试窗口内只允许首次强制刷新
 
-            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(new CanChannelConfig(0, 500000))).Should().BeTrue();
 
             await Task.Delay(400);
 
             driver.Verify(
-                d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()),
+                d => d.AsyncGetBusState(0, It.IsAny<CancellationToken>()),
                 Times.AtLeast(5),
                 "采样本身仍按 PollIntervalMs 持续进行");
             driver.Verify(
-                d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()),
+                d => d.AsyncRefreshDiagnostics(0, It.IsAny<CancellationToken>()),
                 Times.AtMost(2),
                 "10s 节流下 400ms 内不允许每次轮询都强制刷新驱动缓存");
         }
@@ -98,7 +98,7 @@ namespace Allinone.Tests.Services
 
             // 生产默认诊断缓存 TTL（1s）：恢复采样必须绕过缓存，否则检出会被拖到秒级
             using var manager = new CanServiceManager(factoryMock.Object, null);
-            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(new CanChannelConfig(0, 500000))).Should().BeTrue();
 
             var recovered = new TaskCompletionSource<CanBusRecoveryEvent>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -113,7 +113,7 @@ namespace Allinone.Tests.Services
             await recovered.Task.WaitAsync(TimeSpan.FromSeconds(2));
             stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(1000),
                 "默认配置下 BusOff 必须在 1s 内检出并恢复");
-            (await service.GetBusStateAsync(0)).Should().Be(CanBusState.ErrorActive);
+            (await service.AsyncGetBusState(0)).Should().Be(CanBusState.ErrorActive);
         }
 
         [Fact]
@@ -122,7 +122,7 @@ namespace Allinone.Tests.Services
             var (service, manager) = CreateManager(out _);
             using (manager)
             {
-                (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000)))
+                (await manager.AsyncConnectChannel(new CanChannelConfig(0, 500000)))
                     .Should().BeTrue();
 
                 var recovered = new TaskCompletionSource<CanBusRecoveryEvent>(
@@ -141,7 +141,7 @@ namespace Allinone.Tests.Services
                 info.Channel.Should().Be(0);
                 info.Attempt.Should().Be(1, "首发成功即恢复");
 
-                (await service.GetBusStateAsync(0)).Should().NotBe(CanBusState.BusOff,
+                (await service.AsyncGetBusState(0)).Should().NotBe(CanBusState.BusOff,
                     "原地重启后控制器应回到 ErrorActive");
             }
         }
@@ -159,12 +159,12 @@ namespace Allinone.Tests.Services
                     if (e.Status == CanBusRecoveryStatus.Recovered) signals[e.Channel].TrySetResult();
                 };
                 for (int ch = 0; ch < 2; ch++)
-                    (await manager.ConnectChannelAsync(new CanChannelConfig(ch, 500000))).Should().BeTrue();
+                    (await manager.AsyncConnectChannel(new CanChannelConfig(ch, 500000))).Should().BeTrue();
                 service.SetBusState(CanBusState.BusOff, 0);
                 service.SetBusState(CanBusState.BusOff, 1);
                 await Task.WhenAll(signals.Select(s => s.Task)).WaitAsync(TimeSpan.FromSeconds(5));
-                (await service.GetBusStateAsync(0)).Should().Be(CanBusState.ErrorActive);
-                (await service.GetBusStateAsync(1)).Should().Be(CanBusState.ErrorActive);
+                (await service.AsyncGetBusState(0)).Should().Be(CanBusState.ErrorActive);
+                (await service.AsyncGetBusState(1)).Should().Be(CanBusState.ErrorActive);
             }
         }
 
@@ -175,11 +175,11 @@ namespace Allinone.Tests.Services
             int connects = 0;
             bool connected = false;
             driver.SetupGet(d => d.Capabilities).Returns(CanCapabilities.BusState);
-            driver.Setup(d => d.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncConnect(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => connected = ++connects == 1);
-            driver.Setup(d => d.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncDisconnect(0, It.IsAny<CancellationToken>()))
                 .Callback(() => connected = false).Returns(Task.CompletedTask);
-            driver.Setup(d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncGetBusState(0, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => connected ? CanBusState.BusOff : CanBusState.Unknown);
             var factory = new Mock<ICanServiceFactory>();
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(driver.Object);
@@ -190,7 +190,7 @@ namespace Allinone.Tests.Services
             {
                 if (e.Status == CanBusRecoveryStatus.Exhausted) exhausted.TrySetResult();
             };
-            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(new CanChannelConfig(0, 500000))).Should().BeTrue();
             await exhausted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             connects.Should().Be(3, "初次连接之后只允许两次失败重连");
         }
@@ -216,13 +216,13 @@ namespace Allinone.Tests.Services
                     if (e.Status == CanBusRecoveryStatus.Recovered) recovered.TrySetResult(scheduled);
                 };
 
-                (await manager.ConnectChannelAsync(config)).Should().BeTrue();
+                (await manager.AsyncConnectChannel(config)).Should().BeTrue();
                 service.SetBusState(CanBusState.BusOff);
                 await pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 try
                 {
-                    await manager.DisconnectChannelAsync(0);
-                    (await manager.ConnectChannelAsync(config)).Should().BeTrue();
+                    await manager.AsyncDisconnectChannel(0);
+                    (await manager.AsyncConnectChannel(config)).Should().BeTrue();
                     service.SetBusState(CanBusState.BusOff);
                 }
                 finally { resume.Set(); }
@@ -238,7 +238,7 @@ namespace Allinone.Tests.Services
             var (service, manager) = CreateManager(out _);
             using (manager)
             {
-                (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000)))
+                (await manager.AsyncConnectChannel(new CanChannelConfig(0, 500000)))
                     .Should().BeTrue();
 
                 var exhausted = new TaskCompletionSource<CanBusRecoveryEvent>(
@@ -266,13 +266,13 @@ namespace Allinone.Tests.Services
             // 仅绕过 Manager 自己的缓存不足以绕过 Kvaser 内部 1s 采样缓存。
             var driver = new Mock<ICanService>();
             driver.SetupGet(d => d.Capabilities).Returns(CanCapabilities.BusState);
-            driver.Setup(d => d.ConnectAsync(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncConnect(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
-            driver.Setup(d => d.DisconnectAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncDisconnect(0, It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
-            driver.Setup(d => d.GetBusStateAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncGetBusState(0, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CanBusState.BusOff);
-            driver.Setup(d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()))
+            driver.Setup(d => d.AsyncRefreshDiagnostics(0, It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
             var factory = new Mock<ICanServiceFactory>(MockBehavior.Loose);
@@ -289,12 +289,12 @@ namespace Allinone.Tests.Services
                 if (e.Status == CanBusRecoveryStatus.Recovering) recovering.TrySetResult();
             };
 
-            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(new CanChannelConfig(0, 500000))).Should().BeTrue();
 
             await recovering.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
             driver.Verify(
-                d => d.RefreshDiagnosticsAsync(0, It.IsAny<CancellationToken>()),
+                d => d.AsyncRefreshDiagnostics(0, It.IsAny<CancellationToken>()),
                 Times.AtLeastOnce,
                 "BusOff 轮询必须先强制驱动刷新，再读取状态");
         }

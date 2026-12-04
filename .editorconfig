@@ -1,6 +1,12 @@
 root = true
 
+[*]
+charset = utf-8
+end_of_line = crlf
+
 [*.{cs,vb}]
+indent_style = space
+indent_size = 4
 # P2-4（渐进式质量门禁）
 # 分析器已启用（AnalysisLevel=latest-minimum），以下高频规则先保持“建议级”，
 # IDE 可见但不产生构建告警；存量治理完成后逐条提升为 warning，再开启 TreatWarningsAsErrors。

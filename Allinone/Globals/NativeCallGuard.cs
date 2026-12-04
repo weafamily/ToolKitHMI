@@ -12,7 +12,7 @@ namespace Allinone.Globals
     /// 1. <see cref="Enter"/>：进入原生调用（计数 +1）；组件已关闭时抛 <see cref="ObjectDisposedException"/>，
     ///    拒绝新调用（关闭后不再有新的原生调用启动）；
     /// 2. <see cref="Exit"/>：离开原生调用（计数 -1，归零时唤醒等待者）；
-    /// 3. <see cref="CloseAsync"/>：拒绝新租约，返回的任务仅在所有在途调用退出后完成。
+    /// 3. <see cref="AsyncClose"/>：拒绝新租约，返回的任务仅在所有在途调用退出后完成。
     /// 卸库必须等待此任务；同步 Dispose 的有界等待不是卸库凭证。
     /// </para>
     /// 线程安全：Enter 与 Dispose 通过同一把锁串行化状态转换，杜绝"检查通过后被关闭"的 TOCTOU 窗口。
@@ -82,7 +82,7 @@ namespace Allinone.Globals
         /// <summary>
         /// 关闭入口；重复调用返回同一个排空任务。即使调用方停止等待，最后一个 Exit 仍可正常完成。
         /// </summary>
-        public Task CloseAsync()
+        public Task AsyncClose()
         {
             lock (_gate)
             {
@@ -92,8 +92,8 @@ namespace Allinone.Globals
             }
         }
 
-        /// <summary>拒绝新租约，最多同步等待三秒；资源所有者应以 CloseAsync 完成为清理条件。</summary>
-        public void Dispose() => CloseAsync().Wait(DrainTimeout);
+        /// <summary>拒绝新租约，最多同步等待三秒；资源所有者应以 AsyncClose 完成为清理条件。</summary>
+        public void Dispose() => AsyncClose().Wait(DrainTimeout);
 
         internal IDisposable Acquire()
         {

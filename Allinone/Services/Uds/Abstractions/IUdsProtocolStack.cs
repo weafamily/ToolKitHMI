@@ -33,8 +33,8 @@ namespace Allinone.Services.Uds.Abstractions
     {
         #region 生命周期
 
-        Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false, uint functionCanId = 0x7DF, CancellationToken ct = default);
-        Task CloseAsync(CancellationToken ct = default);
+        Task<bool> AsyncOpen(int channelIndex, uint txId, uint rxId, bool useCanFd = false, bool bitRateSwitch = false, uint functionCanId = 0x7DF, CancellationToken ct = default);
+        Task AsyncClose(CancellationToken ct = default);
 
         /// <summary>
         /// 热更新协议栈 CAN ID（物理寻址收发 + 功能寻址）。
@@ -54,14 +54,14 @@ namespace Allinone.Services.Uds.Abstractions
 
         UdsSessionInfo SessionInfo { get; }
         /// <summary>切换到指定诊断会话（发送 10 xx 会话控制请求）。</summary>
-        Task<UdsServiceResult> ChangeSessionAsync(SessionType session, CancellationToken ct = default);
+        Task<UdsServiceResult> AsyncChangeSession(SessionType session, CancellationToken ct = default);
         /// <summary>
         /// 执行安全访问 Seed→Key 握手流程。
         /// </summary>
         /// <param name="level">安全访问等级（RequestSeed 奇数 / SendKey 偶数）</param>
         /// <param name="oem">OEM 算法类型</param>
         /// <param name="ct">取消令牌</param>
-        Task<UdsServiceResult> RequestSecurityAccessAsync(
+        Task<UdsServiceResult> AsyncRequestSecurityAccess(
             SecurityAccessLevelType level, OemType oem, CancellationToken ct = default);
 
         #endregion
@@ -69,20 +69,20 @@ namespace Allinone.Services.Uds.Abstractions
         #region 诊断服务执行
 
         /// <summary>执行一条 UDS 诊断服务（完整参数形式）</summary>
-        Task<UdsServiceResult> ExecuteAsync(
+        Task<UdsServiceResult> AsyncExecute(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
             byte[]? dataPayload = null, CancellationToken ct = default,
             bool suppressDiagnosticEvent = false);
 
         /// <summary>执行原始 UDS 请求（跳过验证，用于底层调试）</summary>
-        Task<UdsServiceResult> ExecuteRawAsync(byte[] requestData, byte expectedSid, CancellationToken ct = default);
+        Task<UdsServiceResult> AsyncExecuteRaw(byte[] requestData, byte expectedSid, CancellationToken ct = default);
 
         #endregion
 
         #region Tester Present
 
-        Task StartTesterPresentAsync(TimeSpan interval, CancellationToken ct = default);
-        Task StopTesterPresentAsync();
+        Task AsyncStartTesterPresent(TimeSpan interval, CancellationToken ct = default);
+        Task AsyncStopTesterPresent();
         bool IsTesterPresentRunning { get; }
 
         #endregion

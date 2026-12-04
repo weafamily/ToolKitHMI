@@ -75,7 +75,7 @@ namespace Allinone.Tests.TestInfrastructure
         {
             // 配置文件保留在测试输出目录，不清理避免并行测试竞态。
             // 取消固定路径自动加载后，数据页默认只读内嵌资源，测试改以内嵌读取替身
-            // （读取本夹具生成的文件）或把该路径直接传给 ReloadConfigurationAsync 使用。
+            // （读取本夹具生成的文件）或把该路径直接传给 AsyncReloadConfiguration 使用。
         }
     }
 }

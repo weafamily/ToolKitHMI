@@ -72,8 +72,8 @@ typedef struct
             for (int i = 0; i < 10; i++)
             {
                 var results = await Task.WhenAll(
-                    _service.ParseRteTypeAsync(_fileA),
-                    _service.ParseRteTypeAsync(_fileB));
+                    _service.AsyncParseRteType(_fileA),
+                    _service.AsyncParseRteType(_fileB));
 
                 var resultA = results[0];
                 var resultB = results[1];
@@ -90,14 +90,14 @@ typedef struct
         [Fact]
         public async Task Parse_MissingFile_ReturnsEmpty()
         {
-            var result = await _service.ParseRteTypeAsync(Path.Combine(_tempDir, "missing.h"));
+            var result = await _service.AsyncParseRteType(Path.Combine(_tempDir, "missing.h"));
             result.Should().BeEmpty();
         }
 
         [Fact]
         public async Task Parse_SingleFile_TypedefChainResolves()
         {
-            var result = await _service.ParseRteTypeAsync(_fileA);
+            var result = await _service.AsyncParseRteType(_fileA);
             result.Should().ContainKey("StructA");
             result["StructA"].Category.Should().Be(RteStructCategory.BaseType);
             result["StructA"].HasCnt.Should().BeTrue();

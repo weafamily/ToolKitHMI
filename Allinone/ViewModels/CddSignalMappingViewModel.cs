@@ -78,21 +78,21 @@ namespace Allinone.ViewModels
 
             SelectSignalListCommand = new DelegateCommand(OnSelectSignalList);
             DropSignalListCommand = new DelegateCommand<string[]>(OnDropSignalList);
-            ParseCommand = new DelegateCommand(OnParseAsync)
+            ParseCommand = new DelegateCommand(AsyncParse)
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => SignalListPath);
-            ExportSplitCommand = new DelegateCommand(OnExportSplitAsync)
+            ExportSplitCommand = new DelegateCommand(AsyncExportSplit)
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => IsExportSplitEnabled);
 
-            SelectSourcesCommand = new DelegateCommand(OnSelectSourcesAsync);
-            DropSourcesCommand = new DelegateCommand<string[]>(OnDropSourcesAsync);
+            SelectSourcesCommand = new DelegateCommand(AsyncSelectSources);
+            DropSourcesCommand = new DelegateCommand<string[]>(AsyncDropSources);
             ClearSourcesCommand = new DelegateCommand(OnClearSources)
                 .ObservesProperty(() => IsBusy);
-            ScanMappingCommand = new DelegateCommand(OnScanMappingAsync)
+            ScanMappingCommand = new DelegateCommand(AsyncScanMapping)
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => IsScanEnabled);
-            ExportMappingCommand = new DelegateCommand(OnExportMappingAsync)
+            ExportMappingCommand = new DelegateCommand(AsyncExportMapping)
                 .ObservesProperty(() => IsBusy)
                 .ObservesProperty(() => IsExportMappingEnabled);
 
@@ -224,7 +224,7 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保未捕获异常不会导致进程崩溃
-        private async void OnSelectSourcesAsync()
+        private async void AsyncSelectSources()
         {
             var dialog = new OpenFileDialog
             {
@@ -237,25 +237,25 @@ namespace Allinone.ViewModels
 
             try
             {
-                await AppendSourcesAsync(dialog.FileNames);
+                await AsyncAppendSources(dialog.FileNames);
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnSelectSourcesAsync 未捕获异常");
+                LogError(ex, "AsyncSelectSources 未捕获异常");
             }
         }
 
         /// <summary>拖拽加入源文件 / 文件夹（支持多次拖拽、自动去重）。</summary>
         // async void 包装器：作为 DelegateCommand 的 Action 入口
-        private async void OnDropSourcesAsync(string[]? paths)
+        private async void AsyncDropSources(string[]? paths)
         {
             try
             {
-                await AppendSourcesAsync(paths);
+                await AsyncAppendSources(paths);
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnDropSourcesAsync 未捕获异常");
+                LogError(ex, "AsyncDropSources 未捕获异常");
             }
         }
 
@@ -264,7 +264,7 @@ namespace Allinone.ViewModels
         /// <para>路径存在性校验会访问文件系统（拖入项可能是网络路径，单次可达数百毫秒），
         /// 因此放到线程池执行，避免阻塞 UI 线程；校验完成后再回到 UI 线程更新集合。</para>
         /// </summary>
-        private async Task AppendSourcesAsync(IEnumerable<string>? paths)
+        private async Task AsyncAppendSources(IEnumerable<string>? paths)
         {
             if (paths == null) return;
 
@@ -316,19 +316,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口，确保 Core 中未捕获的异常不会导致进程崩溃
-        private async void OnParseAsync()
+        private async void AsyncParse()
         {
             try
             {
-                await OnParseAsyncCore();
+                await AsyncParseCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnParseAsync 未捕获异常");
+                LogError(ex, "AsyncParse 未捕获异常");
             }
         }
 
-        private async Task OnParseAsyncCore()
+        private async Task AsyncParseCore()
         {
             if (string.IsNullOrWhiteSpace(SignalListPath))
             {
@@ -360,7 +360,7 @@ namespace Allinone.ViewModels
                     return;
                 }
 
-                var result = await _splitter.SplitByCddModuleAsync(snapshotPath, cts.Token);
+                var result = await _splitter.AsyncSplitByCddModule(snapshotPath, cts.Token);
 
                 if (!ReferenceEquals(_parseCts, cts) || cts.IsCancellationRequested)
                     return;
@@ -413,19 +413,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口
-        private async void OnExportSplitAsync()
+        private async void AsyncExportSplit()
         {
             try
             {
-                await OnExportSplitAsyncCore();
+                await AsyncExportSplitCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnExportSplitAsync 未捕获异常");
+                LogError(ex, "AsyncExportSplit 未捕获异常");
             }
         }
 
-        private async Task OnExportSplitAsyncCore()
+        private async Task AsyncExportSplitCore()
         {
             var split = _splitResult;
             if (split == null || split.Signals.Count == 0)
@@ -476,14 +476,14 @@ namespace Allinone.ViewModels
                     new("合计", x => x.TotalCount) { Width = 10 }
                 };
 
-                await _excelService.ExportListToExcelAsync(summaryRows, dialog.FileName, summaryColumns, "汇总");
+                await _excelService.AsyncExportListToExcel(summaryRows, dialog.FileName, summaryColumns, "汇总");
 
                 // === 各 CDD 模块 Sheet：先所有输入信号，再所有输出信号 ===
                 var signalColumns = BuildSignalColumns();
                 foreach (var sheet in moduleSheets)
                 {
                     if (cts.IsCancellationRequested) return;
-                    await _excelService.AppendListToExcelAsync(sheet.Rows, dialog.FileName, signalColumns, sheet.SheetName);
+                    await _excelService.AsyncAppendListToExcel(sheet.Rows, dialog.FileName, signalColumns, sheet.SheetName);
                 }
 
                 _exportedSplitPath = dialog.FileName;
@@ -515,19 +515,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口
-        private async void OnScanMappingAsync()
+        private async void AsyncScanMapping()
         {
             try
             {
-                await OnScanMappingAsyncCore();
+                await AsyncScanMappingCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnScanMappingAsync 未捕获异常");
+                LogError(ex, "AsyncScanMapping 未捕获异常");
             }
         }
 
-        private async Task OnScanMappingAsyncCore()
+        private async Task AsyncScanMappingCore()
         {
             var split = _splitResult;
             if (split == null)
@@ -555,7 +555,7 @@ namespace Allinone.ViewModels
                 MappingStatusText = "正在扫描源文件映射...";
 
                 var sources = SourcePaths.ToArray();
-                var result = await _mappingService.ScanAsync(split, sources, cts.Token);
+                var result = await _mappingService.AsyncScan(split, sources, cts.Token);
 
                 if (!ReferenceEquals(_scanCts, cts) || cts.IsCancellationRequested)
                     return;
@@ -599,19 +599,19 @@ namespace Allinone.ViewModels
         }
 
         // async void 包装器：作为 DelegateCommand 的 Action 入口
-        private async void OnExportMappingAsync()
+        private async void AsyncExportMapping()
         {
             try
             {
-                await OnExportMappingAsyncCore();
+                await AsyncExportMappingCore();
             }
             catch (Exception ex)
             {
-                LogError(ex, "OnExportMappingAsync 未捕获异常");
+                LogError(ex, "AsyncExportMapping 未捕获异常");
             }
         }
 
-        private async Task OnExportMappingAsyncCore()
+        private async Task AsyncExportMappingCore()
         {
             var mapping = _mappingResult;
             if (mapping == null || mapping.Records.Count == 0)
@@ -661,7 +661,7 @@ namespace Allinone.ViewModels
                     new("合计", x => x.TotalCount) { Width = 10 }
                 };
 
-                await _excelService.ExportListToExcelAsync(summaryRows, dialog.FileName, summaryColumns, "汇总");
+                await _excelService.AsyncExportListToExcel(summaryRows, dialog.FileName, summaryColumns, "汇总");
 
                 // === 各 CDD 模块 Sheet：输入在前、输出在后 ===
                 var mappingColumns = new List<ExcelColumnMapping<SourceMappingExportRow>>
@@ -679,7 +679,7 @@ namespace Allinone.ViewModels
                 foreach (var sheet in mappingSheets)
                 {
                     if (cts.IsCancellationRequested) return;
-                    await _excelService.AppendListToExcelAsync(sheet.Rows, dialog.FileName, mappingColumns, sheet.SheetName);
+                    await _excelService.AsyncAppendListToExcel(sheet.Rows, dialog.FileName, mappingColumns, sheet.SheetName);
                 }
 
                 MappingStatusText = $"已导出: {dialog.FileName}（{mappingSheets.Count} 个 Sheet，已映射 {mapping.MappedCount} / 未映射 {mapping.UnmappedCount}）";

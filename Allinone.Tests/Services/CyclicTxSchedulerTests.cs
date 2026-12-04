@@ -57,7 +57,7 @@ namespace Allinone.Tests.Services
                 return Task.FromResult(TransmitResult.Ok());
             });
 
-            await scheduler.RunAsync(cts.Token);
+            await scheduler.AsyncRun(cts.Token);
 
             scheduler.SentCount.Should().Be(100);
             delay.DueTimes.Should().HaveCount(100);
@@ -82,7 +82,7 @@ namespace Allinone.Tests.Services
                 return Task.FromResult(TransmitResult.Ok());
             });
 
-            await scheduler.RunAsync(cts.Token);
+            await scheduler.AsyncRun(cts.Token);
 
             scheduler.SentCount.Should().Be(5);
             // 落后 25ms：每拍丢弃 2 个周期，发送时刻按 3 个周期步进。
@@ -111,7 +111,7 @@ namespace Allinone.Tests.Services
                 },
                 shouldYield: () => ++beats <= 3);
 
-            await scheduler.RunAsync(cts.Token);
+            await scheduler.AsyncRun(cts.Token);
 
             scheduler.SkippedCount.Should().Be(3);
             scheduler.SentCount.Should().Be(5);
@@ -129,7 +129,7 @@ namespace Allinone.Tests.Services
             var scheduler = Create(clock, delay, (_, _) =>
                 Task.FromResult(TransmitResult.Fail("bus down", CanSendStatus.BusOff)));
 
-            await scheduler.RunAsync(CancellationToken.None);
+            await scheduler.AsyncRun(CancellationToken.None);
 
             scheduler.SentCount.Should().Be(0);
             scheduler.ConsecutiveFailures.Should().Be(CyclicTxScheduler.MaxConsecutiveFailures);
@@ -155,7 +155,7 @@ namespace Allinone.Tests.Services
                     : TransmitResult.Ok());
             });
 
-            await scheduler.RunAsync(cts.Token);
+            await scheduler.AsyncRun(cts.Token);
 
             scheduler.SentCount.Should().Be(1);
             scheduler.ConsecutiveFailures.Should().Be(0);
@@ -171,7 +171,7 @@ namespace Allinone.Tests.Services
 
             var scheduler = Create(clock, delay, (_, _) => Task.FromResult(TransmitResult.Ok()));
 
-            await scheduler.RunAsync(cts.Token);
+            await scheduler.AsyncRun(cts.Token);
 
             scheduler.SentCount.Should().Be(0);
             delay.DueTimes.Should().BeEmpty();
@@ -194,7 +194,7 @@ namespace Allinone.Tests.Services
                 return Task.FromResult(TransmitResult.Ok());
             });
 
-            await scheduler.RunAsync(cts.Token);
+            await scheduler.AsyncRun(cts.Token);
 
             scheduler.LateBeatCount.Should().Be(5);
             scheduler.MaxLatenessUs.Should().Be(3_000);
@@ -218,7 +218,7 @@ namespace Allinone.Tests.Services
                 return Task.FromResult(TransmitResult.Ok());
             });
 
-            await scheduler.RunAsync(cts.Token);
+            await scheduler.AsyncRun(cts.Token);
 
             scheduler.LateBeatCount.Should().Be(0);
             scheduler.MaxLatenessUs.Should().Be(0);

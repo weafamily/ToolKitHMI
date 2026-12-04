@@ -31,13 +31,13 @@ namespace Allinone.Services.Excel
             _rowBuilder = rowBuilder ?? throw new ArgumentNullException(nameof(rowBuilder));
         }
 
-        public async Task<E2PipelineResult> ProcessAsync(
+        public async Task<E2PipelineResult> AsyncProcess(
             string signalListPath, string? prevExportPath, string? rteTypePath, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
 
             // 阶段 1：解析 SignalList
-            var records = await _parser.ParseEprmSignalsAsync(signalListPath, token);
+            var records = await _parser.AsyncParseEprmSignals(signalListPath, token);
 
             // 阶段 2：读取上次导出表（排序基准 + 占位保留数据源）
             List<PreviousE2Row>? prevExportRows = null;
@@ -45,7 +45,7 @@ namespace Allinone.Services.Excel
             if (!string.IsNullOrWhiteSpace(prevExportPath) && File.Exists(prevExportPath))
             {
                 token.ThrowIfCancellationRequested();
-                prevExportRows = await _prevExportReader.ReadAsync(prevExportPath, token);
+                prevExportRows = await _prevExportReader.AsyncRead(prevExportPath, token);
                 prevWritePorts = prevExportRows.Select(r => r.SwcE2WritePort).ToList();
             }
 
@@ -54,7 +54,7 @@ namespace Allinone.Services.Excel
             if (!string.IsNullOrWhiteSpace(rteTypePath) && File.Exists(rteTypePath))
             {
                 token.ThrowIfCancellationRequested();
-                rteTypeDict = await _rteTypeParser.ParseRteTypeAsync(rteTypePath, token);
+                rteTypeDict = await _rteTypeParser.AsyncParseRteType(rteTypePath, token);
             }
 
             // 阶段 4：按上次导出表顺序重排

@@ -13,11 +13,11 @@ namespace Allinone.Tests.Globals
     /// <summary>
     /// JsonConfigLoader 测试（AGENTS 12.4：新增公共方法必须有正/反用例）。
     /// <para>
-    /// <see cref="IJsonConfigLoader.LoadAsync{T}"/>（仅内嵌资源）：命中、资源缺失、资源内容非法、
+    /// <see cref="IJsonConfigLoader.AsyncLoad{T}"/>（仅内嵌资源）：命中、资源缺失、资源内容非法、
     /// 读取异常降级、致命异常重抛、取消传播、非 UTF-8 编码告警。
     /// </para>
     /// <para>
-    /// <see cref="IJsonConfigLoader.LoadFromFileAsync{T}"/>（调用方指定文件 → 内嵌回退）：
+    /// <see cref="IJsonConfigLoader.AsyncLoadFromFile{T}"/>（调用方指定文件 → 内嵌回退）：
     /// 文件命中、文件缺失回退、文件内容非法回退、文件读取失败回退、路径空白回退、双失败、
     /// 取消传播、非 UTF-8 编码告警。
     /// </para>
@@ -76,7 +76,7 @@ namespace Allinone.Tests.Globals
         {
             var loader = CreateLoader(_ => "{\"Name\":\"embedded\",\"Items\":[1,2]}");
 
-            var result = await loader.LoadAsync<SampleConfig>(EmbeddedName);
+            var result = await loader.AsyncLoad<SampleConfig>(EmbeddedName);
 
             result.Success.Should().BeTrue();
             result.Value!.Name.Should().Be("embedded");
@@ -97,7 +97,7 @@ namespace Allinone.Tests.Globals
                 return "{\"Name\":\"embedded\"}";
             });
 
-            await loader.LoadAsync<SampleConfig>(EmbeddedName);
+            await loader.AsyncLoad<SampleConfig>(EmbeddedName);
 
             requestedResource.Should().Be(EmbeddedName);
         }
@@ -107,7 +107,7 @@ namespace Allinone.Tests.Globals
         {
             var loader = CreateLoader(_ => null);
 
-            var result = await loader.LoadAsync<SampleConfig>(EmbeddedName);
+            var result = await loader.AsyncLoad<SampleConfig>(EmbeddedName);
 
             result.Success.Should().BeFalse();
             result.Value.Should().BeNull();
@@ -120,7 +120,7 @@ namespace Allinone.Tests.Globals
         {
             var loader = CreateLoader(_ => "{ 非法 JSON");
 
-            var result = await loader.LoadAsync<SampleConfig>(EmbeddedName);
+            var result = await loader.AsyncLoad<SampleConfig>(EmbeddedName);
 
             result.Success.Should().BeFalse();
             result.Error.Should().Contain("解析失败");
@@ -131,7 +131,7 @@ namespace Allinone.Tests.Globals
         {
             var loader = CreateLoader(_ => throw new IOException("资源流损坏"));
 
-            var result = await loader.LoadAsync<SampleConfig>(EmbeddedName);
+            var result = await loader.AsyncLoad<SampleConfig>(EmbeddedName);
 
             result.Success.Should().BeFalse();
             result.Error.Should().Contain("读取失败");
@@ -142,7 +142,7 @@ namespace Allinone.Tests.Globals
         {
             var loader = CreateLoader(_ => throw new OutOfMemoryException());
 
-            var act = async () => await loader.LoadAsync<SampleConfig>(EmbeddedName);
+            var act = async () => await loader.AsyncLoad<SampleConfig>(EmbeddedName);
 
             await act.Should().ThrowAsync<OutOfMemoryException>("致命异常不得被吞没（AGENTS 5.2）");
         }
@@ -157,7 +157,7 @@ namespace Allinone.Tests.Globals
             var json = "{\"Name\":\"" + Encoding.UTF8.GetString(gbkBytes) + "\"}";
             var loader = CreateLoader(_ => json);
 
-            var result = await loader.LoadAsync<SampleConfig>(EmbeddedName);
+            var result = await loader.AsyncLoad<SampleConfig>(EmbeddedName);
 
             result.Success.Should().BeTrue("编码异常不阻断加载");
             result.Value!.Name.Should().Contain("\uFFFD", "非 UTF-8 中文按 UTF-8 解码必产生替换字符");
@@ -172,7 +172,7 @@ namespace Allinone.Tests.Globals
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            var act = async () => await loader.LoadAsync<SampleConfig>(EmbeddedName, cts.Token);
+            var act = async () => await loader.AsyncLoad<SampleConfig>(EmbeddedName, cts.Token);
 
             await act.Should().ThrowAsync<OperationCanceledException>("取消必须向上传播，不得降级为加载失败（AGENTS 3.4）");
         }
@@ -186,7 +186,7 @@ namespace Allinone.Tests.Globals
             var expectedPath = dir.WriteFile("sample.json", "{\"Name\":\"external\",\"Items\":[1,2]}");
             var loader = CreateLoader(_ => "{\"Name\":\"embedded\"}");
 
-            var result = await loader.LoadFromFileAsync<SampleConfig>(expectedPath, EmbeddedName);
+            var result = await loader.AsyncLoadFromFile<SampleConfig>(expectedPath, EmbeddedName);
 
             result.Success.Should().BeTrue();
             result.Value!.Name.Should().Be("external");
@@ -209,7 +209,7 @@ namespace Allinone.Tests.Globals
                 return "{\"Name\":\"embedded\"}";
             });
 
-            var result = await loader.LoadFromFileAsync<SampleConfig>(missingPath, EmbeddedName);
+            var result = await loader.AsyncLoadFromFile<SampleConfig>(missingPath, EmbeddedName);
 
             result.Success.Should().BeTrue();
             result.Value!.Name.Should().Be("embedded");
@@ -226,7 +226,7 @@ namespace Allinone.Tests.Globals
             var path = dir.WriteFile("sample.json", "{ 非法 JSON");
             var loader = CreateLoader(_ => "{\"Name\":\"embedded\"}");
 
-            var result = await loader.LoadFromFileAsync<SampleConfig>(path, EmbeddedName);
+            var result = await loader.AsyncLoadFromFile<SampleConfig>(path, EmbeddedName);
 
             result.Success.Should().BeTrue();
             result.Value!.Name.Should().Be("embedded");
@@ -241,7 +241,7 @@ namespace Allinone.Tests.Globals
             var loader = CreateLoader(_ => "{\"Name\":\"embedded\"}");
 
             // 目录路径不可作为文件读取（非致命异常）——必须降级为回退内嵌资源
-            var result = await loader.LoadFromFileAsync<SampleConfig>(dir.Path, EmbeddedName);
+            var result = await loader.AsyncLoadFromFile<SampleConfig>(dir.Path, EmbeddedName);
 
             result.Success.Should().BeTrue();
             result.Value!.Name.Should().Be("embedded");
@@ -253,7 +253,7 @@ namespace Allinone.Tests.Globals
         {
             var loader = CreateLoader(_ => "{\"Name\":\"embedded\"}");
 
-            var result = await loader.LoadFromFileAsync<SampleConfig>("   ", EmbeddedName);
+            var result = await loader.AsyncLoadFromFile<SampleConfig>("   ", EmbeddedName);
 
             result.Success.Should().BeTrue();
             result.Value!.Name.Should().Be("embedded");
@@ -267,7 +267,7 @@ namespace Allinone.Tests.Globals
             var missingPath = System.IO.Path.Combine(dir.Path, "not_exist.json");
             var loader = CreateLoader(_ => null);
 
-            var result = await loader.LoadFromFileAsync<SampleConfig>(missingPath, EmbeddedName);
+            var result = await loader.AsyncLoadFromFile<SampleConfig>(missingPath, EmbeddedName);
 
             result.Success.Should().BeFalse();
             result.Value.Should().BeNull();
@@ -287,7 +287,7 @@ namespace Allinone.Tests.Globals
             var path = dir.WriteFileRaw("sample.json", Encoding.Latin1.GetBytes(json));
             var loader = CreateLoader(_ => null);
 
-            var result = await loader.LoadFromFileAsync<SampleConfig>(path, EmbeddedName);
+            var result = await loader.AsyncLoadFromFile<SampleConfig>(path, EmbeddedName);
 
             result.Success.Should().BeTrue("编码异常不阻断加载");
             result.Value!.Name.Should().Contain("\uFFFD", "非 UTF-8 中文按 UTF-8 解码必产生替换字符");
@@ -304,7 +304,7 @@ namespace Allinone.Tests.Globals
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            var act = async () => await loader.LoadFromFileAsync<SampleConfig>(path, EmbeddedName, cts.Token);
+            var act = async () => await loader.AsyncLoadFromFile<SampleConfig>(path, EmbeddedName, cts.Token);
 
             await act.Should().ThrowAsync<OperationCanceledException>("取消必须向上传播，不得降级为加载失败（AGENTS 3.4）");
         }

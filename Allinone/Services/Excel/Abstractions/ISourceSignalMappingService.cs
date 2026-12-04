@@ -21,6 +21,6 @@ namespace Allinone.Services.Excel
         /// <param name="sourcePaths">源文件 / 文件夹路径集合（文件夹递归展开为 .c / .h 文件）。</param>
         /// <param name="token">取消令牌。</param>
         /// <returns>映射结果（每条信号标记是否映射 + 命中文件）。</returns>
-        Task<SourceMappingResult> ScanAsync(CddSignalSplitResult splitResult, IReadOnlyList<string> sourcePaths, CancellationToken token = default);
+        Task<SourceMappingResult> AsyncScan(CddSignalSplitResult splitResult, IReadOnlyList<string> sourcePaths, CancellationToken token = default);
     }
 }

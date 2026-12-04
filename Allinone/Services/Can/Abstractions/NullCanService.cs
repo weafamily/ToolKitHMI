@@ -45,34 +45,34 @@ namespace Allinone.Services.Can.Abstractions
         public CanMetricsSnapshot GetMetricsSnapshot() => CanMetricsSnapshot.Empty;
 
         /// <summary>连接失败（驱动未初始化）。</summary>
-        public Task<bool> ConnectAsync(CanChannelConfig config, CancellationToken cancellationToken = default)
+        public Task<bool> AsyncConnect(CanChannelConfig config, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
 
         /// <summary>断开为空操作。</summary>
-        public Task DisconnectAsync(int channel, CancellationToken cancellationToken = default)
+        public Task AsyncDisconnect(int channel, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
         /// <summary>发送失败（驱动未初始化）。</summary>
-        public Task<bool> TransmitAsync(CanMessage message, CancellationToken cancellationToken = default)
+        public Task<bool> AsyncTransmit(CanMessage message, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
 
         /// <summary>发送失败（驱动未初始化），分类为 NotSupported。</summary>
-        public Task<TransmitResult> TransmitDetailedAsync(
+        public Task<TransmitResult> AsyncTransmitDetailed(
             CanMessage message, CancellationToken cancellationToken = default)
-            => TransmitDetailedAsync(message, CanSendOptions.Default, cancellationToken);
+            => AsyncTransmitDetailed(message, CanSendOptions.Default, cancellationToken);
 
         /// <summary>发送失败（驱动未初始化），分类为 NotSupported。</summary>
-        public Task<TransmitResult> TransmitDetailedAsync(
+        public Task<TransmitResult> AsyncTransmitDetailed(
             CanMessage message, CanSendOptions options, CancellationToken cancellationToken = default)
             => Task.FromResult(TransmitResult.Fail(
                 "CAN 服务不可用（驱动未加载）", CanSendStatus.NotSupported));
 
         /// <summary>启动接收为空操作。</summary>
-        public Task StartReceiveAsync(int channel, CancellationToken cancellationToken = default)
+        public Task AsyncStartReceive(int channel, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
         /// <summary>停止接收为空操作。</summary>
-        public Task StopReceiveAsync(int channel, CancellationToken cancellationToken = default)
+        public Task AsyncStopReceive(int channel, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
         /// <summary>观察者注册为空操作（无消息可分发）。</summary>
@@ -96,33 +96,33 @@ namespace Allinone.Services.Can.Abstractions
         public IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd) => Array.Empty<CanBaudrateInfo>();
 
         /// <summary>总线负载不可用。</summary>
-        public Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        public Task<double> AsyncGetBusLoad(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1.0);
 
         /// <summary>错误帧计数不可用。</summary>
-        public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        public Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1L);
 
         /// <summary>错误帧计数及来源均不可用。</summary>
-        public Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+        public Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(
             int channel,
             CancellationToken cancellationToken = default)
             => Task.FromResult(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
 
         /// <summary>本节点发送错误事件计数不可用。</summary>
-        public Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        public Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(-1L);
 
         /// <summary>诊断刷新为空操作。</summary>
-        public Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        public Task AsyncRefreshDiagnostics(int channel, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
         /// <summary>控制器状态不可用。</summary>
-        public Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult(CanBusState.Unknown);
 
         /// <summary>错误计数器不可用。</summary>
-        public Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default)
             => Task.FromResult<CanErrorCounters?>(null);
     }
 }

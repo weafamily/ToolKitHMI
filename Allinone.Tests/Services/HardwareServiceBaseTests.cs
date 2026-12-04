@@ -64,17 +64,17 @@ namespace Allinone.Tests.Services
             public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
                 => Array.Empty<CanBaudrateInfo>();
 
-            protected override Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
+            protected override Task<bool> AsyncConnectHardware(CanChannelConfig config, CancellationToken ct)
                 => OpenResult;
-            protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+            protected override Task AsyncDisconnectHardware(int channel, CancellationToken ct)
                 => Task.CompletedTask;
             protected override Task<bool> IsChannelConnected(int channel)
                 => Task.FromResult(true);
-            protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
+            protected override Task AsyncStartReceiveHardware(int channel, CancellationToken ct)
                 => Task.CompletedTask;
-            protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+            protected override Task AsyncStopReceiveHardware(int channel, CancellationToken ct)
                 => Task.CompletedTask;
-            protected override Task<TransmitResult> OnTransmitAsync(
+            protected override Task<TransmitResult> AsyncOnTransmit(
                 int channel, CanMessage message, CancellationToken ct)
             {
                 Interlocked.Increment(ref TransmitCalls);
@@ -159,7 +159,7 @@ namespace Allinone.Tests.Services
             internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
             internal int Ch0CloseCount;
 
-            protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+            protected override Task AsyncDisconnectHardware(int channel, CancellationToken ct)
             {
                 if (channel != 0) return Task.CompletedTask;
                 Interlocked.Increment(ref Ch0CloseCount);
@@ -171,7 +171,7 @@ namespace Allinone.Tests.Services
         /// <summary>排空阶段抛异常的驱动替身，用于验证 Dispose 不外抛。</summary>
         private sealed class FailingDrainService : FakeHardwareService
         {
-            protected override Task DrainHardwareOperationsAsync()
+            protected override Task AsyncDrainHardwareOperations()
                 => throw new InvalidOperationException("drain boom");
         }
 
@@ -219,24 +219,24 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             manager.AttachObserver(observer);
             var limit = TimeSpan.FromSeconds(3);
-            (await manager.ConnectChannelAsync(new(0, 500000))).Should().BeTrue();
-            (await manager.ConnectChannelAsync(new(1, 500000))).Should().BeTrue();
-            var pending = manager.DisconnectChannelAsync(0);
+            (await manager.AsyncConnectChannel(new(0, 500000))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(new(1, 500000))).Should().BeTrue();
+            var pending = manager.AsyncDisconnectChannel(0);
             try
             {
                 await service.Entered.Task.WaitAsync(limit);
                 service.CanRebuildOnScan().Should().BeFalse();
-                (await manager.ConnectChannelAsync(new(0, 500000)).WaitAsync(limit)).Should().BeFalse();
-                (await manager.SendFrameAsync(Frame(1, false, 0, CanDirectionType.Tx))).Status
+                (await manager.AsyncConnectChannel(new(0, 500000)).WaitAsync(limit)).Should().BeFalse();
+                (await manager.AsyncSendFrame(Frame(1, false, 0, CanDirectionType.Tx))).Status
                     .Should().Be(CanSendStatus.NotConnected);
-                await Assert.ThrowsAsync<CanServiceException>(() => manager.SwitchHardwareAsync(CanHardwareType.TOSUN)
+                await Assert.ThrowsAsync<CanServiceException>(() => manager.AsyncSwitchHardware(CanHardwareType.TOSUN)
                     .WaitAsync(limit));
                 factory.Verify(f => f.GetOrCreate(CanHardwareType.TOSUN), Times.Never);
-                (await manager.SendFrameAsync(Frame(2, false, 1, CanDirectionType.Tx)).WaitAsync(limit))
+                (await manager.AsyncSendFrame(Frame(2, false, 1, CanDirectionType.Tx)).WaitAsync(limit))
                     .IsSuccess.Should().BeTrue();
                 service.Emit(Frame(3, false, 1));
                 (await observer.FirstAsync.WaitAsync(limit)).Channel.Should().Be(1);
-                (await manager.CloseChannelAsync(1, limit)).Stage.Should().Be(CanCloseStage.Closed);
+                (await manager.AsyncCloseChannel(1, limit)).Stage.Should().Be(CanCloseStage.Closed);
                 pending.IsCompleted.Should().BeFalse();
                 var shutdown = manager.DisposeAsync().AsTask();
                 shutdown.IsCompleted.Should().BeFalse();
@@ -251,8 +251,8 @@ namespace Allinone.Tests.Services
         public async Task IndependentClose_InProgressBlocksRescan_AndReleasesAfterCompletion()
         {
             using var service = new IndependentCloseService();
-            (await service.ConnectAsync(new(0, 500000))).Should().BeTrue();
-            var close = service.DisconnectAsync(0);
+            (await service.AsyncConnect(new(0, 500000))).Should().BeTrue();
+            var close = service.AsyncDisconnect(0);
             try
             {
                 await service.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -270,7 +270,7 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             svc.AttachObserver(observer);
 
-            await svc.ConnectAsync(new CanChannelConfig(
+            await svc.AsyncConnect(new CanChannelConfig(
                 0, 500000, receiveFilters: new[] { CanFilter.Standard() }));
 
             svc.Emit(Frame(0x123, extended: false));
@@ -305,7 +305,7 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             svc.AttachObserver(observer);
 
-            await svc.ConnectAsync(new CanChannelConfig(
+            await svc.AsyncConnect(new CanChannelConfig(
                 0, 500000, receiveFilters: new[] { CanFilter.Extended() }));
 
             svc.Emit(Frame(0x123, extended: false, direction: CanDirectionType.Tx));
@@ -322,7 +322,7 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             svc.AttachObserver(observer);
 
-            await svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            await svc.AsyncConnect(new CanChannelConfig(0, 500000));
             svc.GetReceiveFilters(0).Should().BeEmpty();
 
             svc.SetReceiveFilters(0, new[] { CanFilter.Extended() });
@@ -345,7 +345,7 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             svc.AttachObserver(observer);
 
-            await svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            await svc.AsyncConnect(new CanChannelConfig(0, 500000));
 
             svc.Emit(Frame(0x123, extended: false));
             svc.Emit(Frame(0x18FF50E5, extended: true));
@@ -363,7 +363,7 @@ namespace Allinone.Tests.Services
         {
             using var svc = new FakeHardwareService();
 
-            await svc.ConnectAsync(new CanChannelConfig(
+            await svc.AsyncConnect(new CanChannelConfig(
                 0, 500000, receiveFilters: new[] { CanFilter.Standard() }));
 
             svc.FilterChanges.Should().ContainSingle("连接时应把配置的过滤规则通知驱动");
@@ -382,7 +382,7 @@ namespace Allinone.Tests.Services
         {
             using var svc = new FakeHardwareService();
 
-            var act = async () => await svc.ConnectAsync(
+            var act = async () => await svc.AsyncConnect(
                 new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly));
 
             await act.Should().ThrowAsync<CanServiceException>()
@@ -394,13 +394,13 @@ namespace Allinone.Tests.Services
         {
             using var svc = new ListenOnlyFakeHardwareService();
 
-            (await svc.ConnectAsync(
+            (await svc.AsyncConnect(
                 new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly)))
                 .Should().BeTrue();
 
-            (await svc.TransmitAsync(Frame(0x123, extended: false))).Should().BeFalse();
+            (await svc.AsyncTransmit(Frame(0x123, extended: false))).Should().BeFalse();
 
-            var detail = await svc.TransmitDetailedAsync(Frame(0x123, extended: false));
+            var detail = await svc.AsyncTransmitDetailed(Frame(0x123, extended: false));
             detail.Status.Should().Be(CanSendStatus.NotSupported);
         }
 
@@ -409,7 +409,7 @@ namespace Allinone.Tests.Services
         {
             using var svc = new FakeHardwareService();
 
-            var act = async () => await svc.TransmitDetailedAsync(Frame(0x123, extended: false));
+            var act = async () => await svc.AsyncTransmitDetailed(Frame(0x123, extended: false));
 
             var ex = (await act.Should().ThrowAsync<CanServiceException>()).Which;
             ex.Domain.Should().Be(CanErrorDomain.Manager);
@@ -420,12 +420,12 @@ namespace Allinone.Tests.Services
         public async Task TransmitDetailed_RemoteFrameUnsupported_ExceptionCarriesNotSupported()
         {
             using var svc = new FakeHardwareService();
-            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await svc.AsyncConnect(new CanChannelConfig(0, 500000))).Should().BeTrue();
             var remote = new CanMessage(
                 0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Tx,
                 CanFrameFormat.CAN, isRemoteFrame: true);
 
-            var act = async () => await svc.TransmitDetailedAsync(remote);
+            var act = async () => await svc.AsyncTransmitDetailed(remote);
 
             var ex = (await act.Should().ThrowAsync<CanServiceException>()).Which;
             ex.SendStatus.Should().Be(CanSendStatus.NotSupported);
@@ -435,17 +435,17 @@ namespace Allinone.Tests.Services
         public async Task CyclicTx_SendsUntilStopped()
         {
             using var svc = new FakeHardwareService();
-            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await svc.AsyncConnect(new CanChannelConfig(0, 500000))).Should().BeTrue();
             svc.IsCyclicActive(0).Should().BeFalse();
 
-            await svc.StartCyclicAsync(Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
+            await svc.AsyncStartCyclic(Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
             svc.IsCyclicActive(0).Should().BeTrue();
 
             await Task.Delay(120);
             var sent = Volatile.Read(ref svc.TransmitCalls);
             sent.Should().BeGreaterThanOrEqualTo(3, "10ms 周期在 120ms 内应至少发送 3 帧");
 
-            await svc.StopCyclicAsync(0);
+            await svc.AsyncStopCyclic(0);
             svc.IsCyclicActive(0).Should().BeFalse();
 
             var afterStop = Volatile.Read(ref svc.TransmitCalls);
@@ -458,8 +458,8 @@ namespace Allinone.Tests.Services
         public async Task CyclicTx_SkipsTick_WhileHighPriorityPending()
         {
             using var svc = new FakeHardwareService();
-            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
-            await svc.StartCyclicAsync(Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
+            (await svc.AsyncConnect(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            await svc.AsyncStartCyclic(Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
 
             // 置位后先等一拍，让在途发送收敛，再取基线
             svc.SetHighPriorityPendingCount(1);
@@ -475,7 +475,7 @@ namespace Allinone.Tests.Services
             Volatile.Read(ref svc.TransmitCalls).Should().BeGreaterThan(baseline,
                 "占用归零后周期发送应按原周期恢复");
 
-            await svc.StopCyclicAsync(0);
+            await svc.AsyncStopCyclic(0);
         }
 
         [Fact]
@@ -483,7 +483,7 @@ namespace Allinone.Tests.Services
         {
             using var svc = new FakeHardwareService();
 
-            var act = async () => await svc.StartCyclicAsync(
+            var act = async () => await svc.AsyncStartCyclic(
                 Frame(0x123, extended: false), TimeSpan.FromMilliseconds(10));
 
             await act.Should().ThrowAsync<CanServiceException>();
@@ -530,15 +530,15 @@ namespace Allinone.Tests.Services
         {
             using var svc = new ListenOnlyFakeHardwareService();
 
-            (await svc.ConnectAsync(
+            (await svc.AsyncConnect(
                 new CanChannelConfig(0, 500000, mode: CanChannelMode.ListenOnly)))
                 .Should().BeTrue();
             svc.IsListenOnly(0).Should().BeTrue();
 
-            await svc.DisconnectAsync(0);
+            await svc.AsyncDisconnect(0);
             svc.IsListenOnly(0).Should().BeFalse("断开后不应残留只听标记");
 
-            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await svc.AsyncConnect(new CanChannelConfig(0, 500000))).Should().BeTrue();
             svc.IsListenOnly(0).Should().BeFalse();
         }
 
@@ -566,13 +566,13 @@ namespace Allinone.Tests.Services
         {
             using var svc = new ListenOnlyFakeHardwareService();
             var config = new CanChannelConfig(0, 500000);
-            (await svc.ConnectAsync(config)).Should().BeTrue();
-            (await svc.ConnectAsync((CanChannelConfig)config.Clone())).Should().BeTrue();
-            Func<Task> conflict = () => svc.ConnectAsync(config.WithMode(CanChannelMode.ListenOnly));
+            (await svc.AsyncConnect(config)).Should().BeTrue();
+            (await svc.AsyncConnect((CanChannelConfig)config.Clone())).Should().BeTrue();
+            Func<Task> conflict = () => svc.AsyncConnect(config.WithMode(CanChannelMode.ListenOnly));
             await conflict.Should().ThrowAsync<CanServiceException>();
             svc.IsListenOnly(0).Should().BeFalse();
-            await svc.DisconnectAsync(0);
-            (await svc.ConnectAsync(config.WithMode(CanChannelMode.ListenOnly))).Should().BeTrue();
+            await svc.AsyncDisconnect(0);
+            (await svc.AsyncConnect(config.WithMode(CanChannelMode.ListenOnly))).Should().BeTrue();
             svc.IsListenOnly(0).Should().BeTrue();
         }
 
@@ -582,7 +582,7 @@ namespace Allinone.Tests.Services
             using var svc = new FakeHardwareService();
             var opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             svc.OpenResult = opened.Task;
-            var connect = svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            var connect = svc.AsyncConnect(new CanChannelConfig(0, 500000));
             try
             {
                 svc.GetConnectedChannel().Should().Be(-1);
@@ -590,7 +590,7 @@ namespace Allinone.Tests.Services
             }
             finally { opened.TrySetResult(true); }
             (await connect).Should().BeTrue();
-            await svc.DisconnectAsync(0);
+            await svc.AsyncDisconnect(0);
             svc.CanRebuildOnScan().Should().BeTrue();
         }
 
@@ -836,20 +836,20 @@ namespace Allinone.Tests.Services
             public override IReadOnlyList<CanBaudrateInfo> GetBaudrateInfos(bool isCanFd)
                 => Array.Empty<CanBaudrateInfo>();
 
-            protected override Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
+            protected override Task<bool> AsyncConnectHardware(CanChannelConfig config, CancellationToken ct)
                 => Task.FromResult(true);
-            protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+            protected override Task AsyncDisconnectHardware(int channel, CancellationToken ct)
             {
                 Closed.TrySetResult();
                 return Task.CompletedTask;
             }
             protected override Task<bool> IsChannelConnected(int channel)
                 => Task.FromResult(true);
-            protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
+            protected override Task AsyncStartReceiveHardware(int channel, CancellationToken ct)
                 => Task.CompletedTask;
-            protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+            protected override Task AsyncStopReceiveHardware(int channel, CancellationToken ct)
                 => Task.CompletedTask;
-            protected override Task<TransmitResult> OnTransmitAsync(
+            protected override Task<TransmitResult> AsyncOnTransmit(
                 int channel, CanMessage message, CancellationToken ct)
                 => Task.FromResult(TransmitResult.Ok());
 
@@ -889,7 +889,7 @@ namespace Allinone.Tests.Services
                     It.Is<ChannelStatusInfo>(s => s.State == ChannelConnectionState.Faulted)))
                 .Callback(() => faulted.TrySetResult());
             svc.AttachObserver(observer.Object);
-            await svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            await svc.AsyncConnect(new CanChannelConfig(0, 500000));
             var msg = new CanMessage(0, 0, 1, Array.Empty<byte>(), CanDirectionType.Rx);
             try
             {
@@ -913,7 +913,7 @@ namespace Allinone.Tests.Services
             var observer = new Mock<ICanMessageObserver>(MockBehavior.Loose);
             observer.SetupGet(o => o.ObserverId).Returns("fault-test");
             svc.AttachObserver(observer.Object);
-            (await svc.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await svc.AsyncConnect(new CanChannelConfig(0, 500000))).Should().BeTrue();
 
             // Act：模拟设备拔出 → 驱动接收循环标记通道失效
             svc.RaiseChannelFaulted(0, "设备级错误（通道失效）");
@@ -931,7 +931,7 @@ namespace Allinone.Tests.Services
             var observer = new Mock<ICanMessageObserver>(MockBehavior.Loose);
             observer.SetupGet(o => o.ObserverId).Returns("fault-idempotent");
             svc.AttachObserver(observer.Object);
-            await svc.ConnectAsync(new CanChannelConfig(0, 500000));
+            await svc.AsyncConnect(new CanChannelConfig(0, 500000));
 
             // Act：驱动层设备级错误路径 + 连续错误上限路径可能先后调用（幂等要求）
             svc.RaiseChannelFaulted(0, "第一次");

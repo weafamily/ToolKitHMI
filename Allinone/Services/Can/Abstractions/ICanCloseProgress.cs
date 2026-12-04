@@ -7,5 +7,5 @@ public interface ICanCloseProgress
     bool SupportsIndependentChannelClose => false;
 
     /// <summary>执行真实断开；report 为非阻塞阶段通知。</summary>
-    Task DisconnectWithProgressAsync(int channel, Action<CanCloseStage> report, CancellationToken ct);
+    Task AsyncDisconnectWithProgress(int channel, Action<CanCloseStage> report, CancellationToken ct);
 }

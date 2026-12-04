@@ -164,7 +164,7 @@ namespace Allinone.Services.Can.Trace
                 var gate = _resumeGate;
                 var cts = _cts;
                 _loopTask = Task.Run(
-                    () => PlayLoopAsync(playbackFrames, options, output, gate, cts),
+                    () => AsyncPlayLoop(playbackFrames, options, output, gate, cts),
                     CancellationToken.None);
             }
         }
@@ -192,7 +192,7 @@ namespace Allinone.Services.Can.Trace
         }
 
         /// <inheritdoc />
-        public async Task StopAsync()
+        public async Task AsyncStop()
         {
             Task? loopTask;
             CancellationTokenSource? cts;
@@ -261,7 +261,7 @@ namespace Allinone.Services.Can.Trace
             catch (ObjectDisposedException) { }
         }
 
-        private async Task PlayLoopAsync(
+        private async Task AsyncPlayLoop(
             IReadOnlyList<CanTraceFrame> frames,
             CanTraceReplayOptions options,
             ICanTraceReplayOutput output,
@@ -303,7 +303,7 @@ namespace Allinone.Services.Can.Trace
                         try
                         {
                             bool sent = await output
-                                .EmitAsync(frame, options.ChannelOverride, cancellationToken)
+                                .AsyncEmit(frame, options.ChannelOverride, cancellationToken)
                                 .ConfigureAwait(false);
                             if (!sent)
                                 Interlocked.Increment(ref _failedFrames);
@@ -338,7 +338,7 @@ namespace Allinone.Services.Can.Trace
                 try { RaisePlaybackStopped(); }
                 catch (Exception) { /* 订阅方异常不得影响回放线程收尾 */ }
 
-                // 自然结束路径同样回收等待门与取消源（与 StopAsync 的释放互为幂等）
+                // 自然结束路径同样回收等待门与取消源（与 AsyncStop 的释放互为幂等）
                 try { gate.Dispose(); }
                 catch (Exception) { }
                 try { cts.Dispose(); }

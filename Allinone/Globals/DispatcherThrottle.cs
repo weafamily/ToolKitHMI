@@ -47,10 +47,10 @@ namespace Allinone.Globals
             var old = Interlocked.Exchange(ref _cts, cts);
             old?.Cancel();
             old?.Dispose();
-            _ = RunAsync(cts.Token);
+            _ = AsyncRun(cts.Token);
         }
 
-        private async Task RunAsync(CancellationToken ct)
+        private async Task AsyncRun(CancellationToken ct)
         {
             try
             {

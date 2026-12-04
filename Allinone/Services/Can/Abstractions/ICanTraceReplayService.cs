@@ -8,7 +8,7 @@ namespace Allinone.Services.Can.Abstractions
     /// Trace 回放服务：加载 CSV / candump / ASC / BLF 文件，并按原始时间轴把帧重新发送到总线。
     /// <para>
     /// 生命周期：<see cref="Load"/> → <see cref="Start"/> →（<see cref="Pause"/>/<see cref="Resume"/>）→
-    /// <see cref="StopAsync"/>；停止后可用同一实例再次回放。回放循环在后台线程运行，
+    /// <see cref="AsyncStop"/>；停止后可用同一实例再次回放。回放循环在后台线程运行，
     /// 发送失败只计入 <see cref="FailedFrames"/>，不中断其余帧。
     /// </para>
     /// </summary>
@@ -67,7 +67,7 @@ namespace Allinone.Services.Can.Abstractions
         void Resume();
 
         /// <summary>停止回放并等待后台循环退出。</summary>
-        Task StopAsync();
+        Task AsyncStop();
 
         /// <summary>回放自然结束或被停止后触发（可能来自后台线程）。</summary>
         event EventHandler? PlaybackStopped;

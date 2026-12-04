@@ -42,7 +42,7 @@ namespace Allinone.Tests.Services
                 recorder.Start(path, CanTraceFormat.Blf);
                 recorder.Enqueue(first);
                 recorder.Enqueue(second);
-                await recorder.StopAsync();
+                await recorder.AsyncStop();
                 recorder.Dispose();
 
                 IReadOnlyList<CanTraceFrame> frames = BlfTraceReader.ReadAll(path);
@@ -67,7 +67,7 @@ namespace Allinone.Tests.Services
                 recorder.Start(path, CanTraceFormat.Asc);
                 recorder.Enqueue(first);
                 recorder.Enqueue(second);
-                await recorder.StopAsync();
+                await recorder.AsyncStop();
                 recorder.Dispose();
 
                 string[] lines = File.ReadAllLines(path);
@@ -101,7 +101,7 @@ namespace Allinone.Tests.Services
                 recorder.Start(path, CanTraceFormat.Csv);
                 recorder.Enqueue(first);
                 recorder.Enqueue(second);
-                await recorder.StopAsync();
+                await recorder.AsyncStop();
                 recorder.Dispose();
 
                 string[] rows = File.ReadAllLines(path);

@@ -23,7 +23,7 @@ namespace Allinone.Services.Can.Trace
         }
 
         /// <inheritdoc />
-        public Task<bool> EmitAsync(CanTraceFrame frame, int? channelOverride, CancellationToken cancellationToken)
+        public Task<bool> AsyncEmit(CanTraceFrame frame, int? channelOverride, CancellationToken cancellationToken)
         {
             var message = CanTraceFrameMapper.CreateMessage(frame, channelOverride);
             return _sendAsync(message, cancellationToken);

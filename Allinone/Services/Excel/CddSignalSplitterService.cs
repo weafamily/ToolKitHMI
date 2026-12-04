@@ -158,7 +158,7 @@ namespace Allinone.Services.Excel
         }
 
         /// <inheritdoc/>
-        public async Task<CddSignalSplitResult> SplitByCddModuleAsync(string filePath, CancellationToken token = default)
+        public async Task<CddSignalSplitResult> AsyncSplitByCddModule(string filePath, CancellationToken token = default)
         {
             return await Task.Run(() => SplitSync(filePath, token), token);
         }

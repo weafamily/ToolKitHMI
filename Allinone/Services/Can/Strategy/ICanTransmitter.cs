@@ -11,10 +11,10 @@ namespace Allinone.Services.Can.Strategy
     /// </summary>
     public interface ICanTransmitter
     {
-        Task<TransmitResult> TransmitAsync(int channel, CanMessage message, CancellationToken ct);
+        Task<TransmitResult> AsyncTransmit(int channel, CanMessage message, CancellationToken ct);
 
         /// <summary>发送并携带 ACK 等待等选项。</summary>
-        Task<TransmitResult> TransmitAsync(
+        Task<TransmitResult> AsyncTransmit(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct);
     }
 }

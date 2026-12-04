@@ -46,10 +46,10 @@ namespace Allinone.Services.Can.Abstractions
         /// 启动/替换驱动层周期发送（阶段 4）。同一通道只保留一个周期任务。
         /// </summary>
         /// <returns>当前驱动支持周期发送并成功启动返回 true。</returns>
-        Task<bool> StartCyclicAsync(CanMessage frame, TimeSpan period);
+        Task<bool> AsyncStartCyclic(CanMessage frame, TimeSpan period);
 
         /// <summary>停止指定通道的驱动层周期发送。</summary>
-        Task<bool> StopCyclicAsync(int channel);
+        Task<bool> AsyncStopCyclic(int channel);
 
         /// <summary>停止所有通道的驱动层周期发送。</summary>
         void StopAllCyclic();
@@ -62,13 +62,13 @@ namespace Allinone.Services.Can.Abstractions
         /// 驱动未实现 <see cref="ICanDiagnostics"/> 或未声明 <see cref="CanCapabilities.BusState"/> 时返回
         /// <see cref="CanBusState.Unknown"/>。
         /// </summary>
-        Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default);
+        Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取当前驱动通道的错误计数器快照。
         /// 驱动未实现 <see cref="ICanDiagnostics"/> 或未声明 <see cref="CanCapabilities.ErrorCounters"/> 时返回 <c>null</c>。
         /// </summary>
-        Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default);
+        Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 指定通道当前是否可提供控制器状态。
@@ -101,21 +101,21 @@ namespace Allinone.Services.Can.Abstractions
         /// <summary>
         /// 运行时切换 CAN 硬件类型。
         /// 会先断开旧服务的所有连接，再激活新服务。
-        /// 修复 P1：内部使用 SemaphoreSlim 串行化，避免与 ConnectChannelAsync 之间的竞态。
+        /// 修复 P1：内部使用 SemaphoreSlim 串行化，避免与 AsyncConnectChannel 之间的竞态。
         /// </summary>
-        Task SwitchHardwareAsync(CanHardwareType newType, CancellationToken ct = default);
+        Task AsyncSwitchHardware(CanHardwareType newType, CancellationToken ct = default);
 
         /// <summary>连接指定通道并自动启动接收监听</summary>
-        Task<bool> ConnectChannelAsync(CanChannelConfig config, CancellationToken ct = default);
+        Task<bool> AsyncConnectChannel(CanChannelConfig config, CancellationToken ct = default);
 
         /// <summary>
         /// 连接指定通道（详细版），返回结构化结果包含错误信息和错误码。
-        /// 推荐使用此方法替代 ConnectChannelAsync 以获取精确的失败原因。
+        /// 推荐使用此方法替代 AsyncConnectChannel 以获取精确的失败原因。
         /// </summary>
-        Task<CanOperationResult> ConnectChannelDetailedAsync(CanChannelConfig config, CancellationToken ct = default);
+        Task<CanOperationResult> AsyncConnectChannelDetailed(CanChannelConfig config, CancellationToken ct = default);
 
-        /// <summary>等待当前关闭完成；取消只放弃等待。需要有界观察时使用 CloseChannelAsync。</summary>
-        Task DisconnectChannelAsync(int channel, CancellationToken ct = default);
+        /// <summary>等待当前关闭完成；取消只放弃等待。需要有界观察时使用 AsyncCloseChannel。</summary>
+        Task AsyncDisconnectChannel(int channel, CancellationToken ct = default);
 
         /// <summary>
         /// 发送 CAN 报文（带队列缓冲和流控）。
@@ -123,37 +123,37 @@ namespace Allinone.Services.Can.Abstractions
         /// 等待条目完成信号：true=硬件发送成功；false=入队被拒绝/条目被淘汰/硬件发送失败。
         /// 报文只属于入队时的连接。提交驱动前可取消；已提交后等待驱动结果，不承诺撤回。
         /// </summary>
-        Task<bool> SendAsync(CanMessage message, CancellationToken ct = default);
+        Task<bool> AsyncSend(CanMessage message, CancellationToken ct = default);
 
         /// <summary>
         /// 发送 CAN 报文（可指定优先级与投递语义，P1-5）。
         /// <para>
         /// <see cref="CanSendOptions.Priority"/> 为 <see cref="CanSendPriority.High"/> 时进入独立保留通道：
         /// 不会被周期帧洪峰按 DropOldest 淘汰；保留通道满时返回 false（<see cref="CanSendStatus.QueueFull"/>，可重试），
-        /// 不静默丢弃。默认 Normal 行为与 <see cref="SendAsync(CanMessage, CancellationToken)"/> 完全一致。
+        /// 不静默丢弃。默认 Normal 行为与 <see cref="AsyncSend(CanMessage, CancellationToken)"/> 完全一致。
         /// </para>
         /// </summary>
-        Task<bool> SendAsync(CanMessage message, CanSendOptions options, CancellationToken ct = default);
+        Task<bool> AsyncSend(CanMessage message, CanSendOptions options, CancellationToken ct = default);
 
         /// <summary>
         /// 发送单帧并返回带失败分类的详细结果（阶段 1：结果模型）。
         /// <para>
-        /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径；失败时通过
+        /// 与 <see cref="AsyncSend"/> 共用同一条队列与流控路径；失败时通过
         /// <see cref="CanSendStatus"/> 区分入队拒绝、满队淘汰、驱动超时、未连接等原因，
-        /// 供批量发送、重试策略与统计使用。取消/释放语义与 <see cref="SendAsync"/> 一致。
+        /// 供批量发送、重试策略与统计使用。取消/释放语义与 <see cref="AsyncSend"/> 一致。
         /// </para>
         /// </summary>
-        Task<CanSendResult> SendFrameAsync(CanMessage message, CancellationToken ct = default);
+        Task<CanSendResult> AsyncSendFrame(CanMessage message, CancellationToken ct = default);
 
         /// <summary>
         /// 发送单帧并返回带失败分类与投递语义的详细结果（可指定优先级/是否等待总线 ACK）。
         /// <para>
-        /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径。诊断请求可请求 ACK：
+        /// 与 <see cref="AsyncSend"/> 共用同一条队列与流控路径。诊断请求可请求 ACK：
         /// 支持确认的驱动返回 <see cref="CanTxDelivery.BusAck"/>，不支持的驱动降级为
         /// <see cref="CanTxDelivery.Queued"/>，调用方据此区分“已上总线”与“仅入队”。
         /// </para>
         /// </summary>
-        Task<CanSendResult> SendFrameAsync(
+        Task<CanSendResult> AsyncSendFrame(
             CanMessage message, CanSendOptions options, CancellationToken ct = default);
 
         /// <summary>
@@ -180,7 +180,7 @@ namespace Allinone.Services.Can.Abstractions
         /// </summary>
         /// <param name="ct">取消令牌</param>
         /// <returns>成功打开并刷新返回 true；非 TOSUN 硬件或失败返回 false</returns>
-        Task<bool> OpenTosunGuiAsync(CancellationToken ct = default);
+        Task<bool> AsyncOpenTosunGui(CancellationToken ct = default);
 
         /// <summary>获取当前服务支持的波特率列表</summary>
         IReadOnlyList<CanBaudrateInfo> GetBaudrates(bool isCanFd);
@@ -234,7 +234,7 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="channel">通道编号</param>
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>总线负载率（0.0 ~ 100.0），-1 表示不支持或无法获取</returns>
-        Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default);
+        Task<double> AsyncGetBusLoad(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取指定通道自本次连接起累计收到的总线错误帧数（硬件级错误事件计数，UI 提示用）。
@@ -242,7 +242,7 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="channel">通道编号</param>
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>累计错误帧数；未连接 / 不支持返回 -1</returns>
-        Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default);
+        Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取错误帧计数及其实际来源（官方统计 / 回调兜底 / 待建立 / 未知）。
@@ -250,7 +250,7 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="channel">通道编号</param>
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>计数与来源；未连接 / 不支持时 Count 为 -1</returns>
-        Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(int channel, CancellationToken cancellationToken = default);
+        Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// 获取指定通道自本次连接起累计的本节点发送错误事件数（TXERR 上升沿等，单位为事件）。
@@ -258,10 +258,10 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="channel">通道编号</param>
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>累计事件数；未连接 / 不支持返回 -1</returns>
-        Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default);
+        Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>强制刷新通道诊断缓存（错误事件后立即取新快照；不支持时为空操作）。</summary>
-        Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default);
+        Task AsyncRefreshDiagnostics(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>指定通道是否处于只听模式（未连接/普通模式返回 false）。</summary>
         bool IsListenOnly(int channel);

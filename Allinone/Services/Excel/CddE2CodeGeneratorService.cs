@@ -29,9 +29,9 @@ namespace Allinone.Services.Excel
             _log = log ?? throw new ArgumentNullException(nameof(log));
         }
 
-        public async Task<CddE2CodeResult> GenerateAsync(string excelFilePath, string outputCFilePath)
+        public async Task<CddE2CodeResult> AsyncGenerate(string excelFilePath, string outputCFilePath)
         {
-            var bytesResult = await GenerateBytesAsync(excelFilePath);
+            var bytesResult = await AsyncGenerateBytes(excelFilePath);
             var result = new CddE2CodeResult
             {
                 Success = bytesResult.Success,
@@ -67,7 +67,7 @@ namespace Allinone.Services.Excel
             return result;
         }
 
-        public async Task<CddE2CodeGenBytes> GenerateBytesAsync(string excelFilePath)
+        public async Task<CddE2CodeGenBytes> AsyncGenerateBytes(string excelFilePath)
         {
             var result = new CddE2CodeGenBytes();
             try

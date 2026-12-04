@@ -51,7 +51,7 @@ namespace Allinone.Tests.Services
                     sent[0].Data.ToArray().Should().Equal(new byte[] { 0x01 });
                 }
 
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -76,7 +76,7 @@ namespace Allinone.Tests.Services
                 service.Start(new CanTraceReplayOptions(SpeedFactor: 1000));
 
                 await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -106,7 +106,7 @@ namespace Allinone.Tests.Services
 
                 captured.Should().NotBeNull();
                 captured!.Channel.Should().Be(3);
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -137,7 +137,7 @@ namespace Allinone.Tests.Services
                 attempts.Should().Be(loaded);
                 service.PlayedFrames.Should().Be(loaded);
                 service.FailedFrames.Should().Be(loaded);
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -159,7 +159,7 @@ namespace Allinone.Tests.Services
                 service.Pause();
                 service.IsPaused.Should().BeTrue();
 
-                var stopTask = service.StopAsync();
+                var stopTask = service.AsyncStop();
                 var completed = await Task.WhenAny(stopTask, Task.Delay(TimeSpan.FromSeconds(5)));
 
                 completed.Should().BeSameAs(stopTask);
@@ -222,7 +222,7 @@ namespace Allinone.Tests.Services
                 lock (sent)
                     sent.Select(m => m.Id).Should().Equal(0x100u, 0x200u);
 
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -257,7 +257,7 @@ namespace Allinone.Tests.Services
                 lock (sent)
                     sent.Select(m => m.Id).Should().Equal(0x100u, 0x300u);
 
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -293,7 +293,7 @@ namespace Allinone.Tests.Services
                 lock (sent)
                     sent.Select(m => m.Id).Should().Equal(0x300u);
 
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -328,7 +328,7 @@ namespace Allinone.Tests.Services
                 lock (sent)
                     sent.Should().HaveCount(3);
 
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -377,7 +377,7 @@ namespace Allinone.Tests.Services
                 await stopped;
 
                 service.CurrentLoopPlayedFrames.Should().Be(loaded);
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -418,7 +418,7 @@ namespace Allinone.Tests.Services
                 lock (emitted)
                     emitted.Select(f => f.Id).Should().Equal(0x100u, 0x101u, 0x102u);
 
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -451,7 +451,7 @@ namespace Allinone.Tests.Services
                 lock (emitted)
                     emitted.Select(f => f.Id).Should().Equal(0x100u, 0x200u);
 
-                await service.StopAsync();
+                await service.AsyncStop();
             }
             finally
             {
@@ -486,7 +486,7 @@ namespace Allinone.Tests.Services
             recorder.Enqueue(CreateMessage(0x100, new byte[] { 0x01 }, nowUs));
             recorder.Enqueue(CreateMessage(0x101, new byte[] { 0x02 }, nowUs + 10_000));
             recorder.Enqueue(CreateMessage(0x102, new byte[] { 0x03 }, nowUs + 20_000));
-            await recorder.StopAsync();
+            await recorder.AsyncStop();
 
             return path;
         }
@@ -501,7 +501,7 @@ namespace Allinone.Tests.Services
             recorder.Enqueue(CreateMessage(0x100, new byte[] { 0x01 }, nowUs, channel: 0));
             recorder.Enqueue(CreateMessage(0x200, new byte[] { 0x02 }, nowUs + 10_000, channel: 0));
             recorder.Enqueue(CreateMessage(0x300, new byte[] { 0x03 }, nowUs + 20_000, channel: 1));
-            await recorder.StopAsync();
+            await recorder.AsyncStop();
 
             return path;
         }
@@ -514,7 +514,7 @@ namespace Allinone.Tests.Services
             recorder.Start(path, CanTraceFormat.Asc);
             recorder.Enqueue(CreateMessage(0x200, new byte[] { 0x01 }, nowUs));
             recorder.Enqueue(CreateMessage(0x201, new byte[] { 0x02 }, nowUs + 60_000_000));
-            await recorder.StopAsync();
+            await recorder.AsyncStop();
 
             return path;
         }

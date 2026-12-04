@@ -64,7 +64,7 @@ namespace Allinone.Services.Uds.Core
         private Action<string, Exception?, UdsErrorKind>? _onAdapterError; // 修复 P1-13：存储错误事件处理委托以便 Dispose 时取消订阅
         private readonly object _testerPresentLock = new(); // 修复 P2：TesterPresent 状态同步（runner 字段快照读写）
         private int _disposed; // P0-4 修复：0=未释放, 1=已释放（Interlocked 原子，Dispose 幂等）
-        private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 OpenAsync 配置）
+        private uint _functionalCanId = 0x7DF; // 功能寻址 CAN ID（默认 0x7DF，可由 AsyncOpen 配置）
         private UdsConnectionConfig? _connectionConfig;
 
         // P1-12 ①：会话变更"门内只记录、放门后发布"——
@@ -82,7 +82,7 @@ namespace Allinone.Services.Uds.Core
         // ECU 连发 0x78 每次重启 P2* 窗口继续等待（不重发请求）；
         // 次数/总时长护栏由每请求独立的 ResponsePendingBudget 承担（策略保持不可变可共享），
         // 仅当 P2* 窗口内 ECU 无任何响应（含 0x78）→ 传输层窗口超时结束本次请求；
-        // OpenAsync 时由 UdsConnectionConfig.P2StarTimeoutMs 构建窗口初值，
+        // AsyncOpen 时由 UdsConnectionConfig.P2StarTimeoutMs 构建窗口初值，
         // 收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 重建（ISO 14229-2 客户端义务）；
         // 读写均发生在执行门内（Phase 5.1 写 / 0x78 循环读，同门串行），引用赋值原子
         private ResponsePendingRetryPolicy _retryPolicy = ResponsePendingRetryPolicy.Default;
@@ -93,14 +93,14 @@ namespace Allinone.Services.Uds.Core
         private long _pendingSeq;
 
         /// <summary>
-        /// 修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 ExecuteAsync 占用传输层。
+        /// 修复 P1-4：并发请求串行化锁，确保同一时刻仅一个 AsyncExecute 占用传输层。
         /// P0-4 修复：改为 AsyncExecutionGate（RAII 作用域句柄 + 关闭前排空 + Release 幂等），
         /// 根除"Dispose 与在途请求并发时 finally 抛 ObjectDisposedException"缺陷。
         /// </summary>
         private readonly AsyncExecutionGate _executionLock = new();
 
-        // 2c：0x27 Seed→Key 原子事务——外层事务（RequestSecurityAccessAsync）取得执行门后，
-        // 其内部嵌套调用的 ExecuteAsync 复用同一执行权（不再排队造成自死锁），
+        // 2c：0x27 Seed→Key 原子事务——外层事务（AsyncRequestSecurityAccess）取得执行门后，
+        // 其内部嵌套调用的 AsyncExecute 复用同一执行权（不再排队造成自死锁），
         // 并共用外层的会话变更收集器（放门后统一发布）。AsyncLocal 仅用于"同一执行流"判定：
         // 并发请求/定时器属于不同执行流，不继承该标记，仍需正常排队。
         private readonly AsyncLocal<bool> _executionGateHeld = new();
@@ -164,7 +164,7 @@ namespace Allinone.Services.Uds.Core
             // 修复 P1-13：订阅 CAN 适配器错误事件，将通道断开/BUS-OFF 传递到上层 StackError；
             // kind 沿链路传递（ChannelError=总线生命周期 / DiagnosticError=诊断执行相关）。
             // 传输层发送失败（DiagnosticError）只记文件日志、不发布 StackError：
-            // 发起方（ExecuteAsync/TesterPresent tick）已各自产出结果——前者由 catch 发布带
+            // 发起方（AsyncExecute/TesterPresent tick）已各自产出结果——前者由 catch 发布带
             // 真实 SID 与实测帧的 DiagnosticEvent（唯一诊断行），后者仅需文件日志；
             // 若此处再发布 StackError，呈现层会按"当前选中服务"追加一条无请求数据的空错误行。
             _onAdapterError = (msg, ex, kind) =>
@@ -186,7 +186,7 @@ namespace Allinone.Services.Uds.Core
         //   生命周期
         // ============================================================
 
-        public async Task<bool> OpenAsync(int channelIndex, uint txId, uint rxId,
+        public async Task<bool> AsyncOpen(int channelIndex, uint txId, uint rxId,
             bool useCanFd = false, bool bitRateSwitch = false,
             uint functionCanId = 0x7DF, CancellationToken ct = default)
         {
@@ -198,10 +198,10 @@ namespace Allinone.Services.Uds.Core
                 FdFrame = useCanFd,
                 FdBrs = bitRateSwitch
             };
-            return await OpenAsync(channelIndex, config, ct);
+            return await AsyncOpen(channelIndex, config, ct);
         }
 
-        public Task<bool> OpenAsync(int channelIndex, UdsConnectionConfig config, CancellationToken ct = default)
+        public Task<bool> AsyncOpen(int channelIndex, UdsConnectionConfig config, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
@@ -257,10 +257,10 @@ namespace Allinone.Services.Uds.Core
             return 0x7DF;
         }
 
-        public async Task CloseAsync(CancellationToken ct = default)
+        public async Task AsyncClose(CancellationToken ct = default)
         {
             ThrowIfDisposed();
-            await StopTesterPresentAsync();
+            await AsyncStopTesterPresent();
             _canAdapter.Close();
             _transport.Close();
             IsOpen = false;
@@ -274,7 +274,7 @@ namespace Allinone.Services.Uds.Core
         /// 仅更新内部 ID 字段，不重置会话、不中断 TesterPresent、不重注册 CAN 观察者。
         /// 下一帧发送/接收自动使用新 ID。用于运行时修改 RequestCanId/ResponseCanId/FunctionCanId。
         /// </summary>
-        /// <remarks>未打开时不执行任何操作（等待 OpenAsync 时使用新 ID）。</remarks>
+        /// <remarks>未打开时不执行任何操作（等待 AsyncOpen 时使用新 ID）。</remarks>
         public void UpdateAddresses(uint txId, uint rxId, uint functionCanId)
         {
             ThrowIfDisposed();
@@ -295,31 +295,31 @@ namespace Allinone.Services.Uds.Core
         //   会话管理
         // ============================================================
 
-        public async Task<UdsServiceResult> ChangeSessionAsync(SessionType session, CancellationToken ct = default)
+        public async Task<UdsServiceResult> AsyncChangeSession(SessionType session, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             ThrowIfNotOpen();
-            var result = await ExecuteAsync(0x10, subFunction: (byte)session, ct: ct);
+            var result = await AsyncExecute(0x10, subFunction: (byte)session, ct: ct);
             if (result.Success)
                 _sessionState.TransitionTo(session);
             return result;
         }
 
-        public async Task<UdsServiceResult> RequestSecurityAccessAsync(
+        public async Task<UdsServiceResult> AsyncRequestSecurityAccess(
             SecurityAccessLevelType level, OemType oem, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             ThrowIfNotOpen();
 
-            // 2c：Seed→Key 必须是一个原子事务——原实现两步各自调用 ExecuteAsync，
+            // 2c：Seed→Key 必须是一个原子事务——原实现两步各自调用 AsyncExecute，
             // 中间释放执行门，任何并发请求（或 TesterPresent）都可能插入 27 01 与 27 02 之间，
             // 打断 ECU 安全握手甚至触发防暴力破解锁定。
-            // 此处一次性取得执行门，握手期间嵌套的 ExecuteAsync 复用执行权（见 _executionGateHeld），
+            // 此处一次性取得执行门，握手期间嵌套的 AsyncExecute 复用执行权（见 _executionGateHeld），
             // 放门后再统一发布会话变更。
             AsyncExecutionGate.GateHandle gate;
             try
             {
-                gate = await _executionLock.AcquireAsync(ct);
+                gate = await _executionLock.AsyncAcquire(ct);
             }
             catch (OperationCanceledException)
             {
@@ -341,7 +341,7 @@ namespace Allinone.Services.Uds.Core
             _securityHandshakeInProgress = true;
             try
             {
-                return await RequestSecurityAccessCoreAsync(level, oem, ct);
+                return await AsyncRequestSecurityAccessCore(level, oem, ct);
             }
             finally
             {
@@ -356,9 +356,9 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 0x27 握手主体（Seed → 计算 Key → SendKey）。
-        /// 必须由 <see cref="RequestSecurityAccessAsync"/> 在持有执行门的事务内调用。
+        /// 必须由 <see cref="AsyncRequestSecurityAccess"/> 在持有执行门的事务内调用。
         /// </summary>
-        private async Task<UdsServiceResult> RequestSecurityAccessCoreAsync(
+        private async Task<UdsServiceResult> AsyncRequestSecurityAccessCore(
             SecurityAccessLevelType level, OemType oem, CancellationToken ct)
         {
             // 按 ISO 14229-1 归一化：RequestSeed = 奇数、SendKey = 偶数 (= RequestSeed + 1)。
@@ -369,7 +369,7 @@ namespace Allinone.Services.Uds.Core
 
             // 安全访问 (0x27) 需要 Extended 会话。Phase 2 自动切换已取消，
             // 但 0x27 的 Seed→Key 多步握手必须在同一会话内连续完成，故在此单独保证切换到 Extended。
-            //var sessionResult = await ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended, ct: ct);
+            //var sessionResult = await AsyncExecute(0x10, subFunction: (byte)SessionType.Extended, ct: ct);
             //if (!sessionResult.Success)
             //{
             //    _sessionState.LockSecurity();
@@ -379,7 +379,7 @@ namespace Allinone.Services.Uds.Core
             // Step 1: 请求种子
             // 安全访问握手的第一步 —— 禁止传输层重发：重复 0x27 RequestSeed 会干扰 ECU
             // 安全状态机、可能触发防篡改锁定。一次失败即放弃，不再重试同一个 RequestSeed。
-            var seedResult = await ExecuteAsync(0x27, subFunction: (byte)requestSeedLevel,
+            var seedResult = await AsyncExecute(0x27, subFunction: (byte)requestSeedLevel,
                 dataIdentifier: null, dataPayload: null, ct: ct,
                 suppressDiagnosticEvent: false);
             if (!seedResult.Success)
@@ -388,7 +388,7 @@ namespace Allinone.Services.Uds.Core
                 // （ISO 14229-1：会话切换会重置安全访问状态，清除半开的 Seed 握手），
                 // 避免残留状态污染后续诊断通信。
                 _sessionState.LockSecurity();
-                await RestoreEcuSecurityStateAsync(ct);
+                await AsyncRestoreEcuSecurityState(ct);
                 return seedResult;
             }
 
@@ -440,7 +440,7 @@ namespace Allinone.Services.Uds.Core
             // SendKey = RequestSeed + 1（ISO 14229-1：偶数子功能），对任意等级通用。
             var sendKeyLevel = (SecurityAccessLevelType)((byte)requestSeedLevel + 1);
 
-            var sendKeyResult = await ExecuteAsync(0x27, subFunction: (byte)sendKeyLevel,
+            var sendKeyResult = await AsyncExecute(0x27, subFunction: (byte)sendKeyLevel,
                 dataPayload: key, ct: ct);
 
             if (sendKeyResult.Success)
@@ -460,12 +460,12 @@ namespace Allinone.Services.Uds.Core
         /// 使 ECU 回到干净的未解锁状态，避免残留握手状态污染后续诊断通信。
         /// 该操作尽力而为：失败（含超时/取消）不冒泡、不阻断本次失败的返回结果。
         /// </summary>
-        private async Task RestoreEcuSecurityStateAsync(CancellationToken ct)
+        private async Task AsyncRestoreEcuSecurityState(CancellationToken ct)
         {
             try
             {
                 var current = _sessionState.CurrentSession;
-                var restore = await ExecuteAsync(0x10, subFunction: (byte)current,
+                var restore = await AsyncExecute(0x10, subFunction: (byte)current,
                     dataIdentifier: null, dataPayload: null, ct: ct,
                     suppressDiagnosticEvent: true);
                 if (restore.Success)
@@ -499,7 +499,7 @@ namespace Allinone.Services.Uds.Core
         ///   true — 不记录（用于内部自动操作）。
         /// </param>
         /// <summary>执行一条 UDS 诊断服务（完整参数形式；响应超时不重发请求）。</summary>
-        public async Task<UdsServiceResult> ExecuteAsync(
+        public async Task<UdsServiceResult> AsyncExecute(
             byte sid, byte? subFunction = null, byte[]? dataIdentifier = null,
             byte[]? dataPayload = null, CancellationToken ct = default,
             bool suppressDiagnosticEvent = false)
@@ -512,7 +512,7 @@ namespace Allinone.Services.Uds.Core
             // 不再需要 finally Release；锁关闭后 Release 幂等，调用方永不收到 ObjectDisposedException。
             // P1-12 ①：显式 try/finally——finally 中先释放执行权、再发布延迟的会话变更，
             // 保证 SessionChanged 订阅者绝不在持锁时被调用（防同步重入自死锁 + 异常污染请求结果）。
-            // P2-18：排队阶段取消（AcquireAsync 抛 OCE）与传输阶段取消语义统一——
+            // P2-18：排队阶段取消（AsyncAcquire 抛 OCE）与传输阶段取消语义统一——
             // UDS 层约定返回结果对象而非裸抛（原排队取消 OCE 裸抛，同方法两种语义）
             // 2c：若当前执行流已持有执行门（0x27 Seed→Key 事务内的嵌套调用），
             // 直接复用执行权，不再排队（否则同一事务内自锁死）。
@@ -522,7 +522,7 @@ namespace Allinone.Services.Uds.Core
             {
                 try
                 {
-                    gate = await _executionLock.AcquireAsync(ct);
+                    gate = await _executionLock.AsyncAcquire(ct);
                 }
                 catch (OperationCanceledException)
                 {
@@ -641,7 +641,7 @@ namespace Allinone.Services.Uds.Core
                 // -----------------------------------------------
                 // Phase 4: ISO-TP 帧传输
                 //   P0 修复：当 SuppressPositiveResponse=true 时，ECU 不会回复正响应，
-                //   使用无等待发送（功能寻址广播），避免 SendAndWaitAsync 必然超时。
+                //   使用无等待发送（功能寻址广播），避免 AsyncSendAndWait 必然超时。
                 //   支持 NRC 0x78 (ResponsePending) 循环等待（仅 SPR=false 时）：
                 //   - 首次请求使用标准 P2 超时
                 //   - 收到 0x78 后切换到 P2* (ExtendedP2Ms) 继续等待最终响应
@@ -651,7 +651,7 @@ namespace Allinone.Services.Uds.Core
                 // P0 修复：SPR 分支 — 发送后不等待响应
                 if (context.SuppressPositiveResponse)
                 {
-                    await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
+                    await _transport.AsyncSendFramesWithoutWait(_functionalCanId, requestData, ct);
                     result = UdsServiceResult.SuccessResult(sid, "已发送（抑制正响应）",
                         BitConverter.ToString(requestData).Replace("-", " "));
                     result.RequestData = requestData;
@@ -689,8 +689,8 @@ namespace Allinone.Services.Uds.Core
                         _sessionState.Touch();
 
                         IsoTpTransactionResult txResult = isFirstResponse
-                            ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct, allowRetry: false)
-                            : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
+                            ? await _transport.AsyncSendAndWait(requestData, currentTimeout, ct, allowRetry: false)
+                            : await _transport.AsyncReceiveNextResponse(currentTimeout, ct);
 
                         if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
                             allFrameLogs.AddRange(txResult.FrameLogs);
@@ -903,19 +903,19 @@ namespace Allinone.Services.Uds.Core
                        $" → 0x78 等待窗口 = {p2StarMs}ms");
         }
 
-        public async Task<UdsServiceResult> ExecuteRawAsync(
+        public async Task<UdsServiceResult> AsyncExecuteRaw(
             byte[] requestData, byte expectedSid, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             ThrowIfNotOpen();
 
             // P0-4：RAII 作用域句柄自动释放执行权（含异常路径），不再需要 finally
-            // P1-12 ①：显式 try/finally——先释放执行权再发布延迟的会话变更（见 ExecuteAsync）
-            // P2-18：排队取消统一为结果对象（见 ExecuteAsync）
+            // P1-12 ①：显式 try/finally——先释放执行权再发布延迟的会话变更（见 AsyncExecute）
+            // P2-18：排队取消统一为结果对象（见 AsyncExecute）
             AsyncExecutionGate.GateHandle gate;
             try
             {
-                gate = await _executionLock.AcquireAsync(ct);
+                gate = await _executionLock.AsyncAcquire(ct);
             }
             catch (OperationCanceledException)
             {
@@ -942,17 +942,17 @@ namespace Allinone.Services.Uds.Core
                 Volatile.Write(ref _activeSessionChangeCollector, sessionChanges);
 
                 byte[] responseData;
-                // 帧日志单列表累积（与 ExecuteAsync 同构，避免每轮全量复制）
+                // 帧日志单列表累积（与 AsyncExecute 同构，避免每轮全量复制）
                 var allFrameLogs = new List<IsoTpFrameLog>();
                 int currentTimeout = UdsTiming.ExtendedP2Ms;
                 bool isFirstResponse = true;
-                // 每请求独立的 0x78 等待预算（次数 + 总时长双护栏，与 ExecuteAsync 同构）
+                // 每请求独立的 0x78 等待预算（次数 + 总时长双护栏，与 AsyncExecute 同构）
                 var pendingBudget = _retryPolicy.Begin();
 
                 // 两阶段发布（阶段 1/2）：发送即上屏 Pending 行，最终结果携带同一 PendingId 补全
                 pendingId = PublishPendingRequest(expectedSid, requestData);
 
-                // 0x78 (ResponsePending) 循环——与 ExecuteAsync 同构（ISO 14229-2 语义）：
+                // 0x78 (ResponsePending) 循环——与 AsyncExecute 同构（ISO 14229-2 语义）：
                 // 每次收到 NRC 0x78（含 ECU 连发）不重发请求、重启 P2* 窗口继续等待最终响应；
                 // 仅当 P2* 窗口内无任何响应（含 0x78）由传输层超时结束，全程可取消。
                 while (true)
@@ -961,8 +961,8 @@ namespace Allinone.Services.Uds.Core
                     _sessionState.Touch();
 
                     IsoTpTransactionResult txResult = isFirstResponse
-                        ? await _transport.SendAndWaitAsync(requestData, currentTimeout, ct, allowRetry: false)
-                        : await _transport.ReceiveNextResponseAsync(currentTimeout, ct);
+                        ? await _transport.AsyncSendAndWait(requestData, currentTimeout, ct, allowRetry: false)
+                        : await _transport.AsyncReceiveNextResponse(currentTimeout, ct);
 
                     if (txResult.FrameLogs != null && txResult.FrameLogs.Count > 0)
                         allFrameLogs.AddRange(txResult.FrameLogs);
@@ -994,7 +994,7 @@ namespace Allinone.Services.Uds.Core
                         currentTimeout = windowMs;
                         _log?.Info($"[UDS] Raw SID=0x{expectedSid:X2} 收到 NRC 0x78 ResponsePending " +
                                    $"（第 {pendingBudget.ConsumedCount} 次），重启 P2*={currentTimeout}ms 继续等待");
-                        // 阶段 1.5：0x78 即时上屏（与 ExecuteAsync 同构）
+                        // 阶段 1.5：0x78 即时上屏（与 AsyncExecute 同构）
                         PublishPendingProgress(expectedSid, requestData, allFrameLogs.ToArray(), pendingId);
                         isFirstResponse = false;
                         continue;
@@ -1022,7 +1022,7 @@ namespace Allinone.Services.Uds.Core
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                // 与 ExecuteAsync 同构：取消是预期控制流（不触发 StackError），
+                // 与 AsyncExecute 同构：取消是预期控制流（不触发 StackError），
                 // 但已上屏的 Pending 行必须给出终态，否则用户停止批量/断开后
                 // 该行永远停留在"等待响应"。
                 _log?.Info($"[UDS] Raw SID=0x{expectedSid:X2} 执行被取消（耗时 {sw.ElapsedMilliseconds}ms）");
@@ -1085,23 +1085,23 @@ namespace Allinone.Services.Uds.Core
         //   Tester Present
         // ============================================================
 
-        public async Task StartTesterPresentAsync(TimeSpan interval, CancellationToken ct = default)
+        public async Task AsyncStartTesterPresent(TimeSpan interval, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
 
             // P1-13：先等待旧循环退出（根除 Start→Stop→Start 快速切换的瞬时双循环）
-            await StopTesterPresentAsync();
+            await AsyncStopTesterPresent();
 
             // 循环动作：功能寻址发送 0x3E 0x80（抑制正响应），不注册接收器，避免竞争 _rxId 队列
             var runner = new PeriodicLoopRunner(
-                tickAction: token => TesterPresentTickAsync(token),
+                tickAction: token => AsyncTesterPresentTick(token),
                 interval: interval,
                 onTickFaulted: ex =>
                 {
                     _log?.Error(ex, "[UDS] TesterPresent 异常");
                     // 只听模式属于策略性禁发：立即停止周期任务，避免每 3 秒刷一次错误日志
                     if (ex is CanWriteSuppressedException)
-                        _ = StopTesterPresentAfterFaultAsync();
+                        _ = AsyncStopTesterPresentAfterFault();
                 });
 
             // 外部 ct 联动停止（保持原 linkedCts 语义）；Stop 时注销
@@ -1120,7 +1120,7 @@ namespace Allinone.Services.Uds.Core
             // 单帧失败按 onTickFaulted 同策略隔离（不影响周期循环启动）；外部取消则交由调用方处理。
             try
             {
-                await TesterPresentTickAsync(ct);
+                await AsyncTesterPresentTick(ct);
             }
             catch (OperationCanceledException)
             {
@@ -1146,7 +1146,7 @@ namespace Allinone.Services.Uds.Core
             runner.Start(); // Start 内部幂等停旧 + 循环体持有局部引用，返回后即可安全 Stop
         }
 
-        public async Task StopTesterPresentAsync()
+        public async Task AsyncStopTesterPresent()
         {
             PeriodicLoopRunner? runner;            
 			CancellationTokenRegistration externalReg;
@@ -1175,11 +1175,11 @@ namespace Allinone.Services.Uds.Core
         /// 单次异常由 PeriodicLoopRunner 的 onTickFaulted 隔离（循环继续），取消由 runner 处理。
         /// </summary>
         /// <summary>周期任务内部故障后异步停止：避免在 tick 回调里同步等待自身。</summary>
-        private async Task StopTesterPresentAfterFaultAsync()
+        private async Task AsyncStopTesterPresentAfterFault()
         {
             try
             {
-                await StopTesterPresentAsync();
+                await AsyncStopTesterPresent();
             }
             catch (Exception ex)
             {
@@ -1187,7 +1187,7 @@ namespace Allinone.Services.Uds.Core
             }
         }
 
-        private async Task TesterPresentTickAsync(CancellationToken ct)
+        private async Task AsyncTesterPresentTick(CancellationToken ct)
         {
             // 2c：0x27 Seed→Key 握手期间跳过本拍——避免 0x3E 插入 27 01 与 27 02 之间，
             // 干扰部分 OEM ECU 的安全握手状态机。握手通常远短于 S3（5s）且下一拍 3s 后即到，
@@ -1199,7 +1199,7 @@ namespace Allinone.Services.Uds.Core
             }
 
             var requestData = new byte[] { 0x3E, 0x80 };
-            await _transport.SendFramesWithoutWaitAsync(_functionalCanId, requestData, ct);
+            await _transport.AsyncSendFramesWithoutWait(_functionalCanId, requestData, ct);
             _sessionState.Touch();
         }
 
@@ -1613,7 +1613,7 @@ namespace Allinone.Services.Uds.Core
             // 循环不得在传输层关闭后继续发送（否则反复 Error 日志）。
             // Dispose 可能在 UI 线程触发，故经 Task.Run 封入线程池 + 超时有界等待，
             // 避免 .GetAwaiter().GetResult() 在 UI 线程造成死锁（AGENTS.md §3.4/§4.1）。
-            try { Task.Run(async () => await StopTesterPresentAsync()).Wait(TimeSpan.FromSeconds(3)); }
+            try { Task.Run(async () => await AsyncStopTesterPresent()).Wait(TimeSpan.FromSeconds(3)); }
             catch (AggregateException) { } // 停止任务内部异常已由任务侧观察，释放路径不外抛（AGENTS §5.2.1-1）
 
             // 释放传输层

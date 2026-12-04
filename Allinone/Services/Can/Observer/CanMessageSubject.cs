@@ -143,7 +143,7 @@ namespace Allinone.Services.Can.Observer
 
                 _observers.TryGetValue(id, out replaced);
                 _observers[id] = state;
-                state.Pump = Task.Run(() => RunObserverPumpAsync(state));
+                state.Pump = Task.Run(() => AsyncRunObserverPump(state));
                 RebuildSnapshot();
             }
 
@@ -229,7 +229,7 @@ namespace Allinone.Services.Can.Observer
         /// 单观察者派发循环：批量取出 → 逐条派发（异常隔离）→ 清空批次。
         /// 该观察者内部 FIFO 顺序保证；其阻塞不会影响其它观察者的消费任务。
         /// </summary>
-        private async Task RunObserverPumpAsync(ObserverState state)
+        private async Task AsyncRunObserverPump(ObserverState state)
         {
             var batch = new List<DispatchItem>(DispatchBatchSize);
             try

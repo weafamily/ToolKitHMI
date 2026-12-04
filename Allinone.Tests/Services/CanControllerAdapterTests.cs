@@ -34,12 +34,12 @@ namespace Allinone.Tests.Services
             try
             {
                 // 请求 A：短超时 → 超时后 receiver 残留队列（IsCancelled=true）
-                var taskA = adapter.ReceiveAsync(RxId, 50, CancellationToken.None);
+                var taskA = adapter.AsyncReceive(RxId, 50, CancellationToken.None);
                 await Assert.ThrowsAsync<TimeoutException>(() => taskA);
                 await Task.Delay(50); // 确保超时回调完成置位
 
                 // 请求 B：挂起等待自己的帧
-                var taskB = adapter.ReceiveAsync(RxId, 5000, CancellationToken.None);
+                var taskB = adapter.AsyncReceive(RxId, 5000, CancellationToken.None);
 
                 // 投递 A 的迟到帧 → 必须被丢弃（P1-11 ①），B 不得收到
                 ((ICanMessageObserver)adapter).OnMessageReceived(this,
@@ -69,7 +69,7 @@ namespace Allinone.Tests.Services
             try
             {
                 // 请求 A 超时残留
-                var taskA = adapter.ReceiveAsync(RxId, 50, CancellationToken.None);
+                var taskA = adapter.AsyncReceive(RxId, 50, CancellationToken.None);
                 await Assert.ThrowsAsync<TimeoutException>(() => taskA);
                 await Task.Delay(50);
 
@@ -79,7 +79,7 @@ namespace Allinone.Tests.Services
                 await Task.Delay(100);
 
                 // 请求 B：若迟到帧被缓存，B 会立即拿到它（错误）；正确行为是 B 等待自己的帧
-                var taskB = adapter.ReceiveAsync(RxId, 300, CancellationToken.None);
+                var taskB = adapter.AsyncReceive(RxId, 300, CancellationToken.None);
                 var completed = await Task.WhenAny(taskB, Task.Delay(150));
                 completed.Should().NotBeSameAs(taskB, "B 应等待自己的帧，而非立即拿到缓存");
                 taskB.IsCompleted.Should().BeFalse("迟到帧不得进入帧缓存被下一请求消费");
@@ -113,7 +113,7 @@ namespace Allinone.Tests.Services
                 var early = new byte[] { 0x06, 0x50, 0x03, 0x00, 0x32, 0x01, 0xF4, 0x00 };
                 ((ICanMessageObserver)adapter).OnMessageReceived(this, MakeMessage(RxId, early));
 
-                var data = await handle.WaitAsync(50, CancellationToken.None);
+                var data = await handle.AsyncWait(50, CancellationToken.None);
                 data.Should().Equal(early, "预注册的等待者应收到早到帧，而非被丢弃后耗尽超时");
             }
             finally
@@ -133,7 +133,7 @@ namespace Allinone.Tests.Services
             var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
             CanMessage? captured = null;
             CanSendOptions capturedOptions = default;
-            canMock.Setup(m => m.SendFrameAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            canMock.Setup(m => m.AsyncSendFrame(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, options, _) =>
                 {
                     captured = msg;
@@ -146,7 +146,7 @@ namespace Allinone.Tests.Services
 
             try
             {
-                await adapter.SendAsync(canId, new byte[] { 0x02, 0x10, 0x03 }, isExtended);
+                await adapter.AsyncSend(canId, new byte[] { 0x02, 0x10, 0x03 }, isExtended);
 
                 captured.Should().NotBeNull();
                 captured!.Id.Should().Be(canId);
@@ -172,7 +172,7 @@ namespace Allinone.Tests.Services
         {
             // P2-3：失败原因不能被压扁成同一条笼统消息
             var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
-            canMock.Setup(m => m.SendFrameAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            canMock.Setup(m => m.AsyncSendFrame(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CanSendResult.Fail(status, "driver-detail"));
 
             var adapter = new CanControllerAdapter(canMock.Object);
@@ -180,7 +180,7 @@ namespace Allinone.Tests.Services
 
             try
             {
-                var act = () => adapter.SendAsync(0x7E0, new byte[] { 0x02, 0x10, 0x03 }, isExtended: false);
+                var act = () => adapter.AsyncSend(0x7E0, new byte[] { 0x02, 0x10, 0x03 }, isExtended: false);
 
                 var ex = await act.Should().ThrowAsync<CanServiceException>();
                 ex.Which.Message.Should().Contain(expectedFragment);
@@ -212,7 +212,7 @@ namespace Allinone.Tests.Services
                 var fresh = new byte[] { 0x02, 0x62, 0xF1 };
                 ((ICanMessageObserver)adapter).OnMessageReceived(this, MakeMessage(RxId, fresh));
 
-                var data = await handle.WaitAsync(50, CancellationToken.None);
+                var data = await handle.AsyncWait(50, CancellationToken.None);
                 data.Should().Equal(fresh, "超时计时应自 WaitAsync 起算，注册阶段的等待不消耗响应超时");
             }
             finally
@@ -239,7 +239,7 @@ namespace Allinone.Tests.Services
                 ((ICanMessageObserver)adapter).OnMessageReceived(this, MakeMessage(RxId, stale));
                 await Task.Delay(100);
 
-                var task = adapter.ReceiveAsync(RxId, 300, CancellationToken.None);
+                var task = adapter.AsyncReceive(RxId, 300, CancellationToken.None);
                 var completed = await Task.WhenAny(task, Task.Delay(150));
                 completed.Should().NotBeSameAs(task, "被释放的等待者不得缓存帧供下一请求消费");
 

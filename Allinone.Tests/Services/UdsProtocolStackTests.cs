@@ -31,13 +31,13 @@ namespace Allinone.Tests.Services
             _adapterMock.Reset();
             _adapterMock.SetupGet(a => a.TxId).Returns(0x7E0);
             _adapterMock.SetupGet(a => a.RxId).Returns(0x7E8);
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
-            // 桥接 BeginReceive → 本类的 ReceiveAsync 桩（协议栈已改为发送前注册接收者）
+            // 桥接 BeginReceive → 本类的 AsyncReceive 桩（协议栈已改为发送前注册接收者）
             _adapterMock.StubDeferredReceive();
             _responseGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(_responseGate.Task);
             return new UdsProtocolStack(_adapterMock.Object, log);
         }
@@ -62,10 +62,10 @@ namespace Allinone.Tests.Services
         public async Task Dispose_WhileRequestInFlight_RequestReturnsResult_WithoutObjectDisposedException()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
-            // 请求在飞：ReceiveAsync 挂起（持执行锁等待 ECU 响应）
-            var requestTask = stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            // 请求在飞：AsyncReceive 挂起（持执行锁等待 ECU 响应）
+            var requestTask = stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
             await Task.Delay(100);
 
             // 后台 Dispose：等待在途请求排空（2s 超时，尽力而为）后继续清理
@@ -95,10 +95,10 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_AfterDispose_ThrowsObjectDisposedException()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
             stack.Dispose();
 
-            var act = async () => await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var act = async () => await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
             await act.Should().ThrowAsync<ObjectDisposedException>();
         }
 
@@ -106,17 +106,17 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_SequentialRequests_AreSerialized()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new System.Collections.Generic.Queue<byte[]>();
             // 合法 SF 响应（pci=0x04 + 4 字节净荷），P1-11 ④ 后非 ISO-TP 字节会被拒绝
             responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
             responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x02 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
-            var first = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
-            var second = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var first = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var second = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             first.Success.Should().BeTrue();
             second.Success.Should().BeTrue();
@@ -131,13 +131,13 @@ namespace Allinone.Tests.Services
         public async Task SessionChanged_PublishedOutsideExecutionLock_SubscriberCanReenter()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 0x10 03（Extended）正响应 + 重入用的 0x22 响应
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 });
             responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             int publishCount = 0;
@@ -146,13 +146,13 @@ namespace Allinone.Tests.Services
                 Interlocked.Increment(ref publishCount);
                 // 订阅者同步重入：若事件在持锁时发布（回归）→ SemaphoreSlim 不可重入 → 死锁；
                 // 锁外发布 → 重入请求正常完成
-                var reenter = stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+                var reenter = stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
                     .GetAwaiter().GetResult();
                 reenter.Success.Should().BeTrue();
             };
 
             // 0x10 成功 → Phase 5.1 锁内 TransitionTo → 延迟发布 → 锁外调用订阅者
-            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)
+            var result = await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended)
                 .WaitAsync(TimeSpan.FromSeconds(5));
             result.Success.Should().BeTrue();
             publishCount.Should().BeGreaterThanOrEqualTo(1);
@@ -166,19 +166,19 @@ namespace Allinone.Tests.Services
             // 每个请求各自发布自己在门内记录的会话变更（不吞并、不重复、不放走），
             // 且任何流都不会替别的持门请求发布（旧共享快照 + 进程级 dirty 标志的缺陷）
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 }); // 0x10 03 → Extended
             responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x01 }); // 0x10 01 → Default
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             var published = new List<SessionType?>();
             stack.SessionChanged += (_, info) => published.Add(info.CurrentSession);
 
-            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)).Success.Should().BeTrue();
-            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Default)).Success.Should().BeTrue();
+            (await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended)).Success.Should().BeTrue();
+            (await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Default)).Success.Should().BeTrue();
 
             published.Should().Equal(new SessionType?[] { SessionType.Extended, SessionType.Default },
                 "每个请求只发布自己门内记录的那一次变更（快照取走即清空，不重复、不放走）");
@@ -194,15 +194,15 @@ namespace Allinone.Tests.Services
             // → 在请求持门期间立即发布（订阅者被持门调用）；若该流继承了已写入的标记，
             // 则写入派生流自己的槽，而放门后的发布只读请求流的槽 → 事件静默丢失。
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 首次接收返回 0x10 正响应（进入 Extended），其后接收挂起到 _responseGate
-            _adapterMock.SetupSequence(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(),
+            _adapterMock.SetupSequence(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(Task.FromResult(new byte[] { 0x02, 0x50, 0x03 }))
                 .Returns(_responseGate.Task);
 
-            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)).Success.Should().BeTrue();
+            (await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended)).Success.Should().BeTrue();
 
             // S3 超时压到远小于定时器周期（500ms）：回退将在在途请求期间由定时器线程触发
             stack.SetS3Timeout(TimeSpan.FromMilliseconds(200));
@@ -211,7 +211,7 @@ namespace Allinone.Tests.Services
             stack.SessionChanged += (_, info) => published.Add(info.CurrentSession);
 
             // 在途请求：持执行门并阻塞在接收
-            var inFlight = stack.ExecuteRawAsync(new byte[] { 0x22, 0xF1, 0x90 }, 0x22);
+            var inFlight = stack.AsyncExecuteRaw(new byte[] { 0x22, 0xF1, 0x90 }, 0x22);
 
             // 等定时器线程完成回退：会话状态已变更（SessionInfo 可观察），但事件必须仍在延迟中
             await WaitUntilAsync(() => stack.SessionInfo.CurrentSession == SessionType.Default,
@@ -232,17 +232,17 @@ namespace Allinone.Tests.Services
         public async Task SessionChanged_SubscriberThrows_DoesNotPolluteRequestResult()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             // 订阅者抛异常：必须被隔离，不得污染请求结果
             stack.SessionChanged += (_, _) => throw new InvalidOperationException("订阅者故障");
 
-            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended);
+            var result = await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended);
 
             result.Success.Should().BeTrue("订阅者异常不得使请求误判失败");
             stack.Dispose();
@@ -257,7 +257,7 @@ namespace Allinone.Tests.Services
         {
             var stack = CreateStack();
 
-            // 触发 StackError：适配器打开失败（OpenAsync catch → OnStackError）
+            // 触发 StackError：适配器打开失败（AsyncOpen catch → OnStackError）
             _adapterMock.Setup(a => a.Open(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
                     It.IsAny<bool>(), It.IsAny<bool>()))
                 .Throws(new InvalidOperationException("模拟打开失败"));
@@ -265,7 +265,7 @@ namespace Allinone.Tests.Services
             // StackError 订阅者抛异常：必须被隔离，不得替换原始错误、不得逃逸
             stack.StackError += (_, _) => throw new InvalidOperationException("订阅者故障");
 
-            var opened = await stack.OpenAsync(0, 0x7E0, 0x7E8)
+            var opened = await stack.AsyncOpen(0, 0x7E0, 0x7E8)
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
             opened.Should().BeFalse("打开失败应返回 false，而非抛出订阅者异常");
@@ -277,17 +277,17 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_DiagnosticEventSubscriberThrows_RequestStillSucceeds()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             // DiagnosticEvent 订阅者抛异常：不得中断主流程
             stack.DiagnosticEvent += (_, _) => throw new InvalidOperationException("订阅者故障");
 
-            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended);
+            var result = await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended);
 
             result.Success.Should().BeTrue("DiagnosticEvent 订阅者异常不得使请求失败");
             stack.Dispose();
@@ -302,17 +302,17 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_TwoPhasePublish_PendingThenPositiveWithSamePendingId()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeTrue();
             entries.Should().HaveCount(2, "两阶段发布：阶段一 Pending + 阶段二最终结果");
@@ -337,19 +337,19 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_Nrc78_PublishesProgressPerPendingWithSamePendingId()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 });
             responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 });
             responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeTrue();
             entries.Should().HaveCount(4, "阶段一 Pending + 两次 0x78 进度 + 阶段二最终结果");
@@ -368,16 +368,16 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_TransportTimeout_CompletesPendingRowWithSamePendingId()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 适配器超时（含 0x78 窗口超时同路径）——Pending 行须补全为超时终态
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns((uint _, int _, CancellationToken _) => throw new TimeoutException("响应超时 (mock)"));
 
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeFalse();
             entries.Should().HaveCount(2);
@@ -391,13 +391,13 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_SuppressPositiveResponse_SingleEventWithoutPendingRow()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
             stack.IsFunctionalAddressing = true; // 功能寻址 + 非 0x3E → 抑制正响应，发送即返回
 
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
 
-            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended);
+            var result = await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended);
 
             result.Success.Should().BeTrue();
             entries.Should().ContainSingle("SPR 分支发送即返回，无需两阶段");
@@ -410,13 +410,13 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_PreSendFailure_SingleEventWithoutPendingRow()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
 
             // 0x60 非标准诊断服务——发送前即失败（未启用/不支持），不得出现悬挂 Pending 行
-            var result = await stack.ExecuteAsync(0x60);
+            var result = await stack.AsyncExecute(0x60);
 
             result.Success.Should().BeFalse();
             entries.Should().ContainSingle("发送前失败为单阶段事件");
@@ -429,20 +429,20 @@ namespace Allinone.Tests.Services
         public async Task ExecuteRawAsync_TwoPhasePublish_PendingThenFinalWithSamePendingId()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
 
-            var result = await stack.ExecuteRawAsync(new byte[] { 0x22, 0xF1, 0x90 }, 0x22);
+            var result = await stack.AsyncExecuteRaw(new byte[] { 0x22, 0xF1, 0x90 }, 0x22);
 
             result.Success.Should().BeTrue();
-            entries.Should().HaveCount(2, "ExecuteRawAsync 同样两阶段发布");
+            entries.Should().HaveCount(2, "AsyncExecuteRaw 同样两阶段发布");
             entries[0].Status.Should().Be(UdsResponseStatus.Pending);
             entries[1].Status.Should().Be(UdsResponseStatus.Positive);
             entries[1].PendingId.Should().Be(entries[0].PendingId);
@@ -460,7 +460,7 @@ namespace Allinone.Tests.Services
             // 护栏内、不重发请求）；仅当窗口内 ECU 沉默（不再回 0x78 也无最终响应）
             // → 传输层 P2* 窗口超时失败
             var stack = CreateStack();
-            (await stack.OpenAsync(0, new UdsConnectionConfig
+            (await stack.AsyncOpen(0, new UdsConnectionConfig
             {
                 RequestCanId = "0x7E0",
                 ResponseCanId = "0x7E8",
@@ -471,7 +471,7 @@ namespace Allinone.Tests.Services
             var pendingResponse = new byte[] { 0x03, 0x7F, 0x22, 0x78 };
             var receiveTimeouts = new List<int>();
             int receiveCount = 0;
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
                 .Returns((uint _, int _, CancellationToken _) =>
                     // ECU 连发 5 次 0x78（护栏内，不触发 ResponsePendingBudget 上限），随后沉默
@@ -479,13 +479,13 @@ namespace Allinone.Tests.Services
                         ? Task.FromResult(pendingResponse)
                         : throw new TimeoutException("响应超时 (mock)"));
             int sendCount = 0;
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback(() => Interlocked.Increment(ref sendCount));
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
             result.Success.Should().BeFalse();
@@ -505,7 +505,7 @@ namespace Allinone.Tests.Services
             // ISO 14229-2：ECU 连发 0x78 属长处理合法行为（总耗时可超 1×P2*，
             // 常见 0x27/0x31/0x34/0x36），客户端每次重启 P2* 窗口等待，最终正响应 → 成功
             var stack = CreateStack();
-            (await stack.OpenAsync(0, new UdsConnectionConfig
+            (await stack.AsyncOpen(0, new UdsConnectionConfig
             {
                 RequestCanId = "0x7E0",
                 ResponseCanId = "0x7E8",
@@ -515,7 +515,7 @@ namespace Allinone.Tests.Services
 
             int receiveCount = 0;
             var receiveTimeouts = new List<int>();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
                 .Returns((uint _, int _, CancellationToken _) =>
                 {
@@ -525,7 +525,7 @@ namespace Allinone.Tests.Services
                         : Task.FromResult(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
                 });
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
             result.Success.Should().BeTrue("ECU 连发 0x78 后的最终正响应应被接受");
@@ -538,13 +538,13 @@ namespace Allinone.Tests.Services
         public async Task ExecuteAsync_Nrc78_Cancellation_ReturnsPromptly()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 第一次响应 0x78，之后挂起等待最终响应
             var pendingResponse = new byte[] { 0x03, 0x7F, 0x22, 0x78 };
             var hangGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             int call = 0;
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns((uint _, int _, CancellationToken ct) =>
                 {
                     if (Interlocked.Increment(ref call) == 1) return Task.FromResult(pendingResponse);
@@ -556,7 +556,7 @@ namespace Allinone.Tests.Services
 
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }, ct: cts.Token)
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }, ct: cts.Token)
                 .WaitAsync(TimeSpan.FromSeconds(5));
 
             result.Success.Should().BeFalse();
@@ -572,9 +572,9 @@ namespace Allinone.Tests.Services
         public async Task RequestSecurityAccess_CancellationDuringTransport_CompletesPendingRow()
         {
             // 回归：0x27 种子/密钥等待期间取消——已上屏的 Pending 行必须补全终态，
-            // 不得永久停在"等待响应"（与 ExecuteAsync 的取消语义对齐）
+            // 不得永久停在"等待响应"（与 AsyncExecute 的取消语义对齐）
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
@@ -582,15 +582,15 @@ namespace Allinone.Tests.Services
             // 确定性取消：Pending 行发布后在发送瞬间取消 token，
             // 接收等待随即抛 OperationCanceledException
             using var cts = new CancellationTokenSource();
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Callback(() => cts.Cancel())
                 .Returns(Task.CompletedTask);
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns<uint, int, CancellationToken>((_, _, t) =>
                     Task.FromException<byte[]>(new OperationCanceledException(t)));
 
-            var result = await stack.RequestSecurityAccessAsync(
+            var result = await stack.AsyncRequestSecurityAccess(
                     SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR, cts.Token)
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -609,16 +609,16 @@ namespace Allinone.Tests.Services
         public async Task RequestSecurityAccess_ShortNonZeroSeed_ReturnsFailure_AndLocksSecurity()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 0x27 01 种子响应：SF [0x03, 0x67, 0x01, 0x01]——1 字节非零种子 {0x01}
             // （AVATR 算法 BytesToUInt 要求 ≥4 字节 → ArgumentException → 管理边界转 Fail）
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x03, 0x67, 0x01, 0x01 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
-            var result = await stack.RequestSecurityAccessAsync(
+            var result = await stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse("1 字节非零种子导致算法计算失败，应返回 Fail 结果而非异常逃逸");
@@ -634,14 +634,14 @@ namespace Allinone.Tests.Services
             // P2-10：种子响应 level 与请求不匹配（请求 Level1=0x01，响应 67 03 ...）——
             // 必须视为响应异常（Fail + Locked），不得误当"已解锁"跳过密钥验证
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             responseQueue.Enqueue(new byte[] { 0x05, 0x67, 0x03, 0x12, 0x34, 0x56 }); // level 3 与请求不符
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responseQueue.Dequeue());
 
-            var result = await stack.RequestSecurityAccessAsync(
+            var result = await stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse("level 不匹配必须视为响应异常");
@@ -659,19 +659,19 @@ namespace Allinone.Tests.Services
             //  2) 一次失败即放弃，并恢复 ECU 状态（重新发送 0x10 会话控制，ISO 14229-1：
             //     会话切换重置安全访问状态，清除半开 Seed 握手）。
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
-            // 捕获总线上的全部发送帧；RequestSeed 与恢复 0x10 均会触发 SendAsync
+            // 捕获总线上的全部发送帧；RequestSeed 与恢复 0x10 均会触发 AsyncSend
             var sentFrames = new List<byte[]>();
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) => sentFrames.Add(data))
                 .Returns(Task.CompletedTask);
-            // RequestSeed 无响应（P2 超时）——ReceiveAsync 直接抛 TimeoutException
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            // RequestSeed 无响应（P2 超时）——AsyncReceive 直接抛 TimeoutException
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new TimeoutException("响应超时 (50ms)"));
 
-            var result = await stack.RequestSecurityAccessAsync(
+            var result = await stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse("RequestSeed 超时必须返回失败（不重试）");
@@ -704,17 +704,17 @@ namespace Allinone.Tests.Services
             // 修复：OnDiagnosticEvent 必须在复位延迟之前发布——诊断行即时上屏，
             // 延迟仅用于串行化后续请求。验证事件在 P3 复位延迟完成前触发。
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 0x11 0x01 正响应：SF [0x02, 0x51, 0x01]
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new byte[] { 0x02, 0x51, 0x01 });
 
             var eventFiredAt = DateTime.MinValue;
             stack.DiagnosticEvent += (_, _) => { eventFiredAt = DateTime.Now; };
 
             var start = DateTime.Now;
-            var result = await stack.ExecuteAsync(0x11, subFunction: 0x01)
+            var result = await stack.AsyncExecute(0x11, subFunction: 0x01)
                 .WaitAsync(TimeSpan.FromSeconds(5));
 
             result.Success.Should().BeTrue("0x11 0x01 正响应应成功");
@@ -730,21 +730,21 @@ namespace Allinone.Tests.Services
         [Fact]
         public async Task ExecuteAsync_QueuedAndCancelled_ReturnsFailureResult_NotThrows()
         {
-            // P2-18：排队阶段取消（AcquireAsync 抛 OCE）与传输阶段取消语义统一——
+            // P2-18：排队阶段取消（AsyncAcquire 抛 OCE）与传输阶段取消语义统一——
             // 返回失败结果而非裸抛 OCE
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 第一个请求持锁挂起（等待响应）
             var responseGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(responseGate.Task);
-            var first = stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var first = stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
             await Task.Delay(100);
 
             // 第二个请求排队等待执行权 → 取消 → 必须返回失败结果（不抛 OCE）
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
-            var second = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }, ct: cts.Token)
+            var second = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }, ct: cts.Token)
                 .WaitAsync(TimeSpan.FromSeconds(5));
 
             second.Success.Should().BeFalse("排队取消应返回失败结果而非抛 OCE（P2-18 语义统一）");
@@ -764,21 +764,21 @@ namespace Allinone.Tests.Services
         public async Task TesterPresent_StopWaitsForLoopExit_TickCountStopsGrowing()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 计数每次 0x3E 发送（tick）
             int tickCount = 0;
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback(() => Interlocked.Increment(ref tickCount));
 
-            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
+            await stack.AsyncStartTesterPresent(TimeSpan.FromMilliseconds(20));
             await Task.Delay(200);
             tickCount.Should().BeGreaterThan(0, "循环应在运行并发送 0x3E");
 
             // Stop 返回时循环必须已退出——计数不再增长
-            await stack.StopTesterPresentAsync();
+            await stack.AsyncStopTesterPresent();
             int afterStop = tickCount;
             await Task.Delay(200);
             tickCount.Should().Be(afterStop, "Stop 等待循环退出后，不应再有 tick 发送");
@@ -789,20 +789,20 @@ namespace Allinone.Tests.Services
         public async Task TesterPresent_Start_SendsFirstFrameImmediately()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             int tickCount = 0;
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback(() => Interlocked.Increment(ref tickCount));
 
             // 周期 5s：若仍沿用 PeriodicTimer「首拍在间隔之后」语义，200ms 内不应有任何帧
-            await stack.StartTesterPresentAsync(TimeSpan.FromSeconds(5));
+            await stack.AsyncStartTesterPresent(TimeSpan.FromSeconds(5));
             await Task.Delay(200);
 
             tickCount.Should().BeGreaterOrEqualTo(1, "启动后应立即发送首帧 0x3E 80，不等待一个周期");
-            await stack.StopTesterPresentAsync();
+            await stack.AsyncStopTesterPresent();
             stack.Dispose();
         }
 
@@ -810,21 +810,21 @@ namespace Allinone.Tests.Services
         public async Task TesterPresent_RapidStartStop_NoResidualLoop()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             int tickCount = 0;
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback(() => Interlocked.Increment(ref tickCount));
 
             // Start→Start→Stop 快速切换：Start 幂等停旧 + Stop 等待退出，不得残留双循环
-            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
-            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
+            await stack.AsyncStartTesterPresent(TimeSpan.FromMilliseconds(20));
+            await stack.AsyncStartTesterPresent(TimeSpan.FromMilliseconds(20));
             await Task.Delay(100);
-            await stack.StopTesterPresentAsync();
+            await stack.AsyncStopTesterPresent();
 
-            // Stop 返回瞬间可能仍有一个已派发的 SendAsync 回调在并发执行（并行用例抢占 CPU 时更明显），
+            // Stop 返回瞬间可能仍有一个已派发的 AsyncSend 回调在并发执行（并行用例抢占 CPU 时更明显），
             // 先等待计数稳定，再断言此后不再增长
             int afterStop = Volatile.Read(ref tickCount);
             var stabilizeDeadline = DateTime.UtcNow.AddSeconds(1);
@@ -855,15 +855,15 @@ namespace Allinone.Tests.Services
                 .Callback(() => Interlocked.Increment(ref errorCount));
 
             var stack = CreateStack(logMock.Object);
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             int tickCount = 0;
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback(() => Interlocked.Increment(ref tickCount));
 
-            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20));
+            await stack.AsyncStartTesterPresent(TimeSpan.FromMilliseconds(20));
             await Task.Delay(100);
             tickCount.Should().BeGreaterThan(0);
 
@@ -880,10 +880,10 @@ namespace Allinone.Tests.Services
         public async Task TesterPresent_ExternalCancellation_StopsLoop()
         {
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             using var cts = new CancellationTokenSource();
-            await stack.StartTesterPresentAsync(TimeSpan.FromMilliseconds(20), cts.Token);
+            await stack.AsyncStartTesterPresent(TimeSpan.FromMilliseconds(20), cts.Token);
             await Task.Delay(100);
             stack.IsTesterPresentRunning.Should().BeTrue("启动后运行中");
 
@@ -901,21 +901,21 @@ namespace Allinone.Tests.Services
             // 批量执行点停止：在途请求在传输等待中被 ct 取消——
             // 预期控制流：返回结果对象（TransportError 含"取消"），不触发 StackError 事件
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             int stackErrorCount = 0;
             stack.StackError += (_, _) => stackErrorCount++;
 
             using var cts = new CancellationTokenSource();
 
-            // ReceiveAsync 挂起（模拟等待 ECU 响应中），收到取消时抛 OperationCanceledException
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            // AsyncReceive 挂起（模拟等待 ECU 响应中），收到取消时抛 OperationCanceledException
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns<uint, int, CancellationToken>((_, _, token) => Task.FromException<byte[]>(
                     new OperationCanceledException(token)));
 
             // 用户点击停止：令牌取消后才发起请求，传输等待中被中断
             cts.Cancel();
-            var result = await stack.ExecuteAsync(0x2F, subFunction: 0x03,
+            var result = await stack.AsyncExecute(0x2F, subFunction: 0x03,
                 dataIdentifier: new byte[] { 0x1C, 0x25 }, ct: cts.Token);
 
             result.Should().NotBeNull();
@@ -932,10 +932,10 @@ namespace Allinone.Tests.Services
             // 回归：0x11 正响应已发布并补全行后，P3 复位等待被取消——
             // 取消只能终止等待，不得再补发"请求执行被取消"造成同一请求两条矛盾终态行
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 0x11 03 软复位正响应：SF [0x02, 0x51, 0x03]
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new byte[] { 0x02, 0x51, 0x03 });
 
             var entries = new List<UdsLogEntry>();
@@ -943,7 +943,7 @@ namespace Allinone.Tests.Services
 
             // P3 软复位等待 500ms，150ms 时取消
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
-            var result = await stack.ExecuteAsync(0x11, subFunction: 0x03, ct: cts.Token)
+            var result = await stack.AsyncExecute(0x11, subFunction: 0x03, ct: cts.Token)
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
             result.Success.Should().BeTrue("P3 等待取消不影响已收到的正响应结果");
@@ -959,16 +959,16 @@ namespace Allinone.Tests.Services
             // DLC 实测回归：请求/响应 DLC 取自帧日志中实际收发帧的长度求和，
             // 而非按净荷长度推测（CAN FD 推测会漏掉物理层填充到 8 字节的规则）
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             // 经典 CAN SF 响应：04 62 F1 90 01（PCI=04 声明 4B 净荷）
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new byte[] { 0x04, 0x62, 0xF1, 0x90, 0x01 });
 
             UdsLogEntry? entry = null;
             stack.DiagnosticEvent += (_, e) => entry = e;
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
             result.Success.Should().BeTrue();
 
             entry.Should().NotBeNull("成功请求应发布 DiagnosticEvent");
@@ -988,18 +988,18 @@ namespace Allinone.Tests.Services
             // 多帧响应：ECU 发 FF → 测试端发流控帧（TX 30 xx）→ ECU 发 CF。
             // 响应列须按真实时间顺序串联 RX 帧与 TX 流控帧，与标准总线数据流逐帧一致。
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var received = new Queue<byte[]>();
             // FF：总长 10B，首帧携带 6B 净荷（62 F1 90 01 02 03，0x22 正响应）
             received.Enqueue(new byte[] { 0x10, 0x0A, 0x62, 0xF1, 0x90, 0x01, 0x02, 0x03 });
             // CF：补足剩余 4B（04 05 06 07）
             received.Enqueue(new byte[] { 0x21, 0x04, 0x05, 0x06, 0x07, 0x00, 0x00, 0x00 });
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => received.Dequeue());
 
             var sentFrames = new List<byte[]>();
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
                     (_, data, _, _, _, _) => sentFrames.Add(data))
@@ -1008,7 +1008,7 @@ namespace Allinone.Tests.Services
             var entries = new List<UdsLogEntry>();
             stack.DiagnosticEvent += (_, e) => entries.Add(e);
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
             result.Success.Should().BeTrue();
 
             entries.Should().HaveCount(2);
@@ -1047,24 +1047,24 @@ namespace Allinone.Tests.Services
             // 策略1：0x50 正响应广播 P2ServerMax=0x0032(50ms)、P2*ServerMax=0x000A(10×10ms=100ms)
             // → 后续 0x78 等待窗口 = 广播 P2*(100ms)，覆盖连接配置默认 5000ms
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             var responseQueue = new Queue<byte[]>();
             // SF（PCI=06，6B 净荷）: 50 03 00 32 00 0A（P2=50ms，P2*=100ms）
             responseQueue.Enqueue(new byte[] { 0x06, 0x50, 0x03, 0x00, 0x32, 0x00, 0x0A });
             responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 }); // 0x22 首个响应：0x78
             var receiveTimeouts = new List<int>();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
                 .Returns((uint _, int _, CancellationToken _) =>
                     responseQueue.Count > 0
                         ? Task.FromResult(responseQueue.Dequeue())
                         : throw new TimeoutException("响应超时 (mock)"));
 
-            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)
+            (await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended)
                 .WaitAsync(TimeSpan.FromSeconds(5))).Success.Should().BeTrue();
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
             result.Success.Should().BeFalse();
@@ -1082,7 +1082,7 @@ namespace Allinone.Tests.Services
             // 反向用例：截断的 0x50 响应（无时序参数字节）不得更新策略，
             // 保持连接配置的 0x78 等待窗口（P2StarTimeoutMs=150ms）
             var stack = CreateStack();
-            (await stack.OpenAsync(0, new UdsConnectionConfig
+            (await stack.AsyncOpen(0, new UdsConnectionConfig
             {
                 RequestCanId = "0x7E0",
                 ResponseCanId = "0x7E8",
@@ -1094,17 +1094,17 @@ namespace Allinone.Tests.Services
             responseQueue.Enqueue(new byte[] { 0x02, 0x50, 0x03 }); // 仅 SID+会话类型，无 P2/P2* 字节
             responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x22, 0x78 });
             var receiveTimeouts = new List<int>();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
                 .Returns((uint _, int _, CancellationToken _) =>
                     responseQueue.Count > 0
                         ? Task.FromResult(responseQueue.Dequeue())
                         : throw new TimeoutException("响应超时 (mock)"));
 
-            (await stack.ExecuteAsync(0x10, subFunction: (byte)SessionType.Extended)
+            (await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended)
                 .WaitAsync(TimeSpan.FromSeconds(5))).Success.Should().BeTrue();
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 })
                 .WaitAsync(TimeSpan.FromSeconds(10));
 
             result.Success.Should().BeFalse();
@@ -1122,10 +1122,10 @@ namespace Allinone.Tests.Services
         public async Task AdapterError_DiagnosticError_DoesNotRaiseStackError()
         {
             // 回归：适配器发送失败（DiagnosticError）只记文件日志，不发布 StackError——
-            // 诊断日志行由 ExecuteAsync 的 DiagnosticEvent 统一产出，
+            // 诊断日志行由 AsyncExecute 的 DiagnosticEvent 统一产出，
             // 否则呈现层会按"当前选中服务"追加一条无请求数据的空错误行。
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             int stackErrorCount = 0;
             stack.StackError += (_, _) => stackErrorCount++;
@@ -1143,7 +1143,7 @@ namespace Allinone.Tests.Services
         {
             // 通道生命周期错误仍须传递到上层（呈现层据 Kind 仅记文件日志）
             var stack = CreateStack();
-            (await stack.OpenAsync(0, 0x7E0, 0x7E8)).Should().BeTrue();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
 
             UdsStackError? raised = null;
             stack.StackError += (_, e) => raised = e;

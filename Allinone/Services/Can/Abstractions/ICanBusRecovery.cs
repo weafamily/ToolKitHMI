@@ -16,6 +16,6 @@ namespace Allinone.Services.Can.Abstractions
         /// 尝试从 BusOff 状态原地重启控制器。
         /// </summary>
         /// <returns>驱动已接受重启命令返回 true；通道未连接/不支持/调用失败返回 false。</returns>
-        Task<bool> TryRestartBusAsync(int channel, CancellationToken ct = default);
+        Task<bool> AsyncTryRestartBus(int channel, CancellationToken ct = default);
     }
 }

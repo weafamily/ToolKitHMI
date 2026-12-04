@@ -21,8 +21,8 @@ namespace Allinone.Tests.ViewModels
     /// <summary>
     /// AnalogDataViewModel 圆环动画异常路径回归测试。
     /// <para>
-    /// <c>AnimateRingAsync</c> 由 <c>TriggerRingAnimationIfNeeded</c> 以 fire-and-forget 方式启动
-    /// （<c>_ = AnimateRingAsync(card)</c>），故其内部异常必须自行分级处理：致命异常上抛，其余记
+    /// <c>AsyncAnimateRing</c> 由 <c>TriggerRingAnimationIfNeeded</c> 以 fire-and-forget 方式启动
+    /// （<c>_ = AsyncAnimateRing(card)</c>），故其内部异常必须自行分级处理：致命异常上抛，其余记
     /// Debug 后自吞，且 <c>finally</c> 复位 <c>IsRingAnimating</c>——否则动画标志一旦残留为 true，
     /// 该卡片后续所有 AD 值变化都会被 <c>TriggerRingAnimationIfNeeded</c> 永久跳过（动画静默失效）。
     /// </para>
@@ -119,7 +119,7 @@ namespace Allinone.Tests.ViewModels
         /// 使后续 AD 值变化仍能正常触发动画。
         /// </summary>
         [Fact]
-        public async Task AnimateRingAsync_SubscriberThrows_LogsDebugAndResetsIsRingAnimating()
+        public async Task AsyncAnimateRing_SubscriberThrows_LogsDebugAndResetsIsRingAnimating()
         {
             // Arrange：加载单信号配置并注册观察者
             var logMock = new Mock<ILogService>(MockBehavior.Loose);
@@ -145,7 +145,7 @@ namespace Allinone.Tests.ViewModels
             bool subscriberFired = false;
             card.PropertyChanged += (_, e) =>
             {
-                // 仅在动画首帧写入的属性上抛出：该写入位于 AnimateRingAsync 的 try 块内
+                // 仅在动画首帧写入的属性上抛出：该写入位于 AsyncAnimateRing 的 try 块内
                 if (e.PropertyName == nameof(AnalogDataCardModel.RingOpacity))
                 {
                     subscriberFired = true;
@@ -157,7 +157,7 @@ namespace Allinone.Tests.ViewModels
             await InjectRxAsync(observer!, 20);
 
             // Assert
-            subscriberFired.Should().BeTrue("异常须发生在 AnimateRingAsync 已进入动画之后，否则未覆盖目标路径");
+            subscriberFired.Should().BeTrue("异常须发生在 AsyncAnimateRing 已进入动画之后，否则未覆盖目标路径");
             ReadIsRingAnimating(card).Should().BeFalse(
                 "异常被自吞后 finally 必须复位 IsRingAnimating，否则该卡片后续动画被永久跳过");
             logMock.Verify(
@@ -227,7 +227,7 @@ namespace Allinone.Tests.ViewModels
             var tokenSeen = CancellationToken.None;
             var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
             loaderMock
-                .Setup(l => l.LoadAsync<AnalogFrameConfig>(
+                .Setup(l => l.AsyncLoad<AnalogFrameConfig>(
                     It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns<string, CancellationToken>((_, ct) =>
                 {
@@ -282,7 +282,7 @@ namespace Allinone.Tests.ViewModels
             {
                 File.WriteAllText(tempPath, ExternalAnalogJson, new System.Text.UTF8Encoding(false));
 
-                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(tempPath));
                 await reload;
 
                 vm.Cards.Should().HaveCount(2, "重载须按外部文件重建卡片（旧卡片已清空）");
@@ -317,7 +317,7 @@ namespace Allinone.Tests.ViewModels
             await WaitUntilAsync(() => vm.Cards.Count == 1, "默认（内嵌）配置未在超时内加载完成");
 
             var missingPath = Path.Combine(Path.GetTempPath(), $"AnalogMissing_{Guid.NewGuid():N}.json");
-            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(missingPath));
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(missingPath));
             await reload;
 
             vm.Cards.Should().ContainSingle("外部文件不可用时必须回退内嵌资源，不得清空页面");
@@ -340,7 +340,7 @@ namespace Allinone.Tests.ViewModels
                 new Mock<ICanServiceManager>(MockBehavior.Loose).Object,
                 CreateIsolatedLoader());
 
-            Func<Task> act = () => vm.ReloadConfigurationAsync("   ");
+            Func<Task> act = () => vm.AsyncReloadConfiguration("   ");
 
             var exception = await act.Should().ThrowAsync<ArgumentNullException>();
             exception.Which.ParamName.Should().Be("filePath");

@@ -40,13 +40,13 @@ namespace Allinone.Tests.Services
             var observer = new CountingObserver(3);
 
             receiver.AttachObserver(observer);
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await receiver.StartReceiveAsync(0);
-            await sender.StartReceiveAsync(0);
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
+            await sender.AsyncStartReceive(0);
 
             for (var i = 0; i < 3; i++)
-                (await sender.TransmitAsync(Msg(0x120 + (uint)i))).Should().BeTrue();
+                (await sender.AsyncTransmit(Msg(0x120 + (uint)i))).Should().BeTrue();
 
             await observer.Completion.WaitAsync(TimeSpan.FromSeconds(TimeoutMs));
 
@@ -69,13 +69,13 @@ namespace Allinone.Tests.Services
             using var sender = new VirtualCanService(session);
             using var receiver = new VirtualCanService(session);
 
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await receiver.StartReceiveAsync(0);
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
             receiver.SetReceiveFilters(0, new[] { CanFilter.IdMask(0x100, 0x7FF, false) });
 
-            (await sender.TransmitAsync(Msg(0x100))).Should().BeTrue();
-            (await sender.TransmitAsync(Msg(0x200))).Should().BeTrue();
+            (await sender.AsyncTransmit(Msg(0x100))).Should().BeTrue();
+            (await sender.AsyncTransmit(Msg(0x200))).Should().BeTrue();
 
             var metrics = receiver.GetMetricsSnapshot().Channels[0];
             metrics.RxFrames.Should().Be(2);
@@ -92,10 +92,10 @@ namespace Allinone.Tests.Services
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service);
 
             await using var manager = new CanServiceManager(factory.Object, null);
-            (await manager.ConnectChannelAsync(Cfg(0))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(Cfg(0))).Should().BeTrue();
 
             for (var i = 0; i < 5; i++)
-                (await manager.SendFrameAsync(Msg(0x130 + (uint)i))).IsSuccess.Should().BeTrue();
+                (await manager.AsyncSendFrame(Msg(0x130 + (uint)i))).IsSuccess.Should().BeTrue();
 
             var snapshot = manager.GetMetricsSnapshot();
             snapshot.Queue.Enqueued.Should().Be(5);
@@ -117,13 +117,13 @@ namespace Allinone.Tests.Services
             var observer = new CountingObserver(frames);
 
             receiver.AttachObserver(observer);
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await receiver.StartReceiveAsync(0);
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
 
             var sw = Stopwatch.StartNew();
             for (var i = 0; i < frames; i++)
-                (await sender.TransmitAsync(Msg((uint)(0x200 + (i & 0x7F))))).Should().BeTrue();
+                (await sender.AsyncTransmit(Msg((uint)(0x200 + (i & 0x7F))))).Should().BeTrue();
 
             await observer.Completion.WaitAsync(TimeSpan.FromSeconds(TimeoutMs));
             sw.Stop();

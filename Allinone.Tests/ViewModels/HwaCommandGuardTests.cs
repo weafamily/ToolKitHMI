@@ -25,9 +25,9 @@ namespace Allinone.Tests.ViewModels
 
         public HwaCommandGuardTests()
         {
-            // IHwaCanIdConfigProvider.LoadAsync 返回默认配置 + 硬编码来源（不影响命令守卫逻辑）
+            // IHwaCanIdConfigProvider.AsyncLoad 返回默认配置 + 硬编码来源（不影响命令守卫逻辑）
             _canIdConfigProviderMock
-                .Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncLoad(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HwaCanIdConfigLoadResult
                 {
                     Config = HwaCanIdConfig.Default,

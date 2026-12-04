@@ -115,7 +115,7 @@ namespace Allinone.ViewModels
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _configLoader = configLoader ?? throw new ArgumentNullException(nameof(configLoader));
             LoadExternalConfigCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(LoadExternalConfigAsync, OnCommandFailure));
+                async () => await AsyncCommandGuard.AsyncRun(AsyncLoadExternalConfig, OnCommandFailure));
             LogDebug($"[{nameof(InputDataViewModel)}] 构造函数");
             // 配置加载延迟到 OnNavigatedTo（异步读文件，避免阻塞 UI 线程）
         }
@@ -126,14 +126,14 @@ namespace Allinone.ViewModels
         /// 配置加载/重载共享核心：重置卡片与映射表，按来源加载并重建 CanId → 信号解析映射表。
         /// <para>来源由 <paramref name="filePath"/> 决定：null 走内嵌资源（页面默认来源），
         /// 非 null 走右键菜单选定的外部文件（不可用时由加载器回退内嵌资源）。</para>
-        /// <see cref="OnNavigatedTo"/> 与 <see cref="ReloadConfigurationAsync"/> 均只经此核心，
+        /// <see cref="OnNavigatedTo"/> 与 <see cref="AsyncReloadConfiguration"/> 均只经此核心，
         /// 保证两条入口的重置、加载与重建逻辑完全一致。
         /// </summary>
         /// <param name="cancellationToken">取消令牌；导航离开/销毁或重载被取代时取消（AGENTS §11.3）</param>
         /// <param name="filePath">外部配置文件路径；null 表示使用内嵌资源</param>
         /// <exception cref="OperationCanceledException">调用方已取消加载——向上传播，
         /// 由调用方的异步边界统一处理（AGENTS §3.4）</exception>
-        private async Task ReloadCoreAsync(CancellationToken cancellationToken, string? filePath)
+        private async Task AsyncReloadCore(CancellationToken cancellationToken, string? filePath)
         {
             // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
@@ -149,8 +149,8 @@ namespace Allinone.ViewModels
                 // P1-1：读文件与解析整条链路纳入 try——非致命异常在此收敛为"加载失败"，
                 // 不使其逃出 async void OnNavigatedTo 落到全局异常处理器
                 var result = filePath == null
-                    ? await _configLoader.LoadAsync<InputFrameConfig>(EmbeddedConfigResource, cancellationToken)
-                    : await _configLoader.LoadFromFileAsync<InputFrameConfig>(
+                    ? await _configLoader.AsyncLoad<InputFrameConfig>(EmbeddedConfigResource, cancellationToken)
+                    : await _configLoader.AsyncLoadFromFile<InputFrameConfig>(
                         filePath, EmbeddedConfigResource, cancellationToken);
                 LogConfigLoadResult(result);
 
@@ -259,14 +259,14 @@ namespace Allinone.ViewModels
         /// 以外部配置文件重载信号配置（右键菜单选定文件后的入口，公开以便测试直接驱动）。
         /// <para>
         /// 守卫壳与 <see cref="OnNavigatedTo"/> 同构：进入激活会话 → 换新取消源（旧源取消释放）
-        /// → 经 <see cref="ReloadCoreAsync"/> 加载 → CAS 收尾；重载期间导航离开/销毁即取消在途加载，
+        /// → 经 <see cref="AsyncReloadCore"/> 加载 → CAS 收尾；重载期间导航离开/销毁即取消在途加载，
         /// 续体不写已失活页面的状态（AGENTS §3.4 / §11.3）。
         /// </para>
         /// 文件不可用时由加载器回退内嵌资源，语义与默认加载一致。
         /// </summary>
         /// <param name="filePath">外部配置文件路径（由文件对话框选定）</param>
         /// <exception cref="ArgumentNullException"><paramref name="filePath"/> 为 null 或空白</exception>
-        public async Task ReloadConfigurationAsync(string filePath)
+        public async Task AsyncReloadConfiguration(string filePath)
         {
             if (string.IsNullOrWhiteSpace(filePath))
                 throw new ArgumentNullException(nameof(filePath));
@@ -286,7 +286,7 @@ namespace Allinone.ViewModels
 
             try
             {
-                await ReloadCoreAsync(loadCts.Token, filePath);
+                await AsyncReloadCore(loadCts.Token, filePath);
             }
             finally
             {
@@ -308,7 +308,7 @@ namespace Allinone.ViewModels
         /// 右键菜单命令体：弹出"选择 JSON 配置文件"对话框，选定后以该文件重载配置。
         /// 用户取消选择则不做任何操作（静默返回，不改变当前卡片）。
         /// </summary>
-        private async Task LoadExternalConfigAsync()
+        private async Task AsyncLoadExternalConfig()
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
@@ -321,7 +321,7 @@ namespace Allinone.ViewModels
 
             if (dialog.ShowDialog() != true) return; // 用户取消
 
-            await ReloadConfigurationAsync(dialog.FileName);
+            await AsyncReloadConfiguration(dialog.FileName);
         }
 
         /// <summary>命令体异常兜底（<see cref="AsyncCommandGuard"/>）：仅记日志，不弹窗（AGENTS §14.3）</summary>
@@ -353,7 +353,7 @@ namespace Allinone.ViewModels
             try
             {
                 // 先异步加载内嵌配置（不阻塞 UI 线程），加载完成后再注册观察者
-                await ReloadCoreAsync(loadCts.Token, null);
+                await AsyncReloadCore(loadCts.Token, null);
             }
             catch (OperationCanceledException)
             {

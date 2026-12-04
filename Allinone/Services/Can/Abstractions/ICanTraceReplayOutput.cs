@@ -21,6 +21,6 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="channelOverride">可选的通道覆盖（null = 使用帧记录通道）</param>
         /// <param name="cancellationToken">取消令牌（停止回放时触发）</param>
         /// <returns>true 表示输出成功；false 计入失败帧数但不中断回放。</returns>
-        Task<bool> EmitAsync(CanTraceFrame frame, int? channelOverride, CancellationToken cancellationToken);
+        Task<bool> AsyncEmit(CanTraceFrame frame, int? channelOverride, CancellationToken cancellationToken);
     }
 }

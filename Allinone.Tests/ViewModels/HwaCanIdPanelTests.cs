@@ -39,9 +39,9 @@ namespace Allinone.Tests.ViewModels
 
         public HwaCanIdPanelTests()
         {
-            // LoadAsync 返回硬编码默认（构造后 OnNavigatedTo 才异步加载，这里不参与断言）
+            // AsyncLoad 返回硬编码默认（构造后 OnNavigatedTo 才异步加载，这里不参与断言）
             _canIdConfigProviderMock
-                .Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncLoad(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HwaCanIdConfigLoadResult
                 {
                     Config = HwaCanIdConfig.Default,
@@ -71,7 +71,7 @@ namespace Allinone.Tests.ViewModels
 
         private static Task InvokeParseAsync(HwaCodeGenerationViewModel vm)
         {
-            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteParseAsync",
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("AsyncExecuteParse",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             return (Task)method.Invoke(vm, null)!;
         }
@@ -107,7 +107,7 @@ namespace Allinone.Tests.ViewModels
         /// 故断言"编辑帧单元格 → 防抖自动重新生成"的用例须传 true。</param>
         private async Task<HwaCodeGenerationViewModel> ParseMembersAsync(List<EnumMemberModel> members, bool uiThreadVm = false)
         {
-            _codeGenServiceMock.Setup(s => s.ParseAsync(
+            _codeGenServiceMock.Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -209,7 +209,7 @@ namespace Allinone.Tests.ViewModels
         // ─────────────── 回归：面板展开时解析完成 → 预览即时同步（无需重开面板） ───────────────
 
         [Fact]
-        public async Task ExecuteParseAsync_PanelVisible_RefreshesCanIdPreviewImmediately()
+        public async Task AsyncExecuteParse_PanelVisible_RefreshesCanIdPreviewImmediately()
         {
             // Arrange：130 Input + 100 Output → Input 3 帧（帧0=0x5FF/帧1=0x5FE/帧2=0x5FD），
             // Output 2 帧（帧1=0x6FE），Rx 2 帧（帧1=0x5F1，非 PWM 100 成员=13 字节 → 2 帧）
@@ -595,11 +595,11 @@ namespace Allinone.Tests.ViewModels
             vm.SaveCommand.CanExecute().Should().BeTrue("校验通过允许保存");
         }
 
-        /// <summary>触发私有 ExecuteGenerateAsync（后台线程生成），等待其完成后使 GeneratedCode 非空
+        /// <summary>触发私有 AsyncExecuteGenerate（后台线程生成），等待其完成后使 GeneratedCode 非空
         ///（模拟"未点校验直接生成/保存"）。</summary>
         private static async Task InvokeGenerate(HwaCodeGenerationViewModel vm)
         {
-            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerateAsync",
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("AsyncExecuteGenerate",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             await (Task)method.Invoke(vm, null)!;
         }
@@ -701,7 +701,7 @@ namespace Allinone.Tests.ViewModels
         public async Task ClearFiles_AfterFrameEdit_RestoresConfigChainDefaults()
         {
             // Arrange：Provider 返回非默认配置（InputMonitorBaseId=0x600），模拟 OnNavigatedTo 加载配置链默认
-            _canIdConfigProviderMock.Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+            _canIdConfigProviderMock.Setup(p => p.AsyncLoad(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HwaCanIdConfigLoadResult
                 {
                     Config = new HwaCanIdConfig { InputMonitorBaseId = 0x600 },
@@ -710,7 +710,7 @@ namespace Allinone.Tests.ViewModels
                 });
             var vm = CreateVm();
 
-            // Arrange：加载文件并解析——ExecuteParseAsync 内 Enter 激活 ActivationScope，
+            // Arrange：加载文件并解析——AsyncExecuteParse 内 Enter 激活 ActivationScope，
             // 使 OnNavigatedTo 的 IsActive 代际校验通过（直接调用无导航时 scope 未激活）
             await DispatcherHelper.InvokeAsync(() => vm.LoadFiles(new[] { _tempHeader }));
             Task? parseTask = null;

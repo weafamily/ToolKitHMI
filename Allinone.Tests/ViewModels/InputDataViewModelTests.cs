@@ -148,7 +148,7 @@ namespace Allinone.Tests.ViewModels
             {
                 File.WriteAllBytes(tempPath, System.Text.Encoding.Latin1.GetBytes(json));
 
-                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(tempPath));
                 await reload;
 
                 vm.Cards.Should().HaveCount(1, "重载须按外部文件重建卡片（旧卡片的 10,000 张已清空）");
@@ -378,7 +378,7 @@ namespace Allinone.Tests.ViewModels
             var tokenSeen = CancellationToken.None;
             var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
             loaderMock
-                .Setup(l => l.LoadAsync<InputFrameConfig>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(l => l.AsyncLoad<InputFrameConfig>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns<string, CancellationToken>((_, ct) =>
                 {
                     loaderCalled = true;
@@ -422,7 +422,7 @@ namespace Allinone.Tests.ViewModels
             await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "默认配置未在超时内加载完成");
             await WaitUntilAsync(() => attachCount.Value >= 1, "观察者未在超时内注册");
 
-            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(FixtureConfigPath));
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(FixtureConfigPath));
             await reload;
 
             vm.Cards.Should().HaveCount(SignalCount, "重载须按外部文件重建全部卡片");
@@ -449,7 +449,7 @@ namespace Allinone.Tests.ViewModels
             await WaitUntilAsync(() => vm.Cards.Count >= SignalCount, "默认配置未在超时内加载完成");
 
             var missingPath = Path.Combine(Path.GetTempPath(), $"InputMissing_{Guid.NewGuid():N}.json");
-            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(missingPath));
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(missingPath));
             await reload;
 
             vm.Cards.Should().HaveCount(SignalCount, "文件不可用须回退内嵌源并按内嵌配置重建卡片");
@@ -471,7 +471,7 @@ namespace Allinone.Tests.ViewModels
                 new Mock<ICanServiceManager>(MockBehavior.Loose).Object,
                 CreateFixtureLoader());
 
-            var act = async () => await vm.ReloadConfigurationAsync("   ");
+            var act = async () => await vm.AsyncReloadConfiguration("   ");
 
             await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("filePath");
         }
@@ -488,7 +488,7 @@ namespace Allinone.Tests.ViewModels
             var tokenSeen = CancellationToken.None;
             var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
             loaderMock
-                .Setup(l => l.LoadFromFileAsync<InputFrameConfig>(
+                .Setup(l => l.AsyncLoadFromFile<InputFrameConfig>(
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns<string, string, CancellationToken>((_, _, ct) =>
                 {
@@ -503,7 +503,7 @@ namespace Allinone.Tests.ViewModels
             var ctx = CreateContext();
 
             Task? reload = null;
-            await DispatcherHelper.InvokeAsync(() => { reload = vm.ReloadConfigurationAsync("C:\\cfg.json"); });
+            await DispatcherHelper.InvokeAsync(() => { reload = vm.AsyncReloadConfiguration("C:\\cfg.json"); });
             tokenSeen.CanBeCanceled.Should().BeTrue("重载必须收到可取消令牌（P1-2）");
 
             await DispatcherHelper.InvokeAsync(() => vm.OnNavigatedFrom(ctx));

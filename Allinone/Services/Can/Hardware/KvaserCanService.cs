@@ -303,7 +303,7 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 每通道监控计数（仅统计与 UI 提示，不做自动恢复）。
         /// 错误帧计数：canBusStatistics.errFrame 差分累加（硬件统计，覆盖自身发送未获
-        /// ACK 产生的错误帧——canRead 路径无此事件，见 GetErrorFrameCountAsync）。
+        /// ACK 产生的错误帧——canRead 路径无此事件，见 AsyncGetErrorFrameCount）。
         /// </summary>
         private sealed class CanChannelCounters
         {
@@ -395,7 +395,7 @@ namespace Allinone.Services.Can.Hardware
         // 仅控制"接收到的错误帧"是否进入 canRead 队列（canMSG_ERROR_FRAME），且官方
         // 默认已开启。注意：自身发送未获 ACK 不产生 canRead 错误帧事件（canMSGERR_*
         // 无 ACK 子类型）——错误帧计数信号源是 canBusStatistics.errFrame，见
-        // GetErrorFrameCountAsync。此处显式设置仅排除设备/驱动版本差异。
+        // AsyncGetErrorFrameCount。此处显式设置仅排除设备/驱动版本差异。
         private static readonly uint CANIOCTL_SET_ERROR_FRAMES_REPORTING =
             (uint)Canlib.canIOCTL_SET_ERROR_FRAMES_REPORTING;
 
@@ -561,7 +561,7 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
+        protected override async Task<bool> AsyncConnectHardware(CanChannelConfig config, CancellationToken ct)
         {
             lock (_channels)
             {
@@ -691,7 +691,7 @@ namespace Allinone.Services.Can.Hardware
                     // 仅影响"接收到的错误帧"进入 canRead 队列（用于接收侧异常告警日志），
                     // 官方默认即开启，此处经原生 P/Invoke 显式设置以排除设备/驱动版本差异。
                     // 注意：RX ACK Error 计数的信号源是 canBusStatistics.errFrame 差分
-                    // （自身发送未获 ACK 无 canRead 事件），见 GetErrorFrameCountAsync。
+                    // （自身发送未获 ACK 无 canRead 事件），见 AsyncGetErrorFrameCount。
                     // 失败仅告警不阻断连接（不影响收发主流程）。
                     int errFramesArg = 1;
                     var errFramesResult = canIoCtlNative(
@@ -885,7 +885,7 @@ namespace Allinone.Services.Can.Hardware
         /// P2-2：BusOff 原地重启。CANlib 语义为“bus off 后再次 canBusOn 即可重启控制器”；
         /// 通道已关闭/未连接时返回 false，由 Manager 回退为断开重连。
         /// </summary>
-        public Task<bool> TryRestartBusAsync(int channel, CancellationToken ct = default)
+        public Task<bool> AsyncTryRestartBus(int channel, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
 
@@ -1001,10 +1001,10 @@ namespace Allinone.Services.Can.Hardware
                 _log?.Warn($"[Kvaser] 通道 {channel} 设置硬件接收过滤失败: {status}（回退软件过滤）");
         }
 
-        protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
-            => DisconnectHardwareTrackedAsync(channel, null, ct);
+        protected override Task AsyncDisconnectHardware(int channel, CancellationToken ct)
+            => AsyncDisconnectHardwareTracked(channel, null, ct);
 
-        protected override async Task DisconnectHardwareTrackedAsync(int channel, Action<CanCloseStage>? report, CancellationToken ct)
+        protected override async Task AsyncDisconnectHardwareTracked(int channel, Action<CanCloseStage>? report, CancellationToken ct)
         {
             ChannelRuntime? rt;
             lock (_channels)
@@ -1017,10 +1017,10 @@ namespace Allinone.Services.Can.Hardware
             rt.FailPendingAcks();
 
             // 超时只能停止观察；持有原生租约期间绝不并发执行 canBusOff/canClose。
-            var drained = rt.Calls.CloseAsync();
+            var drained = rt.Calls.AsyncClose();
             rt.Cts?.Cancel();
             var stage = CanCloseStage.DrainingNativeCalls;
-            async Task ObserveAsync(Task task)
+            async Task AsyncObserve(Task task)
             {
                 if (report == null) await task.WaitAsync(_receiveExitTimeout, CancellationToken.None).ConfigureAwait(false);
                 else await task.ConfigureAwait(false);
@@ -1028,13 +1028,13 @@ namespace Allinone.Services.Can.Hardware
             try
             {
                 report?.Invoke(stage);
-                await ObserveAsync(drained).ConfigureAwait(false);
+                await AsyncObserve(drained).ConfigureAwait(false);
                 stage = CanCloseStage.WaitingForReceiveExit;
                 report?.Invoke(stage);
-                await ObserveAsync(WaitReceiveExitAsync(rt)).ConfigureAwait(false);
+                await AsyncObserve(AsyncWaitReceiveExit(rt)).ConfigureAwait(false);
                 stage = CanCloseStage.DisconnectingDriver;
                 report?.Invoke(stage);
-                await ObserveAsync(GetOrStartCloseTask(rt, channel, report)).ConfigureAwait(false);
+                await AsyncObserve(GetOrStartCloseTask(rt, channel, report)).ConfigureAwait(false);
             }
             catch (TimeoutException)
             {
@@ -1084,7 +1084,7 @@ namespace Allinone.Services.Can.Hardware
             lock (_channels) return _channels.Keys.ToArray();
         }
 
-        private async Task WaitReceiveExitAsync(ChannelRuntime rt)
+        private async Task AsyncWaitReceiveExit(ChannelRuntime rt)
         {
             if (rt.ReceiveTask == null) return;
             try { await rt.ReceiveTask.ConfigureAwait(false); }
@@ -1495,7 +1495,7 @@ namespace Allinone.Services.Can.Hardware
             return false;
         }
 
-        protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
+        protected override Task AsyncStartReceiveHardware(int channel, CancellationToken ct)
         {
             ChannelRuntime? rt;
             lock (_channels)
@@ -1674,7 +1674,7 @@ namespace Allinone.Services.Can.Hardware
 
                                     // NERR 锁存跟随实际状态，避免只出现在错误帧上的 NERR 让锁存永远无法复位。
                                     rt.NerrLatched = isNerr;
-                                    // 仅告警不再计数：errFrame 差分累加（GetErrorFrameCountAsync）
+                                    // 仅告警不再计数：errFrame 差分累加（AsyncGetErrorFrameCount）
                                     // 已覆盖全部错误帧。日志由基类 FireBusError 统一采样
                                     //（首次 + 每 256 次一条 Warn），避免故障总线刷屏。
                                     long seq = Interlocked.Increment(ref rt.ErrorFrameEntriesReported);
@@ -1877,7 +1877,7 @@ namespace Allinone.Services.Can.Hardware
             return Task.CompletedTask;
         }
 
-        protected override async Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+        protected override async Task AsyncStopReceiveHardware(int channel, CancellationToken ct)
         {
             ChannelRuntime? rt;
             lock (_channels)
@@ -1910,13 +1910,13 @@ namespace Allinone.Services.Can.Hardware
             || status == Canlib.canStatus.canERR_NOTINITIALIZED
             || status == Canlib.canStatus.canERR_NOCHANNELS;
 
-        protected override async Task<TransmitResult> OnTransmitAsync(
+        protected override async Task<TransmitResult> AsyncOnTransmit(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
         {
             if (!options.WaitForAck)
-                return await base.OnTransmitAsync(channel, message, options, ct);
+                return await base.AsyncOnTransmit(channel, message, options, ct);
 
-            return await TransmitWaitAckAsync(channel, message, options, ct);
+            return await AsyncTransmitWaitAck(channel, message, options, ct);
         }
 
         /// <summary>
@@ -1928,7 +1928,7 @@ namespace Allinone.Services.Can.Hardware
         /// TXACK 帧（canIOCTL_SET_TXACK 已开启），确认到达才返回 BusAck。
         /// TXACK 未开启时降级为 canWrite + Queued，不阻断发送。
         /// </summary>
-        private async Task<TransmitResult> TransmitWaitAckAsync(
+        private async Task<TransmitResult> AsyncTransmitWaitAck(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
         {
             ChannelRuntime? rt;
@@ -1942,7 +1942,7 @@ namespace Allinone.Services.Can.Hardware
             {
                 if (Interlocked.Exchange(ref _ackFallbackLogged, 1) == 0)
                     _log?.Warn("[Kvaser] 通道未启用 TXACK 回送，WaitForAck 降级为 canWrite（Queued）");
-                return await base.OnTransmitAsync(channel, message, options, ct);
+                return await base.AsyncOnTransmit(channel, message, options, ct);
             }
 
             int flags = BuildTxFlags(message);
@@ -2313,7 +2313,7 @@ namespace Allinone.Services.Can.Hardware
             return (payload, canonicalLength);
         }
 
-        protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
+        protected override async Task<TransmitResult> AsyncOnTransmit(int channel, CanMessage message, CancellationToken ct)
         {
             ChannelRuntime? rt;
             lock (_channels)
@@ -2782,7 +2782,7 @@ namespace Allinone.Services.Can.Hardware
         /// P2-12：原生调用移入后台（原实现同步执行原生调用后返回 Task.FromResult——
         /// 调用方 await 时硬件调用已阻塞当前线程）
         /// </summary>
-        public override async Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<double> AsyncGetBusLoad(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 
@@ -2808,7 +2808,7 @@ namespace Allinone.Services.Can.Hardware
         /// 数据来自与总线负载共享的采样快照（受 <see cref="MinStatsSampleIntervalMs"/> 约束，非实时）；
         /// 优先使用 canReadStatus 状态位，状态位不可用时按 TEC/REC 阈值推算。
         /// </summary>
-        public override async Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 
@@ -2842,7 +2842,7 @@ namespace Allinone.Services.Can.Hardware
         /// 获取通道错误计数器快照（阶段 2B）。
         /// 未成功读取过（通道未连接/驱动不支持）时返回 null；数据为缓存快照，非实时。
         /// </summary>
-        public override async Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 
@@ -3034,7 +3034,7 @@ namespace Allinone.Services.Can.Hardware
                         try
                         {
                             int countersStatus = RunNative(channel, () => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr));
-                            // 阶段 2B：缓存到采样器，供 GetBusStateAsync / GetErrorCountersAsync 读取
+                            // 阶段 2B：缓存到采样器，供 AsyncGetBusState / AsyncGetErrorCounters 读取
                             sampler.LastTec = tec;
                             sampler.LastRec = rec;
                             sampler.LastOverrun = ovr;
@@ -3164,9 +3164,9 @@ namespace Allinone.Services.Can.Hardware
         /// FRAMES_REPORTING 仅影响接收侧错误帧且默认开启）——DUT 休眠停止应答时原
         /// canRead 计数路径恒为 0。改为 canBusStatistics.errFrame（硬件统计，busOn 起
         /// 累计）差分累加，与 TOSUN ACK_error（rawId=0xFFFFFFFF 幽灵帧计数）语义对齐。
-        /// 本节点 TXERR 上升沿事件另由 <see cref="GetLocalTxErrorCountAsync"/> 提供，不混入本计数。
+        /// 本节点 TXERR 上升沿事件另由 <see cref="AsyncGetLocalTxErrorCount"/> 提供，不混入本计数。
         /// </summary>
-        public override async Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             CanChannelCounters? ack;
@@ -3192,18 +3192,18 @@ namespace Allinone.Services.Can.Hardware
         /// Kvaser 的计数来自 <c>canBusStatistics.errFrame</c> 硬件统计差分，
         /// 正常路径即为 Statistics；未连接时沿用旧方法的 -1 并标记 Unknown。
         /// </summary>
-        public override async Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+        public override async Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(
             int channel,
             CancellationToken cancellationToken = default)
         {
-            long count = await GetErrorFrameCountAsync(channel, cancellationToken).ConfigureAwait(false);
+            long count = await AsyncGetErrorFrameCount(channel, cancellationToken).ConfigureAwait(false);
             return new CanErrorFrameCount(
                 count,
                 count < 0 ? CanErrorFrameCountSource.Unknown : CanErrorFrameCountSource.Statistics);
         }
 
         /// <summary>强制刷新诊断统计（错误发生后立即取新快照，绕过 1s 复用窗口）。</summary>
-        public override async Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task AsyncRefreshDiagnostics(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             await Task.Run(() => SampleBusStatistics(channel, force: true), cancellationToken);
@@ -3211,9 +3211,9 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 获取指定通道累计的本节点发送错误事件数（canSTAT_TXERR 上升沿）。
-        /// 与 <see cref="GetErrorFrameCountAsync"/> 分账：前者单位是事件，后者是总线错误帧。
+        /// 与 <see cref="AsyncGetErrorFrameCount"/> 分账：前者单位是事件，后者是总线错误帧。
         /// </summary>
-        public override async Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        public override async Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             CanChannelCounters? counters;
@@ -3236,13 +3236,13 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <inheritdoc />
-        protected override async Task DrainHardwareOperationsAsync()
+        protected override async Task AsyncDrainHardwareOperations()
         {
             ChannelRuntime[] channels;
             lock (_channels) channels = _channels.Values.ToArray();
             foreach (var rt in channels) rt.Cts?.Cancel();
-            await Task.WhenAll(channels.Select(rt => rt.Calls.CloseAsync())).ConfigureAwait(false);
-            await Task.WhenAll(channels.Select(WaitReceiveExitAsync)).ConfigureAwait(false);
+            await Task.WhenAll(channels.Select(rt => rt.Calls.AsyncClose())).ConfigureAwait(false);
+            await Task.WhenAll(channels.Select(AsyncWaitReceiveExit)).ConfigureAwait(false);
             foreach (var rt in channels)
             {
                 if (rt.CloseTask == null) continue;

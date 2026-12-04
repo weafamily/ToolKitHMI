@@ -27,7 +27,7 @@ namespace Allinone.Tests.Globals
             {
                 tasks[i] = Task.Run(async () =>
                 {
-                    using var handle = await gate.AcquireAsync();
+                    using var handle = await gate.AsyncAcquire();
                     lock (stateLock)
                     {
                         concurrent++;
@@ -46,8 +46,8 @@ namespace Allinone.Tests.Globals
         public async Task Close_WithSlowHolder_RejectsWaitersWithoutReportingDrain()
         {
             var gate = new AsyncExecutionGate();
-            using var holder = await gate.AcquireAsync();
-            var waiters = Enumerable.Range(0, 3).Select(_ => gate.AcquireAsync()).ToArray();
+            using var holder = await gate.AsyncAcquire();
+            var waiters = Enumerable.Range(0, 3).Select(_ => gate.AsyncAcquire()).ToArray();
             var close = gate.DisposeAsync().AsTask();
             foreach (var waiting in waiters)
                 await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(1)));
@@ -61,11 +61,11 @@ namespace Allinone.Tests.Globals
         public async Task DuplicateHandleRelease_DoesNotAdmitSecondHolder()
         {
             using var gate = new AsyncExecutionGate();
-            var old = await gate.AcquireAsync();
+            var old = await gate.AsyncAcquire();
             old.Dispose();
-            using var current = await gate.AcquireAsync();
+            using var current = await gate.AsyncAcquire();
             old.Dispose();
-            var waiting = gate.AcquireAsync();
+            var waiting = gate.AsyncAcquire();
             waiting.IsCompleted.Should().BeFalse();
             current.Dispose();
             using var next = await waiting.WaitAsync(TimeSpan.FromSeconds(1));
@@ -75,7 +75,7 @@ namespace Allinone.Tests.Globals
         public async Task Dispose_DrainsInFlightHolder_BeforeCompleting()
         {
             var gate = new AsyncExecutionGate();
-            using var holder = await gate.AcquireAsync();
+            using var holder = await gate.AsyncAcquire();
 
             var disposeTask = Task.Run(() => gate.Dispose());
             await Task.Delay(100);
@@ -93,7 +93,7 @@ namespace Allinone.Tests.Globals
             var gate = new AsyncExecutionGate();
             gate.Dispose();
 
-            var act = async () => await gate.AcquireAsync();
+            var act = async () => await gate.AsyncAcquire();
             await act.Should().ThrowAsync<ObjectDisposedException>();
         }
 
@@ -109,16 +109,16 @@ namespace Allinone.Tests.Globals
         public async Task Acquire_WhenCancelled_ThrowsOperationCanceled_AndDoesNotHold()
         {
             using var gate = new AsyncExecutionGate();
-            var holder = await gate.AcquireAsync();
+            var holder = await gate.AsyncAcquire();
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            var act = async () => await gate.AcquireAsync(cts.Token);
+            var act = async () => await gate.AsyncAcquire(cts.Token);
             await act.Should().ThrowAsync<OperationCanceledException>();
 
             // 取消后执行权仍可被后续获取（未被错误占用）——先释放持有者再获取
             holder.Dispose();
-            using var next = await gate.AcquireAsync();
+            using var next = await gate.AsyncAcquire();
         }
     }
 }

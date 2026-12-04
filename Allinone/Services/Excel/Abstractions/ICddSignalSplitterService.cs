@@ -24,6 +24,6 @@ namespace Allinone.Services.Excel
         /// <param name="filePath">SignalList Excel 绝对路径。</param>
         /// <param name="token">取消令牌。</param>
         /// <returns>拆分结果（含扁平信号列表与模块顺序）。</returns>
-        Task<CddSignalSplitResult> SplitByCddModuleAsync(string filePath, CancellationToken token = default);
+        Task<CddSignalSplitResult> AsyncSplitByCddModule(string filePath, CancellationToken token = default);
     }
 }

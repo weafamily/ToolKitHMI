@@ -63,7 +63,7 @@ namespace Allinone.Tests.Services
             var logMock = new Mock<ILogService>(MockBehavior.Loose);
             var service = new HwaCodeGenService(logMock.Object, new HeaderParser(), new DoutConfigParser());
 
-            var parseResult = await service.ParseAsync(hFiles, cFiles, CancellationToken.None);
+            var parseResult = await service.AsyncParse(hFiles, cFiles, CancellationToken.None);
             var generatedCode = service.Generate(
                 parseResult.Members, parseResult.DoutConfigByName, new CanFdStrategy(), "VIU");
 

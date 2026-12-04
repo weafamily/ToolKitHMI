@@ -77,9 +77,9 @@ namespace Allinone.Tests.Services
             return (service, rt, rtCts);
         }
 
-        private static async Task StartReceiveAsync(KvaserCanService service, int channel, CancellationToken ct)
+        private static async Task AsyncStartReceive(KvaserCanService service, int channel, CancellationToken ct)
         {
-            var method = typeof(KvaserCanService).GetMethod("StartReceiveHardwareAsync",
+            var method = typeof(KvaserCanService).GetMethod("AsyncStartReceiveHardware",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             await (Task)method.Invoke(service, [channel, ct])!;
         }
@@ -93,13 +93,13 @@ namespace Allinone.Tests.Services
             using var service = new KvaserCanService(_logMock.Object);
             var (_, rt, _) = InjectChannel(service);
             InjectFrameReader(service, [], this);
-            await service.StartReceiveAsync(0);
-            await service.StopReceiveAsync(0);
+            await service.AsyncStartReceive(0);
+            await service.AsyncStopReceive(0);
 
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             Func<int, int, byte[], int, int, Canlib.canStatus> write = (_, _, _, _, _) => Canlib.canStatus.canOK;
             typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
-            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+            var transmit = typeof(KvaserCanService).GetMethod("AsyncOnTransmit", flags,
                 [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
             var tx = (Task<TransmitResult>)transmit.Invoke(service,
                 [0, new CanMessage(0, 0, 1, new byte[] { 1 }, CanDirectionType.Tx), CancellationToken.None])!;
@@ -107,7 +107,7 @@ namespace Allinone.Tests.Services
             var received = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
             service.AttachObserver(ObserverExtensions.CreateMessageObserver("restart", (_, m) => received.TrySetResult(m.Id)));
             _script!.Enqueue(new ScriptedFrame(0x321, 0, Canlib.canMSG_STD, []));
-            await service.StartReceiveAsync(0);
+            await service.AsyncStartReceive(0);
             (await received.Task.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be(0x321);
             await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
         }
@@ -128,7 +128,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "timestamp-test", (_, msg) => data.TrySetResult(msg.TimestampUs)));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
             var timestamps = await Task.WhenAll(error.Task, data.Task).WaitAsync(TimeSpan.FromSeconds(5));
             (timestamps[1] - timestamps[0]).Should().Be(100_000,
@@ -156,7 +156,7 @@ namespace Allinone.Tests.Services
                 if (received.Count >= 2) done.TrySetResult();
             }));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -184,7 +184,7 @@ namespace Allinone.Tests.Services
                 if (received.Count >= 2) done.TrySetResult();
             }));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await GetReceiveTask(rt)!.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -215,7 +215,7 @@ namespace Allinone.Tests.Services
                 (_, msg) => received.Add(msg.Id)));
             service.BusError += (_, error) => errors.Add(error);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -255,7 +255,7 @@ namespace Allinone.Tests.Services
                     if (received.Count >= expected) completion.TrySetResult(true);
                 }));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -291,7 +291,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "zero-dlc-test", (_, msg) => completion.TrySetResult(msg)));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -318,7 +318,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "rtr-test", (_, msg) => completion.TrySetResult(msg)));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -352,7 +352,7 @@ namespace Allinone.Tests.Services
             var errors = new ConcurrentBag<CanBusError>();
             service.BusError += (_, e) => errors.Add(e);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -378,7 +378,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "classic-clamp-test", (_, msg) => completion.TrySetResult(msg)));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -402,7 +402,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "std-id-test", (_, msg) => received.Add(msg.Id)));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -558,7 +558,7 @@ namespace Allinone.Tests.Services
                 "undefined-entry", (_, msg) => received.Add(msg.Id)));
             service.BusError += (_, error) => errors.Add(error);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -584,7 +584,7 @@ namespace Allinone.Tests.Services
             var errors = new ConcurrentBag<CanBusError>();
             service.BusError += (_, error) => errors.Add(error);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -613,7 +613,7 @@ namespace Allinone.Tests.Services
             var errors = new ConcurrentBag<CanBusError>();
             service.BusError += (_, error) => errors.Add(error);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -640,7 +640,7 @@ namespace Allinone.Tests.Services
             var errors = new ConcurrentBag<CanBusError>();
             service.BusError += (_, error) => errors.Add(error);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -665,7 +665,7 @@ namespace Allinone.Tests.Services
             var errors = new ConcurrentBag<CanBusError>();
             service.BusError += (_, error) => errors.Add(error);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -733,7 +733,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "no-format", (_, msg) => received.Add(msg.Id)));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -761,7 +761,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "ts-regress", (_, msg) => received.Enqueue((msg.Id, msg.TimestampUs))));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -793,7 +793,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(ObserverExtensions.CreateMessageObserver(
                 "zero-ts", (_, msg) => received.Add(msg.Id)));
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));
@@ -826,7 +826,7 @@ namespace Allinone.Tests.Services
                 "undefined-msg", (_, msg) => received.Add(msg.Id)));
             service.BusError += (_, error) => errors.Add(error);
 
-            await StartReceiveAsync(service, 0, rtCts.Token);
+            await AsyncStartReceive(service, 0, rtCts.Token);
             var rxTask = GetReceiveTask(rt);
             if (rxTask != null) await rxTask.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(TimeSpan.FromMilliseconds(200));

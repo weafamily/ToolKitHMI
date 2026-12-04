@@ -31,7 +31,7 @@ namespace Allinone.Services.Can.Manager
                 : (long)(ttl.TotalSeconds * Stopwatch.Frequency);
         }
 
-        public Task<T> GetAsync(Func<CancellationToken, Task<T>> factory, CancellationToken ct, bool forceRefresh = false)
+        public Task<T> AsyncGet(Func<CancellationToken, Task<T>> factory, CancellationToken ct, bool forceRefresh = false)
         {
             Task<T> task;
             lock (_gate)
@@ -42,14 +42,14 @@ namespace Allinone.Services.Can.Manager
                 if (_inflight is { IsCompleted: false })
                     return _inflight.WaitAsync(ct);
 
-                _inflight = ExecuteAsync(factory);
+                _inflight = AsyncExecute(factory);
                 task = _inflight;
             }
 
             return task.WaitAsync(ct);
         }
 
-        private async Task<T> ExecuteAsync(Func<CancellationToken, Task<T>> factory)
+        private async Task<T> AsyncExecute(Func<CancellationToken, Task<T>> factory)
         {
             try
             {

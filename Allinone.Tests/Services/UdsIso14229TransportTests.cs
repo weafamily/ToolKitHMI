@@ -45,7 +45,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = false, FdBrs = false }, TxId, RxId);
             var data = Enumerable.Range(1, 7).Select(i => (byte)i).ToArray();
 
-            await sm.SendAsync(data, CancellationToken.None);
+            await sm.AsyncSend(data, CancellationToken.None);
 
             probe.SentFrames.Should().ContainSingle("7 字节数据应恰好发送一次单帧");
             var frame = IsoTpFrameParser.Parse(probe.SentFrames[0], false, IsoTpFrameParser.SidScope.Request);
@@ -62,7 +62,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = true, FdBrs = true }, TxId, RxId);
             var data = Enumerable.Range(1, 62).Select(i => (byte)i).ToArray();
 
-            await sm.SendAsync(data, CancellationToken.None);
+            await sm.AsyncSend(data, CancellationToken.None);
 
             probe.SentFrames.Should().ContainSingle("CAN FD 62 字节应恰好发送一次单帧");
             var frame = IsoTpFrameParser.Parse(probe.SentFrames[0], true, IsoTpFrameParser.SidScope.Request);
@@ -83,7 +83,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = false, FdBrs = false }, TxId, RxId);
             var data = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
 
-            await sm.SendAsync(data, CancellationToken.None);
+            await sm.AsyncSend(data, CancellationToken.None);
 
             probe.SentFrames.Should().HaveCount(2, "8 字节应为 FF + 1 个 CF");
             IsoTpFrameParser.Parse(probe.SentFrames[0], false, IsoTpFrameParser.SidScope.Request).IsFirstFrame.Should().BeTrue();
@@ -121,7 +121,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = true, FdBrs = true, STminMs = 0 }, TxId, RxId);
             var data = Enumerable.Range(0, 5000).Select(i => (byte)(i & 0xFF)).ToArray();
 
-            await sm.SendAsync(data, CancellationToken.None);
+            await sm.AsyncSend(data, CancellationToken.None);
 
             // 58 字节首帧净荷 + N 个 63 字节 CF
             probe.SentFrames.Should().HaveCount(1 + (5000 - 58 + 62) / 63);
@@ -184,7 +184,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = false, FdBrs = false }, TxId, RxId);
             var data = Enumerable.Range(0, 41).Select(i => (byte)i).ToArray(); // FF(6) + 5×CF(7)
 
-            await sm.SendAsync(data, CancellationToken.None);
+            await sm.AsyncSend(data, CancellationToken.None);
 
             probe.SentFrames.Should().HaveCount(6, "1 个 FF + 5 个 CF");
             IsoTpFrameParser.Parse(probe.SentFrames[0], false, IsoTpFrameParser.SidScope.Request).IsFirstFrame.Should().BeTrue();
@@ -219,7 +219,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = false, FdBrs = false }, TxId, RxId);
             var data = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
 
-            var act = async () => await sm.SendAsync(data, CancellationToken.None);
+            var act = async () => await sm.AsyncSend(data, CancellationToken.None);
 
             (await act.Should().ThrowAsync<UdsTransportException>()).Which.Message.Should().Contain(expectedMessage);
             probe.SentFrames.Should().ContainSingle("发送 FF 后即中止，不得发送 CF");
@@ -237,12 +237,12 @@ namespace Allinone.Tests.Services
             int receiveCount = 0;
 
             var mock = new Mock<ICanControllerAdapter>(MockBehavior.Loose);
-            mock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            mock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) =>
                     sentFrames.Add((byte[])data.Clone()));
-            mock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            mock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) =>
                 {
                     receiveCount++;
@@ -254,7 +254,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = false, FdBrs = false }, TxId, RxId);
             var data = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
 
-            var act = async () => await sm.SendAsync(data, CancellationToken.None);
+            var act = async () => await sm.AsyncSend(data, CancellationToken.None);
 
             (await act.Should().ThrowAsync<UdsTransportException>()).Which.Message.Should().Contain("等待 FC 超时");
             receiveCount.Should().Be(3, "初次 + 2 次重试 = 3 次 FC 等待");
@@ -287,7 +287,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = false, FdBrs = false }, TxId, RxId);
 
             byte[] ff = IsoTpFrameEncoder.EncodeFirstFrame(fullData, fullData.Length, fdFrame: false).frame;
-            var result = await sm.ProcessResponseAsync(ff, timeoutMs: 100, ct: CancellationToken.None);
+            var result = await sm.AsyncProcessResponse(ff, timeoutMs: 100, ct: CancellationToken.None);
 
             result.Should().Equal(fullData, "重组按位置进行，CF 序号回绕不得影响重组结果");
             probe.ReceiveCount.Should().Be(17, "125 字节需要 17 个 CF 才能覆盖 0x0F→0x00 回绕");
@@ -305,7 +305,7 @@ namespace Allinone.Tests.Services
                 new UdsConnectionConfig { FdFrame = false, FdBrs = false }, TxId, RxId);
             var data = new byte[4096];
 
-            var act = async () => await sm.SendAsync(data, CancellationToken.None);
+            var act = async () => await sm.AsyncSend(data, CancellationToken.None);
 
             (await act.Should().ThrowAsync<UdsTransportException>())
                 .Which.Message.Should().Contain("超过上限").And.Contain("4096");
@@ -324,12 +324,12 @@ namespace Allinone.Tests.Services
             public Mock<ICanControllerAdapter> BuildMock(Func<byte[]> receive)
             {
                 var mock = new Mock<ICanControllerAdapter>(MockBehavior.Loose);
-                mock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                mock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                         It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                     .Returns(Task.CompletedTask)
                     .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) =>
                         SentFrames.Add((byte[])data.Clone()));
-                mock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                mock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                     .Returns((uint canId, int timeoutMs, CancellationToken ct) =>
                     {
                         ReceiveCount++;

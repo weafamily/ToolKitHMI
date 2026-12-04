@@ -143,7 +143,7 @@ namespace Allinone.ViewModels
             LogDebug($"[{nameof(OutputDataViewModel)}] 构造函数");
             CardClickCommand = new DelegateCommand<OutputDataCardModel>(ExecuteCardClick);
             LoadExternalConfigCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(LoadExternalConfigAsync, OnCommandFailure));
+                async () => await AsyncCommandGuard.AsyncRun(AsyncLoadExternalConfig, OnCommandFailure));
             // 配置加载延迟到 OnNavigatedTo（异步读文件，避免阻塞 UI 线程）
         }
 
@@ -161,7 +161,7 @@ namespace Allinone.ViewModels
         /// <param name="filePath">外部配置文件路径；null 表示使用内嵌资源</param>
         /// <exception cref="OperationCanceledException">调用方已取消加载——向上传播，
         /// 由调用方的异步边界统一处理（AGENTS §3.4）</exception>
-        private async Task ReloadCoreAsync(CancellationToken cancellationToken, string? filePath)
+        private async Task AsyncReloadCore(CancellationToken cancellationToken, string? filePath)
         {
             // 每次加载前重置：IsNavigationTarget 恒为 true 时同一实例可被重复导航复用，
             // 若按追加语义写入，Cards 会翻倍且 CardIndex 与 Cards 索引错位
@@ -181,8 +181,8 @@ namespace Allinone.ViewModels
                 // P1-1：读文件与解析整条链路纳入 try——非致命异常在此收敛为"加载失败"，
                 // 不使其逃出 async void OnNavigatedTo 落到全局异常处理器
                 var result = filePath == null
-                    ? await _configLoader.LoadAsync<OutputFrameConfig>(EmbeddedConfigResource, cancellationToken)
-                    : await _configLoader.LoadFromFileAsync<OutputFrameConfig>(
+                    ? await _configLoader.AsyncLoad<OutputFrameConfig>(EmbeddedConfigResource, cancellationToken)
+                    : await _configLoader.AsyncLoadFromFile<OutputFrameConfig>(
                         filePath, EmbeddedConfigResource, cancellationToken);
                 LogConfigLoadResult(result);
 
@@ -329,14 +329,14 @@ namespace Allinone.ViewModels
         /// 以外部配置文件重载输出配置（右键菜单选定文件后的入口，公开以便测试直接驱动）。
         /// <para>
         /// 守卫壳与 <see cref="OnNavigatedTo"/> 同构：进入激活会话 → 换新取消源（旧源取消释放）
-        /// → 经 <see cref="ReloadCoreAsync"/> 加载 → CAS 收尾；重载期间导航离开/销毁即取消在途加载，
+        /// → 经 <see cref="AsyncReloadCore"/> 加载 → CAS 收尾；重载期间导航离开/销毁即取消在途加载，
         /// 续体不写已失活页面的状态（含卡片与两张映射表）（AGENTS §3.4 / §11.3）。
         /// </para>
         /// 文件不可用时由加载器回退内嵌资源；重载后旧输出被清空并以新测试帧映射发出全 0 清空帧。
         /// </summary>
         /// <param name="filePath">外部配置文件路径（由文件对话框选定）</param>
         /// <exception cref="ArgumentNullException"><paramref name="filePath"/> 为 null 或空白</exception>
-        public async Task ReloadConfigurationAsync(string filePath)
+        public async Task AsyncReloadConfiguration(string filePath)
         {
             if (string.IsNullOrWhiteSpace(filePath))
                 throw new ArgumentNullException(nameof(filePath));
@@ -356,7 +356,7 @@ namespace Allinone.ViewModels
 
             try
             {
-                await ReloadCoreAsync(loadCts.Token, filePath);
+                await AsyncReloadCore(loadCts.Token, filePath);
             }
             finally
             {
@@ -378,7 +378,7 @@ namespace Allinone.ViewModels
         /// 右键菜单命令体：弹出"选择 JSON 配置文件"对话框，选定后以该文件重载配置。
         /// 用户取消选择则不做任何操作（静默返回，不改变当前卡片）。
         /// </summary>
-        private async Task LoadExternalConfigAsync()
+        private async Task AsyncLoadExternalConfig()
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
@@ -391,7 +391,7 @@ namespace Allinone.ViewModels
 
             if (dialog.ShowDialog() != true) return; // 用户取消
 
-            await ReloadConfigurationAsync(dialog.FileName);
+            await AsyncReloadConfiguration(dialog.FileName);
         }
 
         /// <summary>命令体异常兜底（<see cref="AsyncCommandGuard"/>）：仅记日志，不弹窗（AGENTS §14.3）</summary>
@@ -570,15 +570,15 @@ namespace Allinone.ViewModels
             _cardGeneration[card] = generation;
 
             // 异步发送
-            _ = SendTestFrameAsync(message, card, turnOn, generation);
+            _ = AsyncSendTestFrame(message, card, turnOn, generation);
         }
 
-        private async Task SendTestFrameAsync(CanMessage message, OutputDataCardModel card, bool turnOn, int generation)
+        private async Task AsyncSendTestFrame(CanMessage message, OutputDataCardModel card, bool turnOn, int generation)
         {
             try
             {
                 // P1-5：手动测试帧走高优先级，保证点击响应不被周期帧洪峰淘汰
-                bool success = await _canManager.SendAsync(message, CanSendOptions.HighPriority);
+                bool success = await _canManager.AsyncSend(message, CanSendOptions.HighPriority);
                 if (success)
                 {
                     LogInfo($"[{nameof(OutputDataViewModel)}] 测试帧发送成功 | ID=0x{message.Id:X} " +
@@ -687,7 +687,7 @@ namespace Allinone.ViewModels
             try
             {
                 // 先异步加载内嵌配置（不阻塞 UI 线程），加载完成后再注册观察者
-                await ReloadCoreAsync(loadCts.Token, null);
+                await AsyncReloadCore(loadCts.Token, null);
             }
             catch (OperationCanceledException)
             {
@@ -711,7 +711,7 @@ namespace Allinone.ViewModels
 
             LogInfo($"[{nameof(OutputDataViewModel)}] OnNavigatedTo — 页面激活，共 {Cards.Count} 张卡片");
 
-            // 注：清空输出已由 ReloadCoreAsync 的页特异性收尾完成（以新测试帧映射发送全 0 清空帧）
+            // 注：清空输出已由 AsyncReloadCore 的页特异性收尾完成（以新测试帧映射发送全 0 清空帧）
 
             // 注册观察者（仅首次，避免重复注册）
             if (_canObserver == null && _canManager.IsAvailable &&
@@ -789,11 +789,11 @@ namespace Allinone.ViewModels
                 return;
             }
 
-            _ = SendClearFramesAsync(channel);
+            _ = AsyncSendClearFrames(channel);
         }
 
         /// <summary>为每个 TestCanId 发送一帧全 0 数据，清空 ECU 输出状态</summary>
-        private async Task SendClearFramesAsync(int channel)
+        private async Task AsyncSendClearFrames(int channel)
         {
             // M-8/M-23 修复：对 _testFrameMap 做快照，防止迭代中配置重新加载导致集合修改异常
             List<KeyValuePair<int, (uint CanId, bool IsCanFd, int DataLength)>> snapshot;
@@ -803,7 +803,7 @@ namespace Allinone.ViewModels
             }
             catch (Exception ex)
             {
-                LogError($"[{nameof(OutputDataViewModel)}] SendClearFramesAsync 快照失败: {ex.Message}");
+                LogError($"[{nameof(OutputDataViewModel)}] AsyncSendClearFrames 快照失败: {ex.Message}");
                 return;
             }
 
@@ -828,7 +828,7 @@ namespace Allinone.ViewModels
                         bitRateSwitch: isCanFd);
 
                     // P1-5：清空输出属于用户显式命令，走高优先级避免被周期帧淘汰
-                    bool success = await _canManager.SendAsync(message, CanSendOptions.HighPriority);
+                    bool success = await _canManager.AsyncSend(message, CanSendOptions.HighPriority);
                     if (success)
                         LogInfo($"[{nameof(OutputDataViewModel)}] 清空输出帧发送成功 | ID=0x{canId:X}");
                     else

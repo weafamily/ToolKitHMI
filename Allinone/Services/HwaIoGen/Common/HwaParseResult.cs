@@ -5,7 +5,7 @@ using Allinone.Models.Hwa;
 namespace Allinone.Services.HwaIoGen
 {
     /// <summary>
-    /// HWA IO 文件解析结果 — 不可变快照，承载 <see cref="IHwaCodeGenService.ParseAsync"/> 的全部产物。
+    /// HWA IO 文件解析结果 — 不可变快照，承载 <see cref="IHwaCodeGenService.AsyncParse"/> 的全部产物。
     /// ViewModel 据此填充 ObservableCollection 与生成上下文。
     /// </summary>
     public sealed class HwaParseResult

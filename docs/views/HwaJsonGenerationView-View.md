@@ -51,7 +51,7 @@
 | 文件上限 | 单文件 10 MB，防 OOM | `MaxFileSizeBytes = 10*1024*1024`（VM `54`）；`ValidateFileSize` 在**加载时**校验（VM `597`-`602`），而非解析时 |
 | 取消 | 解析读文件、解析计算、保存写盘均可取消 | `Task.Run(..., ct)`（VM `253`-`258`、`327`-`340`）；`ct.ThrowIfCancellationRequested()`（VM `582`、`587`）；解析器内每个函数前检查（`IoSourceParser.cs:186`） |
 | 性能 | UI 线程不做文件 IO 与正则解析 | 读文件与解析都在 `Task.Run` 内（VM `253`-`258`）；全部正则 `RegexOptions.Compiled`（`IoSourceParser.cs:29`-`132`） |
-| 写盘安全 | 临时文件 + 原子替换，避免半写损坏 | `WriteJsonAsync`：写 `path + ".tmp"` → `File.Replace` 或 `File.Move`（VM `579`-`593`） |
+| 写盘安全 | 临时文件 + 原子替换，避免半写损坏 | `AsyncWriteJson`：写 `path + ".tmp"` → `File.Replace` 或 `File.Move`（VM `579`-`593`） |
 | 数据安全 | **不覆盖用户既有数据**：保存前按 `JsonFileNames` 逐个检查目标目录，存在任一同名文件时为 3 个文件统一追加 `_1`/`_2`… 后缀（必要时退回时间戳后缀），既有文件保持不变 | `JsonFileNames`（VM `64`）；`ResolveOutputFileNames`（VM `391`-`420`）；调用点（VM `302`-`305`） |
 | 编码 | JSON 以 UTF-8 无 BOM 写出，中文不转义 | `new UTF8Encoding(false)`（VM `586`）、`JavaScriptEncoder.UnsafeRelaxedJsonEscaping`（VM `60`）；源文件按 `Encoding.UTF8` 读取（VM `254`） |
 | 容错 | 解析异常不清空已解析部分（部分成功语义） | `IoSourceParser.Parse` 末端防线把未知异常转告警（`IoSourceParser.cs:150`-`155`） |
@@ -187,7 +187,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 4. `DropHintText="已加载：{名}"`，`StatusText="文件已加载 — 右键选择「解析 .c 文件」开始解析"`（VM `223`-`224`）；
 5. 异常路径：`StatusText="加载失败：{msg}"` + Error 日志；`HasFile`/`HasResult` 与统计均不被修改（VM `227`-`231`）。
 
-#### 3.2.2 `ExecuteParseAsync()`（VM `234`-`292`）
+#### 3.2.2 `AsyncExecuteParse()`（VM `234`-`292`）
 
 | 步骤 | 内容 | 代码 |
 |---|---|---|
@@ -224,7 +224,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 
 按序赋值 7 个计数（`InputFrames.Count`、`InputSignals.Count`、`OutputMonitorFrames.Count`、`OutputTestFrames.Count`、`OutputSignals.Count`、`AdcFrames.Count`、`AdcSignals.Count`）。**不再搬运告警**：`r.Warnings` 仍由解析服务产出，但本页既不计数也不绑定展示。清零由独立的 `ResetStatistics()` 负责（见 3.2.7）。
 
-#### 3.2.4 `ExecuteSaveAsync()`（VM `294`-`364`）
+#### 3.2.4 `AsyncExecuteSave()`（VM `294`-`364`）
 
 1. `_lastResult == null` → 直接返回（`296`）；
 2. `outputDir = PickOutputDirectory()`；为 `null`（用户取消）→ 直接返回，**不写盘、不置 `IsBusy`、不改 `StatusText`**（`299`-`300`）；
@@ -236,7 +236,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 8. 代际校验（`343`）；成功：`StatusText="已保存 3 个 JSON 至 {outputDir}"` + Info 日志（`345`-`346`）；
 9. 取消：**不修改 `StatusText`**，仅 Info 日志 `"保存已取消"`（`348`-`352`）；其他异常：`StatusText="保存失败：{msg}"` + Error 日志 `"保存异常"`（`353`-`358`）；`finally` 仅在当前代际复位 `IsBusy`（`359`-`363`）。
 
-#### 3.2.5 `WriteJsonAsync<T>(path, data, ct)` —— 原子写（VM `579`-`593`）
+#### 3.2.5 `AsyncWriteJson<T>(path, data, ct)` —— 原子写（VM `579`-`593`）
 
 ```
 json = JsonSerializer.Serialize(data, _jsonWriteOptions)   // WriteIndented, 原样属性名, 宽松转义   (581)
@@ -267,14 +267,14 @@ File.Exists(path) ? File.Replace(tmp, path, null) : File.Move(tmp, path)        
 3. 极端情况（同名前缀占用 999 组）退回时间戳后缀 `yyyyMMdd_HHmmss`；
 4. 发生改名时记 Info 日志 `"[SettingsViewModel] 目标目录已存在同名 JSON，本次保存为 ..."`。
 
-> 该方法在 `ExecuteSaveAsync` 中位于目录选择之后、CTS 换代与 `IsBusy` 之前（VM `302`-`305`），因此自动改名不会进入忙态，也不改动状态文本。
+> 该方法在 `AsyncExecuteSave` 中位于目录选择之后、CTS 换代与 `IsBusy` 之前（VM `302`-`305`），因此自动改名不会进入忙态，也不改动状态文本。
 
 **`ResetStatistics()`（VM `424`-`433`）**——把 `InputFrameCount` / `InputSignalCount` / `OutputFrameCount` / `OutputTestFrameCount` / `OutputSignalCount` / `AdcFrameCount` / `AdcSignalCount` 共 7 个计数全部置 0。两个调用点：
 
 | 调用点 | 时机 | 代码 |
 |---|---|---|
 | `LoadFile` 成功路径 | 换文件即清零，避免卡片残留上一文件数值 | VM `222` |
-| `ExecuteParseAsync` 异常分支 | 仅 `session.IsCurrent` 时，与 `HasResult=false` 同步清零 | VM `283` |
+| `AsyncExecuteParse` 异常分支 | 仅 `session.IsCurrent` 时，与 `HasResult=false` 同步清零 | VM `283` |
 
 > 解析成功不走清零，而由 `UpdateStatistics(result)` 直接覆盖 7 个计数（VM `266`）。
 
@@ -292,7 +292,7 @@ HwaJsonGenerationView.xaml
                      ├─→ System.Windows.MessageBox（模态覆盖确认）
                      └─→ System.IO / System.Text.Json
                               ├─ File.ReadAllText(UTF8)
-                              └─ WriteJsonAsync → *.tmp → File.Replace/Move
+                              └─ AsyncWriteJson → *.tmp → File.Replace/Move
                                         ↑ 数据模型：InputFrameConfig / OutputFrameConfig / AnalogFrameConfig
 ```
 
@@ -525,7 +525,7 @@ HwaJsonGenerationView.xaml
 | AC-15 | 承接 AC-13 | 读取 `output.json` | 含 `TestFrames` 与 `Frames` 两个数组；`Signals[]` 含 `IsPwm`、`TestFrameIndex`、`TestByteIdx`、`TestBitOffset`、`MonitorByteIdx`、`MonitorBitOffset`（VM `488`-`536`） |
 | AC-16 | 解析结果中某输出信号 `MonitorByteIdx=-1`、`MonitorBitOffset=-1` | 保存 | `output.json` 中该信号两字段均为 `0`（钳制，VM `530`-`531`） |
 | AC-17 | 解析结果含 MUX ADC 信号 | 保存 | `analog.json` 中 `AdcType=="MUX"`，`EnumId` 形如 `"AN_MUX_1,MUX_CH0"`，`BitOffset==0`（VM `565`-`569`） |
-| AC-18 | 未解析（`_lastResult == null`） | 反射调用 `ExecuteSaveAsync` | 立即返回（早于目录对话框与覆盖确认，VM `296`）；不进入 `IsBusy`；不写任何文件 |
+| AC-18 | 未解析（`_lastResult == null`） | 反射调用 `AsyncExecuteSave` | 立即返回（早于目录对话框与覆盖确认，VM `296`）；不进入 `IsBusy`；不写任何文件 |
 | AC-19 | 解析/保存进行中 | 读 4 个命令 `CanExecute` | 全部为 `false`（VM `93`-`102`） |
 | AC-20 | 任务进行中 | 调用 `Destroy()` | 任务收到取消；`_lastResult` 置 null；无告警集合需要清理；不抛异常（VM `624`-`631`、`637`-`646`） |
 | AC-21 | 任一构造参数为 null | `new HwaJsonGenerationViewModel(...)` | 抛 `ArgumentNullException`，`ParamName` 为 `log` / `ioSourceParser`（VM `88`-`89`；既有测试 `HwaCommandGuardTests.cs:60`-`64` 覆盖 `ioSourceParser`） |
@@ -578,10 +578,10 @@ HwaJsonGenerationView.xaml
 | Mock 点 | 构造函数仅两个接口依赖：`Mock<ILogService>`、`Mock<IIoSourceParser>`（`HwaCommandGuardTests.cs:21`、`24`），无需 UI 线程即可实例化（无 `CollectionViewSource`，与 EprmSignalMapping 页不同） |
 | 命令使能可直接断言 | 4 个命令均带谓词 + `ObservesProperty`，`CanExecute()` 即规格；`IsBusy`/`HasFile`/`HasResult` 均为公共可写属性，便于构造状态（VM `138`-`156`） |
 | 解析结果注入 | `Mock<IIoSourceParser>.Setup(p => p.Parse(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(构造的 ParsedIoResult)`，集合属性为只读 `List<T>`，可用集合初始化器填充（`ParsedIoResult.cs:12`-`33`） |
-| 私有方法入口 | `ExecuteParseAsync` / `ExecuteSaveAsync` / `LoadFile` / `WriteJsonAsync` / `ValidateFileSize` / `PickOutputDirectory` / `ResolveOutputFileNames` / `ResetStatistics` / `UpdateStatistics` 均为私有，需反射调用（可复用 `Allinone.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` / `SaveCommand.Execute()` 为 `async void` 路径，不可直接 await |
-| 保存链路的自动化限制（新增） | `OpenFolderDialog` 是**模态 UI**，纯 headless 单测无法自动确认目录。`PickOutputDirectory` 内部直接 `new OpenFolderDialog` 并同步 `ShowDialog()`（VM `379`-`385`），**当前无目录注入点**；`ResolveOutputFileNames` 为纯文件系统判断，可用临时目录直接反射验证（无冲突返回原名、有冲突返回统一 `_N` 后缀）。可行的自动化替代：(a) 反射直接调用 `WriteJsonAsync` 到临时目录验证原子写；(b) 断言 `_lastResult==null` 时 `ExecuteSaveAsync` 在弹框前即返回（AC-18）；(c) 反射调用 `ResolveOutputFileNames` 验证无冲突与冲突两种结果；(d) 断言命令谓词与 `PickOutputDirectory` 之外的纯映射（`Build*Config`）。默认目录优先级（AC-28）、目录取消（AC-27）仅能人工/UI 自动化验证。 |
+| 私有方法入口 | `AsyncExecuteParse` / `AsyncExecuteSave` / `LoadFile` / `AsyncWriteJson` / `ValidateFileSize` / `PickOutputDirectory` / `ResolveOutputFileNames` / `ResetStatistics` / `UpdateStatistics` 均为私有，需反射调用（可复用 `Allinone.Tests/TestInfrastructure/PrivateMethodInvoker.cs`）；`ParseCommand.Execute()` / `SaveCommand.Execute()` 为 `async void` 路径，不可直接 await |
+| 保存链路的自动化限制（新增） | `OpenFolderDialog` 是**模态 UI**，纯 headless 单测无法自动确认目录。`PickOutputDirectory` 内部直接 `new OpenFolderDialog` 并同步 `ShowDialog()`（VM `379`-`385`），**当前无目录注入点**；`ResolveOutputFileNames` 为纯文件系统判断，可用临时目录直接反射验证（无冲突返回原名、有冲突返回统一 `_N` 后缀）。可行的自动化替代：(a) 反射直接调用 `AsyncWriteJson` 到临时目录验证原子写；(b) 断言 `_lastResult==null` 时 `AsyncExecuteSave` 在弹框前即返回（AC-18）；(c) 反射调用 `ResolveOutputFileNames` 验证无冲突与冲突两种结果；(d) 断言命令谓词与 `PickOutputDirectory` 之外的纯映射（`Build*Config`）。默认目录优先级（AC-28）、目录取消（AC-27）仅能人工/UI 自动化验证。 |
 | 统计清零可直接断言 | `ResetStatistics()` 为私有但效果全在公共属性上；`LoadFile` 成功路径可用 `DropFilesCommand.Execute(...)` 触发，直接断言 7 个计数归零（AC-32）；解析异常清零需 mock `Parse` 抛异常（AC-09） |
-| 输出路径隔离 | 保存目录由用户选择，不再固定为 `BaseDirectory\Files`；若要验证 `WriteJsonAsync`，可反射传入自建临时目录并清理 `input.json` / `output.json` / `analog.json` 及 `.tmp` |
+| 输出路径隔离 | 保存目录由用户选择，不再固定为 `BaseDirectory\Files`；若要验证 `AsyncWriteJson`，可反射传入自建临时目录并清理 `input.json` / `output.json` / `analog.json` 及 `.tmp` |
 | 不可直接自动化的部分 | `ExecuteBrowseFile` 内含 `OpenFileDialog`（VM `181`-`187`），同样需 UI 自动化或抽出对话框接口；`DropFilesCommand` 路径可完全单测（不依赖真实拖拽） |
 | 既有测试基线 | `Allinone.Tests/ViewModels/HwaCommandGuardTests.cs`（本页 3 个用例：构造非空校验 `60`-`64`、Browse 忙态禁用 `86`-`95`、Drop 忙态禁用 `98`-`107`）；解析器侧 `Allinone.Tests/Services/IoSourceParserTests.cs`（9 个用例：未闭合函数、超长数组、溢出 CanId、空源、垃圾源、四模式正常解析、H 桥三态组正常 2 成员、H 桥单成员降级、SA5290x 共用占空比组） |
-| 覆盖缺口提示 | 当前无用例覆盖 `ExecuteParseAsync` 状态机、`UpdateStatistics` 映射、`ResetStatistics` 清零、`ResolveOutputFileNames` 无冲突/冲突分支、3 个 `Build*Config` 映射与 `WriteJsonAsync` 原子写；本章 AC-08~AC-17、AC-29~AC-32、EX-13~EX-16、EX-22~EX-24 为建议新增的优先用例 |
+| 覆盖缺口提示 | 当前无用例覆盖 `AsyncExecuteParse` 状态机、`UpdateStatistics` 映射、`ResetStatistics` 清零、`ResolveOutputFileNames` 无冲突/冲突分支、3 个 `Build*Config` 映射与 `AsyncWriteJson` 原子写；本章 AC-08~AC-17、AC-29~AC-32、EX-13~EX-16、EX-22~EX-24 为建议新增的优先用例 |

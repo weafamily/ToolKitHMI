@@ -27,7 +27,7 @@ namespace Allinone.Tests.Services
             adapter.SetupGet(a => a.RxId).Returns(0x7A5);
 
             var sentFrames = new List<byte[]>();
-            adapter.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            adapter.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) =>
                 {
@@ -50,7 +50,7 @@ namespace Allinone.Tests.Services
             for (int i = 3 + memory.Length; i < response.Length; i++) response[i] = 0xCC;
             responses.Enqueue(response);
 
-            adapter.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            adapter.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(() => Task.FromResult(responses.Dequeue()));
 
             using var stack = new UdsProtocolStack(adapter.Object);
@@ -62,13 +62,13 @@ namespace Allinone.Tests.Services
                 FdFrame = true,
                 FdBrs = false
             };
-            (await stack.OpenAsync(0, config)).Should().BeTrue();
+            (await stack.AsyncOpen(0, config)).Should().BeTrue();
 
-            var sessionResult = await stack.ExecuteAsync(0x10, subFunction: 0x03);
+            var sessionResult = await stack.AsyncExecute(0x10, subFunction: 0x03);
             sessionResult.Success.Should().BeTrue("0x23 前置条件要求 Extended 会话");
             stack.SessionInfo.CurrentSession.Should().Be(SessionType.Extended);
 
-            var result = await stack.ExecuteAsync(0x23,
+            var result = await stack.AsyncExecute(0x23,
                 dataIdentifier: new byte[] { 0xFB, 0x00, 0x00, 0x00 },
                 dataPayload: new byte[] { 0x10 });
 

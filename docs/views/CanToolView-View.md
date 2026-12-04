@@ -33,7 +33,7 @@ BusOff 退避只针对触发恢复的那次连接，用户断开、切换驱动�
 报文表刷新在后台按合并键汇总，返回 UI 线程后再次核对接收令牌；已取消批次不写入行或索引，也不阻止下一批刷新。关闭切换门闩会拒绝排队者；即使同步等待超时，由门闩保护的资源仍待持有者实际退出后释放。
 正常关闭主窗口时，先询问是否退出，默认取消。取消不解绑页面，也不停止当前收发。确认后解绑页面，Manager 停止接单、等待在途收发和恢复任务、逐个关闭通道，最后由应用释放驱动工厂。某通道断开失败不妨碍关闭其它通道；重试只处理未完成的步骤及通道，不会重放先前的 CTS 或硬件操作。Kvaser 只在 `canClose` 成功或返回无效句柄时释放该通道；其它错误保留原句柄和回调。强制结束进程不具有正常退出保证。
 点击关闭总线或正常关闭窗口时，界面对 CAN 收尾每次最多等待 3 秒。超时显示“关闭未确认”，不会中断原生调用。再次点击检查仍在执行的同一任务；在途读取退出且句柄确认关闭后才释放资源。总线页自动更新完成状态；退出过程则可再次关窗完成退出，尚不支持撤销退出并恢复已销毁页面。
-非 UI 调用方可用 `ICanServiceManager.CloseChannelAsync(channel, wait, ct)` 提交或加入显式关闭；`TimeSpan.Zero` 立即取样，`GetCloseStatus(channel)` 只查询、不启动或重试。快照含驱动、通道、连接代次、耗时和阶段；`Closed` 才是成功，`Failed` 保留异常，可再次提交重试。其余阶段表示未结束：等生命周期门闩、排空写入、驱动断开，以及 Kvaser 的原生租约排空、RX 退出和 `canClose`。取消观察不撤销已提交的关闭。退出执行逐通道物理断开时也可查询；切换硬件或开始一次新连接会使旧快照失效。
+非 UI 调用方可用 `ICanServiceManager.AsyncCloseChannel(channel, wait, ct)` 提交或加入显式关闭；`TimeSpan.Zero` 立即取样，`GetCloseStatus(channel)` 只查询、不启动或重试。快照含驱动、通道、连接代次、耗时和阶段；`Closed` 才是成功，`Failed` 保留异常，可再次提交重试。其余阶段表示未结束：等生命周期门闩、排空写入、驱动断开，以及 Kvaser 的原生租约排空、RX 退出和 `canClose`。取消观察不撤销已提交的关闭。退出执行逐通道物理断开时也可查询；切换硬件或开始一次新连接会使旧快照失效。
 Kvaser 显式断开在全局门闩内撤销该通道发送会话，再按通道等待写入、RX 和句柄关闭。Ch0 慢关闭不阻止已运行的 Ch1 收发或独立断开；Ch0 关闭未确认时拒绝同号重连和切换驱动，退出则等待原关闭事务。仍在等待生命周期门闩、尚未开始的关闭不阻止切换，由切换前的断开流程收尾；被切换取代的关闭按已完成处理，不向调用方报告失败。TOSUN 等未声明独立关闭能力的驱动仍串行关闭。此隔离不保证厂商 DLL 内部或 USB 设备本身挂起时其它硬件调用能返回。
 每个通道独立采样、退避和计算剩余尝试次数；回退重连失败后不能用 `Unknown` 判定已恢复。耗尽后 Manager 清理该通道，切换硬件前确认旧驱动已无剩余连接。
 设备故障由驱动自行清理，不依赖页面在线；报文积压时允许丢监控帧，但不会因报文限额丢通道状态。Kvaser 停止接收只结束本轮 RX，TX 仍可用，可在不重连的情况下再次启动 RX。
@@ -72,7 +72,7 @@ TOSUN 的 USB 注销失败时保留原委托并忽略其事件；重连前重试
 | 维度 | 实际约束 |
 |---|---|
 | 报文吞吐 | 接收侧先入 `ConcurrentQueue`，再由 `DispatcherTimer` 批量刷入 `Messages`，避免逐帧触发 UI 更新 |
-| UI 响应 | 命令统一经 `AsyncCommandGuard.RunAsync(..., OnCommandFailure)` 执行，异常不逃逸到 UI 线程 |
+| UI 响应 | 命令统一经 `AsyncCommandGuard.AsyncRun(..., OnCommandFailure)` 执行，异常不逃逸到 UI 线程 |
 | 内存 | 同 ID 报文经 `ConcurrentDictionary` 合并计数；过期条目由 `CleanupStaleMessages` 清理 |
 | 降级 | `CanServiceManager` 构造失败时降级为 `NullCanService` 单例；统计查询失败、未连接或硬件不支持时 `BusLoad` / `ErrorFrameCount` 为 `-1`，界面统一显示 `--` |
 | 背压 | 发送队列有界 1000，观察者派发队列有界 4096，录制队列有界 16384；满时显式丢弃并记 Warn/计数 |
@@ -205,12 +205,12 @@ graph TD
 
 | 分组 | 方法 |
 |---|---|
-| 连接管理 | `ToggleBusAsync`、`DisconnectBusAsync`、`SwitchHardwareAsync`、`SafeSwitchHardwareAsync`、`BuildChannelConfig` |
-| 通道/设备 | `RefreshChannelsAsync`、`RescanChannelsOnDeviceChangeAsync`、`ApplyScannedChannels`、`OnHardwareDeviceChanged` |
-| 发送 | `SendMessageAsync`、`StartPeriodicAsync`、`StopPeriodic`、`RestartPeriodic`、`RunPeriodicTickAsync`、`BuildTxFrame` |
+| 连接管理 | `AsyncToggleBus`、`AsyncDisconnectBus`、`AsyncSwitchHardware`、`AsyncSafeSwitchHardware`、`BuildChannelConfig` |
+| 通道/设备 | `AsyncRefreshChannels`、`AsyncRescanChannelsOnDeviceChange`、`ApplyScannedChannels`、`OnHardwareDeviceChanged` |
+| 发送 | `AsyncSendMessage`、`AsyncStartPeriodic`、`StopPeriodic`、`AsyncRestartPeriodic`、`BuildTxFrame` |
 | 接收/显示 | `AttachMessageObserver`、`OnMessageReceived`、`EnqueueMessage`、`FlushMessages`、`MapToViewModel` |
-| 统计/清理 | `StartStatisticsTimer`、`QueryBusLoadAsync`、`QueryErrorFrameCountAsync`、`CleanupStaleMessages` |
-| Trace | `ToggleRecordingAsync`、`UpdateTraceStatus` |
+| 统计/清理 | `StartStatisticsTimer`、`AsyncQueryBusLoad`、`AsyncQueryErrorFrameCount`、`CleanupStaleMessages` |
+| Trace | `AsyncToggleRecording`、`UpdateTraceStatus` |
 | 生命周期 | `OnNavigatedTo`、`OnNavigatedFrom`、`Destroy` |
 
 #### 3.1.3 Services/Can 类型职责
@@ -226,10 +226,10 @@ graph TD
 | `ICanMessageObserver` | Abstractions | 报文与通道状态回调 |
 | `IHardwareDeviceMonitor` | Abstractions | 系统设备变更监听 |
 | `IDbcService` | Abstractions | DBC 加载/清除/解码契约 |
-| `ICanTraceRecorder` | Abstractions | Trace 录制契约（Start/Enqueue/StopAsync） |
-| `ICanTraceReplayService` | Abstractions | Trace 回放契约（Load/Start/Pause/Resume/StopAsync；`Start(options, output)` 支持输出端分叉） |
-| `ICanTraceReplayOutput` | Abstractions | 回放输出端契约：逐帧 `EmitAsync(frame, channelOverride, ct)` |
-| `ITransmissionStrategy` | Abstractions | 发送策略契约（`StrategyName`、`SupportsCanFd`、`TransmitAsync`） |
+| `ICanTraceRecorder` | Abstractions | Trace 录制契约（Start/Enqueue/AsyncStop） |
+| `ICanTraceReplayService` | Abstractions | Trace 回放契约（Load/Start/Pause/Resume/AsyncStop；`Start(options, output)` 支持输出端分叉） |
+| `ICanTraceReplayOutput` | Abstractions | 回放输出端契约：逐帧 `AsyncEmit(frame, channelOverride, ct)` |
+| `ITransmissionStrategy` | Abstractions | 发送策略契约（`StrategyName`、`SupportsCanFd`、`AsyncTransmit`） |
 | `ICanTransmitter` | Strategy | 向策略注入底层发送能力 |
 | `CanMessage` | Common | 不可变报文模型（Id、Data、IsCanFd、IsExtended） |
 | `CanMessageFormatter` | Common | 格式化/解析纯函数（`FormatRawData`、`ParseHexData`、`DlcToByteLength`） |
@@ -270,22 +270,22 @@ graph TD
 
 **A. 打开总线**
 
-1. `ToggleBusCommand` → `ToggleBusAsync`，`CanExecute` 校验驱动、通道、波特率与连接状态
+1. `ToggleBusCommand` → `AsyncToggleBus`，`CanExecute` 校验驱动、通道、波特率与连接状态
 2. `BuildChannelConfig` 组装 `CanChannelConfig`（通道号、波特率、FD 波特率、是否 FD/扩展）
-3. `ICanServiceManager.ConnectChannelDetailedAsync` 返回 `CanOperationResult`
+3. `ICanServiceManager.AsyncConnectChannelDetailed` 返回 `CanOperationResult`
 4. 成功则置 `IsBusOn`、刷新统计文本并锁定配置控件；失败按 `CanServiceException.ErrorCode` 提示
 
 **B. 关闭总线**
 
-`DisconnectBusAsync` 停止周期发送 → 断开通道 → 置 `IsBusOn=false` → 解除配置锁定。切换硬件类型时走 `SwitchHardwareAsync`：先断开旧服务、Detach 转发观察者，再由工厂创建新服务、`RescanChannels` 强制重枚举。
+`AsyncDisconnectBus` 停止周期发送 → 断开通道 → 置 `IsBusOn=false` → 解除配置锁定。切换硬件类型时走 `AsyncSwitchHardware`：先断开旧服务、Detach 转发观察者，再由工厂创建新服务、`RescanChannels` 强制重枚举。
 
 **C. 单次发送**
 
-`SendMessageAsync` → `BuildTxFrame`（`CanMessageFormatter.ParseHexData` 按 DLC 取字节）→ `ICanServiceManager.SendAsync` → 入 `CanSendQueue` → Manager 后台 `RunSendLoopAsync` 经 `SemaphoreSlim(10,10)` 限并发逐条 `TransmitAsync` → 回填 TCS。
+`AsyncSendMessage` → `BuildTxFrame`（`CanMessageFormatter.ParseHexData` 按 DLC 取字节）→ `ICanServiceManager.AsyncSend` → 入 `CanSendQueue` → Manager 后台 `AsyncRunSendLoop` 经 `SemaphoreSlim(10,10)` 限并发逐条 `AsyncTransmit` → 回填 TCS。
 
 **D. 周期发送**
 
-`StartPeriodicAsync` 由 `PeriodicLoopRunner` 承载 timer / CTS / task 生命周期；每 tick 调 `RunPeriodicTickAsync`，失败计数用 `Interlocked` 累加并熔断。
+`AsyncStartPeriodic` 组帧一次后调用 `ICanServiceManager.AsyncStartCyclic`，由驱动层按周期调度；停止/重启分别经 `AsyncStopDriverCyclic` / `AsyncRestartPeriodic` 处理。
 
 运行期 `IsSendConfigEditable = !IsPeriodicRunning`，锁定 CanId、DLC、帧格式，但数据矩阵保持可编辑。代码注释给出的理由是：运行中改配置会发出"ID 已改、数据仍是旧长度"这类中间状态帧，而实时改数据属于合理用法。扩展帧开关另由 `IsExtFrameEditable = !IsBusOn && !IsPeriodicRunning` 控制；BRS 仅在发送帧格式为 CAN FD 时可用（`IsBrsEnabled`），与 Canfd 连接开关相互独立，切到经典 CAN 时会被强制清除，运行中可随时切换，并会即时重启周期任务让新 BRS 作用于后续周期帧。
 
@@ -311,19 +311,19 @@ sequenceDiagram
 
 **F. 统计刷新**
 
-`StartStatisticsTimer` 周期调用 `QueryBusLoadAsync` / `QueryErrorFrameCountAsync`；异常（非 `OperationCanceledException`）记为 Warn 并把对应值置 `-1`。
+`StartStatisticsTimer` 周期调用 `AsyncQueryBusLoad` / `AsyncQueryErrorFrameCount`；异常（非 `OperationCanceledException`）记为 Warn 并把对应值置 `-1`。
 
 两种硬件都实现了统计接口：Kvaser 基于 `canRequestBusStatistics` 采样计算负载、用错误帧计数差分；TOSUN 在库不可用或未连接时直接返回 `-1.0` / `-1L`，连接后错误帧计数取自 `_rxErrorFrameCount`。因此 `--` 的完整判定条件是：值为 `-1`（未连接、库不可用、查询失败三者之一）。
 
 **G. 热插拔**
 
-`IHardwareDeviceMonitor.DeviceChanged` → `OnHardwareDeviceChanged` → `RescanChannelsOnDeviceChangeAsync` → `ICanDeviceScanner.RescanChannels` → `ApplyScannedChannels` 经 `UiDispatcher` 更新 `CanChannels`。TOSUN 侧另有原生 USB 移除回调，重扫时对已连接通道做活跃性校验并 `MarkChannelFaulted`。
+`IHardwareDeviceMonitor.DeviceChanged` → `OnHardwareDeviceChanged` → `AsyncRescanChannelsOnDeviceChange` → `ICanDeviceScanner.RescanChannels` → `ApplyScannedChannels` 经 `UiDispatcher` 更新 `CanChannels`。TOSUN 侧另有原生 USB 移除回调，重扫时对已连接通道做活跃性校验并 `MarkChannelFaulted`。
 
 **H. Trace 录制**
 
-`ToggleRecordingCommand` → `ToggleRecordingAsync`：未录制时弹出 `SaveFileDialog`，按扩展名 `CanTraceFormatDetector.FromPath` 选 CSV / ASC / BLF / candump → `ICanTraceRecorder.Start` → `IsRecording=true`；再次触发时 `StopRecordingAsync` 等待后台写者排空并刷盘，状态显示保存帧数/写入异常。命令 `CanExecute = IsBusOn || IsRecording`：总线关闭时无法开始录制，但录制中始终允许手动停止。`DisconnectAndObserveAsync` 在驱动断开后调用 `StopRecordingAsync`，因此关闭总线或切换驱动都会自动收尾录制并落盘。`OnMessageReceived` 在合并进 UI 前调用 `Enqueue`（复制数据段，非阻塞）；队列满计入 `DroppedCount`。
+`ToggleRecordingCommand` → `AsyncToggleRecording`：未录制时弹出 `SaveFileDialog`，按扩展名 `CanTraceFormatDetector.FromPath` 选 CSV / ASC / BLF / candump → `ICanTraceRecorder.Start` → `IsRecording=true`；再次触发时 `AsyncStopRecording` 等待后台写者排空并刷盘，状态显示保存帧数/写入异常。命令 `CanExecute = IsBusOn || IsRecording`：总线关闭时无法开始录制，但录制中始终允许手动停止。`AsyncDisconnectAndObserve` 在驱动断开后调用 `AsyncStopRecording`，因此关闭总线或切换驱动都会自动收尾录制并落盘。`OnMessageReceived` 在合并进 UI 前调用 `Enqueue`（复制数据段，非阻塞）；队列满计入 `DroppedCount`。
 
-`Destroy` 调用 `ICanTraceRecorder.Dispose`，内部 `StopAsync().GetAwaiter().GetResult()` 尽力刷盘。
+`Destroy` 调用 `ICanTraceRecorder.Dispose`，内部 `AsyncStop().GetAwaiter().GetResult()` 尽力刷盘。
 
 **I. J1939 多帧重组**
 
@@ -351,7 +351,7 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 | 线程/机制 | 用途 |
 |---|---|
 | UI 线程 | 视图绑定、`Messages` 集合写入（经 `FlushMessages`）、命令 Execute |
-| Manager 后台消费循环 | `RunSendLoopAsync` + `ReadAllAsync` 取队列条目 |
+| Manager 后台消费循环 | `AsyncRunSendLoop` + `ReadAllAsync` 取队列条目 |
 | `SemaphoreSlim(10,10)` | 限制并发发送数 |
 | 硬件接收线程 | Kvaser 每通道 `canReadWait` 轮询；TOSUN 默认原生回调（字段防 GC） |
 | `CanMessageSubject` 派发任务 | 单消费者有界 Channel（4096），逐条 try-catch 隔离观察者异常 |
@@ -366,23 +366,23 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 2. 派发任务：`CanMessageSubject` 用单消费者有界 Channel 异步派发，回调（VM 的 `OnMessageReceived`）运行在派发任务线程，此处只写线程安全的 `ConcurrentQueue` 与 `ConcurrentDictionary`。
 3. UI 线程（`DispatcherTimer`）：`FlushMessages` 把缓冲批量写入 `Messages`，这是报文进入 DataGrid 的唯一 UI 线程写入点。
 4. UI 线程（`UiDispatcher.TryBeginInvoke`，`DispatcherPriority.Background`）：统计值（`BusLoad`、`ErrorFrameCount`）、Trace 录制帧数与热插拔后的通道列表（`ApplyScannedChannels`）通过它回写属性。
-5. Trace 后台写者：只消费 Channel 并写文件，不接触 UI；`StopAsync` 在调用线程（UI）等待其完成。
+5. Trace 后台写者：只消费 Channel 并写文件，不接触 UI；`AsyncStop` 在调用线程（UI）等待其完成。
 
 ### 3.4 错误处理与降级
 
 | 场景 | 处理 |
 |---|---|
-| 命令执行异常 | `AsyncCommandGuard.RunAsync(..., OnCommandFailure)` 统一捕获；`OnCommandFailure` 只记 Error 日志，不弹窗、不改变状态 |
+| 命令执行异常 | `AsyncCommandGuard.AsyncRun(..., OnCommandFailure)` 统一捕获；`OnCommandFailure` 只记 Error 日志，不弹窗、不改变状态 |
 | 连接失败 | 捕获 `CanServiceException`，按 `ErrorCode` 记日志；`IsBusOn` 保持 false，统计行回落为 `--`。页面未使用 `MessageBox` 或 `IDialogService`，用户可见反馈仅限状态与日志 |
 | 统计查询失败 | 记 Warn，`BusLoad` / `ErrorFrameCount` 置 `-1`，显示 `--` |
 | 无硬件 | Manager 降级 `NullCanService`，连接返回 false、`GetConnectedChannel` 返回 -1 |
 | 发送队列满 | `DropOldest` 弹出最旧条目并 `TrySetResult(false)` + Warn；`RejectNew` 直接拒绝 |
 | 派发队列满 | 丢弃新帧并 Warn（背压显式化） |
 | 录制队列满 | `CanTraceRecorder` 丢弃新帧并累加 `DroppedCount`；状态文本显示「（丢弃 N）」 |
-| 录制写入异常 | 后台写者记录 `_lastError`，`StopAsync` 返回 `HasError=true`，VM 显示「已停止（写入异常）」并记 Error |
+| 录制写入异常 | 后台写者记录 `_lastError`，`AsyncStop` 返回 `HasError=true`，VM 显示「已停止（写入异常）」并记 Error |
 | J1939 序号跳变/超时 | 重组器丢弃整条消息并计入 `AbortedCount`，不写入 UI；后续新会话正常建立 |
 | J1939 非法声明 | 长度 ≤0、>1785 或 BAM 目标非 0xFF 时消费该帧但不建会话，避免异常内存分配 |
-| 硬件切换中断 | `SafeSwitchHardwareAsync` 用独立 CTS 取消，`Destroy` 时一并释放 |
+| 硬件切换中断 | `AsyncSafeSwitchHardware` 用独立 CTS 取消，`Destroy` 时一并释放 |
 
 已知与约定不一致的实现（记录事实，不做修改建议）：`CanServiceManager.ApplyPhysicalDeviceRemoval` 已退化为调用 `RefreshAvailableChannels`，物理设备裁剪下沉到各驱动；接口保留仅为兼容。
 
@@ -456,10 +456,10 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
 
 | VM 意图 | 调用 |
 |---|---|
-| 开总线 | `ConnectChannelDetailedAsync(CanChannelConfig, ct)` → `CanOperationResult` |
-| 关总线 | `DisconnectChannelAsync(int channel, ct)`（VM 内由 `DisconnectBusAsync` 调用） |
-| 单次/周期发送 | `SendAsync(CanMessage, ct)` → `Task<bool>` |
-| 切换驱动 | `SwitchHardwareAsync(CanHardwareType, ct)` |
+| 开总线 | `AsyncConnectChannelDetailed(CanChannelConfig, ct)` → `CanOperationResult` |
+| 关总线 | `AsyncDisconnectChannel(int channel, ct)`（VM 内由 `AsyncDisconnectBus` 调用） |
+| 单次/周期发送 | `AsyncSend(CanMessage, ct)` → `Task<bool>` |
+| 切换驱动 | `AsyncSwitchHardware(CanHardwareType, ct)` |
 | 状态展示 | `GetConnectionSnapshot()` → `CanConnectionSnapshot` |
 | 通道刷新 | 经 `ICanDeviceScanner.RescanChannels()` |
 

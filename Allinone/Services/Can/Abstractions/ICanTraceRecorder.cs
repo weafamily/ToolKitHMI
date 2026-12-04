@@ -8,7 +8,7 @@ namespace Allinone.Services.Can.Abstractions
     /// <summary>
     /// CAN Trace 录制器：把收发报文异步落盘，避免阻塞报文派发线程。
     /// <para>
-    /// 生命周期：<see cref="Start"/> → 多次 <see cref="Enqueue"/> → <see cref="StopAsync"/>；
+    /// 生命周期：<see cref="Start"/> → 多次 <see cref="Enqueue"/> → <see cref="AsyncStop"/>；
     /// 停止后可再次 Start 复用同一实例。<see cref="Dispose"/> 会尽力刷盘。
     /// </para>
     /// </summary>
@@ -42,6 +42,6 @@ namespace Allinone.Services.Can.Abstractions
         void Enqueue(CanMessage message, string? decodedSignals = null);
 
         /// <summary>停止录制并等待落盘完成，返回统计。</summary>
-        Task<CanTraceStatistics> StopAsync();
+        Task<CanTraceStatistics> AsyncStop();
     }
 }

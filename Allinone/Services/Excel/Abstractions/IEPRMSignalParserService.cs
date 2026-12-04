@@ -23,6 +23,6 @@ namespace Allinone.Services.Excel
         /// <param name="filePath">Excel 文件绝对路径。</param>
         /// <param name="token">取消令牌，用于中途取消解析。</param>
         /// <returns>解析后的信号记录列表（已按过滤规则筛选）。</returns>
-        Task<List<SignalRecord>> ParseEprmSignalsAsync(string filePath, CancellationToken token = default);
+        Task<List<SignalRecord>> AsyncParseEprmSignals(string filePath, CancellationToken token = default);
     }
 }

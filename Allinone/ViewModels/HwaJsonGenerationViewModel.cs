@@ -94,10 +94,10 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsBusy);
             DropFilesCommand = new DelegateCommand<string[]>(ExecuteDropFiles, _ => !IsBusy)
                 .ObservesProperty(() => IsBusy);
-            ParseCommand = new DelegateCommand(async () => await ExecuteParseAsync(), () => HasFile && !IsBusy)
+            ParseCommand = new DelegateCommand(async () => await AsyncExecuteParse(), () => HasFile && !IsBusy)
                 .ObservesProperty(() => HasFile)
                 .ObservesProperty(() => IsBusy);
-            SaveCommand = new DelegateCommand(async () => await ExecuteSaveAsync(), () => HasResult && !IsBusy)
+            SaveCommand = new DelegateCommand(async () => await AsyncExecuteSave(), () => HasResult && !IsBusy)
                 .ObservesProperty(() => HasResult)
                 .ObservesProperty(() => IsBusy);
 
@@ -231,7 +231,7 @@ namespace Allinone.ViewModels
             }
         }
 
-        private async Task ExecuteParseAsync()
+        private async Task AsyncExecuteParse()
         {
             if (!HasFile || string.IsNullOrEmpty(LoadedFilePath)) return;
 
@@ -291,7 +291,7 @@ namespace Allinone.ViewModels
             }
         }
 
-        private async Task ExecuteSaveAsync()
+        private async Task AsyncExecuteSave()
         {
             if (_lastResult == null) return;
 
@@ -305,7 +305,7 @@ namespace Allinone.ViewModels
             if (renamed)
                 LogInfo($"[SettingsViewModel] 目标目录已存在同名 JSON，本次保存为 {string.Join("、", fileNames)}");
 
-            // P2-16：替换 CTS 前取消并释放旧实例（同 ExecuteParseAsync）
+            // P2-16：替换 CTS 前取消并释放旧实例（同 AsyncExecuteParse）
             var previousCts = _cts;
             _cts = new CancellationTokenSource();
             try { previousCts?.Cancel(); } catch (ObjectDisposedException) { } // CTS 已释放（AGENTS §5.2.1-2）
@@ -326,20 +326,20 @@ namespace Allinone.ViewModels
 
                 ParsedIoResult result = _lastResult;
 
-                // P2-2：Task.Run 传 ct（启动取消支持；内层 WriteJsonAsync 已传 ct）
+                // P2-2：Task.Run 传 ct（启动取消支持；内层 AsyncWriteJson 已传 ct）
                 await Task.Run(async () =>
                 {
                     // 1. input.json
                     var inputCfg = BuildInputConfig(result, sourceFileName, now);
-                    await WriteJsonAsync(Path.Combine(outputDir, fileNames[0]), inputCfg, ct);
+                    await AsyncWriteJson(Path.Combine(outputDir, fileNames[0]), inputCfg, ct);
 
                     // 2. output.json（修正格式）
                     var outputCfg = BuildOutputConfig(result, sourceFileName, now);
-                    await WriteJsonAsync(Path.Combine(outputDir, fileNames[1]), outputCfg, ct);
+                    await AsyncWriteJson(Path.Combine(outputDir, fileNames[1]), outputCfg, ct);
 
                     // 3. analog.json
                     var analogCfg = BuildAnalogConfig(result, sourceFileName, now);
-                    await WriteJsonAsync(Path.Combine(outputDir, fileNames[2]), analogCfg, ct);
+                    await AsyncWriteJson(Path.Combine(outputDir, fileNames[2]), analogCfg, ct);
                 }, ct);
 
                 // 规则 11.3：代际校验——导航离开/销毁或新操作取代后，不再写 VM 状态
@@ -576,7 +576,7 @@ namespace Allinone.ViewModels
 
         // ───────────────────────────────────────────────────── JSON 写盘（原子写）
 
-        private static async Task WriteJsonAsync<T>(string path, T data, CancellationToken ct)
+        private static async Task AsyncWriteJson<T>(string path, T data, CancellationToken ct)
         {
             string json = JsonSerializer.Serialize(data, _jsonWriteOptions);
             ct.ThrowIfCancellationRequested();

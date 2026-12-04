@@ -66,7 +66,7 @@ namespace Allinone.Services.Can.Common
         /// 导致失败的原异常（仅异常路径设置）。
         /// <para>
         /// 保留它是为了兼容旧 <c>SendAsync</c> 契约："硬件发送异常向上传播"。
-        /// 新接口 <c>SendFrameAsync</c> 消费分类结果，不直接抛出。
+        /// 新接口 <c>AsyncSendFrame</c> 消费分类结果，不直接抛出。
         /// </para>
         /// </summary>
         public Exception? Exception { get; init; }

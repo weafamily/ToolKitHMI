@@ -28,10 +28,10 @@ namespace Allinone.Tests.Services
         public async Task TwoMessagesOnSameChannel_Coexist_AndChannelStopStopsBoth()
         {
             using var service = new VirtualCanService(NewSession());
-            (await service.ConnectAsync(new CanChannelConfig(0, 500_000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(0, 500_000))).Should().BeTrue();
 
-            await service.StartCyclicAsync(Frame(0x100), TimeSpan.FromMilliseconds(20));
-            await service.StartCyclicAsync(Frame(0x200), TimeSpan.FromMilliseconds(20));
+            await service.AsyncStartCyclic(Frame(0x100), TimeSpan.FromMilliseconds(20));
+            await service.AsyncStartCyclic(Frame(0x200), TimeSpan.FromMilliseconds(20));
 
             service.GetActiveCyclicKeys().Should().BeEquivalentTo(new[]
             {
@@ -41,10 +41,10 @@ namespace Allinone.Tests.Services
             service.IsCyclicActive(0).Should().BeTrue();
 
             // 只停一条，另一条继续活动。
-            await service.StopCyclicAsync(new CyclicTxKey(0, 0x100, false, false));
+            await service.AsyncStopCyclic(new CyclicTxKey(0, 0x100, false, false));
             service.GetActiveCyclicKeys().Should().ContainSingle().Which.Id.Should().Be(0x200);
 
-            await service.StopCyclicAsync(0);
+            await service.AsyncStopCyclic(0);
             service.GetActiveCyclicKeys().Should().BeEmpty();
             service.IsCyclicActive(0).Should().BeFalse();
         }
@@ -53,15 +53,15 @@ namespace Allinone.Tests.Services
         public async Task StartingSameMessageTwice_ReplacesInsteadOfDuplicating()
         {
             using var service = new VirtualCanService(NewSession());
-            (await service.ConnectAsync(new CanChannelConfig(0, 500_000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(0, 500_000))).Should().BeTrue();
 
-            await service.StartCyclicAsync(Frame(0x100), TimeSpan.FromMilliseconds(20));
-            await service.StartCyclicAsync(Frame(0x100), TimeSpan.FromMilliseconds(50));
+            await service.AsyncStartCyclic(Frame(0x100), TimeSpan.FromMilliseconds(20));
+            await service.AsyncStartCyclic(Frame(0x100), TimeSpan.FromMilliseconds(50));
 
             service.GetActiveCyclicKeys().Should().ContainSingle()
                 .Which.Should().Be(new CyclicTxKey(0, 0x100, false, false));
 
-            await service.StopCyclicAsync(0);
+            await service.AsyncStopCyclic(0);
             service.GetActiveCyclicKeys().Should().BeEmpty();
         }
 
@@ -69,11 +69,11 @@ namespace Allinone.Tests.Services
         public async Task StopAllCyclic_ClearsEveryChannelAndMessage()
         {
             using var service = new VirtualCanService(NewSession());
-            (await service.ConnectAsync(new CanChannelConfig(0, 500_000))).Should().BeTrue();
-            (await service.ConnectAsync(new CanChannelConfig(1, 500_000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(0, 500_000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(1, 500_000))).Should().BeTrue();
 
-            await service.StartCyclicAsync(Frame(0x100), TimeSpan.FromMilliseconds(20));
-            await service.StartCyclicAsync(new CanMessage(
+            await service.AsyncStartCyclic(Frame(0x100), TimeSpan.FromMilliseconds(20));
+            await service.AsyncStartCyclic(new CanMessage(
                 timestampUs: 0, channel: 1, id: 0x200, data: new byte[] { 0x02 },
                 direction: CanDirectionType.Tx), TimeSpan.FromMilliseconds(20));
 

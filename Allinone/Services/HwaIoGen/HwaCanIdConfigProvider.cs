@@ -41,7 +41,7 @@ namespace Allinone.Services.HwaIoGen
         }
 
         /// <inheritdoc/>
-        public async Task<HwaCanIdConfigLoadResult> LoadAsync(CancellationToken cancellationToken = default)
+        public async Task<HwaCanIdConfigLoadResult> AsyncLoad(CancellationToken cancellationToken = default)
         {
             // 优先级 1：外部 EXE 目录 Files/hwa_canid_config.json
             var externalPath = GetExternalFilePath();

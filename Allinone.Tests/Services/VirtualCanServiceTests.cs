@@ -51,7 +51,7 @@ namespace Allinone.Tests.Services
         {
             using var service = new VirtualCanService(NewSession());
 
-            (await service.ConnectAsync(Cfg(1))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(1))).Should().BeTrue();
 
             service.GetConnectedChannel().Should().Be(1);
             service.GetAvailableChannels().Should().HaveCount(VirtualCanService.DefaultChannelCount);
@@ -67,11 +67,11 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
 
             receiver.AttachObserver(observer);
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await receiver.StartReceiveAsync(0);
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
 
-            (await sender.TransmitAsync(Msg(0, 0x123, 0x11, 0x22))).Should().BeTrue();
+            (await sender.AsyncTransmit(Msg(0, 0x123, 0x11, 0x22))).Should().BeTrue();
 
             var rx = await observer.NextMessageAsync(TimeoutMs);
             rx.Id.Should().Be(0x123);
@@ -92,12 +92,12 @@ namespace Allinone.Tests.Services
 
             sender.AttachObserver(senderObserver);
             receiver.AttachObserver(receiverObserver);
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await sender.StartReceiveAsync(0);
-            await receiver.StartReceiveAsync(0);
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await sender.AsyncStartReceive(0);
+            await receiver.AsyncStartReceive(0);
 
-            (await sender.TransmitAsync(Msg(0, 0x200, 0x01))).Should().BeTrue();
+            (await sender.AsyncTransmit(Msg(0, 0x200, 0x01))).Should().BeTrue();
             (await receiverObserver.NextMessageAsync(TimeoutMs)).Direction.Should()
                 .Be(CanDirectionType.Rx, "对端仍以 Rx 方向接收");
 
@@ -113,10 +113,10 @@ namespace Allinone.Tests.Services
             var session = NewSession();
             using var service = new VirtualCanService(session);
 
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
 
             var message = new CanMessage(0, 0, 0x301, new byte[] { 0x01 }, CanDirectionType.Tx);
-            var result = await service.TransmitDetailedAsync(message, CanSendOptions.RequireAck(100));
+            var result = await service.AsyncTransmitDetailed(message, CanSendOptions.RequireAck(100));
 
             result.Success.Should().BeTrue();
             result.Delivery.Should().Be(CanTxDelivery.BusAck, "虚拟总线无真实 ACK 竞争，成功即视为已送达");
@@ -130,11 +130,11 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
 
             sender.AttachObserver(observer);
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await sender.StartReceiveAsync(0);
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await sender.AsyncStartReceive(0);
 
             var message = new CanMessage(0, 0, 0x300, Array.Empty<byte>(), CanDirectionType.Tx);
-            (await sender.TransmitAsync(message)).Should().BeTrue();
+            (await sender.AsyncTransmit(message)).Should().BeTrue();
 
             var tx = await observer.NextMessageAsync(TimeoutMs);
             tx.Id.Should().Be(0x300);
@@ -147,7 +147,7 @@ namespace Allinone.Tests.Services
             using var service = new VirtualCanService(NewSession());
 
             await Assert.ThrowsAsync<CanServiceException>(
-                () => service.TransmitAsync(Msg(0, 0x123, 0x01)));
+                () => service.AsyncTransmit(Msg(0, 0x123, 0x01)));
         }
 
         [Fact]
@@ -161,10 +161,10 @@ namespace Allinone.Tests.Services
 
             receiver.AttachObserver(receiverObserver);
             sender.AttachObserver(senderObserver);
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await receiver.StartReceiveAsync(0);
-            await sender.StartReceiveAsync(0);
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
+            await sender.AsyncStartReceive(0);
 
             sender.Capabilities.Supports(CanCapabilities.RemoteFrame).Should().BeTrue(
                 "虚拟后端已实现远程帧透传，能力位必须声明");
@@ -173,7 +173,7 @@ namespace Allinone.Tests.Services
                 timestampUs: 0, channel: 0, id: 0x123, data: Array.Empty<byte>(),
                 direction: CanDirectionType.Tx, isRemoteFrame: true, dlc: 8);
 
-            (await sender.TransmitAsync(remote)).Should().BeTrue();
+            (await sender.AsyncTransmit(remote)).Should().BeTrue();
 
             var rx = await receiverObserver.NextMessageAsync(TimeoutMs);
             rx.Id.Should().Be(0x123);
@@ -196,17 +196,17 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
 
             receiver.AttachObserver(observer);
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
 
-            await receiver.StartReceiveAsync(0);
-            (await sender.TransmitAsync(Msg(0, 0x301, 0x01))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
+            (await sender.AsyncTransmit(Msg(0, 0x301, 0x01))).Should().BeTrue();
             (await observer.NextMessageAsync(TimeoutMs)).Id.Should().Be(0x301);
 
-            await receiver.StopReceiveAsync(0);
+            await receiver.AsyncStopReceive(0);
             receiver.IsReceiving(0).Should().BeFalse();
 
-            (await sender.TransmitAsync(Msg(0, 0x302, 0x02))).Should().BeTrue();
+            (await sender.AsyncTransmit(Msg(0, 0x302, 0x02))).Should().BeTrue();
             await Task.Delay(300);
             observer.TryReadMessage(out _).Should().BeFalse();
         }
@@ -222,11 +222,11 @@ namespace Allinone.Tests.Services
 
             receiver.AttachObserver(throwing);
             receiver.AttachObserver(capturing);
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await receiver.StartReceiveAsync(0);
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
 
-            (await sender.TransmitAsync(Msg(0, 0x400, 0x0A))).Should().BeTrue();
+            (await sender.AsyncTransmit(Msg(0, 0x400, 0x0A))).Should().BeTrue();
 
             // 前一个观察者抛异常不影响后一个
             (await capturing.NextMessageAsync(TimeoutMs)).Id.Should().Be(0x400);
@@ -239,12 +239,12 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             service.AttachObserver(observer);
 
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
             service.GetConnectedChannel().Should().Be(0);
 
             service.SimulateChannelFault(0, "设备拔出");
 
-            // 状态流为 FIFO：先 ConnectAsync 广播的 Connected，再 Faulted
+            // 状态流为 FIFO：先 AsyncConnect 广播的 Connected，再 Faulted
             (await observer.NextStatusAsync(TimeoutMs)).State.Should().Be(ChannelConnectionState.Connected);
             var status = await observer.NextStatusAsync(TimeoutMs);
             status.ChannelNumber.Should().Be(0);
@@ -253,20 +253,20 @@ namespace Allinone.Tests.Services
             service.GetConnectedChannel().Should().Be(-1);
 
             await Assert.ThrowsAsync<CanServiceException>(
-                () => service.TransmitAsync(Msg(0, 0x501, 0x01)));
+                () => service.AsyncTransmit(Msg(0, 0x501, 0x01)));
         }
 
         [Fact]
         public async Task BusLoadAndErrorFrameCount_ReturnInjectedValues()
         {
             using var service = new VirtualCanService(NewSession());
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
 
             service.SetBusLoad(37.5);
             service.InjectErrorFrames(3);
 
-            (await service.GetBusLoadAsync(0)).Should().BeApproximately(37.5, 0.01);
-            (await service.GetErrorFrameCountAsync(0)).Should().Be(3);
+            (await service.AsyncGetBusLoad(0)).Should().BeApproximately(37.5, 0.01);
+            (await service.AsyncGetErrorFrameCount(0)).Should().Be(3);
         }
 
         /// <summary>
@@ -282,22 +282,22 @@ namespace Allinone.Tests.Services
         public async Task SetBusLoad_ClampsToPhysicalRange(double injected, double expected)
         {
             using var service = new VirtualCanService(NewSession());
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
 
             service.SetBusLoad(injected);
 
-            (await service.GetBusLoadAsync(0)).Should().BeApproximately(expected, 0.05);
+            (await service.AsyncGetBusLoad(0)).Should().BeApproximately(expected, 0.05);
         }
 
         [Fact]
         public async Task SetBusLoad_NaN_FallsBackToZero()
         {
             using var service = new VirtualCanService(NewSession());
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
 
             service.SetBusLoad(double.NaN);
 
-            (await service.GetBusLoadAsync(0)).Should().Be(0,
+            (await service.AsyncGetBusLoad(0)).Should().Be(0,
                 "NaN 不能进入统计展示，按 0 降级");
         }
 
@@ -316,9 +316,9 @@ namespace Allinone.Tests.Services
 
             receiver.AttachObserver(observer);
             sender.AttachObserver(senderObserver);
-            (await receiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await receiver.StartReceiveAsync(0);
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await receiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await receiver.AsyncStartReceive(0);
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
 
             sender.SimulateChannelFault(0, "设备拔出");
             // 故障清理在生命周期门内异步执行：先等待 Faulted 通知，避免竞态断言
@@ -329,10 +329,10 @@ namespace Allinone.Tests.Services
             sender.GetConnectedChannel().Should().Be(-1);
 
             // 热插拔回插：重新连接后应恢复可用
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
             sender.GetConnectedChannel().Should().Be(0);
 
-            (await sender.TransmitAsync(Msg(0, 0x710, 0x33))).Should().BeTrue(
+            (await sender.AsyncTransmit(Msg(0, 0x710, 0x33))).Should().BeTrue(
                 "重连后发送必须恢复，不得因上一次故障残留而拒绝");
             (await observer.NextMessageAsync(TimeoutMs)).Id.Should().Be(0x710,
                 "重连后对端仍应收到报文");
@@ -345,7 +345,7 @@ namespace Allinone.Tests.Services
             using var peer = new VirtualCanService(session);
             var service = new VirtualCanService(session);
 
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
 
             service.Dispose();
             service.Dispose();
@@ -354,8 +354,8 @@ namespace Allinone.Tests.Services
             peer.IsDisposed.Should().BeFalse();
 
             // 已释放实例不再参与广播：对端发送不应抛异常
-            (await peer.ConnectAsync(Cfg(0))).Should().BeTrue();
-            (await peer.TransmitAsync(Msg(0, 0x601, 0x01))).Should().BeTrue();
+            (await peer.AsyncConnect(Cfg(0))).Should().BeTrue();
+            (await peer.AsyncTransmit(Msg(0, 0x601, 0x01))).Should().BeTrue();
         }
 
         [Fact]
@@ -366,11 +366,11 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
 
             isolatedReceiver.AttachObserver(observer);
-            (await isolatedReceiver.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await isolatedReceiver.StartReceiveAsync(0);
-            (await sender.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await isolatedReceiver.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await isolatedReceiver.AsyncStartReceive(0);
+            (await sender.AsyncConnect(Cfg(0))).Should().BeTrue();
 
-            (await sender.TransmitAsync(Msg(0, 0x700, 0x01))).Should().BeTrue();
+            (await sender.AsyncTransmit(Msg(0, 0x700, 0x01))).Should().BeTrue();
             await Task.Delay(300);
 
             observer.TryReadMessage(out _).Should().BeFalse();
@@ -385,8 +385,8 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             service.AttachObserver(observer);
 
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await service.StartReceiveAsync(0);
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await service.AsyncStartReceive(0);
 
             var ids = new List<uint>();
             for (int i = 0; i < 3; i++)
@@ -411,7 +411,7 @@ namespace Allinone.Tests.Services
             service.AttachObserver(observer);
 
             // 仅连接、不启动接收：演示流量应完全静默
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
             await Task.Delay(400);
 
             observer.TryReadMessage(out _).Should().BeFalse();
@@ -424,8 +424,8 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             service.AttachObserver(observer);
 
-            (await service.ConnectAsync(Cfg(0))).Should().BeTrue();
-            await service.StartReceiveAsync(0);
+            (await service.AsyncConnect(Cfg(0))).Should().BeTrue();
+            await service.AsyncStartReceive(0);
             await Task.Delay(400);
 
             observer.TryReadMessage(out _).Should().BeFalse();
@@ -447,11 +447,11 @@ namespace Allinone.Tests.Services
             var observer = new CapturingObserver();
             managerB.AttachObserver(observer);
 
-            (await managerA.ConnectChannelAsync(Cfg(0))).Should().BeTrue();
-            (await managerB.ConnectChannelAsync(Cfg(0))).Should().BeTrue();
+            (await managerA.AsyncConnectChannel(Cfg(0))).Should().BeTrue();
+            (await managerB.AsyncConnectChannel(Cfg(0))).Should().BeTrue();
 
             // 发送队列完成契约：返回 true 表示硬件发送成功
-            (await managerA.SendAsync(Msg(0, 0x7AA, 0xDE, 0xAD))).Should().BeTrue();
+            (await managerA.AsyncSend(Msg(0, 0x7AA, 0xDE, 0xAD))).Should().BeTrue();
 
             // Manager 门面 → 硬件 Subject → 内部转发 → Manager Subject → 观察者
             var rx = await observer.NextMessageAsync(TimeoutMs);
@@ -471,12 +471,12 @@ namespace Allinone.Tests.Services
             var factory = FactoryFor(service);
             using var manager = new CanServiceManager(factory.Object, null);
 
-            (await manager.ConnectChannelAsync(Cfg(0))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(Cfg(0))).Should().BeTrue();
 
             // 断开后发送：基类在发送入口抛出"通道未连接"，Manager 将其转为条目异常完成，不悬挂
-            await manager.DisconnectChannelAsync(0);
+            await manager.AsyncDisconnectChannel(0);
             await Assert.ThrowsAsync<CanServiceException>(
-                () => manager.SendAsync(Msg(0, 0x7BB, 0x01)));
+                () => manager.AsyncSend(Msg(0, 0x7BB, 0x01)));
         }
 
         // ──────────────────────────── 测试替身 ────────────────────────────

@@ -234,8 +234,8 @@ namespace Allinone.Services.Can.Hardware
         public CanMappingRefreshResult RefreshMappings() => RefreshChannelMappingsFromServer();
 
         /// <summary>ICanVendorGui：打开 TSMaster 通道映射/硬件配置窗口。</summary>
-        public Task<bool> OpenMappingGuiAsync(CancellationToken cancellationToken = default)
-            => OpenChannelMappingAsync();
+        public Task<bool> AsyncOpenMappingGui(CancellationToken cancellationToken = default)
+            => AsyncOpenChannelMapping();
 
         /// <summary>
         /// ICanVendorSettings：应用映射查询设置并使已加载的映射缓存失效。
@@ -1270,7 +1270,7 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 用 TSCAN server 真实映射覆盖缓存的通道列表。
-        /// 由 CanServiceManager.OpenTosunGuiAsync 在弹出"硬件配置"和"通道映射"窗口后调用，
+        /// 由 CanServiceManager.AsyncOpenTosunGui 在弹出"硬件配置"和"通道映射"窗口后调用，
         /// 让 CanChannels 与 server 端落库的绑定关系保持一致。
         /// </summary>
         public void UpdateChannelList(IReadOnlyList<CanChannelInfo> channels)
@@ -1582,7 +1582,7 @@ namespace Allinone.Services.Can.Hardware
         ///   不再用 config 合成 deviceName/deviceType 等理论值硬连（deviceType 硬编码 TS_USB_DEVICE
         ///   会误连虚拟设备、deviceName 枚举名不可靠，极易 code=81）。
         /// </summary>
-        protected override async Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
+        protected override async Task<bool> AsyncConnectHardware(CanChannelConfig config, CancellationToken ct)
         {
             EnsureDisconnectConfirmed();
             CheckLibrary();
@@ -1884,7 +1884,7 @@ namespace Allinone.Services.Can.Hardware
         /// 仅当最后一个通道断开时才调用 <c>tsapp_disconnect</c>，避免影响其他活跃通道。
         /// 断开后 ctx 从 <c>_channels</c> 移除，Cts Cancel 并 Dispose。
         /// </summary>
-        protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+        protected override Task AsyncDisconnectHardware(int channel, CancellationToken ct)
             => Task.Run(() =>
             {
                 lock (_globalSessionLock)
@@ -2361,7 +2361,7 @@ namespace Allinone.Services.Can.Hardware
         /// 启动指定通道的接收。根据 <see cref="UseReceiveCallback"/> 分派到 callback 或 FIFO 子方法。
         /// 通道未注册时直接返回。
         /// </summary>
-        protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
+        protected override Task AsyncStartReceiveHardware(int channel, CancellationToken ct)
         {
             ChannelCtx? ctx;
             lock (_chLock) if (!_channels.TryGetValue(channel, out ctx)) return Task.CompletedTask;
@@ -2461,7 +2461,7 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>
         /// 调度延迟基线捕获：先清除旧基线与采样，等待统计定时器一个周期后再读取。
-        /// 期间 <see cref="GetErrorFrameCountAsync"/> 返回 0，不把服务器历史累计算进本次连接。
+        /// 期间 <see cref="AsyncGetErrorFrameCount"/> 返回 0，不把服务器历史累计算进本次连接。
         /// </summary>
         private void ScheduleErrorFrameBaselineCapture(int channel)
         {
@@ -2829,7 +2829,7 @@ namespace Allinone.Services.Can.Hardware
         /// Callback 模式下仅设 <c>IsReceiving=false</c>（回调仍触发但静默丢弃该通道帧）；
         /// FIFO 模式下额外 Cancel Cts 并清空 ReceiveTask。
         /// </summary>
-        protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+        protected override Task AsyncStopReceiveHardware(int channel, CancellationToken ct)
         {
             lock (_chLock)
             {
@@ -2853,7 +2853,7 @@ namespace Allinone.Services.Can.Hardware
         /// 按帧类型调用官方独立 API：经典帧走 <c>tsapp_transmit_can_async</c> + <see cref="TLIBCAN"/>；
         /// FD 帧走 <c>tsapp_transmit_canfd_async</c> + <see cref="TLIBCANFD"/>（FData 固定 64 字节，不足补零）。
         /// </summary>
-        protected override Task<TransmitResult> OnTransmitAsync(
+        protected override Task<TransmitResult> AsyncOnTransmit(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
         {
             // TSMaster 的 tsapp_transmit_canfd_async 只保证“已提交”，无总线 ACK 等待语义；
@@ -2861,10 +2861,10 @@ namespace Allinone.Services.Can.Hardware
             if (options.WaitForAck && Interlocked.Exchange(ref _ackDegradationLogged, 1) == 0)
                 _log?.Warn("[TOSUN] 驱动不支持 ACK 等待，WaitForAck 请求降级为 Queued");
 
-            return base.OnTransmitAsync(channel, message, options, ct);
+            return base.AsyncOnTransmit(channel, message, options, ct);
         }
 
-        protected override async Task<TransmitResult> OnTransmitAsync(int channel, CanMessage msg, CancellationToken ct)
+        protected override async Task<TransmitResult> AsyncOnTransmit(int channel, CanMessage msg, CancellationToken ct)
         {
             ChannelCtx? ctx;
             lock (_chLock)
@@ -3105,9 +3105,9 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 获取指定通道的 CAN 总线负载率。
         /// 经 TOSUN 专用统计接口 <c>tsapp_get_bus_statistics</c>（cbsBusLoad）读取；
-        /// 统计引擎在 tsapp_connect 成功后已由 ConnectHardwareAsync 显式启用。
+        /// 统计引擎在 tsapp_connect 成功后已由 AsyncConnectHardware 显式启用。
         /// </summary>
-        public override Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<double> AsyncGetBusLoad(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
 
@@ -3140,14 +3140,14 @@ namespace Allinone.Services.Can.Hardware
         /// 优先使用官方 <c>cbsAllErrorFrame</c> 统计（连接时记录基线后取差值）；
         /// 统计不可用时回退到回调错误帧事件计数。
         /// </summary>
-        public override async Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
-            => (await GetErrorFrameCountDetailAsync(channel, cancellationToken).ConfigureAwait(false)).Count;
+        public override async Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default)
+            => (await AsyncGetErrorFrameCountDetail(channel, cancellationToken).ConfigureAwait(false)).Count;
 
         /// <summary>
         /// 获取错误帧计数及实际来源：优先官方 <c>cbsAllErrorFrame</c>（Statistics）；
         /// 统计不可用时回退回调事件（FallbackEvents），两者口径不可直接比较。
         /// </summary>
-        public override Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(
+        public override Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(
             int channel,
             CancellationToken cancellationToken = default)
         {
@@ -3207,14 +3207,14 @@ namespace Allinone.Services.Can.Hardware
         /// TOSUN 无逐帧 TXERR 状态位，无法区分"本节点发送错误事件"与对端错误帧，
         /// 返回 -1（未知/不支持），避免把总线错误帧误报为本节点发送错误。
         /// </summary>
-        public override Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(-1L);
         }
 
         /// <summary>TOSUN 诊断查询实时读取系统变量，无缓存可刷新。</summary>
-        public override Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task AsyncRefreshDiagnostics(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.CompletedTask;
@@ -3227,7 +3227,7 @@ namespace Allinone.Services.Can.Hardware
         /// 未识别值返回 <see cref="CanBusState.Unknown"/> 并记录原始值，便于实机标定后调整映射。
         /// </para>
         /// </summary>
-        public override Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             if (!_isGloballyConnected)
@@ -3349,7 +3349,7 @@ namespace Allinone.Services.Can.Hardware
         /// 方案 A：读取错误计数器（来自 TSMaster 内部统计系统变量）。
         /// 只有 TEC 没有 REC 时，<see cref="CanErrorCounters.Rec"/> 为 <c>null</c>（未知），不会伪造成 0。
         /// </summary>
-        public override Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             if (!_isGloballyConnected)
@@ -3389,7 +3389,7 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// 同步读取错误计数器（供 <see cref="GetErrorCountersAsync"/> 与 BusState 兜底共用）。
+        /// 同步读取错误计数器（供 <see cref="AsyncGetErrorCounters"/> 与 BusState 兜底共用）。
         /// TEC/REC 任一缺失时保持 <c>null</c>，不伪造成 0。
         /// </summary>
         private CanErrorCounters? ReadErrorCountersCore(TosunDiagnosticMap? map)
@@ -3749,7 +3749,7 @@ namespace Allinone.Services.Can.Hardware
         /// 打开TSMaster GUI的主窗口。用户需要在该窗口里手动打开设备后，TOSUN 才能成功连接到硬件。
         /// </summary>
         /// <returns></returns>
-        public Task<bool> OpenTMasterWindowAsync()
+        public Task<bool> AsyncOpenTMasterWindow()
         {
             ThrowIfDisposed();
             if (!_libraryAvailable)
@@ -3786,7 +3786,7 @@ namespace Allinone.Services.Can.Hardware
         /// 查看硬件配置窗口。用户可以在该窗口里看到已连接的 TOSUN 设备列表，以及它们的型号、序列号、固件版本等信息。
         /// </summary>
         /// <returns></returns>
-        public Task<bool> OpenHardwareConfigAsync()
+        public Task<bool> AsyncOpenHardwareConfig()
         {
             ThrowIfDisposed();
             if (!_libraryAvailable)
@@ -3823,7 +3823,7 @@ namespace Allinone.Services.Can.Hardware
         /// 查看通道映射窗口。用户可以在该窗口里看到当前应用声明的逻辑通道与物理设备通道的映射关系，以及修改映射配置（修改后需重启应用）。
         /// </summary>
         /// <returns></returns>
-        public Task<bool> OpenChannelMappingAsync()
+        public Task<bool> AsyncOpenChannelMapping()
         {
             ThrowIfDisposed();
             if (!_libraryAvailable)

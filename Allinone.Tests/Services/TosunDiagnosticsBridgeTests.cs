@@ -201,8 +201,8 @@ namespace Allinone.Tests.Services
 
             using var service = new TosunCanService();
 
-            (await service.GetBusStateAsync(0)).Should().Be(CanBusState.Unknown);
-            (await service.GetErrorCountersAsync(0)).Should().BeNull();
+            (await service.AsyncGetBusState(0)).Should().Be(CanBusState.Unknown);
+            (await service.AsyncGetErrorCounters(0)).Should().BeNull();
         }
 
         [Fact]
@@ -246,14 +246,14 @@ namespace Allinone.Tests.Services
             handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, 0L });
             handle.Invoke(service, new object[] { 1, 0xFFFFFFFFu, (byte)0, 0L });
 
-            (await service.GetErrorFrameCountAsync(0)).Should().Be(2, "CH0 独立累计");
-            (await service.GetErrorFrameCountAsync(1)).Should().Be(1, "CH1 不得被 CH0 的计数污染");
+            (await service.AsyncGetErrorFrameCount(0)).Should().Be(2, "CH0 独立累计");
+            (await service.AsyncGetErrorFrameCount(1)).Should().Be(1, "CH1 不得被 CH0 的计数污染");
 
             type.GetMethod("ResetErrorFrameCount", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .Invoke(service, new object[] { 0 });
 
-            (await service.GetErrorFrameCountAsync(0)).Should().Be(0, "只重置 CH0");
-            (await service.GetErrorFrameCountAsync(1)).Should().Be(1, "CH1 不受 CH0 重置影响");
+            (await service.AsyncGetErrorFrameCount(0)).Should().Be(0, "只重置 CH0");
+            (await service.AsyncGetErrorFrameCount(1)).Should().Be(1, "CH1 不受 CH0 重置影响");
         }
     }
 }

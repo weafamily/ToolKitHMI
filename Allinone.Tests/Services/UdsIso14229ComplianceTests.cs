@@ -39,13 +39,13 @@ namespace Allinone.Tests.Services
         private readonly List<int> _receiveTimeouts = new();
         private int _receiveCount;
 
-        /// <summary>构造协议栈（未打开），SendAsync 计数并记录 CAN ID。</summary>
+        /// <summary>构造协议栈（未打开），AsyncSend 计数并记录 CAN ID。</summary>
         private UdsProtocolStack CreateStack()
         {
             _adapterMock.Reset();
             _adapterMock.SetupGet(a => a.TxId).Returns(0x7E0);
             _adapterMock.SetupGet(a => a.RxId).Returns(0x7E8);
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>((canId, _, _, _, _, _) =>
@@ -53,7 +53,7 @@ namespace Allinone.Tests.Services
                     _sendCount++;
                     _sentCanIds.Add(canId);
                 });
-            // 桥接 BeginReceive → 各用例的 ReceiveAsync 桩（协议栈已改为发送前注册接收者）
+            // 桥接 BeginReceive → 各用例的 AsyncReceive 桩（协议栈已改为发送前注册接收者）
             _adapterMock.StubDeferredReceive();
             return new UdsProtocolStack(_adapterMock.Object, log: null);
         }
@@ -68,7 +68,7 @@ namespace Allinone.Tests.Services
                 ResponseCanId = "0x7E8",
                 FunctionCanId = "0x7DF"
             };
-            (await stack.OpenAsync(0, config)).Should().BeTrue();
+            (await stack.AsyncOpen(0, config)).Should().BeTrue();
             return stack;
         }
 
@@ -201,12 +201,12 @@ namespace Allinone.Tests.Services
         public async Task NrcEndToEnd_MapsNrcCode(string id, byte sid, byte nrc)
         {
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new byte[] { 0x03, 0x7F, sid, nrc });
 
             UdsServiceResult result = sid == 0x27
-                ? await stack.ExecuteAsync(0x27, subFunction: (byte)0x01)
-                : await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+                ? await stack.AsyncExecute(0x27, subFunction: (byte)0x01)
+                : await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeFalse($"{id}");
             result.NrcCode.Should().Be(nrc, $"{id} NRC 映射不符");
@@ -221,11 +221,11 @@ namespace Allinone.Tests.Services
         public async Task ISO14229_TIM_P2_01_P2Timeout_SendsOnce_ThenTimeout()
         {
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => _receiveTimeouts.Add(timeoutMs))
                 .ThrowsAsync(new TimeoutException("响应超时 (mock)"));
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeFalse();
             result.TransportError.Should().Contain("响应超时");
@@ -241,10 +241,10 @@ namespace Allinone.Tests.Services
             // 此前超时路径丢弃传输层帧日志，显示层回退合成帧（按编码规则推测，与实测帧
             // 格式不一致）；修复后诊断日志请求列以实测帧为单一来源
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new TimeoutException("响应超时 (mock)"));
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeFalse();
             result.TransportError.Should().Contain("响应超时");
@@ -258,12 +258,12 @@ namespace Allinone.Tests.Services
         public async Task ISO14229_TIM_P2STAR_01_EcuReset_UsesP2StarTimeout()
         {
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => _receiveTimeouts.Add(timeoutMs))
                 // 用 NRC 0x12 响应，避免正响应触发 Phase 5.1 的 2s 复位恢复延迟
                 .ReturnsAsync(new byte[] { 0x03, 0x7F, 0x11, 0x12 });
 
-            var result = await stack.ExecuteAsync(0x11, subFunction: (byte)0x01);
+            var result = await stack.AsyncExecute(0x11, subFunction: (byte)0x01);
 
             result.Success.Should().BeFalse();
             result.NrcCode.Should().Be(0x12);
@@ -275,11 +275,11 @@ namespace Allinone.Tests.Services
         public async Task ISO14229_TIM_P2TP_01_TesterPresent_UsesDedicatedP2TpTimeout()
         {
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => _receiveTimeouts.Add(timeoutMs))
                 .ReturnsAsync(new byte[] { 0x02, 0x7E, 0x80 });
 
-            var result = await stack.ExecuteAsync(0x3E, subFunction: (byte)0x00);
+            var result = await stack.AsyncExecute(0x3E, subFunction: (byte)0x00);
 
             result.Success.Should().BeTrue();
             // D1 修复（2026-08-19）：0x3E 改读专用常量 UdsTiming.TesterPresentP2Ms=2000ms，
@@ -293,7 +293,7 @@ namespace Allinone.Tests.Services
         {
             var stack = await OpenStackAsync();
             int receiveCall = 0;
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => _receiveTimeouts.Add(timeoutMs))
                 .Returns((uint canId, int timeoutMs, CancellationToken ct) =>
                 {
@@ -303,7 +303,7 @@ namespace Allinone.Tests.Services
                     return Task.FromResult(frame);
                 });
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeTrue();
             _sendCount.Should().Be(1, "0x78 等待期间不得重发请求");
@@ -316,11 +316,11 @@ namespace Allinone.Tests.Services
         {
             var stack = await OpenStackAsync();
             stack.IsFunctionalAddressing = true;
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, _, _) => _receiveCount++)
                 .ReturnsAsync(Array.Empty<byte>());
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeTrue();
             result.Message.Should().Contain("已发送（抑制正响应）");
@@ -335,11 +335,11 @@ namespace Allinone.Tests.Services
         {
             var stack = await OpenStackAsync();
             stack.IsFunctionalAddressing = true;
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, _, _) => _receiveCount++)
                 .ReturnsAsync(new byte[] { 0x02, 0x67, 0x01 });
 
-            var result = await stack.ExecuteAsync(0x27, subFunction: (byte)0x01);
+            var result = await stack.AsyncExecute(0x27, subFunction: (byte)0x01);
 
             result.Success.Should().BeTrue();
             _sendCount.Should().Be(1);
@@ -379,7 +379,7 @@ namespace Allinone.Tests.Services
             };
             var stack = await OpenStackAsync(config);
 
-            var result = await stack.ExecuteAsync(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
 
             result.Success.Should().BeFalse();
             result.ValidationError.Should().Contain("未在配置中启用");
@@ -392,7 +392,7 @@ namespace Allinone.Tests.Services
         {
             var stack = await OpenStackAsync();
 
-            var result = await stack.ExecuteAsync(0x30);
+            var result = await stack.AsyncExecute(0x30);
 
             result.Success.Should().BeFalse();
             result.ValidationError.Should().Contain("不支持的 SID");
@@ -419,7 +419,7 @@ namespace Allinone.Tests.Services
             // 非法值在 BuildRequest 抛出 → Phase 3 捕获 → ValidationError，零发送。
             var stack = await OpenStackAsync();
 
-            var result = await stack.ExecuteAsync(0x10, subFunction: (byte)0x05);
+            var result = await stack.AsyncExecute(0x10, subFunction: (byte)0x05);
 
             result.Success.Should().BeFalse();
             result.ValidationError.Should().Contain("请求构建失败");

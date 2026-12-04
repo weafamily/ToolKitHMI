@@ -13,6 +13,6 @@ namespace Allinone.Services.HwaIoGen
         /// </summary>
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>加载结果（含实际生效配置 + 本次来源说明）</returns>
-        Task<HwaCanIdConfigLoadResult> LoadAsync(CancellationToken cancellationToken = default);
+        Task<HwaCanIdConfigLoadResult> AsyncLoad(CancellationToken cancellationToken = default);
     }
 }

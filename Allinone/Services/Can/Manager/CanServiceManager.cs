@@ -35,7 +35,7 @@ namespace Allinone.Services.Can.Manager
 
         // ── 发送队列与流控 ──
         // P0-3 修复：发送队列封装为 CanSendQueue（显式淘汰 + 条目 TCS 生命周期完整管理），
-        // 消除 Channel.DropOldest 静默丢弃条目导致 SendAsync 永久挂起的缺陷。
+        // 消除 Channel.DropOldest 静默丢弃条目导致 AsyncSend 永久挂起的缺陷。
         private readonly CanSendQueue _sendQueue;
         private readonly ConcurrentDictionary<int, CanSendSession> _sendSessions = new();
         private readonly SemaphoreSlim _sendRateLimit = new(10, 10);
@@ -99,9 +99,9 @@ namespace Allinone.Services.Can.Manager
         /// <summary>
         /// 转发当前驱动的控制器状态查询（走 Manager 快照缓存）；驱动未实现 <see cref="ICanDiagnostics"/>
         /// 或能力位不含 <see cref="CanCapabilities.BusState"/> 时返回 Unknown。
-        /// BusOff 恢复等时效敏感路径改用 <see cref="SampleRecoveryBusStateAsync"/> 直接采样驱动。
+        /// BusOff 恢复等时效敏感路径改用 <see cref="AsyncSampleRecoveryBusState"/> 直接采样驱动。
         /// </summary>
-        public async Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public async Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default)
         {
             ICanService service;
             _serviceLock.EnterReadLock();
@@ -114,8 +114,8 @@ namespace Allinone.Services.Can.Manager
             {
                 var cache = _busStateCaches.GetOrAdd(
                     channel, _ => new SnapshotCache<CanBusState>(_diagnosticsCacheTtl));
-                return await cache.GetAsync(
-                    ct => diagnostics.GetBusStateAsync(channel, ct),
+                return await cache.AsyncGet(
+                    ct => diagnostics.AsyncGetBusState(channel, ct),
                     cancellationToken,
                     forceRefresh: false).ConfigureAwait(false);
             }
@@ -126,7 +126,7 @@ namespace Allinone.Services.Can.Manager
         /// 转发当前驱动的错误计数器查询；驱动未实现 <see cref="ICanDiagnostics"/>
         /// 或能力位不含 <see cref="CanCapabilities.ErrorCounters"/> 时返回 null。
         /// </summary>
-        public Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default)
         {
             ICanService service;
             _serviceLock.EnterReadLock();
@@ -139,8 +139,8 @@ namespace Allinone.Services.Can.Manager
             {
                 var cache = _errorCountersCaches.GetOrAdd(
                     channel, _ => new SnapshotCache<CanErrorCounters?>(_diagnosticsCacheTtl));
-                return cache.GetAsync(
-                    ct => diagnostics.GetErrorCountersAsync(channel, ct),
+                return cache.AsyncGet(
+                    ct => diagnostics.AsyncGetErrorCounters(channel, ct),
                     cancellationToken);
             }
             return Task.FromResult<CanErrorCounters?>(null);
@@ -268,17 +268,17 @@ namespace Allinone.Services.Can.Manager
         /// 启动/替换驱动层周期发送（阶段 4）。
         /// 调度器位于服务层，不依赖 UI 线程；关闭页面不会隐式停止。
         /// </summary>
-        public async Task<bool> StartCyclicAsync(CanMessage frame, TimeSpan period)
+        public async Task<bool> AsyncStartCyclic(CanMessage frame, TimeSpan period)
         {
             try
             {
                 ThrowIfDisposed();
-                using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
+                using var gate = await _switchLock.AsyncAcquire().ConfigureAwait(false);
                 if (GetCloseStatus(frame.Channel) is { Stage: not CanCloseStage.Closed }) return false;
                 var svc = GetCurrentService(out _);
                 if (svc is ICyclicTx cyclic)
                 {
-                    await cyclic.StartCyclicAsync(frame, period);
+                    await cyclic.AsyncStartCyclic(frame, period);
                     return true;
                 }
                 return false;
@@ -293,16 +293,16 @@ namespace Allinone.Services.Can.Manager
         }
 
         /// <summary>停止指定通道的驱动层周期发送。</summary>
-        public async Task<bool> StopCyclicAsync(int channel)
+        public async Task<bool> AsyncStopCyclic(int channel)
         {
             try
             {
                 ThrowIfDisposed();
-                using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
+                using var gate = await _switchLock.AsyncAcquire().ConfigureAwait(false);
                 var svc = GetCurrentService(out _);
                 if (svc is ICyclicTx cyclic)
                 {
-                    await cyclic.StopCyclicAsync(channel);
+                    await cyclic.AsyncStopCyclic(channel);
                     return true;
                 }
                 return false;
@@ -459,7 +459,7 @@ namespace Allinone.Services.Can.Manager
 
             // 构造期获取初始服务可能抛异常（如硬件库未安装、DI 解析失败）。
             // P1-26 修复：失败时以 NullCanService 空对象降级（查询零判空），
-            // 调用方经 IsAvailable / IsCurrentServiceAvailable 感知，或通过 SwitchHardwareAsync 重新激活。
+            // 调用方经 IsAvailable / IsCurrentServiceAvailable 感知，或通过 AsyncSwitchHardware 重新激活。
             try
             {
                 _currentService = _factory.GetOrCreate(_currentType);
@@ -474,10 +474,10 @@ namespace Allinone.Services.Can.Manager
             RegisterForwarding();
 
             // 启动后台发送消费者
-            _sendLoopTask = Task.Run(RunSendLoopAsync);
+            _sendLoopTask = Task.Run(AsyncRunSendLoop);
 
             // 启动 BusOff 恢复监控（P2-2；仅在已连接时采样，始终启用有限重试）
-            _recoveryTask = Task.Run(() => RunBusRecoveryLoopAsync(_recoveryCts.Token));
+            _recoveryTask = Task.Run(() => AsyncRunBusRecoveryLoop(_recoveryCts.Token));
         }
 
         #region 硬件切换
@@ -488,12 +488,12 @@ namespace Allinone.Services.Can.Manager
         /// 最后<b>在激活点强制新驱动重枚举设备通道</b>（见方法内注释：非激活驱动收不到
         /// 设备插拔事件，其设备视图可能停留在上次激活时刻）。
         /// </summary>
-        public async Task SwitchHardwareAsync(CanHardwareType newType, CancellationToken ct = default)
+        public async Task AsyncSwitchHardware(CanHardwareType newType, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
             // P1-26：RAII 作用域句柄——切换期间连接/断开自动互斥，作用域结束自动释放
-            using var gate = await _switchLock.AcquireAsync(ct);
+            using var gate = await _switchLock.AsyncAcquire(ct);
             ct.ThrowIfCancellationRequested();
 
             var oldService = GetCurrentService(out _);
@@ -511,13 +511,13 @@ namespace Allinone.Services.Can.Manager
             {
                 var retiredChannels = new List<int>(_sendSessions.Keys);
                 foreach (var channel in retiredChannels)
-                    await RetireSendSessionAsync(channel);
+                    await AsyncRetireSendSession(channel);
                 // 断开失败时保留旧服务及其观察者，允许用户重试。
                 // P1-4：旧服务仍在位，必须回滚已摘除的发送会话与恢复会话，
                 // 否则所有通道会被误判为“未连接或正在关闭”，既无法发送也无法自动恢复。
                 try
                 {
-                    await DisconnectAllAsync(oldService, ct);
+                    await AsyncDisconnectAll(oldService, ct);
                 }
                 catch
                 {
@@ -579,11 +579,11 @@ namespace Allinone.Services.Can.Manager
 
         /// <summary>
         /// 连接指定通道并启动接收监听。
-        /// 内部委托给 ConnectChannelDetailedAsync 获取详细结果后转换为 bool。
+        /// 内部委托给 AsyncConnectChannelDetailed 获取详细结果后转换为 bool。
         /// </summary>
-        public async Task<bool> ConnectChannelAsync(CanChannelConfig config, CancellationToken ct = default)
+        public async Task<bool> AsyncConnectChannel(CanChannelConfig config, CancellationToken ct = default)
         {
-            var result = await ConnectChannelDetailedAsync(config, ct);
+            var result = await AsyncConnectChannelDetailed(config, ct);
             return result.IsSuccess;
         }
 
@@ -591,20 +591,20 @@ namespace Allinone.Services.Can.Manager
         /// 连接指定通道并返回详细操作结果。
         /// 内部在 _switchLock 保护下执行获取服务 → 连接 → 启动接收的原子操作。
         /// </summary>
-        public async Task<CanOperationResult> ConnectChannelDetailedAsync(CanChannelConfig config, CancellationToken ct = default)
+        public async Task<CanOperationResult> AsyncConnectChannelDetailed(CanChannelConfig config, CancellationToken ct = default)
         {
             ThrowIfDisposed();
 
             // P1-26：RAII 作用域句柄——连接期间切换/断开自动互斥，作用域结束自动释放
-            using var gate = await _switchLock.AcquireAsync(ct);
-            return await ConnectChannelCoreAsync(config, ct);
+            using var gate = await _switchLock.AsyncAcquire(ct);
+            return await AsyncConnectChannelCore(config, ct);
         }
 
         /// <summary>
         /// 连接原子性模板（P1-26）：获取服务 → 连接 → 启动接收；任一步失败即回滚已建立连接。
         /// 回滚不变量单一归属：连接绝不半途而废（通道已打开却返回失败）。
         /// </summary>
-        private async Task<CanOperationResult> ConnectChannelCoreAsync(CanChannelConfig config, CancellationToken ct,
+        private async Task<CanOperationResult> AsyncConnectChannelCore(CanChannelConfig config, CancellationToken ct,
             bool isRecovery = false)
         {
             try
@@ -632,9 +632,9 @@ namespace Allinone.Services.Can.Manager
                     _generations[config.ChannelNumber] = ++_nextGeneration;
                     _closeOperations.Remove(config.ChannelNumber);
                 }
-                var previous = await RetireSendSessionAsync(config.ChannelNumber);
+                var previous = await AsyncRetireSendSession(config.ChannelNumber);
                 bool ok;
-                try { ok = await svc.ConnectAsync(config, ct); }
+                try { ok = await svc.AsyncConnect(config, ct); }
                 catch (CanChannelConfigurationConflictException)
                 {
                     // 驱动明确保证原连接未被改动；旧队列已失效，只重新开放新的发送。
@@ -650,13 +650,13 @@ namespace Allinone.Services.Can.Manager
 
                 try
                 {
-                    await svc.StartReceiveAsync(config.ChannelNumber, ct);
+                    await svc.AsyncStartReceive(config.ChannelNumber, ct);
                 }
                 catch (Exception ex)
                 {
                     // P1-26：启动接收失败 → 回滚已建立的连接（避免通道占用悬挂）
                     _log?.Error(ex, $"[CAN] 通道 {config.ChannelNumber} 启动接收失败，回滚连接");
-                    try { await svc.DisconnectAsync(config.ChannelNumber, CancellationToken.None); }
+                    try { await svc.AsyncDisconnect(config.ChannelNumber, CancellationToken.None); }
                     catch (Exception rollbackEx)
                     {
                         _log?.Warn($"[CAN] 回滚断开失败 (Ch={config.ChannelNumber}): {rollbackEx.Message}");
@@ -691,7 +691,7 @@ namespace Allinone.Services.Can.Manager
         /// <summary>
         /// 断开指定通道（P1-26：纳入切换串行化——与 Switch/Connect 互斥）。
         /// </summary>
-        public async Task DisconnectChannelAsync(int channel, CancellationToken ct = default)
+        public async Task AsyncDisconnectChannel(int channel, CancellationToken ct = default)
         {
             var op = StartClose(channel, ct);
             await op.Done.Task.WaitAsync(ct).ConfigureAwait(false);
@@ -736,7 +736,7 @@ namespace Allinone.Services.Can.Manager
         }
 
         /// <inheritdoc />
-        public async Task<CanCloseSnapshot> CloseChannelAsync(int channel, TimeSpan wait, CancellationToken ct = default)
+        public async Task<CanCloseSnapshot> AsyncCloseChannel(int channel, TimeSpan wait, CancellationToken ct = default)
         {
             if (wait < TimeSpan.Zero || wait.TotalMilliseconds > int.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(wait));
@@ -758,7 +758,7 @@ namespace Allinone.Services.Can.Manager
                 op = NewCloseOperation(channel);
                 _closeOperations[channel] = op;
             }
-            _ = ExecuteCloseAsync(channel, op);
+            _ = AsyncExecuteClose(channel, op);
             return op;
         }
 
@@ -770,11 +770,11 @@ namespace Allinone.Services.Can.Manager
             return new(_closeHardware, channel, generation);
         }
 
-        private async Task ExecuteCloseAsync(int channel, CloseOperation op)
+        private async Task AsyncExecuteClose(int channel, CloseOperation op)
         {
             try
             {
-                using var gate = await _switchLock.AcquireAsync().ConfigureAwait(false);
+                using var gate = await _switchLock.AsyncAcquire().ConfigureAwait(false);
                 bool superseded;
                 lock (_closeState)
                     superseded = !ReferenceEquals(_closeOperations.GetValueOrDefault(channel), op);
@@ -789,11 +789,11 @@ namespace Allinone.Services.Can.Manager
                 op.Report(CanCloseStage.DrainingWrites);
                 var svc = _currentService;
                 _sendSessions.TryRemove(channel, out var session);
-                var drained = session?.Writes.CloseAsync() ?? Task.CompletedTask;
+                var drained = session?.Writes.AsyncClose() ?? Task.CompletedTask;
                 // 关闭标记和发送入口已在门内提交。全局连接型驱动仍持门到真实断开。
                 if (svc is ICanCloseProgress { SupportsIndependentChannelClose: true }) gate.Dispose();
                 await drained.ConfigureAwait(false);
-                await CloseDriverAsync(svc, channel, op).ConfigureAwait(false);
+                await AsyncCloseDriver(svc, channel, op).ConfigureAwait(false);
                 InvalidateDiagnostics(channel);
                 op.Report(CanCloseStage.Closed);
             }
@@ -814,22 +814,22 @@ namespace Allinone.Services.Can.Manager
             or CanCloseStage.DrainingNativeCalls or CanCloseStage.WaitingForReceiveExit
             or CanCloseStage.ClosingHandle or CanCloseStage.Failed;
 
-        private static Task CloseDriverAsync(ICanService svc, int channel, CloseOperation op)
+        private static Task AsyncCloseDriver(ICanService svc, int channel, CloseOperation op)
         {
             op.Report(CanCloseStage.DisconnectingDriver);
             return Task.Run(() => svc is ICanCloseProgress driver
-                ? driver.DisconnectWithProgressAsync(channel, op.Report, CancellationToken.None)
-                : svc.DisconnectAsync(channel, CancellationToken.None), CancellationToken.None);
+                ? driver.AsyncDisconnectWithProgress(channel, op.Report, CancellationToken.None)
+                : svc.AsyncDisconnect(channel, CancellationToken.None), CancellationToken.None);
         }
 
         // 退出已排空并永久关闭切换门闩，不能再通过 StartClose 重新获取它。
-        private async Task CloseDuringShutdownAsync(int channel)
+        private async Task AsyncCloseDuringShutdown(int channel)
         {
             CloseOperation op;
             lock (_closeState) _closeOperations[channel] = op = NewCloseOperation(channel);
             try
             {
-                await CloseDriverAsync(_currentService, channel, op).ConfigureAwait(false);
+                await AsyncCloseDriver(_currentService, channel, op).ConfigureAwait(false);
                 op.Report(CanCloseStage.Closed);
             }
             catch (Exception ex)
@@ -840,10 +840,10 @@ namespace Allinone.Services.Can.Manager
             finally { op.Done.TrySetResult(); }
         }
 
-        private async Task<CanSendSession?> RetireSendSessionAsync(int channel)
+        private async Task<CanSendSession?> AsyncRetireSendSession(int channel)
         {
             if (!_sendSessions.TryRemove(channel, out var session)) return null;
-            await session.Writes.CloseAsync().ConfigureAwait(false);
+            await session.Writes.AsyncClose().ConfigureAwait(false);
             return session;
         }
 
@@ -881,9 +881,9 @@ namespace Allinone.Services.Can.Manager
         /// 队列排空（Dispose）时抛出 TaskCanceledException，硬件发送异常时向上传播。
         /// P0-3 修复：队列保证每个条目的完成信号必定被触发（发送/淘汰/排空），调用方不会永久挂起。
         /// </summary>
-        public async Task<bool> SendAsync(CanMessage message, CancellationToken ct = default)
+        public async Task<bool> AsyncSend(CanMessage message, CancellationToken ct = default)
         {
-            var result = await SendFrameAsync(message, ct);
+            var result = await AsyncSendFrame(message, ct);
             // 保持旧契约：硬件发送异常向上传播；入队拒绝/淘汰/驱动返回失败仍返回 false
             if (!result.IsSuccess && result.Exception is { } ex)
                 ExceptionDispatchInfo.Capture(ex).Throw();
@@ -896,9 +896,9 @@ namespace Allinone.Services.Can.Manager
         /// High 优先级进入独立保留通道，不会被主通道周期帧洪峰淘汰；
         /// 保留通道满时返回 false（QueueFull，可重试），硬件异常仍向上传播。
         /// </summary>
-        public async Task<bool> SendAsync(CanMessage message, CanSendOptions options, CancellationToken ct = default)
+        public async Task<bool> AsyncSend(CanMessage message, CanSendOptions options, CancellationToken ct = default)
         {
-            var result = await SendFrameAsync(message, options, ct);
+            var result = await AsyncSendFrame(message, options, ct);
             if (!result.IsSuccess && result.Exception is { } ex)
                 ExceptionDispatchInfo.Capture(ex).Throw();
 
@@ -908,13 +908,13 @@ namespace Allinone.Services.Can.Manager
         /// <summary>
         /// 异步发送单帧并返回带失败分类的详细结果（阶段 1：结果模型）。
         /// <para>
-        /// 与 <see cref="SendAsync"/> 共用同一条队列与流控路径，区别仅在返回值：
+        /// 与 <see cref="AsyncSend"/> 共用同一条队列与流控路径，区别仅在返回值：
         /// 入队拒绝/满队淘汰/驱动超时/未连接等失败原因通过 <see cref="CanSendStatus"/> 区分，
         /// 供批量发送、重试策略与统计归因。取消与释放语义保持不变。
         /// </para>
         /// </summary>
-        public Task<CanSendResult> SendFrameAsync(CanMessage message, CancellationToken ct = default)
-            => SendFrameAsync(message, CanSendOptions.Default, ct);
+        public Task<CanSendResult> AsyncSendFrame(CanMessage message, CancellationToken ct = default)
+            => AsyncSendFrame(message, CanSendOptions.Default, ct);
 
         /// <summary>
         /// 异步发送单帧并返回带失败分类与投递语义的详细结果。
@@ -923,7 +923,7 @@ namespace Allinone.Services.Can.Manager
         /// 等待 ACK 的超时会被限制在 1~60000 ms。
         /// </para>
         /// </summary>
-        public async Task<CanSendResult> SendFrameAsync(
+        public async Task<CanSendResult> AsyncSendFrame(
             CanMessage message, CanSendOptions options, CancellationToken ct = default)
         {
             ThrowIfDisposed();
@@ -1082,12 +1082,12 @@ namespace Allinone.Services.Can.Manager
         /// 阶段 2：只依赖 <see cref="ICanVendorGui"/> 能力接口，不判断具体驱动类型。
         /// 仅负责打开 GUI，不执行刷新操作；刷新由调用方按需触发。
         /// </summary>
-        public async Task<bool> OpenTosunGuiAsync(CancellationToken ct = default)
+        public async Task<bool> AsyncOpenTosunGui(CancellationToken ct = default)
         {
             var svc = GetCurrentService(out _);
             if (svc is ICanVendorGui gui)
             {
-                return await gui.OpenMappingGuiAsync(ct);
+                return await gui.AsyncOpenMappingGui(ct);
             }
             return false;
         }
@@ -1150,7 +1150,7 @@ namespace Allinone.Services.Can.Manager
         /// </summary>
         public CanConnectionSnapshot GetConnectionSnapshot()
         {
-            // 单次读锁同时读取类型与服务引用，避免 SwitchHardwareAsync 并发切换期间的撕裂读取
+            // 单次读锁同时读取类型与服务引用，避免 AsyncSwitchHardware 并发切换期间的撕裂读取
             CanHardwareType type;
             ICanService? svc;
             _serviceLock.EnterReadLock();
@@ -1189,7 +1189,7 @@ namespace Allinone.Services.Can.Manager
         /// 获取指定通道的 CAN 总线负载率。
         /// 未声明 <see cref="CanCapabilities.BusUsage"/> 时返回 -1 且不查询驱动（P2：与诊断契约一致）。
         /// </summary>
-        public Task<double> GetBusLoadAsync(int channel, CancellationToken ct = default)
+        public Task<double> AsyncGetBusLoad(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             var service = GetCurrentService(out _);
@@ -1198,8 +1198,8 @@ namespace Allinone.Services.Can.Manager
 
             var cache = _busLoadCaches.GetOrAdd(
                 channel, _ => new SnapshotCache<double>(_diagnosticsCacheTtl));
-            return cache.GetAsync(
-                innerCt => service.GetBusLoadAsync(channel, innerCt),
+            return cache.AsyncGet(
+                innerCt => service.AsyncGetBusLoad(channel, innerCt),
                 ct);
         }
 
@@ -1207,7 +1207,7 @@ namespace Allinone.Services.Can.Manager
         /// 获取指定通道自本次连接起累计收到的总线错误帧数（硬件级错误事件计数，UI 提示用）。
         /// 未声明 <see cref="CanCapabilities.ErrorFrameCount"/> 时返回 -1 且不查询驱动（P2）。
         /// </summary>
-        public Task<long> GetErrorFrameCountAsync(int channel, CancellationToken ct = default)
+        public Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             var service = GetCurrentService(out _);
@@ -1216,37 +1216,37 @@ namespace Allinone.Services.Can.Manager
 
             // 错误帧计数是轻量累计值：Kvaser 读采样缓存，TOSUN 在驱动内部对 cbsAllErrorFrame
             // 做 150ms TTL 复用（避免高频轮询重复触发原生统计调用），Manager 层不再叠加缓存。
-            return service.GetErrorFrameCountAsync(channel, ct);
+            return service.AsyncGetErrorFrameCount(channel, ct);
         }
 
         /// <summary>
         /// 获取错误帧计数及其实际来源，供 UI 标注“官方统计 / 回调兜底”。
         /// </summary>
-        public Task<CanErrorFrameCount> GetErrorFrameCountDetailAsync(int channel, CancellationToken ct = default)
+        public Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
             var service = GetCurrentService(out _);
             if (!service.Capabilities.Supports(CanCapabilities.ErrorFrameCount))
                 return Task.FromResult(new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown));
 
-            return service.GetErrorFrameCountDetailAsync(channel, ct);
+            return service.AsyncGetErrorFrameCountDetail(channel, ct);
         }
 
         /// <summary>
         /// 获取指定通道自本次连接起累计的本节点发送错误事件数（TXERR 上升沿，单位为事件）。
         /// 能力位没有独立的"本节点发送错误"声明，是否可取得由驱动自行判定（不支持返回 -1）。
         /// </summary>
-        public Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken ct = default)
+        public Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
-            return GetCurrentService(out _).GetLocalTxErrorCountAsync(channel, ct);
+            return GetCurrentService(out _).AsyncGetLocalTxErrorCount(channel, ct);
         }
 
         /// <summary>强制刷新通道诊断缓存（错误事件后立即取新快照）。</summary>
-        public Task RefreshDiagnosticsAsync(int channel, CancellationToken ct = default)
+        public Task AsyncRefreshDiagnostics(int channel, CancellationToken ct = default)
         {
             ThrowIfDisposed();
-            return GetCurrentService(out _).RefreshDiagnosticsAsync(channel, ct);
+            return GetCurrentService(out _).AsyncRefreshDiagnostics(channel, ct);
         }
 
         #endregion
@@ -1321,10 +1321,10 @@ namespace Allinone.Services.Can.Manager
         }
 
         /// <summary>断开指定服务的所有已连接通道</summary>
-        private static async Task DisconnectAllAsync(ICanService service, CancellationToken ct)
+        private static async Task AsyncDisconnectAll(ICanService service, CancellationToken ct)
         {
             foreach (int ch in service.GetConnectedChannels())
-                await service.DisconnectAsync(ch, ct);
+                await service.AsyncDisconnect(ch, ct);
             var remaining = service.GetConnectedChannels();
             if (remaining.Count > 0)
                 throw new CanServiceException(
@@ -1339,11 +1339,11 @@ namespace Allinone.Services.Can.Manager
         /// 后台发送消费者循环。
         /// 从发送队列中读取待发送报文，通过 SemaphoreSlim 控制并发度（最多 10 个并发发送）。
         /// </summary>
-        private async Task RunSendLoopAsync()
+        private async Task AsyncRunSendLoop()
         {
             try
             {
-                await foreach (var entry in _sendQueue.ReadAllAsync(_sendLoopCts.Token))
+                await foreach (var entry in _sendQueue.AsyncReadAll(_sendLoopCts.Token))
                 {
                     RecordDequeue(entry);
 
@@ -1359,8 +1359,8 @@ namespace Allinone.Services.Can.Manager
                         throw;
                     }
 
-#pragma warning disable CA2000 // worker 租约所有权转移给 ProcessSendEntryAsync，由其 finally 释放
-                    _ = ProcessSendEntryAsync(entry, _workers.Acquire());
+#pragma warning disable CA2000 // worker 租约所有权转移给 AsyncProcessSendEntry，由其 finally 释放
+                    _ = AsyncProcessSendEntry(entry, _workers.Acquire());
 #pragma warning restore CA2000
                 }
             }
@@ -1373,7 +1373,7 @@ namespace Allinone.Services.Can.Manager
             }
         }
 
-        private async Task ProcessSendEntryAsync(SendEntry entry, IDisposable worker)
+        private async Task AsyncProcessSendEntry(SendEntry entry, IDisposable worker)
         {
             long startedTicks = Stopwatch.GetTimestamp();
             long ElapsedUs() => (long)((Stopwatch.GetTimestamp() - startedTicks)
@@ -1421,12 +1421,12 @@ namespace Allinone.Services.Can.Manager
                 }
 
                 // 阶段 1：优先使用详细发送结果，让驱动在边界处标注超时/仲裁丢失/未连接；
-                // 兼容仅实现 ICanService.TransmitAsync 的旧实现。
+                // 兼容仅实现 ICanService.AsyncTransmit 的旧实现。
                 // 默认路径沿用旧接口（保持既有 mock/第三方实现兼容）；
                 // 仅显式请求 ACK 时才走带选项的新接口。
                 var detailed = entry.Options.WaitForAck
-                    ? await svc.TransmitDetailedAsync(entry.Message, entry.Options, _sendLoopCts.Token)
-                    : await svc.TransmitDetailedAsync(entry.Message, _sendLoopCts.Token);
+                    ? await svc.AsyncTransmitDetailed(entry.Message, entry.Options, _sendLoopCts.Token)
+                    : await svc.AsyncTransmitDetailed(entry.Message, _sendLoopCts.Token);
                 CompleteEntry(entry, detailed.ToSendResult(ElapsedUs()));
             }
             catch (OperationCanceledException)
@@ -1502,7 +1502,7 @@ namespace Allinone.Services.Can.Manager
         /// 任一次采样发现已脱离 BusOff 即复位尝试计数；尝试耗尽后上报 Faulted 并停止。
         /// </para>
         /// </summary>
-        private async Task RunBusRecoveryLoopAsync(CancellationToken ct)
+        private async Task AsyncRunBusRecoveryLoop(CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
             {
@@ -1515,7 +1515,7 @@ namespace Allinone.Services.Can.Manager
                     if (Volatile.Read(ref _disposed) != 0) break;
 
                     foreach (var session in _recoverySessions.Values)
-                        await PollRecoveryAsync(session, options, ct).ConfigureAwait(false);
+                        await AsyncPollRecovery(session, options, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex)
@@ -1529,7 +1529,7 @@ namespace Allinone.Services.Can.Manager
         private bool IsCurrentRecovery(RecoverySession session) =>
             _recoverySessions.TryGetValue(session.Config.ChannelNumber, out var current) && ReferenceEquals(current, session);
 
-        private async Task PollRecoveryAsync(RecoverySession session, CanBusRecoveryOptions options, CancellationToken ct)
+        private async Task AsyncPollRecovery(RecoverySession session, CanBusRecoveryOptions options, CancellationToken ct)
         {
             int channel = session.Config.ChannelNumber;
             if (!session.RetryFailedRecovery)
@@ -1542,7 +1542,7 @@ namespace Allinone.Services.Can.Manager
                 if (forceRefresh) session.LastForcedRefreshTick = nowTick;
 
                 CanBusState state;
-                try { state = await SampleRecoveryBusStateAsync(channel, forceRefresh, ct).ConfigureAwait(false); }
+                try { state = await AsyncSampleRecoveryBusState(channel, forceRefresh, ct).ConfigureAwait(false); }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _log?.Debug($"[CAN] Ch{channel} 恢复采样失败: {ex.Message}");
@@ -1566,7 +1566,7 @@ namespace Allinone.Services.Can.Manager
             {
                 if (Environment.TickCount64 < due) return;
                 session.Due = null;
-                bool ok = await TryRecoverBusOffAsync(session, ct).ConfigureAwait(false);
+                bool ok = await AsyncTryRecoverBusOff(session, ct).ConfigureAwait(false);
                 session.RetryFailedRecovery = !ok;
                 if (ok && IsCurrentRecovery(session))
                     RaiseBusRecoveryEvent(new(channel, CanBusRecoveryStatus.Recovered, session.Attempt));
@@ -1575,13 +1575,13 @@ namespace Allinone.Services.Can.Manager
             if (session.Attempt >= options.MaxAttempts)
             {
                 string detail = $"BusOff 连续 {session.Attempt} 次恢复未成功，已停止自动恢复";
-                using (await _switchLock.AcquireAsync(ct).ConfigureAwait(false))
+                using (await _switchLock.AsyncAcquire(ct).ConfigureAwait(false))
                 {
                     if (!IsCurrentRecovery(session)) return;
                     _recoverySessions.TryRemove(channel, out _);
-                    await RetireSendSessionAsync(channel).ConfigureAwait(false);
+                    await AsyncRetireSendSession(channel).ConfigureAwait(false);
                     bool pending = false;
-                    try { await session.Service.DisconnectAsync(channel, ct).ConfigureAwait(false); }
+                    try { await session.Service.AsyncDisconnect(channel, ct).ConfigureAwait(false); }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         detail += $"；断开未确认: {ex.Message}";
@@ -1607,7 +1607,7 @@ namespace Allinone.Services.Can.Manager
         /// 驱动内部缓存由 <paramref name="forceRefresh"/> 按节流周期刷新，两次强制刷新之间的读取仍是亚秒级新鲜。
         /// </para>
         /// </summary>
-        private async Task<CanBusState> SampleRecoveryBusStateAsync(
+        private async Task<CanBusState> AsyncSampleRecoveryBusState(
             int channel, bool forceRefresh, CancellationToken cancellationToken)
         {
             ICanService service;
@@ -1621,11 +1621,11 @@ namespace Allinone.Services.Can.Manager
             {
                 if (forceRefresh)
                 {
-                    var refresh = diagnostics.RefreshDiagnosticsAsync(channel, cancellationToken);
+                    var refresh = diagnostics.AsyncRefreshDiagnostics(channel, cancellationToken);
                     if (refresh is not null)
                         await refresh.ConfigureAwait(false);
                 }
-                return await diagnostics.GetBusStateAsync(channel, cancellationToken).ConfigureAwait(false);
+                return await diagnostics.AsyncGetBusState(channel, cancellationToken).ConfigureAwait(false);
             }
             return CanBusState.Unknown;
         }
@@ -1634,9 +1634,9 @@ namespace Allinone.Services.Can.Manager
         /// 执行一次 BusOff 恢复：优先原地重启（<see cref="ICanBusRecovery"/>），
         /// 否则回退为“断开 + 按原配置重连”。与连接/断开/切换共用 <c>_switchLock</c> 串行化。
         /// </summary>
-        private async Task<bool> TryRecoverBusOffAsync(RecoverySession session, CancellationToken ct)
+        private async Task<bool> AsyncTryRecoverBusOff(RecoverySession session, CancellationToken ct)
         {
-            using var gate = await _switchLock.AcquireAsync(ct).ConfigureAwait(false);
+            using var gate = await _switchLock.AsyncAcquire(ct).ConfigureAwait(false);
             if (Volatile.Read(ref _disposed) != 0) return false;
 
             var svc = GetCurrentService(out _);
@@ -1645,13 +1645,13 @@ namespace Allinone.Services.Can.Manager
 
             var config = session.Config;
             int channel = config.ChannelNumber;
-            await RetireSendSessionAsync(channel).ConfigureAwait(false);
+            await AsyncRetireSendSession(channel).ConfigureAwait(false);
 
             if (svc is ICanBusRecovery recovery)
             {
                 try
                 {
-                    if (await recovery.TryRestartBusAsync(channel, ct).ConfigureAwait(false))
+                    if (await recovery.AsyncTryRestartBus(channel, ct).ConfigureAwait(false))
                     {
                         _sendSessions[channel] = new CanSendSession(svc);
                         InvalidateDiagnostics(channel);
@@ -1667,14 +1667,14 @@ namespace Allinone.Services.Can.Manager
 
             // 回退路径：TOSUN 等未提供原地重启的驱动 → 断开后按原配置重连
             _log?.Warn($"[CAN] BusOff 原地重启不可用，回退为断开重连 (Ch={channel})");
-            try { await svc.DisconnectAsync(channel, CancellationToken.None).ConfigureAwait(false); }
+            try { await svc.AsyncDisconnect(channel, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception ex)
             {
                 _log?.Warn($"[CAN] BusOff 恢复断开失败 (Ch={channel}): {ex.Message}");
                 return false;
             }
 
-            var result = await ConnectChannelCoreAsync(config, CancellationToken.None, isRecovery: true).ConfigureAwait(false);
+            var result = await AsyncConnectChannelCore(config, CancellationToken.None, isRecovery: true).ConfigureAwait(false);
             return result.IsSuccess;
         }
 
@@ -1699,7 +1699,7 @@ namespace Allinone.Services.Can.Manager
         private readonly NativeCallGuard _workers = new();
         private readonly object _shutdownLock = new();
         private Task? _shutdown;
-        // 仅一个 ShutdownCoreAsync 消费。保留队首直到该步骤成功，不回放已释放资源的步骤。
+        // 仅一个 AsyncShutdownCore 消费。保留队首直到该步骤成功，不回放已释放资源的步骤。
         private Queue<Func<Task>>? _shutdownSteps;
 
         /// <summary>同步最多等待两秒；未结束的关闭流程继续持有资源。</summary>
@@ -1725,11 +1725,11 @@ namespace Allinone.Services.Can.Manager
             {
                 if (_shutdown != null && !_shutdown.IsFaulted && !_shutdown.IsCanceled) return _shutdown;
                 Volatile.Write(ref _disposed, 1);
-                return _shutdown = Task.Run(ShutdownCoreAsync, CancellationToken.None);
+                return _shutdown = Task.Run(AsyncShutdownCore, CancellationToken.None);
             }
         }
 
-        private async Task ShutdownCoreAsync()
+        private async Task AsyncShutdownCore()
         {
             _shutdownSteps ??= CreateShutdownSteps();
             while (_shutdownSteps.TryPeek(out var step))
@@ -1767,17 +1767,17 @@ namespace Allinone.Services.Can.Manager
                 toStop = new(toClose);
             });
             steps.Enqueue(() => _currentService is ICyclicTx cyclic
-                ? RunPendingChannelsAsync(toStop, cyclic.StopCyclicAsync, "停止周期发送")
+                ? AsyncRunPendingChannels(toStop, cyclic.AsyncStopCyclic, "停止周期发送")
                 : Task.CompletedTask);
             steps.Enqueue(() => Task.WhenAll(_sendLoopTask!, _recoveryTask!));
-            steps.Enqueue(_workers.CloseAsync);
+            steps.Enqueue(_workers.AsyncClose);
             steps.Enqueue(async () =>
             {
                 _recoverySessions.Clear();
                 foreach (int channel in _sendSessions.Keys)
-                    await RetireSendSessionAsync(channel).ConfigureAwait(false);
+                    await AsyncRetireSendSession(channel).ConfigureAwait(false);
             });
-            steps.Enqueue(() => RunPendingChannelsAsync(toClose, CloseDuringShutdownAsync, "断开通道"));
+            steps.Enqueue(() => AsyncRunPendingChannels(toClose, AsyncCloseDuringShutdown, "断开通道"));
             Add(() =>
             {
                 if (_internalForwarder != null) _currentService.DetachObserver(_internalForwarder);
@@ -1791,7 +1791,7 @@ namespace Allinone.Services.Can.Manager
             return steps;
         }
 
-        private async Task RunPendingChannelsAsync(List<int> pending, Func<int, Task> action, string operation)
+        private async Task AsyncRunPendingChannels(List<int> pending, Func<int, Task> action, string operation)
         {
             List<Exception> failures = new();
             foreach (int channel in pending.ToArray())

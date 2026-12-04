@@ -5,13 +5,13 @@
 
 > 版本 1.5 变更（右键菜单样式统一）：根右键菜单改用 App 级共享样式 `Styles/ContextMenuStyles.xaml`（`DataContextMenuStyle` / `DataContextMenuItemStyle`），菜单项文案改为「外部加载analog_json文件」并新增文档导入图标。
 
-> 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\analog.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.analog.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「外部加载analog_json文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `ReloadConfigurationAsync(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`LoadAsync<T>(embeddedResourceName, ct)` 仅内嵌 / `LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `LoadConfigurationAsync(CancellationToken)` 重构为 `ReloadCoreAsync(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`ReloadCoreAsync` 卡片填充后重建 `_cardsView = CollectionViewSource.GetDefaultView(Cards)` 并重设 `Filter = FilterBySearchText`，**保证重载后搜索过滤仍生效**。
+> 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\analog.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.analog.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「外部加载analog_json文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `AsyncReloadConfiguration(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`AsyncLoad<T>(embeddedResourceName, ct)` 仅内嵌 / `AsyncLoadFromFile<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `AsyncLoadConfiguration(CancellationToken)` 重构为 `AsyncReloadCore(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`AsyncReloadCore` 卡片填充后重建 `_cardsView = CollectionViewSource.GetDefaultView(Cards)` 并重设 `Filter = FilterBySearchText`，**保证重载后搜索过滤仍生效**。
 
 > 版本 1.3 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（共享夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests`；本页回归用例路径随之更新（无行为变更）。
 
 > 版本 1.2 变更（外观归位）：`AnalogDataCardModel` 删除 `StatusDotBrush`（每次 get 均新建 `SolidColorBrush`，且外观不应下沉到 Model），改由 `AnalogDataView.xaml` 内联的冻结画刷 + `DataTrigger`（`IsRunning`）映射；圆环动画三属性（`RingColor`/`RingOpacity`/`RingDashOffset`）为逐帧动画数据，仍由模型暴露。
 
-> 版本 1.1 变更（P1-2）：① 配置加载新增可取消令牌链 `_loadCts`——导航离开/销毁即取消在途加载，续体不写已失活页面状态、不注册观察者；② `LoadConfigurationAsync` 把读文件 + 解析全链路纳入 `try`，取消异常向上传播、致命异常经 `FatalExceptionClassifier.IsFatal` 分级放行；③ 文档行号引用与测试用例同步刷新。
+> 版本 1.1 变更（P1-2）：① 配置加载新增可取消令牌链 `_loadCts`——导航离开/销毁即取消在途加载，续体不写已失活页面状态、不注册观察者；② `AsyncLoadConfiguration` 把读文件 + 解析全链路纳入 `try`，取消异常向上传播、致命异常经 `FatalExceptionClassifier.IsFatal` 分级放行；③ 文档行号引用与测试用例同步刷新。
 
 ---
 
@@ -40,7 +40,7 @@
 
 | # | 功能 | 触发 | 实现位置 | 说明 |
 |---|---|---|---|---|
-| F-01 | 异步加载 ADC 配置（可取消） | `OnNavigatedTo`（异步） | `AnalogDataViewModel.cs:286` → `ReloadCoreAsync` | 经 `IJsonConfigLoader` **默认只加载内嵌资源 `Files.analog.json`**（`filePath == null` 走 `LoadAsync`，不再自动读运行目录固定路径）；读文件 + 解析全链路在 `try` 内（P1-1）；外部来源改由 F-13 手动触发 |
+| F-01 | 异步加载 ADC 配置（可取消） | `OnNavigatedTo`（异步） | `AnalogDataViewModel.cs:286` → `AsyncReloadCore` | 经 `IJsonConfigLoader` **默认只加载内嵌资源 `Files.analog.json`**（`filePath == null` 走 `AsyncLoad`，不再自动读运行目录固定路径）；读文件 + 解析全链路在 `try` 内（P1-1）；外部来源改由 F-13 手动触发 |
 | F-02 | 建立 CanId→信号映射表 | `OnNavigatedTo` 时异步加载中 | `AnalogDataViewModel.cs:166-197` | `Dictionary<uint, List<AnalogParseInfo>>` |
 | F-03 | 生成表格行（卡片） | `OnNavigatedTo` 时异步加载中 | `AnalogDataViewModel.cs:199-207` | 加载前先 `Cards.Clear()` 重置（`:128`），再按 `FrameIndex`→`ByteIdx` 排序追加 |
 | F-04 | 注册 CAN 报文观察者 | 配置加载完成且会话有效 | `AnalogDataViewModel.cs:326-331` | `ObserverExtensions.CreateMessageObserver` + `AttachObserver` |
@@ -52,7 +52,7 @@
 | F-10 | 通道状态响应 | 通道连接/断开 | `AnalogDataViewModel.cs:443-465` | 断开时整表复位 |
 | F-11 | 离开/销毁清理 | `OnNavigatedFrom` / `Destroy` | `AnalogDataViewModel.cs:351-385` | 双重清理（AGENTS 4.2） |
 | F-12 | 在途加载取消 | `OnNavigatedFrom` / `Destroy` | `AnalogDataViewModel.cs:357, 376` → `CancelPendingLoad`（`:473-480`） | 换出 `_loadCts` 后 `Cancel` + `Dispose`（幂等，P1-2） |
-| F-13 | 右键加载外部配置 | 根 `UserControl` 右键菜单「外部加载analog_json文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `ReloadConfigurationAsync(path)` 立即重建表格；取消静默返回；读取/解析失败 Warn 后回退内嵌资源；重载后搜索过滤仍生效 |
+| F-13 | 右键加载外部配置 | 根 `UserControl` 右键菜单「外部加载analog_json文件」 | `LoadExternalConfigCommand` | `Microsoft.Win32.OpenFileDialog`（`Filter="JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"`、`InitialDirectory={BaseDirectory}\Files`）选定文件后经 `AsyncReloadConfiguration(path)` 立即重建表格；取消静默返回；读取/解析失败 Warn 后回退内嵌资源；重载后搜索过滤仍生效 |
 
 ### 1.4 非功能需求
 
@@ -108,7 +108,7 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 | 行状态 | `AdValue` / `IsRunning` / `RingColor` / `RingOpacity` / `RingDashOffset` | 行模型公共 | 报文回调（UI 线程） | `AnalogDataCardModel.cs:39-126`；其中 `IsRunning` 不直接绑定——驱动 `DataTrigger` 切换状态点画刷 |
 | 行内部状态 | `PreviousAdValue`（-1 = 未收数据）、`IsRingAnimating` | `internal` | 动画判定 | `AnalogDataCardModel.cs:129-132` |
 
-**唯一命令**：`LoadExternalConfigCommand`（`DelegateCommand`，由 `AsyncCommandGuard.RunAsync(LoadExternalConfigAsync, OnCommandFailure)` 包裹，经根 `UserControl` 右键菜单触发外部配置加载），其余交互为绑定输入（搜索框）与被动数据刷新；重载后搜索过滤仍生效。
+**唯一命令**：`LoadExternalConfigCommand`（`DelegateCommand`，由 `AsyncCommandGuard.AsyncRun(AsyncLoadExternalConfig, OnCommandFailure)` 包裹，经根 `UserControl` 右键菜单触发外部配置加载），其余交互为绑定输入（搜索框）与被动数据刷新；重载后搜索过滤仍生效。
 
 ### 2.3 依赖注入
 
@@ -127,7 +127,7 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 导航进入 → OnNavigatedTo(async void)
              ├─ _activationScope.Enter()                        (:271)
              ├─ 换入新 _loadCts（旧源 Cancel + Dispose）         (:275-281)
-             ├─ try { await ReloadCoreAsync(loadCts.Token, null) }  (:286)  ← 唯一 await 点（可取消，默认内嵌资源）
+             ├─ try { await AsyncReloadCore(loadCts.Token, null) }  (:286)  ← 唯一 await 点（可取消，默认内嵌资源）
              │     └─ 取消（页面已失活）→ 记 Info 静默 return    (:288-293)
              ├─ finally：CAS 判定后终结本次取消源               (:295-303)
              ├─ if (!session.IsCurrent) return                  (:306)  ← 竞态门闩
@@ -141,7 +141,7 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 应用退出 → App.OnExit 遍历 Region 视图调用 IDestructible.Destroy                (App.xaml.cs:104-139)
 ```
 
-对比 SidebarView（`KeepAlive => true`，常驻）：本页 `KeepAlive => false`（:348），离开即被 Region 移除，下次进入通常是**全新实例**；但 `IsNavigationTarget` 恒真（:345），同一实例仍可能被重复 `OnNavigatedTo`——此时 `ReloadCoreAsync` 开头已 `Cards.Clear()` 重置（:128），故重复导航**不会**累积卡片、`CardIndex` 与 `Cards` 下标始终对齐（测试需覆盖，见 6.2 EX-05）。
+对比 SidebarView（`KeepAlive => true`，常驻）：本页 `KeepAlive => false`（:348），离开即被 Region 移除，下次进入通常是**全新实例**；但 `IsNavigationTarget` 恒真（:345），同一实例仍可能被重复 `OnNavigatedTo`——此时 `AsyncReloadCore` 开头已 `Cards.Clear()` 重置（:128），故重复导航**不会**累积卡片、`CardIndex` 与 `Cards` 下标始终对齐（测试需覆盖，见 6.2 EX-05）。
 
 ### 2.5 关键 OOP 决策
 
@@ -152,9 +152,9 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 5. **动画状态下沉到行模型**：`RingColor/RingOpacity/RingDashOffset` 由行模型暴露，XAML 用 `StrokeDashArray="62.83 62.83"` + `StrokeDashOffset` 绑定实现"从空到满"绘制（`AnalogDataView.xaml:195-206`），周长常量与模型一致（`AnalogDataCardModel.cs:21-24`），避免在 `ItemTemplate` 中写 Storyboard 或复杂转换器（AGENTS 9.3）。
 6. **属性设值带 epsilon 去抖**：`RingOpacity` 阈值 0.001、`RingDashOffset` 阈值 0.01（`AnalogDataCardModel.cs:106, 120`），30 帧动画下减少无效 `PropertyChanged`。
 7. **视图过滤而非重建集合**：搜索用 `ICollectionView.Filter`（:217、:602-608），不重建 `ObservableCollection`，保留行对象与其动画状态。
-8. **配置加载抽象为可注入加载器**：三个数据页共用的 `IJsonConfigLoader`（`Globals/IJsonConfigLoader.cs`）提供两方法——`LoadAsync<T>(embeddedResourceName, ct)` 只读内嵌资源、`LoadFromFileAsync<T>(filePath, embeddedResourceName, ct)` 读指定外部文件（读取/解析失败回退内嵌），另含反序列化与编码告警，返回值 `ConfigLoadResult<T>` 携带全部诊断信息且自身不写日志（AGENTS 10.5 依赖注入优于内部获取）；VM 仅构造注入（`AnalogDataViewModel.cs:47, 104, 109`）并在 `LogConfigLoadResult`（:237-256）分级转记。测试可注入替身（单参构造函数 `JsonConfigLoader(Func<string,string?>? embeddedResourceReader = null)`，`Globals/JsonConfigLoader.cs`）替换配置来源，**无需依赖文件系统**。加载器捕获异常时按 `FatalExceptionClassifier.IsFatal` 分级，致命异常重新抛出，`OperationCanceledException` 原样传播。
-9. **加载前重置状态**：`ReloadCoreAsync` 首部 `Cards.Clear()` + `_frameConfig = null` + `_signalMap = null`（:128-130）——因 `IsNavigationTarget` 恒真，同一实例可被重复导航复用，按追加语义写入会导致卡片翻倍且 `CardIndex` 与 `Cards` 下标错位。
-10. **取消令牌链（P1-2）：读文件可被生命周期打断**：仅靠 ActivationScope 只能"事后丢弃续体"，无法中止在途读文件/大配置解析。故新增 `_loadCts`：`OnNavigatedTo` 进入即换新源并把 `loadCts.Token` 传至 `IJsonConfigLoader`（默认内嵌走 `LoadAsync`、外部文件走 `LoadFromFileAsync`，:286），`OnNavigatedFrom`/`Destroy` 经 `CancelPendingLoad`（:357, 376 → :473-480）换出源后取消——读文件立即以 `OperationCanceledException` 结束，`async void` 边界捕获后记 Info 静默退出（:288-293）；`ReloadCoreAsync` 在写卡片状态前再校验一次令牌（:144）。取消源释放由 `CancelPendingLoad` 与 `OnNavigatedTo` 的 `finally` 经 CAS 二分归属，保证幂等不重复释放（:299-301，AGENTS §4.2）。
+8. **配置加载抽象为可注入加载器**：三个数据页共用的 `IJsonConfigLoader`（`Globals/IJsonConfigLoader.cs`）提供两方法——`AsyncLoad<T>(embeddedResourceName, ct)` 只读内嵌资源、`AsyncLoadFromFile<T>(filePath, embeddedResourceName, ct)` 读指定外部文件（读取/解析失败回退内嵌），另含反序列化与编码告警，返回值 `ConfigLoadResult<T>` 携带全部诊断信息且自身不写日志（AGENTS 10.5 依赖注入优于内部获取）；VM 仅构造注入（`AnalogDataViewModel.cs:47, 104, 109`）并在 `LogConfigLoadResult`（:237-256）分级转记。测试可注入替身（单参构造函数 `JsonConfigLoader(Func<string,string?>? embeddedResourceReader = null)`，`Globals/JsonConfigLoader.cs`）替换配置来源，**无需依赖文件系统**。加载器捕获异常时按 `FatalExceptionClassifier.IsFatal` 分级，致命异常重新抛出，`OperationCanceledException` 原样传播。
+9. **加载前重置状态**：`AsyncReloadCore` 首部 `Cards.Clear()` + `_frameConfig = null` + `_signalMap = null`（:128-130）——因 `IsNavigationTarget` 恒真，同一实例可被重复导航复用，按追加语义写入会导致卡片翻倍且 `CardIndex` 与 `Cards` 下标错位。
+10. **取消令牌链（P1-2）：读文件可被生命周期打断**：仅靠 ActivationScope 只能"事后丢弃续体"，无法中止在途读文件/大配置解析。故新增 `_loadCts`：`OnNavigatedTo` 进入即换新源并把 `loadCts.Token` 传至 `IJsonConfigLoader`（默认内嵌走 `AsyncLoad`、外部文件走 `AsyncLoadFromFile`，:286），`OnNavigatedFrom`/`Destroy` 经 `CancelPendingLoad`（:357, 376 → :473-480）换出源后取消——读文件立即以 `OperationCanceledException` 结束，`async void` 边界捕获后记 Info 静默退出（:288-293）；`AsyncReloadCore` 在写卡片状态前再校验一次令牌（:144）。取消源释放由 `CancelPendingLoad` 与 `OnNavigatedTo` 的 `finally` 经 CAS 二分归属，保证幂等不重复释放（:299-301，AGENTS §4.2）。
 
 ---
 
@@ -174,16 +174,16 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 | 观察者工厂 | `Services/Can/Observer/ObserverExtensions.cs` | 匿名观察者 | :15-24 |
 | 派发主题 | `Services/Can/Observer/CanMessageSubject.cs` | 有界队列 4096、批量 64、异常隔离 | :32-35, :168-209 |
 | 资源读取 | `Globals/EmbeddedResourceHelper.cs` | 内嵌资源按 UTF-8 读取 | :10-31 |
-| 配置加载（共享） | `Globals/IJsonConfigLoader.cs` / `Globals/JsonConfigLoader.cs` / `Globals/ConfigLoadResult.cs` | 内嵌资源默认加载 / 指定外部文件按需加载（失败回退内嵌）的统一 JSON 加载与诊断（不写日志） | `LoadAsync<T>` / `LoadFromFileAsync<T>` 接口与实现；`SourceDisplay`/`Warning`/`EncodingWarning`/`Error` 见 `ConfigLoadResult.cs:12-35` |
+| 配置加载（共享） | `Globals/IJsonConfigLoader.cs` / `Globals/JsonConfigLoader.cs` / `Globals/ConfigLoadResult.cs` | 内嵌资源默认加载 / 指定外部文件按需加载（失败回退内嵌）的统一 JSON 加载与诊断（不写日志） | `AsyncLoad<T>` / `AsyncLoadFromFile<T>` 接口与实现；`SourceDisplay`/`Warning`/`EncodingWarning`/`Error` 见 `ConfigLoadResult.cs:12-35` |
 | 样式 | `Styles/DataGridStyles.xaml` | Material 表格样式 + 虚拟化 | :171-209 |
 
 ### 3.2 关键方法流程
 
-**A. `ReloadCoreAsync(CancellationToken, string? filePath)`（:124-230）**
+**A. `AsyncReloadCore(CancellationToken, string? filePath)`（:124-230）**
 
 1. 状态重置（:128-130）：`Cards.Clear()`、`_frameConfig = null`、`_signalMap = null`——`IsNavigationTarget` 恒为 true 时同一实例可被重复导航复用，按追加语义写入会使卡片翻倍且 `CardIndex` 与 `Cards` 下标错位。
 2. `try` 入口（:132，P1-1）：读文件与解析整条链路纳入 `try`，非致命异常在此收敛为"加载失败"，不逃出 `async void OnNavigatedTo`。
-3. 经 `IJsonConfigLoader` 统一加载（:136-137）：`filePath == null` 走 `LoadAsync<AnalogFrameConfig>(EmbeddedConfigResource, cancellationToken)`（默认内嵌资源），否则走 `LoadFromFileAsync<AnalogFrameConfig>(filePath, EmbeddedConfigResource, cancellationToken)`（读指定外部文件、失败回退内嵌）；**令牌随调用传入**，导航离开/销毁即取消；加载顺序与编码处理详见 5.1（默认内嵌 → 右键选定外部文件、失败回退内嵌）。
+3. 经 `IJsonConfigLoader` 统一加载（:136-137）：`filePath == null` 走 `AsyncLoad<AnalogFrameConfig>(EmbeddedConfigResource, cancellationToken)`（默认内嵌资源），否则走 `AsyncLoadFromFile<AnalogFrameConfig>(filePath, EmbeddedConfigResource, cancellationToken)`（读指定外部文件、失败回退内嵌）；**令牌随调用传入**，导航离开/销毁即取消；加载顺序与编码处理详见 5.1（默认内嵌 → 右键选定外部文件、失败回退内嵌）。
 4. `LogConfigLoadResult(result)`（:138，方法 :237-256）分级记录：外部文件被拒并回退内嵌 → Warn（:239-242）；双源均不可用 → Error 并 return（:244-248）；成功 → Info「使用配置文件: {SourceDisplay}」（:250）；有编码告警 → Warn（:252-255，文案含「不是有效的 UTF-8 编码」）。
 5. `!result.Success || result.Value == null` → 直接返回（:140），此时表格为空。
 6. `cancellationToken.ThrowIfCancellationRequested()`（:144，P1-2）——读文件可能在取消生效前已完成；此处再校验，确保已失活页面不写入任何卡片状态。
@@ -205,9 +205,9 @@ View 不引用任何 Service；ViewModel 不引用任何硬件 DLL，全部经 `
 
 **C. `TriggerRingAnimationIfNeeded(card, newAdValue)`（:514-540）**
 
-`IsRingAnimating` → 跳过（:516）；读 `PreviousAdValue` 后立即写入新值（:518-519）；`old < 0`（首帧）→ 不动画（:522）；相等 → 返回（:525）；拆分百/十/个位（:528-529）；优先级 百(红 #E53935) > 十(橙 #FB8C00) > 个(绿 #43A047)（:503-508, :531-535）；设 `RingColor` 后 fire-and-forget `AnimateRingAsync`（:538-539）。
+`IsRingAnimating` → 跳过（:516）；读 `PreviousAdValue` 后立即写入新值（:518-519）；`old < 0`（首帧）→ 不动画（:522）；相等 → 返回（:525）；拆分百/十/个位（:528-529）；优先级 百(红 #E53935) > 十(橙 #FB8C00) > 个(绿 #43A047)（:503-508, :531-535）；设 `RingColor` 后 fire-and-forget `AsyncAnimateRing`（:538-539）。
 
-**D. `AnimateRingAsync(card)`（:549-594）**
+**D. `AsyncAnimateRing(card)`（:549-594）**
 
 `IsRingAnimating=true` → `RingOpacity=1.0`、`RingDashOffset=周长`（空环）→ 30 步、每步 20 ms（600/30）：`RingDashOffset = 周长 × (1-progress)`，`progress > 0.5` 后 `RingOpacity = 1-(progress-0.5)×2` 线性淡出 → 结束 `RingOpacity=0`、`IsRingAnimating=false`（:553-580）；`catch OperationCanceledException / ObjectDisposedException` 容忍静默（:582-583），`catch (Exception ex)` 经 `FatalExceptionClassifier.IsFatal` 分级（致命上抛）后记 Debug（:584-588），`finally` 复位 `IsRingAnimating`（:589-593，字段置位不抛异常故不再包 try-catch）。因该方法由 UI 线程的 Dispatcher 回调启动，`await Task.Delay` 续体回到 UI 线程，属性变更满足 AGENTS 3.3。
 
@@ -245,7 +245,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 |---|---|---|
 | 构造 | UI 线程（Prism 解析视图） | `App.xaml.cs:417` |
 | `OnNavigatedTo` 同步段 | UI 线程 | Prism 导航同步调用 |
-| `IJsonConfigLoader.LoadAsync` / `LoadFromFileAsync`（内部经 `Task.Run` 读文件） | IO 完成线程；续体回 UI（捕获 `DispatcherSynchronizationContext`） | `AnalogDataViewModel.cs:136`；`JsonConfigLoader.cs`（受 `cancellationToken` 约束） |
+| `IJsonConfigLoader.AsyncLoad` / `AsyncLoadFromFile`（内部经 `Task.Run` 读文件） | IO 完成线程；续体回 UI（捕获 `DispatcherSynchronizationContext`） | `AnalogDataViewModel.cs:136`；`JsonConfigLoader.cs`（受 `cancellationToken` 约束） |
 | JSON 反序列化 + `Cards.Clear/Add` | UI 线程（await 续体） | `AnalogDataViewModel.cs:141-217` |
 | `HandleMessageReceived` 前段 | `CanMessageSubject` 单消费者派发线程 | `CanMessageSubject.cs:168-179` |
 | 行属性写入 | UI 线程（`UiDispatcher.TryBeginInvoke`） | :422 |
@@ -270,8 +270,8 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | `OnNavigatedFrom` | `void (NavigationContext)` | 输入 | 注销 + 熄灭 |
 | `KeepAlive` | `bool => false` | 输出 | 非持久化 |
 | `Destroy` | `void ()` | 输入 | 兜底清理，幂等 |
-| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 输入 | 根 `UserControl` 右键菜单「外部加载analog_json文件」入口（`AsyncCommandGuard` 包裹 `LoadExternalConfigAsync`） |
-| `ReloadConfigurationAsync` | `Task ReloadConfigurationAsync(string filePath)` | 输入 | 公开可测入口：按指定文件重建表格；`null`/空白抛 `ArgumentNullException(nameof(filePath))` |
+| `LoadExternalConfigCommand` | `DelegateCommand { get; }` | 输入 | 根 `UserControl` 右键菜单「外部加载analog_json文件」入口（`AsyncCommandGuard` 包裹 `AsyncLoadExternalConfig`） |
+| `AsyncReloadConfiguration` | `Task AsyncReloadConfiguration(string filePath)` | 输入 | 公开可测入口：按指定文件重建表格；`null`/空白抛 `ArgumentNullException(nameof(filePath))` |
 
 `AnalogDataCardModel` 公共成员：`Title` / `AdcType` / `CanInfo` / `Description` / `AdValue` / `IsRunning` / `RingColor` / `RingOpacity` / `RingDashOffset`；常量 `RingRadius=10.0`、`RingCircumference≈62.83`；`internal PreviousAdValue`、`internal IsRingAnimating`。状态点颜色**不在模型内**（无 `StatusDotBrush`），由 `Views/AnalogDataView.xaml:21-32` 的 `DataTrigger` + 冻结画刷映射（AGENTS §13.5.2）。
 
@@ -283,11 +283,11 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | `ICanServiceManager.AttachObserver` | :331 | 会话有效且映射非空 | 异常 → Error + `_canObserver=null`（:337-341） |
 | `ICanServiceManager.DetachObserver` | :487 | 离开 / 销毁 | 异常 → Error（不外抛，:491-494） |
 | `ICanServiceManager.GetConnectedChannel` | :461 | 通道连接事件 | 仅日志 |
-| `IJsonConfigLoader.LoadAsync<T>` / `LoadFromFileAsync<T>` | `ReloadCoreAsync` :136-137 | `OnNavigatedTo`（默认内嵌）/ 右键菜单（外部文件）异步加载 | 双源不可用 → `Success=false` + Error（不抛出）；外部被拒 → 回退内嵌 + Warn；`ct` 取消 → 以 `OperationCanceledException` 结束并向上传播（:219-222） |
+| `IJsonConfigLoader.AsyncLoad<T>` / `AsyncLoadFromFile<T>` | `AsyncReloadCore` :136-137 | `OnNavigatedTo`（默认内嵌）/ 右键菜单（外部文件）异步加载 | 双源不可用 → `Success=false` + Error（不抛出）；外部被拒 → 回退内嵌 + Warn；`ct` 取消 → 以 `OperationCanceledException` 结束并向上传播（:219-222） |
 | `ILogService.Debug/Info/Warn` | :60-65 | 全流程 | 受 `ENABLE_LOG_ANALOGDATA` 控制 |
 | `ILogService.Error(...)` | :66-67 | 异常路径 | 始终输出 |
 
-**本页只订阅、不发送**：无 `SendAsync`、无 `ConnectChannelAsync`、无 `SwitchHardwareAsync` 调用，是纯只读监控页。
+**本页只订阅、不发送**：无 `AsyncSend`、无 `AsyncConnectChannel`、无 `AsyncSwitchHardware` 调用，是纯只读监控页。
 
 ### 4.3 消息契约
 
@@ -312,9 +312,9 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | 顺序 | 位置 | 依据 |
 |---|---|---|
 | 1（默认） | 内嵌资源 `Files.analog.json`（`Allinone.Files.analog.json` 或裸逻辑名），`OnNavigatedTo` 自动加载 | `JsonConfigLoader.cs`；`csproj:44-46`；`EmbeddedResourceHelper.cs:15-27` |
-| 2（按需） | 页面右键菜单「外部加载analog_json文件」选定的任意 `.json` 文件（`OpenFileDialog` 初始目录 `{BaseDirectory}\Files`），读取/解析失败回退内嵌 | `AnalogDataViewModel.LoadExternalConfigAsync`；`JsonConfigLoader.LoadFromFileAsync` |
+| 2（按需） | 页面右键菜单「外部加载analog_json文件」选定的任意 `.json` 文件（`OpenFileDialog` 初始目录 `{BaseDirectory}\Files`），读取/解析失败回退内嵌 | `AnalogDataViewModel.AsyncLoadExternalConfig`；`JsonConfigLoader.AsyncLoadFromFile` |
 
-来源解析：**默认只加载内嵌资源，不再自动读取运行目录固定路径**（原先"运行目录 `Files\analog.json` 优先 → 从 `BaseDirectory` 上溯最多 4 级查找裸文件名"的逻辑**已删除**）。外部文件仅在右键菜单选定后经 `LoadFromFileAsync` 读取，存在但读取失败或 JSON 非法时，记入 `ConfigLoadResult.Warning` 并**回退内嵌资源**（不回退即失败）；仅当两种来源都不可用时 `Success=false`，`Error` 汇总两处失败原因。内容含 U+FFFD（非 UTF-8，如 GBK 中文）时产出 `EncodingWarning`（文案含「不是有效的 UTF-8 编码」），加载**继续**。外部命中时 `SourceDisplay` 为文件绝对路径，回退内嵌时为「内嵌资源 Files.analog.json」。
+来源解析：**默认只加载内嵌资源，不再自动读取运行目录固定路径**（原先"运行目录 `Files\analog.json` 优先 → 从 `BaseDirectory` 上溯最多 4 级查找裸文件名"的逻辑**已删除**）。外部文件仅在右键菜单选定后经 `AsyncLoadFromFile` 读取，存在但读取失败或 JSON 非法时，记入 `ConfigLoadResult.Warning` 并**回退内嵌资源**（不回退即失败）；仅当两种来源都不可用时 `Success=false`，`Error` 汇总两处失败原因。内容含 U+FFFD（非 UTF-8，如 GBK 中文）时产出 `EncodingWarning`（文案含「不是有效的 UTF-8 编码」），加载**继续**。外部命中时 `SourceDisplay` 为文件绝对路径，回退内嵌时为「内嵌资源 Files.analog.json」。
 
 写入：**本页不写任何文件**（analog.json 由 HwaJsonGenerationView 生成，默认不再被数据页自动读取——需在本页右键菜单手动选定该目录下的文件加载）。编码：读取显式 UTF-8，仓库内配置为 UTF-8 无 BOM。
 
@@ -387,8 +387,8 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 
 | 规则 | 违反后行为 | 依据 |
 |---|---|---|
-| 外部文件必须为合法 JSON | 仅记 `Warning` 并**回退内嵌资源**（不失败、不抛异常）；内嵌资源亦不可用才 Error + `_frameConfig`/`_signalMap` 置 null、表格为空 | `AnalogDataViewModel.cs:136-140`、`:237-256`；`JsonConfigLoader.LoadFromFileAsync` |
-| 默认仅加载内嵌资源；外部文件须经右键菜单显式选定 | 未选定外部文件即只读内嵌资源，不回退亦不报错 | `AnalogDataViewModel.ReloadCoreAsync`（`filePath == null` 走 `LoadAsync`） |
+| 外部文件必须为合法 JSON | 仅记 `Warning` 并**回退内嵌资源**（不失败、不抛异常）；内嵌资源亦不可用才 Error + `_frameConfig`/`_signalMap` 置 null、表格为空 | `AnalogDataViewModel.cs:136-140`、`:237-256`；`JsonConfigLoader.AsyncLoadFromFile` |
+| 默认仅加载内嵌资源；外部文件须经右键菜单显式选定 | 未选定外部文件即只读内嵌资源，不回退亦不报错 | `AnalogDataViewModel.AsyncReloadCore`（`filePath == null` 走 `AsyncLoad`） |
 | `Frames` 非空 | Warn，放弃加载 | :155-160 |
 | `Signals` 非空 | Warn，放弃加载 | :148-153 |
 | `FrameIndex` 在 `Frames` 内唯一 | 异常 → 整表不可用（**当前无友好提示**） | :163, :223 |
@@ -430,20 +430,20 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | AC-AN-23 | 页面属性 | 读取 `KeepAlive` / `IsNavigationTarget(ctx)` | `false` / `true`（:348, :345） |
 | AC-AN-24 | View 已加载 | 检查 `DataGrid` | 6 列（EnumId/AdcType/数据来源/AD 值/备注/状态）；`IsReadOnly==true`、行虚拟化开启（`DataGridStyles.xaml:205-209`） |
 | AC-AN-25 | 注入挂起式 `IJsonConfigLoader` 替身（`TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>` + `ct.Register(() => gate.TrySetCanceled(ct))`）；`IsAvailable=true` | 同一 Dispatcher 动作内 `OnNavigatedTo` → `OnNavigatedFrom` → 泵空队列 | 加载器收到的令牌 `CanBeCanceled==true`；离开后 `IsCancellationRequested==true`；`Cards` 为空、`AttachObserver` 0 次（确定性证明"令牌确实传到加载器"，不依赖读文件耗时；`AnalogDataViewModelTests.cs:204-245`） |
-| AC-AN-26 | 内嵌替身已加载；`SearchText` 已设置过滤 | 调用 `ReloadConfigurationAsync(合法文件路径)`（用例 `AnalogDataViewModel_ReloadFromValidFile_RebuildsCardsAndKeepsSearchFilter`） | `Cards` 按文件内容重建；视图与 `Filter` 重建后 `SearchText` 过滤仍生效；Info 记来源为文件绝对路径 |
-| AC-AN-27 | 同上 | `ReloadConfigurationAsync(不存在的文件路径)`（用例 `AnalogDataViewModel_ReloadFromMissingFile_FallsBackToEmbedded`） | Warn「外部配置文件不可用，已回退内嵌资源」，`Cards` 按内嵌资源生成 |
-| AC-AN-28 | 同上 | `ReloadConfigurationAsync(null/空白)`（用例 `AnalogDataViewModel_ReloadWithBlankPath_ThrowsArgumentNullException`） | 抛 `ArgumentNullException(nameof(filePath))` |
+| AC-AN-26 | 内嵌替身已加载；`SearchText` 已设置过滤 | 调用 `AsyncReloadConfiguration(合法文件路径)`（用例 `AnalogDataViewModel_ReloadFromValidFile_RebuildsCardsAndKeepsSearchFilter`） | `Cards` 按文件内容重建；视图与 `Filter` 重建后 `SearchText` 过滤仍生效；Info 记来源为文件绝对路径 |
+| AC-AN-27 | 同上 | `AsyncReloadConfiguration(不存在的文件路径)`（用例 `AnalogDataViewModel_ReloadFromMissingFile_FallsBackToEmbedded`） | Warn「外部配置文件不可用，已回退内嵌资源」，`Cards` 按内嵌资源生成 |
+| AC-AN-28 | 同上 | `AsyncReloadConfiguration(null/空白)`（用例 `AnalogDataViewModel_ReloadWithBlankPath_ThrowsArgumentNullException`） | 抛 `ArgumentNullException(nameof(filePath))` |
 
 ### 6.2 边界与异常场景
 
 | 编号 | 场景 | 构造方式 | 期望 |
 |---|---|---|---|
 | EX-01 | 异步加载期间导航离开 | 同一 Dispatcher 动作内先 `OnNavigatedTo` 再 `OnNavigatedFrom`（离开既使激活会话失效、又取消在途加载，续体随即以取消结束），再留出传播/收尾时间 | `AttachObserver` 调用 0 次——该断言**不依赖"加载是否已完成"**（`ActivationScope` + `_loadCts` 双重约束，消除取消生效时机的竞态）；再次 `OnNavigatedTo` 后恰好 1 次并正常注册（`AnalogDataViewModelTests.cs:167-196`） |
-| EX-02 | 外部文件 JSON 语法错误 | 构造 `{ "Frames": [` 的临时文件并经 `ReloadConfigurationAsync(路径)` 加载（内嵌资源可用） | 记 `Warning` 并**回退内嵌资源** → Warn「外部配置文件不可用，已回退内嵌资源 —— …」；`Cards` 按内嵌配置正常生成；不抛出到调用方 |
+| EX-02 | 外部文件 JSON 语法错误 | 构造 `{ "Frames": [` 的临时文件并经 `AsyncReloadConfiguration(路径)` 加载（内嵌资源可用） | 记 `Warning` 并**回退内嵌资源** → Warn「外部配置文件不可用，已回退内嵌资源 —— …」；`Cards` 按内嵌配置正常生成；不抛出到调用方 |
 | EX-02b | 外部与内嵌均不可用 | 注入返回「双源失败」的加载器替身（外部非法 JSON 且内嵌读取返回 null） | `Success=false` → Error「未找到可用的 analog.json 配置 —— …」（`LogConfigLoadResult`，:244-248）；`Cards` 为空；不抛出 |
 | EX-03 | `Frames` / `Signals` 为空数组 | 两种配置各一份 | Warn 日志；`Cards` 为空；不注册观察者（`:148-160` 放弃加载、`:312-322` 注册前守卫） |
 | EX-04 | `FrameIndex` 重复 | 两个 `FrameIndex=0` 的帧 | `ToDictionary`（:163）异常被 :223 捕获；`_frameConfig`/`_signalMap` 置 null；无观察者注册 |
-| EX-05 | 同一实例重复进入 | 连续两次 `OnNavigatedTo`（同实例） | `ReloadCoreAsync` 首部 `Cards.Clear()`（:128）→ **`Cards.Count` 不翻倍**、内容与单次导航一致，且 `_signalMap` 中 `CardIndex` 与 `Cards` 下标对齐（`:175, :193-208`）；测试须显式覆盖以防回归 |
+| EX-05 | 同一实例重复进入 | 连续两次 `OnNavigatedTo`（同实例） | `AsyncReloadCore` 首部 `Cards.Clear()`（:128）→ **`Cards.Count` 不翻倍**、内容与单次导航一致，且 `_signalMap` 中 `CardIndex` 与 `Cards` 下标对齐（`:175, :193-208`）；测试须显式覆盖以防回归 |
 | EX-06 | 报文长度不足 | `Id=0x7FF`，`Data` 仅 3 字节 | `ByteIdx>=3` 的行显示 `--`（`rawValue=-1`，不触发动画）；`IsRunning` 仍置 true |
 | EX-07 | AD 值边界 | 注入 0 与 255 | `AdValue=="0"` / `"255"`；0→255 判定为百位变化（红环） |
 | EX-08 | 高频报文压力 | 以 1 kHz 注入 0x7FF | UI 不冻结；无异常；队列过载时 `CanMessageSubject` 输出"派发队列已满"Warn（`CanMessageSubject.cs:160`） |
@@ -464,7 +464,7 @@ AnalogDataView.xaml ──绑定──> AnalogDataViewModel ──> ILogService
 | `ICanServiceManager` | 接口（`Services/Can/Abstractions/ICanServiceManager.cs`） | `SetupGet(IsAvailable)`；`Setup(AttachObserver).Callback(...)` **捕获 observer 实例作为报文注入入口** |
 | 报文注入 | `ICanMessageObserver.OnMessageReceived(sender, CanMessage)` | 直接在测试线程调用，无需真实硬件；`CanMessage` 为公共可构造不可变类型 |
 | 状态注入 | `ICanMessageObserver.OnChannelStatusChanged(sender, ChannelStatusInfo)` | `new ChannelStatusInfo(ch, ChannelConnectionState.Disconnected)` |
-| 配置注入 | 可注入接口替身（首选）或真实加载器 + 临时目录 | 首选注入 `Mock<IJsonConfigLoader>`（返回自造 `ConfigLoadResult<AnalogFrameConfig>`）；**验证取消语义时改为"挂起式替身"**——返回 `TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>.Task` 并在 `ct.Register` 中 `TrySetCanceled`，从而确定性地断言"令牌已传入且离开即取消"，不依赖读文件耗时（参照 `AnalogDataViewModelTests.cs:204-245`）；或构造真实加载器（单参 `JsonConfigLoader(Func<string,string?>? embeddedResourceReader = null)`，内嵌读取委托指向内存字典），**无需依赖文件系统**；外部文件路径由 `ReloadConfigurationAsync(路径)` 直接给定 |
+| 配置注入 | 可注入接口替身（首选）或真实加载器 + 临时目录 | 首选注入 `Mock<IJsonConfigLoader>`（返回自造 `ConfigLoadResult<AnalogFrameConfig>`）；**验证取消语义时改为"挂起式替身"**——返回 `TaskCompletionSource<ConfigLoadResult<AnalogFrameConfig>>.Task` 并在 `ct.Register` 中 `TrySetCanceled`，从而确定性地断言"令牌已传入且离开即取消"，不依赖读文件耗时（参照 `AnalogDataViewModelTests.cs:204-245`）；或构造真实加载器（单参 `JsonConfigLoader(Func<string,string?>? embeddedResourceReader = null)`，内嵌读取委托指向内存字典），**无需依赖文件系统**；外部文件路径由 `AsyncReloadConfiguration(路径)` 直接给定 |
 | UI 线程 | `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync` | `Tests/TestInfrastructure/DispatcherHelper.cs`、`WpfApplicationFixture.cs` |
 | 异步等待 | 条件轮询 + 超时 | `OnNavigatedTo` 是 `async void`，禁止用固定 `Task.Delay` 断言，须轮询 `Cards.Count` / 调用计数 |
 | 私有方法 | 反射工具 | `Tests/TestInfrastructure/PrivateMethodInvoker.cs` 可直连 `TriggerRingAnimationIfNeeded` / `FilterBySearchText` 做单元级验证 |

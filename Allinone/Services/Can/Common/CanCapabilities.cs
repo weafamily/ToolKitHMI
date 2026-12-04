@@ -6,7 +6,7 @@ namespace Allinone.Services.Can.Common
     /// CAN 驱动层能力位。
     /// <para>
     /// 用于在连接前声明"当前驱动适配层已经实现哪些能力"，替代
-    /// <c>GetBusLoadAsync</c> / <c>GetErrorFrameCountAsync</c> 返回 <c>-1</c> 的隐式约定，
+    /// <c>AsyncGetBusLoad</c> / <c>AsyncGetErrorFrameCount</c> 返回 <c>-1</c> 的隐式约定，
     /// 让 UI 可以在不改动硬件的前提下决定控件是否可用。
     /// </para>
     /// <para>

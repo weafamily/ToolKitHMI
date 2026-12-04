@@ -14,6 +14,6 @@ namespace Allinone.Services.Excel
         /// 异步读取上次导出表全行数据。读取失败或列缺失时返回空列表。
         /// </summary>
         /// <param name="token">取消令牌，用于中途取消读取。</param>
-        Task<List<PreviousE2Row>> ReadAsync(string filePath, CancellationToken token = default);
+        Task<List<PreviousE2Row>> AsyncRead(string filePath, CancellationToken token = default);
     }
 }

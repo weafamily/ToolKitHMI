@@ -33,7 +33,7 @@ namespace Allinone.Tests.Services
                 ("VtINP_EPRM_DoorLockSts_struct", SignalType.Input),
                 ("VtOUT_NotReferenced_struct", SignalType.Output));
 
-            var result = await svc.ScanAsync(split, new[] { dir });
+            var result = await svc.AsyncScan(split, new[] { dir });
 
             // 正向：出现在源码中的信号被映射，未出现的不映射
             result.MappedCount.Should().Be(1);
@@ -62,7 +62,7 @@ namespace Allinone.Tests.Services
                 ("Door", SignalType.Input),
                 ("DoorLock", SignalType.Output));
 
-            var result = await svc.ScanAsync(split, new[] { dir });
+            var result = await svc.AsyncScan(split, new[] { dir });
 
             result.Records.Find(r => r.SignalName == "Door")!.IsMapped.Should().BeFalse();
             result.Records.Find(r => r.SignalName == "DoorLock")!.IsMapped.Should().BeTrue();
@@ -75,7 +75,7 @@ namespace Allinone.Tests.Services
             var split = BuildSplitResult(("VtINP_Whatever_struct", SignalType.Input));
 
             // 空集合：不抛异常，结果为全未映射
-            var result = await svc.ScanAsync(split, Array.Empty<string>());
+            var result = await svc.AsyncScan(split, Array.Empty<string>());
 
             result.Records.Should().HaveCount(1);
             result.MappedCount.Should().Be(0);

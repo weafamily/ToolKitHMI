@@ -9,10 +9,10 @@ namespace Allinone.Services.Can.Abstractions
     public interface ICanReceiveChannel
     {
         /// <summary>启动指定通道的报文接收监听。</summary>
-        Task StartReceiveAsync(int channel, CancellationToken cancellationToken = default);
+        Task AsyncStartReceive(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>停止指定通道的报文接收监听。</summary>
-        Task StopReceiveAsync(int channel, CancellationToken cancellationToken = default);
+        Task AsyncStopReceive(int channel, CancellationToken cancellationToken = default);
 
         /// <summary>注册消息观察者。</summary>
         void AttachObserver(ICanMessageObserver observer);

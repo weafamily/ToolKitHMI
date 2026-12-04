@@ -26,7 +26,7 @@ namespace Allinone.Services.HwaIoGen
         /// <param name="outputMacroExpandEnabled">是否启用输出（OUTPUT）OUTPUTS_TABLE 占位展开：true（默认）=
         /// 将枚举中的 <c>OUTPUTS_TABLE</c> 占位还原为真实 <c>SO_XX</c> 成员；false=保留占位不展开。</param>
         /// <returns>解析结果（成员列表、输出配置索引、错误清单）</returns>
-        Task<HwaParseResult> ParseAsync(
+        Task<HwaParseResult> AsyncParse(
             IReadOnlyList<string> headerFiles,
             IReadOnlyList<string> cFiles,
             CancellationToken cancellationToken = default,

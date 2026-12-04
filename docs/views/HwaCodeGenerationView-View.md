@@ -26,13 +26,13 @@
 
 | UC | 场景 | 交互路径 | 代码入口 |
 |---|---|---|---|
-| UC-01 | 拖拽加载并自动生成 | 把若干 `.h`/`.c` 拖到拖拽区 → 新增文件成功即**自动执行后台解析+代码生成**（无手动按钮）；无效路径/全部重复仅提示不触发 | `DropZoneFileDropBehavior`（XAML:363）→ `DropFilesCommand` → `ExecuteDropFilesAsync`（VM:931）→ `LoadFiles`（VM:809，返回 bool）→ `ExecuteAutoParseAndGenerateAsync`（VM:1055） |
-| UC-02 | 点击浏览加载并自动生成 | 单击拖拽区 → 打开多选对话框（过滤 `*.h;*.c`）→ 选定新增文件后**与拖拽一致自动解析+生成** | `MouseLeftButtonDownCommandBehavior`（XAML:364）→ `BrowseFileCommand` → `ExecuteBrowseFileAsync`（VM:899） |
-| UC-03 | 解析枚举（自动链路内） | 拖入/浏览后自动后台解析 → DataGrid 填充成员（默认全部勾选）→ 解析成功立即生成代码 | `ExecuteAutoParseAndGenerateAsync` → `ExecuteParseAsync`（VM:948；代际校验用 `ActivationScope.IsActive`，非 Enter 句柄） |
+| UC-01 | 拖拽加载并自动生成 | 把若干 `.h`/`.c` 拖到拖拽区 → 新增文件成功即**自动执行后台解析+代码生成**（无手动按钮）；无效路径/全部重复仅提示不触发 | `DropZoneFileDropBehavior`（XAML:363）→ `DropFilesCommand` → `AsyncExecuteDropFiles`（VM:931）→ `LoadFiles`（VM:809，返回 bool）→ `AsyncExecuteAutoParseAndGenerate`（VM:1055） |
+| UC-02 | 点击浏览加载并自动生成 | 单击拖拽区 → 打开多选对话框（过滤 `*.h;*.c`）→ 选定新增文件后**与拖拽一致自动解析+生成** | `MouseLeftButtonDownCommandBehavior`（XAML:364）→ `BrowseFileCommand` → `AsyncExecuteBrowseFile`（VM:899） |
+| UC-03 | 解析枚举（自动链路内） | 拖入/浏览后自动后台解析 → DataGrid 填充成员（默认全部勾选）→ 解析成功立即生成代码 | `AsyncExecuteAutoParseAndGenerate` → `AsyncExecuteParse`（VM:948；代际校验用 `ActivationScope.IsActive`，非 Enter 句柄） |
 | UC-04 | 按类别筛选/批量勾选 | 勾选/取消 Input / Output / Adc 复选框 → 该类别成员显示与勾选状态同步变化 | `ShowInput/ShowOutput/ShowAdc`（VM:549-585）→ `ToggleCategorySelection` + `ApplyCategoryFilter` |
 | UC-05 | 切换总线模式 | 勾选/取消 CANFD → 全部 `CodePreview` 立即按 64B/8B 帧长重算，**已解析时自动按新模式重新生成代码**（经统一请求入口 `RequestRegeneration` 即时路径，取消防抖）；**异步解析/生成期间 CheckBox 禁用**（`IsInputEnabled`） | `IsCanFd`（VM:680-688）；`IsEnabled="{Binding IsInputEnabled}"`（XAML:379） |
-| UC-07 | 类别级勾选（行勾选列已删） | DataGrid 不含行级复选框；生成范围由 Input/Output/Adc 类别开关决定 → 该类全部成员 `IsSelected` 联动、徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + `RequestRegeneration()`（防抖，VM:1117-1131）→ `OnRegenDebounceTick`（VM:1103）→ `ExecuteGenerateAsync` |
-| UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1103）→ `RequestRegeneration(debounce:false)` 即时 / `ExecuteGenerateAsync`（VM:1133，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
+| UC-07 | 类别级勾选（行勾选列已删） | DataGrid 不含行级复选框；生成范围由 Input/Output/Adc 类别开关决定 → 该类全部成员 `IsSelected` 联动、徽章计数实时更新；**静置 300ms 后自动按最新勾选重新生成代码**（无手动生成按钮） | `Member_PropertyChanged`（VM:777）→ `RefreshCategoryCounts` + `RequestRegeneration()`（防抖，VM:1117-1131）→ `OnRegenDebounceTick`（VM:1103）→ `AsyncExecuteGenerate` |
+| UC-08 | 生成代码预览（自动） | 解析成功后自动生成；勾选变化防抖后重新生成 → 状态栏显示行数，`GeneratedCode` 填充完整 C 文件文本 | 自动链路（VM:1063）/ 防抖 Tick（VM:1103）→ `RequestRegeneration(debounce:false)` 即时 / `AsyncExecuteGenerate`（VM:1133，幂等守卫 `!HasEnums \|\| IsBusy` 直接返回） |
 | UC-09 | 保存 .c 文件 | 点「保存 .c 文件」→ 另存对话框（默认名 `Hwa_Io_Gen_{yyyyMMdd_HHmmss}.c`，带生成时间戳多次导出互不覆盖）→ UTF-8 无 BOM 落盘 | `SaveCommand` → `ExecuteSave`（VM:1122）→ `CodeFileSaver.SaveTextUtf8`（Globals/CodeFileSaver.cs:45） |
 | UC-10 | CanId 面板常驻展开、拖拽调宽 | 右侧 CanId 面板**常驻展开**（无收起开关）；三列布局左 70*/右 30*，左列 `MinWidth=760` / 右列 `MinWidth=360`（按 1K=1920 全屏核算，默认比例不触边界；大窗口右列按 30% 比例放大不设上限），经 GridSplitter 鼠标拖拽调节宽度（防挤压左侧） | 列定义（XAML:231-239）Column 0 `Width="70*" MinWidth=760` / Column 2 `Width="30*" MinWidth=360` |
 | UC-11 | 帧 ID 校验（编辑即校验） | 编辑任一帧单元格即**立即全量校验**（格式/范围 + 跨函数重复分配），结果区 ListBox 逐条显示（绿色=通过/红色=问题），**重复帧单元格橙色高亮**；校验不通过时保存会被拒绝并提示原因（门控在保存前校验内，按钮不置灰），改回合法值即自动放行 | `OnFrameCellEdited`（VM:540）→ `RunFrameIdValidation`（VM:345）→ `BuildFrameIdValidationReport`（VM:369）；`CanIdValidationFailed`（VM:290）作为 `ExecuteSave`（VM:1218）保存前中止依据，**不参与** `SaveCommand`（VM:150）的 CanExecute |
@@ -54,17 +54,17 @@
 | F-07 | 代码生成 | 勾选集合 + 全量快照 | 7 段 C 代码（VM:95-104 顺序） | 未勾选成员以 `//` 注释保留位序（CodeGenHelpers.cs:104） |
 | F-08 | 文件保存 | `GeneratedCode` | UTF-8 无 BOM `.c` 文件 | IO 异常转 `SaveFileResult`，不抛出（CodeFileSaver.cs:52-77） |
 | F-09 | 忙状态守卫 | `IsBusy` | 异步解析/生成中 4 个命令（Save/Browse/Drop/Clear）`CanExecute=false` + `IsInputEnabled=false` 禁用 CanFd CheckBox（VM:212-227） | 见 §2.2 命令表 |
-| F-15 | 文件输入自动链路 | 拖拽/浏览新增文件（`LoadFiles` 返回 true） | 自动后台解析 → 解析成功立即生成代码（`ExecuteAutoParseAndGenerateAsync` VM:1055）；无效/重复文件仅提示不触发 | 代际校验用 `ActivationScope.IsActive`（`ExecuteParseAsync` 内部 Enter 会取代外层句柄）；解析失败/取消时 `HasEnums=false` 不生成 |
-| F-16 | 勾选防抖自动重生成 | 类别开关 `ShowInput/ShowOutput/ShowAdc` → `ToggleCategorySelection` 批量置 `IsSelected`（DataGrid 行级勾选列已删除） | `Member_PropertyChanged` → `RequestRegeneration()`（VM:1117-1131）：守卫前置（`!HasEnums \|\| IsBusy \|\| !IsActive`）→ `DispatcherTimer` 300ms 停止-重启，连续勾选仅最后一次触发 → Tick 到期 `ExecuteGenerateAsync` | `LoadFiles`/`ExecuteClearFiles`/`OnNavigatedFrom`/`Destroy` 停止在途防抖；CanFd 切换/解析完成走 `RequestRegeneration(debounce:false)` 即时路径，帧修正编辑走 `RequestRegeneration()` 防抖路径 |
-> **类别勾选对代码生成的影响**（F-16 细化）：生成入口 `ExecuteGenerateAsync` 取 `EnumMembers.Where(m => m.IsSelected)`，`IsSelected` 由 Input/Output/ADC 三个类别开关批量驱动——
+| F-15 | 文件输入自动链路 | 拖拽/浏览新增文件（`LoadFiles` 返回 true） | 自动后台解析 → 解析成功立即生成代码（`AsyncExecuteAutoParseAndGenerate` VM:1055）；无效/重复文件仅提示不触发 | 代际校验用 `ActivationScope.IsActive`（`AsyncExecuteParse` 内部 Enter 会取代外层句柄）；解析失败/取消时 `HasEnums=false` 不生成 |
+| F-16 | 勾选防抖自动重生成 | 类别开关 `ShowInput/ShowOutput/ShowAdc` → `ToggleCategorySelection` 批量置 `IsSelected`（DataGrid 行级勾选列已删除） | `Member_PropertyChanged` → `RequestRegeneration()`（VM:1117-1131）：守卫前置（`!HasEnums \|\| IsBusy \|\| !IsActive`）→ `DispatcherTimer` 300ms 停止-重启，连续勾选仅最后一次触发 → Tick 到期 `AsyncExecuteGenerate` | `LoadFiles`/`ExecuteClearFiles`/`OnNavigatedFrom`/`Destroy` 停止在途防抖；CanFd 切换/解析完成走 `RequestRegeneration(debounce:false)` 即时路径，帧修正编辑走 `RequestRegeneration()` 防抖路径 |
+> **类别勾选对代码生成的影响**（F-16 细化）：生成入口 `AsyncExecuteGenerate` 取 `EnumMembers.Where(m => m.IsSelected)`，`IsSelected` 由 Input/Output/ADC 三个类别开关批量驱动——
 > - **纳入/排除**：勾选=该类全部 `IsSelected=true` 参与生成；取消=该类成员不生成，但输出中仍以 `//` 注释保留位序占位（不破坏帧序）。
 > - **帧数与帧ID联动**：取消某类会减少对应 Monitor 帧数并经 `Generate` 重算帧 ID，CanId 面板预览与帧ID校验同步更新。
 > - **自动重生成**：切换后走 `RequestRegeneration()` 防抖路径，静置 300ms 自动重新生成；异步生成期间 checkbox 由 `IsInputEnabled` 禁用。
 > - **粒度为类别级**：行级勾选列已删除，仅能整类纳入/排除，不支持单独排除单个成员。
-> - **重解析后保持**：类别开关切换仅改 `IsSelected`，而**输入/输出宏展开**开关会触发完整重解析重建成员（默认全勾选）；重解析后在 `ExecuteParseAsync` 内经 `ApplyCategorySelectionToMembers` 把已取消的类别（`ShowX=false`）成员重新置为未勾选，保证 `SelectedCount` 与类别 CheckBox 显示一致——隐藏类别成员不会被悄悄重新勾选（回归 `MacroToggleAfterInputUncheck_KeepsInputUnselected_CountReconciled`）。
+> - **重解析后保持**：类别开关切换仅改 `IsSelected`，而**输入/输出宏展开**开关会触发完整重解析重建成员（默认全勾选）；重解析后在 `AsyncExecuteParse` 内经 `ApplyCategorySelectionToMembers` 把已取消的类别（`ShowX=false`）成员重新置为未勾选，保证 `SelectedCount` 与类别 CheckBox 显示一致——隐藏类别成员不会被悄悄重新勾选（回归 `MacroToggleAfterInputUncheck_KeepsInputUnselected_CountReconciled`）。
 > - **与 CanFd 维度正交**：本三开关决定"是否纳入"，CanFd 只改变帧长（64B/8B），二者互不影响。
 >
-| F-17 | INPUTS_ENUM 宏展开开关 | 搜索栏「输入宏展开」CheckBox（`InputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML:670-694） | **开启**：Service `ParseCore` 预读阶段构建 `HeaderMacroTable` 宏上下文，`HeaderParser` 解析 `INPUTS_ENUM`/`AN_MCU_ENUM`/`AN_MUX_ENUM` 前先 `Expand(source)` 展开内嵌宏 token（对象宏/函数宏，如 `SLAVE1/2_DIGITAL_INPUT_TABLE` + `DI1/DI2_DEFINE`）；**关闭**：宏上下文传 null，回退不展开的原样解析 | 开关影响**成员集合本身**（展开/不展开产生不同成员），故已解析时切换走 `ExecuteAutoParseAndGenerateAsync` 完整重解析而非 `RequestRegeneration` 防抖路径；忙态 `IsInputEnabled=false` 禁用；实现见 VM:707-729、HwaCodeGenService.cs:72-100 |
+| F-17 | INPUTS_ENUM 宏展开开关 | 搜索栏「输入宏展开」CheckBox（`InputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML:670-694） | **开启**：Service `ParseCore` 预读阶段构建 `HeaderMacroTable` 宏上下文，`HeaderParser` 解析 `INPUTS_ENUM`/`AN_MCU_ENUM`/`AN_MUX_ENUM` 前先 `Expand(source)` 展开内嵌宏 token（对象宏/函数宏，如 `SLAVE1/2_DIGITAL_INPUT_TABLE` + `DI1/DI2_DEFINE`）；**关闭**：宏上下文传 null，回退不展开的原样解析 | 开关影响**成员集合本身**（展开/不展开产生不同成员），故已解析时切换走 `AsyncExecuteAutoParseAndGenerate` 完整重解析而非 `RequestRegeneration` 防抖路径；忙态 `IsInputEnabled=false` 禁用；实现见 VM:707-729、HwaCodeGenService.cs:72-100 |
 | F-18 | OUTPUTS_ENUM 宏展开开关 | 搜索栏「输出宏展开」CheckBox（`OutputEnumMacroExpandEnabled`，默认勾选，`IsEnabled="{Binding IsInputEnabled}"`，XAML 中 CanFd/输入宏展开同行列组，垂直排列） | **开启**：`HeaderParser` 解析 `OUTPUTS_ENUM` 时将 `OUTPUTS_TABLE` 占位还原为真实 `SO_XX` 成员；**关闭**：占位 token 不展开且被降级剔除（非真实成员），不产生输出成员 | 输入/输出两条展开路径**相互独立**，分别由两个开关控制；已解析时切换走完整重解析；忙态禁用；实现见 VM:732-756、HeaderParser.cs:112-135 |
 | F-10 | CanId 配置三优先级加载 | 外部 `Files/hwa_canid_config.json` / 内嵌资源 | `OnNavigatedTo` 异步加载 → `_canIdBaseConfig`（基址部分）→ `ResetCanIdPanelOverrides` 同步面板（VM:1276-1313） | 外部文件非法/缺失逐级回退；加载失败保留硬编码默认 |
 | F-11 | 帧映射手动修正列表 | 帧单元格（`0x000`–`0x7FF`，含接收回调帧） | 全量帧无截断（帧数口径与生成器一致）；每帧独立可编辑单元格 + WrapPanel 整块换行，单元格不拆断、各列对齐；最后一行无底部分隔线 | 默认帧 ID 按配置基址自动计算（基址输入已移除，仅经配置链变更）；单元格非法文本 → 红色底线/红字即时反馈（`CanIdFrameIdValidationBehavior`）+ 校验失败时保存被拒绝并提示原因 |
@@ -151,11 +151,11 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | 命令 | 类型 | CanExecute | 观察属性 | 代码 |
 |---|---|---|---|---|
 | `SaveCommand` | `DelegateCommand` | `!string.IsNullOrWhiteSpace(GeneratedCode) && !IsBusy` | GeneratedCode, IsBusy | VM:148-152（**帧 ID 校验结果不置灰按钮**——校验失败时按钮仍可点，由 `ExecuteSave` 保存前兜底校验中止并 `StatusText` 提示原因） |
-| `BrowseFileCommand` | `DelegateCommand`（async 执行体） | `!IsBusy` | IsBusy | VM:135-138（P1-9）→ `ExecuteBrowseFileAsync`（VM:899）：选文件成功且 `LoadFiles` 返回 true → 自动链路 |
-| `DropFilesCommand` | `DelegateCommand<string[]>`（async 执行体） | `!IsBusy` | IsBusy | VM:139-141（M-14）→ `ExecuteDropFilesAsync`（VM:931）：`LoadFiles` 返回 true → 自动链路 |
+| `BrowseFileCommand` | `DelegateCommand`（async 执行体） | `!IsBusy` | IsBusy | VM:135-138（P1-9）→ `AsyncExecuteBrowseFile`（VM:899）：选文件成功且 `LoadFiles` 返回 true → 自动链路 |
+| `DropFilesCommand` | `DelegateCommand<string[]>`（async 执行体） | `!IsBusy` | IsBusy | VM:139-141（M-14）→ `AsyncExecuteDropFiles`（VM:931）：`LoadFiles` 返回 true → 自动链路 |
 | `ClearFilesCommand` | `DelegateCommand` | `HasFile && !IsBusy` | HasFile, IsBusy | VM:142-144 |
 
-> **已移除命令**：`ParseCommand` / `GenerateCommand`（解析枚举/生成代码按钮已删除）——解析与生成合并为文件输入自动链路（F-15），勾选调整经防抖自动重生成（F-16）。`ExecuteParseAsync` 与 `ExecuteGenerateAsync` 保留为私有方法，由自动链路/防抖 Tick 调用；CanId 面板的 `ResetCanIdPanelCommand`（恢复默认）、`ValidateFrameIdsCommand`（帧ID校验）与 `ApplyCanIdOnlyCommand`（仅本次生效）三命令**均已删除**——校验改由帧单元格编辑即时调用私有 `RunFrameIdValidation()`（VM:345），修正改由 `CurrentCanIdConfig` 只读投影即时生效（无需应用动作），`ResetCanIdConfigToDefault()`（VM:326）保留为编程/测试入口。
+> **已移除命令**：`ParseCommand` / `GenerateCommand`（解析枚举/生成代码按钮已删除）——解析与生成合并为文件输入自动链路（F-15），勾选调整经防抖自动重生成（F-16）。`AsyncExecuteParse` 与 `AsyncExecuteGenerate` 保留为私有方法，由自动链路/防抖 Tick 调用；CanId 面板的 `ResetCanIdPanelCommand`（恢复默认）、`ValidateFrameIdsCommand`（帧ID校验）与 `ApplyCanIdOnlyCommand`（仅本次生效）三命令**均已删除**——校验改由帧单元格编辑即时调用私有 `RunFrameIdValidation()`（VM:345），修正改由 `CurrentCanIdConfig` 只读投影即时生效（无需应用动作），`ResetCanIdConfigToDefault()`（VM:326）保留为编程/测试入口。
 
 ### 2.3 依赖注入
 
@@ -182,7 +182,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 ### 2.5 关键 OOP 决策
 
 1. **守卫前置 + 提交后置**：命令层用 `IsBusy`（前置守卫）阻断"解析中换文件"，解析结果先在 `HwaCodeGenService` 后台聚合到 `HwaParseResult`，最后一次性在 UI 线程提交到 `EnumMembers`（VM:451-470）——避免续体把旧文件结果灌进新文件 UI。
-2. **解析后台化 + 缓存复用**：`HwaCodeGenService.ParseAsync` 内部 `Task.Run` 把 I/O 与正则移出 UI 线程；预读产出 `Dictionary<path,text>` 供主解析复用，杜绝二次读盘（HwaCodeGenService.cs:90-105，P1-18）。
+2. **解析后台化 + 缓存复用**：`HwaCodeGenService.AsyncParse` 内部 `Task.Run` 把 I/O 与正则移出 UI 线程；预读产出 `Dictionary<path,text>` 供主解析复用，杜绝二次读盘（HwaCodeGenService.cs:90-105，P1-18）。
 3. **结果对象替代异常穿透**：`CodeFileSaver.SaveTextUtf8` 把 5 类 IO 异常转 `SaveFileResult.Fail(...)`，命令层只做"成功/失败提示 + 日志"（CodeFileSaver.cs:57-76、VM:529-561，P0-9）。
 4. **生成器策略 + 列表编排**：7 个 `IFunctionGenerator` 按声明顺序执行，各自 `ShouldGenerate` 自判（HwaCodeGenService.cs:57-68）；新增函数段只需新增实现类，不改 Service/ViewModel 流程。
 5. **总线策略模式**：`IBusStrategy`（BytesPerFrame / CanIdFlagSuffix / RxPduIdExpr / AppendCopyToGlobalArrays）把 CAN 与 CANFD 差异集中到 `CanStrategy`（8B）与 `CanFdStrategy`（64B + `CANIF_FD_FLAG`），生成器内无 `if (isCanFd)` 分支。
@@ -196,12 +196,12 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 ### 2.6 代码生成链路（Mediator 收敛 + 后台执行）
 
-- **唯一写入点**：所有输入源变更最终收敛到 `ExecuteGenerateAsync`（唯一写 `GeneratedCode` 处），
+- **唯一写入点**：所有输入源变更最终收敛到 `AsyncExecuteGenerate`（唯一写 `GeneratedCode` 处），
   由统一入口 `RequestRegeneration(debounce)` 调度——`debounce=true` 走 300ms 防抖合并（连续勾选），
   `debounce=false` 即时生成（解析后首次 / CanFd 切换）。
-- **全部入口**：新增文件（`ExecuteAutoParseAndGenerateAsync` 即时）、类别勾选（`IsSelected` 事件链防抖）、
+- **全部入口**：新增文件（`AsyncExecuteAutoParseAndGenerate` 即时）、类别勾选（`IsSelected` 事件链防抖）、
   FD帧支持（`IsCanFd` setter 即时）、输入/输出宏展开（setter 完整重解析+生成）、帧修正编辑（防抖 300ms）。
-- **后台执行**：`ExecuteGenerateAsync` 经 `Task.Run` 在后台线程调用 `IHwaCodeGenService.Generate`
+- **后台执行**：`AsyncExecuteGenerate` 经 `Task.Run` 在后台线程调用 `IHwaCodeGenService.Generate`
   （大枚举不阻塞 UI），结果经 await 续体回 UI 线程写 `GeneratedCode` / 状态文案。
 - **三重并发守卫**：
   1. `IsBusy`：解析/生成期互斥，`IsInputEnabled => !IsBusy` 同步禁用输入与命令。
@@ -219,7 +219,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 |---|---|---|---|
 | 视图 | Views/HwaCodeGenerationView.xaml | 布局/样式/DataGrid 7 列/2 个 Behavior | CanId 面板按钮区一行两按钮 Outlined 样式（共享 `CanIdSmallButtonStyle` 基样式 + 2 个派生，XAML:126-185）、拖拽区 110px（湖绿系配色资源 XAML:46-62，1px 描边为横向渐变 #87C4C4→#5DAFAF→#438989，左亮右暗）、类别徽章、搜索框底线风格+水印靠右（:535-584）、PWM 徽章 |
 | ViewModel | ViewModels/HwaCodeGenerationViewModel.cs | 状态、命令、编排 | `_loadedFiles`、`_loadedCFiles`、`_doutConfigByName`、`_bus`、`_codeGenService` |
-| 代码生成服务 | Services/HwaIoGen/HwaCodeGenService.cs | 解析+生成+预览业务门面 | `ParseAsync`、`Generate`、`UpdateCodePreviews`、`_generators` |
+| 代码生成服务 | Services/HwaIoGen/HwaCodeGenService.cs | 解析+生成+预览业务门面 | `AsyncParse`、`Generate`、`UpdateCodePreviews`、`_generators` |
 | 头文件解析 | Services/HwaIoGen/HeaderParser.cs | 注释剥除、条件编译处理、`OUTPUTS_TABLE` 展开、成员/显式值解析、哨兵过滤 | `ParseEnums`(:47)、`ExpandOutputTablePlaceholder`(:211)、`TryParseEnumValue`(:258) |
 | 输出配置解析 | Services/HwaIoGen/DoutConfigParser.cs | `c_s_DOUT_CONFIG` 硬编码格式 + `OUTPUTS_DEFINE` 宏格式 | `ParseHardcoded`(:61)、`ParseOutputsTable`(:95) |
 | 总线策略 | CanStrategy.cs / CanFdStrategy.cs | 帧长、FD 标志、拷贝循环形态 | `BytesPerFrame` 8/64 |
@@ -230,7 +230,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | 输出类型归类 | Services/HwaIoGen/Common/OutputTypeClassifier.cs + Models/Hwa/OutputTypeKind.cs | `u8_outputType` 宏 → 枚举（22 类已知 + `Unknown`）；逐枚举分派是否归一化 getter | `Classify`、`UsesNormalizedGetter`（PWM 类（8 个 `*_PWM_OUT` 宏）+ `L9305_POINT_OUT` 归一化；其余已知类型与 `Unknown` 按 `IsPwm` 启发式兜底，避免 grpName 标 PWM 的通道被写成裸调用） |
 | CanId 配置模型 | Services/HwaIoGen/Common/HwaCanIdConfig.cs | 4 基址 + `FrameIdOrder` + `FrameIdOverrides` + 校验/帧 ID 计算/预览映射 | `Validate`(:183 含覆盖表校验)、`GetMonitorCanId`(:106，帧级修正优先、钳制 [0,0x7FF])、`WithFrameIdOverrides`(:151)、`BuildFrameOverrideKey`（`"函数名:帧序号"`）、`Default` |
 | CanId 配置来源 | Common/HwaCanIdConfigSource.cs + Common/HwaCanIdConfigLoadResult.cs | 枚举（ExternalFile/EmbeddedResource/FallbackHardcode）+ 加载结果 | 一类型一文件 |
-| CanId 配置供应器 | Services/HwaIoGen/HwaCanIdConfigProvider.cs | 三优先级加载 | `LoadAsync` |
+| CanId 配置供应器 | Services/HwaIoGen/HwaCanIdConfigProvider.cs | 三优先级加载 | `AsyncLoad` |
 | CanId 配置接口 | Services/HwaIoGen/Abstractions/IHwaCanIdConfigProvider.cs | 配置供应契约 | XML 注释完整 |
 | 面板修正行模型 | Models/CanIdPreviewRow.cs | 修正列表 ListBox 显示模型 | sealed 类，单构造 `(FunctionName, FrameCount, FrameCells, IsLastRow=false)`（基址输入移除后错误占位行机制随之删除，基址经配置链预校验）。计算属性 `DisplayName`（`"InputMonitor(3)"`）；`IsLastRow=true` 的行不渲染底部分隔线 |
 | 帧修正单元格模型 | Models/CanIdFrameCell.cs | 每帧可编辑 CAN ID 单元格 | `BindableBase`；`(FrameIndex, ComputedValue, manualValue, edited)` 构造。`Text`（TwoWay，`"0x5FF"` 格式）变更时自行解析 → 更新 `ParsedValue`/`IsManual` → 经 `Edited` 回调通知 VM；`IsValid` = 十六进制可解析且 [0x000,0x7FF]；`IsManual`（解析值≠计算值）驱动 UI 蓝色高亮；`HasValidationIssue`（校验发现重复分配）驱动 UI 橙色高亮，由 VM 校验链路设置/重置；`FrameLabel` = `"帧00="` 前缀 |
@@ -248,13 +248,13 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 7. 退订旧成员事件 → `EnumMembers.ClearItemsBatch()` → `HasEnums=false`（VM:779-782）；
 8. `TargetEnumName` 保持默认 `INPUTS_ENUM`（仅显示参考，解析由 Service 内部推断）。
 
-### 3.3 `ExecuteParseAsync` 流程（VM:845-937）
+### 3.3 `AsyncExecuteParse` 流程（VM:845-937）
 
 | 阶段 | 线程 | 动作 | 代码 |
 |---|---|---|---|
 | 0 前置 | UI | `!HasFile` 直接返回；替换 CTS + 代际进入；`IsBusy=true` 经 `UiDispatcher.TryBeginInvoke(DispatcherPriority.Background)` 延迟设置（代际号防过期回调覆盖 false，VM:847-866） | :845-866 |
 | 1 复位 | UI | 退订旧成员事件 | :869-871 |
-| 2 解析 | 后台 | 委托 `_codeGenService.ParseAsync(_loadedFiles, _loadedCFiles, ct)` — Service 内部 Task.Run 执行预读+输出配置+枚举解析 | :874 |
+| 2 解析 | 后台 | 委托 `_codeGenService.AsyncParse(_loadedFiles, _loadedCFiles, ct)` — Service 内部 Task.Run 执行预读+输出配置+枚举解析 | :874 |
 | 3 代际校验 | UI | `session.IsCurrent` 为 false 则静默退出（防 zombie 续体） | :877 |
 | 4 缓存+提交 | UI | `_doutConfigByName = result.DoutConfigByName`；`UpdateCodePreviews` 前置 → 订阅成员事件 → `EnumMembers.ReplaceAll`（单次原子替换防闪烁） | :880-891 |
 | 5 收尾 | UI | `HasEnums` → `RefreshCategoryCounts` → 三分支 `StatusText` | :893-909 |
@@ -262,7 +262,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 
 状态文案三分支（自动化断言锚点）：`解析完成（N 个文件失败）— M 个成员` / `解析完成 — T 个文件共 M 个成员，点击「生成代码」` / `未找到任何目标枚举定义，请确认文件内容`（VM:479/483/488）。
 
-### 3.4 `ExecuteGenerateAsync` 生成器链（VM:939-957）
+### 3.4 `AsyncExecuteGenerate` 生成器链（VM:939-957）
 
 1. `selected = EnumMembers.Where(IsSelected)`；为空 → `StatusText="没有勾选任何枚举成员，请至少勾选一项"` 并返回（VM:941-944）；
 2. 快照全量成员，委托 `_codeGenService.Generate(allMembers, _doutConfigByName, _bus, LoadedFileName, CurrentCanIdConfig)`（VM:947-949 附近，传参为「基址 + 帧修正表」实时投影）；
@@ -326,10 +326,10 @@ HwaCodeGenerationView.xaml
 | 工作 | 线程 | 说明 |
 |---|---|---|
 | 命令 CanExecute / 属性变更 / 集合填充 | UI | `EnumMembers.Add`、`CodePreview` 赋值均在 await 续体（UI 上下文）执行 |
-| 解析（预读 + 输出配置 + 枚举正则） | 线程池（`Task.Run`） | `HwaCodeGenService.ParseAsync` 内部统一 Task.Run（VM 仅 await） |
-| 生成代码 / 预览重算 / 保存 | 后台生成 + UI 回写 | `ExecuteGenerateAsync` 经 `Task.Run` 后台调用 Service 生成（不阻塞 UI），结果经 await 回 UI 线程写 `GeneratedCode`；`ExecuteSave` 同步写盘 |
+| 解析（预读 + 输出配置 + 枚举正则） | 线程池（`Task.Run`） | `HwaCodeGenService.AsyncParse` 内部统一 Task.Run（VM 仅 await） |
+| 生成代码 / 预览重算 / 保存 | 后台生成 + UI 回写 | `AsyncExecuteGenerate` 经 `Task.Run` 后台调用 Service 生成（不阻塞 UI），结果经 await 回 UI 线程写 `GeneratedCode`；`ExecuteSave` 同步写盘 |
 | 竞态防护 | — | 解析/生成期间 `IsBusy=true` 禁用换文件；生成 `_generating` 原子防重入；Service 返回不可变 `HwaParseResult`；`Destroy` 快照 + try/catch 兜底 |
-| CanId 配置加载 | 线程池→UI | `OnNavigatedTo` await `LoadAsync` 后经 `ConfigureAwait(true)` 回 UI 线程写属性（VM:1018-1019） |
+| CanId 配置加载 | 线程池→UI | `OnNavigatedTo` await `AsyncLoad` 后经 `ConfigureAwait(true)` 回 UI 线程写属性（VM:1018-1019） |
 
 ### 3.9 右侧 CAN ID 配置面板（GridSplitter 布局）
 
@@ -357,7 +357,7 @@ HwaCodeGenerationView.xaml
 
 ```
 外部 Files/hwa_canid_config.json ──┐
-内嵌 Files/hwa_canid_config.json ──┼─► IHwaCanIdConfigProvider.LoadAsync ─► HwaCanIdConfigLoadResult
+内嵌 Files/hwa_canid_config.json ──┼─► IHwaCanIdConfigProvider.AsyncLoad ─► HwaCanIdConfigLoadResult
 硬编码 HwaCanIdConfig.Default ────┘        （三优先级逐级回退）              { Config, Source, SourceDisplay }
                                                                                     │ OnNavigatedTo（UI 线程）
                                                                                     ▼
@@ -377,7 +377,7 @@ _canIdBaseConfig（配置链加载 / ApplyCanIdConfig 后更新的**基址**，V
                                       → CanIdValidationText / IsCanIdValidationPassed；CanIdValidationFailed
                                         作为 ExecuteSave 保存前中止依据（不再置灰保存按钮））
                                                                                     │
- ExecuteGenerateAsync 传参 ──────────────────────────────────────────────────────────────┤
+ AsyncExecuteGenerate 传参 ──────────────────────────────────────────────────────────────┤
                                                                                     ▼
                               GenerationContext.CanIdConfig ──► ctx.GetMonitorCanId(func, frame)
                                         └─► BitPackMonitorGenerator / AdcMonitorGenerator 生成 s_pduInfo.id
@@ -408,7 +408,7 @@ _canIdBaseConfig（配置链加载 / ApplyCanIdConfig 后更新的**基址**，V
 
 预览**全量帧显示、无截断**——帧数与生成器输出一一对应（生成器按实际成员数切帧，无上限）。
 
-**修正列表刷新触发点**（`RefreshCanIdFrameCounts`+`RefreshCanIdPreview` 成对调用）：① 构造函数（初始默认，VM:155）；② 基址文本/帧方向变更；③ **解析完成**（`ExecuteParseAsync` 成员填充后，VM:987——面板展开时解析新文件修正列表即时同步，无需重开面板；已修正值为绝对 ID，刷新后保留）；④ **清空文件**（`ExecuteClearFiles` 后，修正列表回落单帧默认，VM:871）；⑤ **总线模式切换**（`IsCanFd` setter——帧切分口径随 CAN↔CANFD 变化，修正列表联动刷新，VM:673）。
+**修正列表刷新触发点**（`RefreshCanIdFrameCounts`+`RefreshCanIdPreview` 成对调用）：① 构造函数（初始默认，VM:155）；② 基址文本/帧方向变更；③ **解析完成**（`AsyncExecuteParse` 成员填充后，VM:987——面板展开时解析新文件修正列表即时同步，无需重开面板；已修正值为绝对 ID，刷新后保留）；④ **清空文件**（`ExecuteClearFiles` 后，修正列表回落单帧默认，VM:871）；⑤ **总线模式切换**（`IsCanFd` setter——帧切分口径随 CAN↔CANFD 变化，修正列表联动刷新，VM:673）。
 
 **帧映射手动修正语义**：
 - 修正值为**绝对 CAN ID**（覆盖基址+方向计算结果），会话内持久——基址变更、帧方向切换、帧数变化、文件重新解析后均保留；
@@ -463,16 +463,16 @@ _canIdBaseConfig（配置链加载 / ApplyCanIdConfig 后更新的**基址**，V
 | `ResetCanIdConfigToDefault()` | `void` | 回退内嵌默认（不删除外部 JSON）并清空帧修正（VM:326-334） |
 | `LoadFiles(IEnumerable<string>)` | `void` | 公共加载入口（VM:748） |
 | `OnNavigatedTo` / `OnNavigatedFrom` / `IsNavigationTarget` / `KeepAlive` / `Destroy` | Prism 契约 | 见 §2.4 |
-| `ExecuteParseAsync` | `private Task` | 私有；测试通过反射调用（HwaParseBackgroundTests.cs:47-49） |
+| `AsyncExecuteParse` | `private Task` | 私有；测试通过反射调用（HwaParseBackgroundTests.cs:47-49） |
 
 ### 4.2 依赖服务调用
 
 | 服务 | 方法 | 调用点 | 入参 | 返回/用途 |
 |---|---|---|---|---|
-| `IHwaCodeGenService` | `ParseAsync(headerFiles, cFiles, ct)` | VM:457 | `.h` + `.c` 路径 + 取消令牌 | `HwaParseResult`（成员 + 配置 + 错误） |
+| `IHwaCodeGenService` | `AsyncParse(headerFiles, cFiles, ct)` | VM:457 | `.h` + `.c` 路径 + 取消令牌 | `HwaParseResult`（成员 + 配置 + 错误） |
 | `IHwaCodeGenService` | `Generate(allMembers, doutConfigByName, bus, sourceName, canIdConfig)` | VM:969 | 成员快照 + 配置 + 总线 + 源名 + CanId 配置 | 生成的 C 代码字符串（CanIdConfig 注入 GenerationContext） |
 | `IHwaCodeGenService` | `UpdateCodePreviews(members, bus)` | VM:473,253 | 成员列表 + 总线策略 | 就地修改成员 `CodePreview` |
-| `IHwaCanIdConfigProvider` | `LoadAsync(ct)` | VM:1018 | 取消令牌 | `HwaCanIdConfigLoadResult`（Config + Source + SourceDisplay） |
+| `IHwaCanIdConfigProvider` | `AsyncLoad(ct)` | VM:1018 | 取消令牌 | `HwaCanIdConfigLoadResult`（Config + Source + SourceDisplay） |
 | `ILogService` | `Debug/Info/Warn/Error` | VM:57-64 | — | `Debug/Info/Warn` 受 `ENABLE_LOG_HWACODEGEN` 条件编译 |
 | `CodeFileSaver`（静态） | `SaveTextUtf8(path, content)` | VM:549 | 目标路径 + 文本 | `SaveFileResult` |
 
@@ -653,7 +653,7 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-005 | 任意状态 | `LoadFiles(["a.txt"])`（无 `.h`） | `StatusText="未发现有效的 .h 头文件"`；`HasFile` 与 `EnumMembers` 不变（无副作用） |
 | TC-HWA-006 | 已加载单 `.h`，mock `InferTargetAndCategory` 返回 `("OUTPUTS_ENUM", Output)` | `LoadFiles` | `TargetEnumName=="OUTPUTS_ENUM"` |
 | TC-HWA-007 | mock `InferTargetAndCategory` 返回 null | `LoadFiles(单 .h)` | `TargetEnumName==""`（空串，非 null） |
-| TC-HWA-008 | 已加载 `.h`，mock parser 返回 2 个 Input 成员 | 反射调 `ExecuteParseAsync` 并 await | `EnumMembers.Count==2`；`HasEnums=true`；解析回调所在线程 ID ≠ UI 线程 ID（既有测试 HwaParseBackgroundTests.cs:53-92） |
+| TC-HWA-008 | 已加载 `.h`，mock parser 返回 2 个 Input 成员 | 反射调 `AsyncExecuteParse` 并 await | `EnumMembers.Count==2`；`HasEnums=true`；解析回调所在线程 ID ≠ UI 线程 ID（既有测试 HwaParseBackgroundTests.cs:53-92） |
 | TC-HWA-009 | 同上 | 解析完成后读 `StatusText` | 形如 `解析完成 — 1 个文件共 2 个成员，点击「生成代码」` |
 | TC-HWA-010 | mock `InferTargetsAndCategories` 返回空列表 | 解析 | `HasEnums=false`；`StatusText="未找到任何目标枚举定义，请确认文件内容"` |
 | TC-HWA-011 | 2 个 `.h`，其中 1 个路径在解析前删除/锁定使读取抛异常 | 解析 | `StatusText` 形如 `解析完成（1 个文件失败）— N 个成员`；成功文件的成员仍进入集合 |
@@ -700,16 +700,16 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | TC-HWA-060 | 同上 | 修正若干帧后调用 `ResetCanIdConfigToDefault()`（编程入口；原「恢复默认」「帧ID校验」「仅本次生效」三按钮均已移除） | 全部修正清空，帧 ID 回到默认计算值，`IsManual==false`（`ResetCanIdConfigToDefault_ClearsManualOverrides`） |
 | TC-HWA-061 | 已解析含 PWM 的 Output（Rx 2 帧） | 修正接收回调帧 1 → `0x6AB`（编辑即生效） | `CurrentCanIdConfig.GetRxCalloutPduId(1)==0x6AB`（接收回调帧级修正同样即时生效）（`FrameCell_RxEdit_ImmediatelyUpdatesEffectiveConfig`） |
 | TC-HWA-062 | Mock 解析 2 成员 + Generate 计数 | 拖入合法 .h | `GeneratedCode=="// V1"`、`HasEnums=true`、`Generate` 恰好调用 1 次（自动链路，无手动按钮）（HwaAutoPipelineTests） |
-| TC-HWA-063 | 无 | 拖入不存在路径 | `StatusText` 含「未发现有效」；`ParseAsync` 从未调用 |
-| TC-HWA-064 | 承接 062 完成首次链路 | 再次拖入同一文件 | `StatusText` 含「无需重复添加」；`ParseAsync` 仍仅 1 次 |
+| TC-HWA-063 | 无 | 拖入不存在路径 | `StatusText` 含「未发现有效」；`AsyncParse` 从未调用 |
+| TC-HWA-064 | 承接 062 完成首次链路 | 再次拖入同一文件 | `StatusText` 含「无需重复添加」；`AsyncParse` 仍仅 1 次 |
 | TC-HWA-065 | 无 | `IsBusy=true` → 读 `IsInputEnabled` → `IsBusy=false` | 忙态 `IsInputEnabled=false`（CanFd 禁用），复位后恢复 true |
 | TC-HWA-066 | 承接 062 | 取消勾选首个成员，等待 300ms 防抖 | `GeneratedCode=="// V2"`（按最新勾选自动重生成） |
-| TC-HWA-067 | Mock ParseAsync 抛 `InvalidOperationException` | 拖入合法 .h | `StatusText` 含「解析失败」；`GeneratedCode` 保持空；不生成 |
+| TC-HWA-067 | Mock AsyncParse 抛 `InvalidOperationException` | 拖入合法 .h | `StatusText` 含「解析失败」；`GeneratedCode` 保持空；不生成 |
 | TC-HWA-068 | 承接 062 | 读 `SaveCommand.CanExecute()` | `IsBusy=false` 且 `CanExecute()=true`（生成后保存按钮禁用必须解除） |
 | TC-HWA-069 | 承接 062 | `IsCanFd = true` | `GeneratedCode=="// V2"`（总线口径变化自动重生成）；`SaveCommand.CanExecute()=true` |
 | TC-HWA-070 | 订阅 `SaveCommand.CanExecuteChanged` 计数 | 拖入合法 .h 完成自动链路 | 事件触发次数 >0（WPF Button 依赖该事件刷新禁用状态；防命令通知链回归） |
 | TC-HWA-071 | 新建 VM（3 个 mock） | 读 `InputEnumMacroExpandEnabled` 初始值 | 默认 `true`（宏展开默认开启） |
-| TC-HWA-072 | 拖入合法 .h 完成自动链路 | 设 `InputEnumMacroExpandEnabled = false` | 宏开关影响成员集合 → 触发**完整重解析**：`ParseAsync` 再次被调用且第 4 参 `It.IsAny<bool>()` 实参为 `false`；`GeneratedCode` 按关闭口径重生成（Verify Times.Exactly(2)） |
+| TC-HWA-072 | 拖入合法 .h 完成自动链路 | 设 `InputEnumMacroExpandEnabled = false` | 宏开关影响成员集合 → 触发**完整重解析**：`AsyncParse` 再次被调用且第 4 参 `It.IsAny<bool>()` 实参为 `false`；`GeneratedCode` 按关闭口径重生成（Verify Times.Exactly(2)） |
 | TC-HWA-073 | 新建 VM（3 个 mock） | 读 `OutputEnumMacroExpandEnabled` 初始值 | 默认 `true`（输出宏展开默认开启） |
 | TC-HWA-074 | 拖入合法 .h 完成自动链路 | 设 `OutputEnumMacroExpandEnabled = false` | 触发**完整重解析**且第 5 参实参为 `false`、第 4 参（输入宏展开）保持 `true`（两开关独立）；Verify Times.Exactly(2) |
 | TC-HWA-075 | `ParseEnums`（Output 类别） | 传 `expandOutputPlaceholder=false` | `OUTPUTS_TABLE` 占位不还原为真实成员，结果为空（占位 token 被降级剔除） |
@@ -753,7 +753,7 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 | OnNavigatedTo 竞态 | 配置加载 await 期间导航离开 | `!_activationScope.IsActive` 校验后放弃写状态，不抛不写 | VM:1024（规则 11.3） |
 | 生成器抛非致命异常 | mock `Generate` 抛 `InvalidOperationException` | `StatusText="代码生成失败：..."`；`GeneratedCode` 清空；异常不逃逸命令层 | VM:1017-1031；HwaCommandExceptionIsolationTests.cs |
 | 生成器抛致命异常 | mock `Generate` 抛 `OutOfMemoryException` | 异常过滤器放行，冒泡给全局防线（进程崩溃语义），finally 复位 IsBusy | HwaCommandExceptionIsolationTests.cs |
-| 解析器抛非致命/致命异常 | mock `ParseAsync` 抛普通/OOM 异常 | 非致命：`StatusText="解析失败：..."` + 任务正常完成；致命：任务 faulted 携带原异常 | HwaCommandExceptionIsolationTests.cs |
+| 解析器抛非致命/致命异常 | mock `AsyncParse` 抛普通/OOM 异常 | 非致命：`StatusText="解析失败：..."` + 任务正常完成；致命：任务 faulted 携带原异常 | HwaCommandExceptionIsolationTests.cs |
 | 总线切换抛非致命/致命异常 | mock `UpdateCodePreviews` 抛普通/OOM 异常 | 非致命：`StatusText="总线模式切换失败：..."` 不逃逸绑定引擎；致命：setter 放行 | HwaCommandExceptionIsolationTests.cs |
 | Browse/Drop 命令层异常 | 对话框 COM 失败 / `LoadFiles` 内部异常 | 命令层 try-catch 转 `StatusText` 提示 + Error 日志，不逃逸 Behavior/绑定调用链 | VM:880-924 |
 
@@ -761,9 +761,9 @@ void AdcMonitor(void)            // 段 7：MCU 1 槽 / MUX 8 槽 + 0x00 填充
 
 | 项 | 说明 |
 |---|---|
-| Mock 点 | `ILogService`、`IHeaderParser`、`IDoutConfigParser`、`IHwaCanIdConfigProvider` 四个构造注入接口（Moq `MockBehavior.Loose`，见 HwaCommandGuardTests.cs:17-24）；`LoadAsync` 可按需 Setup |
+| Mock 点 | `ILogService`、`IHeaderParser`、`IDoutConfigParser`、`IHwaCanIdConfigProvider` 四个构造注入接口（Moq `MockBehavior.Loose`，见 HwaCommandGuardTests.cs:17-24）；`AsyncLoad` 可按需 Setup |
 | 无需 mock 的可控点 | `IsBusy`、`HasFile`、`HasEnums`、`GeneratedCode` 均为公共可写属性，可直接构造守卫场景；帧修正经 `CanIdPreviewRows` 单元格 `Text` 驱动（`ApplyCanIdConfig(HwaCanIdConfig)` 可直接注入配置级基址变更；面板常驻展开，无折叠属性） |
-| 私有方法访问 | `ExecuteParseAsync` 通过反射 `BindingFlags.Instance \| NonPublic` 调用（HwaParseBackgroundTests.cs:47-49） |
+| 私有方法访问 | `AsyncExecuteParse` 通过反射 `BindingFlags.Instance \| NonPublic` 调用（HwaParseBackgroundTests.cs:47-49） |
 | UI 线程要求 | 涉及 `ObservableCollection` 与 `CollectionViewSource` 的用例需 `[Collection("WpfDispatcher")]` + `DispatcherHelper.InvokeAsync`（HwaParseBackgroundTests.cs:23、62、85） |
 | 线程断言手法 | 在 mock 回调里记录 `Thread.CurrentThread.ManagedThreadId` 与 UI 线程 ID 比较（HwaParseBackgroundTests.cs:69/79/88-89） |
 | 纯函数直测 | `HwaCanIdConfig`（`GetMonitorCanId` / `GetRxCalloutPduId` / `Validate` / `Default`）、`OutputTypeClassifier`（`Classify` 11 类已知宏 + 未识别回落 / `UsesNormalizedGetter` 逐枚举分派）、`CodeGenHelpers`（`AdcFrameSuffix` / `GetGetterExpr` / `BuildBitPackLine` / `ShouldNormalizeGetter`）、`CodeFileSaver.SaveTextUtf8`、`HeaderParser`、`DoutConfigParser`、`BitPackMonitorGenerator`（`L9305_POINT_OUT` 三元 vs 数字量/`Unknown` 裸调用）、7 个 `IFunctionGenerator`（构造 `GenerationContext` 即可，无需 UI 线程） |

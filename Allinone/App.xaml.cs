@@ -113,14 +113,14 @@ namespace Allinone
         {
             if (_canShutdown == null || _canShutdown.IsFaulted || _canShutdown.IsCanceled)
             {
-                _canShutdown = ShutdownCanAsync();
+                _canShutdown = AsyncShutdownCan();
                 _ = _canShutdown.ContinueWith(t => ResolveLog()?.Error(t.Exception!, "[退出] 后台关闭失败"),
                     CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             }
             return _canShutdown;
         }
 
-        private async Task ShutdownCanAsync()
+        private async Task AsyncShutdownCan()
         {
             if (Container.IsRegistered<ICanServiceManager>())
                 await Container.Resolve<ICanServiceManager>().DisposeAsync().ConfigureAwait(false);

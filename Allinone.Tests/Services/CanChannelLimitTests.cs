@@ -87,7 +87,7 @@ namespace Allinone.Tests.Services
             using var service = new VirtualCanService(
                 "ch64-" + Guid.NewGuid().ToString("N"), CanLimits.MaxChannelCount, log: null);
 
-            (await service.ConnectAsync(new CanChannelConfig(63, 500_000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(63, 500_000))).Should().BeTrue();
 
             service.GetConnectedChannels().Should().Contain(63);
             service.GetConnectedChannel().Should().Be(63);

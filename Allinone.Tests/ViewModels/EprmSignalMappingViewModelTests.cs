@@ -50,10 +50,10 @@ namespace Allinone.Tests.ViewModels
         private EprmSignalMappingViewModel CreateViewModel() =>
             new(_pipelineMock.Object, _excelServiceMock.Object, _cddMock.Object, _logMock.Object);
 
-        /// <summary>反射启动私有 OnFilterEprmSignalsAsyncCore 并返回其 Task（不等待完成）。</summary>
+        /// <summary>反射启动私有 AsyncFilterEprmSignalsCore 并返回其 Task（不等待完成）。</summary>
         private static Task InvokeParseCoreAsync(EprmSignalMappingViewModel vm)
         {
-            var method = typeof(EprmSignalMappingViewModel).GetMethod("OnFilterEprmSignalsAsyncCore",
+            var method = typeof(EprmSignalMappingViewModel).GetMethod("AsyncFilterEprmSignalsCore",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             return (Task)method.Invoke(vm, null)!;
         }
@@ -61,12 +61,12 @@ namespace Allinone.Tests.ViewModels
         [Fact]
         public async Task Parse_RapidRestart_OldResultDoesNotOverwriteNewResult()
         {
-            // 两个解析各自挂起在 ProcessAsync（门闩），模拟大文件解析期间用户快速重触发
+            // 两个解析各自挂起在 AsyncProcess（门闩），模拟大文件解析期间用户快速重触发
             var gateA = new TaskCompletionSource<E2PipelineResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             var gateB = new TaskCompletionSource<E2PipelineResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             var callCount = 0;
             _pipelineMock
-                .Setup(p => p.ProcessAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncProcess(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .Returns(() => ++callCount == 1 ? gateA.Task : gateB.Task);
 
             // 在 UI 线程创建 VM（CollectionViewSource.GetDefaultView 绑定 UI 线程）+ 设置文件路径
@@ -77,7 +77,7 @@ namespace Allinone.Tests.ViewModels
                 vm.FilePath = _tempFile;
             });
 
-            // 在 UI 线程启动两个解析（OnParseAsyncCore 的 await 续体捕获 DispatcherSynchronizationContext，
+            // 在 UI 线程启动两个解析（AsyncFilterEprmSignalsCore 的 await 续体捕获 DispatcherSynchronizationContext，
             // 回到 UI 线程修改 SignalRecords，符合 CollectionView 线程亲和性）
             Task? parseA = null;
             Task? parseB = null;
@@ -117,7 +117,7 @@ namespace Allinone.Tests.ViewModels
         {
             var gate = new TaskCompletionSource<E2PipelineResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             _pipelineMock
-                .Setup(p => p.ProcessAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncProcess(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .Returns(gate.Task);
 
             // 在 UI 线程创建 VM + 设置文件路径
@@ -146,7 +146,7 @@ namespace Allinone.Tests.ViewModels
         {
             // 解析成功 → 可导出
             _pipelineMock
-                .Setup(p => p.ProcessAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncProcess(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new E2PipelineResult
                 {
                     SignalRecords = { new SignalRecord { InterfaceName = "SIG_A" } },
@@ -177,7 +177,7 @@ namespace Allinone.Tests.ViewModels
         public async Task FilePathChange_ThenReParse_RestoresExport()
         {
             _pipelineMock
-                .Setup(p => p.ProcessAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncProcess(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new E2PipelineResult
                 {
                     SignalRecords = { new SignalRecord { InterfaceName = "SIG_B" } },
@@ -216,7 +216,7 @@ namespace Allinone.Tests.ViewModels
         public async Task SaveCCodeCommand_CanExecute_FollowsGeneratedBytes()
         {
             // P2-15：谓词改读 IsSaveCCodeEnabled（属性通知）——生成 C 代码后按钮必须可执行
-            _cddMock.Setup(c => c.GenerateBytesAsync(It.IsAny<string>()))
+            _cddMock.Setup(c => c.AsyncGenerateBytes(It.IsAny<string>()))
                 .ReturnsAsync(new CddE2CodeGenBytes { Success = true, Content = new byte[] { 0x01, 0x02 } });
 
             EprmSignalMappingViewModel? vm = null;
@@ -228,8 +228,8 @@ namespace Allinone.Tests.ViewModels
 
             vm!.SaveCCodeCommand.CanExecute().Should().BeFalse("未生成代码时不可保存");
 
-            // 触发生成（反射调 OnGenerateCCodeAsync 包装器）
-            var genMethod = typeof(EprmSignalMappingViewModel).GetMethod("OnGenerateCCodeAsync",
+            // 触发生成（反射调 AsyncGenerateCCode 包装器）
+            var genMethod = typeof(EprmSignalMappingViewModel).GetMethod("AsyncGenerateCCode",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             await DispatcherHelper.InvokeAsync(() => genMethod.Invoke(vm, null));
 
@@ -242,7 +242,7 @@ namespace Allinone.Tests.ViewModels
         {
             // P2-15：批量 AddRange 填充后 RecordCountText 正确（单次重算）
             _pipelineMock
-                .Setup(p => p.ProcessAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncProcess(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new E2PipelineResult
                 {
                     SignalRecords =

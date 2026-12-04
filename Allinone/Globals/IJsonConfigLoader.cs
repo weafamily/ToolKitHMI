@@ -26,7 +26,7 @@ namespace Allinone.Globals
         /// 加载结果；内嵌资源不可用时 <see cref="ConfigLoadResult{T}.Success"/> 为 <c>false</c>，
         /// 失败原因见 <see cref="ConfigLoadResult{T}.Error"/>。本方法不抛出业务异常（仅传播取消与致命异常）。
         /// </returns>
-        Task<ConfigLoadResult<T>> LoadAsync<T>(
+        Task<ConfigLoadResult<T>> AsyncLoad<T>(
             string embeddedResourceName,
             CancellationToken cancellationToken = default)
             where T : class;
@@ -47,7 +47,7 @@ namespace Allinone.Globals
         /// 加载结果；两种来源均不可用时失败原因见 <see cref="ConfigLoadResult{T}.Error"/>。
         /// 本方法不抛出业务异常（仅传播取消与致命异常）。
         /// </returns>
-        Task<ConfigLoadResult<T>> LoadFromFileAsync<T>(
+        Task<ConfigLoadResult<T>> AsyncLoadFromFile<T>(
             string filePath,
             string embeddedResourceName,
             CancellationToken cancellationToken = default)

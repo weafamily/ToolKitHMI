@@ -47,7 +47,7 @@ namespace Allinone.Tests.Services
                     systemTimestampUs: 1_700_000_000_123_456);
 
                 recorder.Enqueue(message, "Speed=1 km/h");
-                var stats = await recorder.StopAsync();
+                var stats = await recorder.AsyncStop();
 
                 stats.RecordedCount.Should().Be(1);
                 stats.DroppedCount.Should().Be(0);
@@ -80,7 +80,7 @@ namespace Allinone.Tests.Services
                     systemTimestampUs: 1_700_000_000_500_000);
 
                 recorder.Enqueue(message);
-                await recorder.StopAsync();
+                await recorder.AsyncStop();
 
                 string line = await File.ReadAllTextAsync(path);
                 line.Trim().Should().Match("(1700000000.500000) can1 123#1122");
@@ -96,7 +96,7 @@ namespace Allinone.Tests.Services
         {
             using var recorder = new CanTraceRecorder();
 
-            var stats = await recorder.StopAsync();
+            var stats = await recorder.AsyncStop();
 
             stats.RecordedCount.Should().Be(0);
             stats.FilePath.Should().BeNull();

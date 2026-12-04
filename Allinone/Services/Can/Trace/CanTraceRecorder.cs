@@ -127,7 +127,7 @@ namespace Allinone.Services.Can.Trace
                         });
 
                     _channel = channel;
-                    _writerTask = Task.Run(() => WriteLoopAsync(channel.Reader));
+                    _writerTask = Task.Run(() => AsyncWriteLoop(channel.Reader));
                 }
                 catch
                 {
@@ -187,7 +187,7 @@ namespace Allinone.Services.Can.Trace
                 message.Dlc);
 
         /// <inheritdoc />
-        public async Task<CanTraceStatistics> StopAsync()
+        public async Task<CanTraceStatistics> AsyncStop()
         {
             Task? writerTask;
             string? filePath;
@@ -246,7 +246,7 @@ namespace Allinone.Services.Can.Trace
             {
                 // 异常停止后 state 已回到 Idle 但 _channel 仍在，也需走一次收尾释放
                 if (IsRecording || _channel != null)
-                    StopAsync().GetAwaiter().GetResult();
+                    AsyncStop().GetAwaiter().GetResult();
             }
             catch (Exception)
             {
@@ -270,7 +270,7 @@ namespace Allinone.Services.Can.Trace
                 writer.WriteLine("Timestamp,Channel,Id,Extended,Format,BRS,Direction,Dlc,Data,Signals,Remote");
         }
 
-        private async Task WriteLoopAsync(ChannelReader<CanTraceFrame> reader)
+        private async Task AsyncWriteLoop(ChannelReader<CanTraceFrame> reader)
         {
             int pendingFlush = 0;
             try

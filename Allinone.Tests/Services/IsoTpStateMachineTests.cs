@@ -18,7 +18,7 @@ namespace Allinone.Tests.Services
     public class IsoTpStateMachineTests
     {
         // 经典 CAN 多帧：FF 携带 6 字节数据 + 一次 CF 携带 7 字节 = 13 字节总长度，
-        // 保证一次 CF 即可完成重组，避免额外 ReceiveAsync 调用。
+        // 保证一次 CF 即可完成重组，避免额外 AsyncReceive 调用。
         private const int TotalLen = 13;
         private const uint TxId = 0x725;
         private const uint RxId = 0x7A5;
@@ -44,7 +44,7 @@ namespace Allinone.Tests.Services
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
             // Act
-            var result = await sm.ProcessResponseAsync(
+            var result = await sm.AsyncProcessResponse(
                 BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 100, ct: CancellationToken.None);
 
             // Assert
@@ -70,7 +70,7 @@ namespace Allinone.Tests.Services
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
             // Act
-            await sm.ProcessResponseAsync(
+            await sm.AsyncProcessResponse(
                 BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 100, ct: CancellationToken.None);
 
             // Assert
@@ -95,7 +95,7 @@ namespace Allinone.Tests.Services
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
             // Act
-            await sm.ProcessResponseAsync(
+            await sm.AsyncProcessResponse(
                 BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 100, ct: CancellationToken.None);
 
             // Assert
@@ -115,7 +115,7 @@ namespace Allinone.Tests.Services
             var adapterMock = new Mock<ICanControllerAdapter>(MockBehavior.Loose);
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
-            var act = () => sm.ProcessResponseAsync(
+            var act = () => sm.AsyncProcessResponse(
                 BuildClassicConsecutiveFrameRaw(seqNum: 1), timeoutMs: 100, ct: CancellationToken.None);
             await act.Should().ThrowAsync<UdsTransportException>();
         }
@@ -136,14 +136,14 @@ namespace Allinone.Tests.Services
             int receiveCalls = 0;
             var adapterMock = new Mock<ICanControllerAdapter>();
             adapterMock
-                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => receiveCalls++ == 0
                     ? BuildFlowControlRaw(0x31) // WAIT
                     : BuildFlowControlRaw(0x30)); // CTS
 
             var sent = new List<byte[]>();
             adapterMock
-                .Setup(a => a.SendAsync(
+                .Setup(a => a.AsyncSend(
                     It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
@@ -152,7 +152,7 @@ namespace Allinone.Tests.Services
 
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
-            await sm.SendAsync(new byte[20], CancellationToken.None);
+            await sm.AsyncSend(new byte[20], CancellationToken.None);
 
             receiveCalls.Should().Be(2, "应先收到 WAIT，再收到 CTS");
             sent.Should().HaveCount(3, "20 字节 = FF + 2 个 CF，FF 不能因 WAIT 被重发");
@@ -166,17 +166,17 @@ namespace Allinone.Tests.Services
             var config = new UdsConnectionConfig { FdFrame = false, FdBrs = false };
             var adapterMock = new Mock<ICanControllerAdapter>();
             adapterMock
-                .Setup(a => a.SendAsync(
+                .Setup(a => a.AsyncSend(
                     It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
             adapterMock
-                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(BuildClassicConsecutiveFrameRaw(seqNum: 2)); // 期望 1
 
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
-            var act = () => sm.ProcessResponseAsync(
+            var act = () => sm.AsyncProcessResponse(
                 BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 100, ct: CancellationToken.None);
 
             (await act.Should().ThrowAsync<UdsTransportException>())
@@ -203,18 +203,18 @@ namespace Allinone.Tests.Services
             var timeouts = new List<int>();
             var adapterMock = new Mock<ICanControllerAdapter>();
             adapterMock
-                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeout, _) => timeouts.Add(timeout))
                 .ReturnsAsync(BuildClassicConsecutiveFrameRaw(seqNum: 1));
             adapterMock
-                .Setup(a => a.SendAsync(
+                .Setup(a => a.AsyncSend(
                     It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
 
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
-            await sm.ProcessResponseAsync(
+            await sm.AsyncProcessResponse(
                 BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 9999, ct: CancellationToken.None);
 
             timeouts.Should().NotBeEmpty();
@@ -238,14 +238,14 @@ namespace Allinone.Tests.Services
             int receiveCalls = 0;
             var adapterMock = new Mock<ICanControllerAdapter>();
             adapterMock
-                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => receiveCalls++ == 0
                     ? BuildClassicConsecutiveFrameRaw(seqNum: 1)
                     : BuildClassicConsecutiveFrameRaw(seqNum: 2));
 
             var sentFrames = new List<byte[]>();
             adapterMock
-                .Setup(a => a.SendAsync(
+                .Setup(a => a.AsyncSend(
                     It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
@@ -255,7 +255,7 @@ namespace Allinone.Tests.Services
             var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
 
             // 14 字节 = FF(6) + CF1(7) + CF2(1)，BlockSize=1 需要 2 次 FC
-            var result = await sm.ProcessResponseAsync(
+            var result = await sm.AsyncProcessResponse(
                 BuildClassicFirstFrameRaw(14), timeoutMs: 100, ct: CancellationToken.None);
 
             result.Should().HaveCount(14);
@@ -300,7 +300,7 @@ namespace Allinone.Tests.Services
         }
 
         /// <summary>
-        /// 构造 mock 适配器：ReceiveAsync 返回一个 CF 帧，SendAsync 捕获发送的 FC 帧参数。
+        /// 构造 mock 适配器：AsyncReceive 返回一个 CF 帧，AsyncSend 捕获发送的 FC 帧参数。
         /// 捕获结果放入引用类型 <see cref="FlowControlCapture"/>，避免闭包值类型陷阱。
         /// </summary>
         private static (Mock<ICanControllerAdapter> AdapterMock, FlowControlCapture Capture) BuildAdapterMock()
@@ -310,11 +310,11 @@ namespace Allinone.Tests.Services
 
             var adapterMock = new Mock<ICanControllerAdapter>();
             adapterMock
-                .Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(cfRaw);
 
             adapterMock
-                .Setup(a => a.SendAsync(
+                .Setup(a => a.AsyncSend(
                     It.IsAny<uint>(),
                     It.IsAny<byte[]>(),
                     It.IsAny<bool>(),

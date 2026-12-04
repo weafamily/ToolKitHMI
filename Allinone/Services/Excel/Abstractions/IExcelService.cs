@@ -29,7 +29,7 @@ namespace Allinone.Services.Excel
         DataTable ReadExcelToDataTable(string filePath, string sheetName = "Sheet1");
 
         /// <summary>异步读取指定 Sheet 到 <see cref="DataTable"/>（不阻塞 UI 线程）。</summary>
-        Task<DataTable> ReadExcelToDataTableAsync(string filePath, string sheetName = "Sheet1");
+        Task<DataTable> AsyncReadExcelToDataTable(string filePath, string sheetName = "Sheet1");
 
         /// <summary>
         /// 读取指定 Sheet 并映射为实体集合。
@@ -43,7 +43,7 @@ namespace Allinone.Services.Excel
         List<T> ReadExcelToList<T>(string filePath, string sheetName = "Sheet1") where T : new();
 
         /// <summary>异步读取并映射为实体集合（不阻塞 UI 线程）。</summary>
-        Task<List<T>> ReadExcelToListAsync<T>(string filePath, string sheetName = "Sheet1") where T : new();
+        Task<List<T>> AsyncReadExcelToList<T>(string filePath, string sheetName = "Sheet1") where T : new();
 
         /// <summary>
         /// 将 <see cref="DataTable"/> 导出为 Excel 文件。
@@ -57,7 +57,7 @@ namespace Allinone.Services.Excel
         void WriteDataTableToExcel(DataTable data, string filePath, string sheetName = "Sheet1", bool createNewFile = true);
 
         /// <summary>异步将 <see cref="DataTable"/> 导出为 Excel 文件（不阻塞 UI 线程）。</summary>
-        Task WriteDataTableToExcelAsync(DataTable data, string filePath, string sheetName = "Sheet1", bool createNewFile = true);
+        Task AsyncWriteDataTableToExcel(DataTable data, string filePath, string sheetName = "Sheet1", bool createNewFile = true);
 
         /// <summary>
         /// 将实体集合导出为 Excel 文件（始终新建文件）。
@@ -71,7 +71,7 @@ namespace Allinone.Services.Excel
         void ExportListToExcel<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1");
 
         /// <summary>异步将实体集合导出为 Excel 文件（不阻塞 UI 线程）。</summary>
-        Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1");
+        Task AsyncExportListToExcel<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1");
 
         /// <summary>
         /// 将实体集合按自定义列映射导出为 Excel 文件。
@@ -85,7 +85,7 @@ namespace Allinone.Services.Excel
         void ExportListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1");
 
         /// <summary>异步按自定义列映射导出为 Excel 文件（不阻塞 UI 线程）。</summary>
-        Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1");
+        Task AsyncExportListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1");
 
         /// <summary>
         /// 将实体集合按自定义列映射追加到已存在 Excel 文件的新 Sheet 中。
@@ -100,7 +100,7 @@ namespace Allinone.Services.Excel
         void AppendListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName);
 
         /// <summary>异步追加实体集合到已存在 Excel 文件的新 Sheet（不阻塞 UI 线程）。</summary>
-        Task AppendListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName);
+        Task AsyncAppendListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName);
 
         /// <summary>
         /// 获取工作簿中所有 Sheet 的名称列表。
@@ -110,6 +110,6 @@ namespace Allinone.Services.Excel
         List<string> GetSheetNames(string filePath);
 
         /// <summary>异步获取工作簿中所有 Sheet 的名称列表（不阻塞 UI 线程）。</summary>
-        Task<List<string>> GetSheetNamesAsync(string filePath);
+        Task<List<string>> AsyncGetSheetNames(string filePath);
     }
 }

@@ -30,7 +30,7 @@ namespace Allinone.Tests.Services
                     recorder.Enqueue(FdExtended(0x18FF50E5, new byte[] { 0x01, 0x02, 0x03, 0x04 },
                         nowUs + 5_000, bitRateSwitch: true, CanDirectionType.Tx));
                     recorder.Enqueue(Remote(0x456, nowUs + 8_000));
-                    await recorder.StopAsync();
+                    await recorder.AsyncStop();
                 }
 
                 string[] lines = await File.ReadAllLinesAsync(path);

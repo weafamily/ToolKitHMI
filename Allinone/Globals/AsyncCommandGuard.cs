@@ -36,7 +36,7 @@ namespace Allinone.Globals
         /// <exception cref="ArgumentNullException">
         /// <paramref name="commandBody"/> 或 <paramref name="onFailure"/> 为 null
         /// </exception>
-        public static async Task RunAsync(
+        public static async Task AsyncRun(
             Func<Task> commandBody,
             Action<Exception> onFailure,
             Action<OperationCanceledException>? onCanceled = null)

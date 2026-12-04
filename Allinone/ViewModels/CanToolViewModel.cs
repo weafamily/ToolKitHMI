@@ -268,29 +268,29 @@ namespace Allinone.ViewModels
             if (_deviceMonitor != null)
                 _deviceMonitor.DeviceChanged += OnHardwareDeviceChanged;
 
-            // 初始化命令。异步命令体一律经 AsyncCommandGuard.RunAsync 包裹（AGENTS §14.3）：
+            // 初始化命令。异步命令体一律经 AsyncCommandGuard.AsyncRun 包裹（AGENTS §14.3）：
             // Prism 9 DelegateCommand 无 Func<Task> 重载，async lambda 实为 async void，未守卫异常会逃逸到 UI 线程。
-            ToggleBusCommand = new DelegateCommand(async () => await AsyncCommandGuard.RunAsync(ToggleBusAsync, OnCommandFailure),
+            ToggleBusCommand = new DelegateCommand(async () => await AsyncCommandGuard.AsyncRun(AsyncToggleBus, OnCommandFailure),
                 () => !IsConnecting && (IsBusOn || (!string.IsNullOrWhiteSpace(SelectedDriverType)
                     && SelectedCanChannel != null
                     && SelectedCanBaudrate != null
                     && (!CanfdSupported || SelectedCanfdBaudrate != null))));
-            // 单次发送：此前仅存在私有 SendMessageAsync 而无任何 UI 入口，导致"单次发送"功能不可达。
+            // 单次发送：此前仅存在私有 AsyncSendMessage 而无任何 UI 入口，导致"单次发送"功能不可达。
             // CanExecute 复用 CanSendEnabled（总线开启、非只听、DLC 非 0、已选发送通道）。
             SendCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(() => SendMessageAsync(), OnCommandFailure),
+                async () => await AsyncCommandGuard.AsyncRun(() => AsyncSendMessage(), OnCommandFailure),
                 () => CanSendEnabled);
             ToggleSendPanelCommand = new DelegateCommand(() => IsSendPanelExpanded = !IsSendPanelExpanded);
             // 两个 TOSUN 专用按钮与其余工具栏配置控件保持一致：总线运行期间一律禁用。
             // 原因：它们触达的是被设计判定为"连接态不可信"的路径——
             //   ①打开映射窗口（tsapp_show_channel_mapping_window）会改变 server 端映射，
             //     运行中的连接句柄与映射随即失配，服务不校验、不会自动断开；
-            //   ②刷新映射会无条件覆盖 _cachedChannels，并经 RefreshChannelsAsync 重建
+            //   ②刷新映射会无条件覆盖 _cachedChannels，并经 AsyncRefreshChannels 重建
             //     CanChannels/SendChannelOptions，清空 ItemsSource 会把 SelectedCanChannel
             //     回写为 null 并触发默认波特率与发送通道复位 → UI 显示与实际连接脱钩
-            //     （连接态热插拔路径正是为此显式跳过重扫，见 RescanChannelsOnDeviceChangeAsync）。
+            //     （连接态热插拔路径正是为此显式跳过重扫，见 AsyncRescanChannelsOnDeviceChange）。
             OpenTMasterCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(OpenTMasterAsync, OnCommandFailure),
+                async () => await AsyncCommandGuard.AsyncRun(AsyncOpenTMaster, OnCommandFailure),
                 () => IsTosunSelected && IsNotBusOn)
                 // 修复：Command 的 CanExecute 依赖 IsTosunSelected / IsBusOn，但 Prism DelegateCommand
                 // 不会自动监听属性变化，必须显式订阅 PropertyChanged 以触发 RaiseCanExecuteChanged。
@@ -298,7 +298,7 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsBusOn);
             RefreshTosunMappingsCommand = new DelegateCommand(
                 // 注意：方法组不支持省略可选 ct 参数，改用 lambda 显式以 default 调用
-                async () => await AsyncCommandGuard.RunAsync(() => RefreshTosunMappingsAsync(), OnCommandFailure), // P1-15：硬件 IO 后台化，不冻结 UI
+                async () => await AsyncCommandGuard.AsyncRun(() => AsyncRefreshTosunMappings(), OnCommandFailure), // P1-15：硬件 IO 后台化，不冻结 UI
                 () => IsTosunSelected && IsNotBusOn)
                 .ObservesProperty(() => IsTosunSelected)
                 .ObservesProperty(() => IsBusOn);
@@ -306,10 +306,10 @@ namespace Allinone.ViewModels
             // P0：Trace 录制（命令体统一经 AsyncCommandGuard 兜底）
             ClearMessagesCommand = new DelegateCommand(() => ClearMessages());
             ExportBusErrorHistoryCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(ExportBusErrorHistoryAsync, OnCommandFailure));
+                async () => await AsyncCommandGuard.AsyncRun(AsyncExportBusErrorHistory, OnCommandFailure));
             // 录制仅在总线开启时可用；录制中始终允许停止（即使自动停止失败也能手动收尾）
             ToggleRecordingCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(ToggleRecordingAsync, OnCommandFailure),
+                async () => await AsyncCommandGuard.AsyncRun(AsyncToggleRecording, OnCommandFailure),
                 () => IsBusOn || IsRecording)
                 .ObservesProperty(() => IsBusOn)
                 .ObservesProperty(() => IsRecording);
@@ -333,7 +333,7 @@ namespace Allinone.ViewModels
                 {
                     var hwType = ParseHardwareType(value);
                     if (hwType != null)
-                        _ = SafeSwitchHardwareAsync(hwType.Value);
+                        _ = AsyncSafeSwitchHardware(hwType.Value);
                     NotifyCommandState();
                     // 驱动类型变化时同步刷新 TSMaster 按钮可见性
                     RaisePropertyChanged(nameof(IsTosunSelected));
@@ -498,7 +498,7 @@ namespace Allinone.ViewModels
                     return;
                 // 运行中改 BRS：重启周期任务让新帧格式立即生效（与运行中改周期同一路径）。
                 if (IsPeriodicRunning)
-                    _ = SafeRestartPeriodicAsync();
+                    _ = AsyncSafeRestartPeriodic();
             }
         }
 
@@ -635,7 +635,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>开始/停止 Trace 录制。</summary>
-        private async Task ToggleRecordingAsync()
+        private async Task AsyncToggleRecording()
         {
             if (_traceRecorder == null)
             {
@@ -645,7 +645,7 @@ namespace Allinone.ViewModels
 
             if (_traceRecorder.IsRecording)
             {
-                await StopRecordingAsync();
+                await AsyncStopRecording();
                 return;
             }
 
@@ -687,15 +687,15 @@ namespace Allinone.ViewModels
         /// 停止录制并刷盘。总线关闭/切换驱动时也会调用，
         /// 保证录制会话与总线会话同步结束，不残留空录制文件。
         /// </summary>
-        private async Task StopRecordingAsync()
+        private async Task AsyncStopRecording()
         {
             if (_traceRecorder == null || !_traceRecorder.IsRecording)
                 return;
 
-            // 立即回滚 UI 状态：StopAsync 期间统计定时器可能并发触发 UpdateTraceStatus，
+            // 立即回滚 UI 状态：AsyncStop 期间统计定时器可能并发触发 UpdateTraceStatus，
             // 若此时仍为 true，会被误判为"后台异常停止"而重复收尾。
             IsRecording = false;
-            var stats = await _traceRecorder.StopAsync();
+            var stats = await _traceRecorder.AsyncStop();
 
             // P1-2：录制期间派发层丢掉的帧根本到不了录制器，必须在收尾时显式记录文件缺口
             long dispatchGap = Math.Max(0, GetDispatchDropped() - _dispatchDroppedAtRecordStart);
@@ -726,7 +726,7 @@ namespace Allinone.ViewModels
                 IsRecording = false;
                 TraceStatusText = "Trace: 录制异常已停止";
                 LogWarn("[CAN] Trace 录制因写入异常在后台停止");
-                _ = FinalizeFaultedRecordingAsync();
+                _ = AsyncFinalizeFaultedRecording();
             }
             else if (_traceRecorder is { IsRecording: true } recorder)
             {
@@ -779,14 +779,14 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>后台写盘异常后的收尾：释放记录器资源并把具体错误回显到状态栏/日志。</summary>
-        private async Task FinalizeFaultedRecordingAsync()
+        private async Task AsyncFinalizeFaultedRecording()
         {
             if (_traceRecorder == null)
                 return;
 
             try
             {
-                var stats = await _traceRecorder.StopAsync();
+                var stats = await _traceRecorder.AsyncStop();
                 if (stats.HasError)
                 {
                     TraceStatusText = $"Trace: 录制异常已停止（{stats.RecordedCount} 帧）";
@@ -835,7 +835,7 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 当前通道 CAN 总线负载率（0.0~100.0，百分数值不带 % 号）。
         /// -1 表示不支持或未连接（NullCanService 恒为 -1；硬件查询失败亦降级为 -1）。
-        /// 由总线统计定时器（2 秒周期）经 <see cref="QueryBusLoadAsync"/> 异步刷新；
+        /// 由总线统计定时器（2 秒周期）经 <see cref="AsyncQueryBusLoad"/> 异步刷新；
         /// setter 公开以支持单元测试直接赋值。
         /// </summary>
         public double BusLoad
@@ -1124,7 +1124,7 @@ namespace Allinone.ViewModels
                 // 运行中改周期：停掉旧循环、用当前值重启，使新间隔即时生效。
                 // fire-and-forget 必须经由带异常观察的安全包装，否则异常会成为未观察任务异常。
                 if (IsPeriodicRunning)
-                    _ = SafeRestartPeriodicAsync();
+                    _ = AsyncSafeRestartPeriodic();
             }
         }
 
@@ -1155,9 +1155,9 @@ namespace Allinone.ViewModels
                     if (_sendMode != CanSendMode.Period)
                         SendMode = CanSendMode.Period;
 
-                    // 启动是异步的（驱动层调度），失败/总线未开时由 StartPeriodicAsync 回滚勾选态；
+                    // 启动是异步的（驱动层调度），失败/总线未开时由 AsyncStartPeriodic 回滚勾选态；
                     // 必须经安全包装，避免 fire-and-forget 异常成为未观察任务异常。
-                    _ = SafeStartPeriodicAsync();
+                    _ = AsyncSafeStartPeriodic();
                 }
                 else
                 {
@@ -1385,7 +1385,7 @@ namespace Allinone.ViewModels
 
         #region 硬件切换
 
-        private async Task SwitchHardwareAsync(CanHardwareType hardwareType, CancellationToken ct = default)
+        private async Task AsyncSwitchHardware(CanHardwareType hardwareType, CancellationToken ct = default)
         {
             try
             {
@@ -1393,12 +1393,12 @@ namespace Allinone.ViewModels
 
                 if (IsBusOn)
                 {
-                    await DisconnectBusAsync();
+                    await AsyncDisconnectBus();
                     ct.ThrowIfCancellationRequested();
                     IsBusOn = false;
                 }
 
-                await _canManager.SwitchHardwareAsync(hardwareType);
+                await _canManager.AsyncSwitchHardware(hardwareType);
                 ct.ThrowIfCancellationRequested();
 
                 // P1-15：通道枚举与波特率查询（同步硬件 IO）统一后台化，不冻结 UI
@@ -1409,7 +1409,7 @@ namespace Allinone.ViewModels
                 bool brsWasEnabled = BrsEnabled;
                 string? prevFdBaudName = _selectedCanfdBaudrate?.DisplayName;
 
-                await RefreshChannelsAsync(ct);
+                await AsyncRefreshChannels(ct);
                 var (stdBaudrates, fdBaudrates) = await Task.Run(() =>
                     (std: _canManager.GetBaudrates(false), fd: _canManager.GetBaudrates(true)), ct);
 
@@ -1464,7 +1464,7 @@ namespace Allinone.ViewModels
         /// 安全的硬件切换包装：快速切换时取消上一次未完成的操作，避免竞态；
         /// 异常被记录到日志，用户可通过日志查看详细信息。
         /// </summary>
-        private async Task SafeSwitchHardwareAsync(CanHardwareType hardwareType)
+        private async Task AsyncSafeSwitchHardware(CanHardwareType hardwareType)
         {
             // 取消上一次未完成的切换操作，避免快速切换产生竞态
             _switchHardwareCts?.Cancel();
@@ -1474,7 +1474,7 @@ namespace Allinone.ViewModels
 
             try
             {
-                await SwitchHardwareAsync(hardwareType, ct);
+                await AsyncSwitchHardware(hardwareType, ct);
             }
             catch (OperationCanceledException)
             {
@@ -1543,15 +1543,15 @@ namespace Allinone.ViewModels
         /// <summary>
         /// Bus 按钮开关，完整连接流程：
         /// <para>1. BuildChannelConfig() — 从 UI 控件收集标准 CAN / CAN FD 参数构建配置</para>
-        /// <para>2. SwitchHardwareAsync() — 确保底层驱动已切换到选中类型（Kvaser/TOSUN）</para>
+        /// <para>2. AsyncSwitchHardware() — 确保底层驱动已切换到选中类型（Kvaser/TOSUN）</para>
         /// <para>3. IsTosunMappingLoaded() — TOSUN 专用：检查通道映射是否已从 TSMaster 加载</para>
         /// <para>4. AttachMessageObserver() — 注册报文观察者 + 启动批量刷新/超时清除定时器</para>
-        /// <para>5. ConnectChannelDetailedAsync() → 驱动 ConnectHardwareAsync() — 打开通道/设置波特率/启动总线</para>
+        /// <para>5. AsyncConnectChannelDetailed() → 驱动 AsyncConnectHardware() — 打开通道/设置波特率/启动总线</para>
         /// <para>6. StartStatisticsTimer() — 启动 2 秒周期总线统计轮询（负载率/错误帧）</para>
         /// <para>调用链验证（2026-08）：CanChannelConfig 全字段原样传递至 KvaserCanService / TosunCanService，无截断。</para>
         /// <para>按钮禁用：通过 DelegateCommand.CanExecute 中 !IsConnecting 控制，Bus 按钮在连接/断开过程中自动灰化。</para>
         /// </summary>
-        private async Task ToggleBusAsync()
+        private async Task AsyncToggleBus()
         {
             if (IsBusOn)
             {
@@ -1559,7 +1559,7 @@ namespace Allinone.ViewModels
                 IsConnecting = true;
                 try
                 {
-                    await DisconnectBusAsync();
+                    await AsyncDisconnectBus();
                     IsBusOn = false;
                     LogInfo("[CAN] 总线已关闭");
                 }
@@ -1592,7 +1592,7 @@ namespace Allinone.ViewModels
                     LogInfo($"[CAN] 正在连接: {config} | 驱动={SelectedDriverType}");
 
                     // 确保硬件已切换（仅调用 Manager 层，不刷新页面 ComboBox）
-                    await _canManager.SwitchHardwareAsync(driverType.Value);
+                    await _canManager.AsyncSwitchHardware(driverType.Value);
 
                     // 【TOSUN驱动专用】连接前检查通道映射是否已加载
                     // 若未加载映射，提示用户先点击"刷新映射"按钮，避免使用错误的默认值导致连接失败
@@ -1606,7 +1606,7 @@ namespace Allinone.ViewModels
                     // 注册报文观察者
                     AttachMessageObserver();
 
-                    var connectResult = await _canManager.ConnectChannelDetailedAsync(config);
+                    var connectResult = await _canManager.AsyncConnectChannelDetailed(config);
                     if (!connectResult.IsSuccess)
                     {
                         LogError($"[CAN] 连接失败: {connectResult.ErrorMessage} (Code={connectResult.ErrorCode})");
@@ -1644,12 +1644,12 @@ namespace Allinone.ViewModels
             }
         }
 
-        private async Task DisconnectBusAsync()
+        private async Task AsyncDisconnectBus()
         {
             // 仅 UI 线程读写。重试观察同一次事务；只有真实失败后才允许重新提交。
             if (_disconnectTask == null || _disconnectTask.IsCompleted)
             {
-                _disconnectTask = DisconnectAndObserveAsync();
+                _disconnectTask = AsyncDisconnectAndObserve();
                 // 超时后调用方不再等待；任务仍记录晚到的驱动错误，且只注册一次观察。
                 _ = _disconnectTask.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
@@ -1695,7 +1695,7 @@ namespace Allinone.ViewModels
             _ => "关闭失败",
         };
 
-        private async Task DisconnectAndObserveAsync()
+        private async Task AsyncDisconnectAndObserve()
         {
             var observer = _observer;
             try
@@ -1703,10 +1703,10 @@ namespace Allinone.ViewModels
                 DisconnectNotice = "正在关闭总线";
                 var ch = _disconnectChannel = _canManager.GetConnectedChannel();
                 if (ch >= 0)
-                    await Task.Run(() => _canManager.DisconnectChannelAsync(ch), CancellationToken.None);
+                    await Task.Run(() => _canManager.AsyncDisconnectChannel(ch), CancellationToken.None);
 
                 // 总线会话结束：录制同步停止并刷盘（用户主动关总线/切换驱动均走此处）
-                await StopRecordingAsync();
+                await AsyncStopRecording();
 
                 if (ReferenceEquals(observer, _observer) || _observer == null)
                 {
@@ -1726,13 +1726,13 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 从 Manager 获取当前通道列表并刷新 CanChannels（ComboBox 数据源）。
-        /// 对于 TOSUN 驱动：只有 OpenTosunGuiAsync / RefreshTosunMappings 成功读到 server 真实映射后才有数据；
+        /// 对于 TOSUN 驱动：只有 AsyncOpenTosunGui / RefreshTosunMappings 成功读到 server 真实映射后才有数据；
         /// 未加载时 GetAvailableChannels 返回空列表，ComboBox 保持空白（不显示任何"理论值"或占位项）。
         /// 成功填充后自动选中第一条通道。
         /// P1-15：硬件枚举（GetAvailableChannels 为同步硬件 IO）移入后台线程——
         /// TSMaster server 无响应时不再冻结 UI；await 续体回 UI 线程更新集合。
         /// </summary>
-        private async Task RefreshChannelsAsync(CancellationToken ct = default)
+        private async Task AsyncRefreshChannels(CancellationToken ct = default)
         {
             try
             {
@@ -1800,10 +1800,10 @@ namespace Allinone.ViewModels
             // 物理在位裁剪由 TosunCanService.GetCurrentChannelMappings 基于 TSMaster 在线设备名校验完成；
             // 连接态的拔出断开由 TosunCanService 的 TSMaster 原生 USB 拔出事件（register_usb_removal_event，
             // 方案 C）精确驱动，不依赖 WM_DEVICECHANGE 的具体移除事件（WPF 上 DBT_DEVICEREMOVECOMPLETE 不可靠）。
-            _ = RescanChannelsOnDeviceChangeAsync();
+            _ = AsyncRescanChannelsOnDeviceChange();
         }
 
-        private async Task RescanChannelsOnDeviceChangeAsync(bool force = false, CancellationToken ct = default)
+        private async Task AsyncRescanChannelsOnDeviceChange(bool force = false, CancellationToken ct = default)
         {
             // Interlocked 去重：一次重扫描在途时，后续插拔事件直接跳过。
             // force=true（Faulted 断开后的收尾重扫）跳过去重，且不操作去重标志——
@@ -1848,7 +1848,7 @@ namespace Allinone.ViewModels
             }
             catch (OperationCanceledException)
             {
-                // 重扫描被取消属正常停止而非故障，不落 Warn（OCE 处理语义对齐 SafeSwitchHardwareAsync）
+                // 重扫描被取消属正常停止而非故障，不落 Warn（OCE 处理语义对齐 AsyncSafeSwitchHardware）
                 LogInfo("[CAN] 热插拔通道重扫描已取消");
             }
             catch (Exception ex)
@@ -1862,7 +1862,7 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>将重扫描得到的通道应用到 UI 集合（回 UI 线程执行），逻辑与 RefreshChannelsAsync 一致。</summary>
+        /// <summary>将重扫描得到的通道应用到 UI 集合（回 UI 线程执行），逻辑与 AsyncRefreshChannels 一致。</summary>
         private void ApplyScannedChannels(IReadOnlyList<CanChannelInfo> channels)
         {
             UiDispatcher.TryBeginInvoke(() =>
@@ -1921,7 +1921,7 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 根据当前 UI 选中值构建 <see cref="CanChannelConfig"/>，传递给驱动层。
-        /// <para>调用链：ToggleBusAsync → BuildChannelConfig → CanServiceManager.ConnectChannelDetailedAsync → 驱动 ConnectAsync</para>
+        /// <para>调用链：AsyncToggleBus → BuildChannelConfig → CanServiceManager.AsyncConnectChannelDetailed → 驱动 AsyncConnect</para>
         /// <para>参数映射验证（2026-08 全链路审查通过）：</para>
         /// <list type="table">
         /// <listheader><term>Config 字段</term><description>来源 UI 绑定</description></listheader>
@@ -2063,9 +2063,9 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>计时器在 UI 线程启动刷新；后台只处理本批数据，索引与行在同一 UI 续体提交。</summary>
-        private void FlushMessages() => _ = FlushMessagesAsync();
+        private void FlushMessages() => _ = AsyncFlushMessages();
 
-        private async Task FlushMessagesAsync()
+        private async Task AsyncFlushMessages()
         {
             var ct = _receiveCts?.Token ?? CancellationToken.None;
             if (_messageQueue.IsEmpty || Interlocked.Exchange(ref _isFlushing, 1) != 0) return;
@@ -2146,7 +2146,7 @@ namespace Allinone.ViewModels
                         // （Kvaser 重建通道表并跳过 CHANNEL_NAME 查询失败的索引、TOSUN 重读 server 映射），
                         // 否则下拉框残留以改名形式存在的失效通道。force=true 跳过插拔事件去重，
                         // 保证 Faulted 断开后列表必然刷新（即使此刻正有一次热插拔重扫在途）。
-                        try { await RescanChannelsOnDeviceChangeAsync(force: true); }
+                        try { await AsyncRescanChannelsOnDeviceChange(force: true); }
                         catch (Exception ex) { LogWarn($"[CAN] Faulted 后通道重扫异常: {ex.Message}"); }
                     }, CancellationToken.None);
                 }
@@ -2325,14 +2325,14 @@ namespace Allinone.ViewModels
                     var capabilities = _canManager.Capabilities;
 
                     if (capabilities.Supports(CanCapabilities.BusUsage))
-                        _ = QueryBusLoadAsync(channel);
+                        _ = AsyncQueryBusLoad(channel);
                     else
                         UiDispatcher.TryBeginInvoke(() => BusLoad = -1, DispatcherPriority.Background);
 
                     if (capabilities.Supports(CanCapabilities.ErrorFrameCount))
                     {
-                        _ = QueryErrorFrameCountAsync(channel);
-                        _ = QueryLocalTxErrorCountAsync(channel);
+                        _ = AsyncQueryErrorFrameCount(channel);
+                        _ = AsyncQueryLocalTxErrorCount(channel);
                     }
                     else
                     {
@@ -2345,13 +2345,13 @@ namespace Allinone.ViewModels
 
                     if (capabilities.Supports(CanCapabilities.BusState)
                         && _canManager.IsBusStateSupported(channel))
-                        _ = QueryBusStateAsync(channel);
+                        _ = AsyncQueryBusState(channel);
                     else
                         UiDispatcher.TryBeginInvoke(() => BusState = CanBusState.Unknown, DispatcherPriority.Background);
 
                     if (capabilities.Supports(CanCapabilities.ErrorCounters)
                         && _canManager.IsErrorCountersSupported(channel))
-                        _ = QueryErrorCountersAsync(channel);
+                        _ = AsyncQueryErrorCounters(channel);
                     else
                         UiDispatcher.TryBeginInvoke(() => ErrorCounters = null, DispatcherPriority.Background);
                 }
@@ -2378,11 +2378,11 @@ namespace Allinone.ViewModels
         /// 查询失败（如驱动异常）按不支持处理置 -1，不中断总线统计循环（§5.1 分层：异常在此降级不外抛）。
         /// </summary>
         /// <param name="channel">当前连接的通道编号</param>
-        private async Task QueryBusLoadAsync(int channel)
+        private async Task AsyncQueryBusLoad(int channel)
         {
             try
             {
-                var load = await _canManager.GetBusLoadAsync(channel);
+                var load = await _canManager.AsyncGetBusLoad(channel);
                 UiDispatcher.TryBeginInvoke(() => BusLoad = load, DispatcherPriority.Background);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -2396,11 +2396,11 @@ namespace Allinone.ViewModels
         /// 查询当前通道累计错误帧数并封送 UI 更新（与总线负载率同周期轮询）。
         /// </summary>
         /// <param name="channel">当前连接的通道编号</param>
-        private async Task QueryErrorFrameCountAsync(int channel)
+        private async Task AsyncQueryErrorFrameCount(int channel)
         {
             try
             {
-                var detail = await _canManager.GetErrorFrameCountDetailAsync(channel);
+                var detail = await _canManager.AsyncGetErrorFrameCountDetail(channel);
                 UiDispatcher.TryBeginInvoke(() =>
                 {
                     _errorFrameCountSource = detail.Source;
@@ -2424,11 +2424,11 @@ namespace Allinone.ViewModels
         /// 查询当前通道累计本节点发送错误事件数并封送 UI 更新（与错误帧计数同周期）。
         /// </summary>
         /// <param name="channel">当前连接的通道编号</param>
-        private async Task QueryLocalTxErrorCountAsync(int channel)
+        private async Task AsyncQueryLocalTxErrorCount(int channel)
         {
             try
             {
-                var count = await _canManager.GetLocalTxErrorCountAsync(channel);
+                var count = await _canManager.AsyncGetLocalTxErrorCount(channel);
                 UiDispatcher.TryBeginInvoke(() => LocalTxErrorCount = count, DispatcherPriority.Background);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -2442,11 +2442,11 @@ namespace Allinone.ViewModels
         /// 查询当前通道控制器状态并封送 UI 更新（能力位含 <see cref="CanCapabilities.BusState"/> 时）。
         /// </summary>
         /// <param name="channel">当前连接的通道编号</param>
-        private async Task QueryBusStateAsync(int channel)
+        private async Task AsyncQueryBusState(int channel)
         {
             try
             {
-                var state = await _canManager.GetBusStateAsync(channel);
+                var state = await _canManager.AsyncGetBusState(channel);
                 UiDispatcher.TryBeginInvoke(() => BusState = state, DispatcherPriority.Background);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -2460,11 +2460,11 @@ namespace Allinone.ViewModels
         /// 查询当前通道 TEC/REC 并封送 UI 更新（能力位含 <see cref="CanCapabilities.ErrorCounters"/> 时）。
         /// </summary>
         /// <param name="channel">当前连接的通道编号</param>
-        private async Task QueryErrorCountersAsync(int channel)
+        private async Task AsyncQueryErrorCounters(int channel)
         {
             try
             {
-                var counters = await _canManager.GetErrorCountersAsync(channel);
+                var counters = await _canManager.AsyncGetErrorCounters(channel);
                 UiDispatcher.TryBeginInvoke(() => ErrorCounters = counters, DispatcherPriority.Background);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -2602,15 +2602,15 @@ namespace Allinone.ViewModels
             long last = Interlocked.Read(ref _lastDiagnosticsRefreshTicks);
             if (now - last < 200) return;
             if (Interlocked.CompareExchange(ref _lastDiagnosticsRefreshTicks, now, last) != last) return;
-            _ = RefreshDiagnosticsAfterErrorAsync(channel);
+            _ = AsyncRefreshDiagnosticsAfterError(channel);
         }
 
-        private async Task RefreshDiagnosticsAfterErrorAsync(int channel)
+        private async Task AsyncRefreshDiagnosticsAfterError(int channel)
         {
             try
             {
-                await _canManager.RefreshDiagnosticsAsync(channel);
-                await QueryErrorCountersAsync(channel);
+                await _canManager.AsyncRefreshDiagnostics(channel);
+                await AsyncQueryErrorCounters(channel);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -2619,7 +2619,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>导出本次连接的总线错误环形历史（CSV）。</summary>
-        private async Task ExportBusErrorHistoryAsync()
+        private async Task AsyncExportBusErrorHistory()
         {
             var errors = GetRecentBusErrors();
             if (errors.Count == 0)
@@ -2735,7 +2735,7 @@ namespace Allinone.ViewModels
         /// <param name="allowTimeoutRetry">
         /// 驱动层发送超时时是否允许重试一次。
         /// </param>
-        private async Task<bool> SendMessageAsync(bool allowTimeoutRetry = true)
+        private async Task<bool> AsyncSendMessage(bool allowTimeoutRetry = true)
         {
             if (!IsBusOn)
             {
@@ -2782,7 +2782,7 @@ namespace Allinone.ViewModels
                     isExtended: frame.IsExtended);
 
                 // P1-5：手动发送单帧走高优先级，避免被周期帧洪峰按 DropOldest 淘汰
-                var success = await _canManager.SendAsync(message, CanSendOptions.HighPriority);
+                var success = await _canManager.AsyncSend(message, CanSendOptions.HighPriority);
 
                 if (success)
                 {
@@ -2818,7 +2818,7 @@ namespace Allinone.ViewModels
         }
 
 
-        private async Task OpenTMasterAsync()
+        private async Task AsyncOpenTMaster()
         {
             if (!IsTosunSelected)
             {
@@ -2851,10 +2851,10 @@ namespace Allinone.ViewModels
                     LogInfo($"[TOSUN] 硬件尚未切换到 TOSUN，先切换硬件...");
                     // 走 VM 守卫版切换流程（含断开总线、通道/波特率刷新），
                     // 不直调 Manager——后者只换服务引用并断开通道，会让 IsBusOn 与实际连接状态脱钩
-                    await SwitchHardwareAsync(hwType.Value);
+                    await AsyncSwitchHardware(hwType.Value);
                 }
 
-                bool result = await _canManager.OpenTosunGuiAsync();
+                bool result = await _canManager.AsyncOpenTosunGui();
                 if (result)
                 {
                     LogInfo("[TOSUN] TSMaster 窗口已打开");
@@ -2878,7 +2878,7 @@ namespace Allinone.ViewModels
         /// P1-15：RefreshTosunMappings 为同步硬件 IO（TSMaster server 通信），移入后台线程——
         /// server 无响应时不再冻结 UI；await 续体回 UI 线程处理结果。
         /// </summary>
-        private async Task RefreshTosunMappingsAsync(CancellationToken ct = default)
+        private async Task AsyncRefreshTosunMappings(CancellationToken ct = default)
         {
             if (!IsTosunSelected)
             {
@@ -2887,8 +2887,8 @@ namespace Allinone.ViewModels
             }
 
             // 兜底守卫（命令 CanExecute 已禁用按钮）：连接态 server 映射视图滞后且抖动，
-            // 重扫会覆盖 _cachedChannels 并经 RefreshChannelsAsync 重建列表，
-            // 导致显示通道/波特率/发送通道与硬件实际连接脱钩（同 RescanChannelsOnDeviceChangeAsync 的连接态跳过约定）
+            // 重扫会覆盖 _cachedChannels 并经 AsyncRefreshChannels 重建列表，
+            // 导致显示通道/波特率/发送通道与硬件实际连接脱钩（同 AsyncRescanChannelsOnDeviceChange 的连接态跳过约定）
             if (IsBusOn)
             {
                 LogWarn("[TOSUN] 总线运行中，无法刷新通道映射，请先关闭总线");
@@ -2909,7 +2909,7 @@ namespace Allinone.ViewModels
                 {
                     case CanMappingRefreshStatus.Success:
                         LogInfo($"[TOSUN] 刷新成功，共 {result.ChannelCount} 条映射");
-                        await RefreshChannelsAsync(ct);
+                        await AsyncRefreshChannels(ct);
                         break;
                     case CanMappingRefreshStatus.NotSupported:
                         LogWarn($"[TOSUN] {result.ErrorMessage}");
@@ -2976,7 +2976,7 @@ namespace Allinone.ViewModels
             return true;
         }
 
-        private async Task StartPeriodicAsync()
+        private async Task AsyncStartPeriodic()
         {
             if (!IsBusOn)
             {
@@ -3033,13 +3033,13 @@ namespace Allinone.ViewModels
                 allowTimeoutRetry: false,
                 isExtended: frame.IsExtended);
 
-            var started = await _canManager.StartCyclicAsync(message, TimeSpan.FromMilliseconds(periodMs));
+            var started = await _canManager.AsyncStartCyclic(message, TimeSpan.FromMilliseconds(periodMs));
 
             // 启动期间用户已停止/重启：丢弃本次结果，并把刚启动的任务停掉
             if (generation != Volatile.Read(ref _periodicGeneration))
             {
                 if (started)
-                    _ = StopDriverCyclicAsync(message.Channel);
+                    _ = AsyncStopDriverCyclic(message.Channel);
                 return;
             }
 
@@ -3069,24 +3069,24 @@ namespace Allinone.ViewModels
             LogInfo($"[CAN] 开始周期触发（驱动层调度） | ID={SendId} 周期={periodMs}ms");
 
             // 启动后 2s 高频诊断采样：捕捉"首帧后错误帧突发"时刻与 TEC/REC 曲线（只写日志，不改 UI）
-            _ = RunBurstDiagnosticSamplingAsync(message.Channel, generation);
+            _ = AsyncRunBurstDiagnosticSampling(message.Channel, generation);
         }
 
         /// <summary>
         /// 周期发送启动后的 2s 高频诊断采样（20Hz）：记录 errFrame/TEC/REC/状态曲线，
         /// 用于定位"首帧后错误帧突发"。force 刷新绕过 1s 缓存；仅写日志，不改 UI。
         /// </summary>
-        private async Task RunBurstDiagnosticSamplingAsync(int channel, int generation)
+        private async Task AsyncRunBurstDiagnosticSampling(int channel, int generation)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 while (sw.ElapsedMilliseconds <= 2000 && generation == Volatile.Read(ref _periodicGeneration))
                 {
-                    await _canManager.RefreshDiagnosticsAsync(channel);
-                    var counters = await _canManager.GetErrorCountersAsync(channel);
-                    long frames = await _canManager.GetErrorFrameCountAsync(channel);
-                    var state = await _canManager.GetBusStateAsync(channel);
+                    await _canManager.AsyncRefreshDiagnostics(channel);
+                    var counters = await _canManager.AsyncGetErrorCounters(channel);
+                    long frames = await _canManager.AsyncGetErrorFrameCount(channel);
+                    var state = await _canManager.AsyncGetBusState(channel);
                     LogInfo($"[CAN][诊断采样] +{sw.ElapsedMilliseconds}ms errFrames={frames} "
                             + $"TEC={counters?.Tec?.ToString() ?? "-"} REC={counters?.Rec?.ToString() ?? "-"} 状态={state}");
                     await Task.Delay(50);
@@ -3102,29 +3102,29 @@ namespace Allinone.ViewModels
         /// 运行中重启周期任务：先等待驱动层停止完成，再用新周期启动，避免停止请求晚到把新任务停掉。
         /// 由 <see cref="SendPeriod"/> setter 在运行态修改周期时调用。
         /// </summary>
-        private async Task RestartPeriodicAsync()
+        private async Task AsyncRestartPeriodic()
         {
             if (_isPeriodicRunning)
             {
                 _isPeriodicRunning = false;
                 // 必须停止"实际启动的通道"，而不是当前 UI 选中的通道
-                await StopDriverCyclicAsync(_periodicChannel ?? SendChannel ?? 0);
+                await AsyncStopDriverCyclic(_periodicChannel ?? SendChannel ?? 0);
                 _periodicChannel = null;
                 RaisePropertyChanged(nameof(IsPeriodicRunning));
                 RaisePropertyChanged(nameof(CanSelectSingleMode));
             }
-            await StartPeriodicAsync();
+            await AsyncStartPeriodic();
         }
 
         /// <summary>
         /// 周期启动安全包装：fire-and-forget 入口（复选框/周期变更）统一经此调用。
         /// 捕获命令体外的异常并回滚勾选态，避免未观察任务异常与"界面勾选但未运行"。
         /// </summary>
-        private async Task SafeStartPeriodicAsync()
+        private async Task AsyncSafeStartPeriodic()
         {
             try
             {
-                await StartPeriodicAsync();
+                await AsyncStartPeriodic();
             }
             catch (OperationCanceledException)
             {
@@ -3137,12 +3137,12 @@ namespace Allinone.ViewModels
             }
         }
 
-        /// <summary>周期重启安全包装：与 <see cref="SafeStartPeriodicAsync"/> 同语义。</summary>
-        private async Task SafeRestartPeriodicAsync()
+        /// <summary>周期重启安全包装：与 <see cref="AsyncSafeStartPeriodic"/> 同语义。</summary>
+        private async Task AsyncSafeRestartPeriodic()
         {
             try
             {
-                await RestartPeriodicAsync();
+                await AsyncRestartPeriodic();
             }
             catch (OperationCanceledException)
             {
@@ -3188,7 +3188,7 @@ namespace Allinone.ViewModels
             // 停止实际启动的通道；若记录缺失再退回当前选中通道
             var channel = _periodicChannel ?? SendChannel ?? 0;
             _periodicChannel = null;
-            _ = StopDriverCyclicAsync(channel);
+            _ = AsyncStopDriverCyclic(channel);
 
             RaisePropertyChanged(nameof(IsPeriodicRunning));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
@@ -3198,11 +3198,11 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>异步停止驱动层周期任务；异常只记日志，不影响 UI 状态切换。</summary>
-        private async Task StopDriverCyclicAsync(int channel)
+        private async Task AsyncStopDriverCyclic(int channel)
         {
             try
             {
-                await _canManager.StopCyclicAsync(channel);
+                await _canManager.AsyncStopCyclic(channel);
             }
             catch (Exception ex)
             {
@@ -3432,7 +3432,7 @@ namespace Allinone.ViewModels
             LogInfo($"[{nameof(CanToolViewModel)}] 页面激活");
 
             // 首次进入页面按"当前选中驱动"走完整硬件切换流程：既覆盖"启动前已插设备"场景，
-            // 又同时加载通道与波特率（SwitchHardwareAsync 内 RefreshChannels + GetBaudrates），
+            // 又同时加载通道与波特率（AsyncSwitchHardware 内 RefreshChannels + GetBaudrates），
             // 保证下拉驱动、通道、波特率三者状态一致。默认驱动为 KVASER，与 Manager 默认硬件对齐。
             // 热插拔（启动后插/拔设备）由 DeviceChanged 事件驱动重扫描。
             if (!_channelsInitialScanDone)
@@ -3440,7 +3440,7 @@ namespace Allinone.ViewModels
                 _channelsInitialScanDone = true;
                 var hwType = ParseHardwareType(SelectedDriverType);
                 if (hwType != null)
-                    _ = SafeSwitchHardwareAsync(hwType.Value);
+                    _ = AsyncSafeSwitchHardware(hwType.Value);
             }
 
             // 超时清理定时器与页面生命周期绑定（而非总线连接）：页面常驻期间持续清理

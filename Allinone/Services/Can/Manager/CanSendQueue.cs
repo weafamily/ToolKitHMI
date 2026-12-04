@@ -118,7 +118,7 @@ namespace Allinone.Services.Can.Manager
         }
 
         /// <summary>消费端：高优先级优先，其次主通道；无条目时等待入队信号。</summary>
-        public async IAsyncEnumerable<SendEntry> ReadAllAsync(
+        public async IAsyncEnumerable<SendEntry> AsyncReadAll(
             [EnumeratorCancellation] CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)

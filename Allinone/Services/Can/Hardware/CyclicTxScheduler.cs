@@ -129,7 +129,7 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>运行调度循环，直到取消或连续失败达到上限。</summary>
-        public async Task RunAsync(CancellationToken cancellationToken)
+        public async Task AsyncRun(CancellationToken cancellationToken)
         {
             using var resolution = HighResolutionTimer.Enter();
 
@@ -140,7 +140,7 @@ namespace Allinone.Services.Can.Hardware
             {
                 while (!cancellationToken.IsCancellationRequested)
                 {
-                    await _delay.DelayUntilAsync(nextDueUs, cancellationToken).ConfigureAwait(false);
+                    await _delay.AsyncDelayUntil(nextDueUs, cancellationToken).ConfigureAwait(false);
                     if (cancellationToken.IsCancellationRequested)
                         break;
 

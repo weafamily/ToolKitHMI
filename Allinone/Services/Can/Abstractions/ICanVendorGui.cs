@@ -13,6 +13,6 @@ namespace Allinone.Services.Can.Abstractions
     public interface ICanVendorGui
     {
         /// <summary>打开厂商的通道映射/硬件配置窗口；驱动不支持时返回 false。</summary>
-        Task<bool> OpenMappingGuiAsync(CancellationToken cancellationToken = default);
+        Task<bool> AsyncOpenMappingGui(CancellationToken cancellationToken = default);
     }
 }

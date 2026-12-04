@@ -1,7 +1,7 @@
 namespace Allinone.Globals
 {
     /// <summary>
-    /// <see cref="IJsonConfigLoader.LoadAsync{T}"/> 的返回结果。
+    /// <see cref="IJsonConfigLoader.AsyncLoad{T}"/> 的返回结果。
     /// 携带生效配置、实际来源与诊断信息，供调用方按自身日志符号分级记录。
     /// </summary>
     /// <typeparam name="T">配置模型类型（引用类型）</typeparam>

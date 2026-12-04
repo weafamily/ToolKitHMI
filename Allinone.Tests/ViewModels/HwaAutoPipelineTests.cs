@@ -36,7 +36,7 @@ namespace Allinone.Tests.ViewModels
         public HwaAutoPipelineTests()
         {
             _canIdConfigProviderMock
-                .Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncLoad(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HwaCanIdConfigLoadResult
                 {
                     Config = HwaCanIdConfig.Default,
@@ -57,11 +57,11 @@ namespace Allinone.Tests.ViewModels
         private HwaCodeGenerationViewModel CreateVm() =>
             new(_logMock.Object, _codeGenServiceMock.Object, _canIdConfigProviderMock.Object);
 
-        /// <summary>Setup ParseAsync 返回 2 个默认勾选成员（IsSelected 初始 true）。</summary>
+        /// <summary>Setup AsyncParse 返回 2 个默认勾选成员（IsSelected 初始 true）。</summary>
         private void SetupParseSuccess()
         {
             _codeGenServiceMock
-                .Setup(s => s.ParseAsync(
+                .Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -128,7 +128,7 @@ namespace Allinone.Tests.ViewModels
             vm.HasEnums.Should().BeTrue();
             vm.GeneratedCode.Should().Be("// V1");
             Volatile.Read(ref _generateCalls).Should().Be(1, "自动链路恰好生成一次");
-            _codeGenServiceMock.Verify(s => s.ParseAsync(
+            _codeGenServiceMock.Verify(s => s.AsyncParse(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Once);
@@ -146,7 +146,7 @@ namespace Allinone.Tests.ViewModels
 
             // Assert：LoadFiles 拒绝 → 不触发解析
             vm.StatusText.Should().Contain("未发现有效");
-            _codeGenServiceMock.Verify(s => s.ParseAsync(
+            _codeGenServiceMock.Verify(s => s.AsyncParse(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Never, "无效文件输入不得触发自动解析");
@@ -169,7 +169,7 @@ namespace Allinone.Tests.ViewModels
 
             // Assert：全部重复 → 不触发第二次解析
             vm.StatusText.Should().Contain("无需重复添加");
-            _codeGenServiceMock.Verify(s => s.ParseAsync(
+            _codeGenServiceMock.Verify(s => s.AsyncParse(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Once, "重复文件不得重复触发自动解析");
@@ -278,7 +278,7 @@ namespace Allinone.Tests.ViewModels
         {
             // Arrange：解析服务抛非致命异常
             _codeGenServiceMock
-                .Setup(s => s.ParseAsync(
+                .Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -311,7 +311,7 @@ namespace Allinone.Tests.ViewModels
         {
             // Arrange：自动链路完成首次解析（宏展开开启，默认 true）
             bool lastMacroExpand = true;
-            _codeGenServiceMock.Setup(s => s.ParseAsync(
+            _codeGenServiceMock.Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -334,14 +334,14 @@ namespace Allinone.Tests.ViewModels
             lastMacroExpand.Should().BeTrue("首次自动解析应默认开启宏展开");
 
             // Act：关闭宏展开 —— 开关影响成员集合本身（展开/不展开产生不同成员），
-            // 必须走完整重解析（ExecuteAutoParseAndGenerateAsync）而非防抖仅重生成
+            // 必须走完整重解析（AsyncExecuteAutoParseAndGenerate）而非防抖仅重生成
             await DispatcherHelper.InvokeAsync(() => vm.InputEnumMacroExpandEnabled = false);
 
             // Assert：触发第二次解析且第 4 参为 false
             (await WaitUntilAsync(() => vm.GeneratedCode == "// V2"))
                 .Should().BeTrue("关闭宏展开应触发完整重解析并自动重新生成代码");
             lastMacroExpand.Should().BeFalse("第二次解析应收到 macroExpandEnabled=false");
-            _codeGenServiceMock.Verify(s => s.ParseAsync(
+            _codeGenServiceMock.Verify(s => s.AsyncParse(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Exactly(2));
@@ -363,7 +363,7 @@ namespace Allinone.Tests.ViewModels
             // Arrange：自动链路完成首次解析（输出宏展开开启，默认 true）
             bool lastInputExpand = true;
             bool lastOutputExpand = true;
-            _codeGenServiceMock.Setup(s => s.ParseAsync(
+            _codeGenServiceMock.Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -386,7 +386,7 @@ namespace Allinone.Tests.ViewModels
             lastOutputExpand.Should().BeTrue("首次自动解析应默认开启输出宏展开");
 
             // Act：关闭输出宏展开 —— 开关影响成员集合本身（展开/不展开产生不同成员），
-            // 必须走完整重解析（ExecuteAutoParseAndGenerateAsync）而非防抖仅重生成
+            // 必须走完整重解析（AsyncExecuteAutoParseAndGenerate）而非防抖仅重生成
             await DispatcherHelper.InvokeAsync(() => vm.OutputEnumMacroExpandEnabled = false);
 
             // Assert：触发第二次解析且第 5 参为 false，同时第 4 参（输入宏展开）不受影响仍为 true
@@ -394,7 +394,7 @@ namespace Allinone.Tests.ViewModels
                 .Should().BeTrue("关闭输出宏展开应触发完整重解析并自动重新生成代码");
             lastOutputExpand.Should().BeFalse("第二次解析应收到 outputMacroExpandEnabled=false");
             lastInputExpand.Should().BeTrue("关闭输出宏展开不得影响输入宏展开开关值");
-            _codeGenServiceMock.Verify(s => s.ParseAsync(
+            _codeGenServiceMock.Verify(s => s.AsyncParse(
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<IReadOnlyList<string>>(),
                 It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Exactly(2));

@@ -29,7 +29,7 @@ namespace Allinone.Tests.ViewModels;
 /// 覆盖既有 UdsToolViewModelTests 未落地的 30 个验收点：CAN 状态联动、协议栈自动开关、
 /// 服务/子功能联动、CAN ID 热更新、单发/批量/命令序列/TesterPresent、诊断日志详情、
 /// 请求前缀/CaretBytePosition、配置加载恢复与非法字段容错。
-/// 说明：LoadConfigurationAsync 由 OpenFileDialog 门控，无法在无 UI 交互的测试中直接驱动；
+/// 说明：AsyncLoadConfiguration 由 OpenFileDialog 门控，无法在无 UI 交互的测试中直接驱动；
 ///      配置加载类验收点(AC-57~62)退化为直接测其可提取的私有方法(IsValidCanId/
 ///      SyncSelectedCanIdSet/RestoreServiceStateFromConfig/PopulateCmdCommandOptions/UpdateStackAddressesIfOpen)。
 /// </summary>
@@ -89,11 +89,11 @@ public class UdsToolViewAcceptanceTests
             _canManagerMock.Setup(m => m.DetachObserver(It.IsAny<ICanMessageObserver>()));
 
             _udsStackMock.SetupGet(s => s.IsOpen).Returns(false);
-            _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-            _udsStackMock.Setup(s => s.StopTesterPresentAsync()).Returns(Task.CompletedTask);
-            // 栈打开后自动勾选「诊断在线」→ StartTesterPresentAsync 必须可调用；
+            _udsStackMock.Setup(s => s.AsyncClose(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            _udsStackMock.Setup(s => s.AsyncStopTesterPresent()).Returns(Task.CompletedTask);
+            // 栈打开后自动勾选「诊断在线」→ AsyncStartTesterPresent 必须可调用；
             // 回退路径（RollbackTesterPresentState）会读取 IsTesterPresentRunning，需一并补齐
-            _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            _udsStackMock.Setup(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
             _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
             _configServiceMock.SetupGet(c => c.CurrentConfig).Returns(new UdsServiceRootConfig());
@@ -112,7 +112,7 @@ public class UdsToolViewAcceptanceTests
                 _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
         });
 
-    /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 OpenAsync/SetS3Timeout 抛出 Strict 异常。</summary>
+    /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 AsyncOpen/SetS3Timeout 抛出 Strict 异常。</summary>
     private void SetupCanConnectedMock()
     {
         _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
@@ -120,20 +120,20 @@ public class UdsToolViewAcceptanceTests
             .Returns(new List<CanChannelInfo> { new() { ChannelName = "CH0", ChannelValue = 0 } });
         _canManagerMock.Setup(m => m.GetConnectionSnapshot())
             .Returns(new CanConnectionSnapshot(CanHardwareType.TOSUN, true, 0, "CH0"));
-        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+        _udsStackMock.Setup(s => s.AsyncOpen(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
                 It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _udsStackMock.Setup(s => s.SetS3Timeout(It.IsAny<TimeSpan>()));
-        _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _udsStackMock.Setup(s => s.AsyncClose(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
     }
 
     /// <summary>设置 TesterPresent 相关 Mock（Strict 下补齐 IsTesterPresentRunning 读取与启停调用）。</summary>
     private void SetupTesterPresentMock()
     {
         _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
-        _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+        _udsStackMock.Setup(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        _udsStackMock.Setup(s => s.StopTesterPresentAsync()).Returns(Task.CompletedTask);
+        _udsStackMock.Setup(s => s.AsyncStopTesterPresent()).Returns(Task.CompletedTask);
     }
 
     /// <summary>轮询等待条件成立（带超时），超时抛 TimeoutException。</summary>
@@ -166,25 +166,25 @@ public class UdsToolViewAcceptanceTests
 
     private static async Task InvokeSendUdsRequestCoreAsync(UdsToolViewModel vm)
     {
-        var method = VmType.GetMethod("SendUdsRequestCoreAsync", InstanceNonPublic)!;
+        var method = VmType.GetMethod("AsyncSendUdsRequestCore", InstanceNonPublic)!;
         await ((Task)method.Invoke(vm, null)!);
     }
 
     private static async Task InvokeBatchSendAsync(UdsToolViewModel vm)
     {
-        var method = VmType.GetMethod("BatchSendDidsAsync", InstanceNonPublic)!;
+        var method = VmType.GetMethod("AsyncBatchSendDids", InstanceNonPublic)!;
         await ((Task)method.Invoke(vm, null)!);
     }
 
     private static async Task InvokeExecuteCmdAsync(UdsToolViewModel vm)
     {
-        var method = VmType.GetMethod("ExecuteCmdCommandAsync", InstanceNonPublic)!;
+        var method = VmType.GetMethod("AsyncExecuteCmdCommand", InstanceNonPublic)!;
         await ((Task)method.Invoke(vm, null)!).WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     private static Task<bool> InvokeExportConfigCoreAsync(UdsToolViewModel vm, string? presetResourceName, string filePath)
     {
-        var method = VmType.GetMethod("ExportConfigCoreAsync", InstanceNonPublic)!;
+        var method = VmType.GetMethod("AsyncExportConfigCore", InstanceNonPublic)!;
         return (Task<bool>)method.Invoke(vm, [presetResourceName, filePath])!;
     }
 
@@ -245,17 +245,17 @@ public class UdsToolViewAcceptanceTests
         await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
             "连接流程应在 2s 内打开协议栈（IsUdsStackOpen=true）");
 
-        _udsStackMock.Verify(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+        _udsStackMock.Verify(s => s.AsyncOpen(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
             It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.Once);
         _udsStackMock.Verify(s => s.SetS3Timeout(TimeSpan.FromSeconds(5)), Times.Once);
     }
 
-    [Fact(DisplayName = "AC-07 连接后 OpenAsync 失败时栈保持关闭、发送命令禁用并记录 Warn")]
+    [Fact(DisplayName = "AC-07 连接后 AsyncOpen 失败时栈保持关闭、发送命令禁用并记录 Warn")]
     public async Task AC07_Connected_OpenAsyncFalse_StackClosedAndCommandDisabled()
     {
         var vm = await CreateViewModelAsync();
         SetupCanConnectedMock();
-        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+        _udsStackMock.Setup(s => s.AsyncOpen(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
                 It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
@@ -285,7 +285,7 @@ public class UdsToolViewAcceptanceTests
 
         vm.IsUdsStackOpen.Should().BeFalse();
         (await warnTask).Should().Contain("CAN ID 无效");
-        _udsStackMock.Verify(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+        _udsStackMock.Verify(s => s.AsyncOpen(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
             It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -299,7 +299,7 @@ public class UdsToolViewAcceptanceTests
         await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
             "连接流程应在 2s 内打开协议栈");
 
-        // OpenAsync 成功后真实协议栈 IsOpen 应为 true（mock 手动同步，供 TP 启停与断开流程判定）
+        // AsyncOpen 成功后真实协议栈 IsOpen 应为 true（mock 手动同步，供 TP 启停与断开流程判定）
         _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
 
         await DispatcherHelper.InvokeAsync(() => vm.IsTesterPresentRunning = true);
@@ -311,7 +311,7 @@ public class UdsToolViewAcceptanceTests
 
         vm.IsUdsStackOpen.Should().BeFalse();
         vm.IsTesterPresentRunning.Should().BeFalse();
-        _udsStackMock.Verify(s => s.CloseAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _udsStackMock.Verify(s => s.AsyncClose(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName = "AC-69 协议栈打开成功自动勾选诊断在线、断开连接自动取消勾选")]
@@ -321,21 +321,21 @@ public class UdsToolViewAcceptanceTests
         SetupCanConnectedMock();
         SetupTesterPresentMock();
 
-        // 模拟真实协议栈状态机：OpenAsync 成功后 IsOpen 翻转为 true
+        // 模拟真实协议栈状态机：AsyncOpen 成功后 IsOpen 翻转为 true
         // （自动勾选启停与断开流程均读取该状态判定）
         bool stackOpen = false;
         _udsStackMock.SetupGet(s => s.IsOpen).Returns(() => stackOpen);
-        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+        _udsStackMock.Setup(s => s.AsyncOpen(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
                 It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
             .Callback(() => stackOpen = true)
             .ReturnsAsync(true);
-        _udsStackMock.Setup(s => s.CloseAsync(It.IsAny<CancellationToken>()))
+        _udsStackMock.Setup(s => s.AsyncClose(It.IsAny<CancellationToken>()))
             .Callback(() => stackOpen = false)
             .Returns(Task.CompletedTask);
 
         bool startCalled = false;
         TimeSpan capturedInterval = default;
-        _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+        _udsStackMock.Setup(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .Callback<TimeSpan, CancellationToken>((interval, _) =>
             {
                 startCalled = true;
@@ -349,7 +349,7 @@ public class UdsToolViewAcceptanceTests
             "连接流程应在 2s 内打开协议栈");
 
         await WaitUntilAsync(() => startCalled, TimeSpan.FromSeconds(2),
-            "栈打开成功后应自动调用 StartTesterPresentAsync");
+            "栈打开成功后应自动调用 AsyncStartTesterPresent");
         vm.IsTesterPresentRunning.Should().BeTrue("栈打开成功后应自动勾选诊断在线");
         capturedInterval.Should().Be(TimeSpan.FromSeconds(3));
 
@@ -370,13 +370,13 @@ public class UdsToolViewAcceptanceTests
 
         bool stackOpen = false;
         _udsStackMock.SetupGet(s => s.IsOpen).Returns(() => stackOpen);
-        _udsStackMock.Setup(s => s.OpenAsync(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
+        _udsStackMock.Setup(s => s.AsyncOpen(It.IsAny<int>(), It.IsAny<uint>(), It.IsAny<uint>(),
                 It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
             .Callback(() => stackOpen = true)
             .ReturnsAsync(true);
 
         bool startCalled = false;
-        _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+        _udsStackMock.Setup(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .Callback(() => startCalled = true)
             .Returns(Task.CompletedTask);
 
@@ -435,7 +435,7 @@ public class UdsToolViewAcceptanceTests
     public async Task AC19_StackOpen_SwitchCanIdSet_UpdateAddressesOnce()
     {
         var vm = await CreateViewModelAsync();
-        // 栈已打开（真实协议栈 OpenAsync 成功后 IsOpen 为 true）
+        // 栈已打开（真实协议栈 AsyncOpen 成功后 IsOpen 为 true）
         _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
         _udsStackMock.Setup(s => s.UpdateAddresses(It.IsAny<uint>(), It.IsAny<uint>(), It.IsAny<uint>()));
 
@@ -448,7 +448,7 @@ public class UdsToolViewAcceptanceTests
 
     #region AC-24 ~ AC-27：单发发送核心
 
-    [Fact(DisplayName = "AC-24 栈未打开时发送追加 CanNotConnected 日志且不调 ExecuteAsync")]
+    [Fact(DisplayName = "AC-24 栈未打开时发送追加 CanNotConnected 日志且不调 AsyncExecute")]
     public async Task AC24_StackClosed_SendRequest_AddsCanNotConnectedLog()
     {
         var vm = await CreateViewModelAsync();
@@ -459,7 +459,7 @@ public class UdsToolViewAcceptanceTests
             "诊断日志应异步追加 CanNotConnected 条目");
 
         vm.DiagnosticLog.Should().Contain(e => e.Status == UdsResponseStatus.CanNotConnected);
-        _udsStackMock.Verify(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+        _udsStackMock.Verify(s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
             It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Never);
     }
 
@@ -476,21 +476,21 @@ public class UdsToolViewAcceptanceTests
             vm.DataPayload = "AA BB";
         });
 
-        _udsStackMock.Setup(s => s.RequestSecurityAccessAsync(
+        _udsStackMock.Setup(s => s.AsyncRequestSecurityAccess(
                 It.IsAny<SecurityAccessLevelType>(), It.IsAny<OemType>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x27 });
 
         await InvokeSendUdsRequestCoreAsync(vm);
 
-        _udsStackMock.Verify(s => s.RequestSecurityAccessAsync(
+        _udsStackMock.Verify(s => s.AsyncRequestSecurityAccess(
             SecurityAccessLevelType.RequestSeedLevel1, vm.SelectedSecurityAlgorithm, It.IsAny<CancellationToken>()),
             Times.Once);
         vm.DataPayload.Should().BeEmpty();
-        _udsStackMock.Verify(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+        _udsStackMock.Verify(s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
             It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Never);
     }
 
-    [Fact(DisplayName = "AC-26 0x2E 开启回读时 ExecuteAsync 共调 2 次（写 + 同 DID 读）")]
+    [Fact(DisplayName = "AC-26 0x2E 开启回读时 AsyncExecute 共调 2 次（写 + 同 DID 读）")]
     public async Task AC26_0x2EWithReadback_ExecutesWriteThenRead()
     {
         var vm = await CreateViewModelAsync();
@@ -503,22 +503,22 @@ public class UdsToolViewAcceptanceTests
             vm.IsAutoReadbackEnabled = true;
         });
 
-        _udsStackMock.Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+        _udsStackMock.Setup(s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
                 It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
             .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x2E });
 
         await InvokeSendUdsRequestCoreAsync(vm);
 
         var did = new byte[] { 0xF1, 0x90 };
-        _udsStackMock.Verify(s => s.ExecuteAsync(0x2E, null,
+        _udsStackMock.Verify(s => s.AsyncExecute(0x2E, null,
             It.Is<byte[]>(b => b.SequenceEqual(did)), null, It.IsAny<CancellationToken>(), It.IsAny<bool>()),
             Times.Once);
-        _udsStackMock.Verify(s => s.ExecuteAsync(0x22, null,
+        _udsStackMock.Verify(s => s.AsyncExecute(0x22, null,
             It.Is<byte[]>(b => b.SequenceEqual(did)), null, It.IsAny<CancellationToken>(), It.IsAny<bool>()),
             Times.Once);
     }
 
-    [Fact(DisplayName = "AC-27 0x2E 关闭回读时 ExecuteAsync 仅调 1 次")]
+    [Fact(DisplayName = "AC-27 0x2E 关闭回读时 AsyncExecute 仅调 1 次")]
     public async Task AC27_0x2EWithoutReadback_ExecutesOnce()
     {
         var vm = await CreateViewModelAsync();
@@ -531,13 +531,13 @@ public class UdsToolViewAcceptanceTests
             vm.IsAutoReadbackEnabled = false;
         });
 
-        _udsStackMock.Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+        _udsStackMock.Setup(s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
                 It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
             .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x2E });
 
         await InvokeSendUdsRequestCoreAsync(vm);
 
-        _udsStackMock.Verify(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+        _udsStackMock.Verify(s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
             It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Once);
     }
 
@@ -545,23 +545,23 @@ public class UdsToolViewAcceptanceTests
 
     #region AC-40：命令序列中的安全访问
 
-    [Fact(DisplayName = "AC-40 序列含 2701 走 RequestSecurityAccessAsync（非 ExecuteRawAsync）")]
+    [Fact(DisplayName = "AC-40 序列含 2701 走 AsyncRequestSecurityAccess（非 AsyncExecuteRaw）")]
     public async Task AC40_CmdSequence2701_UsesRequestSecurityAccess()
     {
         var vm = await CreateViewModelAsync();
         await ConnectAndOpenStackAsync(vm);
         await SetupCmdPresetAsync(vm, "$Cmd:2701,解锁安全");
 
-        _udsStackMock.Setup(s => s.RequestSecurityAccessAsync(
+        _udsStackMock.Setup(s => s.AsyncRequestSecurityAccess(
                 It.IsAny<SecurityAccessLevelType>(), It.IsAny<OemType>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UdsServiceResult { Success = true, Sid = 0x27 });
 
         await InvokeExecuteCmdAsync(vm);
 
-        _udsStackMock.Verify(s => s.RequestSecurityAccessAsync(
+        _udsStackMock.Verify(s => s.AsyncRequestSecurityAccess(
             SecurityAccessLevelType.RequestSeedLevel1, vm.SelectedSecurityAlgorithm, It.IsAny<CancellationToken>()),
             Times.Once);
-        _udsStackMock.Verify(s => s.ExecuteRawAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()),
+        _udsStackMock.Verify(s => s.AsyncExecuteRaw(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -582,7 +582,7 @@ public class UdsToolViewAcceptanceTests
             "IsTesterPresentRunning 应回退为 false");
 
         vm.IsTesterPresentRunning.Should().BeFalse();
-        _udsStackMock.Verify(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+        _udsStackMock.Verify(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
             Times.Never);
         _logMock.Verify(l => l.Warn(It.Is<string>(s => s.Contains("协议栈未打开")),
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()), Times.Once);
@@ -596,7 +596,7 @@ public class UdsToolViewAcceptanceTests
 
         bool startCalled = false;
         TimeSpan capturedInterval = default;
-        _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+        _udsStackMock.Setup(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .Callback<TimeSpan, CancellationToken>((interval, _) =>
             {
                 startCalled = true;
@@ -605,22 +605,22 @@ public class UdsToolViewAcceptanceTests
             .Returns(Task.CompletedTask);
 
         bool stopCalled = false;
-        _udsStackMock.Setup(s => s.StopTesterPresentAsync())
+        _udsStackMock.Setup(s => s.AsyncStopTesterPresent())
             .Callback(() => stopCalled = true)
             .Returns(Task.CompletedTask);
 
         await DispatcherHelper.InvokeAsync(() => vm.IsTesterPresentRunning = true);
         await WaitUntilAsync(() => startCalled, TimeSpan.FromSeconds(2),
-            "StartTesterPresentAsync 应被调用");
+            "AsyncStartTesterPresent 应被调用");
         capturedInterval.Should().Be(TimeSpan.FromSeconds(3));
 
         await DispatcherHelper.InvokeAsync(() => vm.IsTesterPresentRunning = false);
         await WaitUntilAsync(() => stopCalled, TimeSpan.FromSeconds(2),
-            "StopTesterPresentAsync 应被调用");
+            "AsyncStopTesterPresent 应被调用");
 
-        _udsStackMock.Verify(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+        _udsStackMock.Verify(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
             Times.Once);
-        _udsStackMock.Verify(s => s.StopTesterPresentAsync(), Times.Once);
+        _udsStackMock.Verify(s => s.AsyncStopTesterPresent(), Times.Once);
     }
 
     [Fact(DisplayName = "AC-43 StartTesterPresent 抛异常时记录 Error 并回退为 false")]
@@ -629,7 +629,7 @@ public class UdsToolViewAcceptanceTests
         var vm = await CreateViewModelAsync();
         _udsStackMock.SetupGet(s => s.IsOpen).Returns(true);
         _udsStackMock.SetupGet(s => s.IsTesterPresentRunning).Returns(false);
-        _udsStackMock.Setup(s => s.StartTesterPresentAsync(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+        _udsStackMock.Setup(s => s.AsyncStartTesterPresent(It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("模拟启动失败"));
 
         await DispatcherHelper.InvokeAsync(() => vm.IsTesterPresentRunning = true);
@@ -686,7 +686,7 @@ public class UdsToolViewAcceptanceTests
         var s3Field = VmType.GetField("_configuredS3TimeoutSeconds", InstanceNonPublic)!;
         ((int)s3Field.GetValue(vm)!).Should().Be(5);
 
-        // 触发连接 → TryOpenUdsStackAsync 应用 _configuredS3TimeoutSeconds
+        // 触发连接 → AsyncTryOpenUdsStack 应用 _configuredS3TimeoutSeconds
         await ConnectAndOpenStackAsync(vm);
 
         _udsStackMock.Verify(s => s.SetS3Timeout(TimeSpan.FromSeconds(5)), Times.Once);
@@ -763,7 +763,7 @@ public class UdsToolViewAcceptanceTests
         var vm = await CreateViewModelAsync();
 
         // 配置文件不存在 / JSON 语法错误 → 服务返回 false
-        _configServiceMock.Setup(c => c.LoadConfigAsync(It.IsAny<string>())).ReturnsAsync(false);
+        _configServiceMock.Setup(c => c.AsyncLoadConfig(It.IsAny<string>())).ReturnsAsync(false);
 
         // UI 状态基线（失败加载不应改变任何 UI 状态）
         string reqBefore = vm.RequestCanId;
@@ -772,11 +772,11 @@ public class UdsToolViewAcceptanceTests
         byte? svcBefore = vm.SelectedService?.Sid;
         int logBefore = vm.DiagnosticLog.Count;
 
-        // 配置锁初始可用；通过生产方法 ExportConfigCoreAsync（同锁 + finally 释放）验证释放契约
+        // 配置锁初始可用；通过生产方法 AsyncExportConfigCore（同锁 + finally 释放）验证释放契约
         var configLock = (SemaphoreSlim)VmType.GetField("_configLock", InstanceNonPublic)!.GetValue(vm)!;
         configLock.CurrentCount.Should().Be(1);
 
-        _configServiceMock.Setup(c => c.ExportConfigAsync(It.IsAny<string?>(), It.IsAny<string>())).ReturnsAsync(true);
+        _configServiceMock.Setup(c => c.AsyncExportConfig(It.IsAny<string?>(), It.IsAny<string>())).ReturnsAsync(true);
         (await InvokeExportConfigCoreAsync(vm, null, @"C:\temp\t.json")).Should().BeTrue();
         configLock.CurrentCount.Should().Be(1, "配置锁在操作完成后必须释放（Load/Export 共享同一锁的 finally 语义）");
 
@@ -913,7 +913,7 @@ public class UdsToolViewAcceptanceTests
 
     #region AC-68：手动发送与批量互斥
 
-    [Fact(DisplayName = "AC-68 手动发送在途时批量执行直接返回，不调 ExecuteAsync")]
+    [Fact(DisplayName = "AC-68 手动发送在途时批量执行直接返回，不调 AsyncExecute")]
     public async Task AC68_BatchSendWhenSendLockHeld_ReturnsImmediately()
     {
         var vm = await CreateViewModelAsync();
@@ -933,7 +933,7 @@ public class UdsToolViewAcceptanceTests
         {
             await InvokeBatchSendAsync(vm);
 
-            _udsStackMock.Verify(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+            _udsStackMock.Verify(s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
                 It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Never);
             vm.IsBatchSending.Should().BeFalse();
         }
@@ -968,7 +968,7 @@ public class UdsToolViewAcceptanceTests
         // 第 2 条请求挂起（门闩），第 1 条成功后其诊断日志应已逐行出现
         var secondGate = new TaskCompletionSource<UdsServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         int call = 0;
-        _udsStackMock.Setup(s => s.ExecuteAsync(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+        _udsStackMock.Setup(s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
                 It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
             .Returns((byte sid, byte? sub, byte[]? did, byte[]? payload, CancellationToken ct, bool suppress) =>
             {

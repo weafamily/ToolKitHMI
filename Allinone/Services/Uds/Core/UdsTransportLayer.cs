@@ -103,7 +103,7 @@ namespace Allinone.Services.Uds.Core
         ///   false — 仅发送一次，超时即放弃（用于安全访问 RequestSeed 等
         ///           不可重发的握手步骤，避免重复请求干扰 ECU 安全状态机）。
         /// </param>
-        public async Task<IsoTpTransactionResult> SendAndWaitAsync(byte[] data, int timeoutMs, CancellationToken ct = default, bool allowRetry = true)
+        public async Task<IsoTpTransactionResult> AsyncSendAndWait(byte[] data, int timeoutMs, CancellationToken ct = default, bool allowRetry = true)
         {
             ThrowIfNotOpen();
 
@@ -144,20 +144,20 @@ namespace Allinone.Services.Uds.Core
                         // 当作无等待者的帧直接丢弃（也未进帧缓存兜底，因该 CAN ID 尚无队列条目），
                         // 必然耗尽 P2 超时并重发一次。
                         // 注册与计时解耦：BeginReceive 只入队等待者（不起算计时），
-                        // WaitAsync 在发送完成后才起算响应超时——ECU 仍获得完整 timeoutMs。
+                        // AsyncWait 在发送完成后才起算响应超时——ECU 仍获得完整 timeoutMs。
                         using var rxHandle = _adapter.BeginReceive(_rxId, ct);
 
-                        await sendStm.SendAsync(data, ct);
-                        rawResponse = await rxHandle.WaitAsync(timeoutMs, ct);
+                        await sendStm.AsyncSend(data, ct);
+                        rawResponse = await rxHandle.AsyncWait(timeoutMs, ct);
                     }
                     else
                     {
                         // 多帧请求：ECU 的流控帧（FC）与响应帧共用 _rxId，发送阶段的 FC 等待
-                        // 必须独占接收队列首部（状态机内部 ReceiveAsync 注册的等待者需先收到 FC），
+                        // 必须独占接收队列首部（状态机内部 AsyncReceive 注册的等待者需先收到 FC），
                         // 故此处不得预注册响应等待者。此路径的响应早到由适配器帧缓存兜底——
-                        // FC 等待已建立该 CAN ID 的队列条目，早到帧会被缓存并由下方 ReceiveAsync 取回。
-                        await sendStm.SendAsync(data, ct);
-                        rawResponse = await _adapter.ReceiveAsync(_rxId, timeoutMs, ct);
+                        // FC 等待已建立该 CAN ID 的队列条目，早到帧会被缓存并由下方 AsyncReceive 取回。
+                        await sendStm.AsyncSend(data, ct);
+                        rawResponse = await _adapter.AsyncReceive(_rxId, timeoutMs, ct);
                     }
                     _log?.Debug($"[ISO-TP] 收到原始帧 len={rawResponse.Length}"
                                 + (rawResponse.Length > 0 ? $" pci=0x{rawResponse[0]:X2}" : string.Empty)
@@ -165,7 +165,7 @@ namespace Allinone.Services.Uds.Core
                                 + $"{(rawResponse.Length > 20 ? "..." : "")}");
 
                     var recvStm = CreateStateMachine();
-                    var result = await recvStm.ProcessResponseAsync(rawResponse, timeoutMs, ct);
+                    var result = await recvStm.AsyncProcessResponse(rawResponse, timeoutMs, ct);
                     _log?.Debug($"[ISO-TP] 解包完成 len={result.Length}"
                                 + (result.Length > 0 ? $" data=0x{result[0]:X2}..." : string.Empty));
 
@@ -207,12 +207,12 @@ namespace Allinone.Services.Uds.Core
         /// <summary>
         /// 仅等待下一帧响应（不发送请求）— 用于 NRC 0x78 后继续等待。
         /// </summary>
-        public async Task<IsoTpTransactionResult> ReceiveNextResponseAsync(int timeoutMs, CancellationToken ct = default)
+        public async Task<IsoTpTransactionResult> AsyncReceiveNextResponse(int timeoutMs, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
 
             // ★ 0x78 竞态修复：移除入口处的 ClearFrameBuffer——0x78 后 ECU 可能已紧随
-            //    发送最终响应帧，该帧可能已缓存到 _frameBuffer，应让 ReceiveAsync 先查缓存
+            //    发送最终响应帧，该帧可能已缓存到 _frameBuffer，应让 AsyncReceive 先查缓存
             //    拾取它。仅在重试路径（前一 receiver 超时后）清空过期帧，避免污染本次重试。
             var lastException = (Exception?)null;
             for (int retry = 0; retry <= UdsTiming.MaxRetries; retry++)
@@ -232,7 +232,7 @@ namespace Allinone.Services.Uds.Core
                 try
                 {
                     var stm = CreateStateMachine();
-                    var result = await stm.ReceiveAsync(timeoutMs, ct);
+                    var result = await stm.AsyncReceive(timeoutMs, ct);
                     _log?.Debug($"[ISO-TP] 后续响应解包完成 len={result.Length}"
                                 + (result.Length > 0 ? $" data=0x{result[0]:X2}..." : string.Empty));
                     return new IsoTpTransactionResult
@@ -254,14 +254,14 @@ namespace Allinone.Services.Uds.Core
         }
 
         /// <summary>仅发送帧不等待响应 — 用于功能寻址 TesterPresent</summary>
-        public async Task SendFramesWithoutWaitAsync(byte[] data, CancellationToken ct)
+        public async Task AsyncSendFramesWithoutWait(byte[] data, CancellationToken ct)
         {
             ThrowIfNotOpen();
-            await SendAsync(data, ct);
+            await AsyncSend(data, ct);
         }
 
         /// <summary>仅发送帧不等待响应，使用指定 CAN ID（功能寻址）</summary>
-        public async Task SendFramesWithoutWaitAsync(uint canId, byte[] data, CancellationToken ct)
+        public async Task AsyncSendFramesWithoutWait(uint canId, byte[] data, CancellationToken ct)
         {
             ThrowIfNotOpen();
             int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame);
@@ -271,7 +271,7 @@ namespace Allinone.Services.Uds.Core
             var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
             bool isExtendedId = canId > 0x7FF;
             // 功能寻址只发不等：不得在发送后插入固定 N_As 睡眠（每次调用白等 25ms）。
-            await _adapter.SendAsync(canId, frame, isExtendedId, isCanFd, isCanFd && FdBrs, ct);
+            await _adapter.AsyncSend(canId, frame, isExtendedId, isCanFd, isCanFd && FdBrs, ct);
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -289,10 +289,10 @@ namespace Allinone.Services.Uds.Core
                 : new IsoTpStateMachine(_adapter, FdFrame, FdBrs, _txId, _rxId, _log);
 
         /// <summary>发送 UDS 数据（通过状态机）</summary>
-        private async Task SendAsync(byte[] data, CancellationToken ct)
+        private async Task AsyncSend(byte[] data, CancellationToken ct)
         {
             var stm = CreateStateMachine();
-            await stm.SendAsync(data, ct);
+            await stm.AsyncSend(data, ct);
         }
 
         private void ThrowIfNotOpen()

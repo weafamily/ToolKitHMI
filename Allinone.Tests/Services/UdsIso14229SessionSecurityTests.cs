@@ -18,7 +18,7 @@ namespace Allinone.Tests.Services
     /// ISO 14229 合规测试 — 阶段 2 · 会话/安全序列（设计文档 §5.4）。
     ///
     /// 栈级端到端序列：通过 mock 适配器喂 ISO-TP SF 响应帧，驱动 <see cref="UdsProtocolStack"/> 的
-    /// <c>ChangeSessionAsync</c> / <c>RequestSecurityAccessAsync</c> / <c>ExecuteAsync</c>。
+    /// <c>AsyncChangeSession</c> / <c>AsyncRequestSecurityAccess</c> / <c>AsyncExecute</c>。
     /// 会话状态机单测（TransitionTo/Auth/S3/Snapshot）已由 <see cref="UdsSessionStateMachineTests"/>
     /// 覆盖，此处只做栈级端到端。RequestSecurityAccess 的"短种子失败/level 不匹配"路径已由
     /// <see cref="UdsProtocolStackTests"/>:271-314 覆盖，此处不重复。
@@ -36,13 +36,13 @@ namespace Allinone.Tests.Services
         private int _sendCount;
         private readonly List<byte[]> _sentFrames = new();
 
-        /// <summary>构造协议栈（未打开），SendAsync 计数并捕获发送帧（经典 CAN，FdFrame=false）。</summary>
+        /// <summary>构造协议栈（未打开），AsyncSend 计数并捕获发送帧（经典 CAN，FdFrame=false）。</summary>
         private UdsProtocolStack CreateStack()
         {
             _adapterMock.Reset();
             _adapterMock.SetupGet(a => a.TxId).Returns(0x7E0);
             _adapterMock.SetupGet(a => a.RxId).Returns(0x7E8);
-            _adapterMock.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(),
+            _adapterMock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>((_, data, _, _, _, _) =>
@@ -50,7 +50,7 @@ namespace Allinone.Tests.Services
                     _sendCount++;
                     _sentFrames.Add((byte[])data.Clone());
                 });
-            // 桥接 BeginReceive → 各用例的 ReceiveAsync 桩（协议栈已改为发送前注册接收者）
+            // 桥接 BeginReceive → 各用例的 AsyncReceive 桩（协议栈已改为发送前注册接收者）
             _adapterMock.StubDeferredReceive();
             return new UdsProtocolStack(_adapterMock.Object, log: null);
         }
@@ -67,7 +67,7 @@ namespace Allinone.Tests.Services
                 FdFrame = false,
                 FdBrs = false
             };
-            (await stack.OpenAsync(0, config)).Should().BeTrue();
+            (await stack.AsyncOpen(0, config)).Should().BeTrue();
             return stack;
         }
 
@@ -88,10 +88,10 @@ namespace Allinone.Tests.Services
         public async Task ISO14229_SES_01_DefaultSession_WriteData_NotIntercepted_SendsAndSucceeds()
         {
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Sf(0x6E, 0xF1, 0x90));
 
-            var result = await stack.ExecuteAsync(0x2E,
+            var result = await stack.AsyncExecute(0x2E,
                 dataIdentifier: new byte[] { 0xF1, 0x90 }, dataPayload: new byte[] { 0xAA, 0xBB, 0xCC });
 
             result.Success.Should().BeTrue("SessionCheckHandler 仅日志不拦截，Default 会话下 0x2E 应照常发送并成功");
@@ -108,20 +108,20 @@ namespace Allinone.Tests.Services
             var responses = new Queue<byte[]>();
             responses.Enqueue(Sf(0x50, 0x03));           // 10 03 → 50 03
             responses.Enqueue(Sf(0x6E, 0xF1, 0x90));     // 2E → 6E F1 90
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responses.Dequeue());
 
             UdsSessionInfo? sessionSnapshot = null;
             stack.SessionChanged += (_, info) => sessionSnapshot = info;
 
-            var changeResult = await stack.ChangeSessionAsync(SessionType.Extended);
+            var changeResult = await stack.AsyncChangeSession(SessionType.Extended);
 
             changeResult.Success.Should().BeTrue();
             stack.SessionInfo.CurrentSession.Should().Be(SessionType.Extended);
             sessionSnapshot.Should().NotBeNull("SessionChanged 应发布会话快照");
             sessionSnapshot!.CurrentSession.Should().Be(SessionType.Extended);
 
-            var writeResult = await stack.ExecuteAsync(0x2E,
+            var writeResult = await stack.AsyncExecute(0x2E,
                 dataIdentifier: new byte[] { 0xF1, 0x90 }, dataPayload: new byte[] { 0xAA });
             writeResult.Success.Should().BeTrue("Extended 会话下 0x2E 应正常执行");
             _sendCount.Should().Be(2, "10 03 + 2E 共两次发送");
@@ -135,13 +135,13 @@ namespace Allinone.Tests.Services
             var responses = new Queue<byte[]>();
             responses.Enqueue(Sf(0x50, 0x03));   // 10 03 → Extended
             responses.Enqueue(Sf(0x50, 0x01));   // 10 01 → Default
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responses.Dequeue());
 
-            (await stack.ChangeSessionAsync(SessionType.Extended)).Success.Should().BeTrue();
+            (await stack.AsyncChangeSession(SessionType.Extended)).Success.Should().BeTrue();
             stack.SessionInfo.CurrentSession.Should().Be(SessionType.Extended);
 
-            var result = await stack.ChangeSessionAsync(SessionType.Default);
+            var result = await stack.AsyncChangeSession(SessionType.Default);
 
             result.Success.Should().BeTrue();
             stack.SessionInfo.CurrentSession.Should().Be(SessionType.Default, "Phase 5.1 应同步回 Default");
@@ -152,10 +152,10 @@ namespace Allinone.Tests.Services
         public async Task ISO14229_SES_04_ChangeSession_ResponseSidMismatch_ReturnsValidationError()
         {
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Sf(0x62, 0xF1, 0x90, 0x01));   // 非 0x50 正响应
 
-            var result = await stack.ChangeSessionAsync(SessionType.Extended);
+            var result = await stack.AsyncChangeSession(SessionType.Extended);
 
             result.Success.Should().BeFalse();
             result.ValidationError.Should().Contain("响应 SID 不匹配");
@@ -172,11 +172,11 @@ namespace Allinone.Tests.Services
             responses.Enqueue(Sf(0x67, 0x01, 0x12, 0x34, 0x56, 0x78));  // 27 01 → seed
             responses.Enqueue(Sf(0x67, 0x02));                          // 27 02 → Level1 解锁
             responses.Enqueue(Sf(0x50, 0x03));                          // 已在 Extended 再发 10 03
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responses.Dequeue());
 
-            (await stack.ChangeSessionAsync(SessionType.Extended)).Success.Should().BeTrue();
-            (await stack.RequestSecurityAccessAsync(
+            (await stack.AsyncChangeSession(SessionType.Extended)).Success.Should().BeTrue();
+            (await stack.AsyncRequestSecurityAccess(
                     SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR))
                 .Success.Should().BeTrue();
             stack.SessionInfo.SecurityLevel.Should().Be(1);
@@ -185,7 +185,7 @@ namespace Allinone.Tests.Services
             stack.SessionChanged += (_, info) => lastSnapshot = info;
 
             // 同会话再发 10 03：ECU 仍会重置安全访问（现场表现为后续 22 报 7F 22 33）
-            (await stack.ChangeSessionAsync(SessionType.Extended)).Success.Should().BeTrue();
+            (await stack.AsyncChangeSession(SessionType.Extended)).Success.Should().BeTrue();
 
             stack.SessionInfo.CurrentSession.Should().Be(SessionType.Extended, "同会话 10 03 不改变会话类型");
             stack.SessionInfo.SecurityLevel.Should().Be(0, "ECU 对任何 10 正响应都会重置安全访问，测试端镜像必须同步");
@@ -207,10 +207,10 @@ namespace Allinone.Tests.Services
             var responses = new Queue<byte[]>();
             responses.Enqueue(Sf(0x67, 0x01, 0x12, 0x34, 0x56, 0x78));   // 67 01 <seed>
             responses.Enqueue(Sf(0x67, 0x02));                          // 67 02
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responses.Dequeue());
 
-            var result = await stack.RequestSecurityAccessAsync(
+            var result = await stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeTrue();
@@ -231,10 +231,10 @@ namespace Allinone.Tests.Services
         public async Task ISO14229_SEC_02_AllZeroSeed_SkipsKeyExchange_SucceedsWithSingleSend()
         {
             var stack = await OpenStackAsync();
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Sf(0x67, 0x01, 0x00, 0x00, 0x00, 0x00));   // 全零种子
 
-            var result = await stack.RequestSecurityAccessAsync(
+            var result = await stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeTrue();
@@ -251,10 +251,10 @@ namespace Allinone.Tests.Services
             var responses = new Queue<byte[]>();
             responses.Enqueue(Sf(0x67, 0x01, 0x12, 0x34, 0x56, 0x78));   // 67 01 <seed>
             responses.Enqueue(Sf(0x7F, 0x27, 0x35));                    // 7F 27 35 invalidKey
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => responses.Dequeue());
 
-            var result = await stack.RequestSecurityAccessAsync(
+            var result = await stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse();
@@ -280,7 +280,7 @@ namespace Allinone.Tests.Services
             });
 
             int receiveCalls = 0;
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(async () =>
                 {
                     int call = Interlocked.Increment(ref receiveCalls);
@@ -290,7 +290,7 @@ namespace Allinone.Tests.Services
                 });
 
             var seedSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _adapterMock.Setup(a => a.SendAsync(
+            _adapterMock.Setup(a => a.AsyncSend(
                     It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
@@ -304,12 +304,12 @@ namespace Allinone.Tests.Services
                         seedSent.TrySetResult(true);
                 });
 
-            var securityTask = stack.RequestSecurityAccessAsync(
+            var securityTask = stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
             await seedSent.Task; // 27 01 已上总线（执行门已被握手事务持有，种子响应尚未返回）
 
             // 从测试自身执行流发起并发请求（不属于握手事务，必须正常排队）
-            var concurrent = Task.Run(() => stack.ExecuteAsync(
+            var concurrent = Task.Run(() => stack.AsyncExecute(
                 0x22, dataIdentifier: new byte[] { 0xF1, 0x90 }));
 
             var securityResult = await securityTask;
@@ -332,12 +332,12 @@ namespace Allinone.Tests.Services
             var seedSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             int receiveCalls = 0;
-            _adapterMock.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Returns(async () => Interlocked.Increment(ref receiveCalls) == 1
                     ? await seedResponse.Task
                     : Sf(0x67, 0x02));
 
-            _adapterMock.Setup(a => a.SendAsync(
+            _adapterMock.Setup(a => a.AsyncSend(
                     It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask)
@@ -351,13 +351,13 @@ namespace Allinone.Tests.Services
                         seedSent.TrySetResult(true);
                 });
 
-            var securityTask = stack.RequestSecurityAccessAsync(
+            var securityTask = stack.AsyncRequestSecurityAccess(
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
             await seedSent.Task;
 
             int sendsBeforeTick = _sendCount;
             var tick = (Task)typeof(UdsProtocolStack)
-                .GetMethod("TesterPresentTickAsync", System.Reflection.BindingFlags.Instance |
+                .GetMethod("AsyncTesterPresentTick", System.Reflection.BindingFlags.Instance |
                                                       System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(stack, new object[] { CancellationToken.None })!;
             await tick;
@@ -377,7 +377,7 @@ namespace Allinone.Tests.Services
             // （SecurityAccessHandler.cs:52-57），不校验"偶数等级禁止"——此处只做栈级零发送断言。
             var stack = await OpenStackAsync();
 
-            var result = await stack.ExecuteAsync(0x27, subFunction: (byte)0x02);
+            var result = await stack.AsyncExecute(0x27, subFunction: (byte)0x02);
 
             result.Success.Should().BeFalse();
             result.ValidationError.Should().Contain("必须提供密钥数据");

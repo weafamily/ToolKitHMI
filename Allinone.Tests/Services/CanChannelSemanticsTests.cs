@@ -27,7 +27,7 @@ namespace Allinone.Tests.Services
         public async Task ExactlyOneChannel_ReturnsThatChannel()
         {
             using var service = new VirtualCanService("sem-single", 2, log: null);
-            (await service.ConnectAsync(new CanChannelConfig(1, 500000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(1, 500000))).Should().BeTrue();
 
             service.GetConnectedChannel().Should().Be(1);
         }
@@ -36,8 +36,8 @@ namespace Allinone.Tests.Services
         public async Task MultipleChannels_ReturnsMinusOneButListsAll()
         {
             using var service = new VirtualCanService("sem-multi", 2, log: null);
-            (await service.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
-            (await service.ConnectAsync(new CanChannelConfig(1, 500000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(1, 500000))).Should().BeTrue();
 
             service.GetConnectedChannel().Should().Be(-1,
                 "多通道下返回任意通道会让 UDS/手动发送误落到未预期通道");
@@ -48,10 +48,10 @@ namespace Allinone.Tests.Services
         public async Task DisconnectBackToSingle_ReturnsRemainingChannel()
         {
             using var service = new VirtualCanService("sem-back", 2, log: null);
-            (await service.ConnectAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
-            (await service.ConnectAsync(new CanChannelConfig(1, 500000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await service.AsyncConnect(new CanChannelConfig(1, 500000))).Should().BeTrue();
 
-            await service.DisconnectAsync(1);
+            await service.AsyncDisconnect(1);
 
             service.GetConnectedChannel().Should().Be(0);
         }
@@ -64,8 +64,8 @@ namespace Allinone.Tests.Services
             factory.Setup(f => f.GetOrCreate(It.IsAny<CanHardwareType>())).Returns(service);
 
             using var manager = new CanServiceManager(factory.Object, null);
-            (await manager.ConnectChannelAsync(new CanChannelConfig(0, 500000))).Should().BeTrue();
-            (await manager.ConnectChannelAsync(new CanChannelConfig(1, 500000))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(new CanChannelConfig(0, 500000))).Should().BeTrue();
+            (await manager.AsyncConnectChannel(new CanChannelConfig(1, 500000))).Should().BeTrue();
 
             manager.ConnectedChannels.Should().BeEquivalentTo(new[] { 0, 1 });
             manager.GetConnectedChannel().Should().Be(-1);

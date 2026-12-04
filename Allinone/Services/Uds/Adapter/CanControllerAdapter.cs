@@ -18,8 +18,8 @@ namespace Allinone.Services.Uds.Adapter
     /// 接收侧通过 Manager 的观察者模式订阅报文，
     /// 使用 TaskCompletionSource 将其转换为 async/await 模型。
     /// 
-    /// 修复 P0：ReceiveAsync 从占位实现改为基于观察者模式的实时 CAN 接收。
-    /// 接收注册与超时计时解耦由 <see cref="BeginReceive"/> + <see cref="ICanReceiveHandle.WaitAsync"/>
+    /// 修复 P0：AsyncReceive 从占位实现改为基于观察者模式的实时 CAN 接收。
+    /// 接收注册与超时计时解耦由 <see cref="BeginReceive"/> + <see cref="ICanReceiveHandle.AsyncWait"/>
     /// 提供（消除「帧已上总线但等待者尚未注册」导致的响应早到丢帧）。
     /// </summary>
     public class CanControllerAdapter : ICanControllerAdapter, ICanMessageObserver, IDisposable
@@ -38,7 +38,7 @@ namespace Allinone.Services.Uds.Adapter
         private readonly ConcurrentDictionary<uint, ConcurrentQueue<PendingReceiver>> _pendingQueues = new();
 
         // ★ 帧缓存：当 ECU 不等待 FC 就发送 CF 帧时，CF 帧可能在 receiver 注册前到达。
-        //    缓存这些帧，让后续的 ReceiveAsync 可以立即取回，避免丢帧。
+        //    缓存这些帧，让后续的 AsyncReceive 可以立即取回，避免丢帧。
         //    每个 CAN ID 缓存最近 N 帧，超过 2 秒自动过期。
         private readonly ConcurrentDictionary<uint, ConcurrentQueue<(byte[] data, long timestamp)>> _frameBuffer = new();
         private const int MaxBufferedFramesPerId = 16;
@@ -117,7 +117,7 @@ namespace Allinone.Services.Uds.Adapter
                 {
                     while (kvp.Value.TryDequeue(out var pr))
                     {
-                        // ★ 主动完成在途接收：让等待该 receiver 的 WaitAsync 立即返回，
+                        // ★ 主动完成在途接收：让等待该 receiver 的 AsyncWait 立即返回，
                         //    而不是继续等到自身的 P2/N_Bs 超时（否则关闭后请求要空等一轮超时）。
                         //    已完成（已投递/已超时）的 TCS 会返回 false，忽略即可。
                         pr.Tcs.TrySetException(new OperationCanceledException(
@@ -197,7 +197,7 @@ namespace Allinone.Services.Uds.Adapter
         /// </summary>
         public CanTxDelivery LastTxDelivery { get; private set; }
 
-        public async Task SendAsync(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
+        public async Task AsyncSend(uint canId, byte[] data, bool isExtended, bool isCanFd = false, bool bitRateSwitch = false, CancellationToken ct = default)
         {
             ThrowIfNotOpen();
             // 按帧决定 CAN FD 模式: 参数 isCanFd 完全覆盖全局 _useCanFd
@@ -248,7 +248,7 @@ namespace Allinone.Services.Uds.Adapter
             // P1-5：UDS 请求走高优先级保留通道，避免被周期帧洪峰按 DropOldest 淘汰
             // P2-3：改用详细结果接口——请求总线 ACK（驱动不支持时降级 Queued），
             // 并把失败分类（未连接/队列满/超时/BusOff…）带回 UDS 层，而不是只拿一个 bool。
-            var result = await _canManager.SendFrameAsync(msg, CanSendOptions.HighPriorityWithAck(), ct);
+            var result = await _canManager.AsyncSendFrame(msg, CanSendOptions.HighPriorityWithAck(), ct);
             LastTxDelivery = result.Delivery;
             if (!result.IsSuccess)
             {
@@ -283,16 +283,16 @@ namespace Allinone.Services.Uds.Adapter
                 _log.Debug($"[Adapter] TX 完成 ID=0x{canId:X} delivery={result.Delivery}");
         }
 
-        public async Task<byte[]> ReceiveAsync(uint canId, int timeoutMs, CancellationToken ct = default)
+        public async Task<byte[]> AsyncReceive(uint canId, int timeoutMs, CancellationToken ct = default)
         {
             using var handle = BeginReceive(canId, ct);
-            return await handle.WaitAsync(timeoutMs, ct);
+            return await handle.AsyncWait(timeoutMs, ct);
         }
 
         /// <summary>
         /// 注册接收等待者（不启动超时计时）— 供发送请求前调用，消除响应早到竞态。
-        /// 语义与 <see cref="ReceiveAsync"/> 的前半段一致：先查帧缓存，未命中则把等待者入队；
-        /// 超时计时推迟到句柄的 WaitAsync 调用时起算。
+        /// 语义与 <see cref="AsyncReceive"/> 的前半段一致：先查帧缓存，未命中则把等待者入队；
+        /// 超时计时推迟到句柄的 AsyncWait 调用时起算。
         /// </summary>
         public ICanReceiveHandle BeginReceive(uint canId, CancellationToken ct = default)
         {
@@ -488,7 +488,7 @@ namespace Allinone.Services.Uds.Adapter
 
                     // ★ 没有等待中的 receiver — 缓存帧，防止 ECU 不等 FC 就发 CF 时丢帧
                     //    不检查 canId == _rxId，因为 _rxId 可能在某些场景下未正确设置。
-                    //    只要 _pendingQueues 中有此 canId 的条目（说明有人调过 ReceiveAsync），就缓存。
+                    //    只要 _pendingQueues 中有此 canId 的条目（说明有人调过 AsyncReceive），就缓存。
                     var buf = _frameBuffer.GetOrAdd(canId, _ => new ConcurrentQueue<(byte[], long)>());
                     while (buf.Count >= MaxBufferedFramesPerId)
                         buf.TryDequeue(out _);
@@ -618,10 +618,10 @@ namespace Allinone.Services.Uds.Adapter
 
         /// <summary>
         /// 接收等待句柄实现 — 注册阶段（构造）已完成「帧缓存查询 / 等待者入队」，
-        /// <see cref="WaitAsync"/> 阶段才起算响应超时，使请求可以在发送前就完成注册。
+        /// <see cref="AsyncWait"/> 阶段才起算响应超时，使请求可以在发送前就完成注册。
         ///
         /// 线程与生命周期说明：
-        ///   1. 已注册的等待者可能在本类 WaitAsync 之前就被 OnMessageReceived 投递并释放其 CTS，
+        ///   1. 已注册的等待者可能在本类 AsyncWait 之前就被 OnMessageReceived 投递并释放其 CTS，
         ///      故本类捕获注册时的外部取消令牌（而非引用 receiver.Cts）用于联动取消；
         ///   2. 释放未消费的句柄会把等待者标记为取消，OnMessageReceived 据此丢弃迟到帧，
         ///      不会吞掉后续响应帧。
@@ -643,7 +643,7 @@ namespace Allinone.Services.Uds.Adapter
                 _ct = ct;
             }
 
-            public async Task<byte[]> WaitAsync(int timeoutMs, CancellationToken ct = default)
+            public async Task<byte[]> AsyncWait(int timeoutMs, CancellationToken ct = default)
             {
                 // 注册时帧缓存已命中：数据就绪，无需等待（也不涉及超时与取消联动）
                 if (_readyData != null) return _readyData;

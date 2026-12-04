@@ -43,7 +43,7 @@ namespace Allinone.ViewModels
         private readonly IUdsProtocolStack _udsStack;
 
         /// <summary>销毁标志（0=存活, 1=已销毁），Destroy 经 Interlocked 置位。
-        /// 连接联动（OnCanConnectionChangedAsync → TryOpenUdsStackAsync）为 fire-and-forget，
+        /// 连接联动（AsyncOnCanConnectionChanged → AsyncTryOpenUdsStack）为 fire-and-forget，
         /// 续体跨越 await 后据此守卫，防止销毁后写 VM 状态 / 泄漏已打开的传输层（AGENTS 11.3）。</summary>
         private int _destroyed;
 
@@ -66,7 +66,7 @@ namespace Allinone.ViewModels
         private bool _isServiceChanging;
 
         /// <summary>U-10 修复：从配置文件读取的 S3 会话超时时间（秒），ISO 14229-1 默认 5 秒。
-        /// 在 LoadConfiguration 中赋值，TryOpenUdsStackAsync 中应用到底层协议栈。</summary>
+        /// 在 LoadConfiguration 中赋值，AsyncTryOpenUdsStack 中应用到底层协议栈。</summary>
         private int _configuredS3TimeoutSeconds = 5;
         private bool _configuredFdFrame = true;
         private bool _configuredFdBrs = true;
@@ -139,7 +139,7 @@ namespace Allinone.ViewModels
             // Destroy 后 WaitAsync 抛出的 ObjectDisposedException）都会逃逸到 UI 线程同步上下文
             // （表现为全局异常处理器的崩溃/告警弹窗）。守卫把该契约收敛到唯一入口（AGENTS §14.3）。
             SendUdsCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(SendUdsRequestAsync, OnCommandFailure),
+                async () => await AsyncCommandGuard.AsyncRun(AsyncSendUdsRequest, OnCommandFailure),
                 () => !IsSending && !IsBatchSending && IsCanConnected && _selectedService != null && IsUdsStackOpen)
                 .ObservesProperty(() => IsSending)
                 .ObservesProperty(() => IsBatchSending)
@@ -147,10 +147,10 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => IsUdsStackOpen) // P1-25：栈打开状态变化时刷新使能
                 .ObservesProperty(() => SelectedService);
             LoadConfigCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(LoadConfigurationAsync, OnCommandFailure),
+                async () => await AsyncCommandGuard.AsyncRun(AsyncLoadConfiguration, OnCommandFailure),
                 () => _configService != null);
             ExportConfigCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(ExportConfigAsync, OnCommandFailure));
+                async () => await AsyncCommandGuard.AsyncRun(AsyncExportConfig, OnCommandFailure));
             // 清空日志同步作废两阶段关联表——残留 Pending 行的补全事件将按新行追加
             ClearLogCommand = new DelegateCommand(() =>
             {
@@ -161,7 +161,7 @@ namespace Allinone.ViewModels
             });
             CommitCustomDidCommand = new DelegateCommand(CommitCustomDid);
             BatchSendDidsCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(
+                async () => await AsyncCommandGuard.AsyncRun(
                     async () =>
                     {
                         // 批量执行中再次点击 → 取消当前批量任务
@@ -170,7 +170,7 @@ namespace Allinone.ViewModels
                             CancelBatchIfRunning();
                             return;
                         }
-                        await BatchSendDidsAsync();
+                        await AsyncBatchSendDids();
                     },
                     OnCommandFailure),
                 () => !IsSending && IsCanConnected && _selectedService != null
@@ -183,7 +183,7 @@ namespace Allinone.ViewModels
                 .ObservesProperty(() => SelectedService);
 
             ExecuteCmdCommand = new DelegateCommand(
-                async () => await AsyncCommandGuard.RunAsync(ExecuteCmdCommandAsync, OnCommandFailure),
+                async () => await AsyncCommandGuard.AsyncRun(AsyncExecuteCmdCommand, OnCommandFailure),
                 () => !IsSending && !IsBatchSending && IsCanConnected
                       && SelectedCmdCommand != null && IsUdsStackOpen) // P1-25：栈打开状态可观察
                 .ObservesProperty(() => IsSending)
@@ -296,7 +296,7 @@ namespace Allinone.ViewModels
                 if (SetProperty(ref _isCanConnected, value))
                 {
                     RaisePropertyChanged(nameof(CanStatusDisplay));
-                    _ = OnCanConnectionChangedAsync(value);
+                    _ = AsyncOnCanConnectionChanged(value);
                 }
             }
         }
@@ -322,7 +322,7 @@ namespace Allinone.ViewModels
         ///   连接 (true)  → 自动 OpenAsync (使用当前 UI 的 RequestCanId/ResponseCanId)
         ///   断开 (false) → 自动 CloseAsync 释放资源，并停止 Tester Present
         /// </summary>
-        private async Task OnCanConnectionChangedAsync(bool connected)
+        private async Task AsyncOnCanConnectionChanged(bool connected)
         {
             if (_udsStack == null) return;
             if (Volatile.Read(ref _destroyed) != 0) return; // 销毁守卫：VM 已销毁，不再触碰协议栈/VM 状态
@@ -338,7 +338,7 @@ namespace Allinone.ViewModels
                         IsUdsStackOpen = true;
                         return;
                     }
-                    if (!await TryOpenUdsStackAsync())
+                    if (!await AsyncTryOpenUdsStack())
                     {
                         LogWarn("[UDS] CAN 已连接但协议栈自动打开失败");
                     }
@@ -350,7 +350,7 @@ namespace Allinone.ViewModels
                     CancelBatchIfRunning(); // CAN 断开时取消批量任务
                     if (_udsStack.IsOpen)
                     {
-                        await _udsStack.CloseAsync();
+                        await _udsStack.AsyncClose();
                         IsTesterPresentRunning = false;
                         // 口径 B：断链后清空待补勾标志，重连时按最新页面激活状态重新决策
                         _pendingAutoTesterPresent = false;
@@ -376,7 +376,7 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 使用当前 UI 的 RequestCanId/ResponseCanId 打开 UDS 协议栈。
         /// </summary>
-        private async Task<bool> TryOpenUdsStackAsync()
+        private async Task<bool> AsyncTryOpenUdsStack()
         {
             // P1-25：每次尝试打开前复位栈状态（失败路径不再遗漏——所有 return false 均保持 false）
             IsUdsStackOpen = false;
@@ -406,7 +406,7 @@ namespace Allinone.ViewModels
                 return false;
             }
 
-            var opened = await _udsStack.OpenAsync(channel, txId, rxId,
+            var opened = await _udsStack.AsyncOpen(channel, txId, rxId,
                 useCanFd: _configuredFdFrame, bitRateSwitch: _configuredFdBrs, functionCanId: funcId);
             // P1-25：打开结果同步到可观察属性（OpenAsync 成功是 CanExecute 缺失的刷新时点）
             IsUdsStackOpen = opened;
@@ -416,7 +416,7 @@ namespace Allinone.ViewModels
                 // 回滚关闭刚打开的传输层，避免泄漏；后续 S3/日志等状态不再写入
                 if (Volatile.Read(ref _destroyed) != 0)
                 {
-                    try { await _udsStack.CloseAsync(); }
+                    try { await _udsStack.AsyncClose(); }
                     catch (Exception ex) { LogError(ex, "[UDS] 销毁竞态回滚关闭协议栈失败"); }
                     IsUdsStackOpen = false;
                     return false;
@@ -436,7 +436,7 @@ namespace Allinone.ViewModels
 
                 // 栈成功打开 → 自动勾选「诊断在线」：走属性 setter 复用启停/回退/销毁守卫
                 // 机制（单一入口），启动 TesterPresent 维持总线会话；
-                // 断开连接时 OnCanConnectionChangedAsync 自动取消勾选（成对生命周期）。
+                // 断开连接时 AsyncOnCanConnectionChanged 自动取消勾选（成对生命周期）。
                 // 仅当页面处于激活态时立即勾选；页面失活（用户在其它视图）时暂缓到
                 // OnNavigatedTo，避免在用户看不见的页面后台悄悄开启 0x3E 周期发送。
                 if (_isUdsViewActive)
@@ -925,7 +925,7 @@ namespace Allinone.ViewModels
                     // 批量分支（LoadConfiguration/SyncSelectedCanIdSet 恢复期）不触发——
                     // 外部配置加载结果不被预设配置覆盖。fire-and-forget：内部异常全覆盖。
                     if (!string.IsNullOrEmpty(value.EmbeddedConfigResource))
-                        _ = LoadPresetEmbeddedConfigAsync(value);
+                        _ = AsyncLoadPresetEmbeddedConfig(value);
                 }
             }
         }
@@ -1229,16 +1229,16 @@ namespace Allinone.ViewModels
         //     Default Session。
         //
         //   完整数据流：
-        //     ① 栈成功打开（TryOpenUdsStackAsync）→ 自动置 true（自动勾选启动）
+        //     ① 栈成功打开（AsyncTryOpenUdsStack）→ 自动置 true（自动勾选启动）
         //     ② CheckBox (TwoWay) → IsTesterPresentRunning.setter
-        //       → HandleTesterPresentChangeAsync(bool)
+        //       → AsyncHandleTesterPresentChange(bool)
         //         ├─ 协议栈未打开 → 启动方向 Warn + 回退；停止方向静默回退（幂等）
-        //         ├─ shouldRun=true  → StartTesterPresentAsync(3s)
-        //         │    → StopTesterPresentAsync (清理旧循环)
+        //         ├─ shouldRun=true  → AsyncStartTesterPresent(3s)
+        //         │    → AsyncStopTesterPresent (清理旧循环)
         //         │    → new CTS → Task.Run(TesterPresentLoopAsync)
-        //         │         while: SendFramesWithoutWaitAsync(0x7DF, [3E 80])
+        //         │         while: AsyncSendFramesWithoutWait(0x7DF, [3E 80])
         //         │                → Touch 会话心跳 → Delay(3s)
-        //         └─ shouldRun=false → StopTesterPresentAsync
+        //         └─ shouldRun=false → AsyncStopTesterPresent
         //              → Cancel CTS → 循环捕获 OCE 退出
         //
         //   覆盖场景：
@@ -1249,7 +1249,7 @@ namespace Allinone.ViewModels
         //     [S3] 协议栈未打开时启动 — Warn + Rollback 回退；停止方向静默回退
         //     [S4] TP 启停异常 — catch → Rollback 回退到协议栈真实状态
         //     [S5] VM 销毁 (Destroy) — 同步停止 TP 循环
-        //     [S6] CloseAsync 内部 — StopTesterPresentAsync 作为关闭流程首步
+        //     [S6] CloseAsync 内部 — AsyncStopTesterPresent 作为关闭流程首步
         //     [S7] 功能寻址隔离 — 使用 _functionalCanId 发送，不注册接收器，
         //          不干扰用户诊断命令的 _rxId 响应队列
         // ════════════════════════════════════════════════════════════════
@@ -1275,7 +1275,7 @@ namespace Allinone.ViewModels
             set
             {
                 if (!SetProperty(ref _isTesterPresentRunning, value)) return;
-                _ = HandleTesterPresentChangeAsync(value);
+                _ = AsyncHandleTesterPresentChange(value);
             }
         }
 
@@ -1834,7 +1834,7 @@ namespace Allinone.ViewModels
                 0x2F => Enum.GetValues<InputOutputControlType>()
                     .Select(e => new EnumOption { Value = (byte)e, Name = InputOutputControlTypeName(e) }).ToArray(),
                 // 0x27 安全访问：仅展示 RequestSeed 等级（奇数 0x01/0x03/0x05），隐藏 SendKey 等级（偶数 0x02/0x04/0x06）。
-                // 原因：SendUdsRequestCoreAsync 中 0x27 走 RequestSecurityAccessAsync 自动 Seed→Key 全流程，
+                // 原因：AsyncSendUdsRequestCore 中 0x27 走 AsyncRequestSecurityAccess 自动 Seed→Key 全流程，
                 // 用户只需选择起始安全等级，协议栈内部自动完成 SendKey（密钥计算+发送），无需用户干预。
                 // 若暴露 SendKey 子功能会导致用户误选后请求语义错乱（ECU 期望先收 Seed 请求）。
                 // 参考：ISO 14229-1 §11.4，SecurityAccessLevelType 枚举定义见 UdsEnums.cs。
@@ -2053,7 +2053,7 @@ namespace Allinone.ViewModels
         /// <summary>页面级请求取消令牌（取消点：导航离开 / 销毁 / CAN 断开）。</summary>
         private CancellationToken RequestToken => _requestScope.Token;
 
-        private async Task SendUdsRequestAsync()
+        private async Task AsyncSendUdsRequest()
         {
             if (!await _sendLock.WaitAsync(0)) { return; } // 非阻塞异步等待
             try
@@ -2067,7 +2067,7 @@ namespace Allinone.ViewModels
 
                 IsSending = true;
 
-                await SendUdsRequestCoreAsync();
+                await AsyncSendUdsRequestCore();
 
                 // P1-3：纵深防御——跨越 await 后如恰好 Destroy，不再写状态
                 if (Volatile.Read(ref _destroyed) != 0) return;
@@ -2093,10 +2093,10 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 发送诊断请求核心逻辑（由 SendUdsRequestAsync 包装防重入后调用）。
-        /// 从 UI 属性中提取参数后委托给 <see cref="ExecuteSingleUdsRequestAsync"/>。
+        /// 发送诊断请求核心逻辑（由 AsyncSendUdsRequest 包装防重入后调用）。
+        /// 从 UI 属性中提取参数后委托给 <see cref="AsyncExecuteSingleUdsRequest"/>。
         /// </summary>
-        private async Task SendUdsRequestCoreAsync()
+        private async Task AsyncSendUdsRequestCore()
         {
             if (_udsStack == null) { return; }
             var svc = _selectedService;
@@ -2203,11 +2203,11 @@ namespace Allinone.ViewModels
                 DataPayload = string.Empty;
                 var level = (SecurityAccessLevelType)subFunction.Value;
                 var oem = SelectedSecurityAlgorithm;
-                await _udsStack.RequestSecurityAccessAsync(level, oem, RequestToken);
+                await _udsStack.AsyncRequestSecurityAccess(level, oem, RequestToken);
                 return;
             }
 
-            await ExecuteSingleUdsRequestAsync(svc!.Sid, subFunction, didBytes, payload, RequestToken);
+            await AsyncExecuteSingleUdsRequest(svc!.Sid, subFunction, didBytes, payload, RequestToken);
         }
 
         /// <summary>
@@ -2219,17 +2219,17 @@ namespace Allinone.ViewModels
         /// <param name="payload">数据负载（可为 null）</param>
         /// <param name="ct">取消令牌（P1-2：调用方传入页面级/批量级令牌，使在途请求可被中断）</param>
         /// <returns>true 表示收到正响应（Success），false 表示 NRC 否定响应 / 校验失败 / 传输失败或协议栈不可用。</returns>
-        private async Task<bool> ExecuteSingleUdsRequestAsync(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload, CancellationToken ct = default)
+        private async Task<bool> AsyncExecuteSingleUdsRequest(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload, CancellationToken ct = default)
         {
             if (_udsStack == null) return false;
 
-            var execResult = await _udsStack.ExecuteAsync(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload, ct: ct);
+            var execResult = await _udsStack.AsyncExecute(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload, ct: ct);
 
             // 如果启用了诊断回读且当前服务是 0x2E 写 DID 且执行成功，则自动执行 0x22 读 DID
             if (IsAutoReadbackEnabled && sid == 0x2E && execResult != null && execResult.Success && didBytes != null)
             {
                 await Task.Delay(100, ct);
-                await _udsStack.ExecuteAsync(0x22, null, dataIdentifier: didBytes, dataPayload: null, ct: ct);
+                await _udsStack.AsyncExecute(0x22, null, dataIdentifier: didBytes, dataPayload: null, ct: ct);
             }
 
             return execResult?.Success == true;
@@ -2239,7 +2239,7 @@ namespace Allinone.ViewModels
         /// 执行当前选中的命令序列（$Cmd: 预设）。逐条使用原始请求通道发送，
         /// 每条命令的 expectedSid 取命令首字节，由协议栈自动发布诊断事件记录到日志。
         /// </summary>
-        private async Task ExecuteCmdCommandAsync()
+        private async Task AsyncExecuteCmdCommand()
         {
             if (!await _sendLock.WaitAsync(0)) { return; }
             // 异常路径的请求上下文：记录当前执行到的命令（try 内局部变量对 catch 不可见，提升到方法体）
@@ -2281,29 +2281,29 @@ namespace Allinone.ViewModels
 
                     UdsServiceResult? result;
 
-                    // 会话控制 (0x10)：走 ChangeSessionAsync 更新会话状态机，
+                    // 会话控制 (0x10)：走 AsyncChangeSession 更新会话状态机，
                     // 避免后续安全访问等服务的 Phase 2 因状态未同步而重复切换会话。
                     if (cmd[0] == 0x10 && cmd.Length >= 2)
                     {
-                        result = await _udsStack.ChangeSessionAsync((SessionType)cmd[1], RequestToken);
+                        result = await _udsStack.AsyncChangeSession((SessionType)cmd[1], RequestToken);
                     }
                     // ECU 复位 (0x11)：走 ExecuteAsync 更新状态机（复位后回 Default + 未解锁），
                     // 并自动等待 P3 服务器恢复时间，避免与后续命令状态不同步。
                     else if (cmd[0] == 0x11 && cmd.Length >= 2)
                     {
-                        result = await _udsStack.ExecuteAsync(0x11, subFunction: cmd[1], ct: RequestToken);
+                        result = await _udsStack.AsyncExecute(0x11, subFunction: cmd[1], ct: RequestToken);
                     }
                     // 安全访问 (0x27)：走完整流程（请求种子 → 计算密钥 → 发送密钥），
                     // 例如 2701 会自动续发 2702 发送密钥，而非仅发送一条原始请求。
                     else if (cmd[0] == 0x27 && cmd.Length >= 2)
                     {
-                        result = await _udsStack.RequestSecurityAccessAsync(
+                        result = await _udsStack.AsyncRequestSecurityAccess(
                             (SecurityAccessLevelType)cmd[1], SelectedSecurityAlgorithm, RequestToken);
                     }
                     // 其余服务：首字节即 SID，正响应 SID = SID | 0x40
                     else
                     {
-                        result = await _udsStack.ExecuteRawAsync(cmd, cmd[0], RequestToken);
+                        result = await _udsStack.AsyncExecuteRaw(cmd, cmd[0], RequestToken);
                     }
 
                     // P1-25：单条命令失败即中止整条序列——在错误状态（如安全未解锁）下
@@ -2375,7 +2375,7 @@ namespace Allinone.ViewModels
         /// 用户点击开关 → WPF 自动写入 IsTesterPresentRunning → setter 调用此方法。
         /// 操作失败或协议栈未打开时自动回退 CheckBox 状态。
         /// </summary>
-        private async Task HandleTesterPresentChangeAsync(bool shouldRun)
+        private async Task AsyncHandleTesterPresentChange(bool shouldRun)
         {
             // P1-3：纵深防御——Destroy 后不再启停 TesterPresent，避免与 Task.Run 关栈流程竞态
             if (Volatile.Read(ref _destroyed) != 0) return;
@@ -2402,12 +2402,12 @@ namespace Allinone.ViewModels
                         return;
                     }
 
-                    await _udsStack.StartTesterPresentAsync(UdsTiming.DefaultTesterPresentInterval);
+                    await _udsStack.AsyncStartTesterPresent(UdsTiming.DefaultTesterPresentInterval);
                     LogInfo("[UDS] Tester Present 已启动（周期 3s）");
                 }
                 else
                 {
-                    await _udsStack.StopTesterPresentAsync();
+                    await _udsStack.AsyncStopTesterPresent();
                     LogInfo("[UDS] Tester Present 已停止");
                 }
             }
@@ -2436,7 +2436,7 @@ namespace Allinone.ViewModels
         /// 写入类服务（0x2E/0x2F/0x31）使用预设的 DefaultValue 作为数据负载；
         /// 读取类服务（0x22）不发送数据负载。
         /// </summary>
-        private async Task BatchSendDidsAsync()
+        private async Task AsyncBatchSendDids()
         {
             if (_selectedService == null || !_selectedService.NeedsDataIdentifier) return;
             if (DidPresetOptions.Count == 0) return;
@@ -2482,8 +2482,8 @@ namespace Allinone.ViewModels
                 BatchProgressText = $"0 / 0 / {DidPresetOptions.Count}";
 
                 var presets = DidPresetOptions.ToList(); // 执行前快照，防止执行期间用户切换服务导致列表变更
-                int succeeded = 0;    // ExecuteSingleUdsRequestAsync 未抛异常
-                int failed = 0;       // ExecuteSingleUdsRequestAsync 抛出了非取消异常
+                int succeeded = 0;    // AsyncExecuteSingleUdsRequest 未抛异常
+                int failed = 0;       // AsyncExecuteSingleUdsRequest 抛出了非取消异常
                 int skipped = 0;      // DataIdentifier == 0 的无效预设
                 int total = presets.Count;
 
@@ -2552,7 +2552,7 @@ namespace Allinone.ViewModels
                         // 以返回值（UdsServiceResult.Success）为准判断成功/失败，
                         // NRC 否定响应不抛异常，而是通过 Success=false 表示。
                         // P1-2：批量级令牌贯穿单条请求（页面级取消经 CancelBatchIfRunning 级联）
-                        ok = await ExecuteSingleUdsRequestAsync(sid, subFunction, didBytes, payload, ct);
+                        ok = await AsyncExecuteSingleUdsRequest(sid, subFunction, didBytes, payload, ct);
 
                         // 取消竞态修正：请求在传输等待中被停止中断（协议栈返回
                         // Success=false）且令牌已取消时，该条不计入 failed——
@@ -2679,7 +2679,7 @@ namespace Allinone.ViewModels
         ///   ③ S3 超时 / FD 标志 / 安全算法 / 命令序列预设
         /// 用户取消选择则不做任何操作。
         /// </summary>
-        private async Task LoadConfigurationAsync()
+        private async Task AsyncLoadConfiguration()
         {
             var dlg = new OpenFileDialog
             {
@@ -2700,7 +2700,7 @@ namespace Allinone.ViewModels
             {
                 // 先尝试加载 JSON 文件，成功后再设置批量更新标志并恢复 UI
                 // （避免加载失败后 finally 执行无意义的 UpdateStackAddressesIfOpen）
-                if (!await _configService.LoadConfigAsync(filePath))
+                if (!await _configService.AsyncLoadConfig(filePath))
                 {
                     LogWarn($"[UDS] 配置文件加载失败（JSON 格式错误、文件不存在或诊断 CanId 与内置预设均不匹配）— 文件={filePath}");
                     return;
@@ -2725,7 +2725,7 @@ namespace Allinone.ViewModels
         /// fire-and-forget 调用（内部异常全覆盖，不向 UI 线程抛出）。
         /// </summary>
         /// <param name="preset">含 EmbeddedConfigResource 的寻址预设</param>
-        private async Task LoadPresetEmbeddedConfigAsync(CanIdSet preset)
+        private async Task AsyncLoadPresetEmbeddedConfig(CanIdSet preset)
         {
             // 跨越 await 的续体守卫：销毁后不再写 VM 状态
             if (Volatile.Read(ref _destroyed) != 0)
@@ -2737,7 +2737,7 @@ namespace Allinone.ViewModels
                 await _configLock.WaitAsync();
                 try
                 {
-                    if (!await _configService.LoadEmbeddedConfigAsync(preset.EmbeddedConfigResource))
+                    if (!await _configService.AsyncLoadEmbeddedConfig(preset.EmbeddedConfigResource))
                     {
                         LogWarn($"[UDS] 预设嵌入式配置加载失败（资源缺失、JSON 错误或 CanId 门禁拒绝）— 预设={preset.Name} 资源={preset.EmbeddedConfigResource}");
                         return;
@@ -2795,7 +2795,7 @@ namespace Allinone.ViewModels
                     SelectedSecurityAlgorithm = oem;
 
                 // ③ U-10 修复：读取 S3 会话超时时间（仅在配置显式指定且 > 0 时覆盖默认 5s）
-                // 实际应用到协议栈在 TryOpenUdsStackAsync 中完成
+                // 实际应用到协议栈在 AsyncTryOpenUdsStack 中完成
                 if (conn.SessionTimeoutSeconds > 0)
                     _configuredS3TimeoutSeconds = conn.SessionTimeoutSeconds;
                 else
@@ -2898,7 +2898,7 @@ namespace Allinone.ViewModels
         /// （已加载/编辑的配置不会被覆盖）；与加载互斥（_configLock 串行化）。
         /// 预设资源不可用而回退标准模板时仅记日志（服务层 Warn），不额外弹窗提示。
         /// </summary>
-        private async Task ExportConfigAsync()
+        private async Task AsyncExportConfig()
         {
             const string templateFileName = "Uds_Config_Template.json";
 
@@ -2920,22 +2920,22 @@ namespace Allinone.ViewModels
             if (dlg.ShowDialog() != true)
                 return;  // 用户取消
 
-            await ExportConfigCoreAsync(exportPreset?.EmbeddedConfigResource, dlg.FileName);
+            await AsyncExportConfigCore(exportPreset?.EmbeddedConfigResource, dlg.FileName);
         }
 
         /// <summary>
         /// P1-5：导出配置核心逻辑（无对话框，可单测）。
-        /// 持 _configLock 与加载互斥；调用服务层 ExportConfigAsync（不触碰内存配置）。
+        /// 持 _configLock 与加载互斥；调用服务层 AsyncExportConfig（不触碰内存配置）。
         /// </summary>
         /// <param name="presetResourceName">预设嵌入式配置资源名；null/空白表示导出标准模板</param>
         /// <param name="filePath">导出目标完整路径</param>
         /// <returns>导出成功返回 true；失败返回 false</returns>
-        private async Task<bool> ExportConfigCoreAsync(string? presetResourceName, string filePath)
+        private async Task<bool> AsyncExportConfigCore(string? presetResourceName, string filePath)
         {
             await _configLock.WaitAsync();
             try
             {
-                var success = await _configService.ExportConfigAsync(presetResourceName, filePath);
+                var success = await _configService.AsyncExportConfig(presetResourceName, filePath);
                 if (success)
                 {
                     // 记录导出目录，作为后续配置对话框起始目录（UI 状态归 VM）
@@ -2988,7 +2988,7 @@ namespace Allinone.ViewModels
                 _defaultConfigLoaded = true;
                 var preset = CanIdSets.FirstOrDefault(p => !string.IsNullOrEmpty(p.EmbeddedConfigResource));
                 if (preset != null)
-                    _ = LoadPresetEmbeddedConfigAsync(preset);
+                    _ = AsyncLoadPresetEmbeddedConfig(preset);
                 else
                     LogDebug("[UDS] 无预设关联嵌入式出厂配置，保持模板默认");
             }
@@ -3066,7 +3066,7 @@ namespace Allinone.ViewModels
                 }
             }
 
-            // 5. TesterPresent 字段直写避免触发 setter → HandleTesterPresentChangeAsync（已被 Destroy）；
+            // 5. TesterPresent 字段直写避免触发 setter → AsyncHandleTesterPresentChange（已被 Destroy）；
             //    异步停止 TP + 关闭协议栈，把 Task 引用保存到 _destroyCloseUdsStackTask 防止 GC 提前回收
             if (_udsStack != null)
             {
@@ -3085,7 +3085,7 @@ namespace Allinone.ViewModels
                     try
                     {
                         if (needStopTester)
-                            await stack.StopTesterPresentAsync();
+                            await stack.AsyncStopTesterPresent();
                     }
                     catch (Exception ex)
                     {
@@ -3097,7 +3097,7 @@ namespace Allinone.ViewModels
                     try
                     {
                         if (needClose)
-                            await stack.CloseAsync();
+                            await stack.AsyncClose();
                     }
                     catch (Exception ex)
                     {

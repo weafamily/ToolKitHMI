@@ -26,13 +26,13 @@ namespace Allinone.Services.Can.Abstractions
         /// 发送周期，最小 1ms。当前为软件调度：低于 10ms 时只能尽力而为
         /// （1ms 定时器分辨率 + 线程调度延迟），严格节拍需依赖硬件周期能力。
         /// </param>
-        Task StartCyclicAsync(CanMessage frame, TimeSpan period, CancellationToken cancellationToken = default);
+        Task AsyncStartCyclic(CanMessage frame, TimeSpan period, CancellationToken cancellationToken = default);
 
         /// <summary>停止指定通道上的全部周期发送。</summary>
-        Task StopCyclicAsync(int channel);
+        Task AsyncStopCyclic(int channel);
 
         /// <summary>停止指定报文的周期发送（其它报文不受影响）。</summary>
-        Task StopCyclicAsync(CyclicTxKey key);
+        Task AsyncStopCyclic(CyclicTxKey key);
 
         /// <summary>停止所有通道的周期发送（断开/释放时调用）。</summary>
         void StopAllCyclic();

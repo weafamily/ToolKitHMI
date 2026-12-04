@@ -20,7 +20,7 @@ namespace Allinone.Globals
         public AsyncExecutionGate() => _permit.Writer.TryWrite(0);
 
         /// <summary>取得唯一执行权；排队取消抛取消异常，关闭则抛 ObjectDisposedException。</summary>
-        public async Task<GateHandle> AcquireAsync(CancellationToken ct = default)
+        public async Task<GateHandle> AsyncAcquire(CancellationToken ct = default)
         {
             try { await _permit.Reader.ReadAsync(ct).ConfigureAwait(false); }
             catch (ChannelClosedException) { throw new ObjectDisposedException(nameof(AsyncExecutionGate)); }
@@ -43,7 +43,7 @@ namespace Allinone.Globals
             }
         }
 
-        private Task CloseAsync()
+        private Task AsyncClose()
         {
             lock (_state)
             {
@@ -55,10 +55,10 @@ namespace Allinone.Globals
         }
 
         /// <summary>立即关闭入口，同步最多等待两秒；超时不归还仍被占用的执行权。</summary>
-        public void Dispose() => CloseAsync().Wait(DrainTimeout);
+        public void Dispose() => AsyncClose().Wait(DrainTimeout);
 
         /// <summary>关闭入口并异步等待真实排空；即使先前同步等待已超时也使用同一排空任务。</summary>
-        public ValueTask DisposeAsync() => new(CloseAsync());
+        public ValueTask DisposeAsync() => new(AsyncClose());
 
         /// <summary>执行权句柄。所有引用共享同一次归还，重复释放不影响后继持有者。</summary>
         public sealed class GateHandle : IDisposable

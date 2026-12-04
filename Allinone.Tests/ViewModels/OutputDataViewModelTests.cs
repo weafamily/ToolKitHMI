@@ -116,7 +116,7 @@ namespace Allinone.Tests.ViewModels
             _canManagerMock.Reset();
             _canManagerMock.Setup(m => m.IsAvailable).Returns(true);
             _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
-            _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            _canManagerMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             return new OutputDataViewModel(_logMock.Object, _canManagerMock.Object, _configLoader);
         }
@@ -146,7 +146,7 @@ namespace Allinone.Tests.ViewModels
 
             card.IsSelected.Should().BeFalse("负 TestByteIdx 必须忽略点击（不翻转）");
             _canManagerMock.Verify(
-                m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
+                m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -160,7 +160,7 @@ namespace Allinone.Tests.ViewModels
 
             card.IsSelected.Should().BeFalse("TestBitOffset=8 必须忽略点击（不得清整字节误伤同字节信号）");
             _canManagerMock.Verify(
-                m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
+                m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -176,7 +176,7 @@ namespace Allinone.Tests.ViewModels
             card.IsSelected.Should().BeFalse("构造失败后 IsSelected 不得被翻转");
             card.PwmDutyCycle.Should().Be(0);
             _canManagerMock.Verify(
-                m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
+                m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -187,7 +187,7 @@ namespace Allinone.Tests.ViewModels
             // 严格帧模型下，"标准帧 + 非法 ID" 必须在构造边界被拒绝（此前会下发无效标准帧）。
             var vm = CreateVm();
             CanMessage? sent = null;
-            _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            _canManagerMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, _, _) => sent = msg)
                 .ReturnsAsync(true);
             var card = CreateCard(canId: 0x18DA10F1);
@@ -197,7 +197,7 @@ namespace Allinone.Tests.ViewModels
             sent.Should().BeNull("标准帧 ID 超过 0x7FF 不得下发");
             card.IsSelected.Should().BeFalse("构造失败不得产生状态变更");
             _canManagerMock.Verify(
-                m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
+                m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -208,7 +208,7 @@ namespace Allinone.Tests.ViewModels
             // 必须被代际守卫丢弃（不得把 PWM 占空比改回随机值覆盖新状态）
             var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int sendCall = 0;
-            _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            _canManagerMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .Returns((CanMessage _, CanSendOptions _, CancellationToken _) =>
                 {
                     if (Interlocked.Increment(ref sendCall) == 1)
@@ -250,7 +250,7 @@ namespace Allinone.Tests.ViewModels
             var sent = new List<CanMessage>();
             _canManagerMock.Setup(m => m.IsAvailable).Returns(true);
             _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
-            _canManagerMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            _canManagerMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, _, _) => { lock (sent) sent.Add(msg); })
                 .ReturnsAsync(true);
 
@@ -292,7 +292,7 @@ namespace Allinone.Tests.ViewModels
             act.Should().NotThrow();
             card.IsSelected.Should().BeFalse("获取通道失败不得翻转状态");
             _canManagerMock.Verify(
-                m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
+                m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
 
@@ -351,7 +351,7 @@ namespace Allinone.Tests.ViewModels
             var tokenSeen = CancellationToken.None;
             var loaderMock = new Mock<IJsonConfigLoader>(MockBehavior.Loose);
             loaderMock
-                .Setup(l => l.LoadAsync<OutputFrameConfig>(
+                .Setup(l => l.AsyncLoad<OutputFrameConfig>(
                     It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns<string, CancellationToken>((_, ct) =>
                 {
@@ -420,7 +420,7 @@ namespace Allinone.Tests.ViewModels
             var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
             canMock.SetupGet(m => m.IsAvailable).Returns(true);
             canMock.Setup(m => m.GetConnectedChannel()).Returns(0);
-            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            canMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, _, _) => { lock (sent) sent.Add(msg); })
                 .ReturnsAsync(true);
 
@@ -440,7 +440,7 @@ namespace Allinone.Tests.ViewModels
             {
                 File.WriteAllText(tempPath, ExternalOutputJson, new System.Text.UTF8Encoding(false));
 
-                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(tempPath));
                 await reload;
 
                 vm.Cards.Should().HaveCount(2, "重载须按外部文件重建卡片（旧卡片已清空）");
@@ -466,7 +466,7 @@ namespace Allinone.Tests.ViewModels
             var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
             canMock.SetupGet(m => m.IsAvailable).Returns(true);
             canMock.Setup(m => m.GetConnectedChannel()).Returns(-1); // 清空输出路径跳过发送
-            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            canMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
             var vm = new OutputDataViewModel(logMock.Object, canMock.Object, CreateLoader(EmbeddedOutputJson));
@@ -475,7 +475,7 @@ namespace Allinone.Tests.ViewModels
             await WaitUntilAsync(() => vm.Cards.Count == 1, "默认（内嵌）配置未在超时内加载完成");
 
             var missingPath = Path.Combine(Path.GetTempPath(), $"OutputMissing_{Guid.NewGuid():N}.json");
-            var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(missingPath));
+            var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(missingPath));
             await reload;
 
             vm.Cards.Should().ContainSingle("外部文件不可用时必须回退内嵌资源，不得清空页面");
@@ -504,7 +504,7 @@ namespace Allinone.Tests.ViewModels
             var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
             canMock.SetupGet(m => m.IsAvailable).Returns(true);
             canMock.Setup(m => m.GetConnectedChannel()).Returns(0);
-            canMock.Setup(m => m.SendAsync(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            canMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             canMock.Setup(m => m.AttachObserver(It.IsAny<ICanMessageObserver>()))
                 .Callback<ICanMessageObserver>(o => observer = o);
@@ -582,7 +582,7 @@ namespace Allinone.Tests.ViewModels
             {
                 File.WriteAllText(tempPath, ExternalOutputJson, new System.Text.UTF8Encoding(false));
 
-                var reload = await DispatcherHelper.InvokeAsync(() => vm.ReloadConfigurationAsync(tempPath));
+                var reload = await DispatcherHelper.InvokeAsync(() => vm.AsyncReloadConfiguration(tempPath));
                 await reload;
 
                 vm.TotalCardCount.Should().Be(2, "总数必须随新配置的卡片集合回填");

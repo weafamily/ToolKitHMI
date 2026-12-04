@@ -55,7 +55,7 @@ namespace Allinone.Tests.Services
             var service = new UdsConfigService();
             var target = Path.Combine(_tempDir, "template.json");
 
-            var success = await service.ExportConfigAsync(null, target);
+            var success = await service.AsyncExportConfig(null, target);
 
             success.Should().BeTrue();
             File.Exists(target).Should().BeTrue();
@@ -83,7 +83,7 @@ namespace Allinone.Tests.Services
             var service = CreateService((PresetResourceName, PresetConfigJson));
             var target = Path.Combine(_tempDir, "preset.json");
 
-            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(PresetResourceName, target)).Should().BeTrue();
 
             var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
             exported.Connection.RequestCanId.Should().Be("0x7E4", "预设配置可用时必须导出该出厂配置而非标准模板");
@@ -98,7 +98,7 @@ namespace Allinone.Tests.Services
             var service = CreateService((PresetResourceName, PresetConfigJson));
             var target = Path.Combine(_tempDir, "preset_time.json");
 
-            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(PresetResourceName, target)).Should().BeTrue();
 
             var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
             var exportedTime = DateTime.ParseExact(exported.LastModified, "yyyy-MM-dd HH:mm:ss",
@@ -116,10 +116,10 @@ namespace Allinone.Tests.Services
             var userConfigPath = Path.Combine(_tempDir, "user_for_preset.json");
             await File.WriteAllTextAsync(userConfigPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x18DA10F1","ResponseCanId":"0x18DAF110","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVIU"},"ParameterPreset":null,"CmdPresets":[]}""");
-            (await service.LoadConfigAsync(userConfigPath)).Should().BeTrue();
+            (await service.AsyncLoadConfig(userConfigPath)).Should().BeTrue();
 
             var target = Path.Combine(_tempDir, "preset_export.json");
-            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(PresetResourceName, target)).Should().BeTrue();
 
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x18DA10F1",
                 "导出预设配置不得修改当前内存配置（已加载配置不被覆盖）");
@@ -131,7 +131,7 @@ namespace Allinone.Tests.Services
             var service = CreateService((PresetResourceName, null));
             var target = Path.Combine(_tempDir, "fallback.json");
 
-            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(PresetResourceName, target)).Should().BeTrue();
 
             var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
             exported.Connection.RequestCanId.Should().Be("0x725", "资源缺失时必须回退标准模板");
@@ -144,7 +144,7 @@ namespace Allinone.Tests.Services
             var service = CreateService((PresetResourceName, "   "));
             var target = Path.Combine(_tempDir, "fallback_blank.json");
 
-            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(PresetResourceName, target)).Should().BeTrue();
 
             var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
             exported.Connection.RequestCanId.Should().Be("0x725", "资源内容为空时必须回退标准模板");
@@ -156,7 +156,7 @@ namespace Allinone.Tests.Services
             var service = CreateService((PresetResourceName, "{not-valid-json"));
             var target = Path.Combine(_tempDir, "fallback_invalid.json");
 
-            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(PresetResourceName, target)).Should().BeTrue();
 
             var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
             exported.Connection.RequestCanId.Should().Be("0x725", "预设资源 JSON 非法时必须回退标准模板");
@@ -170,7 +170,7 @@ namespace Allinone.Tests.Services
                 embeddedResourceReader: _ => throw new IOException("模拟资源读取故障"));
             var target = Path.Combine(_tempDir, "fallback_throw.json");
 
-            (await service.ExportConfigAsync(PresetResourceName, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(PresetResourceName, target)).Should().BeTrue();
 
             var exported = JsonSerializer.Deserialize<UdsServiceRootConfig>(await File.ReadAllTextAsync(target))!;
             exported.Connection.RequestCanId.Should().Be("0x725", "资源读取异常时必须回退标准模板");
@@ -207,7 +207,7 @@ namespace Allinone.Tests.Services
             await File.WriteAllTextAsync(legacyPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x725","ResponseCanId":"0x7A5","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVIU"},"Services":[{"Sid":"0x10","DisplayName":"诊断会话控制"}],"ParameterPreset":null,"CmdPresets":[]}""");
 
-            (await service.LoadConfigAsync(legacyPath)).Should().BeTrue(
+            (await service.AsyncLoadConfig(legacyPath)).Should().BeTrue(
                 "旧 JSON 含已删除的 Services 段（未知属性）应被忽略并正常加载");
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x725");
         }
@@ -221,12 +221,12 @@ namespace Allinone.Tests.Services
             var userConfigPath = Path.Combine(_tempDir, "user.json");
             await File.WriteAllTextAsync(userConfigPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVDC"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
-            (await service.LoadConfigAsync(userConfigPath)).Should().BeTrue();
+            (await service.AsyncLoadConfig(userConfigPath)).Should().BeTrue();
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4");
 
             // 导出模板 → 内存配置必须保持不变（只读操作）
             var target = Path.Combine(_tempDir, "exported_template.json");
-            (await service.ExportConfigAsync(null, target)).Should().BeTrue();
+            (await service.AsyncExportConfig(null, target)).Should().BeTrue();
 
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "导出模板不得修改当前内存配置（已加载配置不被覆盖）");
@@ -239,7 +239,7 @@ namespace Allinone.Tests.Services
             var service = new UdsConfigService();
             var target = Path.Combine(_tempDir, "nested", "sub", "template.json");
 
-            var success = await service.ExportConfigAsync(null, target);
+            var success = await service.AsyncExportConfig(null, target);
 
             success.Should().BeTrue();
             File.Exists(target).Should().BeTrue();
@@ -250,9 +250,9 @@ namespace Allinone.Tests.Services
         {
             var service = new UdsConfigService();
 
-            (await service.ExportConfigAsync(null, null!)).Should().BeFalse();
-            (await service.ExportConfigAsync(null, "")).Should().BeFalse();
-            (await service.ExportConfigAsync(null, "   ")).Should().BeFalse();
+            (await service.AsyncExportConfig(null, null!)).Should().BeFalse();
+            (await service.AsyncExportConfig(null, "")).Should().BeFalse();
+            (await service.AsyncExportConfig(null, "   ")).Should().BeFalse();
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -267,7 +267,7 @@ namespace Allinone.Tests.Services
             var userConfigPath = Path.Combine(_tempDir, "user.json");
             await File.WriteAllTextAsync(userConfigPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVDC"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
-            (await service.LoadConfigAsync(userConfigPath)).Should().BeTrue();
+            (await service.AsyncLoadConfig(userConfigPath)).Should().BeTrue();
 
             // 外部修改返回的拷贝（绕过加载流程的非法写入）
             service.CurrentConfig.Connection.RequestCanId = "0x999";
@@ -301,7 +301,7 @@ namespace Allinone.Tests.Services
             await File.WriteAllTextAsync(configPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVDC"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
 
-            (await service.LoadConfigAsync(configPath)).Should().BeTrue();
+            (await service.AsyncLoadConfig(configPath)).Should().BeTrue();
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "CanId 匹配内置预设的外部配置应正常加载");
         }
@@ -322,7 +322,7 @@ namespace Allinone.Tests.Services
             var firstPath = Path.Combine(_tempDir, "current.json");
             await File.WriteAllTextAsync(firstPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x7E4","ResponseCanId":"0x7EC","FunctionCanId":"0x7DF","SecurityAlgorithm":"B70KSVDC"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
-            (await service.LoadConfigAsync(firstPath)).Should().BeTrue();
+            (await service.AsyncLoadConfig(firstPath)).Should().BeTrue();
 
             allow = false;  // 门禁转为拒绝
 
@@ -330,7 +330,7 @@ namespace Allinone.Tests.Services
             await File.WriteAllTextAsync(rejectedPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF","SecurityAlgorithm":"AVATR"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
 
-            (await service.LoadConfigAsync(rejectedPath)).Should().BeFalse(
+            (await service.AsyncLoadConfig(rejectedPath)).Should().BeFalse(
                 "诊断 CanId 与内置预设均不匹配的外部配置应被门禁拒绝");
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "拒绝加载后 CurrentConfig 应保持原有配置");
@@ -348,7 +348,7 @@ namespace Allinone.Tests.Services
             await File.WriteAllTextAsync(configPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF","SecurityAlgorithm":"AVATR"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
 
-            (await service.LoadConfigAsync(configPath)).Should().BeTrue(
+            (await service.AsyncLoadConfig(configPath)).Should().BeTrue(
                 "未注入 provider 时应跳过门禁直接加载");
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x111");
         }
@@ -367,7 +367,7 @@ namespace Allinone.Tests.Services
             await File.WriteAllTextAsync(configPath,
                 """{"Version":"1.0","Connection":{"RequestCanId":"0x111","ResponseCanId":"0x222","FunctionCanId":"0x7DF"},"Services":[],"ParameterPreset":null,"CmdPresets":[]}""");
 
-            (await service.LoadConfigAsync(configPath)).Should().BeFalse();
+            (await service.AsyncLoadConfig(configPath)).Should().BeFalse();
             fired.Should().Be(0, "拒绝加载不得触发 ConfigChanged 事件");
         }
 
@@ -393,7 +393,7 @@ namespace Allinone.Tests.Services
                 },
                 CreateProviderMock(isMatch: true).Object);
 
-            (await service.LoadEmbeddedConfigAsync("Files.Test.json")).Should().BeTrue();
+            (await service.AsyncLoadEmbeddedConfig("Files.Test.json")).Should().BeTrue();
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "嵌入式配置应加载到内存配置");
             service.CurrentConfig.Connection.SecurityAlgorithm.Should().Be("B70KSVDC");
@@ -405,11 +405,11 @@ namespace Allinone.Tests.Services
             var service = CreateServiceWithResources(
                 new Dictionary<string, string>());
 
-            (await service.LoadEmbeddedConfigAsync("Files.Missing.json")).Should().BeFalse(
+            (await service.AsyncLoadEmbeddedConfig("Files.Missing.json")).Should().BeFalse(
                 "资源不存在应返回 false");
-            (await service.LoadEmbeddedConfigAsync("")).Should().BeFalse(
+            (await service.AsyncLoadEmbeddedConfig("")).Should().BeFalse(
                 "空资源名应返回 false");
-            (await service.LoadEmbeddedConfigAsync("   ")).Should().BeFalse(
+            (await service.AsyncLoadEmbeddedConfig("   ")).Should().BeFalse(
                 "空白资源名应返回 false");
             service.CurrentConfig.Connection.RequestCanId.Should().NotBeNull(
                 "失败加载后内存配置保持原值");
@@ -421,7 +421,7 @@ namespace Allinone.Tests.Services
             var service = CreateServiceWithResources(
                 new Dictionary<string, string> { ["Files.Bad.json"] = "not a json {{{" });
 
-            (await service.LoadEmbeddedConfigAsync("Files.Bad.json")).Should().BeFalse(
+            (await service.AsyncLoadEmbeddedConfig("Files.Bad.json")).Should().BeFalse(
                 "非法 JSON 应返回 false（异常内部消化，不上抛）");
         }
 
@@ -439,7 +439,7 @@ namespace Allinone.Tests.Services
             var fired = 0;
             service.ConfigChanged += (_, _) => fired++;
 
-            (await service.LoadEmbeddedConfigAsync("Files.Gate.json")).Should().BeFalse(
+            (await service.AsyncLoadEmbeddedConfig("Files.Gate.json")).Should().BeFalse(
                 "嵌入式配置 CanId 与预设不匹配时同样被门禁拒绝");
             fired.Should().Be(0, "拒绝加载不得触发 ConfigChanged");
         }
@@ -464,11 +464,11 @@ namespace Allinone.Tests.Services
                 },
                 providerMock.Object);
 
-            (await service.LoadEmbeddedConfigAsync("Files.Good.json")).Should().BeTrue(
+            (await service.AsyncLoadEmbeddedConfig("Files.Good.json")).Should().BeTrue(
                 "门禁放行时第一个配置应加载成功");
             match = false;  // 门禁翻转：后续配置 CanId 与预设均不匹配
 
-            (await service.LoadEmbeddedConfigAsync("Files.Bad.json")).Should().BeFalse(
+            (await service.AsyncLoadEmbeddedConfig("Files.Bad.json")).Should().BeFalse(
                 "门禁拒绝的嵌入式配置应加载失败");
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
                 "拒绝后内存配置保持上一个成功加载的值（状态零污染）");
@@ -488,7 +488,7 @@ namespace Allinone.Tests.Services
                 },
                 CreateProviderMock(isMatch: true).Object);
 
-            (await service.LoadEmbeddedConfigAsync("Files.NullConn.json")).Should().BeTrue(
+            (await service.AsyncLoadEmbeddedConfig("Files.NullConn.json")).Should().BeTrue(
                 "显式 null 字段经防御填充后应正常应用（不抛 NRE）");
             service.CurrentConfig.Connection.Should().NotBeNull("null Connection 应被填充默认实例");
             service.CurrentConfig.Connection.RequestCanId.Should().Be("0x7E4",
@@ -507,7 +507,7 @@ namespace Allinone.Tests.Services
                 new Dictionary<string, string> { ["Files.Bom.json"] = bomJson },
                 CreateProviderMock(isMatch: true).Object);
 
-            (await service.LoadEmbeddedConfigAsync("Files.Bom.json")).Should().BeTrue(
+            (await service.AsyncLoadEmbeddedConfig("Files.Bom.json")).Should().BeTrue(
                 "带 BOM 前缀的嵌入式 JSON 应可正常解析");
         }
 
@@ -532,7 +532,7 @@ namespace Allinone.Tests.Services
                     return EmbeddedResourceHelperRead(resourceName);
                 });
 
-            (await service.LoadEmbeddedConfigAsync(resourceName)).Should().BeTrue(
+            (await service.AsyncLoadEmbeddedConfig(resourceName)).Should().BeTrue(
                 $"{resourceName} 必须已嵌入主程序集（csproj EmbeddedResource 登记）");
             readerInvoked.Should().BeTrue();
 

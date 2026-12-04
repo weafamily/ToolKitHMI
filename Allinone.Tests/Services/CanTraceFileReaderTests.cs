@@ -37,7 +37,7 @@ namespace Allinone.Tests.Services
                 recorder.Enqueue(CreateMessage(0x123, new byte[] { 0x11, 0x22 }, nowUs, isExtended: false));
                 recorder.Enqueue(CreateMessage(0x18FF50E5, new byte[] { 0x01, 0x02, 0x03, 0x04 }, nowUs + 5_000,
                     isExtended: true, isCanFd: true, bitRateSwitch: true));
-                await recorder.StopAsync();
+                await recorder.AsyncStop();
 
                 var frames = CanTraceFileReader.Read(path);
 
@@ -75,7 +75,7 @@ namespace Allinone.Tests.Services
                     direction: CanDirectionType.Tx));
                 recorder.Enqueue(CreateMessage(0x1ABCDEF, new byte[12], nowUs + 10_000,
                     isExtended: true, isCanFd: true));
-                await recorder.StopAsync();
+                await recorder.AsyncStop();
 
                 var frames = CanTraceFileReader.Read(path);
 
@@ -109,14 +109,14 @@ namespace Allinone.Tests.Services
                 {
                     recorder.Start(csvPath, CanTraceFormat.Csv);
                     recorder.Enqueue(CreateMessage(0x100, new byte[] { 0x01 }, nowUs));
-                    await recorder.StopAsync();
+                    await recorder.AsyncStop();
                 }
 
                 using (var recorder = new CanTraceRecorder())
                 {
                     recorder.Start(logPath, CanTraceFormat.Candump);
                     recorder.Enqueue(CreateMessage(0x200, new byte[] { 0x02, 0x03 }, nowUs));
-                    await recorder.StopAsync();
+                    await recorder.AsyncStop();
                 }
 
                 // .log 扩展名映射为 candump；.csv 扩展名映射为 CSV
@@ -160,14 +160,14 @@ namespace Allinone.Tests.Services
                 {
                     recorder.Start(csvPath, CanTraceFormat.Csv);
                     recorder.Enqueue(remote);
-                    await recorder.StopAsync();
+                    await recorder.AsyncStop();
                 }
 
                 using (var recorder = new CanTraceRecorder())
                 {
                     recorder.Start(logPath, CanTraceFormat.Candump);
                     recorder.Enqueue(remote);
-                    await recorder.StopAsync();
+                    await recorder.AsyncStop();
                 }
 
                 var csvFrames = CanTraceFileReader.Read(csvPath);

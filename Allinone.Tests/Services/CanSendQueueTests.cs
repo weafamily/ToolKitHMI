@@ -47,7 +47,7 @@ namespace Allinone.Tests.Services
             queue.TryEnqueue(MakeMessage(1), options, out _).Should().BeTrue();
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await using var enumerator = queue.ReadAllAsync(cts.Token).GetAsyncEnumerator();
+            await using var enumerator = queue.AsyncReadAll(cts.Token).GetAsyncEnumerator();
             (await enumerator.MoveNextAsync()).Should().BeTrue();
             enumerator.Current.Options.Should().Be(options, "发送选项必须随条目进入消费循环");
         }
@@ -122,7 +122,7 @@ namespace Allinone.Tests.Services
             highCompletion.IsCompleted.Should().BeFalse();
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await using var enumerator = queue.ReadAllAsync(cts.Token).GetAsyncEnumerator();
+            await using var enumerator = queue.AsyncReadAll(cts.Token).GetAsyncEnumerator();
             (await enumerator.MoveNextAsync()).Should().BeTrue();
             enumerator.Current.Message.Id.Should().Be(0x7A0u, "高优先级必须先于主通道积压被消费");
             enumerator.Current.Options.Priority.Should().Be(CanSendPriority.High);

@@ -92,7 +92,7 @@ namespace Allinone.Services.Can.Hardware
             if (enableDemoTraffic)
             {
                 _demoCts = new CancellationTokenSource();
-                _ = Task.Run(() => RunDemoTrafficAsync(_demoCts.Token));
+                _ = Task.Run(() => AsyncRunDemoTraffic(_demoCts.Token));
             }
         }
 
@@ -123,7 +123,7 @@ namespace Allinone.Services.Can.Hardware
 
         // ──────────────────────────── 硬件操作实现（全部为进程内操作） ────────────────────────────
 
-        protected override Task<bool> ConnectHardwareAsync(CanChannelConfig config, CancellationToken ct)
+        protected override Task<bool> AsyncConnectHardware(CanChannelConfig config, CancellationToken ct)
         {
             ValidateChannel(config.ChannelNumber);
             ct.ThrowIfCancellationRequested();
@@ -132,7 +132,7 @@ namespace Allinone.Services.Can.Hardware
             return Task.FromResult(true);
         }
 
-        protected override Task DisconnectHardwareAsync(int channel, CancellationToken ct)
+        protected override Task AsyncDisconnectHardware(int channel, CancellationToken ct)
         {
             _receiving.TryRemove(channel, out _);
             _connected.TryRemove(channel, out _);
@@ -142,7 +142,7 @@ namespace Allinone.Services.Can.Hardware
         protected override Task<bool> IsChannelConnected(int channel)
             => Task.FromResult(_connected.ContainsKey(channel));
 
-        protected override Task StartReceiveHardwareAsync(int channel, CancellationToken ct)
+        protected override Task AsyncStartReceiveHardware(int channel, CancellationToken ct)
         {
             ValidateChannel(channel);
             ct.ThrowIfCancellationRequested();
@@ -151,13 +151,13 @@ namespace Allinone.Services.Can.Hardware
             return Task.CompletedTask;
         }
 
-        protected override Task StopReceiveHardwareAsync(int channel, CancellationToken ct)
+        protected override Task AsyncStopReceiveHardware(int channel, CancellationToken ct)
         {
             _receiving.TryRemove(channel, out _);
             return Task.CompletedTask;
         }
 
-        protected override Task<TransmitResult> OnTransmitAsync(int channel, CanMessage message, CancellationToken ct)
+        protected override Task<TransmitResult> AsyncOnTransmit(int channel, CanMessage message, CancellationToken ct)
         {
             if (ct.IsCancellationRequested)
                 return Task.FromResult(TransmitResult.Fail("发送已取消", CanSendStatus.Canceled));
@@ -191,10 +191,10 @@ namespace Allinone.Services.Can.Hardware
             return Task.FromResult(TransmitResult.Ok());
         }
 
-        protected override async Task<TransmitResult> OnTransmitAsync(
+        protected override async Task<TransmitResult> AsyncOnTransmit(
             int channel, CanMessage message, CanSendOptions options, CancellationToken ct)
         {
-            var result = await OnTransmitAsync(channel, message, ct);
+            var result = await AsyncOnTransmit(channel, message, ct);
             // 虚拟总线无真实 ACK 竞争，成功即视为已送达总线
             return result.Success ? TransmitResult.Ok(CanTxDelivery.BusAck) : result;
         }
@@ -229,27 +229,27 @@ namespace Allinone.Services.Can.Hardware
             };
         }
 
-        public override Task<double> GetBusLoadAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<double> AsyncGetBusLoad(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(Volatile.Read(ref _busLoadPermille) / 10.0);
         }
 
-        public override Task<long> GetErrorFrameCountAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(Interlocked.Read(ref _errorFrameCount));
         }
 
         /// <summary>虚拟驱动不产生真实 TXERR 事件，固定为 0。</summary>
-        public override Task<long> GetLocalTxErrorCountAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<long> AsyncGetLocalTxErrorCount(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(0L);
         }
 
         /// <summary>虚拟驱动无缓存，无需刷新。</summary>
-        public override Task RefreshDiagnosticsAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task AsyncRefreshDiagnostics(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.CompletedTask;
@@ -275,20 +275,20 @@ namespace Allinone.Services.Can.Hardware
         public bool FailBusRecovery { get; set; }
 
         /// <summary>P2-2：模拟 BusOff 原地重启成功（把注入状态置回 ErrorActive）。</summary>
-        public Task<bool> TryRestartBusAsync(int channel, CancellationToken ct = default)
+        public Task<bool> AsyncTryRestartBus(int channel, CancellationToken ct = default)
         {
             if (ct.IsCancellationRequested || FailBusRecovery) return Task.FromResult(false);
             _busStates.TryUpdate(channel, CanBusState.ErrorActive, CanBusState.BusOff);
             return Task.FromResult(true);
         }
 
-        public override Task<CanBusState> GetBusStateAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanBusState> AsyncGetBusState(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             return Task.FromResult(_busStates.TryGetValue(channel, out var state) ? state : CanBusState.ErrorActive);
         }
 
-        public override Task<CanErrorCounters?> GetErrorCountersAsync(int channel, CancellationToken cancellationToken = default)
+        public override Task<CanErrorCounters?> AsyncGetErrorCounters(int channel, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             lock (_diagnosticsSync) { return Task.FromResult<CanErrorCounters?>(_errorCounters); }
@@ -334,7 +334,7 @@ namespace Allinone.Services.Can.Hardware
         /// 演示流量循环：100 ms 一拍；未进入接收状态时不做任何事（不产生无谓分配），
         /// 断开/停止接收后自然静默。仅在 <c>enableDemoTraffic</c> 为 true 时启动。
         /// </summary>
-        private async Task RunDemoTrafficAsync(CancellationToken ct)
+        private async Task AsyncRunDemoTraffic(CancellationToken ct)
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(DemoTrafficPeriodMs));
             try

@@ -72,7 +72,7 @@ namespace Allinone.Services.Excel
         }
 
         /// <inheritdoc/>
-        public async Task<Dictionary<string, RteStructInfo>> ParseRteTypeAsync(string filePath, CancellationToken token = default)
+        public async Task<Dictionary<string, RteStructInfo>> AsyncParseRteType(string filePath, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
             var result = new Dictionary<string, RteStructInfo>(StringComparer.OrdinalIgnoreCase);

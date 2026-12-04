@@ -23,10 +23,10 @@ namespace Allinone.Services.Can.Abstractions
         /// <param name="message">报文数据</param>
         /// <param name="cancellationToken">取消令牌</param>
         /// <returns>发送结果</returns>
-        Task<TransmitResult> TransmitAsync(int channel, CanMessage message, CancellationToken cancellationToken = default);
+        Task<TransmitResult> AsyncTransmit(int channel, CanMessage message, CancellationToken cancellationToken = default);
 
         /// <summary>执行报文发送（携带 ACK 等待等发送选项）。</summary>
-        Task<TransmitResult> TransmitAsync(
+        Task<TransmitResult> AsyncTransmit(
             int channel, CanMessage message, CanSendOptions options,
             CancellationToken cancellationToken = default);
     }

@@ -15,7 +15,7 @@ namespace Allinone.Tests.Services
     /// <summary>
     /// UdsTransportLayer 响应早到竞态回归测试。
     /// 场景：ECU 响应快于「发送完成 → 注册等待者」——传输层必须做到注册（BeginReceive）
-    /// 严格早于发送，而响应超时自发送完成后（WaitAsync）起算，且发送失败路径释放句柄。
+    /// 严格早于发送，而响应超时自发送完成后（AsyncWait）起算，且发送失败路径释放句柄。
     /// </summary>
     public class UdsTransportLayerTests
     {
@@ -41,12 +41,12 @@ namespace Allinone.Tests.Services
             adapter.Setup(a => a.BeginReceive(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
                 .Callback(() => calls.Add("BeginReceive"))
                 .Returns(handle.Object);
-            adapter.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+            adapter.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                .Callback(() => calls.Add("SendAsync"))
+                .Callback(() => calls.Add("AsyncSend"))
                 .Returns(() => send?.Invoke() ?? Task.CompletedTask);
-            handle.Setup(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                .Callback(() => calls.Add("WaitAsync"))
+            handle.Setup(h => h.AsyncWait(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("AsyncWait"))
                 .ReturnsAsync(SingleFrameResponse());
 
             return (adapter, handle, calls);
@@ -60,20 +60,20 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task SendAndWaitAsync_RegistersReceiverBeforeSend_ThenStartsTimeoutAfterSend()
+        public async Task SendAndAsyncWait_RegistersReceiverBeforeSend_ThenStartsTimeoutAfterSend()
         {
             var (adapter, _, calls) = BuildAdapter();
             var transport = BuildTransport(adapter.Object);
 
-            var result = await transport.SendAndWaitAsync(Request(), 50);
+            var result = await transport.AsyncSendAndWait(Request(), 50);
 
-            calls.Should().Equal(new[] { "BeginReceive", "SendAsync", "WaitAsync" },
+            calls.Should().Equal(new[] { "BeginReceive", "AsyncSend", "AsyncWait" },
                 "接收等待者须先注册（消除早到窗口）→ 再发送 → 最后才起算响应超时");
             result.ResponseData.Should().Equal(new byte[] { 0x7F, 0x22, 0x31 });
         }
 
         [Fact]
-        public async Task SendAndWaitAsync_MultiFrameRequest_DoesNotPreRegister_KeepsFcExchangeOrdering()
+        public async Task SendAndAsyncWait_MultiFrameRequest_DoesNotPreRegister_KeepsFcExchangeOrdering()
         {
             // 多帧请求：ECU 的 FC 帧与响应帧共用 _rxId——若预注册响应等待者，FC 帧会被它抢走
             // 导致状态机的 FC 等待超时。故该路径保持「先发送（含 FF→FC→CF 交换）后注册」，
@@ -84,47 +84,47 @@ namespace Allinone.Tests.Services
                 new byte[] { 0x30, 0x00, 0x00, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA }, // FC: CTS, BS=0, STmin=0
                 SingleFrameResponse()
             });
-            adapter.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                .Callback(() => calls.Add("ReceiveAsync"))
+            adapter.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback(() => calls.Add("AsyncReceive"))
                 .ReturnsAsync(() => responses.Dequeue());
             var transport = BuildTransport(adapter.Object);
 
             // 经典 CAN 下 >7 字节 → 多帧请求（FF + 1 个 CF）
-            var result = await transport.SendAndWaitAsync(
+            var result = await transport.AsyncSendAndWait(
                 new byte[] { 0x2E, 0xF1, 0x90, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 }, 50);
 
-            calls.Should().Equal(new[] { "SendAsync", "ReceiveAsync", "SendAsync", "ReceiveAsync" },
+            calls.Should().Equal(new[] { "AsyncSend", "AsyncReceive", "AsyncSend", "AsyncReceive" },
                 "多帧请求须先完成 FF→FC→CF 交换再等待响应");
-            handle.Verify(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never(),
+            handle.Verify(h => h.AsyncWait(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never(),
                 "多帧请求不得预注册响应等待者（会抢走 ECU 的 FC 帧）");
             result.ResponseData.Should().Equal(new byte[] { 0x7F, 0x22, 0x31 });
         }
 
         [Fact]
-        public async Task SendAndWaitAsync_SendFails_DisposesHandle_AndNeverWaits()
+        public async Task SendAndAsyncWait_SendFails_DisposesHandle_AndNeverWaits()
         {
             var (adapter, handle, _) = BuildAdapter(
                 send: () => Task.FromException(new InvalidOperationException("硬件发送失败")));
             var transport = BuildTransport(adapter.Object);
 
-            var act = async () => await transport.SendAndWaitAsync(Request(), 50);
+            var act = async () => await transport.AsyncSendAndWait(Request(), 50);
 
             await act.Should().ThrowAsync<InvalidOperationException>();
             handle.Verify(h => h.Dispose(), Times.AtLeastOnce(),
                 "发送失败路径必须释放接收句柄，避免残留等待者吞掉后续响应帧");
-            handle.Verify(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never(),
+            handle.Verify(h => h.AsyncWait(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never(),
                 "发送失败不得进入响应等待");
         }
 
         [Fact]
-        public async Task SendAndWaitAsync_ResponseTimeout_ReRegistersPerRetry()
+        public async Task SendAndAsyncWait_ResponseTimeout_ReRegistersPerRetry()
         {
             var (adapter, handle, calls) = BuildAdapter();
-            handle.Setup(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            handle.Setup(h => h.AsyncWait(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new TimeoutException("接收超时"));
             var transport = BuildTransport(adapter.Object);
 
-            var act = async () => await transport.SendAndWaitAsync(Request(), 50);
+            var act = async () => await transport.AsyncSendAndWait(Request(), 50);
 
             await act.Should().ThrowAsync<UdsTransportTimeoutException>();
             calls.Count(c => c == "BeginReceive").Should().Be(UdsTiming.MaxRetries + 1,
@@ -132,7 +132,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task SendFramesWithoutWaitAsync_FunctionalAddressing_NoFixedPostSendDelay()
+        public async Task SendFramesWithoutAsyncWait_FunctionalAddressing_NoFixedPostSendDelay()
         {
             // 回归：功能寻址「只发不等」路径曾在发送后固定 Task.Delay(N_AsMs=25ms)，
             // 若包装层再叠一层则每次调用白等约 50ms。N_As 是发送确认超时上限，不是发送后必须的睡眠。
@@ -142,10 +142,10 @@ namespace Allinone.Tests.Services
             const int sends = 20;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             for (int i = 0; i < sends; i++)
-                await transport.SendFramesWithoutWaitAsync(0x7DF, Request(), CancellationToken.None);
+                await transport.AsyncSendFramesWithoutWait(0x7DF, Request(), CancellationToken.None);
             sw.Stop();
 
-            adapter.Verify(a => a.SendAsync(0x7DF, It.IsAny<byte[]>(), It.IsAny<bool>(),
+            adapter.Verify(a => a.AsyncSend(0x7DF, It.IsAny<byte[]>(), It.IsAny<bool>(),
                 It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(sends));
             // 旧实现：20 × 25ms（叠加路径约 50ms）= 500ms~1000ms；修复后仅剩调用开销
             sw.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(250),
@@ -153,7 +153,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task SendAndWaitAsync_MultiFrameResponse_UsesOpenConfigForFlowControlAndNCr()
+        public async Task SendAndAsyncWait_MultiFrameResponse_UsesOpenConfigForFlowControlAndNCr()
         {
             // 回归：CreateStateMachine 曾只传 FdFrame/FdBrs，把 Open 时传入的
             // BlockSize/STmin/N_Cr 全部丢弃（静默回落默认值）。
@@ -167,16 +167,16 @@ namespace Allinone.Tests.Services
             };
 
             var (adapter, handle, _) = BuildAdapter();
-            handle.Setup(h => h.WaitAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            handle.Setup(h => h.AsyncWait(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(BuildClassicFirstFrameRaw(13));
 
             var receiveTimeouts = new List<int>();
-            adapter.Setup(a => a.ReceiveAsync(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            adapter.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeout, _) => receiveTimeouts.Add(timeout))
                 .ReturnsAsync(BuildClassicConsecutiveFrameRaw(seqNum: 1));
 
             var sentFrames = new List<byte[]>();
-            adapter.Setup(a => a.SendAsync(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+            adapter.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
                     It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
                     (_, data, _, _, _, _) => sentFrames.Add(data))
@@ -185,7 +185,7 @@ namespace Allinone.Tests.Services
             var transport = new UdsTransportLayer(adapter.Object);
             transport.Open(0, TxId, RxId, config);
 
-            var result = await transport.SendAndWaitAsync(Request(), 50);
+            var result = await transport.AsyncSendAndWait(Request(), 50);
 
             result.ResponseData.Should().HaveCount(13);
             var fc = sentFrames.Single(f => f[0] == 0x30);

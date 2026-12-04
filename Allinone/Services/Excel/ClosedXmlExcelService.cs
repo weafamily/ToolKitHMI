@@ -52,7 +52,7 @@ namespace Allinone.Services.Excel
             }
         }
 
-        public Task<DataTable> ReadExcelToDataTableAsync(string filePath, string sheetName = "Sheet1")
+        public Task<DataTable> AsyncReadExcelToDataTable(string filePath, string sheetName = "Sheet1")
             => Task.Run(() => ReadExcelToDataTable(filePath, sheetName));
 
         public List<T> ReadExcelToList<T>(string filePath, string sheetName = "Sheet1") where T : new()
@@ -77,7 +77,7 @@ namespace Allinone.Services.Excel
             }
         }
 
-        public Task<List<T>> ReadExcelToListAsync<T>(string filePath, string sheetName = "Sheet1") where T : new()
+        public Task<List<T>> AsyncReadExcelToList<T>(string filePath, string sheetName = "Sheet1") where T : new()
             => Task.Run(() => ReadExcelToList<T>(filePath, sheetName));
 
         /// <summary>
@@ -110,7 +110,7 @@ namespace Allinone.Services.Excel
         }
 
         /// <summary>异步获取工作簿中所有 Sheet 的名称列表（不阻塞 UI 线程）。</summary>
-        public Task<List<string>> GetSheetNamesAsync(string filePath)
+        public Task<List<string>> AsyncGetSheetNames(string filePath)
             => Task.Run(() => GetSheetNames(filePath));
 
         #endregion
@@ -149,7 +149,7 @@ namespace Allinone.Services.Excel
             }
         }
 
-        public Task WriteDataTableToExcelAsync(DataTable data, string filePath, string sheetName = "Sheet1", bool createNewFile = true)
+        public Task AsyncWriteDataTableToExcel(DataTable data, string filePath, string sheetName = "Sheet1", bool createNewFile = true)
             => Task.Run(() => WriteDataTableToExcel(data, filePath, sheetName, createNewFile));
 
         public void ExportListToExcel<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1")
@@ -171,7 +171,7 @@ namespace Allinone.Services.Excel
             }
         }
 
-        public Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1")
+        public Task AsyncExportListToExcel<T>(IEnumerable<T> data, string filePath, string sheetName = "Sheet1")
             => Task.Run(() => ExportListToExcel(data, filePath, sheetName));
 
         /// <inheritdoc/>
@@ -200,7 +200,7 @@ namespace Allinone.Services.Excel
         }
 
         /// <inheritdoc/>
-        public Task ExportListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1")
+        public Task AsyncExportListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName = "Sheet1")
             => Task.Run(() => ExportListToExcel(data, filePath, columns, sheetName));
 
         /// <inheritdoc/>
@@ -230,7 +230,7 @@ namespace Allinone.Services.Excel
         }
 
         /// <inheritdoc/>
-        public Task AppendListToExcelAsync<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName)
+        public Task AsyncAppendListToExcel<T>(IEnumerable<T> data, string filePath, IEnumerable<ExcelColumnMapping<T>> columns, string sheetName)
             => Task.Run(() => AppendListToExcel(data, filePath, columns, sheetName));
 
         /// <summary>

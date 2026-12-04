@@ -85,9 +85,9 @@ namespace Allinone.Tests.Services
             using var manager = new CanServiceManager(factory.Object);
             try
             {
-                await service.StartReceiveAsync(0);
+                await service.AsyncStartReceive(0);
                 await readEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                var reading = await manager.CloseChannelAsync(0, TimeSpan.FromMilliseconds(150))
+                var reading = await manager.AsyncCloseChannel(0, TimeSpan.FromMilliseconds(150))
                     .WaitAsync(TimeSpan.FromSeconds(3));
                 reading.Stage.Should().Be(CanCloseStage.DrainingNativeCalls);
                 reading.Generation.Should().BePositive();
@@ -96,14 +96,14 @@ namespace Allinone.Tests.Services
                 closes.Should().Be(0, "读取仍占用句柄");
                 readGate.Set();
                 await closeEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                var closing = await manager.CloseChannelAsync(0, TimeSpan.Zero);
+                var closing = await manager.AsyncCloseChannel(0, TimeSpan.Zero);
                 closing.Stage.Should().Be(CanCloseStage.ClosingHandle);
                 closing.Generation.Should().Be(reading.Generation);
                 closes.Should().Be(1);
                 service.GetConnectedChannels().Should().Equal(0);
                 cts.Token.IsCancellationRequested.Should().BeTrue();
                 closeGate.Set();
-                (await manager.CloseChannelAsync(0, TimeSpan.FromSeconds(3))).Stage.Should().Be(CanCloseStage.Closed);
+                (await manager.AsyncCloseChannel(0, TimeSpan.FromSeconds(3))).Stage.Should().Be(CanCloseStage.Closed);
                 closes.Should().Be(1);
                 service.GetConnectedChannels().Should().BeEmpty();
             }
@@ -139,11 +139,11 @@ namespace Allinone.Tests.Services
             var factory = new Mock<ICanServiceFactory>();
             factory.Setup(f => f.GetOrCreate(CanHardwareType.KVASER)).Returns(service);
             using var manager = new CanServiceManager(factory.Object);
-            var first = manager.DisconnectChannelAsync(0);
+            var first = manager.AsyncDisconnectChannel(0);
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                (await manager.CloseChannelAsync(1, TimeSpan.FromSeconds(3))).Stage.Should().Be(CanCloseStage.Closed);
+                (await manager.AsyncCloseChannel(1, TimeSpan.FromSeconds(3))).Stage.Should().Be(CanCloseStage.Closed);
                 closed.Should().Equal(6789);
                 manager.GetCloseStatus(0)!.Stage.Should().Be(CanCloseStage.ClosingHandle);
             }
@@ -174,14 +174,14 @@ namespace Allinone.Tests.Services
             try
             {
                 // 关闭卡住：调用方在有限时间内得到“关闭未确认”，而不是永久挂起。
-                var failure = await Assert.ThrowsAsync<CanServiceException>(() => service.DisconnectAsync(0));
+                var failure = await Assert.ThrowsAsync<CanServiceException>(() => service.AsyncDisconnect(0));
                 failure.Message.Should().Contain("关闭未确认");
                 service.GetConnectedChannels().Should().Equal(0);
                 closes.Should().Be(1, "关闭事务已提交但尚未完成");
 
                 // 恢复后重试应加入同一次关闭事务，而不是再次 canClose。
                 timeoutField.SetValue(service, TimeSpan.FromSeconds(2));
-                var retry = service.DisconnectAsync(0);
+                var retry = service.AsyncDisconnect(0);
                 closeGate.Set();
                 await retry;
                 service.GetConnectedChannels().Should().BeEmpty();
@@ -215,7 +215,7 @@ namespace Allinone.Tests.Services
             causes[0].Should().BeSameAs(primary);
             Assert.IsType<CanServiceException>(causes[1]).ErrorCode.Should().Be((int)Canlib.canStatus.canERR_DRIVER);
             service.GetConnectedChannels().Should().Contain(1);
-            await service.DisconnectAsync(1);
+            await service.AsyncDisconnect(1);
             handles.Should().Equal(4321, 4321);
             service.GetConnectedChannels().Should().NotContain(1);
         }
@@ -234,11 +234,11 @@ namespace Allinone.Tests.Services
                 };
                 typeof(KvaserCanService).GetField("_closeHandle", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .SetValue(service, close);
-                var failure = await Assert.ThrowsAsync<CanServiceException>(() => service.DisconnectAsync(0));
+                var failure = await Assert.ThrowsAsync<CanServiceException>(() => service.AsyncDisconnect(0));
                 failure.ErrorCode.Should().Be((int)Canlib.canStatus.canERR_DRIVER);
                 service.GetConnectedChannels().Should().Equal(0);
                 cts.Token.IsCancellationRequested.Should().BeTrue();
-                await service.DisconnectAsync(0);
+                await service.AsyncDisconnect(0);
                 handles.Should().Equal(12345, 12345);
                 service.GetConnectedChannels().Should().BeEmpty();
             }
@@ -279,7 +279,7 @@ namespace Allinone.Tests.Services
             var message = new CanMessage(0, 0, 0x123, data, CanDirectionType.Tx,
                 CanFrameFormat.CANFD, isCanFd: true);
 
-            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+            var transmit = typeof(KvaserCanService).GetMethod("AsyncOnTransmit", flags,
                 [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
             var result = await (Task<TransmitResult>)transmit.Invoke(
                 service, [0, message, CanSendOptions.Default, CancellationToken.None])!;
@@ -310,7 +310,7 @@ namespace Allinone.Tests.Services
             typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
 
             var message = new CanMessage(0, 0, 0x123, new byte[] { 1, 2, 3, 4, 5 }, CanDirectionType.Tx);
-            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+            var transmit = typeof(KvaserCanService).GetMethod("AsyncOnTransmit", flags,
                 [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
             var result = await (Task<TransmitResult>)transmit.Invoke(
                 service, [0, message, CanSendOptions.Default, CancellationToken.None])!;
@@ -332,7 +332,7 @@ namespace Allinone.Tests.Services
                 (Func<int, int, byte[], int, int, Canlib.canStatus>)((_, _, _, _, _) => Canlib.canStatus.canOK));
 
             var message = new CanMessage(0, 0, 0x123, new byte[] { 1, 2, 3 }, CanDirectionType.Tx);
-            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+            var transmit = typeof(KvaserCanService).GetMethod("AsyncOnTransmit", flags,
                 [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
             var task = (Task<TransmitResult>)transmit.Invoke(
                 service, [0, message, CanSendOptions.RequireAck(1000), CancellationToken.None])!;
@@ -359,7 +359,7 @@ namespace Allinone.Tests.Services
                 (Func<int, int, byte[], int, int, Canlib.canStatus>)((_, _, _, _, _) => Canlib.canStatus.canOK));
 
             var message = new CanMessage(0, 0, 0x124, new byte[] { 1 }, CanDirectionType.Tx);
-            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+            var transmit = typeof(KvaserCanService).GetMethod("AsyncOnTransmit", flags,
                 [typeof(int), typeof(CanMessage), typeof(CanSendOptions), typeof(CancellationToken)])!;
             var result = await ((Task<TransmitResult>)transmit.Invoke(
                 service, [0, message, CanSendOptions.RequireAck(50), CancellationToken.None])!)
@@ -703,9 +703,9 @@ namespace Allinone.Tests.Services
             var reader = typeof(KvaserCanService).GetField("_frameReader", fields)!;
             reader.SetValue(service, read.Method.CreateDelegate(reader.FieldType, read.Target));
 
-            await service.StartReceiveAsync(0);
+            await service.AsyncStartReceive(0);
             await deliveredSignal.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            await service.StopReceiveAsync(0);
+            await service.AsyncStopReceive(0);
 
             delivered.Should().HaveCount(2, "NERR / overrun 标志不得导致正常帧被丢弃");
             delivered.Select(m => m.Id).Should().BeEquivalentTo(new uint[] { 0x123, 0x124 });
@@ -745,7 +745,7 @@ namespace Allinone.Tests.Services
 
             var message = new CanMessage(0, 0, 0x123, Array.Empty<byte>(), CanDirectionType.Tx,
                 isRemoteFrame: true, dlc: 8);
-            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+            var transmit = typeof(KvaserCanService).GetMethod("AsyncOnTransmit", flags,
                 [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
             var result = await (Task<TransmitResult>)transmit.Invoke(
                 service, [0, message, CancellationToken.None])!;
@@ -773,12 +773,12 @@ namespace Allinone.Tests.Services
             };
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             typeof(KvaserCanService).GetField("_writeFrame", flags)!.SetValue(service, write);
-            var transmit = typeof(KvaserCanService).GetMethod("OnTransmitAsync", flags,
+            var transmit = typeof(KvaserCanService).GetMethod("AsyncOnTransmit", flags,
                 [typeof(int), typeof(CanMessage), typeof(CancellationToken)])!;
             var frame = new CanMessage(0, 0, 1, new byte[] { 1 }, CanDirectionType.Tx);
             var pending = (Task<TransmitResult>)transmit.Invoke(service, [0, frame, CancellationToken.None])!;
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var close = service.DisconnectAsync(0);
+            var close = service.AsyncDisconnect(0);
             try
             {
                 cts.IsCancellationRequested.Should().BeTrue();
@@ -802,7 +802,7 @@ namespace Allinone.Tests.Services
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            var method = typeof(KvaserCanService).GetMethod("DisconnectHardwareAsync",
+            var method = typeof(KvaserCanService).GetMethod("AsyncDisconnectHardware",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             var task = (Task)method.Invoke(service, [0, cts.Token])!;
 
@@ -820,7 +820,7 @@ namespace Allinone.Tests.Services
             var service = new KvaserCanService(_logMock.Object);
             // 未注入任何通道：TryGetValue 失败 → 直接返回
 
-            var method = typeof(KvaserCanService).GetMethod("DisconnectHardwareAsync",
+            var method = typeof(KvaserCanService).GetMethod("AsyncDisconnectHardware",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             var task = (Task)method.Invoke(service, [0, CancellationToken.None])!;
 
@@ -833,7 +833,7 @@ namespace Allinone.Tests.Services
         {
             var (service, rtCts, _, _) = CreateServiceWithInjectedChannel();
 
-            var method = typeof(KvaserCanService).GetMethod("DisconnectHardwareAsync",
+            var method = typeof(KvaserCanService).GetMethod("AsyncDisconnectHardware",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             var task = (Task)method.Invoke(service, [0, CancellationToken.None])!;
 

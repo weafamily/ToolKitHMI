@@ -20,7 +20,7 @@ namespace Allinone.Tests.ViewModels
 {
     /// <summary>
     /// HWA 代码页解析委托测试（P1-18 重构后）。
-    /// 验证：ViewModel 正确委托 IHwaCodeGenService.ParseAsync 解析文件，
+    /// 验证：ViewModel 正确委托 IHwaCodeGenService.AsyncParse 解析文件，
     /// 并将返回的 HwaParseResult.Members 填充到 ObservableCollection；
     /// HasEnums/状态文本随结果正确更新。
     /// </summary>
@@ -36,7 +36,7 @@ namespace Allinone.Tests.ViewModels
         public HwaParseBackgroundTests()
         {
             _canIdConfigProviderMock
-                .Setup(p => p.LoadAsync(It.IsAny<CancellationToken>()))
+                .Setup(p => p.AsyncLoad(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HwaCanIdConfigLoadResult
                 {
                     Config = HwaCanIdConfig.Default,
@@ -56,13 +56,13 @@ namespace Allinone.Tests.ViewModels
 
         private static Task InvokeParseAsync(HwaCodeGenerationViewModel vm)
         {
-            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteParseAsync",
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("AsyncExecuteParse",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             return (Task)method.Invoke(vm, null)!;
         }
 
         [Fact]
-        public async Task ExecuteParseAsync_DelegatesToService_AndFillsMembers()
+        public async Task AsyncExecuteParse_DelegatesToService_AndFillsMembers()
         {
             var expectedMembers = new List<EnumMemberModel>
             {
@@ -73,7 +73,7 @@ namespace Allinone.Tests.ViewModels
             IReadOnlyList<string>? capturedHeaderFiles = null;
             IReadOnlyList<string>? capturedCFiles = null;
 
-            _codeGenServiceMock.Setup(s => s.ParseAsync(
+            _codeGenServiceMock.Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -106,9 +106,9 @@ namespace Allinone.Tests.ViewModels
         }
 
         [Fact]
-        public async Task ExecuteParseAsync_EmptyResult_SetsStatusAndNoEnums()
+        public async Task AsyncExecuteParse_EmptyResult_SetsStatusAndNoEnums()
         {
-            _codeGenServiceMock.Setup(s => s.ParseAsync(
+            _codeGenServiceMock.Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -140,7 +140,7 @@ namespace Allinone.Tests.ViewModels
             File.WriteAllText(tempHeader2, "typedef enum { OUT_A } OUTPUTS_ENUM;");
 
             IReadOnlyList<string>? capturedHeaders = null;
-            _codeGenServiceMock.Setup(s => s.ParseAsync(
+            _codeGenServiceMock.Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))
@@ -202,7 +202,7 @@ namespace Allinone.Tests.ViewModels
 
         private static Task InvokeGenerateAsync(HwaCodeGenerationViewModel vm)
         {
-            var method = typeof(HwaCodeGenerationViewModel).GetMethod("ExecuteGenerateAsync",
+            var method = typeof(HwaCodeGenerationViewModel).GetMethod("AsyncExecuteGenerate",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             return (Task)method.Invoke(vm, null)!;
         }
@@ -221,7 +221,7 @@ namespace Allinone.Tests.ViewModels
 
         /// <summary>后台化生成：Generate 在非 UI 线程执行、结果回写 GeneratedCode、IsBusy 回落。</summary>
         [Fact]
-        public async Task ExecuteGenerateAsync_BackgroundThread_FillsGeneratedCodeAndResetsBusy()
+        public async Task AsyncExecuteGenerate_BackgroundThread_FillsGeneratedCodeAndResetsBusy()
         {
             int? generatedThreadId = null;
             int invokeThreadId = Thread.CurrentThread.ManagedThreadId;
@@ -316,7 +316,7 @@ namespace Allinone.Tests.ViewModels
 
             // 统计解析次数：首次解析 + 宏展开开关切换触发的重解析
             var parseCalls = 0;
-            _codeGenServiceMock.Setup(s => s.ParseAsync(
+            _codeGenServiceMock.Setup(s => s.AsyncParse(
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<IReadOnlyList<string>>(),
                     It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()))

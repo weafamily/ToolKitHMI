@@ -29,7 +29,7 @@ namespace Allinone.Tests.Services
             var path = CreateSignalListWorkbook();
             var svc = new CddSignalSplitterService(_logMock.Object);
 
-            var result = await svc.SplitByCddModuleAsync(path);
+            var result = await svc.AsyncSplitByCddModule(path);
 
             // 正向：两个 CDD 模块均被识别，按首次出现顺序稳定排列
             result.ModuleNames.Should().ContainInOrder("CDD_E2", "CDD_BMS");
@@ -56,7 +56,7 @@ namespace Allinone.Tests.Services
             var path = CreateSignalListWorkbook();
             var svc = new CddSignalSplitterService(_logMock.Object);
 
-            var result = await svc.SplitByCddModuleAsync(path);
+            var result = await svc.AsyncSplitByCddModule(path);
 
             // 反向：Remark 无 #CDD_XXX# 标记的信号保留为未分类（不丢失，便于审计）
             result.UnclassifiedCount.Should().Be(1);
@@ -73,7 +73,7 @@ namespace Allinone.Tests.Services
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            var act = async () => await svc.SplitByCddModuleAsync(path, cts.Token);
+            var act = async () => await svc.AsyncSplitByCddModule(path, cts.Token);
 
             await act.Should().ThrowAsync<OperationCanceledException>();
         }

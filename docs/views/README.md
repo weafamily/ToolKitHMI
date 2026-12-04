@@ -49,7 +49,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 | `ICanServiceManager` | Services/Can/Abstractions | CAN 门面：连接/断开/发送/观察者/快照/硬件切换 | CAN/UDS/输入/输出/模拟页 |
 | `ICanService` / `ICanTransmitter` | Services/Can/Abstractions | 硬件服务契约 | CanServiceManager |
 | `ICanMessageObserver` | Services/Can/Abstractions | CAN 报文观察者（OnMessageReceived/OnChannelStatusChanged） | 各监控页 |
-| `IUdsProtocolStack` | Services/Uds/Interfaces | UDS 协议栈门面（ExecuteAsync/ChangeSession/TP/事件） | UDS 页 |
+| `IUdsProtocolStack` | Services/Uds/Interfaces | UDS 协议栈门面（AsyncExecute/ChangeSession/TP/事件） | UDS 页 |
 | `ICanControllerAdapter` | Services/Uds/Interfaces | UDS 层 CAN 适配（Send/Receive/帧缓存） | UdsProtocolStack |
 | `IUdsConfigService` | Services/Uds/Abstractions  | UDS 配置仓储（Load/Save/Export 模板） | UDS 页 |
 | `IE2SignalPipelineService` | Services/Excel/Abstractions | E2 信号解析管道 | EprmSignalMapping 页 |
@@ -118,7 +118,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 
 ### 6.3 数据驱动测试约定
 
-- **配置注入可选两种方式**：① 注入 `IJsonConfigLoader` 替身直接控制加载结果（完全隔离，推荐）；② 走真实文件——三个数据页默认只加载内嵌资源（`LoadAsync`），外部文件仅在页面右键菜单选定后经 `LoadFromFileAsync` 读取，测试可直接调用 `ReloadConfigurationAsync(路径)` 驱动；配置驱动用例可注入内嵌读取替身供给大体量 JSON（参照 `TestInfrastructure/DataPageConfigFixture.cs` 生成 10000 信号），并行写文件用例须靠 Collection 串行化避免互相污染。
+- **配置注入可选两种方式**：① 注入 `IJsonConfigLoader` 替身直接控制加载结果（完全隔离，推荐）；② 走真实文件——三个数据页默认只加载内嵌资源（`AsyncLoad`），外部文件仅在页面右键菜单选定后经 `AsyncLoadFromFile` 读取，测试可直接调用 `AsyncReloadConfiguration(路径)` 驱动；配置驱动用例可注入内嵌读取替身供给大体量 JSON（参照 `TestInfrastructure/DataPageConfigFixture.cs` 生成 10000 信号），并行写文件用例须靠 Collection 串行化避免互相污染。
 - **编码**：所有样例文件 UTF-8 无 BOM；Excel 样例可用 ClosedXml 在测试内生成，也可手工维护样例文件。
-- **断言风格**：卡片颜色比较 `SolidColorBrush.Color` 值而非引用；PWM 随机占空比只能断言区间 `[1,100]`；异步收敛用 `WaitUntilAsync` 轮询而非固定 `Task.Delay`；`async void OnNavigatedTo` 无法 await，以 `Cards.Count`/`AttachObserver` 次数/`SendAsync` 次数轮询收敛。
-- **验收点映射**：各视图文档 §6.1 的 AC/TC 编号表（共约 270 条）逐条对应一个可执行用例；§6.2 边界异常场景补充非法输入样例；§6.3 已标注 mock 点与当前覆盖缺口（如 FD/BRS 联动、JSON 页 `ExecuteParseAsync` 状态机、发送路径等），作为后续用例补齐清单。
+- **断言风格**：卡片颜色比较 `SolidColorBrush.Color` 值而非引用；PWM 随机占空比只能断言区间 `[1,100]`；异步收敛用 `WaitUntilAsync` 轮询而非固定 `Task.Delay`；`async void OnNavigatedTo` 无法 await，以 `Cards.Count`/`AttachObserver` 次数/`AsyncSend` 次数轮询收敛。
+- **验收点映射**：各视图文档 §6.1 的 AC/TC 编号表（共约 270 条）逐条对应一个可执行用例；§6.2 边界异常场景补充非法输入样例；§6.3 已标注 mock 点与当前覆盖缺口（如 FD/BRS 联动、JSON 页 `AsyncExecuteParse` 状态机、发送路径等），作为后续用例补齐清单。
