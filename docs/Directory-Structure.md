@@ -175,8 +175,7 @@ Allinone.sln
 | 架构/域文档 | `docs/{域}/` 或 `docs/` 根 | 域架构总览 `XXX_ARCHITECTURE.md`（UPPER_SNAKE）；其他设计/合规/记录 `Xxx-Yyy.md` |
 | 样式说明文档 | `docs/styles/` | `XxxStyles_README.md` |
 | 使用指南 | `docs/guides/` | `UsageGuide-Xxx.md` |
-| Agent 按任务读取的项目规范（沿用 AGENTS § 编号） | `docs/agent/` | `Xxx-Rules.md` |
-| Devin 项目技能入口（工具发现所需的元数据，非业务文档） | `.devin/skills/{技能名}/` | `SKILL.md`；该目录按工具约定允许只有一个入口 |
+| Agent 工程/质量/协议/UI 规则 | `docs/agent/` | `Xxx-Rules.md` |
 | 实施计划 / 计划模板 | `docs/` 根 | `Xxx-Plan.md` / `Plan-Template.md` |
 | 外部参考文件（DBC/PDF 等） | `TestResources/{用途}/` | 按来源分子目录 |
 
@@ -236,6 +235,6 @@ Allinone.sln
 
 ## 八、与 AGENTS.md 的联动
 
-- AGENTS.md §0.3（解决方案结构）引用本规范作为目录约束源
-- AGENTS.md §1.3（文件组织）的一类型一文件规则继续有效；本规范不放松任何既有规则，仅补充**落位**维度
-- 本规范修订时同步更新 AGENTS.md 版本引用（联动 §11.1 文档一致性）
+- AGENTS.md AGT-05（新增文件先归位）引用本规范作为目录约束源
+- AGENTS.md AGT-05 与 §3 行为路由不放松既有规则，仅补充**落位**维度；一类型一文件规则仍由 Engineering §1.3 约束
+- 本规范修订时同步更新 AGENTS.md 的 AGT-05 与路由表引用（联动 Quality §11.1 文档一致性）
