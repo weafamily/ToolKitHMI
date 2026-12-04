@@ -1003,9 +1003,72 @@ namespace Allinone.Tests.Services
                 "未命中预置项时回退裸 bps（canSetBusParamsFd 同样接受 bit/s）");
         }
 
-        /// <summary>仅收集报文，用于验证接收循环是否丢帧。</summary>
-        private sealed class CollectingObserver : ICanMessageObserver
+        private static long InvokeComputeTimestampDeltaTicks(long timestamp, long previous)
+            => (long)typeof(KvaserCanService)
+                .GetMethod("ComputeTimestampDeltaTicks", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, new object[] { timestamp, previous })!;
+
+        [Fact]
+        public void ComputeTimestampDeltaTicks_NormalForward()
         {
+            InvokeComputeTimestampDeltaTicks(2_000, 1_000).Should().Be(1_000L);
+        }
+
+        [Fact]
+        public void ComputeTimestampDeltaTicks_ForwardBeyondSigned32Bit_IsNotRegression()
+        {
+            // 实测样本：prev=140,048,522 -> ts=3,284,638,313（约 8.7 小时，超过 2^31 tick）
+            long delta = InvokeComputeTimestampDeltaTicks(3_284_638_313, 140_048_522);
+            delta.Should().Be(3_144_589_791L);
+            delta.Should().BePositive("前进超过 2^31 tick 不得被误判为回退");
+        }
+
+        [Fact]
+        public void ComputeTimestampDeltaTicks_Uint32Wrap_CountsAsForward()
+        {
+            // 计数器回绕：4,294,967,000 -> 500，实际前进 796 tick
+            InvokeComputeTimestampDeltaTicks(500, 4_294_967_000).Should().Be(796L);
+        }
+
+        [Fact]
+        public void ComputeTimestampDeltaTicks_RealRegression_ReturnsNegative()
+        {
+            // 实测样本：prev=1,610,540,351 -> ts=983,805,350
+            InvokeComputeTimestampDeltaTicks(983_805_350, 1_610_540_351).Should().Be(-626_735_001L);
+        }
+
+        [Fact]
+        public void WaitForCallbacksQuiescent_ReturnsFalseWhenCallbackStillInFlight()
+        {
+            var (service, _, rtType, rt) = CreateServiceWithInjectedChannel();
+            _ = service;
+            rtType.GetField("InFlightCallbacks", BindingFlags.Instance | BindingFlags.Public)!
+                .SetValue(rt, 1L);
+
+            var method = typeof(KvaserCanService).GetMethod(
+                "WaitForCallbacksQuiescent", BindingFlags.Static | BindingFlags.NonPublic)!;
+            bool quiescent = (bool)method.Invoke(null, new object[] { rt })!;
+
+            quiescent.Should().BeFalse("在途回调未退出时不得释放回调对象");
+            rtType.GetField("InFlightCallbacks", BindingFlags.Instance | BindingFlags.Public)!
+                .SetValue(rt, 0L);
+        }
+
+        [Fact]
+        public void WaitForCallbacksQuiescent_ReturnsTrueWhenNoCallbackInFlight()
+        {
+            var (service, _, _, rt) = CreateServiceWithInjectedChannel();
+            _ = service;
+
+            var method = typeof(KvaserCanService).GetMethod(
+                "WaitForCallbacksQuiescent", BindingFlags.Static | BindingFlags.NonPublic)!;
+            bool quiescent = (bool)method.Invoke(null, new object[] { rt })!;
+
+            quiescent.Should().BeTrue("无在途回调时可正常释放");
+        }
+
+        /// <summary>仅收集报文，用于验证接收循环是否丢帧。</summary>
+        private sealed class CollectingObserver : ICanMessageObserver        {
             private readonly Action<CanMessage> _onMessage;
 
             public CollectingObserver(Action<CanMessage> onMessage) => _onMessage = onMessage;

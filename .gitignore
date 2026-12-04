@@ -371,6 +371,3 @@ FodyWeavers.xsd
 
 # TraeCode AI 工作目录（本地计划稿/会话产物，不入库——非项目产物）
 .trae/
-
-# Devin 本机权限配置（工具本地状态，不入库；.devin/skills 为项目技能入口，需入库）
-.devin/config.local.json

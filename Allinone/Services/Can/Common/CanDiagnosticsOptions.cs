@@ -128,6 +128,40 @@ namespace Allinone.Services.Can.Common
             ReadBool("ALLINONE_TOSUN_STAT_TRACE");
 
         /// <summary>
+        /// Kvaser 事件驱动接收开关（崩溃对照实验用）。
+        /// <para>
+        /// 默认启用事件唤醒；设置环境变量
+        /// <c>ALLINONE_KVASER_DISABLE_RX_NOTIFY=1</c> 后跳过事件注册，回退 1ms 轮询。
+        /// 用于排查 Kvaser 驱动崩溃是否与事件路径相关，不影响收发语义。
+        /// </para>
+        /// </summary>
+        public static bool KvaserRxNotifyDisabled { get; } =
+            ReadBool("ALLINONE_KVASER_DISABLE_RX_NOTIFY");
+
+        /// <summary>Kvaser RX 唤醒模式：驱动事件句柄（默认）。</summary>
+        public const string KvaserRxModeEvent = "event";
+        /// <summary>Kvaser RX 唤醒模式：kvSetNotifyCallback 托管回调。</summary>
+        public const string KvaserRxModeCallback = "callback";
+        /// <summary>Kvaser RX 唤醒模式：1ms 轮询。</summary>
+        public const string KvaserRxModePoll = "poll";
+
+        /// <summary>
+        /// Kvaser RX 唤醒模式选择，环境变量 <c>ALLINONE_KVASER_RX_MODE</c>：
+        /// <c>event</c>（默认，<c>canIOCTL_GET_EVENTHANDLE</c> + <c>WaitForSingleObject</c>，
+        /// 驱动高优先级线程不进入托管代码）、<c>callback</c>（<c>kvSetNotifyCallback</c>）、
+        /// <c>poll</c>（1ms 轮询）。非法值按 <c>event</c> 处理。
+        /// </summary>
+        public static string KvaserRxMode { get; } = ReadRxMode();
+
+        private static string ReadRxMode()
+        {
+            var raw = Environment.GetEnvironmentVariable("ALLINONE_KVASER_RX_MODE")?.Trim().ToLowerInvariant();
+            return raw is KvaserRxModeEvent or KvaserRxModeCallback or KvaserRxModePoll
+                ? raw
+                : KvaserRxModeEvent;
+        }
+
+        /// <summary>
         /// TOSUN 内部系统变量桥接开关：连接后枚举 <c>StatisticsCAN&lt;n&gt;.*</c> 系统变量，
         /// 探测控制器状态 / TEC / REC。
         /// <para>

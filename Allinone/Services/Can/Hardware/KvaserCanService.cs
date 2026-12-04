@@ -109,6 +109,11 @@ namespace Allinone.Services.Can.Hardware
         private readonly Func<int, Canlib.canStatus> _busOff = Canlib.canBusOff;
         // 最终释放仍未确认关闭时，宁可保留库引用与回调，也不让原生侧调用已回收的委托。
         private static readonly System.Collections.Concurrent.ConcurrentBag<ChannelRuntime> UnconfirmedHandles = new();
+        // 注销后仍无法确认驱动侧回调已静默时，把委托与信号量永久保活（进程级，数量有界）。
+        private static readonly List<(CanNotifyDelegate Callback, SemaphoreSlim Signal)> RetiredRxCallbacks = new();
+        private static readonly object _retiredRxCallbacksLock = new();
+        /// <summary>注销 RX 回调后等待在途回调退出的上限（毫秒）。</summary>
+        private const int CallbackQuiesceTimeoutMs = 200;
         // 直接调用驱动的等待预算。Manager 的观察预算独立于真实关闭任务。
         private TimeSpan _receiveExitTimeout = TimeSpan.FromSeconds(2);
 
@@ -141,9 +146,30 @@ namespace Allinone.Services.Can.Hardware
             public CanNotifyDelegate? NotifyCallback { get; set; }
             public bool EventDriven { get; set; }
 
+            /// <summary>正在驱动回调线程上执行的委托数（关闭时等待静默，Interlocked 访问）。</summary>
+            public long InFlightCallbacks;
+
+            /// <summary>事件句柄模式：驱动 RX 事件句柄（只等待，不得关闭）。</summary>
+            public IntPtr RxEventHandle;
+
+            /// <summary>事件句柄模式：等待线程（每通道一条，只做 WaitForSingleObject + 释放信号量）。</summary>
+            public Thread? RxEventThread;
+
+            /// <summary>事件句柄模式：等待线程停止源（Stop/Close 时取消；不释放，避免超时窗口内的竞态）。</summary>
+            public CancellationTokenSource? RxEventCts;
+
+            /// <summary>
+            /// 注销后未确认回调静默：ReleaseRuntime 不得释放委托/信号量，
+            /// 否则驱动高优先级线程可能回调到已回收对象。
+            /// </summary>
+            public bool CallbackMustBeRetained;
+
             // ── 硬件时间戳刻度（每通道可回读实际值；换算统一交给 CanTimestampMapper）──
             /// <summary>本通道硬件时间戳刻度（微秒/计数），默认 1000；连接时按实际回读值覆盖。</summary>
             public int TimerScaleUs = DefaultTimerScaleUs;
+
+            /// <summary>时间戳修正告警最近一次落盘的 Stopwatch 时刻（告警按 10 秒限频）。</summary>
+            public long LastTimestampWarnTicks;
 
             // ── WaitForAck：TXACK 回送匹配（等待在原生临界区之外进行）──
             /// <summary>连接时 canIOCTL_SET_TXACK 是否成功；失败则 WaitForAck 降级为 Queued。</summary>
@@ -182,6 +208,9 @@ namespace Allinone.Services.Can.Hardware
 
             /// <summary>低 ID（≤0x00F）投递条目数（有界全量日志用：定位 0x000/0x003 来源）。</summary>
             public long LowIdFrames;
+
+            /// <summary>空载荷（dlc=0）投递条目数（有界全量日志用：定位总线上不存在的 phantom ID）。</summary>
+            public long EmptyPayloadFrames;
 
             /// <summary>硬件时间戳回退超过 1 秒、改用到达时刻修正后投递的条目数（诊断）。</summary>
             public long TimestampCorrections;
@@ -336,6 +365,25 @@ namespace Allinone.Services.Can.Hardware
         // 使 TEC 成为可采信的"自身发送错误"判据。
         [DllImport("canlib32.dll", EntryPoint = "canReadErrorCounters")]
         private static extern int canReadErrorCountersNative(int handle, out int txErr, out int rxErr, out int overErr);
+
+        // ── 原生 canIOCTL_GET_EVENTHANDLE 直通（P/Invoke）──
+        // buf 需接收一个 HANDLE（指针宽度），不能复用上面 4 字节 ref int 的直通签名。
+        // 官方文档：该句柄只能传给 WaitForXXX，不得自行 Set/Reset，也不得 CloseHandle。
+        [DllImport("canlib32.dll", EntryPoint = "canIoCtl")]
+        private static extern int canIoCtlGetEventHandleNative(int handle, uint func, out IntPtr buf, uint buflen);
+
+        // ── 驱动 RX 事件句柄的直接等待（事件句柄接收模式）──
+        // 等待线程只阻塞在 WaitForSingleObject，驱动高优先级线程不进入托管代码。
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+        private static readonly uint CanIoctlGetEventHandle = (uint)Canlib.canIOCTL_GET_EVENTHANDLE;
+        private const uint WaitObject0 = 0x00000000;
+        private const uint WaitTimeout = 0x00000102;
+        /// <summary>事件等待线程单次阻塞上限：用于周期性检查取消，保证 Stop/Close 能及时退出。</summary>
+        private const int RxEventWaitTimeoutMs = 100;
+        /// <summary>停止事件等待线程时的 Join 上限。</summary>
+        private const int RxEventThreadJoinTimeoutMs = 1000;
 
         /// <summary>DLC=0 时用于原生封送的非空缓冲（避免空数组指针语义差异）。</summary>
         private static readonly byte[] s_emptyTxBuffer = new byte[1];
@@ -1062,8 +1110,33 @@ namespace Allinone.Services.Can.Hardware
                     _log?.Warn($"[Kvaser] Ch{channel} {operation} 异常: {ex.Message}，继续关闭句柄");
                 }
             }
+            // 事件句柄模式：必须在注销/关闭句柄之前停止等待线程，避免句柄销毁后仍有 WaitForSingleObject 挂起。
+            StopRxEventWait(rt, $"close ch{channel}");
+
             if (rt.NotifyCallback != null)
-                TryCleanup("注销 RX", () => SetNotifyCallbackNative(rt.Handle, null, IntPtr.Zero, 0));
+            {
+                // 官方示例注销时使用与注册相同的 notifyFlags。
+                int unregisterCode = -1;
+                try
+                {
+                    unregisterCode = SetNotifyCallbackNative(rt.Handle, null, IntPtr.Zero, CanNotifyRx);
+                    if (unregisterCode != 0)
+                        _log?.Warn($"[Kvaser] Ch{channel} 注销 RX 返回 {unregisterCode}，继续关闭句柄");
+                }
+                catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                {
+                    _log?.Warn($"[Kvaser] Ch{channel} 注销 RX 异常: {ex.Message}，继续关闭句柄");
+                }
+
+                // 驱动不保证注销返回时回调线程已静默：等待在途回调退出；
+                // 未确认（注销失败或仍有余量）时保留委托与信号量，避免原生线程回调到已回收对象。
+                if (unregisterCode != 0 || !WaitForCallbacksQuiescent(rt))
+                {
+                    rt.CallbackMustBeRetained = true;
+                    _log?.Warn($"[Kvaser] Ch{channel} 注销 RX 后仍有在途回调 " +
+                               $"{Interlocked.Read(ref rt.InFlightCallbacks)} 个，保留回调对象防止悬空");
+                }
+            }
             TryCleanup("canBusOff", () => (int)_busOff(rt.Handle));
             report?.Invoke(CanCloseStage.ClosingHandle);
             var status = _closeHandle(rt.Handle);
@@ -1074,11 +1147,43 @@ namespace Allinone.Services.Can.Hardware
                     (int)status, "Kvaser", CanErrorDomain.Kvaser);
         }
 
+        /// <summary>
+        /// 注销回调后等待驱动侧在途回调归零（有界自旋）。
+        /// 返回 false 表示超时仍有回调在执行，调用方必须保留委托对象。
+        /// </summary>
+        private static bool WaitForCallbacksQuiescent(ChannelRuntime rt)
+        {
+            long deadline = Stopwatch.GetTimestamp()
+                + (long)(CallbackQuiesceTimeoutMs / 1000.0 * Stopwatch.Frequency);
+            while (Interlocked.Read(ref rt.InFlightCallbacks) > 0)
+            {
+                if (Stopwatch.GetTimestamp() >= deadline)
+                    return false;
+                Thread.Sleep(1);
+            }
+            return true;
+        }
+
         private static void ReleaseRuntime(ChannelRuntime rt)
         {
-            GC.KeepAlive(rt.NotifyCallback);
-            rt.NotifyCallback = null;
-            rt.RxSignal?.Dispose();
+            if (rt.CallbackMustBeRetained)
+            {
+                // 驱动可能仍持有回调函数指针：委托与信号量保活到进程退出，不释放、不 Dispose。
+                var callback = rt.NotifyCallback;
+                if (callback != null)
+                {
+                    lock (_retiredRxCallbacksLock)
+                        RetiredRxCallbacks.Add((callback, rt.RxSignal!));
+                    rt.NotifyCallback = null;
+                    rt.RxSignal = null;
+                }
+            }
+            else
+            {
+                GC.KeepAlive(rt.NotifyCallback);
+                rt.NotifyCallback = null;
+                rt.RxSignal?.Dispose();
+            }
             rt.ReceiveCts?.Dispose();
             rt.Cts?.Dispose();
         }
@@ -1185,20 +1290,183 @@ namespace Allinone.Services.Can.Hardware
         }
 
         /// <summary>
-        /// P1-3：注册 CANlib RX 事件。成功返回 true；失败/单测注入时返回 false 并回退轮询。
-        /// 回调只释放信号量，不做任何原生调用或业务处理。
+        /// 计算相邻两帧硬件时间戳的有符号差值（tick，正数=前进，负数=回退）。
+        /// <para>
+        /// 先按 64 位比较前后值，避免"单次前进超过 2^31 tick"被 32 位有符号差值误判为回退
+        /// （10µs 刻度下 2^31 tick 仅约 5.96 小时，实测虚拟驱动会发生这种跳变）；
+        /// 仅当新值确实小于基准时，才按 32 位回绕规则区分"计数器回绕"与"真回退"。
+        /// </para>
+        /// </summary>
+        internal static long ComputeTimestampDeltaTicks(long timestamp, long previous)
+        {
+            if (timestamp >= previous)
+                return timestamp - previous;
+
+            // 新值小于基准：无符号 32 位差值落在高半区视为回退，落在低半区视为计数器回绕。
+            uint wrapDelta = unchecked((uint)timestamp - (uint)previous);
+            return wrapDelta < 0x80000000u
+                ? wrapDelta
+                : -(long)((uint)previous - (uint)timestamp);
+        }
+
+        /// <summary>
+        /// P1-3：启用 RX 唤醒。按 <c>ALLINONE_KVASER_RX_MODE</c> 选择：
+        /// <c>event</c>（默认，驱动事件句柄 + WaitForSingleObject，驱动线程不进入托管代码）、
+        /// <c>callback</c>（kvSetNotifyCallback）、<c>poll</c>（1ms 轮询，兼容旧开关）。
+        /// 成功返回 true；失败/单测注入时返回 false 并回退轮询。
         /// </summary>
         private bool TryEnableRxNotify(int channel, ChannelRuntime rt)
         {
             if (_frameReader != null)
                 return false; // 单测脚本帧源没有真实事件，保持轮询路径
 
+            if (rt.RxEventThread is { IsAlive: true })
+                return true; // 同一句柄重复 StartReceive：复用已有等待线程
+
+            string mode = CanDiagnosticsOptions.KvaserRxNotifyDisabled
+                ? CanDiagnosticsOptions.KvaserRxModePoll
+                : CanDiagnosticsOptions.KvaserRxMode;
+
+            if (mode == CanDiagnosticsOptions.KvaserRxModePoll)
+            {
+                _log?.Info($"[Kvaser] 通道 {channel} RX 唤醒模式=轮询（1ms），未注册驱动事件");
+                return false;
+            }
+
+            if (mode != CanDiagnosticsOptions.KvaserRxModeCallback && TryEnableRxEventWait(channel, rt))
+                return true;
+
+            return TryEnableRxCallback(channel, rt);
+        }
+
+        /// <summary>
+        /// 事件句柄模式：<c>canIOCTL_GET_EVENTHANDLE</c> 取得驱动事件，
+        /// 专用后台线程阻塞等待后释放信号量（驱动高优先级线程不进入托管代码）。
+        /// </summary>
+        private bool TryEnableRxEventWait(int channel, ChannelRuntime rt)
+        {
+            IntPtr evt = IntPtr.Zero;
+            try
+            {
+                int code = RunNative(channel, () =>
+                {
+                    int rc = canIoCtlGetEventHandleNative(
+                        rt.Handle, CanIoctlGetEventHandle, out IntPtr handle, (uint)IntPtr.Size);
+                    evt = handle;
+                    return rc;
+                });
+
+                if (code != 0 || evt == IntPtr.Zero)
+                {
+                    _log?.Warn($"[Kvaser] 通道 {channel} 获取 RX 事件句柄失败(code={code}, handle=0x{evt:X})，回退回调模式");
+                    return false;
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _log?.Warn($"[Kvaser] canIOCTL_GET_EVENTHANDLE 不可用，通道 {channel} 回退回调模式");
+                return false;
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                _log?.Warn($"[Kvaser] 通道 {channel} 获取 RX 事件句柄异常: {ex.Message}，回退回调模式");
+                return false;
+            }
+
+            var signal = new SemaphoreSlim(0, 1);
+            var cts = new CancellationTokenSource();
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    while (!cts.IsCancellationRequested)
+                    {
+                        uint waitResult = WaitForSingleObject(evt, RxEventWaitTimeoutMs);
+                        if (cts.IsCancellationRequested)
+                            break;
+
+                        if (waitResult == WaitObject0)
+                        {
+                            try { signal.Release(); }
+                            catch (SemaphoreFullException) { /* 已有未消费唤醒，合并即可 */ }
+                            catch (ObjectDisposedException) { break; }
+                        }
+                        else if (waitResult != WaitTimeout)
+                        {
+                            // WAIT_FAILED / WAIT_ABANDONED：句柄失效，事件不再可用。
+                            _log?.Warn($"[Kvaser] 通道 {channel} RX 事件等待返回 0x{waitResult:X}，等待线程退出");
+                            break;
+                        }
+                    }
+                }
+                catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                {
+                    _log?.Warn($"[Kvaser] 通道 {channel} RX 事件等待线程异常退出: {ex.Message}");
+                }
+            })
+            {
+                IsBackground = true,
+                Name = $"KvaserRxEvent{channel}",
+            };
+
+            rt.RxEventHandle = evt;
+            rt.RxEventCts = cts;
+            rt.RxEventThread = thread;
+            rt.RxSignal = signal;
+            rt.EventDriven = true;
+
+            thread.Start();
+            _log?.Info($"[Kvaser] 通道 {channel} RX 唤醒模式=事件句柄（canIOCTL_GET_EVENTHANDLE + WaitForSingleObject）");
+            return true;
+        }
+
+        /// <summary>停止事件句柄等待线程（关闭句柄前必须调用，句柄销毁后不得再等待）。</summary>
+        private void StopRxEventWait(ChannelRuntime rt, string reason)
+        {
+            var thread = rt.RxEventThread;
+            var cts = rt.RxEventCts;
+            if (thread == null && cts == null)
+                return;
+
+            try { cts?.Cancel(); }
+            catch (ObjectDisposedException) { }
+
+            if (thread != null && thread.IsAlive)
+            {
+                try
+                {
+                    if (!thread.Join(RxEventThreadJoinTimeoutMs))
+                    {
+                        _log?.Warn($"[Kvaser] RX 事件等待线程未在 {RxEventThreadJoinTimeoutMs}ms 内退出（{reason}），" +
+                                   "继续关闭存在句柄失效风险");
+                    }
+                }
+                catch (ThreadStateException) { }
+            }
+
+            rt.RxEventThread = null;
+            rt.RxEventCts = null;
+            rt.RxEventHandle = IntPtr.Zero;
+        }
+
+        /// <summary>回调模式：kvSetNotifyCallback 注册托管回调，回调只释放信号量。</summary>
+        private bool TryEnableRxCallback(int channel, ChannelRuntime rt)
+        {
             var signal = new SemaphoreSlim(0, 1);
             CanNotifyDelegate callback = (_, __, ___) =>
             {
-                try { signal.Release(); }
-                catch (SemaphoreFullException) { /* 已有未消费唤醒，合并即可 */ }
-                catch (ObjectDisposedException) { /* 通道关闭与回调竞态 */ }
+                // 统计在途回调数：关闭时先注销再等待归零，未归零则永久保活委托。
+                Interlocked.Increment(ref rt.InFlightCallbacks);
+                try
+                {
+                    try { signal.Release(); }
+                    catch (SemaphoreFullException) { /* 已有未消费唤醒，合并即可 */ }
+                    catch (ObjectDisposedException) { /* 通道关闭与回调竞态 */ }
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref rt.InFlightCallbacks);
+                }
             };
 
             try
@@ -1208,6 +1476,7 @@ namespace Allinone.Services.Can.Hardware
                 {
                     rt.RxSignal = signal;
                     rt.NotifyCallback = callback;
+                    rt.EventDriven = true;
                     return true;
                 }
 
@@ -1217,7 +1486,7 @@ namespace Allinone.Services.Can.Hardware
             {
                 _log?.Warn($"[Kvaser] kvSetNotifyCallback 不可用，通道 {channel} 回退 1ms 轮询");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
             {
                 _log?.Debug($"[Kvaser] 通道 {channel} 注册 RX 事件异常: {ex.Message}");
             }
@@ -1344,25 +1613,30 @@ namespace Allinone.Services.Can.Hardware
                                         continue;
                                     }
 
-                                    // 时间戳回退超过 1 秒：32 位回绕由有符号差值覆盖；
-                                    // 真实帧按接收顺序单调，回退只可能来自驱动计数异常。
+                                    // 时间戳前跳/回退判定：
+                                    //  • 64 位比较前后值，避免"单次前进 > 2^31 tick"被误判为回退；
+                                    //  • 真回退时重锚基准，驱动计数可能已切到新时间基——继续冻结旧基准
+                                    //    会让后续所有帧被永久判为回退（实测长会话中持续数小时）。
                                     long regressionUs = 0;
                                     if (prevTs > 0)
-                                    {
-                                        int deltaTicks = unchecked((int)((uint)timestamp - (uint)prevTs));
-                                        regressionUs = (long)deltaTicks * rt.TimerScaleUs;
-                                    }
+                                        regressionUs = ComputeTimestampDeltaTicks(timestamp, prevTs) * rt.TimerScaleUs;
+
                                     if (regressionUs < -1_000_000)
                                     {
                                         useArrivalTime = true;
-                                        long n = Interlocked.Increment(ref rt.TimestampCorrections);
-                                        if (n == 1 || n % 64 == 0)
+                                        Interlocked.Exchange(ref rt.LastMessageTimestampTicks, timestamp);
+                                        Interlocked.Increment(ref rt.TimestampCorrections);
+
+                                        // 告警限频：每 10 秒最多一条（原按每 64 条输出，跳变期间仍会刷屏）。
+                                        long warnNowTicks = Stopwatch.GetTimestamp();
+                                        bool warnDue = rt.LastTimestampWarnTicks == 0
+                                            || (warnNowTicks - rt.LastTimestampWarnTicks) * 1000.0 / Stopwatch.Frequency >= 10_000;
+                                        if (warnDue)
                                         {
-                                            _log?.Warn($"[Kvaser] 通道 {channel} 时间戳回退 {regressionUs}us，已用到达时刻修正并投递（第 {n} 条）" +
+                                            rt.LastTimestampWarnTicks = warnNowTicks;
+                                            _log?.Warn($"[Kvaser] 通道 {channel} 时间戳回退 {regressionUs}us，已用到达时刻修正并投递（累计 {Interlocked.Read(ref rt.TimestampCorrections)} 条）" +
                                                        $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp} prev={prevTs}");
                                         }
-                                        // 不更新 LastMessageTimestampTicks、也不把异常 raw 交给时间映射器，
-                                        // 后续帧仍以最后一次正常时间戳为基准。
                                     }
                                     else
                                     {
@@ -1474,17 +1748,33 @@ namespace Allinone.Services.Can.Hardware
                                     continue;
                                 }
 
-                                // ── 取证：启动窗口 / 低 ID / 时间戳回退 ──
-                                // 低 ID（0x000/0x003 等）有界全量记录：不再按 seq 取模抽样，
-                                // 保证这类“总线上没有的报文”每次出现都留下原始 flags/id/dlc/ts。
+                                // ── 取证：启动窗口 / 低 ID / 空载荷 / 时间戳回退 ──
+                                // 低 ID（0x000/0x003 等）与空载荷（dlc=0）都有界全量记录：
+                                // 这两类最有可能是“总线上没有的报文”，保证每次出现都留下原始 flags/id/dlc/ts。
                                 long seqRx = Interlocked.Increment(ref rt.ReceivedFrames);
-                                if (seqRx <= 32 || id <= 0x00F)
+                                bool isLowId = id <= 0x00F;
+                                bool isEmptyPayload = dlc == 0;
+                                if (seqRx <= 32 || isLowId || isEmptyPayload)
                                 {
-                                    long low = id <= 0x00F ? Interlocked.Increment(ref rt.LowIdFrames) : 0;
-                                    if (seqRx <= 32 || low <= 200 || low % 64 == 0)
+                                    bool logDue = seqRx <= 32;
+                                    long lowCount = 0;
+                                    long emptyCount = 0;
+                                    if (isLowId)
+                                    {
+                                        lowCount = Interlocked.Increment(ref rt.LowIdFrames);
+                                        logDue |= lowCount <= 200 || lowCount % 64 == 0;
+                                    }
+                                    if (isEmptyPayload)
+                                    {
+                                        emptyCount = Interlocked.Increment(ref rt.EmptyPayloadFrames);
+                                        logDue |= emptyCount <= 200 || emptyCount % 64 == 0;
+                                    }
+
+                                    if (logDue)
                                     {
                                         _log?.Info($"[Kvaser] 通道 {channel} 接收条目 #{seqRx} | flags=0x{flags:X} id=0x{id:X} " +
-                                                   $"dlc={dlc} ts={timestamp} dir={(isTx ? "Tx" : "Rx")} fd={isCanFd} ext={isExt}");
+                                                   $"dlc={dlc} ts={timestamp} dir={(isTx ? "Tx" : "Rx")} fd={isCanFd} ext={isExt} " +
+                                                   $"arrival={useArrivalTime} low={lowCount} empty={emptyCount}");
                                     }
                                 }
 
@@ -1600,6 +1890,8 @@ namespace Allinone.Services.Can.Hardware
                 try { await rt.ReceiveTask.ConfigureAwait(false); }
                 catch (OperationCanceledException) when (rt.ReceiveCts?.IsCancellationRequested == true) { }
             }
+            // 停止接收时一并结束事件等待线程，避免其在下一次 Start 前继续占用信号量。
+            StopRxEventWait(rt, $"stop-receive ch{channel}");
             rt.ReceiveCts?.Dispose();
             rt.ReceiveCts = null;
             rt.ReceiveTask = null;
