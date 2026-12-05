@@ -2,12 +2,14 @@
 
 > 本文档集将每个 **View + ViewModel 视为一个独立应用**，为后续**全功能自动化测试**提供规格依据。
 > 每个视图文档包含六大章节：**需求规格 / 设计 / 详细设计与模块划分 / 数据接口 / 文件交互格式 / 测试规格**。
+>
+> 文中源码行号用于快速定位，重构后可能漂移；与代码冲突时以类型/方法名为准。
 
 ---
 
 ## 一、项目总览
 
-Allinone 是 WPF + Prism 9（Unity）+ .NET 8 的 CAN/LIN/UDS 诊断工具。分层架构：
+Allinone 是 WPF + Prism 9（Unity）+ .NET 8 的 CAN/UDS 诊断工具。分层架构：
 
 ```
 View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 → 硬件 P/Invoke
@@ -38,6 +40,9 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 | 8 | EprmSignalMappingView | EprmSignalMappingViewModel | Excel → NVM 信号转换（解析/导出/生成 C） | [EprmSignalMappingView-View.md](EprmSignalMappingView-View.md) |
 | 9 | HwaCodeGenerationView | HwaCodeGenerationViewModel | HWA 代码生成（头文件解析/枚举/生成 C） | [HwaCodeGenerationView-View.md](HwaCodeGenerationView-View.md) |
 | 10 | HwaJsonGenerationView | HwaJsonGenerationViewModel | IO 源解析 → 3 个 JSON 配置生成 | [HwaJsonGenerationView-View.md](HwaJsonGenerationView-View.md) |
+| 11 | CddSignalMappingView | CddSignalMappingViewModel | RTE 接口映射检查 | —（待补） |
+
+> `CddSignalMappingView` 已在 `App.xaml.cs` 注册，规格文档 `CddSignalMappingView-View.md` 尚未创建。
 
 ---
 
@@ -49,8 +54,8 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 | `ICanServiceManager` | Services/Can/Abstractions | CAN 门面：连接/断开/发送/观察者/快照/硬件切换 | CAN/UDS/输入/输出/模拟页 |
 | `ICanService` / `ICanTransmitter` | Services/Can/Abstractions | 硬件服务契约 | CanServiceManager |
 | `ICanMessageObserver` | Services/Can/Abstractions | CAN 报文观察者（OnMessageReceived/OnChannelStatusChanged） | 各监控页 |
-| `IUdsProtocolStack` | Services/Uds/Interfaces | UDS 协议栈门面（AsyncExecute/ChangeSession/TP/事件） | UDS 页 |
-| `ICanControllerAdapter` | Services/Uds/Interfaces | UDS 层 CAN 适配（Send/Receive/帧缓存） | UdsProtocolStack |
+| `IUdsProtocolStack` | Services/Uds/Abstractions | UDS 协议栈门面（AsyncExecute/ChangeSession/TP/事件） | UDS 页 |
+| `ICanControllerAdapter` | Services/Uds/Abstractions | UDS 层 CAN 适配（Send/Receive/帧缓存） | UdsProtocolStack |
 | `IUdsConfigService` | Services/Uds/Abstractions  | UDS 配置仓储（Load/Save/Export 模板） | UDS 页 |
 | `IE2SignalPipelineService` | Services/Excel/Abstractions | E2 信号解析管道 | EprmSignalMapping 页 |
 | `IExcelService` | Services/Excel/Abstractions | Excel 读写 | EprmSignalMapping 页 |
@@ -90,7 +95,7 @@ View (XAML) → ViewModel (BindableBase) → Service 接口 → Service 实现 �
 
 ## 六、自动化测试环境与文件输入准备
 
-> 汇总自各视图文档第 6 章「测试规格」与既有测试工程 `Allinone.Tests`（722/722 用例）。
+> 汇总自各视图文档第 6 章「测试规格」与既有测试工程 `Allinone.Tests`（当前基线 2290 条，2026-12-05；以 `dotnet test` 实际结果为准）。
 
 ### 6.1 环境清单
 

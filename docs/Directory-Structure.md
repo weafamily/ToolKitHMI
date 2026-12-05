@@ -1,8 +1,8 @@
 # Allinone 目录结构规范
 
-> **版本**: 1.0
-> **生效日期**: 2026-09-13
-> **效力**: 🔴 强制——本规范由 [AGENTS.md](../AGENTS.md) §0.3 引用，对**所有新增文件**强制执行；存量文件按第六章 backlog 渐进收敛，**不要求一次性迁移**
+> **版本**: 1.1
+> **生效日期**: 2026-12-05
+> **效力**: 🔴 强制——本规范由 [Project-Rules.md](agent/Project-Rules.md) §0.3 与 AGENTS.md AGT-05 引用，对**所有新增文件**强制执行；存量文件按第六章 backlog 渐进收敛，**不要求一次性迁移**
 > **变更流程**: 修改本规范须经用户确认，并同步更新 AGENTS.md 引用处
 
 ---
@@ -41,7 +41,7 @@ Allinone.sln
 │   ├── Services/                    # 🔴 业务服务（按域分子目录）
 │   │   ├── Logging/                 #   日志域
 │   │   │   ├── Abstractions/        #     🔴 接口（ILogService）
-│   │   │   └── （域根实现：LogService，NLog 通道）
+│   │   │   └── （域根实现：LogService / NullLogService，NLog 通道）
 │   │   ├── Can/                     #   CAN 域
 │   │   │   ├── Abstractions/        #     🔴 接口 + 接口配套值对象
 │   │   │   ├── Common/ Dbc/ Factory/ Hardware/ J1939/ Manager/ Observer/ Strategy/ Trace/
@@ -106,7 +106,7 @@ Allinone.sln
 | `Models/{域}/` | 单业务域模型 | 域内模型、枚举、值对象 | 跨域引用的模型（上移平铺层） |
 | `Services/{域}/Abstractions/` | 域接口 + 接口配套值对象 | `IXxx.cs`、接口签名引用的值对象/结果类型 | 实现类 |
 | `Services/{域}/` | 域实现 | 按职责子目录（Core/Factory/...）或域根的实现类 | 与本域无关的实现 |
-| `Globals/` | 跨模块通用设施 | `UiDispatcher`、`ActivationScope` 等无业务语义工具 | 业务逻辑、UI 控件 |
+| `Globals/` | 跨模块通用设施 | `UiDispatcher`、`ActivationScope`、`AsyncCommandGuard`、`DiagnosticsMode`、`IClipboardService` 等无业务语义工具 | 业务逻辑、UI 控件 |
 | `Constants/` | 全局常量 | `RegionNames` 等常量类 | 任何非常量 |
 | `Behaviors/` | XAML 行为/附加属性 | `XxxBehavior.cs`、附加属性类 | 业务逻辑 |
 | `Converters/` | 值转换器 | `XxxConverter.cs`（无状态） | 有状态转换、业务逻辑 |
@@ -209,7 +209,7 @@ Allinone.sln
 
 ### 5.5 目录退出
 
-域被废弃时，目录与其下文件、csproj 登记、docs 文档**同提交**一并删除（联动 AGENTS §11.2 死代码治理）。
+域被废弃时，目录与其下文件、csproj 登记、docs 文档**同提交**一并删除（联动 Quality §11.2 死代码治理）。
 
 ---
 
@@ -238,5 +238,5 @@ Allinone.sln
 ## 八、与 AGENTS.md 的联动
 
 - AGENTS.md AGT-05（新增文件先归位）引用本规范作为目录约束源
-- AGENTS.md AGT-05 与 §3 行为路由不放松既有规则，仅补充**落位**维度；一类型一文件规则仍由 Engineering §1.3 约束
+- AGENTS.md AGT-05 与 §3 行为路由不放松既有规则，仅补充**落位**维度；一类型一文件规则仍由 Coding §1.3 约束
 - 本规范修订时同步更新 AGENTS.md 的 AGT-05 与路由表引用（联动 Quality §11.1 文档一致性）

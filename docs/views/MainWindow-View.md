@@ -38,7 +38,7 @@
 | F-02 | 标题版本号 | `Title = $"Allinone v{GetVersionString()}"`（MainWindowViewModel.cs:14）；`Title="{Binding Title}"`（MainWindow.xaml:10） | 只读、构造期一次性求值，无 setter/无通知 |
 | F-03 | 版本回退链 | `AssemblyInformationalVersion` → `AssemblyName.Version` → `"0.0.0"`（MainWindowViewModel.cs:16-22） | 避免渲染成 4 段 `1.0.0.0` |
 | F-04 | 侧边栏装载 | `RegisterViewWithRegion(SideBarRegion, typeof(SidebarView))`（SidebarModule.cs:21） | 模块目录仅注册 `SidebarModule`（App.xaml.cs:352-355） |
-| F-05 | 内容区导航目标 | 8 个页面经 `RegisterForNavigation` 注册（App.xaml.cs:427-434） | 启动时 `ContentRegion` 为空，首个视图由点击触发 |
+| F-05 | 内容区导航目标 | 9 个页面经 `RegisterForNavigation` 注册（`App.xaml.cs` 导航注册段） | 启动时 `ContentRegion` 为空，首个视图由 `SidebarView` 的 `Loaded`/`InitializeCommand` 自动导航 |
 | F-06 | 全局异常三件套 + 退出回收 | `DispatcherUnhandledException` / `TaskScheduler.UnobservedTaskException` / `AppDomain.UnhandledException`（App.xaml.cs:156-231）；`OnExit` 用 `HashSet<object>(ReferenceEqualityComparer)` 去重防重复 `Destroy`（:108-124） | `Interlocked` 幂等注册（:158-159）；单个 `Destroy` 异常隔离为 Debug 输出 |
 
 > **与常见预期的差异**：MainWindow **没有**菜单栏/工具栏/状态栏控件，也没有任何命令。"全局菜单"由 `SidebarView` 实现，"全局状态"由各页面自身 `StatusText` 呈现；壳层唯一对外可见状态是窗口标题。
@@ -93,7 +93,7 @@ MainWindowViewModel : BindableBase（无服务依赖、无命令、无 Prism 生
 
 ### 2.5 关键 OOP 决策
 
-1. **Prism Region 宿主（壳与内容解耦）**：Shell 只声明两个 `ContentControl` + Region 名常量，不引用任何具体 View 类型；页面由 `RegisterForNavigation` / `RegisterViewWithRegion` 后置装配，新增页面零改动 Shell（MainWindow.xaml:23/32、App.xaml.cs:427-434）。`{x:Static inf:RegionNames.*}` 让 XAML 与 C# 共用常量源，杜绝拼写漂移。
+1. **Prism Region 宿主（壳与内容解耦）**：Shell 只声明两个 `ContentControl` + Region 名常量，不引用任何具体 View 类型；页面由 `RegisterForNavigation` / `RegisterViewWithRegion` 后置装配，新增页面零改动 Shell（MainWindow.xaml:23/32、App.xaml.cs 导航注册段）。`{x:Static inf:RegionNames.*}` 让 XAML 与 C# 共用常量源，杜绝拼写漂移。
 2. **全局异常三件套 + 分级策略**：三个入口统一走 `FatalExceptionClassifier.IsFatal` —— 致命者 Fatal 日志后崩溃（UI 路径 `e.Handled=false`，Task 路径 `FailFast`），非致命者 Error 日志 + 吞掉继续运行，不再弹窗。
 3. **包装异常递归展开**：`UnwrapToInnerMost` 用 `while` 迭代（不递归，避免自身栈溢出）展开 `AggregateException`/`TypeInitializationException`/`TargetInvocationException`，`ReferenceEquals` 防成环死循环；展开后仍为纯 `TypeInitializationException` 判为致命。P0 提取：分级逻辑自 App 私有方法迁移至公共工具类 `Globals/FatalExceptionClassifier.cs`，ViewModel/Service 层 `catch (Exception)` 经异常过滤器 `when (!IsFatal(ex))` 复用同一分级标准（FatalExceptionClassifier.cs:24-90）。
 4. **注册幂等 + 日志惰性**：`Interlocked.Exchange` 保证处理器只注册一次；`ResolveLog()` 容器不可用时返回 null；非致命异常只记录日志并吞掉继续运行。

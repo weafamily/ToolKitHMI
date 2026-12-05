@@ -1,8 +1,11 @@
 name: HIL
 
+permissions:
+  contents: read
+
 # 硬件在环测试台：需要一台自托管 runner，标签 [self-hosted, windows, x64, can-hil]，
 # 并预先安装 Kvaser CANlib、TSMaster 运行时，且接入被测 CAN/CAN FD 硬件与 120Ω 终端电阻。
-# 触发方式：手动 workflow_dispatch，或每日 02:00（CST）夜间回归。
+# 触发方式：手动 workflow_dispatch；每日 02:00（CST）仅在仓库变量 HIL_AUTORUN_ENABLED=true 时运行。
 on:
   workflow_dispatch:
   schedule:
@@ -17,10 +20,14 @@ jobs:
     name: Native CAN HIL regression
     runs-on: [ self-hosted, windows, x64, can-hil ]
     timeout-minutes: 60
+    # 安全门：定时任务仅在显式启用时运行，避免无人值守误发总线
+    if: github.event_name == 'workflow_dispatch' || vars.HIL_AUTORUN_ENABLED == 'true'
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4

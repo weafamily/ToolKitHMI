@@ -103,7 +103,7 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
 ### 2.3 UI 线程规则 🔴
 
 - 🔴 集合变更（`INotifyCollectionChanged`，如 `ObservableCollection`）**必须**在 UI 线程执行：绑定引擎不会为集合变更封送线程，跨线程会直接抛 `NotSupportedException`
-- 标量属性变更（`PropertyChanged`）同样统一走 UI 线程——框架虽会内部封送到 Dispatcher，但不得依赖该隐式行为（调试期易掩盖时序问题）
+- 标量属性变更（`PropertyChanged`）建议统一走 UI 线程——WPF 会为标量属性变更封送，但项目为一致性与可测试性统一；集合变更则**必须**走 UI 线程
 - 后台线程更新 UI：`Application.Current.Dispatcher.InvokeAsync(...)`
 - 🟡 跨线程 UI 更新统一走 `UiDispatcher.TryBeginInvoke` / `TryInvoke`，禁止直接 `Application.Current?.Dispatcher.BeginInvoke`（后者对 `Application.Current == null` 不稳健）
 - **禁止** 在 ViewModel 构造函数中启动长耗时后台任务
@@ -112,7 +112,7 @@ containerRegistry.RegisterSingleton<ICanServiceFactory>(sp => {
 
 ### 2.4 异步编码规范 🔴
 
-- 对外暴露的硬件/网络/IO **入口**使用 `async Task`（高频热路径可用 `ValueTask`，但同一实例不得重复消费）；同步 P/Invoke 包装、事件处理器、`Dispose` 等无法异步的边界允许同步签名，但内部不得无界阻塞
+- 对外暴露的硬件/网络/IO **入口**使用 `async Task`（高频热路径如 CAN RX 回调、UI setter 可用 `ValueTask`，但同一实例不得重复消费）；同步 P/Invoke 包装、事件处理器、UI 属性 setter、`Dispose` 等无法异步的同步边界允许同步签名，但内部不得无界阻塞
 - 可取消的长耗时/IO 操作必须接受 `CancellationToken`（默认 `CancellationToken cancellationToken = default`）；纯内存、毫秒级操作不强制增加令牌参数
 - 使用 `Task.Run` 时必须传入取消令牌，并确保**委托内部也观察该令牌**——`Task.Run(..., token)` 只阻止已取消时的启动，不会中断已开始的工作：
   ```csharp
@@ -184,7 +184,7 @@ public sealed class MyService : IDisposable
 - 🔴 同步 `Dispose()` 中**禁止无界（unbounded）阻塞**（与 §2.4 一致）：禁止 `.GetAwaiter().GetResult()` / `.Result` / 无超时 `.Wait()`
 - 🔴 **同步阻塞的死锁警戒**：从 UI 线程同步等待后台任务，会与"任务内经 `Dispatcher` 回到 UI 线程"的回调互等而死锁（本仓 `PeriodicLoopRunner` 旧实现即因此在 `SendPeriod` setter 中冻结界面）。选策略 3 前必须满足其一：①调用线程不是 UI 线程；②收尾路径不经 Dispatcher；③把异步收尾封入线程池（`Task.Run(...).Wait(timeout)`）使其脱离调用线程的同步上下文
 - 🔴 持有 `SemaphoreSlim`/`AsyncExecutionGate` 的类，`Destroy`/`Dispose` 必须按“**取消等待者 → 等待已进入的持有者退出 → 再 Dispose 信号量**”顺序执行。`SemaphoreSlim` 不暴露“在途持有者计数”，不得用 `CurrentCount` 推断；应使用**租约/引用计数**模式（如 `NativeCallGuard`）登记在途调用，或用独立的 `CountdownEvent`/`TaskCompletionSource` 跟踪退出。存在等待者或持有者时直接 Dispose 会令其抛 `ObjectDisposedException`
-- 🔴 `Release()`（指信号量的 `SemaphoreSlim.Release()`）处需容忍 `ObjectDisposedException` / `SemaphoreFullException`，避免 finally 抛异常
+- 🔴 `Release()`（指信号量的 `SemaphoreSlim.Release()`）仅在 `Dispose`/`finally` 的幂等清理路径容忍 `ObjectDisposedException` / `SemaphoreFullException`，并记录 Debug；其他位置禁止吞掉，避免掩盖双释放或释放已失效句柄的缺陷。
 
 ### 3.2 ViewModel 资源清理规则 🔴
 
@@ -321,7 +321,7 @@ _log.Error(ex, "操作失败");
 
 > 🔴 **级别语义 ≠ 输出承诺**，两者必须分开理解：
 > - **Debug 构建**：组合根注册 `LogService`，NLog 默认 `minlevel="Info"`；需要排障时改为 `Debug` 或 `Trace`（`NLog.config` 支持 autoReload），各级别按配置输出至 `Logs/` 目录
-> - **Release 构建**：默认注册 `NullLogService`（空对象模式），Fatal / Error / Warn / Info / Debug **默认静默**（属显式风险接受，opt-in 诊断开关见 §5.2）；不存在“Release 默认输出 Error/Fatal”的例外（§5.4 仅约束默认行为）
+> - **Release 构建**：默认注册 `NullLogService`（空对象模式），Fatal / Error / Warn / Info / Debug **默认静默**（属显式风险接受，**不是行业最佳实践**；生产排障应启用 opt-in 诊断开关，见 §5.2）；不存在“Release 默认输出 Error/Fatal”的例外（§5.4 仅约束默认行为）
 >
 > 故上表在 Release **默认配置**下仅具**语义约定**意义：它规定代码**如何选择级别**，默认不承诺产生任何输出；启用 opt-in 诊断开关后按 §5.2 落盘。
 
@@ -374,7 +374,7 @@ containerRegistry.RegisterSingleton<ILogService, NullLogService>();   // 空对�
 
 ### 6.2 CPU 使用 🔴
 
-- UI/批量刷新定时器周期不低于 100ms；CAN 周期发送由 `CyclicTxScheduler` 控制：`HardwarePeriodicTx` 可按硬件能力配置到 1ms；软件 `PeriodicTx` 虽支持 1ms 调度周期，但受线程池/GC/UI 调度影响，**不承诺硬实时精度**，对节拍敏感的报文应使用硬件周期发送或放宽周期
+- UI/批量刷新定时器周期项目默认 ≥100ms，按实测与帧预算调整；CAN 周期发送由 `CyclicTxScheduler` 控制：`HardwarePeriodicTx` 可按硬件能力配置到 1ms；软件 `PeriodicTx` 虽支持 1ms 调度周期，但受线程池/GC/UI 调度影响，**不承诺硬实时精度**，对节拍敏感的报文应使用硬件周期发送或放宽周期
 - 批量刷新使用 `DispatcherTimer` 合并更新
 - 日志格式化在日志级别启用时才执行（避免无效字符串拼接）
 - 使用 `Stopwatch` 而非 `DateTime.Now` 测量耗时

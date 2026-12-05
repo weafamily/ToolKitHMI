@@ -4,7 +4,7 @@
 
 ## 任务模式
 
-每次任务开始时声明一种模式，规则见 AGENTS.md §2：
+每次任务开始时声明一种模式，规则见 AGENTS.md §4：
 
 | 模式 | 适用场景 | 关键约束 |
 |---|---|---|
@@ -40,6 +40,8 @@ dotnet test Allinone.Tests/Allinone.Tests.csproj -c Release --no-build
 ```
 
 按修改对象替换过滤器。CAN 分析器使用 [现有门禁](../../scripts/ci/verify-can-analyzers.ps1)，台架另有 [HIL 入口](../../scripts/hil/Invoke-HilTests.ps1)；不要在普通软件回归中自动启用原生硬件测试。报告实际运行的命令和结果；文档改动可验证链接、章节路由和内容一致性，不冒充运行过应用测试。
+
+> 仓库定时 HIL 默认关闭；仅当设置仓库变量 `HIL_AUTORUN_ENABLED=true` 并确认台架隔离后，才允许夜间自动运行。
 
 ## 维护
 

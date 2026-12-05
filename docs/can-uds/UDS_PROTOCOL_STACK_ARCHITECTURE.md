@@ -2,7 +2,7 @@
 
 > 范围：`Allinone/Services/Uds/**` 协议栈、ISO-TP 传输层与 CAN 适配层。
 > 维护约定：SID 集合、接口、时序、会话/安全语义任一变更，必须在同一提交内同步更新本文与 [README](README.md)。
-> 最后核对：2026-12-04（依据当前源码静态核对，未做 ECU/台架验证）。
+> 最后核对：2026-12-05（依据当前源码静态核对，未做 ECU/台架验证）。
 
 ---
 
@@ -111,7 +111,7 @@ IUdsServiceHandler Create(byte sid);
 bool IsSupported(byte sid);
 ```
 
-映射表为静态字典，支持运行时通过 `RegisterHandler(sid, type)` 扩展；优先从 DI 容器解析 Handler，失败时回退 `Activator.CreateInstance`。
+映射表为静态字典，支持运行时通过 `RegisterHandler(sid, type)` 扩展；优先从 `IContainerProvider` 解析 Handler，失败时经 `FatalExceptionClassifier` 过滤并记录 Debug，再回退 `Activator.CreateInstance`。
 
 当前注册的 13 个 SID：
 
@@ -184,7 +184,7 @@ AsyncExecute
 ### 4.3 0x78 响应挂起
 
 - 收到 NRC `0x78` 后按 ISO 14229-2 语义切换 P2* 继续等待，**不重发请求**。
-- 每次 0x78 重启 P2* 窗口；次数与总时长由每请求独立的 `ResponsePendingBudget` 约束。
+- 每次 0x78 重启 P2* 窗口；次数与总时长由每请求独立的 `ResponsePendingBudget` 约束（默认 `0` = 不限制，遵循 ISO 14229-2；可选护栏启用后任一达到即失败，首个 P2* 窗口无条件放行）。
 - P2* 窗口内无任何响应时结束本次请求；正响应中的 `P2*ServerMax` 用于重建窗口。
 
 ### 4.4 会话与安全

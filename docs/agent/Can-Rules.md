@@ -71,7 +71,7 @@
 - 关闭阶段用 `CanCloseStage` 表达：`DrainingWrites → DisconnectingDriver → DrainingNativeCalls → WaitingForReceiveExit → ClosingHandle → Closed/Failed`；只有 `Closed` 表示已确认。
 - 需要有界观察时用 `ICanCloseMonitor.AsyncCloseChannel`；等待预算耗尽只返回 `CanCloseSnapshot`，不取消底层关闭。
 - UI 线程关闭或切换驱动优先 `DisposeAsync`；同步 `Dispose` 只用于非 UI 路径。
-- 超时后允许再次调用断开重试；不得因超时发布 `Closed`、释放回调或卸库。
+- 超时后允许再次调用断开重试（最多 1 次，使用明确的 close timeout）；不得因超时发布 `Closed`、释放回调或卸库。
 
 ### 7.9 驱动故障域与证据 🟡
 
@@ -92,6 +92,10 @@
 | 时间戳由驱动产生并原样保留 | 驱动时间戳映射与跨通道会话锚点 | SocketCAN `SIOCGSTAMP`；CTU CAN FD 时间戳文档 |
 | 周期发送分硬件/软件两档 | `PeriodicTx`（软件 1ms 调度）与 `HardwarePeriodicTx`（未实现）语义分离 | SocketCAN BCM transmission timers |
 | 回调注销必须等待静默 | 注销后等待在途回调归零，未确认则保活委托 | Linux `can_rx_unregister` 生命周期；内核 CAN close 竞态修复 |
+
+### 7.11 敏感数据与自动化发送 🔴
+
+- 回放、周期发送、脚本化连续发送必须由用户显式启动；连接建立、页面加载或启动流程中禁止自动开始；页面隐藏/关闭/断开时必须停止。
 | 关闭/重启与总线恢复互斥 | 关闭中禁止重扫；Bus-off 恢复需显式触发 | 内核 CAN bus-off restart / device close race 修复 |
 | 能力探测而非假设 | `CanCapabilities` 只声明已实现能力，查询前判断 | python-can 接口能力探测 |
 | 资源生命周期显式化 | `IDisposable`/`IAsyncDisposable`、关闭阶段快照、空对象降级 | CircuitPython `canio` deinit；Null Object 模式 |

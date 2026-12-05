@@ -136,6 +136,7 @@
 - 命令属性只读，`DelegateCommand` / `DelegateCommand<T>` + `CanExecute` 控制可用性
 - 🔴 异步命令体必须经 `AsyncCommandGuard.RunAsync`（`Globals/AsyncCommandGuard.cs`）包裹（等价的手写 try-catch 全覆盖亦可），**禁止**异常逃逸到 UI 线程。依据：Prism 9 的 `DelegateCommand` 仅有 `(Action)` / `(Action, Func<bool>)` 两个构造，**无 `Func<Task>` 重载**（Prism 8 的 `FromAsyncHandler` 已移除），故 `async () => await ...` 实为 async void，未捕获异常直接抛到 UI 同步上下文；守卫把该契约收敛为唯一入口，`OperationCanceledException` 与非取消异常分别落 `onCanceled` / `onFailure`
 - `CanExecute` 依赖的状态变化后调用 `RaiseCanExecuteChanged`（或使用 `ObservesProperty`）
+- 🔴 破坏性操作（`0x11`/`0x14`/`0x2E`/`0x28`/`0x31`/`0x85`）必须二次确认，默认焦点在“取消”，禁止回车直接执行；确认框展示影响与不可恢复性，不可恢复操作要求输入确认词或勾选“已知晓风险”（联动 Uds §8.11）。
 ## 十九、新增页面（View + ViewModel）固定流程
 
 > 新增一个导航页面必须按本流程逐项完成。核心机制：Prism `ViewModelLocator` 按命名约定自动配对 View/VM，`RegisterForNavigation` 注册后 VM 由容器构造——**构造函数声明的 `ILogService`（Debug/诊断模式为 `LogService`，Release 默认为 `NullLogService`）等依赖即自动注入，VM 内禁止自建日志对象**。
