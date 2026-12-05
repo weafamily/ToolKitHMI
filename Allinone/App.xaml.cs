@@ -44,6 +44,13 @@ namespace Allinone
         private int _globalHandlersRegistered;
 
         /// <summary>
+        /// Release 诊断日志开关：--diagnostics 或 ALLINONE_LOG=1/true/yes/on。
+        /// Debug 构建始终启用 NLog，不依赖该开关。
+        /// </summary>
+        private static readonly bool s_diagnosticsEnabled =
+            DiagnosticsMode.IsEnabled(Environment.GetCommandLineArgs(), Environment.GetEnvironmentVariable("ALLINONE_LOG"));
+
+        /// <summary>
         /// P0-14 修复：实例构造函数中立即注册全局异常三件套。
         /// 注册时机早于 App.xaml 资源解析（Main 中 InitializeComponent）与 Prism 容器初始化，
         /// 确保启动早期异常（资源解析 / DI 注册 / 模块目录配置阶段）也被记录，
@@ -56,6 +63,10 @@ namespace Allinone
 
         protected override Window CreateShell()
         {
+            // 诊断模式下尽早初始化日志（构造 LogService、加载 NLog.config、设置 DefaultInstance），
+            // 使启动阶段的异常尽量可落盘；Release 默认解析 NullLogService，无副作用。
+            _ = Container.Resolve<ILogService>();
+
             // P0-14：注册已提前到 App 构造函数，此处保留幂等兜底（Interlocked 保证只注册一次）
             RegisterGlobalExceptionHandlers();
             var shell = Container.Resolve<MainWindow>();
@@ -359,11 +370,14 @@ namespace Allinone
         protected override void RegisterTypes(IContainerRegistry containerRegistry)
         {
             // 通用服务：日志实现按构建配置在组合根一次性选择（单一决策点，AGENTS §6.2）
-            // Debug：NLog 文件日志；Release：NullLogService 空对象（物理上无任何输出、不建 Logs/ 目录）
+            // Debug：NLog 文件日志；Release：默认 NullLogService，--diagnostics/ALLINONE_LOG=1 时启用 NLog。
 #if DEBUG
             containerRegistry.RegisterSingleton<ILogService, LogService>();
 #else
-            containerRegistry.RegisterSingleton<ILogService, NullLogService>();
+            if (s_diagnosticsEnabled)
+                containerRegistry.RegisterSingleton<ILogService, LogService>();
+            else
+                containerRegistry.RegisterSingleton<ILogService, NullLogService>();
 #endif
             // CAN 驱动层统一时钟源（接收/发送/Trace 共用同一时间基准，单测可替换为假时钟）
             containerRegistry.RegisterInstance<ICanTimeSource>(SystemCanTimeSource.Instance);

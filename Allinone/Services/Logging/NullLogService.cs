@@ -5,7 +5,7 @@ using Allinone.Services.Logging.Abstractions;
 namespace Allinone.Services.Logging
 {
     /// <summary>
-    /// 空对象日志服务（Null Object Pattern）——Release 构建下由组合根注册。
+    /// 空对象日志服务（Null Object Pattern）——Release 默认（未开启诊断）由组合根注册。
     /// 所有日志方法为空操作，物理上无任何输出、不初始化 NLog、不创建 Logs/ 目录、不触碰文件系统。
     /// 与 LogService（Debug 构建的 NLog 适配器）实现同一 ILogService 契约，调用方无需感知构建配置差异。
     /// </summary>
