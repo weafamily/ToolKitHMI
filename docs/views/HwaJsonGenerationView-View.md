@@ -124,7 +124,7 @@ HwaJsonGenerationViewModel (BindableBase, INavigationAware, IDestructible, IRegi
 | `ILogService` | `LogService`（测试/降级为 `NullLogService`） | `App.xaml.cs:346`、`:348` | Singleton |
 | `IIoSourceParser` | `IoSourceParser` | `App.xaml.cs:380` | Singleton |
 
-两个参数均 `?? throw new ArgumentNullException`（VM `88`-`89`）；构造体内仅做字段赋值、4 个命令初始化与一条 Debug 日志（VM `85`-`105`），无业务逻辑、无后台任务，符合 AGENTS §2.4。
+两个参数均 `?? throw new ArgumentNullException`（VM `88`-`89`）；构造体内仅做字段赋值、4 个命令初始化与一条 Debug 日志（VM `85`-`105`），无业务逻辑、无后台任务，符合 Engineering §1.4。
 
 ### 2.4 生命周期
 
@@ -493,7 +493,7 @@ HwaJsonGenerationView.xaml
 |---|---|---|
 | JSON 编码 | UTF-8 **无 BOM**（`new UTF8Encoding(false)`） | VM `586` |
 | JSON 格式 | 缩进输出（`WriteIndented = true`）；属性名原样；中文与符号不转义（`UnsafeRelaxedJsonEscaping`） | VM `56`-`61` |
-| 源文件编码 | 读取时显式 `Encoding.UTF8`（AGENTS §1.2 要求显式指定） | VM `254` |
+| 源文件编码 | 读取时显式 `Encoding.UTF8`（Coding §1.2 要求显式指定） | VM `254` |
 | 输入上限 | 10 MB，加载阶段拦截 | VM `54`、`600`-`601` |
 | 写盘原子性 | `.tmp` → `File.Replace`（目标存在）/ `File.Move`（首次） | VM `585`-`592` |
 | 目录保障 | 用户确认目录后写前创建 | VM `319` |

@@ -220,7 +220,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | 视图 `Loaded` → `InitializeCommand` | UI 线程 | 首次导航在 Region 就绪后执行 |
 | `ToggleSidebar` / `ToggleGroup` / `SelectItem` | UI 线程（`Button.Command` 同步执行） | 无 `await`，无跨线程 |
 | `RequestNavigate` | UI 线程同步；回调同步执行 | Prism Region 导航在 UI 线程完成 |
-| 属性变更通知 | UI 线程 | 满足 AGENTS 3.3（无需 Dispatcher 封送） |
+| 属性变更通知 | UI 线程 | 满足 Engineering §2.3（无需 Dispatcher 封送） |
 | 后台任务/定时器/锁 | **无** | 因此无竞态、无死锁面、`Destroy` 无需清理 |
 
 **已知时序敏感点**：首次导航依赖视图 `Loaded`；若此时 `ContentRegion` 仍未就绪，`RequestNavigate` 回调以失败路径回滚并显示错误提示，不抛异常（测试覆盖 AC-SB-20）。
@@ -313,7 +313,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 
 | 项 | 值 | 依据 |
 |---|---|---|
-| 源文件编码 | UTF-8 无 BOM（`.editorconfig` `charset=utf-8`；本规格文档同样为 UTF-8 无 BOM） | AGENTS 1.2 |
+| 源文件编码 | UTF-8 无 BOM（`.editorconfig` `charset=utf-8`；本规格文档同样为 UTF-8 无 BOM） | Coding §1.2 |
 | 展开宽度 / 折叠宽度 | 220.0 / 56.0（double） | `SidebarStyles.xaml:34-35`、`SidebarRootBorderStyle:275-283` |
 | 箭头角度 | 0° / -90°（`RotateTransform` 资源，Center 4,3） | `SidebarStyles.xaml:75-78`、`SidebarGroupArrowStyle:241-247` |
 | 选中图标色 / 常态图标色 | `#1A1C2E` / `#7A7D8C` | `SidebarStyles.xaml:32`（`SidebarIconFg`）、`:26`（`SidebarItemFgSelected`）与图标样式 `:304-312` |
@@ -399,7 +399,7 @@ SidebarView.xaml ──Button.Command / Loaded Trigger──> SidebarViewModel
 | EX-SB-07 | 图标资源缺失 | 反射置 `Icon` 为不存在路径 | WPF 图片绑定失败不抛异常，图标空白，菜单仍可点击 |
 | EX-SB-08 | `MenuItems` 为空（假设配置化改造后） | 反射清空 `MenuItems` 后执行 Initialize | `FirstOrDefault()` 返回 null → Warn 日志、不导航、不抛异常 |
 | EX-SB-09 | 常驻页销毁 | `App.OnExit` 遍历调用 `Destroy` | `SidebarViewModel.Destroy` 被调用且无异常（`App.xaml.cs:103-131`） |
-| EX-SB-10 | 日志服务抛异常 | Mock `ILogService.Info` 抛出 | 当前实现**不包裹 try-catch**，异常将向上传播——记录为已知偏差（AGENTS 5.4 建议日志调用自带保护），测试固化现状并作为改进项 |
+| EX-SB-10 | 日志服务抛异常 | Mock `ILogService.Info` 抛出 | 当前实现**不包裹 try-catch**，异常将向上传播——记录为已知偏差（Engineering §4.4 建议日志调用自带保护），测试固化现状并作为改进项 |
 
 ### 6.3 可测性说明（mock 点）
 

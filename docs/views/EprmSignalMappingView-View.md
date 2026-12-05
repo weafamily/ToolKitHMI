@@ -47,7 +47,7 @@
 
 | 类别 | 要求 | 实现事实 |
 |---|---|---|
-| 文件上限 | Excel 解析文件不超过 10 MB（AGENTS §9.1） | `ExcelFileGuard.MaxExcelFileBytes = 10*1024*1024`（`ExcelFileGuard.cs:15`）；调用点：`EPRMSignalParserService.cs:236`、`CddE2CodeGeneratorService.cs:106`、`ClosedXmlExcelService.cs:38/63/96` |
+| 文件上限 | Excel 解析文件不超过 10 MB（项目约定） | `ExcelFileGuard.MaxExcelFileBytes = 10*1024*1024`（`ExcelFileGuard.cs:15`）；调用点：`EPRMSignalParserService.cs:236`、`CddE2CodeGeneratorService.cs:106`、`ClosedXmlExcelService.cs:38/63/96` |
 | 超限行为 | 抛 `InvalidOperationException`，含实际大小与上限 | `ExcelFileGuard.cs:35`-`40`；VM 捕获后 `StatusText = "Parse failed: ..."`（VM `582`） |
 | 取消 | 解析可中断：Sheet 间 + 每 256 行检查一次取消 | `EPRMSignalParserService.cs:251`、`462`-`464`；管道阶段间 `token.ThrowIfCancellationRequested()`（`E2SignalPipelineService.cs:51/61/70`） |
 | UI 不阻塞 | 解析与代码生成在线程池执行 | `EPRMSignalParserService.cs:218`（`Task.Run` + token）、`CddE2CodeGeneratorService.cs:74/80` |
@@ -110,7 +110,7 @@ EprmSignalMappingViewModel  (BindableBase, INavigationAware, IDestructible, IReg
 | `ILogService` | `LogService` | `App.xaml.cs:360` | Singleton |
 | 管道内部依赖 | `IEPRMSignalParserService` / `IRteTypeParserService` / `IE2PreviousExportReader` / `IE2SignalSorter` / `IE2PortRowBuilder` | `App.xaml.cs:365`-`373` | Singleton |
 
-构造函数四参数全部 `?? throw new ArgumentNullException`（VM `215`-`218`），构造体内只做字段赋值、命令初始化、`CollectionView` 配置与集合事件订阅（VM `220`-`247`），符合 AGENTS §2.4。
+构造函数四参数全部 `?? throw new ArgumentNullException`（VM `215`-`218`），构造体内只做字段赋值、命令初始化、`CollectionView` 配置与集合事件订阅（VM `220`-`247`），符合 Engineering §1.4。
 
 ### 2.4 生命周期
 
@@ -118,7 +118,7 @@ EprmSignalMappingViewModel  (BindableBase, INavigationAware, IDestructible, IReg
 |---|---|---|
 | `OnNavigatedTo` | 仅记录 Info 日志 | VM `801`-`804` |
 | `IsNavigationTarget` | 恒 `true` | VM `806` |
-| `KeepAlive` | `false` —— 工具页，离开即销毁（AGENTS §2.5） | VM `809` |
+| `KeepAlive` | `false` —— 工具页，离开即销毁（Engineering §1.5） | VM `809` |
 | `OnNavigatedFrom` | `_parseCts?.Cancel()`（try/catch 包裹），立刻中断进行中的解析 | VM `811`-`817` |
 | `Destroy` | 再次 `Cancel` + `Dispose`，置空 CTS，退订 `CollectionChanged` | VM `819`-`826` |
 

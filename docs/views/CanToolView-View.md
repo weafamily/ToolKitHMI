@@ -487,7 +487,7 @@ Trace 按钮已从工具行移除，统一收进报文表格 `DataGrid.ContextMe
   - ASC：Vector 文本头 + `时间 [CANFD] 通道 方向 ID [BRS] d/r DLC 数据`；通道 1 基，时间相对录制开始。
   - BLF：144 字节 `LOGG` 文件头 + `LOG_CONTAINER`（zlib）对象；对象时间戳 10µs、相对文件头起始时刻。`CAN_FD_MESSAGE` 使用 Vector `sCanFdMessage` 84 字节布局（20 字节头含 5 字节填充 + 64 字节数据，数据区偏移 20，与 python-can `CAN_FD_MSG_STRUCT` 一致）；对象 `objectSize` 不含对齐填充，填充字节数 = `objectSize % 4`，与 python-can 写入器一致；读取时容忍对象间不固定的填充/尾部扩展，通过向后搜索 `LOBJ` 重新同步。
 - 互操作验证：读取端已用 4 个 TSMaster 自带 BLF（经典 `CAN_MESSAGE2` 与 FD）交叉核对帧数与 FD 数据；写入端已用 TSMaster 自带 Python + python-can 3.3.4 和 TSMaster TSLib `tslog_blf_read_*` 回读，5 帧样本（经典/扩展/FD 12B/FD 64B/远程）的通道、ID、方向、EDL/BRS、数据与 0/10/20/30/40ms 时间戳全部一致。
-- 日志：所有输出经 `ILogService`，统一 `[CAN]` 前缀（如 `[CAN] 开始周期触发 | ID=... 周期=...ms`）；是否落盘由 §6.4 决定，Release 产物不产生日志输出。
+- 日志：所有输出经 `ILogService`，统一 `[CAN]` 前缀（如 `[CAN] 开始周期触发 | ID=... 周期=...ms`）；是否落盘由 Engineering §5.2 决定，Release 产物不产生日志输出。
 - 运行时外部状态来源：
   - Kvaser：CANlib 原生库与已连接硬件
   - TOSUN：TSMaster 库、TSMaster server 提供的通道映射、TSMaster GUI 进程

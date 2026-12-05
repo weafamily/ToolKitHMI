@@ -61,7 +61,7 @@
         对齐 ToolbarComboBoxStyle 显示区（12.5 / SemiBold / ComboFontFamily），
         前景用中性灰而非强调蓝：同排已有多个蓝字 ComboBox，标签再上蓝会与选中值混淆。
         原为 CanToolView 页面级资源，跨视图复用后提升到共享样式
-        （AGENTS §13.2 复用样式放 Styles/，§11.5 避免重复定义）。
+        （Ui §13.2 复用样式放 Styles/，避免重复定义）。
         ============================================================
     -->
     <SolidColorBrush x:Key="ToolbarLabelForegroundBrush" Color="#616161" />

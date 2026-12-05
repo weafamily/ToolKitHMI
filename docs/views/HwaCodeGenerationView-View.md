@@ -117,7 +117,7 @@ HwaCodeGenService (编排 HeaderParser + DoutConfigParser + 7 个 IFunctionGener
 Common/CodeGenHelpers、Common/HwaCanIdConfig（共享格式化/配置模型）、Globals/CodeFileSaver（保存结果对象）
 ```
 
-View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令，code-behind 零业务逻辑（HwaCodeGenerationView.xaml.cs:11-17）。CanId 面板输入/预览全部纯绑定（AGENTS 13.5），无任何事件处理器与 x:Name 访问。
+View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令，code-behind 零业务逻辑（HwaCodeGenerationView.xaml.cs:11-17）。CanId 面板输入/预览全部纯绑定（Ui §13.5），无任何事件处理器与 x:Name 访问。
 
 ### 2.2 状态管理
 
@@ -167,7 +167,7 @@ View 不引用任何 Service；拖拽与点击均通过 `Behaviors/` 转命令�
 | `IHwaCanIdConfigProvider` → `HwaCanIdConfigProvider` | App.xaml.cs:385 | Singleton |
 | `IHwaCodeGenService` → `HwaCodeGenService` | App.xaml.cs:386 | Singleton |
 
-构造函数三参数全部 `?? throw new ArgumentNullException`（VM:117-124），构造体内只做字段赋值、命令初始化、预览集合初值（VM:125-155），无 IO、无后台任务——符合 AGENTS 2.4。业务逻辑（解析、生成、预览、配置加载）全部封装在 `HwaCodeGenService` / `HwaCanIdConfigProvider` 中。
+构造函数三参数全部 `?? throw new ArgumentNullException`（VM:117-124），构造体内只做字段赋值、命令初始化、预览集合初值（VM:125-155），无 IO、无后台任务——符合 Engineering §1.4。业务逻辑（解析、生成、预览、配置加载）全部封装在 `HwaCodeGenService` / `HwaCanIdConfigProvider` 中。
 
 ### 2.4 生命周期
 

@@ -8,7 +8,7 @@
 
 > 版本 1.4 变更（取消固定路径自动加载，改右键菜单手动加载外部 JSON）：① 删除「运行目录 `{BaseDirectory}\Files\output.json` 优先 → 内嵌资源兜底」的自动加载，**默认只加载内嵌资源 `Files.output.json`**；② 新增 `LoadExternalConfigCommand`（根 `UserControl` 右键菜单「外部加载output_json文件」，`OpenFileDialog` 选定文件后立即生效，失败沿用回退语义）与公开可测入口 `AsyncReloadConfiguration(string filePath)`；③ `IJsonConfigLoader` 契约改为两方法（`AsyncLoad<T>(embeddedResourceName, ct)` 仅内嵌 / `AsyncLoadFromFile<T>(filePath, embeddedResourceName, ct)` 读指定外部文件、失败回退内嵌），删除 `ExternalSubDirectory`/`_baseDirectory`/`ResolveExternalPath` 与两参构造函数；④ `AsyncLoadConfiguration(CancellationToken)` 重构为 `AsyncReloadCore(CancellationToken, string? filePath)`（`filePath == null` 走内嵌、非 null 走外部文件）；⑤ 删除常量 `ExternalConfigFileName`；⑥ 新增命令体异常兜底 `OnCommandFailure`（仅 LogError，不弹窗）。**页特异性**：`ClearAllOutputs()` 调用从 `OnNavigatedTo` 移入 `AsyncReloadCore` 末尾（try/catch 之后、重建 `_testFrameMap` 之后），故导航进入与右键重载外部配置都会复位卡片并以新测试帧映射发全 0 清空帧。
 
-> 版本 1.3 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 AGENTS §1.3（共享夹具与测试类同文件）与 §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests`；本页回归用例路径随之更新（无行为变更）。
+> 版本 1.3 变更（测试结构合规）：原 `Allinone.Tests/ViewModels/DataPageActivationTests.cs` 违反 Coding §1.3（共享夹具与测试类同文件）与 Quality §12.1（类名非 `{被测类名}Tests`），拆为 `DataPageConfigFixture`（移入 `TestInfrastructure/`）+ `InputDataViewModelTests` / `AnalogDataViewModelTests` / `OutputDataViewModelTests`；本页回归用例路径随之更新（无行为变更）。
 
 > 版本 1.2 变更（外观归位）：`OutputDataCardModel` 删除 `StatusDotBrush` / `CardBorderBrush`（每次 get 均新建 `SolidColorBrush`，且外观不应下沉到 Model），改由 `OutputDataCardStyles.xaml` 的 `DataTrigger` + `po:Freeze` 冻结画刷资源映射——边框 `IsRunning`、状态点 `IsSelected`；回归测试见 `Allinone.Tests/Styles/DataCardStyleResourceTests.cs`。
 
@@ -103,7 +103,7 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 
 - `RegisterForNavigation<OutputDataView, OutputDataViewModel>()`（`App.xaml.cs:416`）完成 View↔VM 绑定；构造依赖 `ILogService`(`App.xaml.cs:320`)、`ICanServiceManager`(`:369`)、`IJsonConfigLoader`(`:322`) 均由容器注入。
 - 点击不用按钮而用 **Behavior 事件触发器** + `RelativeSource AncestorType=ItemsControl` 上溯 VM，模板内 `CommandParameter={Binding}` 把卡片模型自身作为参数；`Cursor="Hand"`（`OutputDataCardStyles.xaml:36`）是本页可交互的视觉标识（Input 页样式无此项）。
-- 代码隐藏仅 `InitializeComponent()`（`OutputDataView.xaml.cs:7-10`），符合 AGENTS 2.1「View 不得直连 Service」。
+- 代码隐藏仅 `InitializeComponent()`（`OutputDataView.xaml.cs:7-10`），符合 Engineering §1.1「View 不得直连 Service」。
 
 ### 2.2 状态管理
 
@@ -131,7 +131,7 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 | `ICanServiceManager` | 构造函数（`:110`） | `IsAvailable`/`GetConnectedChannel`/`AsyncSend`/`Attach`/`DetachObserver` | `:114` 抛 `ArgumentNullException("canManager")` |
 | `IJsonConfigLoader` | 构造函数（`:110`） | 默认 `AsyncLoad<OutputFrameConfig>(内嵌资源逻辑名, ct)` 加载内嵌 `output.json`；右键选定外部文件后 `AsyncLoadFromFile<OutputFrameConfig>(filePath, 内嵌资源逻辑名, ct)`（失败回退内嵌） | `:115` 抛 `ArgumentNullException("configLoader")` |
 
-构造函数签名 `OutputDataViewModel(ILogService, ICanServiceManager, IJsonConfigLoader)`，仅赋值 + 初始化命令 + Debug 日志（`:110-119`），不加载配置、不发送报文，符合 AGENTS 2.4。配置来源**经 `IJsonConfigLoader` 注入**（`App.xaml.cs:322` Singleton；实现 `JsonConfigLoader` 单参构造 `JsonConfigLoader(Func<string,string?>? embeddedResourceReader = null)` 可注入内嵌读取委托），测试可替换、不依赖硬编码路径。
+构造函数签名 `OutputDataViewModel(ILogService, ICanServiceManager, IJsonConfigLoader)`，仅赋值 + 初始化命令 + Debug 日志（`:110-119`），不加载配置、不发送报文，符合 Engineering §1.4。配置来源**经 `IJsonConfigLoader` 注入**（`App.xaml.cs:322` Singleton；实现 `JsonConfigLoader` 单参构造 `JsonConfigLoader(Func<string,string?>? embeddedResourceReader = null)` 可注入内嵌读取委托），测试可替换、不依赖硬编码路径。
 
 ### 2.4 生命周期
 
@@ -149,7 +149,7 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 
 **① ActivationScope 会话守卫（P0-12）**　`Enter()` 自增代际并返回不可变句柄（`ActivationScope.cs:26-30`）；`IsCurrent`（`ActivationScope.cs:58`：`_active && 代际未被取代`）是 `await` 后的**唯一校验点**（`:551`）；`Leave()` 幂等，在 `OnNavigatedFrom`/`Destroy` 使全部在途句柄失效（`:696,715`）。本页守卫副作用更重：失效时既不注册观察者，也**不执行 `ClearAllOutputs`**（不向已切走页面对应总线发清空帧）。
 
-**② 观察者模式 + 匿名观察者**　`ObserverExtensions.CreateMessageObserver(id: "OutputDataViewModel_{GUID:N}", …)`（`:564-567`）把两个回调委托包装为 `AnonymousObserver`（`ObserverExtensions.cs:26-45`），VM 不实现 `ICanMessageObserver`、也不被 Subject 强引用；只注册 Manager 层主题（`:569`），符合 AGENTS 7.3。
+**② 观察者模式 + 匿名观察者**　`ObserverExtensions.CreateMessageObserver(id: "OutputDataViewModel_{GUID:N}", …)`（`:564-567`）把两个回调委托包装为 `AnonymousObserver`（`ObserverExtensions.cs:26-45`），VM 不实现 `ICanMessageObserver`、也不被 Subject 强引用；只注册 Manager 层主题（`:569`），符合 Can §7.5。
 
 **③ P1-6 三段式重构**
 
@@ -165,7 +165,7 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 
 **⑤ 频率无关时间戳（P2-11）与 fire-and-forget 发送**　`NowTimestampUs()`（`:75-76`）= `Stopwatch.GetTimestamp() * 1e6 / Stopwatch.Frequency`，替代原「/10」的 10MHz 硬假设。`_ = AsyncSendTestFrame(...)`（`:425`）与 `_ = AsyncSendClearFrames(...)`（`:633`）即发即忘，但被调方 try-catch 全覆盖（`:428-451`、`:637-682`），不产生未观察任务异常。
 
-**⑥ 取消令牌链（P1-2）：读文件可被生命周期打断**　仅靠 ActivationScope 只能"事后丢弃续体"，无法中止在途读文件/大配置解析。故新增 `_loadCts`：`OnNavigatedTo` 进入即换新源并把 `loadCts.Token` 传至 `IJsonConfigLoader`（默认内嵌走 `AsyncLoad`、外部文件走 `AsyncLoadFromFile`，`:531`），`OnNavigatedFrom`/`Destroy` 经 `CancelPendingLoad`（`:699, :718 → :795-802`）换出源后取消——读文件立即以 `OperationCanceledException` 结束，`async void` 边界捕获后记 Info 静默退出（`:533-539`）；`AsyncReloadCore` 在写卡片/测试帧状态前再校验一次令牌（`:153`）。取消源释放由 `CancelPendingLoad` 与 `OnNavigatedTo` 的 `finally` 经 CAS 二分归属，保证幂等不重复释放（`:544-547`，AGENTS §4.2）。
+**⑥ 取消令牌链（P1-2）：读文件可被生命周期打断**　仅靠 ActivationScope 只能"事后丢弃续体"，无法中止在途读文件/大配置解析。故新增 `_loadCts`：`OnNavigatedTo` 进入即换新源并把 `loadCts.Token` 传至 `IJsonConfigLoader`（默认内嵌走 `AsyncLoad`、外部文件走 `AsyncLoadFromFile`，`:531`），`OnNavigatedFrom`/`Destroy` 经 `CancelPendingLoad`（`:699, :718 → :795-802`）换出源后取消——读文件立即以 `OperationCanceledException` 结束，`async void` 边界捕获后记 Info 静默退出（`:533-539`）；`AsyncReloadCore` 在写卡片/测试帧状态前再校验一次令牌（`:153`）。取消源释放由 `CancelPendingLoad` 与 `OnNavigatedTo` 的 `finally` 经 CAS 二分归属，保证幂等不重复释放（`:544-547`，Engineering §3.1）。
 
 ---
 
@@ -179,7 +179,7 @@ OutputDataViewModel : BindableBase, INavigationAware, IDestructible, IRegionMemb
 | 视图模型 | `ViewModels/OutputDataViewModel.cs`(827) | 配置/映射/点击/发送/回滚/清空/订阅 | 见 3.2 |
 | 配置加载器 | `Globals/IJsonConfigLoader.cs`、`Globals/JsonConfigLoader.cs`、`Globals/ConfigLoadResult.cs` | 三页（Input/Output/Analog）共用的 JSON 配置加载：默认加载内嵌资源 / 指定外部文件按需加载（失败回退内嵌）；编码告警（U+FFFD）、失败原因汇总；**实现不写日志**（结果对象交由调用方按各自日志符号分级记录）；`OperationCanceledException` 原样上抛、致命异常重抛 | `AsyncLoad<T>`/`AsyncLoadFromFile<T>`、`SourceDisplay`/`Warning`/`EncodingWarning`/`Error`、`BuildEncodingWarning` |
 | 卡片模型 | `Models/Output/OutputDataCardModel.cs`(128) | 卡片状态 + 测试帧元数据 | `IsSelected`/`IsRunning`/`PwmDutyCycle`/`TestCanId`… |
-| 配置模型 | `Models/Output/` 下 4 个文件：`OutputFrameConfig.cs`(31)、`OutputFrameInfo.cs`(27)、`OutputSignalConfig.cs`(40)、`OutputTestFrameInfo.cs`(27) | `output.json` POCO（一类型一文件，AGENTS 1.3） | `OutputFrameConfig`/`OutputTestFrameInfo`/`OutputFrameInfo`/`OutputSignalConfig` |
+| 配置模型 | `Models/Output/` 下 4 个文件：`OutputFrameConfig.cs`(31)、`OutputFrameInfo.cs`(27)、`OutputSignalConfig.cs`(40)、`OutputTestFrameInfo.cs`(27) | `output.json` POCO（一类型一文件，Coding §1.3） | `OutputFrameConfig`/`OutputTestFrameInfo`/`OutputFrameInfo`/`OutputSignalConfig` |
 | 会话守卫 | `Globals/ActivationScope.cs`(61) | 激活代际状态机 | `Enter`/`Leave`/`IsCurrent` |
 | 观察者 | `Services/Can/Observer/ObserverExtensions.cs`(47)、`CanMessageSubject.cs`(225) | 匿名观察者；有界队列 + 批量派发 + 异常隔离 | `CreateMessageObserver`、`NotifyMessageReceived` |
 | CAN 门面 + 报文 | `Services/Can/Abstractions/ICanServiceManager.cs`(104)、`Common/CanMessage.cs`(65) | 服务契约；不可变报文 + 构造校验 | `AsyncSend`(:50)、`GetConnectedChannel`(:96)、`CanMessage.cs:40-45` |
@@ -291,7 +291,7 @@ AsyncSendClearFrames:
 
 解析与 Input 页同构：`Direction != Rx` 返回（`:853`）→ `_signalMap` 本地快照（`:855-857`）→ 派发线程内 `(Data[ByteIdx] >> BitOffset) & 1`（`:866`），帧长不足视为 false（`:864-872`）→ 单次 `UiDispatcher.TryBeginInvoke` 内先判 `_channelDisconnected`（断连后迟到帧直接放弃，`:879-880`），再以 `idx < Cards.Count` 守卫经 `SetCardRunning` 写 `IsRunning` 并同步 `RunningCardCount`（`:881-890`）；**绝不触碰 `IsSelected`**。
 状态回调：断开 → **先置 `_channelDisconnected=true`**（后台线程写、UI 续体读，`volatile`）+ Warn + 排队 `ClearAllRunning`（全部 `IsRunning=false` 且 `RunningCardCount=0`，`:894-900`）；连接 → `_channelDisconnected=false` + `GetConnectedChannel()` **未包 try-catch**（`:903-906`）+ Info，异常将由 `CanMessageSubject.cs:189-194` 隔离——与点击/清空路径显式降级不一致，属可观测差异点（TC-OUT-28）。
-`CancelPendingLoad`（`:945-952`，P1-2）：`cts = Interlocked.Exchange(ref _loadCts, null)`（:947）先换出再取消 → `cts == null` 直接返回（幂等，:948）→ `try { cts.Cancel(); } catch (ObjectDisposedException) { }`（容忍 CTS 已被并发释放，AGENTS §5.2.1-2，:950）→ `cts.Dispose()`（:951）。调用点：`OnNavigatedFrom`（:825）与 `Destroy`（:841）。
+`CancelPendingLoad`（`:945-952`，P1-2）：`cts = Interlocked.Exchange(ref _loadCts, null)`（:947）先换出再取消 → `cts == null` 直接返回（幂等，:948）→ `try { cts.Cancel(); } catch (ObjectDisposedException) { }`（容忍 CTS 已被并发释放，Engineering §4.3，:950）→ `cts.Dispose()`（:951）。调用点：`OnNavigatedFrom`（:825）与 `Destroy`（:841）。
 `DetachObserver`（`:954-967`）：`_canObserver==null` 直接返回（幂等）；异常记 Error 但**不复位** `_canObserver`。
 
 ### 3.3 模块依赖图
@@ -310,8 +310,8 @@ Styles/OutputDataCardStyles.xaml      │      ├── AsyncSend（队列 + �
                                       ├── CanMessage                      (Services/Can/Common)
                                       └── OutputFrameConfig / …           (Models)
 
-依赖方向：View → ViewModel → Service 接口 → 实现；VM 不引用硬件 DLL（AGENTS 2.1）
-所有发送经 ICanServiceManager.AsyncSend（AGENTS 7.2：禁止直连硬件 AsyncTransmit）
+依赖方向：View → ViewModel → Service 接口 → 实现；VM 不引用硬件 DLL（Engineering §1.1）
+所有发送经 ICanServiceManager.AsyncSend（Can §7.4：禁止直连硬件 AsyncTransmit）
 ```
 
 ### 3.4 线程模型
@@ -366,7 +366,7 @@ Styles/OutputDataCardStyles.xaml      │      ├── AsyncSend（队列 + �
 |---|---|---|---|
 | `bool IsAvailable` | `:318`(点击)、`:559`(注册)、`:604`(清空) | true 才继续 | Warn + 跳过 |
 | `int GetConnectedChannel()` | `:329`(点击)、`:614`(清空)、`:783`(状态回调) | `>=0` 有效通道 | 前两处 try-catch → Warn 降级；状态回调**未捕获** |
-| `Task<bool> AsyncSend(CanMessage, CancellationToken=default)` | `:432`(测试帧)、`:671`(清空帧) | `true`=**已入队**（非硬件已发出，AGENTS 7.2） | 测试帧 false/异常 → 代际守卫回滚；清空帧 → Warn/Error，不回滚 |
+| `Task<bool> AsyncSend(CanMessage, CancellationToken=default)` | `:432`(测试帧)、`:671`(清空帧) | `true`=**已入队**（非硬件已发出，Can §7.4） | 测试帧 false/异常 → 代际守卫回滚；清空帧 → Warn/Error，不回滚 |
 | `void AttachObserver(ICanMessageObserver)` | `:569` | 注册成功 | try-catch → Error + `_canObserver=null`（`:575-579`）；Subject 已释放时抛 `ObjectDisposedException`（`CanMessageSubject.cs:88-92`） |
 | `void DetachObserver(ICanMessageObserver)` | `:809` | 注销成功 | try-catch → Error（`:813-816`），`_canObserver` 不复位 |
 | `ILogService.Debug/Info/Warn` / `Error(...)` | `:60-65` / `:66-67` | —— | 前者受 `ENABLE_LOG_OUTPUTDATA` 条件编译；后者始终输出 |
@@ -576,5 +576,5 @@ Styles/OutputDataCardStyles.xaml      │      ├── AsyncSend（队列 + �
 1. `OnNavigatedTo` 为 `async void`，无法 `await`，只能以「`Cards.Count` / `AttachObserver` 计数 / `AsyncSend` 计数」+ 超时轮询收敛；`ClearAllOutputs` 亦无返回值与完成事件（fire-and-forget，`:633`），验证须轮询 `AsyncSend` 次数达到 `TestFrames` 数量。
 2. `_testFrameDataMap`、`_cardGeneration`、`_signalMap` 私有且无诊断出口，只能通过「后续报文的 `Data` 内容」间接验证同帧位保持与代际语义。
 3. PWM 占空比来自不可注入的 `Random.Shared`（`:373,496`），断言只能用区间 `[1,100]` 与「非 0 / 为 0」，不能断言具体值，也不能断言回滚后等于回滚前的值。
-4. 卡片颜色断言：`OutputDataCardModel` **不再暴露 `StatusDotBrush`/`CardBorderBrush`**（外观归位后由 `OutputDataCardStyles.xaml` 的 `DataTrigger` 驱动，AGENTS §13.5.2），断言应针对 `IsRunning`/`IsSelected`；若需验证配色，从样式字典取 `OutputCardBorderIdleBrush`/`OutputCardActiveBrush`/`OutputStatusDotIdleBrush`/`OutputStatusDotActiveBrush` 资源键比对 `SolidColorBrush.Color`（画刷已 `po:Freeze`，亦可用引用相等判断）。
+4. 卡片颜色断言：`OutputDataCardModel` **不再暴露 `StatusDotBrush`/`CardBorderBrush`**（外观归位后由 `OutputDataCardStyles.xaml` 的 `DataTrigger` 驱动，Ui §13.5.2），断言应针对 `IsRunning`/`IsSelected`；若需验证配色，从样式字典取 `OutputCardBorderIdleBrush`/`OutputCardActiveBrush`/`OutputStatusDotIdleBrush`/`OutputStatusDotActiveBrush` 资源键比对 `SolidColorBrush.Color`（画刷已 `po:Freeze`，亦可用引用相等判断）。
 5. UI 自动化（FlaUI 等）可覆盖点击变色、PWM 文本可见性与百分比格式、边框随监控帧变化、虚拟化滚动；但**必须在 CAN 可用且有已连接通道时**才能触发发送路径（`IsAvailable`/`GetConnectedChannel` 由服务层决定，UI 层无法旁路）。

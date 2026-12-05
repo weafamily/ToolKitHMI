@@ -81,7 +81,7 @@ ILogService / ICanServiceManager / IUdsProtocolStack / IUdsConfigService / UdsEr
 UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceManager → 硬件 P/Invoke
 ```
 
-- View 不引用任何 Service，全部经 ViewModel 绑定（符合 AGENTS §2.1）。
+- View 不引用任何 Service，全部经 ViewModel 绑定（符合 Engineering §1.1）。
 - 导航注册：`App.xaml.cs:432` `RegisterForNavigation<UdsToolView, UdsToolViewModel>()`。
 
 ### 2.2 状态管理
@@ -116,7 +116,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 | `IUdsConfigService` → `UdsConfigService` | `App.xaml.cs:396`（无路径状态——文件路径由 VM 每次显式传入） | Singleton（工厂委托） |
 | `UdsErrorPresenterRegistry` | `App.xaml.cs:412` | Singleton |
 
-构造函数只做字段赋值 + 观察者注册 + 命令初始化 + 事件订阅 + 默认选中，无硬件操作（符合 AGENTS §2.4）：`VM:69-115`。
+构造函数只做字段赋值 + 观察者注册 + 命令初始化 + 事件订阅 + 默认选中，无硬件操作（符合 Engineering §1.4）：`VM:69-115`。
 
 ### 2.4 生命周期
 
@@ -137,7 +137,7 @@ UdsProtocolStack → UdsTransportLayer → ICanControllerAdapter → CanServiceM
 5. **订阅者异常隔离**（协议栈侧）：`PublishSessionChanged`（`UdsProtocolStack.cs:1050`）、`PublishPendingRequest`（`:1080`）、`OnDiagnosticEvent`（`:1110`）、`OnStackError`（`:1315`）均 try/catch 记 Error 后继续；会话变更「锁内只记录、锁外发布」，防订阅者同步重入自死锁。
 6. **DiagnosticLog 有界化**：`BatchObservableCollection` + `RemoveRangeBatch`（`VM:852`/`:865`），超限裁剪最旧条目；**头部裁剪为逐条增量 `Remove` 通知（H-1）**，不再发 `Reset`（Reset 会让 ListBox 丢弃行容器全量重建、重置滚动与选中态——日志饱和后每新增一行都要裁剪一次，逐行 Reset 是 UI 卡顿主因）。
 7. **横切契约收敛为类型**（H-2/H-3）：① 命令体异常经 `AsyncCommandGuard`（`Globals/AsyncCommandGuard.cs`）单一入口兜底，命令 lambda 只做一行转调，新增命令不再取决于作者是否记得包 try-catch（取消 → 走取消路径、其余 → `OnCommandFailure`）；② 页面级取消令牌由 `PageRequestScope`（`Globals/PageRequestScope.cs`）封装，`Reset()`（导航离开/断开，重建令牌）与 `Dispose()`（销毁，永久作废）语义分离，作废后 `Token` 恒返回「已取消」令牌——取代原可空 CTS 字段 + 手动 Cancel/Dispose（销毁置 null 会让取消点先抛 `NullReferenceException`，把用户退出误报为命令异常）。
-8. **净载荷严格解析，不静默补偿**（M-1）：`HexPayload`（`Models/Uds/HexPayload.cs`）+ `HexParseError`（`Models/Uds/HexParseError.cs`）以值对象承载「HEX 文本 → 字节序列」的解析结果，`IsValid`/`InvalidTokens` 显式暴露非法状态。取代原 `ParseDataPayloadToBytes` 的「非法 token 置 `0x00` + Warn 后照常发送」——后者在 Release 下 `LogService` 整体 no-op（AGENTS §6.2），用户对「输入被悄悄改写为 0x00 并已写入 ECU」零感知。落地：① 发送前阻断（`AsyncSendUdsRequestCore`，非法即 `Validation` 诊断日志 + 中止，用户可在日志列表看到原因）；② 批量预检（`AsyncBatchSendDids` 循环前整体阻断写入类服务——既避免静默置 0，也避免「部分 DID 已写入后才失败」的不一致中间态）。
+8. **净载荷严格解析，不静默补偿**（M-1）：`HexPayload`（`Models/Uds/HexPayload.cs`）+ `HexParseError`（`Models/Uds/HexParseError.cs`）以值对象承载「HEX 文本 → 字节序列」的解析结果，`IsValid`/`InvalidTokens` 显式暴露非法状态。取代原 `ParseDataPayloadToBytes` 的「非法 token 置 `0x00` + Warn 后照常发送」——后者在 Release 下 `LogService` 整体 no-op（Engineering §5.2），用户对「输入被悄悄改写为 0x00 并已写入 ECU」零感知。落地：① 发送前阻断（`AsyncSendUdsRequestCore`，非法即 `Validation` 诊断日志 + 中止，用户可在日志列表看到原因）；② 批量预检（`AsyncBatchSendDids` 循环前整体阻断写入类服务——既避免静默置 0，也避免「部分 DID 已写入后才失败」的不一致中间态）。
 9. **配置侧 HEX 归一化**（M-1 修正）：配置 JSON 的 `DefaultValue` 允许按 UDS 报文惯例书写 `0x1F`，这是**合法预期输入**，不应被判非法。但净荷框只接受纯 hex 字符（`HexByteInputBehavior`），若原样载入会被逐字符过滤而**字节错位**（`0x1F` → `01 F`，1 字节变 2 字节）。故 `PopulateDidPresets`（`VM:1691`）在载入 UI 前统一经 `HexPayload.Normalize` 归一化为「去 `0x` 前缀、大写两位、空格分隔」（`0x1F 0x2E` → `1F 2E`，`f` → `0F`）。该处是 UI 与批量发送的**唯一取值源**，故两条链路同时受益；无法解析的 token 原样保留，仍会被判定为非法（不掩盖配置错误）。与既有 DID 字段的 `0x` 剥离（`VM:1699`）保持同一思路。
 
 ---
@@ -547,7 +547,7 @@ $Cmd:{cmd1},{cmd2},...,{name}
 
 ### 5.3 编码与序列化
 
-- 读：`File.ReadAllTextAsync(filePath, Encoding.UTF8)`（`UdsConfigService.cs:81`）；写：`File.WriteAllTextAsync(target, json, Encoding.UTF8)`（`:118`/`:147`）——**UTF-8 无 BOM**，符合 AGENTS §1.2。
+- 读：`File.ReadAllTextAsync(filePath, Encoding.UTF8)`（`UdsConfigService.cs:81`）；写：`File.WriteAllTextAsync(target, json, Encoding.UTF8)`（`:118`/`:147`）——**UTF-8 无 BOM**，符合 Coding §1.2。
 - 序列化选项（`:54`）：`WriteIndented = true`、`PropertyNamingPolicy = null`（保持 Pascal 字段名）、`WhenWritingNull` 忽略 null、`UnsafeRelaxedJsonEscaping`（中文不转义）。
 - 防御：JSON 显式 `null` 会覆盖默认值，故加载后对 `Connection`/`ParameterPreset`/`CmdPresets` 逐一 `??= new()`（`:87-90`）。
 - `CurrentConfig` 每次访问返回 JSON 往返深拷贝，外部修改不影响服务内部状态（`:36`）。
