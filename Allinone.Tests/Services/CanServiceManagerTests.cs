@@ -149,7 +149,7 @@ namespace Allinone.Tests.Services
         // ──────────────────────────── P0-3：发送队列 TCS 悬挂 ────────────────────────────
 
         [Fact]
-        public async Task SendAsync_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang()
+        public async Task AsyncSend_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang()
         {
             // 阻塞发送 mock（感知取消令牌，模拟真实硬件行为）：
             // 消费循环持有 10 条在飞（限流信号量满）+ 1 条阻塞在信号量等待，其余填满队列。

@@ -12,12 +12,12 @@ Allinone 是面向汽车 ECU 开发调试的 HMI 工具集桌面应用，提供 
 |------|------|
 | 运行时/框架 | .NET 8（`net8.0-windows`），WPF |
 | MVVM / DI | Prism 9.0（Prism.Unity 容器、Region 导航、EventAggregator） |
-| 日志 | NLog（`NLog.config` 内嵌资源，含 Fallback 文件日志） |
+| 日志 | NLog（`NLog.config` 内嵌资源，AsyncWrapper + 滚动文件 10MB × 5） |
 | CAN 硬件 | Kvaser（`Kvaser.CanLib` NuGet 托管封装）、TOSUN（`TSMaster.API` NuGet 托管封装），运行时动态切换 |
 | Excel | ClosedXML |
 | UI 增强 | VirtualizingWrapPanel、Microsoft.Xaml.Behaviors.Wpf |
 | 单元测试 | xUnit + Moq + FluentAssertions + coverlet |
-| 编码约定 | 全仓 UTF-8（`.editorconfig` 强制 + `System.Text.Encoding.Default=true` 运行时开关） |
+| 编码约定 | 全仓 UTF-8（`.editorconfig` 强制 + `RuntimeHostConfigurationOption` 将 `Encoding.Default` 设为 UTF-8） |
 
 ### 0.3 解决方案结构
 
@@ -27,12 +27,14 @@ Allinone.sln
 │   ├── Views/ ViewModels/      页面与 VM（Prism Region 导航）
 │   ├── Services/
 │   │   ├── Can/                CAN 服务（Manager / Observer / Hardware / Factory / Abstractions）
-│   │   ├── Uds/                UDS 协议栈（Core / Adapter / Security / Abstractions）
+│   │   ├── Uds/                UDS 协议栈（Core / Services / Security / Factory / Abstractions）
 │   │   ├── HwaIoGen/           HWA IO 代码/JSON 生成
-│   │   └── Excel/              Excel 解析
+│   │   ├── Excel/              Excel 解析
+│   │   └── Logging/            日志适配（LogService / NullLogService）
 │   └── Models/ Globals/        数据模型与全局设施（ActivationScope、UiDispatcher 等）
 ├── Allinone.Tests/           单元测试（xUnit）
-└── docs/                       架构、页面与流程文档（agent/ views/ can-uds/ guides/ todo/）
+├── tools/UdsComplianceReport/ UDS 合规报告工具
+└── docs/                       架构、页面与流程文档（agent/ views/ can-uds/ guides/ history/ todo/）
 ```
 
 > 🔴 **目录结构强制规范**：新增任何文件前，必须先查阅 [docs/Directory-Structure.md](../Directory-Structure.md)——按其第四章"归位映射表"确定唯一归属目录；存量错位文件按该规范第六章 backlog 渐进收敛，禁止顺手迁移混入功能提交。

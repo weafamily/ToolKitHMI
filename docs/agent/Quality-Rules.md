@@ -102,8 +102,8 @@
 
 ### 12.1 命名与结构 🔴
 
-- 测试类命名 `{被测类名}Tests`，放 `Allinone.Tests` 下**按层平铺**（`Services/`、`ViewModels/`、`Globals/`、`Behaviors/`、`Styles/`），不镜像源码子目录——如 `Allinone/Services/Can/Observer/CanMessageSubject.cs` → `Allinone.Tests/Services/CanMessageSubjectTests.cs`；目录清单以 `docs/Directory-Structure.md` §2 / §3.2 为准
-- 测试方法三段式命名：`{方法}_{场景}_{预期结果}`，如 `Attach_NullObserver_ThrowsArgumentNullException`、`SendAsync_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang`
+- 测试类命名 `{被测类名}Tests`，放 `Allinone.Tests` 下**按层平铺**（`Services/`、`ViewModels/`、`Globals/`、`Behaviors/`、`Converters/`、`Styles/`、`TestInfrastructure/`），不镜像源码子目录——如 `Allinone/Services/Can/Observer/CanMessageSubject.cs` → `Allinone.Tests/Services/CanMessageSubjectTests.cs`；目录清单以 `docs/Directory-Structure.md` §2 / §3.2 为准
+- 测试方法三段式命名：`{方法}_{场景}_{预期结果}`，如 `Attach_NullObserver_ThrowsArgumentNullException`、`AsyncSend_QueueFull_OldestQueuedEntryCompletesFalse_WithoutHang`
 - 方法体按 AAA 分段：Arrange（构造）/ Act（执行）/ Assert（断言）
 - 断言统一使用 FluentAssertions；依赖替身使用 Moq
 
@@ -116,7 +116,7 @@
 
 ### 12.3 构建集成 🔴
 
-- **构建与测试严格分离**：`dotnet build` 只做编译，不触发测试；测试由 `dotnet test` 显式执行（CI 中作为独立门禁阶段）
+- **构建与测试严格分离**：`dotnet build` 只做编译，不触发测试；测试由 `dotnet test` 显式执行（CI 中作为独立门禁阶段，见 `.github/workflows/ci.yml`）
 - 🔴 **禁止在 MSBuild 目标内嵌 `dotnet test`**：嵌套调用会与外层构建**并发**触碰同一 WPF 项目，导致 `MarkupCompilePass` 临时工程（`*_wpftmp.csproj`）竞争覆盖，表现为 `.xaml.cs` 找不到 `InitializeComponent`；同时 `Exec` 的 `IgnoreExitCode` 会让测试失败被静默吞掉，形成"构建绿灯 ≠ 测试通过"的假安全网
 - 提交前运行全量测试：`dotnet test Allinone.Tests/Allinone.Tests.csproj`
 
@@ -124,7 +124,7 @@
 
 - 🔴 Bug 修复必须附带回归测试（联动 10.1 / 10.4）
 - 🔴 新增 Service 公共方法必须提供正/反两类用例（正常流程 + 异常/边界条件）
-- 🟡 覆盖率由 `coverlet.collector` 采集，关键路径（协议栈、安全算法、发送队列）建议 ≥ 80%
+- 🟡 覆盖率由 `coverlet.collector` 采集；CI 当前对 CAN 目录执行 58% 行覆盖门禁（`.github/workflows/ci.yml`），其余关键路径（协议栈、安全算法、发送队列）建议 ≥ 80%
 ## 十五、资源文件与资产管理
 
 ### 15.1 图标与图片 🔴
@@ -205,7 +205,7 @@
 - [ ] 全量单元测试通过（`dotnet test`）
 - [ ] Release 构建零警告零错误
 - [ ] 发布产物在干净目录冒烟验证：应用启动、各页面导航、无硬件环境下降级提示正常
-- [ ] 日志行为符合 6.4：Release 产物**默认**不生成 `Logs/` 目录、默认无日志输出；启用 opt-in 诊断开关时按 Engineering §5.2 落盘
+- [ ] 日志行为符合 Engineering §5.2：Release 产物**默认**不生成 `Logs/` 目录、默认无日志输出；启用 opt-in 诊断开关时按 §5.2 落盘
 - [ ] 新增嵌入资源已按 15.4 验证
 - [ ] csproj 版本号三处已更新
 ## 十八、新功能开发流程（端到端 checklist）
@@ -213,14 +213,14 @@
 > 新增页面 / 服务 / 模块时按序执行，完成后逐项勾选。
 
 **Service 层**：
-- [ ] 接口定义放 `Abstractions/`，方法数 ≤ 8 且带 XML 注释（2.2）
-- [ ] 实现类遵循 IDisposable 规范（4.1）、异常分层策略（5.1）
-- [ ] `App.xaml.cs.RegisterTypes` 完成 DI 注册（2.3）
+- [ ] 接口定义放 `Abstractions/`，方法数 ≤ 8 且带 XML 注释（1.2）
+- [ ] 实现类遵循 IDisposable 规范（3.1）、异常分层策略（4.1）
+- [ ] `App.xaml.cs.RegisterTypes` 完成 DI 注册（1.3）
 
 **ViewModel 层**：
-- [ ] 继承 `BindableBase`，实现 `INavigationAware` / `IDestructible` / `IRegionMemberLifetime`（2.4）
-- [ ] 按 2.5 判定 KeepAlive；`KeepAlive=false` 页面补齐异步代际守卫（11.3）
-- [ ] 异步方法遵循 3.4；UI 更新走 UiDispatcher（3.3）
+- [ ] 继承 `BindableBase`，实现 `INavigationAware` / `IDestructible` / `IRegionMemberLifetime`（1.4）
+- [ ] 按 1.5 判定 KeepAlive；`KeepAlive=false` 页面补齐异步代际守卫（11.3）
+- [ ] 异步方法遵循 2.4；UI 更新走 UiDispatcher（2.3）
 - [ ] 命令遵循 14.3；EventAggregator 订阅/退订配对（14.2）
 
 **View 层**：

@@ -81,6 +81,7 @@
   3. **IEventAggregator 弹窗事件**：VM 发布 `ShowXxxDialogEvent`，View 订阅后在
      code-behind 纯 UI 地 ShowDialog（**回调必须走 VM Command/CommandParameter**，
      code-behind 不处理结果）；订阅必须在 `OnNavigatedFrom`/`Destroy` 中退订
+- 🟡 当前仓内尚未实现 `IDialogService`；新增弹窗时必须先落地该抽象或采用第 2/3 种方式，禁止在 View 层直接 `new DialogWindow()`。
 
 #### 13.5.4 零硬编码（魔法值） 🔴
 
@@ -137,7 +138,7 @@
 - `CanExecute` 依赖的状态变化后调用 `RaiseCanExecuteChanged`（或使用 `ObservesProperty`）
 ## 十九、新增页面（View + ViewModel）固定流程
 
-> 新增一个导航页面必须按本流程逐项完成。核心机制：Prism `ViewModelLocator` 按命名约定自动配对 View/VM，`RegisterForNavigation` 注册后 VM 由容器构造——**构造函数声明的 `ILogService`（NLog 的 `LogService` 实现）等依赖即自动注入，VM 内禁止自建日志对象**。
+> 新增一个导航页面必须按本流程逐项完成。核心机制：Prism `ViewModelLocator` 按命名约定自动配对 View/VM，`RegisterForNavigation` 注册后 VM 由容器构造——**构造函数声明的 `ILogService`（Debug/诊断模式为 `LogService`，Release 默认为 `NullLogService`）等依赖即自动注入，VM 内禁止自建日志对象**。
 
 ### 19.1 文件与命名约定 🔴
 
@@ -164,7 +165,7 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 {
     private readonly ILogService _log;
 
-    // 日志包装方法（6.2，可选便利写法，非强制）：仅转发到 _log，也可直接调用 _log.Xxx(...)；
+    // 日志包装方法（可选便利写法，非强制）：仅转发到 _log，也可直接调用 _log.Xxx(...)；
     // Debug/Release 输出差异由组合根注册的实现决定
     private void LogDebug(string message) => _log.Debug(message);
     private void LogInfo(string message) => _log.Info(message);
@@ -172,21 +173,22 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
     private void LogError(string message) => _log.Error(message);
     private void LogError(Exception ex, string message) => _log.Error(ex, message);
 
-    public XxxViewModel(ILogService log)   // 依赖自动注入：容器解析 LogService（NLog）
+    public XxxViewModel(ILogService log)   // 依赖自动注入：Debug/诊断为 LogService，Release 默认为 NullLogService
     {
-        _log = log ?? throw new ArgumentNullException(nameof(log));
-        // 仅字段赋值/命令初始化/观察者注册（2.4）；禁止硬件操作与长耗时任务
+        ArgumentNullException.ThrowIfNull(log);
+        _log = log;
+        // 仅字段赋值/命令初始化/观察者注册（1.4）；禁止硬件操作与长耗时任务
     }
 
-    public bool KeepAlive => false;        // 按 2.5 判定：工具页 false / 运行时页 true
+    public bool KeepAlive => false;        // 按 1.5 判定：工具页 false / 运行时页 true
 
     // INavigationAware：OnNavigatedTo 刷新状态；OnNavigatedFrom 取消订阅/停定时器
-    // IDestructible：Destroy 兜底释放 CTS/Timer/Task（4.2 三重清理）
+    // IDestructible：Destroy 兜底释放 CTS/Timer/Task（3.2 三重清理）
     // KeepAlive=false 的页面：跨越 await 的续体必须过 ActivationScope 代际校验（11.3）
 }
 ```
 
-- 🔴 `ILogService` 必经构造注入（10.5 依赖注入原则）；**禁止** `new LogService()`、`LogService.DefaultInstance`（仅限无 DI 通道的基础设施类）、`Debug/Trace/Console.WriteLine`（6.4）
+- 🔴 `ILogService` 必经构造注入（10.5 依赖注入原则）；**禁止** `new LogService()`、`LogService.DefaultInstance`（仅限无 DI 通道的基础设施类）、`Debug/Trace/Console.WriteLine`（5.4）
 - 🔴 KeepAlive=false 页面异步解析/生成传 `CancellationToken`，`OnNavigatedFrom`/`Destroy` 取消（11.3）
 
 ### 19.4 注册与接入（缺一页面无法到达）🔴
@@ -206,4 +208,4 @@ public class XxxViewModel : BindableBase, INavigationAware, IDestructible, IRegi
 - [ ] `RegisterForNavigation` + 侧边栏菜单两处登记齐全
 - [ ] KeepAlive 已按 2.5 判定；`KeepAlive=false` 页面有 11.3 代际守卫
 - [ ] `docs/views/XxxView-View.md` 已创建
-- [ ] 编译零警告，应用启动后页面可导航、`Logs/` 有该页日志输出
+- [ ] 编译零警告，应用启动后页面可导航；Debug 构建下 `Logs/` 有该页日志输出，Release 默认无日志（启用 `--diagnostics` 时按 Engineering §5.2）

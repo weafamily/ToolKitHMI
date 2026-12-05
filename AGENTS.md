@@ -1,6 +1,6 @@
 # Allinone Agent 开发规则
 
-> **版本**：v2.0.12
+> **版本**：v2.0.14
 > **生效**：2026-12-04
 > **适用**：所有由 agent 执行的开发、修复、评审、测试、文档与发布任务
 > **单一正文源**：本文件定义执行契约、优先级与路由；领域细则保留在 `docs/agent/*.md`，本文件不重复其正文
@@ -284,6 +284,8 @@
 | 2026-12-04 | v2.0.10 | Engineering §2.4、§3.3、§4.4、§5.2 | 修正 | 异步命名统一 Async 前缀；硬件方法名改为 AsyncConnect/AsyncDisconnect；日志调用点不再要求 try/catch；Release 零日志改为显式风险接受 + opt-in 诊断开关；同步 Quality 发布检查项 | Engineering-Rules.md、Quality-Rules.md |
 | 2026-12-04 | v2.0.11 | Engineering §2.1、§2.2、§2.4、§3.1、§6.2 | 修正 | 放宽 lock/BlockingCollection 与持锁调用外部方法的绝对禁令；异步入口允许 ValueTask/同步边界并澄清 Task.Run 取消语义；信号量释放改为租约/引用计数模式；区分硬件/软件周期发送精度 | Engineering-Rules.md |
 | 2026-12-04 | v2.0.12 | Engineering §1.1、§1.3、§1.4、§4.3、§5.4、§6.1 | 修正 | 增加 POCO/工厂实例化例外；补充 DI 生命周期、释放与服务定位器约束；非空守卫改用 ThrowIfNull；普通异常继续运行限定在 UI 命令边界；放宽 [Conditional] 与热路径分配表述 | Engineering-Rules.md |
+| 2026-12-05 | v2.0.13 | Uds §8 | 重写 | 补全服务矩阵、时序/NRC/0x78、ISO-TP、安全访问、会话与 S3、配置与测试红线；修正“Phase 2 自动切换会话”的过时表述 | Uds-Rules.md |
+| 2026-12-05 | v2.0.14 | Ui §13/§19、Project §0.2–0.3、Quality §12/§17–§18 | 修正 | 修正旧章节引用与 Release 日志自检；补充 IDialogService 现状、测试目录清单、CI 覆盖率门禁与项目结构 | Ui-Rules.md、Project-Rules.md、Quality-Rules.md |
 
 > 初稿前的逐批修订不单独列为版本。
 
