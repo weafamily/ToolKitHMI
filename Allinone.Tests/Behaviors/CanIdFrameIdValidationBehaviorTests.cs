@@ -5,6 +5,7 @@ using System.Windows.Media;
 using FluentAssertions;
 using Microsoft.Xaml.Behaviors;
 using Allinone.Behaviors;
+using Allinone.Globals;
 using Allinone.Tests.TestInfrastructure;
 using Xunit;
 
@@ -53,14 +54,26 @@ namespace Allinone.Tests.Behaviors
             }
         }
 
-        /// <summary>粘贴路径直测：剪贴板置文本后调用行为内部 PasteHexOnly（Ctrl+V 按键链的清洗入口），
-        /// 验证粘贴清洗与超长截断（ModifierKeys 无法在单测中伪造，故直测清洗函数本体）</summary>
-        private static void SimulatePaste(TextBox textBox, string clipText)
+        /// <summary>粘贴路径直测：注入剪贴板替身并调用行为真实的 PasteHexOnly（Ctrl+V 按键链的清洗入口），
+        /// 覆盖 ContainsText/GetText → 清洗 → 截断的完整路径，不触碰系统剪贴板</summary>
+        private static void SimulatePaste(TextBox textBox)
         {
-            Clipboard.SetText(clipText);
             var behavior = Interaction.GetBehaviors(textBox).OfType<CanIdFrameIdValidationBehavior>().Single();
             PrivateMethodInvoker.InvokeInstance<object>(behavior, "PasteHexOnly");
         }
+
+        /// <summary>在 UI 线程上创建注入剪贴板替身的 TextBox</summary>
+        private static Task<TextBox> CreateAttachedWithClipboardAsync(string clipText, string initialText = "") =>
+            DispatcherHelper.InvokeAsync(() =>
+            {
+                var textBox = new TextBox { Text = initialText };
+                var behavior = new CanIdFrameIdValidationBehavior(new FakeClipboardService(clipText))
+                {
+                    ErrorBrush = ErrorBrush
+                };
+                Interaction.GetBehaviors(textBox).Add(behavior);
+                return textBox;
+            });
 
         [Fact]
         public async Task Attach_InvalidFormatText_AppliesErrorVisuals()
@@ -227,12 +240,12 @@ namespace Allinone.Tests.Behaviors
         [Fact]
         public async Task Paste_MixedText_KeepsHexOnlyAndTruncates()
         {
-            var textBox = await CreateAttachedAsync("");
+            var textBox = await CreateAttachedWithClipboardAsync("0x5GZ-89ABC");
 
             await DispatcherHelper.InvokeAsync(() =>
             {
                 // Act：粘贴混合文本（含非 hex 字符与 0x 前缀、超长 hex）
-                SimulatePaste(textBox, "0x5GZ-89ABC");
+                SimulatePaste(textBox);
 
                 // Assert：非 hex 剔除、hex 截断至 3 位、前缀保留
                 textBox.Text.Should().Be("0x589");
@@ -242,16 +255,43 @@ namespace Allinone.Tests.Behaviors
         [Fact]
         public async Task Paste_PureHexWithoutPrefix_TruncatesToThreeDigits()
         {
-            var textBox = await CreateAttachedAsync("");
+            var textBox = await CreateAttachedWithClipboardAsync("7FFABC");
 
             await DispatcherHelper.InvokeAsync(() =>
             {
                 // Act：粘贴无前缀超长 hex
-                SimulatePaste(textBox, "7FFABC");
+                SimulatePaste(textBox);
 
                 // Assert：截断至 3 位
                 textBox.Text.Should().Be("7FF");
             });
+        }
+
+        [Fact]
+        public async Task Paste_ClipboardUnavailable_KeepsTextUnchanged()
+        {
+            var textBox = await CreateAttachedWithClipboardAsync(string.Empty, "0x5FF");
+
+            await DispatcherHelper.InvokeAsync(() =>
+            {
+                // Act：剪贴板无文本
+                SimulatePaste(textBox);
+
+                // Assert：粘贴被忽略，原文本不变
+                textBox.Text.Should().Be("0x5FF");
+            });
+        }
+
+        /// <summary>剪贴板服务替身：按构造文本返回固定内容</summary>
+        private sealed class FakeClipboardService : IClipboardService
+        {
+            private readonly string _text;
+
+            public FakeClipboardService(string text) => _text = text;
+
+            public bool ContainsText() => !string.IsNullOrEmpty(_text);
+
+            public string GetText() => _text;
         }
     }
 }

@@ -122,6 +122,21 @@ namespace Allinone
 
         private async Task AsyncShutdownCan()
         {
+            // 修复 P1：UDS 协议栈是单例且实现 IDisposable，退出时必须显式释放
+            // （内含 S3 定时器、传输层、执行锁与共享 CAN 适配器）。
+            // 放到线程池执行，避免 Dispose 内部的有界等待阻塞 UI 线程。
+            if (Container.IsRegistered<IUdsProtocolStack>())
+            {
+                await Task.Run(() =>
+                {
+                    try { Container.Resolve<IUdsProtocolStack>().Dispose(); }
+                    catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                    {
+                        ResolveLog()?.Error(ex, "[退出] UDS 协议栈释放失败");
+                    }
+                }, CancellationToken.None).ConfigureAwait(false);
+            }
+
             if (Container.IsRegistered<ICanServiceManager>())
                 await Container.Resolve<ICanServiceManager>().DisposeAsync().ConfigureAwait(false);
             if (Container.IsRegistered<ICanServiceFactory>())
@@ -191,7 +206,7 @@ namespace Allinone
 
                     if (!disposeTask.Wait(TimeSpan.FromSeconds(2)))
                     {
-                        try { log?.Warn("[OnExit] CAN Manager 释放超时（2s），继续退出"); }
+                        try { log?.Warn("[OnExit] 后台资源释放超时（2s），继续退出"); }
                         catch (Exception) { }
                     }
                 }
@@ -203,7 +218,7 @@ namespace Allinone
             }
             catch (Exception ex)
             {
-                try { log?.Warn($"[OnExit] 等待 CAN Manager 释放失败: {ex.Message}"); }
+                try { log?.Warn($"[OnExit] 等待后台释放失败: {ex.Message}"); }
                 catch (Exception) { }
             }
 
@@ -378,7 +393,7 @@ namespace Allinone
             containerRegistry.RegisterSingleton<IHeaderParser, HeaderParser>();
             containerRegistry.RegisterSingleton<IDoutConfigParser, DoutConfigParser>();
             // HWA IO 代码生成 CAN ID 配置供应器（外部JSON→内嵌→硬编码兜底 三优先级）
-            containerRegistry.RegisterSingleton<IHwaCanIdConfigProvider, HwaCanIdConfigProvider>();
+            containerRegistry.RegisterSingleton<IHwaCanIdConfigProvider>(sp => new HwaCanIdConfigProvider(sp.Resolve<ILogService>()));
             // HWA IO 代码生成服务（编排 Parser + Generator，业务逻辑门面）
             containerRegistry.RegisterSingleton<IHwaCodeGenService, HwaCodeGenService>();
             // IO 源文件解析器（SettingsView：hwa_Io_test.c → input/output/analog.json）
@@ -414,7 +429,7 @@ namespace Allinone
             });
 
             // CAN 服务管理器，注入工厂
-            containerRegistry.RegisterSingleton<ICanServiceManager, CanServiceManager>();
+            containerRegistry.RegisterSingleton<ICanServiceManager>(sp => new CanServiceManager(sp.Resolve<ICanServiceFactory>(), sp.Resolve<ILogService>()));
 
             // 硬件热插拔监视器（WM_DEVICECHANGE）：MainWindow 挂接窗口句柄，CanToolViewModel 订阅重扫描
             containerRegistry.RegisterSingleton<IHardwareDeviceMonitor, WpfDeviceChangeMonitor>();
@@ -424,7 +439,7 @@ namespace Allinone
             containerRegistry.Register<IJ1939TransportReassembler, J1939TransportReassembler>();
 
             // UDS 协议栈相关服务 (修复 DI 缺失)
-            containerRegistry.RegisterSingleton<UdsServiceFactory>();
+            containerRegistry.RegisterSingleton<UdsServiceFactory>(sp => new UdsServiceFactory(sp));
             containerRegistry.RegisterSingleton<IUdsServiceFactory>(sp => sp.Resolve<UdsServiceFactory>());
             containerRegistry.RegisterSingleton<ICanControllerAdapter, CanControllerAdapter>();
             // 安全算法: Factory & Manager (策略模式 + 工厂模式 + 管理器模式)

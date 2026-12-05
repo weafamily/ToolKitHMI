@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using Allinone.Globals;
+using Allinone.Services.Logging;
 using Allinone.Services.Uds.Abstractions;
 using Allinone.Services.Uds.Services;
+using Prism.Ioc;
 
 namespace Allinone.Services.Uds.Factory
 {
@@ -12,13 +15,13 @@ namespace Allinone.Services.Uds.Factory
     /// 通过字典映射 SID → Handler 类型，避免 switch/if-else 硬编码。
     /// 
     /// 使用方式（配合 Prism）:
-    ///   container.RegisterSingleton&lt;IUdsServiceFactory, UdsServiceFactory&gt;();
+    ///   container.RegisterSingleton&lt;UdsServiceFactory&gt;(sp =&gt; new UdsServiceFactory(sp));
     ///   var factory = container.Resolve&lt;IUdsServiceFactory&gt;();
     ///   var handler = factory.Create(0x22); // 获取 ReadDataByIdentifierHandler
     /// </summary>
     public class UdsServiceFactory : IUdsServiceFactory
     {
-        private readonly IServiceProvider? _serviceProvider;
+        private readonly IContainerProvider? _containerProvider;
 
         /// <summary>SID → Handler 类型映射表（支持运行时注册新 SID）</summary>
         private static readonly Dictionary<byte, Type> HandlerRegistry = new()
@@ -41,10 +44,10 @@ namespace Allinone.Services.Uds.Factory
         /// <summary>无参构造（向后兼容测试场景）</summary>
         public UdsServiceFactory() : this(null) { }
 
-        /// <summary>注入构造（生产环境使用，通过 DI 容器解析 Handler）</summary>
-        public UdsServiceFactory(IServiceProvider? serviceProvider)
+        /// <summary>注入构造（生产环境使用，通过 Prism 容器解析 Handler）</summary>
+        public UdsServiceFactory(IContainerProvider? containerProvider)
         {
-            _serviceProvider = serviceProvider;
+            _containerProvider = containerProvider;
         }
 
         public IUdsServiceHandler Create(byte sid)
@@ -53,11 +56,18 @@ namespace Allinone.Services.Uds.Factory
                 throw new NotSupportedException($"不支持的 SID: 0x{sid:X2}。请检查是否已注册 Handler。");
 
             // 修复 P3：优先通过 DI 容器解析，支持 Handler 注入依赖；失败时回退到 Activator
-            if (_serviceProvider != null)
+            if (_containerProvider != null)
             {
-                var handler = _serviceProvider.GetService(handlerType);
-                if (handler is IUdsServiceHandler h)
-                    return h;
+                try
+                {
+                    if (_containerProvider.Resolve(handlerType) is IUdsServiceHandler h)
+                        return h;
+                }
+                catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+                {
+                    LogService.DefaultInstance?.Debug(
+                        $"[UDS Factory] 容器解析 {handlerType.Name} 失败，回退 Activator: {ex.Message}");
+                }
             }
 
             return (IUdsServiceHandler)Activator.CreateInstance(handlerType)!;

@@ -1,6 +1,6 @@
 # Allinone Agent 开发规则
 
-> **版本**：v2.0.6
+> **版本**：v2.0.12
 > **生效**：2026-12-04
 > **适用**：所有由 agent 执行的开发、修复、评审、测试、文档与发布任务
 > **单一正文源**：本文件定义执行契约、优先级与路由；领域细则保留在 `docs/agent/*.md`，本文件不重复其正文
@@ -278,6 +278,12 @@
 | 2026-12-04 | v2.0.4 | Coding §1.1–1.4 | 修正 | 修正编码/换行声明、示例与跨文件引用；`.editorconfig` 补充 charset/end_of_line/indent | Coding-Rules.md、.editorconfig |
 | 2026-12-04 | v2.0.5 | Coding §1.1 | 新增 | 增加事件、事件参数、事件委托、普通委托与命令命名规则 | Coding-Rules.md |
 | 2026-12-04 | v2.0.6 | Coding §1.1 | 修改 | 异步方法命名改为 Async 前缀，增加迁移与例外说明 | Coding-Rules.md |
+| 2026-12-04 | v2.0.7 | Coding §1.1 | 修正 | 事件统一 EventHandler<T>（CA1003）；修正 s_ 前缀大小写；异步命名维持 Async 前缀 | Coding-Rules.md |
+| 2026-12-04 | v2.0.8 | Coding §1.1、§1.3 | 修正 | 明确异步前缀适用范围与接口实现例外；一类型一文件限定顶层类型并放宽紧耦合配套类型；补 partial/生成代码例外；命名空间改为路径映射 | Coding-Rules.md |
+| 2026-12-04 | v2.0.9 | Coding §1.3 | 新增 | 增加测试基建与 xUnit Collection 例外，覆盖 Fixture/Helper/CollectionDefinition 同文件场景 | Coding-Rules.md |
+| 2026-12-04 | v2.0.10 | Engineering §2.4、§3.3、§4.4、§5.2 | 修正 | 异步命名统一 Async 前缀；硬件方法名改为 AsyncConnect/AsyncDisconnect；日志调用点不再要求 try/catch；Release 零日志改为显式风险接受 + opt-in 诊断开关；同步 Quality 发布检查项 | Engineering-Rules.md、Quality-Rules.md |
+| 2026-12-04 | v2.0.11 | Engineering §2.1、§2.2、§2.4、§3.1、§6.2 | 修正 | 放宽 lock/BlockingCollection 与持锁调用外部方法的绝对禁令；异步入口允许 ValueTask/同步边界并澄清 Task.Run 取消语义；信号量释放改为租约/引用计数模式；区分硬件/软件周期发送精度 | Engineering-Rules.md |
+| 2026-12-04 | v2.0.12 | Engineering §1.1、§1.3、§1.4、§4.3、§5.4、§6.1 | 修正 | 增加 POCO/工厂实例化例外；补充 DI 生命周期、释放与服务定位器约束；非空守卫改用 ThrowIfNull；普通异常继续运行限定在 UI 命令边界；放宽 [Conditional] 与热路径分配表述 | Engineering-Rules.md |
 
 > 初稿前的逐批修订不单独列为版本。
 

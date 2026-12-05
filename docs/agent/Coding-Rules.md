@@ -10,12 +10,12 @@
 | 接口 | I 前缀 + PascalCase | `ICanService`, `IUdsProtocolStack` |
 | 私有字段 | _camelCase | `_currentService`, `_executionLock` |
 | 常量 | PascalCase | `MaxQueueSize`, `MaxMessages` |
-| 静态只读 | `s_` + PascalCase | `s_Empty`, `s_options` |
-| 方法 | PascalCase，动词开头 | `ConnectChannelAsync`, `ChangeSessionAsync` |
+| 静态只读 | 公开/受保护：PascalCase；私有：`s_` + camelCase | `Empty`, `s_options` |
+| 方法 | PascalCase，动词开头 | `AsyncConnectChannel`, `AsyncChangeSession` |
 | 属性 | PascalCase | `IsAvailable`, `SessionInfo` |
 | 事件 | PascalCase，动词/动词短语；`Changed`/`Changing`/`Starting`/`Started`/`Completed`/`Requested`/`Failed` | `ConfigChanged`, `PlaybackStopped` |
 | 事件参数 | `XxxEventArgs` | `PropertyChangedEventArgs` |
-| 事件委托 | `XxxEventHandler` | `PropertyChangedEventHandler` |
+| 事件委托 | 优先 `EventHandler` / `EventHandler<TEventArgs>`；自定义仅限互操作 | `PropertyChangedEventHandler` |
 | 委托（非事件） | PascalCase；回调用 `XxxCallback` | `MessageReceivedCallback`, `FrameReaderDelegate` |
 | 命令属性 | `XxxCommand` | `SendUdsCommand`, `LoadConfigCommand` |
 | 枚举类型 | PascalCase | `CanHardwareType`, `SessionType` |
@@ -23,20 +23,24 @@
 | 异步方法 | Async 前缀 | `AsyncSend`, `AsyncOpen` |
 | 扩展方法 | PascalCase | `CreateMessageObserver`, `Attach` |
 
+> `s_` 前缀属团队既有约定（.NET 运行时同款写法），非行业强制；新增私有静态字段沿用 `s_` + camelCase，公开静态只读保持 PascalCase，不为此单独改造存量。
+
 **事件与委托补充约定**：
 
-- 优先使用 `EventHandler` / `EventHandler<TEventArgs>`；自定义事件委托以 `EventHandler` 结尾，事件参数以 `EventArgs` 结尾。
+- 事件一律使用 `EventHandler` / `EventHandler<TEventArgs>`，不得为事件新建委托类型（CA1003）；仅互操作等无法使用泛型 `EventHandler` 的场景才允许自定义委托，须在注释中说明原因，事件参数仍以 `EventArgs` 结尾。
 - 事件名描述“发生了什么”，使用过去式/进行式/请求式：`Changed`、`Changing`、`Starting`、`Started`、`Completed`、`Requested`、`Failed`；避免 `Fire`、`Trigger`、`Do` 等实现动词，也不要在 .NET 事件名后重复加 `Event`。
 - 受保护的触发方法用 `OnXxx`；公开 API 不暴露 `OnXxx`。
 - MVVM 命令属性以 `Command` 结尾；异步命令仍用 `XxxCommand`，类型用 `AsyncRelayCommand`/`AsyncDelegateCommand`。
 - EventAggregator 载荷类型以 `Event` 结尾（如 `SessionChangedEvent`）；若使用 `EventHandler` 模式，参数以 `EventArgs` 结尾。
 - 互操作/私有回调委托可用 `XxxDelegate` 后缀（如 P/Invoke `FrameReaderDelegate`），不强制 `EventHandler`。
 
-**异步方法迁移说明**：
+**异步方法命名说明**：
 
-- 新代码统一使用 `Async` 前缀：`AsyncSend`、`AsyncOpen`、`AsyncLoadConfig`。
-- 存量 `XxxAsync` 方法按模块分批重命名，不一次性全局替换。
-- 例外：BCL/框架固定名称（`DisposeAsync`、`MoveNextAsync`、`ReadAsync` 等重写/接口实现）、入口 `Main`、XAML 绑定的事件处理器不强制改名。
+- 本项目为内部桌面应用，异步方法统一使用 `Async` 前缀：`AsyncSend`、`AsyncOpen`、`AsyncLoadConfig`。该约定有意偏离 TAP/FDG 的 `XxxAsync` 后缀，仅在应用内部生效。
+- 对外发布的类库、插件或公开 SDK 使用 `XxxAsync` 后缀，避免与 .NET 生态约定冲突。
+- 例外：BCL/框架固定名称（`DisposeAsync`、`MoveNextAsync`、`ReadAsync` 等重写）、实现项目接口时跟随接口成员名、入口 `Main`、XAML 绑定的事件处理器不强制改名。
+- 现有 `XxxAsync` 均为 BCL 调用/重写，无需批量重命名；若后续出现自定义后缀方法，按模块逐步统一为前缀，不一次性全局替换。
+- 该规则无法由 `.editorconfig` 按返回类型强制，评审按本节检查；过期注释（如把 `AsyncOpen` 写成 `OpenAsync`）须同步修正（Quality §11.1）。
 
 ### 1.2 代码格式 🔴
 
@@ -57,15 +61,18 @@
 
 ### 1.3 文件组织 🔴
 
-- 🔴 **默认一类型一文件**：每个顶层类、接口、结构体、枚举、record（`record` 视同类）各占一个源文件；"一族相关小类"（如责任链的多个处理器、同一模式的一组实现）同样必须一类型一文件
-- 🔴 文件名与类型名一致：`CanServiceManager.cs` → `CanServiceManager`、`ICanService.cs` → `ICanService`
-- 🔴 **唯一例外——宿主私有实现细节**：与宿主强耦合、且**不构成对外 API** 的辅助类型可随宿主同文件，仅限以下两种语义等价的声明形式（可见性均收敛在宿主/文件内）：
+- 🔴 **默认一类型一文件**：每个顶层类、接口、结构体、枚举、record（`record` 视同类）各占一个源文件（仅约束顶层类型）；"一族相关小类"（如责任链的多个处理器、同一模式的一组实现）作为顶层类型时同样各占一文件；仅作为宿主私有细节时才允许嵌套/file 同文件
+- 🔴 文件名与类型名一致：`CanServiceManager.cs` → `CanServiceManager`、`ICanService.cs` → `ICanService`；泛型类型取主名（`Repository<T>` → `Repository.cs`）
+- 🟡 **例外 1——主类型 + 紧耦合配套类型**：与主类型强耦合、仅被主类型或其直接使用方引用的值对象/枚举/结果类型，可与主类型同文件；文件名与主类型一致，单文件顶层类型原则上不超过 5 个，超出应拆分。示例：`ICanDiagnostics.cs`（接口 + `CanErrorFrameCount` + `CanErrorFrameCountSource`）、`CanBusError.cs`（错误记录 + 枚举 + 状态转换）。
+- 🔴 **例外 2——宿主私有实现细节**：与宿主强耦合、且**不构成对外 API** 的辅助类型可随宿主同文件，仅限以下两种语义等价的声明形式（可见性均收敛在宿主/文件内）：
   - **私有或内部可见的嵌套类型**（`private` / `internal` 的类、结构体、枚举、record）—— 首选写法，如 `CanMessageSubject.DispatchItem`（`private readonly record struct`）
   - **`file` 文件级类型**（C# 11+，宿主所在文件内可用）—— 仅当嵌套写法不便时使用
+- 🔴 **例外 3——partial 类与生成代码**：WPF `View.xaml.cs`、`App.xaml.cs`、`MainWindow.xaml.cs` 等 partial 类，以及设计器/工具生成的 `.g.cs`、`.g.i.cs`、`AssemblyInfo.cs`，不适用一类型一文件；按工具默认布局保留，命名空间跟随主类型。
+- 🟡 **例外 4——测试基建与 xUnit Collection**：`Allinone.Tests/TestInfrastructure/` 下的测试基建类型（Fixture、Helper、Dispatcher 封装），以及与被测类同文件的 xUnit `[CollectionDefinition]` / `ICollectionFixture` 定义，可随主测试类同文件；单文件顶层类型不超过 3 个，其余情况仍按一类型一文件。
 - 🔴 **提升判定线——对外可见即提升**：该类型一旦需要宿主之外的类型引用、或需要放宽为 `public`/跨程序集可见（即成为 API 面的一部分），必须立即提升为独立文件的顶层类型。依据 CA1034：嵌套类型只应用于封装宿主的**私有实现细节**，"若无意对外可见则降低可访问性，否则应移出父类型"；禁止用嵌套做逻辑归类或规避重名（后者用命名空间解决）
-- 🟡 **保留嵌套的唯一放宽——宿主固有句柄类**：`public` 嵌套仅允许"由宿主产生、离开宿主即无意义"的句柄/枚举器/构建器类型（如 `AsyncExecutionGate.GateHandle`、`ActivationScope.ActivationHandle`）；BCL 先例为 `Dictionary<TKey,TValue>.Enumerator`（public 嵌套 struct），CA1034 亦显式豁免 builder pattern。DTO、结果类型、配置模型、分组用途的类型**不适用**本放宽，必须独立成文件
-- 🔴 **不适用该例外的类型**：接口、`Manager`、对外暴露的值对象/结果/上下文类型永不与他类型同文件（如 `SecurityAlgorithmManager` 不得与工厂接口同文件、`IsoTpFrame` 不得与解析器/编码器 6 个类型同文件）
-- 默认命名空间：`Allinone.{子目录名}`
+- 🟡 **保留嵌套的唯一放宽——宿主固有句柄类**：`public` 嵌套仅允许"由宿主产生、离开宿主即无意义"的句柄/枚举器/构建器类型（如 `AsyncExecutionGate.GateHandle`、`ActivationScope.ActivationHandle`）；BCL 先例为 `Dictionary<TKey,TValue>.Enumerator`（public 嵌套 struct），CA1034 亦显式豁免 builder pattern。DTO、结果类型、配置模型不适用本放宽；确需与主类型同文件时按例外 1 处理。
+- 🔴 **不适用例外 1/2 的类型**：`Manager`、对外暴露的上下文/服务接口不得与无关类型同文件；例外 1 仅允许“一个主类型 + 其紧耦合配套类型”，禁止把解析器/编码器/工厂等一组实现堆在同一文件（如 `IsoTpFrame` 不得与解析器/编码器 6 个类型同文件）。
+- 默认命名空间：`Allinone.{相对路径，以 . 分隔}`，与物理目录一致；示例：`Services/Can/Hardware` → `Allinone.Services.Can.Hardware`，partial/生成文件跟随主类型命名空间。
 
 ### 1.4 注释规范 🔴
 

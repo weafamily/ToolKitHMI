@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Xaml.Behaviors;
+using Allinone.Globals;
 using Allinone.Services.HwaIoGen;
 
 namespace Allinone.Behaviors
@@ -21,6 +22,20 @@ namespace Allinone.Behaviors
     /// </summary>
     public class CanIdFrameIdValidationBehavior : Behavior<TextBox>
     {
+        private readonly IClipboardService _clipboardService;
+
+        /// <summary>XAML 默认构造：使用系统剪贴板实现。</summary>
+        public CanIdFrameIdValidationBehavior() : this(SystemClipboardService.Instance)
+        {
+        }
+
+        /// <summary>注入构造：测试可传入剪贴板替身。</summary>
+        public CanIdFrameIdValidationBehavior(IClipboardService clipboardService)
+        {
+            ArgumentNullException.ThrowIfNull(clipboardService);
+            _clipboardService = clipboardService;
+        }
+
         /// <summary>非法输入时的错误画刷（XAML 经 {StaticResource CanIdError} 注入；未注入时以系统红兜底）</summary>
         public Brush ErrorBrush { get; set; } = Brushes.Red;
 
@@ -106,10 +121,10 @@ namespace Allinone.Behaviors
         /// <summary>从剪贴板粘贴：提取合法字符（hex + 0x 前缀），hex 部分截断至 MaxHexDigits</summary>
         private void PasteHexOnly()
         {
-            if (!Clipboard.ContainsText())
+            if (!_clipboardService.ContainsText())
                 return;
 
-            var clipText = Clipboard.GetText();
+            var clipText = _clipboardService.GetText();
             if (string.IsNullOrEmpty(clipText))
                 return;
 
