@@ -37,7 +37,7 @@ Allinone.sln
 └── docs/                       架构、页面与流程文档（agent/ views/ can-uds/ guides/ history/ todo/）
 ```
 
-> 🔴 **目录结构强制规范**：新增任何文件前，必须先查阅 [docs/Directory-Structure.md](../Directory-Structure.md)——按其第四章"归位映射表"确定唯一归属目录；存量错位文件按该规范第六章 backlog 渐进收敛，禁止顺手迁移混入功能提交。
+> 🔴 **目录结构强制规范**：新增任何文件前，必须先查阅 [docs/Directory-Structure.md](../Directory-Structure.md) 第四章“归位映射表”确定唯一归属目录；禁止顺手迁移存量文件或将其混入功能提交。
 
 ### 0.4 常用命令
 

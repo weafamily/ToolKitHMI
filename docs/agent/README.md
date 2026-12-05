@@ -7,7 +7,7 @@
 | 文件 | 职责 |
 |------|------|
 | `Project-Rules.md` | 项目结构、技术栈与常用命令 |
-| `Coding-Rules.md` | 编码风格与命名约定 |
+| `Coding-Rules.md` | 编码、命名与不可信输入边界 |
 | `Engineering-Rules.md` | 分层、并发、资源、异常与日志 |
 | `Quality-Rules.md` | 评审、测试、文档、提交与发布检查 |
 | `Can-Rules.md` | CAN 发送队列、驱动与关闭语义 |
@@ -18,4 +18,4 @@
 
 1. 命名统一为 `Xxx-Rules.md`。
 2. 同一要求只保留一处正文；其他文档引用章节号，不复制规则文本。
-3. 新增或修改规则按 [AGENTS.md](../../AGENTS.md) §6 的迭代流程执行。
+3. 新增或修改规则按 [AGENTS.md](../../AGENTS.md) §6 的规则维护约定执行。
