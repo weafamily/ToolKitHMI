@@ -42,24 +42,49 @@ namespace Allinone.Services.Uds.Services
             _ => null
         };
 
-        public override byte[] BuildRequest(UdsServiceContext context)
+        /// <summary>
+        /// ISO 14229-1:2020 — 0x31 请求格式为
+        /// <c>31 + routineControlType(0x01/0x02/0x03) + routineIdentifier(2 字节) + 选项记录</c>。
+        /// </summary>
+        public override string? ValidateRequest(UdsServiceContext context)
         {
             if (!context.SubFunctionId.HasValue)
-                throw new InvalidOperationException("路试控制需要指定控制类型");
-            if (context.DataIdentifier == null || context.DataIdentifier.Length < 2)
-                throw new InvalidOperationException("路试控制需要指定例程标识符");
+                return "0x31 例程控制必须指定控制类型";
+
+            byte controlType = (byte)(context.SubFunctionId.Value & 0x7F);
+            if (controlType < 0x01 || controlType > 0x03)
+            {
+                return $"0x31 控制类型 0x{controlType:X2} 无效" +
+                       "（有效值 0x01-0x03）";
+            }
+
+            if (context.DataIdentifier == null || context.DataIdentifier.Length != 2)
+            {
+                return $"0x31 例程标识符必须为 2 字节" +
+                       $"（当前 {context.DataIdentifier?.Length ?? 0} 字节）";
+            }
+
+            return null;
+        }
+
+        public override byte[] BuildRequest(UdsServiceContext context)
+        {
+            var validationError = ValidateRequest(context);
+            if (validationError != null)
+                throw new InvalidOperationException(validationError);
 
             byte subFn = context.SuppressPositiveResponse
-                ? (byte)(context.SubFunctionId.Value | 0x80)
-                : context.SubFunctionId.Value;
+                ? (byte)(context.SubFunctionId!.Value | 0x80)
+                : context.SubFunctionId!.Value;
 
-            int len = 2 + context.DataIdentifier.Length + (context.DataPayload?.Length ?? 0);
+            int payloadLength = context.DataPayload?.Length ?? 0;
+            int len = 2 + 2 + payloadLength;
             byte[] req = new byte[len];
             req[0] = SupportedSid;
             req[1] = subFn;
-            Array.Copy(context.DataIdentifier, 0, req, 2, context.DataIdentifier.Length);
-            if (context.DataPayload != null)
-                Array.Copy(context.DataPayload, 0, req, 2 + context.DataIdentifier.Length, context.DataPayload.Length);
+            Array.Copy(context.DataIdentifier!, 0, req, 2, 2);
+            if (payloadLength > 0)
+                Array.Copy(context.DataPayload!, 0, req, 4, payloadLength);
             return req;
         }
 

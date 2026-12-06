@@ -19,14 +19,15 @@ namespace Allinone.Services.Uds.Core
     {
         /// <summary>
         /// SID 校验方向（P2-2）。解析器同时服务收发两侧，调用方必须显式声明方向：
-        /// 发送帧首字节是请求 SID（0x00-0x3F），接收帧首字节是响应 SID（0x40-0x7F）。
+        /// 发送帧首字节是请求 SID（0x00-0x3F），接收帧首字节是响应 SID（0x40-0xFF）。
+        /// 响应 SID = 请求 SID + 0x40，故 0x85/0x87 等服务的正响应为 0xC5/0xC7，不能按 0x7F 截断。
         /// 不再提供"不区分方向"的 Any 值——它会放过回显请求帧被误判为响应单帧的情况。
         /// </summary>
         public enum SidScope
         {
             /// <summary>发送方向：请求 SID 0x00-0x3F。</summary>
             Request = 1,
-            /// <summary>接收方向：响应 SID 0x40-0x7F（含负响应 0x7F）。</summary>
+            /// <summary>接收方向：响应 SID 0x40-0xFF（含负响应 0x7F；0x85/0x87 的正响应为 0xC5/0xC7）。</summary>
             Response = 2,
         }
 
@@ -230,12 +231,13 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 验证字节是否为指定方向下的有效 UDS SID（P2-2）。
-        /// 请求方向：0x00-0x3F；响应方向：0x40-0x7F（含负响应 0x7F）；不区分方向：0x00-0x7F。
+        /// 请求方向：0x00-0x3F；响应方向：0x40-0xFF（响应 SID = 请求 SID + 0x40，
+        /// 0x85/0x87 的正响应 0xC5/0xC7 必须被识别）。
         /// </summary>
         private static bool IsValidUdsSid(byte b, SidScope sidScope) => sidScope switch
         {
             SidScope.Request => b <= 0x3F,
-            SidScope.Response => b >= 0x40 && b <= 0x7F,
+            SidScope.Response => b >= 0x40,
             // 未定义的方向值一律判无效（防御非法枚举转换，不放行任意 SID）
             _ => false,
         };

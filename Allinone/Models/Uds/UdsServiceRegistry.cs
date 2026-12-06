@@ -62,6 +62,16 @@ namespace Allinone.Models.Uds
                 [0x03] = "请求例程结果",
             }),
             [0x85] = new("Control DTC Setting", new Dictionary<byte, string>()),
+            [0x34] = new("Request Download", new Dictionary<byte, string>()),
+            [0x35] = new("Request Upload", new Dictionary<byte, string>()),
+            [0x36] = new("Transfer Data", new Dictionary<byte, string>()),
+            [0x37] = new("Request Transfer Exit", new Dictionary<byte, string>()),
+            [0x87] = new("Link Control", new Dictionary<byte, string>
+            {
+                [0x01] = "固定参数验证模式切换",
+                [0x02] = "特定参数验证模式切换",
+                [0x03] = "切换模式",
+            }),
         };
     }
 }

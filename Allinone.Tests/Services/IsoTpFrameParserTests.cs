@@ -30,6 +30,19 @@ namespace Allinone.Tests.Services
             frame.RawLength.Should().Be(8);
         }
 
+        [Theory]
+        [InlineData(0xC5)] // 0x85 DTC 设置控制正响应
+        [InlineData(0xC7)] // 0x87 链路控制正响应
+        public void Parse_ClassicSF_ResponseSidAbove0x7F_IsSingleFrame(byte responseSid)
+        {
+            // 响应 SID = 请求 SID + 0x40，0x85/0x87 的正响应为 0xC5/0xC7，不得按 0x7F 截断
+            var raw = new byte[] { 0x02, responseSid, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.ClassicSingleFrame);
+            frame.Data.Should().Equal(new byte[] { responseSid, 0x01 });
+        }
+
         [Fact]
         public void Parse_ClassicSF_RequestSid_IsNotTreatedAsResponse()
         {
@@ -93,8 +106,9 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Parse_ClassicSF_InvalidSid_ReturnsUnknownOrFallback()
         {
-            // PCI=0x01, 但 data[1] 不是有效 UDS SID(>0x7F)
-            var raw = new byte[] { 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            // PCI=0x01, 但 data[1]=0x3F 是请求 SID 范围，接收方向不得当作响应单帧
+            // （响应 SID 范围为 0x40-0xFF，0x80 起属于合法响应范围）
+            var raw = new byte[] { 0x01, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
             var frame = IsoTpFrameParser.Parse(raw, useCanFd: false, IsoTpFrameParser.SidScope.Response);
             // 经典 CAN 解析器对 SID 检查严格,无效 SID 不走 SF 路径
             frame.Kind.Should().NotBe(IsoTpFrameKind.ClassicSingleFrame);

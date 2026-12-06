@@ -162,11 +162,11 @@ namespace Allinone.Tests.Services
             var services = provider.GetStandardServices();
 
             services.Should().NotBeEmpty("内嵌资源应随程序集发布，默认加载器必须能读到标准服务目录");
-            services.Should().HaveCount(12, "内嵌资源内置 12 种标准诊断服务");
+            services.Should().HaveCount(17, "内嵌资源内置 17 种标准诊断服务");
         }
 
         [Fact]
-        public void GetStandardServices_RealEmbeddedResourceFile_ContainsTwelveStandardServices()
+        public void GetStandardServices_RealEmbeddedResourceFile_ContainsSeventeenStandardServices()
         {
             // 端到端契约：源码树中的 Files/Uds_BuiltinStandardServices.json 必须能按
             // System.Text.Json 正确反序列化——防止字段名拼写错误导致运行时静默返回空集合
@@ -175,12 +175,13 @@ namespace Allinone.Tests.Services
 
             var provider = new AppConfigUdsStandardServiceConfigProvider(jsonLoader: () => json);
 
-            // 12 种标准服务全部可解析（顺序与历史 VM 硬编码一致——SelectedService 默认第一项 0x10）
+            // 17 种标准服务全部可解析（顺序与历史 VM 硬编码一致——SelectedService 默认第一项 0x10）
             var services = provider.GetStandardServices();
 
-            services.Should().HaveCount(12);
+            services.Should().HaveCount(17);
             services.Select(s => s.Sid).Should().Equal(
-                0x10, 0x27, 0x22, 0x2E, 0x2F, 0x31, 0x11, 0x14, 0x19, 0x28, 0x85, 0x23);
+                0x10, 0x27, 0x22, 0x2E, 0x2F, 0x31, 0x11, 0x14, 0x19, 0x28, 0x85, 0x23,
+                0x34, 0x35, 0x36, 0x37, 0x87);
             services.Should().OnlyContain(s => s.DisplayName.StartsWith($"0x{s.Sid:X2} - ", StringComparison.Ordinal),
                 "全部 DisplayName 应为统一格式 \"0x{SID} - {原始名}\"");
         }

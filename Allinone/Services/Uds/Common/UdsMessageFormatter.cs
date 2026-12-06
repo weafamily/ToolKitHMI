@@ -32,11 +32,12 @@ namespace Allinone.Services.Uds.Common
         }
 
         /// <summary>
-        /// 判断是否为有效的 UDS 服务 ID。
-        /// 正响应 SID 范围: 0x40-0x7F(含负响应 0x7F)。
+        /// 判断是否为有效的 UDS 响应服务 ID。
+        /// 正响应 SID 范围: 0x40-0xFF（响应 SID = 请求 SID + 0x40；含负响应 0x7F，
+        /// 0x85/0x87 的正响应 0xC5/0xC7 同样有效）。
         /// 请求 SID 范围: 0x00-0x3F,返回 false。
         /// </summary>
-        public static bool IsValidUdsSid(byte sid) => sid >= 0x40 && sid <= 0x7F;
+        public static bool IsValidUdsSid(byte sid) => sid >= 0x40;
 
         /// <summary>
         /// 剥离 ISO-TP PCI,提取 UDS 净荷数据(不含填充字节)。
@@ -128,6 +129,8 @@ namespace Allinone.Services.Uds.Common
                 0x27 or 0x10 or 0x11 or 0x19 or 0x28 or 0x85 => 1, // subFunction
                 0x14 or 0x3E => 0,     // 无回显
                 0x23 => 0,             // 无回显（0x63 后直接为内存数据）
+                0x34 or 0x35 or 0x37 => 0, // 无回显（0x74/0x75 直接跟长度格式，0x77 直接跟参数记录）
+                0x36 or 0x87 => 1,     // 块序号 BSC / linkControlType
                 _ => 1                 // 默认: subFunction
             };
         }

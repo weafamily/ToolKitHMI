@@ -32,22 +32,35 @@ namespace Allinone.Services.Uds.Services
             _ => null
         };
 
-        public override byte[] BuildRequest(UdsServiceContext context)
+        /// <summary>
+        /// ISO 14229-1 Table A.1：DID 固定 2 字节，且 0x0000 为保留值（与 VM 层 AC-23 校验一致）。
+        /// </summary>
+        public override string? ValidateRequest(UdsServiceContext context)
         {
             if (context.DataIdentifier == null || context.DataIdentifier.Length == 0)
-                throw new InvalidOperationException("按标识符读取数据需要提供 DID");
+                return "按标识符读取数据需要提供 DID";
 
-            // ISO 14229-1 Table A.1：DID 固定 2 字节，且 0x0000 为保留值（与 VM 层 AC-23 校验一致）
             if (context.DataIdentifier.Length != 2)
-                throw new InvalidOperationException(
-                    $"DID 必须为 2 字节（当前 {context.DataIdentifier.Length} 字节）");
+            {
+                return $"DID 必须为 2 字节" +
+                       $"（当前 {context.DataIdentifier.Length} 字节）";
+            }
 
             if (context.DataIdentifier[0] == 0x00 && context.DataIdentifier[1] == 0x00)
-                throw new InvalidOperationException("DID=0x0000为保留值，校验无效");
+                return "DID=0x0000为保留值，校验无效";
+
+            return null;
+        }
+
+        public override byte[] BuildRequest(UdsServiceContext context)
+        {
+            var validationError = ValidateRequest(context);
+            if (validationError != null)
+                throw new InvalidOperationException(validationError);
 
             byte[] req = new byte[3];
             req[0] = SupportedSid;
-            Array.Copy(context.DataIdentifier, 0, req, 1, 2);
+            Array.Copy(context.DataIdentifier!, 0, req, 1, 2);
             return req;
         }
 

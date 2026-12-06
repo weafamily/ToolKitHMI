@@ -11,25 +11,52 @@ namespace Allinone.Services.Uds.Services
         public override byte SupportedSid => 0x2F;
         public override string ServiceName => "输入输出控制 (0x2F)";
 
-        public override byte[] BuildRequest(UdsServiceContext context)
+        /// <summary>
+        /// ISO 14229-1:2020 — 0x2F 请求格式为 <c>2F + DID(2 字节) + controlParameter(1 字节) + 控制状态</c>。
+        /// controlParameter 有效值为 0x00-0x03，DID 固定 2 字节且 0x0000 为保留值。
+        /// </summary>
+        public override string? ValidateRequest(UdsServiceContext context)
         {
             if (!context.SubFunctionId.HasValue)
-                throw new InvalidOperationException("输入输出控制需要指定控制参数");
+                return "0x2F 输入输出控制必须指定控制参数";
+
+            byte controlParameter = (byte)(context.SubFunctionId.Value & 0x7F);
+            if (controlParameter > 0x03)
+            {
+                return $"0x2F 控制参数 0x{controlParameter:X2} 无效" +
+                       "（有效值 0x00-0x03）";
+            }
+
+            if (context.DataIdentifier == null || context.DataIdentifier.Length != 2)
+            {
+                return $"0x2F DID 必须为 2 字节" +
+                       $"（当前 {context.DataIdentifier?.Length ?? 0} 字节）";
+            }
+
+            if (context.DataIdentifier[0] == 0x00 && context.DataIdentifier[1] == 0x00)
+                return "0x2F DID=0x0000 为保留值，校验无效";
+
+            return null;
+        }
+
+        public override byte[] BuildRequest(UdsServiceContext context)
+        {
+            var validationError = ValidateRequest(context);
+            if (validationError != null)
+                throw new InvalidOperationException(validationError);
 
             byte subFn = context.SuppressPositiveResponse
-                ? (byte)(context.SubFunctionId.Value | 0x80)
-                : context.SubFunctionId.Value;
+                ? (byte)(context.SubFunctionId!.Value | 0x80)
+                : context.SubFunctionId!.Value;
 
-            if (context.DataIdentifier == null || context.DataIdentifier.Length < 2)
-                throw new InvalidOperationException("输入输出控制需要提供 DID");
-
-            int len = 2 + context.DataIdentifier.Length + (context.DataPayload?.Length ?? 0);
+            int payloadLength = context.DataPayload?.Length ?? 0;
+            int len = 2 + 2 + payloadLength;
             byte[] req = new byte[len];
             req[0] = SupportedSid;
-            Array.Copy(context.DataIdentifier, 0, req, 1, context.DataIdentifier.Length);
-            req[1 + context.DataIdentifier.Length] = subFn;
-            if (context.DataPayload != null)
-                Array.Copy(context.DataPayload, 0, req, 1 + context.DataIdentifier.Length + 1, context.DataPayload.Length);
+            Array.Copy(context.DataIdentifier!, 0, req, 1, 2);
+            req[3] = subFn;
+            if (payloadLength > 0)
+                Array.Copy(context.DataPayload!, 0, req, 4, payloadLength);
             return req;
         }
 

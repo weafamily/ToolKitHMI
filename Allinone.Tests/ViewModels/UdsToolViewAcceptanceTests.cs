@@ -45,6 +45,7 @@ public class UdsToolViewAcceptanceTests
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsStandardServiceConfigProvider> _standardServiceConfigProviderMock = new(MockBehavior.Strict);
+    private readonly Mock<IUdsDestructiveActionConfirmation> _confirmationMock = new(MockBehavior.Loose);
 
     /// <summary>标准服务目录（与 app.config udsStandardServices 一致），供 VM 构造时填充 ServiceDescriptors</summary>
     private static readonly List<UdsServiceDescriptor> DefaultStandardServices = new()
@@ -106,10 +107,13 @@ public class UdsToolViewAcceptanceTests
                 .Returns(DefaultCanIdPresets);
             _standardServiceConfigProviderMock.Setup(p => p.GetStandardServices())
                 .Returns(DefaultStandardServices);
+            // 无 UI 测试环境：确认网关默认放行，避免破坏性服务用例被阻断
+            _confirmationMock.Setup(c => c.Confirm(It.IsAny<UdsDestructiveActionInfo>())).Returns(true);
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+                _confirmationMock.Object);
         });
 
     /// <summary>设置 Mock 以模拟 CAN 已连接（channel 0）并阻止自动 AsyncOpen/SetS3Timeout 抛出 Strict 异常。</summary>

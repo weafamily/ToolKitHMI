@@ -21,9 +21,56 @@ namespace Allinone.Services.Uds.Services
         public override byte SupportedSid => 0x19;
         public override string ServiceName => "读取 DTC 信息 (0x19)";
 
+        /// <summary>
+        /// ISO 14229-1:2020 — 0x19 各子功能的请求参数长度校验：
+        ///   0x01/0x02 → 0 或 1 字节 DTCStatusMask
+        ///   0x03     → 无参数
+        ///   0x04/0x06 → DTCMaskRecord(4 字节) + 记录号(1 字节)
+        ///   0x0A     → 无参数
+        /// 未显式选择子功能时拒绝发送，不再默认使用 0x02。
+        /// </summary>
+        public override string? ValidateRequest(UdsServiceContext context)
+        {
+            if (!context.SubFunctionId.HasValue)
+            {
+                return "0x19 读取 DTC 信息必须显式选择子功能；" +
+                       "已拒绝发送，不会默认使用 0x02";
+            }
+
+            byte pureSubFn = (byte)(context.SubFunctionId.Value & 0x7F);
+            int payloadLength = context.DataPayload?.Length ?? 0;
+
+            switch (pureSubFn)
+            {
+                case 0x01:
+                case 0x02:
+                    return payloadLength <= 1
+                        ? null
+                        : $"0x19 {pureSubFn:X2} 只接受 0 或 1 字节状态掩码（当前 {payloadLength} 字节）";
+                case 0x03:
+                case 0x0A:
+                    return payloadLength == 0
+                        ? null
+                        : $"0x19 {pureSubFn:X2} 请求不允许携带参数（当前 {payloadLength} 字节）";
+                case 0x04:
+                case 0x06:
+                    return payloadLength == 5
+                        ? null
+                        : $"0x19 {pureSubFn:X2} 请求必须为 5 字节" +
+                          $"（DTCMaskRecord 4 字节 + 记录号 1 字节，当前 {payloadLength} 字节）";
+                default:
+                    // 未在此处约束的子功能保持按用户输入发送（解析器未覆盖，避免误拒绝）
+                    return null;
+            }
+        }
+
         public override byte[] BuildRequest(UdsServiceContext context)
         {
-            byte subFn = context.SubFunctionId ?? 0x02;
+            var validationError = ValidateRequest(context);
+            if (validationError != null)
+                throw new InvalidOperationException(validationError);
+
+            byte subFn = context.SubFunctionId!.Value;
             if (context.SuppressPositiveResponse) subFn |= 0x80;
             byte pureSubFn = (byte)(subFn & 0x7F);
 
@@ -31,7 +78,7 @@ namespace Allinone.Services.Uds.Services
             if (pureSubFn == 0x0A)
                 return new byte[] { SupportedSid, subFn };
 
-            // 0x01/0x02: 状态掩码类（1 字节），缺省 0x00
+            // 0x01/0x02: 状态掩码类（0 或 1 字节）
             if (pureSubFn == 0x01 || pureSubFn == 0x02)
             {
                 byte statusMask = context.DataPayload != null && context.DataPayload.Length >= 1
@@ -40,11 +87,7 @@ namespace Allinone.Services.Uds.Services
                 return new byte[] { SupportedSid, subFn, statusMask };
             }
 
-            // 0x03/0x04/0x06: 按 DTC 号类（非状态掩码类）
-            //   0x03     → 19 03 [DTC: 3 字节]
-            //   0x04/0x06 → 19 [SF] [DTC: 3 字节] [记录号: 1 字节]
-            // 参数全部取自 DataPayload 框（用户按子功能在 Payload 中输入对应字节数：
-            // 0x03 输入 3 字节 DTC，0x04/0x06 输入 3 字节 DTC + 1 字节记录号）。
+            // 0x03: 无参数；0x04/0x06: DTCMaskRecord(4) + 记录号(1)，参数已在 ValidateRequest 校验
             byte[] payload = context.DataPayload ?? Array.Empty<byte>();
             byte[] req = new byte[2 + payload.Length];
             req[0] = SupportedSid;

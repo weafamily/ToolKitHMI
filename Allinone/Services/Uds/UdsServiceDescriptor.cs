@@ -28,8 +28,8 @@ namespace Allinone.Services.Uds
         /// <summary>是否需要 DID 选择器（0x22 / 0x2E / 0x2F / 0x31）</summary>
         public bool NeedsDataIdentifier => Sid is 0x22 or 0x2E or 0x2F or 0x31;
 
-        /// <summary>是否需要数据输入区域（0x2E / 0x2F / 0x31）</summary>
-        public bool NeedsDataPayload => Sid is 0x2E or 0x2F or 0x31;
+        /// <summary>是否需要数据输入区域（0x2E / 0x2F / 0x31 / 0x34-0x37 / 0x87）</summary>
+        public bool NeedsDataPayload => Sid is 0x2E or 0x2F or 0x31 or 0x34 or 0x35 or 0x36 or 0x37 or 0x87;
 
         /// <summary>是否需要子功能选择器（0x14 使用 DTC 组下拉）</summary>
         public bool NeedsSubFunction => Sid switch
@@ -43,6 +43,7 @@ namespace Allinone.Services.Uds
             0x85 => true, // DtcControlType
             0x2F => true, // InputOutputControlType
             0x27 => true, // SecurityLevel
+            0x87 => true, // LinkControlType
             _ => false
         };
 

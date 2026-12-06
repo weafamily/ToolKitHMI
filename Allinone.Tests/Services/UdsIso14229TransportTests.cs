@@ -324,6 +324,9 @@ namespace Allinone.Tests.Services
             public Mock<ICanControllerAdapter> BuildMock(Func<byte[]> receive)
             {
                 var mock = new Mock<ICanControllerAdapter>(MockBehavior.Loose);
+                // 接收侧已改为「先注册等待者（BeginReceive，不启动计时）→ 发送 FC → 起算 N_Cr」，
+                // 桥接句柄使既有 AsyncReceive 桩继续生效。
+                mock.StubDeferredReceive();
                 mock.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
                         It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                     .Returns(Task.CompletedTask)

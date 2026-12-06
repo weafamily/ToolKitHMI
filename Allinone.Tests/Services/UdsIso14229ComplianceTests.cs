@@ -255,7 +255,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task ISO14229_TIM_P2STAR_01_EcuReset_UsesP2StarTimeout()
+        public async Task ISO14229_TIM_P2_11_EcuReset_UsesP2Timeout()
         {
             var stack = await OpenStackAsync();
             _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -267,12 +267,13 @@ namespace Allinone.Tests.Services
 
             result.Success.Should().BeFalse();
             result.NrcCode.Should().Be(0x12);
-            _receiveTimeouts.Should().Equal(new[] { 5000 }, "Phase 0 应为 0x11 选 P2*=5000ms");
+            // ISO 14229-2：首个响应先按 P2 等待；ECU 需要更长时间时必须先发 0x78，客户端再切 P2*
+            _receiveTimeouts.Should().Equal(new[] { 50 }, "0x11 首个响应窗口应为 P2=50ms");
             stack.Dispose();
         }
 
         [Fact]
-        public async Task ISO14229_TIM_P2TP_01_TesterPresent_UsesDedicatedP2TpTimeout()
+        public async Task ISO14229_TIM_P2_3E_TesterPresent_UsesP2Timeout()
         {
             var stack = await OpenStackAsync();
             _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -282,9 +283,8 @@ namespace Allinone.Tests.Services
             var result = await stack.AsyncExecute(0x3E, subFunction: (byte)0x00);
 
             result.Success.Should().BeTrue();
-            // D1 修复（2026-08-19）：0x3E 改读专用常量 UdsTiming.TesterPresentP2Ms=2000ms，
-            // 原实现读 P2StarTimeoutMs（默认 5000）导致 P2_TP 设计意图失效。
-            _receiveTimeouts.Should().Equal(new[] { 2000 }, "0x3E 应使用专用 P2_TP=2000ms");
+            // ISO 14229-2 未定义 P2_TP 专用超时：0x3E 与其它服务一致先按 P2 等待
+            _receiveTimeouts.Should().Equal(new[] { 50 }, "0x3E 首个响应窗口应为 P2=50ms");
             stack.Dispose();
         }
 

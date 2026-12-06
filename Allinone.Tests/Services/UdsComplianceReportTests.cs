@@ -18,7 +18,7 @@ namespace Allinone.Tests.Services
             ClauseMap map = ClauseMapLoader.Load(LocateClauseMap());
 
             map.Standard.Should().Be("ISO 14229-1:2020");
-            map.Clauses.Should().HaveCount(68);
+            map.Clauses.Should().HaveCount(70);
             map.Clauses.Select(c => c.Id).Should().OnlyHaveUniqueItems();
             map.Clauses.Should().OnlyContain(c => c.Tests.Count > 0);
 

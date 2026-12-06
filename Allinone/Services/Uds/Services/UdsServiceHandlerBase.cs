@@ -52,6 +52,12 @@ namespace Allinone.Services.Uds.Services
         public abstract byte SupportedSid { get; }
         public abstract string ServiceName { get; }
 
+        /// <summary>
+        /// 校验请求参数 — 默认为通过，子类按 ISO 14229-1 服务请求格式覆写。
+        /// 返回 null 表示通过；返回非空文案表示拒绝发送。
+        /// </summary>
+        public virtual string? ValidateRequest(UdsServiceContext context) => null;
+
         /// <summary>构建请求 — 由子类实现具体组包逻辑</summary>
         public abstract byte[] BuildRequest(UdsServiceContext context);
 
@@ -79,8 +85,95 @@ namespace Allinone.Services.Uds.Services
         protected virtual string? GetServiceSpecificNrcDescription(byte nrc) => null;
 
         /// <summary>
+        /// 正响应中 SID 之后必须存在的回显字节数（DID / 子功能 / 块序号等）。
+        /// 默认按 ISO 14229-1 各服务定义从 <see cref="UdsMessageFormatter.GetResponseEchoLength"/> 取值；
+        /// 回显来源不同于常规子功能的服务（如 0x36 的块序号）可覆写。
+        /// </summary>
+        protected virtual int GetPositiveResponseEchoLength(UdsServiceContext context)
+            => UdsMessageFormatter.GetResponseEchoLength(SupportedSid);
+
+        /// <summary>
+        /// 期望的回显字节值。返回 null 表示上下文不足以推导期望值（仅校验长度，不做值比对）。
+        /// 默认按 ISO 14229-1 的服务定义映射：
+        ///   0x22/0x2E → DID；0x2F → DID + controlType；0x31 → 子功能 + RID；
+        ///   其余含子功能的服务 → 子功能。
+        /// </summary>
+        protected virtual byte[]? GetExpectedPositiveEcho(UdsServiceContext context)
+        {
+            int echoLength = GetPositiveResponseEchoLength(context);
+            if (echoLength == 0)
+                return Array.Empty<byte>();
+
+            switch (SupportedSid)
+            {
+                case 0x22:
+                case 0x2E:
+                    return context.DataIdentifier is { Length: 2 } did ? did : null;
+                case 0x2F:
+                    return context.DataIdentifier is { Length: 2 } did2F && context.SubFunctionId.HasValue
+                        ? new[] { did2F[0], did2F[1], context.SubFunctionId.Value }
+                        : null;
+                case 0x31:
+                    return context.DataIdentifier is { Length: 2 } rid && context.SubFunctionId.HasValue
+                        ? new[] { context.SubFunctionId.Value, rid[0], rid[1] }
+                        : null;
+                default:
+                    return context.SubFunctionId.HasValue
+                        ? new[] { context.SubFunctionId.Value }
+                        : null;
+            }
+        }
+
+        /// <summary>
+        /// 校验正响应的最小长度与回显一致性。
+        /// 返回 null 表示通过；非空结果表示响应不符合 ISO 14229-1 的服务正响应格式。
+        /// </summary>
+        private UdsServiceResult? ValidatePositiveResponse(byte[] response, UdsServiceContext context)
+        {
+            int echoLength = GetPositiveResponseEchoLength(context);
+            int minimumLength = 1 + echoLength;
+            if (response.Length < minimumLength)
+            {
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = SupportedSid,
+                    ResponseData = response,
+                    ValidationError = $"{ServiceName} 正响应长度不足：至少需要 {minimumLength} 字节" +
+                                      $"（SID + {echoLength} 字节回显），实际 {response.Length} 字节"
+                };
+            }
+
+            if (echoLength == 0)
+                return null;
+
+            byte[]? expected = GetExpectedPositiveEcho(context);
+            if (expected == null || expected.Length != echoLength)
+                return null;
+
+            for (int i = 0; i < echoLength; i++)
+            {
+                if (response[1 + i] == expected[i])
+                    continue;
+
+                string expectedHex = BitConverter.ToString(expected).Replace("-", " ");
+                string actualHex = BitConverter.ToString(response, 1, echoLength).Replace("-", " ");
+                return new UdsServiceResult
+                {
+                    Success = false,
+                    Sid = SupportedSid,
+                    ResponseData = response,
+                    ValidationError = $"{ServiceName} 正响应回显不一致：期望 {expectedHex}，实际 {actualHex}"
+                };
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// 解析响应 — 模板方法入口。
         /// 自动判断正响应（SID | 0x40）和负响应（0x7F），分发到子类处理。
+        /// 正响应先经 <see cref="ValidatePositiveResponse"/> 校验长度与回显，
         /// 负响应分支调用 <see cref="BuildNrcResult"/> 模板方法,子类可覆写以定制。
         /// </summary>
         public UdsServiceResult ParseResponse(byte[] response, UdsServiceContext context)
@@ -98,7 +191,10 @@ namespace Allinone.Services.Uds.Services
             // 正响应判断
             byte expectedPositiveSid = (byte)(SupportedSid | 0x40);
             if (response[0] == expectedPositiveSid)
-                return ParsePositiveResponse(response, context);
+            {
+                var echoError = ValidatePositiveResponse(response, context);
+                return echoError ?? ParsePositiveResponse(response, context);
+            }
 
             return UdsServiceResult.CreateValidationError(
                 $"响应 SID 不匹配: 期望 0x{expectedPositiveSid:X2}，实际 0x{response[0]:X2}", SupportedSid);

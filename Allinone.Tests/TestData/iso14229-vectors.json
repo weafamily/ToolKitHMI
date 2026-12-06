@@ -26,7 +26,7 @@
       "suppressPositiveResponse": false,
       "expectedRequest": "11 01",
       "expectedOutcome": "Success",
-      "note": "ECU 复位→硬复位(0x01)。P2* 超时由 Phase 0 选择（见 ISO14229_TIM_P2STAR_01）"
+      "note": "ECU 复位→硬复位(0x01)。首个响应窗口为 P2（见 ISO14229_TIM_P2_11），0x78 后切 P2*"
     },
     {
       "id": "ISO14229-ENC-0x14-P01",
@@ -37,9 +37,24 @@
       "dataIdentifier": null,
       "dataPayload": null,
       "suppressPositiveResponse": false,
-      "expectedRequest": "14 FF FF FF",
-      "expectedOutcome": "Success",
-      "note": "无 DTC 组参数时缺省 FF FF FF（清除所有 DTC，ClearDiagnosticInfoHandler.BuildRequest :30-32）"
+      "expectedRequest": "",
+      "expectedErrorContains": "3 字节 DTC 组",
+      "expectedOutcome": "ValidationError",
+      "note": "ISO 14229-1：0x14 请求必须为 3 字节 DTC 组；缺少参数时拒绝发送，不再默认清除全部 DTC"
+    },
+    {
+      "id": "ISO14229-ENC-0x14-E01",
+      "clause": "Annex A (0x14)",
+      "layer": "application",
+      "sid": "0x14",
+      "subFunction": null,
+      "dataIdentifier": null,
+      "dataPayload": "FF FF FF FF",
+      "suppressPositiveResponse": false,
+      "expectedRequest": "",
+      "expectedErrorContains": "3 字节 DTC 组",
+      "expectedOutcome": "ValidationError",
+      "note": "0x14 请求不允许追加额外字节"
     },
     {
       "id": "ISO14229-ENC-0x19-P01",
@@ -65,7 +80,34 @@
       "suppressPositiveResponse": false,
       "expectedRequest": "19 02 08",
       "expectedOutcome": "Success",
-      "note": "0x02(reportDTCByStatusMask) 带 statusMask=0x08；子功能缺省值为 0x02（ReadDtcInfoHandler.BuildRequest :25）"
+      "note": "0x02(reportDTCByStatusMask) 带 statusMask=0x08；子功能必须显式指定"
+    },
+    {
+      "id": "ISO14229-ENC-0x19-P03",
+      "clause": "Table A.31 (0x19)",
+      "layer": "application",
+      "sid": "0x19",
+      "subFunction": "03",
+      "dataIdentifier": null,
+      "dataPayload": "01 02 03",
+      "suppressPositiveResponse": false,
+      "expectedRequest": "",
+      "expectedErrorContains": "不允许携带参数",
+      "expectedOutcome": "ValidationError",
+      "note": "0x03(reportDTCSnapshotIdentification) 请求无参数"
+    },
+    {
+      "id": "ISO14229-ENC-0x19-P04",
+      "clause": "Table A.31 (0x19)",
+      "layer": "application",
+      "sid": "0x19",
+      "subFunction": "04",
+      "dataIdentifier": null,
+      "dataPayload": "01 02 03 04 05",
+      "suppressPositiveResponse": false,
+      "expectedRequest": "19 04 01 02 03 04 05",
+      "expectedOutcome": "Success",
+      "note": "0x04 请求 = DTCMaskRecord(4 字节) + SnapshotRecordNumber(1 字节)"
     },
     {
       "id": "ISO14229-ENC-0x22-P01",
@@ -113,11 +155,11 @@
       "sid": "0x28",
       "subFunction": "01",
       "dataIdentifier": null,
-      "dataPayload": null,
+      "dataPayload": "01",
       "suppressPositiveResponse": false,
       "expectedRequest": "28 01 01",
       "expectedOutcome": "Success",
-      "note": "commType 缺省 0x01（CommunicationControlHandler.BuildRequest :23-25）"
+      "note": "communicationType=01（应用报文）；0x00 未选择任何报文类型，已拒绝"
     },
     {
       "id": "ISO14229-ENC-0x28-P02",
@@ -126,11 +168,39 @@
       "sid": "0x28",
       "subFunction": "01",
       "dataIdentifier": null,
-      "dataPayload": null,
+      "dataPayload": "01",
       "suppressPositiveResponse": true,
       "expectedRequest": "28 81 01",
       "expectedOutcome": "Success",
-      "note": "SPR 置位 0x80 → 子功能 0x81（CommunicationControlHandler.BuildRequest :19-21）"
+      "note": "SPR 置位 0x80 → 子功能 0x81"
+    },
+    {
+      "id": "ISO14229-ENC-0x28-E01",
+      "clause": "Annex A (0x28)",
+      "layer": "application",
+      "sid": "0x28",
+      "subFunction": "01",
+      "dataIdentifier": null,
+      "dataPayload": null,
+      "suppressPositiveResponse": false,
+      "expectedRequest": "",
+      "expectedErrorContains": "communicationType",
+      "expectedOutcome": "ValidationError",
+      "note": "缺少 communicationType 时拒绝发送，不再默认 0x01（禁发）"
+    },
+    {
+      "id": "ISO14229-ENC-0x28-E02",
+      "clause": "Annex A (0x28)",
+      "layer": "application",
+      "sid": "0x28",
+      "subFunction": "01",
+      "dataIdentifier": null,
+      "dataPayload": "00",
+      "suppressPositiveResponse": false,
+      "expectedRequest": "",
+      "expectedErrorContains": "未选择任何报文类型",
+      "expectedOutcome": "ValidationError",
+      "note": "communicationType=0x00 未选择报文类别（bit0/bit1 至少置一位）"
     },
     {
       "id": "ISO14229-ENC-0x2E-P01",
@@ -195,7 +265,20 @@
       "suppressPositiveResponse": false,
       "expectedRequest": "85 01",
       "expectedOutcome": "Success",
-      "note": "DTC 设置开启(0x01)"
+      "note": "DTC 设置开启(0x01)，无 DTC 组"
+    },
+    {
+      "id": "ISO14229-ENC-0x85-P02",
+      "clause": "Annex A (0x85)",
+      "layer": "application",
+      "sid": "0x85",
+      "subFunction": "01",
+      "dataIdentifier": null,
+      "dataPayload": "FF FF FF",
+      "suppressPositiveResponse": false,
+      "expectedRequest": "85 01 FF FF FF",
+      "expectedOutcome": "Success",
+      "note": "0x85 可选 DTCGroup 固定 3 字节，必须原样发送"
     },
     {
       "id": "ISO14229-ENC-0x22-N02",

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -165,6 +166,7 @@ namespace Allinone.Tests.Services
             // P0-4：CF 序号错误必须立即中止，不能把错误帧拼进响应。
             var config = new UdsConnectionConfig { FdFrame = false, FdBrs = false };
             var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock.StubDeferredReceive();
             adapterMock
                 .Setup(a => a.AsyncSend(
                     It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
@@ -202,6 +204,7 @@ namespace Allinone.Tests.Services
 
             var timeouts = new List<int>();
             var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock.StubDeferredReceive();
             adapterMock
                 .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .Callback<uint, int, CancellationToken>((_, timeout, _) => timeouts.Add(timeout))
@@ -237,6 +240,7 @@ namespace Allinone.Tests.Services
 
             int receiveCalls = 0;
             var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock.StubDeferredReceive();
             adapterMock
                 .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => receiveCalls++ == 0
@@ -265,9 +269,258 @@ namespace Allinone.Tests.Services
             sentFrames[1][1].Should().Be(0x01, "续发 FC 的 BlockSize 应保持配置值");
         }
 
+        [Fact]
+        public async Task ReceiveMultiFrame_LengthExceedsMaxPduSize_SendsOverflowFlowControlAndThrows()
+        {
+            // ISO 15765-2：接收缓冲不足时必须先发送 FC.OVFLW，再终止接收
+            var config = new UdsConnectionConfig { FdFrame = true, FdBrs = false };
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            var sentFrames = new List<byte[]>();
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sentFrames.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            // 32 位转义 FF_DL=2,000,000 > CAN FD 上限 1MiB
+            var act = () => sm.AsyncProcessResponse(
+                BuildFdEscapeFirstFrameRaw(2_000_000), timeoutMs: 100, ct: CancellationToken.None);
+
+            await act.Should().ThrowAsync<UdsTransportException>()
+                .WithMessage("*FC.OVFLW*");
+            sentFrames.Should().HaveCount(1, "超限时只发送一次 FC.OVFLW");
+            sentFrames[0][0].Should().Be(0x32, "PCI=FlowControl(0x3) + OVFLW(0x02)");
+            sentFrames[0][1].Should().Be(0x00, "OVFLW 的 BlockSize 固定 0");
+            sentFrames[0][2].Should().Be(0x00, "OVFLW 的 STmin 固定 0");
+        }
+
+        [Fact]
+        public async Task SendMultiFrame_FlowControlBlockSizeZero_TreatsAsUnlimited()
+        {
+            // ISO 15765-2：ECU 流控帧 BlockSize=0 表示后续 CF 不再需要流控，
+            // 必须按无限块处理，不得回退为本地配置的 BlockSize（否则会多等 FC）。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 2, // 本地配置值——不得覆盖 ECU 的 BS=0
+                STminMs = 0,
+                N_BsTimeoutMs = 100
+            };
+
+            int receiveCalls = 0;
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    receiveCalls++;
+                    return BuildFlowControlRaw(0x30, blockSize: 0);
+                });
+
+            var sent = new List<byte[]>();
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sent.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            // 41 字节 = FF(6) + 5 个 CF(7)；本地 BlockSize=2 会额外等待 2 次 FC
+            await sm.AsyncSend(new byte[41], CancellationToken.None);
+
+            receiveCalls.Should().Be(1, "BS=0 表示无限块，只应在初始 FF 后等待一次 FC");
+            sent.Should().HaveCount(6, "FF + 5 个 CF 应全部发送");
+        }
+
+        [Fact]
+        public async Task SendMultiFrame_SubsequentFlowControl_AppliesUpdatedBlockSizeAndStmin()
+        {
+            // ISO 15765-2：接收方可在每个 FC 中重新指定 BS 与 STmin，发送方必须采用最新值。
+            // 初始 FC：BS=2 / STmin=0；后续 FC：BS=1 / STmin=0x28(40ms)。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 0,
+                STminMs = 0,
+                N_BsTimeoutMs = 100
+            };
+
+            int receiveCalls = 0;
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    receiveCalls++;
+                    return receiveCalls == 1
+                        ? BuildFlowControlRaw(0x30, blockSize: 2, stMin: 0x00)
+                        : BuildFlowControlRaw(0x30, blockSize: 1, stMin: 0x28);
+                });
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // 41 字节 = FF(6) + 5 个 CF；BS=2 后改为 BS=1：初始 + 3 次后续 FC 等待
+            await sm.AsyncSend(new byte[41], CancellationToken.None);
+            sw.Stop();
+
+            receiveCalls.Should().Be(4, "后续 FC 的新 BS=1 必须生效（旧实现会沿用 2，只等待 3 次）");
+            // 后续 STmin=40ms 在 CF3、CF4 之后各生效一次 → 至少 80ms
+            sw.ElapsedMilliseconds.Should().BeGreaterThanOrEqualTo(60,
+                "后续 FC 的新 STmin 必须生效（旧实现沿用 0 将不会产生延时）");
+        }
+
+        [Fact]
+        public async Task SendMultiFrame_FlowControlTimeout_ClearsStaleReceiversBeforeRetry()
+        {
+            // FC 等待超时后残留的已取消接收器会把下一帧当作「迟到帧」丢弃，
+            // 因此每次（重）等待 FC 前都必须清理待接收队列。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 0,
+                STminMs = 0,
+                N_BsTimeoutMs = 50
+            };
+
+            var order = new List<string>();
+            int receiveCalls = 0;
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.ClearPendingReceivers(It.IsAny<uint>()))
+                .Callback<uint>(_ => order.Add("clear"));
+            adapterMock
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    order.Add("receive");
+                    if (receiveCalls++ == 0)
+                        throw new TimeoutException("FC 超时");
+                    return Task.FromResult(BuildFlowControlRaw(0x30, blockSize: 0, stMin: 0));
+                });
+
+            int sendCount = 0;
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, _, _, _, _, _) => sendCount++)
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            await sm.AsyncSend(new byte[13], CancellationToken.None);
+
+            order.Should().Equal(new[] { "clear", "receive", "clear", "receive" },
+                "首次等待与超时重试前都应清理残留接收器");
+            sendCount.Should().Be(3, "初始 FF + FC 超时重发的 FF + 1 个 CF");
+        }
+
+        [Fact]
+        public async Task SendSingleFrame_NoConfirmationWithinNAs_ThrowsTransportException()
+        {
+            // N_As：SF 的发送确认必须在窗口内完成；驱动迟迟不确认时应中止传输，
+            // 而不是沿用驱动默认的 1000ms 发送超时。
+            var config = new UdsConnectionConfig { FdFrame = false, FdBrs = false };
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns((uint canId, byte[] data, bool isExtended, bool isCanFd, bool brs,
+                    CancellationToken token) => Task.Delay(Timeout.Infinite, token));
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var act = () => sm.AsyncSend(new byte[] { 0x10, 0x03 }, CancellationToken.None);
+
+            (await act.Should().ThrowAsync<UdsTransportException>())
+                .Which.Message.Should().Contain("发送确认超时");
+            sw.ElapsedMilliseconds.Should().BeLessThan(2000, "应使用 N_As 窗口而非驱动默认 1000ms");
+        }
+
+        [Fact]
+        public async Task ReceiveMultiFrame_RegistersBeforeFlowControl_AndStartsNCrAfterFlowControlSent()
+        {
+            // 预注册接收者必须先于 FC 发送（消除响应早到竞态），
+            // 但 N_Cr 计时必须自 FC 发送完成之后起算。
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                BlockSize = 0,
+                STminMs = 0,
+                N_CrTimeoutMs = 77
+            };
+
+            var order = new List<string>();
+            int waitTimeoutMs = 0;
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.BeginReceive(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    order.Add("register");
+                    return new RecordingReceiveHandle(
+                        () =>
+                        {
+                            order.Add("wait");
+                            return BuildClassicConsecutiveFrameRaw(seqNum: 1);
+                        },
+                        timeoutMs => waitTimeoutMs = timeoutMs);
+                });
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, _, _, _, _, _) => order.Add("send-fc"))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+
+            await sm.AsyncProcessResponse(
+                BuildClassicFirstFrameRaw(TotalLen), timeoutMs: 100, ct: CancellationToken.None);
+
+            order.Should().ContainInOrder("register", "send-fc", "wait");
+            waitTimeoutMs.Should().Be(77, "N_Cr 使用配置值，并自 FC 发送完成后起算");
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  辅助方法
         //═══════════════════════════════════════════════════════════
+
+        /// <summary>构造 CAN FD 32 位转义首帧（64 字节），FF_DL 位于 byte2-5。</summary>
+        private static byte[] BuildFdEscapeFirstFrameRaw(int totalLen)
+        {
+            var raw = new byte[64];
+            raw[0] = 0x10;
+            raw[1] = 0x00;
+            raw[2] = (byte)(totalLen >> 24);
+            raw[3] = (byte)(totalLen >> 16);
+            raw[4] = (byte)(totalLen >> 8);
+            raw[5] = (byte)totalLen;
+            for (int i = 6; i < raw.Length; i++)
+                raw[i] = (byte)(0xC0 + i);
+            return raw;
+        }
 
         private static byte[] BuildFlowControlRaw(byte pci, byte blockSize = 0, byte stMin = 0)
         {
@@ -309,6 +562,7 @@ namespace Allinone.Tests.Services
             var capture = new FlowControlCapture();
 
             var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock.StubDeferredReceive();
             adapterMock
                 .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(cfRaw);
@@ -338,6 +592,29 @@ namespace Allinone.Tests.Services
             public byte[]? Fc { get; set; }
             public bool IsCanFd { get; set; }
             public int CallCount { get; set; }
+        }
+
+        /// <summary>记录等待时序的接收句柄：注册与等待分别回调，用于断言 N_Cr 计时起点。</summary>
+        private sealed class RecordingReceiveHandle : ICanReceiveHandle
+        {
+            private readonly Func<byte[]> _onWait;
+            private readonly Action<int> _recordTimeout;
+
+            public RecordingReceiveHandle(Func<byte[]> onWait, Action<int> recordTimeout)
+            {
+                _onWait = onWait;
+                _recordTimeout = recordTimeout;
+            }
+
+            public Task<byte[]> AsyncWait(int timeoutMs, CancellationToken ct = default)
+            {
+                _recordTimeout(timeoutMs);
+                return Task.FromResult(_onWait());
+            }
+
+            public void Dispose()
+            {
+            }
         }
     }
 }

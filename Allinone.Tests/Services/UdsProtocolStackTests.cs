@@ -645,7 +645,9 @@ namespace Allinone.Tests.Services
                 SecurityAccessLevelType.RequestSeedLevel1, OemType.AVATR);
 
             result.Success.Should().BeFalse("level 不匹配必须视为响应异常");
-            result.ValidationError.Should().Contain("level 与请求不匹配");
+            // 正响应回显统一由基类校验：0x27 回显安全等级，不匹配时给出期望/实际字节
+            result.ValidationError.Should().Contain("回显不一致")
+                .And.Contain("期望 01，实际 03");
             // 不得把异常响应当"已解锁"——安全状态保持 Locked
             stack.SessionInfo.SecurityLevel.Should().Be(0);
             stack.Dispose();
@@ -895,6 +897,31 @@ namespace Allinone.Tests.Services
             stack.IsTesterPresentRunning.Should().BeFalse("外部 ct 取消后循环应停止");
             stack.Dispose();
         }
+
+        [Fact]
+        public async Task AsyncExecute_SchemaValidationFailure_ReturnsValidationError_WithoutSending()
+        {
+            var stack = CreateStack();
+            (await stack.AsyncOpen(0, 0x7E0, 0x7E8)).Should().BeTrue();
+
+            // 0x14 需要扩展会话：先注入 0x10 03 正响应切换到扩展会话
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new byte[] { 0x06, 0x50, 0x03, 0x00, 0x32, 0x01, 0xF4 });
+            (await stack.AsyncExecute(0x10, subFunction: 0x03)).Success.Should().BeTrue();
+
+            _adapterMock.Invocations.Clear();
+
+            // 缺少 3 字节 DTC 组：必须在传输前被 schema 校验拒绝
+            var result = await stack.AsyncExecute(0x14);
+
+            result.Success.Should().BeFalse();
+            result.ValidationError.Should().Contain("3 字节 DTC 组");
+            _adapterMock.Verify(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+
+            stack.Dispose();
+        }
+
         [Fact]
         public async Task ExecuteAsync_CancellationDuringTransport_ReturnsCancelledResult_WithoutStackError()
         {
@@ -1073,6 +1100,47 @@ namespace Allinone.Tests.Services
             receiveTimeouts.Skip(2).Should().HaveCount(3, "1 个 0x78 后窗口 + 传输层 2 次内部重试");
             receiveTimeouts.Skip(2).Should().OnlyContain(t => t == 100,
                 "0x50 广播的 P2*ServerMax=100ms 已覆盖默认 5000ms 等待窗口");
+            stack.Dispose();
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_AdvertisedP2_AppliesToEcuResetAndTesterPresentFirstWindow()
+        {
+            // ISO 14229-2：0x50 广播 P2ServerMax=100ms → P2_client=100+50=150ms；
+            // 0x11 / 0x3E 的首个响应窗口必须使用 P2_client，而不是 P2* 或专用超时。
+            var stack = CreateStack();
+            (await stack.AsyncOpen(0, new UdsConnectionConfig
+            {
+                RequestCanId = "0x7E0",
+                ResponseCanId = "0x7E8",
+                FunctionCanId = "0x7DF",
+                P2TimeoutMs = 50,
+                P2ClientMarginMs = 50,
+                P2StarTimeoutMs = 5000
+            })).Should().BeTrue();
+
+            var responseQueue = new Queue<byte[]>();
+            responseQueue.Enqueue(new byte[] { 0x06, 0x50, 0x03, 0x00, 0x64, 0x01, 0xF4 }); // P2=100ms, P2*=5000ms
+            responseQueue.Enqueue(new byte[] { 0x03, 0x7F, 0x11, 0x22 });                     // 0x11 否定响应
+            responseQueue.Enqueue(new byte[] { 0x02, 0x7E, 0x00 });                           // 0x3E 正响应
+            var receiveTimeouts = new List<int>();
+            _adapterMock.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, int, CancellationToken>((_, timeoutMs, _) => receiveTimeouts.Add(timeoutMs))
+                .Returns((uint _, int _, CancellationToken _) =>
+                    responseQueue.Count > 0
+                        ? Task.FromResult(responseQueue.Dequeue())
+                        : throw new TimeoutException("响应超时 (mock)"));
+
+            (await stack.AsyncExecute(0x10, subFunction: (byte)SessionType.Extended)).Success.Should().BeTrue();
+
+            var resetResult = await stack.AsyncExecute(0x11, subFunction: 0x01);
+            resetResult.NrcCode.Should().Be(0x22, "0x11 应真实到达传输层并收到否定响应");
+
+            var testerPresentResult = await stack.AsyncExecute(0x3E, subFunction: 0x00);
+            testerPresentResult.Success.Should().BeTrue();
+
+            receiveTimeouts.Should().Equal(new[] { 50, 150, 150 },
+                "0x10 首次使用配置 P2=50ms；0x50 广播后 0x11/0x3E 首次均使用 P2_client=150ms");
             stack.Dispose();
         }
 

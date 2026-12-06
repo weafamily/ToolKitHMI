@@ -39,6 +39,11 @@ namespace Allinone.Services.Uds.Factory
             [0x28] = typeof(CommunicationControlHandler),
             [0x85] = typeof(ControlDtcSettingHandler),
             [0x23] = typeof(ReadMemoryAddressHandler),
+            [0x34] = typeof(RequestDownloadHandler),
+            [0x35] = typeof(RequestUploadHandler),
+            [0x36] = typeof(TransferDataHandler),
+            [0x37] = typeof(RequestTransferExitHandler),
+            [0x87] = typeof(LinkControlHandler),
         };
 
         /// <summary>无参构造（向后兼容测试场景）</summary>

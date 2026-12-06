@@ -22,6 +22,7 @@ using Allinone.Services.Uds;
 using Allinone.Services.Uds.Common;
 using Allinone.Services.Uds.Core;
 using Allinone.Services.Uds.Abstractions;
+using Allinone.Services.Uds.Confirmation;
 using Allinone.Services.Uds.Presentation;
 using Allinone.Services.Logging.Abstractions;
 
@@ -41,6 +42,7 @@ namespace Allinone.ViewModels
         private readonly IUdsCanIdConfigProvider _canIdConfigProvider;
         private readonly IUdsStandardServiceConfigProvider _standardServiceConfigProvider;
         private readonly IUdsProtocolStack _udsStack;
+        private readonly IUdsDestructiveActionConfirmation _confirmation;
 
         /// <summary>销毁标志（0=存活, 1=已销毁），Destroy 经 Interlocked 置位。
         /// 连接联动（AsyncOnCanConnectionChanged → AsyncTryOpenUdsStack）为 fire-and-forget，
@@ -76,7 +78,8 @@ namespace Allinone.ViewModels
         public UdsToolViewModel(ILogService log, ICanServiceManager canManager,
             IUdsProtocolStack udsStack, IUdsConfigService configService,
             IUdsCanIdConfigProvider canIdConfigProvider,
-            IUdsStandardServiceConfigProvider standardServiceConfigProvider)
+            IUdsStandardServiceConfigProvider standardServiceConfigProvider,
+            IUdsDestructiveActionConfirmation? confirmation = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
@@ -85,6 +88,8 @@ namespace Allinone.ViewModels
             _canIdConfigProvider = canIdConfigProvider ?? throw new ArgumentNullException(nameof(canIdConfigProvider));
             _standardServiceConfigProvider = standardServiceConfigProvider
                 ?? throw new ArgumentNullException(nameof(standardServiceConfigProvider));
+            // UI 层确认实现；测试可注入替身，未注入时使用 WPF 模态窗口（无 Application 时安全返回 false）
+            _confirmation = confirmation ?? new WpfUdsDestructiveActionConfirmation();
 
             // 注册为 CAN 消息观察者，通道连接/断开时自动刷新状态
             _canManager.AttachObserver(this);
@@ -558,9 +563,16 @@ namespace Allinone.ViewModels
                 0x03 => "$31 请求例程结果：可选例程参数 (HEX)",
                 _ => "$31 例程参数 RoutineControlOptionRecord (HEX)",
             },
-            // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
-            // 默认预填 "01"(普通通信报文)，框内值即实际发送字节，network 节点号由用户按需追加（可变输入）。
-            0x28 => "$28 network 1 字节(1=Normal, 2=Network, 3=Both)",
+            // 0x28 通讯控制：DataPayload 框承载 communicationType（bit0 应用报文/bit1 网络管理报文，
+            // bit4-7 子网号）；子功能 0x04/0x05 为增强寻址，另需 2 字节子网标识。
+            0x28 => SelectedSubFunction?.Value is 0x04 or 0x05
+                ? "$28 增强寻址：communicationType + 2 字节子网标识 (共 3 字节 HEX)"
+                : "$28 communicationType 1 字节(1=Normal, 2=Network, 3=Both，bit4-7=子网号)",
+            0x34 => "$34 请求下载：dataFormatIdentifier + ALFID + 内存地址 + 内存大小 (HEX)",
+            0x35 => "$35 请求上传：dataFormatIdentifier + ALFID + 内存地址 + 内存大小 (HEX)",
+            0x36 => "$36 数据传输：块序号 BSC 1 字节 + 数据 (HEX，上传时仅 BSC)",
+            0x37 => "$37 请求传输退出：可选 transferRequestParameterRecord (HEX)",
+            0x87 => "$87 链路控制：可选 linkControlRecord (HEX)",
             0x23 => "$23 请使用上方“内存地址/长度”输入区，无需在此输入",
             _ => string.Empty
         };
@@ -1607,12 +1619,11 @@ namespace Allinone.ViewModels
                 DataPayload = string.Empty;
             }
 
-            // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
-            // 默认预填 "01"(普通通信报文)，使框内值与实际发送字节一致（修复"框空却发 28 01 01"的错位），
-            // network 节点号由用户按需追加（可变输入，非写死）。
+            // 0x28 通讯控制：默认预填 communicationType=01（普通通信报文）；
+            // 子功能 0x04/0x05（增强寻址）另需 2 字节子网标识，预填 00 00。
             if (_selectedService?.Sid == 0x28)
             {
-                DataPayload = "01";
+                DataPayload = SelectedSubFunction?.Value is 0x04 or 0x05 ? "010000" : "01";
             }
 
             // 0x19 01/02：状态掩码由多选下拉合成后写入 payload（单一数据源）
@@ -1667,11 +1678,11 @@ namespace Allinone.ViewModels
                     DataPayload = SelectedDidPreset.DefaultValue;
                 }
 
-                // 0x28 通讯控制：子功能切换后重新填充默认 communicationType(01)，
-                // network 节点号由用户按需追加；保证框内值与实际发送字节一致（非写死）。
+                // 0x28 通讯控制：子功能切换后重新填充默认值（增强寻址需 3 字节），
+                // 保证框内值与实际发送字节一致（非写死）。
                 if (_selectedService?.Sid == 0x28)
                 {
-                    DataPayload = "01";
+                    DataPayload = SelectedSubFunction?.Value is 0x04 or 0x05 ? "010000" : "01";
                 }
             }
 
@@ -1833,6 +1844,8 @@ namespace Allinone.ViewModels
                     .Select(e => new EnumOption { Value = (byte)e, Name = DtcControlTypeName(e) }).ToArray(),
                 0x2F => Enum.GetValues<InputOutputControlType>()
                     .Select(e => new EnumOption { Value = (byte)e, Name = InputOutputControlTypeName(e) }).ToArray(),
+                0x87 => Enum.GetValues<LinkControlType>()
+                    .Select(e => new EnumOption { Value = (byte)e, Name = LinkControlTypeName(e) }).ToArray(),
                 // 0x27 安全访问：仅展示 RequestSeed 等级（奇数 0x01/0x03/0x05），隐藏 SendKey 等级（偶数 0x02/0x04/0x06）。
                 // 原因：AsyncSendUdsRequestCore 中 0x27 走 AsyncRequestSecurityAccess 自动 Seed→Key 全流程，
                 // 用户只需选择起始安全等级，协议栈内部自动完成 SendKey（密钥计算+发送），无需用户干预。
@@ -1905,6 +1918,18 @@ namespace Allinone.ViewModels
             CommunicationControlType.EnableRxAndDisableTx => "使能收/禁止发",
             CommunicationControlType.DisableRxAndEnableTx => "禁止收/使能发",
             CommunicationControlType.DisableRxAndTx => "禁止收发",
+            CommunicationControlType.EnableRxAndDisableTxWithEnhancedAddressInformation =>
+                "增强寻址：使能收/禁止发",
+            CommunicationControlType.EnableRxAndTxWithEnhancedAddressInformation =>
+                "增强寻址：使能收发",
+            _ => t.ToString()
+        };
+
+        private static string LinkControlTypeName(LinkControlType t) => t switch
+        {
+            LinkControlType.VerifyModeTransitionWithFixedParameter => "固定参数验证模式切换",
+            LinkControlType.VerifyModeTransitionWithSpecificParameter => "特定参数验证模式切换",
+            LinkControlType.TransitionMode => "切换模式",
             _ => t.ToString()
         };
 
@@ -2172,7 +2197,17 @@ namespace Allinone.ViewModels
                 // 0x14 ClearDiagnosticInformation：GroupOfDTC 恒取自下拉选中的 DTC 组（SelectedSubFunction.Payload）。
                 // DTC 组已通过下拉选择，DataPayload 框对 0x14 无效（已禁用且忽略），仅发送 DTC 组，
                 // 避免追加额外字节导致 ECU 否定响应 NRC（与 BuildUdsRequestPrefix 前缀注释保持一致）。
-                payload = SelectedSubFunction?.Payload ?? new byte[] { 0xFF, 0xFF, 0xFF };
+                if (SelectedSubFunction?.Payload is not { Length: 3 })
+                {
+                    LogWarn("[UDS] 0x14 未选择 3 字节 DTC 组，请求已阻断（不会默认清除全部 DTC）");
+                    AddDiagnosticLog(BuildErrorLogEntry(
+                        "0x14",
+                        UdsResponseStatus.Validation,
+                        "未选择 3 字节 DTC 组，已阻断；不会默认清除全部 DTC"));
+                    return;
+                }
+
+                payload = SelectedSubFunction!.Payload;
             }
             else if (!string.IsNullOrWhiteSpace(DataPayload))
             {
@@ -2211,6 +2246,29 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
+        /// 破坏性服务统一确认网关。非破坏性服务直接放行；
+        /// 破坏性服务必须由用户勾选风险后才能继续（批量场景可传入条数整体确认一次）。
+        /// </summary>
+        private bool ConfirmDestructiveAction(byte sid, byte? subFunction, byte[]? identifier, byte[]? payload, int? batchItemCount = null)
+        {
+            if (!UdsDestructiveActionPolicy.RequiresConfirmation(sid))
+                return true;
+
+            var action = UdsDestructiveActionPolicy.Describe(sid, subFunction, identifier, payload, batchItemCount);
+            bool confirmed = _confirmation.Confirm(action);
+            if (!confirmed)
+            {
+                LogWarn($"[UDS] 用户取消破坏性操作: {action.ServiceName} 请求={action.RequestPreview}");
+                AddDiagnosticLog(BuildErrorLogEntry(
+                    $"0x{sid:X2}",
+                    UdsResponseStatus.Validation,
+                    "用户取消破坏性操作"));
+            }
+
+            return confirmed;
+        }
+
+        /// <summary>
         /// 执行单个 UDS 请求（参数化入口，供 UI 手动发送和批量自动执行共用）。
         /// </summary>
         /// <param name="sid">服务 ID</param>
@@ -2218,10 +2276,14 @@ namespace Allinone.ViewModels
         /// <param name="didBytes">2 字节 DID（可为 null）</param>
         /// <param name="payload">数据负载（可为 null）</param>
         /// <param name="ct">取消令牌（P1-2：调用方传入页面级/批量级令牌，使在途请求可被中断）</param>
+        /// <param name="skipConfirmation">批量场景已在循环外整体确认时置 true，避免逐条弹窗</param>
         /// <returns>true 表示收到正响应（Success），false 表示 NRC 否定响应 / 校验失败 / 传输失败或协议栈不可用。</returns>
-        private async Task<bool> AsyncExecuteSingleUdsRequest(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload, CancellationToken ct = default)
+        private async Task<bool> AsyncExecuteSingleUdsRequest(byte sid, byte? subFunction, byte[]? didBytes, byte[]? payload, CancellationToken ct = default, bool skipConfirmation = false)
         {
             if (_udsStack == null) return false;
+
+            if (!skipConfirmation && !ConfirmDestructiveAction(sid, subFunction, didBytes, payload))
+                return false;
 
             var execResult = await _udsStack.AsyncExecute(sid, subFunction, dataIdentifier: didBytes, dataPayload: payload, ct: ct);
 
@@ -2291,6 +2353,12 @@ namespace Allinone.ViewModels
                     // 并自动等待 P3 服务器恢复时间，避免与后续命令状态不同步。
                     else if (cmd[0] == 0x11 && cmd.Length >= 2)
                     {
+                        if (!ConfirmDestructiveAction(0x11, cmd[1], null, null))
+                        {
+                            aborted = true;
+                            break;
+                        }
+
                         result = await _udsStack.AsyncExecute(0x11, subFunction: cmd[1], ct: RequestToken);
                     }
                     // 安全访问 (0x27)：走完整流程（请求种子 → 计算密钥 → 发送密钥），
@@ -2303,6 +2371,12 @@ namespace Allinone.ViewModels
                     // 其余服务：首字节即 SID，正响应 SID = SID | 0x40
                     else
                     {
+                        if (!ConfirmDestructiveAction(cmd[0], null, null, cmd.Length > 1 ? cmd[1..] : null))
+                        {
+                            aborted = true;
+                            break;
+                        }
+
                         result = await _udsStack.AsyncExecuteRaw(cmd, cmd[0], RequestToken);
                     }
 
@@ -2455,6 +2529,14 @@ namespace Allinone.ViewModels
                 var sid = _selectedService.Sid;
                 byte? subFunction = SelectedSubFunction != null ? (byte)SelectedSubFunction.Value : null;
 
+                // 破坏性服务批量执行：循环外整体确认一次，循环内不再逐条弹窗
+                if (UdsDestructiveActionPolicy.RequiresConfirmation(sid)
+                    && !ConfirmDestructiveAction(sid, subFunction, null, null, DidPresetOptions.Count))
+                {
+                    LogWarn("[UDS] 批量执行已取消（用户未确认破坏性操作）");
+                    return;
+                }
+
                 // M-1：批量预检——写入类服务的预设默认值必须全部为合法 HEX，否则整体阻断。
                 // 目的：既避免"非法 token 静默置 0x00 后写入 ECU"，也避免"部分 DID 已写入后才失败"的不一致中间态。
                 if (_selectedService.NeedsDataPayload && _selectedService.ShouldApplyDefaultValue(subFunction))
@@ -2552,7 +2634,7 @@ namespace Allinone.ViewModels
                         // 以返回值（UdsServiceResult.Success）为准判断成功/失败，
                         // NRC 否定响应不抛异常，而是通过 Success=false 表示。
                         // P1-2：批量级令牌贯穿单条请求（页面级取消经 CancelBatchIfRunning 级联）
-                        ok = await AsyncExecuteSingleUdsRequest(sid, subFunction, didBytes, payload, ct);
+                        ok = await AsyncExecuteSingleUdsRequest(sid, subFunction, didBytes, payload, ct, skipConfirmation: true);
 
                         // 取消竞态修正：请求在传输等待中被停止中断（协议栈返回
                         // Success=false）且令牌已取消时，该条不计入 failed——

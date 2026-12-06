@@ -13,11 +13,14 @@ namespace Allinone.Services.Uds.Common
         /// <summary>P2_CAN — 默认服务响应超时 (ms)</summary>
         public const int DefaultP2Ms = 50;
 
-        /// <summary>P2*_CAN — 扩展响应超时 (ms)，给 ECU 额外处理时间（ECU 复位等耗时操作）</summary>
+        /// <summary>P2*_CAN — 扩展响应超时 (ms)，仅在收到 NRC 0x78 后使用</summary>
         public const int ExtendedP2Ms = 5000;
 
-        /// <summary>P2_TP — TesterPresent (0x3E) 响应超时 (ms)。实际 ECU 常因负载无法在标准 P2 内响应</summary>
-        public const int TesterPresentP2Ms = 2000;
+        /// <summary>
+        /// P2_client 相对 ECU 广播 P2ServerMax 的客户端余量 (ms)。
+        /// ISO 14229-2 的 P2_client 应大于等于 P2ServerMax；本项目默认取 50ms 余量。
+        /// </summary>
+        public const int P2ClientMarginMs = 50;
 
         // ===== Transport 层时序（ISO 15765-2）=====
 

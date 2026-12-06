@@ -87,6 +87,11 @@ namespace Allinone.Services.Uds.Core
         // 读写均发生在执行门内（Phase 5.1 写 / 0x78 循环读，同门串行），引用赋值原子
         private ResponsePendingRetryPolicy _retryPolicy = ResponsePendingRetryPolicy.Default;
 
+        // P2_client（ms）：首个响应等待窗口。ISO 14229-2 要求先按 P2 等待首个响应，
+        // ECU 发送 0x78 后才切换到 P2*；收到 0x50 后按 ECU 广播的 P2ServerMax + 余量更新。
+        // 读点在 Phase 0（门内），写点在 Phase 5.1（门内）与 AsyncOpen，使用 Volatile 保证可见性。
+        private int _p2ClientMs = UdsTiming.DefaultP2Ms;
+
         // 两阶段发布：Pending 行关联 ID 序列（单调递增）。长耗时 0x78 等待期间 UI 无法
         // 及时看到请求——请求发送即发布 Pending 行（阶段一），最终结果携带同一 ID 原行
         // 补全（阶段二）。Interlocked 递增保证并发安全（多请求串行执行时也保持唯一）。
@@ -226,6 +231,9 @@ namespace Allinone.Services.Uds.Core
                 // 0x78 优化：等待窗口由连接配置构建——P2* 初值取 P2StarTimeoutMs（非法值 ≤0 回退默认）；
                 // 收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 重建（见 Phase 5.1）
                 int p2StarMs = config.P2StarTimeoutMs > 0 ? config.P2StarTimeoutMs : UdsTiming.ExtendedP2Ms;
+                // P2_client 初值取连接配置（ISO 14229-2：首个响应先按 P2 等待，收到 0x78 才切 P2*）
+                Volatile.Write(ref _p2ClientMs,
+                    config.P2TimeoutMs > 0 ? config.P2TimeoutMs : UdsTiming.DefaultP2Ms);
                 // 0x78 护栏取 UdsTiming 默认值（0 = 不限制）：ISO 14229-2 下客户端只以 P2* 窗口内无响应终止等待
                 _retryPolicy = ResponsePendingRetryPolicy.Create(p2StarMs);
                 _canAdapter.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
@@ -579,12 +587,9 @@ namespace Allinone.Services.Uds.Core
                     SuppressPositiveResponse = IsFunctionalAddressing
                         && sid != 0x3E
                         && !(sid == 0x27 && subFunction.HasValue && subFunction.Value % 2 == 1),
-                    TimeoutMs = sid switch
-                    {
-                        0x11 => _connectionConfig?.P2StarTimeoutMs ?? UdsTiming.ExtendedP2Ms,
-                        0x3E => UdsTiming.TesterPresentP2Ms,
-                        _    => _connectionConfig?.P2TimeoutMs ?? UdsTiming.DefaultP2Ms
-                    }
+                    // ISO 14229-2：所有服务（含 0x11/0x3E）首个响应均先按 P2_client 等待；
+                    // ECU 发送 0x78 后由 0x78 循环切换到 P2*，不得用 P2* 或专用超时替代首窗口。
+                    TimeoutMs = Volatile.Read(ref _p2ClientMs)
                 };
 
                 // -----------------------------------------------
@@ -621,6 +626,21 @@ namespace Allinone.Services.Uds.Core
 
                 var handler = _serviceFactory.Create(sid);
                 serviceName = handler.ServiceName;
+
+                // Phase 3.1: 请求 schema 校验 — 按 ISO 14229-1 服务请求格式拒绝非法参数，
+                // 避免缺省/多余字节被静默发送（如 0x14 误清全部 DTC、0x28 缺省禁发）。
+                var requestValidationError = handler.ValidateRequest(context);
+                if (requestValidationError != null)
+                {
+                    result = new UdsServiceResult
+                    {
+                        Success = false, Sid = sid,
+                        ValidationError = requestValidationError,
+                        ElapsedMs = sw.ElapsedMilliseconds
+                    };
+                    if (!suppressDiagnosticEvent) OnDiagnosticEvent(result, serviceName);
+                    return result;
+                }
 
                 try { requestData = handler.BuildRequest(context); }
                 catch (Exception ex)
@@ -883,24 +903,37 @@ namespace Allinone.Services.Uds.Core
 
         /// <summary>
         /// 0x78 优化（策略1）：0x10 正响应后采用 ECU 广播的时序参数（ISO 14229-1 §9.3.1.2）——
-        /// 按 P2*ServerMax 重建 0x78 等待策略（P2* 窗口 = 广播值）。
-        /// 仅在执行门内（Phase 5.1）调用，与 0x78 循环的读取点同门串行，引用赋值原子。
+        /// P2_client = P2ServerMax + 客户端余量；P2* 窗口 = P2*ServerMax。
+        /// 仅在执行门内（Phase 5.1）调用，与后续请求的读取点同门串行，写入使用 Volatile。
         /// </summary>
         private void ApplyAdvertisedTimingFromSessionControl(byte[] responseData)
         {
             if (!SessionControlHandler.TryExtractTimingParameters(responseData, out int p2Ms, out int p2StarMs))
                 return; // 响应缺时序参数（截断帧/非标准 ECU）→ 保持当前策略
 
-            if (p2StarMs <= 0)
+            int marginMs = _connectionConfig?.P2ClientMarginMs ?? UdsTiming.P2ClientMarginMs;
+            int effectiveP2Ms = Volatile.Read(ref _p2ClientMs);
+            if (p2Ms > 0)
+            {
+                effectiveP2Ms = p2Ms + marginMs;
+                Volatile.Write(ref _p2ClientMs, effectiveP2Ms);
+            }
+            else
+            {
+                _log?.Warn($"[UDS] ECU 广播的 P2ServerMax 无效（{p2Ms}ms），" +
+                           $"保持当前 P2_client（{effectiveP2Ms}ms）");
+            }
+
+            if (p2StarMs > 0)
+                _retryPolicy = ResponsePendingRetryPolicy.Create(p2StarMs);
+            else
             {
                 _log?.Warn($"[UDS] ECU 广播的 P2*ServerMax 无效（{p2StarMs}ms），" +
                            $"保持当前 0x78 等待策略（{_retryPolicy.WindowTimeoutMs}ms）");
-                return;
             }
 
-            _retryPolicy = ResponsePendingRetryPolicy.Create(p2StarMs);
-            _log?.Info($"[UDS] 采用 ECU 广播时序: P2={p2Ms}ms, P2*={p2StarMs}ms" +
-                       $" → 0x78 等待窗口 = {p2StarMs}ms");
+            _log?.Info($"[UDS] 采用 ECU 广播时序: P2={p2Ms}ms → P2_client={effectiveP2Ms}ms（余量 {marginMs}ms）, " +
+                       $"P2*={p2StarMs}ms → 0x78 等待窗口 = {_retryPolicy.WindowTimeoutMs}ms");
         }
 
         public async Task<UdsServiceResult> AsyncExecuteRaw(
@@ -944,7 +977,8 @@ namespace Allinone.Services.Uds.Core
                 byte[] responseData;
                 // 帧日志单列表累积（与 AsyncExecute 同构，避免每轮全量复制）
                 var allFrameLogs = new List<IsoTpFrameLog>();
-                int currentTimeout = UdsTiming.ExtendedP2Ms;
+                // ISO 14229-2：原始命令同样先按 P2_client 等待首个响应，0x78 后切 P2*
+                int currentTimeout = Volatile.Read(ref _p2ClientMs);
                 bool isFirstResponse = true;
                 // 每请求独立的 0x78 等待预算（次数 + 总时长双护栏，与 AsyncExecute 同构）
                 var pendingBudget = _retryPolicy.Begin();

@@ -434,20 +434,34 @@ namespace Allinone.Tests.Services
             result.Message.Should().Contain("⚠");
         }
 
-        [Theory]
-        [InlineData(null, new byte[] { 0x14, 0xFF, 0xFF, 0xFF }, "无 DataPayload 时使用默认组 FF FF FF")]
-        [InlineData(new byte[] { 0x10, 0x00, 0x00 }, new byte[] { 0x14, 0x10, 0x00, 0x00 }, "3 字节 DataPayload 作为 DTC 组")]
-        [InlineData(new byte[] { 0xFF, 0xFF, 0xFF, 0x02 }, new byte[] { 0x14, 0xFF, 0xFF, 0xFF, 0x02 }, "DataPayload 超过 3 字节时前 3 字节为组、后续追加")]
-        [InlineData(new byte[] { 0x10, 0x00, 0x00, 0xDE, 0xAD }, new byte[] { 0x14, 0x10, 0x00, 0x00, 0xDE, 0xAD }, "任意 DTC 组 + 多字节追加")]
-        [InlineData(new byte[] { 0x01 }, new byte[] { 0x14, 0xFF, 0xFF, 0xFF }, "DataPayload 不足 3 字节时回退默认组")]
-        public void ClearDiagnosticInfo_BuildRequest_UsesFirstThreeBytesAsGroupAndAppendsExtra(byte[]? dataPayload, byte[] expected, string because)
+        [Fact]
+        public void ClearDiagnosticInfo_BuildRequest_ThreeByteGroup_SendsExactGroup()
         {
+            var handler = new ClearDiagnosticInfoHandler();
+            var ctx = new UdsServiceContext
+            {
+                Sid = 0x14,
+                DataPayload = new byte[] { 0x10, 0x00, 0x00 }
+            };
+
+            handler.BuildRequest(ctx).Should().Equal(new byte[] { 0x14, 0x10, 0x00, 0x00 });
+        }
+
+        [Theory]
+        [InlineData(null, "无 DataPayload")]
+        [InlineData(new byte[] { 0x01 }, "不足 3 字节")]
+        [InlineData(new byte[] { 0xFF, 0xFF, 0xFF, 0x02 }, "超过 3 字节")]
+        [InlineData(new byte[] { 0x10, 0x00, 0x00, 0xDE, 0xAD }, "多字节追加")]
+        public void ClearDiagnosticInfo_BuildRequest_InvalidLength_Rejected(byte[]? dataPayload, string because)
+        {
+            // ISO 14229-1：0x14 请求必须且仅为 3 字节 DTC 组，禁止缺省/追加
             var handler = new ClearDiagnosticInfoHandler();
             var ctx = new UdsServiceContext { Sid = 0x14, DataPayload = dataPayload };
 
-            var req = handler.BuildRequest(ctx);
+            var act = () => handler.BuildRequest(ctx);
 
-            req.Should().Equal(expected, because);
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage("*3 字节 DTC 组*", because);
         }
 
         [Fact]

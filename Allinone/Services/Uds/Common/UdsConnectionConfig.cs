@@ -42,15 +42,20 @@ namespace Allinone.Services.Uds.Common
         [JsonPropertyName("FdBrs")]
         public bool FdBrs { get; set; } = true;
 
-        /// <summary>P2_CAN — 服务响应超时 (ms)，ISO 14229-1 默认 50ms</summary>
+        /// <summary>P2_CAN — 首个响应等待超时 (ms)，ISO 14229-2 默认 50ms。
+        /// 收到 0x50 正响应后按 ECU 广播的 P2ServerMax + <see cref="P2ClientMarginMs"/> 动态覆盖。</summary>
         [JsonPropertyName("P2TimeoutMs")]
-        public int P2TimeoutMs { get; set; } = 50;
+        public int P2TimeoutMs { get; set; } = UdsTiming.DefaultP2Ms;
+
+        /// <summary>P2_client 余量 (ms)。ECU 广播 P2ServerMax 后，客户端等待时间 = 广播值 + 该余量。</summary>
+        [JsonPropertyName("P2ClientMarginMs")]
+        public int P2ClientMarginMs { get; set; } = UdsTiming.P2ClientMarginMs;
 
         /// <summary>P2*_CAN — 扩展响应超时 (ms)，ISO 14229-1 默认 5000ms。
         /// 亦作为 NRC 0x78 等待窗口时长的初值——ECU 连发 0x78 每次重启该窗口继续等待，
         /// 仅当窗口内 ECU 无任何响应才超时失败（收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 动态覆盖）</summary>
         [JsonPropertyName("P2StarTimeoutMs")]
-        public int P2StarTimeoutMs { get; set; } = 5000;
+        public int P2StarTimeoutMs { get; set; } = UdsTiming.ExtendedP2Ms;
 
         /// <summary>N_Bs — 发送方等待流控帧超时 (ms)，ISO 15765-2 默认 75ms</summary>
         [JsonPropertyName("N_BsTimeoutMs")]

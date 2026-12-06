@@ -25,6 +25,7 @@ using Allinone.Services.Uds.Adapter;
 using Allinone.Services.Uds.Core;
 using Allinone.Services.Uds.Factory;
 using Allinone.Services.Uds.Abstractions;
+using Allinone.Services.Uds.Confirmation;
 using Allinone.Services.Uds.Presentation;
 using Allinone.Services.Uds.Security;
 using Allinone.Services.Excel;
@@ -460,6 +461,8 @@ namespace Allinone
             containerRegistry.RegisterSingleton<ISecurityAlgorithmFactory, SecurityAlgorithmFactory>();
             containerRegistry.RegisterSingleton<SecurityAlgorithmManager>();
             containerRegistry.RegisterSingleton<IUdsProtocolStack, UdsProtocolStack>();
+            // 破坏性 UDS 服务二次确认网关（0x11/0x14/0x28/0x2E/0x31/0x85）
+            containerRegistry.RegisterSingleton<IUdsDestructiveActionConfirmation, WpfUdsDestructiveActionConfirmation>();
 
             // UDS 日志状态错误信息呈现注册表（状态列收敛为二态，错误文案写入 StatusDetail）
             // 内置策略在 UdsErrorPresenterRegistry 无参构造中注册，避免 Unity 集合注入失效

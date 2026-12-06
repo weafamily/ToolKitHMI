@@ -37,13 +37,15 @@ namespace Allinone.Tests.Services
         // ═══════════════════════════════════════════════════════════
 
         [Fact]
-        public void BuildRequest_DefaultSubFunction_Returns19_02_00()
+        public void BuildRequest_MissingSubFunction_Throws()
         {
             var ctx = new UdsServiceContext { Sid = 0x19 };
-            var request = _handler.BuildRequest(ctx);
 
-            request.Should().StartWith(new byte[] { 0x19, 0x02 });
-            request[2].Should().Be(0x00); // 默认 statusMask=0
+            var act = () => _handler.BuildRequest(ctx);
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage("*必须显式选择子功能*");
+            _handler.ValidateRequest(ctx).Should().Contain("不会默认使用 0x02");
         }
 
         [Fact]
@@ -66,28 +68,29 @@ namespace Allinone.Tests.Services
             var ctx = new UdsServiceContext
             {
                 Sid = 0x19,
-                SubFunctionId = 0x0A,
-                DataPayload = new byte[] { 0xFF } // 0x0A 忽略 statusMask
+                SubFunctionId = 0x0A
             };
             var request = _handler.BuildRequest(ctx);
 
-            // 0x0A 无需 statusMask: 19 0A
+            // 0x0A 无参数: 19 0A（携带参数时 ValidateRequest 会拒绝）
             request.Should().Equal(new byte[] { 0x19, 0x0A });
         }
 
         [Fact]
-        public void BuildRequest_SubFn03_UsesDtcFromPayload()
+        public void BuildRequest_SubFn03_WithPayload_Throws()
         {
-            // 0x03 reportDTCSnapshotIdentification: 19 03 [DTC: 3 字节]
+            // ISO 14229-1:2020 — 0x03 reportDTCSnapshotIdentification 请求无参数
             var ctx = new UdsServiceContext
             {
                 Sid = 0x19,
                 SubFunctionId = 0x03,
                 DataPayload = new byte[] { 0x01, 0x02, 0x03 }
             };
-            var request = _handler.BuildRequest(ctx);
 
-            request.Should().Equal(new byte[] { 0x19, 0x03, 0x01, 0x02, 0x03 });
+            var act = () => _handler.BuildRequest(ctx);
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage("*不允许携带参数*");
         }
 
         [Fact]
@@ -101,33 +104,51 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void BuildRequest_SubFn04_UsesDtcAndSnapshotRecordFromPayload()
+        public void BuildRequest_SubFn04_UsesDtcmaskRecordAndSnapshotRecordNumber()
         {
-            // 0x04 reportDTCSnapshotRecordByDTCNumber: 19 04 [DTC: 3 字节] [SnapshotRecordNumber: 1 字节]
+            // 0x04 reportDTCSnapshotRecordByDTCNumber:
+            // 19 04 [DTCMaskRecord: DTC 3 字节 + 状态掩码 1 字节] [SnapshotRecordNumber: 1 字节]
+            var ctx = new UdsServiceContext
+            {
+                Sid = 0x19,
+                SubFunctionId = 0x04,
+                DataPayload = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05 }
+            };
+            var request = _handler.BuildRequest(ctx);
+
+            request.Should().Equal(new byte[] { 0x19, 0x04, 0x01, 0x02, 0x03, 0x04, 0x05 });
+        }
+
+        [Fact]
+        public void BuildRequest_SubFn04_FourBytes_Throws()
+        {
             var ctx = new UdsServiceContext
             {
                 Sid = 0x19,
                 SubFunctionId = 0x04,
                 DataPayload = new byte[] { 0x01, 0x02, 0x03, 0x04 }
             };
-            var request = _handler.BuildRequest(ctx);
 
-            request.Should().Equal(new byte[] { 0x19, 0x04, 0x01, 0x02, 0x03, 0x04 });
+            var act = () => _handler.BuildRequest(ctx);
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage("*必须为 5 字节*");
         }
 
         [Fact]
-        public void BuildRequest_SubFn06_UsesDtcAndExtendedRecordFromPayload()
+        public void BuildRequest_SubFn06_UsesDtcmaskRecordAndExtendedRecordNumber()
         {
-            // 0x06 reportDTCExtendedDataRecordByDTCNumber: 19 06 [DTC: 3 字节] [ExtendedDataRecordNumber: 1 字节]
+            // 0x06 reportDTCExtendedDataRecordByDTCNumber:
+            // 19 06 [DTCMaskRecord: DTC 3 字节 + 状态掩码 1 字节] [ExtendedDataRecordNumber: 1 字节]
             var ctx = new UdsServiceContext
             {
                 Sid = 0x19,
                 SubFunctionId = 0x06,
-                DataPayload = new byte[] { 0x0A, 0x0B, 0x0C, 0x0D }
+                DataPayload = new byte[] { 0x0A, 0x0B, 0x0C, 0x0D, 0x0E }
             };
             var request = _handler.BuildRequest(ctx);
 
-            request.Should().Equal(new byte[] { 0x19, 0x06, 0x0A, 0x0B, 0x0C, 0x0D });
+            request.Should().Equal(new byte[] { 0x19, 0x06, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E });
         }
 
         [Fact]
@@ -137,6 +158,7 @@ namespace Allinone.Tests.Services
             {
                 Sid = 0x19,
                 SubFunctionId = 0x02,
+                DataPayload = new byte[] { 0xFF },
                 SuppressPositiveResponse = true
             };
             var request = _handler.BuildRequest(ctx);

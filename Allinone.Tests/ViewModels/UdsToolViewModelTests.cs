@@ -41,6 +41,7 @@ public class UdsToolViewModelTests
     private readonly Mock<IUdsConfigService> _configServiceMock = new(MockBehavior.Strict);
     private readonly Mock<IUdsCanIdConfigProvider> _canIdConfigProviderMock = new(MockBehavior.Loose);
     private readonly Mock<IUdsStandardServiceConfigProvider> _standardServiceConfigProviderMock = new(MockBehavior.Loose);
+    private readonly Mock<IUdsDestructiveActionConfirmation> _confirmationMock = new(MockBehavior.Loose);
 
     /// <summary>与 app.config udsStandardServices 一致的标准服务目录（保证既有断言如 ServiceDescriptors.Count==12 不受影响）</summary>
     private static readonly List<UdsServiceDescriptor> DefaultStandardServices = new()
@@ -206,8 +207,10 @@ public class UdsToolViewModelTests
     [InlineData(0x3F, false)]   // 请求 SID 范围
     [InlineData(0x22, false)]   // 请求 SID
     [InlineData(0x00, false)]
-    [InlineData(0x80, false)]   // 超出范围
-    [InlineData(0xFF, false)]
+    [InlineData(0x80, true)]    // 响应 SID 扩展范围（0x40 + 请求 SID 0x40）
+    [InlineData(0xC5, true)]    // 0x85 服务正响应
+    [InlineData(0xC7, true)]    // 0x87 服务正响应
+    [InlineData(0xFF, true)]    // 响应方向上限
     public void IsValidUdsSid_VariousSids_ReturnsExpected(byte sid, bool expected)
     {
         UdsMessageFormatter.IsValidUdsSid(sid).Should().Be(expected);
@@ -347,10 +350,13 @@ public class UdsToolViewModelTests
                 .Returns(_providerPresets);
             _standardServiceConfigProviderMock.Setup(p => p.GetStandardServices())
                 .Returns(DefaultStandardServices);
+            // 默认放行破坏性操作；需要验证取消行为的用例自行覆写为 false
+            _confirmationMock.Setup(c => c.Confirm(It.IsAny<UdsDestructiveActionInfo>())).Returns(true);
 
             return new UdsToolViewModel(_logMock.Object, _canManagerMock.Object,
                 _udsStackMock.Object, _configServiceMock.Object,
-                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object);
+                _canIdConfigProviderMock.Object, _standardServiceConfigProviderMock.Object,
+                _confirmationMock.Object);
         });
 
     #region 构造函数
@@ -772,23 +778,28 @@ public class UdsToolViewModelTests
     [Fact]
     public async Task SelectedService_0x28_PrepopulatesCommTypeAndKeepsNetworkVariable()
     {
-        // 0x28 通讯控制：DataPayload 框承载 communicationType(1 字节) + 可选 network 节点号。
-        // 关键修复：框内值必须与实际发送字节一致（此前框空却发 28 01 01，存在错位），
-        // 故服务/子功能切换后默认预填 "01"，network 节点号由用户按需追加（可变输入，非写死）。
+        // 0x28 通讯控制：DataPayload 框承载 communicationType（bit0 应用报文/bit1 网络管理报文，
+        // bit4-7 子网号）；子功能 0x04/0x05 为增强寻址，另需 2 字节子网标识。
         var vm = await CreateViewModelAsync();
 
         await DispatcherHelper.InvokeAsync(() =>
             vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x28));
         vm.SelectedSubFunction.Should().NotBeNull("0x28 应提供通讯控制类型下拉");
 
-        vm.DataPayloadWatermark.Should().Be("$28 network 1 字节(1=Normal, 2=Network, 3=Both)");
+        vm.DataPayloadWatermark.Should()
+            .Be("$28 communicationType 1 字节(1=Normal, 2=Network, 3=Both，bit4-7=子网号)");
         vm.DataPayload.Should().Be("01", "框内值即实际发送的首字节 communicationType，避免与发送值错位");
         vm.IsDataPayloadEnabled.Should().BeTrue("0x28 需要用户输入 communicationType/network，不应禁用");
 
-        // 切换子功能后默认 communicationType 仍保持为 "01"，network 节点号由用户追加
-        var otherSub = vm.SubFunctionOptions.First(o => o.Value != vm.SelectedSubFunction!.Value);
+        // 切换到普通子功能后默认 communicationType 仍为 "01"
+        var otherSub = vm.SubFunctionOptions.First(o => o.Value is 0x01 or 0x02 or 0x03);
         await DispatcherHelper.InvokeAsync(() => vm.SelectedSubFunction = otherSub);
-        vm.DataPayload.Should().Be("01", "切换子功能后 communicationType 默认值保持，network 仍可追加");
+        vm.DataPayload.Should().Be("01", "普通子功能的 communicationType 默认值为 01");
+
+        // 切换到增强寻址子功能后需预填 3 字节（communicationType + 2 字节子网标识）
+        var enhancedSub = vm.SubFunctionOptions.First(o => o.Value is 0x04 or 0x05);
+        await DispatcherHelper.InvokeAsync(() => vm.SelectedSubFunction = enhancedSub);
+        vm.DataPayload.Should().Be("010000", "增强寻址子功能需要 communicationType + 2 字节子网标识");
     }
 
     [Fact]
@@ -2444,6 +2455,35 @@ public class UdsToolViewModelTests
                 It.IsAny<CancellationToken>(),
                 It.IsAny<bool>()),
             Times.Once());
+    }
+
+    [Fact]
+    public async Task SendUdsRequestCore_0x14_UserCancelsConfirmation_DoesNotSend()
+    {
+        var vm = await CreateViewModelAsync();
+        SetupCanConnectedMock();
+        await DispatcherHelper.InvokeAsync(() => vm.RefreshCanStatus());
+        await WaitUntilAsync(() => vm.IsUdsStackOpen, TimeSpan.FromSeconds(2),
+            "连接流程应在超时内完成协议栈打开");
+
+        // 用户在确认窗口选择取消
+        _confirmationMock.Setup(c => c.Confirm(It.IsAny<UdsDestructiveActionInfo>())).Returns(false);
+
+        await DispatcherHelper.InvokeAsync(() =>
+            vm.SelectedService = vm.ServiceDescriptors.First(s => s.Sid == 0x14));
+
+        await InvokeSendUdsRequestCoreAsync(vm);
+
+        await WaitUntilAsync(
+            () => vm.DiagnosticLog.Any(e =>
+                e.Status == UdsResponseStatus.Validation && e.StatusDetail == "用户取消破坏性操作"),
+            TimeSpan.FromSeconds(3),
+            "取消破坏性操作应写入校验失败日志");
+
+        _udsStackMock.Verify(
+            s => s.AsyncExecute(It.IsAny<byte>(), It.IsAny<byte?>(), It.IsAny<byte[]?>(),
+                It.IsAny<byte[]?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            Times.Never());
     }
 
     #endregion

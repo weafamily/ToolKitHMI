@@ -166,14 +166,28 @@ namespace Allinone.Tests.Services
                 N_CrTimeoutMs = 123
             };
 
-            var (adapter, handle, _) = BuildAdapter();
-            handle.Setup(h => h.AsyncWait(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(BuildClassicFirstFrameRaw(13));
+            var (adapter, _, _) = BuildAdapter();
 
+            // 每次 BeginReceive 返回独立句柄：第 1 次等待取回 FF（响应首帧），
+            // 第 2 次等待取回 CF（状态机发送 FC 后的 N_Cr 窗口）。
             var receiveTimeouts = new List<int>();
-            adapter.Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                .Callback<uint, int, CancellationToken>((_, timeout, _) => receiveTimeouts.Add(timeout))
-                .ReturnsAsync(BuildClassicConsecutiveFrameRaw(seqNum: 1));
+            int waitIndex = 0;
+            adapter.Setup(a => a.BeginReceive(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    var h = new Mock<ICanReceiveHandle>(MockBehavior.Loose);
+                    h.Setup(x => x.AsyncWait(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                        .Returns((int timeoutMs, CancellationToken _) =>
+                        {
+                            int index = waitIndex++;
+                            if (index == 1)
+                                receiveTimeouts.Add(timeoutMs);
+                            return Task.FromResult(index == 0
+                                ? BuildClassicFirstFrameRaw(13)
+                                : BuildClassicConsecutiveFrameRaw(seqNum: 1));
+                        });
+                    return h.Object;
+                });
 
             var sentFrames = new List<byte[]>();
             adapter.Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
