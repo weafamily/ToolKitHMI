@@ -39,6 +39,21 @@ namespace Allinone.Services.Uds.Core
         private int ConfigSTminMs => _connectionConfig.STminMs;
         private int ConfigN_BsMs => _connectionConfig.N_BsTimeoutMs;
         private int ConfigN_CrMs => _connectionConfig.N_CrTimeoutMs;
+        private int ConfigN_AsMs => _connectionConfig.N_AsTimeoutMs > 0
+            ? _connectionConfig.N_AsTimeoutMs
+            : UdsTiming.N_AsMs;
+        private int ConfigN_ArMs => _connectionConfig.N_ArTimeoutMs > 0
+            ? _connectionConfig.N_ArTimeoutMs
+            : UdsTiming.N_ArMs;
+        private int ConfigMaxFCWaitFrames => _connectionConfig.MaxFCWaitFrames >= 0
+            ? _connectionConfig.MaxFCWaitFrames
+            : UdsTiming.MaxFCWaitFrames;
+
+        /// <summary>
+        /// 扩展寻址地址字节；Normal 模式返回 null（帧内不加 N_TA）。
+        /// </summary>
+        private byte? AddressExtension =>
+            _connectionConfig.IsExtendedAddressing ? (byte)_connectionConfig.AddressExtension : null;
 
         /// <summary>
         /// 连续帧等待窗口 — ISO 15765-2 的 N_Cr（相邻 CF 之间的接收超时），
@@ -79,7 +94,7 @@ namespace Allinone.Services.Uds.Core
             var sidScope = direction == IsoTpFrameDirection.Send
                 ? IsoTpFrameParser.SidScope.Request
                 : IsoTpFrameParser.SidScope.Response;
-            var frame = IsoTpFrameParser.Parse(rawData, FdFrame, sidScope);
+            var frame = IsoTpFrameParser.Parse(rawData, FdFrame, sidScope, AddressExtension);
             _frameLogs.Add(new IsoTpFrameLog
             {
                 Direction = direction,
@@ -102,7 +117,7 @@ namespace Allinone.Services.Uds.Core
         /// </summary>
         public async Task AsyncSend(byte[] data, CancellationToken ct)
         {
-            int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame);
+            int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame, AddressExtension.HasValue);
 
             if (data.Length <= sfMax)
                 await AsyncSendSingleFrame(data, ct);
@@ -114,9 +129,9 @@ namespace Allinone.Services.Uds.Core
 
         private async Task AsyncSendSingleFrame(byte[] data, CancellationToken ct)
         {
-            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame, AddressExtension);
             Transition(IsoTpState.SendSF_WaitResponse);
-            await AsyncSendFrameWithConfirmation(frame, isCanFd, UdsTiming.N_AsMs, ct);
+            await AsyncSendFrameWithConfirmation(frame, isCanFd, ConfigN_AsMs, ct);
             LogFrame(IsoTpFrameDirection.Send, _txId, frame);
             Transition(IsoTpState.Idle);
         }
@@ -157,14 +172,15 @@ namespace Allinone.Services.Uds.Core
                 throw new UdsTransportException($"PDU 长度 {data.Length} 超过上限 {maxPduSize}");
 
             int totalLen = data.Length;
-            int ffMaxData = IsoTpFrameEncoder.GetFirstFrameMaxData(FdFrame, totalLen);
-            int cfMaxData = IsoTpFrameEncoder.GetConsecutiveFrameMaxData(FdFrame);
+            bool extended = AddressExtension.HasValue;
+            int ffMaxData = IsoTpFrameEncoder.GetFirstFrameMaxData(FdFrame, totalLen, extended);
+            int cfMaxData = IsoTpFrameEncoder.GetConsecutiveFrameMaxData(FdFrame, extended);
 
             // ── FF ──
-            var (ffFrame, ffIsCanFd) = IsoTpFrameEncoder.EncodeFirstFrame(data, totalLen, FdFrame);
+            var (ffFrame, ffIsCanFd) = IsoTpFrameEncoder.EncodeFirstFrame(data, totalLen, FdFrame, AddressExtension);
             int firstDataLen = Math.Min(data.Length, ffMaxData);
             Transition(IsoTpState.SendFF_WaitFC);
-            await AsyncSendFrameWithConfirmation(ffFrame, ffIsCanFd, UdsTiming.N_AsMs, ct);
+            await AsyncSendFrameWithConfirmation(ffFrame, ffIsCanFd, ConfigN_AsMs, ct);
             LogFrame(IsoTpFrameDirection.Send, _txId, ffFrame);
 
             // ── 等待 FC (带重试) ──
@@ -177,7 +193,7 @@ namespace Allinone.Services.Uds.Core
                 {
                     _log?.Warn($"[STM] FC 等待超时，重发 FF (第 {retry}/{UdsTiming.MaxRetries} 次)");
                     await Task.Delay(UdsTiming.RetryDelayMs, ct);
-                    await AsyncSendFrameWithConfirmation(ffFrame, ffIsCanFd, UdsTiming.N_AsMs, ct);
+                    await AsyncSendFrameWithConfirmation(ffFrame, ffIsCanFd, ConfigN_AsMs, ct);
                     LogFrame(IsoTpFrameDirection.Send, _txId, ffFrame);
                 }
 
@@ -211,8 +227,8 @@ namespace Allinone.Services.Uds.Core
 
                 int cfLen = Math.Min(remaining, cfMaxData);
                 var (cfFrame, cfIsCanFd) = IsoTpFrameEncoder.EncodeConsecutiveFrame(
-                        data, offset, cfLen, seqNum, FdFrame);
-                    await AsyncSendFrameWithConfirmation(cfFrame, cfIsCanFd, UdsTiming.N_AsMs, ct);
+                        data, offset, cfLen, seqNum, FdFrame, AddressExtension);
+                    await AsyncSendFrameWithConfirmation(cfFrame, cfIsCanFd, ConfigN_AsMs, ct);
                     LogFrame(IsoTpFrameDirection.Send, _txId, cfFrame);
 
                 seqNum = (byte)((seqNum + 1) & 0x0F);
@@ -278,7 +294,7 @@ namespace Allinone.Services.Uds.Core
         public async Task<byte[]> AsyncProcessResponse(byte[] rawFrame, int timeoutMs, CancellationToken ct)
         {
             LogFrame(IsoTpFrameDirection.Receive, _rxId, rawFrame);
-            var frame = IsoTpFrameParser.Parse(rawFrame, FdFrame, IsoTpFrameParser.SidScope.Response);
+            var frame = IsoTpFrameParser.Parse(rawFrame, FdFrame, IsoTpFrameParser.SidScope.Response, AddressExtension);
 
             _log?.Debug($"[STM] 处理响应帧: {frame.Kind} pci=0x{frame.Pci:X2} dataLen={frame.Data.Length} rawLen={frame.RawLength}");
 
@@ -302,7 +318,7 @@ namespace Allinone.Services.Uds.Core
                 _log?.Debug("[STM] 收到 FC 帧，等待数据帧");
                 var nextRaw = await _adapter.AsyncReceive(_rxId, ConsecutiveFrameTimeoutMs(timeoutMs), ct);
                 LogFrame(IsoTpFrameDirection.Receive, _rxId, nextRaw);
-                var nextFrame = IsoTpFrameParser.Parse(nextRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
+                var nextFrame = IsoTpFrameParser.Parse(nextRaw, FdFrame, IsoTpFrameParser.SidScope.Response, AddressExtension);
 
                 if (nextFrame.IsSingleFrame)
                 {
@@ -332,11 +348,11 @@ namespace Allinone.Services.Uds.Core
             try
             {
                 var (fcFrame, fcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
-                    FlowStatus.Overflow, blockSize: 0, stMin: 0, FdFrame);
+                    FlowStatus.Overflow, blockSize: 0, stMin: 0, FdFrame, AddressExtension);
                 Transition(IsoTpState.RecvFF_SendFC);
-                await AsyncSendFrameWithConfirmation(fcFrame, fcIsCanFd, UdsTiming.N_ArMs, ct);
+                await AsyncSendFrameWithConfirmation(fcFrame, fcIsCanFd, ConfigN_ArMs, ct);
                 LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
-                _log?.Info($"[STM] 多帧响应超限，已发送 FC.OVFLW (PCI=0x{fcFrame[0]:X2})");
+                _log?.Info($"[STM] 多帧响应超限，已发送 FC.OVFLW (PCI=0x{fcFrame[AddressExtension.HasValue ? 1 : 0]:X2})");
             }
             catch (OperationCanceledException)
             {
@@ -389,8 +405,8 @@ namespace Allinone.Services.Uds.Core
                 return result;
             }
 
-            // PCI=0x11 的非标准 FF: CF 数据从 byte1 开始（标准格式）
-            int cfDataOffset = 1;
+            // 标准 CF 数据从 byte1 开始；扩展寻址时首字节为 N_TA，数据从 byte2 开始
+            int cfDataOffset = AddressExtension.HasValue ? 2 : 1;
 
             // ★ 先注册 CF 接收等待者（不启动超时计时），再发送 FC：
             //   既消除「FC 上总线后 ECU 立即回 CF」时等待者尚未入队的竞态，
@@ -404,8 +420,8 @@ namespace Allinone.Services.Uds.Core
                 // BlockSize 与 STmin 均使用配置值（BlockSize 默认 0=不限制，STmin 默认 10ms），
                 // 与标准数据流一致，避免 ECU 以最快速度连续回传 CF 帧
                 var (fcFrame, fcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
-                    FlowStatus.ContinueToSend, (byte)ConfigBlockSize, (byte)ConfigSTminMs, FdFrame);
-                await AsyncSendFrameWithConfirmation(fcFrame, fcIsCanFd, UdsTiming.N_ArMs, ct);
+                    FlowStatus.ContinueToSend, (byte)ConfigBlockSize, (byte)ConfigSTminMs, FdFrame, AddressExtension);
+                await AsyncSendFrameWithConfirmation(fcFrame, fcIsCanFd, ConfigN_ArMs, ct);
                 LogFrame(IsoTpFrameDirection.Send, _txId, fcFrame);
 
                 // FC 已发送完成，N_Cr 从此处起算
@@ -426,7 +442,7 @@ namespace Allinone.Services.Uds.Core
                         throw new UdsTransportException("收到空 CF 帧");
 
                     LogFrame(IsoTpFrameDirection.Receive, _rxId, cfRaw);
-                    var cf = IsoTpFrameParser.Parse(cfRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
+                    var cf = IsoTpFrameParser.Parse(cfRaw, FdFrame, IsoTpFrameParser.SidScope.Response, AddressExtension);
 
                     // ISO 15765-2：CF 必须帧类型正确且序号严格递增，否则必须中止本次传输。
                     // 迟到的 FC/FF 若被当作 CF 复制，会静默污染最终响应。
@@ -462,8 +478,8 @@ namespace Allinone.Services.Uds.Core
                     {
                         receivedInBlock = 0;
                         var (blockFcFrame, blockFcIsCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
-                            FlowStatus.ContinueToSend, (byte)blockSize, (byte)ConfigSTminMs, FdFrame);
-                        await AsyncSendFrameWithConfirmation(blockFcFrame, blockFcIsCanFd, UdsTiming.N_ArMs, ct);
+                            FlowStatus.ContinueToSend, (byte)blockSize, (byte)ConfigSTminMs, FdFrame, AddressExtension);
+                        await AsyncSendFrameWithConfirmation(blockFcFrame, blockFcIsCanFd, ConfigN_ArMs, ct);
                         LogFrame(IsoTpFrameDirection.Send, _txId, blockFcFrame);
                     }
 
@@ -505,7 +521,7 @@ namespace Allinone.Services.Uds.Core
                 _adapter.ClearPendingReceivers(_rxId);
                 var fcRaw = await _adapter.AsyncReceive(_rxId, timeoutMs, ct);
                 LogFrame(IsoTpFrameDirection.Receive, _rxId, fcRaw);
-                var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame, IsoTpFrameParser.SidScope.Response);
+                var fc = IsoTpFrameParser.Parse(fcRaw, FdFrame, IsoTpFrameParser.SidScope.Response, AddressExtension);
 
                 if (fc.Kind != IsoTpFrameKind.FlowControl)
                     throw new UdsTransportException($"期望 FC 帧，收到 {fc.Kind}");
@@ -516,10 +532,10 @@ namespace Allinone.Services.Uds.Core
                         return fc;
 
                     case FlowStatus.Wait:
-                        if (++waitFrames > UdsTiming.MaxFCWaitFrames)
+                        if (++waitFrames > ConfigMaxFCWaitFrames)
                             throw new UdsTransportException(
-                                $"ECU 连续返回 FC.WAIT，超过 WFTmax={UdsTiming.MaxFCWaitFrames}");
-                        _log?.Debug($"[STM] 收到 FC.WAIT ({waitFrames}/{UdsTiming.MaxFCWaitFrames})，继续等待 N_Bs");
+                                $"ECU 连续返回 FC.WAIT，超过 WFTmax={ConfigMaxFCWaitFrames}");
+                        _log?.Debug($"[STM] 收到 FC.WAIT ({waitFrames}/{ConfigMaxFCWaitFrames})，继续等待 N_Bs");
                         continue;
 
                     case FlowStatus.Overflow:

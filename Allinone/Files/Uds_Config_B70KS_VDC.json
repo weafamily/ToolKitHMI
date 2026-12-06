@@ -12,7 +12,12 @@
     "N_BsTimeoutMs": 150,
     "N_CrTimeoutMs": 150,
     "STminMs": 20,
-    "BlockSize": 8
+    "BlockSize": 8,
+    "AddressingMode": "Normal",
+    "AddressExtension": 0,
+    "N_AsTimeoutMs": 25,
+    "N_ArTimeoutMs": 25,
+    "MaxFCWaitFrames": 10
   },
   "ParameterPreset": {
     "0x22": [

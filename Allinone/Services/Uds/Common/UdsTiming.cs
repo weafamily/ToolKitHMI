@@ -24,19 +24,25 @@ namespace Allinone.Services.Uds.Common
 
         // ===== Transport 层时序（ISO 15765-2）=====
 
-        /// <summary>N_As — 发送方单帧/首帧最小间延迟 (ms)</summary>
+        /// <summary>N_As — 发送方等待帧发送确认（总线 ACK）的超时上限 (ms)，不是发送后的固定延时</summary>
         public const int N_AsMs = 25;
 
-        /// <summary>N_Ar — 接收方最小间延迟 (ms)</summary>
+        /// <summary>N_Ar — 接收方发送流控帧的确认超时上限 (ms)，不是帧间最小延迟</summary>
         public const int N_ArMs = 25;
 
         /// <summary>N_Bs — 发送方等待流控帧超时 (ms)</summary>
         public const int N_BsMs = 75;
 
-        /// <summary>N_Br — 接收方等待连续帧超时 (ms)</summary>
+        /// <summary>
+        /// N_Br — 接收方自 FF 接收完成到发出 FC 的超时 (ms)。
+        /// 本工具收到 FF 后立即发送 FC，未单独计时；FC 发送确认由 N_Ar 约束。
+        /// </summary>
         public const int N_BrMs = 75;
 
-        /// <summary>N_Cs — 发送方等待流控帧超时 (ms)，与 N_Bs 相同</summary>
+        /// <summary>
+        /// N_Cs — 发送方连续帧发送启动超时 (ms)。
+        /// 本工具以 N_As 逐帧约束发送确认，未单独计时。
+        /// </summary>
         public const int N_CsMs = 75;
 
         /// <summary>N_Cr — 接收方等待连续帧超时 (ms)，与 N_Br 相同</summary>

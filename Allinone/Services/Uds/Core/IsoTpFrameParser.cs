@@ -38,8 +38,25 @@ namespace Allinone.Services.Uds.Core
         /// SID 校验方向；调用方必须显式传入 <see cref="SidScope.Request"/> /
         /// <see cref="SidScope.Response"/>，避免把回显请求帧误判为响应单帧。
         /// </param>
-        public static IsoTpFrame Parse(byte[] raw, bool useCanFd, SidScope sidScope)
+        /// <param name="addressExtension">
+        /// 扩展寻址的地址字节 N_TA；非空时要求 <c>raw[0]</c> 与之匹配，
+        /// 匹配后剥离该字节再按普通寻址解析（SF/FF/CF/FC 净荷相应少 1 字节）。
+        /// 地址不匹配返回 Unknown，避免同 CAN ID 下其他地址的帧被误当作本连接响应。
+        /// </param>
+        public static IsoTpFrame Parse(byte[] raw, bool useCanFd, SidScope sidScope,
+            byte? addressExtension = null)
         {
+            if (addressExtension.HasValue)
+            {
+                if (raw == null || raw.Length < 2 || raw[0] != addressExtension.Value)
+                    return new IsoTpFrame(IsoTpFrameKind.Unknown, 0, Array.Empty<byte>(),
+                        rawLength: raw?.Length ?? 0);
+
+                var inner = new byte[raw.Length - 1];
+                Array.Copy(raw, 1, inner, 0, inner.Length);
+                return Parse(inner, useCanFd, sidScope);
+            }
+
             if (raw == null || raw.Length < 2)
                 return new IsoTpFrame(IsoTpFrameKind.Unknown, 0, Array.Empty<byte>(), rawLength: raw?.Length ?? 0);
 

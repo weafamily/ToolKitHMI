@@ -1,4 +1,5 @@
 using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
@@ -42,6 +43,24 @@ namespace Allinone.Services.Uds.Common
         [JsonPropertyName("FdBrs")]
         public bool FdBrs { get; set; } = true;
 
+        /// <summary>
+        /// ISO 15765-2 寻址模式（Normal / Extended），默认 Normal。
+        /// Extended 时每个收发帧的首字节为地址扩展 N_TA（见 <see cref="AddressExtension"/>）。
+        /// </summary>
+        [JsonPropertyName("AddressingMode")]
+        public string AddressingMode { get; set; } = nameof(UdsAddressingMode.Normal);
+
+        /// <summary>
+        /// 扩展寻址地址字节 N_TA（0x00-0xFF），仅 <see cref="AddressingMode"/> = Extended 时生效。
+        /// </summary>
+        [JsonPropertyName("AddressExtension")]
+        public int AddressExtension { get; set; }
+
+        /// <summary>是否启用扩展寻址（大小写不敏感匹配 Extended）。</summary>
+        [JsonIgnore]
+        public bool IsExtendedAddressing =>
+            string.Equals(AddressingMode, nameof(UdsAddressingMode.Extended), StringComparison.OrdinalIgnoreCase);
+
         /// <summary>P2_CAN — 首个响应等待超时 (ms)，ISO 14229-2 默认 50ms。
         /// 收到 0x50 正响应后按 ECU 广播的 P2ServerMax + <see cref="P2ClientMarginMs"/> 动态覆盖。</summary>
         [JsonPropertyName("P2TimeoutMs")]
@@ -64,6 +83,46 @@ namespace Allinone.Services.Uds.Common
         /// <summary>N_Cr — 接收方等待连续帧超时 (ms)，ISO 15765-2 默认 75ms</summary>
         [JsonPropertyName("N_CrTimeoutMs")]
         public int N_CrTimeoutMs { get; set; } = 75;
+
+        /// <summary>N_As — 发送方等待帧发送确认的超时上限 (ms)，默认取 <see cref="UdsTiming.N_AsMs"/></summary>
+        [JsonPropertyName("N_AsTimeoutMs")]
+        public int N_AsTimeoutMs { get; set; } = UdsTiming.N_AsMs;
+
+        /// <summary>N_Ar — 接收方发送流控帧的确认超时上限 (ms)，默认取 <see cref="UdsTiming.N_ArMs"/></summary>
+        [JsonPropertyName("N_ArTimeoutMs")]
+        public int N_ArTimeoutMs { get; set; } = UdsTiming.N_ArMs;
+
+        /// <summary>
+        /// 发送方容忍的 FC.WAIT 帧数上限（C_TL_WFTmax），默认取 <see cref="UdsTiming.MaxFCWaitFrames"/>；
+        /// 0 表示 ECU 不允许任何 WAIT，收到第一个 WAIT 即失败。
+        /// </summary>
+        [JsonPropertyName("MaxFCWaitFrames")]
+        public int MaxFCWaitFrames { get; set; } = UdsTiming.MaxFCWaitFrames;
+
+        /// <summary>
+        /// 校验寻址与 ISO-TP 时序配置；非法值直接拒绝打开连接（配置错误不静默降级）。
+        /// </summary>
+        public void Validate()
+        {
+            if (!string.Equals(AddressingMode, nameof(UdsAddressingMode.Normal), StringComparison.OrdinalIgnoreCase)
+                && !IsExtendedAddressing)
+            {
+                throw new ArgumentException(
+                    $"AddressingMode 仅支持 Normal / Extended，当前值: {AddressingMode}");
+            }
+
+            if (IsExtendedAddressing && (AddressExtension < 0 || AddressExtension > 0xFF))
+            {
+                throw new ArgumentException(
+                    $"扩展寻址的 AddressExtension 必须在 0x00-0xFF，当前值: 0x{AddressExtension:X}");
+            }
+
+            if (N_AsTimeoutMs <= 0 || N_ArTimeoutMs <= 0)
+                throw new ArgumentException("N_AsTimeoutMs / N_ArTimeoutMs 必须为正数");
+
+            if (MaxFCWaitFrames < 0)
+                throw new ArgumentException("MaxFCWaitFrames 不能为负数");
+        }
 
         /// <summary>STmin — 连续帧最小间隔时间 (ms)，ISO 15765-2 默认 10ms，取值引用 <see cref="UdsTiming.STminMs"/> 常量</summary>
         [JsonPropertyName("STminMs")]

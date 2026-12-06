@@ -263,6 +263,97 @@ namespace Allinone.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
+        //  扩展寻址（N_TA 首字节）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public void GetSingleFrameMaxData_ExtendedAddressing_ReducesCapacityByOne()
+        {
+            IsoTpFrameEncoder.GetSingleFrameMaxData(fdFrame: false, extendedAddressing: true).Should().Be(6);
+            IsoTpFrameEncoder.GetSingleFrameMaxData(fdFrame: true, extendedAddressing: true).Should().Be(61);
+            IsoTpFrameEncoder.GetConsecutiveFrameMaxData(fdFrame: false, extendedAddressing: true).Should().Be(6);
+            IsoTpFrameEncoder.GetConsecutiveFrameMaxData(fdFrame: true, extendedAddressing: true).Should().Be(62);
+            IsoTpFrameEncoder.GetFirstFrameMaxData(fdFrame: false, extendedAddressing: true).Should().Be(5);
+            IsoTpFrameEncoder.GetFirstFrameMaxData(fdFrame: true, extendedAddressing: true).Should().Be(61);
+        }
+
+        [Fact]
+        public void EncodeSingleFrame_ExtendedClassic_PrependsNtaBeforePci()
+        {
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(
+                new byte[] { 0x22, 0xF1, 0x90 }, fdFrame: false, addressExtension: 0xDA);
+
+            isCanFd.Should().BeFalse();
+            frame.Should().Equal(new byte[] { 0xDA, 0x03, 0x22, 0xF1, 0x90 });
+        }
+
+        [Fact]
+        public void EncodeSingleFrame_ExtendedCanFd_EscapePciShiftedAfterNta()
+        {
+            var data = new byte[] { 0x62, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 };
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(
+                data, fdFrame: true, addressExtension: 0xDA);
+
+            isCanFd.Should().BeTrue();
+            frame.Length.Should().Be(12, "1(N_TA)+2(PCI escape)+8(data)=11 → 合法 DLC 12");
+            frame[0].Should().Be(0xDA);
+            frame[1].Should().Be(0x00, "SF escape PCI");
+            frame[2].Should().Be(0x08, "SF_DL");
+            frame[3].Should().Be(0x62);
+            frame[11].Should().Be(UdsTiming.CanFdPaddingByte);
+        }
+
+        [Fact]
+        public void EncodeFirstFrame_ExtendedClassic_OffsetsPciAndReducesPayload()
+        {
+            var data = new byte[20];
+            for (int i = 0; i < data.Length; i++) data[i] = (byte)(0xA0 + i);
+
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeFirstFrame(
+                data, totalLen: 20, fdFrame: false, addressExtension: 0xDA);
+
+            isCanFd.Should().BeFalse();
+            frame.Length.Should().Be(8);
+            frame[0].Should().Be(0xDA);
+            frame[1].Should().Be(0x10);
+            frame[2].Should().Be(0x14, "FF_DL=20");
+            frame[3].Should().Be(data[0], "扩展寻址首帧净荷从 byte3 开始（普通为 byte2）");
+            frame[7].Should().Be(data[4], "经典扩展寻址首帧净荷 5 字节");
+        }
+
+        [Fact]
+        public void EncodeConsecutiveFrame_ExtendedClassic_OffsetsPci()
+        {
+            var data = new byte[20];
+            for (int i = 0; i < data.Length; i++) data[i] = (byte)(0xA0 + i);
+
+            // 经典 CAN 扩展寻址 CF 净荷上限 = 8 - 1(N_TA) - 1(PCI) = 6 字节
+            var (frame, _) = IsoTpFrameEncoder.EncodeConsecutiveFrame(
+                data, offset: 5, len: 6, seqNum: 1, fdFrame: false, addressExtension: 0xDA);
+
+            frame.Length.Should().Be(8);
+            frame[0].Should().Be(0xDA);
+            frame[1].Should().Be(0x21, "CF PCI + SN 后移 1 字节");
+            frame[2].Should().Be(data[5]);
+            frame[7].Should().Be(data[10]);
+        }
+
+        [Fact]
+        public void EncodeFlowControl_Extended_OffsetsPci()
+        {
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeFlowControl(
+                FlowStatus.ContinueToSend, blockSize: 8, stMin: 0x14, fdFrame: false,
+                addressExtension: 0xDA);
+
+            isCanFd.Should().BeFalse();
+            frame.Length.Should().Be(8);
+            frame[0].Should().Be(0xDA);
+            frame[1].Should().Be(0x30);
+            frame[2].Should().Be(0x08);
+            frame[3].Should().Be(0x14);
+        }
+
+        // ═══════════════════════════════════════════════════════════
         //  CalculateIsoTpFrameEffectiveLength — 边界测试
         // ═══════════════════════════════════════════════════════════
 

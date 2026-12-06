@@ -70,8 +70,9 @@
 
 - 单帧净荷：经典 CAN ≤7 字节，CAN FD ≤62 字节（>7 字节使用 CAN FD SF escape）；多帧使用 FF+CF。
 - 首帧净荷：经典 CAN 6 字节，CAN FD 62 字节；连续帧净荷：经典 CAN 7 字节，CAN FD 63 字节。
+- 扩展寻址：`AddressingMode=Extended` 且 `AddressExtension` 为 N_TA 时，每个收发帧首字节为 N_TA，SF/FF/CF 净荷各减少 1 字节（经典 SF 6/FF 5/CF 6，CAN FD 61/61/62），FC 同样携带 N_TA；接收帧 N_TA 不匹配必须忽略，不得当作本连接响应。
 - PDU 上限：经典 CAN 4095 字节；CAN FD 使用 32 位转义首帧，客户端护栏 1MiB。
-- 流控帧必须正确设置 BS/STmin：默认 BS=0、STmin=10ms；等待 ECU 的 FC 时遵守 `N_Bs`/`N_Cr` 75ms、`N_As`/`N_Ar` 25ms（项目默认，可配置；无配置时按 ISO 15765-2 默认的 1000ms 量级）；FC.WAIT 最多 10 帧，OVFLW 立即终止。
+- 流控帧必须正确设置 BS/STmin：默认 BS=0、STmin=10ms；`N_Bs`/`N_Cr`/`N_As`/`N_Ar` 分别由 `N_BsTimeoutMs`/`N_CrTimeoutMs`/`N_AsTimeoutMs`/`N_ArTimeoutMs` 配置（默认 75/75/25/25ms），FC.WAIT 上限由 `MaxFCWaitFrames` 配置（默认 10）；OVFLW 立即终止。`AsyncOpen(config)` 必须把完整连接配置传入传输层，禁止只透传 Fd 标志。
 - 连续帧序号 `0x0–0xF` 循环；序号不连续、长度不足/超出、非法 PCI 必须终止本次传输，不得拼接部分响应。
 - 每帧必须补齐到合法 CAN FD 长度（0-8/12/16/20/24/32/48/64），填充默认 `0xCC`；经典 CAN 按 8 字节补齐。禁止发送非法 DLC。
 - 29 位扩展 ID 必须 ≤`0x1FFFFFFF`；物理请求/响应 ID 成对映射，功能 ID 独立配置；不得跨通道复用状态。

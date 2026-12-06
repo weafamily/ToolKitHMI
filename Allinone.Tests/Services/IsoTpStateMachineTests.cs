@@ -504,6 +504,139 @@ namespace Allinone.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
+        //  扩展寻址（N_TA）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task SendSingleFrame_ExtendedAddressing_PrependsNta()
+        {
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                AddressingMode = nameof(UdsAddressingMode.Extended),
+                AddressExtension = 0xDA
+            };
+
+            var sent = new List<byte[]>();
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sent.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+            await sm.AsyncSend(new byte[] { 0x22, 0xF1, 0x90 }, CancellationToken.None);
+
+            sent.Should().ContainSingle();
+            sent[0].Should().Equal(new byte[] { 0xDA, 0x03, 0x22, 0xF1, 0x90 },
+                "扩展寻址单帧：N_TA + PCI + 数据");
+        }
+
+        [Fact]
+        public async Task Send_ExtendedAddressing_SevenBytes_UsesMultiFrame()
+        {
+            // 经典 CAN 扩展寻址 SF 上限为 6 字节，7 字节请求必须走多帧
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                AddressingMode = nameof(UdsAddressingMode.Extended),
+                AddressExtension = 0xDA,
+                BlockSize = 0,
+                STminMs = 0,
+                N_BsTimeoutMs = 100
+            };
+
+            var sent = new List<byte[]>();
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new byte[] { 0xDA, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 });
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sent.Add(data))
+                .Returns(Task.CompletedTask);
+
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+            await sm.AsyncSend(new byte[] { 0x2E, 0xF1, 0x90, 0x01, 0x02, 0x03, 0x04 },
+                CancellationToken.None);
+
+            sent.Should().HaveCount(2, "7 字节 = FF + 1 个 CF");
+            sent[0].Should().StartWith(new byte[] { 0xDA, 0x10, 0x07 },
+                "FF：N_TA + PCI + FF_DL=7");
+            sent[1].Should().StartWith(new byte[] { 0xDA, 0x21 },
+                "CF：N_TA + PCI(SN=1)");
+        }
+
+        [Fact]
+        public async Task ReceiveMultiFrame_ExtendedAddressing_SendsNtaFlowControlAndParsesNta()
+        {
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                AddressingMode = nameof(UdsAddressingMode.Extended),
+                AddressExtension = 0xDA,
+                BlockSize = 0,
+                STminMs = 0,
+                N_CrTimeoutMs = 100
+            };
+
+            var sentFrames = new List<byte[]>();
+            var adapterMock = new Mock<ICanControllerAdapter>();
+            adapterMock
+                .Setup(a => a.BeginReceive(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Returns(new RecordingReceiveHandle(
+                    () => new byte[] { 0xDA, 0x21, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6 },
+                    _ => { }));
+            adapterMock
+                .Setup(a => a.AsyncSend(
+                    It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sentFrames.Add(data))
+                .Returns(Task.CompletedTask);
+
+            // FF：N_TA + PCI + FF_DL(11) + 5 字节净荷；CF 携带剩余 6 字节
+            var ffRaw = new byte[] { 0xDA, 0x10, 0x0B, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4 };
+            var sm = new IsoTpStateMachine(adapterMock.Object, config, TxId, RxId);
+            var result = await sm.AsyncProcessResponse(ffRaw, timeoutMs: 100, ct: CancellationToken.None);
+
+            result.Should().HaveCount(11);
+            sentFrames.Should().ContainSingle("接收多帧只需发送一次 FC");
+            sentFrames[0].Should().StartWith(new byte[] { 0xDA, 0x30 }, "FC 必须携带 N_TA");
+        }
+
+        [Fact]
+        public async Task ProcessResponse_ExtendedAddressing_MismatchedNta_Throws()
+        {
+            var config = new UdsConnectionConfig
+            {
+                FdFrame = false,
+                FdBrs = false,
+                AddressingMode = nameof(UdsAddressingMode.Extended),
+                AddressExtension = 0xDA
+            };
+
+            var sm = new IsoTpStateMachine(
+                new Mock<ICanControllerAdapter>(MockBehavior.Loose).Object, config, TxId, RxId);
+
+            var act = () => sm.AsyncProcessResponse(
+                new byte[] { 0xDB, 0x03, 0x62, 0xF1, 0x90, 0x00, 0x00, 0x00 },
+                timeoutMs: 100, ct: CancellationToken.None);
+
+            await act.Should().ThrowAsync<UdsTransportException>(
+                "地址不匹配的帧不能被当作本连接的响应");
+        }
+
+        // ═══════════════════════════════════════════════════════════
         //  辅助方法
         //═══════════════════════════════════════════════════════════
 

@@ -290,5 +290,69 @@ namespace Allinone.Tests.Services
             ff.IsSingleFrame.Should().BeFalse();
             ff.IsMultiFrameData.Should().BeTrue();
         }
+
+        // ═══════════════════════════════════════════════════════════
+        //  扩展寻址（N_TA 首字节）
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public void Parse_ExtendedAddressing_ClassicSf_StripsNta()
+        {
+            var raw = new byte[] { 0xDA, 0x03, 0x62, 0xF1, 0x90, 0x00, 0x00, 0x00 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false,
+                IsoTpFrameParser.SidScope.Response, addressExtension: 0xDA);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.ClassicSingleFrame);
+            frame.Pci.Should().Be(0x03, "PCI 位于 N_TA 之后");
+            frame.Data.Should().Equal(new byte[] { 0x62, 0xF1, 0x90 });
+        }
+
+        [Fact]
+        public void Parse_ExtendedAddressing_MismatchedNta_ReturnsUnknown()
+        {
+            var raw = new byte[] { 0xDB, 0x03, 0x62, 0xF1, 0x90, 0x00, 0x00, 0x00 };
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: false,
+                IsoTpFrameParser.SidScope.Response, addressExtension: 0xDA);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.Unknown,
+                "地址不匹配的帧必须忽略，避免同 CAN ID 下其他节点的响应被误认");
+        }
+
+        [Fact]
+        public void Parse_ExtendedAddressing_FirstFrameAndFlowControl_OffsetByNta()
+        {
+            var ffRaw = new byte[] { 0xDA, 0x10, 0x0D, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4 };
+            var ff = IsoTpFrameParser.Parse(ffRaw, useCanFd: false,
+                IsoTpFrameParser.SidScope.Response, addressExtension: 0xDA);
+            ff.Kind.Should().Be(IsoTpFrameKind.FirstFrame);
+            ff.TotalLen.Should().Be(13);
+            ff.Data.Should().Equal(new byte[] { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4 });
+
+            var fcRaw = new byte[] { 0xDA, 0x30, 0x08, 0x14, 0x00, 0x00, 0x00, 0x00 };
+            var fc = IsoTpFrameParser.Parse(fcRaw, useCanFd: false,
+                IsoTpFrameParser.SidScope.Response, addressExtension: 0xDA);
+            fc.Kind.Should().Be(IsoTpFrameKind.FlowControl);
+            fc.BlockSize.Should().Be(0x08);
+            fc.STmin.Should().Be(0x14);
+        }
+
+        [Fact]
+        public void Parse_ExtendedAddressing_CanFdSfEscape_DataStartsAfterNtaAndEscape()
+        {
+            var raw = new byte[12];
+            raw[0] = 0xDA;
+            raw[1] = 0x00;
+            raw[2] = 0x08;
+            raw[3] = 0x62;
+            for (int i = 4; i < 11; i++) raw[i] = (byte)(0xC0 + i);
+            raw[11] = UdsTiming.CanFdPaddingByte;
+
+            var frame = IsoTpFrameParser.Parse(raw, useCanFd: true,
+                IsoTpFrameParser.SidScope.Response, addressExtension: 0xDA);
+
+            frame.Kind.Should().Be(IsoTpFrameKind.CanFdSingleFrameEscape);
+            frame.Data.Should().HaveCount(8);
+            frame.Data[0].Should().Be(0x62);
+        }
     }
 }

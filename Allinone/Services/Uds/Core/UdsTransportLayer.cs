@@ -131,7 +131,8 @@ namespace Allinone.Services.Uds.Core
 
                 try
                 {
-                    int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame);
+                    int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(
+                        FdFrame, _connectionConfig?.IsExtendedAddressing ?? false);
                     bool isMultiFrame = data.Length > sfMax;
 
                     byte[] rawResponse;
@@ -159,8 +160,9 @@ namespace Allinone.Services.Uds.Core
                         await sendStm.AsyncSend(data, ct);
                         rawResponse = await _adapter.AsyncReceive(_rxId, timeoutMs, ct);
                     }
+                    int pciIndex = (_connectionConfig?.IsExtendedAddressing ?? false) ? 1 : 0;
                     _log?.Debug($"[ISO-TP] 收到原始帧 len={rawResponse.Length}"
-                                + (rawResponse.Length > 0 ? $" pci=0x{rawResponse[0]:X2}" : string.Empty)
+                                + (rawResponse.Length > pciIndex ? $" pci=0x{rawResponse[pciIndex]:X2}" : string.Empty)
                                 + $" raw[0..19]={BitConverter.ToString(rawResponse, 0, Math.Min(rawResponse.Length, 20)).Replace("-", " ")}"
                                 + $"{(rawResponse.Length > 20 ? "..." : "")}");
 
@@ -264,11 +266,14 @@ namespace Allinone.Services.Uds.Core
         public async Task AsyncSendFramesWithoutWait(uint canId, byte[] data, CancellationToken ct)
         {
             ThrowIfNotOpen();
-            int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame);
+            byte? addressExtension = (_connectionConfig?.IsExtendedAddressing ?? false)
+                ? (byte)_connectionConfig!.AddressExtension
+                : null;
+            int sfMax = IsoTpFrameEncoder.GetSingleFrameMaxData(FdFrame, addressExtension.HasValue);
             if (data.Length > sfMax)
                 throw new InvalidOperationException("功能寻址不支持多帧");
 
-            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame);
+            var (frame, isCanFd) = IsoTpFrameEncoder.EncodeSingleFrame(data, FdFrame, addressExtension);
             bool isExtendedId = canId > 0x7FF;
             // 功能寻址只发不等：不得在发送后插入固定 N_As 睡眠（每次调用白等 25ms）。
             await _adapter.AsyncSend(canId, frame, isExtendedId, isCanFd, isCanFd && FdBrs, ct);

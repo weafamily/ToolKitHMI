@@ -450,6 +450,47 @@ namespace Allinone.Tests.Services
         }
 
         // ═══════════════════════════════════════════════════════════
+        //  扩展寻址：AsyncOpen(config) 必须把完整配置传给传输层
+        // ═══════════════════════════════════════════════════════════
+
+        [Fact]
+        public async Task ExecuteAsync_ExtendedAddressing_ConfigReachesTransport()
+        {
+            // 回归：AsyncOpen 曾只把 FdFrame/FdBrs 传给传输层，导致
+            // AddressingMode/AddressExtension 与 N_Bs/N_Cr 等配置被静默丢弃。
+            var stack = CreateStack();
+            (await stack.AsyncOpen(0, new UdsConnectionConfig
+            {
+                RequestCanId = "0x7E0",
+                ResponseCanId = "0x7E8",
+                FunctionCanId = "0x7DF",
+                FdFrame = false,
+                FdBrs = false,
+                AddressingMode = nameof(UdsAddressingMode.Extended),
+                AddressExtension = 0xDA
+            })).Should().BeTrue();
+
+            var sent = new List<byte[]>();
+            _adapterMock
+                .Setup(a => a.AsyncSend(It.IsAny<uint>(), It.IsAny<byte[]>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<uint, byte[], bool, bool, bool, CancellationToken>(
+                    (_, data, _, _, _, _) => sent.Add(data))
+                .Returns(Task.CompletedTask);
+            _adapterMock
+                .Setup(a => a.AsyncReceive(It.IsAny<uint>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new byte[] { 0xDA, 0x03, 0x62, 0xF1, 0x90, 0x00, 0x00, 0x00 });
+
+            var result = await stack.AsyncExecute(0x22, dataIdentifier: new byte[] { 0xF1, 0x90 });
+
+            result.Success.Should().BeTrue();
+            sent.Should().ContainSingle("22 F1 90 在扩展寻址下仍为单帧");
+            sent[0].Should().StartWith(new byte[] { 0xDA, 0x03, 0x22, 0xF1, 0x90 },
+                "请求帧必须携带配置的 N_TA");
+            stack.Dispose();
+        }
+
+        // ═══════════════════════════════════════════════════════════
         //  P1-12 ③ + ISO 14229-2：0x78 等待窗口（ResponsePendingRetryPolicy）
         // ═══════════════════════════════════════════════════════════
 

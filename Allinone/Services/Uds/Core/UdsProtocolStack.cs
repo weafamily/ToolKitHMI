@@ -227,6 +227,8 @@ namespace Allinone.Services.Uds.Core
 
             try
             {
+                // 寻址模式与时序参数非法时拒绝打开（配置错误不静默降级）
+                config.Validate();
                 _connectionConfig = config;
                 // 0x78 优化：等待窗口由连接配置构建——P2* 初值取 P2StarTimeoutMs（非法值 ≤0 回退默认）；
                 // 收到 0x50 正响应后按 ECU 广播的 P2*ServerMax 重建（见 Phase 5.1）
@@ -237,7 +239,8 @@ namespace Allinone.Services.Uds.Core
                 // 0x78 护栏取 UdsTiming 默认值（0 = 不限制）：ISO 14229-2 下客户端只以 P2* 窗口内无响应终止等待
                 _retryPolicy = ResponsePendingRetryPolicy.Create(p2StarMs);
                 _canAdapter.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
-                _transport.Open(channelIndex, txId, rxId, config.FdFrame, config.FdBrs);
+                // 传递完整连接配置：N_Bs/N_Cr/STmin/BS/扩展寻址/N_As/N_Ar/WFTmax 均需到达 ISO-TP 状态机
+                _transport.Open(channelIndex, txId, rxId, config);
                 _functionalCanId = functionCanId;
                 IsOpen = true;
                 _sessionState.Reset();
