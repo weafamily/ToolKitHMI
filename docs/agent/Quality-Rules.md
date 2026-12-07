@@ -173,12 +173,13 @@
 - [ ] 新增/修改文本文件为 UTF-8 无 BOM。
 - [ ] `git status` 无遗漏或无关文件。
 
-### 20.4 Push 审批（P1）
+### 20.4 分支与 Push 审批（P1）
 
+- `main` 为受保护主干：改动一律在短生命周期分支上进行，分支名前缀用 `feature/`（功能）、`fix/`（缺陷）、`docs/`（文档）、`chore/`（构建/杂项），合并后删除源分支。
+- 经 PR 合并 `main`：PR 必须通过 CI 必需检查 `Build / Analyzer / Test / Coverage`（`quality-gate`）并完成评审（无独立评审人时以用户确认替代）；不得直接 push `main`。
 - 本地 commit 完成后不得自动 push；先向用户展示提交摘要，经明确批准后方可 `git push`。
-- 本仓为单分支模型（直接推 `main`，无 PR 流程）：用户批准 push 即视为 Code Review 通过。
 - push 失败重试不超过 1 次；禁止静默反复重试或使用 `--force` / `reset --hard`。
-- push 成功后回报推送区间（如 `aae559e..f7307a6 main -> main`）。
+- push 成功后回报推送区间（如 `aae559e..f7307a6 feature/xxx -> feature/xxx`）。
 
 ### 20.5 HIL 与自动化发送（P0）
 
