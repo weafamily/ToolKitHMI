@@ -79,18 +79,11 @@ namespace Allinone.ViewModels
 
         // ── P2-3：结构化总线错误（状态栏展示 + 限频日志） ──
         private long _busErrorTotal;
-        /// <summary>本次连接内可归因于本节点发送的结构化错误数（子类型非推断且 IsTransmitError）。</summary>
-        private long _busErrorLocalTx;
-        /// <summary>本次连接内对端/总线侧的结构化错误数（未细分推断或非发送侧）。</summary>
-        private long _busErrorPeerOrBus;
-        /// <summary>本次连接内本节点控制器状态事件数（BusOff/恢复等，非发送帧错误）。</summary>
-        private long _busErrorLocalController;
 
         // ── P2：错误事件环形历史与分类计数 ──
         private const int BusErrorHistoryCapacity = 256;
         private readonly object _busErrorHistoryLock = new();
         private readonly CanBusError?[] _busErrorHistory = new CanBusError?[BusErrorHistoryCapacity];
-        private readonly Dictionary<string, long> _busErrorKindCounts = new(StringComparer.Ordinal);
         private int _busErrorHistoryCount;
         private int _busErrorHistoryNext;
         private long _lastDiagnosticsRefreshTicks;
@@ -892,7 +885,7 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 错误帧计数显示文本："总线错误帧 / 本节点发送错误事件"；不可用项显示占位符。
-        /// 统计不可用回退为回调事件时追加“(回调)”，明确两套口径不可直接比较。
+        /// 唯一权威口径为硬件统计；统计不可用回退回调时追加“(估算)”，提示不可与统计直接比较。
         /// </summary>
         public string ErrorFrameText
         {
@@ -900,8 +893,8 @@ namespace Allinone.ViewModels
             {
                 if (ErrorFrameCount < 0) return StatPlaceholder;
                 string tx = _localTxErrorCount < 0 ? StatPlaceholder : _localTxErrorCount.ToString();
-                string frames = _errorFrameCountSource == CanErrorFrameCountSource.FallbackEvents
-                    ? $"{ErrorFrameCount} (回调)"
+                string frames = _errorFrameCountSource == CanErrorFrameCountSource.Estimated
+                    ? $"{ErrorFrameCount} (估算)"
                     : ErrorFrameCount.ToString();
                 return $"{frames} / {tx}";
             }
@@ -959,28 +952,6 @@ namespace Allinone.ViewModels
         {
             get => _lastBusErrorText;
             private set => SetProperty(ref _lastBusErrorText, value);
-        }
-
-        /// <summary>
-        /// 本次连接内按原始枚举聚合的错误事件计数（Top 3），如 "ErrorFrame/Ack(inferred) 16"；
-        /// 无事件时显示占位符。环形历史可通过 <see cref="GetRecentBusErrors"/> 导出。
-        /// </summary>
-        public string BusErrorKindsText
-        {
-            get
-            {
-                lock (_busErrorHistoryLock)
-                {
-                    if (_busErrorKindCounts.Count == 0)
-                        return StatPlaceholder;
-
-                    return string.Join(" / ", _busErrorKindCounts
-                        .OrderByDescending(kv => kv.Value)
-                        .ThenBy(kv => kv.Key, StringComparer.Ordinal)
-                        .Take(3)
-                        .Select(kv => $"{kv.Key} {kv.Value}"));
-                }
-            }
         }
 
         /// <summary>获取本次连接最近的总线错误事件（按时间升序，最多 256 条）。</summary>
@@ -2264,9 +2235,6 @@ namespace Allinone.ViewModels
         {
             // P2-3：新会话从零开始统计总线错误（文本复位 + 首现日志去重表清空）
             Interlocked.Exchange(ref _busErrorTotal, 0);
-            Interlocked.Exchange(ref _busErrorLocalTx, 0);
-            Interlocked.Exchange(ref _busErrorPeerOrBus, 0);
-            Interlocked.Exchange(ref _busErrorLocalController, 0);
             _lastBusError = null;
             Interlocked.Exchange(ref _busErrorUiScheduled, 0);
             lock (_busErrorLogLock) _loggedBusErrorKinds.Clear();
@@ -2277,10 +2245,8 @@ namespace Allinone.ViewModels
                 Array.Clear(_busErrorHistory, 0, _busErrorHistory.Length);
                 _busErrorHistoryCount = 0;
                 _busErrorHistoryNext = 0;
-                _busErrorKindCounts.Clear();
             }
             Interlocked.Exchange(ref _lastDiagnosticsRefreshTicks, 0);
-            RaisePropertyChanged(nameof(BusErrorKindsText));
 
             // 幂等：重复 Bus On（如切换硬件后重连）不得叠加多个统计定时器
             _statisticsTimer?.Dispose();
@@ -2491,14 +2457,6 @@ namespace Allinone.ViewModels
             _lastBusError = error;
             RecordBusError(error);
             RequestDiagnosticsRefresh(error.Channel);
-            // 归因：驱动未细分（SubtypeInferred）时不能把错误算到本节点发送头上；
-            // 只有"子类型确定 + 发送侧"才计为本节点 TX 错误，其余归为对端/总线。
-            if (!error.SubtypeInferred && error.IsTransmitError)
-                Interlocked.Increment(ref _busErrorLocalTx);
-            else if (!error.SubtypeInferred && error.Kind != CanBusErrorKind.ErrorFrame)
-                Interlocked.Increment(ref _busErrorLocalController); // BusOff/恢复/溢出等本节点状态事件
-            else
-                Interlocked.Increment(ref _busErrorPeerOrBus);
             string kindText = FormatBusError(error);
 
             string logKey = $"{error.Channel}|{(int)error.ErrorFrameKind}|{error.IsTransmitError}|{error.SubtypeInferred}";
@@ -2523,36 +2481,28 @@ namespace Allinone.ViewModels
                 var latest = _lastBusError;
                 if (latest == null) return;
 
-                long currentTotal = Interlocked.Read(ref _busErrorTotal);
-                long localTx = Interlocked.Read(ref _busErrorLocalTx);
-                long localCtrl = Interlocked.Read(ref _busErrorLocalController);
-                long peerOrBus = Interlocked.Read(ref _busErrorPeerOrBus);
-                string text = FormatBusError(latest);
-                if (currentTotal > 1) text += $" (TX {localTx} / 状态 {localCtrl} / 对端 {peerOrBus})";
-                LastBusErrorText = text;
-                RaisePropertyChanged(nameof(BusErrorKindsText));
+                LastBusErrorText = FormatBusError(latest);
             }, DispatcherPriority.Background);
         }
 
         /// <summary>
         /// 错误事件显示文本：直接使用驱动侧原始枚举（Kind/Subtype，与 CSV/日志同一口径）；
-        /// 子类型为兜底推断时追加 (inferred)，避免把未细分错误误读为确定的 ACK 错误。
-        /// 驱动无法细分时不追加来源标签（无法可靠归因）；确定来源时标注本节点TX / 总线 / 本节点。
-        /// 状态栏不显示相对时间。
+        /// 子类型为兜底推断时追加 (inferred) 并标记归属“未定”；
+        /// 归因只有一维：本节点TX / 对端 / 本节点。状态栏不显示相对时间。
         /// </summary>
         private string FormatBusError(CanBusError error)
         {
             string kindText = FormatBusErrorKindRaw(error);
 
-            // 未细分（SubtypeInferred）时无法可靠归因，不追加来源标签，
-            // 避免把本节点发送引起的错误误标为“对端/总线”。
+            // 未细分（SubtypeInferred）时无法可靠归因，标记“未定”，
+            // 避免把本节点发送引起的错误误标为“对端”。
             if (error.SubtypeInferred)
-                return kindText;
+                return $"{kindText} [未定]";
 
             string source = error.IsTransmitError
                 ? "本节点TX"
                 : error.Kind == CanBusErrorKind.ErrorFrame
-                    ? "总线"
+                    ? "对端"
                     : "本节点";
 
             return $"{kindText} [{source}]";
@@ -2574,23 +2524,16 @@ namespace Allinone.ViewModels
             return error.SubtypeInferred ? kind + "(inferred)" : kind;
         }
 
-        /// <summary>写入环形历史并按子类型聚合计数（驱动线程调用）。</summary>
+        /// <summary>写入环形历史（驱动线程调用）。</summary>
         private void RecordBusError(CanBusError error)
         {
-            string label = GetBusErrorKindLabel(error);
             lock (_busErrorHistoryLock)
             {
                 _busErrorHistory[_busErrorHistoryNext] = error;
                 _busErrorHistoryNext = (_busErrorHistoryNext + 1) % BusErrorHistoryCapacity;
                 if (_busErrorHistoryCount < BusErrorHistoryCapacity) _busErrorHistoryCount++;
-
-                _busErrorKindCounts.TryGetValue(label, out long count);
-                _busErrorKindCounts[label] = count + 1;
             }
         }
-
-        /// <summary>聚合键与 Last Bus Error 保持同一原始枚举口径（含 (inferred) 标记）。</summary>
-        private static string GetBusErrorKindLabel(CanBusError error) => FormatBusErrorKindRaw(error);
 
         /// <summary>
         /// 错误发生后强制刷新驱动诊断缓存（200ms 限频），再补一次 TEC/REC 查询。

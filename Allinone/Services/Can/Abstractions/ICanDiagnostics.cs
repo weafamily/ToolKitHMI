@@ -9,17 +9,17 @@ namespace Allinone.Services.Can.Abstractions
     /// </summary>
     public enum CanErrorFrameCountSource
     {
-        /// <summary>来源未声明（默认实现 / 虚拟驱动）。</summary>
+        /// <summary>不可用（未连接 / 统计读取失败 / 连接后基线尚未建立）。</summary>
         Unknown = 0,
 
-        /// <summary>连接后统计基线尚未建立，当前返回 0。</summary>
-        Pending = 1,
+        /// <summary>官方总线统计计数器（TOSUN <c>cbsAllErrorFrame</c>、Kvaser <c>canBusStatistics.errFrame</c>），唯一权威口径。</summary>
+        Statistics = 1,
 
-        /// <summary>官方总线统计计数器（TOSUN <c>cbsAllErrorFrame</c>、Kvaser <c>canBusStatistics.errFrame</c>）。</summary>
-        Statistics = 2,
-
-        /// <summary>官方统计不可用时的接收回调兜底（TOSUN <c>FIsError</c>），与统计口径不可直接比较。</summary>
-        FallbackEvents = 3,
+        /// <summary>
+        /// 官方统计不可用时的接收回调估算值（TOSUN <c>FIsError</c>）；
+        /// 与统计口径不可直接比较，UI 必须标注“估算”。
+        /// </summary>
+        Estimated = 2,
     }
 
     /// <summary>

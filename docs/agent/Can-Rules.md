@@ -52,7 +52,7 @@
 
 - 诊断查询必须先过能力位；不支持的驱动统一返回 `Unknown` / `null` / `-1`，调用方不得把哨兵值当真实数据。
 - 错误码归因统一走 `CanDriverErrorMapper`，按 `Domain + ErrorCode` 映射；未识别的码保守归为 `DriverError`。
-- 错误帧计数必须携带来源（`Statistics` / `FallbackEvents` / `Pending` / `Unknown`）；两种口径不可直接比较。
+- 错误帧计数以硬件总线统计为唯一权威口径（`Statistics`）；统计不可用时才使用回调估算（`Estimated`，UI 标注“估算”），两者不可直接比较；基线未建立或未连接时返回 `Unknown`。
 - `BusError` 订阅者异常必须隔离并限频记录；错误事件要带时间戳。
 - **Bus-off 不静默恢复**：检测到 Bus-off / Error-Passive 时先发布状态与错误计数，再由明确的重启动作恢复。
 - **时间戳以驱动时间为准**：保留硬件/驱动时间戳；全部通道关闭后重置会话时间锚点。

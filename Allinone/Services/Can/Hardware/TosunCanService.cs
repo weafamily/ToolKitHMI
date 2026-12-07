@@ -3144,8 +3144,8 @@ namespace Allinone.Services.Can.Hardware
             => (await AsyncGetErrorFrameCountDetail(channel, cancellationToken).ConfigureAwait(false)).Count;
 
         /// <summary>
-        /// 获取错误帧计数及实际来源：优先官方 <c>cbsAllErrorFrame</c>（Statistics）；
-        /// 统计不可用时回退回调事件（FallbackEvents），两者口径不可直接比较。
+        /// 获取错误帧计数及实际来源：优先官方 <c>cbsAllErrorFrame</c>（Statistics，唯一权威口径）；
+        /// 统计不可用时回退回调事件（Estimated，仅作估算，UI 需标注）。
         /// </summary>
         public override Task<CanErrorFrameCount> AsyncGetErrorFrameCountDetail(
             int channel,
@@ -3158,11 +3158,11 @@ namespace Allinone.Services.Can.Hardware
             // 原生统计读取放到后台线程，避免 UI/发送线程同步阻塞。
             return Task.Run(() =>
             {
-                // 连接后基线尚在等待统计首个周期：先返回 0，避免历史累计被算进本次连接。
+                // 连接后基线尚在等待统计首个周期：返回不可用，避免把历史累计算进本次连接。
                 if (PendingErrorFrameBaselines.ContainsKey(channel))
                 {
-                    StatTrace($"event=count-pending ch={channel}");
-                    return new CanErrorFrameCount(0L, CanErrorFrameCountSource.Pending);
+                    StatTrace($"event=count-pending ch={channel} source=Unknown");
+                    return new CanErrorFrameCount(-1L, CanErrorFrameCountSource.Unknown);
                 }
 
                 if (AllErrorFrameBaselines.TryGetValue(channel, out var baseline)
@@ -3196,10 +3196,10 @@ namespace Allinone.Services.Can.Hardware
                 }
 
                 long callbackCount = _rxErrorFrameCounts.Read(channel);
-                StatTrace($"event=count-fallback ch={channel} callback={callbackCount}");
+                StatTrace($"event=count-fallback ch={channel} callback={callbackCount} source=Estimated");
                 return new CanErrorFrameCount(
                     callbackCount,
-                    CanErrorFrameCountSource.FallbackEvents);
+                    CanErrorFrameCountSource.Estimated);
             }, cancellationToken);
         }
 

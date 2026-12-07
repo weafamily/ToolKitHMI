@@ -50,6 +50,15 @@ namespace Allinone.Services.Can.Common
         /// </summary>
         public long SystemTimestampUs { get; }
 
+        /// <summary>
+        /// 驱动上报的原始硬件时间戳计数（未做回绕展开/回退修正/锚点换算），0 表示驱动未提供。
+        /// 仅用于取证导出（CSV <c>ts_raw</c> 列），与 <see cref="TimestampUs"/> 语义不同。
+        /// </summary>
+        public long RawTimestampTicks { get; }
+
+        /// <summary>该帧时间戳是否因驱动时基跳变而改用接收到达时刻（CSV <c>corrected</c> 列）。</summary>
+        public bool TimestampCorrected { get; }
+
         public CanMessage(
             long timestampUs,
             int channel,
@@ -63,9 +72,12 @@ namespace Allinone.Services.Can.Common
             bool isExtended = false,
             bool isRemoteFrame = false,
             long systemTimestampUs = 0,
-            int? dlc = null)
+            int? dlc = null,
+            long rawTimestampTicks = 0,
+            bool timestampCorrected = false)
             : this(timestampUs, channel, id, data, direction, frameFormat, isCanFd, bitRateSwitch,
-                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: false, dlc: dlc)
+                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: false, dlc: dlc,
+                   rawTimestampTicks: rawTimestampTicks, timestampCorrected: timestampCorrected)
         {
         }
 
@@ -88,7 +100,9 @@ namespace Allinone.Services.Can.Common
             bool isRemoteFrame,
             long systemTimestampUs,
             bool ownsData,
-            int? dlc)
+            int? dlc,
+            long rawTimestampTicks,
+            bool timestampCorrected)
         {
             if (channel < 0 || channel > CanLimits.MaxChannelNumber)
                 throw new ArgumentOutOfRangeException(
@@ -129,6 +143,8 @@ namespace Allinone.Services.Can.Common
             AllowTimeoutRetry = allowTimeoutRetry;
             IsRemoteFrame = isRemoteFrame;
             SystemTimestampUs = systemTimestampUs;
+            RawTimestampTicks = rawTimestampTicks;
+            TimestampCorrected = timestampCorrected;
             Dlc = ResolveDlc(dlc, _data.Length, isCanFd, isRemoteFrame);
         }
 
@@ -183,9 +199,12 @@ namespace Allinone.Services.Can.Common
             bool isExtended = false,
             bool isRemoteFrame = false,
             long systemTimestampUs = 0,
-            int? dlc = null)
+            int? dlc = null,
+            long rawTimestampTicks = 0,
+            bool timestampCorrected = false)
             => new(timestampUs, channel, id, data, direction, frameFormat, isCanFd, bitRateSwitch,
-                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: true, dlc: dlc);
+                   allowTimeoutRetry, isExtended, isRemoteFrame, systemTimestampUs, ownsData: true, dlc: dlc,
+                   rawTimestampTicks: rawTimestampTicks, timestampCorrected: timestampCorrected);
 
         /// <summary>获取数据拷贝（防御性复制）</summary>
         public byte[] GetDataCopy() => _data.ToArray();

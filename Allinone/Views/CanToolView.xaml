@@ -1138,9 +1138,6 @@
                     <ColumnDefinition Width="Auto" />  <!-- 分隔线 -->
                     <ColumnDefinition Width="Auto" />  <!-- Last Bus Err 标签 -->
                     <ColumnDefinition Width="Auto" MinWidth="280" MaxWidth="520" />  <!-- Last Bus Err 数值（自适应，280~520） -->
-                    <ColumnDefinition Width="Auto" />  <!-- Err Kinds 分隔线 -->
-                    <ColumnDefinition Width="Auto" />  <!-- Err Kinds 标签 -->
-                    <ColumnDefinition Width="Auto" MinWidth="120" MaxWidth="190" />  <!-- Err Kinds 数值 -->
                 </Grid.ColumnDefinitions>
 
                 <!--  TEC/REC 错误计数器，未知项显示占位符  -->
@@ -1157,13 +1154,13 @@
                     TextAlignment="Right" />
                 <Border Grid.Column="2" Style="{StaticResource CanToolStatSeparatorStyle}" />
 
-                <!--  自本次连接起硬件统计的总线错误帧总数（含其它节点产生的错误帧），并非本节点发送失败数；
-                      本节点/对端归因见右侧 Last Bus Error Event（事件）与 Bus State、TEC/REC  -->
+                <!--  自本次连接起硬件统计的错误帧总数（唯一权威口径）；
+                      本节点发送错误事件由 TEC/TXERR 归因，见右侧 Last Bus Error Event  -->
                 <TextBlock
                     Grid.Column="3"
                     HorizontalAlignment="Left"
                     Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Bus Error Frames (Frames/TX): " />
+                    Text="Bus Error Frames (Total/TX): " />
                 <TextBlock
                     Grid.Column="4"
                     HorizontalAlignment="Stretch"
@@ -1184,19 +1181,6 @@
                     HorizontalAlignment="Stretch"
                     Style="{StaticResource ToolbarStatLabelStyle}"
                     Text="{Binding LastBusErrorText, Mode=OneWay}"
-                    TextAlignment="Right"
-                    TextTrimming="CharacterEllipsis" />
-                <Border Grid.Column="8" Style="{StaticResource CanToolStatSeparatorStyle}" />
-                <TextBlock
-                    Grid.Column="9"
-                    HorizontalAlignment="Left"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="Error Event Kinds: " />
-                <TextBlock
-                    Grid.Column="10"
-                    HorizontalAlignment="Stretch"
-                    Style="{StaticResource ToolbarStatLabelStyle}"
-                    Text="{Binding BusErrorKindsText, Mode=OneWay}"
                     TextAlignment="Right"
                     TextTrimming="CharacterEllipsis" />
                 </Grid>

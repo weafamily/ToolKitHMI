@@ -97,6 +97,11 @@ namespace Allinone.Services.Can.Trace
                     dlc = parsedDlc;
                 }
 
+                long rawTicks = 0;
+                if (fields.Length > 11)
+                    long.TryParse(fields[11].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out rawTicks);
+                bool corrected = fields.Length > 12 && fields[12].Trim() == "1";
+
                 frames.Add(new CanTraceFrame(
                     unixTimeUs,
                     channel,
@@ -108,7 +113,9 @@ namespace Allinone.Services.Can.Trace
                     isTx ? CanDirectionType.Tx : CanDirectionType.Rx,
                     data,
                     fields.Length > 9 ? fields[9] : null,
-                    Dlc: dlc));
+                    Dlc: dlc,
+                    RawTimestampTicks: rawTicks,
+                    TimestampCorrected: corrected));
             }
 
             return frames;

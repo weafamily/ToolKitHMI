@@ -184,7 +184,9 @@ namespace Allinone.Services.Can.Trace
                 message.Direction,
                 message.Data,
                 decodedSignals,
-                message.Dlc);
+                message.Dlc,
+                message.RawTimestampTicks,
+                message.TimestampCorrected);
 
         /// <inheritdoc />
         public async Task<CanTraceStatistics> AsyncStop()
@@ -267,7 +269,7 @@ namespace Allinone.Services.Can.Trace
         private static void WriteHeader(StreamWriter writer, CanTraceFormat format)
         {
             if (format == CanTraceFormat.Csv)
-                writer.WriteLine("Timestamp,Channel,Id,Extended,Format,BRS,Direction,Dlc,Data,Signals,Remote");
+                writer.WriteLine("Timestamp,Channel,Id,Extended,Format,BRS,Direction,Dlc,Data,Signals,Remote,TsRawTicks,Corrected");
         }
 
         private async Task AsyncWriteLoop(ChannelReader<CanTraceFrame> reader)
@@ -381,7 +383,9 @@ namespace Allinone.Services.Can.Trace
                 dlc,
                 data,
                 CsvEscape(frame.DecodedSignals),
-                frame.IsRemoteFrame ? "1" : "0");
+                frame.IsRemoteFrame ? "1" : "0",
+                frame.RawTimestampTicks.ToString(CultureInfo.InvariantCulture),
+                frame.TimestampCorrected ? "1" : "0");
         }
 
         private static string FormatCandump(CanTraceFrame frame)

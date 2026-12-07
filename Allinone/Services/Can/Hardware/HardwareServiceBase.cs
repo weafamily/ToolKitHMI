@@ -105,13 +105,7 @@ namespace Allinone.Services.Can.Hardware
         // 注意：原生回调路径（EnterNative/ExitNative）不持有本锁——回调由原生线程发起，
         // 阻塞回调线程可能与原生内部锁形成死锁，且回调内不调用原生 API（无需互斥）。
         private readonly SemaphoreSlim _nativeCallLock = new(1, 1);
-        private readonly ConcurrentDictionary<int, SemaphoreSlim> _channelNativeLocks = new();
 
-        /// <summary>
-        /// 是否允许不同通道并行进入原生层（P1-2）。
-        /// 默认 false（保守串行）；仅在确认厂商 API 支持多句柄并发后由驱动覆盖。
-        /// </summary>
-        protected virtual bool SupportsConcurrentChannelNativeCalls => false;
         protected readonly CanMessageSubject MessageSubject;
         protected readonly List<ITransmissionStrategy> Strategies = new();
 
@@ -903,16 +897,16 @@ namespace Allinone.Services.Can.Hardware
         /// S1：进入原生层前先取串行锁——原生 API 非线程安全。
         /// 锁获取顺序：租约（Enter）→ 串行锁（Wait）；等待串行锁期间持有租约，
         /// Dispose 会等待其完成，不会在在途调用存在时卸载原生库。
-        /// P1-2：支持并发的驱动可传入 <paramref name="channel"/>，按通道串行、跨通道并行。
+        /// 所有驱动统一使用全局串行锁：同一句柄的跨线程调用必须互斥，不做按通道并行。
         /// </summary>
         /// <param name="nativeCall">原生调用委托</param>
         /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
         protected void RunNative(Action nativeCall)
-            => RunNativeCore(nativeCall, null);
+            => RunNativeCore(nativeCall);
 
-        /// <summary>按通道串行的原生调用（P1-2；仅对支持并发的驱动生效）。</summary>
+        /// <summary>安全执行原生调用（无返回值）。<paramref name="channel"/> 仅用于调用点语义，锁统一为全局串行。</summary>
         protected void RunNative(int channel, Action nativeCall)
-            => RunNativeCore(nativeCall, channel);
+            => RunNativeCore(nativeCall);
 
         /// <summary>
         /// 安全执行原生调用（有返回值）：进入租约计数 + 串行化（同 <see cref="RunNative(Action)"/>），
@@ -922,43 +916,34 @@ namespace Allinone.Services.Can.Hardware
         /// <param name="nativeCall">原生调用委托</param>
         /// <exception cref="ObjectDisposedException">服务已关闭，拒绝新的原生调用</exception>
         protected T RunNative<T>(Func<T> nativeCall)
-            => RunNativeCore(nativeCall, null);
+            => RunNativeCore(nativeCall);
 
-        /// <summary>按通道串行的原生调用（P1-2；仅对支持并发的驱动生效）。</summary>
+        /// <summary>安全执行原生调用（有返回值）。<paramref name="channel"/> 仅用于调用点语义，锁统一为全局串行。</summary>
         protected T RunNative<T>(int channel, Func<T> nativeCall)
-            => RunNativeCore(nativeCall, channel);
+            => RunNativeCore(nativeCall);
 
-        private void RunNativeCore(Action nativeCall, int? channel)
+        private void RunNativeCore(Action nativeCall)
         {
             _nativeGuard.Enter();
-            var gate = GetNativeGate(channel);
             try
             {
-                gate.Wait();
+                _nativeCallLock.Wait();
                 try { nativeCall(); }
-                finally { ReleaseNativeCallLock(gate); }
+                finally { ReleaseNativeCallLock(_nativeCallLock); }
             }
             finally { _nativeGuard.Exit(); }
         }
 
-        private T RunNativeCore<T>(Func<T> nativeCall, int? channel)
+        private T RunNativeCore<T>(Func<T> nativeCall)
         {
             _nativeGuard.Enter();
-            var gate = GetNativeGate(channel);
             try
             {
-                gate.Wait();
+                _nativeCallLock.Wait();
                 try { return nativeCall(); }
-                finally { ReleaseNativeCallLock(gate); }
+                finally { ReleaseNativeCallLock(_nativeCallLock); }
             }
             finally { _nativeGuard.Exit(); }
-        }
-
-        private SemaphoreSlim GetNativeGate(int? channel)
-        {
-            if (channel is int ch && SupportsConcurrentChannelNativeCalls)
-                return _channelNativeLocks.GetOrAdd(ch, static _ => new SemaphoreSlim(1, 1));
-            return _nativeCallLock;
         }
 
         /// <summary>
@@ -1061,11 +1046,6 @@ namespace Allinone.Services.Can.Hardware
             _channelLifecycleLocks.Clear();
             // 原生串行锁：_nativeGuard.Dispose 已保证在途原生调用（含等待锁者）全部归零后才走到这里
             _nativeCallLock.Dispose();
-            foreach (var gate in _channelNativeLocks.Values)
-            {
-                try { gate.Dispose(); } catch (ObjectDisposedException) { }
-            }
-            _channelNativeLocks.Clear();
             MessageSubject.Dispose();
             _connectedChannels.Clear();
             _receiveFilters.Clear();

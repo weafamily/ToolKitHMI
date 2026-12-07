@@ -111,7 +111,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public async Task BlockedCanClose_OtherHandleClosesBeforeBlockedHandleReturns()
+        public async Task BlockedCanClose_SerializesOtherChannelNativeClose()
         {
             var (service, _, rtType, _) = CreateServiceWithInjectedChannel();
             using var owned = service;
@@ -143,12 +143,17 @@ namespace Allinone.Tests.Services
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                (await manager.AsyncCloseChannel(1, TimeSpan.FromSeconds(3))).Stage.Should().Be(CanCloseStage.Closed);
-                closed.Should().Equal(6789);
+                // 全局原生串行锁：Ch0 的原生关闭未返回时，Ch1 不得进入原生层（同句柄/同库互斥）。
+                (await manager.AsyncCloseChannel(1, TimeSpan.FromSeconds(3))).Stage
+                    .Should().NotBe(CanCloseStage.Closed);
+                closed.Should().BeEmpty();
                 manager.GetCloseStatus(0)!.Stage.Should().Be(CanCloseStage.ClosingHandle);
             }
             finally { release.Set(); await first.WaitAsync(TimeSpan.FromSeconds(3)); }
-            closed.Should().Equal(6789, 12345);
+
+            // 锁释放后，重试可加入并完成 Ch1 的原生关闭。
+            (await manager.AsyncCloseChannel(1, TimeSpan.FromSeconds(5))).Stage.Should().Be(CanCloseStage.Closed);
+            closed.Should().BeEquivalentTo(new[] { 6789, 12345 });
         }
 
         [Fact]
@@ -488,11 +493,11 @@ namespace Allinone.Tests.Services
 
             object?[] args = [80_000_000d, 500_000, 0];
             ((bool)method.Invoke(null, args)!).Should().BeTrue();
-            ((int)args[2]).Should().Be(80);
+            ((int)args[2]!).Should().Be(80);
 
             args = [80_000_000d, 2_000_000, 0];
             ((bool)method.Invoke(null, args)!).Should().BeTrue();
-            ((int)args[2]).Should().Be(20);
+            ((int)args[2]!).Should().Be(20);
 
             // 80MHz / (1.85Mbps × 2) ≈ 21.6 → tq=22 时实际码率偏差 > 0.5%，必须拒绝
             args = [80_000_000d, 1_850_000, 0];
@@ -1035,6 +1040,65 @@ namespace Allinone.Tests.Services
         {
             // 实测样本：prev=1,610,540,351 -> ts=983,805,350
             InvokeComputeTimestampDeltaTicks(983_805_350, 1_610_540_351).Should().Be(-626_735_001L);
+        }
+
+        private static (bool Correct, bool Reset, bool Wrap, bool Gap) InvokeClassifyTimestampJump(
+            long deltaTicks, int tickScaleUs)
+        {
+            object verdict = typeof(KvaserCanService)
+                .GetMethod("ClassifyTimestampJump", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, new object[] { deltaTicks, tickScaleUs })!;
+            var type = verdict.GetType();
+            return ((bool?)type.GetProperty("CorrectToArrival")!.GetValue(verdict) ?? false,
+                    (bool?)type.GetProperty("ResetMapperAnchor")!.GetValue(verdict) ?? false,
+                    (bool?)type.GetProperty("WrapSuspect")!.GetValue(verdict) ?? false,
+                    (bool?)type.GetProperty("GapSuspect")!.GetValue(verdict) ?? false);
+        }
+
+        [Fact]
+        public void ClassifyTimestampJump_SmallForward_NoAction()
+        {
+            InvokeClassifyTimestampJump(1_000, 10).Should().Be((false, false, false, false));
+        }
+
+        [Fact]
+        public void ClassifyTimestampJump_RegressionWithinOneMinute_CorrectsWithoutReanchor()
+        {
+            // -20 秒：用到达时刻修正，但幅度小于 60 秒，不重置映射锚点
+            var v = InvokeClassifyTimestampJump(-2_000_000, 10);
+            v.Correct.Should().BeTrue();
+            v.Reset.Should().BeFalse();
+            v.Wrap.Should().BeFalse();
+        }
+
+        [Fact]
+        public void ClassifyTimestampJump_LargeRegression_ResetsAnchor()
+        {
+            // -70 秒：视为时基重置，修正并重置锚点（休眠唤醒/驱动重置场景）
+            var v = InvokeClassifyTimestampJump(-7_000_000, 10);
+            v.Correct.Should().BeTrue();
+            v.Reset.Should().BeTrue();
+            v.Wrap.Should().BeFalse();
+        }
+
+        [Fact]
+        public void ClassifyTimestampJump_BeyondHalfRange_IsWrapSuspectNotRegression()
+        {
+            // 幅度达到 2^31 计数：与"回绕 + 长间隔"不可区分，按回绕处理（不计入回退修正）
+            var v = InvokeClassifyTimestampJump(-0x80000000L, 10);
+            v.Correct.Should().BeTrue("该帧仍用到达时刻保持单调");
+            v.Reset.Should().BeTrue("时基已跳变，需重锚");
+            v.Wrap.Should().BeTrue("必须与真实回退区分，避免把回绕记成驱动损坏");
+        }
+
+        [Fact]
+        public void ClassifyTimestampJump_ForwardOverOneHour_MarksGapSuspectOnly()
+        {
+            // +2 小时：疑似回绕或长间隔，不修正、不重锚，仅记录
+            var v = InvokeClassifyTimestampJump(720_000_000, 10);
+            v.Correct.Should().BeFalse();
+            v.Reset.Should().BeFalse();
+            v.Gap.Should().BeTrue();
         }
 
         [Fact]

@@ -21,6 +21,8 @@ namespace Allinone.Services.Can.Trace
     /// <param name="Data">数据段（只读，可能与源报文共享缓冲）</param>
     /// <param name="DecodedSignals">可选的 DBC 解码文本（仅 CSV 记录携带）</param>
     /// <param name="Dlc">原始 DLC（0~15）；-1 表示按数据长度推导</param>
+    /// <param name="RawTimestampTicks">驱动原始硬件时间戳计数（0=驱动未提供，仅 CSV 取证导出使用）</param>
+    /// <param name="TimestampCorrected">时间戳是否因驱动时基跳变改用接收到达时刻</param>
     public sealed record CanTraceFrame(
         long UnixTimeUs,
         int Channel,
@@ -32,5 +34,7 @@ namespace Allinone.Services.Can.Trace
         CanDirectionType Direction,
         ReadOnlyMemory<byte> Data,
         string? DecodedSignals = null,
-        int Dlc = -1);
+        int Dlc = -1,
+        long RawTimestampTicks = 0,
+        bool TimestampCorrected = false);
 }

@@ -145,12 +145,6 @@ namespace Allinone.Tests.Services
                 CanCapabilities.ClassicCan | CanCapabilities.ListenOnly;
         }
 
-        /// <summary>P1-2：允许跨通道并行的测试替身。</summary>
-        private sealed class ParallelNativeFakeService : FakeHardwareService
-        {
-            protected override bool SupportsConcurrentChannelNativeCalls => true;
-        }
-
         /// <summary>按通道关闭的驱动替身，仅挂起 Ch0 的物理关闭。</summary>
         private sealed class IndependentCloseService : FakeHardwareService
         {
@@ -680,57 +674,6 @@ namespace Allinone.Tests.Services
 
             // Assert：任何时刻原生层内至多 1 个线程
             maxInFlight.Should().Be(1, "原生 API 非线程安全，RunNative 必须串行化（S1）");
-            svc.Dispose();
-        }
-
-        [Fact]
-        public async Task RunNative_DifferentChannels_WhenSupported_RunConcurrently()
-        {
-            var svc = new ParallelNativeFakeService();
-            var bothEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            int entered = 0;
-
-            Action body = () =>
-            {
-                if (Interlocked.Increment(ref entered) == 2)
-                    bothEntered.TrySetResult(true);
-                release.Task.Wait(TimeSpan.FromSeconds(5));
-            };
-
-            var ch0 = Task.Run(() => svc.DoNativeCall(0, body));
-            var ch1 = Task.Run(() => svc.DoNativeCall(1, body));
-
-            await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
-
-            release.SetResult(true);
-            await Task.WhenAll(ch0, ch1).WaitAsync(TimeSpan.FromSeconds(5));
-            svc.Dispose();
-        }
-
-        [Fact]
-        public async Task RunNative_SameChannel_IsStillSerialized()
-        {
-            var svc = new ParallelNativeFakeService();
-            var firstEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var secondEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            var first = Task.Run(() => svc.DoNativeCall(1, () =>
-            {
-                firstEntered.TrySetResult(true);
-                releaseFirst.Task.Wait(TimeSpan.FromSeconds(5));
-            }));
-
-            await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            var second = Task.Run(() => svc.DoNativeCall(1, () => secondEntered.TrySetResult(true)));
-
-            await Task.Delay(100);
-            secondEntered.Task.IsCompleted.Should().BeFalse("同一通道的原生调用必须保序");
-
-            releaseFirst.SetResult(true);
-            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
-            secondEntered.Task.IsCompleted.Should().BeTrue();
             svc.Dispose();
         }
 

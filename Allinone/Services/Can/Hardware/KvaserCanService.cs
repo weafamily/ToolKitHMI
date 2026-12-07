@@ -32,10 +32,10 @@ namespace Allinone.Services.Can.Hardware
     {
         public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
-        /// <summary>
-        /// CANlib 以句柄为并发单位，不同通道可并行；P1-2 按通道拆分原生锁。
-        /// </summary>
-        protected override bool SupportsConcurrentChannelNativeCalls => true;
+        // 不再按通道拆分原生锁：同一驱动服务内的原生调用统一走基类全局串行锁。
+        // 原因：本适配层存在同句柄的跨线程调用（RX 的 canRead、发送、统计采样、canBusOn），
+        // 官方文档要求"同一句柄不得被两个线程同时调用"；双锁（全局 + 按通道）混用会留下
+        // 同句柄并发的窗口，曾在长时间运行中触发驱动内部内存损坏。
 
         /// <inheritdoc />
         public override bool SupportsIndependentChannelClose => true;
@@ -214,6 +214,15 @@ namespace Allinone.Services.Can.Hardware
 
             /// <summary>硬件时间戳回退超过 1 秒、改用到达时刻修正后投递的条目数（诊断）。</summary>
             public long TimestampCorrections;
+
+            /// <summary>
+            /// 跳变幅度达到 32 位回绕半区（>5.96h@10µs）的条目数：与"回绕 + 长间隔"不可区分，
+            /// 按回绕处理并重锚，不计入 <see cref="TimestampCorrections"/>。
+            /// </summary>
+            public long TimestampWrapSuspects;
+
+            /// <summary>时间戳前跳超过 1 小时的条目数（疑似回绕/长间隔，不修正，仅记录）。</summary>
+            public long TimestampGapSuspects;
 
             /// <summary>上一帧硬件时间戳（ticks），用于回退检测。</summary>
             public long LastMessageTimestampTicks;
@@ -578,8 +587,10 @@ namespace Allinone.Services.Can.Hardware
 
             return await Task.Run(() =>
             {
-                // CAN FD 模式需要在打开通道时就指定标志
-                int flags = Canlib.canOPEN_ACCEPT_VIRTUAL;
+                // CAN FD 模式需要在打开通道时就指定标志。
+                // 不带 canOPEN_ACCEPT_VIRTUAL：物理通道不可用时必须显式失败，
+                // 避免静默回落到同号虚拟通道（虚拟路径与物理路径的时基/队列语义不同）。
+                int flags = 0;
                 if (config.IsCanFdEnabled)
                     flags |= Canlib.canOPEN_CAN_FD;
 
@@ -1309,6 +1320,38 @@ namespace Allinone.Services.Can.Hardware
                 : -(long)((uint)previous - (uint)timestamp);
         }
 
+        /// <summary>时间戳跳变分类结果，供接收循环决定是否修正、重锚与计数。</summary>
+        internal readonly record struct TimestampJumpVerdict(
+            bool CorrectToArrival,
+            bool ResetMapperAnchor,
+            bool WrapSuspect,
+            bool GapSuspect);
+
+        /// <summary>
+        /// 分类硬件时间戳跳变（<paramref name="deltaTicks"/> 正=前进、负=回退）：
+        /// <list type="bullet">
+        /// <item>回退幅度 ≥ 2³¹ 计数：与"回绕 + 长间隔"不可区分，按回绕处理并重锚；</item>
+        /// <item>回退 &gt; 1 秒：按回退用到达时刻修正；≥60 秒视为时基重置，重置映射锚点；</item>
+        /// <item>前跳 &gt; 1 小时：疑似回绕/长间隔，不修正，仅记录。</item>
+        /// </list>
+        /// </summary>
+        internal static TimestampJumpVerdict ClassifyTimestampJump(long deltaTicks, int tickScaleUs)
+        {
+            const long HalfRangeTicks = 0x80000000L;   // 32 位回绕半区（10µs 刻度约 5.96h）
+            const long RegressionThresholdUs = 1_000_000L;
+            const long ResetAnchorThresholdUs = 60_000_000L;
+            const long GapThresholdUs = 3_600_000_000L;
+
+            long deltaUs = deltaTicks * (tickScaleUs > 0 ? tickScaleUs : 1);
+            if (deltaTicks <= -HalfRangeTicks)
+                return new TimestampJumpVerdict(true, true, true, false);
+            if (deltaUs < -RegressionThresholdUs)
+                return new TimestampJumpVerdict(true, deltaUs <= -ResetAnchorThresholdUs, false, false);
+            if (deltaUs > GapThresholdUs)
+                return new TimestampJumpVerdict(false, false, false, true);
+            return default;
+        }
+
         /// <summary>
         /// P1-3：启用 RX 唤醒。按 <c>ALLINONE_KVASER_RX_MODE</c> 选择：
         /// <c>event</c>（默认，驱动事件句柄 + WaitForSingleObject，驱动线程不进入托管代码）、
@@ -1617,15 +1660,22 @@ namespace Allinone.Services.Can.Hardware
                                     //  • 64 位比较前后值，避免"单次前进 > 2^31 tick"被误判为回退；
                                     //  • 真回退时重锚基准，驱动计数可能已切到新时间基——继续冻结旧基准
                                     //    会让后续所有帧被永久判为回退（实测长会话中持续数小时）。
-                                    long regressionUs = 0;
-                                    if (prevTs > 0)
-                                        regressionUs = ComputeTimestampDeltaTicks(timestamp, prevTs) * rt.TimerScaleUs;
-
-                                    if (regressionUs < -1_000_000)
+                                    long deltaTicks = prevTs > 0
+                                        ? ComputeTimestampDeltaTicks(timestamp, prevTs)
+                                        : 0;
+                                    var jump = ClassifyTimestampJump(deltaTicks, rt.TimerScaleUs);
+                                    if (jump.CorrectToArrival)
                                     {
                                         useArrivalTime = true;
                                         Interlocked.Exchange(ref rt.LastMessageTimestampTicks, timestamp);
-                                        Interlocked.Increment(ref rt.TimestampCorrections);
+                                        if (jump.WrapSuspect)
+                                            Interlocked.Increment(ref rt.TimestampWrapSuspects);
+                                        else
+                                            Interlocked.Increment(ref rt.TimestampCorrections);
+                                        // 幅度 ≥60 秒的回退或回绕半区跳变：驱动时基已不连续（含休眠唤醒、驱动重置），
+                                        // 重置映射锚点，让后续帧以当前时刻重新折算，避免整段时间永久偏移。
+                                        if (jump.ResetMapperAnchor)
+                                            _timestamps.Reset();
 
                                         // 告警限频：每 10 秒最多一条（原按每 64 条输出，跳变期间仍会刷屏）。
                                         long warnNowTicks = Stopwatch.GetTimestamp();
@@ -1634,12 +1684,30 @@ namespace Allinone.Services.Can.Hardware
                                         if (warnDue)
                                         {
                                             rt.LastTimestampWarnTicks = warnNowTicks;
-                                            _log?.Warn($"[Kvaser] 通道 {channel} 时间戳回退 {regressionUs}us，已用到达时刻修正并投递（累计 {Interlocked.Read(ref rt.TimestampCorrections)} 条）" +
+                                            string what = jump.WrapSuspect
+                                                ? $"时间戳跳变 {deltaTicks * rt.TimerScaleUs}us 超出 32 位回绕半区，按回绕处理并重锚"
+                                                : $"时间戳回退 {deltaTicks * rt.TimerScaleUs}us，已用到达时刻修正并投递";
+                                            _log?.Warn($"[Kvaser] 通道 {channel} {what}" +
+                                                       $"（修正累计 {Interlocked.Read(ref rt.TimestampCorrections)}" +
+                                                       $" / 回绕疑似 {Interlocked.Read(ref rt.TimestampWrapSuspects)}）" +
                                                        $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp} prev={prevTs}");
                                         }
                                     }
                                     else
                                     {
+                                        if (jump.GapSuspect)
+                                        {
+                                            long gaps = Interlocked.Increment(ref rt.TimestampGapSuspects);
+                                            long gapNow = Stopwatch.GetTimestamp();
+                                            bool gapDue = rt.LastTimestampWarnTicks == 0
+                                                || (gapNow - rt.LastTimestampWarnTicks) * 1000.0 / Stopwatch.Frequency >= 10_000;
+                                            if (gapDue)
+                                            {
+                                                rt.LastTimestampWarnTicks = gapNow;
+                                                _log?.Info($"[Kvaser] 通道 {channel} 时间戳前跳 {deltaTicks * rt.TimerScaleUs}us（>1h，疑似回绕或长间隔，不修正；累计 {gaps} 条）" +
+                                                           $" | flags=0x{flags:X} id=0x{id:X} dlc={dlc} ts={timestamp} prev={prevTs}");
+                                            }
+                                        }
                                         Interlocked.Exchange(ref rt.LastMessageTimestampTicks, timestamp);
                                     }
                                 }
@@ -1781,8 +1849,8 @@ namespace Allinone.Services.Can.Hardware
                                 // 记录到前序帧环：错误帧发生时输出，用来判断错误前正在传输哪一帧
                                 RememberRecentFrame(rt, id, flags, timestamp);
 
-                                // 时间戳回退检测已在投递前完成（回退条目直接丢弃并计数）；
-                                // 这里只做异常条目的取证记录。
+                                // 时间戳跳变已在投递前完成判定：回退/回绕条目改用到达时刻并计数，
+                                // 原始驱动 tick 随帧导出（RawTimestampTicks），供 CSV 取证。
 
                                 // P1-4：数据已在批量读取时复制并钳制，直接接管，避免二次拷贝
                                 byte[] data = receivedData;
@@ -1809,7 +1877,9 @@ namespace Allinone.Services.Can.Hardware
                                     isExtended: isExt,
                                     isRemoteFrame: isRtr,
                                     systemTimestampUs: _timestamps.ToWallClockUs(timestampUs),
-                                    dlc: isRtr ? dlc : (int?)null);
+                                    dlc: isRtr ? dlc : (int?)null,
+                                    rawTimestampTicks: timestamp,
+                                    timestampCorrected: useArrivalTime);
 
                                 FireMessageReceived(model);
                             }
@@ -3021,14 +3091,9 @@ namespace Allinone.Services.Can.Hardware
                     // 上升沿计数：无论锁存位是"读取清除"还是"粘滞"语义均不会重复计数。
                     try
                     {
-                        // 13:22 日志复盘：canRequestChipStatus 已生效且采样心跳正常，DUT
-                        // 沉睡期两帧未获 ACK，但 request 后立即 read 仍读不到 TXERR——官方
-                        // candemo 示例中 'S'（请求上报）与 's'（读取）是分离操作，上报是
-                        // 异步的。改为本周期先读上一周期 request 的报告、再发起新 request
-                        // 供下周期消费；同时每次心跳附带 TEC/REC 错误计数器（发送错误的
-                        // 独立物理证据，不依赖 TXERR 锁存位语义）。
-                        // 先读错误计数器（TEC/REC）：与 canReadStatus 的上报顺序无关，
-                        // 提前读取使随后的"新增错误帧"日志能带上错误计数器证据。
+                        // 物理设备上 canReadStatus 直接返回当前控制器状态，无需 canRequestChipStatus
+                        // （该请求主要面向虚拟通道，且会额外压驱动上报路径）。
+                        // 先读错误计数器（TEC/REC）：使随后的"新增错误帧"日志能带上错误计数器证据。
                         int tec = 0, rec = 0, ovr = 0;
                         bool hasErrorCounters = false;
                         try
@@ -3055,7 +3120,6 @@ namespace Allinone.Services.Can.Hardware
 
                         long statFlags = 0;
                         var st = RunNative(channel, () => Canlib.canReadStatus(rt.Handle, out statFlags));
-                        var reqSt = RunNative(channel, () => Canlib.canRequestChipStatus(rt!.Handle));
                         if (st == Canlib.canStatus.canOK)
                         {
                             // 阶段 2B：缓存状态位，BusState 映射用
@@ -3076,7 +3140,9 @@ namespace Allinone.Services.Can.Hardware
                                            $"badErrEntry={Interlocked.Read(ref rt.MalformedErrorEntries)} " +
                                            $"badMsgEntry={Interlocked.Read(ref rt.MalformedMessages)} " +
                                            $"tsInvalid={Interlocked.Read(ref rt.InvalidTimestampMessages)} " +
-                                           $"tsCorrect={Interlocked.Read(ref rt.TimestampCorrections)}");
+                                           $"tsCorrect={Interlocked.Read(ref rt.TimestampCorrections)} " +
+                                           $"tsWrap={Interlocked.Read(ref rt.TimestampWrapSuspects)} " +
+                                           $"tsGap={Interlocked.Read(ref rt.TimestampGapSuspects)}");
                             }
                             else
                             {
@@ -3141,7 +3207,7 @@ namespace Allinone.Services.Can.Hardware
                         }
                         else
                         {
-                            _log?.Debug($"[Kvaser] 通道 {channel} canReadStatus={st} canRequestChipStatus={reqSt}");
+                            _log?.Debug($"[Kvaser] 通道 {channel} canReadStatus={st}");
                         }
                     }
                     catch (Exception ex) { _log?.Debug($"[Kvaser] 通道 {channel} canReadStatus 异常: {ex.Message}"); }

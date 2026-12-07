@@ -33,6 +33,32 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
+        public async Task Csv_ExportsRawTimestampTicksAndCorrectedFlag()
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"can-ts-{Guid.NewGuid():N}.csv");
+            var recorder = new CanTraceRecorder();
+            try
+            {
+                recorder.Start(path, CanTraceFormat.Csv);
+                recorder.Enqueue(new CanMessage(
+                    timestampUs: 0, channel: 0, id: 0x123, data: new byte[] { 0xAA },
+                    direction: CanDirectionType.Rx, systemTimestampUs: 1_000_000,
+                    rawTimestampTicks: 123_456, timestampCorrected: true));
+                await recorder.AsyncStop();
+                recorder.Dispose();
+
+                string[] lines = File.ReadAllLines(path);
+                lines[0].Should().EndWith("TsRawTicks,Corrected");
+                lines[1].Should().EndWith(",123456,1",
+                    "原始驱动时间戳与“是否到达时刻修正”必须可取证，不能被修正后的时间掩盖");
+            }
+            finally
+            {
+                TryDelete(path);
+            }
+        }
+
+        [Fact]
         public async Task Blf_PreservesMicrosecondDelta()
         {
             string path = Path.Combine(Path.GetTempPath(), $"can-ts-{Guid.NewGuid():N}.blf");

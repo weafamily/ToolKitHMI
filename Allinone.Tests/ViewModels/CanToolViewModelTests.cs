@@ -499,7 +499,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(100); // 等待 Background 优先级的 UI 更新落地
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Crc [总线]");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Crc [对端]");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -508,7 +508,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300); // 越过 200ms UI 限频窗口
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Ack [本节点TX] (TX 1 / 状态 0 / 对端 1)");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Ack [本节点TX]");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -517,7 +517,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) (TX 1 / 状态 0 / 对端 2)");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [未定]");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -525,9 +525,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("Restart [本节点] (TX 1 / 状态 1 / 对端 2)");
-
-        vm.BusErrorKindsText.Should().Be("ErrorFrame/Ack 1 / ErrorFrame/Crc 1 / ErrorFrame/Other(inferred) 1");
+        vm.LastBusErrorText.Should().Be("Restart [本节点]");
         vm.GetRecentBusErrors().Should().HaveCount(4);
         vm.GetRecentBusErrors()[^1].Kind.Should().Be(CanBusErrorKind.Restart);
     }
@@ -633,19 +631,19 @@ public class CanToolViewModelTests
     }
 
     [Fact]
-    public async Task QueryErrorFrameCount_FallbackSource_AppendsCallbackMarker()
+    public async Task QueryErrorFrameCount_EstimatedSource_AppendsEstimateMarker()
     {
         var vm = await CreateViewModelAsync();
         _canManagerMock.Setup(m => m.AsyncGetErrorFrameCountDetail(0, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CanErrorFrameCount(7L, CanErrorFrameCountSource.FallbackEvents));
+            .ReturnsAsync(new CanErrorFrameCount(7L, CanErrorFrameCountSource.Estimated));
 
         Task? queryTask = null;
         await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
         await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
         await WaitForAsync(() => vm.ErrorFrameCount == 7, TimeSpan.FromSeconds(5));
 
-        vm.ErrorFrameText.Should().Be("7 (回调) / --",
-            "统计不可用回退回调事件时必须标注口径，避免与官方统计混淆");
+        vm.ErrorFrameText.Should().Be("7 (估算) / --",
+            "统计不可用回退回调事件时必须标注估算口径，避免与官方统计混淆");
     }
 
     [Fact]
