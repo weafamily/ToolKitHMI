@@ -194,7 +194,7 @@ namespace Allinone.Services.Can.Common
         }
 
         /// <summary>
-        /// TOSUN RX 存活看门狗超时（毫秒）。默认 <c>0</c>（关闭）。
+        /// TOSUN RX 存活看门狗超时（毫秒）。默认 <c>10000</c>（10 秒）。
         /// <para>
         /// 启用后，仅对“已收到过首帧”的通道计时：超过该时长无新帧即上报 Faulted，
         /// 用于发现厂商回调停止触发 / 驱动静默失联。完全空闲的总线不会误报；
@@ -209,7 +209,7 @@ namespace Allinone.Services.Can.Common
             var raw = Environment.GetEnvironmentVariable("ALLINONE_TOSUN_RX_WATCHDOG_MS");
             return int.TryParse(raw, out var value)
                 ? Math.Clamp(value, 0, 600_000)
-                : 0;
+                : 10_000;
         }
     }
 }

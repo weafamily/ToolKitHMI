@@ -3229,7 +3229,8 @@ namespace Allinone.Services.Can.Hardware
         /// 推送 canRead 错误帧事件（canMSGERR_* 无 ACK 子类型，canIOCTL_SET_ERROR_
         /// FRAMES_REPORTING 仅影响接收侧错误帧且默认开启）——DUT 休眠停止应答时原
         /// canRead 计数路径恒为 0。改为 canBusStatistics.errFrame（硬件统计，busOn 起
-        /// 累计）差分累加，与 TOSUN ACK_error（rawId=0xFFFFFFFF 幽灵帧计数）语义对齐。
+        /// 累计）差分累加。TOSUN 仅提供 cbsAllErrorFrame 累计错误帧（不区分 ACK/位/CRC），
+        /// 因此这里只对齐“累计错误帧计数”口径，不能等同为 ACK_error。
         /// 本节点 TXERR 上升沿事件另由 <see cref="AsyncGetLocalTxErrorCount"/> 提供，不混入本计数。
         /// </summary>
         public override async Task<long> AsyncGetErrorFrameCount(int channel, CancellationToken cancellationToken = default)

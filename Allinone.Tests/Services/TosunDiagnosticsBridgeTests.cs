@@ -242,11 +242,21 @@ namespace Allinone.Tests.Services
                 .SetValue(service, true);
             var handle = type.GetMethod("HandleErrorFrame", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
-            handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, 0L });
-            handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, 0L });
-            handle.Invoke(service, new object[] { 1, 0xFFFFFFFFu, (byte)0, 0L });
+            var captured = new List<CanBusError>();
+            service.BusError += (_, error) => captured.Add(error);
 
-            (await service.AsyncGetErrorFrameCount(0)).Should().Be(2, "CH0 独立累计");
+            handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, (byte)0x80, 0L });
+            handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, (byte)0x80, 0L });
+            handle.Invoke(service, new object[] { 1, 0xFFFFFFFFu, (byte)0, (byte)0x80, 0L });
+            handle.Invoke(service, new object[] { 0, 0xFFFFFFFFu, (byte)0, (byte)0x81, 0L });
+
+            captured.Should().HaveCount(4);
+            captured[0].RawMessageFlags.Should().Be(0x80, "错误日志必须保留官方 FProperties 的 0x80 标志");
+            captured[0].IsTransmitError.Should().BeFalse("0x80 的方向位为 0，属于 RX");
+            captured[3].RawMessageFlags.Should().Be(0x81);
+            captured[3].IsTransmitError.Should().BeTrue("0x81 的方向位为 1，属于本节点 TX");
+
+            (await service.AsyncGetErrorFrameCount(0)).Should().Be(3, "CH0 独立累计（RX 2 + TX 1）");
             (await service.AsyncGetErrorFrameCount(1)).Should().Be(1, "CH1 不得被 CH0 的计数污染");
 
             type.GetMethod("ResetErrorFrameCount", BindingFlags.NonPublic | BindingFlags.Instance)!

@@ -18,14 +18,22 @@ namespace Allinone.Tests.Globals
         public async Task Start_ExecutesTickRepeatedly_UntilStopped()
         {
             long tickCount = 0;
+            // 不用固定 Delay 猜测调度时间：CI 负载高时 60ms 内可能不足 2 次，
+            // 以第 2 次 tick 完成为信号，并设置宽松超时，避免时序型 flaky。
+            var twice = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var runner = new PeriodicLoopRunner(
-                _ => { Interlocked.Increment(ref tickCount); return Task.CompletedTask; },
+                _ =>
+                {
+                    if (Interlocked.Increment(ref tickCount) >= 2)
+                        twice.TrySetResult(true);
+                    return Task.CompletedTask;
+                },
                 TimeSpan.FromMilliseconds(5));
 
             runner.Start();
             runner.IsRunning.Should().BeTrue();
 
-            await Task.Delay(60);
+            await twice.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Interlocked.Read(ref tickCount).Should().BeGreaterThanOrEqualTo(2);
 
             runner.Stop();
