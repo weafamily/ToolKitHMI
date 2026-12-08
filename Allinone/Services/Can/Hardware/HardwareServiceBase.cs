@@ -649,6 +649,16 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>BusError 订阅者抛异常的次数（用于采样日志与异常定位）。</summary>
         private long _busErrorSubscriberFailures;
 
+        /// <summary>
+        /// 是否把总线错误发布给订阅者（UI/脚本）。
+        /// <para>
+        /// 默认 <c>true</c>；TOSUN 可通过环境变量
+        /// <c>ALLINONE_TOSUN_ERROR_LOG_ONLY=1</c> 关闭事件发布，
+        /// 仅保留 Warn 日志与通道指标，不触发 UI 更新。
+        /// </para>
+        /// </summary>
+        protected virtual bool NotifyBusErrorSubscribers => true;
+
         /// <summary>发布一条结构化总线错误；无订阅者时开销可忽略。</summary>
         /// <remarks>
         /// 日志采样：首次出现与每 <see cref="BusErrorLogInterval"/> 次各写一条 Warn，
@@ -677,12 +687,16 @@ namespace Allinone.Services.Can.Hardware
             _channelMetrics.OnBusError(error.Channel, error.ErrorFrameKind);
 
             // 订阅者隔离：UI/脚本订阅者抛异常不得打断接收线程或影响其它订阅者。
-            SafeEventInvoker.Invoke(BusError, this, error, ex =>
+            // “仅日志”模式下跳过事件发布，日志与指标已在上面完成。
+            if (NotifyBusErrorSubscribers)
             {
-                long failures = Interlocked.Increment(ref _busErrorSubscriberFailures);
-                if (failures == 1 || failures % BusErrorLogInterval == 0)
-                    Log?.Warn($"[{GetType().Name}] BusError 订阅者异常累计 {failures} 次: {ex.Message}");
-            });
+                SafeEventInvoker.Invoke(BusError, this, error, ex =>
+                {
+                    long failures = Interlocked.Increment(ref _busErrorSubscriberFailures);
+                    if (failures == 1 || failures % BusErrorLogInterval == 0)
+                        Log?.Warn($"[{GetType().Name}] BusError 订阅者异常累计 {failures} 次: {ex.Message}");
+                });
+            }
         }
 
         /// <summary>派发接收帧到观察者。阶段 4：在此统一执行软件接收过滤。

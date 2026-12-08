@@ -117,6 +117,17 @@ namespace Allinone.Services.Can.Common
         }
 
         /// <summary>
+        /// TOSUN 错误帧“仅日志”模式。
+        /// <para>
+        /// 默认关闭；设置环境变量 <c>ALLINONE_TOSUN_ERROR_LOG_ONLY=1</c> 后，
+        /// 错误帧仍按采样写 Warn 日志并累计通道指标/统计，但不通过 <c>BusError</c>
+        /// 事件通知 UI。对应 TSMaster 官方“测量过滤器”只过滤显示、统计仍累计的口径。
+        /// </para>
+        /// </summary>
+        public static bool TosunErrorLogOnly { get; } =
+            ReadBool("ALLINONE_TOSUN_ERROR_LOG_ONLY");
+
+        /// <summary>
         /// TOSUN 错误帧统计采样追踪开关（现场校准用）。
         /// <para>
         /// 设置环境变量 <c>ALLINONE_TOSUN_STAT_TRACE=1</c> 后，以 Info 级别输出

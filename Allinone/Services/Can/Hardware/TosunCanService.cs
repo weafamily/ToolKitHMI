@@ -27,6 +27,13 @@ namespace Allinone.Services.Can.Hardware
         public override CanHardwareType HardwareType => CanHardwareType.TOSUN;
 
         /// <summary>
+        /// TOSUN 错误帧“仅日志”模式：开启后仍记录 Warn 日志与统计，但不向 UI 发布 BusError。
+        /// 默认关闭，通过环境变量 <c>ALLINONE_TOSUN_ERROR_LOG_ONLY=1</c> 启用。
+        /// </summary>
+        protected override bool NotifyBusErrorSubscribers =>
+            !CanDiagnosticsOptions.TosunErrorLogOnly;
+
+        /// <summary>
         /// TOSUN 适配层已实现能力：经典 CAN / FD / BRS / 扩展帧 / 总线负载 / 错误帧计数 / 只听模式。
         /// <para>
         /// 只听模式由 TSMaster 硬件控制器原生支持：经典 CAN 走
@@ -2021,28 +2028,122 @@ namespace Allinone.Services.Can.Hardware
         /// <summary>
         /// 配置单通道仲裁域/FD 数据域波特率。必须在 tsapp_connect 之前调用。
         /// </summary>
+        /// <remarks>
+        /// 位时序以实测稳定为优先，采样点来源分两类：
+        /// <list type="bullet">
+        /// <item>500K 仲裁域：80%（SEG1=63、SEG2=16、Prescaler=1、SJW=2）。
+        /// 与 TOSUN 官方 GUI 硬件配置默认值（TSEG1=63、TSEG2=16）一致，也是本机实测稳定配置。</item>
+        /// <item>2M 数据域：75%（SEG1=14、SEG2=5、Prescaler=1、SJW=2）。
+        /// 与 TSMaster 预置一致；官方 GUI 默认数据段为 80%（15/4），但本 ECU 在
+        /// 87.5%/80% 组合下持续产生错误帧，故保留已验证稳定的 75%。</item>
+        /// <item>其余波特率按 TOSUN 官方推荐表：10K/20K/50K/125K/250K 为 16 TQ、87.5%；
+        /// 800K 为 10 TQ、80%；1M 为 8 TQ、75%。100K 官方表未单列，按 ≤500K 档规则补齐；
+        /// 4M 等无官方推荐值的波特率继续使用 TSMaster 预置。</item>
+        /// </list>
+        /// </remarks>
+        private static readonly IReadOnlyDictionary<int, TosunCanRegTiming> OfficialBitTimings =
+            new Dictionary<int, TosunCanRegTiming>
+            {
+                [10_000] = new(Seg1: 13, Seg2: 2, Prescaler: 250, Sjw: 2),
+                [20_000] = new(Seg1: 13, Seg2: 2, Prescaler: 125, Sjw: 2),
+                [50_000] = new(Seg1: 13, Seg2: 2, Prescaler: 50, Sjw: 2),
+                [100_000] = new(Seg1: 13, Seg2: 2, Prescaler: 25, Sjw: 2),
+                [125_000] = new(Seg1: 13, Seg2: 2, Prescaler: 20, Sjw: 2),
+                [250_000] = new(Seg1: 13, Seg2: 2, Prescaler: 10, Sjw: 2),
+                [500_000] = new(Seg1: 63, Seg2: 16, Prescaler: 1, Sjw: 2),
+                [800_000] = new(Seg1: 7, Seg2: 2, Prescaler: 5, Sjw: 2),
+                [1_000_000] = new(Seg1: 5, Seg2: 2, Prescaler: 5, Sjw: 2),
+                [2_000_000] = new(Seg1: 14, Seg2: 5, Prescaler: 1, Sjw: 2),
+            };
+
+        /// <summary>TOSUN 低层寄存器位时序参数（对应 <c>tsapp_configure_can{fd}_regs</c>）。</summary>
+        private readonly record struct TosunCanRegTiming(int Seg1, int Seg2, int Prescaler, int Sjw)
+        {
+            /// <summary>采样点百分比，按总量化数 = 1 + SEG1 + SEG2 计算。</summary>
+            public double SamplePointPercent => 100.0 * (1 + Seg1) / (1 + Seg1 + Seg2);
+        }
+
         private void ConfigureChannelBaudrateLocked(CanChannelConfig config)
+        {
+            bool hasArbTiming = OfficialBitTimings.TryGetValue(config.Baudrate, out var arbTiming);
+            TosunCanRegTiming fdTiming = default;
+            bool hasFdTiming = !config.IsCanFdEnabled
+                || OfficialBitTimings.TryGetValue(config.FdBaudrate, out fdTiming);
+
+            if (!hasArbTiming || !hasFdTiming)
+            {
+                _log?.Info($"[TOSUN] CH{config.ChannelNumber} 波特率 {config.Baudrate}" +
+                           (config.IsCanFdEnabled ? $"/{config.FdBaudrate}" : "") +
+                           " 无官方位时序示例，使用 TSMaster 预置");
+                ConfigureChannelWithPresetLocked(config);
+                return;
+            }
+
+            try
+            {
+                ConfigureChannelWithRegistersLocked(config, arbTiming, fdTiming);
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                _log?.Warn($"[TOSUN] 通道 {config.ChannelNumber} 官方位时序配置失败，回退 TSMaster 预置: {ex.Message}");
+                ConfigureChannelWithPresetLocked(config);
+            }
+        }
+
+        /// <summary>
+        /// 用官方低层 API 下发 TSEG/SJW/预分频，保持波特率不变，只调整采样点。
+        /// 失败时由调用方回退到 TSMaster 波特率预置。
+        /// </summary>
+        private void ConfigureChannelWithRegistersLocked(
+            CanChannelConfig config,
+            TosunCanRegTiming arbTiming,
+            TosunCanRegTiming fdTiming)
+        {
+            if (!config.IsCanFdEnabled)
+            {
+                int ret = RunNative(() => OfficialTsMasterApi.tsapp_configure_can_regs(
+                    config.ChannelNumber,
+                    config.Baudrate / 1000.0f,
+                    arbTiming.Seg1, arbTiming.Seg2, arbTiming.Prescaler, arbTiming.Sjw,
+                    config.IsListenOnly ? 1 : 0,
+                    0));
+
+                EnsureNativeSuccess(ret, config.ChannelNumber, "配置仲裁域官方位时序");
+                _log?.Info($"[TOSUN] CH{config.ChannelNumber} 官方位时序: " +
+                           $"仲裁 {arbTiming.SamplePointPercent:F2}% " +
+                           $"(SEG1={arbTiming.Seg1}, SEG2={arbTiming.Seg2}, " +
+                           $"Prescaler={arbTiming.Prescaler}, SJW={arbTiming.Sjw})");
+                return;
+            }
+
+            int fdRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_canfd_regs(
+                config.ChannelNumber,
+                config.Baudrate / 1000.0f,
+                arbTiming.Seg1, arbTiming.Seg2, arbTiming.Prescaler, arbTiming.Sjw,
+                config.FdBaudrate / 1000.0f,
+                fdTiming.Seg1, fdTiming.Seg2, fdTiming.Prescaler, fdTiming.Sjw,
+                TLIBCANFDControllerType.lfdtISOCAN,
+                config.IsListenOnly
+                    ? TLIBCANFDControllerMode.lfdmACKOff
+                    : TLIBCANFDControllerMode.lfdmNormal,
+                0)); // 板载 120Ω 终端电阻固定不启用
+            EnsureNativeSuccess(fdRet, config.ChannelNumber, "配置 CAN FD 官方位时序");
+            _log?.Info($"[TOSUN] CH{config.ChannelNumber} 官方位时序: " +
+                       $"仲裁 {arbTiming.SamplePointPercent:F2}% " +
+                       $"(SEG1={arbTiming.Seg1}, SEG2={arbTiming.Seg2}, " +
+                       $"Prescaler={arbTiming.Prescaler}, SJW={arbTiming.Sjw}); " +
+                       $"数据 {fdTiming.SamplePointPercent:F2}% " +
+                       $"(SEG1={fdTiming.Seg1}, SEG2={fdTiming.Seg2}, " +
+                       $"Prescaler={fdTiming.Prescaler}, SJW={fdTiming.Sjw})");
+        }
+
+        private void ConfigureChannelWithPresetLocked(CanChannelConfig config)
         {
             int baudRet = RunNative(() => OfficialTsMasterApi.tsapp_configure_baudrate_can(
                 config.ChannelNumber, config.Baudrate / 1000.0f,
                 config.IsListenOnly,
                 false));
             EnsureNativeSuccess(baudRet, config.ChannelNumber, "配置仲裁域波特率及工作模式");
-
-            // 位时序能力边界（已用工规目录核对 TSMaster 公开 API）：
-            // - 高层 tsapp_configure_baudrate_* 只接受波特率，不暴露 TSEG/SJW/采样点；
-            // - 低层 tsapp_configure_can{fd}_regs 暴露 TSEG1/TSEG2/PRESCALER/SJW，但需要知道
-            //   控制器时钟才能由波特率反算预分频，而公开 API 不提供时钟查询；
-            // - 两套接口均不暴露 TDC/SSP。
-            // 因此显式告警并保持 TSMaster 校验过的波特率预置，避免按猜测的时钟下发寄存器参数
-            // 反而把控制器的位定时配错。能力位也不声明 ConfigurableBitTiming。
-            if (config.BitTiming != null || config.FdBitTiming != null)
-            {
-                bool tdcRequested = config.FdBitTiming?.Tdc == true;
-                _log?.Warn($"[TOSUN] 通道 {config.ChannelNumber} 的位时序参数不受当前驱动接口支持" +
-                           (tdcRequested ? "（TDC/SSP 未被 TSMaster 公开 API 暴露）" : "") +
-                           "，已按波特率预设配置（能力位不提 ConfigurableBitTiming）");
-            }
 
             if (!config.IsCanFdEnabled) return;
 

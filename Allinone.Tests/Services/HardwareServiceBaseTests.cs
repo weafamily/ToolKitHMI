@@ -39,6 +39,24 @@ namespace Allinone.Tests.Services
             secondCalled.Should().BeTrue();
         }
 
+        [Fact]
+        public void BusError_NotifyDisabled_KeepsLogButSkipsSubscribers()
+        {
+            var log = new Mock<ILogService>();
+            using var service = new FakeHardwareService(log.Object) { NotifyBusError = false };
+            bool subscriberCalled = false;
+            service.BusError += (_, _) => subscriberCalled = true;
+
+            var error = new CanBusError(0, 0, CanBusErrorKind.ErrorFrame, 0x80);
+            service.EmitBusError(error);
+
+            subscriberCalled.Should().BeFalse();
+            log.Verify(l => l.Warn(
+                    It.Is<string>(s => s.Contains("总线错误累计 1 次")),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Once);
+        }
+
         /// <summary>可测子类：暴露 RunNative 门卫与 DisposeCore 时机断言。</summary>
         private class FakeHardwareService : HardwareServiceBase
         {
@@ -58,6 +76,11 @@ namespace Allinone.Tests.Services
             public FakeHardwareService() : base(null) { }
 
             public FakeHardwareService(ILogService? log) : base(log) { }
+
+            /// <summary>测试用：控制是否向 BusError 订阅者发布事件。</summary>
+            public bool NotifyBusError { get; set; } = true;
+
+            protected override bool NotifyBusErrorSubscribers => NotifyBusError;
 
             public override CanHardwareType HardwareType => CanHardwareType.KVASER;
 
