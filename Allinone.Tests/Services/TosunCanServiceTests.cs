@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -632,6 +634,61 @@ namespace Allinone.Tests.Services
             IsAllErrorFrameSampleFresh(now - 1, now).Should().BeTrue();
             IsAllErrorFrameSampleFresh(now - 149, now).Should().BeTrue("TTL 内复用采样值");
             IsAllErrorFrameSampleFresh(now - 150, now).Should().BeFalse("到达 TTL 后必须重新采样");
+        }
+
+        // ───────────────────────── 官方推荐位时序表 ─────────────────────────
+
+        [Fact]
+        public void OfficialBitTimings_MatchTosunRecommendedSamplePoints()
+        {
+            var field = typeof(TosunCanService).GetField(
+                "OfficialBitTimings", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var table = (IEnumerable)field.GetValue(null)!;
+
+            var actual = new Dictionary<int, (int Seg1, int Seg2, int Prescaler, int Sjw, double SamplePoint)>();
+            foreach (var item in table)
+            {
+                var pairType = item!.GetType();
+                int key = (int)pairType.GetProperty("Key")!.GetValue(item)!;
+                var timing = pairType.GetProperty("Value")!.GetValue(item)!;
+                var timingType = timing.GetType();
+                actual[key] = (
+                    (int)timingType.GetProperty("Seg1")!.GetValue(timing)!,
+                    (int)timingType.GetProperty("Seg2")!.GetValue(timing)!,
+                    (int)timingType.GetProperty("Prescaler")!.GetValue(timing)!,
+                    (int)timingType.GetProperty("Sjw")!.GetValue(timing)!,
+                    (double)timingType.GetProperty("SamplePointPercent")!.GetValue(timing)!);
+            }
+
+            // 500K/2M 采用本机实测稳定值（官方 GUI 默认 500K=80%，TSMaster 预置 2M=75%）；
+            // 其余按 TOSUN 官方推荐表：10K/20K/50K/125K/250K 为 16 TQ/87.5%，800K 10 TQ/80%，1M 8 TQ/75%；
+            // 100K 未单列，按 ≤500K 档规则补齐。
+            var expected = new Dictionary<int, (int Seg1, int Seg2, int Prescaler, int Sjw, double SamplePoint)>
+            {
+                [10_000] = (13, 2, 250, 2, 87.5),
+                [20_000] = (13, 2, 125, 2, 87.5),
+                [50_000] = (13, 2, 50, 2, 87.5),
+                [100_000] = (13, 2, 25, 2, 87.5),
+                [125_000] = (13, 2, 20, 2, 87.5),
+                [250_000] = (13, 2, 10, 2, 87.5),
+                [500_000] = (63, 16, 1, 2, 80.0),
+                [800_000] = (7, 2, 5, 2, 80.0),
+                [1_000_000] = (5, 2, 5, 2, 75.0),
+                [2_000_000] = (14, 5, 1, 2, 75.0),
+            };
+
+            actual.Keys.Should().BeEquivalentTo(expected.Keys);
+            foreach (var (bitrate, timing) in expected)
+            {
+                actual[bitrate].Should().Be(timing, $"{bitrate} bps 的官方位时序参数不得偏离推荐表");
+                actual[bitrate].Sjw.Should().BeLessThanOrEqualTo(actual[bitrate].Seg2,
+                    "SJW 必须不大于 SEG2");
+
+                // 40MHz 控制器时钟下，由 TSEG/预分频反算的波特率必须与键一致。
+                int totalTq = 1 + timing.Seg1 + timing.Seg2;
+                (40_000_000L / ((long)totalTq * timing.Prescaler)).Should().Be(bitrate,
+                    $"{bitrate} bps 的 SEG/预分频组合必须与 40MHz 控制器时钟自洽");
+            }
         }
     }
 }
