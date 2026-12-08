@@ -131,7 +131,7 @@ public class CanMessageFormatterTests
     public void CanIdFormat_DescriptionMatchesDisplay(CanIdFormat value, string expected)
     {
         Allinone.Converters.EnumDescriptionConverter.Instance
-            .Convert(value, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture)
+            .Convert(value, typeof(string), null!, System.Globalization.CultureInfo.InvariantCulture)
             .Should().Be(expected);
     }
 
