@@ -160,11 +160,21 @@ namespace Allinone.Tests.Services
         [Fact]
         public void Touch_ResetsS3Timeout()
         {
+            // 拉长真实 S3 超时，避免后台 Timer 在本用例执行期间自动回退到 Default。
+            _sm.SetS3Timeout(TimeSpan.FromMinutes(1));
             _sm.TransitionTo(SessionType.Extended);
+
+            // 先推进到超过一个小阈值，证明此时确实已"超时"。
+            Thread.Sleep(50);
+            _sm.CheckS3Timeout(TimeSpan.FromMilliseconds(20))
+                .Should().BeTrue("TransitionTo 后经过 50ms，20ms 阈值应判定超时");
+
             _sm.Touch();
-            // Touch 后立即检查,1ms 超时可能仍满足(取决于执行速度)
-            // 用 0 超时确保超时
-            _sm.CheckS3Timeout(TimeSpan.Zero).Should().BeTrue();
+
+            // Touch 后计时必须重置：用一个远大于 20ms 的阈值仍不应超时。
+            // 不再使用 TimeSpan.Zero 断言，避免依赖系统时钟粒度导致偶发失败。
+            _sm.CheckS3Timeout(TimeSpan.FromMilliseconds(500))
+                .Should().BeFalse("Touch 后 S3 计时应重置，500ms 内不应超时");
         }
 
         [Fact]

@@ -165,6 +165,12 @@ namespace Allinone.ViewModels
         /// </summary>
         private int? _periodicChannel;
 
+        /// <summary>上一次周期停止的确认任务；重新启动前必须等待其完成，避免"停止晚到"停掉新任务。</summary>
+        private Task _periodicStopTask = Task.CompletedTask;
+
+        /// <summary>是否正在等待驱动确认停止周期发送。</summary>
+        private bool _isPeriodicStopping;
+
         /// <summary>上次"数据超出 DLC 长度被截断"提示的签名（源长度&gt;目标长度）：相同则不再重复告警。</summary>
         private string? _lastTruncateWarning;
 
@@ -191,8 +197,8 @@ namespace Allinone.ViewModels
             bool BitRateSwitch,
             bool IsExtended);
 
-        /// <summary>组帧缓存快照：键 + 重试设置 + 解析结果（null 表示配置非法，已输出告警）。</summary>
-        private sealed record TxFrameCache(TxFrameKey Key, bool AllowTimeoutRetry, PreparedTxFrame? Frame);
+        /// <summary>组帧缓存快照：键 + 解析结果（null 表示配置非法，已输出告警）。</summary>
+        private sealed record TxFrameCache(TxFrameKey Key, PreparedTxFrame? Frame);
 
         /// <summary>
         /// 当前组帧缓存。周期发送每拍都需组帧，缓存可避免重复 Hex 解析与字节数组分配；
@@ -1016,14 +1022,19 @@ namespace Allinone.ViewModels
             get => _sendId;
             set
             {
-                if (SetProperty(ref _sendId, value)
-                    && !SendIsExtended
-                    && ParseHexId(value) > 0x7FF)
+                if (!SetProperty(ref _sendId, value))
+                    return;
+
+                // ID 超过 11 位范围时自动切到扩展帧，避免"输入合法但标准帧无法发送"
+                if (!SendIsExtended && ParseHexId(value) > 0x7FF)
                 {
-                    // ID 超过 11 位范围时自动切到扩展帧，避免"输入合法但标准帧无法发送"
                     SetProperty(ref _sendIsExtended, true, nameof(SendIsExtended));
                     RaiseBusConfigTextChanged();
                 }
+
+                // 空/非法 CanId 必须禁用发送：ParseHexId 失败会归 0，不能当作合法 ID=0x000 下发
+                RaisePropertyChanged(nameof(CanSendEnabled));
+                NotifySendCommandState();
             }
         }
 
@@ -1330,6 +1341,9 @@ namespace Allinone.ViewModels
 
         /// <summary>是否正在周期发送（驱动层周期任务的状态镜像）</summary>
         public bool IsPeriodicRunning => _isPeriodicRunning;
+
+        /// <summary>是否正在等待驱动确认停止周期发送（此时不得再宣布"已停止"）。</summary>
+        public bool IsPeriodicStopping => _isPeriodicStopping;
 
         /// <summary>
         /// 发送配置（CanId / DLC / 帧类型）是否可编辑：周期发送运行中锁定，需停止后方可修改。
@@ -2819,8 +2833,14 @@ namespace Allinone.ViewModels
                 command.RaiseCanExecuteChanged();
         }
 
-        /// <summary>发送类控件是否可用：总线已开启、DLC 非 0、有可用通道</summary>
-        public bool CanSendEnabled => IsBusOn && DisconnectNotice.Length == 0 && !IsListenOnly && SendDlc != "0" && SendChannel.HasValue;
+        /// <summary>发送类控件是否可用：总线已开启、CanId 可解析、DLC 非 0、有可用通道</summary>
+        public bool CanSendEnabled =>
+            IsBusOn
+            && DisconnectNotice.Length == 0
+            && !IsListenOnly
+            && CanMessageFormatter.TryParseHexId(SendId, out _)
+            && SendDlc != "0"
+            && SendChannel.HasValue;
         #endregion
 
         #region 命令实现
@@ -2838,11 +2858,9 @@ namespace Allinone.ViewModels
         /// <summary>
         /// 手动发送一帧（周期发送已下沉驱动层，不再经过此方法）。
         /// 返回值表示本帧是否真的发出。
+        /// 超时语义不明确时不允许驱动重发，避免同一帧重复上总线。
         /// </summary>
-        /// <param name="allowTimeoutRetry">
-        /// 驱动层发送超时时是否允许重试一次。
-        /// </param>
-        private async Task<bool> AsyncSendMessage(bool allowTimeoutRetry = true)
+        private async Task<bool> AsyncSendMessage()
         {
             if (!IsBusOn)
             {
@@ -2869,8 +2887,8 @@ namespace Allinone.ViewModels
                 // 组帧缓存：配置未变时复用已解析/已归一化的数据，避免每拍重复 Hex 解析与数组分配；
                 // 时间戳不缓存，每拍用当前时间构造 CanMessage，保证 TX 显示时间准确。
                 var cache = _txFrameCache;
-                if (cache == null || cache.AllowTimeoutRetry != allowTimeoutRetry || cache.Key != key)
-                    _txFrameCache = cache = new TxFrameCache(key, allowTimeoutRetry, BuildTxFrame(key));
+                if (cache == null || cache.Key != key)
+                    _txFrameCache = cache = new TxFrameCache(key, BuildTxFrame(key));
 
                 if (cache.Frame == null)
                     return false;
@@ -2885,7 +2903,7 @@ namespace Allinone.ViewModels
                     frameFormat: frame.FrameFormat,
                     isCanFd: frame.IsCanFd,
                     bitRateSwitch: frame.BitRateSwitch,
-                    allowTimeoutRetry: allowTimeoutRetry,
+                    allowTimeoutRetry: false,
                     isExtended: frame.IsExtended);
 
                 // P1-5：手动发送单帧走高优先级，避免被周期帧洪峰按 DropOldest 淘汰
@@ -3096,6 +3114,10 @@ namespace Allinone.ViewModels
             if (IsPeriodicRunning)
                 return;
 
+            // 上一次停止尚未被驱动确认时先等待，避免"停止晚到"把刚启动的新周期任务停掉。
+            if (!_periodicStopTask.IsCompleted)
+                await _periodicStopTask;
+
             var generation = Interlocked.Increment(ref _periodicGeneration);
 
             // 通道一致性校验：Manager 同一时刻只连接一个通道，发送通道与之不一致时驱动必然拒绝。
@@ -3121,8 +3143,8 @@ namespace Allinone.ViewModels
             var key = new TxFrameKey(
                 SendChannel ?? 0, SendId, SendDlc, SendData, SendFrameFormat, BrsEnabled, CanfdSupported, SendIsExtended);
             var cache = _txFrameCache;
-            if (cache == null || cache.AllowTimeoutRetry || cache.Key != key)
-                _txFrameCache = cache = new TxFrameCache(key, AllowTimeoutRetry: false, BuildTxFrame(key));
+            if (cache == null || cache.Key != key)
+                _txFrameCache = cache = new TxFrameCache(key, BuildTxFrame(key));
 
             if (cache.Frame == null)
                 return;
@@ -3286,8 +3308,8 @@ namespace Allinone.ViewModels
             // 先让在途的异步启动失效（即使当前尚未置为 running）
             Interlocked.Increment(ref _periodicGeneration);
 
-            // 幂等守卫：已停止则跳过（不重复日志/通知）
-            if (!_isPeriodicRunning)
+            // 幂等守卫：已停止且没有待确认的停止任务则跳过（不重复日志/通知）
+            if (!_isPeriodicRunning && !_isPeriodicStopping)
                 return;
 
             _isPeriodicRunning = false;
@@ -3295,13 +3317,49 @@ namespace Allinone.ViewModels
             // 停止实际启动的通道；若记录缺失再退回当前选中通道
             var channel = _periodicChannel ?? SendChannel ?? 0;
             _periodicChannel = null;
-            _ = AsyncStopDriverCyclic(channel);
 
+            // 重复停止：复用进行中的停止任务，避免并发下发停止命令
+            if (!_periodicStopTask.IsCompleted)
+            {
+                RaisePropertyChanged(nameof(IsPeriodicRunning));
+                return;
+            }
+
+            _isPeriodicStopping = true;
             RaisePropertyChanged(nameof(IsPeriodicRunning));
+            RaisePropertyChanged(nameof(IsPeriodicStopping));
             RaisePropertyChanged(nameof(IsSendConfigEditable));
             RaisePropertyChanged(nameof(IsExtFrameEditable));
             RaisePropertyChanged(nameof(CanSelectSingleMode));
-            LogInfo("[CAN] 停止周期触发（驱动层调度）");
+            LogInfo($"[CAN] 正在停止周期触发（等待驱动确认，Ch{channel}）");
+
+            _periodicStopTask = StopPeriodicCoreAsync(channel);
+        }
+
+        /// <summary>等待驱动确认停止；确认前保持 <see cref="IsPeriodicStopping"/>，确认后才宣布"已停止"。</summary>
+        private async Task StopPeriodicCoreAsync(int channel)
+        {
+            try
+            {
+                await AsyncStopDriverCyclic(channel);
+            }
+            finally
+            {
+                if (UiDispatcher.CheckAccess())
+                    CompletePeriodicStop();
+                else
+                    UiDispatcher.TryBeginInvoke(CompletePeriodicStop, DispatcherPriority.Background);
+            }
+        }
+
+        private void CompletePeriodicStop()
+        {
+            if (!_isPeriodicStopping)
+                return;
+
+            _isPeriodicStopping = false;
+            RaisePropertyChanged(nameof(IsPeriodicStopping));
+            LogInfo("[CAN] 周期触发已停止（驱动已确认）");
         }
 
         /// <summary>异步停止驱动层周期任务；异常只记日志，不影响 UI 状态切换。</summary>
@@ -3396,7 +3454,11 @@ namespace Allinone.ViewModels
         /// </summary>
         private PreparedTxFrame? BuildTxFrame(TxFrameKey key)
         {
-            var id = ParseHexId(key.SendId);
+            if (!CanMessageFormatter.TryParseHexId(key.SendId, out var id))
+            {
+                LogWarn("[CAN] CanId 为空或不是合法十六进制，已拒绝发送");
+                return null;
+            }
             if (id > 0x1FFFFFFF)
             {
                 LogWarn("[CAN] CanId 超出 29 位范围（最大 0x1FFFFFFF）");

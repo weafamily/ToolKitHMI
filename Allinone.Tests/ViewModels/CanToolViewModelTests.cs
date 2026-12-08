@@ -452,7 +452,7 @@ public class CanToolViewModelTests
             var sendTask = (Task<bool>)typeof(CanToolViewModel)
                 .GetMethod("AsyncSendMessage",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                .Invoke(vm, new object[] { false })!;
+                .Invoke(vm, null)!;
             await sendTask;
         });
 
@@ -1197,6 +1197,133 @@ public class CanToolViewModelTests
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         method.Invoke(vm, null);
     }
+
+    /// <summary>通过反射调用私有 AsyncSendMessage（返回 Task&lt;bool&gt;）。</summary>
+    private static Task<bool> InvokeSendMessageAsync(CanToolViewModel vm)
+    {
+        var method = typeof(CanToolViewModel).GetMethod("AsyncSendMessage",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        return (Task<bool>)method.Invoke(vm, null)!;
+    }
+
+    #region R-01/R-03/R-04 回归
+
+    [Fact]
+    public async Task SendEnabled_RequiresParsableCanId()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.IsBusOn = true;
+            vm.SendChannel = 0;
+            vm.SendDlc = "8";
+
+            vm.SendId = "";
+            vm.CanSendEnabled.Should().BeFalse("空 CanId 不能当作 0x000 发送");
+            vm.SendCommand.CanExecute(null).Should().BeFalse();
+
+            vm.SendId = "XYZ";
+            vm.CanSendEnabled.Should().BeFalse("非法十六进制不能静默归 0 后发送");
+            vm.SendCommand.CanExecute(null).Should().BeFalse();
+
+            vm.SendId = "0";
+            vm.CanSendEnabled.Should().BeTrue("合法 ID 0x000 应允许发送");
+
+            vm.SendId = "0x7FF";
+            vm.CanSendEnabled.Should().BeTrue();
+        });
+    }
+
+    [Fact]
+    public async Task ManualSend_DoesNotRetryOnTimeout()
+    {
+        var vm = await CreateViewModelAsync();
+        CanMessage? captured = null;
+        _canManagerMock.Setup(m => m.AsyncSend(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, _, _) => captured = msg)
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.IsBusOn = true;
+            vm.SendChannel = 0;
+            vm.SendId = "0x400";
+            vm.SendDlc = "8";
+        });
+        var sendTask = await DispatcherHelper.InvokeAsync<Task<bool>>(() => InvokeSendMessageAsync(vm));
+        await sendTask;
+
+        captured.Should().NotBeNull();
+        captured!.AllowTimeoutRetry.Should().BeFalse("超时语义不明确时不得重发，避免重复上总线");
+    }
+
+    [Fact]
+    public async Task PeriodicSend_Stop_KeepsStoppingUntilDriverConfirms()
+    {
+        var vm = await CreateViewModelAsync();
+        var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _canManagerMock.Setup(m => m.AsyncStopCyclic(It.IsAny<int>())).Returns(stop.Task);
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.IsBusOn = true;
+            vm.SendChannel = 0;
+            vm.SendPeriod = "10";
+        });
+        await DispatcherHelper.InvokeAsync<Task>(() => InvokeStartPeriodicAsync(vm));
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            InvokeStopPeriodic(vm);
+            vm.IsPeriodicRunning.Should().BeFalse();
+            vm.IsPeriodicStopping.Should().BeTrue("驱动确认停止前不得宣布已停止");
+        });
+
+        stop.SetResult(true);
+        for (var i = 0; i < 80 && vm.IsPeriodicStopping; i++)
+        {
+            await Task.Delay(25);
+            await DispatcherHelper.InvokeAsync(() => { });
+        }
+
+        vm.IsPeriodicStopping.Should().BeFalse("驱动确认后应退出 Stopping 状态");
+    }
+
+    [Fact]
+    public async Task PeriodicSend_StartWhileStopping_WaitsForStopConfirmation()
+    {
+        var vm = await CreateViewModelAsync();
+        var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startCount = 0;
+        _canManagerMock.Setup(m => m.AsyncStopCyclic(It.IsAny<int>())).Returns(stop.Task);
+        _canManagerMock.Setup(m => m.AsyncStartCyclic(It.IsAny<CanMessage>(), It.IsAny<TimeSpan>()))
+            .Callback(() => Interlocked.Increment(ref startCount))
+            .ReturnsAsync(true);
+
+        await DispatcherHelper.InvokeAsync(() =>
+        {
+            vm.IsBusOn = true;
+            vm.SendChannel = 0;
+            vm.SendPeriod = "10";
+        });
+        await DispatcherHelper.InvokeAsync<Task>(() => InvokeStartPeriodicAsync(vm));
+        Volatile.Read(ref startCount).Should().Be(1);
+
+        await DispatcherHelper.InvokeAsync(() => InvokeStopPeriodic(vm));
+
+        var restart = await DispatcherHelper.InvokeAsync<Task>(() => InvokeStartPeriodicAsync(vm));
+        await Task.Delay(100);
+        Volatile.Read(ref startCount).Should().Be(1, "上一次停止未确认前不得启动新周期任务");
+
+        stop.SetResult(true);
+        await restart.WaitAsync(TimeSpan.FromSeconds(3));
+        Volatile.Read(ref startCount).Should().Be(2);
+
+        await DispatcherHelper.InvokeAsync(() => InvokeStopPeriodic(vm));
+    }
+
+    #endregion
 
     #endregion
 

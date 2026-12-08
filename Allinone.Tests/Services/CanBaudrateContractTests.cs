@@ -25,29 +25,47 @@ namespace Allinone.Tests.Services
     /// </summary>
     public class CanBaudrateContractTests
     {
-        public static IEnumerable<object[]> DriverTypes()
-        {
-            return typeof(ICanService).Assembly
+        /// <summary>默认矩阵：排除需要原生硬件的驱动，避免以“提前 return”伪装通过。</summary>
+        public static IEnumerable<object[]> DriverTypes() =>
+            AllDriverTypes()
+                .Where(t => !NativeCanTestGate.ShouldSkip(t))
+                .Select(t => new object[] { t });
+
+        /// <summary>全部驱动（含原生），供门禁自检使用。</summary>
+        public static IEnumerable<Type> AllDriverTypes() =>
+            typeof(ICanService).Assembly
                 .GetTypes()
                 .Where(t => t.IsClass && !t.IsAbstract && typeof(ICanService).IsAssignableFrom(t))
-                .OrderBy(t => t.Name)
-                .Select(t => new object[] { t });
-        }
+                .OrderBy(t => t.Name);
 
         [Fact]
         public void DriverDiscovery_IncludesAtLeastKvaserAndTosun()
         {
-            DriverTypes().Count().Should().BeGreaterThanOrEqualTo(2,
-                "驱动清单应至少包含已注册的 KVASER / TOSUN 两个实现");
+            var names = AllDriverTypes().Select(t => t.Name).ToList();
+            names.Should().Contain(n => n.Contains("Kvaser", StringComparison.OrdinalIgnoreCase));
+            names.Should().Contain(n => n.Contains("Tosun", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact]
+        public void DriverMatrix_ExcludesNativeDriversUnlessGateEnabled()
+        {
+            var matrix = DriverTypes().Select(row => (Type)row[0]).ToList();
+
+            if (NativeCanTestGate.Enabled)
+            {
+                matrix.Should().BeEquivalentTo(AllDriverTypes());
+                return;
+            }
+
+            matrix.Should().NotContain(t => NativeCanTestGate.IsNative(t),
+                "原生驱动默认必须从矩阵中排除，不能以提前 return 伪装通过");
+            matrix.Should().NotBeEmpty("默认矩阵至少应保留虚拟/空对象驱动");
         }
 
         [Theory]
         [MemberData(nameof(DriverTypes))]
         public void GetBaudrateInfos_AllDrivers_ExposeCanonicalBps(Type driverType)
         {
-            // 原生驱动会初始化厂商运行时，并行测试下可能崩溃宿主；默认跳过，见 NativeCanTestGate
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {

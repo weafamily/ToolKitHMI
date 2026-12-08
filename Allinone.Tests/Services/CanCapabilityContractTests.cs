@@ -37,21 +37,23 @@ namespace Allinone.Tests.Services
         /// </summary>
         private const CanCapabilities NotYetImplemented = CanCapabilities.HardwarePeriodicTx;
 
-        public static IEnumerable<object[]> DriverTypes()
-        {
-            return typeof(ICanService).Assembly
+        /// <summary>默认矩阵：排除需要原生硬件的驱动，避免以“提前 return”伪装通过。</summary>
+        public static IEnumerable<object[]> DriverTypes() =>
+            AllDriverTypes()
+                .Where(t => !NativeCanTestGate.ShouldSkip(t))
+                .Select(t => new object[] { t });
+
+        /// <summary>全部驱动（含原生），供门禁自检使用。</summary>
+        public static IEnumerable<Type> AllDriverTypes() =>
+            typeof(ICanService).Assembly
                 .GetTypes()
                 .Where(t => t.IsClass && !t.IsAbstract && typeof(ICanService).IsAssignableFrom(t))
-                .OrderBy(t => t.Name)
-                .Select(t => new object[] { t });
-        }
+                .OrderBy(t => t.Name);
 
         [Theory]
         [MemberData(nameof(DriverTypes))]
         public void AllDrivers_ImplementCapabilityProvider(Type driverType)
         {
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -68,8 +70,6 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void AllDrivers_DeclareBaselineCapabilities(Type driverType)
         {
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             // 空对象（NullCanService）按设计不声明任何能力，不参与基线能力断言
             if (driverType.Name.Contains("Null", StringComparison.OrdinalIgnoreCase))
                 return;
@@ -100,8 +100,6 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void AllDrivers_DoNotOverClaimUnimplementedCapabilities(Type driverType)
         {
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -145,8 +143,6 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void DriversDeclaringPeriodicTx_ImplementCyclicTxInterface(Type driverType)
         {
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -203,8 +199,6 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public void DriversDeclaringDiagnostics_ImplementDiagnosticsInterface(Type driverType)
         {
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -230,8 +224,6 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public async Task DeclaredBusState_QueryMustBeCallable(Type driverType)
         {
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {
@@ -258,8 +250,6 @@ namespace Allinone.Tests.Services
         [MemberData(nameof(DriverTypes))]
         public async Task DeclaredErrorCounters_QueryMustBeCallable(Type driverType)
         {
-            if (NativeCanTestGate.ShouldSkip(driverType)) return;
-
             var (service, ownsInstance) = CreateDriver(driverType);
             try
             {

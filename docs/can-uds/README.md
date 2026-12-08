@@ -7,6 +7,7 @@
 | 文件 | 职责 |
 |------|------|
 | `CAN_DRIVER_ARCHITECTURE.md` | CAN 驱动层分层、核心接口、连接/发送/接收/关闭机制、并发约束与扩展点 |
+| `Can-Driver-Acceptance-Plan.md` | CAN 驱动层长期稳定运行验收方案：参数核对、风险清单、L0-L5 测试矩阵与跟踪表 |
 | `UDS_PROTOCOL_STACK_ARCHITECTURE.md` | UDS 协议栈分层、服务处理器、责任链、ISO-TP、会话/安全、DI 与扩展点 |
 | `iso14229-clause-map.json` | ISO 14229 条款与测试名匹配数据，供 `run-uds-compliance.ps1` 与 `tools/UdsComplianceReport` 生成合规报告 |
 
