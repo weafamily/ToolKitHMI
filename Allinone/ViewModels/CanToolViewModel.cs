@@ -46,6 +46,12 @@ namespace Allinone.ViewModels
         private readonly IHardwareDeviceMonitor? _deviceMonitor;
         private readonly ICanTraceRecorder? _traceRecorder;
         private readonly IJ1939TransportReassembler? _j1939Reassembler;
+        private readonly ISystemPowerMonitor? _powerMonitor;
+
+        /// <summary>待机前已断开连接，恢复后需要用户手动重新打开总线。</summary>
+        private bool _resumeNeedsReconnect;
+        /// <summary>电源状态迁移守卫：0=运行中，1=已进入待机处理。</summary>
+        private int _systemPowerTransition;
 
         private void LogDebug(string message) => _log.Debug(message);
         private void LogInfo(string message) => _log.Info(message);
@@ -244,13 +250,15 @@ namespace Allinone.ViewModels
         public CanToolViewModel(ILogService log, ICanServiceManager canManager,
             IHardwareDeviceMonitor? deviceMonitor = null,
             ICanTraceRecorder? traceRecorder = null,
-            IJ1939TransportReassembler? j1939Reassembler = null)
+            IJ1939TransportReassembler? j1939Reassembler = null,
+            ISystemPowerMonitor? powerMonitor = null)
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _canManager = canManager ?? throw new ArgumentNullException(nameof(canManager));
             _deviceMonitor = deviceMonitor;
             _traceRecorder = traceRecorder;
             _j1939Reassembler = j1939Reassembler;
+            _powerMonitor = powerMonitor;
 
             // P2-3：订阅结构化总线错误（驱动仅在已连接时发布；Destroy 退订）
             _canManager.BusError += OnBusError;
@@ -260,6 +268,13 @@ namespace Allinone.ViewModels
             // 热插拔订阅：设备插入/拔出时强制重扫描通道（监视器为单例，VM 存活期间订阅，Destroy 退订）
             if (_deviceMonitor != null)
                 _deviceMonitor.DeviceChanged += OnHardwareDeviceChanged;
+
+            // 电源订阅：待机前主动断开，恢复后要求用户手动重连（AGENTS §3.2 生命周期配对）
+            if (_powerMonitor != null)
+            {
+                _powerMonitor.Suspending += OnSystemSuspending;
+                _powerMonitor.Resumed += OnSystemResumed;
+            }
 
             // 初始化命令。异步命令体一律经 AsyncCommandGuard.AsyncRun 包裹（AGENTS §14.3）：
             // Prism 9 DelegateCommand 无 Func<Task> 重载，async lambda 实为 async void，未守卫异常会逃逸到 UI 线程。
@@ -851,8 +866,8 @@ namespace Allinone.ViewModels
         public string BusLoadText => BusLoad < 0 ? StatPlaceholder : $"{BusLoad:F1}";
 
         /// <summary>
-        /// 自本次连接起累计收到的总线错误帧数（硬件级 ACK/位填充/CRC 等错误事件，
-        /// 与 TOSUN 官方工具的 ACK_error 计数行同语义）。-1 表示未连接/不支持。
+        /// 自本次连接起累计错误帧数（官方 cbsAllErrorFrame 增量；驱动不区分 RX/TX，
+        /// 也不提供 ACK/位填充/CRC 等错误子类型）。-1 表示未连接/统计不可用。
         /// 与总线统计同周期 2s 轮询刷新。
         /// </summary>
         public long ErrorFrameCount
@@ -868,8 +883,7 @@ namespace Allinone.ViewModels
         }
 
         /// <summary>
-        /// 本节点发送错误事件计数（TXERR 上升沿，单位为事件）；-1 表示不支持/未知。
-        /// 与总线错误帧计数分账，避免把对端错误算到本节点。
+        /// 本节点发送错误计数。TOSUN 当前不提供该指标，返回 -1（UI 显示占位符）。
         /// </summary>
         public long LocalTxErrorCount
         {
@@ -1774,6 +1788,153 @@ namespace Allinone.ViewModels
             _ = AsyncRescanChannelsOnDeviceChange();
         }
 
+        /// <summary>
+        /// 系统即将进入待机：停止周期发送并尽力断开总线，避免恢复后保留失效的“已连接”状态。
+        /// 使用同步调度确保停止发送在系统挂起前完成；断开本身有界等待，超时也不阻塞挂起。
+        /// </summary>
+        private void OnSystemSuspending(object? sender, EventArgs e)
+        {
+            if (Interlocked.Exchange(ref _systemPowerTransition, 1) != 0)
+                return;
+
+            // 待机通知到达后系统随时可能挂起：同步切到 UI 线程，先完成安全动作（停止周期发送）。
+            UiDispatcher.TryInvoke(HandleSystemSuspending, DispatcherPriority.Send);
+        }
+
+        private void HandleSystemSuspending()
+        {
+            int connected = _canManager.GetConnectedChannel();
+            bool wasConnected = IsBusOn || connected >= 0;
+            _resumeNeedsReconnect = wasConnected;
+
+            if (!wasConnected)
+            {
+                LogInfo("[CAN] 收到待机/显示器关闭信号，当前未连接总线");
+                return;
+            }
+
+            LogWarn("[CAN] 收到待机/显示器关闭信号，主动停止周期发送并断开总线");
+            try { StopPeriodic(); }
+            catch (Exception ex) { LogError(ex, "[CAN] 待机前停止周期发送异常"); }
+
+            _ = DisconnectForSystemSuspendAsync();
+        }
+
+        private async Task DisconnectForSystemSuspendAsync()
+        {
+            try
+            {
+                // 有界等待：驱动收尾慢时不阻塞系统挂起；后台任务会在恢复后继续完成。
+                await AsyncDisconnectBus().WaitAsync(TimeSpan.FromSeconds(2));
+                LogInfo("[CAN] 待机前断开总线完成");
+            }
+            catch (TimeoutException)
+            {
+                LogWarn("[CAN] 待机前断开总线超时，已标记为恢复后需重新连接");
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                LogError(ex, "[CAN] 待机前断开总线异常");
+            }
+        }
+
+        /// <summary>
+        /// 系统恢复：不自动重连、不恢复周期发送；刷新通道列表并提示用户手动 Bus On。
+        /// </summary>
+        private void OnSystemResumed(object? sender, EventArgs e)
+        {
+            Interlocked.Exchange(ref _systemPowerTransition, 0);
+            UiDispatcher.TryBeginInvoke(HandleSystemResumed, DispatcherPriority.Background);
+        }
+
+        private void HandleSystemResumed()
+        {
+            if (_resumeNeedsReconnect)
+            {
+                _resumeNeedsReconnect = false;
+
+                // 待机前断开可能因驱动挂起而超时：恢复后补做一次有界断开，避免残留假连接。
+                if (IsBusOn || _canManager.GetConnectedChannel() >= 0)
+                {
+                    _ = DisconnectAfterResumeAsync("[CAN] 系统已恢复，补做待机前未完成的断开");
+                    return;
+                }
+
+                LogWarn("[CAN] 系统已恢复，CAN 连接已在待机/显示器关闭前断开，请重新打开总线");
+                _ = AsyncRescanChannelsOnDeviceChange(force: true);
+                return;
+            }
+
+            bool wasConnected = IsBusOn || _canManager.GetConnectedChannel() >= 0;
+            if (!wasConnected)
+            {
+                LogInfo("[CAN] 系统已恢复，当前未连接总线");
+                return;
+            }
+
+            LogWarn("[CAN] 系统已恢复，正在校验 CAN 连接有效性");
+            _ = ValidateConnectionAfterResumeAsync();
+        }
+
+        /// <summary>
+        /// 恢复后连接健康检查：挂起通知缺失时界面可能仍显示“已连接”，
+        /// 以控制器状态查询确认连接是否真实可用；无法确认或查询失败则主动断开。
+        /// </summary>
+        private async Task ValidateConnectionAfterResumeAsync()
+        {
+            int channel = _canManager.GetConnectedChannel();
+            if (!IsBusOn || channel < 0)
+            {
+                await DisconnectAfterResumeAsync("[CAN] 恢复后发现连接状态不一致，主动断开");
+                return;
+            }
+
+            try
+            {
+                CanBusState state = await _canManager.AsyncGetBusState(channel)
+                    .WaitAsync(TimeSpan.FromSeconds(2));
+                if (state == CanBusState.Unknown)
+                {
+                    await DisconnectAfterResumeAsync(
+                        $"[CAN] 恢复后无法确认通道 {channel} 状态，主动断开");
+                    return;
+                }
+
+                LogInfo($"[CAN] 恢复后通道 {channel} 状态={state}，保持连接");
+            }
+            catch (TimeoutException)
+            {
+                await DisconnectAfterResumeAsync("[CAN] 恢复后连接校验超时，主动断开");
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                LogError(ex, "[CAN] 恢复后连接校验异常，主动断开");
+                await DisconnectAfterResumeAsync("[CAN] 恢复后连接校验异常，主动断开");
+            }
+        }
+
+        private async Task DisconnectAfterResumeAsync(string reason)
+        {
+            LogWarn(reason);
+            try
+            {
+                await AsyncDisconnectBus().WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (TimeoutException)
+            {
+                LogWarn("[CAN] 恢复后断开超时，已标记为需要重新连接");
+            }
+            catch (Exception ex) when (!FatalExceptionClassifier.IsFatal(ex))
+            {
+                LogError(ex, "[CAN] 恢复后断开异常");
+            }
+            finally
+            {
+                bool stillConnected = _canManager.GetConnectedChannel() >= 0;
+                _ = AsyncRescanChannelsOnDeviceChange(force: !stillConnected);
+            }
+        }
+
         private async Task AsyncRescanChannelsOnDeviceChange(bool force = false, CancellationToken ct = default)
         {
             // Interlocked 去重：一次重扫描在途时，后续插拔事件直接跳过。
@@ -2494,10 +2655,13 @@ namespace Allinone.ViewModels
         {
             string kindText = FormatBusErrorKindRaw(error);
 
-            // 未细分（SubtypeInferred）时无法可靠归因，标记“未定”，
-            // 避免把本节点发送引起的错误误标为“对端”。
+            // 未细分（SubtypeInferred）时无法确定具体错误类型，但方向来自官方 FProperties：
+            // 显示 RX / 本节点TX + “未定”，避免把 TX 错误帧误标为接收，也避免臆造“对端”。
             if (error.SubtypeInferred)
-                return $"{kindText} [未定]";
+            {
+                string inferredSource = error.IsTransmitError ? "本节点TX" : "RX";
+                return $"{kindText} [{inferredSource}/未定]";
+            }
 
             string source = error.IsTransmitError
                 ? "本节点TX"
@@ -3434,6 +3598,13 @@ namespace Allinone.ViewModels
                 // 退订硬件热插拔事件，防止 VM 销毁后回调泄漏（AGENTS.md 4.2/14.2 订阅退订配对）
                 if (_deviceMonitor != null)
                     _deviceMonitor.DeviceChanged -= OnHardwareDeviceChanged;
+
+                // 退订系统电源事件（与构造函数订阅配对）
+                if (_powerMonitor != null)
+                {
+                    _powerMonitor.Suspending -= OnSystemSuspending;
+                    _powerMonitor.Resumed -= OnSystemResumed;
+                }
 
                 // 停止超时清理定时器（与 OnNavigatedTo 的 StartStaleCleanupTimer 配对，页面生命周期收尾）
                 try { StopStaleCleanupTimer(); }

@@ -39,7 +39,8 @@ public class CanToolViewModelTests
     /// 经 <see cref="DispatcherHelper.InvokeAsync"/> 在 UI 线程构造(与后续 VM 状态写入同线程,避免跨线程状态竞态)。
     /// </summary>
     private Task<CanToolViewModel> CreateViewModelAsync(
-        IJ1939TransportReassembler? j1939Reassembler = null) =>
+        IJ1939TransportReassembler? j1939Reassembler = null,
+        ISystemPowerMonitor? powerMonitor = null) =>
         DispatcherHelper.InvokeAsync(() =>
         {
             _canManagerMock.SetupGet(m => m.CurrentHardwareType).Returns(CanHardwareType.TOSUN);
@@ -90,7 +91,7 @@ public class CanToolViewModelTests
                 .Returns(true);
 
             return new CanToolViewModel(_logMock.Object, _canManagerMock.Object,
-                j1939Reassembler: j1939Reassembler);
+                j1939Reassembler: j1939Reassembler, powerMonitor: powerMonitor);
         });
 
     #region 构造函数
@@ -517,7 +518,7 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [未定]");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [RX/未定]");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -528,6 +529,24 @@ public class CanToolViewModelTests
         vm.LastBusErrorText.Should().Be("Restart [本节点]");
         vm.GetRecentBusErrors().Should().HaveCount(4);
         vm.GetRecentBusErrors()[^1].Kind.Should().Be(CanBusErrorKind.Restart);
+    }
+
+    [Fact]
+    public async Task BusError_InferredErrorFrame_ShowsTxDirection()
+    {
+        var vm = await CreateViewModelAsync();
+
+        await DispatcherHelper.InvokeAsync(() =>
+            _canManagerMock.Raise(m => m.BusError += null, vm,
+                new CanBusError(0, 1, CanBusErrorKind.ErrorFrame, 0x81,
+                    ErrorFrameKind: CanErrorFrameKind.Other,
+                    IsTransmitError: true,
+                    SubtypeInferred: true)));
+
+        await Task.Delay(100);
+
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [本节点TX/未定]",
+            "TX 方向来自官方 FProperties，即使子类型未细分也必须正确标注方向");
     }
 
     #endregion
@@ -1360,6 +1379,100 @@ public class CanToolViewModelTests
         public void Attach(object handleSource) { }
         public void Detach() { }
         public void RaiseDeviceChanged() => DeviceChanged?.Invoke(this, new DeviceChangeEventArgs(DeviceChangeKind.TreeChanged, null, null, null, null));
+    }
+
+    private sealed class FakeSystemPowerMonitor : ISystemPowerMonitor
+    {
+        public event EventHandler? Suspending;
+        public event EventHandler? Resumed;
+        public void RaiseSuspending() => Suspending?.Invoke(this, EventArgs.Empty);
+        public void RaiseResumed() => Resumed?.Invoke(this, EventArgs.Empty);
+    }
+
+    [Fact]
+    public async Task SystemResume_UnknownBusState_DisconnectsBus()
+    {
+        var power = new FakeSystemPowerMonitor();
+        var vm = await CreateViewModelAsync(powerMonitor: power);
+
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
+        _canManagerMock.Setup(m => m.AsyncGetBusState(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CanBusState.Unknown);
+        _canManagerMock.Setup(m => m.AsyncDisconnectChannel(0, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _canManagerMock.Setup(m => m.RefreshAvailableChannels())
+            .Returns(new List<CanChannelInfo>());
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = true);
+        await DispatcherHelper.InvokeAsync(() => power.RaiseResumed());
+
+        await WaitForAsync(() => !vm.IsBusOn, TimeSpan.FromSeconds(3));
+
+        _canManagerMock.Verify(m => m.AsyncDisconnectChannel(0, It.IsAny<CancellationToken>()), Times.Once,
+            "恢复后无法确认通道状态时必须主动断开，避免保留假连接");
+    }
+
+    [Fact]
+    public async Task SystemResume_HealthyBusState_KeepsConnection()
+    {
+        var power = new FakeSystemPowerMonitor();
+        var vm = await CreateViewModelAsync(powerMonitor: power);
+
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(0);
+        _canManagerMock.Setup(m => m.AsyncGetBusState(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CanBusState.ErrorActive);
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = true);
+        await DispatcherHelper.InvokeAsync(() => power.RaiseResumed());
+        await Task.Delay(150);
+
+        vm.IsBusOn.Should().BeTrue("恢复后控制器状态正常时应保持连接");
+        _canManagerMock.Verify(m => m.AsyncDisconnectChannel(0, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void SuspendResumePowerMonitor_RegistersAndDisposes()
+    {
+        var log = new Mock<ILogService>(MockBehavior.Loose);
+        var monitor = new Allinone.Services.Can.Hardware.SuspendResumePowerMonitor(log.Object);
+        monitor.Dispose();
+
+        log.Verify(
+            l => l.Warn(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+            Times.Never,
+            "PowerRegisterSuspendResumeNotification 应在本机注册成功");
+    }
+
+    [Fact]
+    public async Task SystemSuspend_DisconnectsBus_AndResume_DoesNotAutoReconnect()
+    {
+        var power = new FakeSystemPowerMonitor();
+        var vm = await CreateViewModelAsync(powerMonitor: power);
+
+        int connected = 0;
+        bool disconnected = false;
+        _canManagerMock.Setup(m => m.GetConnectedChannel()).Returns(() => connected);
+        _canManagerMock.Setup(m => m.AsyncDisconnectChannel(0, It.IsAny<CancellationToken>()))
+            .Callback(() => { disconnected = true; connected = -1; })
+            .Returns(Task.CompletedTask);
+        _canManagerMock.Setup(m => m.RefreshAvailableChannels())
+            .Returns(new List<CanChannelInfo>());
+
+        await DispatcherHelper.InvokeAsync(() => vm.IsBusOn = true);
+        await DispatcherHelper.InvokeAsync(() => power.RaiseSuspending());
+
+        await WaitForAsync(() => disconnected && !vm.IsBusOn, TimeSpan.FromSeconds(3));
+
+        _canManagerMock.Verify(m => m.AsyncDisconnectChannel(0, It.IsAny<CancellationToken>()), Times.Once);
+        vm.IsBusOn.Should().BeFalse("待机前必须主动断开总线，避免恢复后保留失效连接");
+
+        await DispatcherHelper.InvokeAsync(() => power.RaiseResumed());
+        await Task.Delay(150);
+
+        _canManagerMock.Verify(
+            m => m.AsyncConnectChannelDetailed(It.IsAny<CanChannelConfig>(), It.IsAny<CancellationToken>()),
+            Times.Never,
+            "系统恢复后不得自动重连，必须由用户手动打开总线");
     }
 
     [Fact]

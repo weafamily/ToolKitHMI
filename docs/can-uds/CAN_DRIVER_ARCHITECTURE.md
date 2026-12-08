@@ -196,7 +196,7 @@ AsyncSend / AsyncSendFrame
 - `CanMessageSubject` 为每个观察者维护独立有界队列（4096 帧）与消费任务，慢消费者只阻塞自己。
 - 报文与状态通知共用同一队列，保持 FIFO；单观察者异常逐条隔离，不影响其他观察者。
 - 队列溢出只丢弃该观察者的帧，状态通知不因限额丢弃；丢弃数可观测。
-- `RxLivenessWatchdog` 默认关闭，仅在通道收到首帧后开始计时，用于发现厂商回调静默失联。
+- `RxLivenessWatchdog` 默认 10 秒（`ALLINONE_TOSUN_RX_WATCHDOG_MS` 可覆盖，0 表示关闭），仅在通道收到首帧后开始计时，用于发现厂商回调静默失联。
 
 ### 4.6 诊断、热插拔与周边能力
 

@@ -87,7 +87,7 @@ TOSUN 的 USB 注销失败时保留原委托并忽略其事件；重连前重试
 | DLC | 数据长度码，决定本报文携带的字节数 |
 | 扩展帧 | 29 位标识符帧；与 11 位标准帧互斥，由 `SendIsExtended` 控制 |
 | 总线负载 | 总线占用率百分比；查询不可用时为 `-1` |
-| 错误帧 | 控制器累计接收错误帧计数；不可用时为 `-1` |
+| 错误帧 | 官方 `cbsAllErrorFrame` 累计增量（含 RX/TX，驱动不细分错误类型）；不可用时为 `-1` |
 | TCS | `TaskCompletionSource`，发送队列用它向调用方回报每条报文的结果 |
 | 空对象 | `NullCanService`，无硬件时的降级实现，不抛异常、返回安全默认值 |
 
@@ -313,7 +313,7 @@ sequenceDiagram
 
 `StartStatisticsTimer` 周期调用 `AsyncQueryBusLoad` / `AsyncQueryErrorFrameCount`；异常（非 `OperationCanceledException`）记为 Warn 并把对应值置 `-1`。
 
-两种硬件都实现了统计接口：Kvaser 基于 `canRequestBusStatistics` 采样计算负载、用错误帧计数差分；TOSUN 在库不可用或未连接时直接返回 `-1.0` / `-1L`，连接后错误帧计数取自 `_rxErrorFrameCount`。因此 `--` 的完整判定条件是：值为 `-1`（未连接、库不可用、查询失败三者之一）。
+两种硬件都实现了统计接口：Kvaser 基于 `canRequestBusStatistics` 采样计算负载、用错误帧计数差分；TOSUN 在库不可用或未连接时直接返回 `-1.0` / `-1L`，连接后错误帧计数优先取自官方 `cbsAllErrorFrame` 增量，统计不稳定时回退回调计数并标注“估算”。因此 `--` 的完整判定条件是：值为 `-1`（未连接、库不可用、统计未就绪/查询失败）。
 
 **G. 热插拔**
 

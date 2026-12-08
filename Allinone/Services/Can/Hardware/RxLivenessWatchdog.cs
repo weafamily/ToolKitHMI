@@ -10,7 +10,7 @@ namespace Allinone.Services.Can.Hardware
     /// <para>
     /// 设计约束：
     /// <list type="bullet">
-    /// <item>默认关闭（超时 ≤0）；空闲总线场景下开启会产生误报，需按测试台场景显式启用。</item>
+    /// <item>默认 10 秒；空闲总线场景下可能产生误报，需按测试台场景通过环境变量调整。</item>
     /// <item>仅当通道收到首帧后才开始计时（<see cref="Arm"/> 只清零），因此完全静默的通道不会误报。</item>
     /// <item>热路径 <see cref="Touch"/> 为无锁 Volatile 写，可在原生接收回调内直接调用。</item>
     /// <item>每个超时事件只上报一次：<see cref="Evaluate"/> 触发前先解除武装。</item>

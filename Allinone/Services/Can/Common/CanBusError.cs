@@ -91,7 +91,7 @@ namespace Allinone.Services.Can.Common
     /// </param>
     /// <param name="Snapshot">事件发生时刻的控制器快照（P1；不可用时为 <c>null</c>）。</param>
     /// <param name="RawStatusFlags">控制器状态标志（canSTAT_*）；消息事件为 0</param>
-    /// <param name="RawId">驱动返回的原始 ID（错误帧时为 SJA1000 错误码载体；未记录为 null）</param>
+    /// <param name="RawId">驱动返回的原始 ID/保留字段；TOSUN 错误帧不保证其语义，未记录为 null</param>
     public sealed record CanBusError(
         int Channel,
         long TimestampUs,

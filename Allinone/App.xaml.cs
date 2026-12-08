@@ -449,6 +449,10 @@ namespace Allinone
             // 硬件热插拔监视器（WM_DEVICECHANGE）：MainWindow 挂接窗口句柄，CanToolViewModel 订阅重扫描
             containerRegistry.RegisterSingleton<IHardwareDeviceMonitor, WpfDeviceChangeMonitor>();
 
+            // 系统电源监视器（待机/恢复）：CanToolViewModel 在待机前主动断开，恢复后要求手动重连
+            // 使用 PowerRegisterSuspendResumeNotification，覆盖 Modern Standby（连接待机）场景
+            containerRegistry.RegisterSingleton<ISystemPowerMonitor, SuspendResumePowerMonitor>();
+
             // P0：Trace 录制与 J1939 重组（页面级瞬时实例：录制器随页面生命周期）
             containerRegistry.Register<ICanTraceRecorder, CanTraceRecorder>();
             containerRegistry.Register<IJ1939TransportReassembler, J1939TransportReassembler>();
