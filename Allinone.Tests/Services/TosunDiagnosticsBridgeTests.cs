@@ -169,11 +169,9 @@ namespace Allinone.Tests.Services
             finally { remove.Invoke(service, [success]).Should().Be(true); }
         }
 
-        [Fact]
+        [NativeHardwareFact]
         public void Unconnected_DoesNotDeclareDiagnosticsCapabilities()
         {
-            if (NativeCanTestGate.SkipNativeServices) return;
-
             using var service = new TosunCanService();
 
             service.Capabilities.Supports(CanCapabilities.BusState).Should().BeFalse(
@@ -182,11 +180,9 @@ namespace Allinone.Tests.Services
                 "未探测到错误计数变量时不得声明 ErrorCounters");
         }
 
-        [Fact]
+        [NativeHardwareFact]
         public void Unconnected_StillDeclaresBaselineCapabilities()
         {
-            if (NativeCanTestGate.SkipNativeServices) return;
-
             using var service = new TosunCanService();
 
             service.Capabilities.Supports(CanCapabilities.ClassicCan).Should().BeTrue();
@@ -194,11 +190,9 @@ namespace Allinone.Tests.Services
             service.Capabilities.Supports(CanCapabilities.ErrorFrameCount).Should().BeTrue();
         }
 
-        [Fact]
+        [NativeHardwareFact]
         public async Task Unconnected_QueriesReturnUnknownAndNull()
         {
-            if (NativeCanTestGate.SkipNativeServices) return;
-
             using var service = new TosunCanService();
 
             (await service.AsyncGetBusState(0)).Should().Be(CanBusState.Unknown);
@@ -231,11 +225,9 @@ namespace Allinone.Tests.Services
             Derive(new CanErrorCounters(255, 0)).Should().Be(CanBusState.BusOff);
         }
 
-        [Fact]
+        [NativeHardwareFact]
         public async Task ErrorFrameCount_IsPerChannel_AndResetIsIsolated()
         {
-            if (NativeCanTestGate.SkipNativeServices) return;
-
             using var service = new TosunCanService();
             var type = typeof(TosunCanService);
             type.GetField("_isGloballyConnected", BindingFlags.NonPublic | BindingFlags.Instance)!

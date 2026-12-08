@@ -327,4 +327,42 @@ public class CanMessageFormatterTests
     }
 
     #endregion
+
+    #region TryParseHexId（R-01：区分解析失败与合法值 0）
+
+    [Theory]
+    [InlineData("0", 0u)]
+    [InlineData("0x000", 0u)]
+    [InlineData("7FF", 0x7FFu)]
+    [InlineData("0x7ff", 0x7FFu)]
+    [InlineData("1FFFFFFF", 0x1FFFFFFFu)]
+    [InlineData("0x1FFFFFFF", 0x1FFFFFFFu)]
+    public void TryParseHexId_ValidInput_ReturnsTrueAndValue(string input, uint expectedId)
+    {
+        CanMessageFormatter.TryParseHexId(input, out var id).Should().BeTrue();
+        id.Should().Be(expectedId);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    [InlineData("0x")]
+    [InlineData("XYZ")]
+    [InlineData("0xGG")]
+    [InlineData("100000000")] // 超出 uint 上限
+    public void TryParseHexId_InvalidInput_ReturnsFalse(string? input)
+    {
+        CanMessageFormatter.TryParseHexId(input, out var id).Should().BeFalse();
+        id.Should().Be(0u);
+    }
+
+    [Fact]
+    public void ParseHexId_InvalidInput_KeepsZeroFallbackForExistingCallers()
+    {
+        CanMessageFormatter.ParseHexId("").Should().Be(0u);
+        CanMessageFormatter.ParseHexId("XYZ").Should().Be(0u);
+    }
+
+    #endregion
 }

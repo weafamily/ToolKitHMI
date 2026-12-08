@@ -238,9 +238,12 @@ namespace Allinone.Services.Uds.Adapter
             bool effectiveBrs = effectiveCanFd && bitRateSwitch;
             // 扩展标志必须显式透传：驱动层已不再按 Id > 0x7FF 推断，
             // 漏传会让 29 位 ID 帧被当作标准帧下发（Kvaser 直接 canERR_PARAM，TOSUN 发错帧格式）。
+            // 超时语义不明确（可能已入硬件队列、仅确认超时）：诊断请求非幂等，
+            // 禁止驱动层自动重发，避免同一请求重复上总线触发 ECU 副作用。
             var msg = new CanMessage(0, (byte)_channel, canId, data, CanDirectionType.Tx,
                 effectiveCanFd ? CanFrameFormat.CANFD : CanFrameFormat.CAN,
-                isCanFd: effectiveCanFd, bitRateSwitch: effectiveBrs, isExtended: isExtended);
+                isCanFd: effectiveCanFd, bitRateSwitch: effectiveBrs, isExtended: isExtended,
+                allowTimeoutRetry: false);
             LogDebug($"[Adapter] TX CAN ID=0x{canId:X} [{data.Length}字节]" +
                         (effectiveCanFd ? " FD" : "") + (effectiveBrs ? " BRS" : "") +
                         (isExtended ? " EXT" : "") +

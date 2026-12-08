@@ -110,20 +110,29 @@ namespace Allinone.Services.Can.Common
         }
 
         /// <summary>
+        /// 尝试解析十六进制字符串为 uint，并区分"解析失败"与"合法值 0"。
+        /// 支持 "0x" 前缀（大小写不敏感）与无前缀；空字符串、null、非法字符、超出 uint 均返回 false。
+        /// </summary>
+        public static bool TryParseHexId(string? hex, out uint id)
+        {
+            id = 0;
+            if (string.IsNullOrWhiteSpace(hex)) return false;
+
+            var text = hex.Trim();
+            if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                text = text[2..];
+            if (text.Length == 0) return false;
+
+            return uint.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out id);
+        }
+
+        /// <summary>
         /// 解析十六进制字符串为 uint。
         /// 支持 "0x" 前缀(大小写不敏感)、无前缀、空字符串、null。
-        /// 解析失败返回 0,与原 CanToolViewModel.ParseHexId 行为一致。
+        /// 解析失败返回 0（仅为兼容既有调用方；需要区分失败时使用 <see cref="TryParseHexId"/>）。
         /// 支持最高 29 位 CAN ID(0x1FFFFFFF)。
         /// </summary>
-        public static uint ParseHexId(string? hex)
-        {
-            if (string.IsNullOrEmpty(hex)) return 0;
-            hex = hex.Trim();
-            if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-                hex = hex[2..];
-
-            return uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var id) ? id : 0;
-        }
+        public static uint ParseHexId(string? hex) => TryParseHexId(hex, out var id) ? id : 0;
 
         /// <summary>
         /// 解析空格分隔的十六进制字符串为字节数组。

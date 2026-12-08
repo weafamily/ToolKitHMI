@@ -16,6 +16,10 @@ namespace Allinone.Tests.Services
     /// </summary>
     internal static class NativeCanTestGate
     {
+        /// <summary>原生用例被跳过时展示给测试报告的原因。</summary>
+        public const string SkipReason =
+            "需要原生 CAN 硬件与厂商运行时；设置 ALLINONE_TEST_NATIVE_CAN=1 后运行";
+
         public static bool Enabled { get; } =
             string.Equals(
                 Environment.GetEnvironmentVariable("ALLINONE_TEST_NATIVE_CAN"),
@@ -24,12 +28,13 @@ namespace Allinone.Tests.Services
 
         public static bool SkipNativeServices => !Enabled;
 
-        public static bool ShouldSkip(Type driverType)
+        /// <summary>是否为依赖厂商运行时的驱动实现（按类型名判定，避免加载原生库探测）。</summary>
+        public static bool IsNative(Type driverType)
         {
-            if (Enabled) return false;
-
             return driverType.Name.Contains("Tosun", StringComparison.OrdinalIgnoreCase)
                 || driverType.Name.Contains("Kvaser", StringComparison.OrdinalIgnoreCase);
         }
+
+        public static bool ShouldSkip(Type driverType) => !Enabled && IsNative(driverType);
     }
 }

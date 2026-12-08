@@ -163,6 +163,32 @@ namespace Allinone.Tests.Services
             }
         }
 
+        [Fact]
+        public async Task SendAsync_UsesNonRetryableTimeoutSemantics()
+        {
+            // R-03：诊断请求非幂等，超时语义不明确时不得让驱动自动重发，避免同一请求重复上总线。
+            var canMock = new Mock<ICanServiceManager>(MockBehavior.Loose);
+            CanMessage? captured = null;
+            canMock.Setup(m => m.AsyncSendFrame(It.IsAny<CanMessage>(), It.IsAny<CanSendOptions>(), It.IsAny<CancellationToken>()))
+                .Callback<CanMessage, CanSendOptions, CancellationToken>((msg, _, _) => captured = msg)
+                .ReturnsAsync(CanSendResult.Ok());
+
+            var adapter = new CanControllerAdapter(canMock.Object);
+            adapter.Open(0, 0x7E0, RxId);
+
+            try
+            {
+                await adapter.AsyncSend(0x7E0, new byte[] { 0x02, 0x10, 0x03 }, isExtended: false);
+
+                captured.Should().NotBeNull();
+                captured!.AllowTimeoutRetry.Should().BeFalse();
+            }
+            finally
+            {
+                adapter.Close();
+            }
+        }
+
         [Theory]
         [InlineData(CanSendStatus.NotConnected, "未连接")]
         [InlineData(CanSendStatus.QueueFull, "队列已满")]
