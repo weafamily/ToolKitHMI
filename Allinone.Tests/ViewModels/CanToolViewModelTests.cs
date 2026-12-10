@@ -518,7 +518,8 @@ public class CanToolViewModelTests
 
         await Task.Delay(300);
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [RX/未定]");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [方向未定]",
+            "驱动不提供方向时不得把未知方向显示为 RX");
 
         await DispatcherHelper.InvokeAsync(() =>
             _canManagerMock.Raise(m => m.BusError += null, vm,
@@ -545,8 +546,8 @@ public class CanToolViewModelTests
 
         await Task.Delay(100);
 
-        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [本节点TX/未定]",
-            "TX 方向来自官方 FProperties，即使子类型未细分也必须正确标注方向");
+        vm.LastBusErrorText.Should().Be("ErrorFrame/Other(inferred) [本节点TX]",
+            "子类型未细分但方向已由错误码确证时必须保留本节点TX");
     }
 
     #endregion
@@ -647,6 +648,23 @@ public class CanToolViewModelTests
         vm.ErrorFrameText.Should().Be("5 / --");
         _canManagerMock.Verify(m => m.AsyncGetErrorFrameCountDetail(0, It.IsAny<CancellationToken>()),
             Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task QueryErrorFrameCount_EventReportingSuppressed_ShowsUnavailableHint()
+    {
+        var vm = await CreateViewModelAsync();
+        _canManagerMock.Setup(m => m.AsyncGetErrorFrameCountDetail(0, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanErrorFrameCount(
+                5L, CanErrorFrameCountSource.Statistics, EventReportingSuppressed: true));
+
+        Task? queryTask = null;
+        await DispatcherHelper.InvokeAsync(() => { queryTask = InvokeQueryErrorFrameCountAsync(vm, 0); });
+        await queryTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => vm.ErrorFrameCount == 5, TimeSpan.FromSeconds(5));
+
+        vm.LastBusErrorText.Should().Be("驱动未提供错误帧条目",
+            "上报开关失败时计数仍可用但没有事件明细，必须说明原因");
     }
 
     [Fact]

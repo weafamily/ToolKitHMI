@@ -51,10 +51,15 @@ namespace Allinone.Tests.Services
             service.EmitBusError(error);
 
             subscriberCalled.Should().BeFalse();
-            log.Verify(l => l.Warn(
-                    It.Is<string>(s => s.Contains("总线错误累计 1 次")),
+            // 错误总数统一以驱动统计（errFrame）为准：基类只记一条首次事件 Info，
+            // 不再输出“累计 N 次”的 Warn，避免两个计数口径互相矛盾。
+            log.Verify(l => l.Info(
+                    It.Is<string>(s => s.Contains("总线错误事件（首次）")),
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
                 Times.Once);
+            log.Verify(l => l.Warn(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Never);
         }
 
         /// <summary>可测子类：暴露 RunNative 门卫与 DisposeCore 时机断言。</summary>
@@ -301,7 +306,7 @@ namespace Allinone.Tests.Services
         }
 
         [Fact]
-        public void BusError_LogsFirstOccurrenceOnlyUntilSamplingInterval()
+        public void BusError_FirstOccurrenceLogsInfoOnce_WithoutCumulativeWarn()
         {
             var logMock = new Mock<ILogService>();
             using var svc = new FakeHardwareService(logMock.Object);
@@ -310,9 +315,14 @@ namespace Allinone.Tests.Services
             svc.EmitBusError(new CanBusError(0, 200, CanBusErrorKind.ErrorFrame, 0x2));
 
             logMock.Verify(
-                l => l.Warn(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                l => l.Info(It.Is<string>(s => s.Contains("总线错误事件（首次）")),
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
                 Times.Once,
-                "首次错误必须记 Warn，采样间隔内后续错误不重复刷屏");
+                "首次错误记一条 Info 明细；采样间隔内后续错误不重复刷屏");
+            logMock.Verify(
+                l => l.Warn(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()),
+                Times.Never,
+                "错误总数以 errFrame 统计为准，基类不得再输出“累计 N 次”Warn");
         }
 
         [Fact]

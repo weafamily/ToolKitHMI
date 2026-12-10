@@ -1131,6 +1131,25 @@ namespace Allinone.Tests.Services
             quiescent.Should().BeTrue("无在途回调时可正常释放");
         }
 
+        [Fact]
+        public void BusState_FromStatusFlags_MapsEachState()
+        {
+            KvaserCanService.ResolveBusStateFromFlags(0x8).Should().Be(CanBusState.ErrorActive);
+            KvaserCanService.ResolveBusStateFromFlags(0x4).Should().Be(CanBusState.ErrorWarning);
+            KvaserCanService.ResolveBusStateFromFlags(0x1).Should().Be(CanBusState.ErrorPassive);
+            KvaserCanService.ResolveBusStateFromFlags(0x2).Should().Be(CanBusState.BusOff);
+        }
+
+        [Fact]
+        public void BusState_WithoutUsableStatusFlags_IsUnknown_NotDerivedFromCounters()
+        {
+            // 官方 Bus Errors 指南：错误计数器可能是推算值；状态只能由 canReadStatus 给出。
+            KvaserCanService.ResolveBusStateFromFlags(-1).Should().Be(CanBusState.Unknown,
+                "状态位不可用时不得用 TEC/REC 反推状态");
+            KvaserCanService.ResolveBusStateFromFlags(0).Should().Be(CanBusState.Unknown,
+                "没有任何已知状态位时不得猜 ErrorActive");
+        }
+
         /// <summary>仅收集报文，用于验证接收循环是否丢帧。</summary>
         private sealed class CollectingObserver : ICanMessageObserver        {
             private readonly Action<CanMessage> _onMessage;
