@@ -661,8 +661,10 @@ namespace Allinone.Services.Can.Hardware
 
         /// <summary>发布一条结构化总线错误；无订阅者时开销可忽略。</summary>
         /// <remarks>
-        /// 日志采样：首次出现与每 <see cref="BusErrorLogInterval"/> 次各写一条 Warn，
-        /// 即使 UI 未展示错误帧，也能从日志追溯类型/通道/时间/原始错误码。
+        /// 日志口径：首次事件写一条 Info（完整类型/通道/时间/原始标志），
+        /// 之后每 <see cref="BusErrorLogInterval"/> 次写一条 Debug。
+        /// 不输出“累计 N 次”的 Warn——错误帧总数统一以驱动统计（errFrame）为准，
+        /// 避免与统计增量日志产生两个互相矛盾的数量口径。
         /// </remarks>
         protected void FireBusError(CanBusError error)
         {
@@ -674,13 +676,17 @@ namespace Allinone.Services.Can.Hardware
                 string raw = $"消息标志=0x{error.RawMessageFlags:X}"
                     + (error.RawStatusFlags != 0 ? $" 状态标志=0x{error.RawStatusFlags:X}" : string.Empty)
                     + (error.RawId is uint rawId ? $" 错误帧ID=0x{rawId:X}" : string.Empty);
-                Log?.Warn($"[{GetType().Name}] 总线错误累计 {total} 次 | 类型={error.Kind} " +
+                string line = $"[{GetType().Name}] 总线错误事件{(total == 1 ? "（首次）" : $" #{total}")} | 类型={error.Kind} " +
                           (error.ErrorFrameKind == CanErrorFrameKind.None ? string.Empty
                               : $"子类型={error.ErrorFrameKindText} ") +
                           (error.IsTransmitError ? "方向=TX " : string.Empty) +
                           $"通道={error.Channel} 时间戳={error.TimestampUs}us " +
                           raw +
-                          (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
+                          (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}");
+                if (total == 1)
+                    Log?.Info(line);
+                else
+                    Log?.Debug(line);
             }
 
             // P2-1：同时按子类型累计，便于指标快照区分 ACK/CRC/位错误等

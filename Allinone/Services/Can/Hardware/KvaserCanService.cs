@@ -175,6 +175,9 @@ namespace Allinone.Services.Can.Hardware
             /// <summary>连接时 canIOCTL_SET_TXACK 是否成功；失败则 WaitForAck 降级为 Queued。</summary>
             public bool TxAckEnabled { get; set; }
 
+            /// <summary>错误帧事件上报开关是否失败（失败时只有统计计数，没有错误帧条目）。</summary>
+            public bool ErrorFrameReportingSuppressed;
+
             /// <summary>是否已加入服务级 Kvaser Time Domain（关闭时需移出）。</summary>
             public bool InTimeDomain { get; set; }
 
@@ -367,11 +370,9 @@ namespace Allinone.Services.Can.Hardware
         private static extern int canIoCtlNative(int handle, uint func, ref int arg, uint buflen);
 
         // ── 原生 canReadErrorCounters 直通（P/Invoke）：规避包装层封送疑点 ──
-        // 14:54 复测：总线出现 16 个错误帧但 TEC 全程读 0——若 16 帧全部源于自身
-        // 发送未获 ACK 的重传，TEC 应达 128 且按 10fps 衰减（首心跳应见 ~119）。
-        // 该矛盾指向两种可能：错误帧来自其它节点，或包装层 canReadErrorCounters
-        // 内部封送存在与 canIoCtl 同类缺陷导致恒读 0。原生直通消除后一变量，
-        // 使 TEC 成为可采信的"自身发送错误"判据。
+        // 官方 Bus Errors 指南明确：并非所有 CAN 控制器都开放错误计数器，CANlib 可能
+        // 返回推算值（educated guess），且没有 API 能区分真假。因此本适配层把
+        // TEC/REC 仅当作“驱动返回值”展示，不得据此推断错误来源或本节点是否发送失败。
         [DllImport("canlib32.dll", EntryPoint = "canReadErrorCounters")]
         private static extern int canReadErrorCountersNative(int handle, out int txErr, out int rxErr, out int overErr);
 
@@ -708,7 +709,8 @@ namespace Allinone.Services.Can.Hardware
                     var errFramesResult = canIoCtlNative(
                         handle, CANIOCTL_SET_ERROR_FRAMES_REPORTING, ref errFramesArg, sizeof(int));
                     if (errFramesResult != (int)Canlib.canStatus.canOK)
-                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启错误帧上报失败: {errFramesResult}（RX ACK Error 计数将不可用）");
+                        _log?.Warn($"[Kvaser] 通道 {config.ChannelNumber} 开启错误帧事件上报失败: {errFramesResult}"
+                            + "（统计 errFrame 仍可用，但不会产生错误帧条目/Last Bus Error 事件）");
 
                     // 阶段 4：只听模式——在 canBusOn 之前把输出驱动器切到 SILENT（不发送 ACK）。
                     // 普通模式显式切回 NORMAL，避免复用句柄时残留静默状态。
@@ -744,7 +746,9 @@ namespace Allinone.Services.Can.Hardware
                         Cts = new CancellationTokenSource(),
                         TimerScaleUs = timerScaleUs,
                         // TXACK 同时用于 UI 发送回显与 WaitForAck 确认；开启失败则 WaitForAck 降级 Queued。
-                        TxAckEnabled = txackResult == (int)Canlib.canStatus.canOK
+                        TxAckEnabled = txackResult == (int)Canlib.canStatus.canOK,
+                        // 上报开关失败：统计计数仍可用，但不会产生错误帧条目/Last Bus Error 事件。
+                        ErrorFrameReportingSuppressed = errFramesResult != (int)Canlib.canStatus.canOK
                     };
                     int ch = config.ChannelNumber;
                     lock (_channels)
@@ -1726,9 +1730,9 @@ namespace Allinone.Services.Can.Hardware
                                     // 错误帧条目的 flags 也必须是合法组合：
                                     // 官方《Bus Errors》只保证“ERROR_FRAME 置位、id/DLC/data 未定义”，
                                     // 但 canstat.h 对 canMSG_* / canMSGERR_* 各位的语义有互斥约束。
-                                    // 实测驱动会偶发返回同时置位 FD/TX 专用位/多个错误类型位的条目；
-                                    // 硬件统计（errFrame/TEC/REC/状态）证明当时并无总线错误，
-                                    // 这类条目必须丢弃并计数，否则 UI 的 Last Bus Error / Kinds 会虚增。
+                                    // 驱动可能返回同时置位 FD/TX 专用位/多个错误类型位的条目；这类组合
+                                    // 按位定义不自洽，丢弃并计数（badErrEntry），但不据此推断总线是否
+                                    // 发生错误（错误计数器可能是推算值，见官方 Bus Errors 指南）。
                                     if (!IsPlausibleErrorFrame(flags))
                                     {
                                         long bad = Interlocked.Increment(ref rt.MalformedErrorEntries);
@@ -1792,12 +1796,17 @@ namespace Allinone.Services.Can.Hardware
                                 if (hasMessageError)
                                 {
                                     var messageError = ClassifyMessageErrorFlags(flags);
+                                    // 文本只描述驱动实际给出的位，不再断言“通常为接收溢出”：
+                                    // 同一分支也可能是 STUFF/FORM/CRC/BIT，或驱动未细分的未知位。
+                                    string messageErrorDetail = messageError.Subtype == CanErrorFrameKind.None
+                                        ? $"消息标志含错误位（flags=0x{unchecked((uint)flags):X}，驱动未细分）；该帧仍按正常报文处理"
+                                        : $"消息标志含错误位（{messageError.Subtype}，驱动值）；该帧仍按正常报文处理";
                                     FireBusError(new CanBusError(
                                         channel,
                                         ResolveEventTimestampUs(rt, timestamp),
                                         messageError.Kind,
                                         unchecked((uint)flags),
-                                        "消息标志包含错误位（通常为接收溢出），该帧仍按正常报文处理",
+                                        messageErrorDetail,
                                         ErrorFrameKind: messageError.Subtype,
                                         Snapshot: BuildControllerSnapshot(channel),
                                         RawId: unchecked((uint)id)));
@@ -2205,8 +2214,8 @@ namespace Allinone.Services.Can.Hardware
         ///  • 只能随 TXNACK 出现的 ABL(0x04000000)、只能随 TXACK 出现的 LOCAL_TXACK(0x10000000)；
         ///  • 未定义位 0x00800000 / 0x40000000 / 0x80000000，以及 SWC 唤醒位 0x8；
         ///  • 多个互斥错误类型同时置位（STUFF/FORM/CRC/位错误至多一个；overrun 位与其正交可共存）。
-        /// 实测驱动会偶发返回同时置位上述多位、且硬件统计 errFrame/TEC/REC 均无变化的条目，
-        /// 属于驱动层异常条目而非总线错误，必须丢弃，避免 UI 事件与硬件计数背离。
+        /// 驱动返回的条目若同时置位上述多位，按位定义不自洽，丢弃并计入 badErrEntry，
+        /// 避免 UI 事件虚增；该过滤不用于推断总线是否发生错误（计数器可能是推算值）。
         /// </para>
         /// </summary>
         private static bool IsPlausibleErrorFrame(int flags)
@@ -2943,34 +2952,24 @@ namespace Allinone.Services.Can.Hardware
             }
         }
 
-        /// <summary>优先用 canReadStatus 状态位，不可用时回退到 TEC/REC 阈值推算。</summary>
-        private static CanBusState ResolveBusState(BusStatsSampler sampler)
+        /// <summary>
+        /// 总线状态只由 canReadStatus 的状态位决定（官方唯一状态来源）。
+        /// 状态位不可用、或未包含任何已知状态位时返回 <see cref="CanBusState.Unknown"/>，
+        /// 不再用 TEC/REC 阈值反推——计数器可能是推算值（官方 Bus Errors 指南）。
+        /// </summary>
+        internal static CanBusState ResolveBusStateFromFlags(long statusFlags)
         {
-            long flags = sampler.LastStatusFlags;
-            if (flags >= 0)
-            {
-                if ((flags & CanStatBusOff) != 0) return CanBusState.BusOff;
-                if ((flags & CanStatErrorPassive) != 0) return CanBusState.ErrorPassive;
-                if ((flags & CanStatErrorWarning) != 0) return CanBusState.ErrorWarning;
-                if ((flags & CanStatErrorActive) != 0) return CanBusState.ErrorActive;
-            }
-
-            return DeriveBusState(sampler);
-        }
-
-        /// <summary>按 TEC/REC 阈值推算状态（状态位不可用时的兜底）：96 警告、128 被动、255 视为总线关闭。</summary>
-        private static CanBusState DeriveBusState(BusStatsSampler sampler)
-        {
-            if (!sampler.HasErrorCounters)
+            if (statusFlags < 0)
                 return CanBusState.Unknown;
-
-            int tec = sampler.LastTec;
-            int rec = sampler.LastRec;
-            if (tec >= 255) return CanBusState.BusOff;
-            if (tec >= 128 || rec >= 128) return CanBusState.ErrorPassive;
-            if (tec >= 96 || rec >= 96) return CanBusState.ErrorWarning;
-            return CanBusState.ErrorActive;
+            if ((statusFlags & CanStatBusOff) != 0) return CanBusState.BusOff;
+            if ((statusFlags & CanStatErrorPassive) != 0) return CanBusState.ErrorPassive;
+            if ((statusFlags & CanStatErrorWarning) != 0) return CanBusState.ErrorWarning;
+            if ((statusFlags & CanStatErrorActive) != 0) return CanBusState.ErrorActive;
+            return CanBusState.Unknown;
         }
+
+        private static CanBusState ResolveBusState(BusStatsSampler sampler) =>
+            ResolveBusStateFromFlags(sampler.LastStatusFlags);
 
         /// <summary>读取通道对应的统计采样器（持 _channels 锁，通道未连接返回 null）。</summary>
         private BusStatsSampler? FindSampler(int channel)
@@ -3099,23 +3098,26 @@ namespace Allinone.Services.Can.Hardware
                         try
                         {
                             int countersStatus = RunNative(channel, () => canReadErrorCountersNative(rt.Handle, out tec, out rec, out ovr));
-                            // 阶段 2B：缓存到采样器，供 AsyncGetBusState / AsyncGetErrorCounters 读取
-                            sampler.LastTec = tec;
-                            sampler.LastRec = rec;
-                            sampler.LastOverrun = ovr;
-                            sampler.HasErrorCounters = true;
-                            // 仅在原生调用成功时把 TEC/REC 计入日志，避免失败时打印误导性的 0
+                            // 只有原生调用成功才缓存并标记可用；失败时保留上次值但本次按不可用处理，
+                            // 避免把局部默认值 0 当成“确认无错误”送达 UI/日志。
                             hasErrorCounters = countersStatus == (int)Canlib.canStatus.canOK;
+                            if (hasErrorCounters)
+                            {
+                                sampler.LastTec = tec;
+                                sampler.LastRec = rec;
+                                sampler.LastOverrun = ovr;
+                                sampler.HasErrorCounters = true;
+                            }
                         }
                         catch { /* 错误计数器读取失败仅损失附加字段 */ }
 
-                        // errFrame 差分日志（Step 3 计算）：附带 TEC/REC——
-                        // TEC>0 指向本节点近期发送错误（含未获 ACK）；TEC=REC=0
-                        // 则错误帧来自其它节点或接收侧，而非本节点发送失败。
+                        // errFrame 差分日志（Step 3 计算）：TEC/REC 是驱动返回值，仅作参考。
+                        // 官方 Bus Errors 指南说明计数器可能是推算值（educated guess），
+                        // 因此不得据此推断“错误帧来自其它节点”或“本节点未发送失败”。
                         if (counters != null && frameDelta > 0)
                         {
                             _log?.Warn($"[Kvaser] 通道 {channel} 新增错误帧 {frameDelta}（errFrame 原始值 {raw}，累计 {Volatile.Read(ref counters.ErrorFrames)}）"
-                                + (hasErrorCounters ? $" TEC={tec} REC={rec}" : " TEC/REC 不可用"));
+                                + (hasErrorCounters ? $" TEC={tec} REC={rec}（驱动值，可能为推算）" : " TEC/REC=NA（本次读取失败）"));
                         }
 
                         long statFlags = 0;
@@ -3134,8 +3136,13 @@ namespace Allinone.Services.Can.Hardware
                             if (infoDue)
                             {
                                 sampler.LastInfoLogTicks = nowTicks;
+                                // ctr=OK 表示本轮 canReadErrorCounters 成功返回；NA 表示读取失败，
+                                // 此时不得把局部默认值 0 当成“确认无错误”。
+                                string countersText = hasErrorCounters
+                                    ? $"TEC={tec} REC={rec} ovr={ovr} ctr=OK"
+                                    : "TEC=NA REC=NA ovr=NA ctr=NA";
                                 _log?.Info($"[Kvaser] 通道 {channel} 统计采样: busLoad={stats.busLoad / 100.0:F2}% " +
-                                           $"errFrame={raw} statFlags=0x{statFlags:X} TEC={tec} REC={rec} ovr={ovr} " +
+                                           $"errFrame={raw} statFlags=0x{statFlags:X} {countersText} " +
                                            $"canReadErr={Interlocked.Read(ref rt.ErrorFrameEntriesReported)} " +
                                            $"badErrEntry={Interlocked.Read(ref rt.MalformedErrorEntries)} " +
                                            $"badMsgEntry={Interlocked.Read(ref rt.MalformedMessages)} " +
@@ -3264,9 +3271,18 @@ namespace Allinone.Services.Can.Hardware
             CancellationToken cancellationToken = default)
         {
             long count = await AsyncGetErrorFrameCount(channel, cancellationToken).ConfigureAwait(false);
+            bool suppressed;
+            lock (_channels)
+            {
+                suppressed = _channels.TryGetValue(channel, out var rt)
+                    && rt.IsOpen
+                    && rt.ErrorFrameReportingSuppressed;
+            }
+
             return new CanErrorFrameCount(
                 count,
-                count < 0 ? CanErrorFrameCountSource.Unknown : CanErrorFrameCountSource.Statistics);
+                count < 0 ? CanErrorFrameCountSource.Unknown : CanErrorFrameCountSource.Statistics,
+                suppressed);
         }
 
         /// <summary>强制刷新诊断统计（错误发生后立即取新快照，绕过 1s 复用窗口）。</summary>

@@ -84,7 +84,6 @@ namespace Allinone.ViewModels
         private CanErrorCounters? _errorCounters;
 
         // ── P2-3：结构化总线错误（状态栏展示 + 限频日志） ──
-        private long _busErrorTotal;
 
         // ── P2：错误事件环形历史与分类计数 ──
         private const int BusErrorHistoryCapacity = 256;
@@ -213,6 +212,9 @@ namespace Allinone.ViewModels
 
         /// <summary>统计栏统一占位符：不支持 / 未连接 / 未知一律显示该值，避免各处出现 "--" 与 "-- 单位" 混用。</summary>
         private const string StatPlaceholder = "--";
+
+        /// <summary>驱动未开启错误帧事件上报时的状态栏文案（统计计数仍可用）。</summary>
+        private const string ErrorFrameEventUnavailableText = "驱动未提供错误帧条目";
         private long _droppedCount;
 
         // P1-2 丢帧可观测：2 秒轮询对比各层丢弃计数，增量即告警（不静默丢数据）
@@ -2409,7 +2411,6 @@ namespace Allinone.ViewModels
         private void StartStatisticsTimer()
         {
             // P2-3：新会话从零开始统计总线错误（文本复位 + 首现日志去重表清空）
-            Interlocked.Exchange(ref _busErrorTotal, 0);
             _lastBusError = null;
             Interlocked.Exchange(ref _busErrorUiScheduled, 0);
             lock (_busErrorLogLock) _loggedBusErrorKinds.Clear();
@@ -2546,6 +2547,10 @@ namespace Allinone.ViewModels
                 {
                     _errorFrameCountSource = detail.Source;
                     ErrorFrameCount = detail.Count;
+                    // 上报开关失败：计数仍由 errFrame 统计提供，但不会有 Last Bus Error 事件。
+                    // 用固定文案说明，避免被误读为“从未发生错误”。
+                    if (detail.EventReportingSuppressed && _lastBusError == null)
+                        LastBusErrorText = ErrorFrameEventUnavailableText;
                     // 数值未变化但来源变化时也要刷新文本，避免“统计→回调”标识滞后。
                     RaisePropertyChanged(nameof(ErrorFrameText));
                 }, DispatcherPriority.Background);
@@ -2618,8 +2623,8 @@ namespace Allinone.ViewModels
         /// <summary>
         /// P2-3：结构化总线错误回调（驱动接收线程）。
         /// <para>
-        /// 1. 日志聚合：每种“通道+子类型+方向”每次连接只记一条 Warn；
-        ///    持续错误由驱动层 1/256 采样日志承载，避免故障总线刷屏。
+        /// 1. 日志聚合：每种“通道+子类型+方向”每次连接只记一条 Warn（不再附带
+        ///    “本次连接累计”，错误帧总数统一以驱动统计 errFrame 为准）；
         /// 2. UI 合并更新：任意时刻最多一个待执行的 Background 更新，
         ///    执行时读取最新错误与计数——错误风暴不会堆积 Dispatcher 队列，也不会显示过期类型。
         /// </para>
@@ -2628,7 +2633,6 @@ namespace Allinone.ViewModels
         {
             if (error == null) return;
 
-            long total = Interlocked.Increment(ref _busErrorTotal);
             _lastBusError = error;
             RecordBusError(error);
             RequestDiagnosticsRefresh(error.Channel);
@@ -2644,7 +2648,7 @@ namespace Allinone.ViewModels
                     + (error.RawStatusFlags != 0 ? $" 状态标志=0x{error.RawStatusFlags:X}" : string.Empty)
                     + (error.RawId is uint rawId ? $" 错误帧ID=0x{rawId:X}" : string.Empty);
                 LogWarn($"[CAN] 总线错误类型首次出现: {kindText} | Ch={error.Channel} " +
-                        $"{raw} 时间戳={error.TimestampUs}us 本次连接累计={total}" +
+                        $"{raw} 时间戳={error.TimestampUs}us" +
                         (string.IsNullOrEmpty(error.Detail) ? string.Empty : $" 详情={error.Detail}"));
             }
 
@@ -2662,19 +2666,20 @@ namespace Allinone.ViewModels
 
         /// <summary>
         /// 错误事件显示文本：直接使用驱动侧原始枚举（Kind/Subtype，与 CSV/日志同一口径）；
-        /// 子类型为兜底推断时追加 (inferred) 并标记归属“未定”；
-        /// 归因只有一维：本节点TX / 对端 / 本节点。状态栏不显示相对时间。
+        /// 子类型为兜底推断时追加 (inferred)；归因只有一维：本节点TX / 对端 / 本节点。
+        /// 状态栏不显示相对时间。
         /// </summary>
         private string FormatBusError(CanBusError error)
         {
             string kindText = FormatBusErrorKindRaw(error);
 
-            // 未细分（SubtypeInferred）时无法确定具体错误类型，但方向来自官方 FProperties：
-            // 显示 RX / 本节点TX + “未定”，避免把 TX 错误帧误标为接收，也避免臆造“对端”。
+            // 未细分（SubtypeInferred）时驱动不提供方向（官方《Bus Errors》：错误帧的
+            // id/DLC/data 未定义，Kvaser 也不提供方向位），只能显示“方向未定”；
+            // 只有 SJA1000 错误码解出的方向才可作为“本节点TX”证据。
             if (error.SubtypeInferred)
             {
-                string inferredSource = error.IsTransmitError ? "本节点TX" : "RX";
-                return $"{kindText} [{inferredSource}/未定]";
+                string inferredSource = error.IsTransmitError ? "本节点TX" : "方向未定";
+                return $"{kindText} [{inferredSource}]";
             }
 
             string source = error.IsTransmitError

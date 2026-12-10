@@ -27,7 +27,14 @@ namespace Allinone.Services.Can.Abstractions
     /// </summary>
     /// <param name="Count">累计错误帧数；未连接 / 不支持为 -1。</param>
     /// <param name="Source">本次取值的实际来源。</param>
-    public readonly record struct CanErrorFrameCount(long Count, CanErrorFrameCountSource Source);
+    /// <param name="EventReportingSuppressed">
+    /// 驱动未开启错误帧事件上报：统计计数仍可用，但不会产生错误帧条目/Last Bus Error 事件。
+    /// 默认 false（正常）。
+    /// </param>
+    public readonly record struct CanErrorFrameCount(
+        long Count,
+        CanErrorFrameCountSource Source,
+        bool EventReportingSuppressed = false);
 
     /// <summary>
     /// 驱动诊断能力（可选接口）。
